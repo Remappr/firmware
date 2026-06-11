@@ -1,0 +1,13 @@
+# Remappr node-bus wire codec (architecture plan §11/§12).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_NODE_PROTO
+	bool "Remappr node-bus wire codec"
+	depends on REMAPPR
+	help
+	  Pure-C framing (COBS), CRC-8/CRC-16 and byte-exact (de)serialization
+	  for the USART node bus: the compact INPUT_EVENT fast-path class and the
+	  ACKed CONTROL class. No kernel dependency (flat byte buffers, no
+	  allocation) so it is unit-tested and fuzzed on native_sim, and shared by
+	  the node_bus subsystem and the cluster simulator. CRC output is
+	  bit-compatible with Zephyr's crc8_ccitt()/crc16_ccitt().

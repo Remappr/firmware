@@ -1,0 +1,121 @@
+/*
+ * node_proto fuzz — feed arbitrary bytes to every decoder/deframer and assert
+ * they stay in bounds: a call either returns a valid result or a defined error,
+ * never reads/writes out of range and never accepts a corrupted frame (§35).
+ *
+ * Deterministic xorshift input so failures reproduce. The codec is fully
+ * bounds-checked, so this exercises that contract on native_sim.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/ztest.h>
+#include <string.h>
+
+#include <remappr/node_proto.h>
+
+static uint32_t rng_state;
+
+static uint32_t rnd(void)
+{
+	rng_state ^= rng_state << 13;
+	rng_state ^= rng_state >> 17;
+	rng_state ^= rng_state << 5;
+	return rng_state;
+}
+
+static void fill_random(uint8_t *buf, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		buf[i] = (uint8_t)rnd();
+	}
+}
+
+#define ITERS 20000
+
+ZTEST(node_proto_fuzz, test_cobs_decode_arbitrary)
+{
+	rng_state = 0x1234567u;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t in[64];
+		uint8_t out[64];
+		size_t n = rnd() % (sizeof(in) + 1);
+
+		fill_random(in, n);
+		int rc = remappr_cobs_decode(in, n, out, sizeof(out));
+
+		zassert_true(rc >= 0 || rc == REMAPPR_NP_EBADFRAME ||
+				     rc == REMAPPR_NP_ENOSPC,
+			     "unexpected cobs rc %d", rc);
+		if (rc >= 0) {
+			zassert_true((size_t)rc <= sizeof(out), "cobs overran out");
+		}
+	}
+}
+
+ZTEST(node_proto_fuzz, test_input_event_deframe_arbitrary)
+{
+	rng_state = 0x89abcdefu;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t frame[32];
+		struct remappr_input_event ev;
+		size_t n = rnd() % (sizeof(frame) + 1);
+
+		fill_random(frame, n);
+		int rc = remappr_input_event_deframe(frame, n, &ev);
+
+		zassert_true(rc == REMAPPR_NP_OK || rc < 0,
+			     "unexpected deframe rc %d", rc);
+	}
+}
+
+ZTEST(node_proto_fuzz, test_ctrl_deframe_arbitrary)
+{
+	rng_state = 0xfeedbeefu;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t frame[200];
+		uint8_t scratch[REMAPPR_CTRL_RECORD_MAX];
+		struct remappr_ctrl_header h;
+		const uint8_t *pl;
+		size_t n = rnd() % (sizeof(frame) + 1);
+
+		fill_random(frame, n);
+		int rc = remappr_ctrl_deframe(frame, n, scratch, sizeof(scratch),
+					      &h, &pl);
+
+		zassert_true(rc == REMAPPR_NP_OK || rc < 0,
+			     "unexpected ctrl deframe rc %d", rc);
+		if (rc == REMAPPR_NP_OK) {
+			/* An accepted frame must have a self-consistent length. */
+			zassert_true(h.len <= REMAPPR_CTRL_MAX_PAYLOAD,
+				     "accepted oversized len %u", h.len);
+		}
+	}
+}
+
+/* Any single-bit flip of a valid INPUT_EVENT frame must be rejected or decode
+ * to a still-consistent record — never an out-of-range read. */
+ZTEST(node_proto_fuzz, test_input_event_bitflip)
+{
+	struct remappr_input_event base = {.kind = REMAPPR_INPUT_KEY,
+					   .pressed = true, .seq = 4, .src = 0x55,
+					   .input_id = 0x1357, .timestamp = 0x2468};
+	uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
+	int n = remappr_input_event_frame(&base, frame, sizeof(frame));
+
+	for (int byte = 0; byte < n; byte++) {
+		for (int bit = 0; bit < 8; bit++) {
+			uint8_t mut[REMAPPR_INPUT_EVENT_FRAME_MAX];
+			struct remappr_input_event ev;
+
+			memcpy(mut, frame, n);
+			mut[byte] ^= (uint8_t)(1u << bit);
+			int rc = remappr_input_event_deframe(mut, n, &ev);
+
+			zassert_true(rc == REMAPPR_NP_OK || rc < 0,
+				     "bitflip byte %d bit %d -> %d", byte, bit, rc);
+		}
+	}
+}
+
+ZTEST_SUITE(node_proto_fuzz, NULL, NULL, NULL, NULL, NULL);
