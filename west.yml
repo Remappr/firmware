@@ -7,8 +7,18 @@ manifest:
   remotes:
     - name: ncs
       url-base: https://github.com/nrfconnect
+    - name: zephyrproject
+      url-base: https://github.com/zephyrproject-rtos
 
   projects:
+    # NCS's manifest does not import Zephyr's hal_stm32 (Nordic-only scope), but the
+    # split-architecture main MCU is an STM32U5A5 — pin it at the revision
+    # sdk-zephyr's own west.yml uses. Re-check this pin on every NCS upgrade.
+    - name: hal_stm32
+      remote: zephyrproject
+      path: modules/hal/stm32
+      revision: e05bb4707857ecf4344c29a9407aaa4227407546
+
     - name: sdk-nrf
       remote: ncs
       repo-path: sdk-nrf
@@ -21,7 +31,6 @@ manifest:
           - cmsis
           - cmsis_6
           - hal_nordic
-          - hal_stm32         # split-architecture main MCU (STM32U5A5)
           - mcuboot
           - mbedtls
           - oberon-psa-crypto
