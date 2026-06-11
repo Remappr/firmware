@@ -1,0 +1,42 @@
+/*
+ * MCUboot's copy of the Remappr flash map.
+ * KEEP IN SYNC with app/keyboard_node/boards/<this board>.overlay.
+ */
+
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+&cpuapp_rram {
+	partitions {
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x10000 DT_SIZE_K(872)>;
+		};
+
+		slot1_partition: partition@ea000 {
+			label = "image-1";
+			reg = <0xea000 DT_SIZE_K(872)>;
+		};
+
+		config_a_partition: partition@1c4000 {
+			label = "config-a";
+			reg = <0x1c4000 DT_SIZE_K(32)>;
+		};
+
+		config_b_partition: partition@1cc000 {
+			label = "config-b";
+			reg = <0x1cc000 DT_SIZE_K(32)>;
+		};
+
+		coredump_partition: partition@1d4000 {
+			label = "coredump";
+			reg = <0x1d4000 DT_SIZE_K(32)>;
+		};
+
+		storage_partition: partition@1dc000 {
+			label = "storage";
+			reg = <0x1dc000 DT_SIZE_K(36)>;
+		};
+	};
+};
