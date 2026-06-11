@@ -107,6 +107,8 @@ enum remappr_node_proto_err {
 	REMAPPR_NP_ETOOSHORT   = -5, /* fewer bytes than the record needs */
 	REMAPPR_NP_ETOOLONG    = -6, /* CONTROL payload exceeds the cap */
 	REMAPPR_NP_EVERSION    = -7, /* no common protocol version (§36) */
+	REMAPPR_NP_EFULL       = -8, /* TX queue full, CONTROL back-pressured */
+	REMAPPR_NP_EEMPTY      = -9, /* TX queue empty on pop */
 };
 
 /* ==========================================================================
@@ -382,6 +384,96 @@ uint32_t remappr_join_tick(struct remappr_join *j, uint32_t now_ms);
 
 /** True once the port has reached READY. */
 bool remappr_join_is_ready(const struct remappr_join *j);
+
+/* ==========================================================================
+ * Packet forwarding decision (§11)
+ * ========================================================================== *
+ * Intermediate nodes forward packets, they do not run behavior on them. These
+ * helpers decide the disposition of a deframed packet; the glue maps the verdict
+ * to physical ports using its topology (parent port for upstream, all-but-ingress
+ * for a flood). No routing table is needed at this layer.
+ */
+enum remappr_fwd {
+	REMAPPR_FWD_DROP    = 0, /**< discard (TTL expired, not for us) */
+	REMAPPR_FWD_CONSUME,     /**< deliver locally, do not forward */
+	REMAPPR_FWD_FORWARD,     /**< forward onward, do not deliver locally */
+	REMAPPR_FWD_FLOOD,       /**< deliver locally AND forward (broadcast) */
+};
+
+/**
+ * Disposition of an INPUT_EVENT (§11): input flows child -> main, so the main
+ * consumes it and every other node forwards it upstream.
+ */
+enum remappr_fwd remappr_forward_input(bool is_main);
+
+/**
+ * Disposition of a CONTROL frame for the node @p my_node_id. Unicast to us is
+ * CONSUMEd; broadcast is FLOODed (and also consumed); anything else is FORWARDed
+ * toward its destination. Forwarding/flooding decrements @p h->hop_limit; a frame
+ * that would forward with hop_limit already 0 is DROPped (loop/TTL guard).
+ * @p h->hop_limit is mutated in place when the verdict forwards.
+ */
+enum remappr_fwd remappr_forward_control(struct remappr_ctrl_header *h,
+					 uint16_t my_node_id);
+
+/* ==========================================================================
+ * Per-link TX queue (§11)
+ * ========================================================================== *
+ * Bounded, caller-provided storage (no allocation). Two traffic classes with
+ * distinct overflow policy: INPUT is lossy (drop the OLDEST queued input and
+ * bump a sticky counter — newer key state supersedes older), CONTROL is lossless
+ * (a full queue back-pressures the caller, REMAPPR_NP_EFULL, and is never
+ * dropped). Pushing never blocks the scan/engine thread.
+ */
+
+/** Each slot holds one fully-framed packet (largest is a CONTROL frame). */
+#define REMAPPR_TX_SLOT_SIZE REMAPPR_CTRL_FRAME_MAX
+
+enum remappr_tx_class {
+	REMAPPR_TX_INPUT   = 0,
+	REMAPPR_TX_CONTROL = 1,
+};
+
+struct remappr_tx_slot {
+	uint8_t  cls;  /**< enum remappr_tx_class */
+	uint16_t len;
+	uint8_t  data[REMAPPR_TX_SLOT_SIZE];
+};
+
+struct remappr_tx_queue {
+	struct remappr_tx_slot *slots; /**< caller-owned array of @p cap slots */
+	uint16_t cap;
+	uint16_t count;
+	uint16_t head;          /**< index of the oldest queued slot */
+	uint32_t input_drops;   /**< sticky count of dropped input events */
+};
+
+/** Initialize a queue over caller-provided @p slots (@p cap entries). */
+void remappr_tx_queue_init(struct remappr_tx_queue *q,
+			   struct remappr_tx_slot *slots, uint16_t cap);
+
+/**
+ * Enqueue a framed packet. INPUT never fails: on overflow it drops the oldest
+ * queued input (or itself if only CONTROL is queued) and bumps input_drops.
+ * CONTROL returns REMAPPR_NP_EFULL when the queue is full (back-pressure).
+ * @return REMAPPR_NP_OK, REMAPPR_NP_EFULL, or REMAPPR_NP_E* on a bad argument.
+ */
+int remappr_tx_queue_push(struct remappr_tx_queue *q, const uint8_t *frame,
+			  uint16_t len, enum remappr_tx_class cls);
+
+/**
+ * Dequeue the oldest packet into @p out. @return its length (>0), or
+ * REMAPPR_NP_EEMPTY if the queue is empty / REMAPPR_NP_ENOSPC if @p out is small.
+ * @p out_cls (optional) receives the traffic class.
+ */
+int remappr_tx_queue_pop(struct remappr_tx_queue *q, uint8_t *out,
+			 uint16_t out_cap, enum remappr_tx_class *out_cls);
+
+/** Number of queued packets. */
+uint16_t remappr_tx_queue_count(const struct remappr_tx_queue *q);
+
+/** Sticky count of input events dropped to overflow since init. */
+uint32_t remappr_tx_queue_input_drops(const struct remappr_tx_queue *q);
 
 #ifdef __cplusplus
 }

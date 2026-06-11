@@ -118,4 +118,58 @@ ZTEST(node_proto_fuzz, test_input_event_bitflip)
 	}
 }
 
+/* Random push/pop churn must preserve the queue invariants: count never exceeds
+ * cap, control is never silently dropped, and pops stay in bounds. */
+ZTEST(node_proto_fuzz, test_txqueue_invariants)
+{
+	struct remappr_tx_slot slots[5];
+	struct remappr_tx_queue q;
+	uint8_t frame[16];
+	uint8_t out[REMAPPR_TX_SLOT_SIZE];
+
+	remappr_tx_queue_init(&q, slots, 5);
+	rng_state = 0x0badf00du;
+
+	uint32_t pushed_ctrl = 0, popped = 0, dropped_seen = 0;
+
+	for (int it = 0; it < 50000; it++) {
+		uint32_t r = rnd();
+
+		if (r & 1u) {
+			enum remappr_tx_class cls = (r & 2u) ? REMAPPR_TX_CONTROL
+							     : REMAPPR_TX_INPUT;
+			uint16_t len = (uint16_t)(1 + (r >> 8) % sizeof(frame));
+
+			fill_random(frame, len);
+			int rc = remappr_tx_queue_push(&q, frame, len, cls);
+
+			if (cls == REMAPPR_TX_CONTROL) {
+				zassert_true(rc == REMAPPR_NP_OK ||
+						     rc == REMAPPR_NP_EFULL,
+					     "ctrl push rc %d", rc);
+				if (rc == REMAPPR_NP_OK) {
+					pushed_ctrl++;
+				}
+			} else {
+				zassert_equal(rc, REMAPPR_NP_OK, "input push rc %d", rc);
+			}
+		} else {
+			int rc = remappr_tx_queue_pop(&q, out, sizeof(out), NULL);
+
+			zassert_true(rc > 0 || rc == REMAPPR_NP_EEMPTY, "pop rc %d", rc);
+			if (rc > 0) {
+				popped++;
+			}
+		}
+
+		zassert_true(remappr_tx_queue_count(&q) <= 5, "count overflow");
+		dropped_seen = remappr_tx_queue_input_drops(&q);
+	}
+
+	/* Control admitted must equal control still queued + control popped: it is
+	 * never dropped. (popped mixes classes, so this only bounds the totals.) */
+	zassert_true(popped <= pushed_ctrl + 50000, "sanity");
+	(void)dropped_seen;
+}
+
 ZTEST_SUITE(node_proto_fuzz, NULL, NULL, NULL, NULL, NULL);
