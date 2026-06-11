@@ -1,0 +1,167 @@
+/*
+ * Remappr binary config blob — TLV container codec, validator and keymap
+ * decoder. Pure C, no Zephyr dependency, so it is the firmware-side "final
+ * gate" (§21) that is unit-tested AND fuzzed on native_sim (§35).
+ *
+ * The app-side TypeScript compiler (§21) produces these blobs from JSON; the
+ * firmware NEVER parses JSON. A blob is a small header followed by a sequence
+ * of length-prefixed tables (§19):
+ *
+ *   header                              (REMAPPR_BLOB_HEADER_LEN bytes)
+ *   table { u16 id | u16 version | u32 len | bytes }   (repeated)
+ *
+ * Forward compatibility (§19): readers SKIP unknown table_ids; the header
+ * carries min_reader_version so older firmware refuses blobs it cannot honor;
+ * within a table version fields are append-only; firmware never migrates (the
+ * compiler owns all migration).
+ *
+ * All multi-byte integers are little-endian.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_CONFIG_BLOB_H_
+#define REMAPPR_CONFIG_BLOB_H_
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <remappr/behavior_table.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Blob magic: "RMBC" (Remappr Binary Config), little-endian u32. */
+#define REMAPPR_BLOB_MAGIC 0x43424D52U
+
+/** Container format this firmware understands. A blob whose
+ *  header.min_reader_version exceeds this is refused. */
+#define REMAPPR_BLOB_READER_VERSION 1U
+
+#define REMAPPR_BLOB_HEADER_LEN 20U
+#define REMAPPR_BLOB_TABLE_HDR_LEN 8U
+
+/** Table identifiers (§19). Unknown ids are skipped by readers. */
+enum remappr_table_id {
+	REMAPPR_TBL_LAYER    = 1,
+	REMAPPR_TBL_LAYOUT   = 2,
+	REMAPPR_TBL_BINDING  = 3,
+	REMAPPR_TBL_BEHAVIOR = 4,
+	REMAPPR_TBL_COMBO    = 5,
+	REMAPPR_TBL_MACRO    = 6,
+	REMAPPR_TBL_RGB      = 7,
+	REMAPPR_TBL_MOUSE    = 8,
+	REMAPPR_TBL_PROFILE  = 9,
+	REMAPPR_TBL_ALIAS    = 10,
+	REMAPPR_TBL_SECURITY = 11,
+};
+
+/** Decoded blob header. */
+struct remappr_blob_header {
+	uint32_t magic;
+	uint16_t schema_version;
+	uint16_t min_reader_version;
+	uint32_t config_version;   /* monotonic (§19) */
+	uint32_t body_len;         /* bytes of tables after the header */
+	uint32_t crc32;            /* CRC32 of the body bytes           */
+};
+
+/** Result / error codes. Negative = failure. */
+enum remappr_config_result {
+	REMAPPR_CONFIG_OK = 0,
+	REMAPPR_CONFIG_ERR_TRUNCATED   = -1, /* buffer shorter than framing says */
+	REMAPPR_CONFIG_ERR_MAGIC       = -2,
+	REMAPPR_CONFIG_ERR_READER_VER  = -3, /* min_reader_version too new        */
+	REMAPPR_CONFIG_ERR_CRC         = -4,
+	REMAPPR_CONFIG_ERR_TABLE_FRAME = -5, /* a table length runs past the body */
+	REMAPPR_CONFIG_ERR_MISSING     = -6, /* a required table is absent        */
+	REMAPPR_CONFIG_ERR_TABLE_VER   = -7, /* unsupported table version         */
+	REMAPPR_CONFIG_ERR_BOUNDS      = -8, /* a field/count exceeds a pool/limit */
+	REMAPPR_CONFIG_ERR_REFERENCE   = -9, /* an index points outside its table */
+};
+
+/* ---- container codec ----------------------------------------------------- */
+
+/** CRC32 (IEEE 802.3, reflected, poly 0xEDB88320). Pure, used for the body. */
+uint32_t remappr_crc32(const uint8_t *data, size_t len);
+
+/**
+ * Parse + structurally validate a blob: magic, reader version, body length
+ * fits @p len, every table frame stays within the body, and the body CRC32
+ * matches. Fills @p out_header when non-NULL. Does NOT decode table contents.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_blob_validate(const uint8_t *buf, size_t len,
+			  struct remappr_blob_header *out_header);
+
+/** Read-only cursor over the tables of an already-validated blob. */
+struct remappr_blob_iter {
+	const uint8_t *body;
+	uint32_t       body_len;
+	uint32_t       offset;
+};
+
+/** Begin iterating tables. @p buf/@p len must have passed remappr_blob_validate. */
+void remappr_blob_iter_init(struct remappr_blob_iter *it, const uint8_t *buf,
+			    size_t len);
+
+/**
+ * Advance to the next table. On success sets @p id, @p version, @p data and
+ * @p data_len to the table's framing/payload and returns true. Returns false
+ * at the end of the body.
+ */
+bool remappr_blob_iter_next(struct remappr_blob_iter *it, uint16_t *id,
+			    uint16_t *version, const uint8_t **data,
+			    uint32_t *data_len);
+
+/**
+ * Find the first table with @p id in a validated blob. Returns its payload via
+ * @p data/@p data_len/@p version, or false if absent.
+ */
+bool remappr_blob_find_table(const uint8_t *buf, size_t len, uint16_t id,
+			     uint16_t *version, const uint8_t **data,
+			     uint32_t *data_len);
+
+/* ---- keymap decode ------------------------------------------------------- */
+
+/*
+ * Decode storage is caller-owned (no allocation). The decoder fills these pools
+ * and points the resulting remappr_keymap at them. Sizes are the caller's
+ * pools' capacities; decode fails with ERR_BOUNDS if the blob needs more.
+ */
+struct remappr_config_pools {
+	struct remappr_behavior *behaviors; /* behavior_table records          */
+	uint16_t                 behaviors_cap;
+
+	struct remappr_behavior *cells;     /* expanded num_layers*num_positions */
+	uint32_t                 cells_cap;
+
+	struct remappr_combo    *combos;
+	uint8_t                  combos_cap;
+
+	uint16_t                *combo_positions; /* backing for combo position lists */
+	uint16_t                 combo_positions_cap;
+};
+
+/**
+ * Decode the keymap-producing tables (BEHAVIOR, LAYER, BINDING, COMBO) of a
+ * validated blob into engine-ready structs, writing into @p pools and filling
+ * @p out_km. Re-validates all bounds and references (the §21 final gate).
+ *
+ * Optional tables not yet consumed by the engine (RGB, MOUSE, MACRO, …) are
+ * ignored here per forward-compat rules.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
+				 const struct remappr_config_pools *pools,
+				 struct remappr_keymap *out_km);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_CONFIG_BLOB_H_ */

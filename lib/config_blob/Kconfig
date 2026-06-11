@@ -1,0 +1,13 @@
+# Remappr binary config blob codec + validator (architecture plan §19/§21).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONFIG_BLOB
+	bool "Remappr binary config blob codec"
+	depends on REMAPPR
+	help
+	  Pure-C TLV container codec, validator and keymap decoder for the
+	  app-pushed binary config blob. Decodes BEHAVIOR/LAYER/BINDING/COMBO
+	  tables into the behavior engine's read-only structs and is the
+	  firmware-side "final gate" that re-validates bounds and references
+	  before a config can drive keys. Zero kernel dependency (no allocation,
+	  injected storage) so it is unit-tested and fuzzed on native_sim.
