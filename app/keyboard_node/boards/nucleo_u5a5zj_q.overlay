@@ -1,7 +1,13 @@
 /*
- * keyboard_node on the Nucleo-U5A5ZJ-Q — M1 typing test on the STM32U5A5
- * (split-architecture main MCU). Stock flash map, plain build (no MCUboot);
- * the frozen Remappr flash map lives only on product silicon.
+ * keyboard_node on the Nucleo-U5A5ZJ-Q — STM32U5A5 (split-architecture main MCU)
+ * bring-up board. Carries the frozen Remappr flash map (plan §19/§22): MCUboot
+ * dual image slots plus the dual config, coredump and storage partitions, so the
+ * config_store flash backend and OTA path run on real hardware here.
+ *
+ * Flash: 4 MiB &flash0, 8 KiB sectors. boot_partition (64 KiB @0x0) is the
+ * board default and holds MCUboot. KEEP THE PARTITION TABLE IN SYNC with
+ * sysbuild/mcuboot_flashmap/nucleo_u5a5zj_q.overlay — MCUboot computes slot
+ * addresses from its own devicetree.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,5 +26,43 @@
 		in-polling-period-us = <1000>;
 		out-report-size = <1>;
 		out-polling-period-us = <1000>;
+	};
+};
+
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+	partitions {
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x10000 DT_SIZE_K(1904)>;
+		};
+
+		slot1_partition: partition@1ec000 {
+			label = "image-1";
+			reg = <0x1ec000 DT_SIZE_K(1904)>;
+		};
+
+		config_a_partition: partition@3c8000 {
+			label = "config-a";
+			reg = <0x3c8000 DT_SIZE_K(32)>;
+		};
+
+		config_b_partition: partition@3d0000 {
+			label = "config-b";
+			reg = <0x3d0000 DT_SIZE_K(32)>;
+		};
+
+		coredump_partition: partition@3d8000 {
+			label = "coredump";
+			reg = <0x3d8000 DT_SIZE_K(32)>;
+		};
+
+		storage_partition: partition@3e0000 {
+			label = "storage";
+			reg = <0x3e0000 DT_SIZE_K(128)>;
+		};
 	};
 };

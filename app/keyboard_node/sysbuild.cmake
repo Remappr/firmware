@@ -1,0 +1,21 @@
+# Sysbuild image hook (included after images are added, before each is
+# configured) — see sysbuild_add_subdirectory() in sysbuild_extensions.cmake.
+#
+# Board-scoped MCUboot flash map: MCUboot computes its slot addresses from its
+# own devicetree, so it needs a copy of the frozen Remappr flash map (plan §22).
+# That map cannot live in one board-agnostic sysbuild/mcuboot.overlay because the
+# partition parent node differs per SoC (&cpuapp_rram on nRF54, &flash0 on
+# STM32U5A5). Pick the matching overlay by board name and hand it to the mcuboot
+# image. Boards with no map file here (native_sim, nrf52840dk) build without
+# MCUboot and ignore this.
+#
+# NOTE: kept in this sysbuild.cmake rather than a sysbuild/CMakeLists.txt — the
+# latter REPLACES the sysbuild template entirely (share/sysbuild/CMakeLists.txt),
+# dropping find_package(Sysbuild) and the whole image pipeline.
+
+set(_remappr_mcuboot_map
+    ${CMAKE_CURRENT_LIST_DIR}/sysbuild/mcuboot_flashmap/${BOARD}.overlay)
+if(EXISTS ${_remappr_mcuboot_map})
+  set(mcuboot_DTC_OVERLAY_FILE ${_remappr_mcuboot_map}
+      CACHE INTERNAL "Board-scoped MCUboot flash map (Remappr §22)")
+endif()
