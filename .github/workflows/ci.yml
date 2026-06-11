@@ -102,6 +102,23 @@ jobs:
       - name: Build dongle (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/dongle -d build/dongle-native
 
+      - name: Build cluster_node images (native_sim, main + node)
+        # The node_bus cluster simulator host (§35): one image per static M4 role.
+        run: |
+          west build -p always -b native_sim remappr-firmware/app/cluster_node \
+            -d build/cn-main -- -DEXTRA_CONF_FILE=main.conf
+          west build -p always -b native_sim remappr-firmware/app/cluster_node -d build/cn-node
+
+      - name: cluster_sim two-node end-to-end (§35)
+        # Wire two node_bus processes over host PTYs and assert the child's input
+        # reaches the main's sink. Exits non-zero on failure.
+        run: |
+          python3 remappr-firmware/tools/cluster_sim/cluster_sim.py \
+            remappr-firmware/tools/cluster_sim/scenarios/two_node.json \
+            --bin main=build/cn-main/cluster_node/zephyr/zephyr.exe \
+            --bin kbd=build/cn-node/cluster_node/zephyr/zephyr.exe \
+            --duration 20
+
       - name: Build radio_coprocessor (nrf54l15dk)
         run: west build -p always -b nrf54l15dk/nrf54l15/cpuapp remappr-firmware/app/radio_coprocessor -d build/radio-l15
 
