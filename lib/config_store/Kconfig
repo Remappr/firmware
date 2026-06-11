@@ -1,0 +1,13 @@
+# Remappr dual-slot config storage (architecture plan §19).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONFIG_STORE
+	bool "Remappr dual-slot config storage"
+	depends on REMAPPR
+	select REMAPPR_CONFIG_BLOB
+	help
+	  Pure-C dual-slot (config_a / config_b) selection and staging logic over
+	  an injected flash backend: stage to the inactive slot, validate, commit
+	  by flipping to the higher monotonic config_version. Unit-tested on
+	  native_sim with a RAM backend. The Zephyr flash_map backend is provided
+	  by subsys/remappr/config_store when REMAPPR_CONFIG_STORE_FLASH is set.

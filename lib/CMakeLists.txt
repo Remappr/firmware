@@ -8,3 +8,6 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_BEHAVIOR behavior)
 
 # Binary config blob codec + validator (pure C, native_sim-tested) — §19/§21.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_BLOB config_blob)
+
+# Dual-slot config storage logic (pure C, native_sim-tested) — §19.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_STORE config_store)
