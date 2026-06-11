@@ -293,6 +293,96 @@ int remappr_hello_decode(const uint8_t *in, size_t len,
 int remappr_proto_negotiate(uint16_t local_min, uint16_t local_max,
 			    uint16_t remote_min, uint16_t remote_max);
 
+/* ==========================================================================
+ * Join pipeline state machine (§12)
+ * ========================================================================== *
+ * The main's per-downstream-port view of a joining node. Pure logic: the glue
+ * (subsys/remappr/node_bus) injects events and the wall clock (now_ms) and
+ * performs the returned actions; the cluster simulator drives the same FSM with
+ * virtual time. One bus port owns one struct remappr_join.
+ *
+ *   IDLE --detect--> DEBOUNCE --(timeout)--> HELLO_WAIT --hello-->
+ *   TIME_SYNC --time_synced--> CONFIG_CHECK --hash--> READY | CONFIG_SYNC->READY
+ *
+ * DETECT deassert from any state returns to IDLE; from READY it also emits
+ * SYNTHESIZE_RELEASES so the departed subtree leaves no stuck keys (rule 21).
+ * A HELLO whose version range does not overlap drives GO_INCOMPATIBLE / the
+ * INCOMPATIBLE state — the node never half-joins (§36).
+ */
+
+enum remappr_join_state {
+	REMAPPR_JOIN_IDLE = 0,
+	REMAPPR_JOIN_DEBOUNCE,   /**< DETECT asserted, waiting out the bounce window */
+	REMAPPR_JOIN_HELLO_WAIT, /**< port open, our HELLO sent, awaiting theirs */
+	REMAPPR_JOIN_TIME_SYNC,  /**< short-ID assigned, time-sync in progress */
+	REMAPPR_JOIN_CONFIG_CHECK, /**< time synced, awaiting the config hash */
+	REMAPPR_JOIN_CONFIG_SYNC,  /**< config mismatch, pulling the blob */
+	REMAPPR_JOIN_READY,        /**< operational — input events accepted */
+	REMAPPR_JOIN_INCOMPATIBLE, /**< no common version; IDLE until unplug (§36) */
+};
+
+/** Actions the FSM asks the glue to perform — a bitmask, since one event can
+ *  trigger several (e.g. a good HELLO assigns the short-ID and starts time-sync).
+ *  The glue should perform them in ascending bit order. */
+enum remappr_join_action {
+	REMAPPR_JOIN_ACT_NONE              = 0,
+	REMAPPR_JOIN_ACT_OPEN_AND_HELLO    = 1u << 0, /**< open port @ control baud, send HELLO */
+	REMAPPR_JOIN_ACT_ASSIGN_SHORT_ID   = 1u << 1, /**< send the assigned short-ID */
+	REMAPPR_JOIN_ACT_START_TIME_SYNC   = 1u << 2,
+	REMAPPR_JOIN_ACT_REQUEST_CONFIG_SYNC = 1u << 3,
+	REMAPPR_JOIN_ACT_MARK_READY        = 1u << 4, /**< port is READY (expect STATE_SNAPSHOT) */
+	REMAPPR_JOIN_ACT_SYNTHESIZE_RELEASES = 1u << 5, /**< release the departed subtree's keys */
+	REMAPPR_JOIN_ACT_SWAP_AND_RETRY    = 1u << 6, /**< auto-crossover: swap TX/RX, resend HELLO */
+	REMAPPR_JOIN_ACT_GO_INCOMPATIBLE   = 1u << 7, /**< report + idle, version mismatch */
+};
+
+/** Per-port join parameters (injected, const for the port's lifetime). */
+struct remappr_join_config {
+	uint32_t debounce_ms;      /**< DETECT debounce window (20–50 ms, §11) */
+	uint32_t hello_timeout_ms; /**< HELLO reply wait before crossover retry */
+	uint16_t local_proto_min;  /**< our advertised version range (§36) */
+	uint16_t local_proto_max;
+	uint16_t assign_short_id;  /**< short-ID the main assigns this node */
+	uint32_t local_config_hash; /**< current cluster config hash (§19) */
+};
+
+struct remappr_join {
+	const struct remappr_join_config *cfg;
+	enum remappr_join_state state;
+	uint32_t deadline_ms;     /**< debounce / HELLO-timeout expiry */
+	uint16_t negotiated_ver;  /**< valid once past HELLO_WAIT */
+	uint16_t short_id;        /**< assigned short-ID (== cfg->assign_short_id) */
+	bool     crossover_tried; /**< auto-crossover probe already attempted */
+};
+
+/** Initialize a port's join FSM to IDLE with the given config. */
+void remappr_join_init(struct remappr_join *j,
+		       const struct remappr_join_config *cfg);
+
+/** DETECT line change (true = node present). @return action bitmask. */
+uint32_t remappr_join_detect(struct remappr_join *j, bool asserted,
+			     uint32_t now_ms);
+
+/** A HELLO arrived from the peer. @return action bitmask. */
+uint32_t remappr_join_hello(struct remappr_join *j,
+			    const struct remappr_hello *remote, uint32_t now_ms);
+
+/** Time-sync completed (§23). @return action bitmask. */
+uint32_t remappr_join_time_synced(struct remappr_join *j, uint32_t now_ms);
+
+/** The peer's config hash (from a heartbeat). @return action bitmask. */
+uint32_t remappr_join_config_hash(struct remappr_join *j, uint32_t remote_hash,
+				  uint32_t now_ms);
+
+/** CONFIG_SYNC pull finished (§19). @return action bitmask. */
+uint32_t remappr_join_config_synced(struct remappr_join *j, uint32_t now_ms);
+
+/** Advance time — fires debounce expiry and HELLO timeouts. @return action bitmask. */
+uint32_t remappr_join_tick(struct remappr_join *j, uint32_t now_ms);
+
+/** True once the port has reached READY. */
+bool remappr_join_is_ready(const struct remappr_join *j);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
 
 zephyr_library()
-zephyr_library_sources(node_proto.c cobs.c crc.c hello.c)
+zephyr_library_sources(node_proto.c cobs.c crc.c hello.c join.c)
