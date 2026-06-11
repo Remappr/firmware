@@ -1,0 +1,20 @@
+/*
+ * remappr_proto_matrix on the Nucleo-U5A5ZJ-Q — Arduino R3 header pinout.
+ * Same logical D2..D7 layout as the nRF52840 DK; the connector abstracts the
+ * STM32 pin mapping. (STM32U5A5 is the split-architecture main MCU.)
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/arduino-header-r3.h>
+
+&kbd_matrix {
+	row-gpios =
+		<&arduino_header ARDUINO_HEADER_R3_D2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+		<&arduino_header ARDUINO_HEADER_R3_D3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+		<&arduino_header ARDUINO_HEADER_R3_D4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+	col-gpios =
+		<&arduino_header ARDUINO_HEADER_R3_D5 GPIO_ACTIVE_LOW>,
+		<&arduino_header ARDUINO_HEADER_R3_D6 GPIO_ACTIVE_LOW>,
+		<&arduino_header ARDUINO_HEADER_R3_D7 GPIO_ACTIVE_LOW>;
+};

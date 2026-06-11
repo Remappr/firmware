@@ -1,0 +1,21 @@
+# Remappr HID output subsystem (architecture plan §29).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_HID
+	bool "Remappr USB HID keyboard interface"
+	depends on REMAPPR
+	select USB_DEVICE_STACK_NEXT
+	select USBD_HID_SUPPORT
+	help
+	  Boot-protocol (6KRO) USB keyboard built on the usbd (device_next)
+	  stack. Requires a zephyr,hid-device node and a usb-device controller
+	  (zephyr_udc0) in devicetree, so enable it per-board rather than in a
+	  shared prj.conf (native_sim has no UDC).
+
+if REMAPPR_HID
+
+module = REMAPPR_HID
+module-str = Remappr HID
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_HID

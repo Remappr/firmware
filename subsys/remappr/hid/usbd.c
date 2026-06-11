@@ -1,0 +1,139 @@
+/*
+ * Remappr USB device bring-up (usbd / device_next).
+ *
+ * Adapted from Zephyr's samples/subsys/usb/common/sample_usbd_init.c, trimmed
+ * to one self-powered, remote-wakeup-capable device with HS+FS configurations.
+ * Kept private to the HID subsystem; later milestones (vendor control IF,
+ * CDC-ACM consoles, composite dongle) extend it here.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "usbd.h"
+
+#include <zephyr/usb/usbd.h>
+
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
+
+/*
+ * Development VID/PID from pid.codes (community open-hardware allocation).
+ * Replace with a project allocation before any public release.
+ */
+#define REMAPPR_USB_VID 0x1209
+#define REMAPPR_USB_PID 0x0001
+
+USBD_DEVICE_DEFINE(remappr_usbd,
+		   DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)),
+		   REMAPPR_USB_VID, REMAPPR_USB_PID);
+
+USBD_DESC_LANG_DEFINE(remappr_lang);
+USBD_DESC_MANUFACTURER_DEFINE(remappr_mfr, "Remappr");
+USBD_DESC_PRODUCT_DEFINE(remappr_product, "Remappr Keyboard");
+IF_ENABLED(CONFIG_HWINFO, (USBD_DESC_SERIAL_NUMBER_DEFINE(remappr_sn)));
+
+USBD_DESC_CONFIG_DEFINE(fs_cfg_desc, "FS Configuration");
+USBD_DESC_CONFIG_DEFINE(hs_cfg_desc, "HS Configuration");
+
+static const uint8_t attributes = USB_SCD_SELF_POWERED | USB_SCD_REMOTE_WAKEUP;
+
+USBD_CONFIGURATION_DEFINE(remappr_fs_config, attributes, 250, &fs_cfg_desc);
+USBD_CONFIGURATION_DEFINE(remappr_hs_config, attributes, 250, &hs_cfg_desc);
+
+static int add_descriptors(void)
+{
+	int err;
+
+	err = usbd_add_descriptor(&remappr_usbd, &remappr_lang);
+	if (err) {
+		LOG_ERR("Failed to add language descriptor (%d)", err);
+		return err;
+	}
+
+	err = usbd_add_descriptor(&remappr_usbd, &remappr_mfr);
+	if (err) {
+		LOG_ERR("Failed to add manufacturer descriptor (%d)", err);
+		return err;
+	}
+
+	err = usbd_add_descriptor(&remappr_usbd, &remappr_product);
+	if (err) {
+		LOG_ERR("Failed to add product descriptor (%d)", err);
+		return err;
+	}
+
+	IF_ENABLED(CONFIG_HWINFO, (
+		err = usbd_add_descriptor(&remappr_usbd, &remappr_sn);
+		if (err) {
+			LOG_ERR("Failed to add serial number descriptor (%d)", err);
+			return err;
+		}
+	))
+
+	return 0;
+}
+
+static int register_config(enum usbd_speed speed,
+			   struct usbd_config_node *config)
+{
+	int err;
+
+	err = usbd_add_configuration(&remappr_usbd, speed, config);
+	if (err) {
+		LOG_ERR("Failed to add %s configuration (%d)",
+			speed == USBD_SPEED_HS ? "HS" : "FS", err);
+		return err;
+	}
+
+	err = usbd_register_all_classes(&remappr_usbd, speed, 1, NULL);
+	if (err) {
+		LOG_ERR("Failed to register classes (%d)", err);
+		return err;
+	}
+
+	/* Single-function HID device: class info comes from the interface. */
+	usbd_device_set_code_triple(&remappr_usbd, speed, 0, 0, 0);
+
+	return 0;
+}
+
+struct usbd_context *remappr_usbd_init_device(usbd_msg_cb_t msg_cb)
+{
+	int err;
+
+	err = add_descriptors();
+	if (err) {
+		return NULL;
+	}
+
+	if (USBD_SUPPORTS_HIGH_SPEED &&
+	    usbd_caps_speed(&remappr_usbd) == USBD_SPEED_HS) {
+		err = register_config(USBD_SPEED_HS, &remappr_hs_config);
+		if (err) {
+			return NULL;
+		}
+	}
+
+	err = register_config(USBD_SPEED_FS, &remappr_fs_config);
+	if (err) {
+		return NULL;
+	}
+
+	usbd_self_powered(&remappr_usbd, attributes & USB_SCD_SELF_POWERED);
+
+	if (msg_cb != NULL) {
+		err = usbd_msg_register_cb(&remappr_usbd, msg_cb);
+		if (err) {
+			LOG_ERR("Failed to register message callback (%d)", err);
+			return NULL;
+		}
+	}
+
+	err = usbd_init(&remappr_usbd);
+	if (err) {
+		LOG_ERR("Failed to initialize USB device (%d)", err);
+		return NULL;
+	}
+
+	return &remappr_usbd;
+}

@@ -1,0 +1,11 @@
+# Defaults applied when the remappr_proto_matrix shield is selected.
+# SPDX-License-Identifier: Apache-2.0
+
+if SHIELD_REMAPPR_PROTO_MATRIX
+
+# The matrix and keymap drivers auto-enable from devicetree (default y,
+# depends on DT_HAS_*), but the input subsystem itself must be on.
+config INPUT
+	default y
+
+endif # SHIELD_REMAPPR_PROTO_MATRIX

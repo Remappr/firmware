@@ -2324,6 +2324,40 @@ tools/flashing_tool          → west runners + scripts/
 tools/simulators             → tools/cluster_sim + native_sim builds
 ```
 
+### `boards/` policy — in-tree, one folder per board
+
+*v2 note: settled after M1. Two recurring questions answered once.*
+
+**Boards stay in this repo — not a separate board-support repo.** Board files are
+tightly coupled to the apps, drivers and DTS bindings that live here: a pin change touches
+the board overlay, the matrix shield, and sometimes a driver in the same commit. Keeping
+them in-tree makes those changes atomic and single-PR, and avoids west-pin skew between a
+firmware repo and a board repo. `board_root: .` (in `zephyr/module.yml`) already points
+Zephyr at this tree. A separate board repo only pays off when the same boards are shared
+across *independent* firmware repos — not Remappr's case (one product family, one tree).
+
+**Each board and each shield is its own folder — this is mandatory under Zephyr HWMv2,
+not a style choice.** A board folder carries `board.yml`, `<board>.dts`, `Kconfig`,
+`<board>_defconfig`; a shield folder carries `Kconfig.shield`, `Kconfig.defconfig`, and the
+`<shield>.overlay`:
+
+```text
+boards/
+├── shields/
+│   └── remappr_proto_matrix/     # M1: hand-wired devkit matrix (built and used now)
+│         Kconfig.shield  Kconfig.defconfig  remappr_proto_matrix.overlay
+└── remappr/                      # custom-PCB phase only (post-M3) — empty until then
+    ├── remappr_kb_v1/            #   board.yml, remappr_kb_v1.dts, _defconfig, Kconfig
+    ├── remappr_mouse_v1/
+    └── remappr_dongle_v1/
+```
+
+Through M1–M7 the targets are upstream Zephyr devkits (`nrf54lm20dk`, `nrf54l15dk`,
+`nucleo_u5a5zj_q`, `nrf52840dongle`) plus our shields, so `boards/remappr/` stays empty
+until custom silicon exists. Shields applied in a sysbuild build must be scoped to the
+application image (`-D<image>_SHIELD=...`); a global `-DSHIELD=` leaks the shield's
+devicetree into the MCUboot image, which has no `INPUT` subsystem and fails to configure.
+
 ---
 
 ## 31. Zephyr Subsystem Map
@@ -2632,10 +2666,27 @@ Tooling is a continuous track from here on — there is no "tooling phase".
 ### M1 — Typing on a Devkit
 
 ```text
-- nRF54LM20-DK + hand-wired matrix (remappr_proto_matrix shield)
+- hand-wired 3x3 matrix (remappr_proto_matrix shield)
 - Zephyr input subsystem (gpio-kbd-matrix), fixed keymap, USB HID boot+NKRO
 - First win: it types.
 ```
+
+*v2 note (implemented): M1 runs on whatever FS-USB devkit is on hand, not just
+the nRF54LM20-DK. The proto-matrix shield is board-agnostic — the matrix node and
+keymap live in the base overlay; each board supplies the pins in
+`boards/<board>.overlay`. Supported today:*
+
+| Board (`-b`) | Connector | USB | Bootloader | Tier | Role |
+|---|---|---|---|---|---|
+| `nrf52840dk/nrf52840` | arduino_header (D2–D7) | FS | plain (no MCUboot) | A / 1 kHz | **primary M1 test board** |
+| `nucleo_u5a5zj_q` | arduino_header (D2–D7) | HS | plain | A/B | split-arch main MCU (STM32U5A5) |
+| `nrf54lm20dk/nrf54lm20a/cpuapp` | nordic_expansion_header | HS | MCUboot + frozen flash map | A/B | product single-chip baseline |
+
+*Build with `-Dkeyboard_node_SHIELD=remappr_proto_matrix` (image-scoped — a global
+`-DSHIELD` leaks the matrix into the MCUboot image). Borrowed test devkits build
+plain (single hex, `west flash`); MCUboot + the frozen config_a/b/coredump map
+apply only to product silicon. The nRF52840 dongle is an M7 target (no expansion
+header, no matrix) — not an M1 typing board.*
 
 ### M2 — Behavior Engine
 

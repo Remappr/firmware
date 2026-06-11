@@ -70,6 +70,28 @@ jobs:
           test -f build/kbd-lm20/mcuboot/zephyr/zephyr.hex
           test -f build/kbd-lm20/keyboard_node/zephyr/zephyr.signed.bin
 
+      - name: Build keyboard_node (nrf54lm20dk + proto matrix shield, M1)
+        # Shield scoped to the app image (-D<image>_SHIELD); a global -DSHIELD
+        # leaks the matrix into the MCUboot image, which has no INPUT subsystem.
+        run: |
+          west build -p always -b nrf54lm20dk/nrf54lm20a/cpuapp remappr-firmware/app/keyboard_node \
+            -d build/kbd-lm20-matrix -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
+          test -f build/kbd-lm20-matrix/keyboard_node/zephyr/zephyr.signed.bin
+
+      - name: Build keyboard_node (nrf52840dk + proto matrix shield, M1 test board)
+        # Available-hardware M1 target: FS USB, Tier A, plain build (no MCUboot).
+        run: |
+          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/keyboard_node \
+            -d build/kbd-52840 -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
+          test -f build/kbd-52840/keyboard_node/zephyr/zephyr.hex
+
+      - name: Build keyboard_node (nucleo_u5a5zj_q + proto matrix shield, M1 test board)
+        # STM32U5A5 = split-architecture main MCU; HS USB, arduino_header matrix.
+        run: |
+          west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
+            -d build/kbd-u5a5 -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
+          test -f build/kbd-u5a5/keyboard_node/zephyr/zephyr.hex
+
       - name: Build mouse (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/mouse -d build/mouse-native
 
@@ -79,4 +101,5 @@ jobs:
       - name: Build radio_coprocessor (nrf54l15dk)
         run: west build -p always -b nrf54l15dk/nrf54l15/cpuapp remappr-firmware/app/radio_coprocessor -d build/radio-l15
 
-      # Twister test suites land with M2 (behavior engine); job added then.
+      - name: Run twister unit tests (native_sim)
+        run: west twister -T remappr-firmware/tests -p native_sim --inline-logs

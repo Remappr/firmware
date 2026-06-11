@@ -1,0 +1,21 @@
+/*
+ * remappr_proto_matrix on the nRF54LM20 DK — Nordic expansion header pinout.
+ *
+ *   rows: hdr 16/17/18 -> P2.00 / P2.01 / P2.02   (inputs, pull-up, active-low)
+ *   cols: hdr 12/13/14 -> P1.07 / P1.06 / P1.05   (outputs, active-low strobe)
+ * Clear of the DK LEDs (P1.22/25/27/28), buttons (P1.26/09/08, P0.05) and the
+ * QSPI flash CS (P2.05).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&kbd_matrix {
+	row-gpios =
+		<&nordic_expansion_header 16 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+		<&nordic_expansion_header 17 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+		<&nordic_expansion_header 18 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+	col-gpios =
+		<&nordic_expansion_header 12 GPIO_ACTIVE_LOW>,
+		<&nordic_expansion_header 13 GPIO_ACTIVE_LOW>,
+		<&nordic_expansion_header 14 GPIO_ACTIVE_LOW>;
+};

@@ -1,0 +1,43 @@
+/*
+ * Remappr proto matrix shield — M1 "it types" devkit hardware.
+ *
+ * A hand-wired 3x3 keyboard matrix read by the Zephyr input subsystem
+ * (gpio-kbd-matrix -> input-keymap). No Remappr code in the scan path yet; the
+ * behavior engine (M2) slots in between keymap and HID.
+ *
+ * This base overlay is board-agnostic: it declares the matrix node and the
+ * fixed keymap but NOT the GPIOs. Each supported board supplies row-gpios /
+ * col-gpios in boards/<board>.overlay (arduino_header for the nRF52840 DK and
+ * Nucleo-U5A5; nordic_expansion_header for the nRF54LM20 DK). Wire each switch
+ * between one row line and one col line.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/input/keymap.h>
+
+/ {
+	kbd_matrix: kbd-matrix {
+		compatible = "gpio-kbd-matrix";
+		no-ghostkey-check;
+		/* row-gpios / col-gpios: see boards/<board>.overlay */
+
+		keymap {
+			compatible = "input-keymap";
+			keymap = <
+				MATRIX_KEY(0, 0, INPUT_KEY_Q)
+				MATRIX_KEY(0, 1, INPUT_KEY_W)
+				MATRIX_KEY(0, 2, INPUT_KEY_E)
+				MATRIX_KEY(1, 0, INPUT_KEY_A)
+				MATRIX_KEY(1, 1, INPUT_KEY_S)
+				MATRIX_KEY(1, 2, INPUT_KEY_D)
+				MATRIX_KEY(2, 0, INPUT_KEY_Z)
+				MATRIX_KEY(2, 1, INPUT_KEY_X)
+				MATRIX_KEY(2, 2, INPUT_KEY_C)
+			>;
+			row-size = <3>;
+			col-size = <3>;
+		};
+	};
+};
