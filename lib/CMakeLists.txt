@@ -11,3 +11,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_BLOB config_blob)
 
 # Dual-slot config storage logic (pure C, native_sim-tested) — §19.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_STORE config_store)
+
+# Node-bus wire codec: COBS framing, CRC, INPUT_EVENT/CONTROL serde
+# (pure C, native_sim-tested + fuzzed) — §11/§12.
+add_subdirectory_ifdef(CONFIG_REMAPPR_NODE_PROTO node_proto)

@@ -26,6 +26,7 @@ endchoice
 rsource "lib/behavior/Kconfig"
 rsource "lib/config_blob/Kconfig"
 rsource "lib/config_store/Kconfig"
+rsource "lib/node_proto/Kconfig"
 rsource "subsys/remappr/config_store/Kconfig"
 rsource "subsys/remappr/control/Kconfig"
 rsource "subsys/remappr/hid/Kconfig"
