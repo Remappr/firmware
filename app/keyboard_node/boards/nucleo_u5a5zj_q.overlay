@@ -1,0 +1,24 @@
+/*
+ * keyboard_node on the Nucleo-U5A5ZJ-Q — M1 typing test on the STM32U5A5
+ * (split-architecture main MCU). Stock flash map, plain build (no MCUboot);
+ * the frozen Remappr flash map lives only on product silicon.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	/*
+	 * Keyboard HID interface (architecture plan §29, IF0). Boot-capable
+	 * (6KRO, 8 B) and NKRO in report protocol: the 16 B NKRO report sizes
+	 * the IN endpoint. 1 ms IN polling (1 kHz tier).
+	 */
+	hid_kbd: hid_kbd {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard";
+		protocol-code = "keyboard";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
+		out-report-size = <1>;
+		out-polling-period-us = <1000>;
+	};
+};
