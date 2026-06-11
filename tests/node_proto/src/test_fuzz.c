@@ -15,6 +15,7 @@
 #include <remappr/node_proto.h>
 #include <remappr/node_election.h>
 #include <remappr/node_timesync.h>
+#include <remappr/config_sync.h>
 
 static uint32_t rng_state;
 
@@ -230,6 +231,34 @@ ZTEST(node_proto_fuzz, test_sync_decode_arbitrary)
 		zassert_true(rs == REMAPPR_NP_OK || rs == REMAPPR_NP_ETOOSHORT ||
 				     rs == REMAPPR_NP_EINVAL,
 			     "unexpected sync_resp rc %d", rs);
+	}
+}
+
+ZTEST(node_proto_fuzz, test_cfgsync_decode_arbitrary)
+{
+	rng_state = 0xc0f165e7u;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t in[64];
+		struct remappr_cfgsync_req req;
+		struct remappr_cfgsync_chunk chunk;
+		size_t n = rnd() % (sizeof(in) + 1);
+
+		fill_random(in, n);
+		int rq = remappr_cfgsync_req_decode(in, n, &req);
+		int rc = remappr_cfgsync_chunk_decode(in, n, &chunk);
+
+		zassert_true(rq == REMAPPR_NP_OK || rq == REMAPPR_NP_ETOOSHORT ||
+				     rq == REMAPPR_NP_EINVAL,
+			     "unexpected cfgsync_req rc %d", rq);
+		zassert_true(rc < 0 || rc == REMAPPR_NP_OK,
+			     "unexpected cfgsync_chunk rc %d", rc);
+		if (rc == REMAPPR_NP_OK) {
+			zassert_true(chunk.len <= REMAPPR_CFGSYNC_CHUNK_MAX_DATA,
+				     "chunk len out of range");
+			zassert_true((uint64_t)chunk.offset + chunk.len <=
+					     chunk.total_len,
+				     "chunk overruns declared blob");
+		}
 	}
 }
 
