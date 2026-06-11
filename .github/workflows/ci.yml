@@ -101,4 +101,5 @@ jobs:
       - name: Build radio_coprocessor (nrf54l15dk)
         run: west build -p always -b nrf54l15dk/nrf54l15/cpuapp remappr-firmware/app/radio_coprocessor -d build/radio-l15
 
-      # Twister test suites land with M2 (behavior engine); job added then.
+      - name: Run twister unit tests (native_sim)
+        run: west twister -T remappr-firmware/tests -p native_sim --inline-logs

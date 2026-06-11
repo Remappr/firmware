@@ -14,25 +14,18 @@
 #include "usbd.h"
 
 #include <remappr/hid.h>
+#include <remappr/hid_report.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
-#include <zephyr/sys/util.h>
 #include <zephyr/usb/usbd.h>
 #include <zephyr/usb/class/usbd_hid.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_DECLARE(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
-/* NKRO report: [modifiers:1][bitmap:15] = 16 bytes; bitmap covers usages 0..119. */
-#define NKRO_BITMAP_BYTES 15
-#define NKRO_REPORT_LEN   (1 + NKRO_BITMAP_BYTES)
-
-/* Boot report: [modifiers][reserved][6 usages] = 8 bytes. */
-#define BOOT_REPORT_LEN   8
-#define BOOT_KEY_SLOTS    6
-
-#define REPORT_BUF_LEN    NKRO_REPORT_LEN
+/* Report buffer is sized for the larger (NKRO) report; boot uses a prefix. */
+#define REPORT_BUF_LEN    REMAPPR_KBD_NKRO_LEN
 
 /*
  * NKRO keyboard report descriptor: a modifier byte followed by a bitmap of
@@ -71,8 +64,7 @@ static atomic_t iface_ready;
 static atomic_t protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
 
 /* Keyboard state, owned by the caller's thread (single writer). */
-static uint8_t kbd_modifiers;
-static uint8_t kbd_bitmap[NKRO_BITMAP_BYTES];
+static struct remappr_kbd_state kbd_state;
 
 static void kbd_iface_ready(const struct device *dev, const bool ready)
 {
@@ -178,62 +170,26 @@ bool remappr_hid_ready(void)
 
 void remappr_hid_set_key(uint8_t usage, bool pressed)
 {
-	if (usage == 0U || usage > REMAPPR_HID_USAGE_MAX) {
-		return;
-	}
-
-	if (pressed) {
-		kbd_bitmap[usage / 8U] |= BIT(usage % 8U);
-	} else {
-		kbd_bitmap[usage / 8U] &= ~BIT(usage % 8U);
-	}
+	remappr_kbd_set_key(&kbd_state, usage, pressed);
 }
 
 void remappr_hid_set_modifiers(uint8_t modifiers)
 {
-	kbd_modifiers = modifiers;
-}
-
-static uint16_t build_boot_report(uint8_t *buf)
-{
-	uint8_t slot = 0;
-
-	memset(buf, 0, BOOT_REPORT_LEN);
-	buf[0] = kbd_modifiers;
-
-	for (uint16_t usage = 0; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-		if (kbd_bitmap[usage / 8U] & BIT(usage % 8U)) {
-			if (slot >= BOOT_KEY_SLOTS) {
-				/* Too many keys for boot 6KRO: ErrorRollOver. */
-				memset(&buf[2], 0x01, BOOT_KEY_SLOTS);
-				break;
-			}
-			buf[2 + slot++] = (uint8_t)usage;
-		}
-	}
-
-	return BOOT_REPORT_LEN;
-}
-
-static uint16_t build_nkro_report(uint8_t *buf)
-{
-	buf[0] = kbd_modifiers;
-	memcpy(&buf[1], kbd_bitmap, NKRO_BITMAP_BYTES);
-	return NKRO_REPORT_LEN;
+	remappr_kbd_set_modifiers(&kbd_state, modifiers);
 }
 
 int remappr_hid_submit(void)
 {
-	uint16_t len;
+	size_t len;
 
 	if (!remappr_hid_ready()) {
 		return -EAGAIN;
 	}
 
 	if (atomic_get(&protocol) == HID_PROTOCOL_BOOT) {
-		len = build_boot_report(report_buf);
+		len = remappr_kbd_build_boot(&kbd_state, report_buf);
 	} else {
-		len = build_nkro_report(report_buf);
+		len = remappr_kbd_build_nkro(&kbd_state, report_buf);
 	}
 
 	return hid_device_submit_report(hid_dev, len, report_buf);
