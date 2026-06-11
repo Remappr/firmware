@@ -11,6 +11,8 @@ target_sources(app PRIVATE
 	src/test_control.c
 	src/test_hello.c
 	src/test_join.c
+	src/test_forward.c
+	src/test_txqueue.c
 	src/test_fuzz.c
 	src/test_golden.c
 )
