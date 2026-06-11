@@ -25,4 +25,11 @@ static const uint8_t golden_ctrl_frame[] = {
 };
 #define GOLDEN_CTRL_FRAME_LEN 22
 
+/* HELLO payload: proto[1,1] caps=RGB|BATTERY|ENCODER port=2 baud=4M uid=DEADBEEF */
+static const uint8_t golden_hello_payload[] = {
+	0x01, 0x00, 0x01, 0x00, 0x16, 0x00, 0x00, 0x00, 0x02,
+	0x00, 0x09, 0x3D, 0x00, 0x04, 0xDE, 0xAD, 0xBE, 0xEF
+};
+#define GOLDEN_HELLO_PAYLOAD_LEN 18
+
 #endif /* REMAPPR_TEST_GOLDEN_FRAMES_H_ */

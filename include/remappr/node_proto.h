@@ -106,6 +106,7 @@ enum remappr_node_proto_err {
 	REMAPPR_NP_ECRC        = -4, /* CRC mismatch */
 	REMAPPR_NP_ETOOSHORT   = -5, /* fewer bytes than the record needs */
 	REMAPPR_NP_ETOOLONG    = -6, /* CONTROL payload exceeds the cap */
+	REMAPPR_NP_EVERSION    = -7, /* no common protocol version (§36) */
 };
 
 /* ==========================================================================
@@ -235,6 +236,62 @@ int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
 			 uint8_t *scratch, size_t scratch_cap,
 			 struct remappr_ctrl_header *h,
 			 const uint8_t **out_payload);
+
+/* ==========================================================================
+ * HELLO payload + protocol-version negotiation, §12/§36
+ * ========================================================================== */
+
+/** Node-bus wire-protocol version this build speaks. Bump on any wire change;
+ *  HELLO advertises [min, max] and peers negotiate the highest common value. */
+#define REMAPPR_NODE_PROTO_VERSION 1
+
+/** Largest hardware UID carried in HELLO (hwinfo device IDs fit in 16 bytes). */
+#define REMAPPR_HELLO_UID_MAX 16
+
+/** Fixed part of the HELLO payload, before the variable-length UID. */
+#define REMAPPR_HELLO_WIRE_MIN 14
+
+/** Node capability bits (HELLO.caps). Append only — frozen wire constants. */
+enum remappr_node_cap {
+	REMAPPR_CAP_DISPLAY = 1u << 0,
+	REMAPPR_CAP_RGB     = 1u << 1,
+	REMAPPR_CAP_BATTERY = 1u << 2,
+	REMAPPR_CAP_HAPTICS = 1u << 3,
+	REMAPPR_CAP_ENCODER = 1u << 4,
+	REMAPPR_CAP_POINTER = 1u << 5,
+};
+
+/** Decoded HELLO payload (host representation — not the wire layout). Carried
+ *  as the payload of a CONTROL frame of type REMAPPR_PKT_HELLO. */
+struct remappr_hello {
+	uint16_t proto_min;   /**< lowest wire version the node accepts */
+	uint16_t proto_max;   /**< highest wire version the node accepts */
+	uint32_t caps;        /**< OR of enum remappr_node_cap */
+	uint8_t  port_count;  /**< number of node-bus ports on this node */
+	uint32_t max_baud;    /**< highest UART baud the node supports (bps) */
+	uint8_t  uid_len;     /**< UID length, <= REMAPPR_HELLO_UID_MAX */
+	uint8_t  uid[REMAPPR_HELLO_UID_MAX]; /**< hardware unique id */
+};
+
+/**
+ * Serialize @p hello into a CONTROL payload buffer @p out (suitable to pass to
+ * remappr_ctrl_frame with type REMAPPR_PKT_HELLO). @return payload length
+ * (REMAPPR_HELLO_WIRE_MIN + uid_len) or negative err.
+ */
+int remappr_hello_encode(const struct remappr_hello *hello,
+			 uint8_t *out, size_t out_cap);
+
+/** Deserialize a HELLO payload (@p in, @p len) into @p hello. */
+int remappr_hello_decode(const uint8_t *in, size_t len,
+			 struct remappr_hello *hello);
+
+/**
+ * Negotiate the highest wire version common to a local [min,max] and a remote
+ * [min,max] (§36). @return the negotiated version (> 0), or REMAPPR_NP_EVERSION
+ * if the ranges do not overlap (caller must then go IDLE, never half-work).
+ */
+int remappr_proto_negotiate(uint16_t local_min, uint16_t local_max,
+			    uint16_t remote_min, uint16_t remote_max);
 
 #ifdef __cplusplus
 }
