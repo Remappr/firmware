@@ -1,0 +1,166 @@
+/*
+ * Test-only blob encoder: assembles a config blob in memory so the decoder and
+ * validator can be exercised without the (not-yet-built) TypeScript compiler.
+ * Mirrors the wire layout documented in lib/config_blob/keymap_decode.c.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_TEST_BLOB_BUILDER_H_
+#define REMAPPR_TEST_BLOB_BUILDER_H_
+
+#include <remappr/config_blob.h>
+#include <string.h>
+
+#define BB_CAP 4096
+
+struct bb {
+	uint8_t  buf[BB_CAP];
+	uint32_t len;       /* bytes written so far (header + body)        */
+	uint32_t tlen_off;  /* offset of the open table's length field      */
+};
+
+static inline void bb_put8(struct bb *b, uint8_t v)
+{
+	b->buf[b->len++] = v;
+}
+
+static inline void bb_put16(struct bb *b, uint16_t v)
+{
+	bb_put8(b, (uint8_t)(v & 0xFF));
+	bb_put8(b, (uint8_t)(v >> 8));
+}
+
+static inline void bb_put32(struct bb *b, uint32_t v)
+{
+	bb_put16(b, (uint16_t)(v & 0xFFFF));
+	bb_put16(b, (uint16_t)(v >> 16));
+}
+
+static inline void bb_patch32(struct bb *b, uint32_t off, uint32_t v)
+{
+	b->buf[off]     = (uint8_t)(v & 0xFF);
+	b->buf[off + 1] = (uint8_t)((v >> 8) & 0xFF);
+	b->buf[off + 2] = (uint8_t)((v >> 16) & 0xFF);
+	b->buf[off + 3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+/* Reserve the 20-byte header; body follows. */
+static inline void bb_init(struct bb *b)
+{
+	memset(b, 0, sizeof(*b));
+	b->len = REMAPPR_BLOB_HEADER_LEN;
+}
+
+static inline void bb_table_begin(struct bb *b, uint16_t id, uint16_t ver)
+{
+	bb_put16(b, id);
+	bb_put16(b, ver);
+	b->tlen_off = b->len;
+	bb_put32(b, 0); /* patched in bb_table_end */
+}
+
+static inline void bb_table_end(struct bb *b)
+{
+	uint32_t plen = b->len - (b->tlen_off + 4U);
+
+	bb_patch32(b, b->tlen_off, plen);
+}
+
+/* Write the header (magic, versions, body_len, CRC32 of the body). */
+static inline void bb_finalize(struct bb *b, uint16_t schema_ver,
+			       uint16_t min_reader, uint32_t config_ver)
+{
+	uint32_t body_len = b->len - REMAPPR_BLOB_HEADER_LEN;
+
+	bb_patch32(b, 0, REMAPPR_BLOB_MAGIC);
+	b->buf[4] = (uint8_t)(schema_ver & 0xFF);
+	b->buf[5] = (uint8_t)(schema_ver >> 8);
+	b->buf[6] = (uint8_t)(min_reader & 0xFF);
+	b->buf[7] = (uint8_t)(min_reader >> 8);
+	bb_patch32(b, 8, config_ver);
+	bb_patch32(b, 12, body_len);
+	bb_patch32(b, 16, remappr_crc32(&b->buf[REMAPPR_BLOB_HEADER_LEN], body_len));
+}
+
+/* ---- table payload helpers ----------------------------------------------- */
+
+/* LAYER table: dimensions + global defaults (§20 "defaults" block). */
+static inline void bb_layer(struct bb *b, uint16_t num_layers,
+			    uint16_t num_positions, uint16_t default_term_ms,
+			    uint16_t release_debounce_ms)
+{
+	bb_table_begin(b, REMAPPR_TBL_LAYER, 1);
+	bb_put16(b, num_layers);
+	bb_put16(b, num_positions);
+	bb_put16(b, default_term_ms);
+	bb_put16(b, release_debounce_ms);
+	bb_table_end(b);
+}
+
+/* One 16-byte BEHAVIOR record (call between bb_behaviors_begin/end). */
+static inline void bb_behavior(struct bb *b, uint8_t type, uint8_t flavor,
+			       uint8_t flags, uint16_t tap, uint16_t hold,
+			       uint16_t term, uint16_t quick, uint16_t prior)
+{
+	bb_put8(b, type);
+	bb_put8(b, flavor);
+	bb_put8(b, flags);
+	bb_put8(b, 0); /* pad */
+	bb_put16(b, tap);
+	bb_put16(b, hold);
+	bb_put16(b, term);
+	bb_put16(b, quick);
+	bb_put16(b, prior);
+	bb_put16(b, 0); /* reserved */
+}
+
+static inline uint32_t bb_behaviors_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_BEHAVIOR, 1);
+	bb_put16(b, count);
+	return b->len;
+}
+
+static inline void bb_behaviors_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* BINDING table: num_cells behavior indices, layer-major. */
+static inline void bb_bindings(struct bb *b, const uint16_t *idx, uint32_t n)
+{
+	bb_table_begin(b, REMAPPR_TBL_BINDING, 1);
+	for (uint32_t i = 0; i < n; i++) {
+		bb_put16(b, idx[i]);
+	}
+	bb_table_end(b);
+}
+
+/* COMBO table: bb_combos_begin, then bb_combo per entry, then bb_combos_end. */
+static inline void bb_combos_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_COMBO, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_combo(struct bb *b, const uint16_t *positions,
+			    uint16_t num_positions, uint16_t timeout_ms,
+			    uint8_t layer, uint16_t out_behavior_idx)
+{
+	bb_put16(b, num_positions);
+	bb_put16(b, timeout_ms);
+	bb_put8(b, layer);
+	bb_put8(b, 0); /* pad */
+	bb_put16(b, out_behavior_idx);
+	for (uint16_t i = 0; i < num_positions; i++) {
+		bb_put16(b, positions[i]);
+	}
+}
+
+static inline void bb_combos_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+#endif /* REMAPPR_TEST_BLOB_BUILDER_H_ */

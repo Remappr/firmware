@@ -1,0 +1,194 @@
+/*
+ * Keymap decode suite: BEHAVIOR/LAYER/BINDING/COMBO tables expand into engine
+ * structs, and the final gate rejects out-of-range references, oversized
+ * counts, missing required tables and unsupported table versions (§21).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "blob_builder.h"
+#include <zephyr/ztest.h>
+
+#define U_A 0x04
+#define U_B 0x05
+#define U_C 0x06
+#define U_ESC 0x29
+
+static struct remappr_behavior g_behaviors[16];
+static struct remappr_behavior g_cells[64];
+static struct remappr_combo g_combos[8];
+static uint16_t g_combo_pos[32];
+
+static const struct remappr_config_pools pools = {
+	.behaviors = g_behaviors,
+	.behaviors_cap = 16,
+	.cells = g_cells,
+	.cells_cap = 64,
+	.combos = g_combos,
+	.combos_cap = 8,
+	.combo_positions = g_combo_pos,
+	.combo_positions_cap = 32,
+};
+
+/*
+ * 2 layers × 3 positions. Behaviors: 0=KEY A, 1=KEY B, 2=MOD_TAP(C,LSHIFT),
+ * 3=ESC (combo output). Bindings layer-major.
+ */
+static void build_full(struct bb *b)
+{
+	static const uint16_t binds[6] = {
+		2, 0, 1,   /* layer 0: MT, A, B   */
+		0, 0, 0,   /* layer 1: A, A, A    */
+	};
+	static const uint16_t combo_keys[2] = {1, 2};
+
+	bb_init(b);
+	bb_layer(b, 2, 3, 200, 0);
+
+	bb_behaviors_begin(b, 4);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_B, 0, 0, 0, 0);
+	bb_behavior(b, REMAPPR_BH_MOD_TAP, REMAPPR_TH_BALANCED, 0, U_C,
+		    REMAPPR_MOD_LSHIFT, 180, 120, 100);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_ESC, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+
+	bb_bindings(b, binds, 6);
+
+	bb_combos_begin(b, 1);
+	bb_combo(b, combo_keys, 2, 40, REMAPPR_COMBO_ANY_LAYER, 3);
+	bb_combos_end(b);
+
+	bb_finalize(b, 2, 1, 7);
+}
+
+ZTEST(blob_decode, test_decode_full)
+{
+	struct bb b;
+	struct remappr_keymap km;
+
+	build_full(&b);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_OK);
+
+	zassert_equal(km.num_layers, 2);
+	zassert_equal(km.num_positions, 3);
+
+	/* layer 0, pos 0 = MOD_TAP balanced (C / shift). */
+	const struct remappr_behavior *mt =
+		remappr_keymap_cell(&km, 0, 0);
+	zassert_equal(mt->type, REMAPPR_BH_MOD_TAP);
+	zassert_equal(mt->flavor, REMAPPR_TH_BALANCED);
+	zassert_equal(mt->tap, U_C);
+	zassert_equal(mt->hold, REMAPPR_MOD_LSHIFT);
+	zassert_equal(mt->tapping_term_ms, 180);
+	zassert_equal(mt->quick_tap_ms, 120);
+	zassert_equal(mt->require_prior_idle_ms, 100);
+
+	zassert_equal(remappr_keymap_cell(&km, 0, 1)->tap, U_A);
+	zassert_equal(remappr_keymap_cell(&km, 0, 2)->tap, U_B);
+	zassert_equal(remappr_keymap_cell(&km, 1, 0)->tap, U_A);
+
+	/* combo: keys {1,2} -> ESC. */
+	zassert_equal(km.num_combos, 1);
+	zassert_equal(km.combos[0].num_positions, 2);
+	zassert_equal(km.combos[0].positions[0], 1);
+	zassert_equal(km.combos[0].positions[1], 2);
+	zassert_equal(km.combos[0].timeout_ms, 40);
+	zassert_equal(km.combos[0].output.tap, U_ESC);
+}
+
+ZTEST(blob_decode, test_missing_layer_table)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	static const uint16_t idx[2] = {0, 0};
+
+	bb_init(&b);
+	bb_behaviors_begin(&b, 1);
+	bb_behavior(&b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(&b);
+	bb_bindings(&b, idx, 2);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_MISSING);
+}
+
+ZTEST(blob_decode, test_binding_out_of_range_reference)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	static const uint16_t idx[2] = {0, 5}; /* 5 >= num_behaviors(1) */
+
+	bb_init(&b);
+	bb_layer(&b, 1, 2, 200, 0);
+	bb_behaviors_begin(&b, 1);
+	bb_behavior(&b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(&b);
+	bb_bindings(&b, idx, 2);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_REFERENCE);
+}
+
+ZTEST(blob_decode, test_binding_wrong_cell_count)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	static const uint16_t idx[3] = {0, 0, 0}; /* declares 1x2 but gives 3 */
+
+	bb_init(&b);
+	bb_layer(&b, 1, 2, 200, 0);
+	bb_behaviors_begin(&b, 1);
+	bb_behavior(&b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(&b);
+	bb_bindings(&b, idx, 3);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
+}
+
+ZTEST(blob_decode, test_cells_exceed_pool)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	/* 10 layers * 10 positions = 100 cells > cells_cap (64). */
+	static uint16_t idx[100];
+
+	bb_init(&b);
+	bb_layer(&b, 10, 10, 200, 0);
+	bb_behaviors_begin(&b, 1);
+	bb_behavior(&b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(&b);
+	bb_bindings(&b, idx, 100);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_BOUNDS);
+}
+
+ZTEST(blob_decode, test_unsupported_table_version)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	static const uint16_t idx[2] = {0, 0};
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_LAYER, 99); /* future version */
+	bb_put16(&b, 1);
+	bb_put16(&b, 2);
+	bb_table_end(&b);
+	bb_behaviors_begin(&b, 1);
+	bb_behavior(&b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(&b);
+	bb_bindings(&b, idx, 2);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
+ZTEST_SUITE(blob_decode, NULL, NULL, NULL, NULL, NULL);
