@@ -90,10 +90,68 @@ INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
 
 #include <remappr/behavior.h>
 
-/* Pass-through keymap: position -> plain KEY behavior (built once at boot). */
+/* Built-in fallback keymap: position -> plain KEY behavior. Used when no valid
+ * stored config is present — the keyboard always types (§24). */
 static struct remappr_behavior eng_cells[KB_NUM_POSITIONS];
 static struct remappr_keymap eng_keymap;
 static struct remappr_engine engine;
+
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+
+#include <remappr/config_store.h>
+#include <remappr/config_blob.h>
+
+/* Decode storage for an app-pushed config blob (§19). Sized for a
+ * single-keyboard config; the active blob is held in cfg_scratch. */
+#define CFG_SCRATCH_BYTES 8192
+static struct remappr_config_store cfg_store;
+static uint8_t cfg_scratch[CFG_SCRATCH_BYTES];
+static struct remappr_behavior cfg_behaviors[128];
+static struct remappr_behavior cfg_cells[256];
+static struct remappr_combo cfg_combos[32];
+static uint16_t cfg_combo_pos[128];
+static struct remappr_keymap cfg_keymap;
+static const struct remappr_config_pools cfg_pools = {
+	.behaviors = cfg_behaviors, .behaviors_cap = ARRAY_SIZE(cfg_behaviors),
+	.cells = cfg_cells, .cells_cap = ARRAY_SIZE(cfg_cells),
+	.combos = cfg_combos, .combos_cap = ARRAY_SIZE(cfg_combos),
+	.combo_positions = cfg_combo_pos,
+	.combo_positions_cap = ARRAY_SIZE(cfg_combo_pos),
+};
+
+/* Load + decode the active stored config. Returns the decoded keymap, or NULL
+ * to use the built-in fallback. */
+static const struct remappr_keymap *load_stored_config(void)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	if (remappr_config_store_init(&cfg_store,
+				      remappr_config_store_flash_backend(),
+				      cfg_scratch, sizeof(cfg_scratch)) !=
+	    REMAPPR_STORE_OK) {
+		return NULL;
+	}
+	if (remappr_config_store_active(&cfg_store, &buf, &len) !=
+	    REMAPPR_STORE_OK) {
+		return NULL;
+	}
+	if (remappr_config_decode_keymap(buf, len, &cfg_pools, &cfg_keymap) !=
+	    REMAPPR_CONFIG_OK) {
+		LOG_WRN("Stored config failed to decode; using built-in keymap");
+		return NULL;
+	}
+	return &cfg_keymap;
+}
+
+#else
+
+static const struct remappr_keymap *load_stored_config(void)
+{
+	return NULL;
+}
+
+#endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
 
 /* Poll cadence so tap-hold / debounce deadlines fire without a new key. */
 #define KB_TICK_MS 5
@@ -136,7 +194,17 @@ static void engine_setup(void)
 	eng_keymap.default_tapping_term_ms = 200;
 	eng_keymap.release_debounce_ms = 5; /* §28 defer-release default */
 
-	remappr_engine_init(&engine, &eng_keymap, engine_report, NULL);
+	/* Prefer the app-pushed config in flash; fall back to the built-in
+	 * keymap so the keyboard always types (§24). */
+	const struct remappr_keymap *stored = load_stored_config();
+
+	if (stored != NULL) {
+		LOG_INF("Loaded stored config (keymap from flash)");
+		remappr_engine_init(&engine, stored, engine_report, NULL);
+	} else {
+		LOG_INF("No stored config; using built-in keymap");
+		remappr_engine_init(&engine, &eng_keymap, engine_report, NULL);
+	}
 }
 
 int main(void)

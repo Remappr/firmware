@@ -2,3 +2,4 @@
 
 add_subdirectory_ifdef(CONFIG_REMAPPR_HID remappr/hid)
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_STORE_FLASH remappr/config_store)
+add_subdirectory_ifdef(CONFIG_REMAPPR_CONTROL remappr/control)

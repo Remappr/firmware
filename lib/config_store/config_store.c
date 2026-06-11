@@ -174,6 +174,31 @@ int remappr_config_store_commit(struct remappr_config_store *s)
 	return REMAPPR_STORE_OK;
 }
 
+int remappr_config_store_validate_staged(struct remappr_config_store *s)
+{
+	if (!s->staging) {
+		return REMAPPR_STORE_ERR_STATE;
+	}
+
+	uint32_t ver;
+	size_t len;
+	int rc = load_slot(s, (uint8_t)s->stage_slot, &ver, &len);
+
+	/* Restore the active blob into scratch (load_slot used it). */
+	if (s->active_slot >= 0) {
+		uint32_t aver;
+		size_t alen;
+
+		(void)load_slot(s, (uint8_t)s->active_slot, &aver, &alen);
+	}
+
+	if (rc == REMAPPR_STORE_ERR_IO) {
+		return rc;
+	}
+	return rc == REMAPPR_STORE_OK ? REMAPPR_STORE_OK
+				      : REMAPPR_STORE_ERR_INVALID;
+}
+
 int remappr_config_store_rollback(struct remappr_config_store *s)
 {
 	if (!s->staging) {

@@ -1,0 +1,220 @@
+/*
+ * Remappr control protocol — request/response dispatch core (see
+ * include/remappr/control.h). Pure C, fully bounds-checked, so it is
+ * unit-tested on native_sim end-to-end with a RAM-backed config store.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/control.h>
+
+#include <string.h>
+
+static void wr_u16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)(v & 0xFF);
+	p[1] = (uint8_t)(v >> 8);
+}
+
+static void wr_u32(uint8_t *p, uint32_t v)
+{
+	wr_u16(&p[0], (uint16_t)(v & 0xFFFF));
+	wr_u16(&p[2], (uint16_t)(v >> 16));
+}
+
+static uint16_t rd_u16(const uint8_t *p)
+{
+	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t rd_u32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Map a config-store result to a control status. */
+static uint8_t store_status(int rc)
+{
+	switch (rc) {
+	case REMAPPR_STORE_OK:           return REMAPPR_CTRL_OK;
+	case REMAPPR_STORE_ERR_IO:       return REMAPPR_CTRL_ERR_STORAGE;
+	case REMAPPR_STORE_ERR_STATE:    return REMAPPR_CTRL_ERR_STATE;
+	case REMAPPR_STORE_ERR_SIZE:     return REMAPPR_CTRL_ERR_ARG;
+	case REMAPPR_STORE_ERR_INVALID:  return REMAPPR_CTRL_ERR_INVALID;
+	case REMAPPR_STORE_ERR_VERSION:  return REMAPPR_CTRL_ERR_VERSION;
+	case REMAPPR_STORE_ERR_NO_ACTIVE: return REMAPPR_CTRL_ERR_STATE;
+	default:                         return REMAPPR_CTRL_ERR_STORAGE;
+	}
+}
+
+void remappr_control_init(struct remappr_control *c,
+			  const struct remappr_device_info *info,
+			  struct remappr_config_store *store,
+			  remappr_control_activate_fn activate,
+			  void *activate_user)
+{
+	memset(c, 0, sizeof(*c));
+	c->info = *info;
+	c->store = store;
+	c->activate = activate;
+	c->activate_user = activate_user;
+}
+
+/* Handlers write payload into `data` (capacity dcap), returning data length via
+ * *dlen and a status via the return value. */
+
+static uint8_t h_device_info(struct remappr_control *c, uint8_t *data,
+			     size_t dcap, uint16_t *dlen)
+{
+	bool has_active = remappr_config_store_has_active(c->store);
+	uint32_t cfg_ver = 0;
+
+	if (has_active) {
+		const uint8_t *buf;
+		size_t len;
+
+		if (remappr_config_store_active(c->store, &buf, &len) ==
+		    REMAPPR_STORE_OK && len >= 12) {
+			cfg_ver = rd_u32(&buf[8]); /* header config_version */
+		}
+	}
+
+	if (dcap < 17) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	wr_u16(&data[0], REMAPPR_CONTROL_PROTO_MIN);
+	wr_u16(&data[2], REMAPPR_CONTROL_PROTO_MAX);
+	wr_u16(&data[4], c->info.schema_version);
+	data[6] = c->info.fw_major;
+	data[7] = c->info.fw_minor;
+	data[8] = c->info.fw_patch;
+	wr_u16(&data[9], c->info.hw_rev);
+	data[11] = has_active ? 1U : 0U;
+	wr_u32(&data[12], cfg_ver);
+	*dlen = 16;
+	return REMAPPR_CTRL_OK;
+}
+
+static uint8_t h_commit(struct remappr_control *c)
+{
+	int rc = remappr_config_store_commit(c->store);
+
+	if (rc != REMAPPR_STORE_OK) {
+		return store_status(rc);
+	}
+	if (c->activate != NULL) {
+		const uint8_t *buf;
+		size_t len;
+
+		if (remappr_config_store_active(c->store, &buf, &len) !=
+		    REMAPPR_STORE_OK) {
+			return REMAPPR_CTRL_ERR_STATE;
+		}
+		if (c->activate(c->activate_user, buf, len) != 0) {
+			return REMAPPR_CTRL_ERR_ACTIVATE;
+		}
+	}
+	return REMAPPR_CTRL_OK;
+}
+
+static uint8_t h_read_chunk(struct remappr_control *c, const uint8_t *arg,
+			    uint16_t arg_len, uint8_t *data, size_t dcap,
+			    uint16_t *dlen)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	if (arg_len < 6) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (remappr_config_store_active(c->store, &buf, &len) !=
+	    REMAPPR_STORE_OK) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+
+	uint32_t off = rd_u32(&arg[0]);
+	uint16_t want = rd_u16(&arg[4]);
+
+	if (off > len) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	uint32_t avail = (uint32_t)len - off;
+	uint16_t n = want < avail ? want : (uint16_t)avail;
+
+	if (n > dcap) {
+		n = (uint16_t)dcap;
+	}
+	memcpy(data, &buf[off], n);
+	*dlen = n;
+	return REMAPPR_CTRL_OK;
+}
+
+size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
+				size_t req_len, uint8_t *resp, size_t resp_cap)
+{
+	if (req_len < REMAPPR_CONTROL_REQ_HDR_LEN ||
+	    resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+
+	uint8_t cmd = req[0];
+	uint8_t seq = req[1];
+	uint16_t arg_len = rd_u16(&req[2]);
+	const uint8_t *arg = &req[REMAPPR_CONTROL_REQ_HDR_LEN];
+
+	/* Clamp the declared arg length to what actually arrived. */
+	if (arg_len > req_len - REMAPPR_CONTROL_REQ_HDR_LEN) {
+		arg_len = (uint16_t)(req_len - REMAPPR_CONTROL_REQ_HDR_LEN);
+	}
+
+	uint8_t *data = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	size_t dcap = resp_cap - REMAPPR_CONTROL_RESP_HDR_LEN;
+	uint16_t dlen = 0;
+	uint8_t status;
+
+	switch (cmd) {
+	case REMAPPR_CMD_GET_DEVICE_INFO:
+		status = h_device_info(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_GET_SCHEMA_VERSION:
+		if (dcap < 2) {
+			status = REMAPPR_CTRL_ERR_ARG;
+		} else {
+			wr_u16(data, c->info.schema_version);
+			dlen = 2;
+			status = REMAPPR_CTRL_OK;
+		}
+		break;
+	case REMAPPR_CMD_WRITE_CONFIG_BEGIN:
+		status = store_status(remappr_config_store_stage_begin(c->store));
+		break;
+	case REMAPPR_CMD_WRITE_CONFIG_CHUNK:
+		status = store_status(
+			remappr_config_store_stage_write(c->store, arg, arg_len));
+		break;
+	case REMAPPR_CMD_VALIDATE_CONFIG:
+		status = store_status(
+			remappr_config_store_validate_staged(c->store));
+		break;
+	case REMAPPR_CMD_COMMIT_CONFIG:
+		status = h_commit(c);
+		break;
+	case REMAPPR_CMD_ROLLBACK_CONFIG:
+		status = store_status(remappr_config_store_rollback(c->store));
+		break;
+	case REMAPPR_CMD_READ_CONFIG_CHUNK:
+		status = h_read_chunk(c, arg, arg_len, data, dcap, &dlen);
+		break;
+	default:
+		status = REMAPPR_CTRL_ERR_CMD;
+		break;
+	}
+
+	resp[0] = cmd;
+	resp[1] = seq;
+	resp[2] = status;
+	resp[3] = 0;
+	wr_u16(&resp[4], dlen);
+	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
+}
