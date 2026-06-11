@@ -1,0 +1,5 @@
+# Remappr proto matrix — devkit-phase hand-wired keyboard matrix shield.
+# SPDX-License-Identifier: Apache-2.0
+
+config SHIELD_REMAPPR_PROTO_MATRIX
+	def_bool $(shields_list_contains,remappr_proto_matrix)

@@ -8,6 +8,23 @@
  * computes slot addresses from its own devicetree.
  */
 
+/ {
+	/*
+	 * Keyboard HID interface (architecture plan §29, IF0). Boot-capable
+	 * (6KRO, 8 B) and NKRO in report protocol: the 16 B NKRO report sizes
+	 * the IN endpoint. 1 ms IN polling (1 kHz tier — M1 baseline).
+	 */
+	hid_kbd: hid_kbd {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard";
+		protocol-code = "keyboard";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
+		out-report-size = <1>;
+		out-polling-period-us = <1000>;
+	};
+};
+
 /delete-node/ &slot0_partition;
 /delete-node/ &slot1_partition;
 /delete-node/ &storage_partition;
