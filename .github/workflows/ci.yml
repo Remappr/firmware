@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: ghcr.io/zephyrproject-rtos/ci:v0.28.4
+    env:
+      CMAKE_PREFIX_PATH: /opt/toolchains
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: remappr-firmware
+
+      - name: Cache west modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            nrf
+            zephyr
+            nrfxlib
+            bootloader
+            modules
+          key: west-${{ hashFiles('remappr-firmware/west.yml') }}
+
+      - name: West init/update
+        run: |
+          west init -l remappr-firmware || true
+          west update --narrow -o=--depth=1
+          west packages pip --install
+
+      - name: Build keyboard_node (native_sim)
+        run: west build -p always -b native_sim remappr-firmware/app/keyboard_node -d build/kbd-native
+
+      - name: Run native_sim smoke test
+        run: |
+          ./build/kbd-native/keyboard_node/zephyr/zephyr.exe -stop_at=1 | tee smoke.log
+          grep -q "Remappr keyboard_node boot" smoke.log
+
+      - name: Build keyboard_node (nrf54lm20dk, MCUboot)
+        run: |
+          west build -p always -b nrf54lm20dk/nrf54lm20a/cpuapp remappr-firmware/app/keyboard_node -d build/kbd-lm20
+          test -f build/kbd-lm20/mcuboot/zephyr/zephyr.hex
+          test -f build/kbd-lm20/keyboard_node/zephyr/zephyr.signed.bin
+
+      - name: Build mouse (native_sim)
+        run: west build -p always -b native_sim remappr-firmware/app/mouse -d build/mouse-native
+
+      - name: Build dongle (native_sim)
+        run: west build -p always -b native_sim remappr-firmware/app/dongle -d build/dongle-native
+
+      - name: Build radio_coprocessor (nrf54l15dk)
+        run: west build -p always -b nrf54l15dk/nrf54l15/cpuapp remappr-firmware/app/radio_coprocessor -d build/radio-l15
+
+      # Twister test suites land with M2 (behavior engine); job added then.
