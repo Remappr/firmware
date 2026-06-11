@@ -14,6 +14,7 @@
 
 #include <remappr/node_proto.h>
 #include <remappr/node_election.h>
+#include <remappr/node_timesync.h>
 
 static uint32_t rng_state;
 
@@ -207,6 +208,28 @@ ZTEST(node_proto_fuzz, test_beacon_decode_arbitrary)
 		zassert_true(rc == REMAPPR_NP_OK || rc == REMAPPR_NP_ETOOSHORT ||
 				     rc == REMAPPR_NP_EINVAL,
 			     "unexpected beacon rc %d", rc);
+	}
+}
+
+ZTEST(node_proto_fuzz, test_sync_decode_arbitrary)
+{
+	rng_state = 0x5117c001u;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t in[24];
+		struct remappr_sync_req req;
+		struct remappr_sync_resp resp;
+		size_t n = rnd() % (sizeof(in) + 1);
+
+		fill_random(in, n);
+		int rq = remappr_sync_req_decode(in, n, &req);
+		int rs = remappr_sync_resp_decode(in, n, &resp);
+
+		zassert_true(rq == REMAPPR_NP_OK || rq == REMAPPR_NP_ETOOSHORT ||
+				     rq == REMAPPR_NP_EINVAL,
+			     "unexpected sync_req rc %d", rq);
+		zassert_true(rs == REMAPPR_NP_OK || rs == REMAPPR_NP_ETOOSHORT ||
+				     rs == REMAPPR_NP_EINVAL,
+			     "unexpected sync_resp rc %d", rs);
 	}
 }
 

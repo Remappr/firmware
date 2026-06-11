@@ -1,0 +1,111 @@
+/*
+ * Remappr node-bus time synchronization (architecture plan §23). Pure C, no
+ * allocation — the fuzzable PTP-style core the node_bus subsystem and cluster
+ * simulator drive. Timestamps are free-running 1 MHz-domain u32 ticks (NEVER
+ * the millisecond uptime counter, §23); differences are wrap-safe.
+ *
+ * Per-hop two-way exchange between a node and its upstream parent:
+ *
+ *   t1 = child sends SYNC_REQ        (child clock)
+ *   t2 = parent receives it          (parent clock)
+ *   t3 = parent sends SYNC_RESP      (parent clock)
+ *   t4 = child receives it           (child clock)
+ *
+ *   offset = ((t2 - t1) + (t3 - t4)) / 2     // parent - child
+ *   delay  = ((t2 - t1) - (t3 - t4)) / 2     // one-way link delay
+ *
+ * `offset` is added to a local timestamp to move it into the parent's clock
+ * domain. Offsets chain hop-by-hop toward the root: a node's offset-to-root is
+ * its offset-to-parent plus the parent's offset-to-root (carried in SYNC_RESP).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_NODE_TIMESYNC_H_
+#define REMAPPR_NODE_TIMESYNC_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <remappr/node_proto.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- one offset/delay measurement ---------------------------------------- */
+
+struct remappr_sync_sample {
+	int32_t offset_us; /* parent - child (add to local to reach parent clock) */
+	int32_t delay_us;  /* one-way link delay (always >= 0 for a sane exchange) */
+};
+
+/**
+ * Compute offset + delay from the four exchange timestamps (§23). All inputs are
+ * wrap-safe u32 ticks. @return REMAPPR_NP_OK, or REMAPPR_NP_EINVAL if @p out is
+ * NULL. A negative computed delay (clock ran backwards / bad stamps) is reported
+ * as-is so the caller can reject the sample.
+ */
+int remappr_timesync_compute(uint32_t t1, uint32_t t2, uint32_t t3, uint32_t t4,
+			     struct remappr_sync_sample *out);
+
+/* ---- SYNC_REQ / SYNC_RESP payloads (CONTROL type REMAPPR_PKT_TIME_SYNC) --- *
+ * Disambiguated by length: a 4-byte payload is a REQ, a 16-byte payload a RESP.
+ */
+#define REMAPPR_SYNC_REQ_WIRE  4
+#define REMAPPR_SYNC_RESP_WIRE 16
+
+struct remappr_sync_req {
+	uint32_t t1; /* child's TX timestamp */
+};
+
+struct remappr_sync_resp {
+	uint32_t t1;                /* echoed child TX timestamp */
+	uint32_t t2;                /* parent RX timestamp */
+	uint32_t t3;                /* parent TX timestamp */
+	int32_t  parent_root_offset; /* parent's offset to the root (for chaining) */
+};
+
+int remappr_sync_req_encode(const struct remappr_sync_req *r,
+			    uint8_t *out, size_t out_cap);
+int remappr_sync_req_decode(const uint8_t *in, size_t len,
+			    struct remappr_sync_req *r);
+int remappr_sync_resp_encode(const struct remappr_sync_resp *r,
+			     uint8_t *out, size_t out_cap);
+int remappr_sync_resp_decode(const uint8_t *in, size_t len,
+			     struct remappr_sync_resp *r);
+
+/* ==========================================================================
+ * Per-parent sync filter + root-clock chaining
+ * ========================================================================== */
+
+struct remappr_timesync {
+	bool    synced;            /* at least one sample applied */
+	int32_t offset_to_parent;  /* filtered parent - child */
+	int32_t delay_to_parent;   /* last one-way delay */
+	int32_t best_delay;        /* smallest delay observed (jitter floor) */
+	int32_t root_offset;       /* root - child (add to local to reach root) */
+};
+
+/** Reset to unsynced. Call on (re)join and on resync windows (§23). */
+void remappr_timesync_init(struct remappr_timesync *ts);
+
+/**
+ * Fold a new sample into the estimate (EMA, alpha = 1/4 once synced) and rechain
+ * the root offset against the parent's advertised @p parent_root_offset. The
+ * root itself uses offset 0. @p sample must be non-NULL.
+ */
+void remappr_timesync_update(struct remappr_timesync *ts,
+			     const struct remappr_sync_sample *sample,
+			     int32_t parent_root_offset);
+
+/** Convert a local 1 MHz timestamp into the root clock domain. */
+uint32_t remappr_timesync_to_root(const struct remappr_timesync *ts,
+				  uint32_t local_ts);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_NODE_TIMESYNC_H_ */
