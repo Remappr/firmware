@@ -15,4 +15,5 @@ target_sources(app PRIVATE
 	src/test_txqueue.c
 	src/test_fuzz.c
 	src/test_golden.c
+	src/test_election.c
 )
