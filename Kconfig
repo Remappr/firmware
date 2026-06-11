@@ -1,0 +1,26 @@
+# Remappr Firmware — CONFIG_REMAPPR_* feature tree (grows with milestones)
+
+menuconfig REMAPPR
+	bool "Remappr Firmware platform"
+	help
+	  Master switch for Remappr subsystems and libraries.
+
+if REMAPPR
+
+# Radio backend selection (architecture plan §13)
+choice REMAPPR_RADIO_BACKEND
+	prompt "2.4 GHz radio backend"
+	default REMAPPR_RADIO_NONE
+
+config REMAPPR_RADIO_NONE
+	bool "No proprietary radio (wired / BLE only)"
+
+config REMAPPR_RADIO_LOCAL
+	bool "In-process ESB on this SoC (single-chip tier)"
+
+config REMAPPR_RADIO_SPI
+	bool "Radio coprocessor over SPI (split tier)"
+
+endchoice
+
+endif # REMAPPR

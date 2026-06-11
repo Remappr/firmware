@@ -1,0 +1,34 @@
+# Remappr Firmware — west manifest (T2 workspace: this repo is the manifest repo)
+#
+# Pins NCS 3.3.0 (Nordic's downstream of Zephyr; ESB/MPSL live here, not in
+# vanilla Zephyr). The name-allowlist keeps the checkout lean — if `west update`
+# fails with "unknown project" or a build misses a module, add its name here.
+manifest:
+  remotes:
+    - name: ncs
+      url-base: https://github.com/nrfconnect
+
+  projects:
+    - name: sdk-nrf
+      remote: ncs
+      repo-path: sdk-nrf
+      path: nrf
+      revision: v3.3.0
+      import:
+        name-allowlist:
+          - zephyr            # Nordic's Zephyr fork (sdk-zephyr)
+          - nrfxlib           # ESB, MPSL, crypto blobs
+          - cmsis
+          - cmsis_6
+          - hal_nordic
+          - hal_stm32         # split-architecture main MCU (STM32U5A5)
+          - mcuboot
+          - mbedtls
+          - oberon-psa-crypto
+          - segger            # RTT
+          - zcbor             # mcumgr SMP encoding
+          - picolibc
+          - littlefs
+
+  self:
+    path: remappr-firmware

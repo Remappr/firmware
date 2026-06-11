@@ -1,0 +1,9 @@
+build*/
+twister-out*/
+.venv/
+__pycache__/
+*.pyc
+compile_commands.json
+.cache/
+# production signing keys never enter git (dev keys in keys/ are allowed)
+keys/prod*
