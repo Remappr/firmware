@@ -1,0 +1,9 @@
+# Makes this repo a Zephyr module: out-of-tree boards, DTS bindings, snippets,
+# drivers and subsystems are discovered from here.
+build:
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    board_root: .
+    dts_root: .
+    snippet_root: .
