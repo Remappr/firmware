@@ -9,6 +9,7 @@ target_sources(app PRIVATE
 	src/test_cobs.c
 	src/test_input_event.c
 	src/test_control.c
+	src/test_hello.c
 	src/test_fuzz.c
 	src/test_golden.c
 )
