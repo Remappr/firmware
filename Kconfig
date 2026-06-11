@@ -23,6 +23,7 @@ config REMAPPR_RADIO_SPI
 
 endchoice
 
+rsource "lib/behavior/Kconfig"
 rsource "subsys/remappr/hid/Kconfig"
 
 endif # REMAPPR

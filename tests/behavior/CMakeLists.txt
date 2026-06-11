@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+
+cmake_minimum_required(VERSION 3.20.0)
+find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
+project(remappr_behavior_test)
+
+target_sources(app PRIVATE
+	src/test_tap_hold.c
+	src/test_layers.c
+	src/test_combos.c
+	src/test_debounce.c
+	src/test_queue.c
+	src/test_trace_replay.c
+)
