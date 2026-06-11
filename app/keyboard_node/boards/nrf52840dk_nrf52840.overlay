@@ -1,0 +1,26 @@
+/*
+ * keyboard_node on the nRF52840 DK — M1 typing test target (Tier A, FS USB,
+ * 1 kHz). A borrowed devkit, not product silicon: it uses the board's stock
+ * flash map and builds without MCUboot, so a single `west flash` types. The
+ * frozen Remappr flash map (config_a/b, coredump) lives only on the product
+ * MCUs (nRF54LM20 / STM32U5A5).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	/*
+	 * Keyboard HID interface (architecture plan §29, IF0). Boot-capable
+	 * (6KRO, 8 B) and NKRO in report protocol: the 16 B NKRO report sizes
+	 * the IN endpoint. 1 ms IN polling (1 kHz tier).
+	 */
+	hid_kbd: hid_kbd {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard";
+		protocol-code = "keyboard";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
+		out-report-size = <1>;
+		out-polling-period-us = <1000>;
+	};
+};
