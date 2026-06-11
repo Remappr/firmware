@@ -1,0 +1,243 @@
+/*
+ * Remappr node-bus wire codec — framing, CRC and byte-exact (de)serialization
+ * for the USART node bus (architecture plan §11/§12). Pure C, no Zephyr
+ * dependency, fully bounds-checked, so it is the fuzzable "wire gate" that the
+ * node-bus glue (subsys/remappr/node_bus, §11) and the cluster simulator
+ * (tools/cluster_sim, §35) both build on.
+ *
+ * Two packet classes share one framing pipeline:
+ *
+ *   INPUT_EVENT (fast path, §12): 6-byte record, CRC-8/CCITT, fire-and-forget.
+ *   CONTROL     (slow path, §12): 14-byte header + payload (<=128), CRC-16/CCITT,
+ *                                 ACKed/retried by the layer above.
+ *
+ * On the wire every frame is:  record || CRC  -> COBS  -> 0x00 delimiter.
+ *
+ * Serialization rule (§12): wire formats are byte-layout specs, little-endian,
+ * written/read field-by-field. Structs are NEVER cast or memcpy'd to the wire —
+ * that is how padding/ABI drift bugs happen. The decoded structs below are host
+ * representations only; CI freezes the wire layout with golden fixtures and
+ * offset asserts (§35).
+ *
+ * The CRC algorithms are bit-compatible with Zephyr's crc8_ccitt()/crc16_ccitt()
+ * so the on-target bus may use either implementation interchangeably.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_NODE_PROTO_H_
+#define REMAPPR_NODE_PROTO_H_
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- frame delimiter + CRC seeds ----------------------------------------- */
+
+/** COBS frame delimiter (§12). A decoded record never contains this byte once
+ *  COBS-encoded, so it unambiguously marks frame boundaries on the wire. */
+#define REMAPPR_FRAME_DELIMITER 0x00U
+
+/** CRC-8/CCITT seed — matches Zephyr CRC8_CCITT_INITIAL_VALUE. */
+#define REMAPPR_CRC8_SEED  0xFFU
+/** CRC-16/CCITT (Kermit) seed — matches a Zephyr crc16_ccitt(0, ...) call. */
+#define REMAPPR_CRC16_SEED 0x0000U
+
+/* ---- packet types (§12) -------------------------------------------------- *
+ * CONTROL.type selector. Values are frozen wire constants — append only, never
+ * renumber. 0x00 is reserved as "none". The trailing INPUT_* entries have IDs
+ * reserved by the plan but are not implemented.
+ */
+enum remappr_pkt_type {
+	REMAPPR_PKT_NONE                = 0x00,
+	REMAPPR_PKT_HELLO               = 0x01,
+	REMAPPR_PKT_NODE_INFO           = 0x02,
+	REMAPPR_PKT_PORT_INFO           = 0x03,
+	REMAPPR_PKT_HEARTBEAT           = 0x04,
+	REMAPPR_PKT_INPUT_KEY           = 0x05,
+	REMAPPR_PKT_INPUT_ENCODER       = 0x06,
+	REMAPPR_PKT_INPUT_POINTER       = 0x07,
+	REMAPPR_PKT_ROUTE_UPDATE        = 0x08,
+	REMAPPR_PKT_TIME_SYNC           = 0x09,
+	REMAPPR_PKT_CONFIG_SYNC         = 0x0A,
+	REMAPPR_PKT_RGB_SYNC            = 0x0B,
+	REMAPPR_PKT_BOOTLOADER_COMMAND  = 0x0C,
+	REMAPPR_PKT_ROLE_ANNOUNCE       = 0x0D,
+	REMAPPR_PKT_ERROR               = 0x0E,
+	REMAPPR_PKT_ACK                 = 0x0F,
+	REMAPPR_PKT_STATE_SNAPSHOT      = 0x10,
+	REMAPPR_PKT_ELECTION_OFFER      = 0x11,
+	REMAPPR_PKT_MAIN_HANDOVER       = 0x12,
+	REMAPPR_PKT_HID_LED_STATE       = 0x13,
+	REMAPPR_PKT_LAYER_STATE         = 0x14,
+	REMAPPR_PKT_PROFILE_STATE       = 0x15,
+	REMAPPR_PKT_BATTERY_STATE       = 0x16,
+	REMAPPR_PKT_POWER_BUDGET_REQUEST = 0x17,
+	REMAPPR_PKT_POWER_BUDGET_GRANT  = 0x18,
+	REMAPPR_PKT_CHARGER_STATE       = 0x19,
+	REMAPPR_PKT_HAPTIC_TRIGGER      = 0x1A,
+	REMAPPR_PKT_DISPLAY_DATA        = 0x1B,
+	/* Reserved — IDs allocated, not implemented (§12). */
+	REMAPPR_PKT_INPUT_SLIDER        = 0x1C,
+	REMAPPR_PKT_INPUT_TOUCH         = 0x1D,
+	REMAPPR_PKT_INPUT_JOYSTICK      = 0x1E,
+};
+
+/** INPUT_EVENT kind — the 4-bit type field packed into record byte 0. Distinct
+ *  from enum remappr_pkt_type (which selects CONTROL frames). */
+enum remappr_input_kind {
+	REMAPPR_INPUT_KEY     = 0x0,
+	REMAPPR_INPUT_ENCODER = 0x1,
+	REMAPPR_INPUT_POINTER = 0x2,
+	/* 0x3..0xF reserved (slider/touch/joystick, §12). */
+};
+
+/* ---- return codes -------------------------------------------------------- */
+
+enum remappr_node_proto_err {
+	REMAPPR_NP_OK          = 0,
+	REMAPPR_NP_EINVAL      = -1, /* NULL arg or malformed field */
+	REMAPPR_NP_ENOSPC      = -2, /* destination buffer too small */
+	REMAPPR_NP_EBADFRAME   = -3, /* COBS structure invalid */
+	REMAPPR_NP_ECRC        = -4, /* CRC mismatch */
+	REMAPPR_NP_ETOOSHORT   = -5, /* fewer bytes than the record needs */
+	REMAPPR_NP_ETOOLONG    = -6, /* CONTROL payload exceeds the cap */
+};
+
+/* ==========================================================================
+ * COBS framing (Consistent Overhead Byte Stuffing), §12
+ * ========================================================================== */
+
+/** Worst-case encoded length (excluding the trailing delimiter) for @p len
+ *  decoded bytes: one overhead byte per 254-byte run, plus a leading code. */
+size_t remappr_cobs_max_encoded_len(size_t len);
+
+/**
+ * COBS-encode @p src into @p dst. Does NOT append the 0x00 delimiter.
+ * @return encoded length (>0) or negative enum remappr_node_proto_err.
+ */
+int remappr_cobs_encode(const uint8_t *src, size_t src_len,
+			uint8_t *dst, size_t dst_cap);
+
+/**
+ * COBS-decode @p src (a single frame, delimiter already stripped) into @p dst.
+ * @return decoded length (>=0) or negative enum remappr_node_proto_err
+ *         (EBADFRAME on a malformed code run, ENOSPC if dst is too small).
+ */
+int remappr_cobs_decode(const uint8_t *src, size_t src_len,
+			uint8_t *dst, size_t dst_cap);
+
+/* ==========================================================================
+ * CRC (bit-compatible with Zephyr), §12
+ * ========================================================================== */
+
+uint8_t  remappr_crc8_ccitt(const uint8_t *data, size_t len);
+uint16_t remappr_crc16_ccitt(const uint8_t *data, size_t len);
+
+/* ==========================================================================
+ * INPUT_EVENT (fast path), §12 — 6-byte record
+ * ========================================================================== */
+
+#define REMAPPR_INPUT_EVENT_LEN 6
+
+/** Decoded INPUT_EVENT. Host representation — not the wire layout. */
+struct remappr_input_event {
+	uint8_t  kind;      /**< enum remappr_input_kind (4 bits on the wire) */
+	bool     pressed;   /**< press(1) / release(0) */
+	uint8_t  seq;       /**< per-source 3-bit sequence counter */
+	uint8_t  src;       /**< source short-ID (assigned at join) */
+	uint16_t input_id;  /**< (logical_id << 8) | local_index */
+	uint16_t timestamp; /**< 16 µs ticks, wraps; main unwraps vs sync clock */
+};
+
+/** Serialize @p ev into the 6-byte wire record @p out. */
+int remappr_input_event_encode(const struct remappr_input_event *ev,
+			       uint8_t out[REMAPPR_INPUT_EVENT_LEN]);
+
+/** Deserialize a 6-byte wire record @p in into @p ev. */
+int remappr_input_event_decode(const uint8_t in[REMAPPR_INPUT_EVENT_LEN],
+			       struct remappr_input_event *ev);
+
+/* Maximum on-wire INPUT_EVENT frame (record + CRC-8, COBS-encoded, + delimiter). */
+#define REMAPPR_INPUT_EVENT_FRAME_MAX 9
+
+/**
+ * Build a complete on-wire INPUT_EVENT frame: record || CRC-8 -> COBS ->
+ * delimiter. @return frame length (including the trailing delimiter) or
+ * negative err.
+ */
+int remappr_input_event_frame(const struct remappr_input_event *ev,
+			      uint8_t *out, size_t out_cap);
+
+/**
+ * Parse a received INPUT_EVENT frame (@p frame, @p len) — COBS-decode, verify
+ * CRC-8, deserialize. @p len may include or omit the trailing delimiter.
+ * @return REMAPPR_NP_OK or negative err.
+ */
+int remappr_input_event_deframe(const uint8_t *frame, size_t len,
+				struct remappr_input_event *ev);
+
+/* ==========================================================================
+ * CONTROL (slow path), §12 — 14-byte header + payload + CRC-16
+ * ========================================================================== */
+
+#define REMAPPR_CTRL_HEADER_LEN  14
+#define REMAPPR_CTRL_MAX_PAYLOAD 128
+#define REMAPPR_CTRL_BROADCAST   0xFFFFU
+
+/** Decoded CONTROL header. Host representation — not the wire layout. */
+struct remappr_ctrl_header {
+	uint16_t len;       /**< payload length, <= REMAPPR_CTRL_MAX_PAYLOAD */
+	uint8_t  type;      /**< enum remappr_pkt_type */
+	uint8_t  flags;
+	uint16_t src;       /**< source node id */
+	uint16_t dst;       /**< dest node id (REMAPPR_CTRL_BROADCAST = all) */
+	uint8_t  seq;
+	uint8_t  hop_limit; /**< 4 bits used */
+	uint32_t timestamp; /**< µs domain */
+};
+
+/** Serialize the 14-byte CONTROL header @p h into @p out (header only). */
+int remappr_ctrl_header_encode(const struct remappr_ctrl_header *h,
+			       uint8_t out[REMAPPR_CTRL_HEADER_LEN]);
+
+/** Deserialize a 14-byte CONTROL header @p in into @p h. */
+int remappr_ctrl_header_decode(const uint8_t in[REMAPPR_CTRL_HEADER_LEN],
+			       struct remappr_ctrl_header *h);
+
+/** Largest pre-framing CONTROL record (header + payload + CRC-16). */
+#define REMAPPR_CTRL_RECORD_MAX \
+	(REMAPPR_CTRL_HEADER_LEN + REMAPPR_CTRL_MAX_PAYLOAD + 2)
+
+/** Worst-case on-wire CONTROL frame (record -> COBS -> delimiter). */
+#define REMAPPR_CTRL_FRAME_MAX \
+	(REMAPPR_CTRL_RECORD_MAX + (REMAPPR_CTRL_RECORD_MAX / 254 + 1) + 1)
+
+/**
+ * Build a complete CONTROL frame from header @p h and @p payload (@p h->len
+ * bytes): header || payload || CRC-16 -> COBS -> delimiter. @p payload may be
+ * NULL iff @p h->len is 0. @return frame length (incl. delimiter) or negative err.
+ */
+int remappr_ctrl_frame(const struct remappr_ctrl_header *h,
+		       const uint8_t *payload, uint8_t *out, size_t out_cap);
+
+/**
+ * Parse a received CONTROL frame — COBS-decode, verify CRC-16, split header and
+ * payload. On success @p out_payload points INTO @p scratch (the decoded record)
+ * and @p h->len gives its length. @p scratch must hold >= REMAPPR_CTRL_RECORD_MAX
+ * bytes. @return REMAPPR_NP_OK or negative err.
+ */
+int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
+			 uint8_t *scratch, size_t scratch_cap,
+			 struct remappr_ctrl_header *h,
+			 const uint8_t **out_payload);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_NODE_PROTO_H_ */

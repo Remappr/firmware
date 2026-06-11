@@ -1,0 +1,287 @@
+/*
+ * Remappr node-bus wire codec — INPUT_EVENT / CONTROL (de)serialization and the
+ * shared framing pipeline (see include/remappr/node_proto.h, §12). Pure C, every
+ * field read/written by hand (never a struct cast), fully bounds-checked.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/node_proto.h>
+
+/* ---- little-endian byte helpers (alignment-safe) ------------------------- */
+
+static uint16_t rd_u16(const uint8_t *p)
+{
+	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t rd_u32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void wr_u16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)(v & 0xFF);
+	p[1] = (uint8_t)(v >> 8);
+}
+
+static void wr_u32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)(v & 0xFF);
+	p[1] = (uint8_t)((v >> 8) & 0xFF);
+	p[2] = (uint8_t)((v >> 16) & 0xFF);
+	p[3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+/* INPUT_EVENT byte 0 bit layout: kind[7:4] | pressed[3] | seq[2:0]. */
+#define IE_KIND_SHIFT 4
+#define IE_KIND_MASK  0x0FU
+#define IE_PRESS_BIT  0x08U
+#define IE_SEQ_MASK   0x07U
+
+/* ==========================================================================
+ * INPUT_EVENT
+ * ========================================================================== */
+
+int remappr_input_event_encode(const struct remappr_input_event *ev,
+			       uint8_t out[REMAPPR_INPUT_EVENT_LEN])
+{
+	if (ev == NULL || out == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (ev->kind > IE_KIND_MASK || ev->seq > IE_SEQ_MASK) {
+		return REMAPPR_NP_EINVAL;
+	}
+
+	out[0] = (uint8_t)(((ev->kind & IE_KIND_MASK) << IE_KIND_SHIFT) |
+			   (ev->pressed ? IE_PRESS_BIT : 0U) |
+			   (ev->seq & IE_SEQ_MASK));
+	out[1] = ev->src;
+	wr_u16(&out[2], ev->input_id);
+	wr_u16(&out[4], ev->timestamp);
+
+	return REMAPPR_NP_OK;
+}
+
+int remappr_input_event_decode(const uint8_t in[REMAPPR_INPUT_EVENT_LEN],
+			       struct remappr_input_event *ev)
+{
+	if (in == NULL || ev == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+
+	ev->kind      = (uint8_t)((in[0] >> IE_KIND_SHIFT) & IE_KIND_MASK);
+	ev->pressed   = (in[0] & IE_PRESS_BIT) != 0U;
+	ev->seq       = (uint8_t)(in[0] & IE_SEQ_MASK);
+	ev->src       = in[1];
+	ev->input_id  = rd_u16(&in[2]);
+	ev->timestamp = rd_u16(&in[4]);
+
+	return REMAPPR_NP_OK;
+}
+
+int remappr_input_event_frame(const struct remappr_input_event *ev,
+			      uint8_t *out, size_t out_cap)
+{
+	uint8_t rec[REMAPPR_INPUT_EVENT_LEN + 1];
+	int rc;
+
+	if (out == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (out_cap < REMAPPR_INPUT_EVENT_FRAME_MAX) {
+		return REMAPPR_NP_ENOSPC;
+	}
+
+	rc = remappr_input_event_encode(ev, rec);
+	if (rc != REMAPPR_NP_OK) {
+		return rc;
+	}
+	rec[REMAPPR_INPUT_EVENT_LEN] =
+		remappr_crc8_ccitt(rec, REMAPPR_INPUT_EVENT_LEN);
+
+	/* Reserve one byte for the trailing delimiter. */
+	rc = remappr_cobs_encode(rec, sizeof(rec), out, out_cap - 1);
+	if (rc < 0) {
+		return rc;
+	}
+	out[rc] = REMAPPR_FRAME_DELIMITER;
+
+	return rc + 1;
+}
+
+int remappr_input_event_deframe(const uint8_t *frame, size_t len,
+				struct remappr_input_event *ev)
+{
+	uint8_t rec[REMAPPR_INPUT_EVENT_LEN + 1];
+	int dec;
+
+	if (frame == NULL || ev == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	/* Tolerate an included trailing delimiter. */
+	if (len > 0 && frame[len - 1] == REMAPPR_FRAME_DELIMITER) {
+		len--;
+	}
+	if (len == 0) {
+		return REMAPPR_NP_EBADFRAME;
+	}
+
+	dec = remappr_cobs_decode(frame, len, rec, sizeof(rec));
+	if (dec < 0) {
+		return dec;
+	}
+	if (dec != (int)sizeof(rec)) {
+		return REMAPPR_NP_ETOOSHORT;
+	}
+	if (rec[REMAPPR_INPUT_EVENT_LEN] !=
+	    remappr_crc8_ccitt(rec, REMAPPR_INPUT_EVENT_LEN)) {
+		return REMAPPR_NP_ECRC;
+	}
+
+	return remappr_input_event_decode(rec, ev);
+}
+
+/* ==========================================================================
+ * CONTROL
+ * ========================================================================== */
+
+int remappr_ctrl_header_encode(const struct remappr_ctrl_header *h,
+			       uint8_t out[REMAPPR_CTRL_HEADER_LEN])
+{
+	if (h == NULL || out == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (h->len > REMAPPR_CTRL_MAX_PAYLOAD) {
+		return REMAPPR_NP_ETOOLONG;
+	}
+
+	wr_u16(&out[0], h->len);
+	out[2] = h->type;
+	out[3] = h->flags;
+	wr_u16(&out[4], h->src);
+	wr_u16(&out[6], h->dst);
+	out[8] = h->seq;
+	out[9] = (uint8_t)(h->hop_limit & 0x0FU);
+	wr_u32(&out[10], h->timestamp);
+
+	return REMAPPR_NP_OK;
+}
+
+int remappr_ctrl_header_decode(const uint8_t in[REMAPPR_CTRL_HEADER_LEN],
+			       struct remappr_ctrl_header *h)
+{
+	if (in == NULL || h == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+
+	h->len       = rd_u16(&in[0]);
+	h->type      = in[2];
+	h->flags     = in[3];
+	h->src       = rd_u16(&in[4]);
+	h->dst       = rd_u16(&in[6]);
+	h->seq       = in[8];
+	h->hop_limit = (uint8_t)(in[9] & 0x0FU);
+	h->timestamp = rd_u32(&in[10]);
+
+	if (h->len > REMAPPR_CTRL_MAX_PAYLOAD) {
+		return REMAPPR_NP_ETOOLONG;
+	}
+	return REMAPPR_NP_OK;
+}
+
+int remappr_ctrl_frame(const struct remappr_ctrl_header *h,
+		       const uint8_t *payload, uint8_t *out, size_t out_cap)
+{
+	uint8_t rec[REMAPPR_CTRL_RECORD_MAX];
+	size_t reclen;
+	uint16_t crc;
+	int rc;
+
+	if (h == NULL || out == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (h->len > REMAPPR_CTRL_MAX_PAYLOAD) {
+		return REMAPPR_NP_ETOOLONG;
+	}
+	if (h->len > 0 && payload == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+
+	rc = remappr_ctrl_header_encode(h, rec);
+	if (rc != REMAPPR_NP_OK) {
+		return rc;
+	}
+	for (size_t i = 0; i < h->len; i++) {
+		rec[REMAPPR_CTRL_HEADER_LEN + i] = payload[i];
+	}
+	reclen = (size_t)REMAPPR_CTRL_HEADER_LEN + h->len;
+
+	crc = remappr_crc16_ccitt(rec, reclen);
+	wr_u16(&rec[reclen], crc);
+	reclen += 2;
+
+	if (out_cap < remappr_cobs_max_encoded_len(reclen) + 1) {
+		return REMAPPR_NP_ENOSPC;
+	}
+	rc = remappr_cobs_encode(rec, reclen, out, out_cap - 1);
+	if (rc < 0) {
+		return rc;
+	}
+	out[rc] = REMAPPR_FRAME_DELIMITER;
+
+	return rc + 1;
+}
+
+int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
+			 uint8_t *scratch, size_t scratch_cap,
+			 struct remappr_ctrl_header *h,
+			 const uint8_t **out_payload)
+{
+	int dec, hrc;
+	size_t reclen;
+	uint16_t crc_calc, crc_wire;
+
+	if (frame == NULL || scratch == NULL || h == NULL || out_payload == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (len > 0 && frame[len - 1] == REMAPPR_FRAME_DELIMITER) {
+		len--;
+	}
+	if (len == 0) {
+		return REMAPPR_NP_EBADFRAME;
+	}
+
+	dec = remappr_cobs_decode(frame, len, scratch, scratch_cap);
+	if (dec < 0) {
+		return dec;
+	}
+	/* Need at least a header and the CRC-16 trailer. */
+	if (dec < REMAPPR_CTRL_HEADER_LEN + 2) {
+		return REMAPPR_NP_ETOOSHORT;
+	}
+
+	hrc = remappr_ctrl_header_decode(scratch, h);
+	if (hrc != REMAPPR_NP_OK) {
+		return hrc;
+	}
+
+	/* The header's declared payload length must account for the whole framed
+	 * record exactly: header || payload(len) || CRC-16. */
+	reclen = (size_t)REMAPPR_CTRL_HEADER_LEN + h->len;
+	if ((size_t)dec != reclen + 2) {
+		return REMAPPR_NP_EBADFRAME;
+	}
+
+	crc_wire = rd_u16(&scratch[reclen]);
+	crc_calc = remappr_crc16_ccitt(scratch, reclen);
+	if (crc_wire != crc_calc) {
+		return REMAPPR_NP_ECRC;
+	}
+
+	*out_payload = (h->len > 0) ? &scratch[REMAPPR_CTRL_HEADER_LEN] : NULL;
+
+	return REMAPPR_NP_OK;
+}
