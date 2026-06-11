@@ -1,0 +1,160 @@
+/*
+ * Remappr node-bus time synchronization (see include/remappr/node_timesync.h,
+ * §23). Pure logic, wrap-safe u32 timestamp math — runs identically under the
+ * node_bus subsystem and the cluster simulator and is unit-tested/fuzzed on
+ * native_sim.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/node_timesync.h>
+
+/* ---- little-endian field helpers ----------------------------------------- */
+
+static uint32_t rd_u32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void wr_u32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)(v & 0xFF);
+	p[1] = (uint8_t)((v >> 8) & 0xFF);
+	p[2] = (uint8_t)((v >> 16) & 0xFF);
+	p[3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+/* ---- offset/delay computation (§23) -------------------------------------- */
+
+int remappr_timesync_compute(uint32_t t1, uint32_t t2, uint32_t t3, uint32_t t4,
+			     struct remappr_sync_sample *out)
+{
+	if (out == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+
+	/* Wrap-safe signed differences (each in (-2^31, 2^31)); the 64-bit sum
+	 * avoids overflow when the raw clock offset is near a half-period. */
+	int64_t d21 = (int32_t)(t2 - t1);
+	int64_t d34 = (int32_t)(t3 - t4);
+
+	out->offset_us = (int32_t)((d21 + d34) / 2);
+	out->delay_us  = (int32_t)((d21 - d34) / 2);
+	return REMAPPR_NP_OK;
+}
+
+/* ---- SYNC_REQ serde ------------------------------------------------------ */
+
+int remappr_sync_req_encode(const struct remappr_sync_req *r,
+			    uint8_t *out, size_t out_cap)
+{
+	if (r == NULL || out == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (out_cap < REMAPPR_SYNC_REQ_WIRE) {
+		return REMAPPR_NP_ENOSPC;
+	}
+	wr_u32(&out[0], r->t1);
+	return REMAPPR_SYNC_REQ_WIRE;
+}
+
+int remappr_sync_req_decode(const uint8_t *in, size_t len,
+			    struct remappr_sync_req *r)
+{
+	if (in == NULL || r == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (len < REMAPPR_SYNC_REQ_WIRE) {
+		return REMAPPR_NP_ETOOSHORT;
+	}
+	r->t1 = rd_u32(&in[0]);
+	return REMAPPR_NP_OK;
+}
+
+/* ---- SYNC_RESP serde ----------------------------------------------------- */
+
+int remappr_sync_resp_encode(const struct remappr_sync_resp *r,
+			     uint8_t *out, size_t out_cap)
+{
+	if (r == NULL || out == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (out_cap < REMAPPR_SYNC_RESP_WIRE) {
+		return REMAPPR_NP_ENOSPC;
+	}
+	wr_u32(&out[0], r->t1);
+	wr_u32(&out[4], r->t2);
+	wr_u32(&out[8], r->t3);
+	wr_u32(&out[12], (uint32_t)r->parent_root_offset);
+	return REMAPPR_SYNC_RESP_WIRE;
+}
+
+int remappr_sync_resp_decode(const uint8_t *in, size_t len,
+			     struct remappr_sync_resp *r)
+{
+	if (in == NULL || r == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (len < REMAPPR_SYNC_RESP_WIRE) {
+		return REMAPPR_NP_ETOOSHORT;
+	}
+	r->t1 = rd_u32(&in[0]);
+	r->t2 = rd_u32(&in[4]);
+	r->t3 = rd_u32(&in[8]);
+	r->parent_root_offset = (int32_t)rd_u32(&in[12]);
+	return REMAPPR_NP_OK;
+}
+
+/* ---- filter + chaining --------------------------------------------------- */
+
+void remappr_timesync_init(struct remappr_timesync *ts)
+{
+	if (ts == NULL) {
+		return;
+	}
+	ts->synced = false;
+	ts->offset_to_parent = 0;
+	ts->delay_to_parent = 0;
+	ts->best_delay = INT32_MAX;
+	ts->root_offset = 0;
+}
+
+void remappr_timesync_update(struct remappr_timesync *ts,
+			     const struct remappr_sync_sample *sample,
+			     int32_t parent_root_offset)
+{
+	if (ts == NULL || sample == NULL) {
+		return;
+	}
+
+	if (!ts->synced) {
+		ts->offset_to_parent = sample->offset_us;
+		ts->synced = true;
+	} else {
+		/* EMA, alpha = 1/4: smooths jitter while tracking drift. Round
+		 * the step to nearest so integer truncation does not leave a
+		 * standing offset error (a plain /4 stalls ~3 us short). */
+		int32_t delta = sample->offset_us - ts->offset_to_parent;
+		int32_t step = (delta + (delta >= 0 ? 2 : -2)) / 4;
+
+		ts->offset_to_parent += step;
+	}
+
+	ts->delay_to_parent = sample->delay_us;
+	if (sample->delay_us < ts->best_delay) {
+		ts->best_delay = sample->delay_us;
+	}
+
+	/* Chain toward the root: (root - child) = (parent - child) + (root - parent). */
+	ts->root_offset = ts->offset_to_parent + parent_root_offset;
+}
+
+uint32_t remappr_timesync_to_root(const struct remappr_timesync *ts,
+				  uint32_t local_ts)
+{
+	if (ts == NULL) {
+		return local_ts;
+	}
+	return (uint32_t)(local_ts + (uint32_t)ts->root_offset);
+}
