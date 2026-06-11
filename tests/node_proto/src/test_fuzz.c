@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include <remappr/node_proto.h>
+#include <remappr/node_election.h>
 
 static uint32_t rng_state;
 
@@ -170,6 +171,43 @@ ZTEST(node_proto_fuzz, test_txqueue_invariants)
 	 * never dropped. (popped mixes classes, so this only bounds the totals.) */
 	zassert_true(popped <= pushed_ctrl + 50000, "sanity");
 	(void)dropped_seen;
+}
+
+ZTEST(node_proto_fuzz, test_election_offer_decode_arbitrary)
+{
+	rng_state = 0x0e1ec701u;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t in[40];
+		struct remappr_election_offer o;
+		size_t n = rnd() % (sizeof(in) + 1);
+
+		fill_random(in, n);
+		int rc = remappr_election_offer_decode(in, n, &o);
+
+		zassert_true(rc == REMAPPR_NP_OK || rc < 0,
+			     "unexpected offer rc %d", rc);
+		if (rc == REMAPPR_NP_OK) {
+			zassert_true(o.score.uid_len <= REMAPPR_HELLO_UID_MAX,
+				     "decoded uid_len out of range");
+		}
+	}
+}
+
+ZTEST(node_proto_fuzz, test_beacon_decode_arbitrary)
+{
+	rng_state = 0xbeac0123u;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t in[16];
+		struct remappr_beacon b;
+		size_t n = rnd() % (sizeof(in) + 1);
+
+		fill_random(in, n);
+		int rc = remappr_beacon_decode(in, n, &b);
+
+		zassert_true(rc == REMAPPR_NP_OK || rc == REMAPPR_NP_ETOOSHORT ||
+				     rc == REMAPPR_NP_EINVAL,
+			     "unexpected beacon rc %d", rc);
+	}
 }
 
 ZTEST_SUITE(node_proto_fuzz, NULL, NULL, NULL, NULL, NULL);
