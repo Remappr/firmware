@@ -1,0 +1,778 @@
+/*
+ * Remappr node-bus subsystem — drives the pure node_proto wire codec over the
+ * devicetree remappr,node-bus-port UARTs (architecture plan §11/§12).
+ *
+ * One node_bus thread services every port: it drains async-UART receive bytes
+ * into a per-port COBS frame accumulator, deframes via node_proto, applies the
+ * forwarding verdict (consume locally on the main / queue onward otherwise),
+ * advances the join pipeline to READY, and drains each port's TX queue back out
+ * over the UART. Presence is a debounced DETECT GPIO where one exists, or an
+ * API-driven virtual line on transports without one (cluster simulator).
+ *
+ * M4 is simulator-first: framing, forwarding, the join handshake and
+ * heartbeat-loss departure (rule 21 release synthesis) are real. Time-sync
+ * (§23) and config replication (§19) are stubbed to complete immediately —
+ * the FSM still walks TIME_SYNC -> CONFIG_CHECK -> READY, but the payloads are
+ * placeholders that M5 fills in.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define DT_DRV_COMPAT remappr_node_bus_port
+
+#include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/uart.h>
+#include <zephyr/sys/ring_buffer.h>
+#include <zephyr/logging/log.h>
+
+#include <remappr/node_bus.h>
+#include <remappr/node_proto.h>
+
+LOG_MODULE_REGISTER(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
+
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) > 0,
+	     "CONFIG_REMAPPR_NODE_BUS needs at least one remappr,node-bus-port");
+
+#define NB_PORT_COUNT     DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT)
+#define NB_RX_CHUNK       64
+#define NB_RX_RING_BYTES  256
+#define NB_TICK_MS        10
+#define NB_PRESSED_MAX    16
+
+#define NB_IS_MAIN        IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN)
+#define NB_MY_NODE_ID     ((uint16_t)CONFIG_REMAPPR_NODE_BUS_NODE_ID)
+
+/* Static M4 topology role (election is M5). */
+enum nb_direction {
+	NB_DOWNSTREAM = 0, /* faces children — the main joins them */
+	NB_UPSTREAM,       /* faces the parent / main */
+};
+
+/* Child-side join progress (the main side is modeled by struct remappr_join). */
+enum nb_child_state {
+	NB_CHILD_IDLE = 0,
+	NB_CHILD_HELLO_SENT, /* replied to the main's HELLO */
+	NB_CHILD_ASSIGNED,   /* received our short-ID */
+	NB_CHILD_READY,      /* time-sync echoed — operational */
+};
+
+/* A pressed key whose source is reachable through a port, tracked so departure
+ * can synthesize releases (rule 21). */
+struct nb_pressed {
+	uint8_t  src;
+	uint16_t input_id;
+};
+
+struct nb_port {
+	/* --- devicetree-fixed --- */
+	const struct device  *uart;
+	struct gpio_dt_spec    detect; /* .port == NULL when absent */
+	enum nb_direction      dir;
+	const char            *name;
+	uint16_t               assign_short_id;
+
+	/* --- async RX --- */
+	uint8_t  rx_buf[2][NB_RX_CHUNK];
+	uint8_t  rx_next;
+	struct ring_buf rx_rb;
+	uint8_t  rx_rb_data[NB_RX_RING_BYTES];
+	uint8_t  rx_acc[REMAPPR_CTRL_FRAME_MAX];
+	size_t   rx_len;
+	bool     rx_ovf;
+
+	/* --- TX --- */
+	struct remappr_tx_slot tx_slots[CONFIG_REMAPPR_NODE_BUS_TX_DEPTH];
+	struct remappr_tx_queue txq;
+	uint8_t  tx_active[REMAPPR_TX_SLOT_SIZE];
+	volatile bool tx_busy;
+
+	/* --- join / liveness --- */
+	struct remappr_join        join;     /* main side */
+	struct remappr_join_config join_cfg;
+	enum nb_child_state        child;    /* child side */
+	uint16_t  my_short_id;               /* assigned to us by the main */
+	bool      detect_virt;               /* virtual DETECT level (no GPIO) */
+	bool      detect_last;               /* debounced level last seen */
+	bool      ready;
+	uint32_t  last_rx_ms;
+	uint32_t  last_hb_ms;
+
+	/* --- rule-21 pressed-key tracker --- */
+	struct nb_pressed pressed[NB_PRESSED_MAX];
+	uint8_t  pressed_count;
+};
+
+/* Build the port table from devicetree. The "direction" enum binding orders
+ * the values downstream(0), upstream(1) — DT_INST_ENUM_IDX_OR maps straight to
+ * enum nb_direction. */
+#define NB_PORT_INIT(inst)                                                     \
+	{                                                                      \
+		.uart = DEVICE_DT_GET(DT_INST_PHANDLE(inst, uart)),            \
+		.detect = GPIO_DT_SPEC_INST_GET_OR(inst, detect_gpios, {0}),   \
+		.dir = (enum nb_direction)DT_INST_ENUM_IDX_OR(inst, direction, \
+				NB_DOWNSTREAM),                               \
+		.name = DT_INST_PROP_OR(inst, label,                          \
+				DT_NODE_FULL_NAME(DT_DRV_INST(inst))),        \
+		.assign_short_id = (uint16_t)(inst + 1),                       \
+	},
+
+static struct nb_port nb_ports[] = {
+	DT_INST_FOREACH_STATUS_OKAY(NB_PORT_INIT)
+};
+
+static remappr_node_bus_input_cb nb_sink_cb;
+static void                      *nb_sink_user;
+static bool                       nb_inited;
+static int                        nb_upstream = -1; /* index of the upstream port */
+
+static K_SEM_DEFINE(nb_wake, 0, 1);
+static K_THREAD_STACK_DEFINE(nb_stack, CONFIG_REMAPPR_NODE_BUS_THREAD_STACK_SIZE);
+static struct k_thread nb_thread;
+
+/* ---- small helpers ------------------------------------------------------- */
+
+static inline uint32_t nb_now(void)
+{
+	return k_uptime_get_32();
+}
+
+static void nb_deliver(const struct remappr_input_event *ev)
+{
+	if (nb_sink_cb != NULL) {
+		nb_sink_cb(ev, nb_sink_user);
+	}
+}
+
+static void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
+{
+	if (ev->pressed) {
+		for (uint8_t i = 0; i < p->pressed_count; i++) {
+			if (p->pressed[i].src == ev->src &&
+			    p->pressed[i].input_id == ev->input_id) {
+				return; /* already down */
+			}
+		}
+		if (p->pressed_count < NB_PRESSED_MAX) {
+			p->pressed[p->pressed_count].src = ev->src;
+			p->pressed[p->pressed_count].input_id = ev->input_id;
+			p->pressed_count++;
+		}
+	} else {
+		for (uint8_t i = 0; i < p->pressed_count; i++) {
+			if (p->pressed[i].src == ev->src &&
+			    p->pressed[i].input_id == ev->input_id) {
+				p->pressed[i] = p->pressed[--p->pressed_count];
+				return;
+			}
+		}
+	}
+}
+
+/* Emit a release for every key still down through this port, then forget them
+ * (rule 21: a departed subtree leaves no stuck keys). */
+static void nb_synthesize_releases(struct nb_port *p)
+{
+	for (uint8_t i = 0; i < p->pressed_count; i++) {
+		struct remappr_input_event rel = {
+			.kind = REMAPPR_INPUT_KEY,
+			.pressed = false,
+			.src = p->pressed[i].src,
+			.input_id = p->pressed[i].input_id,
+		};
+		nb_deliver(&rel);
+	}
+	p->pressed_count = 0;
+}
+
+/* ---- TX path ------------------------------------------------------------- */
+
+static void nb_kick_tx(struct nb_port *p)
+{
+	int n;
+
+	if (p->tx_busy || remappr_tx_queue_count(&p->txq) == 0) {
+		return;
+	}
+	n = remappr_tx_queue_pop(&p->txq, p->tx_active, sizeof(p->tx_active), NULL);
+	if (n <= 0) {
+		return;
+	}
+	p->tx_busy = true;
+	if (uart_tx(p->uart, p->tx_active, (size_t)n, SYS_FOREVER_US) != 0) {
+		p->tx_busy = false; /* driver refused — retry next tick */
+	}
+}
+
+static void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
+		       enum remappr_tx_class cls)
+{
+	int rc = remappr_tx_queue_push(&p->txq, frame, len, cls);
+
+	if (rc == REMAPPR_NP_EFULL) {
+		LOG_WRN("%s: CONTROL TX back-pressure (queue full)", p->name);
+	} else if (rc != REMAPPR_NP_OK) {
+		LOG_WRN("%s: TX enqueue failed (%d)", p->name, rc);
+	}
+	k_sem_give(&nb_wake);
+}
+
+static void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
+			    const uint8_t *payload, uint16_t len)
+{
+	struct remappr_ctrl_header h = {
+		.len = len,
+		.type = type,
+		.flags = 0,
+		.src = NB_MY_NODE_ID,
+		.dst = dst,
+		.seq = 0,
+		.hop_limit = 8,
+		.timestamp = nb_now() * 1000U,
+	};
+	uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
+	int n = remappr_ctrl_frame(&h, payload, frame, sizeof(frame));
+
+	if (n > 0) {
+		nb_enqueue(p, frame, (uint16_t)n, REMAPPR_TX_CONTROL);
+	} else {
+		LOG_ERR("%s: control frame build failed (%d)", p->name, n);
+	}
+}
+
+static void nb_send_hello(struct nb_port *p)
+{
+	const uint8_t uid[4] = {
+		(uint8_t)(NB_MY_NODE_ID & 0xFF), (uint8_t)(NB_MY_NODE_ID >> 8),
+		0xAA, 0x55,
+	};
+	struct remappr_hello hello = {
+		.proto_min = REMAPPR_NODE_PROTO_VERSION,
+		.proto_max = REMAPPR_NODE_PROTO_VERSION,
+		.caps = 0,
+		.port_count = NB_PORT_COUNT,
+		.max_baud = 1000000,
+		.uid_len = sizeof(uid),
+	};
+	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
+	int n;
+
+	memcpy(hello.uid, uid, sizeof(uid));
+	n = remappr_hello_encode(&hello, payload, sizeof(payload));
+	if (n > 0) {
+		nb_send_control(p, REMAPPR_PKT_HELLO, REMAPPR_CTRL_BROADCAST,
+				payload, (uint16_t)n);
+	}
+}
+
+static void nb_send_heartbeat(struct nb_port *p)
+{
+	uint32_t hash = p->join_cfg.local_config_hash;
+	uint8_t payload[4] = {
+		(uint8_t)hash, (uint8_t)(hash >> 8),
+		(uint8_t)(hash >> 16), (uint8_t)(hash >> 24),
+	};
+
+	nb_send_control(p, REMAPPR_PKT_HEARTBEAT, REMAPPR_CTRL_BROADCAST,
+			payload, sizeof(payload));
+}
+
+/* ---- join FSM action dispatch (main side) -------------------------------- */
+
+static void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
+
+static void nb_send_assign(struct nb_port *p)
+{
+	/* Tell the child its short-ID + the negotiated version. */
+	uint8_t payload[4] = {
+		(uint8_t)p->join.short_id, (uint8_t)(p->join.short_id >> 8),
+		(uint8_t)p->join.negotiated_ver,
+		(uint8_t)(p->join.negotiated_ver >> 8),
+	};
+
+	nb_send_control(p, REMAPPR_PKT_NODE_INFO, p->join.short_id,
+			payload, sizeof(payload));
+}
+
+static void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
+{
+	if (actions & REMAPPR_JOIN_ACT_OPEN_AND_HELLO) {
+		nb_send_hello(p);
+	}
+	if (actions & REMAPPR_JOIN_ACT_ASSIGN_SHORT_ID) {
+		nb_send_assign(p);
+	}
+	if (actions & REMAPPR_JOIN_ACT_START_TIME_SYNC) {
+		/* M4 stub: kick a TIME_SYNC; the child echoes it back and the
+		 * echo drives remappr_join_time_synced() (§23 is M5). */
+		uint8_t ts[4] = {
+			(uint8_t)now, (uint8_t)(now >> 8),
+			(uint8_t)(now >> 16), (uint8_t)(now >> 24),
+		};
+		nb_send_control(p, REMAPPR_PKT_TIME_SYNC, p->join.short_id,
+				ts, sizeof(ts));
+	}
+	if (actions & REMAPPR_JOIN_ACT_REQUEST_CONFIG_SYNC) {
+		/* M4 stub: config replication (§19) is M5 — treat the pull as
+		 * instantly complete so the FSM reaches READY. */
+		LOG_DBG("%s: config-sync stub -> immediate", p->name);
+		nb_run_actions(p, remappr_join_config_synced(&p->join, now), now);
+	}
+	if (actions & REMAPPR_JOIN_ACT_MARK_READY) {
+		p->ready = true;
+		p->last_rx_ms = now;
+		LOG_INF("%s: READY (short-id %u, ver %u)", p->name,
+			p->join.short_id, p->join.negotiated_ver);
+	}
+	if (actions & REMAPPR_JOIN_ACT_SYNTHESIZE_RELEASES) {
+		nb_synthesize_releases(p);
+	}
+	if (actions & REMAPPR_JOIN_ACT_SWAP_AND_RETRY) {
+		/* No pin crossover on emul/native-pty; resend HELLO. On STM32
+		 * this also toggles the USART SWAP bit (M4-on-hardware). */
+		LOG_DBG("%s: crossover retry", p->name);
+		nb_send_hello(p);
+	}
+	if (actions & REMAPPR_JOIN_ACT_GO_INCOMPATIBLE) {
+		LOG_ERR("%s: incompatible protocol version — port idle (§36)",
+			p->name);
+		p->ready = false;
+	}
+}
+
+/* ---- received-packet handling -------------------------------------------- */
+
+static void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev)
+{
+	enum remappr_fwd fwd = remappr_forward_input(NB_IS_MAIN);
+
+	if (fwd == REMAPPR_FWD_CONSUME) {
+		nb_track_press(p, ev);
+		nb_deliver(ev);
+	} else if (fwd == REMAPPR_FWD_FORWARD && nb_upstream >= 0) {
+		uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
+		int n = remappr_input_event_frame(ev, frame, sizeof(frame));
+
+		if (n > 0) {
+			nb_enqueue(&nb_ports[nb_upstream], frame, (uint16_t)n,
+				   REMAPPR_TX_INPUT);
+		}
+	}
+}
+
+static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
+			      const uint8_t *payload, uint32_t now)
+{
+	LOG_DBG("%s: rx CONTROL type=0x%02x len=%u src=%u state=%d", p->name,
+		h->type, h->len, h->src, p->join.state);
+	if (NB_IS_MAIN) {
+		switch (h->type) {
+		case REMAPPR_PKT_HELLO: {
+			struct remappr_hello remote;
+
+			if (remappr_hello_decode(payload, h->len, &remote) ==
+			    REMAPPR_NP_OK) {
+				nb_run_actions(p, remappr_join_hello(&p->join,
+						&remote, now), now);
+			}
+			return;
+		}
+		case REMAPPR_PKT_TIME_SYNC:
+			/* Child echoed our TIME_SYNC — sync complete (stub). */
+			nb_run_actions(p, remappr_join_time_synced(&p->join, now),
+				       now);
+			return;
+		case REMAPPR_PKT_HEARTBEAT:
+			if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK &&
+			    h->len >= 4) {
+				uint32_t hash = (uint32_t)payload[0] |
+						((uint32_t)payload[1] << 8) |
+						((uint32_t)payload[2] << 16) |
+						((uint32_t)payload[3] << 24);
+				nb_run_actions(p, remappr_join_config_hash(
+						&p->join, hash, now), now);
+			}
+			return;
+		default:
+			break;
+		}
+	} else { /* child side */
+		switch (h->type) {
+		case REMAPPR_PKT_HELLO: {
+			struct remappr_hello remote;
+
+			if (remappr_hello_decode(payload, h->len, &remote) !=
+			    REMAPPR_NP_OK) {
+				return;
+			}
+			if (remappr_proto_negotiate(REMAPPR_NODE_PROTO_VERSION,
+						    REMAPPR_NODE_PROTO_VERSION,
+						    remote.proto_min,
+						    remote.proto_max) < 0) {
+				LOG_ERR("%s: no common version with main (§36)",
+					p->name);
+				return;
+			}
+			nb_send_hello(p); /* reply with ours */
+			p->child = NB_CHILD_HELLO_SENT;
+			return;
+		}
+		case REMAPPR_PKT_NODE_INFO:
+			if (h->len >= 2) {
+				p->my_short_id = (uint16_t)payload[0] |
+						 ((uint16_t)payload[1] << 8);
+				p->child = NB_CHILD_ASSIGNED;
+				LOG_INF("%s: assigned short-id %u", p->name,
+					p->my_short_id);
+			}
+			return;
+		case REMAPPR_PKT_TIME_SYNC:
+			/* Echo the main's TIME_SYNC back; that completes the
+			 * main's sync step and marks us operational (stub). */
+			nb_send_control(p, REMAPPR_PKT_TIME_SYNC, NB_MY_NODE_ID,
+					payload, h->len);
+			if (p->child >= NB_CHILD_ASSIGNED) {
+				p->child = NB_CHILD_READY;
+				p->ready = true;
+				LOG_INF("%s: child READY", p->name);
+			}
+			return;
+		case REMAPPR_PKT_HEARTBEAT:
+			return; /* liveness only — last_rx already refreshed */
+		default:
+			break;
+		}
+	}
+
+	/* Not consumed above: apply the generic forwarding verdict (§11). */
+	enum remappr_fwd fwd = remappr_forward_control(h, NB_MY_NODE_ID);
+
+	if (fwd == REMAPPR_FWD_FORWARD || fwd == REMAPPR_FWD_FLOOD) {
+		uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
+		int n = remappr_ctrl_frame(h, h->len ? payload : NULL,
+					   frame, sizeof(frame));
+
+		if (n > 0) {
+			for (int i = 0; i < NB_PORT_COUNT; i++) {
+				struct nb_port *q = &nb_ports[i];
+
+				if (q == p) {
+					continue; /* never echo to ingress */
+				}
+				if (fwd == REMAPPR_FWD_FORWARD &&
+				    q->dir != NB_UPSTREAM) {
+					continue; /* unicast: toward parent */
+				}
+				nb_enqueue(q, frame, (uint16_t)n,
+					   REMAPPR_TX_CONTROL);
+			}
+		}
+	}
+}
+
+static void nb_process_frame(struct nb_port *p, const uint8_t *frame, size_t len,
+			     uint32_t now)
+{
+	uint8_t dec[REMAPPR_CTRL_RECORD_MAX];
+	int dl = remappr_cobs_decode(frame, len, dec, sizeof(dec));
+
+	if (dl < 0) {
+		LOG_DBG("%s: bad COBS frame (%d)", p->name, dl);
+		return;
+	}
+
+	p->last_rx_ms = now;
+
+	if (dl == REMAPPR_INPUT_EVENT_LEN + 1) {
+		/* Fast path: already decoded — verify CRC-8 and decode in place. */
+		struct remappr_input_event ev;
+
+		if (remappr_crc8_ccitt(dec, REMAPPR_INPUT_EVENT_LEN) !=
+		    dec[REMAPPR_INPUT_EVENT_LEN]) {
+			LOG_DBG("%s: input CRC fail", p->name);
+			return;
+		}
+		if (remappr_input_event_decode(dec, &ev) == REMAPPR_NP_OK) {
+			nb_handle_input(p, &ev);
+		}
+	} else {
+		struct remappr_ctrl_header h;
+		const uint8_t *payload;
+		uint8_t scratch[REMAPPR_CTRL_RECORD_MAX];
+
+		if (remappr_ctrl_deframe(frame, len, scratch, sizeof(scratch),
+					 &h, &payload) == REMAPPR_NP_OK) {
+			nb_handle_control(p, &h, payload, now);
+		} else {
+			LOG_DBG("%s: control deframe fail", p->name);
+		}
+	}
+}
+
+static void nb_drain_rx(struct nb_port *p, uint32_t now)
+{
+	uint8_t b;
+
+	while (ring_buf_get(&p->rx_rb, &b, 1) == 1) {
+		if (b == REMAPPR_FRAME_DELIMITER) {
+			if (p->rx_len > 0 && !p->rx_ovf) {
+				nb_process_frame(p, p->rx_acc, p->rx_len, now);
+			}
+			p->rx_len = 0;
+			p->rx_ovf = false;
+		} else if (p->rx_len < sizeof(p->rx_acc)) {
+			p->rx_acc[p->rx_len++] = b;
+		} else {
+			p->rx_ovf = true; /* oversize — drop to next delimiter */
+		}
+	}
+}
+
+/* ---- presence + liveness ------------------------------------------------- */
+
+static bool nb_detect_level(struct nb_port *p)
+{
+	if (p->detect.port != NULL) {
+		int v = gpio_pin_get_dt(&p->detect);
+
+		return v > 0;
+	}
+	return p->detect_virt;
+}
+
+static void nb_service_detect(struct nb_port *p, uint32_t now)
+{
+	bool level = nb_detect_level(p);
+
+	if (level != p->detect_last) {
+		p->detect_last = level;
+		if (!level) {
+			p->ready = false;
+			p->child = NB_CHILD_IDLE;
+		}
+		nb_run_actions(p, remappr_join_detect(&p->join, level, now), now);
+	}
+}
+
+static void nb_service_liveness(struct nb_port *p, uint32_t now)
+{
+	/* Periodic heartbeat once the link is up. */
+	if ((p->ready || p->child >= NB_CHILD_HELLO_SENT ||
+	     p->join.state >= REMAPPR_JOIN_TIME_SYNC) &&
+	    (now - p->last_hb_ms) >= CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_MS) {
+		p->last_hb_ms = now;
+		nb_send_heartbeat(p);
+	}
+
+	/* Departure: a READY port that has gone silent. Drive a synthetic
+	 * DETECT deassert so the main side runs SYNTHESIZE_RELEASES (rule 21);
+	 * the child side simply drops back to IDLE. */
+	if (p->ready &&
+	    (now - p->last_rx_ms) >= CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS) {
+		LOG_WRN("%s: heartbeat lost — departing", p->name);
+		p->ready = false;
+		if (NB_IS_MAIN) {
+			nb_run_actions(p, remappr_join_detect(&p->join, false, now),
+				       now);
+		} else {
+			p->child = NB_CHILD_IDLE;
+		}
+		/* Re-arm: the DETECT line may still be asserted (silent link,
+		 * not an unplug). Force a fresh rising edge so the join retries
+		 * if the peer comes back without a physical re-plug. */
+		p->detect_last = false;
+	}
+}
+
+/* ---- async UART callback ------------------------------------------------- */
+
+static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
+		       void *user_data)
+{
+	struct nb_port *p = user_data;
+
+	ARG_UNUSED(dev);
+
+	switch (evt->type) {
+	case UART_RX_RDY:
+		ring_buf_put(&p->rx_rb, evt->data.rx.buf + evt->data.rx.offset,
+			     evt->data.rx.len);
+		k_sem_give(&nb_wake);
+		break;
+	case UART_RX_BUF_REQUEST:
+		uart_rx_buf_rsp(p->uart, p->rx_buf[p->rx_next], NB_RX_CHUNK);
+		p->rx_next ^= 1U;
+		break;
+	case UART_RX_DISABLED:
+		/* Re-arm continuous reception. */
+		p->rx_next = 1U;
+		uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
+			       1000); /* 1 ms idle flush */
+		break;
+	case UART_TX_DONE:
+	case UART_TX_ABORTED:
+		p->tx_busy = false;
+		k_sem_give(&nb_wake);
+		break;
+	default:
+		break;
+	}
+}
+
+/* ---- thread -------------------------------------------------------------- */
+
+static void nb_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	while (true) {
+		uint32_t now = nb_now();
+
+		for (int i = 0; i < NB_PORT_COUNT; i++) {
+			struct nb_port *p = &nb_ports[i];
+
+			nb_service_detect(p, now);
+			nb_drain_rx(p, now);
+			nb_run_actions(p, remappr_join_tick(&p->join, now), now);
+			nb_service_liveness(p, now);
+			nb_kick_tx(p);
+		}
+
+		k_sem_take(&nb_wake, K_MSEC(NB_TICK_MS));
+	}
+}
+
+/* ---- public API ---------------------------------------------------------- */
+
+void remappr_node_bus_set_input_sink(remappr_node_bus_input_cb cb, void *user)
+{
+	nb_sink_cb = cb;
+	nb_sink_user = user;
+}
+
+int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
+{
+	struct remappr_input_event local;
+
+	if (!nb_inited || ev == NULL) {
+		return -ENODEV;
+	}
+
+	if (NB_IS_MAIN) {
+		nb_deliver(ev);
+		return 0;
+	}
+
+	if (nb_upstream < 0) {
+		return -ENODEV;
+	}
+
+	local = *ev;
+	local.src = (uint8_t)nb_ports[nb_upstream].my_short_id;
+	{
+		uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
+		int n = remappr_input_event_frame(&local, frame, sizeof(frame));
+
+		if (n <= 0) {
+			return n;
+		}
+		nb_enqueue(&nb_ports[nb_upstream], frame, (uint16_t)n,
+			   REMAPPR_TX_INPUT);
+	}
+	return 0;
+}
+
+int remappr_node_bus_set_detect(uint8_t port_index, bool present)
+{
+	if (port_index >= NB_PORT_COUNT) {
+		return -EINVAL;
+	}
+	nb_ports[port_index].detect_virt = present;
+	k_sem_give(&nb_wake);
+	return 0;
+}
+
+uint8_t remappr_node_bus_port_count(void)
+{
+	return NB_PORT_COUNT;
+}
+
+bool remappr_node_bus_port_ready(uint8_t port_index)
+{
+	if (port_index >= NB_PORT_COUNT) {
+		return false;
+	}
+	return nb_ports[port_index].ready;
+}
+
+static int nb_port_setup(struct nb_port *p, int index)
+{
+	if (!device_is_ready(p->uart)) {
+		LOG_ERR("%s: UART not ready", p->name);
+		return -ENODEV;
+	}
+
+	ring_buf_init(&p->rx_rb, sizeof(p->rx_rb_data), p->rx_rb_data);
+	remappr_tx_queue_init(&p->txq, p->tx_slots,
+			      CONFIG_REMAPPR_NODE_BUS_TX_DEPTH);
+	remappr_join_init(&p->join, &p->join_cfg);
+
+	if (p->detect.port != NULL) {
+		if (!gpio_is_ready_dt(&p->detect)) {
+			LOG_ERR("%s: DETECT GPIO not ready", p->name);
+			return -ENODEV;
+		}
+		gpio_pin_configure_dt(&p->detect, GPIO_INPUT);
+	} else {
+		/* No detect line (e.g. native-pty): present by default; the
+		 * harness/test may flip it via remappr_node_bus_set_detect(). */
+		p->detect_virt = true;
+	}
+
+	if (p->dir == NB_UPSTREAM) {
+		nb_upstream = index;
+	}
+
+	uart_callback_set(p->uart, nb_uart_cb, p);
+	p->rx_next = 1U;
+	return uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+}
+
+int remappr_node_bus_init(void)
+{
+	if (nb_inited) {
+		return 0;
+	}
+
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		struct nb_port *p = &nb_ports[i];
+
+		p->join_cfg.debounce_ms = CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS;
+		p->join_cfg.hello_timeout_ms =
+			CONFIG_REMAPPR_NODE_BUS_HELLO_TIMEOUT_MS;
+		p->join_cfg.local_proto_min = REMAPPR_NODE_PROTO_VERSION;
+		p->join_cfg.local_proto_max = REMAPPR_NODE_PROTO_VERSION;
+		p->join_cfg.assign_short_id = p->assign_short_id;
+		p->join_cfg.local_config_hash = 0; /* §19 config hash is M5 */
+
+		int rc = nb_port_setup(p, i);
+
+		if (rc != 0) {
+			return rc;
+		}
+	}
+
+	k_thread_create(&nb_thread, nb_stack,
+			K_THREAD_STACK_SIZEOF(nb_stack), nb_thread_fn,
+			NULL, NULL, NULL,
+			CONFIG_REMAPPR_NODE_BUS_THREAD_PRIO, 0, K_NO_WAIT);
+	k_thread_name_set(&nb_thread, "node_bus");
+
+	nb_inited = true;
+	LOG_INF("node_bus up: %d port(s), role=%s, node-id=%u", NB_PORT_COUNT,
+		NB_IS_MAIN ? "main" : "node", NB_MY_NODE_ID);
+	return 0;
+}
