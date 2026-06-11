@@ -1,0 +1,141 @@
+/*
+ * Remappr behavior engine config tables — pure, no Zephyr dependency.
+ *
+ * These describe WHAT the engine should do (the keymap, tap-hold behaviors,
+ * combos) without any runtime state. They are the in-memory shape of the
+ * binary config blob (§19/§28): the config codec (lib/config_blob, M3) decodes
+ * a blob into these structs; the engine (lib/behavior) consumes them read-only.
+ *
+ * All v1 behavior_table fields exist here even where the feature ships later —
+ * wire/blob compatibility is cheaper than a table migration (§28).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_BEHAVIOR_TABLE_H_
+#define REMAPPR_BEHAVIOR_TABLE_H_
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* HID keyboard modifier byte bits (left/right ctrl/shift/alt/gui). */
+#define REMAPPR_MOD_LCTRL  (1U << 0)
+#define REMAPPR_MOD_LSHIFT (1U << 1)
+#define REMAPPR_MOD_LALT   (1U << 2)
+#define REMAPPR_MOD_LGUI   (1U << 3)
+#define REMAPPR_MOD_RCTRL  (1U << 4)
+#define REMAPPR_MOD_RSHIFT (1U << 5)
+#define REMAPPR_MOD_RALT   (1U << 6)
+#define REMAPPR_MOD_RGUI   (1U << 7)
+
+/** HID usages 0xE0..0xE7 are the modifier keys; map one to its modifier bit. */
+#define REMAPPR_USAGE_IS_MOD(u) ((u) >= 0xE0U && (u) <= 0xE7U)
+#define REMAPPR_USAGE_MOD_BIT(u) ((uint8_t)(1U << ((u) - 0xE0U)))
+
+/** Behavior kind for one keymap cell or combo output. */
+enum remappr_behavior_type {
+	REMAPPR_BH_NONE = 0,    /* opaque no-op (stops layer fall-through)   */
+	REMAPPR_BH_TRANS,       /* transparent: defer to the layer below     */
+	REMAPPR_BH_KEY,         /* emit `tap` usage (may be a modifier usage) */
+	REMAPPR_BH_MOD_TAP,     /* tap-hold: tap=`tap` usage, hold=`hold` mods */
+	REMAPPR_BH_LAYER_TAP,   /* tap-hold: tap=`tap` usage, hold=layer `hold` */
+	REMAPPR_BH_MOMENTARY,   /* momentary layer `hold` while held (MO)    */
+	REMAPPR_BH_TO,          /* switch the base layer to `hold`           */
+	REMAPPR_BH_STICKY_MOD,  /* one-shot modifier mask `hold`             */
+	REMAPPR_BH_STICKY_LAYER,/* one-shot layer `hold` (next key only)     */
+};
+
+/** Tap-hold decision flavor (§28). */
+enum remappr_th_flavor {
+	REMAPPR_TH_HOLD_PREFERRED = 0, /* other-key press OR term => hold      */
+	REMAPPR_TH_BALANCED,           /* other-key press+release OR term => hold */
+	REMAPPR_TH_TAP_PREFERRED,      /* only term => hold (presses ignored)  */
+	REMAPPR_TH_TAP_UNLESS_INTR,    /* other-key press => hold; term => tap */
+};
+
+/* remappr_behavior.flags bits. */
+#define REMAPPR_BHF_RETRO_TAP            (1U << 0) /* held-alone past term, no
+						    * interrupt, then released
+						    * => emit a tap */
+#define REMAPPR_BHF_HOLD_WHILE_UNDECIDED (1U << 1) /* send hold immediately,
+						    * convert to tap if resolved
+						    * as tap */
+
+/**
+ * One keymap cell / combo output. Static, read-only config.
+ *
+ * Field meaning is type-dependent:
+ *   KEY                -> tap = HID usage
+ *   MOD_TAP            -> tap = HID usage,  hold = modifier mask
+ *   LAYER_TAP          -> tap = HID usage,  hold = layer index
+ *   MOMENTARY / TO     -> hold = layer index
+ *   STICKY_MOD         -> hold = modifier mask
+ *   STICKY_LAYER       -> hold = layer index
+ */
+struct remappr_behavior {
+	uint8_t  type;    /* enum remappr_behavior_type   */
+	uint8_t  flavor;  /* enum remappr_th_flavor       */
+	uint8_t  flags;   /* REMAPPR_BHF_*                */
+	uint16_t tap;
+	uint16_t hold;
+
+	/* Tap-hold timing. 0 tapping_term_ms => use keymap default. */
+	uint16_t tapping_term_ms;
+	uint16_t quick_tap_ms;
+	uint16_t require_prior_idle_ms;
+
+	/* Positional hold: when non-NULL, only an interrupting key whose
+	 * position is in this list counts toward a hold decision (§28). */
+	const uint16_t *trigger_positions;
+	uint8_t         num_trigger_positions;
+};
+
+/** A combo: all `positions` pressed within `timeout_ms` => `output` fires. */
+struct remappr_combo {
+	const uint16_t *positions;
+	uint8_t         num_positions;
+	uint16_t        timeout_ms;
+	uint8_t         layer;   /* required active layer, or 0xFF for any */
+	struct remappr_behavior output;
+};
+
+#define REMAPPR_COMBO_ANY_LAYER 0xFFU
+
+/**
+ * The full keymap: `num_layers` × `num_positions` behavior cells (row-major,
+ * cell[layer * num_positions + position]) plus combos and timing defaults.
+ */
+struct remappr_keymap {
+	const struct remappr_behavior *cells;
+	uint8_t  num_layers;
+	uint16_t num_positions;
+
+	const struct remappr_combo *combos;
+	uint8_t                     num_combos;
+
+	uint16_t default_tapping_term_ms; /* applied when a cell's is 0 */
+	uint16_t release_debounce_ms;     /* defer-release window (§28)  */
+	uint16_t press_debounce_ms;       /* eager-press: normally 0     */
+};
+
+/** Look up a cell. Returns NULL for out-of-range indices. */
+static inline const struct remappr_behavior *
+remappr_keymap_cell(const struct remappr_keymap *km, uint8_t layer,
+		    uint16_t position)
+{
+	if (layer >= km->num_layers || position >= km->num_positions) {
+		return NULL;
+	}
+	return &km->cells[(size_t)layer * km->num_positions + position];
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_BEHAVIOR_TABLE_H_ */
