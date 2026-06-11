@@ -114,6 +114,13 @@ int remappr_config_store_stage_write(struct remappr_config_store *s,
  */
 int remappr_config_store_commit(struct remappr_config_store *s);
 
+/**
+ * Validate the staged slot without committing: returns REMAPPR_STORE_OK if it
+ * holds a valid blob, ERR_INVALID otherwise. The active blob is restored into
+ * scratch afterwards. Requires an in-progress staging session.
+ */
+int remappr_config_store_validate_staged(struct remappr_config_store *s);
+
 /** Abort staging; the active slot is unchanged. */
 int remappr_config_store_rollback(struct remappr_config_store *s);
 

@@ -1,0 +1,24 @@
+# Remappr control protocol (architecture plan §18).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONTROL
+	bool "Remappr control protocol"
+	depends on REMAPPR
+	select REMAPPR_CONFIG_STORE
+	help
+	  Transport-agnostic request/response dispatch for the app <-> firmware
+	  control path: device info and config read/write/validate/commit/rollback
+	  driving the dual-slot config store. Pure C, unit-tested on native_sim.
+
+if REMAPPR_CONTROL
+
+# Transport note: the WebHID-compatible vendor HID interface that carries these
+# frames on USB is hardware-in-the-loop work (a second usbd HID device, §18/§29)
+# and lands with the HIL bring-up, like the rest of the USB path. The protocol
+# core here is transport-agnostic and fully tested on native_sim.
+
+module = REMAPPR_CONTROL
+module-str = Remappr control
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_CONTROL
