@@ -1,0 +1,23 @@
+{
+  "name": "@remappr/config-compiler",
+  "version": "0.1.0",
+  "description": "Compiles Remappr keymap JSON into the firmware binary config blob (architecture plan §21).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "remappr-config": "src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test --experimental-strip-types",
+    "compile": "node --experimental-strip-types src/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.6"
+  },
+  "files": [
+    "src"
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 2,
+  "meta": { "name": "Basic Golden", "configVersion": 7 },
+  "defaults": {
+    "tappingTermMs": 200,
+    "quickTapMs": 120,
+    "debounce": { "algorithm": "eager_press_defer_release", "releaseMs": 5 }
+  },
+  "positions": ["K00", "K01", "K02", "K03", "K04", "K05"],
+  "layers": [
+    {
+      "name": "base",
+      "bindings": {
+        "K00": "@homeA",
+        "K01": "Q",
+        "K02": "W",
+        "K03": "@ltNav",
+        "K04": "@osShift",
+        "K05": "E"
+      }
+    },
+    {
+      "name": "nav",
+      "bindings": {
+        "K00": "trans",
+        "K01": "ARROW_LEFT",
+        "K02": "ARROW_DOWN",
+        "K03": "trans",
+        "K04": "ARROW_UP",
+        "K05": "ARROW_RIGHT"
+      }
+    }
+  ],
+  "behaviors": {
+    "homeA": {
+      "type": "modTap",
+      "tap": "A",
+      "hold": "LSHIFT",
+      "flavor": "balanced",
+      "tappingTermMs": 200,
+      "requirePriorIdleMs": 100
+    },
+    "ltNav": {
+      "type": "layerTap",
+      "tap": "SPACE",
+      "hold": "nav",
+      "flavor": "holdPreferred",
+      "tappingTermMs": 180
+    },
+    "osShift": { "type": "stickyMod", "hold": "LSHIFT" }
+  },
+  "combos": [
+    {
+      "keys": ["K01", "K02"],
+      "binding": "ESC",
+      "timeoutMs": 40,
+      "layers": ["base"]
+    }
+  ]
+}
