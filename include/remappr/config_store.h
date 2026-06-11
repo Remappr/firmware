@@ -1,0 +1,131 @@
+/*
+ * Remappr dual-slot config storage (architecture plan §19).
+ *
+ * Two equal slots (config_a / config_b). Activation is atomic: stage the full
+ * blob into the inactive slot, validate it, then commit — which flips the
+ * active slot to the one carrying the higher (monotonic) config_version. A
+ * power loss mid-write only ever corrupts the inactive slot, so the active
+ * config is never lost; a corrupt slot simply loses to the valid one at boot.
+ *
+ * The slot-selection / staging logic is pure C over an injected flash backend
+ * (read/erase/write), so it is unit-tested on native_sim with a RAM backend
+ * (no real flash). subsys/remappr/config_store provides the Zephyr flash_map
+ * backend on device.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_CONFIG_STORE_H_
+#define REMAPPR_CONFIG_STORE_H_
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define REMAPPR_CONFIG_SLOTS 2
+
+enum remappr_store_result {
+	REMAPPR_STORE_OK = 0,
+	REMAPPR_STORE_ERR_IO        = -1, /* backend read/write/erase failed   */
+	REMAPPR_STORE_ERR_NO_ACTIVE = -2, /* no valid config in either slot    */
+	REMAPPR_STORE_ERR_STATE     = -3, /* wrong staging state for the call  */
+	REMAPPR_STORE_ERR_SIZE      = -4, /* blob exceeds slot or scratch size */
+	REMAPPR_STORE_ERR_INVALID   = -5, /* staged blob failed validation     */
+	REMAPPR_STORE_ERR_VERSION   = -6, /* staged config_version not newer   */
+};
+
+/**
+ * Flash backend: two slots of @p slot_size bytes each, addressed 0..slot_size.
+ * All callbacks return 0 on success, negative on failure. write() is only ever
+ * called on an erased region in ascending offset order.
+ */
+struct remappr_flash_backend {
+	void  *ctx;
+	size_t slot_size;
+	int (*read)(void *ctx, uint8_t slot, uint32_t off, void *dst, size_t len);
+	int (*erase)(void *ctx, uint8_t slot);
+	int (*write)(void *ctx, uint8_t slot, uint32_t off, const void *src,
+		     size_t len);
+};
+
+/** Caller-allocated; treat fields as private. */
+struct remappr_config_store {
+	const struct remappr_flash_backend *be;
+	uint8_t *scratch;       /* holds the active blob; >= max blob size */
+	size_t   scratch_cap;
+
+	int8_t   active_slot;   /* -1 = none valid                         */
+	uint32_t active_version;
+	size_t   active_len;
+
+	int8_t   stage_slot;
+	size_t   stage_off;
+	bool     staging;
+};
+
+/**
+ * Scan both slots, validate each, and select the active slot (valid blob with
+ * the highest config_version), loading it into @p scratch. @p scratch must be
+ * at least as large as the biggest blob the device accepts (≤ slot_size).
+ *
+ * @return REMAPPR_STORE_OK if an active config was found, ERR_NO_ACTIVE if
+ *         neither slot holds a valid blob (caller should fall back), or ERR_IO.
+ */
+int remappr_config_store_init(struct remappr_config_store *s,
+			      const struct remappr_flash_backend *be,
+			      uint8_t *scratch, size_t scratch_cap);
+
+/** True if a valid active config is loaded. */
+static inline bool
+remappr_config_store_has_active(const struct remappr_config_store *s)
+{
+	return s->active_slot >= 0;
+}
+
+/** Index (0/1) of the active slot, or -1 if none. */
+static inline int
+remappr_config_store_active_index(const struct remappr_config_store *s)
+{
+	return s->active_slot;
+}
+
+/**
+ * Point @p buf/@p len at the active blob (held in scratch). Valid until the
+ * next commit/rollback. Returns ERR_NO_ACTIVE if there is no active config.
+ */
+int remappr_config_store_active(const struct remappr_config_store *s,
+				const uint8_t **buf, size_t *len);
+
+/** Erase the inactive slot and begin staging a new blob into it. */
+int remappr_config_store_stage_begin(struct remappr_config_store *s);
+
+/** Append a chunk to the staging slot (ascending order). */
+int remappr_config_store_stage_write(struct remappr_config_store *s,
+				     const uint8_t *chunk, size_t len);
+
+/**
+ * Validate the staged slot and, if it is a valid blob with a config_version
+ * newer than the active one, activate it (atomic flip). On success the new
+ * blob is loaded into scratch and becomes the active config.
+ */
+int remappr_config_store_commit(struct remappr_config_store *s);
+
+/** Abort staging; the active slot is unchanged. */
+int remappr_config_store_rollback(struct remappr_config_store *s);
+
+/*
+ * Zephyr flash_map backend (config_a / config_b partitions), provided by
+ * subsys/remappr/config_store when CONFIG_REMAPPR_CONFIG_STORE_FLASH is set.
+ * Returns a static backend to pass to remappr_config_store_init().
+ */
+const struct remappr_flash_backend *remappr_config_store_flash_backend(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_CONFIG_STORE_H_ */

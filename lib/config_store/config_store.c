@@ -1,0 +1,198 @@
+/*
+ * Remappr dual-slot config storage — pure slot-selection / staging logic over
+ * an injected flash backend (see include/remappr/config_store.h). Validation
+ * reuses lib/config_blob, so a slot is "valid" iff it holds a blob the firmware
+ * would actually accept.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/config_store.h>
+#include <remappr/config_blob.h>
+
+#include <string.h>
+
+static uint32_t rd_u32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Read a slot's blob into scratch and validate it. */
+static int load_slot(struct remappr_config_store *s, uint8_t slot,
+		     uint32_t *out_version, size_t *out_len)
+{
+	struct remappr_blob_header h;
+
+	if (s->be->read(s->be->ctx, slot, 0, s->scratch,
+			REMAPPR_BLOB_HEADER_LEN) != 0) {
+		return REMAPPR_STORE_ERR_IO;
+	}
+	if (rd_u32(&s->scratch[0]) != REMAPPR_BLOB_MAGIC) {
+		return REMAPPR_STORE_ERR_INVALID;
+	}
+
+	uint32_t body_len = rd_u32(&s->scratch[12]);
+	size_t total = (size_t)REMAPPR_BLOB_HEADER_LEN + body_len;
+
+	if (total > s->scratch_cap || total > s->be->slot_size) {
+		return REMAPPR_STORE_ERR_SIZE;
+	}
+	if (s->be->read(s->be->ctx, slot, 0, s->scratch, total) != 0) {
+		return REMAPPR_STORE_ERR_IO;
+	}
+	if (remappr_blob_validate(s->scratch, total, &h) != REMAPPR_CONFIG_OK) {
+		return REMAPPR_STORE_ERR_INVALID;
+	}
+
+	*out_version = h.config_version;
+	*out_len = total;
+	return REMAPPR_STORE_OK;
+}
+
+int remappr_config_store_init(struct remappr_config_store *s,
+			      const struct remappr_flash_backend *be,
+			      uint8_t *scratch, size_t scratch_cap)
+{
+	memset(s, 0, sizeof(*s));
+	s->be = be;
+	s->scratch = scratch;
+	s->scratch_cap = scratch_cap;
+	s->active_slot = -1;
+	s->stage_slot = -1;
+
+	int8_t best = -1;
+	uint32_t best_ver = 0;
+	size_t best_len = 0;
+
+	for (uint8_t slot = 0; slot < REMAPPR_CONFIG_SLOTS; slot++) {
+		uint32_t ver;
+		size_t len;
+
+		if (load_slot(s, slot, &ver, &len) != REMAPPR_STORE_OK) {
+			continue;
+		}
+		if (best < 0 || ver > best_ver) {
+			best = (int8_t)slot;
+			best_ver = ver;
+			best_len = len;
+		}
+	}
+
+	if (best < 0) {
+		return REMAPPR_STORE_ERR_NO_ACTIVE;
+	}
+
+	/* Reload the winner into scratch (the loop may have overwritten it). */
+	uint32_t ver;
+	size_t len;
+
+	if (load_slot(s, (uint8_t)best, &ver, &len) != REMAPPR_STORE_OK) {
+		return REMAPPR_STORE_ERR_IO;
+	}
+	s->active_slot = best;
+	s->active_version = best_ver;
+	s->active_len = best_len;
+	return REMAPPR_STORE_OK;
+}
+
+int remappr_config_store_active(const struct remappr_config_store *s,
+				const uint8_t **buf, size_t *len)
+{
+	if (s->active_slot < 0) {
+		return REMAPPR_STORE_ERR_NO_ACTIVE;
+	}
+	*buf = s->scratch;
+	*len = s->active_len;
+	return REMAPPR_STORE_OK;
+}
+
+int remappr_config_store_stage_begin(struct remappr_config_store *s)
+{
+	/* Stage into the slot that is NOT active (or slot 1 if none active, so
+	 * a first-ever config lands in a deterministic place). */
+	uint8_t slot = s->active_slot == 0 ? 1U
+		     : s->active_slot == 1 ? 0U
+					   : 1U;
+
+	if (s->be->erase(s->be->ctx, slot) != 0) {
+		return REMAPPR_STORE_ERR_IO;
+	}
+	s->stage_slot = (int8_t)slot;
+	s->stage_off = 0;
+	s->staging = true;
+	return REMAPPR_STORE_OK;
+}
+
+int remappr_config_store_stage_write(struct remappr_config_store *s,
+				     const uint8_t *chunk, size_t len)
+{
+	if (!s->staging) {
+		return REMAPPR_STORE_ERR_STATE;
+	}
+	if (s->stage_off + len > s->be->slot_size) {
+		return REMAPPR_STORE_ERR_SIZE;
+	}
+	if (s->be->write(s->be->ctx, (uint8_t)s->stage_slot, s->stage_off, chunk,
+			 len) != 0) {
+		return REMAPPR_STORE_ERR_IO;
+	}
+	s->stage_off += len;
+	return REMAPPR_STORE_OK;
+}
+
+int remappr_config_store_commit(struct remappr_config_store *s)
+{
+	if (!s->staging) {
+		return REMAPPR_STORE_ERR_STATE;
+	}
+
+	uint32_t ver;
+	size_t len;
+	int rc = load_slot(s, (uint8_t)s->stage_slot, &ver, &len);
+
+	if (rc == REMAPPR_STORE_ERR_IO) {
+		return rc;
+	}
+	if (rc != REMAPPR_STORE_OK) {
+		return REMAPPR_STORE_ERR_INVALID;
+	}
+	/* Monotonic config_version guards against activating a stale or rolled
+	 * config (§19). A first-ever config (no active) is always accepted. */
+	if (s->active_slot >= 0 && ver <= s->active_version) {
+		/* reload the still-active slot back into scratch */
+		(void)load_slot(s, (uint8_t)s->active_slot, &ver, &len);
+		s->staging = false;
+		return REMAPPR_STORE_ERR_VERSION;
+	}
+
+	s->active_slot = s->stage_slot;
+	s->active_version = ver;
+	s->active_len = len;
+	s->staging = false;
+	s->stage_slot = -1;
+	return REMAPPR_STORE_OK;
+}
+
+int remappr_config_store_rollback(struct remappr_config_store *s)
+{
+	if (!s->staging) {
+		return REMAPPR_STORE_ERR_STATE;
+	}
+	s->staging = false;
+	s->stage_slot = -1;
+	s->stage_off = 0;
+
+	/* Restore the active blob into scratch (commit attempts may have used
+	 * it). */
+	if (s->active_slot >= 0) {
+		uint32_t ver;
+		size_t len;
+
+		if (load_slot(s, (uint8_t)s->active_slot, &ver, &len) !=
+		    REMAPPR_STORE_OK) {
+			return REMAPPR_STORE_ERR_IO;
+		}
+	}
+	return REMAPPR_STORE_OK;
+}

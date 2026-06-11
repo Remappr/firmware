@@ -1,0 +1,18 @@
+# Remappr config store — Zephyr flash_map backend (architecture plan §19).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONFIG_STORE_FLASH
+	bool "Config store flash_map backend (config_a/config_b partitions)"
+	depends on REMAPPR_CONFIG_STORE
+	depends on FLASH && FLASH_MAP
+	help
+	  Backs the dual-slot config store with the config_a / config_b fixed
+	  flash partitions via the flash_area API. Enable on boards whose flash
+	  map defines those partitions (product silicon); native_sim uses a RAM
+	  backend in tests instead.
+
+if REMAPPR_CONFIG_STORE_FLASH
+module = REMAPPR_CONFIG_STORE
+module-str = Remappr config store
+source "subsys/logging/Kconfig.template.log_config"
+endif # REMAPPR_CONFIG_STORE_FLASH
