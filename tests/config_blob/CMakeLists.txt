@@ -9,4 +9,5 @@ target_sources(app PRIVATE
 	src/test_decode.c
 	src/test_e2e.c
 	src/test_fuzz.c
+	src/test_golden.c
 )
