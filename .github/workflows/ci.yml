@@ -8,14 +8,19 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    container: ghcr.io/zephyrproject-rtos/ci:v0.28.4
-    env:
-      CMAKE_PREFIX_PATH: /opt/toolchains
+    # No zephyrproject-rtos/ci container: its image (all-arch toolchains) blows
+    # the free runner's disk. Plain runner + arm-only Zephyr SDK instead.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           path: remappr-firmware
+
+      - name: Host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gperf ccache device-tree-compiler
+          pip install west
 
       - name: Cache west modules
         uses: actions/cache@v4
@@ -33,6 +38,21 @@ jobs:
           west init -l remappr-firmware || true
           west update --narrow -o=--depth=1
           west packages pip --install
+
+      - name: Cache Zephyr SDK
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/zephyr-sdk
+          key: sdk-arm-${{ hashFiles('zephyr/SDK_VERSION') }}
+
+      - name: Install Zephyr SDK (arm only)
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: west sdk install -t arm-zephyr-eabi -b ~/zephyr-sdk
+
+      - name: Register SDK cmake package
+        if: steps.sdk-cache.outputs.cache-hit == 'true'
+        run: west sdk install -t arm-zephyr-eabi -b ~/zephyr-sdk || true
 
       - name: Build keyboard_node (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/keyboard_node -d build/kbd-native
