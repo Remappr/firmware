@@ -193,6 +193,7 @@ struct remappr_engine {
 	uint32_t last_input_us;    /* last key press time (require_prior_idle) */
 	bool     have_input;       /* last_input_us is valid                   */
 	uint32_t press_seq;        /* monotonic press counter (retro_tap)      */
+	uint32_t generation;       /* bumps on each keymap activation (§19)    */
 
 	struct remappr_engine_stats stats;
 };
@@ -230,11 +231,27 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us);
 void remappr_engine_key(struct remappr_engine *e, uint16_t position,
 			bool pressed, uint32_t time_us);
 
+/**
+ * Atomically activate a new keymap (§19 config activation). Performs the
+ * config-flush first — force-resolve any pending tap-hold/combo decision and
+ * emit an all-keys-up report — so no behavior state straddles two configs,
+ * then swaps the keymap and bumps the generation counter. Call between events
+ * (the engine is single-threaded); the new keymap must outlive the engine.
+ */
+void remappr_engine_set_keymap(struct remappr_engine *e,
+			       const struct remappr_keymap *km);
+
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats
 remappr_engine_get_stats(const struct remappr_engine *e)
 {
 	return e->stats;
+}
+
+/** Keymap activation generation (starts at 0, bumps on each set_keymap). */
+static inline uint32_t remappr_engine_generation(const struct remappr_engine *e)
+{
+	return e->generation;
 }
 
 #ifdef __cplusplus

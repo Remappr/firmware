@@ -964,3 +964,37 @@ void remappr_engine_key(struct remappr_engine *e, uint16_t position,
 	(void)remappr_engine_post(e, &ev);
 	remappr_engine_pump(e, time_us);
 }
+
+void remappr_engine_set_keymap(struct remappr_engine *e,
+			       const struct remappr_keymap *km)
+{
+	/* Config-flush (§19): resolve anything in flight so no decision strands
+	 * across the swap. */
+	force_resolve(e);
+	if (e->combo_capturing) {
+		combo_flush_all(e);
+	}
+
+	/* All-keys-up: drop every output and layer so no state straddles the
+	 * two configs. */
+	remappr_kbd_reset(&e->out);
+	e->held_mods = 0U;
+	e->sticky_mods = 0U;
+	e->sticky_armed = false;
+	e->sticky_owner_pos = -1;
+	e->sticky_layer = -1;
+	e->layer_depth = 0U;
+	e->base_layer = 0U;
+	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
+		e->pos[i].down = false;
+		e->pos[i].has_output = false;
+		e->pos[i].out_usage = 0U;
+		e->pos[i].out_mods = 0U;
+		e->pos[i].pushed_layer = -1;
+		e->pos[i].retro_pending = false;
+	}
+	emit(e); /* settled all-keys-up report */
+
+	e->km = km;
+	e->generation++;
+}

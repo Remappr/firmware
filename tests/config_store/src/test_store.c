@@ -1,0 +1,190 @@
+/*
+ * Dual-slot config store suite (§19): boot selection (highest valid
+ * config_version), staged write + commit (atomic flip), monotonic-version
+ * guard, rollback, and corrupt-slot fallback. Runs on native_sim with a RAM
+ * backend — no real flash.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/config_store.h>
+#include "blob_builder.h" /* from tests/config_blob/src (see CMakeLists) */
+#include <zephyr/ztest.h>
+
+#define U_A 0x04
+#define SLOT_SZ 4096
+
+static uint8_t ram[REMAPPR_CONFIG_SLOTS][SLOT_SZ];
+static uint8_t scratch[SLOT_SZ];
+static struct remappr_config_store store;
+
+static int r_read(void *ctx, uint8_t slot, uint32_t off, void *dst, size_t len)
+{
+	ARG_UNUSED(ctx);
+	memcpy(dst, &ram[slot][off], len);
+	return 0;
+}
+
+static int r_erase(void *ctx, uint8_t slot)
+{
+	ARG_UNUSED(ctx);
+	memset(ram[slot], 0xFF, SLOT_SZ);
+	return 0;
+}
+
+static int r_write(void *ctx, uint8_t slot, uint32_t off, const void *src,
+		   size_t len)
+{
+	ARG_UNUSED(ctx);
+	memcpy(&ram[slot][off], src, len);
+	return 0;
+}
+
+static const struct remappr_flash_backend be = {
+	.ctx = NULL,
+	.slot_size = SLOT_SZ,
+	.read = r_read,
+	.erase = r_erase,
+	.write = r_write,
+};
+
+/* A minimal valid blob carrying config_version = ver. */
+static void build_blob(struct bb *b, uint32_t ver)
+{
+	static const uint16_t binds[2] = {0, 0};
+
+	bb_init(b);
+	bb_layer(b, 1, 2, 200, 0);
+	bb_behaviors_begin(b, 1);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+	bb_bindings(b, binds, 2);
+	bb_finalize(b, 2, 1, ver);
+}
+
+static int push(uint32_t ver)
+{
+	struct bb b;
+	int rc;
+
+	build_blob(&b, ver);
+	rc = remappr_config_store_stage_begin(&store);
+	if (rc != REMAPPR_STORE_OK) {
+		return rc;
+	}
+	rc = remappr_config_store_stage_write(&store, b.buf, b.len);
+	if (rc != REMAPPR_STORE_OK) {
+		return rc;
+	}
+	return remappr_config_store_commit(&store);
+}
+
+static void wipe(void)
+{
+	memset(ram[0], 0xFF, SLOT_SZ);
+	memset(ram[1], 0xFF, SLOT_SZ);
+}
+
+ZTEST(config_store, test_empty_no_active)
+{
+	wipe();
+	zassert_equal(remappr_config_store_init(&store, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_ERR_NO_ACTIVE);
+	zassert_false(remappr_config_store_has_active(&store));
+}
+
+ZTEST(config_store, test_first_commit_activates)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	zassert_true(remappr_config_store_has_active(&store));
+	zassert_equal(store.active_version, 5);
+
+	const uint8_t *buf;
+	size_t len;
+
+	zassert_equal(remappr_config_store_active(&store, &buf, &len),
+		      REMAPPR_STORE_OK);
+	zassert_true(len > REMAPPR_BLOB_HEADER_LEN);
+}
+
+ZTEST(config_store, test_newer_version_flips_slot)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	int first = remappr_config_store_active_index(&store);
+
+	zassert_equal(push(6), REMAPPR_STORE_OK);
+	int second = remappr_config_store_active_index(&store);
+
+	zassert_not_equal(first, second, "commit flips to the other slot");
+	zassert_equal(store.active_version, 6);
+}
+
+ZTEST(config_store, test_older_version_rejected)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	zassert_equal(push(6), REMAPPR_STORE_OK);
+	int active = remappr_config_store_active_index(&store);
+
+	zassert_equal(push(3), REMAPPR_STORE_ERR_VERSION, "stale config refused");
+	zassert_equal(store.active_version, 6, "active unchanged");
+	zassert_equal(remappr_config_store_active_index(&store), active);
+}
+
+ZTEST(config_store, test_rollback_keeps_active)
+{
+	struct bb b;
+
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+
+	build_blob(&b, 9);
+	zassert_equal(remappr_config_store_stage_begin(&store), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_stage_write(&store, b.buf, b.len),
+		      REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_rollback(&store), REMAPPR_STORE_OK);
+	zassert_equal(store.active_version, 5, "rollback discards staged config");
+}
+
+ZTEST(config_store, test_reinit_selects_highest)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	(void)push(5);
+	(void)push(6);
+
+	/* Fresh store over the same RAM: must pick the highest valid version. */
+	struct remappr_config_store s2;
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(s2.active_version, 6);
+}
+
+ZTEST(config_store, test_corrupt_active_falls_back)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	(void)push(5); /* slot 1 */
+	(void)push(6); /* slot 0, now active */
+	int active = remappr_config_store_active_index(&store);
+
+	/* Corrupt the active slot's body so its CRC fails. */
+	ram[active][REMAPPR_BLOB_HEADER_LEN] ^= 0xFF;
+
+	struct remappr_config_store s2;
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	/* Falls back to the other (still valid) slot, version 5. */
+	zassert_not_equal(remappr_config_store_active_index(&s2), active);
+	zassert_equal(s2.active_version, 5);
+}
+
+ZTEST_SUITE(config_store, NULL, NULL, NULL, NULL, NULL);
