@@ -1,0 +1,43 @@
+# Remappr behavior engine (architecture plan §28/§32).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_BEHAVIOR
+	bool "Remappr behavior engine"
+	depends on REMAPPR
+	help
+	  Pure-C key behavior engine: debounce, combos, tap-hold (all flavors),
+	  sticky/one-shot, layers and keymap lookup, producing HID keyboard
+	  reports. Zero kernel dependency (time is injected) so it is unit-tested
+	  on native_sim. Pool sizes below are compile-time fixed (no heap).
+
+if REMAPPR_BEHAVIOR
+
+config REMAPPR_BEHAVIOR_EVENT_QUEUE
+	int "Raw input event queue depth"
+	default 64
+	help
+	  SPSC ring between the scan/bus producer and the engine. On overflow the
+	  never-drop-release policy applies (§24): presses are dropped newest, a
+	  release evicts the newest queued press so a release is never lost.
+
+config REMAPPR_BEHAVIOR_CAPTURED_MAX
+	int "Max events captured behind a pending decision"
+	default 64
+
+config REMAPPR_BEHAVIOR_LAYER_STACK
+	int "Max momentary layers held at once"
+	default 8
+
+config REMAPPR_BEHAVIOR_POSITIONS_MAX
+	int "Max tracked physical key positions"
+	default 128
+
+config REMAPPR_BEHAVIOR_COMBO_MAX
+	int "Max combos the keymap may define"
+	default 32
+
+config REMAPPR_BEHAVIOR_COMBO_KEYS
+	int "Max keys captured while a combo is forming"
+	default 8
+
+endif # REMAPPR_BEHAVIOR

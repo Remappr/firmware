@@ -1,0 +1,244 @@
+/*
+ * Remappr behavior engine — pure C, zero Zephyr dependency, injected time.
+ *
+ * The engine turns raw key make/break events (by physical position) into HID
+ * keyboard reports, applying the §28 interceptor pipeline:
+ *
+ *     raw -> debounce -> combos -> tap-hold -> sticky -> layers -> keymap -> HID
+ *
+ * Concurrency model (§28): there is ONE logical engine. Input arrives through
+ * a single event queue (remappr_engine_post). Timeouts are not posted as events
+ * here — instead time is injected via remappr_engine_tick(now_us), which fires
+ * any due tap-hold / debounce deadlines. Every state change happens in event
+ * order on the caller's thread, so the core is fully deterministic and testable
+ * on native_sim (and fuzzable).
+ *
+ * The engine never allocates: all pools live in `struct remappr_engine`, which
+ * the caller owns. Pool sizes are compile-time (override the REMAPPR_BEHAVIOR_*
+ * macros below, e.g. from Kconfig, §32).
+ *
+ * Output: whenever the settled HID keyboard state changes, the engine invokes
+ * the report callback with the current state. The caller serializes it via
+ * lib/hid_report (remappr_kbd_build_boot / _nkro) and submits it to USB/radio.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_BEHAVIOR_H_
+#define REMAPPR_BEHAVIOR_H_
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <remappr/behavior_table.h>
+#include <remappr/hid_report.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- compile-time pool sizes (Kconfig-overridable, §28/§32) -------------
+ *
+ * In a Zephyr build the CONFIG_REMAPPR_BEHAVIOR_* symbols (lib/behavior/Kconfig)
+ * drive these; a bare pure-C build just uses the defaults below.
+ */
+
+#ifdef CONFIG_REMAPPR_BEHAVIOR_EVENT_QUEUE
+#define REMAPPR_BEHAVIOR_EVENT_QUEUE CONFIG_REMAPPR_BEHAVIOR_EVENT_QUEUE
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_CAPTURED_MAX
+#define REMAPPR_BEHAVIOR_CAPTURED_MAX CONFIG_REMAPPR_BEHAVIOR_CAPTURED_MAX
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_LAYER_STACK
+#define REMAPPR_BEHAVIOR_LAYER_STACK CONFIG_REMAPPR_BEHAVIOR_LAYER_STACK
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_POSITIONS_MAX
+#define REMAPPR_BEHAVIOR_POSITIONS_MAX CONFIG_REMAPPR_BEHAVIOR_POSITIONS_MAX
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_COMBO_MAX
+#define REMAPPR_BEHAVIOR_COMBO_MAX CONFIG_REMAPPR_BEHAVIOR_COMBO_MAX
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_COMBO_KEYS
+#define REMAPPR_BEHAVIOR_COMBO_KEYS CONFIG_REMAPPR_BEHAVIOR_COMBO_KEYS
+#endif
+
+#ifndef REMAPPR_BEHAVIOR_EVENT_QUEUE   /* raw input ring depth              */
+#define REMAPPR_BEHAVIOR_EVENT_QUEUE 64
+#endif
+#ifndef REMAPPR_BEHAVIOR_CAPTURED_MAX  /* events held behind a decision    */
+#define REMAPPR_BEHAVIOR_CAPTURED_MAX 64
+#endif
+#ifndef REMAPPR_BEHAVIOR_LAYER_STACK   /* momentary layers held at once    */
+#define REMAPPR_BEHAVIOR_LAYER_STACK 8
+#endif
+#ifndef REMAPPR_BEHAVIOR_POSITIONS_MAX /* tracked physical key positions   */
+#define REMAPPR_BEHAVIOR_POSITIONS_MAX 128
+#endif
+#ifndef REMAPPR_BEHAVIOR_COMBO_MAX     /* combos the keymap may define     */
+#define REMAPPR_BEHAVIOR_COMBO_MAX 32
+#endif
+#ifndef REMAPPR_BEHAVIOR_COMBO_KEYS    /* keys captured while a combo forms */
+#define REMAPPR_BEHAVIOR_COMBO_KEYS 8
+#endif
+
+/** A raw key event: physical position + edge + capture timestamp (µs). */
+struct remappr_key_event {
+	uint16_t position;
+	bool     pressed;
+	uint32_t time_us;
+};
+
+/** Diagnostic counters — drops are NEVER silent (§24). */
+struct remappr_engine_stats {
+	uint32_t dropped_presses;   /* queue full, a press was discarded     */
+	uint32_t dropped_releases;  /* queue full AND no press to evict       */
+	uint32_t forced_resolves;   /* pool exhaustion fail-open-as-tap (§28) */
+};
+
+/** Report callback: invoked on every settled HID keyboard state change. */
+typedef void (*remappr_report_cb)(void *user,
+				  const struct remappr_kbd_state *state);
+
+/* ---- internal state structs (caller-allocated, treat as opaque) --------- */
+
+/** Per-position record so a release undoes exactly what its press did. */
+struct remappr_pos_state {
+	bool    down;          /* post-debounce physically down              */
+	bool    has_output;    /* contributed something to undo on release   */
+	uint8_t out_usage;     /* HID usage emitted by this position (0=none) */
+	uint8_t out_mods;      /* modifier bits this position contributes     */
+	int16_t pushed_layer;  /* momentary layer pushed (-1 = none)          */
+	uint32_t last_release_us; /* for quick_tap re-press detection          */
+
+	/* retro_tap: a hold resolved while held alone; emit a tap on release
+	 * iff no other key intervened (press_seq unchanged). */
+	bool     retro_pending;
+	uint8_t  retro_usage;
+	uint32_t retro_seq;
+};
+
+/** A single in-flight tap-hold decision (§28). One at a time; nested */
+/* tap-holds resolve sequentially via captured-event replay. */
+struct remappr_pending {
+	bool     active;
+	uint16_t position;
+	struct remappr_behavior bh;
+	uint32_t press_time_us;
+	uint32_t deadline_us;
+	bool     hold_sent;     /* hold_while_undecided: hold already emitted */
+	bool     interrupted;   /* another key was pressed while undecided    */
+	uint16_t interrupt_pos;
+};
+
+/** Per-position release-defer debounce state (§28). */
+struct remappr_debounce {
+	bool     release_pending;
+	uint32_t release_deadline_us;
+};
+
+/** Combo match progress + the output it is currently driving. */
+struct remappr_combo_state {
+	bool     active;       /* this combo fired and is held               */
+	uint8_t  out_usage;    /* HID usage the combo output emitted          */
+	uint8_t  out_mods;     /* modifier bits the combo output contributes  */
+	int16_t  pushed_layer; /* momentary layer pushed by the combo (-1)    */
+};
+
+/**
+ * Engine instance. Caller allocates (static or stack); no heap is used.
+ * Treat fields as private — mutate only through the API below.
+ */
+struct remappr_engine {
+	const struct remappr_keymap *km;
+	remappr_report_cb            report_cb;
+	void                        *user;
+
+	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
+	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
+	uint16_t inq_head;
+	uint16_t inq_tail;
+	uint16_t inq_count;
+
+	/* Events captured behind the active decision (FIFO). */
+	struct remappr_key_event captured[REMAPPR_BEHAVIOR_CAPTURED_MAX];
+	uint16_t cap_count;
+
+	struct remappr_pending      pending;
+	struct remappr_pos_state    pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
+	struct remappr_debounce     deb[REMAPPR_BEHAVIOR_POSITIONS_MAX];
+	struct remappr_combo_state  combo[REMAPPR_BEHAVIOR_COMBO_MAX];
+
+	/* Combo formation capture (front of the pipeline). */
+	struct remappr_key_event combo_cap[REMAPPR_BEHAVIOR_COMBO_KEYS];
+	uint8_t  combo_cap_count;
+	bool     combo_capturing;
+	bool     combo_flushing;   /* re-entrancy guard during flush          */
+	uint32_t combo_deadline_us;
+
+	/* Layer stack: pushed momentary layers above the base. */
+	uint8_t  layer_stack[REMAPPR_BEHAVIOR_LAYER_STACK];
+	uint8_t  layer_depth;
+	uint8_t  base_layer;
+	int16_t  sticky_layer; /* one-shot layer armed for next key (-1 none) */
+
+	/* Output state. */
+	struct remappr_kbd_state out;
+	uint8_t  held_mods;        /* mods from held modifier keys + holds    */
+	uint8_t  sticky_mods;      /* one-shot mods armed/applied             */
+	bool     sticky_armed;     /* sticky_mods waiting to be consumed       */
+	int16_t  sticky_owner_pos; /* position that consumed sticky (-1 none) */
+
+	uint32_t now_us;           /* last injected time                       */
+	uint32_t last_input_us;    /* last key press time (require_prior_idle) */
+	bool     have_input;       /* last_input_us is valid                   */
+	uint32_t press_seq;        /* monotonic press counter (retro_tap)      */
+
+	struct remappr_engine_stats stats;
+};
+
+/* ---- API ---------------------------------------------------------------- */
+
+/** Initialize the engine against a keymap and report sink. */
+void remappr_engine_init(struct remappr_engine *e,
+			 const struct remappr_keymap *km,
+			 remappr_report_cb cb, void *user);
+
+/**
+ * Enqueue a raw key event (the "ISR" side). Does not process. Applies the
+ * never-drop-release queue policy on overflow (§24): an incoming press is
+ * dropped newest-first; an incoming release evicts the newest queued press to
+ * make room so a release is never lost. Returns 0, or -1 if an event was
+ * dropped (see stats).
+ */
+int remappr_engine_post(struct remappr_engine *e,
+			const struct remappr_key_event *ev);
+
+/**
+ * Drain the input queue through the pipeline up to time @p now_us, then fire
+ * any due deadlines (the "engine thread" side). Safe to call repeatedly.
+ */
+void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us);
+
+/** Advance time and fire due tap-hold / debounce deadlines. */
+void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us);
+
+/**
+ * Convenience for tests / simple callers: post one event and immediately pump
+ * at its timestamp.
+ */
+void remappr_engine_key(struct remappr_engine *e, uint16_t position,
+			bool pressed, uint32_t time_us);
+
+/** Read diagnostic counters. */
+static inline struct remappr_engine_stats
+remappr_engine_get_stats(const struct remappr_engine *e)
+{
+	return e->stats;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_BEHAVIOR_H_ */
