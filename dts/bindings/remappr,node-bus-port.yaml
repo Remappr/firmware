@@ -1,0 +1,49 @@
+# Remappr node-bus port — one inter-node USART link (architecture plan §11/§12).
+#
+# Each port pairs a UART/USART device with an optional presence-detect line.
+# The node_bus subsystem (subsys/remappr/node_bus) enumerates every enabled
+# node-bus-port instance, runs the join pipeline + COBS/CRC framing over its
+# UART, and forwards packets between ports. The cluster simulator (§35) backs
+# these ports with zephyr,native-pty-uart; on-target they are real USARTs and
+# emulated UARTs (uart_emul) cover them in CI.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A single Remappr node-bus port: one bidirectional inter-node link.
+
+  "direction" sets the port's role in the (static, pre-election) M4 topology:
+  an "upstream" port faces the parent / the main node (a child forwards input
+  out of it); "downstream" ports face children (the main assigns short-IDs and
+  runs the join FSM on them). Election (M5) makes this dynamic.
+
+compatible: "remappr,node-bus-port"
+
+properties:
+  uart:
+    type: phandle
+    required: true
+    description: UART/USART device backing this node-bus port.
+
+  detect-gpios:
+    type: phandle-array
+    description: |
+      Optional node-presence-detect input (asserted = a node is plugged in).
+      Omitted on transports without a detect line (e.g. native-pty-uart): the
+      glue then treats the port as always-present and relies on heartbeat loss
+      for departure (rule 21 stuck-key release).
+
+  direction:
+    type: string
+    default: "downstream"
+    enum:
+      - "downstream"
+      - "upstream"
+    description: |
+      Static M4 topology role. "upstream" faces the parent/main (at most one
+      per node); "downstream" faces children. Ignored once election (M5) makes
+      roles dynamic.
+
+  label:
+    type: string
+    description: Human-readable port name for logs and diagnostics.

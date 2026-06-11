@@ -1,0 +1,3 @@
+# Vendor prefixes for Remappr Firmware devicetree bindings.
+# SPDX-License-Identifier: Apache-2.0
+remappr	Remappr

@@ -1,0 +1,72 @@
+# Remappr node-bus subsystem (architecture plan §11/§12).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_NODE_BUS
+	bool "Remappr node-bus transport"
+	depends on REMAPPR
+	select REMAPPR_NODE_PROTO
+	select SERIAL
+	select UART_ASYNC_API
+	select GPIO
+	select RING_BUFFER
+	help
+	  Zephyr glue that drives the pure node_proto wire codec over the
+	  devicetree remappr,node-bus-port UARTs: join pipeline, COBS/CRC framing,
+	  packet forwarding and per-link TX queues. Default off — no app selects it
+	  yet, so board builds are unaffected. Exercised on uart_emul in CI and on
+	  the cluster simulator over native-pty-uart.
+
+if REMAPPR_NODE_BUS
+
+config REMAPPR_NODE_BUS_MAIN
+	bool "This node is the cluster main (static M4 role)"
+	help
+	  Pre-election (M5) role pin: the main consumes input locally and runs the
+	  join FSM that assigns short-IDs on its downstream ports. A child forwards
+	  input upstream. The cluster simulator sets exactly one main per cluster.
+
+config REMAPPR_NODE_BUS_NODE_ID
+	int "This node's node-id (static M4 addressing)"
+	default 0
+	range 0 65534
+	help
+	  Static node-id used for CONTROL addressing until election (M5) assigns
+	  one. The main is conventionally 0.
+
+config REMAPPR_NODE_BUS_THREAD_STACK_SIZE
+	int "node_bus thread stack size"
+	default 2048
+
+config REMAPPR_NODE_BUS_THREAD_PRIO
+	int "node_bus thread priority"
+	default 6
+
+config REMAPPR_NODE_BUS_TX_DEPTH
+	int "Per-port TX queue depth (frames)"
+	default 8
+	help
+	  Slots in each port's node_proto TX queue. Input overflow drops the oldest
+	  queued input; CONTROL overflow back-pressures (never dropped).
+
+config REMAPPR_NODE_BUS_DEBOUNCE_MS
+	int "DETECT debounce window (ms)"
+	default 30
+	range 20 50
+
+config REMAPPR_NODE_BUS_HELLO_TIMEOUT_MS
+	int "HELLO reply wait before auto-crossover retry (ms)"
+	default 100
+
+config REMAPPR_NODE_BUS_HEARTBEAT_MS
+	int "Heartbeat send period (ms)"
+	default 250
+
+config REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS
+	int "Departure threshold: no frame for this long on a READY port (ms)"
+	default 1000
+
+module = REMAPPR_NODE_BUS
+module-str = Remappr node-bus
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_NODE_BUS
