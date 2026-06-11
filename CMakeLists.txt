@@ -6,3 +6,13 @@ zephyr_include_directories_ifdef(CONFIG_REMAPPR include)
 
 add_subdirectory_ifdef(CONFIG_REMAPPR lib)
 add_subdirectory_ifdef(CONFIG_REMAPPR subsys)
+
+# MCUboot non-Nordic-SoC link shim. NCS sdk-mcuboot calls
+# nrf_crypto_keys_housekeeping() unconditionally but only declares its no-op
+# under CONFIG_MCUBOOT_NRF_CLEANUP_PERIPHERAL (Nordic SoC only); supply it on
+# non-Nordic MCUboot targets (e.g. STM32U5A5). This module CMakeLists is pulled
+# into every image, so gate tightly on the bootloader image. See compat/*.c.
+if(CONFIG_MCUBOOT AND NOT CONFIG_SOC_FAMILY_NORDIC_NRF)
+	zephyr_library_named(remappr_mcuboot_compat)
+	zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/compat/nrf_crypto_keys_housekeeping_stub.c)
+endif()

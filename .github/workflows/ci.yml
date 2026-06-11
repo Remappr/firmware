@@ -85,12 +85,16 @@ jobs:
             -d build/kbd-52840 -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
           test -f build/kbd-52840/keyboard_node/zephyr/zephyr.hex
 
-      - name: Build keyboard_node (nucleo_u5a5zj_q + proto matrix shield, M1 test board)
-        # STM32U5A5 = split-architecture main MCU; HS USB, arduino_header matrix.
+      - name: Build keyboard_node (nucleo_u5a5zj_q, MCUboot)
+        # STM32U5A5 = split-architecture main MCU; HS USB, 4 MiB &flash0. Carries
+        # the frozen flash map (MCUboot dual slot + config_a/b + coredump +
+        # storage), so this is the STM32 bring-up board, not a plain test build.
+        # Shield app-scoped (-D<image>_SHIELD) so the matrix stays out of MCUboot.
         run: |
           west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
             -d build/kbd-u5a5 -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
-          test -f build/kbd-u5a5/keyboard_node/zephyr/zephyr.hex
+          test -f build/kbd-u5a5/mcuboot/zephyr/zephyr.hex
+          test -f build/kbd-u5a5/keyboard_node/zephyr/zephyr.signed.bin
 
       - name: Build mouse (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/mouse -d build/mouse-native
