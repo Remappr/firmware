@@ -1,0 +1,265 @@
+/*
+ * node_bus subsystem integration tests on uart_emul. The test process plays the
+ * peer: it injects received frames with uart_emul_put_rx_data() and reads the
+ * firmware's transmitted frames with uart_emul_get_tx_data(), exercising the
+ * join handshake, input forwarding and heartbeat-loss departure (rule 21).
+ *
+ * Two scenarios (testcase.yaml): MAIN=y drives the main-side join FSM; MAIN=n
+ * drives the child responder + upstream input forwarding.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/ztest.h>
+#include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/serial/uart_emul.h>
+
+#include <remappr/node_bus.h>
+#include <remappr/node_proto.h>
+
+#define NB_UART DEVICE_DT_GET(DT_NODELABEL(nb_uart))
+
+/* ---- captured input sink ------------------------------------------------- */
+
+static struct remappr_input_event sink_evs[16];
+static volatile uint8_t sink_count;
+
+static void on_input(const struct remappr_input_event *ev, void *user)
+{
+	ARG_UNUSED(user);
+	if (sink_count < ARRAY_SIZE(sink_evs)) {
+		sink_evs[sink_count++] = *ev;
+	}
+}
+
+/* ---- TX frame parsing ---------------------------------------------------- */
+
+/* Drain everything the firmware has transmitted and report whether a CONTROL
+ * frame of @p type appears among the delimiter-separated frames. */
+static bool tx_has_control(uint8_t type)
+{
+	uint8_t raw[512];
+	uint32_t n = uart_emul_get_tx_data(NB_UART, raw, sizeof(raw));
+	size_t start = 0;
+	bool found = false;
+
+	for (size_t i = 0; i < n; i++) {
+		if (raw[i] != REMAPPR_FRAME_DELIMITER) {
+			continue;
+		}
+		if (i > start) {
+			uint8_t scratch[REMAPPR_CTRL_RECORD_MAX];
+			struct remappr_ctrl_header h;
+			const uint8_t *pl;
+
+			if (remappr_ctrl_deframe(&raw[start], i - start, scratch,
+						 sizeof(scratch), &h, &pl) ==
+			    REMAPPR_NP_OK && h.type == type) {
+				found = true;
+			}
+		}
+		start = i + 1;
+	}
+	return found;
+}
+
+/* ---- peer frame injection ------------------------------------------------ */
+
+static void inject_control(uint8_t type, uint16_t src, const uint8_t *pl,
+			   uint16_t len)
+{
+	struct remappr_ctrl_header h = {
+		.len = len,
+		.type = type,
+		.src = src,
+		.dst = REMAPPR_CTRL_BROADCAST,
+		.hop_limit = 8,
+	};
+	uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
+	int n = remappr_ctrl_frame(&h, len ? pl : NULL, frame, sizeof(frame));
+
+	zassert_true(n > 0, "peer control frame build failed (%d)", n);
+	uart_emul_put_rx_data(NB_UART, frame, (size_t)n);
+}
+
+static void inject_hello(uint16_t src)
+{
+	struct remappr_hello hello = {
+		.proto_min = REMAPPR_NODE_PROTO_VERSION,
+		.proto_max = REMAPPR_NODE_PROTO_VERSION,
+		.caps = 0,
+		.port_count = 1,
+		.max_baud = 1000000,
+		.uid_len = 4,
+		.uid = {0xDE, 0xAD, 0xBE, 0xEF},
+	};
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	int n = remappr_hello_encode(&hello, pl, sizeof(pl));
+
+	zassert_true(n > 0, "hello encode failed (%d)", n);
+	inject_control(REMAPPR_PKT_HELLO, src, pl, (uint16_t)n);
+}
+
+/* ---- shared setup -------------------------------------------------------- */
+
+static void *nb_setup(void)
+{
+	sink_count = 0;
+	remappr_node_bus_set_input_sink(on_input, NULL);
+	zassert_ok(remappr_node_bus_init(), "node_bus init failed");
+	zassert_equal(remappr_node_bus_port_count(), 1, "expected 1 port");
+	return NULL;
+}
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+
+/* The peer config hash advertised in heartbeats — must match the main's local
+ * hash (0 in M4) for the join FSM to reach READY without a CONFIG_SYNC pull. */
+static void inject_heartbeat(uint16_t src, uint32_t hash)
+{
+	uint8_t pl[4] = {
+		(uint8_t)hash, (uint8_t)(hash >> 8),
+		(uint8_t)(hash >> 16), (uint8_t)(hash >> 24),
+	};
+	inject_control(REMAPPR_PKT_HEARTBEAT, src, pl, sizeof(pl));
+}
+
+static void inject_input(uint16_t src, uint16_t input_id, bool pressed)
+{
+	struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_KEY,
+		.pressed = pressed,
+		.src = (uint8_t)src,
+		.input_id = input_id,
+	};
+	uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
+	int n = remappr_input_event_frame(&ev, frame, sizeof(frame));
+
+	zassert_true(n > 0, "input frame build failed (%d)", n);
+	uart_emul_put_rx_data(NB_UART, frame, (size_t)n);
+}
+
+/* Walk the main from detect through HELLO/assign/time-sync/config-check to
+ * READY by playing the child's half of the handshake. */
+static void drive_main_to_ready(uint16_t child)
+{
+	/* Detect was auto-asserted at init (no DETECT gpio); the main debounces
+	 * then emits HELLO. */
+	k_sleep(K_MSEC(120));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO),
+		     "main did not send HELLO after detect");
+
+	inject_hello(child);
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO),
+		     "main did not assign a short-id");
+
+	/* Child echoes TIME_SYNC -> sync complete; then heartbeats its config
+	 * hash -> config check passes -> READY. */
+	inject_control(REMAPPR_PKT_TIME_SYNC, child, (uint8_t[]){0, 0, 0, 0}, 4);
+	k_sleep(K_MSEC(40));
+	inject_heartbeat(child, 0);
+	k_sleep(K_MSEC(40));
+
+	zassert_true(remappr_node_bus_port_ready(0),
+		     "main port did not reach READY");
+}
+
+/* One linear lifecycle: join -> forward input -> heartbeat-loss departure with
+ * synthesized release. Single test so the persistent node_bus thread + FSM see
+ * a deterministic sequence (the join handshake only happens once). */
+ZTEST(node_bus_main, test_join_forward_and_departure)
+{
+	const uint16_t child = 7;
+
+	drive_main_to_ready(child);
+
+	/* A forwarded key press from the child is consumed and delivered. */
+	sink_count = 0;
+	inject_input(child, 0x0102, true);
+	k_sleep(K_MSEC(40));
+
+	zassert_equal(sink_count, 1, "expected one delivered input");
+	zassert_equal(sink_evs[0].src, child, "wrong src");
+	zassert_equal(sink_evs[0].input_id, 0x0102, "wrong input_id");
+	zassert_true(sink_evs[0].pressed, "expected press");
+
+	/* Keep the key down, then go silent: heartbeat loss must depart the port
+	 * and synthesize a release for the still-down key (rule 21). */
+	k_sleep(K_MSEC(400));
+
+	zassert_false(remappr_node_bus_port_ready(0),
+		      "port should have departed");
+	zassert_equal(sink_count, 2, "expected a synthesized release");
+	zassert_equal(sink_evs[1].input_id, 0x0102, "released wrong key");
+	zassert_false(sink_evs[1].pressed, "synthesized event must be a release");
+}
+
+ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
+
+#else /* child role */
+
+/* Drain TX and return the first decoded INPUT_EVENT frame, if any. */
+static bool tx_first_input(struct remappr_input_event *out)
+{
+	uint8_t raw[512];
+	uint32_t n = uart_emul_get_tx_data(NB_UART, raw, sizeof(raw));
+	size_t start = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		if (raw[i] != REMAPPR_FRAME_DELIMITER) {
+			continue;
+		}
+		if (i > start &&
+		    remappr_input_event_deframe(&raw[start], i - start, out) ==
+			    REMAPPR_NP_OK) {
+			return true;
+		}
+		start = i + 1;
+	}
+	return false;
+}
+
+ZTEST(node_bus_node, test_child_join_and_upstream_forward)
+{
+	const uint16_t my_id = 3;
+
+	/* Main's HELLO -> child negotiates and replies with its own HELLO. */
+	inject_hello(0);
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO),
+		     "child did not reply HELLO");
+
+	/* Main assigns the short-id, then a TIME_SYNC the child echoes -> READY. */
+	uint8_t assign[4] = {(uint8_t)my_id, (uint8_t)(my_id >> 8), 1, 0};
+	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+	k_sleep(K_MSEC(40));
+	inject_control(REMAPPR_PKT_TIME_SYNC, 0, (uint8_t[]){1, 2, 3, 4}, 4);
+	k_sleep(K_MSEC(60));
+
+	zassert_true(tx_has_control(REMAPPR_PKT_TIME_SYNC),
+		     "child did not echo TIME_SYNC");
+	zassert_true(remappr_node_bus_port_ready(0),
+		     "child did not reach READY");
+
+	/* Local input is framed and forwarded upstream, stamped with our id. */
+	struct remappr_input_event local = {
+		.kind = REMAPPR_INPUT_KEY,
+		.pressed = true,
+		.input_id = 0x0042,
+	};
+	zassert_ok(remappr_node_bus_submit_input(&local),
+		   "submit_input failed");
+	k_sleep(K_MSEC(40));
+
+	struct remappr_input_event fwd;
+	zassert_true(tx_first_input(&fwd), "no input forwarded upstream");
+	zassert_equal(fwd.input_id, 0x0042, "wrong input_id forwarded");
+	zassert_equal(fwd.src, my_id, "input not stamped with our short-id");
+	zassert_true(fwd.pressed, "expected press");
+}
+
+ZTEST_SUITE(node_bus_node, NULL, nb_setup, NULL, NULL, NULL);
+
+#endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
