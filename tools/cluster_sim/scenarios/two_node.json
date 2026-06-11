@@ -1,0 +1,11 @@
+{
+  "description": "Main + one child: the child's synthetic key events must reach the main's input sink over a wired PTY link.",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "kbd",  "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "kbd:port_up"}
+  ],
+  "success": {"node": "main", "contains": "INPUT src="}
+}
