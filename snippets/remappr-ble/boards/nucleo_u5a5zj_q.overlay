@@ -1,0 +1,50 @@
+/*
+ * Split-tier BLE controller link (architecture plan §13, part03, M6.4).
+ *
+ * On the split architecture the STM32U5A5 is the main MCU and runs the full
+ * Bluetooth *host*; the radio is an external nRF54L15 acting purely as the BLE
+ * *controller*, reached over SPI with the standard Zephyr HCI-SPI transport
+ * (`zephyr,bt-hci-spi`). The controller image is the stock, unmodified
+ * `zephyr/samples/bluetooth/hci_spi` flashed onto an nRF54L15-DK — there is no
+ * custom BLE wire protocol on this link (critical rule: BLE is zero custom
+ * protocol).
+ *
+ * Wiring is the Arduino R3 header (arduino_spi == &spi1): SCK=D13/PA5,
+ * MISO=D12/PA6, MOSI=D11/PA7, plus three control lines below. This is the
+ * bring-up pinout — VERIFY against the final harness before trusting it on
+ * hardware; only the SPI bus pins are fixed by the board pinctrl.
+ *
+ *   host (U5A5, Arduino hdr)        controller (nRF54L15-DK, hci_spi)
+ *   ----------------------------    --------------------------------
+ *   D13 PA5  SPI1 SCK          -->  SCK
+ *   D12 PA6  SPI1 MISO         <--  MISO
+ *   D11 PA7  SPI1 MOSI         -->  MOSI
+ *   D10 PD14 CS (cs-gpios)     -->  CSN
+ *   D9  PD15 IRQ (irq-gpios)   <--  data-ready / REQ
+ *   D8  PF12 RESET (reset)     -->  controller nRESET
+ *   GND / 3V3                       common ground / supply
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	chosen {
+		zephyr,bt-hci = &bt_hci_spi;
+	};
+};
+
+&spi1 {
+	status = "okay";
+	cs-gpios = <&gpiod 14 GPIO_ACTIVE_LOW>; /* Arduino D10 / PD14 */
+
+	bt_hci_spi: bt-hci@0 {
+		compatible = "zephyr,bt-hci-spi";
+		reg = <0>;
+		spi-max-frequency = <2000000>;
+		irq-gpios = <&gpiod 15 GPIO_ACTIVE_HIGH>;            /* D9  / PD15 */
+		reset-gpios = <&gpiof 12 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>; /* D8 / PF12 */
+		reset-assert-duration-ms = <5>;
+	};
+};

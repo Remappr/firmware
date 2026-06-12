@@ -7,3 +7,12 @@
 name: remappr-ble
 append:
   EXTRA_CONF_FILE: remappr-ble.conf
+boards:
+  # Split tier: STM32U5A5 host + external nRF54L15 controller over HCI-SPI.
+  # The single-chip nRF54LM20A path needs no overlay (local controller).
+  # Regex form: snippets match against "${BOARD}${BOARD_QUALIFIERS}"
+  # (e.g. nucleo_u5a5zj_q/stm32u5a5xx), so a bare board name would not equal it.
+  /nucleo_u5a5zj_q.*/:
+    append:
+      EXTRA_CONF_FILE: boards/nucleo_u5a5zj_q.conf
+      EXTRA_DTC_OVERLAY_FILE: boards/nucleo_u5a5zj_q.overlay
