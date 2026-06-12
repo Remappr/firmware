@@ -1,0 +1,249 @@
+/*
+ * Remappr device-side 2.4 GHz link core (architecture plan §15/§16/§17, M7).
+ * The transmitter brain that talks to lib/dongle_hub across the air: beacon
+ * tracking (hop map + epoch anchor), the pairing and session-resume
+ * handshakes, and the TDMA-slotted input transmit path (keyboard k-repeat +
+ * keepalive, mouse delta accumulation, consumer/system full-state repeats).
+ *
+ * Pure C over radio_proto + radio_crypto, injected time, no radio or kernel
+ * dependency — the glue (subsys/remappr/radio_link backends: in-process ESB
+ * or the SPI coprocessor, §13) feeds received frames and the clock, executes
+ * the emitted TX/listen/persist actions, and owns all radio scheduling
+ * hardware. Unit-tested on native_sim end-to-end against the real hub.
+ *
+ * Clock contract (§15): all times are LOCAL device µs (u32). The core keeps
+ * an epoch offset from the last beacon (epoch = local + offset) and converts
+ * slot times back to local. remappr_tdma_next_slot() is not wrap-safe, but
+ * the dongle re-zeroes its epoch long before 2^32 and the device re-anchors
+ * on every received beacon, so the math only ever runs near the anchor.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_RADIO_LINK_H_
+#define REMAPPR_RADIO_LINK_H_
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <remappr/radio_proto.h>
+#include <remappr/radio_crypto.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- states ----------------------------------------------------------------- */
+
+enum remappr_link_state {
+	/** No bond. Pairs only while the glue arms remappr_link_pair_start(). */
+	REMAPPR_LINK_UNPAIRED = 0,
+	/** Bonded but no beacon anchor — hunting channels for the dongle. */
+	REMAPPR_LINK_SEARCHING,
+	/** Synced; session resume (or pairing tail) handshake in flight. */
+	REMAPPR_LINK_SESSION,
+	/** Session up — input flows in our TDMA slots. */
+	REMAPPR_LINK_LINKED,
+};
+
+/* ---- actions ----------------------------------------------------------------- */
+
+/** What the glue must do after a call — a bitmask plus out-params below. */
+enum remappr_link_action {
+	REMAPPR_LINK_ACT_NONE       = 0,
+	/** Transmit out.tx (out.tx_len bytes) NOW on ESB pipe out.tx_pipe
+	 *  (0 = pairing/beacon address, else our bonded pipe address) on RF
+	 *  channel out.tx_channel. */
+	REMAPPR_LINK_ACT_TX         = 1u << 0,
+	/** Persist out.bond (pairing completed). The core already moved on to
+	 *  session establishment. */
+	REMAPPR_LINK_ACT_BOND_STORE = 1u << 1,
+	/** link state changed — query remappr_link_state_get() (LED/log). */
+	REMAPPR_LINK_ACT_STATE      = 1u << 2,
+	/** Retune the receiver to out.listen_channel (hop follow / scan). */
+	REMAPPR_LINK_ACT_LISTEN     = 1u << 3,
+};
+
+/** A stored bond: everything needed to come back after a reboot. */
+struct remappr_link_bond {
+	uint16_t version;              /**< negotiated §36 protocol version */
+	uint8_t  device_type;          /**< enum remappr_radio_device_type */
+	struct remappr_pair_link link; /**< pipe + ESB address assignment */
+	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
+};
+
+/** Out-parameters for one call. Valid per the returned action bits. */
+struct remappr_link_out {
+	uint8_t tx[REMAPPR_RADIO_PKT_MAX];
+	uint8_t tx_len;
+	uint8_t tx_pipe;
+	uint8_t tx_channel;
+	struct remappr_link_bond bond;
+	uint8_t listen_channel;
+};
+
+/* ---- configuration ----------------------------------------------------------- */
+
+/** Beacon-loss default: 16 of the 8 ms periods (§15 supervision). */
+#define REMAPPR_LINK_BEACON_LOSS_US_DEFAULT 128000U
+/** Handshake retry default: re-send REQ after this many beacon periods
+ *  without the expected response. */
+#define REMAPPR_LINK_RETRY_PERIODS_DEFAULT  10U
+/** Channel-scan dwell while unsynced: periods spent per channel. */
+#define REMAPPR_LINK_SCAN_DWELL_PERIODS     2U
+/** Consumer/system full-state repeat default (mirrors kbd k, §15). */
+#define REMAPPR_LINK_INPUT_REPEATS_DEFAULT  3U
+
+struct remappr_link_config {
+	uint8_t  device_type;          /**< enum remappr_radio_device_type */
+	uint16_t proto_min;            /**< §36 version range we speak */
+	uint16_t proto_max;
+	/** TDMA grid — MUST match the dongle tier (e.g. tick_us 250 on the
+	 *  2 Mbps tier). Zeroed = remappr_tdma_default. */
+	struct remappr_tdma_config tdma;
+	/** Keyboard TX policy (zeroed members = §15 defaults). */
+	struct remappr_kbd_tx_config kbd_tx;
+	uint32_t beacon_loss_us;       /**< 0 = default */
+	uint8_t  retry_periods;        /**< 0 = default */
+	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
+};
+
+/* ---- link state --------------------------------------------------------------- */
+
+struct remappr_link {
+	struct remappr_link_config cfg;
+	enum remappr_link_state state;
+
+	/* Pairing/session machinery (§17). */
+	bool want_pair;
+	struct remappr_pair_dev pair;
+	struct remappr_session session;
+	struct remappr_link_bond bond;
+	bool bonded;
+
+	/* Beacon sync (§15/§16). */
+	bool     synced;
+	uint32_t epoch_offset;         /**< epoch = local + offset */
+	uint32_t last_beacon_us;       /**< local time of last beacon */
+	uint32_t beacon_epoch;         /**< epoch_us the last beacon carried —
+					*   beacon-window (hop) boundaries are
+					*   anchored here, NOT at epoch zero */
+	uint8_t  map[REMAPPR_RADIO_HOP_MAX];
+	uint8_t  map_count;
+	uint8_t  map_gen;
+	bool     acked;                /**< our pipe's bit in the last beacon */
+	uint8_t  listen_last;          /**< last listen channel emitted */
+	bool     listen_any;
+
+	/* Unsynced channel scan. */
+	uint8_t  scan_index;
+	uint32_t scan_until_us;
+	bool     scan_active;
+
+	/* Pending handshake frame (contention slot, §15). */
+	uint8_t  pend[REMAPPR_RADIO_HDR_LEN + REMAPPR_RADIO_PAIR_MAX];
+	uint8_t  pend_len;
+	uint8_t  pend_pipe;
+	uint32_t pend_sent_us;
+	bool     pend_sent;
+
+	/* Input state (§15 TX policy). */
+	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	struct remappr_kbd_tx kbd_tx;
+	struct remappr_radio_mouse mouse_acc;
+	bool     mouse_pending;
+	uint16_t consumer;
+	uint8_t  consumer_reps;
+	uint8_t  system;
+	uint8_t  system_reps;
+};
+
+/* ==========================================================================
+ * Lifecycle
+ * ========================================================================== */
+
+/**
+ * Initialize. @p bond restores a persisted pairing (NULL = factory-new).
+ * @p link must be zero-initialized (PSA handle hygiene, radio_crypto.h).
+ * @return REMAPPR_RP_OK or negative remappr_radio_proto_err.
+ */
+int remappr_link_init(struct remappr_link *link,
+		      const struct remappr_link_config *cfg,
+		      const struct remappr_link_bond *bond);
+
+/** Tear down the session/pairing (zeroizes secrets). The bond is the
+ *  glue's to keep — re-init restores it. */
+void remappr_link_reset(struct remappr_link *link);
+
+/** Current state (for LEDs/logs after REMAPPR_LINK_ACT_STATE). */
+enum remappr_link_state remappr_link_state_get(const struct remappr_link *link);
+
+/* ==========================================================================
+ * Pairing window (§17 — the glue's button policy arms it)
+ * ========================================================================== */
+
+/**
+ * Arm/disarm pairing (UNPAIRED only): while armed, a beacon with the
+ * PAIR_OPEN flag starts the TOFU handshake. Disarming aborts a half-done
+ * exchange. @return REMAPPR_RP_OK or REMAPPR_RP_EINVAL (already bonded).
+ */
+int remappr_link_pair_start(struct remappr_link *link, bool arm);
+
+/* ==========================================================================
+ * RX / time
+ * ========================================================================== */
+
+/**
+ * Feed one received frame (a beacon or a dongle->device handshake frame —
+ * everything the device ever hears). Updates the sync anchor and the
+ * handshake FSMs; fills @p out per the returned action bits.
+ * @return action bitmask (>= 0) or a negative err for malformed input.
+ */
+int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
+		    uint32_t now_us, struct remappr_link_out *out);
+
+/**
+ * Advance time and emit due work: at most ONE transmission (the §15 slot
+ * discipline — handshake frames in the contention slot, input frames in our
+ * class slot), plus listen-channel/scan/supervision bookkeeping. Call at the
+ * time remappr_link_next_wakeup() returned (or any time).
+ * @return action bitmask (>= 0) or negative err.
+ */
+int remappr_link_service(struct remappr_link *link, uint32_t now_us,
+			 struct remappr_link_out *out);
+
+/**
+ * Local time of the next instant service() would have something to do:
+ * the next owned slot with data pending, the next beacon listen, a scan
+ * dwell boundary or the beacon-loss deadline.
+ * @return REMAPPR_RP_OK with the time in @p at_us, or negative err.
+ */
+int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
+			     uint32_t *at_us);
+
+/* ==========================================================================
+ * Input (device -> dongle, §15 TX policy)
+ * ========================================================================== */
+
+/** New settled keyboard state (16-byte NKRO buffer from lib/hid_report):
+ *  arms the k-repeat policy. No-op when identical to the current state. */
+int remappr_link_input_kbd(struct remappr_link *link,
+			   const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD]);
+
+/** Mouse movement/buttons: deltas accumulate (saturating) until the next
+ *  owned slot flushes them; buttons/wheel ride along. */
+int remappr_link_input_mouse(struct remappr_link *link,
+			     const struct remappr_radio_mouse *m);
+
+/** Consumer-control usage (full-state, 0 = release): sent k times. */
+int remappr_link_input_consumer(struct remappr_link *link, uint16_t usage);
+
+/** System-control usage (full-state, 0 = release): sent k times. */
+int remappr_link_input_system(struct remappr_link *link, uint8_t usage);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_RADIO_LINK_H_ */

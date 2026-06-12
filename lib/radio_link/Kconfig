@@ -1,0 +1,17 @@
+# Remappr device-side 2.4 GHz link core (architecture plan §15/§16/§17).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RADIO_LINK
+	bool "Remappr 2.4 GHz device link core"
+	depends on REMAPPR
+	depends on REMAPPR_RADIO_PROTO
+	depends on REMAPPR_RADIO_CRYPTO
+	help
+	  Pure-C transmitter brain for devices on the proprietary 2.4 GHz
+	  link: beacon tracking (hop-map follow + epoch anchor), the pairing
+	  and session-resume handshakes, and the TDMA-slotted input transmit
+	  path (keyboard k-repeat + keepalive, mouse delta accumulation,
+	  consumer/system repeats). No radio or kernel dependency — the
+	  radio_link backends (in-process ESB, SPI coprocessor) glue it to
+	  hardware; it is unit-tested on native_sim end-to-end against the
+	  dongle hub.
