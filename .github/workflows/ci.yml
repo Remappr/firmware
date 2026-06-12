@@ -119,6 +119,28 @@ jobs:
             --bin kbd=build/cn-node/cluster_node/zephyr/zephyr.exe \
             --duration 20
 
+      - name: Build cluster_node multi-hop input images (native_sim, distinct ids)
+        # §12 multi-hop join + short-ID allocation: a relay (mid) parents a
+        # grandchild (leaf); the main mints globally-unique short-IDs so the
+        # leaf's input forwards two hops up distinguishably.
+        run: |
+          A=remappr-firmware/app/cluster_node
+          west build -p always -b native_sim $A -d build/cn-imid \
+            -- -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
+          west build -p always -b native_sim $A -d build/cn-ileaf \
+            -- -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
+
+      - name: cluster_sim three-node multi-hop input (§12)
+        # The leaf's events (id=0x0003) reaching the main prove a relay forwards a
+        # grandchild's input two hops upstream with a unique src.
+        run: |
+          S=remappr-firmware/tools/cluster_sim
+          python3 $S/cluster_sim.py $S/scenarios/three_node_input.json \
+            --bin main=build/cn-main/cluster_node/zephyr/zephyr.exe \
+            --bin mid=build/cn-imid/cluster_node/zephyr/zephyr.exe \
+            --bin leaf=build/cn-ileaf/cluster_node/zephyr/zephyr.exe \
+            --duration 20
+
       - name: Build cluster_node election images (native_sim, 3 distinct node-ids)
         # §6 election (M5.5): a USB main + two leaves with distinct node-ids so
         # the inverted-UID tiebreak is deterministic on failover.

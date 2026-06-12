@@ -1,0 +1,13 @@
+{
+  "description": "3-node line (main-mid-leaf) multi-hop INPUT forwarding (§12). Each child emits a key stream tagged with input_id = 1 + node_id (mid=0x0002, leaf=0x0003). The leaf's events reaching the main (id=0x0003) prove a relay forwards a grandchild's input two hops upstream — which only works because short-IDs are globally unique (main-allocated via ROUTE_UPDATE), so the relay can pass the leaf's src through unchanged.",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "mid",  "role": "node"},
+    {"name": "leaf", "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "mid:port_up"},
+    {"a": "mid:port_dn",  "b": "leaf:port_up"}
+  ],
+  "success": {"node": "main", "contains": "id=0x0003"}
+}

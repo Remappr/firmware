@@ -16,6 +16,7 @@
 #include <remappr/node_election.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
+#include <remappr/node_route.h>
 
 static uint32_t rng_state;
 
@@ -281,6 +282,27 @@ ZTEST(node_proto_fuzz, test_cfgsync_decode_arbitrary)
 			zassert_true((uint64_t)chunk.offset + chunk.len <=
 					     chunk.total_len,
 				     "chunk overruns declared blob");
+		}
+	}
+}
+
+ZTEST(node_proto_fuzz, test_route_decode_arbitrary)
+{
+	rng_state = 0x1207a5f3u;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t in[16];
+		struct remappr_route_update r;
+		size_t n = rnd() % (sizeof(in) + 1);
+
+		fill_random(in, n);
+		int rc = remappr_route_decode(in, n, &r);
+
+		zassert_true(rc == REMAPPR_NP_OK || rc == REMAPPR_NP_EINVAL,
+			     "unexpected route rc %d", rc);
+		if (rc == REMAPPR_NP_OK) {
+			zassert_true(r.kind == REMAPPR_ROUTE_REQUEST ||
+					     r.kind == REMAPPR_ROUTE_GRANT,
+				     "accepted unknown kind %u", r.kind);
 		}
 	}
 }
