@@ -1,0 +1,16 @@
+# Remappr dongle hub core (architecture plan §15/§16/§17).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_DONGLE_HUB
+	bool "Remappr 2.4 GHz dongle hub core"
+	depends on REMAPPR
+	depends on REMAPPR_RADIO_PROTO
+	depends on REMAPPR_RADIO_CRYPTO
+	help
+	  Pure-C receiver brain for the 2.4 GHz dongle: per-pipe bonds and
+	  sessions, the RX pipeline (parse/decrypt/route to HID outputs), the
+	  pairing window, the sync beacon (hop map + ACK bitmap), the HID
+	  failsafe and channel hop-on-failure. No radio or USB dependency —
+	  the dongle app glues it to ESB and the composite USB device; it is
+	  unit-tested on native_sim end-to-end against the device-side
+	  libraries.
