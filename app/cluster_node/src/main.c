@@ -17,6 +17,10 @@
 
 #include <remappr/node_bus.h>
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+#include "seed_config.h"
+#endif
+
 LOG_MODULE_REGISTER(cluster_node, LOG_LEVEL_INF);
 
 static void on_input(const struct remappr_input_event *ev, void *user)
@@ -50,6 +54,23 @@ int main(void)
 		LOG_ERR("node_bus init failed (%d)", err);
 		return err;
 	}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+	/* The designated main seeds the authoritative cluster config (§19); the
+	 * join pipeline replicates it down the line to every satellite. */
+	if (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN)) {
+		uint8_t seed[64];
+		size_t len = seed_config_build(seed, sizeof(seed), 1);
+
+		if (len && remappr_node_bus_load_config(seed, len) == 0) {
+			LOG_INF("SEED config loaded -> v%u crc 0x%08x",
+				remappr_node_bus_config_version(),
+				remappr_node_bus_config_crc());
+		} else {
+			LOG_ERR("SEED config load failed");
+		}
+	}
+#endif
 
 	if (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN)) {
 		/* The main just consumes + logs forwarded input. */

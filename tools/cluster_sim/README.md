@@ -99,9 +99,33 @@ python3 $S/cluster_sim.py $S/scenarios/three_node_failover.json \
 
 The elected main logs `ELECTED MAIN epoch=.. node=..`; satellites log `SATELLITE`.
 
+## Config replication scenario (§19, M5 follow-up)
+
+Build each image with `config_sync.conf` to un-stub the join CONFIG_CHECK step.
+The main keeps `main.conf` so it seeds the authoritative blob at boot; the child
+pulls it over real PTY-framed `CONFIG_SYNC` REQ/CHUNK during its join:
+
+```sh
+A=app/cluster_node
+west build -p always -b native_sim $A -d build/cn-cmain -- -DEXTRA_CONF_FILE="main.conf;config_sync.conf"
+west build -p always -b native_sim $A -d build/cn-ckbd  -- -DEXTRA_CONF_FILE=config_sync.conf
+
+S=tools/cluster_sim
+python3 $S/cluster_sim.py $S/scenarios/two_node_config.json \
+  --bin main=build/cn-cmain/cluster_node/zephyr/zephyr.exe \
+  --bin kbd=build/cn-ckbd/cluster_node/zephyr/zephyr.exe --duration 15
+```
+
+The main logs `SEED config loaded -> v1 crc ..`; the child logs `config stale ..
+— pulling` then `config updated -> v1 crc ..`. This drives the real on-wire pull
+(the `node_bus` unit tests exercise the same code over the emul FIFO).
+
 ## Limitations
 
-- Time-sync and config replication over the bus are still join-stubbed (M5.5b);
-  the election scenarios above are full end-to-end.
-- The static two-node scenario shares a node-id across child images (addressing
+- Config replication is single-hop: only the designated main parents children
+  (parent-side join is gated on `CONFIG_REMAPPR_NODE_BUS_MAIN`), so a blob
+  replicates from the main to its direct children but **not** through a relay to
+  a grandchild. Multi-hop relay-parenting (and ROUTE_UPDATE) is deferred; until
+  then the config scenario is two-node.
+- The static two-node scenarios share a node-id across child images (addressing
   is unused for upstream input forwarding); election images use distinct ids.

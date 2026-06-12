@@ -3,3 +3,4 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(remappr_cluster_node)
 
 target_sources(app PRIVATE src/main.c)
+target_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC app PRIVATE src/seed_config.c)
