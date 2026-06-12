@@ -1,0 +1,13 @@
+{
+  "description": "3-node line (main-mid-leaf) config replication (§19) over multi-hop join (§12). The main seeds an authoritative blob (config_version 1); mid joins the main and pulls it, then — as leaf's parent on its downstream link — serves it onward. The leaf adopting v1 proves the blob propagated TWO hops, i.e. a relay parents and replicates to a grandchild.",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "mid",  "role": "node"},
+    {"name": "leaf", "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "mid:port_up"},
+    {"a": "mid:port_dn",  "b": "leaf:port_up"}
+  ],
+  "success": {"node": "leaf", "contains": "config updated -> v1"}
+}
