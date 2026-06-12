@@ -152,6 +152,26 @@ jobs:
             --bin leaf=build/cn-eleaf/cluster_node/zephyr/zephyr.exe \
             --cut-at 4 --cut-link main:port_dn --duration 20
 
+      - name: Build cluster_node config-sync images (native_sim, main + child)
+        # §19 config replication (M5 follow-up): the main seeds the authoritative
+        # blob; the child pulls it over real PTY-framed CONFIG_SYNC during join.
+        run: |
+          A=remappr-firmware/app/cluster_node
+          west build -p always -b native_sim $A -d build/cn-cmain \
+            -- -DEXTRA_CONF_FILE="main.conf;config_sync.conf"
+          west build -p always -b native_sim $A -d build/cn-ckbd \
+            -- -DEXTRA_CONF_FILE=config_sync.conf
+
+      - name: cluster_sim two-node config replication (§19)
+        # The child adopting the main's seeded v1 proves end-to-end replication
+        # over the wire (not the emul FIFO the unit tests use).
+        run: |
+          S=remappr-firmware/tools/cluster_sim
+          python3 $S/cluster_sim.py $S/scenarios/two_node_config.json \
+            --bin main=build/cn-cmain/cluster_node/zephyr/zephyr.exe \
+            --bin kbd=build/cn-ckbd/cluster_node/zephyr/zephyr.exe \
+            --duration 15
+
       - name: Build radio_coprocessor (nrf54l15dk)
         run: west build -p always -b nrf54l15dk/nrf54l15/cpuapp remappr-firmware/app/radio_coprocessor -d build/radio-l15
 
