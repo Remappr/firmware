@@ -250,4 +250,105 @@ ZTEST(control, test_short_frame_no_reply)
 		      0, "frame too short to parse");
 }
 
+/* ---- BLE profile-slot commands (§13, M6.3) ---- */
+#include <remappr/profile_slots.h>
+
+static struct remappr_profile_mgr profiles;
+static uint32_t last_action;
+static int action_calls;
+
+static void cap_action(void *u, uint32_t a)
+{ ARG_UNUSED(u); last_action = a; action_calls++; }
+
+static void setup_profiles(uint8_t count)
+{
+	setup_all();
+	remappr_profile_init(&profiles, count);
+	last_action = 0;
+	action_calls = 0;
+	remappr_control_set_profiles(&ctrl, &profiles, cap_action, NULL);
+}
+
+ZTEST(control, test_profile_status_reports_slots)
+{
+	setup_profiles(3);
+
+	/* Reflect some manager-side state the glue would have set. */
+	remappr_profile_on_bonded(&profiles, 1);
+	remappr_profile_on_connected(&profiles, 1);
+
+	uint8_t resp[32];
+	size_t n = req(REMAPPR_CMD_GET_PROFILE_STATUS, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN + 2 + 3, "count+active+3 flags");
+	zassert_equal(d[0], 3, "slot count");
+	zassert_equal(d[1], 0, "active slot");
+	zassert_equal(d[2], 0, "slot 0 empty");
+	zassert_equal(d[3], 0x3, "slot 1 bonded+connected");
+	zassert_equal(d[4], 0, "slot 2 empty");
+}
+
+ZTEST(control, test_profile_select_fires_action)
+{
+	setup_profiles(3);
+
+	uint8_t resp[16];
+
+	zassert_equal(req(REMAPPR_CMD_SELECT_PROFILE, (uint8_t[]){1}, 1, resp,
+			  sizeof(resp)), REMAPPR_CONTROL_RESP_HDR_LEN);
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(action_calls, 1, "glue action fired once");
+	zassert_equal(last_action,
+		      REMAPPR_PSLOT_ACT_STOP_ADV | REMAPPR_PSLOT_ACT_ADV_PAIRABLE);
+	zassert_equal(remappr_profile_active(&profiles), 1, "active switched");
+}
+
+ZTEST(control, test_profile_clear_fires_action)
+{
+	setup_profiles(3);
+	remappr_profile_on_bonded(&profiles, 0);
+	remappr_profile_on_connected(&profiles, 0);
+
+	uint8_t resp[16];
+
+	req(REMAPPR_CMD_CLEAR_PROFILE, (uint8_t[]){0}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(last_action, REMAPPR_PSLOT_ACT_UNBOND |
+				   REMAPPR_PSLOT_ACT_DISCONNECT |
+				   REMAPPR_PSLOT_ACT_ADV_PAIRABLE);
+	zassert_false(remappr_profile_slot(&profiles, 0)->bonded);
+}
+
+ZTEST(control, test_profile_bad_index_is_arg_error)
+{
+	setup_profiles(3);
+
+	uint8_t resp[16];
+
+	req(REMAPPR_CMD_SELECT_PROFILE, (uint8_t[]){9}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "out-of-range select");
+	req(REMAPPR_CMD_CLEAR_PROFILE, (uint8_t[]){9}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "out-of-range clear");
+	zassert_equal(action_calls, 0, "no action on rejected index");
+
+	/* Missing arg byte. */
+	req(REMAPPR_CMD_SELECT_PROFILE, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "missing index arg");
+}
+
+ZTEST(control, test_profile_commands_disabled_when_unwired)
+{
+	setup_all(); /* no remappr_control_set_profiles */
+
+	uint8_t resp[16];
+
+	req(REMAPPR_CMD_GET_PROFILE_STATUS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "status w/o manager");
+	req(REMAPPR_CMD_SELECT_PROFILE, (uint8_t[]){0}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "select w/o manager");
+}
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
