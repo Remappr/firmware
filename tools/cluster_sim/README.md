@@ -130,16 +130,32 @@ The main logs `SEED config loaded -> v1 crc ..`; each puller logs `config stale
 .. — pulling` then `config updated -> v1 crc ..`. This drives the real on-wire
 pull (the `node_bus` unit tests exercise the same code over the emul FIFO).
 
+## Multi-hop input scenario (§12)
+
+Multi-hop **input** routing works: the main mints globally-unique short-IDs
+(a relay requests one per child via `ROUTE_UPDATE`), so a relay forwards a
+grandchild's INPUT upstream with the child's own `src` intact and the main
+tells every source apart. `three_node_input.json` tags each child's events with
+`input_id = 1 + node_id`; the leaf's `id=0x0003` reaching the main proves the
+two-hop path. Build plain images with distinct node-ids:
+
+```sh
+A=app/cluster_node
+west build -p always -b native_sim $A -d build/cn-main  -- -DEXTRA_CONF_FILE=main.conf
+west build -p always -b native_sim $A -d build/cn-imid  -- -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
+west build -p always -b native_sim $A -d build/cn-ileaf -- -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
+
+S=tools/cluster_sim
+python3 $S/cluster_sim.py $S/scenarios/three_node_input.json \
+  --bin main=build/cn-main/cluster_node/zephyr/zephyr.exe \
+  --bin mid=build/cn-imid/cluster_node/zephyr/zephyr.exe \
+  --bin leaf=build/cn-ileaf/cluster_node/zephyr/zephyr.exe --duration 20
+```
+
 ## Limitations
 
-- Multi-hop **input** routing is not yet addressed: a relay forwards a child's
-  INPUT upstream without relabelling, and downstream short-ids are assigned per
-  link, so two hops down the short-id namespace can collide. Join, time-sync and
-  config replication work multi-hop; end-to-end input past one relay needs
-  hierarchical short-ids / ROUTE_UPDATE (deferred).
 - Multi-hop time-sync is one-shot per join: a leaf chains to its parent's
   root_offset at join time and is not periodically re-synced, so its clock
   carries the parent's then-current sync error.
-- The static two-node input scenario shares a node-id across child images
-  (addressing is unused for upstream input forwarding); cluster scenarios use
-  distinct ids.
+- Short-IDs saturate at 254 (the `src` field is one byte); a cluster never
+  approaches that, but ids are not reclaimed when a node departs.

@@ -18,4 +18,5 @@ target_sources(app PRIVATE
 	src/test_election.c
 	src/test_timesync.c
 	src/test_config_sync.c
+	src/test_route.c
 )

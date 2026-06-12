@@ -78,8 +78,13 @@ int main(void)
 		return 0;
 	}
 
-	/* Child: once joined, emit a synthetic key event stream upstream. */
+	/* Child: once joined, emit a synthetic key event stream upstream. The
+	 * input_id is keyed off the node-id so the main can tell each child's
+	 * events apart — a leaf's events reaching the main prove multi-hop input
+	 * forwarding through a relay (§12). */
 	uint8_t seq = 0;
+	const uint16_t my_input_id =
+		(uint16_t)(0x0001 + CONFIG_REMAPPR_NODE_BUS_NODE_ID);
 
 	while (true) {
 		if (any_port_ready()) {
@@ -87,7 +92,7 @@ int main(void)
 				.kind = REMAPPR_INPUT_KEY,
 				.pressed = true,
 				.seq = seq & 0x7,
-				.input_id = 0x0001,
+				.input_id = my_input_id,
 			};
 
 			(void)remappr_node_bus_submit_input(&ev);
