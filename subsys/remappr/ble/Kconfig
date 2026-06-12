@@ -1,0 +1,34 @@
+# Remappr BLE HOGP keyboard output + multi-host profile glue (plan §13, M6.2).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_BLE
+	bool "Remappr BLE HOGP keyboard output (multi-host profile slots)"
+	depends on REMAPPR
+	select REMAPPR_PROFILE_SLOTS
+	select BT
+	select BT_PERIPHERAL
+	select BT_SMP
+	select BT_HIDS
+	select BT_CONN_CTX
+	select BT_BAS
+	select BT_FILTER_ACCEPT_LIST
+	select BT_SETTINGS
+	select SETTINGS
+	select FLASH
+	select FLASH_MAP
+	select NVS
+	help
+	  HID-over-GATT keyboard built on the NCS BT_HIDS service, with the pure
+	  profile-slot manager (lib/profile_slots, §13) mapping each host "profile"
+	  to its own bt_id identity and bond. Requires a radio-capable board and BLE
+	  bond storage (a "storage" flash partition); native_sim has no controller,
+	  so enable it per-board/snippet rather than in a shared prj.conf. The
+	  decision core is unit-tested and fuzzed on native_sim independently.
+
+if REMAPPR_BLE
+
+module = REMAPPR_BLE
+module-str = Remappr BLE
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_BLE
