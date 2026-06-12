@@ -17,6 +17,7 @@
 
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
+#include <remappr/node_election.h>
 
 #define NB_UART DEVICE_DT_GET(DT_NODELABEL(nb_uart))
 
@@ -83,7 +84,7 @@ static void inject_control(uint8_t type, uint16_t src, const uint8_t *pl,
 	uart_emul_put_rx_data(NB_UART, frame, (size_t)n);
 }
 
-static void inject_hello(uint16_t src)
+__maybe_unused static void inject_hello(uint16_t src)
 {
 	struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION,
@@ -112,7 +113,50 @@ static void *nb_setup(void)
 	return NULL;
 }
 
-#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+#if defined(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+
+/* ---- election (§6) over the emulated bus --------------------------------- */
+
+static void inject_beacon(uint16_t epoch, uint16_t root)
+{
+	struct remappr_beacon b = {.epoch = epoch, .root = root, .depth = 0};
+	uint8_t pl[REMAPPR_BEACON_WIRE];
+	int n = remappr_beacon_encode(&b, pl, sizeof(pl));
+
+	zassert_true(n > 0, "beacon encode failed (%d)", n);
+	inject_control(REMAPPR_PKT_ROLE_ANNOUNCE, root, pl, (uint16_t)n);
+}
+
+/* A lone USB node campaigns once the candidacy window elapses, wins
+ * uncontested, and floods a beacon; a higher-epoch beacon from a stronger root
+ * then supersedes it (single linear test — the node_bus FSM is a singleton). */
+ZTEST(node_bus_election, test_campaign_then_demote)
+{
+	k_sleep(K_MSEC(250));
+	/* tx_has_control() drains the emul TX FIFO, so check one type per drain. */
+	zassert_true(tx_has_control(REMAPPR_PKT_ELECTION_OFFER),
+		     "node did not broadcast an ELECTION_OFFER");
+	zassert_true(remappr_node_bus_is_main(),
+		     "uncontested node did not become main");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_CLUSTER_MAIN,
+		     "role should be CLUSTER_MAIN");
+	/* The main beacons every heartbeat period — wait for a fresh one. */
+	k_sleep(K_MSEC(80));
+	zassert_true(tx_has_control(REMAPPR_PKT_ROLE_ANNOUNCE),
+		     "elected main did not flood a beacon");
+
+	/* A beacon from another root in a much higher epoch wins (§6). */
+	inject_beacon(0xF000, 9);
+	k_sleep(K_MSEC(80));
+	zassert_false(remappr_node_bus_is_main(),
+		      "node did not demote to the stronger main");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_SATELLITE,
+		     "demoted node should be a SATELLITE");
+}
+
+ZTEST_SUITE(node_bus_election, NULL, nb_setup, NULL, NULL, NULL);
+
+#elif defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
 
 /* The peer config hash advertised in heartbeats — must match the main's local
  * hash (0 in M4) for the join FSM to reach READY without a CONFIG_SYNC pull. */
