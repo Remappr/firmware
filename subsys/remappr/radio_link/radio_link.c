@@ -1,0 +1,383 @@
+/*
+ * Remappr radio_link service (plan §13/§15, M7.4b): the Zephyr glue around
+ * the pure device link core (lib/radio_link).
+ *
+ * One service thread owns the core (it is not thread-safe) and multiplexes
+ * its two inputs: frames from the radio backend (queued from IRQ context)
+ * and input/pairing requests from the application threads (queued through
+ * the public API). Between events it sleeps exactly until the core's
+ * next_wakeup() instant — a TDMA slot, a beacon listen, a scan dwell — and
+ * lets service() emit the due work. Core actions fan out to the backend
+ * (TX/retune), the settings-backed bond store, and the ready flag.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/radio.h>
+#include <remappr/radio_link.h>
+#include <remappr/hid_report.h>
+
+#include "backend.h"
+
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/sys/atomic.h>
+
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(remappr_radio_link, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL);
+
+#define BOND_KEY      "remappr/dev/bond"
+#define BOND_BLOB_LEN (2U + 1U + 1U + REMAPPR_PAIR_ADDR_LEN + 1U + \
+		       REMAPPR_RADIO_LTK_LEN)
+
+/* ---- event plumbing (IRQ + app threads -> service thread) ------------------- */
+
+enum evt_type {
+	EVT_RX = 0,
+	EVT_KBD,
+	EVT_MOUSE,
+	EVT_CONSUMER,
+	EVT_SYSTEM,
+	EVT_PAIR,
+};
+
+struct evt {
+	uint8_t type;
+	uint8_t len;
+	union {
+		uint8_t data[REMAPPR_RADIO_PKT_MAX];
+		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+		struct remappr_radio_mouse mouse;
+		uint16_t consumer;
+		uint8_t system;
+		bool arm;
+	} u;
+};
+
+K_MSGQ_DEFINE(evt_q, sizeof(struct evt), 16, 4);
+
+static struct remappr_link link; /* service-thread-owned */
+static atomic_t link_ready;
+
+/* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
+static struct remappr_kbd_state kbd_state;
+
+static void backend_rx(const uint8_t *data, uint8_t len)
+{
+	struct evt e = { .type = EVT_RX, .len = len };
+
+	if (len > sizeof(e.u.data)) {
+		return;
+	}
+	memcpy(e.u.data, data, len);
+
+	if (k_msgq_put(&evt_q, &e, K_NO_WAIT) != 0) {
+		LOG_WRN("Event queue full, frame dropped");
+	}
+}
+
+/* ---- bond persistence (§17 key storage at rest) ------------------------------ */
+
+static void bond_encode(const struct remappr_link_bond *b,
+			uint8_t blob[BOND_BLOB_LEN])
+{
+	blob[0] = (uint8_t)(b->version & 0xFFU);
+	blob[1] = (uint8_t)(b->version >> 8);
+	blob[2] = b->device_type;
+	blob[3] = b->link.pipe;
+	memcpy(&blob[4], b->link.addr_base, REMAPPR_PAIR_ADDR_LEN);
+	blob[4 + REMAPPR_PAIR_ADDR_LEN] = b->link.addr_prefix;
+	memcpy(&blob[5 + REMAPPR_PAIR_ADDR_LEN], b->ltk,
+	       REMAPPR_RADIO_LTK_LEN);
+}
+
+static void bond_decode(const uint8_t blob[BOND_BLOB_LEN],
+			struct remappr_link_bond *b)
+{
+	memset(b, 0, sizeof(*b));
+	b->version = (uint16_t)blob[0] | ((uint16_t)blob[1] << 8);
+	b->device_type = blob[2];
+	b->link.pipe = blob[3];
+	memcpy(b->link.addr_base, &blob[4], REMAPPR_PAIR_ADDR_LEN);
+	b->link.addr_prefix = blob[4 + REMAPPR_PAIR_ADDR_LEN];
+	memcpy(b->ltk, &blob[5 + REMAPPR_PAIR_ADDR_LEN],
+	       REMAPPR_RADIO_LTK_LEN);
+}
+
+struct bond_load_ctx {
+	struct remappr_link_bond *bond;
+	bool found;
+};
+
+static int bond_load_cb(const char *key, size_t len,
+			settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	struct bond_load_ctx *ctx = param;
+	uint8_t blob[BOND_BLOB_LEN];
+
+	if (key == NULL || strcmp(key, "bond") != 0 || len != sizeof(blob)) {
+		return 0;
+	}
+	if (read_cb(cb_arg, blob, sizeof(blob)) != (ssize_t)sizeof(blob)) {
+		return 0;
+	}
+	bond_decode(blob, ctx->bond);
+	ctx->found = true;
+	return 0;
+}
+
+static int bond_store(const struct remappr_link_bond *b)
+{
+	uint8_t blob[BOND_BLOB_LEN];
+
+	bond_encode(b, blob);
+	return settings_save_one(BOND_KEY, blob, sizeof(blob));
+}
+
+/* ---- core action fan-out -------------------------------------------------------- */
+
+static void execute_actions(int acts, const struct remappr_link_out *out)
+{
+	int err;
+
+	if (acts <= 0) {
+		return;
+	}
+
+	if (acts & REMAPPR_LINK_ACT_TX) {
+		err = remappr_radio_backend_tx(out->tx_pipe, out->tx_channel,
+					       out->tx, out->tx_len);
+		if (err) {
+			LOG_WRN("TX failed (%d)", err);
+		}
+	}
+	if (acts & REMAPPR_LINK_ACT_BOND_STORE) {
+		err = bond_store(&out->bond);
+		if (err) {
+			LOG_ERR("Bond store failed (%d)", err);
+		}
+		err = remappr_radio_backend_set_bond(&out->bond.link);
+		if (err) {
+			LOG_ERR("Bond address program failed (%d)", err);
+		}
+		LOG_INF("Paired (pipe %u, proto v%u)", out->bond.link.pipe,
+			out->bond.version);
+	}
+	if (acts & REMAPPR_LINK_ACT_STATE) {
+		enum remappr_link_state s = remappr_link_state_get(&link);
+
+		atomic_set(&link_ready, s == REMAPPR_LINK_LINKED ? 1 : 0);
+		LOG_INF("Link state: %d", s);
+	}
+	if (acts & REMAPPR_LINK_ACT_LISTEN) {
+		err = remappr_radio_backend_listen(out->listen_channel);
+		if (err) {
+			LOG_WRN("Retune failed (%d)", err);
+		}
+	}
+}
+
+/* ---- service thread ----------------------------------------------------------------- */
+
+static uint32_t now_us(void)
+{
+	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
+}
+
+static void handle_event(const struct evt *e)
+{
+	struct remappr_link_out out;
+	int acts = 0;
+
+	switch (e->type) {
+	case EVT_RX:
+		acts = remappr_link_rx(&link, e->u.data, e->len, now_us(),
+				       &out);
+		if (acts < 0) {
+			LOG_DBG("Frame rejected (%d)", acts);
+			return;
+		}
+		execute_actions(acts, &out);
+		return;
+	case EVT_KBD:
+		(void)remappr_link_input_kbd(&link, e->u.nkro);
+		return;
+	case EVT_MOUSE:
+		(void)remappr_link_input_mouse(&link, &e->u.mouse);
+		return;
+	case EVT_CONSUMER:
+		(void)remappr_link_input_consumer(&link, e->u.consumer);
+		return;
+	case EVT_SYSTEM:
+		(void)remappr_link_input_system(&link, e->u.system);
+		return;
+	case EVT_PAIR:
+		(void)remappr_link_pair_start(&link, e->u.arm);
+		return;
+	default:
+		return;
+	}
+}
+
+static void link_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	while (true) {
+		uint32_t now = now_us();
+		uint32_t at = now;
+
+		(void)remappr_link_next_wakeup(&link, now, &at);
+
+		int32_t delta = (int32_t)(at - now);
+		k_timeout_t timeout = (delta <= 0) ? K_NO_WAIT : K_USEC(delta);
+		struct evt e;
+
+		if (k_msgq_get(&evt_q, &e, timeout) == 0) {
+			handle_event(&e);
+		}
+
+		struct remappr_link_out out;
+		int acts = remappr_link_service(&link, now_us(), &out);
+
+		if (acts < 0) {
+			LOG_WRN("service error (%d)", acts);
+			continue;
+		}
+		execute_actions(acts, &out);
+	}
+}
+
+K_THREAD_STACK_DEFINE(link_stack, 4096);
+static struct k_thread link_thread;
+
+/* ---- public API ------------------------------------------------------------------------ */
+
+int remappr_radio_init(void)
+{
+	struct remappr_link_bond bond;
+	struct bond_load_ctx ctx = { .bond = &bond };
+	int err;
+
+	err = settings_subsys_init();
+	if (err) {
+		LOG_ERR("Settings init failed (%d)", err);
+		return err;
+	}
+	err = settings_load_subtree_direct("remappr/dev", bond_load_cb, &ctx);
+	if (err) {
+		LOG_ERR("Bond load failed (%d)", err);
+		return err;
+	}
+
+	const struct remappr_link_config cfg = {
+		.device_type = REMAPPR_RADIO_DEV_KEYBOARD,
+		.proto_min = REMAPPR_RADIO_PROTO_VERSION,
+		.proto_max = REMAPPR_RADIO_PROTO_VERSION,
+		/* LOCAL backend = 2 Mbps-class radio: the §15 4 kHz cap. */
+		.tdma = {
+			.tick_us = 250,
+			.ticks = 32,
+			.kbd_every = 8,
+			.kbd_phase = 6,
+		},
+	};
+
+	memset(&link, 0, sizeof(link));
+	err = remappr_link_init(&link, &cfg, ctx.found ? &bond : NULL);
+	if (err != REMAPPR_RP_OK) {
+		LOG_ERR("Link core init failed (%d)", err);
+		return -EIO;
+	}
+
+	if (!ctx.found && IS_ENABLED(CONFIG_REMAPPR_RADIO_AUTOPAIR)) {
+		(void)remappr_link_pair_start(&link, true);
+	}
+
+	err = remappr_radio_backend_init(backend_rx);
+	if (err) {
+		return err;
+	}
+	if (ctx.found) {
+		err = remappr_radio_backend_set_bond(&bond.link);
+		if (err) {
+			return err;
+		}
+	}
+
+	k_thread_create(&link_thread, link_stack,
+			K_THREAD_STACK_SIZEOF(link_stack), link_thread_fn,
+			NULL, NULL, NULL, K_PRIO_COOP(4), 0, K_NO_WAIT);
+	k_thread_name_set(&link_thread, "remappr_radio");
+
+	LOG_INF("Radio link up (%s)", ctx.found ? "bonded" : "unpaired");
+	return 0;
+}
+
+bool remappr_radio_ready(void)
+{
+	return atomic_get(&link_ready) != 0;
+}
+
+static int queue_evt(const struct evt *e)
+{
+	return (k_msgq_put(&evt_q, e, K_NO_WAIT) == 0) ? 0 : -ENOMEM;
+}
+
+int remappr_radio_pair(bool arm)
+{
+	struct evt e = { .type = EVT_PAIR, .u.arm = arm };
+
+	return queue_evt(&e);
+}
+
+void remappr_radio_set_key(uint8_t usage, bool pressed)
+{
+	remappr_kbd_set_key(&kbd_state, usage, pressed);
+}
+
+void remappr_radio_set_modifiers(uint8_t modifiers)
+{
+	remappr_kbd_set_modifiers(&kbd_state, modifiers);
+}
+
+int remappr_radio_submit(void)
+{
+	struct evt e = { .type = EVT_KBD };
+
+	(void)remappr_kbd_build_nkro(&kbd_state, e.u.nkro);
+
+	int err = queue_evt(&e);
+
+	if (err) {
+		return err;
+	}
+	/* State is queued either way — the core pushes the latest state when
+	 * the link comes up. -EAGAIN only says "no host right now". */
+	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
+int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
+{
+	struct evt e = { .type = EVT_MOUSE, .u.mouse = *m };
+
+	return queue_evt(&e);
+}
+
+int remappr_radio_input_consumer(uint16_t usage)
+{
+	struct evt e = { .type = EVT_CONSUMER, .u.consumer = usage };
+
+	return queue_evt(&e);
+}
+
+int remappr_radio_input_system(uint8_t usage)
+{
+	struct evt e = { .type = EVT_SYSTEM, .u.system = usage };
+
+	return queue_evt(&e);
+}

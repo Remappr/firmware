@@ -30,6 +30,10 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include <remappr/ble.h>
 #endif
 
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#include <remappr/radio.h>
+#endif
+
 #include <zephyr/input/input.h>
 #include <zephyr/usb/class/hid.h>
 
@@ -166,8 +170,9 @@ static uint32_t now_us(void)
 }
 
 /* Engine output sink: fan the settled keyboard state to every compiled output
- * transport (USB HID, BLE HOGP). Each submit no-ops with -EAGAIN when its host
- * is not ready, so the report goes wherever a host is currently listening. */
+ * transport (USB HID, BLE HOGP, 2.4 GHz radio). Each submit no-ops with
+ * -EAGAIN when its host is not ready, so the report goes wherever a host is
+ * currently listening. */
 static void engine_report(void *user, const struct remappr_kbd_state *state)
 {
 	int err;
@@ -178,6 +183,9 @@ static void engine_report(void *user, const struct remappr_kbd_state *state)
 #if defined(CONFIG_REMAPPR_BLE)
 	remappr_ble_set_modifiers(state->modifiers);
 #endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	remappr_radio_set_modifiers(state->modifiers);
+#endif
 	for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
 		bool down = (state->bitmap[usage >> 3] &
 			     (1U << (usage & 0x7))) != 0;
@@ -185,6 +193,9 @@ static void engine_report(void *user, const struct remappr_kbd_state *state)
 		remappr_hid_set_key(usage, down);
 #if defined(CONFIG_REMAPPR_BLE)
 		remappr_ble_set_key(usage, down);
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+		remappr_radio_set_key(usage, down);
 #endif
 	}
 
@@ -196,6 +207,12 @@ static void engine_report(void *user, const struct remappr_kbd_state *state)
 	err = remappr_ble_submit();
 	if (err && err != -EAGAIN) {
 		LOG_WRN("BLE report submit failed (%d)", err);
+	}
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	err = remappr_radio_submit();
+	if (err && err != -EAGAIN) {
+		LOG_WRN("Radio report submit failed (%d)", err);
 	}
 #endif
 }
@@ -241,6 +258,14 @@ int main(void)
 	err = remappr_ble_init();
 	if (err) {
 		LOG_ERR("BLE init failed (%d)", err);
+		/* Non-fatal: the wired (USB) path still types. */
+	}
+#endif
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	err = remappr_radio_init();
+	if (err) {
+		LOG_ERR("Radio link init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still types. */
 	}
 #endif
