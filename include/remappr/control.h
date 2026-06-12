@@ -26,6 +26,7 @@
 #include <stdint.h>
 
 #include <remappr/config_store.h>
+#include <remappr/profile_slots.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -47,6 +48,13 @@ enum remappr_control_cmd {
 	REMAPPR_CMD_COMMIT_CONFIG      = 0x13,
 	REMAPPR_CMD_ROLLBACK_CONFIG    = 0x14,
 	REMAPPR_CMD_READ_CONFIG_CHUNK  = 0x15,
+
+	/* BLE multi-host profile slots (§13, M6). Available only when a profile
+	 * manager is wired via remappr_control_set_profiles(); otherwise these
+	 * report REMAPPR_CTRL_ERR_CMD like any unknown command. */
+	REMAPPR_CMD_GET_PROFILE_STATUS = 0x20,
+	REMAPPR_CMD_SELECT_PROFILE     = 0x21, /* arg: u8 slot index */
+	REMAPPR_CMD_CLEAR_PROFILE      = 0x22, /* arg: u8 slot index */
 };
 
 enum remappr_control_status {
@@ -76,11 +84,25 @@ struct remappr_device_info {
 typedef int (*remappr_control_activate_fn)(void *user, const uint8_t *blob,
 					   size_t len);
 
+/**
+ * Called after a SELECT_PROFILE / CLEAR_PROFILE command with the action bitmask
+ * (enum remappr_pslot_action) the profile manager emitted, so the BLE host glue
+ * can apply it (stop/disconnect/advertise/unbond) against the active slot. May
+ * be NULL — the command still updates manager state and replies OK.
+ */
+typedef void (*remappr_control_profile_action_fn)(void *user, uint32_t action);
+
 struct remappr_control {
 	struct remappr_device_info  info;
 	struct remappr_config_store *store;
 	remappr_control_activate_fn  activate;
 	void                        *activate_user;
+
+	/* Optional BLE profile-slot manager (§13). NULL until wired via
+	 * remappr_control_set_profiles(); profile commands then report ERR_CMD. */
+	struct remappr_profile_mgr        *profiles;
+	remappr_control_profile_action_fn  profile_action;
+	void                              *profile_action_user;
 };
 
 void remappr_control_init(struct remappr_control *c,
@@ -88,6 +110,17 @@ void remappr_control_init(struct remappr_control *c,
 			  struct remappr_config_store *store,
 			  remappr_control_activate_fn activate,
 			  void *activate_user);
+
+/**
+ * Wire a BLE profile-slot manager (§13) into the control core, enabling the
+ * GET_PROFILE_STATUS / SELECT_PROFILE / CLEAR_PROFILE commands. @p action (may
+ * be NULL) receives the action bitmask each select/clear emits so the glue can
+ * drive the radio. Pass @p profiles = NULL to disable the commands again.
+ */
+void remappr_control_set_profiles(struct remappr_control *c,
+				  struct remappr_profile_mgr *profiles,
+				  remappr_control_profile_action_fn action,
+				  void *action_user);
 
 /**
  * Dispatch one request frame and build one response frame into @p resp.
