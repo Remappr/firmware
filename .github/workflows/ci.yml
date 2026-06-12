@@ -152,15 +152,19 @@ jobs:
             --bin leaf=build/cn-eleaf/cluster_node/zephyr/zephyr.exe \
             --cut-at 4 --cut-link main:port_dn --duration 20
 
-      - name: Build cluster_node config-sync images (native_sim, main + child)
-        # §19 config replication (M5 follow-up): the main seeds the authoritative
-        # blob; the child pulls it over real PTY-framed CONFIG_SYNC during join.
+      - name: Build cluster_node config-sync images (native_sim, main + 2 satellites)
+        # §19 config replication: the main seeds the authoritative blob; a child
+        # pulls it over real PTY-framed CONFIG_SYNC during join, and a relay (mid)
+        # serves it onward to a grandchild (leaf) over multi-hop join (§12).
+        # Distinct node-ids so control addressing is unambiguous.
         run: |
           A=remappr-firmware/app/cluster_node
           west build -p always -b native_sim $A -d build/cn-cmain \
             -- -DEXTRA_CONF_FILE="main.conf;config_sync.conf"
-          west build -p always -b native_sim $A -d build/cn-ckbd \
-            -- -DEXTRA_CONF_FILE=config_sync.conf
+          west build -p always -b native_sim $A -d build/cn-cmid \
+            -- -DEXTRA_CONF_FILE=config_sync.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
+          west build -p always -b native_sim $A -d build/cn-cleaf \
+            -- -DEXTRA_CONF_FILE=config_sync.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
 
       - name: cluster_sim two-node config replication (§19)
         # The child adopting the main's seeded v1 proves end-to-end replication
@@ -169,8 +173,19 @@ jobs:
           S=remappr-firmware/tools/cluster_sim
           python3 $S/cluster_sim.py $S/scenarios/two_node_config.json \
             --bin main=build/cn-cmain/cluster_node/zephyr/zephyr.exe \
-            --bin kbd=build/cn-ckbd/cluster_node/zephyr/zephyr.exe \
+            --bin kbd=build/cn-cmid/cluster_node/zephyr/zephyr.exe \
             --duration 15
+
+      - name: cluster_sim three-node config replication — multi-hop (§19/§12)
+        # The leaf adopting v1 proves a relay (mid) parents a grandchild and
+        # replicates the blob two hops down the line.
+        run: |
+          S=remappr-firmware/tools/cluster_sim
+          python3 $S/cluster_sim.py $S/scenarios/three_node_config.json \
+            --bin main=build/cn-cmain/cluster_node/zephyr/zephyr.exe \
+            --bin mid=build/cn-cmid/cluster_node/zephyr/zephyr.exe \
+            --bin leaf=build/cn-cleaf/cluster_node/zephyr/zephyr.exe \
+            --duration 20
 
       - name: Build radio_coprocessor (nrf54l15dk)
         run: west build -p always -b nrf54l15dk/nrf54l15/cpuapp remappr-firmware/app/radio_coprocessor -d build/radio-l15

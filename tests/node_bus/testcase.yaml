@@ -23,7 +23,9 @@ tests:
       - CONFIG_REMAPPR_NODE_BUS_T_ELECT_MS=50
       - CONFIG_REMAPPR_NODE_BUS_ELECT_HEARTBEAT_MS=50
   remappr.node_bus.config_sync:
-    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    # Child-pull test: the node faces its parent, so use the upstream port
+    # (parent/child role is per-port direction, not the MAIN flag).
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=n
       - CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC=y
