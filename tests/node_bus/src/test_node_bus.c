@@ -14,10 +14,12 @@
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/serial/uart_emul.h>
+#include <string.h>
 
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_election.h>
+#include <remappr/node_timesync.h>
 
 #define NB_UART DEVICE_DT_GET(DT_NODELABEL(nb_uart))
 
@@ -244,6 +246,35 @@ ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
 
 #else /* child role */
 
+/* Drain TX and copy the payload of the first CONTROL frame of @p type. */
+static bool tx_get_control(uint8_t type, uint8_t *out, uint16_t *out_len)
+{
+	uint8_t raw[512];
+	uint32_t n = uart_emul_get_tx_data(NB_UART, raw, sizeof(raw));
+	size_t start = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		if (raw[i] != REMAPPR_FRAME_DELIMITER) {
+			continue;
+		}
+		if (i > start) {
+			uint8_t scratch[REMAPPR_CTRL_RECORD_MAX];
+			struct remappr_ctrl_header h;
+			const uint8_t *pl;
+
+			if (remappr_ctrl_deframe(&raw[start], i - start, scratch,
+						 sizeof(scratch), &h, &pl) ==
+			    REMAPPR_NP_OK && h.type == type) {
+				memcpy(out, pl, h.len);
+				*out_len = h.len;
+				return true;
+			}
+		}
+		start = i + 1;
+	}
+	return false;
+}
+
 /* Drain TX and return the first decoded INPUT_EVENT frame, if any. */
 static bool tx_first_input(struct remappr_input_event *out)
 {
@@ -275,17 +306,36 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	zassert_true(tx_has_control(REMAPPR_PKT_HELLO),
 		     "child did not reply HELLO");
 
-	/* Main assigns the short-id, then a TIME_SYNC the child echoes -> READY. */
+	/* Main assigns the short-id; the child then kicks off the §23 PTP
+	 * exchange by sending a SYNC_REQ (4-byte TIME_SYNC). */
 	uint8_t assign[4] = {(uint8_t)my_id, (uint8_t)(my_id >> 8), 1, 0};
 	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
 	k_sleep(K_MSEC(40));
-	inject_control(REMAPPR_PKT_TIME_SYNC, 0, (uint8_t[]){1, 2, 3, 4}, 4);
+
+	uint8_t reqbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t reqlen = 0;
+	zassert_true(tx_get_control(REMAPPR_PKT_TIME_SYNC, reqbuf, &reqlen),
+		     "child did not send a SYNC_REQ");
+	zassert_equal(reqlen, REMAPPR_SYNC_REQ_WIRE, "SYNC_REQ wrong length");
+
+	struct remappr_sync_req req;
+	zassert_equal(remappr_sync_req_decode(reqbuf, reqlen, &req),
+		      REMAPPR_NP_OK, "SYNC_REQ decode");
+
+	/* Answer with a SYNC_RESP echoing t1; the child folds the sample -> READY. */
+	struct remappr_sync_resp resp = {
+		.t1 = req.t1, .t2 = req.t1 + 50, .t3 = req.t1 + 60,
+		.parent_root_offset = 0,
+	};
+	uint8_t respbuf[REMAPPR_SYNC_RESP_WIRE];
+	int rn = remappr_sync_resp_encode(&resp, respbuf, sizeof(respbuf));
+
+	zassert_equal(rn, REMAPPR_SYNC_RESP_WIRE, "SYNC_RESP encode");
+	inject_control(REMAPPR_PKT_TIME_SYNC, 0, respbuf, (uint16_t)rn);
 	k_sleep(K_MSEC(60));
 
-	zassert_true(tx_has_control(REMAPPR_PKT_TIME_SYNC),
-		     "child did not echo TIME_SYNC");
 	zassert_true(remappr_node_bus_port_ready(0),
-		     "child did not reach READY");
+		     "child did not reach READY after time-sync");
 
 	/* Local input is framed and forwarded upstream, stamped with our id. */
 	struct remappr_input_event local = {
