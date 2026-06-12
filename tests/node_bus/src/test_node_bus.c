@@ -20,6 +20,10 @@
 #include <remappr/node_proto.h>
 #include <remappr/node_election.h>
 #include <remappr/node_timesync.h>
+#include <remappr/config_sync.h>
+#if defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+#include <remappr/config_blob.h>
+#endif
 
 #define NB_UART DEVICE_DT_GET(DT_NODELABEL(nb_uart))
 
@@ -65,6 +69,36 @@ static bool tx_has_control(uint8_t type)
 		start = i + 1;
 	}
 	return found;
+}
+
+/* Drain TX and copy the payload of the first CONTROL frame of @p type. */
+__maybe_unused static bool tx_get_control(uint8_t type, uint8_t *out,
+					  uint16_t *out_len)
+{
+	uint8_t raw[512];
+	uint32_t n = uart_emul_get_tx_data(NB_UART, raw, sizeof(raw));
+	size_t start = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		if (raw[i] != REMAPPR_FRAME_DELIMITER) {
+			continue;
+		}
+		if (i > start) {
+			uint8_t scratch[REMAPPR_CTRL_RECORD_MAX];
+			struct remappr_ctrl_header h;
+			const uint8_t *pl;
+
+			if (remappr_ctrl_deframe(&raw[start], i - start, scratch,
+						 sizeof(scratch), &h, &pl) ==
+			    REMAPPR_NP_OK && h.type == type) {
+				memcpy(out, pl, h.len);
+				*out_len = h.len;
+				return true;
+			}
+		}
+		start = i + 1;
+	}
+	return false;
 }
 
 /* ---- peer frame injection ------------------------------------------------ */
@@ -158,6 +192,192 @@ ZTEST(node_bus_election, test_campaign_then_demote)
 
 ZTEST_SUITE(node_bus_election, NULL, nb_setup, NULL, NULL, NULL);
 
+#elif defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+
+/* ---- config replication (§19) over the emulated bus ---------------------- */
+
+#include "blob_builder.h" /* bb_* from tests/config_blob/src (see CMakeLists) */
+
+/* A minimal valid config blob carrying config_version = ver. */
+static void cfg_build_blob(struct bb *b, uint32_t ver)
+{
+	static const uint16_t binds[2] = {0, 0};
+
+	bb_init(b);
+	bb_layer(b, 1, 2, 200, 0);
+	bb_behaviors_begin(b, 1);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, 0x04, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+	bb_bindings(b, binds, 2);
+	bb_finalize(b, 2, 1, ver);
+}
+
+/* A peer HEARTBEAT advertising a config identity (version, crc32). */
+static void cfg_send_heartbeat(uint16_t src, uint32_t version, uint32_t crc)
+{
+	uint8_t pl[8] = {
+		(uint8_t)version, (uint8_t)(version >> 8),
+		(uint8_t)(version >> 16), (uint8_t)(version >> 24),
+		(uint8_t)crc, (uint8_t)(crc >> 8),
+		(uint8_t)(crc >> 16), (uint8_t)(crc >> 24),
+	};
+	inject_control(REMAPPR_PKT_HEARTBEAT, src, pl, sizeof(pl));
+}
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+
+/* The authoritative main serves its blob to a stale child and only reaches
+ * READY once that child reports back the matching crc (we play the child). */
+ZTEST(node_bus_config_sync, test_main_serves_and_converges)
+{
+	struct bb blob;
+	struct remappr_blob_header hdr;
+
+	cfg_build_blob(&blob, 2);
+	zassert_equal(remappr_blob_validate(blob.buf, blob.len, &hdr),
+		      REMAPPR_CONFIG_OK, "built test blob is invalid");
+	zassert_ok(remappr_node_bus_load_config(blob.buf, blob.len),
+		   "main failed to load its config");
+	zassert_equal(remappr_node_bus_config_version(), 2, "main version");
+
+	/* Drive the main join: HELLO, assign, child-initiated time sync. */
+	k_sleep(K_MSEC(120));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO), "main did not HELLO");
+	inject_hello(7);
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO), "main did not assign");
+
+	struct remappr_sync_req sreq = {.t1 = 1000};
+	uint8_t sb[REMAPPR_SYNC_REQ_WIRE];
+	int sn = remappr_sync_req_encode(&sreq, sb, sizeof(sb));
+
+	inject_control(REMAPPR_PKT_TIME_SYNC, 7, sb, (uint16_t)sn);
+	k_sleep(K_MSEC(40));
+
+	/* We advertise a stale config (v0) -> the main wants to sync us. */
+	cfg_send_heartbeat(7, 0, 0);
+	k_sleep(K_MSEC(40));
+
+	/* We pull: REQ at offset 0; the main answers with a CHUNK of its blob. */
+	struct remappr_cfgsync_req req = {
+		.version = 2, .offset = 0,
+		.max_len = REMAPPR_CFGSYNC_CHUNK_MAX_DATA,
+	};
+	uint8_t rb[REMAPPR_CFGSYNC_REQ_WIRE];
+	int rn = remappr_cfgsync_req_encode(&req, rb, sizeof(rb));
+
+	inject_control(REMAPPR_PKT_CONFIG_SYNC, 7, rb, (uint16_t)rn);
+	k_sleep(K_MSEC(40));
+
+	uint8_t cbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t clen = 0;
+	zassert_true(tx_get_control(REMAPPR_PKT_CONFIG_SYNC, cbuf, &clen),
+		     "main did not serve a config chunk");
+
+	struct remappr_cfgsync_chunk chunk;
+	zassert_equal(remappr_cfgsync_chunk_decode(cbuf, clen, &chunk),
+		      REMAPPR_NP_OK, "served chunk decode");
+	zassert_equal(chunk.version, 2, "served version");
+	zassert_equal(chunk.offset, 0, "served offset");
+	zassert_equal(chunk.total_len, blob.len, "served total_len");
+	zassert_equal(chunk.blob_crc, hdr.crc32, "served blob_crc");
+	zassert_mem_equal(chunk.data, blob.buf, chunk.len, "served bytes");
+
+	/* Reporting the matching crc lets the main's join FSM reach READY. */
+	cfg_send_heartbeat(7, 2, hdr.crc32);
+	k_sleep(K_MSEC(40));
+	zassert_true(remappr_node_bus_port_ready(0),
+		     "main did not converge to READY after replication");
+}
+
+#else /* child role */
+
+/* Drive the child to READY: HELLO, short-id assign, then the §23 PTP exchange. */
+static void cfg_drive_child_ready(uint16_t my_id)
+{
+	inject_hello(0);
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO), "no HELLO reply");
+
+	uint8_t assign[4] = {(uint8_t)my_id, (uint8_t)(my_id >> 8), 1, 0};
+	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+	k_sleep(K_MSEC(40));
+
+	uint8_t reqbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t reqlen = 0;
+	zassert_true(tx_get_control(REMAPPR_PKT_TIME_SYNC, reqbuf, &reqlen),
+		     "no SYNC_REQ from child");
+
+	struct remappr_sync_req sreq;
+	zassert_equal(remappr_sync_req_decode(reqbuf, reqlen, &sreq),
+		      REMAPPR_NP_OK, "SYNC_REQ decode");
+
+	struct remappr_sync_resp sresp = {
+		.t1 = sreq.t1, .t2 = sreq.t1 + 50, .t3 = sreq.t1 + 60,
+	};
+	uint8_t srbuf[REMAPPR_SYNC_RESP_WIRE];
+	int sn = remappr_sync_resp_encode(&sresp, srbuf, sizeof(srbuf));
+
+	inject_control(REMAPPR_PKT_TIME_SYNC, 0, srbuf, (uint16_t)sn);
+	k_sleep(K_MSEC(40));
+	zassert_true(remappr_node_bus_port_ready(0), "child not READY");
+}
+
+/* A child holding no config pulls its parent's newer blob and adopts it. */
+ZTEST(node_bus_config_sync, test_child_pulls_stale_config)
+{
+	cfg_drive_child_ready(3);
+	zassert_equal(remappr_node_bus_config_version(), 0,
+		      "child should start with no config");
+
+	struct bb blob;
+	struct remappr_blob_header hdr;
+
+	cfg_build_blob(&blob, 2);
+	zassert_equal(remappr_blob_validate(blob.buf, blob.len, &hdr),
+		      REMAPPR_CONFIG_OK, "built test blob is invalid");
+
+	/* Parent advertises v2 -> the child detects it is stale and pulls. */
+	cfg_send_heartbeat(0, hdr.config_version, hdr.crc32);
+	k_sleep(K_MSEC(40));
+
+	uint8_t reqbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t reqlen = 0;
+	zassert_true(tx_get_control(REMAPPR_PKT_CONFIG_SYNC, reqbuf, &reqlen),
+		     "child did not request a config pull");
+
+	struct remappr_cfgsync_req req;
+	zassert_equal(remappr_cfgsync_req_decode(reqbuf, reqlen, &req),
+		      REMAPPR_NP_OK, "pull REQ decode");
+	zassert_equal(req.offset, 0, "first pull request starts at offset 0");
+
+	/* Answer with a single CHUNK carrying the whole blob. */
+	struct remappr_cfgsync_chunk chunk = {
+		.version = hdr.config_version,
+		.offset = 0,
+		.total_len = blob.len,
+		.blob_crc = hdr.crc32,
+		.len = (uint16_t)blob.len,
+		.data = blob.buf,
+	};
+	uint8_t cbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	int cn = remappr_cfgsync_chunk_encode(&chunk, cbuf, sizeof(cbuf));
+
+	zassert_true(cn > 0, "chunk encode failed (%d)", cn);
+	inject_control(REMAPPR_PKT_CONFIG_SYNC, 0, cbuf, (uint16_t)cn);
+	k_sleep(K_MSEC(60));
+
+	/* The child stages + commits the blob into its store and adopts it. */
+	zassert_equal(remappr_node_bus_config_version(), hdr.config_version,
+		      "child did not adopt the pulled version");
+	zassert_equal(remappr_node_bus_config_crc(), hdr.crc32,
+		      "child did not adopt the pulled crc");
+}
+
+#endif /* CONFIG_REMAPPR_NODE_BUS_MAIN (config-sync role) */
+
+ZTEST_SUITE(node_bus_config_sync, NULL, nb_setup, NULL, NULL, NULL);
+
 #elif defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
 
 /* The peer config hash advertised in heartbeats — must match the main's local
@@ -245,35 +465,6 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
 
 #else /* child role */
-
-/* Drain TX and copy the payload of the first CONTROL frame of @p type. */
-static bool tx_get_control(uint8_t type, uint8_t *out, uint16_t *out_len)
-{
-	uint8_t raw[512];
-	uint32_t n = uart_emul_get_tx_data(NB_UART, raw, sizeof(raw));
-	size_t start = 0;
-
-	for (size_t i = 0; i < n; i++) {
-		if (raw[i] != REMAPPR_FRAME_DELIMITER) {
-			continue;
-		}
-		if (i > start) {
-			uint8_t scratch[REMAPPR_CTRL_RECORD_MAX];
-			struct remappr_ctrl_header h;
-			const uint8_t *pl;
-
-			if (remappr_ctrl_deframe(&raw[start], i - start, scratch,
-						 sizeof(scratch), &h, &pl) ==
-			    REMAPPR_NP_OK && h.type == type) {
-				memcpy(out, pl, h.len);
-				*out_len = h.len;
-				return true;
-			}
-		}
-		start = i + 1;
-	}
-	return false;
-}
 
 /* Drain TX and return the first decoded INPUT_EVENT frame, if any. */
 static bool tx_first_input(struct remappr_input_event *out)
