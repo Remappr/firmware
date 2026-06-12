@@ -9,11 +9,11 @@
  * over the UART. Presence is a debounced DETECT GPIO where one exists, or an
  * API-driven virtual line on transports without one (cluster simulator).
  *
- * M4 is simulator-first: framing, forwarding, the join handshake and
- * heartbeat-loss departure (rule 21 release synthesis) are real. Time-sync
- * (§23) and config replication (§19) are stubbed to complete immediately —
- * the FSM still walks TIME_SYNC -> CONFIG_CHECK -> READY, but the payloads are
- * placeholders that M5 fills in.
+ * Framing, forwarding, the join handshake and heartbeat-loss departure (rule 21
+ * release synthesis) are real. The join TIME_SYNC step now runs a real §23 PTP
+ * two-way exchange (child-initiated SYNC_REQ/RESP via lib/node_proto timesync);
+ * config replication (§19) over the bus is still join-stubbed (M5.5b config
+ * sync) — CONFIG_CHECK compares a heartbeat-advertised hash and completes.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -30,6 +30,7 @@
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_election.h>
+#include <remappr/node_timesync.h>
 
 LOG_MODULE_REGISTER(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
@@ -56,7 +57,7 @@ enum nb_child_state {
 	NB_CHILD_IDLE = 0,
 	NB_CHILD_HELLO_SENT, /* replied to the main's HELLO */
 	NB_CHILD_ASSIGNED,   /* received our short-ID */
-	NB_CHILD_READY,      /* time-sync echoed — operational */
+	NB_CHILD_READY,      /* time-synced (§23) — operational */
 };
 
 /* A pressed key whose source is reachable through a port, tracked so departure
@@ -94,6 +95,11 @@ struct nb_port {
 	struct remappr_join_config join_cfg;
 	enum nb_child_state        child;    /* child side */
 	uint16_t  my_short_id;               /* assigned to us by the main */
+
+	/* --- time-sync (§23): child measures its offset to the parent --- */
+	struct remappr_timesync ts;          /* child clock-sync filter/state */
+	uint32_t  sync_t1;                   /* child: outstanding SYNC_REQ tx stamp */
+	bool      sync_pending;              /* child: a SYNC_REQ is awaiting its RESP */
 	bool      detect_virt;               /* virtual DETECT level (no GPIO) */
 	bool      detect_last;               /* debounced level last seen */
 	bool      ready;
@@ -146,6 +152,14 @@ static struct k_thread nb_thread;
 static inline uint32_t nb_now(void)
 {
 	return k_uptime_get_32();
+}
+
+/* Free-running ~1 MHz (microsecond) timestamp for the PTP exchange (§23 — the
+ * sync clock is the HF cycle counter, never the millisecond uptime). Wrap-safe
+ * u32; on STM32 a dedicated 1 MHz timer/sync-pin replaces this (M4-on-hardware). */
+static inline uint32_t nb_ts_now(void)
+{
+	return k_cyc_to_us_near32(k_cycle_get_32());
 }
 
 /* The runtime input-consuming role: the live election outcome when election is
@@ -297,6 +311,45 @@ static void nb_send_heartbeat(struct nb_port *p)
 
 	nb_send_control(p, REMAPPR_PKT_HEARTBEAT, REMAPPR_CTRL_BROADCAST,
 			payload, sizeof(payload));
+}
+
+/* ---- time-sync exchange (§23) -------------------------------------------- *
+ * Child-initiated, disambiguated by payload length: a 4-byte TIME_SYNC is a
+ * SYNC_REQ, a 16-byte one is a SYNC_RESP. The child stamps t1 and sends a REQ;
+ * the parent stamps t2 (rx) and t3 (tx) and answers with a RESP echoing t1 and
+ * carrying its own offset-to-root; the child stamps t4 and folds the sample. */
+
+static void nb_send_sync_req(struct nb_port *p)
+{
+	struct remappr_sync_req req = {.t1 = nb_ts_now()};
+	uint8_t payload[REMAPPR_SYNC_REQ_WIRE];
+	int n = remappr_sync_req_encode(&req, payload, sizeof(payload));
+
+	if (n > 0) {
+		p->sync_t1 = req.t1;
+		p->sync_pending = true;
+		nb_send_control(p, REMAPPR_PKT_TIME_SYNC, NB_MY_NODE_ID,
+				payload, (uint16_t)n);
+	}
+}
+
+static void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2)
+{
+	struct remappr_sync_resp resp = {
+		.t1 = t1,
+		.t2 = t2,
+		.t3 = nb_ts_now(),
+		/* The main is the clock root (offset 0); a relay would forward its
+		 * own root_offset here so child offsets chain to the root (§23). */
+		.parent_root_offset = p->ts.root_offset,
+	};
+	uint8_t payload[REMAPPR_SYNC_RESP_WIRE];
+	int n = remappr_sync_resp_encode(&resp, payload, sizeof(payload));
+
+	if (n > 0) {
+		nb_send_control(p, REMAPPR_PKT_TIME_SYNC, p->join.short_id,
+				payload, (uint16_t)n);
+	}
 }
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
@@ -468,14 +521,10 @@ static void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
 		nb_send_assign(p);
 	}
 	if (actions & REMAPPR_JOIN_ACT_START_TIME_SYNC) {
-		/* M4 stub: kick a TIME_SYNC; the child echoes it back and the
-		 * echo drives remappr_join_time_synced() (§23 is M5). */
-		uint8_t ts[4] = {
-			(uint8_t)now, (uint8_t)(now >> 8),
-			(uint8_t)(now >> 16), (uint8_t)(now >> 24),
-		};
-		nb_send_control(p, REMAPPR_PKT_TIME_SYNC, p->join.short_id,
-				ts, sizeof(ts));
+		/* §23: the child drives the PTP exchange once it is assigned, so
+		 * the main only has to answer its SYNC_REQ (see nb_handle_control).
+		 * Advancing the main's join FSM happens when it sends the RESP. */
+		LOG_DBG("%s: awaiting child SYNC_REQ", p->name);
 	}
 	if (actions & REMAPPR_JOIN_ACT_REQUEST_CONFIG_SYNC) {
 		/* M4 stub: config replication (§19) is M5 — treat the pull as
@@ -553,11 +602,23 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			}
 			return;
 		}
-		case REMAPPR_PKT_TIME_SYNC:
-			/* Child echoed our TIME_SYNC — sync complete (stub). */
+		case REMAPPR_PKT_TIME_SYNC: {
+			/* §23: answer the child's SYNC_REQ with a stamped SYNC_RESP.
+			 * t2 is the receive stamp; t3 is taken inside nb_send_sync_resp
+			 * just before transmit. Sending the RESP completes our part of
+			 * the exchange, so advance the join FSM. */
+			struct remappr_sync_req req;
+
+			if (h->len != REMAPPR_SYNC_REQ_WIRE ||
+			    remappr_sync_req_decode(payload, h->len, &req) !=
+			    REMAPPR_NP_OK) {
+				return; /* not a REQ (e.g. a stray RESP) — ignore */
+			}
+			nb_send_sync_resp(p, req.t1, nb_ts_now());
 			nb_run_actions(p, remappr_join_time_synced(&p->join, now),
 				       now);
 			return;
+		}
 		case REMAPPR_PKT_HEARTBEAT:
 			if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK &&
 			    h->len >= 4) {
@@ -600,19 +661,38 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				p->child = NB_CHILD_ASSIGNED;
 				LOG_INF("%s: assigned short-id %u", p->name,
 					p->my_short_id);
+				/* §23: kick off the two-way time-sync exchange. */
+				nb_send_sync_req(p);
 			}
 			return;
-		case REMAPPR_PKT_TIME_SYNC:
-			/* Echo the main's TIME_SYNC back; that completes the
-			 * main's sync step and marks us operational (stub). */
-			nb_send_control(p, REMAPPR_PKT_TIME_SYNC, NB_MY_NODE_ID,
-					payload, h->len);
+		case REMAPPR_PKT_TIME_SYNC: {
+			/* §23: a SYNC_RESP for our outstanding SYNC_REQ. Stamp t4,
+			 * fold the offset/delay sample, and chain to the parent's
+			 * root offset. Completing this marks us operational. */
+			struct remappr_sync_resp resp;
+			struct remappr_sync_sample sample;
+			uint32_t t4 = nb_ts_now();
+
+			if (h->len != REMAPPR_SYNC_RESP_WIRE || !p->sync_pending ||
+			    remappr_sync_resp_decode(payload, h->len, &resp) !=
+			    REMAPPR_NP_OK || resp.t1 != p->sync_t1) {
+				return; /* not our RESP — ignore (stale/duplicate) */
+			}
+			p->sync_pending = false;
+			if (remappr_timesync_compute(resp.t1, resp.t2, resp.t3, t4,
+						     &sample) == REMAPPR_NP_OK) {
+				remappr_timesync_update(&p->ts, &sample,
+							resp.parent_root_offset);
+			}
 			if (p->child >= NB_CHILD_ASSIGNED) {
 				p->child = NB_CHILD_READY;
 				p->ready = true;
-				LOG_INF("%s: child READY", p->name);
+				LOG_INF("%s: child READY (offset %d us, root %d us)",
+					p->name, p->ts.offset_to_parent,
+					p->ts.root_offset);
 			}
 			return;
+		}
 		case REMAPPR_PKT_HEARTBEAT:
 			return; /* liveness only — last_rx already refreshed */
 		default:
@@ -725,6 +805,7 @@ static void nb_service_detect(struct nb_port *p, uint32_t now)
 		if (!level) {
 			p->ready = false;
 			p->child = NB_CHILD_IDLE;
+			p->sync_pending = false; /* resync on rejoin (§23) */
 		}
 		nb_run_actions(p, remappr_join_detect(&p->join, level, now), now);
 	}
@@ -752,6 +833,7 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 				       now);
 		} else {
 			p->child = NB_CHILD_IDLE;
+			p->sync_pending = false; /* resync on rejoin (§23) */
 		}
 		/* Re-arm: the DETECT line may still be asserted (silent link,
 		 * not an unplug). Force a fresh rising edge so the join retries
@@ -948,6 +1030,8 @@ static int nb_port_setup(struct nb_port *p, int index)
 	remappr_tx_queue_init(&p->txq, p->tx_slots,
 			      CONFIG_REMAPPR_NODE_BUS_TX_DEPTH);
 	remappr_join_init(&p->join, &p->join_cfg);
+	remappr_timesync_init(&p->ts);
+	p->sync_pending = false;
 
 	if (p->detect.port != NULL) {
 		if (!gpio_is_ready_dt(&p->detect)) {
