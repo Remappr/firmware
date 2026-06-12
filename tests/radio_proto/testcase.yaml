@@ -1,0 +1,7 @@
+tests:
+  remappr.radio_proto:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr radio_proto

@@ -1,0 +1,466 @@
+/*
+ * Remappr 2.4 GHz radio wire codec + link-layer logic (architecture plan
+ * §15/§16). Pure C, no Zephyr dependency, fully bounds-checked — the
+ * native_sim-tested core under the radio_link backends (§13), the dongle ESB
+ * hub and the radio coprocessor's 2.4G personality.
+ *
+ * What lives here (and what does not):
+ *
+ *   - uplink packet codec   device -> dongle frames on bonded pipes 1..7
+ *   - sync-beacon codec     dongle -> broadcast: hop map + ACK bitmap + epoch
+ *   - TDMA slot math        the 125 µs tick grid: who may transmit when (§15)
+ *   - keyboard TX policy    k-repeats on change + keepalive when idle (§15)
+ *   - dongle HID failsafe   silent device => all-keys-up after ~100 ms (§15)
+ *   - channel management    per-channel PER stats + hop-on-failure (§16)
+ *
+ * Crypto is NOT here: the §17 pairing/session layer (M7.2) encrypts payloads
+ * and fills the MIC in place. This codec only lays out the bytes and reserves
+ * the MIC field; remappr_radio_parse() does bounds checks, never authenticity.
+ * ESB hardware provides framing, addressing (pipes) and CRC, so unlike the
+ * node bus there is no COBS/CRC layer — a "frame" here is the ESB payload.
+ *
+ * Serialization rule (§12 applies bus-wide): wire formats are byte-layout
+ * specs, little-endian, written/read field-by-field. Structs are NEVER cast
+ * or memcpy'd to the wire. Decoded structs are host representations only.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_RADIO_PROTO_H_
+#define REMAPPR_RADIO_PROTO_H_
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ---- protocol version (negotiated at pairing, NEVER per-packet, §15) ------ */
+
+/** 2.4 GHz wire-protocol version this build speaks. Bump on any wire change;
+ *  the pairing exchange (§17, M7.2) advertises [min, max] and negotiates —
+ *  re-sending a version byte 8000×/s was explicitly trimmed from the packet. */
+#define REMAPPR_RADIO_PROTO_VERSION 1
+
+/* ---- ESB pipe map (§15) --------------------------------------------------- */
+
+/** Pairing/discovery pipe — contention, unbonded devices only. */
+#define REMAPPR_RADIO_PIPE_PAIRING 0U
+/** Bonded-device pipes 1..7 — 7 simultaneous bonds max (documented limit). */
+#define REMAPPR_RADIO_PIPE_FIRST   1U
+#define REMAPPR_RADIO_PIPE_LAST    7U
+#define REMAPPR_RADIO_MAX_DEVICES  7U
+
+/** Device types a dongle accepts at pairing (§15). Frozen wire constants. */
+enum remappr_radio_device_type {
+	REMAPPR_RADIO_DEV_NONE        = 0x00,
+	REMAPPR_RADIO_DEV_KEYBOARD    = 0x01,
+	REMAPPR_RADIO_DEV_MOUSE       = 0x02,
+	REMAPPR_RADIO_DEV_CONFIG_TOOL = 0x03,
+};
+
+/* ---- return codes --------------------------------------------------------- */
+
+enum remappr_radio_proto_err {
+	REMAPPR_RP_OK        = 0,
+	REMAPPR_RP_EINVAL    = -1, /* NULL arg or malformed field */
+	REMAPPR_RP_ENOSPC    = -2, /* destination buffer too small */
+	REMAPPR_RP_ETOOSHORT = -3, /* fewer bytes than the layout needs */
+	REMAPPR_RP_ETOOLONG  = -4, /* payload exceeds the cap */
+	REMAPPR_RP_EBADTYPE  = -5, /* unknown report/frame type */
+};
+
+/* ==========================================================================
+ * Uplink packet (device -> dongle, bonded pipes 1..7), §15
+ * ==========================================================================
+ * { report_type u8 | seq u8 | payload … | MIC }
+ *
+ * - device identity is the ESB pipe — not re-sent in the packet
+ * - variable length — no fixed 32 B padding
+ * - no software CRC — ESB hardware CRC + the MIC already cover integrity
+ * - MIC size is per-class (§17): 4 B on the input latency path, 16 B on
+ *   control, 0 on pairing (TOFU key exchange authenticates later)
+ *
+ * seq increments per new STATE VERSION; the k transmit repeats of one change
+ * reuse the seq so the dongle can drop exact duplicates. Replay protection is
+ * the crypto layer's session counter (§17), not this byte.
+ */
+
+/** Uplink report types. Frozen wire constants — append only, never renumber. */
+enum remappr_radio_report {
+	REMAPPR_RADIO_REPORT_NONE      = 0x00,
+	/** Full keyboard state: modifier byte + NKRO bitmap (16 B). Any received
+	 *  packet fully resyncs the dongle — lost packets cost nothing once a
+	 *  newer one lands (§15 reliability model). */
+	REMAPPR_RADIO_REPORT_KBD_STATE = 0x01,
+	/** Mouse deltas — lost deltas are absorbed by the next frame. */
+	REMAPPR_RADIO_REPORT_MOUSE     = 0x02,
+	/** Consumer-control usage (u16), full-state (0 = released). */
+	REMAPPR_RADIO_REPORT_CONSUMER  = 0x03,
+	/** System-control usage (u8), full-state (0 = released). */
+	REMAPPR_RADIO_REPORT_SYSTEM    = 0x04,
+	/** Control-protocol fragment (opaque to this layer), ACKed in the
+	 *  contention slot, 16 B MIC. */
+	REMAPPR_RADIO_REPORT_CTRL      = 0x05,
+	/** Pairing handshake (§17, payload defined by M7.2 crypto), pipe 0. */
+	REMAPPR_RADIO_REPORT_PAIR      = 0x06,
+};
+
+#define REMAPPR_RADIO_HDR_LEN      2U
+#define REMAPPR_RADIO_MIC_INPUT    4U  /**< KBD/MOUSE/CONSUMER/SYSTEM (§17) */
+#define REMAPPR_RADIO_MIC_CTRL     16U /**< CTRL (§17) */
+#define REMAPPR_RADIO_MIC_PAIR     0U  /**< PAIR — TOFU, authenticated later */
+
+/** Fixed payload sizes per report type (CTRL/PAIR are variable). */
+#define REMAPPR_RADIO_KBD_PAYLOAD      16U /**< [modifiers][15 B NKRO bitmap] */
+#define REMAPPR_RADIO_MOUSE_PAYLOAD    7U
+#define REMAPPR_RADIO_CONSUMER_PAYLOAD 2U
+#define REMAPPR_RADIO_SYSTEM_PAYLOAD   1U
+/** Variable-payload caps (fit ESB DPL on every supported PHY). */
+#define REMAPPR_RADIO_CTRL_MAX         64U
+#define REMAPPR_RADIO_PAIR_MAX         48U
+
+/** Worst-case uplink packet (CTRL: hdr + 64 + 16-byte MIC). */
+#define REMAPPR_RADIO_PKT_MAX \
+	(REMAPPR_RADIO_HDR_LEN + REMAPPR_RADIO_CTRL_MAX + REMAPPR_RADIO_MIC_CTRL)
+
+/** MIC length for @p report (enum remappr_radio_report).
+ *  @return the MIC size in bytes, or REMAPPR_RP_EBADTYPE. */
+int remappr_radio_mic_len(uint8_t report);
+
+/** Parsed view of an uplink packet — offsets INTO the caller's buffer, no
+ *  copy, no decrypt. Host representation only. */
+struct remappr_radio_view {
+	uint8_t  report;      /**< enum remappr_radio_report */
+	uint8_t  seq;
+	uint16_t payload_off; /**< offset of the (possibly encrypted) payload */
+	uint16_t payload_len;
+	uint16_t mic_off;     /**< offset of the MIC (mic_len from the type) */
+};
+
+/**
+ * Bounds-check and split a received uplink packet. Validates the report type,
+ * that fixed-payload types carry exactly their size, and that variable types
+ * fit their cap. Performs NO authenticity check — callers must verify the MIC
+ * via the §17 session before trusting the payload.
+ * @return REMAPPR_RP_OK or negative err.
+ */
+int remappr_radio_parse(const uint8_t *pkt, size_t len,
+			struct remappr_radio_view *view);
+
+/**
+ * Lay out an uplink packet: header + plaintext payload + zeroed MIC. The §17
+ * session layer then encrypts the payload and fills the MIC in place (the
+ * returned @p view gives it the offsets). @p payload may be NULL iff
+ * @p payload_len is 0. @p view may be NULL.
+ * @return total packet length (>0) or negative err.
+ */
+int remappr_radio_build(uint8_t report, uint8_t seq,
+			const uint8_t *payload, size_t payload_len,
+			uint8_t *out, size_t out_cap,
+			struct remappr_radio_view *view);
+
+/* ---- typed payload codecs ------------------------------------------------- */
+
+/** Decoded mouse report. Host representation — not the wire layout. */
+struct remappr_radio_mouse {
+	uint8_t buttons;
+	int16_t dx;          /**< 16-bit X/Y (§15 dongle output) */
+	int16_t dy;
+	int8_t  wheel;
+	int8_t  hwheel;
+};
+
+/** Serialize @p m into the 7-byte mouse payload @p out. */
+int remappr_radio_mouse_encode(const struct remappr_radio_mouse *m,
+			       uint8_t out[REMAPPR_RADIO_MOUSE_PAYLOAD]);
+
+/** Deserialize a 7-byte mouse payload @p in into @p m. */
+int remappr_radio_mouse_decode(const uint8_t in[REMAPPR_RADIO_MOUSE_PAYLOAD],
+			       struct remappr_radio_mouse *m);
+
+/*
+ * The keyboard payload is byte-identical to the NKRO report built by
+ * lib/hid_report (remappr_kbd_build_nkro(): [modifiers][15-byte bitmap]) —
+ * pass that buffer straight to remappr_radio_build(). No re-encoding, and the
+ * dongle replays it into its own NKRO interface unchanged.
+ */
+
+/* ==========================================================================
+ * Sync beacon (dongle -> broadcast), §15/§16
+ * ==========================================================================
+ * { type u8 = 0x80 | flags u8 | epoch_us u32 | map_gen u8 | ch_count u8 |
+ *   channels[ch_count] u8 | ack_bitmap u8 }
+ *
+ * Sent every beacon period (~4 ms). Devices never negotiate channels — they
+ * follow the beacon's map (§16). The beacon is PLAINTEXT by design: it
+ * carries no secrets (hop map, ACK bits, a clock) and every bonded device
+ * must read it before it has a slot to speak in. Spoofing it is at worst a
+ * jam, which raw RF interference achieves anyway (§17 trust model).
+ *
+ * ack_bitmap bit N (N = 1..7) acknowledges the last frame received on pipe N
+ * — the every-Nth-frame mouse ACK and the contention-slot control ACK ride
+ * here instead of per-packet ESB ACKs.
+ */
+
+#define REMAPPR_RADIO_BEACON_TYPE 0x80U
+
+/** Beacon flags. */
+enum remappr_radio_beacon_flags {
+	/** Pairing window open — pipe 0 will be serviced this period (§17). */
+	REMAPPR_RADIO_BEACON_PAIR_OPEN = 1u << 0,
+};
+
+#define REMAPPR_RADIO_HOP_MIN 8U  /**< hop table bounds (§16) */
+#define REMAPPR_RADIO_HOP_MAX 16U
+
+/** Fixed beacon bytes around the variable channel list. */
+#define REMAPPR_RADIO_BEACON_WIRE_MIN (9U + REMAPPR_RADIO_HOP_MIN)
+#define REMAPPR_RADIO_BEACON_WIRE_MAX (9U + REMAPPR_RADIO_HOP_MAX)
+
+/** Decoded sync beacon. Host representation — not the wire layout. */
+struct remappr_radio_beacon {
+	uint8_t  flags;       /**< OR of enum remappr_radio_beacon_flags */
+	uint32_t epoch_us;    /**< dongle TDMA clock, µs, wraps */
+	uint8_t  map_gen;     /**< channel-map generation (bumps on hop, §16) */
+	uint8_t  ch_count;    /**< REMAPPR_RADIO_HOP_MIN..MAX */
+	uint8_t  channels[REMAPPR_RADIO_HOP_MAX]; /**< RF channel numbers */
+	uint8_t  ack_bitmap;  /**< bit N = pipe N's last frame ACKed (N=1..7) */
+};
+
+/** Serialize @p b into @p out. @return beacon length (>0) or negative err. */
+int remappr_radio_beacon_encode(const struct remappr_radio_beacon *b,
+				uint8_t *out, size_t out_cap);
+
+/** Deserialize a received beacon (@p in, @p len) into @p b. */
+int remappr_radio_beacon_decode(const uint8_t *in, size_t len,
+				struct remappr_radio_beacon *b);
+
+/* ==========================================================================
+ * TDMA slot grid (§15)
+ * ==========================================================================
+ * The dongle owns the clock. The beacon period is a grid of 125 µs ticks:
+ *
+ *   tick 0:                       sync beacon
+ *   every kbd_every-th tick,
+ *     phase kbd_phase:            keyboard sub-slot
+ *   last tick of the period:      contention (pairing + control)
+ *   every other tick:             mouse
+ *
+ * Defaults (4 ms period = 32 ticks, kbd_every 8, kbd_phase 6):
+ *   tick   0:               beacon
+ *   ticks  6, 14, 22, 30:   keyboard (1 ms cadence -> worst wait ≈1.2 ms)
+ *   tick  31:               contention
+ *   remaining 26 ticks:     mouse (8 kHz grid minus the stolen ticks,
+ *                           worst wait ≈0.3 ms — the §10 budget numbers)
+ *
+ * Airtime honesty (§15): a ~28 B frame is ≈56 µs at 4 Mbps — fits a 125 µs
+ * tick with ACK + margin — but ≈112 µs at 2 Mbps (nRF52840), which leaves no
+ * margin. 2 Mbps-class radios are therefore CAPPED AT 4 kHz: the glue runs
+ * the same grid with tick_us = 250.
+ */
+
+/** Slot owners on the tick grid. */
+enum remappr_tdma_owner {
+	REMAPPR_TDMA_BEACON = 0,
+	REMAPPR_TDMA_MOUSE,
+	REMAPPR_TDMA_KEYBOARD,
+	REMAPPR_TDMA_CONTENTION,
+};
+
+/** Grid parameters (injected, const for the session's lifetime). */
+struct remappr_tdma_config {
+	uint32_t tick_us;     /**< 125 (4 Mbps PHY) / 250 (2 Mbps cap, §15) */
+	uint8_t  ticks;       /**< ticks per beacon period (default 32) */
+	uint8_t  kbd_every;   /**< keyboard tick cadence (default 8) */
+	uint8_t  kbd_phase;   /**< keyboard tick phase   (default 6) */
+};
+
+/** The §15 default grid: 125 µs × 32 = 4 ms period, keyboard every 1 ms. */
+extern const struct remappr_tdma_config remappr_tdma_default;
+
+/** Validate a grid: nonzero tick, >= 4 ticks, kbd_phase < kbd_every <= ticks,
+ *  and the kbd phase colliding with neither the beacon nor contention tick. */
+int remappr_tdma_validate(const struct remappr_tdma_config *cfg);
+
+/** Beacon-period length in µs. */
+uint32_t remappr_tdma_period_us(const struct remappr_tdma_config *cfg);
+
+/** Owner of @p tick (0-based index into the period). */
+enum remappr_tdma_owner remappr_tdma_owner_of(const struct remappr_tdma_config *cfg,
+					      uint8_t tick);
+
+/**
+ * Start time (µs on the dongle epoch clock) of the next slot owned by
+ * @p owner at or after @p now_us.
+ *
+ * Clock contract: the grid's phase is epoch zero, and the u32 µs clock is
+ * NOT wrap-safe here (2^32 is not a period multiple, so the phase would jump
+ * at rollover). This never bites in practice because devices re-anchor on
+ * every received beacon (epoch_us is in the beacon, 4 ms cadence) and the
+ * dongle glue re-zeroes its epoch at a period boundary before 2^32 µs
+ * (~71 min) — both sides only ever ask about slots a few periods ahead.
+ * @return the slot start via @p slot_us. REMAPPR_RP_OK or negative err.
+ */
+int remappr_tdma_next_slot(const struct remappr_tdma_config *cfg,
+			   enum remappr_tdma_owner owner,
+			   uint32_t now_us, uint32_t *slot_us);
+
+/* ==========================================================================
+ * Keyboard TX policy (device side), §15
+ * ==========================================================================
+ * Full-state frames make retransmission cheap: on any state change send the
+ * frame k times (default 3) in consecutive owned slots, then fall back to a
+ * keepalive cadence (default 125 Hz) so the dongle's failsafe (below) can
+ * tell "idle" from "dead". Pure logic with injected time — the glue asks
+ * "due?" when its TDMA slot comes up and reports each actual send.
+ */
+
+#define REMAPPR_RADIO_KBD_REPEATS_DEFAULT   3U
+#define REMAPPR_RADIO_KEEPALIVE_US_DEFAULT  8000U /* 125 Hz */
+
+struct remappr_kbd_tx_config {
+	uint8_t  repeats;      /**< sends per state change (k, >= 1) */
+	uint32_t keepalive_us; /**< idle re-send period */
+};
+
+struct remappr_kbd_tx {
+	const struct remappr_kbd_tx_config *cfg;
+	uint8_t  seq;          /**< current state version (wire seq byte) */
+	uint8_t  pending;      /**< sends still owed for the current state */
+	uint32_t last_tx_us;
+	bool     ever_sent;
+};
+
+/** Initialize the policy; the first state change starts the traffic. */
+void remappr_kbd_tx_init(struct remappr_kbd_tx *t,
+			 const struct remappr_kbd_tx_config *cfg);
+
+/** Key state changed: bump seq (new state version), arm k sends. */
+void remappr_kbd_tx_change(struct remappr_kbd_tx *t);
+
+/** Should the glue transmit in the slot starting at @p now_us? True while
+ *  change-repeats are owed, or once the keepalive period has elapsed. */
+bool remappr_kbd_tx_due(const struct remappr_kbd_tx *t, uint32_t now_us);
+
+/** Record an actual transmission at @p now_us.
+ *  @return the seq byte to put in the packet. */
+uint8_t remappr_kbd_tx_sent(struct remappr_kbd_tx *t, uint32_t now_us);
+
+/* ==========================================================================
+ * Dongle HID failsafe, §15
+ * ==========================================================================
+ * If a bonded device goes silent for ~100 ms the dongle must report all keys
+ * up for it — a dead radio link must never leave a stuck key on screen. Pure
+ * per-pipe timers; the glue feeds RX timestamps and polls each beacon period.
+ */
+
+#define REMAPPR_RADIO_FAILSAFE_US_DEFAULT 100000U
+
+struct remappr_failsafe {
+	uint32_t timeout_us;
+	uint32_t last_rx_us[REMAPPR_RADIO_MAX_DEVICES + 1]; /**< by pipe, [0] unused */
+	uint8_t  alive;   /**< bit N = pipe N has traffic and is not expired */
+};
+
+/** Initialize with @p timeout_us (0 = REMAPPR_RADIO_FAILSAFE_US_DEFAULT). */
+void remappr_failsafe_init(struct remappr_failsafe *f, uint32_t timeout_us);
+
+/** Record a received frame from @p pipe (1..7) at @p now_us. */
+void remappr_failsafe_rx(struct remappr_failsafe *f, uint8_t pipe,
+			 uint32_t now_us);
+
+/** A device unbonded/disconnected — stop tracking @p pipe (no release fires). */
+void remappr_failsafe_clear(struct remappr_failsafe *f, uint8_t pipe);
+
+/**
+ * Advance time. @return a bitmap of pipes that JUST expired (bit N = pipe N)
+ * — the glue sends an all-keys-up report for each. A pipe fires once per
+ * silence; new traffic re-arms it.
+ */
+uint8_t remappr_failsafe_tick(struct remappr_failsafe *f, uint32_t now_us);
+
+/* ==========================================================================
+ * Channel map + hop-on-failure (dongle side), §16
+ * ==========================================================================
+ * The dongle keeps per-channel PER statistics continuously and swaps a
+ * sustained-failure channel out of the hop map; the next beacon carries the
+ * updated map (map_gen bumps). Devices never negotiate — they follow the
+ * beacon. Algorithm modelled on Nordic Gazell's channel model, reimplemented
+ * for the ESB link layer (§16).
+ *
+ * The hop cadence is one channel per beacon period:
+ *   channel = map[ (epoch_us / period_us) % ch_count ]
+ * so any device that has the current beacon knows the channel of every
+ * future period with no per-tick bookkeeping.
+ */
+
+/** 2.4 GHz band: ESB RF channels 0..100 (2400+n MHz). */
+#define REMAPPR_RADIO_CHANNEL_MAX 100U
+
+/** PER window: a channel is judged once it has this many results … */
+#define REMAPPR_CHANMAP_WINDOW_DEFAULT    64U
+/** … and is swapped out when failures exceed this percentage. */
+#define REMAPPR_CHANMAP_FAIL_PCT_DEFAULT  25U
+
+struct remappr_chanmap_config {
+	uint16_t window;    /**< samples before a verdict (0 = default) */
+	uint8_t  fail_pct;  /**< failure %% that triggers a hop (0 = default) */
+};
+
+/** Per-map-slot running statistics (windowed, reset after each verdict). */
+struct remappr_chan_stats {
+	uint16_t ok;
+	uint16_t fail;
+};
+
+struct remappr_chanmap {
+	struct remappr_chanmap_config cfg;
+	uint8_t  map[REMAPPR_RADIO_HOP_MAX]; /**< active hop table */
+	uint8_t  count;                      /**< REMAPPR_RADIO_HOP_MIN..MAX */
+	uint8_t  map_gen;                    /**< mirrors the beacon field */
+	struct remappr_chan_stats stats[REMAPPR_RADIO_HOP_MAX];
+	/** Candidate pool: allowed channels not currently in the map, best
+	 *  first — seeded by the link-up blacklist scan (energy detect, §16). */
+	uint8_t  pool[REMAPPR_RADIO_CHANNEL_MAX + 1];
+	uint8_t  pool_count;
+};
+
+/**
+ * Initialize: the first @p map_count entries of @p allowed become the hop
+ * map, the rest the replacement pool. @p allowed is the blacklist-scan
+ * output, best channel first, no duplicates, each <= REMAPPR_RADIO_CHANNEL_MAX.
+ * @p cfg may be NULL for defaults. map_count must be HOP_MIN..HOP_MAX and
+ * <= allowed_count.
+ * @return REMAPPR_RP_OK or negative err.
+ */
+int remappr_chanmap_init(struct remappr_chanmap *m,
+			 const struct remappr_chanmap_config *cfg,
+			 const uint8_t *allowed, size_t allowed_count,
+			 uint8_t map_count);
+
+/** Channel in use during the beacon period that starts at @p period_index
+ *  (= epoch_us / period_us). */
+uint8_t remappr_chanmap_channel_for(const struct remappr_chanmap *m,
+				    uint32_t period_index);
+
+/**
+ * Record one RX/ACK result on @p channel (@p ok = frame received clean).
+ * When the channel's window fills with failures past the threshold it is
+ * swapped for the best pool candidate, map_gen bumps, and the swapped-out
+ * channel goes to the BACK of the pool (it may recover — Wi-Fi moves).
+ * @return true if the map changed (glue re-encodes the beacon).
+ */
+bool remappr_chanmap_record(struct remappr_chanmap *m, uint8_t channel, bool ok);
+
+/** Copy the live map into a beacon struct (channels/ch_count/map_gen). */
+void remappr_chanmap_fill_beacon(const struct remappr_chanmap *m,
+				 struct remappr_radio_beacon *b);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_RADIO_PROTO_H_ */
