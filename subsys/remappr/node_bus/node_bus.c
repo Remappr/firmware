@@ -29,6 +29,7 @@
 
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
+#include <remappr/node_election.h>
 
 LOG_MODULE_REGISTER(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
@@ -127,6 +128,15 @@ static void                      *nb_sink_user;
 static bool                       nb_inited;
 static int                        nb_upstream = -1; /* index of the upstream port */
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* Single per-node election FSM (§6). Driven from the node_bus thread: links up
+ * when a port is present, campaigns once stable, and maps actions to flooded
+ * CONTROL sends. Beacons (ROLE_ANNOUNCE) double as the liveness heartbeat. */
+static struct remappr_election        nb_elect;
+static struct remappr_election_config nb_elect_cfg;
+static bool                           nb_elect_link_seen; /* link_up reported once */
+#endif
+
 static K_SEM_DEFINE(nb_wake, 0, 1);
 static K_THREAD_STACK_DEFINE(nb_stack, CONFIG_REMAPPR_NODE_BUS_THREAD_STACK_SIZE);
 static struct k_thread nb_thread;
@@ -136,6 +146,17 @@ static struct k_thread nb_thread;
 static inline uint32_t nb_now(void)
 {
 	return k_uptime_get_32();
+}
+
+/* The runtime input-consuming role: the live election outcome when election is
+ * enabled, else the static Kconfig pin. */
+static inline bool nb_role_is_main(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	return (remappr_election_role(&nb_elect) & REMAPPR_ROLE_CLUSTER_MAIN) != 0;
+#else
+	return NB_IS_MAIN;
+#endif
 }
 
 static void nb_deliver(const struct remappr_input_event *ev)
@@ -278,6 +299,149 @@ static void nb_send_heartbeat(struct nb_port *p)
 			payload, sizeof(payload));
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* ---- election control-plane (§6) ----------------------------------------- */
+
+/* Flood a CONTROL payload out every port (the FSM's broadcast primitive). */
+static void nb_flood_control(uint8_t type, const uint8_t *payload, uint16_t len)
+{
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		nb_send_control(&nb_ports[i], type, REMAPPR_CTRL_BROADCAST,
+				payload, len);
+	}
+}
+
+static void nb_send_offer(void)
+{
+	struct remappr_election_offer o = {
+		.epoch = remappr_election_epoch(&nb_elect),
+		.score = nb_elect_cfg.self,
+	};
+	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
+	int n = remappr_election_offer_encode(&o, payload, sizeof(payload));
+
+	if (n > 0) {
+		nb_flood_control(REMAPPR_PKT_ELECTION_OFFER, payload, (uint16_t)n);
+	}
+}
+
+/* A BEACON (ROLE_ANNOUNCE) announces the main and serves as the liveness
+ * heartbeat; satellites refresh their failover timer on each one. */
+static void nb_send_beacon(void)
+{
+	struct remappr_beacon b = {
+		.epoch = remappr_election_epoch(&nb_elect),
+		.root = NB_MY_NODE_ID,
+		.depth = 0,
+	};
+	uint8_t payload[REMAPPR_BEACON_WIRE];
+	int n = remappr_beacon_encode(&b, payload, sizeof(payload));
+
+	if (n > 0) {
+		nb_flood_control(REMAPPR_PKT_ROLE_ANNOUNCE, payload, (uint16_t)n);
+	}
+}
+
+static void nb_send_handover(void)
+{
+	/* M5.5a carries an empty behavior snapshot; the engine fills active
+	 * layers / pending decisions / pressed-key set in M6. The mandatory
+	 * all-keys-up is emitted separately via HID_RELEASE_ALL below. */
+	struct remappr_main_handover h = {
+		.epoch = remappr_election_epoch(&nb_elect),
+	};
+	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
+	int n = remappr_main_handover_encode(&h, payload, sizeof(payload));
+
+	if (n > 0) {
+		nb_flood_control(REMAPPR_PKT_MAIN_HANDOVER, payload, (uint16_t)n);
+	}
+}
+
+/* Release every key still held through every port, to the local host (rule 21:
+ * a demoting/failing main must never leave the host with stuck keys). */
+static void nb_release_all_ports(void)
+{
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		nb_synthesize_releases(&nb_ports[i]);
+	}
+}
+
+static void nb_run_elect_actions(uint32_t act, uint32_t now)
+{
+	ARG_UNUSED(now);
+
+	if (act == REMAPPR_ELECT_ACT_NONE) {
+		return;
+	}
+	if (act & REMAPPR_ELECT_ACT_BROADCAST_OFFER) {
+		nb_send_offer();
+	}
+	if (act & REMAPPR_ELECT_ACT_BECOME_MAIN) {
+		LOG_INF("ELECTED MAIN epoch=%u node=%u",
+			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
+	}
+	/* FLOOD_BEACON and SEND_HEARTBEAT both map to one beacon flood. */
+	if (act & (REMAPPR_ELECT_ACT_FLOOD_BEACON |
+		   REMAPPR_ELECT_ACT_SEND_HEARTBEAT)) {
+		nb_send_beacon();
+	}
+	if (act & REMAPPR_ELECT_ACT_SEND_HANDOVER) {
+		nb_send_handover();
+	}
+	if (act & (REMAPPR_ELECT_ACT_HID_RELEASE_ALL |
+		   REMAPPR_ELECT_ACT_SYNTHESIZE_RELEASES)) {
+		nb_release_all_ports();
+	}
+	if (act & REMAPPR_ELECT_ACT_BECOME_SATELLITE) {
+		LOG_INF("SATELLITE epoch=%u node=%u",
+			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
+	}
+}
+
+/* Drive the FSM from a received election CONTROL packet. The packet still falls
+ * through to the normal flood path so beacons/offers propagate hop-by-hop. */
+static void nb_handle_election(struct remappr_ctrl_header *h,
+			       const uint8_t *payload, uint32_t now)
+{
+	switch (h->type) {
+	case REMAPPR_PKT_ELECTION_OFFER: {
+		struct remappr_election_offer o;
+
+		if (remappr_election_offer_decode(payload, h->len, &o) ==
+		    REMAPPR_NP_OK) {
+			nb_run_elect_actions(
+				remappr_election_rx_offer(&nb_elect, &o, now), now);
+		}
+		break;
+	}
+	case REMAPPR_PKT_ROLE_ANNOUNCE: {
+		struct remappr_beacon b;
+
+		if (remappr_beacon_decode(payload, h->len, &b) == REMAPPR_NP_OK) {
+			nb_run_elect_actions(
+				remappr_election_rx_beacon(&nb_elect, &b, now), now);
+		}
+		break;
+	}
+	case REMAPPR_PKT_MAIN_HANDOVER: {
+		struct remappr_main_handover ho;
+
+		if (remappr_main_handover_decode(payload, h->len, &ho) ==
+		    REMAPPR_NP_OK) {
+			/* Successor reseed: accept + log; behavior-state apply (active
+			 * layers / pending decisions / pressed set) is M6. */
+			LOG_INF("rx MAIN_HANDOVER epoch=%u layers=0x%08x pressed=%u",
+				ho.epoch, ho.active_layers, ho.pressed_count);
+		}
+		break;
+	}
+	default:
+		break;
+	}
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_ELECTION */
+
 /* ---- join FSM action dispatch (main side) -------------------------------- */
 
 static void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
@@ -345,7 +509,7 @@ static void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
 
 static void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev)
 {
-	enum remappr_fwd fwd = remappr_forward_input(NB_IS_MAIN);
+	enum remappr_fwd fwd = remappr_forward_input(nb_role_is_main());
 
 	if (fwd == REMAPPR_FWD_CONSUME) {
 		nb_track_press(p, ev);
@@ -366,6 +530,17 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 {
 	LOG_DBG("%s: rx CONTROL type=0x%02x len=%u src=%u state=%d", p->name,
 		h->type, h->len, h->src, p->join.state);
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	/* Drive the election FSM on election packets, then let them flood on
+	 * (handled below) so beacons/offers reach the rest of the tree. */
+	if (h->type == REMAPPR_PKT_ELECTION_OFFER ||
+	    h->type == REMAPPR_PKT_ROLE_ANNOUNCE ||
+	    h->type == REMAPPR_PKT_MAIN_HANDOVER) {
+		nb_handle_election(h, payload, now);
+	}
+#endif
+
 	if (NB_IS_MAIN) {
 		switch (h->type) {
 		case REMAPPR_PKT_HELLO: {
@@ -620,6 +795,38 @@ static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
 	}
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* Drive the per-node election each tick: track link presence for the candidacy
+ * hysteresis, kick off the campaign once stable, and advance the FSM clock
+ * (T_elect, beacon/heartbeat, failover). */
+static void nb_service_election(uint32_t now)
+{
+	bool present = false;
+
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		if (nb_detect_level(&nb_ports[i])) {
+			present = true;
+			break;
+		}
+	}
+
+	if (present && !nb_elect_link_seen) {
+		remappr_election_link_up(&nb_elect, now);
+		nb_elect_link_seen = true;
+	} else if (!present && nb_elect_link_seen) {
+		remappr_election_link_down(&nb_elect, now);
+		nb_elect_link_seen = false;
+	}
+
+	if (remappr_election_state_get(&nb_elect) == REMAPPR_ELECT_IDLE &&
+	    remappr_election_can_campaign(&nb_elect, now)) {
+		nb_run_elect_actions(remappr_election_start(&nb_elect, now), now);
+	}
+
+	nb_run_elect_actions(remappr_election_tick(&nb_elect, now), now);
+}
+#endif
+
 /* ---- thread -------------------------------------------------------------- */
 
 static void nb_thread_fn(void *a, void *b, void *c)
@@ -641,6 +848,13 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_kick_tx(p);
 		}
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+		nb_service_election(now);
+		for (int i = 0; i < NB_PORT_COUNT; i++) {
+			nb_kick_tx(&nb_ports[i]); /* drain election sends queued above */
+		}
+#endif
+
 		k_sem_take(&nb_wake, K_MSEC(NB_TICK_MS));
 	}
 }
@@ -661,7 +875,7 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
 		return -ENODEV;
 	}
 
-	if (NB_IS_MAIN) {
+	if (nb_role_is_main()) {
 		nb_deliver(ev);
 		return 0;
 	}
@@ -706,6 +920,21 @@ bool remappr_node_bus_port_ready(uint8_t port_index)
 		return false;
 	}
 	return nb_ports[port_index].ready;
+}
+
+bool remappr_node_bus_is_main(void)
+{
+	return nb_role_is_main();
+}
+
+uint32_t remappr_node_bus_role(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	return remappr_election_role(&nb_elect);
+#else
+	return NB_IS_MAIN ? REMAPPR_ROLE_CLUSTER_MAIN
+			  : (REMAPPR_ROLE_SATELLITE | REMAPPR_ROLE_ROUTER);
+#endif
 }
 
 static int nb_port_setup(struct nb_port *p, int index)
@@ -764,6 +993,32 @@ int remappr_node_bus_init(void)
 			return rc;
 		}
 	}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	/* Seed the election score from Kconfig (§6). The UID mirrors the HELLO
+	 * UID so the inverted-UID tiebreak orders nodes by node-id. */
+	nb_elect_cfg.self.transport_class =
+		(uint8_t)CONFIG_REMAPPR_NODE_BUS_TRANSPORT_CLASS;
+	nb_elect_cfg.self.config_priority =
+		(uint8_t)CONFIG_REMAPPR_NODE_BUS_MAIN_PRIORITY;
+	nb_elect_cfg.self.config_crc_valid = false; /* set once §19 sync lands */
+	nb_elect_cfg.self.uid_len = 4;
+	nb_elect_cfg.self.uid[0] = (uint8_t)(NB_MY_NODE_ID & 0xFF);
+	nb_elect_cfg.self.uid[1] = (uint8_t)(NB_MY_NODE_ID >> 8);
+	nb_elect_cfg.self.uid[2] = 0xAA;
+	nb_elect_cfg.self.uid[3] = 0x55;
+	nb_elect_cfg.my_node_id = NB_MY_NODE_ID;
+	nb_elect_cfg.t_elect_ms = CONFIG_REMAPPR_NODE_BUS_T_ELECT_MS;
+	nb_elect_cfg.heartbeat_ms = CONFIG_REMAPPR_NODE_BUS_ELECT_HEARTBEAT_MS;
+	nb_elect_cfg.heartbeat_miss_limit =
+		(uint8_t)CONFIG_REMAPPR_NODE_BUS_ELECT_MISS_LIMIT;
+	nb_elect_cfg.candidacy_stable_ms =
+		CONFIG_REMAPPR_NODE_BUS_CANDIDACY_STABLE_MS;
+	nb_elect_cfg.demotion_delay_ms = CONFIG_REMAPPR_NODE_BUS_DEMOTION_DELAY_MS;
+	nb_elect_cfg.handover_min_interval_ms =
+		CONFIG_REMAPPR_NODE_BUS_HANDOVER_MIN_INTERVAL_MS;
+	remappr_election_init(&nb_elect, &nb_elect_cfg);
+#endif
 
 	k_thread_create(&nb_thread, nb_stack,
 			K_THREAD_STACK_SIZEOF(nb_stack), nb_thread_fn,

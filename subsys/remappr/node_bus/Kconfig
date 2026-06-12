@@ -33,6 +33,61 @@ config REMAPPR_NODE_BUS_NODE_ID
 	  Static node-id used for CONTROL addressing until election (M5) assigns
 	  one. The main is conventionally 0.
 
+config REMAPPR_NODE_BUS_ELECTION
+	bool "Run the §6 main/coordinator election on the node-bus"
+	help
+	  Replace the static MAIN role pin with the scored election FSM
+	  (lib/node_proto election.c). The node campaigns once a link is stable,
+	  exchanges ELECTION_OFFER / BEACON (ROLE_ANNOUNCE), and the elected main
+	  consumes input locally while satellites forward upstream. Beacons double
+	  as the liveness heartbeat and propagate hop-by-hop via the normal flood
+	  path. Default off: builds keep the static CONFIG_REMAPPR_NODE_BUS_MAIN
+	  input role and the existing on-wire behavior is unchanged.
+
+if REMAPPR_NODE_BUS_ELECTION
+
+config REMAPPR_NODE_BUS_TRANSPORT_CLASS
+	int "Election score: transport class (3=USB, 2=dongle, 1=BLE, 0=none)"
+	default 3 if REMAPPR_NODE_BUS_MAIN
+	default 0
+	range 0 3
+	help
+	  Seeds the lexicographic election score (§6). The static-main image keeps
+	  its USB(3) class so the designated coordinator wins deterministically in
+	  the cluster simulator.
+
+config REMAPPR_NODE_BUS_MAIN_PRIORITY
+	int "Election score: config_priority (higher wins)"
+	default 0
+	range 0 255
+
+config REMAPPR_NODE_BUS_T_ELECT_MS
+	int "Campaign window T_elect (ms)"
+	default 100
+
+config REMAPPR_NODE_BUS_ELECT_HEARTBEAT_MS
+	int "Main beacon/heartbeat period (ms)"
+	default 100
+
+config REMAPPR_NODE_BUS_ELECT_MISS_LIMIT
+	int "Missed beacons before failover"
+	default 3
+	range 1 16
+
+config REMAPPR_NODE_BUS_CANDIDACY_STABLE_MS
+	int "Hysteresis: link-stable window before candidacy (ms)"
+	default 500
+
+config REMAPPR_NODE_BUS_DEMOTION_DELAY_MS
+	int "Hysteresis: voluntary demotion delay after a better candidate (ms)"
+	default 1000
+
+config REMAPPR_NODE_BUS_HANDOVER_MIN_INTERVAL_MS
+	int "Hysteresis: minimum spacing between voluntary handovers (ms)"
+	default 3000
+
+endif # REMAPPR_NODE_BUS_ELECTION
+
 config REMAPPR_NODE_BUS_THREAD_STACK_SIZE
 	int "node_bus thread stack size"
 	default 2048
