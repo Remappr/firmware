@@ -1,0 +1,565 @@
+/*
+ * Device link core (§15/§16/§17) end-to-end against the REAL dongle hub
+ * across a simulated air interface: channel scan -> beacon sync -> pairing
+ * -> session -> slotted input TX, plus hop-follow, beacon loss/resync,
+ * handshake retry, keepalive-vs-failsafe and the repeat policy. native_sim,
+ * PSA via mbedTLS.
+ *
+ * Air model mirrors the M7.3b dongle glue: one beacon per period; downlink
+ * (handshake) frames ride right behind the beacon on the pairing/beacon
+ * address; both reach the device only when its receiver is tuned to the
+ * period's hop channel. Device uplink reaches the hub on the period channel
+ * (single shared clock, so the device's epoch offset is zero — offset math
+ * is exercised separately with a skewed clock test).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/ztest.h>
+
+#include <remappr/dongle_hub.h>
+#include <remappr/radio_link.h>
+
+#include <string.h>
+
+ZTEST_SUITE(radio_link, NULL, NULL, NULL, NULL, NULL);
+
+/* The 2 Mbps tier grid (the nRF52840 product config): 250 µs x 32 = 8 ms. */
+static const struct remappr_tdma_config grid = {
+	.tick_us = 250,
+	.ticks = 32,
+	.kbd_every = 8,
+	.kbd_phase = 6,
+};
+#define PERIOD_US 8000U
+
+static const uint8_t allowed_channels[] = {2, 8, 14, 20, 26, 32, 38, 44,
+					   50, 56, 62, 68};
+
+static const struct remappr_hub_config hub_cfg = {
+	.proto_min = 1,
+	.proto_max = 1,
+	.addr_base = {0xE7, 0xE7, 0xE7, 0xE7},
+	.addr_prefix = {0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
+};
+
+/* ---- air model -------------------------------------------------------------- */
+
+#define DOWNLINK_DEPTH 4
+
+struct air {
+	struct remappr_hub hub;
+	struct remappr_link link;
+
+	uint32_t now;          /* shared µs clock; dongle epoch = now + skew */
+	uint32_t skew;         /* dongle clock - device clock */
+	uint32_t next_beacon;  /* device-clock time of the next beacon */
+
+	bool beacons_jammed;   /* simulate total RF loss */
+	bool drop_uplink;      /* eat the next device->hub frame */
+
+	uint8_t dev_listen;    /* channel the device receiver is tuned to */
+	bool dev_listening;
+
+	/* Dongle downlink queue (drained behind the next beacon). */
+	uint8_t dl[DOWNLINK_DEPTH][REMAPPR_RADIO_PKT_MAX];
+	uint8_t dl_len[DOWNLINK_DEPTH];
+	uint8_t dl_count;
+
+	/* Captured hub-side outputs. */
+	uint8_t  last_kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint32_t kbd_reports;
+	struct remappr_radio_mouse last_mouse;
+	uint32_t mouse_reports;
+	uint16_t last_consumer;
+	uint32_t consumer_reports;
+	uint8_t  last_system;
+	uint32_t system_reports;
+
+	/* Captured bonds. */
+	struct remappr_hub_bond hub_bond;
+	bool hub_bond_seen;
+	struct remappr_link_bond dev_bond;
+	bool dev_bond_seen;
+
+	uint32_t uplink_frames; /* every device TX that reached the hub */
+};
+
+static void capture_hub(struct air *a, int acts,
+			const struct remappr_hub_out *out)
+{
+	zassert_true(acts >= 0, "hub action err %d", acts);
+	if (acts & REMAPPR_HUB_ACT_KBD_REPORT) {
+		memcpy(a->last_kbd, out->kbd, sizeof(a->last_kbd));
+		a->kbd_reports++;
+	}
+	if (acts & REMAPPR_HUB_ACT_MOUSE_REPORT) {
+		a->last_mouse = out->mouse;
+		a->mouse_reports++;
+	}
+	if (acts & REMAPPR_HUB_ACT_CONSUMER) {
+		a->last_consumer = out->consumer;
+		a->consumer_reports++;
+	}
+	if (acts & REMAPPR_HUB_ACT_SYSTEM) {
+		a->last_system = out->system;
+		a->system_reports++;
+	}
+	if (acts & REMAPPR_HUB_ACT_TX) {
+		zassert_true(a->dl_count < DOWNLINK_DEPTH);
+		memcpy(a->dl[a->dl_count], out->tx, out->tx_len);
+		a->dl_len[a->dl_count] = out->tx_len;
+		a->dl_count++;
+	}
+	if (acts & REMAPPR_HUB_ACT_BOND_STORE) {
+		a->hub_bond = *out->bond;
+		a->hub_bond_seen = true;
+	}
+}
+
+static void capture_link(struct air *a, int acts,
+			 const struct remappr_link_out *out)
+{
+	zassert_true(acts >= 0, "link action err %d", acts);
+	if (acts & REMAPPR_LINK_ACT_LISTEN) {
+		a->dev_listen = out->listen_channel;
+		a->dev_listening = true;
+	}
+	if (acts & REMAPPR_LINK_ACT_BOND_STORE) {
+		a->dev_bond = out->bond;
+		a->dev_bond_seen = true;
+	}
+}
+
+static void deliver_to_link(struct air *a, const uint8_t *data, size_t len)
+{
+	struct remappr_link_out out;
+	int acts = remappr_link_rx(&a->link, data, len, a->now, &out);
+
+	capture_link(a, acts, &out);
+}
+
+static void deliver_to_hub(struct air *a, uint8_t pipe, const uint8_t *data,
+			   size_t len)
+{
+	struct remappr_hub_out out;
+	int acts = remappr_hub_rx(&a->hub, pipe, data, len, a->now / 1000U,
+				  a->now, &out);
+
+	capture_hub(a, acts, &out);
+}
+
+/* Advance the simulation by whole beacon periods. */
+static void air_run(struct air *a, uint32_t periods)
+{
+	for (uint32_t p = 0; p < periods; p++) {
+		/* --- the beacon instant (tick 0) --- */
+		a->now = a->next_beacon;
+
+		uint32_t epoch = a->now + a->skew;
+		uint32_t pi = epoch / PERIOD_US;
+		uint8_t ch = remappr_hub_channel(&a->hub, pi);
+		uint8_t beacon[REMAPPR_RADIO_BEACON_WIRE_MAX];
+		int blen = remappr_hub_beacon(&a->hub, epoch, beacon,
+					      sizeof(beacon));
+
+		zassert_true(blen > 0);
+
+		bool heard = !a->beacons_jammed && a->dev_listening &&
+			     a->dev_listen == ch;
+
+		if (heard) {
+			deliver_to_link(a, beacon, (size_t)blen);
+			/* Downlink frames ride right behind the beacon. */
+			for (uint8_t i = 0; i < a->dl_count; i++) {
+				deliver_to_link(a, a->dl[i], a->dl_len[i]);
+			}
+		}
+		a->dl_count = 0; /* sent (or lost with the beacon) */
+
+		/* Dongle failsafe rides the beacon cadence (M7.3b glue). */
+		struct remappr_hub_out hout;
+		int hacts = remappr_hub_tick(&a->hub, a->now + a->skew, &hout);
+
+		capture_hub(a, hacts, &hout);
+
+		/* --- the device's slots within this period --- */
+		uint32_t period_end = a->next_beacon + PERIOD_US;
+
+		for (int guard = 0; guard < 64; guard++) {
+			uint32_t at;
+
+			zassert_equal(remappr_link_next_wakeup(&a->link, a->now,
+							       &at),
+				      REMAPPR_RP_OK);
+			if ((uint32_t)(at - a->now) >=
+			    (uint32_t)(period_end - a->now)) {
+				break; /* next event is beyond this period */
+			}
+
+			a->now = at;
+
+			struct remappr_link_out lout;
+			int lacts = remappr_link_service(&a->link, a->now,
+							 &lout);
+
+			capture_link(a, lacts, &lout);
+
+			if (lacts & REMAPPR_LINK_ACT_TX) {
+				zassert_equal(lout.tx_channel, ch,
+					      "TX on channel %u, period uses %u",
+					      lout.tx_channel, ch);
+				if (a->drop_uplink) {
+					a->drop_uplink = false;
+				} else {
+					a->uplink_frames++;
+					deliver_to_hub(a, lout.tx_pipe, lout.tx,
+						       lout.tx_len);
+				}
+			}
+		}
+
+		a->next_beacon = period_end;
+		a->now = a->next_beacon; /* park at the boundary */
+	}
+}
+
+static void air_init(struct air *a, uint32_t skew,
+		     const struct remappr_link_bond *dev_bond,
+		     const struct remappr_hub_bond *hub_bonds,
+		     size_t hub_bond_count, uint8_t device_type)
+{
+	memset(a, 0, sizeof(*a));
+	a->skew = skew;
+	/* First beacon at one full period so "skewed epoch" stays positive. */
+	a->next_beacon = PERIOD_US;
+
+	zassert_equal(remappr_hub_init(&a->hub, &hub_cfg, allowed_channels,
+				       ARRAY_SIZE(allowed_channels), 8U,
+				       hub_bonds, hub_bond_count),
+		      REMAPPR_RP_OK);
+
+	const struct remappr_link_config cfg = {
+		.device_type = device_type,
+		.proto_min = 1,
+		.proto_max = 1,
+		.tdma = grid,
+	};
+
+	zassert_equal(remappr_link_init(&a->link, &cfg, dev_bond),
+		      REMAPPR_RP_OK);
+}
+
+static void air_teardown(struct air *a)
+{
+	remappr_link_reset(&a->link);
+	remappr_hub_reset(&a->hub);
+}
+
+/* Scan budget: the device dwells 2 periods per candidate over the full band
+ * while the hub cycles 8 channels — give alignment plenty of room. */
+#define SCAN_PERIODS 600U
+
+static void run_until_linked(struct air *a, uint32_t max_periods)
+{
+	for (uint32_t i = 0; i < max_periods; i++) {
+		if (remappr_link_state_get(&a->link) == REMAPPR_LINK_LINKED) {
+			return;
+		}
+		air_run(a, 1);
+	}
+	zassert_equal(remappr_link_state_get(&a->link), REMAPPR_LINK_LINKED,
+		      "not linked after %u periods", max_periods);
+}
+
+/* Drive a factory-new device all the way to LINKED. */
+static void pair_to_linked(struct air *a, uint8_t device_type)
+{
+	air_init(a, 0, NULL, NULL, 0, device_type);
+
+	zassert_true(remappr_hub_pair_window(&a->hub, true) >=
+		     REMAPPR_RADIO_PIPE_FIRST);
+	zassert_equal(remappr_link_pair_start(&a->link, true), REMAPPR_RP_OK);
+
+	run_until_linked(a, SCAN_PERIODS);
+
+	zassert_true(a->hub_bond_seen);
+	zassert_true(a->dev_bond_seen);
+	zassert_equal(a->hub_bond.pipe, a->dev_bond.link.pipe);
+	zassert_mem_equal(a->hub_bond.ltk, a->dev_bond.ltk,
+			  REMAPPR_RADIO_LTK_LEN);
+	zassert_equal(a->dev_bond.version, 1);
+}
+
+/* ---- tests -------------------------------------------------------------------- */
+
+ZTEST(radio_link, test_pair_session_link)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* One pairing per window (§17): the hub shut it. */
+	zassert_false(a.hub.pair_window);
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_no_pairing_when_window_shut)
+{
+	struct air a;
+
+	air_init(&a, 0, NULL, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+	/* Device armed, hub window NOT open. */
+	zassert_equal(remappr_link_pair_start(&a.link, true), REMAPPR_RP_OK);
+
+	air_run(&a, SCAN_PERIODS / 2U);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED);
+	zassert_equal(a.uplink_frames, 0, "device transmitted while unpaired");
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_resume_from_bond)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	struct remappr_link_bond dev_bond = a.dev_bond;
+	struct remappr_hub_bond hub_bond = a.hub_bond;
+
+	air_teardown(&a);
+
+	/* Both sides reboot from their persisted bonds — and with a skewed
+	 * dongle clock, so the epoch-offset math is exercised. */
+	air_init(&a, 0x12345678U, &dev_bond, &hub_bond, 1,
+		 REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_state_get(&a.link),
+		      REMAPPR_LINK_SEARCHING);
+
+	run_until_linked(&a, SCAN_PERIODS);
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_kbd_typing_and_repeats)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0x02 /* LShift */};
+
+	nkro[1] = 0x10; /* usage 0x04 'a' */
+
+	uint32_t frames_before = a.uplink_frames;
+	uint32_t reports_before = a.kbd_reports;
+
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 1);
+
+	/* k = 3 repeats hit the air within one period (4 owned slots); the
+	 * hub's dedupe emits ONE report. */
+	zassert_equal(a.uplink_frames - frames_before, 3U,
+		      "expected 3 repeats, saw %u",
+		      a.uplink_frames - frames_before);
+	zassert_equal(a.kbd_reports - reports_before, 1U);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+
+	/* The next period adds only the 125 Hz keepalive — and the hub's
+	 * dedupe still emits nothing new. */
+	air_run(&a, 1);
+	zassert_equal(a.kbd_reports - reports_before, 1U);
+
+	/* Release: back to all-up, again exactly one report. */
+	uint8_t up[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	zassert_equal(remappr_link_input_kbd(&a.link, up), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_kbd, up, sizeof(up));
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_keepalive_holds_failsafe)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[1] = 0x10;
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+
+	/* Idle for 3x the failsafe window: keepalives must keep the key
+	 * held (no spurious release report). */
+	uint32_t reports_before = a.kbd_reports;
+
+	air_run(&a, 40); /* 320 ms */
+	zassert_equal(a.kbd_reports, reports_before,
+		      "failsafe fired despite keepalives");
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+
+	/* Kill the device (stop servicing it): the hub failsafe releases. */
+	a.beacons_jammed = true; /* device unsyncs and stops transmitting */
+	air_run(&a, 40);
+
+	uint8_t up[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	zassert_mem_equal(a.last_kbd, up, sizeof(up),
+			  "failsafe did not release the stuck key");
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_beacon_loss_and_resync)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* RF blackout -> the device falls back to the channel hunt. */
+	a.beacons_jammed = true;
+	air_run(&a, 32); /* > 128 ms loss threshold */
+	zassert_equal(remappr_link_state_get(&a.link),
+		      REMAPPR_LINK_SEARCHING);
+
+	/* RF back -> re-sync, fresh session, typing works again. */
+	a.beacons_jammed = false;
+	run_until_linked(&a, SCAN_PERIODS);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[2] = 0x01;
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_session_req_retry)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	struct remappr_link_bond dev_bond = a.dev_bond;
+	struct remappr_hub_bond hub_bond = a.hub_bond;
+
+	air_teardown(&a);
+	air_init(&a, 0, &dev_bond, &hub_bond, 1, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Eat the first SESSION_REQ — the retry must still link us. */
+	a.drop_uplink = true;
+	run_until_linked(&a, SCAN_PERIODS);
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_hop_follow)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Sustained failure on one map channel -> the hub swaps it out and
+	 * map_gen bumps; the device must keep hearing beacons (it follows
+	 * the map from the beacon) and typing must keep landing. */
+	uint8_t victim = a.hub.chanmap.map[0];
+	uint8_t gen_before = a.hub.chanmap.map_gen;
+
+	for (int i = 0; i < 64; i++) {
+		(void)remappr_hub_channel_result(&a.hub, victim, false);
+	}
+	zassert_true(a.hub.chanmap.map_gen != gen_before,
+		     "hop-on-failure did not trigger");
+
+	air_run(&a, 16); /* let the new map propagate via beacons */
+	zassert_equal(a.link.map_gen, a.hub.chanmap.map_gen);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[3] = 0x40;
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_consumer_and_system)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_link_input_consumer(&a.link, 0x00E9 /* vol+ */),
+		      REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_consumer, 0x00E9);
+	zassert_true(a.consumer_reports >= 1);
+
+	zassert_equal(remappr_link_input_consumer(&a.link, 0), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_consumer, 0);
+
+	zassert_equal(remappr_link_input_system(&a.link, 0x82 /* sleep */),
+		      REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_system, 0x82);
+
+	zassert_equal(remappr_link_input_system(&a.link, 0), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_system, 0);
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_mouse_accumulation)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+
+	/* Two sensor frames between slots merge into one radio frame. */
+	const struct remappr_radio_mouse m1 = {.buttons = 0x01, .dx = 10,
+					       .dy = -3, .wheel = 1};
+	const struct remappr_radio_mouse m2 = {.buttons = 0x01, .dx = 5,
+					       .dy = -2, .hwheel = -1};
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &m1), REMAPPR_RP_OK);
+	zassert_equal(remappr_link_input_mouse(&a.link, &m2), REMAPPR_RP_OK);
+	air_run(&a, 2);
+
+	zassert_true(a.mouse_reports >= 1);
+	zassert_equal(a.last_mouse.buttons, 0x01);
+	zassert_equal(a.last_mouse.dx, 15);
+	zassert_equal(a.last_mouse.dy, -5);
+	zassert_equal(a.last_mouse.wheel, 1);
+	zassert_equal(a.last_mouse.hwheel, -1);
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_rx_garbage_robust)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Truncated/forged frames must neither crash nor change state. */
+	static const uint8_t junk1[] = {0x80};
+	static const uint8_t junk2[] = {0x06, 0x00, 0xFF};
+	static const uint8_t junk3[] = {0x01, 0x00, 0xAA, 0xBB, 0xCC, 0xDD};
+	struct remappr_link_out out;
+
+	zassert_true(remappr_link_rx(&a.link, junk1, sizeof(junk1), a.now,
+				     &out) < 0);
+	(void)remappr_link_rx(&a.link, junk2, sizeof(junk2), a.now, &out);
+	(void)remappr_link_rx(&a.link, junk3, sizeof(junk3), a.now, &out);
+
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[4] = 0x08;
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+	air_teardown(&a);
+}
