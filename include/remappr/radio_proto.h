@@ -83,9 +83,12 @@ enum remappr_radio_proto_err {
  * - MIC size is per-class (§17): 4 B on the input latency path, 16 B on
  *   control, 0 on pairing (TOFU key exchange authenticates later)
  *
- * seq increments per new STATE VERSION; the k transmit repeats of one change
- * reuse the seq so the dongle can drop exact duplicates. Replay protection is
- * the crypto layer's session counter (§17), not this byte.
+ * seq is the LOW BYTE of the §17 session counter, stamped by
+ * remappr_session_seal() — one fresh counter value per TRANSMISSION (the k
+ * repeats of one keyboard state are k separate seals). The receiver rebuilds
+ * the full counter from it; the strictly-increasing replay rule then both
+ * de-duplicates ESB-level retransmits and authenticates ordering. The value
+ * passed to remappr_radio_build() is a placeholder until sealed.
  */
 
 /** Uplink report types. Frozen wire constants — append only, never renumber. */
@@ -316,6 +319,11 @@ int remappr_tdma_next_slot(const struct remappr_tdma_config *cfg,
  * keepalive cadence (default 125 Hz) so the dongle's failsafe (below) can
  * tell "idle" from "dead". Pure logic with injected time — the glue asks
  * "due?" when its TDMA slot comes up and reports each actual send.
+ *
+ * This policy owns only the WHEN. The packet's seq byte is the §17 session
+ * counter's low byte, stamped by remappr_session_seal() per transmission —
+ * repeats and keepalives are separate seals (full-state frames make the
+ * redundancy harmless; the replay rule de-duplicates).
  */
 
 #define REMAPPR_RADIO_KBD_REPEATS_DEFAULT   3U
@@ -328,7 +336,6 @@ struct remappr_kbd_tx_config {
 
 struct remappr_kbd_tx {
 	const struct remappr_kbd_tx_config *cfg;
-	uint8_t  seq;          /**< current state version (wire seq byte) */
 	uint8_t  pending;      /**< sends still owed for the current state */
 	uint32_t last_tx_us;
 	bool     ever_sent;
@@ -338,16 +345,15 @@ struct remappr_kbd_tx {
 void remappr_kbd_tx_init(struct remappr_kbd_tx *t,
 			 const struct remappr_kbd_tx_config *cfg);
 
-/** Key state changed: bump seq (new state version), arm k sends. */
+/** Key state changed: arm k sends of the new full state. */
 void remappr_kbd_tx_change(struct remappr_kbd_tx *t);
 
 /** Should the glue transmit in the slot starting at @p now_us? True while
  *  change-repeats are owed, or once the keepalive period has elapsed. */
 bool remappr_kbd_tx_due(const struct remappr_kbd_tx *t, uint32_t now_us);
 
-/** Record an actual transmission at @p now_us.
- *  @return the seq byte to put in the packet. */
-uint8_t remappr_kbd_tx_sent(struct remappr_kbd_tx *t, uint32_t now_us);
+/** Record an actual transmission at @p now_us. */
+void remappr_kbd_tx_sent(struct remappr_kbd_tx *t, uint32_t now_us);
 
 /* ==========================================================================
  * Dongle HID failsafe, §15

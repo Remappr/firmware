@@ -1,0 +1,17 @@
+# Remappr 2.4 GHz pairing + session crypto (architecture plan §17).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RADIO_CRYPTO
+	bool "Remappr 2.4 GHz pairing + session crypto"
+	depends on REMAPPR
+	depends on REMAPPR_RADIO_PROTO
+	help
+	  PSA-Crypto-backed §17 layer for the proprietary 2.4 GHz transport:
+	  X25519 ECDH + HKDF-SHA256 pairing to a long-term key, per-boot
+	  AES-128-CCM session keys (fresh salts, traffic never under the LTK),
+	  the 40-bit-counter nonce discipline, strict-increase replay, the
+	  MIC-failure rate limit and the 2^24 rekey threshold. The platform
+	  must provide a PSA Crypto implementation: nrf_security on Nordic
+	  SoCs (CRACEN-accelerated on nRF54L), mbedTLS elsewhere — including
+	  native_sim, where this library is unit-tested. Key storage at rest
+	  (settings/ZMS, KMU/SAES wrapping) is target glue, not this library.
