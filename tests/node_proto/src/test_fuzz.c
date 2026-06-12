@@ -212,6 +212,29 @@ ZTEST(node_proto_fuzz, test_beacon_decode_arbitrary)
 	}
 }
 
+ZTEST(node_proto_fuzz, test_handover_decode_arbitrary)
+{
+	rng_state = 0x4a5d0fe1u;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t in[80];
+		struct remappr_main_handover h;
+		size_t n = rnd() % (sizeof(in) + 1);
+
+		fill_random(in, n);
+		int rc = remappr_main_handover_decode(in, n, &h);
+
+		zassert_true(rc == REMAPPR_NP_OK || rc == REMAPPR_NP_ETOOSHORT ||
+				     rc == REMAPPR_NP_EINVAL,
+			     "unexpected handover rc %d", rc);
+		if (rc == REMAPPR_NP_OK) {
+			zassert_true(h.pending_count <= REMAPPR_HANDOVER_MAX_PENDING,
+				     "decoded pending_count out of range");
+			zassert_true(h.pressed_count <= REMAPPR_HANDOVER_MAX_PRESSED,
+				     "decoded pressed_count out of range");
+		}
+	}
+}
+
 ZTEST(node_proto_fuzz, test_sync_decode_arbitrary)
 {
 	rng_state = 0x5117c001u;

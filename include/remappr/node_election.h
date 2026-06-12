@@ -108,6 +108,50 @@ int remappr_beacon_encode(const struct remappr_beacon *b,
 int remappr_beacon_decode(const uint8_t *in, size_t len,
 			  struct remappr_beacon *b);
 
+/* ---- MAIN_HANDOVER payload (CONTROL type REMAPPR_PKT_MAIN_HANDOVER) ------- *
+ * A voluntarily demoting main floods this before going HID-silent, so the
+ * successor reseeds without dropping or sticking keys (§6, rule 21). It carries
+ * the live behavior state: active layer mask, pending tap-hold/combo decisions,
+ * and the pressed-key (HID usage) set.
+ *
+ * Wire layout (LE):
+ *   0  u16 epoch
+ *   2  u32 active_layers                      (layer bitmask)
+ *   6  u8  pending_count                       (<= REMAPPR_HANDOVER_MAX_PENDING)
+ *   7  pending_count * 3 bytes: { u16 key_id, u8 kind }
+ *   .. u8  pressed_count                        (<= REMAPPR_HANDOVER_MAX_PRESSED)
+ *   .. pressed_count * 2 bytes: { u16 hid_usage }
+ */
+#define REMAPPR_HANDOVER_WIRE_MIN   8 /* epoch + layers + both counts, empty sets */
+#define REMAPPR_HANDOVER_MAX_PENDING 16
+#define REMAPPR_HANDOVER_MAX_PRESSED 32
+
+/* Kind of an undecided behavior awaiting resolution at handover. */
+enum remappr_handover_kind {
+	REMAPPR_HO_KIND_NONE     = 0,
+	REMAPPR_HO_KIND_TAP_HOLD = 1,
+	REMAPPR_HO_KIND_COMBO    = 2,
+};
+
+struct remappr_handover_pending {
+	uint16_t key_id; /* behavior key position (matrix index) */
+	uint8_t  kind;   /* enum remappr_handover_kind */
+};
+
+struct remappr_main_handover {
+	uint16_t epoch;
+	uint32_t active_layers;
+	uint8_t  pending_count;
+	struct remappr_handover_pending pending[REMAPPR_HANDOVER_MAX_PENDING];
+	uint8_t  pressed_count;
+	uint16_t pressed[REMAPPR_HANDOVER_MAX_PRESSED]; /* HID usages held down */
+};
+
+int remappr_main_handover_encode(const struct remappr_main_handover *h,
+				 uint8_t *out, size_t out_cap);
+int remappr_main_handover_decode(const uint8_t *in, size_t len,
+				 struct remappr_main_handover *h);
+
 /* ==========================================================================
  * Election FSM (§6)
  * ========================================================================== *
@@ -136,6 +180,7 @@ enum remappr_election_action {
 	REMAPPR_ELECT_ACT_SEND_HEARTBEAT   = 1u << 4, /* main: emit HEARTBEAT on the tree */
 	REMAPPR_ELECT_ACT_SYNTHESIZE_RELEASES = 1u << 5, /* failover reseed (rule 21) */
 	REMAPPR_ELECT_ACT_HID_RELEASE_ALL  = 1u << 6, /* demoting main: all-keys-up to host */
+	REMAPPR_ELECT_ACT_SEND_HANDOVER    = 1u << 7, /* main: flood MAIN_HANDOVER{state} (§6) */
 };
 
 struct remappr_election_config {
@@ -144,6 +189,18 @@ struct remappr_election_config {
 	uint32_t t_elect_ms;                /* campaign window (100 ms, §6) */
 	uint32_t heartbeat_ms;              /* main heartbeat period (100 ms, §6) */
 	uint8_t  heartbeat_miss_limit;      /* misses before failover (3, §6) */
+
+	/* ---- hysteresis / graceful handover (§6) — all 0 = disabled --------- *
+	 * Anti-flap timing. With every field zero the FSM behaves exactly as the
+	 * un-hysteresed core: candidacy is ungated and a stronger same-epoch offer
+	 * demotes the main immediately. */
+	uint32_t candidacy_stable_ms;       /* link must be stable this long before
+					     * a node may campaign (500 ms, §6) */
+	uint32_t demotion_delay_ms;         /* hold a working main this long after a
+					     * better candidate appears before the
+					     * voluntary handover (~1000 ms, §6) */
+	uint32_t handover_min_interval_ms;  /* min spacing between voluntary
+					     * handovers — migration rate limit (§6) */
 };
 
 struct remappr_election {
@@ -155,15 +212,39 @@ struct remappr_election {
 	uint32_t last_hb_tx_ms;           /* main: last heartbeat sent */
 	uint32_t last_hb_rx_ms;           /* satellite: last heartbeat heard */
 	struct remappr_election_score best; /* strongest score seen this epoch */
+
+	/* ---- hysteresis / graceful handover state (§6) --------------------- */
+	bool     link_up;                 /* transport currently enumerated/up */
+	uint32_t link_since_ms;           /* when link last came up (valid if link_up) */
+	bool     demote_pending;          /* main: a voluntary handover is armed */
+	uint32_t demote_at_ms;            /* main: scheduled handover time */
+	struct remappr_election_score demote_to; /* the better candidate we yield to */
+	bool     handed_over;             /* a voluntary handover has happened */
+	uint32_t last_handover_ms;        /* time of the last voluntary handover */
 };
 
 /** Initialize to IDLE with the given (const, injected) config. */
 void remappr_election_init(struct remappr_election *e,
 			   const struct remappr_election_config *cfg);
 
+/** The transport/link came up (start the candidacy-stability timer, §6). */
+void remappr_election_link_up(struct remappr_election *e, uint32_t now_ms);
+
+/** The transport/link went down (resets the stability timer, §6). */
+void remappr_election_link_down(struct remappr_election *e, uint32_t now_ms);
+
 /**
- * Declare candidacy (call once the transport/link is stable, §6 hysteresis is
- * the glue's gate). Bumps the epoch and starts a campaign. @return actions.
+ * Hysteresis gate (§6): true once the link has been continuously stable for
+ * cfg->candidacy_stable_ms. Always true when candidacy_stable_ms is 0 (gate
+ * disabled). The glue calls this before remappr_election_start().
+ */
+bool remappr_election_can_campaign(const struct remappr_election *e,
+				   uint32_t now_ms);
+
+/**
+ * Declare candidacy. Bumps the epoch and starts a campaign. Honours the §6
+ * hysteresis gate: returns ACT_NONE (no state change) if the link has not been
+ * stable for cfg->candidacy_stable_ms. @return actions.
  */
 uint32_t remappr_election_start(struct remappr_election *e, uint32_t now_ms);
 
