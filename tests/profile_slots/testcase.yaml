@@ -1,0 +1,7 @@
+tests:
+  remappr.profile_slots:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr profile_slots ble

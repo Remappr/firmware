@@ -1,0 +1,25 @@
+# Remappr BLE multi-host profile slots (architecture plan §13, M6).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_PROFILE_SLOTS
+	bool "Remappr BLE multi-host profile slots"
+	depends on REMAPPR
+	help
+	  Pure-C profile-slot manager: N BLE host identities ("profiles"), one
+	  active at a time, with select/clear/status and an action bitmask the BLE
+	  host glue (subsys/remappr/ble) applies (stop/disconnect/advertise/unbond).
+	  No Zephyr Bluetooth dependency, so it is unit-tested and fuzzed on
+	  native_sim before any radio exists. The glue maps each slot to a bt_id
+	  identity and performs the emitted actions.
+
+if REMAPPR_PROFILE_SLOTS
+
+config REMAPPR_PROFILE_SLOT_COUNT
+	int "Number of BLE profile slots"
+	default 5
+	range 1 8
+	help
+	  How many host identities the device exposes. Each slot holds at most one
+	  bond. The upper bound mirrors REMAPPR_PSLOT_MAX in profile_slots.h.
+
+endif # REMAPPR_PROFILE_SLOTS
