@@ -53,6 +53,16 @@ extern "C" {
 #define REMAPPR_RADIO_PIPE_LAST    7U
 #define REMAPPR_RADIO_MAX_DEVICES  7U
 
+/*
+ * Well-known pairing/beacon ESB address (base 0 + prefix 0): unbonded devices
+ * transmit PAIR_REQ to it, and the dongle broadcasts the sync beacon from it,
+ * so every device — bonded or not — listens on this address between its own
+ * slots. Bonded pipes 1..7 use a per-dongle base 1 + prefixes handed out in
+ * PAIR_RSP (§17). Frozen wire constants.
+ */
+#define REMAPPR_RADIO_PAIR_ADDR_BASE   {0x52, 0x4D, 0x50, 0x52} /* "RMPR" */
+#define REMAPPR_RADIO_PAIR_ADDR_PREFIX 0x70U
+
 /** Device types a dongle accepts at pairing (§15). Frozen wire constants. */
 enum remappr_radio_device_type {
 	REMAPPR_RADIO_DEV_NONE        = 0x00,

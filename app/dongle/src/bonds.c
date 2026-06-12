@@ -1,0 +1,106 @@
+/*
+ * Remappr dongle bond persistence (architecture plan §17, M7.3b).
+ *
+ * One settings entry per bonded pipe — "remappr/bond/<pipe>" holding
+ * [device_type u8 | LTK 16 B]. Plain NVS for the M7.3b bring-up dongle;
+ * KMU/SAES key wrapping is product-silicon glue (§17), not the nRF52840
+ * devkit's.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "bonds.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/settings/settings.h>
+
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(remappr_dongle_bonds, LOG_LEVEL_INF);
+
+#define BOND_KEY_PREFIX "remappr/bond"
+#define BOND_BLOB_LEN   (1U + REMAPPR_RADIO_LTK_LEN)
+
+struct bonds_load_ctx {
+	struct remappr_hub_bond *out;
+	size_t cap;
+	size_t count;
+};
+
+static int bond_load_cb(const char *key, size_t len,
+			settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	struct bonds_load_ctx *ctx = param;
+	uint8_t blob[BOND_BLOB_LEN];
+
+	/* key is the part after "remappr/bond/": a single pipe digit. */
+	if (key == NULL || key[0] < '1' || key[0] > '7' || key[1] != '\0') {
+		LOG_WRN("Skipping malformed bond key");
+		return 0;
+	}
+	if (len != sizeof(blob)) {
+		LOG_WRN("Skipping bond %c: bad length %u", key[0], (unsigned)len);
+		return 0;
+	}
+	if (ctx->count >= ctx->cap) {
+		return 0;
+	}
+	if (read_cb(cb_arg, blob, sizeof(blob)) != (ssize_t)sizeof(blob)) {
+		LOG_WRN("Skipping bond %c: read failed", key[0]);
+		return 0;
+	}
+
+	ctx->out[ctx->count].pipe = (uint8_t)(key[0] - '0');
+	ctx->out[ctx->count].device_type = blob[0];
+	memcpy(ctx->out[ctx->count].ltk, &blob[1], REMAPPR_RADIO_LTK_LEN);
+	ctx->count++;
+	return 0;
+}
+
+int remappr_dongle_bonds_load(struct remappr_hub_bond *out, size_t cap)
+{
+	struct bonds_load_ctx ctx = { .out = out, .cap = cap };
+	int err;
+
+	err = settings_subsys_init();
+	if (err) {
+		LOG_ERR("Settings init failed (%d)", err);
+		return err;
+	}
+
+	err = settings_load_subtree_direct(BOND_KEY_PREFIX, bond_load_cb, &ctx);
+	if (err) {
+		LOG_ERR("Bond load failed (%d)", err);
+		return err;
+	}
+
+	LOG_INF("Loaded %u bond(s)", (unsigned)ctx.count);
+	return (int)ctx.count;
+}
+
+static void bond_key(char *buf, size_t cap, uint8_t pipe)
+{
+	(void)snprintf(buf, cap, BOND_KEY_PREFIX "/%u", pipe);
+}
+
+int remappr_dongle_bonds_store(const struct remappr_hub_bond *bond)
+{
+	uint8_t blob[BOND_BLOB_LEN];
+	char key[sizeof(BOND_KEY_PREFIX) + 4];
+
+	blob[0] = bond->device_type;
+	memcpy(&blob[1], bond->ltk, REMAPPR_RADIO_LTK_LEN);
+	bond_key(key, sizeof(key), bond->pipe);
+
+	return settings_save_one(key, blob, sizeof(blob));
+}
+
+int remappr_dongle_bonds_delete(uint8_t pipe)
+{
+	char key[sizeof(BOND_KEY_PREFIX) + 4];
+
+	bond_key(key, sizeof(key), pipe);
+	return settings_delete(key);
+}

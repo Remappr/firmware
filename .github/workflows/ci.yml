@@ -54,7 +54,11 @@ jobs:
 
       - name: Register SDK cmake package
         if: steps.sdk-cache.outputs.cache-hit == 'true'
-        run: west sdk install -t arm-zephyr-eabi -b ~/zephyr-sdk || true
+        # Offline on purpose: `west sdk install` re-fetches the SDK release
+        # list first and dies on the runner's unauthenticated GitHub API rate
+        # limit (the old `|| true` then swallowed it and every build failed
+        # on FindZephyr-sdk). The cached SDK registers itself without network.
+        run: ~/zephyr-sdk/zephyr-sdk-*/setup.sh -c
 
       - name: Build keyboard_node (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/keyboard_node -d build/kbd-native
@@ -101,6 +105,14 @@ jobs:
 
       - name: Build dongle (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/dongle -d build/dongle-native
+
+      - name: Build dongle (nrf52840dongle, M7.3b receiver)
+        # Full 2.4 GHz receiver glue: ESB PRX + TDMA beacon loop + composite
+        # USB HID. Nordic Open Bootloader board — unsigned hex, flashed over USB.
+        run: |
+          west build -p always -b nrf52840dongle/nrf52840 remappr-firmware/app/dongle \
+            -d build/dongle-52840
+          test -f build/dongle-52840/dongle/zephyr/zephyr.hex
 
       - name: Build cluster_node images (native_sim, main + node)
         # The node_bus cluster simulator host (§35): one image per static M4 role.

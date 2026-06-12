@@ -3,3 +3,14 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(remappr_dongle)
 
 target_sources(app PRIVATE src/main.c)
+
+# Receiver glue — board-gated (native_sim smoke builds stay boot-log only).
+target_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB app PRIVATE src/dongle.c src/bonds.c)
+target_sources_ifdef(CONFIG_REMAPPR_USBD app PRIVATE src/usb.c)
+target_sources_ifdef(CONFIG_ESB app PRIVATE src/radio.c)
+
+# dongle_hub.h pulls in <psa/crypto.h> — take the include paths from the
+# mbedTLS interface lib on PSA-via-mbedTLS builds.
+if(CONFIG_MBEDTLS)
+  target_link_libraries(app PRIVATE mbedTLS)
+endif()
