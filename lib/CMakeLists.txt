@@ -18,3 +18,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_NODE_PROTO node_proto)
 
 # BLE multi-host profile-slot manager (pure C, native_sim-tested + fuzzed) — §13.
 add_subdirectory_ifdef(CONFIG_REMAPPR_PROFILE_SLOTS profile_slots)
+
+# 2.4 GHz radio wire codec + link-layer logic (pure C, native_sim-tested +
+# fuzzed) — §15/§16. Crypto is the §17 session layer (M7.2), not here.
+add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_PROTO radio_proto)
