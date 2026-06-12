@@ -1,0 +1,11 @@
+{
+  "description": "Main + one child config replication (§19). The main seeds an authoritative blob (config_version 1); during the child's join the CONFIG_CHECK step sees the parent advertise a newer config over HEARTBEAT and pulls the whole blob via real PTY-framed CONFIG_SYNC REQ/CHUNK exchange. The child adopting v1 proves end-to-end replication over the wire (not the emul FIFO the unit tests use). Multi-hop propagation past a relay needs relay-parenting (deferred).",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "kbd",  "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "kbd:port_up"}
+  ],
+  "success": {"node": "kbd", "contains": "config updated -> v1"}
+}
