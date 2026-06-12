@@ -1,0 +1,15 @@
+# Remappr 2.4 GHz radio wire codec + link-layer logic (architecture plan §15/§16).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RADIO_PROTO
+	bool "Remappr 2.4 GHz radio wire codec"
+	depends on REMAPPR
+	help
+	  Pure-C byte-exact (de)serialization and link-layer logic for the
+	  proprietary 2.4 GHz transport: uplink packets, the TDMA sync beacon,
+	  slot-grid math, the keyboard repeat/keepalive TX policy, the dongle
+	  HID failsafe and channel-map hop-on-failure. No kernel dependency
+	  (flat byte buffers, injected time, no allocation) so it is
+	  unit-tested and fuzzed on native_sim, and shared by the radio_link
+	  backends, the dongle app and the radio coprocessor. Crypto lives in
+	  the §17 session layer, not here.
