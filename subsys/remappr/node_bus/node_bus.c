@@ -30,6 +30,7 @@
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_election.h>
+#include <remappr/node_route.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -101,6 +102,11 @@ struct nb_port {
 	enum nb_child_state        child;    /* child side */
 	uint16_t  my_short_id;               /* assigned to us by the main */
 
+	/* --- multi-hop short-ID allocation (§12): a relay defers a downstream
+	 * child's join until the main grants a globally-unique short-id. --- */
+	struct remappr_hello pending_hello;  /* the child's HELLO, held until granted */
+	bool      awaiting_id;               /* a ROUTE_UPDATE request is outstanding */
+
 	/* --- time-sync (§23): child measures its offset to the parent --- */
 	struct remappr_timesync ts;          /* child clock-sync filter/state */
 	uint32_t  sync_t1;                   /* child: outstanding SYNC_REQ tx stamp */
@@ -138,6 +144,21 @@ static remappr_node_bus_input_cb nb_sink_cb;
 static void                      *nb_sink_user;
 static bool                       nb_inited;
 static int                        nb_upstream = -1; /* index of the upstream port */
+
+/* Cluster-wide short-ID allocator (§12). The main owns it so every node's src
+ * short-ID is globally unique; relays request ids from it via ROUTE_UPDATE. The
+ * src field is one byte on the wire, so ids saturate at 0xFE (254 nodes). */
+static uint16_t                   nb_next_short_id = 1;
+
+static uint16_t nb_alloc_short_id(void)
+{
+	uint16_t id = nb_next_short_id;
+
+	if (nb_next_short_id < 0xFEU) {
+		nb_next_short_id++;
+	}
+	return id;
+}
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 /* Single per-node election FSM (§6). Driven from the node_bus thread: links up
@@ -790,11 +811,107 @@ static void nb_handle_input(struct nb_port *p, const struct remappr_input_event 
 	}
 }
 
+/* ---- multi-hop short-ID allocation (§12) --------------------------------- */
+
+/* Send a ROUTE_UPDATE on @p out. dst is unused (routing is explicit in
+ * nb_handle_route), so it is broadcast. */
+static void nb_send_route(struct nb_port *out, const struct remappr_route_update *r)
+{
+	uint8_t payload[REMAPPR_ROUTE_WIRE_MAX];
+	int n = remappr_route_encode(r, payload, sizeof(payload));
+
+	if (n > 0) {
+		nb_send_control(out, REMAPPR_PKT_ROUTE_UPDATE, REMAPPR_CTRL_BROADCAST,
+				payload, (uint16_t)n);
+	}
+}
+
+/* A relay defers a downstream child's join until the main grants a short-id:
+ * stash the HELLO and ask upstream. @p p is the child-facing downstream port;
+ * the request's nonce is that port's index so the grant can be matched back. */
+static void nb_route_request_id(struct nb_port *p, const struct remappr_hello *hello)
+{
+	if (p->awaiting_id || nb_upstream < 0) {
+		return; /* already pending, or no parent to ask */
+	}
+	p->pending_hello = *hello;
+	p->awaiting_id = true;
+
+	struct remappr_route_update req = {
+		.kind = REMAPPR_ROUTE_REQUEST,
+		.origin_node_id = NB_MY_NODE_ID,
+		.nonce = (uint8_t)(p - nb_ports),
+	};
+	LOG_INF("%s: requesting short-id for child (nonce %u)", p->name, req.nonce);
+	nb_send_route(&nb_ports[nb_upstream], &req);
+}
+
+/* Handle a ROUTE_UPDATE (runs regardless of port direction; consumes the frame).
+ * REQUEST flows up to the main, which allocates and floods a GRANT back down;
+ * the requesting relay matches the grant by origin + nonce and resumes the join. */
+static void nb_handle_route(struct nb_port *p, const uint8_t *payload,
+			    uint16_t len, uint32_t now)
+{
+	struct remappr_route_update r;
+
+	if (remappr_route_decode(payload, len, &r) != REMAPPR_NP_OK) {
+		return;
+	}
+
+	if (r.kind == REMAPPR_ROUTE_REQUEST) {
+		if (nb_role_is_main()) {
+			struct remappr_route_update g = {
+				.kind = REMAPPR_ROUTE_GRANT,
+				.origin_node_id = r.origin_node_id,
+				.nonce = r.nonce,
+				.short_id = nb_alloc_short_id(),
+			};
+			LOG_INF("main: granting short-id %u to node %u (nonce %u)",
+				g.short_id, g.origin_node_id, g.nonce);
+			for (int i = 0; i < NB_PORT_COUNT; i++) {
+				if (nb_ports[i].dir == NB_DOWNSTREAM) {
+					nb_send_route(&nb_ports[i], &g);
+				}
+			}
+		} else if (nb_upstream >= 0) {
+			nb_send_route(&nb_ports[nb_upstream], &r); /* relay up */
+		}
+		return;
+	}
+
+	/* GRANT. */
+	if (r.origin_node_id == NB_MY_NODE_ID) {
+		if (r.nonce < NB_PORT_COUNT) {
+			struct nb_port *cp = &nb_ports[r.nonce];
+
+			if (cp->awaiting_id) {
+				cp->join_cfg.assign_short_id = r.short_id;
+				cp->awaiting_id = false;
+				nb_run_actions(cp, remappr_join_hello(&cp->join,
+						&cp->pending_hello, now), now);
+			}
+		}
+		return;
+	}
+
+	/* Not ours — flood it on, away from the ingress port. */
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		if (&nb_ports[i] != p) {
+			nb_send_route(&nb_ports[i], &r);
+		}
+	}
+}
+
 static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			      const uint8_t *payload, uint32_t now)
 {
 	LOG_DBG("%s: rx CONTROL type=0x%02x len=%u src=%u state=%d", p->name,
 		h->type, h->len, h->src, p->join.state);
+
+	if (h->type == REMAPPR_PKT_ROUTE_UPDATE) {
+		nb_handle_route(p, payload, h->len, now);
+		return;
+	}
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 	/* Drive the election FSM on election packets, then let them flood on
@@ -816,10 +933,19 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 		case REMAPPR_PKT_HELLO: {
 			struct remappr_hello remote;
 
-			if (remappr_hello_decode(payload, h->len, &remote) ==
+			if (remappr_hello_decode(payload, h->len, &remote) !=
 			    REMAPPR_NP_OK) {
+				return;
+			}
+			/* Short-IDs are minted by the main so they are globally
+			 * unique (§12). The main allocates one now; a relay defers
+			 * the join and asks the main for an id first. */
+			if (nb_role_is_main()) {
+				p->join_cfg.assign_short_id = nb_alloc_short_id();
 				nb_run_actions(p, remappr_join_hello(&p->join,
 						&remote, now), now);
+			} else {
+				nb_route_request_id(p, &remote);
 			}
 			return;
 		}
@@ -1080,6 +1206,7 @@ static void nb_service_detect(struct nb_port *p, uint32_t now)
 			p->ready = false;
 			p->child = NB_CHILD_IDLE;
 			p->sync_pending = false; /* resync on rejoin (§23) */
+			p->awaiting_id = false;  /* re-request a short-id on rejoin (§12) */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 			nb_pulling = false;      /* re-pull on rejoin (§19) */
 #endif
