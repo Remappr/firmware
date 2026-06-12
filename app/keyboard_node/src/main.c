@@ -26,6 +26,10 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 
 #include <remappr/hid.h>
 
+#if defined(CONFIG_REMAPPR_BLE)
+#include <remappr/ble.h>
+#endif
+
 #include <zephyr/input/input.h>
 #include <zephyr/usb/class/hid.h>
 
@@ -161,7 +165,9 @@ static uint32_t now_us(void)
 	return (uint32_t)k_uptime_get_32() * 1000U;
 }
 
-/* Engine output sink: forward the settled keyboard state to the HID interface. */
+/* Engine output sink: fan the settled keyboard state to every compiled output
+ * transport (USB HID, BLE HOGP). Each submit no-ops with -EAGAIN when its host
+ * is not ready, so the report goes wherever a host is currently listening. */
 static void engine_report(void *user, const struct remappr_kbd_state *state)
 {
 	int err;
@@ -169,17 +175,29 @@ static void engine_report(void *user, const struct remappr_kbd_state *state)
 	ARG_UNUSED(user);
 
 	remappr_hid_set_modifiers(state->modifiers);
+#if defined(CONFIG_REMAPPR_BLE)
+	remappr_ble_set_modifiers(state->modifiers);
+#endif
 	for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
 		bool down = (state->bitmap[usage >> 3] &
 			     (1U << (usage & 0x7))) != 0;
 
 		remappr_hid_set_key(usage, down);
+#if defined(CONFIG_REMAPPR_BLE)
+		remappr_ble_set_key(usage, down);
+#endif
 	}
 
 	err = remappr_hid_submit();
 	if (err && err != -EAGAIN) {
 		LOG_WRN("HID report submit failed (%d)", err);
 	}
+#if defined(CONFIG_REMAPPR_BLE)
+	err = remappr_ble_submit();
+	if (err && err != -EAGAIN) {
+		LOG_WRN("BLE report submit failed (%d)", err);
+	}
+#endif
 }
 
 static void engine_setup(void)
@@ -218,6 +236,14 @@ int main(void)
 		LOG_ERR("HID init failed (%d)", err);
 		return err;
 	}
+
+#if defined(CONFIG_REMAPPR_BLE)
+	err = remappr_ble_init();
+	if (err) {
+		LOG_ERR("BLE init failed (%d)", err);
+		/* Non-fatal: the wired (USB) path still types. */
+	}
+#endif
 
 	engine_setup();
 
