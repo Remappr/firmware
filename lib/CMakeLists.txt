@@ -15,3 +15,6 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_STORE config_store)
 # Node-bus wire codec: COBS framing, CRC, INPUT_EVENT/CONTROL serde
 # (pure C, native_sim-tested + fuzzed) — §11/§12.
 add_subdirectory_ifdef(CONFIG_REMAPPR_NODE_PROTO node_proto)
+
+# BLE multi-host profile-slot manager (pure C, native_sim-tested + fuzzed) — §13.
+add_subdirectory_ifdef(CONFIG_REMAPPR_PROFILE_SLOTS profile_slots)
