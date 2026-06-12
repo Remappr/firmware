@@ -53,8 +53,8 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) > 0,
 
 /* Static M4 topology role (election is M5). */
 enum nb_direction {
-	NB_DOWNSTREAM = 0, /* faces children — the main joins them */
-	NB_UPSTREAM,       /* faces the parent / main */
+	NB_DOWNSTREAM = 0, /* faces children — this node parents them (join + serve) */
+	NB_UPSTREAM,       /* faces the parent / main — this node joins as a child */
 };
 
 /* Child-side join progress (the main side is modeled by struct remappr_join). */
@@ -422,9 +422,12 @@ static void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2)
 		.t1 = t1,
 		.t2 = t2,
 		.t3 = nb_ts_now(),
-		/* The main is the clock root (offset 0); a relay would forward its
-		 * own root_offset here so child offsets chain to the root (§23). */
-		.parent_root_offset = p->ts.root_offset,
+		/* Forward OUR offset to the clock root so the child chains to it
+		 * (§23): a relay advertises its upstream root_offset; the main's
+		 * upstream is unsynced (0), making it the root. Not p->ts — that is
+		 * the child-facing port and is never synced as a child. */
+		.parent_root_offset = nb_upstream >= 0
+			? nb_ports[nb_upstream].ts.root_offset : 0,
 	};
 	uint8_t payload[REMAPPR_SYNC_RESP_WIRE];
 	int n = remappr_sync_resp_encode(&resp, payload, sizeof(payload));
@@ -803,7 +806,12 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 	}
 #endif
 
-	if (NB_IS_MAIN) {
+	/* Role is per-PORT, not per-node: a downstream port faces children, so it
+	 * runs the parent side of the join (assign short-id, serve time-sync +
+	 * config); an upstream port faces the parent, so it runs the child side.
+	 * The cluster main has no live upstream; a relay runs both — parent on its
+	 * downstream link, child on its upstream link (multi-hop join, §12). */
+	if (p->dir == NB_DOWNSTREAM) {
 		switch (h->type) {
 		case REMAPPR_PKT_HELLO: {
 			struct remappr_hello remote;

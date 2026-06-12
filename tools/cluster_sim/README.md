@@ -99,33 +99,47 @@ python3 $S/cluster_sim.py $S/scenarios/three_node_failover.json \
 
 The elected main logs `ELECTED MAIN epoch=.. node=..`; satellites log `SATELLITE`.
 
-## Config replication scenario (§19, M5 follow-up)
+## Config replication scenarios (§19, §12 multi-hop)
 
 Build each image with `config_sync.conf` to un-stub the join CONFIG_CHECK step.
-The main keeps `main.conf` so it seeds the authoritative blob at boot; the child
-pulls it over real PTY-framed `CONFIG_SYNC` REQ/CHUNK during its join:
+The main keeps `main.conf` so it seeds the authoritative blob at boot; a child
+pulls it over real PTY-framed `CONFIG_SYNC` REQ/CHUNK during its join, and a
+relay serves it onward to a grandchild (multi-hop join — each node parents on
+its downstream link, joins on its upstream link):
 
 ```sh
 A=app/cluster_node
 west build -p always -b native_sim $A -d build/cn-cmain -- -DEXTRA_CONF_FILE="main.conf;config_sync.conf"
-west build -p always -b native_sim $A -d build/cn-ckbd  -- -DEXTRA_CONF_FILE=config_sync.conf
+west build -p always -b native_sim $A -d build/cn-cmid  -- -DEXTRA_CONF_FILE=config_sync.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
+west build -p always -b native_sim $A -d build/cn-cleaf -- -DEXTRA_CONF_FILE=config_sync.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
 
 S=tools/cluster_sim
+# Two-node: the main's direct child pulls v1.
 python3 $S/cluster_sim.py $S/scenarios/two_node_config.json \
   --bin main=build/cn-cmain/cluster_node/zephyr/zephyr.exe \
-  --bin kbd=build/cn-ckbd/cluster_node/zephyr/zephyr.exe --duration 15
+  --bin kbd=build/cn-cmid/cluster_node/zephyr/zephyr.exe --duration 15
+
+# Three-node line: mid pulls from main, then serves leaf — the blob travels two hops.
+python3 $S/cluster_sim.py $S/scenarios/three_node_config.json \
+  --bin main=build/cn-cmain/cluster_node/zephyr/zephyr.exe \
+  --bin mid=build/cn-cmid/cluster_node/zephyr/zephyr.exe \
+  --bin leaf=build/cn-cleaf/cluster_node/zephyr/zephyr.exe --duration 20
 ```
 
-The main logs `SEED config loaded -> v1 crc ..`; the child logs `config stale ..
-— pulling` then `config updated -> v1 crc ..`. This drives the real on-wire pull
-(the `node_bus` unit tests exercise the same code over the emul FIFO).
+The main logs `SEED config loaded -> v1 crc ..`; each puller logs `config stale
+.. — pulling` then `config updated -> v1 crc ..`. This drives the real on-wire
+pull (the `node_bus` unit tests exercise the same code over the emul FIFO).
 
 ## Limitations
 
-- Config replication is single-hop: only the designated main parents children
-  (parent-side join is gated on `CONFIG_REMAPPR_NODE_BUS_MAIN`), so a blob
-  replicates from the main to its direct children but **not** through a relay to
-  a grandchild. Multi-hop relay-parenting (and ROUTE_UPDATE) is deferred; until
-  then the config scenario is two-node.
-- The static two-node scenarios share a node-id across child images (addressing
-  is unused for upstream input forwarding); election images use distinct ids.
+- Multi-hop **input** routing is not yet addressed: a relay forwards a child's
+  INPUT upstream without relabelling, and downstream short-ids are assigned per
+  link, so two hops down the short-id namespace can collide. Join, time-sync and
+  config replication work multi-hop; end-to-end input past one relay needs
+  hierarchical short-ids / ROUTE_UPDATE (deferred).
+- Multi-hop time-sync is one-shot per join: a leaf chains to its parent's
+  root_offset at join time and is not periodically re-synced, so its clock
+  carries the parent's then-current sync error.
+- The static two-node input scenario shares a node-id across child images
+  (addressing is unused for upstream input forwarding); cluster scenarios use
+  distinct ids.
