@@ -20,5 +20,8 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_NODE_PROTO node_proto)
 add_subdirectory_ifdef(CONFIG_REMAPPR_PROFILE_SLOTS profile_slots)
 
 # 2.4 GHz radio wire codec + link-layer logic (pure C, native_sim-tested +
-# fuzzed) — §15/§16. Crypto is the §17 session layer (M7.2), not here.
+# fuzzed) — §15/§16. Crypto is the §17 session layer below, not here.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_PROTO radio_proto)
+
+# 2.4 GHz pairing + session crypto (PSA-backed, native_sim-tested) — §17.
+add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_CRYPTO radio_crypto)
