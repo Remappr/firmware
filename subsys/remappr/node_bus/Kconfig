@@ -33,6 +33,31 @@ config REMAPPR_NODE_BUS_NODE_ID
 	  Static node-id used for CONTROL addressing until election (M5) assigns
 	  one. The main is conventionally 0.
 
+config REMAPPR_NODE_BUS_CONFIG_SYNC
+	bool "Replicate the cluster config over the node-bus (§19)"
+	select REMAPPR_CONFIG_STORE
+	select REMAPPR_CONFIG_BLOB
+	help
+	  Un-stub the join CONFIG_CHECK step. HEARTBEAT advertises the active
+	  config identity (config_version, crc32); a node holding an older or
+	  diverged config pulls the authoritative blob from its parent via
+	  CONFIG_SYNC chunks (lib/node_proto config_sync) and stages it into the
+	  dual-slot config store (lib/config_store). Default off — without it
+	  CONFIG_CHECK compares a 4-byte heartbeat hash and completes immediately
+	  (no replication), preserving the existing on-wire behavior.
+
+if REMAPPR_NODE_BUS_CONFIG_SYNC
+
+config REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
+	int "Maximum replicated config blob size (bytes)"
+	default 1024
+	help
+	  Sizes the dual-slot RAM store, the staging scratch and the pull
+	  reassembly buffer (4x this on native_sim). Must hold the largest blob
+	  the cluster replicates.
+
+endif # REMAPPR_NODE_BUS_CONFIG_SYNC
+
 config REMAPPR_NODE_BUS_ELECTION
 	bool "Run the §6 main/coordinator election on the node-bus"
 	help

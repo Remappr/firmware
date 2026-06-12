@@ -26,6 +26,7 @@
 #define REMAPPR_NODE_BUS_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <remappr/node_proto.h>
@@ -92,6 +93,20 @@ bool remappr_node_bus_is_main(void);
  * election disabled it is CLUSTER_MAIN or SATELLITE per the static pin.
  */
 uint32_t remappr_node_bus_role(void);
+
+/**
+ * Load an authoritative config blob into this node's dual-slot store (§19), so
+ * the node becomes a cluster source and advertises the blob's (version, crc32)
+ * in its heartbeats. Requires CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC. @return 0,
+ * -EINVAL if the blob is invalid/too large, or -ENOTSUP if config-sync is off.
+ */
+int remappr_node_bus_load_config(const uint8_t *blob, size_t len);
+
+/** Active replicated config version (0 = none / config-sync disabled). */
+uint32_t remappr_node_bus_config_version(void);
+
+/** Active replicated config CRC32 (0 = none / config-sync disabled). */
+uint32_t remappr_node_bus_config_crc(void);
 
 #ifdef __cplusplus
 }
