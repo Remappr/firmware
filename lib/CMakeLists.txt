@@ -26,6 +26,10 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_PROTO radio_proto)
 # 2.4 GHz pairing + session crypto (PSA-backed, native_sim-tested) — §17.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_CRYPTO radio_crypto)
 
+# Device-side link brain: beacon tracking, pairing/session handshakes,
+# slotted input TX (pure C over radio_proto + radio_crypto) — §15/§16/§17.
+add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_LINK radio_link)
+
 # Dongle receiver brain: pipes/sessions/beacon/failsafe orchestration
 # (pure C over radio_proto + radio_crypto, native_sim-tested) — §15/§16/§17.
 add_subdirectory_ifdef(CONFIG_REMAPPR_DONGLE_HUB dongle_hub)
