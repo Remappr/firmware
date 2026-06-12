@@ -79,6 +79,20 @@ uint8_t remappr_node_bus_port_count(void);
 /** True once the port at @p port_index has reached READY. */
 bool remappr_node_bus_port_ready(uint8_t port_index);
 
+/**
+ * True when this node currently holds the input-consuming main role. With
+ * CONFIG_REMAPPR_NODE_BUS_ELECTION this tracks the §6 election outcome (it can
+ * change at runtime on failover/handover); otherwise it reflects the static
+ * CONFIG_REMAPPR_NODE_BUS_MAIN pin.
+ */
+bool remappr_node_bus_is_main(void);
+
+/**
+ * Current node role bitmask (enum remappr_node_role from node_election.h). With
+ * election disabled it is CLUSTER_MAIN or SATELLITE per the static pin.
+ */
+uint32_t remappr_node_bus_role(void);
+
 #ifdef __cplusplus
 }
 #endif
