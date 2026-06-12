@@ -67,12 +67,41 @@ so it doubles as a CI integration test.
 |------|--------|
 | `--latency-ms N` | delay each relayed chunk by N ms |
 | `--drop P`       | drop each relayed chunk with probability P |
-| `--cut-at T`     | sever all links T seconds in (tests heartbeat-loss departure) |
+| `--cut-at T`     | sever links T seconds in (tests heartbeat-loss / failover) |
+| `--cut-link S`   | with `--cut-at`, cut only links whose name (`a<->b`) contains S |
 | `--seed N`       | RNG seed for reproducible drops |
 | `--duration S`   | max run time (exits early on success) |
 
-## Limitations (M4)
+## Election scenarios (§6, M5.5)
 
-- Static topology + roles; election, time-sync and config replication are M5.
-- All child images share a node-id (addressing is unused for upstream input
-  forwarding in M4); a `--cut-at` departure relies on heartbeat timeout.
+Build each image with `election.conf` to run the scored election instead of the
+static role. The main keeps `main.conf` for its USB transport class; leaves get
+distinct node-ids so the inverted-UID tiebreak is deterministic:
+
+```sh
+A=app/cluster_node
+west build -p always -b native_sim $A -d build/cn-emain  -- -DEXTRA_CONF_FILE="main.conf;election.conf"
+west build -p always -b native_sim $A -d build/cn-emid   -- -DEXTRA_CONF_FILE=election.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
+west build -p always -b native_sim $A -d build/cn-eleaf  -- -DEXTRA_CONF_FILE=election.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
+
+S=tools/cluster_sim
+# The USB main wins; the leaf hears it through mid.
+python3 $S/cluster_sim.py $S/scenarios/three_node_election.json \
+  --bin main=build/cn-emain/cluster_node/zephyr/zephyr.exe \
+  --bin mid=build/cn-emid/cluster_node/zephyr/zephyr.exe \
+  --bin leaf=build/cn-eleaf/cluster_node/zephyr/zephyr.exe --duration 15
+
+# Cut the main's link; the mid-leaf subtree re-elects mid as the new main.
+python3 $S/cluster_sim.py $S/scenarios/three_node_failover.json \
+  --bin main=... --bin mid=... --bin leaf=... \
+  --cut-at 4 --cut-link main:port_dn --duration 20
+```
+
+The elected main logs `ELECTED MAIN epoch=.. node=..`; satellites log `SATELLITE`.
+
+## Limitations
+
+- Time-sync and config replication over the bus are still join-stubbed (M5.5b);
+  the election scenarios above are full end-to-end.
+- The static two-node scenario shares a node-id across child images (addressing
+  is unused for upstream input forwarding); election images use distinct ids.
