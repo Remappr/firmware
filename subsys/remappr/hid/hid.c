@@ -11,7 +11,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "usbd.h"
+#include <remappr/usbd.h>
 
 #include <remappr/hid.h>
 #include <remappr/hid_report.h>
