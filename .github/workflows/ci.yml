@@ -119,6 +119,39 @@ jobs:
             --bin kbd=build/cn-node/cluster_node/zephyr/zephyr.exe \
             --duration 20
 
+      - name: Build cluster_node election images (native_sim, 3 distinct node-ids)
+        # §6 election (M5.5): a USB main + two leaves with distinct node-ids so
+        # the inverted-UID tiebreak is deterministic on failover.
+        run: |
+          A=remappr-firmware/app/cluster_node
+          west build -p always -b native_sim $A -d build/cn-emain \
+            -- -DEXTRA_CONF_FILE="main.conf;election.conf"
+          west build -p always -b native_sim $A -d build/cn-emid \
+            -- -DEXTRA_CONF_FILE=election.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
+          west build -p always -b native_sim $A -d build/cn-eleaf \
+            -- -DEXTRA_CONF_FILE=election.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
+
+      - name: cluster_sim three-node election (§6)
+        # The USB main wins; beacons reach the leaf through mid.
+        run: |
+          S=remappr-firmware/tools/cluster_sim
+          python3 $S/cluster_sim.py $S/scenarios/three_node_election.json \
+            --bin main=build/cn-emain/cluster_node/zephyr/zephyr.exe \
+            --bin mid=build/cn-emid/cluster_node/zephyr/zephyr.exe \
+            --bin leaf=build/cn-eleaf/cluster_node/zephyr/zephyr.exe \
+            --duration 15
+
+      - name: cluster_sim three-node failover (§6)
+        # Cut the main's link mid-run; the surviving mid-leaf subtree re-elects
+        # mid (lower node-id) as the new main.
+        run: |
+          S=remappr-firmware/tools/cluster_sim
+          python3 $S/cluster_sim.py $S/scenarios/three_node_failover.json \
+            --bin main=build/cn-emain/cluster_node/zephyr/zephyr.exe \
+            --bin mid=build/cn-emid/cluster_node/zephyr/zephyr.exe \
+            --bin leaf=build/cn-eleaf/cluster_node/zephyr/zephyr.exe \
+            --cut-at 4 --cut-link main:port_dn --duration 20
+
       - name: Build radio_coprocessor (nrf54l15dk)
         run: west build -p always -b nrf54l15dk/nrf54l15/cpuapp remappr-firmware/app/radio_coprocessor -d build/radio-l15
 

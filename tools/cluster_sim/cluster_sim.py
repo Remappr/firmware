@@ -136,7 +136,10 @@ def main():
     ap.add_argument("--drop", type=float, default=0.0,
                     help="per-chunk drop probability [0,1]")
     ap.add_argument("--cut-at", type=float, default=0.0,
-                    help="cut all links this many seconds in (0 = never)")
+                    help="cut links this many seconds in (0 = never)")
+    ap.add_argument("--cut-link", default="",
+                    help="only cut links whose name contains this substring "
+                         "(default: all links). The name is 'a<->b'.")
     ap.add_argument("--seed", type=int, default=1, help="RNG seed")
     ap.add_argument("--quiet", action="store_true", help="suppress node logs")
     opts = ap.parse_args()
@@ -202,13 +205,18 @@ def main():
         # Run until the success marker appears or the duration elapses.
         success = topo.get("success")
         ok = False
+        cut_done = False
         start = time.time()
         while time.time() - start < opts.duration:
-            if opts.cut_at and not links[0].cut and \
+            if opts.cut_at and not cut_done and \
                     time.time() - start >= opts.cut_at:
-                for lk in links:
+                hit = [lk for lk in links if opts.cut_link in lk.name]
+                for lk in hit:
                     lk.cut = True
-                print(f"cluster_sim: cut all links at {opts.cut_at:.1f}s")
+                cut_done = True
+                which = opts.cut_link or "all"
+                print(f"cluster_sim: cut {len(hit)} link(s) [{which}] "
+                      f"at {opts.cut_at:.1f}s")
             if success and nodes[success["node"]].log_contains(
                     success["contains"]):
                 ok = True

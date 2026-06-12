@@ -1,0 +1,13 @@
+{
+  "description": "3-node line; cut the main's downstream link mid-run (--cut-at N --cut-link main:port_dn). The surviving mid-leaf subtree loses the main's beacons and re-elects: mid (lower node-id) wins and announces itself the new main.",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "mid",  "role": "node"},
+    {"name": "leaf", "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "mid:port_up"},
+    {"a": "mid:port_dn",  "b": "leaf:port_up"}
+  ],
+  "success": {"node": "mid", "contains": "ELECTED MAIN"}
+}

@@ -1,0 +1,13 @@
+{
+  "description": "3-node line (main-mid-leaf). The USB-connected main wins the §6 election; mid and leaf follow as satellites. Beacons propagate hop-by-hop, so the leaf hears the main through mid.",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "mid",  "role": "node"},
+    {"name": "leaf", "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "mid:port_up"},
+    {"a": "mid:port_dn",  "b": "leaf:port_up"}
+  ],
+  "success": {"node": "main", "contains": "ELECTED MAIN"}
+}
