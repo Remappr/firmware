@@ -82,6 +82,15 @@ jobs:
             -d build/kbd-lm20-matrix -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
           test -f build/kbd-lm20-matrix/keyboard_node/zephyr/zephyr.signed.bin
 
+      - name: Build keyboard_node (nrf52840dk + matrix + 2.4 GHz radio, M7.4b)
+        # The radio personality: in-process ESB link to the dongle next to
+        # USB HID (CONFIG_REMAPPR_RADIO_LOCAL via app-scoped EXTRA_CONF_FILE).
+        run: |
+          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/keyboard_node \
+            -d build/kbd-52840-radio -- -Dkeyboard_node_SHIELD=remappr_proto_matrix \
+            -Dkeyboard_node_EXTRA_CONF_FILE=radio_local.conf
+          test -f build/kbd-52840-radio/keyboard_node/zephyr/zephyr.hex
+
       - name: Build keyboard_node (nrf52840dk + proto matrix shield, M1 test board)
         # Available-hardware M1 target: FS USB, Tier A, plain build (no MCUboot).
         run: |

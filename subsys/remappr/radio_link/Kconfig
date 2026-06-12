@@ -1,0 +1,36 @@
+# Remappr device-side radio_link service (plan §13/§15, M7.4).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RADIO_LINK_SVC
+	bool
+	default y if REMAPPR_RADIO_LOCAL || REMAPPR_RADIO_SPI
+	select REMAPPR_RADIO_PROTO
+	select REMAPPR_RADIO_CRYPTO
+	select REMAPPR_RADIO_LINK
+	select SETTINGS
+	select FLASH
+	select FLASH_MAP
+	select NVS
+	help
+	  Zephyr service around the pure device link core (lib/radio_link):
+	  the service thread, bond persistence and the keyboard/mouse output
+	  API. Selected by the §13 radio backend choice; the LOCAL backend
+	  additionally needs CONFIG_ESB in the board config (it is a Nordic
+	  SoC feature, not selectable from here).
+
+if REMAPPR_RADIO_LINK_SVC
+
+config REMAPPR_RADIO_AUTOPAIR
+	bool "Arm pairing automatically while unbonded"
+	default y
+	help
+	  A factory-new (or unbonded) device hunts for a dongle beacon with
+	  the pairing window open and pairs TOFU without any local user
+	  action — the dongle's pairing button still gates the exchange
+	  (§17). Disable to require an explicit remappr_radio_pair() call.
+
+module = REMAPPR_RADIO_LINK_SVC
+module-str = Remappr radio link
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_RADIO_LINK_SVC
