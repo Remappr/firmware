@@ -61,6 +61,16 @@ void remappr_control_init(struct remappr_control *c,
 	c->activate_user = activate_user;
 }
 
+void remappr_control_set_profiles(struct remappr_control *c,
+				  struct remappr_profile_mgr *profiles,
+				  remappr_control_profile_action_fn action,
+				  void *action_user)
+{
+	c->profiles = profiles;
+	c->profile_action = action;
+	c->profile_action_user = action_user;
+}
+
 /* Handlers write payload into `data` (capacity dcap), returning data length via
  * *dlen and a status via the return value. */
 
@@ -150,6 +160,71 @@ static uint8_t h_read_chunk(struct remappr_control *c, const uint8_t *arg,
 	return REMAPPR_CTRL_OK;
 }
 
+#ifdef CONFIG_REMAPPR_PROFILE_SLOTS
+/* GET_PROFILE_STATUS data: u8 count | u8 active | count x u8 flags
+ * (bit0 = bonded, bit1 = connected). */
+static uint8_t h_profile_status(struct remappr_control *c, uint8_t *data,
+				size_t dcap, uint16_t *dlen)
+{
+	if (c->profiles == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	uint8_t active = remappr_profile_active(c->profiles);
+	uint8_t count = 0;
+
+	/* Count is implicit in the slot array; probe until a slot is absent. */
+	while (count < REMAPPR_PSLOT_MAX &&
+	       remappr_profile_slot(c->profiles, count) != NULL) {
+		count++;
+	}
+
+	if (dcap < (size_t)2 + count) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	data[0] = count;
+	data[1] = active;
+	for (uint8_t i = 0; i < count; i++) {
+		const struct remappr_pslot *s = remappr_profile_slot(c->profiles, i);
+
+		data[2 + i] = (uint8_t)((s->bonded ? 1U : 0U) |
+					(s->connected ? 2U : 0U));
+	}
+	*dlen = (uint16_t)(2 + count);
+	return REMAPPR_CTRL_OK;
+}
+
+/* SELECT_PROFILE / CLEAR_PROFILE: arg[0] = slot index. Runs the manager op and
+ * forwards the emitted action bitmask to the glue. */
+static uint8_t h_profile_op(struct remappr_control *c, uint8_t cmd,
+			    const uint8_t *arg, uint16_t arg_len)
+{
+	if (c->profiles == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < 1) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	uint8_t idx = arg[0];
+
+	/* Reject out-of-range targets up front so a bad index is ERR_ARG, not a
+	 * silent no-op (remappr_profile_* would return ACT_NONE). */
+	if (remappr_profile_slot(c->profiles, idx) == NULL) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	uint32_t action = cmd == REMAPPR_CMD_SELECT_PROFILE
+		? remappr_profile_select(c->profiles, idx)
+		: remappr_profile_clear(c->profiles, idx);
+
+	if (c->profile_action != NULL) {
+		c->profile_action(c->profile_action_user, action);
+	}
+	return REMAPPR_CTRL_OK;
+}
+#endif /* CONFIG_REMAPPR_PROFILE_SLOTS */
+
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap)
 {
@@ -206,6 +281,15 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	case REMAPPR_CMD_READ_CONFIG_CHUNK:
 		status = h_read_chunk(c, arg, arg_len, data, dcap, &dlen);
 		break;
+#ifdef CONFIG_REMAPPR_PROFILE_SLOTS
+	case REMAPPR_CMD_GET_PROFILE_STATUS:
+		status = h_profile_status(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_SELECT_PROFILE:
+	case REMAPPR_CMD_CLEAR_PROFILE:
+		status = h_profile_op(c, cmd, arg, arg_len);
+		break;
+#endif
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
 		break;
