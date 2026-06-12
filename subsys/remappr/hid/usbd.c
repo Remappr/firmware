@@ -3,13 +3,14 @@
  *
  * Adapted from Zephyr's samples/subsys/usb/common/sample_usbd_init.c, trimmed
  * to one self-powered, remote-wakeup-capable device with HS+FS configurations.
- * Kept private to the HID subsystem; later milestones (vendor control IF,
- * CDC-ACM consoles, composite dongle) extend it here.
+ * Shared by the keyboard HID interface and the dongle composite (which differ
+ * only in registered classes + the Kconfig product string/PID); later
+ * milestones (vendor control IF, CDC-ACM consoles) extend it here.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "usbd.h"
+#include <remappr/usbd.h>
 
 #include <zephyr/usb/usbd.h>
 
@@ -17,11 +18,12 @@
 LOG_MODULE_REGISTER(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
 /*
- * Development VID/PID from pid.codes (community open-hardware allocation).
- * Replace with a project allocation before any public release.
+ * Development VID from pid.codes (community open-hardware allocation); the
+ * PID is per-product Kconfig (keyboard 0x0001, dongle 0x0002). Replace with
+ * a project allocation before any public release.
  */
 #define REMAPPR_USB_VID 0x1209
-#define REMAPPR_USB_PID 0x0001
+#define REMAPPR_USB_PID CONFIG_REMAPPR_USBD_PID
 
 USBD_DEVICE_DEFINE(remappr_usbd,
 		   DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)),
@@ -29,7 +31,7 @@ USBD_DEVICE_DEFINE(remappr_usbd,
 
 USBD_DESC_LANG_DEFINE(remappr_lang);
 USBD_DESC_MANUFACTURER_DEFINE(remappr_mfr, "Remappr");
-USBD_DESC_PRODUCT_DEFINE(remappr_product, "Remappr Keyboard");
+USBD_DESC_PRODUCT_DEFINE(remappr_product, CONFIG_REMAPPR_USBD_PRODUCT);
 IF_ENABLED(CONFIG_HWINFO, (USBD_DESC_SERIAL_NUMBER_DEFINE(remappr_sn)));
 
 USBD_DESC_CONFIG_DEFINE(fs_cfg_desc, "FS Configuration");

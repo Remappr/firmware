@@ -1,0 +1,395 @@
+/*
+ * Remappr dongle receiver loop (architecture plan §15/§16/§17, M7.3b).
+ *
+ * Single-threaded glue around lib/dongle_hub: the main loop owns the hub
+ * (it is not thread-safe) and multiplexes two inputs — received ESB
+ * payloads and the pairing button, both queued from interrupt context —
+ * with the beacon-period schedule. Once per period (8 ms at the 2 Mbps
+ * tier) it transmits the sync beacon plus any queued downlink frames in
+ * the PTX window, advances the hub failsafe, and times out the pairing
+ * window. Hub actions fan out to the composite USB device, the downlink
+ * TX queue and the settings-backed bond store.
+ *
+ * Two clocks, deliberately distinct (§15 clock contract):
+ *   - hub_rx/hub_tick get raw 32-bit uptime µs — the failsafe compares by
+ *     unsigned difference, so the ~71 min wrap is harmless;
+ *   - the beacon carries epoch µs, re-zeroed at a period boundary long
+ *     before 2^32 (devices re-anchor on every beacon, so the jump is free).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "dongle.h"
+#include "bonds.h"
+#include "radio.h"
+#include "usb.h"
+
+#include <string.h>
+
+#include <remappr/dongle_hub.h>
+#include <remappr/radio_proto.h>
+
+#include <zephyr/drivers/hwinfo.h>
+#include <zephyr/input/input.h>
+#include <zephyr/kernel.h>
+
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(remappr_dongle_hub, LOG_LEVEL_INF);
+
+/* ---- event plumbing (IRQ -> main loop) -------------------------------------- */
+
+enum dongle_evt_type {
+	EVT_RX = 0,
+	EVT_PAIR_BUTTON,
+};
+
+struct dongle_evt {
+	uint8_t type;
+	uint8_t pipe;
+	uint8_t len;
+	uint8_t data[REMAPPR_RADIO_PKT_MAX];
+};
+
+K_MSGQ_DEFINE(evt_q, sizeof(struct dongle_evt), 16, 4);
+
+static void radio_rx_cb(uint8_t pipe, const uint8_t *data, uint8_t len)
+{
+	struct dongle_evt evt = { .type = EVT_RX, .pipe = pipe, .len = len };
+
+	if (len > sizeof(evt.data)) {
+		return;
+	}
+	memcpy(evt.data, data, len);
+
+	if (k_msgq_put(&evt_q, &evt, K_NO_WAIT) != 0) {
+		/* Input frames are full-state — the next one resyncs (§15). */
+		LOG_WRN("Event queue full, frame dropped");
+	}
+}
+
+static void button_cb(struct input_event *evt, void *user_data)
+{
+	ARG_UNUSED(user_data);
+
+	if (evt->type != INPUT_EV_KEY || evt->code != INPUT_KEY_0 ||
+	    evt->value == 0) {
+		return;
+	}
+
+	struct dongle_evt e = { .type = EVT_PAIR_BUTTON };
+
+	(void)k_msgq_put(&evt_q, &e, K_NO_WAIT);
+}
+
+INPUT_CALLBACK_DEFINE(NULL, button_cb, NULL);
+
+/* ---- downlink TX queue (drained in the next beacon window) ------------------- */
+
+#define TX_QUEUE_DEPTH 4
+
+struct tx_frame {
+	uint8_t len;
+	uint8_t data[REMAPPR_RADIO_PAIR_MAX + REMAPPR_RADIO_HDR_LEN];
+};
+
+static struct tx_frame tx_queue[TX_QUEUE_DEPTH];
+static uint8_t tx_queue_count;
+
+static void tx_queue_push(const uint8_t *data, uint8_t len)
+{
+	if (tx_queue_count >= TX_QUEUE_DEPTH || len > sizeof(tx_queue[0].data)) {
+		LOG_WRN("Downlink queue full, frame dropped");
+		return;
+	}
+	tx_queue[tx_queue_count].len = len;
+	memcpy(tx_queue[tx_queue_count].data, data, len);
+	tx_queue_count++;
+}
+
+/* ---- hub + schedule state ----------------------------------------------------- */
+
+/* §15 default grid at the 2 Mbps tier: same 32 ticks, tick_us = 250 (4 kHz
+ * cap) -> 8 ms beacon period. */
+static const struct remappr_tdma_config tdma_grid = {
+	.tick_us = 250,
+	.ticks = 32,
+	.kbd_every = 8,
+	.kbd_phase = 6,
+};
+
+/*
+ * Hop-map seed until the §16 link-up energy scan lands (bench work): 16
+ * channels spread across the band, interleaved so the initial 8-entry map
+ * (the first 8) already spans it. remappr_chanmap swaps the bad ones out
+ * at runtime either way.
+ */
+static const uint8_t allowed_channels[] = {
+	4, 30, 54, 78, 8, 34, 58, 82,
+	12, 38, 62, 86, 16, 42, 66, 90,
+};
+
+#define PAIR_WINDOW_MS 30000 /* §17 button-press TOFU window */
+
+static struct remappr_hub hub; /* zero-initialized per radio_crypto.h rule */
+static uint64_t epoch_base_us;
+static bool pair_open;
+static uint64_t pair_deadline_us;
+
+static uint64_t now_us64(void)
+{
+	return k_ticks_to_us_floor64(k_uptime_ticks());
+}
+
+/* ---- hub action fan-out --------------------------------------------------------- */
+
+static void submit_warn(const char *what, int err)
+{
+	if (err != 0 && err != -EAGAIN) {
+		LOG_WRN("%s submit failed (%d)", what, err);
+	}
+}
+
+static void pair_window_set(bool open)
+{
+	int ret = remappr_hub_pair_window(&hub, open);
+
+	if (open) {
+		if (ret < 0) {
+			LOG_WRN("Pairing window refused (%d)", ret);
+			return;
+		}
+		pair_open = true;
+		pair_deadline_us = now_us64() + (uint64_t)PAIR_WINDOW_MS * 1000U;
+		LOG_INF("Pairing window open (pipe %d reserved)", ret);
+	} else {
+		pair_open = false;
+		LOG_INF("Pairing window closed");
+	}
+}
+
+static void execute_actions(int actions, const struct remappr_hub_out *out)
+{
+	if (actions <= 0) {
+		return;
+	}
+
+	if (actions & REMAPPR_HUB_ACT_KBD_REPORT) {
+		submit_warn("kbd", remappr_dongle_usb_kbd(out->kbd));
+	}
+	if (actions & REMAPPR_HUB_ACT_MOUSE_REPORT) {
+		submit_warn("mouse", remappr_dongle_usb_mouse(&out->mouse));
+	}
+	if (actions & REMAPPR_HUB_ACT_CONSUMER) {
+		submit_warn("consumer", remappr_dongle_usb_consumer(out->consumer));
+	}
+	if (actions & REMAPPR_HUB_ACT_SYSTEM) {
+		submit_warn("system", remappr_dongle_usb_system(out->system));
+	}
+	if (actions & REMAPPR_HUB_ACT_TX) {
+		tx_queue_push(out->tx, out->tx_len);
+	}
+	if (actions & REMAPPR_HUB_ACT_BOND_STORE) {
+		int err = remappr_dongle_bonds_store(out->bond);
+
+		if (err) {
+			LOG_ERR("Bond store failed (%d)", err);
+		} else {
+			LOG_INF("Device type %u bonded on pipe %u",
+				out->bond->device_type, out->bond->pipe);
+		}
+		/* One pairing per button press (§17). */
+		pair_window_set(false);
+	}
+	if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
+		/* §18 control bridge is a later milestone. */
+		LOG_INF("Control fragment (%u B) from pipe %u dropped — no bridge yet",
+			out->ctrl_len, out->ctrl_pipe);
+	}
+	if (actions & REMAPPR_HUB_ACT_LINK_DROP) {
+		LOG_WRN("Link dropped on pipe %u (MIC-failure limit)",
+			out->drop_pipe);
+	}
+}
+
+/* ---- beacon window ------------------------------------------------------------- */
+
+static void beacon_window(uint64_t now)
+{
+	struct remappr_hub_out out;
+	uint8_t beacon[REMAPPR_RADIO_BEACON_WIRE_MAX];
+	uint64_t epoch64 = now - epoch_base_us;
+	uint32_t period_us = remappr_tdma_period_us(&tdma_grid);
+	int len;
+	int err;
+
+	/* Re-zero the epoch at a period boundary long before u32 wrap. */
+	if (epoch64 >= BIT64(31)) {
+		epoch_base_us = now;
+		epoch64 = 0;
+	}
+
+	uint32_t epoch = (uint32_t)epoch64;
+	uint8_t channel = remappr_hub_channel(&hub, epoch / period_us);
+
+	len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
+	if (len < 0) {
+		LOG_ERR("Beacon build failed (%d)", len);
+		return;
+	}
+
+	err = remappr_dongle_radio_window_begin(channel);
+	if (err) {
+		LOG_ERR("Beacon window failed (%d)", err);
+		return;
+	}
+
+	(void)remappr_dongle_radio_tx(beacon, (size_t)len);
+
+	/* Downlink (pairing/session) frames ride right behind the beacon,
+	 * while devices still listen on the beacon address. */
+	for (uint8_t i = 0; i < tx_queue_count; i++) {
+		(void)remappr_dongle_radio_tx(tx_queue[i].data, tx_queue[i].len);
+	}
+	tx_queue_count = 0;
+
+	err = remappr_dongle_radio_window_end();
+	if (err) {
+		LOG_ERR("RX resume failed (%d)", err);
+	}
+
+	/* Failsafe expiry check rides the beacon cadence. */
+	int actions = remappr_hub_tick(&hub, (uint32_t)now, &out);
+
+	execute_actions(actions, &out);
+
+	if (pair_open && now >= pair_deadline_us) {
+		pair_window_set(false);
+	}
+}
+
+/* ---- event handling -------------------------------------------------------------- */
+
+static void handle_event(const struct dongle_evt *evt)
+{
+	struct remappr_hub_out out;
+	uint64_t now = now_us64();
+
+	switch (evt->type) {
+	case EVT_RX: {
+		int actions = remappr_hub_rx(&hub, evt->pipe, evt->data,
+					     evt->len, k_uptime_get_32(),
+					     (uint32_t)now, &out);
+
+		if (actions < 0) {
+			LOG_DBG("Frame from pipe %u rejected (%d)", evt->pipe,
+				actions);
+			return;
+		}
+		execute_actions(actions, &out);
+		break;
+	}
+	case EVT_PAIR_BUTTON:
+		pair_window_set(!pair_open);
+		break;
+	default:
+		break;
+	}
+}
+
+/* ---- bring-up + main loop ----------------------------------------------------------- */
+
+/*
+ * ESB addressing: pipe 0 is the well-known pairing/beacon address; pipes
+ * 1..7 get a per-dongle base + prefixes derived from the hardware device ID,
+ * so they are stable across boots (bonded devices persist them) with no
+ * settings traffic. The ID is random per chip — address-quality pathologies
+ * (0x55/0xAA-like patterns, §16) are a bench concern, not a logic one.
+ */
+static void make_addresses(uint8_t base1[4], uint8_t prefixes[8])
+{
+	uint8_t devid[8] = {0};
+	ssize_t got = hwinfo_get_device_id(devid, sizeof(devid));
+
+	if (got < (ssize_t)sizeof(devid)) {
+		LOG_WRN("Short device ID (%d), padding with zeros", (int)got);
+	}
+
+	memcpy(base1, devid, 4);
+
+	prefixes[0] = REMAPPR_RADIO_PAIR_ADDR_PREFIX;
+	/* Same high bits, distinct low 3 bits: 7 unique prefixes, and never
+	 * equal to the pairing prefix (its low 3 bits are 0, i is not). */
+	for (uint8_t i = 1; i <= REMAPPR_RADIO_MAX_DEVICES; i++) {
+		prefixes[i] = (uint8_t)((devid[4] & 0xF8U) | i);
+	}
+}
+
+int remappr_dongle_run(void)
+{
+	struct remappr_hub_bond bonds[REMAPPR_RADIO_MAX_DEVICES];
+	struct remappr_hub_config cfg = {
+		.proto_min = REMAPPR_RADIO_PROTO_VERSION,
+		.proto_max = REMAPPR_RADIO_PROTO_VERSION,
+	};
+	uint8_t prefixes[8];
+	int err;
+
+	err = remappr_dongle_usb_init();
+	if (err) {
+		return err;
+	}
+
+	int bond_count = remappr_dongle_bonds_load(bonds, ARRAY_SIZE(bonds));
+
+	if (bond_count < 0) {
+		bond_count = 0; /* run unpaired rather than not at all */
+	}
+
+	make_addresses(cfg.addr_base, prefixes);
+	memcpy(cfg.addr_prefix, prefixes, sizeof(cfg.addr_prefix));
+
+	err = remappr_hub_init(&hub, &cfg, allowed_channels,
+			       ARRAY_SIZE(allowed_channels),
+			       REMAPPR_RADIO_HOP_MIN, bonds,
+			       (size_t)bond_count);
+	if (err != REMAPPR_RP_OK) {
+		LOG_ERR("Hub init failed (%d)", err);
+		return -EIO;
+	}
+
+	uint32_t period_us = remappr_tdma_period_us(&tdma_grid);
+
+	epoch_base_us = now_us64();
+
+	err = remappr_dongle_radio_init(cfg.addr_base, prefixes,
+					remappr_hub_channel(&hub, 0),
+					radio_rx_cb);
+	if (err) {
+		return err;
+	}
+
+	LOG_INF("Receiver up: %d bond(s), period %u us", bond_count, period_us);
+
+	uint64_t next_beacon = now_us64();
+
+	while (true) {
+		uint64_t now = now_us64();
+
+		if (now >= next_beacon) {
+			beacon_window(now);
+			do {
+				next_beacon += period_us;
+			} while (next_beacon <= now_us64());
+			continue;
+		}
+
+		struct dongle_evt evt;
+
+		if (k_msgq_get(&evt_q, &evt,
+			       K_USEC((uint32_t)(next_beacon - now))) == 0) {
+			handle_event(&evt);
+		}
+	}
+
+	return 0;
+}
