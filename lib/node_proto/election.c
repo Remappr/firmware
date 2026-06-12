@@ -147,6 +147,108 @@ int remappr_beacon_decode(const uint8_t *in, size_t len,
 	return REMAPPR_NP_OK;
 }
 
+/* ---- little-endian u32 helpers ------------------------------------------- */
+
+static uint32_t rd_u32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void wr_u32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)(v & 0xFF);
+	p[1] = (uint8_t)((v >> 8) & 0xFF);
+	p[2] = (uint8_t)((v >> 16) & 0xFF);
+	p[3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+/* ---- MAIN_HANDOVER serde ------------------------------------------------- */
+
+int remappr_main_handover_encode(const struct remappr_main_handover *h,
+				 uint8_t *out, size_t out_cap)
+{
+	size_t off;
+
+	if (h == NULL || out == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (h->pending_count > REMAPPR_HANDOVER_MAX_PENDING ||
+	    h->pressed_count > REMAPPR_HANDOVER_MAX_PRESSED) {
+		return REMAPPR_NP_EINVAL;
+	}
+
+	off = (size_t)REMAPPR_HANDOVER_WIRE_MIN +
+	      (size_t)h->pending_count * 3u + (size_t)h->pressed_count * 2u;
+	if (out_cap < off) {
+		return REMAPPR_NP_ENOSPC;
+	}
+
+	wr_u16(&out[0], h->epoch);
+	wr_u32(&out[2], h->active_layers);
+	out[6] = h->pending_count;
+	off = 7;
+	for (uint8_t i = 0; i < h->pending_count; i++) {
+		wr_u16(&out[off], h->pending[i].key_id);
+		out[off + 2] = h->pending[i].kind;
+		off += 3;
+	}
+	out[off++] = h->pressed_count;
+	for (uint8_t i = 0; i < h->pressed_count; i++) {
+		wr_u16(&out[off], h->pressed[i]);
+		off += 2;
+	}
+	return (int)off;
+}
+
+int remappr_main_handover_decode(const uint8_t *in, size_t len,
+				 struct remappr_main_handover *h)
+{
+	uint8_t pending_count, pressed_count;
+	size_t off;
+
+	if (in == NULL || h == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (len < REMAPPR_HANDOVER_WIRE_MIN) {
+		return REMAPPR_NP_ETOOSHORT;
+	}
+
+	pending_count = in[6];
+	if (pending_count > REMAPPR_HANDOVER_MAX_PENDING) {
+		return REMAPPR_NP_EINVAL;
+	}
+	/* pending block + the pressed_count byte must fit. */
+	off = 7u + (size_t)pending_count * 3u;
+	if (len < off + 1u) {
+		return REMAPPR_NP_ETOOSHORT;
+	}
+	pressed_count = in[off];
+	if (pressed_count > REMAPPR_HANDOVER_MAX_PRESSED) {
+		return REMAPPR_NP_EINVAL;
+	}
+	if (len < off + 1u + (size_t)pressed_count * 2u) {
+		return REMAPPR_NP_ETOOSHORT;
+	}
+
+	h->epoch         = rd_u16(&in[0]);
+	h->active_layers = rd_u32(&in[2]);
+	h->pending_count = pending_count;
+	off = 7;
+	for (uint8_t i = 0; i < pending_count; i++) {
+		h->pending[i].key_id = rd_u16(&in[off]);
+		h->pending[i].kind   = in[off + 2];
+		off += 3;
+	}
+	h->pressed_count = pressed_count;
+	off++; /* skip pressed_count byte */
+	for (uint8_t i = 0; i < pressed_count; i++) {
+		h->pressed[i] = rd_u16(&in[off]);
+		off += 2;
+	}
+	return REMAPPR_NP_OK;
+}
+
 /* ==========================================================================
  * Election FSM
  * ========================================================================== */
@@ -171,6 +273,46 @@ void remappr_election_init(struct remappr_election *e,
 	e->best.config_priority = 0;
 	e->best.config_crc_valid = false;
 	e->best.uid_len = 0;
+	e->link_up = false;
+	e->link_since_ms = 0;
+	e->demote_pending = false;
+	e->demote_at_ms = 0;
+	e->demote_to = e->best;
+	e->handed_over = false;
+	e->last_handover_ms = 0;
+}
+
+void remappr_election_link_up(struct remappr_election *e, uint32_t now_ms)
+{
+	if (e == NULL || e->link_up) {
+		return; /* already up — keep the original since-timestamp */
+	}
+	e->link_up = true;
+	e->link_since_ms = now_ms;
+}
+
+void remappr_election_link_down(struct remappr_election *e, uint32_t now_ms)
+{
+	if (e == NULL) {
+		return;
+	}
+	e->link_up = false;
+	e->link_since_ms = now_ms;
+}
+
+bool remappr_election_can_campaign(const struct remappr_election *e,
+				   uint32_t now_ms)
+{
+	if (e == NULL || e->cfg == NULL) {
+		return false;
+	}
+	if (e->cfg->candidacy_stable_ms == 0) {
+		return true; /* gate disabled */
+	}
+	if (!e->link_up) {
+		return false;
+	}
+	return (uint32_t)(now_ms - e->link_since_ms) >= e->cfg->candidacy_stable_ms;
 }
 
 uint32_t remappr_election_start(struct remappr_election *e, uint32_t now_ms)
@@ -178,6 +320,10 @@ uint32_t remappr_election_start(struct remappr_election *e, uint32_t now_ms)
 	if (e == NULL || e->cfg == NULL) {
 		return REMAPPR_ELECT_ACT_NONE;
 	}
+	if (!remappr_election_can_campaign(e, now_ms)) {
+		return REMAPPR_ELECT_ACT_NONE; /* §6 hysteresis gate */
+	}
+	e->demote_pending = false;
 	e->epoch++;
 	e->state = REMAPPR_ELECT_CANDIDATE;
 	e->best = e->cfg->self;
@@ -201,6 +347,7 @@ uint32_t remappr_election_rx_offer(struct remappr_election *e,
 		/* A newer election is under way — join it in this epoch. */
 		e->epoch = o->epoch;
 		e->state = REMAPPR_ELECT_CANDIDATE;
+		e->demote_pending = false;
 		e->deadline_ms = now_ms + e->cfg->t_elect_ms;
 		if (remappr_election_score_cmp(&e->cfg->self, &o->score) >= 0) {
 			e->best = e->cfg->self;
@@ -212,13 +359,39 @@ uint32_t remappr_election_rx_offer(struct remappr_election *e,
 
 	/* Same epoch. */
 	if (e->state == REMAPPR_ELECT_MAIN) {
-		if (remappr_election_score_cmp(&o->score, &e->cfg->self) > 0) {
-			/* A stronger candidate appeared — yield, releasing host keys. */
+		if (remappr_election_score_cmp(&o->score, &e->cfg->self) <= 0) {
+			return REMAPPR_ELECT_ACT_NONE; /* we still out-score it */
+		}
+		/* A stronger candidate appeared. Without a configured demotion
+		 * delay, yield immediately (un-hysteresed core behavior). */
+		if (e->cfg->demotion_delay_ms == 0) {
 			e->state = REMAPPR_ELECT_SATELLITE;
 			e->last_hb_rx_ms = now_ms;
 			e->best = o->score;
 			return REMAPPR_ELECT_ACT_BECOME_SATELLITE |
 			       REMAPPR_ELECT_ACT_HID_RELEASE_ALL;
+		}
+		/* Hysteresis (§6): hold the working main and arm a delayed,
+		 * rate-limited voluntary handover. Re-arming for an even stronger
+		 * candidate only updates the target, never the (earliest) deadline,
+		 * so a burst of offers still yields exactly one handover. */
+		if (!e->demote_pending) {
+			uint32_t at = now_ms + e->cfg->demotion_delay_ms;
+
+			if (e->handed_over) {
+				uint32_t floor = e->last_handover_ms +
+						 e->cfg->handover_min_interval_ms;
+
+				/* floor is in the future of `at`? push the deadline. */
+				if ((uint32_t)(floor - at) < 0x80000000u && floor != at) {
+					at = floor;
+				}
+			}
+			e->demote_pending = true;
+			e->demote_at_ms = at;
+			e->demote_to = o->score;
+		} else if (remappr_election_score_cmp(&o->score, &e->demote_to) > 0) {
+			e->demote_to = o->score;
 		}
 		return REMAPPR_ELECT_ACT_NONE;
 	}
@@ -253,6 +426,7 @@ uint32_t remappr_election_rx_beacon(struct remappr_election *e,
 		e->main_id = b->root;
 		e->last_hb_rx_ms = now_ms;
 		e->state = REMAPPR_ELECT_SATELLITE;
+		e->demote_pending = false;
 		return REMAPPR_ELECT_ACT_BECOME_SATELLITE |
 		       (was_main ? REMAPPR_ELECT_ACT_HID_RELEASE_ALL : 0u);
 	}
@@ -308,6 +482,21 @@ uint32_t remappr_election_tick(struct remappr_election *e, uint32_t now_ms)
 		return REMAPPR_ELECT_ACT_BECOME_SATELLITE;
 	}
 	case REMAPPR_ELECT_MAIN:
+		/* Graceful handover (§6): once the demotion delay elapses, hand the
+		 * behavior state to the successor and go HID-silent — but never leave
+		 * the host with stuck keys (mandatory all-keys-up). */
+		if (e->demote_pending &&
+		    (uint32_t)(now_ms - e->demote_at_ms) < 0x80000000u) {
+			e->demote_pending = false;
+			e->handed_over = true;
+			e->last_handover_ms = now_ms;
+			e->state = REMAPPR_ELECT_SATELLITE;
+			e->best = e->demote_to;
+			e->last_hb_rx_ms = now_ms; /* grace before failover watch */
+			return REMAPPR_ELECT_ACT_SEND_HANDOVER |
+			       REMAPPR_ELECT_ACT_HID_RELEASE_ALL |
+			       REMAPPR_ELECT_ACT_BECOME_SATELLITE;
+		}
 		if ((uint32_t)(now_ms - e->last_hb_tx_ms) >= e->cfg->heartbeat_ms) {
 			e->last_hb_tx_ms = now_ms;
 			return REMAPPR_ELECT_ACT_SEND_HEARTBEAT;
