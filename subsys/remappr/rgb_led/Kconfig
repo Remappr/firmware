@@ -1,0 +1,42 @@
+# Remappr RGB LED service (architecture plan §7, M10b).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RGB_LED
+	bool "Remappr RGB LED service"
+	depends on REMAPPR
+	depends on REMAPPR_NODE_BUS
+	select REMAPPR_RGB
+	select LED_STRIP
+	help
+	  Node-bus glue that carries the pure lib/rgb effect engine onto a real
+	  LED strip. The main floods one RGB_SYNC verb over the downstream CONTROL
+	  plane; every node latches it and renders the effect locally, in phase
+	  against the §9 cluster clock (synced by state, not pixels — §7).
+
+	  The chosen `remappr,led-strip` device is optional: a stripless node
+	  still latches state and runs the render math, it just skips the
+	  hardware push (so the path stays native_sim-testable).
+
+if REMAPPR_RGB_LED
+
+config REMAPPR_RGB_LED_MAX
+	int "Maximum LED strip length (pixels)"
+	default 64
+	range 1 1024
+	help
+	  Size of the static per-strip pixel buffer. The active count is clamped
+	  to the chosen strip's reported length at init.
+
+config REMAPPR_RGB_LED_FRAME_MS
+	int "Render period (ms)"
+	default 33
+	range 5 1000
+	help
+	  Interval of the periodic render loop. 33 ms is ~30 fps; lower it for
+	  smoother motion at the cost of CPU/bus-idle wakeups.
+
+module = REMAPPR_RGB_LED
+module-str = Remappr RGB LED
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_RGB_LED

@@ -17,6 +17,10 @@
 
 #include <remappr/node_bus.h>
 
+#if IS_ENABLED(CONFIG_REMAPPR_RGB_LED)
+#include <remappr/rgb_led.h>
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include "seed_config.h"
 #endif
@@ -55,6 +59,13 @@ int main(void)
 		return err;
 	}
 
+#if IS_ENABLED(CONFIG_REMAPPR_RGB_LED)
+	/* Every node renders RGB locally; the main floods the synced state (§7). */
+	if (remappr_rgb_led_init() == 0) {
+		LOG_INF("rgb_led up");
+	}
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	/* The designated main seeds the authoritative cluster config (§19); the
 	 * join pipeline replicates it down the line to every satellite. */
@@ -73,6 +84,19 @@ int main(void)
 #endif
 
 	if (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN)) {
+#if IS_ENABLED(CONFIG_REMAPPR_RGB_LED)
+		/* Flood a default cluster-synced effect once the bus is up so every
+		 * node renders it in phase (§7). A real main would drive this from
+		 * the active profile / a SET_RGB control verb. */
+		struct remappr_rgb_sync rgb = {
+			.effect = REMAPPR_RGB_RAINBOW,
+			.hue = 0, .sat = 255, .val = 128, .speed = 64,
+		};
+
+		k_sleep(K_MSEC(500));
+		(void)remappr_rgb_led_set(&rgb);
+		LOG_INF("RGB_SYNC flooded (effect=rainbow)");
+#endif
 		/* The main just consumes + logs forwarded input. */
 		k_sleep(K_FOREVER);
 		return 0;
