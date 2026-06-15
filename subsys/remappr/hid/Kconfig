@@ -43,3 +43,18 @@ config REMAPPR_HID
 	  stack. Requires a zephyr,hid-device node and a usb-device controller
 	  (zephyr_udc0) in devicetree, so enable it per-board rather than in a
 	  shared prj.conf (native_sim has no UDC).
+
+config REMAPPR_HID_MOUSE
+	bool "Remappr USB HID mouse interface"
+	depends on REMAPPR
+	select REMAPPR_USBD
+	select REMAPPR_RADIO_PROTO
+	help
+	  Standalone pointer-node USB mouse (8 buttons, 16-bit X/Y deltas, wheel
+	  + AC pan) on the usbd (device_next) stack. The report bytes are
+	  remappr_radio_mouse_encode()'s 7-byte payload, so a coalesced report
+	  fans to this interface and the 2.4 GHz link unchanged. Requires a
+	  zephyr,hid-device node labelled hid_mouse and a usb-device controller
+	  (zephyr_udc0) in devicetree, so enable it per-board rather than in a
+	  shared prj.conf (native_sim has no UDC). M9 ships the mouse standalone,
+	  so do not enable it alongside REMAPPR_HID on one image.
