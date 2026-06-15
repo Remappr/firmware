@@ -52,3 +52,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY display)
 # Pointer accumulator: coalesces motion/wheel/button events into one mouse
 # report per tick (pure C, native_sim-tested) — §15/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
+
+# OTA device-side model: BOOTLOADER_COMMAND codec + update-status state machine
+# (pure C, native_sim-tested) — §22.
+add_subdirectory_ifdef(CONFIG_REMAPPR_OTA ota)
