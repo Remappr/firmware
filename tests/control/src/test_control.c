@@ -351,4 +351,77 @@ ZTEST(control, test_profile_commands_disabled_when_unwired)
 	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "select w/o manager");
 }
 
+/* ---- SET_RGB (§7/§18) ---------------------------------------------------- */
+
+static int rgb_calls;
+static uint8_t rgb_last[5];
+static int rgb_ret;
+
+static int rgb_handler(void *user, uint8_t effect, uint8_t hue, uint8_t sat,
+		       uint8_t val, uint8_t speed)
+{
+	ARG_UNUSED(user);
+	rgb_last[0] = effect;
+	rgb_last[1] = hue;
+	rgb_last[2] = sat;
+	rgb_last[3] = val;
+	rgb_last[4] = speed;
+	rgb_calls++;
+	return rgb_ret;
+}
+
+ZTEST(control, test_set_rgb_disabled_when_unwired)
+{
+	setup_all(); /* no remappr_control_set_rgb_handler */
+
+	uint8_t resp[16];
+	uint8_t arg[5] = {1, 2, 3, 4, 5};
+
+	req(REMAPPR_CMD_SET_RGB, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "SET_RGB w/o handler");
+}
+
+ZTEST(control, test_set_rgb_forwards_state)
+{
+	setup_all();
+	rgb_calls = 0;
+	rgb_ret = 0;
+	remappr_control_set_rgb_handler(&ctrl, rgb_handler, NULL);
+
+	uint8_t resp[16];
+	uint8_t arg[5] = {3 /*rainbow*/, 0x10, 0x20, 0x30, 0x40};
+
+	req(REMAPPR_CMD_SET_RGB, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "SET_RGB status");
+	zassert_equal(rgb_calls, 1, "handler called once");
+	zassert_mem_equal(rgb_last, arg, sizeof(arg), "forwarded state");
+}
+
+ZTEST(control, test_set_rgb_short_arg_is_arg_error)
+{
+	setup_all();
+	remappr_control_set_rgb_handler(&ctrl, rgb_handler, NULL);
+	rgb_calls = 0;
+
+	uint8_t resp[16];
+	uint8_t arg[4] = {1, 2, 3, 4}; /* one byte short */
+
+	req(REMAPPR_CMD_SET_RGB, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "short arg");
+	zassert_equal(rgb_calls, 0, "handler not called on bad arg");
+}
+
+ZTEST(control, test_set_rgb_handler_error_is_invalid)
+{
+	setup_all();
+	rgb_ret = -1; /* e.g. unknown effect rejected downstream */
+	remappr_control_set_rgb_handler(&ctrl, rgb_handler, NULL);
+
+	uint8_t resp[16];
+	uint8_t arg[5] = {0xFF, 0, 0, 0, 0};
+
+	req(REMAPPR_CMD_SET_RGB, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_INVALID, "handler error maps to INVALID");
+}
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);

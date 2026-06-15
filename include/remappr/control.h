@@ -55,7 +55,15 @@ enum remappr_control_cmd {
 	REMAPPR_CMD_GET_PROFILE_STATUS = 0x20,
 	REMAPPR_CMD_SELECT_PROFILE     = 0x21, /* arg: u8 slot index */
 	REMAPPR_CMD_CLEAR_PROFILE      = 0x22, /* arg: u8 slot index */
+
+	/* RGB lighting (§7/§18, M10). Available only when an RGB handler is wired
+	 * via remappr_control_set_rgb_handler(); otherwise reports ERR_CMD. The
+	 * firmware owns the epoch clock, so the app sends only the effect state. */
+	REMAPPR_CMD_SET_RGB            = 0x30, /* arg: effect,hue,sat,val,speed */
 };
+
+/** SET_RGB argument length: effect + hue + sat + val + speed. */
+#define REMAPPR_CONTROL_SET_RGB_ARGLEN 5
 
 enum remappr_control_status {
 	REMAPPR_CTRL_OK           = 0,
@@ -92,6 +100,15 @@ typedef int (*remappr_control_activate_fn)(void *user, const uint8_t *blob,
  */
 typedef void (*remappr_control_profile_action_fn)(void *user, uint32_t action);
 
+/**
+ * Called on a SET_RGB command with the decoded effect state (the firmware stamps
+ * the epoch clock itself, so it is not on the wire). The glue applies it — e.g.
+ * builds a remappr_rgb_sync and floods it via the §7 RGB service. @return 0 on
+ * success; non-zero maps to REMAPPR_CTRL_ERR_INVALID (e.g. unknown effect).
+ */
+typedef int (*remappr_control_rgb_fn)(void *user, uint8_t effect, uint8_t hue,
+				      uint8_t sat, uint8_t val, uint8_t speed);
+
 struct remappr_control {
 	struct remappr_device_info  info;
 	struct remappr_config_store *store;
@@ -103,6 +120,11 @@ struct remappr_control {
 	struct remappr_profile_mgr        *profiles;
 	remappr_control_profile_action_fn  profile_action;
 	void                              *profile_action_user;
+
+	/* Optional RGB handler (§7/§18). NULL until wired via
+	 * remappr_control_set_rgb_handler(); SET_RGB then reports ERR_CMD. */
+	remappr_control_rgb_fn  rgb;
+	void                   *rgb_user;
 };
 
 void remappr_control_init(struct remappr_control *c,
@@ -121,6 +143,14 @@ void remappr_control_set_profiles(struct remappr_control *c,
 				  struct remappr_profile_mgr *profiles,
 				  remappr_control_profile_action_fn action,
 				  void *action_user);
+
+/**
+ * Wire an RGB handler (§7/§18) into the control core, enabling the SET_RGB
+ * command. @p fn receives the decoded effect state to apply. Pass @p fn = NULL
+ * to disable the command again (SET_RGB then reports ERR_CMD).
+ */
+void remappr_control_set_rgb_handler(struct remappr_control *c,
+				     remappr_control_rgb_fn fn, void *user);
 
 /**
  * Dispatch one request frame and build one response frame into @p resp.
