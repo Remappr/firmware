@@ -109,6 +109,17 @@ jobs:
           test -f build/kbd-u5a5/mcuboot/zephyr/zephyr.hex
           test -f build/kbd-u5a5/keyboard_node/zephyr/zephyr.signed.bin
 
+      - name: Build keyboard_node (nucleo_u5a5zj_q + 2.4 GHz radio over SPI, M7.5b)
+        # Split-tier 2.4 GHz personality: the STM32 main MCU drives an external
+        # radio coprocessor over the framed SPI link v2 (CONFIG_REMAPPR_RADIO_SPI
+        # via the remappr-radio-spi snippet — conf + remappr,spi-link overlay).
+        # The link core/crypto/bonds live on the coprocessor (§14), not here.
+        run: |
+          west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
+            -d build/kbd-u5a5-spi -S remappr-radio-spi \
+            -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
+          test -f build/kbd-u5a5-spi/keyboard_node/zephyr/zephyr.signed.bin
+
       - name: Build mouse (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/mouse -d build/mouse-native
 
@@ -122,6 +133,15 @@ jobs:
           west build -p always -b nrf52840dongle/nrf52840 remappr-firmware/app/dongle \
             -d build/dongle-52840
           test -f build/dongle-52840/dongle/zephyr/zephyr.hex
+
+      - name: Build radio_coprocessor (nrf52840dk, 2.4G personality, M7.5c)
+        # Split-tier radio MCU: device-side ESB link stack + SPI link v2 host
+        # (SPIS peripheral + DATA_READY). nrf52840dk is the compile/bring-up
+        # board; the production coprocessor is an nRF54L15.
+        run: |
+          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/radio_coprocessor \
+            -d build/coproc-52840
+          test -f build/coproc-52840/radio_coprocessor/zephyr/zephyr.hex
 
       - name: Build cluster_node images (native_sim, main + node)
         # The node_bus cluster simulator host (§35): one image per static M4 role.

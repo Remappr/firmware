@@ -1,0 +1,18 @@
+# Remappr radio coprocessor host-link control lines (§14, M7.5c).
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Control-line node for the radio coprocessor's side of the SPI link v2. The
+  coprocessor is the SPI peripheral (its bus is a separate nordic,nrf-spis
+  controller node); this node carries the DATA_READY line the coprocessor
+  drives toward the main MCU to announce a pending frame.
+
+compatible: "remappr,radio-coproc"
+
+properties:
+  data-ready-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      Coprocessor -> main DATA_READY / REQ output. Driven active (high) while
+      the coprocessor has a frame staged for the main MCU.

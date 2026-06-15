@@ -5,18 +5,25 @@ config REMAPPR_RADIO_LINK_SVC
 	bool
 	default y if REMAPPR_RADIO_LOCAL || REMAPPR_RADIO_SPI
 	select REMAPPR_RADIO_PROTO
-	select REMAPPR_RADIO_CRYPTO
-	select REMAPPR_RADIO_LINK
-	select SETTINGS
-	select FLASH
-	select FLASH_MAP
-	select NVS
+	# LOCAL tier: the link core, §17 crypto and bonds all run on this SoC.
+	select REMAPPR_RADIO_CRYPTO if REMAPPR_RADIO_LOCAL
+	select REMAPPR_RADIO_LINK if REMAPPR_RADIO_LOCAL
+	select SETTINGS if REMAPPR_RADIO_LOCAL
+	select FLASH if REMAPPR_RADIO_LOCAL
+	select FLASH_MAP if REMAPPR_RADIO_LOCAL
+	select NVS if REMAPPR_RADIO_LOCAL
+	# SPI tier: framed link v2 to the coprocessor, which owns the core,
+	# crypto and bonds (§14). The main MCU only needs the bus + DATA_READY.
+	select REMAPPR_SPI_LINK if REMAPPR_RADIO_SPI
+	select SPI if REMAPPR_RADIO_SPI
+	select GPIO if REMAPPR_RADIO_SPI
 	help
-	  Zephyr service around the pure device link core (lib/radio_link):
-	  the service thread, bond persistence and the keyboard/mouse output
-	  API. Selected by the §13 radio backend choice; the LOCAL backend
-	  additionally needs CONFIG_ESB in the board config (it is a Nordic
-	  SoC feature, not selectable from here).
+	  Zephyr service that implements the keyboard/mouse output API
+	  (remappr/radio.h). On the LOCAL tier it wraps the pure device link
+	  core (lib/radio_link): service thread, bond persistence, slot timing;
+	  that tier additionally needs CONFIG_ESB in the board config (a Nordic
+	  SoC feature, not selectable from here). On the SPI tier it is a thin
+	  shim that drives the radio coprocessor over the framed SPI link v2.
 
 if REMAPPR_RADIO_LINK_SVC
 

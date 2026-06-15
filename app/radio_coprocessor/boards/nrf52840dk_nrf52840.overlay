@@ -1,0 +1,59 @@
+/*
+ * Radio coprocessor SPI-peripheral bring-up on the nRF52840-DK (M7.5c).
+ *
+ * The split-tier radio coprocessor is the SPI *peripheral*: the main MCU clocks
+ * the bus. Here spi2 is repurposed as a SPIS (SPI slave with EasyDMA) and a
+ * GPIO carries DATA_READY toward the main MCU. The nRF52840-DK is the available
+ * compile/bring-up board; the production coprocessor is an nRF54L15 (different
+ * pinctrl) — these pins are arbitrary free P1.x lines, VERIFY against the real
+ * harness before trusting on hardware.
+ *
+ *   coprocessor (nRF52840, spi2 SPIS)     main MCU (SPI controller)
+ *   ---------------------------------     -------------------------
+ *   P1.01 SPIS_SCK              <--       SCK
+ *   P1.02 SPIS_MISO             -->       MISO
+ *   P1.03 SPIS_MOSI            <--        MOSI
+ *   P1.04 SPIS_CSN              <--       CS
+ *   P1.05 DATA_READY            -->       data-ready / REQ (main input)
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+&pinctrl {
+	spi2_spis_default: spi2_spis_default {
+		group1 {
+			psels = <NRF_PSEL(SPIS_SCK, 1, 1)>,
+				<NRF_PSEL(SPIS_MISO, 1, 2)>,
+				<NRF_PSEL(SPIS_MOSI, 1, 3)>,
+				<NRF_PSEL(SPIS_CSN, 1, 4)>;
+		};
+	};
+
+	spi2_spis_sleep: spi2_spis_sleep {
+		group1 {
+			psels = <NRF_PSEL(SPIS_SCK, 1, 1)>,
+				<NRF_PSEL(SPIS_MISO, 1, 2)>,
+				<NRF_PSEL(SPIS_MOSI, 1, 3)>,
+				<NRF_PSEL(SPIS_CSN, 1, 4)>;
+			low-power-enable;
+		};
+	};
+};
+
+coproc_spis: &spi2 {
+	compatible = "nordic,nrf-spis";
+	status = "okay";
+	def-char = <0x00>;
+	pinctrl-0 = <&spi2_spis_default>;
+	pinctrl-1 = <&spi2_spis_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
+/ {
+	remappr_coproc: remappr-coproc {
+		compatible = "remappr,radio-coproc";
+		data-ready-gpios = <&gpio1 5 GPIO_ACTIVE_HIGH>;
+	};
+};
