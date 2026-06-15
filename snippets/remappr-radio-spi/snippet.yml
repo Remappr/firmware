@@ -1,0 +1,20 @@
+# Remappr 2.4 GHz radio-over-SPI snippet (architecture plan §13/§14, M7.5b).
+#
+# Adds the split-tier 2.4 GHz personality: the main MCU drives an external
+# radio coprocessor over the framed SPI link v2 (CONFIG_REMAPPR_RADIO_SPI),
+# alongside the app's default USB HID. Apply on the split-tier main board:
+#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-radio-spi
+#
+# Mutually exclusive with remappr-ble: the coprocessor runs ONE personality at
+# a time (BLE controller OR 2.4G ESB), so never apply both snippets together.
+# native_sim has no SPI peripheral wiring, so this snippet is hardware-only.
+name: remappr-radio-spi
+append:
+  EXTRA_CONF_FILE: remappr-radio-spi.conf
+boards:
+  # Split tier: STM32U5A5 main MCU + external radio coprocessor over SPI.
+  # Regex form matches "${BOARD}${BOARD_QUALIFIERS}" (e.g.
+  # nucleo_u5a5zj_q/stm32u5a5xx).
+  /nucleo_u5a5zj_q.*/:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: boards/nucleo_u5a5zj_q.overlay

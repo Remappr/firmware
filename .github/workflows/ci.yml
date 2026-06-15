@@ -109,6 +109,17 @@ jobs:
           test -f build/kbd-u5a5/mcuboot/zephyr/zephyr.hex
           test -f build/kbd-u5a5/keyboard_node/zephyr/zephyr.signed.bin
 
+      - name: Build keyboard_node (nucleo_u5a5zj_q + 2.4 GHz radio over SPI, M7.5b)
+        # Split-tier 2.4 GHz personality: the STM32 main MCU drives an external
+        # radio coprocessor over the framed SPI link v2 (CONFIG_REMAPPR_RADIO_SPI
+        # via the remappr-radio-spi snippet — conf + remappr,spi-link overlay).
+        # The link core/crypto/bonds live on the coprocessor (§14), not here.
+        run: |
+          west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
+            -d build/kbd-u5a5-spi -S remappr-radio-spi \
+            -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
+          test -f build/kbd-u5a5-spi/keyboard_node/zephyr/zephyr.signed.bin
+
       - name: Build mouse (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/mouse -d build/mouse-native
 

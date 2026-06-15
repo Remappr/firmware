@@ -1,0 +1,28 @@
+# Remappr SPI link v2 — 2.4 GHz radio coprocessor on the split tier (§14).
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Remappr 2.4 GHz radio coprocessor reached over the framed SPI link v2
+  (architecture plan §14). The main MCU is the SPI controller; this node is the
+  coprocessor peripheral. A dedicated DATA_READY line, driven by the
+  coprocessor, signals that a frame is waiting to be clocked out (no polling).
+
+compatible: "remappr,spi-link"
+
+include: spi-device.yaml
+
+properties:
+  data-ready-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      Coprocessor -> main DATA_READY / REQ line. Asserted (active high by
+      default) while the coprocessor has at least one frame queued for the main
+      MCU; the main MCU clocks the frame out in response.
+
+  reset-gpios:
+    type: phandle-array
+    description: |
+      Main -> coprocessor reset line (active low). Pulsed to force the
+      coprocessor into a known state at bring-up; a coprocessor-initiated reboot
+      is announced over the link with RESET_NOTIFY instead.
