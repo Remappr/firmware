@@ -48,5 +48,6 @@ rsource "subsys/remappr/radio_link/Kconfig"
 rsource "subsys/remappr/rgb_led/Kconfig"
 rsource "subsys/remappr/haptic/Kconfig"
 rsource "subsys/remappr/oled/Kconfig"
+rsource "subsys/remappr/ota/Kconfig"
 
 endif # REMAPPR
