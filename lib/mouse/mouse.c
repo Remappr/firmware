@@ -1,0 +1,115 @@
+/*
+ * Remappr pointer accumulator (architecture plan §15/§29, M9). See
+ * include/remappr/mouse.h. Pure C: deltas sum in a wide intermediate and
+ * saturate to the §15 wire ranges (int16 motion, int8 wheel) only at snapshot,
+ * matching the device link core's saturating accumulation (lib/radio_link).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/mouse.h>
+
+static int16_t sat16(int32_t v)
+{
+	return (int16_t)((v > INT16_MAX) ? INT16_MAX
+					 : (v < INT16_MIN) ? INT16_MIN : v);
+}
+
+static int8_t sat8(int32_t v)
+{
+	return (int8_t)((v > INT8_MAX) ? INT8_MAX
+				       : (v < INT8_MIN) ? INT8_MIN : v);
+}
+
+void remappr_mouse_reset(struct remappr_mouse_acc *acc)
+{
+	if (acc == NULL) {
+		return;
+	}
+	acc->dx = 0;
+	acc->dy = 0;
+	acc->wheel = 0;
+	acc->hwheel = 0;
+	acc->buttons = 0;
+	acc->dirty = false;
+}
+
+void remappr_mouse_move(struct remappr_mouse_acc *acc, int32_t dx, int32_t dy)
+{
+	if (acc == NULL) {
+		return;
+	}
+	acc->dx += dx;
+	acc->dy += dy;
+	if (dx != 0 || dy != 0) {
+		acc->dirty = true;
+	}
+}
+
+void remappr_mouse_wheel(struct remappr_mouse_acc *acc, int32_t wheel,
+			 int32_t hwheel)
+{
+	if (acc == NULL) {
+		return;
+	}
+	acc->wheel += wheel;
+	acc->hwheel += hwheel;
+	if (wheel != 0 || hwheel != 0) {
+		acc->dirty = true;
+	}
+}
+
+void remappr_mouse_button(struct remappr_mouse_acc *acc, uint8_t button,
+			  bool pressed)
+{
+	uint8_t bit;
+	uint8_t next;
+
+	if (acc == NULL || button > REMAPPR_MOUSE_BUTTON_MAX) {
+		return;
+	}
+	bit = (uint8_t)(1U << button);
+	next = pressed ? (uint8_t)(acc->buttons | bit)
+		       : (uint8_t)(acc->buttons & (uint8_t)~bit);
+	if (next != acc->buttons) {
+		acc->buttons = next;
+		acc->dirty = true;
+	}
+}
+
+void remappr_mouse_set_buttons(struct remappr_mouse_acc *acc, uint8_t buttons)
+{
+	if (acc == NULL) {
+		return;
+	}
+	if (buttons != acc->buttons) {
+		acc->buttons = buttons;
+		acc->dirty = true;
+	}
+}
+
+bool remappr_mouse_pending(const struct remappr_mouse_acc *acc)
+{
+	return acc != NULL && acc->dirty;
+}
+
+bool remappr_mouse_snapshot(struct remappr_mouse_acc *acc,
+			    struct remappr_radio_mouse *out)
+{
+	if (acc == NULL || out == NULL || !acc->dirty) {
+		return false;
+	}
+	out->buttons = acc->buttons;
+	out->dx = sat16(acc->dx);
+	out->dy = sat16(acc->dy);
+	out->wheel = sat8(acc->wheel);
+	out->hwheel = sat8(acc->hwheel);
+
+	/* Deltas are relative — consume them; buttons latch until released. */
+	acc->dx = 0;
+	acc->dy = 0;
+	acc->wheel = 0;
+	acc->hwheel = 0;
+	acc->dirty = false;
+	return true;
+}
