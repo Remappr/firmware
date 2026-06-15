@@ -1,0 +1,17 @@
+# Remappr SPI link v2 protocol codec (architecture plan §14).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_SPI_LINK
+	bool "Remappr SPI link v2 protocol codec"
+	depends on REMAPPR
+	help
+	  Pure-C byte-exact (de)serialization and control-plane logic for the
+	  framed SPI transport between the main MCU and the radio coprocessor on
+	  the split hardware tier (§14): the {len|type|seq|flags|payload|CRC-16}
+	  frame codec, the §14 opcode set, the post-reset version handshake and
+	  the per-class credit flow control. No kernel dependency (flat byte
+	  buffers, no allocation) so it is unit-tested and fuzzed on native_sim,
+	  and shared by the main-side SPI radio backend (M7.5b) and the
+	  coprocessor's SPI link service (M7.5c). Selected by
+	  CONFIG_REMAPPR_RADIO_SPI; this is the wire codec only — the radio_link
+	  core, crypto and bonds live on the coprocessor (§13).
