@@ -25,6 +25,11 @@
 #include <remappr/haptic_svc.h>
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_OLED)
+#include <remappr/oled.h>
+#include <string.h>
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include "seed_config.h"
 #endif
@@ -77,6 +82,13 @@ int main(void)
 	}
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_OLED)
+	/* Every node renders flooded DISPLAY_DATA on its OLED (§7). */
+	if (remappr_oled_init() == 0) {
+		LOG_INF("oled up");
+	}
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	/* The designated main seeds the authoritative cluster config (§19); the
 	 * join pipeline replicates it down the line to every satellite. */
@@ -116,6 +128,23 @@ int main(void)
 
 		(void)remappr_haptic_fire(&hap);
 		LOG_INF("HAPTIC_TRIGGER flooded (effect=double-click)");
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_OLED)
+		/* Push a couple of status lines so every node's OLED shows them (§7). */
+		struct remappr_display_data line = {
+			.slot = 0, .flags = REMAPPR_DISPLAY_FLAG_CLEAR,
+		};
+
+		line.len = (uint8_t)strlen("Remappr");
+		memcpy(line.text, "Remappr", line.len);
+		(void)remappr_oled_show(&line);
+
+		line.slot = 1;
+		line.flags = 0;
+		line.len = (uint8_t)strlen("cluster up");
+		memcpy(line.text, "cluster up", line.len);
+		(void)remappr_oled_show(&line);
+		LOG_INF("DISPLAY_DATA flooded (2 slots)");
 #endif
 		/* The main just consumes + logs forwarded input. */
 		k_sleep(K_FOREVER);
