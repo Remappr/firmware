@@ -1,0 +1,17 @@
+# Remappr haptic actuator (§7, M10d).
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A single haptic actuator (LRA/ERM) driven by one PWM channel. The haptic
+  service (subsys/remappr/haptic) samples the lib/haptic amplitude envelope onto
+  this channel's duty cycle in response to flooded HAPTIC_TRIGGER verbs.
+
+compatible: "remappr,haptic"
+
+include: [base.yaml]
+
+properties:
+  pwms:
+    type: phandle-array
+    required: true
+    description: PWM channel (period + flags) driving the actuator.

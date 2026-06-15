@@ -21,6 +21,10 @@
 #include <remappr/rgb_led.h>
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC)
+#include <remappr/haptic_svc.h>
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include "seed_config.h"
 #endif
@@ -66,6 +70,13 @@ int main(void)
 	}
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC)
+	/* Every node can actuate haptics from a flooded HAPTIC_TRIGGER (§7). */
+	if (remappr_haptic_init() == 0) {
+		LOG_INF("haptic up");
+	}
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	/* The designated main seeds the authoritative cluster config (§19); the
 	 * join pipeline replicates it down the line to every satellite. */
@@ -96,6 +107,15 @@ int main(void)
 		k_sleep(K_MSEC(500));
 		(void)remappr_rgb_led_set(&rgb);
 		LOG_INF("RGB_SYNC flooded (effect=rainbow)");
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC)
+		/* One double-click so every node pulses its actuator (§7). */
+		struct remappr_haptic_trigger hap = {
+			.effect = REMAPPR_HAPTIC_DOUBLE_CLICK, .intensity = 200,
+		};
+
+		(void)remappr_haptic_fire(&hap);
+		LOG_INF("HAPTIC_TRIGGER flooded (effect=double-click)");
 #endif
 		/* The main just consumes + logs forwarded input. */
 		k_sleep(K_FOREVER);
