@@ -1,0 +1,40 @@
+/*
+ * Split-tier 2.4 GHz radio coprocessor link (architecture plan §13/§14, M7.5b).
+ *
+ * On the split architecture the STM32U5A5 is the main MCU; the 2.4 GHz radio is
+ * an external coprocessor (e.g. nRF54L15 running the 2.4G personality) reached
+ * over the framed Remappr SPI link v2 (`remappr,spi-link`). The main MCU is the
+ * SPI controller; the coprocessor raises DATA_READY when it has a frame to send.
+ *
+ * Wiring reuses the Arduino R3 header (arduino_spi == &spi1), same pinout as the
+ * BLE HCI-SPI bring-up (only one personality is active at a time). This is the
+ * bring-up pinout — VERIFY against the final harness before trusting it on
+ * hardware; only the SPI bus pins are fixed by the board pinctrl.
+ *
+ *   main (U5A5, Arduino hdr)         coprocessor (nRF54L15, 2.4G mode)
+ *   ----------------------------     --------------------------------
+ *   D13 PA5  SPI1 SCK          -->   SCK
+ *   D12 PA6  SPI1 MISO         <--   MISO
+ *   D11 PA7  SPI1 MOSI         -->   MOSI
+ *   D10 PD14 CS (cs-gpios)     -->   CSN
+ *   D9  PD15 DATA_READY        <--   data-ready / REQ
+ *   D8  PF12 RESET (reset)     -->   coprocessor nRESET
+ *   GND / 3V3                        common ground / supply
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+&spi1 {
+	status = "okay";
+	cs-gpios = <&gpiod 14 GPIO_ACTIVE_LOW>; /* Arduino D10 / PD14 */
+
+	radio_coproc: radio-coproc@0 {
+		compatible = "remappr,spi-link";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+		data-ready-gpios = <&gpiod 15 GPIO_ACTIVE_HIGH>;           /* D9  / PD15 */
+		reset-gpios = <&gpiof 12 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>; /* D8 / PF12 */
+	};
+};

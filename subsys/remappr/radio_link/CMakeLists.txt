@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 zephyr_library()
-zephyr_library_sources(radio_link.c)
-# §13 backends: in-process ESB (single-chip tier). The SPI coprocessor
-# backend lands with M7.5.
+# §13 backends. LOCAL (single-chip tier): the link core runs on this SoC over
+# in-process ESB. SPI (split tier): a thin shim drives the radio coprocessor —
+# the core, crypto and bonds live there (§14), so neither builds here.
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_LOCAL radio_link.c)
 zephyr_library_sources_ifdef(CONFIG_ESB backend_local.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_SPI radio_link_spi.c)
 # radio_crypto.h pulls in <psa/crypto.h> — take the include paths from the
-# mbedTLS interface lib on PSA-via-mbedTLS builds.
+# mbedTLS interface lib on PSA-via-mbedTLS builds (LOCAL tier only).
 zephyr_library_link_libraries_ifdef(CONFIG_MBEDTLS mbedTLS)

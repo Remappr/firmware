@@ -1,0 +1,409 @@
+/*
+ * Remappr radio_link service — SPI backend (plan §13/§14, M7.5b): the split-tier
+ * glue that drives the radio coprocessor over the framed SPI link v2.
+ *
+ * Unlike the LOCAL backend (backend_local.c), the device link core does NOT run
+ * here. On the split tier the coprocessor owns the whole radio_link core, the
+ * §17 crypto and the bonds (§13); this file is a thin shim that implements the
+ * same remappr/radio.h output API by translating it into high-level SPI link
+ * verbs — SET_MODE_2G4, SEND_INPUT, PAIR_START, SESSION_RESUME — and consuming
+ * the coprocessor's status reports (LINK_CONNECTED, RESET_NOTIFY, CREDITS, …).
+ *
+ * Threading: the application threads call the output API and queue frames onto
+ * the SPI bus under a mutex. A dedicated RX thread blocks on the DATA_READY
+ * line (a GPIO IRQ gives a semaphore), clocks each pending frame out of the
+ * coprocessor and dispatches it. The coprocessor recovers its own session from
+ * the stored LTK after any reset, so a RESET_NOTIFY here just re-issues
+ * SET_MODE_2G4 + SESSION_RESUME and the link returns within a few ms (§14).
+ *
+ * SPI transfer sizing is a bring-up compromise (like backend_local's PRX/PTX
+ * flip): every transfer is a fixed REMAPPR_SPI_LINK_FRAME_MAX block, NOP-padded.
+ * It wastes bus bytes but needs no length pre-exchange; revisit at the bench.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/radio.h>
+#include <remappr/radio_proto.h>
+#include <remappr/hid_report.h>
+#include <remappr/spi_link.h>
+
+#include <string.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/drivers/spi.h>
+#include <zephyr/sys/atomic.h>
+
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(remappr_radio_spi, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL);
+
+#define SPI_LINK_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(remappr_spi_link)
+BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
+	     "CONFIG_REMAPPR_RADIO_SPI needs a remappr,spi-link node in the board overlay");
+
+#define SPI_OP (SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER)
+
+static const struct spi_dt_spec spi_bus =
+	SPI_DT_SPEC_GET(SPI_LINK_NODE, SPI_OP, 0);
+static const struct gpio_dt_spec data_ready =
+	GPIO_DT_SPEC_GET(SPI_LINK_NODE, data_ready_gpios);
+static const struct gpio_dt_spec reset_line =
+	GPIO_DT_SPEC_GET_OR(SPI_LINK_NODE, reset_gpios, {0});
+
+/* ---- link state -------------------------------------------------------------- */
+
+static atomic_t link_ready;       /* 1 once the coprocessor reports LINK_CONNECTED */
+static atomic_t link_negotiated;  /* 1 once the version handshake succeeded */
+static uint8_t tx_seq;            /* main->radio sequence counter (bus-mutex owned) */
+
+/* Credits the coprocessor advertises for our uplink classes (§14 flow control). */
+static struct remappr_spi_link_credits credits;
+
+static struct k_mutex bus_lock;   /* serializes SPI transfers + tx_seq + credits */
+static K_SEM_DEFINE(data_ready_sem, 0, 1);
+static struct gpio_callback data_ready_cb;
+
+/* Keyboard state, single-writer like hid/ble (caller thread owns it). */
+static struct remappr_kbd_state kbd_state;
+
+/* ---- SPI transfer primitives ------------------------------------------------- */
+
+/* Send one frame to the coprocessor. Caller holds bus_lock. */
+static int spi_send(uint8_t type, uint8_t flags, const uint8_t *payload, size_t len)
+{
+	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	int n;
+
+	memset(buf, REMAPPR_SPI_LINK_NOP, sizeof(buf));
+	n = remappr_spi_link_encode(buf, sizeof(buf), type, tx_seq++, flags,
+				    payload, len);
+	if (n < 0) {
+		return -EINVAL;
+	}
+
+	const struct spi_buf tx = {.buf = buf, .len = sizeof(buf)};
+	const struct spi_buf_set tx_set = {.buffers = &tx, .count = 1};
+
+	return spi_write_dt(&spi_bus, &tx_set);
+}
+
+/* Clock one frame out of the coprocessor into @p f (payload aliases @p buf). */
+static int spi_recv(uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX],
+		    struct remappr_spi_link_frame *f)
+{
+	const struct spi_buf rx = {.buf = buf, .len = REMAPPR_SPI_LINK_FRAME_MAX};
+	const struct spi_buf_set rx_set = {.buffers = &rx, .count = 1};
+	int err;
+
+	err = spi_read_dt(&spi_bus, &rx_set);
+	if (err) {
+		return err;
+	}
+	return remappr_spi_link_decode(buf, REMAPPR_SPI_LINK_FRAME_MAX, f);
+}
+
+/* Encode-and-send a verb with no payload, under the bus lock. */
+static int send_locked(uint8_t type, uint8_t flags, const uint8_t *pl, size_t len)
+{
+	int err;
+
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	err = spi_send(type, flags, pl, len);
+	k_mutex_unlock(&bus_lock);
+	return err;
+}
+
+/* ---- uplink input path (remappr/radio.h) ------------------------------------- */
+
+/*
+ * SEND_INPUT / SEND_CTRL payload convention (mirrored by the coprocessor's
+ * SPI link service, M7.5c):
+ *
+ *   payload[0]   = report type (REMAPPR_RADIO_REPORT_*)
+ *   payload[1..] = the typed report payload, in the radio_proto wire layout:
+ *                  KBD_STATE -> 16 B NKRO, MOUSE -> 7 B (remappr_radio_mouse_
+ *                  encode), CONSUMER -> 2 B LE usage, SYSTEM -> 1 B usage.
+ *
+ * The coprocessor feeds payload[1..] straight into remappr_link_input_*.
+ */
+static int send_input(uint8_t report_type, const uint8_t *body, size_t body_len)
+{
+	uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD];
+	int err;
+
+	if (body_len > sizeof(pl) - 1) {
+		return -EINVAL;
+	}
+	pl[0] = report_type;
+	if (body_len != 0) {
+		memcpy(&pl[1], body, body_len);
+	}
+
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	/* Input class is superseded by newer state: drop-oldest when out of
+	 * credit rather than block (§14). We simply skip the send; the next
+	 * full-state submit supersedes it. */
+	if (!remappr_spi_link_credits_take(&credits, REMAPPR_SPI_LINK_CLASS_INPUT)) {
+		k_mutex_unlock(&bus_lock);
+		return -EAGAIN;
+	}
+	err = spi_send(REMAPPR_SPI_LINK_SEND_INPUT, 0, pl, 1 + body_len);
+	k_mutex_unlock(&bus_lock);
+	return err;
+}
+
+void remappr_radio_set_key(uint8_t usage, bool pressed)
+{
+	remappr_kbd_set_key(&kbd_state, usage, pressed);
+}
+
+void remappr_radio_set_modifiers(uint8_t modifiers)
+{
+	remappr_kbd_set_modifiers(&kbd_state, modifiers);
+}
+
+int remappr_radio_submit(void)
+{
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+
+	(void)remappr_kbd_build_nkro(&kbd_state, nkro);
+	(void)send_input(REMAPPR_RADIO_REPORT_KBD_STATE, nkro, sizeof(nkro));
+
+	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
+int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	(void)send_input(REMAPPR_RADIO_REPORT_KBD_STATE, nkro,
+			 REMAPPR_RADIO_KBD_PAYLOAD);
+	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
+int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
+{
+	uint8_t body[REMAPPR_RADIO_MOUSE_PAYLOAD];
+
+	if (remappr_radio_mouse_encode(m, body) != REMAPPR_RP_OK) {
+		return -EINVAL;
+	}
+	return send_input(REMAPPR_RADIO_REPORT_MOUSE, body, sizeof(body));
+}
+
+int remappr_radio_input_consumer(uint16_t usage)
+{
+	uint8_t body[REMAPPR_RADIO_CONSUMER_PAYLOAD] = {
+		(uint8_t)(usage & 0xFFU), (uint8_t)(usage >> 8),
+	};
+
+	return send_input(REMAPPR_RADIO_REPORT_CONSUMER, body, sizeof(body));
+}
+
+int remappr_radio_input_system(uint8_t usage)
+{
+	uint8_t body[REMAPPR_RADIO_SYSTEM_PAYLOAD] = {usage};
+
+	return send_input(REMAPPR_RADIO_REPORT_SYSTEM, body, sizeof(body));
+}
+
+int remappr_radio_pair(bool arm)
+{
+	return send_locked(arm ? REMAPPR_SPI_LINK_PAIR_START
+				: REMAPPR_SPI_LINK_PAIR_STOP, 0, NULL, 0);
+}
+
+bool remappr_radio_ready(void)
+{
+	return atomic_get(&link_ready) != 0;
+}
+
+/* ---- downlink dispatch (coprocessor -> main) --------------------------------- */
+
+static void handle_frame(const struct remappr_spi_link_frame *f)
+{
+	if (!remappr_spi_link_is_r2m(f->type) &&
+	    f->type != REMAPPR_SPI_LINK_VERSION) {
+		LOG_WRN("Unexpected opcode 0x%02x from coprocessor", f->type);
+		return;
+	}
+
+	switch (f->type) {
+	case REMAPPR_SPI_LINK_VERSION: {
+		struct remappr_spi_link_version local = {
+			.min = REMAPPR_SPI_LINK_VERSION_MIN,
+			.max = REMAPPR_SPI_LINK_VERSION_MAX,
+		};
+		struct remappr_spi_link_version remote;
+
+		if (remappr_spi_link_parse_version(f, &remote) != REMAPPR_SPI_LINK_OK) {
+			return;
+		}
+		if (remappr_spi_link_negotiate(&local, &remote, NULL) < 0) {
+			LOG_ERR("SPI link version mismatch (local %u-%u, radio %u-%u) — link held down",
+				local.min, local.max, remote.min, remote.max);
+			atomic_set(&link_negotiated, 0);
+			return;
+		}
+		atomic_set(&link_negotiated, 1);
+		LOG_INF("SPI link negotiated v%u",
+			remappr_spi_link_negotiate(&local, &remote, NULL));
+		break;
+	}
+	case REMAPPR_SPI_LINK_CREDITS: {
+		struct remappr_spi_link_credits adv;
+
+		if (remappr_spi_link_parse_credits(f, &adv) != REMAPPR_SPI_LINK_OK) {
+			return;
+		}
+		k_mutex_lock(&bus_lock, K_FOREVER);
+		credits = adv;
+		k_mutex_unlock(&bus_lock);
+		break;
+	}
+	case REMAPPR_SPI_LINK_LINK_CONNECTED:
+		atomic_set(&link_ready, 1);
+		LOG_INF("Radio link connected");
+		break;
+	case REMAPPR_SPI_LINK_LINK_LOST:
+		atomic_set(&link_ready, 0);
+		LOG_INF("Radio link lost");
+		break;
+	case REMAPPR_SPI_LINK_PAIRING_DONE:
+		LOG_INF("Pairing complete");
+		break;
+	case REMAPPR_SPI_LINK_RESET_NOTIFY:
+		/* Coprocessor rebooted; it resumes its own session from the
+		 * stored LTK (§14). Re-arm the personality + trigger resume. */
+		atomic_set(&link_ready, 0);
+		LOG_WRN("Coprocessor reset — re-establishing session");
+		(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0,
+				  (const uint8_t[]){REMAPPR_SPI_LINK_MODE_2G4}, 1);
+		(void)send_locked(REMAPPR_SPI_LINK_SESSION_RESUME, 0, NULL, 0);
+		break;
+	case REMAPPR_SPI_LINK_ERROR:
+		LOG_ERR("Coprocessor error %u", f->len ? f->payload[0] : 0);
+		break;
+	case REMAPPR_SPI_LINK_RX_FRAME:
+	case REMAPPR_SPI_LINK_RSSI_UPDATE:
+	case REMAPPR_SPI_LINK_CHANNEL_STATS:
+	case REMAPPR_SPI_LINK_DONGLE_CONN:
+	case REMAPPR_SPI_LINK_FW_STATUS:
+		/* Telemetry / diagnostics — logged at the coprocessor; the main
+		 * MCU has no action on these for keyboard output. */
+		break;
+	default:
+		LOG_DBG("Unhandled opcode 0x%02x", f->type);
+		break;
+	}
+}
+
+static void data_ready_isr(const struct device *port, struct gpio_callback *cb,
+			   uint32_t pins)
+{
+	ARG_UNUSED(port);
+	ARG_UNUSED(cb);
+	ARG_UNUSED(pins);
+	k_sem_give(&data_ready_sem);
+}
+
+static void rx_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+
+	while (true) {
+		k_sem_take(&data_ready_sem, K_FOREVER);
+
+		/* Drain every frame the coprocessor has staged while the line
+		 * stays asserted. */
+		while (gpio_pin_get_dt(&data_ready) == 1) {
+			struct remappr_spi_link_frame f;
+			int err;
+
+			k_mutex_lock(&bus_lock, K_FOREVER);
+			err = spi_recv(buf, &f);
+			k_mutex_unlock(&bus_lock);
+
+			if (err < 0) {
+				if (err == REMAPPR_SPI_LINK_E_CRC) {
+					LOG_WRN("RX CRC error");
+				}
+				break;
+			}
+			if (f.type == REMAPPR_SPI_LINK_NOP) {
+				break; /* nothing staged after all */
+			}
+			handle_frame(&f);
+		}
+	}
+}
+
+K_THREAD_STACK_DEFINE(rx_stack, 2048);
+static struct k_thread rx_thread;
+
+/* ---- bring-up ---------------------------------------------------------------- */
+
+int remappr_radio_init(void)
+{
+	int err;
+
+	k_mutex_init(&bus_lock);
+	remappr_spi_link_credits_init(&credits);
+
+	if (!spi_is_ready_dt(&spi_bus)) {
+		LOG_ERR("SPI bus not ready");
+		return -ENODEV;
+	}
+	if (!gpio_is_ready_dt(&data_ready)) {
+		LOG_ERR("DATA_READY GPIO not ready");
+		return -ENODEV;
+	}
+
+	/* Optional hardware reset pulse to start the coprocessor clean. */
+	if (reset_line.port != NULL) {
+		(void)gpio_pin_configure_dt(&reset_line, GPIO_OUTPUT_ACTIVE);
+		k_msleep(5);
+		(void)gpio_pin_set_dt(&reset_line, 0);
+		k_msleep(20); /* let the coprocessor boot before we talk to it */
+	}
+
+	err = gpio_pin_configure_dt(&data_ready, GPIO_INPUT);
+	if (err) {
+		return err;
+	}
+	gpio_init_callback(&data_ready_cb, data_ready_isr, BIT(data_ready.pin));
+	err = gpio_add_callback_dt(&data_ready, &data_ready_cb);
+	if (err) {
+		return err;
+	}
+	err = gpio_pin_interrupt_configure_dt(&data_ready, GPIO_INT_EDGE_TO_ACTIVE);
+	if (err) {
+		return err;
+	}
+
+	k_thread_create(&rx_thread, rx_stack, K_THREAD_STACK_SIZEOF(rx_stack),
+			rx_thread_fn, NULL, NULL, NULL, K_PRIO_COOP(4), 0,
+			K_NO_WAIT);
+	k_thread_name_set(&rx_thread, "remappr_radio_spi");
+
+	/* Select the 2.4 GHz personality, advertise our version, then ask the
+	 * coprocessor to resume its session (it re-keys from the stored LTK). */
+	{
+		struct remappr_spi_link_version v = {
+			.min = REMAPPR_SPI_LINK_VERSION_MIN,
+			.max = REMAPPR_SPI_LINK_VERSION_MAX,
+		};
+		uint8_t vpl[4] = {v.min, v.max, 0, 0};
+
+		(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0,
+				  (const uint8_t[]){REMAPPR_SPI_LINK_MODE_2G4}, 1);
+		(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
+		(void)send_locked(REMAPPR_SPI_LINK_SESSION_RESUME, 0, NULL, 0);
+	}
+
+	LOG_INF("Radio SPI link up (coprocessor split tier)");
+	return 0;
+}
