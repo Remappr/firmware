@@ -150,6 +150,17 @@ jobs:
             -d build/cn-main -- -DEXTRA_CONF_FILE=main.conf
           west build -p always -b native_sim remappr-firmware/app/cluster_node -d build/cn-node
 
+      - name: Build cluster_node (nrf52840dk + RGB strip, M10b)
+        # §7 RGB driver bring-up: node_bus over a real USART (uart1) plus the
+        # RGB service rendering lib/rgb onto a WS2812 strip on spi1 (chosen
+        # remappr,led-strip). Proves the downstream CONTROL plane + ws2812-spi
+        # driver link on hardware. nRF52840-DK is the compile board; production
+        # node is an STM32U5A5.
+        run: |
+          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/cluster_node \
+            -d build/cn-rgb -- -DEXTRA_CONF_FILE=rgb.conf
+          test -f build/cn-rgb/cluster_node/zephyr/zephyr.hex
+
       - name: cluster_sim two-node end-to-end (§35)
         # Wire two node_bus processes over host PTYs and assert the child's input
         # reaches the main's sink. Exits non-zero on failure.

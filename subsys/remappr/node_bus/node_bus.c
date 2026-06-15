@@ -142,6 +142,8 @@ static struct nb_port nb_ports[] = {
 
 static remappr_node_bus_input_cb nb_sink_cb;
 static void                      *nb_sink_user;
+static remappr_node_bus_control_cb nb_control_cb;   /* §7 downstream verb sink */
+static void                      *nb_control_user;
 static bool                       nb_inited;
 static int                        nb_upstream = -1; /* index of the upstream port */
 
@@ -1103,6 +1105,14 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 	/* Not consumed above: apply the generic forwarding verdict (§11). */
 	enum remappr_fwd fwd = remappr_forward_control(h, NB_MY_NODE_ID);
 
+	/* §7 downstream plane: a verb addressed to us (CONSUME) or broadcast
+	 * (FLOOD) is applied locally via the control sink. A FLOOD still floods on
+	 * below so the rest of the subtree applies it too. */
+	if ((fwd == REMAPPR_FWD_CONSUME || fwd == REMAPPR_FWD_FLOOD) &&
+	    nb_control_cb != NULL) {
+		nb_control_cb(h, h->len ? payload : NULL, nb_control_user);
+	}
+
 	if (fwd == REMAPPR_FWD_FORWARD || fwd == REMAPPR_FWD_FLOOD) {
 		uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
 		int n = remappr_ctrl_frame(h, h->len ? payload : NULL,
@@ -1354,6 +1364,61 @@ void remappr_node_bus_set_input_sink(remappr_node_bus_input_cb cb, void *user)
 {
 	nb_sink_cb = cb;
 	nb_sink_user = user;
+}
+
+void remappr_node_bus_set_control_sink(remappr_node_bus_control_cb cb, void *user)
+{
+	nb_control_cb = cb;
+	nb_control_user = user;
+}
+
+int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
+				  const uint8_t *payload, uint16_t len)
+{
+	if (!nb_inited) {
+		return -ENODEV;
+	}
+	if (len > REMAPPR_CTRL_MAX_PAYLOAD) {
+		return REMAPPR_NP_ETOOLONG;
+	}
+	if (len > 0 && payload == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+
+	/* Flood out every downstream port toward the leaves (§7). */
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		if (nb_ports[i].dir == NB_DOWNSTREAM) {
+			nb_send_control(&nb_ports[i], type, dst, payload, len);
+		}
+	}
+
+	/* Apply locally too: the originator (e.g. the main with its own strip)
+	 * renders the verb it just issued, exactly as a receiving node would. */
+	if (nb_control_cb != NULL) {
+		struct remappr_ctrl_header h = {
+			.len = len,
+			.type = type,
+			.src = NB_MY_NODE_ID,
+			.dst = dst,
+			.hop_limit = 8,
+			.timestamp = nb_now() * 1000U,
+		};
+
+		nb_control_cb(&h, len ? payload : NULL, nb_control_user);
+	}
+	return 0;
+}
+
+uint32_t remappr_node_bus_cluster_now_ms(void)
+{
+	/* A synced child reports its parent/root-corrected time so the whole tree
+	 * shares one phase reference (§9); the root and any unsynced node fall back
+	 * to local uptime. The sync filter runs in the 1 MHz domain (§23). */
+	if (nb_upstream >= 0 && nb_ports[nb_upstream].ts.synced) {
+		return remappr_timesync_to_root(&nb_ports[nb_upstream].ts,
+						nb_ts_now()) / 1000U;
+	}
+	return nb_now();
 }
 
 int remappr_node_bus_submit_input(const struct remappr_input_event *ev)

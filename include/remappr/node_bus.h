@@ -53,6 +53,53 @@ typedef void (*remappr_node_bus_input_cb)(const struct remappr_input_event *ev,
  */
 void remappr_node_bus_set_input_sink(remappr_node_bus_input_cb cb, void *user);
 
+/* ==========================================================================
+ * Downstream CONTROL plane (§7/§11) — flooded control verbs
+ * ========================================================================== *
+ * The reusable path for verbs that travel main -> leaves on the spanning tree
+ * (RGB_SYNC, HID_LED_STATE, LAYER_STATE, HAPTIC_TRIGGER, DISPLAY_DATA, ...): the
+ * main floods one CONTROL frame, every node applies the ones addressed to it (or
+ * broadcast) via the control sink and forwards the rest onward. INPUT_EVENTs use
+ * the separate upstream input sink above; this carries everything else.
+ */
+
+/**
+ * Sink for CONTROL verbs delivered to THIS node — a frame unicast to our node id
+ * (forwarding verdict CONSUME) or broadcast to the cluster (FLOOD). Join, route,
+ * time-sync, config-sync and election frames are consumed internally and are NOT
+ * delivered here; this sees the application/downstream verbs. Invoked from the
+ * node_bus thread; @p payload (@p h->len bytes, NULL when len is 0) is valid only
+ * for the duration of the call.
+ */
+typedef void (*remappr_node_bus_control_cb)(const struct remappr_ctrl_header *h,
+					    const uint8_t *payload, void *user);
+
+/**
+ * Register the local CONTROL-verb sink (see remappr_node_bus_control_cb).
+ * Replaces any previous registration. Pass NULL to detach.
+ */
+void remappr_node_bus_set_control_sink(remappr_node_bus_control_cb cb,
+				       void *user);
+
+/**
+ * Originate a downstream CONTROL verb and flood it out every downstream port
+ * toward the leaves (§7). @p dst == REMAPPR_CTRL_BROADCAST reaches the whole
+ * subtree; a node short-id targets one node. The frame is also delivered to this
+ * node's own control sink, so the originator applies it too. Intended for the
+ * main; a node with no downstream ports simply applies it locally.
+ * @return 0, -ENODEV (not initialized) or a negative node_proto error.
+ */
+int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
+				  const uint8_t *payload, uint16_t len);
+
+/**
+ * Cluster-synced wall clock in milliseconds (§9 root domain) — a phase reference
+ * every node shares, so time-driven downstream effects (RGB render) stay in
+ * lockstep. On the root/main (or before time-sync) this is the local uptime; a
+ * synced child returns its root-offset-corrected time.
+ */
+uint32_t remappr_node_bus_cluster_now_ms(void);
+
 /**
  * Bring up every devicetree node-bus port and start the node_bus thread.
  * Idempotent: a second call is a no-op. @return 0 or a negative errno.

@@ -1,0 +1,26 @@
+/*
+ * rgb_led service test fixture: one emulated UART backing a single downstream
+ * node-bus port. The test plays a peer node — injecting RGB_SYNC frames as RX
+ * and reading the firmware's flooded TX. No `remappr,led-strip` is chosen, so
+ * the service runs state-only (render math is exercised by lib/rgb's own tests).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	rgb_uart: uart-emul {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <256>;
+	};
+
+	rgb_port0: rgb_port0 {
+		compatible = "remappr,node-bus-port";
+		uart = <&rgb_uart>;
+		direction = "downstream";
+		label = "rgb0";
+		status = "okay";
+	};
+};
