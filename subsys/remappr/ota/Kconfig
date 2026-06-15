@@ -1,0 +1,25 @@
+# Remappr OTA service (architecture plan §7/§22, M11b).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_OTA_SVC
+	bool "Remappr OTA service"
+	depends on REMAPPR
+	depends on REMAPPR_NODE_BUS
+	select REMAPPR_OTA
+	help
+	  Node-bus glue that acts on the downstream BOOTLOADER_COMMAND verb
+	  (REMAPPR_PKT_BOOTLOADER_COMMAND, §12): the main floods one command over
+	  the §7 CONTROL plane and every addressed node enters MCUboot recovery
+	  (after emitting all-keys-released, rule #7, and a coordinated delay),
+	  aborts a scheduled entry, or confirms the running image. The board
+	  actions (HID clear, retention register, reboot, image confirm) are
+	  injected via remappr_ota_svc_ops, so the decode/flood/schedule logic is
+	  native_sim-tested with mocks and a node wires real ops.
+
+if REMAPPR_OTA_SVC
+
+module = REMAPPR_OTA_SVC
+module-str = Remappr OTA service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_OTA_SVC
