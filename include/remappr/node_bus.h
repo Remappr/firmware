@@ -75,11 +75,17 @@ typedef void (*remappr_node_bus_control_cb)(const struct remappr_ctrl_header *h,
 					    const uint8_t *payload, void *user);
 
 /**
- * Register the local CONTROL-verb sink (see remappr_node_bus_control_cb).
- * Replaces any previous registration. Pass NULL to detach.
+ * Register a handler for one downstream CONTROL verb (see
+ * remappr_node_bus_control_cb). @p type is the verb to receive (enum
+ * remappr_pkt_type), or REMAPPR_PKT_NONE for a wildcard that sees every
+ * delivered verb. Several subsystems can register side by side — one per verb
+ * (RGB_SYNC, DISPLAY_DATA, HAPTIC_TRIGGER, ...). Registering the same (type, cb)
+ * twice just updates @p user. @return 0, -ENOMEM (no free handler slot, see
+ * CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS) or -EINVAL (NULL cb).
  */
-void remappr_node_bus_set_control_sink(remappr_node_bus_control_cb cb,
-				       void *user);
+int remappr_node_bus_add_control_handler(uint8_t type,
+					 remappr_node_bus_control_cb cb,
+					 void *user);
 
 /**
  * Originate a downstream CONTROL verb and flood it out every downstream port

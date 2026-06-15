@@ -142,10 +142,31 @@ static struct nb_port nb_ports[] = {
 
 static remappr_node_bus_input_cb nb_sink_cb;
 static void                      *nb_sink_user;
-static remappr_node_bus_control_cb nb_control_cb;   /* §7 downstream verb sink */
-static void                      *nb_control_user;
 static bool                       nb_inited;
 static int                        nb_upstream = -1; /* index of the upstream port */
+
+/* §7 downstream CONTROL-verb handlers: one per verb a node applies locally, plus
+ * an optional REMAPPR_PKT_NONE wildcard. Registered at init, read on delivery. */
+struct nb_ctrl_handler {
+	remappr_node_bus_control_cb cb;
+	void    *user;
+	uint8_t  type; /* verb to match, or REMAPPR_PKT_NONE for wildcard */
+};
+static struct nb_ctrl_handler nb_ctrl_handlers[CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS];
+
+/* Fan a delivered (CONSUME/FLOOD) verb out to every matching handler. */
+static void nb_dispatch_control(const struct remappr_ctrl_header *h,
+				const uint8_t *payload)
+{
+	for (int i = 0; i < CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS; i++) {
+		struct nb_ctrl_handler *hd = &nb_ctrl_handlers[i];
+
+		if (hd->cb != NULL &&
+		    (hd->type == REMAPPR_PKT_NONE || hd->type == h->type)) {
+			hd->cb(h, payload, hd->user);
+		}
+	}
+}
 
 /* Cluster-wide short-ID allocator (§12). The main owns it so every node's src
  * short-ID is globally unique; relays request ids from it via ROUTE_UPDATE. The
@@ -1108,9 +1129,8 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 	/* §7 downstream plane: a verb addressed to us (CONSUME) or broadcast
 	 * (FLOOD) is applied locally via the control sink. A FLOOD still floods on
 	 * below so the rest of the subtree applies it too. */
-	if ((fwd == REMAPPR_FWD_CONSUME || fwd == REMAPPR_FWD_FLOOD) &&
-	    nb_control_cb != NULL) {
-		nb_control_cb(h, h->len ? payload : NULL, nb_control_user);
+	if (fwd == REMAPPR_FWD_CONSUME || fwd == REMAPPR_FWD_FLOOD) {
+		nb_dispatch_control(h, h->len ? payload : NULL);
 	}
 
 	if (fwd == REMAPPR_FWD_FORWARD || fwd == REMAPPR_FWD_FLOOD) {
@@ -1366,10 +1386,33 @@ void remappr_node_bus_set_input_sink(remappr_node_bus_input_cb cb, void *user)
 	nb_sink_user = user;
 }
 
-void remappr_node_bus_set_control_sink(remappr_node_bus_control_cb cb, void *user)
+int remappr_node_bus_add_control_handler(uint8_t type,
+					 remappr_node_bus_control_cb cb,
+					 void *user)
 {
-	nb_control_cb = cb;
-	nb_control_user = user;
+	struct nb_ctrl_handler *free_slot = NULL;
+
+	if (cb == NULL) {
+		return -EINVAL;
+	}
+	for (int i = 0; i < CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS; i++) {
+		struct nb_ctrl_handler *hd = &nb_ctrl_handlers[i];
+
+		if (hd->cb == cb && hd->type == type) {
+			hd->user = user; /* idempotent re-register */
+			return 0;
+		}
+		if (free_slot == NULL && hd->cb == NULL) {
+			free_slot = hd;
+		}
+	}
+	if (free_slot == NULL) {
+		return -ENOMEM;
+	}
+	free_slot->type = type;
+	free_slot->cb = cb;
+	free_slot->user = user;
+	return 0;
 }
 
 int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
@@ -1394,7 +1437,7 @@ int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
 
 	/* Apply locally too: the originator (e.g. the main with its own strip)
 	 * renders the verb it just issued, exactly as a receiving node would. */
-	if (nb_control_cb != NULL) {
+	{
 		struct remappr_ctrl_header h = {
 			.len = len,
 			.type = type,
@@ -1404,7 +1447,7 @@ int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
 			.timestamp = nb_now() * 1000U,
 		};
 
-		nb_control_cb(&h, len ? payload : NULL, nb_control_user);
+		nb_dispatch_control(&h, len ? payload : NULL);
 	}
 	return 0;
 }

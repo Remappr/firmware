@@ -60,9 +60,8 @@ static void rgb_on_control(const struct remappr_ctrl_header *h,
 
 	ARG_UNUSED(user);
 
-	/* This single sink fans in every downstream verb; apply only RGB_SYNC. */
-	if (h->type != REMAPPR_PKT_RGB_SYNC || payload == NULL ||
-	    h->len != REMAPPR_RGB_SYNC_LEN) {
+	/* Registered for REMAPPR_PKT_RGB_SYNC only; guard the body shape. */
+	if (payload == NULL || h->len != REMAPPR_RGB_SYNC_LEN) {
 		return;
 	}
 	if (remappr_rgb_sync_decode(payload, &s) != 0) {
@@ -144,7 +143,8 @@ int remappr_rgb_led_init(void)
 		return 0;
 	}
 
-	remappr_node_bus_set_control_sink(rgb_on_control, NULL);
+	(void)remappr_node_bus_add_control_handler(REMAPPR_PKT_RGB_SYNC,
+						   rgb_on_control, NULL);
 
 #if DT_HAS_CHOSEN(remappr_led_strip)
 	rgb_strip = DEVICE_DT_GET(DT_CHOSEN(remappr_led_strip));

@@ -1,0 +1,33 @@
+# Remappr haptic service (architecture plan §7, M10d).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_HAPTIC_SVC
+	bool "Remappr haptic service"
+	depends on REMAPPR
+	depends on REMAPPR_NODE_BUS
+	select REMAPPR_HAPTIC
+	select PWM
+	help
+	  Node-bus glue that drives the pure lib/haptic envelope onto a PWM
+	  actuator. An event source floods one HAPTIC_TRIGGER verb over the §7
+	  downstream CONTROL plane; every addressed node latches it and samples
+	  the amplitude envelope onto the chosen `remappr,haptic` PWM channel.
+
+	  The actuator is optional: a node without one (or native_sim) latches +
+	  evaluates the envelope but skips the PWM push (native_sim-testable).
+
+if REMAPPR_HAPTIC_SVC
+
+config REMAPPR_HAPTIC_TICK_MS
+	int "Envelope sample period (ms)"
+	default 5
+	range 1 50
+	help
+	  Interval at which the render loop samples the amplitude envelope onto
+	  the actuator. Smaller = smoother ramps at the cost of more wakeups.
+
+module = REMAPPR_HAPTIC_SVC
+module-str = Remappr haptic service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_HAPTIC_SVC
