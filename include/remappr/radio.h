@@ -57,6 +57,15 @@ void remappr_radio_set_modifiers(uint8_t modifiers);
  */
 int remappr_radio_submit(void);
 
+/**
+ * Hand a fully-built NKRO frame straight to the link, bypassing the local
+ * set_key/build accumulation. For the split-tier radio coprocessor, which
+ * receives the already-settled 16-byte NKRO state from the main MCU over the
+ * SPI link (§14) and injects it into its local link core.
+ * @return 0, or -EAGAIN while the link is down (state is kept either way).
+ */
+int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD]);
+
 /** Queue a mouse delta frame (mouse personalities). */
 int remappr_radio_input_mouse(const struct remappr_radio_mouse *m);
 

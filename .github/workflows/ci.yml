@@ -134,6 +134,15 @@ jobs:
             -d build/dongle-52840
           test -f build/dongle-52840/dongle/zephyr/zephyr.hex
 
+      - name: Build radio_coprocessor (nrf52840dk, 2.4G personality, M7.5c)
+        # Split-tier radio MCU: device-side ESB link stack + SPI link v2 host
+        # (SPIS peripheral + DATA_READY). nrf52840dk is the compile/bring-up
+        # board; the production coprocessor is an nRF54L15.
+        run: |
+          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/radio_coprocessor \
+            -d build/coproc-52840
+          test -f build/coproc-52840/radio_coprocessor/zephyr/zephyr.hex
+
       - name: Build cluster_node images (native_sim, main + node)
         # The node_bus cluster simulator host (§35): one image per static M4 role.
         run: |

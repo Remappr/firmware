@@ -361,6 +361,20 @@ int remappr_radio_submit(void)
 	return remappr_radio_ready() ? 0 : -EAGAIN;
 }
 
+int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	struct evt e = { .type = EVT_KBD };
+
+	memcpy(e.u.nkro, nkro, sizeof(e.u.nkro));
+
+	int err = queue_evt(&e);
+
+	if (err) {
+		return err;
+	}
+	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
 int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
 {
 	struct evt e = { .type = EVT_MOUSE, .u.mouse = *m };

@@ -173,6 +173,13 @@ int remappr_radio_submit(void)
 	return remappr_radio_ready() ? 0 : -EAGAIN;
 }
 
+int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	(void)send_input(REMAPPR_RADIO_REPORT_KBD_STATE, nkro,
+			 REMAPPR_RADIO_KBD_PAYLOAD);
+	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
 int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
 {
 	uint8_t body[REMAPPR_RADIO_MOUSE_PAYLOAD];
