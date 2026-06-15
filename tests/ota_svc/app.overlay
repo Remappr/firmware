@@ -1,0 +1,27 @@
+/*
+ * OTA service test fixture: one emulated UART backing a single downstream
+ * node-bus port. The test plays a peer node — injecting BOOTLOADER_COMMAND
+ * frames as RX and reading the firmware's flooded TX. The board actions
+ * (reboot, retention register, image confirm) are mocked via
+ * remappr_ota_svc_ops, so nothing actually reboots.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	ota_uart: uart-emul {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <256>;
+	};
+
+	ota_port0: ota_port0 {
+		compatible = "remappr,node-bus-port";
+		uart = <&ota_uart>;
+		direction = "downstream";
+		label = "ota0";
+		status = "okay";
+	};
+};
