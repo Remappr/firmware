@@ -31,7 +31,14 @@
 	};
 };
 
+/* On nRF52840 the TWI/SPI peripherals share instance numbers: SPI1 and i2c1
+ * (TWI1, the OLED bus below) collide. Free instance 1 for i2c1 by disabling the
+ * board's default spi1 and driving the LED strip from spi2 instead. */
 &spi1 {
+	status = "disabled";
+};
+
+&spi2 {
 	compatible = "nordic,nrf-spim";
 	status = "okay";
 	pinctrl-0 = <&ws2812_spi_default>;
@@ -78,5 +85,27 @@
 
 	chosen {
 		remappr,led-strip = &led_strip;
+		zephyr,display = &ssd1306;
+	};
+};
+
+/* SSD1306 128x64 OLED on i2c1 (M10c). Standard 128x64 init values; VERIFY the
+ * panel/address against the real harness. */
+&i2c1 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	ssd1306: ssd1306@3c {
+		compatible = "solomon,ssd1306fb";
+		reg = <0x3c>;
+		width = <128>;
+		height = <64>;
+		segment-offset = <0>;
+		page-offset = <0>;
+		display-offset = <0>;
+		multiplex-ratio = <63>;
+		prechargep = <0x22>;
+		segment-remap;
+		com-invdir;
 	};
 };
