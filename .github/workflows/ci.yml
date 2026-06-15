@@ -1,9 +1,9 @@
 name: ci
 
+# Manual-only for now: auto-runs on push/PR were too costly. Build locally
+# (.venv/bin/west / twister); trigger this from the Actions tab when needed.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
