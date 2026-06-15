@@ -1,0 +1,17 @@
+# Remappr OTA device-side model (architecture plan §22, M11).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_OTA
+	bool "Remappr OTA device-side model"
+	depends on REMAPPR
+	help
+	  Pure-C device-side substrate for the firmware-update UX (§22): the
+	  BOOTLOADER_COMMAND wire codec (node-bus pkt 0x0C — enter MCUboot
+	  recovery / abort / confirm, flooded downstream like the §7 verbs) plus
+	  the OTA status state machine (idle/downloading/verifying/applying/
+	  rebooting/confirming/error) that an LED/feedback layer renders during an
+	  mcumgr SMP transfer. Display-agnostic (emits an abstract UX hint, not
+	  colors) and transport-agnostic (the SMP/flash/retention-register work is
+	  in the subsys glue). No kernel dependency (flat struct, integer math, no
+	  allocation) so it is unit-tested on native_sim and shared by the control/
+	  node_bus glue and the LED UX layer.
