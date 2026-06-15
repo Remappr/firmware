@@ -33,3 +33,8 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_LINK radio_link)
 # Dongle receiver brain: pipes/sessions/beacon/failsafe orchestration
 # (pure C over radio_proto + radio_crypto, native_sim-tested) — §15/§16/§17.
 add_subdirectory_ifdef(CONFIG_REMAPPR_DONGLE_HUB dongle_hub)
+
+# SPI link v2 wire codec: framing, opcodes, version handshake, credit flow
+# control between main MCU and radio coprocessor (pure C, native_sim-tested +
+# fuzzed) — §14. Split-tier transport under CONFIG_REMAPPR_RADIO_SPI.
+add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
