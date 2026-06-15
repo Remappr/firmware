@@ -1,0 +1,27 @@
+/*
+ * OLED service test fixture: one emulated UART backing a single downstream
+ * node-bus port. The test plays a peer node — injecting DISPLAY_DATA frames as
+ * RX and reading the firmware's flooded TX. No `zephyr,display` is chosen, so
+ * the service runs state-only (per-slot text latched, CFB render skipped); the
+ * codec is exercised by lib/display's own tests.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	oled_uart: uart-emul {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <256>;
+	};
+
+	oled_port0: oled_port0 {
+		compatible = "remappr,node-bus-port";
+		uart = <&oled_uart>;
+		direction = "downstream";
+		label = "oled0";
+		status = "okay";
+	};
+};

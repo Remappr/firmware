@@ -150,16 +150,16 @@ jobs:
             -d build/cn-main -- -DEXTRA_CONF_FILE=main.conf
           west build -p always -b native_sim remappr-firmware/app/cluster_node -d build/cn-node
 
-      - name: Build cluster_node (nrf52840dk + RGB strip + haptics, M10b/M10d)
-        # §7 downstream-verb driver bring-up: node_bus over a real USART (uart1),
-        # the RGB service rendering lib/rgb onto a WS2812 strip on spi1 (chosen
-        # remappr,led-strip), and the haptic service driving lib/haptic onto a
-        # PWM channel (remappr,haptic). Proves the downstream CONTROL plane +
-        # ws2812-spi + PWM drivers link on hardware. nRF52840-DK is the compile
+      - name: Build cluster_node (nrf52840dk + RGB + haptics + OLED, M10b/c/d)
+        # §7 downstream-verb driver bring-up: node_bus over a real USART (uart1)
+        # plus all three verb drivers — RGB on a WS2812 strip (spi2), haptics on a
+        # PWM channel (remappr,haptic), and the OLED rendering DISPLAY_DATA via CFB
+        # onto an SSD1306 (i2c1). Proves the downstream CONTROL plane + ws2812-spi
+        # + PWM + ssd1306/CFB drivers link on hardware. nRF52840-DK is the compile
         # board; production node is an STM32U5A5.
         run: |
           west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/cluster_node \
-            -d build/cn-rgb -- -DEXTRA_CONF_FILE="rgb.conf;haptic.conf"
+            -d build/cn-rgb -- -DEXTRA_CONF_FILE="rgb.conf;haptic.conf;oled.conf"
           test -f build/cn-rgb/cluster_node/zephyr/zephyr.hex
 
       - name: cluster_sim two-node end-to-end (§35)

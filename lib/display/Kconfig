@@ -1,0 +1,11 @@
+# Remappr DISPLAY_DATA codec (architecture plan §7, M10c).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_DISPLAY
+	bool "Remappr DISPLAY_DATA codec"
+	depends on REMAPPR
+	help
+	  Pure-C codec for the DISPLAY_DATA wire body (§7): per-slot text pushed
+	  to a node's small OLED. Sync-by-state (text on the wire, glyphs rendered
+	  locally via CFB, no LVGL). No kernel dependency, bounds-checked,
+	  unit-tested on native_sim and shared by the OLED driver subsystem.
