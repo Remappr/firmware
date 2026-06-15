@@ -1,0 +1,17 @@
+# Remappr pointer accumulator (architecture plan §15/§29, M9).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_MOUSE
+	bool "Remappr pointer accumulator"
+	depends on REMAPPR
+	select REMAPPR_RADIO_PROTO
+	help
+	  Pure-C pointer accumulator: coalesces a stream of relative motion and
+	  wheel deltas plus button make/break edges into one report per output
+	  tick. Deltas sum (saturating to the §15 wire ranges) and the button
+	  bitmap latches between snapshots; a snapshot fills a struct
+	  remappr_radio_mouse, whose layout is the 7-byte wire/HID report, so the
+	  same coalesced report fans to USB HID and the 2.4 GHz link with no
+	  re-encoding. No kernel dependency (flat struct, integer math, no
+	  allocation) so it is unit-tested on native_sim and shared by the mouse
+	  app's transport sinks. Selects REMAPPR_RADIO_PROTO for the report struct.
