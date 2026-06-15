@@ -1,0 +1,44 @@
+/*
+ * Remappr dongle on the nRF52840 DK (receiver debug target). Identical
+ * composite USB HID layout to the nrf52840dongle overlay — four interfaces,
+ * one per hub output, payloads byte-for-byte matching the radio frames. The
+ * DK's USB port (second connector, J3) carries this device while the console
+ * stays on UART0 -> JLink VCOM, so the HID stack and the log path do not share
+ * a controller (unlike the dongle, where the USB-CDC console blocks HID).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	hid_kbd: hid_kbd {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Dongle Keyboard";
+		protocol-code = "keyboard";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
+		out-report-size = <1>;
+		out-polling-period-us = <1000>;
+	};
+
+	hid_mouse: hid_mouse {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Dongle Mouse";
+		protocol-code = "mouse";
+		in-report-size = <7>;
+		in-polling-period-us = <1000>;
+	};
+
+	hid_consumer: hid_consumer {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Dongle Consumer";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	hid_system: hid_system {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Dongle System";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+};
