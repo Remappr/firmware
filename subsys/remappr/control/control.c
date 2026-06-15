@@ -71,6 +71,13 @@ void remappr_control_set_profiles(struct remappr_control *c,
 	c->profile_action_user = action_user;
 }
 
+void remappr_control_set_rgb_handler(struct remappr_control *c,
+				     remappr_control_rgb_fn fn, void *user)
+{
+	c->rgb = fn;
+	c->rgb_user = user;
+}
+
 /* Handlers write payload into `data` (capacity dcap), returning data length via
  * *dlen and a status via the return value. */
 
@@ -225,6 +232,23 @@ static uint8_t h_profile_op(struct remappr_control *c, uint8_t cmd,
 }
 #endif /* CONFIG_REMAPPR_PROFILE_SLOTS */
 
+/* SET_RGB: arg = effect,hue,sat,val,speed. Forward to the wired handler; the
+ * firmware stamps the epoch + floods (§7), so none of that is on the wire. */
+static uint8_t h_set_rgb(struct remappr_control *c, const uint8_t *arg,
+			 uint16_t arg_len)
+{
+	if (c->rgb == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < REMAPPR_CONTROL_SET_RGB_ARGLEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (c->rgb(c->rgb_user, arg[0], arg[1], arg[2], arg[3], arg[4]) != 0) {
+		return REMAPPR_CTRL_ERR_INVALID; /* e.g. unknown effect */
+	}
+	return REMAPPR_CTRL_OK;
+}
+
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap)
 {
@@ -290,6 +314,9 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		status = h_profile_op(c, cmd, arg, arg_len);
 		break;
 #endif
+	case REMAPPR_CMD_SET_RGB:
+		status = h_set_rgb(c, arg, arg_len);
+		break;
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
 		break;
