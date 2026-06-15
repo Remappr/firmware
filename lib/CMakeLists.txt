@@ -38,3 +38,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DONGLE_HUB dongle_hub)
 # control between main MCU and radio coprocessor (pure C, native_sim-tested +
 # fuzzed) — §14. Split-tier transport under CONFIG_REMAPPR_RADIO_SPI.
 add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
+
+# RGB effect engine: HSV + time-synced effect render + RGB_SYNC codec
+# (pure C, native_sim-tested) — §7. Cluster-synced by state, not pixels.
+add_subdirectory_ifdef(CONFIG_REMAPPR_RGB rgb)

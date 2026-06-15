@@ -1,0 +1,15 @@
+# Remappr RGB effect engine + RGB_SYNC codec (architecture plan §7, M10).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RGB
+	bool "Remappr RGB effect engine"
+	depends on REMAPPR
+	help
+	  Pure-C cluster-synced RGB: the HSV color conversion, the time-phased
+	  effect render (off/solid/breathing/rainbow/cycle/gradient) and the
+	  9-byte RGB_SYNC wire codec (§7). The render is a deterministic function
+	  of the shared epoch clock (§9) and LED position, so every node paints
+	  one effect in phase without per-LED streaming. No kernel dependency
+	  (flat buffers, integer math, no allocation) so it is unit-tested on
+	  native_sim and shared by the RGB driver subsystem and the main's
+	  RGB_SYNC sender. The LED-strip hardware glue is a separate subsystem.
