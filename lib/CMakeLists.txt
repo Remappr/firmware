@@ -45,3 +45,6 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_RGB rgb)
 
 # Haptic pattern engine + HAPTIC_TRIGGER codec (pure C, native_sim-tested) — §7.
 add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC haptic)
+
+# DISPLAY_DATA codec for the OLED (pure C, native_sim-tested) — §7.
+add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY display)
