@@ -1,0 +1,14 @@
+# Remappr haptic pattern engine + HAPTIC_TRIGGER codec (architecture plan §7, M10d).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_HAPTIC
+	bool "Remappr haptic pattern engine"
+	depends on REMAPPR
+	help
+	  Pure-C haptics: the amplitude envelope for each effect (click, double
+	  click, buzz, ramp) and the 4-byte HAPTIC_TRIGGER wire codec (§7). The
+	  envelope is a deterministic function of elapsed time, so every addressed
+	  node renders the same feedback from one flooded trigger. No kernel
+	  dependency (integer math, no allocation) — unit-tested on native_sim and
+	  shared by the haptic driver subsystem. The PWM actuator glue is a
+	  separate subsystem.

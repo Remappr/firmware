@@ -1,0 +1,27 @@
+/*
+ * haptic service test fixture: one emulated UART backing a single downstream
+ * node-bus port. The test plays a peer node — injecting HAPTIC_TRIGGER frames as
+ * RX and reading the firmware's flooded TX. No `remappr,haptic` actuator is
+ * present, so the service runs envelope-only (amplitude still sampled, PWM push
+ * skipped); the PWM math is exercised by lib/haptic's own tests.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	hap_uart: uart-emul {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <256>;
+	};
+
+	hap_port0: hap_port0 {
+		compatible = "remappr,node-bus-port";
+		uart = <&hap_uart>;
+		direction = "downstream";
+		label = "hap0";
+		status = "okay";
+	};
+};

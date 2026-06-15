@@ -42,3 +42,6 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
 # RGB effect engine: HSV + time-synced effect render + RGB_SYNC codec
 # (pure C, native_sim-tested) — §7. Cluster-synced by state, not pixels.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RGB rgb)
+
+# Haptic pattern engine + HAPTIC_TRIGGER codec (pure C, native_sim-tested) — §7.
+add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC haptic)

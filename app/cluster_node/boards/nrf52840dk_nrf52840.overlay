@@ -12,6 +12,7 @@
  */
 
 #include <zephyr/dt-bindings/led/led.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
 
 &pinctrl {
 	ws2812_spi_default: ws2812_spi_default {
@@ -65,6 +66,14 @@
 		direction = "downstream";
 		label = "dn";
 		status = "okay";
+	};
+
+	/* Haptic actuator on a PWM channel (M10d). Reuses pwm0 ch0 (shared with the
+	 * DK's pwm_led0) for a compile/link proof — wire a dedicated channel on the
+	 * real harness. */
+	remappr_haptic: remappr-haptic {
+		compatible = "remappr,haptic";
+		pwms = <&pwm0 0 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
 	};
 
 	chosen {
