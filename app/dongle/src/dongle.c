@@ -21,6 +21,7 @@
 
 #include "dongle.h"
 #include "bonds.h"
+#include "led.h"
 #include "radio.h"
 #include "usb.h"
 
@@ -160,9 +161,11 @@ static void pair_window_set(bool open)
 		}
 		pair_open = true;
 		pair_deadline_us = now_us64() + (uint64_t)PAIR_WINDOW_MS * 1000U;
+		remappr_dongle_led_pairing(true);
 		LOG_INF("Pairing window open (pipe %d reserved)", ret);
 	} else {
 		pair_open = false;
+		remappr_dongle_led_pairing(false);
 		LOG_INF("Pairing window closed");
 	}
 }
@@ -194,6 +197,7 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 		if (err) {
 			LOG_ERR("Bond store failed (%d)", err);
 		} else {
+			remappr_dongle_led_bonded();
 			LOG_INF("Device type %u bonded on pipe %u",
 				out->bond->device_type, out->bond->pipe);
 		}
@@ -334,9 +338,15 @@ int remappr_dongle_run(void)
 	uint8_t prefixes[8];
 	int err;
 
+	remappr_dongle_led_init();
+
+	/* USB HID is how keys reach the host, but it is not required to run the
+	 * 2.4 GHz receiver (pairing + beaconing are radio-side). Keep going on a
+	 * USB failure rather than killing the receiver — e.g. a host that never
+	 * raises VBUS still leaves the radio link fully functional. */
 	err = remappr_dongle_usb_init();
 	if (err) {
-		return err;
+		LOG_WRN("USB HID unavailable (%d) — running radio-only", err);
 	}
 
 	int bond_count = remappr_dongle_bonds_load(bonds, ARRAY_SIZE(bonds));

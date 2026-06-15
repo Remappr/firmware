@@ -5,7 +5,7 @@ project(remappr_dongle)
 target_sources(app PRIVATE src/main.c)
 
 # Receiver glue — board-gated (native_sim smoke builds stay boot-log only).
-target_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB app PRIVATE src/dongle.c src/bonds.c)
+target_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB app PRIVATE src/dongle.c src/bonds.c src/led.c)
 target_sources_ifdef(CONFIG_REMAPPR_USBD app PRIVATE src/usb.c)
 target_sources_ifdef(CONFIG_ESB app PRIVATE src/radio.c)
 
