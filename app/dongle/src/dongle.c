@@ -215,6 +215,19 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 	}
 }
 
+/* LD1 link indicator: solid once any pipe has a live session, blinking while
+ * the dongle is unlinked. Cheap enough to recompute each beacon. */
+static void update_link_led(void)
+{
+	for (uint8_t i = 1; i <= REMAPPR_RADIO_MAX_DEVICES; i++) {
+		if (hub.pipe[i].session_up) {
+			remappr_dongle_led_link(true);
+			return;
+		}
+	}
+	remappr_dongle_led_link(false);
+}
+
 /* ---- beacon window ------------------------------------------------------------- */
 
 static void beacon_window(uint64_t now)
@@ -269,6 +282,8 @@ static void beacon_window(uint64_t now)
 	if (pair_open && now >= pair_deadline_us) {
 		pair_window_set(false);
 	}
+
+	update_link_led();
 }
 
 /* ---- event handling -------------------------------------------------------------- */

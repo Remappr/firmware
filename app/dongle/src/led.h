@@ -1,10 +1,11 @@
 /*
- * Remappr dongle status LEDs — a bench liveness + pairing-state indicator.
- * The dongle is headless (no console — the USB controller carries the HID
- * device, §HIL), so the LEDs are the at-a-glance "alive / pairing / bonded"
- * readout.
+ * Remappr dongle status LEDs — a bench link/pairing-state indicator. The
+ * dongle is headless (no console — the USB controller carries the HID device,
+ * §HIL), so the LEDs are the at-a-glance "linked / pairing / bonded" readout.
  *
- *   - LD1 (single green, alias led0): 1 Hz heartbeat = powered + RTOS alive.
+ *   - LD1 (single green, alias led0): link status — blinks ~1 Hz while no
+ *     device is linked (also doubles as a powered/alive sign), solid ON once
+ *     at least one device has a live session.
  *   - LD2 (RGB, aliases led1/led2/led3): blue = pairing window open,
  *     green flash = a device just bonded.
  *
@@ -16,9 +17,14 @@
 
 #include <stdbool.h>
 
-/** Configure the LED GPIOs and start the heartbeat blink. Safe to call once
+/** Configure the LED GPIOs and start the link-status blink. Safe to call once
  *  at bring-up; missing/!ready LEDs are skipped so it never fails the run. */
 void remappr_dongle_led_init(void);
+
+/** Reflect link status on LD1: @p linked solid ON when at least one device has
+ *  a live session, blinking ~1 Hz otherwise. Called from the receiver loop as
+ *  links come and go. */
+void remappr_dongle_led_link(bool linked);
 
 /** Reflect the pairing window: @p open lights the blue RGB channel. */
 void remappr_dongle_led_pairing(bool open);
