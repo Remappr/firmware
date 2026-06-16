@@ -424,4 +424,142 @@ ZTEST(control, test_set_rgb_handler_error_is_invalid)
 	zassert_equal(resp[2], REMAPPR_CTRL_ERR_INVALID, "handler error maps to INVALID");
 }
 
+/* ---- GET_CAPABILITIES (§18, M12.4) -------------------------------------- */
+
+static uint32_t resp_u32(const uint8_t *resp)
+{
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	return (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16) |
+	       ((uint32_t)d[3] << 24);
+}
+
+ZTEST(control, test_capabilities_reflect_wired_handlers)
+{
+	setup_all(); /* nothing optional wired */
+
+	uint8_t resp[32];
+	size_t n = req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN + 4, "u32 bitmask");
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(resp_u32(resp), (uint32_t)REMAPPR_CTRL_CAP_CONFIG,
+		      "config always, nothing else wired");
+
+	/* Wire each optional handler -> its bit turns on. */
+	remappr_profile_init(&profiles, 2);
+	remappr_control_set_profiles(&ctrl, &profiles, cap_action, NULL);
+	remappr_control_set_rgb_handler(&ctrl, rgb_handler, NULL);
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp_u32(resp),
+		      (uint32_t)(REMAPPR_CTRL_CAP_CONFIG | REMAPPR_CTRL_CAP_PROFILES |
+				 REMAPPR_CTRL_CAP_RGB),
+		      "profiles + rgb bits set");
+}
+
+/* ---- runtime layer ops (§28, M12.4) ------------------------------------- */
+
+static int tl_set_base(void *u, uint8_t layer)
+{
+	return remappr_engine_set_base_layer((struct remappr_engine *)u, layer)
+		       ? 0
+		       : -1;
+}
+
+static void tl_get_state(void *u, uint8_t *base, uint8_t *active,
+			 uint8_t *count)
+{
+	struct remappr_engine *e = u;
+
+	*base = remappr_engine_base_layer(e);
+	*active = remappr_engine_active_layer(e);
+	*count = remappr_engine_num_layers(e);
+}
+
+static const struct remappr_control_layer_ops test_layer_ops = {
+	.set_base = tl_set_base, .get_state = tl_get_state,
+};
+
+static struct remappr_behavior ml_cells[3];
+static struct remappr_keymap ml_km;
+
+/* 3-layer, 1-position keymap on the real engine, with layer ops wired. */
+static void setup_layers(void)
+{
+	setup_all();
+	ml_cells[0] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_A};
+	ml_cells[1] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_Z};
+	ml_cells[2] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_Z};
+	ml_km = (struct remappr_keymap){
+		.cells = ml_cells, .num_layers = 3, .num_positions = 1,
+		.default_tapping_term_ms = 200,
+	};
+	remappr_engine_set_keymap(&eng, &ml_km);
+	remappr_control_set_layer_ops(&ctrl, &test_layer_ops, &eng);
+}
+
+ZTEST(control, test_set_base_layer_switches)
+{
+	setup_layers();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_SET_BASE_LAYER, (uint8_t[]){2}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "set base layer 2");
+	zassert_equal(remappr_engine_base_layer(&eng), 2, "engine base switched");
+
+	size_t n = req(REMAPPR_CMD_GET_LAYER_STATE, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
+				 REMAPPR_CONTROL_LAYER_STATE_LEN);
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(d[0], 2, "base");
+	zassert_equal(d[1], 2, "active (no momentary stack)");
+	zassert_equal(d[2], 3, "layer count");
+}
+
+ZTEST(control, test_set_base_layer_out_of_range)
+{
+	setup_layers();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_SET_BASE_LAYER, (uint8_t[]){3}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "layer >= count refused");
+	zassert_equal(remappr_engine_base_layer(&eng), 0, "base unchanged");
+
+	/* Missing arg byte. */
+	req(REMAPPR_CMD_SET_BASE_LAYER, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "missing layer arg");
+}
+
+ZTEST(control, test_layer_verbs_disabled_when_unwired)
+{
+	setup_all(); /* no remappr_control_set_layer_ops */
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_SET_BASE_LAYER, (uint8_t[]){0}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "set w/o ops");
+	req(REMAPPR_CMD_GET_LAYER_STATE, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "get w/o ops");
+
+	/* And the capability bit stays clear. */
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_CAP_LAYERS, "no LAYERS cap");
+}
+
+ZTEST(control, test_layer_cap_set_when_wired)
+{
+	setup_layers();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_CAP_LAYERS, "LAYERS cap set");
+}
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);

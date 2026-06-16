@@ -28,6 +28,7 @@
 #include <stdint.h>
 
 #include <remappr/behavior_table.h>
+#include <remappr/rgb.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -159,6 +160,44 @@ struct remappr_config_pools {
 int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
 				 struct remappr_keymap *out_km);
+
+/* ---- per-key RGB decode (§7 per-key RGB, M12.5) -------------------------- */
+
+/*
+ * TBL_RGB v1 wire layout (little-endian), the per-key static color map:
+ *
+ *   u8  mode            0 = disabled (effects only), 1 = per-key static map
+ *   u8  flags           bit0 = per_layer (else one flat map for every layer)
+ *   u8  num_layers      colors layers (1 when !per_layer)
+ *   u8  _pad
+ *   u16 num_positions   keys
+ *   u16 _pad
+ *   u8  colors[num_layers * num_positions * 3]   row-major RGB888 [layer][pos]
+ *
+ * The map is consumed by the LED driver, not the behavior engine, so it decodes
+ * separately from the keymap.
+ */
+#define REMAPPR_RGB_TBL_HDR_LEN 8U
+
+enum remappr_rgb_blob_mode {
+	REMAPPR_RGB_MODE_DISABLED = 0, /* effects only — no per-key map */
+	REMAPPR_RGB_MODE_PER_KEY  = 1, /* render the static per-key map  */
+};
+
+#define REMAPPR_RGB_TBL_FLAG_PER_LAYER (1u << 0)
+
+/**
+ * Decode the optional TBL_RGB per-key color map of a validated blob into
+ * @p colors (capacity @p colors_cap cells) and fill @p out_map. When the table
+ * is absent or its mode is DISABLED, @p out_map is zeroed (colors = NULL) and
+ * OK is returned — per-key RGB is simply off. Bounds and the cell count are
+ * re-validated (the §21 final gate).
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
+			      struct remappr_rgb *colors, uint32_t colors_cap,
+			      struct remappr_rgb_keymap *out_map);
 
 #ifdef __cplusplus
 }

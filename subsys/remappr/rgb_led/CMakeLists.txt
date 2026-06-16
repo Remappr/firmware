@@ -2,3 +2,5 @@
 
 zephyr_library()
 zephyr_library_sources(rgb_led.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_RGB_LED_BACKEND_STRIP  rgb_be_strip.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_RGB_LED_BACKEND_LEDCTLR rgb_be_led.c)

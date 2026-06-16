@@ -92,6 +92,40 @@ struct remappr_rgb remappr_rgb_render(const struct remappr_rgb_sync *s,
 				      uint16_t index, uint16_t count,
 				      uint32_t now_ms);
 
+/* ---- per-key static color map (§7 per-key RGB, M12.5) -------------------- */
+
+/**
+ * A per-key static color map: literal RGB888 cells the app authored, carried in
+ * the config blob's TBL_RGB (§19), stored on the node and rendered LOCALLY —
+ * there is no cluster flood, because unlike a synced effect the map is already
+ * resident on every node. Layout mirrors the keymap: row-major
+ * colors[layer * num_positions + position]. The active layer (from the engine)
+ * selects which layer's colors are shown.
+ */
+struct remappr_rgb_keymap {
+	const struct remappr_rgb *colors; /* num_layers * num_positions cells */
+	uint8_t  num_layers;
+	uint16_t num_positions;
+	bool     per_layer; /* false: one flat map shown on every active layer */
+};
+
+/**
+ * Color for (@p layer, @p position) in @p km, or {0,0,0} for a NULL map or an
+ * out-of-range index. Pure lookup, no brightness scaling.
+ */
+struct remappr_rgb remappr_rgb_keymap_color(const struct remappr_rgb_keymap *km,
+					    uint8_t layer, uint16_t position);
+
+/**
+ * Render LED @p index from the per-key map at the engine's active @p layer,
+ * scaled by master brightness @p val (255 = as authored, 0 = dark). v1 maps LED
+ * index 1:1 to key position. A NULL map, an unknown layer, or @p index past
+ * num_positions yields a dark pixel.
+ */
+struct remappr_rgb remappr_rgb_keymap_render(const struct remappr_rgb_keymap *km,
+					     uint8_t layer, uint16_t index,
+					     uint8_t val);
+
 /* ---- RGB_SYNC codec ------------------------------------------------------- */
 
 /**

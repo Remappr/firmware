@@ -163,4 +163,23 @@ static inline void bb_combos_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
+ * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
+static inline void bb_rgb(struct bb *b, uint8_t num_layers,
+			  uint16_t num_positions, bool per_layer,
+			  const uint8_t *colors)
+{
+	bb_table_begin(b, REMAPPR_TBL_RGB, 1);
+	bb_put8(b, REMAPPR_RGB_MODE_PER_KEY);
+	bb_put8(b, per_layer ? REMAPPR_RGB_TBL_FLAG_PER_LAYER : 0U);
+	bb_put8(b, num_layers);
+	bb_put8(b, 0); /* pad */
+	bb_put16(b, num_positions);
+	bb_put16(b, 0); /* pad */
+	for (uint32_t i = 0; i < (uint32_t)num_layers * num_positions * 3U; i++) {
+		bb_put8(b, colors[i]);
+	}
+	bb_table_end(b);
+}
+
 #endif /* REMAPPR_TEST_BLOB_BUILDER_H_ */
