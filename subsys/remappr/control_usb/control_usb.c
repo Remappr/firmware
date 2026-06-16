@@ -49,8 +49,11 @@ static const uint8_t ctrl_report_desc[] = {
 	0xC0,                    /* End Collection                          */
 };
 
-/* Response staging buffer: USB transfers want a DMA-capable region. */
+/* Staging buffers: USB transfers want a DMA-capable region. Responses and
+ * events use separate buffers so an in-flight event never clobbers a response
+ * (both are submitted from the main loop, but the transfers complete async). */
 UDC_STATIC_BUF_DEFINE(resp_buf, REPORT_LEN);
+UDC_STATIC_BUF_DEFINE(evt_buf, REPORT_LEN);
 
 struct ctrl_msg {
 	uint8_t len;
@@ -172,4 +175,27 @@ int remappr_control_usb_send(const uint8_t *resp, size_t len)
 	memset(resp_buf + len, 0, REPORT_LEN - len);
 
 	return hid_device_submit_report(ctrl_dev, REPORT_LEN, resp_buf);
+}
+
+int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
+				   size_t len)
+{
+	if (len > REPORT_LEN - REMAPPR_CONTROL_USB_EVENT_HDR_LEN) {
+		return -EMSGSIZE;
+	}
+	if (atomic_get(&iface_ready) == 0) {
+		return -EAGAIN;
+	}
+
+	evt_buf[0] = REMAPPR_CONTROL_USB_EVENT_TAG;
+	evt_buf[1] = event_id;
+	evt_buf[2] = (uint8_t)(len & 0xFF);
+	evt_buf[3] = (uint8_t)(len >> 8);
+	memcpy(evt_buf + REMAPPR_CONTROL_USB_EVENT_HDR_LEN, payload, len);
+	memset(evt_buf + REMAPPR_CONTROL_USB_EVENT_HDR_LEN + len, 0,
+	       REPORT_LEN - REMAPPR_CONTROL_USB_EVENT_HDR_LEN - len);
+
+	/* Fire-and-forget: if the endpoint is still busy the event is dropped
+	 * (telemetry is lossy by design, matching node_proto INPUT_EVENT). */
+	return hid_device_submit_report(ctrl_dev, REPORT_LEN, evt_buf);
 }

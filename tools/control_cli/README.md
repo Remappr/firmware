@@ -32,8 +32,16 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", MODE="0666"
 ```sh
 python3 control_cli.py info            # GET_DEVICE_INFO (proto, schema, fw, config)
 python3 control_cli.py schema          # GET_SCHEMA_VERSION
+python3 control_cli.py monitor         # stream live input events (Ctrl-C to stop)
 python3 control_cli.py push cfg.blob   # WRITE_BEGIN -> CHUNK* -> VALIDATE -> COMMIT
 python3 control_cli.py --pid 0x0001 info
+```
+
+`monitor` prints physical key activity as it happens — type on the node and:
+
+```
+  input  key     id=4    down src=0 seq=1 t=12345
+  input  key     id=4    up   src=0 seq=2 t=12361
 ```
 
 `info` output on a freshly flashed node (no stored config) looks like:
@@ -58,3 +66,19 @@ Each frame rides one 64-byte HID report (host pads/zero-fills). Config blobs are
 chunked by the protocol's `WRITE_CONFIG_CHUNK`, so larger-than-report payloads
 ride many reports. The blob itself is the binary TLV container produced by
 `tools/config_compiler` (the app encodes JSON → blob; the firmware decodes it).
+
+### Event stream (node → host)
+
+The node also pushes unsolicited **event frames** on the same IN endpoint — the
+live telemetry the app shows while a node is open. Byte 0 demuxes the two: a
+control response leads with the echoed command id (`0x01..0x7F`); an event frame
+leads with the tag `0xE0`:
+
+```
+event : u8 0xE0 | u8 event_id | u16 len | payload[len]
+```
+
+`event_id = 0x01` (INPUT) carries a 6-byte `node_proto` INPUT_EVENT record —
+the same wire format the 2.4 GHz dongle relay will forward, so the host decodes
+one layout on every transport. `request()` skips event frames while awaiting a
+response, so events never corrupt a command round-trip.

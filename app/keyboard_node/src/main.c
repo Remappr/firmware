@@ -205,8 +205,11 @@ static const struct remappr_keymap *load_stored_config(void)
 
 #include <remappr/control.h>
 #include <remappr/control_usb.h>
+#include <remappr/node_proto.h>
 
 #include <app_version.h>
+
+static uint32_t now_us(void); /* defined below; used by the event timestamp */
 
 static struct remappr_control control;
 
@@ -271,6 +274,30 @@ static void control_poll(void)
 			LOG_WRN("Control response submit failed (%d)", err);
 		}
 	}
+}
+
+/* Stream a live input event to the app (so it can show keys as they are pressed).
+ * Encoded as a node_proto INPUT_EVENT record, the same wire format the 2.4 GHz
+ * relay path will carry, so the host decodes one layout on every transport. */
+static void control_emit_input(uint16_t position, bool pressed)
+{
+	static uint8_t evt_seq;
+
+	struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_KEY,
+		.pressed = pressed,
+		.seq = (uint8_t)(evt_seq++ & 0x7U),
+		.src = 0U, /* local node */
+		.input_id = position,
+		.timestamp = (uint16_t)(now_us() >> 4), /* 16 µs ticks */
+	};
+	uint8_t rec[REMAPPR_INPUT_EVENT_LEN];
+
+	if (remappr_input_event_encode(&ev, rec) != REMAPPR_NP_OK) {
+		return;
+	}
+	(void)remappr_control_usb_send_event(REMAPPR_CONTROL_USB_EVT_INPUT, rec,
+					     sizeof(rec));
 }
 
 #endif /* CONFIG_REMAPPR_CONTROL_USB */
@@ -421,6 +448,10 @@ int main(void)
 					.time_us = now_us(),
 				};
 				(void)remappr_engine_post(&engine, &ev);
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+				/* Mirror the physical press to the app's live view. */
+				control_emit_input((uint16_t)pos, kb_evt.value != 0);
+#endif
 			}
 		}
 
