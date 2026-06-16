@@ -34,6 +34,15 @@
 		compatible = "gpio-kbd-matrix";
 		no-ghostkey-check;
 
+		/* Continuous scan: drive ONE column active at a time. The default
+		 * "interrupt" idle mode drives ALL columns active-high at once while
+		 * idle, which (with active-high cols + weak internal pull-down rows)
+		 * couples noise into the rows and generates a nonstop phantom-key
+		 * flood. Scan mode never sustains all-columns-high. poll-timeout-ms=0
+		 * is required by the driver for scan mode. */
+		idle-mode = "scan";
+		poll-timeout-ms = <0>;
+
 		/* col2row: rows are inputs (pull-down, active-high), columns are
 		 * the active-high strobe outputs — matches the ZMK source. */
 		row-gpios =
