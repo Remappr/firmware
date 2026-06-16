@@ -25,6 +25,18 @@ config REMAPPR_BLE
 	  so enable it per-board/snippet rather than in a shared prj.conf. The
 	  decision core is unit-tested and fuzzed on native_sim independently.
 
+config REMAPPR_BLE_CONTROL
+	bool "Remappr control protocol over a BLE GATT service"
+	depends on REMAPPR_BLE && REMAPPR_CONTROL && REMAPPR_CONFIG_STORE_FLASH
+	select REMAPPR_NODE_PROTO
+	help
+	  Carry the control protocol (REMAPPR_CONTROL) and its live event stream
+	  over a custom GATT service: a Write+Notify control characteristic and a
+	  Notify-only event characteristic. The wireless twin of REMAPPR_CONTROL_USB
+	  — same frames, so the host app speaks one protocol over USB or BLE. The
+	  host must negotiate an ATT MTU large enough for one frame (>= 67); the
+	  remappr-ble snippet raises CONFIG_BT_L2CAP_TX_MTU accordingly.
+
 if REMAPPR_BLE
 
 module = REMAPPR_BLE
