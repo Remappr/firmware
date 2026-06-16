@@ -119,10 +119,23 @@ static void ctrl_output_report(const struct device *dev, const uint16_t len,
 	(void)ctrl_set_report(dev, HID_REPORT_TYPE_OUTPUT, 0U, len, buf);
 }
 
+/* Providing this (even as a no-op) makes hid_device_submit_report() asynchronous:
+ * without it the USB-HID core blocks on k_sem_take(K_FOREVER) until the host
+ * reads the IN endpoint. Nothing on the host drains the live-event endpoint, so
+ * a blocking send would freeze the caller (the main loop) on the first event.
+ * The event stream is lossy by design, so completion needs no action here. */
+static void ctrl_input_report_done(const struct device *dev,
+				   const uint8_t *const report)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(report);
+}
+
 static struct hid_device_ops ctrl_ops = {
 	.iface_ready = ctrl_iface_ready,
 	.get_report = ctrl_get_report,
 	.set_report = ctrl_set_report,
+	.input_report_done = ctrl_input_report_done,
 	.output_report = ctrl_output_report,
 };
 

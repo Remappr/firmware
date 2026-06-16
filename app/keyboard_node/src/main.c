@@ -558,7 +558,7 @@ int main(void)
 			.effect = REMAPPR_RGB_RAINBOW,
 			.hue = 0U,
 			.sat = 255U,
-			.val = 128U,
+			.val = 24U, /* dim default — 14 WS2812 at full are bright/draw a lot */
 			.speed = 2U, /* ~5 s per full hue cycle (phase = dt*(speed+1)>>6) */
 		};
 
