@@ -22,6 +22,21 @@ static uint32_t epoch_at(const struct remappr_link *link, uint32_t local_us)
 	return local_us + link->epoch_offset;
 }
 
+/* True when @p epoch_now currently sits inside an @p owner tick. The service
+ * thread is woken on the first kernel tick at-or-after a slot boundary, so its
+ * epoch lands a few µs PAST the grid point — an exact "next_slot == epoch" test
+ * (which the unit tests satisfy by feeding perfectly aligned timestamps) never
+ * matches on real hardware, where now_us() floors to the ~30 µs kernel tick.
+ * Accept the whole tick window instead; the jitter is far below one tick. */
+static bool in_owner_slot(const struct remappr_link *link, uint32_t epoch_now,
+			  enum remappr_tdma_owner owner)
+{
+	const struct remappr_tdma_config *cfg = &link->cfg.tdma;
+	uint8_t tick = (uint8_t)((epoch_now / cfg->tick_us) % cfg->ticks);
+
+	return remappr_tdma_owner_of(cfg, tick) == owner;
+}
+
 static uint8_t channel_for_epoch(const struct remappr_link *link,
 				 uint32_t epoch_us)
 {
@@ -593,14 +608,11 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		}
 	}
 
-	/* At most one transmission per call (§15 slot discipline). */
-	uint32_t slot;
-
+	/* At most one transmission per call (§15 slot discipline). The owner of
+	 * the slot we currently sit in gates the TX — see in_owner_slot() for why
+	 * a "next slot starts exactly now" test cannot work on real hardware. */
 	if (link->pend_len > 0U && !link->pend_sent) {
-		if (remappr_tdma_next_slot(&link->cfg.tdma,
-					   REMAPPR_TDMA_CONTENTION, epoch_now,
-					   &slot) == REMAPPR_RP_OK &&
-		    slot == epoch_now) {
+		if (in_owner_slot(link, epoch_now, REMAPPR_TDMA_CONTENTION)) {
 			memcpy(out->tx, link->pend, link->pend_len);
 			out->tx_len = link->pend_len;
 			out->tx_pipe = link->pend_pipe;
@@ -611,10 +623,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		}
 	} else if (link->state == REMAPPR_LINK_LINKED &&
 		   input_due(link, now_us)) {
-		if (remappr_tdma_next_slot(&link->cfg.tdma, input_owner(link),
-					   epoch_now,
-					   &slot) == REMAPPR_RP_OK &&
-		    slot == epoch_now) {
+		if (in_owner_slot(link, epoch_now, input_owner(link))) {
 			int r = tx_input(link, now_us, out);
 
 			if (r < 0) {
