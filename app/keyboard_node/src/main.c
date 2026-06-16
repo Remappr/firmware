@@ -201,13 +201,23 @@ static const struct remappr_keymap *load_stored_config(void)
 	return &cfg_keymap;
 }
 
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#if defined(CONFIG_REMAPPR_CONTROL_USB) || defined(CONFIG_REMAPPR_BLE_CONTROL)
+#define REMAPPR_HAVE_CONTROL 1
+#endif
+
+#if defined(REMAPPR_HAVE_CONTROL)
 
 #include <remappr/control.h>
-#include <remappr/control_usb.h>
+#include <remappr/control_usb.h> /* event-frame constants, shared by all transports */
 #include <remappr/node_proto.h>
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+#include <remappr/ble_control.h>
+#endif
 
 #include <app_version.h>
+
+/* One frame cap serves every transport (USB report = BLE frame = 64 B). */
+#define CONTROL_FRAME_CAP 64
 
 static uint32_t now_us(void); /* defined below; used by the event timestamp */
 
@@ -230,9 +240,10 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	return 0;
 }
 
-/* Wire the control dispatch core to the vendor-HID transport. cfg_store is
- * already initialized by load_stored_config(); register the control interface
- * before remappr_hid_init() enables the shared usbd device. */
+/* Wire the control dispatch core to every compiled transport. cfg_store is
+ * already initialized by load_stored_config(); the USB interface must be
+ * registered before remappr_hid_init() enables the shared usbd device (the BLE
+ * GATT service is static, so it needs no setup here). */
 static void control_setup(void)
 {
 	static const struct remappr_device_info info = {
@@ -242,43 +253,62 @@ static void control_setup(void)
 		.fw_patch = APP_PATCHLEVEL,
 		.hw_rev = 0,
 	};
-	int err;
 
 	remappr_control_init(&control, &info, &cfg_store, control_activate,
 			     &engine);
 
-	err = remappr_control_usb_init();
-	if (err) {
-		LOG_ERR("Control USB transport init failed (%d)", err);
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	{
+		int err = remappr_control_usb_init();
+
+		if (err) {
+			LOG_ERR("Control USB transport init failed (%d)", err);
+		}
 	}
+#endif
 }
 
-/* Service one pending control request (non-blocking): dispatch it and reply. */
-static void control_poll(void)
+/* Dispatch one request from @p req/@p n and send the reply via @p send. */
+static void control_dispatch_one(const uint8_t *req, int n,
+				 int (*send)(const uint8_t *, size_t))
 {
-	uint8_t req[REMAPPR_CONTROL_USB_REPORT_LEN];
-	int n = remappr_control_usb_poll(req, sizeof(req));
-
-	if (n <= 0) {
-		return;
-	}
-
-	uint8_t resp[REMAPPR_CONTROL_USB_REPORT_LEN];
+	uint8_t resp[CONTROL_FRAME_CAP];
 	size_t rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
 					       sizeof(resp));
 
 	if (rlen > 0U) {
-		int err = remappr_control_usb_send(resp, rlen);
+		int err = send(resp, rlen);
 
-		if (err && err != -EAGAIN) {
-			LOG_WRN("Control response submit failed (%d)", err);
+		if (err && err != -EAGAIN && err != -ENOTCONN) {
+			LOG_WRN("Control response send failed (%d)", err);
 		}
 	}
 }
 
-/* Stream a live input event to the app (so it can show keys as they are pressed).
- * Encoded as a node_proto INPUT_EVENT record, the same wire format the 2.4 GHz
- * relay path will carry, so the host decodes one layout on every transport. */
+/* Service one pending control request per transport (non-blocking). */
+static void control_poll(void)
+{
+	uint8_t req[CONTROL_FRAME_CAP];
+	int n;
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	n = remappr_control_usb_poll(req, sizeof(req));
+	if (n > 0) {
+		control_dispatch_one(req, n, remappr_control_usb_send);
+	}
+#endif
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+	n = remappr_ble_control_poll(req, sizeof(req));
+	if (n > 0) {
+		control_dispatch_one(req, n, remappr_ble_control_send);
+	}
+#endif
+}
+
+/* Stream a live input event to the app (so it can show keys as they are pressed),
+ * fanned to every connected transport. Encoded as a node_proto INPUT_EVENT
+ * record — the same wire format the 2.4 GHz relay path carries — so the host
+ * decodes one layout on every transport. */
 static void control_emit_input(uint16_t position, bool pressed)
 {
 	static uint8_t evt_seq;
@@ -296,11 +326,17 @@ static void control_emit_input(uint16_t position, bool pressed)
 	if (remappr_input_event_encode(&ev, rec) != REMAPPR_NP_OK) {
 		return;
 	}
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
 	(void)remappr_control_usb_send_event(REMAPPR_CONTROL_USB_EVT_INPUT, rec,
 					     sizeof(rec));
+#endif
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+	(void)remappr_ble_control_send_event(REMAPPR_CONTROL_USB_EVT_INPUT, rec,
+					     sizeof(rec));
+#endif
 }
 
-#endif /* CONFIG_REMAPPR_CONTROL_USB */
+#endif /* REMAPPR_HAVE_CONTROL */
 
 #else
 
@@ -402,9 +438,10 @@ int main(void)
 	 * control core needs, and must precede the control transport. */
 	engine_setup();
 
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-	/* Register the vendor-HID control interface BEFORE remappr_hid_init()
-	 * enables the shared usbd device, so it enumerates with the keyboard. */
+#if defined(REMAPPR_HAVE_CONTROL)
+	/* Wire the control transports BEFORE remappr_hid_init() enables the shared
+	 * usbd device, so the vendor-HID control interface enumerates with the
+	 * keyboard (the BLE GATT service is static and needs no ordering). */
 	control_setup();
 #endif
 
@@ -448,7 +485,7 @@ int main(void)
 					.time_us = now_us(),
 				};
 				(void)remappr_engine_post(&engine, &ev);
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#if defined(REMAPPR_HAVE_CONTROL)
 				/* Mirror the physical press to the app's live view. */
 				control_emit_input((uint16_t)pos, kb_evt.value != 0);
 #endif
@@ -458,7 +495,7 @@ int main(void)
 		/* Drain the queue and fire any due deadlines. */
 		remappr_engine_pump(&engine, now_us());
 
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#if defined(REMAPPR_HAVE_CONTROL)
 		/* Service any app control request between events (same thread as
 		 * the engine, so a COMMIT can activate a keymap safely). */
 		control_poll();
