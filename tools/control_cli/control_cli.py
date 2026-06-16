@@ -45,6 +45,14 @@ CMD_WRITE_CONFIG_CHUNK = 0x11
 CMD_VALIDATE_CONFIG = 0x12
 CMD_COMMIT_CONFIG = 0x13
 
+# Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
+# control responses (which lead with the echoed command id, 0x01..0x7F).
+EVENT_TAG = 0xE0
+EVENT_HDR_LEN = 4
+EVT_INPUT = 0x01
+
+INPUT_KIND_NAMES = {0x0: "key", 0x1: "encoder", 0x2: "pointer"}
+
 STATUS_NAMES = {
     0: "OK",
     1: "ERR_CMD",
@@ -99,20 +107,32 @@ class Control:
         # hidapi: prepend report ID 0 (the descriptor has no report ID).
         self._dev.write(b"\x00" + frame)
 
-        resp = self._dev.read(REPORT_LEN, timeout_ms=1000)
-        if not resp:
-            raise ControlError(f"no response to cmd 0x{cmd:02x} (timeout)")
-        resp = bytes(resp)
-        if len(resp) < RESP_HDR_LEN:
-            raise ControlError(f"short response ({len(resp)} B)")
+        # Unsolicited event frames may interleave; skip them until the response
+        # to this request (matching cmd + seq) arrives.
+        for _ in range(64):
+            resp = self._dev.read(REPORT_LEN, timeout_ms=1000)
+            if not resp:
+                raise ControlError(f"no response to cmd 0x{cmd:02x} (timeout)")
+            resp = bytes(resp)
+            if resp[0] == EVENT_TAG:
+                continue
+            if len(resp) < RESP_HDR_LEN:
+                raise ControlError(f"short response ({len(resp)} B)")
 
-        r_cmd, r_seq, status, _pad, dlen = struct.unpack("<BBBBH", resp[:RESP_HDR_LEN])
-        if r_cmd != cmd or r_seq != self._seq:
-            raise ControlError(
-                f"response mismatch: sent cmd 0x{cmd:02x} seq {self._seq}, "
-                f"got cmd 0x{r_cmd:02x} seq {r_seq}"
-            )
-        return status, resp[RESP_HDR_LEN:RESP_HDR_LEN + dlen]
+            r_cmd, r_seq, status, _pad, dlen = struct.unpack(
+                "<BBBBH", resp[:RESP_HDR_LEN])
+            if r_cmd != cmd or r_seq != self._seq:
+                raise ControlError(
+                    f"response mismatch: sent cmd 0x{cmd:02x} seq {self._seq}, "
+                    f"got cmd 0x{r_cmd:02x} seq {r_seq}"
+                )
+            return status, resp[RESP_HDR_LEN:RESP_HDR_LEN + dlen]
+
+        raise ControlError(f"only event frames received for cmd 0x{cmd:02x}")
+
+    def read_report(self, timeout_ms: int = 1000) -> bytes:
+        """Read one raw HID report (response or event), or b'' on timeout."""
+        return bytes(self._dev.read(REPORT_LEN, timeout_ms=timeout_ms))
 
     def expect_ok(self, cmd: int, arg: bytes = b"") -> bytes:
         status, data = self.request(cmd, arg)
@@ -144,6 +164,48 @@ def cmd_schema(ctrl: Control) -> None:
     print(f"  schema version: {schema}")
 
 
+def decode_input_event(rec: bytes) -> dict:
+    """Decode a 6-byte node_proto INPUT_EVENT record (see lib/node_proto)."""
+    if len(rec) < 6:
+        raise ControlError(f"input event record too short ({len(rec)} B)")
+    b0 = rec[0]
+    return {
+        "kind": b0 >> 4,
+        "pressed": bool(b0 & 0x08),
+        "seq": b0 & 0x07,
+        "src": rec[1],
+        "input_id": rec[2] | (rec[3] << 8),
+        "timestamp": rec[4] | (rec[5] << 8),
+    }
+
+
+def print_event(report: bytes) -> None:
+    """Pretty-print one event frame (tag | event_id | u16 len | payload)."""
+    if len(report) < EVENT_HDR_LEN:
+        return
+    event_id, length = report[1], report[2] | (report[3] << 8)
+    payload = report[EVENT_HDR_LEN:EVENT_HDR_LEN + length]
+    if event_id == EVT_INPUT:
+        ev = decode_input_event(payload)
+        kind = INPUT_KIND_NAMES.get(ev["kind"], f"0x{ev['kind']:x}")
+        edge = "down" if ev["pressed"] else "up  "
+        print(f"  input  {kind:<7} id={ev['input_id']:<4} {edge} "
+              f"src={ev['src']} seq={ev['seq']} t={ev['timestamp']}")
+    else:
+        print(f"  event  id=0x{event_id:02x} ({length} B): {payload.hex()}")
+
+
+def cmd_monitor(ctrl: Control) -> None:
+    print("  monitoring input events (Ctrl-C to stop)...")
+    try:
+        while True:
+            report = ctrl.read_report(timeout_ms=1000)
+            if report and report[0] == EVENT_TAG:
+                print_event(report)
+    except KeyboardInterrupt:
+        print("\n  stopped")
+
+
 def cmd_push(ctrl: Control, blob_path: str) -> None:
     with open(blob_path, "rb") as f:
         blob = f.read()
@@ -166,6 +228,7 @@ def main() -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info", help="GET_DEVICE_INFO")
     sub.add_parser("schema", help="GET_SCHEMA_VERSION")
+    sub.add_parser("monitor", help="stream live input events (Ctrl-C to stop)")
     push = sub.add_parser("push", help="write + validate + commit a config blob")
     push.add_argument("blob", help="path to a binary config blob")
     args = p.parse_args()
@@ -176,6 +239,8 @@ def main() -> int:
                 cmd_info(ctrl)
             elif args.cmd == "schema":
                 cmd_schema(ctrl)
+            elif args.cmd == "monitor":
+                cmd_monitor(ctrl)
             elif args.cmd == "push":
                 cmd_push(ctrl, args.blob)
     except (ControlError, OSError) as e:

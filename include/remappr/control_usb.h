@@ -31,6 +31,26 @@ extern "C" {
  * report; larger payloads (config blobs) ride the protocol's own chunking. */
 #define REMAPPR_CONTROL_USB_REPORT_LEN 64
 
+/*
+ * Two frame kinds share the IN endpoint, told apart by the leading byte:
+ *   - control responses start with the echoed command id (0x01..0x7F);
+ *   - unsolicited event frames start with the event tag below.
+ * 0xE0 cannot collide with any command id, so the host demuxes on byte 0.
+ *
+ * Event frame layout (little-endian), zero-padded to the report size:
+ *   u8 tag(=0xE0) | u8 event_id | u16 len | payload[len]
+ */
+#define REMAPPR_CONTROL_USB_EVENT_TAG 0xE0
+#define REMAPPR_CONTROL_USB_EVENT_HDR_LEN 4
+
+/** Event ids carried by an event frame. */
+enum remappr_control_usb_event_id {
+	/* Live input activity: payload is a 6-byte node_proto INPUT_EVENT record
+	 * (remappr_input_event_encode), so the same event survives the dongle's
+	 * 2.4 GHz relay path unchanged. */
+	REMAPPR_CONTROL_USB_EVT_INPUT = 0x01,
+};
+
 /**
  * Register the vendor-HID control interface (and its request queue). Must be
  * called BEFORE remappr_hid_init() — which initializes and enables the shared
@@ -54,6 +74,17 @@ int remappr_control_usb_poll(uint8_t *req, size_t cap);
  * interface yet, or another negative errno from the HID stack.
  */
 int remappr_control_usb_send(const uint8_t *resp, size_t len);
+
+/**
+ * Push an unsolicited event frame (tag | @p event_id | len | @p payload) as a
+ * HID Input report. Fire-and-forget telemetry: callers ignore the return.
+ *
+ * @return 0 on success, -EAGAIN if the interface is not ready or the endpoint
+ *         is busy (the event is dropped), -EMSGSIZE if the payload is too large,
+ *         or another negative errno from the HID stack.
+ */
+int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
+				   size_t len);
 
 #ifdef __cplusplus
 }

@@ -4,6 +4,7 @@
 config REMAPPR_CONTROL_USB
 	bool "Remappr control protocol over a vendor HID interface"
 	depends on REMAPPR_CONTROL && REMAPPR_HID && REMAPPR_CONFIG_STORE_FLASH
+	select REMAPPR_NODE_PROTO
 	help
 	  Carry the control protocol (REMAPPR_CONTROL) over a second usbd HID
 	  device (vendor usage page 0xFF00, 64-byte in/out reports). Driverless on
