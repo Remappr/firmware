@@ -1,10 +1,12 @@
 /*
  * Remappr dongle status LEDs (see led.h).
  *
- * Heartbeat runs off a k_timer so it keeps blinking regardless of what the
- * single-threaded receiver loop is doing — a frozen loop with a live blink
- * still tells you "powered, scheduler alive", which is exactly the bench
- * question. The RGB channels are driven directly by the loop's state changes.
+ * The link LED (LD1) runs off a k_timer so it keeps blinking regardless of what
+ * the single-threaded receiver loop is doing. The receiver loop pushes the
+ * current link state via remappr_dongle_led_link(): linked -> the timer forces
+ * the LED solid ON, unlinked -> it toggles (~1 Hz blink), which also doubles as
+ * a "powered, scheduler alive" sign. The RGB channels are driven directly by
+ * the loop's pairing/bond state changes.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -14,29 +16,38 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 
-/* LD1 = single green LED (heartbeat). LD2 = RGB; only the green (bonded flash)
- * and blue (pairing window) channels are used. Aliases come from the
+/* LD1 = single green LED (link status). LD2 = RGB; only the green (bonded
+ * flash) and blue (pairing window) channels are used. Aliases come from the
  * nrf52840dongle board devicetree. */
-#define HEARTBEAT_NODE  DT_ALIAS(led0)
+#define LINK_NODE       DT_ALIAS(led0)
 #define RGB_GREEN_NODE  DT_ALIAS(led2)
 #define RGB_BLUE_NODE   DT_ALIAS(led3)
 
-static const struct gpio_dt_spec heartbeat =
-	GPIO_DT_SPEC_GET_OR(HEARTBEAT_NODE, gpios, {0});
+static const struct gpio_dt_spec link_led =
+	GPIO_DT_SPEC_GET_OR(LINK_NODE, gpios, {0});
 static const struct gpio_dt_spec rgb_green =
 	GPIO_DT_SPEC_GET_OR(RGB_GREEN_NODE, gpios, {0});
 static const struct gpio_dt_spec rgb_blue =
 	GPIO_DT_SPEC_GET_OR(RGB_BLUE_NODE, gpios, {0});
 
-#define HEARTBEAT_PERIOD_MS 500
-#define BOND_FLASH_MS       1500
+#define LINK_BLINK_PERIOD_MS 500
+#define BOND_FLASH_MS        1500
 
-static void heartbeat_expiry(struct k_timer *t)
+/* Set by the receiver loop, read by the timer ISR. Single aligned bool ->
+ * tearing-free on this target. */
+static volatile bool link_up;
+
+static void link_blink_expiry(struct k_timer *t)
 {
 	ARG_UNUSED(t);
 
-	if (heartbeat.port != NULL) {
-		(void)gpio_pin_toggle_dt(&heartbeat);
+	if (link_led.port == NULL) {
+		return;
+	}
+	if (link_up) {
+		(void)gpio_pin_set_dt(&link_led, 1); /* linked -> solid ON */
+	} else {
+		(void)gpio_pin_toggle_dt(&link_led); /* searching -> blink */
 	}
 }
 
@@ -49,7 +60,7 @@ static void bond_flash_expiry(struct k_timer *t)
 	}
 }
 
-K_TIMER_DEFINE(heartbeat_timer, heartbeat_expiry, NULL);
+K_TIMER_DEFINE(link_timer, link_blink_expiry, NULL);
 K_TIMER_DEFINE(bond_flash_timer, bond_flash_expiry, NULL);
 
 static void configure(const struct gpio_dt_spec *led)
@@ -62,14 +73,19 @@ static void configure(const struct gpio_dt_spec *led)
 
 void remappr_dongle_led_init(void)
 {
-	configure(&heartbeat);
+	configure(&link_led);
 	configure(&rgb_green);
 	configure(&rgb_blue);
 
-	if (heartbeat.port != NULL) {
-		k_timer_start(&heartbeat_timer, K_MSEC(HEARTBEAT_PERIOD_MS),
-			      K_MSEC(HEARTBEAT_PERIOD_MS));
+	if (link_led.port != NULL) {
+		k_timer_start(&link_timer, K_MSEC(LINK_BLINK_PERIOD_MS),
+			      K_MSEC(LINK_BLINK_PERIOD_MS));
 	}
+}
+
+void remappr_dongle_led_link(bool linked)
+{
+	link_up = linked;
 }
 
 void remappr_dongle_led_pairing(bool open)
