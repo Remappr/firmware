@@ -1,0 +1,6 @@
+# nrf52840_test — Wolffyx custom 14-key macropad (4x4 matrix + WS2812 underglow).
+# Ported from the external-firmware shield of the same name (github.com/Wolffyx/nrf52840_test).
+# SPDX-License-Identifier: Apache-2.0
+
+config SHIELD_NRF52840_TEST
+	def_bool $(shields_list_contains,nrf52840_test)
