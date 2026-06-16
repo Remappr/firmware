@@ -1,48 +1,67 @@
 /*
- * Remappr RGB LED service (§7, M10b) — drives the pure lib/rgb renderer onto a
- * real LED strip over the node-bus downstream CONTROL plane.
+ * Remappr RGB LED service (§7, M10b; per-key RGB §7/M12.5) — drives the pure
+ * lib/rgb renderer onto real LEDs through a pluggable output backend.
  *
- * The main calls remappr_rgb_led_set(): the state is stamped with the §9 cluster
- * clock and flooded as one RGB_SYNC verb. Every node's control sink latches it,
- * and a periodic work item renders each pixel from the shared (state, cluster
- * time) so the whole cluster stays in phase — no per-pixel streaming on the bus.
+ * A periodic work item renders each pixel and pushes it to the bound backend
+ * (addressable strip or RGB controller IC — see rgb_be_*.c). Two render modes:
  *
- * The chosen `remappr,led-strip` device is optional: a stripless node (or
- * native_sim) still latches state and runs the render math, it just skips the
- * hardware push, keeping the path unit-testable.
+ *   - per-key static map: when a map is installed (decoded from the config
+ *     blob's TBL_RGB), each LED takes its authored color for the active layer,
+ *     scaled by master brightness. The map is LOCAL — nothing is flooded.
+ *   - synced effect: otherwise the cluster-synced effect state (§7) is rendered
+ *     against the shared clock. With REMAPPR_RGB_LED_SYNC the state arrives or
+ *     is flooded over the node bus; standalone it is driven locally off uptime.
+ *
+ * With no device bound (native_sim / headless node) the render math still runs;
+ * only the backend push is skipped, keeping the path unit-testable.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <zephyr/kernel.h>
-#include <zephyr/device.h>
-#include <zephyr/drivers/led_strip.h>
-#include <zephyr/sys/util.h>
 #include <zephyr/logging/log.h>
 
 #include <remappr/rgb_led.h>
 #include <remappr/rgb.h>
+
+#if defined(CONFIG_REMAPPR_RGB_LED_SYNC)
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
+#endif
 
 LOG_MODULE_REGISTER(remappr_rgb_led, CONFIG_REMAPPR_RGB_LED_LOG_LEVEL);
 
-/* Latched cluster RGB state — written by the control sink / set(), read by the
- * render work. Both run in thread context but on different threads, so guard the
- * struct with a spinlock (copies are tiny). */
-static struct k_spinlock        rgb_lock;
-static struct remappr_rgb_sync  rgb_state;
-static bool                     rgb_have;
-static bool                     rgb_inited;
+/* Shared state, written by set()/the control sink/the per-key setters, read by
+ * the render work. Tiny copies under a spinlock. */
+static struct k_spinlock rgb_lock;
 
-/* Chosen LED strip, NULL when absent / not ready (stripless node, native_sim). */
-static const struct device     *rgb_strip;
-static uint16_t                 rgb_count;
-static struct led_rgb           rgb_pixels[CONFIG_REMAPPR_RGB_LED_MAX];
+/* Synced effect state. */
+static struct remappr_rgb_sync rgb_state;
+static bool                    rgb_have;
 
-static struct k_work_delayable  rgb_dwork;
+/* Per-key static map (NULL => render the effect instead). */
+static const struct remappr_rgb_keymap *rgb_keymap;
+static uint8_t                          rgb_layer;
+static uint8_t                          rgb_master = 255U;
 
-/* ---- RGB_SYNC control-verb sink (§7) ------------------------------------- */
+static bool rgb_inited;
+
+/* Bound output backend + its reported LED count, and the render scratch. */
+static const struct remappr_rgb_backend *rgb_be;
+static uint16_t          rgb_count;
+static struct remappr_rgb rgb_pixels[CONFIG_REMAPPR_RGB_LED_MAX];
+
+static struct k_work_delayable rgb_dwork;
+
+/* Shared clock: cluster time when synced, local uptime standalone. */
+static uint32_t rgb_now_ms(void)
+{
+#if defined(CONFIG_REMAPPR_RGB_LED_SYNC)
+	return remappr_node_bus_cluster_now_ms();
+#else
+	return k_uptime_get_32();
+#endif
+}
 
 static void rgb_latch(const struct remappr_rgb_sync *s)
 {
@@ -53,6 +72,9 @@ static void rgb_latch(const struct remappr_rgb_sync *s)
 	k_spin_unlock(&rgb_lock, key);
 }
 
+#if defined(CONFIG_REMAPPR_RGB_LED_SYNC)
+/* ---- RGB_SYNC control-verb sink (§7) ------------------------------------- */
+
 static void rgb_on_control(const struct remappr_ctrl_header *h,
 			   const uint8_t *payload, void *user)
 {
@@ -60,7 +82,6 @@ static void rgb_on_control(const struct remappr_ctrl_header *h,
 
 	ARG_UNUSED(user);
 
-	/* Registered for REMAPPR_PKT_RGB_SYNC only; guard the body shape. */
 	if (payload == NULL || h->len != REMAPPR_RGB_SYNC_LEN) {
 		return;
 	}
@@ -70,27 +91,46 @@ static void rgb_on_control(const struct remappr_ctrl_header *h,
 	}
 	rgb_latch(&s);
 }
+#endif /* CONFIG_REMAPPR_RGB_LED_SYNC */
 
 /* ---- periodic render ----------------------------------------------------- */
 
 static void rgb_render_work(struct k_work *w)
 {
+	const struct remappr_rgb_keymap *km;
 	struct remappr_rgb_sync s;
+	uint8_t layer, master;
+	bool have;
 
 	ARG_UNUSED(w);
 
-	if (remappr_rgb_led_current(&s) && rgb_strip != NULL && rgb_count > 0) {
-		uint32_t now = remappr_node_bus_cluster_now_ms();
+	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
 
-		for (uint16_t i = 0; i < rgb_count; i++) {
-			struct remappr_rgb c =
-				remappr_rgb_render(&s, i, rgb_count, now);
+	km = rgb_keymap;
+	layer = rgb_layer;
+	master = rgb_master;
+	s = rgb_state;
+	have = rgb_have;
+	k_spin_unlock(&rgb_lock, key);
 
-			rgb_pixels[i].r = c.r;
-			rgb_pixels[i].g = c.g;
-			rgb_pixels[i].b = c.b;
+	if (rgb_be != NULL && rgb_count > 0U) {
+		if (km != NULL && km->colors != NULL) {
+			/* Per-key: each LED renders its authored color (1:1 LED
+			 * index = key position) for the active layer. */
+			for (uint16_t i = 0; i < rgb_count; i++) {
+				rgb_pixels[i] = remappr_rgb_keymap_render(
+					km, layer, i, master);
+			}
+			(void)rgb_be->update(rgb_pixels, rgb_count);
+		} else if (have) {
+			uint32_t now = rgb_now_ms();
+
+			for (uint16_t i = 0; i < rgb_count; i++) {
+				rgb_pixels[i] = remappr_rgb_render(&s, i,
+								   rgb_count, now);
+			}
+			(void)rgb_be->update(rgb_pixels, rgb_count);
 		}
-		(void)led_strip_update_rgb(rgb_strip, rgb_pixels, rgb_count);
 	}
 
 	k_work_reschedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));
@@ -100,29 +140,38 @@ static void rgb_render_work(struct k_work *w)
 
 int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 {
-	struct remappr_rgb_sync local;
-	uint8_t body[REMAPPR_RGB_SYNC_LEN];
-	int n;
-
 	if (s == NULL || s->effect >= REMAPPR_RGB_EFFECT_COUNT) {
 		return -EINVAL;
 	}
 
-	/* The originator owns the epoch: stamp it on the shared clock so every
-	 * node phases the effect against the same origin (§7/§9). */
-	local = *s;
-	local.epoch_ms = remappr_node_bus_cluster_now_ms();
+#if defined(CONFIG_REMAPPR_RGB_LED_SYNC)
+	{
+		struct remappr_rgb_sync local = *s;
+		uint8_t body[REMAPPR_RGB_SYNC_LEN];
+		int n;
 
-	n = remappr_rgb_sync_encode(&local, body);
-	if (n < 0) {
-		return n;
+		/* The originator owns the epoch: stamp it on the shared clock so
+		 * every node phases the effect against the same origin (§7/§9). */
+		local.epoch_ms = remappr_node_bus_cluster_now_ms();
+		n = remappr_rgb_sync_encode(&local, body);
+		if (n < 0) {
+			return n;
+		}
+		/* Flood downstream; send_control also delivers to our own sink. */
+		return remappr_node_bus_send_control(REMAPPR_PKT_RGB_SYNC,
+						     REMAPPR_CTRL_BROADCAST, body,
+						     REMAPPR_RGB_SYNC_LEN);
 	}
+#else
+	/* Standalone: stamp the local clock and latch directly. */
+	{
+		struct remappr_rgb_sync local = *s;
 
-	/* Flood it downstream; send_control also delivers to our own sink, which
-	 * latches the state for this node's strip. */
-	return remappr_node_bus_send_control(REMAPPR_PKT_RGB_SYNC,
-					     REMAPPR_CTRL_BROADCAST, body,
-					     REMAPPR_RGB_SYNC_LEN);
+		local.epoch_ms = k_uptime_get_32();
+		rgb_latch(&local);
+		return 0;
+	}
+#endif
 }
 
 bool remappr_rgb_led_current(struct remappr_rgb_sync *out)
@@ -137,31 +186,55 @@ bool remappr_rgb_led_current(struct remappr_rgb_sync *out)
 	return have;
 }
 
+void remappr_rgb_led_set_keymap(const struct remappr_rgb_keymap *km)
+{
+	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
+
+	rgb_keymap = km;
+	k_spin_unlock(&rgb_lock, key);
+}
+
+void remappr_rgb_led_set_layer(uint8_t layer)
+{
+	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
+
+	rgb_layer = layer;
+	k_spin_unlock(&rgb_lock, key);
+}
+
+void remappr_rgb_led_set_brightness(uint8_t val)
+{
+	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
+
+	rgb_master = val;
+	k_spin_unlock(&rgb_lock, key);
+}
+
 int remappr_rgb_led_init(void)
 {
 	if (rgb_inited) {
 		return 0;
 	}
 
+#if defined(CONFIG_REMAPPR_RGB_LED_SYNC)
 	(void)remappr_node_bus_add_control_handler(REMAPPR_PKT_RGB_SYNC,
 						   rgb_on_control, NULL);
-
-#if DT_HAS_CHOSEN(remappr_led_strip)
-	rgb_strip = DEVICE_DT_GET(DT_CHOSEN(remappr_led_strip));
-	if (!device_is_ready(rgb_strip)) {
-		LOG_WRN("chosen remappr,led-strip not ready — render disabled");
-		rgb_strip = NULL;
-	} else {
-		size_t len = led_strip_length(rgb_strip);
-
-		rgb_count = (len > 0 && len < CONFIG_REMAPPR_RGB_LED_MAX)
-				    ? (uint16_t)len
-				    : CONFIG_REMAPPR_RGB_LED_MAX;
-		LOG_INF("RGB strip %s, %u px", rgb_strip->name, rgb_count);
-	}
-#else
-	LOG_INF("no chosen remappr,led-strip — state-only (render disabled)");
 #endif
+
+	rgb_be = remappr_rgb_backend();
+
+	int n = rgb_be->probe();
+
+	if (n > 0) {
+		rgb_count = (n < CONFIG_REMAPPR_RGB_LED_MAX)
+				    ? (uint16_t)n
+				    : CONFIG_REMAPPR_RGB_LED_MAX;
+		LOG_INF("RGB backend %s, %u LEDs", rgb_be->name, rgb_count);
+	} else {
+		rgb_count = 0U;
+		LOG_INF("RGB backend %s not ready — render disabled (state-only)",
+			rgb_be->name);
+	}
 
 	k_work_init_delayable(&rgb_dwork, rgb_render_work);
 	k_work_reschedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));

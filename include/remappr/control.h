@@ -42,6 +42,10 @@ extern "C" {
 enum remappr_control_cmd {
 	REMAPPR_CMD_GET_DEVICE_INFO    = 0x01,
 	REMAPPR_CMD_GET_SCHEMA_VERSION = 0x02,
+	/* Feature-capability bitmask (enum remappr_control_cap) so the app can
+	 * discover which optional verbs this node actually serves before using
+	 * them. Always available; reflects which handlers are wired. */
+	REMAPPR_CMD_GET_CAPABILITIES   = 0x03, /* data: u32 cap bitmask (LE) */
 	REMAPPR_CMD_WRITE_CONFIG_BEGIN = 0x10,
 	REMAPPR_CMD_WRITE_CONFIG_CHUNK = 0x11,
 	REMAPPR_CMD_VALIDATE_CONFIG    = 0x12,
@@ -60,7 +64,27 @@ enum remappr_control_cmd {
 	 * via remappr_control_set_rgb_handler(); otherwise reports ERR_CMD. The
 	 * firmware owns the epoch clock, so the app sends only the effect state. */
 	REMAPPR_CMD_SET_RGB            = 0x30, /* arg: effect,hue,sat,val,speed */
+
+	/* Runtime layer control (§28, M12.4). Available only when layer ops are
+	 * wired via remappr_control_set_layer_ops(); otherwise report ERR_CMD.
+	 * Layers/macros/encoders are otherwise carried in the config blob — these
+	 * verbs are the live, app-driven layer switch the engine supports now. */
+	REMAPPR_CMD_SET_BASE_LAYER     = 0x40, /* arg: u8 layer index */
+	REMAPPR_CMD_GET_LAYER_STATE    = 0x41, /* data: u8 base,active,count */
 };
+
+/** Feature-capability bits reported by GET_CAPABILITIES (append only). These
+ *  are control-verb capabilities, distinct from the node-bus HELLO caps
+ *  (enum remappr_node_cap). */
+enum remappr_control_cap {
+	REMAPPR_CTRL_CAP_CONFIG   = 1u << 0, /* config read/write/commit (always) */
+	REMAPPR_CTRL_CAP_PROFILES = 1u << 1, /* BLE profile slots wired           */
+	REMAPPR_CTRL_CAP_RGB      = 1u << 2, /* SET_RGB handler wired             */
+	REMAPPR_CTRL_CAP_LAYERS   = 1u << 3, /* runtime layer ops wired           */
+};
+
+/** GET_LAYER_STATE data length: base + active + count. */
+#define REMAPPR_CONTROL_LAYER_STATE_LEN 3
 
 /** SET_RGB argument length: effect + hue + sat + val + speed. */
 #define REMAPPR_CONTROL_SET_RGB_ARGLEN 5
@@ -109,6 +133,18 @@ typedef void (*remappr_control_profile_action_fn)(void *user, uint32_t action);
 typedef int (*remappr_control_rgb_fn)(void *user, uint8_t effect, uint8_t hue,
 				      uint8_t sat, uint8_t val, uint8_t speed);
 
+/**
+ * Runtime layer control ops (§28). @p set_base switches the base layer and
+ * returns 0 on success, non-zero for an out-of-range layer (-> ERR_ARG).
+ * @p get_state reports the base layer, the effective active layer, and the
+ * total layer count. Both run on the dispatch thread (the engine's thread).
+ */
+struct remappr_control_layer_ops {
+	int  (*set_base)(void *user, uint8_t layer);
+	void (*get_state)(void *user, uint8_t *base, uint8_t *active,
+			  uint8_t *count);
+};
+
 struct remappr_control {
 	struct remappr_device_info  info;
 	struct remappr_config_store *store;
@@ -125,6 +161,11 @@ struct remappr_control {
 	 * remappr_control_set_rgb_handler(); SET_RGB then reports ERR_CMD. */
 	remappr_control_rgb_fn  rgb;
 	void                   *rgb_user;
+
+	/* Optional runtime layer ops (§28). NULL until wired via
+	 * remappr_control_set_layer_ops(); the layer verbs then report ERR_CMD. */
+	const struct remappr_control_layer_ops *layer_ops;
+	void                                   *layer_user;
 };
 
 void remappr_control_init(struct remappr_control *c,
@@ -151,6 +192,16 @@ void remappr_control_set_profiles(struct remappr_control *c,
  */
 void remappr_control_set_rgb_handler(struct remappr_control *c,
 				     remappr_control_rgb_fn fn, void *user);
+
+/**
+ * Wire runtime layer ops (§28) into the control core, enabling the
+ * SET_BASE_LAYER / GET_LAYER_STATE commands and the LAYERS capability bit.
+ * @p ops must outlive the control core. Pass @p ops = NULL to disable the
+ * commands again (they then report ERR_CMD).
+ */
+void remappr_control_set_layer_ops(struct remappr_control *c,
+				   const struct remappr_control_layer_ops *ops,
+				   void *user);
 
 /**
  * Dispatch one request frame and build one response frame into @p resp.

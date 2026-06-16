@@ -78,6 +78,14 @@ void remappr_control_set_rgb_handler(struct remappr_control *c,
 	c->rgb_user = user;
 }
 
+void remappr_control_set_layer_ops(struct remappr_control *c,
+				   const struct remappr_control_layer_ops *ops,
+				   void *user)
+{
+	c->layer_ops = ops;
+	c->layer_user = user;
+}
+
 /* Handlers write payload into `data` (capacity dcap), returning data length via
  * *dlen and a status via the return value. */
 
@@ -249,6 +257,64 @@ static uint8_t h_set_rgb(struct remappr_control *c, const uint8_t *arg,
 	return REMAPPR_CTRL_OK;
 }
 
+/* GET_CAPABILITIES: a u32 bitmask of the optional verbs this node serves, so
+ * the app probes once instead of trial-and-erroring each command. CONFIG is
+ * always set (the store is mandatory); the rest mirror the wired handlers. */
+static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
+			      size_t dcap, uint16_t *dlen)
+{
+	uint32_t caps = REMAPPR_CTRL_CAP_CONFIG;
+
+	if (c->profiles != NULL) {
+		caps |= REMAPPR_CTRL_CAP_PROFILES;
+	}
+	if (c->rgb != NULL) {
+		caps |= REMAPPR_CTRL_CAP_RGB;
+	}
+	if (c->layer_ops != NULL) {
+		caps |= REMAPPR_CTRL_CAP_LAYERS;
+	}
+
+	if (dcap < 4) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	wr_u32(data, caps);
+	*dlen = 4;
+	return REMAPPR_CTRL_OK;
+}
+
+/* SET_BASE_LAYER: arg[0] = layer index. Forward to the wired engine op; an
+ * out-of-range layer comes back non-zero and maps to ERR_ARG. */
+static uint8_t h_set_base_layer(struct remappr_control *c, const uint8_t *arg,
+				uint16_t arg_len)
+{
+	if (c->layer_ops == NULL || c->layer_ops->set_base == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < 1) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (c->layer_ops->set_base(c->layer_user, arg[0]) != 0) {
+		return REMAPPR_CTRL_ERR_ARG; /* out-of-range layer */
+	}
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_LAYER_STATE data: u8 base | u8 active | u8 count. */
+static uint8_t h_layer_state(struct remappr_control *c, uint8_t *data,
+			     size_t dcap, uint16_t *dlen)
+{
+	if (c->layer_ops == NULL || c->layer_ops->get_state == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (dcap < REMAPPR_CONTROL_LAYER_STATE_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	c->layer_ops->get_state(c->layer_user, &data[0], &data[1], &data[2]);
+	*dlen = REMAPPR_CONTROL_LAYER_STATE_LEN;
+	return REMAPPR_CTRL_OK;
+}
+
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap)
 {
@@ -314,8 +380,17 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		status = h_profile_op(c, cmd, arg, arg_len);
 		break;
 #endif
+	case REMAPPR_CMD_GET_CAPABILITIES:
+		status = h_capabilities(c, data, dcap, &dlen);
+		break;
 	case REMAPPR_CMD_SET_RGB:
 		status = h_set_rgb(c, arg, arg_len);
+		break;
+	case REMAPPR_CMD_SET_BASE_LAYER:
+		status = h_set_base_layer(c, arg, arg_len);
+		break;
+	case REMAPPR_CMD_GET_LAYER_STATE:
+		status = h_layer_state(c, data, dcap, &dlen);
 		break;
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;

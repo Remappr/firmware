@@ -201,6 +201,46 @@ static const struct remappr_keymap *load_stored_config(void)
 	return &cfg_keymap;
 }
 
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include <remappr/rgb_led.h>
+
+/* Per-key RGB map decoded from the active config blob's TBL_RGB (§7/M12.5).
+ * Colors are local to this node — no flood — so the LED service just renders
+ * them for the engine's active layer. */
+static struct remappr_rgb         rgb_colors[ARRAY_SIZE(cfg_cells)];
+static struct remappr_rgb_keymap  rgb_map;
+static uint8_t                    rgb_last_layer;
+
+static void rgb_apply_blob(const uint8_t *blob, size_t len)
+{
+	if (remappr_config_decode_rgb(blob, len, rgb_colors,
+				      ARRAY_SIZE(rgb_colors), &rgb_map) ==
+		    REMAPPR_CONFIG_OK &&
+	    rgb_map.colors != NULL) {
+		remappr_rgb_led_set_keymap(&rgb_map);
+		LOG_INF("Per-key RGB map active (%u layers x %u keys)",
+			rgb_map.num_layers, rgb_map.num_positions);
+	} else {
+		/* No per-key table (or decode failed): fall back to effects. */
+		remappr_rgb_led_set_keymap(NULL);
+	}
+}
+
+/* Apply whatever per-key map the currently-active stored blob carries. */
+static void rgb_apply_from_store(void)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	if (remappr_config_store_active(&cfg_store, &buf, &len) ==
+	    REMAPPR_STORE_OK) {
+		rgb_apply_blob(buf, len);
+	} else {
+		remappr_rgb_led_set_keymap(NULL);
+	}
+}
+#endif /* CONFIG_REMAPPR_RGB_LED */
+
 #if defined(CONFIG_REMAPPR_CONTROL_USB) || defined(CONFIG_REMAPPR_BLE_CONTROL)
 #define REMAPPR_HAVE_CONTROL 1
 #endif
@@ -235,10 +275,39 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 		return -1;
 	}
 	remappr_engine_set_keymap(e, &cfg_keymap);
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	/* Re-decode the per-key RGB map from the same freshly-committed blob. */
+	rgb_apply_blob(blob, len);
+#endif
 	LOG_INF("Activated app-pushed config (engine gen %u)",
 		remappr_engine_generation(e));
 	return 0;
 }
+
+/* Runtime layer ops (§28, M12.4): the app switches the base layer and reads the
+ * live layer state straight off the one engine instance. Runs on the main loop
+ * thread (where dispatch happens), so the engine's single-thread contract holds. */
+static int control_layer_set_base(void *user, uint8_t layer)
+{
+	struct remappr_engine *e = user;
+
+	return remappr_engine_set_base_layer(e, layer) ? 0 : -1;
+}
+
+static void control_layer_get_state(void *user, uint8_t *base, uint8_t *active,
+				    uint8_t *count)
+{
+	struct remappr_engine *e = user;
+
+	*base = remappr_engine_base_layer(e);
+	*active = remappr_engine_active_layer(e);
+	*count = remappr_engine_num_layers(e);
+}
+
+static const struct remappr_control_layer_ops control_layer_ops = {
+	.set_base = control_layer_set_base,
+	.get_state = control_layer_get_state,
+};
 
 /* Wire the control dispatch core to every compiled transport. cfg_store is
  * already initialized by load_stored_config(); the USB interface must be
@@ -256,6 +325,7 @@ static void control_setup(void)
 
 	remappr_control_init(&control, &info, &cfg_store, control_activate,
 			     &engine);
+	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 	{
@@ -469,6 +539,15 @@ int main(void)
 
 	status_leds_init();
 
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	/* Start the LED render loop and load the per-key map from the stored
+	 * config (standalone — no node bus on a single-board keyboard). */
+	(void)remappr_rgb_led_init();
+	rgb_apply_from_store();
+	rgb_last_layer = remappr_engine_active_layer(&engine);
+	remappr_rgb_led_set_layer(rgb_last_layer);
+#endif
+
 	while (true) {
 		struct kb_event kb_evt;
 		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
@@ -494,6 +573,19 @@ int main(void)
 
 		/* Drain the queue and fire any due deadlines. */
 		remappr_engine_pump(&engine, now_us());
+
+#if defined(CONFIG_REMAPPR_RGB_LED)
+		/* Follow the engine's active layer so per-key colors track layer
+		 * changes (momentary holds, app SET_BASE_LAYER, etc.). */
+		{
+			uint8_t al = remappr_engine_active_layer(&engine);
+
+			if (al != rgb_last_layer) {
+				rgb_last_layer = al;
+				remappr_rgb_led_set_layer(al);
+			}
+		}
+#endif
 
 #if defined(REMAPPR_HAVE_CONTROL)
 		/* Service any app control request between events (same thread as

@@ -998,3 +998,18 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 	e->km = km;
 	e->generation++;
 }
+
+bool remappr_engine_set_base_layer(struct remappr_engine *e, uint8_t layer)
+{
+	/* Reject an out-of-range layer so a bad app request is a no-op, not a
+	 * silent fall-through to empty cells. */
+	if (e->km == NULL || layer >= e->km->num_layers) {
+		return false;
+	}
+	/* Same effect as a REMAPPR_BH_TO with no key: switch the base for keys
+	 * pressed from now on. Held positions still release exactly what they
+	 * emitted (per-position record), so no output strands across the swap.
+	 * Call between events (engine is single-threaded). */
+	e->base_layer = layer;
+	return true;
+}

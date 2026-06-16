@@ -254,6 +254,36 @@ static inline uint32_t remappr_engine_generation(const struct remappr_engine *e)
 	return e->generation;
 }
 
+/**
+ * Switch the base layer at runtime (app-driven, the §18 SET_BASE_LAYER verb) —
+ * the same effect as a REMAPPR_BH_TO. Rejects @p layer >= num_layers (and a
+ * NULL keymap), returning false without changing state. Call between events.
+ */
+bool remappr_engine_set_base_layer(struct remappr_engine *e, uint8_t layer);
+
+/** Current base layer (the layer used once the momentary stack is empty). */
+static inline uint8_t remappr_engine_base_layer(const struct remappr_engine *e)
+{
+	return e->base_layer;
+}
+
+/**
+ * Effective active layer: the top of the momentary layer stack, or the base
+ * layer when nothing is pushed. Matches the engine's own keymap-lookup notion
+ * (a one-shot sticky layer is not reflected here — it arms the next key only).
+ */
+static inline uint8_t remappr_engine_active_layer(const struct remappr_engine *e)
+{
+	return e->layer_depth > 0U ? e->layer_stack[e->layer_depth - 1]
+				   : e->base_layer;
+}
+
+/** Number of layers in the active keymap (0 if no keymap is set). */
+static inline uint8_t remappr_engine_num_layers(const struct remappr_engine *e)
+{
+	return e->km != NULL ? e->km->num_layers : 0U;
+}
+
 #ifdef __cplusplus
 }
 #endif
