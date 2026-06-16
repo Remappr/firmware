@@ -201,6 +201,80 @@ static const struct remappr_keymap *load_stored_config(void)
 	return &cfg_keymap;
 }
 
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+
+#include <remappr/control.h>
+#include <remappr/control_usb.h>
+
+#include <app_version.h>
+
+static struct remappr_control control;
+
+/* COMMIT activation (§19): decode the freshly committed blob and hand the new
+ * keymap to the engine. Runs in the main loop (where dispatch happens), so
+ * remappr_engine_set_keymap()'s single-thread contract holds. */
+static int control_activate(void *user, const uint8_t *blob, size_t len)
+{
+	struct remappr_engine *e = user;
+
+	if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) !=
+	    REMAPPR_CONFIG_OK) {
+		return -1;
+	}
+	remappr_engine_set_keymap(e, &cfg_keymap);
+	LOG_INF("Activated app-pushed config (engine gen %u)",
+		remappr_engine_generation(e));
+	return 0;
+}
+
+/* Wire the control dispatch core to the vendor-HID transport. cfg_store is
+ * already initialized by load_stored_config(); register the control interface
+ * before remappr_hid_init() enables the shared usbd device. */
+static void control_setup(void)
+{
+	static const struct remappr_device_info info = {
+		.schema_version = REMAPPR_BLOB_READER_VERSION,
+		.fw_major = APP_VERSION_MAJOR,
+		.fw_minor = APP_VERSION_MINOR,
+		.fw_patch = APP_PATCHLEVEL,
+		.hw_rev = 0,
+	};
+	int err;
+
+	remappr_control_init(&control, &info, &cfg_store, control_activate,
+			     &engine);
+
+	err = remappr_control_usb_init();
+	if (err) {
+		LOG_ERR("Control USB transport init failed (%d)", err);
+	}
+}
+
+/* Service one pending control request (non-blocking): dispatch it and reply. */
+static void control_poll(void)
+{
+	uint8_t req[REMAPPR_CONTROL_USB_REPORT_LEN];
+	int n = remappr_control_usb_poll(req, sizeof(req));
+
+	if (n <= 0) {
+		return;
+	}
+
+	uint8_t resp[REMAPPR_CONTROL_USB_REPORT_LEN];
+	size_t rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
+					       sizeof(resp));
+
+	if (rlen > 0U) {
+		int err = remappr_control_usb_send(resp, rlen);
+
+		if (err && err != -EAGAIN) {
+			LOG_WRN("Control response submit failed (%d)", err);
+		}
+	}
+}
+
+#endif /* CONFIG_REMAPPR_CONTROL_USB */
+
 #else
 
 static const struct remappr_keymap *load_stored_config(void)
@@ -297,6 +371,16 @@ int main(void)
 
 	LOG_INF("Remappr keyboard_node boot");
 
+	/* Engine first: it initializes cfg_store (load_stored_config), which the
+	 * control core needs, and must precede the control transport. */
+	engine_setup();
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	/* Register the vendor-HID control interface BEFORE remappr_hid_init()
+	 * enables the shared usbd device, so it enumerates with the keyboard. */
+	control_setup();
+#endif
+
 	err = remappr_hid_init();
 	if (err) {
 		LOG_ERR("HID init failed (%d)", err);
@@ -319,7 +403,6 @@ int main(void)
 	}
 #endif
 
-	engine_setup();
 	status_leds_init();
 
 	while (true) {
@@ -343,6 +426,12 @@ int main(void)
 
 		/* Drain the queue and fire any due deadlines. */
 		remappr_engine_pump(&engine, now_us());
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+		/* Service any app control request between events (same thread as
+		 * the engine, so a COMMIT can activate a keymap safely). */
+		control_poll();
+#endif
 	}
 
 	return 0;

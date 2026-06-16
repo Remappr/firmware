@@ -1,0 +1,14 @@
+# Remappr control transport — vendor HID interface (architecture plan §18/§29).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONTROL_USB
+	bool "Remappr control protocol over a vendor HID interface"
+	depends on REMAPPR_CONTROL && REMAPPR_HID && REMAPPR_CONFIG_STORE_FLASH
+	help
+	  Carry the control protocol (REMAPPR_CONTROL) over a second usbd HID
+	  device (vendor usage page 0xFF00, 64-byte in/out reports). Driverless on
+	  every host (hidraw / WebHID), so the Remappr app talks to the node with
+	  no kernel driver. The transport only queues requests; the application
+	  main loop dispatches them so a config COMMIT can activate a keymap in the
+	  engine's single thread. Requires a zephyr,hid-device node labelled
+	  hid_ctrl and the flash-backed config store, so enable it per-board.

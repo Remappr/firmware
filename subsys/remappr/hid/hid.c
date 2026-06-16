@@ -199,7 +199,9 @@ int remappr_hid_init(void)
 {
 	int err;
 
-	hid_dev = DEVICE_DT_GET_ONE(zephyr_hid_device);
+	/* DT_NODELABEL (not DEVICE_DT_GET_ONE): the control transport adds a second
+	 * zephyr,hid-device (hid_ctrl), so the keyboard is selected by label. */
+	hid_dev = DEVICE_DT_GET(DT_NODELABEL(hid_kbd));
 	if (!device_is_ready(hid_dev)) {
 		LOG_ERR("HID device not ready");
 		return -ENODEV;
