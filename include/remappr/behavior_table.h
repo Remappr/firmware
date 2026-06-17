@@ -57,6 +57,8 @@ enum remappr_behavior_type {
 	REMAPPR_BH_CAPS_WORD,   /* modal: auto-shift letters until a word boundary */
 	REMAPPR_BH_SYSTEM,      /* fire a device system action (`tap`=action, §44.3) */
 	REMAPPR_BH_MOUSE,       /* mouse op: `tap`=op, `hold`=code; press/rel edges */
+	REMAPPR_BH_OUTPUT,      /* output route: `tap`=action, `hold`=profile (§44.3) */
+	REMAPPR_BH_LIGHTING,    /* lighting verb: `tap`=action, `hold`=target (§44.3) */
 };
 
 /** System actions for REMAPPR_BH_SYSTEM (carried in the behavior's `tap`).
@@ -93,6 +95,51 @@ enum remappr_mouse_dir {
 	REMAPPR_MDIR_DOWN,
 	REMAPPR_MDIR_LEFT,
 	REMAPPR_MDIR_RIGHT,
+};
+
+/** REMAPPR_BH_OUTPUT actions (the behavior's `tap`). The app maps them onto its
+ *  USB/BLE connectivity. `hold` carries a BLE profile index, or
+ *  REMAPPR_OUTPUT_NO_PROFILE when unspecified. */
+enum remappr_output_action {
+	REMAPPR_OUT_USB = 0,
+	REMAPPR_OUT_BLE,
+	REMAPPR_OUT_TOGGLE,
+	REMAPPR_OUT_NONE,
+	REMAPPR_OUT_BT_CLEAR,
+	REMAPPR_OUT_BT_NEXT,
+	REMAPPR_OUT_BT_PREV,
+	REMAPPR_OUT_BT_DISCONNECT,
+};
+
+#define REMAPPR_OUTPUT_NO_PROFILE 0xFFU
+
+/** REMAPPR_BH_LIGHTING target (the behavior's `hold`). */
+enum remappr_lighting_target {
+	REMAPPR_LIGHT_UNDERGLOW = 0,
+	REMAPPR_LIGHT_BACKLIGHT,
+	REMAPPR_LIGHT_PER_KEY,
+};
+
+/** REMAPPR_BH_LIGHTING action (the behavior's `tap`). Order matches the
+ *  canonical config LightingAction enum so the TS target maps 1:1. COLOR carries
+ *  hue/sat/val; SET carries val (level); the rest are bare verbs. */
+enum remappr_lighting_action {
+	REMAPPR_LIGHT_TOGGLE = 0,
+	REMAPPR_LIGHT_ON,
+	REMAPPR_LIGHT_OFF,
+	REMAPPR_LIGHT_BRI_UP,
+	REMAPPR_LIGHT_BRI_DOWN,
+	REMAPPR_LIGHT_HUE_UP,
+	REMAPPR_LIGHT_HUE_DOWN,
+	REMAPPR_LIGHT_SAT_UP,
+	REMAPPR_LIGHT_SAT_DOWN,
+	REMAPPR_LIGHT_EFFECT_NEXT,
+	REMAPPR_LIGHT_EFFECT_PREV,
+	REMAPPR_LIGHT_SPEED_UP,
+	REMAPPR_LIGHT_SPEED_DOWN,
+	REMAPPR_LIGHT_CYCLE,
+	REMAPPR_LIGHT_COLOR,
+	REMAPPR_LIGHT_SET,
 };
 
 /** A macro step opcode (§43.5). `arg` is a HID usage (TAP/PRESS/RELEASE) or a

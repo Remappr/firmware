@@ -15,6 +15,7 @@ target_sources(app PRIVATE
 	src/test_conditional_layers.c
 	src/test_system.c
 	src/test_mouse.c
+	src/test_output_lighting.c
 	src/test_layers.c
 	src/test_combos.c
 	src/test_debounce.c
