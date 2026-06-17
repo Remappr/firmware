@@ -13,6 +13,7 @@ target_sources(app PRIVATE
 	src/test_key_repeat.c
 	src/test_caps_word.c
 	src/test_conditional_layers.c
+	src/test_system.c
 	src/test_layers.c
 	src/test_combos.c
 	src/test_debounce.c

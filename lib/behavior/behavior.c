@@ -974,6 +974,13 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 		/* Toggle the modal auto-shift; emits nothing itself. */
 		e->caps_word_active = !e->caps_word_active;
 		break;
+	case REMAPPR_BH_SYSTEM:
+		/* Momentary device action; fired on press via the app sink. */
+		if (e->system_cb != NULL) {
+			e->system_cb(e->system_user,
+				     (enum remappr_system_action)bh->tap);
+		}
+		break;
 	case REMAPPR_BH_NONE:
 	case REMAPPR_BH_TRANS:
 	default:
@@ -1357,6 +1364,13 @@ void remappr_engine_init(struct remappr_engine *e,
 	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
 		e->pos[i].pushed_layer = -1;
 	}
+}
+
+void remappr_engine_set_system_cb(struct remappr_engine *e,
+				  remappr_system_cb cb, void *user)
+{
+	e->system_cb = cb;
+	e->system_user = user;
 }
 
 int remappr_engine_post(struct remappr_engine *e,
