@@ -1,0 +1,130 @@
+/*
+ * Macro suite (§43.5): REMAPPR_BH_MACRO plays keymap->macros[`tap`] on press.
+ * PRESS/RELEASE hold or drop a usage, TAP does both (a discrete keystroke), WAIT
+ * pauses playback until a later tick. Covers Ctrl+C (mod held across an inner
+ * tap), multi-key text, timed playback across a WAIT, no stranded output, and
+ * config-flush mid-WAIT releasing what the macro still holds.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "test_common.h"
+#include <zephyr/ztest.h>
+
+static struct remappr_behavior cells[1];
+static struct remappr_macro macros[1];
+static struct remappr_keymap km;
+
+static void build(const struct remappr_macro_step *steps, uint16_t n)
+{
+	memset(cells, 0, sizeof(cells));
+	cells[0] = (struct remappr_behavior){.type = REMAPPR_BH_MACRO, .tap = 0};
+	macros[0] = (struct remappr_macro){.steps = steps, .num_steps = n};
+	km = (struct remappr_keymap){
+		.cells = cells,
+		.num_layers = 1,
+		.num_positions = 1,
+		.macros = macros,
+		.num_macros = 1,
+		.default_tapping_term_ms = 200,
+	};
+	eng_start(&km);
+}
+
+/* Did any single report have both `mods` asserted and `usage` down? */
+static bool cap_key_with_mods(uint8_t usage, uint8_t mods)
+{
+	for (uint16_t i = 0; i < cap_count(); i++) {
+		if ((cap_mods(i) & mods) == mods && cap_has_key(i, usage)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+ZTEST(macro, test_ctrl_c_holds_mod_across_inner_tap)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_PRESS, U_LCTRL},
+		{REMAPPR_MACRO_TAP, U_C},
+		{REMAPPR_MACRO_RELEASE, U_LCTRL},
+	};
+	build(steps, 3);
+
+	press(0, MS(0)); /* fire-and-forget: macro plays to completion now */
+
+	zassert_true(cap_key_ever(U_C), "C tapped");
+	zassert_true(cap_mods_ever(REMAPPR_MOD_LCTRL), "Ctrl asserted");
+	zassert_true(cap_key_with_mods(U_C, REMAPPR_MOD_LCTRL),
+		     "C must be down while Ctrl is held");
+	/* Nothing stranded once the macro ends. */
+	zassert_equal(cap_last()[0], 0, "no mods left held");
+	zassert_false(cap_has_key(cap_count() - 1, U_C), "no key left held");
+}
+
+ZTEST(macro, test_text_taps_each_key)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_TAP, U_A},
+		{REMAPPR_MACRO_TAP, U_B},
+		{REMAPPR_MACRO_TAP, U_C},
+	};
+	build(steps, 3);
+
+	press(0, MS(0));
+
+	zassert_true(cap_key_ever(U_A), "A");
+	zassert_true(cap_key_ever(U_B), "B");
+	zassert_true(cap_key_ever(U_C), "C");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
+ZTEST(macro, test_wait_defers_later_steps)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_TAP, U_A},
+		{REMAPPR_MACRO_WAIT, 100}, /* ms */
+		{REMAPPR_MACRO_TAP, U_B},
+	};
+	build(steps, 3);
+
+	press(0, MS(0)); /* runs up to the WAIT */
+	zassert_true(cap_key_ever(U_A), "A fired before the wait");
+	zassert_false(cap_key_ever(U_B), "B blocked behind the wait");
+
+	tick(MS(50)); /* not due yet */
+	zassert_false(cap_key_ever(U_B), "still waiting at 50ms");
+
+	tick(MS(100)); /* wait elapses => B taps */
+	zassert_true(cap_key_ever(U_B), "B fires once the wait is due");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
+ZTEST(macro, test_config_flush_releases_held_during_wait)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_PRESS, U_LSHIFT},
+		{REMAPPR_MACRO_WAIT, 100},
+		{REMAPPR_MACRO_RELEASE, U_LSHIFT},
+	};
+	static struct remappr_behavior cells2[1];
+	static struct remappr_keymap km2;
+
+	build(steps, 3);
+
+	press(0, MS(0)); /* Shift down, then paused on the WAIT */
+	zassert_true(cap_mods_ever(REMAPPR_MOD_LSHIFT), "Shift held during wait");
+	zassert_equal(cap_last()[0], REMAPPR_MOD_LSHIFT, "still held mid-wait");
+
+	/* Swap the keymap mid-macro: the flush must drop the held Shift. */
+	cells2[0] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_A};
+	km2 = (struct remappr_keymap){
+		.cells = cells2, .num_layers = 1, .num_positions = 1,
+		.default_tapping_term_ms = 200,
+	};
+	remappr_engine_set_keymap(&g_eng, &km2);
+
+	zassert_equal(cap_last()[0], 0, "config flush released the macro's Shift");
+}
+
+ZTEST_SUITE(macro, NULL, NULL, NULL, NULL, NULL);

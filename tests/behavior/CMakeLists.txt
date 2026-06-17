@@ -6,6 +6,10 @@ project(remappr_behavior_test)
 
 target_sources(app PRIVATE
 	src/test_tap_hold.c
+	src/test_mod_morph.c
+	src/test_tap_dance.c
+	src/test_macro.c
+	src/test_toggle.c
 	src/test_layers.c
 	src/test_combos.c
 	src/test_debounce.c

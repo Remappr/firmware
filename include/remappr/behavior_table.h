@@ -48,6 +48,32 @@ enum remappr_behavior_type {
 	REMAPPR_BH_TO,          /* switch the base layer to `hold`           */
 	REMAPPR_BH_STICKY_MOD,  /* one-shot modifier mask `hold`             */
 	REMAPPR_BH_STICKY_LAYER,/* one-shot layer `hold` (next key only)     */
+	REMAPPR_BH_MOD_MORPH,   /* composite: pick a sub-behavior by held mods */
+	REMAPPR_BH_TAP_DANCE,   /* composite: tap N times => invoke sub[N-1]  */
+	REMAPPR_BH_MACRO,       /* play keymap->macros[`tap`] on press (§43.5) */
+	REMAPPR_BH_TOGGLE_LAYER,/* toggle layer `hold` in/out of the stack (TG) */
+	REMAPPR_BH_KEY_TOGGLE,  /* toggle usage `tap` held/released (key-lock)  */
+};
+
+/** A macro step opcode (§43.5). `arg` is a HID usage (TAP/PRESS/RELEASE) or a
+ *  delay in milliseconds (WAIT). */
+enum remappr_macro_op {
+	REMAPPR_MACRO_TAP = 0,  /* press then release `arg` (a complete tap)   */
+	REMAPPR_MACRO_PRESS,    /* press and hold `arg` (usage or modifier)    */
+	REMAPPR_MACRO_RELEASE,  /* release `arg`                               */
+	REMAPPR_MACRO_WAIT,     /* pause `arg` ms before the next step         */
+};
+
+/** One macro step (4 bytes on the wire: u8 op, u8 pad, u16 arg). */
+struct remappr_macro_step {
+	uint8_t  op;   /* enum remappr_macro_op */
+	uint16_t arg;  /* HID usage or delay-ms, op-dependent */
+};
+
+/** A macro: an ordered step list played to completion when invoked (§43.5). */
+struct remappr_macro {
+	const struct remappr_macro_step *steps;
+	uint16_t num_steps;
 };
 
 /** Tap-hold decision flavor (§28). */
@@ -65,6 +91,9 @@ enum remappr_th_flavor {
 #define REMAPPR_BHF_HOLD_WHILE_UNDECIDED (1U << 1) /* send hold immediately,
 						    * convert to tap if resolved
 						    * as tap */
+#define REMAPPR_BHF_MORPH_SUPPRESS_MODS  (1U << 2) /* mod-morph: drop the trigger
+						    * mods from the report while
+						    * the morphed sub is active */
 
 /**
  * One keymap cell / combo output. Static, read-only config.
@@ -76,6 +105,16 @@ enum remappr_th_flavor {
  *   MOMENTARY / TO     -> hold = layer index
  *   STICKY_MOD         -> hold = modifier mask
  *   STICKY_LAYER       -> hold = layer index
+ *   MOD_MORPH          -> hold = trigger modifier mask; sub_index/sub_count
+ *                         reference exactly two subs in keymap->subs
+ *                         (sub[0] = unmorphed, sub[1] = morphed)
+ *   TAP_DANCE          -> sub_index/sub_count reference the per-tap-count subs
+ *                         (sub[0] = 1 tap, sub[1] = 2 taps, …; tap counts past
+ *                         sub_count clamp to the last); tapping_term_ms = the
+ *                         inter-tap window (0 => keymap default)
+ *   MACRO              -> tap = index into keymap->macros (played on press)
+ *   TOGGLE_LAYER       -> hold = layer index (toggled in/out, persists)
+ *   KEY_TOGGLE         -> tap = HID usage (toggled down/up, persists)
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */
@@ -93,6 +132,11 @@ struct remappr_behavior {
 	 * position is in this list counts toward a hold decision (§28). */
 	const uint16_t *trigger_positions;
 	uint8_t         num_trigger_positions;
+
+	/* Composite behaviors (mod-morph now; tap-dance / macro later, §43.3)
+	 * reference sub-behaviors in keymap->subs[sub_index .. +sub_count). */
+	uint16_t sub_index;
+	uint8_t  sub_count;
 };
 
 /** A combo: all `positions` pressed within `timeout_ms` => `output` fires. */
@@ -118,6 +162,15 @@ struct remappr_keymap {
 	const struct remappr_combo *combos;
 	uint8_t                     num_combos;
 
+	/* Sub-behaviors referenced by composite cells (mod-morph, §43.3).
+	 * NULL when no composite behavior is used. */
+	const struct remappr_behavior *subs;
+	uint16_t                       num_subs;
+
+	/* Macros referenced by REMAPPR_BH_MACRO cells (§43.5). NULL when none. */
+	const struct remappr_macro    *macros;
+	uint16_t                       num_macros;
+
 	uint16_t default_tapping_term_ms; /* applied when a cell's is 0 */
 	uint16_t release_debounce_ms;     /* defer-release window (§28)  */
 	uint16_t press_debounce_ms;       /* eager-press: normally 0     */
@@ -132,6 +185,23 @@ remappr_keymap_cell(const struct remappr_keymap *km, uint8_t layer,
 		return NULL;
 	}
 	return &km->cells[(size_t)layer * km->num_positions + position];
+}
+
+/** Look up the @p nth sub-behavior of a composite cell. NULL if out of range. */
+static inline const struct remappr_behavior *
+remappr_keymap_sub(const struct remappr_keymap *km,
+		   const struct remappr_behavior *bh, uint8_t nth)
+{
+	uint32_t idx;
+
+	if (km->subs == NULL || nth >= bh->sub_count) {
+		return NULL;
+	}
+	idx = (uint32_t)bh->sub_index + nth;
+	if (idx >= km->num_subs) {
+		return NULL;
+	}
+	return &km->subs[idx];
 }
 
 #ifdef __cplusplus

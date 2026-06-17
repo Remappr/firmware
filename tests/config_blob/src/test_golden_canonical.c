@@ -1,0 +1,72 @@
+/*
+ * Canonical-pipeline golden suite (§44): decode the byte-exact blob the sibling
+ * repo's `remappr` compiler target emits for its "Tiny" fixture and assert the
+ * decoded semantics match that JSON. The TS side asserts the identical bytes
+ * (remappr.compile.test.ts); this side asserts the firmware reads them. Together
+ * they lock the canonical JSON → RMBC → firmware wire end-to-end (§44.6 "done").
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/config_blob.h>
+#include "golden_canonical.h"
+#include <zephyr/ztest.h>
+
+static struct remappr_behavior g_behaviors[16];
+static struct remappr_behavior g_cells[16];
+static struct remappr_combo g_combos[4];
+static uint16_t g_combo_pos[16];
+
+static const struct remappr_config_pools pools = {
+	.behaviors = g_behaviors, .behaviors_cap = 16,
+	.cells = g_cells, .cells_cap = 16,
+	.combos = g_combos, .combos_cap = 4,
+	.combo_positions = g_combo_pos, .combo_positions_cap = 16,
+};
+
+#define U_A 0x04
+#define U_B 0x05
+#define U_C 0x06
+
+ZTEST(blob_golden_canonical, test_header_validates)
+{
+	struct remappr_blob_header h;
+
+	zassert_equal(remappr_blob_validate(golden_canonical,
+					    golden_canonical_len, &h),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(h.schema_version, 1);
+	zassert_equal(h.config_version, 1);
+	zassert_equal(h.min_reader_version, REMAPPR_BLOB_READER_VERSION);
+}
+
+ZTEST(blob_golden_canonical, test_decodes_to_source_semantics)
+{
+	struct remappr_keymap km;
+
+	zassert_equal(remappr_config_decode_keymap(golden_canonical,
+						   golden_canonical_len,
+						   &pools, &km),
+		      REMAPPR_CONFIG_OK);
+
+	/* keyboard: 3 keys, 2 layers (base, fn); defaults.tappingTermMs = 200. */
+	zassert_equal(km.num_layers, 2);
+	zassert_equal(km.num_positions, 3);
+	zassert_equal(km.default_tapping_term_ms, 200);
+	zassert_equal(km.num_combos, 0);
+
+	/* base = ["A","B","C"] -> three plain keys. */
+	zassert_equal(remappr_keymap_cell(&km, 0, 0)->type, REMAPPR_BH_KEY);
+	zassert_equal(remappr_keymap_cell(&km, 0, 0)->tap, U_A);
+	zassert_equal(remappr_keymap_cell(&km, 0, 1)->tap, U_B);
+	zassert_equal(remappr_keymap_cell(&km, 0, 2)->tap, U_C);
+
+	/* fn = [transparent, "A", none]. The "A" cell shares behavior 0 with
+	 * base K00 (the encoder de-duplicates identical records). */
+	zassert_equal(remappr_keymap_cell(&km, 1, 0)->type, REMAPPR_BH_TRANS);
+	zassert_equal(remappr_keymap_cell(&km, 1, 1)->type, REMAPPR_BH_KEY);
+	zassert_equal(remappr_keymap_cell(&km, 1, 1)->tap, U_A);
+	zassert_equal(remappr_keymap_cell(&km, 1, 2)->type, REMAPPR_BH_NONE);
+}
+
+ZTEST_SUITE(blob_golden_canonical, NULL, NULL, NULL, NULL, NULL);

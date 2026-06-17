@@ -11,13 +11,20 @@
  *   LAYER    : u16 num_layers, u16 num_positions,
  *              u16 default_tapping_term_ms, u16 release_debounce_ms
  *   BEHAVIOR : u16 count, then count × 16-byte record:
- *                u8 type, u8 flavor, u8 flags, u8 _pad,
+ *                u8 type, u8 flavor, u8 flags, u8 sub_count,
  *                u16 tap, u16 hold, u16 tapping_term_ms,
- *                u16 quick_tap_ms, u16 require_prior_idle_ms, u16 _reserved
+ *                u16 quick_tap_ms, u16 require_prior_idle_ms, u16 sub_index
+ *   SUBS     : same framing as BEHAVIOR — sub-behaviors referenced by composite
+ *              cells (mod-morph etc., §43.3). Optional. A composite record's
+ *              sub_index/sub_count select subs[sub_index .. +sub_count).
  *   BINDING  : (num_layers*num_positions) × u16 behavior_index   (layer-major)
  *   COMBO    : u16 count, then per combo:
  *                u16 num_positions, u16 timeout_ms, u8 layer, u8 _pad,
  *                u16 output_behavior_index, num_positions × u16 position
+ *   MACRO    : u16 count, then per macro (§43.5):
+ *                u16 num_steps, num_steps × { u8 op, u8 _pad, u16 arg }
+ *              op = enum remappr_macro_op; arg = HID usage or delay-ms. A
+ *              REMAPPR_BH_MACRO record's `tap` indexes this table. Optional.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -34,17 +41,23 @@ static uint16_t rd_u16(const uint8_t *p)
 	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
 
-static int decode_behaviors(const uint8_t *buf, size_t len,
-			    const struct remappr_config_pools *pools,
-			    uint16_t *out_count)
+/*
+ * Decode a BEHAVIOR-format record table (BEHAVIOR or SUBS — identical framing)
+ * into @p dst (capacity @p cap). When @p required is false and the table is
+ * absent, returns OK with *out_count = 0 (SUBS is optional).
+ */
+static int decode_record_table(const uint8_t *buf, size_t len, uint16_t table_id,
+			       bool required, struct remappr_behavior *dst,
+			       uint16_t cap, uint16_t *out_count)
 {
 	const uint8_t *data;
 	uint32_t dlen;
 	uint16_t ver;
 
-	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_BEHAVIOR, &ver, &data,
-				     &dlen)) {
-		return REMAPPR_CONFIG_ERR_MISSING;
+	*out_count = 0U;
+
+	if (!remappr_blob_find_table(buf, len, table_id, &ver, &data, &dlen)) {
+		return required ? REMAPPR_CONFIG_ERR_MISSING : REMAPPR_CONFIG_OK;
 	}
 	if (ver != TBL_VERSION_SUPPORTED) {
 		return REMAPPR_CONFIG_ERR_TABLE_VER;
@@ -58,27 +71,121 @@ static int decode_behaviors(const uint8_t *buf, size_t len,
 	if ((uint32_t)count * BEHAVIOR_RECORD_LEN > dlen - 2U) {
 		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 	}
-	if (count > pools->behaviors_cap) {
+	if (count > cap) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 
 	for (uint16_t i = 0; i < count; i++) {
 		const uint8_t *r = &data[2U + (uint32_t)i * BEHAVIOR_RECORD_LEN];
-		struct remappr_behavior *b = &pools->behaviors[i];
+		struct remappr_behavior *b = &dst[i];
 
 		memset(b, 0, sizeof(*b));
-		b->type   = r[0];
-		b->flavor = r[1];
-		b->flags  = r[2];
-		/* r[3] reserved padding */
+		b->type      = r[0];
+		b->flavor    = r[1];
+		b->flags     = r[2];
+		b->sub_count = r[3];
 		b->tap                   = rd_u16(&r[4]);
 		b->hold                  = rd_u16(&r[6]);
 		b->tapping_term_ms       = rd_u16(&r[8]);
 		b->quick_tap_ms          = rd_u16(&r[10]);
 		b->require_prior_idle_ms = rd_u16(&r[12]);
-		/* r[14..15] reserved (positional trigger handling lands later) */
+		b->sub_index             = rd_u16(&r[14]);
+		/* positional trigger handling lands later */
 		b->trigger_positions = NULL;
 		b->num_trigger_positions = 0U;
+	}
+
+	*out_count = count;
+	return REMAPPR_CONFIG_OK;
+}
+
+/* Every composite record's sub range must land inside the subs pool (§21). */
+static int validate_composite_refs(const struct remappr_behavior *recs,
+				   uint16_t n, uint16_t num_subs)
+{
+	for (uint16_t i = 0; i < n; i++) {
+		const struct remappr_behavior *b = &recs[i];
+
+		if (b->sub_count == 0U) {
+			continue;
+		}
+		if ((uint32_t)b->sub_index + b->sub_count > num_subs) {
+			return REMAPPR_CONFIG_ERR_REFERENCE;
+		}
+	}
+	return REMAPPR_CONFIG_OK;
+}
+
+/* Every REMAPPR_BH_MACRO record's `tap` must index a decoded macro (§21). */
+static int validate_macro_refs(const struct remappr_behavior *recs,
+			       uint16_t n, uint16_t num_macros)
+{
+	for (uint16_t i = 0; i < n; i++) {
+		if (recs[i].type == REMAPPR_BH_MACRO &&
+		    recs[i].tap >= num_macros) {
+			return REMAPPR_CONFIG_ERR_REFERENCE;
+		}
+	}
+	return REMAPPR_CONFIG_OK;
+}
+
+/* Decode the optional TBL_MACRO into the macros + shared macro_steps pools. */
+static int decode_macros(const uint8_t *buf, size_t len,
+			 const struct remappr_config_pools *pools,
+			 uint16_t *out_count)
+{
+	const uint8_t *data;
+	uint32_t dlen, off;
+	uint16_t ver, count;
+	uint16_t steps_used = 0U;
+
+	*out_count = 0U;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_MACRO, &ver, &data,
+				     &dlen)) {
+		return REMAPPR_CONFIG_OK; /* macros are optional */
+	}
+	if (ver != TBL_VERSION_SUPPORTED) {
+		return REMAPPR_CONFIG_ERR_TABLE_VER;
+	}
+	if (dlen < 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	count = rd_u16(&data[0]);
+	if (count > pools->macros_cap) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+
+	off = 2U;
+	for (uint16_t i = 0; i < count; i++) {
+		if (dlen - off < 2U) {
+			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+		}
+		uint16_t ns = rd_u16(&data[off]);
+
+		off += 2U;
+		if ((uint32_t)ns * 4U > dlen - off) {
+			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+		}
+		if (steps_used + ns > pools->macro_steps_cap) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+
+		struct remappr_macro_step *steps =
+			&pools->macro_steps[steps_used];
+
+		for (uint16_t k = 0; k < ns; k++) {
+			const uint8_t *r = &data[off + (uint32_t)k * 4U];
+
+			steps[k].op = r[0];
+			steps[k].arg = rd_u16(&r[2]);
+		}
+		off += (uint32_t)ns * 4U;
+		steps_used = (uint16_t)(steps_used + ns);
+
+		pools->macros[i].steps = ns > 0U ? steps : NULL;
+		pools->macros[i].num_steps = ns;
 	}
 
 	*out_count = count;
@@ -203,7 +310,44 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	/* BEHAVIOR: the record pool the bindings index into. */
 	uint16_t num_behaviors;
 
-	rc = decode_behaviors(buf, len, pools, &num_behaviors);
+	rc = decode_record_table(buf, len, REMAPPR_TBL_BEHAVIOR, true,
+				 pools->behaviors, pools->behaviors_cap,
+				 &num_behaviors);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+
+	/* SUBS: optional pool of sub-behaviors for composite cells (§43.3). */
+	uint16_t num_subs;
+
+	rc = decode_record_table(buf, len, REMAPPR_TBL_SUBS, false,
+				 pools->subs, pools->subs_cap, &num_subs);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+
+	/* Composite refs (mod-morph etc.) in both pools must stay in subs[]. */
+	rc = validate_composite_refs(pools->behaviors, num_behaviors, num_subs);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	rc = validate_composite_refs(pools->subs, num_subs, num_subs);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+
+	/* MACRO: optional pool of step lists; BH_MACRO cells index it (§43.5). */
+	uint16_t num_macros;
+
+	rc = decode_macros(buf, len, pools, &num_macros);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	rc = validate_macro_refs(pools->behaviors, num_behaviors, num_macros);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	rc = validate_macro_refs(pools->subs, num_subs, num_macros);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
@@ -243,6 +387,10 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	out_km->num_positions = num_positions;
 	out_km->combos = num_combos > 0U ? pools->combos : NULL;
 	out_km->num_combos = num_combos;
+	out_km->subs = num_subs > 0U ? pools->subs : NULL;
+	out_km->num_subs = num_subs;
+	out_km->macros = num_macros > 0U ? pools->macros : NULL;
+	out_km->num_macros = num_macros;
 	out_km->default_tapping_term_ms = default_term_ms;
 	out_km->release_debounce_ms = release_debounce_ms;
 

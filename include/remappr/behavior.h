@@ -81,6 +81,12 @@ extern "C" {
 #ifndef REMAPPR_BEHAVIOR_COMBO_KEYS    /* keys captured while a combo forms */
 #define REMAPPR_BEHAVIOR_COMBO_KEYS 8
 #endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_MACRO_HELD
+#define REMAPPR_BEHAVIOR_MACRO_HELD CONFIG_REMAPPR_BEHAVIOR_MACRO_HELD
+#endif
+#ifndef REMAPPR_BEHAVIOR_MACRO_HELD    /* keys a macro may hold down at once */
+#define REMAPPR_BEHAVIOR_MACRO_HELD 8
+#endif
 
 /** A raw key event: physical position + edge + capture timestamp (µs). */
 struct remappr_key_event {
@@ -116,6 +122,10 @@ struct remappr_pos_state {
 	bool     retro_pending;
 	uint8_t  retro_usage;
 	uint32_t retro_seq;
+
+	/* mod-morph: trigger mods this position is masking out of the report
+	 * (REMAPPR_BHF_MORPH_SUPPRESS_MODS); cleared on its release. */
+	uint8_t  morph_suppress;
 };
 
 /** A single in-flight tap-hold decision (§28). One at a time; nested */
@@ -137,12 +147,36 @@ struct remappr_debounce {
 	uint32_t release_deadline_us;
 };
 
+/** An in-flight tap-dance: count same-key taps until the inter-tap window
+ *  lapses or another key interrupts, then fire sub[count-1] (§43.4). */
+struct remappr_tapdance {
+	bool     active;
+	uint16_t position;
+	struct remappr_behavior bh; /* the tap-dance cell (carries sub refs) */
+	uint8_t  count;             /* taps seen so far                      */
+	bool     key_down;          /* the tap-dance key is physically down  */
+	uint32_t deadline_us;       /* inter-tap window expiry               */
+};
+
 /** Combo match progress + the output it is currently driving. */
 struct remappr_combo_state {
 	bool     active;       /* this combo fired and is held               */
 	uint8_t  out_usage;    /* HID usage the combo output emitted          */
 	uint8_t  out_mods;     /* modifier bits the combo output contributes  */
 	int16_t  pushed_layer; /* momentary layer pushed by the combo (-1)    */
+};
+
+/** An in-flight macro playback (§43.5). At most one runs at a time; it owns the
+ *  keys/mods it presses so a WAIT (or premature config swap) can release them. */
+struct remappr_macro_player {
+	bool     active;
+	bool     waiting;      /* paused on a WAIT step until resume_us        */
+	const struct remappr_macro *macro;
+	uint16_t step_idx;     /* next step to run                            */
+	uint32_t resume_us;    /* when waiting, the time the pause ends        */
+	uint8_t  held_mods;    /* modifier bits currently held by the macro    */
+	uint8_t  held_keys[REMAPPR_BEHAVIOR_MACRO_HELD]; /* usages held down   */
+	uint8_t  held_key_count;
 };
 
 /**
@@ -165,6 +199,8 @@ struct remappr_engine {
 	uint16_t cap_count;
 
 	struct remappr_pending      pending;
+	struct remappr_tapdance     td;
+	struct remappr_macro_player mac;
 	struct remappr_pos_state    pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 	struct remappr_debounce     deb[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 	struct remappr_combo_state  combo[REMAPPR_BEHAVIOR_COMBO_MAX];
@@ -185,9 +221,16 @@ struct remappr_engine {
 	/* Output state. */
 	struct remappr_kbd_state out;
 	uint8_t  held_mods;        /* mods from held modifier keys + holds    */
+	uint8_t  suppress_mods;    /* mods masked out of the report (mod-morph) */
 	uint8_t  sticky_mods;      /* one-shot mods armed/applied             */
 	bool     sticky_armed;     /* sticky_mods waiting to be consumed       */
 	int16_t  sticky_owner_pos; /* position that consumed sticky (-1 none) */
+
+	/* Toggle behaviors (persist across the toggling key's release). */
+	uint32_t toggled_layers;   /* BH_TOGGLE_LAYER: layers currently on     */
+	uint8_t  toggled_mods;     /* BH_KEY_TOGGLE: modifier usages locked on  */
+	uint8_t  toggled_keys[REMAPPR_BEHAVIOR_MACRO_HELD]; /* keys locked on   */
+	uint8_t  toggled_key_count;
 
 	uint32_t now_us;           /* last injected time                       */
 	uint32_t last_input_us;    /* last key press time (require_prior_idle) */
