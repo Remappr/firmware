@@ -53,6 +53,8 @@ enum remappr_behavior_type {
 	REMAPPR_BH_MACRO,       /* play keymap->macros[`tap`] on press (§43.5) */
 	REMAPPR_BH_TOGGLE_LAYER,/* toggle layer `hold` in/out of the stack (TG) */
 	REMAPPR_BH_KEY_TOGGLE,  /* toggle usage `tap` held/released (key-lock)  */
+	REMAPPR_BH_KEY_REPEAT,  /* re-emit the last emitted key+mods (external-firmware repeat) */
+	REMAPPR_BH_CAPS_WORD,   /* modal: auto-shift letters until a word boundary */
 };
 
 /** A macro step opcode (§43.5). `arg` is a HID usage (TAP/PRESS/RELEASE) or a

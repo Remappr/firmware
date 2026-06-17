@@ -226,6 +226,14 @@ struct remappr_engine {
 	bool     sticky_armed;     /* sticky_mods waiting to be consumed       */
 	int16_t  sticky_owner_pos; /* position that consumed sticky (-1 none) */
 
+	/* Last real key emitted + the report mods active then, for KEY_REPEAT. */
+	uint8_t  last_usage;       /* 0 = nothing emitted yet to repeat        */
+	uint8_t  last_mods;        /* report-visible mods captured at emit time */
+
+	/* caps_word: while set, output_usage auto-shifts letters and ends the
+	 * mode on the first non-continuation key (external-firmware Caps Word). */
+	bool     caps_word_active;
+
 	/* Toggle behaviors (persist across the toggling key's release). */
 	uint32_t toggled_layers;   /* BH_TOGGLE_LAYER: layers currently on     */
 	uint8_t  toggled_mods;     /* BH_KEY_TOGGLE: modifier usages locked on  */

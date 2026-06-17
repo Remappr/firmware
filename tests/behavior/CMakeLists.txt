@@ -10,6 +10,8 @@ target_sources(app PRIVATE
 	src/test_tap_dance.c
 	src/test_macro.c
 	src/test_toggle.c
+	src/test_key_repeat.c
+	src/test_caps_word.c
 	src/test_layers.c
 	src/test_combos.c
 	src/test_debounce.c

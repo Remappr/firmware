@@ -49,6 +49,24 @@ static void emit(struct remappr_engine *e)
 	}
 }
 
+/* HID usages 0x04..0x1D are the letters a..z. */
+#define REMAPPR_USAGE_IS_LETTER(u) ((u) >= 0x04U && (u) <= 0x1DU)
+
+/* external-firmware Caps Word continuation set: letters, digits, minus, backspace, delete
+ * keep the word alive (letters get shifted); anything else ends it. */
+static bool caps_word_continues(uint8_t usage)
+{
+	if (REMAPPR_USAGE_IS_LETTER(usage)) {
+		return true;
+	}
+	if (usage >= 0x1EU && usage <= 0x27U) { /* 1 2 3 4 5 6 7 8 9 0 */
+		return true;
+	}
+	return usage == 0x2DU || /* - (and _ via shift)  */
+	       usage == 0x2AU || /* Backspace            */
+	       usage == 0x4CU;   /* Delete Forward       */
+}
+
 /* Push a usage/modifier into the report, recording who owns it so the matching
  * release can undo exactly this. owner_pos==UINT16_MAX means "not pos-owned"
  * (used by retro taps which manage their own release inline).
@@ -68,10 +86,61 @@ static void output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 		ps->out_usage = (uint8_t)usage;
 		ps->has_output = true;
 
+		/* caps_word: this shared path sees every emitted key, so it is
+		 * where the modal auto-shift lives. Letters take a position-owned
+		 * LSHIFT (undone with the key on release); the first
+		 * non-continuation key ends the word (and stays unshifted). */
+		if (e->caps_word_active) {
+			if (caps_word_continues((uint8_t)usage)) {
+				if (REMAPPR_USAGE_IS_LETTER((uint8_t)usage)) {
+					e->held_mods |= REMAPPR_MOD_LSHIFT;
+					ps->out_mods = (uint8_t)(ps->out_mods |
+								 REMAPPR_MOD_LSHIFT);
+				}
+			} else {
+				e->caps_word_active = false;
+			}
+		}
+
+		/* Remember as the last emitted key + the mods visible alongside it,
+		 * so a later KEY_REPEAT can replay it (external-firmware repeat-key). */
+		e->last_usage = (uint8_t)usage;
+		e->last_mods = (uint8_t)((e->held_mods | e->sticky_mods) &
+					 ~e->suppress_mods);
+
 		/* This real key press consumes an armed one-shot modifier. */
 		if (e->sticky_armed && e->sticky_owner_pos < 0) {
 			e->sticky_owner_pos = (int16_t)pos;
 		}
+	}
+	emit(e);
+}
+
+/* KEY_REPEAT: replay the last emitted key + the mods active when it fired,
+ * held by this position so its release undoes both. No-op until something has
+ * been emitted. Does NOT update last_usage/last_mods (so a held repeat key,
+ * itself repeated, stays the same key — matching external-firmware). */
+static void output_repeat(struct remappr_engine *e, uint16_t pos)
+{
+	struct remappr_pos_state *ps = &e->pos[pos];
+	uint8_t usage = e->last_usage;
+	uint8_t mods = e->last_mods;
+
+	if (usage == 0U) {
+		return;
+	}
+	if (mods != 0U) {
+		e->held_mods = (uint8_t)(e->held_mods | mods);
+		ps->out_mods = (uint8_t)(ps->out_mods | mods);
+		ps->has_output = true;
+	}
+	remappr_kbd_set_key(&e->out, usage, true);
+	ps->out_usage = usage;
+	ps->has_output = true;
+
+	/* Like any real key press, it consumes an armed one-shot modifier. */
+	if (e->sticky_armed && e->sticky_owner_pos < 0) {
+		e->sticky_owner_pos = (int16_t)pos;
 	}
 	emit(e);
 }
@@ -897,6 +966,14 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 		consume_sticky_layer(e);
 		toggle_key(e, (uint8_t)bh->tap);
 		break;
+	case REMAPPR_BH_KEY_REPEAT:
+		consume_sticky_layer(e);
+		output_repeat(e, pos);
+		break;
+	case REMAPPR_BH_CAPS_WORD:
+		/* Toggle the modal auto-shift; emits nothing itself. */
+		e->caps_word_active = !e->caps_word_active;
+		break;
 	case REMAPPR_BH_NONE:
 	case REMAPPR_BH_TRANS:
 	default:
@@ -1381,6 +1458,9 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 	e->sticky_owner_pos = -1;
 	e->sticky_layer = -1;
 	toggles_clear(e);
+	e->caps_word_active = false;
+	e->last_usage = 0U;
+	e->last_mods = 0U;
 	e->layer_depth = 0U;
 	e->base_layer = 0U;
 	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
