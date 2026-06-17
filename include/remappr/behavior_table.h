@@ -56,6 +56,7 @@ enum remappr_behavior_type {
 	REMAPPR_BH_KEY_REPEAT,  /* re-emit the last emitted key+mods (QMK repeat) */
 	REMAPPR_BH_CAPS_WORD,   /* modal: auto-shift letters until a word boundary */
 	REMAPPR_BH_SYSTEM,      /* fire a device system action (`tap`=action, §44.3) */
+	REMAPPR_BH_MOUSE,       /* mouse op: `tap`=op, `hold`=code; press/rel edges */
 };
 
 /** System actions for REMAPPR_BH_SYSTEM (carried in the behavior's `tap`).
@@ -65,6 +66,33 @@ enum remappr_system_action {
 	REMAPPR_SYS_RESET = 0,   /* reboot the device                          */
 	REMAPPR_SYS_BOOTLOADER,  /* reboot into the bootloader / DFU           */
 	REMAPPR_SYS_SOFT_OFF,    /* power down until an external wake / reset   */
+};
+
+/** REMAPPR_BH_MOUSE operation (the behavior's `tap`). The engine reports
+ *  press/release edges through its mouse callback; the app drives the actual
+ *  pointer (button down/up for KEY; start/stop repeating motion for MOVE /
+ *  SCROLL — the motion rate lives app-side, near the mouse driver). */
+enum remappr_mouse_op {
+	REMAPPR_MOUSE_KEY = 0,   /* `code` = button (enum remappr_mouse_button) */
+	REMAPPR_MOUSE_MOVE,      /* `code` = direction (enum remappr_mouse_dir) */
+	REMAPPR_MOUSE_SCROLL,    /* `code` = direction (enum remappr_mouse_dir) */
+};
+
+/** REMAPPR_MOUSE_KEY button codes (the behavior's `hold`). */
+enum remappr_mouse_button {
+	REMAPPR_MBTN_LEFT = 0,
+	REMAPPR_MBTN_RIGHT,
+	REMAPPR_MBTN_MIDDLE,
+	REMAPPR_MBTN_MB4,
+	REMAPPR_MBTN_MB5,
+};
+
+/** REMAPPR_MOUSE_MOVE / SCROLL direction codes (the behavior's `hold`). */
+enum remappr_mouse_dir {
+	REMAPPR_MDIR_UP = 0,
+	REMAPPR_MDIR_DOWN,
+	REMAPPR_MDIR_LEFT,
+	REMAPPR_MDIR_RIGHT,
 };
 
 /** A macro step opcode (§43.5). `arg` is a HID usage (TAP/PRESS/RELEASE) or a

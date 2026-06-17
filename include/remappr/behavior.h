@@ -111,6 +111,13 @@ typedef void (*remappr_report_cb)(void *user,
  *  Optional — actions are no-ops until a callback is registered. */
 typedef void (*remappr_system_cb)(void *user, enum remappr_system_action action);
 
+/** Mouse callback: invoked with a press (pressed=true) / release (pressed=false)
+ *  edge when a REMAPPR_BH_MOUSE behavior fires. The app maps it onto the mouse
+ *  driver — button down/up for KEY, start/stop repeating motion for MOVE/SCROLL.
+ *  Optional — mouse behaviors are no-ops until a callback is registered. */
+typedef void (*remappr_mouse_cb)(void *user, enum remappr_mouse_op op,
+				 uint8_t code, bool pressed);
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did. */
@@ -131,6 +138,12 @@ struct remappr_pos_state {
 	/* mod-morph: trigger mods this position is masking out of the report
 	 * (REMAPPR_BHF_MORPH_SUPPRESS_MODS); cleared on its release. */
 	uint8_t  morph_suppress;
+
+	/* REMAPPR_BH_MOUSE: this position is holding a mouse op so its release
+	 * can fire the matching release edge. */
+	bool     out_mouse;
+	uint8_t  mouse_op;
+	uint8_t  mouse_code;
 };
 
 /** A single in-flight tap-hold decision (§28). One at a time; nested */
@@ -196,6 +209,10 @@ struct remappr_engine {
 	/* Optional system-action sink (REMAPPR_BH_SYSTEM). NULL = actions no-op. */
 	remappr_system_cb            system_cb;
 	void                        *system_user;
+
+	/* Optional mouse sink (REMAPPR_BH_MOUSE). NULL = mouse behaviors no-op. */
+	remappr_mouse_cb             mouse_cb;
+	void                        *mouse_user;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -311,6 +328,13 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
  */
 void remappr_engine_set_system_cb(struct remappr_engine *e,
 				  remappr_system_cb cb, void *user);
+
+/**
+ * Register the mouse sink for REMAPPR_BH_MOUSE behaviors. Optional: until set,
+ * those behaviors are no-ops.
+ */
+void remappr_engine_set_mouse_cb(struct remappr_engine *e,
+				 remappr_mouse_cb cb, void *user);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats
