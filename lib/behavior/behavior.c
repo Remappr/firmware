@@ -28,6 +28,9 @@
 
 static void process_event(struct remappr_engine *e,
 			  const struct remappr_key_event *ev);
+static void start_tapdance(struct remappr_engine *e, uint16_t pos,
+			   const struct remappr_behavior *bh, uint32_t now);
+static void resolve_tapdance(struct remappr_engine *e);
 
 /* ---- output --------------------------------------------------------------
  *
@@ -38,8 +41,9 @@ static void process_event(struct remappr_engine *e,
 
 static void emit(struct remappr_engine *e)
 {
+	/* mod-morph may mask trigger mods out of the report (suppress_mods). */
 	remappr_kbd_set_modifiers(&e->out,
-				  (uint8_t)(e->held_mods | e->sticky_mods));
+		(uint8_t)((e->held_mods | e->sticky_mods) & ~e->suppress_mods));
 	if (e->report_cb != NULL) {
 		e->report_cb(e->user, &e->out);
 	}
@@ -89,6 +93,10 @@ static void release_pos_output(struct remappr_engine *e, uint16_t pos)
 	if (ps->pushed_layer >= 0) {
 		layer_pop(e, (uint8_t)ps->pushed_layer);
 		ps->pushed_layer = -1;
+	}
+	if (ps->morph_suppress != 0U) {
+		e->suppress_mods = (uint8_t)(e->suppress_mods & ~ps->morph_suppress);
+		ps->morph_suppress = 0U;
 	}
 	ps->has_output = false;
 
@@ -258,6 +266,10 @@ static void force_resolve(struct remappr_engine *e)
 	if (e->pending.active) {
 		e->stats.forced_resolves++;
 		resolve_as_tap(e, false);
+	}
+	if (e->td.active) {
+		e->stats.forced_resolves++;
+		resolve_tapdance(e);
 	}
 }
 
@@ -573,28 +585,245 @@ static bool combos_try(struct remappr_engine *e,
 	return false;
 }
 
-/* ---- per-event processing (post-debounce, post-combo) -------------------- */
+/* ---- macros (§43.5) -------------------------------------------------------
+ *
+ * A macro plays an ordered step list to completion: PRESS/RELEASE hold or drop
+ * a usage, TAP does both, WAIT pauses until a later tick. At most one macro runs
+ * at a time (a second invocation while one is active is ignored). The player
+ * owns every key/mod it presses so a config swap (or a malformed unbalanced
+ * macro) can never strand output — macro_release_all drops the remainder.
+ *
+ * Press and release are SEPARATE emit()s, so the host sees discrete keystrokes
+ * (a tap = a keydown report then a keyup report).
+ */
 
-static void on_press(struct remappr_engine *e,
-		     const struct remappr_key_event *ev)
+static void macro_press_usage(struct remappr_engine *e, uint8_t usage)
 {
-	const struct remappr_behavior *bh = resolve_cell(e, ev->position);
-	struct remappr_pos_state *ps = &e->pos[ev->position];
-	uint32_t prev_input = e->last_input_us;
-	bool have_prev = e->have_input;
+	struct remappr_macro_player *m = &e->mac;
 
-	e->last_input_us = ev->time_us;
-	e->have_input = true;
-	ps->down = true;
-
-	if (bh == NULL) {
+	if (usage == 0U) {
 		return;
 	}
+	if (REMAPPR_USAGE_IS_MOD(usage)) {
+		uint8_t bit = REMAPPR_USAGE_MOD_BIT(usage);
+
+		e->held_mods |= bit;
+		m->held_mods = (uint8_t)(m->held_mods | bit);
+	} else {
+		remappr_kbd_set_key(&e->out, usage, true);
+		if (m->held_key_count < REMAPPR_BEHAVIOR_MACRO_HELD) {
+			m->held_keys[m->held_key_count++] = usage;
+		}
+	}
+	emit(e);
+}
+
+static void macro_release_usage(struct remappr_engine *e, uint8_t usage)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	if (usage == 0U) {
+		return;
+	}
+	if (REMAPPR_USAGE_IS_MOD(usage)) {
+		uint8_t bit = REMAPPR_USAGE_MOD_BIT(usage);
+
+		e->held_mods = (uint8_t)(e->held_mods & ~bit);
+		m->held_mods = (uint8_t)(m->held_mods & ~bit);
+	} else {
+		remappr_kbd_set_key(&e->out, usage, false);
+		for (uint8_t i = 0; i < m->held_key_count; i++) {
+			if (m->held_keys[i] == usage) {
+				m->held_keys[i] =
+					m->held_keys[--m->held_key_count];
+				break;
+			}
+		}
+	}
+	emit(e);
+}
+
+/* Drop anything the macro still holds (end-of-macro safety / config flush). */
+static void macro_release_all(struct remappr_engine *e)
+{
+	struct remappr_macro_player *m = &e->mac;
+	bool changed = false;
+
+	while (m->held_key_count > 0U) {
+		remappr_kbd_set_key(&e->out,
+				    m->held_keys[--m->held_key_count], false);
+		changed = true;
+	}
+	if (m->held_mods != 0U) {
+		e->held_mods = (uint8_t)(e->held_mods & ~m->held_mods);
+		m->held_mods = 0U;
+		changed = true;
+	}
+	if (changed) {
+		emit(e);
+	}
+}
+
+/* Run steps until a WAIT pauses playback or the macro ends. */
+static void macro_pump(struct remappr_engine *e)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	while (m->active) {
+		if (m->waiting) {
+			if (e->now_us < m->resume_us) {
+				return;
+			}
+			m->waiting = false;
+		}
+		if (m->step_idx >= m->macro->num_steps) {
+			macro_release_all(e);
+			m->active = false;
+			m->macro = NULL;
+			return;
+		}
+
+		const struct remappr_macro_step *s =
+			&m->macro->steps[m->step_idx++];
+
+		switch (s->op) {
+		case REMAPPR_MACRO_TAP:
+			macro_press_usage(e, (uint8_t)s->arg);
+			macro_release_usage(e, (uint8_t)s->arg);
+			break;
+		case REMAPPR_MACRO_PRESS:
+			macro_press_usage(e, (uint8_t)s->arg);
+			break;
+		case REMAPPR_MACRO_RELEASE:
+			macro_release_usage(e, (uint8_t)s->arg);
+			break;
+		case REMAPPR_MACRO_WAIT:
+			m->waiting = true;
+			m->resume_us = e->now_us + MS_US(s->arg);
+			return;
+		default:
+			break;
+		}
+	}
+}
+
+static void start_macro(struct remappr_engine *e,
+			const struct remappr_behavior *bh)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	if (m->active || e->km->macros == NULL ||
+	    bh->tap >= e->km->num_macros) {
+		return; /* one macro at a time; ignore bad index */
+	}
+	m->active = true;
+	m->waiting = false;
+	m->macro = &e->km->macros[bh->tap];
+	m->step_idx = 0U;
+	m->held_mods = 0U;
+	m->held_key_count = 0U;
+	macro_pump(e);
+}
+
+/* Resume a WAIT-paused macro when its delay is due. Returns true if it ran. */
+static bool macro_tick(struct remappr_engine *e, uint32_t now)
+{
+	if (e->mac.active && e->mac.waiting && now >= e->mac.resume_us) {
+		e->now_us = now;
+		macro_pump(e);
+		return true;
+	}
+	return false;
+}
+
+/* ---- toggles (§43.6) ------------------------------------------------------
+ *
+ * Toggle behaviors flip persistent state on each press and ignore the release:
+ * TOGGLE_LAYER pushes/pops a layer, KEY_TOGGLE locks a usage down/up. Their
+ * output is engine-owned (not position-owned), so it survives the toggling
+ * key's release and is cleared on a config flush.
+ */
+
+static void toggle_layer(struct remappr_engine *e, uint8_t layer)
+{
+	uint32_t bit = layer < 32U ? (1U << layer) : 0U;
+
+	if (bit != 0U && (e->toggled_layers & bit) != 0U) {
+		layer_pop(e, layer);
+		e->toggled_layers &= ~bit;
+	} else {
+		layer_push(e, layer);
+		e->toggled_layers |= bit;
+	}
+}
+
+static void toggle_key(struct remappr_engine *e, uint8_t usage)
+{
+	if (usage == 0U) {
+		return;
+	}
+	if (REMAPPR_USAGE_IS_MOD(usage)) {
+		uint8_t bit = REMAPPR_USAGE_MOD_BIT(usage);
+
+		if ((e->toggled_mods & bit) != 0U) {
+			e->held_mods = (uint8_t)(e->held_mods & ~bit);
+			e->toggled_mods = (uint8_t)(e->toggled_mods & ~bit);
+		} else {
+			e->held_mods |= bit;
+			e->toggled_mods = (uint8_t)(e->toggled_mods | bit);
+		}
+	} else {
+		for (uint8_t i = 0; i < e->toggled_key_count; i++) {
+			if (e->toggled_keys[i] == usage) {
+				remappr_kbd_set_key(&e->out, usage, false);
+				e->toggled_keys[i] =
+					e->toggled_keys[--e->toggled_key_count];
+				emit(e);
+				return;
+			}
+		}
+		remappr_kbd_set_key(&e->out, usage, true);
+		if (e->toggled_key_count < REMAPPR_BEHAVIOR_MACRO_HELD) {
+			e->toggled_keys[e->toggled_key_count++] = usage;
+		}
+	}
+	emit(e);
+}
+
+/* Drop every toggle-locked key/mod (config flush). Layers are cleared by the
+ * caller's layer_depth reset. */
+static void toggles_clear(struct remappr_engine *e)
+{
+	while (e->toggled_key_count > 0U) {
+		remappr_kbd_set_key(&e->out,
+				    e->toggled_keys[--e->toggled_key_count],
+				    false);
+	}
+	e->toggled_mods = 0U;
+	e->toggled_layers = 0U;
+}
+
+/* ---- per-event processing (post-debounce, post-combo) -------------------- */
+
+/*
+ * Apply one (possibly composite) behavior on a press at `pos`. This is the
+ * §43.3 invocation primitive: composite behaviors (mod-morph now; tap-dance /
+ * macros later) select a sub-behavior and recurse through here, so every type
+ * runs the same pipeline (output ownership, layer push, sticky, tap-hold).
+ * `prev_input`/`have_prev` are the input timing captured before this press
+ * (for require_prior_idle); they are threaded into recursive sub-invocations.
+ */
+static void apply_behavior(struct remappr_engine *e, uint16_t pos,
+			   const struct remappr_behavior *bh,
+			   const struct remappr_key_event *ev,
+			   uint32_t prev_input, bool have_prev)
+{
+	struct remappr_pos_state *ps = &e->pos[pos];
 
 	switch (bh->type) {
 	case REMAPPR_BH_KEY:
 		consume_sticky_layer(e);
-		output_usage(e, ev->position, bh->tap);
+		output_usage(e, pos, bh->tap);
 		break;
 	case REMAPPR_BH_MOD_TAP:
 	case REMAPPR_BH_LAYER_TAP: {
@@ -605,17 +834,17 @@ static void on_press(struct remappr_engine *e,
 		if (bh->quick_tap_ms != 0U &&
 		    (ev->time_us - ps->last_release_us) <= qt) {
 			consume_sticky_layer(e);
-			output_usage(e, ev->position, bh->tap);
+			output_usage(e, pos, bh->tap);
 			break;
 		}
 		/* require_prior_idle: typing fast suppresses the hold. */
 		if (bh->require_prior_idle_ms != 0U && have_prev &&
 		    (ev->time_us - prev_input) < ri) {
 			consume_sticky_layer(e);
-			output_usage(e, ev->position, bh->tap);
+			output_usage(e, pos, bh->tap);
 			break;
 		}
-		start_pending(e, ev->position, bh, ev->time_us);
+		start_pending(e, pos, bh, ev->time_us);
 		break;
 	}
 	case REMAPPR_BH_MOMENTARY:
@@ -633,11 +862,65 @@ static void on_press(struct remappr_engine *e,
 	case REMAPPR_BH_STICKY_LAYER:
 		e->sticky_layer = (int16_t)bh->hold;
 		break;
+	case REMAPPR_BH_MOD_MORPH: {
+		/* `hold` = trigger mod mask; morph iff all those mods are held.
+		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
+		uint8_t trig = (uint8_t)bh->hold;
+		bool morphed = trig != 0U && (e->held_mods & trig) == trig;
+		const struct remappr_behavior *sub =
+			remappr_keymap_sub(e->km, bh, morphed ? 1U : 0U);
+
+		if (sub == NULL) {
+			break;
+		}
+		/* Optionally drop the trigger mods from the report while morphed
+		 * (QMK-style), restored when this position releases. */
+		if (morphed &&
+		    (bh->flags & REMAPPR_BHF_MORPH_SUPPRESS_MODS) != 0U) {
+			ps->morph_suppress = trig;
+			e->suppress_mods = (uint8_t)(e->suppress_mods | trig);
+		}
+		apply_behavior(e, pos, sub, ev, prev_input, have_prev);
+		break;
+	}
+	case REMAPPR_BH_TAP_DANCE:
+		start_tapdance(e, pos, bh, ev->time_us);
+		break;
+	case REMAPPR_BH_MACRO:
+		consume_sticky_layer(e);
+		start_macro(e, bh);
+		break;
+	case REMAPPR_BH_TOGGLE_LAYER:
+		toggle_layer(e, (uint8_t)bh->hold);
+		break;
+	case REMAPPR_BH_KEY_TOGGLE:
+		consume_sticky_layer(e);
+		toggle_key(e, (uint8_t)bh->tap);
+		break;
 	case REMAPPR_BH_NONE:
 	case REMAPPR_BH_TRANS:
 	default:
 		break;
 	}
+}
+
+static void on_press(struct remappr_engine *e,
+		     const struct remappr_key_event *ev)
+{
+	const struct remappr_behavior *bh = resolve_cell(e, ev->position);
+	struct remappr_pos_state *ps = &e->pos[ev->position];
+	uint32_t prev_input = e->last_input_us;
+	bool have_prev = e->have_input;
+
+	e->last_input_us = ev->time_us;
+	e->have_input = true;
+	ps->down = true;
+
+	if (bh == NULL) {
+		return;
+	}
+
+	apply_behavior(e, ev->position, bh, ev, prev_input, have_prev);
 }
 
 static void on_release(struct remappr_engine *e,
@@ -665,6 +948,95 @@ static void on_release(struct remappr_engine *e,
 		output_usage(e, ev->position, retro_usage);
 		release_pos_output(e, ev->position);
 	}
+}
+
+/* ---- tap-dance (§43.4) ----------------------------------------------------
+ *
+ * A tap-dance counts presses of one position within an inter-tap window. The
+ * window restarts on each tap; when it lapses (or another key interrupts), the
+ * dance fires sub[count-1] (clamped to the last sub) as a complete tap. The key
+ * is treated as not held at fire time — multi-tap dances are tap-only in v1.
+ */
+
+static uint32_t tapdance_window_us(struct remappr_engine *e,
+				   const struct remappr_behavior *bh)
+{
+	uint16_t ms = bh->tapping_term_ms != 0U ? bh->tapping_term_ms
+						: e->km->default_tapping_term_ms;
+	return MS_US(ms);
+}
+
+static void start_tapdance(struct remappr_engine *e, uint16_t pos,
+			   const struct remappr_behavior *bh, uint32_t now)
+{
+	e->td.active = true;
+	e->td.position = pos;
+	e->td.bh = *bh;
+	e->td.count = 1U;
+	e->td.key_down = true;
+	e->td.deadline_us = now + tapdance_window_us(e, bh);
+}
+
+static void resolve_tapdance(struct remappr_engine *e)
+{
+	struct remappr_tapdance td = e->td; /* copy: apply may re-enter */
+	uint8_t idx;
+	const struct remappr_behavior *sub;
+
+	e->td.active = false;
+
+	if (td.bh.sub_count == 0U) {
+		return;
+	}
+	idx = (uint8_t)(td.count - 1U);
+	if (idx >= td.bh.sub_count) {
+		idx = (uint8_t)(td.bh.sub_count - 1U); /* clamp to last */
+	}
+	sub = remappr_keymap_sub(e->km, &td.bh, idx);
+	if (sub == NULL) {
+		return;
+	}
+
+	/* Fire as a complete tap: the dance has already ended physically. */
+	struct remappr_key_event ev = {
+		.position = td.position,
+		.pressed = true,
+		.time_us = e->now_us,
+	};
+
+	apply_behavior(e, td.position, sub, &ev, e->last_input_us, e->have_input);
+	release_pos_output(e, td.position);
+	e->pos[td.position].down = false;
+	e->pos[td.position].last_release_us = e->now_us;
+}
+
+/* Handle an event while a tap-dance is counting. */
+static void handle_tapdance(struct remappr_engine *e,
+			    const struct remappr_key_event *ev)
+{
+	struct remappr_tapdance *td = &e->td;
+
+	if (ev->position == td->position) {
+		if (ev->pressed) {
+			td->count++;
+			td->key_down = true;
+			td->deadline_us = ev->time_us +
+					  tapdance_window_us(e, &td->bh);
+		} else {
+			td->key_down = false; /* await more taps or the window */
+		}
+		return;
+	}
+
+	/* Another key pressed => the dance ends now; then process that key. */
+	if (ev->pressed) {
+		resolve_tapdance(e);
+		process_event(e, ev);
+		return;
+	}
+
+	/* Release of some other (pre-existing) key: handle it, keep dancing. */
+	on_release(e, ev);
 }
 
 /* Handle an event while a tap-hold decision is pending (capture/resolve). */
@@ -724,6 +1096,11 @@ static void process_event(struct remappr_engine *e,
 
 	if (e->pending.active) {
 		handle_pending(e, ev);
+		return;
+	}
+
+	if (e->td.active) {
+		handle_tapdance(e, ev);
 		return;
 	}
 
@@ -812,6 +1189,11 @@ static void timers_tick(struct remappr_engine *e, uint32_t now)
 			resolve_as_hold(e);
 		}
 	}
+	if (e->td.active && now >= e->td.deadline_us) {
+		e->now_us = e->td.deadline_us;
+		resolve_tapdance(e);
+	}
+	(void)macro_tick(e, now);
 }
 
 /* ---- public API ----------------------------------------------------------- */
@@ -932,6 +1314,13 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			timers_tick(e, now_us);
 			again = true;
 		}
+		if (e->td.active && now_us >= e->td.deadline_us) {
+			timers_tick(e, now_us);
+			again = true;
+		}
+		if (macro_tick(e, now_us)) {
+			again = true;
+		}
 		for (uint16_t pos = 0; pos < REMAPPR_BEHAVIOR_POSITIONS_MAX;
 		     pos++) {
 			struct remappr_debounce *d = &e->deb[pos];
@@ -974,15 +1363,24 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 	if (e->combo_capturing) {
 		combo_flush_all(e);
 	}
+	e->td.active = false;
+	if (e->mac.active) {
+		macro_release_all(e);
+		e->mac.active = false;
+		e->mac.waiting = false;
+		e->mac.macro = NULL;
+	}
 
 	/* All-keys-up: drop every output and layer so no state straddles the
 	 * two configs. */
 	remappr_kbd_reset(&e->out);
 	e->held_mods = 0U;
+	e->suppress_mods = 0U;
 	e->sticky_mods = 0U;
 	e->sticky_armed = false;
 	e->sticky_owner_pos = -1;
 	e->sticky_layer = -1;
+	toggles_clear(e);
 	e->layer_depth = 0U;
 	e->base_layer = 0U;
 	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
@@ -992,6 +1390,7 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 		e->pos[i].out_mods = 0U;
 		e->pos[i].pushed_layer = -1;
 		e->pos[i].retro_pending = false;
+		e->pos[i].morph_suppress = 0U;
 	}
 	emit(e); /* settled all-keys-up report */
 

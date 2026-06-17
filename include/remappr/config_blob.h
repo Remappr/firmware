@@ -57,6 +57,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_PROFILE  = 9,
 	REMAPPR_TBL_ALIAS    = 10,
 	REMAPPR_TBL_SECURITY = 11,
+	REMAPPR_TBL_SUBS     = 12, /* sub-behaviors for composite cells (§43.3) */
 };
 
 /** Decoded blob header. */
@@ -145,6 +146,19 @@ struct remappr_config_pools {
 
 	uint16_t                *combo_positions; /* backing for combo position lists */
 	uint16_t                 combo_positions_cap;
+
+	/* Sub-behaviors referenced by composite cells (mod-morph etc., §43.3).
+	 * Optional: leave NULL / 0 when no composite behavior is used. */
+	struct remappr_behavior *subs;
+	uint16_t                 subs_cap;
+
+	/* Macros referenced by REMAPPR_BH_MACRO cells (§43.5). Optional: leave
+	 * NULL / 0 when the blob has no TBL_MACRO. `macro_steps` is the shared
+	 * backing pool the per-macro step lists point into. */
+	struct remappr_macro      *macros;
+	uint16_t                   macros_cap;
+	struct remappr_macro_step *macro_steps;
+	uint16_t                   macro_steps_cap;
 };
 
 /**

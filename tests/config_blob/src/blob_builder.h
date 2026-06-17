@@ -98,21 +98,31 @@ static inline void bb_layer(struct bb *b, uint16_t num_layers,
 	bb_table_end(b);
 }
 
-/* One 16-byte BEHAVIOR record (call between bb_behaviors_begin/end). */
-static inline void bb_behavior(struct bb *b, uint8_t type, uint8_t flavor,
-			       uint8_t flags, uint16_t tap, uint16_t hold,
-			       uint16_t term, uint16_t quick, uint16_t prior)
+/* One 16-byte record with explicit composite fields (sub_count, sub_index). */
+static inline void bb_behavior_ex(struct bb *b, uint8_t type, uint8_t flavor,
+				  uint8_t flags, uint16_t tap, uint16_t hold,
+				  uint16_t term, uint16_t quick, uint16_t prior,
+				  uint16_t sub_index, uint8_t sub_count)
 {
 	bb_put8(b, type);
 	bb_put8(b, flavor);
 	bb_put8(b, flags);
-	bb_put8(b, 0); /* pad */
+	bb_put8(b, sub_count);
 	bb_put16(b, tap);
 	bb_put16(b, hold);
 	bb_put16(b, term);
 	bb_put16(b, quick);
 	bb_put16(b, prior);
-	bb_put16(b, 0); /* reserved */
+	bb_put16(b, sub_index);
+}
+
+/* One 16-byte BEHAVIOR record (non-composite: sub_index/sub_count = 0). */
+static inline void bb_behavior(struct bb *b, uint8_t type, uint8_t flavor,
+			       uint8_t flags, uint16_t tap, uint16_t hold,
+			       uint16_t term, uint16_t quick, uint16_t prior)
+{
+	bb_behavior_ex(b, type, flavor, flags, tap, hold, term, quick, prior,
+		       0, 0);
 }
 
 static inline uint32_t bb_behaviors_begin(struct bb *b, uint16_t count)
@@ -123,6 +133,18 @@ static inline uint32_t bb_behaviors_begin(struct bb *b, uint16_t count)
 }
 
 static inline void bb_behaviors_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* SUBS table: identical record framing to BEHAVIOR (§43.3 composite subs). */
+static inline void bb_subs_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_SUBS, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_subs_end(struct bb *b)
 {
 	bb_table_end(b);
 }
@@ -159,6 +181,32 @@ static inline void bb_combo(struct bb *b, const uint16_t *positions,
 }
 
 static inline void bb_combos_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* MACRO table (§43.5): bb_macros_begin(count), then per macro a
+ * bb_macro_begin(num_steps) followed by num_steps × bb_macro_step, then
+ * bb_macros_end. Step layout: u8 op, u8 pad, u16 arg. */
+static inline void bb_macros_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_MACRO, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_macro_begin(struct bb *b, uint16_t num_steps)
+{
+	bb_put16(b, num_steps);
+}
+
+static inline void bb_macro_step(struct bb *b, uint8_t op, uint16_t arg)
+{
+	bb_put8(b, op);
+	bb_put8(b, 0); /* pad */
+	bb_put16(b, arg);
+}
+
+static inline void bb_macros_end(struct bb *b)
 {
 	bb_table_end(b);
 }
