@@ -268,6 +268,82 @@ static int decode_combos(const uint8_t *buf, size_t len,
 	return REMAPPR_CONFIG_OK;
 }
 
+/* CONDITIONAL: optional tri-layer table (§44.3). Wire per conditional:
+ * u8 num_if, u8 then_layer, num_if × u8 if_layer. All layer indices must be
+ * < num_layers. The if-layer lists are packed into pools->conditional_if. */
+static int decode_conditionals(const uint8_t *buf, size_t len,
+			       const struct remappr_config_pools *pools,
+			       uint16_t num_layers, uint8_t *out_count)
+{
+	const uint8_t *data;
+	uint32_t dlen, off;
+	uint16_t ver, count;
+	uint16_t if_used = 0U;
+
+	*out_count = 0U;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_CONDITIONAL, &ver,
+				     &data, &dlen)) {
+		return REMAPPR_CONFIG_OK; /* conditional layers are optional */
+	}
+	if (ver != TBL_VERSION_SUPPORTED) {
+		return REMAPPR_CONFIG_ERR_TABLE_VER;
+	}
+	if (dlen < 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	count = rd_u16(&data[0]);
+	if (count > pools->conditionals_cap) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+
+	off = 2U;
+	for (uint16_t i = 0; i < count; i++) {
+		if (dlen - off < 2U) {
+			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+		}
+		uint8_t num_if     = data[off];
+		uint8_t then_layer = data[off + 1];
+
+		off += 2U;
+		if (num_if == 0U) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+		if ((uint32_t)num_if > dlen - off) {
+			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+		}
+		if (then_layer >= num_layers) {
+			return REMAPPR_CONFIG_ERR_REFERENCE;
+		}
+		if (if_used + num_if > pools->conditional_if_cap) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+
+		uint8_t *iflist = &pools->conditional_if[if_used];
+
+		for (uint8_t k = 0; k < num_if; k++) {
+			uint8_t l = data[off + k];
+
+			if (l >= num_layers) {
+				return REMAPPR_CONFIG_ERR_REFERENCE;
+			}
+			iflist[k] = l;
+		}
+		off += num_if;
+		if_used = (uint16_t)(if_used + num_if);
+
+		struct remappr_conditional *c = &pools->conditionals[i];
+
+		c->if_layers  = iflist;
+		c->num_if     = num_if;
+		c->then_layer = then_layer;
+	}
+
+	*out_count = (uint8_t)count;
+	return REMAPPR_CONFIG_OK;
+}
+
 int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
 				 struct remappr_keymap *out_km)
@@ -381,6 +457,14 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		return rc;
 	}
 
+	/* CONDITIONAL: optional tri-layers (§44.3). */
+	uint8_t num_conditionals;
+
+	rc = decode_conditionals(buf, len, pools, num_layers, &num_conditionals);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+
 	memset(out_km, 0, sizeof(*out_km));
 	out_km->cells = pools->cells;
 	out_km->num_layers = (uint8_t)num_layers;
@@ -391,6 +475,9 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	out_km->num_subs = num_subs;
 	out_km->macros = num_macros > 0U ? pools->macros : NULL;
 	out_km->num_macros = num_macros;
+	out_km->conditionals =
+		num_conditionals > 0U ? pools->conditionals : NULL;
+	out_km->num_conditionals = num_conditionals;
 	out_km->default_tapping_term_ms = default_term_ms;
 	out_km->release_debounce_ms = release_debounce_ms;
 

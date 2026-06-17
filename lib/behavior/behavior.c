@@ -981,10 +981,77 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 	}
 }
 
+/* ---- conditional layers (§44.3 tri-layer) -------------------------------- */
+
+/* Is `layer` currently active by any mechanism the resolver scans? */
+static bool layer_is_active(struct remappr_engine *e, uint8_t layer)
+{
+	for (uint8_t i = 0; i < e->layer_depth; i++) {
+		if (e->layer_stack[i] == layer) {
+			return true;
+		}
+	}
+	if (e->sticky_layer >= 0 && (uint8_t)e->sticky_layer == layer) {
+		return true;
+	}
+	return e->base_layer == layer;
+}
+
+/* All of a conditional's if-layers active right now? */
+static bool cond_holds(struct remappr_engine *e,
+		       const struct remappr_conditional *c)
+{
+	for (uint8_t i = 0; i < c->num_if; i++) {
+		if (!layer_is_active(e, c->if_layers[i])) {
+			return false;
+		}
+	}
+	return c->num_if > 0U;
+}
+
+/*
+ * Reconcile auto-pushed conditional layers against the current active set.
+ * Iterates to a fixed point so a then-layer that completes another condition
+ * (chaining) settles in one call; bounded by the conditional count. Run before
+ * resolve_cell so a press sees the right layer — the only consumer of the set.
+ */
+static void recompute_conditionals(struct remappr_engine *e)
+{
+	if (e->km == NULL || e->km->num_conditionals == 0U) {
+		return;
+	}
+	for (uint8_t pass = 0; pass < e->km->num_conditionals; pass++) {
+		bool changed = false;
+
+		for (uint8_t i = 0; i < e->km->num_conditionals; i++) {
+			const struct remappr_conditional *c =
+				&e->km->conditionals[i];
+			bool hold = cond_holds(e, c);
+			bool active = (e->cond_active & (1U << i)) != 0U;
+
+			if (hold && !active) {
+				layer_push(e, c->then_layer);
+				e->cond_active |= (1U << i);
+				changed = true;
+			} else if (!hold && active) {
+				layer_pop(e, c->then_layer);
+				e->cond_active &= ~(1U << i);
+				changed = true;
+			}
+		}
+		if (!changed) {
+			break;
+		}
+	}
+}
+
 static void on_press(struct remappr_engine *e,
 		     const struct remappr_key_event *ev)
 {
-	const struct remappr_behavior *bh = resolve_cell(e, ev->position);
+	const struct remappr_behavior *bh;
+
+	recompute_conditionals(e);
+	bh = resolve_cell(e, ev->position);
 	struct remappr_pos_state *ps = &e->pos[ev->position];
 	uint32_t prev_input = e->last_input_us;
 	bool have_prev = e->have_input;
@@ -1461,6 +1528,7 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 	e->caps_word_active = false;
 	e->last_usage = 0U;
 	e->last_mods = 0U;
+	e->cond_active = 0U;
 	e->layer_depth = 0U;
 	e->base_layer = 0U;
 	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {

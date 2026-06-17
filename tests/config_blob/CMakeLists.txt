@@ -7,6 +7,7 @@ project(remappr_config_blob_test)
 target_sources(app PRIVATE
 	src/test_container.c
 	src/test_composite.c
+	src/test_conditional_decode.c
 	src/test_decode.c
 	src/test_e2e.c
 	src/test_fuzz.c

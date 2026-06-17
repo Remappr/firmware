@@ -58,6 +58,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_ALIAS    = 10,
 	REMAPPR_TBL_SECURITY = 11,
 	REMAPPR_TBL_SUBS     = 12, /* sub-behaviors for composite cells (§43.3) */
+	REMAPPR_TBL_CONDITIONAL = 13, /* conditional (tri-)layers (§44.3) */
 };
 
 /** Decoded blob header. */
@@ -159,6 +160,14 @@ struct remappr_config_pools {
 	uint16_t                   macros_cap;
 	struct remappr_macro_step *macro_steps;
 	uint16_t                   macro_steps_cap;
+
+	/* Conditional layers (§44.3). Optional: leave NULL / 0 when the blob has
+	 * no TBL_CONDITIONAL. `conditional_if` is the shared backing pool the
+	 * per-conditional if-layer lists point into. */
+	struct remappr_conditional *conditionals;
+	uint8_t                     conditionals_cap;
+	uint8_t                    *conditional_if;
+	uint16_t                    conditional_if_cap;
 };
 
 /**

@@ -234,6 +234,10 @@ struct remappr_engine {
 	 * mode on the first non-continuation key (external-firmware Caps Word). */
 	bool     caps_word_active;
 
+	/* Conditional layers (§44.3): bit i set => conditionals[i]'s then_layer
+	 * is currently auto-pushed. Reconciled before each press resolves. */
+	uint32_t cond_active;
+
 	/* Toggle behaviors (persist across the toggling key's release). */
 	uint32_t toggled_layers;   /* BH_TOGGLE_LAYER: layers currently on     */
 	uint8_t  toggled_mods;     /* BH_KEY_TOGGLE: modifier usages locked on  */
