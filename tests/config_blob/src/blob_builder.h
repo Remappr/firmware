@@ -211,6 +211,30 @@ static inline void bb_macros_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* CONDITIONAL table (§44.3): bb_conditionals_begin(count), then bb_conditional
+ * per entry, then bb_conditionals_end. Per entry: u8 num_if, u8 then_layer,
+ * num_if × u8 if_layer. */
+static inline void bb_conditionals_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_CONDITIONAL, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_conditional(struct bb *b, const uint8_t *if_layers,
+				  uint8_t num_if, uint8_t then_layer)
+{
+	bb_put8(b, num_if);
+	bb_put8(b, then_layer);
+	for (uint8_t i = 0; i < num_if; i++) {
+		bb_put8(b, if_layers[i]);
+	}
+}
+
+static inline void bb_conditionals_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
 /* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
  * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
 static inline void bb_rgb(struct bb *b, uint8_t num_layers,

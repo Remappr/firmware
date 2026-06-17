@@ -152,6 +152,15 @@ struct remappr_combo {
 
 #define REMAPPR_COMBO_ANY_LAYER 0xFFU
 
+/** A conditional layer (ZMK tri-layer): while every layer in `if_layers` is
+ *  active, `then_layer` is auto-activated; removed once the set no longer holds.
+ *  `then_layer` may itself satisfy another conditional (chaining). */
+struct remappr_conditional {
+	const uint8_t *if_layers;
+	uint8_t        num_if;
+	uint8_t        then_layer;
+};
+
 /**
  * The full keymap: `num_layers` × `num_positions` behavior cells (row-major,
  * cell[layer * num_positions + position]) plus combos and timing defaults.
@@ -172,6 +181,10 @@ struct remappr_keymap {
 	/* Macros referenced by REMAPPR_BH_MACRO cells (§43.5). NULL when none. */
 	const struct remappr_macro    *macros;
 	uint16_t                       num_macros;
+
+	/* Conditional layers (§44.3 tri-layer). NULL when none. */
+	const struct remappr_conditional *conditionals;
+	uint8_t                           num_conditionals;
 
 	uint16_t default_tapping_term_ms; /* applied when a cell's is 0 */
 	uint16_t release_debounce_ms;     /* defer-release window (§28)  */
