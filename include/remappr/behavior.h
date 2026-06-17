@@ -118,6 +118,28 @@ typedef void (*remappr_system_cb)(void *user, enum remappr_system_action action)
 typedef void (*remappr_mouse_cb)(void *user, enum remappr_mouse_op op,
 				 uint8_t code, bool pressed);
 
+/** Output callback: invoked on press when a REMAPPR_BH_OUTPUT behavior fires.
+ *  @p profile is a BLE profile index, or REMAPPR_OUTPUT_NO_PROFILE. The app
+ *  maps it onto its connectivity. Optional — no-op until registered. */
+typedef void (*remappr_output_cb)(void *user, enum remappr_output_action action,
+				  uint8_t profile);
+
+/** Lighting event: the decoded REMAPPR_BH_LIGHTING parameters. hue/sat/val are
+ *  meaningful for COLOR (hue 0..360, sat/val 0..100); val alone for SET. */
+struct remappr_lighting_event {
+	uint8_t  action; /* enum remappr_lighting_action */
+	uint8_t  target; /* enum remappr_lighting_target */
+	uint16_t hue;
+	uint8_t  sat;
+	uint8_t  val;
+};
+
+/** Lighting callback: invoked on press when a REMAPPR_BH_LIGHTING behavior
+ *  fires. The app maps the verb onto the RGB / backlight driver. Optional —
+ *  no-op until registered. */
+typedef void (*remappr_lighting_cb)(void *user,
+				    const struct remappr_lighting_event *ev);
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did. */
@@ -213,6 +235,12 @@ struct remappr_engine {
 	/* Optional mouse sink (REMAPPR_BH_MOUSE). NULL = mouse behaviors no-op. */
 	remappr_mouse_cb             mouse_cb;
 	void                        *mouse_user;
+
+	/* Optional output / lighting sinks (REMAPPR_BH_OUTPUT / _LIGHTING). */
+	remappr_output_cb            output_cb;
+	void                        *output_user;
+	remappr_lighting_cb          lighting_cb;
+	void                        *lighting_user;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -335,6 +363,14 @@ void remappr_engine_set_system_cb(struct remappr_engine *e,
  */
 void remappr_engine_set_mouse_cb(struct remappr_engine *e,
 				 remappr_mouse_cb cb, void *user);
+
+/** Register the output sink for REMAPPR_BH_OUTPUT behaviors. Optional. */
+void remappr_engine_set_output_cb(struct remappr_engine *e,
+				  remappr_output_cb cb, void *user);
+
+/** Register the lighting sink for REMAPPR_BH_LIGHTING behaviors. Optional. */
+void remappr_engine_set_lighting_cb(struct remappr_engine *e,
+				    remappr_lighting_cb cb, void *user);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats

@@ -1002,6 +1002,28 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 				    (uint8_t)bh->hold, true);
 		}
 		break;
+	case REMAPPR_BH_OUTPUT:
+		/* Momentary connectivity action; fired on press via the app sink. */
+		if (e->output_cb != NULL) {
+			e->output_cb(e->output_user,
+				     (enum remappr_output_action)bh->tap,
+				     (uint8_t)bh->hold);
+		}
+		break;
+	case REMAPPR_BH_LIGHTING:
+		/* Momentary lighting verb; fired on press via the app sink. */
+		if (e->lighting_cb != NULL) {
+			struct remappr_lighting_event lev = {
+				.action = (uint8_t)bh->tap,
+				.target = (uint8_t)bh->hold,
+				.hue = bh->tapping_term_ms,
+				.sat = (uint8_t)bh->quick_tap_ms,
+				.val = (uint8_t)bh->require_prior_idle_ms,
+			};
+
+			e->lighting_cb(e->lighting_user, &lev);
+		}
+		break;
 	case REMAPPR_BH_NONE:
 	case REMAPPR_BH_TRANS:
 	default:
@@ -1399,6 +1421,20 @@ void remappr_engine_set_mouse_cb(struct remappr_engine *e,
 {
 	e->mouse_cb = cb;
 	e->mouse_user = user;
+}
+
+void remappr_engine_set_output_cb(struct remappr_engine *e,
+				  remappr_output_cb cb, void *user)
+{
+	e->output_cb = cb;
+	e->output_user = user;
+}
+
+void remappr_engine_set_lighting_cb(struct remappr_engine *e,
+				    remappr_lighting_cb cb, void *user)
+{
+	e->lighting_cb = cb;
+	e->lighting_user = user;
 }
 
 int remappr_engine_post(struct remappr_engine *e,
