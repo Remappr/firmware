@@ -55,6 +55,16 @@ enum remappr_behavior_type {
 	REMAPPR_BH_KEY_TOGGLE,  /* toggle usage `tap` held/released (key-lock)  */
 	REMAPPR_BH_KEY_REPEAT,  /* re-emit the last emitted key+mods (external-firmware repeat) */
 	REMAPPR_BH_CAPS_WORD,   /* modal: auto-shift letters until a word boundary */
+	REMAPPR_BH_SYSTEM,      /* fire a device system action (`tap`=action, §44.3) */
+};
+
+/** System actions for REMAPPR_BH_SYSTEM (carried in the behavior's `tap`).
+ *  Momentary triggers — fired on press via the engine's system callback; the
+ *  app maps them to platform ops (reboot, DFU, power-down). */
+enum remappr_system_action {
+	REMAPPR_SYS_RESET = 0,   /* reboot the device                          */
+	REMAPPR_SYS_BOOTLOADER,  /* reboot into the bootloader / DFU           */
+	REMAPPR_SYS_SOFT_OFF,    /* power down until an external wake / reset   */
 };
 
 /** A macro step opcode (§43.5). `arg` is a HID usage (TAP/PRESS/RELEASE) or a

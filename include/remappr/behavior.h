@@ -106,6 +106,11 @@ struct remappr_engine_stats {
 typedef void (*remappr_report_cb)(void *user,
 				  const struct remappr_kbd_state *state);
 
+/** System-action callback: invoked when a REMAPPR_BH_SYSTEM behavior fires on
+ *  press. The app maps the action to a platform op (reboot / DFU / power-down).
+ *  Optional — actions are no-ops until a callback is registered. */
+typedef void (*remappr_system_cb)(void *user, enum remappr_system_action action);
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did. */
@@ -187,6 +192,10 @@ struct remappr_engine {
 	const struct remappr_keymap *km;
 	remappr_report_cb            report_cb;
 	void                        *user;
+
+	/* Optional system-action sink (REMAPPR_BH_SYSTEM). NULL = actions no-op. */
+	remappr_system_cb            system_cb;
+	void                        *system_user;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -295,6 +304,13 @@ void remappr_engine_key(struct remappr_engine *e, uint16_t position,
  */
 void remappr_engine_set_keymap(struct remappr_engine *e,
 			       const struct remappr_keymap *km);
+
+/**
+ * Register the system-action sink for REMAPPR_BH_SYSTEM behaviors (reset /
+ * bootloader / soft-off). Optional: until set, those behaviors are no-ops.
+ */
+void remappr_engine_set_system_cb(struct remappr_engine *e,
+				  remappr_system_cb cb, void *user);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats
