@@ -99,6 +99,19 @@ struct keymap_entry {
 	uint8_t hid_key;
 };
 
+/* ---- Tier 0 HIL bench inputs (§44.3 sink validation on real hardware) ------
+ * Compiled only when the bench overlay defines the input nodes (built via
+ * EXTRA_DTC_OVERLAY_FILE=bench/...). A normal build defines none of this. */
+#if DT_NODE_EXISTS(DT_NODELABEL(bench_qdec)) || \
+	DT_NODE_EXISTS(DT_NODELABEL(bench_keys))
+#define BENCH_INPUTS 1
+/* Synthetic input codes for the two encoder rotation directions, in a private
+ * range above the real INPUT_KEY_* space, so the position engine can bind a
+ * turn like any key. */
+#define BENCH_ENC_CW_CODE  0x0F00U
+#define BENCH_ENC_CCW_CODE 0x0F01U
+#endif
+
 static const struct keymap_entry keymap[] = {
 	{INPUT_KEY_1, HID_KEY_1}, {INPUT_KEY_2, HID_KEY_2}, {INPUT_KEY_3, HID_KEY_3},
 	{INPUT_KEY_Q, HID_KEY_Q}, {INPUT_KEY_W, HID_KEY_W}, {INPUT_KEY_E, HID_KEY_E},
@@ -108,6 +121,15 @@ static const struct keymap_entry keymap[] = {
 	{INPUT_KEY_V, HID_KEY_V},
 	/* onboard test button */
 	{INPUT_KEY_0, HID_KEY_Q},
+#if defined(BENCH_INPUTS)
+	/* ALPS 4-way + centre + EC11 push -> WASD / E / Q (host-visible keys). */
+	{INPUT_KEY_UP, HID_KEY_W},    {INPUT_KEY_DOWN, HID_KEY_S},
+	{INPUT_KEY_LEFT, HID_KEY_A},  {INPUT_KEY_RIGHT, HID_KEY_D},
+	{INPUT_KEY_ENTER, HID_KEY_E}, {INPUT_KEY_SPACE, HID_KEY_Q},
+	/* EC11 rotation -> two synthetic positions; engine_setup rebinds them to
+	 * RGB brightness, so the hid_key here is unused (placeholder). */
+	{BENCH_ENC_CW_CODE, HID_KEY_Q}, {BENCH_ENC_CCW_CODE, HID_KEY_Q},
+#endif
 };
 
 #define KB_NUM_POSITIONS ARRAY_SIZE(keymap)
@@ -132,6 +154,35 @@ static int code_to_position(uint16_t code)
 static void input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
+
+#if defined(BENCH_INPUTS)
+	/* HIL bring-up: log every raw input so a turn/press is visible on serial
+	 * regardless of binding or USB-HID enumeration. */
+	LOG_INF("input: type=%u code=%u val=%d sync=%u", evt->type, evt->code,
+		evt->value, evt->sync);
+#endif
+
+#if defined(BENCH_INPUTS)
+	/* Bridge the encoder's relative axis onto the position engine: emit one
+	 * synthesized CW/CCW tap (press+release) per detent step so a rotation
+	 * drives a key-position behavior like any switch. */
+	if (evt->type == INPUT_EV_REL) {
+		uint16_t code = (evt->value >= 0) ? BENCH_ENC_CW_CODE
+						  : BENCH_ENC_CCW_CODE;
+		int32_t steps = (evt->value >= 0) ? evt->value : -evt->value;
+
+		for (int32_t i = 0; i < steps; i++) {
+			struct kb_event press = {.code = code, .value = 1};
+			struct kb_event release = {.code = code, .value = 0};
+
+			if (k_msgq_put(&kb_msgq, &press, K_NO_WAIT) != 0 ||
+			    k_msgq_put(&kb_msgq, &release, K_NO_WAIT) != 0) {
+				LOG_WRN("Input queue full, dropping encoder step");
+			}
+		}
+		return;
+	}
+#endif
 
 	if (evt->type != INPUT_EV_KEY) {
 		return;
@@ -436,6 +487,212 @@ static uint32_t now_us(void)
 	return (uint32_t)k_uptime_get_32() * 1000U;
 }
 
+/* ---- §44.3 behavior action sinks ----------------------------------------
+ *
+ * The engine is platform-pure: non-HID behaviors (system / output / lighting)
+ * report through callbacks and the app maps them onto real ops. Each sink is
+ * compiled only where its transport exists; until registered the behavior is a
+ * no-op (engine contract). Mouse is intentionally NOT wired here — keyboard_node
+ * carries no mouse HID interface on any board; that needs a composite USB
+ * descriptor + per-board hid_mouse node + an app motion-repeat timer (follow-up).
+ */
+
+#include <zephyr/sys/reboot.h>
+#if defined(CONFIG_POWEROFF)
+#include <zephyr/sys/poweroff.h>
+#endif
+#if defined(CONFIG_RETENTION_BOOT_MODE)
+#include <zephyr/retention/bootmode.h>
+#endif
+
+/* REMAPPR_BH_SYSTEM: reset / bootloader / soft-off. */
+static void engine_system_action(void *user, enum remappr_system_action action)
+{
+	ARG_UNUSED(user);
+
+	switch (action) {
+	case REMAPPR_SYS_RESET:
+		LOG_INF("System behavior: reset");
+		sys_reboot(SYS_REBOOT_COLD);
+		break;
+	case REMAPPR_SYS_BOOTLOADER:
+		LOG_INF("System behavior: bootloader");
+#if defined(CONFIG_RETENTION_BOOT_MODE)
+		(void)bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
+#endif
+		sys_reboot(SYS_REBOOT_COLD);
+		break;
+	case REMAPPR_SYS_SOFT_OFF:
+		LOG_INF("System behavior: soft-off");
+#if defined(CONFIG_POWEROFF)
+		sys_poweroff(); /* does not return */
+#else
+		LOG_WRN("soft-off: CONFIG_POWEROFF disabled — ignoring");
+#endif
+		break;
+	default:
+		break;
+	}
+}
+
+#if defined(CONFIG_REMAPPR_BLE)
+/* REMAPPR_BH_OUTPUT: host/transport select. The keyboard report fans to every
+ * compiled transport in engine_report(), so USB/BLE muxing is mostly a host-
+ * pick on the BLE side; the BT_* verbs drive the profile-slot manager. */
+static void engine_output_action(void *user, enum remappr_output_action action,
+				 uint8_t profile)
+{
+	ARG_UNUSED(user);
+
+	switch (action) {
+	case REMAPPR_OUT_BLE:
+		if (profile != REMAPPR_OUTPUT_NO_PROFILE) {
+			(void)remappr_ble_select_profile(profile);
+		}
+		break;
+	case REMAPPR_OUT_BT_NEXT:
+		(void)remappr_ble_next_profile();
+		break;
+	case REMAPPR_OUT_BT_PREV:
+		(void)remappr_ble_prev_profile();
+		break;
+	case REMAPPR_OUT_BT_CLEAR:
+		(void)remappr_ble_clear_profile(
+			profile == REMAPPR_OUTPUT_NO_PROFILE ? 0U : profile);
+		break;
+	case REMAPPR_OUT_USB:
+	case REMAPPR_OUT_TOGGLE:
+	case REMAPPR_OUT_NONE:
+	case REMAPPR_OUT_BT_DISCONNECT:
+	default:
+		/* No explicit USB/BLE output mux yet (both fan in engine_report);
+		 * no host-disconnect API exposed. Surfaced, not silently dropped. */
+		LOG_INF("Output behavior %d (profile %u): unhandled — no-op",
+			(int)action, profile);
+		break;
+	}
+}
+#endif /* CONFIG_REMAPPR_BLE */
+
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include <remappr/rgb_led.h>
+
+/* Step size for the relative lighting verbs (hue/sat/val/speed nudges). */
+#define RGB_STEP 16U
+
+static uint8_t rgb_add_sat(uint8_t v, uint8_t step)
+{
+	return (v > (uint8_t)(255U - step)) ? 255U : (uint8_t)(v + step);
+}
+
+static uint8_t rgb_sub_sat(uint8_t v, uint8_t step)
+{
+	return (v < step) ? 0U : (uint8_t)(v - step);
+}
+
+/* REMAPPR_BH_LIGHTING: drive the §7 RGB effect state. A per-key static map (when
+ * present) takes render priority over effects, so effect verbs may not be
+ * visible on a per-key-mapped node — the verb still latches. `target` is logged
+ * but not yet honored (single strip). */
+static void engine_lighting_action(void *user,
+				   const struct remappr_lighting_event *ev)
+{
+	struct remappr_rgb_sync s;
+
+	ARG_UNUSED(user);
+
+	if (!remappr_rgb_led_current(&s)) {
+		s = (struct remappr_rgb_sync){ .effect = REMAPPR_RGB_SOLID,
+					       .hue = 0U, .sat = 255U,
+					       .val = 128U, .speed = 2U };
+	}
+
+	switch (ev->action) {
+	case REMAPPR_LIGHT_OFF:
+		s.effect = REMAPPR_RGB_OFF;
+		break;
+	case REMAPPR_LIGHT_ON:
+		if (s.effect == REMAPPR_RGB_OFF) {
+			s.effect = REMAPPR_RGB_SOLID;
+		}
+		break;
+	case REMAPPR_LIGHT_TOGGLE:
+		s.effect = (s.effect == REMAPPR_RGB_OFF) ? REMAPPR_RGB_SOLID
+							 : REMAPPR_RGB_OFF;
+		break;
+	case REMAPPR_LIGHT_BRI_UP:
+		s.val = rgb_add_sat(s.val, RGB_STEP);
+		break;
+	case REMAPPR_LIGHT_BRI_DOWN:
+		s.val = rgb_sub_sat(s.val, RGB_STEP);
+		break;
+	case REMAPPR_LIGHT_HUE_UP:
+		s.hue = (uint8_t)(s.hue + RGB_STEP); /* hue wraps the circle */
+		break;
+	case REMAPPR_LIGHT_HUE_DOWN:
+		s.hue = (uint8_t)(s.hue - RGB_STEP);
+		break;
+	case REMAPPR_LIGHT_SAT_UP:
+		s.sat = rgb_add_sat(s.sat, RGB_STEP);
+		break;
+	case REMAPPR_LIGHT_SAT_DOWN:
+		s.sat = rgb_sub_sat(s.sat, RGB_STEP);
+		break;
+	case REMAPPR_LIGHT_SPEED_UP:
+		s.speed = rgb_add_sat(s.speed, RGB_STEP);
+		break;
+	case REMAPPR_LIGHT_SPEED_DOWN:
+		s.speed = rgb_sub_sat(s.speed, RGB_STEP);
+		break;
+	case REMAPPR_LIGHT_EFFECT_NEXT:
+		s.effect = (uint8_t)((s.effect + 1U) % REMAPPR_RGB_EFFECT_COUNT);
+		break;
+	case REMAPPR_LIGHT_EFFECT_PREV:
+		s.effect = (s.effect == 0U)
+				   ? (uint8_t)(REMAPPR_RGB_EFFECT_COUNT - 1U)
+				   : (uint8_t)(s.effect - 1U);
+		break;
+	case REMAPPR_LIGHT_CYCLE:
+		s.effect = REMAPPR_RGB_CYCLE;
+		break;
+	case REMAPPR_LIGHT_COLOR:
+		/* canonical hue 0..360, sat/val 0..100 -> 0..255 */
+		s.effect = REMAPPR_RGB_SOLID;
+		s.hue = (uint8_t)(((uint32_t)ev->hue * 255U) / 360U);
+		s.sat = (uint8_t)(((uint32_t)ev->sat * 255U) / 100U);
+		s.val = (uint8_t)(((uint32_t)ev->val * 255U) / 100U);
+		break;
+	case REMAPPR_LIGHT_SET:
+		s.val = (uint8_t)(((uint32_t)ev->val * 255U) / 100U);
+		break;
+	default:
+		break;
+	}
+
+	if (ev->target != REMAPPR_LIGHT_UNDERGLOW) {
+		LOG_DBG("Lighting target %u not yet routed (single strip)",
+			ev->target);
+	}
+
+	LOG_INF("Lighting sink: action=%u -> effect=%u hue=%u sat=%u val=%u",
+		ev->action, s.effect, s.hue, s.sat, s.val);
+
+	(void)remappr_rgb_led_set(&s);
+}
+#endif /* CONFIG_REMAPPR_RGB_LED */
+
+/* Register the §44.3 action sinks against the engine. Call after engine init. */
+static void engine_register_sinks(void)
+{
+	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
+#if defined(CONFIG_REMAPPR_BLE)
+	remappr_engine_set_output_cb(&engine, engine_output_action, NULL);
+#endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	remappr_engine_set_lighting_cb(&engine, engine_lighting_action, NULL);
+#endif
+}
+
 /* Engine output sink: fan the settled keyboard state to every compiled output
  * transport (USB HID, BLE HOGP, 2.4 GHz radio). Each submit no-ops with
  * -EAGAIN when its host is not ready, so the report goes wherever a host is
@@ -490,6 +747,25 @@ static void engine_setup(void)
 		eng_cells[i].type = REMAPPR_BH_KEY;
 		eng_cells[i].tap = keymap[i].hid_key;
 	}
+#if defined(BENCH_INPUTS) && defined(CONFIG_REMAPPR_RGB_LED)
+	/* Rebind the synthetic encoder positions to RGB brightness so an EC11/EC25
+	 * turn exercises the §44.3 lighting sink end-to-end on real hardware. */
+	{
+		int cw = code_to_position(BENCH_ENC_CW_CODE);
+		int ccw = code_to_position(BENCH_ENC_CCW_CODE);
+
+		if (cw >= 0) {
+			eng_cells[cw].type = REMAPPR_BH_LIGHTING;
+			eng_cells[cw].tap = REMAPPR_LIGHT_BRI_UP;
+			eng_cells[cw].hold = REMAPPR_LIGHT_UNDERGLOW;
+		}
+		if (ccw >= 0) {
+			eng_cells[ccw].type = REMAPPR_BH_LIGHTING;
+			eng_cells[ccw].tap = REMAPPR_LIGHT_BRI_DOWN;
+			eng_cells[ccw].hold = REMAPPR_LIGHT_UNDERGLOW;
+		}
+	}
+#endif
 	eng_keymap.cells = eng_cells;
 	eng_keymap.num_layers = 1;
 	eng_keymap.num_positions = KB_NUM_POSITIONS;
@@ -507,6 +783,8 @@ static void engine_setup(void)
 		LOG_INF("No stored config; using built-in keymap");
 		remappr_engine_init(&engine, &eng_keymap, engine_report, NULL);
 	}
+
+	engine_register_sinks();
 }
 
 int main(void)
