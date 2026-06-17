@@ -167,6 +167,14 @@ static void release_pos_output(struct remappr_engine *e, uint16_t pos)
 		e->suppress_mods = (uint8_t)(e->suppress_mods & ~ps->morph_suppress);
 		ps->morph_suppress = 0U;
 	}
+	if (ps->out_mouse) {
+		if (e->mouse_cb != NULL) {
+			e->mouse_cb(e->mouse_user,
+				    (enum remappr_mouse_op)ps->mouse_op,
+				    ps->mouse_code, false);
+		}
+		ps->out_mouse = false;
+	}
 	ps->has_output = false;
 
 	/* One-shot modifier: clear once the key that consumed it releases. */
@@ -981,6 +989,19 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 				     (enum remappr_system_action)bh->tap);
 		}
 		break;
+	case REMAPPR_BH_MOUSE:
+		/* Press edge now; the matching release edge fires from
+		 * release_pos_output when this position lifts. */
+		consume_sticky_layer(e);
+		ps->mouse_op = (uint8_t)bh->tap;
+		ps->mouse_code = (uint8_t)bh->hold;
+		ps->out_mouse = true;
+		ps->has_output = true;
+		if (e->mouse_cb != NULL) {
+			e->mouse_cb(e->mouse_user, (enum remappr_mouse_op)bh->tap,
+				    (uint8_t)bh->hold, true);
+		}
+		break;
 	case REMAPPR_BH_NONE:
 	case REMAPPR_BH_TRANS:
 	default:
@@ -1373,6 +1394,13 @@ void remappr_engine_set_system_cb(struct remappr_engine *e,
 	e->system_user = user;
 }
 
+void remappr_engine_set_mouse_cb(struct remappr_engine *e,
+				 remappr_mouse_cb cb, void *user)
+{
+	e->mouse_cb = cb;
+	e->mouse_user = user;
+}
+
 int remappr_engine_post(struct remappr_engine *e,
 			const struct remappr_key_event *ev)
 {
@@ -1553,6 +1581,7 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 		e->pos[i].pushed_layer = -1;
 		e->pos[i].retro_pending = false;
 		e->pos[i].morph_suppress = 0U;
+		e->pos[i].out_mouse = false;
 	}
 	emit(e); /* settled all-keys-up report */
 
