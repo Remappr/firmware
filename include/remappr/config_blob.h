@@ -60,6 +60,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_SUBS     = 12, /* sub-behaviors for composite cells (§43.3) */
 	REMAPPR_TBL_CONDITIONAL = 13, /* conditional (tri-)layers (§44.3) */
 	REMAPPR_TBL_KEY_OVERRIDE = 14, /* key overrides (§43.5; QMK key_overrides) */
+	REMAPPR_TBL_LEADER   = 15, /* leader sequences (§43.5; QMK/ZMK leader) */
 };
 
 /** Decoded blob header. */
@@ -174,6 +175,14 @@ struct remappr_config_pools {
 	 * the blob has no TBL_KEY_OVERRIDE. */
 	struct remappr_key_override *key_overrides;
 	uint8_t                      key_overrides_cap;
+
+	/* Leader sequences (§43.5). Optional: leave NULL / 0 when the blob has no
+	 * TBL_LEADER. `leader_usages` is the shared backing pool the per-sequence
+	 * usage lists point into. */
+	struct remappr_leader_seq *leaders;
+	uint8_t                    leaders_cap;
+	uint8_t                   *leader_usages;
+	uint16_t                   leader_usages_cap;
 };
 
 /**

@@ -264,6 +264,31 @@ static inline void bb_key_overrides_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* LEADER table (§43.5): bb_leaders_begin(count), then bb_leader per entry, then
+ * bb_leaders_end. Per entry: u8 num_usages, u8 pad, u16 output_behavior_index,
+ * num_usages × u8 usage. */
+static inline void bb_leaders_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_LEADER, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_leader(struct bb *b, const uint8_t *usages,
+			     uint8_t num_usages, uint16_t output_index)
+{
+	bb_put8(b, num_usages);
+	bb_put8(b, 0); /* pad */
+	bb_put16(b, output_index);
+	for (uint8_t i = 0; i < num_usages; i++) {
+		bb_put8(b, usages[i]);
+	}
+}
+
+static inline void bb_leaders_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
 /* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
  * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
 static inline void bb_rgb(struct bb *b, uint8_t num_layers,

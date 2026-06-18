@@ -31,6 +31,11 @@ static void process_event(struct remappr_engine *e,
 static void start_tapdance(struct remappr_engine *e, uint16_t pos,
 			   const struct remappr_behavior *bh, uint32_t now);
 static void resolve_tapdance(struct remappr_engine *e);
+static void start_leader(struct remappr_engine *e, uint16_t pos,
+			 const struct remappr_behavior *bh, uint32_t now);
+static void handle_leader(struct remappr_engine *e,
+			  const struct remappr_key_event *ev);
+static void leader_cancel(struct remappr_engine *e);
 
 /* ---- output --------------------------------------------------------------
  *
@@ -372,6 +377,9 @@ static void force_resolve(struct remappr_engine *e)
 	if (e->td.active) {
 		e->stats.forced_resolves++;
 		resolve_tapdance(e);
+	}
+	if (e->leader.active) {
+		leader_cancel(e);
 	}
 }
 
@@ -1057,6 +1065,10 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_TAP_DANCE:
 		start_tapdance(e, pos, bh, ev->time_us);
 		break;
+	case REMAPPR_BH_LEADER:
+		/* Open leader capture; the following keys form the sequence. */
+		start_leader(e, pos, bh, ev->time_us);
+		break;
 	case REMAPPR_BH_MACRO:
 		consume_sticky_layer(e);
 		start_macro(e, bh);
@@ -1327,6 +1339,117 @@ static void handle_tapdance(struct remappr_engine *e,
 	on_release(e, ev);
 }
 
+/* ---- leader sequences (§43.5) -------------------------------------------- */
+
+static void start_leader(struct remappr_engine *e, uint16_t pos,
+			 const struct remappr_behavior *bh, uint32_t now)
+{
+	/* `tap` carries the per-key window in ms (0 => keymap default). */
+	uint16_t ms = bh->tap != 0U ? (uint16_t)bh->tap
+				    : e->km->default_tapping_term_ms;
+
+	e->leader.active = true;
+	e->leader.position = pos;
+	e->leader.len = 0U;
+	e->leader.window_us = MS_US(ms);
+	e->leader.deadline_us = now + e->leader.window_us;
+}
+
+static void leader_cancel(struct remappr_engine *e)
+{
+	/* Captured keys never typed (they were swallowed), so there is nothing
+	 * to retract — just close the sequence. */
+	e->leader.active = false;
+	e->leader.len = 0U;
+}
+
+/* Fire a matched sequence's output as one complete tap, owned by the leader
+ * position (mirrors resolve_tapdance's apply+release). */
+static void leader_fire(struct remappr_engine *e,
+			const struct remappr_behavior *out)
+{
+	struct remappr_behavior bh = *out; /* copy: apply may re-enter */
+	uint16_t pos = e->leader.position;
+	struct remappr_key_event ev = {
+		.position = pos,
+		.pressed = true,
+		.time_us = e->now_us,
+	};
+
+	e->leader.active = false;
+	e->leader.len = 0U;
+
+	apply_behavior(e, pos, &bh, &ev, e->last_input_us, e->have_input);
+	release_pos_output(e, pos);
+	e->pos[pos].down = false;
+}
+
+/* The HID usage a pressed key contributes to a leader sequence, or 0 if the key
+ * is not a plain typing key (which aborts the sequence). */
+static uint8_t leader_usage_of(struct remappr_engine *e, uint16_t pos)
+{
+	const struct remappr_behavior *bh = resolve_cell(e, pos);
+
+	if (bh == NULL) {
+		return 0U;
+	}
+	switch (bh->type) {
+	case REMAPPR_BH_KEY:
+	case REMAPPR_BH_MOD_TAP:
+	case REMAPPR_BH_LAYER_TAP:
+	case REMAPPR_BH_AUTO_SHIFT:
+		return (uint8_t)bh->tap;
+	default:
+		return 0U;
+	}
+}
+
+static void handle_leader(struct remappr_engine *e,
+			  const struct remappr_key_event *ev)
+{
+	uint8_t usage;
+	bool prefix = false;
+
+	/* Leader keys never type: swallow every release (incl. the leader key's
+	 * own) while capturing. */
+	if (!ev->pressed) {
+		e->pos[ev->position].down = false;
+		return;
+	}
+
+	usage = leader_usage_of(e, ev->position);
+	if (usage == 0U || e->leader.len >= REMAPPR_BEHAVIOR_LEADER_MAX) {
+		leader_cancel(e);
+		return;
+	}
+
+	e->leader.buf[e->leader.len++] = usage;
+	e->leader.deadline_us = ev->time_us + e->leader.window_us;
+
+	for (uint8_t i = 0; i < e->km->num_leaders; i++) {
+		const struct remappr_leader_seq *s = &e->km->leaders[i];
+		bool match = s->num_usages >= e->leader.len;
+
+		for (uint8_t k = 0; match && k < e->leader.len; k++) {
+			if (s->usages[k] != e->leader.buf[k]) {
+				match = false;
+			}
+		}
+		if (!match) {
+			continue;
+		}
+		if (s->num_usages == e->leader.len) {
+			leader_fire(e, &s->output); /* exact match */
+			return;
+		}
+		prefix = true; /* buffer is a proper prefix of this sequence */
+	}
+
+	if (!prefix) {
+		leader_cancel(e); /* no sequence starts with this buffer */
+	}
+}
+
 /* Handle an event while a tap-hold decision is pending (capture/resolve). */
 static void handle_pending(struct remappr_engine *e,
 			   const struct remappr_key_event *ev)
@@ -1389,6 +1512,11 @@ static void process_event(struct remappr_engine *e,
 
 	if (e->td.active) {
 		handle_tapdance(e, ev);
+		return;
+	}
+
+	if (e->leader.active) {
+		handle_leader(e, ev);
 		return;
 	}
 
@@ -1480,6 +1608,10 @@ static void timers_tick(struct remappr_engine *e, uint32_t now)
 	if (e->td.active && now >= e->td.deadline_us) {
 		e->now_us = e->td.deadline_us;
 		resolve_tapdance(e);
+	}
+	if (e->leader.active && now >= e->leader.deadline_us) {
+		e->now_us = e->leader.deadline_us;
+		leader_cancel(e); /* window lapsed before a sequence completed */
 	}
 	(void)macro_tick(e, now);
 }
@@ -1634,6 +1766,10 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			timers_tick(e, now_us);
 			again = true;
 		}
+		if (e->leader.active && now_us >= e->leader.deadline_us) {
+			timers_tick(e, now_us);
+			again = true;
+		}
 		if (macro_tick(e, now_us)) {
 			again = true;
 		}
@@ -1680,6 +1816,8 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 		combo_flush_all(e);
 	}
 	e->td.active = false;
+	e->leader.active = false;
+	e->leader.len = 0U;
 	if (e->mac.active) {
 		macro_release_all(e);
 		e->mac.active = false;

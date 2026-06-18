@@ -262,8 +262,8 @@ M13.0  composability foundation (apply_behavior + subs pool)             ✅ DON
 M13.1  mod-morph (engine + blob decode + tests)                          ✅ DONE
 M13.2  tap-dance ✅ DONE ; macros ✅ DONE (engine + blob + tests)
 M13.3  toggle-layer, key-toggle, caps-word, conditional layers           ✅ DONE
-M13.4  repeat ✅ DONE ; auto-shift ✅ DONE ; key-overrides ✅ DONE
-       (engine + blob + tests) ; leader, autocorrect  ← next
+M13.4  repeat ✅ DONE ; auto-shift ✅ DONE ; key-overrides ✅ DONE ;
+       leader ✅ DONE (engine + blob + tests) ; autocorrect  ← next
 M14.0  live-edit envelope + attribute model (GET/SET/SUBSCRIBE/NOTIFY) + catalog;
        config patch verbs on top (Track D, §43.7)
 M14.1  RGB effect registry + reactive/indicator effects
