@@ -59,6 +59,7 @@ enum remappr_behavior_type {
 	REMAPPR_BH_MOUSE,       /* mouse op: `tap`=op, `hold`=code; press/rel edges */
 	REMAPPR_BH_OUTPUT,      /* output route: `tap`=action, `hold`=profile (§44.3) */
 	REMAPPR_BH_LIGHTING,    /* lighting verb: `tap`=action, `hold`=target (§44.3) */
+	REMAPPR_BH_AUTO_SHIFT,  /* tap-hold: tap=usage, hold past term => mods+usage */
 };
 
 /** System actions for REMAPPR_BH_SYSTEM (carried in the behavior's `tap`).
@@ -202,6 +203,12 @@ enum remappr_th_flavor {
  *   MACRO              -> tap = index into keymap->macros (played on press)
  *   TOGGLE_LAYER       -> hold = layer index (toggled in/out, persists)
  *   KEY_TOGGLE         -> tap = HID usage (toggled down/up, persists)
+ *   AUTO_SHIFT         -> tap = HID usage, hold = modifier mask (e.g.
+ *                         REMAPPR_MOD_LSHIFT). A quick tap emits the usage;
+ *                         holding past the tapping term emits mods+usage (the
+ *                         shifted form), held until release. Decide on time
+ *                         only — pair with flavor TAP_PREFERRED so fast typing
+ *                         never shifts.
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */
