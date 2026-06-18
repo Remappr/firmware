@@ -1,0 +1,91 @@
+/*
+ * Tier 0.5 — add a WS2812 addressable strip so the §44.3 lighting sink is
+ * VISIBLE (the EC11 turn that drives RGB brightness now dims/brightens real
+ * LEDs, not just the serial log).
+ *
+ * WS2812 on STM32 is driven over SPI: each WS2812 bit is encoded as one SPI
+ * byte, only MOSI carries the signal. spi1 (Arduino D11 = PA7) is DISABLED by
+ * default on this board, so this overlay enables it end-to-end: pinctrl +
+ * status + GPDMA + the ws2812-spi child.
+ *
+ * --- Two facts the bring-up sessions established on this exact U5A5 ---
+ *
+ * 1. MOSI idles LOW between transfers (measured 0/200 high in both motorola
+ *    and TI frame-format). The earlier "idle-HIGH -> use TI frame-format"
+ *    theory (Zephyr #38683, seen on F4/L4) is FALSE here. So plain motorola
+ *    framing is correct; TI was removed (it injects framing artifacts that
+ *    corrupt the raw WS2812 bitstream).
+ *
+ * 2. Without DMA the STM32 SPI is CPU/FIFO-fed and inserts ~14 us gaps between
+ *    bytes (scope: effective WS2812 bit rate ~66 kHz vs the nRF's 500 kHz).
+ *    Each WS2812 bit is one SPI byte, so an inter-byte low gap reads as a reset
+ *    on the latch-sensitive strip -> dark. GPDMA streams the buffer gaplessly
+ *    (the Pro Micro / nRF works because Nordic SPIM uses EasyDMA).
+ *
+ *    No cache tricks needed: the U5 cache choice is EXTERNAL_CACHE (covers
+ *    external memory, not internal SRAM), so the stm32 SPI driver already
+ *    treats the SRAM strip buffer as nocache and accepts the DMA. gpdma1 is
+ *    enabled by the board dts; CONFIG_SPI_STM32_DMA is in bench/tier05.conf.
+ *
+ * SPI1_TX = GPDMA request 7, SPI1_RX = request 6.
+ *
+ * Wiring: strip DIN -> D11 (PA7), GND -> GND, +5V -> 5V (3.3 V data is accepted
+ * by a 5 V strip for a short run, as the Pro Micro proves).
+ *
+ * Layer it on top of the Tier 0 overlay:
+ *   west build -b nucleo_u5a5zj_q app/keyboard_node -- \
+ *     -DEXTRA_DTC_OVERLAY_FILE="bench/tier0_nucleo_u5a5zj_q.overlay;bench/tier05_ws2812_nucleo_u5a5zj_q.overlay" \
+ *     -DEXTRA_CONF_FILE="bench/tier0.conf;bench/tier05.conf"
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/led/led.h>
+#include <zephyr/dt-bindings/dma/stm32_dma.h>
+
+&spi1 {
+	/* The Nucleo Arduino SPI bus defines D10 as a CS GPIO. A WS2812 strip has
+	 * no chip select; leaving this property lets the SPI helper bind and
+	 * toggle an irrelevant CS around every LED update. */
+	/delete-property/ cs-gpios;
+
+	pinctrl-0 = <&spi1_sck_pa5 &spi1_miso_pa6 &spi1_mosi_pa7>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	/* GPDMA streams the whole strip buffer with NO inter-byte gaps. This is
+	 * REQUIRED: without it the CPU/FIFO path inserts ~14 us idle between every
+	 * byte (= every WS2812 bit), which a latch-sensitive strip reads as a
+	 * mid-frame reset -> the chain re-latches constantly -> non-uniform data
+	 * scrambles and saturates to full white. (Solid white survives this; a
+	 * rainbow does not, which is how the bug surfaced.) Both tx+rx channels
+	 * must be present or the driver silently falls back to the gappy path. */
+	dmas = <&gpdma1 0 7 (STM32_DMA_PERIPH_TX | STM32_DMA_PRIORITY_HIGH)>,
+	       <&gpdma1 1 6 (STM32_DMA_PERIPH_RX | STM32_DMA_PRIORITY_HIGH)>;
+	dma-names = "tx", "rx";
+
+	ws2812: ws2812@0 {
+		compatible = "worldsemi,ws2812-spi";
+		reg = <0>;
+		/* SPI1 kernel clock is 160 MHz and only divides by powers of two,
+		 * so 5 MHz (/32) is the achievable rate that lands a WS2812 bit in
+		 * spec: byte = 1.6 us, 0xF0 => 0.8 us T1H, 0xC0 => 0.4 us T0H.
+		 * (A 4 MHz request rounds down to 2.5 MHz = 3.2 us/byte; it still
+		 * lit this tolerant strip on the bench, but 5 MHz is in-spec.) */
+		spi-max-frequency = <5000000>;
+		chain-length = <14>;    /* set to your strip's LED count */
+		/* At 5 MHz each SPI bit = 0.2 us: one=0xF0 -> 0.8 us T1H,
+		 * zero=0xC0 -> 0.4 us T0H. In spec with DMA's gapless stream. */
+		spi-one-frame = <0xF0>;
+		spi-zero-frame = <0xC0>;
+		color-mapping = <LED_COLOR_ID_GREEN
+				 LED_COLOR_ID_RED
+				 LED_COLOR_ID_BLUE>;
+	};
+};
+
+/ {
+	chosen {
+		remappr,led-strip = &ws2812;
+	};
+};
