@@ -795,6 +795,81 @@ static void engine_setup(void)
 	engine_register_sinks();
 }
 
+/* ---- Tier 1 HIL bench: ADC slide fader (§44 sensor bring-up) -------------
+ *
+ * A linear slide potentiometer (e.g. B10K: wiper -> Arduino A5 / PC0 = adc1
+ * channel 1, the two ends -> 3V3 and GND) drives the RGB master brightness, so
+ * an analog input is proven end-to-end on real hardware. Compiled only when the
+ * bench overlay defines a zephyr,user io-channels phandle (a normal build has
+ * none, so this is inert). */
+#if defined(CONFIG_ADC) && \
+	DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
+#define BENCH_ADC_FADER 1
+#include <zephyr/drivers/adc.h>
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include <remappr/rgb_led.h>
+#endif
+
+#define FADER_POLL_MS  50U  /* ~20 Hz: smooth without flooding the RGB set */
+#define FADER_DEADBAND 4    /* ignore <4/255 jitter so the strip is steady */
+
+static const struct adc_dt_spec fader_adc =
+	ADC_DT_SPEC_GET(DT_PATH(zephyr_user));
+
+static int fader_init(void)
+{
+	if (!adc_is_ready_dt(&fader_adc)) {
+		LOG_ERR("ADC fader channel not ready");
+		return -ENODEV;
+	}
+	return adc_channel_setup_dt(&fader_adc);
+}
+
+/* Read the wiper, map full-scale -> 0..255, and push it to RGB brightness when
+ * it moves past the deadband. */
+static void fader_poll(void)
+{
+	static int last_val = -1;
+	uint16_t raw = 0;
+	struct adc_sequence seq = {
+		.buffer = &raw,
+		.buffer_size = sizeof(raw),
+		/* 16x hardware oversampling + per-read self-calibration smooth the
+		 * analog jitter a breadboarded wiper picks up (result is averaged
+		 * back to `resolution` bits). */
+		.oversampling = 4U,
+		.calibrate = true,
+	};
+	int max, val, delta;
+
+	(void)adc_sequence_init_dt(&fader_adc, &seq);
+	if (adc_read_dt(&fader_adc, &seq) != 0) {
+		return;
+	}
+
+	max = (1 << fader_adc.resolution) - 1;
+	val = ((int)raw * 255) / (max > 0 ? max : 4095);
+	delta = (val > last_val) ? (val - last_val) : (last_val - val);
+
+	if (last_val >= 0 && delta < FADER_DEADBAND) {
+		return;
+	}
+	last_val = val;
+	LOG_INF("Fader raw=%u -> brightness=%d", raw, val);
+
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	{
+		struct remappr_rgb_sync s;
+
+		if (remappr_rgb_led_current(&s)) {
+			s.val = (uint8_t)val;
+			(void)remappr_rgb_led_set(&s);
+		}
+	}
+#endif
+}
+#endif /* BENCH_ADC_FADER */
+
 int main(void)
 {
 	int err;
@@ -860,6 +935,10 @@ int main(void)
 	}
 #endif
 
+#if defined(BENCH_ADC_FADER)
+	(void)fader_init();
+#endif
+
 	while (true) {
 		struct kb_event kb_evt;
 		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
@@ -895,6 +974,19 @@ int main(void)
 			if (al != rgb_last_layer) {
 				rgb_last_layer = al;
 				remappr_rgb_led_set_layer(al);
+			}
+		}
+#endif
+
+#if defined(BENCH_ADC_FADER)
+		/* Sample the slide fader at ~20 Hz, decoupled from the key tick. */
+		{
+			static uint32_t last_poll_ms;
+			uint32_t now_ms = k_uptime_get_32();
+
+			if (now_ms - last_poll_ms >= FADER_POLL_MS) {
+				last_poll_ms = now_ms;
+				fader_poll();
 			}
 		}
 #endif
