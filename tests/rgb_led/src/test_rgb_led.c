@@ -137,6 +137,55 @@ ZTEST(rgb_led, test_set_floods_and_latches)
 	zassert_equal(cur.speed, 40, "latched speed");
 }
 
+/* Regression (§7): a relative lighting nudge (e.g. brightness) on a running
+ * effect must NOT restart the animation. set() re-stamps the epoch only when the
+ * effect changes; a same-effect re-set preserves the origin so the phase is
+ * continuous. (Without this, an EC11 brightness turn reset the rainbow.) */
+ZTEST(rgb_led, test_same_effect_preserves_epoch)
+{
+	struct remappr_rgb_sync first = {
+		.effect = REMAPPR_RGB_RAINBOW,
+		.hue = 0, .sat = 255, .val = 30, .speed = 2,
+	};
+	uint8_t body[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t len = 0;
+	struct remappr_rgb_sync wire;
+
+	/* First set of this effect stamps a fresh epoch. */
+	zassert_ok(remappr_rgb_led_set(&first), "first set failed");
+	k_sleep(K_MSEC(30));
+	zassert_true(tx_get_control(REMAPPR_PKT_RGB_SYNC, body, &len), "flood 1");
+	zassert_equal(remappr_rgb_sync_decode(body, &wire), 0, "decode 1");
+	uint32_t epoch0 = wire.epoch_ms;
+
+	/* Let the shared clock advance, then nudge brightness on the SAME effect:
+	 * the flooded epoch must be unchanged so the rainbow keeps its phase. */
+	k_sleep(K_MSEC(50));
+	struct remappr_rgb_sync brighter = first;
+
+	brighter.val = 200;
+	zassert_ok(remappr_rgb_led_set(&brighter), "nudge set failed");
+	k_sleep(K_MSEC(30));
+	zassert_true(tx_get_control(REMAPPR_PKT_RGB_SYNC, body, &len), "flood 2");
+	zassert_equal(remappr_rgb_sync_decode(body, &wire), 0, "decode 2");
+	zassert_equal(wire.epoch_ms, epoch0,
+		      "brightness nudge reset the effect epoch (%u != %u)",
+		      wire.epoch_ms, epoch0);
+	zassert_equal(wire.val, 200, "nudged val not carried");
+
+	/* A real effect change DOES move the origin (new animation). */
+	k_sleep(K_MSEC(50));
+	struct remappr_rgb_sync swap = brighter;
+
+	swap.effect = REMAPPR_RGB_SOLID;
+	zassert_ok(remappr_rgb_led_set(&swap), "effect-change set failed");
+	k_sleep(K_MSEC(30));
+	zassert_true(tx_get_control(REMAPPR_PKT_RGB_SYNC, body, &len), "flood 3");
+	zassert_equal(remappr_rgb_sync_decode(body, &wire), 0, "decode 3");
+	zassert_not_equal(wire.epoch_ms, epoch0,
+			  "effect change kept the stale epoch");
+}
+
 /* A broadcast RGB_SYNC arriving as RX (FLOOD verdict) is decoded and latched. */
 ZTEST(rgb_led, test_rx_broadcast_latches)
 {

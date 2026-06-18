@@ -151,8 +151,20 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 		int n;
 
 		/* The originator owns the epoch: stamp it on the shared clock so
-		 * every node phases the effect against the same origin (§7/§9). */
-		local.epoch_ms = remappr_node_bus_cluster_now_ms();
+		 * every node phases the effect against the same origin (§7/§9).
+		 * But preserve the running effect's epoch across parameter nudges
+		 * (brightness/hue/sat/speed) — re-stamping on every relative verb
+		 * would restart the animation cluster-wide. Move the origin only
+		 * when the effect itself changes (or none is latched yet). */
+		{
+			k_spinlock_key_t key = k_spin_lock(&rgb_lock);
+			bool same = rgb_have && rgb_state.effect == local.effect;
+			uint32_t prev_epoch = rgb_state.epoch_ms;
+
+			k_spin_unlock(&rgb_lock, key);
+			local.epoch_ms = same ? prev_epoch
+					      : remappr_node_bus_cluster_now_ms();
+		}
 		n = remappr_rgb_sync_encode(&local, body);
 		if (n < 0) {
 			return n;
@@ -163,12 +175,23 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 						     REMAPPR_RGB_SYNC_LEN);
 	}
 #else
-	/* Standalone: stamp the local clock and latch directly. */
+	/* Standalone: latch directly off the local clock. Preserve the running
+	 * effect's epoch across parameter nudges (brightness/hue/sat/speed) so a
+	 * relative lighting verb does NOT restart the animation — re-stamp the
+	 * clock only when the effect itself changes (or none is latched yet),
+	 * which is the one case the phase origin must move. */
 	{
 		struct remappr_rgb_sync local = *s;
+		k_spinlock_key_t key = k_spin_lock(&rgb_lock);
 
-		local.epoch_ms = k_uptime_get_32();
-		rgb_latch(&local);
+		if (rgb_have && rgb_state.effect == local.effect) {
+			local.epoch_ms = rgb_state.epoch_ms;
+		} else {
+			local.epoch_ms = k_uptime_get_32();
+		}
+		rgb_state = local;
+		rgb_have = true;
+		k_spin_unlock(&rgb_lock, key);
 		return 0;
 	}
 #endif
