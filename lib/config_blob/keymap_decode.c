@@ -344,6 +344,66 @@ static int decode_conditionals(const uint8_t *buf, size_t len,
 	return REMAPPR_CONFIG_OK;
 }
 
+/* KEY_OVERRIDE: optional table (§43.5). Wire is u16 count then fixed 8-byte
+ * records: u8 trigger, u8 trigger_mods, u8 negative_mods, u8 suppressed_mods,
+ * u8 replacement, u8 replacement_mods, u16 layers (enabled-layer bitmask, 0 =
+ * any). The layer mask may only reference layers < num_layers. */
+#define KEY_OVERRIDE_REC_LEN 8U
+
+static int decode_key_overrides(const uint8_t *buf, size_t len,
+				const struct remappr_config_pools *pools,
+				uint16_t num_layers, uint8_t *out_count)
+{
+	const uint8_t *data;
+	uint32_t dlen, off;
+	uint16_t ver, count;
+
+	*out_count = 0U;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_KEY_OVERRIDE, &ver,
+				     &data, &dlen)) {
+		return REMAPPR_CONFIG_OK; /* key overrides are optional */
+	}
+	if (ver != TBL_VERSION_SUPPORTED) {
+		return REMAPPR_CONFIG_ERR_TABLE_VER;
+	}
+	if (dlen < 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	count = rd_u16(&data[0]);
+	if (count > pools->key_overrides_cap) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	if ((uint32_t)count * KEY_OVERRIDE_REC_LEN > dlen - 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	off = 2U;
+	for (uint16_t i = 0; i < count; i++) {
+		struct remappr_key_override *ko = &pools->key_overrides[i];
+		uint16_t layers = rd_u16(&data[off + 6U]);
+
+		/* The layer mask must not name a layer the keymap lacks. */
+		if (num_layers < 16U &&
+		    (layers >> num_layers) != 0U) {
+			return REMAPPR_CONFIG_ERR_REFERENCE;
+		}
+
+		ko->trigger          = data[off + 0U];
+		ko->trigger_mods     = data[off + 1U];
+		ko->negative_mods    = data[off + 2U];
+		ko->suppressed_mods  = data[off + 3U];
+		ko->replacement      = data[off + 4U];
+		ko->replacement_mods = data[off + 5U];
+		ko->layers           = layers;
+		off += KEY_OVERRIDE_REC_LEN;
+	}
+
+	*out_count = (uint8_t)count;
+	return REMAPPR_CONFIG_OK;
+}
+
 int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
 				 struct remappr_keymap *out_km)
@@ -465,6 +525,15 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		return rc;
 	}
 
+	/* KEY_OVERRIDE: optional (§43.5). */
+	uint8_t num_key_overrides;
+
+	rc = decode_key_overrides(buf, len, pools, num_layers,
+				  &num_key_overrides);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+
 	memset(out_km, 0, sizeof(*out_km));
 	out_km->cells = pools->cells;
 	out_km->num_layers = (uint8_t)num_layers;
@@ -478,6 +547,9 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	out_km->conditionals =
 		num_conditionals > 0U ? pools->conditionals : NULL;
 	out_km->num_conditionals = num_conditionals;
+	out_km->key_overrides =
+		num_key_overrides > 0U ? pools->key_overrides : NULL;
+	out_km->num_key_overrides = num_key_overrides;
 	out_km->default_tapping_term_ms = default_term_ms;
 	out_km->release_debounce_ms = release_debounce_ms;
 

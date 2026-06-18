@@ -235,6 +235,35 @@ static inline void bb_conditionals_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* KEY_OVERRIDE table (§43.5): bb_key_overrides_begin(count), then
+ * bb_key_override per entry, then bb_key_overrides_end. Per entry (8 bytes):
+ * u8 trigger, u8 trigger_mods, u8 negative_mods, u8 suppressed_mods,
+ * u8 replacement, u8 replacement_mods, u16 layers. */
+static inline void bb_key_overrides_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_KEY_OVERRIDE, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_key_override(struct bb *b, uint8_t trigger,
+				   uint8_t trigger_mods, uint8_t negative_mods,
+				   uint8_t suppressed_mods, uint8_t replacement,
+				   uint8_t replacement_mods, uint16_t layers)
+{
+	bb_put8(b, trigger);
+	bb_put8(b, trigger_mods);
+	bb_put8(b, negative_mods);
+	bb_put8(b, suppressed_mods);
+	bb_put8(b, replacement);
+	bb_put8(b, replacement_mods);
+	bb_put16(b, layers);
+}
+
+static inline void bb_key_overrides_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
 /* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
  * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
 static inline void bb_rgb(struct bb *b, uint8_t num_layers,

@@ -59,6 +59,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_SECURITY = 11,
 	REMAPPR_TBL_SUBS     = 12, /* sub-behaviors for composite cells (§43.3) */
 	REMAPPR_TBL_CONDITIONAL = 13, /* conditional (tri-)layers (§44.3) */
+	REMAPPR_TBL_KEY_OVERRIDE = 14, /* key overrides (§43.5; external-firmware key_overrides) */
 };
 
 /** Decoded blob header. */
@@ -168,6 +169,11 @@ struct remappr_config_pools {
 	uint8_t                     conditionals_cap;
 	uint8_t                    *conditional_if;
 	uint16_t                    conditional_if_cap;
+
+	/* Key overrides (§43.5; external-firmware key_overrides). Optional: leave NULL / 0 when
+	 * the blob has no TBL_KEY_OVERRIDE. */
+	struct remappr_key_override *key_overrides;
+	uint8_t                      key_overrides_cap;
 };
 
 /**

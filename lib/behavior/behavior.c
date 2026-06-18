@@ -907,6 +907,72 @@ static void toggles_clear(struct remappr_engine *e)
 
 /* ---- per-event processing (post-debounce, post-combo) -------------------- */
 
+/* The layer a press is judged against for key-override gating: the top of the
+ * momentary stack, else the base layer. */
+static uint8_t active_layer_now(const struct remappr_engine *e)
+{
+	return e->layer_depth > 0U ? e->layer_stack[e->layer_depth - 1U]
+				   : e->base_layer;
+}
+
+/*
+ * Key overrides (§43.5; external-firmware key_overrides). On a plain KEY press, scan the
+ * override table: the first rule whose trigger usage + mod predicate (all
+ * trigger_mods held, no negative_mods held) + layer gate matches emits its
+ * replacement instead. The replacement usage, the added replacement_mods, and
+ * the suppressed_mods are all owned by this position (out_usage / out_mods /
+ * morph_suppress), so release_pos_output retracts them together on key-up.
+ * Returns true when an override fired (the caller then skips the plain emit).
+ */
+static bool apply_key_override(struct remappr_engine *e, uint16_t pos,
+			       uint8_t usage)
+{
+	const struct remappr_keymap *km = e->km;
+	uint8_t mods = (uint8_t)(e->held_mods | e->sticky_mods);
+	uint8_t layer = active_layer_now(e);
+
+	if (km->key_overrides == NULL || usage == 0U) {
+		return false;
+	}
+
+	for (uint8_t i = 0; i < km->num_key_overrides; i++) {
+		const struct remappr_key_override *ko = &km->key_overrides[i];
+		struct remappr_pos_state *ps = &e->pos[pos];
+
+		if (ko->trigger != usage) {
+			continue;
+		}
+		if ((mods & ko->trigger_mods) != ko->trigger_mods) {
+			continue;
+		}
+		if ((mods & ko->negative_mods) != 0U) {
+			continue;
+		}
+		if (ko->layers != 0U &&
+		    (ko->layers & (uint16_t)(1U << layer)) == 0U) {
+			continue;
+		}
+
+		/* Own the output so this position's release cleans it all up. */
+		ps->has_output = true;
+		if (ko->suppressed_mods != 0U) {
+			ps->morph_suppress = ko->suppressed_mods;
+			e->suppress_mods =
+				(uint8_t)(e->suppress_mods | ko->suppressed_mods);
+		}
+		if (ko->replacement_mods != 0U) {
+			e->held_mods |= ko->replacement_mods;
+			ps->out_mods =
+				(uint8_t)(ps->out_mods | ko->replacement_mods);
+		}
+		/* Set mods/suppression first so the emit shows the replacement
+		 * with its final modifier picture in one report. */
+		output_usage(e, pos, ko->replacement);
+		return true;
+	}
+	return false;
+}
+
 /*
  * Apply one (possibly composite) behavior on a press at `pos`. This is the
  * §43.3 invocation primitive: composite behaviors (mod-morph now; tap-dance /
@@ -925,7 +991,9 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 	switch (bh->type) {
 	case REMAPPR_BH_KEY:
 		consume_sticky_layer(e);
-		output_usage(e, pos, bh->tap);
+		if (!apply_key_override(e, pos, (uint8_t)bh->tap)) {
+			output_usage(e, pos, bh->tap);
+		}
 		break;
 	case REMAPPR_BH_MOD_TAP:
 	case REMAPPR_BH_LAYER_TAP:
