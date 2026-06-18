@@ -260,9 +260,10 @@ Security: gate write/patch verbs behind the existing unlock/secure path; idle re
 ```
 M13.0  composability foundation (apply_behavior + subs pool)             ✅ DONE
 M13.1  mod-morph (engine + blob decode + tests)                          ✅ DONE
-M13.2  tap-dance ✅ DONE (engine + blob + tests) ; macros  ← next
-M13.3  toggle-layer, key-toggle, caps-word, conditional layers
-M13.4  key-overrides, auto-shift, repeat, leader, autocorrect
+M13.2  tap-dance ✅ DONE ; macros ✅ DONE (engine + blob + tests)
+M13.3  toggle-layer, key-toggle, caps-word, conditional layers           ✅ DONE
+M13.4  repeat ✅ DONE ; auto-shift ✅ DONE (engine + tests) ;
+       key-overrides, leader, autocorrect  ← next
 M14.0  live-edit envelope + attribute model (GET/SET/SUBSCRIBE/NOTIFY) + catalog;
        config patch verbs on top (Track D, §43.7)
 M14.1  RGB effect registry + reactive/indicator effects

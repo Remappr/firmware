@@ -266,6 +266,18 @@ static void apply_hold_output(struct remappr_engine *e,
 		layer_push(e, (uint8_t)p->bh.hold);
 		ps->pushed_layer = (int16_t)p->bh.hold;
 		ps->has_output = true;
+	} else if (p->bh.type == REMAPPR_BH_AUTO_SHIFT) {
+		/* Held past the term: emit the shifted form (mods+usage) as a
+		 * momentary key. Both the mods and the usage are owned by this
+		 * position, so its physical release retracts them together. Set
+		 * the mods first so output_usage()'s emit shows mods+key in one
+		 * report (no unshifted-key frame). */
+		uint8_t mods = (uint8_t)p->bh.hold;
+
+		e->held_mods |= mods;
+		ps->out_mods = (uint8_t)(ps->out_mods | mods);
+		ps->has_output = true;
+		output_usage(e, p->position, (uint8_t)p->bh.tap);
 	}
 }
 
@@ -283,6 +295,19 @@ static void undo_hold_output(struct remappr_engine *e,
 	} else if (p->bh.type == REMAPPR_BH_LAYER_TAP) {
 		layer_pop(e, (uint8_t)p->bh.hold);
 		ps->pushed_layer = -1;
+	} else if (p->bh.type == REMAPPR_BH_AUTO_SHIFT) {
+		/* Eager hold (hold_while_undecided) converted to a tap: retract
+		 * the shifted key + mods before resolve_as_tap emits the plain
+		 * usage. */
+		uint8_t mods = (uint8_t)p->bh.hold;
+
+		if (ps->out_usage != 0U) {
+			remappr_kbd_set_key(&e->out, ps->out_usage, false);
+			ps->out_usage = 0U;
+		}
+		e->held_mods = (uint8_t)(e->held_mods & ~mods);
+		ps->out_mods = (uint8_t)(ps->out_mods & ~mods);
+		emit(e);
 	}
 }
 
@@ -903,7 +928,8 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 		output_usage(e, pos, bh->tap);
 		break;
 	case REMAPPR_BH_MOD_TAP:
-	case REMAPPR_BH_LAYER_TAP: {
+	case REMAPPR_BH_LAYER_TAP:
+	case REMAPPR_BH_AUTO_SHIFT: {
 		uint32_t qt = MS_US(bh->quick_tap_ms);
 		uint32_t ri = MS_US(bh->require_prior_idle_ms);
 
