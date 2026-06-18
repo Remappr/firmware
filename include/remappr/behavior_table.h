@@ -60,6 +60,7 @@ enum remappr_behavior_type {
 	REMAPPR_BH_OUTPUT,      /* output route: `tap`=action, `hold`=profile (§44.3) */
 	REMAPPR_BH_LIGHTING,    /* lighting verb: `tap`=action, `hold`=target (§44.3) */
 	REMAPPR_BH_AUTO_SHIFT,  /* tap-hold: tap=usage, hold past term => mods+usage */
+	REMAPPR_BH_LEADER,      /* open a leader sequence; tap=per-key window ms (§43.5) */
 };
 
 /** System actions for REMAPPR_BH_SYSTEM (carried in the behavior's `tap`).
@@ -209,6 +210,10 @@ enum remappr_th_flavor {
  *                         shifted form), held until release. Decide on time
  *                         only — pair with flavor TAP_PREFERRED so fast typing
  *                         never shifts.
+ *   LEADER             -> tap = per-key capture window in ms (0 => keymap
+ *                         default_tapping_term_ms). On press it opens a leader
+ *                         sequence; the following keys' usages are matched
+ *                         against keymap->leaders[] (§43.5).
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */
@@ -274,6 +279,19 @@ struct remappr_key_override {
 };
 
 /**
+ * A leader sequence (§43.5; external-firmware/external-firmware leader key). After a REMAPPR_BH_LEADER press
+ * opens leader capture, the usages of the next presses are matched against each
+ * sequence's `usages`; an exact match fires `output` (as a complete tap) and
+ * closes leader. `usages` are HID usages (so the same sequence works regardless
+ * of which cell maps each key).
+ */
+struct remappr_leader_seq {
+	const uint8_t          *usages;     /* the trigger usage sequence */
+	uint8_t                 num_usages;
+	struct remappr_behavior output;     /* fired on an exact match    */
+};
+
+/**
  * The full keymap: `num_layers` × `num_positions` behavior cells (row-major,
  * cell[layer * num_positions + position]) plus combos and timing defaults.
  */
@@ -301,6 +319,10 @@ struct remappr_keymap {
 	/* Key overrides (§43.5; external-firmware key_overrides). NULL when none. */
 	const struct remappr_key_override *key_overrides;
 	uint8_t                            num_key_overrides;
+
+	/* Leader sequences (§43.5). NULL when none. */
+	const struct remappr_leader_seq *leaders;
+	uint8_t                          num_leaders;
 
 	uint16_t default_tapping_term_ms; /* applied when a cell's is 0 */
 	uint16_t release_debounce_ms;     /* defer-release window (§28)  */

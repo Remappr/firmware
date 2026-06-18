@@ -87,6 +87,12 @@ extern "C" {
 #ifndef REMAPPR_BEHAVIOR_MACRO_HELD    /* keys a macro may hold down at once */
 #define REMAPPR_BEHAVIOR_MACRO_HELD 8
 #endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_LEADER_MAX
+#define REMAPPR_BEHAVIOR_LEADER_MAX CONFIG_REMAPPR_BEHAVIOR_LEADER_MAX
+#endif
+#ifndef REMAPPR_BEHAVIOR_LEADER_MAX    /* max keys captured in a leader sequence */
+#define REMAPPR_BEHAVIOR_LEADER_MAX 5
+#endif
 
 /** A raw key event: physical position + edge + capture timestamp (µs). */
 struct remappr_key_event {
@@ -219,6 +225,18 @@ struct remappr_macro_player {
 	uint8_t  held_key_count;
 };
 
+/** An in-flight leader sequence (§43.5): a leader press opens capture; the next
+ *  presses' usages accumulate until one matches a configured sequence (fire its
+ *  output) or the prefix becomes invalid / the per-key window lapses (cancel). */
+struct remappr_leader {
+	bool     active;
+	uint16_t position;     /* the leader key's position (drives the output) */
+	uint8_t  buf[REMAPPR_BEHAVIOR_LEADER_MAX]; /* captured usages           */
+	uint8_t  len;
+	uint32_t window_us;    /* per-key capture window (re-armed each key)     */
+	uint32_t deadline_us;  /* per-key window expiry                          */
+};
+
 /**
  * Engine instance. Caller allocates (static or stack); no heap is used.
  * Treat fields as private — mutate only through the API below.
@@ -255,6 +273,7 @@ struct remappr_engine {
 	struct remappr_pending      pending;
 	struct remappr_tapdance     td;
 	struct remappr_macro_player mac;
+	struct remappr_leader       leader;
 	struct remappr_pos_state    pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 	struct remappr_debounce     deb[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 	struct remappr_combo_state  combo[REMAPPR_BEHAVIOR_COMBO_MAX];
