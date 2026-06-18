@@ -1,0 +1,41 @@
+/*
+ * Tier 1 — analog slide fader on the ADC, the first Tier 1 sensor bring-up.
+ *
+ * A linear slide potentiometer (e.g. B10K) is wired as a divider:
+ *   wiper  -> Arduino A5 = PC0 = adc1 channel 1 (pinctrl adc1_in1_pc0 is already
+ *             set on this board)
+ *   end 1  -> 3V3
+ *   end 2  -> GND
+ *
+ * adc1 is enabled by the board dts; this overlay only adds the channel node and
+ * a zephyr,user io-channels phandle so the app's ADC_DT_SPEC_GET resolves it.
+ * The firmware (app/keyboard_node/src/main.c, BENCH_ADC_FADER) maps the wiper
+ * 0..full-scale to RGB master brightness so the slider visibly dims the strip.
+ *
+ *   west build -b nucleo_u5a5zj_q app/keyboard_node -- \
+ *     -DEXTRA_DTC_OVERLAY_FILE="bench/tier05_ws2812_nucleo_u5a5zj_q.overlay;bench/tier1_adc_fader_nucleo_u5a5zj_q.overlay" \
+ *     -DEXTRA_CONF_FILE="bench/tier05.conf;bench/tier1.conf"
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/adc/adc.h>
+
+/ {
+	zephyr,user {
+		io-channels = <&adc1 1>;
+	};
+};
+
+&adc1 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@1 {
+		reg = <1>;
+		zephyr,gain = "ADC_GAIN_1";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
+};
