@@ -13,6 +13,7 @@ target_sources(app PRIVATE
 	src/test_key_repeat.c
 	src/test_caps_word.c
 	src/test_auto_shift.c
+	src/test_key_overrides.c
 	src/test_conditional_layers.c
 	src/test_system.c
 	src/test_mouse.c

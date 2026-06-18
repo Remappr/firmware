@@ -254,6 +254,26 @@ struct remappr_conditional {
 };
 
 /**
+ * A key override (§43.5 Track B; QMK key_overrides). When `trigger` is pressed
+ * with every bit of `trigger_mods` held and no bit of `negative_mods` held, and
+ * the active layer is enabled by `layers` (0 = any layer), the engine emits
+ * `replacement` + `replacement_mods` instead of the trigger usage, with
+ * `suppressed_mods` masked out of the report while the override key is down.
+ * Replacement 0 = emit nothing (a pure mod-suppression / mod-swap rule). Held by
+ * the triggering position, so its release retracts the replacement, the added
+ * mods, and the suppression together.
+ */
+struct remappr_key_override {
+	uint8_t  trigger;          /* HID usage that triggers the override     */
+	uint8_t  trigger_mods;     /* all of these mods must be held           */
+	uint8_t  negative_mods;    /* none of these mods may be held           */
+	uint8_t  suppressed_mods;  /* mods masked out of the report while on   */
+	uint8_t  replacement;      /* HID usage emitted instead (0 = none)     */
+	uint8_t  replacement_mods; /* mods asserted with the replacement       */
+	uint16_t layers;           /* enabled-layer bitmask (0 = any layer)    */
+};
+
+/**
  * The full keymap: `num_layers` × `num_positions` behavior cells (row-major,
  * cell[layer * num_positions + position]) plus combos and timing defaults.
  */
@@ -277,6 +297,10 @@ struct remappr_keymap {
 	/* Conditional layers (§44.3 tri-layer). NULL when none. */
 	const struct remappr_conditional *conditionals;
 	uint8_t                           num_conditionals;
+
+	/* Key overrides (§43.5; QMK key_overrides). NULL when none. */
+	const struct remappr_key_override *key_overrides;
+	uint8_t                            num_key_overrides;
 
 	uint16_t default_tapping_term_ms; /* applied when a cell's is 0 */
 	uint16_t release_debounce_ms;     /* defer-release window (§28)  */
