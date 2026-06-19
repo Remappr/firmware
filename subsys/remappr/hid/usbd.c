@@ -12,6 +12,8 @@
 
 #include <remappr/usbd.h>
 
+#include <errno.h>
+
 #include <zephyr/usb/usbd.h>
 
 #include <zephyr/logging/log.h>
@@ -138,4 +140,15 @@ struct usbd_context *remappr_usbd_init_device(usbd_msg_cb_t msg_cb)
 	}
 
 	return &remappr_usbd;
+}
+
+int remappr_usbd_reenumerate(void)
+{
+	/* Reserved seam (§11/§29, Phase D): a personality change that alters the
+	 * composite descriptor must trigger save-config -> controlled
+	 * re-enumerate/reboot, not a live hot-swap. The descriptor-set-per-
+	 * personality rebuild + the new interfaces (joystick/gamepad, the
+	 * mouse-composite) are deferred, so this is a no-op for now. */
+	LOG_WRN("USB re-enumeration on personality change not yet implemented");
+	return -ENOSYS;
 }
