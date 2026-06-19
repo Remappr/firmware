@@ -1,0 +1,134 @@
+/*
+ * Remappr control-plane authentication — device side (architecture plan §19).
+ *
+ * Closes the CONTROL plane: an untrusted USB/BLE host must not silently rewrite
+ * config or trigger firmware ops. Radio is already encrypted (lib/radio_crypto)
+ * and firmware is signed (MCUboot); this is the third leg.
+ *
+ * Model: the host holds a STATIC X25519 identity key; its public half is bonded
+ * to the device once, gated by physical presence (the §G safe-boot button — that
+ * glue lives outside this pure layer). Each session the device offers a FRESH
+ * ephemeral key (BEGIN); the host completes an ephemeral-static ECDH (FINISH) and
+ * both derive an AES-128-CCM session key over the transcript. The device then
+ * accepts mutating commands only inside AEAD envelopes the host can only produce
+ * with its identity private key — proving possession of the bonded identity.
+ * Reads stay open; only writes are gated (the control core enforces that).
+ *
+ * This is the PURE device-side state machine + envelope codec, built on
+ * lib/crypto_core (PSA): zero Zephyr dependency, no persistence, no transport —
+ * so it is unit-tested and fuzzed on native_sim. The bond store (NVS), the
+ * presence bootstrap, and the control-verb wiring are separate glue layers.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_CONTROL_AUTH_H_
+#define REMAPPR_CONTROL_AUTH_H_
+
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <psa/crypto.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum remappr_control_auth_result {
+	REMAPPR_CTRL_AUTH_OK      = 0,
+	REMAPPR_CTRL_AUTH_EINVAL  = -1, /* NULL arg / malformed length        */
+	REMAPPR_CTRL_AUTH_ENOSPC  = -2, /* destination buffer too small       */
+	REMAPPR_CTRL_AUTH_ESTATE  = -3, /* call out of handshake order         */
+	REMAPPR_CTRL_AUTH_EAUTH   = -5, /* bond mismatch / MIC verify failed   */
+	REMAPPR_CTRL_AUTH_EREPLAY = -6, /* counter not strictly increasing     */
+	REMAPPR_CTRL_AUTH_ECRYPTO = -7, /* underlying PSA operation failed      */
+};
+
+#define REMAPPR_CTRL_AUTH_PUBKEY_LEN 32U /* X25519 public key            */
+#define REMAPPR_CTRL_AUTH_TAG_LEN    16U /* AES-CCM tag (full strength)  */
+#define REMAPPR_CTRL_AUTH_CTR_LEN     4U /* per-frame counter on the wire */
+
+/** Bytes added to a plaintext command by remappr_control_auth_seal(): the
+ *  4-byte counter prefix plus the 16-byte AEAD tag. */
+#define REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD \
+	(REMAPPR_CTRL_AUTH_CTR_LEN + REMAPPR_CTRL_AUTH_TAG_LEN)
+
+enum remappr_control_auth_state {
+	REMAPPR_CTRL_AUTH_IDLE = 0,
+	REMAPPR_CTRL_AUTH_AWAIT_FINISH,
+	REMAPPR_CTRL_AUTH_ESTABLISHED,
+	REMAPPR_CTRL_AUTH_FAILED,
+};
+
+/** Device-side auth session. Treat as opaque; allocate on the stack/bss. */
+struct remappr_control_auth {
+	enum remappr_control_auth_state state;
+	psa_key_id_t ephemeral;   /* device ephemeral X25519 (AWAIT_FINISH)  */
+	psa_key_id_t session_key; /* AES-128-CCM session key (ESTABLISHED)   */
+	uint8_t device_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN]; /* this session's   */
+	uint8_t host_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN];   /* peer identity    */
+	uint32_t tx_counter; /* device -> host                                */
+	uint32_t rx_last;    /* highest host -> device counter accepted        */
+	bool rx_any;
+};
+
+/** Destroy any live keys and return the session to IDLE (idempotent). */
+void remappr_control_auth_reset(struct remappr_control_auth *s);
+
+/**
+ * BEGIN: generate a fresh ephemeral keypair and write this session's 32-byte
+ * device public key to @p out. Moves to AWAIT_FINISH.
+ * @return REMAPPR_CTRL_AUTH_PUBKEY_LEN, or a negative error.
+ */
+int remappr_control_auth_begin(struct remappr_control_auth *s, uint8_t *out,
+			       size_t out_cap);
+
+/**
+ * FINISH: complete the handshake with the host's 32-byte static public key.
+ * Derives the AES-128-CCM session key from ECDH(ephemeral, host_pub) over the
+ * transcript (device_pub || host_pub). If @p expected_bond is non-NULL the host
+ * key must equal it (constant-time) or the call fails EAUTH; pass NULL for a
+ * first-contact bind whose authorization the caller gates by physical presence.
+ * On success moves to ESTABLISHED. @return OK or a negative error.
+ */
+int remappr_control_auth_finish(struct remappr_control_auth *s,
+				const uint8_t host_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN],
+				const uint8_t *expected_bond);
+
+/** @return true once the handshake has established a session key. */
+bool remappr_control_auth_established(const struct remappr_control_auth *s);
+
+/**
+ * The peer's 32-byte static public key captured at FINISH, so presence-gated
+ * glue can persist it as the new bond. Valid only when established; else NULL.
+ */
+const uint8_t *remappr_control_auth_peer_pub(const struct remappr_control_auth *s);
+
+/**
+ * Open a host->device command envelope @p env (counter | ciphertext | tag),
+ * writing the plaintext command to @p out. The first frame of a session must
+ * carry counter 0 and each later frame must strictly exceed the last (replay
+ * guard); the counter is authenticated as AAD.
+ * @return OK; EREPLAY (stale/duplicate counter — drop, not necessarily an
+ * attack); EAUTH (MIC failed); or a negative error. @p out_len receives the
+ * plaintext length.
+ */
+int remappr_control_auth_open(struct remappr_control_auth *s,
+			      const uint8_t *env, size_t env_len, uint8_t *out,
+			      size_t out_cap, size_t *out_len);
+
+/**
+ * Seal a device->host response: writes (counter | ciphertext | tag) to @p out
+ * and bumps the device counter. @p out_cap must be at least
+ * @p plain_len + REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD. @return OK or negative.
+ */
+int remappr_control_auth_seal(struct remappr_control_auth *s,
+			      const uint8_t *plain, size_t plain_len,
+			      uint8_t *out, size_t out_cap, size_t *out_len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_CONTROL_AUTH_H_ */
