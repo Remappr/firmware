@@ -62,15 +62,17 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
 # pointer REL/BTN, key code->position (pure C, native_sim-tested) — §12/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT ui/input)
 
+# UI feedback cluster, grouped under ui/feedback (paths only — §29 regroup;
+# Kconfig symbols + flat include/remappr/*.h headers unchanged).
 # RGB effect engine: HSV + time-synced effect render + RGB_SYNC codec
 # (pure C, native_sim-tested) — §7. Cluster-synced by state, not pixels.
-add_subdirectory_ifdef(CONFIG_REMAPPR_RGB rgb)
+add_subdirectory_ifdef(CONFIG_REMAPPR_RGB ui/feedback/rgb)
 
 # Haptic pattern engine + HAPTIC_TRIGGER codec (pure C, native_sim-tested) — §7.
-add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC haptic)
+add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC ui/feedback/haptic)
 
 # DISPLAY_DATA codec for the OLED (pure C, native_sim-tested) — §7.
-add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY display)
+add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY ui/feedback/display)
 
 # Pointer accumulator: coalesces motion/wheel/button events into one mouse
 # report per tick (pure C, native_sim-tested) — §15/§29.
