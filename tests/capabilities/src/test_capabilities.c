@@ -1,0 +1,110 @@
+/*
+ * Capability registry tests (§4): the pure bitmask model and the caps-aware
+ * blob validator (a TBL_RGB blob needs REMAPPR_CAP_RGB on the board).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "blob_builder.h"
+#include <remappr/capabilities.h>
+#include <zephyr/ztest.h>
+
+#define U_A_USAGE 0x04
+
+static const uint16_t two_idx[2] = {0, 0};
+
+/* Minimal well-formed blob: 1 layer × 2 positions, 1 KEY behavior. */
+static void build_min(struct bb *b)
+{
+	bb_init(b);
+	bb_layer(b, 1, 2, 200, 0);
+	bb_behaviors_begin(b, 1);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_A_USAGE, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+	bb_bindings(b, two_idx, 2);
+}
+
+/* As build_min, plus a per-key RGB table (demands REMAPPR_CAP_RGB). */
+static void build_min_rgb(struct bb *b)
+{
+	static const uint8_t colors[1 * 2 * 3] = {0};
+
+	build_min(b);
+	bb_rgb(b, 1, 2, false, colors);
+}
+
+/* ---- model ---------------------------------------------------------------- */
+
+ZTEST(capabilities, test_has_and_set)
+{
+	struct remappr_capabilities caps = {0};
+
+	zassert_false(remappr_caps_has(&caps, REMAPPR_CAP_RGB));
+	remappr_caps_set(&caps, REMAPPR_CAP_RGB | REMAPPR_CAP_USB_HID);
+	zassert_true(remappr_caps_has(&caps, REMAPPR_CAP_RGB));
+	zassert_true(remappr_caps_has(&caps, REMAPPR_CAP_RGB | REMAPPR_CAP_USB_HID));
+	zassert_false(remappr_caps_has(&caps, REMAPPR_CAP_RGB | REMAPPR_CAP_BLE));
+
+	remappr_caps_clear(&caps, REMAPPR_CAP_RGB);
+	zassert_false(remappr_caps_has(&caps, REMAPPR_CAP_RGB));
+	zassert_true(remappr_caps_has(&caps, REMAPPR_CAP_USB_HID));
+}
+
+ZTEST(capabilities, test_satisfies_and_missing)
+{
+	struct remappr_capabilities board = {.bits = REMAPPR_CAP_USB_HID | REMAPPR_CAP_RGB};
+	struct remappr_capabilities need_ok = {.bits = REMAPPR_CAP_RGB};
+	struct remappr_capabilities need_bad = {.bits = REMAPPR_CAP_RGB | REMAPPR_CAP_BLE};
+
+	zassert_true(remappr_caps_satisfies(&board, &need_ok));
+	zassert_equal(remappr_caps_missing(&board, &need_ok), 0U);
+
+	zassert_false(remappr_caps_satisfies(&board, &need_bad));
+	zassert_equal(remappr_caps_missing(&board, &need_bad), (uint32_t)REMAPPR_CAP_BLE);
+}
+
+/* ---- caps-aware blob validation ------------------------------------------- */
+
+ZTEST(capabilities, test_validate_no_hardware_table_any_board)
+{
+	struct bb b;
+	struct remappr_blob_header h;
+	struct remappr_capabilities none = {0};
+
+	build_min(&b);
+	bb_finalize(&b, 2, 1, 7);
+
+	/* No hardware-demanding table → passes even on a board with no caps. */
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &none, &h), REMAPPR_CONFIG_OK);
+	zassert_equal(h.config_version, 7U);
+}
+
+ZTEST(capabilities, test_validate_rgb_requires_rgb_cap)
+{
+	struct bb b;
+	struct remappr_capabilities none = {0};
+	struct remappr_capabilities with_rgb = {.bits = REMAPPR_CAP_RGB};
+
+	build_min_rgb(&b);
+	bb_finalize(&b, 2, 1, 8);
+
+	/* RGB table present but board has no RGB → rejected. */
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &none, NULL),
+		      REMAPPR_CONFIG_ERR_CAPABILITY);
+
+	/* Same blob, RGB-capable board → accepted. */
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &with_rgb, NULL),
+		      REMAPPR_CONFIG_OK);
+}
+
+ZTEST(capabilities, test_validate_propagates_structural_error)
+{
+	uint8_t tiny[8] = {0};
+	struct remappr_capabilities none = {0};
+
+	/* A structurally broken blob fails with the codec's own error, not caps. */
+	zassert_equal(remappr_caps_validate_blob(tiny, sizeof(tiny), &none, NULL),
+		      REMAPPR_CONFIG_ERR_TRUNCATED);
+}
+
+ZTEST_SUITE(capabilities, NULL, NULL, NULL, NULL, NULL);
