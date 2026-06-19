@@ -2,7 +2,7 @@
  * rgb_led service test fixture: one emulated UART backing a single downstream
  * node-bus port. The test plays a peer node — injecting RGB_SYNC frames as RX
  * and reading the firmware's flooded TX. No `remappr,led-strip` is chosen, so
- * the service runs state-only (render math is exercised by lib/rgb's own tests).
+ * the service runs state-only (render math is exercised by lib/ui/feedback/rgb's own tests).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -3,7 +3,7 @@
 
 description: |
   A single haptic actuator (LRA/ERM) driven by one PWM channel. The haptic
-  service (subsys/remappr/haptic) samples the lib/haptic amplitude envelope onto
+  service (subsys/remappr/ui/haptic) samples the lib/ui/feedback/haptic amplitude envelope onto
   this channel's duty cycle in response to flooded HAPTIC_TRIGGER verbs.
 
 compatible: "remappr,haptic"

@@ -1,6 +1,6 @@
 /*
  * Remappr haptic service (architecture plan §7, M10d) — the node-bus glue that
- * drives the pure lib/haptic envelope (include/remappr/haptic.h) onto a real PWM
+ * drives the pure lib/ui/feedback/haptic envelope (include/remappr/haptic.h) onto a real PWM
  * actuator (LRA/ERM).
  *
  * An event source (the main, or a local input) floods a HAPTIC_TRIGGER verb over

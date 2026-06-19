@@ -11,7 +11,7 @@
  *   - a non-RGB downstream verb still floods but is ignored by the RGB sink.
  *
  * No `remappr,led-strip` is chosen on native_sim, so the service is state-only;
- * the per-pixel render math is covered by lib/rgb's own tests.
+ * the per-pixel render math is covered by lib/ui/feedback/rgb's own tests.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
