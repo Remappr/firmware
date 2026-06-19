@@ -78,6 +78,12 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY ui/feedback/display)
 # report per tick (pure C, native_sim-tested) — §15/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
 
+# Semantic action namespace + resolver: maps (personality, action) -> concrete
+# output descriptor, mapping (not collapsing) the frozen HID/mouse/connectivity/
+# lighting outputs (pure C, native_sim-tested) — §F. The Zephyr output adapter
+# is CONFIG_REMAPPR_PERSONALITY_ADAPTER in subsys/remappr/personality.
+add_subdirectory_ifdef(CONFIG_REMAPPR_ACTION action)
+
 # OTA device-side model: BOOTLOADER_COMMAND codec + update-status state machine
 # (pure C, native_sim-tested) — §22.
 add_subdirectory_ifdef(CONFIG_REMAPPR_OTA ota)

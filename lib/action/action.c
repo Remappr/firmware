@@ -1,0 +1,195 @@
+/*
+ * Remappr semantic action resolver (§F, Phase F) — pure C, no Zephyr, no
+ * allocation, no time. Maps (personality, action) -> concrete output descriptor,
+ * mapping onto the frozen output enums without collapsing them. See action.h.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/action.h>
+
+/* The action record body IS the TBL_ACTION_BINDING wire record (§F): pin its
+ * size so the blob decoder (lib/config_blob/action_decode.c) and any producer
+ * stay in lock-step with this layout. */
+_Static_assert(sizeof(struct remappr_action) == 8,
+	       "struct remappr_action must stay an 8-byte POD blob record");
+
+/* The reserved gamepad/audio blocks must sit above the shipped classes and below
+ * the namespace ceiling, or can_emit()'s range checks below are wrong. */
+_Static_assert(REMAPPR_ACT_MAX_KNOWN < REMAPPR_ACT_RESERVED_GAMEPAD_BASE,
+	       "shipped action kinds must not overlap the reserved blocks");
+_Static_assert(REMAPPR_ACT_RESERVED_AUDIO_LAST == REMAPPR_ACT_KIND_MAX,
+	       "reserved audio block must end at the namespace ceiling");
+
+bool remappr_personality_can_emit(enum remappr_personality pers,
+				  enum remappr_action_kind kind)
+{
+	/* The transparent no-op is always emittable (it emits nothing). */
+	if (kind == REMAPPR_ACT_NONE) {
+		return true;
+	}
+	/* Reserved / unknown kinds are never emittable (filled in Phase G/H). */
+	if ((unsigned int)kind > REMAPPR_ACT_MAX_KNOWN) {
+		return false;
+	}
+
+	switch (pers) {
+	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
+		/* Mouse-keys are common on keyboards, so POINTER is allowed too. */
+		return kind == REMAPPR_ACT_KEYBOARD ||
+		       kind == REMAPPR_ACT_CONSUMER ||
+		       kind == REMAPPR_ACT_SYSTEM ||
+		       kind == REMAPPR_ACT_OUTPUT ||
+		       kind == REMAPPR_ACT_LIGHTING ||
+		       kind == REMAPPR_ACT_POINTER;
+	case REMAPPR_PERSONALITY_MOUSE_NODE:
+		return kind == REMAPPR_ACT_POINTER ||
+		       kind == REMAPPR_ACT_OUTPUT;
+	default:
+		/* UNKNOWN / unsupported personality: only the no-op above. */
+		return false;
+	}
+}
+
+uint8_t remappr_output_filter_targets(const struct remappr_output_descriptor *d,
+				      uint8_t allowed_targets)
+{
+	return (uint8_t)(d->targets & allowed_targets);
+}
+
+/* Fill @p out with the keyboard split hid_report.h mandates: modifier usages
+ * 0xE0..0xE7 go to the modifier byte, never the NKRO bitmap. @return OK or a
+ * negative result. */
+static int resolve_keyboard(const struct remappr_action *act,
+			    struct remappr_output_descriptor *out)
+{
+	uint16_t usage = act->code;
+	uint8_t  mods  = (uint8_t)(act->arg0 & 0xFFU);
+
+	if (REMAPPR_USAGE_IS_MOD(usage)) {
+		out->u.kbd.usage = 0U;
+		out->u.kbd.mods  = (uint8_t)(REMAPPR_USAGE_MOD_BIT(usage) | mods);
+	} else if (usage == 0U || usage <= REMAPPR_KBD_USAGE_MAX) {
+		/* usage 0 with mods != 0 is a legal modifier-only action;
+		 * usages 0x01..0x03 (reserved/ErrorRollOver) are not keys. */
+		if (usage != 0U && usage < 0x04U) {
+			return REMAPPR_ACTION_INVALID;
+		}
+		out->u.kbd.usage = (uint8_t)usage;
+		out->u.kbd.mods  = mods;
+	} else {
+		return REMAPPR_ACTION_INVALID;
+	}
+
+	out->kind    = REMAPPR_ACT_KEYBOARD;
+	out->targets = REMAPPR_OUT_TGT_HID;
+	return REMAPPR_ACTION_OK;
+}
+
+static int resolve_pointer(const struct remappr_action *act,
+			   struct remappr_output_descriptor *out)
+{
+	enum remappr_mouse_op op = (enum remappr_mouse_op)act->code;
+
+	switch (op) {
+	case REMAPPR_MOUSE_KEY:
+		if (act->arg0 > REMAPPR_MBTN_MB5) {
+			return REMAPPR_ACTION_INVALID;
+		}
+		break;
+	case REMAPPR_MOUSE_MOVE:
+	case REMAPPR_MOUSE_SCROLL:
+		if (act->arg0 > REMAPPR_MDIR_RIGHT) {
+			return REMAPPR_ACTION_INVALID;
+		}
+		break;
+	default:
+		return REMAPPR_ACTION_INVALID;
+	}
+
+	out->u.pointer.op        = (uint8_t)op;
+	out->u.pointer.code      = (uint8_t)act->arg0;
+	out->u.pointer.magnitude = act->arg1; /* 0 => app default */
+	out->kind                = REMAPPR_ACT_POINTER;
+	out->targets             = REMAPPR_OUT_TGT_HID;
+	return REMAPPR_ACTION_OK;
+}
+
+static int resolve_lighting(const struct remappr_action *act,
+			    struct remappr_output_descriptor *out)
+{
+	uint8_t action = (uint8_t)(act->code & 0xFFU);
+	uint8_t target = (uint8_t)((act->code >> 8) & 0xFFU);
+
+	if (action > REMAPPR_LIGHT_SET || target > REMAPPR_LIGHT_PER_KEY) {
+		return REMAPPR_ACTION_INVALID;
+	}
+
+	out->u.lighting.action = action;
+	out->u.lighting.target = target;
+	out->u.lighting.hue    = act->arg0;
+	out->u.lighting.sat    = (uint8_t)(act->arg1 & 0xFFU);
+	out->u.lighting.val    = (uint8_t)((act->arg1 >> 8) & 0xFFU);
+	out->kind              = REMAPPR_ACT_LIGHTING;
+	out->targets           = REMAPPR_OUT_TGT_LOCAL;
+	return REMAPPR_ACTION_OK;
+}
+
+int remappr_action_resolve(enum remappr_personality pers,
+			   const struct remappr_action *act, bool pressed,
+			   struct remappr_output_descriptor *out)
+{
+	struct remappr_output_descriptor zero = {0};
+
+	/* out is ALWAYS fully written (role_resolve idiom): default to a zeroed
+	 * transparent no-op carrying the press edge. */
+	*out = zero;
+	out->kind    = REMAPPR_ACT_NONE;
+	out->pressed = pressed;
+
+	if (act->kind == REMAPPR_ACT_NONE) {
+		return REMAPPR_ACTION_OK; /* transparent */
+	}
+	if ((unsigned int)act->kind > REMAPPR_ACT_KIND_MAX) {
+		return REMAPPR_ACTION_INVALID;
+	}
+	if (!remappr_personality_can_emit(pers,
+					  (enum remappr_action_kind)act->kind)) {
+		/* Covers both reserved/future kinds and personality mismatch. */
+		return REMAPPR_ACTION_UNSUPPORTED;
+	}
+
+	switch ((enum remappr_action_kind)act->kind) {
+	case REMAPPR_ACT_KEYBOARD:
+		return resolve_keyboard(act, out);
+	case REMAPPR_ACT_CONSUMER:
+		out->u.consumer.usage = act->code;
+		out->kind             = REMAPPR_ACT_CONSUMER;
+		out->targets          = REMAPPR_OUT_TGT_HID;
+		return REMAPPR_ACTION_OK;
+	case REMAPPR_ACT_POINTER:
+		return resolve_pointer(act, out);
+	case REMAPPR_ACT_SYSTEM:
+		if (act->code > REMAPPR_SYS_SOFT_OFF) {
+			return REMAPPR_ACTION_INVALID;
+		}
+		out->u.system.action = (uint8_t)act->code;
+		out->kind            = REMAPPR_ACT_SYSTEM;
+		out->targets         = REMAPPR_OUT_TGT_LOCAL;
+		return REMAPPR_ACTION_OK;
+	case REMAPPR_ACT_OUTPUT:
+		if (act->code > REMAPPR_OUT_BT_DISCONNECT) {
+			return REMAPPR_ACTION_INVALID;
+		}
+		out->u.output.action  = (uint8_t)act->code;
+		out->u.output.profile = (uint8_t)(act->arg0 & 0xFFU);
+		out->kind             = REMAPPR_ACT_OUTPUT;
+		out->targets          = REMAPPR_OUT_TGT_LOCAL;
+		return REMAPPR_ACTION_OK;
+	case REMAPPR_ACT_LIGHTING:
+		return resolve_lighting(act, out);
+	default:
+		/* Unreachable: can_emit() already rejected reserved kinds. */
+		return REMAPPR_ACTION_UNSUPPORTED;
+	}
+}
