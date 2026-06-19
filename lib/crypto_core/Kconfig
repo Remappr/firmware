@@ -1,0 +1,15 @@
+# Remappr shared crypto core (architecture plan §17/§19).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CRYPTO_CORE
+	bool "Remappr shared crypto core (PSA primitives)"
+	depends on REMAPPR
+	help
+	  One PSA-Crypto implementation of the primitives both session layers
+	  share: X25519 keygen/export, ECDH+HKDF-SHA256 key agreement, raw-secret
+	  HKDF, AES-128-CCM AEAD seal/open, a CSPRNG, constant-time compare and
+	  zeroization. Label/wire-agnostic — each caller passes its own frozen
+	  domain-separation strings, salts, nonces and tag lengths. The §17 radio
+	  crypto and the §19 control-plane auth both select this so the primitives
+	  live once. Requires a platform PSA Crypto (nrf_security on Nordic,
+	  mbedTLS elsewhere incl. native_sim, where it is unit-tested).
