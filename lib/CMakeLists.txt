@@ -93,3 +93,9 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_OTA ota)
 # (safe) blob (pure C, native_sim-tested) — §G. The retained-RAM backend,
 # safe-boot button, and boot-path integration are in subsys/remappr/safe_mode.
 add_subdirectory_ifdef(CONFIG_REMAPPR_SAFE_MODE safe_mode)
+
+# Diagnostics surface: pure encoder/decoder for the GET_DIAGNOSTICS snapshot
+# (boot reason, role/personality, enabled modules, resource headroom, config
+# version, stack high-water) (pure C, native_sim-tested) — §20. The Zephyr glue
+# that reads the live values is in subsys/remappr/diagnostics.
+add_subdirectory_ifdef(CONFIG_REMAPPR_DIAGNOSTICS diagnostics)
