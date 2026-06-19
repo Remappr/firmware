@@ -86,6 +86,15 @@ void remappr_control_set_layer_ops(struct remappr_control *c,
 	c->layer_user = user;
 }
 
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+void remappr_control_set_diag_source(struct remappr_control *c,
+				     remappr_control_diag_fn fn, void *user)
+{
+	c->diag = fn;
+	c->diag_user = user;
+}
+#endif
+
 /* Handlers write payload into `data` (capacity dcap), returning data length via
  * *dlen and a status via the return value. */
 
@@ -274,6 +283,11 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	if (c->layer_ops != NULL) {
 		caps |= REMAPPR_CTRL_CAP_LAYERS;
 	}
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	if (c->diag != NULL) {
+		caps |= REMAPPR_CTRL_CAP_DIAGNOSTICS;
+	}
+#endif
 
 	if (dcap < 4) {
 		return REMAPPR_CTRL_ERR_ARG;
@@ -314,6 +328,31 @@ static uint8_t h_layer_state(struct remappr_control *c, uint8_t *data,
 	*dlen = REMAPPR_CONTROL_LAYER_STATE_LEN;
 	return REMAPPR_CTRL_OK;
 }
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+/* GET_DIAGNOSTICS: ask the wired source for a snapshot and serialize it. */
+static uint8_t h_diagnostics(struct remappr_control *c, uint8_t *data,
+			     size_t dcap, uint16_t *dlen)
+{
+	if (c->diag == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	struct remappr_diagnostics d;
+
+	if (c->diag(c->diag_user, &d) != 0) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+
+	size_t n = 0;
+
+	if (remappr_diagnostics_encode(&d, data, dcap, &n) != REMAPPR_DIAG_OK) {
+		return REMAPPR_CTRL_ERR_ARG; /* response payload too small */
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+#endif
 
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap)
@@ -392,6 +431,11 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	case REMAPPR_CMD_GET_LAYER_STATE:
 		status = h_layer_state(c, data, dcap, &dlen);
 		break;
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	case REMAPPR_CMD_GET_DIAGNOSTICS:
+		status = h_diagnostics(c, data, dcap, &dlen);
+		break;
+#endif
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
 		break;

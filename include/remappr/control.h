@@ -27,6 +27,9 @@
 
 #include <remappr/config_store.h>
 #include <remappr/profile_slots.h>
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+#include <remappr/diagnostics.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -71,6 +74,14 @@ enum remappr_control_cmd {
 	 * verbs are the live, app-driven layer switch the engine supports now. */
 	REMAPPR_CMD_SET_BASE_LAYER     = 0x40, /* arg: u8 layer index */
 	REMAPPR_CMD_GET_LAYER_STATE    = 0x41, /* data: u8 base,active,count */
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	/* Read-only diagnostics snapshot (§20, Phase H). Available only when a
+	 * source is wired via remappr_control_set_diag_source(); otherwise reports
+	 * ERR_CMD. Stays open (no auth) under the §19 control auth. Its own 0x50
+	 * range keeps the observability verbs grouped and out of the config range. */
+	REMAPPR_CMD_GET_DIAGNOSTICS    = 0x50, /* data: remappr_diagnostics frame */
+#endif
 };
 
 /** Feature-capability bits reported by GET_CAPABILITIES (append only). These
@@ -81,6 +92,9 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_CAP_PROFILES = 1u << 1, /* BLE profile slots wired           */
 	REMAPPR_CTRL_CAP_RGB      = 1u << 2, /* SET_RGB handler wired             */
 	REMAPPR_CTRL_CAP_LAYERS   = 1u << 3, /* runtime layer ops wired           */
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	REMAPPR_CTRL_CAP_DIAGNOSTICS = 1u << 4, /* GET_DIAGNOSTICS source wired   */
+#endif
 };
 
 /** GET_LAYER_STATE data length: base + active + count. */
@@ -145,6 +159,17 @@ struct remappr_control_layer_ops {
 			  uint8_t *count);
 };
 
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+/**
+ * Fill @p out with a fresh diagnostics snapshot for GET_DIAGNOSTICS (§20). The
+ * glue reads the live values (reset cause, role/personality, enabled modules,
+ * resource headroom, stack high-water) — see subsys/remappr/diagnostics. Runs on
+ * the dispatch thread. @return 0 on success; non-zero maps to ERR_STATE.
+ */
+typedef int (*remappr_control_diag_fn)(void *user,
+				       struct remappr_diagnostics *out);
+#endif
+
 struct remappr_control {
 	struct remappr_device_info  info;
 	struct remappr_config_store *store;
@@ -166,6 +191,13 @@ struct remappr_control {
 	 * remappr_control_set_layer_ops(); the layer verbs then report ERR_CMD. */
 	const struct remappr_control_layer_ops *layer_ops;
 	void                                   *layer_user;
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	/* Optional diagnostics source (§20). NULL until wired via
+	 * remappr_control_set_diag_source(); GET_DIAGNOSTICS then reports ERR_CMD. */
+	remappr_control_diag_fn  diag;
+	void                    *diag_user;
+#endif
 };
 
 void remappr_control_init(struct remappr_control *c,
@@ -202,6 +234,17 @@ void remappr_control_set_rgb_handler(struct remappr_control *c,
 void remappr_control_set_layer_ops(struct remappr_control *c,
 				   const struct remappr_control_layer_ops *ops,
 				   void *user);
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+/**
+ * Wire a diagnostics source (§20) into the control core, enabling the
+ * GET_DIAGNOSTICS command and the DIAGNOSTICS capability bit. @p fn fills a
+ * fresh snapshot per request. Pass @p fn = NULL to disable the command again
+ * (GET_DIAGNOSTICS then reports ERR_CMD).
+ */
+void remappr_control_set_diag_source(struct remappr_control *c,
+				     remappr_control_diag_fn fn, void *user);
+#endif
 
 /**
  * Dispatch one request frame and build one response frame into @p resp.
