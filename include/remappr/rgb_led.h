@@ -1,6 +1,6 @@
 /*
  * Remappr RGB LED service (architecture plan §7, M10b) — the node-bus glue that
- * carries the pure lib/rgb engine (include/remappr/rgb.h) onto a real LED strip.
+ * carries the pure lib/ui/feedback/rgb engine (include/remappr/rgb.h) onto a real LED strip.
  *
  * Cluster-wide RGB is synced by STATE, not pixels (§7): the main calls
  * remappr_rgb_led_set() once and the node_bus downstream CONTROL plane floods a
