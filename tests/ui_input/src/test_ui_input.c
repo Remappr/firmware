@@ -1,0 +1,415 @@
+/*
+ * Unit tests for lib/ui/input — the pure shared UI/sensor input normalizer.
+ * Drives each primitive with synthetic samples and asserts byte-faithful
+ * output against the behaviors lifted from app/keyboard_node + app/mouse.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/ztest.h>
+#include <remappr/ui_input.h>
+
+ZTEST_SUITE(ui_input, NULL, NULL, NULL, NULL, NULL);
+
+/* ==========================================================================
+ * 1. ENCODER
+ * ========================================================================== */
+
+ZTEST(ui_input, test_encoder_reset)
+{
+	struct remappr_ui_encoder enc = {.residual = 99};
+
+	remappr_ui_encoder_reset(&enc);
+	zassert_equal(enc.residual, 0);
+
+	/* NULL-safe no-op. */
+	remappr_ui_encoder_reset(NULL);
+}
+
+ZTEST(ui_input, test_encoder_cpd1_positive)
+{
+	struct remappr_ui_encoder enc = {0};
+	struct remappr_ui_detents out;
+
+	uint32_t ret = remappr_ui_encoder_feed(&enc, 5, 1, &out);
+
+	zassert_equal(ret, 5U);
+	zassert_equal(out.steps, 5U);
+	zassert_equal(out.dir, REMAPPR_UI_CW);
+	zassert_equal(enc.residual, 0); /* divisor==1 leaves residual untouched */
+}
+
+ZTEST(ui_input, test_encoder_cpd1_negative)
+{
+	struct remappr_ui_encoder enc = {0};
+	struct remappr_ui_detents out;
+
+	remappr_ui_encoder_feed(&enc, -3, 1, &out);
+
+	zassert_equal(out.steps, 3U);
+	zassert_equal(out.dir, REMAPPR_UI_CCW);
+	zassert_equal(enc.residual, 0);
+}
+
+ZTEST(ui_input, test_encoder_zero_is_cw_zero_steps)
+{
+	struct remappr_ui_encoder enc = {0};
+	struct remappr_ui_detents out;
+
+	/* Today's quirk: V==0 resolves to CW with 0 steps. */
+	remappr_ui_encoder_feed(&enc, 0, 1, &out);
+
+	zassert_equal(out.steps, 0U);
+	zassert_equal(out.dir, REMAPPR_UI_CW);
+}
+
+ZTEST(ui_input, test_encoder_int32_min_no_ub)
+{
+	struct remappr_ui_encoder enc = {0};
+	struct remappr_ui_detents out;
+
+	/* |INT32_MIN| must be produced without evaluating abs(INT32_MIN) or
+	 * -INT32_MIN (both UB). */
+	remappr_ui_encoder_feed(&enc, INT32_MIN, 1, &out);
+
+	zassert_equal(out.steps, (uint32_t)INT32_MAX + 1u);
+	zassert_equal(out.dir, REMAPPR_UI_CCW);
+}
+
+ZTEST(ui_input, test_encoder_int32_max)
+{
+	struct remappr_ui_encoder enc = {0};
+	struct remappr_ui_detents out;
+
+	remappr_ui_encoder_feed(&enc, INT32_MAX, 1, &out);
+
+	zassert_equal(out.steps, (uint32_t)INT32_MAX);
+	zassert_equal(out.dir, REMAPPR_UI_CW);
+}
+
+ZTEST(ui_input, test_encoder_cpd4_accumulates)
+{
+	struct remappr_ui_encoder enc = {0};
+	struct remappr_ui_detents out;
+
+	/* Four +1 counts cross one detent of a 4-counts-per-detent encoder. */
+	remappr_ui_encoder_feed(&enc, 1, 4, &out);
+	zassert_equal(out.steps, 0U);
+	zassert_equal(enc.residual, 1);
+
+	remappr_ui_encoder_feed(&enc, 1, 4, &out);
+	zassert_equal(out.steps, 0U);
+	zassert_equal(enc.residual, 2);
+
+	remappr_ui_encoder_feed(&enc, 1, 4, &out);
+	zassert_equal(out.steps, 0U);
+	zassert_equal(enc.residual, 3);
+
+	remappr_ui_encoder_feed(&enc, 1, 4, &out);
+	zassert_equal(out.steps, 1U);
+	zassert_equal(out.dir, REMAPPR_UI_CW);
+	zassert_equal(enc.residual, 0);
+}
+
+ZTEST(ui_input, test_encoder_cpd4_remainder_math)
+{
+	struct remappr_ui_encoder enc = {0};
+	struct remappr_ui_detents out;
+
+	/* +6 over a divisor of 4: one whole detent, remainder 2 banked. */
+	remappr_ui_encoder_feed(&enc, 6, 4, &out);
+	zassert_equal(out.steps, 1U);
+	zassert_equal(enc.residual, 2);
+
+	/* +6 more: residual 2+6=8 -> two whole detents, remainder 0. */
+	remappr_ui_encoder_feed(&enc, 6, 4, &out);
+	zassert_equal(out.steps, 2U);
+	zassert_equal(enc.residual, 0);
+}
+
+ZTEST(ui_input, test_encoder_cpd4_reversal_discards)
+{
+	struct remappr_ui_encoder enc = {0};
+	struct remappr_ui_detents out;
+
+	remappr_ui_encoder_feed(&enc, 3, 4, &out);
+	zassert_equal(out.steps, 0U);
+	zassert_equal(enc.residual, 3);
+
+	/* Opposite-sign feed discards the +3 residual first, then accumulates
+	 * -1, banking no phantom detent. */
+	remappr_ui_encoder_feed(&enc, -1, 4, &out);
+	zassert_equal(out.steps, 0U);
+	zassert_equal(out.dir, REMAPPR_UI_CCW);
+	zassert_equal(enc.residual, -1);
+}
+
+ZTEST(ui_input, test_encoder_cpd_le_zero_is_one)
+{
+	struct remappr_ui_encoder enc0 = {0};
+	struct remappr_ui_encoder encn = {0};
+	struct remappr_ui_detents o0, on;
+
+	remappr_ui_encoder_feed(&enc0, 5, 0, &o0);
+	remappr_ui_encoder_feed(&encn, 5, -5, &on);
+
+	zassert_equal(o0.steps, 5U);
+	zassert_equal(on.steps, 5U);
+	zassert_equal(enc0.residual, 0);
+	zassert_equal(encn.residual, 0);
+}
+
+ZTEST(ui_input, test_encoder_null_state_is_stateless)
+{
+	struct remappr_ui_detents out;
+
+	/* A NULL accumulator behaves as divisor==1 and still writes out. */
+	uint32_t ret = remappr_ui_encoder_feed(NULL, -7, 4, &out);
+
+	zassert_equal(ret, 7U);
+	zassert_equal(out.steps, 7U);
+	zassert_equal(out.dir, REMAPPR_UI_CCW);
+}
+
+ZTEST(ui_input, test_encoder_null_out)
+{
+	struct remappr_ui_encoder enc = {0};
+
+	uint32_t ret = remappr_ui_encoder_feed(&enc, 4, 1, NULL);
+
+	zassert_equal(ret, 4U);
+}
+
+/* ==========================================================================
+ * ENCODER EXPAND
+ * ========================================================================== */
+
+ZTEST(ui_input, test_expand_cw_pairs)
+{
+	struct remappr_ui_raw buf[16] = {0};
+
+	uint32_t ret = remappr_ui_encoder_expand(REMAPPR_UI_CW, 3, 0x0F00, 0x0F01,
+						 buf, ARRAY_SIZE(buf) / 2);
+
+	zassert_equal(ret, 3U);
+	for (int i = 0; i < 3; i++) {
+		zassert_equal(buf[2 * i].type, REMAPPR_UI_EV_KEY);
+		zassert_equal(buf[2 * i].code, 0x0F00);
+		zassert_equal(buf[2 * i].value, 1);     /* press  */
+		zassert_equal(buf[2 * i + 1].code, 0x0F00);
+		zassert_equal(buf[2 * i + 1].value, 0); /* release */
+	}
+}
+
+ZTEST(ui_input, test_expand_ccw_uses_ccw_code)
+{
+	struct remappr_ui_raw buf[8] = {0};
+
+	uint32_t ret = remappr_ui_encoder_expand(REMAPPR_UI_CCW, 2, 0x0F00,
+						 0x0F01, buf, ARRAY_SIZE(buf) / 2);
+
+	zassert_equal(ret, 2U);
+	zassert_equal(buf[0].code, 0x0F01);
+	zassert_equal(buf[2].code, 0x0F01);
+}
+
+ZTEST(ui_input, test_expand_under_write_reports_required)
+{
+	struct remappr_ui_raw buf[4] = {0};
+
+	/* steps=5 but cap=2 pairs: writes 4 events, returns the REQUIRED 5 so
+	 * the caller drops the remainder (no silent loss). */
+	uint32_t ret = remappr_ui_encoder_expand(REMAPPR_UI_CW, 5, 0x0F00,
+						 0x0F01, buf, 2);
+
+	zassert_equal(ret, 5U);
+	zassert_equal(buf[0].value, 1);
+	zassert_equal(buf[3].value, 0);
+}
+
+ZTEST(ui_input, test_expand_zero_and_null)
+{
+	struct remappr_ui_raw buf[2] = {0};
+
+	zassert_equal(remappr_ui_encoder_expand(REMAPPR_UI_CW, 0, 1, 2, buf, 1),
+		      0U);
+	/* NULL buffer with cap 0 is legal and just returns the count. */
+	zassert_equal(remappr_ui_encoder_expand(REMAPPR_UI_CW, 4, 1, 2, NULL, 0),
+		      4U);
+}
+
+/* ==========================================================================
+ * 2. SLIDER
+ * ========================================================================== */
+
+ZTEST(ui_input, test_slider_first_always_publishes)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0;
+
+	remappr_ui_slider_reset(&sl);
+	/* Even a tiny first reading publishes (the -1 sentinel). */
+	zassert_true(remappr_ui_slider_update(&sl, 1, 8, 4, &out));
+	zassert_equal(out, 1);
+}
+
+ZTEST(ui_input, test_slider_multiply_first_scale)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0;
+
+	remappr_ui_slider_reset(&sl);
+	/* 2048 * 255 / 4095 == 127 (integer truncation, multiply first). */
+	zassert_true(remappr_ui_slider_update(&sl, 2048, 12, 4, &out));
+	zassert_equal(out, 127);
+}
+
+ZTEST(ui_input, test_slider_full_scale_and_zero)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0;
+
+	remappr_ui_slider_reset(&sl);
+	zassert_true(remappr_ui_slider_update(&sl, 4095, 12, 4, &out));
+	zassert_equal(out, 255);
+
+	remappr_ui_slider_reset(&sl);
+	zassert_true(remappr_ui_slider_update(&sl, 0, 12, 4, &out));
+	zassert_equal(out, 0);
+}
+
+ZTEST(ui_input, test_slider_resolution_zero_uses_fallback)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0;
+
+	remappr_ui_slider_reset(&sl);
+	/* resolution_bits<=0 -> 4095 fallback denominator. */
+	zassert_true(remappr_ui_slider_update(&sl, 2048, 0, 4, &out));
+	zassert_equal(out, 127);
+}
+
+ZTEST(ui_input, test_slider_deadband_suppresses_and_keeps_published)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0;
+
+	/* bits=8 -> denom 255 -> val == raw for raw<=255 (clean fixture). */
+	remappr_ui_slider_reset(&sl);
+	zassert_true(remappr_ui_slider_update(&sl, 100, 8, 4, &out));
+	zassert_equal(out, 100);
+
+	/* Within deadband of the PUBLISHED 100 -> suppressed, out untouched. */
+	out = 0xAA;
+	zassert_false(remappr_ui_slider_update(&sl, 102, 8, 4, &out));
+	zassert_equal(out, 0xAA);
+	zassert_false(remappr_ui_slider_update(&sl, 103, 8, 4, &out));
+
+	/* delta from the PUBLISHED 100 finally reaches 4 -> publishes 104,
+	 * proving last_val never crept during suppression. */
+	zassert_true(remappr_ui_slider_update(&sl, 104, 8, 4, &out));
+	zassert_equal(out, 104);
+}
+
+ZTEST(ui_input, test_slider_deadband_zero_publishes_each)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0;
+
+	remappr_ui_slider_reset(&sl);
+	zassert_true(remappr_ui_slider_update(&sl, 50, 8, 0, &out));
+	zassert_true(remappr_ui_slider_update(&sl, 50, 8, 0, &out)); /* delta 0 */
+	zassert_true(remappr_ui_slider_update(&sl, 51, 8, 0, &out));
+}
+
+ZTEST(ui_input, test_slider_null_state_and_null_out)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0;
+
+	zassert_false(remappr_ui_slider_update(NULL, 100, 8, 4, &out));
+
+	/* A publish with a NULL out_val still returns true and updates last_val
+	 * (proven by the next in-deadband sample being suppressed). */
+	remappr_ui_slider_reset(&sl);
+	zassert_true(remappr_ui_slider_update(&sl, 100, 8, 4, NULL));
+	zassert_false(remappr_ui_slider_update(&sl, 101, 8, 4, &out));
+}
+
+/* ==========================================================================
+ * 3. POINTER
+ * ========================================================================== */
+
+ZTEST(ui_input, test_pointer_axis)
+{
+	zassert_equal(remappr_ui_pointer_axis(INPUT_REL_X), REMAPPR_UI_AXIS_DX);
+	zassert_equal(remappr_ui_pointer_axis(INPUT_REL_Y), REMAPPR_UI_AXIS_DY);
+	zassert_equal(remappr_ui_pointer_axis(INPUT_REL_WHEEL),
+		      REMAPPR_UI_AXIS_WHEEL);
+	zassert_equal(remappr_ui_pointer_axis(INPUT_REL_HWHEEL),
+		      REMAPPR_UI_AXIS_HWHEEL);
+	zassert_equal(remappr_ui_pointer_axis(INPUT_REL_MISC),
+		      REMAPPR_UI_AXIS_HWHEEL); /* REL_MISC aliases HWHEEL */
+	zassert_equal(remappr_ui_pointer_axis(INPUT_KEY_A),
+		      REMAPPR_UI_AXIS_NONE);
+}
+
+ZTEST(ui_input, test_pointer_button_index)
+{
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_BTN_LEFT), 0);
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_BTN_RIGHT), 1);
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_BTN_MIDDLE), 2);
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_BTN_BACK), 3);
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_BTN_FORWARD), 4);
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_BTN_SIDE), 5);
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_BTN_EXTRA), 6);
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_BTN_TASK), 7);
+	zassert_equal(remappr_ui_pointer_button_index(INPUT_KEY_A), -1);
+}
+
+ZTEST(ui_input, test_pointer_value_pressed)
+{
+	zassert_true(remappr_ui_value_pressed(1));
+	zassert_true(remappr_ui_value_pressed(-1)); /* any nonzero is pressed */
+	zassert_false(remappr_ui_value_pressed(0));
+}
+
+/* ==========================================================================
+ * 4. KEY
+ * ========================================================================== */
+
+ZTEST(ui_input, test_key_lookup)
+{
+	const struct remappr_ui_keymap_entry table[] = {
+		{INPUT_KEY_Q}, {INPUT_KEY_W}, {INPUT_KEY_E}, {INPUT_KEY_Q},
+	};
+
+	/* First-match returns the row index. */
+	zassert_equal(remappr_ui_code_lookup(table, ARRAY_SIZE(table),
+					     INPUT_KEY_W), 1);
+	/* Duplicate code resolves to the FIRST occurrence. */
+	zassert_equal(remappr_ui_code_lookup(table, ARRAY_SIZE(table),
+					     INPUT_KEY_Q), 0);
+	/* Unmapped code, NULL table, and n==0 all return -1. */
+	zassert_equal(remappr_ui_code_lookup(table, ARRAY_SIZE(table),
+					     INPUT_KEY_Z), -1);
+	zassert_equal(remappr_ui_code_lookup(NULL, 4, INPUT_KEY_Q), -1);
+	zassert_equal(remappr_ui_code_lookup(table, 0, INPUT_KEY_Q), -1);
+}
+
+/* ==========================================================================
+ * KIND / wire boundary
+ * ========================================================================== */
+
+ZTEST(ui_input, test_kind_is_wire)
+{
+	zassert_true(remappr_ui_kind_is_wire(REMAPPR_UI_KIND_KEY));
+	zassert_true(remappr_ui_kind_is_wire(REMAPPR_UI_KIND_ENCODER));
+	zassert_true(remappr_ui_kind_is_wire(REMAPPR_UI_KIND_POINTER));
+	zassert_false(remappr_ui_kind_is_wire(REMAPPR_UI_KIND_SLIDER));
+	zassert_false(remappr_ui_kind_is_wire(REMAPPR_UI_KIND_TOUCH));
+	zassert_false(remappr_ui_kind_is_wire(REMAPPR_UI_KIND_JOYSTICK));
+
+	zassert_equal(REMAPPR_UI_KIND_WIRE_MAX, REMAPPR_UI_KIND_POINTER);
+	zassert_equal(REMAPPR_UI_KIND_MAX_KNOWN, REMAPPR_UI_KIND_SLIDER);
+}
