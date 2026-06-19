@@ -253,14 +253,20 @@ int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
 /** Fixed part of the HELLO payload, before the variable-length UID. */
 #define REMAPPR_HELLO_WIRE_MIN 14
 
-/** Node capability bits (HELLO.caps). Append only — frozen wire constants. */
+/*
+ * Node capability bits (HELLO.caps). Append only — the integer VALUES are frozen
+ * wire constants. The identifiers carry a REMAPPR_NODE_CAP_ prefix to stay
+ * distinct from the board capability model (enum remappr_capability,
+ * capabilities.h), which is a different concept and uses REMAPPR_CAP_*; the two
+ * now coexist in one translation unit (e.g. the boot path).
+ */
 enum remappr_node_cap {
-	REMAPPR_CAP_DISPLAY = 1u << 0,
-	REMAPPR_CAP_RGB     = 1u << 1,
-	REMAPPR_CAP_BATTERY = 1u << 2,
-	REMAPPR_CAP_HAPTICS = 1u << 3,
-	REMAPPR_CAP_ENCODER = 1u << 4,
-	REMAPPR_CAP_POINTER = 1u << 5,
+	REMAPPR_NODE_CAP_DISPLAY = 1u << 0,
+	REMAPPR_NODE_CAP_RGB     = 1u << 1,
+	REMAPPR_NODE_CAP_BATTERY = 1u << 2,
+	REMAPPR_NODE_CAP_HAPTICS = 1u << 3,
+	REMAPPR_NODE_CAP_ENCODER = 1u << 4,
+	REMAPPR_NODE_CAP_POINTER = 1u << 5,
 };
 
 /** Decoded HELLO payload (host representation — not the wire layout). Carried

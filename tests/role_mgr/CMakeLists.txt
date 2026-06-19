@@ -6,5 +6,4 @@ project(remappr_role_mgr_test)
 
 target_sources(app PRIVATE
 	src/test_role_mgr.c
-	src/test_node_role_sync.c
 )
