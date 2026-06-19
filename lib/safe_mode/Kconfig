@@ -1,0 +1,32 @@
+# Remappr safe-mode boot resilience (architecture plan §G, Phase G).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_SAFE_MODE
+	bool "Remappr safe-mode boot resilience"
+	depends on REMAPPR
+	help
+	  Pure-C boot-attempt FSM that trips the device into a recovery
+	  personality after N consecutive boots that never confirmed "good", or
+	  immediately on an explicit safe-boot request. The persisted attempt
+	  counter lives behind an injected {load,store} seam (retained RAM on
+	  device), so the decision logic is unit-tested on native_sim with an
+	  in-RAM backend. Zero kernel dependency. The Zephyr glue that backs the
+	  seam with retained SRAM, wires the safe-boot button, and integrates the
+	  verdict into the boot path is in subsys/remappr/safe_mode (selected by
+	  this symbol). Default off; enabling it adds the recovery path without
+	  changing the normal-boot behavior of a valid config.
+
+config REMAPPR_SAFE_BLOB
+	bool "Remappr compiled-in recovery (safe) config blob"
+	depends on REMAPPR
+	select REMAPPR_CONFIG_BLOB
+	help
+	  Links a minimal, always-valid RMBC blob into the firmware — the read-only
+	  "safe" slot of the §14 config-slot model — that the safe-mode boot path
+	  loads when a stored config keeps the device from booting. It decodes to a
+	  tiny single-layer keymap (a couple of keys + Escape + a bootloader key)
+	  so the engine still drives keys in recovery, while control_usb stays up
+	  for host re-flash. Built once into a static buffer (pure C, native_sim
+	  decoded through the same final gate as a real config). Kept separate from
+	  REMAPPR_SAFE_MODE so the pure boot-counter FSM has no blob-codec
+	  dependency; the device-side safe-mode glue selects both.

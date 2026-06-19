@@ -87,3 +87,9 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_ACTION action)
 # OTA device-side model: BOOTLOADER_COMMAND codec + update-status state machine
 # (pure C, native_sim-tested) — §22.
 add_subdirectory_ifdef(CONFIG_REMAPPR_OTA ota)
+
+# Safe-mode boot resilience: pure boot-attempt / forced-recovery / mark-good
+# FSM over an injected persisted-state seam, plus the compiled-in recovery
+# (safe) blob (pure C, native_sim-tested) — §G. The retained-RAM backend,
+# safe-boot button, and boot-path integration are in subsys/remappr/safe_mode.
+add_subdirectory_ifdef(CONFIG_REMAPPR_SAFE_MODE safe_mode)
