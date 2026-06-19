@@ -1,0 +1,63 @@
+# Remappr shared UI/sensor input service (architecture plan §12/§29, Phase E).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_UI_INPUT_SVC
+	bool "Remappr shared UI/sensor input service"
+	depends on REMAPPR
+	select INPUT
+	select REMAPPR_UI_INPUT
+	help
+	  Zephyr glue over the pure lib/ui/input normalizer. Registers one
+	  INPUT_CALLBACK_DEFINE wrapper that copies each input_event into a
+	  neutral remappr_ui_raw and enqueues it, plus a drain API the app's
+	  engine thread pumps and routes through the pure helpers. Adopting this
+	  removes the per-app input callback boilerplate from app/keyboard_node
+	  and app/mouse. The callback only enqueues; normalization + engine post
+	  stay on the app's single engine-owning thread.
+
+if REMAPPR_UI_INPUT_SVC
+
+config REMAPPR_UI_INPUT_SVC_QUEUE_DEPTH
+	int "Input ingress queue depth"
+	default 16
+	range 4 64
+	help
+	  Number of raw samples the shared ingress queue can buffer between the
+	  input callback and the app drain. 16 covers a mouse report burst; a
+	  keyboard-only node can drop to 8.
+
+config REMAPPR_UI_INPUT_SVC_ADC
+	bool "ADC slider poller"
+	select ADC
+	help
+	  Compile the optional ADC slider poller: a periodic work item that
+	  samples the board's `zephyr,user` io-channel through the pure
+	  remappr_ui_slider_update() and hands each published 0..255 value to a
+	  caller-registered sink. Inert unless the board defines a `zephyr,user`
+	  io-channel (bench fader overlay).
+
+if REMAPPR_UI_INPUT_SVC_ADC
+
+config REMAPPR_UI_INPUT_SVC_ADC_POLL_MS
+	int "ADC slider poll period (ms)"
+	default 50
+	range 1 1000
+	help
+	  Interval at which the slider channel is sampled (~20 Hz default —
+	  smooth without flooding the brightness sink).
+
+config REMAPPR_UI_INPUT_SVC_ADC_DEADBAND
+	int "ADC slider deadband (0..255)"
+	default 4
+	range 0 255
+	help
+	  Minimum 0..255 change before a new slider value is published, so a
+	  jittery wiper does not spam the sink.
+
+endif # REMAPPR_UI_INPUT_SVC_ADC
+
+module = REMAPPR_UI_INPUT_SVC
+module-str = Remappr UI input service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_UI_INPUT_SVC
