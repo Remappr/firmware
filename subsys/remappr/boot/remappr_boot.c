@@ -15,6 +15,9 @@
 #include <remappr/role_mgr_svc.h>
 #include <remappr/config_blob.h>
 #include <remappr/capabilities.h>
+#ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
+#include <remappr/safe_mode.h>
+#endif
 
 #include <errno.h>
 #include <string.h>
@@ -48,6 +51,23 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 		}
 	}
 
+#ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
+	/* 1b. Safe-mode boot counter (§G): count this boot attempt and decide
+	 * whether too many un-confirmed boots — or a latched forced request — should
+	 * bring the device up in recovery instead of honoring the stored config. Run
+	 * right after HAL so retained RAM is readable and the verdict is ready before
+	 * the role decision. The app confirms a good boot later (mark_good). */
+	if (ops->safe_mode_backend != NULL) {
+		st.safe_mode = (remappr_safe_mode_boot_begin(
+					ops->safe_mode_backend,
+					CONFIG_REMAPPR_SAFE_MODE_THRESHOLD) ==
+				REMAPPR_SAFE_BOOT_RECOVERY);
+		if (st.safe_mode) {
+			LOG_WRN("Safe mode tripped; booting recovery personality");
+		}
+	}
+#endif
+
 	/* 2. Board capabilities. */
 	st.reached = REMAPPR_BOOT_PHASE_CAPS;
 	if (ops->board_caps != NULL) {
@@ -78,6 +98,14 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 	/* 5. Resolve role/personality, then 6. enable/disable modules. The glue
 	 * runs both; the declared personality comes from a valid config only. */
 	st.reached = REMAPPR_BOOT_PHASE_ROLE;
+#ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
+	if (st.safe_mode) {
+		/* Recovery overrides the stored config's identity entirely: a NODE
+		 * running only the always-on core (control_usb + config_store) so a host
+		 * can re-flash. The app reads st.safe_mode to load the safe blob. */
+		st.declared = REMAPPR_PERSONALITY_RECOVERY;
+	} else
+#endif
 	if (st.config_valid) {
 		(void)remappr_config_decode_personality(blob, blen, &st.declared);
 	}

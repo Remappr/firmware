@@ -12,7 +12,9 @@
 
 #include <remappr/boot.h>
 #include <remappr/module_mgr.h>
+#include <remappr/safe_mode.h>
 #include <zephyr/ztest.h>
+#include <string.h>
 
 /* ---- synthetic modules --------------------------------------------------- */
 
@@ -169,6 +171,130 @@ ZTEST(boot, test_default_personality_when_no_config)
 	zassert_false(st.role.fallback);
 	zassert_true((st.role.enabled_modules & REMAPPR_CAP_RGB) != 0U);
 	zassert_equal(rgb_init, 1); /* default personality requests RGB */
+}
+
+/* ---- safe mode (§G) ------------------------------------------------------ */
+
+/* A controllable in-RAM safe-mode persisted-state backend for the boot path. */
+static uint8_t sm_buf[sizeof(struct remappr_safe_mode_state)];
+static bool sm_present;
+
+static int sm_load(void *ctx, void *dst, size_t len)
+{
+	ARG_UNUSED(ctx);
+	if (!sm_present || len > sizeof(sm_buf)) {
+		return -1;
+	}
+	memcpy(dst, sm_buf, len);
+	return 0;
+}
+
+static int sm_store(void *ctx, const void *src, size_t len)
+{
+	ARG_UNUSED(ctx);
+	if (len > sizeof(sm_buf)) {
+		return -1;
+	}
+	memcpy(sm_buf, src, len);
+	sm_present = true;
+	return 0;
+}
+
+static const struct remappr_safe_persist_backend sm_be = {
+	.load = sm_load, .store = sm_store,
+};
+
+static void sm_seed(uint16_t attempts, uint16_t flags)
+{
+	struct remappr_safe_mode_state s = {
+		.magic = REMAPPR_SAFE_MODE_MAGIC,
+		.boot_attempts = attempts,
+		.flags = flags,
+	};
+	memcpy(sm_buf, &s, sizeof(s));
+	sm_present = true;
+}
+
+static void sm_clear(void)
+{
+	memset(sm_buf, 0, sizeof(sm_buf));
+	sm_present = false;
+}
+
+ZTEST(boot, test_safe_mode_counter_trips_into_recovery)
+{
+	/* One short of the threshold: this boot's increment trips into recovery,
+	 * which overrides the keyboard config's personality entirely. */
+	sm_seed(CONFIG_REMAPPR_SAFE_MODE_THRESHOLD - 1, 0);
+
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		.config_load = cfg_load_keyboard,
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+		.safe_mode_backend = &sm_be,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	int rc = remappr_boot_run(&ops, &st);
+
+	zassert_equal(rc, 0);
+	zassert_true(st.safe_mode);
+	zassert_equal(st.declared, REMAPPR_PERSONALITY_RECOVERY);
+	zassert_equal(st.role.personality, REMAPPR_PERSONALITY_RECOVERY);
+	zassert_false(st.role.fallback); /* deliberate, not a degraded fallback */
+	zassert_equal(st.role.enabled_modules, 0U); /* only always-on core */
+	zassert_equal(core_init, 1);
+	zassert_equal(rgb_init, 0); /* optional modules stay off in recovery */
+}
+
+ZTEST(boot, test_safe_mode_forced_overrides_config)
+{
+	/* A latched forced request (safe-boot button) trips regardless of count. */
+	sm_seed(0, REMAPPR_SAFE_FLAG_FORCED);
+
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		.config_load = cfg_load_keyboard,
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+		.safe_mode_backend = &sm_be,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	int rc = remappr_boot_run(&ops, &st);
+
+	zassert_equal(rc, 0);
+	zassert_true(st.safe_mode);
+	zassert_equal(st.role.personality, REMAPPR_PERSONALITY_RECOVERY);
+}
+
+ZTEST(boot, test_below_threshold_boots_normally)
+{
+	/* A clean counter: the first boot is well under the threshold, so the stored
+	 * keyboard config is honored and safe mode does not engage. */
+	sm_clear();
+
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		.config_load = cfg_load_keyboard,
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+		.safe_mode_backend = &sm_be,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	int rc = remappr_boot_run(&ops, &st);
+
+	zassert_equal(rc, 0);
+	zassert_false(st.safe_mode);
+	zassert_equal(st.role.personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
 }
 
 ZTEST(boot, test_null_ops_rejected)
