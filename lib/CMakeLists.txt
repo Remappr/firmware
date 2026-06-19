@@ -49,6 +49,10 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_CRYPTO_CORE crypto_core)
 # 2.4 GHz pairing + session crypto (PSA-backed, native_sim-tested) — §17.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_CRYPTO radio_crypto)
 
+# Control-plane auth: ephemeral-static X25519 handshake + AES-CCM command
+# envelope over crypto_core (pure, native_sim-tested) — §19.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CONTROL_AUTH control_auth)
+
 # Device-side link brain: beacon tracking, pairing/session handshakes,
 # slotted input TX (pure C over radio_proto + radio_crypto) — §15/§16/§17.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_LINK radio_link)

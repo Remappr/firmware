@@ -1,0 +1,7 @@
+tests:
+  remappr.control_auth:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr crypto control_auth
