@@ -30,6 +30,7 @@
 #include <remappr/behavior_table.h>
 #include <remappr/rgb.h>
 #include <remappr/role.h>
+#include <remappr/action.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,6 +64,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_KEY_OVERRIDE = 14, /* key overrides (§43.5; external-firmware key_overrides) */
 	REMAPPR_TBL_LEADER   = 15, /* leader sequences (§43.5; external-firmware/external-firmware leader) */
 	REMAPPR_TBL_PERSONALITY = 16, /* declared device personality (§29, Phase D) */
+	REMAPPR_TBL_ACTION_BINDING = 17, /* semantic action bindings (§F, Phase F) */
 };
 
 /** Decoded blob header. */
@@ -270,6 +272,54 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_personality(const uint8_t *buf, size_t len,
 				      enum remappr_personality *out);
+
+/* ---- action bindings decode (§F, Phase F) ------------------------------- */
+
+/*
+ * TBL_ACTION_BINDING v1 wire layout (little-endian): a sparse list binding key
+ * positions to semantic actions, consumed by the personality output adapter
+ * (subsys/remappr/personality), NOT the behavior engine. It is ADDITIVE and
+ * OPTIONAL — it sits alongside the required TBL_BINDING (the direct keymap path),
+ * never replacing it, so the same cell can carry both a behavior and an action.
+ *
+ *   u16 count           number of {position, action} records
+ *   u16 num_positions   the position-space the records index into
+ *   record[count]:
+ *     u16 position      key position (< num_positions)
+ *     u8  kind          enum remappr_action_kind
+ *     u8  reserved      (= 0)
+ *     u16 code          kind-dependent (see struct remappr_action)
+ *     u16 arg0
+ *     u16 arg1
+ *
+ * Like TBL_PERSONALITY, the decoder validates only structural framing/bounds and
+ * passes the action fields through verbatim — an unrecognized kind is left for
+ * the resolver to reject, so a config built for newer firmware degrades to
+ * UNSUPPORTED instead of failing to decode. An absent table yields zero bindings.
+ */
+#define REMAPPR_ACTION_TBL_HDR_LEN 4U  /* u16 count + u16 num_positions      */
+#define REMAPPR_ACTION_TBL_REC_LEN 10U /* u16 position + 8-byte action body  */
+
+/** One decoded action binding: a key position and the action it emits. */
+struct remappr_action_binding {
+	uint16_t              position;
+	struct remappr_action action;
+};
+
+/**
+ * Decode the optional TBL_ACTION_BINDING table of a validated blob into the
+ * caller-owned @p out array (capacity @p out_cap records). An absent table sets
+ * @p out_count / @p out_num_positions to 0 and returns OK. Re-validates framing,
+ * the record count against @p out_cap (ERR_BOUNDS), and each position against the
+ * table's declared num_positions (ERR_REFERENCE). Action kind/code are passed
+ * through verbatim for the resolver to judge (forward-compat, §19).
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_actions(const uint8_t *buf, size_t len,
+				  struct remappr_action_binding *out,
+				  uint16_t out_cap, uint16_t *out_count,
+				  uint16_t *out_num_positions);
 
 #ifdef __cplusplus
 }
