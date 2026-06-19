@@ -85,6 +85,7 @@ static uint32_t personality_required_caps(enum remappr_personality p)
 	switch (p) {
 	case REMAPPR_PERSONALITY_MOUSE_NODE:
 		return REMAPPR_CAP_POINTER;
+	case REMAPPR_PERSONALITY_RECOVERY: /* board-agnostic: must run anywhere (§G) */
 	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
 	default:
 		return 0U;
@@ -99,6 +100,7 @@ uint32_t remappr_personality_default_modules(enum remappr_personality p)
 		       REMAPPR_CAP_HAPTIC;
 	case REMAPPR_PERSONALITY_MOUSE_NODE:
 		return REMAPPR_CAP_RGB | REMAPPR_CAP_LEDS;
+	case REMAPPR_PERSONALITY_RECOVERY: /* only always-on core modules (§G) */
 	default:
 		return 0U;
 	}
@@ -132,6 +134,21 @@ int remappr_role_resolve(const struct remappr_role_input *in,
 	if (!remappr_personality_is_known(in->declared)) {
 		fill_safe_default(out);
 		return REMAPPR_ROLE_ERR_PERSONALITY;
+	}
+
+	if (in->declared == REMAPPR_PERSONALITY_RECOVERY) {
+		/* Recovery is deliberate and board-agnostic (§G): a NODE running only
+		 * the always-on core modules (control_usb + config_store) so a host can
+		 * always re-flash. Ignore any requested modules — recovery never brings
+		 * up optional hardware — and keep personality == RECOVERY (NOT a
+		 * degraded fallback) so the boot path can distinguish a deliberate
+		 * recovery boot from an unresolved config. */
+		out->role            = REMAPPR_ROLE_NODE;
+		out->personality     = REMAPPR_PERSONALITY_RECOVERY;
+		out->enabled_modules = 0U;
+		out->node_role_mask  = remappr_role_to_node_role_mask(REMAPPR_ROLE_NODE);
+		out->fallback        = false;
+		return REMAPPR_ROLE_OK;
 	}
 
 	uint32_t required = personality_required_caps(in->declared);

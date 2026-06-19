@@ -128,6 +128,57 @@ ZTEST(role_mgr, test_mouse_with_pointer_resolves)
 	zassert_equal(out.enabled_modules, (uint32_t)REMAPPR_CAP_LEDS);
 }
 
+ZTEST(role_mgr, test_recovery_resolves_node_with_no_modules)
+{
+	/* RECOVERY (§G) is a deliberate personality, not a degraded fallback: it
+	 * resolves OK as a NODE with only always-on core modules. */
+	struct remappr_role_input in = {
+		.board = {.bits = FULL_CAPS},
+		.declared = REMAPPR_PERSONALITY_RECOVERY,
+	};
+	struct remappr_role_output out;
+
+	int rc = remappr_role_resolve(&in, &out);
+
+	zassert_equal(rc, REMAPPR_ROLE_OK);
+	zassert_false(out.fallback); /* honored, NOT a safe-default substitution */
+	zassert_equal(out.role, REMAPPR_ROLE_NODE);
+	zassert_equal(out.personality, REMAPPR_PERSONALITY_RECOVERY);
+	zassert_equal(out.enabled_modules, 0U);
+	zassert_equal(out.node_role_mask,
+		      (uint32_t)(REMAPPR_ROLE_STANDALONE_MAIN | REMAPPR_ROLE_USB_OUTPUT));
+}
+
+ZTEST(role_mgr, test_recovery_ignores_requested_modules)
+{
+	/* Recovery never brings up optional hardware even if modules are requested. */
+	struct remappr_role_input in = {
+		.board = {.bits = FULL_CAPS},
+		.declared = REMAPPR_PERSONALITY_RECOVERY,
+		.requested_modules = REMAPPR_CAP_RGB | REMAPPR_CAP_LEDS,
+	};
+	struct remappr_role_output out;
+
+	zassert_equal(remappr_role_resolve(&in, &out), REMAPPR_ROLE_OK);
+	zassert_equal(out.enabled_modules, 0U);
+}
+
+ZTEST(role_mgr, test_recovery_resolves_on_bare_board)
+{
+	/* Board-agnostic: recovery declares no hard capability, so it resolves even
+	 * on a board with nothing. */
+	struct remappr_role_input in = {
+		.board = {.bits = 0U},
+		.declared = REMAPPR_PERSONALITY_RECOVERY,
+	};
+	struct remappr_role_output out;
+
+	zassert_equal(remappr_role_resolve(&in, &out), REMAPPR_ROLE_OK);
+	zassert_false(out.fallback);
+	zassert_equal(out.personality, REMAPPR_PERSONALITY_RECOVERY);
+	zassert_equal(out.enabled_modules, 0U);
+}
+
 ZTEST(role_mgr, test_null_args_rejected)
 {
 	struct remappr_role_output out = {.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
@@ -187,6 +238,7 @@ ZTEST(role_mgr, test_role_for_personality_and_known)
 
 	zassert_true(remappr_personality_is_known(REMAPPR_PERSONALITY_KEYBOARD_NODE));
 	zassert_true(remappr_personality_is_known(REMAPPR_PERSONALITY_MOUSE_NODE));
+	zassert_true(remappr_personality_is_known(REMAPPR_PERSONALITY_RECOVERY));
 	zassert_false(remappr_personality_is_known(REMAPPR_PERSONALITY_UNKNOWN));
 }
 
