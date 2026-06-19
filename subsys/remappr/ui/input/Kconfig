@@ -30,21 +30,14 @@ config REMAPPR_UI_INPUT_SVC_ADC
 	bool "ADC slider poller"
 	select ADC
 	help
-	  Compile the optional ADC slider poller: a periodic work item that
-	  samples the board's `zephyr,user` io-channel through the pure
-	  remappr_ui_slider_update() and hands each published 0..255 value to a
-	  caller-registered sink. Inert unless the board defines a `zephyr,user`
+	  Compile the optional ADC slider poll: remappr_ui_input_adc_poll(), a
+	  caller-driven read of the board's `zephyr,user` io-channel through the
+	  pure remappr_ui_slider_update() that hands each published 0..255 value
+	  to a sink. The app calls it from its own engine thread at the desired
+	  cadence (no work item). Inert unless the board defines a `zephyr,user`
 	  io-channel (bench fader overlay).
 
 if REMAPPR_UI_INPUT_SVC_ADC
-
-config REMAPPR_UI_INPUT_SVC_ADC_POLL_MS
-	int "ADC slider poll period (ms)"
-	default 50
-	range 1 1000
-	help
-	  Interval at which the slider channel is sampled (~20 Hz default —
-	  smooth without flooding the brightness sink).
 
 config REMAPPR_UI_INPUT_SVC_ADC_DEADBAND
 	int "ADC slider deadband (0..255)"
