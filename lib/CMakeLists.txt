@@ -20,6 +20,11 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_CAPABILITIES capabilities)
 # (pure C, native_sim-tested) — §15.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RESOURCE_BUDGET resource_budget)
 
+# Runtime module manager: uniform module contract + pure selection/drive logic
+# (pure C, native_sim-tested) — §5/§7. The link-time registry + section walker
+# are in subsys/remappr/module_mgr.
+add_subdirectory_ifdef(CONFIG_REMAPPR_MODULE_MGR module_mgr)
+
 # Node-bus wire codec: COBS framing, CRC, INPUT_EVENT/CONTROL serde
 # (pure C, native_sim-tested + fuzzed) — §11/§12.
 add_subdirectory_ifdef(CONFIG_REMAPPR_NODE_PROTO node_proto)

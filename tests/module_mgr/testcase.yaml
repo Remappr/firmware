@@ -1,0 +1,7 @@
+tests:
+  remappr.module_mgr:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr module_mgr
