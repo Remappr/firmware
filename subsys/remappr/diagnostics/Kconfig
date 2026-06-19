@@ -1,0 +1,21 @@
+# Remappr diagnostics device glue (architecture plan §20, Phase H).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_DIAGNOSTICS_SVC
+	bool "Remappr diagnostics device glue (collect live values)"
+	depends on REMAPPR
+	select REMAPPR_DIAGNOSTICS
+	help
+	  Device-side glue that reads the live diagnostic values — the resolved
+	  role/personality + config flags from the boot state, the safe-mode boot
+	  counter, the active config version, the registered module count, per-pool
+	  resource headroom, the hardware reset cause, and a watched thread's stack
+	  high-water — and fills the pure struct remappr_diagnostics for the
+	  GET_DIAGNOSTICS control verb (remappr_diagnostics_collect). Selects the
+	  pure codec (REMAPPR_DIAGNOSTICS). Each source is optional; reset-cause and
+	  stack high-water are reported only when CONFIG_HWINFO /
+	  CONFIG_THREAD_STACK_INFO are enabled, the module count only when
+	  REMAPPR_MODULE_MGR is, and headroom only when REMAPPR_RESOURCE_BUDGET is —
+	  otherwise those fields are marked invalid. Off by default; an app opts in
+	  by wiring the collector into its control diag source, so the legacy build
+	  is byte-identical until then.

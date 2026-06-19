@@ -1,0 +1,23 @@
+tests:
+  # THREAD_STACK_INFO without INIT_STACKS: the kernel guards
+  # z_impl_k_thread_stack_space_get on BOTH, so the collector's stack read must
+  # require both or the link breaks.
+  remappr.diagnostics_collect_link.stackinfo_no_initstacks:
+    extra_configs:
+      - CONFIG_THREAD_STACK_INFO=y
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr diagnostics
+  # Stack block compiled (both stack configs) but no RESOURCE_BUDGET: clamp16 is
+  # referenced by the stack read, so it must be defined regardless of the budget.
+  remappr.diagnostics_collect_link.stack_no_budget:
+    extra_configs:
+      - CONFIG_THREAD_STACK_INFO=y
+      - CONFIG_INIT_STACKS=y
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr diagnostics
