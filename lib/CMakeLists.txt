@@ -12,6 +12,14 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_BLOB config_blob)
 # Dual-slot config storage logic (pure C, native_sim-tested) — §19.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_STORE config_store)
 
+# Capability registry: what a board physically supports + caps-aware blob
+# validation (pure C, native_sim-tested) — §4.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CAPABILITIES capabilities)
+
+# Resource budget: static pool headroom reporting for a decoded config
+# (pure C, native_sim-tested) — §15.
+add_subdirectory_ifdef(CONFIG_REMAPPR_RESOURCE_BUDGET resource_budget)
+
 # Node-bus wire codec: COBS framing, CRC, INPUT_EVENT/CONTROL serde
 # (pure C, native_sim-tested + fuzzed) — §11/§12.
 add_subdirectory_ifdef(CONFIG_REMAPPR_NODE_PROTO node_proto)

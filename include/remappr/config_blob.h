@@ -85,6 +85,8 @@ enum remappr_config_result {
 	REMAPPR_CONFIG_ERR_TABLE_VER   = -7, /* unsupported table version         */
 	REMAPPR_CONFIG_ERR_BOUNDS      = -8, /* a field/count exceeds a pool/limit */
 	REMAPPR_CONFIG_ERR_REFERENCE   = -9, /* an index points outside its table */
+	REMAPPR_CONFIG_ERR_CAPABILITY  = -10, /* a table needs absent board hardware (§4) */
+	REMAPPR_CONFIG_ERR_BUDGET      = -11, /* a pool's used count exceeds capacity (§15) */
 };
 
 /* ---- container codec ----------------------------------------------------- */

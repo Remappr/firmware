@@ -1,0 +1,14 @@
+# Remappr resource budget — static/memory slice of §15.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RESOURCE_BUDGET
+	bool "Remappr resource budget reporting"
+	depends on REMAPPR
+	select REMAPPR_CONFIG_BLOB
+	help
+	  Pure-C reporting of a decoded config's static resource use against the
+	  device's fixed pool capacities (cells, combos, subs, macros, conditional
+	  layers, key overrides, leaders). Makes the decoder's implicit bounds
+	  rejection explicit and exposes headroom (used/capacity) for the host app
+	  and diagnostics. Dynamic dims (CPU/DMA/RF/USB/power/audio) are not modelled
+	  yet. Zero kernel dependency (native_sim unit-tested).
