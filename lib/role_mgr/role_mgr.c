@@ -120,7 +120,12 @@ static void fill_safe_default(struct remappr_role_output *out)
 int remappr_role_resolve(const struct remappr_role_input *in,
 			 struct remappr_role_output *out)
 {
-	if (in == NULL || out == NULL) {
+	if (out == NULL) {
+		return REMAPPR_ROLE_ERR_PERSONALITY;
+	}
+	if (in == NULL) {
+		/* Honor the contract: out is always written, even on error. */
+		fill_safe_default(out);
 		return REMAPPR_ROLE_ERR_PERSONALITY;
 	}
 
