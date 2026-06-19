@@ -562,4 +562,88 @@ ZTEST(control, test_layer_cap_set_when_wired)
 	zassert_true(resp_u32(resp) & REMAPPR_CTRL_CAP_LAYERS, "LAYERS cap set");
 }
 
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+/* ---- diagnostics (§20, Phase H) ---------------------------------------- */
+
+static int diag_fill_ok(void *user, struct remappr_diagnostics *out)
+{
+	ARG_UNUSED(user);
+	memset(out, 0, sizeof(*out));
+	out->role            = 2;
+	out->personality     = 1;
+	out->safe_mode       = true;
+	out->boot_attempts   = 0x0102;
+	out->reset_cause     = 0x00000008; /* RESET_POR */
+	out->config_version  = 0x11223344;
+	out->module_count    = 3;
+	out->enabled_modules = 0x0000000A;
+	out->stack_min_free  = 0x0240;
+	out->reset_cause_valid = true;
+	out->stack_valid     = true;
+	return 0;
+}
+
+static int diag_fill_fail(void *user, struct remappr_diagnostics *out)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(out);
+	return -1;
+}
+
+ZTEST(control, test_diagnostics_disabled_when_unwired)
+{
+	setup_all(); /* no diag source */
+
+	uint8_t resp[80];
+
+	req(REMAPPR_CMD_GET_DIAGNOSTICS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "diag w/o source");
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_CAP_DIAGNOSTICS, "no DIAG cap");
+}
+
+ZTEST(control, test_diagnostics_returns_frame)
+{
+	setup_all();
+	remappr_control_set_diag_source(&ctrl, diag_fill_ok, NULL);
+
+	uint8_t resp[80];
+	size_t n = req(REMAPPR_CMD_GET_DIAGNOSTICS, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN + REMAPPR_DIAG_WIRE_LEN,
+		      "full diagnostics frame");
+
+	struct remappr_diagnostics got;
+
+	zassert_equal(remappr_diagnostics_decode(
+			      &resp[REMAPPR_CONTROL_RESP_HDR_LEN],
+			      REMAPPR_DIAG_WIRE_LEN, &got),
+		      REMAPPR_DIAG_OK);
+	zassert_equal(got.role, 2);
+	zassert_equal(got.personality, 1);
+	zassert_true(got.safe_mode);
+	zassert_equal(got.config_version, 0x11223344);
+	zassert_equal(got.module_count, 3);
+	zassert_equal(got.enabled_modules, 0x0000000A);
+	zassert_true(got.reset_cause_valid);
+
+	/* capability bit now reflects the wired source */
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_CAP_DIAGNOSTICS, "DIAG cap set");
+}
+
+ZTEST(control, test_diagnostics_source_error_is_state)
+{
+	setup_all();
+	remappr_control_set_diag_source(&ctrl, diag_fill_fail, NULL);
+
+	uint8_t resp[80];
+
+	req(REMAPPR_CMD_GET_DIAGNOSTICS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "source failure -> STATE");
+}
+#endif /* CONFIG_REMAPPR_DIAGNOSTICS */
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
