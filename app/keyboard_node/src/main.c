@@ -151,6 +151,77 @@ static int code_to_position(uint16_t code)
 	return -1;
 }
 
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+
+/* ---- Phase E: shared UI input service (opt-in) --------------------------
+ *
+ * The shared subsys/remappr/ui/input ingress owns the INPUT_CALLBACK + queue.
+ * This pump thread drains a neutral remappr_ui_raw and refills the existing
+ * kb_msgq exactly as the legacy input_cb did, so kb_run_loop and the direct-M1
+ * loop stay byte-identical. Encoder detents are decoded by the pure
+ * lib/ui/input normalizer. Enabled with CONFIG_REMAPPR_UI_INPUT_SVC=y. */
+
+#include <remappr/ui_input.h>
+#include <remappr/ui_input_svc.h>
+
+static void kb_input_pump(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+#if defined(BENCH_INPUTS)
+	struct remappr_ui_encoder enc = {0};
+#endif
+
+	while (true) {
+		struct remappr_ui_raw raw;
+
+		if (remappr_ui_input_get(&raw, K_FOREVER) != 0) {
+			continue;
+		}
+
+#if defined(BENCH_INPUTS)
+		/* Encoder relative axis -> synthesized CW/CCW key taps, one
+		 * press+release per detent (pure detent decode). */
+		if (raw.type == REMAPPR_UI_EV_REL) {
+			struct remappr_ui_detents det;
+			uint16_t code;
+
+			remappr_ui_encoder_feed(&enc, raw.value, 1, &det);
+			code = (det.dir == REMAPPR_UI_CW) ? BENCH_ENC_CW_CODE
+							  : BENCH_ENC_CCW_CODE;
+
+			for (uint32_t i = 0; i < det.steps; i++) {
+				struct kb_event press = {.code = code, .value = 1};
+				struct kb_event release = {.code = code, .value = 0};
+
+				if (k_msgq_put(&kb_msgq, &press, K_NO_WAIT) != 0 ||
+				    k_msgq_put(&kb_msgq, &release, K_NO_WAIT) != 0) {
+					LOG_WRN("Input queue full, dropping encoder step");
+				}
+			}
+			continue;
+		}
+#endif
+
+		if (raw.type != REMAPPR_UI_EV_KEY) {
+			continue;
+		}
+
+		struct kb_event kb_evt = {.code = raw.code, .value = raw.value};
+
+		if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) != 0) {
+			LOG_WRN("Input queue full, dropping event");
+		}
+	}
+}
+
+K_THREAD_DEFINE(kb_input_pump_tid, 768, kb_input_pump, NULL, NULL, NULL,
+		K_PRIO_PREEMPT(7), 0, 0);
+
+#else /* legacy hand-rolled input callback (default) */
+
 static void input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
@@ -196,6 +267,8 @@ static void input_cb(struct input_event *evt, void *user_data)
 }
 
 INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
+
+#endif /* CONFIG_REMAPPR_UI_INPUT_SVC */
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 
@@ -805,6 +878,32 @@ static void engine_setup(void)
 #if defined(CONFIG_ADC) && \
 	DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
 #define BENCH_ADC_FADER 1
+#endif
+
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC) && defined(CONFIG_REMAPPR_RGB_LED)
+
+/* svc mode: the shared subsys/remappr/ui/input ADC poller reads the wiper
+ * through the pure remappr_ui_slider normalizer; this sink applies each
+ * published 0..255 value to the RGB master brightness (the bench fader path,
+ * with the read + deadband math now lifted out of this file). */
+#include <remappr/rgb_led.h>
+
+static void kb_fader_sink(uint8_t val, void *user)
+{
+	struct remappr_rgb_sync s;
+
+	ARG_UNUSED(user);
+
+	if (remappr_rgb_led_current(&s)) {
+		s.val = val;
+		(void)remappr_rgb_led_set(&s);
+	}
+	LOG_INF("Fader -> brightness=%u", val);
+}
+
+#elif defined(BENCH_ADC_FADER)
+
+/* legacy: poll the wiper inline (default). */
 #include <zephyr/drivers/adc.h>
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h>
@@ -868,7 +967,7 @@ static void fader_poll(void)
 	}
 #endif
 }
-#endif /* BENCH_ADC_FADER */
+#endif /* fader path */
 
 /* The settled-event loop: pull queued key events into the engine, fire due
  * deadlines, follow the active layer for per-key RGB, and service control +
@@ -914,8 +1013,9 @@ static void kb_run_loop(void)
 		}
 #endif
 
-#if defined(BENCH_ADC_FADER)
-		/* Sample the slide fader at ~20 Hz, decoupled from the key tick. */
+#if defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+		/* Sample the slide fader at ~20 Hz, decoupled from the key tick.
+		 * In svc mode the shared ADC poller owns this instead. */
 		{
 			static uint32_t last_poll_ms;
 			uint32_t now_ms = k_uptime_get_32();
@@ -1001,6 +1101,20 @@ static void kb_rgb_boot_seed(void)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+/* Phase E svc mode: purge the shared input ingress and, when this board has a
+ * fader channel + RGB, start the shared ADC slider poller feeding the
+ * brightness sink. The input pump thread is already live (K_THREAD_DEFINE).
+ * Shared by both entry points; idempotent. */
+static void kb_input_start(void)
+{
+	(void)remappr_ui_input_svc_init();
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	(void)remappr_ui_input_adc_start(kb_fader_sink, NULL);
+#endif
+}
+#endif
+
 #if defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 
 /* ---- Phase D: unified boot path (opt-in) --------------------------------
@@ -1018,7 +1132,7 @@ static void kb_rgb_boot_seed(void)
 static int kb_boot_hal(void)
 {
 	status_leds_init();
-#if defined(BENCH_ADC_FADER)
+#if defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	(void)fader_init();
 #endif
 	return 0;
@@ -1070,6 +1184,9 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 	 * phase; this adds the app-specific per-key map + boot effect. */
 	kb_rgb_boot_seed();
 #endif
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+	kb_input_start();
+#endif
 	return 0;
 }
 
@@ -1113,8 +1230,11 @@ int main(void)
 	kb_rgb_boot_seed();
 #endif
 
-#if defined(BENCH_ADC_FADER)
+#if defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	(void)fader_init();
+#endif
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+	kb_input_start();
 #endif
 
 	kb_run_loop();
