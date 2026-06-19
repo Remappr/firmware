@@ -1,0 +1,126 @@
+/*
+ * Personality decode suite (§29, Phase D): the optional TBL_PERSONALITY table
+ * decodes into an enum remappr_personality. An absent table yields UNKNOWN, an
+ * unrecognized value passes through verbatim (the role manager judges it), a
+ * one-byte payload is sufficient (trailing reserved bytes are skipped), and the
+ * codec rejects an unsupported table version or a zero-length frame.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "blob_builder.h"
+#include <zephyr/ztest.h>
+
+/* Build a minimal valid blob; @p p, when non-NULL, appends a personality table. */
+static void build(struct bb *b, void (*p)(struct bb *))
+{
+	bb_init(b);
+	if (p != NULL) {
+		p(b);
+	}
+	bb_finalize(b, 1, 1, 1);
+}
+
+static void per_keyboard_full(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_put8(b, 0);   /* reserved0 */
+	bb_put16(b, 0);  /* reserved1 */
+	bb_table_end(b);
+}
+
+static void per_mouse_minimal(struct bb *b)
+{
+	/* Only the required first byte — exercises trailing-bytes-optional. */
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, REMAPPR_PERSONALITY_MOUSE_NODE);
+	bb_table_end(b);
+}
+
+static void per_unknown_value(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, 99); /* not a known personality */
+	bb_table_end(b);
+}
+
+static void per_bad_version(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 2); /* unsupported version */
+	bb_put8(b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_table_end(b);
+}
+
+static void per_empty_frame(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	/* no payload bytes */
+	bb_table_end(b);
+}
+
+ZTEST(blob_personality, test_decode_present)
+{
+	struct bb b;
+	enum remappr_personality p;
+
+	build(&b, per_keyboard_full);
+	zassert_equal(remappr_config_decode_personality(b.buf, b.len, &p),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(p, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+}
+
+ZTEST(blob_personality, test_decode_one_byte_payload)
+{
+	struct bb b;
+	enum remappr_personality p;
+
+	build(&b, per_mouse_minimal);
+	zassert_equal(remappr_config_decode_personality(b.buf, b.len, &p),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(p, REMAPPR_PERSONALITY_MOUSE_NODE);
+}
+
+ZTEST(blob_personality, test_table_optional)
+{
+	struct bb b;
+	enum remappr_personality p;
+
+	build(&b, NULL);
+	zassert_equal(remappr_config_decode_personality(b.buf, b.len, &p),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(p, REMAPPR_PERSONALITY_UNKNOWN);
+}
+
+ZTEST(blob_personality, test_unknown_value_passthrough)
+{
+	struct bb b;
+	enum remappr_personality p;
+
+	build(&b, per_unknown_value);
+	zassert_equal(remappr_config_decode_personality(b.buf, b.len, &p),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal((int)p, 99);
+}
+
+ZTEST(blob_personality, test_bad_version_rejected)
+{
+	struct bb b;
+	enum remappr_personality p;
+
+	build(&b, per_bad_version);
+	zassert_equal(remappr_config_decode_personality(b.buf, b.len, &p),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
+ZTEST(blob_personality, test_empty_frame_rejected)
+{
+	struct bb b;
+	enum remappr_personality p;
+
+	build(&b, per_empty_frame);
+	zassert_equal(remappr_config_decode_personality(b.buf, b.len, &p),
+		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
+}
+
+ZTEST_SUITE(blob_personality, NULL, NULL, NULL, NULL, NULL);

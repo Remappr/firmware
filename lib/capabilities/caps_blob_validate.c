@@ -25,6 +25,11 @@ static uint32_t table_required_caps(uint16_t table_id, const uint8_t *data, uint
 			return REMAPPR_CAP_RGB;
 		}
 		return 0U;
+	case REMAPPR_TBL_PERSONALITY:
+		/* The personality table itself demands no hardware: it only names
+		 * the desired identity. Whether the board can honor that identity
+		 * is decided by the role manager (remappr_role_resolve), not here. */
+		return 0U;
 	default:
 		return 0U;
 	}

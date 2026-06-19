@@ -29,6 +29,7 @@
 
 #include <remappr/behavior_table.h>
 #include <remappr/rgb.h>
+#include <remappr/role.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,6 +62,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_CONDITIONAL = 13, /* conditional (tri-)layers (§44.3) */
 	REMAPPR_TBL_KEY_OVERRIDE = 14, /* key overrides (§43.5; QMK key_overrides) */
 	REMAPPR_TBL_LEADER   = 15, /* leader sequences (§43.5; QMK/ZMK leader) */
+	REMAPPR_TBL_PERSONALITY = 16, /* declared device personality (§29, Phase D) */
 };
 
 /** Decoded blob header. */
@@ -238,6 +240,36 @@ enum remappr_rgb_blob_mode {
 int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
 			      struct remappr_rgb *colors, uint32_t colors_cap,
 			      struct remappr_rgb_keymap *out_map);
+
+/* ---- personality decode (§29, Phase D) ---------------------------------- */
+
+/*
+ * TBL_PERSONALITY v1 wire layout (little-endian): the personality a config
+ * declares this node should boot as. The role manager resolves it against the
+ * board's capabilities.
+ *
+ *   u8  personality   enum remappr_personality
+ *   u8  _reserved0     (= 0)
+ *   u16 _reserved1     (= 0)   reserved for future fields (append-only)
+ *
+ * Only the first byte is required; trailing bytes are reserved and skipped, so a
+ * future producer may append fields without a version bump. The table is
+ * OPTIONAL — an absent table yields REMAPPR_PERSONALITY_UNKNOWN, and old
+ * firmware skips the unknown table id entirely (forward-compat, §19).
+ */
+#define REMAPPR_PERSONALITY_TBL_MIN_LEN 1U
+
+/**
+ * Decode the optional TBL_PERSONALITY table of a validated blob into @p out. An
+ * absent table sets @p out to REMAPPR_PERSONALITY_UNKNOWN and returns OK. An
+ * unrecognized personality value is passed through verbatim (the role manager,
+ * not the codec, decides whether it can be honored), so a newer config degrades
+ * gracefully on older firmware rather than failing to decode.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_personality(const uint8_t *buf, size_t len,
+				      enum remappr_personality *out);
 
 #ifdef __cplusplus
 }
