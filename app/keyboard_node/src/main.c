@@ -34,6 +34,10 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include <remappr/radio.h>
 #endif
 
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#include <remappr/personality_adapter.h>
+#endif
+
 #include <zephyr/input/input.h>
 #include <zephyr/usb/class/hid.h>
 #include <zephyr/drivers/gpio.h>
@@ -769,7 +773,11 @@ static void engine_lighting_action(void *user,
 }
 #endif /* CONFIG_REMAPPR_RGB_LED */
 
-/* Register the §44.3 action sinks against the engine. Call after engine init. */
+#if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+/* Register the §44.3 action sinks against the engine. Call after engine init.
+ * The §F personality adapter replaces this (it registers the same engine
+ * callbacks through the action resolver), so it is compiled out when the adapter
+ * owns the discrete sinks — avoiding an unused-function warning. */
 static void engine_register_sinks(void)
 {
 	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
@@ -780,6 +788,7 @@ static void engine_register_sinks(void)
 	remappr_engine_set_lighting_cb(&engine, engine_lighting_action, NULL);
 #endif
 }
+#endif /* !CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
 /* Engine output sink: fan the settled keyboard state to every compiled output
  * transport (USB HID, BLE HOGP, 2.4 GHz radio). Each submit no-ops with
@@ -829,6 +838,41 @@ static void engine_report(void *user, const struct remappr_kbd_state *state)
 #endif
 }
 
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+/* Route sink for the §F personality adapter: a RESOLVED descriptor demuxed back
+ * to the same per-kind transport handlers used by the direct path — no transport
+ * code is duplicated. The adapter has already personality-gated and validated the
+ * action, so this only dispatches. keyboard_node has no pointer/consumer
+ * interface yet (§F OQ2), so those kinds are surfaced and dropped. */
+static void adapter_route(void *user,
+			  const struct remappr_output_descriptor *desc)
+{
+	ARG_UNUSED(user);
+
+	switch (desc->kind) {
+	case REMAPPR_ACT_SYSTEM:
+		engine_system_action(
+			NULL, (enum remappr_system_action)desc->u.system.action);
+		break;
+#if defined(CONFIG_REMAPPR_BLE)
+	case REMAPPR_ACT_OUTPUT:
+		engine_output_action(
+			NULL, (enum remappr_output_action)desc->u.output.action,
+			desc->u.output.profile);
+		break;
+#endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	case REMAPPR_ACT_LIGHTING:
+		engine_lighting_action(NULL, &desc->u.lighting);
+		break;
+#endif
+	default:
+		LOG_DBG("adapter: unrouted descriptor kind %u", desc->kind);
+		break;
+	}
+}
+#endif /* CONFIG_REMAPPR_PERSONALITY_ADAPTER */
+
 static void engine_setup(void)
 {
 	for (size_t i = 0; i < KB_NUM_POSITIONS; i++) {
@@ -872,7 +916,17 @@ static void engine_setup(void)
 		remappr_engine_init(&engine, &eng_keymap, engine_report, NULL);
 	}
 
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	/* §F opt-in: the adapter registers the discrete sinks (system/mouse/output/
+	 * lighting), routing each through the action resolver + personality gate.
+	 * It REPLACES engine_register_sinks() so exactly one path registers — no
+	 * double-emit. The keyboard bitmap path (engine_report) is unchanged. */
+	remappr_personality_adapter_init(&engine,
+					 REMAPPR_PERSONALITY_KEYBOARD_NODE,
+					 adapter_route, NULL);
+#else
 	engine_register_sinks();
+#endif
 }
 
 /* ---- Tier 1 HIL bench: ADC slide fader (§44 sensor bring-up) -------------

@@ -1,0 +1,172 @@
+/*
+ * Personality output adapter integration tests (§F, Phase F). Drives a real
+ * behavior engine through the adapter and asserts that each discrete engine
+ * action (system / mouse / output / lighting) is translated, resolved against
+ * the active personality, and forwarded to the route sink as the right output
+ * descriptor — and that a personality which cannot emit a kind drops it (the
+ * route sink is never called). The keyboard bitmap path is untouched.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/personality_adapter.h>
+#include <remappr/behavior.h>
+#include <zephyr/ztest.h>
+
+enum { POS_SYSTEM = 0, POS_LIGHTING, POS_MOUSE, POS_OUTPUT, NUM_POS };
+
+/* Route-sink spy: records every resolved descriptor it is handed. */
+struct spy {
+	int                              count;
+	struct remappr_output_descriptor last;
+};
+
+static void spy_route(void *user, const struct remappr_output_descriptor *desc)
+{
+	struct spy *s = user;
+
+	s->count++;
+	s->last = *desc;
+}
+
+static void noop_report(void *user, const struct remappr_kbd_state *state)
+{
+	(void)user;
+	(void)state;
+}
+
+/* A 1-layer keymap, one discrete-action cell per position. */
+static struct remappr_behavior cells[NUM_POS];
+static struct remappr_keymap km;
+static struct remappr_engine engine;
+
+static void setup_engine(enum remappr_personality pers, struct spy *s)
+{
+	cells[POS_SYSTEM] = (struct remappr_behavior){
+		.type = REMAPPR_BH_SYSTEM, .tap = REMAPPR_SYS_RESET };
+	cells[POS_LIGHTING] = (struct remappr_behavior){
+		.type = REMAPPR_BH_LIGHTING, .tap = REMAPPR_LIGHT_TOGGLE,
+		.hold = REMAPPR_LIGHT_UNDERGLOW };
+	cells[POS_MOUSE] = (struct remappr_behavior){
+		.type = REMAPPR_BH_MOUSE, .tap = REMAPPR_MOUSE_KEY,
+		.hold = REMAPPR_MBTN_LEFT };
+	cells[POS_OUTPUT] = (struct remappr_behavior){
+		.type = REMAPPR_BH_OUTPUT, .tap = REMAPPR_OUT_BT_NEXT,
+		.hold = REMAPPR_OUTPUT_NO_PROFILE };
+
+	km = (struct remappr_keymap){
+		.cells = cells,
+		.num_layers = 1,
+		.num_positions = NUM_POS,
+		.default_tapping_term_ms = 200,
+		.release_debounce_ms = 0, /* immediate release for a clean edge */
+	};
+
+	*s = (struct spy){0};
+	remappr_engine_init(&engine, &km, noop_report, NULL);
+	remappr_personality_adapter_init(&engine, pers, spy_route, s);
+}
+
+/* ---- keyboard personality: emits all the discrete kinds it should ------- */
+
+ZTEST(personality_adapter, test_keyboard_system_action_routed)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_KEYBOARD_NODE, &s);
+	remappr_engine_key(&engine, POS_SYSTEM, true, 1000);
+
+	zassert_equal(s.count, 1);
+	zassert_equal(s.last.kind, REMAPPR_ACT_SYSTEM);
+	zassert_equal(s.last.u.system.action, REMAPPR_SYS_RESET);
+	zassert_equal(s.last.targets, REMAPPR_OUT_TGT_LOCAL);
+}
+
+ZTEST(personality_adapter, test_keyboard_lighting_action_routed)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_KEYBOARD_NODE, &s);
+	remappr_engine_key(&engine, POS_LIGHTING, true, 1000);
+
+	zassert_equal(s.count, 1);
+	zassert_equal(s.last.kind, REMAPPR_ACT_LIGHTING);
+	zassert_equal(s.last.u.lighting.action, REMAPPR_LIGHT_TOGGLE);
+	zassert_equal(s.last.u.lighting.target, REMAPPR_LIGHT_UNDERGLOW);
+}
+
+ZTEST(personality_adapter, test_keyboard_output_action_routed)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_KEYBOARD_NODE, &s);
+	remappr_engine_key(&engine, POS_OUTPUT, true, 1000);
+
+	zassert_equal(s.count, 1);
+	zassert_equal(s.last.kind, REMAPPR_ACT_OUTPUT);
+	zassert_equal(s.last.u.output.action, REMAPPR_OUT_BT_NEXT);
+}
+
+ZTEST(personality_adapter, test_keyboard_pointer_press_and_release)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_KEYBOARD_NODE, &s);
+
+	/* Mouse-keys ARE allowed on a keyboard: press then release both route. */
+	remappr_engine_key(&engine, POS_MOUSE, true, 1000);
+	zassert_equal(s.count, 1);
+	zassert_equal(s.last.kind, REMAPPR_ACT_POINTER);
+	zassert_equal(s.last.u.pointer.op, REMAPPR_MOUSE_KEY);
+	zassert_equal(s.last.u.pointer.code, REMAPPR_MBTN_LEFT);
+	zassert_true(s.last.pressed);
+
+	remappr_engine_key(&engine, POS_MOUSE, false, 2000);
+	zassert_equal(s.count, 2);
+	zassert_false(s.last.pressed);
+}
+
+/* ---- mouse personality: pointer/output only; the rest are dropped ------- */
+
+ZTEST(personality_adapter, test_mouse_pointer_routed)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_MOUSE_NODE, &s);
+	remappr_engine_key(&engine, POS_MOUSE, true, 1000);
+
+	zassert_equal(s.count, 1);
+	zassert_equal(s.last.kind, REMAPPR_ACT_POINTER);
+}
+
+ZTEST(personality_adapter, test_mouse_drops_lighting)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_MOUSE_NODE, &s);
+	remappr_engine_key(&engine, POS_LIGHTING, true, 1000);
+
+	/* MOUSE_NODE cannot emit lighting -> UNSUPPORTED -> never routed. */
+	zassert_equal(s.count, 0);
+}
+
+ZTEST(personality_adapter, test_mouse_drops_system)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_MOUSE_NODE, &s);
+	remappr_engine_key(&engine, POS_SYSTEM, true, 1000);
+
+	zassert_equal(s.count, 0);
+}
+
+ZTEST(personality_adapter, test_active_personality_reported)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_MOUSE_NODE, &s);
+	zassert_equal(remappr_personality_adapter_active(),
+		      REMAPPR_PERSONALITY_MOUSE_NODE);
+}
+
+ZTEST_SUITE(personality_adapter, NULL, NULL, NULL, NULL, NULL);
