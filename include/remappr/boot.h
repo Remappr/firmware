@@ -29,6 +29,10 @@
 #include <remappr/role.h>
 #include <remappr/role_mgr.h>
 
+#ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
+#include <remappr/safe_mode.h> /* struct remappr_safe_persist_backend (§G) */
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -71,6 +75,13 @@ struct remappr_boot_ops {
 	int (*pipelines_start)(const struct remappr_role_output *role);
 	int (*transports_start)(const struct remappr_role_output *role);
 	enum remappr_personality default_personality;
+#ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
+	/* Safe-mode persisted-state backend (retained RAM, §G). NULL => safe mode
+	 * is off for this boot. Wire remappr_safe_mode_retained_backend() here to
+	 * enable the boot-counter recovery path; a trip or a latched forced request
+	 * makes boot bring the device up in the RECOVERY personality. */
+	const struct remappr_safe_persist_backend *safe_mode_backend;
+#endif
 };
 
 /** What a boot run resolved + how far it got (optional output). */
@@ -81,6 +92,9 @@ struct remappr_boot_state {
 	enum remappr_boot_phase     reached;
 	bool                        config_present;
 	bool                        config_valid;
+#ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
+	bool                        safe_mode; /* booted into RECOVERY (§G) */
+#endif
 };
 
 /**

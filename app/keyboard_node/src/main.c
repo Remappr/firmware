@@ -38,9 +38,20 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include <remappr/personality_adapter.h>
 #endif
 
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+#include <remappr/safe_mode.h>
+#include <remappr/safe_blob.h>
+/* Recovery verdict, set by the boot path's pipelines phase (§G): read by
+ * load_stored_config() to load the compiled-in safe blob instead of the suspect
+ * stored config, and by the run loop to keep recovery sticky (no auto mark-good
+ * until a host commits a new config or the device is power-cycled). */
+static bool kb_safe_mode;
+#endif
+
 #include <zephyr/input/input.h>
 #include <zephyr/usb/class/hid.h>
 #include <zephyr/drivers/gpio.h>
+#include <zephyr/sys/byteorder.h>
 
 /* Onboard link-status LED, mirroring the dongle (app/dongle/src/led.c): a
  * k_timer blinks LD1 (~1 Hz) while the radio link is down — which doubles as a
@@ -337,12 +348,37 @@ static const struct remappr_keymap *load_stored_config(void)
 	const uint8_t *buf;
 	size_t len;
 
+	/* Initialize the store FIRST, unconditionally: even in recovery the control
+	 * core needs the backend wired so a host can re-flash (the whole point of
+	 * recovery). An absent/invalid slot (ERR_NO_ACTIVE) still leaves the store
+	 * usable for staging. */
 	if (remappr_config_store_init(&cfg_store,
 				      remappr_config_store_flash_backend(),
 				      cfg_scratch, sizeof(cfg_scratch)) !=
 	    REMAPPR_STORE_OK) {
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+		/* In recovery a missing slot is expected and irrelevant — the engine
+		 * runs the safe blob below — so don't bail; keep the wired store for
+		 * re-flash. */
+		if (!kb_safe_mode)
+#endif
 		return NULL;
 	}
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	if (kb_safe_mode) {
+		/* Recovery: drive the engine from the compiled-in safe blob (the stored
+		 * config is suspect) while the initialized store stays wired for a host
+		 * re-flash over control_usb. */
+		buf = remappr_safe_blob(&len);
+		if (remappr_config_decode_keymap(buf, len, &cfg_pools, &cfg_keymap) ==
+		    REMAPPR_CONFIG_OK) {
+			return &cfg_keymap;
+		}
+		return NULL; /* fall back to the built-in keymap */
+	}
+#endif
+
 	if (remappr_config_store_active(&cfg_store, &buf, &len) !=
 	    REMAPPR_STORE_OK) {
 		return NULL;
@@ -432,6 +468,18 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	/* Re-decode the per-key RGB map from the same freshly-committed blob. */
 	rgb_apply_blob(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* A freshly committed config is presumed good: clear any boot-counter trip
+	 * (so a host re-flash exits recovery on the next boot) and record its
+	 * config_version as last-known-good. If the new config is also bad, the
+	 * counter simply re-trips. config_version sits at blob offset 8. */
+	{
+		uint32_t cfg_ver = (len >= 12U) ? sys_get_le32(&blob[8]) : 0U;
+
+		(void)remappr_safe_mode_mark_good(
+			remappr_safe_mode_retained_backend(), cfg_ver);
+	}
 #endif
 	LOG_INF("Activated app-pushed config (engine gen %u)",
 		remappr_engine_generation(e));
@@ -873,6 +921,15 @@ static void adapter_route(void *user,
 }
 #endif /* CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+/* Personality the output adapter resolves actions for. The boot path sets it
+ * from the resolved role before engine_setup() so recovery labels the adapter
+ * RECOVERY (not the app default) and the safe blob's verbs route correctly
+ * through remappr_personality_can_emit(). */
+static enum remappr_personality kb_adapter_personality =
+	REMAPPR_PERSONALITY_KEYBOARD_NODE;
+#endif
+
 static void engine_setup(void)
 {
 	for (size_t i = 0; i < KB_NUM_POSITIONS; i++) {
@@ -921,8 +978,7 @@ static void engine_setup(void)
 	 * lighting), routing each through the action resolver + personality gate.
 	 * It REPLACES engine_register_sinks() so exactly one path registers — no
 	 * double-emit. The keyboard bitmap path (engine_report) is unchanged. */
-	remappr_personality_adapter_init(&engine,
-					 REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	remappr_personality_adapter_init(&engine, kb_adapter_personality,
 					 adapter_route, NULL);
 #else
 	engine_register_sinks();
@@ -1062,6 +1118,31 @@ static void kb_run_loop(void)
 
 		/* Drain the queue and fire any due deadlines. */
 		remappr_engine_pump(&engine, now_us());
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+		/* Mark this boot good once it has run stably for a while — but NEVER in
+		 * recovery (recovery stays sticky until a host commits a new config or
+		 * the device is power-cycled), so a persistently bad config cannot
+		 * auto-clear its own trip. "Stable" is a delayed uptime milestone, not
+		 * "transports came up", so a config that faults seconds after boot is
+		 * still caught by the counter on the next reboot. */
+		{
+			static bool kb_marked_good;
+
+			if (!kb_safe_mode && !kb_marked_good &&
+			    k_uptime_get_32() >= CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS) {
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+				uint32_t good_ver = cfg_store.active_version;
+#else
+				uint32_t good_ver = 0U;
+#endif
+				(void)remappr_safe_mode_mark_good(
+					remappr_safe_mode_retained_backend(),
+					good_ver);
+				kb_marked_good = true;
+			}
+		}
+#endif
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
 		/* Follow the engine's active layer so per-key colors track layer
@@ -1209,6 +1290,14 @@ static void kb_input_start(void)
 static int kb_boot_hal(void)
 {
 	status_leds_init();
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* Latch a forced recovery before the boot path reads the counter, so holding
+	 * the safe-boot button at power-on always lands in recovery. */
+	if (remappr_safe_boot_button_pressed()) {
+		(void)remappr_safe_mode_force_recovery(
+			remappr_safe_mode_retained_backend());
+	}
+#endif
 #if defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	(void)fader_init();
 #endif
@@ -1242,7 +1331,20 @@ static const struct remappr_capabilities *kb_boot_caps(void)
 
 static int kb_boot_pipelines(const struct remappr_role_output *role)
 {
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* The boot path resolved RECOVERY iff the safe-mode counter tripped (or a
+	 * forced request latched); record it before engine_setup() so the engine
+	 * loads the safe blob. */
+	kb_safe_mode = (role->personality == REMAPPR_PERSONALITY_RECOVERY);
+#endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	/* Label the output adapter with the personality the boot path resolved
+	 * (RECOVERY in a recovery boot), so its action gate matches the keymap. */
+	kb_adapter_personality = role->personality;
+#endif
+#if !defined(CONFIG_REMAPPR_SAFE_MODE_SVC) && !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	ARG_UNUSED(role);
+#endif
 	engine_setup();
 	return 0;
 }
@@ -1279,7 +1381,17 @@ int main(void)
 {
 	LOG_INF("Remappr keyboard_node boot (unified)");
 
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* Wire the retained-RAM boot counter at runtime (the backend pointer is not
+	 * a compile-time constant). boot_run then counts this attempt and resolves
+	 * RECOVERY on a trip. */
+	struct remappr_boot_ops ops = kb_boot_ops;
+
+	ops.safe_mode_backend = remappr_safe_mode_retained_backend();
+	(void)remappr_boot_run(&ops, NULL);
+#else
 	(void)remappr_boot_run(&kb_boot_ops, NULL);
+#endif
 	kb_run_loop();
 	return 0;
 }
