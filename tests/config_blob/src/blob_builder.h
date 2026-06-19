@@ -308,4 +308,31 @@ static inline void bb_rgb(struct bb *b, uint8_t num_layers,
 	bb_table_end(b);
 }
 
+/* ACTION_BINDING table (§F): bb_actions_begin(count, num_positions), then
+ * bb_action per entry, then bb_actions_end. Per entry (10 bytes):
+ * u16 position, u8 kind, u8 reserved, u16 code, u16 arg0, u16 arg1. */
+static inline void bb_actions_begin(struct bb *b, uint16_t count,
+				    uint16_t num_positions)
+{
+	bb_table_begin(b, REMAPPR_TBL_ACTION_BINDING, 1);
+	bb_put16(b, count);
+	bb_put16(b, num_positions);
+}
+
+static inline void bb_action(struct bb *b, uint16_t position, uint8_t kind,
+			     uint16_t code, uint16_t arg0, uint16_t arg1)
+{
+	bb_put16(b, position);
+	bb_put8(b, kind);
+	bb_put8(b, 0); /* reserved */
+	bb_put16(b, code);
+	bb_put16(b, arg0);
+	bb_put16(b, arg1);
+}
+
+static inline void bb_actions_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
 #endif /* REMAPPR_TEST_BLOB_BUILDER_H_ */
