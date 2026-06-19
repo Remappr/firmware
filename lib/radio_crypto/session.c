@@ -8,6 +8,8 @@
 
 #include "radio_crypto_internal.h"
 
+#include <remappr/crypto_core.h>
+
 #include <string.h>
 
 /* CCM nonce: { direction u8 | counter LE 5 B | zero padding } = 13 bytes. */
@@ -23,12 +25,6 @@ static uint8_t class_tag_len(enum remappr_session_class cls)
 {
 	return (cls == REMAPPR_SESSION_INPUT) ? REMAPPR_RADIO_MIC_INPUT
 					      : REMAPPR_RADIO_MIC_CTRL;
-}
-
-static psa_algorithm_t class_alg(enum remappr_session_class cls)
-{
-	return PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM,
-					       class_tag_len(cls));
 }
 
 static void make_nonce(uint8_t nonce[RC_NONCE_LEN], uint8_t direction,
@@ -60,19 +56,12 @@ static int derive_keys(struct remappr_session *s,
 			return REMAPPR_RC_ECRYPTO;
 		}
 
-		psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
-		psa_status_t st;
+		int ist = remappr_crypto_import_aes128_ccm(
+			raw, class_tag_len((enum remappr_session_class)cls),
+			&s->key[cls]);
 
-		psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
-		psa_set_key_bits(&attr, 128);
-		psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_ENCRYPT |
-						       PSA_KEY_USAGE_DECRYPT);
-		psa_set_key_algorithm(&attr,
-				      class_alg((enum remappr_session_class)cls));
-		st = psa_import_key(&attr, raw, sizeof(raw), &s->key[cls]);
-		psa_reset_key_attributes(&attr);
 		rc_zeroize(raw, sizeof(raw));
-		if (st != PSA_SUCCESS) {
+		if (ist != REMAPPR_CRYPTO_OK) {
 			return REMAPPR_RC_ECRYPTO;
 		}
 	}
@@ -225,15 +214,11 @@ int remappr_session_seal(struct remappr_session *s,
 
 	make_nonce(nonce, (uint8_t)s->role, counter);
 
-	psa_status_t st = psa_aead_encrypt(s->key[cls], class_alg(cls),
-					   nonce, RC_NONCE_LEN,
-					   pkt, REMAPPR_RADIO_HDR_LEN,
-					   &pkt[view->payload_off],
-					   view->payload_len,
-					   buf, sizeof(buf), &out_len);
-
-	if (st != PSA_SUCCESS ||
-	    out_len != (size_t)view->payload_len + tag) {
+	if (remappr_crypto_aead_ccm_seal(s->key[cls], tag, nonce, RC_NONCE_LEN,
+					 pkt, REMAPPR_RADIO_HDR_LEN,
+					 &pkt[view->payload_off],
+					 view->payload_len, buf, sizeof(buf),
+					 &out_len) != REMAPPR_CRYPTO_OK) {
 		return REMAPPR_RC_ECRYPTO;
 	}
 
@@ -312,13 +297,12 @@ int remappr_session_open(struct remappr_session *s,
 	make_nonce(nonce, peer, candidate & RC_COUNTER_MASK);
 
 	size_t ct_len = (size_t)view->payload_len + tag;
-	psa_status_t st = psa_aead_decrypt(s->key[cls], class_alg(cls),
-					   nonce, RC_NONCE_LEN,
-					   pkt, REMAPPR_RADIO_HDR_LEN,
-					   &pkt[view->payload_off], ct_len,
-					   buf, sizeof(buf), &out_len);
 
-	if (st != PSA_SUCCESS) {
+	if (remappr_crypto_aead_ccm_open(s->key[cls], tag, nonce, RC_NONCE_LEN,
+					 pkt, REMAPPR_RADIO_HDR_LEN,
+					 &pkt[view->payload_off], ct_len, buf,
+					 sizeof(buf), &out_len) !=
+	    REMAPPR_CRYPTO_OK) {
 		if (drop_link != NULL) {
 			*drop_link = mic_fail(s, now_ms);
 		}
