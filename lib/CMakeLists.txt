@@ -58,6 +58,10 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DONGLE_HUB dongle_hub)
 # fuzzed) — §14. Split-tier transport under CONFIG_REMAPPR_RADIO_SPI.
 add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
 
+# Shared UI/sensor input normalizer: encoder->detent, ADC slider->brightness,
+# pointer REL/BTN, key code->position (pure C, native_sim-tested) — §12/§29.
+add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT ui/input)
+
 # RGB effect engine: HSV + time-synced effect render + RGB_SYNC codec
 # (pure C, native_sim-tested) — §7. Cluster-synced by state, not pixels.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RGB rgb)

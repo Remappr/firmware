@@ -1,0 +1,15 @@
+# Remappr shared UI/sensor input normalizer (architecture plan §12/§29, Phase E).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_UI_INPUT
+	bool "Remappr shared UI/sensor input normalizer"
+	depends on REMAPPR
+	help
+	  Pure-C toolbox that normalizes generic control events into one shared,
+	  tested implementation: encoder relative->detent accumulation, ADC
+	  slider->0..255 brightness with deadband, pointer REL/BTN classification,
+	  and key code->position lookup. Host representation only — motion is never
+	  serialized to the frozen on-wire INPUT_EVENT record. Zero kernel
+	  dependency (native_sim unit-tested). The Zephyr glue (INPUT_CALLBACK
+	  wrapper + ADC poller) that feeds this normalizer lives in
+	  subsys/remappr/ui/input.
