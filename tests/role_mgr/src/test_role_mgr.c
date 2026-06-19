@@ -130,10 +130,18 @@ ZTEST(role_mgr, test_mouse_with_pointer_resolves)
 
 ZTEST(role_mgr, test_null_args_rejected)
 {
-	struct remappr_role_output out;
+	struct remappr_role_output out = {.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
+					 .fallback = false};
 	struct remappr_role_input in = {.declared = REMAPPR_PERSONALITY_KEYBOARD_NODE};
 
+	/* NULL input with a valid out: still returns an error, but out must be the
+	 * safe default per the contract ("out is ALWAYS fully written"). */
 	zassert_equal(remappr_role_resolve(NULL, &out), REMAPPR_ROLE_ERR_PERSONALITY);
+	zassert_true(out.fallback);
+	zassert_equal(out.personality, REMAPPR_PERSONALITY_UNKNOWN);
+	zassert_equal(out.enabled_modules, 0U);
+
+	/* NULL out is the one unavoidable exception (nothing to write into). */
 	zassert_equal(remappr_role_resolve(&in, NULL), REMAPPR_ROLE_ERR_PERSONALITY);
 }
 
