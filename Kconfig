@@ -56,6 +56,7 @@ rsource "subsys/remappr/ble/Kconfig"
 rsource "subsys/remappr/radio_link/Kconfig"
 rsource "subsys/remappr/rgb_led/Kconfig"
 rsource "subsys/remappr/haptic/Kconfig"
+rsource "subsys/remappr/ui/input/Kconfig"
 rsource "subsys/remappr/oled/Kconfig"
 rsource "subsys/remappr/ota/Kconfig"
 
