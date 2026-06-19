@@ -25,6 +25,12 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_RESOURCE_BUDGET resource_budget)
 # are in subsys/remappr/module_mgr.
 add_subdirectory_ifdef(CONFIG_REMAPPR_MODULE_MGR module_mgr)
 
+# Role manager: resolves (caps, declared personality, hints) -> {role,
+# personality, enabled-module mask} + pure bridges to the frozen radio/node-role
+# enums (pure C, native_sim-tested) — §5/§29. The glue is in
+# subsys/remappr/role_mgr; the unified boot path in subsys/remappr/boot.
+add_subdirectory_ifdef(CONFIG_REMAPPR_ROLE_MGR role_mgr)
+
 # Node-bus wire codec: COBS framing, CRC, INPUT_EVENT/CONTROL serde
 # (pure C, native_sim-tested + fuzzed) — §11/§12.
 add_subdirectory_ifdef(CONFIG_REMAPPR_NODE_PROTO node_proto)
