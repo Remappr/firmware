@@ -1,0 +1,123 @@
+/*
+ * Remappr unified boot path (§5/§29, Phase D). Orders the fixed infrastructure
+ * phases (caps validate -> role resolve -> module enable/disable) around the
+ * app's supplied steps (HAL, config load, pipelines, transports). See
+ * <remappr/boot.h> for the contract.
+ *
+ * Infra phases are fail-open: a missing or rejected config falls back to a safe
+ * default and boot continues, so a node always comes up minimally alive. The
+ * app's HAL / pipeline / transport hooks are fatal on error.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/boot.h>
+#include <remappr/role_mgr_svc.h>
+#include <remappr/config_blob.h>
+#include <remappr/capabilities.h>
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(remappr_boot, CONFIG_REMAPPR_BOOT_LOG_LEVEL);
+
+int remappr_boot_run(const struct remappr_boot_ops *ops,
+		     struct remappr_boot_state *out_state)
+{
+	struct remappr_boot_state st;
+	const uint8_t *blob = NULL;
+	size_t blen = 0U;
+	int ret = 0;
+	int rc;
+
+	if (ops == NULL) {
+		return -EINVAL;
+	}
+
+	memset(&st, 0, sizeof(st));
+	st.declared = REMAPPR_PERSONALITY_UNKNOWN;
+
+	/* 1. HAL bring-up (critical). */
+	st.reached = REMAPPR_BOOT_PHASE_HAL;
+	if (ops->hal_init != NULL) {
+		ret = ops->hal_init();
+		if (ret != 0) {
+			LOG_ERR("HAL init failed (%d)", ret);
+			goto out;
+		}
+	}
+
+	/* 2. Board capabilities. */
+	st.reached = REMAPPR_BOOT_PHASE_CAPS;
+	if (ops->board_caps != NULL) {
+		const struct remappr_capabilities *caps = ops->board_caps();
+
+		if (caps != NULL) {
+			st.board = *caps;
+		}
+	}
+
+	/* 3. Load the active config blob. */
+	st.reached = REMAPPR_BOOT_PHASE_CONFIG_LOAD;
+	if (ops->config_load != NULL && ops->config_load(&blob, &blen) == 0 &&
+	    blob != NULL && blen > 0U) {
+		st.config_present = true;
+	}
+
+	/* 4. Caps-aware structural validation (§21 gate). */
+	st.reached = REMAPPR_BOOT_PHASE_CONFIG_VALIDATE;
+	if (st.config_present) {
+		rc = remappr_caps_validate_blob(blob, blen, &st.board, NULL);
+		st.config_valid = (rc == REMAPPR_CONFIG_OK);
+		if (!st.config_valid) {
+			LOG_WRN("Stored config rejected (%d); using defaults", rc);
+		}
+	}
+
+	/* 5. Resolve role/personality, then 6. enable/disable modules. The glue
+	 * runs both; the declared personality comes from a valid config only. */
+	st.reached = REMAPPR_BOOT_PHASE_ROLE;
+	if (st.config_valid) {
+		(void)remappr_config_decode_personality(blob, blen, &st.declared);
+	}
+	rc = remappr_role_mgr_apply(&st.board, st.declared, 0U, &st.role);
+	st.reached = REMAPPR_BOOT_PHASE_MODULES;
+	if (rc != 0) {
+		LOG_WRN("Module enable/disable reported (%d)", rc);
+	}
+	if (st.role.fallback) {
+		LOG_WRN("Role fell back to safe default (personality unsupported)");
+	}
+	LOG_INF("Boot resolved role=%d personality=%d modules=0x%08x",
+		(int)st.role.role, (int)st.role.personality,
+		st.role.enabled_modules);
+
+	/* 7. Start the input/behavior/report pipeline (critical). */
+	st.reached = REMAPPR_BOOT_PHASE_PIPELINES;
+	if (ops->pipelines_start != NULL) {
+		ret = ops->pipelines_start(&st.role);
+		if (ret != 0) {
+			LOG_ERR("Pipelines start failed (%d)", ret);
+			goto out;
+		}
+	}
+
+	/* 8. Start control + output transports (critical). */
+	st.reached = REMAPPR_BOOT_PHASE_TRANSPORTS;
+	if (ops->transports_start != NULL) {
+		ret = ops->transports_start(&st.role);
+		if (ret != 0) {
+			LOG_ERR("Transports start failed (%d)", ret);
+			goto out;
+		}
+	}
+
+	st.reached = REMAPPR_BOOT_PHASE_DONE;
+
+out:
+	if (out_state != NULL) {
+		*out_state = st;
+	}
+	return ret;
+}

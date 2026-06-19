@@ -1,0 +1,173 @@
+/*
+ * Unified boot path test (§5/§29, Phase D): remappr_boot_run() orders the infra
+ * phases (caps validate -> role resolve -> module enable/disable) around the
+ * app's ops hooks, decoding the declared personality from a valid config and
+ * falling back to a safe default otherwise. Exercises boot + role_mgr_svc +
+ * role_mgr + module_mgr + config_blob end-to-end on native_sim.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "blob_builder.h"
+
+#include <remappr/boot.h>
+#include <remappr/module_mgr.h>
+#include <zephyr/ztest.h>
+
+/* ---- synthetic modules --------------------------------------------------- */
+
+static int core_init, rgb_init, rgb_stop;
+
+static int core_init_fn(void) { core_init++; return 0; }
+static int rgb_init_fn(void)  { rgb_init++;  return 0; }
+static int rgb_stop_fn(void)  { rgb_stop++;  return 0; }
+
+REMAPPR_MODULE_DEFINE(bt_core, .name = "bt_core", .init = core_init_fn);
+REMAPPR_MODULE_DEFINE(bt_rgb, .name = "bt_rgb",
+		      .required_caps = REMAPPR_CAP_RGB,
+		      .request_bits = REMAPPR_CAP_RGB,
+		      .init = rgb_init_fn, .stop = rgb_stop_fn);
+
+/* ---- ops hooks ----------------------------------------------------------- */
+
+static int hal_calls, pipe_calls, xport_calls;
+static struct remappr_role_output pipe_role, xport_role;
+
+static const struct remappr_capabilities board_caps = {
+	.bits = REMAPPR_CAP_USB_HID | REMAPPR_CAP_RGB,
+};
+
+static int hal_fn(void) { hal_calls++; return 0; }
+
+static const struct remappr_capabilities *caps_fn(void) { return &board_caps; }
+
+/* A config blob declaring the keyboard personality, built once. */
+static struct bb cfg;
+static bool cfg_built;
+
+static int cfg_load_keyboard(const uint8_t **blob, size_t *len)
+{
+	if (!cfg_built) {
+		bb_init(&cfg);
+		bb_table_begin(&cfg, REMAPPR_TBL_PERSONALITY, 1);
+		bb_put8(&cfg, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+		bb_put8(&cfg, 0);
+		bb_put16(&cfg, 0);
+		bb_table_end(&cfg);
+		bb_finalize(&cfg, 1, 1, 1);
+		cfg_built = true;
+	}
+	*blob = cfg.buf;
+	*len = cfg.len;
+	return 0;
+}
+
+static int pipe_fn(const struct remappr_role_output *r)
+{
+	pipe_calls++;
+	pipe_role = *r;
+	return 0;
+}
+
+static int xport_fn(const struct remappr_role_output *r)
+{
+	xport_calls++;
+	xport_role = *r;
+	return 0;
+}
+
+static int hal_fail_fn(void) { hal_calls++; return -5; }
+
+static void reset(void)
+{
+	core_init = rgb_init = rgb_stop = 0;
+	hal_calls = pipe_calls = xport_calls = 0;
+}
+
+/* ---- tests --------------------------------------------------------------- */
+
+ZTEST(boot, test_full_boot_with_keyboard_config)
+{
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		.config_load = cfg_load_keyboard,
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	int rc = remappr_boot_run(&ops, &st);
+
+	zassert_equal(rc, 0);
+	zassert_equal(st.reached, REMAPPR_BOOT_PHASE_DONE);
+	zassert_true(st.config_present);
+	zassert_true(st.config_valid);
+	zassert_equal(st.declared, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	zassert_equal(st.role.personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	zassert_false(st.role.fallback);
+	zassert_true((st.role.enabled_modules & REMAPPR_CAP_RGB) != 0U);
+
+	/* hooks ran once, in order, and saw the resolved role. */
+	zassert_equal(hal_calls, 1);
+	zassert_equal(pipe_calls, 1);
+	zassert_equal(xport_calls, 1);
+	zassert_equal(pipe_role.personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	zassert_equal(xport_role.personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+
+	/* modules driven per resolution. */
+	zassert_equal(core_init, 1);
+	zassert_equal(rgb_init, 1);
+	zassert_equal(rgb_stop, 0);
+}
+
+ZTEST(boot, test_boot_without_config_uses_safe_default)
+{
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		/* no config_load */
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	int rc = remappr_boot_run(&ops, &st);
+
+	zassert_equal(rc, 0);
+	zassert_equal(st.reached, REMAPPR_BOOT_PHASE_DONE);
+	zassert_false(st.config_present);
+	zassert_equal(st.declared, REMAPPR_PERSONALITY_UNKNOWN);
+	zassert_true(st.role.fallback);
+	zassert_equal(st.role.enabled_modules, 0U);
+	zassert_equal(core_init, 1); /* always-on still came up */
+	zassert_equal(rgb_init, 0);  /* not requested */
+	zassert_equal(rgb_stop, 1);
+}
+
+ZTEST(boot, test_null_ops_rejected)
+{
+	zassert_equal(remappr_boot_run(NULL, NULL), -EINVAL);
+}
+
+ZTEST(boot, test_hal_failure_aborts_boot)
+{
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fail_fn,
+		.board_caps = caps_fn,
+		.pipelines_start = pipe_fn,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	int rc = remappr_boot_run(&ops, &st);
+
+	zassert_equal(rc, -5);
+	zassert_equal(st.reached, REMAPPR_BOOT_PHASE_HAL);
+	zassert_equal(hal_calls, 1);
+	zassert_equal(pipe_calls, 0); /* never reached */
+}
+
+ZTEST_SUITE(boot, NULL, NULL, NULL, NULL, NULL);
