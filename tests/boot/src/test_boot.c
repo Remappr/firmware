@@ -147,6 +147,30 @@ ZTEST(boot, test_boot_without_config_uses_safe_default)
 	zassert_equal(rgb_stop, 1);
 }
 
+ZTEST(boot, test_default_personality_when_no_config)
+{
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		/* no config_load: identity comes from the app's baseline. */
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+		.default_personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	int rc = remappr_boot_run(&ops, &st);
+
+	zassert_equal(rc, 0);
+	zassert_false(st.config_present);
+	zassert_equal(st.declared, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	zassert_equal(st.role.personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	zassert_false(st.role.fallback);
+	zassert_true((st.role.enabled_modules & REMAPPR_CAP_RGB) != 0U);
+	zassert_equal(rgb_init, 1); /* default personality requests RGB */
+}
+
 ZTEST(boot, test_null_ops_rejected)
 {
 	zassert_equal(remappr_boot_run(NULL, NULL), -EINVAL);

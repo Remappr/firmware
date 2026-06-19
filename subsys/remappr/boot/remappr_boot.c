@@ -81,6 +81,10 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 	if (st.config_valid) {
 		(void)remappr_config_decode_personality(blob, blen, &st.declared);
 	}
+	/* Fall back to the app's baseline identity when config declares none. */
+	if (st.declared == REMAPPR_PERSONALITY_UNKNOWN) {
+		st.declared = ops->default_personality;
+	}
 	rc = remappr_role_mgr_apply(&st.board, st.declared, 0U, &st.role);
 	st.reached = REMAPPR_BOOT_PHASE_MODULES;
 	if (rc != 0) {

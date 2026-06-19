@@ -870,75 +870,11 @@ static void fader_poll(void)
 }
 #endif /* BENCH_ADC_FADER */
 
-int main(void)
+/* The settled-event loop: pull queued key events into the engine, fire due
+ * deadlines, follow the active layer for per-key RGB, and service control +
+ * bench inputs. Shared verbatim by the legacy and unified-boot entry points. */
+static void kb_run_loop(void)
 {
-	int err;
-
-	LOG_INF("Remappr keyboard_node boot");
-
-	/* Engine first: it initializes cfg_store (load_stored_config), which the
-	 * control core needs, and must precede the control transport. */
-	engine_setup();
-
-#if defined(REMAPPR_HAVE_CONTROL)
-	/* Wire the control transports BEFORE remappr_hid_init() enables the shared
-	 * usbd device, so the vendor-HID control interface enumerates with the
-	 * keyboard (the BLE GATT service is static and needs no ordering). */
-	control_setup();
-#endif
-
-	err = remappr_hid_init();
-	if (err) {
-		LOG_ERR("HID init failed (%d)", err);
-		return err;
-	}
-
-#if defined(CONFIG_REMAPPR_BLE)
-	err = remappr_ble_init();
-	if (err) {
-		LOG_ERR("BLE init failed (%d)", err);
-		/* Non-fatal: the wired (USB) path still types. */
-	}
-#endif
-
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	err = remappr_radio_init();
-	if (err) {
-		LOG_ERR("Radio link init failed (%d)", err);
-		/* Non-fatal: the wired (USB) path still types. */
-	}
-#endif
-
-	status_leds_init();
-
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	/* Start the LED render loop and load the per-key map from the stored
-	 * config (standalone — no node bus on a single-board keyboard). */
-	(void)remappr_rgb_led_init();
-	rgb_apply_from_store();
-	rgb_last_layer = remappr_engine_active_layer(&engine);
-	remappr_rgb_led_set_layer(rgb_last_layer);
-
-	/* Seed a default effect so the strip is visibly alive on boot even with
-	 * no pushed config. A per-key map (when present) takes render priority,
-	 * so this only shows on a fresh / config-less node. */
-	{
-		const struct remappr_rgb_sync boot_fx = {
-			.effect = REMAPPR_RGB_RAINBOW,
-			.hue = 0U,
-			.sat = 255U,
-			.val = 24U, /* dim default — 14 WS2812 at full are bright/draw a lot */
-			.speed = 2U, /* ~5 s per full hue cycle (phase = dt*(speed+1)>>6) */
-		};
-
-		(void)remappr_rgb_led_set(&boot_fx);
-	}
-#endif
-
-#if defined(BENCH_ADC_FADER)
-	(void)fader_init();
-#endif
-
 	while (true) {
 		struct kb_event kb_evt;
 		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
@@ -997,9 +933,195 @@ int main(void)
 		control_poll();
 #endif
 	}
+}
+
+/* Bring up the control plane + output transports in the order the shared usbd
+ * device requires: the control vendor-HID interface must register BEFORE
+ * remappr_hid_init() enables the device. BLE/radio are non-fatal (the wired USB
+ * path still types). Shared by both entry points. */
+static int kb_start_transports(void)
+{
+#if defined(REMAPPR_HAVE_CONTROL)
+	control_setup();
+#endif
+
+	int err = remappr_hid_init();
+
+	if (err) {
+		LOG_ERR("HID init failed (%d)", err);
+		return err;
+	}
+
+#if defined(CONFIG_REMAPPR_BLE)
+	err = remappr_ble_init();
+	if (err) {
+		LOG_ERR("BLE init failed (%d)", err);
+		/* Non-fatal: the wired (USB) path still types. */
+	}
+#endif
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	err = remappr_radio_init();
+	if (err) {
+		LOG_ERR("Radio link init failed (%d)", err);
+		/* Non-fatal: the wired (USB) path still types. */
+	}
+#endif
 
 	return 0;
 }
+
+#if defined(CONFIG_REMAPPR_RGB_LED)
+/* Start the LED render loop, apply the per-key map from the stored config, and
+ * seed a visible boot effect. Must run after the engine is up (reads the active
+ * layer) and after cfg_store is initialized (read by rgb_apply_from_store).
+ * remappr_rgb_led_init() is idempotent, so a prior module-manager init is fine.
+ * Shared by both entry points. */
+static void kb_rgb_boot_seed(void)
+{
+	(void)remappr_rgb_led_init();
+	rgb_apply_from_store();
+	rgb_last_layer = remappr_engine_active_layer(&engine);
+	remappr_rgb_led_set_layer(rgb_last_layer);
+
+	/* Seed a default effect so the strip is visibly alive on boot even with
+	 * no pushed config. A per-key map (when present) takes render priority,
+	 * so this only shows on a fresh / config-less node. */
+	{
+		const struct remappr_rgb_sync boot_fx = {
+			.effect = REMAPPR_RGB_RAINBOW,
+			.hue = 0U,
+			.sat = 255U,
+			.val = 24U, /* dim default — 14 WS2812 at full are bright/draw a lot */
+			.speed = 2U, /* ~5 s per full hue cycle (phase = dt*(speed+1)>>6) */
+		};
+
+		(void)remappr_rgb_led_set(&boot_fx);
+	}
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+
+/* ---- Phase D: unified boot path (opt-in) --------------------------------
+ *
+ * keyboard_node is the reference migration to remappr_boot_run(): the same init
+ * steps as the legacy path, but sequenced by the boot core (HAL -> caps ->
+ * config -> role -> modules -> pipelines -> transports). The personality is the
+ * app's KEYBOARD_NODE default (a stored config may declare it explicitly once
+ * config_load is wired into boot). Enabled with CONFIG_REMAPPR_BOOT_SEQUENCE=y.
+ */
+
+#include <remappr/boot.h>
+#include <remappr/capabilities.h>
+
+static int kb_boot_hal(void)
+{
+	status_leds_init();
+#if defined(BENCH_ADC_FADER)
+	(void)fader_init();
+#endif
+	return 0;
+}
+
+/* Capabilities derived from the compiled feature set, until a board declares a
+ * remappr,capabilities devicetree node (CONFIG_REMAPPR_CAPABILITIES_DT). */
+static const struct remappr_capabilities *kb_boot_caps(void)
+{
+	static struct remappr_capabilities caps;
+
+	caps.bits = REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX;
+#if defined(CONFIG_REMAPPR_HID)
+	caps.bits |= REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID;
+#endif
+#if defined(CONFIG_REMAPPR_BLE)
+	caps.bits |= REMAPPR_CAP_BLE;
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	caps.bits |= REMAPPR_CAP_RADIO_2G4;
+#endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	caps.bits |= REMAPPR_CAP_RGB;
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	caps.bits |= REMAPPR_CAP_FLASH_STORAGE;
+#endif
+	return &caps;
+}
+
+static int kb_boot_pipelines(const struct remappr_role_output *role)
+{
+	ARG_UNUSED(role);
+	engine_setup();
+	return 0;
+}
+
+static int kb_boot_transports(const struct remappr_role_output *role)
+{
+	ARG_UNUSED(role);
+
+	int err = kb_start_transports();
+
+	if (err) {
+		return err;
+	}
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	/* The module manager already brought rgb_led's core up in the modules
+	 * phase; this adds the app-specific per-key map + boot effect. */
+	kb_rgb_boot_seed();
+#endif
+	return 0;
+}
+
+static const struct remappr_boot_ops kb_boot_ops = {
+	.hal_init = kb_boot_hal,
+	.board_caps = kb_boot_caps,
+	.pipelines_start = kb_boot_pipelines,
+	.transports_start = kb_boot_transports,
+	.default_personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+};
+
+int main(void)
+{
+	LOG_INF("Remappr keyboard_node boot (unified)");
+
+	(void)remappr_boot_run(&kb_boot_ops, NULL);
+	kb_run_loop();
+	return 0;
+}
+
+#else /* legacy hand-rolled boot (default) */
+
+int main(void)
+{
+	int err;
+
+	LOG_INF("Remappr keyboard_node boot");
+
+	/* Engine first: it initializes cfg_store (load_stored_config), which the
+	 * control core needs, and must precede the control transport. */
+	engine_setup();
+
+	err = kb_start_transports();
+	if (err) {
+		return err;
+	}
+
+	status_leds_init();
+
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	kb_rgb_boot_seed();
+#endif
+
+#if defined(BENCH_ADC_FADER)
+	(void)fader_init();
+#endif
+
+	kb_run_loop();
+	return 0;
+}
+
+#endif /* CONFIG_REMAPPR_BOOT_SEQUENCE */
 
 #else /* !CONFIG_REMAPPR_BEHAVIOR — direct M1 path */
 

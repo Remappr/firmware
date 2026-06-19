@@ -59,6 +59,10 @@ enum remappr_boot_phase {
  *                       resolved role.
  * - @c transports_start: start control + output transports (USB/BLE/radio),
  *                       given the resolved role.
+ * - @c default_personality: the app's baseline identity, used when no valid
+ *                       config declares one (a keyboard_node image knows it is a
+ *                       keyboard even with no stored config). Leave 0
+ *                       (REMAPPR_PERSONALITY_UNKNOWN) to require a config.
  */
 struct remappr_boot_ops {
 	int (*hal_init)(void);
@@ -66,6 +70,7 @@ struct remappr_boot_ops {
 	int (*config_load)(const uint8_t **blob, size_t *len);
 	int (*pipelines_start)(const struct remappr_role_output *role);
 	int (*transports_start)(const struct remappr_role_output *role);
+	enum remappr_personality default_personality;
 };
 
 /** What a boot run resolved + how far it got (optional output). */
