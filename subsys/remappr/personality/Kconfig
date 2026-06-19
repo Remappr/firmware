@@ -1,0 +1,17 @@
+# Remappr personality output adapter (architecture plan §F, Phase F).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_PERSONALITY_ADAPTER
+	bool "Remappr personality output adapter (engine actions -> resolver -> route)"
+	depends on REMAPPR
+	depends on REMAPPR_BEHAVIOR
+	select REMAPPR_ACTION
+	help
+	  Opt-in glue that registers as the behavior engine's discrete system/mouse/
+	  output/lighting callbacks, translates each into a semantic action, resolves
+	  it against the boot-resolved personality (lib/action), and forwards the
+	  resolved descriptor to an app-supplied route sink. The keyboard bitmap path
+	  is untouched. This REPLACES an app's hand-rolled discrete sinks — enable
+	  EITHER this or those, never both. Default n: the existing direct keymap path
+	  stays the default until the adapter proves parity on hardware. Pure (no
+	  kernel dependency), so it is native_sim-tested.
