@@ -13,21 +13,8 @@
 
 #include <remappr/role_mgr.h>
 
+#include <remappr/node_election.h> /* enum remappr_node_role (bitmask)        */
 #include <remappr/radio_proto.h>   /* enum remappr_radio_device_type (wire)   */
-
-/*
- * Mirror of the enum remappr_node_role bits this resolver seeds. node_election.h
- * is the source of truth, but it cannot be included here: its node_proto.h
- * dependency defines an enum remappr_node_cap that reuses the REMAPPR_CAP_*
- * identifiers capabilities.h owns, so the two headers cannot share a translation
- * unit. The bitmask is a documented-stable contract; tests/role_mgr asserts (in
- * a separate TU that includes node_election.h alone) that these values still
- * match, so any drift breaks the build rather than silently mis-seeding a role.
- */
-#define NODE_ROLE_IDLE            0U
-#define NODE_ROLE_STANDALONE_MAIN (1U << 0)
-#define NODE_ROLE_USB_OUTPUT      (1U << 4)
-#define NODE_ROLE_RADIO_OUTPUT    (1U << 5)
 
 /* ---- pure bridges to the FROZEN enums ------------------------------------ */
 
@@ -70,16 +57,17 @@ uint32_t remappr_role_to_node_role_mask(enum remappr_role role)
 	case REMAPPR_ROLE_NODE:
 		/* A fresh node seeds as its own standalone main with USB output;
 		 * the election FSM promotes/demotes it from there. */
-		return NODE_ROLE_STANDALONE_MAIN | NODE_ROLE_USB_OUTPUT;
+		return (uint32_t)(REMAPPR_ROLE_STANDALONE_MAIN |
+				  REMAPPR_ROLE_USB_OUTPUT);
 	case REMAPPR_ROLE_DONGLE:
 	case REMAPPR_ROLE_BRIDGE:
-		return NODE_ROLE_USB_OUTPUT;
+		return (uint32_t)REMAPPR_ROLE_USB_OUTPUT;
 	case REMAPPR_ROLE_RADIO_COPROCESSOR:
-		return NODE_ROLE_RADIO_OUTPUT;
+		return (uint32_t)REMAPPR_ROLE_RADIO_OUTPUT;
 	case REMAPPR_ROLE_DEVKIT:
-		return NODE_ROLE_STANDALONE_MAIN;
+		return (uint32_t)REMAPPR_ROLE_STANDALONE_MAIN;
 	default:
-		return NODE_ROLE_IDLE;
+		return (uint32_t)REMAPPR_ROLE_IDLE;
 	}
 }
 

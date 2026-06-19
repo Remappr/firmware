@@ -9,19 +9,9 @@
 
 #include <remappr/role_mgr.h>
 #include <remappr/capabilities.h>
+#include <remappr/node_election.h>
 #include <remappr/radio_proto.h>
 #include <zephyr/ztest.h>
-
-/*
- * Expected enum remappr_node_role bits (node_election.h). That header cannot be
- * included here — its node_proto.h dependency collides with capabilities.h on the
- * REMAPPR_CAP_* identifiers — so the values are mirrored as literals. The
- * separate test_node_role_sync.c TU includes node_election.h alone and
- * BUILD_ASSERTs these literals still match, so drift fails the build.
- */
-#define NODE_ROLE_STANDALONE_MAIN (1U << 0)
-#define NODE_ROLE_USB_OUTPUT      (1U << 4)
-#define NODE_ROLE_RADIO_OUTPUT    (1U << 5)
 
 /* A board with every capability a node could want. */
 #define FULL_CAPS                                                              \
@@ -50,7 +40,7 @@ ZTEST(role_mgr, test_keyboard_full_board_enables_all_defaults)
 		      (uint32_t)(REMAPPR_CAP_RGB | REMAPPR_CAP_LEDS |
 				 REMAPPR_CAP_DISPLAY | REMAPPR_CAP_HAPTIC));
 	zassert_equal(out.node_role_mask,
-		      NODE_ROLE_STANDALONE_MAIN | NODE_ROLE_USB_OUTPUT);
+		      (uint32_t)(REMAPPR_ROLE_STANDALONE_MAIN | REMAPPR_ROLE_USB_OUTPUT));
 }
 
 ZTEST(role_mgr, test_modules_trimmed_to_board)
@@ -171,13 +161,13 @@ ZTEST(role_mgr, test_device_type_personality_roundtrip)
 ZTEST(role_mgr, test_role_to_node_role_mask)
 {
 	zassert_equal(remappr_role_to_node_role_mask(REMAPPR_ROLE_NODE),
-		      NODE_ROLE_STANDALONE_MAIN | NODE_ROLE_USB_OUTPUT);
+		      (uint32_t)(REMAPPR_ROLE_STANDALONE_MAIN | REMAPPR_ROLE_USB_OUTPUT));
 	zassert_equal(remappr_role_to_node_role_mask(REMAPPR_ROLE_DONGLE),
-		      NODE_ROLE_USB_OUTPUT);
+		      (uint32_t)REMAPPR_ROLE_USB_OUTPUT);
 	zassert_equal(remappr_role_to_node_role_mask(REMAPPR_ROLE_RADIO_COPROCESSOR),
-		      NODE_ROLE_RADIO_OUTPUT);
+		      (uint32_t)REMAPPR_ROLE_RADIO_OUTPUT);
 	zassert_equal(remappr_role_to_node_role_mask(REMAPPR_ROLE_DEVKIT),
-		      NODE_ROLE_STANDALONE_MAIN);
+		      (uint32_t)REMAPPR_ROLE_STANDALONE_MAIN);
 }
 
 ZTEST(role_mgr, test_role_for_personality_and_known)
