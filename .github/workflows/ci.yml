@@ -307,3 +307,22 @@ jobs:
             xxd -i -n golden_basic tests/fixtures/basic.bin
           } > /tmp/golden_basic.h
           cmp tests/config_blob/src/golden_basic.h /tmp/golden_basic.h
+
+  format-check:
+    # Non-blocking: reports clang-format diffs on the repo's own C sources so
+    # style drift is visible, without gating merges or forcing a tree-wide
+    # reformat. Style is described in .clang-format (Zephyr/Linux kernel).
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: sudo apt-get update && sudo apt-get install -y clang-format
+
+      - name: clang-format --dry-run (remappr C sources only)
+        run: |
+          git ls-files '*.c' '*.h' \
+            ':!:tests/config_blob/src/golden_basic.h' \
+            | xargs --no-run-if-empty clang-format --dry-run --Werror
