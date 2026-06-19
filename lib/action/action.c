@@ -35,7 +35,10 @@ bool remappr_personality_can_emit(enum remappr_personality pers,
 
 	switch (pers) {
 	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
-		/* Mouse-keys are common on keyboards, so POINTER is allowed too. */
+	case REMAPPR_PERSONALITY_RECOVERY:
+		/* Recovery (§G) is a minimal keyboard: it types a few keys and fires the
+		 * bootloader/system verb of the safe blob, so it shares the keyboard
+		 * emit surface. Mouse-keys are common on keyboards, so POINTER too. */
 		return kind == REMAPPR_ACT_KEYBOARD ||
 		       kind == REMAPPR_ACT_CONSUMER ||
 		       kind == REMAPPR_ACT_SYSTEM ||

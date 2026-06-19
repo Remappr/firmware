@@ -363,6 +363,27 @@ ZTEST(action, test_can_emit_table)
 						   REMAPPR_ACT_KEYBOARD));
 }
 
+ZTEST(action, test_recovery_emits_keyboard_and_system)
+{
+	/* Recovery (§G) shares the keyboard emit surface, so the safe blob's letter
+	 * keys and its bootloader (SYSTEM) verb route through the adapter instead of
+	 * being silently dropped — recovery's re-flash entry must not go dark. */
+	enum remappr_personality rec = REMAPPR_PERSONALITY_RECOVERY;
+
+	zassert_true(remappr_personality_can_emit(rec, REMAPPR_ACT_KEYBOARD));
+	zassert_true(remappr_personality_can_emit(rec, REMAPPR_ACT_SYSTEM));
+	zassert_true(remappr_personality_can_emit(rec, REMAPPR_ACT_CONSUMER));
+	zassert_true(remappr_personality_can_emit(rec, REMAPPR_ACT_NONE));
+
+	struct remappr_action a = remappr_action_system(REMAPPR_SYS_BOOTLOADER);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(rec, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_SYSTEM);
+	zassert_equal(out.u.system.action, REMAPPR_SYS_BOOTLOADER);
+}
+
 ZTEST(action, test_mouse_node_rejects_keyboard_unsupported)
 {
 	struct remappr_action a = remappr_action_keyboard(0x04, 0);
