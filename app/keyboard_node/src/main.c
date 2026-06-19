@@ -302,6 +302,16 @@ static struct remappr_behavior eng_cells[KB_NUM_POSITIONS];
 static struct remappr_keymap eng_keymap;
 static struct remappr_engine engine;
 
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+#include <remappr/boot.h>
+/* Captured boot verdict (role/personality/config flags) so GET_DIAGNOSTICS can
+ * report what the spine resolved at boot (§20). */
+static struct remappr_boot_state kb_boot_state;
+#define KB_BOOT_STATE_OUT (&kb_boot_state)
+#else
+#define KB_BOOT_STATE_OUT NULL
+#endif
+
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 
 #include <remappr/config_store.h>
@@ -443,6 +453,9 @@ static void rgb_apply_from_store(void)
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
 #include <remappr/ble_control.h>
 #endif
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
+#include <remappr/diagnostics_svc.h> /* GET_DIAGNOSTICS source (§20) */
+#endif
 
 #include <app_version.h>
 
@@ -511,6 +524,30 @@ static const struct remappr_control_layer_ops control_layer_ops = {
 	.get_state = control_layer_get_state,
 };
 
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
+/* GET_DIAGNOSTICS source (§20): gather the live values into a snapshot. Runs on
+ * the dispatch thread, so it reports that thread's stack high-water. */
+static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
+{
+	ARG_UNUSED(user);
+
+	struct remappr_diag_sources src = {
+		.store = &cfg_store,
+		.watch_thread = k_current_get(),
+	};
+
+#if defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+	src.boot = &kb_boot_state;
+#endif
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	src.safe = remappr_safe_mode_retained_backend();
+#endif
+
+	remappr_diagnostics_collect(&src, out);
+	return 0;
+}
+#endif
+
 /* Wire the control dispatch core to every compiled transport. cfg_store is
  * already initialized by load_stored_config(); the USB interface must be
  * registered before remappr_hid_init() enables the shared usbd device (the BLE
@@ -528,6 +565,9 @@ static void control_setup(void)
 	remappr_control_init(&control, &info, &cfg_store, control_activate,
 			     &engine);
 	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
+	remappr_control_set_diag_source(&control, kb_diag_fill, NULL);
+#endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 	{
@@ -1388,9 +1428,9 @@ int main(void)
 	struct remappr_boot_ops ops = kb_boot_ops;
 
 	ops.safe_mode_backend = remappr_safe_mode_retained_backend();
-	(void)remappr_boot_run(&ops, NULL);
+	(void)remappr_boot_run(&ops, KB_BOOT_STATE_OUT);
 #else
-	(void)remappr_boot_run(&kb_boot_ops, NULL);
+	(void)remappr_boot_run(&kb_boot_ops, KB_BOOT_STATE_OUT);
 #endif
 	kb_run_loop();
 	return 0;
