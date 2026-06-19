@@ -66,9 +66,12 @@ int remappr_ui_input_get(struct remappr_ui_raw *out, k_timeout_t timeout)
 }
 
 /* ==========================================================================
- * Optional ADC slider poller — bench fader path lifted out of keyboard_node.
- * Compiled only when a `zephyr,user` io-channel exists and the sub-option is
- * enabled; otherwise the entry point reports -ENOTSUP.
+ * Optional ADC slider poll — bench fader path lifted out of keyboard_node.
+ * CALLER-DRIVEN: the app calls remappr_ui_input_adc_poll() from its own
+ * engine-owning thread at the desired cadence, so the read + sink run on that
+ * thread (no work item, no cross-thread RGB/engine races) — exactly as the
+ * legacy inline fader_poll did. Compiled only when a `zephyr,user` io-channel
+ * exists and the sub-option is enabled; otherwise the entries report -ENOTSUP.
  * ========================================================================== */
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC_ADC) && \
@@ -80,14 +83,33 @@ static const struct adc_dt_spec ui_slider_adc =
 	ADC_DT_SPEC_GET(DT_PATH(zephyr_user));
 
 static struct remappr_ui_slider ui_slider_state;
-static remappr_ui_slider_sink_t ui_slider_sink;
-static void *ui_slider_user;
-static struct k_work_delayable ui_slider_work;
+static bool ui_slider_inited;
 
-static void ui_slider_poll(struct k_work *work)
+int remappr_ui_input_adc_init(void)
 {
-	ARG_UNUSED(work);
+	int err;
 
+	if (ui_slider_inited) {
+		return 0;
+	}
+	if (!adc_is_ready_dt(&ui_slider_adc)) {
+		LOG_ERR("UI slider ADC channel not ready");
+		return -ENODEV;
+	}
+
+	err = adc_channel_setup_dt(&ui_slider_adc);
+	if (err) {
+		LOG_ERR("UI slider ADC setup failed (%d)", err);
+		return err;
+	}
+
+	remappr_ui_slider_reset(&ui_slider_state);
+	ui_slider_inited = true;
+	return 0;
+}
+
+int remappr_ui_input_adc_poll(remappr_ui_slider_sink_t sink, void *user)
+{
 	uint16_t raw = 0;
 	struct adc_sequence seq = {
 		.buffer = &raw,
@@ -99,54 +121,36 @@ static void ui_slider_poll(struct k_work *work)
 	};
 	uint8_t val;
 
-	(void)adc_sequence_init_dt(&ui_slider_adc, &seq);
-	if (adc_read_dt(&ui_slider_adc, &seq) == 0 &&
-	    remappr_ui_slider_update(&ui_slider_state, raw,
-				     ui_slider_adc.resolution,
-				     CONFIG_REMAPPR_UI_INPUT_SVC_ADC_DEADBAND,
-				     &val) &&
-	    ui_slider_sink != NULL) {
-		ui_slider_sink(val, ui_slider_user);
-	}
-
-	(void)k_work_reschedule(&ui_slider_work,
-				K_MSEC(CONFIG_REMAPPR_UI_INPUT_SVC_ADC_POLL_MS));
-}
-
-int remappr_ui_input_adc_start(remappr_ui_slider_sink_t sink, void *user)
-{
-	static bool started;
-
 	if (sink == NULL) {
 		return -EINVAL;
 	}
-	if (!adc_is_ready_dt(&ui_slider_adc)) {
-		LOG_ERR("UI slider ADC channel not ready");
+	if (!ui_slider_inited) {
 		return -ENODEV;
 	}
 
-	ui_slider_sink = sink;
-	ui_slider_user = user;
-
-	if (!started) {
-		int err = adc_channel_setup_dt(&ui_slider_adc);
-
-		if (err) {
-			LOG_ERR("UI slider ADC setup failed (%d)", err);
-			return err;
-		}
-		remappr_ui_slider_reset(&ui_slider_state);
-		k_work_init_delayable(&ui_slider_work, ui_slider_poll);
-		started = true;
+	(void)adc_sequence_init_dt(&ui_slider_adc, &seq);
+	if (adc_read_dt(&ui_slider_adc, &seq) != 0) {
+		return -EIO;
 	}
 
-	(void)k_work_reschedule(&ui_slider_work, K_NO_WAIT);
+	if (remappr_ui_slider_update(&ui_slider_state, raw,
+				     ui_slider_adc.resolution,
+				     CONFIG_REMAPPR_UI_INPUT_SVC_ADC_DEADBAND,
+				     &val)) {
+		sink(val, user);
+		return 1;
+	}
 	return 0;
 }
 
-#else /* no zephyr,user ADC channel / poller disabled */
+#else /* no zephyr,user ADC channel / poll disabled */
 
-int remappr_ui_input_adc_start(remappr_ui_slider_sink_t sink, void *user)
+int remappr_ui_input_adc_init(void)
+{
+	return -ENOTSUP;
+}
+
+int remappr_ui_input_adc_poll(remappr_ui_slider_sink_t sink, void *user)
 {
 	ARG_UNUSED(sink);
 	ARG_UNUSED(user);

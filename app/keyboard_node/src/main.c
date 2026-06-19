@@ -182,6 +182,13 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 		}
 
 #if defined(BENCH_INPUTS)
+		/* HIL bring-up: mirror the legacy per-raw serial trace so a
+		 * turn/press is visible regardless of binding / enumeration. */
+		LOG_INF("input: type=%u code=%u val=%d sync=%u", raw.type,
+			raw.code, raw.value, raw.sync);
+#endif
+
+#if defined(BENCH_INPUTS)
 		/* Encoder relative axis -> synthesized CW/CCW key taps, one
 		 * press+release per detent (pure detent decode). */
 		if (raw.type == REMAPPR_UI_EV_REL) {
@@ -888,6 +895,8 @@ static void engine_setup(void)
  * with the read + deadband math now lifted out of this file). */
 #include <remappr/rgb_led.h>
 
+#define KB_SVC_FADER_POLL_MS 50U /* ~20 Hz, matching the legacy fader cadence */
+
 static void kb_fader_sink(uint8_t val, void *user)
 {
 	struct remappr_rgb_sync s;
@@ -901,7 +910,7 @@ static void kb_fader_sink(uint8_t val, void *user)
 	LOG_INF("Fader -> brightness=%u", val);
 }
 
-#elif defined(BENCH_ADC_FADER)
+#elif defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 
 /* legacy: poll the wiper inline (default). */
 #include <zephyr/drivers/adc.h>
@@ -1014,8 +1023,7 @@ static void kb_run_loop(void)
 #endif
 
 #if defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-		/* Sample the slide fader at ~20 Hz, decoupled from the key tick.
-		 * In svc mode the shared ADC poller owns this instead. */
+		/* Sample the slide fader at ~20 Hz, decoupled from the key tick. */
 		{
 			static uint32_t last_poll_ms;
 			uint32_t now_ms = k_uptime_get_32();
@@ -1023,6 +1031,21 @@ static void kb_run_loop(void)
 			if (now_ms - last_poll_ms >= FADER_POLL_MS) {
 				last_poll_ms = now_ms;
 				fader_poll();
+			}
+		}
+#elif defined(CONFIG_REMAPPR_UI_INPUT_SVC) && defined(CONFIG_REMAPPR_RGB_LED)
+		/* svc mode: poll the shared ADC normalizer on THIS (engine)
+		 * thread at the same ~20 Hz cadence, so the brightness sink's
+		 * RGB read-modify-write stays serialized with engine lighting
+		 * (the read is a no-op -ENOTSUP on a board without a fader). */
+		{
+			static uint32_t last_poll_ms;
+			uint32_t now_ms = k_uptime_get_32();
+
+			if (now_ms - last_poll_ms >= KB_SVC_FADER_POLL_MS) {
+				last_poll_ms = now_ms;
+				(void)remappr_ui_input_adc_poll(kb_fader_sink,
+								NULL);
 			}
 		}
 #endif
@@ -1110,7 +1133,7 @@ static void kb_input_start(void)
 {
 	(void)remappr_ui_input_svc_init();
 #if defined(CONFIG_REMAPPR_RGB_LED)
-	(void)remappr_ui_input_adc_start(kb_fader_sink, NULL);
+	(void)remappr_ui_input_adc_init();
 #endif
 }
 #endif
