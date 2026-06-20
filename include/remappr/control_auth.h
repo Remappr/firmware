@@ -105,6 +105,40 @@ bool remappr_control_auth_established(const struct remappr_control_auth *s);
  */
 const uint8_t *remappr_control_auth_peer_pub(const struct remappr_control_auth *s);
 
+/*
+ * Persistent host-bond store (NVS glue, §19) — implemented in
+ * subsys/remappr/control_auth under CONFIG_REMAPPR_CONTROL_AUTH_SVC. The pure
+ * handshake above takes the bonded key by pointer (FINISH's @p expected_bond);
+ * this is the device-side persistence the pure layer deliberately omits, so a
+ * bond survives a reboot. One trusted host identity (the config tool); a new
+ * bind replaces the old. Declared here (no Zephyr pulled in) so a transport can
+ * load the bond and feed it to FINISH; the persisted key is exactly the 32-byte
+ * value remappr_control_auth_peer_pub() yields after a presence-gated FINISH.
+ */
+
+/**
+ * Load the bonded host's 32-byte public key into @p out.
+ * @return 1 if a bond was present (@p out filled), 0 if none is stored, or a
+ * negative errno on a settings init failure. A stored entry of the wrong size
+ * (corruption or a format change) reads as 0 — treated as no bond, so auth
+ * fails closed — and @p out is left untouched on the 0 path.
+ */
+int remappr_control_auth_bond_load(uint8_t out[REMAPPR_CTRL_AUTH_PUBKEY_LEN]);
+
+/**
+ * Persist @p host_pub as THE bonded host identity, replacing any prior bond.
+ * The authorization to (re)bind — physical presence (§G) — is the caller's.
+ * @return 0 on success or a negative errno.
+ */
+int remappr_control_auth_bond_store(
+	const uint8_t host_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN]);
+
+/**
+ * Forget the stored host bond (user unbond / factory reset). A missing bond is
+ * success. @return 0 on success or a negative errno.
+ */
+int remappr_control_auth_bond_clear(void);
+
 /**
  * Open a host->device command envelope @p env (counter | ciphertext | tag),
  * writing the plaintext command to @p out. The first frame of a session must
