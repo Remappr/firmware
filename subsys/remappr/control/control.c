@@ -658,7 +658,23 @@ size_t remappr_control_dispatch_sealed(struct remappr_control *c,
 
 	if (remappr_control_auth_seal(c->auth, iresp, ilen, resp, resp_cap,
 				      &sealed_len) != REMAPPR_CTRL_AUTH_OK) {
-		return 0; /* resp_cap too small for the sealed reply */
+		/* The inner reply is too large to seal into the transport frame (e.g. a
+		 * sealed READ_CONFIG_CHUNK asking for more than the sealed budget). Seal
+		 * a short ERR_ARG instead so the host gets a definite error rather than
+		 * silence, and can retry with a smaller request. The error frame is the
+		 * minimum response header, so it always fits where a reply did not. */
+		uint8_t err[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+		err[0] = iresp[0];
+		err[1] = iresp[1];
+		err[2] = REMAPPR_CTRL_ERR_ARG;
+		err[3] = 0;
+		wr_u16(&err[4], 0);
+
+		if (remappr_control_auth_seal(c->auth, err, sizeof(err), resp, resp_cap,
+					      &sealed_len) != REMAPPR_CTRL_AUTH_OK) {
+			return 0; /* resp_cap too small even for a sealed error */
+		}
 	}
 	return sealed_len;
 }

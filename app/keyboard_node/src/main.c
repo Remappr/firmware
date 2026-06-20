@@ -508,7 +508,14 @@ static void kb_auth_on_bound(void *ctx, const uint8_t peer[32])
 	if (remappr_control_auth_bond_store(peer) == 0) {
 		LOG_INF("Control host bonded");
 	} else {
-		LOG_ERR("Control bond store failed; new host trusted only until reboot");
+		/* The bond did not persist. Do NOT keep an established-but-unpersisted
+		 * session: after a reboot bond_load() would return "no bond" and the
+		 * device would TOFU-bind the next host (silent accept-any-host). Fail
+		 * closed by dropping the session so the host must re-FINISH once the
+		 * store works — the invariant "a bonded session has a persisted bond"
+		 * holds across reboots. */
+		LOG_ERR("Control bond store failed; rejecting session (fail closed)");
+		remappr_control_auth_reset(&control_auth);
 	}
 }
 
@@ -709,6 +716,14 @@ static void control_poll(void)
 	}
 #endif
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	/* A dropped control owner queued an auth-session reset (see ble_control.c);
+	 * perform it here on the dispatch thread — resetting the PSA session in the
+	 * BLE disconnect callback would race this loop's open/seal/handshake calls. */
+	if (remappr_ble_control_take_pending_reset()) {
+		remappr_control_auth_reset(&control_auth);
+	}
+#endif
 	n = remappr_ble_control_poll(req, sizeof(req));
 	if (n > 0) {
 		control_dispatch_one(req, n, remappr_ble_control_send);

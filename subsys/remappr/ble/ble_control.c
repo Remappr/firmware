@@ -18,8 +18,10 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/uuid.h>
+#include <zephyr/sys/atomic.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_DECLARE(remappr_ble, CONFIG_REMAPPR_BLE_LOG_LEVEL);
@@ -41,16 +43,57 @@ struct ctrl_msg {
 
 K_MSGQ_DEFINE(ble_reqq, sizeof(struct ctrl_msg), 4, 4);
 
+/*
+ * Single active control connection (§19 hardening). The first peer to write the
+ * control characteristic owns the control channel; writes from any other
+ * connection are ignored, and responses + the live input-event stream are
+ * notified ONLY to this connection — never broadcast. ctrl_conn is held with a
+ * reference while set, so a main-loop notify cannot race a disconnect into a
+ * use-after-free. Claimed/cleared on the Bluetooth RX thread (ctrl_write /
+ * remappr_ble_control_on_disconnect); read+reffed under ctrl_lock from the main
+ * loop. A dropped owner defers the auth-session reset to the dispatch thread via
+ * pending_reset (resetting the PSA session off-thread would race dispatch).
+ */
+static struct bt_conn *ctrl_conn;
+static struct k_spinlock ctrl_lock;
+static atomic_t pending_reset;
+
+/* Return a fresh reference to the active control connection, or NULL if none.
+ * The caller must bt_conn_unref() it. */
+static struct bt_conn *ctrl_conn_ref(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&ctrl_lock);
+	struct bt_conn *c = (ctrl_conn != NULL) ? bt_conn_ref(ctrl_conn) : NULL;
+
+	k_spin_unlock(&ctrl_lock, key);
+	return c;
+}
+
 static ssize_t ctrl_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 			  const void *buf, uint16_t len, uint16_t offset,
 			  uint8_t flags)
 {
-	ARG_UNUSED(conn);
 	ARG_UNUSED(attr);
 	ARG_UNUSED(flags);
 
 	if (offset != 0U) {
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+	}
+
+	/* Bind the control channel to the first writer; ignore any other peer so a
+	 * second connection cannot drive or tear down the owner's session. */
+	k_spinlock_key_t key = k_spin_lock(&ctrl_lock);
+
+	if (ctrl_conn == NULL) {
+		ctrl_conn = bt_conn_ref(conn);
+	}
+	bool owner = (ctrl_conn == conn);
+
+	k_spin_unlock(&ctrl_lock, key);
+
+	if (!owner) {
+		LOG_DBG("ignoring control write from non-owner connection");
+		return len;
 	}
 
 	struct ctrl_msg msg;
@@ -88,16 +131,22 @@ static void evt_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
  * CCC, [4] event CHRC decl, [5] event value, [6] event CCC. Notifications use
  * the value attributes (indices 2 and 5).
  */
+/* Every attribute requires an encrypted (bonded) link: an unbonded peer can
+ * neither write requests nor subscribe to responses/telemetry, and a passive
+ * sniffer sees only ciphertext. ble.c elevates security to L2 on connect; the
+ * §19 AEAD envelope is the second, possession-proving leg on top of this. */
 BT_GATT_SERVICE_DEFINE(remappr_ctrl_svc,
 	BT_GATT_PRIMARY_SERVICE(&svc_uuid),
 	BT_GATT_CHARACTERISTIC(&ctrl_uuid.uuid,
 			       BT_GATT_CHRC_WRITE | BT_GATT_CHRC_WRITE_WITHOUT_RESP |
 				       BT_GATT_CHRC_NOTIFY,
-			       BT_GATT_PERM_WRITE, NULL, ctrl_write, NULL),
-	BT_GATT_CCC(ctrl_ccc_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+			       BT_GATT_PERM_WRITE_ENCRYPT, NULL, ctrl_write, NULL),
+	BT_GATT_CCC(ctrl_ccc_changed,
+		    BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
 	BT_GATT_CHARACTERISTIC(&evt_uuid.uuid, BT_GATT_CHRC_NOTIFY,
 			       BT_GATT_PERM_NONE, NULL, NULL, NULL),
-	BT_GATT_CCC(evt_ccc_changed, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	BT_GATT_CCC(evt_ccc_changed,
+		    BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
 );
 
 #define CTRL_VALUE_ATTR (&remappr_ctrl_svc.attrs[2])
@@ -119,17 +168,35 @@ int remappr_ble_control_poll(uint8_t *req, size_t cap)
 
 int remappr_ble_control_send(const uint8_t *resp, size_t len)
 {
-	/* conn == NULL notifies every subscribed connection. */
-	return bt_gatt_notify(NULL, CTRL_VALUE_ATTR, resp, len);
+	/* Reply only to the control owner — never broadcast to other subscribers. */
+	struct bt_conn *c = ctrl_conn_ref();
+	int rc;
+
+	if (c == NULL) {
+		return -ENOTCONN;
+	}
+	rc = bt_gatt_notify(c, CTRL_VALUE_ATTR, resp, len);
+	bt_conn_unref(c);
+	return rc;
 }
 
 int remappr_ble_control_send_event(uint8_t event_id, const uint8_t *payload,
 				   size_t len)
 {
 	uint8_t frame[FRAME_MAX];
+	struct bt_conn *c;
+	int rc;
 
 	if (len > FRAME_MAX - REMAPPR_CONTROL_USB_EVENT_HDR_LEN) {
 		return -EMSGSIZE;
+	}
+
+	/* Live input telemetry goes ONLY to the control owner over its encrypted
+	 * link — not broadcast — so a co-connected peer cannot harvest keystrokes.
+	 * No owner -> no telemetry. */
+	c = ctrl_conn_ref();
+	if (c == NULL) {
+		return -ENOTCONN;
 	}
 
 	frame[0] = REMAPPR_CONTROL_USB_EVENT_TAG;
@@ -138,6 +205,31 @@ int remappr_ble_control_send_event(uint8_t event_id, const uint8_t *payload,
 	frame[3] = (uint8_t)(len >> 8);
 	memcpy(frame + REMAPPR_CONTROL_USB_EVENT_HDR_LEN, payload, len);
 
-	return bt_gatt_notify(NULL, EVT_VALUE_ATTR, frame,
-			      REMAPPR_CONTROL_USB_EVENT_HDR_LEN + len);
+	rc = bt_gatt_notify(c, EVT_VALUE_ATTR, frame,
+			    REMAPPR_CONTROL_USB_EVENT_HDR_LEN + len);
+	bt_conn_unref(c);
+	return rc;
+}
+
+void remappr_ble_control_on_disconnect(struct bt_conn *conn)
+{
+	k_spinlock_key_t key = k_spin_lock(&ctrl_lock);
+	bool was_owner = (ctrl_conn != NULL && ctrl_conn == conn);
+
+	if (was_owner) {
+		bt_conn_unref(ctrl_conn);
+		ctrl_conn = NULL;
+	}
+	k_spin_unlock(&ctrl_lock, key);
+
+	if (was_owner) {
+		/* Tear down the auth session, but on the dispatch thread: resetting
+		 * the PSA session here (Bluetooth RX context) would race dispatch. */
+		atomic_set(&pending_reset, 1);
+	}
+}
+
+bool remappr_ble_control_take_pending_reset(void)
+{
+	return atomic_set(&pending_reset, 0) != 0;
 }

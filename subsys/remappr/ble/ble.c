@@ -20,9 +20,13 @@
 #include <remappr/ble.h>
 #include <remappr/hid_report.h>
 #include <remappr/profile_slots.h>
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+#include <remappr/ble_control.h>
+#endif
 
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/hci_types.h>
 #include <zephyr/bluetooth/services/bas.h>
 #include <zephyr/bluetooth/uuid.h>
@@ -111,6 +115,22 @@ static struct remappr_kbd_state kbd_state;
 static struct bt_conn *active_conn;
 static atomic_t notif_enabled;
 static bool initialised;
+
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+/* Proactively raise the ATT MTU on connect so a 64-byte control frame / event
+ * rides a single PDU, rather than trusting the host to negotiate it (a host that
+ * leaves the default 23-byte MTU would otherwise have every control reply
+ * refused by the stack). */
+static struct bt_gatt_exchange_params mtu_params;
+
+static void mtu_exchanged(struct bt_conn *conn, uint8_t err,
+			  struct bt_gatt_exchange_params *params)
+{
+	ARG_UNUSED(params);
+	LOG_DBG("ATT MTU exchange %s (%u)", err ? "failed" : "ok",
+		bt_gatt_get_mtu(conn));
+}
+#endif
 
 /* ---- advertising --------------------------------------------------------- */
 
@@ -251,6 +271,14 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	}
 	atomic_set(&notif_enabled, 0);
 
+	/* Require an encrypted (bonded) link: the control GATT attributes demand
+	 * encryption, and the HID reports already do. */
+	(void)bt_conn_set_security(conn, BT_SECURITY_L2);
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+	mtu_params.func = mtu_exchanged;
+	(void)bt_gatt_exchange_mtu(conn, &mtu_params);
+#endif
+
 	if (bt_hids_connected(&hids_obj, conn) != 0) {
 		LOG_ERR("bt_hids_connected failed");
 	}
@@ -261,6 +289,12 @@ static void connected(struct bt_conn *conn, uint8_t err)
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	uint8_t slot = conn_slot(conn);
+
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+	/* Release the control channel + queue a session reset if this was the
+	 * control owner (a no-op for any other connection). */
+	remappr_ble_control_on_disconnect(conn);
+#endif
 
 	(void)bt_hids_disconnected(&hids_obj, conn);
 
@@ -469,6 +503,10 @@ int remappr_ble_init(void)
 	}
 
 	if (IS_ENABLED(CONFIG_SETTINGS)) {
+		/* settings_load() needs a registered backend; settings_subsys_init()
+		 * registers it (idempotent if bt_enable already did). Calling it here
+		 * removes the hidden reliance on bt_enable's CONFIG_BT_SETTINGS path. */
+		(void)settings_subsys_init();
 		(void)settings_load();
 	}
 
