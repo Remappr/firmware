@@ -139,6 +139,65 @@ int remappr_control_auth_bond_store(
  */
 int remappr_control_auth_bond_clear(void);
 
+/*
+ * Physical-presence rebind window (§19) — a pure timing FSM plus a singleton
+ * device glue. A device that already holds a bond accepts a TOFU rebind (FINISH
+ * against expected_bond=NULL, then a fresh bond_store) ONLY while this window is
+ * open; the window is opened by a deliberate physical-presence gesture (the §G
+ * safe-boot button held at boot, which the app reads and passes in). A factory-
+ * fresh device needs no window — it has no bond to protect, so the transport
+ * TOFU-binds the first host (bond_load() == 0). The FSM takes an injected clock
+ * so it is unit-tested on native_sim; the glue below drives it from k_uptime
+ * under CONFIG_REMAPPR_CONTROL_AUTH_SVC.
+ *
+ * THREAT MODEL: a rebind requires physical presence ONLY — it deliberately does
+ * NOT require proving possession of the OLD bonded key, because it must work
+ * precisely when that host is lost or compromised (recovery). Physical presence
+ * is therefore equivalent to a factory reset of the control bond: presence + the
+ * boot gesture + the open window = the authority to install a new trusted host.
+ */
+struct remappr_control_bind_window {
+	/* Treat as internal: query liveness ONLY via _is_open(). `open` is an arm
+	 * latch that stays set after the clock-based expiry (the FSM has no poll
+	 * loop to clear it), so it is NOT a liveness flag — a bare `w.open` read of
+	 * an expired window would wrongly look authorized. */
+	bool open;
+	uint64_t deadline_ms; /* valid while open; window auto-expires here */
+};
+
+/** Open @p w until @p now_ms + @p duration_ms (a later open re-arms it). */
+void remappr_control_bind_window_open(struct remappr_control_bind_window *w,
+				      uint64_t now_ms, uint32_t duration_ms);
+
+/** @return true if @p w is open and @p now_ms has not reached its deadline. */
+bool remappr_control_bind_window_is_open(
+	const struct remappr_control_bind_window *w, uint64_t now_ms);
+
+/** Close @p w (a completed rebind, or a cancel). Idempotent. */
+void remappr_control_bind_window_close(struct remappr_control_bind_window *w);
+
+/**
+ * Open the device's shared rebind window for CONFIG_REMAPPR_CONTROL_BIND_WINDOW_MS
+ * iff @p presence is asserted — the app passes remappr_safe_boot_button_pressed()
+ * (or its board equivalent), keeping this layer free of a safe-mode dependency.
+ * A no-op when @p presence is false.
+ */
+void remappr_control_bind_bootstrap(bool presence);
+
+/** @return true while the shared rebind window is open (presence-authorized). */
+bool remappr_control_bind_active(void);
+
+/**
+ * Close the shared rebind window after a rebind (one rebind per window). The
+ * transport MUST call this immediately after a successful presence rebind's
+ * bond_store(), in the same control dispatch, or a second host arriving while
+ * the window is still open could replace the bond again. The window is one
+ * shared singleton across all transports, driven from the single control-
+ * dispatch thread. Do NOT call it before a rebind attempt — a failed FINISH must
+ * not burn the window (the clock still bounds it).
+ */
+void remappr_control_bind_consumed(void);
+
 /**
  * Open a host->device command envelope @p env (counter | ciphertext | tag),
  * writing the plaintext command to @p out. The first frame of a session must

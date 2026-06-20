@@ -22,3 +22,20 @@ config REMAPPR_CONTROL_AUTH_SVC
 	  default; enabling it links the store but adds no behavior until a transport
 	  wires it in (the §G presence bootstrap and the transport binding are later
 	  slices).
+
+if REMAPPR_CONTROL_AUTH_SVC
+
+config REMAPPR_CONTROL_BIND_WINDOW_MS
+	int "Presence rebind window (ms)"
+	default 30000
+	range 0 600000
+	help
+	  How long the presence-gated rebind window stays open after a held safe-boot
+	  button opens it at boot (remappr_control_bind_bootstrap). Within it a new
+	  host may replace the bonded identity, one rebind per window; outside it only
+	  the bonded host is accepted and a factory-fresh device still TOFU-binds the
+	  first host (it has no bond to protect). Mirrors the dongle's 30 s pairing
+	  window (§17). 0 = the window never opens (fails closed); the range bounds it
+	  so a misconfigured negative value can't wrap (uint32) into a ~49-day window.
+
+endif # REMAPPR_CONTROL_AUTH_SVC
