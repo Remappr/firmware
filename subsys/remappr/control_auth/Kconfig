@@ -1,0 +1,24 @@
+# Remappr control-auth device glue (architecture plan §19).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONTROL_AUTH_SVC
+	bool "Remappr control-auth device glue (host-bond store over settings)"
+	depends on REMAPPR
+	depends on SETTINGS
+	select REMAPPR_CONTROL_AUTH
+	help
+	  Device-side glue for control-plane auth (§19): persists the bonded host's
+	  32-byte X25519 public key via the settings API ("remappr/cauth/host") so a
+	  trusted host survives a reboot. A transport loads it with
+	  remappr_control_auth_bond_load() and feeds it to FINISH as the expected
+	  bond; a presence-gated (re)bind calls remappr_control_auth_bond_store().
+	  Selects the pure handshake (REMAPPR_CONTROL_AUTH); the settings backend and
+	  its flash storage are the board's to provide (NVS + a "storage" partition on
+	  product silicon, the flash simulator under native_sim) — the same split
+	  REMAPPR_CONFIG_STORE_FLASH and app/dongle/boards/*.conf already use. The
+	  bond is a public key, so it needs no confidentiality at rest; integrity at
+	  rest (an attacker rewriting the bond via flash/debug) is out of this layer
+	  and is handled by platform debug-port lockdown (RDP/APPROTECT, §16). Off by
+	  default; enabling it links the store but adds no behavior until a transport
+	  wires it in (the §G presence bootstrap and the transport binding are later
+	  slices).
