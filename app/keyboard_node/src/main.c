@@ -449,6 +449,9 @@ static void rgb_apply_from_store(void)
 
 #include <remappr/control.h>
 #include <remappr/control_usb.h> /* event-frame constants, shared by all transports */
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+#include <remappr/control_auth.h> /* §19 session, bond store, rebind window */
+#endif
 #include <remappr/node_proto.h>
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
 #include <remappr/ble_control.h>
@@ -465,6 +468,56 @@ static void rgb_apply_from_store(void)
 static uint32_t now_us(void); /* defined below; used by the event timestamp */
 
 static struct remappr_control control;
+
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+/* One auth session shared by every control transport (§19). */
+static struct remappr_control_auth control_auth;
+#endif
+
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH_SVC)
+/* FINISH bond policy. A presence-authorized rebind window, or a factory-fresh
+ * device with no bond, allows a TOFU bind; otherwise the stored host bond is
+ * enforced. If the bond store cannot be read (transient NVS/flash fault) the
+ * gate FAILS CLOSED (DENY) — never downgrade a bonded device to accept-any-host. */
+static enum remappr_control_bond_verdict kb_auth_bond_policy(void *ctx,
+							    uint8_t out[32])
+{
+	ARG_UNUSED(ctx);
+	if (remappr_control_bind_active()) {
+		return REMAPPR_CONTROL_BOND_TOFU; /* presence rebind: fresh identity */
+	}
+
+	int rc = remappr_control_auth_bond_load(out);
+
+	if (rc == 1) {
+		return REMAPPR_CONTROL_BOND_ENFORCE; /* pin the stored host */
+	}
+	if (rc == 0) {
+		return REMAPPR_CONTROL_BOND_TOFU; /* factory-fresh: bind first host */
+	}
+	return REMAPPR_CONTROL_BOND_DENY; /* rc < 0: store unreadable -> fail closed */
+}
+
+static void kb_auth_on_bound(void *ctx, const uint8_t peer[32])
+{
+	ARG_UNUSED(ctx);
+	/* A TOFU bind spends the presence window regardless of whether the store
+	 * succeeds — otherwise a flaky write would leave the window open for a
+	 * second rebind (one rebind per window). A no-op on the factory path. */
+	remappr_control_bind_consumed();
+	if (remappr_control_auth_bond_store(peer) == 0) {
+		LOG_INF("Control host bonded");
+	} else {
+		LOG_ERR("Control bond store failed; new host trusted only until reboot");
+	}
+}
+
+static const struct remappr_control_auth_hooks kb_auth_hooks = {
+	.bond_policy = kb_auth_bond_policy,
+	.on_bound = kb_auth_on_bound,
+	.ctx = NULL,
+};
+#endif
 
 /* COMMIT activation (§19): decode the freshly committed blob and hand the new
  * keymap to the engine. Runs in the main loop (where dispatch happens), so
@@ -568,6 +621,23 @@ static void control_setup(void)
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, kb_diag_fill, NULL);
 #endif
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	remappr_control_auth_reset(&control_auth);
+	remappr_control_set_auth(&control, &control_auth);
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH_SVC)
+	remappr_control_set_auth_hooks(&control, &kb_auth_hooks);
+	/* Open the §19 rebind window if the safe-boot button is held at power-on.
+	 * Done here (shared by both boot paths, before the first control_poll())
+	 * rather than in the boot-sequence-only HAL hook. The presence reader is the
+	 * safe-mode glue; a board without it has no presence source, so rebind is
+	 * disabled there (a factory-fresh device still TOFU-binds the first host). */
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	remappr_control_bind_bootstrap(remappr_safe_boot_button_pressed());
+#else
+	remappr_control_bind_bootstrap(false);
+#endif
+#endif
+#endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 	{
@@ -585,8 +655,37 @@ static void control_dispatch_one(const uint8_t *req, int n,
 				 int (*send)(const uint8_t *, size_t))
 {
 	uint8_t resp[CONTROL_FRAME_CAP];
-	size_t rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
-					       sizeof(resp));
+	size_t rlen;
+
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_SEALED_TAG) {
+		/* Sealed envelope follows the tag. dispatch_sealed returns either a real
+		 * sealed reply (>= envelope overhead) or, on an open failure, a short
+		 * PLAINTEXT ERR_AUTH. Tag only the former so a host never mistakes the
+		 * un-sealable error frame for a (mal-sized) envelope; the plaintext error
+		 * goes back as-is (byte 0 == 0, distinct from any opcode/tag). */
+		size_t s = remappr_control_dispatch_sealed(&control, req + 1,
+							   (size_t)n - 1, resp + 1,
+							   sizeof(resp) - 1);
+
+		if (s >= REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD) {
+			resp[0] = REMAPPR_CONTROL_SEALED_TAG;
+			rlen = s + 1U;
+		} else if (s > 0U) {
+			memmove(resp, resp + 1, s); /* untagged plaintext ERR_AUTH */
+			rlen = s;
+		} else {
+			rlen = 0U;
+		}
+	} else {
+		/* Plaintext: reads + handshake pass, mutating verbs report ERR_AUTH. */
+		rlen = remappr_control_dispatch_gated(&control, req, (size_t)n, resp,
+						      sizeof(resp));
+	}
+#else
+	rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
+					sizeof(resp));
+#endif
 
 	if (rlen > 0U) {
 		int err = send(resp, rlen);
