@@ -728,4 +728,224 @@ ZTEST(control_auth_dispatch, test_finish_hook_deny_fails_closed)
 	teardown_host(&h);
 }
 
+/* ---- cross-transport owner guard: pure predicates (§19) --------------
+ *
+ * keyboard_node shares ONE auth session across every control transport, and a
+ * BEGIN resets it unconditionally. The dispatch glue tracks which transport owns
+ * the live session by an opaque token (a distinct sentinel address per
+ * transport) so a handshake on one transport cannot tear down a session another
+ * established. These two predicates ARE that decision — split out of the app so
+ * they are unit-tested here, not merely link-verified in firmware. */
+
+static const char tok_usb; /* mirrors keyboard_node's CTRL_OWNER_USB sentinel */
+static const char tok_ble; /* mirrors CTRL_OWNER_BLE */
+#define T_USB (&tok_usb)
+#define T_BLE (&tok_ble)
+
+ZTEST(control_auth_dispatch, test_owner_guard_blocks_truth_table)
+{
+	/* Idle session (nothing owned): no handshake is ever blocked. */
+	zassert_false(remappr_ctrl_owner_guard_blocks(NULL, T_USB, false, true),
+		      "idle: USB BEGIN passes");
+	zassert_false(remappr_ctrl_owner_guard_blocks(NULL, T_BLE, false, true),
+		      "idle: BLE BEGIN passes");
+
+	/* USB owns a live session: a foreign (BLE) handshake is blocked; the
+	 * owner's own handshake is not. */
+	zassert_true(remappr_ctrl_owner_guard_blocks(T_USB, T_BLE, true, true),
+		     "USB-owned: foreign BLE handshake blocked");
+	zassert_false(remappr_ctrl_owner_guard_blocks(T_USB, T_USB, true, true),
+		      "USB-owned: owner's own handshake passes");
+
+	/* A non-handshake frame is never blocked here — it cannot claim ownership,
+	 * and a foreign sealed frame fails to open without the key regardless. */
+	zassert_false(remappr_ctrl_owner_guard_blocks(T_USB, T_BLE, true, false),
+		      "USB-owned: foreign non-handshake not blocked here");
+
+	/* No active session: a foreign handshake is fine even if a stale owner
+	 * token still lingers (after_dispatch clears it on the next frame). */
+	zassert_false(remappr_ctrl_owner_guard_blocks(T_USB, T_BLE, false, true),
+		      "inactive: foreign handshake passes");
+
+	/* Total-function row: an active session with a NULL owner (unreachable in
+	 * the real FSM — after_dispatch only claims to a non-NULL token — but the
+	 * predicate must still pass it, never block on the owner==NULL short-circuit). */
+	zassert_false(remappr_ctrl_owner_guard_blocks(NULL, T_USB, true, true),
+		      "active+unowned: handshake passes (no owner to protect)");
+}
+
+ZTEST(control_auth_dispatch, test_owner_after_dispatch_transitions)
+{
+	/* A handshake that left the session active claims it for its transport. */
+	zassert_equal_ptr(remappr_ctrl_owner_after_dispatch(NULL, T_USB, true, true),
+			  T_USB, "active handshake claims for USB");
+	zassert_equal_ptr(remappr_ctrl_owner_after_dispatch(T_USB, T_BLE, true, true),
+			  T_BLE, "active handshake re-claims for BLE");
+
+	/* An inactive session releases the owner regardless of frame kind. */
+	zassert_equal_ptr(remappr_ctrl_owner_after_dispatch(T_USB, T_USB, false, true),
+			  NULL, "inactive releases owner (handshake)");
+	zassert_equal_ptr(remappr_ctrl_owner_after_dispatch(T_USB, T_BLE, false, false),
+			  NULL, "inactive releases owner (non-handshake)");
+
+	/* A non-handshake frame on a live session leaves the owner unchanged. */
+	zassert_equal_ptr(remappr_ctrl_owner_after_dispatch(T_USB, T_BLE, true, false),
+			  T_USB, "active non-handshake keeps owner");
+}
+
+/* ---- cross-transport owner guard: integration vs a REAL session ------
+ *
+ * Mirror keyboard_node's control_dispatch_one()/control_poll() glue. The only
+ * part NOT covered by the pure predicate tests above is the surrounding
+ * transport plumbing (msgq poll, which send fn) — the DECISION points below call
+ * the SAME extracted helpers the firmware uses, driving a REAL auth session
+ * through real handshakes, so the guard is proven on the production code path
+ * rather than against a replica that could silently drift from main.c. */
+
+static const void *g_owner; /* mirrors ctrl_session_owner in main.c */
+
+/* One transport tick through the firmware glue: applies the owner guard, then
+ * dispatches plaintext (handshake/read) against the real core, then resyncs the
+ * owner. Writes the reply to @p resp / returns its length; sets *refused when
+ * the guard blocked the frame pre-dispatch (no dispatch happened). */
+static size_t glue_tick(uint8_t cmd, const uint8_t *arg, uint16_t arg_len,
+			const void *token, uint8_t *resp, size_t cap,
+			bool *refused)
+{
+	uint8_t buf[512];
+	bool is_handshake = (cmd == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
+			     cmd == REMAPPR_CMD_CONTROL_AUTH_FINISH);
+	size_t rlen;
+
+	*refused = false;
+	if (remappr_ctrl_owner_guard_blocks(g_owner, token,
+					    remappr_control_auth_active(&dev),
+					    is_handshake)) {
+		*refused = true;
+		return 0;
+	}
+
+	buf[0] = cmd;
+	buf[1] = 0x42;
+	buf[2] = (uint8_t)(arg_len & 0xFF);
+	buf[3] = (uint8_t)(arg_len >> 8);
+	if (arg_len) {
+		memcpy(&buf[4], arg, arg_len);
+	}
+
+	rlen = remappr_control_dispatch_gated(&ctrl, buf, 4U + arg_len, resp, cap);
+
+	g_owner = remappr_ctrl_owner_after_dispatch(
+		g_owner, token, remappr_control_auth_active(&dev), is_handshake);
+	return rlen;
+}
+
+/* Drive a full plaintext handshake to ESTABLISHED on transport @p token via the
+ * glue (so the owner state advances exactly as the firmware's would). Assumes
+ * remappr_control_set_auth() + host_make() were already done by the test. */
+static void glue_handshake(const void *token)
+{
+	uint8_t resp[64];
+	bool refused;
+
+	(void)glue_tick(REMAPPR_CMD_CONTROL_AUTH_BEGIN, NULL, 0, token, resp,
+			sizeof(resp), &refused);
+	zassert_false(refused, "BEGIN not refused on owning transport");
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "BEGIN ok");
+	memcpy(g_dev_pub, &resp[REMAPPR_CONTROL_RESP_HDR_LEN], PK);
+	host_derive(&h, g_dev_pub);
+
+	(void)glue_tick(REMAPPR_CMD_CONTROL_AUTH_FINISH, h.pub, PK, token, resp,
+			sizeof(resp), &refused);
+	zassert_false(refused, "FINISH not refused on owning transport");
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "FINISH ok");
+	zassert_true(remappr_control_auth_established(&dev), "established");
+}
+
+/* Mirror control_poll()'s BLE-disconnect handling: a dropped BLE transport tears
+ * down the shared session ONLY if BLE actually owned it. */
+static void glue_ble_dropped(void)
+{
+	if (g_owner == T_BLE) {
+		remappr_control_auth_reset(&dev);
+		g_owner = NULL;
+	}
+}
+
+/* USB owns the live session; a BLE BEGIN is refused and must NOT reset it; the
+ * owner may re-handshake; once the session ends the owner releases and BLE may
+ * then claim the freed session. */
+ZTEST(control_auth_dispatch, test_owner_guard_cross_transport_session)
+{
+	uint8_t resp[64];
+	bool refused;
+
+	setup_all();
+	remappr_control_set_auth(&ctrl, &dev);
+	host_make(&h);
+	g_owner = NULL;
+
+	/* USB establishes and claims ownership. */
+	glue_handshake(T_USB);
+	zassert_equal_ptr(g_owner, T_USB, "USB owns the live session");
+
+	/* A foreign BLE BEGIN is refused while USB owns — and does not tear the
+	 * USB session down (the whole point of the guard). */
+	(void)glue_tick(REMAPPR_CMD_CONTROL_AUTH_BEGIN, NULL, 0, T_BLE, resp,
+			sizeof(resp), &refused);
+	zassert_true(refused, "foreign BLE BEGIN refused");
+	zassert_true(remappr_control_auth_established(&dev),
+		     "USB session survives the foreign BEGIN");
+	zassert_equal_ptr(g_owner, T_USB, "ownership unchanged by the refusal");
+
+	/* The owner (USB) may still re-handshake its own session. */
+	glue_handshake(T_USB);
+	zassert_equal_ptr(g_owner, T_USB, "USB still owns after its own re-handshake");
+
+	/* Session ends (host went away -> reset). The next frame on any transport
+	 * observes the inactive session and releases the owner, exactly as the
+	 * firmware's resync does. */
+	remappr_control_auth_reset(&dev);
+	(void)glue_tick(REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, T_USB, resp,
+			sizeof(resp), &refused);
+	zassert_false(refused, "a read is never refused");
+	zassert_equal_ptr(g_owner, NULL, "idle session released the owner");
+
+	/* BLE now claims the freed session. */
+	glue_handshake(T_BLE);
+	zassert_equal_ptr(g_owner, T_BLE, "BLE claims the released session");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* A dropped BLE transport resets the shared session only when BLE OWNED it: a
+ * USB-owned session survives a BLE disconnect (a co-connected BLE peer that
+ * merely held the transport slot cannot tear USB down). */
+ZTEST(control_auth_dispatch, test_ble_drop_only_resets_when_ble_owns)
+{
+	setup_all();
+	remappr_control_set_auth(&ctrl, &dev);
+	host_make(&h);
+	g_owner = NULL;
+
+	/* USB owns; a BLE disconnect must NOT reset the USB session. */
+	glue_handshake(T_USB);
+	glue_ble_dropped();
+	zassert_true(remappr_control_auth_established(&dev),
+		     "USB session survives a BLE disconnect");
+	zassert_equal_ptr(g_owner, T_USB, "USB still owns");
+
+	/* Hand the session to BLE; now a BLE disconnect tears it down. */
+	remappr_control_auth_reset(&dev);
+	g_owner = NULL;
+	glue_handshake(T_BLE);
+	glue_ble_dropped();
+	zassert_false(remappr_control_auth_active(&dev),
+		      "BLE-owned session reset on BLE disconnect");
+	zassert_equal_ptr(g_owner, NULL, "ownership released on the BLE-owned reset");
+
+	teardown_host(&h);
+}
+
 ZTEST_SUITE(control_auth_dispatch, NULL, NULL, NULL, NULL, NULL);

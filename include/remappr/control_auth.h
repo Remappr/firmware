@@ -104,6 +104,42 @@ bool remappr_control_auth_established(const struct remappr_control_auth *s);
  *  transport must not tear it down. False when IDLE or FAILED. */
 bool remappr_control_auth_active(const struct remappr_control_auth *s);
 
+/*
+ * Cross-transport control-session ownership guard (§19 dispatch glue).
+ *
+ * The auth session above is a SINGLE instance shared by every control transport
+ * (USB, BLE, …) and a BEGIN resets it unconditionally. Without a guard, a
+ * handshake arriving on transport B would tear down a session transport A has
+ * established. These two PURE predicates let the dispatch glue track which
+ * transport owns the live session by an opaque per-transport token (the glue
+ * passes a distinct sentinel address per transport). Tokens are compared by
+ * identity only; a NULL owner means "session idle / unclaimed". No Zephyr, no
+ * crypto — split out here so the ownership state machine is unit-testable on
+ * native_sim instead of only link-verified inside the firmware app.
+ */
+
+/**
+ * @return true iff an incoming frame must be REFUSED to protect the current
+ * owner: it is a handshake (@p is_handshake), a session is @p active, and that
+ * session is owned by a DIFFERENT transport (@p owner is non-NULL and not equal
+ * to @p token). A non-handshake frame never claims ownership, so it is never
+ * blocked here — and a foreign sealed frame fails to open without the session
+ * key regardless.
+ */
+bool remappr_ctrl_owner_guard_blocks(const void *owner, const void *token,
+				     bool active, bool is_handshake);
+
+/**
+ * Recompute the session owner AFTER a frame from @p token has dispatched: a
+ * handshake that left the session @p active claims it for its transport; a
+ * session that is no longer active (IDLE/FAILED) releases the owner (NULL); any
+ * other case leaves @p owner unchanged.
+ * @return the new owner token (or NULL when released).
+ */
+const void *remappr_ctrl_owner_after_dispatch(const void *owner,
+					      const void *token, bool active,
+					      bool is_handshake);
+
 /**
  * The peer's 32-byte static public key captured at FINISH, so presence-gated
  * glue can persist it as the new bond. Valid only when established; else NULL.
