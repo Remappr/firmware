@@ -10,6 +10,10 @@
 
 #include <string.h>
 
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+#include <remappr/control_auth.h>
+#endif
+
 static void wr_u16(uint8_t *p, uint16_t v)
 {
 	p[0] = (uint8_t)(v & 0xFF);
@@ -92,6 +96,14 @@ void remappr_control_set_diag_source(struct remappr_control *c,
 {
 	c->diag = fn;
 	c->diag_user = user;
+}
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+void remappr_control_set_auth(struct remappr_control *c,
+			      struct remappr_control_auth *auth)
+{
+	c->auth = auth;
 }
 #endif
 
@@ -288,6 +300,11 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 		caps |= REMAPPR_CTRL_CAP_DIAGNOSTICS;
 	}
 #endif
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	if (c->auth != NULL) {
+		caps |= REMAPPR_CTRL_CAP_AUTH;
+	}
+#endif
 
 	if (dcap < 4) {
 		return REMAPPR_CTRL_ERR_ARG;
@@ -353,6 +370,72 @@ static uint8_t h_diagnostics(struct remappr_control *c, uint8_t *data,
 	return REMAPPR_CTRL_OK;
 }
 #endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* CONTROL_AUTH_BEGIN: start a session — generate a fresh ephemeral keypair and
+ * return this session's 32-byte device public key. Reachable in the clear. */
+static uint8_t h_auth_begin(struct remappr_control *c, uint8_t *data,
+			    size_t dcap, uint16_t *dlen)
+{
+	if (c->auth == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	int n = remappr_control_auth_begin(c->auth, data, dcap);
+
+	if (n < 0) {
+		return (n == REMAPPR_CTRL_AUTH_ENOSPC) ? REMAPPR_CTRL_ERR_ARG
+						       : REMAPPR_CTRL_ERR_STATE;
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+
+/* CONTROL_AUTH_FINISH: complete the handshake with the host's 32-byte static
+ * public key, deriving the session key. expected_bond is NULL here (first-
+ * contact / TOFU); the bond store and physical-presence bootstrap that pin the
+ * accepted identity are later glue layers (§19). Reachable in the clear. */
+static uint8_t h_auth_finish(struct remappr_control *c, const uint8_t *arg,
+			     uint16_t arg_len)
+{
+	if (c->auth == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len != REMAPPR_CTRL_AUTH_PUBKEY_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	switch (remappr_control_auth_finish(c->auth, arg, NULL)) {
+	case REMAPPR_CTRL_AUTH_OK:     return REMAPPR_CTRL_OK;
+	case REMAPPR_CTRL_AUTH_EAUTH:  return REMAPPR_CTRL_ERR_AUTH;
+	case REMAPPR_CTRL_AUTH_EINVAL: return REMAPPR_CTRL_ERR_ARG;
+	default:                       return REMAPPR_CTRL_ERR_STATE;
+	}
+}
+
+/* True for verbs reachable over a plaintext frame: the read/observability set
+ * plus the handshake itself. Everything else — the mutating verbs, and any
+ * unknown opcode (default-deny) — requires the sealed, possession-proven path. */
+static bool cmd_open_plaintext(uint8_t cmd)
+{
+	switch (cmd) {
+	case REMAPPR_CMD_GET_DEVICE_INFO:
+	case REMAPPR_CMD_GET_SCHEMA_VERSION:
+	case REMAPPR_CMD_GET_CAPABILITIES:
+	case REMAPPR_CMD_READ_CONFIG_CHUNK:
+	case REMAPPR_CMD_GET_PROFILE_STATUS:
+	case REMAPPR_CMD_GET_LAYER_STATE:
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	case REMAPPR_CMD_GET_DIAGNOSTICS:
+#endif
+	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
+	case REMAPPR_CMD_CONTROL_AUTH_FINISH:
+		return true;
+	default:
+		return false;
+	}
+}
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */
 
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap)
@@ -436,6 +519,14 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		status = h_diagnostics(c, data, dcap, &dlen);
 		break;
 #endif
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
+		status = h_auth_begin(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_CONTROL_AUTH_FINISH:
+		status = h_auth_finish(c, arg, arg_len);
+		break;
+#endif
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
 		break;
@@ -448,3 +539,87 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	wr_u16(&resp[4], dlen);
 	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
 }
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* Plaintext entry for an auth-aware transport. Reads and the handshake pass
+ * through; a mutating (or unknown) verb is refused with ERR_AUTH — it must
+ * arrive sealed (remappr_control_dispatch_sealed), which proves possession of
+ * the bonded identity. With no session wired this is a transparent pass-through,
+ * so a transport may call it unconditionally. The auto-enforcing gate cannot
+ * live in remappr_control_dispatch itself: that entry must stay byte-for-byte
+ * the pre-auth router so no-auth builds are unaffected, hence a thin wrapper. */
+size_t remappr_control_dispatch_gated(struct remappr_control *c,
+				      const uint8_t *req, size_t req_len,
+				      uint8_t *resp, size_t resp_cap)
+{
+	if (req_len >= REMAPPR_CONTROL_REQ_HDR_LEN &&
+	    resp_cap >= REMAPPR_CONTROL_RESP_HDR_LEN &&
+	    c->auth != NULL && !cmd_open_plaintext(req[0])) {
+		resp[0] = req[0];
+		resp[1] = req[1];
+		resp[2] = REMAPPR_CTRL_ERR_AUTH;
+		resp[3] = 0;
+		wr_u16(&resp[4], 0);
+		return REMAPPR_CONTROL_RESP_HDR_LEN;
+	}
+	return remappr_control_dispatch(c, req, req_len, resp, resp_cap);
+}
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* Scratch for the opened inner request and the inner response before sealing.
+ * Sized well above the 64-byte control transport frame; an inner verb whose
+ * payload would exceed it gets ERR_ARG (dcap too small) rather than a silent
+ * truncation. Both buffers live on the dispatch thread's stack. */
+#define REMAPPR_CONTROL_SEALED_SCRATCH 192U
+
+size_t remappr_control_dispatch_sealed(struct remappr_control *c,
+				       const uint8_t *env, size_t env_len,
+				       uint8_t *resp, size_t resp_cap)
+{
+	if (c->auth == NULL || resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+
+	uint8_t plain[REMAPPR_CONTROL_SEALED_SCRATCH];
+	size_t plain_len = 0;
+
+	/* Open proves the frame came from the bonded identity and is not a replay.
+	 * Any failure -> short plaintext ERR_AUTH: there is no trusted inner
+	 * cmd/seq to echo, and a forged or stale frame earns no sealed reply. */
+	if (remappr_control_auth_open(c->auth, env, env_len, plain, sizeof(plain),
+				      &plain_len) != REMAPPR_CTRL_AUTH_OK) {
+		resp[0] = 0;
+		resp[1] = 0;
+		resp[2] = REMAPPR_CTRL_ERR_AUTH;
+		resp[3] = 0;
+		wr_u16(&resp[4], 0);
+		return REMAPPR_CONTROL_RESP_HDR_LEN;
+	}
+
+	/* Possession is proven: route the inner plaintext verb through the raw,
+	 * UNGATED dispatch — mutating verbs are authorized on this path. */
+	uint8_t iresp[REMAPPR_CONTROL_SEALED_SCRATCH];
+	size_t ilen = remappr_control_dispatch(c, plain, plain_len, iresp,
+					       sizeof(iresp));
+
+	if (ilen == 0) {
+		/* Inner frame too short for the raw dispatch to parse: it is
+		 * authenticated but malformed -> a sealed ERR_ARG reply. */
+		iresp[0] = (plain_len >= 1) ? plain[0] : 0U;
+		iresp[1] = (plain_len >= 2) ? plain[1] : 0U;
+		iresp[2] = REMAPPR_CTRL_ERR_ARG;
+		iresp[3] = 0;
+		wr_u16(&iresp[4], 0);
+		ilen = REMAPPR_CONTROL_RESP_HDR_LEN;
+	}
+
+	size_t sealed_len = 0;
+
+	if (remappr_control_auth_seal(c->auth, iresp, ilen, resp, resp_cap,
+				      &sealed_len) != REMAPPR_CTRL_AUTH_OK) {
+		return 0; /* resp_cap too small for the sealed reply */
+	}
+	return sealed_len;
+}
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */

@@ -82,6 +82,16 @@ enum remappr_control_cmd {
 	 * range keeps the observability verbs grouped and out of the config range. */
 	REMAPPR_CMD_GET_DIAGNOSTICS    = 0x50, /* data: remappr_diagnostics frame */
 #endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* Control-plane auth handshake (§19, Phase I). Always reachable in the
+	 * clear so a host can open a session; the mutating verbs above are then
+	 * accepted only inside a sealed envelope (remappr_control_dispatch_sealed)
+	 * proving possession of the bonded identity. A 32-byte X25519 public key
+	 * each way fits one 64-byte control frame. */
+	REMAPPR_CMD_CONTROL_AUTH_BEGIN  = 0x60, /* data: 32-byte device pubkey   */
+	REMAPPR_CMD_CONTROL_AUTH_FINISH = 0x61, /* arg:  32-byte host pubkey     */
+#endif
 };
 
 /** Feature-capability bits reported by GET_CAPABILITIES (append only). These
@@ -94,6 +104,9 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_CAP_LAYERS   = 1u << 3, /* runtime layer ops wired           */
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	REMAPPR_CTRL_CAP_DIAGNOSTICS = 1u << 4, /* GET_DIAGNOSTICS source wired   */
+#endif
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	REMAPPR_CTRL_CAP_AUTH     = 1u << 5, /* control-plane auth session wired   */
 #endif
 };
 
@@ -112,6 +125,8 @@ enum remappr_control_status {
 	REMAPPR_CTRL_ERR_INVALID  = 5, /* config failed validation   */
 	REMAPPR_CTRL_ERR_VERSION  = 6, /* stale config_version       */
 	REMAPPR_CTRL_ERR_ACTIVATE = 7, /* decode/activation failed   */
+	REMAPPR_CTRL_ERR_AUTH     = 8, /* mutating verb needs a sealed,
+					* possession-proven envelope (§19)   */
 };
 
 struct remappr_device_info {
@@ -170,6 +185,13 @@ typedef int (*remappr_control_diag_fn)(void *user,
 				       struct remappr_diagnostics *out);
 #endif
 
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* Forward declaration: the auth session FSM + keys live in lib/control_auth; the
+ * control core only holds a pointer to one (wired via remappr_control_set_auth).
+ * The full type is pulled in by control.c, not by every control.h includer. */
+struct remappr_control_auth;
+#endif
+
 struct remappr_control {
 	struct remappr_device_info  info;
 	struct remappr_config_store *store;
@@ -197,6 +219,14 @@ struct remappr_control {
 	 * remappr_control_set_diag_source(); GET_DIAGNOSTICS then reports ERR_CMD. */
 	remappr_control_diag_fn  diag;
 	void                    *diag_user;
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* Optional control-plane auth session (§19, Phase I). NULL until wired via
+	 * remappr_control_set_auth(); when wired, mutating verbs are served only
+	 * through remappr_control_dispatch_sealed() (a possession-proven envelope)
+	 * and a plaintext mutating verb reports ERR_AUTH. Reads stay open. */
+	struct remappr_control_auth *auth;
 #endif
 };
 
@@ -244,6 +274,47 @@ void remappr_control_set_layer_ops(struct remappr_control *c,
  */
 void remappr_control_set_diag_source(struct remappr_control *c,
 				     remappr_control_diag_fn fn, void *user);
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/**
+ * Wire a control-plane auth session (§19) into the control core: enables the
+ * CONTROL_AUTH_BEGIN/FINISH handshake verbs and the AUTH capability bit, and
+ * gates the mutating verbs — once wired they are accepted only through
+ * remappr_control_dispatch_sealed(). @p auth must outlive the control core (it
+ * holds the handshake FSM and session keys). Pass @p auth = NULL to disable.
+ */
+void remappr_control_set_auth(struct remappr_control *c,
+			      struct remappr_control_auth *auth);
+
+/**
+ * Plaintext dispatch entry for an auth-aware transport: identical to
+ * remappr_control_dispatch() for reads and the handshake verbs, but a mutating
+ * (or unknown) verb is refused with REMAPPR_CTRL_ERR_AUTH — it must instead
+ * arrive sealed via remappr_control_dispatch_sealed(). With no session wired
+ * (@p c->auth == NULL) it is a transparent pass-through, so a transport may call
+ * it unconditionally. (The gate lives here, not in remappr_control_dispatch(),
+ * so the base router stays byte-for-byte identical on no-auth builds.)
+ *
+ * @return response length, same contract as remappr_control_dispatch().
+ */
+size_t remappr_control_dispatch_gated(struct remappr_control *c,
+				      const uint8_t *req, size_t req_len,
+				      uint8_t *resp, size_t resp_cap);
+
+/**
+ * Dispatch one sealed request envelope (counter | ciphertext | tag) from a host
+ * that holds a session: open it (proving possession of the bonded identity and
+ * rejecting replays), route the inner verb WITHOUT the plaintext mutating-verb
+ * gate, and seal the response back into @p resp. On any open failure (tamper,
+ * replay, no session) it replies with a short plaintext ERR_AUTH status frame.
+ *
+ * @return sealed response length, or 0 if auth is not wired or @p resp_cap is
+ *         too small for the reply.
+ */
+size_t remappr_control_dispatch_sealed(struct remappr_control *c,
+				       const uint8_t *env, size_t env_len,
+				       uint8_t *resp, size_t resp_cap);
 #endif
 
 /**
