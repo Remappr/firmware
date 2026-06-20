@@ -327,6 +327,8 @@ static struct remappr_behavior cfg_cells[256];
 static struct remappr_combo cfg_combos[32];
 static uint16_t cfg_combo_pos[128];
 static struct remappr_behavior cfg_subs[64];
+static struct remappr_macro cfg_macros[32];
+static struct remappr_macro_step cfg_macro_steps[256];
 static struct remappr_conditional cfg_conditionals[16];
 static uint8_t cfg_cond_if[64];
 static struct remappr_key_override cfg_key_overrides[32];
@@ -340,6 +342,9 @@ static const struct remappr_config_pools cfg_pools = {
 	.combo_positions = cfg_combo_pos,
 	.combo_positions_cap = ARRAY_SIZE(cfg_combo_pos),
 	.subs = cfg_subs, .subs_cap = ARRAY_SIZE(cfg_subs),
+	.macros = cfg_macros, .macros_cap = ARRAY_SIZE(cfg_macros),
+	.macro_steps = cfg_macro_steps,
+	.macro_steps_cap = ARRAY_SIZE(cfg_macro_steps),
 	.conditionals = cfg_conditionals,
 	.conditionals_cap = ARRAY_SIZE(cfg_conditionals),
 	.conditional_if = cfg_cond_if,
