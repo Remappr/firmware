@@ -472,6 +472,22 @@ static struct remappr_control control;
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
 /* One auth session shared by every control transport (§19). */
 static struct remappr_control_auth control_auth;
+
+/* Transport-agnostic owner of the live auth session. Because the session is one
+ * global struct, a handshake (BEGIN/FINISH) arriving on one transport must not
+ * tear down a session another transport established. Each transport passes a
+ * distinct sentinel token; while a session is active only its owner may drive a
+ * new handshake. NULL = no owner (session idle), so any transport may claim it. */
+static const char ctrl_owner_usb_tag;
+static const char ctrl_owner_ble_tag;
+#define CTRL_OWNER_USB (&ctrl_owner_usb_tag)
+#define CTRL_OWNER_BLE (&ctrl_owner_ble_tag)
+static const void *ctrl_session_owner;
+#else
+/* No auth: the owner guard is compiled out, but the transports still pass a
+ * token to control_dispatch_one, so give the macros a harmless value. */
+#define CTRL_OWNER_USB NULL
+#define CTRL_OWNER_BLE NULL
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH_SVC)
@@ -657,14 +673,43 @@ static void control_setup(void)
 #endif
 }
 
-/* Dispatch one request from @p req/@p n and send the reply via @p send. */
+/* Dispatch one request from @p req/@p n and send the reply via @p send.
+ * @p owner_token identifies the originating transport (CTRL_OWNER_USB/BLE) for
+ * the cross-transport session-owner guard; ignored on no-auth builds. */
 static void control_dispatch_one(const uint8_t *req, int n,
-				 int (*send)(const uint8_t *, size_t))
+				 int (*send)(const uint8_t *, size_t),
+				 const void *owner_token)
 {
 	uint8_t resp[CONTROL_FRAME_CAP];
 	size_t rlen;
 
+#if !defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	ARG_UNUSED(owner_token);
+#endif
+
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	/* A handshake (BEGIN/FINISH) from a foreign transport may not tear down a
+	 * session another transport owns: the session is one global struct, and a
+	 * BEGIN resets it unconditionally. Refuse with ERR_AUTH while a session is
+	 * active and owned by someone else; a foreign sealed/read frame cannot claim
+	 * ownership (only a handshake does) and a foreign sealed frame fails to open
+	 * anyway (it lacks the session key). */
+	bool is_handshake = (n >= 1 &&
+			     (req[0] == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
+			      req[0] == REMAPPR_CMD_CONTROL_AUTH_FINISH));
+
+	if (is_handshake && remappr_control_auth_active(&control_auth) &&
+	    ctrl_session_owner != NULL && ctrl_session_owner != owner_token) {
+		resp[0] = req[0];
+		resp[1] = (n >= 2) ? req[1] : 0U;
+		resp[2] = REMAPPR_CTRL_ERR_AUTH;
+		resp[3] = 0;
+		resp[4] = 0;
+		resp[5] = 0;
+		(void)send(resp, REMAPPR_CONTROL_RESP_HDR_LEN);
+		return;
+	}
+
 	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_SEALED_TAG) {
 		/* Sealed envelope follows the tag. dispatch_sealed returns either a real
 		 * sealed reply (>= envelope overhead) or, on an open failure, a short
@@ -694,6 +739,20 @@ static void control_dispatch_one(const uint8_t *req, int n,
 					sizeof(resp));
 #endif
 
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	/* Resync the session owner: a handshake that ran claims the session for its
+	 * transport; any path that left the session inactive (IDLE/FAILED) releases
+	 * it so another transport may claim. A foreign read/sealed frame never
+	 * claims — only a handshake does. */
+	if (remappr_control_auth_active(&control_auth)) {
+		if (is_handshake) {
+			ctrl_session_owner = owner_token;
+		}
+	} else {
+		ctrl_session_owner = NULL;
+	}
+#endif
+
 	if (rlen > 0U) {
 		int err = send(resp, rlen);
 
@@ -709,24 +768,33 @@ static void control_poll(void)
 	uint8_t req[CONTROL_FRAME_CAP];
 	int n;
 
+#if defined(CONFIG_REMAPPR_BLE_CONTROL) && defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	/* The BLE control owner dropped (see ble_control.c): reset the session it
+	 * owned, here on the dispatch thread — resetting the PSA session in the BLE
+	 * disconnect callback would race the open/seal/handshake calls below. Only
+	 * reset if BLE actually OWNED the auth session: a BLE peer that merely held
+	 * the transport slot (e.g. issued a read) must not tear down a USB-owned
+	 * session. Done before any dispatch so a USB host can claim the freed session
+	 * this same tick. */
+	if (remappr_ble_control_take_pending_reset() &&
+	    ctrl_session_owner == CTRL_OWNER_BLE) {
+		remappr_control_auth_reset(&control_auth);
+		ctrl_session_owner = NULL;
+	}
+#endif
+
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 	n = remappr_control_usb_poll(req, sizeof(req));
 	if (n > 0) {
-		control_dispatch_one(req, n, remappr_control_usb_send);
+		control_dispatch_one(req, n, remappr_control_usb_send,
+				     CTRL_OWNER_USB);
 	}
 #endif
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
-	/* A dropped control owner queued an auth-session reset (see ble_control.c);
-	 * perform it here on the dispatch thread — resetting the PSA session in the
-	 * BLE disconnect callback would race this loop's open/seal/handshake calls. */
-	if (remappr_ble_control_take_pending_reset()) {
-		remappr_control_auth_reset(&control_auth);
-	}
-#endif
 	n = remappr_ble_control_poll(req, sizeof(req));
 	if (n > 0) {
-		control_dispatch_one(req, n, remappr_ble_control_send);
+		control_dispatch_one(req, n, remappr_ble_control_send,
+				     CTRL_OWNER_BLE);
 	}
 #endif
 }

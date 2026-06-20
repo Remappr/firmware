@@ -99,6 +99,11 @@ int remappr_control_auth_finish(struct remappr_control_auth *s,
 /** @return true once the handshake has established a session key. */
 bool remappr_control_auth_established(const struct remappr_control_auth *s);
 
+/** @return true while a session is in progress or live (AWAIT_FINISH or
+ *  ESTABLISHED) — i.e. a handshake has claimed the session and a foreign
+ *  transport must not tear it down. False when IDLE or FAILED. */
+bool remappr_control_auth_active(const struct remappr_control_auth *s);
+
 /**
  * The peer's 32-byte static public key captured at FINISH, so presence-gated
  * glue can persist it as the new bond. Valid only when established; else NULL.
