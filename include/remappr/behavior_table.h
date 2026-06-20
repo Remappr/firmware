@@ -163,7 +163,11 @@ struct remappr_macro_step {
 struct remappr_macro {
 	const struct remappr_macro_step *steps;
 	uint16_t num_steps;
+	uint8_t  flags;   /* REMAPPR_MACRO_FLAG_* (§17); 0 on legacy v1 tables */
 };
+
+/** Macro flags (TBL_MACRO v2, §17 "macro secrets"). */
+#define REMAPPR_MACRO_FLAG_PRIVATE (1u << 0) /* write-only: never read back over control */
 
 /** Tap-hold decision flavor (§28). */
 enum remappr_th_flavor {

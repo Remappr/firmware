@@ -5,6 +5,7 @@ config REMAPPR_CONTROL
 	bool "Remappr control protocol"
 	depends on REMAPPR
 	select REMAPPR_CONFIG_STORE
+	select REMAPPR_CONFIG_BLOB
 	help
 	  Transport-agnostic request/response dispatch for the app <-> firmware
 	  control path: device info and config read/write/validate/commit/rollback
