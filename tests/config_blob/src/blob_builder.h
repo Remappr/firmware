@@ -211,6 +211,24 @@ static inline void bb_macros_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* MACRO table v2 (§17 macro secrets): each macro header carries a u8 flags + u8
+ * reserved after num_steps. bb_macros_begin_v2(count), then per macro a
+ * bb_macro_begin_v2(num_steps, flags) followed by num_steps × bb_macro_step,
+ * then bb_macros_end. */
+static inline void bb_macros_begin_v2(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_MACRO, 2);
+	bb_put16(b, count);
+}
+
+static inline void bb_macro_begin_v2(struct bb *b, uint16_t num_steps,
+				     uint8_t flags)
+{
+	bb_put16(b, num_steps);
+	bb_put8(b, flags);
+	bb_put8(b, 0); /* reserved */
+}
+
 /* CONDITIONAL table (§44.3): bb_conditionals_begin(count), then bb_conditional
  * per entry, then bb_conditionals_end. Per entry: u8 num_if, u8 then_layer,
  * num_if × u8 if_layer. */

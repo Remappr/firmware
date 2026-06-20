@@ -22,9 +22,14 @@
  *                u16 num_positions, u16 timeout_ms, u8 layer, u8 _pad,
  *                u16 output_behavior_index, num_positions × u16 position
  *   MACRO    : u16 count, then per macro (§43.5):
- *                u16 num_steps, num_steps × { u8 op, u8 _pad, u16 arg }
+ *                v1: u16 num_steps,            num_steps × { u8 op, u8 _pad, u16 arg }
+ *                v2: u16 num_steps, u8 flags, u8 _rsv,
+ *                                              num_steps × { u8 op, u8 _pad, u16 arg }
  *              op = enum remappr_macro_op; arg = HID usage or delay-ms. A
- *              REMAPPR_BH_MACRO record's `tap` indexes this table. Optional.
+ *              REMAPPR_BH_MACRO record's `tap` indexes this table. Optional. The
+ *              v2 per-macro flags byte carries REMAPPR_MACRO_FLAG_PRIVATE (§17):
+ *              a write-only "secret" macro whose step bytes the control read
+ *              path redacts (remappr_config_redact_private_macros).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -36,6 +41,18 @@
 
 #define TBL_VERSION_SUPPORTED 1U
 #define BEHAVIOR_RECORD_LEN   16U
+
+/* TBL_MACRO versions: v1 has no per-macro flags; v2 (§17) adds a u8 flags + u8
+ * reserved to each macro header, right after num_steps. This firmware reads BOTH
+ * (REMAPPR_BLOB_READER_VERSION stays 1 — strictly more capable, no regression).
+ * Forward-compat caveat: firmware built BEFORE v2 rejects a v2 macro table
+ * (ver != 1 -> ERR_TABLE_VER) and fails the whole decode. A producer that emits
+ * private macros for a fleet that may still run pre-v2 firmware must therefore
+ * gate the blob with the header's min_reader_version — which in turn requires
+ * bumping REMAPPR_BLOB_READER_VERSION here so this firmware advertises it can
+ * honor it. (Moot until the TS compiler emits macros at all; see §44/§21.) */
+#define MACRO_TBL_V1 1U
+#define MACRO_TBL_V2 2U
 
 static uint16_t rd_u16(const uint8_t *p)
 {
@@ -146,12 +163,15 @@ static int decode_macros(const uint8_t *buf, size_t len,
 				     &dlen)) {
 		return REMAPPR_CONFIG_OK; /* macros are optional */
 	}
-	if (ver != TBL_VERSION_SUPPORTED) {
+	if (ver != MACRO_TBL_V1 && ver != MACRO_TBL_V2) {
 		return REMAPPR_CONFIG_ERR_TABLE_VER;
 	}
 	if (dlen < 2U) {
 		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 	}
+
+	/* v2 prepends a u8 flags + u8 reserved to each macro header (§17). */
+	const uint32_t mac_hdr = (ver >= MACRO_TBL_V2) ? 4U : 2U;
 
 	count = rd_u16(&data[0]);
 	if (count > pools->macros_cap) {
@@ -160,12 +180,13 @@ static int decode_macros(const uint8_t *buf, size_t len,
 
 	off = 2U;
 	for (uint16_t i = 0; i < count; i++) {
-		if (dlen - off < 2U) {
+		if (dlen - off < mac_hdr) {
 			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 		}
 		uint16_t ns = rd_u16(&data[off]);
+		uint8_t flags = (ver >= MACRO_TBL_V2) ? data[off + 2U] : 0U;
 
-		off += 2U;
+		off += mac_hdr;
 		if ((uint32_t)ns * 4U > dlen - off) {
 			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 		}
@@ -187,10 +208,71 @@ static int decode_macros(const uint8_t *buf, size_t len,
 
 		pools->macros[i].steps = ns > 0U ? steps : NULL;
 		pools->macros[i].num_steps = ns;
+		pools->macros[i].flags = flags;
 	}
 
 	*out_count = count;
 	return REMAPPR_CONFIG_OK;
+}
+
+/* §17 macro secrets: zero, within a chunk of the active blob, the STEP bytes of
+ * every macro flagged PRIVATE in a TBL_MACRO v2 table. @p data holds blob bytes
+ * [@p off, @p off + @p n); structural fields (table/macro headers, num_steps,
+ * flags) are left intact so the host still sees each macro's shape — only the
+ * op/arg secret payload is hidden, so a private macro "can never be read back"
+ * over the control protocol. A no-op when the blob has no macro table or carries
+ * only the legacy v1 (flag-less) table. The blob must already be validated (the
+ * store only hands out validated active bytes); bounds are re-checked defensively. */
+void remappr_config_redact_private_macros(const uint8_t *blob, size_t blob_len,
+					  uint32_t off, uint8_t *data, size_t n)
+{
+	const uint8_t *tbl;
+	uint32_t dlen, p;
+	uint16_t ver, count;
+	uint64_t tbl_off, win_lo, win_hi;
+
+	if (blob == NULL || data == NULL || n == 0U) {
+		return;
+	}
+	if (!remappr_blob_find_table(blob, blob_len, REMAPPR_TBL_MACRO, &ver,
+				     &tbl, &dlen)) {
+		return; /* no macros to hide */
+	}
+	if (ver < MACRO_TBL_V2 || dlen < 2U) {
+		return; /* v1 has no private flag */
+	}
+
+	tbl_off = (uint64_t)(uintptr_t)(tbl - blob); /* payload's blob-absolute offset */
+	win_lo = (uint64_t)off;
+	win_hi = (uint64_t)off + (uint64_t)n;
+
+	count = rd_u16(&tbl[0]);
+	p = 2U;
+	for (uint16_t i = 0; i < count; i++) {
+		if (dlen - p < 4U) {
+			return; /* malformed (a validated blob never reaches here) */
+		}
+		uint16_t ns = rd_u16(&tbl[p]);
+		uint8_t flags = tbl[p + 2U];
+
+		p += 4U;
+		if ((uint32_t)ns * 4U > dlen - p) {
+			return;
+		}
+		if (flags & REMAPPR_MACRO_FLAG_PRIVATE) {
+			/* This macro's step bytes in blob-absolute coordinates, clipped
+			 * to the returned window, mapped back into @p data. */
+			uint64_t a = tbl_off + p;
+			uint64_t b = a + (uint64_t)ns * 4U;
+			uint64_t lo = a > win_lo ? a : win_lo;
+			uint64_t hi = b < win_hi ? b : win_hi;
+
+			for (uint64_t q = lo; q < hi; q++) {
+				data[(size_t)(q - win_lo)] = 0U;
+			}
+		}
+		p += (uint32_t)ns * 4U;
+	}
 }
 
 static int decode_combos(const uint8_t *buf, size_t len,

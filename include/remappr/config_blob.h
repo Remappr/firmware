@@ -205,6 +205,22 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
 				 struct remappr_keymap *out_km);
 
+/* ---- macro secrets redaction (§17) -------------------------------------- */
+
+/**
+ * Zero, in @p data (a chunk of an already-validated blob spanning blob bytes
+ * [@p off, @p off + @p n)), the step bytes of every macro flagged
+ * REMAPPR_MACRO_FLAG_PRIVATE in a TBL_MACRO v2 table — so a write-only macro's
+ * keystroke payload is never returned over the control read path (§17). Macro
+ * structural fields (counts, num_steps, flags) are preserved: the host still
+ * sees a private macro's shape, just not its contents. A no-op when the blob has
+ * no macro table or carries only the legacy v1 (flag-less) table. Safe to call
+ * in place (@p data may alias @p blob): only step bytes are touched, never the
+ * headers the walk reads.
+ */
+void remappr_config_redact_private_macros(const uint8_t *blob, size_t blob_len,
+					  uint32_t off, uint8_t *data, size_t n);
+
 /* ---- per-key RGB decode (§7 per-key RGB, M12.5) -------------------------- */
 
 /*

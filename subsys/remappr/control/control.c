@@ -7,6 +7,7 @@
  */
 
 #include <remappr/control.h>
+#include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
 
 #include <string.h>
 
@@ -198,6 +199,9 @@ static uint8_t h_read_chunk(struct remappr_control *c, const uint8_t *arg,
 		n = (uint16_t)dcap;
 	}
 	memcpy(data, &buf[off], n);
+	/* §17 macro secrets: blank out any private (write-only) macro's step bytes
+	 * in this chunk so a host can overwrite such a macro but never read it back. */
+	remappr_config_redact_private_macros(buf, len, off, data, n);
 	*dlen = n;
 	return REMAPPR_CTRL_OK;
 }
