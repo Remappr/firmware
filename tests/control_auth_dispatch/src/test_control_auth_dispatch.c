@@ -303,6 +303,35 @@ static uint8_t sealed_status(uint8_t cmd, const uint8_t *arg, uint16_t arg_len)
 	return got[2];
 }
 
+/* ---- FINISH bond-policy hooks (slice 4 core seam) -------------------- */
+static uint8_t hook_bond[PK];
+static enum remappr_control_bond_verdict hook_verdict;
+static bool hook_on_bound_called;
+static uint8_t hook_peer[PK];
+
+static enum remappr_control_bond_verdict fake_bond_policy(void *ctx,
+							 uint8_t out[32])
+{
+	ARG_UNUSED(ctx);
+	if (hook_verdict == REMAPPR_CONTROL_BOND_ENFORCE) {
+		memcpy(out, hook_bond, PK);
+	}
+	return hook_verdict;
+}
+
+static void fake_on_bound(void *ctx, const uint8_t peer[32])
+{
+	ARG_UNUSED(ctx);
+	hook_on_bound_called = true;
+	memcpy(hook_peer, peer, PK);
+}
+
+static const struct remappr_control_auth_hooks fake_hooks = {
+	.bond_policy = fake_bond_policy,
+	.on_bound = fake_on_bound,
+	.ctx = NULL,
+};
+
 /* ---- capabilities ---------------------------------------------------- */
 
 ZTEST(control_auth_dispatch, test_capability_bit_reflects_wiring)
@@ -554,6 +583,97 @@ ZTEST(control_auth_dispatch, test_unwired_is_legacy_behavior)
 	zassert_equal(remappr_control_dispatch_sealed(&ctrl, env, sizeof(env),
 						      resp, sizeof(resp)),
 		      0, "sealed dispatch no-op when unwired");
+}
+
+/* ---- FINISH bond gate via injected hooks (slice 4) ------------------- */
+
+/* A bonded device pins the session to the trusted identity: a FINISH carrying
+ * the wrong host key is rejected before any ECDH, and a matching one is not a
+ * (re)bind so on_bound never fires. */
+ZTEST(control_auth_dispatch, test_finish_hook_enforces_bond)
+{
+	uint8_t resp[64];
+	uint8_t wrong[PK];
+
+	setup_all();
+	remappr_control_set_auth(&ctrl, &dev);
+	host_make(&h);
+
+	memcpy(hook_bond, h.pub, PK);
+	hook_verdict = REMAPPR_CONTROL_BOND_ENFORCE;
+	hook_on_bound_called = false;
+	remappr_control_set_auth_hooks(&ctrl, &fake_hooks);
+
+	/* Matching bonded key -> established, and NOT counted as a TOFU bind. */
+	req(REMAPPR_CMD_CONTROL_AUTH_BEGIN, NULL, 0, resp, sizeof(resp));
+	req(REMAPPR_CMD_CONTROL_AUTH_FINISH, h.pub, PK, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "matching bonded key -> OK");
+	zassert_true(remappr_control_auth_established(&dev), "established");
+	zassert_false(hook_on_bound_called, "enforced finish is not a TOFU bind");
+
+	/* Wrong key against the enforced bond -> ERR_AUTH (bond check before ECDH). */
+	remappr_control_auth_reset(&dev);
+	memcpy(wrong, h.pub, PK);
+	wrong[0] ^= 0xFF;
+	req(REMAPPR_CMD_CONTROL_AUTH_BEGIN, NULL, 0, resp, sizeof(resp));
+	req(REMAPPR_CMD_CONTROL_AUTH_FINISH, wrong, PK, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_AUTH, "wrong key vs bond -> ERR_AUTH");
+	zassert_false(remappr_control_auth_established(&dev), "not established");
+
+	remappr_control_set_auth_hooks(&ctrl, NULL);
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* A TOFU verdict (no bond yet, or a presence-authorized rebind) establishes
+ * against any key and hands the captured peer to on_bound to persist. */
+ZTEST(control_auth_dispatch, test_finish_hook_tofu_calls_on_bound)
+{
+	uint8_t resp[64];
+
+	setup_all();
+	remappr_control_set_auth(&ctrl, &dev);
+	host_make(&h);
+
+	hook_verdict = REMAPPR_CONTROL_BOND_TOFU;
+	hook_on_bound_called = false;
+	remappr_control_set_auth_hooks(&ctrl, &fake_hooks);
+
+	req(REMAPPR_CMD_CONTROL_AUTH_BEGIN, NULL, 0, resp, sizeof(resp));
+	req(REMAPPR_CMD_CONTROL_AUTH_FINISH, h.pub, PK, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "tofu finish OK");
+	zassert_true(remappr_control_auth_established(&dev), "established");
+	zassert_true(hook_on_bound_called, "on_bound fired for a TOFU bind");
+	zassert_mem_equal(hook_peer, h.pub, PK, "on_bound got the captured peer key");
+
+	remappr_control_set_auth_hooks(&ctrl, NULL);
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* A DENY verdict (e.g. the bond store can't be read) fails the gate CLOSED: the
+ * handshake is refused outright rather than downgraded to accept-any-host. */
+ZTEST(control_auth_dispatch, test_finish_hook_deny_fails_closed)
+{
+	uint8_t resp[64];
+
+	setup_all();
+	remappr_control_set_auth(&ctrl, &dev);
+	host_make(&h);
+
+	hook_verdict = REMAPPR_CONTROL_BOND_DENY;
+	hook_on_bound_called = false;
+	remappr_control_set_auth_hooks(&ctrl, &fake_hooks);
+
+	req(REMAPPR_CMD_CONTROL_AUTH_BEGIN, NULL, 0, resp, sizeof(resp));
+	req(REMAPPR_CMD_CONTROL_AUTH_FINISH, h.pub, PK, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_AUTH, "deny -> ERR_AUTH");
+	zassert_false(remappr_control_auth_established(&dev), "not established");
+	zassert_false(hook_on_bound_called, "no bind on a denied handshake");
+
+	remappr_control_set_auth_hooks(&ctrl, NULL);
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
 }
 
 ZTEST_SUITE(control_auth_dispatch, NULL, NULL, NULL, NULL, NULL);

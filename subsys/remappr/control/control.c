@@ -105,6 +105,12 @@ void remappr_control_set_auth(struct remappr_control *c,
 {
 	c->auth = auth;
 }
+
+void remappr_control_set_auth_hooks(struct remappr_control *c,
+				    const struct remappr_control_auth_hooks *hooks)
+{
+	c->auth_hooks = hooks;
+}
 #endif
 
 /* Handlers write payload into `data` (capacity dcap), returning data length via
@@ -391,10 +397,19 @@ static uint8_t h_auth_begin(struct remappr_control *c, uint8_t *data,
 	return REMAPPR_CTRL_OK;
 }
 
+/* The hooks pass 32-byte key buffers as literal uint8_t[32] (control.h stays
+ * free of <psa/crypto.h>); keep that in lockstep with the real key length. */
+_Static_assert(REMAPPR_CTRL_AUTH_PUBKEY_LEN == 32U,
+	       "control_auth_hooks key buffers are hard-coded to 32 bytes");
+
 /* CONTROL_AUTH_FINISH: complete the handshake with the host's 32-byte static
- * public key, deriving the session key. expected_bond is NULL here (first-
- * contact / TOFU); the bond store and physical-presence bootstrap that pin the
- * accepted identity are later glue layers (§19). Reachable in the clear. */
+ * public key, deriving the session key. The session is pinned to the bonded
+ * identity via the injected hooks (auth_hooks->bond_policy): a bonded device
+ * rejects a FINISH that carries the wrong host key (ENFORCE), and refuses
+ * outright when the bond store cannot be read (DENY) rather than downgrading to
+ * accept-any-host. With no hooks wired it is first-contact TOFU. On a TOFU
+ * establish the new peer is persisted via on_bound (NVS + the presence window
+ * live in glue, not here). Reachable in the clear. */
 static uint8_t h_auth_finish(struct remappr_control *c, const uint8_t *arg,
 			     uint16_t arg_len)
 {
@@ -405,8 +420,33 @@ static uint8_t h_auth_finish(struct remappr_control *c, const uint8_t *arg,
 		return REMAPPR_CTRL_ERR_ARG;
 	}
 
-	switch (remappr_control_auth_finish(c->auth, arg, NULL)) {
-	case REMAPPR_CTRL_AUTH_OK:     return REMAPPR_CTRL_OK;
+	const uint8_t *expected = NULL;
+	uint8_t bond[REMAPPR_CTRL_AUTH_PUBKEY_LEN];
+	bool tofu = true;
+
+	if (c->auth_hooks != NULL && c->auth_hooks->bond_policy != NULL) {
+		switch (c->auth_hooks->bond_policy(c->auth_hooks->ctx, bond)) {
+		case REMAPPR_CONTROL_BOND_ENFORCE:
+			expected = bond;
+			tofu = false;
+			break;
+		case REMAPPR_CONTROL_BOND_DENY:
+			return REMAPPR_CTRL_ERR_AUTH; /* fail closed */
+		case REMAPPR_CONTROL_BOND_TOFU:
+		default:
+			break; /* expected = NULL, tofu = true */
+		}
+	}
+
+	switch (remappr_control_auth_finish(c->auth, arg, expected)) {
+	case REMAPPR_CTRL_AUTH_OK:
+		if (tofu && c->auth_hooks != NULL &&
+		    c->auth_hooks->on_bound != NULL) {
+			c->auth_hooks->on_bound(
+				c->auth_hooks->ctx,
+				remappr_control_auth_peer_pub(c->auth));
+		}
+		return REMAPPR_CTRL_OK;
 	case REMAPPR_CTRL_AUTH_EAUTH:  return REMAPPR_CTRL_ERR_AUTH;
 	case REMAPPR_CTRL_AUTH_EINVAL: return REMAPPR_CTRL_ERR_ARG;
 	default:                       return REMAPPR_CTRL_ERR_STATE;

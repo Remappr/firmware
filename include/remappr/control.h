@@ -227,6 +227,11 @@ struct remappr_control {
 	 * through remappr_control_dispatch_sealed() (a possession-proven envelope)
 	 * and a plaintext mutating verb reports ERR_AUTH. Reads stay open. */
 	struct remappr_control_auth *auth;
+
+	/* Optional FINISH bond policy (§19). NULL => first-contact TOFU (the pre-
+	 * glue behavior); when wired the core pins the session to the bonded host
+	 * identity. See struct remappr_control_auth_hooks. */
+	const struct remappr_control_auth_hooks *auth_hooks;
 #endif
 };
 
@@ -286,6 +291,52 @@ void remappr_control_set_diag_source(struct remappr_control *c,
  */
 void remappr_control_set_auth(struct remappr_control *c,
 			      struct remappr_control_auth *auth);
+
+/*
+ * Transport frame tag (host<->device) marking a SEALED control envelope, so one
+ * report stream carries both plaintext frames (byte 0 = command id, 0x01..0x7F)
+ * and sealed envelopes. 0xE1 collides with neither a command id nor the
+ * transport event tag (0xE0): a transport strips it and routes the rest to
+ * remappr_control_dispatch_sealed(), and prepends it to a sealed reply.
+ * Plaintext frames carry no tag.
+ */
+#define REMAPPR_CONTROL_SEALED_TAG 0xE1U
+
+/* FINISH bond-policy verdict the hook returns per handshake. */
+enum remappr_control_bond_verdict {
+	REMAPPR_CONTROL_BOND_TOFU = 0, /* allow a first-contact/rebind bind (out unused) */
+	REMAPPR_CONTROL_BOND_ENFORCE,  /* require the presented key to equal @p out      */
+	REMAPPR_CONTROL_BOND_DENY,     /* refuse the handshake (e.g. bond unreadable)     */
+};
+
+/**
+ * FINISH bond policy (§19). The pure core derives the session against whatever
+ * host key FINISH carries, so a bonded device MUST pin that key to the trusted
+ * identity — otherwise any host could establish a working session and seal
+ * mutating verbs. The pin (the stored bond) and its presence-gated override live
+ * in NVS/uptime glue, not the core, so the core defers to these hooks. With no
+ * hooks wired the handshake is first-contact TOFU.
+ */
+struct remappr_control_auth_hooks {
+	/* Per-FINISH verdict: ENFORCE (fill @p out, 32 B, with the bonded host key
+	 * the presented key must match), TOFU (allow a bind — no bond stored, or a
+	 * presence-authorized rebind), or DENY (refuse: e.g. the bond store cannot be
+	 * read, so the gate fails closed instead of downgrading to TOFU). */
+	enum remappr_control_bond_verdict (*bond_policy)(void *ctx, uint8_t out[32]);
+	/* Called only after a TOFU FINISH establishes a session: persist @p peer
+	 * (32 B) as the new bond. The glue must also spend the presence window here
+	 * regardless of whether persistence succeeds (one rebind per window). */
+	void (*on_bound)(void *ctx, const uint8_t peer[32]);
+	void *ctx;
+};
+
+/**
+ * Wire the FINISH bond policy above into the control core. @p hooks must outlive
+ * the core. Pass NULL to revert to first-contact TOFU. Needs an auth session
+ * (remappr_control_set_auth) to have any effect.
+ */
+void remappr_control_set_auth_hooks(struct remappr_control *c,
+				    const struct remappr_control_auth_hooks *hooks);
 
 /**
  * Plaintext dispatch entry for an auth-aware transport: identical to
