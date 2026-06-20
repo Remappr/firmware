@@ -541,6 +541,58 @@ ZTEST(control_auth_dispatch, test_sealed_wrong_private_key_rejected)
 	teardown_host(&h);
 }
 
+/* A sealed reply too large to seal into the transport frame must come back as a
+ * sealed ERR_ARG, not a silent zero-length drop, so the host learns to retry
+ * with a smaller request instead of hanging (§19 review finding). Drive it with
+ * a sealed READ_CONFIG_CHUNK whose reply cannot fit a deliberately tight reply
+ * cap (the minimum that still holds an error frame). */
+ZTEST(control_auth_dispatch, test_sealed_oversized_reply_errors_not_silent)
+{
+	struct bb b;
+	uint8_t inner[10];
+	uint8_t env[64];
+	uint8_t resp[64];
+	uint8_t got[64];
+
+	setup_all();
+	do_handshake();
+
+	/* Commit a config so READ_CONFIG_CHUNK has active bytes to return. */
+	build_blob(&b, 1);
+	zassert_equal(sealed_status(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0),
+		      REMAPPR_CTRL_OK);
+	zassert_equal(sealed_status(REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf,
+				    (uint16_t)b.len), REMAPPR_CTRL_OK);
+	zassert_equal(sealed_status(REMAPPR_CMD_VALIDATE_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK);
+	zassert_equal(sealed_status(REMAPPR_CMD_COMMIT_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK);
+
+	/* Sealed READ_CONFIG_CHUNK: off = 0, want = 64. */
+	inner[0] = REMAPPR_CMD_READ_CONFIG_CHUNK;
+	inner[1] = 0x42;
+	inner[2] = 6; inner[3] = 0;                       /* arg_len = 6 */
+	inner[4] = 0; inner[5] = 0; inner[6] = 0; inner[7] = 0; /* off = 0 */
+	inner[8] = 64; inner[9] = 0;                      /* want = 64 */
+
+	size_t env_len = host_seal(&h, inner, sizeof(inner), env, sizeof(env));
+	/* Tightest reply cap that can still hold a sealed error frame: any non-empty
+	 * read reply needs more, so the seal fails and the error path is exercised. */
+	size_t cap = REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD + REMAPPR_CONTROL_RESP_HDR_LEN;
+	size_t rlen = remappr_control_dispatch_sealed(&ctrl, env, env_len, resp, cap);
+
+	zassert_equal(rlen, cap, "oversized sealed reply -> a sealed error, not silence");
+
+	size_t ilen = host_open_resp(resp, rlen, got, sizeof(got));
+
+	zassert_equal(ilen, (size_t)REMAPPR_CONTROL_RESP_HDR_LEN, "error frame opens");
+	zassert_equal(got[0], REMAPPR_CMD_READ_CONFIG_CHUNK, "echoes the inner cmd");
+	zassert_equal(got[2], REMAPPR_CTRL_ERR_ARG, "oversized read -> sealed ERR_ARG");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
 /* ---- handshake arg validation ---------------------------------------- */
 
 ZTEST(control_auth_dispatch, test_finish_rejects_bad_pubkey_len)
