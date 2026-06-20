@@ -156,6 +156,28 @@ bool remappr_control_auth_active(const struct remappr_control_auth *s)
 			     s->state == REMAPPR_CTRL_AUTH_ESTABLISHED);
 }
 
+bool remappr_ctrl_owner_guard_blocks(const void *owner, const void *token,
+				     bool active, bool is_handshake)
+{
+	/* Block only a handshake that would reset a live session owned by some
+	 * OTHER transport; everything else (idle session, the owner's own
+	 * handshake, any non-handshake frame) passes. */
+	return is_handshake && active && owner != NULL && owner != token;
+}
+
+const void *remappr_ctrl_owner_after_dispatch(const void *owner,
+					      const void *token, bool active,
+					      bool is_handshake)
+{
+	if (!active) {
+		return NULL; /* IDLE/FAILED: the session is unclaimed again */
+	}
+	if (is_handshake) {
+		return token; /* a handshake claims the session for its transport */
+	}
+	return owner; /* a non-handshake frame never (re)claims ownership */
+}
+
 const uint8_t *remappr_control_auth_peer_pub(const struct remappr_control_auth *s)
 {
 	if (!remappr_control_auth_established(s)) {

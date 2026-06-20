@@ -698,8 +698,9 @@ static void control_dispatch_one(const uint8_t *req, int n,
 			     (req[0] == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
 			      req[0] == REMAPPR_CMD_CONTROL_AUTH_FINISH));
 
-	if (is_handshake && remappr_control_auth_active(&control_auth) &&
-	    ctrl_session_owner != NULL && ctrl_session_owner != owner_token) {
+	if (remappr_ctrl_owner_guard_blocks(
+		    ctrl_session_owner, owner_token,
+		    remappr_control_auth_active(&control_auth), is_handshake)) {
 		resp[0] = req[0];
 		resp[1] = (n >= 2) ? req[1] : 0U;
 		resp[2] = REMAPPR_CTRL_ERR_AUTH;
@@ -744,13 +745,9 @@ static void control_dispatch_one(const uint8_t *req, int n,
 	 * transport; any path that left the session inactive (IDLE/FAILED) releases
 	 * it so another transport may claim. A foreign read/sealed frame never
 	 * claims — only a handshake does. */
-	if (remappr_control_auth_active(&control_auth)) {
-		if (is_handshake) {
-			ctrl_session_owner = owner_token;
-		}
-	} else {
-		ctrl_session_owner = NULL;
-	}
+	ctrl_session_owner = remappr_ctrl_owner_after_dispatch(
+		ctrl_session_owner, owner_token,
+		remappr_control_auth_active(&control_auth), is_handshake);
 #endif
 
 	if (rlen > 0U) {
