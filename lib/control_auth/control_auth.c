@@ -150,6 +150,12 @@ bool remappr_control_auth_established(const struct remappr_control_auth *s)
 	return s != NULL && s->state == REMAPPR_CTRL_AUTH_ESTABLISHED;
 }
 
+bool remappr_control_auth_active(const struct remappr_control_auth *s)
+{
+	return s != NULL && (s->state == REMAPPR_CTRL_AUTH_AWAIT_FINISH ||
+			     s->state == REMAPPR_CTRL_AUTH_ESTABLISHED);
+}
+
 const uint8_t *remappr_control_auth_peer_pub(const struct remappr_control_auth *s)
 {
 	if (!remappr_control_auth_established(s)) {
