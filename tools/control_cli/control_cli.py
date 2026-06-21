@@ -21,6 +21,8 @@ Usage:
 """
 
 import argparse
+import os
+import select
 import struct
 import sys
 
@@ -90,22 +92,82 @@ class ControlError(Exception):
     pass
 
 
-def find_control_path(vid: int, pid: int) -> str:
-    """Return the hidraw path of the vendor (0xFF00) control interface."""
+def find_control_path(vid: int, pid: int):
+    """Return the hidapi path of the vendor (0xFF00) control interface, or None
+    if hidapi did not surface a usage page (some Linux/libusb builds report 0)."""
     for d in hid.enumerate(vid, pid):
         if d.get("usage_page") == CONTROL_USAGE_PAGE:
             return d["path"]
+    return None
+
+
+def find_control_hidraw(vid: int, pid: int):
+    """Linux fallback: scan /sys/class/hidraw for the interface whose report
+    descriptor declares the vendor usage page (0x06 0x00 0xFF) on this vid:pid.
+    Returns '/dev/hidrawN' or None. Needed because some hidapi builds report
+    usage_page 0 for every interface, so find_control_path() can't match."""
+    want = f":{vid:08X}:{pid:08X}".upper()
+    base = "/sys/class/hidraw"
+    if not os.path.isdir(base):
+        return None
+    for name in sorted(os.listdir(base)):
+        dev = os.path.join(base, name, "device")
+        try:
+            # uevent HID_ID looks like HID_ID=0003:00001209:00000002
+            with open(os.path.join(dev, "uevent")) as f:
+                if want not in f.read().upper():
+                    continue
+            with open(os.path.join(dev, "report_descriptor"), "rb") as f:
+                desc = f.read()
+        except OSError:
+            continue
+        if desc[:3] == b"\x06\x00\xff":  # Usage Page (Vendor 0xFF00)
+            return f"/dev/{name}"
+    return None
+
+
+class _RawHid:
+    """Minimal Linux /dev/hidraw backend (read/write/close) mirroring the hidapi
+    device API the rest of this tool uses. Used when hidapi can't match the
+    control interface by usage page."""
+
+    def __init__(self, path: str):
+        self._fd = os.open(path, os.O_RDWR)
+
+    def write(self, data: bytes) -> int:
+        return os.write(self._fd, bytes(data))
+
+    def read(self, size: int, timeout_ms: int = 1000) -> bytes:
+        r, _, _ = select.select([self._fd], [], [], timeout_ms / 1000.0)
+        if not r:
+            return b""
+        return os.read(self._fd, size)
+
+    def close(self) -> None:
+        os.close(self._fd)
+
+
+def _open_backend(vid: int, pid: int, hidraw: str = None):
+    if hidraw:
+        return _RawHid(hidraw)
+    path = find_control_path(vid, pid)
+    if path is not None:
+        dev = hid.device()
+        dev.open_path(path)
+        return dev
+    raw = find_control_hidraw(vid, pid)
+    if raw is not None:
+        return _RawHid(raw)
     raise ControlError(
         f"no control interface (usage page 0x{CONTROL_USAGE_PAGE:04x}) on "
-        f"{vid:04x}:{pid:04x} — is the node plugged in and running "
-        "CONFIG_REMAPPR_CONTROL_USB?"
+        f"{vid:04x}:{pid:04x} — is it plugged in and running "
+        "CONFIG_REMAPPR_CONTROL_USB? (try --hidraw /dev/hidrawN)"
     )
 
 
 class Control:
-    def __init__(self, vid: int, pid: int):
-        self._dev = hid.device()
-        self._dev.open_path(find_control_path(vid, pid))
+    def __init__(self, vid: int, pid: int, hidraw: str = None):
+        self._dev = _open_backend(vid, pid, hidraw)
         self._seq = 0
         self._rid = 0  # UCH request_id (universal frames)
 
@@ -360,6 +422,8 @@ def main() -> int:
     p.add_argument("--vid", type=lambda x: int(x, 0), default=REMAPPR_VID)
     p.add_argument("--pid", type=lambda x: int(x, 0), default=None,
                    help="USB PID (default: 0x0001 node, 0x0002 dongle for relay verbs)")
+    p.add_argument("--hidraw", default=None,
+                   help="force a /dev/hidrawN control interface (skip auto-detect)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info", help="GET_DEVICE_INFO")
     sub.add_parser("schema", help="GET_SCHEMA_VERSION")
@@ -383,7 +447,7 @@ def main() -> int:
         pid = DONGLE_PID if args.cmd in relay_cmds else KEYBOARD_PID
 
     try:
-        with Control(args.vid, pid) as ctrl:
+        with Control(args.vid, pid, args.hidraw) as ctrl:
             if args.cmd == "info":
                 cmd_info(ctrl)
             elif args.cmd == "schema":
