@@ -278,12 +278,17 @@ int remappr_radio_init(void)
 		.device_type = REMAPPR_RADIO_DEV_KEYBOARD,
 		.proto_min = REMAPPR_RADIO_PROTO_VERSION,
 		.proto_max = REMAPPR_RADIO_PROTO_VERSION,
-		/* LOCAL backend = 2 Mbps-class radio: the §15 4 kHz cap. */
+		/* LOCAL backend = 2 Mbps-class radio: 250 µs ticks (§15 4 kHz tick
+		 * cap), 8 ms beacon period. kbd_every=4 → a keyboard slot every
+		 * 1 ms = 1000 Hz report rate, matching the dongle's Full-Speed USB
+		 * 1 kHz polling ceiling (the radio, not USB, was the prior 500 Hz
+		 * limit at kbd_every=8). nRF52840 USB is Full-Speed, so 1 kHz is the
+		 * host-visible max; >1 kHz needs a High-Speed-USB MCU. */
 		.tdma = {
 			.tick_us = 250,
 			.ticks = 32,
-			.kbd_every = 8,
-			.kbd_phase = 6,
+			.kbd_every = 4,
+			.kbd_phase = 2,
 		},
 	};
 
