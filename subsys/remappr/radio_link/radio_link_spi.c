@@ -2,7 +2,7 @@
  * Remappr radio_link service — SPI backend (plan §13/§14, M7.5b): the split-tier
  * glue that drives the radio coprocessor over the framed SPI link v2.
  *
- * Unlike the LOCAL backend (backend_local.c), the device link core does NOT run
+ * Unlike the LOCAL backend (phy_esb_dev.c), the device link core does NOT run
  * here. On the split tier the coprocessor owns the whole radio_link core, the
  * §17 crypto and the bonds (§13); this file is a thin shim that implements the
  * same remappr/radio.h output API by translating it into high-level SPI link
@@ -16,7 +16,7 @@
  * the stored LTK after any reset, so a RESET_NOTIFY here just re-issues
  * SET_MODE_2G4 + SESSION_RESUME and the link returns within a few ms (§14).
  *
- * SPI transfer sizing is a bring-up compromise (like backend_local's PRX/PTX
+ * SPI transfer sizing is a bring-up compromise (like phy_esb_dev's PRX/PTX
  * flip): every transfer is a fixed REMAPPR_SPI_LINK_FRAME_MAX block, NOP-padded.
  * It wastes bus bytes but needs no length pre-exchange; revisit at the bench.
  *

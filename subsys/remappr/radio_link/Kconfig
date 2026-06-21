@@ -41,3 +41,31 @@ module-str = Remappr radio link
 source "subsys/logging/Kconfig.template.log_config"
 
 endif # REMAPPR_RADIO_LINK_SVC
+
+# Radio PHY-HAL backend selection (include/remappr/radio_phy.h). OUTSIDE the
+# REMAPPR_RADIO_LINK_SVC guard on purpose: the dongle is REMAPPR_DONGLE_HUB
+# (not LINK_SVC/LOCAL) and must see these too. This file is rsource'd globally
+# from the top-level Kconfig, so one definition serves both builds.
+#
+# These are plain bools (not a `choice`) so the ESB backend simply FOLLOWS the
+# board's existing CONFIG_ESB via `default y if ESB`. A `choice` that
+# `select`ed ESB broke native_sim logic tests (they enable DONGLE_HUB without a
+# Nordic radio, so selecting ESB y-selected NRFX_GPPI with unmet HAS_NRFX). New
+# radios add a sibling `config REMAPPR_RADIO_PHY_<chip>` with its own
+# `default y if <driver>`; when 2+ real PHYs can coexist, wrap them in a choice.
+config REMAPPR_RADIO_PHY_ESB
+	bool "Radio PHY-HAL: Nordic Enhanced ShockBurst (ESB) backend"
+	default y if ESB
+	help
+	  Bind remappr_phy_dev / remappr_phy_hub to the in-process ESB backend
+	  (the only HW-proven PHY today). Follows the board's CONFIG_ESB, so no
+	  board .conf edits are needed; off automatically where ESB is absent
+	  (e.g. native_sim).
+
+config REMAPPR_RADIO_PHY_MOCK
+	bool "Radio PHY-HAL: native_sim loopback (template)"
+	depends on BOARD_NATIVE_SIM
+	help
+	  Software loopback PHY (subsys/remappr/radio_link/phy_mock.c), the
+	  drop-in template for a new backend. tests/radio_phy compiles it
+	  directly, so this need not be set for the conformance suite.

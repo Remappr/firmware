@@ -17,7 +17,7 @@
 #include <remappr/radio_link.h>
 #include <remappr/hid_report.h>
 
-#include "backend.h"
+#include <remappr/radio_phy.h>
 
 #include <string.h>
 
@@ -147,8 +147,8 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 	}
 
 	if (acts & REMAPPR_LINK_ACT_TX) {
-		err = remappr_radio_backend_tx(out->tx_pipe, out->tx_channel,
-					       out->tx, out->tx_len);
+		err = remappr_phy_dev.tx(out->tx_pipe, out->tx_channel,
+					 out->tx, out->tx_len);
 		if (err) {
 			LOG_WRN("TX failed (%d)", err);
 		}
@@ -158,7 +158,7 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		if (err) {
 			LOG_ERR("Bond store failed (%d)", err);
 		}
-		err = remappr_radio_backend_set_bond(&out->bond.link);
+		err = remappr_phy_dev.set_bond(&out->bond.link);
 		if (err) {
 			LOG_ERR("Bond address program failed (%d)", err);
 		}
@@ -172,7 +172,7 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		LOG_INF("Link state: %d", s);
 	}
 	if (acts & REMAPPR_LINK_ACT_LISTEN) {
-		err = remappr_radio_backend_listen(out->listen_channel);
+		err = remappr_phy_dev.listen(out->listen_channel);
 		if (err) {
 			LOG_WRN("Retune failed (%d)", err);
 		}
@@ -303,12 +303,12 @@ int remappr_radio_init(void)
 		(void)remappr_link_pair_start(&link, true);
 	}
 
-	err = remappr_radio_backend_init(backend_rx);
+	err = remappr_phy_dev.init(backend_rx);
 	if (err) {
 		return err;
 	}
 	if (ctx.found) {
-		err = remappr_radio_backend_set_bond(&bond.link);
+		err = remappr_phy_dev.set_bond(&bond.link);
 		if (err) {
 			return err;
 		}
