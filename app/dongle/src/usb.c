@@ -18,6 +18,9 @@
 
 #include <remappr/hid_report.h>
 #include <remappr/usbd.h>
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#include <remappr/control_usb.h> /* RUCP §6 host control leg */
+#endif
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
@@ -310,6 +313,16 @@ int remappr_dongle_usb_init(void)
 
 		iface_dev[i] = ifaces[i].dev;
 	}
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	/* Register the RUCP §6 control interface on the SAME usbd device, before it
+	 * is brought up below (the shared core enumerates every registered HID). */
+	err = remappr_control_usb_init();
+	if (err) {
+		LOG_ERR("Control HID register failed (%d)", err);
+		return err;
+	}
+#endif
 
 	usbd_ctx = remappr_usbd_init_device(usbd_msg_cb);
 	if (usbd_ctx == NULL) {

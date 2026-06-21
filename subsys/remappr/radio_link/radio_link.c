@@ -41,6 +41,7 @@ enum evt_type {
 	EVT_CONSUMER,
 	EVT_SYSTEM,
 	EVT_PAIR,
+	EVT_CTRL_TX,
 };
 
 struct evt {
@@ -57,6 +58,15 @@ struct evt {
 };
 
 K_MSGQ_DEFINE(evt_q, sizeof(struct evt), 16, 4);
+
+/* Inbound control frames (RUCP §6 relay), service thread -> dispatch loop. One
+ * decrypted 0xE2 frame per slot; the dispatch loop drains via poll_ctrl(). */
+struct ctrl_frame {
+	uint8_t len;
+	uint8_t data[REMAPPR_RADIO_CTRL_MAX];
+};
+
+K_MSGQ_DEFINE(ctrl_rx_q, sizeof(struct ctrl_frame), 4, 4);
 
 static struct remappr_link link; /* service-thread-owned */
 static atomic_t link_ready;
@@ -177,6 +187,18 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 			LOG_WRN("Retune failed (%d)", err);
 		}
 	}
+	if (acts & REMAPPR_LINK_ACT_CTRL_RX) {
+		/* A decrypted app->node control frame (RUCP §6): hand it to the
+		 * dispatch loop, which answers via remappr_radio_send_ctrl_reply(). */
+		struct ctrl_frame f = { .len = out->ctrl_len };
+
+		if (out->ctrl_len <= sizeof(f.data)) {
+			memcpy(f.data, out->ctrl, out->ctrl_len);
+			if (k_msgq_put(&ctrl_rx_q, &f, K_NO_WAIT) != 0) {
+				LOG_WRN("Control RX queue full, frame dropped");
+			}
+		}
+	}
 }
 
 /* ---- service thread ----------------------------------------------------------------- */
@@ -216,6 +238,18 @@ static void handle_event(const struct evt *e)
 	case EVT_PAIR:
 		(void)remappr_link_pair_start(&link, e->u.arm);
 		return;
+	case EVT_CTRL_TX: {
+		/* Seal the dispatch loop's 0xE2 reply as a CTRL uplink (RUCP §6). */
+		int acts = remappr_link_send_ctrl(&link, e->u.data, e->len,
+						  now_us(), &out);
+
+		if (acts < 0) {
+			LOG_WRN("Control reply seal failed (%d)", acts);
+			return;
+		}
+		execute_actions(acts, &out);
+		return;
+	}
 	default:
 		return;
 	}
@@ -398,5 +432,30 @@ int remappr_radio_input_system(uint8_t usage)
 {
 	struct evt e = { .type = EVT_SYSTEM, .u.system = usage };
 
+	return queue_evt(&e);
+}
+
+int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap)
+{
+	struct ctrl_frame f;
+
+	if (buf == NULL || k_msgq_get(&ctrl_rx_q, &f, K_NO_WAIT) != 0) {
+		return 0;
+	}
+	if (f.len > cap) {
+		return -ENOMEM;
+	}
+	memcpy(buf, f.data, f.len);
+	return f.len;
+}
+
+int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
+{
+	struct evt e = { .type = EVT_CTRL_TX, .len = (uint8_t)len };
+
+	if (frame == NULL || len == 0U || len > sizeof(e.u.data)) {
+		return -EINVAL;
+	}
+	memcpy(e.u.data, frame, len);
 	return queue_evt(&e);
 }

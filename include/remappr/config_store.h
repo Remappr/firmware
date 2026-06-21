@@ -93,6 +93,30 @@ remappr_config_store_active_index(const struct remappr_config_store *s)
 	return s->active_slot;
 }
 
+/** Largest blob the store accepts (the scratch buffer size). The host reads this
+ *  via GET_LIMITS (§7.4) so it never has to assume a max config size. */
+static inline size_t
+remappr_config_store_capacity(const struct remappr_config_store *s)
+{
+	return s->scratch_cap;
+}
+
+/** True while a staging session is open (BEGIN issued, no COMMIT/ROLLBACK yet). */
+static inline bool
+remappr_config_store_staging(const struct remappr_config_store *s)
+{
+	return s->staging;
+}
+
+/** Bytes appended to the staging slot so far (valid only while staging). Lets a
+ *  host resume an interrupted multi-chunk write from this offset (QUERY_STAGE_OFFSET,
+ *  §7.6). */
+static inline size_t
+remappr_config_store_stage_offset(const struct remappr_config_store *s)
+{
+	return s->stage_off;
+}
+
 /**
  * Point @p buf/@p len at the active blob (held in scratch). Valid until the
  * next commit/rollback. Returns ERR_NO_ACTIVE if there is no active config.
@@ -123,6 +147,16 @@ int remappr_config_store_validate_staged(struct remappr_config_store *s);
 
 /** Abort staging; the active slot is unchanged. */
 int remappr_config_store_rollback(struct remappr_config_store *s);
+
+/**
+ * Copy the first @p cap bytes of the in-progress staged blob's header into
+ * @p out (GET_CONFIG_METADATA staged path, §7.6). Requires an open staging
+ * session with at least @p cap bytes already written; otherwise nothing is read.
+ * @return REMAPPR_STORE_OK, ERR_STATE (not staging / too few bytes staged), or
+ *         ERR_IO on a backend read failure.
+ */
+int remappr_config_store_staged_header(struct remappr_config_store *s,
+				       uint8_t *out, size_t cap);
 
 /*
  * Zephyr flash_map backend (config_a / config_b partitions), provided by

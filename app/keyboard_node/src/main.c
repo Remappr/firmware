@@ -453,6 +453,7 @@ static void rgb_apply_from_store(void)
 #if defined(REMAPPR_HAVE_CONTROL)
 
 #include <remappr/control.h>
+#include <remappr/capabilities.h> /* board hw-caps for the universal GET_PERSONALITY_MAP */
 #include <remappr/control_usb.h> /* event-frame constants, shared by all transports */
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
 #include <remappr/control_auth.h> /* §19 session, bond store, rebind window */
@@ -485,14 +486,20 @@ static struct remappr_control_auth control_auth;
  * new handshake. NULL = no owner (session idle), so any transport may claim it. */
 static const char ctrl_owner_usb_tag;
 static const char ctrl_owner_ble_tag;
+static const char ctrl_owner_radio_tag;
 #define CTRL_OWNER_USB (&ctrl_owner_usb_tag)
 #define CTRL_OWNER_BLE (&ctrl_owner_ble_tag)
+/* One token for all host-via-dongle control traffic (§6.4): a node reached
+ * through the dongle sees exactly one session, since per-(origin,target) token
+ * minting belongs on the DONGLE — the node IS the single endpoint here. */
+#define CTRL_OWNER_RADIO (&ctrl_owner_radio_tag)
 static const void *ctrl_session_owner;
 #else
 /* No auth: the owner guard is compiled out, but the transports still pass a
  * token to control_dispatch_one, so give the macros a harmless value. */
 #define CTRL_OWNER_USB NULL
 #define CTRL_OWNER_BLE NULL
+#define CTRL_OWNER_RADIO NULL
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH_SVC)
@@ -633,15 +640,49 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
  * already initialized by load_stored_config(); the USB interface must be
  * registered before remappr_hid_init() enables the shared usbd device (the BLE
  * GATT service is static, so it needs no setup here). */
+/* Hardware-capability bitmask from the compiled feature set, for the universal
+ * GET_PERSONALITY_MAP (RUCP §7.2). Mirrors the boot path's kb_boot_caps() bit
+ * logic but lives in the control block so it is available regardless of
+ * CONFIG_REMAPPR_BOOT_SEQUENCE (kb_boot_caps is compiled only under that option). */
+static uint32_t kb_caps_bits(void)
+{
+	uint32_t bits = REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX;
+
+#if defined(CONFIG_REMAPPR_HID)
+	bits |= REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID;
+#endif
+#if defined(CONFIG_REMAPPR_BLE)
+	bits |= REMAPPR_CAP_BLE;
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	bits |= REMAPPR_CAP_RADIO_2G4;
+#endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	bits |= REMAPPR_CAP_RGB;
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	bits |= REMAPPR_CAP_FLASH_STORAGE;
+#endif
+	return bits;
+}
+
 static void control_setup(void)
 {
-	static const struct remappr_device_info info = {
+	/* Non-const so the universal GET_PERSONALITY_MAP (RUCP §7.2) can report this
+	 * node's identity: a keyboard NODE, with the board's hardware-capability
+	 * bitmask. These fields feed only that verb — the 16-byte GET_DEVICE_INFO
+	 * reply is unchanged. */
+	static struct remappr_device_info info = {
 		.schema_version = REMAPPR_BLOB_READER_VERSION,
 		.fw_major = APP_VERSION_MAJOR,
 		.fw_minor = APP_VERSION_MINOR,
 		.fw_patch = APP_PATCHLEVEL,
 		.hw_rev = 0,
+		.role = REMAPPR_ROLE_NODE,
+		.personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
 	};
+
+	info.hw_caps = kb_caps_bits();
 
 	remappr_control_init(&control, &info, &cfg_store, control_activate,
 			     &engine);
@@ -716,7 +757,15 @@ static void control_dispatch_one(const uint8_t *req, int n,
 		return;
 	}
 
-	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_SEALED_TAG) {
+	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
+		/* Universal (RUCP) frame: the router peels the UCH and self-frames the
+		 * reply (0xE2[+0xE1] prefix included). A 0xE2 frame never carries a
+		 * handshake (Phase 1), so it never claims session ownership and a foreign
+		 * sealed 0xE2 frame simply fails to open — the owner guard above stays
+		 * correct without inspecting inside the UCH. */
+		rlen = remappr_control_dispatch_universal(&control, req, (size_t)n, resp,
+							  sizeof(resp));
+	} else if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_SEALED_TAG) {
 		/* Sealed envelope follows the tag. dispatch_sealed returns either a real
 		 * sealed reply (>= envelope overhead) or, on an open failure, a short
 		 * PLAINTEXT ERR_AUTH. Tag only the former so a host never mistakes the
@@ -741,8 +790,13 @@ static void control_dispatch_one(const uint8_t *req, int n,
 						      sizeof(resp));
 	}
 #else
-	rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
-					sizeof(resp));
+	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
+		rlen = remappr_control_dispatch_universal(&control, req, (size_t)n, resp,
+							  sizeof(resp));
+	} else {
+		rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
+						sizeof(resp));
+	}
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
@@ -763,6 +817,30 @@ static void control_dispatch_one(const uint8_t *req, int n,
 		}
 	}
 }
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* Send a control reply back to the app via the dongle (RUCP §6 reply leg). */
+static int radio_send_control_reply(const uint8_t *resp, size_t len)
+{
+	return remappr_radio_send_ctrl_reply(resp, len);
+}
+
+/* A plaintext frame relayed through the dongle arrives addressed to this node's
+ * short-id (target_node != 0), but the universal router's plaintext path enforces
+ * the direct-attach invariant (target == 0). The node IS the endpoint, so rewrite
+ * the outer-UCH target to 0. Sealed relay frames ([0xE2][UCH][0xE1]…, §6.3) keep
+ * their target — that path proves it via the AEAD-tagged inner UCH copy. */
+static void radio_normalize_relayed_target(uint8_t *req, int n)
+{
+	if (n >= (int)(1 + REMAPPR_UCH_LEN + 1) &&
+	    req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG &&
+	    req[1] == REMAPPR_UCH_VERSION &&
+	    req[1 + REMAPPR_UCH_LEN] != REMAPPR_CONTROL_SEALED_TAG) {
+		req[5] = 0; /* UCH target_node LE = tag(1) + UCH offset 4 */
+		req[6] = 0;
+	}
+}
+#endif
 
 /* Service one pending control request per transport (non-blocking). */
 static void control_poll(void)
@@ -797,6 +875,16 @@ static void control_poll(void)
 	if (n > 0) {
 		control_dispatch_one(req, n, remappr_ble_control_send,
 				     CTRL_OWNER_BLE);
+	}
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	/* App->dongle->node relayed control (RUCP §6): the link core decrypted a
+	 * CTRL frame off the radio session; dispatch it and seal the reply uplink. */
+	n = remappr_radio_poll_ctrl(req, sizeof(req));
+	if (n > 0) {
+		radio_normalize_relayed_target(req, n);
+		control_dispatch_one(req, n, radio_send_control_reply,
+				     CTRL_OWNER_RADIO);
 	}
 #endif
 }

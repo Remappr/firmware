@@ -353,6 +353,55 @@ static int rx_handshake(struct remappr_link *link, const uint8_t *payload,
 	}
 }
 
+/* Open a sealed downlink CTRL frame (RUCP §6 relay leg): the dongle forwarded an
+ * app->node control frame as a CTRL report on our bonded pipe. Decrypt under the
+ * session (CTRL class, peer = DONGLE) and hand the plaintext 0xE2 frame to the
+ * glue. A §17 abuse trip drops the session and re-arms a resume. */
+static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
+		   const struct remappr_radio_view *v, uint32_t now_us,
+		   struct remappr_link_out *out)
+{
+	if (link->state != REMAPPR_LINK_LINKED || !link->session.established) {
+		return REMAPPR_RP_EINVAL; /* CTRL before a session is up */
+	}
+	if (len > REMAPPR_RADIO_PKT_MAX) {
+		return REMAPPR_RP_ETOOLONG;
+	}
+
+	uint8_t buf[REMAPPR_RADIO_PKT_MAX];
+	bool drop = false;
+
+	memcpy(buf, data, len);
+	int err = remappr_session_open(&link->session, REMAPPR_SESSION_CTRL, buf,
+				       len, v, now_us / 1000U, &drop);
+
+	if (err == REMAPPR_RC_EREPLAY) {
+		return REMAPPR_RP_OK; /* benign duplicate (ESB retransmit) */
+	}
+	if (err != REMAPPR_RC_OK) {
+		if (drop) {
+			/* §17 abuse limit: tear the session down and resume, just
+			 * like the rekey path — the dongle re-establishes on its
+			 * next downlink. */
+			remappr_session_reset(&link->session);
+			int acts = set_state(link, REMAPPR_LINK_SESSION);
+			int e2 = issue_handshake(link);
+
+			if (e2 < 0) {
+				return e2;
+			}
+			return acts;
+		}
+		return err;
+	}
+	if (v->payload_len > sizeof(out->ctrl)) {
+		return REMAPPR_RP_ETOOLONG; /* cannot happen: CTRL cap == ctrl[] */
+	}
+	memcpy(out->ctrl, &buf[v->payload_off], v->payload_len);
+	out->ctrl_len = (uint8_t)v->payload_len;
+	return REMAPPR_LINK_ACT_CTRL_RX;
+}
+
 int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
 		    uint32_t now_us, struct remappr_link_out *out)
 {
@@ -371,11 +420,50 @@ int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
 	if (err != REMAPPR_RP_OK) {
 		return err;
 	}
+	/* The dongle sends beacons + handshake frames, plus (RUCP §6) sealed CTRL
+	 * frames relaying an app->node control request. */
+	if (v.report == REMAPPR_RADIO_REPORT_CTRL) {
+		return rx_ctrl(link, data, len, &v, now_us, out);
+	}
 	if (v.report != REMAPPR_RADIO_REPORT_PAIR) {
-		/* The dongle only ever sends beacons + handshake frames. */
 		return REMAPPR_RP_EBADTYPE;
 	}
 	return rx_handshake(link, &data[v.payload_off], v.payload_len, out);
+}
+
+int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
+			   size_t len, uint32_t now_us,
+			   struct remappr_link_out *out)
+{
+	if (link == NULL || frame == NULL || out == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (link->state != REMAPPR_LINK_LINKED || !link->session.established) {
+		return REMAPPR_RP_EINVAL; /* nothing to seal toward */
+	}
+	if (len == 0U || len > REMAPPR_RADIO_CTRL_MAX) {
+		return REMAPPR_RP_ETOOLONG; /* §6.2 CTRL payload cap */
+	}
+	memset(out, 0, sizeof(*out));
+
+	struct remappr_radio_view v;
+	/* The 0xE2 reply rides verbatim as the CTRL payload — no extra header (§6.2). */
+	int blen = remappr_radio_build(REMAPPR_RADIO_REPORT_CTRL, 0, frame, len,
+				       out->tx, sizeof(out->tx), &v);
+
+	if (blen < 0) {
+		return blen;
+	}
+	int err = remappr_session_seal(&link->session, REMAPPR_SESSION_CTRL,
+				       out->tx, (size_t)blen, &v);
+
+	if (err != REMAPPR_RC_OK) {
+		return err;
+	}
+	out->tx_len = (uint8_t)blen;
+	out->tx_pipe = link->bond.link.pipe;
+	out->tx_channel = window_channel(link, epoch_at(link, now_us));
+	return REMAPPR_LINK_ACT_TX;
 }
 
 /* ---- input ------------------------------------------------------------------------ */

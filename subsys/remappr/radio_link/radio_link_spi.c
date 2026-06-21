@@ -212,6 +212,44 @@ int remappr_radio_pair(bool arm)
 				: REMAPPR_SPI_LINK_PAIR_STOP, 0, NULL, 0);
 }
 
+/* ---- control relay bridge (RUCP §6, split tier) -----------------------------
+ * On this tier the coprocessor owns the link session, so it seals/opens the
+ * CTRL frames: the reply leg ships the verbatim 0xE2 frame to the coprocessor as
+ * a SEND_CTRL verb (same payload convention as SEND_INPUT — payload[0] = report
+ * type, payload[1..] = the frame body). The inbound leg (a relayed request the
+ * coprocessor surfaces as RX_FRAME) is not wired here yet — that delivery path is
+ * part of the coprocessor 2.4 GHz personality (M7.5c) — so poll returns "none".
+ */
+int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap)
+{
+	ARG_UNUSED(buf);
+	ARG_UNUSED(cap);
+	return 0; /* M7.5c: RX_FRAME->CTRL surfacing over the SPI link not yet wired */
+}
+
+int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
+{
+	uint8_t pl[1 + REMAPPR_RADIO_CTRL_MAX];
+	int err;
+
+	if (frame == NULL || len == 0U || len > REMAPPR_RADIO_CTRL_MAX) {
+		return -EINVAL;
+	}
+	pl[0] = REMAPPR_RADIO_REPORT_CTRL;
+	memcpy(&pl[1], frame, len);
+
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	/* CTRL is never silently dropped (§14): without credit, report back-pressure
+	 * so the dispatch loop can retry rather than losing the reply. */
+	if (!remappr_spi_link_credits_take(&credits, REMAPPR_SPI_LINK_CLASS_CTRL)) {
+		k_mutex_unlock(&bus_lock);
+		return -EAGAIN;
+	}
+	err = spi_send(REMAPPR_SPI_LINK_SEND_CTRL, 0, pl, 1 + len);
+	k_mutex_unlock(&bus_lock);
+	return err;
+}
+
 bool remappr_radio_ready(void)
 {
 	return atomic_get(&link_ready) != 0;

@@ -3,13 +3,17 @@
 
 config REMAPPR_CONTROL_USB
 	bool "Remappr control protocol over a vendor HID interface"
-	depends on REMAPPR_CONTROL && REMAPPR_HID && REMAPPR_CONFIG_STORE_FLASH
+	depends on REMAPPR_USBD
 	select REMAPPR_NODE_PROTO
 	help
-	  Carry the control protocol (REMAPPR_CONTROL) over a second usbd HID
-	  device (vendor usage page 0xFF00, 64-byte in/out reports). Driverless on
-	  every host (hidraw / WebHID), so the Remappr app talks to the node with
-	  no kernel driver. The transport only queues requests; the application
-	  main loop dispatches them so a config COMMIT can activate a keymap in the
-	  engine's single thread. Requires a zephyr,hid-device node labelled
-	  hid_ctrl and the flash-backed config store, so enable it per-board.
+	  Carry control-protocol frames over a second usbd HID device (vendor usage
+	  page 0xFF00, 64-byte in/out reports). Driverless on every host (hidraw /
+	  WebHID), so the Remappr app talks to the device with no kernel driver. The
+	  transport only queues requests; the owning main loop drains them with
+	  remappr_control_usb_poll() and replies with remappr_control_usb_send().
+
+	  On a NODE this feeds remappr_control (so also enable REMAPPR_CONTROL +
+	  the flash-backed config store, since a COMMIT activates a keymap in the
+	  engine's single thread). On the DONGLE it is the host leg of the RUCP §6
+	  relay, feeding remappr_dongle_route_decide() — no dispatcher needed there.
+	  Either way it requires a zephyr,hid-device node labelled hid_ctrl.

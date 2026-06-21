@@ -141,6 +141,21 @@ int remappr_config_store_stage_write(struct remappr_config_store *s,
 	return REMAPPR_STORE_OK;
 }
 
+int remappr_config_store_staged_header(struct remappr_config_store *s,
+				       uint8_t *out, size_t cap)
+{
+	if (s == NULL || out == NULL || cap == 0) {
+		return REMAPPR_STORE_ERR_STATE;
+	}
+	if (!s->staging || s->stage_off < cap) {
+		return REMAPPR_STORE_ERR_STATE;
+	}
+	if (s->be->read(s->be->ctx, (uint8_t)s->stage_slot, 0, out, cap) != 0) {
+		return REMAPPR_STORE_ERR_IO;
+	}
+	return REMAPPR_STORE_OK;
+}
+
 int remappr_config_store_commit(struct remappr_config_store *s)
 {
 	if (!s->staging) {

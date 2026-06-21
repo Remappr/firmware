@@ -63,6 +63,11 @@ enum remappr_link_action {
 	REMAPPR_LINK_ACT_STATE      = 1u << 2,
 	/** Retune the receiver to out.listen_channel (hop follow / scan). */
 	REMAPPR_LINK_ACT_LISTEN     = 1u << 3,
+	/** A decrypted inbound control frame is in out.ctrl (out.ctrl_len bytes) —
+	 *  a verbatim 0xE2 RUCP frame relayed from the app via the dongle (§6).
+	 *  Deliver it to the control-protocol bridge; the sealed uplink reply goes
+	 *  back through remappr_link_send_ctrl(). */
+	REMAPPR_LINK_ACT_CTRL_RX    = 1u << 4,
 };
 
 /** A stored bond: everything needed to come back after a reboot. */
@@ -81,6 +86,10 @@ struct remappr_link_out {
 	uint8_t tx_channel;
 	struct remappr_link_bond bond;
 	uint8_t listen_channel;
+	/* Decrypted inbound control frame (RUCP §6 relay), valid on ACT_CTRL_RX:
+	 * the verbatim 0xE2 RUCP frame the dongle sealed toward this node. */
+	uint8_t ctrl[REMAPPR_RADIO_CTRL_MAX];
+	uint8_t ctrl_len;
 };
 
 /* ---- configuration ----------------------------------------------------------- */
@@ -202,6 +211,19 @@ int remappr_link_pair_start(struct remappr_link *link, bool arm);
  */
 int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
 		    uint32_t now_us, struct remappr_link_out *out);
+
+/**
+ * Seal an outbound control reply toward the dongle (RUCP §6 relay reply leg):
+ * @p frame is a verbatim 0xE2 RUCP response frame (<= REMAPPR_RADIO_CTRL_MAX
+ * bytes), the answer to a frame just delivered via REMAPPR_LINK_ACT_CTRL_RX.
+ * Builds a CTRL report, seals it with the live session (role = DEVICE; the
+ * dongle opens it with peer = DONGLE), and fills @p out. Requires a session
+ * (LINKED). @return REMAPPR_LINK_ACT_TX (drain out.tx like any TX action), or a
+ * negative err (no session / oversize / crypto).
+ */
+int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
+			   size_t len, uint32_t now_us,
+			   struct remappr_link_out *out);
 
 /**
  * Advance time and emit due work: at most ONE transmission (the §15 slot

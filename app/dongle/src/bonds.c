@@ -16,12 +16,16 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/byteorder.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_dongle_bonds, LOG_LEVEL_INF);
 
 #define BOND_KEY_PREFIX "remappr/bond"
-#define BOND_BLOB_LEN   (1U + REMAPPR_RADIO_LTK_LEN)
+/* [device_type u8 | LTK 16 B | short_id u16 LE] (RUCP §6 relay address). */
+#define BOND_BLOB_LEN   (1U + REMAPPR_RADIO_LTK_LEN + 2U)
+/* Pre-RUCP blobs had no short_id — accepted for back-compat (short_id = 0). */
+#define BOND_BLOB_LEN_LEGACY (1U + REMAPPR_RADIO_LTK_LEN)
 
 struct bonds_load_ctx {
 	struct remappr_hub_bond *out;
@@ -40,14 +44,15 @@ static int bond_load_cb(const char *key, size_t len,
 		LOG_WRN("Skipping malformed bond key");
 		return 0;
 	}
-	if (len != sizeof(blob)) {
+	/* Accept the current 19-byte blob and the pre-RUCP 17-byte one (short_id 0). */
+	if (len != BOND_BLOB_LEN && len != BOND_BLOB_LEN_LEGACY) {
 		LOG_WRN("Skipping bond %c: bad length %u", key[0], (unsigned)len);
 		return 0;
 	}
 	if (ctx->count >= ctx->cap) {
 		return 0;
 	}
-	if (read_cb(cb_arg, blob, sizeof(blob)) != (ssize_t)sizeof(blob)) {
+	if (read_cb(cb_arg, blob, len) != (ssize_t)len) {
 		LOG_WRN("Skipping bond %c: read failed", key[0]);
 		return 0;
 	}
@@ -55,6 +60,10 @@ static int bond_load_cb(const char *key, size_t len,
 	ctx->out[ctx->count].pipe = (uint8_t)(key[0] - '0');
 	ctx->out[ctx->count].device_type = blob[0];
 	memcpy(ctx->out[ctx->count].ltk, &blob[1], REMAPPR_RADIO_LTK_LEN);
+	ctx->out[ctx->count].short_id =
+		(len == BOND_BLOB_LEN)
+			? sys_get_le16(&blob[1U + REMAPPR_RADIO_LTK_LEN])
+			: 0U; /* legacy blob predates the RUCP short-id */
 	ctx->count++;
 	return 0;
 }
@@ -92,6 +101,7 @@ int remappr_dongle_bonds_store(const struct remappr_hub_bond *bond)
 
 	blob[0] = bond->device_type;
 	memcpy(&blob[1], bond->ltk, REMAPPR_RADIO_LTK_LEN);
+	sys_put_le16(bond->short_id, &blob[1U + REMAPPR_RADIO_LTK_LEN]);
 	bond_key(key, sizeof(key), bond->pipe);
 
 	return settings_save_one(key, blob, sizeof(blob));

@@ -30,6 +30,10 @@
 
 #include <remappr/dongle_hub.h>
 #include <remappr/radio_proto.h>
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#include <remappr/control.h>     /* RUCP UCH/status constants for the relay (§6/§10) */
+#include <remappr/control_usb.h> /* host control transport */
+#endif
 
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/input/input.h>
@@ -91,7 +95,10 @@ INPUT_CALLBACK_DEFINE(NULL, button_cb, NULL);
 
 struct tx_frame {
 	uint8_t len;
-	uint8_t data[REMAPPR_RADIO_PAIR_MAX + REMAPPR_RADIO_HDR_LEN];
+	/* Sized for the largest downlink: a sealed CTRL relay frame is
+	 * REMAPPR_RADIO_PKT_MAX (HDR + CTRL_MAX + MIC_CTRL); pairing/session
+	 * handshake frames are smaller and unaffected. */
+	uint8_t data[REMAPPR_RADIO_PKT_MAX];
 };
 
 static struct tx_frame tx_queue[TX_QUEUE_DEPTH];
@@ -228,9 +235,24 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 		auto_pair_rearm();
 	}
 	if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
-		/* §18 control bridge is a later milestone. */
-		LOG_INF("Control fragment (%u B) from pipe %u dropped — no bridge yet",
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+		/* RUCP §6 reply leg: a node answered a relayed request. Match it to
+		 * a pending entry (keyed on the pipe's short-id + the cleartext UCH
+		 * request_id) and forward the verbatim 0xE2 frame to the host. An
+		 * unsolicited/late reply has no pending entry and is dropped. */
+		uint8_t origin = REMAPPR_ORIGIN_USB;
+
+		if (remappr_hub_match_reply(&hub, out->ctrl, out->ctrl_len,
+					    out->ctrl_pipe, &origin) == REMAPPR_RP_OK) {
+			(void)remappr_control_usb_send(out->ctrl, out->ctrl_len);
+		} else {
+			LOG_DBG("Unsolicited control reply (%u B) from pipe %u dropped",
+				out->ctrl_len, out->ctrl_pipe);
+		}
+#else
+		LOG_INF("Control fragment (%u B) from pipe %u dropped — no host transport",
 			out->ctrl_len, out->ctrl_pipe);
+#endif
 	}
 	if (actions & REMAPPR_HUB_ACT_LINK_DROP) {
 		LOG_WRN("Link dropped on pipe %u (MIC-failure limit)",
@@ -250,6 +272,208 @@ static void update_link_led(void)
 	}
 	remappr_dongle_led_link(false);
 }
+
+/* ---- RUCP §6 control relay (app <-> dongle <-> node) ------------------------- */
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+
+/* DONGLE-namespace verbs served locally (RUCP §5.9, target_node == 0). */
+#define DONGLE_VERB_LIST_NODES    0x01
+#define DONGLE_VERB_GET_NODE_INFO 0x02
+
+/* Inner response area in one 64-byte host report: [0xE2][UCH:8][resp hdr:6][data]. */
+#define HOST_DATA_CAP                                                          \
+	(REMAPPR_CONTROL_USB_REPORT_LEN - (1 + REMAPPR_UCH_LEN +              \
+					   REMAPPR_CONTROL_RESP_HDR_LEN))
+
+/* Frame + send a host reply: [0xE2][UCH RESP][inner: cmd|seq|status|0|dlen|data].
+ * request_id 0xFF is fire-and-forget — suppress the reply (§4.2), matching the
+ * node, so a host that sent one never sees a spurious response. */
+static void host_send_reply(uint8_t ns, uint8_t request_id, uint16_t target_node,
+			    uint8_t cmd, uint8_t seq, uint8_t status,
+			    const uint8_t *data, uint16_t dlen)
+{
+	if (request_id == REMAPPR_HUB_REQUEST_ID_NONE) {
+		return;
+	}
+
+	uint8_t resp[REMAPPR_CONTROL_USB_REPORT_LEN];
+	const size_t off = 1U + REMAPPR_UCH_LEN; /* inner-frame start */
+
+	if (dlen > HOST_DATA_CAP) {
+		dlen = 0;
+		status = REMAPPR_CTRL_ERR_ARG; /* should not happen for DONGLE-ns */
+	}
+
+	resp[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	resp[1] = REMAPPR_UCH_VERSION;
+	resp[2] = ns;
+	resp[3] = REMAPPR_UCH_FLAG_RESP;
+	resp[4] = request_id;
+	resp[5] = (uint8_t)(target_node & 0xFF);
+	resp[6] = (uint8_t)(target_node >> 8);
+	resp[7] = 0;
+	resp[8] = 0;
+	resp[off + 0] = cmd;
+	resp[off + 1] = seq;
+	resp[off + 2] = status;
+	resp[off + 3] = 0;
+	resp[off + 4] = (uint8_t)(dlen & 0xFF);
+	resp[off + 5] = (uint8_t)(dlen >> 8);
+	if (dlen != 0U && data != NULL) {
+		memcpy(&resp[off + REMAPPR_CONTROL_RESP_HDR_LEN], data, dlen);
+	}
+	(void)remappr_control_usb_send(resp,
+				       off + REMAPPR_CONTROL_RESP_HDR_LEN + dlen);
+}
+
+/* Serve a DONGLE-namespace verb locally (target_node == 0, §5.9). The inner
+ * frame is plaintext (discovery is in the open read set) right after the UCH. */
+static void serve_dongle_ns(const uint8_t *req, int n,
+			    const struct remappr_dongle_route_out *d)
+{
+	const uint8_t *inner = &req[1 + REMAPPR_UCH_LEN];
+	int inner_len = n - (int)(1 + REMAPPR_UCH_LEN);
+
+	if (d->ns != REMAPPR_NS_DONGLE || inner_len < REMAPPR_CONTROL_REQ_HDR_LEN) {
+		/* Unknown namespace at the dongle, or a malformed inner frame. */
+		host_send_reply(d->ns, d->request_id, 0,
+				inner_len >= 1 ? inner[0] : 0U,
+				inner_len >= 2 ? inner[1] : 0U,
+				REMAPPR_CTRL_ERR_CMD, NULL, 0);
+		return;
+	}
+
+	uint8_t cmd = inner[0];
+	uint8_t seq = inner[1];
+	uint16_t arg_len = (uint16_t)inner[2] | ((uint16_t)inner[3] << 8);
+	const uint8_t *arg = &inner[REMAPPR_CONTROL_REQ_HDR_LEN];
+	uint16_t avail = (uint16_t)(inner_len - REMAPPR_CONTROL_REQ_HDR_LEN);
+
+	if (arg_len > avail) {
+		arg_len = avail;
+	}
+
+	uint8_t data[HOST_DATA_CAP];
+	int dn;
+
+	switch (cmd) {
+	case DONGLE_VERB_LIST_NODES:
+		/* >3 bonded nodes overflow one 64-byte report (13 B/record) -> ERR_ARG
+		 * until FRAG (§9.2) ships; the host can fall back to GET_NODE_INFO. */
+		dn = remappr_dongle_ns_list_nodes(&hub, data, sizeof(data));
+		break;
+	case DONGLE_VERB_GET_NODE_INFO:
+		if (arg_len < 2U) {
+			host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+					REMAPPR_CTRL_ERR_ARG, NULL, 0);
+			return;
+		}
+		dn = remappr_dongle_ns_get_node_info(
+			&hub, (uint16_t)arg[0] | ((uint16_t)arg[1] << 8), data,
+			sizeof(data));
+		break;
+	default:
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				REMAPPR_CTRL_ERR_CMD, NULL, 0);
+		return;
+	}
+
+	if (dn < 0) {
+		/* Unknown short-id or response too large for one report. */
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				REMAPPR_CTRL_ERR_ARG, NULL, 0);
+		return;
+	}
+	host_send_reply(d->ns, d->request_id, 0, cmd, seq, REMAPPR_CTRL_OK, data,
+			(uint16_t)dn);
+}
+
+/* Inject a host frame as a CTRL downlink to a node (target_node != 0, §6.2).
+ *
+ * §6.4 owner isolation: the dongle is a dumb relay — it forwards the verbatim
+ * 0xE2 frame (sealed end-to-end app<->node when mutating) and holds no auth
+ * session for it, so there is no owner token to "present" on this single-hop
+ * wire (the CTRL payload is the 0xE2 frame byte-for-byte, no room for a relay
+ * header, §6.2). Concurrent through-dongle sessions stay independent for free:
+ * each (origin_transport, target_node) is a distinct X25519 session at the node,
+ * and the reply correlation is keyed on exactly that pair + request_id (the
+ * pending table). The node presents one stable CTRL_OWNER_RADIO to its own owner
+ * guard, which is correct because it sees exactly one host-via-dongle session. */
+static void relay_to_node(const uint8_t *req, int n,
+			  const struct remappr_dongle_route_out *d)
+{
+	struct remappr_hub_out out;
+	int act = remappr_hub_tx_control(&hub, d->pipe, req, (size_t)n, &out);
+
+	if (act != REMAPPR_HUB_ACT_TX) {
+		/* No session / oversize / crypto: answer the host now rather than
+		 * leaving it to time out (§10). */
+		host_send_reply(d->ns, d->request_id, d->target_node, 0, 0,
+				REMAPPR_CTRL_ERR_STATE, NULL, 0);
+		return;
+	}
+	tx_queue_push(out.tx, out.tx_len);
+
+	/* Table the request so the async reply routes back (0xFF is not tabled —
+	 * fire-and-forget, no reply expected). A full table -> immediate ERR_STATE. */
+	if (remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, d->target_node,
+				    d->request_id, d->ns,
+				    k_uptime_get_32()) == REMAPPR_RP_ENOSPC) {
+		host_send_reply(d->ns, d->request_id, d->target_node, 0, 0,
+				REMAPPR_CTRL_ERR_STATE, NULL, 0);
+	}
+}
+
+/* A host control frame arrived on the vendor-HID interface (RUCP §6.2 step 1). */
+static void host_control_in(const uint8_t *req, int n)
+{
+	struct remappr_dongle_route_out d;
+
+	(void)remappr_dongle_route_decide(&hub, req, (size_t)n, &d);
+
+	switch (d.kind) {
+	case REMAPPR_ROUTE_LOCAL_NS:
+		serve_dongle_ns(req, n, &d);
+		break;
+	case REMAPPR_ROUTE_RELAY:
+		relay_to_node(req, n, &d);
+		break;
+	case REMAPPR_ROUTE_NO_NODE:
+		/* Addressed to an unknown node: synthetic ERR_STATE (§10). */
+		host_send_reply(d.ns, d.request_id, d.target_node, 0, 0,
+				REMAPPR_CTRL_ERR_STATE, NULL, 0);
+		break;
+	case REMAPPR_ROUTE_DROP:
+	default:
+		break; /* not a RUCP frame — ignore */
+	}
+}
+
+/* Drain all queued host control requests (called from the main loop). */
+static void host_control_poll(void)
+{
+	uint8_t req[REMAPPR_CONTROL_USB_REPORT_LEN];
+	int n;
+
+	while ((n = remappr_control_usb_poll(req, sizeof(req))) > 0) {
+		host_control_in(req, n);
+	}
+}
+
+/* Time out relayed requests whose node never answered: synthetic host ERR_STATE
+ * carrying the original (target_node, request_id, ns) (§10). */
+static void expire_pending(uint32_t now_ms)
+{
+	struct remappr_hub_pending exp[REMAPPR_HUB_PENDING_MAX];
+	size_t n = remappr_hub_pending_expire(&hub, now_ms, exp, ARRAY_SIZE(exp));
+
+	for (size_t i = 0; i < n; i++) {
+		host_send_reply(exp[i].ns, exp[i].request_id, exp[i].target_node,
+				0, 0, REMAPPR_CTRL_ERR_STATE, NULL, 0);
+	}
+}
+
+#endif /* CONFIG_REMAPPR_CONTROL_USB */
 
 /* ---- beacon window ------------------------------------------------------------- */
 
@@ -307,6 +531,11 @@ static void beacon_window(uint64_t now)
 	int actions = remappr_hub_tick(&hub, (uint32_t)now, &out);
 
 	execute_actions(actions, &out);
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	/* Expire relayed control requests a node never answered (§10). */
+	expire_pending(k_uptime_get_32());
+#endif
 
 	if (pair_open && now >= pair_deadline_us) {
 		pair_window_set(false);
@@ -440,6 +669,12 @@ int remappr_dongle_run(void)
 			} while (next_beacon <= now_us64());
 			continue;
 		}
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+		/* Host control frames (RUCP §6) arrive on the vendor-HID OUT
+		 * endpoint and queue from USB context; drain them here. */
+		host_control_poll();
+#endif
 
 		struct dongle_evt evt;
 
