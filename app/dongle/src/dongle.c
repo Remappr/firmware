@@ -22,8 +22,9 @@
 #include "dongle.h"
 #include "bonds.h"
 #include "led.h"
-#include "radio.h"
 #include "usb.h"
+
+#include <remappr/radio_phy.h>
 
 #include <string.h>
 
@@ -282,21 +283,21 @@ static void beacon_window(uint64_t now)
 
 		if (len < 0) {
 			LOG_ERR("Beacon build failed (%d)", len);
-		} else if (remappr_dongle_radio_window_begin(channel) != 0) {
+		} else if (remappr_phy_hub.window_begin(channel) != 0) {
 			LOG_ERR("Beacon window begin failed");
 		} else {
-			(void)remappr_dongle_radio_tx(beacon, (size_t)len);
+			(void)remappr_phy_hub.window_tx(beacon, (size_t)len);
 
 			/* Downlink (pairing/session) frames ride right behind
 			 * the beacon, while devices listen on the beacon
 			 * address. */
 			for (uint8_t i = 0; i < tx_queue_count; i++) {
-				(void)remappr_dongle_radio_tx(tx_queue[i].data,
+				(void)remappr_phy_hub.window_tx(tx_queue[i].data,
 							      tx_queue[i].len);
 			}
 			tx_queue_count = 0;
 
-			if (remappr_dongle_radio_window_end() != 0) {
+			if (remappr_phy_hub.window_end() != 0) {
 				LOG_ERR("RX resume failed");
 			}
 		}
@@ -415,9 +416,9 @@ int remappr_dongle_run(void)
 
 	epoch_base_us = now_us64();
 
-	err = remappr_dongle_radio_init(cfg.addr_base, prefixes,
-					remappr_hub_channel(&hub, 0),
-					radio_rx_cb);
+	err = remappr_phy_hub.init(cfg.addr_base, prefixes,
+				   remappr_hub_channel(&hub, 0),
+				   radio_rx_cb);
 	if (err) {
 		return err;
 	}

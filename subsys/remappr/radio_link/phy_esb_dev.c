@@ -16,7 +16,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "backend.h"
+#include <remappr/radio_phy.h>
+#include "esb_phy_caps.h"
 
 #include <string.h>
 
@@ -32,7 +33,7 @@ static uint8_t bond_base[4];
 static uint8_t prefixes[2] = {REMAPPR_RADIO_PAIR_ADDR_PREFIX, 0};
 static bool bond_set;
 static uint8_t cur_channel;
-static remappr_radio_backend_rx_cb rx_cb;
+static remappr_phy_rx_cb rx_cb;
 
 static K_SEM_DEFINE(tx_done, 0, 1);
 
@@ -99,7 +100,7 @@ static int radio_configure(enum esb_mode mode)
 	return esb_set_rf_channel(cur_channel);
 }
 
-int remappr_radio_backend_init(remappr_radio_backend_rx_cb cb)
+static int esb_dev_init(remappr_phy_rx_cb cb)
 {
 	int err;
 
@@ -113,7 +114,7 @@ int remappr_radio_backend_init(remappr_radio_backend_rx_cb cb)
 	return esb_start_rx();
 }
 
-int remappr_radio_backend_listen(uint8_t channel)
+static int esb_dev_listen(uint8_t channel)
 {
 	int err;
 
@@ -134,8 +135,8 @@ int remappr_radio_backend_listen(uint8_t channel)
 	return esb_start_rx();
 }
 
-int remappr_radio_backend_tx(uint8_t pipe, uint8_t channel,
-			     const uint8_t *buf, size_t len)
+static int esb_dev_tx(uint8_t pipe, uint8_t channel,
+		      const uint8_t *buf, size_t len)
 {
 	struct esb_payload payload = {
 		/* Dongle pipes 1..7 all live on our local pipe 1. */
@@ -175,7 +176,7 @@ int remappr_radio_backend_tx(uint8_t pipe, uint8_t channel,
 	return err ? err : back;
 }
 
-int remappr_radio_backend_set_bond(const struct remappr_pair_link *link)
+static int esb_dev_set_bond(const struct remappr_pair_link *link)
 {
 	memcpy(bond_base, link->addr_base, sizeof(bond_base));
 	prefixes[1] = link->addr_prefix;
@@ -191,3 +192,17 @@ int remappr_radio_backend_set_bond(const struct remappr_pair_link *link)
 	}
 	return esb_start_rx();
 }
+
+/* ---- PHY-HAL device vtable (radio_phy.h) --------------------------------- */
+
+static const struct remappr_phy_caps esb_dev_caps =
+	REMAPPR_ESB_PHY_CAPS_INIT("esb");
+REMAPPR_ESB_PHY_ASSERT_CAPS();
+
+const struct remappr_phy_dev_api remappr_phy_dev = {
+	.caps = &esb_dev_caps,
+	.init = esb_dev_init,
+	.listen = esb_dev_listen,
+	.tx = esb_dev_tx,
+	.set_bond = esb_dev_set_bond,
+};

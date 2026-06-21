@@ -19,7 +19,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include "radio.h"
+#include <remappr/radio_phy.h>
+#include "esb_phy_caps.h"
 
 #include <string.h>
 
@@ -34,7 +35,7 @@ static uint8_t addr_base0[4] = REMAPPR_RADIO_PAIR_ADDR_BASE;
 static uint8_t addr_base1[4];
 static uint8_t addr_prefixes[8];
 static uint8_t cur_channel;
-static remappr_dongle_radio_rx_cb rx_cb;
+static remappr_phy_hub_rx_cb rx_cb;
 
 static K_SEM_DEFINE(tx_done, 0, 1);
 
@@ -100,8 +101,8 @@ static int radio_configure(enum esb_mode mode)
 	return esb_set_rf_channel(cur_channel);
 }
 
-int remappr_dongle_radio_init(const uint8_t base1[4], const uint8_t prefixes[8],
-			      uint8_t channel, remappr_dongle_radio_rx_cb cb)
+static int esb_hub_init(const uint8_t base1[4], const uint8_t prefixes[8],
+			uint8_t channel, remappr_phy_hub_rx_cb cb)
 {
 	int err;
 
@@ -123,7 +124,7 @@ int remappr_dongle_radio_init(const uint8_t base1[4], const uint8_t prefixes[8],
 	return err;
 }
 
-int remappr_dongle_radio_window_begin(uint8_t channel)
+static int esb_hub_window_begin(uint8_t channel)
 {
 	int err;
 
@@ -136,7 +137,7 @@ int remappr_dongle_radio_window_begin(uint8_t channel)
 	return radio_configure(ESB_MODE_PTX);
 }
 
-int remappr_dongle_radio_tx(const uint8_t *buf, size_t len)
+static int esb_hub_window_tx(const uint8_t *buf, size_t len)
 {
 	struct esb_payload payload = {
 		.pipe = REMAPPR_RADIO_PIPE_PAIRING,
@@ -164,7 +165,7 @@ int remappr_dongle_radio_tx(const uint8_t *buf, size_t len)
 	return 0;
 }
 
-int remappr_dongle_radio_window_end(void)
+static int esb_hub_window_end(void)
 {
 	int err;
 
@@ -174,3 +175,17 @@ int remappr_dongle_radio_window_end(void)
 	}
 	return esb_start_rx();
 }
+
+/* ---- PHY-HAL hub vtable (radio_phy.h) ------------------------------------ */
+
+static const struct remappr_phy_caps esb_hub_caps =
+	REMAPPR_ESB_PHY_CAPS_INIT("esb");
+REMAPPR_ESB_PHY_ASSERT_CAPS();
+
+const struct remappr_phy_hub_api remappr_phy_hub = {
+	.caps = &esb_hub_caps,
+	.init = esb_hub_init,
+	.window_begin = esb_hub_window_begin,
+	.window_tx = esb_hub_window_tx,
+	.window_end = esb_hub_window_end,
+};
