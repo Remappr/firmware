@@ -775,7 +775,7 @@ ZTEST(control, test_get_limits_common_0x06)
 	zassert_equal(rd16(&d[4]), 64, "transport_frame_cap == 64");
 	zassert_equal(rd16(&d[6]), 16, "blob_align == 16");
 	zassert_equal(d[10], 16, "max_outstanding_requests == 16 (§12 Q1)");
-	zassert_equal(d[11], 0, "supports_fragmentation == 0 (Phase 1)");
+	zassert_equal(d[11], 1, "supports_fragmentation == 1 (§9.2 FRAG emit)");
 	(void)n;
 }
 

@@ -31,8 +31,9 @@
 #include <remappr/dongle_hub.h>
 #include <remappr/radio_proto.h>
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
-#include <remappr/control.h>     /* RUCP UCH/status constants for the relay (§6/§10) */
-#include <remappr/control_usb.h> /* host control transport */
+#include <remappr/control.h>      /* RUCP UCH/status constants for the relay (§6/§10) */
+#include <remappr/control_frag.h> /* §9.2 FRAG: split an oversized reply into frames */
+#include <remappr/control_usb.h>  /* host control transport */
 #endif
 
 #include <zephyr/drivers/hwinfo.h>
@@ -285,6 +286,13 @@ static void update_link_led(void)
 	(REMAPPR_CONTROL_USB_REPORT_LEN - (1 + REMAPPR_UCH_LEN +              \
 					   REMAPPR_CONTROL_RESP_HDR_LEN))
 
+/* Largest DONGLE-ns reply payload: a LIST_NODES record (§5.9) for every bondable
+ * pipe. It overflows one 64-byte report past 3 nodes, so such a reply is emitted
+ * as a FRAG chain (§9.2) rather than truncated; this bounds the assembly buffer. */
+#define DONGLE_NS_DATA_CAP                                                      \
+	((REMAPPR_RADIO_PIPE_LAST - REMAPPR_RADIO_PIPE_FIRST + 1) *           \
+	 REMAPPR_DONGLE_NS_NODE_REC)
+
 /* Frame + send a host reply: [0xE2][UCH RESP][inner: cmd|seq|status|0|dlen|data].
  * request_id 0xFF is fire-and-forget — suppress the reply (§4.2), matching the
  * node, so a host that sent one never sees a spurious response. */
@@ -296,10 +304,14 @@ static void host_send_reply(uint8_t ns, uint8_t request_id, uint16_t target_node
 		return;
 	}
 
-	uint8_t resp[REMAPPR_CONTROL_USB_REPORT_LEN];
+	/* Build the complete [0xE2][UCH][inner] reply, then hand it to the §9.2
+	 * fragmenter: it sends one frame when it fits and a FRAG chain when the
+	 * payload (e.g. LIST_NODES for >3 nodes) overflows one 64-byte report. */
+	uint8_t resp[1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN +
+		     DONGLE_NS_DATA_CAP];
 	const size_t off = 1U + REMAPPR_UCH_LEN; /* inner-frame start */
 
-	if (dlen > HOST_DATA_CAP) {
+	if (dlen > DONGLE_NS_DATA_CAP) {
 		dlen = 0;
 		status = REMAPPR_CTRL_ERR_ARG; /* should not happen for DONGLE-ns */
 	}
@@ -322,8 +334,9 @@ static void host_send_reply(uint8_t ns, uint8_t request_id, uint16_t target_node
 	if (dlen != 0U && data != NULL) {
 		memcpy(&resp[off + REMAPPR_CONTROL_RESP_HDR_LEN], data, dlen);
 	}
-	(void)remappr_control_usb_send(resp,
-				       off + REMAPPR_CONTROL_RESP_HDR_LEN + dlen);
+	(void)remappr_control_frag_send(
+		resp, off + REMAPPR_CONTROL_RESP_HDR_LEN + dlen,
+		REMAPPR_CONTROL_USB_REPORT_LEN, remappr_control_usb_send);
 }
 
 /* Serve a DONGLE-namespace verb locally (target_node == 0, §5.9). The inner
@@ -353,13 +366,14 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 		arg_len = avail;
 	}
 
-	uint8_t data[HOST_DATA_CAP];
+	uint8_t data[DONGLE_NS_DATA_CAP];
 	int dn;
 
 	switch (cmd) {
 	case DONGLE_VERB_LIST_NODES:
-		/* >3 bonded nodes overflow one 64-byte report (13 B/record) -> ERR_ARG
-		 * until FRAG (§9.2) ships; the host can fall back to GET_NODE_INFO. */
+		/* Build the full record set for every bonded pipe; host_send_reply()
+		 * fragments it into a §9.2 FRAG chain when it exceeds one report
+		 * (>3 nodes), so LIST_NODES no longer truncates to ERR_ARG. */
 		dn = remappr_dongle_ns_list_nodes(&hub, data, sizeof(data));
 		break;
 	case DONGLE_VERB_GET_NODE_INFO:

@@ -503,7 +503,8 @@ static uint16_t put_limits(struct remappr_control *c, uint8_t *d)
 	wr_u16(&d[6], REMAPPR_CONTROL_BLOB_ALIGN);
 	wr_u16(&d[8], maxcfg > 0xFFFFU ? 0xFFFFU : (uint16_t)maxcfg);
 	d[10] = REMAPPR_CONTROL_MAX_OUTSTANDING;
-	d[11] = 0U; /* supports_fragmentation = 0 (Phase 1: no FRAG) */
+	d[11] = 1U; /* supports_fragmentation: device emits FRAG chains (§9.2) for an
+		     * oversized universal reply; the host reassembles per request_id. */
 	return 12U;
 }
 

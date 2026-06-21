@@ -153,6 +153,18 @@ enum remappr_control_cap {
  * 0xE0 (event) / 0xE1 (sealed) in the byte-0 demux family. */
 #define REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U
 
+/*
+ * Transport frame tag (host<->device) marking a SEALED control envelope, so one
+ * report stream carries both plaintext frames (byte 0 = command id, 0x01..0x7F)
+ * and sealed envelopes. 0xE1 collides with neither a command id nor the
+ * transport event tag (0xE0): a transport strips it and routes the rest to
+ * remappr_control_dispatch_sealed(), and prepends it to a sealed reply.
+ * Plaintext frames carry no tag. Always compiled (a wire-format constant): the
+ * relay target-rewrite path inspects it to leave §6.3 sealed relay frames
+ * untouched even on a no-auth (plaintext-relay-only) node.
+ */
+#define REMAPPR_CONTROL_SEALED_TAG 0xE1U
+
 #define REMAPPR_UCH_LEN             8U  /* on-wire size of struct remappr_uch    */
 #define REMAPPR_UCH_VERSION         2U  /* proto-v2 marker; bump on layout change */
 #define REMAPPR_UCH_REQUEST_ID_NONE 0xFFU /* fire-and-forget: device suppresses reply */
@@ -389,16 +401,6 @@ void remappr_control_set_diag_source(struct remappr_control *c,
  */
 void remappr_control_set_auth(struct remappr_control *c,
 			      struct remappr_control_auth *auth);
-
-/*
- * Transport frame tag (host<->device) marking a SEALED control envelope, so one
- * report stream carries both plaintext frames (byte 0 = command id, 0x01..0x7F)
- * and sealed envelopes. 0xE1 collides with neither a command id nor the
- * transport event tag (0xE0): a transport strips it and routes the rest to
- * remappr_control_dispatch_sealed(), and prepends it to a sealed reply.
- * Plaintext frames carry no tag.
- */
-#define REMAPPR_CONTROL_SEALED_TAG 0xE1U
 
 /* FINISH bond-policy verdict the hook returns per handshake. */
 enum remappr_control_bond_verdict {

@@ -1,9 +1,15 @@
 /*
  * keyboard_node on the nRF52840 DK — M1 typing test target (Tier A, FS USB,
  * 1 kHz). A borrowed devkit, not product silicon: it uses the board's stock
- * flash map and builds without MCUboot, so a single `west flash` types. The
- * frozen Remappr flash map (config_a/b, coredump) lives only on the product
- * MCUs (nRF54LM20 / STM32U5A5).
+ * flash map and builds without MCUboot, so a single `west flash` types.
+ *
+ * Stage B (RUCP §6 relay bring-up): the dual config slots (config_a/config_b,
+ * §19/§22) are carved here too so the radio build can *serve* a relayed control
+ * read (app->dongle->node->host). They are inert on the M1/M6 builds (the flash
+ * config store is compiled only under the radio fragment's
+ * CONFIG_REMAPPR_CONFIG_STORE_FLASH), so those proven artifacts are unchanged.
+ * The product MCUs (nRF54LM20 / STM32U5A5) own the frozen map; this is a bench
+ * carve on a borrowed DK.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -22,5 +28,29 @@
 		in-polling-period-us = <1000>;
 		out-report-size = <1>;
 		out-polling-period-us = <1000>;
+	};
+};
+
+/*
+ * Stock nrf52840dk map: boot@0 (48K) / slot0@c000 (472K, code-partition) /
+ * slot1@82000 (472K) / storage@f8000 (32K). With no MCUboot the app links from
+ * 0x0 and slot1 is dead space — reclaim its top for the two 32 KiB config
+ * slots, placed immediately below the stock storage partition (bonds/NVS, kept
+ * as-is). config_a ends exactly where config_b begins, config_b ends exactly at
+ * storage: no gap, no overlap. The app is far smaller than 0xe8000.
+ */
+/delete-node/ &slot1_partition;
+
+&flash0 {
+	partitions {
+		config_a_partition: partition@e8000 {
+			label = "config-a";
+			reg = <0x000e8000 0x00008000>;
+		};
+
+		config_b_partition: partition@f0000 {
+			label = "config-b";
+			reg = <0x000f0000 0x00008000>;
+		};
 	};
 };
