@@ -351,7 +351,16 @@ int remappr_tdma_next_slot(const struct remappr_tdma_config *cfg,
  */
 
 #define REMAPPR_RADIO_KBD_REPEATS_DEFAULT   3U
-#define REMAPPR_RADIO_KEEPALIVE_US_DEFAULT  8000U /* 125 Hz */
+/*
+ * Idle keepalive cadence. Each device uplink is a full ESB PTX flip
+ * (esb_disable/esb_init), and flipping ~125x/s deafens the device's own PRX
+ * (the same re-init cost that gates the dongle beacon, §16) — it then misses
+ * sync beacons and the link flaps. Keep idle keepalives well under that rate
+ * (25 Hz) while staying safely inside the dongle's 100 ms failsafe (so a single
+ * dropped keepalive does not release held keys). Real key changes are sent
+ * immediately and are not gated by this — it only bounds the idle liveness TX.
+ */
+#define REMAPPR_RADIO_KEEPALIVE_US_DEFAULT  40000U /* 25 Hz */
 
 struct remappr_kbd_tx_config {
 	uint8_t  repeats;      /**< sends per state change (k, >= 1) */
