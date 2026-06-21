@@ -449,12 +449,31 @@ static void rgb_apply_from_store(void)
 #if defined(CONFIG_REMAPPR_CONTROL_USB) || defined(CONFIG_REMAPPR_BLE_CONTROL)
 #define REMAPPR_HAVE_CONTROL 1
 #endif
+/* A relay-only node (wireless, no USB/BLE control transport of its own) still
+ * serves control over the 2.4 GHz dongle relay (RUCP §6): compile the control
+ * core + radio dispatch in when CONTROL is configured and the radio link is
+ * present, even without a local transport. control_setup() guards its USB init
+ * separately and the relay branch in control_poll() keys off
+ * CONFIG_REMAPPR_RADIO_LINK_SVC, so no local transport is required here. */
+#if !defined(REMAPPR_HAVE_CONTROL) && defined(CONFIG_REMAPPR_CONTROL) && \
+	defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#define REMAPPR_HAVE_CONTROL 1
+#endif
+
+/* Live-input fan-out (control_emit_input) targets only LOCAL control transports
+ * (USB/BLE). A relay-only node streams input to the app over the radio link's
+ * own path, so it needs neither this fan-out nor its node_proto INPUT_EVENT
+ * codec (which only control_usb/ble/node_bus select). */
+#if defined(CONFIG_REMAPPR_CONTROL_USB) || defined(CONFIG_REMAPPR_BLE_CONTROL)
+#define REMAPPR_HAVE_LOCAL_CONTROL_TX 1
+#endif
 
 #if defined(REMAPPR_HAVE_CONTROL)
 
 #include <remappr/control.h>
 #include <remappr/capabilities.h> /* board hw-caps for the universal GET_PERSONALITY_MAP */
 #include <remappr/control_usb.h> /* event-frame constants, shared by all transports */
+#include <remappr/control_frag.h> /* §9.2 FRAG: fragment an oversized universal reply */
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
 #include <remappr/control_auth.h> /* §19 session, bond store, rebind window */
 #endif
@@ -470,6 +489,14 @@ static void rgb_apply_from_store(void)
 
 /* One frame cap serves every transport (USB report = BLE frame = 64 B). */
 #define CONTROL_FRAME_CAP 64
+
+/* Assembly buffer for a universal (0xE2) reply before §9.2 fragmentation: a
+ * GET_MANIFEST / GET_PERSONALITY_MAP response can exceed one frame, so the core
+ * builds the whole reply here and remappr_control_frag_send() splits it into
+ * CONTROL_FRAME_CAP frames. Legacy and sealed replies are kept to one frame (the
+ * dispatch calls below pass CONTROL_FRAME_CAP, not this), so only universal
+ * frames ever fragment. */
+#define CONTROL_DISPATCH_CAP 192
 
 static uint32_t now_us(void); /* defined below; used by the event timestamp */
 
@@ -726,7 +753,7 @@ static void control_dispatch_one(const uint8_t *req, int n,
 				 int (*send)(const uint8_t *, size_t),
 				 const void *owner_token)
 {
-	uint8_t resp[CONTROL_FRAME_CAP];
+	uint8_t resp[CONTROL_DISPATCH_CAP];
 	size_t rlen;
 
 #if !defined(CONFIG_REMAPPR_CONTROL_AUTH)
@@ -773,7 +800,7 @@ static void control_dispatch_one(const uint8_t *req, int n,
 		 * goes back as-is (byte 0 == 0, distinct from any opcode/tag). */
 		size_t s = remappr_control_dispatch_sealed(&control, req + 1,
 							   (size_t)n - 1, resp + 1,
-							   sizeof(resp) - 1);
+							   CONTROL_FRAME_CAP - 1);
 
 		if (s >= REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD) {
 			resp[0] = REMAPPR_CONTROL_SEALED_TAG;
@@ -787,7 +814,7 @@ static void control_dispatch_one(const uint8_t *req, int n,
 	} else {
 		/* Plaintext: reads + handshake pass, mutating verbs report ERR_AUTH. */
 		rlen = remappr_control_dispatch_gated(&control, req, (size_t)n, resp,
-						      sizeof(resp));
+						      CONTROL_FRAME_CAP);
 	}
 #else
 	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
@@ -795,7 +822,7 @@ static void control_dispatch_one(const uint8_t *req, int n,
 							  sizeof(resp));
 	} else {
 		rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
-						sizeof(resp));
+						CONTROL_FRAME_CAP);
 	}
 #endif
 
@@ -810,7 +837,11 @@ static void control_dispatch_one(const uint8_t *req, int n,
 #endif
 
 	if (rlen > 0U) {
-		int err = send(resp, rlen);
+		/* One frame if it fits, else a §9.2 FRAG chain over @p send. Legacy
+		 * and sealed replies are always single-frame (capped above), so only
+		 * an oversized universal reply fragments. */
+		int err = remappr_control_frag_send(resp, rlen, CONTROL_FRAME_CAP,
+						    send);
 
 		if (err && err != -EAGAIN && err != -ENOTCONN) {
 			LOG_WRN("Control response send failed (%d)", err);
@@ -889,6 +920,7 @@ static void control_poll(void)
 #endif
 }
 
+#if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 /* Stream a live input event to the app (so it can show keys as they are pressed),
  * fanned to every connected transport. Encoded as a node_proto INPUT_EVENT
  * record — the same wire format the 2.4 GHz relay path carries — so the host
@@ -919,6 +951,7 @@ static void control_emit_input(uint16_t position, bool pressed)
 					     sizeof(rec));
 #endif
 }
+#endif /* REMAPPR_HAVE_LOCAL_CONTROL_TX */
 
 #endif /* REMAPPR_HAVE_CONTROL */
 
@@ -1421,7 +1454,7 @@ static void kb_run_loop(void)
 					.time_us = now_us(),
 				};
 				(void)remappr_engine_post(&engine, &ev);
-#if defined(REMAPPR_HAVE_CONTROL)
+#if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 				/* Mirror the physical press to the app's live view. */
 				control_emit_input((uint16_t)pos, kb_evt.value != 0);
 #endif

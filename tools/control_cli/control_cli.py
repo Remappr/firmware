@@ -57,7 +57,14 @@ SEALED_TAG = 0xE1
 UCH_LEN = 8
 UCH_VERSION = 2
 UCH_FLAG_RESP = 0x01
+UCH_FLAG_FRAG_MORE = 0x04   # bit2: more fragments follow for this request_id
+UCH_FLAG_FRAG_FIRST = 0x08  # bit3: first fragment of a multi-frame reply
 UCH_REQUEST_ID_NONE = 0xFF
+
+# §9.2 reassembly bound: cap one in-flight chain's reassembled inner response and
+# bound the inter-fragment wait, so a stuck/hostile chain cannot grow unboundedly.
+FRAG_REASSEMBLY_CAP = 4096
+FRAG_INTER_TIMEOUT_MS = 2000
 
 # Namespaces (RUCP §5.1).
 NS_COMMON = 0x00
@@ -220,10 +227,12 @@ class Control:
         """Send a universal (0xE2/UCH) request, return (inner_status, inner_data).
 
         Frames a plaintext universal request and parses the plaintext universal
-        reply [0xE2][UCH:8][inner resp]. Used for discovery + relayed reads; the
-        dongle serves DONGLE-ns (target 0) locally and relays target != 0 to a
-        node. Sealed (mutating) verbs are not handled here — those need the
-        app<->node auth session, out of scope for this bring-up tool.
+        reply [0xE2][UCH:8][inner resp], reassembling a §9.2 FRAG chain (the
+        device emits one for a reply that overflows the 64-byte frame, e.g.
+        LIST_NODES for >3 nodes). Used for discovery + relayed reads; the dongle
+        serves DONGLE-ns (target 0) locally and relays target != 0 to a node.
+        Sealed (mutating) verbs are not handled here — those need the app<->node
+        auth session, out of scope for this bring-up tool.
         """
         self._rid = (self._rid + 1) % UCH_REQUEST_ID_NONE  # 0..0xFE
         self._seq = (self._seq + 1) & 0xFF
@@ -234,11 +243,31 @@ class Control:
             raise ControlError(f"frame {len(frame)} B exceeds report {REPORT_LEN} B")
         self._dev.write(b"\x00" + frame.ljust(REPORT_LEN, b"\x00"))
 
-        for _ in range(64):
-            resp = self._dev.read(REPORT_LEN, timeout_ms=timeout_ms)
+        body = self._read_universal_reply(ns, cmd, target, timeout_ms)
+        i_cmd, i_seq, status, _pad, dlen = struct.unpack(
+            "<BBBBH", body[:RESP_HDR_LEN])
+        return status, body[RESP_HDR_LEN:RESP_HDR_LEN + dlen]
+
+    def _read_universal_reply(self, ns: int, cmd: int, target: int,
+                              timeout_ms: int) -> bytes:
+        """Read frames for self._rid and return the (reassembled) inner response.
+
+        A non-fragmented reply is the single frame's post-UCH bytes. A FRAG chain
+        (§9.2) concatenates each fragment's post-UCH bytes — the inner header
+        rides at the front of FRAG_FIRST — until FRAG_MORE clears. Enforces the
+        per-request reassembly cap and the inter-fragment timeout.
+        """
+        assembled = bytearray()
+        in_chain = False
+        # First frame waits the caller's timeout; mid-chain frames get the §9.2
+        # inter-fragment window so a slow relayed chain is not cut short.
+        read_to = timeout_ms
+        for _ in range(256):
+            resp = self._dev.read(REPORT_LEN, timeout_ms=read_to)
             if not resp:
+                what = "next fragment" if in_chain else "reply"
                 raise ControlError(
-                    f"no reply to ns 0x{ns:02x} cmd 0x{cmd:02x} "
+                    f"no {what} to ns 0x{ns:02x} cmd 0x{cmd:02x} "
                     f"target {target} (timeout)")
             resp = bytes(resp)
             if resp[0] == EVENT_TAG:
@@ -253,12 +282,31 @@ class Control:
                 continue  # a reply to an earlier request; keep reading
             if not (r_flags & UCH_FLAG_RESP):
                 raise ControlError("reply missing RESP flag")
-            body = resp[1 + UCH_LEN:]
-            if len(body) < RESP_HDR_LEN:
-                raise ControlError(f"short inner response ({len(body)} B)")
-            i_cmd, i_seq, status, _pad, dlen = struct.unpack(
-                "<BBBBH", body[:RESP_HDR_LEN])
-            return status, body[RESP_HDR_LEN:RESP_HDR_LEN + dlen]
+            chunk = resp[1 + UCH_LEN:]
+
+            if not (r_flags & (UCH_FLAG_FRAG_FIRST | UCH_FLAG_FRAG_MORE)):
+                # Single-frame reply: the whole inner response is right here.
+                if len(chunk) < RESP_HDR_LEN:
+                    raise ControlError(f"short inner response ({len(chunk)} B)")
+                return chunk
+
+            # FRAG chain (§9.2): accumulate post-UCH bytes until FRAG_MORE clears.
+            if r_flags & UCH_FLAG_FRAG_FIRST:
+                assembled = bytearray()  # (re)start on FIRST; drops any stale chain
+                in_chain = True
+                read_to = max(timeout_ms, FRAG_INTER_TIMEOUT_MS)
+            elif not in_chain:
+                continue  # stray FRAG_MORE with no FIRST — ignore
+            assembled += chunk
+            if len(assembled) > FRAG_REASSEMBLY_CAP:
+                raise ControlError(
+                    f"FRAG chain exceeds {FRAG_REASSEMBLY_CAP} B reassembly cap")
+            if r_flags & UCH_FLAG_FRAG_MORE:
+                continue  # more to come
+            if len(assembled) < RESP_HDR_LEN:
+                raise ControlError(
+                    f"short reassembled response ({len(assembled)} B)")
+            return bytes(assembled)
 
         raise ControlError(f"only event frames for ns 0x{ns:02x} cmd 0x{cmd:02x}")
 

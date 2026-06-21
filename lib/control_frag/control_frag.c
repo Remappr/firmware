@@ -1,0 +1,76 @@
+/*
+ * RUCP §9.2 universal-response fragmentation — emit side.
+ * See include/remappr/control_frag.h.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/control_frag.h>
+#include <remappr/control.h> /* UCH layout, 0xE2 tag, FRAG/RESP flag bits */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <string.h>
+
+/* Frame layout: [transport tag:1][UCH:8][inner...]; UCH.flags is the 3rd UCH
+ * byte, i.e. byte index 1 (tag) + 2 (UCH offset) = 3 in the framed buffer. */
+#define FRAG_HDR_LEN  (1U + REMAPPR_UCH_LEN)
+#define FRAG_FLAGS_IX (1U + 2U)
+
+int remappr_control_frag_send(const uint8_t *full, size_t full_len,
+			      size_t frame_cap,
+			      int (*send)(const uint8_t *frame, size_t len))
+{
+	if (full == NULL || send == NULL || frame_cap <= FRAG_HDR_LEN ||
+	    full_len < FRAG_HDR_LEN) {
+		return -EINVAL;
+	}
+
+	/* Fits one frame: emit verbatim (also the path for legacy/sealed replies,
+	 * which are always single-frame). No FRAG flags touched. */
+	if (full_len <= frame_cap) {
+		return send(full, full_len);
+	}
+
+	/* Only a universal (0xE2) response carries a UCH to re-stamp per fragment;
+	 * an oversized non-universal buffer would have to be mis-split. */
+	if (full[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
+		return -EMSGSIZE;
+	}
+
+	uint8_t frame[REMAPPR_CONTROL_FRAME_CAP];
+
+	if (frame_cap > sizeof(frame)) {
+		return -EMSGSIZE;
+	}
+
+	const uint8_t *inner = &full[FRAG_HDR_LEN];
+	const size_t inner_len = full_len - FRAG_HDR_LEN;
+	const size_t chunk = frame_cap - FRAG_HDR_LEN;
+
+	memcpy(frame, full, FRAG_HDR_LEN); /* clone tag + UCH template once */
+
+	for (size_t off = 0; off < inner_len; off += chunk) {
+		const size_t span = (inner_len - off < chunk) ? (inner_len - off)
+							      : chunk;
+		const bool first = (off == 0U);
+		const bool last = (off + span >= inner_len);
+		uint8_t flags = REMAPPR_UCH_FLAG_RESP;
+
+		if (first) {
+			flags |= REMAPPR_UCH_FLAG_FRAG_FIRST;
+		}
+		if (!last) {
+			flags |= REMAPPR_UCH_FLAG_FRAG_MORE;
+		}
+		frame[FRAG_FLAGS_IX] = flags;
+		memcpy(&frame[FRAG_HDR_LEN], &inner[off], span);
+
+		int rc = send(frame, FRAG_HDR_LEN + span);
+
+		if (rc != 0) {
+			return rc; /* propagate the first failing send */
+		}
+	}
+	return 0;
+}

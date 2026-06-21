@@ -26,6 +26,7 @@ endchoice
 
 rsource "lib/behavior/Kconfig"
 rsource "lib/config_blob/Kconfig"
+rsource "lib/control_frag/Kconfig"
 rsource "lib/config_store/Kconfig"
 rsource "lib/capabilities/Kconfig"
 rsource "lib/resource_budget/Kconfig"

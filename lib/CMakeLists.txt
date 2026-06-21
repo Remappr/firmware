@@ -9,6 +9,10 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_BEHAVIOR behavior)
 # Binary config blob codec + validator (pure C, native_sim-tested) — §19/§21.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_BLOB config_blob)
 
+# Universal-response fragmentation: splits an oversized [0xE2][UCH][inner] reply
+# into a FRAG chain over one transport frame (pure C, native_sim-tested) — §9.2.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CONTROL_FRAG control_frag)
+
 # Dual-slot config storage logic (pure C, native_sim-tested) — §19.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_STORE config_store)
 

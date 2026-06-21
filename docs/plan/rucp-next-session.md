@@ -5,11 +5,16 @@ this first, then the spec. Supersedes `rucp-phase2-handoff.md` (now historical).
 
 ## Status in one line
 Phase 1 (direct-attach) + Phase 2 relay (node radio-CTRL RX, dongle host
-transport + relay glue, bond short-id) are **done, green (357/357), committed,
-and HW-proven** on 2× nRF52840 DK. Remaining: **Stage B** (control-enable an
-nRF52840 node so a relayed read is *served*), **Task 8** (§9.2 FRAG), the
-**handshake-over-relay** design gap, and the rest of **Task 10** (multi-node /
-two-session / lossy HW).
+transport + relay glue, bond short-id) are **done, green, committed, and
+HW-proven** on 2× nRF52840 DK. **Stage B** (control-enable an nRF52840 node) is **DONE + HW-PROVEN 2026-06-22**
+(`relay-info 1` → real device info via dongle relay). **Task 8** (§9.2 FRAG) is
+**firmware-complete + build/test-green (733/733 native_sim; node/dongle/
+nrf54-signed/STM32 all build)** — FRAG HW not exercisable on a 2-DK/1-node bench
+(>3 nodes needed), covered by unit tests. Remaining: the **handshake-over-relay**
+design gap, **relay-frag forwarding** (dongle must forward a multi-fragment node
+reply — folded into Task 10 lossy-FRAG), the rest of **Task 10** (multi-node /
+two-session / lossy HW), and a **node link-flap** (state 1→2→3 every ~0.5 s, prod
+RF/timing tuning, pre-existing).
 
 ## Pointers
 - **Spec (source of truth):** `docs/universal-request-response-protocol.md`
@@ -54,31 +59,51 @@ two-session / lossy HW).
 
 ## NOT DONE (pick up here)
 
-### Stage B — control-enable an nRF52840 node (unblocks `relay-info`)  ← recommended next
-The DK node target deliberately has no config partitions, so the whole control
-path (`#if CONFIG_REMAPPR_CONFIG_STORE_FLASH`, `main.c`) compiles out → it can
-pair but not *serve* a relayed read. To get a full app→dongle→node→host plaintext
-read on HW:
-- Add a flash-partition layout to `app/keyboard_node/boards/nrf52840dk_nrf52840.overlay`
-  (`config_a` + `config_b`, and a `storage`/`settings` partition) carved from the
-  DK's 1 MB (no MCUboot — mind the stock map; mirror the promicro target's
-  intent). The promicro conf is the reference for the conf side.
-- Add to `nrf52840dk_nrf52840.conf` (or a bench conf):
-  `CONFIG_FLASH=y CONFIG_FLASH_MAP=y CONFIG_STREAM_FLASH=y
-  CONFIG_REMAPPR_CONFIG_STORE=y CONFIG_REMAPPR_CONFIG_STORE_FLASH=y
-  CONFIG_REMAPPR_CONTROL=y CONFIG_SETTINGS=y CONFIG_SETTINGS_NVS=y CONFIG_NVS=y`
-  (CONTROL_AUTH optional — plaintext reads don't need it).
-- Reflash node, re-pair, `control_cli relay-info 1` → expect the node's real
-  16-byte GET_DEVICE_INFO instead of ERR_STATE.
-- ⚠ This is flash-map bring-up on a borrowed DK; verify partitions don't overlap
-  the app. Watch the boot log over RTT.
+### Stage B — control-enable an nRF52840 node ✅ FIRMWARE DONE (HW proof pending)
+The DK node had no config partitions, so the whole control path compiled out → it
+paired but could not *serve* a relayed read. Done:
+- `nrf52840dk_nrf52840.overlay`: deleted the unused (no-MCUboot) `slot1`, carved
+  `config_a@0xe8000` + `config_b@0xf0000` (32 KiB each), ending exactly at the
+  stock `storage@0xf8000`. Inert on the M1/M6 builds (flash store compiled only
+  under the radio fragment), so those proven images are byte-unchanged.
+- `radio_local.conf`: `CONFIG_STREAM_FLASH/REMAPPR_CONFIG_STORE/_FLASH/REMAPPR_CONTROL=y`
+  (FLASH/MAP/NVS/SETTINGS already there). Scoped to the radio build so M1/M6 stay
+  untouched. CONTROL_AUTH stays off (plaintext reads need none).
+- `main.c`: the control block was gated `REMAPPR_HAVE_CONTROL = CONTROL_USB ||
+  BLE_CONTROL`; a **relay-only** node has neither. Widened: also defined when
+  `CONTROL && RADIO_LINK_SVC` (control_setup guards USB init separately; the relay
+  branch keys off RADIO_LINK_SVC). Narrower `REMAPPR_HAVE_LOCAL_CONTROL_TX` gates
+  the live-input fan-out (node_proto dep) so a relay-only node skips it.
+- `control.h`: moved `REMAPPR_CONTROL_SEALED_TAG` out of the AUTH `#ifdef` (it is a
+  wire-format constant the relay target-rewrite path needs on a no-auth node).
+- **HW PROVEN 2026-06-22:** no-erase reflash of node DK 1050257535 (bond kept, no
+  re-pair) → `control_cli relay-info 1` returns the node's real 16-byte
+  GET_DEVICE_INFO (proto 1..2, schema 1, fw 0.1.0, active=no) via the dongle, not
+  ERR_STATE. The node now SERVES a relayed read end-to-end. 6/8 tries served; the
+  2 misses = a pre-existing node link flap (state 1→2→3 every ~0.5 s — present
+  before the flash too; prod RF/timing tuning, not a Stage B defect). The dongle's
+  nRF-USB (not the J-Link port) must be cabled to the host for the CLI.
 
-### Task 8 — §9.2 FRAG reassembler
-Pure state machine: 1 in-flight chain per `(transport,target_node)`, cap
-`max_config_bytes`, 2000 ms inter-fragment timeout, ERR_STATE on violation.
-Mandatory for `GET_MANIFEST`/`GET_PERSONALITY_MAP` over the 64-byte relay frame,
-and for `LIST_NODES` with >3 nodes (13 B/record overflows one report → currently
-ERR_ARG). Flip `GET_LIMITS.supports_fragmentation` 0→1 once shipped.
+### Task 8 — §9.2 FRAG ✅ DONE (emit + host reassembly)
+Realized as **emit-side fragmentation + host reassembly** — the device is never a
+fragment *receiver* (no verb fragments a request, even relayed), so no firmware
+inbound state machine is needed; the §9.2 reassembly bound + 2000 ms timeout live
+on the host. Done:
+- `lib/control_frag` (new pure lib + `tests/control_frag`, 7 cases):
+  `remappr_control_frag_send(full, len, frame_cap, send)` splits an oversized
+  `[0xE2][UCH][inner]` reply into a FRAG chain (RESP always, FRAG_FIRST on first,
+  FRAG_MORE on all but last, shared UCH); sends once when it fits, so a transport
+  can route every reply through it. Selected by `REMAPPR_CONTROL` + `DONGLE_HUB`.
+- Dongle `host_send_reply` builds the full reply and frag-sends it → `LIST_NODES`
+  for >3 nodes no longer truncates to ERR_ARG (buffer sized to all 7 pipes).
+- Node `main.c` routes the universal reply through frag-send (legacy/sealed stay
+  capped at one frame); `GET_LIMITS.supports_fragmentation` flipped 0→1.
+- Host `control_cli.universal_request` reassembles a FRAG chain per `request_id`
+  (cap 4096 B, 2000 ms inter-fragment) — transparent to every verb.
+- **Relay-frag forwarding NOT yet done:** if a node frags a reply *over the relay*,
+  the dongle must forward each fragment uplink (today its node→host reply path
+  assumes one frame). The node's manifest fits one frame today so this is dormant;
+  fold into Task 10 lossy-FRAG.
 
 ### Handshake-over-relay (design gap — blocks SEALED relayed verbs)
 `AUTH_BEGIN/FINISH` are legacy-path-only (owner guard keys on `req[0]`), but the

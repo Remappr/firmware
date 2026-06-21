@@ -6,6 +6,7 @@ config REMAPPR_DONGLE_HUB
 	depends on REMAPPR
 	depends on REMAPPR_RADIO_PROTO
 	depends on REMAPPR_RADIO_CRYPTO
+	select REMAPPR_CONTROL_FRAG
 	help
 	  Pure-C receiver brain for the 2.4 GHz dongle: per-pipe bonds and
 	  sessions, the RX pipeline (parse/decrypt/route to HID outputs), the
