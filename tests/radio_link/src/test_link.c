@@ -566,3 +566,104 @@ ZTEST(radio_link, test_rx_garbage_robust)
 	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
 	air_teardown(&a);
 }
+
+/* RUCP §6 relay leg, full round-trip across the real hub<->link crypto:
+ * the dongle seals an app->node control frame as a CTRL downlink, the link core
+ * decrypts it (ACT_CTRL_RX, verbatim 0xE2 frame), the node seals a reply uplink,
+ * and the hub decrypts it + correlates it to the pending request. */
+ZTEST(radio_link, test_ctrl_relay_roundtrip)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint16_t short_id = 7;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, short_id),
+		      REMAPPR_RP_OK);
+
+	/* A plaintext 0xE2 RUCP request addressed to this node's short-id:
+	 * [0xE2][UCH: ver|ns|flags|req_id|target(2)|rsvd(2)][inner: cmd|seq|len(2)]. */
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, (uint8_t)short_id, 0x00, 0x00, 0x00,
+		0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+					     &hout),
+		      REMAPPR_HUB_ACT_TX, "tx_control sealed a CTRL downlink");
+	/* Register the in-flight request so its async reply can be matched
+	 * (ns 0x00 = COMMON; opaque to the hub except on a synthetic timeout). */
+	zassert_equal(remappr_hub_pending_add(&a.hub, REMAPPR_ORIGIN_USB,
+					      short_id, 0x11, 0x00, a.now / 1000U),
+		      REMAPPR_RP_OK);
+
+	/* Link decrypts the downlink: the verbatim 0xE2 frame comes out, target
+	 * intact (the core does not normalize — that is the main-loop glue's job). */
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	zassert_true(lacts & REMAPPR_LINK_ACT_CTRL_RX, "link ACT_CTRL_RX (%d)",
+		     lacts);
+	zassert_equal(lout.ctrl_len, sizeof(req), "ctrl payload length");
+	zassert_mem_equal(lout.ctrl, req, sizeof(req), "ctrl payload bytes");
+
+	/* Node answers: 0xE2 reply, RESP flag set, request_id echoed, its own
+	 * short-id stamped. Sealed back as a CTRL uplink. */
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x11, (uint8_t)short_id, 0x00, 0x00, 0x00,
+		0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_link_out lreply;
+	int sacts = remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now,
+					   &lreply);
+
+	zassert_equal(sacts, REMAPPR_LINK_ACT_TX, "send_ctrl sealed a reply");
+	zassert_equal(lreply.tx_pipe, pipe, "reply on the bonded pipe");
+
+	/* Hub decrypts the uplink CTRL and matches it back to the originator. */
+	struct remappr_hub_out hreply;
+	int racts = remappr_hub_rx(&a.hub, pipe, lreply.tx, lreply.tx_len,
+				   a.now / 1000U, a.now, &hreply);
+
+	zassert_true(racts & REMAPPR_HUB_ACT_CTRL_RX, "hub ACT_CTRL_RX (%d)",
+		     racts);
+	zassert_equal(hreply.ctrl_len, sizeof(rsp), "reply length round-trips");
+	zassert_mem_equal(hreply.ctrl, rsp, sizeof(rsp), "reply bytes round-trip");
+
+	uint8_t origin = 0xFF;
+
+	zassert_equal(remappr_hub_match_reply(&a.hub, hreply.ctrl, hreply.ctrl_len,
+					      pipe, &origin),
+		      REMAPPR_RP_OK, "reply correlated to a pending request");
+	zassert_equal(origin, REMAPPR_ORIGIN_USB, "routed to the originator");
+	air_teardown(&a);
+}
+
+/* A CTRL frame (RX or TX) before a session is up has no key to work with: the
+ * link core refuses both paths rather than touching uninitialized crypto. */
+ZTEST(radio_link, test_ctrl_rejected_before_link)
+{
+	struct air a;
+
+	air_init(&a, 0, NULL, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* A well-formed CTRL packet (header + payload + 16-byte MIC) parses, but
+	 * the unlinked device has no session to open it under. */
+	uint8_t pkt[REMAPPR_RADIO_HDR_LEN + 20U + REMAPPR_RADIO_MIC_CTRL] = {
+		REMAPPR_RADIO_REPORT_CTRL, 0,
+	};
+	struct remappr_link_out out;
+
+	zassert_equal(remappr_link_rx(&a.link, pkt, sizeof(pkt), 0, &out),
+		      REMAPPR_RP_EINVAL, "inbound CTRL refused before link");
+
+	uint8_t frame[13] = { 0xE2 };
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, frame, sizeof(frame), 0,
+					     &out),
+		      REMAPPR_RP_EINVAL, "outbound CTRL refused before link");
+	air_teardown(&a);
+}

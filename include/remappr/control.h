@@ -35,8 +35,14 @@
 extern "C" {
 #endif
 
+/* PROTO_MIN is PINNED at 1 for every PROTO_MAX >= 2 build (RUCP §7.1/§11.1): the
+ * always-legacy first GET_DEVICE_INFO call is the permanent bootstrap floor, so a
+ * host can always discover proto_max in plain v1 framing. PROTO_MAX 2 = the device
+ * also speaks the universal (0xE2/UCH) request-response protocol (RUCP, see
+ * docs/universal-request-response-protocol.md). A host learns this from the
+ * unchanged 16-byte GET_DEVICE_INFO reply and only then may emit 0xE2 frames. */
 #define REMAPPR_CONTROL_PROTO_MIN 1
-#define REMAPPR_CONTROL_PROTO_MAX 1
+#define REMAPPR_CONTROL_PROTO_MAX 2
 
 #define REMAPPR_CONTROL_REQ_HDR_LEN  4
 #define REMAPPR_CONTROL_RESP_HDR_LEN 6
@@ -49,12 +55,30 @@ enum remappr_control_cmd {
 	 * discover which optional verbs this node actually serves before using
 	 * them. Always available; reflects which handlers are wired. */
 	REMAPPR_CMD_GET_CAPABILITIES   = 0x03, /* data: u32 cap bitmask (LE) */
+
+	/* Universal (RUCP §7) discovery verbs in the COMMON namespace. Served ONLY
+	 * through the 0xE2/UCH router (remappr_control_dispatch_universal); they are
+	 * deliberately ABSENT from the legacy flat switch (control.c default-denies
+	 * them), so a v1-framed request carrying these numbers gets ERR_CMD (§5.2).
+	 * They sit in the 0x01..0x7F legacy-response range but are never ambiguous on
+	 * the wire because they are only interpreted under a known UCH namespace. */
+	REMAPPR_CMD_GET_PERSONALITY_MAP = 0x04, /* role/personality/hw-caps (§7.2) */
+	REMAPPR_CMD_GET_MANIFEST        = 0x05, /* runtime verb manifest TLV (§7.3) */
+	REMAPPR_CMD_GET_LIMITS          = 0x06, /* frame/chunk/pipelining (§7.4)    */
+	REMAPPR_CMD_SUBSCRIBE_EVENTS    = 0x07, /* event subscription (§7.5; Phase 2) */
+	REMAPPR_CMD_UNSUBSCRIBE         = 0x08, /* (§7.5; Phase 2)                  */
+
 	REMAPPR_CMD_WRITE_CONFIG_BEGIN = 0x10,
 	REMAPPR_CMD_WRITE_CONFIG_CHUNK = 0x11,
 	REMAPPR_CMD_VALIDATE_CONFIG    = 0x12,
 	REMAPPR_CMD_COMMIT_CONFIG      = 0x13,
 	REMAPPR_CMD_ROLLBACK_CONFIG    = 0x14,
 	REMAPPR_CMD_READ_CONFIG_CHUNK  = 0x15,
+
+	/* Universal config-introspection verbs (0xE2/UCH-only, §7.6) — also absent
+	 * from the legacy flat switch. */
+	REMAPPR_CMD_QUERY_STAGE_OFFSET  = 0x16, /* data: u32 stage_off (resume)     */
+	REMAPPR_CMD_GET_CONFIG_METADATA = 0x17, /* arg: u8 which (0=active,1=staged) */
 
 	/* BLE multi-host profile slots (§13, M6). Available only when a profile
 	 * manager is wired via remappr_control_set_profiles(); otherwise these
@@ -116,6 +140,71 @@ enum remappr_control_cap {
 /** SET_RGB argument length: effect + hue + sat + val + speed. */
 #define REMAPPR_CONTROL_SET_RGB_ARGLEN 5
 
+/* ---- Universal request-response protocol (RUCP) — transport-agnostic core ----
+ * See docs/universal-request-response-protocol.md. A universal frame is
+ * [0xE2][UCH:8][inner], where the inner frame is the existing request/response
+ * above, byte-for-byte. The UCH gives each personality its own namespace and
+ * carries a host correlation id + target node. Phase 1 is direct-attach only
+ * (target_node == 0); the dongle relay and new personality namespaces are later
+ * phases. These symbols are always compiled — plaintext discovery works without
+ * the control-auth option; only the sealed path is gated by it. */
+
+/* Layer-0 transport demux tag for a universal (UCH-wrapped) frame (§4.1); joins
+ * 0xE0 (event) / 0xE1 (sealed) in the byte-0 demux family. */
+#define REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U
+
+#define REMAPPR_UCH_LEN             8U  /* on-wire size of struct remappr_uch    */
+#define REMAPPR_UCH_VERSION         2U  /* proto-v2 marker; bump on layout change */
+#define REMAPPR_UCH_REQUEST_ID_NONE 0xFFU /* fire-and-forget: device suppresses reply */
+
+#define REMAPPR_UCH_FLAG_RESP       0x01U /* bit0: 1=response, 0=request     */
+#define REMAPPR_UCH_FLAG_EVENT      0x02U /* bit1: unsolicited subscription  */
+#define REMAPPR_UCH_FLAG_FRAG_MORE  0x04U /* bit2: more fragments follow     */
+#define REMAPPR_UCH_FLAG_FRAG_FIRST 0x08U /* bit3: first fragment            */
+/* bits4-7 reserved = 0 */
+
+/* GET_LIMITS (§7.4) values on the firmware's fixed 64-byte control transport.
+ * blob bytes/chunk are floored to the 16-byte flash quadword (STM32U5) so each
+ * WRITE_CONFIG_CHUNK lands on a flash boundary. The legacy 0xE1 sealed path is
+ * unchanged (32 blob bytes/chunk); these universal figures are smaller by the
+ * UCH cost. */
+#define REMAPPR_CONTROL_FRAME_CAP          64U
+#define REMAPPR_CONTROL_BLOB_ALIGN         16U
+#define REMAPPR_CONTROL_MAX_UNSEALED_CHUNK 48U /* universal unsealed (§9.1)     */
+#define REMAPPR_CONTROL_MAX_SEALED_CHUNK   16U /* universal sealed, direct (§9.1) */
+#define REMAPPR_CONTROL_MAX_OUTSTANDING    16U /* request_id depth (§12 Q1)      */
+
+/* §5.1 namespace registry (wire-frozen once shipped). The 1-byte UCH namespace
+ * gives each personality its own collision-free 0x00..0x7F opcode space, so the
+ * existing verb numbers are preserved verbatim under named namespaces. */
+enum remappr_control_namespace {
+	REMAPPR_NS_COMMON   = 0x00, /* lifecycle/config/auth/diag/discovery */
+	REMAPPR_NS_KEYBOARD = 0x01,
+	REMAPPR_NS_MOUSE    = 0x02,
+	REMAPPR_NS_JOYSTICK = 0x03,
+	REMAPPR_NS_AUDIO    = 0x04,
+	REMAPPR_NS_LIGHTING = 0x05,
+	REMAPPR_NS_PROFILES = 0x06,
+	REMAPPR_NS_DONGLE   = 0x07,
+	REMAPPR_NS_RADIO    = 0x08,
+	/* 0x09-0x7F reserved (append-only); 0x80-0xFF never valid */
+};
+
+/* Universal Control Header (§4.2): 8 bytes, little-endian. The member is named
+ * `ns` (not `namespace`, a C++ keyword). target_node/reserved are 16-bit LE; the
+ * dispatcher reads them through byte helpers, never by dereferencing the members,
+ * so the layout is portable. */
+struct remappr_uch {
+	uint8_t  uch_version;
+	uint8_t  ns;
+	uint8_t  flags;
+	uint8_t  request_id;
+	uint16_t target_node;
+	uint16_t reserved;
+} __attribute__((packed));
+_Static_assert(sizeof(struct remappr_uch) == REMAPPR_UCH_LEN,
+	       "UCH must be 8 bytes (RUCP §4.2)");
+
 enum remappr_control_status {
 	REMAPPR_CTRL_OK           = 0,
 	REMAPPR_CTRL_ERR_CMD      = 1, /* unknown command            */
@@ -135,6 +224,15 @@ struct remappr_device_info {
 	uint8_t  fw_minor;
 	uint8_t  fw_patch;
 	uint16_t hw_rev;
+	/* Universal discovery (RUCP §7.2): role (enum remappr_role), personality
+	 * (enum remappr_personality), and the board hardware-capability bitmask
+	 * (enum remappr_capability). These feed GET_PERSONALITY_MAP only — they are
+	 * NOT part of the 16-byte GET_DEVICE_INFO reply, so its v1 layout is
+	 * unchanged. Left zero (NODE / UNKNOWN / no caps) by callers that do not set
+	 * them, which is a safe default. */
+	uint8_t  role;
+	uint8_t  personality;
+	uint32_t hw_caps;
 };
 
 /**
@@ -377,6 +475,25 @@ size_t remappr_control_dispatch_sealed(struct remappr_control *c,
  */
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap);
+
+/**
+ * Dispatch one universal (RUCP) frame. @p req includes the 0xE2 tag at req[0]:
+ *   plaintext     : [0xE2][UCH:8][inner request]
+ *   sealed, direct : [0xE2][0xE1][ctr:4]AEAD(UCH:8 || inner request)[tag:16]
+ * Peels the UCH, enforces the Phase-1 direct-attach invariant (target_node == 0,
+ * reserved == 0, no request flags), routes the inner verb under its namespace
+ * through the EXISTING dispatch core (plaintext reads gated; sealed verbs
+ * ungated/authorized), and wraps the response back as a universal frame
+ * ([0xE2][UCH RESP][inner response], sealed symmetrically). The new COMMON
+ * discovery verbs (0x04-0x08, 0x16, 0x17) are served only here, never on the
+ * legacy flat path. A transport demuxes byte 0 and calls this on a 0xE2 frame.
+ *
+ * @return universal response length, or 0 for no reply (fire-and-forget
+ *         request_id == 0xFF, a frame too short to parse, or resp_cap too small).
+ */
+size_t remappr_control_dispatch_universal(struct remappr_control *c,
+					  const uint8_t *req, size_t req_len,
+					  uint8_t *resp, size_t resp_cap);
 
 #ifdef __cplusplus
 }

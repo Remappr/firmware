@@ -31,6 +31,7 @@ except ImportError:
 
 REMAPPR_VID = 0x1209
 KEYBOARD_PID = 0x0001
+DONGLE_PID = 0x0002
 CONTROL_USAGE_PAGE = 0xFF00
 
 REPORT_LEN = 64
@@ -40,10 +41,29 @@ RESP_HDR_LEN = 6
 # Commands (include/remappr/control.h).
 CMD_GET_DEVICE_INFO = 0x01
 CMD_GET_SCHEMA_VERSION = 0x02
+CMD_GET_PERSONALITY_MAP = 0x04
 CMD_WRITE_CONFIG_BEGIN = 0x10
 CMD_WRITE_CONFIG_CHUNK = 0x11
 CMD_VALIDATE_CONFIG = 0x12
 CMD_COMMIT_CONFIG = 0x13
+
+# Universal (RUCP) framing: [0xE2][UCH:8][inner]. UCH = version|ns|flags|
+# request_id|target_node(u16 LE)|reserved(u16). See docs/universal-request-
+# response-protocol.md §4.2 + include/remappr/control.h.
+UNIVERSAL_TAG = 0xE2
+SEALED_TAG = 0xE1
+UCH_LEN = 8
+UCH_VERSION = 2
+UCH_FLAG_RESP = 0x01
+UCH_REQUEST_ID_NONE = 0xFF
+
+# Namespaces (RUCP §5.1).
+NS_COMMON = 0x00
+NS_DONGLE = 0x07
+
+# DONGLE-namespace verbs (RUCP §5.9).
+DONGLE_LIST_NODES = 0x01
+DONGLE_GET_NODE_INFO = 0x02
 
 # Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
 # control responses (which lead with the echoed command id, 0x01..0x7F).
@@ -62,6 +82,7 @@ STATUS_NAMES = {
     5: "ERR_INVALID",
     6: "ERR_VERSION",
     7: "ERR_ACTIVATE",
+    8: "ERR_AUTH",
 }
 
 
@@ -86,6 +107,7 @@ class Control:
         self._dev = hid.device()
         self._dev.open_path(find_control_path(vid, pid))
         self._seq = 0
+        self._rid = 0  # UCH request_id (universal frames)
 
     def close(self) -> None:
         self._dev.close()
@@ -130,6 +152,63 @@ class Control:
 
         raise ControlError(f"only event frames received for cmd 0x{cmd:02x}")
 
+    def universal_request(self, ns: int, cmd: int, target: int = 0,
+                          arg: bytes = b"", timeout_ms: int = 1500
+                          ) -> tuple[int, bytes]:
+        """Send a universal (0xE2/UCH) request, return (inner_status, inner_data).
+
+        Frames a plaintext universal request and parses the plaintext universal
+        reply [0xE2][UCH:8][inner resp]. Used for discovery + relayed reads; the
+        dongle serves DONGLE-ns (target 0) locally and relays target != 0 to a
+        node. Sealed (mutating) verbs are not handled here — those need the
+        app<->node auth session, out of scope for this bring-up tool.
+        """
+        self._rid = (self._rid + 1) % UCH_REQUEST_ID_NONE  # 0..0xFE
+        self._seq = (self._seq + 1) & 0xFF
+        uch = struct.pack("<BBBBHH", UCH_VERSION, ns, 0, self._rid, target, 0)
+        inner = struct.pack("<BBH", cmd, self._seq, len(arg)) + arg
+        frame = bytes([UNIVERSAL_TAG]) + uch + inner
+        if len(frame) > REPORT_LEN:
+            raise ControlError(f"frame {len(frame)} B exceeds report {REPORT_LEN} B")
+        self._dev.write(b"\x00" + frame.ljust(REPORT_LEN, b"\x00"))
+
+        for _ in range(64):
+            resp = self._dev.read(REPORT_LEN, timeout_ms=timeout_ms)
+            if not resp:
+                raise ControlError(
+                    f"no reply to ns 0x{ns:02x} cmd 0x{cmd:02x} "
+                    f"target {target} (timeout)")
+            resp = bytes(resp)
+            if resp[0] == EVENT_TAG:
+                continue
+            if resp[0] != UNIVERSAL_TAG:
+                raise ControlError(f"non-universal reply (byte0 0x{resp[0]:02x})")
+            if resp[1] == SEALED_TAG:
+                raise ControlError("sealed reply — this tool handles plaintext only")
+            r_ver, r_ns, r_flags, r_rid, r_target, _rsvd = struct.unpack(
+                "<BBBBHH", resp[1:1 + UCH_LEN])
+            if r_rid != self._rid:
+                continue  # a reply to an earlier request; keep reading
+            if not (r_flags & UCH_FLAG_RESP):
+                raise ControlError("reply missing RESP flag")
+            body = resp[1 + UCH_LEN:]
+            if len(body) < RESP_HDR_LEN:
+                raise ControlError(f"short inner response ({len(body)} B)")
+            i_cmd, i_seq, status, _pad, dlen = struct.unpack(
+                "<BBBBH", body[:RESP_HDR_LEN])
+            return status, body[RESP_HDR_LEN:RESP_HDR_LEN + dlen]
+
+        raise ControlError(f"only event frames for ns 0x{ns:02x} cmd 0x{cmd:02x}")
+
+    def universal_ok(self, ns: int, cmd: int, target: int = 0,
+                     arg: bytes = b"") -> bytes:
+        status, data = self.universal_request(ns, cmd, target, arg)
+        if status != 0:
+            raise ControlError(
+                f"ns 0x{ns:02x} cmd 0x{cmd:02x} target {target} -> "
+                f"{STATUS_NAMES.get(status, status)}")
+        return data
+
     def read_report(self, timeout_ms: int = 1000) -> bytes:
         """Read one raw HID report (response or event), or b'' on timeout."""
         return bytes(self._dev.read(REPORT_LEN, timeout_ms=timeout_ms))
@@ -162,6 +241,61 @@ def cmd_schema(ctrl: Control) -> None:
     data = ctrl.expect_ok(CMD_GET_SCHEMA_VERSION)
     (schema,) = struct.unpack("<H", data[:2])
     print(f"  schema version: {schema}")
+
+
+def _decode_node_record(rec: bytes) -> dict:
+    """Decode one 13-byte DONGLE LIST_NODES record (RUCP §5.9)."""
+    short_id, personality, pipe, flags, hop, rssi = struct.unpack(
+        "<HBBBBb", rec[:7])
+    return {
+        "short_id": short_id,
+        "personality": personality,
+        "pipe": pipe,
+        "online": bool(flags & 0x01),
+        "bonded": bool(flags & 0x02),
+        "hop_count": hop,
+        "rssi": rssi,
+        "device_id_tail": rec[7:13].hex(),
+    }
+
+
+def _print_node(n: dict) -> None:
+    print(f"  short_id 0x{n['short_id']:04x}  pipe {n['pipe']}  "
+          f"personality 0x{n['personality']:02x}  "
+          f"{'online' if n['online'] else 'offline'}"
+          f"{' bonded' if n['bonded'] else ''}  "
+          f"hop={n['hop_count']} rssi={n['rssi']}")
+
+
+def cmd_list_nodes(ctrl: Control) -> None:
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_LIST_NODES)
+    if not data:
+        print("  no bonded nodes")
+        return
+    rec = 13
+    for off in range(0, len(data) - rec + 1, rec):
+        _print_node(_decode_node_record(data[off:off + rec]))
+
+
+def cmd_node_info(ctrl: Control, short_id: int) -> None:
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_NODE_INFO, 0,
+                             struct.pack("<H", short_id))
+    _print_node(_decode_node_record(data[:13]))
+
+
+def cmd_relay_info(ctrl: Control, short_id: int) -> None:
+    """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id)
+    if len(data) < 16:
+        raise ControlError(f"device-info payload too short ({len(data)} B)")
+    (proto_min, proto_max, schema, fw_major, fw_minor, fw_patch, hw_rev,
+     has_active, cfg_ver) = struct.unpack("<HHHBBBHBI", data[:16])
+    print(f"  node 0x{short_id:04x} (via dongle):")
+    print(f"    proto range   : {proto_min}..{proto_max}")
+    print(f"    schema version: {schema}")
+    print(f"    firmware      : {fw_major}.{fw_minor}.{fw_patch}")
+    print(f"    hw revision   : {hw_rev}")
+    print(f"    active config : {'yes' if has_active else 'no'} (version {cfg_ver})")
 
 
 def decode_input_event(rec: bytes) -> dict:
@@ -224,17 +358,32 @@ def cmd_push(ctrl: Control, blob_path: str) -> None:
 def main() -> int:
     p = argparse.ArgumentParser(description="Remappr control protocol host CLI")
     p.add_argument("--vid", type=lambda x: int(x, 0), default=REMAPPR_VID)
-    p.add_argument("--pid", type=lambda x: int(x, 0), default=KEYBOARD_PID)
+    p.add_argument("--pid", type=lambda x: int(x, 0), default=None,
+                   help="USB PID (default: 0x0001 node, 0x0002 dongle for relay verbs)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info", help="GET_DEVICE_INFO")
     sub.add_parser("schema", help="GET_SCHEMA_VERSION")
     sub.add_parser("monitor", help="stream live input events (Ctrl-C to stop)")
     push = sub.add_parser("push", help="write + validate + commit a config blob")
     push.add_argument("blob", help="path to a binary config blob")
+    # RUCP relay verbs (talk to the dongle's hid_ctrl, PID 0x0002 by default).
+    sub.add_parser("list-nodes", help="DONGLE.LIST_NODES (nodes behind the dongle)")
+    ni = sub.add_parser("node-info", help="DONGLE.GET_NODE_INFO <short_id>")
+    ni.add_argument("short_id", type=lambda x: int(x, 0))
+    ri = sub.add_parser("relay-info",
+                        help="relayed GET_DEVICE_INFO to a node <short_id>")
+    ri.add_argument("short_id", type=lambda x: int(x, 0))
     args = p.parse_args()
 
+    # Relay verbs target the dongle; node verbs target a node — pick the PID
+    # default per command unless the user pinned one with --pid.
+    relay_cmds = {"list-nodes", "node-info", "relay-info"}
+    pid = args.pid
+    if pid is None:
+        pid = DONGLE_PID if args.cmd in relay_cmds else KEYBOARD_PID
+
     try:
-        with Control(args.vid, args.pid) as ctrl:
+        with Control(args.vid, pid) as ctrl:
             if args.cmd == "info":
                 cmd_info(ctrl)
             elif args.cmd == "schema":
@@ -243,6 +392,12 @@ def main() -> int:
                 cmd_monitor(ctrl)
             elif args.cmd == "push":
                 cmd_push(ctrl, args.blob)
+            elif args.cmd == "list-nodes":
+                cmd_list_nodes(ctrl)
+            elif args.cmd == "node-info":
+                cmd_node_info(ctrl, args.short_id)
+            elif args.cmd == "relay-info":
+                cmd_relay_info(ctrl, args.short_id)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

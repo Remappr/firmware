@@ -948,4 +948,331 @@ ZTEST(control_auth_dispatch, test_ble_drop_only_resets_when_ble_owns)
 	teardown_host(&h);
 }
 
+/* ---- sealed UNIVERSAL (RUCP §6.3/§8) path, direct attach ---------------- */
+
+/* Seal a universal inner verb: AEAD plaintext = UCH(8) || inner request; wire
+ * frame = [0xE2][0xE1][ctr]ct[tag]. Dispatch via the 0xE2 router, open the reply
+ * (skipping its [0xE2][0xE1] prefix), and return the INNER status byte. */
+static uint8_t uni_sealed_status(uint8_t ns, uint8_t request_id, uint8_t cmd,
+				 const uint8_t *arg, uint16_t arg_len)
+{
+	uint8_t plain[256];
+	uint8_t env[256];
+	uint8_t frame[260];
+	uint8_t resp[256];
+	uint8_t got[256];
+
+	plain[0] = REMAPPR_UCH_VERSION;
+	plain[1] = ns;
+	plain[2] = 0;                /* flags */
+	plain[3] = request_id;
+	plain[4] = 0; plain[5] = 0;  /* target_node = 0 (direct) */
+	plain[6] = 0; plain[7] = 0;  /* reserved */
+	plain[8] = cmd;
+	plain[9] = 0x42;             /* inner seq */
+	plain[10] = (uint8_t)(arg_len & 0xFF);
+	plain[11] = (uint8_t)(arg_len >> 8);
+	if (arg_len) {
+		memcpy(&plain[12], arg, arg_len);
+	}
+
+	size_t env_len = host_seal(&h, plain, 12U + arg_len, env, sizeof(env));
+
+	frame[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	frame[1] = REMAPPR_CONTROL_SEALED_TAG;
+	memcpy(&frame[2], env, env_len);
+
+	size_t rlen = remappr_control_dispatch_universal(&ctrl, frame, 2U + env_len,
+							 resp, sizeof(resp));
+
+	zassert_true(rlen > 2, "sealed universal reply produced");
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2 reply tag");
+	zassert_equal(resp[1], REMAPPR_CONTROL_SEALED_TAG, "0xE1 sealed reply");
+
+	size_t ilen = host_open_resp(&resp[2], rlen - 2, got, sizeof(got));
+
+	zassert_true(ilen >= REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN,
+		     "resp UCH + inner header");
+	zassert_equal(got[0], REMAPPR_UCH_VERSION, "resp UCH version");
+	zassert_equal(got[1], ns, "resp UCH namespace echoed");
+	zassert_true(got[2] & REMAPPR_UCH_FLAG_RESP, "RESP flag set");
+	zassert_equal(got[3], request_id, "request_id echoed");
+	return got[REMAPPR_UCH_LEN + 2]; /* inner status byte */
+}
+
+/* The full config-push pipeline over the SEALED universal (0xE2) path. */
+ZTEST(control_auth_dispatch, test_sealed_uch_direct_attach_config_write)
+{
+	struct bb b;
+
+	setup_all();
+	do_handshake();
+
+	build_blob(&b, 1);
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x01,
+					REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0),
+		      REMAPPR_CTRL_OK, "sealed-universal begin");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x02,
+					REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf,
+					(uint16_t)b.len),
+		      REMAPPR_CTRL_OK, "sealed-universal chunk");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x03,
+					REMAPPR_CMD_VALIDATE_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK, "sealed-universal validate");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x04,
+					REMAPPR_CMD_COMMIT_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK, "sealed-universal commit");
+
+	zassert_equal(activate_calls, 1, "activated via the sealed universal path");
+
+	remappr_engine_key(&eng, 0, true, 0);
+	zassert_true(key_down(U_A), "sealed-universal-pushed config types A");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* A tampered sealed universal frame fails to open -> short plaintext ERR_AUTH. */
+ZTEST(control_auth_dispatch, test_sealed_uch_tamper_rejected)
+{
+	uint8_t plain[12];
+	uint8_t env[64];
+	uint8_t frame[80];
+	uint8_t resp[64];
+
+	setup_all();
+	do_handshake();
+
+	plain[0] = REMAPPR_UCH_VERSION;
+	plain[1] = REMAPPR_NS_COMMON;
+	plain[2] = 0;
+	plain[3] = 0x01;
+	plain[4] = 0; plain[5] = 0; plain[6] = 0; plain[7] = 0;
+	plain[8] = REMAPPR_CMD_WRITE_CONFIG_BEGIN;
+	plain[9] = 0x42;
+	plain[10] = 0; plain[11] = 0;
+
+	size_t env_len = host_seal(&h, plain, sizeof(plain), env, sizeof(env));
+
+	frame[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	frame[1] = REMAPPR_CONTROL_SEALED_TAG;
+	memcpy(&frame[2], env, env_len);
+	frame[2 + 4 + 1] ^= 0x80; /* corrupt a ciphertext byte (past the counter) */
+
+	size_t rlen = remappr_control_dispatch_universal(&ctrl, frame,
+							 2U + env_len, resp,
+							 sizeof(resp));
+
+	zassert_equal(rlen, (size_t)REMAPPR_CONTROL_RESP_HDR_LEN,
+		      "tamper -> short plaintext error frame (no UCH)");
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_AUTH, "tamper -> ERR_AUTH");
+	zassert_false(remappr_config_store_has_active(&store), "no mutation");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* A PLAINTEXT universal mutating verb is gated exactly like the legacy path. */
+ZTEST(control_auth_dispatch, test_plaintext_universal_mutating_is_err_auth)
+{
+	uint8_t buf[16];
+	uint8_t resp[64];
+
+	setup_all();
+	do_handshake();
+
+	buf[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	buf[1] = REMAPPR_UCH_VERSION;
+	buf[2] = REMAPPR_NS_COMMON;
+	buf[3] = 0;                  /* flags */
+	buf[4] = 0x01;               /* request_id */
+	buf[5] = 0; buf[6] = 0; buf[7] = 0; buf[8] = 0;
+	buf[9] = REMAPPR_CMD_WRITE_CONFIG_BEGIN;
+	buf[10] = 0x42;
+	buf[11] = 0; buf[12] = 0;
+
+	size_t n = remappr_control_dispatch_universal(&ctrl, buf, 13, resp,
+						      sizeof(resp));
+
+	zassert_true(n >= (size_t)(1 + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN));
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2 reply");
+	zassert_equal(resp[1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_ERR_AUTH,
+		      "plaintext universal mutating verb -> ERR_AUTH");
+	zassert_false(remappr_config_store_has_active(&store), "no mutation");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* ---- §6.3 RELAY sealed form (outer cleartext UCH + sealed inner UCH) -------- */
+
+/* Build [0xE2][UCH_outer:8][0xE1][ctr]AEAD(UCH_inner||inner)[tag]. outer and
+ * inner UCH are identical; the caller may corrupt frame[1..8] (the outer UCH) to
+ * exercise the §6.3 equality gate. target_node may be nonzero (a node short-id).
+ * Returns the frame length. */
+static size_t build_relay_sealed(uint8_t ns, uint8_t request_id, uint16_t target,
+				 uint8_t cmd, const uint8_t *arg, uint16_t arg_len,
+				 uint8_t *frame, size_t cap)
+{
+	uint8_t uch[8];
+	uint8_t plain[256];
+	uint8_t env[256];
+
+	uch[0] = REMAPPR_UCH_VERSION;
+	uch[1] = ns;
+	uch[2] = 0;
+	uch[3] = request_id;
+	uch[4] = (uint8_t)(target & 0xFF);
+	uch[5] = (uint8_t)(target >> 8);
+	uch[6] = 0;
+	uch[7] = 0;
+
+	memcpy(plain, uch, 8);          /* UCH_inner == UCH_outer */
+	plain[8] = cmd;
+	plain[9] = 0x42;
+	plain[10] = (uint8_t)(arg_len & 0xFF);
+	plain[11] = (uint8_t)(arg_len >> 8);
+	if (arg_len) {
+		memcpy(&plain[12], arg, arg_len);
+	}
+
+	size_t env_len = host_seal(&h, plain, 12U + arg_len, env, sizeof(env));
+	size_t pos = 0;
+
+	zassert_true(cap >= 1 + 8 + 1 + env_len, "relay frame fits");
+	frame[pos++] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	memcpy(&frame[pos], uch, 8);    /* cleartext outer UCH */
+	pos += 8;
+	frame[pos++] = REMAPPR_CONTROL_SEALED_TAG;
+	memcpy(&frame[pos], env, env_len);
+	pos += env_len;
+	return pos;
+}
+
+/* Dispatch a relay sealed frame, open the reply (skip [0xE2][outer:8][0xE1]),
+ * return the inner status byte. */
+static uint8_t relay_sealed_status(uint8_t ns, uint8_t request_id, uint16_t target,
+				   uint8_t cmd, const uint8_t *arg, uint16_t arg_len)
+{
+	uint8_t frame[300];
+	uint8_t resp[256];
+	uint8_t got[256];
+
+	size_t flen = build_relay_sealed(ns, request_id, target, cmd, arg, arg_len,
+					 frame, sizeof(frame));
+	size_t rlen = remappr_control_dispatch_universal(&ctrl, frame, flen, resp,
+							 sizeof(resp));
+
+	zassert_true(rlen > (size_t)(1 + 8 + 1), "relay reply produced");
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2 reply");
+	zassert_equal(resp[1 + 8], REMAPPR_CONTROL_SEALED_TAG, "0xE1 after outer UCH");
+
+	size_t ilen = host_open_resp(&resp[1 + 8 + 1], rlen - (1 + 8 + 1), got,
+				     sizeof(got));
+
+	zassert_true(ilen >= (size_t)(8 + REMAPPR_CONTROL_RESP_HDR_LEN), "inner header");
+	return got[8 + 2];
+}
+
+ZTEST(control_auth_dispatch, test_relay_sealed_match_dispatches)
+{
+	uint8_t frame[300];
+	uint8_t resp[256];
+	uint8_t got[256];
+
+	setup_all();
+	do_handshake();
+
+	size_t flen = build_relay_sealed(REMAPPR_NS_COMMON, 0x11, 7,
+					 REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, frame,
+					 sizeof(frame));
+	size_t rlen = remappr_control_dispatch_universal(&ctrl, frame, flen, resp,
+							 sizeof(resp));
+
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2");
+	zassert_equal(resp[1], REMAPPR_UCH_VERSION, "outer UCH version");
+	zassert_true(resp[3] & REMAPPR_UCH_FLAG_RESP, "outer RESP flag");
+	zassert_equal(resp[4], 0x11, "request_id echoed in cleartext outer UCH");
+	zassert_equal(resp[5] | (resp[6] << 8), 7, "target_node echoed in outer UCH");
+	zassert_equal(resp[1 + 8], REMAPPR_CONTROL_SEALED_TAG, "0xE1 follows outer");
+
+	size_t ilen = host_open_resp(&resp[1 + 8 + 1], rlen - (1 + 8 + 1), got,
+				     sizeof(got));
+
+	zassert_true(ilen >= (size_t)(8 + REMAPPR_CONTROL_RESP_HDR_LEN), "inner header");
+	zassert_equal(got[8 + 2], REMAPPR_CTRL_OK, "inner status OK");
+	const uint8_t *d = &got[8 + REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(d[2] | (d[3] << 8), REMAPPR_CONTROL_PROTO_MAX, "device-info proto_max");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* The §6.3 load-bearing test: flip EACH of the 8 outer-UCH bytes; every one must
+ * break the outer==inner equality and yield ERR_AUTH (a relay cannot lie about
+ * target/namespace/flags/request_id/reserved without failing the AEAD). */
+ZTEST(control_auth_dispatch, test_relay_sealed_uch_mismatch_per_byte)
+{
+	for (int b = 0; b < 8; b++) {
+		uint8_t frame[300];
+		uint8_t resp[256];
+		uint8_t got[256];
+
+		setup_all();
+		do_handshake();
+
+		size_t flen = build_relay_sealed(REMAPPR_NS_COMMON, 0x11, 7,
+						 REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0,
+						 frame, sizeof(frame));
+
+		frame[1 + b] ^= 0xFF; /* corrupt outer UCH byte b -> outer != inner */
+
+		size_t rlen = remappr_control_dispatch_universal(&ctrl, frame, flen,
+								 resp, sizeof(resp));
+
+		zassert_true(rlen > (size_t)(1 + 8 + 1), "reply for byte %d", b);
+
+		size_t ilen = host_open_resp(&resp[1 + 8 + 1], rlen - (1 + 8 + 1), got,
+					     sizeof(got));
+
+		zassert_true(ilen >= (size_t)(8 + REMAPPR_CONTROL_RESP_HDR_LEN),
+			     "inner header for byte %d", b);
+		zassert_equal(got[8 + 2], REMAPPR_CTRL_ERR_AUTH,
+			      "outer/inner UCH byte %d mismatch -> ERR_AUTH", b);
+
+		remappr_control_auth_reset(&dev);
+		teardown_host(&h);
+	}
+}
+
+/* A mutating config-push pipeline over the relay sealed path (target_node != 0,
+ * routed ungated since the AEAD proves possession). */
+ZTEST(control_auth_dispatch, test_relay_sealed_config_write)
+{
+	struct bb b;
+
+	setup_all();
+	do_handshake();
+
+	build_blob(&b, 1);
+	zassert_equal(relay_sealed_status(REMAPPR_NS_COMMON, 0x01, 7,
+					  REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0),
+		      REMAPPR_CTRL_OK, "relay begin");
+	zassert_equal(relay_sealed_status(REMAPPR_NS_COMMON, 0x02, 7,
+					  REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf,
+					  (uint16_t)b.len),
+		      REMAPPR_CTRL_OK, "relay chunk");
+	zassert_equal(relay_sealed_status(REMAPPR_NS_COMMON, 0x03, 7,
+					  REMAPPR_CMD_VALIDATE_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK, "relay validate");
+	zassert_equal(relay_sealed_status(REMAPPR_NS_COMMON, 0x04, 7,
+					  REMAPPR_CMD_COMMIT_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK, "relay commit");
+	zassert_equal(activate_calls, 1, "relay-sealed config activated");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
 ZTEST_SUITE(control_auth_dispatch, NULL, NULL, NULL, NULL, NULL);

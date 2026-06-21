@@ -67,6 +67,7 @@ struct remappr_hub_bond {
 	uint8_t pipe;                          /**< 1..7 */
 	uint8_t device_type;                   /**< enum remappr_radio_device_type */
 	uint8_t ltk[REMAPPR_RADIO_LTK_LEN];
+	uint16_t short_id;                     /**< node-bus short-id (RUCP §6); 0 = unassigned */
 };
 
 /** Out-parameters for one hub call. Valid per the returned action bits. */
@@ -76,7 +77,9 @@ struct remappr_hub_out {
 	uint16_t consumer;
 	uint8_t  system;
 	uint8_t  tx_pipe;
-	uint8_t  tx[REMAPPR_RADIO_PAIR_MAX + REMAPPR_RADIO_HDR_LEN];
+	/* Sized for the largest report (a sealed CTRL frame is HDR + CTRL_MAX +
+	 * MIC_CTRL = REMAPPR_RADIO_PKT_MAX); PAIR frames are smaller and unaffected. */
+	uint8_t  tx[REMAPPR_RADIO_PKT_MAX];
 	uint8_t  tx_len;
 	const struct remappr_hub_bond *bond;
 	const uint8_t *ctrl;
@@ -105,6 +108,7 @@ struct remappr_hub_config {
 struct remappr_hub_pipe {
 	bool     bonded;
 	uint8_t  device_type;
+	uint16_t short_id;          /**< node-bus short-id for the RUCP relay (§6); 0 = unassigned */
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
 	struct remappr_session session;
 	bool     session_up;
@@ -115,9 +119,37 @@ struct remappr_hub_pipe {
 	bool     acked;
 };
 
+/* ---- RUCP relay (§6) ------------------------------------------------------- */
+
+/** Which host transport a relayed control request originated on, so the async
+ *  node reply is routed back to the right link. */
+enum remappr_origin_transport {
+	REMAPPR_ORIGIN_USB = 0,
+	REMAPPR_ORIGIN_BLE = 1,
+};
+
+/** Pipelining depth == GET_LIMITS.max_outstanding_requests (RUCP §4.2/§12 Q1). */
+#define REMAPPR_HUB_PENDING_MAX 16U
+
+/** One in-flight host->node control request awaiting its async reply. Keyed on
+ *  (origin, target_node, request_id) so two requests to different nodes that
+ *  reuse a request_id never collide (§6.2 step 6). */
+struct remappr_hub_pending {
+	bool     in_use;
+	uint8_t  origin;       /**< enum remappr_origin_transport */
+	uint16_t target_node;  /**< node short-id */
+	uint8_t  request_id;   /**< 0x00..0xFE; 0xFF (fire-and-forget) never stored */
+	uint8_t  ns;           /**< UCH namespace, for the synthetic timeout reply (§10).
+				*   The inner cmd/seq are opaque on a sealed relay (§6.3),
+				*   but ns rides the cleartext outer UCH, so a timed-out
+				*   node still yields a correctly-namespaced ERR_STATE. */
+	uint32_t deadline_ms;  /**< now_ms + relay timeout (§10) */
+};
+
 struct remappr_hub {
 	struct remappr_hub_config cfg;
 	struct remappr_hub_pipe pipe[REMAPPR_RADIO_MAX_DEVICES + 1]; /**< [1..7] */
+	struct remappr_hub_pending pending[REMAPPR_HUB_PENDING_MAX]; /**< RUCP §6 relay */
 	struct remappr_pair_dgl pairing;   /**< pipe-0 handshake in flight */
 	bool     pair_window;              /**< glue policy opens/closes (§17) */
 	uint8_t  pair_pipe;                /**< pipe reserved for the pairing in flight */
@@ -218,6 +250,123 @@ int remappr_hub_pair_window(struct remappr_hub *hub, bool open);
 /** Delete @p pipe's bond + session (user-initiated unbond). The glue
  *  removes the persisted bond itself. @return REMAPPR_RP_OK / EINVAL. */
 int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
+
+/* ==========================================================================
+ * RUCP control relay (§6) — app->dongle->node downlink + reply correlation.
+ * Pure logic; the app feeds host frames in and drains out->tx to the radio.
+ * ========================================================================== */
+
+/* RUCP wire constants the relay needs. Mirror include/remappr/control.h so the
+ * hub stays independent of the control core (which pulls in config_store etc.).
+ * A universal frame is [0xE2][UCH:8][...]; UCH = version|ns|flags|request_id|
+ * target_node(2 LE)|reserved(2). Frame offsets below include the 0xE2 tag. */
+#define REMAPPR_HUB_UNIVERSAL_TAG    0xE2U
+#define REMAPPR_HUB_UCH_LEN          8U
+#define REMAPPR_HUB_F_NS             2U    /**< frame[2] = UCH namespace      */
+#define REMAPPR_HUB_F_REQUEST_ID     4U    /**< frame[4] = UCH request_id     */
+#define REMAPPR_HUB_F_TARGET         5U    /**< frame[5..6] = UCH target LE   */
+#define REMAPPR_HUB_REQUEST_ID_NONE  0xFFU /**< fire-and-forget sentinel      */
+#define REMAPPR_HUB_RELAY_TIMEOUT_MS 1000U /**< §10 / §12 Q4 host-side expiry */
+/** DONGLE-namespace node record (§5.9): u16 short_id | u8 personality | u8 pipe
+ *  | u8 flags | u8 hop_count | i8 rssi | 6B device_id_tail. */
+#define REMAPPR_DONGLE_NS_NODE_REC   13U
+
+/** Assign @p short_id to @p pipe's bond (called at pairing/join, RUCP §6).
+ *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
+int remappr_hub_set_short_id(struct remappr_hub *hub, uint8_t pipe,
+			     uint16_t short_id);
+
+/** Map a node @p short_id to its ESB pipe (1..7), or REMAPPR_RP_EINVAL if no
+ *  bonded pipe carries it. The host addresses nodes by short-id (UCH
+ *  target_node); the dongle routes to the matching pipe. */
+int remappr_hub_short_id_to_pipe(const struct remappr_hub *hub,
+				 uint16_t short_id);
+
+/**
+ * Seal @p frame (a verbatim RUCP 0xE2 frame, <= REMAPPR_RADIO_CTRL_MAX bytes)
+ * as a downlink CTRL report toward @p pipe and place it in @p out (§6.2 step 2:
+ * 0xE2 is byte 0 of the CTRL payload, no extra header). The dongle session seals
+ * with direction = DONGLE automatically. @return REMAPPR_HUB_ACT_TX on success
+ * (drain out->tx like any TX action), or a negative error (unbonded/no session/
+ * oversize/crypto).
+ */
+int remappr_hub_tx_control(struct remappr_hub *hub, uint8_t pipe,
+			   const uint8_t *frame, size_t frame_len,
+			   struct remappr_hub_out *out);
+
+/**
+ * Register an in-flight host->node request so its async reply can be matched.
+ * Drops request_id 0xFF (fire-and-forget, never tabled). @return REMAPPR_RP_OK,
+ * or REMAPPR_RP_ENOSPC when the table is full (caller synthesizes a host
+ * ERR_STATE), or REMAPPR_RP_EINVAL.
+ */
+int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
+			    uint16_t target_node, uint8_t request_id,
+			    uint8_t ns, uint32_t now_ms);
+
+/**
+ * Match an uplink reply @p frame (a 0xE2 RUCP frame received on @p pipe) to a
+ * pending request and clear that slot. The (target_node) is derived from the
+ * pipe's short-id and (request_id) from the frame's cleartext (outer) UCH.
+ * @p out_origin receives the originating transport. @return REMAPPR_RP_OK on a
+ * match, or REMAPPR_RP_EINVAL if there is no matching pending entry (drop).
+ */
+int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
+			    size_t len, uint8_t pipe, uint8_t *out_origin);
+
+/**
+ * Sweep expired pending entries (deadline <= @p now_ms), clearing each and
+ * copying it into @p expired (up to @p cap). The app turns each into a synthetic
+ * host ERR_STATE reply (§10). @return the number of entries that expired.
+ */
+size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
+				  struct remappr_hub_pending *expired,
+				  size_t cap);
+
+/**
+ * Encode a DONGLE-namespace LIST_NODES reply body (§5.9 verb 0x01) into @p resp:
+ * one 14-byte record per bonded pipe {u16 short_id, u8 personality(device_type),
+ * u8 pipe, u8 flags(bit0 online, bit1 bonded), u8 hop_count, i8 rssi, 6B
+ * device_id_tail}. rssi/device_id_tail are 0 in this phase. @return bytes
+ * written, or a negative error if @p resp_cap is too small.
+ */
+int remappr_dongle_ns_list_nodes(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap);
+
+/**
+ * Encode a DONGLE-namespace GET_NODE_INFO reply (§5.9 verb 0x02) for @p short_id
+ * into @p resp (one LIST_NODES record). @return bytes written (14), or
+ * REMAPPR_RP_EINVAL if @p short_id is unknown / @p resp_cap too small.
+ */
+int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
+				    uint16_t short_id, uint8_t *resp,
+				    size_t resp_cap);
+
+/** A host-frame routing decision (RUCP §6.2 step 1-4), made by the pure
+ *  dongle_route_decide() so the app loop stays a thin adapter. */
+enum remappr_dongle_route {
+	REMAPPR_ROUTE_DROP = 0,  /**< not a 0xE2 frame / malformed → ignore */
+	REMAPPR_ROUTE_LOCAL_NS,  /**< DONGLE namespace, target 0 → serve locally */
+	REMAPPR_ROUTE_RELAY,     /**< target != 0 → inject downlink to .pipe */
+	REMAPPR_ROUTE_NO_NODE,   /**< target != 0 but no bonded pipe → host ERR_STATE */
+};
+
+struct remappr_dongle_route_out {
+	enum remappr_dongle_route kind;
+	uint8_t  ns;          /**< UCH namespace */
+	uint8_t  request_id;  /**< UCH request_id */
+	uint16_t target_node; /**< UCH target_node */
+	uint8_t  pipe;        /**< resolved pipe for RELAY (1..7) */
+};
+
+/**
+ * Decide how the dongle should handle a host control frame @p req (RUCP §6.2).
+ * Pure: peels the UCH, classifies, and (for a relay) resolves the pipe. Does not
+ * touch the radio. @return REMAPPR_RP_OK with @p d filled.
+ */
+int remappr_dongle_route_decide(const struct remappr_hub *hub,
+				const uint8_t *req, size_t len,
+				struct remappr_dongle_route_out *d);
 
 #ifdef __cplusplus
 }

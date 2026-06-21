@@ -1,0 +1,1481 @@
+# Remappr Universal Request/Response Control Protocol (RUCP)
+
+Status: Recommended specification (synthesis of three candidate designs)
+Audience: firmware authors, host-app / TS-compiler authors, dongle bridge authors
+Wire convention: **all multi-byte fields are little-endian (LE)**. Byte-order test
+vector: the u32 `0x01020304` encodes on the wire as `04 03 02 01`.
+
+---
+
+## 1. Goals & non-goals
+
+### Goals
+1. **One control protocol for every personality** — keyboard, mouse, joystick,
+   audio, dongle/hub, radio-coprocessor — with no opcode collisions and no
+   renumbering as personalities are added.
+2. **One protocol for every transport** — USB vendor-HID, BLE GATT, and the
+   2.4 GHz dongle relay — with identical framing, demultiplexed on byte 0 of the
+   transport frame exactly as today.
+3. **First-class node addressing** so the app can reach a *specific* node behind
+   the dongle (and a multi-hop node behind a relay) without inventing a second
+   address space.
+4. **Self-describing discovery**: a host learns device class, personality,
+   hardware capabilities, the served verb set, frame/chunk limits, and pipelining
+   depth *before* sending any personality-specific verb or parsing a config blob.
+5. **Preserve the HW-proven security and data planes unchanged**: the §19 sealed
+   AEAD envelope (X25519 ephemeral-static ECDH → HKDF-SHA256 → AES-128-CCM,
+   `counter | ciphertext | tag`) and the §21/§24 dual-slot RMBC config pipeline
+   are reused **byte-for-byte**. The proven STM32 end-to-end push/commit/activate
+   flow and the reference Python clients keep working against an upgraded device.
+6. **Strictly incremental migration**: every change is additive and gated on the
+   already-present `proto_max` field; v1-only hosts and v1-only firmware
+   interoperate forever.
+
+### Non-goals
+- Replacing the RMBC blob container or the dual-slot store (those are reused).
+- Replacing the AEAD crypto core or the bond/presence glue (reused unchanged).
+- Negotiating a new cipher suite *in v1* (a clean seam is reserved for v2; see §8).
+- A high-throughput bulk endpoint distinct from the chunked config pipeline.
+- Runtime USB re-enumeration (a separate, orthogonal personality concern).
+
+---
+
+## 2. Survey summary (current state, one paragraph)
+
+Today's control plane (`include/remappr/control.h:41-42`,
+`subsys/remappr/control/control.c:484-585`) is a stateless, transport-agnostic
+request/response dispatcher: request = `u8 cmd | u8 seq | u16 arg_len | arg`
+(4-byte header), response = `u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len
+| data` (6-byte header), with a single flat verb enum `0x01..0x61`
+(`control.h:45-95`) and a single global, presence-gated AEAD auth session. Mutating
+verbs are refused in plaintext (`ERR_AUTH`) and served only inside a `0xE1`-tagged
+sealed envelope (`counter | ciphertext | 16B CCM tag`, `control_auth.h:49-55`);
+reads and the handshake stay open (`cmd_open_plaintext`, `control.c:463-481`). The
+config data plane stages an RMBC blob (`config_blob.h:40-46`, magic `0x43424D52`)
+into a dual-slot store with atomic, monotonic-version activation. USB vendor-HID
+(64-byte reports) and BLE GATT (64-byte frames) are HW-proven; the 2.4 GHz dongle
+relay is **stubbed** — decrypted control fragments are dropped at
+`app/dongle/src/dongle.c:230-232` ("§18 control bridge is a later milestone"). The
+protocol is keyboard-centric: it has no per-personality namespacing, no node
+addressing behind a dongle, `seq` is an echo rather than a correlation id, the
+64-byte frame size is hardcoded and undiscoverable, and device class / personality
+are reachable only by parsing the active blob or the optional diagnostics frame.
+
+---
+
+## 3. Design choice (synthesis rationale)
+
+Of the three candidate designs, the **HYBRID** approach is the strongest base: it
+preserves the proven 4/6-byte frame and the sealed envelope *byte-for-byte*, adds
+universality through one new transport tag (`0xE2`) that joins the existing byte-0
+demux family, and lands node addressing in the already-greenfield dongle bridge.
+It is the only design where v1 frames never enter new code, so the proven contract
+and the Python reference clients keep working with zero change.
+
+From the **CLEAN-SLATE TLV (RUCP)** design we graft the three ideas that the
+Hybrid base under-specifies:
+- an **8-bit `request_id`** that is **independent of the inner `seq`** for
+  pipelining and async correlation (the radio relay round-trip needs this; `seq`
+  alone cannot correlate across a multiplexed link — see the §10 router-map
+  discipline);
+- a **downloadable manifest** (`GET_MANIFEST`) so discovery is data-driven rather
+  than a hand-maintained guess;
+- **MTU-awareness** — the 64-byte cap becomes a *reported* limit, not a constant,
+  so BLE can use its full negotiated MTU.
+
+From the **EVOLUTIONARY** design we graft the **append-only forward-compat law**
+(unknown namespace/verb → `ERR_CMD`, mirroring the RMBC "skip unknown table" rule),
+the **discovery-verbs-on-every-transport** mandate, and the **explicit
+`GET_LIMITS`** answer to the hardcoded-64 gap.
+
+We keep the protocol byte name **RUCP** ("Remappr Universal Control Protocol") for
+the *upgraded* (proto≥2) behavior. The wire object is the **Universal Control
+Header (UCH)** carried after a new `0xE2` tag.
+
+Decisive calls made here (rationale in-line):
+- **UCH is 8 bytes, not 12.** The RUCP 12-byte header spent 2 bytes on a 16-bit
+  verb and 2 on a separate length. We keep the existing 1-byte `cmd` (now scoped
+  *within* a namespace, giving 128 verbs per personality, which is ample) and the
+  existing `arg_len`/`data_len` in the inner frame, so the only new cost is the
+  8-byte UCH. This preserves the proven inner frame verbatim.
+- **The UCH is sealed inside the AEAD plaintext for mutating verbs**, so namespace
+  and target are authenticated end-to-end and a relaying dongle cannot redirect a
+  write (the Hybrid design's key security improvement, kept).
+- **`request_id` does not replace `seq`, and the two are independent.** `seq`
+  stays for the unchanged inner dispatcher and is echoed by it untouched;
+  `request_id` is the transport/router correlation id and lives only in the UCH.
+  They are **not** pinned equal: pinning them would force `request_id` to inherit
+  `seq`'s legacy aliasing (`0xFF` is a legal echoed `seq`), defeating the very
+  disambiguation §10 needs. The router correlates exclusively on
+  `(transport, target_node, request_id)`; `seq` is never consulted for routing.
+  See §10 for the router-map discipline.
+- **No dual addressing of legacy verbs, and all new verbs are `0xE2`-only.** A v2
+  host addresses layer/RGB/profile verbs through their namespaces; the flat v1
+  numbers remain valid only on the *legacy* (no-`0xE2`) path. We do **not** also
+  map them under COMMON, to avoid the permanent ambiguity the Hybrid design flagged
+  as a con. Conversely, **every NEW verb introduced by this spec (COMMON `0x04`-`0x08`,
+  `0x16`, `0x17`, and every namespaced verb) is reachable ONLY through `0xE2`/UCH.**
+  They are deliberately kept OUT of the legacy flat switch (`control.c:507-577`),
+  which therefore continues to `ERR_CMD` them on the no-`0xE2` path. A new verb
+  number that happens to fall in the `0x01-0x7F` legacy-response range (e.g. COMMON
+  `0x04`) is never ambiguous on the wire, because it is only ever interpreted under
+  a known UCH `namespace`.
+
+---
+
+## 4. The recommended universal envelope
+
+Three concentric layers. **Layers 1 (sealed envelope) and the inner frame are
+unchanged from today.** Only the byte-0 demux gains one member and a new 8-byte
+UCH is inserted.
+
+### 4.1 Layer 0 — transport demux byte (one new member)
+
+`byte[0]` of every transport frame selects the frame class, exactly as
+`app/keyboard_node/src/main.c:719` and `control_usb.c:36-50` already do:
+
+| byte[0]     | class                                         | status        |
+|-------------|-----------------------------------------------|---------------|
+| `0x01-0x7F` | plaintext **legacy** RESPONSE (echoes v1 cmd) | unchanged     |
+| `0xE0`      | EVENT frame                                   | unchanged     |
+| `0xE1`      | SEALED **legacy** envelope                    | unchanged     |
+| `0xE2`      | **UNIVERSAL (UCH-wrapped) frame**             | **NEW (RUCP)**|
+| `0xE3-0xEF` | reserved transport tags                       | reserved      |
+
+A v1-only host never emits `0xE2`. A v1-only device that receives `0xE2` hits the
+default-deny path and replies `ERR_CMD` (safe). The four high tags
+(`0xE0/0xE1/0xE2`) remain trivially distinguishable from any namespace cmd
+(`0x00-0x7F`).
+
+### 4.2 Layer 1 — Universal Control Header (UCH), 8 bytes, LE
+
+Appears immediately after the `0xE2` tag (plaintext UCH) **or** as the first
+8 bytes of the AEAD plaintext (sealed UCH; see §8).
+
+```
+off  size  field            meaning
+0    u8    uch_version      = 2 (the RUCP/proto-v2 marker; bump only on UCH layout change)
+1    u8    namespace        personality/feature namespace (§5)
+2    u8    flags            bit0 RESP (1 = response, 0 = request)
+                            bit1 EVENT (unsolicited; request_id = subscription id)
+                            bit2 FRAG_MORE (more fragments follow for this request_id)
+                            bit3 FRAG_FIRST (first fragment of a multi-frame message)
+                            bits4-7 reserved = 0
+3    u8    request_id       host-chosen correlation id (0x00-0xFE), echoed verbatim
+                            in RESP and in EVENTs answering a subscription. It is
+                            INDEPENDENT of the inner `seq` (§4.3). 0xFF = reserved
+                            fire-and-forget sentinel: it is NEVER a valid in-flight
+                            request_id, so the router's (transport,target_node,
+                            request_id) table never keys on 0xFF and 0xFF can never
+                            alias a live correlation. A device MUST suppress the RESP
+                            for a request whose request_id == 0xFF (still echoing the
+                            inner `seq`); a host MUST NOT issue 0xFF when it needs a
+                            reply. The usable correlation window is therefore
+                            0x00-0xFE (255 ids), bounded further by
+                            GET_LIMITS.max_outstanding_requests (= 16, frozen for
+                            Phase 1; §12 Q1).
+4    u16   target_node      0x0000 = the directly-attached endpoint;
+                            0x0001..0xFFFE = a node short-id (§6);
+                            0xFFFF = broadcast/flood (== REMAPPR_CTRL_BROADCAST, node_proto.h:193)
+6    u16   reserved         = 0 (future: fragment index/total when FRAG_* chains span frames)
+```
+
+Note the synthesis call: `request_id` is **8-bit** (off 3), not 16-bit, and is
+**independent of the inner `seq`** (§4.3). The usable correlation window is
+0x00-0xFE (255 ids; 0xFF is the fire-and-forget sentinel), bounded in practice by
+the advertised `GET_LIMITS.max_outstanding_requests` (**frozen at 16 for Phase 1**, §12 Q1).
+A single host driving a handful of nodes behind one dongle stays far under this
+ceiling. Keeping it 1 byte preserves the 8-byte UCH and leaves off 6-7 as a clean
+16-bit reserved field for a future fragment index. (If a deployment ever needs >255
+outstanding requests, the reserved u16 at off 6 is the documented extension point —
+`uch_version` bumps to 3.)
+
+### 4.3 Layer 2 — the existing inner frame, byte-for-byte
+
+Immediately after the 8-byte UCH sits the current request or response frame,
+**unchanged** from `control.h:41-42`:
+
+```
+REQUEST  : u8 cmd | u8 seq | u16 arg_len | arg[arg_len]      (4-byte header)
+RESPONSE : u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len | data[]  (6-byte header)
+```
+
+- `cmd` is now interpreted **within** the namespace from UCH off 1. The same byte
+  value means different verbs in different namespaces (collision-free).
+- `seq` is retained so the unchanged inner dispatcher
+  (`remappr_control_dispatch()`, `control.c:484`) still echoes it. `seq` and the UCH
+  `request_id` are **independent fields**: the host owns `seq` (any value, echoed by
+  the dispatcher untouched) and owns `request_id` separately. The router **MUST
+  NOT** rewrite either field and **MUST NOT** assume any relationship between them;
+  it correlates replies purely on `(transport, target_node, request_id)` (§10).
+  This is the deliberate fix for the `0xFF` aliasing trap: because `request_id`'s
+  fire-and-forget sentinel is its own value and the router never inspects `seq`, a
+  legacy `seq == 0xFF` can never collide with an in-flight correlation.
+- `_pad` (resp byte 3) stays reserved-zero. (We deliberately do **not** repurpose
+  `_pad` as the Evolutionary design proposed — namespace is carried in the UCH,
+  which is cleaner and avoids the "host asserted `_pad==0`" hazard.)
+
+### 4.4 Relationship to the current 4-byte / 6-byte headers
+
+The current headers are **unchanged and still shipped**. A legacy frame is exactly
+today's bytes (no `0xE2`, no UCH). A universal frame is `[0xE2][UCH:8][legacy
+frame]`. The dispatcher core, the RMBC pipeline, and the crypto see the **same
+inner bytes** they see today; the UCH is peeled in the transport/router glue and
+never reaches `remappr_control_dispatch()`. This is what makes the migration
+additive (§9).
+
+### 4.5 Worked examples (64-byte transport frame, zero-padded)
+
+**Plaintext universal read — COMMON `GET_DEVICE_INFO`, directly attached:**
+```
+[E2] [02 00 00 17] [00 00] [00 00] | [01 17 00 00] | 00...
+ tag   v2 ns=0 fl=0 rid=0x17  tgt=0   rsv  | cmd=01 seq=17 arg_len=0
+```
+**Its response (16-byte info payload):**
+```
+[E2] [02 00 01 17] [00 00] [00 00] | [01 17 00 00 10 00] [<16 info bytes>] | 00...
+ tag   v2 ns=0 fl=RESP rid=0x17 tgt=0 | cmd=01 seq=17 status=0 _pad=0 data_len=16
+```
+**Sealed universal write — mutating verb, directly attached** (UCH + inner request
+are the AEAD plaintext, so namespace + target are authenticated):
+```
+[E2] [E1] [ctr:4 LE] | AEAD-CCM( UCH[8] || inner_req[var] ) || tag[16]
+ ^univ ^sealed
+```
+Inner plaintext budget on a 64-byte frame for the *direct-attach* sealed path:
+`64 - 1(0xE2) - 1(0xE1) - 4(ctr) - 16(tag) = 42` bytes for `UCH(8) + inner`, i.e.
+**34 bytes for the inner request** (vs an inner-request budget of 43 on the legacy
+sealed path — note this 43 is the *inner-request plaintext budget*, not the
+blob-bytes-per-chunk figure GET_LIMITS reports, which is 32 after the 4-byte inner
+header and 16-byte flash alignment; see §7.4 and §9.1). See §10 for why large
+config chunks stay on the legacy `0xE1` sealed path to preserve throughput, and §7
+for how the host learns these numbers instead of hardcoding them.
+
+---
+
+## 5. Namespacing & opcode map
+
+The 1-byte UCH `namespace` selects a personality/feature verb space. Each
+namespace owns its **own** `0x00-0x7F` opcode space, so the existing keyboard verb
+numbers are preserved verbatim — they simply move under named namespaces.
+`0x80-0xFF` opcode values within a namespace are reserved (they would alias the
+transport-tag space if ever flattened).
+
+### 5.1 Namespace registry (append-only, wire-frozen once shipped)
+
+| id   | namespace      | served by                         |
+|------|----------------|-----------------------------------|
+| 0x00 | COMMON         | every personality (lifecycle/config/auth/diag/discovery) |
+| 0x01 | KEYBOARD       | KEYBOARD_NODE                     |
+| 0x02 | MOUSE          | MOUSE_NODE                        |
+| 0x03 | JOYSTICK       | JOYSTICK_NODE (reserved, §29)     |
+| 0x04 | AUDIO          | AUDIO_* (reserved, §29)           |
+| 0x05 | LIGHTING       | any node with RGB/LEDs            |
+| 0x06 | PROFILES       | BLE/dongle multi-host roles       |
+| 0x07 | DONGLE         | ROLE_DONGLE only                  |
+| 0x08 | RADIO          | ROLE_RADIO_COPROCESSOR only       |
+| 0x09-0x7F | reserved   | future personalities (append-only)|
+| 0x80-0xFF | reserved   | never a valid namespace           |
+
+**Forward-compat law** (mirrors RMBC "skip unknown table", `config_blob.h:13`):
+- unknown namespace → `ERR_CMD`;
+- unknown opcode within a known namespace → `ERR_CMD` (default-deny, exactly
+  today's `control.c:574`);
+- a personality that does not serve a namespace returns `ERR_CMD` for every opcode
+  in it. A host discovers what is served up-front via the manifest (§7), so it
+  never has to probe.
+
+Because each namespace is a fresh space, the per-personality handler-wiring pattern
+already in the firmware (`remappr_control_set_rgb_handler`,
+`remappr_control_set_layer_ops`, …, `control.c:69-114`) maps 1:1: a node only
+wires its personality's handlers, and unwired namespaces naturally `ERR_CMD` with
+no new gating code.
+
+### 5.2 COMMON namespace (0x00) — current verbs mapped in unchanged
+
+Every current verb keeps its **exact opcode**, now reachable under COMMON:
+
+| opcode | verb                     | note                                    |
+|--------|--------------------------|-----------------------------------------|
+| 0x01   | GET_DEVICE_INFO          | 16-byte payload **unchanged** (§7)      |
+| 0x02   | GET_SCHEMA_VERSION       | unchanged                               |
+| 0x03   | GET_CAPABILITIES         | 4-byte control-verb bitmask, unchanged  |
+| **0x04** | **GET_PERSONALITY_MAP**| **NEW** — role/personality/hw caps (§7) |
+| **0x05** | **GET_MANIFEST**       | **NEW** — full verb manifest (§7)       |
+| **0x06** | **GET_LIMITS**         | **NEW** — frame/chunk/pipelining limits (§7) |
+| **0x07** | **SUBSCRIBE_EVENTS**   | **NEW** — event subscription (§7)       |
+| **0x08** | **UNSUBSCRIBE**        | **NEW**                                 |
+| 0x10   | WRITE_CONFIG_BEGIN       | unchanged data plane                    |
+| 0x11   | WRITE_CONFIG_CHUNK       | unchanged                               |
+| 0x12   | VALIDATE_CONFIG          | unchanged                               |
+| 0x13   | COMMIT_CONFIG            | unchanged (monotonic activation)        |
+| 0x14   | ROLLBACK_CONFIG          | unchanged                               |
+| 0x15   | READ_CONFIG_CHUNK        | unchanged (private-macro redaction)     |
+| **0x16** | **QUERY_STAGE_OFFSET** | **NEW** — resume support; returns u32 stage_off |
+| **0x17** | **GET_CONFIG_METADATA**| **NEW** — 20-byte RMBC header, active/staged (§7.6) |
+| 0x50   | GET_DIAGNOSTICS          | unchanged 49-byte frame (gated build)   |
+| 0x60   | CONTROL_AUTH_BEGIN       | unchanged (32-byte device pubkey)       |
+| 0x61   | CONTROL_AUTH_FINISH      | unchanged (32-byte host pubkey)         |
+| 0x62/0x63 | reserved BEGIN_V2/FINISH_V2 | **reserved** for cipher agility (§8) |
+
+The config pipeline (0x10-0x17), diagnostics (0x50), and auth (0x60-0x63) are
+device-agnostic and therefore live in COMMON, not in a personality namespace.
+
+**`0xE2`-only NEW verbs (normative).** The five NEW COMMON verbs `0x04`-`0x08` and
+the two NEW config-introspection verbs `0x16`/`0x17` are reachable **only** through
+the `0xE2`/UCH path. They are deliberately **absent from the legacy flat dispatch
+switch** (`control.c:507-577`): a v1-framed (no-`0xE2`) request carrying any of
+these numbers hits the switch's `default` and returns `ERR_CMD`
+(`control.c:574`). This is required because `0x04`-`0x08`, `0x16`, `0x17` sit in the
+`0x01-0x7F` legacy-response range; keeping them out of the flat switch is what
+prevents a legacy client from accidentally invoking them and is what keeps the
+legacy byte stream unchanged. The same rule applies to every namespaced verb in
+§5.3-§5.10: namespaced verbs are `0xE2`-only and `ERR_CMD` on the flat path.
+
+### 5.3 KEYBOARD namespace (0x01) — current verbs mapped in
+
+| opcode | verb            | note                          |
+|--------|-----------------|-------------------------------|
+| 0x40   | SET_BASE_LAYER  | unchanged (arg u8 layer)      |
+| 0x41   | GET_LAYER_STATE | unchanged (3-byte payload)    |
+| **0x42** | **GET_KEYMAP_BOUNDS** | NEW — `u8 num_layers | u16 num_positions | u8 num_combos` |
+| 0x43-0x7F | reserved     | per-key/macro live verbs      |
+
+(The flat values 0x40/0x41 remain valid v1 verbs on the legacy path; v2 hosts
+reach them via KEYBOARD ns, per the §3 "no dual mapping" decision — the legacy path
+is the *only* flat-space path.)
+
+### 5.4 MOUSE namespace (0x02)
+
+| opcode | verb                | arg / data                         |
+|--------|---------------------|------------------------------------|
+| 0x01   | GET_MOTION_CONFIG   | data: min/max/step DPI, accel id   |
+| 0x02   | SET_DPI             | arg: u16 dpi (sealed)              |
+| 0x03   | SET_ACCEL_PROFILE   | arg: u8 profile (sealed)          |
+| 0x04   | SET_SCROLL_MODE     | arg: u8 mode (sealed)             |
+| 0x05-0x7F | reserved         |                                    |
+
+### 5.5 JOYSTICK namespace (0x03) — reserved (§29, ACT_GAMEPAD)
+`GET_AXIS_STATE`, `SET_AXIS_MAP`, `SET_DEADZONE`, `CALIBRATE`. **PROVISIONAL** until
+first HW bring-up; gated behind a future `proto_minor` so early shapes can change.
+
+### 5.6 AUDIO namespace (0x04) — reserved (§29, ACT_AUDIO)
+`GET_GAIN`, `SET_GAIN`, `SET_MUTE`, `SET_PHANTOM`, `SET_SAMPLE_RATE`,
+`GET/SET_ROUTING`, `SET_MONITOR_MIX`, DSP controls. Audio may exceed 128 verbs over
+its lifetime; the convention is **sub-opcode in `arg[0]`** for grouped controls
+(e.g. SET_DSP `arg[0]` = DSP block id). A verb that uses this convention sets its
+manifest `has_sub_opcode` flag (§7.3) and lists each sub-opcode with its **own
+`requires_seal`/`mutating` flags and `min_arg`** — so the seal model is
+per-sub-opcode (a single `arg[0]`-dispatched verb can have read sub-opcodes that
+stay plaintext and write sub-opcodes that require the seal). The seal gate evaluates
+`requires_seal` **after** decoding `arg[0]`, on the resolved (verb, sub-opcode)
+pair (§8.2). **PROVISIONAL** until first HW bring-up.
+
+### 5.7 LIGHTING namespace (0x05)
+
+| opcode | verb           | arg / data                              |
+|--------|----------------|-----------------------------------------|
+| 0x30   | SET_RGB        | arg: `u8 effect,hue,sat,val,speed` (unchanged 5-byte form; sealed) |
+| 0x31   | GET_RGB_STATE  | data: current effect state              |
+| 0x32   | SET_PER_KEY    | per-key map (chunked if large; sealed)  |
+
+SET_RGB keeps opcode 0x30 and its exact 5-byte arg, so the existing RGB handler
+(`control.c:276-289`) is wired under LIGHTING with no change.
+
+### 5.8 PROFILES namespace (0x06)
+
+| opcode | verb               | arg / data                          |
+|--------|--------------------|-------------------------------------|
+| 0x20   | GET_PROFILE_STATUS | data: `u8 count,active,flags[count]`|
+| 0x21   | SELECT_PROFILE     | arg: u8 slot (sealed)               |
+| 0x22   | CLEAR_PROFILE      | arg: u8 slot (sealed)               |
+
+### 5.9 DONGLE namespace (0x07) — served by ROLE_DONGLE, `target_node=0`
+
+| opcode | verb            | data                                              |
+|--------|-----------------|---------------------------------------------------|
+| 0x01   | LIST_NODES      | per node: `u16 short_id | u8 personality | u8 pipe | u8 flags(bit0 online,bit1 bonded) | u8 hop_count | i8 rssi | 6B device_id_tail` |
+| 0x02   | GET_NODE_INFO   | arg: u16 short_id → one LIST_NODES record         |
+| 0x03   | GET_PIPE_TABLE  | the pipe↔short-id map                              |
+| 0x04   | FORGET_NODE     | arg: u16 short_id (sealed)                         |
+| 0x05   | GET_LINK_STATS  | per-pipe RF stats                                 |
+
+### 5.10 RADIO namespace (0x08) — served by ROLE_RADIO_COPROCESSOR
+Pairing window, channel/hop control, session stats. SPI link-management verbs.
+
+### 5.11 Reserved-range summary
+
+| space                         | meaning                                  |
+|-------------------------------|------------------------------------------|
+| namespace 0x09-0x7F           | future personalities (append-only)       |
+| namespace 0x80-0xFF           | never valid                              |
+| COMMON opcode 0x62/0x63       | BEGIN_V2/FINISH_V2 (cipher agility)      |
+| any-ns opcode 0x80-0xFF       | reserved (alias of transport-tag space)  |
+| transport byte0 0xE3-0xEF     | reserved transport tags                  |
+
+---
+
+## 6. Node addressing for the app → dongle → node relay leg
+
+`target_node` (UCH off 4, u16 LE) is the **single universal address**, reusing the
+node-bus short-id space (`remappr_ctrl_header.src/dst`, `node_proto.h:200-201`) so
+the control plane and the data plane share one address namespace and one allocator
+(ROUTE_UPDATE, `node_route.h`).
+
+```
+0x0000           the directly-attached endpoint.
+                   - USB/BLE single node: that node.
+                   - dongle: the dongle ITSELF (DONGLE-ns verbs target 0x0000).
+0x0001..0xFFFE   a specific node, by the short-id its relay assigned at join.
+0xFFFF           broadcast/flood (== REMAPPR_CTRL_BROADCAST); responses suppressed.
+```
+
+### 6.1 Direct attach (the common, zero-cost case)
+The transport glue sees `target_node == 0x0000`, skips routing entirely, and hands
+`UCH || inner` straight to the local dispatcher (`control.c:484`). No table lookup,
+no relay.
+
+### 6.2 App → dongle → node (closes the `dongle.c:232` drop)
+
+1. **Discover.** Host issues `DONGLE.LIST_NODES` (`ns=0x07, verb=0x01,
+   target_node=0`). The dongle returns one record per bonded node (§5.9), built at
+   pairing/join time — this is the pipe↔short-id table the survey flags as missing.
+2. **Address (radio CTRL leg, exact bytes).** Host issues e.g.
+   `KEYBOARD.SET_BASE_LAYER` with `target_node = 0x0007`. The dongle's router sees
+   `target_node != 0 && != self`, looks up the pipe for short-id 7, and — **without
+   terminating the frame** — places the entire `0xE2` frame (UCH + inner, already
+   AEAD-sealed end-to-end if mutating) as the **CTRL report payload, with `0xE2` as
+   byte 0 of that payload and NO extra dongle/relay header**. The on-air packet is
+   exactly `[REMAPPR_RADIO_HDR_LEN:2][CTRL payload][REMAPPR_RADIO_MIC_CTRL:16]`
+   (`radio_proto.h:124,126,140`); the CTRL payload is the `0xE2` frame verbatim and
+   is capped at **`REMAPPR_RADIO_CTRL_MAX = 64` bytes** (`radio_proto.h:135`). So
+   the budget arithmetic in §9.1 (e.g. 22 blob bytes/chunk on the universal-sealed-
+   relay row) holds **only because `0xE2` is byte 0 of the 64-byte CTRL payload with
+   no interposed header** — this is normative, not incidental. The injection is done
+   by a new `remappr_hub_tx_control(hub, pipe, frame, len)` (the survey's exact
+   recommendation for the missing reverse path); it MUST reject `len > 64` with the
+   chunk being re-sized by the host from `GET_LIMITS` (§7.4).
+3. **Node-bus hop (multi-hop, exact contents).** If the addressed node is behind a
+   relay, the first-hop relay re-injects the **`0xE2` frame verbatim** (the same
+   `[0xE2][UCH_outer?][0xE1?][ctr?]AEAD(UCH_inner||inner)[tag?]` byte string it
+   received over radio CTRL) as the **payload** of a node-bus CONTROL packet, with a
+   fresh 14-byte CONTROL header it builds itself: `type = REMAPPR_PKT_*` CONTROL
+   selector, `dst = target_node`, `src = relay short-id`, `hop_limit` per
+   `node_proto.h:418-420`, routed by `remappr_forward_control`
+   (`node_proto.h:416-423`). **The `0xE2` tag and both UCHs ride INSIDE the CONTROL
+   payload; they are NOT rebuilt from, mirrored in, or derived from the 14-byte
+   node-bus header.** The node-bus header is throwaway transport addressing; the
+   relay reads `UCH_outer.target_node` only to set `dst`, never copying namespace,
+   request_id, or flags out of the UCH. The CONTROL payload cap is
+   **`REMAPPR_CTRL_MAX_PAYLOAD = 128` bytes** (`node_proto.h:192`), comfortably
+   larger than the 64-byte radio CTRL frame it carries, so the radio leg is always
+   the binding constraint. The RUCP frame is thus **opaque** to every relay — it
+   just carries bytes, exactly as radio CTRL already does.
+4. **Dispatch at the node.** The target node hands the inner `0xE2` frame to the
+   **same** `control_dispatch_one` USB/BLE uses. Its auth session is with the
+   *app*, not the dongle (the dongle cannot open the inner AEAD).
+5. **Response.** The node builds the `0xE2` response (UCH `flags.RESP` set,
+   `request_id` echoed, its own short-id stamped in `target_node`), seals it if the
+   request was sealed, and sends it back as a CTRL uplink.
+6. **Match.** The dongle keys a small pending table on `(origin_transport,
+   target_node, request_id)` to route the async reply back to the right host link,
+   with a 1000 ms timeout that emits a synthetic `ERR_STATE` response (see §10; no
+   new wire code) for a dropped node. **`target_node` is part of the key** so two
+   concurrent requests from the same host link to different nodes that reuse the
+   same `request_id` do not collide. The radio hop's 16-byte MIC + the
+   contention-slot ACK provide hop integrity; the host-side timeout/retry is keyed
+   on the same `(target_node, request_id)` tuple.
+
+### 6.3 Sealed-frame routing rule (the one transport-specific wrinkle)
+A sealed envelope hides the UCH, so the relay cannot read `target_node` from inside
+the ciphertext. Therefore on the **relay path only** the sealed universal frame
+carries a **cleartext outer UCH** in front of the sealed body, and an **identical
+UCH copy sealed inside**:
+```
+[0xE2] [UCH_outer:8] [0xE1] [ctr:4] AEAD( UCH_inner:8 || inner_req ) [tag:16]
+```
+The relay routes on `UCH_outer.target_node`; the node **MUST** compare **all 8
+bytes** of `UCH_outer` against the decrypted `UCH_inner` and reject (`ERR_AUTH`) on
+any mismatch. The comparison is byte-for-byte over the entire UCH —
+`uch_version | namespace | flags | request_id | target_node(2) | reserved(2)` — so
+the relay can route but cannot lie about the target, namespace, **flags** (it
+cannot flip `RESP`/`EVENT`/`FRAG_*` to confuse reassembly), **request_id** (it
+cannot splice a reply onto another request), or the reserved bytes without breaking
+the 16-byte CCM tag. This full-UCH equality check is the load-bearing
+authenticated-addressing guarantee and **MUST** be covered by a dedicated
+mismatch-rejection test per byte (§11.3 Phase 2 lists the mandatory test). For
+**direct-attach** sealed frames
+(`target_node == 0`) the outer UCH is **omitted** to preserve the full sealed
+budget; the form is then `[0xE2][0xE1][ctr]AEAD(UCH||req)[tag]`. A receiver
+distinguishes the two by byte 1: `0xE1` ⇒ no outer UCH; anything else ⇒ outer UCH
+present (its first byte is `uch_version = 2`).
+
+### 6.4 Per-node sessions
+The host runs **one X25519 session per target node** (just as if each were plugged
+in directly). The device's single global auth session (`main.c:478`) is therefore
+correct per node: each node sees exactly one session from the host-via-dongle, and
+the dongle is a dumb relay holding no session for traffic it forwards.
+
+**Owner token per `(origin_transport, target_node)`.** The node's owner guard
+(`remappr_ctrl_owner_guard_blocks`, `control_auth.c:159-166`) keys on the *token*
+the transport adapter presents. If the dongle presented a single per-link token for
+all forwarded traffic, then a second concurrent handshake (host → dongle → node B
+while node A's session is live) would carry the *same* token and the node would
+read them as one owner — but worse, on a *single node reached via two paths* the
+guard would block the second handshake. To keep concurrent through-dongle sessions
+independent, **the dongle MUST mint a distinct owner token per
+`(origin_transport, target_node)` pair** and present that token on every frame it
+forwards for that pair (and on the synthetic owner context for the matching reply
+path). Each target node then sees exactly one stable owner per host-via-dongle
+session, satisfying `owner == token` for that session's own handshakes
+(`control_auth.c:159-166` returns false → not blocked) while a genuinely different
+host/path still presents a different token (→ blocked, single-active-connection
+preserved). The token is an opaque relay-local handle; it is **not** the
+`request_id` (which varies per request) and never crosses the AEAD boundary.
+
+---
+
+## 7. Capability & verb discovery
+
+Layered, additive, and **mandatory on every transport** (COMMON 0x01 and 0x04
+MUST answer over USB, BLE, and the dongle relay so a host can identify any device
+class regardless of link). All discovery verbs are in the always-open plaintext
+read set (`cmd_open_plaintext`, `control.c:463-481`).
+
+### 7.1 GET_DEVICE_INFO (COMMON 0x01) — version + negotiation, **unchanged 16 bytes**
+```
+u16 proto_min | u16 proto_max | u16 schema_version | u8 fw_major | u8 fw_minor |
+u8 fw_patch | u16 hw_rev | u8 has_active | u32 config_version
+```
+This is byte-identical to today (`control.c:120-150`) so the v1 client's fixed
+parse is preserved. **Negotiation lives here**: a UCH-capable device sets
+`proto_max = 2`. A host's very first call is the existing 16-byte
+`GET_DEVICE_INFO` in **plain legacy framing** (no `0xE2`); if `proto_max >= 2` it
+may use `0xE2`, otherwise it stays on the flat v1 protocol forever. No handshake,
+no extra round-trip. **`GET_DEVICE_INFO` is NOT widened** — the role/personality
+fields live in `GET_PERSONALITY_MAP` (0x04) instead, so the v1 parse never breaks.
+
+**`proto_min` is pinned to 1 for every `proto_max >= 2` build (normative).** The
+§7.7 bootstrap requires that the *very first* call always succeeds in **plain legacy
+framing**, which is the `proto == 1` wire form. If a future build raised `proto_min`
+above 1, that first legacy `GET_DEVICE_INFO` would no longer be a supported version
+and the bootstrap would break (a host could never discover that it must speak a
+newer floor). Therefore `REMAPPR_CONTROL_PROTO_MIN` MUST remain `1`
+(`control.h:38`) for as long as `proto_max >= 2`; the legacy flat protocol is the
+permanent, always-supported bootstrap floor. A genuinely incompatible future floor
+must instead be introduced as a *new* `proto_max` value with `proto_min` still 1,
+never by raising `proto_min`.
+
+### 7.2 GET_PERSONALITY_MAP (COMMON 0x04, NEW)
+Closes the device-class / hardware / personality-feature gaps in one round-trip:
+```
+u8  role             (enum remappr_role,        role.h:50-56)
+u8  personality      (enum remappr_personality, role.h:65-71)
+u8  proto_major      (= 2)
+u8  namespace_count
+namespace_count × {
+    u8  namespace_id
+    u16 verb_mask    (bit n set ⇒ opcode (namespace<<0 | n) for n in 0..15 is served;
+                      for wider spaces the manifest (0x05) is authoritative)
+}
+u32 hw_caps_bitmask  (enum remappr_capability, capabilities.h:35-53 — the enum
+                      spans line 35 `enum remappr_capability {` through line 53
+                      `};`; the 17 bit definitions are capabilities.h:36-52:
+                      USB/USB_HID/RADIO_2G4/BLE/BUTTONS/MATRIX/ENCODERS/SLIDERS/
+                      TOUCH/POINTER/IMU/RGB/LEDS/DISPLAY/HAPTIC/BATTERY/FLASH_STORAGE)
+```
+Hardware caps (`hw_caps_bitmask`) and control-verb caps (`GET_CAPABILITIES`) are
+now **distinct** (the survey flagged that today's single bitmask conflates them).
+For behind-dongle discovery the host issues the same verb with `target_node` set to
+each node from `DONGLE.LIST_NODES`, building a per-node capability picture through
+the relay.
+
+### 7.3 GET_MANIFEST (COMMON 0x05, NEW) — the authoritative verb manifest
+For device+personality combinations whose verb set exceeds the 16-bit `verb_mask`
+quick-look, the manifest is the source of truth. TLV body, reusing the RMBC
+skip-unknown discipline (`[type u16][len u16][value]`):
+```
+NS_DESC TLV (one per served namespace):
+   u8 namespace | u8 ns_version | u16 verb_count |
+   verb_count × { u8 verb | u8 flags(bit0 requires_seal, bit1 mutating,
+                                     bit2 has_sub_opcode) | u16 min_arg |
+                  [if has_sub_opcode] u8 sub_opcode_count | sub_opcode_count × {
+                      u8 sub_opcode | u8 flags(bit0 requires_seal, bit1 mutating) |
+                      u16 min_arg } }
+LIMITS TLV (see 7.4, duplicated here so the manifest is self-contained)
+```
+The `has_sub_opcode` flag + nested sub-opcode list make the `arg[0]` sub-opcode
+convention (AUDIO §5.6) **manifest-representable**: a host learns each sub-opcode's
+seal requirement and min-arg without probing, and the seal model is per-sub-opcode
+(see §8.2). A verb with no sub-opcodes omits the nested block.
+
+**Mandatory fragmentation for discovery verbs.** `GET_MANIFEST` and
+`GET_PERSONALITY_MAP` (§7.2) are mandated on *every* transport (§7), including the
+tight 64-byte relay frame, yet both can exceed one frame. Fragmentation is
+therefore **normative (not optional)** for these two verbs on every transport that
+serves them: the device **MUST** emit them as a `FRAG_FIRST`+`FRAG_MORE` chain over
+`0xE2` (§9.2) keyed on the request's `request_id`, and a host **MUST** be able to
+reassemble them. `GET_LIMITS.supports_fragmentation` MUST report `1` on any build
+that serves a manifest larger than one `transport_frame_cap` frame; a build whose
+manifest and personality map both fit in one frame MAY report `0`. (This is the one
+place the otherwise-opt-in fragmentation of §9.2 is mandatory — the rest stays
+opt-in.) The legacy chunked-READ form (`READ_MANIFEST_CHUNK(offset,len)`) is
+**removed** in favor of the single normative FRAG mechanism, so there is exactly one
+multi-frame path to test.
+
+**Runtime-wired cross-check (replaces the build-time invariant).** The manifest
+MUST reflect the handlers **actually wired at runtime**, which a build-time
+generator cannot see: handlers are installed by optional
+`remappr_control_set_*` calls (`control.c:69-114`) and a personality may leave a
+handler NULL on a given board. The device therefore builds the manifest by
+**querying the live handler table at the moment of the request** (handler pointer
+non-NULL ⇒ verb advertised; NULL ⇒ verb omitted and its dispatch `ERR_CMD`s),
+guaranteeing the manifest can never advertise a verb whose runtime handler is NULL.
+A build-time-only manifest is explicitly forbidden because it would skew against
+runtime-NULL handlers (the RUCP manifest-skew risk, now closed at runtime).
+
+### 7.4 GET_LIMITS (COMMON 0x06, NEW) — closes the hardcoded-64 gap
+```
+u16 max_unsealed_chunk   blob bytes/chunk on the unsealed path = after the 4-byte
+                         inner header, then floored to blob_align.
+                         (64B transport, legacy: 64 - 4 = 60.)
+u16 max_sealed_chunk     blob bytes/chunk on the directly-attached LEGACY 0xE1
+                         sealed path = (inner-plaintext budget) - 4 inner header,
+                         then floored to blob_align. This is the BLOB-BYTES figure,
+                         NOT the inner-plaintext budget.
+                         (64B transport: inner budget 43; 43 - 4 = 39;
+                         floor to 16 -> 32. So 32, NOT 43.)
+u16 transport_frame_cap  (64 on USB; the negotiated ATT payload on BLE)
+u16 blob_align           (16 on STM32U5 quadword flash; backend-dependent)
+u16 max_config_bytes
+u8  max_outstanding_requests   (pipelining depth; bounds request_id space, <= 255)
+u8  supports_fragmentation     (0/1)
+```
+**`max_unsealed_chunk` and `max_sealed_chunk` are both defined as the number of
+*blob bytes* a single `WRITE_CONFIG_CHUNK` may carry — i.e. after subtracting the
+4-byte inner request header AND after flooring to `blob_align`** so each chunk
+lands on a flash-quadword boundary. They are explicitly **not** the inner-plaintext
+budget (43 on the legacy sealed path): a host that sized to 43 would overrun the
+sealed frame by 4 bytes (the inner header) and misalign flash. The reference value
+on a 64-byte transport is therefore **32** sealed / **60** unsealed blob
+bytes/chunk. The host **MUST** read `GET_LIMITS` and size `WRITE_CONFIG_CHUNK` to
+these reported blob-byte maxima rather than assuming any constant. On BLE,
+`transport_frame_cap` reflects the negotiated MTU minus the 3-byte ATT header, so
+BLE can use larger frames than USB (and correspondingly larger advertised chunk
+sizes).
+
+### 7.5 SUBSCRIBE_EVENTS / UNSUBSCRIBE (COMMON 0x07/0x08, NEW)
+Host subscribes to event classes (input telemetry, link state, diagnostics
+deltas); the device emits EVENT frames as `0xE2` with `flags.EVENT` set and
+`request_id` = the subscription id, replacing the ad-hoc `0xE0` tag with a
+correlatable, namespaced event.
+
+**No double-delivery.** The legacy `0xE0` event frame remains valid **only for
+hosts that never sent a `0xE2` SUBSCRIBE_EVENTS**. A successful `0xE2`
+SUBSCRIBE_EVENTS **MUST** put the device into `0xE2`-EVENT mode for that owner:
+from then until the matching `UNSUBSCRIBE` (or session teardown), the device emits
+each event **exactly once**, as a `0xE2` `flags.EVENT` frame, and **MUST suppress
+the legacy `0xE0` form** for the subscribed classes — the two forms never co-exist
+for one owner, so a host never sees duplicates. A device that has received no
+`0xE2` SUBSCRIBE continues to emit the legacy `0xE0` frames as today (migration
+path for v1 hosts). Telemetry is gated to the control owner on every transport (the
+survey notes this is BLE-only today).
+
+### 7.6 GET_CONFIG_METADATA (COMMON 0x17, NEW) — RMBC header introspection
+Returns the **20-byte RMBC header only** (magic `0x43424D52`, version, sizes), never
+the blob body, so a host can read overwrite-protection state and config_version
+without `READ_CONFIG_CHUNK`. The request selects which slot it describes:
+```
+REQUEST arg: u8 which   (0 = ACTIVE slot, 1 = STAGED slot)
+RESPONSE data: 20-byte RMBC header of the selected slot
+```
+- `which = 0` (ACTIVE): if `has_active == 0` (no committed config yet,
+  `control.c:123`), the device returns **`ERR_STATE`** (not an all-zero header) —
+  there is no active slot to describe. Otherwise it returns the active slot's RMBC
+  header.
+- `which = 1` (STAGED): returns the header of the in-progress staged blob. If no
+  stage is open (no `WRITE_CONFIG_BEGIN` since the last commit/rollback), returns
+  **`ERR_STATE`**.
+- any other `which`: `ERR_ARG`.
+
+This resolves the active-vs-staged ambiguity (the survey flagged that "20-byte RMBC
+header only" never said *which* header) and pins the `has_active == 0` behavior to a
+defined error rather than an ambiguous zero frame.
+
+### 7.7 Discovery state machine (host side)
+```
+1. GET_DEVICE_INFO (legacy framing)         → proto_max, config_version
+2. if proto_max < 2: use legacy flat protocol; stop.
+3. GET_PERSONALITY_MAP (0xE2/UCH)           → role, personality, hw caps, ns/verb masks
+4. GET_LIMITS                               → chunk sizes, pipelining depth
+5. (optional) GET_MANIFEST                  → full verb table (cache key = (fw version, personality); §12 Q5 frozen — NOT config_version)
+6. if role==DONGLE: DONGLE.LIST_NODES, then repeat 3-5 per node via target_node.
+```
+
+---
+
+## 8. How the §19 sealed-envelope auth composes unchanged
+
+The AEAD envelope is preserved **byte-for-byte** and remains the **outermost
+security boundary**; the UCH composes by living *inside* the AEAD plaintext for
+mutating verbs, so address + namespace are authenticated.
+
+### 8.1 Unchanged crypto facts (normative, frozen in v1)
+- Handshake: X25519 ephemeral-static ECDH; salt = `device_pub || host_pub`
+  (2×32 B); `HKDF-SHA256(info = "remappr-ctrl-auth session v1", L = 16)` → 16-byte
+  AES-128-CCM key. The info string is **frozen** in v1 (`control_auth.c:16`).
+- Envelope: `[counter u32 LE] [ciphertext] [tag 16B]`,
+  `REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD = 20` (`control_auth.h:49-55`).
+- CCM nonce = `[direction u8][counter LE32][zeros×8]` (13 B); `direction = 0`
+  host→device, `1` device→host. AAD = counter (4 B LE). Tag length 16.
+- Counter discipline: per-direction, starts at 0, strictly increasing; the **first**
+  host→device frame is **pinned to counter 0** (counter-exhaustion DoS guard);
+  device refuses to seal at `tx_counter == UINT32_MAX` (rekey required).
+- Transport tags: `0xE1` sealed, `0xE0` event, `0xE2` universal (this spec).
+
+### 8.2 Composition with the UCH
+- **Reads / handshake** (COMMON reads, `GET_PERSONALITY_MAP/MANIFEST/LIMITS`,
+  `AUTH_BEGIN/FINISH`): sent as plaintext UCH — `[0xE2][UCH][inner]`. These were
+  already open in v1; nothing tightens.
+- **Mutating verbs**: sealed UCH. Direct attach:
+  `[0xE2][0xE1][ctr] AEAD(UCH || inner_req) [tag]`. Relay:
+  `[0xE2][UCH_outer][0xE1][ctr] AEAD(UCH_inner || inner_req) [tag]` (§6.3).
+  The receiver peels `0xE2`, sees `0xE1` (possibly after the outer UCH), runs
+  `remappr_control_dispatch_sealed()` (`control.c:620`) **unchanged** to open the
+  AEAD, then the glue splits off `UCH_inner`, validates namespace/target (and the
+  outer/inner UCH match on the relay path), and routes the inner request through
+  the same ungated dispatch the sealed path already uses. Because the UCH is in the
+  ciphertext, a relay cannot redirect `target_node` or change `namespace` without
+  breaking the 16-byte CCM tag.
+- **The mutating-verb gate is unchanged** (`control.c:601`): a *plaintext* `0xE2`
+  carrying a mutating inner verb is still refused `ERR_AUTH`; only the sealed
+  `0xE2` path reaches config writes. The seal requirement per verb is the
+  manifest's `requires_seal` flag (§7.3), which is the data-driven form of today's
+  `cmd_open_plaintext` set. **For `arg[0]`-sub-opcode verbs (AUDIO §5.6) the gate
+  evaluates the *sub-opcode's* `requires_seal` flag, decoded from `arg[0]` before
+  the gate runs**: a verb may mix plaintext read sub-opcodes and seal-required write
+  sub-opcodes. A sub-opcode-dispatched verb therefore MUST declare itself
+  `requires_seal` at the verb level if *any* of its sub-opcodes mutate, OR the
+  dispatch path MUST re-check the per-sub-opcode flag after decoding `arg[0]`; the
+  reference firmware does the latter (fail-closed: an unknown sub-opcode is treated
+  as seal-required and `ERR_CMD`).
+- **Owner guard** (`remappr_ctrl_owner_guard_blocks`, `control_auth.c:159-166`) is
+  unchanged; `request_id` does **not** replace it. The single global session
+  remains per device; per-node sessions through the dongle are genuinely
+  end-to-end (§6.4).
+- **Bond policy** (TOFU/ENFORCE/DENY), presence-gated rebind, and the NVS bond
+  store are unchanged glue — the UCH never sees them.
+
+### 8.3 Cipher agility (v2 seam, reserved)
+UCH versioning is **orthogonal** to crypto versioning. A future AEAD change
+(AES-256-CCM, ChaCha20-Poly1305) goes through reserved COMMON `0x62/0x63`
+(`BEGIN_V2/FINISH_V2`), whose `BEGIN_V2` response carries a CIPHERSUITE list. The
+negotiated suite id **MUST** be bound into the HKDF info string (so a downgrade
+attack changes the derived key and fails the MIC). v1 suite == today's exact
+derivation, so existing bonds keep working.
+
+---
+
+## 9. Transport mapping table
+
+One `[0xE2][UCH][inner]` byte string maps identically onto all three transports;
+each transport differs only in carriage and fragmentation. Per the invariant, a
+transport adapter is **only** framing + fragmentation; the dispatch core, UCH
+parsing, auth, and the manifest are written once and pass the same native_sim test
+suite with a loopback transport.
+
+| transport | frame unit | size | byte-0 demux | chunking | reverse path |
+|-----------|-----------|------|--------------|----------|--------------|
+| **USB vendor-HID** (`control_usb.c`) | one 64-byte Output/Input report on vendor page 0xFF00 | fixed 64 | add `0xE2` to the existing switch (`control_usb.c:36-50`) | one frame/report; larger → protocol chunking via WRITE_CONFIG_CHUNK | same IN endpoint, response report |
+| **BLE GATT** (`ble_control.c`) | one ATT write (H→D) / notify (D→H) on the control characteristic | negotiated MTU (≥67 for 64-B frames) | shared demux with USB | one frame/PDU; reported via `GET_LIMITS.transport_frame_cap` so host can use full MTU | notify |
+| **2.4 GHz dongle relay** (`radio_proto.h:119`) | `0xE2` frame verbatim = `REMAPPR_RADIO_REPORT_CTRL` (0x05) payload (`0xE2` at payload byte 0, no extra header, §6.2); multi-hop → node-bus CONTROL payload, fresh 14-B header, `dst = target_node` | radio CTRL payload cap `REMAPPR_RADIO_CTRL_MAX = 64` (+ 16-B MIC outside the cap); node-bus CONTROL payload cap `REMAPPR_CTRL_MAX_PAYLOAD = 128` | dongle reads UCH (or outer UCH) for routing only; inner is opaque | CTRL uplink, matched by `(origin_transport, target_node, request_id)` |
+
+### 9.1 Chunking math (per 64-byte frame; host reads exact numbers from GET_LIMITS)
+
+The **inner-request budget** is the plaintext space for `cmd|seq|arg_len|arg`. The
+**blob bytes/chunk** column is what `WRITE_CONFIG_CHUNK` can carry and is what
+`GET_LIMITS` reports: it subtracts the 4-byte inner header AND then **floors to the
+16-byte flash quadword** (`blob_align`), so every chunk lands on a flash boundary
+(§7.4). The two numbers are different and a host MUST size to the *blob bytes/chunk*
+figure, never the inner-request budget.
+
+| mode | overhead | inner-request budget | blob bytes/chunk (−4 hdr, floor 16) |
+|------|----------|----------------------|------------------|
+| legacy unsealed (no `0xE2`) | 4 (inner hdr) | 60 | 56 (60−4, floor 16) |
+| legacy sealed (`0xE1`, COMMON config writes) | 1+4+16 = 21 | 43 | **32** (43−4 = 39, floor 16) |
+| **universal unsealed** (`0xE2` + UCH) | 1+8 = 9 | 55 | 48 (55−4 = 51, floor 16) |
+| **universal sealed, direct** (`0xE2`+`0xE1`, UCH sealed) | 1+1+4+16 = 22 | 34 | 16 (34−4 = 30, floor 16) |
+| **universal sealed, relay** (`0xE2`+UCH_outer+`0xE1`, UCH sealed) | 22 + 8 outer = 30 | 26 | 16 (26−4 = 22, floor 16) |
+
+(Note: the prior revision's "39"/"51"/"30"/"22" blob figures were the pre-alignment
+remainders; the normative, GET_LIMITS-reported figures floor to `blob_align`, hence
+the right-hand column. The legacy-sealed blob figure is **32**, matching §7.4.)
+
+**Throughput rule (decisive):** large config writes to the **directly-attached
+device** SHOULD use the **legacy sealed `0xE1` path** (32 blob bytes/chunk), which
+is unchanged from today, rather than the universal `0xE2` sealed path (16 bytes).
+The UCH is only *needed* when `namespace != COMMON` or `target_node != 0`.
+Config-to-a-specific-node-behind-the-dongle necessarily uses the universal relay
+path (16 bytes/chunk after alignment) — slower, but correct, and the host auto-sizes
+from `GET_LIMITS` so the constant is never hardcoded.
+
+### 9.2 Demux/fragmentation
+- Demux is always byte-0: `0x01-0x7F` legacy response, `0xE0` event, `0xE1` legacy
+  sealed, `0xE2` universal. No ambiguity across the four classes.
+- Fragmentation uses `UCH.flags.FRAG_FIRST` + `FRAG_MORE` with a shared
+  `request_id`; the receiver reassembles per `request_id`. v1 has **no**
+  fragmentation; a transport that cannot carry a needed *non-fragmentable* frame
+  returns `ERR_ARG` (as `control.c:665` does today) rather than truncating.
+  Fragmentation is a bounded feature advertised by
+  `GET_LIMITS.supports_fragmentation`, with strict per-`request_id` reassembly caps
+  and a timeout to bound the DoS surface.
+- **It is opt-in for everything EXCEPT the two discovery verbs.** `GET_MANIFEST`
+  and `GET_PERSONALITY_MAP` (§7.3) are **mandatory-fragmentable** on every transport
+  that serves them, since they are required on every transport (including the
+  64-byte relay frame) yet may exceed one frame. Any build whose manifest or
+  personality map can exceed `transport_frame_cap` MUST set
+  `supports_fragmentation = 1` and MUST emit those two verbs as FRAG chains. All
+  other multi-frame verbs remain opt-in.
+- **Normative reassembly bound (was Open Q2):** a receiver MUST accept at most
+  **one in-flight FRAG chain per `(transport, target_node)`** at a time, with a
+  reassembly buffer capped at `max_config_bytes` (the largest legitimate multi-frame
+  payload) and a **2000 ms** inter-fragment timeout; a second `FRAG_FIRST` for the
+  same key before completion, an over-cap chain, or a timeout discards the partial
+  and returns `ERR_STATE`. This bounds the DoS surface deterministically. (See Open
+  Question 2 for the residual tuning knob.)
+
+---
+
+## 10. Error model
+
+Status codes are **unchanged** from `control.h:119-130` and apply identically to
+legacy and universal frames (returned in the inner response `status` byte):
+
+| code | name          | meaning / when                                         |
+|------|---------------|--------------------------------------------------------|
+| 0    | OK            | success                                                |
+| 1    | ERR_CMD       | unknown/disabled verb, **unknown namespace**, unwired handler |
+| 2    | ERR_ARG       | malformed args, insufficient response capacity, frame too large for transport |
+| 3    | ERR_STATE     | wrong staging state (e.g. COMMIT before VALIDATE)      |
+| 4    | ERR_STORAGE   | backend I/O failure (mapped from config_store)         |
+| 5    | ERR_INVALID   | config failed validation / unknown effect              |
+| 6    | ERR_VERSION   | stale config_version (monotonic guard)                 |
+| 7    | ERR_ACTIVATE  | decode/activation callback failed                      |
+| 8    | ERR_AUTH      | mutating verb without a valid sealed envelope; replay rejected; outer/inner UCH mismatch (§6.3) |
+
+New relay-only condition (synthesized, mapped onto existing codes — **no new
+status value**): a dropped/timed-out behind-dongle node yields an `ERR_STATE`
+response synthesized by the dongle with the original `(target_node, request_id)`,
+distinguished from a real device `ERR_STATE` by the synthetic frame's `target_node`
+in the UCH and an optional diagnostics sub-code. (We deliberately do **not** add
+`ERR_TIMEOUT` as a new wire code, to keep the status enum stable; the host
+correlates by `(target_node, request_id)` + 1000 ms expiry.)
+
+**Correlation discipline:** every response echoes the request's `request_id` (UCH)
+and `seq` (inner), each verbatim and **independently**. The router **MUST NOT**
+rewrite either field and **MUST NOT** assume `seq == request_id`; they are separate
+host-owned values (§4.3). The router's pending table is keyed on
+`(transport, target_node, request_id)` only — `seq` is never consulted for routing,
+which is what prevents a legacy `seq == 0xFF` from aliasing a live correlation. A
+host matches a reply by the same `(target_node, request_id)` tuple. `request_id ==
+0xFF` is fire-and-forget: it is never entered into the pending table and the device
+suppresses its RESP (§4.2).
+
+**Error recovery guidance (host):**
+- `ERR_STATE` on COMMIT → issue `ROLLBACK_CONFIG`, then `WRITE_CONFIG_BEGIN` again.
+- `ERR_INVALID` → the staged blob failed §21 validation; rebuild and re-stage.
+- `ERR_VERSION` → fetch `config_version` via `GET_DEVICE_INFO`/`GET_CONFIG_METADATA`
+  and bump before re-pushing (overwrite-detection).
+- `ERR_AUTH` → re-run `AUTH_BEGIN/FINISH`; if persistent, the bond is enforced and
+  the host key is not the bonded identity.
+- Interrupted multi-chunk write → `QUERY_STAGE_OFFSET` (COMMON 0x16) to resume from
+  `stage_off` instead of restarting from 0.
+- COMMIT must be **idempotent** under retry: the monotonic `config_version` guard
+  (`config_store.c:162-167`) already makes a re-sent COMMIT a no-op if the version
+  did not advance, so duplicate sealed COMMITs on a lossy radio leg are safe.
+
+---
+
+## 11. Backward compatibility & phased migration
+
+Fully additive. v1 and v2 interoperate forever, gated entirely on `proto_max`.
+
+### 11.1 Preserved byte-for-byte (zero churn)
+- The 4-byte request / 6-byte response headers (`control.h:41-42`).
+- All current opcodes (`0x01-0x61`) and the dispatch switch (`control.c:507-577`).
+- The sealed AEAD envelope, counter discipline, nonce, HKDF (`control_auth.*`).
+- The `0xE0/0xE1` tags and the existing byte-0 demux (`main.c:719`).
+- The RMBC blob format and dual-slot store (`config_blob.h`, `config_store.c`) —
+  universal CONFIG verbs stage the **exact same blob bytes**.
+- The node-bus short-id addressing and radio CTRL framing.
+- `GET_DEVICE_INFO`'s 16-byte layout; only the **value** of `proto_max` changes
+  from 1 to 2 on universal-capable builds. `proto_min` stays **pinned at 1** (§7.1)
+  so the always-legacy first call is the permanent bootstrap floor.
+- The reference host tools (`control_cli.py`, `control_auth_cli.py`) keep working
+  because they never emit `0xE2`.
+
+### 11.2 What breaks
+Nothing on the existing path. The only rule a v2 host must follow is "do not send
+`0xE2` until you have seen `proto_max >= 2`" — which it learns on its first
+existing call. A v1 device that receives `0xE2` default-denies (`ERR_CMD`), which
+is safe.
+
+### 11.3 Phased rollout
+
+**Phase 1 — firmware universal core (additive, ship first).**
+- Add the `0xE2` demux case to the USB/BLE transport glue
+  (`control_usb.c:36-50`, `ble_control.c`).
+- Add a thin `universal_router` that peels the UCH, validates
+  `namespace`/`target_node == 0`, and calls the **existing**
+  `dispatch_gated`/`dispatch_sealed` with the inner frame (mapping COMMON cmd →
+  the unchanged switch).
+- Add COMMON `0x04 GET_PERSONALITY_MAP`, `0x05 GET_MANIFEST`, `0x06 GET_LIMITS`,
+  `0x16 QUERY_STAGE_OFFSET`, `0x17 GET_CONFIG_METADATA` — **only in the `0xE2`
+  router path; do NOT add them to the flat switch** (`control.c:507-577`), so they
+  `ERR_CMD` on the legacy path (§5.2).
+- The router correlates and the manifest is built from the **runtime** handler
+  table (handler pointer non-NULL ⇒ verb advertised, §7.3); no build-time manifest.
+- Bump `REMAPPR_CONTROL_PROTO_MAX` 1 → 2 (`control.h:39`); **leave
+  `REMAPPR_CONTROL_PROTO_MIN` at 1** (`control.h:38`) — pinned for all
+  `proto_max >= 2` builds so the §7.1/§7.7 legacy bootstrap never breaks.
+- Keyboard behavior is byte-identical; `tests/control` stays green because v1
+  frames never hit the new path. Old hosts unaffected. **Directly-attached
+  per-namespace verbs work after Phase 1 alone.**
+
+**Phase 2 — dongle relay bridge (closes `dongle.c:232`).**
+
+> **STATUS — Phase 2 PARTIALLY LANDED + verified on `native_sim` (2026-06-21).**
+> Landed and tested: (1) the node-side §6.3 relay-sealed dispatch — the full
+> 8-byte outer/inner UCH equality gate in `uni_dispatch_sealed`
+> (`control.c`), with the per-byte mismatch test and a relay config-push test
+> (`tests/control_auth_dispatch`, all green); (2) the entire dongle-side relay
+> *logic* in `lib/dongle_hub/hub.c` + `include/remappr/dongle_hub.h` —
+> `remappr_hub_tx_control` (real seal→open round-trip proven: the `0xE2` frame
+> rides the CTRL payload verbatim and the paired node decrypts it), the
+> pipe↔short-id table (`remappr_hub_set_short_id`/`_short_id_to_pipe`), the
+> `(origin,target_node,request_id)` pending/timeout map
+> (`remappr_hub_pending_add`/`_match_reply`/`_pending_expire`, with the
+> reused-request_id-across-nodes collision test), the DONGLE-namespace encoder
+> (`remappr_dongle_ns_list_nodes`/`_get_node_info`), and the pure
+> `remappr_dongle_route_decide` (`tests/dongle_hub`, 14/14). Regression 257/257;
+> builds clean: keyboard_node native_sim + **nrf54 signed**, dongle native_sim +
+> **nrf52840dongle real board**.
+>
+> **Still PENDING (integration + HW):** (a) node radio-CTRL RX path
+> (`link.c`/`radio_link.c` CTRL branch → `dispatch_universal` → uplink reply, the
+> `CTRL_OWNER_RADIO` token, and plaintext-read `target_node→0` normalization for
+> the relayed-read case); (b) the dongle app glue that physically closes
+> `dongle.c:230-234` — needs a **host control transport on the dongle**
+> (vendor-HID, board DT) plus `host_control_in` wiring `route_decide → tx_control
+> → pending_add` and `ACT_CTRL_RX → match_reply → control_usb_send`, and
+> `pending_expire → synthetic ERR_STATE`; (c) bond short_id **NVS persistence**
+> (`bonds.c` 17→19 B; short_id is currently runtime-only via `set_short_id`);
+> (d) the §9.2 FRAG reassembler; (e) the HW round-trip / multi-hop / concurrent-
+> session / lossy-FRAG bench (HIL). The per-`(origin,target_node)` owner-token
+> minting (§6.4) lives with the dongle app glue (b).
+
+- Implement `remappr_hub_tx_control(hub, pipe, frame, len)` downlink injection
+  (rejecting `len > 64`, the `REMAPPR_RADIO_CTRL_MAX` cap; `0xE2` is byte 0 of the
+  CTRL payload, no extra header — §6.2), the pipe↔short-id table (built at
+  pairing), and the **`(origin_transport, target_node, request_id)`** pending/
+  timeout map (target_node is in the key so concurrent per-node requests cannot
+  collide on a reused request_id).
+- Mint a **distinct owner token per `(origin_transport, target_node)`** and present
+  it on every forwarded frame, so concurrent through-dongle handshakes to different
+  nodes are not blocked by the owner guard (`control_auth.c:159-166`, §6.4).
+- Wire `DONGLE.LIST_NODES` and the §6 relay path (cleartext outer UCH for sealed
+  frames; multi-hop carries the `0xE2` frame verbatim as the node-bus CONTROL
+  payload, §6.2).
+- **Mandatory tests:** (a) the §6.3 full-8-byte outer/inner UCH equality check,
+  with a per-byte mismatch-rejection case (flip each of `uch_version`, `namespace`,
+  `flags`, `request_id`, `target_node` lo/hi, `reserved` lo/hi → expect `ERR_AUTH`);
+  (b) the mandatory FRAG reassembly of `GET_MANIFEST`/`GET_PERSONALITY_MAP` over the
+  64-byte relay frame (§9.2); (c) two concurrent through-dongle sessions to
+  different nodes succeeding under the distinct owner tokens.
+- Nodes need only the Phase-1 changes — they already dispatch `0xE2` locally.
+- HW-gated: bench round-trip latency/jitter on the 2.4 GHz leg vs USB/BLE
+  baselines before declaring done.
+
+**Phase 3 — new personality namespaces (as personalities ship).**
+- Land MOUSE (0x02), then JOYSTICK (0x03)/AUDIO (0x04) handlers, each wired exactly
+  like today's optional handlers (`remappr_control_set_*`). No envelope change —
+  only new opcodes in new namespaces. JOYSTICK/AUDIO stay **PROVISIONAL** (behind a
+  future `proto_minor`) until first HW bring-up so their wire shapes can change.
+
+**Host / TS-compiler track (parallel).**
+- Extend the host tools additively: keep the legacy CLIs for pre-v2 firmware; add a
+  `0xE2`/UCH-aware client that runs the §7.7 discovery state machine, reads
+  `GET_LIMITS` to auto-size chunks (to the *blob bytes/chunk* figure, §7.4/§9.1),
+  and addresses nodes by `target_node`. Freeze it as the new normative reference;
+  deviations are tool bugs, not protocol changes.
+- A new transport adapter MUST pass the existing `tests/control` + `tests/control_auth`
+  suites on native_sim with a loopback transport.
+
+### 11.4 Deprecation
+No forced migration. The flat v1 verbs remain valid indefinitely on the
+no-`0xE2` path. v2 hosts SHOULD address everything via namespaces; the legacy
+flat path is **not** also mapped under COMMON (avoiding permanent ambiguity).
+
+---
+
+## 12. Frozen decisions & remaining open tuning
+
+The defects and ambiguities the adversarial review raised are now **resolved
+normatively in the body** and are no longer open: `request_id`/`seq` independence
+and the `0xFF` non-aliasing (§4.2/§4.3/§10), the `0xE2`-only status of all new verbs
+(§3/§5.2), the exact relay payload bytes for radio CTRL (cap 64, `0xE2` byte 0) and
+node-bus CONTROL (cap 128) including multi-hop contents (§6.2/§9), the GET_LIMITS
+sealed/unsealed chunk redefinition to blob-bytes after the 4-byte inner header and
+16-byte flash alignment = 32 (§7.4/§9.1), mandatory fragmentation for the discovery
+verbs with a normative reassembly bound (§7.3/§9.2), the per-`(origin_transport,
+target_node)` owner token for concurrent through-dongle sessions (§6.4), the
+full-8-byte outer/inner UCH equality scope with a mandatory per-byte test
+(§6.3/§11.3), `proto_min` pinned to 1 for `proto_max >= 2` builds (§7.1/§11.1), the
+runtime (not build-time) manifest cross-check of wired handlers (§7.3), the
+`0xE2` SUBSCRIBE suppressing the legacy `0xE0` form (§7.5), GET_CONFIG_METADATA's
+active/staged selection with `has_active == 0 → ERR_STATE` (§7.6), and the
+manifest-representable AUDIO sub-opcode seal model (§5.6/§7.3/§8.2).
+
+The three questions that bear on **Phase 1** are now **frozen as normative decisions**
+(Q1, Q5, Q6 below). The three that bear only on **Phase 2/3** (Q2 fragmentation
+timeout, Q3 audio sub-opcode numbers, Q4 relay retry policy) remain **HW-gated tuning
+knobs** and are explicitly *not* benched yet — they are deferred to the milestone that
+first exercises them. Each carries its recommended default to use until benched.
+
+1. **`request_id` window depth — FROZEN for Phase 1 (NORMATIVE).** The id is 8-bit,
+   so the absolute ceiling is 255 in-flight ids (0x00-0xFE) bounded by
+   `GET_LIMITS.max_outstanding_requests`. **Decision (frozen): `request_id` depth =
+   `max_outstanding_requests = 16` for Phase 1.** This is the value a Phase-1 build
+   MUST advertise in the `GET_LIMITS.max_outstanding_requests` byte (§7.4); it is
+   not a "recommended default" but the shipped constant. Enforcement: the value is
+   emitted by the `GET_LIMITS` (COMMON 0x06) handler (§13 Appendix A, `h_limits`) and
+   asserted by `tests/control:test_get_limits_common_0x06`. 16 is ample for a host
+   driving several nodes behind one dongle; raising it is a Phase-2+ re-tune of one
+   advertised byte, not a wire change. If >255 is ever needed, the reserved u16 at
+   UCH off 6 plus a `uch_version` bump to 3 is the documented extension. The wire
+   format itself is frozen; only the advertised depth is tunable, and for Phase 1 it
+   is fixed at 16.
+2. **Fragmentation reassembly timeout — Phase 2/3 HW-gated tuning (NOT benched).**
+   §9.2 fixes the normative *structure* (one in-flight chain per
+   `(transport, target_node)`, buffer cap `max_config_bytes`, 2000 ms inter-fragment
+   timeout, `ERR_STATE` on violation), and Phase 1 does **not** implement
+   fragmentation at all (Phase 1 rejects fragments — §13 Appendix A). The **2000 ms
+   timeout value is a Phase-2 tuning knob and has NOT been benched.** *Recommended
+   default until benched:* keep 2000 ms; revisit only after a fuzz/latency bench on
+   the lossy 2.4 GHz leg. A fuzz test of the reassembler is required before any
+   fragmented verb ships (Phase 2). This stays open because the leg it tunes does not
+   exist until Phase 2.
+3. **Audio sub-opcode *number assignments* — Phase 3 HW-gated tuning (NOT benched).**
+   The *seal model* and manifest representation are frozen (§5.6/§7.3/§8.2: `arg[0]`
+   sub-opcode, per-sub-opcode `requires_seal`, fail-closed on unknown). The exact
+   sub-opcode *number assignments* per audio control group remain provisional and are
+   **not** exercised by any current build. *Recommended default until benched:*
+   freeze the sub-opcode numbers at first audio HW bring-up, keeping AUDIO behind the
+   `proto_minor` provisional gate (§5.6) until then. Phase 3, no audio HW on the
+   bench today.
+4. **Relay timeout / retry policy — Phase 2 HW-gated tuning (NOT benched).** The
+   relay leg is the `dongle.c:232` drop that Phase 2 closes; nothing on the bench
+   exercises it yet. *Recommended default until benched:* 1000 ms host-side expiry,
+   2 retries, dedup keyed on the §19 strictly-increasing session counter so a
+   retried sealed COMMIT cannot double-apply (already mitigated by the monotonic
+   `config_version` guard, §10). Bench the value/retry-count on the lossy 2.4 GHz leg
+   before freezing (Phase 2).
+5. **Manifest caching key — FROZEN (NORMATIVE).** **Decision (frozen): the manifest
+   caching key is `(fw version, personality)`.** A host MUST treat a cached manifest
+   as valid for exactly one `(fw version, personality)` pair and re-fetch on any
+   change to either. Rationale (load-bearing): the manifest is built from the runtime
+   handler table (§7.3), which is wired once at boot and does **not** change with
+   `config_version`, so `config_version` is deliberately **excluded** from the key.
+   Enforcement: this is a host-side (TS-compiler / reference-client) contract, not a
+   firmware code path; it is normative for the §11 "Host / TS-compiler track" and is
+   the freeze the §7.7 step-5 cache note refers to. `config_version` is re-added to
+   the key **only** if a future build lets a committed config enable/disable a handler
+   at runtime (it cannot today).
+6. **Discovery confidentiality — FROZEN (NORMATIVE).** **Decision (frozen):
+   `GET_MANIFEST` / `GET_PERSONALITY_MAP` / `GET_LIMITS` are plaintext / open;
+   capabilities are NOT secrets.** They stay in the always-open plaintext read set
+   (`cmd_open_plaintext`, `control.c:463-481`) and are served pre-auth on every
+   transport (§7). Rationale: the capability surface is not sensitive, and every
+   *mutating* verb remains auth-gated behind the sealed envelope (§8), so leaking the
+   verb map to a USB/BLE peer grants no capability. Enforcement: the Phase-1 router
+   (§13 Appendix A) serves these verbs on the plaintext path and does **not** add
+   them to any seal gate. A deployment whose threat model requires capability hiding
+   may gate them behind the session in a downstream build, but the default and the
+   Phase-1 shipped behavior is open.
+
+---
+
+## 13. Appendix A — Phase 1 implementation map
+
+This appendix makes **Phase 1 (§11.3)** buildable without re-discovery. Every number
+below is a verified ABI constant from the current tree (no "see header"). Phase 1 is
+**direct-attach only** (`target_node == 0`); the dongle relay (Phase 2) and new
+personality namespaces (Phase 3) are out of scope here.
+
+> **STATUS — Phase 1 LANDED and verified on `native_sim`** (`tests/control`
+> 40/40, `tests/control_auth_dispatch` incl. the sealed-universal pipeline,
+> regression 165/165 across the config + control suites; `keyboard_node` builds
+> on `native_sim`). Two deliberate deviations from the sketch below, made during
+> implementation and now normative:
+>
+> 1. **The sealed path reuses the AEAD *primitives*, not
+>    `remappr_control_dispatch_sealed()`.** The sketch's
+>    `dispatch_sealed(inner+1, …)` is wrong: a sealed universal frame's AEAD
+>    plaintext is `UCH(8) || inner`, which the base dispatcher would misparse (the
+>    UCH is not a `cmd|seq|arglen` header). The shipped `uni_dispatch_sealed()`
+>    therefore calls `remappr_control_auth_open()` to decrypt, strips + validates
+>    the authenticated UCH, routes the inner verb through the **raw** ungated
+>    `remappr_control_dispatch()`, then re-seals `UCH(RESP) || inner-response` with
+>    `remappr_control_auth_seal()`. The crypto (open/seal, counter, nonce, AAD,
+>    tag) is byte-identical to the legacy sealed path — only the UCH framing moves
+>    into the router — so the §19 contract is preserved.
+> 2. **The §19 auth handshake (AUTH_BEGIN/FINISH) is legacy-path-only in Phase 1**
+>    — it is *not* a universal verb and is omitted from the COMMON namespace
+>    (`uni_legacy_pair`/`man_ns_verbs`). The cross-transport owner guard
+>    (`remappr_ctrl_owner_guard_blocks`) keys on `req[0]`; a `0xE2` frame's
+>    `req[0]` is the tag, not the handshake verb, so allowing a universal handshake
+>    would bypass the guard. A host handshakes in legacy framing (it learns auth is
+>    available via `GET_CAPABILITIES` CAP_AUTH), then seals `0xE2` data frames on
+>    the established session. A universal frame thus never claims session
+>    ownership, and a foreign sealed `0xE2` frame fails to open — the guard stays
+>    correct without peeking inside the UCH. (Universal-framed handshake can be
+>    added in a later phase by teaching the guard to peek the inner verb.)
+>
+> Also landed beyond the original anchors: the demux is centralized in the app's
+> `control_dispatch_one()` (`app/keyboard_node/src/main.c`), which already feeds
+> both the USB and BLE transports — so one `0xE2` case there wires both, and
+> `control_usb.c`/`ble_control.c` (pure byte movers) needed no change.
+> `GET_PERSONALITY_MAP` identity is sourced from new `struct remappr_device_info`
+> fields (`role`/`personality`/`hw_caps`), populated in `control_setup()`.
+
+### 13.1 Files to edit (current line anchors)
+
+| file | anchor | Phase-1 edit |
+|------|--------|--------------|
+| `include/remappr/control.h` | `:38-39` (`REMAPPR_CONTROL_PROTO_MIN 1`, `REMAPPR_CONTROL_PROTO_MAX 1`) | bump `PROTO_MAX` 1→2; **leave `PROTO_MIN` at 1** (§7.1/§11.1) |
+| `include/remappr/control.h` | `:45-95` (`enum remappr_control_cmd`) | add the COMMON `0x04-0x08`, `0x16`, `0x17` enumerators (§13.2) — **declarations only; NOT added to the flat switch** |
+| `include/remappr/control.h` | `:303` (`REMAPPR_CONTROL_SEALED_TAG 0xE1U`) | add the new `REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U` macro and the UCH layout/flags macros + `struct remappr_uch` (§13.2) next to it |
+| `subsys/remappr/control/control.c` | `:507-577` (flat dispatch switch) | **DO NOT add the new verbs here** — they must `ERR_CMD` via `:574` default on the legacy path (§5.2). Add the new `h_*` handlers above this (pattern: `h_device_info`/`h_commit`) |
+| `subsys/remappr/control/control.c` | `:463-481` (`cmd_open_plaintext`) | **DO NOT add the new verbs here** — they are served in the router, not the flat gate (§13 Risk 4). Plaintext discovery is open by §12 Q6 |
+| `subsys/remappr/control/control.c` | `:595-610` (`remappr_control_dispatch_gated`) | reused unchanged for plaintext universal inner frames |
+| `subsys/remappr/control/control.c` | `:620-684` (`remappr_control_dispatch_sealed`) | reused unchanged for sealed universal inner frames |
+| `subsys/remappr/control/control.c` | new function | add `remappr_control_dispatch_universal()` (the `universal_router`, §13.3) |
+| `subsys/remappr/control_usb/control_usb.c` | `:163-175` (`remappr_control_usb_poll`), `:177-191` (`remappr_control_usb_send`) | route a byte-0 `0xE2` frame to the universal dispatcher |
+| `app/keyboard_node/src/main.c` | `:719-746` (`control_dispatch_one`, byte-0 demux switch) | add a `0xE2` case **after** the existing `0xE1` case (§13 Risk 2); call `remappr_control_dispatch_universal()` |
+| `subsys/remappr/ble/ble_control.c` | `:72-120` (`ctrl_write`), `:163-200` (`remappr_ble_control_poll`) | same `0xE2` demux on the BLE control characteristic |
+
+Wired-handler setters that the manifest queries are unchanged and live at
+`control.c:69-77` (profiles), `:79-84` (rgb), `:86-92` (layer_ops), `:95-101`
+(diag_source), `:104-108` (auth), `:110-114` (auth_hooks).
+
+### 13.2 New C symbols (byte-exact, no "see header")
+
+Added next to `REMAPPR_CONTROL_SEALED_TAG` (`control.h:303`):
+
+```c
+/* Layer-0 transport demux tag for the universal (UCH-wrapped) frame (§4.1).
+ * Joins 0xE0 (event) / 0xE1 (sealed) in the byte-0 demux family. */
+#define REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U
+
+/* UCH (§4.2): 8 bytes, little-endian. uch_version marks proto-v2. */
+#define REMAPPR_UCH_VERSION       2U
+#define REMAPPR_UCH_FLAG_RESP       0x01U /* bit0: 1=response, 0=request   */
+#define REMAPPR_UCH_FLAG_EVENT      0x02U /* bit1: unsolicited subscription */
+#define REMAPPR_UCH_FLAG_FRAG_MORE  0x04U /* bit2: more fragments follow    */
+#define REMAPPR_UCH_FLAG_FRAG_FIRST 0x08U /* bit3: first fragment           */
+/* bits4-7 reserved = 0 */
+
+/* Byte-exact match for the §4.2 layout. sizeof == 8; offsets:
+ *   off 0 uch_version (u8)   off 1 namespace (u8)   off 2 flags (u8)
+ *   off 3 request_id (u8)    off 4 target_node (u16 LE)  off 6 reserved (u16 LE)
+ * target_node/reserved are read/written LE via rd_u16/wr_u16 (§13 Risk 1);
+ * do NOT dereference the u16 members directly on a BE host. */
+struct remappr_uch {
+	uint8_t  uch_version;
+	uint8_t  namespace;
+	uint8_t  flags;
+	uint8_t  request_id;
+	uint16_t target_node;
+	uint16_t reserved;
+} __attribute__((packed));
+BUILD_ASSERT(sizeof(struct remappr_uch) == 8, "UCH must be 8 bytes (§4.2)");
+
+/* §5.1 namespace registry (wire-frozen once shipped). */
+enum remappr_control_namespace {
+	REMAPPR_NS_COMMON   = 0x00,
+	REMAPPR_NS_KEYBOARD = 0x01,
+	REMAPPR_NS_MOUSE    = 0x02,
+	REMAPPR_NS_JOYSTICK = 0x03,
+	REMAPPR_NS_AUDIO    = 0x04,
+	REMAPPR_NS_LIGHTING = 0x05,
+	REMAPPR_NS_PROFILES = 0x06,
+	REMAPPR_NS_DONGLE   = 0x07,
+	REMAPPR_NS_RADIO    = 0x08,
+	/* 0x09-0x7F reserved; 0x80-0xFF never valid (§5.1) */
+};
+```
+
+New COMMON opcode enumerators, **appended** to `enum remappr_control_cmd`
+(`control.h:45-95`) — declarations only; they are deliberately absent from the flat
+switch (`control.c:507-577`) so the legacy path `ERR_CMD`s them (§5.2):
+
+```c
+enum remappr_control_cmd_common_new {
+	REMAPPR_CMD_GET_PERSONALITY_MAP = 0x04, /* §7.2 */
+	REMAPPR_CMD_GET_MANIFEST        = 0x05, /* §7.3 */
+	REMAPPR_CMD_GET_LIMITS          = 0x06, /* §7.4 */
+	REMAPPR_CMD_SUBSCRIBE_EVENTS    = 0x07, /* §7.5 */
+	REMAPPR_CMD_UNSUBSCRIBE         = 0x08, /* §7.5 */
+	REMAPPR_CMD_QUERY_STAGE_OFFSET  = 0x16, /* §7.6 / resume */
+	REMAPPR_CMD_GET_CONFIG_METADATA = 0x17, /* §7.6 */
+};
+```
+
+Router + manifest-builder signatures (in `control.c`, prototypes in `control.h`):
+
+```c
+/* The universal_router (§13.3). req points at the [0xE2][UCH..][inner] frame
+ * INCLUDING the 0xE2 tag at req[0]. Returns the response length written to resp,
+ * or 0 for "no reply" (e.g. fire-and-forget request_id == 0xFF, §4.2). */
+size_t remappr_control_dispatch_universal(struct remappr_control *c,
+					  const uint8_t *req, size_t req_len,
+					  uint8_t *resp, size_t resp_cap);
+
+/* Manifest builder fn type (§13.4): walks the live handler table and emits the
+ * §7.3 TLV into out (capacity cap), setting *out_len. Returns 0 on success,
+ * negative on overflow (host then re-fetches as a FRAG chain — Phase 2). */
+typedef int (*remappr_manifest_builder_fn)(struct remappr_control *c,
+					   uint8_t *out, size_t cap,
+					   size_t *out_len);
+```
+
+ABI constants the handlers must emit (verified, byte-exact):
+
+| constant | value | source |
+|----------|-------|--------|
+| `REMAPPR_CONTROL_PROTO_MIN` | 1 (pinned) | `control.h:38` |
+| `REMAPPR_CONTROL_PROTO_MAX` | 2 (after bump) | `control.h:39` |
+| `REMAPPR_CONTROL_REQ_HDR_LEN` | 4 | `control.h:41` |
+| `REMAPPR_CONTROL_RESP_HDR_LEN` | 6 | `control.h:42` |
+| `REMAPPR_CTRL_AUTH_TAG_LEN` | 16 | `control_auth.h:49` |
+| `REMAPPR_CTRL_AUTH_CTR_LEN` | 4 | `control_auth.h:50` |
+| `REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD` | 20 | `control_auth.h:54-55` |
+| `REMAPPR_RADIO_CTRL_MAX` | 64 | `radio_proto.h:135` (Phase 2 cap) |
+| `REMAPPR_CTRL_MAX_PAYLOAD` | 128 | `node_proto.h:192` (Phase 2 cap) |
+| `REMAPPR_CTRL_BROADCAST` | 0xFFFF | `node_proto.h:193` |
+| role enum | NODE=0, DONGLE=1, RADIO_COPROCESSOR=2, BRIDGE=3, DEVKIT=4 | `role.h:51-55` |
+| personality enum | UNKNOWN=0, KEYBOARD_NODE=1, MOUSE_NODE=2, RECOVERY=3 | `role.h:66-69` |
+| cap bits | USB=0x1 … FLASH_STORAGE=0x10000 (17 bits, `1u<<0`..`1u<<16`) | `capabilities.h:36-52` |
+
+`GET_LIMITS` (COMMON 0x06) Phase-1 values on a 64-byte transport (computed in §7.4/§9.1):
+`max_unsealed_chunk = 48`, `max_sealed_chunk = 16` (universal-sealed direct row;
+the *legacy* `0xE1` sealed path reports 32 — that path is unchanged),
+`transport_frame_cap = 64`, `blob_align = 16`, `max_config_bytes` =
+`remappr_config_store_capacity()`, **`max_outstanding_requests = 16` (§12 Q1 frozen)**,
+`supports_fragmentation = 0` (Phase 1 has no FRAG; §13 Risk 7).
+
+### 13.3 Router sketch (real C, peels UCH → existing dispatch)
+
+`remappr_control_dispatch_universal()` peels the `0xE2` + UCH, enforces the Phase-1
+direct-attach invariant (`target_node == 0`, `reserved == 0`), rejects unknown
+namespaces (default-deny, §5.1), and routes the **inner** frame to the **existing**
+`remappr_control_dispatch_sealed` (sealed) or to the new-verb handlers / legacy
+`remappr_control_dispatch_gated` (plaintext). It never rewrites `seq`; it sets
+`flags.RESP` and echoes `request_id`/`target_node` in the response UCH (§13 Risk 9).
+
+```c
+/* Universal router: peels UCH, validates, calls inner dispatch. Phase 1 direct-attach only. */
+static size_t universal_router(struct remappr_control *c, const uint8_t *req_uchframed, size_t req_len, uint8_t *resp, size_t resp_cap) {
+  if (req_len < (1 + sizeof(struct remappr_uch) + REMAPPR_CONTROL_REQ_HDR_LEN)) {
+    return 0;  /* not enough for 0xE2 + UCH + inner header */
+  }
+  const struct remappr_uch *uch = (struct remappr_uch *)(req_uchframed + 1);
+
+  /* Phase 1: direct-attach only (target_node == 0). Relay path is Phase 2. */
+  if (uch->target_node != 0x0000 || uch->reserved != 0x0000) {
+    /* Relay/broadcast: Phase 2 or fire-and-forget; return ERR_CMD. */
+    return error_response(resp, resp_cap, REMAPPR_CTRL_ERR_CMD);
+  }
+
+  /* Unknown namespace: default-deny per forward-compat law (§5). */
+  if (!is_namespace_served(c, uch->namespace)) {
+    return error_response(resp, resp_cap, REMAPPR_CTRL_ERR_CMD);
+  }
+
+  /* Seal check: if outer tag is 0xE1, this frame is sealed. Dispatch via dispatch_sealed. */
+  const uint8_t *inner_req = (const uint8_t *)(uch + 1);  /* skip UCH to inner frame */
+  size_t inner_len = req_len - 1 - sizeof(struct remappr_uch);
+
+  if (inner_len > 0 && inner_req[0] == REMAPPR_CONTROL_SEALED_TAG) {
+    /* Sealed universal frame: dispatch_sealed opens AEAD, routes ungated inner. */
+    return remappr_control_dispatch_sealed(c, inner_req + 1, inner_len - 1, resp, resp_cap);
+  }
+
+  /* Plaintext universal: route through dispatch_gated (gate + open verbs only). */
+  /* NOTE: cmd_open_plaintext checks COMMON 0x01/0x02/0x03 only; NEW verbs 0x04-0x08/0x16/0x17 */
+  /* are served here in the router, NOT in the flat switch. They are NOT in cmd_open_plaintext. */
+  if (inner_len >= 1) {
+    uint8_t inner_cmd = inner_req[0];
+    switch (uch->namespace) {
+    case REMAPPR_NS_COMMON:
+      switch (inner_cmd) {
+      case REMAPPR_CMD_GET_PERSONALITY_MAP:    return h_personality_map(c, inner_req, inner_len, resp, resp_cap);
+      case REMAPPR_CMD_GET_MANIFEST:           return h_manifest(c, inner_req, inner_len, resp, resp_cap);
+      case REMAPPR_CMD_GET_LIMITS:             return h_limits(c, inner_req, inner_len, resp, resp_cap);
+      case REMAPPR_CMD_SUBSCRIBE_EVENTS:       return h_subscribe(c, inner_req, inner_len, resp, resp_cap);
+      case REMAPPR_CMD_UNSUBSCRIBE:            return h_unsubscribe(c, inner_req, inner_len, resp, resp_cap);
+      case REMAPPR_CMD_QUERY_STAGE_OFFSET:     return h_query_stage_offset(c, inner_req, inner_len, resp, resp_cap);
+      case REMAPPR_CMD_GET_CONFIG_METADATA:    return h_config_metadata(c, inner_req, inner_len, resp, resp_cap);
+      case REMAPPR_CMD_GET_DEVICE_INFO ... REMAPPR_CMD_GET_CAPABILITIES:
+        /* Legacy COMMON verbs: route through dispatch_gated */
+        return remappr_control_dispatch_gated(c, inner_req, inner_len, resp, resp_cap);
+      default:
+        return error_response(resp, resp_cap, REMAPPR_CTRL_ERR_CMD);
+      }
+    default:
+      /* Personality-specific namespaces (KEYBOARD, MOUSE, etc.) phase in over Phase 3. */
+      /* For now, return ERR_CMD. When a personality is wired, add its verbs here. */
+      return error_response(resp, resp_cap, REMAPPR_CTRL_ERR_CMD);
+    }
+  }
+  return error_response(resp, resp_cap, REMAPPR_CTRL_ERR_ARG);
+}
+
+/* Helper: build a plaintext error response preserving cmd/seq from inner frame. */
+static size_t error_response(uint8_t *resp, size_t resp_cap, uint8_t status) {
+  if (resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) return 0;
+  resp[0] = 0;  /* cmd: error frame (no reply echo) */
+  resp[1] = 0;  /* seq: error frame */
+  resp[2] = status;
+  resp[3] = 0;  /* _pad */
+  resp[4] = 0;  /* data_len lo */
+  resp[5] = 0;  /* data_len hi */
+  return REMAPPR_CONTROL_RESP_HDR_LEN;
+}
+```
+
+Notes binding the sketch to the real tree:
+- `REMAPPR_CONTROL_SEALED_TAG` is `0xE1U` (`control.h:303`); the sketch's seal-check
+  on `inner_req[0]` is the direct-attach sealed form `[0xE2][0xE1][ctr]AEAD(UCH||req)[tag]`
+  (§6.3). The relay form (outer UCH) is rejected here by the `target_node != 0` guard.
+- The public entry `remappr_control_dispatch_universal()` (§13.2) wraps
+  `universal_router()` and, for a successful inner reply, **prepends the response UCH**
+  (`uch_version=2`, `flags |= RESP`, `request_id`/`target_node` echoed) before the
+  inner response bytes; on `request_id == 0xFF` it returns 0 (suppress, §4.2).
+- `is_namespace_served(c, ns)` is the manifest predicate (§13.4): COMMON always
+  served; personality namespaces served iff their handler pointer is non-NULL.
+
+### 13.4 Manifest from the runtime handler table
+
+The manifest (`GET_MANIFEST` 0x05) and the served-namespace predicate are built at
+**request time** from the live `struct remappr_control` handler pointers — never from
+a build-time constant (§7.3; §13 Risk 5). The mapping of `struct remappr_control`
+member → namespace/verb is:
+
+| `struct remappr_control` member | gates namespace / verb | wired by |
+|---------------------------------|------------------------|----------|
+| (always present) | COMMON 0x01 `GET_DEVICE_INFO`, 0x02 `GET_SCHEMA_VERSION`, 0x03 `GET_CAPABILITIES`, 0x04 `GET_PERSONALITY_MAP`, 0x05 `GET_MANIFEST`, 0x06 `GET_LIMITS` — always served | n/a |
+| `c->store` (mandatory) | COMMON config 0x10-0x17 (`WRITE/VALIDATE/COMMIT/ROLLBACK/READ`, 0x16 `QUERY_STAGE_OFFSET`, 0x17 `GET_CONFIG_METADATA`) | constructor |
+| `c->profiles` | PROFILES (0x06) 0x20-0x22 | `control.c:69-77` |
+| `c->rgb` | LIGHTING (0x05) 0x30 `SET_RGB` | `control.c:79-84` |
+| `c->layer_ops` | KEYBOARD (0x01) 0x40-0x41 | `control.c:86-92` |
+| `c->diag` | COMMON 0x50 `GET_DIAGNOSTICS` (CONFIG_REMAPPR_DIAGNOSTICS) | `control.c:95-101` |
+| `c->auth` | COMMON 0x60-0x61 auth handshake (CONFIG_REMAPPR_CONTROL_AUTH) | `control.c:104-108` |
+
+`is_namespace_served(c, ns)` returns true for COMMON unconditionally; for LIGHTING iff
+`c->rgb != NULL`; for KEYBOARD iff `c->layer_ops != NULL`; for PROFILES iff
+`c->profiles != NULL`; everything else (MOUSE/JOYSTICK/AUDIO/DONGLE/RADIO) false in
+Phase 1. The manifest builder walks each served namespace, and within it each opcode,
+emitting the §7.3 NS_DESC TLV
+(`[type u16=1][len u16][u8 namespace][u8 ns_version][u16 verb_count]` then per-verb
+`[u8 verb][u8 flags(bit0 requires_seal, bit1 mutating, bit2 has_sub_opcode)][u16 min_arg]`),
+followed by a LIMITS TLV so the manifest is self-contained. A handler pointer that is
+NULL ⇒ the verb is omitted and its dispatch `ERR_CMD`s — so the manifest can never
+advertise a verb whose runtime handler is NULL. If the encoded manifest exceeds
+`transport_frame_cap`, it is streamed as a FRAG chain (Phase 2); Phase-1 builds whose
+manifest fits one 64-byte frame report `supports_fragmentation = 0`.
+
+### 13.5 Phase-1 test plan (new native_sim cases + green-suite proof)
+
+All cases live in `tests/control/src/test_control.c` and run on native_sim against the
+pure-C dispatcher via a loopback. The existing harness `req()` (`:112-126`) builds the
+inner `cmd|seq|arg_len|arg` frame and calls `remappr_control_dispatch()`; add a sibling
+helper `req_uch(namespace, request_id, cmd, arg, arg_len, resp, cap)` that prepends
+`[0xE2][v2=0x02][namespace][flags=0][request_id][target_node=0x0000 LE][reserved=0x0000 LE]`
+and calls `remappr_control_dispatch_universal()`. For sealed cases, wrap the inner with
+the AEAD envelope `[0xE2][0xE1][ctr:4 LE]AEAD-CCM(UCH:8 || inner)[tag:16]` and reuse the
+`tests/control_auth` crypto harness (mock keys, deterministic counter, §13 Risk 5).
+
+New cases (file: `tests/control/src/test_control.c`):
+
+| case | injects | assertion |
+|------|---------|-----------|
+| `test_uch_peel_and_namespace_routing` | `[0xE2][UCH v2 ns=0x00 fl=0 rid=0x17 tgt=0 rsv=0][0x01 seq=0x17 arg_len=0]` (GET_DEVICE_INFO) | `resp` UCH `flags.RESP` bit0==1, UCH `request_id`==0x17 echoed, inner `status`==OK, `proto_max` field == 2 |
+| `test_unknown_namespace_returns_err_cmd` | `[0xE2][UCH ns=0x7F][0x01 …]` | inner `status` == `REMAPPR_CTRL_ERR_CMD` (1) — §5.1 forward-compat |
+| `test_unknown_opcode_in_known_namespace_returns_err_cmd` | `[0xE2][UCH ns=0x00][0x99 …]` | `status` == ERR_CMD — default-deny §5.1 |
+| `test_get_personality_map_common_0x04` | `[0xE2][UCH ns=0x00][0x04 …]` | `status`==OK; data `role`/`personality`/`proto_major==2`/`ns_count>=1`; first ns == 0x00 |
+| `test_get_manifest_common_0x05` | `[0xE2][UCH ns=0x00][0x05 …]` | `status`==OK; TLV body `[type u16][len u16][value]` with ≥1 NS_DESC for COMMON (§7.3) |
+| `test_get_limits_common_0x06` | `[0xE2][UCH ns=0x00][0x06 …]` | `transport_frame_cap`==64, `max_unsealed_chunk`>=48, `max_sealed_chunk`==16 (universal row), **`max_outstanding_requests`==16 (§12 Q1)**, `supports_fragmentation`==0 |
+| `test_get_config_metadata_active_slot_no_config` | `[0xE2][UCH ns=0x00][0x17 arg={0x00}]`, no prior commit | `status` == `REMAPPR_CTRL_ERR_STATE` (3) — §7.6 `has_active==0` |
+| `test_get_config_metadata_active_slot_with_config` | push config via legacy path, then `0x17 arg={0x00}` | `status`==OK; data = 20-byte RMBC header (magic `0x43424D52`) |
+| `test_get_config_metadata_staged_slot_no_stage` | `0x17 arg={0x01}`, no open stage | `status` == ERR_STATE — §7.6 |
+| `test_get_config_metadata_staged_slot_mid_write` | legacy `WRITE_CONFIG_BEGIN`, then `0x17 arg={0x01}` | `status`==OK; data = 20-byte header of in-progress blob |
+| `test_query_stage_offset_common_0x16` | `[0xE2][UCH ns=0x00][0x16 …]` | data == u32 `stage_off`; AND legacy `[0x16 …]` → ERR_CMD (0xE2-only) |
+| `test_proto_max_negotiation_via_legacy_device_info` | legacy (no-0xE2) `GET_DEVICE_INFO(0x01)` | `proto_max`==2, `proto_min`==1 (§7.1 bootstrap floor) |
+| `test_new_verb_0x04_on_legacy_flat_path_returns_err_cmd` | legacy `[0x04 …]` | `status`==ERR_CMD via `control.c:574` default (§5.2) |
+| `test_new_verb_0x05_on_legacy_flat_path_returns_err_cmd` | legacy `[0x05 …]` | `status`==ERR_CMD (§5.2) |
+| `test_new_verb_0x06_on_legacy_flat_path_returns_err_cmd` | legacy `[0x06 …]` | `status`==ERR_CMD (§5.2) |
+| `test_target_node_mismatch_on_direct_attach_is_invalid` | `[0xE2][UCH tgt=0x0001]` plaintext read | router rejects `target_node != 0`; `status` == ERR_CMD (per §13.3 guard) |
+| `test_sealed_uch_direct_attach_config_write` | `[0xE2][0xE1][ctr:4 LE]AEAD-CCM(UCH:8 ns=0x00 || WRITE_CONFIG_CHUNK)[tag:16]`, tgt=0 | inner dispatch succeeds via `remappr_control_dispatch_sealed`; config stages/commits |
+
+**Proof the existing suites stay green.** Every v1 test listed below drives
+`remappr_control_dispatch()` (`control.c:484`) with a *no-`0xE2`* frame, so it never
+enters the new router and its bytes are unchanged: `test_device_info` (`:144-160`),
+`test_push_commit_activates` (`:162-180`), `test_read_back_matches` (`:182-205`),
+`test_rollback_keeps_active` (`:207-221`), `test_stale_version_rejected` (`:223-230`),
+`test_unknown_command` (`:232-240`), `test_short_frame_no_reply` (`:242-251`),
+`test_profile_status_reports_slots` (`:272-292`), `test_profile_select_fires_action`
+(`:294-307`), `test_profile_clear_fires_action` (`:309-323`),
+`test_profile_commands_disabled_when_unwired` (`:342-352`),
+`test_set_rgb_disabled_when_unwired` (`:373-382`), `test_set_rgb_forwards_state`
+(`:384-398`), `test_capabilities_reflect_wired_handlers` (`:437-459`),
+`test_set_base_layer_switches` (`:502-522`),
+`test_layer_verbs_disabled_when_unwired` (`:539-553`). The only behavioral change a v1
+frame can observe is `proto_max` flipping 1→2 in `GET_DEVICE_INFO`; if
+`test_device_info` asserts `proto_max`, update that single expected value to 2 (it is
+the documented negotiation bump, §7.1). `tests/control_auth` is unchanged because the
+sealed inner dispatch (`control.c:620-684`) is reused verbatim.
+
+### 13.6 Definition of done (Phase 1)
+
+Phase 1 is **done** when ALL of the following hold:
+1. `REMAPPR_CONTROL_PROTO_MAX == 2` and `REMAPPR_CONTROL_PROTO_MIN == 1` in
+   `control.h:38-39`; `GET_DEVICE_INFO` reports `proto_max=2`, `proto_min=1`.
+2. `REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U`, the UCH macros/flags, `struct remappr_uch`
+   (`BUILD_ASSERT sizeof==8`), `enum remappr_control_namespace`, and the new COMMON
+   enumerators (`0x04-0x08`, `0x16`, `0x17`) exist (§13.2).
+3. `remappr_control_dispatch_universal()` is wired into the USB
+   (`control_usb.c:163-191`), BLE (`ble_control.c:72-120`/`:163-200`), and
+   keyboard_node (`main.c:719-746`) byte-0 demux, the `0xE2` case added **after** the
+   `0xE1` case (§13 Risk 2).
+4. Direct-attach plaintext and sealed `0xE2` frames route through the **existing**
+   `remappr_control_dispatch_gated`/`_sealed` (`control.c:595-610`/`:620-684`) with no
+   change to those functions; the new COMMON verbs are served **only** in the router
+   and `ERR_CMD` on the legacy flat path (`control.c:507-577`, default `:574`).
+5. `GET_PERSONALITY_MAP`, `GET_MANIFEST`, `GET_LIMITS`, `QUERY_STAGE_OFFSET`,
+   `GET_CONFIG_METADATA` handlers exist; the manifest is built at request time from
+   the live handler table (§13.4), never a build-time constant.
+6. The router rejects `target_node != 0` and `reserved != 0` with `ERR_CMD`
+   (direct-attach only); fragments are rejected (`supports_fragmentation == 0`).
+7. `GET_LIMITS` advertises `max_outstanding_requests == 16` (§12 Q1 frozen) and the
+   manifest/personality-map/limits verbs are served **plaintext/open** (§12 Q6 frozen);
+   the manifest cache contract is `(fw version, personality)` (§12 Q5 frozen).
+8. All 17 new `tests/control` cases (§13.5) pass on native_sim, **and** the existing
+   `tests/control` + `tests/control_auth` suites stay green (only the `proto_max`
+   expected value in `test_device_info` is updated to 2).
+
+Out of scope for Phase 1 (do NOT implement here): the dongle relay / `remappr_hub_tx_control`
+and the `(origin_transport, target_node, request_id)` pending map (Phase 2, §11.3); the
+outer-UCH relay form and per-byte UCH-equality test (Phase 2, §6.3); fragment
+reassembly (Phase 2, §9.2); MOUSE/JOYSTICK/AUDIO/DONGLE/RADIO namespace handlers
+(Phase 3, §11.3).

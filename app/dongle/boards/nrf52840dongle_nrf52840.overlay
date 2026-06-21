@@ -41,4 +41,16 @@
 		in-report-size = <2>;
 		in-polling-period-us = <1000>;
 	};
+
+	/* RUCP §6 host control leg: a vendor-HID (0xFF00) control interface so the
+	 * app addresses nodes through the dongle. 64-byte in/out reports, matching
+	 * the node's hid_ctrl (subsys/remappr/control_usb). */
+	hid_ctrl: hid_ctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Dongle Control";
+		in-report-size = <64>;
+		in-polling-period-us = <1000>;
+		out-report-size = <64>;
+		out-polling-period-us = <1000>;
+	};
 };

@@ -646,4 +646,308 @@ ZTEST(control, test_diagnostics_source_error_is_state)
 }
 #endif /* CONFIG_REMAPPR_DIAGNOSTICS */
 
+/* ---- Universal (RUCP) request-response — Phase 1, direct-attach (§13.5) ----
+ * tests/control has no CONFIG_REMAPPR_CONTROL_AUTH, so these exercise the
+ * plaintext 0xE2/UCH path; the sealed round-trip lives in tests/control_auth. */
+
+/* A universal response is [0xE2][UCH:8][inner resp]. */
+#define URESP_INNER (1 + REMAPPR_UCH_LEN)
+#define URESP_DATA  (URESP_INNER + REMAPPR_CONTROL_RESP_HDR_LEN)
+#define uni_status(resp) ((resp)[URESP_INNER + 2])
+#define uni_data(resp)   (&(resp)[URESP_DATA])
+
+static uint16_t rd16(const uint8_t *p)
+{ return (uint16_t)(p[0] | (p[1] << 8)); }
+
+static uint32_t rd32(const uint8_t *p)
+{ return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+	 ((uint32_t)p[3] << 24); }
+
+/* Build [0xE2][UCH ns,rid,flags=0,target=0,reserved=0][inner cmd|seq|arglen|arg]
+ * and dispatch it through the universal router. */
+static size_t req_uch(uint8_t ns, uint8_t request_id, uint8_t cmd,
+		      const uint8_t *arg, uint16_t arg_len, uint8_t *resp,
+		      size_t cap)
+{
+	uint8_t buf[1024];
+
+	buf[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	buf[1] = REMAPPR_UCH_VERSION;
+	buf[2] = ns;
+	buf[3] = 0;            /* flags */
+	buf[4] = request_id;
+	buf[5] = 0; buf[6] = 0; /* target_node = 0 (direct attach)        */
+	buf[7] = 0; buf[8] = 0; /* reserved = 0                           */
+	buf[9] = cmd;
+	buf[10] = 0x42;        /* inner seq */
+	buf[11] = (uint8_t)(arg_len & 0xFF);
+	buf[12] = (uint8_t)(arg_len >> 8);
+	if (arg_len) {
+		memcpy(&buf[13], arg, arg_len);
+	}
+	return remappr_control_dispatch_universal(&ctrl, buf, 13U + arg_len, resp,
+						  cap);
+}
+
+ZTEST(control, test_uch_peel_and_namespace_routing)
+{
+	setup_all();
+	uint8_t resp[128];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x17, REMAPPR_CMD_GET_DEVICE_INFO,
+			   NULL, 0, resp, sizeof(resp));
+
+	zassert_true(n >= URESP_DATA + 16, "device-info payload present");
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2 tag");
+	zassert_equal(resp[1], REMAPPR_UCH_VERSION, "UCH version");
+	zassert_equal(resp[2], REMAPPR_NS_COMMON, "namespace echoed");
+	zassert_true(resp[3] & REMAPPR_UCH_FLAG_RESP, "RESP flag set");
+	zassert_equal(resp[4], 0x17, "request_id echoed");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK, "inner status OK");
+	zassert_equal(rd16(&uni_data(resp)[2]), REMAPPR_CONTROL_PROTO_MAX,
+		      "proto_max == 2 in device-info");
+}
+
+ZTEST(control, test_unknown_namespace_returns_err_cmd)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(0x7F, 0x01, REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "unknown namespace -> ERR_CMD (§5.1)");
+}
+
+ZTEST(control, test_unknown_opcode_in_known_namespace_returns_err_cmd)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, 0x99, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "unknown opcode in COMMON -> ERR_CMD (default-deny)");
+}
+
+ZTEST(control, test_get_personality_map_common_0x04)
+{
+	setup_all();
+	uint8_t resp[128];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x05, REMAPPR_CMD_GET_PERSONALITY_MAP,
+			   NULL, 0, resp, sizeof(resp));
+
+	zassert_true(n >= URESP_DATA + 8, "personality-map payload present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[2], REMAPPR_UCH_VERSION, "proto_major == 2");
+	zassert_true(d[3] >= 1, "at least one namespace served");
+	zassert_equal(d[4], REMAPPR_NS_COMMON, "first served namespace is COMMON");
+}
+
+ZTEST(control, test_get_manifest_common_0x05)
+{
+	setup_all();
+	uint8_t resp[256];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x06, REMAPPR_CMD_GET_MANIFEST, NULL,
+			   0, resp, sizeof(resp));
+
+	zassert_true(n >= URESP_DATA + 8, "manifest TLV present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 1, "first TLV is NS_DESC (type 1)");
+	zassert_equal(d[4], REMAPPR_NS_COMMON, "first NS_DESC is COMMON");
+}
+
+ZTEST(control, test_get_limits_common_0x06)
+{
+	setup_all();
+	uint8_t resp[64];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x07, REMAPPR_CMD_GET_LIMITS, NULL, 0,
+			   resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), 12, "limits payload is 12 bytes");
+	const uint8_t *d = uni_data(resp);
+
+	zassert_true(rd16(&d[0]) >= 48, "max_unsealed_chunk >= 48");
+	zassert_equal(rd16(&d[2]), 16, "max_sealed_chunk == 16 (universal row)");
+	zassert_equal(rd16(&d[4]), 64, "transport_frame_cap == 64");
+	zassert_equal(rd16(&d[6]), 16, "blob_align == 16");
+	zassert_equal(d[10], 16, "max_outstanding_requests == 16 (§12 Q1)");
+	zassert_equal(d[11], 0, "supports_fragmentation == 0 (Phase 1)");
+	(void)n;
+}
+
+ZTEST(control, test_get_config_metadata_active_slot_no_config)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_GET_CONFIG_METADATA,
+		(uint8_t[]){0}, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE,
+		      "active metadata with no active config -> ERR_STATE (§7.6)");
+}
+
+ZTEST(control, test_get_config_metadata_active_slot_with_config)
+{
+	setup_all();
+	zassert_equal(push_config(1), REMAPPR_CTRL_OK);
+
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_GET_CONFIG_METADATA,
+		(uint8_t[]){0}, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), 20, "RMBC header is 20 bytes");
+	zassert_equal(rd32(uni_data(resp)), 0x43424D52U, "RMBC magic");
+}
+
+ZTEST(control, test_get_config_metadata_staged_slot_no_stage)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_GET_CONFIG_METADATA,
+		(uint8_t[]){1}, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE,
+		      "staged metadata with no open stage -> ERR_STATE (§7.6)");
+}
+
+ZTEST(control, test_get_config_metadata_staged_slot_mid_write)
+{
+	setup_all();
+
+	struct bb b;
+	uint8_t resp[64];
+
+	build_blob(&b, 1);
+	req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0, resp, sizeof(resp));
+	req(REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf, (uint16_t)b.len, resp,
+	    sizeof(resp));
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_GET_CONFIG_METADATA,
+		(uint8_t[]){1}, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd32(uni_data(resp)), 0x43424D52U, "staged RMBC magic");
+}
+
+ZTEST(control, test_query_stage_offset_common_0x16)
+{
+	setup_all();
+
+	struct bb b;
+	uint8_t resp[64];
+
+	/* Not staging yet -> ERR_STATE. */
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_QUERY_STAGE_OFFSET, NULL, 0,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "no stage open");
+
+	/* Stage a known number of bytes, then the offset must equal them. */
+	build_blob(&b, 1);
+	req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0, resp, sizeof(resp));
+	req(REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf, (uint16_t)b.len, resp,
+	    sizeof(resp));
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_QUERY_STAGE_OFFSET, NULL, 0,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd32(uni_data(resp)), (uint32_t)b.len, "stage_off == bytes staged");
+
+	/* The same verb on the LEGACY flat path is rejected (0xE2-only, §5.2). */
+	req(REMAPPR_CMD_QUERY_STAGE_OFFSET, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "0x16 on legacy path -> ERR_CMD");
+}
+
+ZTEST(control, test_proto_max_negotiation_via_legacy_device_info)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req(REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, resp, sizeof(resp));
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(rd16(&d[0]), 1, "proto_min == 1 (bootstrap floor, §7.1)");
+	zassert_equal(rd16(&d[2]), 2, "proto_max == 2 (universal-capable)");
+}
+
+ZTEST(control, test_new_verbs_on_legacy_flat_path_return_err_cmd)
+{
+	setup_all();
+	uint8_t resp[32];
+
+	/* Every new universal verb must ERR_CMD on the legacy (no-0xE2) path. */
+	const uint8_t newv[] = {
+		REMAPPR_CMD_GET_PERSONALITY_MAP, REMAPPR_CMD_GET_MANIFEST,
+		REMAPPR_CMD_GET_LIMITS, REMAPPR_CMD_QUERY_STAGE_OFFSET,
+		REMAPPR_CMD_GET_CONFIG_METADATA,
+	};
+
+	for (size_t i = 0; i < sizeof(newv); i++) {
+		req(newv[i], NULL, 0, resp, sizeof(resp));
+		zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD,
+			      "new verb on legacy flat path -> ERR_CMD (§5.2)");
+	}
+}
+
+ZTEST(control, test_target_node_mismatch_on_direct_attach_is_err_cmd)
+{
+	setup_all();
+	uint8_t resp[64];
+	uint8_t buf[16];
+
+	buf[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	buf[1] = REMAPPR_UCH_VERSION;
+	buf[2] = REMAPPR_NS_COMMON;
+	buf[3] = 0;            /* flags */
+	buf[4] = 0x01;         /* request_id */
+	buf[5] = 1; buf[6] = 0; /* target_node = 0x0001 (a relay target) */
+	buf[7] = 0; buf[8] = 0; /* reserved = 0 */
+	buf[9] = REMAPPR_CMD_GET_DEVICE_INFO;
+	buf[10] = 0x42;
+	buf[11] = 0; buf[12] = 0;
+
+	size_t n = remappr_control_dispatch_universal(&ctrl, buf, 13, resp,
+						      sizeof(resp));
+
+	zassert_true(n >= URESP_INNER + REMAPPR_CONTROL_RESP_HDR_LEN);
+	zassert_equal(resp[4], 0x01, "request_id echoed on the error reply");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "Phase-1 direct-attach rejects target_node != 0");
+}
+
+ZTEST(control, test_keyboard_namespace_layer_verb_routes)
+{
+	setup_layers(); /* wires layer ops -> KEYBOARD namespace served */
+
+	uint8_t resp[64];
+
+	/* GET_LAYER_STATE is an open read; routes under the KEYBOARD namespace. */
+	size_t n = req_uch(REMAPPR_NS_KEYBOARD, 0x09, REMAPPR_CMD_GET_LAYER_STATE,
+			   NULL, 0, resp, sizeof(resp));
+
+	zassert_true(n >= URESP_DATA + REMAPPR_CONTROL_LAYER_STATE_LEN);
+	zassert_equal(resp[2], REMAPPR_NS_KEYBOARD, "namespace echoed");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(uni_data(resp)[2], 3, "layer count via KEYBOARD namespace");
+
+	/* The same opcode under MOUSE (unserved) namespace -> ERR_CMD. */
+	req_uch(REMAPPR_NS_MOUSE, 0x0A, REMAPPR_CMD_GET_LAYER_STATE, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "verb under the wrong namespace -> ERR_CMD");
+}
+
+ZTEST(control, test_fire_and_forget_request_id_suppresses_reply)
+{
+	setup_all();
+	uint8_t resp[64];
+	size_t n = req_uch(REMAPPR_NS_COMMON, REMAPPR_UCH_REQUEST_ID_NONE,
+			   REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, 0, "request_id 0xFF is fire-and-forget: no reply (§4.2)");
+}
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
