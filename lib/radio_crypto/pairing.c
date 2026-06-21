@@ -298,7 +298,15 @@ int remappr_pair_dgl_handle_confirm(struct remappr_pair_dgl *p,
 	if (p == NULL || confirm == NULL || out == NULL) {
 		return REMAPPR_RC_EINVAL;
 	}
-	if (p->state != REMAPPR_PAIR_DGL_WAIT_CONFIRM) {
+
+	/* Idempotent close: accept a CONFIRM both when first awaited and when
+	 * already PAIRED. A lost PAIR_DONE makes the device re-send its CONFIRM,
+	 * so we must re-emit the same DONE (the transcript, LTK and req/rsp all
+	 * survive in @p, so the tags recompute identically) instead of failing
+	 * on the now-PAIRED state and stranding the device in WAIT_DONE. */
+	bool replay = (p->state == REMAPPR_PAIR_DGL_PAIRED);
+
+	if (p->state != REMAPPR_PAIR_DGL_WAIT_CONFIRM && !replay) {
 		return REMAPPR_RC_ESTATE;
 	}
 	if (confirm_len != REMAPPR_PAIR_CONFIRM_LEN ||
@@ -317,11 +325,17 @@ int remappr_pair_dgl_handle_confirm(struct remappr_pair_dgl *p,
 			       transcript) != REMAPPR_RC_OK ||
 	    confirm_tag(p->ltk, transcript, RC_INFO_CONFIRM_DEV,
 			expect) != REMAPPR_RC_OK) {
-		p->state = REMAPPR_PAIR_DGL_FAILED;
+		/* A stray/corrupt CONFIRM must not knock an already-PAIRED FSM
+		 * out of its DONE-replay state — only fail a fresh exchange. */
+		if (!replay) {
+			p->state = REMAPPR_PAIR_DGL_FAILED;
+		}
 		return REMAPPR_RC_ECRYPTO;
 	}
 	if (!rc_ct_equal(&confirm[1], expect, REMAPPR_PAIR_TAG_LEN)) {
-		p->state = REMAPPR_PAIR_DGL_FAILED;
+		if (!replay) {
+			p->state = REMAPPR_PAIR_DGL_FAILED;
+		}
 		return REMAPPR_RC_EAUTH;
 	}
 
@@ -329,15 +343,20 @@ int remappr_pair_dgl_handle_confirm(struct remappr_pair_dgl *p,
 
 	if (confirm_tag(p->ltk, transcript, RC_INFO_CONFIRM_DGL,
 			tag) != REMAPPR_RC_OK) {
-		p->state = REMAPPR_PAIR_DGL_FAILED;
+		if (!replay) {
+			p->state = REMAPPR_PAIR_DGL_FAILED;
+		}
 		return REMAPPR_RC_ECRYPTO;
 	}
 
 	out[0] = REMAPPR_PAIR_OP_DONE;
 	memcpy(&out[1], tag, REMAPPR_PAIR_TAG_LEN);
 
-	psa_destroy_key(p->ecdh_key);
-	p->ecdh_key = PSA_KEY_ID_NULL;
+	/* The ephemeral key has served its purpose (already gone on a replay). */
+	if (p->ecdh_key != PSA_KEY_ID_NULL) {
+		psa_destroy_key(p->ecdh_key);
+		p->ecdh_key = PSA_KEY_ID_NULL;
+	}
 	p->state = REMAPPR_PAIR_DGL_PAIRED;
 	return REMAPPR_PAIR_DONE_LEN;
 }
