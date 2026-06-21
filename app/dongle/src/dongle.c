@@ -170,6 +170,24 @@ static void pair_window_set(bool open)
 	}
 }
 
+/*
+ * Bench/HIL affordance (CONFIG_REMAPPR_DONGLE_AUTO_PAIR, default n): a headless
+ * J-Link rig has no pair button wired, so re-open the §17 pairing/TOFU window
+ * whenever policy closed it. Invoked ONLY at the close transitions (boot, 30 s
+ * timeout, post-bond) — never per beacon — so it issues exactly one re-arm per
+ * close and does not spam once all pipes are bonded (the window returns
+ * -EINVAL and stays closed). Compiles to nothing in production, leaving the
+ * window strictly button-gated (EVT_PAIR_BUTTON).
+ */
+static void auto_pair_rearm(void)
+{
+#if defined(CONFIG_REMAPPR_DONGLE_AUTO_PAIR)
+	if (!pair_open) {
+		pair_window_set(true);
+	}
+#endif
+}
+
 static void execute_actions(int actions, const struct remappr_hub_out *out)
 {
 	if (actions <= 0) {
@@ -203,6 +221,7 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 		}
 		/* One pairing per button press (§17). */
 		pair_window_set(false);
+		auto_pair_rearm();
 	}
 	if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
 		/* §18 control bridge is a later milestone. */
@@ -281,6 +300,7 @@ static void beacon_window(uint64_t now)
 
 	if (pair_open && now >= pair_deadline_us) {
 		pair_window_set(false);
+		auto_pair_rearm();
 	}
 
 	update_link_led();
@@ -394,6 +414,9 @@ int remappr_dongle_run(void)
 	}
 
 	LOG_INF("Receiver up: %d bond(s), period %u us", bond_count, period_us);
+
+	/* No-op in production; opens the pairing window at boot on bench builds. */
+	auto_pair_rearm();
 
 	uint64_t next_beacon = now_us64();
 

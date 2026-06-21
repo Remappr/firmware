@@ -14,3 +14,17 @@ config REMAPPR_DONGLE_HUB
 	  the dongle app glues it to ESB and the composite USB device; it is
 	  unit-tested on native_sim end-to-end against the device-side
 	  libraries.
+
+config REMAPPR_DONGLE_AUTO_PAIR
+	bool "Auto-open the pairing window (bench/HIL only — INSECURE)"
+	depends on REMAPPR_DONGLE_HUB
+	help
+	  TEST/BENCH ONLY; keep n for any shipping build. When set, the dongle
+	  app automatically (re)opens the §17 pairing/TOFU window at boot and
+	  whenever it closes (30 s timeout or after a bond), instead of
+	  requiring a physical pair-button press (EVT_PAIR_BUTTON). This lets a
+	  headless J-Link bench pair a node with no button wired. It defeats the
+	  button-gated trust-on-first-use guarantee, so it MUST stay disabled in
+	  production. Re-arming is issued only at those close transitions (never
+	  per beacon) and naturally stops once all pipes are bonded (the window
+	  returns -EINVAL).
