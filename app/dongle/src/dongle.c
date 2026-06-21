@@ -109,13 +109,16 @@ static void tx_queue_push(const uint8_t *data, uint8_t len)
 
 /* ---- hub + schedule state ----------------------------------------------------- */
 
-/* §15 default grid at the 2 Mbps tier: same 32 ticks, tick_us = 250 (4 kHz
- * cap) -> 8 ms beacon period. */
+/* §15 default grid at the 2 Mbps tier: 32 ticks, tick_us = 250 (4 kHz tick
+ * cap) -> 8 ms beacon period. kbd_every/kbd_phase must mirror the device grid
+ * (radio_link.c): the always-on PRX receives input in any slot, but keeping
+ * the grids identical preserves the shared §15 schedule. kbd_every=4 = 1 kHz
+ * keyboard slot (the dongle's Full-Speed USB polls at 1 kHz). */
 static const struct remappr_tdma_config tdma_grid = {
 	.tick_us = 250,
 	.ticks = 32,
-	.kbd_every = 8,
-	.kbd_phase = 6,
+	.kbd_every = 4,
+	.kbd_phase = 2,
 };
 
 /*
