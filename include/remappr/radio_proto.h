@@ -229,6 +229,20 @@ enum remappr_radio_beacon_flags {
 #define REMAPPR_RADIO_HOP_MIN 8U  /**< hop table bounds (§16) */
 #define REMAPPR_RADIO_HOP_MAX 16U
 
+/**
+ * §16 channel dwell: the radio holds each hop-map entry for this many §15 TDMA
+ * periods before advancing, and the dongle transmits its sync beacon once per
+ * dwell (at the dwell's first period). This MUST match on the device and the
+ * dongle — it is the shared hop schedule, not a per-build knob. It exists
+ * because the dongle's PTX↔PRX beacon flip is a full ESB re-init that deafens
+ * the receiver if done every 8 ms period (HW-confirmed on nRF52840); dwelling
+ * for several periods cuts the re-init rate AND lets the dongle simply hold the
+ * channel between beacons while the device predicts the same channel from the
+ * map + epoch. 4 periods = a 32 ms dwell at the 8 ms tier, well inside the
+ * device's beacon-loss supervision.
+ */
+#define REMAPPR_RADIO_HOP_PERIODS 4U
+
 /** Fixed beacon bytes around the variable channel list. */
 #define REMAPPR_RADIO_BEACON_WIRE_MIN (9U + REMAPPR_RADIO_HOP_MIN)
 #define REMAPPR_RADIO_BEACON_WIRE_MAX (9U + REMAPPR_RADIO_HOP_MAX)

@@ -255,8 +255,6 @@ static void beacon_window(uint64_t now)
 	uint8_t beacon[REMAPPR_RADIO_BEACON_WIRE_MAX];
 	uint64_t epoch64 = now - epoch_base_us;
 	uint32_t period_us = remappr_tdma_period_us(&tdma_grid);
-	int len;
-	int err;
 
 	/* Re-zero the epoch at a period boundary long before u32 wrap. */
 	if (epoch64 >= BIT64(31)) {
@@ -265,35 +263,43 @@ static void beacon_window(uint64_t now)
 	}
 
 	uint32_t epoch = (uint32_t)epoch64;
-	uint8_t channel = remappr_hub_channel(&hub, epoch / period_us);
+	uint32_t period_num = epoch / period_us;
+	uint8_t channel =
+		remappr_hub_channel(&hub, period_num / REMAPPR_RADIO_HOP_PERIODS);
 
-	len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
-	if (len < 0) {
-		LOG_ERR("Beacon build failed (%d)", len);
-		return;
+	/* §16 radio cadence: each PTX→PRX beacon flip is a full ESB re-init, so
+	 * flipping every 8 ms period deafens the PRX (HW-confirmed). The channel
+	 * dwells for REMAPPR_RADIO_HOP_PERIODS periods (the device predicts the
+	 * same schedule); beacon once per dwell — at its first period — and then
+	 * just HOLD that channel in PRX for the rest of the dwell. The device
+	 * transmits its uplinks on the same dwell channel, so they are received
+	 * without any per-period re-tune. */
+	if ((period_num % REMAPPR_RADIO_HOP_PERIODS) == 0U) {
+		int len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
+
+		if (len < 0) {
+			LOG_ERR("Beacon build failed (%d)", len);
+		} else if (remappr_dongle_radio_window_begin(channel) != 0) {
+			LOG_ERR("Beacon window begin failed");
+		} else {
+			(void)remappr_dongle_radio_tx(beacon, (size_t)len);
+
+			/* Downlink (pairing/session) frames ride right behind
+			 * the beacon, while devices listen on the beacon
+			 * address. */
+			for (uint8_t i = 0; i < tx_queue_count; i++) {
+				(void)remappr_dongle_radio_tx(tx_queue[i].data,
+							      tx_queue[i].len);
+			}
+			tx_queue_count = 0;
+
+			if (remappr_dongle_radio_window_end() != 0) {
+				LOG_ERR("RX resume failed");
+			}
+		}
 	}
 
-	err = remappr_dongle_radio_window_begin(channel);
-	if (err) {
-		LOG_ERR("Beacon window failed (%d)", err);
-		return;
-	}
-
-	(void)remappr_dongle_radio_tx(beacon, (size_t)len);
-
-	/* Downlink (pairing/session) frames ride right behind the beacon,
-	 * while devices still listen on the beacon address. */
-	for (uint8_t i = 0; i < tx_queue_count; i++) {
-		(void)remappr_dongle_radio_tx(tx_queue[i].data, tx_queue[i].len);
-	}
-	tx_queue_count = 0;
-
-	err = remappr_dongle_radio_window_end();
-	if (err) {
-		LOG_ERR("RX resume failed (%d)", err);
-	}
-
-	/* Failsafe expiry check rides the beacon cadence. */
+	/* Failsafe + housekeeping ride every period, beacon or not. */
 	int actions = remappr_hub_tick(&hub, (uint32_t)now, &out);
 
 	execute_actions(actions, &out);

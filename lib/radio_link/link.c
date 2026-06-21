@@ -40,7 +40,12 @@ static bool in_owner_slot(const struct remappr_link *link, uint32_t epoch_now,
 static uint8_t channel_for_epoch(const struct remappr_link *link,
 				 uint32_t epoch_us)
 {
-	uint32_t idx = (epoch_us / period_of(link)) % link->map_count;
+	/* §16: the channel advances once per REMAPPR_RADIO_HOP_PERIODS-period
+	 * dwell, not every period — the dongle holds each channel for the dwell
+	 * (it can only re-tune cheaply when it beacons), so the device must
+	 * predict the same dwell channel from the map + epoch. */
+	uint32_t dwell = period_of(link) * REMAPPR_RADIO_HOP_PERIODS;
+	uint32_t idx = (epoch_us / dwell) % link->map_count;
 
 	return link->map[idx];
 }

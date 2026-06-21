@@ -158,7 +158,10 @@ static void air_run(struct air *a, uint32_t periods)
 
 		uint32_t epoch = a->now + a->skew;
 		uint32_t pi = epoch / PERIOD_US;
-		uint8_t ch = remappr_hub_channel(&a->hub, pi);
+		/* §16: the channel advances once per HOP_PERIODS-period dwell, so
+		 * the device predicts (and transmits on) the dwell channel. */
+		uint8_t ch = remappr_hub_channel(&a->hub,
+						 pi / REMAPPR_RADIO_HOP_PERIODS);
 		uint8_t beacon[REMAPPR_RADIO_BEACON_WIRE_MAX];
 		int blen = remappr_hub_beacon(&a->hub, epoch, beacon,
 					      sizeof(beacon));
