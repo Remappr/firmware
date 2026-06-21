@@ -43,6 +43,19 @@
 		idle-mode = "scan";
 		poll-timeout-ms = <0>;
 
+		/* Low-latency debounce (Zephyr gpio-kbd-matrix defaults are
+		 * down 10 ms / up 20 ms / poll 5 ms — those dominate keypress
+		 * latency, NOT the 2.4 GHz link which adds only ~3-5 ms). Tightened
+		 * for the bench latency test; quality switches debounce well under
+		 * these. TODO(remappr-app): these must become runtime-configurable
+		 * via the §44 config blob / remappr JSON (a per-board "debounce"
+		 * field: down_ms / up_ms / poll_ms) so the client can tune
+		 * latency-vs-chatter without a firmware rebuild. See
+		 * [[config-json-pipeline]]. */
+		poll-period-ms = <1>;
+		debounce-down-ms = <2>;
+		debounce-up-ms = <5>;
+
 		/* col2row: rows are inputs (pull-down, active-high), columns are
 		 * the active-high strobe outputs — matches the ZMK source. */
 		row-gpios =
