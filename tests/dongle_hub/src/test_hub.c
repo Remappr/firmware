@@ -455,3 +455,89 @@ ZTEST(dongle_hub, test_window_policy_and_unbond)
 
 	remappr_hub_reset(&hub);
 }
+
+/* A dropped first PAIR_DONE must not strand the device: when it re-sends the
+ * same CONFIRM after the window has shut, the hub replays the identical DONE
+ * and does NOT store the bond a second time, while still refusing new REQs. */
+ZTEST(dongle_hub, test_pair_done_replay_recovers_lost_done)
+{
+	struct remappr_hub hub;
+	struct sim_dev dev;
+	uint8_t payload[REMAPPR_RADIO_PAIR_MAX];
+	uint8_t confirm_pkt[REMAPPR_RADIO_PKT_MAX];
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_hub_out out;
+	struct remappr_radio_view v;
+
+	hub_init(&hub);
+	memset(&dev, 0, sizeof(dev));
+
+	int pipe = remappr_hub_pair_window(&hub, true);
+
+	zassert_true(pipe >= REMAPPR_RADIO_PIPE_FIRST);
+
+	/* REQ -> RSP. */
+	int n = remappr_pair_dev_start(&dev.pair, REMAPPR_RADIO_DEV_KEYBOARD, 1,
+				       1, payload, sizeof(payload));
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
+				      (size_t)n, pkt, sizeof(pkt), NULL);
+
+	zassert_equal(remappr_hub_rx(&hub, REMAPPR_RADIO_PIPE_PAIRING, pkt,
+				     (size_t)len, 0U, 0U, &out),
+		      REMAPPR_HUB_ACT_TX);
+
+	/* RSP -> CONFIRM. Keep the CONFIRM packet so we can replay it. */
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v),
+		      REMAPPR_RP_OK);
+	n = remappr_pair_dev_handle_rsp(&dev.pair, &out.tx[v.payload_off],
+					v.payload_len, payload,
+					sizeof(payload));
+	zassert_true(n > 0);
+
+	int clen = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
+				       (size_t)n, confirm_pkt,
+				       sizeof(confirm_pkt), NULL);
+
+	/* First CONFIRM -> DONE + BOND_STORE, window shuts. Capture DONE #1. */
+	int act = remappr_hub_rx(&hub, REMAPPR_RADIO_PIPE_PAIRING, confirm_pkt,
+				 (size_t)clen, 0U, 0U, &out);
+
+	zassert_equal(act, REMAPPR_HUB_ACT_TX | REMAPPR_HUB_ACT_BOND_STORE);
+	zassert_false(hub.pair_window);
+
+	uint8_t done1[REMAPPR_PAIR_DONE_LEN];
+
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v),
+		      REMAPPR_RP_OK);
+	zassert_equal((int)v.payload_len, REMAPPR_PAIR_DONE_LEN);
+	memcpy(done1, &out.tx[v.payload_off], REMAPPR_PAIR_DONE_LEN);
+
+	/* DONE #1 is "lost": the device re-sends the SAME CONFIRM with the
+	 * window already shut. The hub replays the identical DONE and must NOT
+	 * store the bond again. */
+	memset(&out, 0, sizeof(out));
+	act = remappr_hub_rx(&hub, REMAPPR_RADIO_PIPE_PAIRING, confirm_pkt,
+			     (size_t)clen, 0U, 0U, &out);
+	zassert_equal(act, REMAPPR_HUB_ACT_TX);
+	zassert_is_null(out.bond);
+	zassert_false(hub.pair_window);
+
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v),
+		      REMAPPR_RP_OK);
+	zassert_equal((int)v.payload_len, REMAPPR_PAIR_DONE_LEN);
+	zassert_mem_equal(&out.tx[v.payload_off], done1, REMAPPR_PAIR_DONE_LEN);
+
+	/* The replayed DONE closes the device side. */
+	zassert_equal(remappr_pair_dev_handle_done(&dev.pair, done1,
+						   REMAPPR_PAIR_DONE_LEN),
+		      REMAPPR_RC_OK);
+	zassert_equal(dev.pair.state, REMAPPR_PAIR_DEV_PAIRED);
+
+	/* A new device's REQ after the window shut is still ignored (§17). */
+	memset(&out, 0, sizeof(out));
+	zassert_equal(remappr_hub_rx(&hub, REMAPPR_RADIO_PIPE_PAIRING, pkt,
+				     (size_t)len, 0U, 0U, &out),
+		      0);
+
+	remappr_hub_reset(&hub);
+}

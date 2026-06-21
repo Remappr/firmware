@@ -585,14 +585,31 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	uint32_t epoch_now = epoch_at(link, now_us);
 
 	/* Handshake retry: the §15 contention slot is best-effort, so a lost
-	 * REQ/RSP must not strand the FSM. Fresh crypto per retry. */
+	 * REQ/RSP/CONFIRM must not strand the FSM. RE-TRANSMIT the in-flight
+	 * frame rather than re-deriving fresh crypto: the dongle re-keys its
+	 * pairing side on every new REQ, so re-keying on each retry restarts
+	 * the dongle mid-exchange and an already-sent CONFIRM never matches its
+	 * transcript — the bond never completes. Only a genuinely failed
+	 * exchange starts fresh. */
 	if (link->pend_len > 0U && link->pend_sent &&
 	    (uint32_t)(now_us - link->pend_sent_us) >=
 		    link->cfg.retry_periods * period_of(link)) {
-		int err = issue_handshake(link);
+		if (link->state == REMAPPR_LINK_UNPAIRED &&
+		    link->pair.state == REMAPPR_PAIR_DEV_WAIT_DONE) {
+			/* CONFIRM already sent — just re-transmit it. Re-keying
+			 * (a fresh REQ) here restarts the dongle's exchange, so
+			 * the in-flight CONFIRM would never match its transcript
+			 * and the bond would never complete. */
+			link->pend_sent = false;
+		} else {
+			/* REQ / SESSION_REQ stage: re-derive a fresh exchange.
+			 * The dongle replay-drops an identical REQ, so resending
+			 * the same bytes yields no RSP. */
+			int err = issue_handshake(link);
 
-		if (err < 0) {
-			return err;
+			if (err < 0) {
+				return err;
+			}
 		}
 	}
 

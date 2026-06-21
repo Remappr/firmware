@@ -271,3 +271,65 @@ ZTEST(radio_pairing, test_fsm_order_and_bad_args)
 	remappr_pair_dev_reset(&dev);
 	zassert_equal(dev.state, REMAPPR_PAIR_DEV_IDLE);
 }
+
+/* A lost PAIR_DONE must be recoverable: the device re-sends its CONFIRM and the
+ * already-PAIRED dongle has to replay the identical DONE (idempotent close),
+ * never reject it and strand the device in WAIT_DONE. */
+ZTEST(radio_pairing, test_confirm_done_replay_idempotent)
+{
+	struct remappr_pair_dev dev;
+	struct remappr_pair_dgl dgl;
+	uint8_t req[REMAPPR_PAIR_REQ_LEN];
+	uint8_t rsp[REMAPPR_PAIR_RSP_LEN];
+	uint8_t confirm[REMAPPR_PAIR_CONFIRM_LEN];
+	uint8_t done1[REMAPPR_PAIR_DONE_LEN];
+	uint8_t done2[REMAPPR_PAIR_DONE_LEN];
+
+	memset(&dev, 0, sizeof(dev));
+	memset(&dgl, 0, sizeof(dgl));
+
+	zassert_equal(remappr_pair_dev_start(&dev, REMAPPR_RADIO_DEV_KEYBOARD,
+					     1, 1, req, sizeof(req)),
+		      REMAPPR_PAIR_REQ_LEN);
+	zassert_equal(remappr_pair_dgl_handle_req(&dgl, 1, 1, &test_link, req,
+						  sizeof(req), rsp,
+						  sizeof(rsp)),
+		      REMAPPR_PAIR_RSP_LEN);
+	zassert_equal(remappr_pair_dev_handle_rsp(&dev, rsp, sizeof(rsp),
+						  confirm, sizeof(confirm)),
+		      REMAPPR_PAIR_CONFIRM_LEN);
+
+	/* First CONFIRM -> DONE, dongle PAIRED. */
+	zassert_equal(remappr_pair_dgl_handle_confirm(&dgl, confirm,
+						      sizeof(confirm), done1,
+						      sizeof(done1)),
+		      REMAPPR_PAIR_DONE_LEN);
+	zassert_equal(dgl.state, REMAPPR_PAIR_DGL_PAIRED);
+
+	/* DONE lost on air -> same CONFIRM again -> identical DONE re-emitted. */
+	zassert_equal(remappr_pair_dgl_handle_confirm(&dgl, confirm,
+						      sizeof(confirm), done2,
+						      sizeof(done2)),
+		      REMAPPR_PAIR_DONE_LEN);
+	zassert_equal(dgl.state, REMAPPR_PAIR_DGL_PAIRED);
+	zassert_mem_equal(done1, done2, REMAPPR_PAIR_DONE_LEN);
+
+	/* A corrupt CONFIRM after PAIRED is rejected but must NOT drop the
+	 * replay state — a later good retransmit still has to be able to close. */
+	uint8_t bad[REMAPPR_PAIR_CONFIRM_LEN];
+
+	memcpy(bad, confirm, sizeof(bad));
+	bad[1] ^= 0x40U;
+	zassert_equal(remappr_pair_dgl_handle_confirm(&dgl, bad, sizeof(bad),
+						      done2, sizeof(done2)),
+		      REMAPPR_RC_EAUTH);
+	zassert_equal(dgl.state, REMAPPR_PAIR_DGL_PAIRED);
+
+	/* The device accepts the replayed DONE exactly as the original. */
+	zassert_equal(remappr_pair_dev_handle_done(&dev, done1, sizeof(done1)),
+		      REMAPPR_RC_OK);
+	zassert_equal(dev.state, REMAPPR_PAIR_DEV_PAIRED);
+
+	remappr_pair_dev_reset(&dev);
+	remappr_pair_dgl_reset(&dgl);
+}
