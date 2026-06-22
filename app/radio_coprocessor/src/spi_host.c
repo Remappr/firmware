@@ -137,8 +137,18 @@ static void inject_input(const struct remappr_spi_link_frame *f)
 	}
 }
 
+/* SPI frames received from the main MCU — a liveness tally surfaced on a
+ * diagnostic LED so the bench can see the SPI link actually exchanging. */
+static volatile uint32_t rx_from_main;
+
+uint32_t remappr_coproc_spi_host_rx_count(void)
+{
+	return rx_from_main;
+}
+
 static void handle_rx(const struct remappr_spi_link_frame *f)
 {
+	rx_from_main++;
 	if (!remappr_spi_link_is_m2r(f->type) &&
 	    f->type != REMAPPR_SPI_LINK_VERSION) {
 		LOG_WRN("Unexpected opcode 0x%02x from main", f->type);

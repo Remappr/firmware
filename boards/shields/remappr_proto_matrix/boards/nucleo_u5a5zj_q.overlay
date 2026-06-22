@@ -9,6 +9,13 @@
 #include <zephyr/dt-bindings/gpio/arduino-header-r3.h>
 
 &kbd_matrix {
+	/* STM32 EXTI lines are shared by pin index across ports, so the row
+	 * interrupts collide (row D3=PE13 vs the Nucleo USER button PC13, both
+	 * EXTI13; row D2=PF15 vs the split-tier DATA_READY PD15, both EXTI15) →
+	 * gpio_pin_interrupt_configure returns -EBUSY. Scan by polling instead:
+	 * the rows use no EXTI, which also frees EXTI15 for DATA_READY. */
+	idle-mode = "poll";
+	poll-period-ms = <5>;
 	row-gpios =
 		<&arduino_header ARDUINO_HEADER_R3_D2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
 		<&arduino_header ARDUINO_HEADER_R3_D3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
