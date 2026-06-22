@@ -466,6 +466,21 @@ int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 	return REMAPPR_LINK_ACT_TX;
 }
 
+void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
+{
+	if (link == NULL) {
+		return;
+	}
+	/* A HW-ACKed bonded uplink proves the dongle's PRX heard us right now —
+	 * the same liveness fact a beacon carries — so refresh the supervision
+	 * anchor. Gated on LINKED+synced so it can only EXTEND a healthy window,
+	 * never fabricate sync; a dead dongle never ACKs, so beacon-loss still
+	 * trips at beacon_loss_us (see remappr_link_service supervision). */
+	if (link->state == REMAPPR_LINK_LINKED && link->synced) {
+		link->last_beacon_us = now_us;
+	}
+}
+
 /* ---- input ------------------------------------------------------------------------ */
 
 int remappr_link_input_kbd(struct remappr_link *link,
