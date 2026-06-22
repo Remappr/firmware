@@ -107,7 +107,7 @@ static void status_leds_init(void)
  *  - proto_matrix shield (3x3):    Q W E / A S D / Z X C
  *  - nrf52840_test shield (4x4):   1 2 3 / Q W E / A S D F / Z X C V
  *    (the entries below are ordered to match its layout, so position == index)
- *  - onboard USER button (DK/Nucleo): INPUT_KEY_0 -> '5', a visible smoke key
+ *  - onboard USER button (boards that wire one): INPUT_KEY_0 -> '5' smoke key
  */
 struct keymap_entry {
 	uint16_t input_code;
@@ -1439,13 +1439,14 @@ static void fader_poll(void)
 }
 #endif /* fader path */
 
-/* Onboard USER button (Nucleo B1 / DK sw0) -> '5': a config-independent
- * end-to-end smoke key. The behavior engine drives keys from the STORED config
- * keymap, which need not bind the onboard-button position — so routing the
- * button through the engine does nothing on a board that has a config in flash
- * (HW-confirmed). Drive the HID usage straight onto every output transport
- * instead, so one press always exercises the whole chain — on the split tier
- * that is STM32 -> SPI link v2 -> radio coprocessor -> 2.4 GHz -> dongle -> host. */
+/* Onboard USER button (on boards that wire one to INPUT_KEY_0) -> '5': a
+ * config-independent end-to-end smoke key. The behavior engine drives keys from
+ * the STORED config keymap, which need not bind the onboard-button position — so
+ * routing the button through the engine does nothing on a board that has a
+ * config in flash (HW-confirmed). Drive the HID usage straight onto every output
+ * transport instead, so one press always exercises the whole chain: the local
+ * USB HID device, plus — when a radio link is present — the 2.4 GHz uplink
+ * (single-chip, or a coprocessor reached over the SPI link). */
 #define SMOKE_KEY_USAGE     HID_KEY_5
 #define SMOKE_TAP_MS        20U  /* tap hold: >=2 radio slots so '5'-down ships */
 #define SMOKE_REARM_MS      15U  /* re-arm only after the button settles released */
