@@ -362,7 +362,12 @@ static void rx_thread_fn(void *a, void *b, void *c)
 	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
 
 	while (true) {
-		k_sem_take(&data_ready_sem, K_FOREVER);
+		/* Wait for the edge ISR for low latency, but time out and re-poll
+		 * the level so we still service the line if its rising edge was
+		 * missed — e.g. the coprocessor already had DATA_READY asserted
+		 * before we armed the interrupt (no reset sync), which otherwise
+		 * wedges the whole reply path on an edge that never comes. */
+		(void)k_sem_take(&data_ready_sem, K_MSEC(20));
 
 		/* Drain every frame the coprocessor has staged while the line
 		 * stays asserted. */
@@ -445,12 +450,28 @@ int remappr_radio_init(void)
 		};
 		uint8_t vpl[4] = {v.min, v.max, 0, 0};
 
-		(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0,
-				  (const uint8_t[]){REMAPPR_SPI_LINK_MODE_2G4}, 1);
-		(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
-		(void)send_locked(REMAPPR_SPI_LINK_SESSION_RESUME, 0, NULL, 0);
+		/* The coprocessor may still be booting when we first reach out, and
+		 * its SPIS silently drops any frame it is not yet armed for. Re-send
+		 * the mode select + version until it answers (its VERSION reply sets
+		 * link_negotiated from the rx thread) so bring-up does not hinge on a
+		 * boot-timing race or leave the link wedged after one missed frame. */
+		for (int i = 0; i < 40 && !atomic_get(&link_negotiated); i++) {
+			(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0,
+					  (const uint8_t[]){REMAPPR_SPI_LINK_MODE_2G4},
+					  1);
+			(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl,
+					  sizeof(vpl));
+			k_msleep(25);
+		}
 	}
 
-	LOG_INF("Radio SPI link up (coprocessor split tier)");
+	if (!atomic_get(&link_negotiated)) {
+		LOG_WRN("Coprocessor did not negotiate the SPI link v2 "
+			"(check SCK/MOSI/CS wiring or coprocessor power)");
+		return 0;
+	}
+
+	(void)send_locked(REMAPPR_SPI_LINK_SESSION_RESUME, 0, NULL, 0);
+	LOG_INF("Radio SPI link up (coprocessor split tier, v2 negotiated)");
 	return 0;
 }
