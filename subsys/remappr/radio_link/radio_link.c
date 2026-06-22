@@ -317,10 +317,10 @@ int remappr_radio_init(void)
 		 * limit at kbd_every=8). nRF52840 USB is Full-Speed, so 1 kHz is the
 		 * host-visible max; >1 kHz needs a High-Speed-USB MCU. */
 		.tdma = {
-			.tick_us = 250,
-			.ticks = 32,
-			.kbd_every = 4,
-			.kbd_phase = 2,
+			.tick_us = CONFIG_REMAPPR_RADIO_TDMA_TICK_US,
+			.ticks = CONFIG_REMAPPR_RADIO_TDMA_TICKS,
+			.kbd_every = CONFIG_REMAPPR_RADIO_TDMA_KBD_EVERY,
+			.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
 		},
 	};
 

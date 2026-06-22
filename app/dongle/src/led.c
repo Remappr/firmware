@@ -30,8 +30,8 @@ static const struct gpio_dt_spec rgb_green =
 static const struct gpio_dt_spec rgb_blue =
 	GPIO_DT_SPEC_GET_OR(RGB_BLUE_NODE, gpios, {0});
 
-#define LINK_BLINK_PERIOD_MS 500
-#define BOND_FLASH_MS        1500
+#define LINK_BLINK_PERIOD_MS CONFIG_REMAPPR_DONGLE_LINK_BLINK_MS
+#define BOND_FLASH_MS        CONFIG_REMAPPR_DONGLE_BOND_FLASH_MS
 
 /* Set by the receiver loop, read by the timer ISR. Single aligned bool ->
  * tearing-free on this target. */
