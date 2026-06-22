@@ -29,3 +29,26 @@ config REMAPPR_DONGLE_AUTO_PAIR
 	  production. Re-arming is issued only at those close transitions (never
 	  per beacon) and naturally stops once all pipes are bonded (the window
 	  returns -EINVAL).
+
+config REMAPPR_DONGLE_PAIR_WINDOW_MS
+	int "Pairing/TOFU window duration (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 30000
+	help
+	  How long the §17 button-press trust-on-first-use pairing window stays
+	  open before it times out and re-locks.
+
+config REMAPPR_DONGLE_LINK_BLINK_MS
+	int "Link-status LED blink half-period (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 500
+	help
+	  Toggle interval of the dongle link-status LED while unlinked (~1 Hz
+	  blink). The LED is forced solid while a node is linked.
+
+config REMAPPR_DONGLE_BOND_FLASH_MS
+	int "Bond/pairing LED flash duration (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 1500
+	help
+	  One-shot LED flash duration shown on a successful bond / pairing.

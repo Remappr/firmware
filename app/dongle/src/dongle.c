@@ -118,16 +118,17 @@ static void tx_queue_push(const uint8_t *data, uint8_t len)
 
 /* ---- hub + schedule state ----------------------------------------------------- */
 
-/* §15 default grid at the 2 Mbps tier: 32 ticks, tick_us = 250 (4 kHz tick
- * cap) -> 8 ms beacon period. kbd_every/kbd_phase must mirror the device grid
- * (radio_link.c): the always-on PRX receives input in any slot, but keeping
- * the grids identical preserves the shared §15 schedule. kbd_every=4 = 1 kHz
- * keyboard slot (the dongle's Full-Speed USB polls at 1 kHz). */
+/* §15 2 Mbps-tier grid, read from the shared CONFIG_REMAPPR_RADIO_TDMA_* knobs
+ * (lib/radio_proto/Kconfig) so it CANNOT drift from the device grid in
+ * radio_link.c — both ends read the same symbols. Defaults: 32 ticks x 250 us
+ * (4 kHz tick cap) -> 8 ms beacon period; kbd_every=4 = a 1 kHz keyboard slot
+ * (the dongle's Full-Speed USB polls at 1 kHz). The always-on PRX receives
+ * input in any slot, but identical grids preserve the shared §15 schedule. */
 static const struct remappr_tdma_config tdma_grid = {
-	.tick_us = 250,
-	.ticks = 32,
-	.kbd_every = 4,
-	.kbd_phase = 2,
+	.tick_us = CONFIG_REMAPPR_RADIO_TDMA_TICK_US,
+	.ticks = CONFIG_REMAPPR_RADIO_TDMA_TICKS,
+	.kbd_every = CONFIG_REMAPPR_RADIO_TDMA_KBD_EVERY,
+	.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
 };
 
 /*
@@ -141,7 +142,7 @@ static const uint8_t allowed_channels[] = {
 	12, 38, 62, 86, 16, 42, 66, 90,
 };
 
-#define PAIR_WINDOW_MS 30000 /* §17 button-press TOFU window */
+#define PAIR_WINDOW_MS CONFIG_REMAPPR_DONGLE_PAIR_WINDOW_MS /* §17 button-press TOFU window */
 
 static struct remappr_hub hub; /* zero-initialized per radio_crypto.h rule */
 static uint64_t epoch_base_us;
