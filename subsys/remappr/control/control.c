@@ -648,11 +648,13 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 			MV(REMAPPR_CMD_GET_DIAGNOSTICS, 0, 0);
 		}
 #endif
-		/* The §19 auth handshake (AUTH_BEGIN/FINISH) is intentionally NOT a
-		 * universal verb in Phase 1: it must travel on the legacy plaintext path
-		 * so the cross-transport owner guard (which keys on req[0]) still sees it
-		 * as a handshake. The host learns auth is available via GET_CAPABILITIES
-		 * (CAP_AUTH) and handshakes in legacy framing before sealing 0xE2 frames. */
+		/* The §19 auth handshake (AUTH_BEGIN/FINISH) is intentionally NOT listed
+		 * as a manifest verb: it is plaintext-only on every path (it establishes
+		 * the seal, so it can never carry the SEAL flag) and the host learns auth
+		 * is available via GET_CAPABILITIES (CAP_AUTH). It now travels on BOTH the
+		 * legacy plaintext path AND, for the dongle relay (§6), as a plaintext
+		 * inner COMMON verb in a 0xE2 frame (uni_route_plain). The cross-transport
+		 * owner guard recognises either framing via remappr_ctrl_frame_is_handshake. */
 		break;
 	case REMAPPR_NS_KEYBOARD:
 		MV(REMAPPR_CMD_SET_BASE_LAYER, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
@@ -1144,6 +1146,22 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 	if (ns == REMAPPR_NS_COMMON && uni_is_common_new_verb(cmd)) {
 		return uni_dispatch_common_new(c, body, body_len, iresp, icap);
 	}
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* §19 handshake over the universal/relay path (§6 handshake-over-relay):
+	 * AUTH_BEGIN/FINISH ride as a PLAINTEXT inner COMMON verb — a handshake
+	 * cannot be sealed, it is what establishes the seal. Route to the gated
+	 * dispatcher, whose plaintext whitelist (cmd_open_plaintext) already admits
+	 * exactly these two and rejects everything mutating. Deliberately NOT added to
+	 * uni_legacy_pair: that predicate also feeds uni_route_sealed, and a
+	 * sealed-wrapped handshake would reset the very session that opened it. The
+	 * cross-transport owner guard recognises this relayed handshake by peeking the
+	 * inner verb (remappr_ctrl_frame_is_handshake, called from the transport glue). */
+	if (ns == REMAPPR_NS_COMMON &&
+	    (cmd == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
+	     cmd == REMAPPR_CMD_CONTROL_AUTH_FINISH)) {
+		return remappr_control_dispatch_gated(c, body, body_len, iresp, icap);
+	}
+#endif
 	if (uni_legacy_pair(ns, cmd)) {
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 		return remappr_control_dispatch_gated(c, body, body_len, iresp, icap);
@@ -1316,6 +1334,42 @@ static size_t uni_dispatch_sealed(struct remappr_control *c, const uint8_t *env,
 	return pos + sealed_len;
 }
 #endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+
+bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n)
+{
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	if (req == NULL || n < 1U) {
+		return false;
+	}
+
+	/* Legacy / direct plaintext framing: the verb is the first byte. */
+	if (req[0] == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
+	    req[0] == REMAPPR_CMD_CONTROL_AUTH_FINISH) {
+		return true;
+	}
+
+	/* Universal plaintext framing (§6 relay): [0xE2][UCH ver=2 ...8...][inner].
+	 * The two SEALED universal forms are deliberately NOT handshakes and fall
+	 * outside this test: the direct sealed form is [0xE2][0xE1]... (req[1] is the
+	 * 0xE1 tag, not the UCH version 2), and the relay sealed form is
+	 * [0xE2][UCH][0xE1]... (the inner byte is 0xE1, not 0x60/0x61). A handshake
+	 * can never be sealed — it is what establishes the seal. */
+	if (req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG &&
+	    n >= 1U + REMAPPR_UCH_LEN + 1U && req[1] == REMAPPR_UCH_VERSION) {
+		uint8_t inner = req[1U + REMAPPR_UCH_LEN];
+
+		return inner == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
+		       inner == REMAPPR_CMD_CONTROL_AUTH_FINISH;
+	}
+
+	return false;
+#else
+	/* No auth compiled in: there is no handshake verb, so nothing ever qualifies. */
+	(void)req;
+	(void)n;
+	return false;
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+}
 
 size_t remappr_control_dispatch_universal(struct remappr_control *c,
 					  const uint8_t *req, size_t req_len,

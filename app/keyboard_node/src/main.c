@@ -766,10 +766,12 @@ static void control_dispatch_one(const uint8_t *req, int n,
 	 * BEGIN resets it unconditionally. Refuse with ERR_AUTH while a session is
 	 * active and owned by someone else; a foreign sealed/read frame cannot claim
 	 * ownership (only a handshake does) and a foreign sealed frame fails to open
-	 * anyway (it lacks the session key). */
-	bool is_handshake = (n >= 1 &&
-			     (req[0] == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
-			      req[0] == REMAPPR_CMD_CONTROL_AUTH_FINISH));
+	 * anyway (it lacks the session key).
+	 *
+	 * A relayed handshake (§6) arrives universal-wrapped ([0xE2][UCH][0x60/0x61…]),
+	 * so the guard must peek INSIDE the UCH, not just at req[0] — the pure
+	 * predicate recognises both framings (and excludes the sealed forms). */
+	bool is_handshake = remappr_ctrl_frame_is_handshake(req, (size_t)n);
 
 	if (remappr_ctrl_owner_guard_blocks(
 		    ctrl_session_owner, owner_token,
@@ -786,10 +788,12 @@ static void control_dispatch_one(const uint8_t *req, int n,
 
 	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
 		/* Universal (RUCP) frame: the router peels the UCH and self-frames the
-		 * reply (0xE2[+0xE1] prefix included). A 0xE2 frame never carries a
-		 * handshake (Phase 1), so it never claims session ownership and a foreign
-		 * sealed 0xE2 frame simply fails to open — the owner guard above stays
-		 * correct without inspecting inside the UCH. */
+		 * reply (0xE2[+0xE1] prefix included). A plaintext 0xE2 frame MAY carry a
+		 * handshake over the relay (§6) — the owner guard above already accounted
+		 * for that by peeking inside the UCH (remappr_ctrl_frame_is_handshake), so
+		 * a relayed BEGIN/FINISH claims/defends ownership just like the legacy
+		 * path; a sealed 0xE2 frame is not a handshake and fails to open without
+		 * the session key. */
 		rlen = remappr_control_dispatch_universal(&control, req, (size_t)n, resp,
 							  sizeof(resp));
 	} else if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_SEALED_TAG) {

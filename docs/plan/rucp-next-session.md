@@ -10,11 +10,15 @@ HW-proven** on 2× nRF52840 DK. **Stage B** (control-enable an nRF52840 node) is
 (`relay-info 1` → real device info via dongle relay). **Task 8** (§9.2 FRAG) is
 **firmware-complete + build/test-green (733/733 native_sim; node/dongle/
 nrf54-signed/STM32 all build)** — FRAG HW not exercisable on a 2-DK/1-node bench
-(>3 nodes needed), covered by unit tests. Remaining: the **handshake-over-relay**
-design gap, **relay-frag forwarding** (dongle must forward a multi-fragment node
+(>3 nodes needed), covered by unit tests. **Handshake-over-relay** is now
+**firmware-complete + green (735/735 native_sim; node-radio/dongle/nrf54-signed/
+STM32 all build)** — universal-framed plaintext handshake + owner-guard inner-verb
+peek (§6.5); HW proof of the relayed BEGIN→FINISH→sealed-push still pending.
+Remaining: **relay-frag forwarding** (dongle must forward a multi-fragment node
 reply — folded into Task 10 lossy-FRAG), the rest of **Task 10** (multi-node /
-two-session / lossy HW), and a **node link-flap** (state 1→2→3 every ~0.5 s, prod
-RF/timing tuning, pre-existing).
+two-session / lossy HW; incl. the per-`(origin,target)` owner-token mint so two
+through-dongle sessions don't share `CTRL_OWNER_RADIO`), and a **node link-flap**
+(state 1→2→3 every ~0.5 s, prod RF/timing tuning, pre-existing).
 
 ## Pointers
 - **Spec (source of truth):** `docs/universal-request-response-protocol.md`
@@ -105,14 +109,32 @@ on the host. Done:
   assumes one frame). The node's manifest fits one frame today so this is dormant;
   fold into Task 10 lossy-FRAG.
 
-### Handshake-over-relay (design gap — blocks SEALED relayed verbs)
-`AUTH_BEGIN/FINISH` are legacy-path-only (owner guard keys on `req[0]`), but the
-relay only carries `0xE2` frames → the app **cannot establish the app↔node
-`control_auth` session through the dongle**. So relayed *plaintext* reads work,
-but *sealed mutating* verbs (config push, SET_*) can't be authorized over the
-relay yet. Decide an approach: a universal-framed handshake whose owner guard
-peeks inside the UCH, or another channel. The §6.3 sealed-relay *dispatch* on the
-node already works + is tested — only session *establishment* is missing.
+### Handshake-over-relay ✅ FIRMWARE DONE + green (HW proof pending)
+Chosen: a universal-framed handshake whose owner guard peeks inside the UCH (spec
+§6.5, §8.2). `AUTH_BEGIN/FINISH` now ride as a **plaintext** inner COMMON verb
+`[0xE2][UCH(target=node)][0x60/0x61 …]`; the dongle relays verbatim; the node zeroes
+the outer target before the router peels the UCH, so the legacy byte-0 path is
+untouched. Three changes, all small + testable:
+- **Routing** (`control.c uni_route_plain`): a dedicated AUTH branch → `dispatch_gated`
+  (whose `cmd_open_plaintext` already admits 0x60/0x61). Deliberately NOT in
+  `uni_legacy_pair` (that also feeds the sealed router — a sealed handshake would
+  self-reset the session).
+- **Guard peek** (`remappr_ctrl_frame_is_handshake()` in `control.c`, called from
+  `main.c control_dispatch_one`): recognises the handshake in both framings, excludes
+  both sealed forms. Pure → unit-tested on native_sim.
+- **Misdirection posture = (ii) now, (i) later**: rely on the first post-FINISH sealed
+  §6.3 frame (AEAD-binds `target_node`) → wrong node ⇒ `ERR_AUTH`. Zero new wire bytes,
+  legacy transcript byte-identical. (i) = bind node-id into FINISH transcript, reserved
+  hardening.
+
+Verify: native_sim **735/735** (49 cfg; +2 new cases —
+`test_universal_handshake_then_sealed_push`, `test_frame_is_handshake_predicate`);
+node-radio + dongle + nrf54-signed + STM32(nucleo_u5a5) all build clean.
+**HW PENDING**: bench the full BEGIN→FINISH→sealed-push over 2× DK + dongle via
+`control_cli`. **OPEN (Task 10)**: two concurrent through-dongle sessions still share
+`CTRL_OWNER_RADIO` per the current relay — the per-`(origin,target)` token mint
+(§6.4) is the deferred piece. Relay-frag forwarding of a multi-fragment node reply is
+also still Task 10 (handshake replies are single-frame, so unaffected).
 
 ### Task 10 — rest of the HW bench
 Multi-hop relay, two concurrent through-dongle sessions, lossy-FRAG, and the
@@ -161,7 +183,9 @@ Bench confs at ws-root (untracked): `rtt.conf` (RTT logging — DK VCOM is dead)
 ## Gotchas
 - dongle_hub tests must reset every `sim_dev` (PSA slot exhaustion).
 - Relay-sealed detection stays BEFORE the outer-version gate (`control.c`).
-- Handshake is legacy-path-only (Phase-1 decision).
+- Handshake now travels on BOTH the legacy byte-0 path AND the universal/relay
+  path (plaintext inner COMMON verb; §6.5). Owner guard peeks the inner verb via
+  `remappr_ctrl_frame_is_handshake` — do NOT revert it to a bare `req[0]` check.
 - Whole codebase is 80-col Linux-kernel style; `.clang-format` says 100 but is
   advisory — match the surrounding 80-col, don't reflow.
 - `short_id = pipe` is the dongle's *local* allocator for direct bonds; a wired
