@@ -510,6 +510,19 @@ budget; the form is then `[0xE2][0xE1][ctr]AEAD(UCH||req)[tag]`. A receiver
 distinguishes the two by byte 1: `0xE1` ⇒ no outer UCH; anything else ⇒ outer UCH
 present (its first byte is `uch_version = 2`).
 
+**Open-failure reply framing (relay).** When the AEAD fails to open (tamper, replay,
+or no session) there is no *authenticated* inner UCH to echo — but on the **relay
+path** the reply still **MUST** be a universal frame, or the dongle (which correlates
+replies on the cleartext outer UCH's `request_id`/`namespace`) cannot route it and
+the host sees a relay **timeout** instead of `ERR_AUTH`. The node therefore replies
+`[0xE2][UCH_outer'(RESP)][plaintext inner ERR_AUTH]`, echoing the **cleartext outer
+UCH** the dongle routed on (the address the host itself sent) with the `RESP` flag
+set. This binds no trust and leaks nothing — the verb never ran — it only lets the
+rejection reach its origin. The reply is **plaintext** (no session to seal under), so
+it carries no inner `0xE1`. Direct-attach keeps the bare short plaintext `ERR_AUTH`
+(the attached host reads it with no correlation needed). HW-verified: a tampered
+relayed sealed frame returns `ERR_AUTH` in ~25 ms instead of a 1 s timeout.
+
 ### 6.4 Per-node sessions
 The host runs **one X25519 session per target node** (just as if each were plugged
 in directly). The device's single global auth session (`main.c:478`) is therefore

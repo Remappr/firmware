@@ -1388,6 +1388,45 @@ ZTEST(control_auth_dispatch, test_relay_sealed_uch_mismatch_per_byte)
 	}
 }
 
+/* §6.3 relay path, AEAD-OPEN failure (corrupt the CIPHERTEXT, not the cleartext
+ * outer UCH like the per-byte test above — that one opens then mismatches). On the
+ * relay the reply MUST be a universal frame echoing the cleartext outer UCH
+ * (request_id/ns) so the dongle can correlate + forward it; a bare unframed status
+ * would be dropped and the host would see a relay TIMEOUT instead of ERR_AUTH. The
+ * reply is PLAINTEXT (no trust established) — no 0xE1 after the outer UCH. */
+ZTEST(control_auth_dispatch, test_relay_sealed_open_fail_is_framed)
+{
+	uint8_t frame[300];
+	uint8_t resp[256];
+
+	setup_all();
+	do_handshake();
+
+	size_t flen = build_relay_sealed(REMAPPR_NS_COMMON, 0x33, 7,
+					 REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0,
+					 frame, sizeof(frame));
+
+	/* First ciphertext byte sits after [0xE2][outer UCH:8][0xE1][ctr:4]. */
+	frame[1 + 8 + 1 + 4] ^= 0x80; /* break the AEAD -> open fails */
+
+	size_t rlen = remappr_control_dispatch_universal(&ctrl, frame, flen, resp,
+							 sizeof(resp));
+
+	zassert_true(rlen >= (size_t)(1 + 8 + REMAPPR_CONTROL_RESP_HDR_LEN),
+		     "open-fail reply produced");
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2 outer tag");
+	zassert_equal(resp[1], REMAPPR_UCH_VERSION, "outer UCH version echoed");
+	zassert_true(resp[3] & REMAPPR_UCH_FLAG_RESP, "outer RESP flag set");
+	zassert_equal(resp[4], 0x33, "request_id echoed so the dongle correlates");
+	zassert_equal(resp[5] | (resp[6] << 8), 7, "target echoed in outer UCH");
+	zassert_not_equal(resp[1 + 8], REMAPPR_CONTROL_SEALED_TAG,
+			  "open-fail reply is plaintext, not a sealed envelope");
+	zassert_equal(resp[1 + 8 + 2], REMAPPR_CTRL_ERR_AUTH, "inner status ERR_AUTH");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
 /* A mutating config-push pipeline over the relay sealed path (target_node != 0,
  * routed ungated since the AEAD proves possession). */
 ZTEST(control_auth_dispatch, test_relay_sealed_config_write)
