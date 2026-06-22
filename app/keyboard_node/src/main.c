@@ -107,7 +107,7 @@ static void status_leds_init(void)
  *  - proto_matrix shield (3x3):    Q W E / A S D / Z X C
  *  - nrf52840_test shield (4x4):   1 2 3 / Q W E / A S D F / Z X C V
  *    (the entries below are ordered to match its layout, so position == index)
- *  - onboard test button (DK/Nucleo): INPUT_KEY_0 -> Q, a visible smoke key
+ *  - onboard USER button (DK/Nucleo): INPUT_KEY_0 -> '5', a visible smoke key
  */
 struct keymap_entry {
 	uint16_t input_code;
@@ -134,8 +134,10 @@ static const struct keymap_entry keymap[] = {
 	{INPUT_KEY_F, HID_KEY_F},
 	{INPUT_KEY_Z, HID_KEY_Z}, {INPUT_KEY_X, HID_KEY_X}, {INPUT_KEY_C, HID_KEY_C},
 	{INPUT_KEY_V, HID_KEY_V},
-	/* onboard test button */
-	{INPUT_KEY_0, HID_KEY_Q},
+	/* NB: the onboard USER button (INPUT_KEY_0) is intentionally NOT a keymap
+	 * position — kb_run_loop handles it as a hardcoded smoke key (see
+	 * smoke_key_emit), bypassing the engine + stored config so it always
+	 * types '5' regardless of the loaded layout. */
 #if defined(BENCH_INPUTS)
 	/* ALPS 4-way + centre + EC11 push -> WASD / E / Q (host-visible keys). */
 	{INPUT_KEY_UP, HID_KEY_W},    {INPUT_KEY_DOWN, HID_KEY_S},
@@ -1437,31 +1439,102 @@ static void fader_poll(void)
 }
 #endif /* fader path */
 
+/* Onboard USER button (Nucleo B1 / DK sw0) -> '5': a config-independent
+ * end-to-end smoke key. The behavior engine drives keys from the STORED config
+ * keymap, which need not bind the onboard-button position — so routing the
+ * button through the engine does nothing on a board that has a config in flash
+ * (HW-confirmed). Drive the HID usage straight onto every output transport
+ * instead, so one press always exercises the whole chain — on the split tier
+ * that is STM32 -> SPI link v2 -> radio coprocessor -> 2.4 GHz -> dongle -> host. */
+#define SMOKE_KEY_USAGE     HID_KEY_5
+#define SMOKE_TAP_MS        20U  /* tap hold: >=2 radio slots so '5'-down ships */
+#define SMOKE_REARM_MS      15U  /* re-arm only after the button settles released */
+static void smoke_key_emit(bool down)
+{
+	remappr_hid_set_key(SMOKE_KEY_USAGE, down);
+	(void)remappr_hid_submit();
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	remappr_radio_set_key(SMOKE_KEY_USAGE, down);
+	(void)remappr_radio_submit();
+#endif
+}
+
 /* The settled-event loop: pull queued key events into the engine, fire due
  * deadlines, follow the active layer for per-key RGB, and service control +
  * bench inputs. Shared verbatim by the legacy and unified-boot entry points. */
 static void kb_run_loop(void)
 {
+	bool smoke_armed = true;       /* edge-driven smoke key: ready to fire */
+	uint32_t smoke_release_us = 0; /* tap auto-release deadline (0 = idle) */
+	uint32_t smoke_rearm_us = 0;   /* re-arm deadline after button settles */
+
 	while (true) {
 		struct kb_event kb_evt;
 		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
 
 		if (ret == 0) {
-			int pos = code_to_position(kb_evt.code);
+			if (kb_evt.code == INPUT_KEY_0) {
+				/* Onboard USER button -> one '5' tap per press.
+				 * Fire on the press edge while armed, auto-release
+				 * after SMOKE_TAP_MS, and re-arm only once the
+				 * button has settled released for SMOKE_REARM_MS.
+				 * One physical press is exactly one '5' — immune
+				 * to contact bounce and a held button — while
+				 * distinct fast taps each fire. Bypasses the
+				 * engine + stored keymap. */
+				uint32_t t = now_us();
 
-			if (pos < 0) {
-				LOG_DBG("Unmapped input code %u", kb_evt.code);
+				if (kb_evt.value != 0) {
+					if (smoke_armed) {
+						smoke_key_emit(true);
+						smoke_release_us =
+							t + SMOKE_TAP_MS * 1000U;
+						smoke_armed = false;
+						LOG_INF("USER button -> '5' (smoke tap)");
+					} else {
+						/* Bounce while disarmed: defer re-arm. */
+						smoke_rearm_us =
+							t + SMOKE_REARM_MS * 1000U;
+					}
+				} else {
+					/* Release edge: re-arm after it settles. */
+					smoke_rearm_us = t + SMOKE_REARM_MS * 1000U;
+				}
 			} else {
-				struct remappr_key_event ev = {
-					.position = (uint16_t)pos,
-					.pressed = kb_evt.value != 0,
-					.time_us = now_us(),
-				};
-				(void)remappr_engine_post(&engine, &ev);
+				int pos = code_to_position(kb_evt.code);
+
+				if (pos < 0) {
+					LOG_DBG("Unmapped input code %u", kb_evt.code);
+				} else {
+					struct remappr_key_event ev = {
+						.position = (uint16_t)pos,
+						.pressed = kb_evt.value != 0,
+						.time_us = now_us(),
+					};
+					(void)remappr_engine_post(&engine, &ev);
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
-				/* Mirror the physical press to the app's live view. */
-				control_emit_input((uint16_t)pos, kb_evt.value != 0);
+					/* Mirror the physical press to the app's live view. */
+					control_emit_input((uint16_t)pos, kb_evt.value != 0);
 #endif
+				}
+			}
+		}
+
+		/* Service the smoke-key one-shot: auto-release the tap, then
+		 * re-arm once the button has settled released (KB_TICK_MS loop
+		 * cadence bounds the timing). */
+		{
+			uint32_t t = now_us();
+
+			if (smoke_release_us != 0 &&
+			    (uint32_t)(t - smoke_release_us) < 0x80000000U) {
+				smoke_key_emit(false);
+				smoke_release_us = 0;
+			}
+			if (!smoke_armed && smoke_rearm_us != 0 &&
+			    (uint32_t)(t - smoke_rearm_us) < 0x80000000U) {
+				smoke_armed = true;
+				smoke_rearm_us = 0;
 			}
 		}
 
