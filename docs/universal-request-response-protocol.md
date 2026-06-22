@@ -533,6 +533,51 @@ host/path still presents a different token (→ blocked, single-active-connectio
 preserved). The token is an opaque relay-local handle; it is **not** the
 `request_id` (which varies per request) and never crosses the AEAD boundary.
 
+### 6.5 Handshake over the relay
+The §19 session **MUST** be establishable through the dongle, or a wireless-only
+node could never be configured. Because a handshake is what *establishes* the seal,
+`AUTH_BEGIN`/`AUTH_FINISH` cannot themselves be sealed — they travel as a
+**plaintext** inner COMMON verb in a universal frame:
+```
+[0xE2] [UCH(ns=COMMON, target=<node short-id>, request_id≠0xFF)] [0x60/0x61 | seq | arg_len | arg]
+```
+The dongle relays this **verbatim** (it is the same opaque CTRL payload it already
+forwards); the node's relay ingress zeroes the outer `target_node` (it IS the
+endpoint) before the router peels the UCH, so the plaintext direct-attach invariant
+(`target == 0`) still holds. `AUTH_BEGIN`'s reply carries the 32-byte device
+pubkey as a normal plaintext universal response (≤ 47 B, one frame); the dongle
+correlates it by `(origin, target_node, request_id)` like any relayed reply, so the
+`request_id` MUST NOT be the fire-and-forget sentinel `0xFF`.
+
+**Owner-guard peek.** The cross-transport guard (§6.4) must recognise a relayed
+handshake even though `req[0]` is the `0xE2` tag, not the verb. The pure predicate
+`remappr_ctrl_frame_is_handshake()` peeks the inner verb when
+`req[0]==0xE2 && req[1]==uch_version`; the two sealed universal forms
+(`[0xE2][0xE1]…` and `[0xE2][UCH][0xE1]…`) are excluded by construction (a handshake
+is never sealed). A relayed BEGIN/FINISH therefore claims/defends the per-`(origin,
+target)` owner token exactly as a legacy USB/BLE handshake does.
+
+**End-to-end guarantee.** The X25519 ECDH is between the app's static key and the
+node's ephemeral key; the dongle sees only **public** keys and never the derived
+session key, so it cannot read or forge the session it relays — identical to the
+direct-attach guarantee. After establishment, mutating verbs use the §6.3 sealed
+relay form, whose AEAD binds the full 8-byte UCH (incl. `target_node`) **app↔node**,
+not app↔dongle.
+
+**Misdirection posture (the one residual exposure).** A *plaintext* BEGIN/FINISH has
+no AEAD-bound UCH, so a buggy/stale dongle `short_id→pipe` table (or a malicious
+relay, which can already drop/reorder anything it routes) could land a handshake on
+a *different* node than the host intended. This is a **routing-honesty** concern,
+not a confidentiality/integrity one (the ECDH still prevents content MITM). The
+firmware relies on **detect-on-first-sealed-frame**: the first post-`FINISH` sealed
+§6.3 frame AEAD-binds `target_node`, so if the session was established with the wrong
+node, that node's key differs and the host sees `ERR_AUTH` on its first mutating
+verb — zero new wire/transcript bytes, and the proven legacy handshake stays
+byte-for-byte identical. A stronger **bind-node-identity-into-the-FINISH-transcript**
+variant (wrong-node detection *at* `FINISH`, before any sealed verb) is reserved as
+future hardening; it changes the HKDF transcript and so must be conditionalized to
+preserve the legacy byte-compat.
+
 ---
 
 ## 7. Capability & verb discovery
@@ -1129,17 +1174,22 @@ personality namespaces (Phase 3) are out of scope here.
 >    `remappr_control_auth_seal()`. The crypto (open/seal, counter, nonce, AAD,
 >    tag) is byte-identical to the legacy sealed path — only the UCH framing moves
 >    into the router — so the §19 contract is preserved.
-> 2. **The §19 auth handshake (AUTH_BEGIN/FINISH) is legacy-path-only in Phase 1**
->    — it is *not* a universal verb and is omitted from the COMMON namespace
->    (`uni_legacy_pair`/`man_ns_verbs`). The cross-transport owner guard
->    (`remappr_ctrl_owner_guard_blocks`) keys on `req[0]`; a `0xE2` frame's
->    `req[0]` is the tag, not the handshake verb, so allowing a universal handshake
->    would bypass the guard. A host handshakes in legacy framing (it learns auth is
->    available via `GET_CAPABILITIES` CAP_AUTH), then seals `0xE2` data frames on
->    the established session. A universal frame thus never claims session
->    ownership, and a foreign sealed `0xE2` frame fails to open — the guard stays
->    correct without peeking inside the UCH. (Universal-framed handshake can be
->    added in a later phase by teaching the guard to peek the inner verb.)
+> 2. **The §19 auth handshake (AUTH_BEGIN/FINISH) now travels on the universal
+>    path too** (§6.5 handshake-over-relay; was legacy-path-only in Phase 1). It
+>    rides as a **plaintext** inner COMMON verb `[0xE2][UCH][0x60/0x61 …]` — a
+>    handshake establishes the seal and so can never be sealed. It is routed only
+>    by `uni_route_plain` (a dedicated branch → `remappr_control_dispatch_gated`,
+>    whose `cmd_open_plaintext` already admits the two verbs); it is deliberately
+>    NOT added to `uni_legacy_pair`, which also feeds the *sealed* router
+>    (`uni_route_sealed`) where a self-resetting handshake would be nonsensical, and
+>    it remains absent from `man_ns_verbs` (discovered via `GET_CAPABILITIES`
+>    CAP_AUTH, not advertised as a verb). The cross-transport owner guard no longer
+>    keys on `req[0]` alone: `remappr_ctrl_frame_is_handshake()` (`control.c`)
+>    **peeks the inner verb** when `req[0]==0xE2 && req[1]==uch_version`, so a
+>    relayed BEGIN/FINISH claims/defends ownership exactly like the legacy path. The
+>    two sealed universal forms (`[0xE2][0xE1]…`, `[0xE2][UCH][0xE1]…`) are not
+>    handshakes and fall outside the peek. The legacy byte-0 path is byte-for-byte
+>    unchanged.
 >
 > Also landed beyond the original anchors: the demux is centralized in the app's
 > `control_dispatch_one()` (`app/keyboard_node/src/main.c`), which already feeds

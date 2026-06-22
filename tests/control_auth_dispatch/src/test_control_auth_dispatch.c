@@ -275,6 +275,65 @@ static void do_handshake(void)
 	zassert_true(remappr_control_auth_established(&dev), "established");
 }
 
+/* Build a PLAINTEXT universal frame [0xE2][UCH][inner] and dispatch it — the
+ * framing the dongle relays (§6 handshake-over-relay). target_node = 0 (the node
+ * normalizes a relayed target to 0 before dispatch). Returns the reply length;
+ * the inner status byte is at resp[1 + REMAPPR_UCH_LEN + 2]. */
+static size_t uni_plain_dispatch(uint8_t request_id, uint8_t cmd,
+				 const uint8_t *arg, uint16_t arg_len,
+				 uint8_t *resp, size_t cap)
+{
+	uint8_t frame[256];
+
+	frame[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	frame[1] = REMAPPR_UCH_VERSION;
+	frame[2] = REMAPPR_NS_COMMON;
+	frame[3] = 0;                /* flags */
+	frame[4] = request_id;
+	frame[5] = 0; frame[6] = 0;  /* target_node = 0 */
+	frame[7] = 0; frame[8] = 0;  /* reserved */
+	frame[1 + REMAPPR_UCH_LEN + 0] = cmd;
+	frame[1 + REMAPPR_UCH_LEN + 1] = 0x42; /* inner seq */
+	frame[1 + REMAPPR_UCH_LEN + 2] = (uint8_t)(arg_len & 0xFF);
+	frame[1 + REMAPPR_UCH_LEN + 3] = (uint8_t)(arg_len >> 8);
+	if (arg_len) {
+		memcpy(&frame[1 + REMAPPR_UCH_LEN + 4], arg, arg_len);
+	}
+	return remappr_control_dispatch_universal(
+		&ctrl, frame, 1U + REMAPPR_UCH_LEN + 4U + arg_len, resp, cap);
+}
+
+/* Drive the §19 handshake to ESTABLISHED entirely over the PLAINTEXT universal
+ * (0xE2) path — handshake-over-relay (§6). Mirrors do_handshake() but each
+ * BEGIN/FINISH is UCH-wrapped, as a dongle delivers it to the node. */
+static void do_handshake_universal(void)
+{
+	uint8_t resp[64];
+	const size_t hdr = 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN;
+
+	remappr_control_set_auth(&ctrl, &dev);
+	host_make(&h);
+
+	size_t n = uni_plain_dispatch(0x10, REMAPPR_CMD_CONTROL_AUTH_BEGIN, NULL, 0,
+				      resp, sizeof(resp));
+
+	zassert_true(n >= hdr + PK, "universal begin reply len");
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "begin 0xE2 reply tag");
+	zassert_true(resp[3] & REMAPPR_UCH_FLAG_RESP, "begin RESP flag");
+	zassert_equal(resp[4], 0x10, "begin request_id echoed");
+	zassert_equal(resp[1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_OK, "begin status");
+	zassert_equal(rd16(&resp[1 + REMAPPR_UCH_LEN + 4]), PK, "begin pubkey len");
+
+	memcpy(g_dev_pub, &resp[hdr], PK);
+	host_derive(&h, g_dev_pub);
+
+	(void)uni_plain_dispatch(0x11, REMAPPR_CMD_CONTROL_AUTH_FINISH, h.pub, PK,
+				 resp, sizeof(resp));
+	zassert_equal(resp[1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_OK, "finish status");
+	zassert_true(remappr_control_auth_established(&dev),
+		     "session established over the 0xE2 path");
+}
+
 /* Seal an inner verb, dispatch it, open the reply, return the inner status. */
 static uint8_t sealed_status(uint8_t cmd, const uint8_t *arg, uint16_t arg_len)
 {
@@ -1030,6 +1089,89 @@ ZTEST(control_auth_dispatch, test_sealed_uch_direct_attach_config_write)
 
 	remappr_control_auth_reset(&dev);
 	teardown_host(&h);
+}
+
+/* Handshake-over-relay (§6): establish the §19 session ENTIRELY over the
+ * PLAINTEXT universal (0xE2) path — the framing the dongle relays — then push and
+ * activate a config over the SEALED universal path. Proves the relayed-
+ * provisioning lifecycle end to end: BEGIN/FINISH no longer need the legacy
+ * byte-0 framing to reach the auth handlers. */
+ZTEST(control_auth_dispatch, test_universal_handshake_then_sealed_push)
+{
+	struct bb b;
+
+	setup_all();
+	do_handshake_universal();
+
+	build_blob(&b, 1);
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x01,
+					REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0),
+		      REMAPPR_CTRL_OK, "begin after 0xE2 handshake");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x02,
+					REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf,
+					(uint16_t)b.len),
+		      REMAPPR_CTRL_OK, "chunk after 0xE2 handshake");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x03,
+					REMAPPR_CMD_VALIDATE_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK, "validate after 0xE2 handshake");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x04,
+					REMAPPR_CMD_COMMIT_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK, "commit after 0xE2 handshake");
+	zassert_equal(activate_calls, 1, "activated via the 0xE2-handshook session");
+
+	remappr_engine_key(&eng, 0, true, 0);
+	zassert_true(key_down(U_A), "config pushed after 0xE2 handshake types A");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* The pure owner-guard peek (remappr_ctrl_frame_is_handshake): it must see a
+ * handshake in BOTH the legacy byte-0 framing and the universal-wrapped framing,
+ * and must NOT mistake either sealed universal form for a handshake. */
+ZTEST(control_auth_dispatch, test_frame_is_handshake_predicate)
+{
+	uint8_t f[16] = {0};
+
+	/* legacy / direct plaintext: verb is the first byte */
+	f[0] = REMAPPR_CMD_CONTROL_AUTH_BEGIN;
+	zassert_true(remappr_ctrl_frame_is_handshake(f, 4), "legacy BEGIN");
+	f[0] = REMAPPR_CMD_CONTROL_AUTH_FINISH;
+	zassert_true(remappr_ctrl_frame_is_handshake(f, 4), "legacy FINISH");
+	f[0] = REMAPPR_CMD_GET_DEVICE_INFO;
+	zassert_false(remappr_ctrl_frame_is_handshake(f, 4), "legacy read not hs");
+
+	/* universal plaintext wrapping a handshake: [0xE2][UCH ver=2][inner 0x60/61] */
+	f[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	f[1] = REMAPPR_UCH_VERSION;
+	f[1 + REMAPPR_UCH_LEN] = REMAPPR_CMD_CONTROL_AUTH_BEGIN;
+	zassert_true(remappr_ctrl_frame_is_handshake(f, 1 + REMAPPR_UCH_LEN + 1),
+		     "universal BEGIN");
+	f[1 + REMAPPR_UCH_LEN] = REMAPPR_CMD_CONTROL_AUTH_FINISH;
+	zassert_true(remappr_ctrl_frame_is_handshake(f, 1 + REMAPPR_UCH_LEN + 1),
+		     "universal FINISH");
+	f[1 + REMAPPR_UCH_LEN] = REMAPPR_CMD_GET_DEVICE_INFO;
+	zassert_false(remappr_ctrl_frame_is_handshake(f, 1 + REMAPPR_UCH_LEN + 1),
+		      "universal read not hs");
+
+	/* sealed direct form [0xE2][0xE1]… — req[1] is the 0xE1 tag, not version 2 */
+	f[1] = REMAPPR_CONTROL_SEALED_TAG;
+	f[1 + REMAPPR_UCH_LEN] = REMAPPR_CMD_CONTROL_AUTH_BEGIN;
+	zassert_false(remappr_ctrl_frame_is_handshake(f, 1 + REMAPPR_UCH_LEN + 1),
+		      "sealed-direct not hs");
+
+	/* sealed relay form [0xE2][UCH][0xE1]… — inner byte is the 0xE1 tag */
+	f[1] = REMAPPR_UCH_VERSION;
+	f[1 + REMAPPR_UCH_LEN] = REMAPPR_CONTROL_SEALED_TAG;
+	zassert_false(remappr_ctrl_frame_is_handshake(f, 1 + REMAPPR_UCH_LEN + 1),
+		      "sealed-relay not hs");
+
+	/* too short to carry an inner verb, and the null/empty guard */
+	f[1] = REMAPPR_UCH_VERSION;
+	f[1 + REMAPPR_UCH_LEN] = REMAPPR_CMD_CONTROL_AUTH_BEGIN;
+	zassert_false(remappr_ctrl_frame_is_handshake(f, 1 + REMAPPR_UCH_LEN),
+		      "universal too short for inner verb");
+	zassert_false(remappr_ctrl_frame_is_handshake(NULL, 0), "null/empty");
 }
 
 /* A tampered sealed universal frame fails to open -> short plaintext ERR_AUTH. */

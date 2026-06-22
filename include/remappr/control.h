@@ -497,6 +497,19 @@ size_t remappr_control_dispatch_universal(struct remappr_control *c,
 					  const uint8_t *req, size_t req_len,
 					  uint8_t *resp, size_t resp_cap);
 
+/**
+ * True iff @p req carries a §19 auth handshake (AUTH_BEGIN/FINISH), in EITHER
+ * framing the cross-transport owner guard must gate before dispatch:
+ *   legacy/direct : req[0] == 0x60 / 0x61
+ *   universal/relay: [0xE2][UCH ver=2 ...8...][inner 0x60 / 0x61]   (plaintext)
+ *
+ * The sealed universal forms ([0xE2][0xE1]… and [0xE2][UCH][0xE1]…) are NOT
+ * handshakes — a handshake establishes the seal and can never be sealed. Pure
+ * (no state, no crypto) so the transport glue's "is this a handshake?" decision
+ * is unit-testable on native_sim. @p req may be NULL only when @p n == 0.
+ */
+bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n);
+
 #ifdef __cplusplus
 }
 #endif
