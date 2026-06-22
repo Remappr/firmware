@@ -71,6 +71,13 @@ struct remappr_control_auth {
 	uint32_t tx_counter; /* device -> host                                */
 	uint32_t rx_last;    /* highest host -> device counter accepted        */
 	bool rx_any;
+	/* Staged rekey (§19): a BEGIN against a LIVE session generates here
+	 * WITHOUT disturbing the established session above, so a foreign BEGIN that
+	 * fails the FINISH bond gate cannot tear down the legitimate host's session
+	 * (single-active-connection DoS). Non-NULL pending_ephemeral while
+	 * ESTABLISHED == a rekey is staged; FINISH commits it only on success. */
+	psa_key_id_t pending_ephemeral;
+	uint8_t pending_device_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN];
 };
 
 /** Destroy any live keys and return the session to IDLE (idempotent). */
@@ -78,7 +85,11 @@ void remappr_control_auth_reset(struct remappr_control_auth *s);
 
 /**
  * BEGIN: generate a fresh ephemeral keypair and write this session's 32-byte
- * device public key to @p out. Moves to AWAIT_FINISH.
+ * device public key to @p out. From IDLE/AWAIT_FINISH/FAILED this resets and
+ * moves to AWAIT_FINISH. From ESTABLISHED it STAGES the new ephemeral aside and
+ * leaves the live session serving traffic (§19): the replacement is committed
+ * only by a FINISH that passes the bond gate, so a foreign BEGIN that can never
+ * complete cannot drop the established host's session.
  * @return REMAPPR_CTRL_AUTH_PUBKEY_LEN, or a negative error.
  */
 int remappr_control_auth_begin(struct remappr_control_auth *s, uint8_t *out,
@@ -90,7 +101,11 @@ int remappr_control_auth_begin(struct remappr_control_auth *s, uint8_t *out,
  * transcript (device_pub || host_pub). If @p expected_bond is non-NULL the host
  * key must equal it (constant-time) or the call fails EAUTH; pass NULL for a
  * first-contact bind whose authorization the caller gates by physical presence.
- * On success moves to ESTABLISHED. @return OK or a negative error.
+ * A fresh handshake (AWAIT_FINISH) that fails moves to FAILED. A staged rekey
+ * (BEGIN issued while ESTABLISHED) is ATOMIC: on success it replaces the live
+ * session (counters reset); on ANY failure (bond, crypto) the staged material
+ * is discarded and the established session is left untouched.
+ * On success moves to / stays ESTABLISHED. @return OK or a negative error.
  */
 int remappr_control_auth_finish(struct remappr_control_auth *s,
 				const uint8_t host_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN],

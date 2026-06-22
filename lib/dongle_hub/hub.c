@@ -57,6 +57,11 @@ static void teardown_pipe_session(struct remappr_hub *hub, uint8_t pipe)
 		remappr_session_reset(&pp->session);
 		pp->session_up = false;
 	}
+	/* Release any §6.4 relay ownership: a real teardown (reset / §17 MIC-abuse
+	 * link-drop / unbond) ends the host-via-dongle session. NOT reached on a
+	 * normal failsafe/radio flap, so this never fights link supervision. */
+	pp->ctrl_owner = REMAPPR_ORIGIN_NONE;
+	pp->ctrl_owner_deadline_ms = 0U;
 }
 
 int remappr_hub_init(struct remappr_hub *hub,
@@ -94,6 +99,12 @@ int remappr_hub_init(struct remappr_hub *hub,
 		pp->device_type = b->device_type;
 		pp->short_id = b->short_id; /* RUCP §6 relay address (0 = unassigned) */
 		memcpy(pp->ltk, b->ltk, REMAPPR_RADIO_LTK_LEN);
+	}
+
+	/* §6.4: zero-init left every ctrl_owner == 0 == REMAPPR_ORIGIN_USB (a valid
+	 * origin), which would falsely read as USB-owned. Seed the unclaimed sentinel. */
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
+		hub->pipe[p].ctrl_owner = REMAPPR_ORIGIN_NONE;
 	}
 	return REMAPPR_RP_OK;
 }
@@ -478,7 +489,77 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe)
 	teardown_pipe_session(hub, pipe);
 	remappr_failsafe_clear(&hub->failsafe, pipe);
 	memset(pp, 0, sizeof(*pp));
+	pp->ctrl_owner = REMAPPR_ORIGIN_NONE; /* memset left it 0 == USB; §6.4 */
 	return REMAPPR_RP_OK;
+}
+
+/* ---- §6.4 relay control-session ownership (defense-in-depth) --------------- */
+
+bool remappr_hub_frame_is_handshake(const uint8_t *req, size_t n)
+{
+	/* The relay only ever forwards UNIVERSAL frames: [0xE2][UCH:8][inner].
+	 * A §19 handshake is a plaintext inner AUTH_BEGIN/FINISH; the two sealed
+	 * universal forms put 0xE1 (not 0x60/0x61) at the inner offset, so they are
+	 * excluded for free (a handshake is what establishes the seal). */
+	if (req == NULL || n < 1U + REMAPPR_HUB_UCH_LEN + 1U) {
+		return false;
+	}
+	if (req[0] != REMAPPR_HUB_UNIVERSAL_TAG ||
+	    req[1] != REMAPPR_HUB_UCH_VERSION) {
+		return false;
+	}
+
+	uint8_t inner = req[1U + REMAPPR_HUB_UCH_LEN];
+
+	return inner == REMAPPR_HUB_CMD_AUTH_BEGIN ||
+	       inner == REMAPPR_HUB_CMD_AUTH_FINISH;
+}
+
+/* A §6.4 relay lease is live iff a real origin owns it and now_ms has not passed
+ * the deadline (wrap-safe signed compare). */
+static bool ctrl_owner_live(const struct remappr_hub_pipe *pp, uint32_t now_ms)
+{
+	return pp->ctrl_owner != REMAPPR_ORIGIN_NONE &&
+	       (int32_t)(now_ms - pp->ctrl_owner_deadline_ms) < 0;
+}
+
+bool remappr_hub_relay_handshake_blocks(const struct remappr_hub *hub,
+					uint8_t pipe, uint8_t origin,
+					bool is_handshake, uint32_t now_ms)
+{
+	if (hub == NULL || !is_handshake || !pipe_valid(pipe)) {
+		return false;
+	}
+
+	const struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+
+	/* Block a handshake only when a DIFFERENT origin owns a live lease on this
+	 * node — an unclaimed pipe, an expired lease, or the owner re-handshaking
+	 * all pass. */
+	return ctrl_owner_live(pp, now_ms) && pp->ctrl_owner != origin;
+}
+
+void remappr_hub_relay_owner_after(struct remappr_hub *hub, uint8_t pipe,
+				   uint8_t origin, bool is_handshake,
+				   uint32_t now_ms)
+{
+	if (hub == NULL || !pipe_valid(pipe) || origin == REMAPPR_ORIGIN_NONE) {
+		return;
+	}
+
+	struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+
+	/* A handshake from the owning/unclaimed/expired origin claims the node; a
+	 * non-handshake never claims (a foreign sealed verb just fails at the node
+	 * AEAD). The owner's own traffic refreshes the lease so it never lapses
+	 * mid-session. */
+	if (is_handshake && (!ctrl_owner_live(pp, now_ms) ||
+			     pp->ctrl_owner == origin)) {
+		pp->ctrl_owner = origin;
+	}
+	if (pp->ctrl_owner == origin) {
+		pp->ctrl_owner_deadline_ms = now_ms + REMAPPR_HUB_CTRL_OWNER_TTL_MS;
+	}
 }
 
 /* ==========================================================================

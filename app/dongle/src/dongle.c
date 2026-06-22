@@ -404,19 +404,34 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 
 /* Inject a host frame as a CTRL downlink to a node (target_node != 0, §6.2).
  *
- * §6.4 owner isolation: the dongle is a dumb relay — it forwards the verbatim
- * 0xE2 frame (sealed end-to-end app<->node when mutating) and holds no auth
- * session for it, so there is no owner token to "present" on this single-hop
- * wire (the CTRL payload is the 0xE2 frame byte-for-byte, no room for a relay
- * header, §6.2). Concurrent through-dongle sessions stay independent for free:
- * each (origin_transport, target_node) is a distinct X25519 session at the node,
- * and the reply correlation is keyed on exactly that pair + request_id (the
- * pending table). The node presents one stable CTRL_OWNER_RADIO to its own owner
- * guard, which is correct because it sees exactly one host-via-dongle session. */
+ * §6.4 owner isolation: the dongle forwards the verbatim 0xE2 frame (sealed
+ * end-to-end app<->node when mutating) and holds no auth session for it — the
+ * CTRL payload is the 0xE2 frame byte-for-byte, no room for a relay header. The
+ * relay owner is therefore a RELAY-LOCAL lease keyed on (origin_transport,
+ * target_node) (target_node maps 1:1 to a pipe), never serialized: a handshake
+ * from a DIFFERENT origin to a node whose relayed session is live is refused
+ * here (ERR_AUTH) so it cannot reach the node and reset the established host's
+ * session. This is DEFENSE-IN-DEPTH — the node also enforces single-active-
+ * connection end-to-end (a BEGIN no longer drops a live session before the bond
+ * gate, §19). With one host transport (USB) the guard is inert today; it gates
+ * once a second origin (BLE-via-dongle) exists. Reply correlation stays keyed on
+ * (origin, target_node, request_id) in the pending table. */
 static void relay_to_node(const uint8_t *req, int n,
 			  const struct remappr_dongle_route_out *d)
 {
 	struct remappr_hub_out out;
+	uint32_t now = k_uptime_get_32();
+	bool is_handshake = remappr_hub_frame_is_handshake(req, (size_t)n);
+
+	if (remappr_hub_relay_handshake_blocks(&hub, d->pipe, REMAPPR_ORIGIN_USB,
+					       is_handshake, now)) {
+		/* A different origin owns this node's live relayed session: refuse the
+		 * barge-in handshake at the relay (do NOT forward / touch the node). */
+		host_send_reply(d->ns, d->request_id, d->target_node, 0, 0,
+				REMAPPR_CTRL_ERR_AUTH, NULL, 0);
+		return;
+	}
+
 	int act = remappr_hub_tx_control(&hub, d->pipe, req, (size_t)n, &out);
 
 	if (act != REMAPPR_HUB_ACT_TX) {
@@ -432,10 +447,15 @@ static void relay_to_node(const uint8_t *req, int n,
 	 * fire-and-forget, no reply expected). A full table -> immediate ERR_STATE. */
 	if (remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, d->target_node,
 				    d->request_id, d->ns,
-				    k_uptime_get_32()) == REMAPPR_RP_ENOSPC) {
+				    now) == REMAPPR_RP_ENOSPC) {
 		host_send_reply(d->ns, d->request_id, d->target_node, 0, 0,
 				REMAPPR_CTRL_ERR_STATE, NULL, 0);
+		return;
 	}
+
+	/* Claim/refresh the (origin, node) relay lease now the frame is forwarded. */
+	remappr_hub_relay_owner_after(&hub, d->pipe, REMAPPR_ORIGIN_USB,
+				      is_handshake, now);
 }
 
 /* A host control frame arrived on the vendor-HID interface (RUCP §6.2 step 1). */

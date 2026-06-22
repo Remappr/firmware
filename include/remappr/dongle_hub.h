@@ -117,15 +117,25 @@ struct remappr_hub_pipe {
 	bool     kbd_any;
 	/* Beacon ACK bookkeeping: traffic seen since the last beacon. */
 	bool     acked;
+	/* §6.4 relay control-session ownership (per (origin_transport, target_node);
+	 * target_node maps 1:1 to a pipe). The host-via-dongle control owner of this
+	 * node — REMAPPR_ORIGIN_NONE when unclaimed. A relay-local lease, never on the
+	 * wire and not the request_id; a backstop guard, the node enforces end-to-end. */
+	uint8_t  ctrl_owner;
+	uint32_t ctrl_owner_deadline_ms;
 };
 
 /* ---- RUCP relay (§6) ------------------------------------------------------- */
 
 /** Which host transport a relayed control request originated on, so the async
- *  node reply is routed back to the right link. */
+ *  node reply is routed back to the right link. REMAPPR_ORIGIN_NONE is the
+ *  unclaimed sentinel for the §6.4 relay owner (NOT a real transport — and it
+ *  must NOT be 0, which is a valid origin: a zero-init pipe would falsely read
+ *  as USB-owned). */
 enum remappr_origin_transport {
 	REMAPPR_ORIGIN_USB = 0,
 	REMAPPR_ORIGIN_BLE = 1,
+	REMAPPR_ORIGIN_NONE = 0xFF,
 };
 
 /** Pipelining depth == GET_LIMITS.max_outstanding_requests (RUCP §4.2/§12 Q1). */
@@ -262,11 +272,21 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
  * target_node(2 LE)|reserved(2). Frame offsets below include the 0xE2 tag. */
 #define REMAPPR_HUB_UNIVERSAL_TAG    0xE2U
 #define REMAPPR_HUB_UCH_LEN          8U
+#define REMAPPR_HUB_UCH_VERSION      2U    /**< == REMAPPR_UCH_VERSION (control.h) */
 #define REMAPPR_HUB_F_NS             2U    /**< frame[2] = UCH namespace      */
 #define REMAPPR_HUB_F_REQUEST_ID     4U    /**< frame[4] = UCH request_id     */
 #define REMAPPR_HUB_F_TARGET         5U    /**< frame[5..6] = UCH target LE   */
 #define REMAPPR_HUB_REQUEST_ID_NONE  0xFFU /**< fire-and-forget sentinel      */
 #define REMAPPR_HUB_RELAY_TIMEOUT_MS 1000U /**< §10 / §12 Q4 host-side expiry */
+/* §19 handshake verbs (== REMAPPR_CMD_CONTROL_AUTH_BEGIN/FINISH, control.h) —
+ * mirrored so the relay can peek a universal handshake without linking the
+ * control core (which pulls in config_store etc.). */
+#define REMAPPR_HUB_CMD_AUTH_BEGIN   0x60U
+#define REMAPPR_HUB_CMD_AUTH_FINISH  0x61U
+/* §6.4 relay-owner lease: the dongle cannot observe the end-to-end app<->node
+ * session closing, so ownership is leased (refreshed on each forward from the
+ * owner) and auto-frees an abandoned node. >> the 1 s relay request timeout. */
+#define REMAPPR_HUB_CTRL_OWNER_TTL_MS 10000U
 /** DONGLE-namespace node record (§5.9): u16 short_id | u8 personality | u8 pipe
  *  | u8 flags | u8 hop_count | i8 rssi | 6B device_id_tail. */
 #define REMAPPR_DONGLE_NS_NODE_REC   13U
@@ -313,6 +333,37 @@ int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
  */
 int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
 			    size_t len, uint8_t pipe, uint8_t *out_origin);
+
+/**
+ * §6.4 relay owner guard. True iff a relayed UNIVERSAL frame is a §19 handshake
+ * (AUTH_BEGIN/FINISH) — i.e. [0xE2][UCH ver=2][inner 0x60/0x61]. The two sealed
+ * universal forms are excluded by construction (a handshake is never sealed).
+ * Pure; mirrors remappr_ctrl_frame_is_handshake for the relay's universal-only
+ * view, so the dongle agrees with the node without linking the control core.
+ */
+bool remappr_hub_frame_is_handshake(const uint8_t *req, size_t n);
+
+/**
+ * §6.4 relay single-active-connection guard (defense-in-depth — the node also
+ * enforces this end-to-end). True iff @p is_handshake and @p pipe's relayed
+ * control session is currently owned (lease unexpired) by an origin OTHER than
+ * @p origin: forward such a handshake would let a different host barge into a
+ * live session. An unclaimed pipe, an expired lease, or a handshake from the
+ * owning origin never blocks. Pure.
+ */
+bool remappr_hub_relay_handshake_blocks(const struct remappr_hub *hub,
+					uint8_t pipe, uint8_t origin,
+					bool is_handshake, uint32_t now_ms);
+
+/**
+ * Update @p pipe's relay owner AFTER forwarding a frame from @p origin: a
+ * handshake from the owning/unclaimed/expired origin claims the node; the
+ * owner's traffic (handshake or sealed) refreshes its lease. A non-handshake to
+ * an unowned pipe never claims. Pure (call only when the frame was forwarded).
+ */
+void remappr_hub_relay_owner_after(struct remappr_hub *hub, uint8_t pipe,
+				   uint8_t origin, bool is_handshake,
+				   uint32_t now_ms);
 
 /**
  * Sweep expired pending entries (deadline <= @p now_ms), clearing each and

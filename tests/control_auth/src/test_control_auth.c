@@ -415,4 +415,86 @@ ZTEST(control_auth, test_tx_counter_overflow_refused)
 	teardown_host(&h);
 }
 
+/* §19 single-active-connection / DoS: a BEGIN against a LIVE session must NOT
+ * tear it down before the new host authenticates at FINISH. A foreign BEGIN —
+ * and a foreign FINISH that fails the bond gate — must leave the established
+ * host's session fully intact (it was the BEGIN-resets-before-bond-check DoS). */
+ZTEST(control_auth, test_begin_preserves_live_session_until_authenticated)
+{
+	struct host h; /* the legitimate, bonded host */
+	struct host f; /* a foreign attacker */
+	struct remappr_control_auth dev = {0};
+	uint8_t dev_pub[PK];
+	uint8_t cmd[4] = {0x11, 0x22, 0x33, 0x44};
+	uint8_t env[4 + 4 + TAG];
+	uint8_t got[4];
+	size_t got_len = 0;
+	size_t env_len;
+
+	host_make(&h);
+	host_make(&f);
+
+	/* Establish the legit session, bond-enforced to h, and prove a round-trip. */
+	zassert_equal(remappr_control_auth_begin(&dev, dev_pub, sizeof(dev_pub)),
+		      (int)PK);
+	host_derive(&h, h.id, dev_pub);
+	zassert_equal(remappr_control_auth_finish(&dev, h.pub, h.pub),
+		      REMAPPR_CTRL_AUTH_OK);
+	zassert_true(remappr_control_auth_established(&dev));
+
+	env_len = host_seal(&h, cmd, sizeof(cmd), env, sizeof(env)); /* ctr 0 */
+	zassert_equal(remappr_control_auth_open(&dev, env, env_len, got,
+						sizeof(got), &got_len),
+		      REMAPPR_CTRL_AUTH_OK);
+	zassert_mem_equal(got, cmd, sizeof(cmd));
+
+	/* ATTACK 1 — a foreign BEGIN must STAGE, not reset: the live session stays
+	 * established and h's traffic keeps flowing. */
+	uint8_t foreign_pub[PK];
+
+	zassert_equal(remappr_control_auth_begin(&dev, foreign_pub,
+						 sizeof(foreign_pub)),
+		      (int)PK);
+	zassert_true(remappr_control_auth_established(&dev),
+		     "foreign BEGIN dropped the live session");
+
+	env_len = host_seal(&h, cmd, sizeof(cmd), env, sizeof(env)); /* ctr 1 */
+	zassert_equal(remappr_control_auth_open(&dev, env, env_len, got,
+						sizeof(got), &got_len),
+		      REMAPPR_CTRL_AUTH_OK, "live session broke after a foreign BEGIN");
+
+	/* ATTACK 2 — the foreign FINISH presents f's key, but the bond enforces h,
+	 * so EAUTH and the established session is still h's (DoS averted). */
+	zassert_equal(remappr_control_auth_finish(&dev, f.pub, h.pub),
+		      REMAPPR_CTRL_AUTH_EAUTH);
+	zassert_true(remappr_control_auth_established(&dev),
+		     "foreign FINISH dropped the live session");
+	zassert_mem_equal(remappr_control_auth_peer_pub(&dev), h.pub, PK,
+			  "session owner changed after a failed foreign FINISH");
+
+	env_len = host_seal(&h, cmd, sizeof(cmd), env, sizeof(env)); /* ctr 2 */
+	zassert_equal(remappr_control_auth_open(&dev, env, env_len, got,
+						sizeof(got), &got_len),
+		      REMAPPR_CTRL_AUTH_OK, "DoS: live session lost to a foreign FINISH");
+
+	/* LEGIT REKEY — h re-handshakes; the new session commits and resets the
+	 * counters (the staged pub is what h must derive over). */
+	zassert_equal(remappr_control_auth_begin(&dev, dev_pub, sizeof(dev_pub)),
+		      (int)PK);
+	host_derive(&h, h.id, dev_pub); /* fresh h.session, h.tx = 0 */
+	zassert_equal(remappr_control_auth_finish(&dev, h.pub, h.pub),
+		      REMAPPR_CTRL_AUTH_OK);
+	zassert_true(remappr_control_auth_established(&dev));
+
+	env_len = host_seal(&h, cmd, sizeof(cmd), env, sizeof(env)); /* ctr 0 */
+	zassert_equal(remappr_control_auth_open(&dev, env, env_len, got,
+						sizeof(got), &got_len),
+		      REMAPPR_CTRL_AUTH_OK, "rekey session does not work");
+	zassert_mem_equal(got, cmd, sizeof(cmd));
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+	teardown_host(&f);
+}
+
 ZTEST_SUITE(control_auth, NULL, NULL, NULL, NULL, NULL);
