@@ -81,3 +81,20 @@
 		col-size = <4>;
 	};
 };
+
+/* Widen the default keymap + layout to this board's 14-key matrix (reading
+ * order 1 2 3 / Q W E / A S D F / Z X C V), then the onboard USER button.
+ * Re-opens the base &remappr_keymap so position + layout track the matrix
+ * above. key-x/key-y are 1/100 key-unit, key-rot is 1/100 degree. */
+&remappr_keymap {
+	input-codes = <
+		INPUT_KEY_1 INPUT_KEY_2 INPUT_KEY_3
+		INPUT_KEY_Q INPUT_KEY_W INPUT_KEY_E
+		INPUT_KEY_A INPUT_KEY_S INPUT_KEY_D INPUT_KEY_F
+		INPUT_KEY_Z INPUT_KEY_X INPUT_KEY_C INPUT_KEY_V
+		INPUT_KEY_0
+	>;
+	key-x   = < 0 100 200    0 100 200    0 100 200 300    0 100 200 300   450 >;
+	key-y   = < 0   0   0  100 100 100  200 200 200 200  300 300 300 300     0 >;
+	key-rot = < 0   0   0    0   0   0    0   0   0   0    0   0   0   0     0 >;
+};

@@ -1,0 +1,40 @@
+# Remappr default keymap + physical key layout (universal-config mandate).
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Default keymap and physical key layout for a keyboard personality. THE single
+  source (this overlay now, the JSON->RMBC config blob later) for what each
+  engine position is and where it sits, so no key / position / rotation data
+  lives in firmware C. Four equal-length arrays, indexed by engine position:
+
+    input-codes  the Zephyr input event code (INPUT_KEY_*) that drives the
+                 position. The no-config (plan section 24) default behaviour is
+                 derived from it with input_to_hid_code() so each key types its
+                 own label; a stored config / the app remaps behaviour later.
+    key-x/key-y  visual centre of the key in 1/100 key-unit (100 = 1.0u), so the
+                 remappr app can render the physical layout when the node
+                 connects.
+    key-rot      key rotation in 1/100 degree, 0..35999, per position.
+
+  All four arrays must have the same length (one element per engine position);
+  the firmware build asserts this.
+
+compatible: "remappr,keymap"
+
+properties:
+  input-codes:
+    type: array
+    required: true
+    description: INPUT_KEY_* code per engine position (defines the position count).
+  key-x:
+    type: array
+    required: true
+    description: Key-centre X in 1/100 key-unit, one per position.
+  key-y:
+    type: array
+    required: true
+    description: Key-centre Y in 1/100 key-unit, one per position.
+  key-rot:
+    type: array
+    required: true
+    description: Key rotation in 1/100 degree (0..35999), one per position.
