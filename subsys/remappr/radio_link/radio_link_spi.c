@@ -114,6 +114,19 @@ static int send_locked(uint8_t type, uint8_t flags, const uint8_t *pl, size_t le
 	return err;
 }
 
+/* Re-issue the §14 mode-select + version handshake. Idempotent: the
+ * coprocessor's VERSION reply sets link_negotiated from the rx thread. Used by
+ * both the initial bring-up burst and the rx-thread retry. */
+static void send_mode_version(void)
+{
+	const uint8_t mode = REMAPPR_SPI_LINK_MODE_2G4;
+	const uint8_t vpl[4] = {REMAPPR_SPI_LINK_VERSION_MIN,
+				REMAPPR_SPI_LINK_VERSION_MAX, 0, 0};
+
+	(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0, &mode, 1);
+	(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
+}
+
 /* ---- uplink input path (remappr/radio.h) ------------------------------------- */
 
 /*
@@ -360,6 +373,7 @@ static void rx_thread_fn(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 
 	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	uint32_t idle_polls = 0; /* consecutive idle timeouts, for handshake retry */
 
 	while (true) {
 		/* Wait for the edge ISR for low latency, but time out and re-poll
@@ -367,7 +381,7 @@ static void rx_thread_fn(void *a, void *b, void *c)
 		 * missed — e.g. the coprocessor already had DATA_READY asserted
 		 * before we armed the interrupt (no reset sync), which otherwise
 		 * wedges the whole reply path on an edge that never comes. */
-		(void)k_sem_take(&data_ready_sem, K_MSEC(20));
+		int got = k_sem_take(&data_ready_sem, K_MSEC(20));
 
 		/* Drain every frame the coprocessor has staged while the line
 		 * stays asserted. */
@@ -389,6 +403,18 @@ static void rx_thread_fn(void *a, void *b, void *c)
 				break; /* nothing staged after all */
 			}
 			handle_frame(&f);
+		}
+
+		/* Keep nudging the version handshake until the coprocessor answers.
+		 * The init burst gives up after ~1 s, but the coprocessor can take
+		 * several seconds to boot and cold-sync to the dongle after we pulse
+		 * its reset; without this the link stayed down until the coprocessor
+		 * happened to speak first (~48 s observed on the bench). Re-send on
+		 * idle timeouts at a ~240 ms cadence while still unnegotiated. */
+		if (atomic_get(&link_negotiated)) {
+			idle_polls = 0;
+		} else if (got != 0 && (++idle_polls % 12) == 0) {
+			send_mode_version();
 		}
 	}
 }
@@ -441,33 +467,23 @@ int remappr_radio_init(void)
 			K_NO_WAIT);
 	k_thread_name_set(&rx_thread, "remappr_radio_spi");
 
-	/* Select the 2.4 GHz personality, advertise our version, then ask the
-	 * coprocessor to resume its session (it re-keys from the stored LTK). */
-	{
-		struct remappr_spi_link_version v = {
-			.min = REMAPPR_SPI_LINK_VERSION_MIN,
-			.max = REMAPPR_SPI_LINK_VERSION_MAX,
-		};
-		uint8_t vpl[4] = {v.min, v.max, 0, 0};
-
-		/* The coprocessor may still be booting when we first reach out, and
-		 * its SPIS silently drops any frame it is not yet armed for. Re-send
-		 * the mode select + version until it answers (its VERSION reply sets
-		 * link_negotiated from the rx thread) so bring-up does not hinge on a
-		 * boot-timing race or leave the link wedged after one missed frame. */
-		for (int i = 0; i < 40 && !atomic_get(&link_negotiated); i++) {
-			(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0,
-					  (const uint8_t[]){REMAPPR_SPI_LINK_MODE_2G4},
-					  1);
-			(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl,
-					  sizeof(vpl));
-			k_msleep(25);
-		}
+	/* Select the 2.4 GHz personality + advertise our version. The coprocessor
+	 * may still be booting when we first reach out, and its SPIS silently drops
+	 * any frame it is not yet armed for, so re-send the mode select + version
+	 * until it answers (its VERSION reply sets link_negotiated from the rx
+	 * thread). This initial fast burst (~1 s at 25 ms) catches a ready
+	 * coprocessor quickly; if it is still booting, the rx thread keeps retrying
+	 * at ~240 ms (see rx_thread_fn), so a slow coprocessor still links up soon
+	 * after it is ready instead of only when it happens to speak first. */
+	for (int i = 0; i < 40 && !atomic_get(&link_negotiated); i++) {
+		send_mode_version();
+		k_msleep(25);
 	}
 
 	if (!atomic_get(&link_negotiated)) {
-		LOG_WRN("Coprocessor did not negotiate the SPI link v2 "
-			"(check SCK/MOSI/CS wiring or coprocessor power)");
+		LOG_WRN("Coprocessor not ready after the initial handshake burst; the "
+			"rx thread will keep retrying (check SCK/MOSI/CS wiring or "
+			"coprocessor power if the link never connects)");
 		return 0;
 	}
 
