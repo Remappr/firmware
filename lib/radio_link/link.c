@@ -212,6 +212,11 @@ enum remappr_link_state remappr_link_state_get(const struct remappr_link *link)
 	return link->state;
 }
 
+uint16_t remappr_link_self_short_id(const struct remappr_link *link)
+{
+	return (link != NULL && link->bonded) ? link->bond.short_id : 0U;
+}
+
 int remappr_link_pair_start(struct remappr_link *link, bool arm)
 {
 	if (link == NULL || link->bonded) {
@@ -315,6 +320,11 @@ static int rx_handshake(struct remappr_link *link, const uint8_t *payload,
 		link->bond.version = link->pair.version;
 		link->bond.device_type = link->cfg.device_type;
 		link->bond.link = link->pair.link;
+		/* Learn our own RUCP §6 short relay address. The pairing wire is
+		 * frozen and carries no short-id, but for a direct dongle bond the
+		 * dongle assigns short_id == pipe (dongle_hub bond accept), so the
+		 * assigned pipe IS our short-id. Persisted with the bond. */
+		link->bond.short_id = link->pair.link.pipe;
 		memcpy(link->bond.ltk, link->pair.ltk, REMAPPR_RADIO_LTK_LEN);
 		link->bonded = true;
 		link->want_pair = false;

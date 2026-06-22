@@ -255,6 +255,15 @@ bool remappr_radio_ready(void)
 	return atomic_get(&link_ready) != 0;
 }
 
+uint16_t remappr_radio_self_short_id(void)
+{
+	/* Split tier (§14): the coprocessor owns the bond and link identity;
+	 * the current SPI link v2 protocol exposes no verb to read it back, so
+	 * the main MCU cannot learn its own short-id. Report 0 (unassigned).
+	 * If a future link-v2 verb surfaces it, cache + return it here. */
+	return 0U;
+}
+
 /* ---- downlink dispatch (coprocessor -> main) --------------------------------- */
 
 static void handle_frame(const struct remappr_spi_link_frame *f)

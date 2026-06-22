@@ -19,6 +19,8 @@
 
 #include <remappr/radio_phy.h>
 
+#include "bond_codec.h" /* BOND_BLOB_LEN[_V1] + bond_encode/bond_decode */
+
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -28,9 +30,7 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_radio_link, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL);
 
-#define BOND_KEY      "remappr/dev/bond"
-#define BOND_BLOB_LEN (2U + 1U + 1U + REMAPPR_PAIR_ADDR_LEN + 1U + \
-		       REMAPPR_RADIO_LTK_LEN)
+#define BOND_KEY      "remappr/dev/bond" /* blob schema: see bond_codec.h */
 
 /* ---- event plumbing (IRQ + app threads -> service thread) ------------------- */
 
@@ -70,6 +70,11 @@ K_MSGQ_DEFINE(ctrl_rx_q, sizeof(struct ctrl_frame), 4, 4);
 
 static struct remappr_link link; /* service-thread-owned */
 static atomic_t link_ready;
+/* Cross-thread snapshot of our own RUCP §6 short-id. The service thread owns
+ * `link`; the control path (§19 handshake, another thread) must not read its
+ * bond directly, so we mirror the value here whenever the bond changes —
+ * exactly as link_ready mirrors the link state. 0 = unbonded/unassigned. */
+static atomic_t self_short_id;
 
 /* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
 static struct remappr_kbd_state kbd_state;
@@ -89,32 +94,8 @@ static void backend_rx(const uint8_t *data, uint8_t len)
 }
 
 /* ---- bond persistence (§17 key storage at rest) ------------------------------ */
-
-static void bond_encode(const struct remappr_link_bond *b,
-			uint8_t blob[BOND_BLOB_LEN])
-{
-	blob[0] = (uint8_t)(b->version & 0xFFU);
-	blob[1] = (uint8_t)(b->version >> 8);
-	blob[2] = b->device_type;
-	blob[3] = b->link.pipe;
-	memcpy(&blob[4], b->link.addr_base, REMAPPR_PAIR_ADDR_LEN);
-	blob[4 + REMAPPR_PAIR_ADDR_LEN] = b->link.addr_prefix;
-	memcpy(&blob[5 + REMAPPR_PAIR_ADDR_LEN], b->ltk,
-	       REMAPPR_RADIO_LTK_LEN);
-}
-
-static void bond_decode(const uint8_t blob[BOND_BLOB_LEN],
-			struct remappr_link_bond *b)
-{
-	memset(b, 0, sizeof(*b));
-	b->version = (uint16_t)blob[0] | ((uint16_t)blob[1] << 8);
-	b->device_type = blob[2];
-	b->link.pipe = blob[3];
-	memcpy(b->link.addr_base, &blob[4], REMAPPR_PAIR_ADDR_LEN);
-	b->link.addr_prefix = blob[4 + REMAPPR_PAIR_ADDR_LEN];
-	memcpy(b->ltk, &blob[5 + REMAPPR_PAIR_ADDR_LEN],
-	       REMAPPR_RADIO_LTK_LEN);
-}
+/* The blob codec (bond_encode/bond_decode) lives in bond_codec.h so it stays
+ * pure and unit-testable on native_sim; this file owns the NVS glue. */
 
 struct bond_load_ctx {
 	struct remappr_link_bond *bond;
@@ -127,13 +108,15 @@ static int bond_load_cb(const char *key, size_t len,
 	struct bond_load_ctx *ctx = param;
 	uint8_t blob[BOND_BLOB_LEN];
 
-	if (key == NULL || strcmp(key, "bond") != 0 || len != sizeof(blob)) {
+	/* Accept v2 (with short_id) and the older v1 blob (without it). */
+	if (key == NULL || strcmp(key, "bond") != 0 ||
+	    (len != BOND_BLOB_LEN && len != BOND_BLOB_LEN_V1)) {
 		return 0;
 	}
-	if (read_cb(cb_arg, blob, sizeof(blob)) != (ssize_t)sizeof(blob)) {
+	if (read_cb(cb_arg, blob, len) != (ssize_t)len) {
 		return 0;
 	}
-	bond_decode(blob, ctx->bond);
+	bond_decode(blob, len, ctx->bond);
 	ctx->found = true;
 	return 0;
 }
@@ -185,6 +168,8 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		if (err) {
 			LOG_ERR("Bond address program failed (%d)", err);
 		}
+		/* Publish our own short-id for cross-thread readers (§19). */
+		atomic_set(&self_short_id, out->bond.short_id);
 		LOG_INF("Paired (pipe %u, proto v%u)", out->bond.link.pipe,
 			out->bond.version);
 	}
@@ -345,6 +330,9 @@ int remappr_radio_init(void)
 		LOG_ERR("Link core init failed (%d)", err);
 		return -EIO;
 	}
+	/* Seed the cross-thread snapshot from the persisted bond (0 if unpaired)
+	 * before the service thread starts. */
+	atomic_set(&self_short_id, remappr_link_self_short_id(&link));
 
 	if (!ctx.found && IS_ENABLED(CONFIG_REMAPPR_RADIO_AUTOPAIR)) {
 		(void)remappr_link_pair_start(&link, true);
@@ -373,6 +361,12 @@ int remappr_radio_init(void)
 bool remappr_radio_ready(void)
 {
 	return atomic_get(&link_ready) != 0;
+}
+
+uint16_t remappr_radio_self_short_id(void)
+{
+	/* Snapshot, not a live `link` read: the service thread owns the bond. */
+	return (uint16_t)atomic_get(&self_short_id);
 }
 
 static int queue_evt(const struct evt *e)

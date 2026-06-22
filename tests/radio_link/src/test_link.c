@@ -315,6 +315,12 @@ static void pair_to_linked(struct air *a, uint8_t device_type)
 	zassert_mem_equal(a->hub_bond.ltk, a->dev_bond.ltk,
 			  REMAPPR_RADIO_LTK_LEN);
 	zassert_equal(a->dev_bond.version, 1);
+	/* The node learned its own RUCP §6 short-id at pairing: it equals the
+	 * assigned pipe and matches the dongle's assignment (no wire field). */
+	zassert_equal(remappr_link_self_short_id(&a->link),
+		      a->dev_bond.link.pipe);
+	zassert_equal(remappr_link_self_short_id(&a->link),
+		      a->hub_bond.short_id);
 }
 
 /* ---- tests -------------------------------------------------------------------- */
@@ -363,6 +369,40 @@ ZTEST(radio_link, test_resume_from_bond)
 		      REMAPPR_LINK_SEARCHING);
 
 	run_until_linked(&a, SCAN_PERIODS);
+	air_teardown(&a);
+}
+
+/* The node learns and persists its own RUCP §6 short relay address (#4
+ * prerequisite): 0 while unbonded, == the dongle-assigned pipe after pairing,
+ * and retained across a reboot from the stored bond. */
+ZTEST(radio_link, test_self_short_id)
+{
+	struct air a;
+
+	/* Factory-new, unbonded: no address assigned yet. */
+	air_init(&a, 0, NULL, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_self_short_id(&a.link), 0U,
+		      "unbonded node must report short-id 0");
+	zassert_equal(remappr_link_self_short_id(NULL), 0U);
+	air_teardown(&a);
+
+	/* After pairing: a valid 1..7 short-id, equal to the dongle's. */
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint16_t sid = remappr_link_self_short_id(&a.link);
+
+	zassert_between_inclusive(sid, REMAPPR_RADIO_PIPE_FIRST, 7U,
+				  "short-id must be a valid 1..7 pipe");
+	zassert_equal(sid, a.hub_bond.short_id);
+
+	/* Persisted: reboot from the stored bond and the address is retained. */
+	struct remappr_link_bond dev_bond = a.dev_bond;
+	struct remappr_hub_bond hub_bond = a.hub_bond;
+
+	air_teardown(&a);
+	air_init(&a, 0x12345678U, &dev_bond, &hub_bond, 1,
+		 REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_self_short_id(&a.link), sid,
+		      "short-id must survive a reboot from the persisted bond");
 	air_teardown(&a);
 }
 
