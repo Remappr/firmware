@@ -106,8 +106,22 @@ struct remappr_link_out {
 /** Handshake retry default: re-send REQ after this many beacon periods
  *  without the expected response. */
 #define REMAPPR_LINK_RETRY_PERIODS_DEFAULT  10U
-/** Channel-scan dwell while unsynced: periods spent per channel. */
-#define REMAPPR_LINK_SCAN_DWELL_PERIODS     2U
+/*
+ * §15 cold-scan dwell while unsynced: hold each candidate channel for at least
+ * one full §16 hop cycle (REMAPPR_RADIO_HOP_MAX channels x
+ * REMAPPR_RADIO_HOP_PERIODS periods) plus one dwell of margin.
+ *
+ * The dongle decimates its beacon to ONCE per HOP_PERIODS-period dwell (it TXes
+ * at the dwell's first period, then just holds the channel in PRX), so any
+ * given channel carries a beacon only once per full hop cycle. A short dwell
+ * almost never overlaps that brief per-channel instant, so a factory-new device
+ * sweeps the band forever without ever hearing the hopping dongle (HW-confirmed:
+ * a 2-period / 16 ms dwell never rendezvouses against the ~512 ms hop cycle).
+ * Holding each channel for a full cycle GUARANTEES the dongle hops onto it and
+ * beacons while we are still listening.
+ */
+#define REMAPPR_LINK_SCAN_DWELL_PERIODS \
+	((REMAPPR_RADIO_HOP_MAX + 1U) * REMAPPR_RADIO_HOP_PERIODS)
 /** Consumer/system full-state repeat default (mirrors kbd k, §15). */
 #define REMAPPR_LINK_INPUT_REPEATS_DEFAULT  3U
 
