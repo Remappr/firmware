@@ -76,6 +76,13 @@ struct remappr_link_bond {
 	uint8_t  device_type;          /**< enum remappr_radio_device_type */
 	struct remappr_pair_link link; /**< pipe + ESB address assignment */
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
+	/** RUCP §6 self relay address. The dongle assigns it at bond time and,
+	 *  for a node bonded directly to the dongle, it equals link.pipe (a
+	 *  stable 1..7 address — see dongle_hub bond accept). The pairing wire
+	 *  is frozen and does NOT carry it, so the node derives it from the
+	 *  assigned pipe; the field persists it so a future control-plane
+	 *  reassignment (short_id != pipe) survives a reboot. 0 = unassigned. */
+	uint16_t short_id;
 };
 
 /** Out-parameters for one call. Valid per the returned action bits. */
@@ -187,6 +194,14 @@ void remappr_link_reset(struct remappr_link *link);
 
 /** Current state (for LEDs/logs after REMAPPR_LINK_ACT_STATE). */
 enum remappr_link_state remappr_link_state_get(const struct remappr_link *link);
+
+/**
+ * This node's own RUCP §6 short relay address, learned at pairing (== the
+ * dongle-assigned pipe for a direct bond) and persisted in the bond. Used to
+ * AEAD-bind our identity in the §19 control handshake transcript (#4). @return
+ * the short-id, or 0 if unbonded / unassigned.
+ */
+uint16_t remappr_link_self_short_id(const struct remappr_link *link);
 
 /* ==========================================================================
  * Pairing window (§17 — the glue's button policy arms it)

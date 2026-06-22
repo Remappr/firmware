@@ -41,6 +41,11 @@ int remappr_radio_init(void);
 /** @return true while the link is up (session established — input flows). */
 bool remappr_radio_ready(void);
 
+/** This node's own RUCP §6 short relay address (the dongle-assigned pipe for a
+ *  direct bond), learned at pairing and persisted. @return the short-id, or 0
+ *  if unbonded / unassigned. */
+uint16_t remappr_radio_self_short_id(void);
+
 /** Arm/disarm pairing on an unbonded device (overrides AUTOPAIR policy). */
 int remappr_radio_pair(bool arm);
 
