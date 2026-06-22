@@ -226,6 +226,18 @@ int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 			   struct remappr_link_out *out);
 
 /**
+ * Report that a bonded-pipe uplink was HW-ACKed by the dongle at @p now_us: the
+ * dongle's PRX heard us this instant, the same reachability fact a beacon
+ * carries. Refreshes beacon supervision (§15) so a burst of own-TX — each a
+ * full ESB PTX<->PRX flip that deafens our PRX to the dongle's beacons — cannot
+ * trip beacon-loss while the link is healthy. Gated on LINKED+synced: it only
+ * EXTENDS an already-live supervision window, never fabricates sync; a dead
+ * dongle never ACKs, so loss still trips at the unchanged beacon_loss_us
+ * deadline. No actions emitted; a no-op for a NULL or non-LINKED link.
+ */
+void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us);
+
+/**
  * Advance time and emit due work: at most ONE transmission (the §15 slot
  * discipline — handshake frames in the contention slot, input frames in our
  * class slot), plus listen-channel/scan/supervision bookkeeping. Call at the

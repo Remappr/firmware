@@ -118,10 +118,19 @@ static int mock_dev_tx(uint8_t pipe, uint8_t channel, const uint8_t *buf,
 	mock_last_uplink.len = (uint8_t)len;
 	memcpy(mock_last_uplink.data, buf, len);
 
-	if (hub_rx != NULL && hub_channel == (int)channel) {
+	bool delivered = (hub_rx != NULL && hub_channel == (int)channel);
+
+	if (delivered) {
 		hub_rx(out_pipe, buf, (uint8_t)len);
 	}
-	return 0;
+
+	/* Mirror the ESB tx() return contract (radio_phy.h): the no-ACK pairing
+	 * pipe returns 0; a bonded uplink that reached a listening hub is HW-ACKed
+	 * (REMAPPR_PHY_TX_ACKED), and one that found no listener is -EIO (no ACK). */
+	if (pipe == REMAPPR_RADIO_PIPE_PAIRING) {
+		return 0;
+	}
+	return delivered ? REMAPPR_PHY_TX_ACKED : -EIO;
 }
 
 static int mock_dev_set_bond(const struct remappr_pair_link *link)

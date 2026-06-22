@@ -109,15 +109,24 @@ ZTEST(radio_phy, test_pipe_is_identity_roundtrip)
 	link.addr_prefix = 0x11;
 	zassert_ok(remappr_phy_dev.set_bond(&link), NULL);
 
-	/* Full-size frame on a bonded pipe arrives byte-identical, tagged. */
+	/* Full-size frame on a bonded pipe arrives byte-identical, tagged, and the
+	 * tx() return signals the HW ACK (the dongle PRX heard us) — a positive
+	 * REMAPPR_PHY_TX_ACKED, not 0 (radio_phy.h liveness contract). */
 	uint8_t f[REMAPPR_RADIO_PKT_MAX];
 	for (int i = 0; i < REMAPPR_RADIO_PKT_MAX; i++) {
 		f[i] = (uint8_t)(i * 7 + 1);
 	}
-	zassert_ok(remappr_phy_dev.tx(REMAPPR_RADIO_PIPE_FIRST, 5, f, sizeof(f)), NULL);
+	zassert_equal(remappr_phy_dev.tx(REMAPPR_RADIO_PIPE_FIRST, 5, f, sizeof(f)),
+		      REMAPPR_PHY_TX_ACKED, "bonded TX to a listening hub must HW-ACK");
 	zassert_equal(hub_rx_len, sizeof(f), "len mismatch");
 	zassert_true(hub_rx_pipe != REMAPPR_RADIO_PIPE_PAIRING, "bonded must not be pipe 0");
 	zassert_mem_equal(hub_rx_buf, f, sizeof(f), "payload corrupted");
+
+	/* A bonded uplink that reaches no listener (hub parked elsewhere) gets no
+	 * ACK -> -EIO, never the ACK sentinel. This is the dead-peer signal the
+	 * link core relies on to keep beacon-loss detection honest. */
+	zassert_equal(remappr_phy_dev.tx(REMAPPR_RADIO_PIPE_FIRST, 9, f, sizeof(f)),
+		      -EIO, "bonded TX with no listening hub must report no-ACK");
 }
 
 ZTEST(radio_phy, test_pairing_pipe_and_overcap)

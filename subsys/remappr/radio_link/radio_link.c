@@ -148,6 +148,8 @@ static int bond_store(const struct remappr_link_bond *b)
 
 /* ---- core action fan-out -------------------------------------------------------- */
 
+static uint32_t now_us(void);
+
 static void execute_actions(int acts, const struct remappr_link_out *out)
 {
 	int err;
@@ -159,7 +161,18 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 	if (acts & REMAPPR_LINK_ACT_TX) {
 		err = remappr_phy_dev.tx(out->tx_pipe, out->tx_channel,
 					 out->tx, out->tx_len);
-		if (err) {
+		if (err == REMAPPR_PHY_TX_ACKED) {
+			/* Bonded uplink HW-ACKed: the dongle heard us this instant.
+			 * Feed it back as a liveness proof so beacon supervision
+			 * survives our own-TX deaf windows (§15). The pipe guard
+			 * keeps this correct even if a backend ever ACKs pipe 0. */
+			if (out->tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+				remappr_link_tx_acked(&link, now_us());
+			}
+		} else if (err == -EIO) {
+			/* Sent, no ACK after retransmits: expected/benign on loss. */
+			LOG_DBG("Uplink not ACKed");
+		} else if (err < 0) {
 			LOG_WRN("TX failed (%d)", err);
 		}
 	}

@@ -36,6 +36,9 @@ static uint8_t cur_channel;
 static remappr_phy_rx_cb rx_cb;
 
 static K_SEM_DEFINE(tx_done, 0, 1);
+/* Latched by the TX-completion IRQ, read by esb_dev_tx after tx_done: true iff
+ * the dongle's PRX returned a hardware ACK (bonded-pipe liveness proof). */
+static volatile bool tx_acked;
 
 static void radio_evt_handler(struct esb_evt const *event)
 {
@@ -44,7 +47,11 @@ static void radio_evt_handler(struct esb_evt const *event)
 
 	switch (event->evt_id) {
 	case ESB_EVENT_TX_SUCCESS:
+		tx_acked = true;
+		k_sem_give(&tx_done);
+		break;
 	case ESB_EVENT_TX_FAILED:
+		tx_acked = false;
 		k_sem_give(&tx_done);
 		break;
 	case ESB_EVENT_RX_RECEIVED:
@@ -161,11 +168,18 @@ static int esb_dev_tx(uint8_t pipe, uint8_t channel,
 		return err;
 	}
 
+	bool acked = false;
+
 	k_sem_reset(&tx_done);
+	tx_acked = false;
 	err = esb_write_payload(&payload);
-	if (err == 0 && k_sem_take(&tx_done, K_MSEC(5)) != 0) {
-		LOG_WRN("TX completion timeout");
-		err = -ETIMEDOUT;
+	if (err == 0) {
+		if (k_sem_take(&tx_done, K_MSEC(5)) != 0) {
+			LOG_WRN("TX completion timeout");
+			err = -ETIMEDOUT;
+		} else {
+			acked = tx_acked; /* ordered after the sem give */
+		}
 	}
 
 	int back = radio_configure(ESB_MODE_PRX);
@@ -173,7 +187,21 @@ static int esb_dev_tx(uint8_t pipe, uint8_t channel,
 	if (back == 0) {
 		back = esb_start_rx();
 	}
-	return err ? err : back;
+
+	/* Pairing/beacon pipe is no-ACK: keep the legacy 0-on-success contract. */
+	if (payload.pipe == 0U) {
+		return err ? err : back;
+	}
+	/* Bonded pipe: the HW ACK is a liveness proof the link core uses to hold
+	 * beacon supervision through our own-TX deaf windows (§15). Distinguish
+	 * "sent but no ACK" (-EIO, real loss, benign) from a write/driver error. */
+	if (err) {
+		return err;
+	}
+	if (!acked) {
+		return -EIO;
+	}
+	return back ? back : REMAPPR_PHY_TX_ACKED;
 }
 
 static int esb_dev_set_bond(const struct remappr_pair_link *link)

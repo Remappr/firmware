@@ -58,6 +58,14 @@ struct air {
 	bool beacons_jammed;   /* simulate total RF loss */
 	bool drop_uplink;      /* eat the next device->hub frame */
 
+	/* Own-TX RX deafness model (§15/§16): on real ESB every uplink flips the
+	 * radio to PTX (a full esb_disable/esb_init) which deafens the device's PRX
+	 * to the dongle's beacons. Modeled at period granularity: if the device
+	 * transmitted during a period it is deaf to the NEXT period's beacon. */
+	bool tx_deaf_model;    /* enable the deafness model (default off) */
+	bool tx_recent;        /* device transmitted in the period just elapsed */
+	bool ack_uplink;       /* a delivered bonded uplink HW-ACKs (liveness feed) */
+
 	uint8_t dev_listen;    /* channel the device receiver is tuned to */
 	bool dev_listening;
 
@@ -168,8 +176,11 @@ static void air_run(struct air *a, uint32_t periods)
 
 		zassert_true(blen > 0);
 
+		/* §16 own-TX deafness: a device that transmitted last period was
+		 * flipping its radio to PTX and misses this period's beacon. */
+		bool deaf = a->tx_deaf_model && a->tx_recent;
 		bool heard = !a->beacons_jammed && a->dev_listening &&
-			     a->dev_listen == ch;
+			     a->dev_listen == ch && !deaf;
 
 		if (heard) {
 			deliver_to_link(a, beacon, (size_t)blen);
@@ -179,6 +190,7 @@ static void air_run(struct air *a, uint32_t periods)
 			}
 		}
 		a->dl_count = 0; /* sent (or lost with the beacon) */
+		a->tx_recent = false; /* re-armed below if the device transmits */
 
 		/* Dongle failsafe rides the beacon cadence (M7.3b glue). */
 		struct remappr_hub_out hout;
@@ -212,12 +224,23 @@ static void air_run(struct air *a, uint32_t periods)
 				zassert_equal(lout.tx_channel, ch,
 					      "TX on channel %u, period uses %u",
 					      lout.tx_channel, ch);
+				/* The radio flipped to PTX -> deaf to the next beacon. */
+				a->tx_recent = true;
 				if (a->drop_uplink) {
 					a->drop_uplink = false;
 				} else {
 					a->uplink_frames++;
 					deliver_to_hub(a, lout.tx_pipe, lout.tx,
 						       lout.tx_len);
+					/* HW-ACK liveness: a bonded uplink that reached a
+					 * live hub refreshes beacon supervision, exactly as
+					 * the real glue does on REMAPPR_PHY_TX_ACKED. A jammed
+					 * (dead) hub cannot ACK, so it never refreshes. */
+					if (a->ack_uplink && !a->beacons_jammed &&
+					    lout.tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+						remappr_link_tx_acked(&a->link,
+								      a->now);
+					}
 				}
 			}
 		}
@@ -665,5 +688,102 @@ ZTEST(radio_link, test_ctrl_rejected_before_link)
 	zassert_equal(remappr_link_send_ctrl(&a.link, frame, sizeof(frame), 0,
 					     &out),
 		      REMAPPR_RP_EINVAL, "outbound CTRL refused before link");
+	air_teardown(&a);
+}
+
+/* ---- RF link-flap: own-TX deafness vs beacon supervision (§15) -------------- */
+
+/* Drive one period of sustained bonded uplink: a changing key forces a fresh
+ * input burst each period (a stand-in for any uplink burst — a control FRAG
+ * reply included), so the device flips its radio to PTX and (under the deafness
+ * model) misses the next beacon. */
+static void drive_uplink_period(struct air *a, uint32_t p)
+{
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[1] = (p & 1U) ? 0x10 : 0x20; /* alternate -> a change every period */
+	(void)remappr_link_input_kbd(&a->link, nkro);
+	air_run(a, 1);
+}
+
+/* Without the ACK-liveness refresh, a sustained uplink burst that shadows the
+ * beacons (own-TX deafness) starves beacon supervision and flaps the link —
+ * the HW symptom that blocks relayed multi-leg control. */
+ZTEST(radio_link, test_tx_deafness_flaps_without_ack)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = false; /* model the pre-fix glue: the TX result is discarded */
+
+	bool flapped = false;
+
+	for (uint32_t p = 0; p < 24U; p++) { /* > 128 ms of shadowed beacons */
+		drive_uplink_period(&a, p);
+		if (remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
+			flapped = true;
+		}
+	}
+	zassert_true(flapped,
+		     "own-TX deafness must flap the link without ACK refresh");
+	air_teardown(&a);
+}
+
+/* With the ACK-liveness refresh (the fix), the very uplinks that shadow the
+ * beacons are HW-ACKed by the dongle, holding supervision open: no flap, and
+ * input keeps flowing — even though the device hears NO beacons. */
+ZTEST(radio_link, test_tx_deafness_held_by_ack)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = true; /* bonded uplinks HW-ACK (REMAPPR_PHY_TX_ACKED) */
+
+	uint32_t frames_before = a.uplink_frames;
+
+	for (uint32_t p = 0; p < 40U; p++) { /* 320 ms, well past beacon-loss */
+		drive_uplink_period(&a, p);
+		zassert_equal(remappr_link_state_get(&a.link),
+			      REMAPPR_LINK_LINKED,
+			      "ACK refresh must hold LINKED (period %u)", p);
+	}
+	zassert_true(a.uplink_frames > frames_before,
+		     "input must keep reaching the hub through the deaf window");
+	air_teardown(&a);
+}
+
+/* Dead-link safety: with the fix ENABLED, a dongle that dies (no beacons AND no
+ * ACKs) must still be detected at the unchanged beacon-loss deadline — a device
+ * hammering uplinks into the void cannot mask the loss (a dead peer never ACKs,
+ * so the refresh never fires). */
+ZTEST(radio_link, test_dead_dongle_trips_despite_tx)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = true;     /* fix on ... */
+	a.beacons_jammed = true; /* ... but the dongle is gone: it cannot ACK */
+
+	uint32_t tripped_at = 0;
+
+	for (uint32_t p = 0; p < 20U; p++) {
+		drive_uplink_period(&a, p);
+		if (tripped_at == 0U &&
+		    remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
+			tripped_at = p + 1U;
+		}
+	}
+	zassert_true(tripped_at != 0U,
+		     "dead dongle must trip even while the device transmits");
+	/* beacon_loss_us = 128 ms = 16 periods; allow a little scheduling slop. */
+	zassert_true(tripped_at <= 18U,
+		     "dead-link detection deadline blew out (%u periods)",
+		     tripped_at);
 	air_teardown(&a);
 }

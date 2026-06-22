@@ -117,14 +117,28 @@ static inline uint32_t remappr_radio_phy_tick_us(const struct remappr_phy_caps *
 typedef void (*remappr_phy_rx_cb)(const uint8_t *data, uint8_t len);
 
 /**
+ * tx() success sentinel for a HW-ACKed bonded-pipe uplink: a POSITIVE return
+ * (not 0) so the glue can use the ACK as a liveness proof (the dongle's PRX
+ * heard us this instant). Callers MUST treat any value >= 0 as success and must
+ * NOT use the `if (tx(...)) goto err;` idiom. See the tx() contract below.
+ */
+#define REMAPPR_PHY_TX_ACKED 1
+
+/**
  * Device-role PHY ops. Identical contract to the former backend.h four-fn seam.
  *   init()     — bring up reception on the well-known pairing/beacon address.
  *   listen()   — retune reception to @channel (hop follow / scan).
  *   tx()       — send ONE uplink frame NOW on @channel: pipe 0 -> pairing/beacon
  *                address (no-ACK), any bonded pipe -> the set_bond() address
  *                (HW-ACK if caps->hw_ack). Blocks until air done, then resumes
- *                reception. Returns -ENOTCONN if a bonded pipe is used before
- *                set_bond(), -EINVAL on bad length.
+ *                reception. Return contract:
+ *                  - bonded pipe, HW-ACKed   -> REMAPPR_PHY_TX_ACKED (> 0)
+ *                  - bonded pipe, no ACK after retransmits -> -EIO
+ *                  - pairing/no-ACK pipe, sent -> 0
+ *                  - -ENOTCONN if a bonded pipe is used before set_bond()
+ *                  - -EINVAL on bad length; other negative errno on driver error
+ *                The positive ACK return lets the link core refresh beacon
+ *                supervision off proven reachability (a dead peer never ACKs).
  *   set_bond() — program the bonded-pipe address assigned at pairing (§17).
  */
 struct remappr_phy_dev_api {
