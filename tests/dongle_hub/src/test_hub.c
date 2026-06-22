@@ -896,3 +896,128 @@ ZTEST(dongle_hub, test_relay_route_decide)
 	remappr_pair_dev_reset(&dev.pair);
 	remappr_hub_reset(&hub);
 }
+
+/* ==========================================================================
+ * §6.4 relay control-session ownership (defense-in-depth owner guard)
+ * ========================================================================== */
+
+/* The relay's universal-frame handshake peek: AUTH_BEGIN/FINISH only, sealed
+ * forms (inner 0xE1) and short/garbled frames excluded. */
+ZTEST(dongle_hub, test_relay_frame_is_handshake)
+{
+	uint8_t f[13];
+	size_t flen;
+
+	make_e2_frame(f, &flen, 0x00, 0x11, 0x0007);
+	f[9] = REMAPPR_HUB_CMD_AUTH_BEGIN;
+	zassert_true(remappr_hub_frame_is_handshake(f, flen), "BEGIN is a handshake");
+	f[9] = REMAPPR_HUB_CMD_AUTH_FINISH;
+	zassert_true(remappr_hub_frame_is_handshake(f, flen), "FINISH is a handshake");
+
+	f[9] = 0x01; /* a normal verb */
+	zassert_false(remappr_hub_frame_is_handshake(f, flen), "non-handshake verb");
+	f[9] = 0xE1; /* sealed relay inner tag */
+	zassert_false(remappr_hub_frame_is_handshake(f, flen), "sealed is not a handshake");
+
+	f[9] = REMAPPR_HUB_CMD_AUTH_BEGIN;
+	f[1] = 0x09; /* wrong UCH version */
+	zassert_false(remappr_hub_frame_is_handshake(f, flen), "wrong UCH version");
+	f[1] = REMAPPR_HUB_UCH_VERSION;
+	f[0] = 0x00; /* not the universal tag */
+	zassert_false(remappr_hub_frame_is_handshake(f, flen), "not 0xE2");
+	f[0] = REMAPPR_HUB_UNIVERSAL_TAG;
+	zassert_false(remappr_hub_frame_is_handshake(f, 9), "too short to hold inner");
+	zassert_false(remappr_hub_frame_is_handshake(NULL, 13), "NULL");
+}
+
+/* Concurrent handshakes to DIFFERENT nodes never block each other (per-pipe). */
+ZTEST(dongle_hub, test_relay_owner_concurrent_different_nodes)
+{
+	struct remappr_hub hub;
+	const uint8_t a = REMAPPR_RADIO_PIPE_FIRST;       /* node A */
+	const uint8_t b = REMAPPR_RADIO_PIPE_FIRST + 1U;  /* node B */
+
+	hub_init(&hub);
+
+	/* USB owns node A. */
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_USB,
+							 true, 1000U));
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, true, 1000U);
+
+	/* A handshake (even from another origin) to node B is independent. */
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, b, REMAPPR_ORIGIN_BLE,
+							 true, 1000U),
+		      "different node must not be blocked");
+	remappr_hub_relay_owner_after(&hub, b, REMAPPR_ORIGIN_BLE, true, 1000U);
+
+	/* Each node keeps its own owner; neither dislodges the other. */
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_USB,
+							 true, 1100U));
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, b, REMAPPR_ORIGIN_BLE,
+							 true, 1100U));
+	remappr_hub_reset(&hub);
+}
+
+/* A second origin must NOT barge into a live session to the SAME node; the owner
+ * re-handshakes freely; a non-handshake is never blocked here. */
+ZTEST(dongle_hub, test_relay_owner_second_origin_same_node_blocked)
+{
+	struct remappr_hub hub;
+	const uint8_t a = REMAPPR_RADIO_PIPE_FIRST;
+
+	hub_init(&hub);
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, true, 1000U);
+
+	zassert_true(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_BLE,
+							true, 1100U),
+		     "second origin's handshake must be blocked");
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_USB,
+							 true, 1100U),
+		      "owner may re-handshake (rekey)");
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_BLE,
+							 false, 1100U),
+		      "a non-handshake frame is never blocked by the owner guard");
+	remappr_hub_reset(&hub);
+}
+
+/* An idle lease expires (TTL), after which a different origin may claim. */
+ZTEST(dongle_hub, test_relay_owner_lease_expires)
+{
+	struct remappr_hub hub;
+	const uint8_t a = REMAPPR_RADIO_PIPE_FIRST;
+
+	hub_init(&hub);
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, true, 1000U);
+
+	zassert_true(remappr_hub_relay_handshake_blocks(
+			     &hub, a, REMAPPR_ORIGIN_BLE, true,
+			     1000U + REMAPPR_HUB_CTRL_OWNER_TTL_MS - 1U),
+		     "lease still live just before TTL");
+	zassert_false(remappr_hub_relay_handshake_blocks(
+			      &hub, a, REMAPPR_ORIGIN_BLE, true,
+			      1000U + REMAPPR_HUB_CTRL_OWNER_TTL_MS),
+		      "lease expired at TTL -> a new origin may claim");
+	remappr_hub_reset(&hub);
+}
+
+/* Tearing the pipe down (unbond) releases its relay owner. */
+ZTEST(dongle_hub, test_relay_owner_released_on_unbond)
+{
+	struct remappr_hub hub;
+	struct sim_dev dev;
+
+	hub_init(&hub);
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	remappr_hub_relay_owner_after(&hub, pipe, REMAPPR_ORIGIN_USB, true, 1000U);
+	zassert_true(remappr_hub_relay_handshake_blocks(&hub, pipe, REMAPPR_ORIGIN_BLE,
+							true, 1100U));
+
+	zassert_equal(remappr_hub_unbond(&hub, pipe), REMAPPR_RP_OK);
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, pipe, REMAPPR_ORIGIN_BLE,
+							 true, 1100U),
+		      "unbond must release the relay owner");
+
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}

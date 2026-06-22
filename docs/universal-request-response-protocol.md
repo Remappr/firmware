@@ -546,6 +546,29 @@ host/path still presents a different token (→ blocked, single-active-connectio
 preserved). The token is an opaque relay-local handle; it is **not** the
 `request_id` (which varies per request) and never crosses the AEAD boundary.
 
+**Primary enforcement is at the node, not the dongle (2026-06-22 correction).**
+An adversarial review showed the dongle token alone is *insufficient*: it keys on
+`origin_transport`, but the dongle has a single host transport (one vendor-HID
+interface), so two concurrent host processes share one origin and the relay guard
+cannot tell them apart. Worse, the original FSM made **`AUTH_BEGIN` reset the live
+session before the FINISH bond gate** (`control_auth.c`), so *any* foreign BEGIN —
+direct USB/BLE or relayed — DoS'd the established host's session even though that
+host would be rejected at FINISH. The real single-active-connection guarantee is
+therefore enforced **end-to-end at the node**: `remappr_control_auth_begin()`
+issued while `ESTABLISHED` **stages** a new ephemeral aside and leaves the live
+session serving traffic; the replacement is committed by
+`remappr_control_auth_finish()` **only after the bond gate passes** (and is
+discarded, live session preserved, on any failure). This closes the DoS for every
+transport at one chokepoint, independent of how many hosts share a transport.
+
+The dongle per-`(origin_transport, target_node)` guard
+(`remappr_hub_relay_handshake_blocks` / `_relay_owner_after`, a relay-local lease
+on `struct remappr_hub_pipe.ctrl_owner`) remains as **defense-in-depth**: it
+early-refuses a barge-in handshake from a *different origin* before it ever
+reaches the air. With a single host origin it is inert; it becomes load-bearing
+once a second origin (BLE-host-via-dongle) is wired. Cross-*node* misdelivery is
+already prevented by the §6.3 full-UCH AEAD bind, so the lease adds nothing there.
+
 ### 6.5 Handshake over the relay
 The §19 session **MUST** be establishable through the dongle, or a wireless-only
 node could never be configured. Because a handshake is what *establishes* the seal,

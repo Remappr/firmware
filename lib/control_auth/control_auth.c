@@ -49,10 +49,21 @@ void remappr_control_auth_reset(struct remappr_control_auth *s)
 	}
 	remappr_crypto_destroy_key(s->ephemeral);
 	remappr_crypto_destroy_key(s->session_key);
+	remappr_crypto_destroy_key(s->pending_ephemeral);
 	remappr_crypto_zeroize(s, sizeof(*s));
 	s->ephemeral = PSA_KEY_ID_NULL;
 	s->session_key = PSA_KEY_ID_NULL;
+	s->pending_ephemeral = PSA_KEY_ID_NULL;
 	s->state = REMAPPR_CTRL_AUTH_IDLE;
+}
+
+/* Drop a staged-rekey ephemeral without touching the live session (a foreign or
+ * failed rekey attempt). */
+static void clear_pending(struct remappr_control_auth *s)
+{
+	remappr_crypto_destroy_key(s->pending_ephemeral);
+	s->pending_ephemeral = PSA_KEY_ID_NULL;
+	remappr_crypto_zeroize(s->pending_device_pub, sizeof(s->pending_device_pub));
 }
 
 int remappr_control_auth_begin(struct remappr_control_auth *s, uint8_t *out,
@@ -65,7 +76,33 @@ int remappr_control_auth_begin(struct remappr_control_auth *s, uint8_t *out,
 		return REMAPPR_CTRL_AUTH_ENOSPC;
 	}
 
-	/* A new handshake replaces any prior session outright. */
+	/* A BEGIN against a LIVE session must NOT tear it down before the new host
+	 * is authenticated (the bond gate runs at FINISH) — otherwise a foreign
+	 * BEGIN that can never complete would DoS the established host. Stage the
+	 * new ephemeral aside; the live session keeps serving traffic until a
+	 * FINISH passes the bond gate and atomically commits the replacement. */
+	if (s->state == REMAPPR_CTRL_AUTH_ESTABLISHED) {
+		psa_key_id_t eph = PSA_KEY_ID_NULL;
+		uint8_t pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN];
+
+		if (remappr_crypto_init() != REMAPPR_CRYPTO_OK ||
+		    remappr_crypto_gen_x25519(&eph) != REMAPPR_CRYPTO_OK) {
+			return REMAPPR_CTRL_AUTH_ECRYPTO; /* live session intact */
+		}
+		if (remappr_crypto_export_x25519_public(eph, pub) !=
+		    REMAPPR_CRYPTO_OK) {
+			remappr_crypto_destroy_key(eph);
+			return REMAPPR_CTRL_AUTH_ECRYPTO;
+		}
+		/* Replace any earlier staged ephemeral (a re-BEGIN mid-rekey). */
+		remappr_crypto_destroy_key(s->pending_ephemeral);
+		s->pending_ephemeral = eph;
+		memcpy(s->pending_device_pub, pub, sizeof(pub));
+		memcpy(out, pub, sizeof(pub));
+		return (int)REMAPPR_CTRL_AUTH_PUBKEY_LEN; /* stays ESTABLISHED */
+	}
+
+	/* No live session to protect: a fresh handshake replaces any half-done one. */
 	remappr_control_auth_reset(s);
 
 	if (remappr_crypto_init() != REMAPPR_CRYPTO_OK ||
@@ -91,53 +128,76 @@ int remappr_control_auth_finish(struct remappr_control_auth *s,
 {
 	uint8_t salt[2 * REMAPPR_CTRL_AUTH_PUBKEY_LEN];
 	uint8_t raw[REMAPPR_CRYPTO_AES128_KEY_LEN];
+	psa_key_id_t new_key = PSA_KEY_ID_NULL;
 	int rc;
 
 	if (s == NULL || host_pub == NULL) {
 		return REMAPPR_CTRL_AUTH_EINVAL;
 	}
-	if (s->state != REMAPPR_CTRL_AUTH_AWAIT_FINISH) {
+
+	/* A staged rekey (BEGIN issued while ESTABLISHED) commits over the live
+	 * session ONLY if it authenticates; on any failure the live session is
+	 * preserved. A fresh handshake (AWAIT_FINISH) keeps the legacy semantics. */
+	bool rekey = (s->state == REMAPPR_CTRL_AUTH_ESTABLISHED &&
+		      s->pending_ephemeral != PSA_KEY_ID_NULL);
+
+	if (!rekey && s->state != REMAPPR_CTRL_AUTH_AWAIT_FINISH) {
 		return REMAPPR_CTRL_AUTH_ESTATE;
 	}
+
+	psa_key_id_t eph = rekey ? s->pending_ephemeral : s->ephemeral;
+	const uint8_t *dev_pub = rekey ? s->pending_device_pub : s->device_pub;
 
 	/* Bond gate (constant-time) before any key material is derived. */
 	if (expected_bond != NULL &&
 	    !remappr_crypto_ct_equal(host_pub, expected_bond,
 				     REMAPPR_CTRL_AUTH_PUBKEY_LEN)) {
+		if (rekey) {
+			clear_pending(s); /* reject impostor; live session lives on */
+			return REMAPPR_CTRL_AUTH_EAUTH;
+		}
 		remappr_control_auth_reset(s);
 		s->state = REMAPPR_CTRL_AUTH_FAILED;
 		return REMAPPR_CTRL_AUTH_EAUTH;
 	}
 
-	memcpy(s->host_pub, host_pub, REMAPPR_CTRL_AUTH_PUBKEY_LEN);
-
 	/* Transcript salt binds the session key to both public keys. */
-	memcpy(&salt[0], s->device_pub, REMAPPR_CTRL_AUTH_PUBKEY_LEN);
+	memcpy(&salt[0], dev_pub, REMAPPR_CTRL_AUTH_PUBKEY_LEN);
 	memcpy(&salt[REMAPPR_CTRL_AUTH_PUBKEY_LEN], host_pub,
 	       REMAPPR_CTRL_AUTH_PUBKEY_LEN);
 
-	rc = remappr_crypto_ecdh_hkdf(s->ephemeral, host_pub, salt, sizeof(salt),
+	rc = remappr_crypto_ecdh_hkdf(eph, host_pub, salt, sizeof(salt),
 				      CA_INFO_SESSION, raw, sizeof(raw));
-	if (rc != REMAPPR_CRYPTO_OK) {
-		remappr_crypto_zeroize(raw, sizeof(raw));
-		remappr_control_auth_reset(s);
-		s->state = REMAPPR_CTRL_AUTH_FAILED;
-		return REMAPPR_CTRL_AUTH_ECRYPTO;
+	if (rc == REMAPPR_CRYPTO_OK) {
+		rc = remappr_crypto_import_aes128_ccm(raw, REMAPPR_CTRL_AUTH_TAG_LEN,
+						      &new_key);
 	}
-
-	rc = remappr_crypto_import_aes128_ccm(raw, REMAPPR_CTRL_AUTH_TAG_LEN,
-					     &s->session_key);
 	remappr_crypto_zeroize(raw, sizeof(raw));
 	if (rc != REMAPPR_CRYPTO_OK) {
+		if (rekey) {
+			clear_pending(s); /* derivation failed; live session lives on */
+			return REMAPPR_CTRL_AUTH_ECRYPTO;
+		}
 		remappr_control_auth_reset(s);
 		s->state = REMAPPR_CTRL_AUTH_FAILED;
 		return REMAPPR_CTRL_AUTH_ECRYPTO;
 	}
 
-	/* The ephemeral private key has done its job. */
+	/* Commit: atomically adopt the new session, destroying all prior key
+	 * material (the old session key on a rekey, both ephemerals always). */
+	remappr_crypto_destroy_key(s->session_key);
 	remappr_crypto_destroy_key(s->ephemeral);
+	remappr_crypto_destroy_key(s->pending_ephemeral);
 	s->ephemeral = PSA_KEY_ID_NULL;
-
+	s->pending_ephemeral = PSA_KEY_ID_NULL;
+	s->session_key = new_key;
+	if (rekey) {
+		memcpy(s->device_pub, s->pending_device_pub,
+		       REMAPPR_CTRL_AUTH_PUBKEY_LEN);
+		remappr_crypto_zeroize(s->pending_device_pub,
+				       sizeof(s->pending_device_pub));
+	}
+	memcpy(s->host_pub, host_pub, REMAPPR_CTRL_AUTH_PUBKEY_LEN);
 	s->tx_counter = 0U;
 	s->rx_last = 0U;
 	s->rx_any = false;
