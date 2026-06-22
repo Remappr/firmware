@@ -1234,8 +1234,30 @@ static size_t uni_dispatch_sealed(struct remappr_control *c, const uint8_t *env,
 
 	if (remappr_control_auth_open(c->auth, env, env_len, plain, sizeof(plain),
 				      &plain_len) != REMAPPR_CTRL_AUTH_OK) {
-		/* Tamper / replay / no session: short plaintext ERR_AUTH (no trusted UCH). */
-		return uni_inner_status(resp, resp_cap, 0, 0, REMAPPR_CTRL_ERR_AUTH);
+		/* Tamper / replay / no session: the inner UCH never decrypted, so there is
+		 * no AUTHENTICATED address to echo. DIRECT attach returns a bare plaintext
+		 * ERR_AUTH (the attached host reads it as-is). On the RELAY path, though, a
+		 * bare reply has no outer UCH for the dongle to correlate (it keys reply
+		 * routing on the cleartext outer UCH's request_id/ns), so it is dropped and
+		 * the host sees a relay TIMEOUT instead of ERR_AUTH. Echo the cleartext outer
+		 * UCH the dongle routed on (with the RESP flag) so the error gets home. This
+		 * binds no trust and leaks nothing — the verb never ran — and the address is
+		 * the one the host itself sent. */
+		if (!relay) {
+			return uni_inner_status(resp, resp_cap, 0, 0,
+						REMAPPR_CTRL_ERR_AUTH);
+		}
+		if (resp_cap < 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN) {
+			return 0;
+		}
+		resp[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+		memcpy(&resp[1], outer_uch, REMAPPR_UCH_LEN);
+		resp[1 + 2] = REMAPPR_UCH_FLAG_RESP; /* UCH flags byte (offset 2) = RESP */
+		size_t il = uni_inner_status(&resp[1 + REMAPPR_UCH_LEN],
+					     resp_cap - 1 - REMAPPR_UCH_LEN, 0, 0,
+					     REMAPPR_CTRL_ERR_AUTH);
+
+		return 1U + REMAPPR_UCH_LEN + il;
 	}
 	if (plain_len < REMAPPR_UCH_LEN) {
 		return 0; /* authenticated but too short to even carry a UCH: drop */
