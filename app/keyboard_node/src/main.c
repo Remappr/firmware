@@ -49,6 +49,7 @@ static bool kb_safe_mode;
 #endif
 
 #include <zephyr/input/input.h>
+#include <zephyr/input/input_hid.h>
 #include <zephyr/usb/class/hid.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/byteorder.h>
@@ -102,16 +103,20 @@ static void status_leds_init(void)
 }
 
 /*
- * Fixed M1 keymap: input codes -> HID usage IDs. The array index doubles as the
- * physical "position" fed to the behavior engine.
- *  - proto_matrix shield (3x3):    Q W E / A S D / Z X C
- *  - nrf52840_test shield (4x4):   1 2 3 / Q W E / A S D F / Z X C V
- *    (the entries below are ordered to match its layout, so position == index)
- *  - onboard USER button (boards that wire one): INPUT_KEY_0 -> '5' smoke key
+ * Keymap + physical layout: NOT defined here. Each board's `remappr,keymap`
+ * devicetree node (overlay now, the JSON->RMBC blob later) is the single source
+ * for what every engine position is (input-codes) and where it sits on the
+ * keyboard (key-x / key-y / key-rot, so the remappr app can render the layout).
+ * The array below is generated from that node; position == array index. The
+ * no-config (§24) default behavior per position is derived from its input code
+ * with input_to_hid_code() (each key types its label); a stored config / the
+ * app remaps behavior per position.
  */
 struct keymap_entry {
-	uint16_t input_code;
-	uint8_t hid_key;
+	uint16_t input_code; /* INPUT_KEY_* that drives this position (from DT) */
+	uint16_t x;          /* visual centre X, 1/100 key-unit (from DT) */
+	uint16_t y;          /* visual centre Y, 1/100 key-unit (from DT) */
+	uint16_t rotation;   /* key rotation, 1/100 degree 0..35999 (from DT) */
 };
 
 /* ---- Tier 0 HIL bench inputs (§44.3 sink validation on real hardware) ------
@@ -127,25 +132,45 @@ struct keymap_entry {
 #define BENCH_ENC_CCW_CODE 0x0F01U
 #endif
 
+#define KB_KEYMAP_NODE DT_NODELABEL(remappr_keymap)
+
+#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
+/* The four arrays are indexed by engine position, so they must be equal length:
+ * DT_FOREACH_PROP_ELEM walks input-codes and pulls the rest by that index. */
+BUILD_ASSERT(DT_PROP_LEN(KB_KEYMAP_NODE, input_codes) ==
+		     DT_PROP_LEN(KB_KEYMAP_NODE, key_x),
+	     "remappr,keymap: key-x count must match input-codes");
+BUILD_ASSERT(DT_PROP_LEN(KB_KEYMAP_NODE, input_codes) ==
+		     DT_PROP_LEN(KB_KEYMAP_NODE, key_y),
+	     "remappr,keymap: key-y count must match input-codes");
+BUILD_ASSERT(DT_PROP_LEN(KB_KEYMAP_NODE, input_codes) ==
+		     DT_PROP_LEN(KB_KEYMAP_NODE, key_rot),
+	     "remappr,keymap: key-rot count must match input-codes");
+#define KB_KEY_ENTRY(node, prop, idx) { \
+	.input_code = DT_PROP_BY_IDX(node, prop, idx), \
+	.x = DT_PROP_BY_IDX(node, key_x, idx), \
+	.y = DT_PROP_BY_IDX(node, key_y, idx), \
+	.rotation = DT_PROP_BY_IDX(node, key_rot, idx), \
+},
+#endif
+
 static const struct keymap_entry keymap[] = {
-	{INPUT_KEY_1, HID_KEY_1}, {INPUT_KEY_2, HID_KEY_2}, {INPUT_KEY_3, HID_KEY_3},
-	{INPUT_KEY_Q, HID_KEY_Q}, {INPUT_KEY_W, HID_KEY_W}, {INPUT_KEY_E, HID_KEY_E},
-	{INPUT_KEY_A, HID_KEY_A}, {INPUT_KEY_S, HID_KEY_S}, {INPUT_KEY_D, HID_KEY_D},
-	{INPUT_KEY_F, HID_KEY_F},
-	{INPUT_KEY_Z, HID_KEY_Z}, {INPUT_KEY_X, HID_KEY_X}, {INPUT_KEY_C, HID_KEY_C},
-	{INPUT_KEY_V, HID_KEY_V},
-	/* NB: the onboard USER button (INPUT_KEY_0) is intentionally NOT a keymap
-	 * position — kb_run_loop handles it as a hardcoded smoke key (see
-	 * smoke_key_emit), bypassing the engine + stored config so it always
-	 * types '5' regardless of the loaded layout. */
+#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
+	DT_FOREACH_PROP_ELEM(KB_KEYMAP_NODE, input_codes, KB_KEY_ENTRY)
+#elif !defined(BENCH_INPUTS)
+	/* Headless / native_sim smoke build: no keyboard matrix and no
+	 * remappr,keymap node. One inert position keeps the engine keymap valid
+	 * (non-empty) so the node still boots. */
+	{0},
+#endif
 #if defined(BENCH_INPUTS)
-	/* ALPS 4-way + centre + EC11 push -> WASD / E / Q (host-visible keys). */
-	{INPUT_KEY_UP, HID_KEY_W},    {INPUT_KEY_DOWN, HID_KEY_S},
-	{INPUT_KEY_LEFT, HID_KEY_A},  {INPUT_KEY_RIGHT, HID_KEY_D},
-	{INPUT_KEY_ENTER, HID_KEY_E}, {INPUT_KEY_SPACE, HID_KEY_Q},
-	/* EC11 rotation -> two synthetic positions; engine_setup rebinds them to
-	 * RGB brightness, so the hid_key here is unused (placeholder). */
-	{BENCH_ENC_CW_CODE, HID_KEY_Q}, {BENCH_ENC_CCW_CODE, HID_KEY_Q},
+	/* Tier-0 HIL bench inputs (§44.3) — test scaffolding, no visual layout
+	 * (x/y/rot 0). The ALPS 4-way + centre + EC11 push each type their own
+	 * label by default (input_to_hid_code); the two synthetic encoder codes
+	 * are rebound to RGB brightness in engine_setup. */
+	{INPUT_KEY_UP}, {INPUT_KEY_DOWN}, {INPUT_KEY_LEFT}, {INPUT_KEY_RIGHT},
+	{INPUT_KEY_ENTER}, {INPUT_KEY_SPACE},
+	{BENCH_ENC_CW_CODE}, {BENCH_ENC_CCW_CODE},
 #endif
 };
 
@@ -971,7 +996,7 @@ static const struct remappr_keymap *load_stored_config(void)
 #endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
 
 /* Poll cadence so tap-hold / debounce deadlines fire without a new key. */
-#define KB_TICK_MS 5
+#define KB_TICK_MS CONFIG_REMAPPR_KB_TICK_MS
 
 static uint32_t now_us(void)
 {
@@ -1284,8 +1309,10 @@ static enum remappr_personality kb_adapter_personality =
 static void engine_setup(void)
 {
 	for (size_t i = 0; i < KB_NUM_POSITIONS; i++) {
+		int16_t hid = input_to_hid_code(keymap[i].input_code);
+
 		eng_cells[i].type = REMAPPR_BH_KEY;
-		eng_cells[i].tap = keymap[i].hid_key;
+		eng_cells[i].tap = (hid > 0) ? (uint8_t)hid : 0U;
 	}
 #if defined(BENCH_INPUTS) && defined(CONFIG_REMAPPR_RGB_LED)
 	/* Rebind the synthetic encoder positions to RGB brightness so an EC11/EC25
@@ -1439,103 +1466,31 @@ static void fader_poll(void)
 }
 #endif /* fader path */
 
-/* Onboard USER button (on boards that wire one to INPUT_KEY_0) -> '5': a
- * config-independent end-to-end smoke key. The behavior engine drives keys from
- * the STORED config keymap, which need not bind the onboard-button position — so
- * routing the button through the engine does nothing on a board that has a
- * config in flash (HW-confirmed). Drive the HID usage straight onto every output
- * transport instead, so one press always exercises the whole chain: the local
- * USB HID device, plus — when a radio link is present — the 2.4 GHz uplink
- * (single-chip, or a coprocessor reached over the SPI link). */
-#define SMOKE_KEY_USAGE     HID_KEY_5
-#define SMOKE_TAP_MS        20U  /* tap hold: >=2 radio slots so '5'-down ships */
-#define SMOKE_REARM_MS      15U  /* re-arm only after the button settles released */
-static void smoke_key_emit(bool down)
-{
-	remappr_hid_set_key(SMOKE_KEY_USAGE, down);
-	(void)remappr_hid_submit();
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	remappr_radio_set_key(SMOKE_KEY_USAGE, down);
-	(void)remappr_radio_submit();
-#endif
-}
-
 /* The settled-event loop: pull queued key events into the engine, fire due
  * deadlines, follow the active layer for per-key RGB, and service control +
  * bench inputs. Shared verbatim by the legacy and unified-boot entry points. */
 static void kb_run_loop(void)
 {
-	bool smoke_armed = true;       /* edge-driven smoke key: ready to fire */
-	uint32_t smoke_release_us = 0; /* tap auto-release deadline (0 = idle) */
-	uint32_t smoke_rearm_us = 0;   /* re-arm deadline after button settles */
-
 	while (true) {
 		struct kb_event kb_evt;
 		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
 
 		if (ret == 0) {
-			if (kb_evt.code == INPUT_KEY_0) {
-				/* Onboard USER button -> one '5' tap per press.
-				 * Fire on the press edge while armed, auto-release
-				 * after SMOKE_TAP_MS, and re-arm only once the
-				 * button has settled released for SMOKE_REARM_MS.
-				 * One physical press is exactly one '5' — immune
-				 * to contact bounce and a held button — while
-				 * distinct fast taps each fire. Bypasses the
-				 * engine + stored keymap. */
-				uint32_t t = now_us();
+			int pos = code_to_position(kb_evt.code);
 
-				if (kb_evt.value != 0) {
-					if (smoke_armed) {
-						smoke_key_emit(true);
-						smoke_release_us =
-							t + SMOKE_TAP_MS * 1000U;
-						smoke_armed = false;
-						LOG_INF("USER button -> '5' (smoke tap)");
-					} else {
-						/* Bounce while disarmed: defer re-arm. */
-						smoke_rearm_us =
-							t + SMOKE_REARM_MS * 1000U;
-					}
-				} else {
-					/* Release edge: re-arm after it settles. */
-					smoke_rearm_us = t + SMOKE_REARM_MS * 1000U;
-				}
+			if (pos < 0) {
+				LOG_DBG("Unmapped input code %u", kb_evt.code);
 			} else {
-				int pos = code_to_position(kb_evt.code);
-
-				if (pos < 0) {
-					LOG_DBG("Unmapped input code %u", kb_evt.code);
-				} else {
-					struct remappr_key_event ev = {
-						.position = (uint16_t)pos,
-						.pressed = kb_evt.value != 0,
-						.time_us = now_us(),
-					};
-					(void)remappr_engine_post(&engine, &ev);
+				struct remappr_key_event ev = {
+					.position = (uint16_t)pos,
+					.pressed = kb_evt.value != 0,
+					.time_us = now_us(),
+				};
+				(void)remappr_engine_post(&engine, &ev);
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
-					/* Mirror the physical press to the app's live view. */
-					control_emit_input((uint16_t)pos, kb_evt.value != 0);
+				/* Mirror the physical press to the app's live view. */
+				control_emit_input((uint16_t)pos, kb_evt.value != 0);
 #endif
-				}
-			}
-		}
-
-		/* Service the smoke-key one-shot: auto-release the tap, then
-		 * re-arm once the button has settled released (KB_TICK_MS loop
-		 * cadence bounds the timing). */
-		{
-			uint32_t t = now_us();
-
-			if (smoke_release_us != 0 &&
-			    (uint32_t)(t - smoke_release_us) < 0x80000000U) {
-				smoke_key_emit(false);
-				smoke_release_us = 0;
-			}
-			if (!smoke_armed && smoke_rearm_us != 0 &&
-			    (uint32_t)(t - smoke_rearm_us) < 0x80000000U) {
-				smoke_armed = true;
-				smoke_rearm_us = 0;
 			}
 		}
 
@@ -1881,7 +1836,9 @@ int main(void)
 			continue;
 		}
 
-		remappr_hid_set_key(keymap[pos].hid_key, kb_evt.value != 0);
+		int16_t hid = input_to_hid_code(keymap[pos].input_code);
+
+		remappr_hid_set_key((hid > 0) ? (uint8_t)hid : 0U, kb_evt.value != 0);
 
 		err = remappr_hid_submit();
 		if (err == -EAGAIN) {
