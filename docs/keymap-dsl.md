@@ -239,7 +239,7 @@ toward the hold (absent => every key counts). §28.
 |---|---|---|
 | `&multitap_<n>` | different result by tap count | **have** (`BH_TAP_DANCE`, node §5.5) |
 | `&modswap_<n>` | pick a variant by held mods (e.g. Shift→`,`) | **have** (`BH_MOD_MORPH`, node §5.5) |
-| `&macro_<n>` | play a fixed behavior sequence | **have** (`BH_MACRO`, node §5.5) |
+| `&macro_<n>` | play a fixed behavior sequence | **have** (`BH_MACRO`, node §5.5; `&mtap`/`&mpress`/`&mrelease`/`&mwait` step ops) |
 | `&repeat` | re-emit the last key+mods | **have** (`BH_KEY_REPEAT`) |
 | `&altrepeat` | emit the "reverse" of the last key | TODO |
 | `&keylock K` | latch K down until re-tapped | **have** (`BH_KEY_TOGGLE`) |

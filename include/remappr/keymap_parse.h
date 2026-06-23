@@ -104,8 +104,10 @@ struct remappr_comp_def {
 	uint16_t                      mods;     /* MOD_MORPH trigger (usage/mask) */
 	const struct remappr_act_tok *subs;     /* dance steps / [normal,swapped] */
 	uint8_t                       nsubs;
-	const uint16_t               *musages;  /* MACRO: usages to tap, in order */
+	const uint16_t               *musages;  /* MACRO: usage / delay-ms per step */
 	uint8_t                       nmusages;
+	const uint8_t                *mops;      /* MACRO: enum remappr_macro_op per
+						 * step; NULL => every step is a TAP */
 };
 
 /* Per-composite resolved pool offset, keyed by ord. */

@@ -25,4 +25,8 @@ properties:
     type: phandle-array
     specifier-space: action
     required: true
-    description: Ordered &key steps; each keycode is tapped in sequence.
+    description: |
+      Ordered steps. A bare &key step taps its keycode; the macro-step tokens
+      &mtap / &mpress / &mrelease / &mwait (dts/remappr/behavior-tokens.dtsi)
+      give explicit ops so a macro can hold/release a modifier or pause, e.g.
+      steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>;

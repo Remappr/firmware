@@ -1647,6 +1647,10 @@ DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 
 #define KB_COMP_MUSAGE(node, prop, idx) DT_PHA_BY_IDX(node, prop, idx, param0),
 
+/* Per-step macro op (§5.5): a bare &key step has no `macro-op` => TAP. */
+#define KB_COMP_MOP(node, prop, idx) \
+	(uint8_t)DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), macro_op, 0),
+
 #define KB_COMP_MULTITAP(node) { \
 	.ord = DT_DEP_ORD(node), .type = RBH_TAP_DANCE, \
 	.subs = (const struct remappr_act_tok[]){ \
@@ -1664,6 +1668,8 @@ DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 	.musages = (const uint16_t[]){ \
 		DT_FOREACH_PROP_ELEM(node, steps, KB_COMP_MUSAGE) }, \
 	.nmusages = DT_PROP_LEN(node, steps), \
+	.mops = (const uint8_t[]){ \
+		DT_FOREACH_PROP_ELEM(node, steps, KB_COMP_MOP) }, \
 },
 
 static const struct remappr_comp_def kb_comp_defs[] = {
