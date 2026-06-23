@@ -16,6 +16,10 @@
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/dt-bindings/input/keymap.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h>
+#include <remappr/keymap-tokens.dtsi>
+#include <remappr/behavior-tokens.dtsi>
 
 / {
 	kbd_matrix: kbd-matrix {
@@ -45,17 +49,37 @@
 	 * onboard USER button). THE single source for what each position is and
 	 * where it sits — the nRF52840 DK and nRF54 DK inherit this; the Nucleo
 	 * board overlay re-opens &remappr_keymap to widen it to its 14-key matrix.
-	 * key-x/key-y are 1/100 key-unit, key-rot is 1/100 degree. */
+	 * Layout is the keymap-dsl §6 `placement` array: bare KEY() auto-place on a
+	 * `columns`-wide grid; the USER button is placed off-grid with &x/&y. */
 	remappr_keymap: remappr-keymap {
 		compatible = "remappr,keymap";
+		scan = <&kbd_matrix>;
+		columns = <3>;
+		max-layers = <2>;
 		input-codes = <
 			INPUT_KEY_Q INPUT_KEY_W INPUT_KEY_E
 			INPUT_KEY_A INPUT_KEY_S INPUT_KEY_D
 			INPUT_KEY_Z INPUT_KEY_X INPUT_KEY_C
 			INPUT_KEY_0
 		>;
-		key-x   = < 0 100 200    0 100 200    0 100 200   350 >;
-		key-y   = < 0   0   0  100 100 100  200 200 200     0 >;
-		key-rot = < 0   0   0    0   0   0    0   0   0     0 >;
+		placement = <
+			KEY() KEY() KEY()        /* Q W E */
+			KEY() KEY() KEY()        /* A S D */
+			KEY() KEY() KEY()        /* Z X C */
+			KEY(&x 4 &y 0)           /* onboard USER button, off-grid */
+		>;
+
+		/* Layer 0 (base): each key types its label; the USER button holds
+		 * layer 1 (undefined here => all &pass). keymap-dsl §5.2. */
+		layer_0 {
+			compatible = "remappr,keymap-layer";
+			index = <0>;
+			actions = <
+				&key RK_Q &key RK_W &key RK_E
+				&key RK_A &key RK_S &key RK_D
+				&key RK_Z &key RK_X &key RK_C
+				&momentary 1
+			>;
+		};
 	};
 };

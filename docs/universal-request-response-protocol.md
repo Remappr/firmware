@@ -338,7 +338,7 @@ legacy byte stream unchanged. The same rule applies to every namespaced verb in
 |--------|-----------------|-------------------------------|
 | 0x40   | SET_BASE_LAYER  | unchanged (arg u8 layer)      |
 | 0x41   | GET_LAYER_STATE | unchanged (3-byte payload)    |
-| 0x42   | GET_KEYMAP_BOUNDS | reserved — `u8 num_layers | u16 num_positions | u8 num_combos` (spec'd, not served yet) |
+| **0x42** | **GET_KEYMAP_BOUNDS** | **NEW** — `u8 max_layers | u8 active_layers | u16 num_positions` (layer/position budget; see below) |
 | **0x43** | **GET_KEY_LAYOUT** | **NEW** — physical layout for app render (chunked; see below) |
 | 0x44-0x7F | reserved     | per-key/macro live verbs      |
 
@@ -356,16 +356,33 @@ it scales to any keyboard from a fixed one-frame buffer and never depends on the
 ```
 arg : u16 start                          (first position index; absent/short => 0)
 data: u16 total | u16 start | u8 count |
-      count x { u16 input_code | u16 x | u16 y | u16 rotation }
+      count x { u16 keycode | u16 x | u16 y | u16 w | u16 h |
+                u16 rot | u16 rotx | u16 roty }
 ```
 
-`x`/`y` are the key-centre in 1/100 key-unit and `rotation` is 1/100 degree
-(0..35999), all LE. Each chunk is sized to fit one 64-byte transport frame
-(`count <= 5`), and the host re-issues with `start += count` until
-`start >= total`. Served only when keymap ops are wired
+`keycode` is the key's `RK_*` HID usage (one keycode namespace, keymap-dsl §5.3).
+`x`/`y` are the keycap **top-left**, `w`/`h` its size, and `rotx`/`roty` the
+rotation pivot — all in 1/100 key-unit (100 = 1.0u); `rot` is 1/100 degree
+(0..35999, clockwise). `rotx`/`roty` default to the key centre when unrotated.
+All LE. Each 16-B entry means a chunk holds `count <= 2` per 64-byte transport
+frame, and the host re-issues with `start += count` until `start >= total`.
+Served only when keymap ops are wired
 (`remappr_control_set_keymap_ops`); availability is reported by the `KEYMAP` bit
 of `GET_CAPABILITIES`. A node that does not serve it returns `ERR_CMD`, per the
 §5.1 forward-compat law.
+
+**GET_KEYMAP_BOUNDS (0x42, NEW).** A read (plaintext-open, `0xE2`-only) that
+returns the layer/position budget so the app knows how many layers it may fill:
+
+```
+data: u8 max_layers | u8 active_layers | u16 num_positions   (LE)
+```
+
+`max_layers` is the firmware's compiled layer **capacity** (keymap-dsl §5.4) —
+the app can fill/edit layers up to this; needing more requires a reflash.
+`active_layers` is how many layers the board currently defines (≥1), and
+`num_positions` is the engine position count (== the `GET_KEY_LAYOUT` total).
+Served only when keymap ops with a `bounds` fn are wired; `ERR_CMD` otherwise.
 
 ### 5.4 MOUSE namespace (0x02)
 

@@ -1,0 +1,40 @@
+# Mod-swap (mod-morph) composite action (keymap-dsl §5.2-D / §5.5): pick a
+# variant by held modifiers. Engine BH_MOD_MORPH; the two variants fill subs[].
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  When the key is pressed with `mods` held, emit `swapped`; otherwise `normal`.
+  Referenced bare from a layer's `actions` (&modswap_name); set
+  bh-type = <RBH_MOD_MORPH>. `mods` accepts one modifier usage (RK_LSHIFT…) or a
+  prebuilt mask. Example:
+    modswap_dot: modswap_dot {
+        compatible = "remappr,modswap";
+        bh-type = <RBH_MOD_MORPH>;
+        mods = <RK_LSHIFT>;
+        normal = <&key RK_KPDOT>;
+        swapped = <&key RK_KPCOMMA>;     // Shift + . => ,
+    };
+
+compatible: "remappr,modswap"
+
+include: remappr,action-base.yaml
+
+properties:
+  "#action-cells":
+    type: int
+    const: 0
+    required: true
+  mods:
+    type: int
+    required: true
+    description: Trigger modifier (single usage RK_* or a prebuilt mask).
+  normal:
+    type: phandle-array
+    specifier-space: action
+    required: true
+    description: Action emitted when the trigger mods are NOT held.
+  swapped:
+    type: phandle-array
+    specifier-space: action
+    required: true
+    description: Action emitted when the trigger mods ARE held.

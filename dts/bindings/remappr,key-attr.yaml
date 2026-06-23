@@ -1,0 +1,30 @@
+# Remappr placement / wiring token (keymap-dsl §6). The &at/&skip/&x/&y/&w/&h/
+# &rot/&rotx/&roty markers the KEY()/GAP/KW… macros expand to. Data-only nodes
+# (no driver): one specifier cell `val` carries the per-key override value, and
+# `kind` tells the firmware which attribute it is.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A placement-token node referenced by a remappr,keymap `placement` (or, later,
+  `wiring`) phandle-array. Each element is <&token val>; the token's `kind`
+  discriminates the attribute (REMAPPR_PLACE_* in dt-bindings/remappr/layout.h)
+  and `val` is the whole-key-unit / whole-degree value. See the shared
+  dts/remappr/keymap-tokens.dtsi for the canonical token set.
+
+compatible: "remappr,key-attr"
+
+properties:
+  "#place-cells":
+    type: int
+    const: 1
+    required: true
+    description: One specifier cell (val) per token; uniform so the array is flat.
+  kind:
+    type: int
+    required: true
+    description: |
+      Attribute discriminator, one of REMAPPR_PLACE_* (at/skip/x/y/w/h/rot/
+      rotx/roty) from dt-bindings/remappr/layout.h.
+
+place-cells:
+  - val

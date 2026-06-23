@@ -416,15 +416,45 @@ static uint8_t h_key_layout(struct remappr_control *c, const uint8_t *arg,
 				       &pos) != 0) {
 			return REMAPPR_CTRL_ERR_ARG; /* count() over-reported total */
 		}
-		wr_u16(&p[0], pos.input_code);
+		wr_u16(&p[0], pos.keycode);
 		wr_u16(&p[2], pos.x);
 		wr_u16(&p[4], pos.y);
-		wr_u16(&p[6], pos.rotation);
+		wr_u16(&p[6], pos.w);
+		wr_u16(&p[8], pos.h);
+		wr_u16(&p[10], pos.rotation);
+		wr_u16(&p[12], pos.rotx);
+		wr_u16(&p[14], pos.roty);
 		p += REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
 	}
 
 	*dlen = (uint16_t)(REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
 			   count * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN);
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_KEYMAP_BOUNDS (§5.4): the layer capacity, defined-layer count and position
+ * count, so the app knows how many layers it may fill within the compiled
+ * budget. Served only when keymap ops with a bounds fn are wired. */
+static uint8_t h_keymap_bounds(struct remappr_control *c, uint8_t *data,
+			       size_t dcap, uint16_t *dlen)
+{
+	if (c->keymap_ops == NULL || c->keymap_ops->bounds == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (dcap < REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	uint8_t max_layers = 0;
+	uint8_t active_layers = 0;
+	uint16_t num_positions = 0;
+
+	c->keymap_ops->bounds(c->keymap_user, &max_layers, &active_layers,
+			      &num_positions);
+	data[0] = max_layers;
+	data[1] = active_layers;
+	wr_u16(&data[2], num_positions);
+	*dlen = REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN;
 	return REMAPPR_CTRL_OK;
 }
 
@@ -1211,10 +1241,11 @@ static size_t uni_dispatch_common_new(struct remappr_control *c,
 }
 
 /* True iff cmd is a NEW KEYBOARD-namespace verb (0xE2-only, absent from the
- * legacy flat switch). Only GET_KEY_LAYOUT in Phase 1. */
+ * legacy flat switch): the physical layout + the layer/position bounds. */
 static bool uni_is_kbd_new_verb(uint8_t cmd)
 {
-	return cmd == REMAPPR_CMD_GET_KEY_LAYOUT;
+	return cmd == REMAPPR_CMD_GET_KEY_LAYOUT ||
+	       cmd == REMAPPR_CMD_GET_KEYMAP_BOUNDS;
 }
 
 /* Dispatch a NEW KEYBOARD verb: parse the inner frame like the base dispatcher
@@ -1246,6 +1277,9 @@ static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 	switch (cmd) {
 	case REMAPPR_CMD_GET_KEY_LAYOUT:
 		status = h_key_layout(c, arg, arg_len, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_GET_KEYMAP_BOUNDS:
+		status = h_keymap_bounds(c, data, dcap, &dlen);
 		break;
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;

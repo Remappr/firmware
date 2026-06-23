@@ -797,22 +797,39 @@ static int km_get(void *user, uint16_t idx, struct remappr_keymap_pos *out)
 	return 0;
 }
 
+static uint8_t test_km_max_layers = 4;
+static uint8_t test_km_active_layers = 2;
+
+static void km_bounds(void *user, uint8_t *max_layers, uint8_t *active_layers,
+		      uint16_t *num_positions)
+{
+	ARG_UNUSED(user);
+	*max_layers = test_km_max_layers;
+	*active_layers = test_km_active_layers;
+	*num_positions = test_km_n;
+}
+
 static const struct remappr_control_keymap_ops test_keymap_ops = {
-	.count = km_count, .get = km_get,
+	.count = km_count, .get = km_get, .bounds = km_bounds,
 };
 
-/* Wire an @p n-position synthetic layout: position i = {code 0x100+i, x i*10,
- * y i*20, rot i}. */
+/* Wire an @p n-position synthetic layout: position i = {keycode 0x100+i,
+ * x i*10, y i*20, w i*5, h i*7, rot i, rotx i*2, roty i*3} — distinct values
+ * per 16-B field so a parse error in any one is caught. */
 static void setup_keymap(uint16_t n)
 {
 	setup_all();
 	test_km_n = n;
 	for (uint16_t i = 0; i < n; i++) {
 		test_km[i] = (struct remappr_keymap_pos){
-			.input_code = (uint16_t)(0x100 + i),
+			.keycode = (uint16_t)(0x100 + i),
 			.x = (uint16_t)(i * 10),
 			.y = (uint16_t)(i * 20),
+			.w = (uint16_t)(i * 5),
+			.h = (uint16_t)(i * 7),
 			.rotation = i,
+			.rotx = (uint16_t)(i * 2),
+			.roty = (uint16_t)(i * 3),
 		};
 	}
 	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops, NULL);
@@ -820,7 +837,7 @@ static void setup_keymap(uint16_t n)
 
 ZTEST(control, test_get_key_layout_returns_positions)
 {
-	setup_keymap(3);
+	setup_keymap(2); /* 2 x 16-B entries fit one frame (chunk cap is 2) */
 	uint8_t resp[128];
 	uint8_t arg[2] = {0, 0}; /* start = 0 */
 	size_t n = req_uch(REMAPPR_NS_KEYBOARD, 0x10, REMAPPR_CMD_GET_KEY_LAYOUT,
@@ -830,51 +847,55 @@ ZTEST(control, test_get_key_layout_returns_positions)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
 	const uint8_t *d = uni_data(resp);
 
-	zassert_equal(rd16(&d[0]), 3, "total positions");
+	zassert_equal(rd16(&d[0]), 2, "total positions");
 	zassert_equal(rd16(&d[2]), 0, "chunk start echoed");
-	zassert_equal(d[4], 3, "all 3 fit one frame");
+	zassert_equal(d[4], 2, "both fit one frame");
 
-	/* position 1: code 0x101, x 10, y 20, rot 1 */
+	/* position 1: keycode 0x101, x 10, y 20, w 5, h 7, rot 1, rotx 2, roty 3 */
 	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
 			     REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN];
-	zassert_equal(rd16(&e[0]), 0x101, "input_code");
+	zassert_equal(rd16(&e[0]), 0x101, "keycode");
 	zassert_equal(rd16(&e[2]), 10, "x");
 	zassert_equal(rd16(&e[4]), 20, "y");
-	zassert_equal(rd16(&e[6]), 1, "rotation");
+	zassert_equal(rd16(&e[6]), 5, "w");
+	zassert_equal(rd16(&e[8]), 7, "h");
+	zassert_equal(rd16(&e[10]), 1, "rotation");
+	zassert_equal(rd16(&e[12]), 2, "rotx");
+	zassert_equal(rd16(&e[14]), 3, "roty");
 }
 
 ZTEST(control, test_get_key_layout_chunks_to_one_frame)
 {
-	setup_keymap(7); /* > 5 -> two chunks */
+	setup_keymap(5); /* 16-B entries cap at 2/frame -> 2 + 2 + 1 */
 	uint8_t resp[128];
 
-	/* First chunk: start 0 -> 5 entries, fits one 64-byte frame. */
+	/* First chunk: start 0 -> 2 entries, fits one 64-byte frame. */
 	uint8_t a0[2] = {0, 0};
 	req_uch(REMAPPR_NS_KEYBOARD, 0x11, REMAPPR_CMD_GET_KEY_LAYOUT, a0, 2,
 		resp, sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
 	const uint8_t *d = uni_data(resp);
 
-	zassert_equal(rd16(&d[0]), 7, "total");
+	zassert_equal(rd16(&d[0]), 5, "total");
 	zassert_equal(rd16(&d[2]), 0, "start 0");
-	zassert_equal(d[4], 5, "5 entries per frame");
+	zassert_equal(d[4], 2, "2 entries per frame (16 B each)");
 
 	size_t frame = URESP_DATA + REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
-		       5 * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
+		       2 * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
 	zassert_true(frame <= REMAPPR_CONTROL_FRAME_CAP,
 		     "chunk fits one frame (never fragments)");
 
-	/* Second chunk: start 5 -> remaining 2 entries. */
-	uint8_t a5[2] = {5, 0};
-	req_uch(REMAPPR_NS_KEYBOARD, 0x12, REMAPPR_CMD_GET_KEY_LAYOUT, a5, 2,
+	/* Second chunk: start 2 -> next 2 entries. */
+	uint8_t a2[2] = {2, 0};
+	req_uch(REMAPPR_NS_KEYBOARD, 0x12, REMAPPR_CMD_GET_KEY_LAYOUT, a2, 2,
 		resp, sizeof(resp));
 	d = uni_data(resp);
-	zassert_equal(rd16(&d[0]), 7, "total still 7");
-	zassert_equal(rd16(&d[2]), 5, "start 5");
-	zassert_equal(d[4], 2, "remaining 2 entries");
+	zassert_equal(rd16(&d[0]), 5, "total still 5");
+	zassert_equal(rd16(&d[2]), 2, "start 2");
+	zassert_equal(d[4], 2, "next 2 entries");
 
 	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN];
-	zassert_equal(rd16(&e[0]), 0x105, "first entry of chunk is position 5");
+	zassert_equal(rd16(&e[0]), 0x102, "first entry of chunk is position 2");
 }
 
 ZTEST(control, test_get_key_layout_start_at_or_past_end_is_empty)
@@ -902,6 +923,41 @@ ZTEST(control, test_get_key_layout_disabled_when_unwired)
 		resp, sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
 		      "GET_KEY_LAYOUT w/o keymap ops -> ERR_CMD");
+}
+
+/* ---- GET_KEYMAP_BOUNDS (KEYBOARD §5.4) -------------------------------- */
+
+ZTEST(control, test_get_keymap_bounds_returns_values)
+{
+	setup_keymap(3);
+	test_km_max_layers = 4;
+	test_km_active_layers = 2;
+	uint8_t resp[64];
+	uint8_t none = 0;
+
+	size_t n = req_uch(REMAPPR_NS_KEYBOARD, 0x20,
+			   REMAPPR_CMD_GET_KEYMAP_BOUNDS, &none, 0, resp,
+			   sizeof(resp));
+
+	zassert_true(n > URESP_DATA, "bounds payload present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[0], 4, "max_layers");
+	zassert_equal(d[1], 2, "active_layers");
+	zassert_equal(rd16(&d[2]), 3, "num_positions");
+}
+
+ZTEST(control, test_get_keymap_bounds_disabled_when_unwired)
+{
+	setup_all(); /* no keymap ops */
+	uint8_t resp[64];
+	uint8_t none = 0;
+
+	req_uch(REMAPPR_NS_KEYBOARD, 0x21, REMAPPR_CMD_GET_KEYMAP_BOUNDS, &none, 0,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "GET_KEYMAP_BOUNDS w/o keymap ops -> ERR_CMD");
 }
 
 ZTEST(control, test_keymap_cap_set_when_wired)
