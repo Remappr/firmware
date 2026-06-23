@@ -308,6 +308,12 @@
 			#action-cells = <1>;
 			bh-type = <RBH_LEDMATRIX>;
 		};
+		/* &indicator ACT — lock-state / status LEDs (§5.2-G). */
+		indicator: indicator {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_INDICATOR>;
+		};
 		softoff: softoff {
 			compatible = "remappr,action-0";
 			#action-cells = <0>;

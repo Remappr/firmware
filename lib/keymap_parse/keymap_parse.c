@@ -278,6 +278,11 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		b.tap = t->p0;
 		b.hold = REMAPPR_LIGHT_PER_KEY;
 		break;
+	case RBH_INDICATOR:
+		b.type = REMAPPR_BH_LIGHTING;
+		b.tap = t->p0;
+		b.hold = REMAPPR_LIGHT_INDICATOR;
+		break;
 	case RBH_SOFTOFF:
 		b.type = REMAPPR_BH_SYSTEM;
 		b.tap = REMAPPR_SYS_SOFT_OFF;
