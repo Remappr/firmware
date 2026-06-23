@@ -162,9 +162,14 @@
 #define RK_RGUI   0xE7
 
 /* ---- &system action argument (enum remappr_system_action) ---------------- */
-#define RK_SYS_RESET      0
-#define RK_SYS_BOOTLOADER 1
-#define RK_SYS_SOFT_OFF   2
+#define RK_SYS_RESET         0
+#define RK_SYS_BOOTLOADER    1
+#define RK_SYS_SOFT_OFF      2
+#define RK_SYS_EXT_POWER     3 /* toggle VCC to peripherals (§5.2-I) */
+#define RK_SYS_CLEAR_STORAGE 4 /* wipe stored config                 */
+#define RK_SYS_DEBUG         5 /* toggle debug / console output      */
+#define RK_SYS_NKRO          6 /* toggle N-key rollover report mode  */
+#define RK_SYS_SWAP_KEYS     7 /* apply runtime key-position swaps   */
 
 /*
  * TODO (filled incrementally as boards need them): International / NonUS keys

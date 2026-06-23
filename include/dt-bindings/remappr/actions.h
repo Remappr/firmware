@@ -73,4 +73,9 @@
 #define RMAC_RELEASE 2  /* arg = usage/mod: release                  */
 #define RMAC_WAIT    3  /* arg = milliseconds: pause before next step */
 
+/* enum remappr_lock_action — &guilock / &secure param0 (state to apply). */
+#define RLK_OFF    0
+#define RLK_ON     1
+#define RLK_TOGGLE 2
+
 #endif /* DT_BINDINGS_REMAPPR_ACTIONS_H_ */

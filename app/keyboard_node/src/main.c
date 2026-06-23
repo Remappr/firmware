@@ -1259,6 +1259,23 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		LOG_WRN("soft-off: CONFIG_POWEROFF disabled — ignoring");
 #endif
 		break;
+	/* §5.2-I device verbs — dispatched here; the platform op is board-specific
+	 * and wired incrementally (the behavior + callback path is complete). */
+	case REMAPPR_SYS_EXT_POWER_TOGGLE:
+		LOG_INF("System behavior: ext-power toggle (TODO: drive VCC GPIO)");
+		break;
+	case REMAPPR_SYS_CLEAR_STORAGE:
+		LOG_INF("System behavior: clear storage (TODO: wipe config store)");
+		break;
+	case REMAPPR_SYS_DEBUG_TOGGLE:
+		LOG_INF("System behavior: debug toggle");
+		break;
+	case REMAPPR_SYS_NKRO_TOGGLE:
+		LOG_INF("System behavior: NKRO toggle (TODO: flip report mode)");
+		break;
+	case REMAPPR_SYS_SWAP_KEYS:
+		LOG_INF("System behavior: swap keys (TODO: apply swap table)");
+		break;
 	default:
 		break;
 	}
@@ -1551,7 +1568,10 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 		     RBH_LAYER_MOD == REMAPPR_BH_LAYER_MOD &&
 		     RBH_TAP_TOGGLE == REMAPPR_BH_LAYER_TAP_TOGGLE &&
 		     RBH_LAYER_LOCK == REMAPPR_BH_LAYER_LOCK &&
-		     RBH_TO_SAVED == REMAPPR_BH_TO_SAVED,
+		     RBH_TO_SAVED == REMAPPR_BH_TO_SAVED &&
+		     RBH_GUI_LOCK == REMAPPR_BH_GUI_LOCK &&
+		     RBH_SECURE == REMAPPR_BH_SECURE &&
+		     RBH_TUNE_TERM == REMAPPR_BH_TUNE_TERM,
 	     "RBH_* (dt-bindings) must mirror enum remappr_behavior_type");
 
 /* §5.2-F/G/H + §5.5: the action VALUE mirrors (dt-bindings/remappr/actions.h)
@@ -1591,8 +1611,17 @@ BUILD_ASSERT(RBH_LEADER < RBH_DSL_BASE,
 BUILD_ASSERT(RBH_MOUSE_BTN >= RBH_DSL_BASE && RBH_MOUSE_MOVE >= RBH_DSL_BASE &&
 		     RBH_MOUSE_SCROLL >= RBH_DSL_BASE &&
 		     RBH_BACKLIGHT >= RBH_DSL_BASE && RBH_LEDMATRIX >= RBH_DSL_BASE &&
-		     RBH_SOFTOFF >= RBH_DSL_BASE,
+		     RBH_SOFTOFF >= RBH_DSL_BASE && RBH_EXTPOWER >= RBH_DSL_BASE &&
+		     RBH_CLEARSTORAGE >= RBH_DSL_BASE && RBH_DEBUG >= RBH_DSL_BASE &&
+		     RBH_NKRO >= RBH_DSL_BASE && RBH_SWAPKEYS >= RBH_DSL_BASE,
 	     "DSL pseudo-tokens must sit in the >= RBH_DSL_BASE band");
+
+/* §5.2-I lock-action value mirror (actions.h). The RK_SYS_* mirrors live in
+ * keys.h (DT-overlay vocabulary); the &extpower/&nkro/… sugar names them by C
+ * enum directly in keymap_parse, so they cannot drift. */
+BUILD_ASSERT(RLK_OFF == REMAPPR_LOCK_OFF && RLK_ON == REMAPPR_LOCK_ON &&
+		     RLK_TOGGLE == REMAPPR_LOCK_TOGGLE,
+	     "RLK_* must mirror enum remappr_lock_action");
 
 #if KB_NUM_LAYER_NODES > 0
 

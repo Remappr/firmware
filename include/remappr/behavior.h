@@ -316,6 +316,11 @@ struct remappr_engine {
 	 * mode on the first non-continuation key (QMK Caps Word). */
 	bool     caps_word_active;
 
+	/* §5.2-I device locks + §5.2-C runtime term tuning. */
+	bool     gui_locked;            /* &guilock: mask LGUI|RGUI from reports  */
+	bool     secure_locked;         /* &secure: swallow key input until unlock */
+	uint16_t tap_term_override_ms;  /* &tunetapterm: 0 => keymap default       */
+
 	/* Conditional layers (§44.3): bit i set => conditionals[i]'s then_layer
 	 * is currently auto-pushed. Reconciled before each press resolves. */
 	uint32_t cond_active;

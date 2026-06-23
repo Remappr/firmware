@@ -227,7 +227,7 @@ subsystem); `[partial]` = exists but limited; `[TODO]` = name reserved, not buil
 | `&modtap MODS K` | tap = K, hold = MODS | **have** (`BH_MOD_TAP`) |
 | `&stickymod MODS` | next key gets MODS (one-shot) | **have** (`BH_STICKY_MOD`) |
 | `&autoshift MODS K` | tap = K, hold past term = MODS+K | **have** (`BH_AUTO_SHIFT`) |
-| `&tunetapterm …` | live-tune the tap/hold threshold | TODO |
+| `&tunetapterm MS` | live-tune the tap/hold threshold | **have** (`BH_TUNE_TERM`; runtime override) |
 
 Tap-hold tuning (term, flavor, quick-tap, prior-idle) lives on the behavior node,
 §5.6. **Positional-hold** is wired: add `hold-trigger-key-positions = <p…>` to a
@@ -287,13 +287,13 @@ Physical pointing-device drivers (trackball/trackpad) are a separate hardware tr
 | action | does | status |
 |---|---|---|
 | `&system ACT` | reset / bootloader / device action | **have** (`BH_SYSTEM`) |
-| `&extpower ACT` | toggle VCC to peripherals | TODO |
+| `&extpower` | toggle VCC to peripherals | **have** (DSL sugar → `&system` EXT_POWER_TOGGLE; app wires the GPIO) |
 | `&softoff` | enter off state | **have** (DSL sugar → `&system` SOFT_OFF) |
-| `&nkro ACT` | toggle N-key rollover | TODO (NKRO exists, no toggle) |
-| `&guilock ACT` | disable the GUI/Win key (gaming) | TODO |
-| `&secure ACT` | lock input until unlocked | TODO |
-| `&swapkeys ACT` | runtime key-position swaps (Caps↔Ctrl…) | TODO |
-| `&cleareeprom` / `&debug ACT` | maintenance | TODO |
+| `&nkro` | toggle N-key rollover | **have** (DSL sugar → `&system` NKRO_TOGGLE; app flips report mode) |
+| `&guilock ACT` | disable the GUI/Win key (gaming) | **have** (`BH_GUI_LOCK`; masks LGUI/RGUI) |
+| `&secure ACT` | lock input until unlocked | **have** (`BH_SECURE`; swallows input) |
+| `&swapkeys` | runtime key-position swaps (Caps↔Ctrl…) | **have** (DSL sugar → `&system` SWAP_KEYS) |
+| `&cleareeprom` / `&debug` | maintenance | **have** (DSL sugar → `&system` CLEAR_STORAGE / DEBUG_TOGGLE) |
 
 #### J. Hardware peripherals (mostly device-wide, some have keys)
 `&encoder …` (rotary, **partial** — CAP exists, binding TODO), `&dipswitch …`

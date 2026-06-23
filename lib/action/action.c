@@ -173,7 +173,7 @@ int remappr_action_resolve(enum remappr_personality pers,
 	case REMAPPR_ACT_POINTER:
 		return resolve_pointer(act, out);
 	case REMAPPR_ACT_SYSTEM:
-		if (act->code > REMAPPR_SYS_SOFT_OFF) {
+		if (act->code > REMAPPR_SYS_SWAP_KEYS) {
 			return REMAPPR_ACTION_INVALID;
 		}
 		out->u.system.action = (uint8_t)act->code;
