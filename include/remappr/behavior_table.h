@@ -167,6 +167,7 @@ enum remappr_lighting_target {
 	REMAPPR_LIGHT_UNDERGLOW = 0,
 	REMAPPR_LIGHT_BACKLIGHT,
 	REMAPPR_LIGHT_PER_KEY,
+	REMAPPR_LIGHT_INDICATOR, /* lock-state / status LEDs (§5.2-G &indicator) */
 };
 
 /** REMAPPR_BH_LIGHTING action (the behavior's `tap`). Order matches the

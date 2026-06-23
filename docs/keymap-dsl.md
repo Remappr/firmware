@@ -275,7 +275,7 @@ Physical pointing-device drivers (trackball/trackpad) are a separate hardware tr
 | `&light ACT` | RGB on/off/hue/sat/bri/effect/speed | **have** (`BH_LIGHTING` + lib/rgb; `&light RL_* RLT_*` token §5.2, `hue`/`sat`/`val` props for RL_COLOR) |
 | `&backlight ACT` | single-color brightness | **have** (DSL sugar → `&light` target=BACKLIGHT) |
 | `&ledmatrix ACT` | per-key monochrome matrix | **have** (DSL sugar → `&light` target=PER_KEY) |
-| `&indicator …` | lock-state / status LEDs | TODO (downstream flood verb) |
+| `&indicator ACT` | lock-state / status LEDs | **have** (DSL sugar → `&light` target=INDICATOR) |
 
 #### H. Output / connectivity
 | action | does | status |

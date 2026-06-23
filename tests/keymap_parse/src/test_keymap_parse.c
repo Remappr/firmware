@@ -551,6 +551,14 @@ ZTEST(keymap_parse, test_map_lighting_sugar)
 	zassert_equal(b.tapping_term_ms, 120);       /* hue packs through */
 	zassert_equal(b.quick_tap_ms, 200);          /* sat */
 	zassert_equal(b.require_prior_idle_ms, 64);  /* val */
+
+	struct remappr_act_tok ind = {.type = RBH_INDICATOR,
+				      .p0 = REMAPPR_LIGHT_ON};
+
+	b = remappr_map_action(&ind);
+	zassert_equal(b.type, REMAPPR_BH_LIGHTING);
+	zassert_equal(b.tap, REMAPPR_LIGHT_ON);
+	zassert_equal(b.hold, REMAPPR_LIGHT_INDICATOR);
 }
 
 ZTEST(keymap_parse, test_map_softoff)

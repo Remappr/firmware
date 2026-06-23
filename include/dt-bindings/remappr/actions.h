@@ -67,6 +67,7 @@
 #define RLT_UNDERGLOW 0
 #define RLT_BACKLIGHT 1
 #define RLT_PER_KEY   2
+#define RLT_INDICATOR 3 /* lock-state / status LEDs (&indicator) */
 
 /* enum remappr_macro_op — a macro `step`'s op (keymap-dsl §5.5 macro). */
 #define RMAC_TAP     0  /* arg = usage: press then release           */
