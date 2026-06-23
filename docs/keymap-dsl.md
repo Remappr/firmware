@@ -243,7 +243,7 @@ toward the hold (absent => every key counts). §28.
 | `&repeat` | re-emit the last key+mods | **have** (`BH_KEY_REPEAT`) |
 | `&altrepeat` | emit the "reverse" of the last key | **have** (`BH_ALT_REPEAT`; directional pairs) |
 | `&keylock K` | latch K down until re-tapped | **have** (`BH_KEY_TOGGLE`) |
-| `&type "…"` | type a literal string | TODO |
+| `&type "…"` | type a literal string | **have** (`remappr,type` → macro; printable ASCII) |
 | `&recordmacro N` / `&playmacro N` | record/replay at runtime | TODO |
 
 Keymap-level (whole-board nodes, not per-key `&actions`), both already supported:
@@ -256,8 +256,8 @@ chord to another output) also exist as a table. Defined as nodes like §5.5.
 |---|---|---|
 | `&capsword` | auto-shift letters until a word break | **have** (`BH_CAPS_WORD`) |
 | `&leader MS` | start a leader sequence (window MS) | **have** (`BH_LEADER`) |
-| `&autocorrect ACT` | on-device typo correction | TODO (§43.5 roadmap) |
-| `&unicode CP` | emit a Unicode codepoint | TODO |
+| `&autocorrect ACT` | on-device typo correction | **have** (`BH_AUTOCORRECT`; toggle + state hook, corrector module deferred) |
+| `&unicode CP` | emit a Unicode codepoint | **have** (`BH_UNICODE`; BMP via input-method callback) |
 
 #### F. Pointer / mouse
 | action | does | status |

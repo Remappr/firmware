@@ -48,6 +48,8 @@
 #define RBH_GUI_LOCK     28 /* &guilock ACT                                  */
 #define RBH_SECURE       29 /* &secure ACT                                   */
 #define RBH_TUNE_TERM    30 /* &tunetapterm MS                               */
+#define RBH_UNICODE      31 /* &unicode CP                                   */
+#define RBH_AUTOCORRECT  32 /* &autocorrect ACT                              */
 
 /*
  * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a

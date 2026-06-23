@@ -70,6 +70,8 @@ enum remappr_behavior_type {
 	REMAPPR_BH_GUI_LOCK,    /* mask GUI mods from the report (lock action, §5.2-I) */
 	REMAPPR_BH_SECURE,      /* swallow key input until unlocked (lock action, §5.2-I) */
 	REMAPPR_BH_TUNE_TERM,   /* runtime override of the tap/hold term (§5.2-C) */
+	REMAPPR_BH_UNICODE,     /* emit a Unicode codepoint via the unicode sink (§5.2-E) */
+	REMAPPR_BH_AUTOCORRECT, /* toggle on-device autocorrect (lock action, §5.2-E) */
 };
 
 /** Lock-action argument for REMAPPR_BH_GUI_LOCK / _SECURE (the behavior's `tap`).
@@ -262,6 +264,12 @@ enum remappr_th_flavor {
  *                         swallows all key input until unlocked.
  *   TUNE_TERM          -> tap = new tap/hold term in ms (0 = keymap default).
  *                         Overrides the engine's tap/hold threshold at runtime.
+ *   UNICODE            -> tap = a BMP codepoint (<= 0xFFFF). On press it fires the
+ *                         unicode callback; the app emits it per the host input
+ *                         method. Astral-plane codepoints are a future extension.
+ *   AUTOCORRECT        -> tap = lock action. Toggles the engine's autocorrect flag
+ *                         and fires the autocorrect callback (the corrector module
+ *                         itself is a separate feature).
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */

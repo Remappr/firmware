@@ -246,17 +246,24 @@ static struct keymap_entry keymap[KB_NUM_POSITIONS] = {
 #define KB_COMP_SUBS_MT(node) + DT_PROP_LEN(node, steps)
 #define KB_COMP_SUBS_MS(node) + 2
 #define KB_COMP_MSTEPS(node)  + DT_PROP_LEN(node, steps)
+/* &type (keymap-dsl §5.2-D): expands to a macro of up to 3 steps per glyph (a
+ * Shift PRESS + TAP + RELEASE); sizeof the DT string literal = length + 1, a
+ * safe upper bound for the step pool. */
+#define KB_COMP_TYPE_MSTEPS(node) + (3 * (int)sizeof(DT_PROP(node, text)))
 #define KB_NUM_COMPOSITES ( \
 	0 DT_FOREACH_STATUS_OKAY(remappr_multitap, KB_COMP_ADD_ONE) \
 	DT_FOREACH_STATUS_OKAY(remappr_modswap, KB_COMP_ADD_ONE) \
-	DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_ADD_ONE))
+	DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_ADD_ONE) \
+	DT_FOREACH_STATUS_OKAY(remappr_type, KB_COMP_ADD_ONE))
 #define KB_NUM_MACROS \
-	(0 DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_ADD_ONE))
+	(0 DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_ADD_ONE) \
+	DT_FOREACH_STATUS_OKAY(remappr_type, KB_COMP_ADD_ONE))
 #define KB_SUBS_CAP (1 \
 	DT_FOREACH_STATUS_OKAY(remappr_multitap, KB_COMP_SUBS_MT) \
 	DT_FOREACH_STATUS_OKAY(remappr_modswap, KB_COMP_SUBS_MS))
 #define KB_MSTEPS_CAP \
-	(1 DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_MSTEPS))
+	(1 DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_MSTEPS) \
+	DT_FOREACH_STATUS_OKAY(remappr_type, KB_COMP_TYPE_MSTEPS))
 #define KB_MACROS_CAP (KB_NUM_MACROS + 1)
 
 /* ---- Physical layout from `placement` (keymap-dsl §6) --------------------
@@ -1432,9 +1439,28 @@ static void engine_lighting_action(void *user,
  * The §F personality adapter replaces this (it registers the same engine
  * callbacks through the action resolver), so it is compiled out when the adapter
  * owns the discrete sinks — avoiding an unused-function warning. */
+/* REMAPPR_BH_UNICODE: emit a codepoint per the host's Unicode input method. The
+ * per-OS sequence is wired incrementally; the behavior + callback are complete. */
+static void engine_unicode_action(void *user, uint32_t codepoint)
+{
+	ARG_UNUSED(user);
+	LOG_INF("Unicode behavior: U+%04X (TODO: host input-method sequence)",
+		(unsigned int)codepoint);
+}
+
+/* REMAPPR_BH_AUTOCORRECT: the on-device corrector toggled on/off (the corrector
+ * module itself is a separate feature). */
+static void engine_autocorrect_action(void *user, bool enabled)
+{
+	ARG_UNUSED(user);
+	LOG_INF("Autocorrect behavior: %s", enabled ? "on" : "off");
+}
+
 static void engine_register_sinks(void)
 {
 	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
+	remappr_engine_set_unicode_cb(&engine, engine_unicode_action, NULL);
+	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
 #if defined(CONFIG_REMAPPR_BLE)
 	remappr_engine_set_output_cb(&engine, engine_output_action, NULL);
 #endif
@@ -1571,7 +1597,9 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 		     RBH_TO_SAVED == REMAPPR_BH_TO_SAVED &&
 		     RBH_GUI_LOCK == REMAPPR_BH_GUI_LOCK &&
 		     RBH_SECURE == REMAPPR_BH_SECURE &&
-		     RBH_TUNE_TERM == REMAPPR_BH_TUNE_TERM,
+		     RBH_TUNE_TERM == REMAPPR_BH_TUNE_TERM &&
+		     RBH_UNICODE == REMAPPR_BH_UNICODE &&
+		     RBH_AUTOCORRECT == REMAPPR_BH_AUTOCORRECT,
 	     "RBH_* (dt-bindings) must mirror enum remappr_behavior_type");
 
 /* §5.2-F/G/H + §5.5: the action VALUE mirrors (dt-bindings/remappr/actions.h)
@@ -1717,11 +1745,16 @@ DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 	.mops = (const uint8_t[]){ \
 		DT_FOREACH_PROP_ELEM(node, steps, KB_COMP_MOP) }, \
 },
+/* &type (§5.2-D): a literal that build_composites expands into TAP steps. */
+#define KB_COMP_TYPE(node) { \
+	.ord = DT_DEP_ORD(node), .type = RBH_MACRO, .text = DT_PROP(node, text), \
+},
 
 static const struct remappr_comp_def kb_comp_defs[] = {
 	DT_FOREACH_STATUS_OKAY(remappr_multitap, KB_COMP_MULTITAP)
 	DT_FOREACH_STATUS_OKAY(remappr_modswap, KB_COMP_MODSWAP)
 	DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_MACRO)
+	DT_FOREACH_STATUS_OKAY(remappr_type, KB_COMP_TYPE)
 };
 
 /* Engine pools filled from the composites (exact-sized + 1, see the caps). */

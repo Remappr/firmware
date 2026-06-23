@@ -95,6 +95,17 @@ struct remappr_act_tok {
  * patched in by remappr_fill_composite() afterwards. */
 struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t);
 
+/* Map one printable-ASCII char to its HID usage; *shift is set when Shift is
+ * needed for that glyph. Returns 0 for an unmappable char (keymap-dsl §5.2-D
+ * &type). */
+uint8_t remappr_char_to_usage(char c, bool *shift);
+
+/* Expand a literal string (&type) into macro steps: a TAP per glyph, batching a
+ * Shift PRESS / RELEASE around shifted runs. Writes at most @p cap steps and
+ * returns the count (unmappable chars are skipped). */
+size_t remappr_string_to_steps(const char *s, struct remappr_macro_step *out,
+			       size_t cap);
+
 /* ---- Composites (§5.5) --------------------------------------------------- */
 
 /* A composite gathered from one &multitap_ / &modswap_ / &macro_ node. */
@@ -108,6 +119,8 @@ struct remappr_comp_def {
 	uint8_t                       nmusages;
 	const uint8_t                *mops;      /* MACRO: enum remappr_macro_op per
 						 * step; NULL => every step is a TAP */
+	const char                   *text;     /* &type (§5.2-D): literal expanded to
+						 * TAP steps; NULL for a normal macro */
 };
 
 /* Per-composite resolved pool offset, keyed by ord. */
