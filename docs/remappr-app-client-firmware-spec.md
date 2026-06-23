@@ -202,7 +202,7 @@ Reads + the handshake are **plaintext**; **every mutating verb** (and any unknow
 ### 5.4 The BEHAVIOR / SUBS record (16 bytes, fixed) — the load-bearing layout
 | Offset | Field | Notes |
 |---|---|---|
-| [0] | type | `enum remappr_behavior_type` 0..21 |
+| [0] | type | `enum remappr_behavior_type` **0..36** (was 0..21; 22..36 added 2026-06-24, §6.2) |
 | [1] | flavor | `enum remappr_th_flavor` 0..3 |
 | [2] | flags | bit0 RETRO_TAP, bit1 HOLD_WHILE_UNDECIDED, bit2 MORPH_SUPPRESS_MODS |
 | [3] | sub_count | composites; MOD_MORPH=2, TAP_DANCE=N |
@@ -237,14 +237,14 @@ Scope key: **runtime-blob** = in the RMBC blob the app emits • **control** = a
 | layer dims + defaults | LAYER payload (8B) | u16 num_layers, u16 num_positions, u16 default_tapping_term_ms, u16 release_debounce_ms | runtime-blob | TBL_LAYER (id 1) | done | The **only** place global timing/input-tuning lives on the wire (`keymap_decode.c:588-591`) |
 
 ### 6.2 Base behavior types (`include/remappr/behavior_table.h`, `lib/behavior/behavior.c`)
-All carried as a BEHAVIOR record (16B). **All 22 types are firmware-complete** — the §44.3 plan table marking several as ⛔ is stale.
+All carried as a BEHAVIOR record (16B). **All 37 types (0..36) are firmware-complete** — the §44.3 plan table marking several as ⛔ is stale. Types **22..36 were added 2026-06-24** (the keymap-dsl §5.2 build-out, P4e–P4l); each is selectable from the blob by its `type` value through the generic 16B decoder (no per-type allow-list). For the callback-backed ones (`to_saved`, `unicode`, `autocorrect`, `peripheral`) the host-visible effect requires the node to have wired the matching engine sink — on `keyboard_node` those sinks currently **log** (stub) and the real driver is app-side / HW-gated (see the sink note after the tables).
 
 | Setting | type | Encoding (record fields) | Status | Notes |
 |---|---|---|---|---|
 | none | 0 | type only | done | no-op, stops fall-through |
 | transparent | 1 | type only | done | defers to layer below |
 | key_press {key} | 2 | tap=usage | done | bare usage; mod usages route via REMAPPR_USAGE_IS_MOD |
-| **key_press {key, mods}** (e.g. Ctrl+C) | — | none | **gap** | §44.3 line 54. Lower to macro / key_override / combo output app-side |
+| **key_mods {key, mods}** (e.g. Ctrl+C) | 22 | tap=usage, hold=mod mask | **done** | NEW 2026-06-24 (`BH_KEY_MODS`) — emits mods+key in one report, both released together. **Closes the §44.3 "key+mods on BH_KEY" gap**; the app can now emit a one-slot chord directly instead of lowering to a macro |
 | mod_tap | 3 | tap=usage, hold=mod mask, flavor, timing | done | tap-hold decision |
 | layer_tap | 4 | tap=usage, hold=layer | done | |
 | momentary (MO) | 5 | hold=layer | done | |
@@ -263,7 +263,21 @@ All carried as a BEHAVIOR record (16B). **All 22 types are firmware-complete** �
 | system | 16 | tap: 0=RESET,1=BOOTLOADER,2=SOFT_OFF | done | fires system_cb; doc stale |
 | output (BT profile) | 18 | tap: 0=USB,1=BLE,2=TOGGLE,3=NONE,4=BT_CLEAR,5=BT_NEXT,6=BT_PREV,7=BT_DISCONNECT; hold=profile/0xFF | done | doc stale |
 | lighting | 19 | tap=action 0..15, hold=target 0..2; **hsv overloaded into timing fields** | done | doc stale; see §6.5 scale note |
-| mouse | 17 | tap=op 0..2, hold=code | done (engine); **gap** (binding+sink) | see §6.6 |
+| mouse | 17 | tap=op **0..3** (KEY/MOVE/SCROLL/DRAGSCROLL), hold=code | done (engine); **gap** (binding+sink) | see §6.6; DRAGSCROLL added 2026-06-24 |
+| alt_repeat | 23 | type only | done | NEW; emits the directional opposite of the last key (L↔R, U↔D, PgUp↔PgDn, Home↔End, Bksp↔Del) |
+| layer_mod | 24 | hold=layer, **tap=mod mask** | done | NEW; momentary layer + held mods, both released on key-up |
+| layer_tap_toggle | 25 | hold=layer | done | NEW; hold past term = momentary layer, tap = toggle it (tap-count is 1) |
+| layer_lock | 26 | type only | done | NEW; pins the current top layer until re-pressed |
+| to_saved | 27 | hold=layer | done (dispatch) | NEW; sets base layer like `to` + fires the base-persist sink so the node can store it across reboot |
+| gui_lock | 28 | tap=lock action (0 OFF / 1 ON / 2 TOGGLE) | done | NEW; masks LGUI\|RGUI out of the report (gaming) |
+| secure | 29 | tap=lock action | done | NEW; swallows all key input until unlocked (re-press a `secure` cell to unlock) |
+| tune_term | 30 | tap=ms (0 → keymap default) | done | NEW; runtime override of the tap/hold term |
+| unicode | 31 | tap=BMP codepoint (≤0xFFFF) | done (dispatch) | NEW; fires the unicode sink — the node emits it per the host input method (astral plane is a future ext) |
+| autocorrect | 32 | tap=lock action | done (dispatch) | NEW; toggles the engine autocorrect flag + fires the autocorrect sink (the corrector dictionary itself is deferred) |
+| auto_layer | 33 | hold=layer | done | NEW; toggles the auto mouse-layer — the node calls `remappr_engine_pointer_active()` on pointer motion to push it, tick pops after idle |
+| macro_record | 34 | tap=dynamic-macro slot | done | NEW; toggles recording emitted key usages into a slot (a keystroke recorder; mods/timing not captured) |
+| macro_play | 35 | tap=dynamic-macro slot | done | NEW; replays a recorded slot |
+| peripheral | 36 | tap=kind, hold=code | done (dispatch) | NEW; the §5.2-J device verbs (encoder/dipswitch/haptic/audio/joystick/midi/steno/sequencer/wpm/rawhid) all carry this type with a fixed `kind`; fires the peripheral sink — the device driver is app-side / HW-gated |
 
 **Tap-hold modifiers** (apply to mod_tap/layer_tap/auto_shift):
 | Setting | Encoding | Status |
@@ -275,6 +289,20 @@ All carried as a BEHAVIOR record (16B). **All 22 types are firmware-complete** �
 | require_prior_idle_ms | record [12..13] | done |
 | **trigger_positions** (positional hold) | none — decoder hardcodes NULL/0 | **gap** §44.3 note² |
 | **holdTriggerOnRelease** | none — no wire field AND no engine flag bit | **gap** §44.3 note² |
+
+**Argument enums the encoder needs for types 22..36** (all little-endian u16 in `tap`/`hold`):
+- **lock action** (`gui_lock`/`secure`/`autocorrect` `tap`): `0` OFF · `1` ON · `2` TOGGLE.
+- **system action** (`system` `tap`) extended 2026-06-24: `0` RESET · `1` BOOTLOADER · `2` SOFT_OFF · `3` EXT_POWER_TOGGLE · `4` CLEAR_STORAGE · `5` DEBUG_TOGGLE · `6` NKRO_TOGGLE · `7` SWAP_KEYS (action.c SYSTEM bound is now ≤7).
+- **lighting target** (`lighting` `hold`) extended: `0` UNDERGLOW · `1` BACKLIGHT · `2` PER_KEY · `3` INDICATOR.
+- **mouse op** (`mouse` `tap`) extended: `0` KEY · `1` MOVE · `2` SCROLL · `3` DRAGSCROLL.
+- **peripheral kind** (`peripheral` `tap`): `0` ENCODER · `1` DIPSWITCH · `2` HAPTIC · `3` AUDIO · `4` JOYSTICK · `5` MIDI · `6` STENO · `7` SEQUENCER · `8` WPM · `9` RAWHID; the verb's argument is in `hold`.
+- **dynamic-macro slot** (`macro_record`/`macro_play` `tap`): `0..REMAPPR_BEHAVIOR_DYNMACRO_SLOTS-1` (default 2 slots).
+
+**Host-side sinks (NOT on the wire — node-firmware concerns the app should know fire):** `to_saved`→base-persist, `unicode`→unicode, `autocorrect`→autocorrect-state, `peripheral`→peripheral; plus the pre-existing system/mouse/output/lighting sinks. On `keyboard_node` the four new sinks currently `LOG_INF` only (the real platform op / driver / OS-unicode-sequence / dictionary is app-side or HW-gated). `auto_layer` additionally needs the node to call `remappr_engine_pointer_active()` on pointer motion. So an app can author all of these into a blob today; whether a given node *acts* on them depends on that node's wiring.
+
+**Two DT/JSON-only conveniences that DO NOT appear on the wire as new opcodes:**
+- The keymap-dsl **sugar tokens** (`&mousebtn/&backlight/&softoff/&dragscroll/&extpower/&haptic/…`) are parse-only **pseudo-RBH values in a `≥0x80` band** that the devicetree/JSON front-end lowers to a canonical `type` (e.g. `&backlight`→`lighting` target=BACKLIGHT, `&haptic`→`peripheral` kind=HAPTIC). **The RMBC blob carries only the real `type` 0..36** — the app emits the lowered behavior, never a `≥0x80` value.
+- **`&type "string"`** lowers to a normal **MACRO** (TBL_MACRO of per-glyph TAP steps); the blob has no "type-string" opcode. The firmware exposes `remappr_string_to_steps()` for the DT path; the TS compiler should do the same ASCII→steps expansion.
 
 ### 6.3 Global timing-defaults nuance (vs the prompt's assumption)
 | "Global default" | Reality | Status |
@@ -312,7 +340,7 @@ All carried as a BEHAVIOR record (16B). **All 22 types are firmware-complete** �
 | per-key flags | u8 | bit0 PER_LAYER | runtime-blob | TBL_RGB byte1 | done | |
 | per-key num_layers / num_positions | u8 / u16 | ≥1 / = keys.length | runtime-blob | TBL_RGB byte2 / bytes[4..5] | done | |
 | per-key colors[] | RGB888 cells | num_layers*num_positions × 3B, row-major `[layer][pos]` | runtime-blob | TBL_RGB from offset 8 | done | |
-| BH_LIGHTING action/target | behavior | action 0..15, target 0..2; hue 0..360, sat/val 0..100 | runtime-blob | BEHAVIOR tap/hold + hsv in timing fields | **gap** (app side) | engine done; no app→RGB glue, no TS emit beyond encoding |
+| BH_LIGHTING action/target | behavior | action 0..15, **target 0..3** (UNDERGLOW/BACKLIGHT/PER_KEY/INDICATOR); hue 0..360, sat/val 0..100 | runtime-blob | BEHAVIOR tap/hold + hsv in timing fields | **gap** (app side) | engine done (INDICATOR target added 2026-06-24, backs `&indicator`/`&backlight`/`&ledmatrix`); no app→RGB glue, no TS emit beyond encoding |
 | **`remappr` TS → TBL_RGB encoder** | app encoder | — | runtime-blob | would emit TBL_RGB | **gap** | §44 — firmware decode done, app encode greenfield |
 | WS2812 chain-length / color-mapping / SPI / data pin | DT | board-specific | build-time | devicetree overlay | done | bounds the per-key table size; never in blob |
 | `CONFIG_REMAPPR_RGB_LED_MAX` / `_FRAME_MS` | Kconfig | 64 (1..1024) / 33ms (5..1000) | build-time | Kconfig | done | |
@@ -326,7 +354,7 @@ The **data path** is firmware-complete (built-in personality, not app-tunable). 
 | report dx / dy | int16 | -32767..32767 | informational | report [1..2],[3..4] LE | done | 16-bit deltas (§15) |
 | report wheel / hwheel | int8 | -127..127 | informational | report [5],[6] | done | hwheel = AC Pan (Consumer 0x0238) |
 | BH_MOUSE behavior | type 18 | tap=op (KEY/MOVE/SCROLL), hold=code | runtime-blob | BEHAVIOR passthrough | **gap** | engine fires cb, but keyboard_node **drops** the resolved POINTER descriptor (`main.c:1117-1142`) + no TS emit |
-| mouse_op / button / dir | enums | KEY/MOVE/SCROLL; L/R/M/MB4/MB5; UP/DOWN/LEFT/RIGHT | runtime-blob | tap/hold or ACTION_BINDING | **gap** | unreachable until binding gap closes |
+| mouse_op / button / dir | enums | KEY/MOVE/SCROLL/**DRAGSCROLL**; L/R/M/MB4/MB5; UP/DOWN/LEFT/RIGHT | runtime-blob | tap/hold or ACTION_BINDING | **gap** | unreachable until binding gap closes; DRAGSCROLL op added 2026-06-24 (backs `&dragscroll`) |
 | pointer motion-rate hint | u16 | 0=default | runtime-blob | TBL_ACTION_BINDING arg1 | **gap** | hardcoded 0; no consumer reads it |
 | DPI / CPI / sensitivity / acceleration / scroll-rate | — | **does not exist** | informational | — | **gap** | acceleration is by-design app-side; firmware emits raw deltas |
 | `CONFIG_REMAPPR_HID_MOUSE` | Kconfig | bool | build-time | board Kconfig + DT | done | do not combine with keyboard HID on one image |
@@ -408,7 +436,7 @@ config push/commit/rollback/read, device info / schema / capabilities / diagnost
 ## 8. DONE vs GAP summary
 
 ### What the firmware already accepts today (app can target now)
-- **Full keymap/behavior catalog** — all 22 behavior types + combos, conditional layers, key_overrides, leaders, subs, tap-dances, mod-morphs, macros (v1+v2 private, HW-proven). The §44.3 plan table is **stale**.
+- **Full keymap/behavior catalog** — all **37 behavior types (0..36)** + combos, conditional layers, key_overrides, leaders, subs, tap-dances, mod-morphs, macros (v1+v2 private, HW-proven). Types 22..36 added 2026-06-24 (chord `key_mods`, `alt_repeat`, layer family `layer_mod`/`layer_tap_toggle`/`layer_lock`/`to_saved`, `gui_lock`/`secure`/`tune_term`, `unicode`/`autocorrect`, `auto_layer`, dynamic macros `macro_record`/`macro_play`, generic `peripheral`). The §44.3 plan table is **stale**.
 - **The RMBC container codec** (header/CRC32/framing) + decoders for all consumed tables; dual-slot store with atomic monotonic commit; §21 re-validation. Unit-tested + fuzzed on `native_sim`.
 - **Control protocol + §19 auth** — all verbs + sealed envelope; USB vendor-HID **HW-proven end-to-end** on STM32U5A5; BLE GATT code-complete (HIL pending).
 - **Profiles** — enumerate/select/clear/status over the control transport.
@@ -417,17 +445,20 @@ config push/commit/rollback/read, device info / schema / capabilities / diagnost
 - **Device info / capabilities / diagnostics** reads (4 verbs).
 
 ### What the app must build (greenfield)
-1. **The production `remappr` TS compiler target** — this is the load-bearing missing link. Note: `compilers/remappr/index.ts` `lowerAction()` **already emits more than its header comment claims** (bare key_press, transparent, none, all four layer modes, sticky_key(mod), key_toggle, key_repeat, caps_word, system, mouse, output, lighting incl. HSV, macros, combos, conditionalLayers). It still does **not** emit: tap_hold/mod_tap/layer_tap, tapDances (SUBS), modMorphs, custom holdTaps, key_overrides, leaders, auto_shift, TBL_RGB. `blobWriter.ts` has unused `subsTable()`/`Flavor` scaffolding to wire up.
+1. **The production `remappr` TS compiler target** — this is the load-bearing missing link. Note: `compilers/remappr/index.ts` `lowerAction()` **already emits more than its header comment claims** (bare key_press, transparent, none, all four layer modes, sticky_key(mod), key_toggle, key_repeat, caps_word, system, mouse, output, lighting incl. HSV, macros, combos, conditionalLayers). It still does **not** emit: tap_hold/mod_tap/layer_tap, tapDances (SUBS), modMorphs, custom holdTaps, key_overrides, leaders, auto_shift, TBL_RGB. `blobWriter.ts` has unused `subsTable()`/`Flavor` scaffolding to wire up. **Also newly emittable (firmware ready 2026-06-24, mostly trivial `type`+`tap`/`hold`):** `key_mods`(22), `alt_repeat`(23), `layer_mod`(24), `layer_tap_toggle`(25), `layer_lock`(26), `to_saved`(27), `gui_lock`(28), `secure`(29), `tune_term`(30), `unicode`(31), `autocorrect`(32), `auto_layer`(33), `macro_record`(34), `macro_play`(35), `peripheral`(36); `&type "string"` → expand to a MACRO via the same ASCII→steps mapping as firmware `remappr_string_to_steps()`; sugar verbs (`&backlight/&haptic/&dragscroll/…`) lower to the canonical `type` + arg per §6.2.
 2. **The host control client** (TS) — protocol framing, chunk loop, X25519/HKDF/AES-CCM auth handshake, RMBC seal-and-push. The Python `tools/control_cli/control_auth_cli.py` is the working reference (USB hidraw only; the BLE GATT host path is unwritten).
 3. **The §17 private-macro flag set** app-side (firmware redaction is done + proven).
 
 ### §44.3 / §44.4 compiler gaps (close before relying on the row)
-- **modded key_press** ("Ctrl+C") — no BH_KEY+mods slot; lower to macro/key_override (both sides gap).
-- **Consumer/System/Media HID pages (§44.4)** — `keyUsage()` hard-rejects page ≠ 7; the blob carries no page tag. Needs a page-tag/reserved-usage convention **and** a firmware consumer/system HID interface. The TBL_ACTION_BINDING path models consumer usages but is a separate additive path.
-- **trigger_positions / holdTriggerOnRelease** — engine honors trigger_positions if populated, but no wire field (decoder hard-NULLs); holdTriggerOnRelease has no wire field *and* no engine flag bit.
+- ~~**modded key_press** ("Ctrl+C")~~ — **CLOSED 2026-06-24**: emit `key_mods` (type 22, tap=usage hold=mods). No more macro/key_override lowering needed.
+- ~~**ext_power**~~ — **CLOSED**: emit `system` (type 16) with tap=`3` (EXT_POWER_TOGGLE); `cleareeprom`/`debug`/`nkro`/`swapkeys` likewise are system actions 4..7. `soft_off` = system tap=2.
+- ~~**alt_repeat**~~ — **CLOSED**: emit type 23 (engine has the directional reverse-pairs table).
+- **Consumer/System/Media HID pages (§44.4)** — `keyUsage()` hard-rejects page ≠ 7; the blob carries no page tag. Needs a page-tag/reserved-usage convention **and** a firmware consumer/system HID interface. The TBL_ACTION_BINDING path models consumer usages but is a separate additive path. (Unicode is now expressible via `unicode` type 31, but emission is per-OS host-side.)
+- **trigger_positions / holdTriggerOnRelease** — STILL a wire gap: the DT front-end supports positional-hold (keymap-dsl P4a), but the **blob** decoder still hard-NULLs `trigger_positions` (no room in the 16B record → needs a sub-table/version bump); holdTriggerOnRelease has no wire field *and* no engine flag bit.
 - **mod_morph keepMods** — only an all-or-nothing boolean; no per-mod suppress_mask (§44.2 footnote¹).
-- **Encoder/slider tables** — no TBL_ENCODER/TBL_SLIDER (both sides gap).
-- **Advanced macro steps** (param/tap_time/pause_for_release), parametrized macros, ext_power, studio_unlock, grave_escape (lower to mod_morph) — diagnostics/NONE today.
+- **Encoder/slider INPUT tables** — a key can now *fire* `peripheral` verbs (type 36, incl. ENCODER kind) but the input-side **TBL_ENCODER/TBL_SLIDER** binding (rotate/slide → behavior) is still absent (both sides gap). The §5.2 `peripheral` dispatch is the key-action leg only.
+- **Driver/dictionary backends** behind the new dispatch types: `peripheral` (haptic/audio/midi/… drivers), `autocorrect` (trie dictionary), `unicode` (per-OS sequence), full dynamic-macro fidelity (mods/timing). The behavior + sink path exists; these backends are app-side / HW-gated.
+- **Advanced macro steps** (param/tap_time/pause_for_release), parametrized macros, studio_unlock, grave_escape (lower to mod_morph) — diagnostics/NONE today.
 
 ### The two new app-config asks (firmware GAP on both legs)
 - **Runtime matrix debounce (down_ms/up_ms/poll_ms):** no blob field, no control verb. Design intent is documented in `boards/shields/nrf52840_test/nrf52840_test.overlay:50-54` (`TODO(remappr-app)`). Needs: a new runtime debounce table/header in RMBC, firmware applying it to gpio-kbd-matrix at runtime (Zephyr driver currently takes these from DT at init — needs driver support or a custom kscan), and §18 plumbing.
