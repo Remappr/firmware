@@ -779,6 +779,140 @@ ZTEST(control, test_get_limits_common_0x06)
 	(void)n;
 }
 
+/* ---- GET_KEY_LAYOUT (KEYBOARD §5.3) ----------------------------------- */
+
+static struct remappr_keymap_pos test_km[8];
+static uint16_t test_km_n;
+
+static uint16_t km_count(void *user)
+{ ARG_UNUSED(user); return test_km_n; }
+
+static int km_get(void *user, uint16_t idx, struct remappr_keymap_pos *out)
+{
+	ARG_UNUSED(user);
+	if (idx >= test_km_n) {
+		return -1;
+	}
+	*out = test_km[idx];
+	return 0;
+}
+
+static const struct remappr_control_keymap_ops test_keymap_ops = {
+	.count = km_count, .get = km_get,
+};
+
+/* Wire an @p n-position synthetic layout: position i = {code 0x100+i, x i*10,
+ * y i*20, rot i}. */
+static void setup_keymap(uint16_t n)
+{
+	setup_all();
+	test_km_n = n;
+	for (uint16_t i = 0; i < n; i++) {
+		test_km[i] = (struct remappr_keymap_pos){
+			.input_code = (uint16_t)(0x100 + i),
+			.x = (uint16_t)(i * 10),
+			.y = (uint16_t)(i * 20),
+			.rotation = i,
+		};
+	}
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops, NULL);
+}
+
+ZTEST(control, test_get_key_layout_returns_positions)
+{
+	setup_keymap(3);
+	uint8_t resp[128];
+	uint8_t arg[2] = {0, 0}; /* start = 0 */
+	size_t n = req_uch(REMAPPR_NS_KEYBOARD, 0x10, REMAPPR_CMD_GET_KEY_LAYOUT,
+			   arg, 2, resp, sizeof(resp));
+
+	zassert_true(n > URESP_DATA, "layout payload present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 3, "total positions");
+	zassert_equal(rd16(&d[2]), 0, "chunk start echoed");
+	zassert_equal(d[4], 3, "all 3 fit one frame");
+
+	/* position 1: code 0x101, x 10, y 20, rot 1 */
+	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+			     REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN];
+	zassert_equal(rd16(&e[0]), 0x101, "input_code");
+	zassert_equal(rd16(&e[2]), 10, "x");
+	zassert_equal(rd16(&e[4]), 20, "y");
+	zassert_equal(rd16(&e[6]), 1, "rotation");
+}
+
+ZTEST(control, test_get_key_layout_chunks_to_one_frame)
+{
+	setup_keymap(7); /* > 5 -> two chunks */
+	uint8_t resp[128];
+
+	/* First chunk: start 0 -> 5 entries, fits one 64-byte frame. */
+	uint8_t a0[2] = {0, 0};
+	req_uch(REMAPPR_NS_KEYBOARD, 0x11, REMAPPR_CMD_GET_KEY_LAYOUT, a0, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 7, "total");
+	zassert_equal(rd16(&d[2]), 0, "start 0");
+	zassert_equal(d[4], 5, "5 entries per frame");
+
+	size_t frame = URESP_DATA + REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+		       5 * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
+	zassert_true(frame <= REMAPPR_CONTROL_FRAME_CAP,
+		     "chunk fits one frame (never fragments)");
+
+	/* Second chunk: start 5 -> remaining 2 entries. */
+	uint8_t a5[2] = {5, 0};
+	req_uch(REMAPPR_NS_KEYBOARD, 0x12, REMAPPR_CMD_GET_KEY_LAYOUT, a5, 2,
+		resp, sizeof(resp));
+	d = uni_data(resp);
+	zassert_equal(rd16(&d[0]), 7, "total still 7");
+	zassert_equal(rd16(&d[2]), 5, "start 5");
+	zassert_equal(d[4], 2, "remaining 2 entries");
+
+	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN];
+	zassert_equal(rd16(&e[0]), 0x105, "first entry of chunk is position 5");
+}
+
+ZTEST(control, test_get_key_layout_start_at_or_past_end_is_empty)
+{
+	setup_keymap(3);
+	uint8_t resp[64];
+	uint8_t arg[2] = {3, 0}; /* start == total */
+
+	req_uch(REMAPPR_NS_KEYBOARD, 0x13, REMAPPR_CMD_GET_KEY_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 3, "total");
+	zassert_equal(d[4], 0, "no entries past the end (host stops)");
+}
+
+ZTEST(control, test_get_key_layout_disabled_when_unwired)
+{
+	setup_all(); /* no keymap ops */
+	uint8_t resp[64];
+	uint8_t arg[2] = {0, 0};
+
+	req_uch(REMAPPR_NS_KEYBOARD, 0x01, REMAPPR_CMD_GET_KEY_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "GET_KEY_LAYOUT w/o keymap ops -> ERR_CMD");
+}
+
+ZTEST(control, test_keymap_cap_set_when_wired)
+{
+	setup_keymap(2);
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_CAP_KEYMAP, "KEYMAP cap set");
+}
+
 ZTEST(control, test_get_config_metadata_active_slot_no_config)
 {
 	setup_all();

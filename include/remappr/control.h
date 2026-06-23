@@ -98,6 +98,17 @@ enum remappr_control_cmd {
 	 * verbs are the live, app-driven layer switch the engine supports now. */
 	REMAPPR_CMD_SET_BASE_LAYER     = 0x40, /* arg: u8 layer index */
 	REMAPPR_CMD_GET_LAYER_STATE    = 0x41, /* data: u8 base,active,count */
+	/* 0x42 GET_KEYMAP_BOUNDS reserved (RUCP §5.3); not served yet. */
+
+	/* Physical key layout so the app can render the board (RUCP §5.3, KEYBOARD
+	 * ns). Read-only, plaintext-open, served ONLY via the 0xE2/UCH router (absent
+	 * from the legacy flat switch). Chunked like READ_CONFIG_CHUNK so it scales to
+	 * any keyboard from a fixed one-frame buffer. Available only when keymap ops
+	 * are wired via remappr_control_set_keymap_ops(); otherwise reports ERR_CMD.
+	 *   arg : u16 start  (first position index; absent/short => 0)
+	 *   data: u16 total | u16 start | u8 count | count x keymap_pos (8 B each, LE)
+	 * The host re-issues with start += count until start >= total. */
+	REMAPPR_CMD_GET_KEY_LAYOUT     = 0x43,
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	/* Read-only diagnostics snapshot (§20, Phase H). Available only when a
@@ -132,6 +143,7 @@ enum remappr_control_cap {
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	REMAPPR_CTRL_CAP_AUTH     = 1u << 5, /* control-plane auth session wired   */
 #endif
+	REMAPPR_CTRL_CAP_KEYMAP   = 1u << 6, /* GET_KEY_LAYOUT keymap ops wired   */
 };
 
 /** GET_LAYER_STATE data length: base + active + count. */
@@ -139,6 +151,11 @@ enum remappr_control_cap {
 
 /** SET_RGB argument length: effect + hue + sat + val + speed. */
 #define REMAPPR_CONTROL_SET_RGB_ARGLEN 5
+
+/** GET_KEY_LAYOUT (§5.3) wire sizes: per-chunk header (u16 total | u16 start |
+ *  u8 count) and one position entry (u16 input_code | u16 x | u16 y | u16 rot). */
+#define REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN   5
+#define REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN 8
 
 /* ---- Universal request-response protocol (RUCP) — transport-agnostic core ----
  * See docs/universal-request-response-protocol.md. A universal frame is
@@ -284,6 +301,32 @@ struct remappr_control_layer_ops {
 			  uint8_t *count);
 };
 
+/**
+ * One physical key position for GET_KEY_LAYOUT (§5.3): what drives the engine
+ * position (@p input_code, an INPUT_KEY_*) and where it sits so the app can
+ * render the board. @p x / @p y are the key-centre in 1/100 key-unit and
+ * @p rotation is in 1/100 degree (0..35999). Field order == wire order, all u16.
+ */
+struct remappr_keymap_pos {
+	uint16_t input_code;
+	uint16_t x;
+	uint16_t y;
+	uint16_t rotation;
+};
+
+/**
+ * Keymap/layout introspection ops (§5.3). Lets the app fetch the physical board
+ * layout (GET_KEY_LAYOUT) to render it; the per-position data is the board's
+ * devicetree keymap, not the runtime config blob. Both run on the dispatch
+ * thread. @p count returns the total engine positions (== layout entry count);
+ * @p get fills @p out for position @p idx and returns 0, or non-zero if @p idx
+ * is out of range.
+ */
+struct remappr_control_keymap_ops {
+	uint16_t (*count)(void *user);
+	int      (*get)(void *user, uint16_t idx, struct remappr_keymap_pos *out);
+};
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 /**
  * Fill @p out with a fresh diagnostics snapshot for GET_DIAGNOSTICS (§20). The
@@ -323,6 +366,11 @@ struct remappr_control {
 	 * remappr_control_set_layer_ops(); the layer verbs then report ERR_CMD. */
 	const struct remappr_control_layer_ops *layer_ops;
 	void                                   *layer_user;
+
+	/* Optional keymap/layout ops (§5.3). NULL until wired via
+	 * remappr_control_set_keymap_ops(); GET_KEY_LAYOUT then reports ERR_CMD. */
+	const struct remappr_control_keymap_ops *keymap_ops;
+	void                                    *keymap_user;
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	/* Optional diagnostics source (§20). NULL until wired via
@@ -379,6 +427,16 @@ void remappr_control_set_rgb_handler(struct remappr_control *c,
 void remappr_control_set_layer_ops(struct remappr_control *c,
 				   const struct remappr_control_layer_ops *ops,
 				   void *user);
+
+/**
+ * Wire keymap/layout ops (§5.3) into the control core, enabling the
+ * GET_KEY_LAYOUT verb and the KEYMAP capability bit. @p ops must outlive the
+ * control core. Pass @p ops = NULL to disable the verb again (it then reports
+ * ERR_CMD).
+ */
+void remappr_control_set_keymap_ops(struct remappr_control *c,
+				    const struct remappr_control_keymap_ops *ops,
+				    void *user);
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 /**

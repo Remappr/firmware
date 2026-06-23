@@ -666,6 +666,36 @@ static const struct remappr_control_layer_ops control_layer_ops = {
 	.get_state = control_layer_get_state,
 };
 
+/* Keymap/layout ops (§5.3): expose the board's devicetree keymap so the app can
+ * fetch GET_KEY_LAYOUT and render the physical board. The data is the file-static
+ * keymap[] generated from the remappr,keymap DT node (position == array index),
+ * so @p user is unused. Runs on the main loop thread where dispatch happens. */
+static uint16_t control_keymap_count(void *user)
+{
+	ARG_UNUSED(user);
+	return (uint16_t)KB_NUM_POSITIONS;
+}
+
+static int control_keymap_get(void *user, uint16_t idx,
+			      struct remappr_keymap_pos *out)
+{
+	ARG_UNUSED(user);
+
+	if (idx >= KB_NUM_POSITIONS) {
+		return -1;
+	}
+	out->input_code = keymap[idx].input_code;
+	out->x = keymap[idx].x;
+	out->y = keymap[idx].y;
+	out->rotation = keymap[idx].rotation;
+	return 0;
+}
+
+static const struct remappr_control_keymap_ops control_keymap_ops = {
+	.count = control_keymap_count,
+	.get = control_keymap_get,
+};
+
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 /* GET_DIAGNOSTICS source (§20): gather the live values into a snapshot. Runs on
  * the dispatch thread, so it reports that thread's stack high-water. */
@@ -741,6 +771,7 @@ static void control_setup(void)
 	remappr_control_init(&control, &info, &cfg_store, control_activate,
 			     &engine);
 	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
+	remappr_control_set_keymap_ops(&control, &control_keymap_ops, NULL);
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, kb_diag_fill, NULL);
 #endif

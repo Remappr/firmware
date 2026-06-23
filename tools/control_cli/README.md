@@ -34,7 +34,20 @@ python3 control_cli.py info            # GET_DEVICE_INFO (proto, schema, fw, con
 python3 control_cli.py schema          # GET_SCHEMA_VERSION
 python3 control_cli.py monitor         # stream live input events (Ctrl-C to stop)
 python3 control_cli.py push cfg.blob   # WRITE_BEGIN -> CHUNK* -> VALIDATE -> COMMIT
+python3 control_cli.py get-layout      # KEYBOARD.GET_KEY_LAYOUT (physical board layout)
+python3 control_cli.py get-layout --short-id 0x0007   # relayed via the dongle
 python3 control_cli.py --pid 0x0001 info
+```
+
+`get-layout` fetches the per-key physical layout (input code + centre x/y in
+key-units + rotation) so a host can render the board:
+
+```
+  10 positions:
+    pos  input_code        x        y      rot
+      0  0x0010      0.00u    0.00u    0.00deg
+      1  0x0011      1.00u    0.00u    0.00deg
+      ...
 ```
 
 `monitor` prints physical key activity as it happens — type on the node and:

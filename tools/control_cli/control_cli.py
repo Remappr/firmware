@@ -68,11 +68,15 @@ FRAG_INTER_TIMEOUT_MS = 2000
 
 # Namespaces (RUCP §5.1).
 NS_COMMON = 0x00
+NS_KEYBOARD = 0x01
 NS_DONGLE = 0x07
 
 # DONGLE-namespace verbs (RUCP §5.9).
 DONGLE_LIST_NODES = 0x01
 DONGLE_GET_NODE_INFO = 0x02
+
+# KEYBOARD-namespace verbs (RUCP §5.3).
+KBD_GET_KEY_LAYOUT = 0x43
 
 # Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
 # control responses (which lead with the echoed command id, 0x01..0x7F).
@@ -408,6 +412,40 @@ def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     print(f"    active config : {'yes' if has_active else 'no'} (version {cfg_ver})")
 
 
+def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
+    print one row per position so the layout can be rendered. Chunked: re-issue
+    with start += count until all `total` positions are read. short_id 0 = the
+    directly-attached node; >0 = a node behind the dongle (relayed)."""
+    start = 0
+    total = 0
+    positions = []
+    while True:
+        data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
+                                 struct.pack("<H", start))
+        if len(data) < 5:
+            raise ControlError(f"layout chunk too short ({len(data)} B)")
+        total, chunk_start, count = struct.unpack("<HHB", data[:5])
+        body = data[5:]
+        if len(body) < count * 8:
+            raise ControlError(
+                f"layout chunk truncated: {len(body)} B for {count} entries")
+        for i in range(count):
+            code, x, y, rot = struct.unpack("<HHHH", body[i * 8:i * 8 + 8])
+            positions.append((chunk_start + i, code, x, y, rot))
+        start = chunk_start + count
+        if count == 0 or start >= total:
+            break
+
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  {total} positions{where}:")
+    if positions:
+        print("    pos  input_code        x        y      rot")
+        for pos, code, x, y, rot in positions:
+            print(f"    {pos:>3}  0x{code:04x}   {x / 100:7.2f}u {y / 100:7.2f}u "
+                  f"{rot / 100:7.2f}deg")
+
+
 def decode_input_event(rec: bytes) -> dict:
     """Decode a 6-byte node_proto INPUT_EVENT record (see lib/node_proto)."""
     if len(rec) < 6:
@@ -485,14 +523,21 @@ def main() -> int:
     ri = sub.add_parser("relay-info",
                         help="relayed GET_DEVICE_INFO to a node <short_id>")
     ri.add_argument("short_id", type=lambda x: int(x, 0))
+    gl = sub.add_parser("get-layout",
+                        help="KEYBOARD.GET_KEY_LAYOUT (physical board layout)")
+    gl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     args = p.parse_args()
 
     # Relay verbs target the dongle; node verbs target a node — pick the PID
-    # default per command unless the user pinned one with --pid.
+    # default per command unless the user pinned one with --pid. get-layout is
+    # direct by default but relayed when a --short-id is given.
     relay_cmds = {"list-nodes", "node-info", "relay-info"}
     pid = args.pid
     if pid is None:
-        pid = DONGLE_PID if args.cmd in relay_cmds else KEYBOARD_PID
+        relayed = args.cmd in relay_cmds or (
+            args.cmd == "get-layout" and args.short_id)
+        pid = DONGLE_PID if relayed else KEYBOARD_PID
 
     try:
         with Control(args.vid, pid, args.hidraw) as ctrl:
@@ -510,6 +555,8 @@ def main() -> int:
                 cmd_node_info(ctrl, args.short_id)
             elif args.cmd == "relay-info":
                 cmd_relay_info(ctrl, args.short_id)
+            elif args.cmd == "get-layout":
+                cmd_get_layout(ctrl, args.short_id)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
