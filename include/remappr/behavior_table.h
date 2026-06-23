@@ -72,6 +72,9 @@ enum remappr_behavior_type {
 	REMAPPR_BH_TUNE_TERM,   /* runtime override of the tap/hold term (§5.2-C) */
 	REMAPPR_BH_UNICODE,     /* emit a Unicode codepoint via the unicode sink (§5.2-E) */
 	REMAPPR_BH_AUTOCORRECT, /* toggle on-device autocorrect (lock action, §5.2-E) */
+	REMAPPR_BH_AUTO_LAYER,  /* toggle auto mouse-layer `hold` (pointer-active, §5.2-B) */
+	REMAPPR_BH_MACRO_RECORD,/* toggle recording into dynamic-macro slot `tap` (§5.2-D) */
+	REMAPPR_BH_MACRO_PLAY,  /* replay dynamic-macro slot `tap` (§5.2-D) */
 };
 
 /** Lock-action argument for REMAPPR_BH_GUI_LOCK / _SECURE (the behavior's `tap`).
@@ -104,6 +107,7 @@ enum remappr_mouse_op {
 	REMAPPR_MOUSE_KEY = 0,   /* `code` = button (enum remappr_mouse_button) */
 	REMAPPR_MOUSE_MOVE,      /* `code` = direction (enum remappr_mouse_dir) */
 	REMAPPR_MOUSE_SCROLL,    /* `code` = direction (enum remappr_mouse_dir) */
+	REMAPPR_MOUSE_DRAGSCROLL,/* hold: pointer motion -> scroll (§5.2-F)     */
 };
 
 /** REMAPPR_MOUSE_KEY button codes (the behavior's `hold`). */
@@ -270,6 +274,13 @@ enum remappr_th_flavor {
  *   AUTOCORRECT        -> tap = lock action. Toggles the engine's autocorrect flag
  *                         and fires the autocorrect callback (the corrector module
  *                         itself is a separate feature).
+ *   AUTO_LAYER         -> hold = layer index. Press toggles the auto mouse-layer:
+ *                         while on, remappr_engine_pointer_active() pushes the
+ *                         layer and arms an idle timeout that pops it on tick.
+ *   MACRO_RECORD       -> tap = dynamic-macro slot. Press toggles recording: the
+ *                         emitted key usages are captured as TAP steps until a
+ *                         second press stops it (mods/timing are not captured).
+ *   MACRO_PLAY         -> tap = dynamic-macro slot. Replays the recorded steps.
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */

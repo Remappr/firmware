@@ -141,6 +141,23 @@
 			#action-cells = <1>;
 			bh-type = <RBH_AUTOCORRECT>;
 		};
+		/* &autolayer L — toggle the auto mouse-layer (§5.2-B). */
+		autolayer: autolayer {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_AUTO_LAYER>;
+		};
+		/* &recordmacro N / &playmacro N — runtime dynamic macros (§5.2-D). */
+		recordmacro: recordmacro {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MACRO_RECORD>;
+		};
+		playmacro: playmacro {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MACRO_PLAY>;
+		};
 		leader: leader {
 			compatible = "remappr,action-1";
 			#action-cells = <1>;
@@ -220,6 +237,12 @@
 			compatible = "remappr,action-1";
 			#action-cells = <1>;
 			bh-type = <RBH_MOUSE_SCROLL>;
+		};
+		/* &dragscroll — hold: pointer motion becomes scroll (§5.2-F). */
+		dragscroll: dragscroll {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_DRAGSCROLL>;
 		};
 		backlight: backlight {
 			compatible = "remappr,action-1";

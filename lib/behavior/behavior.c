@@ -118,6 +118,21 @@ static void output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 		e->last_mods = (uint8_t)((e->held_mods | e->sticky_mods) &
 					 ~e->suppress_mods);
 
+		/* §5.2-D dynamic macro: capture emitted key usages as TAP steps
+		 * while a slot is recording (mods / timing are not captured). */
+		if (e->rec_active &&
+		    e->rec_slot < REMAPPR_BEHAVIOR_DYNMACRO_SLOTS) {
+			uint8_t *len = &e->dyn_len[e->rec_slot];
+
+			if (*len < REMAPPR_BEHAVIOR_DYNMACRO_STEPS) {
+				e->dyn_steps[e->rec_slot][*len] =
+					(struct remappr_macro_step){
+						.op = REMAPPR_MACRO_TAP,
+						.arg = (uint8_t)usage};
+				(*len)++;
+			}
+		}
+
 		/* This real key press consumes an armed one-shot modifier. */
 		if (e->sticky_armed && e->sticky_owner_pos < 0) {
 			e->sticky_owner_pos = (int16_t)pos;
@@ -859,6 +874,24 @@ static void start_macro(struct remappr_engine *e,
 	macro_pump(e);
 }
 
+/* Play an arbitrary macro not in keymap->macros (dynamic record/replay, §5.2-D). */
+static void start_macro_direct(struct remappr_engine *e,
+			       const struct remappr_macro *m)
+{
+	struct remappr_macro_player *p = &e->mac;
+
+	if (p->active || m == NULL || m->num_steps == 0U) {
+		return;
+	}
+	p->active = true;
+	p->waiting = false;
+	p->macro = m;
+	p->step_idx = 0U;
+	p->held_mods = 0U;
+	p->held_key_count = 0U;
+	macro_pump(e);
+}
+
 /* Resume a WAIT-paused macro when its delay is due. Returns true if it ran. */
 static bool macro_tick(struct remappr_engine *e, uint32_t now)
 {
@@ -1182,6 +1215,50 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 			e->autocorrect_cb(e->autocorrect_user, e->autocorrect_enabled);
 		}
 		break;
+	case REMAPPR_BH_AUTO_LAYER:
+		/* Toggle the auto mouse-layer (§5.2-B). Turning it off pops the layer
+		 * if it is currently active. */
+		if (e->auto_layer_on && e->auto_layer == (uint8_t)bh->hold) {
+			e->auto_layer_on = false;
+			if (e->auto_layer_pushed) {
+				layer_pop(e, e->auto_layer);
+				e->auto_layer_pushed = false;
+			}
+		} else {
+			e->auto_layer = (uint8_t)bh->hold;
+			e->auto_layer_on = true;
+		}
+		break;
+	case REMAPPR_BH_MACRO_RECORD: {
+		/* Toggle recording into a dynamic-macro slot (§5.2-D). */
+		uint8_t slot = (uint8_t)bh->tap;
+
+		if (slot >= REMAPPR_BEHAVIOR_DYNMACRO_SLOTS) {
+			break;
+		}
+		if (e->rec_active && e->rec_slot == slot) {
+			e->rec_active = false; /* stop this slot */
+		} else {
+			e->rec_slot = slot;
+			e->dyn_len[slot] = 0U; /* record fresh */
+			e->rec_active = true;
+		}
+		break;
+	}
+	case REMAPPR_BH_MACRO_PLAY: {
+		/* Replay a recorded dynamic-macro slot (§5.2-D). */
+		uint8_t slot = (uint8_t)bh->tap;
+
+		if (slot >= REMAPPR_BEHAVIOR_DYNMACRO_SLOTS) {
+			break;
+		}
+		consume_sticky_layer(e);
+		e->dyn_macro[slot].steps = e->dyn_steps[slot];
+		e->dyn_macro[slot].num_steps = e->dyn_len[slot];
+		e->dyn_macro[slot].flags = 0U;
+		start_macro_direct(e, &e->dyn_macro[slot]);
+		break;
+	}
 	case REMAPPR_BH_MOD_MORPH: {
 		/* `hold` = trigger mod mask; morph iff all those mods are held.
 		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
@@ -1843,6 +1920,20 @@ void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
 	e->autocorrect_user = user;
 }
 
+void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
+{
+	if (!e->auto_layer_on) {
+		return;
+	}
+	if (!e->auto_layer_pushed) {
+		layer_push(e, e->auto_layer);
+		e->auto_layer_pushed = true;
+		emit(e);
+	}
+	e->auto_layer_deadline_us =
+		now_us + MS_US(REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS);
+}
+
 int remappr_engine_post(struct remappr_engine *e,
 			const struct remappr_key_event *ev)
 {
@@ -1951,6 +2042,13 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			again = true;
 		}
 		if (macro_tick(e, now_us)) {
+			again = true;
+		}
+		/* §5.2-B auto mouse-layer: pop once the pointer has been idle. */
+		if (e->auto_layer_on && e->auto_layer_pushed &&
+		    now_us >= e->auto_layer_deadline_us) {
+			layer_pop(e, e->auto_layer);
+			e->auto_layer_pushed = false;
 			again = true;
 		}
 		for (uint16_t pos = 0; pos < REMAPPR_BEHAVIOR_POSITIONS_MAX;
