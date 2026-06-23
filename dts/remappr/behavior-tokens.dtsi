@@ -1,9 +1,10 @@
 /*
  * Remappr keymap-dsl action tokens (keymap-dsl §5.2) — the labeled behavior
  * nodes a layer's `actions` phandle-array references (&key, &pass, &momentary,
- * &modtap, …). The P2 set: keycode / layer / modifier / tap-hold + system.
- * Composites (&macro_/&multitap_/&modswap_) and the enum-heavy &output/&light/
- * &mouse arrive in later phases.
+ * &modtap, …). The P2 set: keycode / layer / modifier / tap-hold + system; P4
+ * adds the connectivity verb &output (RO_* routes). Composites
+ * (&macro_/&multitap_/&modswap_) live in the board overlay; the enum-heavy
+ * &light / &mouse land next.
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -89,6 +90,14 @@
 			compatible = "remappr,action-1";
 			#action-cells = <1>;
 			bh-type = <RBH_LEADER>;
+		};
+		/* &output ROUTE — param0 = enum remappr_output_action (RO_* from
+		 * dt-bindings/remappr/actions.h): USB / BLE / TOGGLE / BT_*. The node
+		 * forwards it to the connectivity sink on press (keymap-dsl §5.2-H). */
+		output: output {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_OUTPUT>;
 		};
 
 		/* 2-param */

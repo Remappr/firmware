@@ -39,3 +39,12 @@ properties:
     description: |
       Tap-hold decision flavor. The enum order matches enum remappr_th_flavor,
       so DT_ENUM_IDX is the engine value.
+
+  hold-trigger-key-positions:
+    type: array
+    description: |
+      Positional-hold (keymap-dsl §5.6 / §28). When present on a tap-hold action,
+      ONLY an interrupting key at one of these engine positions counts toward a
+      hold; any other key resolves the decision as a tap. Empty / absent => every
+      key counts (the default). Positions are 0-based engine ordinals (same space
+      as the layer `actions` index). Ignored by behaviors that are not tap-hold.
