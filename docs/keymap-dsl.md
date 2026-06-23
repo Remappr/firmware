@@ -263,7 +263,7 @@ chord to another output) also exist as a table. Defined as nodes like §5.5.
 | action | does | status |
 |---|---|---|
 | `&mouse OP` | mouse op (button/move/scroll), one verb | **have** (`BH_MOUSE` + lib/mouse; `&mouse RMS_* RMB_/RMD_*` token §5.2) |
-| `&mousebtn BTN` / `&mousemove DIR` / `&mousescroll DIR` | granular split | TODO |
+| `&mousebtn BTN` / `&mousemove DIR` / `&mousescroll DIR` | granular split | **have** (DSL sugar → `&mouse` with op fixed; RMB_*/RMD_*) |
 | `&dragscroll` | pointer motion → scroll while held | TODO |
 | (`&autolayer`, §B) | mouse motion → temp mouse layer | TODO |
 
@@ -273,8 +273,8 @@ Physical pointing-device drivers (trackball/trackpad) are a separate hardware tr
 | action | does | status |
 |---|---|---|
 | `&light ACT` | RGB on/off/hue/sat/bri/effect/speed | **have** (`BH_LIGHTING` + lib/rgb; `&light RL_* RLT_*` token §5.2, `hue`/`sat`/`val` props for RL_COLOR) |
-| `&backlight ACT` | single-color brightness | TODO |
-| `&ledmatrix ACT` | per-key monochrome matrix | TODO |
+| `&backlight ACT` | single-color brightness | **have** (DSL sugar → `&light` target=BACKLIGHT) |
+| `&ledmatrix ACT` | per-key monochrome matrix | **have** (DSL sugar → `&light` target=PER_KEY) |
 | `&indicator …` | lock-state / status LEDs | TODO (downstream flood verb) |
 
 #### H. Output / connectivity
@@ -288,7 +288,7 @@ Physical pointing-device drivers (trackball/trackpad) are a separate hardware tr
 |---|---|---|
 | `&system ACT` | reset / bootloader / device action | **have** (`BH_SYSTEM`) |
 | `&extpower ACT` | toggle VCC to peripherals | TODO |
-| `&softoff` | enter off state | TODO |
+| `&softoff` | enter off state | **have** (DSL sugar → `&system` SOFT_OFF) |
 | `&nkro ACT` | toggle N-key rollover | TODO (NKRO exists, no toggle) |
 | `&guilock ACT` | disable the GUI/Win key (gaming) | TODO |
 | `&secure ACT` | lock input until unlocked | TODO |

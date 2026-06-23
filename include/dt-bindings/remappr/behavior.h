@@ -40,4 +40,21 @@
 #define RBH_AUTO_SHIFT   20 /* &autoshift MODS K                             */
 #define RBH_LEADER       21 /* &leader MS                                    */
 
+/*
+ * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a
+ * canonical REMAPPR_BH_* in keymap_parse (remappr_map_action) with a fixed
+ * op/target, so the engine keeps ONE mouse / lighting / system path. These carry
+ * NO engine mirror: they live in a reserved high band (>= RBH_DSL_BASE) so they
+ * can never collide with a real RBH_* (== enum remappr_behavior_type; asserted
+ * in main.c), and they never reach the RMBC blob — the app emits the lowered
+ * REMAPPR_BH_* directly.
+ */
+#define RBH_DSL_BASE     0x80
+#define RBH_MOUSE_BTN    0x80 /* &mousebtn BTN    -> MOUSE  op=KEY,    hold=BTN  */
+#define RBH_MOUSE_MOVE   0x81 /* &mousemove DIR   -> MOUSE  op=MOVE,   hold=DIR  */
+#define RBH_MOUSE_SCROLL 0x82 /* &mousescroll DIR -> MOUSE  op=SCROLL, hold=DIR  */
+#define RBH_BACKLIGHT    0x83 /* &backlight ACT   -> LIGHT  tgt=BACKLIGHT        */
+#define RBH_LEDMATRIX    0x84 /* &ledmatrix ACT   -> LIGHT  tgt=PER_KEY          */
+#define RBH_SOFTOFF      0x85 /* &softoff         -> SYSTEM act=SOFT_OFF         */
+
 #endif /* DT_BINDINGS_REMAPPR_BEHAVIOR_H_ */

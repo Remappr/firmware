@@ -1577,6 +1577,17 @@ BUILD_ASSERT(RMAC_TAP == REMAPPR_MACRO_TAP && RMAC_PRESS == REMAPPR_MACRO_PRESS 
 		     RMAC_WAIT == REMAPPR_MACRO_WAIT,
 	     "RMAC_* must mirror enum remappr_macro_op");
 
+/* DSL-only granular tokens (§5.2-F/G/I) carry no engine mirror — keymap_parse
+ * lowers each to a canonical REMAPPR_BH_* — so just pin them to the reserved
+ * high band, distinct from every real RBH_* (== enum remappr_behavior_type). */
+BUILD_ASSERT(RBH_LEADER < RBH_DSL_BASE,
+	     "real RBH_* must stay below the DSL pseudo band");
+BUILD_ASSERT(RBH_MOUSE_BTN >= RBH_DSL_BASE && RBH_MOUSE_MOVE >= RBH_DSL_BASE &&
+		     RBH_MOUSE_SCROLL >= RBH_DSL_BASE &&
+		     RBH_BACKLIGHT >= RBH_DSL_BASE && RBH_LEDMATRIX >= RBH_DSL_BASE &&
+		     RBH_SOFTOFF >= RBH_DSL_BASE,
+	     "DSL pseudo-tokens must sit in the >= RBH_DSL_BASE band");
+
 #if KB_NUM_LAYER_NODES > 0
 
 /* Build one remappr_act_tok (lib/keymap_parse) from an action phandle: bh-type,
