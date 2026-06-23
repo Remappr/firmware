@@ -59,7 +59,7 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 | Versioned TLV live-edit envelope (proto_ver/op/flags/TLV) | §43.7.1 | gap | large | feature | control.h is legacy flat per-verb model |
 | Typed attribute model (GET/SET/SUBSCRIBE/NOTIFY/CATALOG over attr_id) | §43.7.2 | gap | large | feature | Today's verbs special-cased (SET_RGB 0x30 etc.) |
 | Entities/actuators/bulk payloads/real-time loops | §43.7.3 | gap | large | optional | Depends on .1/.2 |
-| Granular patch verbs (PATCH_BINDING/COMBO/SUB) + introspection | §43.7.4 | partial (whole-blob push works) | large | feature | Transactional machinery exists (WRITE/VALIDATE/COMMIT/ROLLBACK); per-cell edit + GET_BEHAVIOR_CATALOG/GET_KEYMAP_META don't |
+| Granular patch verbs (PATCH_BINDING/COMBO/SUB) + introspection | §43.7.4 | partial (whole-blob push works; physical-layout introspection landed) | large | feature | Transactional machinery exists (WRITE/VALIDATE/COMMIT/ROLLBACK); per-cell edit + GET_BEHAVIOR_CATALOG still gap. **GET_KEY_LAYOUT** (KEYBOARD ns 0x43, per-key `code/x/y/rot` chunked) DONE 2026-06-23 — first `GET_KEYMAP_META` piece (the "layout" the generic editor needs, part07 §43.7.2); app-render consumer + full meta (layers/combos counts) still pending |
 
 ### E. Universal modular role/personality + boot
 

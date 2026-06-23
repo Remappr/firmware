@@ -91,6 +91,14 @@ void remappr_control_set_layer_ops(struct remappr_control *c,
 	c->layer_user = user;
 }
 
+void remappr_control_set_keymap_ops(struct remappr_control *c,
+				    const struct remappr_control_keymap_ops *ops,
+				    void *user)
+{
+	c->keymap_ops = ops;
+	c->keymap_user = user;
+}
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 void remappr_control_set_diag_source(struct remappr_control *c,
 				     remappr_control_diag_fn fn, void *user)
@@ -305,6 +313,9 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	if (c->layer_ops != NULL) {
 		caps |= REMAPPR_CTRL_CAP_LAYERS;
 	}
+	if (c->keymap_ops != NULL) {
+		caps |= REMAPPR_CTRL_CAP_KEYMAP;
+	}
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	if (c->diag != NULL) {
 		caps |= REMAPPR_CTRL_CAP_DIAGNOSTICS;
@@ -353,6 +364,67 @@ static uint8_t h_layer_state(struct remappr_control *c, uint8_t *data,
 	}
 	c->layer_ops->get_state(c->layer_user, &data[0], &data[1], &data[2]);
 	*dlen = REMAPPR_CONTROL_LAYER_STATE_LEN;
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_KEY_LAYOUT (§5.3): one chunk of the physical layout from position `start`
+ * (arg u16 LE, default 0). Each chunk is sized to fit ONE universal frame so the
+ * reply never fragments; the host re-issues with start += count until
+ * start >= total. Data: u16 total | u16 start | u8 count | count x keymap_pos. */
+static uint8_t h_key_layout(struct remappr_control *c, const uint8_t *arg,
+			    uint16_t arg_len, uint8_t *data, size_t dcap,
+			    uint16_t *dlen)
+{
+	if (c->keymap_ops == NULL || c->keymap_ops->count == NULL ||
+	    c->keymap_ops->get == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	uint16_t total = c->keymap_ops->count(c->keymap_user);
+	uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
+
+	/* One-frame budget so a chunk never fragments: frame - 0xE2 - UCH - inner
+	 * response header; also clamped to the caller's buffer (dcap). */
+	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 1U - REMAPPR_UCH_LEN -
+			      REMAPPR_CONTROL_RESP_HDR_LEN;
+	size_t budget = dcap < frame_budget ? dcap : frame_budget;
+
+	if (budget < REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	size_t fit = (budget - REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN) /
+		     REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
+	size_t remaining = (start < total) ? (size_t)(total - start) : 0U;
+
+	if (fit == 0U && remaining > 0U) {
+		return REMAPPR_CTRL_ERR_ARG; /* buffer too small for even one entry */
+	}
+
+	size_t count = remaining < fit ? remaining : fit;
+
+	wr_u16(&data[0], total);
+	wr_u16(&data[2], start);
+	data[4] = (uint8_t)count;
+
+	uint8_t *p = &data[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN];
+
+	for (size_t i = 0; i < count; i++) {
+		struct remappr_keymap_pos pos;
+
+		if (c->keymap_ops->get(c->keymap_user, (uint16_t)(start + i),
+				       &pos) != 0) {
+			return REMAPPR_CTRL_ERR_ARG; /* count() over-reported total */
+		}
+		wr_u16(&p[0], pos.input_code);
+		wr_u16(&p[2], pos.x);
+		wr_u16(&p[4], pos.y);
+		wr_u16(&p[6], pos.rotation);
+		p += REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
+	}
+
+	*dlen = (uint16_t)(REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+			   count * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN);
 	return REMAPPR_CTRL_OK;
 }
 
@@ -526,7 +598,8 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 {
 	switch (ns) {
 	case REMAPPR_NS_COMMON:   return true;
-	case REMAPPR_NS_KEYBOARD: return c->layer_ops != NULL;
+	case REMAPPR_NS_KEYBOARD: return c->layer_ops != NULL ||
+					 c->keymap_ops != NULL;
 	case REMAPPR_NS_LIGHTING: return c->rgb != NULL;
 	case REMAPPR_NS_PROFILES: return c->profiles != NULL;
 	default:                  return false;
@@ -617,7 +690,8 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 {
 	uint16_t vc = 0;
 
-	(void)c; /* used only inside the DIAGNOSTICS/AUTH-gated COMMON cases below */
+	(void)c; /* gates per-handler verb visibility (KEYBOARD ops below, and the
+		  * DIAGNOSTICS/AUTH-gated COMMON cases); no-op when none compiled */
 
 #define MV(verb, flags, minarg)                                              \
 	do {                                                                 \
@@ -657,8 +731,14 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		 * owner guard recognises either framing via remappr_ctrl_frame_is_handshake. */
 		break;
 	case REMAPPR_NS_KEYBOARD:
-		MV(REMAPPR_CMD_SET_BASE_LAYER, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
-		MV(REMAPPR_CMD_GET_LAYER_STATE, 0, 0);
+		if (c->layer_ops != NULL) {
+			MV(REMAPPR_CMD_SET_BASE_LAYER,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
+			MV(REMAPPR_CMD_GET_LAYER_STATE, 0, 0);
+		}
+		if (c->keymap_ops != NULL) {
+			MV(REMAPPR_CMD_GET_KEY_LAYOUT, 0, 0);
+		}
 		break;
 	case REMAPPR_NS_LIGHTING:
 		MV(REMAPPR_CMD_SET_RGB, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
@@ -1130,6 +1210,56 @@ static size_t uni_dispatch_common_new(struct remappr_control *c,
 	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
 }
 
+/* True iff cmd is a NEW KEYBOARD-namespace verb (0xE2-only, absent from the
+ * legacy flat switch). Only GET_KEY_LAYOUT in Phase 1. */
+static bool uni_is_kbd_new_verb(uint8_t cmd)
+{
+	return cmd == REMAPPR_CMD_GET_KEY_LAYOUT;
+}
+
+/* Dispatch a NEW KEYBOARD verb: parse the inner frame like the base dispatcher
+ * and call the matching handler. GET_KEY_LAYOUT is a read, so this is reached on
+ * both the plaintext and the sealed universal paths. */
+static size_t uni_dispatch_kbd_new(struct remappr_control *c,
+				   const uint8_t *req, size_t req_len,
+				   uint8_t *resp, size_t resp_cap)
+{
+	if (req_len < REMAPPR_CONTROL_REQ_HDR_LEN ||
+	    resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+
+	uint8_t cmd = req[0];
+	uint8_t seq = req[1];
+	uint16_t arg_len = rd_u16(&req[2]);
+	const uint8_t *arg = &req[REMAPPR_CONTROL_REQ_HDR_LEN];
+
+	if (arg_len > req_len - REMAPPR_CONTROL_REQ_HDR_LEN) {
+		arg_len = (uint16_t)(req_len - REMAPPR_CONTROL_REQ_HDR_LEN);
+	}
+
+	uint8_t *data = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	size_t dcap = resp_cap - REMAPPR_CONTROL_RESP_HDR_LEN;
+	uint16_t dlen = 0;
+	uint8_t status;
+
+	switch (cmd) {
+	case REMAPPR_CMD_GET_KEY_LAYOUT:
+		status = h_key_layout(c, arg, arg_len, data, dcap, &dlen);
+		break;
+	default:
+		status = REMAPPR_CTRL_ERR_CMD;
+		break;
+	}
+
+	resp[0] = cmd;
+	resp[1] = seq;
+	resp[2] = status;
+	resp[3] = 0;
+	wr_u16(&resp[4], dlen);
+	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
+}
+
 /* Route a plaintext inner frame: new-COMMON verbs here, legacy verbs through the
  * GATED dispatcher (a mutating verb in plaintext -> ERR_AUTH when auth wired). */
 static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
@@ -1145,6 +1275,9 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 
 	if (ns == REMAPPR_NS_COMMON && uni_is_common_new_verb(cmd)) {
 		return uni_dispatch_common_new(c, body, body_len, iresp, icap);
+	}
+	if (ns == REMAPPR_NS_KEYBOARD && uni_is_kbd_new_verb(cmd)) {
+		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap);
 	}
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* §19 handshake over the universal/relay path (§6 handshake-over-relay):
@@ -1201,6 +1334,9 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 
 	if (ns == REMAPPR_NS_COMMON && uni_is_common_new_verb(cmd)) {
 		return uni_dispatch_common_new(c, body, body_len, iresp, icap);
+	}
+	if (ns == REMAPPR_NS_KEYBOARD && uni_is_kbd_new_verb(cmd)) {
+		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap);
 	}
 	if (uni_legacy_pair(ns, cmd)) {
 		return remappr_control_dispatch(c, body, body_len, iresp, icap);

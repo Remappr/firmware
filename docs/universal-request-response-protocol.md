@@ -338,12 +338,34 @@ legacy byte stream unchanged. The same rule applies to every namespaced verb in
 |--------|-----------------|-------------------------------|
 | 0x40   | SET_BASE_LAYER  | unchanged (arg u8 layer)      |
 | 0x41   | GET_LAYER_STATE | unchanged (3-byte payload)    |
-| **0x42** | **GET_KEYMAP_BOUNDS** | NEW — `u8 num_layers | u16 num_positions | u8 num_combos` |
-| 0x43-0x7F | reserved     | per-key/macro live verbs      |
+| 0x42   | GET_KEYMAP_BOUNDS | reserved — `u8 num_layers | u16 num_positions | u8 num_combos` (spec'd, not served yet) |
+| **0x43** | **GET_KEY_LAYOUT** | **NEW** — physical layout for app render (chunked; see below) |
+| 0x44-0x7F | reserved     | per-key/macro live verbs      |
 
 (The flat values 0x40/0x41 remain valid v1 verbs on the legacy path; v2 hosts
 reach them via KEYBOARD ns, per the §3 "no dual mapping" decision — the legacy path
 is the *only* flat-space path.)
+
+**GET_KEY_LAYOUT (0x43, NEW).** A read (plaintext-open, `0xE2`-only, absent from
+the legacy flat switch) that returns the board's physical key layout so the app
+can draw it. The data is the devicetree keymap (position == engine position
+index), not the runtime config blob. It is **chunked like `READ_CONFIG_CHUNK`** so
+it scales to any keyboard from a fixed one-frame buffer and never depends on the
+§9.2 FRAG path:
+
+```
+arg : u16 start                          (first position index; absent/short => 0)
+data: u16 total | u16 start | u8 count |
+      count x { u16 input_code | u16 x | u16 y | u16 rotation }
+```
+
+`x`/`y` are the key-centre in 1/100 key-unit and `rotation` is 1/100 degree
+(0..35999), all LE. Each chunk is sized to fit one 64-byte transport frame
+(`count <= 5`), and the host re-issues with `start += count` until
+`start >= total`. Served only when keymap ops are wired
+(`remappr_control_set_keymap_ops`); availability is reported by the `KEYMAP` bit
+of `GET_CAPABILITIES`. A node that does not serve it returns `ERR_CMD`, per the
+§5.1 forward-compat law.
 
 ### 5.4 MOUSE namespace (0x02)
 

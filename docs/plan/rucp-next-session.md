@@ -19,6 +19,9 @@ reply — folded into Task 10 lossy-FRAG), the rest of **Task 10** (multi-node /
 two-session / lossy HW; incl. the per-`(origin,target)` owner-token mint so two
 through-dongle sessions don't share `CTRL_OWNER_RADIO`), and a **node link-flap**
 (state 1→2→3 every ~0.5 s, prod RF/timing tuning, pre-existing).
+**Stage 2** (layout-over-control, "app draws the board") is **firmware-done + green
+2026-06-23**: new `GET_KEY_LAYOUT` verb (KEYBOARD ns 0x43) ships per-key
+`{code,x,y,rot}` chunked; pending = app render + HW bench (see its section below).
 
 ## Pointers
 - **Spec (source of truth):** `docs/universal-request-response-protocol.md`
@@ -26,9 +29,11 @@ through-dongle sessions don't share `CTRL_OWNER_RADIO`), and a **node link-flap*
 - **Memory:** `rucp-universal-protocol` (task-level status), `hil-nrf-tooling`
   (flash/RTT/CLI recipes + the HW results), `hil-radio-pairing-debug`,
   `universal-node-architecture` (master/short-id model).
-- **Branch:** `feat/m12-layer-verbs-perkey-rgb`. Commits: `49cb119` feat(rucp:
-  protocol+relay), `f090cbe` docs(arch plan), `23ed5a1` feat(control_cli: /sys
-  hidraw fallback). Working tree clean.
+- **Branch:** `feat/m12-layer-verbs-perkey-rgb` (not pushed). HEAD =
+  feat(control: GET_KEY_LAYOUT — Stage 2 layout-over-control, below). RUCP base:
+  `49cb119` (protocol+relay), `f090cbe` (arch docs), `23ed5a1` (control_cli /sys
+  hidraw); plus `c40ce37` (radio Kconfig), `5da63b7` (DT keymap/layout/button).
+  Working tree clean.
 
 ## DONE (committed + verified)
 - **Phase 1** — `0xE2` tag + 8-byte UCH wrapping the existing frame; COMMON
@@ -60,6 +65,37 @@ through-dongle sessions don't share `CTRL_OWNER_RADIO`), and a **node link-flap*
   ERR_STATE after 1113 ms (= §10 1 s relay timeout; dongle sealed the downlink +
   tabled pending, the node RXes but can't serve). So the entire dongle relay
   machinery + short-id is HW-proven; only the node-serve leg is untested.
+
+## Stage 2 — layout-over-control (app draws the board) ✅ FIRMWARE DONE (app + HW pending)
+2026-06-23. New RUCP verb **GET_KEY_LAYOUT** (KEYBOARD ns 0x01, opcode 0x43) ships
+the board's physical key layout so the app can render it. Read-only, plaintext-open,
+`0xE2`-only (absent from the legacy flat switch). Data is the devicetree `keymap[]`
+(position == engine index), not the config blob — zero new hardcode.
+- **Wire — chunked (NOT FRAG):** `arg u16 start` → `data: u16 total | u16 start | u8
+  count | count×{u16 input_code,x,y,rotation}` (x/y = 1/100 key-unit, rot = 1/100°, LE).
+  Each chunk is sized to ONE 64 B frame (count ≤ 5); host re-issues `start += count`
+  until `start ≥ total`. Chosen over whole-layout+FRAG because FRAG bounds the layout by
+  the 192 B dispatch buffer (~21 keys → silent ERR_ARG on a real keyboard); chunked =
+  fixed buffer, any size, matches `READ_CONFIG_CHUNK`, and dodges the still-open
+  relay-frag-forward gap (Task 10).
+- **Firmware:** `control.h` (verb + `struct remappr_keymap_pos` + ops struct
+  `remappr_control_keymap_ops`{count,get} + `remappr_control_set_keymap_ops` +
+  `CAP_KEYMAP` bit); `control.c` (`h_key_layout`, `uni_is_kbd_new_verb` /
+  `uni_dispatch_kbd_new` wired into BOTH `uni_route_plain` and `uni_route_sealed`,
+  `is_namespace_served(KEYBOARD)` = `layer_ops || keymap_ops`, per-handler manifest
+  gating); `app/keyboard_node/main.c` ops over `keymap[]` wired in `control_setup`.
+- **Host:** `control_cli.py get-layout [--short-id N]` (direct, or relayed via dongle).
+- **Spec:** `universal-request-response-protocol.md` §5.3 updated (0x43 row + format).
+- **Verify:** twister **control 45/45** (+5 new), **control_auth + control_auth_dispatch
+  36/36** (sealed routing unchanged); builds keyboard_node/dongle/mouse native_sim +
+  keyboard_node nrf52840dk-radio_local + **nucleo_u5a5zj_q** (real STM32, CONTROL_AUTH=y
+  → sealed + kbd-new compiled, signed.hex). Host parser offline-checked vs the wire format.
+- **NOT DONE:** (1) **app-side render** — firmware serves it; the remappr app must fetch +
+  draw (host `get-layout` is the reference reader). (2) **HW bench test** — no host-HID
+  from the dev box, so user-side. (3) layout is still the **14-key test overlay** until a
+  real board's rows×cols+pinout is defined. (4) real **app-pushed** keymaps still gated on
+  the missing JSON→RMBC `remappr` TS target (§44.1, `config-json-pipeline`). 0x42
+  `GET_KEYMAP_BOUNDS` left reserved/unimplemented.
 
 ## NOT DONE (pick up here)
 
