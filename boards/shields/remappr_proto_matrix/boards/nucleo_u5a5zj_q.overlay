@@ -128,7 +128,7 @@
 			&mouse RMS_MOVE RMD_UP
 			&light RL_EFFECT_NEXT RLT_UNDERGLOW
 			&light_warm RL_COLOR RLT_PER_KEY
-			&pass &pass &pass &pass &pass &pass
+			&macro_copy &pass &pass &pass &pass &pass
 		>;
 	};
 };
@@ -140,6 +140,13 @@
 		#action-cells = <0>;
 		bh-type = <RBH_MACRO>;
 		steps = <&key RK_H &key RK_I>;        /* types "hi" */
+	};
+	macro_copy: macro_copy {
+		compatible = "remappr,macro";
+		#action-cells = <0>;
+		bh-type = <RBH_MACRO>;
+		/* Ctrl+C, wait 30ms, X: exercises PRESS/RELEASE/WAIT/TAP */
+		steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>, <&mtap RK_X>;
 	};
 	multitap_cx: multitap_cx {
 		compatible = "remappr,multitap";

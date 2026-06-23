@@ -236,7 +236,9 @@ void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
 			for (uint8_t j = 0; j < c->nmusages; j++) {
 				pools->steps[step_off + j] =
 					(struct remappr_macro_step){
-						.op = REMAPPR_MACRO_TAP,
+						.op = c->mops != NULL
+							      ? c->mops[j]
+							      : REMAPPR_MACRO_TAP,
 						.arg = c->musages[j],
 					};
 			}

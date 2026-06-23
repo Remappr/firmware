@@ -15,6 +15,7 @@
  */
 
 #include <dt-bindings/remappr/behavior.h>
+#include <dt-bindings/remappr/actions.h>
 
 #ifndef REMAPPR_BEHAVIOR_TOKENS_DTSI_
 #define REMAPPR_BEHAVIOR_TOKENS_DTSI_
@@ -133,6 +134,30 @@
 			compatible = "remappr,action-2";
 			#action-cells = <2>;
 			bh-type = <RBH_LIGHTING>;
+		};
+
+		/* Macro steps (§5.5) — used inside a macro node's `steps`, never a
+		 * layer's `actions`. param0 = HID usage (TAP/PRESS/RELEASE) or delay-ms
+		 * (WAIT); a bare &key step is equivalent to &mtap. */
+		mtap: mtap {
+			compatible = "remappr,macro-step";
+			#action-cells = <1>;
+			macro-op = <RMAC_TAP>;
+		};
+		mpress: mpress {
+			compatible = "remappr,macro-step";
+			#action-cells = <1>;
+			macro-op = <RMAC_PRESS>;
+		};
+		mrelease: mrelease {
+			compatible = "remappr,macro-step";
+			#action-cells = <1>;
+			macro-op = <RMAC_RELEASE>;
+		};
+		mwait: mwait {
+			compatible = "remappr,macro-step";
+			#action-cells = <1>;
+			macro-op = <RMAC_WAIT>;
 		};
 	};
 };

@@ -343,6 +343,58 @@ ZTEST(keymap_parse, test_build_and_fill_composites)
 	zassert_equal(ucell.sub_index, 0xAB);
 }
 
+ZTEST(keymap_parse, test_build_macro_ops)
+{
+	/* Per-step ops (§5.5): press Ctrl, tap C, release Ctrl, wait 30 ms. */
+	static const uint16_t usages[] = {RK_LCTRL, RK_C, RK_LCTRL, 30};
+	static const uint8_t ops[] = {REMAPPR_MACRO_PRESS, REMAPPR_MACRO_TAP,
+				      REMAPPR_MACRO_RELEASE, REMAPPR_MACRO_WAIT};
+	struct remappr_comp_def defs[] = {
+		{.ord = 5, .type = REMAPPR_BH_MACRO, .musages = usages,
+		 .nmusages = 4, .mops = ops},
+	};
+	struct remappr_behavior subs[1];
+	struct remappr_macro macros[1];
+	struct remappr_macro_step steps[4];
+	struct remappr_comp_res res[1];
+	struct remappr_comp_pools pools = {
+		.subs = subs, .subs_cap = ARRAY_SIZE(subs),
+		.macros = macros, .macros_cap = ARRAY_SIZE(macros),
+		.steps = steps, .steps_cap = ARRAY_SIZE(steps),
+	};
+
+	remappr_build_composites(defs, ARRAY_SIZE(defs), &pools, res, NULL, NULL);
+
+	zassert_equal(macros[0].num_steps, 4);
+	zassert_equal(steps[0].op, REMAPPR_MACRO_PRESS);
+	zassert_equal(steps[0].arg, RK_LCTRL);
+	zassert_equal(steps[1].op, REMAPPR_MACRO_TAP);
+	zassert_equal(steps[1].arg, RK_C);
+	zassert_equal(steps[2].op, REMAPPR_MACRO_RELEASE);
+	zassert_equal(steps[3].op, REMAPPR_MACRO_WAIT);
+	zassert_equal(steps[3].arg, 30);
+
+	/* mops == NULL keeps the legacy all-TAP behavior. */
+	struct remappr_comp_def legacy[] = {
+		{.ord = 6, .type = REMAPPR_BH_MACRO, .musages = usages,
+		 .nmusages = 2, .mops = NULL},
+	};
+	struct remappr_behavior lsubs[1];
+	struct remappr_macro lmac[1];
+	struct remappr_macro_step lsteps[2];
+	struct remappr_comp_res lres[1];
+	struct remappr_comp_pools lpools = {
+		.subs = lsubs, .subs_cap = ARRAY_SIZE(lsubs),
+		.macros = lmac, .macros_cap = ARRAY_SIZE(lmac),
+		.steps = lsteps, .steps_cap = ARRAY_SIZE(lsteps),
+	};
+
+	remappr_build_composites(legacy, ARRAY_SIZE(legacy), &lpools, lres, NULL,
+				 NULL);
+	zassert_equal(lsteps[0].op, REMAPPR_MACRO_TAP);
+	zassert_equal(lsteps[1].op, REMAPPR_MACRO_TAP);
+}
+
 /* ---- Pointer / lighting / output / positional-hold (§5.2-F/G/H, §28) ----- */
 
 ZTEST(keymap_parse, test_map_output)
