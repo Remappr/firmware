@@ -259,6 +259,26 @@ void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
 		}
 	}
 
+	/* Pass 2 — nested composites (§5.5): a dance step or morph variant that is
+	 * itself a composite (&macro_/&multitap_/&modswap_) gets its pool link
+	 * patched now that every composite's res entry exists, so order in @p defs
+	 * does not matter. The engine's apply_behavior recurses into it at run time;
+	 * authors must not form a cycle. */
+	for (size_t i = 0; i < ndefs; i++) {
+		if (defs[i].type == REMAPPR_BH_MACRO) {
+			continue; /* macro steps are usages, never composites */
+		}
+		for (uint8_t j = 0; j < defs[i].nsubs; j++) {
+			struct remappr_behavior *sb =
+				&pools->subs[res[i].sub_index + j];
+
+			if (remappr_is_composite(sb->type)) {
+				remappr_fill_composite(sb, defs[i].subs[j].ref_ord,
+						       res, ndefs);
+			}
+		}
+	}
+
 	if (out_num_subs != NULL) {
 		*out_num_subs = sub_off;
 	}

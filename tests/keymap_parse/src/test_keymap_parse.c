@@ -395,6 +395,41 @@ ZTEST(keymap_parse, test_build_macro_ops)
 	zassert_equal(lsteps[1].op, REMAPPR_MACRO_TAP);
 }
 
+ZTEST(keymap_parse, test_nested_composites)
+{
+	/* A tap-dance whose 2nd step is a macro (nested §5.5): 1 tap = A,
+	 * 2 taps = the macro. The macro is defined AFTER the dance in defs[] to
+	 * prove pass 2 is order-independent. */
+	static const struct remappr_act_tok dance[] = {
+		{.type = REMAPPR_BH_KEY, .p0 = RK_A},
+		{.type = REMAPPR_BH_MACRO, .ref_ord = 77}, /* -> the macro below */
+	};
+	static const uint16_t mac_usages[] = {RK_H, RK_I};
+	struct remappr_comp_def defs[] = {
+		{.ord = 10, .type = REMAPPR_BH_TAP_DANCE, .subs = dance, .nsubs = 2},
+		{.ord = 77, .type = REMAPPR_BH_MACRO, .musages = mac_usages,
+		 .nmusages = 2},
+	};
+	struct remappr_behavior subs[2];
+	struct remappr_macro macros[1];
+	struct remappr_macro_step steps[2];
+	struct remappr_comp_res res[2];
+	struct remappr_comp_pools pools = {
+		.subs = subs, .subs_cap = ARRAY_SIZE(subs),
+		.macros = macros, .macros_cap = ARRAY_SIZE(macros),
+		.steps = steps, .steps_cap = ARRAY_SIZE(steps),
+	};
+
+	remappr_build_composites(defs, ARRAY_SIZE(defs), &pools, res, NULL, NULL);
+
+	/* sub[0] = plain key A; sub[1] = the nested macro, link patched to index 0
+	 * by pass 2 even though the macro is the later def. */
+	zassert_equal(subs[0].type, REMAPPR_BH_KEY);
+	zassert_equal(subs[0].tap, RK_A);
+	zassert_equal(subs[1].type, REMAPPR_BH_MACRO);
+	zassert_equal(subs[1].tap, 0); /* macro_index of ord 77 */
+}
+
 /* ---- Pointer / lighting / output / positional-hold (§5.2-F/G/H, §28) ----- */
 
 ZTEST(keymap_parse, test_map_output)

@@ -132,9 +132,11 @@ struct remappr_comp_pools {
 
 /* Lay every composite in @p defs (ndefs elements) into @p pools, recording each
  * one's resolved offset in @p res[0 .. ndefs). &macro_ becomes a macros[] /
- * steps[] entry (each step a TAP of the usage); &multitap_ / &modswap_ become
- * subs[] (mapped via remappr_map_action). Reports the used sub / macro counts.
- * Writes stop short of any pool cap (a correctly DT-sized pool never hits it). */
+ * steps[] entry (each step's op from `mops`, defaulting to TAP); &multitap_ /
+ * &modswap_ become subs[] (mapped via remappr_map_action). A second pass patches
+ * any sub that is itself a composite (nested §5.5), so def order is free.
+ * Reports the used sub / macro counts. Writes stop short of any pool cap (a
+ * correctly DT-sized pool never hits it). */
 void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
 			      const struct remappr_comp_pools *pools,
 			      struct remappr_comp_res *res,
