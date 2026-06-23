@@ -48,3 +48,16 @@ properties:
       hold; any other key resolves the decision as a tap. Empty / absent => every
       key counts (the default). Positions are 0-based engine ordinals (same space
       as the layer `actions` index). Ignored by behaviors that are not tap-hold.
+
+  # &light COLOR / SET payload (keymap-dsl §5.2-G). Carried on a labeled &light
+  # instance; the firmware feeds them to the lighting sink as the event HSV.
+  # Ignored by every behavior that is not RBH_LIGHTING.
+  hue:
+    type: int
+    description: Lighting hue 0..359 (RL_COLOR). 0 when unused.
+  sat:
+    type: int
+    description: Lighting saturation 0..255 (RL_COLOR). 0 when unused.
+  val:
+    type: int
+    description: Lighting value/level 0..255 (RL_COLOR / RL_SET). 0 when unused.

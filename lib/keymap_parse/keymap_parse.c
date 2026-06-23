@@ -172,8 +172,7 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		break;
 	case REMAPPR_BH_LIGHTING:
 		/* &light: tap = action (enum remappr_lighting_action),
-		 * hold = target. hue/sat/val ride the tuning fields below, which the
-		 * engine reads back as the lighting event's HSV. §5.2-G. */
+		 * hold = target. hue/sat/val are applied after the tail. §5.2-G. */
 		b.tap = t->p0;
 		b.hold = t->p1;
 		break;
@@ -192,6 +191,15 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	 * ignores it on behaviors that are not tap-hold. */
 	b.trigger_positions = t->trigger_positions;
 	b.num_trigger_positions = t->num_trigger_positions;
+
+	/* &light COLOR/SET (§5.2-G): pack hue/sat/val into the fields the engine
+	 * reads back as the lighting event. Overrides the tuning copy above — a
+	 * lighting action is never tap-hold, so the slots are free. */
+	if (t->type == REMAPPR_BH_LIGHTING) {
+		b.tapping_term_ms = t->hue;
+		b.quick_tap_ms = t->sat;
+		b.require_prior_idle_ms = t->val;
+	}
 	return b;
 }
 

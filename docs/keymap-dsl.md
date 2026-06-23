@@ -262,7 +262,7 @@ chord to another output) also exist as a table. Defined as nodes like §5.5.
 #### F. Pointer / mouse
 | action | does | status |
 |---|---|---|
-| `&mouse OP` | mouse op (button/move/scroll), one verb | **partial** (`BH_MOUSE` + lib/mouse) |
+| `&mouse OP` | mouse op (button/move/scroll), one verb | **have** (`BH_MOUSE` + lib/mouse; `&mouse RMS_* RMB_/RMD_*` token §5.2) |
 | `&mousebtn BTN` / `&mousemove DIR` / `&mousescroll DIR` | granular split | TODO |
 | `&dragscroll` | pointer motion → scroll while held | TODO |
 | (`&autolayer`, §B) | mouse motion → temp mouse layer | TODO |
@@ -272,7 +272,7 @@ Physical pointing-device drivers (trackball/trackpad) are a separate hardware tr
 #### G. Lighting
 | action | does | status |
 |---|---|---|
-| `&light ACT` | RGB on/off/hue/sat/bri/effect/speed | **partial** (`BH_LIGHTING` + lib/rgb) |
+| `&light ACT` | RGB on/off/hue/sat/bri/effect/speed | **have** (`BH_LIGHTING` + lib/rgb; `&light RL_* RLT_*` token §5.2, `hue`/`sat`/`val` props for RL_COLOR) |
 | `&backlight ACT` | single-color brightness | TODO |
 | `&ledmatrix ACT` | per-key monochrome matrix | TODO |
 | `&indicator …` | lock-state / status LEDs | TODO (downstream flood verb) |

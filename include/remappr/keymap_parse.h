@@ -83,6 +83,11 @@ struct remappr_act_tok {
 	 * positions count toward a hold. Borrowed pointer (caller-owned storage). */
 	const uint16_t *trigger_positions;
 	uint8_t         num_trigger_positions;
+	/* &light COLOR/SET payload (§5.2-G); 0 for every non-lighting action. The
+	 * engine reads these back as the lighting event's hue/sat/val. */
+	uint16_t hue;
+	uint8_t  sat;
+	uint8_t  val;
 };
 
 /* Map one action token to an engine cell per the §5.2 field semantics. A
