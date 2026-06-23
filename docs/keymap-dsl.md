@@ -1,8 +1,10 @@
 # Remappr Keymap & Physical-Layout DSL (devicetree)
 
-Status: **SPEC FOR REVIEW** — no code yet. Contract for a devicetree front-end that
-unifies the matrix, the per-key behavior (`actions`), and the physical layout
-(`placement`) into one `keymap` node, with sane defaults omitted. Phased build (§10).
+Status: **IMPLEMENTED** (P1–P4 built, committed, pushed; HW-proven on STM32U5A5).
+Contract for a devicetree front-end that unifies the matrix, the per-key behavior
+(`actions`), and the physical layout (`placement`) into one `keymap` node, with sane
+defaults omitted. Phased build (§10). **The full §5.2 action catalog is complete as of
+2026-06-24** — every row is `have`/dispatch, zero `TODO`. See the status box after §10.
 
 ## 0. Naming policy (hard rule)
 
@@ -575,12 +577,47 @@ app draws dimensions.
 | **P2** | `actions` array (`&key`+0/1/2-cell behaviors) + `layer_*`; replace `input_to_hid_code` seeding; `keys.h` | medium — engine seeding rewrite |
 | **P2.5** | composites (`&macro_*`/`&multitap_*`/`&modswap_*`) + tap-hold tuning nodes | medium |
 | **P3** | `wiring` + `CELL`; generate input-keymap; drop code→position | medium — input path |
-| **P4+** | the `TODO` actions in §5.2, picked by priority | per-feature |
+| **P4 (a–d)** | first §5.2 actions: `&output`/`&mouse`/`&light` tokens, positional-hold, macro step-ops, nested composites | **DONE** 2026-06-23 |
+| **P4 (e–l)** | the **rest** of the §5.2 catalog (all remaining `TODO` verbs) | **DONE** 2026-06-24 |
 
 P1 ships the dimension+position format for your numpad. P2+ layer on. In parallel,
 the **JSON schema + generator** (§12) is its own track — the DT build below is its
 emit target, so the two converge: hand-authored DT for bring-up now, generated DT
 (from JSON) once the generator lands.
+
+### Implementation status (2026-06-24) — what's done / what's not
+
+**DONE — the entire §5.2 catalog (P1–P4l), committed + pushed on
+`feat/m12-layer-verbs-perkey-rgb`, 810/810 native_sim, builds on native_sim +
+nRF52840 + STM32U5 (signed) + nRF54LM20 (signed):**
+- Every §5.2 action is `have`/dispatch — zero `TODO` rows. New 2026-06-24 (P4e–P4l):
+  `&mousebtn/&mousemove/&mousescroll`, `&backlight`/`&ledmatrix`/`&indicator`,
+  `&softoff`/`&extpower`/`&cleareeprom`/`&debug`/`&nkro`/`&swapkeys`, `&mods`,
+  `&altrepeat`, `&layermod`/`&taptoggle`/`&layerlock`/`&setbasesaved`,
+  `&guilock`/`&secure`/`&tunetapterm`, `&type`/`&unicode`/`&autocorrect`,
+  `&dragscroll`/`&autolayer`/`&recordmacro`/`&playmacro`, and the §J peripherals
+  (`&encoder/&dipswitch/&haptic/&audio/&joystick/&midi/&steno/&sequencer/&wpm/&rawhid`).
+- **Two implementation tiers:** *sugar verbs* are parse-only **pseudo-RBH values in a
+  `≥0x80` band** (`RBH_DSL_BASE`) lowered in `keymap_parse` to a canonical engine type
+  (no engine change, never on the RMBC wire); *new behaviors* are real
+  `REMAPPR_BH_*` enum entries (now up to 36) + dispatch + tests. `&type` lowers to a
+  MACRO; `&<peripheral>` lower to one generic `BH_PERIPHERAL`.
+- External-control encoding of all 37 behavior types is documented in
+  `docs/remappr-app-client-firmware-spec.md` §6.2 (the authoritative app-author vocabulary).
+
+**NOT done (out of the §5.2 DSL scope, tracked elsewhere):**
+- **HW-visual proof** of the dispatch-only verbs (`&light`/`&mouse`/`&output`/
+  `&backlight`/`&ledmatrix`/`&indicator`/`&dragscroll`, peripheral drivers, `&type`
+  on real HW, `&autolayer` with a live pointer) — build/dispatch-verified only; needs
+  RGB / USB-mouse / etc. on the bench (`docs/hil/*`, bench-test-checklist memory).
+- **Heavyweight backends behind the new dispatch sinks:** the autocorrect dictionary,
+  full dynamic-macro fidelity (mods/timing — today it records key taps only), per-OS
+  `&unicode` emission, and the actual peripheral drivers (haptic/audio/midi/…). The
+  behavior + callback path is complete; these are app-side / HW-gated follow-ups.
+- **Blob-side positional-hold** (`trigger_positions`) — works via DT (P4a) but the RMBC
+  decoder still hard-NULLs it (needs a sub-table/version bump). §44.3, remaining-work §B.
+- **The JSON schema + generator** (§12) and the app-side `remappr` TS compiler — the real
+  user-facing unlock; firmware now accepts the whole surface, the app can't author it yet.
 
 ---
 

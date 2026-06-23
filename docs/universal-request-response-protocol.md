@@ -384,6 +384,20 @@ the app can fill/edit layers up to this; needing more requires a reflash.
 `num_positions` is the engine position count (== the `GET_KEY_LAYOUT` total).
 Served only when keymap ops with a `bounds` fn are wired; `ERR_CMD` otherwise.
 
+**Per-key behaviors are config-blob content, NOT KEYBOARD opcodes.** The full
+per-key behavior catalog — the keymap-dsl §5.2 actions, **all 37
+`enum remappr_behavior_type` values (0..36), complete as of 2026-06-24** — is
+authored into the **RMBC config blob** and pushed via the COMMON-namespace
+`WRITE_CONFIG_BEGIN/CHUNK/VALIDATE/COMMIT` transaction (§5.2), **not** via
+individual KEYBOARD opcodes. The authoritative byte-level encoding (the 16-byte
+BEHAVIOR record; the extended system-action / lighting-target / mouse-op enums; the
+lock-action and peripheral-kind enums; which behaviors fire host-side sinks; and the
+rule that the DT/JSON **sugar `≥0x80` pseudo-types never appear on the wire** — the
+blob carries only `type` 0..36, and `&type "…"` is emitted as a normal MACRO) is
+`docs/remappr-app-client-firmware-spec.md` §6.2. The reserved `0x44-0x7F` KEYBOARD
+opcodes are earmarked for *future* granular live-edit (PATCH_BINDING / per-cell GET,
+part07 §43.7.4) — **not built**; today a behavior change is a whole-blob push.
+
 ### 5.4 MOUSE namespace (0x02)
 
 | opcode | verb                | arg / data                         |

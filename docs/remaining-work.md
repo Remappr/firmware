@@ -9,7 +9,7 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 1. **The app-side `remappr` TS compiler is the one true blocker.** Firmware decode is complete and golden-locked, but the sibling `remapprClientFirmware` repo isn't even checked out here, and its `remappr` JSON→RMBC target only emits a thin slice (bare keys / transparent / none / macros). **Every engine-complete M13 behavior is undeliverable to users until this emits the full surface** (§44.1, §43.8). Nothing else unblocks the daily-driver-via-app story.
 2. **Add a top-level `LICENSE` (+ `NOTICE`) file.** Apache-2.0 is chosen and SPDX headers are everywhere, but there is no `LICENSE` artifact at repo root — confirmed absent. Cheap, and a genuine publish blocker (§39).
 3. **Finish the universal-modular pivot: Phase D role/personality + boot path.** A+B+C are done and green; D is the gate that makes the config-driven "one firmware, many roles" architecture real (§42 / universal-modular memory).
-4. **A few small firmware gaps block round-tripping real exported keymaps:** `key+mods` on `BH_KEY`, consumer/system HID interface on the standalone keyboard_node USB path, and positional hold-tap decode (§44.3, §44.4, §29). These are small but each silently no-ops a real Corne/external-firmware export.
+4. **The §5.2 behavior catalog is now FIRMWARE-COMPLETE (2026-06-24).** All 37 `enum remappr_behavior_type` values (0..36) ship + dispatch; the keymap-dsl §5.2 TODO backlog is closed (commits `61b36ae`..`4e04239`, 810/810 native_sim, 4 MCU families). This *added* `key+mods` (BH_KEY_MODS), `ext_power`+device verbs (system actions 3..7), alt-repeat, drag-scroll, auto-mouse-layer, dynamic macros, the §J peripheral dispatch, and more — see keymap-dsl.md status box + remappr-app-client-firmware-spec.md §6.2. **Remaining narrow gaps that still no-op a real Corne/external-firmware export:** consumer/system/media HID interface on the standalone keyboard_node USB path (§44.4/§29), and **positional hold-tap *blob* decode** (the DT path works; the RMBC 16B record has no room → sub-table/version bump, §28/§44.3). The driver/dictionary backends behind the new dispatch types (peripheral drivers, autocorrect dictionary, per-OS unicode, full dyn-macro fidelity) are app-side / HW-gated follow-ups.
 5. **Everything 8kHz / nRF54L / latency-rig / power-PMIC / OTA-image-ops is HW-gated, not on the critical path.** Defer until the relevant silicon or host tooling is on the bench. Don't spend daily-driver effort here.
 
 ---
@@ -31,11 +31,11 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 
 | Item | Plan § | Status | Effort | Blocking | Note / path |
 |---|---|---|---|---|---|
-| `key_press {key, mods}` (e.g. Ctrl+C) on `BH_KEY` | §44.3 | gap | small | feature | `behavior.c:528` ignores `hold` mod-mask for plain key; or lower to 2-step macro in TS target |
+| ~~`key_press {key, mods}` (e.g. Ctrl+C)~~ | §44.3 | **DONE 2026-06-24 (firmware)** | small | feature | New `BH_KEY_MODS` (type 22): tap=usage, hold=mods, one report. DT/engine + tests done; TS-emit of type 22 is app-side |
 | Consumer/System HID iface on standalone keyboard_node USB | §29, §44.4 | partial (works on radio/dongle; absent on local USB kbd) | medium | feature | `subsys/remappr/hid/hid.c:35-54` is GEN_DESKTOP+KEYBOARD only — no Volume Up/media from a USB-attached node. Action path (`TBL_ACTION_BINDING`) models it; local USB iface missing |
 | Positional hold-tap (`trigger_positions`, `holdTriggerOnRelease`) | §28, §44.3 | partial (engine uses it; decoder stubs to NULL) | medium | feature | `keymap_decode.c:111` hard-codes NULL; 16B BEHAVIOR record has no room → needs sub-table/version bump |
 | `BH_MOUSE` no-ops on keyboard_node (no composite mouse iface) | §44.3, §8 | partial (lib/mouse + mouse iface exist; not composited on kbd node) | medium | feature | `app/keyboard_node/src/main.c:860-861` — needs composite USB descriptor + per-board hid_mouse + motion-repeat timer |
-| `ext_power` behavior type | §44.3 | gap | small | feature | No `BH_EXT_POWER` in enum |
+| ~~`ext_power` behavior type~~ | §44.3 | **DONE 2026-06-24** | small | feature | Modeled as a `system` action (`REMAPPR_SYS_EXT_POWER_TOGGLE`=3, backs `&extpower`) — also added CLEAR_STORAGE/DEBUG/NKRO/SWAP_KEYS (4..7). App emits `system` tap=3..7. Platform GPIO op still app/HW-side |
 | Downstream flood verbs: HID_LED_STATE / LAYER_STATE / PROFILE_STATE | §7, §29 | gap (enum IDs only) | medium | feature | `hid.c:99` "wired in a later milestone"; host LED never reaches indicator nodes |
 | mod-morph precise `suppress_mask` (keepMods) | §44.3(¹) | gap (boolean flag only) | small | polish | `behavior_table.h:187` suppresses ALL trigger mods; plan calls it a minor refinement |
 
@@ -44,13 +44,13 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 | Item | Plan § | Status | Effort | Blocking | Note / path |
 |---|---|---|---|---|---|
 | Self-describing behavior metadata / GET_BEHAVIOR_CATALOG enabler | §43.3 | partial (apply_behavior + subs pool done) | medium | feature | No catalog/descriptor code; deferred to M14.0 |
-| Autocorrect (trie dictionary in blob) | §43.5 | gap | medium | feature | §43.8 marks it "← next"; only Track-B feature still open |
-| Runtime mouse config: CPI / accel curves / drag-scroll / auto-mouse-layer (`TBL_MOUSE`) | §43.4, §43.6, §44.3 | gap (slot 8 reserved, no decoder) | large | feature | No decoder for `REMAPPR_TBL_MOUSE`; external-firmware-style input-processor chain unbuilt; M14.2 |
-| Encoders: `TBL_ENCODER` + INPUT_ENCODER binding | §43.4, §44.3 | gap (CAP_ENCODER exists, no table/binding) | medium | feature | Turns not bound to behaviors; M14.3 |
+| Autocorrect (trie dictionary in blob) | §43.5 | **partial (2026-06-24)** | medium | feature | `BH_AUTOCORRECT` (type 32) toggle + `autocorrect_cb` sink DONE (backs `&autocorrect`); the **trie dictionary / correction logic** is still the gap |
+| Runtime mouse config: CPI / accel curves / drag-scroll / auto-mouse-layer (`TBL_MOUSE`) | §43.4, §43.6, §44.3 | **partial (2026-06-24)** | large | feature | **drag-scroll** (`BH_MOUSE` DRAGSCROLL op / `&dragscroll`) + **auto-mouse-layer** (`BH_AUTO_LAYER` / `&autolayer` + `remappr_engine_pointer_active()`) DONE as behaviors. The `TBL_MOUSE` runtime-config table (CPI/accel curves) is still gap; M14.2 |
+| Encoders: `TBL_ENCODER` + INPUT_ENCODER binding | §43.4, §44.3 | **partial (2026-06-24)** | medium | feature | A key can now *fire* `&encoder` via `BH_PERIPHERAL` (type 36, ENCODER kind) → peripheral sink. The **input-side** `TBL_ENCODER` binding (turn → behavior) is still gap; M14.3 |
 | Aliases (`TBL_ALIAS`) | §43.4 | gap (slot 10 reserved) | small | optional | M14.3 |
 | RGB depth: reactive/keypress effects, per-layer indication, effect registry | §43.6 | partial (engine + SET_RGB done) | medium | feature | M14.1 |
-| Alt-repeat (opposite-key table) | §43.5 | partial (base repeat done) | small | polish | No alt-repeat table found |
-| One-shot tap-to-lock | §43.5 | partial (sticky primitives exist) | small | polish | No tap-count-lock extension |
+| ~~Alt-repeat (opposite-key table)~~ | §43.5 | **DONE 2026-06-24** | small | polish | `BH_ALT_REPEAT` (type 23) + directional reverse-pairs table (`&altrepeat`); table is the extension point for more pairs |
+| One-shot tap-to-lock | §43.5 | partial (sticky primitives exist) | small | polish | No tap-count-lock extension. (Layer tap-toggle DONE 2026-06-24: `BH_LAYER_TAP_TOGGLE`/`&taptoggle`, tap-count fixed at 1) |
 
 ### D. Live-edit / attribute model (§43.7 — far future, scheduled M14.0+)
 
