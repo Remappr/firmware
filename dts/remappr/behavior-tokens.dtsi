@@ -4,7 +4,7 @@
  * &modtap, …). The P2 set: keycode / layer / modifier / tap-hold + system; P4
  * adds the connectivity verb &output (RO_* routes). Composites
  * (&macro_/&multitap_/&modswap_) live in the board overlay; the enum-heavy
- * &light / &mouse land next.
+ * &mouse and &light too (mirrors in dt-bindings/remappr/actions.h).
  *
  * SPDX-License-Identifier: Apache-2.0
  *
@@ -115,6 +115,24 @@
 			compatible = "remappr,action-2";
 			#action-cells = <2>;
 			bh-type = <RBH_AUTO_SHIFT>;
+		};
+		/* &mouse OP CODE — param0 = enum remappr_mouse_op (RMS_*),
+		 * param1 = button (RMB_*) for RMS_KEY or direction (RMD_*) for
+		 * RMS_MOVE / RMS_SCROLL. Press/release edges drive the mouse sink
+		 * (keymap-dsl §5.2-F). */
+		mouse: mouse {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_MOUSE>;
+		};
+		/* &light ACT TARGET — param0 = enum remappr_lighting_action (RL_*),
+		 * param1 = enum remappr_lighting_target (RLT_*). Bare verbs (TOGGLE /
+		 * ON / BRI_UP / EFFECT_NEXT …) need no more; RL_COLOR / RL_SET carry
+		 * hue/sat/val on a labeled instance (keymap-dsl §5.2-G). */
+		light: light {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_LIGHTING>;
 		};
 	};
 };

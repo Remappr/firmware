@@ -371,18 +371,18 @@ ZTEST(keymap_parse, test_map_mouse)
 
 ZTEST(keymap_parse, test_map_lighting)
 {
-	/* &light packs action/target in tap/hold and hue/sat/val in the tuning
-	 * fields, which the engine reads back as the lighting event's HSV. */
+	/* &light: action/target in tap/hold; hue/sat/val pack into the fields the
+	 * engine reads back as the lighting event, overriding any tuning slots. */
 	struct remappr_act_tok t = {.type = REMAPPR_BH_LIGHTING,
 				    .p0 = REMAPPR_LIGHT_COLOR,
 				    .p1 = REMAPPR_LIGHT_PER_KEY,
-				    .term_ms = 200, .quick_tap_ms = 255,
-				    .prior_idle_ms = 128};
+				    .hue = 200, .sat = 255, .val = 128,
+				    .term_ms = 999 /* must be overridden by hue */};
 	struct remappr_behavior b = remappr_map_action(&t);
 
 	zassert_equal(b.tap, REMAPPR_LIGHT_COLOR);
 	zassert_equal(b.hold, REMAPPR_LIGHT_PER_KEY);
-	zassert_equal(b.tapping_term_ms, 200);       /* hue */
+	zassert_equal(b.tapping_term_ms, 200);       /* hue (not term_ms 999) */
 	zassert_equal(b.quick_tap_ms, 255);          /* sat */
 	zassert_equal(b.require_prior_idle_ms, 128); /* val */
 }

@@ -1604,6 +1604,9 @@ BUILD_ASSERT(RMAC_TAP == REMAPPR_MACRO_TAP && RMAC_PRESS == REMAPPR_MACRO_PRESS 
 		(NULL)), \
 	.num_trigger_positions = DT_PROP_LEN_OR( \
 		DT_PHANDLE_BY_IDX(node, prop, idx), hold_trigger_key_positions, 0), \
+	.hue = DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), hue, 0), \
+	.sat = DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), sat, 0), \
+	.val = DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), val, 0), \
 	.ref_ord = DT_DEP_ORD(DT_PHANDLE_BY_IDX(node, prop, idx)), \
 },
 
