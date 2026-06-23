@@ -691,4 +691,20 @@ ZTEST(keymap_parse, test_map_pointer_macro_verbs)
 	zassert_equal(remappr_map_action(&play).tap, 1);
 }
 
+ZTEST(keymap_parse, test_map_peripherals)
+{
+	/* §5.2-J verbs lower to BH_PERIPHERAL with a fixed kind; arg -> hold. */
+	struct remappr_act_tok h = {.type = RBH_HAPTIC, .p0 = 3};
+	struct remappr_act_tok j = {.type = RBH_JOYSTICK, .p0 = 1};
+	struct remappr_act_tok w = {.type = RBH_WPM};
+	struct remappr_behavior b = remappr_map_action(&h);
+
+	zassert_equal(b.type, REMAPPR_BH_PERIPHERAL);
+	zassert_equal(b.tap, REMAPPR_PERIPH_HAPTIC);
+	zassert_equal(b.hold, 3);
+	zassert_equal(remappr_map_action(&j).tap, REMAPPR_PERIPH_JOYSTICK);
+	zassert_equal(remappr_map_action(&j).hold, 1);
+	zassert_equal(remappr_map_action(&w).tap, REMAPPR_PERIPH_WPM);
+}
+
 ZTEST_SUITE(keymap_parse, NULL, NULL, NULL, NULL, NULL);

@@ -1259,6 +1259,15 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 		start_macro_direct(e, &e->dyn_macro[slot]);
 		break;
 	}
+	case REMAPPR_BH_PERIPHERAL:
+		/* Forward a peripheral verb to the app's driver sink (§5.2-J). */
+		consume_sticky_layer(e);
+		if (e->peripheral_cb != NULL) {
+			e->peripheral_cb(e->peripheral_user,
+					 (enum remappr_peripheral_kind)bh->tap,
+					 bh->hold);
+		}
+		break;
 	case REMAPPR_BH_MOD_MORPH: {
 		/* `hold` = trigger mod mask; morph iff all those mods are held.
 		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
@@ -1932,6 +1941,13 @@ void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
 	}
 	e->auto_layer_deadline_us =
 		now_us + MS_US(REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS);
+}
+
+void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
+				      remappr_peripheral_cb cb, void *user)
+{
+	e->peripheral_cb = cb;
+	e->peripheral_user = user;
 }
 
 int remappr_engine_post(struct remappr_engine *e,

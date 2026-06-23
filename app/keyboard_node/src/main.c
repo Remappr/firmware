@@ -1456,11 +1456,22 @@ static void engine_autocorrect_action(void *user, bool enabled)
 	LOG_INF("Autocorrect behavior: %s", enabled ? "on" : "off");
 }
 
+/* REMAPPR_BH_PERIPHERAL (§5.2-J): forward to the device driver. Most peripherals
+ * are HW-gated / app-side; this logs the dispatch so the path is observable. */
+static void engine_peripheral_action(void *user, enum remappr_peripheral_kind kind,
+				     uint16_t code)
+{
+	ARG_UNUSED(user);
+	LOG_INF("Peripheral behavior: kind=%u code=%u (TODO: drive the device)",
+		(unsigned int)kind, (unsigned int)code);
+}
+
 static void engine_register_sinks(void)
 {
 	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
 	remappr_engine_set_unicode_cb(&engine, engine_unicode_action, NULL);
 	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
+	remappr_engine_set_peripheral_cb(&engine, engine_peripheral_action, NULL);
 #if defined(CONFIG_REMAPPR_BLE)
 	remappr_engine_set_output_cb(&engine, engine_output_action, NULL);
 #endif
@@ -1602,7 +1613,8 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 		     RBH_AUTOCORRECT == REMAPPR_BH_AUTOCORRECT &&
 		     RBH_AUTO_LAYER == REMAPPR_BH_AUTO_LAYER &&
 		     RBH_MACRO_RECORD == REMAPPR_BH_MACRO_RECORD &&
-		     RBH_MACRO_PLAY == REMAPPR_BH_MACRO_PLAY,
+		     RBH_MACRO_PLAY == REMAPPR_BH_MACRO_PLAY &&
+		     RBH_PERIPHERAL == REMAPPR_BH_PERIPHERAL,
 	     "RBH_* (dt-bindings) must mirror enum remappr_behavior_type");
 
 /* §5.2-F/G/H + §5.5: the action VALUE mirrors (dt-bindings/remappr/actions.h)
@@ -1646,7 +1658,12 @@ BUILD_ASSERT(RBH_MOUSE_BTN >= RBH_DSL_BASE && RBH_MOUSE_MOVE >= RBH_DSL_BASE &&
 		     RBH_SOFTOFF >= RBH_DSL_BASE && RBH_EXTPOWER >= RBH_DSL_BASE &&
 		     RBH_CLEARSTORAGE >= RBH_DSL_BASE && RBH_DEBUG >= RBH_DSL_BASE &&
 		     RBH_NKRO >= RBH_DSL_BASE && RBH_SWAPKEYS >= RBH_DSL_BASE &&
-		     RBH_DRAGSCROLL >= RBH_DSL_BASE,
+		     RBH_DRAGSCROLL >= RBH_DSL_BASE && RBH_ENCODER >= RBH_DSL_BASE &&
+		     RBH_DIPSWITCH >= RBH_DSL_BASE && RBH_HAPTIC >= RBH_DSL_BASE &&
+		     RBH_AUDIO >= RBH_DSL_BASE && RBH_JOYSTICK >= RBH_DSL_BASE &&
+		     RBH_MIDI >= RBH_DSL_BASE && RBH_STENO >= RBH_DSL_BASE &&
+		     RBH_SEQUENCER >= RBH_DSL_BASE && RBH_WPM >= RBH_DSL_BASE &&
+		     RBH_RAWHID >= RBH_DSL_BASE,
 	     "DSL pseudo-tokens must sit in the >= RBH_DSL_BASE band");
 
 /* §5.2-I lock-action value mirror (actions.h). The RK_SYS_* mirrors live in

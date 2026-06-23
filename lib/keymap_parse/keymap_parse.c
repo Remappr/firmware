@@ -216,6 +216,58 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		b.tap = REMAPPR_MOUSE_DRAGSCROLL; /* held mode: motion -> scroll */
 		b.hold = 0;
 		break;
+	/* §5.2-J peripherals: lower to BH_PERIPHERAL with a fixed kind; the verb's
+	 * argument rides in hold (p0), forwarded to the app's peripheral sink. */
+	case RBH_ENCODER:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_ENCODER;
+		b.hold = t->p0;
+		break;
+	case RBH_DIPSWITCH:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_DIPSWITCH;
+		b.hold = t->p0;
+		break;
+	case RBH_HAPTIC:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_HAPTIC;
+		b.hold = t->p0;
+		break;
+	case RBH_AUDIO:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_AUDIO;
+		b.hold = t->p0;
+		break;
+	case RBH_JOYSTICK:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_JOYSTICK;
+		b.hold = t->p0;
+		break;
+	case RBH_MIDI:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_MIDI;
+		b.hold = t->p0;
+		break;
+	case RBH_STENO:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_STENO;
+		b.hold = t->p0;
+		break;
+	case RBH_SEQUENCER:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_SEQUENCER;
+		b.hold = t->p0;
+		break;
+	case RBH_WPM:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_WPM;
+		b.hold = t->p0;
+		break;
+	case RBH_RAWHID:
+		b.type = REMAPPR_BH_PERIPHERAL;
+		b.tap = REMAPPR_PERIPH_RAWHID;
+		b.hold = t->p0;
+		break;
 	case RBH_BACKLIGHT:
 		b.type = REMAPPR_BH_LIGHTING;
 		b.tap = t->p0; /* enum remappr_lighting_action */

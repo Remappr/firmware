@@ -178,6 +178,13 @@ typedef void (*remappr_unicode_cb)(void *user, uint32_t codepoint);
  *  the on-device autocorrect flag, with the new enabled state. Optional (§5.2-E). */
 typedef void (*remappr_autocorrect_cb)(void *user, bool enabled);
 
+/** Peripheral callback: invoked on press when a REMAPPR_BH_PERIPHERAL behavior
+ *  fires, with the peripheral kind + the verb's code. The app drives the actual
+ *  encoder / haptic / audio / … device. Optional — no-op until set (§5.2-J). */
+typedef void (*remappr_peripheral_cb)(void *user,
+				      enum remappr_peripheral_kind kind,
+				      uint16_t code);
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did. */
@@ -301,6 +308,10 @@ struct remappr_engine {
 	void                        *unicode_user;
 	remappr_autocorrect_cb       autocorrect_cb;
 	void                        *autocorrect_user;
+
+	/* Optional peripheral sink (REMAPPR_BH_PERIPHERAL, §5.2-J). */
+	remappr_peripheral_cb        peripheral_cb;
+	void                        *peripheral_user;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -473,6 +484,10 @@ void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
  *  remappr_engine_tick once the pointer is idle past
  *  REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS. No-op until an &autolayer enables it. */
 void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us);
+
+/** Register the peripheral sink for REMAPPR_BH_PERIPHERAL behaviors. Optional. */
+void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
+				      remappr_peripheral_cb cb, void *user);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats

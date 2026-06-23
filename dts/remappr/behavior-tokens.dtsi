@@ -158,6 +158,60 @@
 			#action-cells = <1>;
 			bh-type = <RBH_MACRO_PLAY>;
 		};
+
+		/* §5.2-J peripherals (HW-gated) — each lowers to BH_PERIPHERAL with a
+		 * fixed kind; the verb's argument rides in the single cell and the app
+		 * drives the device via the peripheral sink. &wpm takes no argument. */
+		encoder: encoder {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_ENCODER>;
+		};
+		dipswitch: dipswitch {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_DIPSWITCH>;
+		};
+		haptic: haptic {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_HAPTIC>;
+		};
+		audio: audio {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_AUDIO>;
+		};
+		joystick: joystick {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_JOYSTICK>;
+		};
+		midi: midi {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MIDI>;
+		};
+		steno: steno {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_STENO>;
+		};
+		sequencer: sequencer {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_SEQUENCER>;
+		};
+		rawhid: rawhid {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_RAWHID>;
+		};
+		wpm: wpm {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_WPM>;
+		};
 		leader: leader {
 			compatible = "remappr,action-1";
 			#action-cells = <1>;
