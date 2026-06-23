@@ -26,9 +26,10 @@
 #define RO_BT_DISCONNECT 7
 
 /* enum remappr_mouse_op — &mouse param0 (operation kind). */
-#define RMS_KEY    0  /* param1 = RMB_* button   */
-#define RMS_MOVE   1  /* param1 = RMD_* direction */
-#define RMS_SCROLL 2  /* param1 = RMD_* direction */
+#define RMS_KEY        0  /* param1 = RMB_* button    */
+#define RMS_MOVE       1  /* param1 = RMD_* direction */
+#define RMS_SCROLL     2  /* param1 = RMD_* direction */
+#define RMS_DRAGSCROLL 3  /* &dragscroll: motion -> scroll while held */
 
 /* enum remappr_mouse_button — &mouse param1 when op = RMS_KEY. */
 #define RMB_LEFT   0

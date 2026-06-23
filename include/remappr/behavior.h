@@ -93,6 +93,24 @@ extern "C" {
 #ifndef REMAPPR_BEHAVIOR_LEADER_MAX    /* max keys captured in a leader sequence */
 #define REMAPPR_BEHAVIOR_LEADER_MAX 5
 #endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_DYNMACRO_SLOTS
+#define REMAPPR_BEHAVIOR_DYNMACRO_SLOTS CONFIG_REMAPPR_BEHAVIOR_DYNMACRO_SLOTS
+#endif
+#ifndef REMAPPR_BEHAVIOR_DYNMACRO_SLOTS /* runtime record/replay macro slots */
+#define REMAPPR_BEHAVIOR_DYNMACRO_SLOTS 2
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_DYNMACRO_STEPS
+#define REMAPPR_BEHAVIOR_DYNMACRO_STEPS CONFIG_REMAPPR_BEHAVIOR_DYNMACRO_STEPS
+#endif
+#ifndef REMAPPR_BEHAVIOR_DYNMACRO_STEPS /* steps a dynamic macro may record */
+#define REMAPPR_BEHAVIOR_DYNMACRO_STEPS 32
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS
+#define REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS CONFIG_REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS
+#endif
+#ifndef REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS /* pointer-idle before the auto layer pops */
+#define REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS 500
+#endif
 
 /** A raw key event: physical position + edge + capture timestamp (µs). */
 struct remappr_key_event {
@@ -337,6 +355,21 @@ struct remappr_engine {
 	bool     autocorrect_enabled;   /* &autocorrect: on-device correction on   */
 	uint16_t tap_term_override_ms;  /* &tunetapterm: 0 => keymap default       */
 
+	/* §5.2-B auto mouse-layer (&autolayer): the app reports pointer activity. */
+	uint8_t  auto_layer;            /* configured layer index                  */
+	bool     auto_layer_on;         /* feature enabled                         */
+	bool     auto_layer_pushed;     /* layer currently pushed by activity      */
+	uint32_t auto_layer_deadline_us;/* pops on tick once idle past this        */
+
+	/* §5.2-D dynamic macros (&recordmacro / &playmacro). */
+	bool     rec_active;            /* a slot is being recorded                */
+	uint8_t  rec_slot;              /* the slot currently recording            */
+	uint8_t  dyn_len[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS];
+	struct remappr_macro_step
+		 dyn_steps[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS]
+			  [REMAPPR_BEHAVIOR_DYNMACRO_STEPS];
+	struct remappr_macro dyn_macro[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS];
+
 	/* Conditional layers (§44.3): bit i set => conditionals[i]'s then_layer
 	 * is currently auto-pushed. Reconciled before each press resolves. */
 	uint32_t cond_active;
@@ -433,6 +466,13 @@ void remappr_engine_set_unicode_cb(struct remappr_engine *e,
 /** Register the autocorrect-state sink for REMAPPR_BH_AUTOCORRECT. Optional. */
 void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
 				       remappr_autocorrect_cb cb, void *user);
+
+/** Tell the engine the pointer is active (motion / scroll) for the auto
+ *  mouse-layer (§5.2-B &autolayer). While the feature is enabled, the first call
+ *  pushes the configured layer and arms an idle timeout; the layer pops via
+ *  remappr_engine_tick once the pointer is idle past
+ *  REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS. No-op until an &autolayer enables it. */
+void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats

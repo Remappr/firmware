@@ -674,4 +674,21 @@ ZTEST(keymap_parse, test_map_unicode_autocorrect)
 	zassert_equal(remappr_map_action(&a).tap, REMAPPR_LOCK_ON);
 }
 
+ZTEST(keymap_parse, test_map_pointer_macro_verbs)
+{
+	/* &dragscroll lowers to &mouse DRAGSCROLL; &autolayer carries a layer in
+	 * hold; &recordmacro / &playmacro carry a slot in tap. */
+	struct remappr_act_tok ds = {.type = RBH_DRAGSCROLL};
+	struct remappr_act_tok al = {.type = REMAPPR_BH_AUTO_LAYER, .p0 = 2};
+	struct remappr_act_tok rec = {.type = REMAPPR_BH_MACRO_RECORD, .p0 = 1};
+	struct remappr_act_tok play = {.type = REMAPPR_BH_MACRO_PLAY, .p0 = 1};
+	struct remappr_behavior b = remappr_map_action(&ds);
+
+	zassert_equal(b.type, REMAPPR_BH_MOUSE);
+	zassert_equal(b.tap, REMAPPR_MOUSE_DRAGSCROLL);
+	zassert_equal(remappr_map_action(&al).hold, 2);
+	zassert_equal(remappr_map_action(&rec).tap, 1);
+	zassert_equal(remappr_map_action(&play).tap, 1);
+}
+
 ZTEST_SUITE(keymap_parse, NULL, NULL, NULL, NULL, NULL);

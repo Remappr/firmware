@@ -50,6 +50,9 @@
 #define RBH_TUNE_TERM    30 /* &tunetapterm MS                               */
 #define RBH_UNICODE      31 /* &unicode CP                                   */
 #define RBH_AUTOCORRECT  32 /* &autocorrect ACT                              */
+#define RBH_AUTO_LAYER   33 /* &autolayer L                                  */
+#define RBH_MACRO_RECORD 34 /* &recordmacro N                                */
+#define RBH_MACRO_PLAY   35 /* &playmacro N                                  */
 
 /*
  * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a
@@ -72,5 +75,6 @@
 #define RBH_DEBUG        0x88 /* &debug           -> SYSTEM act=DEBUG_TOGGLE     */
 #define RBH_NKRO         0x89 /* &nkro            -> SYSTEM act=NKRO_TOGGLE      */
 #define RBH_SWAPKEYS     0x8A /* &swapkeys        -> SYSTEM act=SWAP_KEYS        */
+#define RBH_DRAGSCROLL   0x8B /* &dragscroll      -> MOUSE  op=DRAGSCROLL        */
 
 #endif /* DT_BINDINGS_REMAPPR_BEHAVIOR_H_ */

@@ -143,6 +143,8 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	case REMAPPR_BH_TUNE_TERM:  /* tap = new tap/hold term ms  */
 	case REMAPPR_BH_UNICODE:    /* tap = BMP codepoint         */
 	case REMAPPR_BH_AUTOCORRECT: /* tap = lock action (RLK_*)  */
+	case REMAPPR_BH_MACRO_RECORD: /* tap = dynamic-macro slot  */
+	case REMAPPR_BH_MACRO_PLAY:   /* tap = dynamic-macro slot  */
 		b.tap = t->p0;
 		break;
 	case REMAPPR_BH_MOMENTARY:
@@ -151,6 +153,7 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	case REMAPPR_BH_STICKY_LAYER:
 	case REMAPPR_BH_LAYER_TAP_TOGGLE:
 	case REMAPPR_BH_TO_SAVED:
+	case REMAPPR_BH_AUTO_LAYER:
 		b.hold = t->p0; /* layer index */
 		break;
 	case REMAPPR_BH_LAYER_MOD:
@@ -207,6 +210,11 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		b.type = REMAPPR_BH_MOUSE;
 		b.tap = REMAPPR_MOUSE_SCROLL;
 		b.hold = t->p0; /* direction (RMD_*) */
+		break;
+	case RBH_DRAGSCROLL:
+		b.type = REMAPPR_BH_MOUSE;
+		b.tap = REMAPPR_MOUSE_DRAGSCROLL; /* held mode: motion -> scroll */
+		b.hold = 0;
 		break;
 	case RBH_BACKLIGHT:
 		b.type = REMAPPR_BH_LIGHTING;

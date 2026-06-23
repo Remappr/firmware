@@ -219,7 +219,7 @@ subsystem); `[partial]` = exists but limited; `[TODO]` = name reserved, not buil
 | `&taptoggle L` | tap = toggle L, hold = momentary L | **have** (`BH_LAYER_TAP_TOGGLE`; tap-count 1) |
 | `&setbasesaved L` | set base layer, persist across reboot | **have** (`BH_TO_SAVED` + persist cb) |
 | `&layerlock` | pin the current top layer until re-pressed | **have** (`BH_LAYER_LOCK`) |
-| `&autolayer …` | (pointer) temp layer while mouse active | TODO (pairs with §5.2-F) |
+| `&autolayer L` | (pointer) temp layer while mouse active | **have** (`BH_AUTO_LAYER` + `remappr_engine_pointer_active`) |
 
 #### C. Tap-hold & one-shot
 | action | does | status |
@@ -244,7 +244,7 @@ toward the hold (absent => every key counts). §28.
 | `&altrepeat` | emit the "reverse" of the last key | **have** (`BH_ALT_REPEAT`; directional pairs) |
 | `&keylock K` | latch K down until re-tapped | **have** (`BH_KEY_TOGGLE`) |
 | `&type "…"` | type a literal string | **have** (`remappr,type` → macro; printable ASCII) |
-| `&recordmacro N` / `&playmacro N` | record/replay at runtime | TODO |
+| `&recordmacro N` / `&playmacro N` | record/replay at runtime | **have** (`BH_MACRO_RECORD`/`_PLAY`; keystroke recorder) |
 
 Keymap-level (whole-board nodes, not per-key `&actions`), both already supported:
 **chords** (multi-key → action, `remappr_combo`) and **conditional layers** (two
@@ -264,7 +264,7 @@ chord to another output) also exist as a table. Defined as nodes like §5.5.
 |---|---|---|
 | `&mouse OP` | mouse op (button/move/scroll), one verb | **have** (`BH_MOUSE` + lib/mouse; `&mouse RMS_* RMB_/RMD_*` token §5.2) |
 | `&mousebtn BTN` / `&mousemove DIR` / `&mousescroll DIR` | granular split | **have** (DSL sugar → `&mouse` with op fixed; RMB_*/RMD_*) |
-| `&dragscroll` | pointer motion → scroll while held | TODO |
+| `&dragscroll` | pointer motion → scroll while held | **have** (DSL sugar → `&mouse` DRAGSCROLL op) |
 | (`&autolayer`, §B) | mouse motion → temp mouse layer | TODO |
 
 Physical pointing-device drivers (trackball/trackpad) are a separate hardware track.
