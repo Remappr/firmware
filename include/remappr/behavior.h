@@ -151,6 +151,15 @@ typedef void (*remappr_lighting_cb)(void *user,
  *  the layer still switches without it. */
 typedef void (*remappr_base_persist_cb)(void *user, uint8_t base_layer);
 
+/** Unicode callback: invoked on press when a REMAPPR_BH_UNICODE behavior fires,
+ *  with the BMP codepoint. The app emits it per the host's Unicode input method
+ *  (Linux / macOS / Windows differ). Optional — no-op until registered (§5.2-E). */
+typedef void (*remappr_unicode_cb)(void *user, uint32_t codepoint);
+
+/** Autocorrect callback: invoked when a REMAPPR_BH_AUTOCORRECT behavior toggles
+ *  the on-device autocorrect flag, with the new enabled state. Optional (§5.2-E). */
+typedef void (*remappr_autocorrect_cb)(void *user, bool enabled);
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did. */
@@ -269,6 +278,12 @@ struct remappr_engine {
 	remappr_base_persist_cb      base_persist_cb;
 	void                        *base_persist_user;
 
+	/* Optional Unicode / autocorrect sinks (§5.2-E). */
+	remappr_unicode_cb           unicode_cb;
+	void                        *unicode_user;
+	remappr_autocorrect_cb       autocorrect_cb;
+	void                        *autocorrect_user;
+
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
 	uint16_t inq_head;
@@ -316,9 +331,10 @@ struct remappr_engine {
 	 * mode on the first non-continuation key (external-firmware Caps Word). */
 	bool     caps_word_active;
 
-	/* §5.2-I device locks + §5.2-C runtime term tuning. */
+	/* §5.2-I device locks + §5.2-C runtime term tuning + §5.2-E autocorrect. */
 	bool     gui_locked;            /* &guilock: mask LGUI|RGUI from reports  */
 	bool     secure_locked;         /* &secure: swallow key input until unlock */
+	bool     autocorrect_enabled;   /* &autocorrect: on-device correction on   */
 	uint16_t tap_term_override_ms;  /* &tunetapterm: 0 => keymap default       */
 
 	/* Conditional layers (§44.3): bit i set => conditionals[i]'s then_layer
@@ -409,6 +425,14 @@ void remappr_engine_set_lighting_cb(struct remappr_engine *e,
  *  Optional: until set, &setbasesaved switches the base layer without persisting. */
 void remappr_engine_set_base_persist_cb(struct remappr_engine *e,
 					remappr_base_persist_cb cb, void *user);
+
+/** Register the Unicode sink for REMAPPR_BH_UNICODE behaviors. Optional. */
+void remappr_engine_set_unicode_cb(struct remappr_engine *e,
+				   remappr_unicode_cb cb, void *user);
+
+/** Register the autocorrect-state sink for REMAPPR_BH_AUTOCORRECT. Optional. */
+void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
+				       remappr_autocorrect_cb cb, void *user);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats

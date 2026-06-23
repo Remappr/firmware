@@ -128,6 +128,19 @@
 			#action-cells = <1>;
 			bh-type = <RBH_TUNE_TERM>;
 		};
+		/* &unicode CP — emit a BMP Unicode codepoint via the input-method
+		 * sink (§5.2-E). */
+		unicode: unicode {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_UNICODE>;
+		};
+		/* &autocorrect ACT — toggle on-device autocorrect, RLK_* (§5.2-E). */
+		autocorrect: autocorrect {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_AUTOCORRECT>;
+		};
 		leader: leader {
 			compatible = "remappr,action-1";
 			#action-cells = <1>;

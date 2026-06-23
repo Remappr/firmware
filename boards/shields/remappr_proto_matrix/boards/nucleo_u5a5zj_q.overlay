@@ -116,7 +116,7 @@
 
 	/* Layer 1 (held by the USER button) — exercises the §5.5 composites and
 	 * §5.6 tap-hold tuning on real hardware: a macro, a tap-dance, a mod-morph
-	 * and a fast-tuned mod-tap, an output toggle, a positional-hold mod-tap, a mouse move and two lighting verbs; the remaining positions fall through (&pass). */
+	 * and a fast-tuned mod-tap, an output toggle, a positional-hold mod-tap, a mouse move, two lighting verbs and a §5.2-D type-string; the remaining positions fall through (&pass). */
 	layer_1: layer_1 {
 		compatible = "remappr,keymap-layer";
 		index = <1>;
@@ -128,7 +128,7 @@
 			&mouse RMS_MOVE RMD_UP
 			&light RL_EFFECT_NEXT RLT_UNDERGLOW
 			&light_warm RL_COLOR RLT_PER_KEY
-			&macro_copy &pass &pass &pass &pass &pass
+			&macro_copy &type_demo &pass &pass &pass &pass
 		>;
 	};
 };
@@ -147,6 +147,12 @@
 		bh-type = <RBH_MACRO>;
 		/* Ctrl+C, wait 30ms, X: exercises PRESS/RELEASE/WAIT/TAP */
 		steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>, <&mtap RK_X>;
+	};
+	type_demo: type_demo {
+		compatible = "remappr,type";
+		#action-cells = <0>;
+		bh-type = <RBH_MACRO>;
+		text = "Hi!";        /* §5.2-D: types H i ! (exercises Shift batching) */
 	};
 	multitap_cx: multitap_cx {
 		compatible = "remappr,multitap";

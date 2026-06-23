@@ -600,4 +600,78 @@ ZTEST(keymap_parse, test_map_locks_and_tune)
 	zassert_equal(remappr_map_action(&tt).tap, 175);
 }
 
+/* ---- Text / type + unicode / autocorrect (§5.2-D/-E) --------------------- */
+
+ZTEST(keymap_parse, test_char_to_usage)
+{
+	bool shift;
+
+	zassert_equal(remappr_char_to_usage('a', &shift), 0x04);
+	zassert_false(shift);
+	zassert_equal(remappr_char_to_usage('z', &shift), 0x1D);
+	zassert_equal(remappr_char_to_usage('A', &shift), 0x04);
+	zassert_true(shift, "uppercase needs Shift");
+	zassert_equal(remappr_char_to_usage('1', &shift), 0x1E);
+	zassert_false(shift);
+	zassert_equal(remappr_char_to_usage('!', &shift), 0x1E);
+	zassert_true(shift, "! is Shift+1");
+	zassert_equal(remappr_char_to_usage(' ', &shift), 0x2C);
+	zassert_equal(remappr_char_to_usage('\x01', &shift), 0, "unmappable -> 0");
+}
+
+ZTEST(keymap_parse, test_string_to_steps)
+{
+	struct remappr_macro_step steps[16];
+	/* "Hi!" => Shift PRESS, H, Shift RELEASE, i, Shift PRESS, !, Shift RELEASE. */
+	size_t n = remappr_string_to_steps("Hi!", steps, ARRAY_SIZE(steps));
+
+	zassert_equal(n, 7, "shift runs are batched");
+	zassert_equal(steps[0].op, REMAPPR_MACRO_PRESS);
+	zassert_equal(steps[0].arg, 0xE1); /* LSHIFT */
+	zassert_equal(steps[1].op, REMAPPR_MACRO_TAP);
+	zassert_equal(steps[1].arg, 0x0B); /* H = 0x04 + 7 */
+	zassert_equal(steps[2].op, REMAPPR_MACRO_RELEASE);
+	zassert_equal(steps[3].arg, 0x0C); /* i = 0x04 + 8 */
+	zassert_equal(steps[5].arg, 0x1E); /* ! = Shift+1 */
+	zassert_equal(steps[6].op, REMAPPR_MACRO_RELEASE);
+}
+
+ZTEST(keymap_parse, test_build_type_macro)
+{
+	/* A &type composite (text != NULL) expands into a macro of TAP steps. */
+	struct remappr_comp_def defs[] = {
+		{.ord = 20, .type = REMAPPR_BH_MACRO, .text = "ab"},
+	};
+	struct remappr_behavior subs[1];
+	struct remappr_macro macros[1];
+	struct remappr_macro_step steps[8];
+	struct remappr_comp_res res[1];
+	uint16_t nmac = 0;
+	struct remappr_comp_pools pools = {
+		.subs = subs, .subs_cap = ARRAY_SIZE(subs),
+		.macros = macros, .macros_cap = ARRAY_SIZE(macros),
+		.steps = steps, .steps_cap = ARRAY_SIZE(steps),
+	};
+
+	remappr_build_composites(defs, ARRAY_SIZE(defs), &pools, res, NULL, &nmac);
+
+	zassert_equal(nmac, 1, "one macro built from the type string");
+	zassert_equal(res[0].macro_index, 0);
+	zassert_equal(macros[0].num_steps, 2, "\"ab\" -> 2 TAP steps");
+	zassert_equal(steps[0].op, REMAPPR_MACRO_TAP);
+	zassert_equal(steps[0].arg, 0x04); /* a */
+	zassert_equal(steps[1].arg, 0x05); /* b */
+}
+
+ZTEST(keymap_parse, test_map_unicode_autocorrect)
+{
+	struct remappr_act_tok u = {.type = REMAPPR_BH_UNICODE, .p0 = 0x20AC}; /* euro */
+	struct remappr_act_tok a = {.type = REMAPPR_BH_AUTOCORRECT,
+				    .p0 = REMAPPR_LOCK_ON};
+
+	zassert_equal(remappr_map_action(&u).type, REMAPPR_BH_UNICODE);
+	zassert_equal(remappr_map_action(&u).tap, 0x20AC);
+	zassert_equal(remappr_map_action(&a).tap, REMAPPR_LOCK_ON);
+}
+
 ZTEST_SUITE(keymap_parse, NULL, NULL, NULL, NULL, NULL);

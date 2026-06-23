@@ -138,9 +138,11 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	case REMAPPR_BH_KEY_TOGGLE:
 	case REMAPPR_BH_SYSTEM:
 	case REMAPPR_BH_LEADER:
-	case REMAPPR_BH_GUI_LOCK:  /* tap = lock action (RLK_*)   */
-	case REMAPPR_BH_SECURE:    /* tap = lock action (RLK_*)   */
-	case REMAPPR_BH_TUNE_TERM: /* tap = new tap/hold term ms  */
+	case REMAPPR_BH_GUI_LOCK:   /* tap = lock action (RLK_*)   */
+	case REMAPPR_BH_SECURE:     /* tap = lock action (RLK_*)   */
+	case REMAPPR_BH_TUNE_TERM:  /* tap = new tap/hold term ms  */
+	case REMAPPR_BH_UNICODE:    /* tap = BMP codepoint         */
+	case REMAPPR_BH_AUTOCORRECT: /* tap = lock action (RLK_*)  */
 		b.tap = t->p0;
 		break;
 	case REMAPPR_BH_MOMENTARY:
@@ -270,6 +272,104 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	return b;
 }
 
+/* ---- Text (§5.2-D &type) ------------------------------------------------- */
+
+#define KMP_LSHIFT_USAGE 0xE1U /* RK_LSHIFT */
+
+uint8_t remappr_char_to_usage(char c, bool *shift)
+{
+	*shift = false;
+
+	if (c >= 'a' && c <= 'z') {
+		return (uint8_t)(0x04U + (c - 'a'));
+	}
+	if (c >= 'A' && c <= 'Z') {
+		*shift = true;
+		return (uint8_t)(0x04U + (c - 'A'));
+	}
+	if (c >= '1' && c <= '9') {
+		return (uint8_t)(0x1EU + (c - '1'));
+	}
+
+	switch (c) {
+	case '0':  return 0x27U;
+	case ' ':  return 0x2CU;
+	case '\n': return 0x28U; /* Enter */
+	case '\t': return 0x2BU; /* Tab   */
+	case '-':  return 0x2DU;
+	case '=':  return 0x2EU;
+	case '[':  return 0x2FU;
+	case ']':  return 0x30U;
+	case '\\': return 0x31U;
+	case ';':  return 0x33U;
+	case '\'': return 0x34U;
+	case '`':  return 0x35U;
+	case ',':  return 0x36U;
+	case '.':  return 0x37U;
+	case '/':  return 0x38U;
+	/* Shifted glyphs share the unshifted usage + Shift. */
+	case '!': *shift = true; return 0x1EU;
+	case '@': *shift = true; return 0x1FU;
+	case '#': *shift = true; return 0x20U;
+	case '$': *shift = true; return 0x21U;
+	case '%': *shift = true; return 0x22U;
+	case '^': *shift = true; return 0x23U;
+	case '&': *shift = true; return 0x24U;
+	case '*': *shift = true; return 0x25U;
+	case '(': *shift = true; return 0x26U;
+	case ')': *shift = true; return 0x27U;
+	case '_': *shift = true; return 0x2DU;
+	case '+': *shift = true; return 0x2EU;
+	case '{': *shift = true; return 0x2FU;
+	case '}': *shift = true; return 0x30U;
+	case '|': *shift = true; return 0x31U;
+	case ':': *shift = true; return 0x33U;
+	case '"': *shift = true; return 0x34U;
+	case '~': *shift = true; return 0x35U;
+	case '<': *shift = true; return 0x36U;
+	case '>': *shift = true; return 0x37U;
+	case '?': *shift = true; return 0x38U;
+	default:  return 0U; /* unmappable */
+	}
+}
+
+size_t remappr_string_to_steps(const char *s, struct remappr_macro_step *out,
+			       size_t cap)
+{
+	size_t n = 0;
+	bool shift_held = false;
+
+	for (const char *p = s; *p != '\0'; p++) {
+		bool shift;
+		uint8_t usage = remappr_char_to_usage(*p, &shift);
+
+		if (usage == 0U) {
+			continue; /* skip an unmappable glyph */
+		}
+		if (shift != shift_held) {
+			if (n >= cap) {
+				break;
+			}
+			out[n++] = (struct remappr_macro_step){
+				.op = shift ? REMAPPR_MACRO_PRESS
+					    : REMAPPR_MACRO_RELEASE,
+				.arg = KMP_LSHIFT_USAGE,
+			};
+			shift_held = shift;
+		}
+		if (n >= cap) {
+			break;
+		}
+		out[n++] = (struct remappr_macro_step){
+			.op = REMAPPR_MACRO_TAP, .arg = usage};
+	}
+	if (shift_held && n < cap) {
+		out[n++] = (struct remappr_macro_step){
+			.op = REMAPPR_MACRO_RELEASE, .arg = KMP_LSHIFT_USAGE};
+	}
+	return n;
+}
+
 /* ---- Composites (§5.5) --------------------------------------------------- */
 
 bool remappr_is_composite(uint8_t type)
@@ -293,24 +393,36 @@ void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
 		res[i].mods = c->mods;
 
 		if (c->type == REMAPPR_BH_MACRO) {
-			if (mac_off >= pools->macros_cap ||
-			    step_off + c->nmusages > pools->steps_cap) {
+			uint16_t nsteps;
+
+			if (mac_off >= pools->macros_cap) {
 				continue; /* DT-sized pool never hits this */
 			}
 			pools->macros[mac_off].steps = &pools->steps[step_off];
-			pools->macros[mac_off].num_steps = c->nmusages;
 			pools->macros[mac_off].flags = 0;
-			for (uint8_t j = 0; j < c->nmusages; j++) {
-				pools->steps[step_off + j] =
-					(struct remappr_macro_step){
-						.op = c->mops != NULL
-							      ? c->mops[j]
-							      : REMAPPR_MACRO_TAP,
-						.arg = c->musages[j],
-					};
+			if (c->text != NULL) {
+				/* &type: expand the literal into TAP steps. */
+				nsteps = (uint16_t)remappr_string_to_steps(
+					c->text, &pools->steps[step_off],
+					pools->steps_cap - step_off);
+			} else {
+				if (step_off + c->nmusages > pools->steps_cap) {
+					continue;
+				}
+				for (uint8_t j = 0; j < c->nmusages; j++) {
+					pools->steps[step_off + j] =
+						(struct remappr_macro_step){
+							.op = c->mops != NULL
+								      ? c->mops[j]
+								      : REMAPPR_MACRO_TAP,
+							.arg = c->musages[j],
+						};
+				}
+				nsteps = c->nmusages;
 			}
+			pools->macros[mac_off].num_steps = nsteps;
 			res[i].macro_index = mac_off;
-			step_off += c->nmusages;
+			step_off += nsteps;
 			mac_off++;
 		} else { /* TAP_DANCE / MOD_MORPH -> subs[] */
 			if (sub_off + c->nsubs > pools->subs_cap) {

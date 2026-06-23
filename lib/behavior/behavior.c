@@ -1167,6 +1167,21 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 		/* Runtime override of the tap/hold term (0 = back to keymap default). */
 		e->tap_term_override_ms = bh->tap;
 		break;
+	case REMAPPR_BH_UNICODE:
+		/* Emit a Unicode codepoint via the app's input-method sink (§5.2-E). */
+		consume_sticky_layer(e);
+		if (e->unicode_cb != NULL) {
+			e->unicode_cb(e->unicode_user, (uint32_t)bh->tap);
+		}
+		break;
+	case REMAPPR_BH_AUTOCORRECT:
+		/* Toggle the on-device autocorrect flag; signal the new state (§5.2-E). */
+		e->autocorrect_enabled =
+			lock_apply(e->autocorrect_enabled, (uint8_t)bh->tap);
+		if (e->autocorrect_cb != NULL) {
+			e->autocorrect_cb(e->autocorrect_user, e->autocorrect_enabled);
+		}
+		break;
 	case REMAPPR_BH_MOD_MORPH: {
 		/* `hold` = trigger mod mask; morph iff all those mods are held.
 		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
@@ -1812,6 +1827,20 @@ void remappr_engine_set_base_persist_cb(struct remappr_engine *e,
 {
 	e->base_persist_cb = cb;
 	e->base_persist_user = user;
+}
+
+void remappr_engine_set_unicode_cb(struct remappr_engine *e,
+				   remappr_unicode_cb cb, void *user)
+{
+	e->unicode_cb = cb;
+	e->unicode_user = user;
+}
+
+void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
+				       remappr_autocorrect_cb cb, void *user)
+{
+	e->autocorrect_cb = cb;
+	e->autocorrect_user = user;
 }
 
 int remappr_engine_post(struct remappr_engine *e,
