@@ -75,6 +75,25 @@ enum remappr_behavior_type {
 	REMAPPR_BH_AUTO_LAYER,  /* toggle auto mouse-layer `hold` (pointer-active, §5.2-B) */
 	REMAPPR_BH_MACRO_RECORD,/* toggle recording into dynamic-macro slot `tap` (§5.2-D) */
 	REMAPPR_BH_MACRO_PLAY,  /* replay dynamic-macro slot `tap` (§5.2-D) */
+	REMAPPR_BH_PERIPHERAL,  /* fire a peripheral verb: kind=`tap`, code=`hold` (§5.2-J) */
+};
+
+/** Peripheral verb kind for REMAPPR_BH_PERIPHERAL (the behavior's `tap`); the
+ *  verb's argument rides in `hold`. The engine only forwards (kind, code) to the
+ *  peripheral callback — the app owns the driver (§5.2-J; mostly HW-gated). The
+ *  &joystick / &audio routes here for a keyboard node; a dedicated joystick /
+ *  audio personality uses the reserved GAMEPAD / AUDIO action kinds (§0.7). */
+enum remappr_peripheral_kind {
+	REMAPPR_PERIPH_ENCODER = 0,
+	REMAPPR_PERIPH_DIPSWITCH,
+	REMAPPR_PERIPH_HAPTIC,
+	REMAPPR_PERIPH_AUDIO,
+	REMAPPR_PERIPH_JOYSTICK,
+	REMAPPR_PERIPH_MIDI,
+	REMAPPR_PERIPH_STENO,
+	REMAPPR_PERIPH_SEQUENCER,
+	REMAPPR_PERIPH_WPM,
+	REMAPPR_PERIPH_RAWHID,
 };
 
 /** Lock-action argument for REMAPPR_BH_GUI_LOCK / _SECURE (the behavior's `tap`).
@@ -281,6 +300,9 @@ enum remappr_th_flavor {
  *                         emitted key usages are captured as TAP steps until a
  *                         second press stops it (mods/timing are not captured).
  *   MACRO_PLAY         -> tap = dynamic-macro slot. Replays the recorded steps.
+ *   PERIPHERAL         -> tap = enum remappr_peripheral_kind, hold = verb arg. On
+ *                         press it fires the peripheral callback (kind, code); the
+ *                         app drives the encoder/haptic/audio/… (§5.2-J).
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */

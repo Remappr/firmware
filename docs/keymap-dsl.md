@@ -296,11 +296,13 @@ Physical pointing-device drivers (trackball/trackpad) are a separate hardware tr
 | `&cleareeprom` / `&debug` | maintenance | **have** (DSL sugar → `&system` CLEAR_STORAGE / DEBUG_TOGGLE) |
 
 #### J. Hardware peripherals (mostly device-wide, some have keys)
-`&encoder …` (rotary, **partial** — CAP exists, binding TODO), `&dipswitch …`
-(TODO), `&haptic ACT` (**partial**, driver pending), `&audio ACT` (TODO),
-`&joystick BTN` (TODO, reserved §29), `&midi …`/`&steno …`/`&sequencer …`/`&wpm`/
-`&rawhid` (TODO, niche). Displays (OLED/LCD) and OS-detection are device features
-with no key.
+All bound as DSL sugar that lowers to **`BH_PERIPHERAL`** (kind + code → the
+peripheral callback); the firmware dispatch is **have**, the actual driver wiring
+is app-side / HW-gated: `&encoder GO`, `&dipswitch CODE`, `&haptic ACT`,
+`&audio ACT`, `&joystick BTN`, `&midi CODE`, `&steno CODE`, `&sequencer CODE`,
+`&wpm`, `&rawhid CODE`. A joystick / audio *personality* node instead emits the
+reserved GAMEPAD / AUDIO action kinds (§0.7). Displays (OLED/LCD) and OS-detection
+are device features with no key.
 
 > Split-keyboard actions are intentionally absent — the node system covers
 > multi-part keyboards.

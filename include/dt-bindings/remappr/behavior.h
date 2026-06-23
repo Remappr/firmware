@@ -53,6 +53,7 @@
 #define RBH_AUTO_LAYER   33 /* &autolayer L                                  */
 #define RBH_MACRO_RECORD 34 /* &recordmacro N                                */
 #define RBH_MACRO_PLAY   35 /* &playmacro N                                  */
+#define RBH_PERIPHERAL   36 /* (engine type backing the §5.2-J device verbs) */
 
 /*
  * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a
@@ -76,5 +77,16 @@
 #define RBH_NKRO         0x89 /* &nkro            -> SYSTEM act=NKRO_TOGGLE      */
 #define RBH_SWAPKEYS     0x8A /* &swapkeys        -> SYSTEM act=SWAP_KEYS        */
 #define RBH_DRAGSCROLL   0x8B /* &dragscroll      -> MOUSE  op=DRAGSCROLL        */
+/* §5.2-J peripherals (HW-gated): each lowers to PERIPHERAL with a fixed kind. */
+#define RBH_ENCODER      0x8C /* &encoder GO       -> PERIPHERAL ENCODER         */
+#define RBH_DIPSWITCH    0x8D /* &dipswitch CODE   -> PERIPHERAL DIPSWITCH       */
+#define RBH_HAPTIC       0x8E /* &haptic ACT       -> PERIPHERAL HAPTIC          */
+#define RBH_AUDIO        0x8F /* &audio ACT        -> PERIPHERAL AUDIO           */
+#define RBH_JOYSTICK     0x90 /* &joystick BTN     -> PERIPHERAL JOYSTICK        */
+#define RBH_MIDI         0x91 /* &midi CODE        -> PERIPHERAL MIDI            */
+#define RBH_STENO        0x92 /* &steno CODE       -> PERIPHERAL STENO           */
+#define RBH_SEQUENCER    0x93 /* &sequencer CODE   -> PERIPHERAL SEQUENCER       */
+#define RBH_WPM          0x94 /* &wpm              -> PERIPHERAL WPM             */
+#define RBH_RAWHID       0x95 /* &rawhid CODE      -> PERIPHERAL RAWHID          */
 
 #endif /* DT_BINDINGS_REMAPPR_BEHAVIOR_H_ */
