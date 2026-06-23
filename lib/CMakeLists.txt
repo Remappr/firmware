@@ -6,6 +6,11 @@ add_subdirectory(hid_report)
 # Behavior engine (pure C, injected time, native_sim-tested) — §28.
 add_subdirectory_ifdef(CONFIG_REMAPPR_BEHAVIOR behavior)
 
+# Keymap-DSL parser: placement cursor walk + action mapping + composite layout
+# (pure C, native_sim-tested) — keymap-dsl §5/§6. The DT_FOREACH_* token-array
+# builders stay in app/keyboard_node.
+add_subdirectory_ifdef(CONFIG_REMAPPR_KEYMAP_PARSE keymap_parse)
+
 # Binary config blob codec + validator (pure C, native_sim-tested) — §19/§21.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_BLOB config_blob)
 

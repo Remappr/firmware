@@ -1,0 +1,254 @@
+/*
+ * Remappr keymap-DSL parser (keymap-dsl §5/§6) — pure C, native_sim-tested.
+ *
+ * Algorithm only: the devicetree token / definition arrays are built by the
+ * app (app/keyboard_node) and handed in; this file walks them into geometry
+ * and engine cells. See include/remappr/keymap_parse.h for the contract.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/keymap_parse.h>
+#include <dt-bindings/remappr/layout.h>   /* REMAPPR_PLACE_* token kinds */
+#include <dt-bindings/remappr/behavior.h> /* RBH_* (== enum remappr_behavior_type) */
+
+/* 1/100 scaling shared by distance (1.0u = 100) and rotation (1deg = 100). */
+#define KMP_CENTI 100U
+
+/* ---- Physical layout (§6) ------------------------------------------------ */
+
+/* Grid width at @p row: a per-row count when `rows` is given, else the flat
+ * `columns` wrap. */
+static uint16_t row_width(const struct remappr_layout_grid *grid, uint16_t row)
+{
+	if (grid->rows != NULL && row < grid->nrows) {
+		return grid->rows[row];
+	}
+	return grid->columns;
+}
+
+void remappr_layout_build(const struct remappr_place_tok *toks, size_t ntoks,
+			  const struct remappr_layout_grid *grid,
+			  struct remappr_key_geom *out, size_t npos)
+{
+	uint16_t col = 0, row = 0;
+	int cur = -1; /* index of the key currently being built */
+
+	/* Deterministic geometry for any position that never gets an &at (the
+	 * caller asserts one per position, but keep the contract self-contained). */
+	for (size_t k = 0; k < npos; k++) {
+		out[k] = (struct remappr_key_geom){0};
+	}
+
+	for (size_t i = 0; i < ntoks; i++) {
+		const struct remappr_place_tok *t = &toks[i];
+		uint16_t v = t->val;
+
+		switch (t->kind) {
+		case REMAPPR_PLACE_AT:
+			if (++cur >= (int)npos) {
+				return; /* caller asserts equal; guard anyway */
+			}
+			out[cur].x = (uint16_t)(col * KMP_CENTI);
+			out[cur].y = (uint16_t)(row * KMP_CENTI);
+			out[cur].w = KMP_CENTI;
+			out[cur].h = KMP_CENTI;
+			out[cur].rotation = 0;
+			out[cur].rotx = UINT16_MAX; /* sentinel: pivot unset */
+			out[cur].roty = UINT16_MAX;
+			if (++col >= row_width(grid, row)) { /* advance past slot */
+				col = 0;
+				row++;
+			}
+			break;
+		case REMAPPR_PLACE_SKIP:
+			if (++col >= row_width(grid, row)) {
+				col = 0;
+				row++;
+			}
+			break;
+		case REMAPPR_PLACE_X:
+			if (cur >= 0) {
+				out[cur].x = (uint16_t)(v * KMP_CENTI);
+				col = (uint16_t)(v + 1); /* reseed: next slot after */
+			}
+			break;
+		case REMAPPR_PLACE_Y:
+			if (cur >= 0) {
+				out[cur].y = (uint16_t)(v * KMP_CENTI);
+				row = v; /* reseed row */
+			}
+			break;
+		case REMAPPR_PLACE_W:
+			if (cur >= 0) {
+				out[cur].w = (uint16_t)(v * KMP_CENTI);
+			}
+			break;
+		case REMAPPR_PLACE_H:
+			if (cur >= 0) {
+				out[cur].h = (uint16_t)(v * KMP_CENTI);
+			}
+			break;
+		case REMAPPR_PLACE_ROT:
+			if (cur >= 0) {
+				out[cur].rotation = (uint16_t)(v * KMP_CENTI);
+			}
+			break;
+		case REMAPPR_PLACE_ROTX:
+			if (cur >= 0) {
+				out[cur].rotx = (uint16_t)(v * KMP_CENTI);
+			}
+			break;
+		case REMAPPR_PLACE_ROTY:
+			if (cur >= 0) {
+				out[cur].roty = (uint16_t)(v * KMP_CENTI);
+			}
+			break;
+		default:
+			break;
+		}
+	}
+
+	/* Default each unset pivot to the key centre (top-left + half-size). */
+	for (size_t k = 0; k < npos; k++) {
+		if (out[k].rotx == UINT16_MAX) {
+			out[k].rotx = (uint16_t)(out[k].x + out[k].w / 2U);
+		}
+		if (out[k].roty == UINT16_MAX) {
+			out[k].roty = (uint16_t)(out[k].y + out[k].h / 2U);
+		}
+	}
+}
+
+/* ---- Actions (§5.2) ------------------------------------------------------ */
+
+/* A MODS param accepts one modifier USAGE (RK_LSHIFT…) or a prebuilt mask;
+ * convert the usage form to its mask bit (keys.h note). */
+static uint8_t mods_param(uint16_t v)
+{
+	return REMAPPR_USAGE_IS_MOD(v) ? REMAPPR_USAGE_MOD_BIT(v) : (uint8_t)v;
+}
+
+struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
+{
+	struct remappr_behavior b = { .type = t->type };
+
+	switch (t->type) {
+	case REMAPPR_BH_KEY:
+	case REMAPPR_BH_KEY_TOGGLE:
+	case REMAPPR_BH_SYSTEM:
+	case REMAPPR_BH_LEADER:
+		b.tap = t->p0;
+		break;
+	case REMAPPR_BH_MOMENTARY:
+	case REMAPPR_BH_TO:
+	case REMAPPR_BH_TOGGLE_LAYER:
+	case REMAPPR_BH_STICKY_LAYER:
+		b.hold = t->p0; /* layer index */
+		break;
+	case REMAPPR_BH_STICKY_MOD:
+		b.hold = mods_param(t->p0);
+		break;
+	case REMAPPR_BH_MOD_TAP:
+	case REMAPPR_BH_AUTO_SHIFT:
+		b.hold = mods_param(t->p0);
+		b.tap = t->p1;
+		break;
+	case REMAPPR_BH_LAYER_TAP:
+		b.hold = t->p0; /* layer index */
+		b.tap = t->p1;  /* keycode */
+		break;
+	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD: no params */
+		break;
+	}
+
+	/* Tap-hold tuning (§5.6); 0 term => keymap default. The engine ignores
+	 * these on behaviors that are not tap-hold. */
+	b.tapping_term_ms = t->term_ms;
+	b.quick_tap_ms = t->quick_tap_ms;
+	b.require_prior_idle_ms = t->prior_idle_ms;
+	b.flavor = t->flavor;
+	return b;
+}
+
+/* ---- Composites (§5.5) --------------------------------------------------- */
+
+bool remappr_is_composite(uint8_t type)
+{
+	return type == REMAPPR_BH_TAP_DANCE || type == REMAPPR_BH_MOD_MORPH ||
+	       type == REMAPPR_BH_MACRO;
+}
+
+void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
+			      const struct remappr_comp_pools *pools,
+			      struct remappr_comp_res *res,
+			      uint16_t *out_num_subs, uint16_t *out_num_macros)
+{
+	uint16_t sub_off = 0, mac_off = 0, step_off = 0;
+
+	for (size_t i = 0; i < ndefs; i++) {
+		const struct remappr_comp_def *c = &defs[i];
+
+		res[i].ord = c->ord;
+		res[i].type = c->type;
+		res[i].mods = c->mods;
+
+		if (c->type == REMAPPR_BH_MACRO) {
+			if (mac_off >= pools->macros_cap ||
+			    step_off + c->nmusages > pools->steps_cap) {
+				continue; /* DT-sized pool never hits this */
+			}
+			pools->macros[mac_off].steps = &pools->steps[step_off];
+			pools->macros[mac_off].num_steps = c->nmusages;
+			pools->macros[mac_off].flags = 0;
+			for (uint8_t j = 0; j < c->nmusages; j++) {
+				pools->steps[step_off + j] =
+					(struct remappr_macro_step){
+						.op = REMAPPR_MACRO_TAP,
+						.arg = c->musages[j],
+					};
+			}
+			res[i].macro_index = mac_off;
+			step_off += c->nmusages;
+			mac_off++;
+		} else { /* TAP_DANCE / MOD_MORPH -> subs[] */
+			if (sub_off + c->nsubs > pools->subs_cap) {
+				continue;
+			}
+			res[i].sub_index = sub_off;
+			res[i].sub_count = c->nsubs;
+			for (uint8_t j = 0; j < c->nsubs; j++) {
+				pools->subs[sub_off + j] =
+					remappr_map_action(&c->subs[j]);
+			}
+			sub_off += c->nsubs;
+		}
+	}
+
+	if (out_num_subs != NULL) {
+		*out_num_subs = sub_off;
+	}
+	if (out_num_macros != NULL) {
+		*out_num_macros = mac_off;
+	}
+}
+
+void remappr_fill_composite(struct remappr_behavior *b, uint32_t ord,
+			    const struct remappr_comp_res *res, size_t nres)
+{
+	for (size_t i = 0; i < nres; i++) {
+		if (res[i].ord != ord) {
+			continue;
+		}
+		if (b->type == REMAPPR_BH_MACRO) {
+			b->tap = res[i].macro_index;
+		} else {
+			b->sub_index = res[i].sub_index;
+			b->sub_count = res[i].sub_count;
+			if (b->type == REMAPPR_BH_MOD_MORPH) {
+				b->hold = mods_param(res[i].mods);
+			}
+		}
+		return;
+	}
+}

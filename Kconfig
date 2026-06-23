@@ -25,6 +25,7 @@ config REMAPPR_RADIO_SPI
 endchoice
 
 rsource "lib/behavior/Kconfig"
+rsource "lib/keymap_parse/Kconfig"
 rsource "lib/config_blob/Kconfig"
 rsource "lib/control_frag/Kconfig"
 rsource "lib/config_store/Kconfig"

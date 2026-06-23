@@ -55,6 +55,7 @@ static bool kb_safe_mode;
 #include <zephyr/sys/byteorder.h>
 #include <dt-bindings/remappr/layout.h>   /* REMAPPR_PLACE_* token discriminators */
 #include <dt-bindings/remappr/behavior.h> /* RBH_* action behavior-type mirrors */
+#include <remappr/keymap_parse.h>         /* pure parser: layout/actions/composites */
 
 /* Onboard link-status LED, mirroring the dongle (app/dongle/src/led.c): a
  * k_timer blinks LD1 (~1 Hz) while the radio link is down — which doubles as a
@@ -217,17 +218,12 @@ static struct keymap_entry keymap[] = {
  * record per key, indexed like input-codes (position == the ordinal &at). */
 #if DT_NODE_EXISTS(KB_KEYMAP_NODE)
 
-struct place_tok {
-	uint8_t  kind;
-	uint16_t val;
-};
-
 #define KB_PLACE_TOK(node, prop, idx) { \
 	.kind = (uint8_t)DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), kind), \
 	.val  = (uint16_t)DT_PHA_BY_IDX(node, prop, idx, val), \
 },
 
-static const struct place_tok kb_place_tokens[] = {
+static const struct remappr_place_tok kb_place_tokens[] = {
 	DT_FOREACH_PROP_ELEM(KB_KEYMAP_NODE, placement, KB_PLACE_TOK)
 };
 
@@ -246,107 +242,31 @@ static const uint16_t kb_rows[] = DT_PROP(KB_KEYMAP_NODE, rows);
 #define KB_NUM_ROWS ARRAY_SIZE(kb_rows)
 #endif
 
-/* 1/100 scaling shared by distance (1.0u = 100) and rotation (1deg = 100). */
-#define KB_CENTI 100U
-
-/* Grid width at @p row: a per-row count when `rows` is given, else the flat
- * `columns` wrap. */
-static uint16_t kb_row_width(uint16_t row)
-{
-#if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, rows)
-	if (row < KB_NUM_ROWS) {
-		return kb_rows[row];
-	}
-#endif
-	return KB_COLUMNS;
-}
-
-/* Walk the placement token stream into keymap[] geometry. A KEY() auto-places
- * at the running cursor (top-left = (col,row) key-units) and advances it,
- * wrapping per kb_row_width(); &x/&y reseed the cursor for explicit placement;
- * pivots default to the key centre. Runs once at boot, before GET_KEY_LAYOUT. */
+/* Resolve the `placement` token stream into keymap[] geometry via the pure
+ * parser (lib/keymap_parse), then copy each record into the keymap entries.
+ * Runs once at boot, before any GET_KEY_LAYOUT request. */
 static void layout_build(void)
 {
-	uint16_t col = 0, row = 0;
-	int cur = -1; /* index of the key currently being built */
+	static struct remappr_key_geom geoms[KB_NUM_POSITIONS];
+	const struct remappr_layout_grid grid = {
+		.columns = KB_COLUMNS,
+#if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, rows)
+		.rows = kb_rows,
+		.nrows = KB_NUM_ROWS,
+#endif
+	};
 
-	for (size_t i = 0; i < ARRAY_SIZE(kb_place_tokens); i++) {
-		const struct place_tok *t = &kb_place_tokens[i];
-		uint16_t v = t->val;
+	remappr_layout_build(kb_place_tokens, ARRAY_SIZE(kb_place_tokens), &grid,
+			     geoms, KB_NUM_POSITIONS);
 
-		switch (t->kind) {
-		case REMAPPR_PLACE_AT:
-			if (++cur >= (int)KB_NUM_POSITIONS) {
-				return; /* build-asserted equal; guard anyway */
-			}
-			keymap[cur].x = (uint16_t)(col * KB_CENTI);
-			keymap[cur].y = (uint16_t)(row * KB_CENTI);
-			keymap[cur].w = KB_CENTI;
-			keymap[cur].h = KB_CENTI;
-			keymap[cur].rotation = 0;
-			keymap[cur].rotx = UINT16_MAX; /* sentinel: pivot unset */
-			keymap[cur].roty = UINT16_MAX;
-			if (++col >= kb_row_width(row)) { /* advance past this slot */
-				col = 0;
-				row++;
-			}
-			break;
-		case REMAPPR_PLACE_SKIP:
-			if (++col >= kb_row_width(row)) {
-				col = 0;
-				row++;
-			}
-			break;
-		case REMAPPR_PLACE_X:
-			if (cur >= 0) {
-				keymap[cur].x = (uint16_t)(v * KB_CENTI);
-				col = (uint16_t)(v + 1); /* reseed: next slot after */
-			}
-			break;
-		case REMAPPR_PLACE_Y:
-			if (cur >= 0) {
-				keymap[cur].y = (uint16_t)(v * KB_CENTI);
-				row = v; /* reseed row */
-			}
-			break;
-		case REMAPPR_PLACE_W:
-			if (cur >= 0) {
-				keymap[cur].w = (uint16_t)(v * KB_CENTI);
-			}
-			break;
-		case REMAPPR_PLACE_H:
-			if (cur >= 0) {
-				keymap[cur].h = (uint16_t)(v * KB_CENTI);
-			}
-			break;
-		case REMAPPR_PLACE_ROT:
-			if (cur >= 0) {
-				keymap[cur].rotation = (uint16_t)(v * KB_CENTI);
-			}
-			break;
-		case REMAPPR_PLACE_ROTX:
-			if (cur >= 0) {
-				keymap[cur].rotx = (uint16_t)(v * KB_CENTI);
-			}
-			break;
-		case REMAPPR_PLACE_ROTY:
-			if (cur >= 0) {
-				keymap[cur].roty = (uint16_t)(v * KB_CENTI);
-			}
-			break;
-		default:
-			break;
-		}
-	}
-
-	/* Default each unset pivot to the key centre (top-left + half-size). */
 	for (size_t k = 0; k < KB_NUM_POSITIONS; k++) {
-		if (keymap[k].rotx == UINT16_MAX) {
-			keymap[k].rotx = (uint16_t)(keymap[k].x + keymap[k].w / 2U);
-		}
-		if (keymap[k].roty == UINT16_MAX) {
-			keymap[k].roty = (uint16_t)(keymap[k].y + keymap[k].h / 2U);
-		}
+		keymap[k].x = geoms[k].x;
+		keymap[k].y = geoms[k].y;
+		keymap[k].w = geoms[k].w;
+		keymap[k].h = geoms[k].h;
+		keymap[k].rotation = geoms[k].rotation;
+		keymap[k].rotx = geoms[k].rotx;
+		keymap[k].roty = geoms[k].roty;
 	}
 }
 
@@ -1566,22 +1486,9 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 
 #if KB_NUM_LAYER_NODES > 0
 
-/* One parsed action: behavior type + up to two raw params (param0/param1). */
-struct act_tok {
-	uint8_t  type; /* RBH_* == REMAPPR_BH_* */
-	uint16_t p0;
-	uint16_t p1;
-	/* Optional tap-hold tuning (§5.6); 0 => keymap default. */
-	uint16_t term_ms;
-	uint16_t quick_tap_ms;
-	uint16_t prior_idle_ms;
-	uint8_t  flavor;
-	/* DT_DEP_ORD of the referenced node — the key that links a composite
-	 * reference (&macro_/&multitap_/&modswap_) to its built subs/macros (§5.5).
-	 * Unused for simple actions. */
-	uint32_t ref_ord;
-};
-
+/* Build one remappr_act_tok (lib/keymap_parse) from an action phandle: bh-type,
+ * up to two params, optional tap-hold tuning (§5.6) and the DT_DEP_ORD that links
+ * a composite reference (&macro_/&multitap_/&modswap_) to its built pool entry. */
 #define KB_ACT_TOK(node, prop, idx) { \
 	.type = (uint8_t)DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), bh_type), \
 	.p0 = COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param0), \
@@ -1599,15 +1506,15 @@ struct act_tok {
 },
 
 struct layer_def {
-	uint8_t               index;
-	const struct act_tok *toks;
-	uint16_t              ntoks;
+	uint8_t                       index;
+	const struct remappr_act_tok *toks;
+	uint16_t                      ntoks;
 };
 
 /* Each layer's tokens live in their own file-static compound-literal array. */
 #define KB_LAYER_DEF(child) { \
 	.index = DT_PROP(child, index), \
-	.toks = (const struct act_tok[]){ \
+	.toks = (const struct remappr_act_tok[]){ \
 		DT_FOREACH_PROP_ELEM(child, actions, KB_ACT_TOK) }, \
 	.ntoks = DT_PROP_LEN(child, actions), \
 },
@@ -1624,86 +1531,26 @@ static const struct layer_def kb_layers[] = {
 		     "remappr,keymap-layer: index must be < max-layers");
 DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 
-/* A MODS param accepts one modifier USAGE (RK_LSHIFT…) or a prebuilt mask;
- * convert the usage form to its mask bit (keys.h note). */
-static uint8_t mods_param(uint16_t v)
-{
-	return REMAPPR_USAGE_IS_MOD(v) ? REMAPPR_USAGE_MOD_BIT(v) : (uint8_t)v;
-}
-
-/* Map a parsed action to an engine cell per the §5.2 field semantics. */
-static struct remappr_behavior map_action(const struct act_tok *t)
-{
-	struct remappr_behavior b = { .type = t->type };
-
-	switch (t->type) {
-	case REMAPPR_BH_KEY:
-	case REMAPPR_BH_KEY_TOGGLE:
-	case REMAPPR_BH_SYSTEM:
-	case REMAPPR_BH_LEADER:
-		b.tap = t->p0;
-		break;
-	case REMAPPR_BH_MOMENTARY:
-	case REMAPPR_BH_TO:
-	case REMAPPR_BH_TOGGLE_LAYER:
-	case REMAPPR_BH_STICKY_LAYER:
-		b.hold = t->p0; /* layer index */
-		break;
-	case REMAPPR_BH_STICKY_MOD:
-		b.hold = mods_param(t->p0);
-		break;
-	case REMAPPR_BH_MOD_TAP:
-	case REMAPPR_BH_AUTO_SHIFT:
-		b.hold = mods_param(t->p0);
-		b.tap = t->p1;
-		break;
-	case REMAPPR_BH_LAYER_TAP:
-		b.hold = t->p0; /* layer index */
-		b.tap = t->p1;  /* keycode */
-		break;
-	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD: no params */
-		break;
-	}
-
-	/* Tap-hold tuning (§5.6); 0 term => keymap default. The engine ignores
-	 * these on behaviors that are not tap-hold. */
-	b.tapping_term_ms = t->term_ms;
-	b.quick_tap_ms = t->quick_tap_ms;
-	b.require_prior_idle_ms = t->prior_idle_ms;
-	b.flavor = t->flavor;
-	return b;
-}
-
 /* ---- Composite actions (keymap-dsl §5.5) --------------------------------
  *
  * &multitap_/&modswap_ become engine subs[] (tap-dance / mod-morph); &macro_
  * becomes a macros[]/macro_steps[] entry. Each composite node is enumerated by
- * compatible and keyed by DT_DEP_ORD; build_composites() lays them into the
- * pools at boot and records each one's resolved offset, and fill_composite()
- * patches a layer cell that references one (matched by DT_DEP_ORD). */
+ * compatible and keyed by DT_DEP_ORD into a remappr_comp_def array; at boot
+ * remappr_build_composites() lays them into the pools and records each one's
+ * resolved offset, and remappr_fill_composite() patches a referencing cell. */
 #if KB_NUM_COMPOSITES > 0
-
-struct comp_def {
-	uint32_t              ord;     /* DT_DEP_ORD, link key */
-	uint8_t               type;    /* RBH_TAP_DANCE / MOD_MORPH / MACRO */
-	uint16_t              mods;    /* MOD_MORPH trigger (raw usage or mask) */
-	const struct act_tok *subs;    /* dance steps / [normal, swapped] */
-	uint8_t               nsubs;
-	const uint16_t       *musages; /* MACRO: usages to tap, in order */
-	uint8_t               nmusages;
-};
 
 #define KB_COMP_MUSAGE(node, prop, idx) DT_PHA_BY_IDX(node, prop, idx, param0),
 
 #define KB_COMP_MULTITAP(node) { \
 	.ord = DT_DEP_ORD(node), .type = RBH_TAP_DANCE, \
-	.subs = (const struct act_tok[]){ \
+	.subs = (const struct remappr_act_tok[]){ \
 		DT_FOREACH_PROP_ELEM(node, steps, KB_ACT_TOK) }, \
 	.nsubs = DT_PROP_LEN(node, steps), \
 },
 #define KB_COMP_MODSWAP(node) { \
 	.ord = DT_DEP_ORD(node), .type = RBH_MOD_MORPH, .mods = DT_PROP(node, mods), \
-	.subs = (const struct act_tok[]){ \
+	.subs = (const struct remappr_act_tok[]){ \
 		KB_ACT_TOK(node, normal, 0) KB_ACT_TOK(node, swapped, 0) }, \
 	.nsubs = 2, \
 },
@@ -1714,7 +1561,7 @@ struct comp_def {
 	.nmusages = DT_PROP_LEN(node, steps), \
 },
 
-static const struct comp_def kb_comp_defs[] = {
+static const struct remappr_comp_def kb_comp_defs[] = {
 	DT_FOREACH_STATUS_OKAY(remappr_multitap, KB_COMP_MULTITAP)
 	DT_FOREACH_STATUS_OKAY(remappr_modswap, KB_COMP_MODSWAP)
 	DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_MACRO)
@@ -1725,94 +1572,12 @@ static struct remappr_behavior   eng_subs[KB_SUBS_CAP];
 static struct remappr_macro      eng_macros[KB_MACROS_CAP];
 static struct remappr_macro_step eng_macro_steps[KB_MSTEPS_CAP];
 
-/* Per-composite resolved offset, keyed by ord (built at boot). */
-struct comp_res {
-	uint32_t ord;
-	uint8_t  type;
-	uint16_t mods;
-	uint16_t sub_index;
-	uint8_t  sub_count;
-	uint16_t macro_index;
-};
-static struct comp_res kb_comp_res[KB_NUM_COMPOSITES];
-static uint16_t        kb_num_subs;
-static uint16_t        kb_num_macros;
+/* Per-composite resolved offset, keyed by ord (filled at boot by
+ * remappr_build_composites(), then used by remappr_fill_composite()). */
+static struct remappr_comp_res kb_comp_res[KB_NUM_COMPOSITES];
+static uint16_t                kb_num_subs;
+static uint16_t                kb_num_macros;
 
-/* Lay every composite into the subs[] / macros[] pools, recording its offset. */
-static void build_composites(void)
-{
-	uint16_t sub_off = 0, mac_off = 0, step_off = 0;
-
-	for (size_t i = 0; i < ARRAY_SIZE(kb_comp_defs); i++) {
-		const struct comp_def *c = &kb_comp_defs[i];
-
-		kb_comp_res[i].ord = c->ord;
-		kb_comp_res[i].type = c->type;
-		kb_comp_res[i].mods = c->mods;
-
-		if (c->type == REMAPPR_BH_MACRO) {
-			eng_macros[mac_off].steps = &eng_macro_steps[step_off];
-			eng_macros[mac_off].num_steps = c->nmusages;
-			eng_macros[mac_off].flags = 0;
-			for (uint8_t j = 0; j < c->nmusages; j++) {
-				eng_macro_steps[step_off + j] =
-					(struct remappr_macro_step){
-						.op = REMAPPR_MACRO_TAP,
-						.arg = c->musages[j],
-					};
-			}
-			kb_comp_res[i].macro_index = mac_off;
-			step_off += c->nmusages;
-			mac_off++;
-		} else { /* TAP_DANCE / MOD_MORPH -> subs[] */
-			kb_comp_res[i].sub_index = sub_off;
-			kb_comp_res[i].sub_count = c->nsubs;
-			for (uint8_t j = 0; j < c->nsubs; j++) {
-				eng_subs[sub_off + j] = map_action(&c->subs[j]);
-			}
-			sub_off += c->nsubs;
-		}
-	}
-	kb_num_subs = sub_off;
-	kb_num_macros = mac_off;
-}
-
-/* True for behavior types that resolve through the composite pools. */
-static bool is_composite(uint8_t type)
-{
-	return type == REMAPPR_BH_TAP_DANCE || type == REMAPPR_BH_MOD_MORPH ||
-	       type == REMAPPR_BH_MACRO;
-}
-
-/* Patch a layer cell that references a composite: fill its sub / macro link
- * from the resolved table (matched by DT_DEP_ORD). */
-static void fill_composite(struct remappr_behavior *b, uint32_t ord)
-{
-	for (size_t i = 0; i < ARRAY_SIZE(kb_comp_res); i++) {
-		if (kb_comp_res[i].ord != ord) {
-			continue;
-		}
-		if (b->type == REMAPPR_BH_MACRO) {
-			b->tap = kb_comp_res[i].macro_index;
-		} else {
-			b->sub_index = kb_comp_res[i].sub_index;
-			b->sub_count = kb_comp_res[i].sub_count;
-			if (b->type == REMAPPR_BH_MOD_MORPH) {
-				b->hold = mods_param(kb_comp_res[i].mods);
-			}
-		}
-		return;
-	}
-}
-
-#else /* no composites defined */
-static inline void build_composites(void) { }
-static inline bool is_composite(uint8_t type) { ARG_UNUSED(type); return false; }
-static inline void fill_composite(struct remappr_behavior *b, uint32_t ord)
-{
-	ARG_UNUSED(b);
-	ARG_UNUSED(ord);
-}
 #endif /* KB_NUM_COMPOSITES > 0 */
 
 #endif /* KB_NUM_LAYER_NODES > 0 */
@@ -1829,8 +1594,20 @@ static void engine_setup(void)
 	}
 
 #if KB_NUM_LAYER_NODES > 0
+#if KB_NUM_COMPOSITES > 0
 	/* Build the composite pools first so layer cells can resolve their refs. */
-	build_composites();
+	const struct remappr_comp_pools comp_pools = {
+		.subs = eng_subs,
+		.subs_cap = ARRAY_SIZE(eng_subs),
+		.macros = eng_macros,
+		.macros_cap = ARRAY_SIZE(eng_macros),
+		.steps = eng_macro_steps,
+		.steps_cap = ARRAY_SIZE(eng_macro_steps),
+	};
+
+	remappr_build_composites(kb_comp_defs, ARRAY_SIZE(kb_comp_defs), &comp_pools,
+				 kb_comp_res, &kb_num_subs, &kb_num_macros);
+#endif
 
 	/* Assemble the DT-defined layers (keymap-dsl §5.2) into the cell grid. */
 	for (size_t l = 0; l < ARRAY_SIZE(kb_layers); l++) {
@@ -1839,10 +1616,14 @@ static void engine_setup(void)
 
 		for (uint16_t pos = 0; pos < L->ntoks && pos < KB_NUM_POSITIONS;
 		     pos++) {
-			struct remappr_behavior b = map_action(&L->toks[pos]);
+			struct remappr_behavior b = remappr_map_action(&L->toks[pos]);
 
-			if (is_composite(b.type)) {
-				fill_composite(&b, L->toks[pos].ref_ord);
+			if (remappr_is_composite(b.type)) {
+#if KB_NUM_COMPOSITES > 0
+				remappr_fill_composite(&b, L->toks[pos].ref_ord,
+						       kb_comp_res,
+						       ARRAY_SIZE(kb_comp_res));
+#endif
 			}
 			eng_cells[base + pos] = b;
 		}
