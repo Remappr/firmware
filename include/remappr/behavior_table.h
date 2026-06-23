@@ -63,6 +63,10 @@ enum remappr_behavior_type {
 	REMAPPR_BH_LEADER,      /* open a leader sequence; tap=per-key window ms (§43.5) */
 	REMAPPR_BH_KEY_MODS,    /* hold `hold` mods while `tap` is down (chord, §5.2-A) */
 	REMAPPR_BH_ALT_REPEAT,  /* emit the directional opposite of the last key (§5.2-D) */
+	REMAPPR_BH_LAYER_MOD,   /* momentary layer `hold` + held mods `tap` (§5.2-B) */
+	REMAPPR_BH_LAYER_TAP_TOGGLE, /* tap-hold: hold=momentary layer, tap=toggle it */
+	REMAPPR_BH_LAYER_LOCK,  /* pin the current top layer until re-pressed (§5.2-B) */
+	REMAPPR_BH_TO_SAVED,    /* set base layer `hold` + persist across reboot (§5.2-B) */
 };
 
 /** System actions for REMAPPR_BH_SYSTEM (carried in the behavior's `tap`).
@@ -227,6 +231,16 @@ enum remappr_th_flavor {
  *                         emitted key (Left<->Right, Up<->Down, PgUp<->PgDn,
  *                         Home<->End, Backspace<->Delete) with the mods that were
  *                         live alongside it; a no-op when the key has no pair.
+ *   LAYER_MOD          -> hold = layer index, tap = modifier mask. Press pushes
+ *                         the momentary layer AND asserts the mods; both owned by
+ *                         the position so its release pops / clears them.
+ *   LAYER_TAP_TOGGLE   -> hold = layer index. A hold past the term is momentary
+ *                         (pushed, released on key-up); a tap toggles the layer
+ *                         on/off (persists, like TOGGLE_LAYER).
+ *   LAYER_LOCK         -> no fields. Pins the current top layer (toggles it into
+ *                         the stack); re-pressing unpins.
+ *   TO_SAVED           -> hold = layer index. Sets the base layer like TO and
+ *                         fires the base-persist callback so the app can store it.
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */

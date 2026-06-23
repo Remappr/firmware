@@ -151,6 +151,7 @@ static void output_repeat(struct remappr_engine *e, uint16_t pos)
 }
 
 static void layer_pop(struct remappr_engine *e, uint8_t layer);
+static void toggle_layer(struct remappr_engine *e, uint8_t layer);
 
 static void release_pos_output(struct remappr_engine *e, uint16_t pos)
 {
@@ -267,7 +268,8 @@ static void apply_hold_output(struct remappr_engine *e,
 		ps->out_mods = (uint8_t)(ps->out_mods | mods);
 		ps->has_output = true;
 		emit(e);
-	} else if (p->bh.type == REMAPPR_BH_LAYER_TAP) {
+	} else if (p->bh.type == REMAPPR_BH_LAYER_TAP ||
+		   p->bh.type == REMAPPR_BH_LAYER_TAP_TOGGLE) {
 		layer_push(e, (uint8_t)p->bh.hold);
 		ps->pushed_layer = (int16_t)p->bh.hold;
 		ps->has_output = true;
@@ -297,7 +299,8 @@ static void undo_hold_output(struct remappr_engine *e,
 		e->held_mods = (uint8_t)(e->held_mods & ~mods);
 		ps->out_mods = (uint8_t)(ps->out_mods & ~mods);
 		emit(e);
-	} else if (p->bh.type == REMAPPR_BH_LAYER_TAP) {
+	} else if (p->bh.type == REMAPPR_BH_LAYER_TAP ||
+		   p->bh.type == REMAPPR_BH_LAYER_TAP_TOGGLE) {
 		layer_pop(e, (uint8_t)p->bh.hold);
 		ps->pushed_layer = -1;
 	} else if (p->bh.type == REMAPPR_BH_AUTO_SHIFT) {
@@ -351,6 +354,17 @@ static void resolve_as_tap(struct remappr_engine *e, bool from_release)
 	}
 
 	consume_sticky_layer(e);
+
+	if (p.bh.type == REMAPPR_BH_LAYER_TAP_TOGGLE) {
+		/* Tap of a tap-toggle: flip the layer on/off (persists), no key. */
+		toggle_layer(e, (uint8_t)p.bh.hold);
+		if (from_release) {
+			e->pos[p.position].down = false;
+			e->pos[p.position].last_release_us = e->now_us;
+		}
+		replay_captured(e);
+		return;
+	}
 
 	if (from_release) {
 		/* Key already physically up: emit a complete tap. */
@@ -1080,6 +1094,37 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_STICKY_LAYER:
 		e->sticky_layer = (int16_t)bh->hold;
 		break;
+	case REMAPPR_BH_LAYER_MOD: {
+		/* Momentary layer + held mods (§5.2-B): push the layer and assert the
+		 * mods, both owned by this position so its release pops / clears them. */
+		uint8_t mods = (uint8_t)bh->tap;
+
+		layer_push(e, (uint8_t)bh->hold);
+		ps->pushed_layer = (int16_t)bh->hold;
+		if (mods != 0U) {
+			e->held_mods |= mods;
+			ps->out_mods = (uint8_t)(ps->out_mods | mods);
+		}
+		ps->has_output = true;
+		emit(e);
+		break;
+	}
+	case REMAPPR_BH_LAYER_TAP_TOGGLE:
+		/* Tap-hold: hold past term = momentary layer; tap = toggle it (§5.2-B).
+		 * The split runs through the shared tap-hold pending machinery. */
+		start_pending(e, pos, bh, ev->time_us);
+		break;
+	case REMAPPR_BH_LAYER_LOCK:
+		/* Pin the current top layer until re-pressed (§5.2-B). */
+		toggle_layer(e, active_layer_now(e));
+		break;
+	case REMAPPR_BH_TO_SAVED:
+		/* Set the base layer like TO, then signal the app to persist it. */
+		e->base_layer = (uint8_t)bh->hold;
+		if (e->base_persist_cb != NULL) {
+			e->base_persist_cb(e->base_persist_user, (uint8_t)bh->hold);
+		}
+		break;
 	case REMAPPR_BH_MOD_MORPH: {
 		/* `hold` = trigger mod mask; morph iff all those mods are held.
 		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
@@ -1718,6 +1763,13 @@ void remappr_engine_set_lighting_cb(struct remappr_engine *e,
 {
 	e->lighting_cb = cb;
 	e->lighting_user = user;
+}
+
+void remappr_engine_set_base_persist_cb(struct remappr_engine *e,
+					remappr_base_persist_cb cb, void *user)
+{
+	e->base_persist_cb = cb;
+	e->base_persist_user = user;
 }
 
 int remappr_engine_post(struct remappr_engine *e,
