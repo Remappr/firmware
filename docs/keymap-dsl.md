@@ -203,7 +203,7 @@ subsystem); `[partial]` = exists but limited; `[TODO]` = name reserved, not buil
 | action | does | status |
 |---|---|---|
 | `&key K` | press a keycode (K may be a modifier) | **have** (`BH_KEY`) |
-| `&mods MODS K` | hold MODS while tapping K (one-slot chord) | TODO (lower to a macro) |
+| `&mods MODS K` | hold MODS while tapping K (one-slot chord) | **have** (`BH_KEY_MODS`) |
 | `&pass` | fall through to the layer below | **have** (`BH_TRANS`) |
 | `&block` | swallow; nothing, no fall-through | **have** (`BH_NONE`) |
 
@@ -241,7 +241,7 @@ toward the hold (absent => every key counts). §28.
 | `&modswap_<n>` | pick a variant by held mods (e.g. Shift→`,`) | **have** (`BH_MOD_MORPH`, node §5.5) |
 | `&macro_<n>` | play a fixed behavior sequence | **have** (`BH_MACRO`, node §5.5; `&mtap`/`&mpress`/`&mrelease`/`&mwait` step ops) |
 | `&repeat` | re-emit the last key+mods | **have** (`BH_KEY_REPEAT`) |
-| `&altrepeat` | emit the "reverse" of the last key | TODO |
+| `&altrepeat` | emit the "reverse" of the last key | **have** (`BH_ALT_REPEAT`; directional pairs) |
 | `&keylock K` | latch K down until re-tapped | **have** (`BH_KEY_TOGGLE`) |
 | `&type "…"` | type a literal string | TODO |
 | `&recordmacro N` / `&playmacro N` | record/replay at runtime | TODO |

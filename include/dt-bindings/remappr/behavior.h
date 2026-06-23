@@ -39,6 +39,8 @@
 #define RBH_LIGHTING     19 /* &light …  (later phase)                       */
 #define RBH_AUTO_SHIFT   20 /* &autoshift MODS K                             */
 #define RBH_LEADER       21 /* &leader MS                                    */
+#define RBH_KEY_MODS     22 /* &mods MODS K                                  */
+#define RBH_ALT_REPEAT   23 /* &altrepeat                                    */
 
 /*
  * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a

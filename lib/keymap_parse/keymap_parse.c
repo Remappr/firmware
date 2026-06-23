@@ -151,6 +151,8 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		break;
 	case REMAPPR_BH_MOD_TAP:
 	case REMAPPR_BH_AUTO_SHIFT:
+	case REMAPPR_BH_KEY_MODS:
+		/* &mods / &modtap / &autoshift: p0 = MODS (usage or mask), p1 = K. */
 		b.hold = mods_param(t->p0);
 		b.tap = t->p1;
 		break;
@@ -208,7 +210,7 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		b.type = REMAPPR_BH_SYSTEM;
 		b.tap = REMAPPR_SYS_SOFT_OFF;
 		break;
-	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD: no params */
+	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD / ALT_REPEAT: no params */
 		break;
 	}
 
