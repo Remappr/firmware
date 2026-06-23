@@ -6,8 +6,8 @@
 
 description: |
   Default keymap and physical layout for an input-bearing personality. Position
-  index is the single ordering: input-codes[i] and placement key i describe the
-  same engine position.
+  index is the single ordering: placement key i, the layer actions[i] and the
+  matrix wiring all describe the same engine position i.
 
   placement (keymap-dsl §6) is a phandle-array of place tokens built with the
   KEY()/GAP/KW… macros in <dt-bindings/remappr/layout.h>. A bare KEY() drops a
@@ -16,18 +16,16 @@ description: |
   The firmware walks the flat token list into one geometry record per key, which
   GET_KEY_LAYOUT (§6.5) ships to the app to render the board.
 
-  input-codes stays the position driver until matrix unification (§7, P3); its
-  length defines the position count and must equal the KEY() count in placement
-  (the firmware build asserts this).
+  Matrix wiring lives in the board overlay (keymap-dsl §7): a CELL(row,col)
+  stream feeds REMAPPR_MATRIX_KEYMAP() to generate the Zephyr input-keymap with
+  code = position, so a matrix event's code is its position. Off-matrix inputs
+  (an onboard button) are listed in extra-input-codes and keep their INPUT_KEY_*
+  code. placement defines the position count (one KEY() per position, matrix then
+  off-matrix); the firmware build-asserts matrix count == placement - off-matrix.
 
 compatible: "remappr,keymap"
 
 properties:
-  input-codes:
-    type: array
-    required: true
-    description: INPUT_KEY_* code per engine position (defines the position count).
-
   placement:
     type: phandle-array
     required: true
@@ -59,11 +57,16 @@ properties:
   scan:
     type: phandle
     description: |
-      Optional matrix node (gpio-kbd-matrix) that scans this keymap. Informational
-      in P1; matrix-to-position unification is P3 (§7).
+      Matrix node (gpio-kbd-matrix) that scans this keymap. Its generated
+      input-keymap (REMAPPR_MATRIX_KEYMAP from the board `wiring`) carries one
+      entry per matrix position with code = REMAPPR_KB_POS_BASE + position; the
+      firmware build-asserts that entry count == placement KEY()s minus
+      extra-input-codes (keymap-dsl §7).
 
-  extra-inputs:
-    type: phandles
+  extra-input-codes:
+    type: array
     description: |
-      Optional off-matrix inputs (buttons / encoders / sliders) appended to the
-      position space after the matrix keys.
+      INPUT_KEY_* code for each off-matrix input (an onboard button, encoder,
+      slider), in position order AFTER the matrix keys. These keep their
+      INPUT_KEY_* code (the firmware maps it to a position); a matrix key never
+      does. Omit when the board is matrix-only.

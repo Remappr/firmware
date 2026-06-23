@@ -61,10 +61,38 @@
 #define KR(r)        KEY(&rot (r))
 #define KRO(r, rx, ry) KEY(&rot (r) &rotx (rx) &roty (ry))
 
-/* Matrix-cell -> position for the `wiring` phandle-array (§7, Phase 3). The
- * &cell token carries the (row, col) it ties to a position; its ordinal in
- * `wiring` is the position index. Unused until P3 (the &cell token node ships
- * with that phase); defined here so the one header carries the whole vocabulary. */
-#define CELL(row, col) &cell (row) (col)
+/* ---- Matrix wiring (keymap-dsl §7) --------------------------------------
+ *
+ * One source for the matrix. A board lists its keys as a CELL(row, col) stream
+ * (ordinal == engine position); REMAPPR_MATRIX_KEYMAP() turns that into the
+ * Zephyr `input-keymap` with code = REMAPPR_KB_POS_BASE + position, so a matrix
+ * event's code carries its position directly (firmware maps code - BASE). No
+ * INPUT_KEY_* and no hand-synced second copy — the keycode lives only in the
+ * layer `actions`.
+ *
+ * The position base sits above the Linux INPUT_KEY_* range so off-matrix inputs
+ * (an onboard button, encoders) that keep their INPUT_KEY_* codes never collide
+ * with a matrix position. Using REMAPPR_MATRIX_KEYMAP requires the overlay to
+ * include <zephyr/sys/util_macro.h> (FOR_EACH_IDX) and the Zephyr keymap.h
+ * (MATRIX_KEY).
+ *
+ *   keymap = <REMAPPR_MATRIX_KEYMAP(CELL(0, 0), CELL(0, 1),
+ *                                   CELL(1, 0), CELL(1, 1))>;  // positions 0..3
+ */
+#define CELL(row, col) (row, col)
+
+/* Engine-position code base for matrix events: above INPUT_KEY_MAX (0x2ff) and
+ * the bench synthetic range, below the 16-bit MATRIX_KEY code width. */
+#define REMAPPR_KB_POS_BASE 0x1000
+
+/* Internals: unpack a CELL pair, emit MATRIX_KEY(row, col, BASE + ordinal). */
+#define REMAPPR_CELL_ROW(row, col) row
+#define REMAPPR_CELL_COL(row, col) col
+#define REMAPPR_WIRE_ONE(idx, cell)                                            \
+	MATRIX_KEY(REMAPPR_CELL_ROW cell, REMAPPR_CELL_COL cell,               \
+		   REMAPPR_KB_POS_BASE + (idx))
+
+/* Expand a CELL(row,col) stream into a Zephyr input-keymap (code = position). */
+#define REMAPPR_MATRIX_KEYMAP(...) FOR_EACH_IDX(REMAPPR_WIRE_ONE, (), __VA_ARGS__)
 
 #endif /* DT_BINDINGS_REMAPPR_LAYOUT_H_ */
