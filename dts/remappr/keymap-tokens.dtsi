@@ -1,0 +1,75 @@
+/*
+ * Remappr placement-token nodes (keymap-dsl §6) — the labeled markers the
+ * KEY()/GAP/KW… macros in <dt-bindings/remappr/layout.h> reference.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Every board overlay that uses a `placement` array #includes this once so the
+ * &at/&skip/&x/&y/&w/&h/&rot/&rotx/&roty labels resolve. Each token is a
+ * data-only node (no driver): a uniform `#place-cells = <1>` so a placement
+ * array is a flat, trivially-walked phandle list, and a `kind` discriminator
+ * the firmware reads to interpret the element's cell. The cell name is `val`
+ * (see the remappr,key-attr binding).
+ *
+ * No ZMK / QMK identifiers (keymap-dsl §0).
+ */
+
+#include <dt-bindings/remappr/layout.h>
+
+/* Guard: a shield base overlay and its board-specific overlay are preprocessed
+ * as one unit, so both may pull this in — define the token nodes only once. */
+#ifndef REMAPPR_KEYMAP_TOKENS_DTSI_
+#define REMAPPR_KEYMAP_TOKENS_DTSI_
+
+/ {
+	remappr_place_tokens: remappr-place-tokens {
+		/* Container only; the children carry the labels + kinds. */
+		at: at {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_AT>;
+		};
+		skip: skip {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_SKIP>;
+		};
+		x: x {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_X>;
+		};
+		y: y {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_Y>;
+		};
+		w: w {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_W>;
+		};
+		h: h {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_H>;
+		};
+		rot: rot {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_ROT>;
+		};
+		rotx: rotx {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_ROTX>;
+		};
+		roty: roty {
+			compatible = "remappr,key-attr";
+			#place-cells = <1>;
+			kind = <REMAPPR_PLACE_ROTY>;
+		};
+	};
+};
+
+#endif /* REMAPPR_KEYMAP_TOKENS_DTSI_ */

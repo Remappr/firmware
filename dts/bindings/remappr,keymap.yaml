@@ -1,23 +1,24 @@
-# Remappr default keymap + physical key layout (universal-config mandate).
+# Remappr default keymap + physical key layout (keymap-dsl §3, universal-config
+# mandate). THE single source (this overlay now, the JSON->RMBC config blob
+# later) for what each engine position is and where it sits, so no key /
+# position / size / rotation data lives in firmware C.
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  Default keymap and physical key layout for a keyboard personality. THE single
-  source (this overlay now, the JSON->RMBC config blob later) for what each
-  engine position is and where it sits, so no key / position / rotation data
-  lives in firmware C. Four equal-length arrays, indexed by engine position:
+  Default keymap and physical layout for an input-bearing personality. Position
+  index is the single ordering: input-codes[i] and placement key i describe the
+  same engine position.
 
-    input-codes  the Zephyr input event code (INPUT_KEY_*) that drives the
-                 position. The no-config (plan section 24) default behaviour is
-                 derived from it with input_to_hid_code() so each key types its
-                 own label; a stored config / the app remaps behaviour later.
-    key-x/key-y  visual centre of the key in 1/100 key-unit (100 = 1.0u), so the
-                 remappr app can render the physical layout when the node
-                 connects.
-    key-rot      key rotation in 1/100 degree, 0..35999, per position.
+  placement (keymap-dsl §6) is a phandle-array of place tokens built with the
+  KEY()/GAP/KW… macros in <dt-bindings/remappr/layout.h>. A bare KEY() drops a
+  key at the running grid cursor (columns wide, wrapping per `rows`); override
+  tokens (&x/&y/&w/&h/&rot/&rotx/&roty) set absolute position, size or rotation.
+  The firmware walks the flat token list into one geometry record per key, which
+  GET_KEY_LAYOUT (§6.5) ships to the app to render the board.
 
-  All four arrays must have the same length (one element per engine position);
-  the firmware build asserts this.
+  input-codes stays the position driver until matrix unification (§7, P3); its
+  length defines the position count and must equal the KEY() count in placement
+  (the firmware build asserts this).
 
 compatible: "remappr,keymap"
 
@@ -26,15 +27,43 @@ properties:
     type: array
     required: true
     description: INPUT_KEY_* code per engine position (defines the position count).
-  key-x:
-    type: array
+
+  placement:
+    type: phandle-array
     required: true
-    description: Key-centre X in 1/100 key-unit, one per position.
-  key-y:
-    type: array
+    specifier-space: place
+    description: |
+      Physical layout as a flat place-token list (keymap-dsl §6). One KEY()
+      (a leading &at) per position, optionally followed by &x/&y/&w/&h/&rot/
+      &rotx/&roty override tokens. Build the array with the layout.h macros.
+
+  columns:
+    type: int
     required: true
-    description: Key-centre Y in 1/100 key-unit, one per position.
-  key-rot:
+    description: Grid width (in keys) for KEY() auto-placement.
+
+  rows:
     type: array
-    required: true
-    description: Key rotation in 1/100 degree (0..35999), one per position.
+    description: |
+      Optional keys-per-row for left-aligned uneven rows; the cursor wraps and
+      x resets to 0 at each row boundary. Omit for a plain `columns`-wide wrap.
+
+  max-layers:
+    type: int
+    default: 2
+    description: |
+      Engine layer capacity (keymap-dsl §5.4). The firmware sizes the layer
+      store from this; the app fills/edits layers up to this ceiling (a reflash
+      is needed for more). Default 2.
+
+  scan:
+    type: phandle
+    description: |
+      Optional matrix node (gpio-kbd-matrix) that scans this keymap. Informational
+      in P1; matrix-to-position unification is P3 (§7).
+
+  extra-inputs:
+    type: phandles
+    description: |
+      Optional off-matrix inputs (buttons / encoders / sliders) appended to the
+      position space after the matrix keys.

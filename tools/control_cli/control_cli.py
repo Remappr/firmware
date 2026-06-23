@@ -76,6 +76,7 @@ DONGLE_LIST_NODES = 0x01
 DONGLE_GET_NODE_INFO = 0x02
 
 # KEYBOARD-namespace verbs (RUCP §5.3).
+KBD_GET_KEYMAP_BOUNDS = 0x42
 KBD_GET_KEY_LAYOUT = 0x43
 
 # Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
@@ -412,6 +413,21 @@ def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     print(f"    active config : {'yes' if has_active else 'no'} (version {cfg_ver})")
 
 
+def cmd_get_bounds(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch the keymap bounds (RUCP KEYBOARD GET_KEYMAP_BOUNDS, §5.4): the
+    layer capacity the app may fill, how many layers the board defines, and the
+    position count. short_id 0 = directly attached; >0 = via the dongle."""
+    data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEYMAP_BOUNDS, short_id, b"")
+    if len(data) < 4:
+        raise ControlError(f"bounds reply too short ({len(data)} B)")
+    max_layers, active_layers, num_positions = struct.unpack("<BBH", data[:4])
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  keymap bounds{where}:")
+    print(f"    max layers    : {max_layers}")
+    print(f"    active layers : {active_layers}")
+    print(f"    positions     : {num_positions}")
+
+
 def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
     print one row per position so the layout can be rendered. Chunked: re-issue
@@ -427,12 +443,15 @@ def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
             raise ControlError(f"layout chunk too short ({len(data)} B)")
         total, chunk_start, count = struct.unpack("<HHB", data[:5])
         body = data[5:]
-        if len(body) < count * 8:
+        if len(body) < count * 16:
             raise ControlError(
                 f"layout chunk truncated: {len(body)} B for {count} entries")
         for i in range(count):
-            code, x, y, rot = struct.unpack("<HHHH", body[i * 8:i * 8 + 8])
-            positions.append((chunk_start + i, code, x, y, rot))
+            # 16-B entry: keycode | x | y | w | h | rot | rotx | roty (LE u16),
+            # x/y = top-left, all sizes 1/100 key-unit, rot 1/100 deg.
+            code, x, y, w, h, rot, rotx, roty = struct.unpack(
+                "<HHHHHHHH", body[i * 16:i * 16 + 16])
+            positions.append((chunk_start + i, code, x, y, w, h, rot, rotx, roty))
         start = chunk_start + count
         if count == 0 or start >= total:
             break
@@ -440,10 +459,11 @@ def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
     print(f"  {total} positions{where}:")
     if positions:
-        print("    pos  input_code        x        y      rot")
-        for pos, code, x, y, rot in positions:
-            print(f"    {pos:>3}  0x{code:04x}   {x / 100:7.2f}u {y / 100:7.2f}u "
-                  f"{rot / 100:7.2f}deg")
+        print("    pos  keycode       x       y       w       h      rot   pivot")
+        for pos, code, x, y, w, h, rot, rotx, roty in positions:
+            print(f"    {pos:>3}  0x{code:04x}  {x / 100:6.2f}u {y / 100:6.2f}u "
+                  f"{w / 100:6.2f}u {h / 100:6.2f}u {rot / 100:7.2f}deg "
+                  f"({rotx / 100:.2f},{roty / 100:.2f})")
 
 
 def decode_input_event(rec: bytes) -> dict:
@@ -527,6 +547,10 @@ def main() -> int:
                         help="KEYBOARD.GET_KEY_LAYOUT (physical board layout)")
     gl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    gb = sub.add_parser("get-bounds",
+                        help="KEYBOARD.GET_KEYMAP_BOUNDS (layer/position budget)")
+    gb.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     args = p.parse_args()
 
     # Relay verbs target the dongle; node verbs target a node — pick the PID
@@ -536,7 +560,7 @@ def main() -> int:
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
-            args.cmd == "get-layout" and args.short_id)
+            args.cmd in ("get-layout", "get-bounds") and args.short_id)
         pid = DONGLE_PID if relayed else KEYBOARD_PID
 
     try:
@@ -557,6 +581,8 @@ def main() -> int:
                 cmd_relay_info(ctrl, args.short_id)
             elif args.cmd == "get-layout":
                 cmd_get_layout(ctrl, args.short_id)
+            elif args.cmd == "get-bounds":
+                cmd_get_bounds(ctrl, args.short_id)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

@@ -98,7 +98,13 @@ enum remappr_control_cmd {
 	 * verbs are the live, app-driven layer switch the engine supports now. */
 	REMAPPR_CMD_SET_BASE_LAYER     = 0x40, /* arg: u8 layer index */
 	REMAPPR_CMD_GET_LAYER_STATE    = 0x41, /* data: u8 base,active,count */
-	/* 0x42 GET_KEYMAP_BOUNDS reserved (RUCP §5.3); not served yet. */
+
+	/* Layer/position capacity so the app knows how many layers it may fill and
+	 * how many positions exist (RUCP §5.3/§5.4, KEYBOARD ns). Read-only,
+	 * plaintext-open, 0xE2-only. Available only when keymap ops are wired
+	 * (remappr_control_set_keymap_ops with a bounds fn); otherwise ERR_CMD.
+	 *   data: u8 max_layers | u8 active_layers | u16 num_positions (LE) */
+	REMAPPR_CMD_GET_KEYMAP_BOUNDS  = 0x42,
 
 	/* Physical key layout so the app can render the board (RUCP §5.3, KEYBOARD
 	 * ns). Read-only, plaintext-open, served ONLY via the 0xE2/UCH router (absent
@@ -106,7 +112,7 @@ enum remappr_control_cmd {
 	 * any keyboard from a fixed one-frame buffer. Available only when keymap ops
 	 * are wired via remappr_control_set_keymap_ops(); otherwise reports ERR_CMD.
 	 *   arg : u16 start  (first position index; absent/short => 0)
-	 *   data: u16 total | u16 start | u8 count | count x keymap_pos (8 B each, LE)
+	 *   data: u16 total | u16 start | u8 count | count x keymap_pos (16 B each, LE)
 	 * The host re-issues with start += count until start >= total. */
 	REMAPPR_CMD_GET_KEY_LAYOUT     = 0x43,
 
@@ -153,9 +159,14 @@ enum remappr_control_cap {
 #define REMAPPR_CONTROL_SET_RGB_ARGLEN 5
 
 /** GET_KEY_LAYOUT (§5.3) wire sizes: per-chunk header (u16 total | u16 start |
- *  u8 count) and one position entry (u16 input_code | u16 x | u16 y | u16 rot). */
+ *  u8 count) and one position entry (u16 keycode | u16 x | u16 y | u16 w |
+ *  u16 h | u16 rot | u16 rotx | u16 roty) — top-left + size + rotation pivot. */
 #define REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN   5
-#define REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN 8
+#define REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN 16
+
+/** GET_KEYMAP_BOUNDS (§5.4) data: u8 max_layers | u8 active_layers |
+ *  u16 num_positions. */
+#define REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN 4
 
 /* ---- Universal request-response protocol (RUCP) — transport-agnostic core ----
  * See docs/universal-request-response-protocol.md. A universal frame is
@@ -302,16 +313,23 @@ struct remappr_control_layer_ops {
 };
 
 /**
- * One physical key position for GET_KEY_LAYOUT (§5.3): what drives the engine
- * position (@p input_code, an INPUT_KEY_*) and where it sits so the app can
- * render the board. @p x / @p y are the key-centre in 1/100 key-unit and
- * @p rotation is in 1/100 degree (0..35999). Field order == wire order, all u16.
+ * One physical key position for GET_KEY_LAYOUT (§5.3): what the key emits
+ * (@p keycode, an RK_* HID usage — one keycode namespace, §5.3) and where it
+ * sits + how big it is, so the app can render the board faithfully. @p x / @p y
+ * are the keycap TOP-LEFT in 1/100 key-unit; @p w / @p h are its size in 1/100
+ * key-unit (100 = 1.0u); @p rotation is in 1/100 degree (0..35999, clockwise);
+ * @p rotx / @p roty are the rotation pivot in 1/100 key-unit (= key centre when
+ * not overridden). Field order == wire order, all u16 LE (16 B total).
  */
 struct remappr_keymap_pos {
-	uint16_t input_code;
+	uint16_t keycode;
 	uint16_t x;
 	uint16_t y;
+	uint16_t w;
+	uint16_t h;
 	uint16_t rotation;
+	uint16_t rotx;
+	uint16_t roty;
 };
 
 /**
@@ -325,6 +343,10 @@ struct remappr_keymap_pos {
 struct remappr_control_keymap_ops {
 	uint16_t (*count)(void *user);
 	int      (*get)(void *user, uint16_t idx, struct remappr_keymap_pos *out);
+	/* Optional (§5.4): layer capacity + defined-layer count + position count
+	 * for GET_KEYMAP_BOUNDS. NULL => that verb reports ERR_CMD. */
+	void     (*bounds)(void *user, uint8_t *max_layers, uint8_t *active_layers,
+			   uint16_t *num_positions);
 };
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS

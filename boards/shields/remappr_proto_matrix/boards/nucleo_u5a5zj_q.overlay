@@ -33,6 +33,9 @@
 #include <zephyr/dt-bindings/gpio/arduino-header-r3.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/dt-bindings/input/keymap.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h> /* place + action tokens from the base overlay */
+#include <remappr/behavior-tokens.dtsi>
 
 &kbd_matrix {
 	/* STM32 EXTI lines are shared by pin index across ports, so row
@@ -85,8 +88,13 @@
 /* Widen the default keymap + layout to this board's 14-key matrix (reading
  * order 1 2 3 / Q W E / A S D F / Z X C V), then the onboard USER button.
  * Re-opens the base &remappr_keymap so position + layout track the matrix
- * above. key-x/key-y are 1/100 key-unit, key-rot is 1/100 degree. */
+ * above. Layout is the keymap-dsl §6 `placement` array: 14 bare KEY() wrap
+ * left-aligned per `rows`, then the USER button placed off-grid via &x/&y. The
+ * real board has no 2u keys, so the USER button carries a 2u render-test width
+ * (&w 2) to confirm the app draws key dimensions. */
 &remappr_keymap {
+	columns = <4>;
+	rows = <3 3 4 4>;
 	input-codes = <
 		INPUT_KEY_1 INPUT_KEY_2 INPUT_KEY_3
 		INPUT_KEY_Q INPUT_KEY_W INPUT_KEY_E
@@ -94,7 +102,70 @@
 		INPUT_KEY_Z INPUT_KEY_X INPUT_KEY_C INPUT_KEY_V
 		INPUT_KEY_0
 	>;
-	key-x   = < 0 100 200    0 100 200    0 100 200 300    0 100 200 300   450 >;
-	key-y   = < 0   0   0  100 100 100  200 200 200 200  300 300 300 300     0 >;
-	key-rot = < 0   0   0    0   0   0    0   0   0   0    0   0   0   0     0 >;
+	placement = <
+		KEY() KEY() KEY()              /* 1 2 3 */
+		KEY() KEY() KEY()              /* Q W E */
+		KEY() KEY() KEY() KEY()        /* A S D F */
+		KEY() KEY() KEY() KEY()        /* Z X C V */
+		KEY(&x 5 &y 0 &w 2)            /* USER btn: off-grid, 2u render test */
+	>;
+
+	/* Widen the base layer_0 to this board's 14 keys + the USER button
+	 * (holds layer 1). Re-opens the base child so its actions track the
+	 * 15-position matrix. keymap-dsl §8. */
+	layer_0 {
+		actions = <
+			&key RK_1 &key RK_2 &key RK_3
+			&key RK_Q &key RK_W &key RK_E
+			&key RK_A &key RK_S &key RK_D &key RK_F
+			&key RK_Z &key RK_X &key RK_C &key RK_V
+			&momentary 1
+		>;
+	};
+
+	/* Layer 1 (held by the USER button) — exercises the §5.5 composites and
+	 * §5.6 tap-hold tuning on real hardware: a macro, a tap-dance, a mod-morph
+	 * and a fast-tuned mod-tap; the remaining positions fall through (&pass). */
+	layer_1: layer_1 {
+		compatible = "remappr,keymap-layer";
+		index = <1>;
+		actions = <
+			&macro_hi &multitap_cx &modswap_dot
+			&modtap_fast RK_LSHIFT RK_A
+			&pass &pass &pass &pass &pass
+			&pass &pass &pass &pass &pass &pass
+		>;
+	};
+};
+
+/* Composite + tuned action nodes referenced by layer_1 (keymap-dsl §5.5/§5.6). */
+/ {
+	macro_hi: macro_hi {
+		compatible = "remappr,macro";
+		#action-cells = <0>;
+		bh-type = <RBH_MACRO>;
+		steps = <&key RK_H &key RK_I>;        /* types "hi" */
+	};
+	multitap_cx: multitap_cx {
+		compatible = "remappr,multitap";
+		#action-cells = <0>;
+		bh-type = <RBH_TAP_DANCE>;
+		term-ms = <200>;
+		steps = <&key RK_C>, <&key RK_X>;     /* 1 tap = C, 2 taps = X */
+	};
+	modswap_dot: modswap_dot {
+		compatible = "remappr,modswap";
+		#action-cells = <0>;
+		bh-type = <RBH_MOD_MORPH>;
+		mods = <RK_LSHIFT>;
+		normal = <&key RK_DOT>;
+		swapped = <&key RK_COMMA>;             /* Shift + . => , */
+	};
+	modtap_fast: modtap_fast {
+		compatible = "remappr,action-2";
+		#action-cells = <2>;
+		bh-type = <RBH_MOD_TAP>;
+		term-ms = <150>;
+		flavor = "balanced";
+	};
 };
