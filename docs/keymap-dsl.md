@@ -360,6 +360,15 @@ pools.
 };
 ```
 
+**Macro step ops (§5.2-D):** a macro `steps` entry is a bare `&key` (tapped) or a
+macro-step token for explicit control — `&mtap U`, `&mpress U`, `&mrelease U`,
+`&mwait MS` — e.g. `steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>;`.
+
+**Nested composites:** a tap-dance step or a mod-morph variant may itself be a
+composite (`&macro_…`, `&multitap_…`, `&modswap_…`); the engine recurses at run
+time. Definition order is free (links resolve in a second pass). Authors must not
+form a reference cycle.
+
 ### 5.6 Tap-hold tuning
 Default `&modtap`/`&layertap`/`&autoshift` use the keymap defaults. A custom-tuned
 instance is a named node filling the per-behavior fields (`term-ms`, `quick-tap-ms`,

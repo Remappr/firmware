@@ -153,7 +153,7 @@
 		#action-cells = <0>;
 		bh-type = <RBH_TAP_DANCE>;
 		term-ms = <130>;
-		steps = <&key RK_C>, <&key RK_X>;     /* 1 tap = C, 2 taps = X */
+		steps = <&key RK_C>, <&key RK_X>, <&macro_hi>;     /* 1=C, 2=X, 3=macro "hi" (nested composite) */
 	};
 	modswap_dot: modswap_dot {
 		compatible = "remappr,modswap";
