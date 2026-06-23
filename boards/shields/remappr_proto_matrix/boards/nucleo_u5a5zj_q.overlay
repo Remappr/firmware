@@ -140,7 +140,7 @@
 		compatible = "remappr,multitap";
 		#action-cells = <0>;
 		bh-type = <RBH_TAP_DANCE>;
-		term-ms = <200>;
+		term-ms = <130>;
 		steps = <&key RK_C>, <&key RK_X>;     /* 1 tap = C, 2 taps = X */
 	};
 	modswap_dot: modswap_dot {
@@ -156,6 +156,6 @@
 		#action-cells = <2>;
 		bh-type = <RBH_MOD_TAP>;
 		term-ms = <150>;
-		flavor = "balanced";
+		flavor = "hold-preferred";
 	};
 };
