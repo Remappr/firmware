@@ -136,6 +136,41 @@
 			bh-type = <RBH_LIGHTING>;
 		};
 
+		/* Granular sugar (keymap-dsl §5.2-F/G/I) — lower to &mouse / &light /
+		 * &system with the op/target fixed (RBH_* DSL band, no engine mirror).
+		 * &mousebtn BTN / &mousemove DIR / &mousescroll DIR (RMB_* / RMD_*);
+		 * &backlight ACT / &ledmatrix ACT (RL_*); &softoff (no param). */
+		mousebtn: mousebtn {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MOUSE_BTN>;
+		};
+		mousemove: mousemove {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MOUSE_MOVE>;
+		};
+		mousescroll: mousescroll {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MOUSE_SCROLL>;
+		};
+		backlight: backlight {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_BACKLIGHT>;
+		};
+		ledmatrix: ledmatrix {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_LEDMATRIX>;
+		};
+		softoff: softoff {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_SOFTOFF>;
+		};
+
 		/* Macro steps (§5.5) — used inside a macro node's `steps`, never a
 		 * layer's `actions`. param0 = HID usage (TAP/PRESS/RELEASE) or delay-ms
 		 * (WAIT); a bare &key step is equivalent to &mtap. */

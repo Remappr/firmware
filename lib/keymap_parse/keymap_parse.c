@@ -176,6 +176,38 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		b.tap = t->p0;
 		b.hold = t->p1;
 		break;
+	/* DSL-only granular sugar (§5.2-F/G/I): lower to a canonical engine type
+	 * with a fixed op/target. b.type is overwritten from the pseudo value, so
+	 * downstream (blob, engine, composites) only ever sees real types. */
+	case RBH_MOUSE_BTN:
+		b.type = REMAPPR_BH_MOUSE;
+		b.tap = REMAPPR_MOUSE_KEY;
+		b.hold = t->p0; /* button (RMB_*) */
+		break;
+	case RBH_MOUSE_MOVE:
+		b.type = REMAPPR_BH_MOUSE;
+		b.tap = REMAPPR_MOUSE_MOVE;
+		b.hold = t->p0; /* direction (RMD_*) */
+		break;
+	case RBH_MOUSE_SCROLL:
+		b.type = REMAPPR_BH_MOUSE;
+		b.tap = REMAPPR_MOUSE_SCROLL;
+		b.hold = t->p0; /* direction (RMD_*) */
+		break;
+	case RBH_BACKLIGHT:
+		b.type = REMAPPR_BH_LIGHTING;
+		b.tap = t->p0; /* enum remappr_lighting_action */
+		b.hold = REMAPPR_LIGHT_BACKLIGHT;
+		break;
+	case RBH_LEDMATRIX:
+		b.type = REMAPPR_BH_LIGHTING;
+		b.tap = t->p0;
+		b.hold = REMAPPR_LIGHT_PER_KEY;
+		break;
+	case RBH_SOFTOFF:
+		b.type = REMAPPR_BH_SYSTEM;
+		b.tap = REMAPPR_SYS_SOFT_OFF;
+		break;
 	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD: no params */
 		break;
 	}
@@ -194,8 +226,10 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 
 	/* &light COLOR/SET (§5.2-G): pack hue/sat/val into the fields the engine
 	 * reads back as the lighting event. Overrides the tuning copy above — a
-	 * lighting action is never tap-hold, so the slots are free. */
-	if (t->type == REMAPPR_BH_LIGHTING) {
+	 * lighting action is never tap-hold, so the slots are free. Keyed off the
+	 * resolved b.type so the &backlight / &ledmatrix sugar (lowered above) packs
+	 * colour too; bare verbs default hue/sat/val to 0. */
+	if (b.type == REMAPPR_BH_LIGHTING) {
 		b.tapping_term_ms = t->hue;
 		b.quick_tap_ms = t->sat;
 		b.require_prior_idle_ms = t->val;

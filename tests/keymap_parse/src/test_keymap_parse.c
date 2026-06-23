@@ -498,4 +498,69 @@ ZTEST(keymap_parse, test_map_positional_hold)
 	zassert_equal(pb.num_trigger_positions, 0);
 }
 
+/* ---- Granular sugar verbs (§5.2-F/G/I) ----------------------------------- */
+
+ZTEST(keymap_parse, test_map_mouse_granular)
+{
+	/* &mousebtn / &mousemove / &mousescroll lower to &mouse with the op fixed
+	 * and the single param as the button / direction. */
+	struct remappr_act_tok btn = {.type = RBH_MOUSE_BTN,
+				      .p0 = REMAPPR_MBTN_RIGHT};
+	struct remappr_behavior b = remappr_map_action(&btn);
+
+	zassert_equal(b.type, REMAPPR_BH_MOUSE);
+	zassert_equal(b.tap, REMAPPR_MOUSE_KEY);
+	zassert_equal(b.hold, REMAPPR_MBTN_RIGHT);
+
+	struct remappr_act_tok mv = {.type = RBH_MOUSE_MOVE, .p0 = REMAPPR_MDIR_UP};
+
+	b = remappr_map_action(&mv);
+	zassert_equal(b.type, REMAPPR_BH_MOUSE);
+	zassert_equal(b.tap, REMAPPR_MOUSE_MOVE);
+	zassert_equal(b.hold, REMAPPR_MDIR_UP);
+
+	struct remappr_act_tok sc = {.type = RBH_MOUSE_SCROLL,
+				     .p0 = REMAPPR_MDIR_DOWN};
+
+	b = remappr_map_action(&sc);
+	zassert_equal(b.type, REMAPPR_BH_MOUSE);
+	zassert_equal(b.tap, REMAPPR_MOUSE_SCROLL);
+	zassert_equal(b.hold, REMAPPR_MDIR_DOWN);
+}
+
+ZTEST(keymap_parse, test_map_lighting_sugar)
+{
+	/* &backlight / &ledmatrix lower to &light with the target fixed; the action
+	 * rides in tap, and hue/sat/val still pack through for a COLOR instance. */
+	struct remappr_act_tok bl = {.type = RBH_BACKLIGHT,
+				     .p0 = REMAPPR_LIGHT_BRI_UP};
+	struct remappr_behavior b = remappr_map_action(&bl);
+
+	zassert_equal(b.type, REMAPPR_BH_LIGHTING);
+	zassert_equal(b.tap, REMAPPR_LIGHT_BRI_UP);
+	zassert_equal(b.hold, REMAPPR_LIGHT_BACKLIGHT);
+
+	struct remappr_act_tok lm = {.type = RBH_LEDMATRIX,
+				     .p0 = REMAPPR_LIGHT_COLOR,
+				     .hue = 120, .sat = 200, .val = 64};
+
+	b = remappr_map_action(&lm);
+	zassert_equal(b.type, REMAPPR_BH_LIGHTING);
+	zassert_equal(b.tap, REMAPPR_LIGHT_COLOR);
+	zassert_equal(b.hold, REMAPPR_LIGHT_PER_KEY);
+	zassert_equal(b.tapping_term_ms, 120);       /* hue packs through */
+	zassert_equal(b.quick_tap_ms, 200);          /* sat */
+	zassert_equal(b.require_prior_idle_ms, 64);  /* val */
+}
+
+ZTEST(keymap_parse, test_map_softoff)
+{
+	/* &softoff lowers to &system SOFT_OFF (no param). */
+	struct remappr_act_tok t = {.type = RBH_SOFTOFF};
+	struct remappr_behavior b = remappr_map_action(&t);
+
+	zassert_equal(b.type, REMAPPR_BH_SYSTEM);
+	zassert_equal(b.tap, REMAPPR_SYS_SOFT_OFF);
+}
+
 ZTEST_SUITE(keymap_parse, NULL, NULL, NULL, NULL, NULL);
