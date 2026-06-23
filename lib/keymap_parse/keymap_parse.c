@@ -138,6 +138,9 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	case REMAPPR_BH_KEY_TOGGLE:
 	case REMAPPR_BH_SYSTEM:
 	case REMAPPR_BH_LEADER:
+	case REMAPPR_BH_GUI_LOCK:  /* tap = lock action (RLK_*)   */
+	case REMAPPR_BH_SECURE:    /* tap = lock action (RLK_*)   */
+	case REMAPPR_BH_TUNE_TERM: /* tap = new tap/hold term ms  */
 		b.tap = t->p0;
 		break;
 	case REMAPPR_BH_MOMENTARY:
@@ -216,6 +219,26 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	case RBH_SOFTOFF:
 		b.type = REMAPPR_BH_SYSTEM;
 		b.tap = REMAPPR_SYS_SOFT_OFF;
+		break;
+	case RBH_EXTPOWER:
+		b.type = REMAPPR_BH_SYSTEM;
+		b.tap = REMAPPR_SYS_EXT_POWER_TOGGLE;
+		break;
+	case RBH_CLEARSTORAGE:
+		b.type = REMAPPR_BH_SYSTEM;
+		b.tap = REMAPPR_SYS_CLEAR_STORAGE;
+		break;
+	case RBH_DEBUG:
+		b.type = REMAPPR_BH_SYSTEM;
+		b.tap = REMAPPR_SYS_DEBUG_TOGGLE;
+		break;
+	case RBH_NKRO:
+		b.type = REMAPPR_BH_SYSTEM;
+		b.tap = REMAPPR_SYS_NKRO_TOGGLE;
+		break;
+	case RBH_SWAPKEYS:
+		b.type = REMAPPR_BH_SYSTEM;
+		b.tap = REMAPPR_SYS_SWAP_KEYS;
 		break;
 	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD / ALT_REPEAT / LAYER_LOCK:
 		  * no params */

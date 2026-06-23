@@ -111,6 +111,23 @@
 			#action-cells = <1>;
 			bh-type = <RBH_SYSTEM>;
 		};
+		/* &guilock ACT / &secure ACT — RLK_OFF/ON/TOGGLE (§5.2-I). */
+		guilock: guilock {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_GUI_LOCK>;
+		};
+		secure: secure {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_SECURE>;
+		};
+		/* &tunetapterm MS — runtime tap/hold term override (§5.2-C). */
+		tunetapterm: tunetapterm {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_TUNE_TERM>;
+		};
 		leader: leader {
 			compatible = "remappr,action-1";
 			#action-cells = <1>;
@@ -205,6 +222,32 @@
 			compatible = "remappr,action-0";
 			#action-cells = <0>;
 			bh-type = <RBH_SOFTOFF>;
+		};
+		/* Device-verb sugar (§5.2-I) — lower to &system with a fixed action. */
+		extpower: extpower {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_EXTPOWER>;
+		};
+		cleareeprom: cleareeprom {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_CLEARSTORAGE>;
+		};
+		debug: debug {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_DEBUG>;
+		};
+		nkro: nkro {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_NKRO>;
+		};
+		swapkeys: swapkeys {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_SWAPKEYS>;
 		};
 
 		/* Macro steps (§5.5) — used inside a macro node's `steps`, never a

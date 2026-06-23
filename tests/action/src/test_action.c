@@ -215,11 +215,19 @@ ZTEST(action, test_system_verb)
 ZTEST(action, test_system_out_of_range_invalid)
 {
 	struct remappr_action a = {.kind = REMAPPR_ACT_SYSTEM,
-				   .code = REMAPPR_SYS_SOFT_OFF + 1};
+				   .code = REMAPPR_SYS_SWAP_KEYS + 1};
 	struct remappr_output_descriptor out;
 
 	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
 		      REMAPPR_ACTION_INVALID);
+
+	/* The §5.2-I device verbs are in range and resolve as SYSTEM. */
+	struct remappr_action ok = {.kind = REMAPPR_ACT_SYSTEM,
+				    .code = REMAPPR_SYS_SWAP_KEYS};
+
+	zassert_equal(remappr_action_resolve(KBD, &ok, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.system.action, REMAPPR_SYS_SWAP_KEYS);
 }
 
 /* ---- OUTPUT (connectivity) ---------------------------------------------- */

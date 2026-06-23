@@ -563,4 +563,41 @@ ZTEST(keymap_parse, test_map_softoff)
 	zassert_equal(b.tap, REMAPPR_SYS_SOFT_OFF);
 }
 
+ZTEST(keymap_parse, test_map_system_sugar)
+{
+	/* The §5.2-I device verbs lower to &system with a fixed action. */
+	const struct {
+		uint8_t  rbh;
+		uint16_t sys;
+	} cases[] = {
+		{RBH_EXTPOWER, REMAPPR_SYS_EXT_POWER_TOGGLE},
+		{RBH_CLEARSTORAGE, REMAPPR_SYS_CLEAR_STORAGE},
+		{RBH_DEBUG, REMAPPR_SYS_DEBUG_TOGGLE},
+		{RBH_NKRO, REMAPPR_SYS_NKRO_TOGGLE},
+		{RBH_SWAPKEYS, REMAPPR_SYS_SWAP_KEYS},
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		struct remappr_act_tok t = {.type = cases[i].rbh};
+		struct remappr_behavior b = remappr_map_action(&t);
+
+		zassert_equal(b.type, REMAPPR_BH_SYSTEM, "case %zu", i);
+		zassert_equal(b.tap, cases[i].sys, "case %zu", i);
+	}
+}
+
+ZTEST(keymap_parse, test_map_locks_and_tune)
+{
+	/* &guilock / &secure carry the lock action in tap; &tunetapterm the term. */
+	struct remappr_act_tok gl = {.type = REMAPPR_BH_GUI_LOCK,
+				     .p0 = REMAPPR_LOCK_TOGGLE};
+	struct remappr_act_tok sc = {.type = REMAPPR_BH_SECURE,
+				     .p0 = REMAPPR_LOCK_ON};
+	struct remappr_act_tok tt = {.type = REMAPPR_BH_TUNE_TERM, .p0 = 175};
+
+	zassert_equal(remappr_map_action(&gl).tap, REMAPPR_LOCK_TOGGLE);
+	zassert_equal(remappr_map_action(&sc).tap, REMAPPR_LOCK_ON);
+	zassert_equal(remappr_map_action(&tt).tap, 175);
+}
+
 ZTEST_SUITE(keymap_parse, NULL, NULL, NULL, NULL, NULL);

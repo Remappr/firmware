@@ -67,15 +67,31 @@ enum remappr_behavior_type {
 	REMAPPR_BH_LAYER_TAP_TOGGLE, /* tap-hold: hold=momentary layer, tap=toggle it */
 	REMAPPR_BH_LAYER_LOCK,  /* pin the current top layer until re-pressed (§5.2-B) */
 	REMAPPR_BH_TO_SAVED,    /* set base layer `hold` + persist across reboot (§5.2-B) */
+	REMAPPR_BH_GUI_LOCK,    /* mask GUI mods from the report (lock action, §5.2-I) */
+	REMAPPR_BH_SECURE,      /* swallow key input until unlocked (lock action, §5.2-I) */
+	REMAPPR_BH_TUNE_TERM,   /* runtime override of the tap/hold term (§5.2-C) */
+};
+
+/** Lock-action argument for REMAPPR_BH_GUI_LOCK / _SECURE (the behavior's `tap`).
+ *  OFF/ON set the state directly; TOGGLE flips it. */
+enum remappr_lock_action {
+	REMAPPR_LOCK_OFF = 0,
+	REMAPPR_LOCK_ON,
+	REMAPPR_LOCK_TOGGLE,
 };
 
 /** System actions for REMAPPR_BH_SYSTEM (carried in the behavior's `tap`).
  *  Momentary triggers — fired on press via the engine's system callback; the
  *  app maps them to platform ops (reboot, DFU, power-down). */
 enum remappr_system_action {
-	REMAPPR_SYS_RESET = 0,   /* reboot the device                          */
-	REMAPPR_SYS_BOOTLOADER,  /* reboot into the bootloader / DFU           */
-	REMAPPR_SYS_SOFT_OFF,    /* power down until an external wake / reset   */
+	REMAPPR_SYS_RESET = 0,        /* reboot the device                       */
+	REMAPPR_SYS_BOOTLOADER,       /* reboot into the bootloader / DFU        */
+	REMAPPR_SYS_SOFT_OFF,         /* power down until external wake / reset  */
+	REMAPPR_SYS_EXT_POWER_TOGGLE, /* &extpower: toggle VCC to peripherals    */
+	REMAPPR_SYS_CLEAR_STORAGE,    /* &cleareeprom: wipe stored config        */
+	REMAPPR_SYS_DEBUG_TOGGLE,     /* &debug: toggle debug/console output     */
+	REMAPPR_SYS_NKRO_TOGGLE,      /* &nkro: toggle N-key rollover report mode */
+	REMAPPR_SYS_SWAP_KEYS,        /* &swapkeys: apply runtime key-position swaps */
 };
 
 /** REMAPPR_BH_MOUSE operation (the behavior's `tap`). The engine reports
@@ -241,6 +257,11 @@ enum remappr_th_flavor {
  *                         the stack); re-pressing unpins.
  *   TO_SAVED           -> hold = layer index. Sets the base layer like TO and
  *                         fires the base-persist callback so the app can store it.
+ *   GUI_LOCK / SECURE  -> tap = lock action (enum remappr_lock_action). GUI_LOCK
+ *                         masks LGUI|RGUI from the report (gaming); SECURE
+ *                         swallows all key input until unlocked.
+ *   TUNE_TERM          -> tap = new tap/hold term in ms (0 = keymap default).
+ *                         Overrides the engine's tap/hold threshold at runtime.
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */

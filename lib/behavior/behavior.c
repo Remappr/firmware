@@ -46,9 +46,14 @@ static void leader_cancel(struct remappr_engine *e);
 
 static void emit(struct remappr_engine *e)
 {
-	/* mod-morph may mask trigger mods out of the report (suppress_mods). */
-	remappr_kbd_set_modifiers(&e->out,
-		(uint8_t)((e->held_mods | e->sticky_mods) & ~e->suppress_mods));
+	/* mod-morph may mask trigger mods out of the report (suppress_mods);
+	 * &guilock additionally masks the GUI keys out (gaming, §5.2-I). */
+	uint8_t mods = (uint8_t)((e->held_mods | e->sticky_mods) & ~e->suppress_mods);
+
+	if (e->gui_locked) {
+		mods &= (uint8_t)~(REMAPPR_MOD_LGUI | REMAPPR_MOD_RGUI);
+	}
+	remappr_kbd_set_modifiers(&e->out, mods);
 	if (e->report_cb != NULL) {
 		e->report_cb(e->user, &e->out);
 	}
@@ -245,8 +250,13 @@ resolve_cell(struct remappr_engine *e, uint16_t pos)
 static uint32_t tapping_term_us(struct remappr_engine *e,
 				const struct remappr_behavior *bh)
 {
-	uint16_t ms = bh->tapping_term_ms != 0U ? bh->tapping_term_ms
-					        : e->km->default_tapping_term_ms;
+	uint16_t ms = bh->tapping_term_ms;
+
+	if (ms == 0U) {
+		/* &tunetapterm runtime override wins over the keymap default. */
+		ms = e->tap_term_override_ms != 0U ? e->tap_term_override_ms
+						   : e->km->default_tapping_term_ms;
+	}
 	return MS_US(ms);
 }
 
@@ -1019,6 +1029,19 @@ static uint8_t alt_repeat_of(uint8_t usage)
 	return 0U;
 }
 
+/* &guilock / &secure (§5.2-I): apply a lock action to a boolean state. */
+static bool lock_apply(bool cur, uint8_t action)
+{
+	switch (action) {
+	case REMAPPR_LOCK_OFF:
+		return false;
+	case REMAPPR_LOCK_ON:
+		return true;
+	default: /* REMAPPR_LOCK_TOGGLE */
+		return !cur;
+	}
+}
+
 /*
  * Apply one (possibly composite) behavior on a press at `pos`. This is the
  * §43.3 invocation primitive: composite behaviors (mod-morph now; tap-dance /
@@ -1033,6 +1056,12 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 			   uint32_t prev_input, bool have_prev)
 {
 	struct remappr_pos_state *ps = &e->pos[pos];
+
+	/* &secure (§5.2-I): while locked, swallow every behavior except a SECURE
+	 * key (so it can unlock). */
+	if (e->secure_locked && bh->type != REMAPPR_BH_SECURE) {
+		return;
+	}
 
 	switch (bh->type) {
 	case REMAPPR_BH_KEY:
@@ -1124,6 +1153,19 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 		if (e->base_persist_cb != NULL) {
 			e->base_persist_cb(e->base_persist_user, (uint8_t)bh->hold);
 		}
+		break;
+	case REMAPPR_BH_GUI_LOCK:
+		/* Mask / unmask the GUI keys from the report (§5.2-I). */
+		e->gui_locked = lock_apply(e->gui_locked, (uint8_t)bh->tap);
+		emit(e); /* the GUI mask may change a currently-held report */
+		break;
+	case REMAPPR_BH_SECURE:
+		/* Lock / unlock key input (§5.2-I). Reached even while locked. */
+		e->secure_locked = lock_apply(e->secure_locked, (uint8_t)bh->tap);
+		break;
+	case REMAPPR_BH_TUNE_TERM:
+		/* Runtime override of the tap/hold term (0 = back to keymap default). */
+		e->tap_term_override_ms = bh->tap;
 		break;
 	case REMAPPR_BH_MOD_MORPH: {
 		/* `hold` = trigger mod mask; morph iff all those mods are held.

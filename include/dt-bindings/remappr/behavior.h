@@ -45,6 +45,9 @@
 #define RBH_TAP_TOGGLE   25 /* &taptoggle L                                  */
 #define RBH_LAYER_LOCK   26 /* &layerlock                                    */
 #define RBH_TO_SAVED     27 /* &setbasesaved L                               */
+#define RBH_GUI_LOCK     28 /* &guilock ACT                                  */
+#define RBH_SECURE       29 /* &secure ACT                                   */
+#define RBH_TUNE_TERM    30 /* &tunetapterm MS                               */
 
 /*
  * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a
@@ -62,5 +65,10 @@
 #define RBH_BACKLIGHT    0x83 /* &backlight ACT   -> LIGHT  tgt=BACKLIGHT        */
 #define RBH_LEDMATRIX    0x84 /* &ledmatrix ACT   -> LIGHT  tgt=PER_KEY          */
 #define RBH_SOFTOFF      0x85 /* &softoff         -> SYSTEM act=SOFT_OFF         */
+#define RBH_EXTPOWER     0x86 /* &extpower        -> SYSTEM act=EXT_POWER_TOGGLE */
+#define RBH_CLEARSTORAGE 0x87 /* &cleareeprom     -> SYSTEM act=CLEAR_STORAGE    */
+#define RBH_DEBUG        0x88 /* &debug           -> SYSTEM act=DEBUG_TOGGLE     */
+#define RBH_NKRO         0x89 /* &nkro            -> SYSTEM act=NKRO_TOGGLE      */
+#define RBH_SWAPKEYS     0x8A /* &swapkeys        -> SYSTEM act=SWAP_KEYS        */
 
 #endif /* DT_BINDINGS_REMAPPR_BEHAVIOR_H_ */
