@@ -144,7 +144,14 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	case REMAPPR_BH_TO:
 	case REMAPPR_BH_TOGGLE_LAYER:
 	case REMAPPR_BH_STICKY_LAYER:
+	case REMAPPR_BH_LAYER_TAP_TOGGLE:
+	case REMAPPR_BH_TO_SAVED:
 		b.hold = t->p0; /* layer index */
+		break;
+	case REMAPPR_BH_LAYER_MOD:
+		/* &layermod L MODS: p0 = layer (raw), p1 = MODS (usage or mask). */
+		b.hold = t->p0;
+		b.tap = mods_param(t->p1);
 		break;
 	case REMAPPR_BH_STICKY_MOD:
 		b.hold = mods_param(t->p0);
@@ -210,7 +217,8 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		b.type = REMAPPR_BH_SYSTEM;
 		b.tap = REMAPPR_SYS_SOFT_OFF;
 		break;
-	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD / ALT_REPEAT: no params */
+	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD / ALT_REPEAT / LAYER_LOCK:
+		  * no params */
 		break;
 	}
 

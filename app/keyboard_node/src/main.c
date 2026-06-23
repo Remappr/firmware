@@ -1547,7 +1547,11 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 		     RBH_OUTPUT == REMAPPR_BH_OUTPUT &&
 		     RBH_LIGHTING == REMAPPR_BH_LIGHTING &&
 		     RBH_KEY_MODS == REMAPPR_BH_KEY_MODS &&
-		     RBH_ALT_REPEAT == REMAPPR_BH_ALT_REPEAT,
+		     RBH_ALT_REPEAT == REMAPPR_BH_ALT_REPEAT &&
+		     RBH_LAYER_MOD == REMAPPR_BH_LAYER_MOD &&
+		     RBH_TAP_TOGGLE == REMAPPR_BH_LAYER_TAP_TOGGLE &&
+		     RBH_LAYER_LOCK == REMAPPR_BH_LAYER_LOCK &&
+		     RBH_TO_SAVED == REMAPPR_BH_TO_SAVED,
 	     "RBH_* (dt-bindings) must mirror enum remappr_behavior_type");
 
 /* §5.2-F/G/H + §5.5: the action VALUE mirrors (dt-bindings/remappr/actions.h)

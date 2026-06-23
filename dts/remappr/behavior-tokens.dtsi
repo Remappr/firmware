@@ -51,6 +51,12 @@
 			#action-cells = <0>;
 			bh-type = <RBH_ALT_REPEAT>;
 		};
+		/* &layerlock — pin the current top layer until re-pressed (§5.2-B). */
+		layerlock: layerlock {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_LAYER_LOCK>;
+		};
 
 		/* 1-param */
 		key: key {
@@ -77,6 +83,18 @@
 			compatible = "remappr,action-1";
 			#action-cells = <1>;
 			bh-type = <RBH_STICKY_LAYER>;
+		};
+		/* &taptoggle L — hold = momentary layer L; tap = toggle L (§5.2-B). */
+		taptoggle: taptoggle {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_TAP_TOGGLE>;
+		};
+		/* &setbasesaved L — set base layer L and persist it across reboot. */
+		setbasesaved: setbasesaved {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_TO_SAVED>;
 		};
 		stickymod: stickymod {
 			compatible = "remappr,action-1";
@@ -112,6 +130,12 @@
 			compatible = "remappr,action-2";
 			#action-cells = <2>;
 			bh-type = <RBH_MOD_TAP>;
+		};
+		/* &layermod L MODS — momentary layer L while held + MODS held (§5.2-B). */
+		layermod: layermod {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_LAYER_MOD>;
 		};
 		layertap: layertap {
 			compatible = "remappr,action-2";

@@ -146,6 +146,11 @@ struct remappr_lighting_event {
 typedef void (*remappr_lighting_cb)(void *user,
 				    const struct remappr_lighting_event *ev);
 
+/** Base-layer persist callback: invoked when a REMAPPR_BH_TO_SAVED behavior sets
+ *  the base layer, so the app can store it across reboots (§5.2-B). Optional —
+ *  the layer still switches without it. */
+typedef void (*remappr_base_persist_cb)(void *user, uint8_t base_layer);
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did. */
@@ -259,6 +264,10 @@ struct remappr_engine {
 	void                        *output_user;
 	remappr_lighting_cb          lighting_cb;
 	void                        *lighting_user;
+
+	/* Optional base-layer persist sink (REMAPPR_BH_TO_SAVED). */
+	remappr_base_persist_cb      base_persist_cb;
+	void                        *base_persist_user;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -390,6 +399,11 @@ void remappr_engine_set_output_cb(struct remappr_engine *e,
 /** Register the lighting sink for REMAPPR_BH_LIGHTING behaviors. Optional. */
 void remappr_engine_set_lighting_cb(struct remappr_engine *e,
 				    remappr_lighting_cb cb, void *user);
+
+/** Register the base-layer persist sink for REMAPPR_BH_TO_SAVED behaviors.
+ *  Optional: until set, &setbasesaved switches the base layer without persisting. */
+void remappr_engine_set_base_persist_cb(struct remappr_engine *e,
+					remappr_base_persist_cb cb, void *user);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats

@@ -41,6 +41,10 @@
 #define RBH_LEADER       21 /* &leader MS                                    */
 #define RBH_KEY_MODS     22 /* &mods MODS K                                  */
 #define RBH_ALT_REPEAT   23 /* &altrepeat                                    */
+#define RBH_LAYER_MOD    24 /* &layermod L MODS                              */
+#define RBH_TAP_TOGGLE   25 /* &taptoggle L                                  */
+#define RBH_LAYER_LOCK   26 /* &layerlock                                    */
+#define RBH_TO_SAVED     27 /* &setbasesaved L                               */
 
 /*
  * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a

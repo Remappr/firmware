@@ -215,10 +215,10 @@ subsystem); `[partial]` = exists but limited; `[TODO]` = name reserved, not buil
 | `&togglelayer L` | toggle layer L on/off | **have** (`BH_TOGGLE_LAYER`) |
 | `&layertap L K` | tap = K, hold = momentary L | **have** (`BH_LAYER_TAP`) |
 | `&stickylayer L` | next key fires on L (one-shot) | **have** (`BH_STICKY_LAYER`) |
-| `&layermod L MODS` | momentary L with MODS held | TODO |
-| `&taptoggle L` | momentary on hold, toggles after N taps | TODO |
-| `&setbasesaved L` | set base layer, persist across reboot | TODO |
-| `&layerlock` | pin the current top layer until re-pressed | TODO |
+| `&layermod L MODS` | momentary L with MODS held | **have** (`BH_LAYER_MOD`) |
+| `&taptoggle L` | tap = toggle L, hold = momentary L | **have** (`BH_LAYER_TAP_TOGGLE`; tap-count 1) |
+| `&setbasesaved L` | set base layer, persist across reboot | **have** (`BH_TO_SAVED` + persist cb) |
+| `&layerlock` | pin the current top layer until re-pressed | **have** (`BH_LAYER_LOCK`) |
 | `&autolayer …` | (pointer) temp layer while mouse active | TODO (pairs with §5.2-F) |
 
 #### C. Tap-hold & one-shot
