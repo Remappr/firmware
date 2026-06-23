@@ -11,6 +11,7 @@ target_sources(app PRIVATE
 	src/test_macro.c
 	src/test_toggle.c
 	src/test_key_repeat.c
+	src/test_chord.c
 	src/test_caps_word.c
 	src/test_auto_shift.c
 	src/test_key_overrides.c

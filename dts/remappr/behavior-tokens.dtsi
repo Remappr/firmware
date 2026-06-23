@@ -45,6 +45,12 @@
 			#action-cells = <0>;
 			bh-type = <RBH_CAPS_WORD>;
 		};
+		/* &altrepeat — emit the directional opposite of the last key (§5.2-D). */
+		altrepeat: altrepeat {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_ALT_REPEAT>;
+		};
 
 		/* 1-param */
 		key: key {
@@ -116,6 +122,12 @@
 			compatible = "remappr,action-2";
 			#action-cells = <2>;
 			bh-type = <RBH_AUTO_SHIFT>;
+		};
+		/* &mods MODS K — hold MODS while K is down (one-slot chord, §5.2-A). */
+		mods: mods {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_KEY_MODS>;
 		};
 		/* &mouse OP CODE — param0 = enum remappr_mouse_op (RMS_*),
 		 * param1 = button (RMB_*) for RMS_KEY or direction (RMD_*) for

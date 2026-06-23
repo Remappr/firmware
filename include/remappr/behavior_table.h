@@ -61,6 +61,8 @@ enum remappr_behavior_type {
 	REMAPPR_BH_LIGHTING,    /* lighting verb: `tap`=action, `hold`=target (§44.3) */
 	REMAPPR_BH_AUTO_SHIFT,  /* tap-hold: tap=usage, hold past term => mods+usage */
 	REMAPPR_BH_LEADER,      /* open a leader sequence; tap=per-key window ms (§43.5) */
+	REMAPPR_BH_KEY_MODS,    /* hold `hold` mods while `tap` is down (chord, §5.2-A) */
+	REMAPPR_BH_ALT_REPEAT,  /* emit the directional opposite of the last key (§5.2-D) */
 };
 
 /** System actions for REMAPPR_BH_SYSTEM (carried in the behavior's `tap`).
@@ -218,6 +220,13 @@ enum remappr_th_flavor {
  *                         default_tapping_term_ms). On press it opens a leader
  *                         sequence; the following keys' usages are matched
  *                         against keymap->leaders[] (§43.5).
+ *   KEY_MODS           -> tap = HID usage, hold = modifier mask. On press emits
+ *                         mods+usage in one report, both owned by the position
+ *                         so its release retracts them (one-slot chord).
+ *   ALT_REPEAT         -> no fields. Emits the directional opposite of the last
+ *                         emitted key (Left<->Right, Up<->Down, PgUp<->PgDn,
+ *                         Home<->End, Backspace<->Delete) with the mods that were
+ *                         live alongside it; a no-op when the key has no pair.
  */
 struct remappr_behavior {
 	uint8_t  type;    /* enum remappr_behavior_type   */
