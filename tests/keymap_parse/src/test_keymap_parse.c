@@ -343,4 +343,72 @@ ZTEST(keymap_parse, test_build_and_fill_composites)
 	zassert_equal(ucell.sub_index, 0xAB);
 }
 
+/* ---- Pointer / lighting / output / positional-hold (§5.2-F/G/H, §28) ----- */
+
+ZTEST(keymap_parse, test_map_output)
+{
+	/* &output: tap = route/verb, hold = profile (0 when action-1). */
+	struct remappr_act_tok t = {.type = REMAPPR_BH_OUTPUT,
+				    .p0 = REMAPPR_OUT_BLE, .p1 = 2};
+	struct remappr_behavior b = remappr_map_action(&t);
+
+	zassert_equal(b.type, REMAPPR_BH_OUTPUT);
+	zassert_equal(b.tap, REMAPPR_OUT_BLE);
+	zassert_equal(b.hold, 2);
+}
+
+ZTEST(keymap_parse, test_map_mouse)
+{
+	/* &mouse: tap = op, hold = button/direction code. */
+	struct remappr_act_tok t = {.type = REMAPPR_BH_MOUSE,
+				    .p0 = REMAPPR_MOUSE_MOVE,
+				    .p1 = REMAPPR_MDIR_LEFT};
+	struct remappr_behavior b = remappr_map_action(&t);
+
+	zassert_equal(b.tap, REMAPPR_MOUSE_MOVE);
+	zassert_equal(b.hold, REMAPPR_MDIR_LEFT);
+}
+
+ZTEST(keymap_parse, test_map_lighting)
+{
+	/* &light packs action/target in tap/hold and hue/sat/val in the tuning
+	 * fields, which the engine reads back as the lighting event's HSV. */
+	struct remappr_act_tok t = {.type = REMAPPR_BH_LIGHTING,
+				    .p0 = REMAPPR_LIGHT_COLOR,
+				    .p1 = REMAPPR_LIGHT_PER_KEY,
+				    .term_ms = 200, .quick_tap_ms = 255,
+				    .prior_idle_ms = 128};
+	struct remappr_behavior b = remappr_map_action(&t);
+
+	zassert_equal(b.tap, REMAPPR_LIGHT_COLOR);
+	zassert_equal(b.hold, REMAPPR_LIGHT_PER_KEY);
+	zassert_equal(b.tapping_term_ms, 200);       /* hue */
+	zassert_equal(b.quick_tap_ms, 255);          /* sat */
+	zassert_equal(b.require_prior_idle_ms, 128); /* val */
+}
+
+ZTEST(keymap_parse, test_map_positional_hold)
+{
+	/* Positional-hold (§28): the trigger list borrows the caller's storage and
+	 * rides onto the cell verbatim; the engine reads it on tap-hold types. */
+	static const uint16_t trig[] = {3, 7, 11};
+	struct remappr_act_tok t = {.type = REMAPPR_BH_MOD_TAP,
+				    .p0 = RK_LSHIFT, .p1 = RK_A,
+				    .trigger_positions = trig,
+				    .num_trigger_positions = 3};
+	struct remappr_behavior b = remappr_map_action(&t);
+
+	zassert_equal(b.num_trigger_positions, 3);
+	zassert_equal_ptr(b.trigger_positions, trig);
+	zassert_equal(b.trigger_positions[1], 7);
+
+	/* Absent list => NULL / 0 (every key counts). */
+	struct remappr_act_tok plain = {.type = REMAPPR_BH_MOD_TAP,
+					.p0 = RK_LSHIFT, .p1 = RK_A};
+	struct remappr_behavior pb = remappr_map_action(&plain);
+
+	zassert_is_null(pb.trigger_positions);
+	zassert_equal(pb.num_trigger_positions, 0);
+}
+
 ZTEST_SUITE(keymap_parse, NULL, NULL, NULL, NULL, NULL);

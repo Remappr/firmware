@@ -55,6 +55,7 @@ static bool kb_safe_mode;
 #include <zephyr/sys/byteorder.h>
 #include <dt-bindings/remappr/layout.h>   /* REMAPPR_PLACE_* token discriminators */
 #include <dt-bindings/remappr/behavior.h> /* RBH_* action behavior-type mirrors */
+#include <dt-bindings/remappr/actions.h>  /* RO_ RMS_ RL_ RMAC_ value mirrors */
 #include <remappr/keymap_parse.h>         /* pure parser: layout/actions/composites */
 
 /* Onboard link-status LED, mirroring the dongle (app/dongle/src/led.c): a
@@ -1541,14 +1542,47 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 		     RBH_CAPS_WORD == REMAPPR_BH_CAPS_WORD &&
 		     RBH_SYSTEM == REMAPPR_BH_SYSTEM &&
 		     RBH_AUTO_SHIFT == REMAPPR_BH_AUTO_SHIFT &&
-		     RBH_LEADER == REMAPPR_BH_LEADER,
+		     RBH_LEADER == REMAPPR_BH_LEADER &&
+		     RBH_MOUSE == REMAPPR_BH_MOUSE &&
+		     RBH_OUTPUT == REMAPPR_BH_OUTPUT &&
+		     RBH_LIGHTING == REMAPPR_BH_LIGHTING,
 	     "RBH_* (dt-bindings) must mirror enum remappr_behavior_type");
+
+/* §5.2-F/G/H + §5.5: the action VALUE mirrors (dt-bindings/remappr/actions.h)
+ * must equal their C enums so devicetree, the blob and the engine share one
+ * vocabulary (keymap-dsl §0.5). */
+BUILD_ASSERT(RO_USB == REMAPPR_OUT_USB && RO_BLE == REMAPPR_OUT_BLE &&
+		     RO_TOGGLE == REMAPPR_OUT_TOGGLE && RO_NONE == REMAPPR_OUT_NONE &&
+		     RO_BT_CLEAR == REMAPPR_OUT_BT_CLEAR &&
+		     RO_BT_NEXT == REMAPPR_OUT_BT_NEXT &&
+		     RO_BT_PREV == REMAPPR_OUT_BT_PREV &&
+		     RO_BT_DISCONNECT == REMAPPR_OUT_BT_DISCONNECT,
+	     "RO_* must mirror enum remappr_output_action");
+BUILD_ASSERT(RMS_KEY == REMAPPR_MOUSE_KEY && RMS_MOVE == REMAPPR_MOUSE_MOVE &&
+		     RMS_SCROLL == REMAPPR_MOUSE_SCROLL &&
+		     RMB_LEFT == REMAPPR_MBTN_LEFT && RMB_RIGHT == REMAPPR_MBTN_RIGHT &&
+		     RMB_MIDDLE == REMAPPR_MBTN_MIDDLE && RMB_MB4 == REMAPPR_MBTN_MB4 &&
+		     RMB_MB5 == REMAPPR_MBTN_MB5 &&
+		     RMD_UP == REMAPPR_MDIR_UP && RMD_DOWN == REMAPPR_MDIR_DOWN &&
+		     RMD_LEFT == REMAPPR_MDIR_LEFT && RMD_RIGHT == REMAPPR_MDIR_RIGHT,
+	     "RMS_/RMB_/RMD_ must mirror the mouse enums");
+BUILD_ASSERT(RL_TOGGLE == REMAPPR_LIGHT_TOGGLE && RL_COLOR == REMAPPR_LIGHT_COLOR &&
+		     RL_SET == REMAPPR_LIGHT_SET &&
+		     RLT_UNDERGLOW == REMAPPR_LIGHT_UNDERGLOW &&
+		     RLT_BACKLIGHT == REMAPPR_LIGHT_BACKLIGHT &&
+		     RLT_PER_KEY == REMAPPR_LIGHT_PER_KEY,
+	     "RL_/RLT_ must mirror the lighting enums");
+BUILD_ASSERT(RMAC_TAP == REMAPPR_MACRO_TAP && RMAC_PRESS == REMAPPR_MACRO_PRESS &&
+		     RMAC_RELEASE == REMAPPR_MACRO_RELEASE &&
+		     RMAC_WAIT == REMAPPR_MACRO_WAIT,
+	     "RMAC_* must mirror enum remappr_macro_op");
 
 #if KB_NUM_LAYER_NODES > 0
 
 /* Build one remappr_act_tok (lib/keymap_parse) from an action phandle: bh-type,
- * up to two params, optional tap-hold tuning (§5.6) and the DT_DEP_ORD that links
- * a composite reference (&macro_/&multitap_/&modswap_) to its built pool entry. */
+ * up to two params, optional tap-hold tuning (§5.6), positional-hold trigger list
+ * (§28) and the DT_DEP_ORD that links a composite reference
+ * (&macro_/&multitap_/&modswap_) to its built pool entry. */
 #define KB_ACT_TOK(node, prop, idx) { \
 	.type = (uint8_t)DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), bh_type), \
 	.p0 = COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param0), \
@@ -1562,6 +1596,14 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 		DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), prior_idle_ms, 0), \
 	.flavor = (uint8_t)DT_ENUM_IDX_OR(DT_PHANDLE_BY_IDX(node, prop, idx), \
 					  flavor, 0), \
+	.trigger_positions = COND_CODE_1( \
+		DT_NODE_HAS_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), \
+				 hold_trigger_key_positions), \
+		((const uint16_t[])DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), \
+					  hold_trigger_key_positions)), \
+		(NULL)), \
+	.num_trigger_positions = DT_PROP_LEN_OR( \
+		DT_PHANDLE_BY_IDX(node, prop, idx), hold_trigger_key_positions, 0), \
 	.ref_ord = DT_DEP_ORD(DT_PHANDLE_BY_IDX(node, prop, idx)), \
 },
 

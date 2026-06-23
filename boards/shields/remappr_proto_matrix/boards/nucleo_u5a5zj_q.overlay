@@ -34,7 +34,8 @@
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/dt-bindings/input/keymap.h>
 #include <dt-bindings/remappr/keys.h>
-#include <dt-bindings/remappr/layout.h> /* place + action tokens from the base overlay */
+#include <dt-bindings/remappr/layout.h>  /* place + action tokens from the base overlay */
+#include <dt-bindings/remappr/actions.h> /* RO_* output routes (keymap-dsl §5.2-H) */
 #include <zephyr/sys/util_macro.h>      /* FOR_EACH_IDX for REMAPPR_MATRIX_KEYMAP */
 #include <remappr/behavior-tokens.dtsi>
 
@@ -122,7 +123,9 @@
 		actions = <
 			&macro_hi &multitap_cx &modswap_dot
 			&modtap_fast RK_LSHIFT RK_A
-			&pass &pass &pass &pass &pass
+			&output RO_TOGGLE
+			&modtap_pos RK_LCTRL RK_S
+			&pass &pass &pass
 			&pass &pass &pass &pass &pass &pass
 		>;
 	};
@@ -157,5 +160,13 @@
 		bh-type = <RBH_MOD_TAP>;
 		term-ms = <150>;
 		flavor = "hold-preferred";
+	};
+	modtap_pos: modtap_pos {
+		compatible = "remappr,action-2";
+		#action-cells = <2>;
+		bh-type = <RBH_MOD_TAP>;
+		term-ms = <200>;
+		flavor = "balanced";
+		hold-trigger-key-positions = <0 1 2>;
 	};
 };

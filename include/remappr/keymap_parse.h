@@ -79,6 +79,10 @@ struct remappr_act_tok {
 	uint16_t prior_idle_ms;
 	uint8_t  flavor;
 	uint32_t ref_ord;
+	/* Positional-hold (§5.6/§28): when non-NULL, only these interrupting engine
+	 * positions count toward a hold. Borrowed pointer (caller-owned storage). */
+	const uint16_t *trigger_positions;
+	uint8_t         num_trigger_positions;
 };
 
 /* Map one action token to an engine cell per the §5.2 field semantics. A

@@ -229,8 +229,10 @@ subsystem); `[partial]` = exists but limited; `[TODO]` = name reserved, not buil
 | `&autoshift MODS K` | tap = K, hold past term = MODS+K | **have** (`BH_AUTO_SHIFT`) |
 | `&tunetapterm …` | live-tune the tap/hold threshold | TODO |
 
-Tap-hold tuning (term, flavor, quick-tap, prior-idle, positional-hold) lives on the
-behavior node, §5.6.
+Tap-hold tuning (term, flavor, quick-tap, prior-idle) lives on the behavior node,
+§5.6. **Positional-hold** is wired: add `hold-trigger-key-positions = <p…>` to a
+tap-hold node and only an interrupting key at one of those engine positions counts
+toward the hold (absent => every key counts). §28.
 
 #### D. Composite & text
 | action | does | status |
@@ -278,7 +280,7 @@ Physical pointing-device drivers (trackball/trackpad) are a separate hardware tr
 #### H. Output / connectivity
 | action | does | status |
 |---|---|---|
-| `&output ROUTE` | choose USB / BLE / 2.4 GHz | **have** (`BH_OUTPUT`) |
+| `&output ROUTE` | choose USB / BLE / 2.4 GHz | **have** (`BH_OUTPUT`; `&output RO_*` token §5.2) |
 | `&profile CMD` | select/clear a host profile slot | **have** (profile slots) |
 
 #### I. System / device

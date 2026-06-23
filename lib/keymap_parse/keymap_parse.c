@@ -158,6 +158,25 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		b.hold = t->p0; /* layer index */
 		b.tap = t->p1;  /* keycode */
 		break;
+	case REMAPPR_BH_OUTPUT:
+		/* &output: tap = route/verb (enum remappr_output_action),
+		 * hold = profile index (0 when unspecified). §5.2-H. */
+		b.tap = t->p0;
+		b.hold = t->p1;
+		break;
+	case REMAPPR_BH_MOUSE:
+		/* &mouse: tap = op (enum remappr_mouse_op),
+		 * hold = button/direction code. §5.2-F. */
+		b.tap = t->p0;
+		b.hold = t->p1;
+		break;
+	case REMAPPR_BH_LIGHTING:
+		/* &light: tap = action (enum remappr_lighting_action),
+		 * hold = target. hue/sat/val ride the tuning fields below, which the
+		 * engine reads back as the lighting event's HSV. §5.2-G. */
+		b.tap = t->p0;
+		b.hold = t->p1;
+		break;
 	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD: no params */
 		break;
 	}
@@ -168,6 +187,11 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	b.quick_tap_ms = t->quick_tap_ms;
 	b.require_prior_idle_ms = t->prior_idle_ms;
 	b.flavor = t->flavor;
+
+	/* Positional-hold (§5.6/§28): borrow the caller's position list. The engine
+	 * ignores it on behaviors that are not tap-hold. */
+	b.trigger_positions = t->trigger_positions;
+	b.num_trigger_positions = t->num_trigger_positions;
 	return b;
 }
 
