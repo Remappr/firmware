@@ -70,7 +70,7 @@ static const struct gpio_dt_spec status_led_link =
 #define HAVE_LINK_LED 1
 #endif
 
-#define LINK_BLINK_PERIOD_MS 500
+#define LINK_BLINK_PERIOD_MS CONFIG_REMAPPR_KB_LINK_BLINK_MS
 
 #ifdef HAVE_LINK_LED
 /* Runs in the timer ISR; remappr_radio_ready() is a tearing-free read and nRF

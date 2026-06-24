@@ -1,0 +1,38 @@
+# radio_coprocessor application configuration.
+#
+# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
+# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
+# module symbols exactly as the default root would.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_COPROC_CREDIT_INPUT_WINDOW
+	int "SPI-link INPUT credit window (frames per period)"
+	default 8
+	help
+	  How many INPUT-class frames the coprocessor lets the main MCU send each
+	  credit period. Input is superseded by newer state, so a small window is
+	  fine. Compile-time only.
+
+config REMAPPR_COPROC_CREDIT_CTRL_WINDOW
+	int "SPI-link CTRL credit window (frames per period)"
+	default 2
+	help
+	  How many CTRL-class frames per credit period. Control is rare and never
+	  dropped. Compile-time only.
+
+config REMAPPR_COPROC_CREDIT_PERIOD_MS
+	int "SPI-link credit refill period (ms)"
+	default 100
+	help
+	  How often the coprocessor refills the main MCU's send window.
+	  Compile-time only.
+
+config REMAPPR_COPROC_SPIS_STACK_SIZE
+	int "SPI-peripheral RX thread stack size (bytes)"
+	default 3072
+	help
+	  Stack for the coprocessor's SPI-peripheral receive thread (decodes
+	  inbound frames and dispatches them to the radio). Compile-time only.
+
+source "Kconfig.zephyr"

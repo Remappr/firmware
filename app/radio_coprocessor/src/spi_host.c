@@ -57,9 +57,9 @@ static const struct spi_config spis_cfg = {
 
 /* Periodic credit window advertised to the main MCU. Input is superseded by
  * newer state, so a small window is fine; control is rare and never dropped. */
-#define CREDIT_INPUT_WINDOW 8U
-#define CREDIT_CTRL_WINDOW  2U
-#define CREDIT_PERIOD_MS    100
+#define CREDIT_INPUT_WINDOW CONFIG_REMAPPR_COPROC_CREDIT_INPUT_WINDOW
+#define CREDIT_CTRL_WINDOW  CONFIG_REMAPPR_COPROC_CREDIT_CTRL_WINDOW
+#define CREDIT_PERIOD_MS    CONFIG_REMAPPR_COPROC_CREDIT_PERIOD_MS
 
 /* ---- outbound frame queue (coprocessor -> main) -------------------------------- */
 
@@ -257,7 +257,7 @@ static void spis_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(spis_stack, 3072);
+K_THREAD_STACK_DEFINE(spis_stack, CONFIG_REMAPPR_COPROC_SPIS_STACK_SIZE);
 static struct k_thread spis_thread;
 
 /* ---- status loop (link state + periodic credits) ------------------------------- */
