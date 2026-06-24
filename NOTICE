@@ -1,0 +1,44 @@
+Remappr Firmware
+Copyright 2026 The Remappr Authors
+
+This product includes software developed by The Remappr Authors and is
+licensed under the Apache License, Version 2.0 (see the LICENSE file).
+
+================================================================================
+Third-party components
+================================================================================
+
+This firmware is built on the Zephyr RTOS and the Nordic nRF Connect SDK (NCS)
+T2 west workspace. Those components are distributed under their own licenses;
+this NOTICE summarizes the attributions required when redistributing binaries.
+Authoritative license texts ship with each upstream module under its own
+repository (see west.yml for the pinned revisions).
+
+Zephyr RTOS
+  Copyright The Zephyr Project Contributors
+  Licensed under the Apache License, Version 2.0.
+  https://github.com/zephyrproject-rtos/zephyr
+
+nRF Connect SDK (sdk-nrf, sdk-nrfxlib, sdk-zephyr)
+  Copyright Nordic Semiconductor ASA
+  Portions licensed under the Apache License, Version 2.0; other portions
+  (including precompiled radio libraries such as ESB and the MPSL/SoftDevice
+  Controller binaries) are licensed under the Nordic 5-Clause License. Verify
+  the redistribution terms of any Nordic binary blobs before publishing built
+  images.
+  https://github.com/nrfconnect/sdk-nrf
+
+STM32 HAL (hal_stm32)
+  Copyright STMicroelectronics
+  Licensed under the BSD 3-Clause License.
+  https://github.com/zephyrproject-rtos/hal_stm32
+
+================================================================================
+Provenance
+================================================================================
+
+external-firmware (GPL) is used as a feature specification reference from public
+documentation ONLY; external-firmware source is never read or copied into Remappr code.
+external-firmware (MIT) may be read as a reference; code is never copied. See CONTRIBUTING.md
+for the binding clean-room rule and docs/plan §39 for the full provenance
+policy.
