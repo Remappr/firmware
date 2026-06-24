@@ -353,4 +353,29 @@ static inline void bb_actions_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* POSHOLD table (§28): bb_poshold_begin(count), then bb_poshold per entry, then
+ * bb_poshold_end. Per entry: u16 behavior_index, u8 num_positions, u8 pad,
+ * num_positions × u16 position. */
+static inline void bb_poshold_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_POSHOLD, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_poshold(struct bb *b, uint16_t behavior_index,
+			      const uint16_t *positions, uint8_t num_positions)
+{
+	bb_put16(b, behavior_index);
+	bb_put8(b, num_positions);
+	bb_put8(b, 0); /* pad */
+	for (uint8_t i = 0; i < num_positions; i++) {
+		bb_put16(b, positions[i]);
+	}
+}
+
+static inline void bb_poshold_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
 #endif /* REMAPPR_TEST_BLOB_BUILDER_H_ */

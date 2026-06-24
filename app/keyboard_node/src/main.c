@@ -519,6 +519,7 @@ static struct remappr_behavior cfg_behaviors[128];
 static struct remappr_behavior cfg_cells[256];
 static struct remappr_combo cfg_combos[32];
 static uint16_t cfg_combo_pos[128];
+static uint16_t cfg_trigger_pos[128];
 static struct remappr_behavior cfg_subs[64];
 static struct remappr_macro cfg_macros[32];
 static struct remappr_macro_step cfg_macro_steps[256];
@@ -534,6 +535,8 @@ static const struct remappr_config_pools cfg_pools = {
 	.combos = cfg_combos, .combos_cap = ARRAY_SIZE(cfg_combos),
 	.combo_positions = cfg_combo_pos,
 	.combo_positions_cap = ARRAY_SIZE(cfg_combo_pos),
+	.trigger_positions = cfg_trigger_pos,
+	.trigger_positions_cap = ARRAY_SIZE(cfg_trigger_pos),
 	.subs = cfg_subs, .subs_cap = ARRAY_SIZE(cfg_subs),
 	.macros = cfg_macros, .macros_cap = ARRAY_SIZE(cfg_macros),
 	.macro_steps = cfg_macro_steps,
