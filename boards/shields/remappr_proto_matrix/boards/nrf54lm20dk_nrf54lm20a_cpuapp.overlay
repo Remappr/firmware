@@ -10,6 +10,8 @@
  */
 
 &kbd_matrix {
+	/* Diodes conduct col -> row: drive the cols, sense the rows. */
+	diode-direction = "col2row";
 	row-gpios =
 		<&nordic_expansion_header 16 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
 		<&nordic_expansion_header 17 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
