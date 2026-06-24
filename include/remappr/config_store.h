@@ -149,6 +149,20 @@ int remappr_config_store_validate_staged(struct remappr_config_store *s);
 int remappr_config_store_rollback(struct remappr_config_store *s);
 
 /**
+ * Factory reset: erase both slots and reset the in-RAM bookkeeping to
+ * "no active config" (aborting any open staging session). The blob currently
+ * loaded in @p scratch and already applied by the engine is left running; the
+ * wipe takes effect on the next boot, where remappr_config_store_init() finds
+ * no valid slot (ERR_NO_ACTIVE) and the caller falls back to its built-in
+ * defaults. Backs the §5.2-I &cleareeprom / clear-storage system verb.
+ *
+ * @return REMAPPR_STORE_OK, or ERR_IO if a backend erase failed (the RAM state
+ *         is reset to no-active regardless, so a subsequent
+ *         remappr_config_store_has_active() reflects the wipe).
+ */
+int remappr_config_store_wipe(struct remappr_config_store *s);
+
+/**
  * Copy the first @p cap bytes of the in-progress staged blob's header into
  * @p out (GET_CONFIG_METADATA staged path, §7.6). Requires an open staging
  * session with at least @p cap bytes already written; otherwise nothing is read.
