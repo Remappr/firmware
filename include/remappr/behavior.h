@@ -191,6 +191,12 @@ typedef void (*remappr_peripheral_cb)(void *user,
  *  — media keys no-op until a callback is registered. */
 typedef void (*remappr_consumer_cb)(void *user, uint16_t usage);
 
+/** System-control callback: invoked on both edges of a REMAPPR_BH_SYS_CTRL
+ *  behavior — the Generic-Desktop System Control usage (power/sleep/wake) on
+ *  press and 0 on release (full-state, one usage at a time). The app submits it
+ *  on the USB/BLE system-control interface. Optional — no-op until set. */
+typedef void (*remappr_sysctrl_cb)(void *user, uint16_t usage);
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did. */
@@ -222,6 +228,11 @@ struct remappr_pos_state {
 	 * so its release can send the matching release (usage 0). */
 	bool     out_consumer;
 	uint16_t consumer_usage;
+
+	/* REMAPPR_BH_SYS_CTRL: this position is asserting a GD System Control
+	 * usage so its release can send the matching release (usage 0). */
+	bool     out_sysctrl;
+	uint16_t sysctrl_usage;
 };
 
 /** A single in-flight tap-hold decision (§28). One at a time; nested */
@@ -327,6 +338,10 @@ struct remappr_engine {
 	/* Optional consumer-control (media key) sink (REMAPPR_BH_CONSUMER). */
 	remappr_consumer_cb          consumer_cb;
 	void                        *consumer_user;
+
+	/* Optional system-control sink (REMAPPR_BH_SYS_CTRL: power/sleep/wake). */
+	remappr_sysctrl_cb           sysctrl_cb;
+	void                        *sysctrl_user;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -507,6 +522,10 @@ void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
 /** Register the consumer-control sink for REMAPPR_BH_CONSUMER behaviors. Optional. */
 void remappr_engine_set_consumer_cb(struct remappr_engine *e,
 				    remappr_consumer_cb cb, void *user);
+
+/** Register the system-control sink for REMAPPR_BH_SYS_CTRL behaviors. Optional. */
+void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
+				   remappr_sysctrl_cb cb, void *user);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats

@@ -198,6 +198,20 @@
 #define RC_WWW_REFRESH   0x0227 /* AC Refresh                                */
 #define RC_WWW_FAVORITES 0x022A /* AC Bookmarks                              */
 
+/* ---- &syscontrol argument: Generic Desktop (0x01) System Control usages ----
+ * Values ARE USB HID Generic-Desktop-page usage IDs (HUT 1.7 §4, the System
+ * Control collection, GD usage 0x80) — yet another namespace, distinct from the
+ * RK_* keyboard page, the RC_* consumer page AND the local RK_SYS_* device verbs
+ * (those are small enum values handled on-device, not sent to the host). Carried
+ * in the action's param0 and emitted on the system-control HID interface
+ * (full-state: usage on press, 0 on release). Never invent a value — add from
+ * the spec as boards need them (the interface's logical max already allows the
+ * rest of the 0x81..0xB7 System Control range without a descriptor change).
+ */
+#define RSC_POWER        0x0081 /* System Power Down                         */
+#define RSC_SLEEP        0x0082 /* System Sleep                              */
+#define RSC_WAKE         0x0083 /* System Wake Up                            */
+
 /*
  * TODO (filled incrementally as boards need them): International / NonUS keys
  * (0x32 NonUS#, 0x64 NonUS\, 0x87..0x8B Intl), Lang1..Lang9 (0x90..0x98), the

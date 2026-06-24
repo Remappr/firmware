@@ -87,6 +87,17 @@ bool remappr_hid_nkro_enabled(void);
  */
 int remappr_hid_consumer(uint16_t usage);
 
+/**
+ * Submit a Generic-Desktop System Control usage (power/sleep/wake) on the
+ * system-control interface: the usage on press, 0 on release (full-state, one
+ * usage at a time). Backs the &syscontrol behavior. Distinct from the on-device
+ * device verbs (those never reach the host).
+ *
+ * @return 0 on success, -EAGAIN if the interface is not ready, -ENODEV if the
+ *         board declares no system-control interface, else a USB-stack errno.
+ */
+int remappr_hid_sysctrl(uint16_t usage);
+
 #ifdef __cplusplus
 }
 #endif

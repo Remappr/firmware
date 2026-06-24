@@ -55,6 +55,7 @@
 #define RBH_MACRO_PLAY   35 /* &playmacro N                                  */
 #define RBH_PERIPHERAL   36 /* (engine type backing the §5.2-J device verbs) */
 #define RBH_CONSUMER     37 /* &consumer RC_*  — Consumer-page media key      */
+#define RBH_SYS_CTRL     38 /* &syscontrol RSC_* — GD System Control (power)  */
 
 /*
  * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a

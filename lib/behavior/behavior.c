@@ -208,6 +208,13 @@ static void release_pos_output(struct remappr_engine *e, uint16_t pos)
 		ps->out_consumer = false;
 		ps->consumer_usage = 0U;
 	}
+	if (ps->out_sysctrl) {
+		if (e->sysctrl_cb != NULL) {
+			e->sysctrl_cb(e->sysctrl_user, 0U); /* release */
+		}
+		ps->out_sysctrl = false;
+		ps->sysctrl_usage = 0U;
+	}
 	ps->has_output = false;
 
 	/* One-shot modifier: clear once the key that consumed it releases. */
@@ -1287,6 +1294,18 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 			e->consumer_cb(e->consumer_user, bh->tap);
 		}
 		break;
+	case REMAPPR_BH_SYS_CTRL:
+		/* GD System Control (power/sleep/wake). Two-edge like
+		 * REMAPPR_BH_CONSUMER: assert the usage now, release (usage 0)
+		 * fires from the release path when this position lifts. */
+		consume_sticky_layer(e);
+		ps->sysctrl_usage = bh->tap;
+		ps->out_sysctrl = true;
+		ps->has_output = true;
+		if (e->sysctrl_cb != NULL) {
+			e->sysctrl_cb(e->sysctrl_user, bh->tap);
+		}
+		break;
 	case REMAPPR_BH_MOD_MORPH: {
 		/* `hold` = trigger mod mask; morph iff all those mods are held.
 		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
@@ -1974,6 +1993,13 @@ void remappr_engine_set_consumer_cb(struct remappr_engine *e,
 {
 	e->consumer_cb = cb;
 	e->consumer_user = user;
+}
+
+void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
+				   remappr_sysctrl_cb cb, void *user)
+{
+	e->sysctrl_cb = cb;
+	e->sysctrl_user = user;
 }
 
 int remappr_engine_post(struct remappr_engine *e,

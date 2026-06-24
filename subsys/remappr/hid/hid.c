@@ -84,6 +84,32 @@ static const struct device *consumer_dev;
 static atomic_t consumer_ready;
 #endif /* hid_consumer */
 
+#if DT_NODE_EXISTS(DT_NODELABEL(hid_sysctrl))
+#define REMAPPR_HID_HAVE_SYSCTRL 1
+
+/* System control (§5.2 power/sleep/wake): one 16-bit array slot carrying the
+ * active Generic-Desktop System Control usage (0 = released). Input-only; no boot
+ * protocol. Identical in layout to the dongle's system interface so a node and
+ * the dongle agree. */
+static const uint8_t sysctrl_report_desc[] = {
+	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
+	HID_USAGE(0x80), /* System Control */
+	HID_COLLECTION(HID_COLLECTION_APPLICATION),
+		HID_LOGICAL_MIN8(0),
+		HID_LOGICAL_MAX16(0xB7, 0x00),
+		HID_USAGE_MIN8(0),
+		HID_USAGE_MAX16(0xB7, 0x00),
+		HID_REPORT_SIZE(16),
+		HID_REPORT_COUNT(1),
+		HID_INPUT(0x00), /* Data,Array,Abs */
+	HID_END_COLLECTION,
+};
+
+UDC_STATIC_BUF_DEFINE(sysctrl_buf, 2);
+static const struct device *sysctrl_dev;
+static atomic_t sysctrl_ready;
+#endif /* hid_sysctrl */
+
 static const struct device *hid_dev;
 static struct usbd_context *usbd_ctx;
 static atomic_t iface_ready;
@@ -190,6 +216,24 @@ static struct hid_device_ops consumer_ops = {
 };
 #endif /* REMAPPR_HID_HAVE_CONSUMER */
 
+#if defined(REMAPPR_HID_HAVE_SYSCTRL)
+static void sysctrl_iface_ready(const struct device *dev, const bool ready)
+{
+	ARG_UNUSED(dev);
+	atomic_set(&sysctrl_ready, ready ? 1 : 0);
+}
+
+/* Input-only interface: reuse the harmless keyboard report/idle stubs; it has no
+ * boot protocol so set_protocol is never targeted at it. */
+static struct hid_device_ops sysctrl_ops = {
+	.iface_ready = sysctrl_iface_ready,
+	.get_report = kbd_get_report,
+	.set_report = kbd_set_report,
+	.set_idle = kbd_set_idle,
+	.get_idle = kbd_get_idle,
+};
+#endif /* REMAPPR_HID_HAVE_SYSCTRL */
+
 static void usbd_msg_cb(struct usbd_context *const ctx,
 			const struct usbd_msg *const msg)
 {
@@ -275,6 +319,22 @@ int remappr_hid_consumer(uint16_t usage)
 #endif
 }
 
+int remappr_hid_sysctrl(uint16_t usage)
+{
+#if defined(REMAPPR_HID_HAVE_SYSCTRL)
+	if (atomic_get(&sysctrl_ready) == 0) {
+		return -EAGAIN;
+	}
+
+	/* Full-state: `usage` on press, 0 on release (one usage at a time). */
+	sys_put_le16(usage, sysctrl_buf);
+	return hid_device_submit_report(sysctrl_dev, 2U, sysctrl_buf);
+#else
+	ARG_UNUSED(usage);
+	return -ENODEV; /* board declares no system-control interface */
+#endif
+}
+
 int remappr_hid_init(void)
 {
 	int err;
@@ -309,6 +369,22 @@ int remappr_hid_init(void)
 		return err;
 	}
 #endif /* REMAPPR_HID_HAVE_CONSUMER */
+
+#if defined(REMAPPR_HID_HAVE_SYSCTRL)
+	/* Register the system-control interface on the same usbd device, before
+	 * it is enabled below (the shared core enumerates every registered HID). */
+	sysctrl_dev = DEVICE_DT_GET(DT_NODELABEL(hid_sysctrl));
+	if (!device_is_ready(sysctrl_dev)) {
+		LOG_ERR("System-control HID device not ready");
+		return -ENODEV;
+	}
+	err = hid_device_register(sysctrl_dev, sysctrl_report_desc,
+				  sizeof(sysctrl_report_desc), &sysctrl_ops);
+	if (err) {
+		LOG_ERR("Failed to register system-control HID (%d)", err);
+		return err;
+	}
+#endif /* REMAPPR_HID_HAVE_SYSCTRL */
 
 	usbd_ctx = remappr_usbd_init_device(usbd_msg_cb);
 	if (usbd_ctx == NULL) {
