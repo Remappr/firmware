@@ -62,6 +62,9 @@ static const struct device *hid_dev;
 static struct usbd_context *usbd_ctx;
 static atomic_t iface_ready;
 static atomic_t protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
+/* N-key rollover on by default; the &nkro verb (§5.2-I) clears this to bound
+ * the report path to 6 keys (6KRO-compatibility) without changing the format. */
+static atomic_t nkro_enabled = ATOMIC_INIT(1);
 
 /* Keyboard state, owned by the caller's thread (single writer). */
 static struct remappr_kbd_state kbd_state;
@@ -178,6 +181,17 @@ void remappr_hid_set_modifiers(uint8_t modifiers)
 	remappr_kbd_set_modifiers(&kbd_state, modifiers);
 }
 
+void remappr_hid_set_nkro(bool enabled)
+{
+	atomic_set(&nkro_enabled, enabled ? 1 : 0);
+	LOG_INF("NKRO %s", enabled ? "enabled" : "disabled (6KRO compat)");
+}
+
+bool remappr_hid_nkro_enabled(void)
+{
+	return atomic_get(&nkro_enabled) != 0;
+}
+
 int remappr_hid_submit(void)
 {
 	size_t len;
@@ -189,7 +203,13 @@ int remappr_hid_submit(void)
 	if (atomic_get(&protocol) == HID_PROTOCOL_BOOT) {
 		len = remappr_kbd_build_boot(&kbd_state, report_buf);
 	} else {
-		len = remappr_kbd_build_nkro(&kbd_state, report_buf);
+		/* Report protocol: full NKRO unless 6KRO-compat mode bounds it. */
+		unsigned int max_keys = atomic_get(&nkro_enabled)
+						? 0U
+						: REMAPPR_KBD_BOOT_SLOTS;
+
+		len = remappr_kbd_build_nkro_limited(&kbd_state, report_buf,
+						     max_keys);
 	}
 
 	return hid_device_submit_report(hid_dev, len, report_buf);

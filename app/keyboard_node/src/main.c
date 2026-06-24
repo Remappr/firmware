@@ -1234,12 +1234,61 @@ static uint32_t now_us(void)
  */
 
 #include <zephyr/sys/reboot.h>
+#include <zephyr/logging/log_ctrl.h> /* runtime log level for the &debug verb */
 #if defined(CONFIG_POWEROFF)
 #include <zephyr/sys/poweroff.h>
 #endif
 #if defined(CONFIG_RETENTION_BOOT_MODE)
 #include <zephyr/retention/bootmode.h>
 #endif
+
+/* §5.2-I &extpower: toggle a board-declared peripheral-power rail. The GPIO is
+ * config-driven — a devicetree node labelled `ext_power` with a `gpios` phandle,
+ * per the universal-config mandate (no hardcoded pins). Boards with no switched
+ * rail omit the node and the verb is a logged no-op. */
+#if DT_NODE_EXISTS(DT_NODELABEL(ext_power)) &&                                  \
+	DT_NODE_HAS_PROP(DT_NODELABEL(ext_power), gpios)
+#define KB_HAVE_EXT_POWER 1
+static const struct gpio_dt_spec kb_ext_power =
+	GPIO_DT_SPEC_GET(DT_NODELABEL(ext_power), gpios);
+static bool kb_ext_power_on;
+#endif
+
+/* Configure the peripheral-power rail as an output driven ON, so peripherals
+ * power up at boot. No-op where the board declares no rail. */
+static void extpower_init(void)
+{
+#if defined(KB_HAVE_EXT_POWER)
+	if (!gpio_is_ready_dt(&kb_ext_power)) {
+		LOG_WRN("ext-power GPIO not ready");
+		return;
+	}
+	if (gpio_pin_configure_dt(&kb_ext_power, GPIO_OUTPUT_ACTIVE) == 0) {
+		kb_ext_power_on = true;
+	}
+#endif
+}
+
+/* §5.2-I &debug: flip verbose logging at runtime. The level change needs
+ * CONFIG_LOG_RUNTIME_FILTERING (off by default to save RAM); the flag is tracked
+ * regardless so a build that opts in — or future tooling — can read it. */
+static atomic_t kb_debug_on;
+
+static void engine_debug_toggle(void)
+{
+	bool on = atomic_get(&kb_debug_on) == 0;
+
+	atomic_set(&kb_debug_on, on ? 1 : 0);
+#if defined(CONFIG_LOG_RUNTIME_FILTERING)
+	uint32_t n = log_src_cnt_get(Z_LOG_LOCAL_DOMAIN_ID);
+
+	for (uint32_t i = 0; i < n; i++) {
+		(void)log_filter_set(NULL, Z_LOG_LOCAL_DOMAIN_ID, (int16_t)i,
+				     on ? LOG_LEVEL_DBG : LOG_LEVEL_INF);
+	}
+#endif
+	LOG_INF("Debug logging %s", on ? "on" : "off");
+}
 
 /* REMAPPR_BH_SYSTEM: reset / bootloader / soft-off. */
 static void engine_system_action(void *user, enum remappr_system_action action)
@@ -1269,19 +1318,41 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 	/* §5.2-I device verbs — dispatched here; the platform op is board-specific
 	 * and wired incrementally (the behavior + callback path is complete). */
 	case REMAPPR_SYS_EXT_POWER_TOGGLE:
-		LOG_INF("System behavior: ext-power toggle (TODO: drive VCC GPIO)");
+#if defined(KB_HAVE_EXT_POWER)
+		kb_ext_power_on = !kb_ext_power_on;
+		(void)gpio_pin_set_dt(&kb_ext_power, kb_ext_power_on ? 1 : 0);
+		LOG_INF("System behavior: ext-power -> %s",
+			kb_ext_power_on ? "on" : "off");
+#else
+		LOG_INF("System behavior: ext-power toggle — no ext_power rail "
+			"in devicetree; no-op");
+#endif
 		break;
-	case REMAPPR_SYS_CLEAR_STORAGE:
-		LOG_INF("System behavior: clear storage (TODO: wipe config store)");
+	case REMAPPR_SYS_CLEAR_STORAGE: {
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+		int rc = remappr_config_store_wipe(&cfg_store);
+
+		LOG_INF("System behavior: clear storage (%s; built-in defaults "
+			"apply on next boot)",
+			rc == REMAPPR_STORE_OK ? "ok" : "io-error");
+#else
+		LOG_INF("System behavior: clear storage — no persistent store; "
+			"no-op");
+#endif
 		break;
+	}
 	case REMAPPR_SYS_DEBUG_TOGGLE:
-		LOG_INF("System behavior: debug toggle");
+		engine_debug_toggle();
 		break;
 	case REMAPPR_SYS_NKRO_TOGGLE:
-		LOG_INF("System behavior: NKRO toggle (TODO: flip report mode)");
+		remappr_hid_set_nkro(!remappr_hid_nkro_enabled());
 		break;
 	case REMAPPR_SYS_SWAP_KEYS:
-		LOG_INF("System behavior: swap keys (TODO: apply swap table)");
+		/* Runtime key-position swaps need an app-provided swap table in
+		 * the config blob (not yet emitted by the compiler); surfaced,
+		 * not silently dropped. */
+		LOG_INF("System behavior: swap keys — no swap table in config; "
+			"no-op");
 		break;
 	default:
 		break;
@@ -2124,6 +2195,10 @@ static int kb_start_transports(void)
 #if defined(REMAPPR_HAVE_CONTROL)
 	control_setup();
 #endif
+
+	/* Bring the board's switched peripheral rail up before anything that may
+	 * sit behind it (no-op where the board declares no ext_power node). */
+	extpower_init();
 
 	int err = remappr_hid_init();
 

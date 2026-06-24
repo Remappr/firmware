@@ -187,4 +187,44 @@ ZTEST(config_store, test_corrupt_active_falls_back)
 	zassert_equal(s2.active_version, 5);
 }
 
+ZTEST(config_store, test_wipe_clears_both_slots)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	(void)push(5);
+	(void)push(6);
+	zassert_true(remappr_config_store_has_active(&store));
+
+	/* Factory reset: no active config remains, in RAM and on the backend. */
+	zassert_equal(remappr_config_store_wipe(&store), REMAPPR_STORE_OK);
+	zassert_false(remappr_config_store_has_active(&store));
+	zassert_equal(remappr_config_store_active_index(&store), -1);
+
+	const uint8_t *buf;
+	size_t len;
+
+	zassert_equal(remappr_config_store_active(&store, &buf, &len),
+		      REMAPPR_STORE_ERR_NO_ACTIVE);
+
+	/* A fresh store over the same RAM finds nothing — the wipe hit flash. */
+	struct remappr_config_store s2;
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_ERR_NO_ACTIVE);
+}
+
+ZTEST(config_store, test_wipe_then_reuse)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	(void)push(7);
+	zassert_equal(remappr_config_store_wipe(&store), REMAPPR_STORE_OK);
+
+	/* The store stays usable after a wipe: a first config commits again, and
+	 * the monotonic guard restarts from a clean slate (version 1 accepted). */
+	zassert_equal(push(1), REMAPPR_STORE_OK);
+	zassert_true(remappr_config_store_has_active(&store));
+	zassert_equal(store.active_version, 1);
+}
+
 ZTEST_SUITE(config_store, NULL, NULL, NULL, NULL, NULL);

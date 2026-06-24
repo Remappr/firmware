@@ -172,4 +172,73 @@ ZTEST(hid_report, test_out_of_range_ignored)
 		     "max usage not set");
 }
 
+ZTEST(hid_report, test_nkro_limited_zero_is_unbounded)
+{
+	struct remappr_kbd_state s;
+	uint8_t nkro[REMAPPR_KBD_NKRO_LEN];
+	uint8_t lim[REMAPPR_KBD_NKRO_LEN];
+	const uint8_t keys[] = {USAGE_A, USAGE_B, USAGE_C, USAGE_D,
+				USAGE_E, USAGE_F, USAGE_G};
+
+	remappr_kbd_reset(&s);
+	remappr_kbd_set_modifiers(&s, 0x11);
+	for (size_t i = 0; i < ARRAY_SIZE(keys); i++) {
+		remappr_kbd_set_key(&s, keys[i], true);
+	}
+
+	/* max_keys == 0 is byte-identical to the plain NKRO build. */
+	remappr_kbd_build_nkro(&s, nkro);
+	zassert_equal(remappr_kbd_build_nkro_limited(&s, lim, 0),
+		      REMAPPR_KBD_NKRO_LEN);
+	zassert_mem_equal(lim, nkro, REMAPPR_KBD_NKRO_LEN,
+			  "limited(0) differs from build_nkro");
+}
+
+ZTEST(hid_report, test_nkro_limited_caps_to_six)
+{
+	struct remappr_kbd_state s;
+	uint8_t lim[REMAPPR_KBD_NKRO_LEN];
+	/* 7 keys, in range 0x04..0x0A, so the 6 lowest usages survive. */
+	const uint8_t keep[] = {USAGE_A, USAGE_B, USAGE_C,
+				USAGE_D, USAGE_E, USAGE_F};
+
+	remappr_kbd_reset(&s);
+	remappr_kbd_set_modifiers(&s, 0x22);
+	remappr_kbd_set_key(&s, USAGE_G, true); /* highest code, dropped by cap */
+	for (size_t i = 0; i < ARRAY_SIZE(keep); i++) {
+		remappr_kbd_set_key(&s, keep[i], true);
+	}
+
+	zassert_equal(remappr_kbd_build_nkro_limited(&s, lim,
+						     REMAPPR_KBD_BOOT_SLOTS),
+		      REMAPPR_KBD_NKRO_LEN);
+
+	/* Modifiers are always reported in full. */
+	zassert_equal(lim[0], 0x22, "modifiers dropped by the cap");
+
+	/* The six lowest usages survive; the seventh (highest) is dropped. */
+	for (size_t i = 0; i < ARRAY_SIZE(keep); i++) {
+		zassert_true(BIT_SET(&lim[1], keep[i]),
+			     "kept key 0x%02x missing under cap", keep[i]);
+	}
+	zassert_false(BIT_SET(&lim[1], USAGE_G),
+		      "7th key 0x%02x should be dropped by the 6KRO cap",
+		      USAGE_G);
+}
+
+ZTEST(hid_report, test_nkro_limited_under_cap_unchanged)
+{
+	struct remappr_kbd_state s;
+	uint8_t lim[REMAPPR_KBD_NKRO_LEN];
+
+	remappr_kbd_reset(&s);
+	remappr_kbd_set_key(&s, USAGE_A, true);
+	remappr_kbd_set_key(&s, USAGE_C, true);
+
+	/* Two keys, cap of six: both present, nothing dropped. */
+	remappr_kbd_build_nkro_limited(&s, lim, REMAPPR_KBD_BOOT_SLOTS);
+	zassert_true(BIT_SET(&lim[1], USAGE_A), "A dropped below the cap");
+	zassert_true(BIT_SET(&lim[1], USAGE_C), "C dropped below the cap");
+}
+
 ZTEST_SUITE(hid_report, NULL, NULL, NULL, NULL, NULL);

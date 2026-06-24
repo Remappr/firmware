@@ -72,6 +72,21 @@ size_t remappr_kbd_build_boot(const struct remappr_kbd_state *state,
 size_t remappr_kbd_build_nkro(const struct remappr_kbd_state *state,
 			      uint8_t *out);
 
+/**
+ * Serialize the NKRO report, but keep at most @p max_keys held usages (lowest
+ * usage codes first); any beyond the limit are dropped from the bitmap. The
+ * report format is unchanged — only the number of simultaneous keys is bounded.
+ * @p max_keys == 0 means no limit (identical to remappr_kbd_build_nkro).
+ *
+ * Backs the runtime "6KRO compatibility" mode (REMAPPR_KBD_BOOT_SLOTS) for
+ * hosts that misbehave with full N-key rollover while still negotiating the
+ * report protocol. Modifiers are always reported in full.
+ *
+ * @return number of bytes written (REMAPPR_KBD_NKRO_LEN).
+ */
+size_t remappr_kbd_build_nkro_limited(const struct remappr_kbd_state *state,
+				      uint8_t *out, unsigned int max_keys);
+
 #ifdef __cplusplus
 }
 #endif

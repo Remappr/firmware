@@ -236,3 +236,28 @@ int remappr_config_store_rollback(struct remappr_config_store *s)
 	}
 	return REMAPPR_STORE_OK;
 }
+
+int remappr_config_store_wipe(struct remappr_config_store *s)
+{
+	int rc = REMAPPR_STORE_OK;
+
+	/* Erase every slot so neither validates at the next boot. Keep going on
+	 * an error so a single bad slot can't strand the other one half-erased;
+	 * report the first failure. */
+	for (uint8_t slot = 0; slot < REMAPPR_CONFIG_SLOTS; slot++) {
+		if (s->be->erase(s->be->ctx, slot) != 0) {
+			rc = REMAPPR_STORE_ERR_IO;
+		}
+	}
+
+	/* Drop to "no active config", matching a fresh remappr_config_store_init()
+	 * over erased flash. The old blob may linger in scratch, but active_slot < 0
+	 * gates remappr_config_store_active() / _has_active() so it is unreachable. */
+	s->active_slot = -1;
+	s->active_version = 0;
+	s->active_len = 0;
+	s->stage_slot = -1;
+	s->stage_off = 0;
+	s->staging = false;
+	return rc;
+}

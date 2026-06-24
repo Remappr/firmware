@@ -65,6 +65,18 @@ void remappr_hid_set_modifiers(uint8_t modifiers);
  */
 int remappr_hid_submit(void);
 
+/**
+ * Enable or disable N-key rollover. NKRO is the default; when disabled the
+ * report path keeps at most 6 simultaneous keys (6KRO-compatibility mode) for
+ * hosts that misbehave with full rollover. The HID report format and descriptor
+ * are unchanged either way — only the number of concurrent keys is bounded.
+ * Backs the &nkro / NKRO-toggle system verb (§5.2-I).
+ */
+void remappr_hid_set_nkro(bool enabled);
+
+/** @return true if N-key rollover is enabled (the default), false in 6KRO mode. */
+bool remappr_hid_nkro_enabled(void);
+
 #ifdef __cplusplus
 }
 #endif
