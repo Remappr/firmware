@@ -58,10 +58,30 @@ extern "C" {
  * transmit PAIR_REQ to it, and the dongle broadcasts the sync beacon from it,
  * so every device — bonded or not — listens on this address between its own
  * slots. Bonded pipes 1..7 use a per-dongle base 1 + prefixes handed out in
- * PAIR_RSP (§17). Frozen wire constants.
+ * PAIR_RSP (§17).
+ *
+ * Config-driven RF identity (universal-config mandate): the value comes from
+ * CONFIG_REMAPPR_RADIO_PAIR_ADDR_{BASE,PREFIX} (lib/radio_proto/Kconfig), shared
+ * by the device PHY and the dongle hub so both ends agree. The literal fallbacks
+ * below — reproducing the original frozen wire constants byte-for-byte — apply
+ * only to builds without the radio Kconfig (e.g. native_sim codec tests).
  */
-#define REMAPPR_RADIO_PAIR_ADDR_BASE   {0x52, 0x4D, 0x50, 0x52} /* "RMPR" */
+#if defined(CONFIG_REMAPPR_RADIO_PAIR_ADDR_BASE)
+#define REMAPPR_RADIO_PAIR_ADDR_BASE_U32 CONFIG_REMAPPR_RADIO_PAIR_ADDR_BASE
+#else
+#define REMAPPR_RADIO_PAIR_ADDR_BASE_U32 0x524D5052U /* "RMPR" */
+#endif
+#define REMAPPR_RADIO_PAIR_ADDR_BASE                                            \
+	{(uint8_t)((REMAPPR_RADIO_PAIR_ADDR_BASE_U32 >> 24) & 0xFFU),           \
+	 (uint8_t)((REMAPPR_RADIO_PAIR_ADDR_BASE_U32 >> 16) & 0xFFU),           \
+	 (uint8_t)((REMAPPR_RADIO_PAIR_ADDR_BASE_U32 >> 8) & 0xFFU),            \
+	 (uint8_t)(REMAPPR_RADIO_PAIR_ADDR_BASE_U32 & 0xFFU)}
+
+#if defined(CONFIG_REMAPPR_RADIO_PAIR_ADDR_PREFIX)
+#define REMAPPR_RADIO_PAIR_ADDR_PREFIX ((uint8_t)CONFIG_REMAPPR_RADIO_PAIR_ADDR_PREFIX)
+#else
 #define REMAPPR_RADIO_PAIR_ADDR_PREFIX 0x70U
+#endif
 
 /** Device types a dongle accepts at pairing (§15). Frozen wire constants. */
 enum remappr_radio_device_type {

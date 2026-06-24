@@ -2,15 +2,17 @@
  * Remappr Firmware — keyboard_node entry point.
  *
  * M1: hand-wired matrix (remappr_proto_matrix shield) -> Zephyr input subsystem
- * -> fixed keymap -> USB keyboard. "It types."
+ * -> config-driven keymap -> USB keyboard. "It types."
  *
  * M2: the behavior engine (lib/behavior) now sits between the input callback
  * and the HID report builder. Raw key events are posted by physical position
  * into the engine; the engine applies the §28 pipeline (debounce, combos,
  * tap-hold, sticky, layers, keymap) and emits settled HID keyboard states,
- * which this file forwards to the HID interface. The default keymap below is a
- * plain pass-through (one KEY behavior per position) so M1 typing is preserved
- * until a runtime config blob arrives in M3.
+ * which this file forwards to the HID interface. The keymap is config-driven,
+ * not hardcoded: geometry + layers come from the board's `remappr,keymap`
+ * devicetree node (keymap-dsl, per-board overlay), and a stored RMBC config
+ * blob overrides them at boot (load_stored_config) — there is no fixed keymap
+ * baked into this file.
  *
  * On boards without the HID path (e.g. native_sim, which has no USB controller
  * and no shield), this compiles down to the boot log only — keeping the CI

@@ -36,6 +36,7 @@
 #include <remappr/control_usb.h>  /* host control transport */
 #endif
 
+#include <zephyr/devicetree.h>
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
@@ -136,11 +137,21 @@ static const struct remappr_tdma_config tdma_grid = {
  * channels spread across the band, interleaved so the initial 8-entry map
  * (the first 8) already spans it. remappr_chanmap swaps the bad ones out
  * at runtime either way.
+ *
+ * Config-driven per the universal-config mandate: the seed comes from the
+ * board's `remappr,radio-config` devicetree node (channel-seed). The literal
+ * fallback applies only to builds without that node (e.g. the native_sim CI
+ * smoke), and reproduces the historical seed byte-for-byte.
  */
+#define DONGLE_RADIO_NODE DT_NODELABEL(remappr_radio)
+#if DT_NODE_HAS_PROP(DONGLE_RADIO_NODE, channel_seed)
+static const uint8_t allowed_channels[] = DT_PROP(DONGLE_RADIO_NODE, channel_seed);
+#else
 static const uint8_t allowed_channels[] = {
 	4, 30, 54, 78, 8, 34, 58, 82,
 	12, 38, 62, 86, 16, 42, 66, 90,
 };
+#endif
 
 #define PAIR_WINDOW_MS CONFIG_REMAPPR_DONGLE_PAIR_WINDOW_MS /* §17 button-press TOFU window */
 
