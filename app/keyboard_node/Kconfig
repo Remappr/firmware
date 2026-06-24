@@ -16,4 +16,12 @@ config REMAPPR_KB_TICK_MS
 	  combos, macros). Lower = snappier deadlines at higher CPU cost; 5 ms
 	  tracks the matrix poll period. Compile-time only.
 
+config REMAPPR_KB_LINK_BLINK_MS
+	int "Link-status LED blink half-period (ms)"
+	default 500
+	help
+	  Toggle interval of the keyboard_node status LED while the wireless link
+	  is down (~1 Hz blink); the LED is forced solid once linked. Mirrors the
+	  dongle's REMAPPR_DONGLE_LINK_BLINK_MS. Compile-time only.
+
 source "Kconfig.zephyr"
