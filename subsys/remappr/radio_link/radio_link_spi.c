@@ -44,8 +44,11 @@ BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
 
 #define SPI_OP (SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER)
 
+/* No trailing delay arg: that macro parameter is deprecated. Zephyr reads any
+ * CS setup/hold delay from the DT node's spi-cs-*-delay-ns props, defaulting to
+ * 0 — identical to the old explicit 0, which no overlay overrode. */
 static const struct spi_dt_spec spi_bus =
-	SPI_DT_SPEC_GET(SPI_LINK_NODE, SPI_OP, 0);
+	SPI_DT_SPEC_GET(SPI_LINK_NODE, SPI_OP);
 static const struct gpio_dt_spec data_ready =
 	GPIO_DT_SPEC_GET(SPI_LINK_NODE, data_ready_gpios);
 static const struct gpio_dt_spec reset_line =

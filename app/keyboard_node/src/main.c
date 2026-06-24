@@ -709,9 +709,12 @@ static struct remappr_control_auth control_auth;
  * tear down a session another transport established. Each transport passes a
  * distinct sentinel token; while a session is active only its owner may drive a
  * new handshake. NULL = no owner (session idle), so any transport may claim it. */
-static const char ctrl_owner_usb_tag;
-static const char ctrl_owner_ble_tag;
-static const char ctrl_owner_radio_tag;
+/* __maybe_unused: a given build wires only the transports it has (e.g. a
+ * USB-only STM32 node never expands CTRL_OWNER_BLE/RADIO), so some tags are
+ * legitimately unreferenced — but all three must exist for the macros below. */
+static const char ctrl_owner_usb_tag __maybe_unused;
+static const char ctrl_owner_ble_tag __maybe_unused;
+static const char ctrl_owner_radio_tag __maybe_unused;
 #define CTRL_OWNER_USB (&ctrl_owner_usb_tag)
 #define CTRL_OWNER_BLE (&ctrl_owner_ble_tag)
 /* One token for all host-via-dongle control traffic (§6.4): a node reached
