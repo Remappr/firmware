@@ -1,0 +1,358 @@
+/*
+ * Dongle hub — §6.4 relay control-session ownership + the RUCP control relay
+ * (§6) and §5.9 node directory (LIST_NODES / GET_NODE_INFO / route decision).
+ * Pure logic over the bonded-pipe table; the app drains out->tx to the radio
+ * and moves host frames in/out — no radio/USB here. Split out of hub.c for
+ * navigability; the shared pipe predicate is hub_pipe_valid() in
+ * hub_internal.h. No file-scope state — everything lives in struct remappr_hub.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/dongle_hub.h>
+
+#include <string.h>
+
+#include "hub_internal.h"
+
+/* ---- §6.4 relay control-session ownership (defense-in-depth) --------------- */
+
+bool remappr_hub_frame_is_handshake(const uint8_t *req, size_t n)
+{
+	/* The relay only ever forwards UNIVERSAL frames: [0xE2][UCH:8][inner].
+	 * A §19 handshake is a plaintext inner AUTH_BEGIN/FINISH; the two sealed
+	 * universal forms put 0xE1 (not 0x60/0x61) at the inner offset, so they are
+	 * excluded for free (a handshake is what establishes the seal). */
+	if (req == NULL || n < 1U + REMAPPR_HUB_UCH_LEN + 1U) {
+		return false;
+	}
+	if (req[0] != REMAPPR_HUB_UNIVERSAL_TAG ||
+	    req[1] != REMAPPR_HUB_UCH_VERSION) {
+		return false;
+	}
+
+	uint8_t inner = req[1U + REMAPPR_HUB_UCH_LEN];
+
+	return inner == REMAPPR_HUB_CMD_AUTH_BEGIN ||
+	       inner == REMAPPR_HUB_CMD_AUTH_FINISH;
+}
+
+/* A §6.4 relay lease is live iff a real origin owns it and now_ms has not passed
+ * the deadline (wrap-safe signed compare). */
+static bool ctrl_owner_live(const struct remappr_hub_pipe *pp, uint32_t now_ms)
+{
+	return pp->ctrl_owner != REMAPPR_ORIGIN_NONE &&
+	       (int32_t)(now_ms - pp->ctrl_owner_deadline_ms) < 0;
+}
+
+bool remappr_hub_relay_handshake_blocks(const struct remappr_hub *hub,
+					uint8_t pipe, uint8_t origin,
+					bool is_handshake, uint32_t now_ms)
+{
+	if (hub == NULL || !is_handshake || !hub_pipe_valid(pipe)) {
+		return false;
+	}
+
+	const struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+
+	/* Block a handshake only when a DIFFERENT origin owns a live lease on this
+	 * node — an unclaimed pipe, an expired lease, or the owner re-handshaking
+	 * all pass. */
+	return ctrl_owner_live(pp, now_ms) && pp->ctrl_owner != origin;
+}
+
+void remappr_hub_relay_owner_after(struct remappr_hub *hub, uint8_t pipe,
+				   uint8_t origin, bool is_handshake,
+				   uint32_t now_ms)
+{
+	if (hub == NULL || !hub_pipe_valid(pipe) || origin == REMAPPR_ORIGIN_NONE) {
+		return;
+	}
+
+	struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+
+	/* A handshake from the owning/unclaimed/expired origin claims the node; a
+	 * non-handshake never claims (a foreign sealed verb just fails at the node
+	 * AEAD). The owner's own traffic refreshes the lease so it never lapses
+	 * mid-session. */
+	if (is_handshake && (!ctrl_owner_live(pp, now_ms) ||
+			     pp->ctrl_owner == origin)) {
+		pp->ctrl_owner = origin;
+	}
+	if (pp->ctrl_owner == origin) {
+		pp->ctrl_owner_deadline_ms = now_ms + REMAPPR_HUB_CTRL_OWNER_TTL_MS;
+	}
+}
+
+/* ==========================================================================
+ * RUCP control relay (§6) — pure logic; the app drains out->tx to the radio
+ * and moves host frames in/out. No radio/USB here.
+ * ========================================================================== */
+
+static uint16_t hub_rd16(const uint8_t *p)
+{
+	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static void hub_wr16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)(v & 0xFF);
+	p[1] = (uint8_t)(v >> 8);
+}
+
+int remappr_hub_set_short_id(struct remappr_hub *hub, uint8_t pipe,
+			     uint16_t short_id)
+{
+	if (hub == NULL || !hub_pipe_valid(pipe) || !hub->pipe[pipe].bonded) {
+		return REMAPPR_RP_EINVAL;
+	}
+	hub->pipe[pipe].short_id = short_id;
+	return REMAPPR_RP_OK;
+}
+
+int remappr_hub_short_id_to_pipe(const struct remappr_hub *hub, uint16_t short_id)
+{
+	if (hub == NULL || short_id == 0U) {
+		return REMAPPR_RP_EINVAL;
+	}
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
+		if (hub->pipe[p].bonded && hub->pipe[p].short_id == short_id) {
+			return (int)p;
+		}
+	}
+	return REMAPPR_RP_EINVAL;
+}
+
+int remappr_hub_tx_control(struct remappr_hub *hub, uint8_t pipe,
+			   const uint8_t *frame, size_t frame_len,
+			   struct remappr_hub_out *out)
+{
+	if (hub == NULL || frame == NULL || out == NULL || !hub_pipe_valid(pipe)) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+
+	if (!pp->bonded || !pp->session_up) {
+		return REMAPPR_RP_EINVAL; /* nothing to seal toward */
+	}
+	if (frame_len == 0U || frame_len > REMAPPR_RADIO_CTRL_MAX) {
+		return REMAPPR_RP_ETOOLONG; /* §6.2 CTRL payload cap */
+	}
+
+	memset(out, 0, sizeof(*out));
+
+	struct remappr_radio_view v;
+	/* The 0xE2 frame rides verbatim as the CTRL payload — no extra header (§6.2). */
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_CTRL, 0, frame, frame_len,
+				      out->tx, sizeof(out->tx), &v);
+
+	if (len < 0) {
+		return len;
+	}
+	/* Dongle session seals with direction = DONGLE automatically (role-keyed
+	 * nonce); the node opens it with peer = DONGLE. */
+	int rc = remappr_session_seal(&pp->session, REMAPPR_SESSION_CTRL, out->tx,
+				      (size_t)len, &v);
+
+	if (rc != REMAPPR_RC_OK) {
+		return rc;
+	}
+	out->tx_pipe = pipe;
+	out->tx_len = (uint8_t)len;
+	return REMAPPR_HUB_ACT_TX;
+}
+
+int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
+			    uint16_t target_node, uint8_t request_id,
+			    uint8_t ns, uint32_t now_ms)
+{
+	if (hub == NULL || target_node == 0U) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (request_id == REMAPPR_HUB_REQUEST_ID_NONE) {
+		return REMAPPR_RP_OK; /* fire-and-forget: never tabled (§10) */
+	}
+
+	int free_slot = -1;
+
+	for (size_t i = 0; i < REMAPPR_HUB_PENDING_MAX; i++) {
+		struct remappr_hub_pending *e = &hub->pending[i];
+
+		if (e->in_use && e->origin == origin &&
+		    e->target_node == target_node && e->request_id == request_id) {
+			/* Dedupe (a retransmit of the same request): refresh the
+			 * deadline + namespace, keep the one slot. */
+			e->ns = ns;
+			e->deadline_ms = now_ms + REMAPPR_HUB_RELAY_TIMEOUT_MS;
+			return REMAPPR_RP_OK;
+		}
+		if (!e->in_use && free_slot < 0) {
+			free_slot = (int)i;
+		}
+	}
+	if (free_slot < 0) {
+		return REMAPPR_RP_ENOSPC; /* caller synthesizes a host ERR_STATE */
+	}
+	hub->pending[free_slot] = (struct remappr_hub_pending){
+		.in_use = true,
+		.origin = origin,
+		.target_node = target_node,
+		.request_id = request_id,
+		.ns = ns,
+		.deadline_ms = now_ms + REMAPPR_HUB_RELAY_TIMEOUT_MS,
+	};
+	return REMAPPR_RP_OK;
+}
+
+int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
+			    size_t len, uint8_t pipe, uint8_t *out_origin)
+{
+	if (hub == NULL || frame == NULL || !hub_pipe_valid(pipe)) {
+		return REMAPPR_RP_EINVAL;
+	}
+	/* The reply is a 0xE2 relay frame; request_id is in the cleartext outer UCH.
+	 * target_node is taken authoritatively from the pipe's short-id (where the
+	 * reply physically arrived), so a reused request_id across nodes cannot
+	 * collide (§6.2 step 6). */
+	if (len < 1U + REMAPPR_HUB_UCH_LEN ||
+	    frame[0] != REMAPPR_HUB_UNIVERSAL_TAG) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	uint16_t target_node = hub->pipe[pipe].short_id;
+	uint8_t request_id = frame[REMAPPR_HUB_F_REQUEST_ID];
+
+	if (target_node == 0U) {
+		return REMAPPR_RP_EINVAL;
+	}
+	for (size_t i = 0; i < REMAPPR_HUB_PENDING_MAX; i++) {
+		struct remappr_hub_pending *e = &hub->pending[i];
+
+		if (e->in_use && e->target_node == target_node &&
+		    e->request_id == request_id) {
+			if (out_origin != NULL) {
+				*out_origin = e->origin;
+			}
+			e->in_use = false;
+			return REMAPPR_RP_OK;
+		}
+	}
+	return REMAPPR_RP_EINVAL; /* unsolicited / late reply: drop */
+}
+
+size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
+				  struct remappr_hub_pending *expired, size_t cap)
+{
+	if (hub == NULL) {
+		return 0;
+	}
+
+	size_t n = 0;
+
+	for (size_t i = 0; i < REMAPPR_HUB_PENDING_MAX; i++) {
+		struct remappr_hub_pending *e = &hub->pending[i];
+
+		if (!e->in_use) {
+			continue;
+		}
+		/* Wrap-safe: non-negative elapsed since the deadline. */
+		if ((int32_t)(now_ms - e->deadline_ms) >= 0) {
+			if (expired != NULL && n < cap) {
+				expired[n] = *e;
+			}
+			e->in_use = false;
+			n++;
+		}
+	}
+	return n;
+}
+
+/* Write one §5.9 node record (REMAPPR_DONGLE_NS_NODE_REC bytes) for @p pipe. */
+static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p)
+{
+	const struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+
+	hub_wr16(&p[0], pp->short_id);
+	p[2] = pp->device_type; /* personality */
+	p[3] = pipe;
+	p[4] = (uint8_t)((pp->session_up ? 1U : 0U) | (pp->bonded ? 2U : 0U));
+	p[5] = 0U;              /* hop_count: 0 = directly behind the dongle */
+	p[6] = 0U;             /* i8 rssi: 0 = unknown (this phase) */
+	memset(&p[7], 0, 6);   /* device_id_tail: 0 = not tracked (this phase) */
+	return (int)REMAPPR_DONGLE_NS_NODE_REC;
+}
+
+int remappr_dongle_ns_list_nodes(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap)
+{
+	if (hub == NULL || resp == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	size_t off = 0;
+
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
+		if (!hub->pipe[p].bonded) {
+			continue;
+		}
+		if (off + REMAPPR_DONGLE_NS_NODE_REC > resp_cap) {
+			return REMAPPR_RP_ENOSPC;
+		}
+		off += (size_t)ns_write_node(hub, p, &resp[off]);
+	}
+	return (int)off;
+}
+
+int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
+				    uint16_t short_id, uint8_t *resp,
+				    size_t resp_cap)
+{
+	int pipe = remappr_hub_short_id_to_pipe(hub, short_id);
+
+	if (pipe < 0) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (resp == NULL || resp_cap < REMAPPR_DONGLE_NS_NODE_REC) {
+		return REMAPPR_RP_EINVAL;
+	}
+	return ns_write_node(hub, (uint8_t)pipe, resp);
+}
+
+int remappr_dongle_route_decide(const struct remappr_hub *hub,
+				const uint8_t *req, size_t len,
+				struct remappr_dongle_route_out *d)
+{
+	if (d == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	memset(d, 0, sizeof(*d));
+	d->kind = REMAPPR_ROUTE_DROP;
+
+	if (hub == NULL || req == NULL || len < 1U + REMAPPR_HUB_UCH_LEN ||
+	    req[0] != REMAPPR_HUB_UNIVERSAL_TAG) {
+		return REMAPPR_RP_OK; /* not a RUCP frame -> DROP */
+	}
+
+	d->ns = req[REMAPPR_HUB_F_NS];
+	d->request_id = req[REMAPPR_HUB_F_REQUEST_ID];
+	d->target_node = hub_rd16(&req[REMAPPR_HUB_F_TARGET]);
+
+	if (d->target_node == 0U) {
+		/* Addressed to the dongle itself — the caller serves the DONGLE
+		 * namespace locally (and ERR_CMDs other namespaces). */
+		d->kind = REMAPPR_ROUTE_LOCAL_NS;
+		return REMAPPR_RP_OK;
+	}
+
+	int pipe = remappr_hub_short_id_to_pipe(hub, d->target_node);
+
+	if (pipe < 0) {
+		d->kind = REMAPPR_ROUTE_NO_NODE; /* host gets a synthetic ERR_STATE */
+		return REMAPPR_RP_OK;
+	}
+	d->pipe = (uint8_t)pipe;
+	d->kind = REMAPPR_ROUTE_RELAY;
+	return REMAPPR_RP_OK;
+}
