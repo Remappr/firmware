@@ -7,24 +7,21 @@
  */
 
 #include <remappr/spi_link.h>
+#include <remappr/crc.h>
 
 #include <string.h>
 
-/* CRC-16/CCITT (Kermit), seed REMAPPR_SPI_LINK_CRC_SEED. Bit-for-bit identical
- * to Zephyr's crc16_ccitt() and the node-bus codec (lib/node_proto/crc.c) so a
- * frame CRC'd on the main MCU and one CRC'd on the radio MCU agree on the wire. */
+/* The seed this codec documents must equal the shared CRC-16's seed, else a
+ * frame CRC'd on the main MCU and one CRC'd on the radio MCU would disagree. */
+_Static_assert(REMAPPR_SPI_LINK_CRC_SEED == REMAPPR_CRC16_SEED,
+	       "SPI link CRC-16 seed must match the shared remappr_crc16_ccitt seed");
+
+/* CRC-16/CCITT (Kermit) over the frame. A thin wrapper over the shared
+ * remappr_crc16_ccitt() (lib/crc) — kept as a named function because it is part
+ * of the public spi_link API (include/remappr/spi_link.h). */
 uint16_t remappr_spi_link_crc16(const uint8_t *data, size_t len)
 {
-	uint16_t seed = REMAPPR_SPI_LINK_CRC_SEED;
-
-	for (size_t i = 0; i < len; i++) {
-		uint8_t e = (uint8_t)(seed ^ data[i]);
-		uint8_t f = (uint8_t)(e ^ (e << 4));
-
-		seed = (uint16_t)((seed >> 8) ^ ((uint16_t)f << 8) ^
-				  ((uint16_t)f << 3) ^ ((uint16_t)f >> 4));
-	}
-	return seed;
+	return remappr_crc16_ccitt(data, len);
 }
 
 int remappr_spi_link_encode(uint8_t *out, size_t out_cap, uint8_t type,

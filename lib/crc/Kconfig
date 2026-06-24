@@ -1,0 +1,12 @@
+# Remappr shared CRC-8/CRC-16 CCITT codec.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CRC
+	bool "Remappr shared CRC-8/CRC-16 CCITT codec"
+	depends on REMAPPR
+	help
+	  Pure-C CRC-8/CCITT and CRC-16/CCITT (Kermit), bit-compatible with
+	  Zephyr's crc8_ccitt()/crc16_ccitt(). No kernel dependency (flat byte
+	  buffers, no allocation) so it is unit-tested on native_sim. Selected by
+	  any wire codec that needs a frame check (node_proto, spi_link); it is the
+	  single source of truth that those used to each re-implement.

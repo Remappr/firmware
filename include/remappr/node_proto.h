@@ -32,20 +32,20 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/crc.h> /* REMAPPR_CRC{8,16}_SEED + remappr_crc{8,16}_ccitt() */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* ---- frame delimiter + CRC seeds ----------------------------------------- */
+/* ---- frame delimiter ----------------------------------------------------- */
 
 /** COBS frame delimiter (§12). A decoded record never contains this byte once
  *  COBS-encoded, so it unambiguously marks frame boundaries on the wire. */
 #define REMAPPR_FRAME_DELIMITER 0x00U
 
-/** CRC-8/CCITT seed — matches Zephyr CRC8_CCITT_INITIAL_VALUE. */
-#define REMAPPR_CRC8_SEED  0xFFU
-/** CRC-16/CCITT (Kermit) seed — matches a Zephyr crc16_ccitt(0, ...) call. */
-#define REMAPPR_CRC16_SEED 0x0000U
+/* The CRC seeds (REMAPPR_CRC{8,16}_SEED) and remappr_crc{8,16}_ccitt() live in
+ * <remappr/crc.h> (included above) — shared with lib/spi_link, one source. */
 
 /* ---- packet types (§12) -------------------------------------------------- *
  * CONTROL.type selector. Values are frozen wire constants — append only, never
@@ -134,12 +134,8 @@ int remappr_cobs_encode(const uint8_t *src, size_t src_len,
 int remappr_cobs_decode(const uint8_t *src, size_t src_len,
 			uint8_t *dst, size_t dst_cap);
 
-/* ==========================================================================
- * CRC (bit-compatible with Zephyr), §12
- * ========================================================================== */
-
-uint8_t  remappr_crc8_ccitt(const uint8_t *data, size_t len);
-uint16_t remappr_crc16_ccitt(const uint8_t *data, size_t len);
+/* CRC: remappr_crc8_ccitt()/remappr_crc16_ccitt() are declared in
+ * <remappr/crc.h> (included above), shared with lib/spi_link. */
 
 /* ==========================================================================
  * INPUT_EVENT (fast path), §12 — 6-byte record

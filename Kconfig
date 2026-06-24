@@ -30,6 +30,7 @@ endchoice
 # self-contained Zephyr input driver with no REMAPPR dependency) — NOT a Kconfig
 # symbol (Zephyr processes devicetree before Kconfig).
 
+rsource "lib/crc/Kconfig"
 rsource "lib/behavior/Kconfig"
 rsource "lib/keymap_parse/Kconfig"
 rsource "lib/config_blob/Kconfig"
