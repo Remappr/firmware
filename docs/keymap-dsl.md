@@ -208,6 +208,7 @@ subsystem); `[partial]` = exists but limited; `[TODO]` = name reserved, not buil
 | `&mods MODS K` | hold MODS while tapping K (one-slot chord) | **have** (`BH_KEY_MODS`) |
 | `&pass` | fall through to the layer below | **have** (`BH_TRANS`) |
 | `&block` | swallow; nothing, no fall-through | **have** (`BH_NONE`) |
+| `&consumer RC_*` | Consumer-page media key (Volume, Play/Pause, …) | **have** (`BH_CONSUMER` + consumer-control HID iface; press asserts the usage, release sends 0) |
 
 #### B. Layers
 | action | does | status |
