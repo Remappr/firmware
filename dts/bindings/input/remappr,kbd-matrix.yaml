@@ -1,0 +1,90 @@
+# Remappr GPIO keyboard matrix with a runtime diode-direction.
+#
+# A direct-drive GPIO matrix scanned by polling. Unlike Zephyr's stock
+# gpio-kbd-matrix (which hardcodes drive=col-gpios / sense=row-gpios), this driver
+# reads `diode-direction` and decides at runtime which group is driven vs sensed,
+# then reports events in LOGICAL (row, col) coordinates — so the child
+# input-keymap is authored once in natural row/col order and a board changes scan
+# direction with one property, no keymap transpose. Mirrors the external-firmware
+# `diode-direction` authoring model (row-gpios + col-gpios + diode-direction).
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Remappr GPIO keyboard matrix input device with runtime diode-direction.
+
+  Example:
+
+    kbd_matrix: kbd-matrix {
+        compatible = "remappr,kbd-matrix";
+        diode-direction = "row2col";
+        row-gpios = <&gpioX 0 GPIO_ACTIVE_LOW>, <&gpioX 1 GPIO_ACTIVE_LOW>;
+        col-gpios = <&gpioX 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+                    <&gpioX 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+
+        keymap {
+            compatible = "input-keymap";
+            keymap = <MATRIX_KEY(0, 0, INPUT_KEY_1) ...>;  /* logical row,col */
+            row-size = <2>;
+            col-size = <2>;
+        };
+    };
+
+compatible: "remappr,kbd-matrix"
+
+properties:
+  row-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      GPIOs for the matrix rows (logical). In col2row these are the sensed inputs
+      (give them a pull), in row2col they are the driven strobe outputs. Flags
+      (pull / active level) are honored via the GPIO logical level.
+
+  col-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      GPIOs for the matrix columns (logical). In col2row these are the driven
+      strobe outputs, in row2col they are the sensed inputs (give them a pull).
+
+  diode-direction:
+    type: string
+    default: "col2row"
+    enum:
+      - "col2row"
+      - "row2col"
+    description: |
+      Which way the per-switch diodes conduct, i.e. which group must be driven.
+      "col2row" (default): drive cols, sense rows (current col -> diode -> row).
+      "row2col": drive rows, sense cols (current row -> diode -> col).
+      Events are reported in logical (row, col) regardless, so the keymap is the
+      same for both.
+
+  poll-period-ms:
+    type: int
+    default: 5
+    description: Period between full matrix scans, in milliseconds.
+
+  settle-time-us:
+    type: int
+    default: 10
+    description: |
+      Delay after driving a strobe line active before reading the sense lines,
+      letting the line settle through the pull resistor + diode.
+
+  debounce-press-ms:
+    type: int
+    default: 5
+    description: A switch must read active this long before a press is reported.
+
+  debounce-release-ms:
+    type: int
+    default: 5
+    description: A switch must read inactive this long before a release is reported.
+
+  no-ghostkey-check:
+    type: boolean
+    description: |
+      Accepted for source compatibility with gpio-kbd-matrix and ignored: this
+      driver does no ghost detection (a diode matrix is ghost-free by design).

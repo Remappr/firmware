@@ -85,7 +85,14 @@
  * the bench synthetic range, below the 16-bit MATRIX_KEY code width. */
 #define REMAPPR_KB_POS_BASE 0x1000
 
-/* Internals: unpack a CELL pair, emit MATRIX_KEY(row, col, BASE + ordinal). */
+/* Internals: unpack a CELL pair into MATRIX_KEY(row, col, BASE + ordinal).
+ *
+ * CELL(row, col) is the board's LOGICAL wiring; the ordinal in the stream IS the
+ * engine position. The keymap is ALWAYS authored in natural (row, col) order — no
+ * transpose, no scan-direction variants — because scan direction is a runtime
+ * property of the matrix node (`diode-direction` on a remappr,kbd-matrix node),
+ * and that driver normalizes its events to logical (row, col) before handing them
+ * to this input-keymap. So the same keymap serves col2row and row2col boards. */
 #define REMAPPR_CELL_ROW(row, col) row
 #define REMAPPR_CELL_COL(row, col) col
 #define REMAPPR_WIRE_ONE(idx, cell)                                            \
