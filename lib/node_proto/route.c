@@ -7,17 +7,7 @@
  */
 
 #include <remappr/node_route.h>
-
-static void wr_u16(uint8_t *p, uint16_t v)
-{
-	p[0] = (uint8_t)(v & 0xFF);
-	p[1] = (uint8_t)(v >> 8);
-}
-
-static uint16_t rd_u16(const uint8_t *p)
-{
-	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
+#include <remappr/byte_order.h>
 
 static size_t wire_len(uint8_t kind)
 {

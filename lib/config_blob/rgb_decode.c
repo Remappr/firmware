@@ -8,15 +8,11 @@
  */
 
 #include <remappr/config_blob.h>
+#include <remappr/byte_order.h>
 
 #include <string.h>
 
 #define TBL_VERSION_SUPPORTED 1U
-
-static uint16_t rd_u16(const uint8_t *p)
-{
-	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
 
 int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
 			      struct remappr_rgb *colors, uint32_t colors_cap,
