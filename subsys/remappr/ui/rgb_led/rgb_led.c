@@ -63,6 +63,11 @@ static uint32_t rgb_now_ms(void)
 #endif
 }
 
+#if defined(CONFIG_REMAPPR_RGB_LED_SYNC)
+/* ---- RGB_SYNC control-verb sink (§7) ------------------------------------- */
+
+/* Defined alongside its only caller (rgb_on_control): the latch writes the
+ * RGB_SYNC state, so it has no purpose in a build without the sync sink. */
 static void rgb_latch(const struct remappr_rgb_sync *s)
 {
 	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
@@ -71,9 +76,6 @@ static void rgb_latch(const struct remappr_rgb_sync *s)
 	rgb_have = true;
 	k_spin_unlock(&rgb_lock, key);
 }
-
-#if defined(CONFIG_REMAPPR_RGB_LED_SYNC)
-/* ---- RGB_SYNC control-verb sink (§7) ------------------------------------- */
 
 static void rgb_on_control(const struct remappr_ctrl_header *h,
 			   const uint8_t *payload, void *user)
