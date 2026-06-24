@@ -1,5 +1,9 @@
 # Remappr pure-C libraries (behavior, config_blob, node_proto) — populated from M2
 
+# Shared CRC-8/CRC-16 CCITT codec (pure, native_sim-tested) — the single
+# source of truth used by node_proto and spi_link.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CRC crc)
+
 # HID report codec (pure, native_sim-testable) — used by subsys/remappr/hid.
 add_subdirectory(hid_report)
 

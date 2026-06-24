@@ -4,6 +4,7 @@
 config REMAPPR_NODE_PROTO
 	bool "Remappr node-bus wire codec"
 	depends on REMAPPR
+	select REMAPPR_CRC
 	help
 	  Pure-C framing (COBS), CRC-8/CRC-16 and byte-exact (de)serialization
 	  for the USART node bus: the compact INPUT_EVENT fast-path class and the

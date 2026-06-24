@@ -1,13 +1,13 @@
 /*
- * Remappr node-bus CRC — CRC-8/CCITT and CRC-16/CCITT (see
- * include/remappr/node_proto.h). Bit-for-bit replicas of Zephyr's
- * crc8_ccitt()/crc16_ccitt() (subsys/crc) so a frame CRC'd by this pure-C lib
- * and one CRC'd by the on-target Zephyr build are identical on the wire.
+ * Remappr shared CRC-8/CRC-16 (CCITT) — see include/remappr/crc.h. Bit-for-bit
+ * replicas of Zephyr's crc8_ccitt()/crc16_ccitt() (subsys/crc) so a frame CRC'd
+ * by this pure-C lib and one CRC'd by the on-target Zephyr build are identical
+ * on the wire. No kernel dependency, so it is unit-tested on native_sim.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <remappr/node_proto.h>
+#include <remappr/crc.h>
 
 /* CRC-8/CCITT, nibble lookup (poly 0x07), seed REMAPPR_CRC8_SEED. */
 static const uint8_t crc8_ccitt_small_table[16] = {
