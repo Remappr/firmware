@@ -65,6 +65,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_LEADER   = 15, /* leader sequences (§43.5; QMK/ZMK leader) */
 	REMAPPR_TBL_PERSONALITY = 16, /* declared device personality (§29, Phase D) */
 	REMAPPR_TBL_ACTION_BINDING = 17, /* semantic action bindings (§F, Phase F) */
+	REMAPPR_TBL_POSHOLD = 18, /* positional hold-trigger lists (§28; per behavior) */
 };
 
 /** Decoded blob header. */
@@ -155,6 +156,12 @@ struct remappr_config_pools {
 
 	uint16_t                *combo_positions; /* backing for combo position lists */
 	uint16_t                 combo_positions_cap;
+
+	/* Backing for positional hold-trigger lists (§28; TBL_POSHOLD). Optional:
+	 * leave NULL / 0 when the blob has no positional-hold behaviors — the
+	 * decoded behaviors then keep trigger_positions = NULL. */
+	uint16_t                *trigger_positions;
+	uint16_t                 trigger_positions_cap;
 
 	/* Sub-behaviors referenced by composite cells (mod-morph etc., §43.3).
 	 * Optional: leave NULL / 0 when no composite behavior is used. */

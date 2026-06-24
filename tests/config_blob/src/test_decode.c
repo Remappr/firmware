@@ -18,6 +18,7 @@ static struct remappr_behavior g_behaviors[16];
 static struct remappr_behavior g_cells[64];
 static struct remappr_combo g_combos[8];
 static uint16_t g_combo_pos[32];
+static uint16_t g_trigger_pos[32];
 
 static const struct remappr_config_pools pools = {
 	.behaviors = g_behaviors,
@@ -28,6 +29,8 @@ static const struct remappr_config_pools pools = {
 	.combos_cap = 8,
 	.combo_positions = g_combo_pos,
 	.combo_positions_cap = 32,
+	.trigger_positions = g_trigger_pos,
+	.trigger_positions_cap = 32,
 };
 
 /*
@@ -84,6 +87,9 @@ ZTEST(blob_decode, test_decode_full)
 	zassert_equal(mt->tapping_term_ms, 180);
 	zassert_equal(mt->quick_tap_ms, 120);
 	zassert_equal(mt->require_prior_idle_ms, 100);
+	/* No POSHOLD table => positional gating stays off (the prior default). */
+	zassert_is_null(mt->trigger_positions, "trigger_positions not NULL");
+	zassert_equal(mt->num_trigger_positions, 0);
 
 	zassert_equal(remappr_keymap_cell(&km, 0, 1)->tap, U_A);
 	zassert_equal(remappr_keymap_cell(&km, 0, 2)->tap, U_B);
@@ -189,6 +195,78 @@ ZTEST(blob_decode, test_unsupported_table_version)
 
 	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
 		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
+/* Same 2×3 keymap as build_full (behavior 2 = MOD_TAP at layer-0 pos-0), plus a
+ * POSHOLD entry gating behavior @p bidx on positions @p pos. */
+static void build_poshold(struct bb *b, uint16_t bidx, const uint16_t *pos,
+			  uint8_t npos)
+{
+	static const uint16_t binds[6] = {2, 0, 1, 0, 0, 0};
+
+	bb_init(b);
+	bb_layer(b, 2, 3, 200, 0);
+	bb_behaviors_begin(b, 4);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_B, 0, 0, 0, 0);
+	bb_behavior(b, REMAPPR_BH_MOD_TAP, REMAPPR_TH_BALANCED, 0, U_C,
+		    REMAPPR_MOD_LSHIFT, 180, 120, 100);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_ESC, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+	bb_bindings(b, binds, 6);
+	bb_poshold_begin(b, 1);
+	bb_poshold(b, bidx, pos, npos);
+	bb_poshold_end(b);
+	bb_finalize(b, 2, 1, 7);
+}
+
+ZTEST(blob_decode, test_poshold_sets_trigger_positions)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	static const uint16_t trig[2] = {1, 2};
+
+	build_poshold(&b, 2, trig, 2);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_OK);
+
+	/* behavior 2 (the MOD_TAP) now gates its hold on positions {1,2}, and the
+	 * list survives the binding copy into the cell. */
+	const struct remappr_behavior *mt = remappr_keymap_cell(&km, 0, 0);
+
+	zassert_equal(mt->type, REMAPPR_BH_MOD_TAP);
+	zassert_equal(mt->num_trigger_positions, 2);
+	zassert_not_null(mt->trigger_positions, "trigger_positions NULL");
+	zassert_equal(mt->trigger_positions[0], 1);
+	zassert_equal(mt->trigger_positions[1], 2);
+
+	/* A plain KEY behavior, not named by POSHOLD, stays ungated. */
+	const struct remappr_behavior *a = remappr_keymap_cell(&km, 0, 1);
+
+	zassert_equal(a->tap, U_A);
+	zassert_is_null(a->trigger_positions, "KEY should not be gated");
+}
+
+ZTEST(blob_decode, test_poshold_bad_behavior_ref)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	static const uint16_t trig[1] = {1};
+
+	build_poshold(&b, 9, trig, 1); /* 9 >= num_behaviors(4) */
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_REFERENCE);
+}
+
+ZTEST(blob_decode, test_poshold_bad_position_ref)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	static const uint16_t trig[1] = {9}; /* 9 >= num_positions(3) */
+
+	build_poshold(&b, 2, trig, 1);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_REFERENCE);
 }
 
 ZTEST_SUITE(blob_decode, NULL, NULL, NULL, NULL, NULL);
