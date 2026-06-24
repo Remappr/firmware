@@ -24,9 +24,11 @@
 
 / {
 	kbd_matrix: kbd-matrix {
-		compatible = "gpio-kbd-matrix";
-		no-ghostkey-check;
-		/* row-gpios / col-gpios: see boards/<board>.overlay */
+		/* Remappr matrix driver: scan direction is the per-board
+		 * `diode-direction` property (default col2row), normalized to logical
+		 * (row, col) so this keymap is the same for either direction. */
+		compatible = "remappr,kbd-matrix";
+		/* row-gpios / col-gpios + diode-direction: see boards/<board>.overlay */
 
 		keymap {
 			compatible = "input-keymap";

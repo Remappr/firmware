@@ -21,13 +21,12 @@
  *
  * SCAN DIRECTION: this board's diodes conduct row -> column, so the matrix runs
  * row2col — declared as a plain `diode-direction = "row2col"` property on the
- * matrix node below. The board uses the remappr,kbd-matrix driver (compatible
- * overridden from the shield's default gpio-kbd-matrix) which reads that property
- * at runtime: it drives the row-gpios + senses the col-gpios and reports logical
- * (row, col), so the keymap stays natural and switching to "col2row" is a
- * one-property change. row-gpios / col-gpios are the physical rows / cols listed
- * directly (external-firmware shape). (The stock gpio-kbd-matrix could not do this — it
- * hardcodes drive=cols/sense=rows; the default col2row read no key presses here.)
+ * matrix node below (the shield's remappr,kbd-matrix driver reads it at runtime:
+ * it drives the row-gpios + senses the col-gpios and reports logical (row, col),
+ * so the keymap stays natural and switching to "col2row" is a one-property
+ * change). row-gpios / col-gpios are the physical rows / cols listed directly
+ * (external-firmware shape). (The stock gpio-kbd-matrix could not do this — it hardcodes
+ * drive=cols/sense=rows; the default col2row read no key presses here.)
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -42,11 +41,10 @@
 #include <remappr/behavior-tokens.dtsi>
 
 &kbd_matrix {
-	/* Use the runtime-direction Remappr matrix driver (overrides the shield's
-	 * stock gpio-kbd-matrix compatible) so `diode-direction` is honored. It polls
-	 * (no GPIO interrupts), which also sidesteps STM32 EXTI line sharing across
-	 * ports (e.g. D2=PF15 vs the split-tier DATA_READY PD15, both EXTI15). */
-	compatible = "remappr,kbd-matrix";
+	/* This board's diodes conduct row -> column. The shared remappr,kbd-matrix
+	 * driver (compatible from the base shield) polls (no GPIO interrupts), which
+	 * also sidesteps STM32 EXTI line sharing across ports (e.g. D2=PF15 vs the
+	 * split-tier DATA_READY PD15, both EXTI15). */
 	diode-direction = "row2col";
 	poll-period-ms = <5>;
 
