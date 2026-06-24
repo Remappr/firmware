@@ -46,7 +46,9 @@
 	 * also sidesteps STM32 EXTI line sharing across ports (e.g. D2=PF15 vs the
 	 * split-tier DATA_READY PD15, both EXTI15). */
 	diode-direction = "row2col";
-	poll-period-ms = <5>;
+	/* poll-period-ms inherits the binding default (2 ms): the tuned value that
+	 * was HW-proven on this board (finer debounce quantum). Do not re-add a
+	 * slower override here — it negates the binding's press/release tuning. */
 
 	/* Physical wiring, listed directly (ZMK shape): rows D5/D6/D7/A0, cols
 	 * D2/D3/D4/A1. In row2col the rows are the driven strobes (active-low) and

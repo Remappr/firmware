@@ -63,25 +63,36 @@ properties:
 
   poll-period-ms:
     type: int
-    default: 5
-    description: Period between full matrix scans, in milliseconds.
+    default: 2
+    description: |
+      Period between full matrix scans, in milliseconds. Also the debounce time
+      quantum: debounce-*-ms is rounded up to whole poll periods, so a smaller
+      period gives finer (lower-latency) debounce.
 
   settle-time-us:
     type: int
-    default: 10
+    default: 50
     description: |
       Delay after driving a strobe line active before reading the sense lines,
-      letting the line settle through the pull resistor + diode.
+      letting the driven line + the sense lines settle through the pull resistor
+      and diode. Too short reads stale levels from the previous strobe (phantom
+      cross-row keys); raise it if presses bleed onto neighbouring rows.
 
   debounce-press-ms:
     type: int
-    default: 5
-    description: A switch must read active this long before a press is reported.
+    default: 8
+    description: |
+      A switch must read active for this long (rounded up to whole poll periods,
+      so >= a few scans) before a press is reported. Filters contact bounce and
+      transient cross-talk; with the default 2 ms period this is 4 scans.
 
   debounce-release-ms:
     type: int
-    default: 5
-    description: A switch must read inactive this long before a release is reported.
+    default: 12
+    description: |
+      A switch must read inactive this long (rounded up to whole poll periods)
+      before a release is reported. Longer than press so a brief bounce mid-hold
+      does not drop the key.
 
   no-ghostkey-check:
     type: boolean
