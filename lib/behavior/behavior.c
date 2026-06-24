@@ -201,6 +201,13 @@ static void release_pos_output(struct remappr_engine *e, uint16_t pos)
 		}
 		ps->out_mouse = false;
 	}
+	if (ps->out_consumer) {
+		if (e->consumer_cb != NULL) {
+			e->consumer_cb(e->consumer_user, 0U); /* release */
+		}
+		ps->out_consumer = false;
+		ps->consumer_usage = 0U;
+	}
 	ps->has_output = false;
 
 	/* One-shot modifier: clear once the key that consumed it releases. */
@@ -1268,6 +1275,18 @@ static void apply_behavior(struct remappr_engine *e, uint16_t pos,
 					 bh->hold);
 		}
 		break;
+	case REMAPPR_BH_CONSUMER:
+		/* Consumer-page media key. Assert the usage now; the matching
+		 * release (usage 0) fires from the release path when this position
+		 * lifts, mirroring REMAPPR_BH_MOUSE's two-edge handling. */
+		consume_sticky_layer(e);
+		ps->consumer_usage = bh->tap;
+		ps->out_consumer = true;
+		ps->has_output = true;
+		if (e->consumer_cb != NULL) {
+			e->consumer_cb(e->consumer_user, bh->tap);
+		}
+		break;
 	case REMAPPR_BH_MOD_MORPH: {
 		/* `hold` = trigger mod mask; morph iff all those mods are held.
 		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
@@ -1948,6 +1967,13 @@ void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
 {
 	e->peripheral_cb = cb;
 	e->peripheral_user = user;
+}
+
+void remappr_engine_set_consumer_cb(struct remappr_engine *e,
+				    remappr_consumer_cb cb, void *user)
+{
+	e->consumer_cb = cb;
+	e->consumer_user = user;
 }
 
 int remappr_engine_post(struct remappr_engine *e,

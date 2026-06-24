@@ -185,6 +185,12 @@ typedef void (*remappr_peripheral_cb)(void *user,
 				      enum remappr_peripheral_kind kind,
 				      uint16_t code);
 
+/** Consumer callback: invoked on both edges of a REMAPPR_BH_CONSUMER behavior —
+ *  the Consumer-page usage on press and 0 on release (full-state, one usage at a
+ *  time). The app submits it on the USB/BLE consumer-control interface. Optional
+ *  — media keys no-op until a callback is registered. */
+typedef void (*remappr_consumer_cb)(void *user, uint16_t usage);
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did. */
@@ -211,6 +217,11 @@ struct remappr_pos_state {
 	bool     out_mouse;
 	uint8_t  mouse_op;
 	uint8_t  mouse_code;
+
+	/* REMAPPR_BH_CONSUMER: this position is asserting a Consumer-page usage
+	 * so its release can send the matching release (usage 0). */
+	bool     out_consumer;
+	uint16_t consumer_usage;
 };
 
 /** A single in-flight tap-hold decision (§28). One at a time; nested */
@@ -312,6 +323,10 @@ struct remappr_engine {
 	/* Optional peripheral sink (REMAPPR_BH_PERIPHERAL, §5.2-J). */
 	remappr_peripheral_cb        peripheral_cb;
 	void                        *peripheral_user;
+
+	/* Optional consumer-control (media key) sink (REMAPPR_BH_CONSUMER). */
+	remappr_consumer_cb          consumer_cb;
+	void                        *consumer_user;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -488,6 +503,10 @@ void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us);
 /** Register the peripheral sink for REMAPPR_BH_PERIPHERAL behaviors. Optional. */
 void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
 				      remappr_peripheral_cb cb, void *user);
+
+/** Register the consumer-control sink for REMAPPR_BH_CONSUMER behaviors. Optional. */
+void remappr_engine_set_consumer_cb(struct remappr_engine *e,
+				    remappr_consumer_cb cb, void *user);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats

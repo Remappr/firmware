@@ -145,6 +145,7 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 	case REMAPPR_BH_AUTOCORRECT: /* tap = lock action (RLK_*)  */
 	case REMAPPR_BH_MACRO_RECORD: /* tap = dynamic-macro slot  */
 	case REMAPPR_BH_MACRO_PLAY:   /* tap = dynamic-macro slot  */
+	case REMAPPR_BH_CONSUMER:   /* tap = Consumer-page usage (RC_*) */
 		b.tap = t->p0;
 		break;
 	case REMAPPR_BH_MOMENTARY:

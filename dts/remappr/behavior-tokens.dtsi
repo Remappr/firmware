@@ -135,6 +135,13 @@
 			#action-cells = <1>;
 			bh-type = <RBH_UNICODE>;
 		};
+		/* &consumer RC_* — emit a Consumer-page media usage (Volume,
+		 * Play/Pause, …) on the consumer-control HID interface. */
+		consumer: consumer {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_CONSUMER>;
+		};
 		/* &autocorrect ACT — toggle on-device autocorrect, RLK_* (§5.2-E). */
 		autocorrect: autocorrect {
 			compatible = "remappr,action-1";
