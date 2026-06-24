@@ -9,14 +9,9 @@
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#include <remappr/byte_order.h>
 
 #include <string.h>
-
-static uint32_t rd_u32(const uint8_t *p)
-{
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 /* Read a slot's blob into scratch and validate it. */
 static int load_slot(struct remappr_config_store *s, uint8_t slot,

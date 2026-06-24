@@ -8,35 +8,13 @@
 
 #include <remappr/control.h>
 #include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
+#include <remappr/byte_order.h>
 
 #include <string.h>
 
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 #include <remappr/control_auth.h>
 #endif
-
-static void wr_u16(uint8_t *p, uint16_t v)
-{
-	p[0] = (uint8_t)(v & 0xFF);
-	p[1] = (uint8_t)(v >> 8);
-}
-
-static void wr_u32(uint8_t *p, uint32_t v)
-{
-	wr_u16(&p[0], (uint16_t)(v & 0xFFFF));
-	wr_u16(&p[2], (uint16_t)(v >> 16));
-}
-
-static uint16_t rd_u16(const uint8_t *p)
-{
-	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
-
-static uint32_t rd_u32(const uint8_t *p)
-{
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 /* Map a config-store result to a control status. */
 static uint8_t store_status(int rc)

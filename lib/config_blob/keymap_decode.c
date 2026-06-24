@@ -41,6 +41,7 @@
  */
 
 #include <remappr/config_blob.h>
+#include <remappr/byte_order.h>
 #include <remappr/behavior.h> /* REMAPPR_BEHAVIOR_LEADER_MAX */
 
 #include <string.h>
@@ -59,11 +60,6 @@
  * honor it. (Moot until the TS compiler emits macros at all; see §44/§21.) */
 #define MACRO_TBL_V1 1U
 #define MACRO_TBL_V2 2U
-
-static uint16_t rd_u16(const uint8_t *p)
-{
-	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
 
 /*
  * Decode a BEHAVIOR-format record table (BEHAVIOR or SUBS — identical framing)
