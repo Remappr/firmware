@@ -24,6 +24,12 @@ config REMAPPR_RADIO_SPI
 
 endchoice
 
+# Matrix scan direction (col2row vs row2col) is a devicetree property
+# (`diode-direction` on a remappr,kbd-matrix node), handled at runtime by the
+# driver (drivers/Kconfig, sourced below outside `if REMAPPR` since it is a
+# self-contained Zephyr input driver with no REMAPPR dependency) — NOT a Kconfig
+# symbol (Zephyr processes devicetree before Kconfig).
+
 rsource "lib/behavior/Kconfig"
 rsource "lib/keymap_parse/Kconfig"
 rsource "lib/config_blob/Kconfig"
@@ -72,3 +78,9 @@ rsource "subsys/remappr/ui/oled/Kconfig"
 rsource "subsys/remappr/ota/Kconfig"
 
 endif # REMAPPR
+
+# Self-contained Zephyr input drivers (no REMAPPR dependency): auto-enable from
+# their devicetree compatible so they are present in every image whose DT
+# instantiates them (e.g. the matrix node's input-keymap consumer links against
+# the matrix device even in the MCUboot image).
+rsource "drivers/Kconfig"

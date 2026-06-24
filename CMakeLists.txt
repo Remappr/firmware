@@ -6,6 +6,11 @@ zephyr_include_directories_ifdef(CONFIG_REMAPPR include)
 
 add_subdirectory_ifdef(CONFIG_REMAPPR lib)
 add_subdirectory_ifdef(CONFIG_REMAPPR subsys)
+# Self-contained input drivers (no CONFIG_REMAPPR gate): the inner CMakeLists
+# compiles each only when its CONFIG_REMAPPR_KBD_MATRIX-style symbol is set, which
+# auto-enables from devicetree. Built in every image whose DT needs it (incl.
+# MCUboot, whose input-keymap consumer links against the matrix device).
+add_subdirectory(drivers)
 
 # MCUboot non-Nordic-SoC link shim. NCS sdk-mcuboot calls
 # nrf_crypto_keys_housekeeping() unconditionally but only declares its no-op

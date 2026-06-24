@@ -19,13 +19,15 @@
  * Two wire groups: {D2 D3 D4 A1} and {D5 D6 D7 A0} (A0/A1 adjacent on the analog
  * header). D8 stays clear for the coprocessor reset.
  *
- * SCAN DIRECTION = row2col: the firmware DRIVES the {D2 D3 D4 A1} group as
- * active-low strobe columns and READS the {D5 D6 D7 A0} group as pull-up rows.
- * (Flipped from the original col2row, which read no key presses on HW — the
- * physical diodes only conduct in this direction. gpio-kbd-matrix always drives
- * col-gpios and reads row-gpios, so reversing the scan = swapping which group is
- * row-gpios vs col-gpios. The keymap below is transposed to keep the same
- * physical switch -> same keycode.)
+ * SCAN DIRECTION: this board's diodes conduct row -> column, so the matrix runs
+ * row2col — declared as a plain `diode-direction = "row2col"` property on the
+ * matrix node below. The board uses the remappr,kbd-matrix driver (compatible
+ * overridden from the shield's default gpio-kbd-matrix) which reads that property
+ * at runtime: it drives the row-gpios + senses the col-gpios and reports logical
+ * (row, col), so the keymap stays natural and switching to "col2row" is a
+ * one-property change. row-gpios / col-gpios are the physical rows / cols listed
+ * directly (ZMK shape). (The stock gpio-kbd-matrix could not do this — it
+ * hardcodes drive=cols/sense=rows; the default col2row read no key presses here.)
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -40,41 +42,38 @@
 #include <remappr/behavior-tokens.dtsi>
 
 &kbd_matrix {
-	/* STM32 EXTI lines are shared by pin index across ports, so row
-	 * interrupts collide (e.g. D3=PE13 vs the USER button PC13, both EXTI13;
-	 * D2=PF15 vs DATA_READY PD15, both EXTI15) →
-	 * gpio_pin_interrupt_configure returns -EBUSY. Scan by polling instead:
-	 * the matrix arms no EXTI, so pin-index overlaps no longer matter and
-	 * EXTI15 stays free for the split-tier DATA_READY line. */
-	idle-mode = "poll";
+	/* Use the runtime-direction Remappr matrix driver (overrides the shield's
+	 * stock gpio-kbd-matrix compatible) so `diode-direction` is honored. It polls
+	 * (no GPIO interrupts), which also sidesteps STM32 EXTI line sharing across
+	 * ports (e.g. D2=PF15 vs the split-tier DATA_READY PD15, both EXTI15). */
+	compatible = "remappr,kbd-matrix";
+	diode-direction = "row2col";
 	poll-period-ms = <5>;
 
-	/* row2col: rows are the {D5 D6 D7 A0} pull-up inputs (read active-low);
-	 * cols are the {D2 D3 D4 A1} active-low strobe outputs. */
+	/* Physical wiring, listed directly (ZMK shape): rows D5/D6/D7/A0, cols
+	 * D2/D3/D4/A1. In row2col the rows are the driven strobes (active-low) and
+	 * the cols are the sensed inputs (pull-up, active-low). The driver normalizes
+	 * events to logical (row, col), so the keymap below stays natural. */
 	row-gpios =
-		<&arduino_header ARDUINO_HEADER_R3_D5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_D6 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_D7 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_A0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		<&arduino_header ARDUINO_HEADER_R3_D5 GPIO_ACTIVE_LOW>,
+		<&arduino_header ARDUINO_HEADER_R3_D6 GPIO_ACTIVE_LOW>,
+		<&arduino_header ARDUINO_HEADER_R3_D7 GPIO_ACTIVE_LOW>,
+		<&arduino_header ARDUINO_HEADER_R3_A0 GPIO_ACTIVE_LOW>;
 	col-gpios =
-		<&arduino_header ARDUINO_HEADER_R3_D2 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_D3 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_D4 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_A1 GPIO_ACTIVE_LOW>;
+		<&arduino_header ARDUINO_HEADER_R3_D2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+		<&arduino_header ARDUINO_HEADER_R3_D3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+		<&arduino_header ARDUINO_HEADER_R3_D4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+		<&arduino_header ARDUINO_HEADER_R3_A1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 
-	/* 14-key Pro Micro layout, transposed for the row2col swap so each
-	 * physical switch keeps its keycode. Matches the keymap[] codes in
-	 * app/keyboard_node/src/main.c. */
+	/* 14-key Pro Micro layout in natural CELL(row,col) order, ordinal == engine
+	 * position (1 2 3 / Q W E / A S D F / Z X C V); matches the layer_0 actions
+	 * below. Generates the input-keymap with code = position. */
 	keymap {
-		/* Wiring (keymap-dsl §7): one CELL(row,col) per key, ordinal == engine
-		 * position (1 2 3 / Q W E / A S D F / Z X C V), transposed for the
-		 * row2col scan so each physical switch keeps its position. Generates the
-		 * input-keymap with code = position. */
 		keymap = <REMAPPR_MATRIX_KEYMAP(
-			CELL(0, 0), CELL(1, 0), CELL(2, 0),
-			CELL(0, 1), CELL(1, 1), CELL(2, 1),
-			CELL(0, 2), CELL(1, 2), CELL(2, 2), CELL(3, 2),
-			CELL(0, 3), CELL(1, 3), CELL(2, 3), CELL(3, 3))>;
+			CELL(0, 0), CELL(0, 1), CELL(0, 2),
+			CELL(1, 0), CELL(1, 1), CELL(1, 2),
+			CELL(2, 0), CELL(2, 1), CELL(2, 2), CELL(2, 3),
+			CELL(3, 0), CELL(3, 1), CELL(3, 2), CELL(3, 3))>;
 		row-size = <4>;
 		col-size = <4>;
 	};
