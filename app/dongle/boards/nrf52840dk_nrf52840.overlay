@@ -52,4 +52,12 @@
 		out-report-size = <64>;
 		out-polling-period-us = <1000>;
 	};
+
+	/* Config-driven 2.4 GHz channel hop-map seed (see the nrf52840dongle
+	 * overlay): 16 channels spread across the band, runtime-refined by
+	 * remappr_chanmap. */
+	remappr_radio: remappr-radio {
+		compatible = "remappr,radio-config";
+		channel-seed = /bits/ 8 <4 30 54 78 8 34 58 82 12 38 62 86 16 42 66 90>;
+	};
 };

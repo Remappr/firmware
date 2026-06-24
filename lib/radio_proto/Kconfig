@@ -47,3 +47,27 @@ config REMAPPR_RADIO_TDMA_KBD_PHASE
 	help
 	  Keyboard-slot offset within each kbd_every window. Must pass
 	  remappr_tdma_validate() (0 < phase < kbd_every, not the last tick).
+
+# Well-known pairing/beacon ESB address (§15/§17) — the cluster-wide RF identity
+# every device + dongle listens on between its own slots. A single source of
+# truth read by BOTH the device PHY (subsys/remappr/radio_link) and the dongle
+# hub (app/dongle), via radio_proto.h, so the two ends cannot disagree. The
+# frozen defaults reproduce the historical wire constants byte-for-byte; override
+# (same value on every node) only to run isolated clusters on distinct RF
+# identities.
+config REMAPPR_RADIO_PAIR_ADDR_BASE
+	hex "Pairing/beacon ESB base address (32-bit, big-endian on air)"
+	depends on REMAPPR_RADIO_PROTO
+	default 0x524D5052
+	help
+	  ESB base-address 0 for the unbonded pairing/beacon pipe. The four
+	  bytes are taken MSB-first: the default 0x524D5052 is "RMPR".
+
+config REMAPPR_RADIO_PAIR_ADDR_PREFIX
+	hex "Pairing/beacon ESB address prefix (8-bit)"
+	depends on REMAPPR_RADIO_PROTO
+	default 0x70
+	range 0 0xFF
+	help
+	  ESB address prefix for the pairing/beacon pipe (pipe 0). Bonded pipes
+	  1..7 get distinct prefixes derived from the dongle device ID at runtime.

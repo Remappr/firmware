@@ -53,4 +53,12 @@
 		out-report-size = <64>;
 		out-polling-period-us = <1000>;
 	};
+
+	/* Config-driven 2.4 GHz channel hop-map seed (16 channels spread across
+	 * the band, interleaved so the first 8 already span it). remappr_chanmap
+	 * swaps bad channels out at runtime; this is just the starting spread. */
+	remappr_radio: remappr-radio {
+		compatible = "remappr,radio-config";
+		channel-seed = /bits/ 8 <4 30 54 78 8 34 58 82 12 38 62 86 16 42 66 90>;
+	};
 };
