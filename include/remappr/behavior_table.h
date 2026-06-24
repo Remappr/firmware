@@ -77,6 +77,7 @@ enum remappr_behavior_type {
 	REMAPPR_BH_MACRO_PLAY,  /* replay dynamic-macro slot `tap` (§5.2-D) */
 	REMAPPR_BH_PERIPHERAL,  /* fire a peripheral verb: kind=`tap`, code=`hold` (§5.2-J) */
 	REMAPPR_BH_CONSUMER,    /* emit a Consumer-page usage `tap` (media keys); press + release edges */
+	REMAPPR_BH_SYS_CTRL,    /* emit a GD System Control usage `tap` (power/sleep/wake); press + release edges */
 };
 
 /** Peripheral verb kind for REMAPPR_BH_PERIPHERAL (the behavior's `tap`); the

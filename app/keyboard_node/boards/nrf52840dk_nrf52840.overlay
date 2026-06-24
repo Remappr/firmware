@@ -38,6 +38,15 @@
 		in-report-size = <2>;
 		in-polling-period-us = <1000>;
 	};
+
+	/* System-control HID interface (§5.2 power/sleep/wake): 16-bit usage
+	 * slot, input-only, no boot protocol. Backs the &syscontrol behavior. */
+	hid_sysctrl: hid_sysctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr System Control";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
 };
 
 /*

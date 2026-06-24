@@ -16,6 +16,7 @@ target_sources(app PRIVATE
 	src/test_system_verbs.c
 	src/test_text_verbs.c
 	src/test_consumer.c
+	src/test_sysctrl.c
 	src/test_pointer_macro.c
 	src/test_peripheral.c
 	src/test_caps_word.c

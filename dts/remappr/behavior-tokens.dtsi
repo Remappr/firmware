@@ -142,6 +142,14 @@
 			#action-cells = <1>;
 			bh-type = <RBH_CONSUMER>;
 		};
+		/* &syscontrol RSC_* — emit a Generic-Desktop System Control usage
+		 * (power down / sleep / wake) on the system-control HID interface.
+		 * Distinct from &system (on-device device verbs). */
+		syscontrol: syscontrol {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_SYS_CTRL>;
+		};
 		/* &autocorrect ACT — toggle on-device autocorrect, RLK_* (§5.2-E). */
 		autocorrect: autocorrect {
 			compatible = "remappr,action-1";

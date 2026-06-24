@@ -1549,6 +1549,15 @@ static void engine_consumer_action(void *user, uint16_t usage)
 	(void)remappr_hid_consumer(usage);
 }
 
+/* REMAPPR_BH_SYS_CTRL: forward the GD System Control usage (0 on release) to the
+ * USB system-control interface. Returns -ENODEV on a board with no such
+ * interface, where the power/sleep/wake key is simply a no-op. */
+static void engine_sysctrl_action(void *user, uint16_t usage)
+{
+	ARG_UNUSED(user);
+	(void)remappr_hid_sysctrl(usage);
+}
+
 static void engine_register_sinks(void)
 {
 	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
@@ -1556,6 +1565,7 @@ static void engine_register_sinks(void)
 	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
 	remappr_engine_set_peripheral_cb(&engine, engine_peripheral_action, NULL);
 	remappr_engine_set_consumer_cb(&engine, engine_consumer_action, NULL);
+	remappr_engine_set_sysctrl_cb(&engine, engine_sysctrl_action, NULL);
 #if defined(CONFIG_REMAPPR_BLE)
 	remappr_engine_set_output_cb(&engine, engine_output_action, NULL);
 #endif
@@ -1702,7 +1712,8 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 		     RBH_MACRO_RECORD == REMAPPR_BH_MACRO_RECORD &&
 		     RBH_MACRO_PLAY == REMAPPR_BH_MACRO_PLAY &&
 		     RBH_PERIPHERAL == REMAPPR_BH_PERIPHERAL &&
-		     RBH_CONSUMER == REMAPPR_BH_CONSUMER,
+		     RBH_CONSUMER == REMAPPR_BH_CONSUMER &&
+		     RBH_SYS_CTRL == REMAPPR_BH_SYS_CTRL,
 	     "RBH_* (dt-bindings) must mirror enum remappr_behavior_type");
 
 /* §5.2-F/G/H + §5.5: the action VALUE mirrors (dt-bindings/remappr/actions.h)
