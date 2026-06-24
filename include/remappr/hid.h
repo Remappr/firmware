@@ -77,6 +77,16 @@ void remappr_hid_set_nkro(bool enabled);
 /** @return true if N-key rollover is enabled (the default), false in 6KRO mode. */
 bool remappr_hid_nkro_enabled(void);
 
+/**
+ * Submit a Consumer-page (media-key) usage on the consumer-control interface:
+ * the usage on press, 0 on release (full-state, one usage at a time). Backs the
+ * &consumer behavior.
+ *
+ * @return 0 on success, -EAGAIN if the interface is not ready, -ENODEV if the
+ *         board declares no consumer interface, else a USB-stack errno.
+ */
+int remappr_hid_consumer(uint16_t usage);
+
 #ifdef __cplusplus
 }
 #endif

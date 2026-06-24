@@ -18,6 +18,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/usb/usbd.h>
 #include <zephyr/usb/class/usbd_hid.h>
 
@@ -57,6 +58,31 @@ static const uint8_t kbd_report_desc[] = {
 };
 
 UDC_STATIC_BUF_DEFINE(report_buf, REPORT_BUF_LEN);
+
+#if DT_NODE_EXISTS(DT_NODELABEL(hid_consumer))
+#define REMAPPR_HID_HAVE_CONSUMER 1
+
+/* Consumer control (§5.2 media keys): one 16-bit array slot carrying the active
+ * Consumer-page usage (0 = released). Input-only; no boot protocol. Identical in
+ * layout to the dongle's consumer interface so a node and the dongle agree. */
+static const uint8_t consumer_report_desc[] = {
+	HID_USAGE_PAGE(0x0C), /* Consumer */
+	HID_USAGE(0x01),      /* Consumer Control */
+	HID_COLLECTION(HID_COLLECTION_APPLICATION),
+		HID_LOGICAL_MIN8(0),
+		HID_LOGICAL_MAX16(0xFF, 0x0F), /* 0x0FFF */
+		HID_USAGE_MIN8(0),
+		HID_USAGE_MAX16(0xFF, 0x0F),
+		HID_REPORT_SIZE(16),
+		HID_REPORT_COUNT(1),
+		HID_INPUT(0x00), /* Data,Array,Abs */
+	HID_END_COLLECTION,
+};
+
+UDC_STATIC_BUF_DEFINE(consumer_buf, 2);
+static const struct device *consumer_dev;
+static atomic_t consumer_ready;
+#endif /* hid_consumer */
 
 static const struct device *hid_dev;
 static struct usbd_context *usbd_ctx;
@@ -146,6 +172,24 @@ static struct hid_device_ops kbd_ops = {
 	.output_report = kbd_output_report,
 };
 
+#if defined(REMAPPR_HID_HAVE_CONSUMER)
+static void consumer_iface_ready(const struct device *dev, const bool ready)
+{
+	ARG_UNUSED(dev);
+	atomic_set(&consumer_ready, ready ? 1 : 0);
+}
+
+/* Input-only interface: reuse the harmless keyboard report/idle stubs; it has no
+ * boot protocol so set_protocol is never targeted at it. */
+static struct hid_device_ops consumer_ops = {
+	.iface_ready = consumer_iface_ready,
+	.get_report = kbd_get_report,
+	.set_report = kbd_set_report,
+	.set_idle = kbd_set_idle,
+	.get_idle = kbd_get_idle,
+};
+#endif /* REMAPPR_HID_HAVE_CONSUMER */
+
 static void usbd_msg_cb(struct usbd_context *const ctx,
 			const struct usbd_msg *const msg)
 {
@@ -215,6 +259,22 @@ int remappr_hid_submit(void)
 	return hid_device_submit_report(hid_dev, len, report_buf);
 }
 
+int remappr_hid_consumer(uint16_t usage)
+{
+#if defined(REMAPPR_HID_HAVE_CONSUMER)
+	if (atomic_get(&consumer_ready) == 0) {
+		return -EAGAIN;
+	}
+
+	/* Full-state: `usage` on press, 0 on release (one usage at a time). */
+	sys_put_le16(usage, consumer_buf);
+	return hid_device_submit_report(consumer_dev, 2U, consumer_buf);
+#else
+	ARG_UNUSED(usage);
+	return -ENODEV; /* board declares no consumer interface */
+#endif
+}
+
 int remappr_hid_init(void)
 {
 	int err;
@@ -233,6 +293,22 @@ int remappr_hid_init(void)
 		LOG_ERR("Failed to register HID device (%d)", err);
 		return err;
 	}
+
+#if defined(REMAPPR_HID_HAVE_CONSUMER)
+	/* Register the consumer-control interface on the same usbd device, before
+	 * it is enabled below (the shared core enumerates every registered HID). */
+	consumer_dev = DEVICE_DT_GET(DT_NODELABEL(hid_consumer));
+	if (!device_is_ready(consumer_dev)) {
+		LOG_ERR("Consumer HID device not ready");
+		return -ENODEV;
+	}
+	err = hid_device_register(consumer_dev, consumer_report_desc,
+				  sizeof(consumer_report_desc), &consumer_ops);
+	if (err) {
+		LOG_ERR("Failed to register consumer HID (%d)", err);
+		return err;
+	}
+#endif /* REMAPPR_HID_HAVE_CONSUMER */
 
 	usbd_ctx = remappr_usbd_init_device(usbd_msg_cb);
 	if (usbd_ctx == NULL) {

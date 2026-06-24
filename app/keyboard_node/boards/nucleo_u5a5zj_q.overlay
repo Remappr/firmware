@@ -29,6 +29,18 @@
 	};
 
 	/*
+	 * Consumer-control HID interface (§5.2 media keys): one 16-bit array slot
+	 * carrying the active Consumer-page usage (0 = released). Input-only; no
+	 * boot protocol. Backs the &consumer behavior.
+	 */
+	hid_consumer: hid_consumer {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Consumer";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	/*
 	 * Control transport (architecture plan §18/§29): a vendor-defined HID
 	 * interface (usage page 0xFF00) carrying app<->firmware control frames.
 	 * 64 B OUT (request) / 64 B IN (response); driverless on the host

@@ -29,6 +29,15 @@
 		out-report-size = <1>;
 		out-polling-period-us = <1000>;
 	};
+
+	/* Consumer-control HID interface (§5.2 media keys): 16-bit usage slot,
+	 * input-only, no boot protocol. Backs the &consumer behavior. */
+	hid_consumer: hid_consumer {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Consumer";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
 };
 
 /*
