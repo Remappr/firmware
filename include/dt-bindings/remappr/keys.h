@@ -171,13 +171,39 @@
 #define RK_SYS_NKRO          6 /* toggle N-key rollover report mode  */
 #define RK_SYS_SWAP_KEYS     7 /* apply runtime key-position swaps   */
 
+/* ---- &consumer argument: Consumer page (0x0C) media usages (RC_*) ---------
+ * Values ARE USB HID Consumer-page (0x0C) usage IDs (HUT 1.7 §10) — a separate
+ * namespace from the RK_* keyboard page. Carried in the action's param0 and
+ * emitted on the consumer-control HID interface (full-state: usage on press, 0
+ * on release). Add more from the spec as boards need them — never invent a value.
+ */
+#define RC_VOL_UP        0x00E9 /* Volume Increment                          */
+#define RC_VOL_DOWN      0x00EA /* Volume Decrement                          */
+#define RC_MUTE          0x00E2 /* Mute                                      */
+#define RC_PLAY_PAUSE    0x00CD /* Play/Pause                                */
+#define RC_STOP          0x00B7 /* Stop                                      */
+#define RC_NEXT          0x00B5 /* Scan Next Track                           */
+#define RC_PREV          0x00B6 /* Scan Previous Track                       */
+#define RC_EJECT         0x00B8 /* Eject                                     */
+#define RC_BRIGHT_UP     0x006F /* Display Brightness Increment              */
+#define RC_BRIGHT_DOWN   0x0070 /* Display Brightness Decrement              */
+#define RC_MEDIA_SELECT  0x0183 /* AL Consumer Control Config (media player) */
+#define RC_MAIL          0x018A /* AL Email Reader                           */
+#define RC_CALC          0x0192 /* AL Calculator                             */
+#define RC_WWW_SEARCH    0x0221 /* AC Search                                 */
+#define RC_WWW_HOME      0x0223 /* AC Home                                   */
+#define RC_WWW_BACK      0x0224 /* AC Back                                   */
+#define RC_WWW_FORWARD   0x0225 /* AC Forward                                */
+#define RC_WWW_STOP      0x0226 /* AC Stop                                   */
+#define RC_WWW_REFRESH   0x0227 /* AC Refresh                                */
+#define RC_WWW_FAVORITES 0x022A /* AC Bookmarks                              */
+
 /*
  * TODO (filled incrementally as boards need them): International / NonUS keys
- * (0x32 NonUS#, 0x64 NonUS\, 0x87..0x8B Intl), Lang1..Lang9 (0x90..0x98),
- * media / consumer-page usages (those resolve to REMAPPR_ACT_CONSUMER, a
- * separate namespace), the Power / Execute / Help / Menu cluster (0x66, 0x74..),
- * and KP parenthesis / operators (0xB0..0xC7). Add the RK_* line here with its
- * HID usage value when first referenced — never invent a value.
+ * (0x32 NonUS#, 0x64 NonUS\, 0x87..0x8B Intl), Lang1..Lang9 (0x90..0x98), the
+ * Power / Execute / Help / Menu cluster (0x66, 0x74..), and KP parenthesis /
+ * operators (0xB0..0xC7). Add the RK_* line here with its HID usage value when
+ * first referenced — never invent a value.
  */
 
 #endif /* DT_BINDINGS_REMAPPR_KEYS_H_ */
