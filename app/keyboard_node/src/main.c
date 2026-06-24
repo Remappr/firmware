@@ -1540,12 +1540,22 @@ static void engine_peripheral_action(void *user, enum remappr_peripheral_kind ki
 		(unsigned int)kind, (unsigned int)code);
 }
 
+/* REMAPPR_BH_CONSUMER: forward the Consumer-page usage (0 on release) to the USB
+ * consumer-control interface. Returns -ENODEV on a board with no such interface,
+ * where the media key is simply a no-op. */
+static void engine_consumer_action(void *user, uint16_t usage)
+{
+	ARG_UNUSED(user);
+	(void)remappr_hid_consumer(usage);
+}
+
 static void engine_register_sinks(void)
 {
 	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
 	remappr_engine_set_unicode_cb(&engine, engine_unicode_action, NULL);
 	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
 	remappr_engine_set_peripheral_cb(&engine, engine_peripheral_action, NULL);
+	remappr_engine_set_consumer_cb(&engine, engine_consumer_action, NULL);
 #if defined(CONFIG_REMAPPR_BLE)
 	remappr_engine_set_output_cb(&engine, engine_output_action, NULL);
 #endif
@@ -1607,8 +1617,8 @@ static void engine_report(void *user, const struct remappr_kbd_state *state)
 /* Route sink for the §F personality adapter: a RESOLVED descriptor demuxed back
  * to the same per-kind transport handlers used by the direct path — no transport
  * code is duplicated. The adapter has already personality-gated and validated the
- * action, so this only dispatches. keyboard_node has no pointer/consumer
- * interface yet (§F OQ2), so those kinds are surfaced and dropped. */
+ * action, so this only dispatches. keyboard_node has no pointer interface yet
+ * (§F OQ2), so that kind is surfaced and dropped. */
 static void adapter_route(void *user,
 			  const struct remappr_output_descriptor *desc)
 {
@@ -1618,6 +1628,9 @@ static void adapter_route(void *user,
 	case REMAPPR_ACT_SYSTEM:
 		engine_system_action(
 			NULL, (enum remappr_system_action)desc->u.system.action);
+		break;
+	case REMAPPR_ACT_CONSUMER:
+		(void)remappr_hid_consumer(desc->u.consumer.usage);
 		break;
 #if defined(CONFIG_REMAPPR_BLE)
 	case REMAPPR_ACT_OUTPUT:
