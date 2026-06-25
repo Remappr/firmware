@@ -82,6 +82,15 @@ jobs:
             -d build/kbd-lm20-matrix -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
           test -f build/kbd-lm20-matrix/keyboard_node/zephyr/zephyr.signed.bin
 
+      - name: Build keyboard_node (nrf54lm20dk + remappr-ble HOGP, M6)
+        # BLE HID-over-GATT keyboard + multi-host profile slots + GATT control
+        # (snippet remappr-ble). HW-proven (M6) but never compile-checked in CI —
+        # guards the BLE path from rot under WARNINGS_AS_ERRORS.
+        run: |
+          west build -p always -b nrf54lm20dk/nrf54lm20a/cpuapp remappr-firmware/app/keyboard_node \
+            -d build/kbd-lm20-ble -S remappr-ble
+          test -f build/kbd-lm20-ble/keyboard_node/zephyr/zephyr.signed.bin
+
       - name: Build keyboard_node (nrf52840dk + matrix + 2.4 GHz radio, M7.4b)
         # The radio personality: in-process ESB link to the dongle next to
         # USB HID (CONFIG_REMAPPR_RADIO_LOCAL via app-scoped EXTRA_CONF_FILE).
