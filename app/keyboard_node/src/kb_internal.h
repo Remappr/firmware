@@ -178,4 +178,30 @@ void rgb_apply_blob(const uint8_t *blob, size_t len);
 void rgb_apply_from_store(void);
 #endif
 
+/* ---- Behavior action sinks + output fan-out (owned by kb_sinks.c) --------
+ *
+ * The one engine instance (defined in main.c, the composition root) is shared:
+ * engine_setup() wires the action sinks via engine_register_sinks() — or, under
+ * the personality adapter, routes them through adapter_route() — and registers
+ * engine_report() as the engine's settled-state output callback. extpower_init()
+ * brings the switched peripheral rail up at boot. struct types stay incomplete
+ * here; kb_sinks.c + main.c pull <remappr/behavior.h> for the full definitions. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR)
+/* Forward-declare at file scope so the function-pointer parameter types below
+ * don't first-declare these tags inside a parameter list (-Werror). kb_sinks.c +
+ * main.c include <remappr/behavior.h> for the full definitions. */
+struct remappr_engine;
+struct remappr_kbd_state;
+struct remappr_output_descriptor;
+extern struct remappr_engine engine;
+void extpower_init(void);
+void engine_report(void *user, const struct remappr_kbd_state *state);
+#if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+void engine_register_sinks(void);
+#endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+void adapter_route(void *user, const struct remappr_output_descriptor *desc);
+#endif
+#endif /* CONFIG_REMAPPR_BEHAVIOR */
+
 #endif /* REMAPPR_KB_INTERNAL_H_ */
