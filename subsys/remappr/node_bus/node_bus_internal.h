@@ -23,6 +23,7 @@
 #ifndef REMAPPR_NODE_BUS_INTERNAL_H_
 #define REMAPPR_NODE_BUS_INTERNAL_H_
 
+#include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/ring_buffer.h>
@@ -112,14 +113,31 @@ struct nb_port {
 	uint8_t  pressed_count;
 };
 
-/* The devicetree port table (defined in node_bus.c core). */
+/* The devicetree port table + the upstream-port index (defined in node_bus.c). */
 extern struct nb_port nb_ports[];
+extern int nb_upstream;
 
 /* ---- core helpers shared with the split TUs (defined in node_bus.c) ------- */
 void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
 		     const uint8_t *payload, uint16_t len);
 void nb_synthesize_releases(struct nb_port *p);
 bool nb_detect_level(struct nb_port *p);
+
+/* TX path + join action dispatch + input delivery, reached from node_bus_rx.c. */
+void nb_deliver(const struct remappr_input_event *ev);
+void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
+void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
+		enum remappr_tx_class cls);
+void nb_send_hello(struct nb_port *p);
+void nb_send_sync_req(struct nb_port *p);
+void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2);
+uint16_t nb_alloc_short_id(void);
+void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
+void nb_dispatch_control(const struct remappr_ctrl_header *h,
+			 const uint8_t *payload);
+
+/* The ingress pipeline entry point (node_bus_rx.c), drained by the core thread. */
+void nb_drain_rx(struct nb_port *p, uint32_t now);
 
 /* ---- §6 election control-plane (node_bus_election.c) ---------------------- */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
@@ -154,5 +172,26 @@ void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload, uint16_t len);
 void nb_cfg_on_parent_ident(struct nb_port *p, uint32_t version, uint32_t crc);
 void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload, uint16_t len);
 #endif
+
+/* ---- shared static-inline helpers ---------------------------------------- */
+
+/* Free-running ~1 MHz (microsecond) timestamp for the PTP exchange (§23 — the
+ * sync clock is the HF cycle counter, never the millisecond uptime). Wrap-safe
+ * u32; on STM32 a dedicated 1 MHz timer/sync-pin replaces this (M4-on-hardware). */
+static inline uint32_t nb_ts_now(void)
+{
+	return k_cyc_to_us_near32(k_cycle_get_32());
+}
+
+/* The runtime input-consuming role: the live election outcome when election is
+ * enabled, else the static Kconfig pin. */
+static inline bool nb_role_is_main(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	return (remappr_election_role(&nb_elect) & REMAPPR_ROLE_CLUSTER_MAIN) != 0;
+#else
+	return NB_IS_MAIN;
+#endif
+}
 
 #endif /* REMAPPR_NODE_BUS_INTERNAL_H_ */
