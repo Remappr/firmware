@@ -21,6 +21,7 @@
 
 #include <remappr/radio_phy.h>
 #include "esb_phy_caps.h"
+#include "phy_esb_common.h"
 
 #include <string.h>
 
@@ -64,41 +65,14 @@ static void radio_evt_handler(struct esb_evt const *event)
 	}
 }
 
-/* Full re-init: the only way to change ESB mode with the stock driver. */
+/* Full re-init: the only way to change ESB mode with the stock driver. The
+ * dongle always has both base addresses (pipe 0 pairing + pipes 1..7 bonded)
+ * and all 8 prefixes. Shared apply sequence: phy_esb_common.h. */
 static int radio_configure(enum esb_mode mode)
 {
-	struct esb_config config = ESB_DEFAULT_CONFIG;
-	int err;
-
-	config.protocol = ESB_PROTOCOL_ESB_DPL;
-	config.bitrate = ESB_BITRATE_2MBPS;
-	config.mode = mode;
-	config.event_handler = radio_evt_handler;
-	config.selective_auto_ack = true;
-
-	esb_disable();
-
-	err = esb_init(&config);
-	if (err) {
-		return err;
-	}
-
-	err = esb_set_base_address_0(addr_base0);
-	if (err) {
-		return err;
-	}
-
-	err = esb_set_base_address_1(addr_base1);
-	if (err) {
-		return err;
-	}
-
-	err = esb_set_prefixes(addr_prefixes, ARRAY_SIZE(addr_prefixes));
-	if (err) {
-		return err;
-	}
-
-	return esb_set_rf_channel(cur_channel);
+	return remappr_esb_apply_config(mode, radio_evt_handler, addr_base0,
+					addr_base1, addr_prefixes,
+					ARRAY_SIZE(addr_prefixes), cur_channel);
 }
 
 static int esb_hub_init(const uint8_t base1[4], const uint8_t prefixes[8],
