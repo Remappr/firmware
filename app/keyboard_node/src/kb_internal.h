@@ -19,6 +19,7 @@
 #ifndef REMAPPR_KB_INTERNAL_H_
 #define REMAPPR_KB_INTERNAL_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <zephyr/devicetree.h>
@@ -135,5 +136,32 @@ struct kb_event {
 };
 
 extern struct k_msgq kb_msgq;
+
+/* ---- Stored config (owned by kb_config.c) --------------------------------
+ *
+ * load_stored_config() returns the keymap decoded from the active app-pushed
+ * blob (or the compiled-in safe blob in recovery), or NULL for the built-in
+ * fallback. Under CONFIG_REMAPPR_CONFIG_STORE_FLASH the decode pools + store are
+ * exposed so the RGB and control paths can re-decode / re-flash; without it the
+ * function is a stub. The externs use incomplete struct types on purpose — every
+ * consumer already pulls the matching <remappr/config_*.h>. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR)
+const struct remappr_keymap *load_stored_config(void);
+
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+/* cfg_cells[] capacity, shared so the per-key RGB map sizes its color array to
+ * match without seeing the file-static cfg_cells array. */
+#define KB_CFG_CELLS_CAP 256
+extern struct remappr_config_store cfg_store;
+extern const struct remappr_config_pools cfg_pools;
+extern struct remappr_keymap cfg_keymap;
+#endif
+#endif
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+/* Recovery verdict: the boot path (main.c) resolves and owns it; load_stored_
+ * config() and the run loop read it. */
+extern bool kb_safe_mode;
+#endif
 
 #endif /* REMAPPR_KB_INTERNAL_H_ */
