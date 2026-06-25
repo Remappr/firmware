@@ -147,115 +147,12 @@ uint32_t now_us(void) /* shared: kb_control control_emit_input timestamps */
 	return (uint32_t)k_uptime_get_32() * 1000U;
 }
 
-/* ---- Tier 1 HIL bench: ADC slide fader (§44 sensor bring-up) -------------
- *
- * A linear slide potentiometer (e.g. B10K: wiper -> Arduino A5 / PC0 = adc1
- * channel 1, the two ends -> 3V3 and GND) drives the RGB master brightness, so
- * an analog input is proven end-to-end on real hardware. Compiled only when the
- * bench overlay defines a zephyr,user io-channels phandle (a normal build has
- * none, so this is inert). */
-#if defined(CONFIG_ADC) && \
-	DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
-#define BENCH_ADC_FADER 1
-#endif
-
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-/* The input pump thread lives in kb_input.c, but the run-loop fader poll and the
- * boot-time service init below still call the shared UI input API directly. */
-#include <remappr/ui_input.h>
+/* The input pump thread lives in kb_input.c and the bench fader poll in
+ * kb_bench.c; the boot-time service init below (kb_input_start) still calls the
+ * shared UI input service directly. */
 #include <remappr/ui_input_svc.h>
 #endif
-
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC) && defined(CONFIG_REMAPPR_RGB_LED)
-
-/* svc mode: the shared subsys/remappr/ui/input ADC poller reads the wiper
- * through the pure remappr_ui_slider normalizer; this sink applies each
- * published 0..255 value to the RGB master brightness (the bench fader path,
- * with the read + deadband math now lifted out of this file). */
-#include <remappr/rgb_led.h>
-
-#define KB_SVC_FADER_POLL_MS 50U /* ~20 Hz, matching the legacy fader cadence */
-
-static void kb_fader_sink(uint8_t val, void *user)
-{
-	struct remappr_rgb_sync s;
-
-	ARG_UNUSED(user);
-
-	if (remappr_rgb_led_current(&s)) {
-		s.val = val;
-		(void)remappr_rgb_led_set(&s);
-	}
-	LOG_INF("Fader -> brightness=%u", val);
-}
-
-#elif defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-
-/* legacy: poll the wiper inline (default). */
-#include <zephyr/drivers/adc.h>
-#if defined(CONFIG_REMAPPR_RGB_LED)
-#include <remappr/rgb_led.h>
-#endif
-
-#define FADER_POLL_MS  50U  /* ~20 Hz: smooth without flooding the RGB set */
-#define FADER_DEADBAND 4    /* ignore <4/255 jitter so the strip is steady */
-
-static const struct adc_dt_spec fader_adc =
-	ADC_DT_SPEC_GET(DT_PATH(zephyr_user));
-
-static int fader_init(void)
-{
-	if (!adc_is_ready_dt(&fader_adc)) {
-		LOG_ERR("ADC fader channel not ready");
-		return -ENODEV;
-	}
-	return adc_channel_setup_dt(&fader_adc);
-}
-
-/* Read the wiper, map full-scale -> 0..255, and push it to RGB brightness when
- * it moves past the deadband. */
-static void fader_poll(void)
-{
-	static int last_val = -1;
-	uint16_t raw = 0;
-	struct adc_sequence seq = {
-		.buffer = &raw,
-		.buffer_size = sizeof(raw),
-		/* 16x hardware oversampling + per-read self-calibration smooth the
-		 * analog jitter a breadboarded wiper picks up (result is averaged
-		 * back to `resolution` bits). */
-		.oversampling = 4U,
-		.calibrate = true,
-	};
-	int max, val, delta;
-
-	(void)adc_sequence_init_dt(&fader_adc, &seq);
-	if (adc_read_dt(&fader_adc, &seq) != 0) {
-		return;
-	}
-
-	max = (1 << fader_adc.resolution) - 1;
-	val = ((int)raw * 255) / (max > 0 ? max : 4095);
-	delta = (val > last_val) ? (val - last_val) : (last_val - val);
-
-	if (last_val >= 0 && delta < FADER_DEADBAND) {
-		return;
-	}
-	last_val = val;
-	LOG_INF("Fader raw=%u -> brightness=%d", raw, val);
-
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	{
-		struct remappr_rgb_sync s;
-
-		if (remappr_rgb_led_current(&s)) {
-			s.val = (uint8_t)val;
-			(void)remappr_rgb_led_set(&s);
-		}
-	}
-#endif
-}
-#endif /* fader path */
 
 /* The settled-event loop: pull queued key events into the engine, fire due
  * deadlines, follow the active layer for per-key RGB, and service control +
@@ -326,32 +223,12 @@ static void kb_run_loop(void)
 		}
 #endif
 
-#if defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-		/* Sample the slide fader at ~20 Hz, decoupled from the key tick. */
-		{
-			static uint32_t last_poll_ms;
-			uint32_t now_ms = k_uptime_get_32();
-
-			if (now_ms - last_poll_ms >= FADER_POLL_MS) {
-				last_poll_ms = now_ms;
-				fader_poll();
-			}
-		}
-#elif defined(CONFIG_REMAPPR_UI_INPUT_SVC) && defined(CONFIG_REMAPPR_RGB_LED)
-		/* svc mode: poll the shared ADC normalizer on THIS (engine)
-		 * thread at the same ~20 Hz cadence, so the brightness sink's
-		 * RGB read-modify-write stays serialized with engine lighting
-		 * (the read is a no-op -ENOTSUP on a board without a fader). */
-		{
-			static uint32_t last_poll_ms;
-			uint32_t now_ms = k_uptime_get_32();
-
-			if (now_ms - last_poll_ms >= KB_SVC_FADER_POLL_MS) {
-				last_poll_ms = now_ms;
-				(void)remappr_ui_input_adc_poll(kb_fader_sink,
-								NULL);
-			}
-		}
+#if defined(KB_BENCH_FADER_POLL)
+		/* Sample the bench slide fader at ~20 Hz on THIS (engine) thread,
+		 * decoupled from the key tick, so the brightness sink stays
+		 * serialized with engine lighting (kb_bench.c; inert without a
+		 * fader). */
+		kb_bench_fader_poll();
 #endif
 
 #if defined(REMAPPR_HAVE_CONTROL)
@@ -471,8 +348,8 @@ static int kb_boot_hal(void)
 			remappr_safe_mode_retained_backend());
 	}
 #endif
-#if defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-	(void)fader_init();
+#if defined(KB_BENCH_FADER_INIT)
+	kb_bench_fader_init();
 #endif
 	return 0;
 }
@@ -592,8 +469,8 @@ int main(void)
 	kb_rgb_boot_seed();
 #endif
 
-#if defined(BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-	(void)fader_init();
+#if defined(KB_BENCH_FADER_INIT)
+	kb_bench_fader_init();
 #endif
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	kb_input_start();

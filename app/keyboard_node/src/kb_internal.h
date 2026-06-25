@@ -178,6 +178,32 @@ void rgb_apply_blob(const uint8_t *blob, size_t len);
 void rgb_apply_from_store(void);
 #endif
 
+/* ---- Tier 1 HIL bench: ADC slide fader (§44; owned by kb_bench.c) ---------
+ *
+ * A linear slide potentiometer on the ADC drives the RGB master brightness, so
+ * an analog input is proven end-to-end on real hardware. Compiled only when a
+ * bench overlay declares a `zephyr,user` io-channels phandle (a normal build has
+ * none, so the unit is inert). The legacy path reads the wiper inline; under
+ * CONFIG_REMAPPR_UI_INPUT_SVC the shared subsys/remappr/ui ADC poller feeds the
+ * brightness sink instead. The run loop ticks kb_bench_fader_poll() at ~20 Hz;
+ * the legacy path also sets the channel up once at boot (kb_bench_fader_init).
+ * The activation macros are computed here so main.c (run loop + boot) and
+ * kb_bench.c agree on exactly when each entry point exists. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR)
+#if defined(CONFIG_ADC) && DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
+#define KB_BENCH_ADC_FADER 1
+#endif
+#if defined(KB_BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+#define KB_BENCH_FADER_INIT 1 /* legacy inline path sets up the ADC channel */
+void kb_bench_fader_init(void);
+#endif
+#if (defined(KB_BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)) || \
+	(defined(CONFIG_REMAPPR_UI_INPUT_SVC) && defined(CONFIG_REMAPPR_RGB_LED))
+#define KB_BENCH_FADER_POLL 1
+void kb_bench_fader_poll(void);
+#endif
+#endif /* CONFIG_REMAPPR_BEHAVIOR */
+
 /* ---- Engine + behavior action sinks (owned by main.c / kb_sinks.c) -------
  *
  * The one engine instance + its layer-0 cell grid (eng_cells, filled by
