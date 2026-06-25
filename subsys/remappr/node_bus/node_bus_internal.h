@@ -133,4 +133,26 @@ void nb_handle_election(struct remappr_ctrl_header *h, const uint8_t *payload,
 void nb_service_election(uint32_t now);
 #endif
 
+/* ---- §19 config replication (node_bus_config_sync.c) --------------------- */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+#include <remappr/config_store.h>
+
+#define NB_CFG_MAX  CONFIG_REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
+
+/* The config identity (version, crc) + dual-slot store + puller reassembly buffer
+ * + receiver + in-progress flag live in the core TU; the §19 exchange reaches
+ * them here. The RAM slots, scratch and flash backend stay private to the core. */
+extern uint8_t nb_cfg_reasm[NB_CFG_MAX];
+extern struct remappr_config_store nb_store;
+extern struct remappr_cfgsync_rx   nb_rx;
+extern bool     nb_pulling;
+extern uint32_t nb_cfg_version;
+extern uint32_t nb_cfg_crc;
+
+void nb_cfg_refresh_ident(void);
+void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload, uint16_t len);
+void nb_cfg_on_parent_ident(struct nb_port *p, uint32_t version, uint32_t crc);
+void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload, uint16_t len);
+#endif
+
 #endif /* REMAPPR_NODE_BUS_INTERNAL_H_ */
