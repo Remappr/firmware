@@ -164,4 +164,18 @@ extern struct remappr_keymap cfg_keymap;
 extern bool kb_safe_mode;
 #endif
 
+/* ---- Per-key RGB map (owned by kb_rgb.c) ---------------------------------
+ *
+ * The config-blob -> per-key color map path: control re-applies a freshly
+ * committed blob via rgb_apply_blob(), the boot seed re-applies the stored one
+ * via rgb_apply_from_store(), and the run loop / boot seed track the engine's
+ * active layer through rgb_last_layer. The effect-driven lighting sink stays in
+ * main.c. Guarded to match the definitions (per-key map needs the cfg pools). */
+#if defined(CONFIG_REMAPPR_BEHAVIOR) && \
+	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && defined(CONFIG_REMAPPR_RGB_LED)
+extern uint8_t rgb_last_layer;
+void rgb_apply_blob(const uint8_t *blob, size_t len);
+void rgb_apply_from_store(void);
+#endif
+
 #endif /* REMAPPR_KB_INTERNAL_H_ */
