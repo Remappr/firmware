@@ -14,6 +14,7 @@
 
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 #include <remappr/control_auth.h>
+#include <remappr/crypto_core.h> /* remappr_crypto_ct_equal: timing-safe §6.3 UCH compare */
 #endif
 
 /* Map a config-store result to a control status. */
@@ -1432,7 +1433,11 @@ static size_t uni_dispatch_sealed(struct remappr_control *c, const uint8_t *env,
 		       (flags != 0);
 
 	if (relay) {
-		uch_bad = uch_bad || (memcmp(outer_uch, plain, REMAPPR_UCH_LEN) != 0);
+		/* Constant-time over all 8 UCH bytes: the inner UCH is already AEAD-
+		 * authenticated, but a timing-safe compare keeps the §6.3 address match
+		 * free of any data-dependent early-out (free hardening, Phase I). */
+		uch_bad = uch_bad || !remappr_crypto_ct_equal(outer_uch, plain,
+							      REMAPPR_UCH_LEN);
 	} else {
 		uch_bad = uch_bad || (target != 0x0000);
 	}

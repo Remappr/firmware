@@ -349,7 +349,12 @@ int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
 		return -EAGAIN;
 	}
 
-	if (atomic_get(&kbd_protocol) == HID_PROTOCOL_BOOT) {
+	/* Latch the protocol ONCE: set_protocol() can flip it from another context,
+	 * so a single read keeps the format decision and the report build coherent —
+	 * never a boot-format length on a report-format buffer (Phase I hardening). */
+	const atomic_val_t proto = atomic_get(&kbd_protocol);
+
+	if (proto == HID_PROTOCOL_BOOT) {
 		struct remappr_kbd_state state;
 
 		state.modifiers = nkro[0];
