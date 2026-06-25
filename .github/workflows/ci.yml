@@ -123,6 +123,15 @@ jobs:
       - name: Build mouse (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/mouse -d build/mouse-native
 
+      - name: Build mouse (nrf52840dk + 2.4 GHz radio, M9c)
+        # USB HID mouse + in-process ESB link to the dongle (CONFIG_REMAPPR_RADIO_LOCAL
+        # via app-scoped EXTRA_CONF_FILE). Guards the radio personality from rot — its
+        # ESB-clock + Oberon/heap crypto block mirrors keyboard_node's HW-proven conf.
+        run: |
+          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/mouse \
+            -d build/mouse-52840-radio -- -Dmouse_EXTRA_CONF_FILE=radio_local.conf
+          test -f build/mouse-52840-radio/mouse/zephyr/zephyr.hex
+
       - name: Build dongle (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/dongle -d build/dongle-native
 
