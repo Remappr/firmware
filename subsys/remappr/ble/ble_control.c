@@ -28,13 +28,17 @@ LOG_MODULE_DECLARE(remappr_ble, CONFIG_REMAPPR_BLE_LOG_LEVEL);
 
 #define FRAME_MAX REMAPPR_BLE_CONTROL_FRAME_MAX
 
-/* Vendor 128-bit UUIDs (see ble_control.h). */
+/* Vendor 128-bit UUIDs (see ble_control.h). The final 48-bit group carries a
+ * ULL suffix so it is a 64-bit literal: BT_UUID_128_ENCODE expands it through
+ * BT_BYTES_LIST_LE48, which does `(_v) >> 32` / `>> 40`. On a bare (int-sized)
+ * small literal that shift is >= the type width and trips
+ * -Werror=shift-count-overflow; the encoded UUID bytes are identical either way. */
 static const struct bt_uuid_128 svc_uuid = BT_UUID_INIT_128(
-	BT_UUID_128_ENCODE(0x52454d50, 0x5200, 0x4354, 0x4c00, 0x000000000001));
+	BT_UUID_128_ENCODE(0x52454d50, 0x5200, 0x4354, 0x4c00, 0x000000000001ULL));
 static const struct bt_uuid_128 ctrl_uuid = BT_UUID_INIT_128(
-	BT_UUID_128_ENCODE(0x52454d50, 0x5200, 0x4354, 0x4c00, 0x000000000002));
+	BT_UUID_128_ENCODE(0x52454d50, 0x5200, 0x4354, 0x4c00, 0x000000000002ULL));
 static const struct bt_uuid_128 evt_uuid = BT_UUID_INIT_128(
-	BT_UUID_128_ENCODE(0x52454d50, 0x5200, 0x4354, 0x4c00, 0x000000000003));
+	BT_UUID_128_ENCODE(0x52454d50, 0x5200, 0x4354, 0x4c00, 0x000000000003ULL));
 
 struct ctrl_msg {
 	uint8_t len;
