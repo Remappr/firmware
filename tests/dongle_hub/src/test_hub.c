@@ -1000,6 +1000,43 @@ ZTEST(dongle_hub, test_relay_owner_lease_expires)
 	remappr_hub_reset(&hub);
 }
 
+/* The owner's own NON-handshake (sealed-verb) traffic refreshes the lease, so a
+ * long-running session never lapses mid-flight and a second origin cannot barge
+ * in across the gap (§I MEDIUM: refresh on every sealed verb from the owner, not
+ * just on the handshake that opened the session). */
+ZTEST(dongle_hub, test_relay_owner_sealed_verb_refreshes_lease)
+{
+	struct remappr_hub hub;
+	const uint8_t a = REMAPPR_RADIO_PIPE_FIRST;
+	const uint32_t t0 = 1000U;
+	const uint32_t ttl = REMAPPR_HUB_CTRL_OWNER_TTL_MS;
+
+	hub_init(&hub);
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, true, t0);
+
+	/* Just before the original deadline the owner forwards a sealed verb (NOT a
+	 * handshake); it must extend the lease a full TTL from that moment. */
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, false,
+				      t0 + ttl - 1U);
+
+	/* Past the ORIGINAL deadline, where the lease would have lapsed without the
+	 * refresh, a second origin is still blocked. */
+	zassert_true(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_BLE,
+							true, t0 + ttl + 1U),
+		     "owner's sealed verb must refresh the lease past the old TTL");
+
+	/* It still expires a full TTL after the LAST owner frame, not forever. */
+	zassert_true(remappr_hub_relay_handshake_blocks(
+			     &hub, a, REMAPPR_ORIGIN_BLE, true,
+			     (t0 + ttl - 1U) + ttl - 1U),
+		     "refreshed lease live just before the new TTL");
+	zassert_false(remappr_hub_relay_handshake_blocks(
+			      &hub, a, REMAPPR_ORIGIN_BLE, true,
+			      (t0 + ttl - 1U) + ttl),
+		      "refreshed lease expires a full TTL after the last owner verb");
+	remappr_hub_reset(&hub);
+}
+
 /* Tearing the pipe down (unbond) releases its relay owner. */
 ZTEST(dongle_hub, test_relay_owner_released_on_unbond)
 {
