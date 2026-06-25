@@ -126,17 +126,20 @@ bool                           nb_elect_link_seen; /* link_up reported once */
 /* Cluster config replication (§19). The node holds the authoritative blob in a
  * RAM-backed dual-slot store; HEARTBEAT advertises its (version, crc32). A node
  * with an older/diverged config pulls the parent's blob via CONFIG_SYNC chunks
- * and stages it. One pull at a time per node (single reassembly buffer). */
-#define NB_CFG_MAX  CONFIG_REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
+ * and stages it. One pull at a time per node (single reassembly buffer).
+ * NB_CFG_MAX lives in node_bus_internal.h. The reassembly buffer + store +
+ * receiver + (version, crc) + in-progress flag are shared with the §19 exchange
+ * (node_bus_config_sync.c); the RAM slots + scratch + flash backend stay private
+ * to this owning TU. */
 
 static uint8_t nb_cfg_ram[REMAPPR_CONFIG_SLOTS][NB_CFG_MAX];
 static uint8_t nb_cfg_scratch[NB_CFG_MAX];
-static uint8_t nb_cfg_reasm[NB_CFG_MAX];   /* puller reassembly buffer */
-static struct remappr_config_store nb_store;
-static struct remappr_cfgsync_rx   nb_rx;  /* puller receiver */
-static bool     nb_pulling;                /* a pull is in progress */
-static uint32_t nb_cfg_version;            /* our active config version (0 = none) */
-static uint32_t nb_cfg_crc;                /* our active config crc32 */
+uint8_t nb_cfg_reasm[NB_CFG_MAX];   /* puller reassembly buffer */
+struct remappr_config_store nb_store;
+struct remappr_cfgsync_rx   nb_rx;  /* puller receiver */
+bool     nb_pulling;                /* a pull is in progress */
+uint32_t nb_cfg_version;            /* our active config version (0 = none) */
+uint32_t nb_cfg_crc;                /* our active config crc32 */
 
 static int nb_ram_read(void *ctx, uint8_t slot, uint32_t off, void *dst,
 		       size_t len)
@@ -170,8 +173,9 @@ static const struct remappr_flash_backend nb_cfg_be = {
 };
 
 /* Refresh our advertised (version, crc) from the active blob, and seed each
- * port's join compare hash with the crc so a matching child reaches READY. */
-static void nb_cfg_refresh_ident(void)
+ * port's join compare hash with the crc so a matching child reaches READY.
+ * Shared with the §19 exchange (node_bus_internal.h). */
+void nb_cfg_refresh_ident(void)
 {
 	const uint8_t *buf;
 	size_t len;
@@ -412,135 +416,8 @@ static void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2)
 	}
 }
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-/* ---- config replication exchange (§19) ----------------------------------- *
- * CONFIG_SYNC is disambiguated by payload length: a 10-byte payload is a REQ
- * (puller->source), an 18+-byte payload a CHUNK (source->puller). The puller
- * requests offset == received() until the blob is whole, validates + stages it
- * into the dual-slot store, then advertises the new (version, crc) so its
- * parent's join FSM converges to READY. */
-
-static void nb_cfg_send_req(struct nb_port *p, uint32_t version)
-{
-	struct remappr_cfgsync_req req = {
-		.version = version,
-		.offset = remappr_cfgsync_rx_received(&nb_rx),
-		.max_len = REMAPPR_CFGSYNC_CHUNK_MAX_DATA,
-	};
-	uint8_t payload[REMAPPR_CFGSYNC_REQ_WIRE];
-	int n = remappr_cfgsync_req_encode(&req, payload, sizeof(payload));
-
-	if (n > 0) {
-		nb_send_control(p, REMAPPR_PKT_CONFIG_SYNC, NB_MY_NODE_ID,
-				payload, (uint16_t)n);
-	}
-}
-
-/* Source side: answer a puller's REQ with one CHUNK of our active blob. */
-static void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload,
-			     uint16_t len)
-{
-	struct remappr_cfgsync_req req;
-	const uint8_t *blob;
-	size_t blob_len;
-	uint32_t avail;
-	struct remappr_cfgsync_chunk chunk;
-	uint8_t out[REMAPPR_CTRL_MAX_PAYLOAD];
-	int n;
-
-	if (remappr_cfgsync_req_decode(payload, len, &req) != REMAPPR_NP_OK) {
-		return;
-	}
-	if (remappr_config_store_active(&nb_store, &blob, &blob_len) !=
-	    REMAPPR_STORE_OK) {
-		return; /* nothing to serve */
-	}
-	if (req.offset >= blob_len) {
-		return; /* puller already has the whole blob */
-	}
-	avail = (uint32_t)blob_len - req.offset;
-	chunk.version = nb_cfg_version;
-	chunk.offset = req.offset;
-	chunk.total_len = (uint32_t)blob_len;
-	chunk.blob_crc = nb_cfg_crc;
-	chunk.len = (uint16_t)MIN(avail, (uint32_t)MIN(req.max_len,
-				  REMAPPR_CFGSYNC_CHUNK_MAX_DATA));
-	chunk.data = blob + req.offset;
-
-	n = remappr_cfgsync_chunk_encode(&chunk, out, sizeof(out));
-	if (n > 0) {
-		nb_send_control(p, REMAPPR_PKT_CONFIG_SYNC, p->join.short_id,
-				out, (uint16_t)n);
-	}
-}
-
-/* Puller side: a HEARTBEAT advertised the parent's config — pull if we are
- * behind. Idempotent while a pull is already running. */
-static void nb_cfg_on_parent_ident(struct nb_port *p, uint32_t version,
-				   uint32_t crc)
-{
-	enum remappr_cfgsync_verdict v =
-		remappr_cfgsync_compare(nb_cfg_version, nb_cfg_crc, version, crc);
-
-	if (v == REMAPPR_CFGSYNC_CURRENT || nb_pulling) {
-		return;
-	}
-	nb_pulling = true;
-	remappr_cfgsync_rx_init(&nb_rx, nb_cfg_reasm, NB_CFG_MAX);
-	LOG_INF("%s: config stale (have v%u, parent v%u) — pulling", p->name,
-		nb_cfg_version, version);
-	nb_cfg_send_req(p, version);
-}
-
-/* Puller side: a CHUNK arrived. Feed it; on completion validate + stage into
- * the dual-slot store and adopt the new identity, else re-request the gap. */
-static void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload,
-			    uint16_t len)
-{
-	struct remappr_cfgsync_chunk chunk;
-	int r;
-
-	if (!nb_pulling ||
-	    remappr_cfgsync_chunk_decode(payload, len, &chunk) != REMAPPR_NP_OK) {
-		return;
-	}
-	r = remappr_cfgsync_rx_feed(&nb_rx, &chunk);
-	switch (r) {
-	case REMAPPR_CFGSYNC_RX_OK:
-	case REMAPPR_CFGSYNC_RX_DUP:
-	case REMAPPR_CFGSYNC_RX_GAP:
-		nb_cfg_send_req(p, chunk.version); /* request received()..  */
-		break;
-	case REMAPPR_CFGSYNC_RX_DONE: {
-		uint32_t total = remappr_cfgsync_rx_received(&nb_rx);
-		int rc = remappr_config_store_stage_begin(&nb_store);
-
-		nb_pulling = false;
-		if (rc == REMAPPR_STORE_OK) {
-			rc = remappr_config_store_stage_write(&nb_store,
-							      nb_cfg_reasm, total);
-		}
-		if (rc == REMAPPR_STORE_OK) {
-			rc = remappr_config_store_commit(&nb_store);
-		}
-		if (rc == REMAPPR_STORE_OK) {
-			nb_cfg_refresh_ident();
-			LOG_INF("%s: config updated -> v%u crc 0x%08x", p->name,
-				nb_cfg_version, nb_cfg_crc);
-		} else {
-			(void)remappr_config_store_rollback(&nb_store);
-			LOG_WRN("%s: config stage failed (%d) — keeping current",
-				p->name, rc);
-		}
-		break;
-	}
-	default: /* RX_EINVAL / RX_ENOSPC */
-		nb_pulling = false;
-		LOG_WRN("%s: config reassembly error (%d)", p->name, r);
-		break;
-	}
-}
-#endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC */
+/* The §19 config-replication exchange (nb_cfg_send_req / nb_cfg_serve_req /
+ * nb_cfg_on_parent_ident / nb_cfg_on_chunk) lives in node_bus_config_sync.c. */
 
 /* The §6 election control-plane (nb_flood_control / nb_send_offer /
  * nb_send_beacon / nb_send_handover / nb_release_all_ports / nb_run_elect_actions
