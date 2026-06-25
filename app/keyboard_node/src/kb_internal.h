@@ -123,4 +123,17 @@ extern struct keymap_entry keymap[KB_NUM_POSITIONS];
 void layout_build(void);
 int code_to_position(uint16_t code);
 
+/* ---- Raw input ingress (owned by kb_input.c) -----------------------------
+ *
+ * The input callback (or, under CONFIG_REMAPPR_UI_INPUT_SVC, the pump thread)
+ * posts physical key/encoder events into kb_msgq; the run loop and the direct-M1
+ * loop drain it. struct k_msgq is left incomplete here — every consumer of
+ * kb_msgq already includes <zephyr/kernel.h> for the queue ops. */
+struct kb_event {
+	uint16_t code;
+	int32_t value;
+};
+
+extern struct k_msgq kb_msgq;
+
 #endif /* REMAPPR_KB_INTERNAL_H_ */
