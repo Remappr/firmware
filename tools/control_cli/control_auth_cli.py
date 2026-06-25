@@ -61,8 +61,13 @@ KEYFILE = "/tmp/remappr_hil/host_id.key"
 
 
 # ---- HID transport (raw /dev/hidraw — hidapi's libusb backend can't see the
-#      0xFF00 usage page, so select by the report descriptor + VID ourselves) --
+#      0xFF00 usage page, so select by the report descriptor + VID:PID ourselves.
+#      Match the FULL VID:PID, not VID alone: the node (PID 0x0001) and the dongle
+#      (PID 0x0002) BOTH advertise VID 0x1209 + a 0xFF00 control interface, so a
+#      VID-only match grabs whichever hidraw sorts first — talking §19 auth to the
+#      dongle instead of the node. The uevent HID_ID is "BUS:VVVVVVVV:PPPPPPPP". --
 def find_hidraw() -> str:
+    want = f"{VID:08X}:{PID:08X}"  # e.g. 00001209:00000001
     for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
         name = os.path.basename(node)
         try:
@@ -70,10 +75,10 @@ def find_hidraw() -> str:
             rd = open(node + "/device/report_descriptor", "rb").read()
         except OSError:
             continue
-        if f"{VID:04X}" in uevent and rd[:3] == b"\x06\x00\xff":  # vendor 0xFF00
+        if want in uevent and rd[:3] == b"\x06\x00\xff":  # this VID:PID, 0xFF00
             return "/dev/" + name
-    sys.exit("error: no 0xFF00 hidraw node for VID 0x%04x (perms? plugged in? "
-             "CONFIG_REMAPPR_CONTROL_USB?)" % VID)
+    sys.exit("error: no 0xFF00 hidraw node for VID:PID 0x%04x:0x%04x (perms? "
+             "plugged in? CONFIG_REMAPPR_CONTROL_USB?)" % (VID, PID))
 
 
 class Dev:
