@@ -548,6 +548,21 @@ size_t remappr_control_dispatch_sealed(struct remappr_control *c,
 				       uint8_t *resp, size_t resp_cap);
 #endif
 
+/* ---- dispatch entry points — return-value convention --------------------- *
+ * Every remappr_control_dispatch*() below returns a size_t: the number of bytes
+ * written into @p resp that the transport must emit. 0 is NOT an error code —
+ * it means "emit nothing" (the request was too short to parse, @p resp_cap is
+ * too small for even a header, or it was a fire-and-forget universal request).
+ * A genuine protocol failure is still a non-zero reply: the response frame
+ * carries an enum remappr_control_status (ERR_CMD/ARG/AUTH/...) in its header.
+ *
+ * This "bytes-to-send, 0 = no reply" contract is deliberately distinct from the
+ * negative-errno style of the wire codecs (enum remappr_node_proto_err in
+ * node_proto.h, enum remappr_config_result in config_blob.h, both <0 = fail):
+ * a dispatcher's return value IS the transport payload length, not a pass/fail
+ * verdict, so 0 is the natural "say nothing" sentinel rather than success.
+ */
+
 /**
  * Dispatch one request frame and build one response frame into @p resp.
  *
