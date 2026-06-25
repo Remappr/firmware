@@ -178,22 +178,22 @@ void rgb_apply_blob(const uint8_t *blob, size_t len);
 void rgb_apply_from_store(void);
 #endif
 
-/* ---- Behavior action sinks + output fan-out (owned by kb_sinks.c) --------
+/* ---- Engine + behavior action sinks (owned by main.c / kb_sinks.c) -------
  *
- * The one engine instance (defined in main.c, the composition root) is shared:
- * engine_setup() wires the action sinks via engine_register_sinks() — or, under
- * the personality adapter, routes them through adapter_route() — and registers
- * engine_report() as the engine's settled-state output callback. extpower_init()
- * brings the switched peripheral rail up at boot. struct types stay incomplete
- * here; kb_sinks.c + main.c pull <remappr/behavior.h> for the full definitions. */
+ * The one engine instance + its layer-0 cell grid (eng_cells, filled by
+ * engine_setup) are defined in main.c, the composition root. engine_setup()
+ * wires the action sinks via engine_register_sinks() — or, under the personality
+ * adapter, routes them through adapter_route() — and registers engine_report()
+ * as the engine's settled-state output callback. extpower_init() brings the
+ * switched peripheral rail up at boot. */
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
-/* Forward-declare at file scope so the function-pointer parameter types below
- * don't first-declare these tags inside a parameter list (-Werror). kb_sinks.c +
- * main.c include <remappr/behavior.h> for the full definitions. */
-struct remappr_engine;
-struct remappr_kbd_state;
+#include <remappr/behavior.h> /* remappr_engine / remappr_behavior / remappr_kbd_state */
+/* adapter_route's descriptor type is defined in <remappr/personality_adapter.h>;
+ * forward-declared so its pointer parameter doesn't first-declare the tag in a
+ * parameter list (-Werror) on builds that don't pull that header. */
 struct remappr_output_descriptor;
 extern struct remappr_engine engine;
+extern struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS];
 void extpower_init(void);
 void engine_report(void *user, const struct remappr_kbd_state *state);
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -202,6 +202,43 @@ void engine_register_sinks(void);
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 void adapter_route(void *user, const struct remappr_output_descriptor *desc);
 #endif
+
+/* 1 ms-resolution uptime in microseconds. main.c owns it (the run loop stamps
+ * key events + pumps the engine with it); kb_control reads it for input events. */
+uint32_t now_us(void);
 #endif /* CONFIG_REMAPPR_BEHAVIOR */
+
+/* ---- Control plane (owned by kb_control.c) -------------------------------
+ *
+ * REMAPPR_HAVE_CONTROL: this node serves app control — over a local USB/BLE
+ * transport, OR (relay-only) over the 2.4 GHz dongle relay (RUCP §6) when CONTROL
+ * + the radio link are configured without a local transport. REMAPPR_HAVE_LOCAL_
+ * CONTROL_TX: a local USB/BLE transport exists, so live input is fanned to it via
+ * control_emit_input(). Computed here so main.c (run loop + boot) and kb_control.c
+ * agree; both stay defined file-wide once set. kb_boot_state is the captured boot
+ * verdict the GET_DIAGNOSTICS source (§20) reports. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+#if defined(CONFIG_REMAPPR_CONTROL_USB) || defined(CONFIG_REMAPPR_BLE_CONTROL)
+#define REMAPPR_HAVE_CONTROL 1
+#endif
+#if !defined(REMAPPR_HAVE_CONTROL) && defined(CONFIG_REMAPPR_CONTROL) && \
+	defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#define REMAPPR_HAVE_CONTROL 1
+#endif
+#if defined(CONFIG_REMAPPR_CONTROL_USB) || defined(CONFIG_REMAPPR_BLE_CONTROL)
+#define REMAPPR_HAVE_LOCAL_CONTROL_TX 1
+#endif
+#endif /* CONFIG_REMAPPR_BEHAVIOR && CONFIG_REMAPPR_CONFIG_STORE_FLASH */
+
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+extern struct remappr_boot_state kb_boot_state;
+#endif
+#if defined(REMAPPR_HAVE_CONTROL)
+void control_setup(void);
+void control_poll(void);
+#endif
+#if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
+void control_emit_input(uint16_t position, bool pressed);
+#endif
 
 #endif /* REMAPPR_KB_INTERNAL_H_ */

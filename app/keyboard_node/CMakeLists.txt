@@ -6,7 +6,7 @@ project(remappr_keyboard_node)
 # and share cross-TU declarations through src/kb_internal.h (each guards its body
 # with CONFIG_REMAPPR_HID, so a headless/native_sim build compiles them empty).
 target_sources(app PRIVATE src/main.c src/kb_layout.c src/kb_input.c src/kb_config.c
-		       src/kb_rgb.c src/kb_sinks.c)
+		       src/kb_rgb.c src/kb_sinks.c src/kb_control.c)
 
 # Under CONFIG_REMAPPR_CONTROL_AUTH, main.c includes control_auth.h which pulls
 # in <psa/crypto.h> — take the include paths from the mbedTLS interface lib on
