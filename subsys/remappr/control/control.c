@@ -280,28 +280,28 @@ static uint8_t h_set_rgb(struct remappr_control *c, const uint8_t *arg,
 static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 			      size_t dcap, uint16_t *dlen)
 {
-	uint32_t caps = REMAPPR_CTRL_CAP_CONFIG;
+	uint32_t caps = REMAPPR_CTRL_VERB_CAP_CONFIG;
 
 	if (c->profiles != NULL) {
-		caps |= REMAPPR_CTRL_CAP_PROFILES;
+		caps |= REMAPPR_CTRL_VERB_CAP_PROFILES;
 	}
 	if (c->rgb != NULL) {
-		caps |= REMAPPR_CTRL_CAP_RGB;
+		caps |= REMAPPR_CTRL_VERB_CAP_RGB;
 	}
 	if (c->layer_ops != NULL) {
-		caps |= REMAPPR_CTRL_CAP_LAYERS;
+		caps |= REMAPPR_CTRL_VERB_CAP_LAYERS;
 	}
 	if (c->keymap_ops != NULL) {
-		caps |= REMAPPR_CTRL_CAP_KEYMAP;
+		caps |= REMAPPR_CTRL_VERB_CAP_KEYMAP;
 	}
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	if (c->diag != NULL) {
-		caps |= REMAPPR_CTRL_CAP_DIAGNOSTICS;
+		caps |= REMAPPR_CTRL_VERB_CAP_DIAGNOSTICS;
 	}
 #endif
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	if (c->auth != NULL) {
-		caps |= REMAPPR_CTRL_CAP_AUTH;
+		caps |= REMAPPR_CTRL_VERB_CAP_AUTH;
 	}
 #endif
 

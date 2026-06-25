@@ -403,13 +403,13 @@ ZTEST(control_auth_dispatch, test_capability_bit_reflects_wiring)
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
 	zassert_equal(resp[2], REMAPPR_CTRL_OK);
 	zassert_false(rd32(&resp[REMAPPR_CONTROL_RESP_HDR_LEN]) &
-		      REMAPPR_CTRL_CAP_AUTH, "no AUTH cap when unwired");
+		      REMAPPR_CTRL_VERB_CAP_AUTH, "no AUTH cap when unwired");
 
 	/* Wired: AUTH cap bit set. */
 	remappr_control_set_auth(&ctrl, &dev);
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
 	zassert_true(rd32(&resp[REMAPPR_CONTROL_RESP_HDR_LEN]) &
-		     REMAPPR_CTRL_CAP_AUTH, "AUTH cap when wired");
+		     REMAPPR_CTRL_VERB_CAP_AUTH, "AUTH cap when wired");
 }
 
 /* ---- reads stay open ------------------------------------------------- */
