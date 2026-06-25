@@ -18,6 +18,7 @@
 
 #include <remappr/radio_phy.h>
 #include "esb_phy_caps.h"
+#include "phy_esb_common.h"
 
 #include <string.h>
 
@@ -71,40 +72,11 @@ static void radio_evt_handler(struct esb_evt const *event)
 
 static int radio_configure(enum esb_mode mode)
 {
-	struct esb_config config = ESB_DEFAULT_CONFIG;
-	int err;
-
-	config.protocol = ESB_PROTOCOL_ESB_DPL;
-	config.bitrate = ESB_BITRATE_2MBPS;
-	config.mode = mode;
-	config.event_handler = radio_evt_handler;
-	config.selective_auto_ack = true;
-
-	esb_disable();
-
-	err = esb_init(&config);
-	if (err) {
-		return err;
-	}
-
-	err = esb_set_base_address_0(pair_base);
-	if (err) {
-		return err;
-	}
-
-	if (bond_set) {
-		err = esb_set_base_address_1(bond_base);
-		if (err) {
-			return err;
-		}
-	}
-
-	err = esb_set_prefixes(prefixes, bond_set ? 2U : 1U);
-	if (err) {
-		return err;
-	}
-
-	return esb_set_rf_channel(cur_channel);
+	/* base_1/prefix[1] only exist once bonded (pipe 1); before that just the
+	 * pairing pipe 0. Shared apply sequence: phy_esb_common.h. */
+	return remappr_esb_apply_config(mode, radio_evt_handler, pair_base,
+					bond_set ? bond_base : NULL, prefixes,
+					bond_set ? 2U : 1U, cur_channel);
 }
 
 static int esb_dev_init(remappr_phy_rx_cb cb)
