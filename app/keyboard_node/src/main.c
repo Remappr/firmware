@@ -138,139 +138,6 @@ static void status_leds_init(void)
 	DT_FOREACH_STATUS_OKAY(remappr_type, KB_COMP_TYPE_MSTEPS))
 #define KB_MACROS_CAP (KB_NUM_MACROS + 1)
 
-struct kb_event {
-	uint16_t code;
-	int32_t value;
-};
-
-K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), 8, 4);
-
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-
-/* ---- Phase E: shared UI input service (opt-in) --------------------------
- *
- * The shared subsys/remappr/ui/input ingress owns the INPUT_CALLBACK + queue.
- * This pump thread drains a neutral remappr_ui_raw and refills the existing
- * kb_msgq exactly as the legacy input_cb did, so kb_run_loop and the direct-M1
- * loop stay byte-identical. Encoder detents are decoded by the pure
- * lib/ui/input normalizer. Enabled with CONFIG_REMAPPR_UI_INPUT_SVC=y. */
-
-#include <remappr/ui_input.h>
-#include <remappr/ui_input_svc.h>
-
-static void kb_input_pump(void *p1, void *p2, void *p3)
-{
-	ARG_UNUSED(p1);
-	ARG_UNUSED(p2);
-	ARG_UNUSED(p3);
-
-#if defined(BENCH_INPUTS)
-	struct remappr_ui_encoder enc = {0};
-#endif
-
-	while (true) {
-		struct remappr_ui_raw raw;
-
-		if (remappr_ui_input_get(&raw, K_FOREVER) != 0) {
-			continue;
-		}
-
-#if defined(BENCH_INPUTS)
-		/* HIL bring-up: mirror the legacy per-raw serial trace so a
-		 * turn/press is visible regardless of binding / enumeration. */
-		LOG_INF("input: type=%u code=%u val=%d sync=%u", raw.type,
-			raw.code, raw.value, raw.sync);
-#endif
-
-#if defined(BENCH_INPUTS)
-		/* Encoder relative axis -> synthesized CW/CCW key taps, one
-		 * press+release per detent (pure detent decode). */
-		if (raw.type == REMAPPR_UI_EV_REL) {
-			struct remappr_ui_detents det;
-			uint16_t code;
-
-			remappr_ui_encoder_feed(&enc, raw.value, 1, &det);
-			code = (det.dir == REMAPPR_UI_CW) ? BENCH_ENC_CW_CODE
-							  : BENCH_ENC_CCW_CODE;
-
-			for (uint32_t i = 0; i < det.steps; i++) {
-				struct kb_event press = {.code = code, .value = 1};
-				struct kb_event release = {.code = code, .value = 0};
-
-				if (k_msgq_put(&kb_msgq, &press, K_NO_WAIT) != 0 ||
-				    k_msgq_put(&kb_msgq, &release, K_NO_WAIT) != 0) {
-					LOG_WRN("Input queue full, dropping encoder step");
-				}
-			}
-			continue;
-		}
-#endif
-
-		if (raw.type != REMAPPR_UI_EV_KEY) {
-			continue;
-		}
-
-		struct kb_event kb_evt = {.code = raw.code, .value = raw.value};
-
-		if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) != 0) {
-			LOG_WRN("Input queue full, dropping event");
-		}
-	}
-}
-
-K_THREAD_DEFINE(kb_input_pump_tid, 768, kb_input_pump, NULL, NULL, NULL,
-		K_PRIO_PREEMPT(7), 0, 0);
-
-#else /* legacy hand-rolled input callback (default) */
-
-static void input_cb(struct input_event *evt, void *user_data)
-{
-	ARG_UNUSED(user_data);
-
-#if defined(BENCH_INPUTS)
-	/* HIL bring-up: log every raw input so a turn/press is visible on serial
-	 * regardless of binding or USB-HID enumeration. */
-	LOG_INF("input: type=%u code=%u val=%d sync=%u", evt->type, evt->code,
-		evt->value, evt->sync);
-#endif
-
-#if defined(BENCH_INPUTS)
-	/* Bridge the encoder's relative axis onto the position engine: emit one
-	 * synthesized CW/CCW tap (press+release) per detent step so a rotation
-	 * drives a key-position behavior like any switch. */
-	if (evt->type == INPUT_EV_REL) {
-		uint16_t code = (evt->value >= 0) ? BENCH_ENC_CW_CODE
-						  : BENCH_ENC_CCW_CODE;
-		int32_t steps = (evt->value >= 0) ? evt->value : -evt->value;
-
-		for (int32_t i = 0; i < steps; i++) {
-			struct kb_event press = {.code = code, .value = 1};
-			struct kb_event release = {.code = code, .value = 0};
-
-			if (k_msgq_put(&kb_msgq, &press, K_NO_WAIT) != 0 ||
-			    k_msgq_put(&kb_msgq, &release, K_NO_WAIT) != 0) {
-				LOG_WRN("Input queue full, dropping encoder step");
-			}
-		}
-		return;
-	}
-#endif
-
-	if (evt->type != INPUT_EV_KEY) {
-		return;
-	}
-
-	struct kb_event kb_evt = {.code = evt->code, .value = evt->value};
-
-	if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) != 0) {
-		LOG_WRN("Input queue full, dropping event");
-	}
-}
-
-INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
-
-#endif /* CONFIG_REMAPPR_UI_INPUT_SVC */
-
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 
 #include <remappr/behavior.h>
@@ -1805,6 +1672,13 @@ static void engine_setup(void)
 #if defined(CONFIG_ADC) && \
 	DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
 #define BENCH_ADC_FADER 1
+#endif
+
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+/* The input pump thread lives in kb_input.c, but the run-loop fader poll and the
+ * boot-time service init below still call the shared UI input API directly. */
+#include <remappr/ui_input.h>
+#include <remappr/ui_input_svc.h>
 #endif
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC) && defined(CONFIG_REMAPPR_RGB_LED)
