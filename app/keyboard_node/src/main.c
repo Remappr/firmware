@@ -60,6 +60,8 @@ static bool kb_safe_mode;
 #include <dt-bindings/remappr/actions.h>  /* RO_ RMS_ RL_ RMAC_ value mirrors */
 #include <remappr/keymap_parse.h>         /* pure parser: layout/actions/composites */
 
+#include "kb_internal.h"                  /* keymap[], code_to_position, DT geometry macros */
+
 /* Onboard link-status LED, mirroring the dongle (app/dongle/src/led.c): a
  * k_timer blinks LD1 (~1 Hz) while the radio link is down — which doubles as a
  * "powered, alive" sign — and holds it solid once the link is up. Guarded so
@@ -108,138 +110,6 @@ static void status_leds_init(void)
 #endif
 }
 
-/*
- * Keymap + physical layout: NOT defined here. Each board's `remappr,keymap`
- * devicetree node (overlay now, the JSON->RMBC blob later) is the single source
- * for where every engine position sits (placement -> geometry) and what it does
- * (per-layer actions). The matrix is wired by `wiring`/CELL, which generates the
- * Zephyr input-keymap with code = REMAPPR_KB_POS_BASE + position (keymap-dsl
- * §7), so a matrix event's code IS its position; off-matrix inputs (an onboard
- * button) keep an INPUT_KEY_* code listed in `extra-input-codes`. The array
- * below holds geometry (filled at boot) plus the off-matrix codes; a position's
- * no-config (§24) default HID label is its built-in layer-0 action.
- */
-struct keymap_entry {
-	/* INPUT_KEY_* for an off-matrix position (onboard button, bench input);
-	 * unused (0) for a matrix position, whose code is the position itself. */
-	uint16_t input_code;
-	/* Physical geometry (keymap-dsl §6), in 1/100 key-unit except rotation in
-	 * 1/100 degree. Filled at boot by layout_build() from the `placement` token
-	 * stream; GET_KEY_LAYOUT ships these so the app can render the board. */
-	uint16_t x;          /* keycap top-left X */
-	uint16_t y;          /* keycap top-left Y */
-	uint16_t w;          /* width  (0 until layout_build; default 1.0u = 100) */
-	uint16_t h;          /* height (0 until layout_build; default 1.0u = 100) */
-	uint16_t rotation;   /* rotation 1/100 degree, 0..35999, clockwise */
-	uint16_t rotx;       /* rotation pivot X (default = key centre) */
-	uint16_t roty;       /* rotation pivot Y (default = key centre) */
-};
-
-/* ---- Tier 0 HIL bench inputs (§44.3 sink validation on real hardware) ------
- * Compiled only when the bench overlay defines the input nodes (built via
- * EXTRA_DTC_OVERLAY_FILE=bench/...). A normal build defines none of this. */
-#if DT_NODE_EXISTS(DT_NODELABEL(bench_qdec)) || \
-	DT_NODE_EXISTS(DT_NODELABEL(bench_keys))
-#define BENCH_INPUTS 1
-/* Synthetic input codes for the two encoder rotation directions, in a private
- * range above the real INPUT_KEY_* space, so the position engine can bind a
- * turn like any key. */
-#define BENCH_ENC_CW_CODE  0x0F00U
-#define BENCH_ENC_CCW_CODE 0x0F01U
-#endif
-
-#define KB_KEYMAP_NODE DT_NODELABEL(remappr_keymap)
-
-/* ---- Position counts (keymap-dsl §7) -------------------------------------
- *
- * The matrix is wired by `wiring`/CELL in the board overlay, which generates the
- * Zephyr input-keymap with code = REMAPPR_KB_POS_BASE + position; off-matrix
- * inputs (an onboard button, etc.) are listed in `extra-input-codes` and keep
- * their INPUT_KEY_* code. The matrix position count is the entry count of that
- * generated input-keymap; DT positions are matrix THEN off-matrix, one
- * placement KEY() each (the build below asserts the placement count matches).
- *
- * Counts here use DT_PROP_LEN (not DT_FOREACH) so KB_NUM_MATRIX can index a
- * designated initializer without nesting a DT_FOREACH inside another. */
-#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
-#define KB_NUM_MATRIX \
-	DT_PROP_LEN(DT_CHILD(DT_PHANDLE(KB_KEYMAP_NODE, scan), keymap), keymap)
-#if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, extra_input_codes)
-#define KB_EXTRA_COUNT DT_PROP_LEN(KB_KEYMAP_NODE, extra_input_codes)
-#else
-#define KB_EXTRA_COUNT 0
-#endif
-#define KB_DT_POSITIONS (KB_NUM_MATRIX + KB_EXTRA_COUNT)
-#else /* no keymap node (headless / bench) */
-#define KB_NUM_MATRIX 0
-#define KB_EXTRA_COUNT 0
-#define KB_DT_POSITIONS 0
-#endif
-
-#if defined(BENCH_INPUTS)
-#define KB_BENCH_COUNT 8 /* must equal the bench entries in keymap[] below */
-#else
-#define KB_BENCH_COUNT 0
-#endif
-
-/* Total engine positions: DT positions (matrix + off-matrix) plus bench; at
- * least one (the headless inert position). */
-#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
-#define KB_NUM_POSITIONS (KB_DT_POSITIONS + KB_BENCH_COUNT)
-#elif defined(BENCH_INPUTS)
-#define KB_NUM_POSITIONS KB_BENCH_COUNT
-#else
-#define KB_NUM_POSITIONS 1
-#endif
-
-/* One off-matrix position entry: its INPUT_KEY_* code, placed right after the
- * matrix positions (matrix slots stay zero — their position is in the event
- * code itself, and geometry is filled by layout_build()). */
-#if DT_NODE_EXISTS(KB_KEYMAP_NODE) && \
-	DT_NODE_HAS_PROP(KB_KEYMAP_NODE, extra_input_codes)
-#define KB_EXTRA_ENTRY(node, prop, idx) \
-	[KB_NUM_MATRIX + idx] = { .input_code = DT_PROP_BY_IDX(node, prop, idx) },
-#endif
-
-static struct keymap_entry keymap[KB_NUM_POSITIONS] = {
-	/* Element 0 (and, by zero-init, every matrix slot) starts cleared;
-	 * layout_build() fills geometry and matrix positions need no input_code. */
-	{0},
-#if DT_NODE_EXISTS(KB_KEYMAP_NODE) && \
-	DT_NODE_HAS_PROP(KB_KEYMAP_NODE, extra_input_codes)
-	/* Off-matrix inputs (e.g. the onboard USER button): keep their code so
-	 * code_to_position() can find them. */
-	DT_FOREACH_PROP_ELEM(KB_KEYMAP_NODE, extra_input_codes, KB_EXTRA_ENTRY)
-#endif
-#if defined(BENCH_INPUTS)
-	/* Tier-0 HIL bench inputs (§44.3) appended after the DT positions; they
-	 * keep their INPUT_KEY_* / synthetic codes and type their label via the
-	 * no-DT-layers fallback (input_to_hid_code) in engine_setup. The two
-	 * synthetic encoder codes are rebound to RGB brightness there. */
-	[KB_DT_POSITIONS +0] = {INPUT_KEY_UP},
-	[KB_DT_POSITIONS +1] = {INPUT_KEY_DOWN},
-	[KB_DT_POSITIONS +2] = {INPUT_KEY_LEFT},
-	[KB_DT_POSITIONS +3] = {INPUT_KEY_RIGHT},
-	[KB_DT_POSITIONS +4] = {INPUT_KEY_ENTER},
-	[KB_DT_POSITIONS +5] = {INPUT_KEY_SPACE},
-	[KB_DT_POSITIONS +6] = {BENCH_ENC_CW_CODE},
-	[KB_DT_POSITIONS +7] = {BENCH_ENC_CCW_CODE},
-#endif
-};
-
-/* Engine layer capacity (keymap-dsl §5.4) and the count of layer_* child nodes
- * actually defined on the keymap node. A board with a keymap node sizes the
- * layer store from its max-layers; bench / headless builds have one layer. */
-#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
-#define KB_MAX_LAYERS DT_PROP(KB_KEYMAP_NODE, max_layers)
-#define KB_LAYER_ADD_ONE(child) +1
-#define KB_NUM_LAYER_NODES \
-	(0 DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ADD_ONE))
-#else
-#define KB_MAX_LAYERS 1
-#define KB_NUM_LAYER_NODES 0
-#endif
-
 /* Composite actions (keymap-dsl §5.5): &multitap_/&modswap_ fill the engine
  * subs[] pool, &macro_ fills macros[]/macro_steps[]. Counts + pool caps are
  * computed exactly from the DT (+1 keeps an array non-zero-length when its
@@ -268,98 +138,12 @@ static struct keymap_entry keymap[KB_NUM_POSITIONS] = {
 	DT_FOREACH_STATUS_OKAY(remappr_type, KB_COMP_TYPE_MSTEPS))
 #define KB_MACROS_CAP (KB_NUM_MACROS + 1)
 
-/* ---- Physical layout from `placement` (keymap-dsl §6) --------------------
- *
- * The placement phandle-array is a flat token stream: each KEY() leads with an
- * &at marker, optionally followed by &x/&y/&w/&h/&rot/&rotx/&roty overrides;
- * GAP is a bare &skip. Each token carries one cell (`val`) plus a `kind`
- * discriminator (REMAPPR_PLACE_*). layout_build() walks it into one geometry
- * record per key, indexed by position (position == the ordinal &at). */
-#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
-
-#define KB_PLACE_TOK(node, prop, idx) { \
-	.kind = (uint8_t)DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), kind), \
-	.val  = (uint16_t)DT_PHA_BY_IDX(node, prop, idx, val), \
-},
-
-static const struct remappr_place_tok kb_place_tokens[] = {
-	DT_FOREACH_PROP_ELEM(KB_KEYMAP_NODE, placement, KB_PLACE_TOK)
-};
-
-/* placement must carry exactly one KEY() per DT position: matrix (the `scan`
- * node's generated input-keymap) plus the off-matrix extra-input-codes. Catches
- * a placement / wiring / extra-codes mismatch. */
-#define KB_PLACE_COUNT_AT(node, prop, idx) \
-	+ (DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), kind) == \
-	   REMAPPR_PLACE_AT ? 1 : 0)
-BUILD_ASSERT((0 DT_FOREACH_PROP_ELEM(KB_KEYMAP_NODE, placement,
-				     KB_PLACE_COUNT_AT)) == KB_DT_POSITIONS,
-	     "remappr,keymap: placement KEY() count must equal matrix wiring + "
-	     "extra-input-codes");
-
-#define KB_COLUMNS DT_PROP(KB_KEYMAP_NODE, columns)
-#if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, rows)
-static const uint16_t kb_rows[] = DT_PROP(KB_KEYMAP_NODE, rows);
-#define KB_NUM_ROWS ARRAY_SIZE(kb_rows)
-#endif
-
-/* Resolve the `placement` token stream into keymap[] geometry via the pure
- * parser (lib/keymap_parse), then copy each record into the keymap entries.
- * Runs once at boot, before any GET_KEY_LAYOUT request. */
-static void layout_build(void)
-{
-	static struct remappr_key_geom geoms[KB_NUM_POSITIONS];
-	const struct remappr_layout_grid grid = {
-		.columns = KB_COLUMNS,
-#if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, rows)
-		.rows = kb_rows,
-		.nrows = KB_NUM_ROWS,
-#endif
-	};
-
-	remappr_layout_build(kb_place_tokens, ARRAY_SIZE(kb_place_tokens), &grid,
-			     geoms, KB_NUM_POSITIONS);
-
-	for (size_t k = 0; k < KB_NUM_POSITIONS; k++) {
-		keymap[k].x = geoms[k].x;
-		keymap[k].y = geoms[k].y;
-		keymap[k].w = geoms[k].w;
-		keymap[k].h = geoms[k].h;
-		keymap[k].rotation = geoms[k].rotation;
-		keymap[k].rotx = geoms[k].rotx;
-		keymap[k].roty = geoms[k].roty;
-	}
-}
-
-#else /* no keymap node (bench / headless): geometry stays zero */
-static inline void layout_build(void) { }
-#endif /* DT_NODE_EXISTS(KB_KEYMAP_NODE) */
-
 struct kb_event {
 	uint16_t code;
 	int32_t value;
 };
 
 K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), 8, 4);
-
-static int code_to_position(uint16_t code)
-{
-	/* Matrix events carry their position in the code (REMAPPR_KB_POS_BASE +
-	 * index, generated by the overlay `wiring`); map it back directly. */
-	if (code >= REMAPPR_KB_POS_BASE) {
-		uint16_t p = (uint16_t)(code - REMAPPR_KB_POS_BASE);
-
-		return (p < KB_NUM_MATRIX) ? (int)p : -1;
-	}
-	/* Off-matrix inputs (onboard button, bench) keep an INPUT_KEY_* code and
-	 * live after the matrix positions; find them by code. */
-	for (size_t i = KB_NUM_MATRIX; i < KB_NUM_POSITIONS; i++) {
-		if (keymap[i].input_code == code) {
-			return (int)i;
-		}
-	}
-	return -1;
-}
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 
