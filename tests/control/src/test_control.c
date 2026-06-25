@@ -443,7 +443,7 @@ ZTEST(control, test_capabilities_reflect_wired_handlers)
 
 	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN + 4, "u32 bitmask");
 	zassert_equal(resp[2], REMAPPR_CTRL_OK);
-	zassert_equal(resp_u32(resp), (uint32_t)REMAPPR_CTRL_CAP_CONFIG,
+	zassert_equal(resp_u32(resp), (uint32_t)REMAPPR_CTRL_VERB_CAP_CONFIG,
 		      "config always, nothing else wired");
 
 	/* Wire each optional handler -> its bit turns on. */
@@ -453,8 +453,8 @@ ZTEST(control, test_capabilities_reflect_wired_handlers)
 
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
 	zassert_equal(resp_u32(resp),
-		      (uint32_t)(REMAPPR_CTRL_CAP_CONFIG | REMAPPR_CTRL_CAP_PROFILES |
-				 REMAPPR_CTRL_CAP_RGB),
+		      (uint32_t)(REMAPPR_CTRL_VERB_CAP_CONFIG | REMAPPR_CTRL_VERB_CAP_PROFILES |
+				 REMAPPR_CTRL_VERB_CAP_RGB),
 		      "profiles + rgb bits set");
 }
 
@@ -549,7 +549,7 @@ ZTEST(control, test_layer_verbs_disabled_when_unwired)
 
 	/* And the capability bit stays clear. */
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
-	zassert_false(resp_u32(resp) & REMAPPR_CTRL_CAP_LAYERS, "no LAYERS cap");
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_LAYERS, "no LAYERS cap");
 }
 
 ZTEST(control, test_layer_cap_set_when_wired)
@@ -559,7 +559,7 @@ ZTEST(control, test_layer_cap_set_when_wired)
 	uint8_t resp[32];
 
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
-	zassert_true(resp_u32(resp) & REMAPPR_CTRL_CAP_LAYERS, "LAYERS cap set");
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_LAYERS, "LAYERS cap set");
 }
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
@@ -600,7 +600,7 @@ ZTEST(control, test_diagnostics_disabled_when_unwired)
 	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "diag w/o source");
 
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
-	zassert_false(resp_u32(resp) & REMAPPR_CTRL_CAP_DIAGNOSTICS, "no DIAG cap");
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_DIAGNOSTICS, "no DIAG cap");
 }
 
 ZTEST(control, test_diagnostics_returns_frame)
@@ -631,7 +631,7 @@ ZTEST(control, test_diagnostics_returns_frame)
 
 	/* capability bit now reflects the wired source */
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
-	zassert_true(resp_u32(resp) & REMAPPR_CTRL_CAP_DIAGNOSTICS, "DIAG cap set");
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_DIAGNOSTICS, "DIAG cap set");
 }
 
 ZTEST(control, test_diagnostics_source_error_is_state)
@@ -966,7 +966,7 @@ ZTEST(control, test_keymap_cap_set_when_wired)
 	uint8_t resp[32];
 
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
-	zassert_true(resp_u32(resp) & REMAPPR_CTRL_CAP_KEYMAP, "KEYMAP cap set");
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_KEYMAP, "KEYMAP cap set");
 }
 
 ZTEST(control, test_get_config_metadata_active_slot_no_config)

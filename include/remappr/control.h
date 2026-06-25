@@ -139,17 +139,17 @@ enum remappr_control_cmd {
  *  are control-verb capabilities, distinct from the node-bus HELLO caps
  *  (enum remappr_node_cap). */
 enum remappr_control_cap {
-	REMAPPR_CTRL_CAP_CONFIG   = 1u << 0, /* config read/write/commit (always) */
-	REMAPPR_CTRL_CAP_PROFILES = 1u << 1, /* BLE profile slots wired           */
-	REMAPPR_CTRL_CAP_RGB      = 1u << 2, /* SET_RGB handler wired             */
-	REMAPPR_CTRL_CAP_LAYERS   = 1u << 3, /* runtime layer ops wired           */
+	REMAPPR_CTRL_VERB_CAP_CONFIG   = 1u << 0, /* config read/write/commit (always) */
+	REMAPPR_CTRL_VERB_CAP_PROFILES = 1u << 1, /* BLE profile slots wired           */
+	REMAPPR_CTRL_VERB_CAP_RGB      = 1u << 2, /* SET_RGB handler wired             */
+	REMAPPR_CTRL_VERB_CAP_LAYERS   = 1u << 3, /* runtime layer ops wired           */
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
-	REMAPPR_CTRL_CAP_DIAGNOSTICS = 1u << 4, /* GET_DIAGNOSTICS source wired   */
+	REMAPPR_CTRL_VERB_CAP_DIAGNOSTICS = 1u << 4, /* GET_DIAGNOSTICS source wired   */
 #endif
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
-	REMAPPR_CTRL_CAP_AUTH     = 1u << 5, /* control-plane auth session wired   */
+	REMAPPR_CTRL_VERB_CAP_AUTH     = 1u << 5, /* control-plane auth session wired   */
 #endif
-	REMAPPR_CTRL_CAP_KEYMAP   = 1u << 6, /* GET_KEY_LAYOUT keymap ops wired   */
+	REMAPPR_CTRL_VERB_CAP_KEYMAP   = 1u << 6, /* GET_KEY_LAYOUT keymap ops wired   */
 };
 
 /** GET_LAYER_STATE data length: base + active + count. */
