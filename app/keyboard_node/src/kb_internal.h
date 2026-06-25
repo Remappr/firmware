@@ -200,8 +200,17 @@ void engine_report(void *user, const struct remappr_kbd_state *state);
 void engine_register_sinks(void);
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#include <remappr/role.h> /* enum remappr_personality */
 void adapter_route(void *user, const struct remappr_output_descriptor *desc);
+/* Personality the output adapter resolves/gates actions for; the boot path sets
+ * it from the resolved role before engine_setup(). Owned by kb_engine.c. */
+extern enum remappr_personality kb_adapter_personality;
 #endif
+
+/* engine_setup(): resolve the layout, assemble the keymap from the DT layers +
+ * composites (or the stored blob), and bring the engine up with its sinks. Owned
+ * by kb_engine.c; the boot paths call it. */
+void engine_setup(void);
 
 /* 1 ms-resolution uptime in microseconds. main.c owns it (the run loop stamps
  * key events + pumps the engine with it); kb_control reads it for input events. */
