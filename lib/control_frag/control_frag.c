@@ -21,20 +21,26 @@ int remappr_control_frag_send(const uint8_t *full, size_t full_len,
 			      size_t frame_cap,
 			      int (*send)(const uint8_t *frame, size_t len))
 {
-	if (full == NULL || send == NULL || frame_cap <= FRAG_HDR_LEN ||
-	    full_len < FRAG_HDR_LEN) {
+	if (full == NULL || send == NULL || frame_cap == 0U || full_len == 0U) {
 		return -EINVAL;
 	}
 
-	/* Fits one frame: emit verbatim (also the path for legacy/sealed replies,
-	 * which are always single-frame). No FRAG flags touched. */
+	/* Fits one frame: emit verbatim. This is the path for legacy and sealed
+	 * replies (always single-frame) AND for short plaintext status frames that
+	 * are below FRAG_HDR_LEN — e.g. the §19 FINISH ack is a 6-byte RESP_HDR with
+	 * no data. Only the fragmenting path below needs a UCH header, so a sub-header
+	 * reply that fits must not be rejected here. No FRAG flags touched. */
 	if (full_len <= frame_cap) {
 		return send(full, full_len);
 	}
 
-	/* Only a universal (0xE2) response carries a UCH to re-stamp per fragment;
-	 * an oversized non-universal buffer would have to be mis-split. */
-	if (full[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
+	/* Fragmenting path: only a universal (0xE2) response carries a UCH to
+	 * re-stamp per fragment; an oversized non-universal buffer would have to be
+	 * mis-split. Every emitted frame needs room for the header, so both the
+	 * buffer and the frame cap must clear FRAG_HDR_LEN (the latter keeps the
+	 * chunk size below positive). */
+	if (full[0] != REMAPPR_CONTROL_UNIVERSAL_TAG ||
+	    full_len < FRAG_HDR_LEN || frame_cap <= FRAG_HDR_LEN) {
 		return -EMSGSIZE;
 	}
 

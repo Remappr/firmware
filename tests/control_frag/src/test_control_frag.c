@@ -162,7 +162,7 @@ ZTEST(control_frag, test_non_universal_oversized_rejected)
 	zassert_equal(cap_n, 0, "nothing emitted");
 }
 
-/* Malformed inputs are rejected without emitting. */
+/* Genuinely malformed inputs are rejected without emitting. */
 ZTEST(control_frag, test_malformed)
 {
 	uint8_t full[64];
@@ -170,13 +170,48 @@ ZTEST(control_frag, test_malformed)
 
 	cap_reset();
 	zassert_equal(remappr_control_frag_send(NULL, len, FRAME_CAP, cap_send),
-		      -EINVAL);
+		      -EINVAL, "NULL buffer");
 	zassert_equal(remappr_control_frag_send(full, len, FRAME_CAP, NULL),
-		      -EINVAL);
-	zassert_equal(remappr_control_frag_send(full, HDR - 1, FRAME_CAP, cap_send),
-		      -EINVAL);
-	zassert_equal(remappr_control_frag_send(full, len, HDR, cap_send), -EINVAL);
+		      -EINVAL, "NULL send");
+	zassert_equal(remappr_control_frag_send(full, 0, FRAME_CAP, cap_send),
+		      -EINVAL, "zero length");
+	zassert_equal(remappr_control_frag_send(full, len, 0, cap_send),
+		      -EINVAL, "zero frame cap");
 	zassert_equal(cap_n, 0);
+}
+
+/* A reply shorter than the frag header still fits one frame and goes out
+ * verbatim. The §19 FINISH ack is a 6-byte status-only legacy reply (RESP_HDR,
+ * no data), well under FRAG_HDR_LEN; routing it through frag_send must not
+ * reject it. Regression guard for the FINISH "no reply"/-EINVAL bug. */
+ZTEST(control_frag, test_short_reply_below_header_fits)
+{
+	uint8_t reply[REMAPPR_CONTROL_RESP_HDR_LEN] = {
+		0x61, 0x01, 0x00, 0x00, 0x00, 0x00, /* AFINISH ack: cmd, seq, OK, _, dlen=0 */
+	};
+
+	zassert_true(sizeof(reply) < HDR, "precondition: shorter than the frag header");
+
+	cap_reset();
+	zassert_equal(remappr_control_frag_send(reply, sizeof(reply), FRAME_CAP,
+						cap_send), 0);
+	zassert_equal(cap_n, 1, "single frame");
+	zassert_equal(cap_len[0], sizeof(reply), "verbatim length");
+	zassert_mem_equal(cap_buf[0], reply, sizeof(reply), "verbatim bytes");
+}
+
+/* An oversized universal reply whose frame cap cannot hold the per-fragment
+ * header is rejected as -EMSGSIZE (it is well-formed, just unsplittable here) —
+ * not -EINVAL, and never with a zero-size chunk loop. */
+ZTEST(control_frag, test_oversized_tiny_cap_rejected)
+{
+	uint8_t full[64];
+	size_t len = build_universal(full, 4); /* HDR + 4 = 13, > HDR */
+
+	cap_reset();
+	zassert_equal(remappr_control_frag_send(full, len, HDR, cap_send),
+		      -EMSGSIZE);
+	zassert_equal(cap_n, 0, "nothing emitted");
 }
 
 /* A failing send short-circuits the chain and returns its error. */
