@@ -70,11 +70,10 @@ static uint32_t rgb_now_ms(void)
  * RGB_SYNC state, so it has no purpose in a build without the sync sink. */
 static void rgb_latch(const struct remappr_rgb_sync *s)
 {
-	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
-
-	rgb_state = *s;
-	rgb_have = true;
-	k_spin_unlock(&rgb_lock, key);
+	K_SPINLOCK(&rgb_lock) {
+		rgb_state = *s;
+		rgb_have = true;
+	}
 }
 
 static void rgb_on_control(const struct remappr_ctrl_header *h,
@@ -106,14 +105,13 @@ static void rgb_render_work(struct k_work *w)
 
 	ARG_UNUSED(w);
 
-	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
-
-	km = rgb_keymap;
-	layer = rgb_layer;
-	master = rgb_master;
-	s = rgb_state;
-	have = rgb_have;
-	k_spin_unlock(&rgb_lock, key);
+	K_SPINLOCK(&rgb_lock) {
+		km = rgb_keymap;
+		layer = rgb_layer;
+		master = rgb_master;
+		s = rgb_state;
+		have = rgb_have;
+	}
 
 	if (rgb_be != NULL && rgb_count > 0U) {
 		if (km != NULL && km->colors != NULL) {
@@ -159,11 +157,14 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 		 * would restart the animation cluster-wide. Move the origin only
 		 * when the effect itself changes (or none is latched yet). */
 		{
-			k_spinlock_key_t key = k_spin_lock(&rgb_lock);
-			bool same = rgb_have && rgb_state.effect == local.effect;
-			uint32_t prev_epoch = rgb_state.epoch_ms;
+			bool same;
+			uint32_t prev_epoch;
 
-			k_spin_unlock(&rgb_lock, key);
+			K_SPINLOCK(&rgb_lock) {
+				same = rgb_have &&
+				       rgb_state.effect == local.effect;
+				prev_epoch = rgb_state.epoch_ms;
+			}
 			local.epoch_ms = same ? prev_epoch
 					      : remappr_node_bus_cluster_now_ms();
 		}
@@ -184,16 +185,16 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 	 * which is the one case the phase origin must move. */
 	{
 		struct remappr_rgb_sync local = *s;
-		k_spinlock_key_t key = k_spin_lock(&rgb_lock);
 
-		if (rgb_have && rgb_state.effect == local.effect) {
-			local.epoch_ms = rgb_state.epoch_ms;
-		} else {
-			local.epoch_ms = k_uptime_get_32();
+		K_SPINLOCK(&rgb_lock) {
+			if (rgb_have && rgb_state.effect == local.effect) {
+				local.epoch_ms = rgb_state.epoch_ms;
+			} else {
+				local.epoch_ms = k_uptime_get_32();
+			}
+			rgb_state = local;
+			rgb_have = true;
 		}
-		rgb_state = local;
-		rgb_have = true;
-		k_spin_unlock(&rgb_lock, key);
 		return 0;
 	}
 #endif
@@ -201,38 +202,36 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 
 bool remappr_rgb_led_current(struct remappr_rgb_sync *out)
 {
-	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
-	bool have = rgb_have;
+	bool have;
 
-	if (have && out != NULL) {
-		*out = rgb_state;
+	K_SPINLOCK(&rgb_lock) {
+		have = rgb_have;
+		if (have && out != NULL) {
+			*out = rgb_state;
+		}
 	}
-	k_spin_unlock(&rgb_lock, key);
 	return have;
 }
 
 void remappr_rgb_led_set_keymap(const struct remappr_rgb_keymap *km)
 {
-	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
-
-	rgb_keymap = km;
-	k_spin_unlock(&rgb_lock, key);
+	K_SPINLOCK(&rgb_lock) {
+		rgb_keymap = km;
+	}
 }
 
 void remappr_rgb_led_set_layer(uint8_t layer)
 {
-	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
-
-	rgb_layer = layer;
-	k_spin_unlock(&rgb_lock, key);
+	K_SPINLOCK(&rgb_lock) {
+		rgb_layer = layer;
+	}
 }
 
 void remappr_rgb_led_set_brightness(uint8_t val)
 {
-	k_spinlock_key_t key = k_spin_lock(&rgb_lock);
-
-	rgb_master = val;
-	k_spin_unlock(&rgb_lock, key);
+	K_SPINLOCK(&rgb_lock) {
+		rgb_master = val;
+	}
 }
 
 int remappr_rgb_led_init(void)
