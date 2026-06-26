@@ -276,4 +276,11 @@ void control_poll(void);
 void control_emit_input(uint16_t position, bool pressed);
 #endif
 
+/* ---- Status LED (owned by kb_status_led.c) ------------------------------
+ *
+ * The onboard link-status LED: a k_timer blinks LD1 (~1 Hz) while the radio link
+ * is down (doubling as a "powered, alive" sign) and holds it solid once up. A
+ * no-op on boards without the led0 alias (native_sim), so it always links. */
+void kb_status_leds_init(void);
+
 #endif /* REMAPPR_KB_INTERNAL_H_ */
