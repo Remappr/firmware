@@ -1,12 +1,9 @@
 /*
  * remappr_proto_matrix on the Nucleo-U5A5ZJ-Q — Arduino R3 header pinout.
  *
- * Overridden here to the 14-key 4x4 layout of the nrf52840_test "Pro Micro"
- * shield (1 2 3 / Q W E / A S D F / Z X C V), so the STM32U5A5 main MCU runs the
- * same matrix as the single-chip nRF node. The base remappr_proto_matrix.overlay
- * declares a 3x3 keymap; this board overlay re-opens the node to widen it to
- * 4x4 + 14 keys. The nRF52840 DK / nRF54 board overlays are untouched and stay
- * 3x3 (they keep the base keymap).
+ * The real 14-key 4x4 matrix (1 2 3 / Q W E / A S D F / Z X C V + USER button)
+ * lives in the board-agnostic ../proto_matrix_14key.dtsi; this board just
+ * includes it. HW-PROVEN on this board (all 14 keys + NKRO typing).
  *
  * Pin budget (Arduino R3 header -> STM32 port pin), avoiding everything the
  * board's enabled peripherals already own:
@@ -16,179 +13,12 @@
  *   - D10-13 = PD14/PA7/PA6/PA5 -> spi1 (the coproc SPI link: CS/MOSI/MISO/SCK)
  *   - D14/15 = PB9/PB8  -> i2c1
  *   - A3/A5  = PB0/PC0  -> adc4/adc1
- * Two wire groups: {D2 D3 D4 A1} and {D5 D6 D7 A0} (A0/A1 adjacent on the analog
- * header). D8 stays clear for the coprocessor reset.
- *
- * SCAN DIRECTION: this board's diodes conduct row -> column, so the matrix runs
- * row2col — declared as a plain `diode-direction = "row2col"` property on the
- * matrix node below (the shield's remappr,kbd-matrix driver reads it at runtime:
- * it drives the row-gpios + senses the col-gpios and reports logical (row, col),
- * so the keymap stays natural and switching to "col2row" is a one-property
- * change). row-gpios / col-gpios are the physical rows / cols listed directly
- * (ZMK shape). (The stock gpio-kbd-matrix could not do this — it hardcodes
- * drive=cols/sense=rows; the default col2row read no key presses here.)
+ * The matrix uses {D2 D3 D4 A1} + {D5 D6 D7 A0} (A0/A1 adjacent on the analog
+ * header); D8 stays clear for the coprocessor reset. The shared driver polls,
+ * which also sidesteps STM32 EXTI line sharing across ports (e.g. D2=PF15 vs the
+ * split-tier DATA_READY PD15, both EXTI15).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <zephyr/dt-bindings/gpio/arduino-header-r3.h>
-#include <zephyr/dt-bindings/input/input-event-codes.h>
-#include <zephyr/dt-bindings/input/keymap.h>
-#include <dt-bindings/remappr/keys.h>
-#include <dt-bindings/remappr/layout.h>  /* place + action tokens from the base overlay */
-#include <dt-bindings/remappr/actions.h> /* RO_* output routes (keymap-dsl §5.2-H) */
-#include <zephyr/sys/util_macro.h>      /* FOR_EACH_IDX for REMAPPR_MATRIX_KEYMAP */
-#include <remappr/behavior-tokens.dtsi>
-
-&kbd_matrix {
-	/* This board's diodes conduct row -> column. The shared remappr,kbd-matrix
-	 * driver (compatible from the base shield) polls (no GPIO interrupts), which
-	 * also sidesteps STM32 EXTI line sharing across ports (e.g. D2=PF15 vs the
-	 * split-tier DATA_READY PD15, both EXTI15). */
-	diode-direction = "row2col";
-	/* poll-period-ms inherits the binding default (2 ms): the tuned value that
-	 * was HW-proven on this board (finer debounce quantum). Do not re-add a
-	 * slower override here — it negates the binding's press/release tuning. */
-
-	/* Physical wiring, listed directly (ZMK shape): rows D5/D6/D7/A0, cols
-	 * D2/D3/D4/A1. In row2col the rows are the driven strobes (active-low) and
-	 * the cols are the sensed inputs (pull-up, active-low). The driver normalizes
-	 * events to logical (row, col), so the keymap below stays natural. */
-	row-gpios =
-		<&arduino_header ARDUINO_HEADER_R3_D5 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_D6 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_D7 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_A0 GPIO_ACTIVE_LOW>;
-	col-gpios =
-		<&arduino_header ARDUINO_HEADER_R3_D2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_D3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_D4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_A1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-
-	/* 14-key Pro Micro layout in natural CELL(row,col) order, ordinal == engine
-	 * position (1 2 3 / Q W E / A S D F / Z X C V); matches the layer_0 actions
-	 * below. Generates the input-keymap with code = position. */
-	keymap {
-		keymap = <REMAPPR_MATRIX_KEYMAP(
-			CELL(0, 0), CELL(0, 1), CELL(0, 2),
-			CELL(1, 0), CELL(1, 1), CELL(1, 2),
-			CELL(2, 0), CELL(2, 1), CELL(2, 2), CELL(2, 3),
-			CELL(3, 0), CELL(3, 1), CELL(3, 2), CELL(3, 3))>;
-		row-size = <4>;
-		col-size = <4>;
-	};
-};
-
-/* Widen the default keymap + layout to this board's 14-key matrix (reading
- * order 1 2 3 / Q W E / A S D F / Z X C V), then the onboard USER button.
- * Re-opens the base &remappr_keymap so position + layout track the matrix
- * above. Layout is the keymap-dsl §6 `placement` array: 14 bare KEY() wrap
- * left-aligned per `rows`, then the USER button placed off-grid via &x/&y. The
- * real board has no 2u keys, so the USER button carries a 2u render-test width
- * (&w 2) to confirm the app draws key dimensions. */
-&remappr_keymap {
-	columns = <4>;
-	rows = <3 3 4 4>;
-	/* Off-matrix input after the 14 matrix positions: the onboard USER button
-	 * (board sw0 -> INPUT_KEY_0) is position 14. keymap-dsl §7. */
-	extra-input-codes = <INPUT_KEY_0>;
-	placement = <
-		KEY() KEY() KEY()              /* 1 2 3 */
-		KEY() KEY() KEY()              /* Q W E */
-		KEY() KEY() KEY() KEY()        /* A S D F */
-		KEY() KEY() KEY() KEY()        /* Z X C V */
-		KEY(&x 5 &y 0 &w 2)            /* USER btn: off-grid, 2u render test */
-	>;
-
-	/* Widen the base layer_0 to this board's 14 keys + the USER button
-	 * (holds layer 1). Re-opens the base child so its actions track the
-	 * 15-position matrix. keymap-dsl §8. */
-	layer_0 {
-		actions = <
-			&key RK_1 &key RK_2 &key RK_3
-			&key RK_Q &key RK_W &key RK_E
-			&key RK_A &key RK_S &key RK_D &key RK_F
-			&key RK_Z &key RK_X &key RK_C &key RK_V
-			&momentary 1
-		>;
-	};
-
-	/* Layer 1 (held by the USER button) — exercises the §5.5 composites and
-	 * §5.6 tap-hold tuning on real hardware: a macro, a tap-dance, a mod-morph
-	 * and a fast-tuned mod-tap, an output toggle, a positional-hold mod-tap, a mouse move, two lighting verbs and a §5.2-D type-string; the remaining positions fall through (&pass). */
-	layer_1: layer_1 {
-		compatible = "remappr,keymap-layer";
-		index = <1>;
-		actions = <
-			&macro_hi &multitap_cx &modswap_dot
-			&modtap_fast RK_LSHIFT RK_A
-			&output RO_TOGGLE
-			&modtap_pos RK_LCTRL RK_S
-			&mouse RMS_MOVE RMD_UP
-			&light RL_EFFECT_NEXT RLT_UNDERGLOW
-			&light_warm RL_COLOR RLT_PER_KEY
-			&macro_copy &type_demo &pass &pass &pass &pass
-		>;
-	};
-};
-
-/* Composite + tuned action nodes referenced by layer_1 (keymap-dsl §5.5/§5.6). */
-/ {
-	macro_hi: macro_hi {
-		compatible = "remappr,macro";
-		#action-cells = <0>;
-		bh-type = <RBH_MACRO>;
-		steps = <&key RK_H &key RK_I>;        /* types "hi" */
-	};
-	macro_copy: macro_copy {
-		compatible = "remappr,macro";
-		#action-cells = <0>;
-		bh-type = <RBH_MACRO>;
-		/* Ctrl+C, wait 30ms, X: exercises PRESS/RELEASE/WAIT/TAP */
-		steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>, <&mtap RK_X>;
-	};
-	type_demo: type_demo {
-		compatible = "remappr,type";
-		#action-cells = <0>;
-		bh-type = <RBH_MACRO>;
-		text = "Hi!";        /* §5.2-D: types H i ! (exercises Shift batching) */
-	};
-	multitap_cx: multitap_cx {
-		compatible = "remappr,multitap";
-		#action-cells = <0>;
-		bh-type = <RBH_TAP_DANCE>;
-		term-ms = <130>;
-		steps = <&key RK_C>, <&key RK_X>, <&macro_hi>;     /* 1=C, 2=X, 3=macro "hi" (nested composite) */
-	};
-	modswap_dot: modswap_dot {
-		compatible = "remappr,modswap";
-		#action-cells = <0>;
-		bh-type = <RBH_MOD_MORPH>;
-		mods = <RK_LSHIFT>;
-		normal = <&key RK_DOT>;
-		swapped = <&key RK_COMMA>;             /* Shift + . => , */
-	};
-	modtap_fast: modtap_fast {
-		compatible = "remappr,action-2";
-		#action-cells = <2>;
-		bh-type = <RBH_MOD_TAP>;
-		term-ms = <150>;
-		flavor = "hold-preferred";
-	};
-	modtap_pos: modtap_pos {
-		compatible = "remappr,action-2";
-		#action-cells = <2>;
-		bh-type = <RBH_MOD_TAP>;
-		term-ms = <200>;
-		flavor = "balanced";
-		hold-trigger-key-positions = <0 1 2>;
-	};
-	light_warm: light_warm {
-		compatible = "remappr,action-2";
-		#action-cells = <2>;
-		bh-type = <RBH_LIGHTING>;
-		hue = <30>;
-		sat = <200>;
-		val = <255>;
-	};
-};
+#include "../proto_matrix_14key.dtsi"
