@@ -4,6 +4,13 @@ Status: **PLAN ONLY** (2026-06-26). Not yet implemented. Authored after a bench
 session where a coproc bonded to one dongle could not pair to a replacement
 dongle without a full `--chiperase`.
 
+> **Superseded scope:** this unpair-only design is now the single-slot subset of
+> **P1 (multi-host bond slots)** in `docs/improvement-roadmap.md`. Implement it as
+> part of that feature — a node keeps N dongle bond slots, `&host 1/2/3` switches
+> them, and "unpair" is overwrite-active-slot. The primitive + verb + split-tier
+> SPI relay described below all still apply; just generalize the single bond to a
+> slot array (mirroring the BLE `profile_mgr`).
+
 ## Problem
 
 A 2.4 GHz node (single-chip node, or the radio coprocessor in a split tier)
