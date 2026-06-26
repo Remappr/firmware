@@ -1,10 +1,15 @@
 # Remappr firmware — improvement roadmap (post-refactor)
 
-Priority order set by the project owner 2026-06-26. Rationale: ship user-visible
-connectivity/power/field-update value first on the **existing** protocol surface,
-and defer the JSON→RMBC compiler to last — it is a large effort to cover *every*
-setting and is best built incrementally once the surrounding code is
-well-organized.
+**Execution order (owner, 2026-06-26): P5 → P1 → P2 → P3 → P4 → P6.**
+The labels P1–P6 are stable *feature IDs*; the order below is the order to build
+them. **P5 (app control) goes first** so the remappr app becomes the cockpit for
+driving the dongle/node/coproc while everything else is built — and an app that
+can clear a dongle bond / trigger re-pair would have unblocked the exact bench
+failure on 2026-06-26. P5-first surfaces the verbs that *already exist*
+(info/list-nodes/push/diagnostics/get-layout); each later feature (P1 re-pair,
+P2 battery…) then lands with its own verb + app view. The **JSON→RMBC compiler
+(P6) stays last** — a large effort to cover *every* setting, best built
+incrementally once the surrounding code is well-organized.
 
 **Key distinction (owner's framing):** "remappr app control" (P5) is the
 incremental, verb-by-verb app integration that rides the **existing** RUCP
@@ -15,37 +20,39 @@ settings. P5 controls and queries the device; P6 reprograms its whole config.
 
 ---
 
-## P1 — Multi-host bond slots + re-pair + dongle bond management
+## P1 — Re-pair to a new dongle (lost / replaced dongle)
 
-Supersedes `docs/node-repair-design.md` (the unpair-only plan becomes the
-degenerate single-slot case of this).
+Full design: `docs/node-repair-design.md`.
 
-**Why:** a node that can only resume one dongle forever is broken for a
-replacement dongle *and* for a second computer. The proper model is multi-host
-**bond slots** (keep N dongles bonded, switch with a key), like commercial
-multi-host BLE keyboards — re-pairing is then just "overwrite slot 1".
+**Requirement (owner, 2026-06-26):** a node stays bonded to **one** dongle, but
+if that dongle is **lost or replaced**, the user can re-pair every device to a
+**new** dongle with no hassle and **no debugger**. This is exactly the failure hit
+at the bench: the DK + coproc would not pair to a freshly flashed dongle because
+they held a stale bond and could only *resume*, never re-pair. (Multi-host bond
+slots — keeping several dongles bonded at once — is an *optional future*
+extension, NOT this requirement. Don't build it now.)
 
-**Scope:**
-- **Node 2.4G core** (`lib/radio_link`): replace the single bond with a small
-  bond-slot array; `remappr_link_unpair()` + a slot-switch entry; mirror the
-  **BLE `profile_mgr`** pattern (`ble.c`) which already does multi-host — bring
-  2.4G to parity.
-- **Behaviors / verbs**: `&host 1/2/3` (switch active dongle) and `&unpair`
-  (forget active slot, enter pairing) — new system verbs beside
-  `RBH_CLEARSTORAGE`. App-triggered via RUCP **and** a physical key-combo
-  fallback (the app cannot reach a node stuck on a dead dongle — the radio path
-  is exactly what's broken).
-- **Pairing-mode state**: expose "pairing / paired-to-slot-N" via
-  `GET_DIAGNOSTICS` so the app can show it.
+**Scope (single bond, re-pairable):**
+- **Node 2.4G core** (`lib/radio_link`): `remappr_link_unpair()` — the missing
+  `bonded → UNPAIRED + armed` transition (today there is none); the subsys glue
+  also `settings_delete("remappr/dev/bond")`.
+- **Triggers**: `&unpair` keymap behavior (new system verb beside
+  `RBH_CLEARSTORAGE`) **and** a RUCP control verb for the app. The physical
+  key-combo is the required **fallback** — the app cannot reach a node stuck on a
+  dead dongle, since the radio path is exactly what's broken.
+- **Pairing-mode state**: expose "pairing / paired" via `GET_DIAGNOSTICS` so the
+  app can show it.
 - **Dongle bond management**: RUCP verbs `LIST_BONDS` / `CLEAR_BOND <pipe>`
   (`remappr_dongle_bonds_delete()` exists at `app/dongle/src/bonds.c:110` with no
-  remote trigger — this is what would have unblocked the USB dongle on
-  2026-06-26).
-- **Split-tier**: bond lives on the coproc → relay slot-switch/unpair over SPI
-  link v2 (`SPI_LINK_CMD_*`). Single-chip nodes act locally.
+  remote trigger — this is what would have let the new dongle accept the devices
+  on 2026-06-26).
+- **Split-tier**: bond lives on the coproc → relay unpair over SPI link v2
+  (`SPI_LINK_CMD_UNPAIR`). Single-chip nodes act locally.
+- **BLE note**: the BLE path already supports host changes via `profile_mgr`
+  (`ble.c`); P1 is primarily the **2.4G dongle** gap.
 
-**Testable now:** core slot logic, verbs, dongle bond verbs (native_sim via
-`phy_mock`). **Bench-gated:** split-tier SPI relay + on-air slot switching.
+**Testable now:** unpair primitive, verbs, dongle bond verbs (native_sim via
+`phy_mock`). **Bench-gated:** split-tier SPI relay + on-air re-pair.
 
 ---
 
@@ -125,5 +132,7 @@ new `remappr` compiler target → RMBC blob → firmware. Contract in
 
 ### Sequence at a glance
 
-`P1 (multi-host pairing) → P2 (power/battery) → P3 (OTA) → P4 (diag/tests) →
-P5 (app control) → P6 (JSON→RMBC compiler)`
+Build order: **P5 (app control) → P1 (re-pair to new dongle) → P2 (power/battery)
+→ P3 (OTA) → P4 (diag/tests) → P6 (JSON→RMBC compiler)**.
+
+(P-numbers are feature IDs, not build order — see the top.)
