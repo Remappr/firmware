@@ -188,6 +188,38 @@ static void kb_run_loop(void)
 		 * the engine, so a COMMIT can activate a keymap safely). */
 		control_poll();
 #endif
+
+#if defined(CONFIG_REMAPPR_BEHAVIOR_PROFILE)
+		/* §G3: every ~2 s, report the engine hot-path cost so a real
+		 * typing session quantifies combo / key-override / layer-resolve
+		 * (bench-only; default off). */
+		{
+			static uint32_t prof_next_ms;
+			uint32_t ms = k_uptime_get_32();
+
+			if (ms >= prof_next_ms) {
+				struct remappr_engine_profile p =
+					remappr_engine_get_profile(&engine);
+				uint32_t hz = sys_clock_hw_cycles_per_sec();
+
+				prof_next_ms = ms + 2000U;
+				if (p.pump_calls > 0U && hz > 0U) {
+					uint32_t avg = (uint32_t)(p.pump_cycles /
+								  p.pump_calls);
+
+					LOG_INF("eng G3: %u pumps, avg %u cyc "
+						"(%u ns), max %u cyc (%u ns)",
+						p.pump_calls, avg,
+						(uint32_t)((uint64_t)avg *
+							1000000000ULL / hz),
+						p.pump_cycles_max,
+						(uint32_t)((uint64_t)
+							p.pump_cycles_max *
+							1000000000ULL / hz));
+				}
+			}
+		}
+#endif
 	}
 }
 
