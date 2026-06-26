@@ -220,11 +220,16 @@ Future feature (owner, 2026-06-26). The dongle should schedule airtime
   and gets **bandwidth/latency priority**: its slots fire most often (ultra-low
   latency). Additional nodes get normal-cadence communication and must not
   degrade the master's latency.
-- **Per-device polling rate** — a device declares its rate (1k / 2k / 4k / 8k);
-  the dongle serves **that device** at its rate and every **other** node at *its*
-  rate (or the user-set rate). The dongle does **not** run a global 8 kHz cadence
-  just because one device supports it — 8 kHz only for that device, normal for
-  the rest. (Owner notes this has real limitations — see constraints.)
+- **Per-device polling rate** — a device declares its rate; the dongle serves
+  **that device** at its rate and every **other** node at *its* rate (or the
+  user-set rate). The dongle does **not** run a global high cadence just because
+  one device supports it — high rate only for that device, normal for the rest.
+  The principle (per-node rate, not global) is the point; the specific numbers
+  are illustrative. **8 kHz / 4 kHz are nice-to-have examples, NOT a near-term
+  requirement** — on the current nRF52840 ESB (2 Mbps) with the §16 per-flip
+  re-init cost, ~1 kHz is the proven rate and a modest priority bump (≈2 kHz) is
+  the realistic ceiling; true 8 kHz likely needs different radio silicon. Design
+  the scheduler to be rate-agnostic so it scales when the hardware does.
 
 **Why it fits the architecture:** the dongle already runs a **TDMA grid**
 (`CONFIG_REMAPPR_RADIO_TDMA_*`) with a global per-personality cadence knob
@@ -250,6 +255,44 @@ negotiated at pair time and stored with the bond).
 
 Build as a per-node TDMA scheduler core (config-gated; a single-node / single-
 rate build collapses to today's fixed grid, zero overhead).
+
+**Latency model (does per-node scheduling add latency? No — it optimizes it):**
+
+End-to-end input latency is three legs:
+
+```
+keypress → [scan/debounce] → [radio: wait-for-my-slot + tx + ack] → [USB: wait-for-HID-poll] → host
+```
+
+- The **scheduler decision** ("who transmits next slot") is a table lookup on the
+  dongle — a few cycles, ~0 latency. Not where latency lives.
+- The latency that matters is the **radio leg = wait-for-my-slot**, which is
+  inherent to *any* radio TDMA (it exists today, scheduler or not): a node can
+  only send in its slot, so worst-case wait ≈ one slot period.
+- **Master node:** giving it slots *more often* **shrinks** its wait (e.g. a
+  1 kHz slot → ~1 ms worst case; a 2 kHz slot → ~0.5 ms). Per-node scheduling
+  *reduces* the master's latency — that is its whole purpose.
+- **Other nodes:** they sit at *their* rate. A 1 kHz node has ~1 ms worst-case
+  wait whether or not a master exists — that is the rate they're set to, not
+  *added* latency.
+
+So the mechanism is a latency **optimization for the master and neutral for the
+rest** — *provided the airtime fits*. It only *adds* latency via:
+
+1. **Airtime over-subscription** — total slots per period are finite; a fast
+   master consumes shared airtime. Over-allocate and low-rate nodes wait longer.
+   Fix = **admission control** (refuse/clamp rates that don't fit) + interleave so
+   a low-rate node keeps a *guaranteed* slot and is never starved.
+2. **ESB re-init wall** (this hardware) — a fast device can't afford a channel
+   re-init every slot, so it needs a **held slot/channel**, not per-period
+   hopping; forcing flips at high rate would add latency/loss.
+3. **USB-leg mismatch** — a fast radio slot is wasted if the dongle's HID IN
+   endpoint polls slower; the USB interval must match the radio rate **end to
+   end** or USB becomes the bottleneck.
+
+Net: per-node scheduling lowers the master's latency and leaves others at their
+own rate; latency only grows from over-subscription, fighting the ESB re-init, or
+a USB/radio rate mismatch — never from the scheduling lookup itself.
 
 ### F3 — (add future items here)
 
