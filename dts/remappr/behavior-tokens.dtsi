@@ -360,6 +360,11 @@
 			#action-cells = <0>;
 			bh-type = <RBH_SWAPKEYS>;
 		};
+		unpair: unpair {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_UNPAIR>;
+		};
 
 		/* Macro steps (§5.5) — used inside a macro node's `steps`, never a
 		 * layer's `actions`. param0 = HID usage (TAP/PRESS/RELEASE) or delay-ms

@@ -406,6 +406,75 @@ ZTEST(radio_link, test_self_short_id)
 	air_teardown(&a);
 }
 
+/* P1 re-pair: remappr_link_unpair() is the missing LINKED -> UNPAIRED+armed
+ * transition. A bonded node only ever RESUMES its session today; this proves
+ * the runtime path back to the factory-new, pairing-armed state. */
+ZTEST(radio_link, test_unpair_returns_to_armed_unpaired)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	zassert_not_equal(remappr_link_self_short_id(&a.link), 0);
+
+	zassert_equal(remappr_link_unpair(&a.link), REMAPPR_RP_OK);
+
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED,
+		      "unpair must return to UNPAIRED");
+	zassert_false(a.link.bonded, "bond must be cleared");
+	zassert_true(a.link.want_pair, "must be re-armed for a fresh pair");
+	zassert_equal(remappr_link_self_short_id(&a.link), 0,
+		      "short-id must be cleared");
+	zassert_equal(a.link.bond.link.pipe, 0, "stale bond pipe must be zeroed");
+
+	/* Idempotent: a second unpair is a clean no-op that stays armed. */
+	zassert_equal(remappr_link_unpair(&a.link), REMAPPR_RP_OK);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED);
+	zassert_true(a.link.want_pair);
+
+	air_teardown(&a);
+}
+
+/* P1 re-pair end-to-end: a node bonded to dongle #1, after unpair, TOFU-pairs
+ * to a brand-new replacement dongle (fresh hub, no stored bonds) WITHOUT a
+ * reboot — and negotiates a fresh LTK rather than reviving the dead bond. */
+ZTEST(radio_link, test_repair_to_new_dongle)
+{
+	struct air a;
+
+	/* Bond to the first dongle. */
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t old_ltk[REMAPPR_RADIO_LTK_LEN];
+
+	memcpy(old_ltk, a.dev_bond.ltk, sizeof(old_ltk));
+
+	/* Forget it (the node never reboots). */
+	zassert_equal(remappr_link_unpair(&a.link), REMAPPR_RP_OK);
+
+	/* The replacement dongle: same air/clock, fresh hub with no bonds and an
+	 * open pairing window. Clear the prior bond captures so we observe the
+	 * NEW pairing, not the old one. */
+	zassert_equal(remappr_hub_init(&a.hub, &hub_cfg, allowed_channels,
+				       ARRAY_SIZE(allowed_channels), 8U, NULL, 0),
+		      REMAPPR_RP_OK);
+	a.hub_bond_seen = false;
+	a.dev_bond_seen = false;
+	zassert_true(remappr_hub_pair_window(&a.hub, true) >=
+		     REMAPPR_RADIO_PIPE_FIRST);
+
+	/* The armed node rendezvouses with the new beacon and pairs afresh. */
+	run_until_linked(&a, SCAN_PERIODS);
+
+	zassert_true(a.dev_bond_seen, "node must re-bond to the new dongle");
+	zassert_true(a.hub_bond_seen);
+	zassert_mem_equal(a.hub_bond.ltk, a.dev_bond.ltk, REMAPPR_RADIO_LTK_LEN);
+	zassert_true(memcmp(a.dev_bond.ltk, old_ltk, sizeof(old_ltk)) != 0,
+		     "re-pair must negotiate a fresh LTK, not the old bond");
+	zassert_equal(remappr_link_self_short_id(&a.link),
+		      a.dev_bond.link.pipe);
+	air_teardown(&a);
+}
+
 ZTEST(radio_link, test_kbd_typing_and_repeats)
 {
 	struct air a;

@@ -309,6 +309,10 @@ struct remappr_behavior remappr_map_action(const struct remappr_act_tok *t)
 		b.type = REMAPPR_BH_SYSTEM;
 		b.tap = REMAPPR_SYS_SWAP_KEYS;
 		break;
+	case RBH_UNPAIR:
+		b.type = REMAPPR_BH_SYSTEM;
+		b.tap = REMAPPR_SYS_UNPAIR;
+		break;
 	default: /* TRANS / NONE / KEY_REPEAT / CAPS_WORD / ALT_REPEAT / LAYER_LOCK:
 		  * no params */
 		break;

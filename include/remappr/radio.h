@@ -49,6 +49,13 @@ uint16_t remappr_radio_self_short_id(void);
 /** Arm/disarm pairing on an unbonded device (overrides AUTOPAIR policy). */
 int remappr_radio_pair(bool arm);
 
+/** Forget the current dongle bond and re-arm for a fresh pair (P1 re-pair):
+ *  drops the bond in RAM and at rest, then the next PAIR_OPEN beacon bonds the
+ *  node to a new/replacement dongle — no debugger, no chip-erase. Async (queued
+ *  to the link thread). @return 0 on enqueue, negative errno if the queue is
+ *  full. The split-tier backend relays it to the radio coprocessor over SPI. */
+int remappr_radio_unpair(void);
+
 /** Set or clear a key in the keyboard state (usage 0x04..0x77). */
 void remappr_radio_set_key(uint8_t usage, bool pressed);
 

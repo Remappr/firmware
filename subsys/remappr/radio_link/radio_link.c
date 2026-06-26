@@ -41,6 +41,7 @@ enum evt_type {
 	EVT_CONSUMER,
 	EVT_SYSTEM,
 	EVT_PAIR,
+	EVT_UNPAIR,
 	EVT_CTRL_TX,
 };
 
@@ -236,6 +237,26 @@ static void handle_event(const struct evt *e)
 	case EVT_PAIR:
 		(void)remappr_link_pair_start(&link, e->u.arm);
 		return;
+	case EVT_UNPAIR: {
+		/* Forget this dongle (P1): drop the bond in RAM, at rest, and the
+		 * cross-thread snapshots, then re-arm for a fresh pair. The core is
+		 * back to UNPAIRED+want_pair and the service loop below resumes
+		 * scanning; the next PAIR_OPEN beacon bonds us to the new dongle. */
+		int err = remappr_link_unpair(&link);
+
+		if (err != REMAPPR_RP_OK) {
+			LOG_WRN("Unpair failed (%d)", err);
+			return;
+		}
+		err = settings_delete(BOND_KEY);
+		if (err) {
+			LOG_WRN("Bond delete failed (%d)", err);
+		}
+		atomic_set(&self_short_id, 0);
+		atomic_set(&link_ready, 0);
+		LOG_INF("Unpaired — armed for a fresh pair");
+		return;
+	}
 	case EVT_CTRL_TX: {
 		/* Seal the dispatch loop's 0xE2 reply as a CTRL uplink (RUCP §6). */
 		int acts = remappr_link_send_ctrl(&link, e->u.data, e->len,
@@ -377,6 +398,13 @@ static int queue_evt(const struct evt *e)
 int remappr_radio_pair(bool arm)
 {
 	struct evt e = { .type = EVT_PAIR, .u.arm = arm };
+
+	return queue_evt(&e);
+}
+
+int remappr_radio_unpair(void)
+{
+	struct evt e = { .type = EVT_UNPAIR };
 
 	return queue_evt(&e);
 }

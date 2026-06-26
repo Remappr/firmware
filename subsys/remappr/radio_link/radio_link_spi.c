@@ -228,6 +228,13 @@ int remappr_radio_pair(bool arm)
 				: REMAPPR_SPI_LINK_PAIR_STOP, 0, NULL, 0);
 }
 
+int remappr_radio_unpair(void)
+{
+	/* The bond lives on the coprocessor (§14); relay the forget-and-re-arm
+	 * command over SPI link v2. The coprocessor runs the unpair locally. */
+	return send_locked(REMAPPR_SPI_LINK_UNPAIR, 0, NULL, 0);
+}
+
 /* ---- control relay bridge (RUCP §6, split tier) -----------------------------
  * On this tier the coprocessor owns the link session, so it seals/opens the
  * CTRL frames: the reply leg ships the verbatim 0xE2 frame to the coprocessor as
