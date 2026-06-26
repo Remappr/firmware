@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include <remappr/hid_report.h>
+#include <remappr/hid_report_desc.h>
 #include <remappr/usbd.h>
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h> /* RUCP §6 host control leg */
@@ -34,101 +35,13 @@ LOG_MODULE_REGISTER(remappr_dongle_usb, LOG_LEVEL_INF);
 
 /* ---- report descriptors ----------------------------------------------------- */
 
-/* NKRO keyboard: modifier byte + usage bitmap 0x00..0x77 — byte-identical to
- * subsys/remappr/hid so a radio KBD payload is submitted unchanged. */
-static const uint8_t kbd_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD),
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
-		HID_USAGE_MIN8(0xE0),
-		HID_USAGE_MAX8(0xE7),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX8(1),
-		HID_REPORT_SIZE(1),
-		HID_REPORT_COUNT(8),
-		HID_INPUT(0x02), /* Data,Var,Abs */
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
-		HID_USAGE_MIN8(0x00),
-		HID_USAGE_MAX8(REMAPPR_KBD_USAGE_MAX),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX8(1),
-		HID_REPORT_SIZE(1),
-		HID_REPORT_COUNT(REMAPPR_KBD_USAGE_MAX + 1),
-		HID_INPUT(0x02), /* Data,Var,Abs */
-	HID_END_COLLECTION,
-};
-
-/* Mouse: [buttons u8 | dx i16 | dy i16 | wheel i8 | pan i8] = 7 bytes,
- * matching the §15 radio mouse payload field-for-field. */
-static const uint8_t mouse_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(HID_USAGE_GEN_DESKTOP_MOUSE),
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_USAGE(HID_USAGE_GEN_DESKTOP_POINTER),
-		HID_COLLECTION(HID_COLLECTION_PHYSICAL),
-			HID_USAGE_PAGE(HID_USAGE_GEN_BUTTON),
-			HID_USAGE_MIN8(0x01),
-			HID_USAGE_MAX8(0x08),
-			HID_LOGICAL_MIN8(0),
-			HID_LOGICAL_MAX8(1),
-			HID_REPORT_SIZE(1),
-			HID_REPORT_COUNT(8),
-			HID_INPUT(0x02), /* Data,Var,Abs */
-			HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_X),
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_Y),
-			HID_LOGICAL_MIN16(0x01, 0x80), /* -32767 */
-			HID_LOGICAL_MAX16(0xFF, 0x7F), /*  32767 */
-			HID_REPORT_SIZE(16),
-			HID_REPORT_COUNT(2),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_WHEEL),
-			HID_LOGICAL_MIN8(-127),
-			HID_LOGICAL_MAX8(127),
-			HID_REPORT_SIZE(8),
-			HID_REPORT_COUNT(1),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-			HID_USAGE_PAGE(0x0C), /* Consumer */
-			HID_USAGE16(0x0238), /* AC Pan */
-			HID_REPORT_SIZE(8),
-			HID_REPORT_COUNT(1),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-		HID_END_COLLECTION,
-	HID_END_COLLECTION,
-};
-
-/* Consumer control: one 16-bit array slot carrying the active usage
- * (0 = nothing pressed) — the §15 full-state consumer model. */
-static const uint8_t consumer_report_desc[] = {
-	HID_USAGE_PAGE(0x0C), /* Consumer */
-	HID_USAGE(0x01),      /* Consumer Control */
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX16(0xFF, 0x0F), /* 0x0FFF */
-		HID_USAGE_MIN8(0),
-		HID_USAGE_MAX16(0xFF, 0x0F),
-		HID_REPORT_SIZE(16),
-		HID_REPORT_COUNT(1),
-		HID_INPUT(0x00), /* Data,Array,Abs */
-	HID_END_COLLECTION,
-};
-
-/* System control: one 16-bit array slot for the GD system usages
- * (0x81 power down / 0x82 sleep / 0x83 wake, 0 = released). */
-static const uint8_t system_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(0x80), /* System Control */
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX16(0xB7, 0x00),
-		HID_USAGE_MIN8(0),
-		HID_USAGE_MAX16(0xB7, 0x00),
-		HID_REPORT_SIZE(16),
-		HID_REPORT_COUNT(1),
-		HID_INPUT(0x00), /* Data,Array,Abs */
-	HID_END_COLLECTION,
-};
+/* Shared with subsys/remappr/hid (single source of truth): the dongle replays a
+ * radio KBD/mouse/consumer/system payload verbatim, so these MUST stay
+ * byte-identical to the node interfaces — see remappr/hid_report_desc.h. */
+static const uint8_t kbd_report_desc[] = {REMAPPR_HID_KBD_REPORT_DESC};
+static const uint8_t mouse_report_desc[] = {REMAPPR_HID_MOUSE_REPORT_DESC};
+static const uint8_t consumer_report_desc[] = {REMAPPR_HID_CONSUMER_REPORT_DESC};
+static const uint8_t system_report_desc[] = {REMAPPR_HID_SYSTEM_REPORT_DESC};
 
 /* ---- per-interface state ----------------------------------------------------- */
 
