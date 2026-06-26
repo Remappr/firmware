@@ -15,6 +15,7 @@
 
 #include <remappr/hid.h>
 #include <remappr/hid_report.h>
+#include <remappr/hid_report_desc.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
@@ -30,32 +31,11 @@ LOG_MODULE_DECLARE(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
 /*
  * NKRO keyboard report descriptor: a modifier byte followed by a bitmap of
- * usages 0x00..0x77. No report ID (single report).
+ * usages 0x00..REMAPPR_KBD_USAGE_MAX. Shared byte-for-byte with the dongle's
+ * keyboard interface (see remappr/hid_report_desc.h) so a node-relayed report
+ * replays unchanged.
  */
-static const uint8_t kbd_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD),
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		/* Modifier byte (usages 0xE0..0xE7). */
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
-		HID_USAGE_MIN8(0xE0),
-		HID_USAGE_MAX8(0xE7),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX8(1),
-		HID_REPORT_SIZE(1),
-		HID_REPORT_COUNT(8),
-		HID_INPUT(0x02), /* Data,Var,Abs */
-		/* NKRO bitmap (usages 0x00..0x77). */
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
-		HID_USAGE_MIN8(0x00),
-		HID_USAGE_MAX8(REMAPPR_HID_USAGE_MAX),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX8(1),
-		HID_REPORT_SIZE(1),
-		HID_REPORT_COUNT(REMAPPR_HID_USAGE_MAX + 1),
-		HID_INPUT(0x02), /* Data,Var,Abs */
-	HID_END_COLLECTION,
-};
+static const uint8_t kbd_report_desc[] = {REMAPPR_HID_KBD_REPORT_DESC};
 
 UDC_STATIC_BUF_DEFINE(report_buf, REPORT_BUF_LEN);
 
@@ -63,21 +43,9 @@ UDC_STATIC_BUF_DEFINE(report_buf, REPORT_BUF_LEN);
 #define REMAPPR_HID_HAVE_CONSUMER 1
 
 /* Consumer control (§5.2 media keys): one 16-bit array slot carrying the active
- * Consumer-page usage (0 = released). Input-only; no boot protocol. Identical in
- * layout to the dongle's consumer interface so a node and the dongle agree. */
-static const uint8_t consumer_report_desc[] = {
-	HID_USAGE_PAGE(0x0C), /* Consumer */
-	HID_USAGE(0x01),      /* Consumer Control */
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX16(0xFF, 0x0F), /* 0x0FFF */
-		HID_USAGE_MIN8(0),
-		HID_USAGE_MAX16(0xFF, 0x0F),
-		HID_REPORT_SIZE(16),
-		HID_REPORT_COUNT(1),
-		HID_INPUT(0x00), /* Data,Array,Abs */
-	HID_END_COLLECTION,
-};
+ * Consumer-page usage (0 = released). Input-only; no boot protocol. Shared
+ * byte-for-byte with the dongle's consumer interface (hid_report_desc.h). */
+static const uint8_t consumer_report_desc[] = {REMAPPR_HID_CONSUMER_REPORT_DESC};
 
 UDC_STATIC_BUF_DEFINE(consumer_buf, 2);
 static const struct device *consumer_dev;
@@ -89,21 +57,9 @@ static atomic_t consumer_ready;
 
 /* System control (§5.2 power/sleep/wake): one 16-bit array slot carrying the
  * active Generic-Desktop System Control usage (0 = released). Input-only; no boot
- * protocol. Identical in layout to the dongle's system interface so a node and
- * the dongle agree. */
-static const uint8_t sysctrl_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(0x80), /* System Control */
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX16(0xB7, 0x00),
-		HID_USAGE_MIN8(0),
-		HID_USAGE_MAX16(0xB7, 0x00),
-		HID_REPORT_SIZE(16),
-		HID_REPORT_COUNT(1),
-		HID_INPUT(0x00), /* Data,Array,Abs */
-	HID_END_COLLECTION,
-};
+ * protocol. Shared byte-for-byte with the dongle's system interface
+ * (hid_report_desc.h). */
+static const uint8_t sysctrl_report_desc[] = {REMAPPR_HID_SYSTEM_REPORT_DESC};
 
 UDC_STATIC_BUF_DEFINE(sysctrl_buf, 2);
 static const struct device *sysctrl_dev;
