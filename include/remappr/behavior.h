@@ -126,6 +126,15 @@ struct remappr_engine_stats {
 	uint32_t forced_resolves;   /* pool exhaustion fail-open-as-tap (§28) */
 };
 
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+/** Hot-path cycle profile (CONFIG_REMAPPR_BEHAVIOR_PROFILE; bench-only). */
+struct remappr_engine_profile {
+	uint32_t pump_calls;      /* remappr_engine_pump() invocations         */
+	uint64_t pump_cycles;     /* cumulative cycles spent in pump()         */
+	uint32_t pump_cycles_max; /* worst single pump() in cycles             */
+};
+#endif
+
 #include <remappr/behavior_callbacks.h>
 
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
@@ -359,6 +368,9 @@ struct remappr_engine {
 	uint32_t generation;       /* bumps on each keymap activation (§19)    */
 
 	struct remappr_engine_stats stats;
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+	struct remappr_engine_profile prof;
+#endif
 };
 
 /* ---- API ---------------------------------------------------------------- */
@@ -464,6 +476,15 @@ remappr_engine_get_stats(const struct remappr_engine *e)
 {
 	return e->stats;
 }
+
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+/** Read the hot-path cycle profile (CONFIG_REMAPPR_BEHAVIOR_PROFILE). */
+static inline struct remappr_engine_profile
+remappr_engine_get_profile(const struct remappr_engine *e)
+{
+	return e->prof;
+}
+#endif
 
 /** Keymap activation generation (starts at 0, bumps on each set_keymap). */
 static inline uint32_t remappr_engine_generation(const struct remappr_engine *e)

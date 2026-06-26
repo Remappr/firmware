@@ -25,6 +25,10 @@
 
 #include <string.h>
 
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+#include <zephyr/kernel.h> /* k_cycle_get_32 for the §G3 hot-path probe */
+#endif
+
 /* The eng_* cross-module prototypes and MS_US() live in behavior_internal.h. */
 
 /* ---- output --------------------------------------------------------------
@@ -1146,6 +1150,10 @@ int remappr_engine_post(struct remappr_engine *e,
 
 void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us)
 {
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+	uint32_t prof_start = k_cycle_get_32();
+#endif
+
 	while (e->inq_count > 0U) {
 		struct remappr_key_event ev = e->inq[e->inq_head];
 
@@ -1161,6 +1169,19 @@ void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us)
 	}
 
 	remappr_engine_tick(e, now_us);
+
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+	/* §G3 probe: cycle cost of this full drain (combo / key-override / layer
+	 * resolve run inside debounce_feed). k_cycle_get_32 wraps, but a single
+	 * pump is far shorter than the counter period, so the delta is exact. */
+	uint32_t prof_cyc = k_cycle_get_32() - prof_start;
+
+	e->prof.pump_calls++;
+	e->prof.pump_cycles += prof_cyc;
+	if (prof_cyc > e->prof.pump_cycles_max) {
+		e->prof.pump_cycles_max = prof_cyc;
+	}
+#endif
 }
 
 void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
