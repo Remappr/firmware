@@ -1,6 +1,6 @@
 # Remappr firmware — improvement roadmap (post-refactor)
 
-**Execution order (owner, 2026-06-26): P5 → P1 → P2 → P3 → P4 → P6.**
+**Execution order (owner, 2026-06-26): P5 → P1 → P2 → P3 → P4 → P6 → P7.**
 The labels P1–P6 are stable *feature IDs*; the order below is the order to build
 them. **P5 (app control) goes first** so the remappr app becomes the cockpit for
 driving the dongle/node/coproc while everything else is built — and an app that
@@ -142,6 +142,31 @@ new `remappr` compiler target → RMBC blob → firmware. Contract in
 `docs/plan/part08.md` §44.
 
 ---
+
+## P7 — HIL-validate + harden the node-to-node (USART/UART) interconnect
+
+**End of the roadmap** (owner: bug fixes + improvements first, then test/improve
+node-to-node). The `node_bus` cluster interconnect (`app/cluster_node`,
+`CONFIG_REMAPPR_NODE_BUS`, M4/M5) is a major universal-firmware pillar that has
+**only ever run on native_sim** (native-pty-uart) + an nrf52840dk overlay —
+never on real multi-USART silicon.
+
+**Scope:**
+- Add `app/cluster_node/boards/nucleo_u575zi_q.overlay` (+ `.conf`) mapping the
+  `remappr,node-bus-port` ports to the STM32U575's USARTs (stock Zephyr board →
+  build-feasible, just the overlay). The owner's custom STM32U575 board (multiple
+  USARTs/SPI/I2C) is purpose-built for this; the Nucleo-U575ZI-Q is its proxy.
+- Bring up + HIL-prove multi-node join / time-sync / routing / config-sync over a
+  real wired link (today all native_sim-only).
+- **Physical layer: USART (synchronous, clocked) is the priority for
+  reliability; UART (asynchronous) is a supported fallback — same node_bus
+  protocol on top, the transport is config-driven** (per the universal-config
+  mandate: a node declares its interconnect peripheral in config/DT). Order of
+  preference: **USART > UART**.
+
+Build-side overlay work can start anytime; the HIL bring-up is the late
+milestone. See [[universal-node-architecture]], `m4-node-bus-status`,
+`m5-cluster-status`.
 
 ## Dongle improvements (grounded; map to P5/P1 + future)
 
@@ -301,6 +326,7 @@ a USB/radio rate mismatch — never from the scheduling lookup itself.
 ### Sequence at a glance
 
 Build order: **P5 (app control) → P1 (re-pair to new dongle) → P2 (power/battery)
-→ P3 (OTA) → P4 (diag/tests) → P6 (JSON→RMBC compiler)**.
+→ P3 (OTA) → P4 (diag/tests) → P6 (JSON→RMBC compiler) → P7 (node-bus
+USART/UART HIL)**.
 
 (P-numbers are feature IDs, not build order — see the top.)
