@@ -171,3 +171,33 @@ int remappr_link_pair_start(struct remappr_link *link, bool arm)
 	return REMAPPR_RP_OK;
 }
 
+int remappr_link_unpair(struct remappr_link *link)
+{
+	if (link == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (link->state == REMAPPR_LINK_UNPAIRED && !link->bonded) {
+		/* Already factory-new: just (re-)arm for a fresh pair. */
+		link->want_pair = true;
+		return REMAPPR_RP_OK;
+	}
+
+	/* Scrub crypto material BEFORE the wipe so no PSA key handles leak and no
+	 * stale session/pairing secrets linger (mirrors remappr_link_reset). */
+	remappr_session_reset(&link->session);
+	remappr_pair_dev_reset(&link->pair);
+
+	/* Re-initialize to the factory-new state — config preserved, bond and all
+	 * sync/scan/input state cleared — then arm so the next PAIR_OPEN beacon
+	 * starts a fresh TOFU handshake (UNPAIRED + want_pair, exactly the path a
+	 * factory-new autopair node takes). cfg is already defaulted, so init's
+	 * "== 0 => default" checks are all no-ops and validation cannot fail. */
+	struct remappr_link_config cfg = link->cfg;
+	int err = remappr_link_init(link, &cfg, NULL);
+
+	if (err != REMAPPR_RP_OK) {
+		return err;
+	}
+	link->want_pair = true;
+	return REMAPPR_RP_OK;
+}

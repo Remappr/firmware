@@ -170,6 +170,7 @@
 #define RK_SYS_DEBUG         5 /* toggle debug / console output      */
 #define RK_SYS_NKRO          6 /* toggle N-key rollover report mode  */
 #define RK_SYS_SWAP_KEYS     7 /* apply runtime key-position swaps   */
+#define RK_SYS_UNPAIR        8 /* forget the dongle, re-pair afresh  */
 
 /* ---- &consumer argument: Consumer page (0x0C) media usages (RC_*) ---------
  * Values ARE USB HID Consumer-page (0x0C) usage IDs (HUT 1.7 §10) — a separate

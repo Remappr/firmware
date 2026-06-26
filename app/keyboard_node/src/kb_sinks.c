@@ -170,6 +170,18 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		LOG_INF("System behavior: swap keys — no swap table in config; "
 			"no-op");
 		break;
+	case REMAPPR_SYS_UNPAIR:
+		/* &unpair (P1): forget the bonded dongle and re-arm for a fresh
+		 * pair, so the node can move to a replacement dongle with no
+		 * debugger. On a split tier the glue relays it to the radio
+		 * coprocessor over SPI; a wired-only node has no radio link. */
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+		LOG_INF("System behavior: unpair — forgetting dongle, re-pairing");
+		(void)remappr_radio_unpair();
+#else
+		LOG_INF("System behavior: unpair — no radio link; no-op");
+#endif
+		break;
 	default:
 		break;
 	}

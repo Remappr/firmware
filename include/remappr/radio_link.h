@@ -228,6 +228,17 @@ uint16_t remappr_link_self_short_id(const struct remappr_link *link);
  */
 int remappr_link_pair_start(struct remappr_link *link, bool arm);
 
+/**
+ * Forget the current bond and return to UNPAIRED, re-armed for a fresh pair —
+ * the "re-pair to a new dongle" primitive (P1). Scrubs the session/pairing
+ * crypto material (no stale keys linger), wipes the in-RAM bond, and re-arms
+ * want_pair so the next PAIR_OPEN beacon starts a fresh TOFU handshake instead
+ * of resuming the dead session. Pure: touches only @p link (the glue deletes
+ * the persisted bond on its side). No-op (returns REMAPPR_RP_OK) when already
+ * UNPAIRED. @return REMAPPR_RP_OK or a negative err.
+ */
+int remappr_link_unpair(struct remappr_link *link);
+
 /* ==========================================================================
  * RX / time
  * ========================================================================== */

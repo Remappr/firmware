@@ -184,6 +184,11 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 	case REMAPPR_SPI_LINK_PAIR_STOP:
 		(void)remappr_radio_pair(false);
 		break;
+	case REMAPPR_SPI_LINK_UNPAIR:
+		/* P1: forget the bond (this coprocessor owns it) and re-arm so the
+		 * next PAIR_OPEN beacon bonds the node to a replacement dongle. */
+		(void)remappr_radio_unpair();
+		break;
 	case REMAPPR_SPI_LINK_SESSION_RESUME:
 		/* The local stack already resumed from its stored bond at init. */
 		LOG_INF("SESSION_RESUME (local stack resumes from bond)");

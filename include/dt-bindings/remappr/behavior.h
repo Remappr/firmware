@@ -91,5 +91,6 @@
 #define RBH_WPM          0x94 /* &wpm              -> PERIPHERAL WPM             */
 #define RBH_RAWHID       0x95 /* &rawhid CODE      -> PERIPHERAL RAWHID          */
 #define RBH_INDICATOR    0x96 /* &indicator ACT    -> LIGHT  tgt=INDICATOR       */
+#define RBH_UNPAIR       0x97 /* &unpair           -> SYSTEM act=UNPAIR (P1)     */
 
 #endif /* DT_BINDINGS_REMAPPR_BEHAVIOR_H_ */

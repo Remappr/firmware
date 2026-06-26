@@ -583,6 +583,7 @@ ZTEST(keymap_parse, test_map_system_sugar)
 		{RBH_DEBUG, REMAPPR_SYS_DEBUG_TOGGLE},
 		{RBH_NKRO, REMAPPR_SYS_NKRO_TOGGLE},
 		{RBH_SWAPKEYS, REMAPPR_SYS_SWAP_KEYS},
+		{RBH_UNPAIR, REMAPPR_SYS_UNPAIR},
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
