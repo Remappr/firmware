@@ -484,6 +484,9 @@ remappr_engine_get_profile(const struct remappr_engine *e)
 {
 	return e->prof;
 }
+
+/** Frequency (Hz) of the profile cycle counter, for cycles->ns conversion. */
+uint32_t remappr_engine_profile_hz(void);
 #endif
 
 /** Keymap activation generation (starts at 0, bumps on each set_keymap). */

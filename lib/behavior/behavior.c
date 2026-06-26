@@ -26,7 +26,41 @@
 #include <string.h>
 
 #ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
-#include <zephyr/kernel.h> /* k_cycle_get_32 for the §G3 hot-path probe */
+#include <zephyr/kernel.h>
+#if defined(CONFIG_CPU_CORTEX_M)
+#include <cmsis_core.h>
+/* DWT CYCCNT is the CPU-clock cycle counter (e.g. 64 MHz on nRF52840 -> ~15 ns),
+ * far finer than k_cycle_get_32's 32 kHz RTC on nRF. */
+static inline void prof_cyc_init(void)
+{
+	CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+	DWT->CYCCNT = 0U;
+	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+static inline uint32_t prof_cyc_get(void)
+{
+	return DWT->CYCCNT;
+}
+static inline uint32_t prof_cyc_hz(void)
+{
+	return (uint32_t)SystemCoreClock;
+}
+#else /* portable fallback (native_sim et al.): the kernel cycle clock */
+static inline void prof_cyc_init(void) {}
+static inline uint32_t prof_cyc_get(void)
+{
+	return k_cycle_get_32();
+}
+static inline uint32_t prof_cyc_hz(void)
+{
+	return (uint32_t)sys_clock_hw_cycles_per_sec();
+}
+#endif
+
+uint32_t remappr_engine_profile_hz(void)
+{
+	return prof_cyc_hz();
+}
 #endif
 
 /* The eng_* cross-module prototypes and MS_US() live in behavior_internal.h. */
@@ -1000,6 +1034,10 @@ void remappr_engine_init(struct remappr_engine *e,
 	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
 		e->pos[i].pushed_layer = -1;
 	}
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+	/* Bring up the DWT cycle counter once for the §G3 pump probe. */
+	prof_cyc_init();
+#endif
 }
 
 void remappr_engine_set_system_cb(struct remappr_engine *e,
@@ -1151,7 +1189,7 @@ int remappr_engine_post(struct remappr_engine *e,
 void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us)
 {
 #ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
-	uint32_t prof_start = k_cycle_get_32();
+	uint32_t prof_start = prof_cyc_get();
 #endif
 
 	while (e->inq_count > 0U) {
@@ -1172,9 +1210,11 @@ void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us)
 
 #ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
 	/* §G3 probe: cycle cost of this full drain (combo / key-override / layer
-	 * resolve run inside debounce_feed). k_cycle_get_32 wraps, but a single
-	 * pump is far shorter than the counter period, so the delta is exact. */
-	uint32_t prof_cyc = k_cycle_get_32() - prof_start;
+	 * resolve run inside debounce_feed), measured with the DWT cycle counter
+	 * (Cortex-M) so sub-microsecond pumps are resolved exactly. The counter
+	 * wraps, but a single pump is far shorter than its period, so the unsigned
+	 * delta is exact. */
+	uint32_t prof_cyc = prof_cyc_get() - prof_start;
 
 	e->prof.pump_calls++;
 	e->prof.pump_cycles += prof_cyc;

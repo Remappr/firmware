@@ -75,8 +75,13 @@ struct keymap_entry {
  * each. Counts use DT_PROP_LEN (not DT_FOREACH) so KB_NUM_MATRIX can index a
  * designated initializer without nesting a DT_FOREACH inside another. */
 #if DT_NODE_EXISTS(KB_KEYMAP_NODE)
+#if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, scan)
 #define KB_NUM_MATRIX \
 	DT_PROP_LEN(DT_CHILD(DT_PHANDLE(KB_KEYMAP_NODE, scan), keymap), keymap)
+#else
+/* Buttons-only node (no scan matrix): all positions are extra-input-codes. */
+#define KB_NUM_MATRIX 0
+#endif
 #if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, extra_input_codes)
 #define KB_EXTRA_COUNT DT_PROP_LEN(KB_KEYMAP_NODE, extra_input_codes)
 #else

@@ -200,7 +200,8 @@ static void kb_run_loop(void)
 			if (ms >= prof_next_ms) {
 				struct remappr_engine_profile p =
 					remappr_engine_get_profile(&engine);
-				uint32_t hz = sys_clock_hw_cycles_per_sec();
+
+				uint32_t hz = remappr_engine_profile_hz();
 
 				prof_next_ms = ms + 2000U;
 				if (p.pump_calls > 0U && hz > 0U) {
