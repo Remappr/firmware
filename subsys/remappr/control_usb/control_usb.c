@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/control_inq.h>
 #include <remappr/control_usb.h>
 #include <remappr/usbd.h>
 
@@ -55,13 +56,9 @@ static const uint8_t ctrl_report_desc[] = {
 UDC_STATIC_BUF_DEFINE(resp_buf, REPORT_LEN);
 UDC_STATIC_BUF_DEFINE(evt_buf, REPORT_LEN);
 
-struct ctrl_msg {
-	uint8_t len;
-	uint8_t data[REPORT_LEN];
-};
-
-/* A few in-flight requests is plenty; the host waits for each response anyway. */
-K_MSGQ_DEFINE(ctrl_reqq, sizeof(struct ctrl_msg), 4, 4);
+/* Inbound request queue (mechanics shared with the BLE transport). */
+BUILD_ASSERT(REPORT_LEN <= REMAPPR_CTRL_INQ_MSG_MAX);
+REMAPPR_CTRL_INQ_DEFINE(ctrl_reqq);
 
 static const struct device *ctrl_dev;
 static atomic_t iface_ready;
@@ -95,19 +92,9 @@ static int ctrl_set_report(const struct device *dev, const uint8_t type,
 		return -ENOTSUP;
 	}
 
-	struct ctrl_msg msg;
-	uint16_t n = len < REPORT_LEN ? len : REPORT_LEN;
-
-	msg.len = (uint8_t)n;
-	memcpy(msg.data, buf, n);
-
 	/* USB context: never block. Drop the oldest if the host outruns the loop
 	 * (it serialises on responses, so this is a safety net, not a hot path). */
-	if (k_msgq_put(&ctrl_reqq, &msg, K_NO_WAIT) != 0) {
-		struct ctrl_msg discard;
-
-		(void)k_msgq_get(&ctrl_reqq, &discard, K_NO_WAIT);
-		(void)k_msgq_put(&ctrl_reqq, &msg, K_NO_WAIT);
+	if (remappr_ctrl_inq_put(&ctrl_reqq, buf, len)) {
 		LOG_WRN("Control request queue overflow; dropped one frame");
 	}
 	return 0;
@@ -162,16 +149,7 @@ int remappr_control_usb_init(void)
 
 int remappr_control_usb_poll(uint8_t *req, size_t cap)
 {
-	struct ctrl_msg msg;
-
-	if (k_msgq_get(&ctrl_reqq, &msg, K_NO_WAIT) != 0) {
-		return 0;
-	}
-
-	size_t n = msg.len < cap ? msg.len : cap;
-
-	memcpy(req, msg.data, n);
-	return (int)n;
+	return remappr_ctrl_inq_poll(&ctrl_reqq, req, cap);
 }
 
 int remappr_control_usb_send(const uint8_t *resp, size_t len)

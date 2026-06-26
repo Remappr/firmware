@@ -12,6 +12,7 @@
  */
 
 #include <remappr/ble_control.h>
+#include <remappr/control_inq.h>  /* shared inbound request queue */
 #include <remappr/control_usb.h> /* shared event-frame tag/header constants */
 
 #include <string.h>
@@ -40,12 +41,9 @@ static const struct bt_uuid_128 ctrl_uuid = BT_UUID_INIT_128(
 static const struct bt_uuid_128 evt_uuid = BT_UUID_INIT_128(
 	BT_UUID_128_ENCODE(0x52454d50, 0x5200, 0x4354, 0x4c00, 0x000000000003ULL));
 
-struct ctrl_msg {
-	uint8_t len;
-	uint8_t data[FRAME_MAX];
-};
-
-K_MSGQ_DEFINE(ble_reqq, sizeof(struct ctrl_msg), 4, 4);
+/* Inbound request queue (mechanics shared with the USB transport). */
+BUILD_ASSERT(FRAME_MAX <= REMAPPR_CTRL_INQ_MSG_MAX);
+REMAPPR_CTRL_INQ_DEFINE(ble_reqq);
 
 /*
  * Single active control connection (§19 hardening). The first peer to write the
@@ -100,19 +98,9 @@ static ssize_t ctrl_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 		return len;
 	}
 
-	struct ctrl_msg msg;
-	uint16_t n = len < FRAME_MAX ? len : FRAME_MAX;
-
-	msg.len = (uint8_t)n;
-	memcpy(msg.data, buf, n);
-
 	/* BT RX thread: never block. Drop the oldest on overflow (the host waits
 	 * on responses, so this is a safety net). */
-	if (k_msgq_put(&ble_reqq, &msg, K_NO_WAIT) != 0) {
-		struct ctrl_msg discard;
-
-		(void)k_msgq_get(&ble_reqq, &discard, K_NO_WAIT);
-		(void)k_msgq_put(&ble_reqq, &msg, K_NO_WAIT);
+	if (remappr_ctrl_inq_put(&ble_reqq, buf, len)) {
 		LOG_WRN("BLE control request queue overflow; dropped one frame");
 	}
 	return len;
@@ -158,16 +146,7 @@ BT_GATT_SERVICE_DEFINE(remappr_ctrl_svc,
 
 int remappr_ble_control_poll(uint8_t *req, size_t cap)
 {
-	struct ctrl_msg msg;
-
-	if (k_msgq_get(&ble_reqq, &msg, K_NO_WAIT) != 0) {
-		return 0;
-	}
-
-	size_t n = msg.len < cap ? msg.len : cap;
-
-	memcpy(req, msg.data, n);
-	return (int)n;
+	return remappr_ctrl_inq_poll(&ble_reqq, req, cap);
 }
 
 int remappr_ble_control_send(const uint8_t *resp, size_t len)
