@@ -143,6 +143,52 @@ new `remappr` compiler target → RMBC blob → firmware. Contract in
 
 ---
 
+## Dongle improvements (grounded; map to P5/P1 + future)
+
+The dongle exposes only 2 verbs today (`LIST_NODES`, `GET_NODE_INFO`,
+`dongle_relay.c:34`) and is capped at **7 bonded nodes** (ESB pipes 1–7,
+`radio_proto.h:53`). Concrete improvements, tagged by where they land:
+
+**Bond + pairing control — do with P5/P1 (also fixes the 2026-06-26 bench fail):**
+- `CLEAR_BOND <pipe|short_id>` + `CLEAR_ALL_BONDS` verbs.
+  `remappr_dongle_bonds_delete()` exists (`bonds.c:110`) with **no remote
+  trigger** — this is exactly what would have let the new dongle accept the
+  devices that day.
+- Pairing-control verbs: `OPEN_PAIRING_WINDOW` / `CLOSE` / `GET_PAIRING_STATE`
+  so the app drives pairing (not just the physical button).
+- Enrich `LIST_NODES`: online-vs-bonded, last-seen, personality, battery, RSSI.
+
+**Security (real gaps):**
+- **Bonds are stored plaintext** — `[device_type | LTK 16 B | short_id]` at
+  `remappr/bond/<pipe>` (`bonds.c:25`); the code notes KMU/SAES wrapping is
+  product-silicon glue, "not the nRF52840". Encrypt at rest (PSA-sealed on
+  nRF52840; KMU/SAES on nRF54).
+- Pairing hardening: TOFU is first-writer-wins — add a both-ends confirmation,
+  optional passkey, and rate-limit the window.
+- Extend the relay owner-guard posture to the dongle's own verbs (who may drive
+  the dongle).
+
+**Observability — feeds the P5 app device screen:**
+- **Real RSSI / link quality** (hardcoded `0 = unknown (this phase)` at
+  `hub_relay.c:281`), per-pipe last-seen, packet/CRC error counts, current
+  hop-map/channel, pairing state, bond count → a dongle `GET_DIAGNOSTICS` verb.
+
+**RF robustness:**
+- Adaptive channel hopping + WiFi/BLE coexistence + bad-channel blocklist
+  (hop-on-failure exists, §16).
+- HID failsafe must neutralize held mouse buttons / consumer / system across all
+  merged pipes on link loss, not just keys.
+
+**Routing / capacity:**
+- Keyboards OR-merge correctly (`hub.c:20`); audit that mouse deltas **sum** and
+  consumer/system are last-wins across multiple nodes.
+- The 7-node ceiling is an ESB-pipe limit; beyond it needs shared-pipe TDMA
+  addressing (an F-class change).
+
+**Nice-to-have:** dongle OTA over USB (today DFU/JLink only, ties to P3); LED
+pairing/bonded/link states + an "identify" verb (blink one node's LED); multi-
+fragment relay forwarding for large node replies.
+
 ## Future / parked (not in the build order yet)
 
 ### F1 — Multi-host: multiple dongles + multiple paired devices
@@ -164,7 +210,48 @@ Design it as one transport-agnostic "host/link slot" core so 2.4G-dongle and
 BLE are two backends of the same multi-host machinery (universal firmware). Keep
 it fully config-gated (a single-host build compiles to one slot, zero overhead).
 
-### F2 — (add future items here)
+### F2 — Per-node QoS: master-node priority + per-device polling rate
+
+Future feature (owner, 2026-06-26). The dongle should schedule airtime
+**per-node**, not one global cadence for everyone.
+
+**Goals:**
+- **Master node** — one node (e.g. the gaming keyboard) is designated the master
+  and gets **bandwidth/latency priority**: its slots fire most often (ultra-low
+  latency). Additional nodes get normal-cadence communication and must not
+  degrade the master's latency.
+- **Per-device polling rate** — a device declares its rate (1k / 2k / 4k / 8k);
+  the dongle serves **that device** at its rate and every **other** node at *its*
+  rate (or the user-set rate). The dongle does **not** run a global 8 kHz cadence
+  just because one device supports it — 8 kHz only for that device, normal for
+  the rest. (Owner notes this has real limitations — see constraints.)
+
+**Why it fits the architecture:** the dongle already runs a **TDMA grid**
+(`CONFIG_REMAPPR_RADIO_TDMA_*`) with a global per-personality cadence knob
+(`kbd_every` — the "1 kHz keyboard slot" tuning). F2 generalizes that single
+global cadence into a **per-node slot schedule**: the dongle becomes a scheduler
+that assigns each pipe a slot rate/priority from the node's declared capability +
+the user-set/config rate (universal-config mandate — rate & priority are config,
+negotiated at pair time and stored with the bond).
+
+**Constraints / open questions (the "limitations"):**
+- Total airtime per beacon period is finite — the sum of all nodes' rates must
+  fit. An 8 kHz device needs a slot every 125 µs, which dominates the schedule;
+  the scheduler must admission-control (reject/clamp rates that don't fit) and
+  protect the master's latency budget first.
+- Each ESB PTX↔PRX flip is a full re-init (§16) — high rates may need the device
+  on a held channel/slot rather than per-period hopping.
+- Mixed-rate scheduling (8 kHz mouse + 1 kHz keyboard + others) is a real
+  real-time scheduling problem; likely needs a weighted/priority slot allocator
+  with the master pinned.
+- USB side: the dongle's HID IN endpoints have their own polling intervals — an
+  8 kHz device path must line up the radio slot rate with the USB report rate end
+  to end.
+
+Build as a per-node TDMA scheduler core (config-gated; a single-node / single-
+rate build collapses to today's fixed grid, zero overhead).
+
+### F3 — (add future items here)
 
 ---
 
