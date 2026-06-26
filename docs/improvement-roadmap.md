@@ -11,6 +11,19 @@ P2 battery…) then lands with its own verb + app view. The **JSON→RMBC compil
 (P6) stays last** — a large effort to cover *every* setting, best built
 incrementally once the surrounding code is well-organized.
 
+**Design stance (owner, 2026-06-26):** prefer the **general, comprehensive,
+universal** design over the minimal point solution — roles, transports,
+multi-host, every peripheral are first-class, because the goal *is* a single
+universal firmware. The embedded reconciliation that makes this safe (and not
+just "over-engineering"): be as general as you like in the **source**, and let
+**Kconfig feature-gating + `-Wl,--gc-sections`** keep each *shipped image* lean —
+generality the build doesn't use is stripped from the binary (verified: unused
+codecs/verbs already GC out per image). So: generalize the source for the
+universal vision; gate every feature behind config so unused generality costs
+zero flash/RAM/power in a given build. The only hard ceiling is a single image's
+MCU budget — keep general code clean and config-gated, not unconditionally
+compiled.
+
 **Key distinction (owner's framing):** "remappr app control" (P5) is the
 incremental, verb-by-verb app integration that rides the **existing** RUCP
 control protocol — pairing, host-switch, battery, diagnostics. It is *not* the
@@ -127,6 +140,31 @@ in one big push.
 **Scope:** app JSON → canonical (sibling `remapprClientFirmware/src/config`) →
 new `remappr` compiler target → RMBC blob → firmware. Contract in
 `docs/plan/part08.md` §44.
+
+---
+
+## Future / parked (not in the build order yet)
+
+### F1 — Multi-host: multiple dongles + multiple paired devices
+
+The general form of P1, deliberately deferred until P1's single-dongle re-pair is
+solid. Realizes the universal-firmware vision for connectivity:
+
+- **Node side (2.4G + BLE):** keep **N bond slots** so a node can hold several
+  dongles / BLE hosts at once and switch between them with `&host 1/2/3` (the
+  commercial multi-host model). The BLE path already has `profile_mgr`
+  (`ble.c`) — generalize it and bring 2.4G to parity behind one slot
+  abstraction shared by both transports.
+- **Multiple dongles connected:** several dongles on different hosts, each
+  bonded to the same set of nodes; a node routes input to its active host.
+- **BLE multi-device:** the same slot model over BLE (no dongle) — multiple
+  computers paired, switchable.
+
+Design it as one transport-agnostic "host/link slot" core so 2.4G-dongle and
+BLE are two backends of the same multi-host machinery (universal firmware). Keep
+it fully config-gated (a single-host build compiles to one slot, zero overhead).
+
+### F2 — (add future items here)
 
 ---
 
