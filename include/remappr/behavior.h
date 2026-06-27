@@ -299,6 +299,9 @@ struct remappr_engine {
 	struct remappr_leader       leader;
 	struct remappr_pos_state    pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 	struct remappr_debounce     deb[REMAPPR_BEHAVIOR_POSITIONS_MAX];
+	/* Count of deb[] slots with release_pending set, so the periodic tick
+	 * can skip the full POSITIONS_MAX deadline scan while idle (P2). */
+	uint16_t                    release_pending_count;
 	struct remappr_combo_state  combo[REMAPPR_BEHAVIOR_COMBO_MAX];
 
 	/* Combo formation capture (front of the pipeline). */

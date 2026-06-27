@@ -1,0 +1,84 @@
+/*
+ * Remappr battery telemetry (architecture plan P2 — power / battery).
+ *
+ * A wireless node has no power story without this: the engine reports a single
+ * battery reading {millivolts, state-of-charge, charging} that fans to the
+ * 2.4 GHz node directory (DONGLE.LIST_NODES battery byte) and BLE BAS. The
+ * state-of-charge curve and the 4-byte telemetry codec are pure C (no kernel,
+ * no allocation) so they unit-test on native_sim; the measurement backend
+ * (fuel gauge or ADC divider) is devicetree-selected per the universal
+ * config-driven mandate — no hardcoded pins.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_BATTERY_H_
+#define REMAPPR_BATTERY_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Sentinel state-of-charge: no gauge present or the read failed. Matches the
+ *  DONGLE.LIST_NODES "battery unknown" byte so an un-reported node reads the
+ *  same on the wire as one with no battery. */
+#define REMAPPR_BATTERY_SOC_UNKNOWN 0xFFU
+
+/** A single battery reading. */
+struct remappr_battery_reading {
+	uint16_t millivolts;  /**< cell terminal voltage in mV (0 = unknown) */
+	uint8_t  soc_percent; /**< 0..100, or REMAPPR_BATTERY_SOC_UNKNOWN */
+	bool     charging;    /**< true while a charger is supplying current */
+};
+
+/**
+ * Estimate state-of-charge (0..100 %) from a single Li-ion / Li-Po cell
+ * terminal voltage using a piecewise-linear open-circuit discharge curve.
+ * Pure; touches no hardware. Voltages at or above full clamp to 100, at or
+ * below empty clamp to 0.
+ *
+ * @param mv cell terminal voltage in millivolts.
+ * @return state-of-charge, 0..100.
+ */
+uint8_t remappr_battery_soc_from_mv(uint16_t mv);
+
+/** Battery telemetry frame: [0]=soc_percent, [1]=flags, [2..3]=millivolts LE. */
+#define REMAPPR_BATTERY_FRAME_LEN     4U
+/** flags bit0: the cell is charging. */
+#define REMAPPR_BATTERY_FLAG_CHARGING (1U << 0)
+
+/**
+ * Encode a reading into the 4-byte telemetry frame (little-endian).
+ * @return REMAPPR_BATTERY_FRAME_LEN, or -EINVAL on a NULL arg, -ENOSPC if
+ *         @p cap is too small.
+ */
+int remappr_battery_frame_encode(const struct remappr_battery_reading *r,
+				 uint8_t *buf, size_t cap);
+
+/**
+ * Decode a 4-byte telemetry frame into a reading.
+ * @return REMAPPR_BATTERY_FRAME_LEN, or -EINVAL on a NULL arg / short input.
+ */
+int remappr_battery_frame_decode(const uint8_t *buf, size_t len,
+				 struct remappr_battery_reading *out);
+
+/**
+ * Sample the devicetree-selected battery source (fuel gauge or ADC divider)
+ * into @p out. With no source configured (CONFIG_REMAPPR_BATTERY_SOURCE_NONE)
+ * @p out is set to unknown and -ENOTSUP is returned. The state-of-charge is
+ * filled from remappr_battery_soc_from_mv() when the backend yields only a
+ * voltage.
+ *
+ * @return 0 on success, or a negative errno (out set to unknown on failure).
+ */
+int remappr_battery_read(struct remappr_battery_reading *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_BATTERY_H_ */

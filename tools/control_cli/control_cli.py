@@ -359,7 +359,7 @@ def cmd_schema(ctrl: Control) -> None:
 
 
 def _decode_node_record(rec: bytes) -> dict:
-    """Decode one 13-byte DONGLE LIST_NODES record (RUCP §5.9)."""
+    """Decode one 14-byte DONGLE LIST_NODES record (RUCP §5.9)."""
     short_id, personality, pipe, flags, hop, rssi = struct.unpack(
         "<HBBBBb", rec[:7])
     return {
@@ -371,15 +371,17 @@ def _decode_node_record(rec: bytes) -> dict:
         "hop_count": hop,
         "rssi": rssi,
         "device_id_tail": rec[7:13].hex(),
+        "battery": rec[13],  # 0..100, 0xFF = unknown
     }
 
 
 def _print_node(n: dict) -> None:
+    batt = "?" if n["battery"] == 0xFF else f"{n['battery']}%"
     print(f"  short_id 0x{n['short_id']:04x}  pipe {n['pipe']}  "
           f"personality 0x{n['personality']:02x}  "
           f"{'online' if n['online'] else 'offline'}"
           f"{' bonded' if n['bonded'] else ''}  "
-          f"hop={n['hop_count']} rssi={n['rssi']}")
+          f"hop={n['hop_count']} rssi={n['rssi']} batt={batt}")
 
 
 def cmd_list_nodes(ctrl: Control) -> None:
@@ -387,7 +389,7 @@ def cmd_list_nodes(ctrl: Control) -> None:
     if not data:
         print("  no bonded nodes")
         return
-    rec = 13
+    rec = 14
     for off in range(0, len(data) - rec + 1, rec):
         _print_node(_decode_node_record(data[off:off + rec]))
 
@@ -395,7 +397,7 @@ def cmd_list_nodes(ctrl: Control) -> None:
 def cmd_node_info(ctrl: Control, short_id: int) -> None:
     data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_NODE_INFO, 0,
                              struct.pack("<H", short_id))
-    _print_node(_decode_node_record(data[:13]))
+    _print_node(_decode_node_record(data[:14]))
 
 
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:

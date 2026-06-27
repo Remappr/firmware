@@ -104,9 +104,11 @@ int remappr_hub_init(struct remappr_hub *hub,
 	}
 
 	/* §6.4: zero-init left every ctrl_owner == 0 == REMAPPR_ORIGIN_USB (a valid
-	 * origin), which would falsely read as USB-owned. Seed the unclaimed sentinel. */
+	 * origin), which would falsely read as USB-owned. Seed the unclaimed sentinel.
+	 * Likewise seed battery_soc to "unknown" (0xFF, not the zero-init 0 = 0%). */
 	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
 		hub->pipe[p].ctrl_owner = REMAPPR_ORIGIN_NONE;
+		hub->pipe[p].battery_soc = 0xFFU; /* unknown until a node reports */
 	}
 	return REMAPPR_RP_OK;
 }

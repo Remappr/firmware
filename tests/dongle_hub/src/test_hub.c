@@ -831,6 +831,9 @@ ZTEST(dongle_hub, test_relay_dongle_ns_list)
 	zassert_equal(r[2], REMAPPR_RADIO_DEV_KEYBOARD, "personality");
 	zassert_equal(r[3], p1, "pipe");
 	zassert_equal(r[4], 0x3, "flags online+bonded (p1 resumed)");
+	zassert_equal(r[5], 0x00, "hop_count defaults 0");
+	zassert_equal(r[6], 0x00, "rssi defaults 0 (unknown)");
+	zassert_equal(r[13], 0xFF, "battery defaults 0xFF (unknown)");
 
 	/* Second record = pipe p2 (short_id 9, bonded but no session -> bit1 only). */
 	r = &resp[REMAPPR_DONGLE_NS_NODE_REC];
@@ -852,6 +855,39 @@ ZTEST(dongle_hub, test_relay_dongle_ns_list)
 	remappr_session_reset(&d1.session);
 	remappr_pair_dev_reset(&d1.pair);
 	remappr_pair_dev_reset(&d2.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* P2: node telemetry (battery / hop / rssi) recorded by the radio glue is
+ * surfaced verbatim in the §5.9 node directory; bad/unbonded pipes are rejected. */
+ZTEST(dongle_hub, test_node_telemetry_setters)
+{
+	struct remappr_hub hub;
+	struct sim_dev d1;
+
+	hub_init(&hub);
+
+	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0011), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_node_set_battery(&hub, p1, 76), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_node_set_link(&hub, p1, 2, -55), REMAPPR_RP_OK);
+
+	uint8_t resp[REMAPPR_DONGLE_NS_NODE_REC];
+	int n = remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp));
+
+	zassert_equal(n, (int)REMAPPR_DONGLE_NS_NODE_REC, "one record");
+	zassert_equal(resp[5], 2, "hop_count surfaced");
+	zassert_equal((int8_t)resp[6], -55, "rssi surfaced");
+	zassert_equal(resp[13], 76, "battery surfaced");
+
+	/* Bad pipe / NULL hub rejected, leaving the directory untouched. */
+	zassert_equal(remappr_hub_node_set_battery(&hub, 0, 50),
+		      REMAPPR_RP_EINVAL, "pipe 0 invalid");
+	zassert_equal(remappr_hub_node_set_link(NULL, p1, 0, 0),
+		      REMAPPR_RP_EINVAL, "null hub");
+
+	remappr_pair_dev_reset(&d1.pair);
 	remappr_hub_reset(&hub);
 }
 
