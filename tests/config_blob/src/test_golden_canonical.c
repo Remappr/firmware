@@ -69,4 +69,28 @@ ZTEST(blob_golden_canonical, test_decodes_to_source_semantics)
 	zassert_equal(remappr_keymap_cell(&km, 1, 2)->type, REMAPPR_BH_NONE);
 }
 
+/* Consumer-page (media) cross-check (§44.4): the same bytes the TS compiler
+ * emits for ["media.mute", "media.volume_increment"] must decode to two
+ * BH_CONSUMER cells carrying the raw Consumer-page usage. */
+ZTEST(blob_golden_canonical, test_consumer_decodes_to_bh_consumer)
+{
+	struct remappr_blob_header h;
+	struct remappr_keymap km;
+
+	zassert_equal(remappr_blob_validate(golden_canonical_consumer,
+					    golden_canonical_consumer_len, &h),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(remappr_config_decode_keymap(golden_canonical_consumer,
+						   golden_canonical_consumer_len,
+						   &pools, &km),
+		      REMAPPR_CONFIG_OK);
+
+	zassert_equal(km.num_layers, 1);
+	zassert_equal(km.num_positions, 2);
+	zassert_equal(remappr_keymap_cell(&km, 0, 0)->type, REMAPPR_BH_CONSUMER);
+	zassert_equal(remappr_keymap_cell(&km, 0, 0)->tap, 0xE2); /* Mute */
+	zassert_equal(remappr_keymap_cell(&km, 0, 1)->type, REMAPPR_BH_CONSUMER);
+	zassert_equal(remappr_keymap_cell(&km, 0, 1)->tap, 0xE9); /* Volume Inc */
+}
+
 ZTEST_SUITE(blob_golden_canonical, NULL, NULL, NULL, NULL, NULL);
