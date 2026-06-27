@@ -74,6 +74,8 @@ NS_DONGLE = 0x07
 # DONGLE-namespace verbs (RUCP §5.9).
 DONGLE_LIST_NODES = 0x01
 DONGLE_GET_NODE_INFO = 0x02
+DONGLE_OPEN_PAIR_WINDOW = 0x03  # arg[0]: 1 open (default) / 0 close
+DONGLE_FORGET_NODE = 0x04       # arg: u16 short_id — unbond a node
 
 # KEYBOARD-namespace verbs (RUCP §5.3).
 KBD_GET_KEYMAP_BOUNDS = 0x42
@@ -422,6 +424,22 @@ def cmd_node_info(ctrl: Control, short_id: int) -> None:
     _print_node(_decode_node_record(data[:14]))
 
 
+def cmd_pair_window(ctrl: Control, close: bool) -> None:
+    """DONGLE.OPEN_PAIR_WINDOW — remotely open/close the §17 pairing window
+    (button-equivalent over USB; ERR_STATE means all 7 pipes are bonded)."""
+    arg = bytes([0 if close else 1])
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_OPEN_PAIR_WINDOW, 0, arg)
+    state = data[0] if data else (0 if close else 1)
+    print(f"  pairing window: {'open' if state else 'closed'}")
+
+
+def cmd_forget(ctrl: Control, short_id: int) -> None:
+    """DONGLE.FORGET_NODE — unbond a node by short_id (clears the stale bond)."""
+    ctrl.universal_ok(NS_DONGLE, DONGLE_FORGET_NODE, 0,
+                      struct.pack("<H", short_id))
+    print(f"  forgot node 0x{short_id:04x}")
+
+
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id)
@@ -564,6 +582,13 @@ def main() -> int:
     sub.add_parser("list-nodes", help="DONGLE.LIST_NODES (nodes behind the dongle)")
     ni = sub.add_parser("node-info", help="DONGLE.GET_NODE_INFO <short_id>")
     ni.add_argument("short_id", type=lambda x: int(x, 0))
+    pw = sub.add_parser("pair-window",
+                        help="DONGLE.OPEN_PAIR_WINDOW (remote pairing button)")
+    pw.add_argument("--close", action="store_true",
+                    help="close the window instead of opening it")
+    fg = sub.add_parser("forget",
+                        help="DONGLE.FORGET_NODE <short_id> (unbond a node)")
+    fg.add_argument("short_id", type=lambda x: int(x, 0))
     ri = sub.add_parser("relay-info",
                         help="relayed GET_DEVICE_INFO to a node <short_id>")
     ri.add_argument("short_id", type=lambda x: int(x, 0))
@@ -580,7 +605,8 @@ def main() -> int:
     # Relay verbs target the dongle; node verbs target a node — pick the PID
     # default per command unless the user pinned one with --pid. get-layout is
     # direct by default but relayed when a --short-id is given.
-    relay_cmds = {"list-nodes", "node-info", "relay-info"}
+    relay_cmds = {"list-nodes", "node-info", "relay-info", "pair-window",
+                  "forget"}
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
@@ -601,6 +627,10 @@ def main() -> int:
                 cmd_list_nodes(ctrl)
             elif args.cmd == "node-info":
                 cmd_node_info(ctrl, args.short_id)
+            elif args.cmd == "pair-window":
+                cmd_pair_window(ctrl, args.close)
+            elif args.cmd == "forget":
+                cmd_forget(ctrl, args.short_id)
             elif args.cmd == "relay-info":
                 cmd_relay_info(ctrl, args.short_id)
             elif args.cmd == "get-layout":

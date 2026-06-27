@@ -15,6 +15,7 @@
 #ifndef REMAPPR_DONGLE_INTERNAL_H_
 #define REMAPPR_DONGLE_INTERNAL_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <remappr/dongle_hub.h>
@@ -22,6 +23,11 @@
 /* Owned by dongle.c (the loop); reached from dongle_relay.c. */
 extern struct remappr_hub hub;
 void tx_queue_push(const uint8_t *data, uint8_t len);
+
+/* Open/close the §17 pairing window (LED + deadline + state); the remote
+ * DONGLE-ns OPEN_PAIR_WINDOW verb drives it from the relay. @return reserved
+ * pipe (>=0) / REMAPPR_RP_OK on close / negative when all pipes are bonded. */
+int dongle_pair_window_set(bool open);
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 /* RUCP §6 relay entry points (dongle_relay.c), pumped by the dongle.c loop. */

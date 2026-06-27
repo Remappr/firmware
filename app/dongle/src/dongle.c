@@ -175,24 +175,32 @@ static void submit_warn(const char *what, int err)
 	}
 }
 
-static void pair_window_set(bool open)
+/* Open/close the §17 pairing/TOFU window and reflect it on the LED + deadline.
+ * Single owner of the pair-window state (pair_open / pair_deadline_us), driven by
+ * the physical button (EVT_PAIR_BUTTON), the auto-close timeout, the bench
+ * auto-rearm, AND the remote DONGLE-ns OPEN_PAIR_WINDOW verb (dongle_relay.c) —
+ * hence non-static. @return the reserved pipe (>=0) on a successful open,
+ * REMAPPR_RP_OK on close, or a negative RP code when open is refused (all 7
+ * pipes bonded, §15). */
+int dongle_pair_window_set(bool open)
 {
 	int ret = remappr_hub_pair_window(&hub, open);
 
 	if (open) {
 		if (ret < 0) {
 			LOG_WRN("Pairing window refused (%d)", ret);
-			return;
+			return ret;
 		}
 		pair_open = true;
 		pair_deadline_us = now_us64() + (uint64_t)PAIR_WINDOW_MS * 1000U;
 		remappr_dongle_led_pairing(true);
 		LOG_INF("Pairing window open (pipe %d reserved)", ret);
-	} else {
-		pair_open = false;
-		remappr_dongle_led_pairing(false);
-		LOG_INF("Pairing window closed");
+		return ret;
 	}
+	pair_open = false;
+	remappr_dongle_led_pairing(false);
+	LOG_INF("Pairing window closed");
+	return REMAPPR_RP_OK;
 }
 
 /*
@@ -208,7 +216,7 @@ static void auto_pair_rearm(void)
 {
 #if defined(CONFIG_REMAPPR_DONGLE_AUTO_PAIR)
 	if (!pair_open) {
-		pair_window_set(true);
+		dongle_pair_window_set(true);
 	}
 #endif
 }
@@ -245,7 +253,7 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 				out->bond->device_type, out->bond->pipe);
 		}
 		/* One pairing per button press (§17). */
-		pair_window_set(false);
+		dongle_pair_window_set(false);
 		auto_pair_rearm();
 	}
 	if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
@@ -354,7 +362,7 @@ static void beacon_window(uint64_t now)
 #endif
 
 	if (pair_open && now >= pair_deadline_us) {
-		pair_window_set(false);
+		dongle_pair_window_set(false);
 		auto_pair_rearm();
 	}
 
@@ -383,7 +391,7 @@ static void handle_event(const struct dongle_evt *evt)
 		break;
 	}
 	case EVT_PAIR_BUTTON:
-		pair_window_set(!pair_open);
+		dongle_pair_window_set(!pair_open);
 		break;
 	default:
 		break;
