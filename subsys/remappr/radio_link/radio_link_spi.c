@@ -501,3 +501,40 @@ int remappr_radio_init(void)
 	LOG_INF("Radio SPI link up (coprocessor split tier, v2 negotiated)");
 	return 0;
 }
+
+/* ---- test seam --------------------------------------------------------------
+ * Compiled ONLY for ztest builds (CONFIG_ZTEST), never shipping firmware: the
+ * downlink dispatch and the link/version/credit state are file-static, so
+ * tests/radio_link_spi reaches them through these thin accessors instead of
+ * spinning up the rx thread + DATA_READY GPIO. handle_frame and the uplink API
+ * (send_input/pair/...) still run verbatim — only the way the test injects a
+ * coprocessor frame and reads back state is synthetic.
+ */
+#if defined(CONFIG_ZTEST)
+/* Bring the bus mutex + credit window to a known empty state between cases
+ * (init normally does this inside remappr_radio_init, which the test skips). */
+void remappr_radio_spi_test_reset(void)
+{
+	k_mutex_init(&bus_lock);
+	remappr_spi_link_credits_init(&credits);
+	atomic_set(&link_ready, 0);
+	atomic_set(&link_negotiated, 0);
+	tx_seq = 0;
+}
+
+/* Inject one coprocessor->main frame through the real downlink dispatch. */
+void remappr_radio_spi_test_dispatch(const struct remappr_spi_link_frame *f)
+{
+	handle_frame(f);
+}
+
+bool remappr_radio_spi_test_negotiated(void)
+{
+	return atomic_get(&link_negotiated) != 0;
+}
+
+uint16_t remappr_radio_spi_test_credit(uint8_t cls)
+{
+	return cls < REMAPPR_SPI_LINK_CLASS_COUNT ? credits.avail[cls] : 0U;
+}
+#endif /* CONFIG_ZTEST */

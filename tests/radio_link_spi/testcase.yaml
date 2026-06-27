@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  remappr.radio_link_spi:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    tags: remappr radio_link spi
