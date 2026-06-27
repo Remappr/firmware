@@ -122,10 +122,18 @@ memory `m11-ota-status`. Largely host/key-gated.
 2026-06-26 (BLE, radio SPI glue) have no automated coverage.
 
 **Scope:**
-- Extend `GET_DIAGNOSTICS` (`control.h:0x50`): link state, bond/slot table,
-  battery, uptime, error counters — the data the app's device screen needs.
-- Add native_sim coverage for `ble.c` (bt-callback mock) and the radio_link SPI
-  glue (spi_transceive mock). These are mostly host-testable.
+- ~~Extend `GET_DIAGNOSTICS` (`control.h:0x50`): link state, battery, uptime~~ —
+  **DONE 2026-06-27 (`4e13d22`)**: diagnostics frame v2 (additive, 49→56 B) adds
+  link_state + battery_soc + uptime_s (ext_flags validity byte, v1-compat decode);
+  svc collect sources + keyboard_node link-state wiring; `control_cli diag`;
+  codec + collect tests (23/23). Bond/slot table = DONGLE.LIST_NODES (already
+  shipped). Error counters deferred — no counter sources exist yet.
+- **TODO** — native_sim coverage for `ble.c` (bt-callback mock) and the
+  `radio_link_spi.c` glue (spi_emul / spi_transceive mock). The SPI *codec* is
+  covered (`tests/spi_link`) and the radio *core* via `phy_mock`, but the
+  split-tier SPI glue (`handle_frame` link/version/credits state) + `ble.c` have
+  no host coverage — these are the bench-broken paths. Each needs a mock harness
+  (its own focused effort; don't ship fragile mocks).
 
 ---
 
