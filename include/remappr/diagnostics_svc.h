@@ -51,6 +51,12 @@ struct remappr_diag_sources {
 	const struct remappr_config_pools *pools;
 	/** Thread whose stack high-water is reported. */
 	struct k_thread *watch_thread;
+	/** Battery state-of-charge 0..100 (§20 v2); NULL if the node has no
+	 *  battery / no current reading. */
+	const uint8_t *battery_soc;
+	/** Radio link state (enum remappr_diag_link, §20 v2); NULL if the node has
+	 *  no radio link. uptime is read from the kernel and needs no source. */
+	const uint8_t *link_state;
 };
 
 /**

@@ -199,4 +199,28 @@ ZTEST(diag_collect, test_budget_requires_both_sources)
 	zassert_false(out.budget_valid, "pools only");
 }
 
+ZTEST(diag_collect, test_v2_sources)
+{
+	struct remappr_diagnostics out;
+
+	/* uptime is read from the kernel whenever src is non-NULL; battery + link
+	 * are optional source pointers, absent here. */
+	struct remappr_diag_sources none = {0};
+
+	remappr_diagnostics_collect(&none, &out);
+	zassert_true(out.uptime_valid, "uptime read from the kernel");
+	zassert_false(out.battery_valid, "no battery source");
+	zassert_false(out.link_valid, "no link source");
+
+	uint8_t soc = 73;
+	uint8_t link = REMAPPR_DIAG_LINK_UP;
+	struct remappr_diag_sources src = {.battery_soc = &soc, .link_state = &link};
+
+	remappr_diagnostics_collect(&src, &out);
+	zassert_true(out.battery_valid);
+	zassert_equal(out.battery_soc, 73);
+	zassert_true(out.link_valid);
+	zassert_equal(out.link_state, (uint8_t)REMAPPR_DIAG_LINK_UP);
+}
+
 ZTEST_SUITE(diag_collect, NULL, NULL, reset_backend, NULL, NULL);

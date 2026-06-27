@@ -44,6 +44,13 @@ RESP_HDR_LEN = 6
 CMD_GET_DEVICE_INFO = 0x01
 CMD_GET_SCHEMA_VERSION = 0x02
 CMD_GET_PERSONALITY_MAP = 0x04
+CMD_GET_DIAGNOSTICS = 0x50
+
+# Diagnostics frame (§20, include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
+# (adds ext_flags/link_state/battery/uptime). Decoder accepts both.
+DIAG_LINK_NAMES = {0: "unknown", 1: "down", 2: "up"}
+DIAG_POOL_NAMES = ["cells", "combos", "subs", "macros", "conditionals",
+                   "key_overrides", "leaders"]
 CMD_WRITE_CONFIG_BEGIN = 0x10
 CMD_WRITE_CONFIG_CHUNK = 0x11
 CMD_VALIDATE_CONFIG = 0x12
@@ -470,6 +477,43 @@ def cmd_get_bounds(ctrl: Control, short_id: int = 0) -> None:
     print(f"    positions     : {num_positions}")
 
 
+def cmd_diag(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch a diagnostics snapshot (GET_DIAGNOSTICS, §20): role/personality,
+    boot + reset state, config version, per-pool headroom, and (v2) link state,
+    battery, and uptime. short_id 0 = directly attached; >0 = via the dongle."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_DIAGNOSTICS, short_id)
+    if len(data) < 49:
+        raise ControlError(f"diagnostics frame too short ({len(data)} B)")
+    version = data[0]
+    (role, personality, flags) = struct.unpack("<BBB", data[1:4])
+    (boot_attempts, reset_cause, config_version) = struct.unpack("<HII", data[4:14])
+    module_count = data[14]
+    (enabled_modules, stack_min_free) = struct.unpack("<IH", data[15:21])
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  diagnostics{where} (v{version}):")
+    print(f"    role/pers     : {ROLE_NAMES.get(role, role)} / {personality}")
+    print(f"    flags         : 0x{flags:02x}")
+    print(f"    boot attempts : {boot_attempts}")
+    print(f"    reset cause   : 0x{reset_cause:08x}")
+    print(f"    config version: {config_version}")
+    print(f"    modules       : {module_count} (enabled 0x{enabled_modules:08x})")
+    print(f"    stack free    : {stack_min_free} B")
+    for i, name in enumerate(DIAG_POOL_NAMES):
+        used, cap = struct.unpack("<HH", data[21 + i * 4:25 + i * 4])
+        print(f"    pool {name:<13}: {used}/{cap}")
+    # v2 extension (ext_flags @49, link_state @50, battery @51, uptime @52..55).
+    if version >= 2 and len(data) >= 56:
+        ext = data[49]
+        link, battery = data[50], data[51]
+        uptime = struct.unpack("<I", data[52:56])[0]
+        link_s = DIAG_LINK_NAMES.get(link, link) if ext & 0x01 else "n/a"
+        batt_s = f"{battery}%" if ext & 0x02 else "n/a"
+        up_s = f"{uptime} s" if ext & 0x04 else "n/a"
+        print(f"    link state    : {link_s}")
+        print(f"    battery       : {batt_s}")
+        print(f"    uptime        : {up_s}")
+
+
 def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
     print one row per position so the layout can be rendered. Chunked: re-issue
@@ -600,6 +644,10 @@ def main() -> int:
                         help="KEYBOARD.GET_KEYMAP_BOUNDS (layer/position budget)")
     gb.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    dg = sub.add_parser("diag",
+                        help="GET_DIAGNOSTICS (role/link/battery/uptime/pools)")
+    dg.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     args = p.parse_args()
 
     # Relay verbs target the dongle; node verbs target a node — pick the PID
@@ -610,7 +658,7 @@ def main() -> int:
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
-            args.cmd in ("get-layout", "get-bounds") and args.short_id)
+            args.cmd in ("get-layout", "get-bounds", "diag") and args.short_id)
         pid = DONGLE_PID if relayed else KEYBOARD_PID
 
     try:
@@ -637,6 +685,8 @@ def main() -> int:
                 cmd_get_layout(ctrl, args.short_id)
             elif args.cmd == "get-bounds":
                 cmd_get_bounds(ctrl, args.short_id)
+            elif args.cmd == "diag":
+                cmd_diag(ctrl, args.short_id)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

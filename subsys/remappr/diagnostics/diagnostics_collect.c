@@ -140,4 +140,18 @@ void remappr_diagnostics_collect(const struct remappr_diag_sources *src,
 		out->budget_valid = true;
 	}
 #endif
+
+	/* v2 (§20): uptime is always available under the kernel; battery + link
+	 * state ride optional sources (NULL → left unknown, like every other). */
+	out->uptime_s = (uint32_t)(k_uptime_get() / 1000);
+	out->uptime_valid = true;
+
+	if (src->battery_soc != NULL) {
+		out->battery_soc = *src->battery_soc;
+		out->battery_valid = true;
+	}
+	if (src->link_state != NULL) {
+		out->link_state = *src->link_state;
+		out->link_valid = true;
+	}
 }

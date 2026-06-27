@@ -281,6 +281,13 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 	src.safe = remappr_safe_mode_retained_backend();
 #endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	/* §20 v2 link state: a wireless node reports up/down from the radio link.
+	 * (battery_soc stays unset until the node battery poller lands — bench.) */
+	uint8_t link = remappr_radio_ready() ? (uint8_t)REMAPPR_DIAG_LINK_UP
+					     : (uint8_t)REMAPPR_DIAG_LINK_DOWN;
+	src.link_state = &link;
+#endif
 
 	remappr_diagnostics_collect(&src, out);
 	return 0;

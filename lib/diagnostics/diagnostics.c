@@ -54,6 +54,19 @@ int remappr_diagnostics_encode(const struct remappr_diagnostics *d,
 		wr_u16(&p[2], d->pools[i].capacity);
 	}
 
+	/* v2 extension. Each field carries its raw value plus a validity bit in
+	 * ext_flags, so the frame round-trips exactly (a zeroed snapshot encodes and
+	 * decodes back to all-zero / all-invalid). */
+	uint8_t ext = 0;
+
+	if (d->link_valid)    { ext |= REMAPPR_DIAG_EXT_LINK_VALID; }
+	if (d->battery_valid) { ext |= REMAPPR_DIAG_EXT_BATTERY_VALID; }
+	if (d->uptime_valid)  { ext |= REMAPPR_DIAG_EXT_UPTIME_VALID; }
+	buf[49] = ext;
+	buf[50] = d->link_state;
+	buf[51] = d->battery_soc;
+	wr_u32(&buf[52], d->uptime_s);
+
 	if (out_len != NULL) {
 		*out_len = REMAPPR_DIAG_WIRE_LEN;
 	}
@@ -73,10 +86,18 @@ int remappr_diagnostics_decode(const uint8_t *buf, size_t len,
 	if (buf == NULL || len < 1) {
 		return REMAPPR_DIAG_ERR_TRUNCATED;
 	}
-	if (buf[0] != REMAPPR_DIAG_FRAME_VERSION) {
+	/* Accept the current frame version and the legacy v1 (additive growth): a v1
+	 * frame carries only the 49-byte prefix; the v2 fields stay zero/invalid.
+	 * A version this decoder does not know (0, or a future >2) is rejected. */
+	uint8_t version = buf[0];
+
+	if (version != 1U && version != REMAPPR_DIAG_FRAME_VERSION) {
 		return REMAPPR_DIAG_ERR_VERSION;
 	}
-	if (len < REMAPPR_DIAG_WIRE_LEN) {
+	size_t need = (version == 1U) ? REMAPPR_DIAG_WIRE_LEN_V1
+				      : REMAPPR_DIAG_WIRE_LEN;
+
+	if (len < need) {
 		return REMAPPR_DIAG_ERR_TRUNCATED;
 	}
 
@@ -104,6 +125,21 @@ int remappr_diagnostics_decode(const uint8_t *buf, size_t len,
 
 		out->pools[i].used     = rd_u16(&p[0]);
 		out->pools[i].capacity = rd_u16(&p[2]);
+	}
+
+	if (version >= 2U) {
+		uint8_t ext = buf[49];
+
+		out->link_valid    = (ext & REMAPPR_DIAG_EXT_LINK_VALID) != 0;
+		out->battery_valid = (ext & REMAPPR_DIAG_EXT_BATTERY_VALID) != 0;
+		out->uptime_valid  = (ext & REMAPPR_DIAG_EXT_UPTIME_VALID) != 0;
+		out->link_state    = buf[50];
+		out->battery_soc   = buf[51];
+		out->uptime_s      = rd_u32(&buf[52]);
+	} else {
+		/* v1 frame: no battery reading — leave the "unknown" sentinel so a
+		 * caller that ignores battery_valid still reads a sane value. */
+		out->battery_soc = 0xFFU;
 	}
 
 	return REMAPPR_DIAG_OK;
