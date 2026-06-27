@@ -32,6 +32,12 @@ static struct remappr_diagnostics sample(void)
 		.module_count      = 5,
 		.enabled_modules   = 0xCAFEF00D,
 		.stack_min_free    = 0xABCD,
+		.link_state        = REMAPPR_DIAG_LINK_UP,
+		.link_valid        = true,
+		.battery_soc       = 87,
+		.battery_valid     = true,
+		.uptime_s          = 0x00BEEF01,
+		.uptime_valid      = true,
 	};
 
 	for (size_t i = 0; i < REMAPPR_DIAG_POOL_COUNT; i++) {
@@ -64,6 +70,12 @@ static void assert_eq(const struct remappr_diagnostics *a,
 		zassert_equal(a->pools[i].used, b->pools[i].used);
 		zassert_equal(a->pools[i].capacity, b->pools[i].capacity);
 	}
+	zassert_equal(a->link_state, b->link_state);
+	zassert_equal(a->link_valid, b->link_valid);
+	zassert_equal(a->battery_soc, b->battery_soc);
+	zassert_equal(a->battery_valid, b->battery_valid);
+	zassert_equal(a->uptime_s, b->uptime_s);
+	zassert_equal(a->uptime_valid, b->uptime_valid);
 }
 
 /* ---- round-trip ------------------------------------------------------ */
@@ -137,6 +149,46 @@ ZTEST(diagnostics, test_wire_layout)
 	zassert_equal(buf[22], 0x01);
 	zassert_equal(buf[23], 0x00);
 	zassert_equal(buf[24], 0x02);
+	/* v2 extension @49 */
+	zassert_equal(n, REMAPPR_DIAG_WIRE_LEN);
+	zassert_equal(buf[49], REMAPPR_DIAG_EXT_LINK_VALID |
+				       REMAPPR_DIAG_EXT_BATTERY_VALID |
+				       REMAPPR_DIAG_EXT_UPTIME_VALID); /* ext_flags */
+	zassert_equal(buf[50], REMAPPR_DIAG_LINK_UP); /* link_state */
+	zassert_equal(buf[51], 87);                   /* battery_soc */
+	/* uptime_s LE @52 == 0x00BEEF01 */
+	zassert_equal(buf[52], 0x01);
+	zassert_equal(buf[53], 0xEF);
+	zassert_equal(buf[54], 0xBE);
+	zassert_equal(buf[55], 0x00);
+}
+
+/* ---- v1 backward-compat (additive growth) ---------------------------- */
+
+ZTEST(diagnostics, test_decode_v1_frame)
+{
+	/* A legacy 49-byte v1 frame must still decode: common fields populate, the
+	 * v2 fields stay invalid (battery falls back to the 0xFF sentinel). */
+	struct remappr_diagnostics in = sample();
+	uint8_t buf[REMAPPR_DIAG_WIRE_LEN];
+
+	zassert_equal(remappr_diagnostics_encode(&in, buf, sizeof(buf), NULL),
+		      REMAPPR_DIAG_OK);
+	buf[0] = 1; /* downgrade the version byte to v1 */
+
+	struct remappr_diagnostics out;
+
+	zassert_equal(remappr_diagnostics_decode(buf, REMAPPR_DIAG_WIRE_LEN_V1,
+						 &out),
+		      REMAPPR_DIAG_OK);
+	/* common prefix survived */
+	zassert_equal(out.config_version, in.config_version);
+	zassert_equal(out.module_count, in.module_count);
+	/* v2 fields absent */
+	zassert_false(out.link_valid);
+	zassert_false(out.battery_valid);
+	zassert_false(out.uptime_valid);
+	zassert_equal(out.battery_soc, 0xFF);
 }
 
 ZTEST(diagnostics, test_flag_bits)

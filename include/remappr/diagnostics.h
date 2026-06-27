@@ -22,7 +22,9 @@
  * it round-trips through one 64-byte control HID report (the 49-byte payload fits
  * the 58-byte response budget) and can grow additively behind a version bump.
  *
- * Frame layout (little-endian, REMAPPR_DIAG_FRAME_VERSION = 1):
+ * Frame layout (little-endian, REMAPPR_DIAG_FRAME_VERSION = 2). The v2 fields
+ * (49..54) are appended behind the version bump; a v1 frame (49 bytes) still
+ * decodes, leaving the v2 fields zero/invalid (see remappr_diagnostics_decode).
  *   off  size  field
  *    0    1    frame_version
  *    1    1    role            (enum remappr_role, raw)
@@ -35,7 +37,11 @@
  *   15    4    enabled_modules (resolved request mask)
  *   19    2    stack_min_free  (bytes, worst monitored thread)
  *   21   28    pools[7]        (each: u16 used, u16 capacity)
- *   49        == REMAPPR_DIAG_WIRE_LEN
+ *   49    1    ext_flags       (enum remappr_diag_ext_flag: link/battery/uptime valid) [v2]
+ *   50    1    link_state      (enum remappr_diag_link)                         [v2]
+ *   51    1    battery_soc     (0..100)                                         [v2]
+ *   52    4    uptime_s        (seconds since boot)                             [v2]
+ *   56        == REMAPPR_DIAG_WIRE_LEN
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -52,7 +58,23 @@ extern "C" {
 #endif
 
 /** Current diagnostics frame version (bump on any additive wire change). */
-#define REMAPPR_DIAG_FRAME_VERSION 1
+#define REMAPPR_DIAG_FRAME_VERSION 2
+
+/** Radio link state for the wire `link_state` byte (§20 v2). Compact on purpose
+ *  — a node has one link; the dongle's per-node table is DONGLE.LIST_NODES. */
+enum remappr_diag_link {
+	REMAPPR_DIAG_LINK_UNKNOWN = 0, /* no radio link compiled / not reported   */
+	REMAPPR_DIAG_LINK_DOWN    = 1, /* radio present, link down / searching    */
+	REMAPPR_DIAG_LINK_UP      = 2, /* link up (bonded + session)              */
+};
+
+/** Validity bits for the v2 extension `ext_flags` byte — each field carries its
+ *  own raw value plus a validity bit, so the frame round-trips exactly. */
+enum remappr_diag_ext_flag {
+	REMAPPR_DIAG_EXT_LINK_VALID    = 1u << 0,
+	REMAPPR_DIAG_EXT_BATTERY_VALID = 1u << 1,
+	REMAPPR_DIAG_EXT_UPTIME_VALID  = 1u << 2,
+};
 
 /**
  * Resource pools reported, in wire order. Mirrors the field order of
@@ -110,10 +132,20 @@ struct remappr_diagnostics {
 	uint32_t enabled_modules;  /* resolved module request mask             */
 	uint16_t stack_min_free;   /* bytes free in the tightest watched stack  */
 	struct remappr_diag_pool_use pools[REMAPPR_DIAG_POOL_COUNT];
+	/* ---- v2 additions (present iff the frame is version >= 2) ---- */
+	uint8_t  link_state;       /* enum remappr_diag_link (raw)             */
+	bool     link_valid;       /* a radio link state was reported          */
+	uint8_t  battery_soc;      /* 0..100 state-of-charge                   */
+	bool     battery_valid;    /* a battery reading was reported           */
+	uint32_t uptime_s;         /* seconds since boot                       */
+	bool     uptime_valid;     /* v2 frame: uptime_s is meaningful         */
 };
 
-/** Fixed length of a version-1 diagnostics wire frame. */
-#define REMAPPR_DIAG_WIRE_LEN 49
+/** Fixed length of a version-2 diagnostics wire frame. */
+#define REMAPPR_DIAG_WIRE_LEN 56
+
+/** Length of a legacy version-1 frame (decode still accepts it). */
+#define REMAPPR_DIAG_WIRE_LEN_V1 49
 
 /* The frame must fit one control HID response payload (64-byte report minus the
  * 6-byte response header) so a host reads it in a single round trip. */
