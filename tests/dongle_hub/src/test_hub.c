@@ -11,6 +11,7 @@
 #include <zephyr/ztest.h>
 
 #include <remappr/dongle_hub.h>
+#include <remappr/role.h>
 
 #include <string.h>
 
@@ -931,6 +932,66 @@ ZTEST(dongle_hub, test_relay_route_decide)
 
 	remappr_pair_dev_reset(&dev.pair);
 	remappr_hub_reset(&hub);
+}
+
+/* §7.2 dongle self-identification: the COMMON discovery records a host reads to
+ * recognize a dongle (proto_max 2, role = DONGLE) and size its transport. These
+ * are fixed records — no hub state — so the dongle answers them with an empty
+ * roster, which is exactly the "connect to an unpaired dongle" case. */
+ZTEST(dongle_hub, test_self_identification)
+{
+	uint8_t buf[64];
+
+	/* GET_DEVICE_INFO: 16-byte record, proto_max 2, fw echoed, no config. */
+	int n = remappr_dongle_self_device_info(0, 1, 0, buf, sizeof(buf));
+
+	zassert_equal(n, 16, "device-info is 16 bytes");
+	zassert_equal(buf[0] | (buf[1] << 8), 1, "proto_min 1");
+	zassert_equal(buf[2] | (buf[3] << 8), 2, "proto_max 2 (universal-capable)");
+	zassert_equal(buf[4] | (buf[5] << 8), 0, "no config schema");
+	zassert_equal(buf[6], 0, "fw_major echoed");
+	zassert_equal(buf[7], 1, "fw_minor echoed");
+	zassert_equal(buf[8], 0, "fw_patch echoed");
+	zassert_equal(buf[11], 0, "no active config");
+	zassert_equal((uint32_t)(buf[12] | (buf[13] << 8) | (buf[14] << 16) |
+				 (buf[15] << 24)),
+		      0U, "config_version 0");
+
+	/* GET_PERSONALITY_MAP: role = DONGLE is the byte the app branches on. */
+	n = remappr_dongle_self_personality(buf, sizeof(buf));
+	zassert_equal(n, 4 + 2 * 3 + 4, "hdr + 2 ns records + hw_caps");
+	zassert_equal(buf[0], REMAPPR_ROLE_DONGLE, "role = DONGLE");
+	zassert_equal(buf[1], REMAPPR_PERSONALITY_UNKNOWN, "personality unset");
+	zassert_equal(buf[2], 2, "proto_major 2");
+	zassert_equal(buf[3], 2, "ns_count: COMMON + DONGLE");
+	zassert_equal(buf[4], 0x00, "first ns = COMMON");
+	zassert_equal(buf[5] | (buf[6] << 8),
+		      (1 << 0x01) | (1 << 0x04) | (1 << 0x06),
+		      "COMMON mask: device-info/personality/limits");
+	zassert_equal(buf[7], 0x07, "second ns = DONGLE");
+	zassert_equal(buf[8] | (buf[9] << 8), (1 << 0x01) | (1 << 0x02),
+		      "DONGLE mask: list-nodes/get-node-info");
+	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
+				 (buf[13] << 24)),
+		      0U, "hw_caps 0");
+
+	/* GET_LIMITS: transport figures; no config store. */
+	n = remappr_dongle_self_limits(buf, sizeof(buf));
+	zassert_equal(n, 12, "limits is 12 bytes");
+	zassert_equal(buf[0] | (buf[1] << 8), 48, "max_unsealed_chunk");
+	zassert_equal(buf[2] | (buf[3] << 8), 16, "max_sealed_chunk");
+	zassert_equal(buf[4] | (buf[5] << 8), 64, "transport_frame_cap");
+	zassert_equal(buf[6] | (buf[7] << 8), 16, "blob_align");
+	zassert_equal(buf[8] | (buf[9] << 8), 0, "no config store");
+	zassert_equal(buf[10], 16, "max_outstanding");
+	zassert_equal(buf[11], 1, "supports_fragmentation");
+
+	/* Short buffers are rejected (ENOSPC), never a partial record. */
+	zassert_true(remappr_dongle_self_device_info(0, 0, 0, buf, 15) < 0,
+		     "device-info needs 16");
+	zassert_true(remappr_dongle_self_personality(buf, 13) < 0,
+		     "personality needs 14");
+	zassert_true(remappr_dongle_self_limits(buf, 11) < 0, "limits needs 12");
 }
 
 /* ==========================================================================

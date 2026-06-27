@@ -10,6 +10,7 @@
  */
 
 #include <remappr/dongle_hub.h>
+#include <remappr/role.h>
 
 #include <string.h>
 
@@ -339,6 +340,83 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
 		return REMAPPR_RP_EINVAL;
 	}
 	return ns_write_node(hub, (uint8_t)pipe, resp);
+}
+
+/* ---- §7.2 dongle self-identification (COMMON ns, target_node == 0) ----------
+ * A host's discovery opens with GET_DEVICE_INFO and, on proto_max >= 2, reads
+ * GET_PERSONALITY_MAP to learn role = DONGLE and land on the node roster. The
+ * dongle has no config store, so these are FIXED records (device-info just takes
+ * the app firmware version). Wire layout mirrors control.c h_device_info /
+ * h_personality_map and the §7.4 GET_LIMITS reply — the hub stays independent of
+ * the control core (config_store etc.), so the few wire constants are mirrored
+ * here with their control.h source noted. */
+#define HUB_SELF_PROTO_MIN   1U
+#define HUB_SELF_PROTO_MAX   2U   /* also speaks the universal (0xE2/UCH) protocol */
+#define HUB_SELF_NS_COMMON   0x00U
+#define HUB_SELF_NS_DONGLE   0x07U
+/* §7.2 verb_mask quick-look (bit N set => opcode N served): the COMMON discovery
+ * verbs the dongle answers about itself, and the DONGLE roster verbs. */
+#define HUB_SELF_COMMON_MASK ((1U << 0x01) | (1U << 0x04) | (1U << 0x06))
+#define HUB_SELF_DONGLE_MASK ((1U << 0x01) | (1U << 0x02))
+
+int remappr_dongle_self_device_info(uint8_t fw_major, uint8_t fw_minor,
+				    uint8_t fw_patch, uint8_t *resp,
+				    size_t resp_cap)
+{
+	if (resp == NULL || resp_cap < 16U) {
+		return REMAPPR_RP_ENOSPC;
+	}
+	hub_wr16(&resp[0], HUB_SELF_PROTO_MIN);
+	hub_wr16(&resp[2], HUB_SELF_PROTO_MAX);
+	hub_wr16(&resp[4], 0U); /* schema_version: no config schema */
+	resp[6] = fw_major;
+	resp[7] = fw_minor;
+	resp[8] = fw_patch;
+	hub_wr16(&resp[9], 0U);  /* hw_rev */
+	resp[11] = 0U;           /* has_active config: none on a dongle */
+	hub_wr16(&resp[12], 0U); /* config_version low  */
+	hub_wr16(&resp[14], 0U); /* config_version high */
+	return 16;
+}
+
+int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap)
+{
+	const size_t need = 4U + 2U * 3U + 4U; /* hdr + {COMMON,DONGLE} + hw_caps */
+	size_t o = 0;
+
+	if (resp == NULL || resp_cap < need) {
+		return REMAPPR_RP_ENOSPC;
+	}
+	resp[o++] = REMAPPR_ROLE_DONGLE;
+	resp[o++] = REMAPPR_PERSONALITY_UNKNOWN;
+	resp[o++] = REMAPPR_HUB_UCH_VERSION; /* proto_major (== REMAPPR_UCH_VERSION) */
+	resp[o++] = 2U;                      /* ns_count: COMMON + DONGLE */
+	resp[o++] = HUB_SELF_NS_COMMON;
+	hub_wr16(&resp[o], HUB_SELF_COMMON_MASK);
+	o += 2;
+	resp[o++] = HUB_SELF_NS_DONGLE;
+	hub_wr16(&resp[o], HUB_SELF_DONGLE_MASK);
+	o += 2;
+	hub_wr16(&resp[o], 0U); /* hw_caps low  */
+	o += 2;
+	hub_wr16(&resp[o], 0U); /* hw_caps high */
+	o += 2;
+	return (int)o;
+}
+
+int remappr_dongle_self_limits(uint8_t *resp, size_t resp_cap)
+{
+	if (resp == NULL || resp_cap < 12U) {
+		return REMAPPR_RP_ENOSPC;
+	}
+	hub_wr16(&resp[0], 48U); /* max_unsealed_chunk (REMAPPR_CONTROL_MAX_UNSEALED_CHUNK) */
+	hub_wr16(&resp[2], 16U); /* max_sealed_chunk   (REMAPPR_CONTROL_MAX_SEALED_CHUNK)   */
+	hub_wr16(&resp[4], 64U); /* transport_frame_cap (REMAPPR_CONTROL_FRAME_CAP)         */
+	hub_wr16(&resp[6], 16U); /* blob_align          (REMAPPR_CONTROL_BLOB_ALIGN)        */
+	hub_wr16(&resp[8], 0U);  /* max_config_bytes: dongle has no store                   */
+	resp[10] = 16U;          /* max_outstanding_requests (REMAPPR_CONTROL_MAX_OUTSTANDING) */
+	resp[11] = 1U;           /* supports_fragmentation                                  */
+	return 12;
 }
 
 int remappr_dongle_route_decide(const struct remappr_hub *hub,

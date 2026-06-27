@@ -20,6 +20,7 @@
 
 #include <string.h>
 
+#include <app_version.h>     /* APP_VERSION_* for the §7.2 self device-info */
 #include <zephyr/kernel.h>
 
 #include <remappr/dongle_hub.h>
@@ -90,6 +91,59 @@ static void host_send_reply(uint8_t ns, uint8_t request_id, uint16_t target_node
 	(void)remappr_control_frag_send(
 		resp, off + REMAPPR_CONTROL_RESP_HDR_LEN + dlen,
 		REMAPPR_CONTROL_USB_REPORT_LEN, remappr_control_usb_send);
+}
+
+/* Serve a COMMON-namespace discovery verb the dongle answers about ITSELF
+ * (target_node == 0, §7.2), so a host (the app / control_cli) identifies it as a
+ * ROLE_DONGLE device and lands on the node roster. The records are built by the
+ * pure hub library (remappr_dongle_self_*, unit-tested); this is the thin
+ * transport wrapper. The config/auth COMMON verbs a dongle has no store for fall
+ * to ERR_CMD, matching a node that does not serve them. */
+static void serve_common_discovery(const uint8_t *req, int n,
+				   const struct remappr_dongle_route_out *d)
+{
+	const uint8_t *inner = &req[1 + REMAPPR_UCH_LEN];
+	int inner_len = n - (int)(1 + REMAPPR_UCH_LEN);
+
+	if (inner_len < REMAPPR_CONTROL_REQ_HDR_LEN) {
+		host_send_reply(d->ns, d->request_id, 0,
+				inner_len >= 1 ? inner[0] : 0U,
+				inner_len >= 2 ? inner[1] : 0U,
+				REMAPPR_CTRL_ERR_ARG, NULL, 0);
+		return;
+	}
+
+	uint8_t cmd = inner[0];
+	uint8_t seq = inner[1];
+	uint8_t data[32];
+	int dn;
+
+	switch (cmd) {
+	case REMAPPR_CMD_GET_DEVICE_INFO:
+		dn = remappr_dongle_self_device_info(APP_VERSION_MAJOR,
+						     APP_VERSION_MINOR,
+						     APP_PATCHLEVEL, data,
+						     sizeof(data));
+		break;
+	case REMAPPR_CMD_GET_PERSONALITY_MAP:
+		dn = remappr_dongle_self_personality(data, sizeof(data));
+		break;
+	case REMAPPR_CMD_GET_LIMITS:
+		dn = remappr_dongle_self_limits(data, sizeof(data));
+		break;
+	default:
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				REMAPPR_CTRL_ERR_CMD, NULL, 0);
+		return;
+	}
+
+	if (dn < 0) {
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				REMAPPR_CTRL_ERR_ARG, NULL, 0);
+		return;
+	}
+	host_send_reply(d->ns, d->request_id, 0, cmd, seq, REMAPPR_CTRL_OK,
+			data, (uint16_t)dn);
 }
 
 /* Serve a DONGLE-namespace verb locally (target_node == 0, §5.9). The inner
@@ -220,7 +274,13 @@ static void host_control_in(const uint8_t *req, int n)
 
 	switch (d.kind) {
 	case REMAPPR_ROUTE_LOCAL_NS:
-		serve_dongle_ns(req, n, &d);
+		/* target_node == 0: COMMON discovery identifies the dongle (§7.2);
+		 * the DONGLE namespace serves the node roster (§5.9). */
+		if (d.ns == REMAPPR_NS_COMMON) {
+			serve_common_discovery(req, n, &d);
+		} else {
+			serve_dongle_ns(req, n, &d);
+		}
 		break;
 	case REMAPPR_ROUTE_RELAY:
 		relay_to_node(req, n, &d);

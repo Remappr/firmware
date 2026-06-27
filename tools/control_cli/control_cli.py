@@ -79,6 +79,11 @@ DONGLE_GET_NODE_INFO = 0x02
 KBD_GET_KEYMAP_BOUNDS = 0x42
 KBD_GET_KEY_LAYOUT = 0x43
 
+# Device role (enum remappr_role, include/remappr/role.h) — reported by
+# GET_PERSONALITY_MAP byte 0. A dongle (role 1) self-identifies here.
+ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
+              4: "devkit"}
+
 # Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
 # control responses (which lead with the echoed command id, 0x01..0x7F).
 EVENT_TAG = 0xE0
@@ -338,7 +343,14 @@ class Control:
 
 
 def cmd_info(ctrl: Control) -> None:
-    data = ctrl.expect_ok(CMD_GET_DEVICE_INFO)
+    # The v1 bootstrap is the legacy flat GET_DEVICE_INFO. A dongle has no
+    # on-board legacy dispatcher (it drops non-0xE2 frames), so fall back to the
+    # universal COMMON discovery verb addressed to the device itself (target 0,
+    # §7.2) — the dongle then answers as a ROLE_DONGLE device.
+    try:
+        data = ctrl.expect_ok(CMD_GET_DEVICE_INFO)
+    except ControlError:
+        data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, 0)
     if len(data) < 16:
         raise ControlError(f"device-info payload too short ({len(data)} B)")
     # Layout (h_device_info): proto_min/max, schema (u16 x3), fw major/minor/
@@ -350,6 +362,16 @@ def cmd_info(ctrl: Control) -> None:
     print(f"  firmware      : {fw_major}.{fw_minor}.{fw_patch}")
     print(f"  hw revision   : {hw_rev}")
     print(f"  active config : {'yes' if has_active else 'no'} (version {cfg_ver})")
+    # On a proto-v2 device, surface role/personality (§7.2) so a dongle is
+    # recognizable from `info` alone. Optional — absent on older firmware.
+    if proto_max >= 2:
+        try:
+            pm = ctrl.universal_ok(NS_COMMON, CMD_GET_PERSONALITY_MAP, 0)
+        except ControlError:
+            return
+        if len(pm) >= 2:
+            print(f"  role          : {ROLE_NAMES.get(pm[0], pm[0])}")
+            print(f"  personality   : {pm[1]}")
 
 
 def cmd_schema(ctrl: Control) -> None:
