@@ -20,6 +20,7 @@
 
 #include <string.h>
 
+#include "bonds.h"            /* persisted-bond delete for the FORGET_NODE verb */
 #include <app_version.h>     /* APP_VERSION_* for the §7.2 self device-info */
 #include <zephyr/kernel.h>
 
@@ -32,8 +33,10 @@
 LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
 
 /* DONGLE-namespace verbs served locally (RUCP §5.9, target_node == 0). */
-#define DONGLE_VERB_LIST_NODES    0x01
-#define DONGLE_VERB_GET_NODE_INFO 0x02
+#define DONGLE_VERB_LIST_NODES       0x01
+#define DONGLE_VERB_GET_NODE_INFO    0x02
+#define DONGLE_VERB_OPEN_PAIR_WINDOW 0x03 /* arg[0]: 1 open (default) / 0 close  */
+#define DONGLE_VERB_FORGET_NODE      0x04 /* arg: u16 short_id — unbond a node   */
 
 /* Inner response area in one 64-byte host report: [0xE2][UCH:8][resp hdr:6][data]. */
 #define HOST_DATA_CAP                                                          \
@@ -193,6 +196,49 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 			&hub, (uint16_t)arg[0] | ((uint16_t)arg[1] << 8), data,
 			sizeof(data));
 		break;
+	/* OPEN_PAIR_WINDOW / FORGET_NODE mutate the dongle's pairing + bond table.
+	 * The dongle holds NO §19 auth session of its own (the host connects to it
+	 * unauthenticated, §7.2), so these are NOT sealed — instead they are gated by
+	 * the same trust boundary as the physical pair button: local USB access. A
+	 * remote pair-window open is no more privileged than pressing the button, and
+	 * forget needs the same physical possession. (Dongle control is USB-only.) */
+	case DONGLE_VERB_OPEN_PAIR_WINDOW: {
+		bool open = (arg_len >= 1U) ? (arg[0] != 0U) : true;
+		int r = dongle_pair_window_set(open);
+		uint8_t state;
+
+		if (r < 0) {
+			/* Open refused: all 7 pipes already bonded (§15). */
+			host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+					REMAPPR_CTRL_ERR_STATE, NULL, 0);
+			return;
+		}
+		state = open ? 1U : 0U;
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				REMAPPR_CTRL_OK, &state, 1);
+		return;
+	}
+	case DONGLE_VERB_FORGET_NODE: {
+		if (arg_len < 2U) {
+			host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+					REMAPPR_CTRL_ERR_ARG, NULL, 0);
+			return;
+		}
+		uint16_t sid = (uint16_t)arg[0] | ((uint16_t)arg[1] << 8);
+		int pipe = remappr_hub_short_id_to_pipe(&hub, sid);
+
+		if (pipe < 0) {
+			/* No bonded node with that short-id. */
+			host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+					REMAPPR_CTRL_ERR_ARG, NULL, 0);
+			return;
+		}
+		(void)remappr_hub_unbond(&hub, (uint8_t)pipe);  /* in-RAM teardown */
+		(void)remappr_dongle_bonds_delete((uint8_t)pipe); /* persisted bond */
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				REMAPPR_CTRL_OK, NULL, 0);
+		return;
+	}
 	default:
 		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
 				REMAPPR_CTRL_ERR_CMD, NULL, 0);

@@ -357,7 +357,9 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
 /* §7.2 verb_mask quick-look (bit N set => opcode N served): the COMMON discovery
  * verbs the dongle answers about itself, and the DONGLE roster verbs. */
 #define HUB_SELF_COMMON_MASK ((1U << 0x01) | (1U << 0x04) | (1U << 0x06))
-#define HUB_SELF_DONGLE_MASK ((1U << 0x01) | (1U << 0x02))
+/* list-nodes(0x01) | get-node-info(0x02) | open-pair-window(0x03) | forget(0x04) */
+#define HUB_SELF_DONGLE_MASK                                                    \
+	((1U << 0x01) | (1U << 0x02) | (1U << 0x03) | (1U << 0x04))
 
 int remappr_dongle_self_device_info(uint8_t fw_major, uint8_t fw_minor,
 				    uint8_t fw_patch, uint8_t *resp,
