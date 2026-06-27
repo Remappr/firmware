@@ -87,8 +87,22 @@ scan, not on combos).
 - Gate `tick()`'s 128-position deadline scan on a "releases pending" counter
   (the concrete win the G3 probe surfaced).
 
-**Testable now:** tick-scan gating, battery-frame decode. **Bench-gated:**
-PM/sleep, interrupt-idle, real battery on hardware.
+**Built (2026-06-27, testable-now half):**
+- ✅ tick-scan gating — `release_pending_count` on the engine; `tick()` /
+  `debounce_tick()` skip the full `POSITIONS_MAX` scan while no release is
+  deferred (idle = the common case). `lib/behavior`, +4 ztests.
+- ✅ `lib/battery` — pure SoC curve (single-cell Li-ion OCV→%) + 4-byte
+  telemetry codec; devicetree-selected read backend (fuel-gauge / ADC divider /
+  none). `CONFIG_REMAPPR_BATTERY`, +9 ztests. Read backend is bench-gated.
+- ✅ `list-nodes` battery byte — per-pipe `battery_soc` / `hop_count` / `rssi`
+  on the hub + `remappr_hub_node_set_battery` / `_set_link` setters; node record
+  13→14 B (`+u8 battery_soc`, 0xFF=unknown); `control_cli` parses it. +1 ztest.
+- ✅ BLE BAS — `remappr_ble_set_battery()` push API (was pinned at 100 %).
+
+**Remaining (bench-gated / app-glue):** node-side battery poller
+(read→BAS→radio uplink); the node→dongle battery telemetry **radio frame**
+(new REPORT type, drives `remappr_hub_node_set_battery`); rssi/hop population in
+the radio glue; `CONFIG_PM` + sleep; matrix interrupt-idle; real battery on HW.
 
 ---
 

@@ -120,3 +120,8 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_SAFE_MODE safe_mode)
 # version, stack high-water) (pure C, native_sim-tested) — §20. The Zephyr glue
 # that reads the live values is in subsys/remappr/diagnostics.
 add_subdirectory_ifdef(CONFIG_REMAPPR_DIAGNOSTICS diagnostics)
+
+# Battery telemetry: state-of-charge curve + 4-byte codec (pure C,
+# native_sim-tested) — P2. The devicetree-selected measurement backend (fuel
+# gauge / ADC divider) is bench-gated; the curve + codec feed LIST_NODES + BAS.
+add_subdirectory_ifdef(CONFIG_REMAPPR_BATTERY battery)

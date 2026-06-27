@@ -62,4 +62,45 @@ ZTEST(debounce, test_zero_window_is_immediate)
 	zassert_false(cap_has_key(cap_count() - 1, U_A), "immediate release");
 }
 
+/*
+ * P2: the periodic tick gates its full POSITIONS_MAX deadline scan on a count
+ * of pending releases, so the count must stay exactly in step with deb[] —
+ * 0 while idle (scan skipped), 1 while a release is deferred, 0 again once it
+ * fires or is cancelled. A leak here would either stall the scan or never skip.
+ */
+ZTEST(debounce, test_release_count_idle_is_zero)
+{
+	build(5);
+	press(0, MS(0));
+	zassert_equal(g_eng.release_pending_count, 0, "no release pending");
+}
+
+ZTEST(debounce, test_release_count_tracks_deferral)
+{
+	build(5);
+	press(0, MS(0));
+	release(0, MS(10)); /* deferred to t=15 ms */
+	zassert_equal(g_eng.release_pending_count, 1, "one release deferred");
+	tick(MS(15));
+	zassert_equal(g_eng.release_pending_count, 0, "cleared once fired");
+}
+
+ZTEST(debounce, test_release_count_bounce_cancels)
+{
+	build(5);
+	press(0, MS(0));
+	release(0, MS(1)); /* deferred */
+	zassert_equal(g_eng.release_pending_count, 1, "deferred");
+	press(0, MS(3));   /* bounce cancels the deferred release */
+	zassert_equal(g_eng.release_pending_count, 0, "cancelled");
+}
+
+ZTEST(debounce, test_release_count_zero_window_never_defers)
+{
+	build(0);
+	press(0, MS(0));
+	release(0, MS(1));
+	zassert_equal(g_eng.release_pending_count, 0, "immediate, never deferred");
+}
+
 ZTEST_SUITE(debounce, NULL, NULL, NULL, NULL, NULL);

@@ -107,6 +107,7 @@ int hub_rx_pairing_pipe(struct remappr_hub *hub, const uint8_t *payload,
 		struct remappr_hub_pipe *pp = &hub->pipe[hub->pair_pipe];
 
 		pp->bonded = true;
+		pp->battery_soc = 0xFFU; /* unknown until the node reports (§5.9) */
 		pp->device_type = hub->pairing.device_type;
 		/* Assign the RUCP §6 relay short-id at bond time. For a node bonded
 		 * directly to the dongle the pipe (1..7) is a stable, unique address;

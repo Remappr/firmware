@@ -952,6 +952,7 @@ static void debounce_feed(struct remappr_engine *e,
 		/* Re-press cancels a pending release (bounce filtered out). */
 		if (d->release_pending) {
 			d->release_pending = false;
+			e->release_pending_count--;
 			return; /* key never actually went up */
 		}
 		if (pw == 0U) {
@@ -967,6 +968,9 @@ static void debounce_feed(struct remappr_engine *e,
 		if (rw == 0U) {
 			eng_process_event(e, ev);
 		} else {
+			if (!d->release_pending) {
+				e->release_pending_count++;
+			}
 			d->release_pending = true;
 			d->release_deadline_us = ev->time_us + rw;
 		}
@@ -976,6 +980,9 @@ static void debounce_feed(struct remappr_engine *e,
 /* Fire any deferred releases that are due at or before `now`. */
 static void debounce_tick(struct remappr_engine *e, uint32_t now)
 {
+	if (e->release_pending_count == 0U) {
+		return; /* idle: skip the full POSITIONS_MAX scan (P2) */
+	}
 	for (uint16_t pos = 0; pos < REMAPPR_BEHAVIOR_POSITIONS_MAX; pos++) {
 		struct remappr_debounce *d = &e->deb[pos];
 
@@ -986,6 +993,7 @@ static void debounce_tick(struct remappr_engine *e, uint32_t now)
 				.time_us = d->release_deadline_us,
 			};
 			d->release_pending = false;
+			e->release_pending_count--;
 			eng_process_event(e, &rel);
 		}
 	}
@@ -1260,7 +1268,9 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			e->auto_layer_pushed = false;
 			again = true;
 		}
-		for (uint16_t pos = 0; pos < REMAPPR_BEHAVIOR_POSITIONS_MAX;
+		for (uint16_t pos = 0;
+		     e->release_pending_count != 0U &&
+		     pos < REMAPPR_BEHAVIOR_POSITIONS_MAX;
 		     pos++) {
 			struct remappr_debounce *d = &e->deb[pos];
 
@@ -1272,6 +1282,7 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 					.time_us = d->release_deadline_us,
 				};
 				d->release_pending = false;
+				e->release_pending_count--;
 				eng_process_event(e, &rel);
 				again = true;
 			}

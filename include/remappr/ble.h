@@ -45,6 +45,17 @@ int remappr_ble_init(void);
 bool remappr_ble_ready(void);
 
 /**
+ * Push a battery state-of-charge to the BLE Battery Service (BAS), so a
+ * direct-BLE host sees the node's charge (P2). Called by the app's battery
+ * poller from a remappr_battery_read() result.
+ *
+ * @param soc_percent 0..100. An unknown reading (0xFF / >100) is rejected and
+ *                    leaves the last reported level unchanged.
+ * @return 0 on success, -EAGAIN before init, -EINVAL for an out-of-range value.
+ */
+int remappr_ble_set_battery(uint8_t soc_percent);
+
+/**
  * Set or clear a key in the keyboard state.
  *
  * @param usage   HID keyboard/keypad usage ID (0x04..0x77). 0 and out-of-range

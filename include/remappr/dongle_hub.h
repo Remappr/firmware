@@ -123,6 +123,13 @@ struct remappr_hub_pipe {
 	 * wire and not the request_id; a backstop guard, the node enforces end-to-end. */
 	uint8_t  ctrl_owner;
 	uint32_t ctrl_owner_deadline_ms;
+	/* §5.9 node-directory telemetry, surfaced in DONGLE.LIST_NODES. The node
+	 * reports battery over the 2.4 GHz link (bench-gated uplink); hop_count /
+	 * rssi are filled by the radio glue. battery_soc defaults to
+	 * REMAPPR_BATTERY_SOC_UNKNOWN (0xFF) so an un-reported node reads "unknown". */
+	uint8_t  hop_count;   /**< relay depth, 0 = directly behind the dongle */
+	int8_t   rssi;        /**< last-seen RSSI in dBm, 0 = unknown */
+	uint8_t  battery_soc; /**< 0..100, or 0xFF = unknown */
 };
 
 /* ---- RUCP relay (§6) ------------------------------------------------------- */
@@ -288,8 +295,9 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
  * owner) and auto-frees an abandoned node. >> the 1 s relay request timeout. */
 #define REMAPPR_HUB_CTRL_OWNER_TTL_MS 10000U
 /** DONGLE-namespace node record (§5.9): u16 short_id | u8 personality | u8 pipe
- *  | u8 flags | u8 hop_count | i8 rssi | 6B device_id_tail. */
-#define REMAPPR_DONGLE_NS_NODE_REC   13U
+ *  | u8 flags | u8 hop_count | i8 rssi | 6B device_id_tail | u8 battery_soc
+ *  (0..100, 0xFF = unknown). */
+#define REMAPPR_DONGLE_NS_NODE_REC   14U
 
 /** Assign @p short_id to @p pipe's bond (called at pairing/join, RUCP §6).
  *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
@@ -301,6 +309,19 @@ int remappr_hub_set_short_id(struct remappr_hub *hub, uint8_t pipe,
  *  target_node); the dongle routes to the matching pipe. */
 int remappr_hub_short_id_to_pipe(const struct remappr_hub *hub,
 				 uint16_t short_id);
+
+/** Record @p pipe's last-reported battery state-of-charge (0..100, or 0xFF =
+ *  unknown) for the §5.9 node directory. Called by the radio glue when a node's
+ *  battery telemetry arrives. @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a
+ *  bad/unbonded pipe. */
+int remappr_hub_node_set_battery(struct remappr_hub *hub, uint8_t pipe,
+				 uint8_t soc_percent);
+
+/** Record @p pipe's link telemetry (relay @p hop_count, @p rssi in dBm) for the
+ *  §5.9 node directory. Called by the radio glue per received packet.
+ *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
+int remappr_hub_node_set_link(struct remappr_hub *hub, uint8_t pipe,
+			      uint8_t hop_count, int8_t rssi);
 
 /**
  * Seal @p frame (a verbatim RUCP 0xE2 frame, <= REMAPPR_RADIO_CTRL_MAX bytes)
@@ -378,8 +399,10 @@ size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
  * Encode a DONGLE-namespace LIST_NODES reply body (§5.9 verb 0x01) into @p resp:
  * one 14-byte record per bonded pipe {u16 short_id, u8 personality(device_type),
  * u8 pipe, u8 flags(bit0 online, bit1 bonded), u8 hop_count, i8 rssi, 6B
- * device_id_tail}. rssi/device_id_tail are 0 in this phase. @return bytes
- * written, or a negative error if @p resp_cap is too small.
+ * device_id_tail, u8 battery_soc}. hop_count/rssi/battery_soc come from the
+ * per-pipe telemetry set by remappr_hub_node_set_link / _set_battery (the radio
+ * uplink that drives them is bench-gated); device_id_tail is 0 in this phase.
+ * @return bytes written, or a negative error if @p resp_cap is too small.
  */
 int remappr_dongle_ns_list_nodes(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap);

@@ -549,3 +549,16 @@ int remappr_ble_init(void)
 	LOG_INF("Remappr BLE HOGP up (%u profile slots)", count);
 	return 0;
 }
+
+int remappr_ble_set_battery(uint8_t soc_percent)
+{
+	if (!initialised) {
+		return -EAGAIN;
+	}
+	/* BAS levels are 0..100; an unknown reading (0xFF) leaves the last value
+	 * in place rather than reporting a bogus charge. */
+	if (soc_percent > 100U) {
+		return -EINVAL;
+	}
+	return bt_bas_set_battery_level(soc_percent);
+}

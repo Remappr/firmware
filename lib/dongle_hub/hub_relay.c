@@ -110,6 +110,27 @@ int remappr_hub_set_short_id(struct remappr_hub *hub, uint8_t pipe,
 	return REMAPPR_RP_OK;
 }
 
+int remappr_hub_node_set_battery(struct remappr_hub *hub, uint8_t pipe,
+				 uint8_t soc_percent)
+{
+	if (hub == NULL || !hub_pipe_valid(pipe) || !hub->pipe[pipe].bonded) {
+		return REMAPPR_RP_EINVAL;
+	}
+	hub->pipe[pipe].battery_soc = soc_percent;
+	return REMAPPR_RP_OK;
+}
+
+int remappr_hub_node_set_link(struct remappr_hub *hub, uint8_t pipe,
+			      uint8_t hop_count, int8_t rssi)
+{
+	if (hub == NULL || !hub_pipe_valid(pipe) || !hub->pipe[pipe].bonded) {
+		return REMAPPR_RP_EINVAL;
+	}
+	hub->pipe[pipe].hop_count = hop_count;
+	hub->pipe[pipe].rssi = rssi;
+	return REMAPPR_RP_OK;
+}
+
 int remappr_hub_short_id_to_pipe(const struct remappr_hub *hub, uint16_t short_id)
 {
 	if (hub == NULL || short_id == 0U) {
@@ -277,9 +298,10 @@ static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p
 	p[2] = pp->device_type; /* personality */
 	p[3] = pipe;
 	p[4] = (uint8_t)((pp->session_up ? 1U : 0U) | (pp->bonded ? 2U : 0U));
-	p[5] = 0U;              /* hop_count: 0 = directly behind the dongle */
-	p[6] = 0U;             /* i8 rssi: 0 = unknown (this phase) */
-	memset(&p[7], 0, 6);   /* device_id_tail: 0 = not tracked (this phase) */
+	p[5] = pp->hop_count;       /* 0 = directly behind the dongle */
+	p[6] = (uint8_t)pp->rssi;   /* i8 dBm, 0 = unknown */
+	memset(&p[7], 0, 6);        /* device_id_tail: 0 = not tracked (this phase) */
+	p[13] = pp->battery_soc;    /* 0..100, 0xFF = unknown */
 	return (int)REMAPPR_DONGLE_NS_NODE_REC;
 }
 
