@@ -30,6 +30,17 @@
 #include <string.h>
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_OTA_SVC)
+#include <remappr/ota_svc.h>
+#include <zephyr/sys/reboot.h>
+#if IS_ENABLED(CONFIG_RETENTION_BOOT_MODE)
+#include <zephyr/retention/bootmode.h>
+#endif
+#if IS_ENABLED(CONFIG_MCUBOOT_IMG_MANAGER)
+#include <zephyr/dfu/mcuboot.h>
+#endif
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include "seed_config.h"
 #endif
@@ -52,6 +63,47 @@ static bool any_port_ready(void)
 	}
 	return false;
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_OTA_SVC)
+/* Real-shaped OTA board hooks (§7/§22). A cluster sim host has no local HID
+ * transport, so `prepare` just logs; `enter_dfu` latches the boot-mode retention
+ * register (where the board has one) and reboots — on native_sim sys_reboot exits
+ * the process, the right "node left to flash" behavior; `confirm_image` confirms
+ * the running MCUboot image (no-op where MCUboot isn't the bootloader). */
+static void cluster_ota_prepare(void *user)
+{
+	ARG_UNUSED(user);
+	LOG_INF("OTA: prepare (all keys released)");
+}
+
+static void cluster_ota_enter_dfu(uint8_t image, uint8_t flags, void *user)
+{
+	ARG_UNUSED(user);
+	LOG_INF("OTA: entering DFU (image %u flags 0x%02x)", image, flags);
+#if IS_ENABLED(CONFIG_RETENTION_BOOT_MODE)
+	(void)bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
+#endif
+	sys_reboot(SYS_REBOOT_COLD); /* no return on HW; exits the sim process */
+}
+
+static void cluster_ota_confirm(void *user)
+{
+	ARG_UNUSED(user);
+#if IS_ENABLED(CONFIG_MCUBOOT_IMG_MANAGER)
+	int rc = boot_write_img_confirmed();
+
+	LOG_INF("OTA: confirm running image (%s)", rc == 0 ? "ok" : "failed");
+#else
+	LOG_INF("OTA: confirm image (no MCUboot image manager; no-op)");
+#endif
+}
+
+static const struct remappr_ota_svc_ops cluster_ota_ops = {
+	.prepare = cluster_ota_prepare,
+	.enter_dfu = cluster_ota_enter_dfu,
+	.confirm_image = cluster_ota_confirm,
+};
+#endif /* CONFIG_REMAPPR_OTA_SVC */
 
 int main(void)
 {
@@ -86,6 +138,15 @@ int main(void)
 	/* Every node renders flooded DISPLAY_DATA on its OLED (§7). */
 	if (remappr_oled_init() == 0) {
 		LOG_INF("oled up");
+	}
+#endif
+
+#if IS_ENABLED(CONFIG_REMAPPR_OTA_SVC)
+	/* Every node acts on a flooded BOOTLOADER_COMMAND (§7/§22): enter DFU in a
+	 * coordinated window, abort, or confirm the running image. */
+	if (remappr_ota_svc_init() == 0) {
+		remappr_ota_svc_set_ops(&cluster_ota_ops, NULL);
+		LOG_INF("ota up");
 	}
 #endif
 
@@ -145,6 +206,19 @@ int main(void)
 		memcpy(line.text, "cluster up", line.len);
 		(void)remappr_oled_show(&line);
 		LOG_INF("DISPLAY_DATA flooded (2 slots)");
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_OTA_SVC)
+		/* Confirm the running image cluster-wide (§7/§22) so every node
+		 * marks its MCUboot image good. CONFIRM is the safe demo — flooding
+		 * ENTER_DFU would reboot every node out of the running sim. A real
+		 * main drives this from the app's OTA control verb (deferred until
+		 * the SMP receive path + signing keys land; see the roadmap). */
+		struct remappr_bootloader_command bc = {
+			.command = REMAPPR_BL_CONFIRM,
+		};
+
+		(void)remappr_ota_command(&bc);
+		LOG_INF("BOOTLOADER_COMMAND flooded (confirm)");
 #endif
 		/* The main just consumes + logs forwarded input. */
 		k_sleep(K_FOREVER);
