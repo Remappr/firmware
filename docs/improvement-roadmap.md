@@ -128,12 +128,22 @@ memory `m11-ota-status`. Largely host/key-gated.
   svc collect sources + keyboard_node link-state wiring; `control_cli diag`;
   codec + collect tests (23/23). Bond/slot table = DONGLE.LIST_NODES (already
   shipped). Error counters deferred — no counter sources exist yet.
-- **TODO** — native_sim coverage for `ble.c` (bt-callback mock) and the
-  `radio_link_spi.c` glue (spi_emul / spi_transceive mock). The SPI *codec* is
-  covered (`tests/spi_link`) and the radio *core* via `phy_mock`, but the
-  split-tier SPI glue (`handle_frame` link/version/credits state) + `ble.c` have
-  no host coverage — these are the bench-broken paths. Each needs a mock harness
-  (its own focused effort; don't ship fragile mocks).
+- ~~native_sim coverage for the `radio_link_spi.c` split-tier glue~~ —
+  **DONE 2026-06-28**: `tests/radio_link_spi` (15/15) drives the real downlink
+  dispatch (`handle_frame`: version-negotiate/hold-down, credit accounting,
+  LINK_CONNECTED/LOST, RESET_NOTIFY re-issue, the main→radio guard, telemetry
+  no-ops) and the uplink flow path (INPUT drop-on-no-credit vs CTRL
+  back-pressure, SEND_INPUT/SEND_CTRL framing, PAIR/UNPAIR verbs) via a
+  spi-emul capture bus + a `CONFIG_ZTEST`-only seam in `radio_link_spi.c`. The
+  SPI *codec* stays covered by `tests/spi_link` and the radio *core* by
+  `phy_mock`; this fills the split-tier shim between them. Split-tier STM32
+  board build confirms the seam is inert in shipping firmware.
+- **DEFERRED to bench** — `ble.c` host coverage. native_sim has no BT
+  controller, and ble.c's pure decision logic already lives in `lib/profile_slots`
+  (unit-tested + fuzzed); the residue is "call the right `bt_*`/`bt_hids`/`bas`
+  verb," which only a full BT-host fake (incl. iterable-section macros) could
+  exercise — exactly the fragile mock the radio_link Kconfig comment chose to
+  avoid. ble.c is validated on real BT hardware (M6 HOGP bench) instead.
 
 ---
 

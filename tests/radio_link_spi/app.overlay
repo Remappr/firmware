@@ -1,0 +1,34 @@
+/*
+ * native_sim DT for the split-tier radio backend glue test: a spi-emul bus
+ * carrying one remappr,spi-link child (the coprocessor) plus the DATA_READY /
+ * reset GPIOs the backend's file-scope specs require. The test registers its
+ * own capture emulator on the bus at runtime (spi_emul_register), so the child
+ * needs no driver of its own.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	test {
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		test_spi: spi@33334444 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "zephyr,spi-emul-controller";
+			reg = <0x33334444 0x1000>;
+			status = "okay";
+			cs-gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+
+			radio_coproc: radio-coproc@0 {
+				compatible = "remappr,spi-link";
+				reg = <0>;
+				spi-max-frequency = <8000000>;
+				data-ready-gpios = <&gpio0 0 GPIO_ACTIVE_HIGH>;
+				reset-gpios = <&gpio0 1 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			};
+		};
+	};
+};
