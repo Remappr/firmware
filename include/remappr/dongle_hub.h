@@ -398,8 +398,11 @@ size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
 /**
  * Encode a DONGLE-namespace LIST_NODES reply body (§5.9 verb 0x01) into @p resp:
  * one 14-byte record per bonded pipe {u16 short_id, u8 personality(device_type),
- * u8 pipe, u8 flags(bit0 online, bit1 bonded), u8 hop_count, i8 rssi, 6B
- * device_id_tail, u8 battery_soc}. hop_count/rssi/battery_soc come from the
+ * u8 pipe, u8 flags(bit0 online=radio-live, bit1 bonded, bit2 secured=session-up
+ * & online), u8 hop_count, i8 rssi, 6B device_id_tail, u8 battery_soc}. online is
+ * radio liveness (§15 failsafe), NOT the crypto session — a bonded node heard but
+ * not yet resumed still reads online; secured layers session_up on top.
+ * hop_count/rssi/battery_soc come from the
  * per-pipe telemetry set by remappr_hub_node_set_link / _set_battery (the radio
  * uplink that drives them is bench-gated); device_id_tail is 0 in this phase.
  * @return bytes written, or a negative error if @p resp_cap is too small.

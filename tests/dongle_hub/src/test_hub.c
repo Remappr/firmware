@@ -825,22 +825,25 @@ ZTEST(dongle_hub, test_relay_dongle_ns_list)
 
 	zassert_equal(n, 2 * (int)REMAPPR_DONGLE_NS_NODE_REC, "two records");
 
-	/* First record = pipe p1 (short_id 7, online+bonded). */
+	/* First record = pipe p1 (short_id 7): the resume frame armed failsafe AND
+	 * brought the session up -> online(0x1)+bonded(0x2)+secured(0x4) = 0x7. */
 	const uint8_t *r = resp;
 
 	zassert_equal(r[0] | (r[1] << 8), 0x0007, "short_id");
 	zassert_equal(r[2], REMAPPR_RADIO_DEV_KEYBOARD, "personality");
 	zassert_equal(r[3], p1, "pipe");
-	zassert_equal(r[4], 0x3, "flags online+bonded (p1 resumed)");
+	zassert_equal(r[4], 0x7, "flags online+bonded+secured (p1 live & resumed)");
 	zassert_equal(r[5], 0x00, "hop_count defaults 0");
 	zassert_equal(r[6], 0x00, "rssi defaults 0 (unknown)");
 	zassert_equal(r[13], 0xFF, "battery defaults 0xFF (unknown)");
 
-	/* Second record = pipe p2 (short_id 9, bonded but no session -> bit1 only). */
+	/* Second record = pipe p2 (short_id 9): paired only -> never heard on its
+	 * bonded pipe, so failsafe is unarmed -> bonded bit only (offline). */
 	r = &resp[REMAPPR_DONGLE_NS_NODE_REC];
 	zassert_equal(r[0] | (r[1] << 8), 0x0009, "short_id");
 	zassert_equal(r[4] & 0x2, 0x2, "bonded bit set");
-	zassert_equal(r[4] & 0x1, 0x0, "p2 not resumed -> offline");
+	zassert_equal(r[4] & 0x1, 0x0, "p2 never heard -> offline");
+	zassert_equal(r[4] & 0x4, 0x0, "p2 no session -> not secured");
 
 	/* GET_NODE_INFO hit + miss. */
 	uint8_t one[REMAPPR_DONGLE_NS_NODE_REC];
@@ -854,6 +857,66 @@ ZTEST(dongle_hub, test_relay_dongle_ns_list)
 		     "unknown node -> error");
 
 	remappr_session_reset(&d1.session);
+	remappr_pair_dev_reset(&d1.pair);
+	remappr_pair_dev_reset(&d2.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* The fix: §5.9 "online" tracks radio liveness (failsafe), NOT the crypto
+ * session. A bonded node heard on its pipe reads online before it ever resumes
+ * (so the app can show + reach it); a node whose session is up but that has
+ * gone silent past the failsafe reads offline and never lies "secured". */
+ZTEST(dongle_hub, test_relay_online_tracks_liveness_not_session)
+{
+	struct remappr_hub hub;
+	struct sim_dev d1, d2;
+	struct remappr_hub_out out;
+	uint8_t resp[REMAPPR_DONGLE_NS_NODE_REC];
+
+	hub_init(&hub);
+
+	/* d1: bonded + heard on its pipe but NOT resumed. A raw (unsealed) input
+	 * frame is rejected for want of a session, yet it still arms failsafe
+	 * (§15: any rx is liveness) -> online, but not secured. */
+	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0021), REMAPPR_RP_OK);
+
+	uint8_t kbd[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_KBD_STATE, 0, kbd,
+				      sizeof(kbd), pkt, sizeof(pkt), NULL);
+
+	zassert_true(len > 0);
+	zassert_equal(remappr_hub_rx(&hub, p1, pkt, (size_t)len, 1U, 1000U, &out),
+		      REMAPPR_RP_EINVAL, "input before session is rejected");
+	zassert_false(hub.pipe[p1].session_up, "still no session");
+
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(resp[4] & 0x1, 0x1, "heard -> online despite no session");
+	zassert_equal(resp[4] & 0x4, 0x0, "no session -> not secured");
+
+	/* d2 on a second pipe: resume (session up + heard at now_us 0), then go
+	 * silent past the 100 ms failsafe. session_up stays set by design, but
+	 * liveness lapses -> the node reads offline and secured is masked off. */
+	uint8_t p2 = pair_device(&hub, &d2, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p2, 0x0022), REMAPPR_RP_OK);
+	resume_session(&hub, &d2, p2);
+	zassert_true(hub.pipe[p2].session_up, "session up after resume");
+
+	(void)remappr_hub_tick(&hub, REMAPPR_RADIO_FAILSAFE_US_DEFAULT, &out);
+	zassert_true(hub.pipe[p2].session_up, "session survives a failsafe flap");
+
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, 0x0022, resp,
+						      sizeof(resp)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(resp[4] & 0x1, 0x0, "silent past failsafe -> offline");
+	zassert_equal(resp[4] & 0x4, 0x0, "offline masks secured (no stale)");
+	zassert_equal(resp[4] & 0x2, 0x2, "still bonded");
+
+	remappr_session_reset(&d2.session);
 	remappr_pair_dev_reset(&d1.pair);
 	remappr_pair_dev_reset(&d2.pair);
 	remappr_hub_reset(&hub);

@@ -294,11 +294,21 @@ size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
 static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p)
 {
 	const struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+	/* §5.9 flags: online = radio liveness (failsafe, armed by ANY rx §15), NOT
+	 * the crypto session — a bonded node that is heard but has not yet resumed,
+	 * or whose session was torn down, is still reachable and must read online.
+	 * "secured" layers session_up on top (controllable now: the dongle can only
+	 * seal CTRL toward a live, session-up node). A session_up left stale across a
+	 * failsafe flap (kept by design — see teardown_pipe_session) cannot show
+	 * secured, because liveness gates it. */
+	bool online = (hub->failsafe.alive & (uint8_t)(1U << pipe)) != 0U;
+	bool secured = online && pp->session_up;
 
 	hub_wr16(&p[0], pp->short_id);
 	p[2] = pp->device_type; /* personality */
 	p[3] = pipe;
-	p[4] = (uint8_t)((pp->session_up ? 1U : 0U) | (pp->bonded ? 2U : 0U));
+	p[4] = (uint8_t)((online ? 0x01U : 0U) | (pp->bonded ? 0x02U : 0U) |
+			 (secured ? 0x04U : 0U));
 	p[5] = pp->hop_count;       /* 0 = directly behind the dongle */
 	p[6] = (uint8_t)pp->rssi;   /* i8 dBm, 0 = unknown */
 	memset(&p[7], 0, 6);        /* device_id_tail: 0 = not tracked (this phase) */
