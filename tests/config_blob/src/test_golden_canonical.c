@@ -93,4 +93,28 @@ ZTEST(blob_golden_canonical, test_consumer_decodes_to_bh_consumer)
 	zassert_equal(remappr_keymap_cell(&km, 0, 1)->tap, 0xE9); /* Volume Inc */
 }
 
+/* GD System Control cross-check (§44.4): the same bytes the TS compiler emits
+ * for ["sys_ctrl.system_power_down", "sys_ctrl.system_sleep"] must decode to two
+ * BH_SYS_CTRL cells carrying the raw GD usage (Power Down 0x81, Sleep 0x82). */
+ZTEST(blob_golden_canonical, test_sysctrl_decodes_to_bh_sys_ctrl)
+{
+	struct remappr_blob_header h;
+	struct remappr_keymap km;
+
+	zassert_equal(remappr_blob_validate(golden_canonical_sysctrl,
+					    golden_canonical_sysctrl_len, &h),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(remappr_config_decode_keymap(golden_canonical_sysctrl,
+						   golden_canonical_sysctrl_len,
+						   &pools, &km),
+		      REMAPPR_CONFIG_OK);
+
+	zassert_equal(km.num_layers, 1);
+	zassert_equal(km.num_positions, 2);
+	zassert_equal(remappr_keymap_cell(&km, 0, 0)->type, REMAPPR_BH_SYS_CTRL);
+	zassert_equal(remappr_keymap_cell(&km, 0, 0)->tap, 0x81); /* Power Down */
+	zassert_equal(remappr_keymap_cell(&km, 0, 1)->type, REMAPPR_BH_SYS_CTRL);
+	zassert_equal(remappr_keymap_cell(&km, 0, 1)->tap, 0x82); /* Sleep */
+}
+
 ZTEST_SUITE(blob_golden_canonical, NULL, NULL, NULL, NULL, NULL);
