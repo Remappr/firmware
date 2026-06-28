@@ -24,6 +24,50 @@ config REMAPPR_RADIO_SPI
 
 endchoice
 
+# Settings / bond storage backend selection (universal-config mandate §: not
+# hardcoded per board). The bond + persisted-config stores ride the Zephyr
+# settings API, which is backend-transparent; this knob picks the storage tech,
+# and Zephyr's own `choice SETTINGS_BACKEND` then resolves SETTINGS_ZMS/_NVS from
+# whichever of ZMS/NVS this selects. Defaults by the chosen flash's
+# write-block-size and is user-overridable per node.
+DT_CHOSEN_ZEPHYR_FLASH := zephyr,flash
+
+config REMAPPR_FLASH_WRITE_BLOCK_SIZE
+	int
+	default $(dt_node_int_prop_int,$(dt_chosen_path,$(DT_CHOSEN_ZEPHYR_FLASH)),write-block-size) if $(dt_node_has_prop,$(dt_chosen_path,$(DT_CHOSEN_ZEPHYR_FLASH)),write-block-size)
+	default 0
+	help
+	  Internal helper: write-block-size (bytes) of the chosen zephyr,flash, read
+	  from devicetree to pick the REMAPPR_SETTINGS_BACKEND default. 0 when it
+	  cannot be discovered (then the safe NVS default applies).
+
+choice REMAPPR_SETTINGS_BACKEND
+	prompt "Settings / bond storage backend"
+	depends on SETTINGS
+	default REMAPPR_SETTINGS_BACKEND_ZMS if REMAPPR_FLASH_WRITE_BLOCK_SIZE >= 16
+	default REMAPPR_SETTINGS_BACKEND_NVS
+	help
+	  Backend for the Zephyr settings store (control-auth owner bond, radio
+	  pairing bonds, persisted config). Pick by flash technology; the default
+	  follows write-block-size (>= 16 -> ZMS, else NVS) and can be overridden.
+
+config REMAPPR_SETTINGS_BACKEND_ZMS
+	bool "ZMS (large write-block-size / RRAM, no-erase parts)"
+	select ZMS
+	help
+	  Zephyr Memory Storage — recommended on parts with write-block-size >= 16
+	  (STM32U5 internal flash, nRF54L RRAM) where NVS's small-record write +
+	  garbage-collect pattern is pathological.
+
+config REMAPPR_SETTINGS_BACKEND_NVS
+	bool "NVS (NOR / internal flash, small write-block-size)"
+	select NVS
+	help
+	  Non-Volatile Storage — suits NOR / internal flash with write-block-size
+	  <= 8 (e.g. nRF52840 internal flash).
+
+endchoice
+
 # Matrix scan direction (col2row vs row2col) is a devicetree property
 # (`diode-direction` on a remappr,kbd-matrix node), handled at runtime by the
 # driver (drivers/Kconfig, sourced below outside `if REMAPPR` since it is a
