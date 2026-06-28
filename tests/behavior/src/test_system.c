@@ -82,4 +82,33 @@ ZTEST(system, test_no_callback_is_noop)
 	zassert_equal(cap_last()[0], 0, "no output");
 }
 
+/* ext-power on/off (§44.3): the absolute-state device verbs forward their action
+ * code through the same system callback as toggle. pos0 = on, pos1 = off. */
+static struct remappr_behavior ep_cells[2];
+static struct remappr_keymap ep_km;
+
+ZTEST(system, test_ext_power_on_off_forwarded)
+{
+	memset(ep_cells, 0, sizeof(ep_cells));
+	ep_cells[0] = (struct remappr_behavior){.type = REMAPPR_BH_SYSTEM,
+						.tap = REMAPPR_SYS_EXT_POWER_ON};
+	ep_cells[1] = (struct remappr_behavior){.type = REMAPPR_BH_SYSTEM,
+						.tap = REMAPPR_SYS_EXT_POWER_OFF};
+	ep_km = (struct remappr_keymap){
+		.cells = ep_cells, .num_layers = 1, .num_positions = 2,
+		.default_tapping_term_ms = 200,
+	};
+	g_sys_count = 0;
+	eng_start(&ep_km);
+	remappr_engine_set_system_cb(&g_eng, sys_cb, NULL);
+
+	press(0, MS(0));
+	release(0, MS(5));
+	press(1, MS(10));
+	release(1, MS(15));
+	zassert_equal(g_sys_count, 2, "two actions");
+	zassert_equal(g_sys[0], REMAPPR_SYS_EXT_POWER_ON, "ext_power_on");
+	zassert_equal(g_sys[1], REMAPPR_SYS_EXT_POWER_OFF, "ext_power_off");
+}
+
 ZTEST_SUITE(system, NULL, NULL, NULL, NULL, NULL);

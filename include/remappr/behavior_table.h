@@ -119,6 +119,8 @@ enum remappr_system_action {
 	REMAPPR_SYS_NKRO_TOGGLE,      /* &nkro: toggle N-key rollover report mode */
 	REMAPPR_SYS_SWAP_KEYS,        /* &swapkeys: apply runtime key-position swaps */
 	REMAPPR_SYS_UNPAIR,           /* &unpair: forget the dongle, re-pair afresh (P1) */
+	REMAPPR_SYS_EXT_POWER_ON,     /* &extpower_on:  drive the VCC rail on  (absolute) */
+	REMAPPR_SYS_EXT_POWER_OFF,    /* &extpower_off: drive the VCC rail off (absolute) */
 };
 
 /** REMAPPR_BH_MOUSE operation (the behavior's `tap`). The engine reports

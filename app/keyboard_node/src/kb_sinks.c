@@ -144,6 +144,20 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 			"in devicetree; no-op");
 #endif
 		break;
+	case REMAPPR_SYS_EXT_POWER_ON:
+	case REMAPPR_SYS_EXT_POWER_OFF:
+		/* Absolute on/off — like the toggle above but the target state is
+		 * fixed by the action, not the previous rail state. */
+#if defined(KB_HAVE_EXT_POWER)
+		kb_ext_power_on = (action == REMAPPR_SYS_EXT_POWER_ON);
+		(void)gpio_pin_set_dt(&kb_ext_power, kb_ext_power_on ? 1 : 0);
+		LOG_INF("System behavior: ext-power -> %s (absolute)",
+			kb_ext_power_on ? "on" : "off");
+#else
+		LOG_INF("System behavior: ext-power on/off — no ext_power rail "
+			"in devicetree; no-op");
+#endif
+		break;
 	case REMAPPR_SYS_CLEAR_STORAGE: {
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 		int rc = remappr_config_store_wipe(&cfg_store);
