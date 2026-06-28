@@ -397,8 +397,9 @@ def _decode_node_record(rec: bytes) -> dict:
         "short_id": short_id,
         "personality": personality,
         "pipe": pipe,
-        "online": bool(flags & 0x01),
+        "online": bool(flags & 0x01),  # radio liveness (§15 failsafe), not session
         "bonded": bool(flags & 0x02),
+        "secured": bool(flags & 0x04),  # crypto session up + online (controllable)
         "hop_count": hop,
         "rssi": rssi,
         "device_id_tail": rec[7:13].hex(),
@@ -411,7 +412,8 @@ def _print_node(n: dict) -> None:
     print(f"  short_id 0x{n['short_id']:04x}  pipe {n['pipe']}  "
           f"personality 0x{n['personality']:02x}  "
           f"{'online' if n['online'] else 'offline'}"
-          f"{' bonded' if n['bonded'] else ''}  "
+          f"{' bonded' if n['bonded'] else ''}"
+          f"{' secured' if n['secured'] else ''}  "
           f"hop={n['hop_count']} rssi={n['rssi']} batt={batt}")
 
 

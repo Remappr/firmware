@@ -447,7 +447,7 @@ SET_RGB keeps opcode 0x30 and its exact 5-byte arg, so the existing RGB handler
 
 | opcode | verb            | data                                              |
 |--------|-----------------|---------------------------------------------------|
-| 0x01   | LIST_NODES      | per node: `u16 short_id | u8 personality | u8 pipe | u8 flags(bit0 online,bit1 bonded) | u8 hop_count | i8 rssi | 6B device_id_tail` |
+| 0x01   | LIST_NODES      | per node: `u16 short_id | u8 personality | u8 pipe | u8 flags(bit0 online=radio-live §15, bit1 bonded, bit2 secured=session-up & online) | u8 hop_count | i8 rssi | 6B device_id_tail | u8 battery_soc(0xFF=unknown)` |
 | 0x02   | GET_NODE_INFO   | arg: u16 short_id → one LIST_NODES record         |
 | 0x03   | GET_PIPE_TABLE  | the pipe↔short-id map                              |
 | 0x04   | FORGET_NODE     | arg: u16 short_id (sealed)                         |
