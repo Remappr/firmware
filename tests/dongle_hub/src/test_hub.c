@@ -1033,8 +1033,9 @@ ZTEST(dongle_hub, test_self_identification)
 		      "COMMON mask: device-info/personality/limits");
 	zassert_equal(buf[7], 0x07, "second ns = DONGLE");
 	zassert_equal(buf[8] | (buf[9] << 8),
-		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04),
-		      "DONGLE mask: list-nodes/get-node-info/open-pair/forget");
+		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
+			      (1 << 0x05),
+		      "DONGLE mask: list-nodes/get-node-info/open-pair/forget/clear-bonds");
 	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
 				 (buf[13] << 24)),
 		      0U, "hw_caps 0");

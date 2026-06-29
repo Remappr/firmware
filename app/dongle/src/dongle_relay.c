@@ -37,6 +37,7 @@ LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
 #define DONGLE_VERB_GET_NODE_INFO    0x02
 #define DONGLE_VERB_OPEN_PAIR_WINDOW 0x03 /* arg[0]: 1 open (default) / 0 close  */
 #define DONGLE_VERB_FORGET_NODE      0x04 /* arg: u16 short_id — unbond a node   */
+#define DONGLE_VERB_CLEAR_ALL_BONDS  0x05 /* no arg — wipe the whole bond table  */
 
 /* Inner response area in one 64-byte host report: [0xE2][UCH:8][resp hdr:6][data]. */
 #define HOST_DATA_CAP                                                          \
@@ -237,6 +238,26 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 		(void)remappr_dongle_bonds_delete((uint8_t)pipe); /* persisted bond */
 		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
 				REMAPPR_CTRL_OK, NULL, 0);
+		return;
+	}
+	case DONGLE_VERB_CLEAR_ALL_BONDS: {
+		/* Factory-clear the whole bond table (pipes 1..7), in RAM and at rest,
+		 * regardless of short-id. FORGET_NODE cannot remove an incomplete bond
+		 * that never got a short-id (remappr_hub_short_id_to_pipe rejects sid 0),
+		 * so a table full of those is otherwise unrecoverable. Same local-USB
+		 * possession gate as FORGET_NODE. Replies with the count actually unbonded. */
+		uint8_t cleared = 0;
+
+		for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST;
+		     p++) {
+			if (remappr_hub_unbond(&hub, p) == REMAPPR_RP_OK) {
+				cleared++;
+			}
+			(void)remappr_dongle_bonds_delete(p); /* drop any persisted bond */
+		}
+		LOG_INF("CLEAR_ALL_BONDS: %u pipe(s) unbonded", cleared);
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				REMAPPR_CTRL_OK, &cleared, 1);
 		return;
 	}
 	default:

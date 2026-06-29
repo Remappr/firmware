@@ -562,6 +562,74 @@ ZTEST(control, test_layer_cap_set_when_wired)
 	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_LAYERS, "LAYERS cap set");
 }
 
+/* ---- radio unpair (P1 node re-pair) ------------------------------------ */
+
+static int up_calls;
+static int up_ret;
+
+static int tl_unpair(void *u)
+{
+	ARG_UNUSED(u);
+	up_calls++;
+	return up_ret;
+}
+
+ZTEST(control, test_unpair_fires_hook)
+{
+	setup_all();
+	up_calls = 0;
+	up_ret = 0;
+	remappr_control_set_unpair(&ctrl, tl_unpair, NULL);
+
+	uint8_t resp[32];
+	size_t n = req(REMAPPR_CMD_UNPAIR_RADIO, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN, "status-only reply, no data");
+	/* Golden wire opcode: UNPAIR_RADIO is frozen at 0x18 (COMMON). */
+	zassert_equal(resp[0], 0x18, "wire opcode frozen at 0x18");
+	zassert_equal(resp[0], REMAPPR_CMD_UNPAIR_RADIO, "opcode echoed");
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "unpair ok");
+	zassert_equal(up_calls, 1, "hook fired exactly once");
+}
+
+ZTEST(control, test_unpair_hook_error_is_state)
+{
+	setup_all();
+	up_calls = 0;
+	up_ret = -1; /* e.g. the link enqueue queue is full */
+	remappr_control_set_unpair(&ctrl, tl_unpair, NULL);
+
+	uint8_t resp[32];
+	req(REMAPPR_CMD_UNPAIR_RADIO, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "hook failure -> ERR_STATE");
+	zassert_equal(up_calls, 1, "hook attempted once");
+}
+
+ZTEST(control, test_unpair_disabled_when_unwired)
+{
+	setup_all(); /* no remappr_control_set_unpair */
+
+	uint8_t resp[32];
+	req(REMAPPR_CMD_UNPAIR_RADIO, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "unpair w/o hook -> ERR_CMD");
+
+	/* And the capability bit stays clear. */
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_PAIRING, "no PAIRING cap");
+}
+
+ZTEST(control, test_unpair_cap_set_when_wired)
+{
+	setup_all();
+	up_ret = 0;
+	remappr_control_set_unpair(&ctrl, tl_unpair, NULL);
+
+	uint8_t resp[32];
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_PAIRING, "PAIRING cap set");
+}
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 /* ---- diagnostics (§20, Phase H) ---------------------------------------- */
 

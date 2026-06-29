@@ -509,6 +509,63 @@ ZTEST(control_auth_dispatch, test_sealed_pipeline_activates)
 	teardown_host(&h);
 }
 
+/* ---- UNPAIR_RADIO is owner-sealed (P1 node re-pair) ------------------- */
+
+static int unpair_calls;
+static int unpair_ret;
+
+static int fake_unpair(void *u)
+{
+	ARG_UNUSED(u);
+	unpair_calls++;
+	return unpair_ret;
+}
+
+/* The security property: forgetting the dongle bond is mutating, so a plaintext
+ * UNPAIR_RADIO is refused (ERR_AUTH) and never reaches the hook even with a live
+ * session — only a sealed envelope (possession-proven) carries it. */
+ZTEST(control_auth_dispatch, test_unpair_owner_sealed_only)
+{
+	uint8_t resp[64];
+
+	setup_all();
+	unpair_calls = 0;
+	unpair_ret = 0;
+	remappr_control_set_unpair(&ctrl, fake_unpair, NULL);
+	do_handshake();
+
+	/* Plaintext, even after the handshake established a session: gated. */
+	req(REMAPPR_CMD_UNPAIR_RADIO, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_AUTH, "plaintext unpair gated");
+	zassert_equal(unpair_calls, 0, "hook never reached in plaintext");
+
+	/* Sealed: possession proven -> the hook fires and replies OK. */
+	zassert_equal(sealed_status(REMAPPR_CMD_UNPAIR_RADIO, NULL, 0),
+		      REMAPPR_CTRL_OK, "sealed unpair ok");
+	zassert_equal(unpair_calls, 1, "hook fired once via the sealed path");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* The PAIRING capability bit reflects the wired hook. */
+ZTEST(control_auth_dispatch, test_unpair_capability_bit)
+{
+	uint8_t resp[64];
+
+	setup_all();
+	remappr_control_set_auth(&ctrl, &dev);
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_false(rd32(&resp[REMAPPR_CONTROL_RESP_HDR_LEN]) &
+		      REMAPPR_CTRL_VERB_CAP_PAIRING, "no PAIRING cap when unwired");
+
+	remappr_control_set_unpair(&ctrl, fake_unpair, NULL);
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(rd32(&resp[REMAPPR_CONTROL_RESP_HDR_LEN]) &
+		     REMAPPR_CTRL_VERB_CAP_PAIRING, "PAIRING cap when wired");
+}
+
 /* ---- tamper + replay on the sealed path ------------------------------ */
 
 ZTEST(control_auth_dispatch, test_sealed_tamper_rejected)
