@@ -212,6 +212,20 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
 				 struct remappr_keymap *out_km);
 
+/**
+ * Encode a live keymap back into an RMBC blob (inverse of decode_keymap): emits
+ * LAYER + BEHAVIOR + BINDING, plus SUBS / MACRO / POSHOLD when the keymap uses
+ * them, with an identity binding (BEHAVIOR = cells[] verbatim, BINDING = 0..N).
+ * Lets a node materialize its built-in (DT-derived) keymap as a stored config
+ * the app can read and round-trip (§19/§24). The blob is self-validating: feed
+ * it straight back to remappr_config_decode_keymap.
+ *
+ * @return the blob length in bytes (> 0), or a negative remappr_config_result
+ *         (ERR_BOUNDS for an empty keymap, ERR_BUDGET if @p cap is too small).
+ */
+int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
+				 size_t cap, uint32_t config_version);
+
 /* ---- macro secrets redaction (§17) -------------------------------------- */
 
 /**

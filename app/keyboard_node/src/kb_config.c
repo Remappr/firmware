@@ -15,6 +15,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <string.h>
+
 #include "kb_internal.h"
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
@@ -123,11 +125,76 @@ const struct remappr_keymap *load_stored_config(void)
 	return &cfg_keymap;
 }
 
+/* Big enough for this node's built-in keymap encoded to RMBC (header + LAYER +
+ * BEHAVIOR(cells) + BINDING + SUBS + MACRO + POSHOLD). A keymap that does not
+ * fit simply isn't seeded (encode returns ERR_BUDGET) — the board still types. */
+#define KB_SEED_BUF_BYTES 2048
+
+void kb_seed_builtin_config(const struct remappr_keymap *km)
+{
+	if (km == NULL) {
+		return;
+	}
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	if (kb_safe_mode) {
+		return; /* recovery: never overwrite the suspect stored config */
+	}
+#endif
+	/* Reached only when no decodable config loaded (kb_engine.c calls us in the
+	 * "no stored config" branch): either the store is empty, or its active blob
+	 * failed to decode — e.g. a half-committed bad push, since h_commit() flips a
+	 * blob active *before* activation, so a config the engine rejects still
+	 * lingers as the active slot. Seed the built-in keymap either way; pick a
+	 * config_version one past any lingering active so the §21 monotonic commit
+	 * accepts it (a valid stored config never reaches here — it loads instead). */
+	const uint32_t seed_ver = cfg_store.active_version + 1U;
+
+	static uint8_t seed[KB_SEED_BUF_BYTES];
+	int n = remappr_config_encode_keymap(km, seed, sizeof(seed), seed_ver);
+
+	if (n <= 0) {
+		LOG_WRN("Built-in keymap encode failed (%d); store left empty", n);
+		return;
+	}
+	/* The raw config-slot flash backend writes at the device block size (16-byte
+	 * quad-words on STM32U5), so pad the blob up to a 16-byte multiple — the same
+	 * alignment the app pads its pushed blob to (REMAPPR_CONTROL_BLOB_ALIGN).
+	 * decode ignores trailing padding: every table is bounded by body_len. */
+	size_t padded = ((size_t)n + 15U) & ~(size_t)15U;
+
+	if (padded > sizeof(seed)) {
+		LOG_WRN("Built-in keymap seed too large (%zu B); store left empty",
+			padded);
+		return;
+	}
+	memset(&seed[n], 0, padded - (size_t)n);
+
+	/* commit() validates the staged slot and flips it active (§21). */
+	int rc = remappr_config_store_stage_begin(&cfg_store);
+
+	if (rc == REMAPPR_STORE_OK) {
+		rc = remappr_config_store_stage_write(&cfg_store, seed, padded);
+	}
+	if (rc == REMAPPR_STORE_OK) {
+		rc = remappr_config_store_commit(&cfg_store);
+	}
+	if (rc != REMAPPR_STORE_OK) {
+		LOG_WRN("Built-in keymap seed to store failed (rc=%d)", rc);
+		return;
+	}
+	LOG_INF("Seeded built-in keymap as config v%u (%d bytes)", seed_ver, n);
+}
+
 #else /* !CONFIG_REMAPPR_CONFIG_STORE_FLASH */
 
 const struct remappr_keymap *load_stored_config(void)
 {
 	return NULL;
+}
+
+void kb_seed_builtin_config(const struct remappr_keymap *km)
+{
+	ARG_UNUSED(km);
 }
 
 #endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
