@@ -121,6 +121,8 @@ struct remappr_comp_def {
 						 * step; NULL => every step is a TAP */
 	const char                   *text;     /* &type (§5.2-D): literal expanded to
 						 * TAP steps; NULL for a normal macro */
+	const char                   *name;     /* DT node name (§24 app round-trip);
+						 * NULL => unnamed (no TBL_NAMES entry) */
 };
 
 /* Per-composite resolved pool offset, keyed by ord. */

@@ -387,6 +387,20 @@ struct remappr_leader_seq {
 };
 
 /**
+ * One display-name entry: a human label for a macro or composite, captured from
+ * the DT node name at build time. Advisory metadata — the engine never reads it;
+ * the encoder emits TBL_NAMES from it so the app shows real DT names ("macro_hi")
+ * instead of the synthetic macro_0 / td_3 ids (§24 round-trip). `ref` keys the
+ * named pool entry: a macro index for REMAPPR_BH_MACRO, else the composite's
+ * sub_index (matching how the decoder keys its ids).
+ */
+struct remappr_name_entry {
+	const char *name; /* DT node name, e.g. "macro_hi"; NULL => skipped */
+	uint16_t    ref;  /* macro_index (MACRO) | sub_index (TAP_DANCE/MOD_MORPH) */
+	uint8_t     type; /* REMAPPR_BH_MACRO / _TAP_DANCE / _MOD_MORPH */
+};
+
+/**
  * The full keymap: `num_layers` × `num_positions` behavior cells (row-major,
  * cell[layer * num_positions + position]) plus combos and timing defaults.
  */
@@ -418,6 +432,11 @@ struct remappr_keymap {
 	/* Leader sequences (§43.5). NULL when none. */
 	const struct remappr_leader_seq *leaders;
 	uint8_t                          num_leaders;
+
+	/* Display names for macros + composites (§24 app round-trip). NULL when
+	 * the keymap has no named composites; advisory, engine-ignored. */
+	const struct remappr_name_entry *names;
+	uint16_t                         num_names;
 
 	uint16_t default_tapping_term_ms; /* applied when a cell's is 0 */
 	uint16_t release_debounce_ms;     /* defer-release window (§28)  */
