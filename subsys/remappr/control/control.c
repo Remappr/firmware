@@ -78,6 +78,13 @@ void remappr_control_set_keymap_ops(struct remappr_control *c,
 	c->keymap_user = user;
 }
 
+void remappr_control_set_unpair(struct remappr_control *c,
+				remappr_control_unpair_fn fn, void *user)
+{
+	c->unpair = fn;
+	c->unpair_user = user;
+}
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 void remappr_control_set_diag_source(struct remappr_control *c,
 				     remappr_control_diag_fn fn, void *user)
@@ -275,6 +282,21 @@ static uint8_t h_set_rgb(struct remappr_control *c, const uint8_t *arg,
 	return REMAPPR_CTRL_OK;
 }
 
+/* UNPAIR_RADIO: forget the bonded dongle and re-arm for a fresh pair (P1 node
+ * re-pair). Owner-sealed + mutating, so this handler only ever runs on the
+ * sealed path; the plaintext gate already turned a cleartext request into
+ * ERR_AUTH. A non-zero hook result (e.g. the link queue is full) is ERR_STATE. */
+static uint8_t h_unpair(struct remappr_control *c)
+{
+	if (c->unpair == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (c->unpair(c->unpair_user) != 0) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+	return REMAPPR_CTRL_OK;
+}
+
 /* GET_CAPABILITIES: a u32 bitmask of the optional verbs this node serves, so
  * the app probes once instead of trial-and-erroring each command. CONFIG is
  * always set (the store is mandatory); the rest mirror the wired handlers. */
@@ -294,6 +316,9 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	}
 	if (c->keymap_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_KEYMAP;
+	}
+	if (c->unpair != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_PAIRING;
 	}
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	if (c->diag != NULL) {
@@ -726,6 +751,10 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_READ_CONFIG_CHUNK, 0, 6);
 		MV(REMAPPR_CMD_QUERY_STAGE_OFFSET, 0, 0);
 		MV(REMAPPR_CMD_GET_CONFIG_METADATA, 0, 1);
+		if (c->unpair != NULL) {
+			MV(REMAPPR_CMD_UNPAIR_RADIO,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		}
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 		if (c->diag != NULL) {
 			MV(REMAPPR_CMD_GET_DIAGNOSTICS, 0, 0);
@@ -960,6 +989,9 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	case REMAPPR_CMD_GET_LAYER_STATE:
 		status = h_layer_state(c, data, dcap, &dlen);
 		break;
+	case REMAPPR_CMD_UNPAIR_RADIO:
+		status = h_unpair(c);
+		break;
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	case REMAPPR_CMD_GET_DIAGNOSTICS:
 		status = h_diagnostics(c, data, dcap, &dlen);
@@ -1142,6 +1174,7 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 		case REMAPPR_CMD_COMMIT_CONFIG:
 		case REMAPPR_CMD_ROLLBACK_CONFIG:
 		case REMAPPR_CMD_READ_CONFIG_CHUNK:
+		case REMAPPR_CMD_UNPAIR_RADIO:
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 		case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif

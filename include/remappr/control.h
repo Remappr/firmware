@@ -80,6 +80,14 @@ enum remappr_control_cmd {
 	REMAPPR_CMD_QUERY_STAGE_OFFSET  = 0x16, /* data: u32 stage_off (resume)     */
 	REMAPPR_CMD_GET_CONFIG_METADATA = 0x17, /* arg: u8 which (0=active,1=staged) */
 
+	/* Device/system management (COMMON, 0x18..). UNPAIR_RADIO forgets the bonded
+	 * dongle and re-arms for a fresh pair (P1 node re-pair, docs/node-repair-
+	 * design.md), so a node can move to a replacement dongle with no debugger.
+	 * Owner-sealed + mutating: it is served only inside a §19 sealed envelope and
+	 * reports ERR_AUTH in plaintext. Available only when an unpair hook is wired
+	 * via remappr_control_set_unpair(); otherwise reports ERR_CMD. No args. */
+	REMAPPR_CMD_UNPAIR_RADIO       = 0x18,
+
 	/* BLE multi-host profile slots (§13, M6). Available only when a profile
 	 * manager is wired via remappr_control_set_profiles(); otherwise these
 	 * report REMAPPR_CTRL_ERR_CMD like any unknown command. */
@@ -150,6 +158,7 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_VERB_CAP_AUTH     = 1u << 5, /* control-plane auth session wired   */
 #endif
 	REMAPPR_CTRL_VERB_CAP_KEYMAP   = 1u << 6, /* GET_KEY_LAYOUT keymap ops wired   */
+	REMAPPR_CTRL_VERB_CAP_PAIRING  = 1u << 7, /* UNPAIR_RADIO unpair hook wired    */
 };
 
 /** GET_LAYER_STATE data length: base + active + count. */
@@ -349,6 +358,16 @@ struct remappr_control_keymap_ops {
 			   uint16_t *num_positions);
 };
 
+/**
+ * Forget the bonded dongle and re-arm for a fresh pair (UNPAIR_RADIO, P1 node
+ * re-pair — see docs/node-repair-design.md). The glue calls the radio core
+ * (remappr_radio_unpair), which drops the bond in RAM and at rest and, on a
+ * split tier, relays the unpair to the radio coprocessor over SPI. Runs on the
+ * dispatch thread. @return 0 on success; non-zero (e.g. the link queue is full)
+ * maps to REMAPPR_CTRL_ERR_STATE.
+ */
+typedef int (*remappr_control_unpair_fn)(void *user);
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 /**
  * Fill @p out with a fresh diagnostics snapshot for GET_DIAGNOSTICS (§20). The
@@ -393,6 +412,11 @@ struct remappr_control {
 	 * remappr_control_set_keymap_ops(); GET_KEY_LAYOUT then reports ERR_CMD. */
 	const struct remappr_control_keymap_ops *keymap_ops;
 	void                                    *keymap_user;
+
+	/* Optional radio-unpair hook (P1 node re-pair). NULL until wired via
+	 * remappr_control_set_unpair(); UNPAIR_RADIO then reports ERR_CMD. */
+	remappr_control_unpair_fn  unpair;
+	void                      *unpair_user;
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	/* Optional diagnostics source (§20). NULL until wired via
@@ -459,6 +483,15 @@ void remappr_control_set_layer_ops(struct remappr_control *c,
 void remappr_control_set_keymap_ops(struct remappr_control *c,
 				    const struct remappr_control_keymap_ops *ops,
 				    void *user);
+
+/**
+ * Wire a radio-unpair hook (P1 node re-pair) into the control core, enabling the
+ * owner-sealed UNPAIR_RADIO verb and the PAIRING capability bit. @p fn forgets
+ * the bonded dongle and re-arms for a fresh pair. Pass @p fn = NULL to disable
+ * the verb again (it then reports ERR_CMD).
+ */
+void remappr_control_set_unpair(struct remappr_control *c,
+				remappr_control_unpair_fn fn, void *user);
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 /**

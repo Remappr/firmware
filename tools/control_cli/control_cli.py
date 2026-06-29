@@ -44,6 +44,7 @@ RESP_HDR_LEN = 6
 CMD_GET_DEVICE_INFO = 0x01
 CMD_GET_SCHEMA_VERSION = 0x02
 CMD_GET_PERSONALITY_MAP = 0x04
+CMD_UNPAIR_RADIO = 0x18  # COMMON: forget the bonded dongle, re-arm (owner-sealed)
 CMD_GET_DIAGNOSTICS = 0x50
 
 # Diagnostics frame (§20, include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
@@ -83,6 +84,7 @@ DONGLE_LIST_NODES = 0x01
 DONGLE_GET_NODE_INFO = 0x02
 DONGLE_OPEN_PAIR_WINDOW = 0x03  # arg[0]: 1 open (default) / 0 close
 DONGLE_FORGET_NODE = 0x04       # arg: u16 short_id — unbond a node
+DONGLE_CLEAR_ALL_BONDS = 0x05   # no arg — wipe the whole bond table
 
 # KEYBOARD-namespace verbs (RUCP §5.3).
 KBD_GET_KEYMAP_BOUNDS = 0x42
@@ -449,6 +451,26 @@ def cmd_forget(ctrl: Control, short_id: int) -> None:
     print(f"  forgot node 0x{short_id:04x}")
 
 
+def cmd_unpair(ctrl: Control, short_id: int = 0) -> None:
+    """COMMON.UNPAIR_RADIO — tell a node to forget its bonded dongle and re-arm
+    for a fresh pair (P1 node re-pair). The verb is mutating + owner-sealed, so
+    this plaintext bring-up tool can only drive it on a no-auth node; an auth
+    node answers ERR_AUTH (drive it from the app's sealed §19 session instead)."""
+    ctrl.universal_ok(NS_COMMON, CMD_UNPAIR_RADIO, short_id)
+    where = f"node 0x{short_id:04x}" if short_id else "attached node"
+    print(f"  {where}: unpaired — bond forgotten, re-armed for a fresh pair")
+
+
+def cmd_clear_bonds(ctrl: Control) -> None:
+    """DONGLE.CLEAR_ALL_BONDS — wipe the whole bond table (pipes 1..7), in RAM and
+    at rest. Recovers a dongle whose pipes are full of stale/incomplete bonds
+    (esp. short_id-0 entries that FORGET_NODE cannot remove), so the pairing
+    window can open again."""
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_CLEAR_ALL_BONDS)
+    cleared = data[0] if data else 0
+    print(f"  cleared {cleared} bonded pipe(s) — bond table is now empty")
+
+
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id)
@@ -635,6 +657,8 @@ def main() -> int:
     fg = sub.add_parser("forget",
                         help="DONGLE.FORGET_NODE <short_id> (unbond a node)")
     fg.add_argument("short_id", type=lambda x: int(x, 0))
+    sub.add_parser("clear-bonds",
+                   help="DONGLE.CLEAR_ALL_BONDS (wipe all dongle bonds)")
     ri = sub.add_parser("relay-info",
                         help="relayed GET_DEVICE_INFO to a node <short_id>")
     ri.add_argument("short_id", type=lambda x: int(x, 0))
@@ -650,17 +674,22 @@ def main() -> int:
                         help="GET_DIAGNOSTICS (role/link/battery/uptime/pools)")
     dg.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    up = sub.add_parser("unpair",
+                        help="COMMON.UNPAIR_RADIO (node forgets its dongle bond)")
+    up.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     args = p.parse_args()
 
     # Relay verbs target the dongle; node verbs target a node — pick the PID
     # default per command unless the user pinned one with --pid. get-layout is
     # direct by default but relayed when a --short-id is given.
     relay_cmds = {"list-nodes", "node-info", "relay-info", "pair-window",
-                  "forget"}
+                  "forget", "clear-bonds"}
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
-            args.cmd in ("get-layout", "get-bounds", "diag") and args.short_id)
+            args.cmd in ("get-layout", "get-bounds", "diag", "unpair")
+            and args.short_id)
         pid = DONGLE_PID if relayed else KEYBOARD_PID
 
     try:
@@ -681,6 +710,8 @@ def main() -> int:
                 cmd_pair_window(ctrl, args.close)
             elif args.cmd == "forget":
                 cmd_forget(ctrl, args.short_id)
+            elif args.cmd == "clear-bonds":
+                cmd_clear_bonds(ctrl)
             elif args.cmd == "relay-info":
                 cmd_relay_info(ctrl, args.short_id)
             elif args.cmd == "get-layout":
@@ -689,6 +720,8 @@ def main() -> int:
                 cmd_get_bounds(ctrl, args.short_id)
             elif args.cmd == "diag":
                 cmd_diag(ctrl, args.short_id)
+            elif args.cmd == "unpair":
+                cmd_unpair(ctrl, args.short_id)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

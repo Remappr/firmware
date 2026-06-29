@@ -294,6 +294,18 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* UNPAIR_RADIO hook (P1 node re-pair): forget the bonded dongle and re-arm for a
+ * fresh pair. Same core path as the &unpair system behavior (kb_sinks.c); on a
+ * split tier the radio core relays it to the coprocessor over SPI. Owner-sealed
+ * at the control layer, so this only runs after a §19 possession proof. */
+static int kb_control_unpair(void *user)
+{
+	ARG_UNUSED(user);
+	return remappr_radio_unpair();
+}
+#endif
+
 /* Wire the control dispatch core to every compiled transport. cfg_store is
  * already initialized by load_stored_config(); the USB interface must be
  * registered before remappr_hid_init() enables the shared usbd device (the BLE
@@ -346,6 +358,11 @@ void control_setup(void)
 			     &engine);
 	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
 	remappr_control_set_keymap_ops(&control, &control_keymap_ops, NULL);
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	/* P1 node re-pair: let the owner forget the bonded dongle over the sealed
+	 * control session. Wireless nodes only — a wired-only node has no bond. */
+	remappr_control_set_unpair(&control, kb_control_unpair, NULL);
+#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, kb_diag_fill, NULL);
 #endif
