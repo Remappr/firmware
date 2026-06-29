@@ -99,6 +99,19 @@ static void e_behavior(struct enc *e, const struct remappr_behavior *b)
 	e_u16(e, b->sub_index);
 }
 
+/* Map an engine behavior type to its TBL_NAMES wire kind (§24). */
+static uint8_t name_kind(uint8_t type)
+{
+	switch (type) {
+	case REMAPPR_BH_TAP_DANCE:
+		return REMAPPR_NAME_KIND_TAPDANCE;
+	case REMAPPR_BH_MOD_MORPH:
+		return REMAPPR_NAME_KIND_MODMORPH;
+	default:
+		return REMAPPR_NAME_KIND_MACRO;
+	}
+}
+
 int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 				 size_t cap, uint32_t config_version)
 {
@@ -207,6 +220,43 @@ int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 			}
 		}
 		table_end(&e, lo);
+	}
+
+	/* NAMES: advisory display labels for macros + composites (§24). Emitted
+	 * only for entries carrying a name; the firmware decoder ignores this
+	 * table entirely (app-facing metadata), so it stays forward-compatible. */
+	if (km->num_names > 0U && km->names != NULL) {
+		uint16_t named = 0;
+
+		for (uint16_t i = 0; i < km->num_names; i++) {
+			if (km->names[i].name != NULL) {
+				named++;
+			}
+		}
+		if (named > 0U) {
+			lo = table_begin(&e, REMAPPR_TBL_NAMES, 1U);
+			e_u16(&e, named);
+			for (uint16_t i = 0; i < km->num_names; i++) {
+				const struct remappr_name_entry *ne = &km->names[i];
+				size_t len;
+
+				if (ne->name == NULL) {
+					continue;
+				}
+				len = strlen(ne->name);
+				if (len > 255U) {
+					len = 255U;
+				}
+				e_u8(&e, name_kind(ne->type));
+				e_u8(&e, 0U); /* reserved */
+				e_u16(&e, ne->ref);
+				e_u8(&e, (uint8_t)len);
+				for (size_t k = 0; k < len; k++) {
+					e_u8(&e, (uint8_t)ne->name[k]);
+				}
+			}
+			table_end(&e, lo);
+		}
 	}
 
 	if (e.overflow) {

@@ -66,7 +66,29 @@ enum remappr_table_id {
 	REMAPPR_TBL_PERSONALITY = 16, /* declared device personality (§29, Phase D) */
 	REMAPPR_TBL_ACTION_BINDING = 17, /* semantic action bindings (§F, Phase F) */
 	REMAPPR_TBL_POSHOLD = 18, /* positional hold-trigger lists (§28; per behavior) */
+	REMAPPR_TBL_NAMES   = 19, /* display names for macros + composites (§24) */
 };
+
+/*
+ * TBL_NAMES v1 wire layout (little-endian) — advisory display labels for macros
+ * and composites so the app shows real DT names ("macro_hi") instead of the
+ * synthetic macro_N / td_N / mm_N ids. OPTIONAL and WRITE-ONLY from firmware:
+ * the firmware decoder never reads it (it carries no engine state), so it is
+ * pure forward-compatible metadata for the app. `ref` keys the named entry the
+ * decoder reconstructs — a macro index (kind MACRO) or the composite's sub_index
+ * (kind TAPDANCE / MODMORPH).
+ *
+ *   u16 count
+ *   repeat count:
+ *     u8  kind        ; REMAPPR_NAME_KIND_*
+ *     u8  reserved    ; 0
+ *     u16 ref         ; macro_index | sub_index
+ *     u8  name_len    ; bytes (<= 255)
+ *     name_len × u8   ; UTF-8, NOT NUL-terminated
+ */
+#define REMAPPR_NAME_KIND_MACRO    0U
+#define REMAPPR_NAME_KIND_TAPDANCE 1U
+#define REMAPPR_NAME_KIND_MODMORPH 2U
 
 /** Decoded blob header. */
 struct remappr_blob_header {

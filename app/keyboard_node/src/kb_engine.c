@@ -249,19 +249,20 @@ DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 	(uint8_t)DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), macro_op, 0),
 
 #define KB_COMP_MULTITAP(node) { \
-	.ord = DT_DEP_ORD(node), .type = RBH_TAP_DANCE, \
+	.ord = DT_DEP_ORD(node), .type = RBH_TAP_DANCE, .name = DT_NODE_FULL_NAME(node), \
 	.subs = (const struct remappr_act_tok[]){ \
 		DT_FOREACH_PROP_ELEM(node, steps, KB_ACT_TOK) }, \
 	.nsubs = DT_PROP_LEN(node, steps), \
 },
 #define KB_COMP_MODSWAP(node) { \
 	.ord = DT_DEP_ORD(node), .type = RBH_MOD_MORPH, .mods = DT_PROP(node, mods), \
+	.name = DT_NODE_FULL_NAME(node), \
 	.subs = (const struct remappr_act_tok[]){ \
 		KB_ACT_TOK(node, normal, 0) KB_ACT_TOK(node, swapped, 0) }, \
 	.nsubs = 2, \
 },
 #define KB_COMP_MACRO(node) { \
-	.ord = DT_DEP_ORD(node), .type = RBH_MACRO, \
+	.ord = DT_DEP_ORD(node), .type = RBH_MACRO, .name = DT_NODE_FULL_NAME(node), \
 	.musages = (const uint16_t[]){ \
 		DT_FOREACH_PROP_ELEM(node, steps, KB_COMP_MUSAGE) }, \
 	.nmusages = DT_PROP_LEN(node, steps), \
@@ -271,6 +272,7 @@ DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 /* &type (§5.2-D): a literal that build_composites expands into TAP steps. */
 #define KB_COMP_TYPE(node) { \
 	.ord = DT_DEP_ORD(node), .type = RBH_MACRO, .text = DT_PROP(node, text), \
+	.name = DT_NODE_FULL_NAME(node), \
 },
 
 static const struct remappr_comp_def kb_comp_defs[] = {
@@ -290,6 +292,10 @@ static struct remappr_macro_step eng_macro_steps[KB_MSTEPS_CAP];
 static struct remappr_comp_res kb_comp_res[KB_NUM_COMPOSITES];
 static uint16_t                kb_num_subs;
 static uint16_t                kb_num_macros;
+
+/* §24: per-composite DT display names, indexed 1:1 with kb_comp_defs[] (and so
+ * with kb_comp_res[]). Fed to the keymap so the encoder emits TBL_NAMES. */
+static struct remappr_name_entry eng_names[KB_NUM_COMPOSITES];
 
 #endif /* KB_NUM_COMPOSITES > 0 */
 
@@ -320,6 +326,19 @@ void engine_setup(void)
 
 	remappr_build_composites(kb_comp_defs, ARRAY_SIZE(kb_comp_defs), &comp_pools,
 				 kb_comp_res, &kb_num_subs, &kb_num_macros);
+
+	/* §24: capture each composite's DT node name into the keymap names table
+	 * (res[i] pairs with defs[i] by construction). `ref` keys the macro index
+	 * for a macro, else the composite's sub_index — exactly how the decoder
+	 * keys its macro_N / td_N / mm_N ids. */
+	for (size_t i = 0; i < ARRAY_SIZE(kb_comp_defs); i++) {
+		const struct remappr_comp_res *r = &kb_comp_res[i];
+
+		eng_names[i].name = kb_comp_defs[i].name;
+		eng_names[i].type = r->type;
+		eng_names[i].ref =
+			(r->type == RBH_MACRO) ? r->macro_index : r->sub_index;
+	}
 #endif
 
 	/* Assemble the DT-defined layers (keymap-dsl §5.2) into the cell grid. */
@@ -381,6 +400,8 @@ void engine_setup(void)
 	eng_keymap.num_subs = kb_num_subs;
 	eng_keymap.macros = eng_macros;
 	eng_keymap.num_macros = kb_num_macros;
+	eng_keymap.names = eng_names;
+	eng_keymap.num_names = ARRAY_SIZE(kb_comp_defs);
 #endif
 
 	/* Prefer the app-pushed config in flash; fall back to the built-in

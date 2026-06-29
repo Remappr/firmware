@@ -116,6 +116,85 @@ ZTEST(config_encode, test_roundtrip_all_tables)
 	zassert_mem_equal(buf2, buf, n, "re-encode not byte-stable");
 }
 
+/* §24 names: label the MOD_MORPH (sub_index 0) and the MACRO (macro_index 0). */
+static const struct remappr_name_entry names_in[2] = {
+	{.name = "swap_dot", .type = REMAPPR_BH_MOD_MORPH, .ref = 0},
+	{.name = "macro_hi", .type = REMAPPR_BH_MACRO, .ref = 0},
+};
+
+ZTEST(config_encode, test_names_table)
+{
+	struct remappr_keymap km = {
+		.cells = cells_in, .num_layers = 2, .num_positions = 3,
+		.subs = subs_in, .num_subs = 2,
+		.macros = macros_in, .num_macros = 1,
+		.names = names_in, .num_names = 2,
+		.default_tapping_term_ms = 200, .release_debounce_ms = 5,
+	};
+	uint8_t buf[1024];
+	int n = remappr_config_encode_keymap(&km, buf, sizeof(buf), 9);
+
+	zassert_true(n > 0, "encode failed: %d", n);
+
+	/* The blob still decodes — the firmware decoder ignores TBL_NAMES. */
+	struct remappr_keymap km2;
+
+	zassert_equal(remappr_config_decode_keymap(buf, n, &pools, &km2),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(km2.num_macros, 1);
+
+	/* TBL_NAMES is present, v1, and well-formed per the wire layout. */
+	uint16_t ver;
+	const uint8_t *d;
+	size_t dlen;
+
+	zassert_true(remappr_blob_find_table(buf, n, REMAPPR_TBL_NAMES, &ver, &d,
+					     &dlen),
+		     "TBL_NAMES missing");
+	zassert_equal(ver, 1, "names table version");
+
+	const uint8_t *p = d;
+	uint16_t count = p[0] | (p[1] << 8);
+
+	p += 2;
+	zassert_equal(count, 2, "name count");
+
+	/* entry 0: mod-morph "swap_dot", ref 0 */
+	zassert_equal(p[0], REMAPPR_NAME_KIND_MODMORPH, "entry0 kind");
+	zassert_equal((uint16_t)(p[2] | (p[3] << 8)), 0, "entry0 ref");
+	zassert_equal(p[4], 8, "entry0 name_len");
+	zassert_mem_equal(&p[5], "swap_dot", 8, "entry0 name");
+	p += 5 + p[4];
+
+	/* entry 1: macro "macro_hi", ref 0 */
+	zassert_equal(p[0], REMAPPR_NAME_KIND_MACRO, "entry1 kind");
+	zassert_equal((uint16_t)(p[2] | (p[3] << 8)), 0, "entry1 ref");
+	zassert_equal(p[4], 8, "entry1 name_len");
+	zassert_mem_equal(&p[5], "macro_hi", 8, "entry1 name");
+
+	/* The table payload is exactly the two entries (no trailing slack). */
+	zassert_equal((size_t)((p + 5 + p[4]) - d), dlen, "names table size");
+}
+
+ZTEST(config_encode, test_no_names_table_when_empty)
+{
+	/* A keymap with no names emits no TBL_NAMES (forward-compat: absent ok). */
+	struct remappr_keymap km = {
+		.cells = cells_in, .num_layers = 2, .num_positions = 3,
+		.subs = subs_in, .num_subs = 2, .macros = macros_in, .num_macros = 1,
+	};
+	uint8_t buf[1024];
+	int n = remappr_config_encode_keymap(&km, buf, sizeof(buf), 1);
+	uint16_t ver;
+	const uint8_t *d;
+	size_t dlen;
+
+	zassert_true(n > 0, "encode failed: %d", n);
+	zassert_false(remappr_blob_find_table(buf, n, REMAPPR_TBL_NAMES, &ver, &d,
+					      &dlen),
+		      "unexpected TBL_NAMES on a nameless keymap");
+}
+
 ZTEST(config_encode, test_buffer_too_small)
 {
 	struct remappr_keymap km = {
