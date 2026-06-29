@@ -1,0 +1,142 @@
+/*
+ * Keymap ENCODE suite (remappr_config_encode_keymap): a live keymap serializes
+ * back to an RMBC blob that the real decoder accepts and reproduces field-for-
+ * field, and re-encoding the decoded keymap is byte-identical (stable codec).
+ * Exercises every table the encoder emits: LAYER, BEHAVIOR, BINDING, SUBS,
+ * MACRO, POSHOLD.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/config_blob.h>
+#include <zephyr/ztest.h>
+
+#include <string.h>
+
+#define U_A 0x04
+#define U_B 0x05
+#define U_C 0x06
+
+static const uint16_t trig[2] = {0, 1};
+static const struct remappr_macro_step msteps[3] = {
+	{.op = REMAPPR_MACRO_TAP, .arg = 0x000b},
+	{.op = REMAPPR_MACRO_WAIT, .arg = 30},
+	{.op = REMAPPR_MACRO_TAP, .arg = 0x000c},
+};
+static const struct remappr_macro macros_in[1] = {
+	{.steps = msteps, .num_steps = 3, .flags = 0},
+};
+static struct remappr_behavior subs_in[2] = {
+	{.type = REMAPPR_BH_KEY, .tap = 0x07},
+	{.type = REMAPPR_BH_KEY, .tap = 0x08},
+};
+/* 2 layers × 3 positions = 6 cells, one of each interesting flavor. */
+static struct remappr_behavior cells_in[6] = {
+	{.type = REMAPPR_BH_KEY, .tap = U_A},
+	{.type = REMAPPR_BH_MOD_TAP, .flavor = REMAPPR_TH_BALANCED, .tap = U_C,
+	 .hold = REMAPPR_MOD_LSHIFT, .tapping_term_ms = 150},
+	{.type = REMAPPR_BH_MOD_MORPH, .sub_index = 0, .sub_count = 2},
+	{.type = REMAPPR_BH_MACRO, .tap = 0},
+	{.type = REMAPPR_BH_KEY, .tap = U_B, .trigger_positions = trig,
+	 .num_trigger_positions = 2},
+	{.type = REMAPPR_BH_NONE},
+};
+
+static struct remappr_behavior p_behaviors[64], p_cells[64], p_subs[32];
+static struct remappr_macro p_macros[16];
+static struct remappr_macro_step p_msteps[64];
+static uint16_t p_trig[64];
+
+static const struct remappr_config_pools pools = {
+	.behaviors = p_behaviors, .behaviors_cap = 64,
+	.cells = p_cells, .cells_cap = 64,
+	.subs = p_subs, .subs_cap = 32,
+	.macros = p_macros, .macros_cap = 16,
+	.macro_steps = p_msteps, .macro_steps_cap = 64,
+	.trigger_positions = p_trig, .trigger_positions_cap = 64,
+};
+
+ZTEST(config_encode, test_roundtrip_all_tables)
+{
+	struct remappr_keymap km = {
+		.cells = cells_in, .num_layers = 2, .num_positions = 3,
+		.subs = subs_in, .num_subs = 2,
+		.macros = macros_in, .num_macros = 1,
+		.default_tapping_term_ms = 200, .release_debounce_ms = 5,
+	};
+	uint8_t buf[1024];
+	int n = remappr_config_encode_keymap(&km, buf, sizeof(buf), 7);
+
+	zassert_true(n > 0, "encode failed: %d", n);
+
+	struct remappr_blob_header h;
+
+	zassert_equal(remappr_blob_validate(buf, n, &h), REMAPPR_CONFIG_OK);
+	zassert_equal(h.config_version, 7);
+
+	struct remappr_keymap km2;
+
+	zassert_equal(remappr_config_decode_keymap(buf, n, &pools, &km2),
+		      REMAPPR_CONFIG_OK);
+
+	zassert_equal(km2.num_layers, 2);
+	zassert_equal(km2.num_positions, 3);
+	for (int i = 0; i < 6; i++) {
+		zassert_equal(km2.cells[i].type, cells_in[i].type, "cell %d type", i);
+		zassert_equal(km2.cells[i].tap, cells_in[i].tap, "cell %d tap", i);
+		zassert_equal(km2.cells[i].hold, cells_in[i].hold, "cell %d hold", i);
+		zassert_equal(km2.cells[i].tapping_term_ms,
+			      cells_in[i].tapping_term_ms);
+		zassert_equal(km2.cells[i].sub_index, cells_in[i].sub_index);
+		zassert_equal(km2.cells[i].sub_count, cells_in[i].sub_count);
+	}
+
+	zassert_equal(km2.num_subs, 2);
+	zassert_equal(km2.subs[0].tap, 0x07);
+	zassert_equal(km2.subs[1].tap, 0x08);
+
+	zassert_equal(km2.num_macros, 1);
+	zassert_equal(km2.macros[0].num_steps, 3);
+	zassert_equal(km2.macros[0].steps[0].op, REMAPPR_MACRO_TAP);
+	zassert_equal(km2.macros[0].steps[0].arg, 0x000b);
+	zassert_equal(km2.macros[0].steps[1].op, REMAPPR_MACRO_WAIT);
+	zassert_equal(km2.macros[0].steps[1].arg, 30);
+	zassert_equal(km2.macros[0].steps[2].arg, 0x000c);
+
+	zassert_equal(km2.cells[4].num_trigger_positions, 2);
+	zassert_not_null(km2.cells[4].trigger_positions);
+	zassert_equal(km2.cells[4].trigger_positions[0], 0);
+	zassert_equal(km2.cells[4].trigger_positions[1], 1);
+
+	/* Re-encoding the decoded keymap must be byte-identical. */
+	uint8_t buf2[1024];
+	int n2 = remappr_config_encode_keymap(&km2, buf2, sizeof(buf2), 7);
+
+	zassert_equal(n2, n);
+	zassert_mem_equal(buf2, buf, n, "re-encode not byte-stable");
+}
+
+ZTEST(config_encode, test_buffer_too_small)
+{
+	struct remappr_keymap km = {
+		.cells = cells_in, .num_layers = 2, .num_positions = 3,
+		.subs = subs_in, .num_subs = 2,
+		.macros = macros_in, .num_macros = 1,
+	};
+	uint8_t small[16];
+
+	zassert_equal(remappr_config_encode_keymap(&km, small, sizeof(small), 1),
+		      REMAPPR_CONFIG_ERR_BUDGET);
+}
+
+ZTEST(config_encode, test_empty_keymap_rejected)
+{
+	struct remappr_keymap km = {.cells = cells_in, .num_layers = 0,
+				    .num_positions = 3};
+	uint8_t buf[64];
+
+	zassert_equal(remappr_config_encode_keymap(&km, buf, sizeof(buf), 1),
+		      REMAPPR_CONFIG_ERR_BOUNDS);
+}
+
+ZTEST_SUITE(config_encode, NULL, NULL, NULL, NULL, NULL);

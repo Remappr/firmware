@@ -153,6 +153,15 @@ extern struct k_msgq kb_msgq;
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 const struct remappr_keymap *load_stored_config(void);
 
+/* §24: when the store holds no config yet, materialize the built-in (DT-derived)
+ * keymap @p km as config v1 so the app can READ + round-trip a factory-fresh
+ * node's real multi-layer keymap (otherwise it looks empty and a save would
+ * clobber the real keys). Store-only — the running engine already uses the
+ * identical built-in keymap, so it does not re-activate. No-op without a flash
+ * store, in recovery, when a config already exists, or if the blob would not
+ * fit (the board still types from the built-in keymap). */
+void kb_seed_builtin_config(const struct remappr_keymap *km);
+
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 /* cfg_cells[] capacity, shared so the per-key RGB map sizes its color array to
  * match without seeing the file-static cfg_cells array. */

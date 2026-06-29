@@ -19,4 +19,5 @@ target_sources(app PRIVATE
 	src/test_rgb_decode.c
 	src/test_personality_decode.c
 	src/test_action_decode.c
+	src/test_encode.c
 )

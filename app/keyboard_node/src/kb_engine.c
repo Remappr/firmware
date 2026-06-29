@@ -393,6 +393,11 @@ void engine_setup(void)
 	} else {
 		LOG_INF("No stored config; using built-in keymap");
 		remappr_engine_init(&engine, &eng_keymap, engine_report, NULL);
+		/* §24: materialize the built-in keymap into the store so the app can
+		 * read + round-trip it (a fresh node otherwise looks empty and a save
+		 * would clobber the real keys). Store-only; the engine already runs the
+		 * identical eng_keymap above, so this does not re-activate. */
+		kb_seed_builtin_config(&eng_keymap);
 	}
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
