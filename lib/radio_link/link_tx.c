@@ -294,6 +294,18 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			/* REQ / SESSION_REQ stage: re-derive a fresh exchange.
 			 * The dongle replay-drops an identical REQ, so resending
 			 * the same bytes yields no RSP. */
+			if (link->state == REMAPPR_LINK_SESSION &&
+			    ++link->resume_fail >= link->cfg.resume_rearm_limit) {
+				/* Bonded and synced (we only reach here while hearing
+				 * beacons) but the dongle never completes our resume:
+				 * it forgot our bond (host CLEAR/FORGET) or this is a
+				 * replacement dongle. Forget the bond and re-arm so we
+				 * pair fresh on the next open window (§17 re-pair). The
+				 * glue deletes the persisted bond on ACT_BOND_CLEAR;
+				 * unpair() also zeroes resume_fail. */
+				remappr_link_unpair(link);
+				return acts | REMAPPR_LINK_ACT_BOND_CLEAR;
+			}
 			int err = rl_issue_handshake(link);
 
 			if (err < 0) {

@@ -139,6 +139,12 @@ enum remappr_radio_report {
 	REMAPPR_RADIO_REPORT_CTRL      = 0x05,
 	/** Pairing handshake (§17, payload defined by M7.2 crypto), pipe 0. */
 	REMAPPR_RADIO_REPORT_PAIR      = 0x06,
+	/** Bond-revocation notice, dongle->node downlink (§17 re-pair fast-path):
+	 *  the dongle forgot this node (host CLEAR/FORGET) and tells it to drop its
+	 *  bond and re-arm immediately instead of waiting for resume failures. Empty
+	 *  payload, SEALED with the live session (16 B MIC) so only the real dongle
+	 *  can issue it — a spoofed REVOKE fails the MIC and is ignored. */
+	REMAPPR_RADIO_REPORT_REVOKE    = 0x07,
 };
 
 #define REMAPPR_RADIO_HDR_LEN      2U

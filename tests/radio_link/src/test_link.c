@@ -57,6 +57,8 @@ struct air {
 
 	bool beacons_jammed;   /* simulate total RF loss */
 	bool drop_uplink;      /* eat the next device->hub frame */
+	bool hub_may_drop;     /* tolerate a negative hub rx (unbonded-pipe frame the
+				* real glue drops) instead of asserting acts >= 0 */
 
 	/* Own-TX RX deafness model (§15/§16): on real ESB every uplink flips the
 	 * radio to PTX (a full esb_disable/esb_init) which deafens the device's PRX
@@ -89,6 +91,7 @@ struct air {
 	bool hub_bond_seen;
 	struct remappr_link_bond dev_bond;
 	bool dev_bond_seen;
+	bool dev_bond_cleared;  /* device emitted ACT_BOND_CLEAR (§17 re-arm) */
 
 	uint32_t uplink_frames; /* every device TX that reached the hub */
 };
@@ -137,6 +140,9 @@ static void capture_link(struct air *a, int acts,
 		a->dev_bond = out->bond;
 		a->dev_bond_seen = true;
 	}
+	if (acts & REMAPPR_LINK_ACT_BOND_CLEAR) {
+		a->dev_bond_cleared = true;
+	}
 }
 
 static void deliver_to_link(struct air *a, const uint8_t *data, size_t len)
@@ -154,6 +160,9 @@ static void deliver_to_hub(struct air *a, uint8_t pipe, const uint8_t *data,
 	int acts = remappr_hub_rx(&a->hub, pipe, data, len, a->now / 1000U,
 				  a->now, &out);
 
+	if (acts < 0 && a->hub_may_drop) {
+		return; /* unbonded-pipe / rejected frame — the real glue drops it */
+	}
 	capture_hub(a, acts, &out);
 }
 
@@ -472,6 +481,105 @@ ZTEST(radio_link, test_repair_to_new_dongle)
 		     "re-pair must negotiate a fresh LTK, not the old bond");
 	zassert_equal(remappr_link_self_short_id(&a.link),
 		      a.dev_bond.link.pipe);
+	air_teardown(&a);
+}
+
+/* §17 re-pair fallback (B): a node that boots/flaps with a bond the dongle no
+ * longer honors (host CLEARed/FORGOT it, or it's a replacement dongle) hears the
+ * beacon, tries to resume, and after a bounded run of UNANSWERED resumes forgets
+ * its bond and re-arms pairing on its own — no reboot/chip-erase. The glue is
+ * told to drop the persisted bond (ACT_BOND_CLEAR). */
+ZTEST(radio_link, test_resume_failure_rearms_pairing)
+{
+	struct air a;
+
+	/* A real bond from a prior pairing... */
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	struct remappr_link_bond dev_bond = a.dev_bond;
+
+	air_teardown(&a);
+
+	/* ...but now the dongle has NO bond for it (cleared / replacement). The
+	 * node boots bonded and its resumes will go unanswered. */
+	air_init(&a, 0, &dev_bond, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.link.cfg.resume_rearm_limit = 4U; /* shrink for a fast, deterministic test */
+	a.hub_may_drop = true; /* the hub has no bond for our pipe -> it drops resumes */
+
+	bool rearmed = false;
+
+	for (uint32_t i = 0; i < 2U * SCAN_PERIODS; i++) {
+		air_run(&a, 1);
+		if (remappr_link_state_get(&a.link) == REMAPPR_LINK_UNPAIRED) {
+			rearmed = true;
+			break;
+		}
+	}
+
+	zassert_true(rearmed, "node never re-armed after sustained resume failure");
+	zassert_true(a.dev_bond_cleared,
+		     "glue must be told to drop the persisted bond");
+	zassert_true(a.link.want_pair, "re-armed for a fresh pair");
+	zassert_false(a.link.bonded, "stale bond cleared");
+	zassert_equal(remappr_link_self_short_id(&a.link), 0,
+		      "cached short-id cleared on re-arm");
+	air_teardown(&a);
+}
+
+/* §17 re-pair fast-path (A): a LINKED node that receives a SEALED dongle REVOKE
+ * (the dongle forgot it — host CLEAR/FORGET) drops its bond and re-arms at once,
+ * no resume-failure wait. The hub seals it with the live session; the node opens
+ * + authenticates it. */
+ZTEST(radio_link, test_dongle_revoke_rearms_pairing)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	/* The dongle seals a REVOKE toward the (online) node. */
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_revoke(&a.hub, pipe, &hout),
+		      REMAPPR_HUB_ACT_TX, "hub seals a REVOKE for an online pipe");
+
+	/* The node opens it, authenticates it, and re-arms. */
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	zassert_true(lacts & REMAPPR_LINK_ACT_BOND_CLEAR,
+		     "node must re-arm on an authenticated REVOKE (%d)", lacts);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED);
+	zassert_true(a.link.want_pair, "re-armed for a fresh pair");
+	zassert_false(a.link.bonded, "bond cleared");
+	zassert_equal(remappr_link_self_short_id(&a.link), 0);
+	air_teardown(&a);
+}
+
+/* A forged/tampered REVOKE must NOT unpair the node — the MIC fails, so it is
+ * ignored and the link stays up (anti-spoof: only the real dongle can revoke). */
+ZTEST(radio_link, test_forged_revoke_ignored)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_revoke(&a.hub, pipe, &hout), REMAPPR_HUB_ACT_TX);
+
+	/* Flip a payload/MIC byte: the node's session-open must reject it. */
+	hout.tx[hout.tx_len - 1U] ^= 0x40U;
+
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	/* MIC failure -> a negative reject, never an action (do not bit-test a
+	 * negative return: its sign bits would alias the action mask). */
+	zassert_true(lacts < 0, "a forged REVOKE must be rejected, got %d", lacts);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "link must stay up on a forged REVOKE");
+	zassert_true(a.link.bonded, "bond must survive a forged REVOKE");
 	air_teardown(&a);
 }
 

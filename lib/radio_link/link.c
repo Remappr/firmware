@@ -126,6 +126,9 @@ int remappr_link_init(struct remappr_link *link,
 	if (link->cfg.retry_periods == 0U) {
 		link->cfg.retry_periods = REMAPPR_LINK_RETRY_PERIODS_DEFAULT;
 	}
+	if (link->cfg.resume_rearm_limit == 0U) {
+		link->cfg.resume_rearm_limit = REMAPPR_LINK_RESUME_REARM_DEFAULT;
+	}
 	if (link->cfg.input_repeats == 0U) {
 		link->cfg.input_repeats = REMAPPR_LINK_INPUT_REPEATS_DEFAULT;
 	}

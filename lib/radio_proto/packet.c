@@ -23,6 +23,8 @@ static int fixed_payload_len(uint8_t report)
 		return REMAPPR_RADIO_CONSUMER_PAYLOAD;
 	case REMAPPR_RADIO_REPORT_SYSTEM:
 		return REMAPPR_RADIO_SYSTEM_PAYLOAD;
+	case REMAPPR_RADIO_REPORT_REVOKE:
+		return 0; /* sealed empty payload: the report type + MIC is the signal */
 	case REMAPPR_RADIO_REPORT_CTRL:
 	case REMAPPR_RADIO_REPORT_PAIR:
 		return -1;
@@ -46,6 +48,7 @@ int remappr_radio_mic_len(uint8_t report)
 	case REMAPPR_RADIO_REPORT_SYSTEM:
 		return REMAPPR_RADIO_MIC_INPUT;
 	case REMAPPR_RADIO_REPORT_CTRL:
+	case REMAPPR_RADIO_REPORT_REVOKE:
 		return REMAPPR_RADIO_MIC_CTRL;
 	case REMAPPR_RADIO_REPORT_PAIR:
 		return REMAPPR_RADIO_MIC_PAIR;
