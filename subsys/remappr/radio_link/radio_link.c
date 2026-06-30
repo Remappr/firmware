@@ -273,12 +273,16 @@ static void handle_event(const struct evt *e)
 		return;
 	}
 	case EVT_CTRL_TX: {
-		/* Seal the dispatch loop's 0xE2 reply as a CTRL uplink (RUCP §6). */
+		/* Seal + STAGE the dispatch loop's 0xE2 reply (RUCP §6); the service
+		 * call below TXes it in our input-owner slot so the dongle is listening
+		 * and ACKs it (an off-slot send deafens the beacon and flaps the link).
+		 * Returns OK (staged) or a negative err (reply in flight / no session /
+		 * oversize) — no TX action is emitted here. */
 		int acts = remappr_link_send_ctrl(&link, e->u.data, e->len,
 						  now_us(), &out);
 
 		if (acts < 0) {
-			LOG_WRN("Control reply seal failed (%d)", acts);
+			LOG_WRN("Control reply staging failed (%d)", acts);
 			return;
 		}
 		execute_actions(acts, &out);

@@ -25,26 +25,34 @@ int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 	if (len == 0U || len > REMAPPR_RADIO_CTRL_MAX) {
 		return REMAPPR_RP_ETOOLONG; /* §6.2 CTRL payload cap */
 	}
-	memset(out, 0, sizeof(*out));
+	if (link->ctrl_pend_len > 0U) {
+		return REMAPPR_RP_EINVAL; /* a prior reply is still in flight */
+	}
+	(void)now_us; /* send time is stamped at TX in remappr_link_service */
 
 	struct remappr_radio_view v;
 	/* The 0xE2 reply rides verbatim as the CTRL payload — no extra header (§6.2). */
 	int blen = remappr_radio_build(REMAPPR_RADIO_REPORT_CTRL, 0, frame, len,
-				       out->tx, sizeof(out->tx), &v);
+				       link->ctrl_pend, sizeof(link->ctrl_pend),
+				       &v);
 
 	if (blen < 0) {
 		return blen;
 	}
 	int err = remappr_session_seal(&link->session, REMAPPR_SESSION_CTRL,
-				       out->tx, (size_t)blen, &v);
+				       link->ctrl_pend, (size_t)blen, &v);
 
 	if (err != REMAPPR_RC_OK) {
 		return err;
 	}
-	out->tx_len = (uint8_t)blen;
-	out->tx_pipe = link->bond.link.pipe;
-	out->tx_channel = rl_window_channel(link, rl_epoch_at(link, now_us));
-	return REMAPPR_LINK_ACT_TX;
+	/* Staged, not sent: remappr_link_service drains it in the input-owner slot,
+	 * retries on a missed ACK, and retires it on remappr_link_tx_acked. */
+	link->ctrl_pend_len = (uint8_t)blen;
+	link->ctrl_pend_pipe = link->bond.link.pipe;
+	link->ctrl_pend_sent = false;
+	link->ctrl_pend_sent_us = 0;
+	link->ctrl_pend_retries = 0;
+	return REMAPPR_RP_OK;
 }
 
 void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
@@ -59,6 +67,13 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	 * trips at beacon_loss_us (see remappr_link_service supervision). */
 	if (link->state == REMAPPR_LINK_LINKED && link->synced) {
 		link->last_beacon_us = now_us;
+	}
+	/* Input is gated while a §6 relay reply is in flight, so a HW-ACKed uplink
+	 * here is that reply reaching the dongle: retire it — stop re-sending and
+	 * un-gate input. */
+	if (link->ctrl_pend_len > 0U && link->ctrl_pend_sent) {
+		link->ctrl_pend_len = 0U;
+		link->ctrl_pend_retries = 0U;
 	}
 }
 
@@ -326,6 +341,22 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		}
 	}
 
+	/* §6 relay reply retry: a staged reply whose in-slot TX went unACKed is
+	 * re-sent at the handshake cadence; after CTRL_RETRY_MAX the relayed reply
+	 * is abandoned (the host round-trip has its own timeout) and input is
+	 * un-gated. Re-sending the identical sealed bytes is safe: the dongle only
+	 * ever missed it (a duplicate it already has is replay-dropped, harmless). */
+	if (link->ctrl_pend_len > 0U && link->ctrl_pend_sent &&
+	    (uint32_t)(now_us - link->ctrl_pend_sent_us) >=
+		    link->cfg.retry_periods * rl_period_of(link)) {
+		if (link->ctrl_pend_retries < REMAPPR_LINK_CTRL_RETRY_MAX) {
+			link->ctrl_pend_retries++;
+			link->ctrl_pend_sent = false; /* re-send next owner slot */
+		} else {
+			link->ctrl_pend_len = 0U; /* give up; input un-gated */
+		}
+	}
+
 	/* At most one transmission per call (§15 slot discipline). The owner of
 	 * the slot we currently sit in gates the TX — see rl_in_owner_slot() for why
 	 * a "next slot starts exactly now" test cannot work on real hardware. */
@@ -339,8 +370,23 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			link->pend_sent_us = now_us;
 			acts |= REMAPPR_LINK_ACT_TX;
 		}
+	} else if (link->ctrl_pend_len > 0U && !link->ctrl_pend_sent) {
+		/* §6 relay reply: send in the input-owner slot so the dongle is
+		 * listening and HW-ACKs it (the ACK holds beacon supervision; an
+		 * off-slot send deafens the beacon and flaps the link). */
+		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
+			memcpy(out->tx, link->ctrl_pend, link->ctrl_pend_len);
+			out->tx_len = link->ctrl_pend_len;
+			out->tx_pipe = link->ctrl_pend_pipe;
+			out->tx_channel = rl_window_channel(link, epoch_now);
+			link->ctrl_pend_sent = true;
+			link->ctrl_pend_sent_us = now_us;
+			acts |= REMAPPR_LINK_ACT_TX;
+		}
 	} else if (link->state == REMAPPR_LINK_LINKED &&
-		   input_due(link, now_us)) {
+		   link->ctrl_pend_len == 0U && input_due(link, now_us)) {
+		/* Input yields while a §6 reply is in flight, so the ACK that
+		 * retires the reply (remappr_link_tx_acked) is unambiguously its. */
 		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
 			int r = tx_input(link, now_us, out);
 
@@ -415,6 +461,18 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 						       rl_period_of(link)
 				     : next_slot_local(link,
 						       REMAPPR_TDMA_CONTENTION,
+						       now_us, true);
+
+		at = earlier(now_us, at, t);
+	}
+
+	if (link->ctrl_pend_len > 0U) {
+		uint32_t t = link->ctrl_pend_sent
+				     ? link->ctrl_pend_sent_us +
+					       link->cfg.retry_periods *
+						       rl_period_of(link)
+				     : next_slot_local(link,
+						       rl_input_owner(link),
 						       now_us, true);
 
 		at = earlier(now_us, at, t);

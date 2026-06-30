@@ -111,6 +111,10 @@ struct remappr_link_out {
 /** Handshake retry default: re-send REQ after this many beacon periods
  *  without the expected response. */
 #define REMAPPR_LINK_RETRY_PERIODS_DEFAULT  10U
+/** §6 relay CTRL reply: re-sends (at the RETRY_PERIODS cadence) before the
+ *  staged reply is abandoned and input is un-gated. Bounds how long a lost
+ *  reply can hold the input slot; the host's relay round-trip times out too. */
+#define REMAPPR_LINK_CTRL_RETRY_MAX         3U
 /** Resume-failure re-arm default: after this many consecutive session-resume
  *  re-sends go unanswered WHILE synced (beacons heard but the dongle never
  *  completes our resume — it forgot us, or it is a replacement dongle), the node
@@ -198,6 +202,21 @@ struct remappr_link {
 	uint32_t pend_sent_us;
 	bool     pend_sent;
 
+	/* Pending §6 relay CTRL reply (§15). Sealed ONCE by remappr_link_send_ctrl,
+	 * then TXed from remappr_link_service in the input-owner slot — so the
+	 * dongle is listening and HW-ACKs it, and that ACK refreshes beacon
+	 * supervision (remappr_link_tx_acked). An off-slot send instead deafens a
+	 * beacon window without being heard, starving supervision until the link
+	 * flaps (the relayed-control HW symptom). Retried like the handshake pend;
+	 * input is held while one is in flight so the ACK that retires it is
+	 * unambiguously ours. */
+	uint8_t  ctrl_pend[REMAPPR_RADIO_PKT_MAX];
+	uint8_t  ctrl_pend_len;
+	uint8_t  ctrl_pend_pipe;
+	uint32_t ctrl_pend_sent_us;
+	bool     ctrl_pend_sent;
+	uint8_t  ctrl_pend_retries;
+
 	/* §17 re-pair: consecutive unanswered session-resumes while synced. Reset
 	 * on LINKED; trips remappr_link re-arm at cfg.resume_rearm_limit. */
 	uint16_t resume_fail;
@@ -281,9 +300,13 @@ int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
  * @p frame is a verbatim 0xE2 RUCP response frame (<= REMAPPR_RADIO_CTRL_MAX
  * bytes), the answer to a frame just delivered via REMAPPR_LINK_ACT_CTRL_RX.
  * Builds a CTRL report, seals it with the live session (role = DEVICE; the
- * dongle opens it with peer = DONGLE), and fills @p out. Requires a session
- * (LINKED). @return REMAPPR_LINK_ACT_TX (drain out.tx like any TX action), or a
- * negative err (no session / oversize / crypto).
+ * dongle opens it with peer = DONGLE), and STAGES it as the pending §6 relay
+ * reply. remappr_link_service then TXes it in the input-owner slot — where the
+ * dongle is listening and HW-ACKs it (the ACK holds beacon supervision, §15);
+ * an off-slot send would deafen the beacon and flap the link. Requires a
+ * session (LINKED) and no reply already in flight; @p out is untouched on
+ * success (the service loop owns the TX). @return REMAPPR_RP_OK (staged), or a
+ * negative err (no session / oversize / crypto / a reply still in flight).
  */
 int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 			   size_t len, uint32_t now_us,

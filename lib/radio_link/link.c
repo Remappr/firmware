@@ -23,6 +23,13 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 	if (link->state == s) {
 		return 0;
 	}
+	/* A staged §6 reply is sealed under the session that ends with this LINKED
+	 * window (supervision trip, rekey, dongle REVOKE, unpair). Drop it so a
+	 * re-established/re-keyed session never TXes a frame the dongle cannot open
+	 * — which would burn its §17 abuse budget and tear the link down. */
+	if (link->state == REMAPPR_LINK_LINKED) {
+		link->ctrl_pend_len = 0U;
+	}
 	link->state = s;
 	return REMAPPR_LINK_ACT_STATE;
 }
