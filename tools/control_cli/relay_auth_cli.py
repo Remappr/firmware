@@ -278,9 +278,29 @@ def cmd_unpair(dgl: Dongle, target: int):
     sys.exit(0 if ok else 1)
 
 
+def cmd_probe1(dgl: Dongle, target: int):
+    """ONE sealed §6.3 WBEGIN over the relay — NO retry, NO re-handshake. For
+    RTT-correlated diagnosis: the node's log buffer holds exactly one sealed
+    request→reply round-trip (drain RTT, run this, dump the up-buffer)."""
+    st, d = dgl.universal(NS_COMMON, CMD_INFO, target)
+    if st != ST_OK:
+        sys.exit(f"  relay baseline -> {ST_NAMES.get(st, st)}; aborting")
+    print(f"  relayed GET_DEVICE_INFO -> OK  fw {d[4]}.{d[5]}.{d[6]}")
+    s = Session()
+    s.handshake_over_relay(dgl, target)
+    print("  handshake OK — firing ONE sealed WBEGIN")
+    st, _ = dgl.sealed_relay(s.key, s.tx, target, NS_COMMON, CMD_WBEGIN, b"",
+                             reply_plain_len=RESP_HDR)
+    name = ST_NAMES.get(st, st)
+    ok = (st == ST_OK)
+    print(f"  sealed §6.3 WBEGIN over relay -> {name}  "
+          f"[{'PASS' if ok else 'FAIL (single attempt, no retry)'}]")
+    sys.exit(0 if ok else 1)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Remappr §19 handshake over the dongle relay")
-    ap.add_argument("cmd", choices=["list", "handshake", "prove", "unpair"])
+    ap.add_argument("cmd", choices=["list", "handshake", "prove", "unpair", "probe1"])
     ap.add_argument("--target", type=lambda x: int(x, 0), default=1,
                     help="node short_id behind the dongle (default 1)")
     args = ap.parse_args()
@@ -293,6 +313,8 @@ def main():
         cmd_prove(dgl, args.target)
     elif args.cmd == "unpair":
         cmd_unpair(dgl, args.target)
+    elif args.cmd == "probe1":
+        cmd_probe1(dgl, args.target)
 
 
 if __name__ == "__main__":
