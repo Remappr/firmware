@@ -175,6 +175,20 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		LOG_INF("Paired (pipe %u, proto v%u)", out->bond.link.pipe,
 			out->bond.version);
 	}
+	if (acts & REMAPPR_LINK_ACT_BOND_CLEAR) {
+		/* The core forgot its bond and re-armed (sustained resume failure while
+		 * synced, or a dongle REVOKE — §17 re-pair): drop the persisted bond and
+		 * the cross-thread snapshots so a reboot can't resurrect the stale bond.
+		 * The core is already UNPAIRED+want_pair and pairs fresh on the next
+		 * open window (same end state as EVT_UNPAIR, minus the API call). */
+		err = settings_delete(BOND_KEY);
+		if (err) {
+			LOG_WRN("Bond delete failed (%d)", err);
+		}
+		atomic_set(&self_short_id, 0);
+		atomic_set(&link_ready, 0);
+		LOG_INF("Bond cleared — re-armed for a fresh pair");
+	}
 	if (acts & REMAPPR_LINK_ACT_STATE) {
 		enum remappr_link_state s = remappr_link_state_get(&link);
 

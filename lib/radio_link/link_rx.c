@@ -132,6 +132,7 @@ static int rx_handshake(struct remappr_link *link, const uint8_t *payload,
 			return err;
 		}
 		rl_clear_handshake(link);
+		link->resume_fail = 0U; /* resume succeeded — reset §17 re-arm counter */
 
 		/* Push the current full keyboard state once linked — the
 		 * dongle starts from nothing after a resume (§15). */
@@ -193,6 +194,38 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 	return REMAPPR_LINK_ACT_CTRL_RX;
 }
 
+/* A sealed bond-REVOKE downlink (§17 re-pair fast-path): the dongle forgot us
+ * (host CLEAR/FORGET) and tells us to drop the bond + re-arm at once. Opened
+ * under the session (CTRL class) so a spoofed REVOKE fails the MIC and is
+ * ignored — only the real dongle can force a re-pair. */
+static int rx_revoke(struct remappr_link *link, const uint8_t *data, size_t len,
+		     const struct remappr_radio_view *v, uint32_t now_us)
+{
+	if (link->state != REMAPPR_LINK_LINKED || !link->session.established) {
+		return REMAPPR_RP_EINVAL; /* REVOKE before a session is up */
+	}
+	if (len > REMAPPR_RADIO_PKT_MAX) {
+		return REMAPPR_RP_ETOOLONG;
+	}
+
+	uint8_t buf[REMAPPR_RADIO_PKT_MAX];
+	bool drop = false;
+
+	memcpy(buf, data, len);
+	int err = remappr_session_open(&link->session, REMAPPR_SESSION_CTRL, buf,
+				       len, v, now_us / 1000U, &drop);
+
+	if (err != REMAPPR_RC_OK) {
+		/* Forged or replayed REVOKE: ignore, never unpair on an unverified one. */
+		return (err == REMAPPR_RC_EREPLAY) ? REMAPPR_RP_OK : err;
+	}
+
+	/* Authenticated: forget the bond and re-arm. The glue drops the persisted
+	 * bond on ACT_BOND_CLEAR; unpair() scrubs the session we just opened. */
+	remappr_link_unpair(link);
+	return REMAPPR_LINK_ACT_BOND_CLEAR;
+}
+
 int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
 		    uint32_t now_us, struct remappr_link_out *out)
 {
@@ -215,6 +248,9 @@ int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
 	 * frames relaying an app->node control request. */
 	if (v.report == REMAPPR_RADIO_REPORT_CTRL) {
 		return rx_ctrl(link, data, len, &v, now_us, out);
+	}
+	if (v.report == REMAPPR_RADIO_REPORT_REVOKE) {
+		return rx_revoke(link, data, len, &v, now_us);
 	}
 	if (v.report != REMAPPR_RADIO_REPORT_PAIR) {
 		return REMAPPR_RP_EBADTYPE;

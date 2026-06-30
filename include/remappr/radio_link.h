@@ -68,6 +68,11 @@ enum remappr_link_action {
 	 *  Deliver it to the control-protocol bridge; the sealed uplink reply goes
 	 *  back through remappr_link_send_ctrl(). */
 	REMAPPR_LINK_ACT_CTRL_RX    = 1u << 4,
+	/** The node forgot its bond and re-armed pairing (sustained resume failure
+	 *  while synced, §17 re-pair, or a dongle REVOKE). The glue must DELETE the
+	 *  persisted bond and clear the cached short-id; the core is already UNPAIRED
+	 *  + want_pair and will pair fresh on the next open window. */
+	REMAPPR_LINK_ACT_BOND_CLEAR = 1u << 5,
 };
 
 /** A stored bond: everything needed to come back after a reboot. */
@@ -106,6 +111,13 @@ struct remappr_link_out {
 /** Handshake retry default: re-send REQ after this many beacon periods
  *  without the expected response. */
 #define REMAPPR_LINK_RETRY_PERIODS_DEFAULT  10U
+/** Resume-failure re-arm default: after this many consecutive session-resume
+ *  re-sends go unanswered WHILE synced (beacons heard but the dongle never
+ *  completes our resume — it forgot us, or it is a replacement dongle), the node
+ *  forgets its bond and re-arms pairing. At the default 10-period retry cadence
+ *  (~80 ms) this is ~2.6 s of "dongle present but won't resume me" — long enough
+ *  not to trip on a transient flap, short enough for hands-off recovery. */
+#define REMAPPR_LINK_RESUME_REARM_DEFAULT   32U
 /*
  * §15 cold-scan dwell while unsynced: hold each candidate channel for at least
  * one full §16 hop cycle (REMAPPR_RADIO_HOP_MAX channels x
@@ -142,6 +154,9 @@ struct remappr_link_config {
 	uint32_t beacon_loss_us;       /**< 0 = default */
 	uint8_t  retry_periods;        /**< 0 = default */
 	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
+	/** Consecutive unanswered session-resumes (while synced) before the node
+	 *  forgets its bond and re-arms pairing (§17 re-pair). 0 = default. */
+	uint16_t resume_rearm_limit;
 };
 
 /* ---- link state --------------------------------------------------------------- */
@@ -182,6 +197,10 @@ struct remappr_link {
 	uint8_t  pend_pipe;
 	uint32_t pend_sent_us;
 	bool     pend_sent;
+
+	/* §17 re-pair: consecutive unanswered session-resumes while synced. Reset
+	 * on LINKED; trips remappr_link re-arm at cfg.resume_rearm_limit. */
+	uint16_t resume_fail;
 
 	/* Input state (§15 TX policy). */
 	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];

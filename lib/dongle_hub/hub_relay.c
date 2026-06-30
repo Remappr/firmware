@@ -185,6 +185,42 @@ int remappr_hub_tx_control(struct remappr_hub *hub, uint8_t pipe,
 	return REMAPPR_HUB_ACT_TX;
 }
 
+int remappr_hub_revoke(struct remappr_hub *hub, uint8_t pipe,
+		       struct remappr_hub_out *out)
+{
+	if (hub == NULL || out == NULL || !hub_pipe_valid(pipe)) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+
+	/* Only a live session can be sealed — an offline node can't be told, and
+	 * relies on its own resume-failure re-arm (§17) instead. */
+	if (!pp->bonded || !pp->session_up) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	memset(out, 0, sizeof(*out));
+
+	struct remappr_radio_view v;
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_REVOKE, 0, NULL, 0,
+				      out->tx, sizeof(out->tx), &v);
+
+	if (len < 0) {
+		return len;
+	}
+	/* Sealed (dongle direction) so a spoofed REVOKE fails the node's MIC. */
+	int rc = remappr_session_seal(&pp->session, REMAPPR_SESSION_CTRL, out->tx,
+				      (size_t)len, &v);
+
+	if (rc != REMAPPR_RC_OK) {
+		return rc;
+	}
+	out->tx_pipe = pipe;
+	out->tx_len = (uint8_t)len;
+	return REMAPPR_HUB_ACT_TX;
+}
+
 int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
 			    uint16_t target_node, uint8_t request_id,
 			    uint8_t ns, uint32_t now_ms)

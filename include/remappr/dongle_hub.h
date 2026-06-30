@@ -341,6 +341,19 @@ int remappr_hub_tx_control(struct remappr_hub *hub, uint8_t pipe,
 			   struct remappr_hub_out *out);
 
 /**
+ * Seal a bond-REVOKE notice toward @p pipe (§17 re-pair fast-path): tell an
+ * ONLINE node the dongle has forgotten it so it drops its bond and re-arms at
+ * once, rather than waiting for resume failures. Place it in @p out (drain
+ * out->tx like any TX action). Empty sealed payload — authenticated by the live
+ * session so a spoof can't force it. Call BEFORE unbonding the pipe (it needs
+ * the session). @return REMAPPR_HUB_ACT_TX, or REMAPPR_RP_EINVAL when the pipe
+ * has no live session (offline — the node re-arms via its own resume-failure
+ * fallback instead), or a negative crypto error.
+ */
+int remappr_hub_revoke(struct remappr_hub *hub, uint8_t pipe,
+		       struct remappr_hub_out *out);
+
+/**
  * Register an in-flight host->node request so its async reply can be matched.
  * Drops request_id 0xFF (fire-and-forget, never tabled). @return REMAPPR_RP_OK,
  * or REMAPPR_RP_ENOSPC when the table is full (caller synthesizes a host

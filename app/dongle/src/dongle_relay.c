@@ -234,6 +234,16 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 					REMAPPR_CTRL_ERR_ARG, NULL, 0);
 			return;
 		}
+		/* Tell the node it's been forgotten so it re-arms at once (§17 re-pair
+		 * fast-path) — sealed under the live session, queued BEFORE the unbond
+		 * tears that session down. An offline node yields EINVAL (no session)
+		 * and re-arms via its own resume-failure fallback instead. */
+		struct remappr_hub_out rout;
+
+		if (remappr_hub_revoke(&hub, (uint8_t)pipe, &rout) ==
+		    REMAPPR_HUB_ACT_TX) {
+			tx_queue_push(rout.tx, rout.tx_len);
+		}
 		(void)remappr_hub_unbond(&hub, (uint8_t)pipe);  /* in-RAM teardown */
 		(void)remappr_dongle_bonds_delete((uint8_t)pipe); /* persisted bond */
 		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
@@ -250,6 +260,14 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 
 		for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST;
 		     p++) {
+			/* Revoke each ONLINE node first (sealed, queued before its
+			 * session is torn down) so it re-arms at once; offline pipes
+			 * just unbond and re-pair via the node-side fallback. */
+			struct remappr_hub_out rout;
+
+			if (remappr_hub_revoke(&hub, p, &rout) == REMAPPR_HUB_ACT_TX) {
+				tx_queue_push(rout.tx, rout.tx_len);
+			}
 			if (remappr_hub_unbond(&hub, p) == REMAPPR_RP_OK) {
 				cleared++;
 			}

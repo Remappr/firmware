@@ -569,6 +569,41 @@ ZTEST(dongle_hub, test_distinct_ids_and_zero_id_no_reuse)
 	remappr_hub_reset(&hub);
 }
 
+/* §17 re-pair fast-path: remappr_hub_revoke seals a REVOKE only toward an ONLINE
+ * (session-up) node — an unbonded or not-yet-resumed pipe has no session to seal
+ * under and must be rejected (the node re-arms via its own fallback instead). */
+ZTEST(dongle_hub, test_revoke_requires_live_session)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Bonded but not yet resumed: no session -> cannot seal a REVOKE. */
+	zassert_equal(remappr_hub_revoke(&hub, pipe, &out), REMAPPR_RP_EINVAL,
+		      "revoke needs a live session");
+
+	/* After a resume the session is up -> a sealed REVOKE report is emitted. */
+	resume_session(&hub, &dev, pipe);
+	zassert_equal(remappr_hub_revoke(&hub, pipe, &out), REMAPPR_HUB_ACT_TX);
+	zassert_equal(out.tx_pipe, pipe);
+
+	struct remappr_radio_view v;
+
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v), REMAPPR_RP_OK);
+	zassert_equal(v.report, REMAPPR_RADIO_REPORT_REVOKE, "it is a REVOKE frame");
+
+	/* An unbonded pipe is rejected outright. */
+	zassert_equal(remappr_hub_revoke(&hub, 6, &out), REMAPPR_RP_EINVAL);
+
+	remappr_session_reset(&dev.session);
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}
+
 /* A dropped first PAIR_DONE must not strand the device: when it re-sends the
  * same CONFIRM after the window has shut, the hub replays the identical DONE
  * and does NOT store the bond a second time, while still refusing new REQs. */
