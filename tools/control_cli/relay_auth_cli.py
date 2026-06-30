@@ -47,6 +47,7 @@ DONGLE_LIST_NODES = 0x01
 CMD_INFO = 0x01
 CMD_ABEGIN, CMD_AFINISH = 0x60, 0x61
 CMD_WBEGIN = 0x10
+CMD_UNPAIR_RADIO = 0x18   # COMMON.UNPAIR_RADIO (P1 node re-pair); owner-SEAL|MUT
 ST_OK, ST_ERR_AUTH = 0, 8
 ST_NAMES = {0: "OK", 1: "ERR_CMD", 2: "ERR_ARG", 3: "ERR_STATE", 4: "ERR_STORAGE",
             5: "ERR_INVALID", 6: "ERR_VERSION", 7: "ERR_ACTIVATE", 8: "ERR_AUTH"}
@@ -248,9 +249,38 @@ def cmd_prove(dgl: Dongle, target: int):
     sys.exit("  FAIL: relay too lossy to land the sealed leg in 6 tries (link flap)")
 
 
+def cmd_unpair(dgl: Dongle, target: int):
+    """handshake-over-relay, then ONE sealed COMMON.UNPAIR_RADIO (0x18). Unlike
+    `prove` this does NOT re-handshake on ERR_STATE: if the verb already ran on
+    the node, its bond + §19 session are gone and a retry would just fail — we
+    want the raw first-attempt verdict to tell apart these two ERR_STATE causes:
+      - flap timeout (relay dropped the round-trip) vs
+      - the unpair tearing down the radio link BEFORE the sealed reply shipped.
+    Cross-check with `prove`: if WBEGIN succeeds but this times out, it's the
+    reply-leg race, not the flap."""
+    st, d = dgl.universal(NS_COMMON, CMD_INFO, target)
+    if st != ST_OK:
+        sys.exit(f"  relay baseline -> {ST_NAMES.get(st, st)}; aborting")
+    print(f"  relayed GET_DEVICE_INFO -> OK  fw {d[4]}.{d[5]}.{d[6]}")
+    s = Session()
+    s.handshake_over_relay(dgl, target)
+    st, _ = dgl.sealed_relay(s.key, s.tx, target, NS_COMMON, CMD_UNPAIR_RADIO, b"",
+                             reply_plain_len=RESP_HDR)
+    name = ST_NAMES.get(st, st)
+    ok = (st == ST_OK)
+    verdict = ("PASS: node forgot its bond + re-armed, sealed reply leg survived"
+               if ok else "FAIL")
+    print(f"  sealed §6.3 UNPAIR_RADIO over relay -> {name}  [{verdict}]")
+    if st == 3:
+        print("  NOTE ERR_STATE = relay round-trip timed out. If `prove` (WBEGIN) "
+              "passes but this times out → the unpair dropped the radio link "
+              "before the sealed reply could ship (reply-leg race → defer the unpair).")
+    sys.exit(0 if ok else 1)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Remappr §19 handshake over the dongle relay")
-    ap.add_argument("cmd", choices=["list", "handshake", "prove"])
+    ap.add_argument("cmd", choices=["list", "handshake", "prove", "unpair"])
     ap.add_argument("--target", type=lambda x: int(x, 0), default=1,
                     help="node short_id behind the dongle (default 1)")
     args = ap.parse_args()
@@ -261,6 +291,8 @@ def main():
         cmd_handshake(dgl, args.target)
     elif args.cmd == "prove":
         cmd_prove(dgl, args.target)
+    elif args.cmd == "unpair":
+        cmd_unpair(dgl, args.target)
 
 
 if __name__ == "__main__":
