@@ -411,12 +411,16 @@ def _decode_node_record(rec: bytes) -> dict:
 
 def _print_node(n: dict) -> None:
     batt = "?" if n["battery"] == 0xFF else f"{n['battery']}%"
+    # device_id_tail is all-zero for a legacy bond (pre-device-id node); a real id
+    # that stays constant across an unpair -> re-pair confirms pipe reuse worked.
+    dev_id = n["device_id_tail"]
     print(f"  short_id 0x{n['short_id']:04x}  pipe {n['pipe']}  "
           f"personality 0x{n['personality']:02x}  "
           f"{'online' if n['online'] else 'offline'}"
           f"{' bonded' if n['bonded'] else ''}"
           f"{' secured' if n['secured'] else ''}  "
-          f"hop={n['hop_count']} rssi={n['rssi']} batt={batt}")
+          f"hop={n['hop_count']} rssi={n['rssi']} batt={batt} "
+          f"dev_id={dev_id}")
 
 
 def cmd_list_nodes(ctrl: Control) -> None:

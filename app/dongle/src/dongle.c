@@ -282,17 +282,14 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 	}
 }
 
-/* LD1 link indicator: solid once any pipe has a live session, blinking while
- * the dongle is unlinked. Cheap enough to recompute each beacon. */
+/* LD1 link indicator: solid while any bonded node is radio-LIVE (§15 failsafe),
+ * blinking otherwise. Reads liveness, NOT session_up — the latter is deliberately
+ * kept across a failsafe flap (see hub_teardown_pipe_session) so it would leave
+ * the LED solid after a node goes silent/off. failsafe.alive matches the roster's
+ * "online" bit, so the LED now reflects reality. Cheap to recompute each beacon. */
 static void update_link_led(void)
 {
-	for (uint8_t i = 1; i <= REMAPPR_RADIO_MAX_DEVICES; i++) {
-		if (hub.pipe[i].session_up) {
-			remappr_dongle_led_link(true);
-			return;
-		}
-	}
-	remappr_dongle_led_link(false);
+	remappr_dongle_led_link(hub.failsafe.alive != 0U);
 }
 
 /* The RUCP §6 control relay (host_send_reply / serve_dongle_ns / relay_to_node

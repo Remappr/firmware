@@ -49,6 +49,7 @@ void remappr_pair_dev_reset(struct remappr_pair_dev *p)
 
 int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 			   uint16_t proto_min, uint16_t proto_max,
+			   const uint8_t *device_id,
 			   uint8_t *out, size_t out_cap)
 {
 	if (p == NULL || out == NULL) {
@@ -89,6 +90,12 @@ int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 	p->req[4] = (uint8_t)(proto_max >> 8);
 	p->req[5] = device_type;
 	memcpy(&p->req[6], pub, REMAPPR_PAIR_PUBKEY_LEN);
+	/* device_id tail (v2). NULL leaves it zero (memset above) = "unknown", so
+	 * the dongle cannot reuse a pipe and falls back to first-free allocation. */
+	if (device_id != NULL) {
+		memcpy(&p->req[6 + REMAPPR_PAIR_PUBKEY_LEN], device_id,
+		       REMAPPR_PAIR_DEVICE_ID_LEN);
+	}
 
 	memcpy(out, p->req, REMAPPR_PAIR_REQ_LEN);
 	p->state = REMAPPR_PAIR_DEV_WAIT_RSP;
@@ -218,7 +225,13 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 	if (p == NULL || link == NULL || req == NULL || out == NULL) {
 		return REMAPPR_RC_EINVAL;
 	}
-	if (req_len != REMAPPR_PAIR_REQ_LEN || req[0] != REMAPPR_PAIR_OP_REQ) {
+	/* Accept the v2 REQ (44 B, with device_id) and the pre-v2 REQ (38 B) for
+	 * back-compat: an older node still pairs against a new dongle, just without
+	 * the pipe-reuse identity. The transcript is hashed at the actual length so
+	 * both ends agree (see p->req_len below). */
+	if ((req_len != REMAPPR_PAIR_REQ_LEN &&
+	     req_len != REMAPPR_PAIR_REQ_LEN_LEGACY) ||
+	    req[0] != REMAPPR_PAIR_OP_REQ) {
 		return REMAPPR_RC_EBADOP;
 	}
 	if (!link_valid(link) || proto_min > proto_max || proto_min == 0U) {
@@ -265,7 +278,15 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 	p->version = version;
 	p->device_type = device_type;
 	p->link = *link;
-	memcpy(p->req, req, REMAPPR_PAIR_REQ_LEN);
+	p->req_len = (uint8_t)req_len;
+	memcpy(p->req, req, req_len);
+	/* v2 REQ carries the node's stable device_id tail; a legacy REQ does not, so
+	 * it stays all-zero (memset above) = "unknown" and never matches a stored
+	 * bond on re-pair. */
+	if (req_len == REMAPPR_PAIR_REQ_LEN) {
+		memcpy(p->device_id, &req[6 + REMAPPR_PAIR_PUBKEY_LEN],
+		       REMAPPR_PAIR_DEVICE_ID_LEN);
+	}
 
 	p->rsp[0] = REMAPPR_PAIR_OP_RSP;
 	p->rsp[1] = (uint8_t)(version & 0xFFU);
@@ -277,7 +298,7 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 
 	uint8_t transcript[RC_TRANSCRIPT_HASH_LEN];
 
-	if (rc_transcript_hash(p->req, REMAPPR_PAIR_REQ_LEN, p->rsp,
+	if (rc_transcript_hash(p->req, p->req_len, p->rsp,
 			       REMAPPR_PAIR_RSP_LEN,
 			       transcript) != REMAPPR_RC_OK ||
 	    rc_derive_ltk(p->ecdh_key, &p->req[6], transcript,
@@ -320,7 +341,7 @@ int remappr_pair_dgl_handle_confirm(struct remappr_pair_dgl *p,
 	uint8_t transcript[RC_TRANSCRIPT_HASH_LEN];
 	uint8_t expect[REMAPPR_PAIR_TAG_LEN];
 
-	if (rc_transcript_hash(p->req, REMAPPR_PAIR_REQ_LEN, p->rsp,
+	if (rc_transcript_hash(p->req, p->req_len, p->rsp,
 			       REMAPPR_PAIR_RSP_LEN,
 			       transcript) != REMAPPR_RC_OK ||
 	    confirm_tag(p->ltk, transcript, RC_INFO_CONFIRM_DEV,

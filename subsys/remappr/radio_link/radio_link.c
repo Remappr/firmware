@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
 
@@ -327,7 +328,7 @@ int remappr_radio_init(void)
 		return err;
 	}
 
-	const struct remappr_link_config cfg = {
+	struct remappr_link_config cfg = {
 		.device_type = REMAPPR_RADIO_DEV_KEYBOARD,
 		.proto_min = REMAPPR_RADIO_PROTO_VERSION,
 		.proto_max = REMAPPR_RADIO_PROTO_VERSION,
@@ -344,6 +345,19 @@ int remappr_radio_init(void)
 			.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
 		},
 	};
+
+	/* Stable identity for re-pair pipe reuse (§5.9 device_id_tail): the last 6
+	 * bytes of this radio MCU's SoC id — this MCU owns the bond (§14). devid is
+	 * zero-padded, so a short/failed read just yields a weaker (possibly all-0 =
+	 * "unknown") id; pairing still works, the dongle just can't reuse the pipe. */
+	uint8_t devid[8] = {0};
+	ssize_t got = hwinfo_get_device_id(devid, sizeof(devid));
+
+	if (got < (ssize_t)sizeof(devid)) {
+		LOG_WRN("Short device ID (%d) — re-pair reuse id may be weak", (int)got);
+	}
+	memcpy(cfg.device_id, &devid[sizeof(devid) - REMAPPR_PAIR_DEVICE_ID_LEN],
+	       REMAPPR_PAIR_DEVICE_ID_LEN);
 
 	memset(&link, 0, sizeof(link));
 	err = remappr_link_init(&link, &cfg, ctx.found ? &bond : NULL);

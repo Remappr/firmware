@@ -68,6 +68,10 @@ struct remappr_hub_bond {
 	uint8_t device_type;                   /**< enum remappr_radio_device_type */
 	uint8_t ltk[REMAPPR_RADIO_LTK_LEN];
 	uint16_t short_id;                     /**< node-bus short-id (RUCP §6); 0 = unassigned */
+	/** Stable node identity from the v2 PAIR_REQ (§5.9 device_id_tail). The hub
+	 *  matches it on re-pair to reuse this pipe instead of leaking a new one.
+	 *  All-zero = legacy/unknown bond (never matched). */
+	uint8_t device_id[REMAPPR_PAIR_DEVICE_ID_LEN];
 };
 
 /** Out-parameters for one hub call. Valid per the returned action bits. */
@@ -109,6 +113,7 @@ struct remappr_hub_pipe {
 	bool     bonded;
 	uint8_t  device_type;
 	uint16_t short_id;          /**< node-bus short-id for the RUCP relay (§6); 0 = unassigned */
+	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN]; /**< stable node identity (re-pair reuse); all-0 = unknown */
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
 	struct remappr_session session;
 	bool     session_up;

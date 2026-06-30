@@ -311,7 +311,9 @@ static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p
 			 (secured ? 0x04U : 0U));
 	p[5] = pp->hop_count;       /* 0 = directly behind the dongle */
 	p[6] = (uint8_t)pp->rssi;   /* i8 dBm, 0 = unknown */
-	memset(&p[7], 0, 6);        /* device_id_tail: 0 = not tracked (this phase) */
+	/* §5.9 device_id_tail: the node's stable identity from the v2 PAIR_REQ
+	 * (all-zero for a legacy bond that pre-dates it). */
+	memcpy(&p[7], pp->device_id, REMAPPR_PAIR_DEVICE_ID_LEN);
 	p[13] = pp->battery_soc;    /* 0..100, 0xFF = unknown */
 	return (int)REMAPPR_DONGLE_NS_NODE_REC;
 }
