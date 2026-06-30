@@ -230,7 +230,7 @@ def cmd_prove(dgl: Dongle, target: int):
     # retries via a fresh handshake — never resending a counter the node may
     # already have consumed (that would be a replay -> ERR_AUTH). Any non-
     # ERR_STATE sealed result is final (real verdict).
-    for attempt in range(1, 7):
+    for attempt in range(1, 26):
         s = Session()
         s.handshake_over_relay(dgl, target)
         # WRITE_CONFIG_BEGIN: OK ⇒ the relayed session key is accepted end-to-end
@@ -246,7 +246,8 @@ def cmd_prove(dgl: Dongle, target: int):
         print(f"  sealed §6.3 WRITE_CONFIG_BEGIN over relay -> {name}  "
               f"[{'PASS: sealed mutating verb authorized over the relay' if ok else 'FAIL'}]")
         sys.exit(0 if ok else 1)
-    sys.exit("  FAIL: relay too lossy to land the sealed leg in 6 tries (link flap)")
+    sys.exit("  FAIL: 25/25 sealed attempts ERR_STATE — reply leg never lands "
+             "(deterministic, not just lossy)")
 
 
 def cmd_unpair(dgl: Dongle, target: int):
