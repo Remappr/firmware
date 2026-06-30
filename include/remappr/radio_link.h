@@ -127,6 +127,11 @@ struct remappr_link_out {
 
 struct remappr_link_config {
 	uint8_t  device_type;          /**< enum remappr_radio_device_type */
+	/** Stable per-node identity sent in PAIR_REQ so the dongle reuses this
+	 *  node's pipe on a re-pair instead of leaking a fresh one. The glue fills
+	 *  it from hwinfo_get_device_id() (the radio MCU that owns the bond, §14).
+	 *  All-zero = "unknown": pairing still works, the dongle just cannot reuse. */
+	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN];
 	uint16_t proto_min;            /**< §36 version range we speak */
 	uint16_t proto_max;
 	/** TDMA grid — MUST match the dongle tier (e.g. tick_us 250 on the

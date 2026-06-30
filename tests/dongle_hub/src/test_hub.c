@@ -42,9 +42,15 @@ static void hub_init(struct remappr_hub *hub)
 		      REMAPPR_RP_OK);
 }
 
-/* Drive a full pairing through the hub's pipe 0. Returns the bonded pipe. */
-static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
-			   uint8_t device_type)
+/* Drive a full pairing through the hub's pipe 0, sending @p device_id in the
+ * v2 PAIR_REQ (NULL = none). Returns the pipe the bond actually landed on — for
+ * a fresh device that is the reserved free pipe; for a re-pairing device whose
+ * device_id already has a bond it is the REUSED pipe (so this helper does not
+ * assume bonded == reserved). The out-bond is captured into @p bond_out when
+ * non-NULL (lets a caller inspect the stored device_id). */
+static uint8_t pair_device_full(struct remappr_hub *hub, struct sim_dev *dev,
+				uint8_t device_type, const uint8_t *device_id,
+				struct remappr_hub_bond *bond_out)
 {
 	uint8_t payload[REMAPPR_RADIO_PAIR_MAX];
 	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
@@ -53,14 +59,14 @@ static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
 
 	memset(dev, 0, sizeof(*dev));
 
-	int pipe = remappr_hub_pair_window(hub, true);
+	int reserved = remappr_hub_pair_window(hub, true);
 
-	zassert_true(pipe >= REMAPPR_RADIO_PIPE_FIRST &&
-		     pipe <= REMAPPR_RADIO_PIPE_LAST);
+	zassert_true(reserved >= REMAPPR_RADIO_PIPE_FIRST &&
+		     reserved <= REMAPPR_RADIO_PIPE_LAST);
 
 	/* REQ -> hub answers RSP on pipe 0. */
-	int n = remappr_pair_dev_start(&dev->pair, device_type, 1, 1, payload,
-				       sizeof(payload));
+	int n = remappr_pair_dev_start(&dev->pair, device_type, 1, 1, device_id,
+				       payload, sizeof(payload));
 	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
 				      (size_t)n, pkt, sizeof(pkt), NULL);
 	int act = remappr_hub_rx(hub, REMAPPR_RADIO_PIPE_PAIRING, pkt,
@@ -81,13 +87,20 @@ static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
 	act = remappr_hub_rx(hub, REMAPPR_RADIO_PIPE_PAIRING, pkt, (size_t)len,
 			     0U, 0U, &out);
 	zassert_equal(act, REMAPPR_HUB_ACT_TX | REMAPPR_HUB_ACT_BOND_STORE);
-	zassert_equal(out.bond->pipe, (uint8_t)pipe);
+
+	uint8_t bonded = out.bond->pipe;
+
+	zassert_true(bonded >= REMAPPR_RADIO_PIPE_FIRST &&
+		     bonded <= REMAPPR_RADIO_PIPE_LAST);
 	zassert_equal(out.bond->device_type, device_type);
 	/* RUCP §6: the bond carries the relay short-id (pipe for direct bonds), so
 	 * the glue persists it and the host can address this node by short-id. */
-	zassert_equal(out.bond->short_id, (uint16_t)pipe, "short_id = pipe at bond");
-	zassert_equal(remappr_hub_short_id_to_pipe(hub, (uint16_t)pipe), pipe,
+	zassert_equal(out.bond->short_id, (uint16_t)bonded, "short_id = pipe at bond");
+	zassert_equal(remappr_hub_short_id_to_pipe(hub, (uint16_t)bonded), bonded,
 		      "short_id routes to its pipe right after pairing");
+	if (bond_out != NULL) {
+		*bond_out = *out.bond;
+	}
 
 	/* DONE -> device PAIRED with the same LTK the hub stored. */
 	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v),
@@ -97,11 +110,19 @@ static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
 						   v.payload_len),
 		      REMAPPR_RC_OK);
 	zassert_mem_equal(dev->pair.ltk, out.bond->ltk, REMAPPR_RADIO_LTK_LEN);
-	zassert_equal(dev->pair.link.pipe, (uint8_t)pipe);
+	zassert_equal(dev->pair.link.pipe, bonded);
 
 	/* One device per window (§17): it shut itself. */
 	zassert_false(hub->pair_window);
-	return (uint8_t)pipe;
+	return bonded;
+}
+
+/* Fresh device, no identity (NULL device_id): the common case used by most
+ * tests — always lands on the reserved free pipe. */
+static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
+			   uint8_t device_type)
+{
+	return pair_device_full(hub, dev, device_type, NULL, NULL);
 }
 
 /* Run the 2-packet session resume through the hub. */
@@ -433,7 +454,7 @@ ZTEST(dongle_hub, test_window_policy_and_unbond)
 	memset(&dev, 0, sizeof(dev));
 
 	int n = remappr_pair_dev_start(&dev.pair, REMAPPR_RADIO_DEV_KEYBOARD,
-				       1, 1, payload, sizeof(payload));
+				       1, 1, NULL, payload, sizeof(payload));
 	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
 				      (size_t)n, pkt, sizeof(pkt), NULL);
 
@@ -462,6 +483,92 @@ ZTEST(dongle_hub, test_window_policy_and_unbond)
 	remappr_hub_reset(&hub);
 }
 
+/* Durable re-pair: a node that re-pairs (same device_id) lands back on its
+ * EXISTING pipe instead of leaking a fresh one — the dongle recognises the id
+ * and reuses the bond. This is the fix for the pipe exhaustion seen on the bench
+ * (every unpair -> re-pair otherwise consumed a new pipe until the table filled). */
+ZTEST(dongle_hub, test_repair_reuses_pipe_by_device_id)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	const uint8_t id_a[REMAPPR_PAIR_DEVICE_ID_LEN] = {
+		0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+	};
+	struct remappr_hub_bond bond;
+
+	hub_init(&hub);
+
+	/* First pair: first free pipe; the bond records the node device_id. */
+	uint8_t first = pair_device_full(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD,
+					 id_a, &bond);
+
+	zassert_mem_equal(bond.device_id, id_a, REMAPPR_PAIR_DEVICE_ID_LEN,
+			  "bond carries the node device_id");
+
+	/* The roster surfaces the same id in device_id_tail (§5.9, bytes 7..12). */
+	uint8_t rec[REMAPPR_DONGLE_NS_NODE_REC];
+
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, first, rec,
+						      sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_mem_equal(&rec[7], id_a, REMAPPR_PAIR_DEVICE_ID_LEN,
+			  "device_id_tail populated from the stored bond");
+
+	/* Re-pair the SAME node (same id, fresh ephemeral keys — as after a reboot
+	 * or unpair). It must reuse the SAME pipe, not consume another. */
+	uint8_t again = pair_device_full(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD,
+					 id_a, NULL);
+
+	zassert_equal(again, first, "re-pair reuses the node's existing pipe");
+
+	/* Exactly one bond -> no pipe leak across the re-pair. */
+	uint8_t resp[8 * REMAPPR_DONGLE_NS_NODE_REC];
+
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC,
+		      "single bond survives the re-pair");
+
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* Distinct nodes keep distinct pipes; an unknown/zero id (a legacy node with no
+ * device_id) never matches, so it always takes a fresh pipe (the pre-fix leak
+ * persists only for nodes that cannot identify themselves — by construction). */
+ZTEST(dongle_hub, test_distinct_ids_and_zero_id_no_reuse)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev da, db, dc;
+	const uint8_t id_a[REMAPPR_PAIR_DEVICE_ID_LEN] = {1, 0, 0, 0, 0, 0};
+	const uint8_t id_b[REMAPPR_PAIR_DEVICE_ID_LEN] = {2, 0, 0, 0, 0, 0};
+
+	hub_init(&hub);
+
+	uint8_t pa = pair_device_full(&hub, &da, REMAPPR_RADIO_DEV_KEYBOARD, id_a,
+				      NULL);
+	uint8_t pb = pair_device_full(&hub, &db, REMAPPR_RADIO_DEV_KEYBOARD, id_b,
+				      NULL);
+
+	zassert_not_equal(pa, pb, "different device_ids -> different pipes");
+
+	/* No identity (NULL/zero id): must NOT match the other zero region, so each
+	 * pairing consumes a fresh pipe. */
+	uint8_t pz1 = pair_device(&hub, &dc, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t pz2 = pair_device(&hub, &dc, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_not_equal(pz1, pz2, "zero id never matches -> fresh pipe each time");
+
+	uint8_t resp[8 * REMAPPR_DONGLE_NS_NODE_REC];
+
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp)),
+		      4 * (int)REMAPPR_DONGLE_NS_NODE_REC, "four distinct bonds");
+
+	remappr_pair_dev_reset(&da.pair);
+	remappr_pair_dev_reset(&db.pair);
+	remappr_pair_dev_reset(&dc.pair);
+	remappr_hub_reset(&hub);
+}
+
 /* A dropped first PAIR_DONE must not strand the device: when it re-sends the
  * same CONFIRM after the window has shut, the hub replays the identical DONE
  * and does NOT store the bond a second time, while still refusing new REQs. */
@@ -484,7 +591,7 @@ ZTEST(dongle_hub, test_pair_done_replay_recovers_lost_done)
 
 	/* REQ -> RSP. */
 	int n = remappr_pair_dev_start(&dev.pair, REMAPPR_RADIO_DEV_KEYBOARD, 1,
-				       1, payload, sizeof(payload));
+				       1, NULL, payload, sizeof(payload));
 	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
 				      (size_t)n, pkt, sizeof(pkt), NULL);
 

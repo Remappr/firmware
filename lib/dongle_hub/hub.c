@@ -101,6 +101,7 @@ int remappr_hub_init(struct remappr_hub *hub,
 		pp->device_type = b->device_type;
 		pp->short_id = b->short_id; /* RUCP §6 relay address (0 = unassigned) */
 		memcpy(pp->ltk, b->ltk, REMAPPR_RADIO_LTK_LEN);
+		memcpy(pp->device_id, b->device_id, REMAPPR_PAIR_DEVICE_ID_LEN);
 	}
 
 	/* §6.4: zero-init left every ctrl_owner == 0 == REMAPPR_ORIGIN_USB (a valid

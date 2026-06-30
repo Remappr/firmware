@@ -12,6 +12,9 @@ config REMAPPR_RADIO_LINK_SVC
 	select FLASH if REMAPPR_RADIO_LOCAL
 	select FLASH_MAP if REMAPPR_RADIO_LOCAL
 	select NVS if REMAPPR_RADIO_LOCAL
+	# Stable per-node identity in PAIR_REQ (dongle re-pair pipe reuse): the
+	# glue reads hwinfo_get_device_id() on the bond-owning SoC.
+	select HWINFO if REMAPPR_RADIO_LOCAL
 	# SPI tier: framed link v2 to the coprocessor, which owns the core,
 	# crypto and bonds (§14). The main MCU only needs the bus + DATA_READY.
 	select REMAPPR_SPI_LINK if REMAPPR_RADIO_SPI
