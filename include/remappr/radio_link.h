@@ -121,9 +121,14 @@ struct remappr_link_out {
  *  window even when the node is beacon-deaf across its own reply burst. A CTRL
  *  downlink proves the dongle is alive on-channel, so this only EXTENDS a proven
  *  window; it is bounded (a dead dongle sends no more downlinks, so the grace
- *  lapses and beacon-loss trips as normal). Default 2x beacon-loss = one relay
- *  round-trip's worth of host gap. */
-#define REMAPPR_LINK_CTRL_GRACE_US_DEFAULT  256000U
+ *  lapses and beacon-loss trips as normal). Sized to outlast the SLOWEST verb the
+ *  node runs before it can stage its reply: WRITE_CONFIG_BEGIN erases a whole
+ *  config slot, and nRF5x NVMC erase STALLS THE CPU — a 32 KB slot is ~0.5-0.7 s
+ *  during which the radio services no beacons at all. A shorter grace lapses
+ *  mid-erase and the link flaps out from under the reply (the §6.3 sealed-relay
+ *  ERR_STATE hunted across M12: the erase, not RF, was the killer). 1.5 s covers
+ *  a 32 KB erase with margin; commit is an A/B pointer swap, so it stays fast. */
+#define REMAPPR_LINK_CTRL_GRACE_US_DEFAULT  1500000U
 /** Resume-failure re-arm default: after this many consecutive session-resume
  *  re-sends go unanswered WHILE synced (beacons heard but the dongle never
  *  completes our resume — it forgot us, or it is a replacement dongle), the node
