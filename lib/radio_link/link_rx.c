@@ -189,6 +189,26 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 	if (v->payload_len > sizeof(out->ctrl)) {
 		return REMAPPR_RP_ETOOLONG; /* cannot happen: CTRL cap == ctrl[] */
 	}
+	/* A decrypted downlink is as strong a liveness proof as a beacon: the dongle
+	 * sealed it under the live session and we heard it on-channel this instant.
+	 * Refresh supervision (as remappr_link_tx_acked does for an ACKed uplink) so a
+	 * control burst — during which the node is deaf to beacons in its own TX windows
+	 * and replies may go unACKed on a lossy link — cannot trip beacon-loss and flap
+	 * the link out of LINKED mid-exchange (a flap tears the session, so the reply
+	 * can no longer stage and the host sees a §6 relay timeout). */
+	link->last_beacon_us = now_us;
+
+	/* A fresh authenticated inbound request supersedes any reply still staged in
+	 * ctrl_pend. The §6 relay is synchronous request/response — the host sends the
+	 * next request only after it has received the prior reply or let its round-trip
+	 * time out — so a new request proves the prior reply's exchange is over. Retire
+	 * it: otherwise a prior reply whose HW-ACK was lost to a flaky link keeps
+	 * retrying (remappr_link_service) and head-of-line-blocks THIS request's reply
+	 * out of the single ctrl_pend slot — remappr_link_send_ctrl then refuses to
+	 * stage it (a reply already in flight) and the host sees a relay timeout. The
+	 * staged bytes are the ONLY casualty; the host already has them or gave up. */
+	link->ctrl_pend_len = 0U;
+	link->ctrl_pend_retries = 0U;
 	memcpy(out->ctrl, &buf[v->payload_off], v->payload_len);
 	out->ctrl_len = (uint8_t)v->payload_len;
 	return REMAPPR_LINK_ACT_CTRL_RX;
