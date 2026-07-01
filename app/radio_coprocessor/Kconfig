@@ -28,6 +28,16 @@ config REMAPPR_COPROC_CREDIT_PERIOD_MS
 	  How often the coprocessor refills the main MCU's send window.
 	  Compile-time only.
 
+config REMAPPR_COPROC_CTRL_POLL_MS
+	int "Inbound §6 control forward poll period (ms)"
+	default 5
+	help
+	  How often the coprocessor polls the local link core for a decrypted
+	  app->node control frame (RUCP §6) to forward up to the main MCU as an
+	  RX_FRAME. The queue has no notify hook, so this is a poll; control frames
+	  are rare, so a few ms of latency is invisible next to the RF round-trip.
+	  Compile-time only.
+
 config REMAPPR_COPROC_SPIS_STACK_SIZE
 	int "SPI-peripheral RX thread stack size (bytes)"
 	default 3072

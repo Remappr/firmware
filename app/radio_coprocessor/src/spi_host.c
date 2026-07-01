@@ -67,7 +67,10 @@ struct out_frame {
 	uint8_t type;
 	uint8_t flags;
 	uint8_t len;
-	uint8_t pl[8];
+	/* Sized for a relayed §6 control frame (RX_FRAME = REPORT_CTRL byte + up to
+	 * REMAPPR_RADIO_CTRL_MAX of 0xE2 frame); the status frames (credits, link
+	 * state, version, error) all fit comfortably below this. */
+	uint8_t pl[1 + REMAPPR_RADIO_CTRL_MAX];
 };
 
 K_MSGQ_DEFINE(out_q, sizeof(struct out_frame), 8, 4);
@@ -176,7 +179,16 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 		inject_input(f);
 		break;
 	case REMAPPR_SPI_LINK_SEND_CTRL:
-		LOG_DBG("SEND_CTRL (%u B) — not yet routed", f->len);
+		/* The main MCU's dispatched §6 reply (payload[0] = REPORT_CTRL,
+		 * payload[1..] = the plaintext 0xE2 frame). Hand it to the local link
+		 * core, which seals it and stages it in the input-owner slot back to
+		 * the dongle (RUCP §6 split-tier reply leg). */
+		if (f->len >= 2 && f->payload[0] == REMAPPR_RADIO_REPORT_CTRL) {
+			(void)remappr_radio_send_ctrl_reply(&f->payload[1],
+							    f->len - 1);
+		} else {
+			LOG_WRN("SEND_CTRL without a CTRL body (len %u)", f->len);
+		}
 		break;
 	case REMAPPR_SPI_LINK_PAIR_START:
 		(void)remappr_radio_pair(true);
@@ -310,6 +322,41 @@ static void status_thread_fn(void *a, void *b, void *c)
 K_THREAD_STACK_DEFINE(status_stack, 1536);
 static struct k_thread status_thread;
 
+/* ---- inbound control relay (radio -> main, RUCP §6 split tier) ------------------
+ * The local link core decrypts app->node CTRL frames off the radio session and
+ * stages them in its ctrl_rx_q; the coprocessor runs no control dispatcher, so
+ * we poll that queue and forward each frame up as RX_FRAME (payload[0] =
+ * REPORT_CTRL, payload[1..] = the plaintext 0xE2 frame). The main MCU dispatches
+ * it and returns the sealed reply as SEND_CTRL, which handle_rx feeds back into
+ * remappr_radio_send_ctrl_reply() to TX to the dongle. Poll (no notify hook on
+ * the queue); control frames are rare, so a few ms of latency is invisible next
+ * to the RF round-trip.
+ */
+static void ctrl_forward_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	uint8_t frame[REMAPPR_RADIO_CTRL_MAX];
+	uint8_t pl[1 + REMAPPR_RADIO_CTRL_MAX];
+
+	while (true) {
+		int n = remappr_radio_poll_ctrl(frame, sizeof(frame));
+
+		if (n <= 0) {
+			k_msleep(CONFIG_REMAPPR_COPROC_CTRL_POLL_MS);
+			continue;
+		}
+		pl[0] = REMAPPR_RADIO_REPORT_CTRL;
+		memcpy(&pl[1], frame, n);
+		enqueue(REMAPPR_SPI_LINK_RX_FRAME, 0, pl, (uint8_t)(1 + n));
+	}
+}
+
+K_THREAD_STACK_DEFINE(ctrl_fwd_stack, 1536);
+static struct k_thread ctrl_fwd_thread;
+
 /* ---- bring-up ------------------------------------------------------------------ */
 
 int remappr_coproc_spi_host_init(void)
@@ -338,6 +385,12 @@ int remappr_coproc_spi_host_init(void)
 			K_THREAD_STACK_SIZEOF(status_stack), status_thread_fn,
 			NULL, NULL, NULL, K_PRIO_PREEMPT(7), 0, K_NO_WAIT);
 	k_thread_name_set(&status_thread, "coproc_status");
+
+	k_thread_create(&ctrl_fwd_thread, ctrl_fwd_stack,
+			K_THREAD_STACK_SIZEOF(ctrl_fwd_stack),
+			ctrl_forward_thread_fn, NULL, NULL, NULL,
+			K_PRIO_PREEMPT(7), 0, K_NO_WAIT);
+	k_thread_name_set(&ctrl_fwd_thread, "coproc_ctrl_fwd");
 
 	LOG_INF("SPI host link up (2.4G personality)");
 	return 0;

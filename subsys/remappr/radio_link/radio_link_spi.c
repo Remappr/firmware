@@ -70,6 +70,17 @@ static struct gpio_callback data_ready_cb;
 /* Keyboard state, single-writer like hid/ble (caller thread owns it). */
 static struct remappr_kbd_state kbd_state;
 
+/* Inbound §6 control requests the coprocessor relayed off the radio session (an
+ * RX_FRAME carrying a REPORT_CTRL body): staged here for control_poll() to drain
+ * via remappr_radio_poll_ctrl(). Mirrors the LOCAL backend's ctrl_rx_q — the
+ * coprocessor opened the frame, the main MCU dispatches it and seals the reply
+ * back through remappr_radio_send_ctrl_reply(). */
+struct spi_ctrl_rx {
+	uint8_t len;
+	uint8_t data[REMAPPR_RADIO_CTRL_MAX];
+};
+K_MSGQ_DEFINE(ctrl_rx_q, sizeof(struct spi_ctrl_rx), 4, 4);
+
 /* ---- SPI transfer primitives ------------------------------------------------- */
 
 /* Send one frame to the coprocessor. Caller holds bus_lock. */
@@ -237,17 +248,26 @@ int remappr_radio_unpair(void)
 
 /* ---- control relay bridge (RUCP §6, split tier) -----------------------------
  * On this tier the coprocessor owns the link session, so it seals/opens the
- * CTRL frames: the reply leg ships the verbatim 0xE2 frame to the coprocessor as
- * a SEND_CTRL verb (same payload convention as SEND_INPUT — payload[0] = report
- * type, payload[1..] = the frame body). The inbound leg (a relayed request the
- * coprocessor surfaces as RX_FRAME) is not wired here yet — that delivery path is
- * part of the coprocessor 2.4 GHz personality (M7.5c) — so poll returns "none".
+ * CTRL frames. Both legs use the same payload convention as SEND_INPUT —
+ * payload[0] = report type (REPORT_CTRL), payload[1..] = the frame body:
+ *
+ *   inbound  a relayed request the coprocessor decrypted and surfaced as an
+ *            RX_FRAME (handle_frame) is staged in ctrl_rx_q; poll drains it.
+ *   reply    the dispatcher's 0xE2 response ships to the coprocessor as a
+ *            SEND_CTRL verb, which reseals + stages it back to the dongle.
  */
 int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap)
 {
-	ARG_UNUSED(buf);
-	ARG_UNUSED(cap);
-	return 0; /* M7.5c: RX_FRAME->CTRL surfacing over the SPI link not yet wired */
+	struct spi_ctrl_rx c;
+
+	if (buf == NULL || k_msgq_get(&ctrl_rx_q, &c, K_NO_WAIT) != 0) {
+		return 0;
+	}
+	if (c.len > cap) {
+		return -ENOMEM;
+	}
+	memcpy(buf, c.data, c.len);
+	return c.len;
 }
 
 int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
@@ -353,7 +373,28 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 	case REMAPPR_SPI_LINK_ERROR:
 		LOG_ERR("Coprocessor error %u", f->len ? f->payload[0] : 0);
 		break;
-	case REMAPPR_SPI_LINK_RX_FRAME:
+	case REMAPPR_SPI_LINK_RX_FRAME: {
+		/* A §6 control request the coprocessor decrypted off the radio
+		 * session and relayed up (payload[0] = REPORT_CTRL, payload[1..] =
+		 * the plaintext 0xE2 frame). Stage it for control_poll() to dispatch;
+		 * the sealed reply returns via remappr_radio_send_ctrl_reply(). */
+		struct spi_ctrl_rx c;
+
+		if (f->len < 2 || f->payload[0] != REMAPPR_RADIO_REPORT_CTRL) {
+			LOG_DBG("RX_FRAME without a CTRL body (len %u)", f->len);
+			break;
+		}
+		c.len = (uint8_t)(f->len - 1);
+		if (c.len > sizeof(c.data)) {
+			LOG_WRN("Relayed CTRL frame too large (%u B)", c.len);
+			break;
+		}
+		memcpy(c.data, &f->payload[1], c.len);
+		if (k_msgq_put(&ctrl_rx_q, &c, K_NO_WAIT) != 0) {
+			LOG_WRN("Control RX queue full, relayed frame dropped");
+		}
+		break;
+	}
 	case REMAPPR_SPI_LINK_RSSI_UPDATE:
 	case REMAPPR_SPI_LINK_CHANNEL_STATS:
 	case REMAPPR_SPI_LINK_DONGLE_CONN:
@@ -517,6 +558,7 @@ void remappr_radio_spi_test_reset(void)
 {
 	k_mutex_init(&bus_lock);
 	remappr_spi_link_credits_init(&credits);
+	k_msgq_purge(&ctrl_rx_q);
 	atomic_set(&link_ready, 0);
 	atomic_set(&link_negotiated, 0);
 	tx_seq = 0;

@@ -335,10 +335,44 @@ ZTEST(radio_link_spi_glue, test_self_short_id_unassigned)
 	zassert_equal(remappr_radio_self_short_id(), 0);
 }
 
-ZTEST(radio_link_spi_glue, test_poll_ctrl_yields_nothing)
+ZTEST(radio_link_spi_glue, test_poll_ctrl_empty_yields_nothing)
 {
 	uint8_t buf[REMAPPR_RADIO_CTRL_MAX];
 
-	/* RX_FRAME->CTRL surfacing is not wired on this tier yet (M7.5c). */
+	/* No relayed frame staged: a non-blocking poll returns 0 (not an error). */
+	zassert_equal(remappr_radio_poll_ctrl(buf, sizeof(buf)), 0);
+}
+
+ZTEST(radio_link_spi_glue, test_rx_frame_surfaces_relayed_ctrl)
+{
+	/* The coprocessor relays a decrypted §6 control request up as RX_FRAME with
+	 * a REPORT_CTRL body; poll_ctrl must surface the verbatim 0xE2 frame for the
+	 * dispatcher, then report empty once drained. */
+	const uint8_t frame[] = {0xE2, 0x11, 0x22, 0x33, 0x44, 0x55};
+	uint8_t pl[1 + sizeof(frame)];
+	uint8_t buf[REMAPPR_RADIO_CTRL_MAX];
+
+	pl[0] = REMAPPR_RADIO_REPORT_CTRL;
+	memcpy(&pl[1], frame, sizeof(frame));
+	dispatch(REMAPPR_SPI_LINK_RX_FRAME, pl, sizeof(pl));
+
+	int n = remappr_radio_poll_ctrl(buf, sizeof(buf));
+
+	zassert_equal(n, (int)sizeof(frame), "poll returned %d", n);
+	zassert_mem_equal(buf, frame, sizeof(frame), NULL);
+
+	/* Single-shot: the queue is empty again. */
+	zassert_equal(remappr_radio_poll_ctrl(buf, sizeof(buf)), 0);
+}
+
+ZTEST(radio_link_spi_glue, test_rx_frame_without_ctrl_body_ignored)
+{
+	uint8_t buf[REMAPPR_RADIO_CTRL_MAX];
+
+	/* An RX_FRAME whose report byte is not REPORT_CTRL surfaces nothing (the
+	 * tier carries only relayed control today). */
+	const uint8_t pl[] = {REMAPPR_RADIO_REPORT_KBD_STATE, 0x01, 0x02};
+
+	dispatch(REMAPPR_SPI_LINK_RX_FRAME, pl, sizeof(pl));
 	zassert_equal(remappr_radio_poll_ctrl(buf, sizeof(buf)), 0);
 }
