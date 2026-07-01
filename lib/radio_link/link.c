@@ -130,6 +130,9 @@ int remappr_link_init(struct remappr_link *link,
 	if (link->cfg.beacon_loss_us == 0U) {
 		link->cfg.beacon_loss_us = REMAPPR_LINK_BEACON_LOSS_US_DEFAULT;
 	}
+	if (link->cfg.ctrl_grace_us == 0U) {
+		link->cfg.ctrl_grace_us = REMAPPR_LINK_CTRL_GRACE_US_DEFAULT;
+	}
 	if (link->cfg.retry_periods == 0U) {
 		link->cfg.retry_periods = REMAPPR_LINK_RETRY_PERIODS_DEFAULT;
 	}

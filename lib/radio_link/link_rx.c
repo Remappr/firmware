@@ -197,6 +197,13 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 	 * the link out of LINKED mid-exchange (a flap tears the session, so the reply
 	 * can no longer stage and the host sees a §6 relay timeout). */
 	link->last_beacon_us = now_us;
+	/* Open the control-grace window: the node is about to run the verb and stage
+	 * a reply, all while beacon-deaf in its own TX slots. Holding the flap off for
+	 * cfg.ctrl_grace_us keeps the whole request->stage->TX->ACK round-trip inside
+	 * ONE LINKED window — the reply cannot fail to stage on a mid-exchange flap
+	 * (remappr_link_service supervision). Bounded: a dead dongle stops sending
+	 * downlinks, the grace lapses, and beacon-loss trips normally. */
+	link->last_ctrl_us = now_us;
 
 	/* A fresh authenticated inbound request supersedes any reply still staged in
 	 * ctrl_pend. The §6 relay is synchronous request/response — the host sends the

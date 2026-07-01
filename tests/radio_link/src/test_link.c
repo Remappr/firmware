@@ -1311,3 +1311,64 @@ ZTEST(radio_link, test_ctrl_downlink_holds_supervision)
 	}
 	air_teardown(&a);
 }
+
+/* The control-grace window: a SINGLE decrypted downlink holds beacon supervision
+ * for cfg.ctrl_grace_us — PAST the bare beacon-loss deadline — even with no reply
+ * staged and no further downlink. This is the fix for the sealed §6.3 relay verb
+ * (WBEGIN) failing on HW: the node receives the request, but the link flaps in
+ * the request->process->stage gap (the node is beacon-deaf across its own reply
+ * burst), so send_ctrl hits !LINKED and the reply never stages. The ctrl_pend
+ * hold cannot cover this — ctrl_pend_len is still 0 during that gap. The grace
+ * does. It stays BOUNDED: once it lapses with the dongle still silent, beacon
+ * loss trips as normal (dual-instrumented HW root-cause, 2026-07-01). */
+ZTEST(radio_link, test_ctrl_grace_holds_then_trips)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	/* One relayed request arrives (opens the grace), then the dongle goes silent
+	 * — no reply is staged, mirroring the FINISH->WBEGIN gap on HW. */
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, 7, 0, 0, 0, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+
+	struct remappr_link_out lout;
+
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+			     REMAPPR_LINK_ACT_CTRL_RX,
+		     "the downlink request is delivered");
+	zassert_equal(a.link.ctrl_pend_len, 0U,
+		      "no reply staged — the grace, not the ctrl_pend hold, must carry this");
+
+	a.beacons_jammed = true; /* dongle goes silent right after the request */
+
+	/* Past the bare beacon-loss deadline (16 periods) but within the grace
+	 * (256 ms = 32 periods) the link is HELD — pre-fix it flapped at 16 and a
+	 * reply staged in this window would have been refused (the HW ERR_STATE). */
+	air_run(&a, 20);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "one downlink must hold supervision through the control-grace window");
+
+	/* Bounded: with the dongle still silent past the grace, beacon-loss trips. */
+	uint32_t tripped_after = 0;
+
+	for (uint32_t p = 1; p <= 30U; p++) {
+		air_run(&a, 1);
+		if (remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
+			tripped_after = p;
+			break;
+		}
+	}
+	zassert_true(tripped_after != 0U,
+		     "the grace must lapse and beacon-loss must still trip a dead dongle");
+	air_teardown(&a);
+}

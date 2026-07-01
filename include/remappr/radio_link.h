@@ -115,6 +115,15 @@ struct remappr_link_out {
  *  staged reply is abandoned and input is un-gated. Bounds how long a lost
  *  reply can hold the input slot; the host's relay round-trip times out too. */
 #define REMAPPR_LINK_CTRL_RETRY_MAX         3U
+/** §6 relay control-grace: after a CTRL downlink is received (a relayed request
+ *  the node is about to answer) the beacon-loss flap is held off for this long,
+ *  so the whole request->process->stage->TX->ACK round-trip runs in one LINKED
+ *  window even when the node is beacon-deaf across its own reply burst. A CTRL
+ *  downlink proves the dongle is alive on-channel, so this only EXTENDS a proven
+ *  window; it is bounded (a dead dongle sends no more downlinks, so the grace
+ *  lapses and beacon-loss trips as normal). Default 2x beacon-loss = one relay
+ *  round-trip's worth of host gap. */
+#define REMAPPR_LINK_CTRL_GRACE_US_DEFAULT  256000U
 /** Resume-failure re-arm default: after this many consecutive session-resume
  *  re-sends go unanswered WHILE synced (beacons heard but the dongle never
  *  completes our resume — it forgot us, or it is a replacement dongle), the node
@@ -156,6 +165,7 @@ struct remappr_link_config {
 	/** Keyboard TX policy (zeroed members = §15 defaults). */
 	struct remappr_kbd_tx_config kbd_tx;
 	uint32_t beacon_loss_us;       /**< 0 = default */
+	uint32_t ctrl_grace_us;        /**< §6 relay flap-hold after a CTRL RX; 0 = default */
 	uint8_t  retry_periods;        /**< 0 = default */
 	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
 	/** Consecutive unanswered session-resumes (while synced) before the node
@@ -216,6 +226,11 @@ struct remappr_link {
 	uint32_t ctrl_pend_sent_us;
 	bool     ctrl_pend_sent;
 	uint8_t  ctrl_pend_retries;
+	/* Local time of the last §6 CTRL activity (a decrypted downlink request or a
+	 * staged reply). Beacon supervision is held off for cfg.ctrl_grace_us past it
+	 * so a relayed request->reply round-trip completes in one LINKED window even
+	 * across the node's own-TX-deaf reply burst (0 = no CTRL seen yet). */
+	uint32_t last_ctrl_us;
 
 	/* §17 re-pair: consecutive unanswered session-resumes while synced. Reset
 	 * on LINKED; trips remappr_link re-arm at cfg.resume_rearm_limit. */

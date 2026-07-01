@@ -52,6 +52,9 @@ int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 	link->ctrl_pend_sent = false;
 	link->ctrl_pend_sent_us = 0;
 	link->ctrl_pend_retries = 0;
+	/* Extend the control-grace window across the reply's TX/retry lifetime too, so
+	 * a supervision trip is held off from request-RX right through to the ACK. */
+	link->last_ctrl_us = now_us;
 	return REMAPPR_RP_OK;
 }
 
@@ -280,8 +283,21 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	 * abandoned (below), which clears ctrl_pend on the LOCAL clock — so a
 	 * genuinely dead dongle still trips on the next pass, just after the reply's
 	 * retry window. A received downlink or an ACKed reply refreshes
-	 * last_beacon_us, so a healthy link never reaches this hold. */
-	if (link->synced && link->ctrl_pend_len == 0U &&
+	 * last_beacon_us, so a healthy link never reaches this hold.
+	 *
+	 * Also held off for cfg.ctrl_grace_us after the last CTRL activity
+	 * (last_ctrl_us — a decrypted request or a staged reply): a relayed verb's
+	 * reply can fail to STAGE (send_ctrl -> !LINKED) if the link flaps in the
+	 * request->process->stage gap, BEFORE ctrl_pend_len goes non-zero — the
+	 * window the ctrl_pend_len hold above cannot see. The grace bridges it so the
+	 * whole round-trip runs in one LINKED window. Bounded (a dead dongle sends no
+	 * more downlinks and stages no replies, so the grace lapses and beacon-loss
+	 * trips normally); last_ctrl_us == 0 means no CTRL yet, so no hold at boot. */
+	bool ctrl_grace = link->last_ctrl_us != 0U &&
+			  (uint32_t)(now_us - link->last_ctrl_us) <
+				  link->cfg.ctrl_grace_us;
+
+	if (link->synced && link->ctrl_pend_len == 0U && !ctrl_grace &&
 	    (uint32_t)(now_us - link->last_beacon_us) >=
 		    link->cfg.beacon_loss_us) {
 		link->synced = false;
