@@ -165,7 +165,7 @@ class Dongle:
         rctr = struct.unpack("<I", env[:CTR])[0]
         nonce = bytes([DIR_D2H]) + struct.pack("<I", rctr) + b"\x00" * 8
         pt = AESCCM(key, tag_length=TAG).decrypt(
-            nonce, env[CTR:CTR + reply_plain_len + TAG], env[:CTR])
+            nonce, env[CTR:CTR + UCH_LEN + reply_plain_len + TAG], env[:CTR])
         # plaintext = UCH_resp(8) || inner resp(6 + data)
         _c, _s, st, _p, dl = struct.unpack("<BBBBH", pt[UCH_LEN:UCH_LEN + RESP_HDR])
         # A sealed reply decrypted -> the round-trip completed end-to-end,

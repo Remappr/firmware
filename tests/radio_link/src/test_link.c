@@ -1164,6 +1164,10 @@ ZTEST(radio_link, test_ctrl_reply_dropped_on_link_loss)
 
 	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
 
+	/* Pin an explicit 256 ms grace (see the production default's rationale):
+	 * otherwise the ~1.5 s flap-hold outlasts this test's retry-abandon window. */
+	a.link.cfg.ctrl_grace_us = 256000U;
+
 	const uint8_t rsp[] = {
 		0xE2, 2, 0x00, 0x80, 0x55, 0, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
 	};
@@ -1326,6 +1330,11 @@ ZTEST(radio_link, test_ctrl_grace_holds_then_trips)
 	struct air a;
 
 	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Pin an explicit 256 ms (32-period) grace: the production default is sized to
+	 * outlast a config-slot flash erase (~1.5 s), far beyond this test's period
+	 * budget. This test exercises the hold-then-trip logic, not that tuning. */
+	a.link.cfg.ctrl_grace_us = 256000U;
 
 	uint8_t pipe = a.dev_bond.link.pipe;
 
