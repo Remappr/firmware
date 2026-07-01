@@ -1183,3 +1183,112 @@ ZTEST(radio_link, test_ctrl_reply_dropped_on_link_loss)
 		      "the staged reply must be dropped when the link is lost");
 	air_teardown(&a);
 }
+
+/* §6 relay is synchronous request/response through ONE ctrl_pend slot. If a
+ * reply's HW-ACK is lost on a flaky link, the node keeps retrying it — and the
+ * NEXT request's reply must not be head-of-line-blocked behind that stale reply
+ * (remappr_link_send_ctrl refuses a second reply while one is in flight). A
+ * fresh authenticated inbound request retires the in-flight reply so THIS
+ * request's reply can stage. This was the HW-proven root cause of the sealed
+ * §6.3 relay verb (WBEGIN) deterministically timing out (ERR_STATE): its reply
+ * was generated fine but blocked behind the prior handshake reply whose ACK the
+ * lossy bench had dropped. */
+ZTEST(radio_link, test_new_request_supersedes_stale_ctrl_reply)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint16_t short_id = 7;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, short_id),
+		      REMAPPR_RP_OK);
+
+	/* Reply #1 staged, TXed once, but its ACK is eaten -> left in flight. */
+	const uint8_t rsp1[] = {
+		0xE2, 2, 0x00, 0x80, 0x11, (uint8_t)short_id, 0, 0, 0, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out o;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp1, sizeof(rsp1), a.now, &o),
+		      REMAPPR_RP_OK, "reply #1 staged");
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = true;
+	a.drop_uplink = true; /* eat reply #1's first TX -> no ACK -> stays in flight */
+	air_run(&a, 1);
+	zassert_true(a.link.ctrl_pend_len > 0U,
+		     "reply #1 is still in flight (unACKed, awaiting retry)");
+
+	/* A NEW request #2 arrives for this node while reply #1 is still pending. */
+	const uint8_t req2[] = {
+		0xE2, 2, 0x00, 0x00, 0x22, (uint8_t)short_id, 0, 0, 0, 0x04, 0x66, 0, 0,
+	};
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req2, sizeof(req2), &hout),
+		      REMAPPR_HUB_ACT_TX, "dongle sealed request #2");
+
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	zassert_true(lacts & REMAPPR_LINK_ACT_CTRL_RX, "request #2 delivered (%d)",
+		     lacts);
+	zassert_equal(a.link.ctrl_pend_len, 0U,
+		      "the fresh request #2 retires the stale in-flight reply #1");
+
+	/* Reply #2 now stages cleanly instead of being refused as "a reply in flight". */
+	const uint8_t rsp2[] = {
+		0xE2, 2, 0x00, 0x80, 0x22, (uint8_t)short_id, 0, 0, 0, 0x04, 0x66, 0, 0,
+	};
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp2, sizeof(rsp2), a.now, &lout),
+		      REMAPPR_RP_OK,
+		      "reply #2 stages — not head-of-line-blocked behind the stale reply");
+	air_teardown(&a);
+}
+
+/* A received CTRL downlink is proof the dongle is alive on-channel NOW, so it
+ * must refresh beacon supervision just like an ACKed uplink (remappr_link_tx_acked)
+ * does. Otherwise a control burst — during which the node is deaf to beacons in
+ * its own TX windows, and replies may go unACKed on a lossy link — trips
+ * beacon-loss and flaps the link out of LINKED mid-exchange, refusing to stage
+ * the reply (the sealed §6.3 relay verb's ERR_STATE, second failure mode behind
+ * the head-of-line block). Here beacons are jammed the whole time; only the
+ * relayed downlinks keep the link alive well past beacon_loss. */
+ZTEST(radio_link, test_ctrl_downlink_holds_supervision)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	a.beacons_jammed = true; /* deaf to beacons, as during an own-TX burst */
+
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, 7, 0, 0, 0, 0x04, 0x55, 0, 0,
+	};
+
+	/* 40 periods is 2.5x beacon_loss (16 periods): without the downlink refresh
+	 * supervision would have tripped long ago. */
+	for (uint32_t p = 0; p < 40U; p++) {
+		struct remappr_hub_out hout;
+
+		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+						     &hout),
+			      REMAPPR_HUB_ACT_TX);
+
+		struct remappr_link_out lout;
+
+		zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now,
+					     &lout) & REMAPPR_LINK_ACT_CTRL_RX,
+			     "downlink delivered (period %u)", p);
+		air_run(&a, 1);
+		zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+			      "downlink RX must hold supervision (period %u)", p);
+	}
+	air_teardown(&a);
+}
