@@ -1149,10 +1149,15 @@ ZTEST(radio_link, test_ctrl_reply_waits_for_owner_slot)
 	air_teardown(&a);
 }
 
-/* A staged reply is sealed under the live session; if the link leaves LINKED
- * (here: the dongle goes silent and beacon supervision trips) before the reply
- * is ACKed, it must be dropped — never re-sent under a re-keyed session the
- * dongle cannot open (that would burn its §17 abuse budget). */
+/* A staged reply is sealed under the live session and must never be re-sent
+ * under a re-keyed session the dongle cannot open (that would burn its §17 abuse
+ * budget). While the reply is in flight the beacon-loss flap is HELD OFF (so a
+ * lossy control burst gets its full retry window instead of flapping the link
+ * out from under the reply) — but that hold is BOUNDED by the 3-retry abandon:
+ * once the reply is given up the link is free to trip. Here the dongle goes
+ * fully silent (no beacons, no ACKs): the link rides LINKED through the retry
+ * window, then — reply abandoned — supervision trips and the reply is gone,
+ * never carried into the re-keyed session. */
 ZTEST(radio_link, test_ctrl_reply_dropped_on_link_loss)
 {
 	struct air a;
@@ -1169,18 +1174,32 @@ ZTEST(radio_link, test_ctrl_reply_dropped_on_link_loss)
 		      REMAPPR_RP_OK, "reply staged");
 	zassert_true(a.link.ctrl_pend_len > 0U, "reply is pending");
 
-	/* Dongle goes silent: no beacons, no ACKs -> supervision trips. */
+	/* Dongle goes silent: no beacons, no ACKs. */
 	a.beacons_jammed = true;
 
-	for (uint32_t p = 0; p < 20U &&
-			     remappr_link_state_get(&a.link) == REMAPPR_LINK_LINKED;
-	     p++) {
+	/* Well past the bare beacon-loss deadline (16 periods) the link is STILL
+	 * up: the in-flight reply holds supervision off so it keeps its retry
+	 * window (the pre-fix behavior would already have flapped and dropped it). */
+	air_run(&a, 20);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "an in-flight reply must hold the link through its retry window");
+	zassert_true(a.link.ctrl_pend_len > 0U, "reply still pending during the hold");
+
+	/* But the hold is bounded by the 3-retry abandon: once the reply is given
+	 * up, supervision is free to trip. It must, and the reply must be gone. */
+	uint32_t tripped_after = 0;
+
+	for (uint32_t p = 1; p <= 40U; p++) {
 		air_run(&a, 1);
+		if (remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
+			tripped_after = p;
+			break;
+		}
 	}
-	zassert_not_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
-			  "supervision must trip with the dongle gone");
+	zassert_true(tripped_after != 0U,
+		     "supervision must trip once the abandoned reply stops holding it");
 	zassert_equal(a.link.ctrl_pend_len, 0U,
-		      "the staged reply must be dropped when the link is lost");
+		      "the staged reply must be dropped, never re-sent under a re-key");
 	air_teardown(&a);
 }
 

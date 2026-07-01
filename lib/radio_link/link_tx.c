@@ -269,8 +269,19 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 
 	/* Beacon supervision (§15): silence -> back to the channel hunt.
 	 * The session is torn by re-establishment, not here — the dongle's
-	 * failsafe already released our keys. */
-	if (link->synced &&
+	 * failsafe already released our keys.
+	 *
+	 * Held off while a §6 relay reply is in flight (ctrl_pend_len > 0): during
+	 * a control burst the node is deaf to beacons in its own reply-TX windows,
+	 * so an un-ACKed reply on a lossy link would trip beacon-loss and flap the
+	 * link out of LINKED mid-exchange, dropping the sealed reply before it lands
+	 * (rl_set_state zeroes ctrl_pend on the LINKED exit — the §6.3 relay verb's
+	 * ERR_STATE). The hold is BOUNDED: after CTRL_RETRY_MAX resends the reply is
+	 * abandoned (below), which clears ctrl_pend on the LOCAL clock — so a
+	 * genuinely dead dongle still trips on the next pass, just after the reply's
+	 * retry window. A received downlink or an ACKed reply refreshes
+	 * last_beacon_us, so a healthy link never reaches this hold. */
+	if (link->synced && link->ctrl_pend_len == 0U &&
 	    (uint32_t)(now_us - link->last_beacon_us) >=
 		    link->cfg.beacon_loss_us) {
 		link->synced = false;
