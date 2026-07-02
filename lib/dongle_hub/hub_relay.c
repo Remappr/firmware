@@ -11,10 +11,18 @@
 
 #include <remappr/dongle_hub.h>
 #include <remappr/role.h>
+#include <remappr/node_election.h> /* enum remappr_node_role — master-bit assert */
 
 #include <string.h>
 
 #include "hub_internal.h"
+
+/* The §5.9 node-record master flag / GET_MASTER resolution key on the low byte of
+ * the node_role mask. Pin the header's literal mask to the real enum bits so the
+ * two never drift (dongle_hub.h keeps the literal to avoid pulling node_proto.h). */
+_Static_assert(REMAPPR_NODE_ROLE_MASTER_MASK ==
+		       (uint8_t)(REMAPPR_ROLE_STANDALONE_MAIN | REMAPPR_ROLE_CLUSTER_MAIN),
+	       "node-record master mask must match enum remappr_node_role MAIN bits");
 
 /* ---- §6.4 relay control-session ownership (defense-in-depth) --------------- */
 
@@ -130,6 +138,44 @@ int remappr_hub_node_set_link(struct remappr_hub *hub, uint8_t pipe,
 	hub->pipe[pipe].hop_count = hop_count;
 	hub->pipe[pipe].rssi = rssi;
 	return REMAPPR_RP_OK;
+}
+
+int remappr_hub_node_set_role(struct remappr_hub *hub, uint8_t pipe,
+			      uint8_t node_role)
+{
+	if (hub == NULL || !hub_pipe_valid(pipe) || !hub->pipe[pipe].bonded) {
+		return REMAPPR_RP_EINVAL;
+	}
+	hub->pipe[pipe].node_role = node_role;
+	return REMAPPR_RP_OK;
+}
+
+int remappr_hub_master_pipe(const struct remappr_hub *hub)
+{
+	if (hub == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+	/* Prefer a CLUSTER_MAIN (the elected master of a real multi-node cluster)
+	 * over a STANDALONE_MAIN (a single node that is trivially its own main), so
+	 * a mixed roster resolves to the meaningful master. Within a class the
+	 * lowest pipe wins (stable, arbitrary). */
+	int standalone = REMAPPR_RP_EINVAL;
+
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
+		if (!hub->pipe[p].bonded) {
+			continue;
+		}
+		uint8_t role = hub->pipe[p].node_role;
+
+		if ((role & (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN) != 0U) {
+			return (int)p;
+		}
+		if (standalone < 0 &&
+		    (role & (uint8_t)REMAPPR_ROLE_STANDALONE_MAIN) != 0U) {
+			standalone = (int)p;
+		}
+	}
+	return standalone;
 }
 
 int remappr_hub_short_id_to_pipe(const struct remappr_hub *hub, uint16_t short_id)
@@ -339,18 +385,24 @@ static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p
 	 * secured, because liveness gates it. */
 	bool online = (hub->failsafe.alive & (uint8_t)(1U << pipe)) != 0U;
 	bool secured = online && pp->session_up;
+	/* master = the node reported a MAIN election bit in its v3 PAIR_REQ (§5). A
+	 * v2/legacy node carries no role, so it never reads master. */
+	bool master = remappr_node_role_is_master(pp->node_role);
 
 	hub_wr16(&p[0], pp->short_id);
 	p[2] = pp->device_type; /* personality */
 	p[3] = pipe;
-	p[4] = (uint8_t)((online ? 0x01U : 0U) | (pp->bonded ? 0x02U : 0U) |
-			 (secured ? 0x04U : 0U));
+	p[4] = (uint8_t)((online ? REMAPPR_DONGLE_NODE_F_ONLINE : 0U) |
+			 (pp->bonded ? REMAPPR_DONGLE_NODE_F_BONDED : 0U) |
+			 (secured ? REMAPPR_DONGLE_NODE_F_SECURED : 0U) |
+			 (master ? REMAPPR_DONGLE_NODE_F_MASTER : 0U));
 	p[5] = pp->hop_count;       /* 0 = directly behind the dongle */
 	p[6] = (uint8_t)pp->rssi;   /* i8 dBm, 0 = unknown */
 	/* §5.9 device_id_tail: the node's stable identity from the v2 PAIR_REQ
 	 * (all-zero for a legacy bond that pre-dates it). */
 	memcpy(&p[7], pp->device_id, REMAPPR_PAIR_DEVICE_ID_LEN);
 	p[13] = pp->battery_soc;    /* 0..100, 0xFF = unknown */
+	p[14] = pp->node_role;      /* §5 election-role low byte, 0 = unknown */
 	return (int)REMAPPR_DONGLE_NS_NODE_REC;
 }
 
@@ -383,6 +435,20 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
 
 	if (pipe < 0) {
 		return REMAPPR_RP_EINVAL;
+	}
+	if (resp == NULL || resp_cap < REMAPPR_DONGLE_NS_NODE_REC) {
+		return REMAPPR_RP_EINVAL;
+	}
+	return ns_write_node(hub, (uint8_t)pipe, resp);
+}
+
+int remappr_dongle_ns_get_master(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap)
+{
+	int pipe = remappr_hub_master_pipe(hub);
+
+	if (pipe < 0) {
+		return REMAPPR_RP_EINVAL; /* no bonded node reports a MAIN role */
 	}
 	if (resp == NULL || resp_cap < REMAPPR_DONGLE_NS_NODE_REC) {
 		return REMAPPR_RP_EINVAL;

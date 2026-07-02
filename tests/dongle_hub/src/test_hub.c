@@ -27,6 +27,12 @@ static const struct remappr_hub_config hub_cfg = {
 	.addr_prefix = {0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
 };
 
+/* §5 election-role low bytes carried in the v3 PAIR_REQ (literals, mirror of
+ * enum remappr_node_role — the test avoids pulling node_election.h). */
+#define ROLE_STANDALONE_MAIN 0x01U
+#define ROLE_CLUSTER_MAIN    0x02U
+#define ROLE_SATELLITE       0x04U
+
 /* One simulated wireless device: its pairing FSM + session. */
 struct sim_dev {
 	struct remappr_pair_dev pair;
@@ -42,14 +48,16 @@ static void hub_init(struct remappr_hub *hub)
 		      REMAPPR_RP_OK);
 }
 
-/* Drive a full pairing through the hub's pipe 0, sending @p device_id in the
- * v2 PAIR_REQ (NULL = none). Returns the pipe the bond actually landed on — for
- * a fresh device that is the reserved free pipe; for a re-pairing device whose
- * device_id already has a bond it is the REUSED pipe (so this helper does not
- * assume bonded == reserved). The out-bond is captured into @p bond_out when
- * non-NULL (lets a caller inspect the stored device_id). */
+/* Drive a full pairing through the hub's pipe 0, sending @p device_id and
+ * @p node_role in the v3 PAIR_REQ (device_id NULL = none; node_role 0 = unknown).
+ * Returns the pipe the bond actually landed on — for a fresh device that is the
+ * reserved free pipe; for a re-pairing device whose device_id already has a bond
+ * it is the REUSED pipe (so this helper does not assume bonded == reserved). The
+ * out-bond is captured into @p bond_out when non-NULL (lets a caller inspect the
+ * stored device_id / node_role). */
 static uint8_t pair_device_full(struct remappr_hub *hub, struct sim_dev *dev,
 				uint8_t device_type, const uint8_t *device_id,
+				uint8_t node_role,
 				struct remappr_hub_bond *bond_out)
 {
 	uint8_t payload[REMAPPR_RADIO_PAIR_MAX];
@@ -66,7 +74,7 @@ static uint8_t pair_device_full(struct remappr_hub *hub, struct sim_dev *dev,
 
 	/* REQ -> hub answers RSP on pipe 0. */
 	int n = remappr_pair_dev_start(&dev->pair, device_type, 1, 1, device_id,
-				       payload, sizeof(payload));
+				       node_role, payload, sizeof(payload));
 	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
 				      (size_t)n, pkt, sizeof(pkt), NULL);
 	int act = remappr_hub_rx(hub, REMAPPR_RADIO_PIPE_PAIRING, pkt,
@@ -122,7 +130,7 @@ static uint8_t pair_device_full(struct remappr_hub *hub, struct sim_dev *dev,
 static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
 			   uint8_t device_type)
 {
-	return pair_device_full(hub, dev, device_type, NULL, NULL);
+	return pair_device_full(hub, dev, device_type, NULL, 0U, NULL);
 }
 
 /* Run the 2-packet session resume through the hub. */
@@ -454,7 +462,7 @@ ZTEST(dongle_hub, test_window_policy_and_unbond)
 	memset(&dev, 0, sizeof(dev));
 
 	int n = remappr_pair_dev_start(&dev.pair, REMAPPR_RADIO_DEV_KEYBOARD,
-				       1, 1, NULL, payload, sizeof(payload));
+				       1, 1, NULL, 0U, payload, sizeof(payload));
 	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
 				      (size_t)n, pkt, sizeof(pkt), NULL);
 
@@ -500,7 +508,7 @@ ZTEST(dongle_hub, test_repair_reuses_pipe_by_device_id)
 
 	/* First pair: first free pipe; the bond records the node device_id. */
 	uint8_t first = pair_device_full(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD,
-					 id_a, &bond);
+					 id_a, 0U, &bond);
 
 	zassert_mem_equal(bond.device_id, id_a, REMAPPR_PAIR_DEVICE_ID_LEN,
 			  "bond carries the node device_id");
@@ -517,7 +525,7 @@ ZTEST(dongle_hub, test_repair_reuses_pipe_by_device_id)
 	/* Re-pair the SAME node (same id, fresh ephemeral keys — as after a reboot
 	 * or unpair). It must reuse the SAME pipe, not consume another. */
 	uint8_t again = pair_device_full(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD,
-					 id_a, NULL);
+					 id_a, 0U, NULL);
 
 	zassert_equal(again, first, "re-pair reuses the node's existing pipe");
 
@@ -545,9 +553,9 @@ ZTEST(dongle_hub, test_distinct_ids_and_zero_id_no_reuse)
 	hub_init(&hub);
 
 	uint8_t pa = pair_device_full(&hub, &da, REMAPPR_RADIO_DEV_KEYBOARD, id_a,
-				      NULL);
+				      0U, NULL);
 	uint8_t pb = pair_device_full(&hub, &db, REMAPPR_RADIO_DEV_KEYBOARD, id_b,
-				      NULL);
+				      0U, NULL);
 
 	zassert_not_equal(pa, pb, "different device_ids -> different pipes");
 
@@ -566,6 +574,73 @@ ZTEST(dongle_hub, test_distinct_ids_and_zero_id_no_reuse)
 	remappr_pair_dev_reset(&da.pair);
 	remappr_pair_dev_reset(&db.pair);
 	remappr_pair_dev_reset(&dc.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* §5 master tracking: the node's election role rides the v3 PAIR_REQ into the
+ * bond, the roster marks the master (F_MASTER + node_role byte), and the dongle
+ * resolves which pipe is the master — preferring a CLUSTER_MAIN once a live
+ * handover (the setter) promotes one. */
+ZTEST(dongle_hub, test_master_role_tracking)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dm, ds;
+	const uint8_t id_m[REMAPPR_PAIR_DEVICE_ID_LEN] = {0xA1, 0, 0, 0, 0, 0};
+	const uint8_t id_s[REMAPPR_PAIR_DEVICE_ID_LEN] = {0xB2, 0, 0, 0, 0, 0};
+	struct remappr_hub_bond bond_m;
+	uint8_t rec[REMAPPR_DONGLE_NS_NODE_REC];
+
+	hub_init(&hub);
+
+	/* No bond yet -> no master. */
+	zassert_equal(remappr_hub_master_pipe(&hub), REMAPPR_RP_EINVAL,
+		      "no master before any node pairs");
+	zassert_true(remappr_dongle_ns_get_master(&hub, rec, sizeof(rec)) < 0,
+		     "GET_MASTER fails with no master");
+
+	/* Pair a standalone-main node (the master) and a satellite. The role rides
+	 * the v3 PAIR_REQ end-to-end into the stored bond. */
+	uint8_t pm = pair_device_full(&hub, &dm, REMAPPR_RADIO_DEV_KEYBOARD, id_m,
+				      ROLE_STANDALONE_MAIN, &bond_m);
+	uint8_t ps = pair_device_full(&hub, &ds, REMAPPR_RADIO_DEV_KEYBOARD, id_s,
+				      ROLE_SATELLITE, NULL);
+
+	zassert_equal(bond_m.node_role, ROLE_STANDALONE_MAIN,
+		      "role rode the PAIR_REQ into the bond");
+
+	/* The master's record: node_role byte set + F_MASTER flag. */
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, pm, rec, sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[14], ROLE_STANDALONE_MAIN, "record carries node_role");
+	zassert_true((rec[4] & REMAPPR_DONGLE_NODE_F_MASTER) != 0U,
+		     "master node flags F_MASTER");
+
+	/* The satellite's record: role present, but NOT flagged master. */
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, ps, rec, sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[14], ROLE_SATELLITE);
+	zassert_true((rec[4] & REMAPPR_DONGLE_NODE_F_MASTER) == 0U,
+		     "satellite is not the master");
+
+	/* The dongle resolves the master pipe; GET_MASTER returns its record. */
+	zassert_equal(remappr_hub_master_pipe(&hub), (int)pm);
+	zassert_equal(remappr_dongle_ns_get_master(&hub, rec, sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[3], pm, "GET_MASTER record is the master's pipe");
+
+	/* Live handover: promote the satellite to CLUSTER_MAIN via the setter. A
+	 * CLUSTER_MAIN outranks a STANDALONE_MAIN, so the master moves to it. */
+	zassert_equal(remappr_hub_node_set_role(&hub, ps, ROLE_CLUSTER_MAIN),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_master_pipe(&hub), (int)ps,
+		      "CLUSTER_MAIN outranks STANDALONE_MAIN");
+
+	/* The setter rejects a bad/unbonded pipe (pipe 0 is the pairing pipe). */
+	zassert_equal(remappr_hub_node_set_role(&hub, 0U, ROLE_CLUSTER_MAIN),
+		      REMAPPR_RP_EINVAL);
+
+	remappr_pair_dev_reset(&dm.pair);
+	remappr_pair_dev_reset(&ds.pair);
 	remappr_hub_reset(&hub);
 }
 
@@ -626,7 +701,7 @@ ZTEST(dongle_hub, test_pair_done_replay_recovers_lost_done)
 
 	/* REQ -> RSP. */
 	int n = remappr_pair_dev_start(&dev.pair, REMAPPR_RADIO_DEV_KEYBOARD, 1,
-				       1, NULL, payload, sizeof(payload));
+				       1, NULL, 0U, payload, sizeof(payload));
 	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
 				      (size_t)n, pkt, sizeof(pkt), NULL);
 

@@ -16,6 +16,7 @@
 #include <remappr/radio.h>
 #include <remappr/radio_link.h>
 #include <remappr/hid_report.h>
+#include <remappr/node_election.h> /* enum remappr_node_role — PAIR_REQ role seed */
 
 #include <remappr/radio_phy.h>
 
@@ -348,6 +349,12 @@ int remappr_radio_init(void)
 
 	struct remappr_link_config cfg = {
 		.device_type = REMAPPR_RADIO_DEV_KEYBOARD,
+		/* §5 role seed reported to the dongle in the v3 PAIR_REQ: a fresh node
+		 * is its own STANDALONE_MAIN (+ USB_OUTPUT), matching role_mgr's
+		 * REMAPPR_ROLE_NODE seed — so the dongle sees this node as the master
+		 * until a node-bus election (P7) says otherwise. */
+		.node_role = (uint8_t)(REMAPPR_ROLE_STANDALONE_MAIN |
+				       REMAPPR_ROLE_USB_OUTPUT),
 		.proto_min = REMAPPR_RADIO_PROTO_VERSION,
 		.proto_max = REMAPPR_RADIO_PROTO_VERSION,
 		/* LOCAL backend = 2 Mbps-class radio: 250 µs ticks (§15 4 kHz tick

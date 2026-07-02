@@ -167,6 +167,10 @@ int hub_rx_pairing_pipe(struct remappr_hub *hub, const uint8_t *payload,
 		pp->bonded = true;
 		pp->battery_soc = 0xFFU; /* unknown until the node reports (§5.9) */
 		pp->device_type = hub->pairing.device_type;
+		/* §5 topology role from the v3 PAIR_REQ (0 = unknown for a v2/legacy
+		 * node). Marks whether this node is the master; refreshed live by a
+		 * node-bus handover via remappr_hub_node_set_role() (P7). */
+		pp->node_role = hub->pairing.node_role;
 		memcpy(pp->device_id, hub->pairing.device_id,
 		       REMAPPR_PAIR_DEVICE_ID_LEN);
 		/* Assign the RUCP §6 relay short-id at bond time. For a node bonded
@@ -178,6 +182,7 @@ int hub_rx_pairing_pipe(struct remappr_hub *hub, const uint8_t *payload,
 
 		hub->bond_out.pipe = hub->pair_pipe;
 		hub->bond_out.device_type = pp->device_type;
+		hub->bond_out.node_role = pp->node_role;
 		hub->bond_out.short_id = pp->short_id;
 		memcpy(hub->bond_out.ltk, pp->ltk, REMAPPR_RADIO_LTK_LEN);
 		memcpy(hub->bond_out.device_id, pp->device_id,

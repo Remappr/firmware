@@ -38,6 +38,7 @@ LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
 #define DONGLE_VERB_OPEN_PAIR_WINDOW 0x03 /* arg[0]: 1 open (default) / 0 close  */
 #define DONGLE_VERB_FORGET_NODE      0x04 /* arg: u16 short_id — unbond a node   */
 #define DONGLE_VERB_CLEAR_ALL_BONDS  0x05 /* no arg — wipe the whole bond table  */
+#define DONGLE_VERB_GET_MASTER       0x06 /* no arg — node record of the master  */
 
 /* Inner response area in one 64-byte host report: [0xE2][UCH:8][resp hdr:6][data]. */
 #define HOST_DATA_CAP                                                          \
@@ -196,6 +197,18 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 		dn = remappr_dongle_ns_get_node_info(
 			&hub, (uint16_t)arg[0] | ((uint16_t)arg[1] << 8), data,
 			sizeof(data));
+		break;
+	case DONGLE_VERB_GET_MASTER:
+		/* §5.9: the node record of the current topology master (a node whose
+		 * v3 PAIR_REQ reported a MAIN election bit). No master bonded yet (or
+		 * only v2/legacy nodes that carry no role) → ERR_STATE, distinct from a
+		 * malformed request. */
+		dn = remappr_dongle_ns_get_master(&hub, data, sizeof(data));
+		if (dn < 0) {
+			host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+					REMAPPR_CTRL_ERR_STATE, NULL, 0);
+			return;
+		}
 		break;
 	/* OPEN_PAIR_WINDOW / FORGET_NODE mutate the dongle's pairing + bond table.
 	 * The dongle holds NO §19 auth session of its own (the host connects to it

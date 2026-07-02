@@ -86,7 +86,8 @@ int rl_issue_handshake(struct remappr_link *link)
 		n = remappr_pair_dev_start(&link->pair, link->cfg.device_type,
 					   link->cfg.proto_min,
 					   link->cfg.proto_max,
-					   link->cfg.device_id, payload,
+					   link->cfg.device_id,
+					   link->cfg.node_role, payload,
 					   sizeof(payload));
 		return rl_queue_handshake(link, REMAPPR_RADIO_PIPE_PAIRING,
 				       payload, n);

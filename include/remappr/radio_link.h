@@ -106,8 +106,14 @@ struct remappr_link_out {
 
 /* ---- configuration ----------------------------------------------------------- */
 
-/** Beacon-loss default: 16 of the 8 ms periods (§15 supervision). */
-#define REMAPPR_LINK_BEACON_LOSS_US_DEFAULT 128000U
+/** Beacon-loss default: 75 of the 8 ms periods = 600 ms (§15 supervision).
+ *  Sized to ride out the brief §16 hop-rendezvous beacon gaps a receiver hits
+ *  every few seconds (measured ~230-330 ms on the split-tier bench). Tripping
+ *  SEARCHING on one of those tears the crypto session and drops any in-flight §6
+ *  relay reply → the dongle §10-times-out (ERR_STATE), so a multi-round-trip
+ *  read like GET_KEY_LAYOUT never completes over the relay. 600 ms rides the gap
+ *  yet stays under the 1 s relay timeout, so real link loss is still caught. */
+#define REMAPPR_LINK_BEACON_LOSS_US_DEFAULT 600000U
 /** Handshake retry default: re-send REQ after this many beacon periods
  *  without the expected response. */
 #define REMAPPR_LINK_RETRY_PERIODS_DEFAULT  10U
@@ -157,6 +163,11 @@ struct remappr_link_out {
 
 struct remappr_link_config {
 	uint8_t  device_type;          /**< enum remappr_radio_device_type */
+	/** §5 topology role sent in the v3 PAIR_REQ (low byte of enum
+	 *  remappr_node_role) so the dongle knows which node is the master. The glue
+	 *  seeds it from the resolved role (a fresh node is its own STANDALONE_MAIN);
+	 *  0 = unknown. A live node-bus handover (P7) can re-issue pairing to update. */
+	uint8_t  node_role;
 	/** Stable per-node identity sent in PAIR_REQ so the dongle reuses this
 	 *  node's pipe on a re-pair instead of leaking a fresh one. The glue fills
 	 *  it from hwinfo_get_device_id() (the radio MCU that owns the bond, §14).
