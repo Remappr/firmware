@@ -214,8 +214,7 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 	 * out of the single ctrl_pend slot — remappr_link_send_ctrl then refuses to
 	 * stage it (a reply already in flight) and the host sees a relay timeout. The
 	 * staged bytes are the ONLY casualty; the host already has them or gave up. */
-	link->ctrl_pend_len = 0U;
-	link->ctrl_pend_retries = 0U;
+	rl_ctrl_clear(link);
 	memcpy(out->ctrl, &buf[v->payload_off], v->payload_len);
 	out->ctrl_len = (uint8_t)v->payload_len;
 	return REMAPPR_LINK_ACT_CTRL_RX;

@@ -16,10 +16,14 @@ config REMAPPR_COPROC_CREDIT_INPUT_WINDOW
 
 config REMAPPR_COPROC_CREDIT_CTRL_WINDOW
 	int "SPI-link CTRL credit window (frames per period)"
-	default 2
+	default 8
 	help
-	  How many CTRL-class frames per credit period. Control is rare and never
-	  dropped. Compile-time only.
+	  How many CTRL-class frames the main MCU may send per credit period. A §9.2
+	  reply FRAG chain (e.g. a whole-matrix GET_KEY_LAYOUT) is emitted as several
+	  back-to-back SEND_CTRL frames, so the window must cover a full chain or the
+	  main MCU stalls mid-reply (EAGAIN) — keep this >= the radio reply FIFO depth
+	  (REMAPPR_LINK_CTRL_FIFO_DEPTH) and the largest per-dispatch fragment count.
+	  Control is otherwise rare and never dropped. Compile-time only.
 
 config REMAPPR_COPROC_CREDIT_PERIOD_MS
 	int "SPI-link credit refill period (ms)"

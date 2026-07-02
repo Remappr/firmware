@@ -46,6 +46,7 @@ static const struct remappr_hub_config hub_cfg = {
 /* ---- air model -------------------------------------------------------------- */
 
 #define DOWNLINK_DEPTH 4
+#define CTRL_LOG_DEPTH 12 /* room for a full §9.2 reply chain + margin */
 
 struct air {
 	struct remappr_hub hub;
@@ -99,6 +100,10 @@ struct air {
 	uint8_t  last_ctrl[REMAPPR_RADIO_CTRL_MAX];
 	uint8_t  last_ctrl_len;
 	uint32_t ctrl_reports;
+	/* Ordered log of every CTRL reply the hub decoded, so a §9.2 FRAG chain can
+	 * be checked for in-order arrival (not just the last frame). */
+	uint8_t  ctrl_log[CTRL_LOG_DEPTH][REMAPPR_RADIO_CTRL_MAX];
+	uint8_t  ctrl_log_len[CTRL_LOG_DEPTH];
 };
 
 static void capture_hub(struct air *a, int acts,
@@ -122,6 +127,11 @@ static void capture_hub(struct air *a, int acts,
 		a->system_reports++;
 	}
 	if (acts & REMAPPR_HUB_ACT_CTRL_RX) {
+		if (a->ctrl_reports < CTRL_LOG_DEPTH) {
+			memcpy(a->ctrl_log[a->ctrl_reports], out->ctrl,
+			       out->ctrl_len);
+			a->ctrl_log_len[a->ctrl_reports] = out->ctrl_len;
+		}
 		memcpy(a->last_ctrl, out->ctrl, out->ctrl_len);
 		a->last_ctrl_len = out->ctrl_len;
 		a->ctrl_reports++;
@@ -1272,6 +1282,66 @@ ZTEST(radio_link, test_new_request_supersedes_stale_ctrl_reply)
 	zassert_equal(remappr_link_send_ctrl(&a.link, rsp2, sizeof(rsp2), a.now, &lout),
 		      REMAPPR_RP_OK,
 		      "reply #2 stages — not head-of-line-blocked behind the stale reply");
+	air_teardown(&a);
+}
+
+/* A relayed reply too large for one on-air frame is staged as a §9.2 FRAG chain:
+ * remappr_link_send_ctrl seals the FIRST fragment into the in-flight ctrl_pend
+ * head and APPENDS the rest into the ctrl_q ring, which the service loop streams
+ * one-per-owner-slot, promoting the next as each ACKs. All N fragments must reach
+ * the hub IN ORDER in a single burst — the win that turns an N-round-trip
+ * GET_KEY_LAYOUT (each round-trip a full app->dongle->node->dongle->app leg) into
+ * one node-driven burst, so a behind-dongle read is as fast as direct USB. */
+ZTEST(radio_link, test_ctrl_reply_frag_chain_streams_in_order)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	a.tx_deaf_model = true; /* realistic: every reply TX deafens the next beacon */
+	a.ack_uplink = true;    /* in-slot uplinks are HW-ACKed -> promote the next */
+
+	/* Stage a 5-fragment chain (a ~15-key layout fragments into ~5 frames). Each
+	 * fragment is a distinct 0xE2 frame; the link core treats the payload as
+	 * opaque, so a marker byte suffices to prove order. */
+	enum { NFRAG = 5 };
+
+	for (uint8_t i = 0; i < NFRAG; i++) {
+		const uint8_t frag[13] = {
+			0xE2, 2, 0x00, 0x80, 0x60, 7, 0, 0, 0, 0x43, i, 0, 0,
+		};
+		struct remappr_link_out o;
+
+		zassert_equal(remappr_link_send_ctrl(&a.link, frag, sizeof(frag),
+						     a.now, &o),
+			      REMAPPR_RP_OK, "fragment %u staged", i);
+	}
+	zassert_equal(a.link.ctrl_q_count, NFRAG - 1,
+		      "head holds frag 0; the ring holds the other %d", NFRAG - 1);
+
+	/* Drain: the whole chain must stream out (and hold LINKED) within a few
+	 * periods — several owner slots per period, one fragment each. */
+	for (uint32_t p = 0; p < 24U && a.ctrl_reports < NFRAG; p++) {
+		air_run(&a, 1);
+		zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+			      "the FRAG burst must hold LINKED (period %u)", p);
+	}
+
+	zassert_equal(a.ctrl_reports, (uint32_t)NFRAG,
+		      "all %d fragments reached the hub", NFRAG);
+	zassert_equal(a.link.ctrl_pend_len, 0U, "chain fully drained (head empty)");
+	zassert_equal(a.link.ctrl_q_count, 0U, "ring empty");
+
+	/* Every fragment arrived, in the order it was staged. */
+	for (uint8_t i = 0; i < NFRAG; i++) {
+		zassert_equal(a.ctrl_log_len[i], 13U, "fragment %u length", i);
+		zassert_equal(a.ctrl_log[i][10], i,
+			      "fragment %u arrived out of order", i);
+	}
 	air_teardown(&a);
 }
 

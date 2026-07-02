@@ -326,6 +326,14 @@ int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
 
 	uint16_t target_node = hub->pipe[pipe].short_id;
 	uint8_t request_id = frame[REMAPPR_HUB_F_REQUEST_ID];
+	/* A §9.2 FRAG chain shares ONE request_id across all its frames. Keep the
+	 * pending entry alive while more fragments follow (FRAG_MORE set), so EVERY
+	 * frame of the chain routes home, and retire it only on the final frame (or a
+	 * single-frame reply, which carries no FRAG_MORE). Retiring on the first frame
+	 * — the old behavior — dropped fragments 2..N as "unsolicited": the reason a
+	 * relayed multi-frame read (GET_KEY_LAYOUT) never completed over the dongle. */
+	bool more = (frame[REMAPPR_HUB_F_FLAGS] &
+		     REMAPPR_HUB_UCH_FLAG_FRAG_MORE) != 0U;
 
 	if (target_node == 0U) {
 		return REMAPPR_RP_EINVAL;
@@ -338,7 +346,9 @@ int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
 			if (out_origin != NULL) {
 				*out_origin = e->origin;
 			}
-			e->in_use = false;
+			if (!more) {
+				e->in_use = false; /* last/only frame retires the entry */
+			}
 			return REMAPPR_RP_OK;
 		}
 	}
