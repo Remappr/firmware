@@ -323,9 +323,21 @@ class Control:
             if not (r_flags & UCH_FLAG_RESP):
                 raise ControlError("reply missing RESP flag")
             chunk = resp[1 + UCH_LEN:]
+            if os.environ.get("REMAPPR_DBG_FRAMES"):
+                import sys as _s
+                _s.stderr.write(
+                    f"    frame rid={r_rid} flags=0x{r_flags:02x} "
+                    f"first={bool(r_flags&UCH_FLAG_FRAG_FIRST)} "
+                    f"more={bool(r_flags&UCH_FLAG_FRAG_MORE)} chunk={len(chunk)}B\n")
 
-            if not (r_flags & (UCH_FLAG_FRAG_FIRST | UCH_FLAG_FRAG_MORE)):
-                # Single-frame reply: the whole inner response is right here.
+            if not in_chain and not (r_flags &
+                                     (UCH_FLAG_FRAG_FIRST | UCH_FLAG_FRAG_MORE)):
+                # Genuine single-frame reply (not mid-chain): the whole inner
+                # response is right here. The `not in_chain` guard is essential —
+                # the LAST fragment of a chain also carries neither FRAG flag
+                # (FRAG_MORE clears on the final frame), so without it the last
+                # fragment is mistaken for a single-frame reply and only its chunk
+                # is returned instead of the full reassembled response.
                 if len(chunk) < RESP_HDR_LEN:
                     raise ControlError(f"short inner response ({len(chunk)} B)")
                 return chunk

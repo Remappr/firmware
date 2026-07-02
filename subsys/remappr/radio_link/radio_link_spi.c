@@ -44,6 +44,11 @@ BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
 
 #define SPI_OP (SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER)
 
+/* Inter-frame spacing for a burst of CTRL SEND_CTRL transactions (a §9.2 reply
+ * FRAG chain), so the peripheral-side SPIS re-arms before the next master
+ * transaction and no fragment is lost (see remappr_radio_send_ctrl_reply). */
+#define REMAPPR_RADIO_SPI_CTRL_PACING_US 300
+
 /* No trailing delay arg: that macro parameter is deprecated. Zephyr reads any
  * CS setup/hold delay from the DT node's spi-cs-*-delay-ns props, defaulting to
  * 0 — identical to the old explicit 0, which no overlay overrode. */
@@ -290,6 +295,17 @@ int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
 	}
 	err = spi_send(REMAPPR_SPI_LINK_SEND_CTRL, 0, pl, 1 + len);
 	k_mutex_unlock(&bus_lock);
+
+	/* Pace consecutive CTRL frames. A §9.2 reply FRAG chain (e.g. GET_KEY_LAYOUT)
+	 * is emitted as several back-to-back SEND_CTRL transactions, but the
+	 * coprocessor's SPIS arms exactly one transceive per master transaction (the
+	 * bring-up transport compromise, §16). With no gap the master can clock the
+	 * next frame before the peripheral has re-armed, and that frame is lost — a
+	 * truncated relayed reply. A short spacing lets the coprocessor re-arm between
+	 * fragments; CTRL traffic is rare, so the added latency is invisible. */
+	if (err == 0) {
+		k_usleep(REMAPPR_RADIO_SPI_CTRL_PACING_US);
+	}
 	return err;
 }
 
