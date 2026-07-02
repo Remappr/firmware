@@ -63,6 +63,17 @@ REMAPPR_CTRL_INQ_DEFINE(ctrl_reqq);
 static const struct device *ctrl_dev;
 static atomic_t iface_ready;
 
+/* Response send is FLOW-CONTROLLED: hid_device_submit_report() is async (a no-op
+ * input_report_done keeps it from blocking the loop on the lossy EVENT endpoint),
+ * so a §9.2 FRAG chain of responses would submit frame N+1 while the host has not
+ * yet read frame N — the endpoint's net_buf is still in flight and the submit
+ * fails -ENOMEM, losing every fragment but the first. This semaphore makes ONLY
+ * the response path wait for its completion (the host is actively reading a reply
+ * it asked for, so the wait is a host-read latency, ~sub-ms), pacing the chain one
+ * frame per read. Events stay fire-and-forget (they never take this sem). */
+static K_SEM_DEFINE(resp_done_sem, 0, 1);
+#define CTRL_RESP_DONE_TIMEOUT_MS 250
+
 static void ctrl_iface_ready(const struct device *dev, const bool ready)
 {
 	ARG_UNUSED(dev);
@@ -115,7 +126,12 @@ static void ctrl_input_report_done(const struct device *dev,
 				   const uint8_t *const report)
 {
 	ARG_UNUSED(dev);
-	ARG_UNUSED(report);
+	/* Wake a response send waiting for the host to consume this report (frees the
+	 * net_buf so the next FRAG frame can submit). ONLY the response buffer signals;
+	 * an event completion is ignored so the lossy event path never blocks a send. */
+	if (report == resp_buf) {
+		k_sem_give(&resp_done_sem);
+	}
 }
 
 static struct hid_device_ops ctrl_ops = {
@@ -165,7 +181,22 @@ int remappr_control_usb_send(const uint8_t *resp, size_t len)
 	memcpy(resp_buf, resp, len);
 	memset(resp_buf + len, 0, REPORT_LEN - len);
 
-	return hid_device_submit_report(ctrl_dev, REPORT_LEN, resp_buf);
+	/* Clear any stale completion, submit, then wait for the host to read this
+	 * report before returning — so remappr_control_frag_send() sends the next
+	 * fragment only once this one is off the endpoint (§9.2 chain pacing). The
+	 * host is reading a reply it requested, so this is a short read-latency wait;
+	 * a host that abandoned the read hits the timeout and the chain aborts cleanly. */
+	k_sem_reset(&resp_done_sem);
+
+	int rc = hid_device_submit_report(ctrl_dev, REPORT_LEN, resp_buf);
+
+	if (rc) {
+		return rc;
+	}
+	if (k_sem_take(&resp_done_sem, K_MSEC(CTRL_RESP_DONE_TIMEOUT_MS)) != 0) {
+		return -ETIMEDOUT;
+	}
+	return 0;
 }
 
 int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
