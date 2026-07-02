@@ -25,6 +25,7 @@ import os
 import select
 import struct
 import sys
+import time
 
 try:
     import hid
@@ -74,6 +75,20 @@ UCH_REQUEST_ID_NONE = 0xFF
 FRAG_REASSEMBLY_CAP = 4096
 FRAG_INTER_TIMEOUT_MS = 2000
 
+# A relayed read (target > 0) can hit the transient §10 ERR_STATE (3) when the
+# 2.4 GHz link flaps mid round-trip. Retry the read a few times (the link
+# re-links in ~0.5 s) so a multi-chunk read (layout/config) doesn't abort on one
+# dropped hop. Reads are idempotent; mutations must not opt in. Mirrors the TS
+# client's RELAY_READ_RETRIES (src/remappr/rpc.ts).
+STATUS_ERR_STATE = 3
+RELAY_READ_RETRIES = 4
+RELAY_RETRY_BACKOFF_S = 0.1
+# A valid relayed node reply lands in ~100 ms; don't wait the dongle's full 1 s
+# §10 ERR_STATE on a dropped packet — fast-fail the read at 500 ms and retry. The
+# late reply/ERR_STATE for the abandoned request_id is filtered out by rid, so a
+# fresh attempt is safe. (Mirrors the TS client's RELAY_READ_TIMEOUT_MS.)
+RELAY_READ_TIMEOUT_MS = 500
+
 # Namespaces (RUCP §5.1).
 NS_COMMON = 0x00
 NS_KEYBOARD = 0x01
@@ -85,6 +100,10 @@ DONGLE_GET_NODE_INFO = 0x02
 DONGLE_OPEN_PAIR_WINDOW = 0x03  # arg[0]: 1 open (default) / 0 close
 DONGLE_FORGET_NODE = 0x04       # arg: u16 short_id — unbond a node
 DONGLE_CLEAR_ALL_BONDS = 0x05   # no arg — wipe the whole bond table
+DONGLE_GET_MASTER = 0x06        # no arg — node record of the topology master (§5)
+
+# One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
+NODE_REC_LEN = 15
 
 # KEYBOARD-namespace verbs (RUCP §5.3).
 KBD_GET_KEYMAP_BOUNDS = 0x42
@@ -332,13 +351,32 @@ class Control:
         raise ControlError(f"only event frames for ns 0x{ns:02x} cmd 0x{cmd:02x}")
 
     def universal_ok(self, ns: int, cmd: int, target: int = 0,
-                     arg: bytes = b"") -> bytes:
-        status, data = self.universal_request(ns, cmd, target, arg)
-        if status != 0:
-            raise ControlError(
-                f"ns 0x{ns:02x} cmd 0x{cmd:02x} target {target} -> "
-                f"{STATUS_NAMES.get(status, status)}")
-        return data
+                     arg: bytes = b"", retries: int = 0) -> bytes:
+        # `retries` re-issues on the transient ERR_STATE (§10 relay timeout) OR a
+        # fast-fail read timeout. Pass it for idempotent relayed reads (get-layout
+        # / get-bounds / config) — never a mutation. A relayed read fast-fails at
+        # RELAY_READ_TIMEOUT_MS instead of waiting the dongle's 1 s ERR_STATE.
+        attempts = retries + 1 if retries > 0 else 1
+        to_ms = RELAY_READ_TIMEOUT_MS if (target and retries > 0) else 1500
+        last: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                status, data = self.universal_request(ns, cmd, target, arg,
+                                                       timeout_ms=to_ms)
+                if status == 0:
+                    return data
+                if status != STATUS_ERR_STATE or attempt >= attempts:
+                    raise ControlError(
+                        f"ns 0x{ns:02x} cmd 0x{cmd:02x} target {target} -> "
+                        f"{STATUS_NAMES.get(status, status)}")
+            except ControlError as e:
+                # Retry a fast-fail read timeout like ERR_STATE; re-raise a real
+                # protocol error, or once the budget is spent.
+                if "timeout" not in str(e) or attempt >= attempts:
+                    raise
+                last = e
+            time.sleep(RELAY_RETRY_BACKOFF_S)
+        raise last or ControlError("unreachable")
 
     def read_report(self, timeout_ms: int = 1000) -> bytes:
         """Read one raw HID report (response or event), or b'' on timeout."""
@@ -392,7 +430,7 @@ def cmd_schema(ctrl: Control) -> None:
 
 
 def _decode_node_record(rec: bytes) -> dict:
-    """Decode one 14-byte DONGLE LIST_NODES record (RUCP §5.9)."""
+    """Decode one NODE_REC_LEN-byte DONGLE node record (RUCP §5.9)."""
     short_id, personality, pipe, flags, hop, rssi = struct.unpack(
         "<HBBBBb", rec[:7])
     return {
@@ -402,10 +440,12 @@ def _decode_node_record(rec: bytes) -> dict:
         "online": bool(flags & 0x01),  # radio liveness (§15 failsafe), not session
         "bonded": bool(flags & 0x02),
         "secured": bool(flags & 0x04),  # crypto session up + online (controllable)
+        "master": bool(flags & 0x08),  # holds a MAIN election bit (§5 topology master)
         "hop_count": hop,
         "rssi": rssi,
         "device_id_tail": rec[7:13].hex(),
         "battery": rec[13],  # 0..100, 0xFF = unknown
+        "node_role": rec[14],  # §5 election-role low byte, 0 = unknown (v2/legacy node)
     }
 
 
@@ -418,9 +458,10 @@ def _print_node(n: dict) -> None:
           f"personality 0x{n['personality']:02x}  "
           f"{'online' if n['online'] else 'offline'}"
           f"{' bonded' if n['bonded'] else ''}"
-          f"{' secured' if n['secured'] else ''}  "
+          f"{' secured' if n['secured'] else ''}"
+          f"{' MASTER' if n['master'] else ''}  "
           f"hop={n['hop_count']} rssi={n['rssi']} batt={batt} "
-          f"dev_id={dev_id}")
+          f"role=0x{n['node_role']:02x} dev_id={dev_id}")
 
 
 def cmd_list_nodes(ctrl: Control) -> None:
@@ -428,7 +469,7 @@ def cmd_list_nodes(ctrl: Control) -> None:
     if not data:
         print("  no bonded nodes")
         return
-    rec = 14
+    rec = NODE_REC_LEN
     for off in range(0, len(data) - rec + 1, rec):
         _print_node(_decode_node_record(data[off:off + rec]))
 
@@ -436,7 +477,17 @@ def cmd_list_nodes(ctrl: Control) -> None:
 def cmd_node_info(ctrl: Control, short_id: int) -> None:
     data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_NODE_INFO, 0,
                              struct.pack("<H", short_id))
-    _print_node(_decode_node_record(data[:14]))
+    _print_node(_decode_node_record(data[:NODE_REC_LEN]))
+
+
+def cmd_get_master(ctrl: Control) -> None:
+    """DONGLE.GET_MASTER — print the record of the topology master node (§5), or
+    a notice when none is known (only v2/legacy nodes, which carry no role)."""
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_MASTER)
+    if not data:
+        print("  no master node")
+        return
+    _print_node(_decode_node_record(data[:NODE_REC_LEN]))
 
 
 def cmd_pair_window(ctrl: Control, close: bool) -> None:
@@ -477,7 +528,8 @@ def cmd_clear_bonds(ctrl: Control) -> None:
 
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
-    data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id)
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
+                             retries=RELAY_READ_RETRIES if short_id else 0)
     if len(data) < 16:
         raise ControlError(f"device-info payload too short ({len(data)} B)")
     (proto_min, proto_max, schema, fw_major, fw_minor, fw_patch, hw_rev,
@@ -494,7 +546,8 @@ def cmd_get_bounds(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the keymap bounds (RUCP KEYBOARD GET_KEYMAP_BOUNDS, §5.4): the
     layer capacity the app may fill, how many layers the board defines, and the
     position count. short_id 0 = directly attached; >0 = via the dongle."""
-    data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEYMAP_BOUNDS, short_id, b"")
+    data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEYMAP_BOUNDS, short_id, b"",
+                             retries=RELAY_READ_RETRIES if short_id else 0)
     if len(data) < 4:
         raise ControlError(f"bounds reply too short ({len(data)} B)")
     max_layers, active_layers, num_positions = struct.unpack("<BBH", data[:4])
@@ -552,7 +605,8 @@ def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     positions = []
     while True:
         data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
-                                 struct.pack("<H", start))
+                                 struct.pack("<H", start),
+                                 retries=RELAY_READ_RETRIES if short_id else 0)
         if len(data) < 5:
             raise ControlError(f"layout chunk too short ({len(data)} B)")
         total, chunk_start, count = struct.unpack("<HHB", data[:5])
@@ -652,6 +706,7 @@ def main() -> int:
     push.add_argument("blob", help="path to a binary config blob")
     # RUCP relay verbs (talk to the dongle's hid_ctrl, PID 0x0002 by default).
     sub.add_parser("list-nodes", help="DONGLE.LIST_NODES (nodes behind the dongle)")
+    sub.add_parser("get-master", help="DONGLE.GET_MASTER (which node is the master)")
     ni = sub.add_parser("node-info", help="DONGLE.GET_NODE_INFO <short_id>")
     ni.add_argument("short_id", type=lambda x: int(x, 0))
     pw = sub.add_parser("pair-window",
@@ -687,8 +742,8 @@ def main() -> int:
     # Relay verbs target the dongle; node verbs target a node — pick the PID
     # default per command unless the user pinned one with --pid. get-layout is
     # direct by default but relayed when a --short-id is given.
-    relay_cmds = {"list-nodes", "node-info", "relay-info", "pair-window",
-                  "forget", "clear-bonds"}
+    relay_cmds = {"list-nodes", "get-master", "node-info", "relay-info",
+                  "pair-window", "forget", "clear-bonds"}
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
@@ -708,6 +763,8 @@ def main() -> int:
                 cmd_push(ctrl, args.blob)
             elif args.cmd == "list-nodes":
                 cmd_list_nodes(ctrl)
+            elif args.cmd == "get-master":
+                cmd_get_master(ctrl)
             elif args.cmd == "node-info":
                 cmd_node_info(ctrl, args.short_id)
             elif args.cmd == "pair-window":

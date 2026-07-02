@@ -211,11 +211,15 @@ def cmd_list(dgl: Dongle):
     if not data:
         print("  no bonded nodes (pair first)")
         return
-    for off in range(0, len(data) - 12, 13):
+    # §5.9 record is 15 bytes (v3: +node_role); we only read the stride-invariant
+    # head {short_id, pers, pipe, flags} here to find a relay target.
+    rec = 15
+    for off in range(0, len(data) - (rec - 1), rec):
         sid, pers, pipe, flags = struct.unpack("<HBBB", data[off:off + 5])
         print(f"  short_id 0x{sid:04x}  pipe {pipe}  pers 0x{pers:02x}  "
               f"{'online' if flags & 1 else 'offline'}"
-              f"{' bonded' if flags & 2 else ''}")
+              f"{' bonded' if flags & 2 else ''}"
+              f"{' MASTER' if flags & 8 else ''}")
 
 
 def cmd_handshake(dgl: Dongle, target: int):

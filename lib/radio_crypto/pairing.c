@@ -49,7 +49,7 @@ void remappr_pair_dev_reset(struct remappr_pair_dev *p)
 
 int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 			   uint16_t proto_min, uint16_t proto_max,
-			   const uint8_t *device_id,
+			   const uint8_t *device_id, uint8_t node_role,
 			   uint8_t *out, size_t out_cap)
 {
 	if (p == NULL || out == NULL) {
@@ -82,6 +82,7 @@ int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 	p->proto_min = proto_min;
 	p->proto_max = proto_max;
 	p->device_type = device_type;
+	p->node_role = node_role;
 
 	p->req[0] = REMAPPR_PAIR_OP_REQ;
 	p->req[1] = (uint8_t)(proto_min & 0xFFU);
@@ -96,6 +97,9 @@ int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 		memcpy(&p->req[6 + REMAPPR_PAIR_PUBKEY_LEN], device_id,
 		       REMAPPR_PAIR_DEVICE_ID_LEN);
 	}
+	/* node_role tail (v3): the node's election-role low byte (§5) so the dongle
+	 * knows which node is the topology master. 0 = unknown/idle. */
+	p->req[REMAPPR_PAIR_NODE_ROLE_OFF] = node_role;
 
 	memcpy(out, p->req, REMAPPR_PAIR_REQ_LEN);
 	p->state = REMAPPR_PAIR_DEV_WAIT_RSP;
@@ -225,11 +229,12 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 	if (p == NULL || link == NULL || req == NULL || out == NULL) {
 		return REMAPPR_RC_EINVAL;
 	}
-	/* Accept the v2 REQ (44 B, with device_id) and the pre-v2 REQ (38 B) for
-	 * back-compat: an older node still pairs against a new dongle, just without
-	 * the pipe-reuse identity. The transcript is hashed at the actual length so
-	 * both ends agree (see p->req_len below). */
+	/* Accept the v3 REQ (45 B, + node_role), the v2 REQ (44 B, device_id only)
+	 * and the pre-v2 REQ (38 B) for back-compat: an older node still pairs
+	 * against a new dongle, just without the newer tails. The transcript is
+	 * hashed at the actual length so both ends agree (see p->req_len below). */
 	if ((req_len != REMAPPR_PAIR_REQ_LEN &&
+	     req_len != REMAPPR_PAIR_REQ_LEN_V2 &&
 	     req_len != REMAPPR_PAIR_REQ_LEN_LEGACY) ||
 	    req[0] != REMAPPR_PAIR_OP_REQ) {
 		return REMAPPR_RC_EBADOP;
@@ -280,12 +285,17 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 	p->link = *link;
 	p->req_len = (uint8_t)req_len;
 	memcpy(p->req, req, req_len);
-	/* v2 REQ carries the node's stable device_id tail; a legacy REQ does not, so
+	/* v2+ REQ carries the node's stable device_id tail; a legacy REQ does not, so
 	 * it stays all-zero (memset above) = "unknown" and never matches a stored
 	 * bond on re-pair. */
-	if (req_len == REMAPPR_PAIR_REQ_LEN) {
+	if (req_len >= REMAPPR_PAIR_REQ_LEN_V2) {
 		memcpy(p->device_id, &req[6 + REMAPPR_PAIR_PUBKEY_LEN],
 		       REMAPPR_PAIR_DEVICE_ID_LEN);
+	}
+	/* v3 REQ appends the node's election-role low byte (§5); older REQs leave it
+	 * 0 = unknown (the dongle then reports no master for this node). */
+	if (req_len == REMAPPR_PAIR_REQ_LEN) {
+		p->node_role = req[REMAPPR_PAIR_NODE_ROLE_OFF];
 	}
 
 	p->rsp[0] = REMAPPR_PAIR_OP_RSP;

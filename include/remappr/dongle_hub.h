@@ -66,6 +66,7 @@ enum remappr_hub_action {
 struct remappr_hub_bond {
 	uint8_t pipe;                          /**< 1..7 */
 	uint8_t device_type;                   /**< enum remappr_radio_device_type */
+	uint8_t node_role;                     /**< §5 election-role low byte (0 = unknown); persisted so the master survives a reboot-warm resume */
 	uint8_t ltk[REMAPPR_RADIO_LTK_LEN];
 	uint16_t short_id;                     /**< node-bus short-id (RUCP §6); 0 = unassigned */
 	/** Stable node identity from the v2 PAIR_REQ (§5.9 device_id_tail). The hub
@@ -112,6 +113,11 @@ struct remappr_hub_config {
 struct remappr_hub_pipe {
 	bool     bonded;
 	uint8_t  device_type;
+	/** §5 topology role: low byte of the node's enum remappr_node_role election
+	 *  mask, learned from the v3 PAIR_REQ (0 = unknown, e.g. a v2/legacy node).
+	 *  The MAIN bits (REMAPPR_NODE_ROLE_MASTER_MASK) mark the master node; a live
+	 *  node-bus handover later refreshes it via remappr_hub_node_set_role(). */
+	uint8_t  node_role;
 	uint16_t short_id;          /**< node-bus short-id for the RUCP relay (§6); 0 = unassigned */
 	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN]; /**< stable node identity (re-pair reuse); all-0 = unknown */
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
@@ -301,8 +307,26 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 #define REMAPPR_HUB_CTRL_OWNER_TTL_MS 10000U
 /** DONGLE-namespace node record (§5.9): u16 short_id | u8 personality | u8 pipe
  *  | u8 flags | u8 hop_count | i8 rssi | 6B device_id_tail | u8 battery_soc
- *  (0..100, 0xFF = unknown). */
-#define REMAPPR_DONGLE_NS_NODE_REC   14U
+ *  (0..100, 0xFF = unknown) | u8 node_role (§5 election-role low byte, 0 =
+ *  unknown). flags bit0 online, bit1 bonded, bit2 secured, bit3 master. */
+#define REMAPPR_DONGLE_NS_NODE_REC   15U
+
+/** §5.9 node-record flag bits (record byte 4). */
+#define REMAPPR_DONGLE_NODE_F_ONLINE  0x01U
+#define REMAPPR_DONGLE_NODE_F_BONDED  0x02U
+#define REMAPPR_DONGLE_NODE_F_SECURED 0x04U
+#define REMAPPR_DONGLE_NODE_F_MASTER  0x08U /**< holds a MAIN election bit (master) */
+
+/** The MAIN bits of a node_role byte: STANDALONE_MAIN (0x01) | CLUSTER_MAIN
+ *  (0x02) from enum remappr_node_role (node_election.h). Kept as a literal so
+ *  this header need not pull in node_proto.h; hub_relay.c BUILD_ASSERTs the match. */
+#define REMAPPR_NODE_ROLE_MASTER_MASK 0x03U
+
+/** True when @p node_role marks the node as a cluster/standalone MAIN (master). */
+static inline bool remappr_node_role_is_master(uint8_t node_role)
+{
+	return (node_role & REMAPPR_NODE_ROLE_MASTER_MASK) != 0U;
+}
 
 /** Assign @p short_id to @p pipe's bond (called at pairing/join, RUCP §6).
  *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
@@ -327,6 +351,20 @@ int remappr_hub_node_set_battery(struct remappr_hub *hub, uint8_t pipe,
  *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
 int remappr_hub_node_set_link(struct remappr_hub *hub, uint8_t pipe,
 			      uint8_t hop_count, int8_t rssi);
+
+/** Update @p pipe's §5 topology role (low byte of enum remappr_node_role) for the
+ *  node directory. The v3 PAIR_REQ seeds it at bond time; call this when a live
+ *  node-bus election/handover changes which node is master (P7). @p node_role's
+ *  MAIN bits (REMAPPR_NODE_ROLE_MASTER_MASK) mark the master.
+ *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
+int remappr_hub_node_set_role(struct remappr_hub *hub, uint8_t pipe,
+			      uint8_t node_role);
+
+/** Find the bonded pipe of the current master (a node holding a MAIN election
+ *  bit, §5), preferring a CLUSTER_MAIN over a STANDALONE_MAIN. @return the pipe
+ *  (1..7), or REMAPPR_RP_EINVAL when no bonded node reports a MAIN role (e.g.
+ *  only v2/legacy nodes, which never carry a role). */
+int remappr_hub_master_pipe(const struct remappr_hub *hub);
 
 /**
  * Seal @p frame (a verbatim RUCP 0xE2 frame, <= REMAPPR_RADIO_CTRL_MAX bytes)
@@ -415,14 +453,17 @@ size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
 
 /**
  * Encode a DONGLE-namespace LIST_NODES reply body (§5.9 verb 0x01) into @p resp:
- * one 14-byte record per bonded pipe {u16 short_id, u8 personality(device_type),
- * u8 pipe, u8 flags(bit0 online=radio-live, bit1 bonded, bit2 secured=session-up
- * & online), u8 hop_count, i8 rssi, 6B device_id_tail, u8 battery_soc}. online is
- * radio liveness (§15 failsafe), NOT the crypto session — a bonded node heard but
- * not yet resumed still reads online; secured layers session_up on top.
- * hop_count/rssi/battery_soc come from the
- * per-pipe telemetry set by remappr_hub_node_set_link / _set_battery (the radio
- * uplink that drives them is bench-gated); device_id_tail is 0 in this phase.
+ * one REMAPPR_DONGLE_NS_NODE_REC-byte record per bonded pipe {u16 short_id, u8
+ * personality(device_type), u8 pipe, u8 flags(bit0 online=radio-live, bit1
+ * bonded, bit2 secured=session-up & online, bit3 master=holds a MAIN election
+ * bit), u8 hop_count, i8 rssi, 6B device_id_tail, u8 battery_soc, u8 node_role}.
+ * online is radio liveness (§15 failsafe), NOT the crypto session — a bonded node
+ * heard but not yet resumed still reads online; secured layers session_up on top.
+ * node_role (§5, low byte of enum remappr_node_role) is learned from the v3
+ * PAIR_REQ (0 = unknown for a v2/legacy node); master = its MAIN bits.
+ * hop_count/rssi/battery_soc come from the per-pipe telemetry set by
+ * remappr_hub_node_set_link / _set_battery (the radio uplink that drives them is
+ * bench-gated); device_id_tail is 0 in this phase.
  * @return bytes written, or a negative error if @p resp_cap is too small.
  */
 int remappr_dongle_ns_list_nodes(const struct remappr_hub *hub, uint8_t *resp,
@@ -430,12 +471,22 @@ int remappr_dongle_ns_list_nodes(const struct remappr_hub *hub, uint8_t *resp,
 
 /**
  * Encode a DONGLE-namespace GET_NODE_INFO reply (§5.9 verb 0x02) for @p short_id
- * into @p resp (one LIST_NODES record). @return bytes written (14), or
- * REMAPPR_RP_EINVAL if @p short_id is unknown / @p resp_cap too small.
+ * into @p resp (one LIST_NODES record). @return bytes written
+ * (REMAPPR_DONGLE_NS_NODE_REC), or REMAPPR_RP_EINVAL if @p short_id is unknown /
+ * @p resp_cap too small.
  */
 int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
 				    uint16_t short_id, uint8_t *resp,
 				    size_t resp_cap);
+
+/**
+ * Encode a DONGLE-namespace GET_MASTER reply (§5.9 verb 0x06) into @p resp: the
+ * one LIST_NODES record of the current master node (remappr_hub_master_pipe).
+ * @return bytes written (REMAPPR_DONGLE_NS_NODE_REC), or REMAPPR_RP_EINVAL when no
+ * bonded node reports a MAIN role / @p resp_cap too small.
+ */
+int remappr_dongle_ns_get_master(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap);
 
 /* ---- §7.2 dongle self-identification (COMMON ns, target_node == 0) ----------
  * The dongle answers the COMMON discovery verbs about ITSELF so a host (the app /

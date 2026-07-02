@@ -99,6 +99,7 @@ int remappr_hub_init(struct remappr_hub *hub,
 
 		pp->bonded = true;
 		pp->device_type = b->device_type;
+		pp->node_role = b->node_role; /* §5 master role, persisted at bond time */
 		pp->short_id = b->short_id; /* RUCP §6 relay address (0 = unassigned) */
 		memcpy(pp->ltk, b->ltk, REMAPPR_RADIO_LTK_LEN);
 		memcpy(pp->device_id, b->device_id, REMAPPR_PAIR_DEVICE_ID_LEN);

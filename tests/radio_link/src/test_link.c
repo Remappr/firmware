@@ -289,6 +289,10 @@ static void air_init(struct air *a, uint32_t skew,
 		.proto_min = 1,
 		.proto_max = 1,
 		.tdma = grid,
+		/* Pin the classic 16 x 8 ms supervision window (128 ms) so these timing
+		 * tests stay independent of the production default, which is larger to
+		 * ride out §16 hop-rendezvous gaps (REMAPPR_LINK_BEACON_LOSS_US_DEFAULT). */
+		.beacon_loss_us = 128000U,
 	};
 
 	zassert_equal(remappr_link_init(&a->link, &cfg, dev_bond),
