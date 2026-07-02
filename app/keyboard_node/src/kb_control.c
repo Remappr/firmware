@@ -61,12 +61,17 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #define CONTROL_FRAME_CAP 64
 
 /* Assembly buffer for a universal (0xE2) reply before §9.2 fragmentation: a
- * GET_MANIFEST / GET_PERSONALITY_MAP response can exceed one frame, so the core
- * builds the whole reply here and remappr_control_frag_send() splits it into
- * CONTROL_FRAME_CAP frames. Legacy and sealed replies are kept to one frame (the
- * dispatch calls below pass CONTROL_FRAME_CAP, not this), so only universal
- * frames ever fragment. */
-#define CONTROL_DISPATCH_CAP 192
+ * GET_MANIFEST / GET_PERSONALITY_MAP, and now a plaintext GET_KEY_LAYOUT (a whole
+ * key matrix), can exceed one frame, so the core builds the whole reply here and
+ * remappr_control_frag_send() splits it into CONTROL_FRAME_CAP frames. Legacy and
+ * sealed replies are kept to one frame (the dispatch calls below pass
+ * CONTROL_FRAME_CAP, not this), so only plaintext universal frames ever fragment.
+ *
+ * Sized so a layout reply fragments into no more than the radio reply FIFO depth
+ * (REMAPPR_LINK_CTRL_FIFO_DEPTH): (320-9)/(64-9) = 6 frames <= 8, i.e. up to ~18
+ * keys per dispatch. A board with more keys just re-issues GET_KEY_LAYOUT at the
+ * next start offset (the host loops start += count), so nothing truncates. */
+#define CONTROL_DISPATCH_CAP 320
 
 static struct remappr_control control;
 

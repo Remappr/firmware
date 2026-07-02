@@ -371,13 +371,20 @@ static uint8_t h_layer_state(struct remappr_control *c, uint8_t *data,
 	return REMAPPR_CTRL_OK;
 }
 
-/* GET_KEY_LAYOUT (§5.3): one chunk of the physical layout from position `start`
- * (arg u16 LE, default 0). Each chunk is sized to fit ONE universal frame so the
- * reply never fragments; the host re-issues with start += count until
- * start >= total. Data: u16 total | u16 start | u8 count | count x keymap_pos. */
+/* GET_KEY_LAYOUT (§5.3): the physical layout from position `start` (arg u16 LE,
+ * default 0). Data: u16 total | u16 start | u8 count | count x keymap_pos.
+ *
+ * @p frag_ok picks the packing budget. On a FRAGMENTABLE transport (the plaintext
+ * universal path, incl. the dongle relay §9.2) fill the whole caller buffer (dcap)
+ * so a board's whole matrix ships as ONE FRAG chain in a single host round-trip —
+ * the fix that makes a behind-dongle layout read as fast as direct USB, instead of
+ * N single-frame chunk round-trips. On the SEALED path the AEAD reply cannot span
+ * frames, so cap to a single on-air frame (the host still re-issues with
+ * start += count). Either way the host loops until start >= total, so a board with
+ * more keys than one dispatch buffer holds simply takes another round-trip. */
 static uint8_t h_key_layout(struct remappr_control *c, const uint8_t *arg,
 			    uint16_t arg_len, uint8_t *data, size_t dcap,
-			    uint16_t *dlen)
+			    uint16_t *dlen, bool frag_ok)
 {
 	if (c->keymap_ops == NULL || c->keymap_ops->count == NULL ||
 	    c->keymap_ops->get == NULL) {
@@ -387,11 +394,13 @@ static uint8_t h_key_layout(struct remappr_control *c, const uint8_t *arg,
 	uint16_t total = c->keymap_ops->count(c->keymap_user);
 	uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
 
-	/* One-frame budget so a chunk never fragments: frame - 0xE2 - UCH - inner
-	 * response header; also clamped to the caller's buffer (dcap). */
+	/* Single-frame budget (frame - 0xE2 - UCH - inner response header), used on
+	 * the sealed path where the reply cannot fragment. The fragmentable path
+	 * takes the caller's whole buffer (dcap) and lets the transport §9.2-split it. */
 	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 1U - REMAPPR_UCH_LEN -
 			      REMAPPR_CONTROL_RESP_HDR_LEN;
-	size_t budget = dcap < frame_budget ? dcap : frame_budget;
+	size_t budget = frag_ok ? dcap
+				: (dcap < frame_budget ? dcap : frame_budget);
 
 	if (budget < REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN) {
 		return REMAPPR_CTRL_ERR_ARG;
@@ -1265,7 +1274,7 @@ static bool uni_is_kbd_new_verb(uint8_t cmd)
  * both the plaintext and the sealed universal paths. */
 static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 				   const uint8_t *req, size_t req_len,
-				   uint8_t *resp, size_t resp_cap)
+				   uint8_t *resp, size_t resp_cap, bool frag_ok)
 {
 	if (req_len < REMAPPR_CONTROL_REQ_HDR_LEN ||
 	    resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
@@ -1288,7 +1297,7 @@ static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 
 	switch (cmd) {
 	case REMAPPR_CMD_GET_KEY_LAYOUT:
-		status = h_key_layout(c, arg, arg_len, data, dcap, &dlen);
+		status = h_key_layout(c, arg, arg_len, data, dcap, &dlen, frag_ok);
 		break;
 	case REMAPPR_CMD_GET_KEYMAP_BOUNDS:
 		status = h_keymap_bounds(c, data, dcap, &dlen);
@@ -1323,7 +1332,9 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 		return uni_dispatch_common_new(c, body, body_len, iresp, icap);
 	}
 	if (ns == REMAPPR_NS_KEYBOARD && uni_is_kbd_new_verb(cmd)) {
-		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap);
+		/* Plaintext universal reply: fragmentable (§9.2), incl. the dongle
+		 * relay — a large GET_KEY_LAYOUT ships as one FRAG chain. */
+		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap, true);
 	}
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* §19 handshake over the universal/relay path (§6 handshake-over-relay):
@@ -1382,7 +1393,9 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 		return uni_dispatch_common_new(c, body, body_len, iresp, icap);
 	}
 	if (ns == REMAPPR_NS_KEYBOARD && uni_is_kbd_new_verb(cmd)) {
-		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap);
+		/* Sealed reply: the AEAD envelope cannot span frames, so the layout
+		 * is capped to one on-air frame (the host re-issues start += count). */
+		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap, false);
 	}
 	if (uni_legacy_pair(ns, cmd)) {
 		return remappr_control_dispatch(c, body, body_len, iresp, icap);

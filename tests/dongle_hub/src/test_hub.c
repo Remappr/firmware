@@ -978,6 +978,48 @@ ZTEST(dongle_hub, test_relay_pending_map)
 	remappr_hub_reset(&hub);
 }
 
+/* A §9.2 FRAG chain shares ONE request_id across all its frames; the relay must
+ * keep the pending entry alive across every fragment (FRAG_MORE set) and retire it
+ * only on the final frame. Retiring on the first frame — the old behavior — dropped
+ * fragments 2..N as unsolicited: why a relayed multi-frame read (GET_KEY_LAYOUT)
+ * never completed over the dongle. */
+ZTEST(dongle_hub, test_relay_frag_chain_keeps_pending)
+{
+	struct remappr_hub hub;
+
+	hub_init(&hub);
+	hub.pipe[3].bonded = true;
+	hub.pipe[3].short_id = 7;
+
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7, 0x30,
+					      0x01, 0),
+		      REMAPPR_RP_OK);
+
+	uint8_t reply[16];
+	size_t rlen;
+	uint8_t origin = 0xFF;
+
+	/* Fragments 1..3 carry FRAG_MORE: each routes home, the entry stays pending. */
+	for (int i = 0; i < 3; i++) {
+		make_e2_frame(reply, &rlen, 0x01, 0x30, 7);
+		reply[REMAPPR_HUB_F_FLAGS] = REMAPPR_HUB_UCH_FLAG_FRAG_MORE;
+		zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin),
+			      REMAPPR_RP_OK, "fragment %d routes home", i);
+		zassert_equal(origin, REMAPPR_ORIGIN_USB, "origin echoed per fragment");
+	}
+
+	/* Final frame: no FRAG_MORE -> matches AND retires the entry. */
+	make_e2_frame(reply, &rlen, 0x01, 0x30, 7);
+	zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin),
+		      REMAPPR_RP_OK, "last fragment routes home");
+
+	/* Entry retired -> a late/duplicate frame for that request_id is now dropped. */
+	zassert_true(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin) < 0,
+		     "pending retired only after the last fragment");
+
+	remappr_hub_reset(&hub);
+}
+
 ZTEST(dongle_hub, test_relay_pending_full_and_expire)
 {
 	struct remappr_hub hub;

@@ -932,12 +932,15 @@ ZTEST(control, test_get_key_layout_returns_positions)
 	zassert_equal(rd16(&e[14]), 3, "roty");
 }
 
-ZTEST(control, test_get_key_layout_chunks_to_one_frame)
+ZTEST(control, test_get_key_layout_plaintext_packs_all)
 {
-	setup_keymap(5); /* 16-B entries cap at 2/frame -> 2 + 2 + 1 */
+	setup_keymap(5); /* 5 x 16-B entries — more than one 64-B on-air frame holds */
 	uint8_t resp[128];
 
-	/* First chunk: start 0 -> 2 entries, fits one 64-byte frame. */
+	/* Plaintext GET_KEY_LAYOUT now packs the WHOLE matrix into one reply (a §9.2
+	 * FRAG chain the transport splits and the dongle relays intact), rather than
+	 * 2 entries/frame — so a behind-dongle read is ONE host round-trip, not
+	 * ceil(total/2). The host loop ends immediately (count == total). */
 	uint8_t a0[2] = {0, 0};
 	req_uch(REMAPPR_NS_KEYBOARD, 0x11, REMAPPR_CMD_GET_KEY_LAYOUT, a0, 2,
 		resp, sizeof(resp));
@@ -946,24 +949,52 @@ ZTEST(control, test_get_key_layout_chunks_to_one_frame)
 
 	zassert_equal(rd16(&d[0]), 5, "total");
 	zassert_equal(rd16(&d[2]), 0, "start 0");
-	zassert_equal(d[4], 2, "2 entries per frame (16 B each)");
+	zassert_equal(d[4], 5, "all 5 entries in one reply (host loop ends at once)");
 
-	size_t frame = URESP_DATA + REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
-		       2 * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
-	zassert_true(frame <= REMAPPR_CONTROL_FRAME_CAP,
-		     "chunk fits one frame (never fragments)");
+	/* The assembled reply exceeds one on-air frame — proof the old 2/frame cap is
+	 * gone on the plaintext path and the reply will §9.2-fragment in transport. */
+	size_t reply = URESP_DATA + REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+		       5 * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
+	zassert_true(reply > REMAPPR_CONTROL_FRAME_CAP,
+		     "5-key reply spans multiple frames -> a FRAG chain");
 
-	/* Second chunk: start 2 -> next 2 entries. */
-	uint8_t a2[2] = {2, 0};
+	/* Entry 2 is intact after the header + first two entries. */
+	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+			     2 * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN];
+	zassert_equal(rd16(&e[0]), 0x102, "position 2 keycode");
+}
+
+/* When the reply buffer cannot hold the whole matrix, the layout still chunks and
+ * the host loops start += count — the fallback for a board with more keys than one
+ * dispatch buffer holds. A tight response buffer stands in for that bound here. */
+ZTEST(control, test_get_key_layout_chunks_when_buffer_bound)
+{
+	setup_keymap(5);
+	uint8_t resp[64]; /* dcap here fits only 2 x 16-B entries */
+
+	uint8_t a0[2] = {0, 0};
+	req_uch(REMAPPR_NS_KEYBOARD, 0x11, REMAPPR_CMD_GET_KEY_LAYOUT, a0, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 5, "total");
+	zassert_equal(rd16(&d[2]), 0, "start 0");
+	uint8_t first = d[4];
+
+	zassert_true(first >= 1U && first < 5U,
+		     "a tight buffer returns a partial chunk, not all 5");
+
+	/* Second chunk resumes at start = first (host loop). */
+	uint8_t a2[2] = {first, 0};
 	req_uch(REMAPPR_NS_KEYBOARD, 0x12, REMAPPR_CMD_GET_KEY_LAYOUT, a2, 2,
 		resp, sizeof(resp));
 	d = uni_data(resp);
-	zassert_equal(rd16(&d[0]), 5, "total still 5");
-	zassert_equal(rd16(&d[2]), 2, "start 2");
-	zassert_equal(d[4], 2, "next 2 entries");
+	zassert_equal(rd16(&d[2]), first, "start echoes the resume offset");
 
 	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN];
-	zassert_equal(rd16(&e[0]), 0x102, "first entry of chunk is position 2");
+	zassert_equal(rd16(&e[0]), (uint16_t)(0x100 + first),
+		      "resumes at the right position");
 }
 
 ZTEST(control, test_get_key_layout_start_at_or_past_end_is_empty)

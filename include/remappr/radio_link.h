@@ -121,6 +121,14 @@ struct remappr_link_out {
  *  staged reply is abandoned and input is un-gated. Bounds how long a lost
  *  reply can hold the input slot; the host's relay round-trip times out too. */
 #define REMAPPR_LINK_CTRL_RETRY_MAX         3U
+/** §9.2 relay reply FRAG chain: sealed reply frames staged BEHIND the in-flight
+ *  ctrl_pend head, streamed one-per-owner-slot as each ACKs (a large read like
+ *  GET_KEY_LAYOUT fragments into several frames the node bursts back in ONE host
+ *  round-trip instead of N). Depth bounds the largest single-dispatch reply:
+ *  8 * (REMAPPR_RADIO_CTRL_MAX - FRAG_HDR) ≈ 440 B of inner payload, well over one
+ *  board's key matrix; an even bigger reply just re-issues the host read at the
+ *  next start offset (the host loops start += count). */
+#define REMAPPR_LINK_CTRL_FIFO_DEPTH        8U
 /** §6 relay control-grace: after a CTRL downlink is received (a relayed request
  *  the node is about to answer) the beacon-loss flap is held off for this long,
  *  so the whole request->process->stage->TX->ACK round-trip runs in one LINKED
@@ -242,6 +250,18 @@ struct remappr_link {
 	uint32_t ctrl_pend_sent_us;
 	bool     ctrl_pend_sent;
 	uint8_t  ctrl_pend_retries;
+	/* §9.2 FRAG tail: sealed reply frames waiting to be promoted into ctrl_pend
+	 * as each in-flight frame ACKs (ring; ctrl_pend is the head/frame-in-flight,
+	 * these are the 1..N behind it). remappr_link_send_ctrl seals a fragment into
+	 * ctrl_pend if the head is free, else appends here; remappr_link_tx_acked
+	 * promotes the next on each ACK. Cleared wholesale with the head on a LINKED
+	 * exit or a superseding inbound request (rl_ctrl_clear). */
+	struct remappr_link_ctrl_qframe {
+		uint8_t frame[REMAPPR_RADIO_PKT_MAX];
+		uint8_t len;
+	} ctrl_q[REMAPPR_LINK_CTRL_FIFO_DEPTH];
+	uint8_t  ctrl_q_head;  /* index of the next frame to promote */
+	uint8_t  ctrl_q_count; /* frames staged behind ctrl_pend */
 	/* Local time of the last §6 CTRL activity (a decrypted downlink request or a
 	 * staged reply). Beacon supervision is held off for cfg.ctrl_grace_us past it
 	 * so a relayed request->reply round-trip completes in one LINKED window even

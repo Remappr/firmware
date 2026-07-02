@@ -28,7 +28,7 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 	 * re-established/re-keyed session never TXes a frame the dongle cannot open
 	 * — which would burn its §17 abuse budget and tear the link down. */
 	if (link->state == REMAPPR_LINK_LINKED) {
-		link->ctrl_pend_len = 0U;
+		rl_ctrl_clear(link);
 	}
 	link->state = s;
 	return REMAPPR_LINK_ACT_STATE;
@@ -71,6 +71,14 @@ void rl_clear_handshake(struct remappr_link *link)
 {
 	link->pend_len = 0U;
 	link->pend_sent = false;
+}
+
+void rl_ctrl_clear(struct remappr_link *link)
+{
+	link->ctrl_pend_len = 0U;
+	link->ctrl_pend_retries = 0U;
+	link->ctrl_q_head = 0U;
+	link->ctrl_q_count = 0U;
 }
 
 /* (Re-)issue the handshake frame the current state owes: PAIR_REQ while

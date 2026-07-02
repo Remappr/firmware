@@ -12,6 +12,53 @@
 
 #include <string.h>
 
+/* Seal a §6 reply fragment into @p dst as a CTRL radio frame, returning the
+ * sealed length or a negative error. The 0xE2 reply rides verbatim as the CTRL
+ * payload — no extra header (§6.2). The session counter advances per seal, so
+ * fragments MUST be sealed in the order they will be transmitted; send_ctrl is
+ * called in FRAG order and the ctrl_q preserves it. */
+static int ctrl_seal_frame(struct remappr_link *link, uint8_t *dst, size_t dcap,
+			   const uint8_t *frame, size_t len)
+{
+	struct remappr_radio_view v;
+	int blen = remappr_radio_build(REMAPPR_RADIO_REPORT_CTRL, 0, frame, len,
+				       dst, dcap, &v);
+
+	if (blen < 0) {
+		return blen;
+	}
+
+	int err = remappr_session_seal(&link->session, REMAPPR_SESSION_CTRL, dst,
+				       (size_t)blen, &v);
+
+	if (err != REMAPPR_RC_OK) {
+		return err;
+	}
+	return blen;
+}
+
+/* Promote the next queued FRAG-tail frame into the in-flight ctrl_pend head once
+ * the prior head retires (ACK / give-up). No-op on an empty tail; the bytes are
+ * already sealed, so this only re-homes them and resets the head's TX state. */
+static void ctrl_promote_next(struct remappr_link *link)
+{
+	if (link->ctrl_q_count == 0U) {
+		return;
+	}
+
+	const struct remappr_link_ctrl_qframe *q = &link->ctrl_q[link->ctrl_q_head];
+
+	memcpy(link->ctrl_pend, q->frame, q->len);
+	link->ctrl_pend_len = q->len;
+	link->ctrl_pend_pipe = link->bond.link.pipe;
+	link->ctrl_pend_sent = false;
+	link->ctrl_pend_sent_us = 0;
+	link->ctrl_pend_retries = 0;
+	link->ctrl_q_head = (uint8_t)((link->ctrl_q_head + 1U) %
+				      REMAPPR_LINK_CTRL_FIFO_DEPTH);
+	link->ctrl_q_count--;
+}
+
 int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 			   size_t len, uint32_t now_us,
 			   struct remappr_link_out *out)
@@ -25,33 +72,42 @@ int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 	if (len == 0U || len > REMAPPR_RADIO_CTRL_MAX) {
 		return REMAPPR_RP_ETOOLONG; /* §6.2 CTRL payload cap */
 	}
-	if (link->ctrl_pend_len > 0U) {
-		return REMAPPR_RP_EINVAL; /* a prior reply is still in flight */
-	}
 	(void)now_us; /* send time is stamped at TX in remappr_link_service */
 
-	struct remappr_radio_view v;
-	/* The 0xE2 reply rides verbatim as the CTRL payload — no extra header (§6.2). */
-	int blen = remappr_radio_build(REMAPPR_RADIO_REPORT_CTRL, 0, frame, len,
-				       link->ctrl_pend, sizeof(link->ctrl_pend),
-				       &v);
+	/* Head free: seal this fragment straight into ctrl_pend (a single-frame
+	 * reply, or the FIRST frame of a §9.2 chain). Otherwise a chain is already
+	 * draining — append behind the head into the ctrl_q ring, promoted as each
+	 * in-flight frame ACKs (remappr_link_tx_acked). The whole chain is sent in
+	 * ONE host round-trip: GET_KEY_LAYOUT no longer costs N request legs. */
+	if (link->ctrl_pend_len == 0U) {
+		int blen = ctrl_seal_frame(link, link->ctrl_pend,
+					   sizeof(link->ctrl_pend), frame, len);
 
-	if (blen < 0) {
-		return blen;
-	}
-	int err = remappr_session_seal(&link->session, REMAPPR_SESSION_CTRL,
-				       link->ctrl_pend, (size_t)blen, &v);
+		if (blen < 0) {
+			return blen;
+		}
+		link->ctrl_pend_len = (uint8_t)blen;
+		link->ctrl_pend_pipe = link->bond.link.pipe;
+		link->ctrl_pend_sent = false;
+		link->ctrl_pend_sent_us = 0;
+		link->ctrl_pend_retries = 0;
+	} else {
+		if (link->ctrl_q_count >= REMAPPR_LINK_CTRL_FIFO_DEPTH) {
+			return REMAPPR_RP_ENOSPC; /* chain deeper than the ring */
+		}
 
-	if (err != REMAPPR_RC_OK) {
-		return err;
+		uint8_t tail = (uint8_t)((link->ctrl_q_head + link->ctrl_q_count) %
+					 REMAPPR_LINK_CTRL_FIFO_DEPTH);
+		int blen = ctrl_seal_frame(link, link->ctrl_q[tail].frame,
+					   sizeof(link->ctrl_q[tail].frame),
+					   frame, len);
+
+		if (blen < 0) {
+			return blen;
+		}
+		link->ctrl_q[tail].len = (uint8_t)blen;
+		link->ctrl_q_count++;
 	}
-	/* Staged, not sent: remappr_link_service drains it in the input-owner slot,
-	 * retries on a missed ACK, and retires it on remappr_link_tx_acked. */
-	link->ctrl_pend_len = (uint8_t)blen;
-	link->ctrl_pend_pipe = link->bond.link.pipe;
-	link->ctrl_pend_sent = false;
-	link->ctrl_pend_sent_us = 0;
-	link->ctrl_pend_retries = 0;
 	/* Extend the control-grace window across the reply's TX/retry lifetime too, so
 	 * a supervision trip is held off from request-RX right through to the ACK. */
 	link->last_ctrl_us = now_us;
@@ -72,11 +128,14 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 		link->last_beacon_us = now_us;
 	}
 	/* Input is gated while a §6 relay reply is in flight, so a HW-ACKed uplink
-	 * here is that reply reaching the dongle: retire it — stop re-sending and
-	 * un-gate input. */
+	 * here is the in-flight fragment reaching the dongle: retire it and promote
+	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
+	 * frame per owner slot. An empty tail leaves the head cleared and un-gates
+	 * input, so the ACK of the LAST fragment ends the burst. */
 	if (link->ctrl_pend_len > 0U && link->ctrl_pend_sent) {
 		link->ctrl_pend_len = 0U;
 		link->ctrl_pend_retries = 0U;
+		ctrl_promote_next(link);
 	}
 }
 
@@ -380,7 +439,11 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			link->ctrl_pend_retries++;
 			link->ctrl_pend_sent = false; /* re-send next owner slot */
 		} else {
-			link->ctrl_pend_len = 0U; /* give up; input un-gated */
+			/* Give up: a lost fragment breaks the whole reply, so drop
+			 * the ctrl_q tail too rather than TX orphaned FRAG_MORE
+			 * frames the host can't reassemble. The host's relay
+			 * round-trip times out and re-issues the read; input un-gated. */
+			rl_ctrl_clear(link);
 		}
 	}
 

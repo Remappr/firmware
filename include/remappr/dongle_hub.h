@@ -292,9 +292,14 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 #define REMAPPR_HUB_UCH_LEN          8U
 #define REMAPPR_HUB_UCH_VERSION      2U    /**< == REMAPPR_UCH_VERSION (control.h) */
 #define REMAPPR_HUB_F_NS             2U    /**< frame[2] = UCH namespace      */
+#define REMAPPR_HUB_F_FLAGS          3U    /**< frame[3] = UCH flags          */
 #define REMAPPR_HUB_F_REQUEST_ID     4U    /**< frame[4] = UCH request_id     */
 #define REMAPPR_HUB_F_TARGET         5U    /**< frame[5..6] = UCH target LE   */
 #define REMAPPR_HUB_REQUEST_ID_NONE  0xFFU /**< fire-and-forget sentinel      */
+/* §9.2 FRAG-chain marker in the UCH flags byte (== REMAPPR_UCH_FLAG_FRAG_MORE,
+ * control.h): set on every fragment of a multi-frame reply except the last, so
+ * the relay keeps the pending entry alive until the whole chain has routed home. */
+#define REMAPPR_HUB_UCH_FLAG_FRAG_MORE 0x04U
 #define REMAPPR_HUB_RELAY_TIMEOUT_MS 1000U /**< §10 / §12 Q4 host-side expiry */
 /* §19 handshake verbs (== REMAPPR_CMD_CONTROL_AUTH_BEGIN/FINISH, control.h) —
  * mirrored so the relay can peek a universal handshake without linking the
