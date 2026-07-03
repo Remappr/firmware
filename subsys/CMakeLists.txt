@@ -15,6 +15,9 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_CONTROL_AUTH_SVC remappr/control_auth)
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONTROL_USB remappr/control_usb)
 add_subdirectory_ifdef(CONFIG_REMAPPR_BLE remappr/ble)
 add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_LINK_SVC remappr/radio_link)
+# Wireless MCU-family partition (PHY backends + family switch). Built on the
+# node, coprocessor AND dongle — see subsys/remappr/wireless/Kconfig.
+add_subdirectory_ifdef(CONFIG_REMAPPR_WIRELESS remappr/wireless)
 # UI services, grouped under remappr/ui (paths only — §29 regroup; Kconfig
 # symbols + flat include/remappr/*.h headers unchanged).
 add_subdirectory_ifdef(CONFIG_REMAPPR_RGB_LED remappr/ui/rgb_led)
