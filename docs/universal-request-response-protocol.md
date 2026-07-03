@@ -177,7 +177,10 @@ off  size  field            meaning
 4    u16   target_node      0x0000 = the directly-attached endpoint;
                             0x0001..0xFFFE = a node short-id (§6);
                             0xFFFF = broadcast/flood (== REMAPPR_CTRL_BROADCAST, node_proto.h:193)
-6    u16   reserved         = 0 (future: fragment index/total when FRAG_* chains span frames)
+6    u8    frag_index       0-based index of this fragment within a FRAG_* chain;
+                            0 on a single-frame reply (§9.2)
+7    u8    frag_count       total fragments in the FRAG_* chain; 0 = not fragmented
+                            or a legacy emitter with no sequence (§9.2)
 ```
 
 Note the synthesis call: `request_id` is **8-bit** (off 3), not 16-bit, and is
@@ -185,10 +188,11 @@ Note the synthesis call: `request_id` is **8-bit** (off 3), not 16-bit, and is
 0x00-0xFE (255 ids; 0xFF is the fire-and-forget sentinel), bounded in practice by
 the advertised `GET_LIMITS.max_outstanding_requests` (**frozen at 16 for Phase 1**, §12 Q1).
 A single host driving a handful of nodes behind one dongle stays far under this
-ceiling. Keeping it 1 byte preserves the 8-byte UCH and leaves off 6-7 as a clean
-16-bit reserved field for a future fragment index. (If a deployment ever needs >255
-outstanding requests, the reserved u16 at off 6 is the documented extension point —
-`uch_version` bumps to 3.)
+ceiling. Keeping it 1 byte preserves the 8-byte UCH and uses off 6-7 for the
+fragment sequence (`frag_index` / `frag_count`, §9.2): a receiver checks the
+indices arrive contiguously to detect a fragment dropped in transit instead of
+silently reassembling a truncated response. (If a deployment ever needs >255
+outstanding requests, a `uch_version` bump to 3 would re-purpose these bytes.)
 
 ### 4.3 Layer 2 — the existing inner frame, byte-for-byte
 
@@ -957,7 +961,14 @@ from `GET_LIMITS` so the constant is never hardcoded.
 - Demux is always byte-0: `0x01-0x7F` legacy response, `0xE0` event, `0xE1` legacy
   sealed, `0xE2` universal. No ambiguity across the four classes.
 - Fragmentation uses `UCH.flags.FRAG_FIRST` + `FRAG_MORE` with a shared
-  `request_id`; the receiver reassembles per `request_id`. v1 has **no**
+  `request_id`; the receiver reassembles per `request_id`. Each fragment also
+  carries a **per-fragment sequence** in the UCH reserved bytes (§4.2): off 6
+  `frag_index` (0-based), off 7 `frag_count` (total in the chain). A receiver
+  checks the indices arrive contiguously; a hole means a fragment was lost in
+  transit (e.g. a host hidraw drop), so the receiver discards the partial and
+  re-requests rather than returning a silently truncated response. `frag_count`
+  0 marks a legacy emitter with no sequence, for which the receiver falls back to
+  the `FRAG_MORE` boundary alone. v1 has **no**
   fragmentation; a transport that cannot carry a needed *non-fragmentable* frame
   returns `ERR_ARG` (as `control.c:665` does today) rather than truncating.
   Fragmentation is a bounded feature advertised by

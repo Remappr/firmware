@@ -44,7 +44,11 @@ extern "C" {
  *
  * Each fragment re-uses @p full's UCH (version / namespace / request_id /
  * target) with freshly-set flags: RESP on all, FRAG_FIRST on the first,
- * FRAG_MORE on every fragment but the last.
+ * FRAG_MORE on every fragment but the last. The reserved u16 (§4.2) is stamped
+ * with the fragment sequence — off 6 = 0-based index, off 7 = total count — so
+ * the host reassembler can spot a fragment dropped in transit (a lost middle
+ * frame) instead of silently reassembling a truncated response. A single-frame
+ * reply leaves the field 0 (reads as before to a legacy receiver).
  *
  * @return 0 when every frame was sent; the first non-zero @p send result if a
  *         send fails (short-circuiting the chain); or a negative errno

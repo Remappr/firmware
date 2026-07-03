@@ -139,6 +139,13 @@ class ControlError(Exception):
     pass
 
 
+class FragmentLost(ControlError):
+    """A §9.2 FRAG chain arrived with a hole the per-fragment sequence (§4.2)
+    exposed — a fragment was dropped in transit. Retryable for idempotent reads;
+    universal_ok() re-issues it like a transient timeout."""
+    pass
+
+
 def find_control_path(vid: int, pid: int):
     """Return the hidapi path of the vendor (0xFF00) control interface, or None
     if hidapi did not surface a usage page (some Linux/libusb builds report 0)."""
@@ -299,6 +306,8 @@ class Control:
         """
         assembled = bytearray()
         in_chain = False
+        exp_idx = 0     # next expected frag_index in the active chain (§4.2 seq)
+        chain_cnt = 0   # frag_count captured on FRAG_FIRST; 0 = legacy (no seq)
         # First frame waits the caller's timeout; mid-chain frames get the §9.2
         # inter-fragment window so a slow relayed chain is not cut short.
         read_to = timeout_ms
@@ -316,19 +325,25 @@ class Control:
                 raise ControlError(f"non-universal reply (byte0 0x{resp[0]:02x})")
             if resp[1] == SEALED_TAG:
                 raise ControlError("sealed reply — this tool handles plaintext only")
-            r_ver, r_ns, r_flags, r_rid, r_target, _rsvd = struct.unpack(
+            r_ver, r_ns, r_flags, r_rid, r_target, r_rsvd = struct.unpack(
                 "<BBBBHH", resp[1:1 + UCH_LEN])
             if r_rid != self._rid:
                 continue  # a reply to an earlier request; keep reading
             if not (r_flags & UCH_FLAG_RESP):
                 raise ControlError("reply missing RESP flag")
+            # Per-fragment sequence rides the reserved u16 (§4.2): off 6 = index,
+            # off 7 = total count. count 0 == a legacy device with no seq, so we
+            # fall back to FRAG_MORE-boundary reassembly with no gap detection.
+            r_idx = r_rsvd & 0xFF
+            r_cnt = (r_rsvd >> 8) & 0xFF
             chunk = resp[1 + UCH_LEN:]
             if os.environ.get("REMAPPR_DBG_FRAMES"):
                 import sys as _s
                 _s.stderr.write(
                     f"    frame rid={r_rid} flags=0x{r_flags:02x} "
                     f"first={bool(r_flags&UCH_FLAG_FRAG_FIRST)} "
-                    f"more={bool(r_flags&UCH_FLAG_FRAG_MORE)} chunk={len(chunk)}B\n")
+                    f"more={bool(r_flags&UCH_FLAG_FRAG_MORE)} "
+                    f"seq={r_idx}/{r_cnt} chunk={len(chunk)}B\n")
 
             if not in_chain and not (r_flags &
                                      (UCH_FLAG_FRAG_FIRST | UCH_FLAG_FRAG_MORE)):
@@ -338,6 +353,12 @@ class Control:
                 # (FRAG_MORE clears on the final frame), so without it the last
                 # fragment is mistaken for a single-frame reply and only its chunk
                 # is returned instead of the full reassembled response.
+                if r_cnt > 0 and r_idx != 0:
+                    # Has a seq but no chain in progress and no FRAG flags: this
+                    # is a mid/last fragment whose FRAG_FIRST (with the inner
+                    # header) was lost. Detected, not silently truncated.
+                    raise FragmentLost(
+                        f"FRAG chain start lost (got fragment {r_idx} of {r_cnt})")
                 if len(chunk) < RESP_HDR_LEN:
                     raise ControlError(f"short inner response ({len(chunk)} B)")
                 return chunk
@@ -346,15 +367,29 @@ class Control:
             if r_flags & UCH_FLAG_FRAG_FIRST:
                 assembled = bytearray()  # (re)start on FIRST; drops any stale chain
                 in_chain = True
+                exp_idx = 0
+                chain_cnt = r_cnt
                 read_to = max(timeout_ms, FRAG_INTER_TIMEOUT_MS)
             elif not in_chain:
                 continue  # stray FRAG_MORE with no FIRST — ignore
+            # With per-fragment seq, a hole in the index means a fragment was
+            # dropped in transit — the old blind concatenate returned a silently
+            # truncated body here. Surface it so an idempotent read re-requests.
+            if chain_cnt > 0:
+                if r_idx != exp_idx:
+                    raise FragmentLost(
+                        f"FRAG gap: expected fragment {exp_idx}, got {r_idx} "
+                        f"of {chain_cnt}")
+                exp_idx += 1
             assembled += chunk
             if len(assembled) > FRAG_REASSEMBLY_CAP:
                 raise ControlError(
                     f"FRAG chain exceeds {FRAG_REASSEMBLY_CAP} B reassembly cap")
             if r_flags & UCH_FLAG_FRAG_MORE:
                 continue  # more to come
+            if chain_cnt > 0 and exp_idx != chain_cnt:
+                raise FragmentLost(
+                    f"FRAG chain ended early: {exp_idx} of {chain_cnt} fragments")
             if len(assembled) < RESP_HDR_LEN:
                 raise ControlError(
                     f"short reassembled response ({len(assembled)} B)")
@@ -382,9 +417,11 @@ class Control:
                         f"ns 0x{ns:02x} cmd 0x{cmd:02x} target {target} -> "
                         f"{STATUS_NAMES.get(status, status)}")
             except ControlError as e:
-                # Retry a fast-fail read timeout like ERR_STATE; re-raise a real
-                # protocol error, or once the budget is spent.
-                if "timeout" not in str(e) or attempt >= attempts:
+                # Retry a fast-fail read timeout OR a per-fragment-seq-detected
+                # FRAG loss (both transient on an idempotent read) like ERR_STATE;
+                # re-raise a real protocol error, or once the budget is spent.
+                retryable = isinstance(e, FragmentLost) or "timeout" in str(e)
+                if not retryable or attempt >= attempts:
                     raise
                 last = e
             time.sleep(RELAY_RETRY_BACKOFF_S)
@@ -617,18 +654,22 @@ def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     positions = []
     while True:
         # A relayed multi-frame reply (§9.2 FRAG chain) can lose one middle
-        # fragment on the split-tier path: the coprocessor forwards the whole
-        # burst, but _read_universal_reply reassembles by arrival order with no
-        # per-fragment sequence, so a dropped middle frame yields a body that is
-        # short by exactly one frame's worth — a silent truncation. The read is
-        # idempotent, so re-issue the whole chunk on a truncation, same as the
-        # ERR_STATE/timeout retry inside universal_ok. Single-frame chunks (and
-        # the direct short_id 0 path, which never fragments this way) never hit it.
+        # fragment on the split-tier path (a host hidraw drop). The per-fragment
+        # sequence (§4.2) now makes _read_universal_reply DETECT that hole and
+        # raise FragmentLost, instead of silently returning a body short by one
+        # frame's worth. The read is idempotent, so re-issue the whole chunk; this
+        # loop backs up universal_ok's own FragmentLost retries. The length check
+        # below still guards a legacy device that sends no per-fragment seq.
         trunc_retries = RELAY_READ_RETRIES if short_id else 0
         for attempt in range(trunc_retries + 1):
-            data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
-                                     struct.pack("<H", start),
-                                     retries=RELAY_READ_RETRIES if short_id else 0)
+            try:
+                data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
+                                         struct.pack("<H", start),
+                                         retries=RELAY_READ_RETRIES if short_id else 0)
+            except FragmentLost:
+                if attempt == trunc_retries:
+                    raise
+                continue  # detected a dropped fragment — re-issue the chunk
             if len(data) < 5:
                 raise ControlError(f"layout chunk too short ({len(data)} B)")
             total, chunk_start, count = struct.unpack("<HHB", data[:5])

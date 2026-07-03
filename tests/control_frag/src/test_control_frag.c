@@ -87,6 +87,8 @@ ZTEST(control_frag, test_fits_one_frame)
 	zassert_equal(cap_buf[0][3] & (REMAPPR_UCH_FLAG_FRAG_FIRST |
 				       REMAPPR_UCH_FLAG_FRAG_MORE),
 		      0, "no FRAG flags when it fits");
+	zassert_equal(cap_buf[0][7], 0, "no frag_index on a single frame");
+	zassert_equal(cap_buf[0][8], 0, "no frag_count on a single frame");
 }
 
 /* An oversized reply splits into a FRAG chain; flags + UCH are correct and the
@@ -123,6 +125,8 @@ ZTEST(control_frag, test_fragments_and_reassembles)
 			      "FRAG_FIRST only on the first");
 		zassert_equal(!!(fl & REMAPPR_UCH_FLAG_FRAG_MORE), !last,
 			      "FRAG_MORE on all but the last");
+		zassert_equal(fr[7], (uint8_t)f, "frag_index == frame number");
+		zassert_equal(fr[8], (uint8_t)cap_n, "frag_count == total frames");
 		zassert_true(cap_len[f] <= FRAME_CAP, "frame within cap");
 
 		memcpy(&reasm[off], &fr[HDR], cap_len[f] - HDR);
@@ -130,6 +134,26 @@ ZTEST(control_frag, test_fragments_and_reassembles)
 	}
 	zassert_equal(off, inner_len, "reassembled length == original inner");
 	zassert_mem_equal(reasm, &full[HDR], inner_len, "inner round-trips");
+}
+
+/* Every fragment carries its 0-based index (UCH off 6) + the total count
+ * (off 7) in the reserved u16, so a receiver can spot a dropped middle frame. */
+ZTEST(control_frag, test_frag_sequence_stamped)
+{
+	uint8_t full[512];
+	size_t inner_len = 200; /* ceil(200 / 55) = 4 frames */
+	size_t len = build_universal(full, inner_len);
+
+	cap_reset();
+	zassert_equal(remappr_control_frag_send(full, len, FRAME_CAP, cap_send), 0);
+	zassert_equal(cap_n, 4, "ceil(200/55) == 4 frames");
+
+	for (int f = 0; f < cap_n; f++) {
+		zassert_equal(cap_buf[f][7], (uint8_t)f,
+			      "frag_index is the 0-based frame number");
+		zassert_equal(cap_buf[f][8], (uint8_t)cap_n,
+			      "frag_count is the total on every fragment");
+	}
 }
 
 /* One byte over a frame -> two frames (full, then a single byte). */
