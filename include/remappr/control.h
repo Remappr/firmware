@@ -249,7 +249,9 @@ struct remappr_uch {
 	uint8_t  flags;
 	uint8_t  request_id;
 	uint16_t target_node;
-	uint16_t reserved;
+	uint16_t reserved; /* 0, except a FRAG response chain (§9.2) stamps the
+			    * per-fragment sequence here: off 6 = frag_index,
+			    * off 7 = frag_count (see control_frag.c). */
 } __attribute__((packed));
 _Static_assert(sizeof(struct remappr_uch) == REMAPPR_UCH_LEN,
 	       "UCH must be 8 bytes (RUCP §4.2)");

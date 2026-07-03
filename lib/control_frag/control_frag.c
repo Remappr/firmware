@@ -17,6 +17,15 @@
 #define FRAG_HDR_LEN  (1U + REMAPPR_UCH_LEN)
 #define FRAG_FLAGS_IX (1U + 2U)
 
+/* The reserved u16 at UCH off 6 (§4.2) carries the per-fragment sequence:
+ * off 6 = frag_index (0-based), off 7 = frag_count (total fragments in the
+ * chain). Framed offsets = 1 (tag) + the UCH offset. A receiver checks the
+ * indices are contiguous to detect a fragment lost in transit (e.g. a host
+ * hidraw drop) instead of silently returning a truncated response. Both stay 0
+ * on a single-frame reply, so the field reads as before to a legacy receiver. */
+#define FRAG_SEQ_IX   (1U + 6U)
+#define FRAG_CNT_IX   (1U + 7U)
+
 int remappr_control_frag_send(const uint8_t *full, size_t full_len,
 			      size_t frame_cap,
 			      int (*send)(const uint8_t *frame, size_t len))
@@ -53,10 +62,17 @@ int remappr_control_frag_send(const uint8_t *full, size_t full_len,
 	const uint8_t *inner = &full[FRAG_HDR_LEN];
 	const size_t inner_len = full_len - FRAG_HDR_LEN;
 	const size_t chunk = frame_cap - FRAG_HDR_LEN;
+	const size_t nfrags = (inner_len + chunk - 1U) / chunk;
+	/* The seq rides one byte each, so it can index at most 255 fragments — far
+	 * beyond any real response (the receiver's reassembly cap is a few KiB). A
+	 * larger chain falls back to count 0 (no seq); the receiver then reassembles
+	 * on the FRAG_MORE boundary as before, without gap detection. */
+	const bool seq_ok = (nfrags <= 0xFFU);
+	size_t idx = 0;
 
 	memcpy(frame, full, FRAG_HDR_LEN); /* clone tag + UCH template once */
 
-	for (size_t off = 0; off < inner_len; off += chunk) {
+	for (size_t off = 0; off < inner_len; off += chunk, idx++) {
 		const size_t span = (inner_len - off < chunk) ? (inner_len - off)
 							      : chunk;
 		const bool first = (off == 0U);
@@ -70,6 +86,8 @@ int remappr_control_frag_send(const uint8_t *full, size_t full_len,
 			flags |= REMAPPR_UCH_FLAG_FRAG_MORE;
 		}
 		frame[FRAG_FLAGS_IX] = flags;
+		frame[FRAG_SEQ_IX] = seq_ok ? (uint8_t)idx : 0U;
+		frame[FRAG_CNT_IX] = seq_ok ? (uint8_t)nfrags : 0U;
 		memcpy(&frame[FRAG_HDR_LEN], &inner[off], span);
 
 		int rc = send(frame, FRAG_HDR_LEN + span);
