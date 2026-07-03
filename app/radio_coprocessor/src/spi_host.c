@@ -1,5 +1,6 @@
 /*
- * Radio coprocessor host link — SPI link v2 peripheral side (plan §14, M7.5c).
+ * Radio coprocessor host link — SPI link v2 peripheral side (plan §14, M7.5c),
+ * the MCU-agnostic CORE.
  *
  * The split-tier coprocessor is the SPI peripheral; the main MCU clocks the
  * bus. This bridge sits between the framed SPI link (M7.5a codec) and the local
@@ -10,6 +11,7 @@
  *     SET_MODE_2G4           (already the active personality; logged)
  *     VERSION                reply with our supported range
  *     SEND_INPUT             inject report into the local link core
+ *     SEND_CTRL              dispatch the sealed §6 reply back to the dongle
  *     PAIR_START / _STOP     remappr_radio_pair()
  *     SESSION_RESUME         no-op (the local stack resumes from its stored
  *                            bond at init; logged)
@@ -19,25 +21,25 @@
  *     LINK_CONNECTED/_LOST   tracks remappr_radio_ready() transitions
  *     CREDITS                periodic full-window advertisement (§14 flow ctrl)
  *
- * Transport model (BRING-UP COMPROMISE — bench TODO): fixed
- * REMAPPR_SPI_LINK_FRAME_MAX transfers, NOP-padded, no length pre-exchange; the
- * peripheral arms one blocking spi_transceive per master transaction. The exact
- * full-duplex framing contract with the main side (separate write/read there)
- * must be unified and validated on real hardware (§16).
+ * This file is the transport-agnostic core: the outbound queue, the inbound
+ * decode/dispatch, DATA_READY, and the status + control-forward threads. The
+ * SPI peripheral itself is driven by a swappable backend (spi_host_backend.h) —
+ * a portable Zephyr spi_transceive loop by default, or an nRF always-armed
+ * nrfx_spis driver when REMAPPR_COPROC_SPIS_ALWAYS_ARMED=y. The core exchanges
+ * frame bytes with whichever backend is linked through struct coproc_spis_core.
  *
- * Re-arm discipline (§16 reliability fix): the SPIS is deaf between a completed
- * transceive and the next arm, so the arm thread does the bare minimum inline
- * (drain the tx queue, transceive, copy the raw RX bytes out) and hands each
- * real frame to a separate dispatch thread. Dispatching inline would keep the
- * peripheral unarmed across a radio-core call — long enough for the master to
- * clock a frame into a deaf SPIS and lose it (relayed-read frag-drop). The arm
- * thread stays BELOW the radio thread so it never preempts the real-time ESB
- * TDMA; decoupling dispatch is what keeps its re-arm loop tight.
+ * Re-arm discipline (§16 reliability): the SPIS is deaf between transactions, so
+ * the backend's arm path does the bare minimum and hands each raw frame to this
+ * core's deliver_rx, which only filters NOP and queues a copy; all radio-core
+ * work runs on rx_proc_thread. Dispatching inline would keep the peripheral
+ * unarmed across a radio-core call — long enough for the master to clock a frame
+ * into a deaf SPIS and lose it (relayed-read frag-drop).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "spi_host.h"
+#include "spi_host_backend.h"
 
 #include <remappr/radio.h>
 #include <remappr/radio_proto.h>
@@ -47,28 +49,24 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/drivers/gpio.h>
-#include <zephyr/drivers/spi.h>
+#include <zephyr/sys/util.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_coproc_spi, LOG_LEVEL_INF);
 
-#define SPIS_NODE     DT_NODELABEL(coproc_spis)
-#define COPROC_NODE   DT_NODELABEL(remappr_coproc)
+#define COPROC_NODE DT_NODELABEL(remappr_coproc)
 
-static const struct device *const spis = DEVICE_DT_GET(SPIS_NODE);
 static const struct gpio_dt_spec data_ready =
 	GPIO_DT_SPEC_GET(COPROC_NODE, data_ready_gpios);
-
-static const struct spi_config spis_cfg = {
-	.frequency = 0, /* ignored for a peripheral — the master drives the clock */
-	.operation = SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_SLAVE,
-};
 
 /* Periodic credit window advertised to the main MCU. Input is superseded by
  * newer state, so a small window is fine; control is rare and never dropped. */
 #define CREDIT_INPUT_WINDOW CONFIG_REMAPPR_COPROC_CREDIT_INPUT_WINDOW
 #define CREDIT_CTRL_WINDOW  CONFIG_REMAPPR_COPROC_CREDIT_CTRL_WINDOW
 #define CREDIT_PERIOD_MS    CONFIG_REMAPPR_COPROC_CREDIT_PERIOD_MS
+
+/* The linked SPIS transport backend (resolved at bring-up). */
+static const struct coproc_spis_backend *g_backend;
 
 /* ---- outbound frame queue (coprocessor -> main) -------------------------------- */
 
@@ -84,7 +82,7 @@ struct out_frame {
 
 K_MSGQ_DEFINE(out_q, sizeof(struct out_frame), 8, 4);
 
-static uint8_t tx_seq; /* radio->main sequence (slave-thread owned) */
+static uint8_t tx_seq; /* radio->main sequence (backend arm-context owned) */
 
 static void enqueue(uint8_t type, uint8_t flags, const uint8_t *pl, uint8_t len)
 {
@@ -101,6 +99,9 @@ static void enqueue(uint8_t type, uint8_t flags, const uint8_t *pl, uint8_t len)
 		return;
 	}
 	(void)gpio_pin_set_dt(&data_ready, 1); /* announce a pending frame */
+	if (g_backend != NULL && g_backend->tx_notify != NULL) {
+		g_backend->tx_notify(); /* wake an always-armed backend's tx path */
+	}
 }
 
 /* ---- inbound dispatch (main -> coprocessor) ------------------------------------ */
@@ -233,83 +234,75 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 	}
 }
 
-/* ---- SPI peripheral loop ------------------------------------------------------- */
+/* ---- SPI transport core ops (called by the linked backend) --------------------- */
 
-/* Raw inbound frame handed from the arm thread to the dispatch thread. A full
- * copy of the transceive RX buffer: the decoded frame view's payload aliases
- * this buffer, so the dispatch thread must own it — the arm thread overwrites
- * its own rx_buf on the very next transaction. */
+/* Raw inbound frame handed from the backend's arm path to the dispatch thread.
+ * A full copy of the transceive RX buffer: the decoded frame view's payload
+ * aliases this buffer, so the dispatch thread must own it — the arm path
+ * overwrites its own rx buffer on the very next transaction. */
 struct rx_raw {
 	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
 };
 
 K_MSGQ_DEFINE(rx_raw_q, sizeof(struct rx_raw), 8, 4);
 
-/* Arm thread: keep the SPIS armed as tightly as possible. Everything here is
- * bounded and non-blocking apart from the transceive itself, so the deaf window
- * between transactions stays in the microseconds. Frame dispatch (which reaches
- * into the radio core and can block/yield) is deferred to rx_proc_thread_fn. */
-static void spis_thread_fn(void *a, void *b, void *c)
+/* Stage the next outbound frame for the backend to present. THREAD context
+ * (touches out_q). Drives DATA_READY: asserted while a real frame is staged,
+ * dropped once the queue is idle. */
+static size_t core_next_tx(uint8_t *tx, size_t cap)
 {
-	ARG_UNUSED(a);
-	ARG_UNUSED(b);
-	ARG_UNUSED(c);
+	struct out_frame f;
 
-	uint8_t rx_buf[REMAPPR_SPI_LINK_FRAME_MAX];
-	uint8_t tx_buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	/* NOP-pad the whole buffer first so a short frame never leaks stale
+	 * trailing bytes onto the wire; a real frame is encoded over the front. */
+	memset(tx, REMAPPR_SPI_LINK_NOP, cap);
 
-	while (true) {
-		struct out_frame f;
-		bool have_tx = (k_msgq_get(&out_q, &f, K_NO_WAIT) == 0);
-
-		memset(tx_buf, REMAPPR_SPI_LINK_NOP, sizeof(tx_buf));
-		if (have_tx) {
-			(void)remappr_spi_link_encode(tx_buf, sizeof(tx_buf),
-						      f.type, tx_seq++, f.flags,
-						      f.pl, f.len);
+	if (k_msgq_get(&out_q, &f, K_NO_WAIT) == 0) {
+		int enc = remappr_spi_link_encode(tx, cap, f.type, tx_seq++,
+						  f.flags, f.pl, f.len);
+		if (enc > 0) {
+			/* A real frame is staged — hold DATA_READY asserted so the
+			 * main MCU clocks it out. */
 			(void)gpio_pin_set_dt(&data_ready, 1);
+			return (size_t)enc;
 		}
+	}
+	/* Nothing to send (or an encode error) — idle the bus and drop DATA_READY. */
+	(void)gpio_pin_set_dt(&data_ready, 0);
+	return 0;
+}
 
-		const struct spi_buf tx = {.buf = tx_buf, .len = sizeof(tx_buf)};
-		const struct spi_buf rx = {.buf = rx_buf, .len = sizeof(rx_buf)};
-		const struct spi_buf_set tx_set = {.buffers = &tx, .count = 1};
-		const struct spi_buf_set rx_set = {.buffers = &rx, .count = 1};
+/* Deliver a completed transaction's raw RX bytes. May be called from ISR
+ * context (the nrfx backend re-arms in its completion ISR): peek only to filter
+ * NOP/garbage so the dispatch queue stays clean, copy the raw bytes into the
+ * dispatch queue and return — all radio-core work runs on rx_proc_thread. */
+static void core_deliver_rx(const uint8_t *rx, size_t len)
+{
+	struct remappr_spi_link_frame in;
+	struct rx_raw r;
 
-		/* Blocks until the main MCU clocks a transaction. */
-		int ret = spi_transceive(spis, &spis_cfg, &tx_set, &rx_set);
+	if (remappr_spi_link_decode(rx, len, &in) > 0 &&
+	    in.type != REMAPPR_SPI_LINK_NOP) {
+		size_t n = MIN(len, sizeof(r.buf));
 
-		/* Lower DATA_READY once the queue is drained. */
-		if (k_msgq_num_used_get(&out_q) == 0) {
-			(void)gpio_pin_set_dt(&data_ready, 0);
+		memcpy(r.buf, rx, n);
+		if (n < sizeof(r.buf)) {
+			memset(r.buf + n, 0, sizeof(r.buf) - n);
 		}
-
-		if (ret < 0) {
-			LOG_WRN("SPIS transceive failed (%d)", ret);
-			continue;
-		}
-
-		/* Peek only to filter NOP/garbage so the dispatch queue stays
-		 * clean; hand the raw bytes off and re-arm immediately. */
-		struct remappr_spi_link_frame in;
-
-		if (remappr_spi_link_decode(rx_buf, sizeof(rx_buf), &in) > 0 &&
-		    in.type != REMAPPR_SPI_LINK_NOP) {
-			struct rx_raw r;
-
-			memcpy(r.buf, rx_buf, sizeof(r.buf));
-			if (k_msgq_put(&rx_raw_q, &r, K_NO_WAIT) != 0) {
-				LOG_WRN("RX dispatch queue full, frame dropped");
-			}
+		if (k_msgq_put(&rx_raw_q, &r, K_NO_WAIT) != 0) {
+			LOG_WRN("RX dispatch queue full, frame dropped");
 		}
 	}
 }
 
-K_THREAD_STACK_DEFINE(spis_stack, 1024);
-static struct k_thread spis_thread;
+static const struct coproc_spis_core core_ops = {
+	.next_tx = core_next_tx,
+	.deliver_rx = core_deliver_rx,
+};
 
 /* Dispatch thread: re-decode from our own copy (payload then aliases r.buf) and
  * run the frame handler, which may block/yield in the radio core. Kept off the
- * arm thread so that work never widens the SPIS deaf window. */
+ * backend's arm path so that work never widens the SPIS deaf window. */
 static void rx_proc_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -418,10 +411,6 @@ int remappr_coproc_spi_host_init(void)
 {
 	int err;
 
-	if (!device_is_ready(spis)) {
-		LOG_ERR("SPIS device not ready");
-		return -ENODEV;
-	}
 	if (!gpio_is_ready_dt(&data_ready)) {
 		LOG_ERR("DATA_READY GPIO not ready");
 		return -ENODEV;
@@ -431,21 +420,12 @@ int remappr_coproc_spi_host_init(void)
 		return err;
 	}
 
-	/* The arm thread sits BELOW the radio link thread (COOP 4): raising it above
-	 * the radio to tighten SPIS re-arm was tried on HW and did not reduce dropped
-	 * SEND_CTRL fragments while it did perturb the radio (an added whole-request
-	 * miss), so the radio keeps priority. The deaf window is instead narrowed by
-	 * moving frame dispatch off this thread (rx_proc_thread): the arm loop's only
-	 * non-blocking work is decode + copy + queue. A residual re-arm gap remains
-	 * (one transceive per master transaction, §16) — the true fix is an
-	 * always-armed / double-buffered SPIS, a separate driver-level change. */
-	k_thread_create(&spis_thread, spis_stack,
-			K_THREAD_STACK_SIZEOF(spis_stack), spis_thread_fn,
-			NULL, NULL, NULL, K_PRIO_COOP(5), 0, K_NO_WAIT);
-	k_thread_name_set(&spis_thread, "coproc_spis");
+	/* Resolve the transport backend early so enqueue()'s tx_notify is live
+	 * before the status thread posts its first frame. */
+	g_backend = coproc_spis_backend();
 
 	/* Dispatch runs below the radio thread (preemptible), so frame handling
-	 * yields to airtime and never holds up the arm thread's re-arm. */
+	 * yields to airtime and never holds up the backend's re-arm. */
 	k_thread_create(&rx_proc_thread, rx_proc_stack,
 			K_THREAD_STACK_SIZEOF(rx_proc_stack), rx_proc_thread_fn,
 			NULL, NULL, NULL, K_PRIO_PREEMPT(6), 0, K_NO_WAIT);
@@ -462,6 +442,15 @@ int remappr_coproc_spi_host_init(void)
 			K_PRIO_PREEMPT(7), 0, K_NO_WAIT);
 	k_thread_name_set(&ctrl_fwd_thread, "coproc_ctrl_fwd");
 
-	LOG_INF("SPI host link up (2.4G personality)");
+	/* Bring up the SPIS hardware + arm the transport (Kconfig-selected backend). */
+	err = g_backend->start(&core_ops);
+	if (err) {
+		LOG_ERR("SPIS backend '%s' start failed (%d)", g_backend->name,
+			err);
+		return err;
+	}
+
+	LOG_INF("SPI host link up (2.4G personality, SPIS backend: %s)",
+		g_backend->name);
 	return 0;
 }
