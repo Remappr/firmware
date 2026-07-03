@@ -119,8 +119,12 @@ struct remappr_link_out {
 #define REMAPPR_LINK_RETRY_PERIODS_DEFAULT  10U
 /** §6 relay CTRL reply: re-sends (at the RETRY_PERIODS cadence) before the
  *  staged reply is abandoned and input is un-gated. Bounds how long a lost
- *  reply can hold the input slot; the host's relay round-trip times out too. */
-#define REMAPPR_LINK_CTRL_RETRY_MAX         3U
+ *  reply can hold the input slot; the host's relay round-trip times out too.
+ *  Raised 3 -> 8 (2026-07-03): HW mem32 diag proved every rapid-read TRUNC is a
+ *  give-up here (a reply frag unACKed after the retries -> whole chain dropped);
+ *  the retry cadence (~tens of ms) leaves ample room under the ~1.5 s host
+ *  timeout, and the extra owner-slot attempts recover transient dongle-RX misses. */
+#define REMAPPR_LINK_CTRL_RETRY_MAX         8U
 /** §9.2 relay reply FRAG chain: sealed reply frames staged BEHIND the in-flight
  *  ctrl_pend head, streamed one-per-owner-slot as each ACKs (a large read like
  *  GET_KEY_LAYOUT fragments into several frames the node bursts back in ONE host
