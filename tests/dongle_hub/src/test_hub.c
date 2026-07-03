@@ -1157,8 +1157,11 @@ ZTEST(dongle_hub, test_relay_online_tracks_liveness_not_session)
 	zassert_equal(resp[4] & 0x4, 0x0, "no session -> not secured");
 
 	/* d2 on a second pipe: resume (session up + heard at now_us 0), then go
-	 * silent past the 100 ms failsafe. session_up stays set by design, but
-	 * liveness lapses -> the node reads offline and secured is masked off. */
+	 * silent. A gap past the 100 ms HID failsafe is an all-keys-up flap, NOT
+	 * a disconnect — the roster keeps the node online (ordinary idle RF loss
+	 * opens such gaps ~1/s). Only silence past the roster horizon takes it
+	 * offline; session_up stays set by design throughout, but once liveness
+	 * lapses secured is masked off. */
 	uint8_t p2 = pair_device(&hub, &d2, REMAPPR_RADIO_DEV_KEYBOARD);
 
 	zassert_equal(remappr_hub_set_short_id(&hub, p2, 0x0022), REMAPPR_RP_OK);
@@ -1171,7 +1174,16 @@ ZTEST(dongle_hub, test_relay_online_tracks_liveness_not_session)
 	zassert_equal(remappr_dongle_ns_get_node_info(&hub, 0x0022, resp,
 						      sizeof(resp)),
 		      (int)REMAPPR_DONGLE_NS_NODE_REC);
-	zassert_equal(resp[4] & 0x1, 0x0, "silent past failsafe -> offline");
+	zassert_equal(resp[4] & 0x1, 0x1, "HID flap is not a disconnect");
+	zassert_equal(resp[4] & 0x4, 0x4, "secured rides the flap out");
+
+	(void)remappr_hub_tick(&hub, REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT, &out);
+	zassert_true(hub.pipe[p2].session_up, "session still kept by design");
+
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, 0x0022, resp,
+						      sizeof(resp)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(resp[4] & 0x1, 0x0, "silent past roster horizon -> offline");
 	zassert_equal(resp[4] & 0x4, 0x0, "offline masks secured (no stale)");
 	zassert_equal(resp[4] & 0x2, 0x2, "still bonded");
 

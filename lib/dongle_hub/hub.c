@@ -86,7 +86,8 @@ int remappr_hub_init(struct remappr_hub *hub,
 	if (err != REMAPPR_RP_OK) {
 		return err;
 	}
-	remappr_failsafe_init(&hub->failsafe, cfg->failsafe_us);
+	remappr_failsafe_init(&hub->failsafe, cfg->failsafe_us,
+			      cfg->roster_live_us);
 
 	for (size_t i = 0; bonds != NULL && i < bond_count; i++) {
 		const struct remappr_hub_bond *b = &bonds[i];

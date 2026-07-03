@@ -386,14 +386,17 @@ size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
 static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p)
 {
 	const struct remappr_hub_pipe *pp = &hub->pipe[pipe];
-	/* §5.9 flags: online = radio liveness (failsafe, armed by ANY rx §15), NOT
-	 * the crypto session — a bonded node that is heard but has not yet resumed,
-	 * or whose session was torn down, is still reachable and must read online.
+	/* §5.9 flags: online = radio liveness (failsafe ROSTER view, armed by ANY
+	 * rx §15), NOT the crypto session — a bonded node that is heard but has not
+	 * yet resumed, or whose session was torn down, is still reachable and must
+	 * read online. The roster mask, not the HID alive mask: alive trips on the
+	 * ~100 ms all-keys-up horizon and ordinary RF loss flaps it ~1/s at idle —
+	 * a connectivity answer needs the longer roster_live_us horizon.
 	 * "secured" layers session_up on top (controllable now: the dongle can only
 	 * seal CTRL toward a live, session-up node). A session_up left stale across a
 	 * failsafe flap (kept by design — see teardown_pipe_session) cannot show
 	 * secured, because liveness gates it. */
-	bool online = (hub->failsafe.alive & (uint8_t)(1U << pipe)) != 0U;
+	bool online = (hub->failsafe.roster & (uint8_t)(1U << pipe)) != 0U;
 	bool secured = online && pp->session_up;
 	/* master = the node reported a MAIN election bit in its v3 PAIR_REQ (§5). A
 	 * v2/legacy node carries no role, so it never reads master. */

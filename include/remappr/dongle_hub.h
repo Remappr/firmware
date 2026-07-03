@@ -104,6 +104,10 @@ struct remappr_hub_config {
 	uint8_t  addr_prefix[REMAPPR_RADIO_MAX_DEVICES + 1];
 	/** Failsafe timeout, µs (0 = REMAPPR_RADIO_FAILSAFE_US_DEFAULT). */
 	uint32_t failsafe_us;
+	/** §5.9 roster-liveness horizon, µs (0 =
+	 *  REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT) — how long a silent node keeps
+	 *  reading online in the node directory. */
+	uint32_t roster_live_us;
 	/** Channel-map verdict tuning (NULL members = defaults). */
 	struct remappr_chanmap_config chan;
 };

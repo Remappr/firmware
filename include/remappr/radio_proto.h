@@ -424,14 +424,33 @@ void remappr_kbd_tx_sent(struct remappr_kbd_tx *t, uint32_t now_us);
 
 #define REMAPPR_RADIO_FAILSAFE_US_DEFAULT 100000U
 
+/*
+ * Roster-liveness horizon: how long a bonded node may go silent before the §5.9
+ * node directory reports it offline. DELIBERATELY much longer than the HID
+ * failsafe: at the 25 Hz idle keepalive cadence, ordinary RF loss opens >100 ms
+ * uplink gaps about once a second (HW-measured: the roster online flag flapped
+ * ~1/s, 6-8% duty, on a healthy idle link), and a WRITE_CONFIG flash-erase
+ * stalls the node's radio ~0.7 s. The HID failsafe MUST stay ~100 ms (a stuck
+ * key on screen), but "is this node connected?" answered on that timescale just
+ * flickers. 1.5 s rides out both (matches REMAPPR_LINK_CTRL_GRACE_US_DEFAULT's
+ * erase-stall reasoning); a genuinely dead node reads offline within it.
+ */
+#define REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT 1500000U
+
 struct remappr_failsafe {
 	uint32_t timeout_us;
+	uint32_t roster_live_us;
 	uint32_t last_rx_us[REMAPPR_RADIO_MAX_DEVICES + 1]; /**< by pipe, [0] unused */
 	uint8_t  alive;   /**< bit N = pipe N has traffic and is not expired */
+	/** bit N = pipe N heard within roster_live_us — the §5.9 directory's
+	 *  "online" (connectivity view). Slower to trip than alive (HID view). */
+	uint8_t  roster;
 };
 
-/** Initialize with @p timeout_us (0 = REMAPPR_RADIO_FAILSAFE_US_DEFAULT). */
-void remappr_failsafe_init(struct remappr_failsafe *f, uint32_t timeout_us);
+/** Initialize with @p timeout_us (0 = REMAPPR_RADIO_FAILSAFE_US_DEFAULT) and
+ *  @p roster_live_us (0 = REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT). */
+void remappr_failsafe_init(struct remappr_failsafe *f, uint32_t timeout_us,
+			   uint32_t roster_live_us);
 
 /** Record a received frame from @p pipe (1..7) at @p now_us. */
 void remappr_failsafe_rx(struct remappr_failsafe *f, uint8_t pipe,
