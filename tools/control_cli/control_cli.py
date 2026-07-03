@@ -616,16 +616,29 @@ def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     total = 0
     positions = []
     while True:
-        data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
-                                 struct.pack("<H", start),
-                                 retries=RELAY_READ_RETRIES if short_id else 0)
-        if len(data) < 5:
-            raise ControlError(f"layout chunk too short ({len(data)} B)")
-        total, chunk_start, count = struct.unpack("<HHB", data[:5])
-        body = data[5:]
-        if len(body) < count * 16:
-            raise ControlError(
-                f"layout chunk truncated: {len(body)} B for {count} entries")
+        # A relayed multi-frame reply (§9.2 FRAG chain) can lose one middle
+        # fragment on the split-tier path: the coprocessor forwards the whole
+        # burst, but _read_universal_reply reassembles by arrival order with no
+        # per-fragment sequence, so a dropped middle frame yields a body that is
+        # short by exactly one frame's worth — a silent truncation. The read is
+        # idempotent, so re-issue the whole chunk on a truncation, same as the
+        # ERR_STATE/timeout retry inside universal_ok. Single-frame chunks (and
+        # the direct short_id 0 path, which never fragments this way) never hit it.
+        trunc_retries = RELAY_READ_RETRIES if short_id else 0
+        for attempt in range(trunc_retries + 1):
+            data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
+                                     struct.pack("<H", start),
+                                     retries=RELAY_READ_RETRIES if short_id else 0)
+            if len(data) < 5:
+                raise ControlError(f"layout chunk too short ({len(data)} B)")
+            total, chunk_start, count = struct.unpack("<HHB", data[:5])
+            body = data[5:]
+            if len(body) >= count * 16:
+                break  # complete chunk
+            if attempt == trunc_retries:
+                raise ControlError(
+                    f"layout chunk truncated: {len(body)} B for {count} entries")
+            # a fragment was lost — re-issue the identical chunk request
         for i in range(count):
             # 16-B entry: keycode | x | y | w | h | rot | rotx | roty (LE u16),
             # x/y = top-left, all sizes 1/100 key-unit, rot 1/100 deg.
