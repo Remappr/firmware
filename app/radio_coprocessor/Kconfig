@@ -54,6 +54,11 @@ config REMAPPR_COPROC_SPIS_STACK_SIZE
 	  frames and dispatches them to the radio core (the SPI-peripheral arm
 	  thread is kept minimal on its own small stack). Compile-time only.
 
+# The coprocessor SPI transport is the Nordic wireless family's transport slice
+# (subsys/remappr/wireless/nordic/ owns the family's radio PHY; this app owns its
+# SPI host). Both are gated on SOC_FAMILY_NORDIC_NRF — a non-Nordic family would
+# add its own coproc transport in its wireless/<family>/ slot. See the SPIS
+# transport Strategy in app/radio_coprocessor/src/spi_host_backend.h.
 config REMAPPR_COPROC_SPIS_ALWAYS_ARMED
 	bool "Always-armed / double-buffered SPIS backend (nRF only)"
 	depends on SOC_FAMILY_NORDIC_NRF

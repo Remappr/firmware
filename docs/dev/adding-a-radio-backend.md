@@ -5,6 +5,13 @@ radio sits behind. ESB (Nordic) is the reference backend; new radios are
 **additive** — no edits to `lib/radio_proto`, `lib/radio_link`,
 `lib/dongle_hub`, the device service `radio_link.c`, or the dongle `dongle.c`.
 
+PHY backends live in the vendor-family partition
+`subsys/remappr/wireless/<family>/`. This guide covers the **PHY contract**
+itself; if the radio belongs to a *new vendor family* (its own folder, family
+Kconfig knob, and coproc transport), start with
+[`adding-a-wireless-family.md`](adding-a-wireless-family.md), which wraps these
+steps.
+
 ## The contract
 
 A backend implements one or both roles and exports the matching const vtable:
@@ -13,9 +20,11 @@ A backend implements one or both roles and exports the matching const vtable:
 - **Hub / PRX** (`struct remappr_phy_hub_api remappr_phy_hub`) — the dongle.
 
 The reference ESB backend ships the two roles as two translation units
-(`subsys/remappr/radio_link/phy_esb_dev.c` and
-`app/dongle/src/phy_esb_hub.c`) because the dongle app does not link the
-radio_link subsys library — mirror that split for a new radio.
+(`subsys/remappr/wireless/nordic/phy_esb_dev.c` and
+`subsys/remappr/wireless/nordic/phy_esb_hub.c`), both in the family's folder in
+the wireless library. Role Kconfig gates them so the device backend builds only
+on nodes/coprocessors (`REMAPPR_RADIO_LINK_SVC`) and the hub only on the dongle
+(`REMAPPR_DONGLE_HUB`) — mirror that split for a new radio.
 
 Each vtable points at a `struct remappr_phy_caps`. Your PHY MUST satisfy the
 semantic contract in the header: pipe == device identity (not in the packet),
@@ -27,24 +36,28 @@ reads (C forbids those in `_Static_assert`).
 
 ## Steps
 
-1. **Copy the template.** `subsys/remappr/radio_link/phy_mock.c` is a complete
-   two-role backend. Copy it to `phy_<chip>_dev.c` and/or
-   `app/dongle/src/phy_<chip>_hub.c` and replace the loopback bodies with your
-   radio driver calls.
+1. **Copy the template.** `subsys/remappr/wireless/mock/phy_mock.c` is a
+   complete two-role backend. Copy it to
+   `subsys/remappr/wireless/<family>/phy_<chip>_dev.c` and/or
+   `phy_<chip>_hub.c` (both roles live in the family folder now) and replace the
+   loopback bodies with your radio driver calls.
 2. **Fill the caps** with your radio's real numbers and keep
    `REMAPPR_PHY_ASSERT_CAPS(<max_payload>, <num_pipes>, <addr_model>, <hw_crc>)`.
    If `hw_crc` is false or `max_payload` is too small, the build fails at the
    seam and tells you exactly what to fix (add a software CRC, or shrink the
    control payload).
-3. **Add a Kconfig entry** to the `choice REMAPPR_RADIO_PHY` in
-   `subsys/remappr/radio_link/Kconfig`: `config REMAPPR_RADIO_PHY_<CHIP>` that
-   `select`s your driver's Kconfig symbol. Do **not** touch `CONFIG_ESB` — only
-   the ESB entry selects it.
-4. **Wire the source(s)** with one line each:
-   `zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_PHY_<CHIP> phy_<chip>_dev.c)`
-   in `subsys/remappr/radio_link/CMakeLists.txt` and/or
-   `target_sources_ifdef(CONFIG_REMAPPR_RADIO_PHY_<CHIP> app PRIVATE src/phy_<chip>_hub.c)`
-   in `app/dongle/CMakeLists.txt`.
+3. **Add a Kconfig entry.** Define `config REMAPPR_RADIO_PHY_<CHIP>` in your
+   family's `subsys/remappr/wireless/<family>/Kconfig.family` (the family arm in
+   `wireless/Kconfig` `select`s your driver — do **not** touch `CONFIG_ESB`,
+   which only the Nordic family selects). See `adding-a-wireless-family.md` for
+   the family-knob wiring.
+4. **Wire the source(s)** with one role-gated line each in
+   `subsys/remappr/wireless/CMakeLists.txt`, e.g.
+   `zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_LINK_SVC <family>/phy_<chip>_dev.c)`
+   (device) and
+   `zephyr_library_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB <family>/phy_<chip>_hub.c)`
+   (hub, guarded by `if(CONFIG_REMAPPR_RADIO_PHY_<CHIP>)`). No `app/dongle`
+   edit — the hub builds in the wireless lib the dongle already links.
 5. **Prove the structural contract.** `tests/radio_phy` compiles the mock and
    asserts the proto's invariants (caps floors, vtable completeness,
    `-ENOTCONN` before bond, `-EINVAL` over-cap, pairing-pipe identity, channel

@@ -9,10 +9,9 @@ target_sources(app PRIVATE src/main.c)
 # relay (cross-TU helpers in dongle_internal.h, active under CONTROL_USB).
 target_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB app PRIVATE src/dongle.c src/dongle_relay.c src/bonds.c src/led.c)
 target_sources_ifdef(CONFIG_REMAPPR_USBD app PRIVATE src/usb.c)
-# PHY-HAL hub backend (radio_phy.h). ESB is the reference; the shared ESB caps
-# header lives in the subsys, so add it to the include path.
-target_sources_ifdef(CONFIG_REMAPPR_RADIO_PHY_ESB app PRIVATE src/phy_esb_hub.c)
-target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../subsys/remappr/radio_link)
+# PHY-HAL hub backend (radio_phy.h) now builds in the wireless family library
+# (subsys/remappr/wireless/nordic/phy_esb_hub.c), linked here via
+# CONFIG_REMAPPR_WIRELESS — no per-app source line or cross-folder include hack.
 
 # dongle_hub.h pulls in <psa/crypto.h> — take the include paths from the
 # mbedTLS interface lib on PSA-via-mbedTLS builds.
