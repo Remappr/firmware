@@ -164,7 +164,16 @@ typedef void (*remappr_phy_hub_rx_cb)(uint8_t pipe, const uint8_t *data,
  *                    address, base1+prefixes[1..7] = this dongle's bonded
  *                    pipes (@prefixes has 8 entries).
  *   window_begin() — per-period TX window (§15 tick 0): flip to PTX on @channel.
- *   window_tx()    — broadcast one no-ACK frame on the pairing/beacon address.
+ *   window_tx()    — broadcast one no-ACK frame on the pairing/beacon address
+ *                    (the beacon, and pairing/session frames devices catch on
+ *                    the shared address). Sent, no delivery proof -> 0.
+ *   window_tx_uni() — send ONE frame to a bonded @pipe with HW-ACK requested, so
+ *                    ESB auto-retransmits and reports delivery. Used for the §6
+ *                    control-relay downlink, whose loss the noack broadcast could
+ *                    not recover. Return contract mirrors the device tx():
+ *                      - HW-ACKed (node heard it)        -> REMAPPR_PHY_TX_ACKED (>0)
+ *                      - no ACK after retransmits        -> -EIO
+ *                      - -EINVAL on bad length/pipe; other negative on driver err
  *   window_end()   — resume PRX on the window's channel.
  */
 struct remappr_phy_hub_api {
@@ -173,6 +182,7 @@ struct remappr_phy_hub_api {
 		    uint8_t channel, remappr_phy_hub_rx_cb rx_cb);
 	int (*window_begin)(uint8_t channel);
 	int (*window_tx)(const uint8_t *buf, size_t len);
+	int (*window_tx_uni)(uint8_t pipe, const uint8_t *buf, size_t len);
 	int (*window_end)(void);
 };
 

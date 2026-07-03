@@ -25,6 +25,15 @@
  * full-duplex framing contract with the main side (separate write/read there)
  * must be unified and validated on real hardware (§16).
  *
+ * Re-arm discipline (§16 reliability fix): the SPIS is deaf between a completed
+ * transceive and the next arm, so the arm thread does the bare minimum inline
+ * (drain the tx queue, transceive, copy the raw RX bytes out) and hands each
+ * real frame to a separate dispatch thread. Dispatching inline would keep the
+ * peripheral unarmed across a radio-core call — long enough for the master to
+ * clock a frame into a deaf SPIS and lose it (relayed-read frag-drop). The arm
+ * thread stays BELOW the radio thread so it never preempts the real-time ESB
+ * TDMA; decoupling dispatch is what keeps its re-arm loop tight.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -226,6 +235,20 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 
 /* ---- SPI peripheral loop ------------------------------------------------------- */
 
+/* Raw inbound frame handed from the arm thread to the dispatch thread. A full
+ * copy of the transceive RX buffer: the decoded frame view's payload aliases
+ * this buffer, so the dispatch thread must own it — the arm thread overwrites
+ * its own rx_buf on the very next transaction. */
+struct rx_raw {
+	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+};
+
+K_MSGQ_DEFINE(rx_raw_q, sizeof(struct rx_raw), 8, 4);
+
+/* Arm thread: keep the SPIS armed as tightly as possible. Everything here is
+ * bounded and non-blocking apart from the transceive itself, so the deaf window
+ * between transactions stays in the microseconds. Frame dispatch (which reaches
+ * into the radio core and can block/yield) is deferred to rx_proc_thread_fn. */
 static void spis_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -265,17 +288,49 @@ static void spis_thread_fn(void *a, void *b, void *c)
 			continue;
 		}
 
+		/* Peek only to filter NOP/garbage so the dispatch queue stays
+		 * clean; hand the raw bytes off and re-arm immediately. */
 		struct remappr_spi_link_frame in;
 
 		if (remappr_spi_link_decode(rx_buf, sizeof(rx_buf), &in) > 0 &&
+		    in.type != REMAPPR_SPI_LINK_NOP) {
+			struct rx_raw r;
+
+			memcpy(r.buf, rx_buf, sizeof(r.buf));
+			if (k_msgq_put(&rx_raw_q, &r, K_NO_WAIT) != 0) {
+				LOG_WRN("RX dispatch queue full, frame dropped");
+			}
+		}
+	}
+}
+
+K_THREAD_STACK_DEFINE(spis_stack, 1024);
+static struct k_thread spis_thread;
+
+/* Dispatch thread: re-decode from our own copy (payload then aliases r.buf) and
+ * run the frame handler, which may block/yield in the radio core. Kept off the
+ * arm thread so that work never widens the SPIS deaf window. */
+static void rx_proc_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	struct rx_raw r;
+	struct remappr_spi_link_frame in;
+
+	while (true) {
+		(void)k_msgq_get(&rx_raw_q, &r, K_FOREVER);
+
+		if (remappr_spi_link_decode(r.buf, sizeof(r.buf), &in) > 0 &&
 		    in.type != REMAPPR_SPI_LINK_NOP) {
 			handle_rx(&in);
 		}
 	}
 }
 
-K_THREAD_STACK_DEFINE(spis_stack, CONFIG_REMAPPR_COPROC_SPIS_STACK_SIZE);
-static struct k_thread spis_thread;
+K_THREAD_STACK_DEFINE(rx_proc_stack, CONFIG_REMAPPR_COPROC_SPIS_STACK_SIZE);
+static struct k_thread rx_proc_thread;
 
 /* ---- status loop (link state + periodic credits) ------------------------------- */
 
@@ -376,10 +431,25 @@ int remappr_coproc_spi_host_init(void)
 		return err;
 	}
 
+	/* The arm thread sits BELOW the radio link thread (COOP 4): raising it above
+	 * the radio to tighten SPIS re-arm was tried on HW and did not reduce dropped
+	 * SEND_CTRL fragments while it did perturb the radio (an added whole-request
+	 * miss), so the radio keeps priority. The deaf window is instead narrowed by
+	 * moving frame dispatch off this thread (rx_proc_thread): the arm loop's only
+	 * non-blocking work is decode + copy + queue. A residual re-arm gap remains
+	 * (one transceive per master transaction, §16) — the true fix is an
+	 * always-armed / double-buffered SPIS, a separate driver-level change. */
 	k_thread_create(&spis_thread, spis_stack,
 			K_THREAD_STACK_SIZEOF(spis_stack), spis_thread_fn,
 			NULL, NULL, NULL, K_PRIO_COOP(5), 0, K_NO_WAIT);
 	k_thread_name_set(&spis_thread, "coproc_spis");
+
+	/* Dispatch runs below the radio thread (preemptible), so frame handling
+	 * yields to airtime and never holds up the arm thread's re-arm. */
+	k_thread_create(&rx_proc_thread, rx_proc_stack,
+			K_THREAD_STACK_SIZEOF(rx_proc_stack), rx_proc_thread_fn,
+			NULL, NULL, NULL, K_PRIO_PREEMPT(6), 0, K_NO_WAIT);
+	k_thread_name_set(&rx_proc_thread, "coproc_rx_proc");
 
 	k_thread_create(&status_thread, status_stack,
 			K_THREAD_STACK_SIZEOF(status_stack), status_thread_fn,

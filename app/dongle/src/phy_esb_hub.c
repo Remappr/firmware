@@ -39,6 +39,9 @@ static uint8_t cur_channel;
 static remappr_phy_hub_rx_cb rx_cb;
 
 static K_SEM_DEFINE(tx_done, 0, 1);
+/* Set from the last TX completion so an ACK-required unicast downlink can tell a
+ * delivered frame (TX_SUCCESS == the node HW-ACKed) from a lost one. */
+static volatile bool tx_success;
 
 static void radio_evt_handler(struct esb_evt const *event)
 {
@@ -47,7 +50,11 @@ static void radio_evt_handler(struct esb_evt const *event)
 
 	switch (event->evt_id) {
 	case ESB_EVENT_TX_SUCCESS:
+		tx_success = true;
+		k_sem_give(&tx_done);
+		break;
 	case ESB_EVENT_TX_FAILED:
+		tx_success = false;
 		k_sem_give(&tx_done);
 		break;
 	case ESB_EVENT_RX_RECEIVED:
@@ -139,6 +146,38 @@ static int esb_hub_window_tx(const uint8_t *buf, size_t len)
 	return 0;
 }
 
+/* ACK-required unicast downlink to a bonded @pipe: ESB auto-retransmits up to
+ * the configured count and TX_SUCCESS means the node HW-ACKed. The wait must
+ * outlast the retransmit span (count x delay); the broadcast path's 2 ms does
+ * not, so allow 5 ms. Returns REMAPPR_PHY_TX_ACKED on delivery, -EIO on no ACK. */
+static int esb_hub_window_tx_uni(uint8_t pipe, const uint8_t *buf, size_t len)
+{
+	struct esb_payload payload = {
+		.pipe = pipe,
+		.noack = false,
+		.length = (uint8_t)len,
+	};
+	int err;
+
+	if (len == 0 || len > sizeof(payload.data) ||
+	    pipe == REMAPPR_RADIO_PIPE_PAIRING) {
+		return -EINVAL;
+	}
+	memcpy(payload.data, buf, len);
+
+	k_sem_reset(&tx_done);
+	err = esb_write_payload(&payload);
+	if (err) {
+		return err;
+	}
+
+	if (k_sem_take(&tx_done, K_MSEC(5)) != 0) {
+		LOG_WRN("Unicast TX completion timeout");
+		return -ETIMEDOUT;
+	}
+	return tx_success ? REMAPPR_PHY_TX_ACKED : -EIO;
+}
+
 static int esb_hub_window_end(void)
 {
 	int err;
@@ -161,5 +200,6 @@ const struct remappr_phy_hub_api remappr_phy_hub = {
 	.init = esb_hub_init,
 	.window_begin = esb_hub_window_begin,
 	.window_tx = esb_hub_window_tx,
+	.window_tx_uni = esb_hub_window_tx_uni,
 	.window_end = esb_hub_window_end,
 };

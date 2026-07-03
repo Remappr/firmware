@@ -47,7 +47,29 @@ BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
 /* Inter-frame spacing for a burst of CTRL SEND_CTRL transactions (a §9.2 reply
  * FRAG chain), so the peripheral-side SPIS re-arms before the next master
  * transaction and no fragment is lost (see remappr_radio_send_ctrl_reply). */
-#define REMAPPR_RADIO_SPI_CTRL_PACING_US 300
+/* Interim mitigation for the coprocessor's one-transceive-per-master-transaction
+ * SPIS (the §16 bring-up compromise): the peripheral is deaf between a completed
+ * transceive and the next arm, and its arm can be delayed by a radio-thread TX
+ * (~1-5 ms). At 300 us the master out-ran the arm and dropped a middle SEND_CTRL
+ * of a §9.2 reply chain — the coprocessor then sealed+TXed a SHORTER but
+ * counter-consecutive chain, so the dongle accepted it with no replay gap and the
+ * host saw a truncated read (HW: ~50% of relayed get-layout at 300 us; ~14% at
+ * 3 ms; ~6% at 10 ms — dongle GET_DIAG confirmed the frags never reach it, not a
+ * dongle-side loss). 3 ms trades a little reply latency (a multi-frame reply is
+ * essentially just GET_KEY_LAYOUT) for far fewer drops; the host FRAG retry covers
+ * the rest. The real fix is coprocessor-side (keep the SPIS always armed /
+ * decouple RX from handle_rx), pending bench J-Link. */
+#define REMAPPR_RADIO_SPI_CTRL_PACING_US 3000
+
+/* If the CTRL send window is momentarily empty — a burst of reply fragments
+ * (several rapid relayed reads) outran the coprocessor's periodic credit refill
+ * — wait for the next refill rather than returning -EAGAIN. -EAGAIN makes
+ * control_frag_send abort the FRAG chain mid-reply, dropping the remaining
+ * fragments and truncating the relayed read. Bounded so a genuinely dead link
+ * still fails (host retries) instead of hanging; each poll re-checks the mirror
+ * the SPI RX thread refreshes from the coprocessor's CREDITS frame. */
+#define REMAPPR_RADIO_SPI_CTRL_CREDIT_WAIT_US 150000
+#define REMAPPR_RADIO_SPI_CTRL_CREDIT_POLL_US 2000
 
 /* No trailing delay arg: that macro parameter is deprecated. Zephyr reads any
  * CS setup/hold delay from the DT node's spi-cs-*-delay-ns props, defaulting to
@@ -286,12 +308,20 @@ int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
 	pl[0] = REMAPPR_RADIO_REPORT_CTRL;
 	memcpy(&pl[1], frame, len);
 
+	/* CTRL is never silently dropped (§14): without credit, wait for the
+	 * coprocessor's next refill rather than aborting the reply FRAG chain. */
+	int waited_us = 0;
+
 	k_mutex_lock(&bus_lock, K_FOREVER);
-	/* CTRL is never silently dropped (§14): without credit, report back-pressure
-	 * so the dispatch loop can retry rather than losing the reply. */
-	if (!remappr_spi_link_credits_take(&credits, REMAPPR_SPI_LINK_CLASS_CTRL)) {
+	while (!remappr_spi_link_credits_take(&credits,
+					      REMAPPR_SPI_LINK_CLASS_CTRL)) {
 		k_mutex_unlock(&bus_lock);
-		return -EAGAIN;
+		if (waited_us >= REMAPPR_RADIO_SPI_CTRL_CREDIT_WAIT_US) {
+			return -EAGAIN; /* link stalled — let the host retry */
+		}
+		k_usleep(REMAPPR_RADIO_SPI_CTRL_CREDIT_POLL_US);
+		waited_us += REMAPPR_RADIO_SPI_CTRL_CREDIT_POLL_US;
+		k_mutex_lock(&bus_lock, K_FOREVER);
 	}
 	err = spi_send(REMAPPR_SPI_LINK_SEND_CTRL, 0, pl, 1 + len);
 	k_mutex_unlock(&bus_lock);

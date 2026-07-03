@@ -24,6 +24,12 @@
 extern struct remappr_hub hub;
 void tx_queue_push(const uint8_t *data, uint8_t len);
 
+/* Queue a §6 control-relay downlink for reliable ACK'd unicast delivery to a
+ * bonded @pipe (drained in the next beacon window via window_tx_uni, retried by
+ * ESB). Use this — not tx_queue_push — for node-addressed control frames so a
+ * lost downlink is HW-retransmitted instead of silently dropped. */
+void ctrl_dl_push(uint8_t pipe, const uint8_t *data, uint8_t len);
+
 /* Open/close the §17 pairing window (LED + deadline + state); the remote
  * DONGLE-ns OPEN_PAIR_WINDOW verb drives it from the relay. @return reserved
  * pipe (>=0) / REMAPPR_RP_OK on close / negative when all pipes are bonded. */

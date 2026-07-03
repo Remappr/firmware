@@ -182,6 +182,24 @@ static int mock_hub_window_tx(const uint8_t *buf, size_t len)
 	return 0;
 }
 
+/* ACK-required unicast downlink: mirror mock_hub_window_tx but record the target
+ * pipe and report an ACK (the single mock device is always "reachable"). */
+static int mock_hub_window_tx_uni(uint8_t pipe, const uint8_t *buf, size_t len)
+{
+	if (len == 0U || len > mock_caps.max_payload ||
+	    pipe == REMAPPR_RADIO_PIPE_PAIRING) {
+		return -EINVAL;
+	}
+	mock_last_downlink.pipe = pipe;
+	mock_last_downlink.len = (uint8_t)len;
+	memcpy(mock_last_downlink.data, buf, len);
+
+	if (dev_rx != NULL && dev_channel == hub_channel) {
+		dev_rx(buf, (uint8_t)len);
+	}
+	return REMAPPR_PHY_TX_ACKED;
+}
+
 static int mock_hub_window_end(void)
 {
 	return 0;
@@ -192,5 +210,6 @@ const struct remappr_phy_hub_api remappr_phy_hub = {
 	.init = mock_hub_init,
 	.window_begin = mock_hub_window_begin,
 	.window_tx = mock_hub_window_tx,
+	.window_tx_uni = mock_hub_window_tx_uni,
 	.window_end = mock_hub_window_end,
 };
