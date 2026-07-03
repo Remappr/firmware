@@ -117,6 +117,42 @@ void tx_queue_push(const uint8_t *data, uint8_t len)
 	tx_queue_count++;
 }
 
+/* ---- reliable §6 control-relay downlink queue ------------------------------- *
+ * Node-addressed control frames go out ACK'd (window_tx_uni) so a lost downlink
+ * is HW-retransmitted by ESB instead of being dropped like the broadcast beacon
+ * path. Kept separate from tx_queue: the beacon/pairing frames must stay no-ACK
+ * broadcasts, while these are unicast to a bonded pipe. */
+/* Windows a lost downlink is retried across before giving up (the host still
+ * has its own read retry beyond this). Each retry lands in a later beacon window
+ * — a different TDMA phase — so a node that was deaf (mid-uplink) this window is
+ * very likely reachable next window, where ESB's intra-window ARC alone was not
+ * enough. ~5 windows x 32 ms hop dwell stays well inside a host read timeout. */
+#define CTRL_DL_MAX_TRIES 5
+
+struct ctrl_dl_frame {
+	uint8_t pipe;
+	uint8_t len;
+	uint8_t tries;
+	uint8_t data[REMAPPR_RADIO_PKT_MAX];
+};
+
+static struct ctrl_dl_frame ctrl_dl_queue[TX_QUEUE_DEPTH];
+static uint8_t ctrl_dl_count;
+
+void ctrl_dl_push(uint8_t pipe, const uint8_t *data, uint8_t len)
+{
+	if (ctrl_dl_count >= TX_QUEUE_DEPTH ||
+	    len > sizeof(ctrl_dl_queue[0].data)) {
+		LOG_WRN("Control downlink queue full, frame dropped");
+		return;
+	}
+	ctrl_dl_queue[ctrl_dl_count].pipe = pipe;
+	ctrl_dl_queue[ctrl_dl_count].len = len;
+	ctrl_dl_queue[ctrl_dl_count].tries = 0;
+	memcpy(ctrl_dl_queue[ctrl_dl_count].data, data, len);
+	ctrl_dl_count++;
+}
+
 /* ---- hub + schedule state ----------------------------------------------------- */
 
 /* §15 2 Mbps-tier grid, read from the shared CONFIG_REMAPPR_RADIO_TDMA_* knobs
@@ -341,6 +377,34 @@ static void beacon_window(uint64_t now)
 							      tx_queue[i].len);
 			}
 			tx_queue_count = 0;
+
+			/* §6 control-relay downlinks: unicast + HW-ACK'd so ESB
+			 * retransmits a lost one within the window (the node is
+			 * PRX on its bonded pipe here). A frame the node never
+			 * ACKs (it was mid-uplink / deaf this whole window) is
+			 * kept and retried in a later window — a different TDMA
+			 * phase — up to CTRL_DL_MAX_TRIES. Survivors compact to
+			 * the front (kept <= i, so the in-place move is safe). */
+			uint8_t kept = 0;
+
+			for (uint8_t i = 0; i < ctrl_dl_count; i++) {
+				int r = remappr_phy_hub.window_tx_uni(
+					ctrl_dl_queue[i].pipe,
+					ctrl_dl_queue[i].data,
+					ctrl_dl_queue[i].len);
+
+				if (r == REMAPPR_PHY_TX_ACKED) {
+					continue; /* delivered — drop it */
+				}
+				if (++ctrl_dl_queue[i].tries < CTRL_DL_MAX_TRIES) {
+					if (kept != i) {
+						ctrl_dl_queue[kept] =
+							ctrl_dl_queue[i];
+					}
+					kept++;
+				}
+			}
+			ctrl_dl_count = kept;
 
 			if (remappr_phy_hub.window_end() != 0) {
 				LOG_ERR("RX resume failed");

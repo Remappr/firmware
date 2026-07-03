@@ -16,7 +16,7 @@ config REMAPPR_COPROC_CREDIT_INPUT_WINDOW
 
 config REMAPPR_COPROC_CREDIT_CTRL_WINDOW
 	int "SPI-link CTRL credit window (frames per period)"
-	default 8
+	default 12
 	help
 	  How many CTRL-class frames the main MCU may send per credit period. A §9.2
 	  reply FRAG chain (e.g. a whole-matrix GET_KEY_LAYOUT) is emitted as several
@@ -29,8 +29,12 @@ config REMAPPR_COPROC_CREDIT_PERIOD_MS
 	int "SPI-link credit refill period (ms)"
 	default 100
 	help
-	  How often the coprocessor refills the main MCU's send window.
-	  Compile-time only.
+	  How often the coprocessor refills the main MCU's send window. Keep this
+	  SLOW: every refill is an outbound CREDITS frame, i.e. an extra SPI
+	  transaction, and each transaction widens the one-transceive SPIS's re-arm
+	  gap where an inbound SEND_CTRL reply fragment can be dropped — refilling
+	  faster measurably INCREASED truncated reads on HW. Supply credit via the
+	  window size (CREDIT_CTRL_WINDOW), not the rate. Compile-time only.
 
 config REMAPPR_COPROC_CTRL_POLL_MS
 	int "Inbound §6 control forward poll period (ms)"
@@ -46,7 +50,8 @@ config REMAPPR_COPROC_SPIS_STACK_SIZE
 	int "SPI-peripheral RX thread stack size (bytes)"
 	default 3072
 	help
-	  Stack for the coprocessor's SPI-peripheral receive thread (decodes
-	  inbound frames and dispatches them to the radio). Compile-time only.
+	  Stack for the coprocessor's SPI dispatch thread, which decodes inbound
+	  frames and dispatches them to the radio core (the SPI-peripheral arm
+	  thread is kept minimal on its own small stack). Compile-time only.
 
 source "Kconfig.zephyr"

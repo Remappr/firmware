@@ -346,7 +346,9 @@ static void relay_to_node(const uint8_t *req, int n,
 				REMAPPR_CTRL_ERR_STATE, NULL, 0);
 		return;
 	}
-	tx_queue_push(out.tx, out.tx_len);
+	/* Reliable ACK'd unicast to the node's bonded pipe (not the broadcast
+	 * beacon path): a lost §6 request downlink is HW-retransmitted by ESB. */
+	ctrl_dl_push(d->pipe, out.tx, out.tx_len);
 
 	/* Table the request so the async reply routes back (0xFF is not tabled —
 	 * fire-and-forget, no reply expected). A full table -> immediate ERR_STATE. */

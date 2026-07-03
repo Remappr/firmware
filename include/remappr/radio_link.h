@@ -125,10 +125,12 @@ struct remappr_link_out {
  *  ctrl_pend head, streamed one-per-owner-slot as each ACKs (a large read like
  *  GET_KEY_LAYOUT fragments into several frames the node bursts back in ONE host
  *  round-trip instead of N). Depth bounds the largest single-dispatch reply:
- *  8 * (REMAPPR_RADIO_CTRL_MAX - FRAG_HDR) ≈ 440 B of inner payload, well over one
+ *  16 * (REMAPPR_RADIO_CTRL_MAX - FRAG_HDR) ≈ 880 B of inner payload, well over one
  *  board's key matrix; an even bigger reply just re-issues the host read at the
- *  next start offset (the host loops start += count). */
-#define REMAPPR_LINK_CTRL_FIFO_DEPTH        8U
+ *  next start offset (the host loops start += count). Sized to hold two full
+ *  relayed-read replies so a split-tier SEND_CTRL credit window can cover a
+ *  back-to-back burst without the main MCU stalling mid-chain (radio_link_spi.c). */
+#define REMAPPR_LINK_CTRL_FIFO_DEPTH        16U
 /** §6 relay control-grace: after a CTRL downlink is received (a relayed request
  *  the node is about to answer) the beacon-loss flap is held off for this long,
  *  so the whole request->process->stage->TX->ACK round-trip runs in one LINKED
