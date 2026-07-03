@@ -54,4 +54,37 @@ config REMAPPR_COPROC_SPIS_STACK_SIZE
 	  frames and dispatches them to the radio core (the SPI-peripheral arm
 	  thread is kept minimal on its own small stack). Compile-time only.
 
+config REMAPPR_COPROC_SPIS_ALWAYS_ARMED
+	bool "Always-armed / double-buffered SPIS backend (nRF only)"
+	depends on SOC_FAMILY_NORDIC_NRF
+	select NRFX_SPIS
+	select PINCTRL
+	default n
+	help
+	  Selects the coprocessor's SPI-peripheral transport backend (see
+	  app/radio_coprocessor/src/spi_host_backend.h). Both speak the identical
+	  SPI link v2 wire protocol; they differ only in how the SPIS is armed.
+
+	  n (default): the portable Zephyr `spi_transceive` slave loop
+	  (spi_host_zephyr.c) — one blocking transceive per master transaction.
+	  Runs on any MCU with a Zephyr SPI-slave driver and is the lowest,
+	  best-understood power path. A residual re-arm gap can drop an inbound
+	  SEND_CTRL reply fragment under rapid-identical-read stress (a few percent
+	  of truncated relayed reads); the host retries mask it.
+
+	  y: the nrfx_spis always-armed / double-buffered backend
+	  (spi_host_nrfx_spis.c, nRF only) — the SPIS is re-armed in the completion
+	  ISR so it is never deaf between transactions, closing that gap. This keeps
+	  the SPIS peripheral clocked and may raise average current on a
+	  duty-cycled battery node, so it is opt-in: MEASURE the coprocessor current
+	  delta (idle and under relay traffic) before enabling on battery hardware.
+
+# When the always-armed backend drives the SPIS via raw nrfx, keep Zephyr's own
+# nrfx_spis driver off the same peripheral instance so they do not both
+# IRQ_CONNECT / initialise it. The DT node stays enabled (the nrfx backend needs
+# its pinctrl, IRQ and register address); only the Zephyr driver yields. This
+# override is seen before Kconfig.zephyr's `default y`, so it wins when set.
+config SPI_NRFX_SPIS
+	default n if REMAPPR_COPROC_SPIS_ALWAYS_ARMED
+
 source "Kconfig.zephyr"
