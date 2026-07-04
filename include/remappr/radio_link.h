@@ -287,6 +287,13 @@ struct remappr_link {
 	uint8_t  consumer_reps;
 	uint8_t  system;
 	uint8_t  system_reps;
+
+	/* §16 adaptive hop map: the RF channel our last uplink went unACKed on
+	 * (0 = nothing to report). Set by remappr_link_note_tx_fail() from the
+	 * glue's TX-fail path; drained as a REMAPPR_RADIO_REPORT_CHAN_FAIL uplink
+	 * in the next free owner slot so the dongle can swap the bad channel out
+	 * of the shared map. Fire-and-forget — a lost report just recurs. */
+	uint8_t  chan_fail_pending;
 };
 
 /* ==========================================================================
@@ -380,6 +387,18 @@ int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
  * deadline. No actions emitted; a no-op for a NULL or non-LINKED link.
  */
 void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us);
+
+/**
+ * Report that a bonded-pipe uplink on @p channel exhausted its ESB retransmits
+ * without an ACK (the dongle's PRX never heard it — a §16 channel-quality miss,
+ * typically Wi-Fi interference on that RF channel). The node queues @p channel
+ * for a REMAPPR_RADIO_REPORT_CHAN_FAIL uplink so the dongle — the sole owner of
+ * the shared hop map — can record the fail and swap the channel out. Only the
+ * PTX can observe an uplink loss, hence this node->dongle path. No-op unless
+ * LINKED+synced (an off-link "fail" is just the normal deaf window, not RF);
+ * fire-and-forget (a lost report recurs). Counterpart to remappr_link_tx_acked.
+ */
+void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel);
 
 /**
  * Advance time and emit due work: at most ONE transmission (the §15 slot

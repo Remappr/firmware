@@ -56,9 +56,13 @@
 
 	/* Config-driven 2.4 GHz channel hop-map seed (16 channels spread across
 	 * the band, interleaved so the first 8 already span it). remappr_chanmap
-	 * swaps bad channels out at runtime; this is just the starting spread. */
+	 * swaps bad channels out at runtime; this is just the starting spread.
+	 * First 8 = active map (diverse); last 8 = replacement pool ordered CLEAR
+	 * CHANNELS FIRST (Wi-Fi guard bands ESB 24/25, 49/50, 74-80), since a §16
+	 * eviction pulls pool[0] — so a swap lands in a quiet channel, not another
+	 * occupied one (the old pool led with ESB 12, itself under Wi-Fi ch1). */
 	remappr_radio: remappr-radio {
 		compatible = "remappr,radio-config";
-		channel-seed = /bits/ 8 <4 30 54 78 8 34 58 82 12 38 62 86 16 42 66 90>;
+		channel-seed = /bits/ 8 <2 15 24 40 50 62 74 79 25 49 76 80 34 58 12 68>;
 	};
 };

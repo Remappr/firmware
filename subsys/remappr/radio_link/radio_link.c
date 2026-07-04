@@ -156,7 +156,13 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 				remappr_link_tx_acked(&link, now_us());
 			}
 		} else if (err == -EIO) {
-			/* Sent, no ACK after retransmits: expected/benign on loss. */
+			/* Sent, no ACK after retransmits: expected/benign on loss.
+			 * Feed the failed channel to §16 adaptation so the dongle can
+			 * swap it out (bonded uplinks only — a pairing-pipe miss is a
+			 * cold-scan artifact, not a hop-map channel-quality verdict). */
+			if (out->tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+				remappr_link_note_tx_fail(&link, out->tx_channel);
+			}
 			LOG_DBG("Uplink not ACKed");
 		} else if (err < 0) {
 			LOG_WRN("TX failed (%d)", err);

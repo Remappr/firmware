@@ -139,6 +139,23 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	}
 }
 
+void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
+{
+	if (link == NULL) {
+		return;
+	}
+	/* Only a healthy bonded link yields a meaningful channel verdict; an
+	 * off-link miss is the ordinary own-TX deaf window, not RF loss. channel 0
+	 * doubles as the "nothing pending" sentinel (the hop-map seeds never use
+	 * it). Keep the MOST RECENT failed channel: reports drain within a period,
+	 * so at 25 Hz at most one fail accrues between drains — a rare overwrite
+	 * just defers one channel's report, which recurs if it keeps failing. */
+	if (link->state != REMAPPR_LINK_LINKED || !link->synced || channel == 0U) {
+		return;
+	}
+	link->chan_fail_pending = channel;
+}
+
 /* ---- input ------------------------------------------------------------------------ */
 
 int remappr_link_input_kbd(struct remappr_link *link,
@@ -278,6 +295,35 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 		memset(&link->mouse_acc, 0, sizeof(link->mouse_acc));
 		link->mouse_pending = false;
 		break;
+	}
+
+	out->tx_len = (uint8_t)len;
+	out->tx_pipe = link->bond.link.pipe;
+	out->tx_channel = rl_window_channel(link, rl_epoch_at(link, now_us));
+	return REMAPPR_LINK_ACT_TX;
+}
+
+/* §16 bad-channel report: seal the pending failed channel as a CHAN_FAIL uplink
+ * (input-class, 4 B MIC — rides the live session like any input frame). Same
+ * build/seal/address dance as tx_input, one byte of payload. */
+static int tx_chan_fail(struct remappr_link *link, uint32_t now_us,
+			struct remappr_link_out *out)
+{
+	uint8_t payload = link->chan_fail_pending;
+	struct remappr_radio_view v;
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_CHAN_FAIL, 0, &payload,
+				      REMAPPR_RADIO_CHAN_FAIL_PAYLOAD, out->tx,
+				      sizeof(out->tx), &v);
+
+	if (len < 0) {
+		return len;
+	}
+
+	int err = remappr_session_seal(&link->session, REMAPPR_SESSION_INPUT,
+				       out->tx, (size_t)len, &v);
+
+	if (err != REMAPPR_RC_OK) {
+		return err;
 	}
 
 	out->tx_len = (uint8_t)len;
@@ -485,6 +531,21 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			}
 			acts |= r;
 		}
+	} else if (link->state == REMAPPR_LINK_LINKED &&
+		   link->ctrl_pend_len == 0U && link->chan_fail_pending != 0U) {
+		/* §16 bad-channel report — the lowest-priority uplink. A keepalive or
+		 * real input owed in the same slot wins (the branches above); this
+		 * drains in the next free owner slot. Fire-and-forget: cleared on emit,
+		 * re-armed by remappr_link_note_tx_fail if the channel keeps failing. */
+		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
+			int r = tx_chan_fail(link, now_us, out);
+
+			if (r < 0) {
+				return r;
+			}
+			link->chan_fail_pending = 0U;
+			acts |= r;
+		}
 	}
 
 	/* Keep listening where the next beacon will be. */
@@ -587,6 +648,15 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 							true);
 
 			at = earlier(now_us, at, slot);
+		}
+
+		/* A pending §16 report needs its own owner slot — keepalive wakes
+		 * land ON keepalive slots (input wins there), so without this the
+		 * report could sit until a keypress happens to free a slot. */
+		if (link->chan_fail_pending != 0U) {
+			at = earlier(now_us, at,
+				     next_slot_local(link, rl_input_owner(link),
+						     now_us, false));
 		}
 	}
 

@@ -184,8 +184,10 @@ static const struct remappr_tdma_config tdma_grid = {
 static const uint8_t allowed_channels[] = DT_PROP(DONGLE_RADIO_NODE, channel_seed);
 #else
 static const uint8_t allowed_channels[] = {
-	4, 30, 54, 78, 8, 34, 58, 82,
-	12, 38, 62, 86, 16, 42, 66, 90,
+	/* active map (first 8, diverse spread); replacement pool (last 8,
+	 * clear Wi-Fi guard bands first). Mirrors the board overlays. */
+	2, 15, 24, 40, 50, 62, 74, 79,
+	25, 49, 76, 80, 34, 58, 12, 68,
 };
 #endif
 
@@ -194,6 +196,10 @@ static const uint8_t allowed_channels[] = {
 /* Owned here (the loop); shared with dongle_relay.c via dongle_internal.h. */
 struct remappr_hub hub; /* zero-initialized per radio_crypto.h rule */
 static uint64_t epoch_base_us;
+/* Current §16 dwell channel (set as beacon_window retunes). Read in the same
+ * single-threaded loop by handle_event to attribute a clean RX to its channel
+ * for the hop-map PER window — single byte, so no locking. */
+static uint8_t cur_rx_channel;
 static bool pair_open;
 static uint64_t pair_deadline_us;
 
@@ -354,6 +360,8 @@ static void beacon_window(uint64_t now)
 	uint8_t channel =
 		remappr_hub_channel(&hub, period_num / REMAPPR_RADIO_HOP_PERIODS);
 
+	cur_rx_channel = channel; /* §16 PER: attribute the next RX to this channel */
+
 	/* §16 radio cadence: each PTX→PRX beacon flip is a full ESB re-init, so
 	 * flipping every 8 ms period deafens the PRX (HW-confirmed). The channel
 	 * dwells for REMAPPR_RADIO_HOP_PERIODS periods (the device predicts the
@@ -449,6 +457,13 @@ static void handle_event(const struct dongle_evt *evt)
 			LOG_DBG("Frame from pipe %u rejected (%d)", evt->pipe,
 				actions);
 			return;
+		}
+		/* §16 PER: a clean bonded uplink proves cur_rx_channel is carrying
+		 * traffic right now — an "ok" sample. The node reports the FAILS only
+		 * its PTX can see (REMAPPR_RADIO_REPORT_CHAN_FAIL); together they give
+		 * the chanmap a real per-channel error rate to swap bad channels on. */
+		if (evt->pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+			(void)remappr_hub_channel_result(&hub, cur_rx_channel, true);
 		}
 		execute_actions(actions, &out);
 		break;
