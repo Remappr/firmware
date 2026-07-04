@@ -16,18 +16,30 @@
 
 / {
 	/*
-	 * Keyboard HID interface (architecture plan §29, IF0). Boot-capable
-	 * (6KRO, 8 B) and NKRO in report protocol: the 16 B NKRO report sizes
-	 * the IN endpoint. 1 ms IN polling (1 kHz tier).
+	 * Boot keyboard HID interface (architecture plan §29, IF0): the fixed
+	 * 8-byte 6KRO report, so a BIOS/UEFI reads it even without
+	 * SET_PROTOCOL(Boot). Full N-key rollover is the separate hid_nkro
+	 * interface below. 1 ms IN polling (1 kHz tier).
 	 */
 	hid_kbd: hid_kbd {
 		compatible = "zephyr,hid-device";
 		label = "Remappr Keyboard";
 		protocol-code = "keyboard";
-		in-report-size = <16>;
+		in-report-size = <8>;
 		in-polling-period-us = <1000>;
 		out-report-size = <1>;
 		out-polling-period-us = <1000>;
+	};
+
+	/* NKRO keyboard interface (boot-menu fix): the 16-byte modifier +
+	 * bitmap report on a SEPARATE non-boot interface. The boot keyboard
+	 * above stays a plain 8-byte 6KRO report so a BIOS/UEFI can parse it
+	 * without SET_PROTOCOL(Boot). */
+	hid_nkro: hid_nkro {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard NKRO";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
 	};
 
 	/* Consumer-control HID interface (§5.2 media keys): 16-bit usage slot,

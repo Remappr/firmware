@@ -23,29 +23,65 @@
 
 #include <remappr/hid_report.h> /* REMAPPR_KBD_USAGE_MAX */
 
+/* Boot 6KRO keyboard: the fixed 8-byte report [modifiers][reserved][6 key
+ * slots] of the HID boot protocol (spec Appendix B). This is the *primary*
+ * keyboard interface (boot subclass) and it presents the boot shape in BOTH
+ * boot and report protocol, so a BIOS/UEFI that reads the endpoint without ever
+ * issuing SET_PROTOCOL(Boot) still gets a report it can parse. Full N-key
+ * rollover lives on the separate NKRO interface below. Shared byte-for-byte
+ * with the dongle keyboard interface (see the file header). */
+#define REMAPPR_HID_KBD_REPORT_DESC \
+	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP), \
+	HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD), \
+	HID_COLLECTION(HID_COLLECTION_APPLICATION), \
+		/* Modifier byte: 8 bits, usages 0xE0..0xE7. */ \
+		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD), \
+		HID_USAGE_MIN8(0xE0), \
+		HID_USAGE_MAX8(0xE7), \
+		HID_LOGICAL_MIN8(0), \
+		HID_LOGICAL_MAX8(1), \
+		HID_REPORT_SIZE(1), \
+		HID_REPORT_COUNT(8), \
+		HID_INPUT(0x02), /* Data,Var,Abs */ \
+		/* Reserved byte (constant), per the boot report. */ \
+		HID_REPORT_SIZE(8), \
+		HID_REPORT_COUNT(1), \
+		HID_INPUT(0x01), /* Const */ \
+		/* Six key slots: array of usages 0x00..REMAPPR_KBD_USAGE_MAX. */ \
+		HID_USAGE_MIN8(0x00), \
+		HID_USAGE_MAX8(REMAPPR_KBD_USAGE_MAX), \
+		HID_LOGICAL_MIN8(0), \
+		HID_LOGICAL_MAX8(REMAPPR_KBD_USAGE_MAX), \
+		HID_REPORT_SIZE(8), \
+		HID_REPORT_COUNT(REMAPPR_KBD_BOOT_SLOTS), \
+		HID_INPUT(0x00), /* Data,Array,Abs */ \
+	HID_END_COLLECTION
+
 /* NKRO keyboard: modifier byte (usages 0xE0..0xE7) + a usage bitmap
- * 0x00..REMAPPR_KBD_USAGE_MAX. No report ID (single report). Report protocol
- * only; boot (6KRO) is negotiated by the boot subclass on the interface. */
-#define REMAPPR_HID_KBD_REPORT_DESC                                            \
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),                                 \
-	HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD),                             \
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),                            \
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),                        \
-		HID_USAGE_MIN8(0xE0),                                          \
-		HID_USAGE_MAX8(0xE7),                                         \
-		HID_LOGICAL_MIN8(0),                                          \
-		HID_LOGICAL_MAX8(1),                                          \
-		HID_REPORT_SIZE(1),                                          \
-		HID_REPORT_COUNT(8),                                         \
-		HID_INPUT(0x02), /* Data,Var,Abs */                          \
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),                       \
-		HID_USAGE_MIN8(0x00),                                        \
-		HID_USAGE_MAX8(REMAPPR_KBD_USAGE_MAX),                       \
-		HID_LOGICAL_MIN8(0),                                          \
-		HID_LOGICAL_MAX8(1),                                          \
-		HID_REPORT_SIZE(1),                                          \
-		HID_REPORT_COUNT(REMAPPR_KBD_USAGE_MAX + 1),                 \
-		HID_INPUT(0x02), /* Data,Var,Abs */                          \
+ * 0x00..REMAPPR_KBD_USAGE_MAX. No report ID (its own non-boot interface). Sent
+ * only in report protocol; the boot menu uses the 6KRO interface above. Shared
+ * byte-for-byte with the dongle NKRO interface so a relayed report replays
+ * unchanged. */
+#define REMAPPR_HID_NKRO_REPORT_DESC \
+	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP), \
+	HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD), \
+	HID_COLLECTION(HID_COLLECTION_APPLICATION), \
+		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD), \
+		HID_USAGE_MIN8(0xE0), \
+		HID_USAGE_MAX8(0xE7), \
+		HID_LOGICAL_MIN8(0), \
+		HID_LOGICAL_MAX8(1), \
+		HID_REPORT_SIZE(1), \
+		HID_REPORT_COUNT(8), \
+		HID_INPUT(0x02), /* Data,Var,Abs */ \
+		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD), \
+		HID_USAGE_MIN8(0x00), \
+		HID_USAGE_MAX8(REMAPPR_KBD_USAGE_MAX), \
+		HID_LOGICAL_MIN8(0), \
+		HID_LOGICAL_MAX8(1), \
+		HID_REPORT_SIZE(1), \
+		HID_REPORT_COUNT(REMAPPR_KBD_USAGE_MAX + 1), \
+		HID_INPUT(0x02), /* Data,Var,Abs */ \
 	HID_END_COLLECTION
 
 /* Mouse: [buttons u8 | dx i16 | dy i16 | wheel i8 | AC-pan i8] = 7 bytes,
