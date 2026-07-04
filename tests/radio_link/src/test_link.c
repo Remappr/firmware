@@ -1211,7 +1211,7 @@ ZTEST(radio_link, test_ctrl_reply_waits_for_owner_slot)
  * under a re-keyed session the dongle cannot open (that would burn its §17 abuse
  * budget). While the reply is in flight the beacon-loss flap is HELD OFF (so a
  * lossy control burst gets its full retry window instead of flapping the link
- * out from under the reply) — but that hold is BOUNDED by the 3-retry abandon:
+ * out from under the reply) — but that hold is BOUNDED by the CTRL_RETRY_MAX abandon:
  * once the reply is given up the link is free to trip. Here the dongle goes
  * fully silent (no beacons, no ACKs): the link rides LINKED through the retry
  * window, then — reply abandoned — supervision trips and the reply is gone,
@@ -1247,11 +1247,18 @@ ZTEST(radio_link, test_ctrl_reply_dropped_on_link_loss)
 		      "an in-flight reply must hold the link through its retry window");
 	zassert_true(a.link.ctrl_pend_len > 0U, "reply still pending during the hold");
 
-	/* But the hold is bounded by the 3-retry abandon: once the reply is given
-	 * up, supervision is free to trip. It must, and the reply must be gone. */
+	/* But the hold is bounded by the CTRL_RETRY_MAX abandon: the reply is
+	 * re-sent every retry_periods, and after CTRL_RETRY_MAX resends it is given
+	 * up; the grace (refreshed by each resend) then lapses and supervision is
+	 * free to trip. It must, and the reply must be gone. Budget the wait from
+	 * those constants so it tracks CTRL_RETRY_MAX instead of a stale magic count
+	 * (9 resend windows + the 32-period grace + slop). */
 	uint32_t tripped_after = 0;
+	const uint32_t trip_budget =
+		(REMAPPR_LINK_CTRL_RETRY_MAX + 1U) * a.link.cfg.retry_periods +
+		a.link.cfg.ctrl_grace_us / PERIOD_US + 16U;
 
-	for (uint32_t p = 1; p <= 40U; p++) {
+	for (uint32_t p = 1; p <= trip_budget; p++) {
 		air_run(&a, 1);
 		if (remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
 			tripped_after = p;
