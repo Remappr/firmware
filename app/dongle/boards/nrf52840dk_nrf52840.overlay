@@ -55,9 +55,13 @@
 
 	/* Config-driven 2.4 GHz channel hop-map seed (see the nrf52840dongle
 	 * overlay): 16 channels spread across the band, runtime-refined by
-	 * remappr_chanmap. */
+	 * remappr_chanmap. First 8 = active map (diverse spread so no single
+	 * Wi-Fi AP clobbers many); last 8 = replacement pool, ordered CLEAR
+	 * CHANNELS FIRST — a §16 eviction pulls pool[0], so the first swaps land
+	 * in the Wi-Fi guard bands (ESB 24/25 = 2424/25, 49/50, 74-80 above
+	 * Wi-Fi ch11) rather than into another occupied channel. */
 	remappr_radio: remappr-radio {
 		compatible = "remappr,radio-config";
-		channel-seed = /bits/ 8 <4 30 54 78 8 34 58 82 12 38 62 86 16 42 66 90>;
+		channel-seed = /bits/ 8 <2 15 24 40 50 62 74 79 25 49 76 80 34 58 12 68>;
 	};
 };

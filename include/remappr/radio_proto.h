@@ -145,6 +145,17 @@ enum remappr_radio_report {
 	 *  payload, SEALED with the live session (16 B MIC) so only the real dongle
 	 *  can issue it — a spoofed REVOKE fails the MIC and is ignored. */
 	REMAPPR_RADIO_REPORT_REVOKE    = 0x07,
+	/** §16 bad-channel report, node->dongle uplink (adaptive hop map). Payload
+	 *  is one RF channel byte the node's PTX repeatedly failed to get ACKed on
+	 *  (Wi-Fi interference). Only the node can observe an uplink loss — the
+	 *  dongle's PRX simply receives nothing — so the node forwards the failed
+	 *  channel; the dongle records it as a fail sample (remappr_chanmap_record)
+	 *  and, once the channel's window crosses the fail threshold, swaps it out
+	 *  and re-broadcasts the map. Input-class 4 B MIC (rides the live session,
+	 *  so a spoofed report can't poison the map). An older dongle that predates
+	 *  this type drops it as unknown (append-only enum) — the map just stays
+	 *  static, i.e. today's behaviour. */
+	REMAPPR_RADIO_REPORT_CHAN_FAIL = 0x08,
 };
 
 #define REMAPPR_RADIO_HDR_LEN      2U
@@ -157,6 +168,7 @@ enum remappr_radio_report {
 #define REMAPPR_RADIO_MOUSE_PAYLOAD    7U
 #define REMAPPR_RADIO_CONSUMER_PAYLOAD 2U
 #define REMAPPR_RADIO_SYSTEM_PAYLOAD   1U
+#define REMAPPR_RADIO_CHAN_FAIL_PAYLOAD 1U /**< §16 failed RF channel byte */
 /** Variable-payload caps (fit ESB DPL on every supported PHY). */
 #define REMAPPR_RADIO_CTRL_MAX         64U
 #define REMAPPR_RADIO_PAIR_MAX         48U

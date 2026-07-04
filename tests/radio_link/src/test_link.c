@@ -751,6 +751,50 @@ ZTEST(radio_link, test_hop_follow)
 	air_teardown(&a);
 }
 
+/* §16 adaptive map, node->dongle wire path: an unACKed uplink the node's PTX
+ * observed is forwarded as a REMAPPR_RADIO_REPORT_CHAN_FAIL uplink and lands as
+ * a fail sample on the dongle's chanmap (the OK samples come from clean RX in
+ * the dongle app; eviction + beacon propagation is test_hop_follow's job). */
+ZTEST(radio_link, test_chan_fail_reported_over_air)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t victim = a.hub.chanmap.map[0];
+
+	remappr_link_note_tx_fail(&a.link, victim);
+	zassert_equal(a.link.chan_fail_pending, victim,
+		      "a linked node must queue the failed channel");
+
+	/* Drain the report — it yields to any keepalive/input owed in the same
+	 * slot, so give it a keepalive cycle worth of free owner slots. */
+	for (int i = 0; i < 16 && a.link.chan_fail_pending != 0U; i++) {
+		air_run(&a, 1);
+	}
+	zassert_equal(a.link.chan_fail_pending, 0U,
+		      "CHAN_FAIL report never drained to an owner slot");
+	zassert_equal(a.hub.chanmap.stats[0].fail, 1U,
+		      "hub must record exactly one fail on the victim's slot");
+	zassert_equal(a.hub.chanmap.stats[0].ok, 0U,
+		      "no OK samples fed on this path (RX oks are the app's job)");
+
+	air_teardown(&a);
+}
+
+/* Off-link, a missed TX is the ordinary cold-scan deaf window, not RF quality —
+ * so note_tx_fail must NOT arm a report (it would name a scan channel). */
+ZTEST(radio_link, test_chan_fail_ignored_when_unlinked)
+{
+	struct air a;
+
+	air_init(&a, 0, NULL, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+	remappr_link_note_tx_fail(&a.link, 40U);
+	zassert_equal(a.link.chan_fail_pending, 0U,
+		      "must not arm a channel report before LINKED");
+	air_teardown(&a);
+}
+
 ZTEST(radio_link, test_consumer_and_system)
 {
 	struct air a;

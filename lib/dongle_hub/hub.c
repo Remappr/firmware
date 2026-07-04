@@ -181,6 +181,14 @@ static int route_input(struct remappr_hub *hub, uint8_t pipe,
 		hub->system_pipe = (out->system != 0U) ? pipe : 0U;
 		return REMAPPR_HUB_ACT_SYSTEM;
 
+	case REMAPPR_RADIO_REPORT_CHAN_FAIL:
+		/* §16: the node's PTX exhausted retransmits on payload[0] (only it
+		 * can observe an uplink loss). Record a fail sample — the chanmap
+		 * swaps the channel out once its window crosses threshold, and the
+		 * next beacon carries the new map to every node. No HID action. */
+		(void)remappr_hub_channel_result(hub, payload[0], false);
+		return 0;
+
 	default:
 		return REMAPPR_RP_EBADTYPE;
 	}
