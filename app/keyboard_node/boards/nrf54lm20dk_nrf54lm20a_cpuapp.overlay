@@ -18,10 +18,21 @@
 		compatible = "zephyr,hid-device";
 		label = "Remappr Keyboard";
 		protocol-code = "keyboard";
-		in-report-size = <16>;
+		in-report-size = <8>;
 		in-polling-period-us = <1000>;
 		out-report-size = <1>;
 		out-polling-period-us = <1000>;
+	};
+
+	/* NKRO keyboard interface (boot-menu fix): the 16-byte modifier +
+	 * bitmap report on a SEPARATE non-boot interface. The boot keyboard
+	 * above stays a plain 8-byte 6KRO report so a BIOS/UEFI can parse it
+	 * without SET_PROTOCOL(Boot). */
+	hid_nkro: hid_nkro {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard NKRO";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
 	};
 
 	/* Consumer-control HID interface (§5.2 media keys): 16-bit usage slot,
