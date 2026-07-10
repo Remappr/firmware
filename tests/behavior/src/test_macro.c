@@ -127,4 +127,46 @@ ZTEST(macro, test_config_flush_releases_held_during_wait)
 	zassert_equal(cap_last()[0], 0, "config flush released the macro's Shift");
 }
 
+ZTEST(macro, test_pause_for_release_waits_for_key_up)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_PRESS, U_A},
+		{REMAPPR_MACRO_PAUSE_FOR_RELEASE, 0},
+		{REMAPPR_MACRO_RELEASE, U_A},
+		{REMAPPR_MACRO_TAP, U_B},
+	};
+	build(steps, 4);
+
+	press(0, MS(0)); /* A down, playback parks on the pause */
+	zassert_true(cap_key_ever(U_A), "A pressed before the pause");
+	zassert_false(cap_key_ever(U_B), "B blocked while the key is held");
+	zassert_true(cap_has_key(cap_count() - 1, U_A), "A still held");
+
+	tick(MS(500)); /* time alone must NOT resume a release-pause */
+	zassert_false(cap_key_ever(U_B), "still paused after 500ms held");
+
+	release(0, MS(600)); /* key up => remaining steps run */
+	zassert_true(cap_key_ever(U_B), "B fires once the key releases");
+	zassert_false(cap_has_key(cap_count() - 1, U_A), "A released");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
+ZTEST(macro, test_pause_for_release_noop_when_already_released)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_WAIT, 100},
+		{REMAPPR_MACRO_PAUSE_FOR_RELEASE, 0},
+		{REMAPPR_MACRO_TAP, U_B},
+	};
+	build(steps, 3);
+
+	press(0, MS(0));    /* parks on the WAIT */
+	release(0, MS(10)); /* invoker lifts BEFORE the pause step runs */
+	zassert_false(cap_key_ever(U_B), "still behind the wait");
+
+	tick(MS(150)); /* wait elapses; the pause is a no-op (key already up) */
+	zassert_true(cap_key_ever(U_B), "pause ran through: invoker already up");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
 ZTEST_SUITE(macro, NULL, NULL, NULL, NULL, NULL);

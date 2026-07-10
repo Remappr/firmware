@@ -213,13 +213,18 @@ struct remappr_combo_state {
 	int16_t  pushed_layer; /* momentary layer pushed by the combo (-1)    */
 };
 
+// pattern-check: skip — four plain state fields on the existing player struct
 /** An in-flight macro playback (§43.5). At most one runs at a time; it owns the
  *  keys/mods it presses so a WAIT (or premature config swap) can release them. */
 struct remappr_macro_player {
 	bool     active;
 	bool     waiting;      /* paused on a WAIT step until resume_us        */
+	bool     pause_release; /* paused on PAUSE_FOR_RELEASE (invoker down)  */
+	bool     invoker_down; /* the invoking position is still held          */
 	const struct remappr_macro *macro;
 	uint16_t step_idx;     /* next step to run                            */
+	uint16_t invoke_pos;   /* position that started playback (UINT16_MAX
+				* = none, e.g. a dynamic-slot replay)         */
 	uint32_t resume_us;    /* when waiting, the time the pause ends        */
 	uint8_t  held_mods;    /* modifier bits currently held by the macro    */
 	uint8_t  held_keys[REMAPPR_BEHAVIOR_MACRO_HELD]; /* usages held down   */
@@ -322,7 +327,8 @@ struct remappr_engine {
 	uint8_t  held_mods;        /* mods from held modifier keys + holds    */
 	uint8_t  suppress_mods;    /* mods masked out of the report (mod-morph) */
 	uint8_t  sticky_mods;      /* one-shot mods armed/applied             */
-	bool     sticky_armed;     /* sticky_mods waiting to be consumed       */
+	uint8_t  sticky_usage;     /* one-shot key usage armed/applied (0 none) */
+	bool     sticky_armed;     /* sticky_mods/usage waiting to be consumed */
 	int16_t  sticky_owner_pos; /* position that consumed sticky (-1 none) */
 
 	/* Last real key emitted + the report mods active then, for KEY_REPEAT. */

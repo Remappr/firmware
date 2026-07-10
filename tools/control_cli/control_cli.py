@@ -782,14 +782,25 @@ def cmd_monitor(ctrl: Control) -> None:
         print("\n  stopped")
 
 
+# pattern-check: skip — chunk-alignment bug fix inside the existing push helper
 def cmd_push(ctrl: Control, blob_path: str) -> None:
     with open(blob_path, "rb") as f:
         blob = f.read()
     print(f"  pushing {len(blob)} B from {blob_path}")
+
+    # The store writes each CHUNK straight to flash, so chunks (and the total)
+    # must be multiples of the largest flash write-block (16 B on an STM32 U5;
+    # §18 / GET_LIMITS blob_align — mirrors the TS client's padTo/sealedChunk).
+    # An unaligned 60-byte chunk is rejected by the flash driver -> ERR_STORAGE.
+    align = 16
+    if len(blob) % align:
+        blob = blob + b"\x00" * (align - len(blob) % align)
+
     ctrl.expect_ok(CMD_WRITE_CONFIG_BEGIN)
 
-    # Each CHUNK arg rides one report: REPORT_LEN - REQ_HDR_LEN bytes max.
-    chunk_max = REPORT_LEN - REQ_HDR_LEN
+    # Each CHUNK arg rides one report (REPORT_LEN - REQ_HDR_LEN = 60 B max),
+    # rounded down to the write-block alignment.
+    chunk_max = (REPORT_LEN - REQ_HDR_LEN) // align * align
     for off in range(0, len(blob), chunk_max):
         ctrl.expect_ok(CMD_WRITE_CONFIG_CHUNK, blob[off:off + chunk_max])
     ctrl.expect_ok(CMD_VALIDATE_CONFIG)

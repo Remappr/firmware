@@ -78,6 +78,7 @@ enum remappr_behavior_type {
 	REMAPPR_BH_PERIPHERAL,  /* fire a peripheral verb: kind=`tap`, code=`hold` (§5.2-J) */
 	REMAPPR_BH_CONSUMER,    /* emit a Consumer-page usage `tap` (media keys); press + release edges */
 	REMAPPR_BH_SYS_CTRL,    /* emit a GD System Control usage `tap` (power/sleep/wake); press + release edges */
+	REMAPPR_BH_STICKY_KEY,  /* one-shot key: usage `tap` held until the next key releases */
 };
 
 /** Peripheral verb kind for REMAPPR_BH_PERIPHERAL (the behavior's `tap`); the
@@ -204,6 +205,9 @@ enum remappr_macro_op {
 	REMAPPR_MACRO_PRESS,    /* press and hold `arg` (usage or modifier)    */
 	REMAPPR_MACRO_RELEASE,  /* release `arg`                               */
 	REMAPPR_MACRO_WAIT,     /* pause `arg` ms before the next step         */
+	REMAPPR_MACRO_PAUSE_FOR_RELEASE, /* pause until the invoking key is
+					  * released (no arg); a no-op when it
+					  * already lifted / dyn-replay (§43.5) */
 };
 
 /** One macro step (4 bytes on the wire: u8 op, u8 pad, u16 arg). */
@@ -238,8 +242,14 @@ enum remappr_th_flavor {
 						    * convert to tap if resolved
 						    * as tap */
 #define REMAPPR_BHF_MORPH_SUPPRESS_MODS  (1U << 2) /* mod-morph: drop the trigger
-						    * mods from the report while
-						    * the morphed sub is active */
+						    * mods (or the explicit `tap`
+						    * mask, when non-zero) from
+						    * the report while the
+						    * morphed sub is active */
+#define REMAPPR_BHF_MORPH_ANY_MOD        (1U << 3) /* mod-morph: morph when ANY
+						    * trigger mod is held (QMK
+						    * grave-escape shape) instead
+						    * of requiring all of them */
 
 /**
  * One keymap cell / combo output. Static, read-only config.
@@ -251,9 +261,20 @@ enum remappr_th_flavor {
  *   MOMENTARY / TO     -> hold = layer index
  *   STICKY_MOD         -> hold = modifier mask
  *   STICKY_LAYER       -> hold = layer index
+ *   STICKY_KEY         -> tap = HID usage. One-shot key: pressed into the
+ *                         report immediately and held until the next key
+ *                         that consumes it releases (sticky-mod semantics
+ *                         for an arbitrary usage). A modifier usage routes
+ *                         to the sticky-mod path
  *   MOD_MORPH          -> hold = trigger modifier mask; sub_index/sub_count
  *                         reference exactly two subs in keymap->subs
- *                         (sub[0] = unmorphed, sub[1] = morphed)
+ *                         (sub[0] = unmorphed, sub[1] = morphed). Morphs when
+ *                         ALL trigger mods are held, or ANY of them with
+ *                         REMAPPR_BHF_MORPH_ANY_MOD (grave-escape). With
+ *                         REMAPPR_BHF_MORPH_SUPPRESS_MODS, `tap` (when
+ *                         non-zero) is the explicit suppress mask (ZMK
+ *                         keep-mods = trigger & ~kept); tap = 0 suppresses
+ *                         the whole trigger mask (legacy)
  *   TAP_DANCE          -> sub_index/sub_count reference the per-tap-count subs
  *                         (sub[0] = 1 tap, sub[1] = 2 taps, …; tap counts past
  *                         sub_count clamp to the last); tapping_term_ms = the
