@@ -504,6 +504,61 @@ int remappr_dongle_ns_link_stats(const struct remappr_hub *hub, uint8_t *resp,
 	return (int)need;
 }
 
+int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap)
+{
+	if (hub == NULL || resp == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	const uint8_t count =
+		REMAPPR_RADIO_PIPE_LAST - REMAPPR_RADIO_PIPE_FIRST + 1U;
+	const size_t need = REMAPPR_DONGLE_NS_PIPE_TABLE_HDR +
+			    (size_t)count * REMAPPR_DONGLE_NS_PIPE_REC;
+
+	if (resp_cap < need) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	resp[0] = 1U; /* reply format version */
+	resp[1] = count;
+	resp[2] = hub->pair_window ? 1U : 0U;
+	resp[3] = hub->pair_pipe; /* reserved by an in-flight pairing; 0 = none */
+
+	uint8_t *p = &resp[REMAPPR_DONGLE_NS_PIPE_TABLE_HDR];
+
+	for (uint8_t pipe = REMAPPR_RADIO_PIPE_FIRST;
+	     pipe <= REMAPPR_RADIO_PIPE_LAST; pipe++) {
+		const struct remappr_hub_pipe *pp = &hub->pipe[pipe];
+		bool online =
+			(hub->failsafe.roster & (uint8_t)(1U << pipe)) != 0U;
+		bool has_id = false;
+
+		for (size_t i = 0; i < REMAPPR_PAIR_DEVICE_ID_LEN; i++) {
+			if (pp->device_id[i] != 0U) {
+				has_id = true;
+				break;
+			}
+		}
+
+		p[0] = pipe;
+		p[1] = (uint8_t)((pp->bonded ? REMAPPR_DONGLE_PIPE_F_BONDED : 0U) |
+				 (pp->session_up ? REMAPPR_DONGLE_PIPE_F_SESSION : 0U) |
+				 (online ? REMAPPR_DONGLE_PIPE_F_ONLINE : 0U) |
+				 (has_id ? REMAPPR_DONGLE_PIPE_F_HAS_ID : 0U) |
+				 (pp->ctrl_owner != REMAPPR_ORIGIN_NONE
+					  ? REMAPPR_DONGLE_PIPE_F_CTRL_LEASED
+					  : 0U));
+		hub_wr16(&p[2], pp->short_id);
+		p[4] = pp->device_type;
+		p[5] = pp->node_role;
+		p[6] = pp->ctrl_owner;
+		p[7] = pp->hop_count;
+		p += REMAPPR_DONGLE_NS_PIPE_REC;
+	}
+	return (int)need;
+}
+
 /* ---- §7.2 dongle self-identification (COMMON ns, target_node == 0) ----------
  * A host's discovery opens with GET_DEVICE_INFO and, on proto_max >= 2, reads
  * GET_PERSONALITY_MAP to learn role = DONGLE and land on the node roster. The
