@@ -1,0 +1,95 @@
+# radio_coprocessor application configuration.
+#
+# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
+# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
+# module symbols exactly as the default root would.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_COPROC_CREDIT_INPUT_WINDOW
+	int "SPI-link INPUT credit window (frames per period)"
+	default 8
+	help
+	  How many INPUT-class frames the coprocessor lets the main MCU send each
+	  credit period. Input is superseded by newer state, so a small window is
+	  fine. Compile-time only.
+
+config REMAPPR_COPROC_CREDIT_CTRL_WINDOW
+	int "SPI-link CTRL credit window (frames per period)"
+	default 12
+	help
+	  How many CTRL-class frames the main MCU may send per credit period. A §9.2
+	  reply FRAG chain (e.g. a whole-matrix GET_KEY_LAYOUT) is emitted as several
+	  back-to-back SEND_CTRL frames, so the window must cover a full chain or the
+	  main MCU stalls mid-reply (EAGAIN) — keep this >= the radio reply FIFO depth
+	  (REMAPPR_LINK_CTRL_FIFO_DEPTH) and the largest per-dispatch fragment count.
+	  Control is otherwise rare and never dropped. Compile-time only.
+
+config REMAPPR_COPROC_CREDIT_PERIOD_MS
+	int "SPI-link credit refill period (ms)"
+	default 100
+	help
+	  How often the coprocessor refills the main MCU's send window. Keep this
+	  SLOW: every refill is an outbound CREDITS frame, i.e. an extra SPI
+	  transaction, and each transaction widens the one-transceive SPIS's re-arm
+	  gap where an inbound SEND_CTRL reply fragment can be dropped — refilling
+	  faster measurably INCREASED truncated reads on HW. Supply credit via the
+	  window size (CREDIT_CTRL_WINDOW), not the rate. Compile-time only.
+
+config REMAPPR_COPROC_CTRL_POLL_MS
+	int "Inbound §6 control forward poll period (ms)"
+	default 5
+	help
+	  How often the coprocessor polls the local link core for a decrypted
+	  app->node control frame (RUCP §6) to forward up to the main MCU as an
+	  RX_FRAME. The queue has no notify hook, so this is a poll; control frames
+	  are rare, so a few ms of latency is invisible next to the RF round-trip.
+	  Compile-time only.
+
+config REMAPPR_COPROC_SPIS_STACK_SIZE
+	int "SPI-peripheral RX thread stack size (bytes)"
+	default 3072
+	help
+	  Stack for the coprocessor's SPI dispatch thread, which decodes inbound
+	  frames and dispatches them to the radio core (the SPI-peripheral arm
+	  thread is kept minimal on its own small stack). Compile-time only.
+
+# The coprocessor SPI transport is the Nordic wireless family's transport slice
+# (subsys/remappr/wireless/nordic/ owns the family's radio PHY; this app owns its
+# SPI host). Both are gated on SOC_FAMILY_NORDIC_NRF — a non-Nordic family would
+# add its own coproc transport in its wireless/<family>/ slot. See the SPIS
+# transport Strategy in app/radio_coprocessor/src/spi_host_backend.h.
+config REMAPPR_COPROC_SPIS_ALWAYS_ARMED
+	bool "Always-armed / double-buffered SPIS backend (nRF only)"
+	depends on SOC_FAMILY_NORDIC_NRF
+	select NRFX_SPIS
+	select PINCTRL
+	default n
+	help
+	  Selects the coprocessor's SPI-peripheral transport backend (see
+	  app/radio_coprocessor/src/spi_host_backend.h). Both speak the identical
+	  SPI link v2 wire protocol; they differ only in how the SPIS is armed.
+
+	  n (default): the portable Zephyr `spi_transceive` slave loop
+	  (spi_host_zephyr.c) — one blocking transceive per master transaction.
+	  Runs on any MCU with a Zephyr SPI-slave driver and is the lowest,
+	  best-understood power path. A residual re-arm gap can drop an inbound
+	  SEND_CTRL reply fragment under rapid-identical-read stress (a few percent
+	  of truncated relayed reads); the host retries mask it.
+
+	  y: the nrfx_spis always-armed / double-buffered backend
+	  (spi_host_nrfx_spis.c, nRF only) — the SPIS is re-armed in the completion
+	  ISR so it is never deaf between transactions, closing that gap. This keeps
+	  the SPIS peripheral clocked and may raise average current on a
+	  duty-cycled battery node, so it is opt-in: MEASURE the coprocessor current
+	  delta (idle and under relay traffic) before enabling on battery hardware.
+
+# When the always-armed backend drives the SPIS via raw nrfx, keep Zephyr's own
+# nrfx_spis driver off the same peripheral instance so they do not both
+# IRQ_CONNECT / initialise it. The DT node stays enabled (the nrfx backend needs
+# its pinctrl, IRQ and register address); only the Zephyr driver yields. This
+# override is seen before Kconfig.zephyr's `default y`, so it wins when set.
+config SPI_NRFX_SPIS
+	default n if REMAPPR_COPROC_SPIS_ALWAYS_ARMED
+
+source "Kconfig.zephyr"

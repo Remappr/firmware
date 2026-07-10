@@ -22,6 +22,7 @@ ZTEST(radio_packet, test_mic_len_per_class)
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_SYSTEM), 4);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_CTRL), 16);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_PAIR), 0);
+	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_CHAN_FAIL), 4);
 	zassert_equal(remappr_radio_mic_len(0x7F), REMAPPR_RP_EBADTYPE);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_NONE),
 		      REMAPPR_RP_EBADTYPE);
@@ -60,6 +61,35 @@ ZTEST(radio_packet, test_kbd_roundtrip)
 	zassert_equal(p.payload_len, v.payload_len);
 	zassert_equal(p.mic_off, v.mic_off);
 	zassert_mem_equal(&pkt[p.payload_off], nkro, sizeof(nkro));
+}
+
+ZTEST(radio_packet, test_chan_fail_roundtrip)
+{
+	/* §16 bad-channel report: a single RF-channel byte, input-class 4 B MIC. */
+	uint8_t ch = 42U;
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_radio_view v;
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_CHAN_FAIL, 0x11, &ch,
+				      REMAPPR_RADIO_CHAN_FAIL_PAYLOAD, pkt,
+				      sizeof(pkt), &v);
+
+	zassert_equal(len, 2 + 1 + 4);
+	zassert_equal(v.payload_off, 2);
+	zassert_equal(v.payload_len, 1);
+	zassert_equal(v.mic_off, 3);
+
+	struct remappr_radio_view p;
+
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &p), REMAPPR_RP_OK);
+	zassert_equal(p.report, REMAPPR_RADIO_REPORT_CHAN_FAIL);
+	zassert_equal(p.seq, 0x11);
+	zassert_equal(p.payload_len, 1);
+	zassert_equal(pkt[p.payload_off], 42U);
+
+	/* Fixed 1-byte type: a wrong payload size is rejected at build. */
+	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_CHAN_FAIL, 0, &ch,
+					  2, pkt, sizeof(pkt), NULL),
+		      REMAPPR_RP_EINVAL);
 }
 
 ZTEST(radio_packet, test_fixed_payload_enforced)

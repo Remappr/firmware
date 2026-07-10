@@ -1,0 +1,43 @@
+/*
+ * Remappr radio link — INTERNAL shared declarations (not a public API).
+ *
+ * The link state machine is split across translation units for navigability
+ * (link.c core + link_tdma.c / link_rx.c / link_tx.c). Functions that cross
+ * those TU boundaries lose their `static` and are declared here with an `rl_`
+ * prefix so the generic helper names (set_state, period_of, ...) do not leak
+ * into the firmware's global symbol namespace. Module-private helpers stay
+ * `static` in their own TU. All state is in the caller-owned struct
+ * remappr_link (see <remappr/radio_link.h>) — no file-scope statics.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_RADIO_LINK_INTERNAL_H_
+#define REMAPPR_RADIO_LINK_INTERNAL_H_
+
+#include <remappr/radio_link.h>
+
+/* ---- TDMA timing/channel math (link_tdma.c) ------------------------------ */
+uint32_t rl_period_of(const struct remappr_link *link);
+uint32_t rl_epoch_at(const struct remappr_link *link, uint32_t local_us);
+bool rl_in_owner_slot(const struct remappr_link *link, uint32_t epoch_now,
+		      enum remappr_tdma_owner owner);
+uint8_t rl_channel_for_epoch(const struct remappr_link *link, uint32_t epoch_us);
+uint32_t rl_cur_window_epoch(const struct remappr_link *link, uint32_t epoch_now);
+uint8_t rl_window_channel(const struct remappr_link *link, uint32_t epoch_now);
+enum remappr_tdma_owner rl_input_owner(const struct remappr_link *link);
+
+/* ---- state + handshake (link.c core) ------------------------------------- */
+int rl_set_state(struct remappr_link *link, enum remappr_link_state s);
+int rl_emit_listen(struct remappr_link *link, struct remappr_link_out *out,
+		   uint8_t channel);
+int rl_queue_handshake(struct remappr_link *link, uint8_t pipe,
+		       const uint8_t *payload, int payload_len);
+void rl_clear_handshake(struct remappr_link *link);
+int rl_issue_handshake(struct remappr_link *link);
+/* Drop the whole staged §6 reply — the in-flight ctrl_pend head AND the ctrl_q
+ * FRAG tail behind it. A LINKED exit (the reply is sealed under the ending
+ * session) or a superseding inbound request invalidates the entire chain. */
+void rl_ctrl_clear(struct remappr_link *link);
+
+#endif /* REMAPPR_RADIO_LINK_INTERNAL_H_ */

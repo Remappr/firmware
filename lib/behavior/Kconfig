@@ -40,4 +40,18 @@ config REMAPPR_BEHAVIOR_COMBO_KEYS
 	int "Max keys captured while a combo is forming"
 	default 8
 
+config REMAPPR_BEHAVIOR_PROFILE
+	bool "Profile the engine hot path (cycle counter)"
+	default n
+	help
+	  Bench-only instrumentation: time each remappr_engine_pump() with the
+	  CPU-clock cycle counter (the Cortex-M DWT CYCCNT, ~15 ns resolution at
+	  64 MHz — far finer than the 32 kHz RTC that backs k_cycle_get_32 on nRF;
+	  k_cycle_get_32 fallback elsewhere) and accumulate call count, cumulative
+	  cycles, and worst-single-pump cycles into the engine, read via
+	  remappr_engine_get_profile(). Lets a real typing session quantify the
+	  combo / key-override / layer-resolve cost (the §G3 question) instead of
+	  guessing. Off by default; adds a few instructions to the pump path and
+	  nothing to the shipping image.
+
 endif # REMAPPR_BEHAVIOR

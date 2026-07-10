@@ -27,13 +27,22 @@
 
 #include <remappr/config_store.h>
 #include <remappr/profile_slots.h>
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+#include <remappr/diagnostics.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/* PROTO_MIN is PINNED at 1 for every PROTO_MAX >= 2 build (RUCP §7.1/§11.1): the
+ * always-legacy first GET_DEVICE_INFO call is the permanent bootstrap floor, so a
+ * host can always discover proto_max in plain v1 framing. PROTO_MAX 2 = the device
+ * also speaks the universal (0xE2/UCH) request-response protocol (RUCP, see
+ * docs/universal-request-response-protocol.md). A host learns this from the
+ * unchanged 16-byte GET_DEVICE_INFO reply and only then may emit 0xE2 frames. */
 #define REMAPPR_CONTROL_PROTO_MIN 1
-#define REMAPPR_CONTROL_PROTO_MAX 1
+#define REMAPPR_CONTROL_PROTO_MAX 2
 
 #define REMAPPR_CONTROL_REQ_HDR_LEN  4
 #define REMAPPR_CONTROL_RESP_HDR_LEN 6
@@ -42,12 +51,42 @@ extern "C" {
 enum remappr_control_cmd {
 	REMAPPR_CMD_GET_DEVICE_INFO    = 0x01,
 	REMAPPR_CMD_GET_SCHEMA_VERSION = 0x02,
+	/* Feature-capability bitmask (enum remappr_control_cap) so the app can
+	 * discover which optional verbs this node actually serves before using
+	 * them. Always available; reflects which handlers are wired. */
+	REMAPPR_CMD_GET_CAPABILITIES   = 0x03, /* data: u32 cap bitmask (LE) */
+
+	/* Universal (RUCP §7) discovery verbs in the COMMON namespace. Served ONLY
+	 * through the 0xE2/UCH router (remappr_control_dispatch_universal); they are
+	 * deliberately ABSENT from the legacy flat switch (control.c default-denies
+	 * them), so a v1-framed request carrying these numbers gets ERR_CMD (§5.2).
+	 * They sit in the 0x01..0x7F legacy-response range but are never ambiguous on
+	 * the wire because they are only interpreted under a known UCH namespace. */
+	REMAPPR_CMD_GET_PERSONALITY_MAP = 0x04, /* role/personality/hw-caps (§7.2) */
+	REMAPPR_CMD_GET_MANIFEST        = 0x05, /* runtime verb manifest TLV (§7.3) */
+	REMAPPR_CMD_GET_LIMITS          = 0x06, /* frame/chunk/pipelining (§7.4)    */
+	REMAPPR_CMD_SUBSCRIBE_EVENTS    = 0x07, /* event subscription (§7.5; Phase 2) */
+	REMAPPR_CMD_UNSUBSCRIBE         = 0x08, /* (§7.5; Phase 2)                  */
+
 	REMAPPR_CMD_WRITE_CONFIG_BEGIN = 0x10,
 	REMAPPR_CMD_WRITE_CONFIG_CHUNK = 0x11,
 	REMAPPR_CMD_VALIDATE_CONFIG    = 0x12,
 	REMAPPR_CMD_COMMIT_CONFIG      = 0x13,
 	REMAPPR_CMD_ROLLBACK_CONFIG    = 0x14,
 	REMAPPR_CMD_READ_CONFIG_CHUNK  = 0x15,
+
+	/* Universal config-introspection verbs (0xE2/UCH-only, §7.6) — also absent
+	 * from the legacy flat switch. */
+	REMAPPR_CMD_QUERY_STAGE_OFFSET  = 0x16, /* data: u32 stage_off (resume)     */
+	REMAPPR_CMD_GET_CONFIG_METADATA = 0x17, /* arg: u8 which (0=active,1=staged) */
+
+	/* Device/system management (COMMON, 0x18..). UNPAIR_RADIO forgets the bonded
+	 * dongle and re-arms for a fresh pair (P1 node re-pair, docs/node-repair-
+	 * design.md), so a node can move to a replacement dongle with no debugger.
+	 * Owner-sealed + mutating: it is served only inside a §19 sealed envelope and
+	 * reports ERR_AUTH in plaintext. Available only when an unpair hook is wired
+	 * via remappr_control_set_unpair(); otherwise reports ERR_CMD. No args. */
+	REMAPPR_CMD_UNPAIR_RADIO       = 0x18,
 
 	/* BLE multi-host profile slots (§13, M6). Available only when a profile
 	 * manager is wired via remappr_control_set_profiles(); otherwise these
@@ -60,10 +99,162 @@ enum remappr_control_cmd {
 	 * via remappr_control_set_rgb_handler(); otherwise reports ERR_CMD. The
 	 * firmware owns the epoch clock, so the app sends only the effect state. */
 	REMAPPR_CMD_SET_RGB            = 0x30, /* arg: effect,hue,sat,val,speed */
+
+	/* Runtime layer control (§28, M12.4). Available only when layer ops are
+	 * wired via remappr_control_set_layer_ops(); otherwise report ERR_CMD.
+	 * Layers/macros/encoders are otherwise carried in the config blob — these
+	 * verbs are the live, app-driven layer switch the engine supports now. */
+	REMAPPR_CMD_SET_BASE_LAYER     = 0x40, /* arg: u8 layer index */
+	REMAPPR_CMD_GET_LAYER_STATE    = 0x41, /* data: u8 base,active,count */
+
+	/* Layer/position capacity so the app knows how many layers it may fill and
+	 * how many positions exist (RUCP §5.3/§5.4, KEYBOARD ns). Read-only,
+	 * plaintext-open, 0xE2-only. Available only when keymap ops are wired
+	 * (remappr_control_set_keymap_ops with a bounds fn); otherwise ERR_CMD.
+	 *   data: u8 max_layers | u8 active_layers | u16 num_positions (LE) */
+	REMAPPR_CMD_GET_KEYMAP_BOUNDS  = 0x42,
+
+	/* Physical key layout so the app can render the board (RUCP §5.3, KEYBOARD
+	 * ns). Read-only, plaintext-open, served ONLY via the 0xE2/UCH router (absent
+	 * from the legacy flat switch). Chunked like READ_CONFIG_CHUNK so it scales to
+	 * any keyboard from a fixed one-frame buffer. Available only when keymap ops
+	 * are wired via remappr_control_set_keymap_ops(); otherwise reports ERR_CMD.
+	 *   arg : u16 start  (first position index; absent/short => 0)
+	 *   data: u16 total | u16 start | u8 count | count x keymap_pos (16 B each, LE)
+	 * The host re-issues with start += count until start >= total. */
+	REMAPPR_CMD_GET_KEY_LAYOUT     = 0x43,
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	/* Read-only diagnostics snapshot (§20, Phase H). Available only when a
+	 * source is wired via remappr_control_set_diag_source(); otherwise reports
+	 * ERR_CMD. Stays open (no auth) under the §19 control auth. Its own 0x50
+	 * range keeps the observability verbs grouped and out of the config range. */
+	REMAPPR_CMD_GET_DIAGNOSTICS    = 0x50, /* data: remappr_diagnostics frame */
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* Control-plane auth handshake (§19, Phase I). Always reachable in the
+	 * clear so a host can open a session; the mutating verbs above are then
+	 * accepted only inside a sealed envelope (remappr_control_dispatch_sealed)
+	 * proving possession of the bonded identity. A 32-byte X25519 public key
+	 * each way fits one 64-byte control frame. */
+	REMAPPR_CMD_CONTROL_AUTH_BEGIN  = 0x60, /* data: 32-byte device pubkey   */
+	REMAPPR_CMD_CONTROL_AUTH_FINISH = 0x61, /* arg:  32-byte host pubkey     */
+#endif
 };
+
+/** Feature-capability bits reported by GET_CAPABILITIES (append only). These
+ *  are control-verb capabilities, distinct from the node-bus HELLO caps
+ *  (enum remappr_node_cap). */
+enum remappr_control_cap {
+	REMAPPR_CTRL_VERB_CAP_CONFIG   = 1u << 0, /* config read/write/commit (always) */
+	REMAPPR_CTRL_VERB_CAP_PROFILES = 1u << 1, /* BLE profile slots wired           */
+	REMAPPR_CTRL_VERB_CAP_RGB      = 1u << 2, /* SET_RGB handler wired             */
+	REMAPPR_CTRL_VERB_CAP_LAYERS   = 1u << 3, /* runtime layer ops wired           */
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	REMAPPR_CTRL_VERB_CAP_DIAGNOSTICS = 1u << 4, /* GET_DIAGNOSTICS source wired   */
+#endif
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	REMAPPR_CTRL_VERB_CAP_AUTH     = 1u << 5, /* control-plane auth session wired   */
+#endif
+	REMAPPR_CTRL_VERB_CAP_KEYMAP   = 1u << 6, /* GET_KEY_LAYOUT keymap ops wired   */
+	REMAPPR_CTRL_VERB_CAP_PAIRING  = 1u << 7, /* UNPAIR_RADIO unpair hook wired    */
+};
+
+/** GET_LAYER_STATE data length: base + active + count. */
+#define REMAPPR_CONTROL_LAYER_STATE_LEN 3
 
 /** SET_RGB argument length: effect + hue + sat + val + speed. */
 #define REMAPPR_CONTROL_SET_RGB_ARGLEN 5
+
+/** GET_KEY_LAYOUT (§5.3) wire sizes: per-chunk header (u16 total | u16 start |
+ *  u8 count) and one position entry (u16 keycode | u16 x | u16 y | u16 w |
+ *  u16 h | u16 rot | u16 rotx | u16 roty) — top-left + size + rotation pivot. */
+#define REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN   5
+#define REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN 16
+
+/** GET_KEYMAP_BOUNDS (§5.4) data: u8 max_layers | u8 active_layers |
+ *  u16 num_positions. */
+#define REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN 4
+
+/* ---- Universal request-response protocol (RUCP) — transport-agnostic core ----
+ * See docs/universal-request-response-protocol.md. A universal frame is
+ * [0xE2][UCH:8][inner], where the inner frame is the existing request/response
+ * above, byte-for-byte. The UCH gives each personality its own namespace and
+ * carries a host correlation id + target node. Phase 1 is direct-attach only
+ * (target_node == 0); the dongle relay and new personality namespaces are later
+ * phases. These symbols are always compiled — plaintext discovery works without
+ * the control-auth option; only the sealed path is gated by it. */
+
+/* Layer-0 transport demux tag for a universal (UCH-wrapped) frame (§4.1); joins
+ * 0xE0 (event) / 0xE1 (sealed) in the byte-0 demux family. */
+#define REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U
+
+/*
+ * Transport frame tag (host<->device) marking a SEALED control envelope, so one
+ * report stream carries both plaintext frames (byte 0 = command id, 0x01..0x7F)
+ * and sealed envelopes. 0xE1 collides with neither a command id nor the
+ * transport event tag (0xE0): a transport strips it and routes the rest to
+ * remappr_control_dispatch_sealed(), and prepends it to a sealed reply.
+ * Plaintext frames carry no tag. Always compiled (a wire-format constant): the
+ * relay target-rewrite path inspects it to leave §6.3 sealed relay frames
+ * untouched even on a no-auth (plaintext-relay-only) node.
+ */
+#define REMAPPR_CONTROL_SEALED_TAG 0xE1U
+
+#define REMAPPR_UCH_LEN             8U  /* on-wire size of struct remappr_uch    */
+#define REMAPPR_UCH_VERSION         2U  /* proto-v2 marker; bump on layout change */
+#define REMAPPR_UCH_REQUEST_ID_NONE 0xFFU /* fire-and-forget: device suppresses reply */
+
+#define REMAPPR_UCH_FLAG_RESP       0x01U /* bit0: 1=response, 0=request     */
+#define REMAPPR_UCH_FLAG_EVENT      0x02U /* bit1: unsolicited subscription  */
+#define REMAPPR_UCH_FLAG_FRAG_MORE  0x04U /* bit2: more fragments follow     */
+#define REMAPPR_UCH_FLAG_FRAG_FIRST 0x08U /* bit3: first fragment            */
+/* bits4-7 reserved = 0 */
+
+/* GET_LIMITS (§7.4) values on the firmware's fixed 64-byte control transport.
+ * blob bytes/chunk are floored to the 16-byte flash quadword (STM32U5) so each
+ * WRITE_CONFIG_CHUNK lands on a flash boundary. The legacy 0xE1 sealed path is
+ * unchanged (32 blob bytes/chunk); these universal figures are smaller by the
+ * UCH cost. */
+#define REMAPPR_CONTROL_FRAME_CAP          64U
+#define REMAPPR_CONTROL_BLOB_ALIGN         16U
+#define REMAPPR_CONTROL_MAX_UNSEALED_CHUNK 48U /* universal unsealed (§9.1)     */
+#define REMAPPR_CONTROL_MAX_SEALED_CHUNK   16U /* universal sealed, direct (§9.1) */
+#define REMAPPR_CONTROL_MAX_OUTSTANDING    16U /* request_id depth (§12 Q1)      */
+
+/* §5.1 namespace registry (wire-frozen once shipped). The 1-byte UCH namespace
+ * gives each personality its own collision-free 0x00..0x7F opcode space, so the
+ * existing verb numbers are preserved verbatim under named namespaces. */
+enum remappr_control_namespace {
+	REMAPPR_NS_COMMON   = 0x00, /* lifecycle/config/auth/diag/discovery */
+	REMAPPR_NS_KEYBOARD = 0x01,
+	REMAPPR_NS_MOUSE    = 0x02,
+	REMAPPR_NS_JOYSTICK = 0x03,
+	REMAPPR_NS_AUDIO    = 0x04,
+	REMAPPR_NS_LIGHTING = 0x05,
+	REMAPPR_NS_PROFILES = 0x06,
+	REMAPPR_NS_DONGLE   = 0x07,
+	REMAPPR_NS_RADIO    = 0x08,
+	/* 0x09-0x7F reserved (append-only); 0x80-0xFF never valid */
+};
+
+/* Universal Control Header (§4.2): 8 bytes, little-endian. The member is named
+ * `ns` (not `namespace`, a C++ keyword). target_node/reserved are 16-bit LE; the
+ * dispatcher reads them through byte helpers, never by dereferencing the members,
+ * so the layout is portable. */
+struct remappr_uch {
+	uint8_t  uch_version;
+	uint8_t  ns;
+	uint8_t  flags;
+	uint8_t  request_id;
+	uint16_t target_node;
+	uint16_t reserved; /* 0, except a FRAG response chain (§9.2) stamps the
+			    * per-fragment sequence here: off 6 = frag_index,
+			    * off 7 = frag_count (see control_frag.c). */
+} __attribute__((packed));
+_Static_assert(sizeof(struct remappr_uch) == REMAPPR_UCH_LEN,
+	       "UCH must be 8 bytes (RUCP §4.2)");
 
 enum remappr_control_status {
 	REMAPPR_CTRL_OK           = 0,
@@ -74,6 +265,8 @@ enum remappr_control_status {
 	REMAPPR_CTRL_ERR_INVALID  = 5, /* config failed validation   */
 	REMAPPR_CTRL_ERR_VERSION  = 6, /* stale config_version       */
 	REMAPPR_CTRL_ERR_ACTIVATE = 7, /* decode/activation failed   */
+	REMAPPR_CTRL_ERR_AUTH     = 8, /* mutating verb needs a sealed,
+					* possession-proven envelope (§19)   */
 };
 
 struct remappr_device_info {
@@ -82,6 +275,15 @@ struct remappr_device_info {
 	uint8_t  fw_minor;
 	uint8_t  fw_patch;
 	uint16_t hw_rev;
+	/* Universal discovery (RUCP §7.2): role (enum remappr_role), personality
+	 * (enum remappr_personality), and the board hardware-capability bitmask
+	 * (enum remappr_capability). These feed GET_PERSONALITY_MAP only — they are
+	 * NOT part of the 16-byte GET_DEVICE_INFO reply, so its v1 layout is
+	 * unchanged. Left zero (NODE / UNKNOWN / no caps) by callers that do not set
+	 * them, which is a safe default. */
+	uint8_t  role;
+	uint8_t  personality;
+	uint32_t hw_caps;
 };
 
 /**
@@ -109,6 +311,83 @@ typedef void (*remappr_control_profile_action_fn)(void *user, uint32_t action);
 typedef int (*remappr_control_rgb_fn)(void *user, uint8_t effect, uint8_t hue,
 				      uint8_t sat, uint8_t val, uint8_t speed);
 
+/**
+ * Runtime layer control ops (§28). @p set_base switches the base layer and
+ * returns 0 on success, non-zero for an out-of-range layer (-> ERR_ARG).
+ * @p get_state reports the base layer, the effective active layer, and the
+ * total layer count. Both run on the dispatch thread (the engine's thread).
+ */
+struct remappr_control_layer_ops {
+	int  (*set_base)(void *user, uint8_t layer);
+	void (*get_state)(void *user, uint8_t *base, uint8_t *active,
+			  uint8_t *count);
+};
+
+/**
+ * One physical key position for GET_KEY_LAYOUT (§5.3): what the key emits
+ * (@p keycode, an RK_* HID usage — one keycode namespace, §5.3) and where it
+ * sits + how big it is, so the app can render the board faithfully. @p x / @p y
+ * are the keycap TOP-LEFT in 1/100 key-unit; @p w / @p h are its size in 1/100
+ * key-unit (100 = 1.0u); @p rotation is in 1/100 degree (0..35999, clockwise);
+ * @p rotx / @p roty are the rotation pivot in 1/100 key-unit (= key centre when
+ * not overridden). Field order == wire order, all u16 LE (16 B total).
+ */
+struct remappr_keymap_pos {
+	uint16_t keycode;
+	uint16_t x;
+	uint16_t y;
+	uint16_t w;
+	uint16_t h;
+	uint16_t rotation;
+	uint16_t rotx;
+	uint16_t roty;
+};
+
+/**
+ * Keymap/layout introspection ops (§5.3). Lets the app fetch the physical board
+ * layout (GET_KEY_LAYOUT) to render it; the per-position data is the board's
+ * devicetree keymap, not the runtime config blob. Both run on the dispatch
+ * thread. @p count returns the total engine positions (== layout entry count);
+ * @p get fills @p out for position @p idx and returns 0, or non-zero if @p idx
+ * is out of range.
+ */
+struct remappr_control_keymap_ops {
+	uint16_t (*count)(void *user);
+	int      (*get)(void *user, uint16_t idx, struct remappr_keymap_pos *out);
+	/* Optional (§5.4): layer capacity + defined-layer count + position count
+	 * for GET_KEYMAP_BOUNDS. NULL => that verb reports ERR_CMD. */
+	void     (*bounds)(void *user, uint8_t *max_layers, uint8_t *active_layers,
+			   uint16_t *num_positions);
+};
+
+/**
+ * Forget the bonded dongle and re-arm for a fresh pair (UNPAIR_RADIO, P1 node
+ * re-pair — see docs/node-repair-design.md). The glue calls the radio core
+ * (remappr_radio_unpair), which drops the bond in RAM and at rest and, on a
+ * split tier, relays the unpair to the radio coprocessor over SPI. Runs on the
+ * dispatch thread. @return 0 on success; non-zero (e.g. the link queue is full)
+ * maps to REMAPPR_CTRL_ERR_STATE.
+ */
+typedef int (*remappr_control_unpair_fn)(void *user);
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+/**
+ * Fill @p out with a fresh diagnostics snapshot for GET_DIAGNOSTICS (§20). The
+ * glue reads the live values (reset cause, role/personality, enabled modules,
+ * resource headroom, stack high-water) — see subsys/remappr/diagnostics. Runs on
+ * the dispatch thread. @return 0 on success; non-zero maps to ERR_STATE.
+ */
+typedef int (*remappr_control_diag_fn)(void *user,
+				       struct remappr_diagnostics *out);
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* Forward declaration: the auth session FSM + keys live in lib/control_auth; the
+ * control core only holds a pointer to one (wired via remappr_control_set_auth).
+ * The full type is pulled in by control.c, not by every control.h includer. */
+struct remappr_control_auth;
+#endif
+
 struct remappr_control {
 	struct remappr_device_info  info;
 	struct remappr_config_store *store;
@@ -125,6 +404,41 @@ struct remappr_control {
 	 * remappr_control_set_rgb_handler(); SET_RGB then reports ERR_CMD. */
 	remappr_control_rgb_fn  rgb;
 	void                   *rgb_user;
+
+	/* Optional runtime layer ops (§28). NULL until wired via
+	 * remappr_control_set_layer_ops(); the layer verbs then report ERR_CMD. */
+	const struct remappr_control_layer_ops *layer_ops;
+	void                                   *layer_user;
+
+	/* Optional keymap/layout ops (§5.3). NULL until wired via
+	 * remappr_control_set_keymap_ops(); GET_KEY_LAYOUT then reports ERR_CMD. */
+	const struct remappr_control_keymap_ops *keymap_ops;
+	void                                    *keymap_user;
+
+	/* Optional radio-unpair hook (P1 node re-pair). NULL until wired via
+	 * remappr_control_set_unpair(); UNPAIR_RADIO then reports ERR_CMD. */
+	remappr_control_unpair_fn  unpair;
+	void                      *unpair_user;
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	/* Optional diagnostics source (§20). NULL until wired via
+	 * remappr_control_set_diag_source(); GET_DIAGNOSTICS then reports ERR_CMD. */
+	remappr_control_diag_fn  diag;
+	void                    *diag_user;
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* Optional control-plane auth session (§19, Phase I). NULL until wired via
+	 * remappr_control_set_auth(); when wired, mutating verbs are served only
+	 * through remappr_control_dispatch_sealed() (a possession-proven envelope)
+	 * and a plaintext mutating verb reports ERR_AUTH. Reads stay open. */
+	struct remappr_control_auth *auth;
+
+	/* Optional FINISH bond policy (§19). NULL => first-contact TOFU (the pre-
+	 * glue behavior); when wired the core pins the session to the bonded host
+	 * identity. See struct remappr_control_auth_hooks. */
+	const struct remappr_control_auth_hooks *auth_hooks;
+#endif
 };
 
 void remappr_control_init(struct remappr_control *c,
@@ -153,6 +467,142 @@ void remappr_control_set_rgb_handler(struct remappr_control *c,
 				     remappr_control_rgb_fn fn, void *user);
 
 /**
+ * Wire runtime layer ops (§28) into the control core, enabling the
+ * SET_BASE_LAYER / GET_LAYER_STATE commands and the LAYERS capability bit.
+ * @p ops must outlive the control core. Pass @p ops = NULL to disable the
+ * commands again (they then report ERR_CMD).
+ */
+void remappr_control_set_layer_ops(struct remappr_control *c,
+				   const struct remappr_control_layer_ops *ops,
+				   void *user);
+
+/**
+ * Wire keymap/layout ops (§5.3) into the control core, enabling the
+ * GET_KEY_LAYOUT verb and the KEYMAP capability bit. @p ops must outlive the
+ * control core. Pass @p ops = NULL to disable the verb again (it then reports
+ * ERR_CMD).
+ */
+void remappr_control_set_keymap_ops(struct remappr_control *c,
+				    const struct remappr_control_keymap_ops *ops,
+				    void *user);
+
+/**
+ * Wire a radio-unpair hook (P1 node re-pair) into the control core, enabling the
+ * owner-sealed UNPAIR_RADIO verb and the PAIRING capability bit. @p fn forgets
+ * the bonded dongle and re-arms for a fresh pair. Pass @p fn = NULL to disable
+ * the verb again (it then reports ERR_CMD).
+ */
+void remappr_control_set_unpair(struct remappr_control *c,
+				remappr_control_unpair_fn fn, void *user);
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+/**
+ * Wire a diagnostics source (§20) into the control core, enabling the
+ * GET_DIAGNOSTICS command and the DIAGNOSTICS capability bit. @p fn fills a
+ * fresh snapshot per request. Pass @p fn = NULL to disable the command again
+ * (GET_DIAGNOSTICS then reports ERR_CMD).
+ */
+void remappr_control_set_diag_source(struct remappr_control *c,
+				     remappr_control_diag_fn fn, void *user);
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/**
+ * Wire a control-plane auth session (§19) into the control core: enables the
+ * CONTROL_AUTH_BEGIN/FINISH handshake verbs and the AUTH capability bit, and
+ * gates the mutating verbs — once wired they are accepted only through
+ * remappr_control_dispatch_sealed(). @p auth must outlive the control core (it
+ * holds the handshake FSM and session keys). Pass @p auth = NULL to disable.
+ */
+void remappr_control_set_auth(struct remappr_control *c,
+			      struct remappr_control_auth *auth);
+
+/* FINISH bond-policy verdict the hook returns per handshake. */
+enum remappr_control_bond_verdict {
+	REMAPPR_CONTROL_BOND_TOFU = 0, /* allow a first-contact/added bind (out unused)  */
+	REMAPPR_CONTROL_BOND_ENFORCE,  /* require the presented key to equal @p out      */
+	REMAPPR_CONTROL_BOND_DENY,     /* refuse the handshake (unknown host, bad store) */
+};
+
+/**
+ * FINISH bond policy (§19). The pure core derives the session against whatever
+ * host key FINISH carries, so a bonded device MUST pin that key to the trusted
+ * identity — otherwise any host could establish a working session and seal
+ * mutating verbs. The pin (the stored bond) and its presence-gated override live
+ * in NVS/uptime glue, not the core, so the core defers to these hooks. With no
+ * hooks wired the handshake is first-contact TOFU.
+ */
+struct remappr_control_auth_hooks {
+	/* Per-FINISH verdict for the host key the handshake presented (32 B):
+	 * ENFORCE (fill @p out, 32 B, with the trusted key the presented key must
+	 * match — for a multi-bond trust set that is @p presented itself when it is
+	 * a member), TOFU (allow a bind: no bond stored, or a presence-authorized
+	 * addition), or DENY (refuse: an unknown host outside a presence window, or
+	 * an unreadable bond store — fail closed, never accept-any-host). */
+	enum remappr_control_bond_verdict (*bond_policy)(void *ctx,
+							  const uint8_t presented[32],
+							  uint8_t out[32]);
+	/* Called only after a TOFU FINISH establishes a session: persist @p peer
+	 * (32 B) as the new bond. The glue must also spend the presence window here
+	 * regardless of whether persistence succeeds (one rebind per window). */
+	void (*on_bound)(void *ctx, const uint8_t peer[32]);
+	void *ctx;
+};
+
+/**
+ * Wire the FINISH bond policy above into the control core. @p hooks must outlive
+ * the core. Pass NULL to revert to first-contact TOFU. Needs an auth session
+ * (remappr_control_set_auth) to have any effect.
+ */
+void remappr_control_set_auth_hooks(struct remappr_control *c,
+				    const struct remappr_control_auth_hooks *hooks);
+
+/**
+ * Plaintext dispatch entry for an auth-aware transport: identical to
+ * remappr_control_dispatch() for reads and the handshake verbs, but a mutating
+ * (or unknown) verb is refused with REMAPPR_CTRL_ERR_AUTH — it must instead
+ * arrive sealed via remappr_control_dispatch_sealed(). With no session wired
+ * (@p c->auth == NULL) it is a transparent pass-through, so a transport may call
+ * it unconditionally. (The gate lives here, not in remappr_control_dispatch(),
+ * so the base router stays byte-for-byte identical on no-auth builds.)
+ *
+ * @return response length, same contract as remappr_control_dispatch().
+ */
+size_t remappr_control_dispatch_gated(struct remappr_control *c,
+				      const uint8_t *req, size_t req_len,
+				      uint8_t *resp, size_t resp_cap);
+
+/**
+ * Dispatch one sealed request envelope (counter | ciphertext | tag) from a host
+ * that holds a session: open it (proving possession of the bonded identity and
+ * rejecting replays), route the inner verb WITHOUT the plaintext mutating-verb
+ * gate, and seal the response back into @p resp. On any open failure (tamper,
+ * replay, no session) it replies with a short plaintext ERR_AUTH status frame.
+ *
+ * @return sealed response length, or 0 if auth is not wired or @p resp_cap is
+ *         too small for the reply.
+ */
+size_t remappr_control_dispatch_sealed(struct remappr_control *c,
+				       const uint8_t *env, size_t env_len,
+				       uint8_t *resp, size_t resp_cap);
+#endif
+
+/* ---- dispatch entry points — return-value convention --------------------- *
+ * Every remappr_control_dispatch*() below returns a size_t: the number of bytes
+ * written into @p resp that the transport must emit. 0 is NOT an error code —
+ * it means "emit nothing" (the request was too short to parse, @p resp_cap is
+ * too small for even a header, or it was a fire-and-forget universal request).
+ * A genuine protocol failure is still a non-zero reply: the response frame
+ * carries an enum remappr_control_status (ERR_CMD/ARG/AUTH/...) in its header.
+ *
+ * This "bytes-to-send, 0 = no reply" contract is deliberately distinct from the
+ * negative-errno style of the wire codecs (enum remappr_node_proto_err in
+ * node_proto.h, enum remappr_config_result in config_blob.h, both <0 = fail):
+ * a dispatcher's return value IS the transport payload length, not a pass/fail
+ * verdict, so 0 is the natural "say nothing" sentinel rather than success.
+ */
+
+/**
  * Dispatch one request frame and build one response frame into @p resp.
  *
  * @return response length (>= REMAPPR_CONTROL_RESP_HDR_LEN), or 0 if the
@@ -161,6 +611,38 @@ void remappr_control_set_rgb_handler(struct remappr_control *c,
  */
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap);
+
+/**
+ * Dispatch one universal (RUCP) frame. @p req includes the 0xE2 tag at req[0]:
+ *   plaintext     : [0xE2][UCH:8][inner request]
+ *   sealed, direct : [0xE2][0xE1][ctr:4]AEAD(UCH:8 || inner request)[tag:16]
+ * Peels the UCH, enforces the Phase-1 direct-attach invariant (target_node == 0,
+ * reserved == 0, no request flags), routes the inner verb under its namespace
+ * through the EXISTING dispatch core (plaintext reads gated; sealed verbs
+ * ungated/authorized), and wraps the response back as a universal frame
+ * ([0xE2][UCH RESP][inner response], sealed symmetrically). The new COMMON
+ * discovery verbs (0x04-0x08, 0x16, 0x17) are served only here, never on the
+ * legacy flat path. A transport demuxes byte 0 and calls this on a 0xE2 frame.
+ *
+ * @return universal response length, or 0 for no reply (fire-and-forget
+ *         request_id == 0xFF, a frame too short to parse, or resp_cap too small).
+ */
+size_t remappr_control_dispatch_universal(struct remappr_control *c,
+					  const uint8_t *req, size_t req_len,
+					  uint8_t *resp, size_t resp_cap);
+
+/**
+ * True iff @p req carries a §19 auth handshake (AUTH_BEGIN/FINISH), in EITHER
+ * framing the cross-transport owner guard must gate before dispatch:
+ *   legacy/direct : req[0] == 0x60 / 0x61
+ *   universal/relay: [0xE2][UCH ver=2 ...8...][inner 0x60 / 0x61]   (plaintext)
+ *
+ * The sealed universal forms ([0xE2][0xE1]… and [0xE2][UCH][0xE1]…) are NOT
+ * handshakes — a handshake establishes the seal and can never be sealed. Pure
+ * (no state, no crypto) so the transport glue's "is this a handshake?" decision
+ * is unit-testable on native_sim. @p req may be NULL only when @p n == 0.
+ */
+bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n);
 
 #ifdef __cplusplus
 }

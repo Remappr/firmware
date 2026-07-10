@@ -16,21 +16,23 @@
 #include <remappr/radio.h>
 #include <remappr/radio_link.h>
 #include <remappr/hid_report.h>
+#include <remappr/node_election.h> /* enum remappr_node_role — PAIR_REQ role seed */
 
-#include "backend.h"
+#include <remappr/radio_phy.h>
+
+#include "bond_codec.h" /* BOND_BLOB_LEN[_V1] + bond_encode/bond_decode */
 
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_radio_link, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL);
 
-#define BOND_KEY      "remappr/dev/bond"
-#define BOND_BLOB_LEN (2U + 1U + 1U + REMAPPR_PAIR_ADDR_LEN + 1U + \
-		       REMAPPR_RADIO_LTK_LEN)
+#define BOND_KEY      "remappr/dev/bond" /* blob schema: see bond_codec.h */
 
 /* ---- event plumbing (IRQ + app threads -> service thread) ------------------- */
 
@@ -41,6 +43,8 @@ enum evt_type {
 	EVT_CONSUMER,
 	EVT_SYSTEM,
 	EVT_PAIR,
+	EVT_UNPAIR,
+	EVT_CTRL_TX,
 };
 
 struct evt {
@@ -58,8 +62,22 @@ struct evt {
 
 K_MSGQ_DEFINE(evt_q, sizeof(struct evt), 16, 4);
 
+/* Inbound control frames (RUCP §6 relay), service thread -> dispatch loop. One
+ * decrypted 0xE2 frame per slot; the dispatch loop drains via poll_ctrl(). */
+struct ctrl_frame {
+	uint8_t len;
+	uint8_t data[REMAPPR_RADIO_CTRL_MAX];
+};
+
+K_MSGQ_DEFINE(ctrl_rx_q, sizeof(struct ctrl_frame), 4, 4);
+
 static struct remappr_link link; /* service-thread-owned */
 static atomic_t link_ready;
+/* Cross-thread snapshot of our own RUCP §6 short-id. The service thread owns
+ * `link`; the control path (§19 handshake, another thread) must not read its
+ * bond directly, so we mirror the value here whenever the bond changes —
+ * exactly as link_ready mirrors the link state. 0 = unbonded/unassigned. */
+static atomic_t self_short_id;
 
 /* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
 static struct remappr_kbd_state kbd_state;
@@ -79,32 +97,8 @@ static void backend_rx(const uint8_t *data, uint8_t len)
 }
 
 /* ---- bond persistence (§17 key storage at rest) ------------------------------ */
-
-static void bond_encode(const struct remappr_link_bond *b,
-			uint8_t blob[BOND_BLOB_LEN])
-{
-	blob[0] = (uint8_t)(b->version & 0xFFU);
-	blob[1] = (uint8_t)(b->version >> 8);
-	blob[2] = b->device_type;
-	blob[3] = b->link.pipe;
-	memcpy(&blob[4], b->link.addr_base, REMAPPR_PAIR_ADDR_LEN);
-	blob[4 + REMAPPR_PAIR_ADDR_LEN] = b->link.addr_prefix;
-	memcpy(&blob[5 + REMAPPR_PAIR_ADDR_LEN], b->ltk,
-	       REMAPPR_RADIO_LTK_LEN);
-}
-
-static void bond_decode(const uint8_t blob[BOND_BLOB_LEN],
-			struct remappr_link_bond *b)
-{
-	memset(b, 0, sizeof(*b));
-	b->version = (uint16_t)blob[0] | ((uint16_t)blob[1] << 8);
-	b->device_type = blob[2];
-	b->link.pipe = blob[3];
-	memcpy(b->link.addr_base, &blob[4], REMAPPR_PAIR_ADDR_LEN);
-	b->link.addr_prefix = blob[4 + REMAPPR_PAIR_ADDR_LEN];
-	memcpy(b->ltk, &blob[5 + REMAPPR_PAIR_ADDR_LEN],
-	       REMAPPR_RADIO_LTK_LEN);
-}
+/* The blob codec (bond_encode/bond_decode) lives in bond_codec.h so it stays
+ * pure and unit-testable on native_sim; this file owns the NVS glue. */
 
 struct bond_load_ctx {
 	struct remappr_link_bond *bond;
@@ -117,13 +111,15 @@ static int bond_load_cb(const char *key, size_t len,
 	struct bond_load_ctx *ctx = param;
 	uint8_t blob[BOND_BLOB_LEN];
 
-	if (key == NULL || strcmp(key, "bond") != 0 || len != sizeof(blob)) {
+	/* Accept v2 (with short_id) and the older v1 blob (without it). */
+	if (key == NULL || strcmp(key, "bond") != 0 ||
+	    (len != BOND_BLOB_LEN && len != BOND_BLOB_LEN_V1)) {
 		return 0;
 	}
-	if (read_cb(cb_arg, blob, sizeof(blob)) != (ssize_t)sizeof(blob)) {
+	if (read_cb(cb_arg, blob, len) != (ssize_t)len) {
 		return 0;
 	}
-	bond_decode(blob, ctx->bond);
+	bond_decode(blob, len, ctx->bond);
 	ctx->found = true;
 	return 0;
 }
@@ -138,6 +134,8 @@ static int bond_store(const struct remappr_link_bond *b)
 
 /* ---- core action fan-out -------------------------------------------------------- */
 
+static uint32_t now_us(void);
+
 static void execute_actions(int acts, const struct remappr_link_out *out)
 {
 	int err;
@@ -147,9 +145,26 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 	}
 
 	if (acts & REMAPPR_LINK_ACT_TX) {
-		err = remappr_radio_backend_tx(out->tx_pipe, out->tx_channel,
-					       out->tx, out->tx_len);
-		if (err) {
+		err = remappr_phy_dev.tx(out->tx_pipe, out->tx_channel,
+					 out->tx, out->tx_len);
+		if (err == REMAPPR_PHY_TX_ACKED) {
+			/* Bonded uplink HW-ACKed: the dongle heard us this instant.
+			 * Feed it back as a liveness proof so beacon supervision
+			 * survives our own-TX deaf windows (§15). The pipe guard
+			 * keeps this correct even if a backend ever ACKs pipe 0. */
+			if (out->tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+				remappr_link_tx_acked(&link, now_us());
+			}
+		} else if (err == -EIO) {
+			/* Sent, no ACK after retransmits: expected/benign on loss.
+			 * Feed the failed channel to §16 adaptation so the dongle can
+			 * swap it out (bonded uplinks only — a pairing-pipe miss is a
+			 * cold-scan artifact, not a hop-map channel-quality verdict). */
+			if (out->tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+				remappr_link_note_tx_fail(&link, out->tx_channel);
+			}
+			LOG_DBG("Uplink not ACKed");
+		} else if (err < 0) {
 			LOG_WRN("TX failed (%d)", err);
 		}
 	}
@@ -158,12 +173,28 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		if (err) {
 			LOG_ERR("Bond store failed (%d)", err);
 		}
-		err = remappr_radio_backend_set_bond(&out->bond.link);
+		err = remappr_phy_dev.set_bond(&out->bond.link);
 		if (err) {
 			LOG_ERR("Bond address program failed (%d)", err);
 		}
+		/* Publish our own short-id for cross-thread readers (§19). */
+		atomic_set(&self_short_id, out->bond.short_id);
 		LOG_INF("Paired (pipe %u, proto v%u)", out->bond.link.pipe,
 			out->bond.version);
+	}
+	if (acts & REMAPPR_LINK_ACT_BOND_CLEAR) {
+		/* The core forgot its bond and re-armed (sustained resume failure while
+		 * synced, or a dongle REVOKE — §17 re-pair): drop the persisted bond and
+		 * the cross-thread snapshots so a reboot can't resurrect the stale bond.
+		 * The core is already UNPAIRED+want_pair and pairs fresh on the next
+		 * open window (same end state as EVT_UNPAIR, minus the API call). */
+		err = settings_delete(BOND_KEY);
+		if (err) {
+			LOG_WRN("Bond delete failed (%d)", err);
+		}
+		atomic_set(&self_short_id, 0);
+		atomic_set(&link_ready, 0);
+		LOG_INF("Bond cleared — re-armed for a fresh pair");
 	}
 	if (acts & REMAPPR_LINK_ACT_STATE) {
 		enum remappr_link_state s = remappr_link_state_get(&link);
@@ -172,9 +203,21 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		LOG_INF("Link state: %d", s);
 	}
 	if (acts & REMAPPR_LINK_ACT_LISTEN) {
-		err = remappr_radio_backend_listen(out->listen_channel);
+		err = remappr_phy_dev.listen(out->listen_channel);
 		if (err) {
 			LOG_WRN("Retune failed (%d)", err);
+		}
+	}
+	if (acts & REMAPPR_LINK_ACT_CTRL_RX) {
+		/* A decrypted app->node control frame (RUCP §6): hand it to the
+		 * dispatch loop, which answers via remappr_radio_send_ctrl_reply(). */
+		struct ctrl_frame f = { .len = out->ctrl_len };
+
+		if (out->ctrl_len <= sizeof(f.data)) {
+			memcpy(f.data, out->ctrl, out->ctrl_len);
+			if (k_msgq_put(&ctrl_rx_q, &f, K_NO_WAIT) != 0) {
+				LOG_WRN("Control RX queue full, frame dropped");
+			}
 		}
 	}
 }
@@ -216,6 +259,42 @@ static void handle_event(const struct evt *e)
 	case EVT_PAIR:
 		(void)remappr_link_pair_start(&link, e->u.arm);
 		return;
+	case EVT_UNPAIR: {
+		/* Forget this dongle (P1): drop the bond in RAM, at rest, and the
+		 * cross-thread snapshots, then re-arm for a fresh pair. The core is
+		 * back to UNPAIRED+want_pair and the service loop below resumes
+		 * scanning; the next PAIR_OPEN beacon bonds us to the new dongle. */
+		int err = remappr_link_unpair(&link);
+
+		if (err != REMAPPR_RP_OK) {
+			LOG_WRN("Unpair failed (%d)", err);
+			return;
+		}
+		err = settings_delete(BOND_KEY);
+		if (err) {
+			LOG_WRN("Bond delete failed (%d)", err);
+		}
+		atomic_set(&self_short_id, 0);
+		atomic_set(&link_ready, 0);
+		LOG_INF("Unpaired — armed for a fresh pair");
+		return;
+	}
+	case EVT_CTRL_TX: {
+		/* Seal + STAGE the dispatch loop's 0xE2 reply (RUCP §6); the service
+		 * call below TXes it in our input-owner slot so the dongle is listening
+		 * and ACKs it (an off-slot send deafens the beacon and flaps the link).
+		 * Returns OK (staged) or a negative err (reply in flight / no session /
+		 * oversize) — no TX action is emitted here. */
+		int acts = remappr_link_send_ctrl(&link, e->u.data, e->len,
+						  now_us(), &out);
+
+		if (acts < 0) {
+			LOG_WRN("Control reply staging failed (%d)", acts);
+			return;
+		}
+		execute_actions(acts, &out);
+		return;
+	}
 	default:
 		return;
 	}
@@ -274,18 +353,42 @@ int remappr_radio_init(void)
 		return err;
 	}
 
-	const struct remappr_link_config cfg = {
+	struct remappr_link_config cfg = {
 		.device_type = REMAPPR_RADIO_DEV_KEYBOARD,
+		/* §5 role seed reported to the dongle in the v3 PAIR_REQ: a fresh node
+		 * is its own STANDALONE_MAIN (+ USB_OUTPUT), matching role_mgr's
+		 * REMAPPR_ROLE_NODE seed — so the dongle sees this node as the master
+		 * until a node-bus election (P7) says otherwise. */
+		.node_role = (uint8_t)(REMAPPR_ROLE_STANDALONE_MAIN |
+				       REMAPPR_ROLE_USB_OUTPUT),
 		.proto_min = REMAPPR_RADIO_PROTO_VERSION,
 		.proto_max = REMAPPR_RADIO_PROTO_VERSION,
-		/* LOCAL backend = 2 Mbps-class radio: the §15 4 kHz cap. */
+		/* LOCAL backend = 2 Mbps-class radio: 250 µs ticks (§15 4 kHz tick
+		 * cap), 8 ms beacon period. kbd_every=4 → a keyboard slot every
+		 * 1 ms = 1000 Hz report rate, matching the dongle's Full-Speed USB
+		 * 1 kHz polling ceiling (the radio, not USB, was the prior 500 Hz
+		 * limit at kbd_every=8). nRF52840 USB is Full-Speed, so 1 kHz is the
+		 * host-visible max; >1 kHz needs a High-Speed-USB MCU. */
 		.tdma = {
-			.tick_us = 250,
-			.ticks = 32,
-			.kbd_every = 8,
-			.kbd_phase = 6,
+			.tick_us = CONFIG_REMAPPR_RADIO_TDMA_TICK_US,
+			.ticks = CONFIG_REMAPPR_RADIO_TDMA_TICKS,
+			.kbd_every = CONFIG_REMAPPR_RADIO_TDMA_KBD_EVERY,
+			.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
 		},
 	};
+
+	/* Stable identity for re-pair pipe reuse (§5.9 device_id_tail): the last 6
+	 * bytes of this radio MCU's SoC id — this MCU owns the bond (§14). devid is
+	 * zero-padded, so a short/failed read just yields a weaker (possibly all-0 =
+	 * "unknown") id; pairing still works, the dongle just can't reuse the pipe. */
+	uint8_t devid[8] = {0};
+	ssize_t got = hwinfo_get_device_id(devid, sizeof(devid));
+
+	if (got < (ssize_t)sizeof(devid)) {
+		LOG_WRN("Short device ID (%d) — re-pair reuse id may be weak", (int)got);
+	}
+	memcpy(cfg.device_id, &devid[sizeof(devid) - REMAPPR_PAIR_DEVICE_ID_LEN],
+	       REMAPPR_PAIR_DEVICE_ID_LEN);
 
 	memset(&link, 0, sizeof(link));
 	err = remappr_link_init(&link, &cfg, ctx.found ? &bond : NULL);
@@ -293,17 +396,20 @@ int remappr_radio_init(void)
 		LOG_ERR("Link core init failed (%d)", err);
 		return -EIO;
 	}
+	/* Seed the cross-thread snapshot from the persisted bond (0 if unpaired)
+	 * before the service thread starts. */
+	atomic_set(&self_short_id, remappr_link_self_short_id(&link));
 
 	if (!ctx.found && IS_ENABLED(CONFIG_REMAPPR_RADIO_AUTOPAIR)) {
 		(void)remappr_link_pair_start(&link, true);
 	}
 
-	err = remappr_radio_backend_init(backend_rx);
+	err = remappr_phy_dev.init(backend_rx);
 	if (err) {
 		return err;
 	}
 	if (ctx.found) {
-		err = remappr_radio_backend_set_bond(&bond.link);
+		err = remappr_phy_dev.set_bond(&bond.link);
 		if (err) {
 			return err;
 		}
@@ -323,6 +429,12 @@ bool remappr_radio_ready(void)
 	return atomic_get(&link_ready) != 0;
 }
 
+uint16_t remappr_radio_self_short_id(void)
+{
+	/* Snapshot, not a live `link` read: the service thread owns the bond. */
+	return (uint16_t)atomic_get(&self_short_id);
+}
+
 static int queue_evt(const struct evt *e)
 {
 	return (k_msgq_put(&evt_q, e, K_NO_WAIT) == 0) ? 0 : -ENOMEM;
@@ -331,6 +443,13 @@ static int queue_evt(const struct evt *e)
 int remappr_radio_pair(bool arm)
 {
 	struct evt e = { .type = EVT_PAIR, .u.arm = arm };
+
+	return queue_evt(&e);
+}
+
+int remappr_radio_unpair(void)
+{
+	struct evt e = { .type = EVT_UNPAIR };
 
 	return queue_evt(&e);
 }
@@ -393,5 +512,30 @@ int remappr_radio_input_system(uint8_t usage)
 {
 	struct evt e = { .type = EVT_SYSTEM, .u.system = usage };
 
+	return queue_evt(&e);
+}
+
+int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap)
+{
+	struct ctrl_frame f;
+
+	if (buf == NULL || k_msgq_get(&ctrl_rx_q, &f, K_NO_WAIT) != 0) {
+		return 0;
+	}
+	if (f.len > cap) {
+		return -ENOMEM;
+	}
+	memcpy(buf, f.data, f.len);
+	return f.len;
+}
+
+int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
+{
+	struct evt e = { .type = EVT_CTRL_TX, .len = (uint8_t)len };
+
+	if (frame == NULL || len == 0U || len > sizeof(e.u.data)) {
+		return -EINVAL;
+	}
+	memcpy(e.u.data, frame, len);
 	return queue_evt(&e);
 }

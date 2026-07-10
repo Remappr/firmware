@@ -1,0 +1,462 @@
+/*
+ * Semantic action resolver unit tests (§F, Phase F): the pure resolver maps a
+ * (personality, action) pair onto a concrete output descriptor, mapping (never
+ * collapsing) the frozen HID/mouse/connectivity/lighting outputs, gating per
+ * personality, and reserving the gamepad/audio kinds. Pure, native_sim-tested.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/action.h>
+#include <zephyr/ztest.h>
+
+#define KBD  REMAPPR_PERSONALITY_KEYBOARD_NODE
+#define MOUSE REMAPPR_PERSONALITY_MOUSE_NODE
+
+/* ---- the action record is the 8-byte blob record (§F) ------------------- */
+
+ZTEST(action, test_action_record_is_eight_bytes)
+{
+	/* Mirror of the _Static_assert in action.c — a runtime tripwire too. */
+	zassert_equal(sizeof(struct remappr_action), 8U);
+}
+
+/* ---- KEYBOARD: usage vs modifier split (hid_report.h contract) ---------- */
+
+ZTEST(action, test_keyboard_plain_usage)
+{
+	struct remappr_action a = remappr_action_keyboard(0x04, 0); /* 'a' */
+	struct remappr_output_descriptor out;
+
+	int rc = remappr_action_resolve(KBD, &a, true, &out);
+
+	zassert_equal(rc, REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_KEYBOARD);
+	zassert_true(out.pressed);
+	zassert_equal(out.u.kbd.usage, 0x04);
+	zassert_equal(out.u.kbd.mods, 0);
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_HID);
+}
+
+ZTEST(action, test_keyboard_usage_with_extra_mods)
+{
+	/* Ctrl+Shift+'c' as one action: usage 0x06 + LCTRL|LSHIFT. */
+	struct remappr_action a =
+		remappr_action_keyboard(0x06, REMAPPR_MOD_LCTRL | REMAPPR_MOD_LSHIFT);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.kbd.usage, 0x06);
+	zassert_equal(out.u.kbd.mods, REMAPPR_MOD_LCTRL | REMAPPR_MOD_LSHIFT);
+}
+
+ZTEST(action, test_keyboard_modifier_usage_goes_to_mod_byte)
+{
+	/* 0xE0 (Left Ctrl) is a modifier usage: it must land in the modifier
+	 * byte, NOT the NKRO bitmap (behavior_table.h gotcha). */
+	struct remappr_action a = remappr_action_keyboard(0xE0, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.kbd.usage, 0, "modifier usage must not occupy a key slot");
+	zassert_equal(out.u.kbd.mods, REMAPPR_MOD_LCTRL);
+}
+
+ZTEST(action, test_keyboard_modifier_usage_merges_extra_mods)
+{
+	/* 0xE7 (Right GUI) plus an extra LALT. */
+	struct remappr_action a = remappr_action_keyboard(0xE7, REMAPPR_MOD_LALT);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.kbd.usage, 0);
+	zassert_equal(out.u.kbd.mods, REMAPPR_MOD_RGUI | REMAPPR_MOD_LALT);
+}
+
+ZTEST(action, test_keyboard_mods_only_zero_usage_ok)
+{
+	struct remappr_action a = remappr_action_keyboard(0, REMAPPR_MOD_LGUI);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.kbd.usage, 0);
+	zassert_equal(out.u.kbd.mods, REMAPPR_MOD_LGUI);
+}
+
+ZTEST(action, test_keyboard_reserved_usage_is_invalid)
+{
+	struct remappr_output_descriptor out;
+	struct remappr_action a = remappr_action_keyboard(0x02, 0); /* ErrorRollOver */
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+ZTEST(action, test_keyboard_out_of_range_usage_is_invalid)
+{
+	struct remappr_output_descriptor out;
+	struct remappr_action a = remappr_action_keyboard(0x78, 0); /* > MAX (non-mod) */
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+/* ---- CONSUMER / media --------------------------------------------------- */
+
+ZTEST(action, test_consumer_usage_passthrough)
+{
+	struct remappr_action a = remappr_action_consumer(0x00E9); /* Volume Up */
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_CONSUMER);
+	zassert_equal(out.u.consumer.usage, 0x00E9);
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_HID);
+}
+
+ZTEST(action, test_consumer_release_edge)
+{
+	struct remappr_action a = remappr_action_consumer(0x00E9);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, false, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_false(out.pressed);
+}
+
+/* ---- POINTER: maps onto enum remappr_mouse_op + button/dir -------------- */
+
+ZTEST(action, test_pointer_button)
+{
+	struct remappr_action a =
+		remappr_action_pointer(REMAPPR_MOUSE_KEY, REMAPPR_MBTN_LEFT, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_POINTER);
+	zassert_equal(out.u.pointer.op, REMAPPR_MOUSE_KEY);
+	zassert_equal(out.u.pointer.code, REMAPPR_MBTN_LEFT);
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_HID);
+}
+
+ZTEST(action, test_pointer_move_with_magnitude_hint)
+{
+	struct remappr_action a =
+		remappr_action_pointer(REMAPPR_MOUSE_MOVE, REMAPPR_MDIR_UP, 12);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.pointer.op, REMAPPR_MOUSE_MOVE);
+	zassert_equal(out.u.pointer.code, REMAPPR_MDIR_UP);
+	zassert_equal(out.u.pointer.magnitude, 12);
+}
+
+ZTEST(action, test_pointer_scroll_default_magnitude)
+{
+	struct remappr_action a =
+		remappr_action_pointer(REMAPPR_MOUSE_SCROLL, REMAPPR_MDIR_DOWN, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.pointer.magnitude, 0, "0 => app default rate");
+}
+
+ZTEST(action, test_pointer_bad_button_invalid)
+{
+	struct remappr_action a =
+		remappr_action_pointer(REMAPPR_MOUSE_KEY, REMAPPR_MBTN_MB5 + 1, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+ZTEST(action, test_pointer_bad_direction_invalid)
+{
+	struct remappr_action a =
+		remappr_action_pointer(REMAPPR_MOUSE_MOVE, REMAPPR_MDIR_RIGHT + 1, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+ZTEST(action, test_pointer_bad_op_invalid)
+{
+	struct remappr_action a = {.kind = REMAPPR_ACT_POINTER, .code = 99};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+/* ---- SYSTEM ------------------------------------------------------------- */
+
+ZTEST(action, test_system_verb)
+{
+	struct remappr_action a = remappr_action_system(REMAPPR_SYS_BOOTLOADER);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_SYSTEM);
+	zassert_equal(out.u.system.action, REMAPPR_SYS_BOOTLOADER);
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_LOCAL);
+}
+
+ZTEST(action, test_system_out_of_range_invalid)
+{
+	struct remappr_action a = {.kind = REMAPPR_ACT_SYSTEM,
+				   .code = REMAPPR_SYS_SWAP_KEYS + 1};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+
+	/* The §5.2-I device verbs are in range and resolve as SYSTEM. */
+	struct remappr_action ok = {.kind = REMAPPR_ACT_SYSTEM,
+				    .code = REMAPPR_SYS_SWAP_KEYS};
+
+	zassert_equal(remappr_action_resolve(KBD, &ok, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.system.action, REMAPPR_SYS_SWAP_KEYS);
+}
+
+/* ---- OUTPUT (connectivity) ---------------------------------------------- */
+
+ZTEST(action, test_output_verb_with_profile)
+{
+	struct remappr_action a = remappr_action_output(REMAPPR_OUT_BLE, 2);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_OUTPUT);
+	zassert_equal(out.u.output.action, REMAPPR_OUT_BLE);
+	zassert_equal(out.u.output.profile, 2);
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_LOCAL);
+}
+
+ZTEST(action, test_output_no_profile_sentinel)
+{
+	struct remappr_action a =
+		remappr_action_output(REMAPPR_OUT_TOGGLE, REMAPPR_OUTPUT_NO_PROFILE);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.output.profile, REMAPPR_OUTPUT_NO_PROFILE);
+}
+
+ZTEST(action, test_output_out_of_range_invalid)
+{
+	struct remappr_action a = {.kind = REMAPPR_ACT_OUTPUT,
+				   .code = REMAPPR_OUT_BT_DISCONNECT + 1};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+/* ---- LIGHTING: lossless round-trip of remappr_lighting_event ------------ */
+
+ZTEST(action, test_lighting_color_lossless)
+{
+	struct remappr_lighting_event ev = {
+		.action = REMAPPR_LIGHT_COLOR,
+		.target = REMAPPR_LIGHT_PER_KEY,
+		.hue    = 359,  /* needs > 8 bits */
+		.sat    = 100,
+		.val    = 80,
+	};
+	struct remappr_action a = remappr_action_lighting(&ev);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_LIGHTING);
+	zassert_equal(out.u.lighting.action, REMAPPR_LIGHT_COLOR);
+	zassert_equal(out.u.lighting.target, REMAPPR_LIGHT_PER_KEY);
+	zassert_equal(out.u.lighting.hue, 359);
+	zassert_equal(out.u.lighting.sat, 100);
+	zassert_equal(out.u.lighting.val, 80);
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_LOCAL);
+}
+
+ZTEST(action, test_lighting_bare_verb)
+{
+	struct remappr_lighting_event ev = {
+		.action = REMAPPR_LIGHT_EFFECT_NEXT,
+		.target = REMAPPR_LIGHT_UNDERGLOW,
+	};
+	struct remappr_action a = remappr_action_lighting(&ev);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.lighting.action, REMAPPR_LIGHT_EFFECT_NEXT);
+	zassert_equal(out.u.lighting.target, REMAPPR_LIGHT_UNDERGLOW);
+}
+
+ZTEST(action, test_lighting_bad_action_invalid)
+{
+	struct remappr_action a = {.kind = REMAPPR_ACT_LIGHTING,
+				   .code = (uint16_t)(REMAPPR_LIGHT_SET + 1)};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+ZTEST(action, test_lighting_bad_target_invalid)
+{
+	uint16_t code = (uint16_t)(REMAPPR_LIGHT_TOGGLE |
+				   ((REMAPPR_LIGHT_PER_KEY + 1) << 8));
+	struct remappr_action a = {.kind = REMAPPR_ACT_LIGHTING, .code = code};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+/* ---- NONE: transparent no-op ------------------------------------------- */
+
+ZTEST(action, test_none_is_transparent_ok)
+{
+	struct remappr_action a = {.kind = REMAPPR_ACT_NONE};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, false, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_NONE);
+	zassert_equal(out.targets, 0, "no-op routes nowhere");
+	zassert_false(out.pressed);
+}
+
+/* ---- personality gating (can_emit) ------------------------------------- */
+
+ZTEST(action, test_can_emit_table)
+{
+	/* Keyboard node: everything shipped, including pointer (mouse-keys). */
+	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_KEYBOARD));
+	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_CONSUMER));
+	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_SYSTEM));
+	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_OUTPUT));
+	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_LIGHTING));
+	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_POINTER));
+
+	/* Mouse node: pointer + output only. */
+	zassert_true(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_POINTER));
+	zassert_true(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_OUTPUT));
+	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_KEYBOARD));
+	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_CONSUMER));
+	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_LIGHTING));
+
+	/* The transparent no-op is always emittable. */
+	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_NONE));
+	zassert_true(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_NONE));
+	zassert_true(remappr_personality_can_emit(REMAPPR_PERSONALITY_UNKNOWN,
+						  REMAPPR_ACT_NONE));
+
+	/* Unknown personality emits nothing else. */
+	zassert_false(remappr_personality_can_emit(REMAPPR_PERSONALITY_UNKNOWN,
+						   REMAPPR_ACT_KEYBOARD));
+}
+
+ZTEST(action, test_recovery_emits_keyboard_and_system)
+{
+	/* Recovery (§G) shares the keyboard emit surface, so the safe blob's letter
+	 * keys and its bootloader (SYSTEM) verb route through the adapter instead of
+	 * being silently dropped — recovery's re-flash entry must not go dark. */
+	enum remappr_personality rec = REMAPPR_PERSONALITY_RECOVERY;
+
+	zassert_true(remappr_personality_can_emit(rec, REMAPPR_ACT_KEYBOARD));
+	zassert_true(remappr_personality_can_emit(rec, REMAPPR_ACT_SYSTEM));
+	zassert_true(remappr_personality_can_emit(rec, REMAPPR_ACT_CONSUMER));
+	zassert_true(remappr_personality_can_emit(rec, REMAPPR_ACT_NONE));
+
+	struct remappr_action a = remappr_action_system(REMAPPR_SYS_BOOTLOADER);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(rec, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_SYSTEM);
+	zassert_equal(out.u.system.action, REMAPPR_SYS_BOOTLOADER);
+}
+
+ZTEST(action, test_mouse_node_rejects_keyboard_unsupported)
+{
+	struct remappr_action a = remappr_action_keyboard(0x04, 0);
+	struct remappr_output_descriptor out;
+
+	int rc = remappr_action_resolve(MOUSE, &a, true, &out);
+
+	zassert_equal(rc, REMAPPR_ACTION_UNSUPPORTED);
+	/* out still fully written: a zeroed no-op carrying the edge. */
+	zassert_equal(out.kind, REMAPPR_ACT_NONE);
+	zassert_equal(out.targets, 0);
+	zassert_true(out.pressed);
+}
+
+/* ---- reserved gamepad/audio kinds: primed but UNSUPPORTED today --------- */
+
+ZTEST(action, test_reserved_gamepad_unsupported)
+{
+	struct remappr_action a = {.kind = REMAPPR_ACT_RESERVED_GAMEPAD_BASE};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_UNSUPPORTED);
+	zassert_equal(out.kind, REMAPPR_ACT_NONE);
+}
+
+ZTEST(action, test_reserved_audio_unsupported)
+{
+	struct remappr_action a = {.kind = REMAPPR_ACT_RESERVED_AUDIO_LAST};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(MOUSE, &a, false, &out),
+		      REMAPPR_ACTION_UNSUPPORTED);
+}
+
+/* ---- out-of-namespace kind: INVALID ------------------------------------ */
+
+ZTEST(action, test_kind_above_ceiling_invalid)
+{
+	struct remappr_action a = {.kind = REMAPPR_ACT_KIND_MAX + 1};
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+	zassert_equal(out.kind, REMAPPR_ACT_NONE);
+}
+
+/* ---- target filtering boundary ----------------------------------------- */
+
+ZTEST(action, test_filter_targets_trims_to_live_transports)
+{
+	struct remappr_action a = remappr_action_keyboard(0x04, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_HID);
+
+	/* Only USB live (no BLE/radio): the HID action trims to USB. */
+	zassert_equal(remappr_output_filter_targets(&out, REMAPPR_OUT_TGT_USB),
+		      REMAPPR_OUT_TGT_USB);
+	/* Nothing live: routes nowhere. */
+	zassert_equal(remappr_output_filter_targets(&out, 0), 0);
+	/* A LOCAL-only allow mask drops a HID action entirely. */
+	zassert_equal(remappr_output_filter_targets(&out, REMAPPR_OUT_TGT_LOCAL), 0);
+}
+
+ZTEST_SUITE(action, NULL, NULL, NULL, NULL, NULL);

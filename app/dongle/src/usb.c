@@ -1,13 +1,14 @@
 /*
  * Remappr dongle composite USB HID device (architecture plan §15, M7.3b).
  *
- * Four interfaces over the shared Remappr usbd core: keyboard (boot-capable,
- * NKRO in report protocol — descriptor identical to the keyboard node's, so
- * the dongle replays the 16-byte radio payload verbatim), mouse (8 buttons,
- * 16-bit deltas, wheel + AC pan — the wire payload layout of
- * remappr_radio_mouse_encode() IS the report layout), and one-slot arrays
- * for consumer and system control usages. The vendor control interface
- * (§18 bridge) comes in a later milestone.
+ * Five interfaces over the shared Remappr usbd core: a boot keyboard (the fixed
+ * 8-byte 6KRO report, so a BIOS/UEFI can type even without SET_PROTOCOL(Boot))
+ * and a separate NKRO keyboard (the 16-byte bitmap, in report protocol) — both
+ * fed from the one radio KBD payload and byte-identical to the keyboard node's
+ * interfaces; mouse (8 buttons, 16-bit deltas, wheel + AC pan — the wire payload
+ * layout of remappr_radio_mouse_encode() IS the report layout); and one-slot
+ * arrays for consumer and system control usages. The vendor control interface
+ * (§18 bridge) is a separate registration.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,9 +18,16 @@
 #include <string.h>
 
 #include <remappr/hid_report.h>
+#include <remappr/hid_report_desc.h>
 #include <remappr/usbd.h>
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#include <remappr/control_usb.h> /* RUCP §6 host control leg */
+#endif
 
 #include <zephyr/kernel.h>
+#if defined(CONFIG_SETTINGS)
+#include <zephyr/settings/settings.h> /* persist the SET_NKRO choice (§5.9) */
+#endif
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/usb/usbd.h>
@@ -31,113 +39,28 @@ LOG_MODULE_REGISTER(remappr_dongle_usb, LOG_LEVEL_INF);
 
 /* ---- report descriptors ----------------------------------------------------- */
 
-/* NKRO keyboard: modifier byte + usage bitmap 0x00..0x77 — byte-identical to
- * subsys/remappr/hid so a radio KBD payload is submitted unchanged. */
-static const uint8_t kbd_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD),
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
-		HID_USAGE_MIN8(0xE0),
-		HID_USAGE_MAX8(0xE7),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX8(1),
-		HID_REPORT_SIZE(1),
-		HID_REPORT_COUNT(8),
-		HID_INPUT(0x02), /* Data,Var,Abs */
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
-		HID_USAGE_MIN8(0x00),
-		HID_USAGE_MAX8(REMAPPR_KBD_USAGE_MAX),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX8(1),
-		HID_REPORT_SIZE(1),
-		HID_REPORT_COUNT(REMAPPR_KBD_USAGE_MAX + 1),
-		HID_INPUT(0x02), /* Data,Var,Abs */
-	HID_END_COLLECTION,
-};
-
-/* Mouse: [buttons u8 | dx i16 | dy i16 | wheel i8 | pan i8] = 7 bytes,
- * matching the §15 radio mouse payload field-for-field. */
-static const uint8_t mouse_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(HID_USAGE_GEN_DESKTOP_MOUSE),
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_USAGE(HID_USAGE_GEN_DESKTOP_POINTER),
-		HID_COLLECTION(HID_COLLECTION_PHYSICAL),
-			HID_USAGE_PAGE(HID_USAGE_GEN_BUTTON),
-			HID_USAGE_MIN8(0x01),
-			HID_USAGE_MAX8(0x08),
-			HID_LOGICAL_MIN8(0),
-			HID_LOGICAL_MAX8(1),
-			HID_REPORT_SIZE(1),
-			HID_REPORT_COUNT(8),
-			HID_INPUT(0x02), /* Data,Var,Abs */
-			HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_X),
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_Y),
-			HID_LOGICAL_MIN16(0x01, 0x80), /* -32767 */
-			HID_LOGICAL_MAX16(0xFF, 0x7F), /*  32767 */
-			HID_REPORT_SIZE(16),
-			HID_REPORT_COUNT(2),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_WHEEL),
-			HID_LOGICAL_MIN8(-127),
-			HID_LOGICAL_MAX8(127),
-			HID_REPORT_SIZE(8),
-			HID_REPORT_COUNT(1),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-			HID_USAGE_PAGE(0x0C), /* Consumer */
-			HID_USAGE16(0x0238), /* AC Pan */
-			HID_REPORT_SIZE(8),
-			HID_REPORT_COUNT(1),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-		HID_END_COLLECTION,
-	HID_END_COLLECTION,
-};
-
-/* Consumer control: one 16-bit array slot carrying the active usage
- * (0 = nothing pressed) — the §15 full-state consumer model. */
-static const uint8_t consumer_report_desc[] = {
-	HID_USAGE_PAGE(0x0C), /* Consumer */
-	HID_USAGE(0x01),      /* Consumer Control */
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX16(0xFF, 0x0F), /* 0x0FFF */
-		HID_USAGE_MIN8(0),
-		HID_USAGE_MAX16(0xFF, 0x0F),
-		HID_REPORT_SIZE(16),
-		HID_REPORT_COUNT(1),
-		HID_INPUT(0x00), /* Data,Array,Abs */
-	HID_END_COLLECTION,
-};
-
-/* System control: one 16-bit array slot for the GD system usages
- * (0x81 power down / 0x82 sleep / 0x83 wake, 0 = released). */
-static const uint8_t system_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(0x80), /* System Control */
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX16(0xB7, 0x00),
-		HID_USAGE_MIN8(0),
-		HID_USAGE_MAX16(0xB7, 0x00),
-		HID_REPORT_SIZE(16),
-		HID_REPORT_COUNT(1),
-		HID_INPUT(0x00), /* Data,Array,Abs */
-	HID_END_COLLECTION,
-};
+/* Shared with subsys/remappr/hid (single source of truth): the dongle replays a
+ * radio KBD/mouse/consumer/system payload verbatim, so these MUST stay
+ * byte-identical to the node interfaces — see remappr/hid_report_desc.h. */
+static const uint8_t kbd_report_desc[] = {REMAPPR_HID_KBD_REPORT_DESC};
+static const uint8_t nkro_report_desc[] = {REMAPPR_HID_NKRO_REPORT_DESC};
+static const uint8_t mouse_report_desc[] = {REMAPPR_HID_MOUSE_REPORT_DESC};
+static const uint8_t consumer_report_desc[] = {REMAPPR_HID_CONSUMER_REPORT_DESC};
+static const uint8_t system_report_desc[] = {REMAPPR_HID_SYSTEM_REPORT_DESC};
 
 /* ---- per-interface state ----------------------------------------------------- */
 
 enum dongle_iface {
 	IFACE_KBD = 0,
+	IFACE_NKRO,
 	IFACE_MOUSE,
 	IFACE_CONSUMER,
 	IFACE_SYSTEM,
 	IFACE_COUNT,
 };
 
-UDC_STATIC_BUF_DEFINE(kbd_buf, REMAPPR_KBD_NKRO_LEN);
+UDC_STATIC_BUF_DEFINE(kbd_buf, REMAPPR_KBD_BOOT_LEN);
+UDC_STATIC_BUF_DEFINE(nkro_buf, REMAPPR_KBD_NKRO_LEN);
 UDC_STATIC_BUF_DEFINE(mouse_buf, REMAPPR_RADIO_MOUSE_PAYLOAD);
 UDC_STATIC_BUF_DEFINE(consumer_buf, 2);
 UDC_STATIC_BUF_DEFINE(system_buf, 2);
@@ -145,6 +68,11 @@ UDC_STATIC_BUF_DEFINE(system_buf, 2);
 static const struct device *iface_dev[IFACE_COUNT];
 static atomic_t iface_ready_bits;
 static atomic_t kbd_protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
+/* 6KRO by default: relayed keystrokes go out the boot keyboard interface so a
+ * BIOS/UEFI reading the boot endpoint in report-default (no SET_PROTOCOL(Boot))
+ * still types. NKRO over the dongle is opt-in (app-driven via a later RUCP verb)
+ * — see the routing in remappr_dongle_usb_kbd. */
+static atomic_t kbd_nkro_enabled = ATOMIC_INIT(0);
 static struct usbd_context *usbd_ctx;
 
 static enum dongle_iface iface_of(const struct device *dev)
@@ -173,6 +101,56 @@ static void iface_ready_cb(const struct device *dev, const bool ready)
 static bool iface_ready(enum dongle_iface i)
 {
 	return (atomic_get(&iface_ready_bits) & BIT(i)) != 0;
+}
+
+/* ---- NKRO routing preference (DONGLE.SET_NKRO, §5.9 verb 0x07) --------------- */
+
+#if defined(CONFIG_SETTINGS)
+#define NKRO_SETTINGS_KEY "remappr/nkro" /* 1 B: 0 = boot 6KRO, 1 = NKRO */
+
+static int nkro_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			void *cb_arg, void *param)
+{
+	uint8_t v;
+
+	ARG_UNUSED(key);
+	ARG_UNUSED(param);
+	if (len >= 1U && read_cb(cb_arg, &v, 1) == 1) {
+		atomic_set(&kbd_nkro_enabled, v != 0U ? 1 : 0);
+	}
+	return 0;
+}
+#endif /* CONFIG_SETTINGS */
+
+/* Restore the persisted preference at bring-up (before bonds' own settings
+ * load — settings_subsys_init() is idempotent, so double-init is harmless). */
+static void nkro_pref_load(void)
+{
+#if defined(CONFIG_SETTINGS)
+	if (settings_subsys_init() == 0) {
+		(void)settings_load_subtree_direct(NKRO_SETTINGS_KEY,
+						   nkro_load_cb, NULL);
+	}
+#endif
+}
+
+void remappr_dongle_usb_nkro_set(bool enabled)
+{
+	if ((atomic_get(&kbd_nkro_enabled) != 0) == enabled) {
+		return; /* no change — skip the settings write (flash wear) */
+	}
+	atomic_set(&kbd_nkro_enabled, enabled ? 1 : 0);
+#if defined(CONFIG_SETTINGS)
+	uint8_t v = enabled ? 1U : 0U;
+
+	(void)settings_save_one(NKRO_SETTINGS_KEY, &v, sizeof(v));
+#endif
+	LOG_INF("keyboard routing: %s", enabled ? "NKRO" : "boot 6KRO");
+}
+
+bool remappr_dongle_usb_nkro_get(void)
+{
+	return atomic_get(&kbd_nkro_enabled) != 0;
 }
 
 static int dongle_get_report(const struct device *dev, const uint8_t type,
@@ -271,6 +249,8 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 
 int remappr_dongle_usb_init(void)
 {
+	nkro_pref_load();
+
 	static const struct {
 		const struct device *dev;
 		const uint8_t *desc;
@@ -279,6 +259,10 @@ int remappr_dongle_usb_init(void)
 		[IFACE_KBD] = {
 			DEVICE_DT_GET(DT_NODELABEL(hid_kbd)),
 			kbd_report_desc, sizeof(kbd_report_desc),
+		},
+		[IFACE_NKRO] = {
+			DEVICE_DT_GET(DT_NODELABEL(hid_nkro)),
+			nkro_report_desc, sizeof(nkro_report_desc),
 		},
 		[IFACE_MOUSE] = {
 			DEVICE_DT_GET(DT_NODELABEL(hid_mouse)),
@@ -311,6 +295,16 @@ int remappr_dongle_usb_init(void)
 		iface_dev[i] = ifaces[i].dev;
 	}
 
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	/* Register the RUCP §6 control interface on the SAME usbd device, before it
+	 * is brought up below (the shared core enumerates every registered HID). */
+	err = remappr_control_usb_init();
+	if (err) {
+		LOG_ERR("Control HID register failed (%d)", err);
+		return err;
+	}
+#endif
+
 	usbd_ctx = remappr_usbd_init_device(usbd_msg_cb);
 	if (usbd_ctx == NULL) {
 		return -ENODEV;
@@ -324,7 +318,7 @@ int remappr_dongle_usb_init(void)
 		}
 	}
 
-	LOG_INF("Composite HID up (kbd + mouse + consumer + system)");
+	LOG_INF("Composite HID up (kbd + nkro + mouse + consumer + system)");
 	return 0;
 }
 
@@ -336,16 +330,47 @@ int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
 		return -EAGAIN;
 	}
 
-	if (atomic_get(&kbd_protocol) == HID_PROTOCOL_BOOT) {
-		struct remappr_kbd_state state;
+	/* Latch the protocol ONCE: set_protocol() can flip it from another context,
+	 * so a single read keeps the routing decision and the report build coherent.
+	 * Report protocol -> the full 16-byte NKRO bitmap on the NKRO interface (the
+	 * radio payload replays verbatim); boot protocol -> the 8-byte 6KRO report
+	 * on the boot keyboard interface (which a BIOS/UEFI can parse). Exactly one
+	 * interface carries the keys; on a mode switch we release the other so it
+	 * holds no stale keys. */
+	const atomic_val_t proto = atomic_get(&kbd_protocol);
+	const bool use_nkro = atomic_get(&kbd_nkro_enabled) != 0 &&
+			      (proto != HID_PROTOCOL_BOOT) &&
+			      iface_ready(IFACE_NKRO);
 
-		state.modifiers = nkro[0];
-		memcpy(state.bitmap, &nkro[1], REMAPPR_KBD_BITMAP_BYTES);
-		len = remappr_kbd_build_boot(&state, kbd_buf);
-	} else {
-		memcpy(kbd_buf, nkro, REMAPPR_KBD_NKRO_LEN);
-		len = REMAPPR_KBD_NKRO_LEN;
+	static int last_nkro = -1; /* -1 = nothing sent yet (both interfaces idle) */
+
+	if (last_nkro != -1 && last_nkro != (int)use_nkro) {
+		if (use_nkro) {
+			memset(kbd_buf, 0, REMAPPR_KBD_BOOT_LEN);
+			(void)hid_device_submit_report(iface_dev[IFACE_KBD],
+						       REMAPPR_KBD_BOOT_LEN,
+						       kbd_buf);
+		} else {
+			memset(nkro_buf, 0, REMAPPR_KBD_NKRO_LEN);
+			(void)hid_device_submit_report(iface_dev[IFACE_NKRO],
+						       REMAPPR_KBD_NKRO_LEN,
+						       nkro_buf);
+		}
 	}
+	last_nkro = (int)use_nkro;
+
+	if (use_nkro) {
+		memcpy(nkro_buf, nkro, REMAPPR_KBD_NKRO_LEN);
+		return hid_device_submit_report(iface_dev[IFACE_NKRO],
+						REMAPPR_KBD_NKRO_LEN, nkro_buf);
+	}
+
+	struct remappr_kbd_state state;
+
+	state.modifiers = nkro[0];
+	memcpy(state.bitmap, &nkro[1], REMAPPR_KBD_BITMAP_BYTES);
+
+	len = remappr_kbd_build_boot(&state, kbd_buf);
 
 	return hid_device_submit_report(iface_dev[IFACE_KBD], len, kbd_buf);
 }

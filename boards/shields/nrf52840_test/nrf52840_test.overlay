@@ -1,0 +1,165 @@
+/*
+ * nrf52840_test shield — Wolffyx custom 14-key macropad.
+ *
+ * Ported 1:1 from the external-firmware shield (github.com/Wolffyx/nrf52840_test):
+ *   - 4x4 key matrix, col2row, read by the Zephyr input subsystem
+ *     (gpio-kbd-matrix -> input-keymap), then handed to the Remappr behavior
+ *     engine. Only 14 of the 16 intersections are populated.
+ *   - WS2812 underglow (14 LEDs) on SPIM3 MOSI = P0.06, GRB order.
+ *
+ * Pins are raw SoC gpio references (port-absolute), so this overlay is
+ * board-agnostic across any nRF52840 module — the physical target is a
+ * nice_nano_v2-class board built via promicro_nrf52840/nrf52840/uf2.
+ *
+ * Matrix layout (row,col -> key):
+ *   (0,0)=1 (0,1)=2 (0,2)=3
+ *   (1,0)=Q (1,1)=W (1,2)=E
+ *   (2,0)=A (2,1)=S (2,2)=D (2,3)=F
+ *   (3,0)=Z (3,1)=X (3,2)=C (3,3)=V
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/input/keymap.h>
+#include <zephyr/dt-bindings/led/led.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h>
+#include <zephyr/sys/util_macro.h>      /* FOR_EACH_IDX for REMAPPR_MATRIX_KEYMAP */
+#include <remappr/keymap-tokens.dtsi>
+#include <remappr/behavior-tokens.dtsi>
+
+/ {
+	chosen {
+		/* Remappr RGB LED service renders the per-key map / effect here. */
+		remappr,led-strip = &led_strip;
+	};
+
+	kbd_matrix: kbd-matrix {
+		compatible = "gpio-kbd-matrix";
+		no-ghostkey-check;
+
+		/* Continuous scan: drive ONE column active at a time. The default
+		 * "interrupt" idle mode drives ALL columns active-high at once while
+		 * idle, which (with active-high cols + weak internal pull-down rows)
+		 * couples noise into the rows and generates a nonstop phantom-key
+		 * flood. Scan mode never sustains all-columns-high. poll-timeout-ms=0
+		 * is required by the driver for scan mode. */
+		idle-mode = "scan";
+		poll-timeout-ms = <0>;
+
+		/* Low-latency debounce (Zephyr gpio-kbd-matrix defaults are
+		 * down 10 ms / up 20 ms / poll 5 ms — those dominate keypress
+		 * latency, NOT the 2.4 GHz link which adds only ~3-5 ms). Tightened
+		 * for the bench latency test; quality switches debounce well under
+		 * these. TODO(remappr-app): these must become runtime-configurable
+		 * via the §44 config blob / remappr JSON (a per-board "debounce"
+		 * field: down_ms / up_ms / poll_ms) so the client can tune
+		 * latency-vs-chatter without a firmware rebuild. See
+		 * [[config-json-pipeline]]. */
+		poll-period-ms = <1>;
+		debounce-down-ms = <2>;
+		debounce-up-ms = <5>;
+
+		/* col2row: rows are inputs (pull-down, active-high), columns are
+		 * the active-high strobe outputs — matches the external-firmware source. */
+		row-gpios =
+			<&gpio1 15 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>,
+			<&gpio1 13 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>,
+			<&gpio0 9  (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>,
+			<&gpio0 10 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
+		col-gpios =
+			<&gpio0 31 GPIO_ACTIVE_HIGH>,
+			<&gpio0 29 GPIO_ACTIVE_HIGH>,
+			<&gpio0 2  GPIO_ACTIVE_HIGH>,
+			<&gpio1 11 GPIO_ACTIVE_HIGH>;
+
+		keymap {
+			compatible = "input-keymap";
+			/* Wiring (keymap-dsl §7): one CELL(row,col) per key, ordinal ==
+			 * engine position (1 2 3 / Q W E / A S D F / Z X C V, row-major).
+			 * Generates the input-keymap with code = position. */
+			keymap = <REMAPPR_MATRIX_KEYMAP(
+				CELL(0, 0), CELL(0, 1), CELL(0, 2),
+				CELL(1, 0), CELL(1, 1), CELL(1, 2),
+				CELL(2, 0), CELL(2, 1), CELL(2, 2), CELL(2, 3),
+				CELL(3, 0), CELL(3, 1), CELL(3, 2), CELL(3, 3))>;
+			row-size = <4>;
+			col-size = <4>;
+		};
+	};
+};
+
+&pinctrl {
+	spi3_default: spi3_default {
+		group1 {
+			psels = <NRF_PSEL(SPIM_MOSI, 0, 6)>;
+		};
+	};
+
+	spi3_sleep: spi3_sleep {
+		group1 {
+			psels = <NRF_PSEL(SPIM_MOSI, 0, 6)>;
+			low-power-enable;
+		};
+	};
+};
+
+&spi3 {
+	compatible = "nordic,nrf-spim";
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	pinctrl-0 = <&spi3_default>;
+	pinctrl-1 = <&spi3_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	led_strip: ws2812@0 {
+		compatible = "worldsemi,ws2812-spi";
+		reg = <0>; /* ignored, required by SPI bindings */
+		spi-max-frequency = <4000000>;
+
+		chain-length = <14>;
+		spi-one-frame = <0x70>;
+		spi-zero-frame = <0x40>;
+		color-mapping =
+			<LED_COLOR_ID_GREEN
+			 LED_COLOR_ID_RED
+			 LED_COLOR_ID_BLUE>;
+	};
+};
+
+/ {
+	/* Default keymap + physical layout matching this shield's 14-key matrix
+	 * (reading order 1 2 3 / Q W E / A S D F / Z X C V). Single source for
+	 * position + layout — no key data in firmware C. (Pro Micro has no onboard
+	 * user button, so no INPUT_KEY_0 position here.) Layout is the keymap-dsl
+	 * §6 `placement` array: bare KEY() wrap left-aligned per `rows`. */
+	remappr_keymap: remappr-keymap {
+		compatible = "remappr,keymap";
+		scan = <&kbd_matrix>;
+		columns = <4>;
+		rows = <3 3 4 4>;
+		max-layers = <2>;
+		/* No off-matrix inputs (no onboard USER button) — matrix-only. */
+		placement = <
+			KEY() KEY() KEY()              /* 1 2 3 */
+			KEY() KEY() KEY()              /* Q W E */
+			KEY() KEY() KEY() KEY()        /* A S D F */
+			KEY() KEY() KEY() KEY()        /* Z X C V */
+		>;
+
+		/* Layer 0 (base): each key types its label. keymap-dsl §5.2. */
+		layer_0 {
+			compatible = "remappr,keymap-layer";
+			index = <0>;
+			actions = <
+				&key RK_1 &key RK_2 &key RK_3
+				&key RK_Q &key RK_W &key RK_E
+				&key RK_A &key RK_S &key RK_D &key RK_F
+				&key RK_Z &key RK_X &key RK_C &key RK_V
+			>;
+		};
+	};
+};

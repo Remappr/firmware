@@ -46,6 +46,7 @@ static const struct remappr_hub_config hub_cfg = {
 /* ---- air model -------------------------------------------------------------- */
 
 #define DOWNLINK_DEPTH 4
+#define CTRL_LOG_DEPTH 12 /* room for a full §9.2 reply chain + margin */
 
 struct air {
 	struct remappr_hub hub;
@@ -57,6 +58,16 @@ struct air {
 
 	bool beacons_jammed;   /* simulate total RF loss */
 	bool drop_uplink;      /* eat the next device->hub frame */
+	bool hub_may_drop;     /* tolerate a negative hub rx (unbonded-pipe frame the
+				* real glue drops) instead of asserting acts >= 0 */
+
+	/* Own-TX RX deafness model (§15/§16): on real ESB every uplink flips the
+	 * radio to PTX (a full esb_disable/esb_init) which deafens the device's PRX
+	 * to the dongle's beacons. Modeled at period granularity: if the device
+	 * transmitted during a period it is deaf to the NEXT period's beacon. */
+	bool tx_deaf_model;    /* enable the deafness model (default off) */
+	bool tx_recent;        /* device transmitted in the period just elapsed */
+	bool ack_uplink;       /* a delivered bonded uplink HW-ACKs (liveness feed) */
 
 	uint8_t dev_listen;    /* channel the device receiver is tuned to */
 	bool dev_listening;
@@ -81,8 +92,18 @@ struct air {
 	bool hub_bond_seen;
 	struct remappr_link_bond dev_bond;
 	bool dev_bond_seen;
+	bool dev_bond_cleared;  /* device emitted ACT_BOND_CLEAR (§17 re-arm) */
 
 	uint32_t uplink_frames; /* every device TX that reached the hub */
+
+	/* §6 relay CTRL reply the hub decoded off a device uplink. */
+	uint8_t  last_ctrl[REMAPPR_RADIO_CTRL_MAX];
+	uint8_t  last_ctrl_len;
+	uint32_t ctrl_reports;
+	/* Ordered log of every CTRL reply the hub decoded, so a §9.2 FRAG chain can
+	 * be checked for in-order arrival (not just the last frame). */
+	uint8_t  ctrl_log[CTRL_LOG_DEPTH][REMAPPR_RADIO_CTRL_MAX];
+	uint8_t  ctrl_log_len[CTRL_LOG_DEPTH];
 };
 
 static void capture_hub(struct air *a, int acts,
@@ -104,6 +125,16 @@ static void capture_hub(struct air *a, int acts,
 	if (acts & REMAPPR_HUB_ACT_SYSTEM) {
 		a->last_system = out->system;
 		a->system_reports++;
+	}
+	if (acts & REMAPPR_HUB_ACT_CTRL_RX) {
+		if (a->ctrl_reports < CTRL_LOG_DEPTH) {
+			memcpy(a->ctrl_log[a->ctrl_reports], out->ctrl,
+			       out->ctrl_len);
+			a->ctrl_log_len[a->ctrl_reports] = out->ctrl_len;
+		}
+		memcpy(a->last_ctrl, out->ctrl, out->ctrl_len);
+		a->last_ctrl_len = out->ctrl_len;
+		a->ctrl_reports++;
 	}
 	if (acts & REMAPPR_HUB_ACT_TX) {
 		zassert_true(a->dl_count < DOWNLINK_DEPTH);
@@ -129,6 +160,9 @@ static void capture_link(struct air *a, int acts,
 		a->dev_bond = out->bond;
 		a->dev_bond_seen = true;
 	}
+	if (acts & REMAPPR_LINK_ACT_BOND_CLEAR) {
+		a->dev_bond_cleared = true;
+	}
 }
 
 static void deliver_to_link(struct air *a, const uint8_t *data, size_t len)
@@ -146,6 +180,9 @@ static void deliver_to_hub(struct air *a, uint8_t pipe, const uint8_t *data,
 	int acts = remappr_hub_rx(&a->hub, pipe, data, len, a->now / 1000U,
 				  a->now, &out);
 
+	if (acts < 0 && a->hub_may_drop) {
+		return; /* unbonded-pipe / rejected frame — the real glue drops it */
+	}
 	capture_hub(a, acts, &out);
 }
 
@@ -158,15 +195,21 @@ static void air_run(struct air *a, uint32_t periods)
 
 		uint32_t epoch = a->now + a->skew;
 		uint32_t pi = epoch / PERIOD_US;
-		uint8_t ch = remappr_hub_channel(&a->hub, pi);
+		/* §16: the channel advances once per HOP_PERIODS-period dwell, so
+		 * the device predicts (and transmits on) the dwell channel. */
+		uint8_t ch = remappr_hub_channel(&a->hub,
+						 pi / REMAPPR_RADIO_HOP_PERIODS);
 		uint8_t beacon[REMAPPR_RADIO_BEACON_WIRE_MAX];
 		int blen = remappr_hub_beacon(&a->hub, epoch, beacon,
 					      sizeof(beacon));
 
 		zassert_true(blen > 0);
 
+		/* §16 own-TX deafness: a device that transmitted last period was
+		 * flipping its radio to PTX and misses this period's beacon. */
+		bool deaf = a->tx_deaf_model && a->tx_recent;
 		bool heard = !a->beacons_jammed && a->dev_listening &&
-			     a->dev_listen == ch;
+			     a->dev_listen == ch && !deaf;
 
 		if (heard) {
 			deliver_to_link(a, beacon, (size_t)blen);
@@ -176,6 +219,7 @@ static void air_run(struct air *a, uint32_t periods)
 			}
 		}
 		a->dl_count = 0; /* sent (or lost with the beacon) */
+		a->tx_recent = false; /* re-armed below if the device transmits */
 
 		/* Dongle failsafe rides the beacon cadence (M7.3b glue). */
 		struct remappr_hub_out hout;
@@ -209,12 +253,23 @@ static void air_run(struct air *a, uint32_t periods)
 				zassert_equal(lout.tx_channel, ch,
 					      "TX on channel %u, period uses %u",
 					      lout.tx_channel, ch);
+				/* The radio flipped to PTX -> deaf to the next beacon. */
+				a->tx_recent = true;
 				if (a->drop_uplink) {
 					a->drop_uplink = false;
 				} else {
 					a->uplink_frames++;
 					deliver_to_hub(a, lout.tx_pipe, lout.tx,
 						       lout.tx_len);
+					/* HW-ACK liveness: a bonded uplink that reached a
+					 * live hub refreshes beacon supervision, exactly as
+					 * the real glue does on REMAPPR_PHY_TX_ACKED. A jammed
+					 * (dead) hub cannot ACK, so it never refreshes. */
+					if (a->ack_uplink && !a->beacons_jammed &&
+					    lout.tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+						remappr_link_tx_acked(&a->link,
+								      a->now);
+					}
 				}
 			}
 		}
@@ -244,6 +299,10 @@ static void air_init(struct air *a, uint32_t skew,
 		.proto_min = 1,
 		.proto_max = 1,
 		.tdma = grid,
+		/* Pin the classic 16 x 8 ms supervision window (128 ms) so these timing
+		 * tests stay independent of the production default, which is larger to
+		 * ride out §16 hop-rendezvous gaps (REMAPPR_LINK_BEACON_LOSS_US_DEFAULT). */
+		.beacon_loss_us = 128000U,
 	};
 
 	zassert_equal(remappr_link_init(&a->link, &cfg, dev_bond),
@@ -289,6 +348,12 @@ static void pair_to_linked(struct air *a, uint8_t device_type)
 	zassert_mem_equal(a->hub_bond.ltk, a->dev_bond.ltk,
 			  REMAPPR_RADIO_LTK_LEN);
 	zassert_equal(a->dev_bond.version, 1);
+	/* The node learned its own RUCP §6 short-id at pairing: it equals the
+	 * assigned pipe and matches the dongle's assignment (no wire field). */
+	zassert_equal(remappr_link_self_short_id(&a->link),
+		      a->dev_bond.link.pipe);
+	zassert_equal(remappr_link_self_short_id(&a->link),
+		      a->hub_bond.short_id);
 }
 
 /* ---- tests -------------------------------------------------------------------- */
@@ -337,6 +402,208 @@ ZTEST(radio_link, test_resume_from_bond)
 		      REMAPPR_LINK_SEARCHING);
 
 	run_until_linked(&a, SCAN_PERIODS);
+	air_teardown(&a);
+}
+
+/* The node learns and persists its own RUCP §6 short relay address (#4
+ * prerequisite): 0 while unbonded, == the dongle-assigned pipe after pairing,
+ * and retained across a reboot from the stored bond. */
+ZTEST(radio_link, test_self_short_id)
+{
+	struct air a;
+
+	/* Factory-new, unbonded: no address assigned yet. */
+	air_init(&a, 0, NULL, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_self_short_id(&a.link), 0U,
+		      "unbonded node must report short-id 0");
+	zassert_equal(remappr_link_self_short_id(NULL), 0U);
+	air_teardown(&a);
+
+	/* After pairing: a valid 1..7 short-id, equal to the dongle's. */
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint16_t sid = remappr_link_self_short_id(&a.link);
+
+	zassert_between_inclusive(sid, REMAPPR_RADIO_PIPE_FIRST, 7U,
+				  "short-id must be a valid 1..7 pipe");
+	zassert_equal(sid, a.hub_bond.short_id);
+
+	/* Persisted: reboot from the stored bond and the address is retained. */
+	struct remappr_link_bond dev_bond = a.dev_bond;
+	struct remappr_hub_bond hub_bond = a.hub_bond;
+
+	air_teardown(&a);
+	air_init(&a, 0x12345678U, &dev_bond, &hub_bond, 1,
+		 REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_self_short_id(&a.link), sid,
+		      "short-id must survive a reboot from the persisted bond");
+	air_teardown(&a);
+}
+
+/* P1 re-pair: remappr_link_unpair() is the missing LINKED -> UNPAIRED+armed
+ * transition. A bonded node only ever RESUMES its session today; this proves
+ * the runtime path back to the factory-new, pairing-armed state. */
+ZTEST(radio_link, test_unpair_returns_to_armed_unpaired)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	zassert_not_equal(remappr_link_self_short_id(&a.link), 0);
+
+	zassert_equal(remappr_link_unpair(&a.link), REMAPPR_RP_OK);
+
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED,
+		      "unpair must return to UNPAIRED");
+	zassert_false(a.link.bonded, "bond must be cleared");
+	zassert_true(a.link.want_pair, "must be re-armed for a fresh pair");
+	zassert_equal(remappr_link_self_short_id(&a.link), 0,
+		      "short-id must be cleared");
+	zassert_equal(a.link.bond.link.pipe, 0, "stale bond pipe must be zeroed");
+
+	/* Idempotent: a second unpair is a clean no-op that stays armed. */
+	zassert_equal(remappr_link_unpair(&a.link), REMAPPR_RP_OK);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED);
+	zassert_true(a.link.want_pair);
+
+	air_teardown(&a);
+}
+
+/* P1 re-pair end-to-end: a node bonded to dongle #1, after unpair, TOFU-pairs
+ * to a brand-new replacement dongle (fresh hub, no stored bonds) WITHOUT a
+ * reboot — and negotiates a fresh LTK rather than reviving the dead bond. */
+ZTEST(radio_link, test_repair_to_new_dongle)
+{
+	struct air a;
+
+	/* Bond to the first dongle. */
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t old_ltk[REMAPPR_RADIO_LTK_LEN];
+
+	memcpy(old_ltk, a.dev_bond.ltk, sizeof(old_ltk));
+
+	/* Forget it (the node never reboots). */
+	zassert_equal(remappr_link_unpair(&a.link), REMAPPR_RP_OK);
+
+	/* The replacement dongle: same air/clock, fresh hub with no bonds and an
+	 * open pairing window. Clear the prior bond captures so we observe the
+	 * NEW pairing, not the old one. */
+	zassert_equal(remappr_hub_init(&a.hub, &hub_cfg, allowed_channels,
+				       ARRAY_SIZE(allowed_channels), 8U, NULL, 0),
+		      REMAPPR_RP_OK);
+	a.hub_bond_seen = false;
+	a.dev_bond_seen = false;
+	zassert_true(remappr_hub_pair_window(&a.hub, true) >=
+		     REMAPPR_RADIO_PIPE_FIRST);
+
+	/* The armed node rendezvouses with the new beacon and pairs afresh. */
+	run_until_linked(&a, SCAN_PERIODS);
+
+	zassert_true(a.dev_bond_seen, "node must re-bond to the new dongle");
+	zassert_true(a.hub_bond_seen);
+	zassert_mem_equal(a.hub_bond.ltk, a.dev_bond.ltk, REMAPPR_RADIO_LTK_LEN);
+	zassert_true(memcmp(a.dev_bond.ltk, old_ltk, sizeof(old_ltk)) != 0,
+		     "re-pair must negotiate a fresh LTK, not the old bond");
+	zassert_equal(remappr_link_self_short_id(&a.link),
+		      a.dev_bond.link.pipe);
+	air_teardown(&a);
+}
+
+/* §17 re-pair fallback (B): a node that boots/flaps with a bond the dongle no
+ * longer honors (host CLEARed/FORGOT it, or it's a replacement dongle) hears the
+ * beacon, tries to resume, and after a bounded run of UNANSWERED resumes forgets
+ * its bond and re-arms pairing on its own — no reboot/chip-erase. The glue is
+ * told to drop the persisted bond (ACT_BOND_CLEAR). */
+ZTEST(radio_link, test_resume_failure_rearms_pairing)
+{
+	struct air a;
+
+	/* A real bond from a prior pairing... */
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	struct remappr_link_bond dev_bond = a.dev_bond;
+
+	air_teardown(&a);
+
+	/* ...but now the dongle has NO bond for it (cleared / replacement). The
+	 * node boots bonded and its resumes will go unanswered. */
+	air_init(&a, 0, &dev_bond, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.link.cfg.resume_rearm_limit = 4U; /* shrink for a fast, deterministic test */
+	a.hub_may_drop = true; /* the hub has no bond for our pipe -> it drops resumes */
+
+	bool rearmed = false;
+
+	for (uint32_t i = 0; i < 2U * SCAN_PERIODS; i++) {
+		air_run(&a, 1);
+		if (remappr_link_state_get(&a.link) == REMAPPR_LINK_UNPAIRED) {
+			rearmed = true;
+			break;
+		}
+	}
+
+	zassert_true(rearmed, "node never re-armed after sustained resume failure");
+	zassert_true(a.dev_bond_cleared,
+		     "glue must be told to drop the persisted bond");
+	zassert_true(a.link.want_pair, "re-armed for a fresh pair");
+	zassert_false(a.link.bonded, "stale bond cleared");
+	zassert_equal(remappr_link_self_short_id(&a.link), 0,
+		      "cached short-id cleared on re-arm");
+	air_teardown(&a);
+}
+
+/* §17 re-pair fast-path (A): a LINKED node that receives a SEALED dongle REVOKE
+ * (the dongle forgot it — host CLEAR/FORGET) drops its bond and re-arms at once,
+ * no resume-failure wait. The hub seals it with the live session; the node opens
+ * + authenticates it. */
+ZTEST(radio_link, test_dongle_revoke_rearms_pairing)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	/* The dongle seals a REVOKE toward the (online) node. */
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_revoke(&a.hub, pipe, &hout),
+		      REMAPPR_HUB_ACT_TX, "hub seals a REVOKE for an online pipe");
+
+	/* The node opens it, authenticates it, and re-arms. */
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	zassert_true(lacts & REMAPPR_LINK_ACT_BOND_CLEAR,
+		     "node must re-arm on an authenticated REVOKE (%d)", lacts);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED);
+	zassert_true(a.link.want_pair, "re-armed for a fresh pair");
+	zassert_false(a.link.bonded, "bond cleared");
+	zassert_equal(remappr_link_self_short_id(&a.link), 0);
+	air_teardown(&a);
+}
+
+/* A forged/tampered REVOKE must NOT unpair the node — the MIC fails, so it is
+ * ignored and the link stays up (anti-spoof: only the real dongle can revoke). */
+ZTEST(radio_link, test_forged_revoke_ignored)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_revoke(&a.hub, pipe, &hout), REMAPPR_HUB_ACT_TX);
+
+	/* Flip a payload/MIC byte: the node's session-open must reject it. */
+	hout.tx[hout.tx_len - 1U] ^= 0x40U;
+
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	/* MIC failure -> a negative reject, never an action (do not bit-test a
+	 * negative return: its sign bits would alias the action mask). */
+	zassert_true(lacts < 0, "a forged REVOKE must be rejected, got %d", lacts);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "link must stay up on a forged REVOKE");
+	zassert_true(a.link.bonded, "bond must survive a forged REVOKE");
 	air_teardown(&a);
 }
 
@@ -484,6 +751,50 @@ ZTEST(radio_link, test_hop_follow)
 	air_teardown(&a);
 }
 
+/* §16 adaptive map, node->dongle wire path: an unACKed uplink the node's PTX
+ * observed is forwarded as a REMAPPR_RADIO_REPORT_CHAN_FAIL uplink and lands as
+ * a fail sample on the dongle's chanmap (the OK samples come from clean RX in
+ * the dongle app; eviction + beacon propagation is test_hop_follow's job). */
+ZTEST(radio_link, test_chan_fail_reported_over_air)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t victim = a.hub.chanmap.map[0];
+
+	remappr_link_note_tx_fail(&a.link, victim);
+	zassert_equal(a.link.chan_fail_pending, victim,
+		      "a linked node must queue the failed channel");
+
+	/* Drain the report — it yields to any keepalive/input owed in the same
+	 * slot, so give it a keepalive cycle worth of free owner slots. */
+	for (int i = 0; i < 16 && a.link.chan_fail_pending != 0U; i++) {
+		air_run(&a, 1);
+	}
+	zassert_equal(a.link.chan_fail_pending, 0U,
+		      "CHAN_FAIL report never drained to an owner slot");
+	zassert_equal(a.hub.chanmap.stats[0].fail, 1U,
+		      "hub must record exactly one fail on the victim's slot");
+	zassert_equal(a.hub.chanmap.stats[0].ok, 0U,
+		      "no OK samples fed on this path (RX oks are the app's job)");
+
+	air_teardown(&a);
+}
+
+/* Off-link, a missed TX is the ordinary cold-scan deaf window, not RF quality —
+ * so note_tx_fail must NOT arm a report (it would name a scan channel). */
+ZTEST(radio_link, test_chan_fail_ignored_when_unlinked)
+{
+	struct air a;
+
+	air_init(&a, 0, NULL, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+	remappr_link_note_tx_fail(&a.link, 40U);
+	zassert_equal(a.link.chan_fail_pending, 0U,
+		      "must not arm a channel report before LINKED");
+	air_teardown(&a);
+}
+
 ZTEST(radio_link, test_consumer_and_system)
 {
 	struct air a;
@@ -561,5 +872,637 @@ ZTEST(radio_link, test_rx_garbage_robust)
 	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
 	air_run(&a, 2);
 	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+	air_teardown(&a);
+}
+
+/* RUCP §6 relay leg, full round-trip across the real hub<->link crypto:
+ * the dongle seals an app->node control frame as a CTRL downlink, the link core
+ * decrypts it (ACT_CTRL_RX, verbatim 0xE2 frame), the node seals a reply uplink,
+ * and the hub decrypts it + correlates it to the pending request. */
+ZTEST(radio_link, test_ctrl_relay_roundtrip)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint16_t short_id = 7;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, short_id),
+		      REMAPPR_RP_OK);
+
+	/* A plaintext 0xE2 RUCP request addressed to this node's short-id:
+	 * [0xE2][UCH: ver|ns|flags|req_id|target(2)|rsvd(2)][inner: cmd|seq|len(2)]. */
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, (uint8_t)short_id, 0x00, 0x00, 0x00,
+		0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+					     &hout),
+		      REMAPPR_HUB_ACT_TX, "tx_control sealed a CTRL downlink");
+	/* Register the in-flight request so its async reply can be matched
+	 * (ns 0x00 = COMMON; opaque to the hub except on a synthetic timeout). */
+	zassert_equal(remappr_hub_pending_add(&a.hub, REMAPPR_ORIGIN_USB,
+					      short_id, 0x11, 0x00, a.now / 1000U),
+		      REMAPPR_RP_OK);
+
+	/* Link decrypts the downlink: the verbatim 0xE2 frame comes out, target
+	 * intact (the core does not normalize — that is the main-loop glue's job). */
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	zassert_true(lacts & REMAPPR_LINK_ACT_CTRL_RX, "link ACT_CTRL_RX (%d)",
+		     lacts);
+	zassert_equal(lout.ctrl_len, sizeof(req), "ctrl payload length");
+	zassert_mem_equal(lout.ctrl, req, sizeof(req), "ctrl payload bytes");
+
+	/* Node answers: 0xE2 reply, RESP flag set, request_id echoed, its own
+	 * short-id stamped. Sealed back as a CTRL uplink. */
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x11, (uint8_t)short_id, 0x00, 0x00, 0x00,
+		0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_link_out lreply;
+	int sacts = remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now,
+					   &lreply);
+
+	zassert_equal(sacts, REMAPPR_RP_OK, "send_ctrl staged the reply");
+
+	/* The reply is STAGED, not sent: drive periods so the service loop TXes it
+	 * in the input-owner slot. A live hub HW-ACKs it, so it goes out once and
+	 * the hub decodes it (captured into a.last_ctrl). */
+	a.ack_uplink = true;
+	uint32_t ctrl_before = a.ctrl_reports;
+
+	for (uint32_t p = 0; p < 8U && a.ctrl_reports == ctrl_before; p++) {
+		air_run(&a, 1);
+	}
+	zassert_true(a.ctrl_reports > ctrl_before,
+		     "service TXed the staged reply in-slot; the hub decoded it");
+	zassert_equal(a.last_ctrl_len, sizeof(rsp), "reply length round-trips");
+	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp), "reply bytes round-trip");
+
+	uint8_t origin = 0xFF;
+
+	zassert_equal(remappr_hub_match_reply(&a.hub, a.last_ctrl, a.last_ctrl_len,
+					      pipe, &origin),
+		      REMAPPR_RP_OK, "reply correlated to a pending request");
+	zassert_equal(origin, REMAPPR_ORIGIN_USB, "routed to the originator");
+	air_teardown(&a);
+}
+
+/* A CTRL frame (RX or TX) before a session is up has no key to work with: the
+ * link core refuses both paths rather than touching uninitialized crypto. */
+ZTEST(radio_link, test_ctrl_rejected_before_link)
+{
+	struct air a;
+
+	air_init(&a, 0, NULL, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* A well-formed CTRL packet (header + payload + 16-byte MIC) parses, but
+	 * the unlinked device has no session to open it under. */
+	uint8_t pkt[REMAPPR_RADIO_HDR_LEN + 20U + REMAPPR_RADIO_MIC_CTRL] = {
+		REMAPPR_RADIO_REPORT_CTRL, 0,
+	};
+	struct remappr_link_out out;
+
+	zassert_equal(remappr_link_rx(&a.link, pkt, sizeof(pkt), 0, &out),
+		      REMAPPR_RP_EINVAL, "inbound CTRL refused before link");
+
+	uint8_t frame[13] = { 0xE2 };
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, frame, sizeof(frame), 0,
+					     &out),
+		      REMAPPR_RP_EINVAL, "outbound CTRL refused before link");
+	air_teardown(&a);
+}
+
+/* ---- RF link-flap: own-TX deafness vs beacon supervision (§15) -------------- */
+
+/* Drive one period of sustained bonded uplink: a changing key forces a fresh
+ * input burst each period (a stand-in for any uplink burst — a control FRAG
+ * reply included), so the device flips its radio to PTX and (under the deafness
+ * model) misses the next beacon. */
+static void drive_uplink_period(struct air *a, uint32_t p)
+{
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[1] = (p & 1U) ? 0x10 : 0x20; /* alternate -> a change every period */
+	(void)remappr_link_input_kbd(&a->link, nkro);
+	air_run(a, 1);
+}
+
+/* Without the ACK-liveness refresh, a sustained uplink burst that shadows the
+ * beacons (own-TX deafness) starves beacon supervision and flaps the link —
+ * the HW symptom that blocks relayed multi-leg control. */
+ZTEST(radio_link, test_tx_deafness_flaps_without_ack)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = false; /* model the pre-fix glue: the TX result is discarded */
+
+	bool flapped = false;
+
+	for (uint32_t p = 0; p < 24U; p++) { /* > 128 ms of shadowed beacons */
+		drive_uplink_period(&a, p);
+		if (remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
+			flapped = true;
+		}
+	}
+	zassert_true(flapped,
+		     "own-TX deafness must flap the link without ACK refresh");
+	air_teardown(&a);
+}
+
+/* With the ACK-liveness refresh (the fix), the very uplinks that shadow the
+ * beacons are HW-ACKed by the dongle, holding supervision open: no flap, and
+ * input keeps flowing — even though the device hears NO beacons. */
+ZTEST(radio_link, test_tx_deafness_held_by_ack)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = true; /* bonded uplinks HW-ACK (REMAPPR_PHY_TX_ACKED) */
+
+	uint32_t frames_before = a.uplink_frames;
+
+	for (uint32_t p = 0; p < 40U; p++) { /* 320 ms, well past beacon-loss */
+		drive_uplink_period(&a, p);
+		zassert_equal(remappr_link_state_get(&a.link),
+			      REMAPPR_LINK_LINKED,
+			      "ACK refresh must hold LINKED (period %u)", p);
+	}
+	zassert_true(a.uplink_frames > frames_before,
+		     "input must keep reaching the hub through the deaf window");
+	air_teardown(&a);
+}
+
+/* Dead-link safety: with the fix ENABLED, a dongle that dies (no beacons AND no
+ * ACKs) must still be detected at the unchanged beacon-loss deadline — a device
+ * hammering uplinks into the void cannot mask the loss (a dead peer never ACKs,
+ * so the refresh never fires). */
+ZTEST(radio_link, test_dead_dongle_trips_despite_tx)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = true;     /* fix on ... */
+	a.beacons_jammed = true; /* ... but the dongle is gone: it cannot ACK */
+
+	uint32_t tripped_at = 0;
+
+	for (uint32_t p = 0; p < 20U; p++) {
+		drive_uplink_period(&a, p);
+		if (tripped_at == 0U &&
+		    remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
+			tripped_at = p + 1U;
+		}
+	}
+	zassert_true(tripped_at != 0U,
+		     "dead dongle must trip even while the device transmits");
+	/* beacon_loss_us = 128 ms = 16 periods; allow a little scheduling slop. */
+	zassert_true(tripped_at <= 18U,
+		     "dead-link detection deadline blew out (%u periods)",
+		     tripped_at);
+	air_teardown(&a);
+}
+
+/* ---- §6 relay reply leg vs the own-TX-deafness flap ------------------------- */
+
+/* The HW symptom that blocked sealed relay round-trips: an off-slot CTRL reply
+ * deafens the device to the beacon without being heard, starving supervision
+ * until the link flaps. The fix STAGES the reply and TXes it IN the input-owner
+ * slot, where the dongle is listening and HW-ACKs it — that ACK holds beacon
+ * supervision, so a device answering a relayed request never flaps even though
+ * its own TX deafens it to every beacon. native_sim stand-in for the bench. */
+ZTEST(radio_link, test_ctrl_reply_inslot_no_flap)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	/* The node stages a sealed reply to a relayed request. */
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x22, 7, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out lreply;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now,
+					     &lreply),
+		      REMAPPR_RP_OK, "reply staged");
+
+	a.tx_deaf_model = true; /* every uplink deafens the device to the next beacon */
+	a.ack_uplink = true;    /* ... but in-slot uplinks are HW-ACKed */
+
+	/* Sustained input shadows EVERY beacon for > 128 ms (the flap window). The
+	 * staged reply must still go out in-slot and be ACKed, and the link must
+	 * ride the whole burst LINKED — the symptom the off-slot reply caused. */
+	for (uint32_t p = 0; p < 24U; p++) {
+		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+		nkro[1] = (p & 1U) ? 0x10 : 0x20; /* change each period -> an uplink */
+		(void)remappr_link_input_kbd(&a.link, nkro);
+		air_run(&a, 1);
+		zassert_equal(remappr_link_state_get(&a.link),
+			      REMAPPR_LINK_LINKED,
+			      "reply + sustained uplink must hold LINKED (period %u)", p);
+	}
+	zassert_true(a.ctrl_reports > 0U, "the reply reached the hub");
+	zassert_equal(a.last_ctrl_len, sizeof(rsp), "reply length round-trips");
+	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp), "reply bytes round-trip");
+	air_teardown(&a);
+}
+
+/* A reply whose first in-slot TX is lost (no ACK) is re-sent at the retry
+ * cadence and still lands — without flapping, because the device hears beacons
+ * in the quiet periods between attempts. (Re-sending the identical sealed bytes
+ * is safe: a duplicate the dongle already holds is replay-dropped, benign.) */
+ZTEST(radio_link, test_ctrl_reply_retries_when_dropped)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x33, 7, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out lreply;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now,
+					     &lreply),
+		      REMAPPR_RP_OK, "reply staged");
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = true;
+	a.drop_uplink = true; /* eat the FIRST reply TX -> no ACK -> must retry */
+
+	for (uint32_t p = 0; p < 24U && a.ctrl_reports == 0U; p++) {
+		air_run(&a, 1);
+		zassert_equal(remappr_link_state_get(&a.link),
+			      REMAPPR_LINK_LINKED,
+			      "retry must not flap the link (period %u)", p);
+	}
+	zassert_true(a.ctrl_reports > 0U,
+		     "the retried reply eventually reached the hub");
+	zassert_equal(a.last_ctrl_len, sizeof(rsp), "retried reply length");
+	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp), "retried reply bytes");
+	air_teardown(&a);
+}
+
+/* The slot-discipline guard the air ACK model alone cannot see (it ACKs any
+ * uplink): a staged reply must be held until the input-owner slot and TXed ONLY
+ * there — exactly where the dongle is listening on real hardware. Stepping a
+ * whole period tick-by-tick, any reply TX that lands on a non-KEYBOARD tick
+ * (the off-slot send that flapped the link) fails this. */
+ZTEST(radio_link, test_ctrl_reply_waits_for_owner_slot)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x44, 0, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out out;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now,
+					     &out),
+		      REMAPPR_RP_OK, "reply staged, no immediate TX");
+
+	bool sent = false;
+
+	for (uint32_t t = 0; t < grid.ticks && !sent; t++) {
+		uint32_t now = a.now + t * grid.tick_us;
+		struct remappr_link_out lout;
+		int acts = remappr_link_service(&a.link, now, &lout);
+
+		if (acts & REMAPPR_LINK_ACT_TX) {
+			uint8_t tick = (uint8_t)(((now + a.link.epoch_offset) /
+						  grid.tick_us) % grid.ticks);
+
+			zassert_equal(remappr_tdma_owner_of(&grid, tick),
+				      REMAPPR_TDMA_KEYBOARD,
+				      "reply TXed off-slot at tick %u", tick);
+			sent = true;
+		}
+	}
+	zassert_true(sent, "the staged reply went out within one period");
+	air_teardown(&a);
+}
+
+/* A staged reply is sealed under the live session and must never be re-sent
+ * under a re-keyed session the dongle cannot open (that would burn its §17 abuse
+ * budget). While the reply is in flight the beacon-loss flap is HELD OFF (so a
+ * lossy control burst gets its full retry window instead of flapping the link
+ * out from under the reply) — but that hold is BOUNDED by the CTRL_RETRY_MAX abandon:
+ * once the reply is given up the link is free to trip. Here the dongle goes
+ * fully silent (no beacons, no ACKs): the link rides LINKED through the retry
+ * window, then — reply abandoned — supervision trips and the reply is gone,
+ * never carried into the re-keyed session. */
+ZTEST(radio_link, test_ctrl_reply_dropped_on_link_loss)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Pin an explicit 256 ms grace (see the production default's rationale):
+	 * otherwise the ~1.5 s flap-hold outlasts this test's retry-abandon window. */
+	a.link.cfg.ctrl_grace_us = 256000U;
+
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x55, 0, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out out;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now,
+					     &out),
+		      REMAPPR_RP_OK, "reply staged");
+	zassert_true(a.link.ctrl_pend_len > 0U, "reply is pending");
+
+	/* Dongle goes silent: no beacons, no ACKs. */
+	a.beacons_jammed = true;
+
+	/* Well past the bare beacon-loss deadline (16 periods) the link is STILL
+	 * up: the in-flight reply holds supervision off so it keeps its retry
+	 * window (the pre-fix behavior would already have flapped and dropped it). */
+	air_run(&a, 20);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "an in-flight reply must hold the link through its retry window");
+	zassert_true(a.link.ctrl_pend_len > 0U, "reply still pending during the hold");
+
+	/* But the hold is bounded by the CTRL_RETRY_MAX abandon: the reply is
+	 * re-sent every retry_periods, and after CTRL_RETRY_MAX resends it is given
+	 * up; the grace (refreshed by each resend) then lapses and supervision is
+	 * free to trip. It must, and the reply must be gone. Budget the wait from
+	 * those constants so it tracks CTRL_RETRY_MAX instead of a stale magic count
+	 * (9 resend windows + the 32-period grace + slop). */
+	uint32_t tripped_after = 0;
+	const uint32_t trip_budget =
+		(REMAPPR_LINK_CTRL_RETRY_MAX + 1U) * a.link.cfg.retry_periods +
+		a.link.cfg.ctrl_grace_us / PERIOD_US + 16U;
+
+	for (uint32_t p = 1; p <= trip_budget; p++) {
+		air_run(&a, 1);
+		if (remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
+			tripped_after = p;
+			break;
+		}
+	}
+	zassert_true(tripped_after != 0U,
+		     "supervision must trip once the abandoned reply stops holding it");
+	zassert_equal(a.link.ctrl_pend_len, 0U,
+		      "the staged reply must be dropped, never re-sent under a re-key");
+	air_teardown(&a);
+}
+
+/* §6 relay is synchronous request/response through ONE ctrl_pend slot. If a
+ * reply's HW-ACK is lost on a flaky link, the node keeps retrying it — and the
+ * NEXT request's reply must not be head-of-line-blocked behind that stale reply
+ * (remappr_link_send_ctrl refuses a second reply while one is in flight). A
+ * fresh authenticated inbound request retires the in-flight reply so THIS
+ * request's reply can stage. This was the HW-proven root cause of the sealed
+ * §6.3 relay verb (WBEGIN) deterministically timing out (ERR_STATE): its reply
+ * was generated fine but blocked behind the prior handshake reply whose ACK the
+ * lossy bench had dropped. */
+ZTEST(radio_link, test_new_request_supersedes_stale_ctrl_reply)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint16_t short_id = 7;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, short_id),
+		      REMAPPR_RP_OK);
+
+	/* Reply #1 staged, TXed once, but its ACK is eaten -> left in flight. */
+	const uint8_t rsp1[] = {
+		0xE2, 2, 0x00, 0x80, 0x11, (uint8_t)short_id, 0, 0, 0, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out o;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp1, sizeof(rsp1), a.now, &o),
+		      REMAPPR_RP_OK, "reply #1 staged");
+
+	a.tx_deaf_model = true;
+	a.ack_uplink = true;
+	a.drop_uplink = true; /* eat reply #1's first TX -> no ACK -> stays in flight */
+	air_run(&a, 1);
+	zassert_true(a.link.ctrl_pend_len > 0U,
+		     "reply #1 is still in flight (unACKed, awaiting retry)");
+
+	/* A NEW request #2 arrives for this node while reply #1 is still pending. */
+	const uint8_t req2[] = {
+		0xE2, 2, 0x00, 0x00, 0x22, (uint8_t)short_id, 0, 0, 0, 0x04, 0x66, 0, 0,
+	};
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req2, sizeof(req2), &hout),
+		      REMAPPR_HUB_ACT_TX, "dongle sealed request #2");
+
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	zassert_true(lacts & REMAPPR_LINK_ACT_CTRL_RX, "request #2 delivered (%d)",
+		     lacts);
+	zassert_equal(a.link.ctrl_pend_len, 0U,
+		      "the fresh request #2 retires the stale in-flight reply #1");
+
+	/* Reply #2 now stages cleanly instead of being refused as "a reply in flight". */
+	const uint8_t rsp2[] = {
+		0xE2, 2, 0x00, 0x80, 0x22, (uint8_t)short_id, 0, 0, 0, 0x04, 0x66, 0, 0,
+	};
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp2, sizeof(rsp2), a.now, &lout),
+		      REMAPPR_RP_OK,
+		      "reply #2 stages — not head-of-line-blocked behind the stale reply");
+	air_teardown(&a);
+}
+
+/* A relayed reply too large for one on-air frame is staged as a §9.2 FRAG chain:
+ * remappr_link_send_ctrl seals the FIRST fragment into the in-flight ctrl_pend
+ * head and APPENDS the rest into the ctrl_q ring, which the service loop streams
+ * one-per-owner-slot, promoting the next as each ACKs. All N fragments must reach
+ * the hub IN ORDER in a single burst — the win that turns an N-round-trip
+ * GET_KEY_LAYOUT (each round-trip a full app->dongle->node->dongle->app leg) into
+ * one node-driven burst, so a behind-dongle read is as fast as direct USB. */
+ZTEST(radio_link, test_ctrl_reply_frag_chain_streams_in_order)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	a.tx_deaf_model = true; /* realistic: every reply TX deafens the next beacon */
+	a.ack_uplink = true;    /* in-slot uplinks are HW-ACKed -> promote the next */
+
+	/* Stage a 5-fragment chain (a ~15-key layout fragments into ~5 frames). Each
+	 * fragment is a distinct 0xE2 frame; the link core treats the payload as
+	 * opaque, so a marker byte suffices to prove order. */
+	enum { NFRAG = 5 };
+
+	for (uint8_t i = 0; i < NFRAG; i++) {
+		const uint8_t frag[13] = {
+			0xE2, 2, 0x00, 0x80, 0x60, 7, 0, 0, 0, 0x43, i, 0, 0,
+		};
+		struct remappr_link_out o;
+
+		zassert_equal(remappr_link_send_ctrl(&a.link, frag, sizeof(frag),
+						     a.now, &o),
+			      REMAPPR_RP_OK, "fragment %u staged", i);
+	}
+	zassert_equal(a.link.ctrl_q_count, NFRAG - 1,
+		      "head holds frag 0; the ring holds the other %d", NFRAG - 1);
+
+	/* Drain: the whole chain must stream out (and hold LINKED) within a few
+	 * periods — several owner slots per period, one fragment each. */
+	for (uint32_t p = 0; p < 24U && a.ctrl_reports < NFRAG; p++) {
+		air_run(&a, 1);
+		zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+			      "the FRAG burst must hold LINKED (period %u)", p);
+	}
+
+	zassert_equal(a.ctrl_reports, (uint32_t)NFRAG,
+		      "all %d fragments reached the hub", NFRAG);
+	zassert_equal(a.link.ctrl_pend_len, 0U, "chain fully drained (head empty)");
+	zassert_equal(a.link.ctrl_q_count, 0U, "ring empty");
+
+	/* Every fragment arrived, in the order it was staged. */
+	for (uint8_t i = 0; i < NFRAG; i++) {
+		zassert_equal(a.ctrl_log_len[i], 13U, "fragment %u length", i);
+		zassert_equal(a.ctrl_log[i][10], i,
+			      "fragment %u arrived out of order", i);
+	}
+	air_teardown(&a);
+}
+
+/* A received CTRL downlink is proof the dongle is alive on-channel NOW, so it
+ * must refresh beacon supervision just like an ACKed uplink (remappr_link_tx_acked)
+ * does. Otherwise a control burst — during which the node is deaf to beacons in
+ * its own TX windows, and replies may go unACKed on a lossy link — trips
+ * beacon-loss and flaps the link out of LINKED mid-exchange, refusing to stage
+ * the reply (the sealed §6.3 relay verb's ERR_STATE, second failure mode behind
+ * the head-of-line block). Here beacons are jammed the whole time; only the
+ * relayed downlinks keep the link alive well past beacon_loss. */
+ZTEST(radio_link, test_ctrl_downlink_holds_supervision)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	a.beacons_jammed = true; /* deaf to beacons, as during an own-TX burst */
+
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, 7, 0, 0, 0, 0x04, 0x55, 0, 0,
+	};
+
+	/* 40 periods is 2.5x beacon_loss (16 periods): without the downlink refresh
+	 * supervision would have tripped long ago. */
+	for (uint32_t p = 0; p < 40U; p++) {
+		struct remappr_hub_out hout;
+
+		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+						     &hout),
+			      REMAPPR_HUB_ACT_TX);
+
+		struct remappr_link_out lout;
+
+		zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now,
+					     &lout) & REMAPPR_LINK_ACT_CTRL_RX,
+			     "downlink delivered (period %u)", p);
+		air_run(&a, 1);
+		zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+			      "downlink RX must hold supervision (period %u)", p);
+	}
+	air_teardown(&a);
+}
+
+/* The control-grace window: a SINGLE decrypted downlink holds beacon supervision
+ * for cfg.ctrl_grace_us — PAST the bare beacon-loss deadline — even with no reply
+ * staged and no further downlink. This is the fix for the sealed §6.3 relay verb
+ * (WBEGIN) failing on HW: the node receives the request, but the link flaps in
+ * the request->process->stage gap (the node is beacon-deaf across its own reply
+ * burst), so send_ctrl hits !LINKED and the reply never stages. The ctrl_pend
+ * hold cannot cover this — ctrl_pend_len is still 0 during that gap. The grace
+ * does. It stays BOUNDED: once it lapses with the dongle still silent, beacon
+ * loss trips as normal (dual-instrumented HW root-cause, 2026-07-01). */
+ZTEST(radio_link, test_ctrl_grace_holds_then_trips)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Pin an explicit 256 ms (32-period) grace: the production default is sized to
+	 * outlast a config-slot flash erase (~1.5 s), far beyond this test's period
+	 * budget. This test exercises the hold-then-trip logic, not that tuning. */
+	a.link.cfg.ctrl_grace_us = 256000U;
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	/* One relayed request arrives (opens the grace), then the dongle goes silent
+	 * — no reply is staged, mirroring the FINISH->WBEGIN gap on HW. */
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, 7, 0, 0, 0, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+
+	struct remappr_link_out lout;
+
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+			     REMAPPR_LINK_ACT_CTRL_RX,
+		     "the downlink request is delivered");
+	zassert_equal(a.link.ctrl_pend_len, 0U,
+		      "no reply staged — the grace, not the ctrl_pend hold, must carry this");
+
+	a.beacons_jammed = true; /* dongle goes silent right after the request */
+
+	/* Past the bare beacon-loss deadline (16 periods) but within the grace
+	 * (256 ms = 32 periods) the link is HELD — pre-fix it flapped at 16 and a
+	 * reply staged in this window would have been refused (the HW ERR_STATE). */
+	air_run(&a, 20);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "one downlink must hold supervision through the control-grace window");
+
+	/* Bounded: with the dongle still silent past the grace, beacon-loss trips. */
+	uint32_t tripped_after = 0;
+
+	for (uint32_t p = 1; p <= 30U; p++) {
+		air_run(&a, 1);
+		if (remappr_link_state_get(&a.link) != REMAPPR_LINK_LINKED) {
+			tripped_after = p;
+			break;
+		}
+	}
+	zassert_true(tripped_after != 0U,
+		     "the grace must lapse and beacon-loss must still trip a dead dongle");
 	air_teardown(&a);
 }

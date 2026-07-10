@@ -1,0 +1,202 @@
+/*
+ * Remappr keyboard_node — stored config load + decode pools.
+ *
+ * Split from main.c (see kb_internal.h). Owns the config store, the decode pools
+ * an app-pushed RMBC blob lands in (§19), and load_stored_config(): at boot it
+ * returns the keymap decoded from the active stored blob — or, in recovery, the
+ * compiled-in safe blob — leaving NULL to mean "use the built-in fallback so the
+ * board always types (§24)". cfg_store / cfg_pools / cfg_keymap are shared with
+ * the RGB and control paths (re-decode on COMMIT, re-flash over control). Without
+ * CONFIG_REMAPPR_CONFIG_STORE_FLASH the load is a stub.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include <string.h>
+
+#include "kb_internal.h"
+
+#if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
+
+#include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
+
+LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
+
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+
+#include <remappr/config_store.h>
+#include <remappr/config_blob.h>
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+#include <remappr/safe_blob.h>
+#endif
+
+/* Decode storage for an app-pushed config blob (§19). Sized for a
+ * single-keyboard config; the active blob is held in cfg_scratch. */
+#define CFG_SCRATCH_BYTES 8192
+struct remappr_config_store cfg_store;
+static uint8_t cfg_scratch[CFG_SCRATCH_BYTES];
+static struct remappr_behavior cfg_behaviors[128];
+static struct remappr_behavior cfg_cells[KB_CFG_CELLS_CAP];
+static struct remappr_combo cfg_combos[32];
+static uint16_t cfg_combo_pos[128];
+static uint16_t cfg_trigger_pos[128];
+static struct remappr_behavior cfg_subs[64];
+static struct remappr_macro cfg_macros[32];
+static struct remappr_macro_step cfg_macro_steps[256];
+static struct remappr_conditional cfg_conditionals[16];
+static uint8_t cfg_cond_if[64];
+static struct remappr_key_override cfg_key_overrides[32];
+static struct remappr_leader_seq cfg_leaders[16];
+static uint8_t cfg_leader_usages[80];
+struct remappr_keymap cfg_keymap;
+const struct remappr_config_pools cfg_pools = {
+	.behaviors = cfg_behaviors, .behaviors_cap = ARRAY_SIZE(cfg_behaviors),
+	.cells = cfg_cells, .cells_cap = ARRAY_SIZE(cfg_cells),
+	.combos = cfg_combos, .combos_cap = ARRAY_SIZE(cfg_combos),
+	.combo_positions = cfg_combo_pos,
+	.combo_positions_cap = ARRAY_SIZE(cfg_combo_pos),
+	.trigger_positions = cfg_trigger_pos,
+	.trigger_positions_cap = ARRAY_SIZE(cfg_trigger_pos),
+	.subs = cfg_subs, .subs_cap = ARRAY_SIZE(cfg_subs),
+	.macros = cfg_macros, .macros_cap = ARRAY_SIZE(cfg_macros),
+	.macro_steps = cfg_macro_steps,
+	.macro_steps_cap = ARRAY_SIZE(cfg_macro_steps),
+	.conditionals = cfg_conditionals,
+	.conditionals_cap = ARRAY_SIZE(cfg_conditionals),
+	.conditional_if = cfg_cond_if,
+	.conditional_if_cap = ARRAY_SIZE(cfg_cond_if),
+	.key_overrides = cfg_key_overrides,
+	.key_overrides_cap = ARRAY_SIZE(cfg_key_overrides),
+	.leaders = cfg_leaders, .leaders_cap = ARRAY_SIZE(cfg_leaders),
+	.leader_usages = cfg_leader_usages,
+	.leader_usages_cap = ARRAY_SIZE(cfg_leader_usages),
+};
+
+/* Load + decode the active stored config. Returns the decoded keymap, or NULL
+ * to use the built-in fallback. */
+const struct remappr_keymap *load_stored_config(void)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	/* Initialize the store FIRST, unconditionally: even in recovery the control
+	 * core needs the backend wired so a host can re-flash (the whole point of
+	 * recovery). An absent/invalid slot (ERR_NO_ACTIVE) still leaves the store
+	 * usable for staging. */
+	if (remappr_config_store_init(&cfg_store,
+				      remappr_config_store_flash_backend(),
+				      cfg_scratch, sizeof(cfg_scratch)) !=
+	    REMAPPR_STORE_OK) {
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+		/* In recovery a missing slot is expected and irrelevant — the engine
+		 * runs the safe blob below — so don't bail; keep the wired store for
+		 * re-flash. */
+		if (!kb_safe_mode)
+#endif
+		return NULL;
+	}
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	if (kb_safe_mode) {
+		/* Recovery: drive the engine from the compiled-in safe blob (the stored
+		 * config is suspect) while the initialized store stays wired for a host
+		 * re-flash over control_usb. */
+		buf = remappr_safe_blob(&len);
+		if (remappr_config_decode_keymap(buf, len, &cfg_pools, &cfg_keymap) ==
+		    REMAPPR_CONFIG_OK) {
+			return &cfg_keymap;
+		}
+		return NULL; /* fall back to the built-in keymap */
+	}
+#endif
+
+	if (remappr_config_store_active(&cfg_store, &buf, &len) !=
+	    REMAPPR_STORE_OK) {
+		return NULL;
+	}
+	if (remappr_config_decode_keymap(buf, len, &cfg_pools, &cfg_keymap) !=
+	    REMAPPR_CONFIG_OK) {
+		LOG_WRN("Stored config failed to decode; using built-in keymap");
+		return NULL;
+	}
+	return &cfg_keymap;
+}
+
+/* Big enough for this node's built-in keymap encoded to RMBC (header + LAYER +
+ * BEHAVIOR(cells) + BINDING + SUBS + MACRO + POSHOLD). A keymap that does not
+ * fit simply isn't seeded (encode returns ERR_BUDGET) — the board still types. */
+#define KB_SEED_BUF_BYTES 2048
+
+void kb_seed_builtin_config(const struct remappr_keymap *km)
+{
+	if (km == NULL) {
+		return;
+	}
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	if (kb_safe_mode) {
+		return; /* recovery: never overwrite the suspect stored config */
+	}
+#endif
+	/* Reached only when no decodable config loaded (kb_engine.c calls us in the
+	 * "no stored config" branch): either the store is empty, or its active blob
+	 * failed to decode — e.g. a half-committed bad push, since h_commit() flips a
+	 * blob active *before* activation, so a config the engine rejects still
+	 * lingers as the active slot. Seed the built-in keymap either way; pick a
+	 * config_version one past any lingering active so the §21 monotonic commit
+	 * accepts it (a valid stored config never reaches here — it loads instead). */
+	const uint32_t seed_ver = cfg_store.active_version + 1U;
+
+	static uint8_t seed[KB_SEED_BUF_BYTES];
+	int n = remappr_config_encode_keymap(km, seed, sizeof(seed), seed_ver);
+
+	if (n <= 0) {
+		LOG_WRN("Built-in keymap encode failed (%d); store left empty", n);
+		return;
+	}
+	/* The raw config-slot flash backend writes at the device block size (16-byte
+	 * quad-words on STM32U5), so pad the blob up to a 16-byte multiple — the same
+	 * alignment the app pads its pushed blob to (REMAPPR_CONTROL_BLOB_ALIGN).
+	 * decode ignores trailing padding: every table is bounded by body_len. */
+	size_t padded = ((size_t)n + 15U) & ~(size_t)15U;
+
+	if (padded > sizeof(seed)) {
+		LOG_WRN("Built-in keymap seed too large (%zu B); store left empty",
+			padded);
+		return;
+	}
+	memset(&seed[n], 0, padded - (size_t)n);
+
+	/* commit() validates the staged slot and flips it active (§21). */
+	int rc = remappr_config_store_stage_begin(&cfg_store);
+
+	if (rc == REMAPPR_STORE_OK) {
+		rc = remappr_config_store_stage_write(&cfg_store, seed, padded);
+	}
+	if (rc == REMAPPR_STORE_OK) {
+		rc = remappr_config_store_commit(&cfg_store);
+	}
+	if (rc != REMAPPR_STORE_OK) {
+		LOG_WRN("Built-in keymap seed to store failed (rc=%d)", rc);
+		return;
+	}
+	LOG_INF("Seeded built-in keymap as config v%u (%d bytes)", seed_ver, n);
+}
+
+#else /* !CONFIG_REMAPPR_CONFIG_STORE_FLASH */
+
+const struct remappr_keymap *load_stored_config(void)
+{
+	return NULL;
+}
+
+void kb_seed_builtin_config(const struct remappr_keymap *km)
+{
+	ARG_UNUSED(km);
+}
+
+#endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
+
+#endif /* CONFIG_REMAPPR_HID && CONFIG_REMAPPR_BEHAVIOR */

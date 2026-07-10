@@ -1,6 +1,6 @@
 /*
  * Remappr RGB LED service (architecture plan §7, M10b) — the node-bus glue that
- * carries the pure lib/rgb engine (include/remappr/rgb.h) onto a real LED strip.
+ * carries the pure lib/ui/feedback/rgb engine (include/remappr/rgb.h) onto a real LED strip.
  *
  * Cluster-wide RGB is synced by STATE, not pixels (§7): the main calls
  * remappr_rgb_led_set() once and the node_bus downstream CONTROL plane floods a
@@ -23,6 +23,7 @@
 #define REMAPPR_RGB_LED_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <remappr/rgb.h>
 
@@ -31,25 +32,60 @@ extern "C" {
 #endif
 
 /**
- * Register the RGB_SYNC control sink, bind the chosen LED strip (if any) and
- * start the periodic render loop. Requires remappr_node_bus_init() to have run.
- * Idempotent. @return 0 or a negative errno.
+ * Output backend: a thin adapter over one LED driver family so the render loop
+ * drives addressable strips (led-strip API) OR RGB controller ICs (led API)
+ * uniformly. Exactly one backend is compiled in (the REMAPPR_RGB_LED_BACKEND
+ * Kconfig choice) and provides this via remappr_rgb_backend().
+ */
+struct remappr_rgb_backend {
+	const char *name;
+	/** Bind the chosen device; return the LED count (>0) or a negative
+	 *  errno when absent/not ready (render math still runs, push skipped). */
+	int (*probe)(void);
+	/** Push @p count rendered pixels to the device. @return 0 or -errno. */
+	int (*update)(const struct remappr_rgb *px, uint16_t count);
+};
+
+/** The compiled-in output backend (never NULL). */
+const struct remappr_rgb_backend *remappr_rgb_backend(void);
+
+/**
+ * Bind the output backend and start the periodic render loop. When
+ * REMAPPR_RGB_LED_SYNC is enabled this also registers the node-bus RGB_SYNC
+ * sink (requires remappr_node_bus_init() first). Idempotent.
+ * @return 0 or a negative errno.
  */
 int remappr_rgb_led_init(void);
 
 /**
- * Main-side: set the cluster RGB state and flood it as an RGB_SYNC verb (§7).
- * @p s->epoch_ms is overwritten with the current cluster clock so every node
- * phases the effect against the same origin. @return 0, -EINVAL on a NULL/bad
- * effect, or a negative node_proto error from the flood.
+ * Set the cluster RGB effect state. With REMAPPR_RGB_LED_SYNC it is stamped with
+ * the §9 cluster clock and flooded as an RGB_SYNC verb so every node phases
+ * alike; standalone it just drives this node's render loop. @return 0, -EINVAL
+ * on a NULL/bad effect, or a negative node_proto error from the flood.
  */
 int remappr_rgb_led_set(const struct remappr_rgb_sync *s);
 
 /**
- * Copy the currently-latched cluster RGB state into @p out. @return true if a
- * state has been set or received since init, false if none yet.
+ * Copy the currently-latched effect state into @p out. @return true if a state
+ * has been set or received since init, false if none yet.
  */
 bool remappr_rgb_led_current(struct remappr_rgb_sync *out);
+
+/* ---- per-key static map (§7 per-key RGB, M12.5) -------------------------- */
+
+/**
+ * Install the per-key static color map (decoded from the config blob's
+ * TBL_RGB). While a map is set the render loop paints per-key colors for the
+ * active layer instead of the effect. @p km must outlive the call; pass NULL to
+ * clear it and fall back to effect rendering.
+ */
+void remappr_rgb_led_set_keymap(const struct remappr_rgb_keymap *km);
+
+/** Select the active layer whose per-key colors are shown (default 0). */
+void remappr_rgb_led_set_layer(uint8_t layer);
+
+/** Master brightness 0..255 for per-key colors (255 = as authored, default). */
+void remappr_rgb_led_set_brightness(uint8_t val);
 
 #ifdef __cplusplus
 }

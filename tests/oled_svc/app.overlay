@@ -3,7 +3,7 @@
  * node-bus port. The test plays a peer node — injecting DISPLAY_DATA frames as
  * RX and reading the firmware's flooded TX. No `zephyr,display` is chosen, so
  * the service runs state-only (per-slot text latched, CFB render skipped); the
- * codec is exercised by lib/display's own tests.
+ * codec is exercised by lib/ui/feedback/display's own tests.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

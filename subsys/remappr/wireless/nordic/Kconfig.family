@@ -1,0 +1,29 @@
+# Nordic nRF wireless family — the ESB PHY backend + folded radio driver knobs.
+# Sourced from subsys/remappr/wireless/Kconfig.
+# SPDX-License-Identifier: Apache-2.0
+
+# PHY-HAL backend binding (relocated here from subsys/remappr/radio_link/Kconfig
+# so the whole Nordic radio config lives in the family folder). Follows the
+# Nordic family (which select's the ESB driver) and, for back-compat, any board
+# that still sets raw CONFIG_ESB directly.
+config REMAPPR_RADIO_PHY_ESB
+	bool "Radio PHY-HAL: Nordic Enhanced ShockBurst (ESB) backend"
+	default y if ESB
+	help
+	  Bind remappr_phy_dev / remappr_phy_hub to the in-process ESB backend
+	  (subsys/remappr/wireless/nordic/phy_esb_dev.c on a node/coprocessor,
+	  phy_esb_hub.c on the dongle) — the only HW-proven PHY today. Selected via
+	  the Nordic family's `select ESB`; off automatically where ESB is absent
+	  (e.g. native_sim).
+
+if REMAPPR_WIRELESS_FAMILY_NORDIC
+
+# Folded from the per-app/board .conf files (was copy-pasted in 6 places): the
+# ESB on-air payload cap the link sizing assumes. Defaulted here so a Nordic
+# board's .conf sets only the family knob. (The HFXO clock init is force-select'd
+# by the family in ../Kconfig — an int can't be select'd, so the payload is a
+# conditional default instead.)
+config ESB_MAX_PAYLOAD_LENGTH
+	default 82
+
+endif # REMAPPR_WIRELESS_FAMILY_NORDIC

@@ -1,0 +1,7 @@
+tests:
+  remappr.role_mgr:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr role_mgr

@@ -1,16 +1,48 @@
 # Remappr pure-C libraries (behavior, config_blob, node_proto) — populated from M2
 
+# Shared CRC-8/CRC-16 CCITT codec (pure, native_sim-tested) — the single
+# source of truth used by node_proto and spi_link.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CRC crc)
+
 # HID report codec (pure, native_sim-testable) — used by subsys/remappr/hid.
 add_subdirectory(hid_report)
 
 # Behavior engine (pure C, injected time, native_sim-tested) — §28.
 add_subdirectory_ifdef(CONFIG_REMAPPR_BEHAVIOR behavior)
 
+# Keymap-DSL parser: placement cursor walk + action mapping + composite layout
+# (pure C, native_sim-tested) — keymap-dsl §5/§6. The DT_FOREACH_* token-array
+# builders stay in app/keyboard_node.
+add_subdirectory_ifdef(CONFIG_REMAPPR_KEYMAP_PARSE keymap_parse)
+
 # Binary config blob codec + validator (pure C, native_sim-tested) — §19/§21.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_BLOB config_blob)
 
+# Universal-response fragmentation: splits an oversized [0xE2][UCH][inner] reply
+# into a FRAG chain over one transport frame (pure C, native_sim-tested) — §9.2.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CONTROL_FRAG control_frag)
+
 # Dual-slot config storage logic (pure C, native_sim-tested) — §19.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CONFIG_STORE config_store)
+
+# Capability registry: what a board physically supports + caps-aware blob
+# validation (pure C, native_sim-tested) — §4.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CAPABILITIES capabilities)
+
+# Resource budget: static pool headroom reporting for a decoded config
+# (pure C, native_sim-tested) — §15.
+add_subdirectory_ifdef(CONFIG_REMAPPR_RESOURCE_BUDGET resource_budget)
+
+# Runtime module manager: uniform module contract + pure selection/drive logic
+# (pure C, native_sim-tested) — §5/§7. The link-time registry + section walker
+# are in subsys/remappr/module_mgr.
+add_subdirectory_ifdef(CONFIG_REMAPPR_MODULE_MGR module_mgr)
+
+# Role manager: resolves (caps, declared personality, hints) -> {role,
+# personality, enabled-module mask} + pure bridges to the frozen radio/node-role
+# enums (pure C, native_sim-tested) — §5/§29. The glue is in
+# subsys/remappr/role_mgr; the unified boot path in subsys/remappr/boot.
+add_subdirectory_ifdef(CONFIG_REMAPPR_ROLE_MGR role_mgr)
 
 # Node-bus wire codec: COBS framing, CRC, INPUT_EVENT/CONTROL serde
 # (pure C, native_sim-tested + fuzzed) — §11/§12.
@@ -23,8 +55,16 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_PROFILE_SLOTS profile_slots)
 # fuzzed) — §15/§16. Crypto is the §17 session layer below, not here.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_PROTO radio_proto)
 
+# Shared crypto core: the PSA primitives (X25519/ECDH+HKDF/AES-CCM/CSPRNG/ct-eq)
+# both session layers build on (PSA-backed, native_sim-tested) — §17/§19.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CRYPTO_CORE crypto_core)
+
 # 2.4 GHz pairing + session crypto (PSA-backed, native_sim-tested) — §17.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RADIO_CRYPTO radio_crypto)
+
+# Control-plane auth: ephemeral-static X25519 handshake + AES-CCM command
+# envelope over crypto_core (pure, native_sim-tested) — §19.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CONTROL_AUTH control_auth)
 
 # Device-side link brain: beacon tracking, pairing/session handshakes,
 # slotted input TX (pure C over radio_proto + radio_crypto) — §15/§16/§17.
@@ -39,20 +79,49 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DONGLE_HUB dongle_hub)
 # fuzzed) — §14. Split-tier transport under CONFIG_REMAPPR_RADIO_SPI.
 add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
 
+# Shared UI/sensor input normalizer: encoder->detent, ADC slider->brightness,
+# pointer REL/BTN, key code->position (pure C, native_sim-tested) — §12/§29.
+add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT ui/input)
+
+# UI feedback cluster, grouped under ui/feedback (paths only — §29 regroup;
+# Kconfig symbols + flat include/remappr/*.h headers unchanged).
 # RGB effect engine: HSV + time-synced effect render + RGB_SYNC codec
 # (pure C, native_sim-tested) — §7. Cluster-synced by state, not pixels.
-add_subdirectory_ifdef(CONFIG_REMAPPR_RGB rgb)
+add_subdirectory_ifdef(CONFIG_REMAPPR_RGB ui/feedback/rgb)
 
 # Haptic pattern engine + HAPTIC_TRIGGER codec (pure C, native_sim-tested) — §7.
-add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC haptic)
+add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC ui/feedback/haptic)
 
 # DISPLAY_DATA codec for the OLED (pure C, native_sim-tested) — §7.
-add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY display)
+add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY ui/feedback/display)
 
 # Pointer accumulator: coalesces motion/wheel/button events into one mouse
 # report per tick (pure C, native_sim-tested) — §15/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
 
+# Semantic action namespace + resolver: maps (personality, action) -> concrete
+# output descriptor, mapping (not collapsing) the frozen HID/mouse/connectivity/
+# lighting outputs (pure C, native_sim-tested) — §F. The Zephyr output adapter
+# is CONFIG_REMAPPR_PERSONALITY_ADAPTER in subsys/remappr/personality.
+add_subdirectory_ifdef(CONFIG_REMAPPR_ACTION action)
+
 # OTA device-side model: BOOTLOADER_COMMAND codec + update-status state machine
 # (pure C, native_sim-tested) — §22.
 add_subdirectory_ifdef(CONFIG_REMAPPR_OTA ota)
+
+# Safe-mode boot resilience: pure boot-attempt / forced-recovery / mark-good
+# FSM over an injected persisted-state seam, plus the compiled-in recovery
+# (safe) blob (pure C, native_sim-tested) — §G. The retained-RAM backend,
+# safe-boot button, and boot-path integration are in subsys/remappr/safe_mode.
+add_subdirectory_ifdef(CONFIG_REMAPPR_SAFE_MODE safe_mode)
+
+# Diagnostics surface: pure encoder/decoder for the GET_DIAGNOSTICS snapshot
+# (boot reason, role/personality, enabled modules, resource headroom, config
+# version, stack high-water) (pure C, native_sim-tested) — §20. The Zephyr glue
+# that reads the live values is in subsys/remappr/diagnostics.
+add_subdirectory_ifdef(CONFIG_REMAPPR_DIAGNOSTICS diagnostics)
+
+# Battery telemetry: state-of-charge curve + 4-byte codec (pure C,
+# native_sim-tested) — P2. The devicetree-selected measurement backend (fuel
+# gauge / ADC divider) is bench-gated; the curve + codec feed LIST_NODES + BAS.
+add_subdirectory_ifdef(CONFIG_REMAPPR_BATTERY battery)

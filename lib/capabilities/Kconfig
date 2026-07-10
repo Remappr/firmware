@@ -1,0 +1,15 @@
+# Remappr capability registry (architecture plan §4).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CAPABILITIES
+	bool "Remappr capability registry"
+	depends on REMAPPR
+	help
+	  Pure-C model of what a board physically supports (USB HID, 2.4 GHz
+	  radio, BLE, buttons, matrix, encoders, sliders, touch, pointer sensor,
+	  IMU, RGB, display, haptic, battery, flash storage). Config validation,
+	  the module manager and the role manager consult it so a config can never
+	  enable hardware the board lacks. Zero kernel dependency (native_sim
+	  unit-tested). The devicetree-backed population of a board's caps is in
+	  subsys/remappr/capabilities; when REMAPPR_CONFIG_BLOB is also set this
+	  module adds the caps-aware blob validator (the §21 final gate).

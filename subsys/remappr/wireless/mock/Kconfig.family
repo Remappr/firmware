@@ -1,0 +1,14 @@
+# Mock / "none" wireless family — the native_sim loopback PHY template.
+# Sourced from subsys/remappr/wireless/Kconfig.
+# SPDX-License-Identifier: Apache-2.0
+
+# Relocated here from subsys/remappr/radio_link/Kconfig. Not tied to a vendor:
+# it is the loopback template a new backend copies (docs/dev/adding-a-radio-
+# backend.md) and the conformance suite (tests/radio_phy) compiles directly.
+config REMAPPR_RADIO_PHY_MOCK
+	bool "Radio PHY-HAL: native_sim loopback (template)"
+	depends on BOARD_NATIVE_SIM
+	help
+	  Software loopback PHY (subsys/remappr/wireless/mock/phy_mock.c), the
+	  drop-in template for a new backend. tests/radio_phy compiles it directly,
+	  so this need not be set for the conformance suite.

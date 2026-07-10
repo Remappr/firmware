@@ -6,6 +6,7 @@ config REMAPPR_DONGLE_HUB
 	depends on REMAPPR
 	depends on REMAPPR_RADIO_PROTO
 	depends on REMAPPR_RADIO_CRYPTO
+	select REMAPPR_CONTROL_FRAG
 	help
 	  Pure-C receiver brain for the 2.4 GHz dongle: per-pipe bonds and
 	  sessions, the RX pipeline (parse/decrypt/route to HID outputs), the
@@ -14,3 +15,40 @@ config REMAPPR_DONGLE_HUB
 	  the dongle app glues it to ESB and the composite USB device; it is
 	  unit-tested on native_sim end-to-end against the device-side
 	  libraries.
+
+config REMAPPR_DONGLE_AUTO_PAIR
+	bool "Auto-open the pairing window (bench/HIL only — INSECURE)"
+	depends on REMAPPR_DONGLE_HUB
+	help
+	  TEST/BENCH ONLY; keep n for any shipping build. When set, the dongle
+	  app automatically (re)opens the §17 pairing/TOFU window at boot and
+	  whenever it closes (30 s timeout or after a bond), instead of
+	  requiring a physical pair-button press (EVT_PAIR_BUTTON). This lets a
+	  headless J-Link bench pair a node with no button wired. It defeats the
+	  button-gated trust-on-first-use guarantee, so it MUST stay disabled in
+	  production. Re-arming is issued only at those close transitions (never
+	  per beacon) and naturally stops once all pipes are bonded (the window
+	  returns -EINVAL).
+
+config REMAPPR_DONGLE_PAIR_WINDOW_MS
+	int "Pairing/TOFU window duration (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 30000
+	help
+	  How long the §17 button-press trust-on-first-use pairing window stays
+	  open before it times out and re-locks.
+
+config REMAPPR_DONGLE_LINK_BLINK_MS
+	int "Link-status LED blink half-period (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 500
+	help
+	  Toggle interval of the dongle link-status LED while unlinked (~1 Hz
+	  blink). The LED is forced solid while a node is linked.
+
+config REMAPPR_DONGLE_BOND_FLASH_MS
+	int "Bond/pairing LED flash duration (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 1500
+	help
+	  One-shot LED flash duration shown on a successful bond / pairing.

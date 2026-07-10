@@ -1,0 +1,876 @@
+#!/usr/bin/env python3
+"""Remappr control protocol host CLI (vendor HID transport, architecture §18/§29).
+
+Talks to a keyboard_node over its vendor-defined HID interface (usage page
+0xFF00) — the driverless control channel the Remappr app uses. This is the M12
+milestone-1 bring-up tool: prove GET_DEVICE_INFO round-trips, then exercise the
+config push/commit path.
+
+Frame layout (little-endian), see include/remappr/control.h:
+    request  : u8 cmd | u8 seq | u16 arg_len | arg[arg_len]
+    response : u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len | data[]
+
+Requires `hidapi` (pip install hidapi). On Linux, hidraw access to a 0x1209
+device may need a udev rule or sudo.
+
+Usage:
+    python3 control_cli.py info                 # GET_DEVICE_INFO
+    python3 control_cli.py schema               # GET_SCHEMA_VERSION
+    python3 control_cli.py push <blob_file>     # write + validate + commit a blob
+    python3 control_cli.py --pid 0x0001 info
+"""
+
+import argparse
+import os
+import select
+import struct
+import sys
+import time
+
+try:
+    import hid
+except ImportError:
+    sys.exit("error: hidapi not installed — `pip install hidapi`")
+
+REMAPPR_VID = 0x1209
+KEYBOARD_PID = 0x0001
+DONGLE_PID = 0x0002
+CONTROL_USAGE_PAGE = 0xFF00
+
+REPORT_LEN = 64
+REQ_HDR_LEN = 4
+RESP_HDR_LEN = 6
+
+# Commands (include/remappr/control.h).
+CMD_GET_DEVICE_INFO = 0x01
+CMD_GET_SCHEMA_VERSION = 0x02
+CMD_GET_PERSONALITY_MAP = 0x04
+CMD_UNPAIR_RADIO = 0x18  # COMMON: forget the bonded dongle, re-arm (owner-sealed)
+CMD_GET_DIAGNOSTICS = 0x50
+
+# Diagnostics frame (§20, include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
+# (adds ext_flags/link_state/battery/uptime). Decoder accepts both.
+DIAG_LINK_NAMES = {0: "unknown", 1: "down", 2: "up"}
+DIAG_POOL_NAMES = ["cells", "combos", "subs", "macros", "conditionals",
+                   "key_overrides", "leaders"]
+CMD_WRITE_CONFIG_BEGIN = 0x10
+CMD_WRITE_CONFIG_CHUNK = 0x11
+CMD_VALIDATE_CONFIG = 0x12
+CMD_COMMIT_CONFIG = 0x13
+
+# Universal (RUCP) framing: [0xE2][UCH:8][inner]. UCH = version|ns|flags|
+# request_id|target_node(u16 LE)|reserved(u16). See docs/universal-request-
+# response-protocol.md §4.2 + include/remappr/control.h.
+UNIVERSAL_TAG = 0xE2
+SEALED_TAG = 0xE1
+UCH_LEN = 8
+UCH_VERSION = 2
+UCH_FLAG_RESP = 0x01
+UCH_FLAG_FRAG_MORE = 0x04   # bit2: more fragments follow for this request_id
+UCH_FLAG_FRAG_FIRST = 0x08  # bit3: first fragment of a multi-frame reply
+UCH_REQUEST_ID_NONE = 0xFF
+
+# §9.2 reassembly bound: cap one in-flight chain's reassembled inner response and
+# bound the inter-fragment wait, so a stuck/hostile chain cannot grow unboundedly.
+FRAG_REASSEMBLY_CAP = 4096
+FRAG_INTER_TIMEOUT_MS = 2000
+
+# A relayed read (target > 0) can hit the transient §10 ERR_STATE (3) when the
+# 2.4 GHz link flaps mid round-trip. Retry the read a few times (the link
+# re-links in ~0.5 s) so a multi-chunk read (layout/config) doesn't abort on one
+# dropped hop. Reads are idempotent; mutations must not opt in. Mirrors the TS
+# client's RELAY_READ_RETRIES (src/remappr/rpc.ts).
+STATUS_ERR_STATE = 3
+RELAY_READ_RETRIES = 4
+RELAY_RETRY_BACKOFF_S = 0.1
+# A valid relayed node reply lands in ~100 ms; don't wait the dongle's full 1 s
+# §10 ERR_STATE on a dropped packet — fast-fail the read at 500 ms and retry. The
+# late reply/ERR_STATE for the abandoned request_id is filtered out by rid, so a
+# fresh attempt is safe. (Mirrors the TS client's RELAY_READ_TIMEOUT_MS.)
+RELAY_READ_TIMEOUT_MS = 500
+
+# Namespaces (RUCP §5.1).
+NS_COMMON = 0x00
+NS_KEYBOARD = 0x01
+NS_DONGLE = 0x07
+
+# DONGLE-namespace verbs (RUCP §5.9).
+DONGLE_LIST_NODES = 0x01
+DONGLE_GET_NODE_INFO = 0x02
+DONGLE_OPEN_PAIR_WINDOW = 0x03  # arg[0]: 1 open (default) / 0 close
+DONGLE_FORGET_NODE = 0x04       # arg: u16 short_id — unbond a node
+DONGLE_CLEAR_ALL_BONDS = 0x05   # no arg — wipe the whole bond table
+DONGLE_GET_MASTER = 0x06        # no arg — node record of the topology master (§5)
+DONGLE_SET_NKRO = 0x07          # arg[0]: 1 NKRO / 0 boot 6KRO; no arg = query
+
+# One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
+NODE_REC_LEN = 15
+
+# KEYBOARD-namespace verbs (RUCP §5.3).
+KBD_GET_KEYMAP_BOUNDS = 0x42
+KBD_GET_KEY_LAYOUT = 0x43
+
+# Device role (enum remappr_role, include/remappr/role.h) — reported by
+# GET_PERSONALITY_MAP byte 0. A dongle (role 1) self-identifies here.
+ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
+              4: "devkit"}
+
+# Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
+# control responses (which lead with the echoed command id, 0x01..0x7F).
+EVENT_TAG = 0xE0
+EVENT_HDR_LEN = 4
+EVT_INPUT = 0x01
+
+INPUT_KIND_NAMES = {0x0: "key", 0x1: "encoder", 0x2: "pointer"}
+
+STATUS_NAMES = {
+    0: "OK",
+    1: "ERR_CMD",
+    2: "ERR_ARG",
+    3: "ERR_STATE",
+    4: "ERR_STORAGE",
+    5: "ERR_INVALID",
+    6: "ERR_VERSION",
+    7: "ERR_ACTIVATE",
+    8: "ERR_AUTH",
+}
+
+
+class ControlError(Exception):
+    pass
+
+
+class FragmentLost(ControlError):
+    """A §9.2 FRAG chain arrived with a hole the per-fragment sequence (§4.2)
+    exposed — a fragment was dropped in transit. Retryable for idempotent reads;
+    universal_ok() re-issues it like a transient timeout."""
+    pass
+
+
+def find_control_path(vid: int, pid: int):
+    """Return the hidapi path of the vendor (0xFF00) control interface, or None
+    if hidapi did not surface a usage page (some Linux/libusb builds report 0)."""
+    for d in hid.enumerate(vid, pid):
+        if d.get("usage_page") == CONTROL_USAGE_PAGE:
+            return d["path"]
+    return None
+
+
+def find_control_hidraw(vid: int, pid: int):
+    """Linux fallback: scan /sys/class/hidraw for the interface whose report
+    descriptor declares the vendor usage page (0x06 0x00 0xFF) on this vid:pid.
+    Returns '/dev/hidrawN' or None. Needed because some hidapi builds report
+    usage_page 0 for every interface, so find_control_path() can't match."""
+    want = f":{vid:08X}:{pid:08X}".upper()
+    base = "/sys/class/hidraw"
+    if not os.path.isdir(base):
+        return None
+    for name in sorted(os.listdir(base)):
+        dev = os.path.join(base, name, "device")
+        try:
+            # uevent HID_ID looks like HID_ID=0003:00001209:00000002
+            with open(os.path.join(dev, "uevent")) as f:
+                if want not in f.read().upper():
+                    continue
+            with open(os.path.join(dev, "report_descriptor"), "rb") as f:
+                desc = f.read()
+        except OSError:
+            continue
+        if desc[:3] == b"\x06\x00\xff":  # Usage Page (Vendor 0xFF00)
+            return f"/dev/{name}"
+    return None
+
+
+class _RawHid:
+    """Minimal Linux /dev/hidraw backend (read/write/close) mirroring the hidapi
+    device API the rest of this tool uses. Used when hidapi can't match the
+    control interface by usage page."""
+
+    def __init__(self, path: str):
+        self._fd = os.open(path, os.O_RDWR)
+
+    def write(self, data: bytes) -> int:
+        return os.write(self._fd, bytes(data))
+
+    def read(self, size: int, timeout_ms: int = 1000) -> bytes:
+        r, _, _ = select.select([self._fd], [], [], timeout_ms / 1000.0)
+        if not r:
+            return b""
+        return os.read(self._fd, size)
+
+    def close(self) -> None:
+        os.close(self._fd)
+
+
+def _open_backend(vid: int, pid: int, hidraw: str = None):
+    if hidraw:
+        return _RawHid(hidraw)
+    path = find_control_path(vid, pid)
+    if path is not None:
+        dev = hid.device()
+        dev.open_path(path)
+        return dev
+    raw = find_control_hidraw(vid, pid)
+    if raw is not None:
+        return _RawHid(raw)
+    raise ControlError(
+        f"no control interface (usage page 0x{CONTROL_USAGE_PAGE:04x}) on "
+        f"{vid:04x}:{pid:04x} — is it plugged in and running "
+        "CONFIG_REMAPPR_CONTROL_USB? (try --hidraw /dev/hidrawN)"
+    )
+
+
+class Control:
+    def __init__(self, vid: int, pid: int, hidraw: str = None):
+        self._dev = _open_backend(vid, pid, hidraw)
+        self._seq = 0
+        self._rid = 0  # UCH request_id (universal frames)
+
+    def close(self) -> None:
+        self._dev.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def request(self, cmd: int, arg: bytes = b"") -> tuple[int, bytes]:
+        """Send one command, return (status, data). Raises on transport error."""
+        self._seq = (self._seq + 1) & 0xFF
+        frame = struct.pack("<BBH", cmd, self._seq, len(arg)) + arg
+        if len(frame) > REPORT_LEN:
+            raise ControlError(f"frame {len(frame)} B exceeds report {REPORT_LEN} B")
+        frame = frame.ljust(REPORT_LEN, b"\x00")
+
+        # hidapi: prepend report ID 0 (the descriptor has no report ID).
+        self._dev.write(b"\x00" + frame)
+
+        # Unsolicited event frames may interleave; skip them until the response
+        # to this request (matching cmd + seq) arrives.
+        for _ in range(64):
+            resp = self._dev.read(REPORT_LEN, timeout_ms=1000)
+            if not resp:
+                raise ControlError(f"no response to cmd 0x{cmd:02x} (timeout)")
+            resp = bytes(resp)
+            if resp[0] == EVENT_TAG:
+                continue
+            if len(resp) < RESP_HDR_LEN:
+                raise ControlError(f"short response ({len(resp)} B)")
+
+            r_cmd, r_seq, status, _pad, dlen = struct.unpack(
+                "<BBBBH", resp[:RESP_HDR_LEN])
+            if r_cmd != cmd or r_seq != self._seq:
+                raise ControlError(
+                    f"response mismatch: sent cmd 0x{cmd:02x} seq {self._seq}, "
+                    f"got cmd 0x{r_cmd:02x} seq {r_seq}"
+                )
+            return status, resp[RESP_HDR_LEN:RESP_HDR_LEN + dlen]
+
+        raise ControlError(f"only event frames received for cmd 0x{cmd:02x}")
+
+    def universal_request(self, ns: int, cmd: int, target: int = 0,
+                          arg: bytes = b"", timeout_ms: int = 1500
+                          ) -> tuple[int, bytes]:
+        """Send a universal (0xE2/UCH) request, return (inner_status, inner_data).
+
+        Frames a plaintext universal request and parses the plaintext universal
+        reply [0xE2][UCH:8][inner resp], reassembling a §9.2 FRAG chain (the
+        device emits one for a reply that overflows the 64-byte frame, e.g.
+        LIST_NODES for >3 nodes). Used for discovery + relayed reads; the dongle
+        serves DONGLE-ns (target 0) locally and relays target != 0 to a node.
+        Sealed (mutating) verbs are not handled here — those need the app<->node
+        auth session, out of scope for this bring-up tool.
+        """
+        self._rid = (self._rid + 1) % UCH_REQUEST_ID_NONE  # 0..0xFE
+        self._seq = (self._seq + 1) & 0xFF
+        uch = struct.pack("<BBBBHH", UCH_VERSION, ns, 0, self._rid, target, 0)
+        inner = struct.pack("<BBH", cmd, self._seq, len(arg)) + arg
+        frame = bytes([UNIVERSAL_TAG]) + uch + inner
+        if len(frame) > REPORT_LEN:
+            raise ControlError(f"frame {len(frame)} B exceeds report {REPORT_LEN} B")
+        self._dev.write(b"\x00" + frame.ljust(REPORT_LEN, b"\x00"))
+
+        body = self._read_universal_reply(ns, cmd, target, timeout_ms)
+        i_cmd, i_seq, status, _pad, dlen = struct.unpack(
+            "<BBBBH", body[:RESP_HDR_LEN])
+        return status, body[RESP_HDR_LEN:RESP_HDR_LEN + dlen]
+
+    def _read_universal_reply(self, ns: int, cmd: int, target: int,
+                              timeout_ms: int) -> bytes:
+        """Read frames for self._rid and return the (reassembled) inner response.
+
+        A non-fragmented reply is the single frame's post-UCH bytes. A FRAG chain
+        (§9.2) concatenates each fragment's post-UCH bytes — the inner header
+        rides at the front of FRAG_FIRST — until FRAG_MORE clears. Enforces the
+        per-request reassembly cap and the inter-fragment timeout.
+        """
+        assembled = bytearray()
+        in_chain = False
+        exp_idx = 0     # next expected frag_index in the active chain (§4.2 seq)
+        chain_cnt = 0   # frag_count captured on FRAG_FIRST; 0 = legacy (no seq)
+        # First frame waits the caller's timeout; mid-chain frames get the §9.2
+        # inter-fragment window so a slow relayed chain is not cut short.
+        read_to = timeout_ms
+        for _ in range(256):
+            resp = self._dev.read(REPORT_LEN, timeout_ms=read_to)
+            if not resp:
+                what = "next fragment" if in_chain else "reply"
+                raise ControlError(
+                    f"no {what} to ns 0x{ns:02x} cmd 0x{cmd:02x} "
+                    f"target {target} (timeout)")
+            resp = bytes(resp)
+            if resp[0] == EVENT_TAG:
+                continue
+            if resp[0] != UNIVERSAL_TAG:
+                raise ControlError(f"non-universal reply (byte0 0x{resp[0]:02x})")
+            if resp[1] == SEALED_TAG:
+                raise ControlError("sealed reply — this tool handles plaintext only")
+            r_ver, r_ns, r_flags, r_rid, r_target, r_rsvd = struct.unpack(
+                "<BBBBHH", resp[1:1 + UCH_LEN])
+            if r_rid != self._rid:
+                continue  # a reply to an earlier request; keep reading
+            if not (r_flags & UCH_FLAG_RESP):
+                raise ControlError("reply missing RESP flag")
+            # Per-fragment sequence rides the reserved u16 (§4.2): off 6 = index,
+            # off 7 = total count. count 0 == a legacy device with no seq, so we
+            # fall back to FRAG_MORE-boundary reassembly with no gap detection.
+            r_idx = r_rsvd & 0xFF
+            r_cnt = (r_rsvd >> 8) & 0xFF
+            chunk = resp[1 + UCH_LEN:]
+            if os.environ.get("REMAPPR_DBG_FRAMES"):
+                import sys as _s
+                _s.stderr.write(
+                    f"    frame rid={r_rid} flags=0x{r_flags:02x} "
+                    f"first={bool(r_flags&UCH_FLAG_FRAG_FIRST)} "
+                    f"more={bool(r_flags&UCH_FLAG_FRAG_MORE)} "
+                    f"seq={r_idx}/{r_cnt} chunk={len(chunk)}B\n")
+
+            if not in_chain and not (r_flags &
+                                     (UCH_FLAG_FRAG_FIRST | UCH_FLAG_FRAG_MORE)):
+                # Genuine single-frame reply (not mid-chain): the whole inner
+                # response is right here. The `not in_chain` guard is essential —
+                # the LAST fragment of a chain also carries neither FRAG flag
+                # (FRAG_MORE clears on the final frame), so without it the last
+                # fragment is mistaken for a single-frame reply and only its chunk
+                # is returned instead of the full reassembled response.
+                if r_cnt > 0 and r_idx != 0:
+                    # Has a seq but no chain in progress and no FRAG flags: this
+                    # is a mid/last fragment whose FRAG_FIRST (with the inner
+                    # header) was lost. Detected, not silently truncated.
+                    raise FragmentLost(
+                        f"FRAG chain start lost (got fragment {r_idx} of {r_cnt})")
+                if len(chunk) < RESP_HDR_LEN:
+                    raise ControlError(f"short inner response ({len(chunk)} B)")
+                return chunk
+
+            # FRAG chain (§9.2): accumulate post-UCH bytes until FRAG_MORE clears.
+            if r_flags & UCH_FLAG_FRAG_FIRST:
+                assembled = bytearray()  # (re)start on FIRST; drops any stale chain
+                in_chain = True
+                exp_idx = 0
+                chain_cnt = r_cnt
+                read_to = max(timeout_ms, FRAG_INTER_TIMEOUT_MS)
+            elif not in_chain:
+                continue  # stray FRAG_MORE with no FIRST — ignore
+            # With per-fragment seq, a hole in the index means a fragment was
+            # dropped in transit — the old blind concatenate returned a silently
+            # truncated body here. Surface it so an idempotent read re-requests.
+            if chain_cnt > 0:
+                if r_idx != exp_idx:
+                    raise FragmentLost(
+                        f"FRAG gap: expected fragment {exp_idx}, got {r_idx} "
+                        f"of {chain_cnt}")
+                exp_idx += 1
+            assembled += chunk
+            if len(assembled) > FRAG_REASSEMBLY_CAP:
+                raise ControlError(
+                    f"FRAG chain exceeds {FRAG_REASSEMBLY_CAP} B reassembly cap")
+            if r_flags & UCH_FLAG_FRAG_MORE:
+                continue  # more to come
+            if chain_cnt > 0 and exp_idx != chain_cnt:
+                raise FragmentLost(
+                    f"FRAG chain ended early: {exp_idx} of {chain_cnt} fragments")
+            if len(assembled) < RESP_HDR_LEN:
+                raise ControlError(
+                    f"short reassembled response ({len(assembled)} B)")
+            return bytes(assembled)
+
+        raise ControlError(f"only event frames for ns 0x{ns:02x} cmd 0x{cmd:02x}")
+
+    def universal_ok(self, ns: int, cmd: int, target: int = 0,
+                     arg: bytes = b"", retries: int = 0) -> bytes:
+        # `retries` re-issues on the transient ERR_STATE (§10 relay timeout) OR a
+        # fast-fail read timeout. Pass it for idempotent relayed reads (get-layout
+        # / get-bounds / config) — never a mutation. A relayed read fast-fails at
+        # RELAY_READ_TIMEOUT_MS instead of waiting the dongle's 1 s ERR_STATE.
+        attempts = retries + 1 if retries > 0 else 1
+        to_ms = RELAY_READ_TIMEOUT_MS if (target and retries > 0) else 1500
+        last: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            try:
+                status, data = self.universal_request(ns, cmd, target, arg,
+                                                       timeout_ms=to_ms)
+                if status == 0:
+                    return data
+                if status != STATUS_ERR_STATE or attempt >= attempts:
+                    raise ControlError(
+                        f"ns 0x{ns:02x} cmd 0x{cmd:02x} target {target} -> "
+                        f"{STATUS_NAMES.get(status, status)}")
+            except ControlError as e:
+                # Retry a fast-fail read timeout OR a per-fragment-seq-detected
+                # FRAG loss (both transient on an idempotent read) like ERR_STATE;
+                # re-raise a real protocol error, or once the budget is spent.
+                retryable = isinstance(e, FragmentLost) or "timeout" in str(e)
+                if not retryable or attempt >= attempts:
+                    raise
+                last = e
+            time.sleep(RELAY_RETRY_BACKOFF_S)
+        raise last or ControlError("unreachable")
+
+    def read_report(self, timeout_ms: int = 1000) -> bytes:
+        """Read one raw HID report (response or event), or b'' on timeout."""
+        return bytes(self._dev.read(REPORT_LEN, timeout_ms=timeout_ms))
+
+    def expect_ok(self, cmd: int, arg: bytes = b"") -> bytes:
+        status, data = self.request(cmd, arg)
+        if status != 0:
+            raise ControlError(
+                f"cmd 0x{cmd:02x} -> {STATUS_NAMES.get(status, status)}"
+            )
+        return data
+
+
+def cmd_info(ctrl: Control) -> None:
+    # The v1 bootstrap is the legacy flat GET_DEVICE_INFO. A dongle has no
+    # on-board legacy dispatcher (it drops non-0xE2 frames), so fall back to the
+    # universal COMMON discovery verb addressed to the device itself (target 0,
+    # §7.2) — the dongle then answers as a ROLE_DONGLE device.
+    try:
+        data = ctrl.expect_ok(CMD_GET_DEVICE_INFO)
+    except ControlError:
+        data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, 0)
+    if len(data) < 16:
+        raise ControlError(f"device-info payload too short ({len(data)} B)")
+    # Layout (h_device_info): proto_min/max, schema (u16 x3), fw major/minor/
+    # patch (u8 x3), hw_rev (u16), has_active (u8), cfg_version (u32). No pad.
+    (proto_min, proto_max, schema, fw_major, fw_minor, fw_patch, hw_rev,
+     has_active, cfg_ver) = struct.unpack("<HHHBBBHBI", data[:16])
+    print(f"  proto range   : {proto_min}..{proto_max}")
+    print(f"  schema version: {schema}")
+    print(f"  firmware      : {fw_major}.{fw_minor}.{fw_patch}")
+    print(f"  hw revision   : {hw_rev}")
+    print(f"  active config : {'yes' if has_active else 'no'} (version {cfg_ver})")
+    # On a proto-v2 device, surface role/personality (§7.2) so a dongle is
+    # recognizable from `info` alone. Optional — absent on older firmware.
+    if proto_max >= 2:
+        try:
+            pm = ctrl.universal_ok(NS_COMMON, CMD_GET_PERSONALITY_MAP, 0)
+        except ControlError:
+            return
+        if len(pm) >= 2:
+            print(f"  role          : {ROLE_NAMES.get(pm[0], pm[0])}")
+            print(f"  personality   : {pm[1]}")
+
+
+def cmd_schema(ctrl: Control) -> None:
+    data = ctrl.expect_ok(CMD_GET_SCHEMA_VERSION)
+    (schema,) = struct.unpack("<H", data[:2])
+    print(f"  schema version: {schema}")
+
+
+def _decode_node_record(rec: bytes) -> dict:
+    """Decode one NODE_REC_LEN-byte DONGLE node record (RUCP §5.9)."""
+    short_id, personality, pipe, flags, hop, rssi = struct.unpack(
+        "<HBBBBb", rec[:7])
+    return {
+        "short_id": short_id,
+        "personality": personality,
+        "pipe": pipe,
+        "online": bool(flags & 0x01),  # radio liveness (§15 failsafe), not session
+        "bonded": bool(flags & 0x02),
+        "secured": bool(flags & 0x04),  # crypto session up + online (controllable)
+        "master": bool(flags & 0x08),  # holds a MAIN election bit (§5 topology master)
+        "hop_count": hop,
+        "rssi": rssi,
+        "device_id_tail": rec[7:13].hex(),
+        "battery": rec[13],  # 0..100, 0xFF = unknown
+        "node_role": rec[14],  # §5 election-role low byte, 0 = unknown (v2/legacy node)
+    }
+
+
+def _print_node(n: dict) -> None:
+    batt = "?" if n["battery"] == 0xFF else f"{n['battery']}%"
+    # device_id_tail is all-zero for a legacy bond (pre-device-id node); a real id
+    # that stays constant across an unpair -> re-pair confirms pipe reuse worked.
+    dev_id = n["device_id_tail"]
+    print(f"  short_id 0x{n['short_id']:04x}  pipe {n['pipe']}  "
+          f"personality 0x{n['personality']:02x}  "
+          f"{'online' if n['online'] else 'offline'}"
+          f"{' bonded' if n['bonded'] else ''}"
+          f"{' secured' if n['secured'] else ''}"
+          f"{' MASTER' if n['master'] else ''}  "
+          f"hop={n['hop_count']} rssi={n['rssi']} batt={batt} "
+          f"role=0x{n['node_role']:02x} dev_id={dev_id}")
+
+
+def cmd_list_nodes(ctrl: Control) -> None:
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_LIST_NODES)
+    if not data:
+        print("  no bonded nodes")
+        return
+    rec = NODE_REC_LEN
+    for off in range(0, len(data) - rec + 1, rec):
+        _print_node(_decode_node_record(data[off:off + rec]))
+
+
+def cmd_node_info(ctrl: Control, short_id: int) -> None:
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_NODE_INFO, 0,
+                             struct.pack("<H", short_id))
+    _print_node(_decode_node_record(data[:NODE_REC_LEN]))
+
+
+def cmd_get_master(ctrl: Control) -> None:
+    """DONGLE.GET_MASTER — print the record of the topology master node (§5), or
+    a notice when none is known (only v2/legacy nodes, which carry no role)."""
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_MASTER)
+    if not data:
+        print("  no master node")
+        return
+    _print_node(_decode_node_record(data[:NODE_REC_LEN]))
+
+
+def cmd_pair_window(ctrl: Control, close: bool) -> None:
+    """DONGLE.OPEN_PAIR_WINDOW — remotely open/close the §17 pairing window
+    (button-equivalent over USB; ERR_STATE means all 7 pipes are bonded)."""
+    arg = bytes([0 if close else 1])
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_OPEN_PAIR_WINDOW, 0, arg)
+    state = data[0] if data else (0 if close else 1)
+    print(f"  pairing window: {'open' if state else 'closed'}")
+
+
+def cmd_forget(ctrl: Control, short_id: int) -> None:
+    """DONGLE.FORGET_NODE — unbond a node by short_id (clears the stale bond)."""
+    ctrl.universal_ok(NS_DONGLE, DONGLE_FORGET_NODE, 0,
+                      struct.pack("<H", short_id))
+    print(f"  forgot node 0x{short_id:04x}")
+
+
+def cmd_unpair(ctrl: Control, short_id: int = 0) -> None:
+    """COMMON.UNPAIR_RADIO — tell a node to forget its bonded dongle and re-arm
+    for a fresh pair (P1 node re-pair). The verb is mutating + owner-sealed, so
+    this plaintext bring-up tool can only drive it on a no-auth node; an auth
+    node answers ERR_AUTH (drive it from the app's sealed §19 session instead)."""
+    ctrl.universal_ok(NS_COMMON, CMD_UNPAIR_RADIO, short_id)
+    where = f"node 0x{short_id:04x}" if short_id else "attached node"
+    print(f"  {where}: unpaired — bond forgotten, re-armed for a fresh pair")
+
+
+def cmd_clear_bonds(ctrl: Control) -> None:
+    """DONGLE.CLEAR_ALL_BONDS — wipe the whole bond table (pipes 1..7), in RAM and
+    at rest. Recovers a dongle whose pipes are full of stale/incomplete bonds
+    (esp. short_id-0 entries that FORGET_NODE cannot remove), so the pairing
+    window can open again."""
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_CLEAR_ALL_BONDS)
+    cleared = data[0] if data else 0
+    print(f"  cleared {cleared} bonded pipe(s) — bond table is now empty")
+
+
+def cmd_nkro(ctrl: Control, mode: str | None) -> None:
+    """DONGLE.SET_NKRO — route relayed keystrokes out the dongle's NKRO
+    interface (on) or the BIOS-safe boot 6KRO interface (off, the default).
+    No mode argument queries the current state. Persists across reboots."""
+    arg = b"" if mode is None else bytes([1 if mode == "on" else 0])
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_SET_NKRO, 0, arg)
+    state = data[0] if data else 0
+    print(f"  dongle keyboard routing: {'NKRO' if state else 'boot 6KRO'}")
+
+
+def cmd_relay_info(ctrl: Control, short_id: int) -> None:
+    """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
+                             retries=RELAY_READ_RETRIES if short_id else 0)
+    if len(data) < 16:
+        raise ControlError(f"device-info payload too short ({len(data)} B)")
+    (proto_min, proto_max, schema, fw_major, fw_minor, fw_patch, hw_rev,
+     has_active, cfg_ver) = struct.unpack("<HHHBBBHBI", data[:16])
+    print(f"  node 0x{short_id:04x} (via dongle):")
+    print(f"    proto range   : {proto_min}..{proto_max}")
+    print(f"    schema version: {schema}")
+    print(f"    firmware      : {fw_major}.{fw_minor}.{fw_patch}")
+    print(f"    hw revision   : {hw_rev}")
+    print(f"    active config : {'yes' if has_active else 'no'} (version {cfg_ver})")
+
+
+def cmd_get_bounds(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch the keymap bounds (RUCP KEYBOARD GET_KEYMAP_BOUNDS, §5.4): the
+    layer capacity the app may fill, how many layers the board defines, and the
+    position count. short_id 0 = directly attached; >0 = via the dongle."""
+    data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEYMAP_BOUNDS, short_id, b"",
+                             retries=RELAY_READ_RETRIES if short_id else 0)
+    if len(data) < 4:
+        raise ControlError(f"bounds reply too short ({len(data)} B)")
+    max_layers, active_layers, num_positions = struct.unpack("<BBH", data[:4])
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  keymap bounds{where}:")
+    print(f"    max layers    : {max_layers}")
+    print(f"    active layers : {active_layers}")
+    print(f"    positions     : {num_positions}")
+
+
+def cmd_diag(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch a diagnostics snapshot (GET_DIAGNOSTICS, §20): role/personality,
+    boot + reset state, config version, per-pool headroom, and (v2) link state,
+    battery, and uptime. short_id 0 = directly attached; >0 = via the dongle."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_DIAGNOSTICS, short_id)
+    if len(data) < 49:
+        raise ControlError(f"diagnostics frame too short ({len(data)} B)")
+    version = data[0]
+    (role, personality, flags) = struct.unpack("<BBB", data[1:4])
+    (boot_attempts, reset_cause, config_version) = struct.unpack("<HII", data[4:14])
+    module_count = data[14]
+    (enabled_modules, stack_min_free) = struct.unpack("<IH", data[15:21])
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  diagnostics{where} (v{version}):")
+    print(f"    role/pers     : {ROLE_NAMES.get(role, role)} / {personality}")
+    print(f"    flags         : 0x{flags:02x}")
+    print(f"    boot attempts : {boot_attempts}")
+    print(f"    reset cause   : 0x{reset_cause:08x}")
+    print(f"    config version: {config_version}")
+    print(f"    modules       : {module_count} (enabled 0x{enabled_modules:08x})")
+    print(f"    stack free    : {stack_min_free} B")
+    for i, name in enumerate(DIAG_POOL_NAMES):
+        used, cap = struct.unpack("<HH", data[21 + i * 4:25 + i * 4])
+        print(f"    pool {name:<13}: {used}/{cap}")
+    # v2 extension (ext_flags @49, link_state @50, battery @51, uptime @52..55).
+    if version >= 2 and len(data) >= 56:
+        ext = data[49]
+        link, battery = data[50], data[51]
+        uptime = struct.unpack("<I", data[52:56])[0]
+        link_s = DIAG_LINK_NAMES.get(link, link) if ext & 0x01 else "n/a"
+        batt_s = f"{battery}%" if ext & 0x02 else "n/a"
+        up_s = f"{uptime} s" if ext & 0x04 else "n/a"
+        print(f"    link state    : {link_s}")
+        print(f"    battery       : {batt_s}")
+        print(f"    uptime        : {up_s}")
+
+
+def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
+    print one row per position so the layout can be rendered. Chunked: re-issue
+    with start += count until all `total` positions are read. short_id 0 = the
+    directly-attached node; >0 = a node behind the dongle (relayed)."""
+    start = 0
+    total = 0
+    positions = []
+    while True:
+        # A relayed multi-frame reply (§9.2 FRAG chain) can lose one middle
+        # fragment on the split-tier path (a host hidraw drop). The per-fragment
+        # sequence (§4.2) now makes _read_universal_reply DETECT that hole and
+        # raise FragmentLost, instead of silently returning a body short by one
+        # frame's worth. The read is idempotent, so re-issue the whole chunk; this
+        # loop backs up universal_ok's own FragmentLost retries. The length check
+        # below still guards a legacy device that sends no per-fragment seq.
+        trunc_retries = RELAY_READ_RETRIES if short_id else 0
+        for attempt in range(trunc_retries + 1):
+            try:
+                data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
+                                         struct.pack("<H", start),
+                                         retries=RELAY_READ_RETRIES if short_id else 0)
+            except FragmentLost:
+                if attempt == trunc_retries:
+                    raise
+                continue  # detected a dropped fragment — re-issue the chunk
+            if len(data) < 5:
+                raise ControlError(f"layout chunk too short ({len(data)} B)")
+            total, chunk_start, count = struct.unpack("<HHB", data[:5])
+            body = data[5:]
+            if len(body) >= count * 16:
+                break  # complete chunk
+            if attempt == trunc_retries:
+                raise ControlError(
+                    f"layout chunk truncated: {len(body)} B for {count} entries")
+            # a fragment was lost — re-issue the identical chunk request
+        for i in range(count):
+            # 16-B entry: keycode | x | y | w | h | rot | rotx | roty (LE u16),
+            # x/y = top-left, all sizes 1/100 key-unit, rot 1/100 deg.
+            code, x, y, w, h, rot, rotx, roty = struct.unpack(
+                "<HHHHHHHH", body[i * 16:i * 16 + 16])
+            positions.append((chunk_start + i, code, x, y, w, h, rot, rotx, roty))
+        start = chunk_start + count
+        if count == 0 or start >= total:
+            break
+
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  {total} positions{where}:")
+    if positions:
+        print("    pos  keycode       x       y       w       h      rot   pivot")
+        for pos, code, x, y, w, h, rot, rotx, roty in positions:
+            print(f"    {pos:>3}  0x{code:04x}  {x / 100:6.2f}u {y / 100:6.2f}u "
+                  f"{w / 100:6.2f}u {h / 100:6.2f}u {rot / 100:7.2f}deg "
+                  f"({rotx / 100:.2f},{roty / 100:.2f})")
+
+
+def decode_input_event(rec: bytes) -> dict:
+    """Decode a 6-byte node_proto INPUT_EVENT record (see lib/node_proto)."""
+    if len(rec) < 6:
+        raise ControlError(f"input event record too short ({len(rec)} B)")
+    b0 = rec[0]
+    return {
+        "kind": b0 >> 4,
+        "pressed": bool(b0 & 0x08),
+        "seq": b0 & 0x07,
+        "src": rec[1],
+        "input_id": rec[2] | (rec[3] << 8),
+        "timestamp": rec[4] | (rec[5] << 8),
+    }
+
+
+def print_event(report: bytes) -> None:
+    """Pretty-print one event frame (tag | event_id | u16 len | payload)."""
+    if len(report) < EVENT_HDR_LEN:
+        return
+    event_id, length = report[1], report[2] | (report[3] << 8)
+    payload = report[EVENT_HDR_LEN:EVENT_HDR_LEN + length]
+    if event_id == EVT_INPUT:
+        ev = decode_input_event(payload)
+        kind = INPUT_KIND_NAMES.get(ev["kind"], f"0x{ev['kind']:x}")
+        edge = "down" if ev["pressed"] else "up  "
+        print(f"  input  {kind:<7} id={ev['input_id']:<4} {edge} "
+              f"src={ev['src']} seq={ev['seq']} t={ev['timestamp']}")
+    else:
+        print(f"  event  id=0x{event_id:02x} ({length} B): {payload.hex()}")
+
+
+def cmd_monitor(ctrl: Control) -> None:
+    print("  monitoring input events (Ctrl-C to stop)...")
+    try:
+        while True:
+            report = ctrl.read_report(timeout_ms=1000)
+            if report and report[0] == EVENT_TAG:
+                print_event(report)
+    except KeyboardInterrupt:
+        print("\n  stopped")
+
+
+def cmd_push(ctrl: Control, blob_path: str) -> None:
+    with open(blob_path, "rb") as f:
+        blob = f.read()
+    print(f"  pushing {len(blob)} B from {blob_path}")
+    ctrl.expect_ok(CMD_WRITE_CONFIG_BEGIN)
+
+    # Each CHUNK arg rides one report: REPORT_LEN - REQ_HDR_LEN bytes max.
+    chunk_max = REPORT_LEN - REQ_HDR_LEN
+    for off in range(0, len(blob), chunk_max):
+        ctrl.expect_ok(CMD_WRITE_CONFIG_CHUNK, blob[off:off + chunk_max])
+    ctrl.expect_ok(CMD_VALIDATE_CONFIG)
+    ctrl.expect_ok(CMD_COMMIT_CONFIG)
+    print("  committed + activated")
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="Remappr control protocol host CLI")
+    p.add_argument("--vid", type=lambda x: int(x, 0), default=REMAPPR_VID)
+    p.add_argument("--pid", type=lambda x: int(x, 0), default=None,
+                   help="USB PID (default: 0x0001 node, 0x0002 dongle for relay verbs)")
+    p.add_argument("--hidraw", default=None,
+                   help="force a /dev/hidrawN control interface (skip auto-detect)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("info", help="GET_DEVICE_INFO")
+    sub.add_parser("schema", help="GET_SCHEMA_VERSION")
+    sub.add_parser("monitor", help="stream live input events (Ctrl-C to stop)")
+    push = sub.add_parser("push", help="write + validate + commit a config blob")
+    push.add_argument("blob", help="path to a binary config blob")
+    # RUCP relay verbs (talk to the dongle's hid_ctrl, PID 0x0002 by default).
+    sub.add_parser("list-nodes", help="DONGLE.LIST_NODES (nodes behind the dongle)")
+    sub.add_parser("get-master", help="DONGLE.GET_MASTER (which node is the master)")
+    ni = sub.add_parser("node-info", help="DONGLE.GET_NODE_INFO <short_id>")
+    ni.add_argument("short_id", type=lambda x: int(x, 0))
+    pw = sub.add_parser("pair-window",
+                        help="DONGLE.OPEN_PAIR_WINDOW (remote pairing button)")
+    pw.add_argument("--close", action="store_true",
+                    help="close the window instead of opening it")
+    fg = sub.add_parser("forget",
+                        help="DONGLE.FORGET_NODE <short_id> (unbond a node)")
+    fg.add_argument("short_id", type=lambda x: int(x, 0))
+    nk = sub.add_parser("nkro",
+                        help="DONGLE.SET_NKRO (keystroke routing: NKRO vs boot 6KRO)")
+    nk.add_argument("mode", nargs="?", choices=("on", "off"), default=None,
+                    help="on = NKRO interface, off = boot 6KRO (omit to query)")
+    sub.add_parser("clear-bonds",
+                   help="DONGLE.CLEAR_ALL_BONDS (wipe all dongle bonds)")
+    ri = sub.add_parser("relay-info",
+                        help="relayed GET_DEVICE_INFO to a node <short_id>")
+    ri.add_argument("short_id", type=lambda x: int(x, 0))
+    gl = sub.add_parser("get-layout",
+                        help="KEYBOARD.GET_KEY_LAYOUT (physical board layout)")
+    gl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    gb = sub.add_parser("get-bounds",
+                        help="KEYBOARD.GET_KEYMAP_BOUNDS (layer/position budget)")
+    gb.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    dg = sub.add_parser("diag",
+                        help="GET_DIAGNOSTICS (role/link/battery/uptime/pools)")
+    dg.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    up = sub.add_parser("unpair",
+                        help="COMMON.UNPAIR_RADIO (node forgets its dongle bond)")
+    up.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    args = p.parse_args()
+
+    # Relay verbs target the dongle; node verbs target a node — pick the PID
+    # default per command unless the user pinned one with --pid. get-layout is
+    # direct by default but relayed when a --short-id is given.
+    relay_cmds = {"list-nodes", "get-master", "node-info", "relay-info",
+                  "pair-window", "forget", "clear-bonds", "nkro"}
+    pid = args.pid
+    if pid is None:
+        relayed = args.cmd in relay_cmds or (
+            args.cmd in ("get-layout", "get-bounds", "diag", "unpair")
+            and args.short_id)
+        pid = DONGLE_PID if relayed else KEYBOARD_PID
+
+    try:
+        with Control(args.vid, pid, args.hidraw) as ctrl:
+            if args.cmd == "info":
+                cmd_info(ctrl)
+            elif args.cmd == "schema":
+                cmd_schema(ctrl)
+            elif args.cmd == "monitor":
+                cmd_monitor(ctrl)
+            elif args.cmd == "push":
+                cmd_push(ctrl, args.blob)
+            elif args.cmd == "list-nodes":
+                cmd_list_nodes(ctrl)
+            elif args.cmd == "get-master":
+                cmd_get_master(ctrl)
+            elif args.cmd == "node-info":
+                cmd_node_info(ctrl, args.short_id)
+            elif args.cmd == "pair-window":
+                cmd_pair_window(ctrl, args.close)
+            elif args.cmd == "forget":
+                cmd_forget(ctrl, args.short_id)
+            elif args.cmd == "clear-bonds":
+                cmd_clear_bonds(ctrl)
+            elif args.cmd == "nkro":
+                cmd_nkro(ctrl, args.mode)
+            elif args.cmd == "relay-info":
+                cmd_relay_info(ctrl, args.short_id)
+            elif args.cmd == "get-layout":
+                cmd_get_layout(ctrl, args.short_id)
+            elif args.cmd == "get-bounds":
+                cmd_get_bounds(ctrl, args.short_id)
+            elif args.cmd == "diag":
+                cmd_diag(ctrl, args.short_id)
+            elif args.cmd == "unpair":
+                cmd_unpair(ctrl, args.short_id)
+    except (ControlError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

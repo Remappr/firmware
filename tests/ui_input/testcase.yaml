@@ -1,0 +1,7 @@
+tests:
+  remappr.ui_input:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr ui_input

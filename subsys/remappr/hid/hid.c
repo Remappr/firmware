@@ -1,67 +1,99 @@
 /*
  * Remappr HID keyboard interface — boot 6KRO + NKRO report path.
  *
- * Owns the keyboard state (modifier byte + a 120-bit NKRO bitmap) and the
- * report buffer. Report protocol (the host default) sends the NKRO bitmap;
- * boot protocol (BIOS) sends the fixed 8-byte 6KRO report derived from the
- * same bitmap. The descriptor describes the report-protocol format only; boot
- * is negotiated by the boot subclass on the interface (protocol-code =
- * "keyboard" in devicetree).
+ * Owns the keyboard state (modifier byte + a 120-bit NKRO bitmap). Two USB HID
+ * interfaces carry it: a boot keyboard interface that always sends the fixed
+ * 8-byte 6KRO report [mods][reserved][6 keys] (so a BIOS/UEFI can parse it even
+ * without SET_PROTOCOL(Boot) — the boot-menu-typing fix), and a separate
+ * non-boot NKRO interface that carries the full 120-bit bitmap in report
+ * protocol. A keystroke is routed to exactly one of them; the boot interface is
+ * selected by its boot subclass (protocol-code = "keyboard" in devicetree).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <remappr/usbd.h>
 
+#include <string.h>
+
 #include <remappr/hid.h>
 #include <remappr/hid_report.h>
+#include <remappr/hid_report_desc.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/usb/usbd.h>
 #include <zephyr/usb/class/usbd_hid.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_DECLARE(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
-/* Report buffer is sized for the larger (NKRO) report; boot uses a prefix. */
-#define REPORT_BUF_LEN    REMAPPR_KBD_NKRO_LEN
+/*
+ * Boot keyboard interface: the fixed 8-byte 6KRO report [mods][reserved][6
+ * keys]. Presented in BOTH boot and report protocol so a BIOS/UEFI that reads
+ * the endpoint without issuing SET_PROTOCOL(Boot) still gets a parseable report
+ * (the boot-menu-typing fix). Shared byte-for-byte with the dongle keyboard
+ * interface (see remappr/hid_report_desc.h) so a node-relayed report replays
+ * unchanged.
+ */
+static const uint8_t kbd_report_desc[] = {REMAPPR_HID_KBD_REPORT_DESC};
+
+UDC_STATIC_BUF_DEFINE(report_buf, REMAPPR_KBD_BOOT_LEN);
+
+#if DT_NODE_EXISTS(DT_NODELABEL(hid_nkro))
+#define REMAPPR_HID_HAVE_NKRO 1
 
 /*
- * NKRO keyboard report descriptor: a modifier byte followed by a bitmap of
- * usages 0x00..0x77. No report ID (single report).
+ * NKRO keyboard interface: modifier byte + a 120-bit usage bitmap on its own
+ * non-boot interface. Report protocol only; carries full N-key rollover while
+ * the boot interface above keeps BIOS/UEFI compatibility. Shared byte-for-byte
+ * with the dongle NKRO interface so a node-relayed report replays unchanged.
  */
-static const uint8_t kbd_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD),
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		/* Modifier byte (usages 0xE0..0xE7). */
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
-		HID_USAGE_MIN8(0xE0),
-		HID_USAGE_MAX8(0xE7),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX8(1),
-		HID_REPORT_SIZE(1),
-		HID_REPORT_COUNT(8),
-		HID_INPUT(0x02), /* Data,Var,Abs */
-		/* NKRO bitmap (usages 0x00..0x77). */
-		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD),
-		HID_USAGE_MIN8(0x00),
-		HID_USAGE_MAX8(REMAPPR_HID_USAGE_MAX),
-		HID_LOGICAL_MIN8(0),
-		HID_LOGICAL_MAX8(1),
-		HID_REPORT_SIZE(1),
-		HID_REPORT_COUNT(REMAPPR_HID_USAGE_MAX + 1),
-		HID_INPUT(0x02), /* Data,Var,Abs */
-	HID_END_COLLECTION,
-};
+static const uint8_t nkro_report_desc[] = {REMAPPR_HID_NKRO_REPORT_DESC};
 
-UDC_STATIC_BUF_DEFINE(report_buf, REPORT_BUF_LEN);
+UDC_STATIC_BUF_DEFINE(nkro_buf, REMAPPR_KBD_NKRO_LEN);
+static const struct device *nkro_dev;
+static atomic_t nkro_ready;
+#endif /* hid_nkro */
+
+#if DT_NODE_EXISTS(DT_NODELABEL(hid_consumer))
+#define REMAPPR_HID_HAVE_CONSUMER 1
+
+/* Consumer control (§5.2 media keys): one 16-bit array slot carrying the active
+ * Consumer-page usage (0 = released). Input-only; no boot protocol. Shared
+ * byte-for-byte with the dongle's consumer interface (hid_report_desc.h). */
+static const uint8_t consumer_report_desc[] = {REMAPPR_HID_CONSUMER_REPORT_DESC};
+
+UDC_STATIC_BUF_DEFINE(consumer_buf, 2);
+static const struct device *consumer_dev;
+static atomic_t consumer_ready;
+#endif /* hid_consumer */
+
+#if DT_NODE_EXISTS(DT_NODELABEL(hid_sysctrl))
+#define REMAPPR_HID_HAVE_SYSCTRL 1
+
+/* System control (§5.2 power/sleep/wake): one 16-bit array slot carrying the
+ * active Generic-Desktop System Control usage (0 = released). Input-only; no boot
+ * protocol. Shared byte-for-byte with the dongle's system interface
+ * (hid_report_desc.h). */
+static const uint8_t sysctrl_report_desc[] = {REMAPPR_HID_SYSTEM_REPORT_DESC};
+
+UDC_STATIC_BUF_DEFINE(sysctrl_buf, 2);
+static const struct device *sysctrl_dev;
+static atomic_t sysctrl_ready;
+#endif /* hid_sysctrl */
 
 static const struct device *hid_dev;
 static struct usbd_context *usbd_ctx;
 static atomic_t iface_ready;
 static atomic_t protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
+/* 6KRO by default: keystrokes go out the boot keyboard interface (the fixed
+ * 8-byte report), so a BIOS/UEFI that reads the boot endpoint in report-default
+ * WITHOUT issuing SET_PROTOCOL(Boot) still types — the boot-menu fix. The &nkro
+ * verb (§5.2-I) enables N-key rollover in-OS, which routes keystrokes to the
+ * separate NKRO interface. Matches the reference keyboard's out-of-box 6KRO. */
+static atomic_t nkro_enabled = ATOMIC_INIT(0);
 
 /* Keyboard state, owned by the caller's thread (single writer). */
 static struct remappr_kbd_state kbd_state;
@@ -143,6 +175,61 @@ static struct hid_device_ops kbd_ops = {
 	.output_report = kbd_output_report,
 };
 
+#if defined(REMAPPR_HID_HAVE_NKRO)
+static void nkro_iface_ready(const struct device *dev, const bool ready)
+{
+	ARG_UNUSED(dev);
+	atomic_set(&nkro_ready, ready ? 1 : 0);
+}
+
+/* Non-boot interface: it never negotiates boot protocol, so it reuses the
+ * harmless keyboard report/idle stubs and needs no set_protocol (the boot
+ * keyboard interface owns the report/boot decision). */
+static struct hid_device_ops nkro_ops = {
+	.iface_ready = nkro_iface_ready,
+	.get_report = kbd_get_report,
+	.set_report = kbd_set_report,
+	.set_idle = kbd_set_idle,
+	.get_idle = kbd_get_idle,
+};
+#endif /* REMAPPR_HID_HAVE_NKRO */
+
+#if defined(REMAPPR_HID_HAVE_CONSUMER)
+static void consumer_iface_ready(const struct device *dev, const bool ready)
+{
+	ARG_UNUSED(dev);
+	atomic_set(&consumer_ready, ready ? 1 : 0);
+}
+
+/* Input-only interface: reuse the harmless keyboard report/idle stubs; it has no
+ * boot protocol so set_protocol is never targeted at it. */
+static struct hid_device_ops consumer_ops = {
+	.iface_ready = consumer_iface_ready,
+	.get_report = kbd_get_report,
+	.set_report = kbd_set_report,
+	.set_idle = kbd_set_idle,
+	.get_idle = kbd_get_idle,
+};
+#endif /* REMAPPR_HID_HAVE_CONSUMER */
+
+#if defined(REMAPPR_HID_HAVE_SYSCTRL)
+static void sysctrl_iface_ready(const struct device *dev, const bool ready)
+{
+	ARG_UNUSED(dev);
+	atomic_set(&sysctrl_ready, ready ? 1 : 0);
+}
+
+/* Input-only interface: reuse the harmless keyboard report/idle stubs; it has no
+ * boot protocol so set_protocol is never targeted at it. */
+static struct hid_device_ops sysctrl_ops = {
+	.iface_ready = sysctrl_iface_ready,
+	.get_report = kbd_get_report,
+	.set_report = kbd_set_report,
+	.set_idle = kbd_set_idle,
+	.get_idle = kbd_get_idle,
+};
+#endif /* REMAPPR_HID_HAVE_SYSCTRL */
+
 static void usbd_msg_cb(struct usbd_context *const ctx,
 			const struct usbd_msg *const msg)
 {
@@ -178,28 +265,107 @@ void remappr_hid_set_modifiers(uint8_t modifiers)
 	remappr_kbd_set_modifiers(&kbd_state, modifiers);
 }
 
+void remappr_hid_set_nkro(bool enabled)
+{
+	atomic_set(&nkro_enabled, enabled ? 1 : 0);
+	LOG_INF("NKRO %s", enabled ? "enabled" : "disabled (6KRO compat)");
+}
+
+bool remappr_hid_nkro_enabled(void)
+{
+	return atomic_get(&nkro_enabled) != 0;
+}
+
 int remappr_hid_submit(void)
 {
-	size_t len;
-
 	if (!remappr_hid_ready()) {
 		return -EAGAIN;
 	}
 
-	if (atomic_get(&protocol) == HID_PROTOCOL_BOOT) {
-		len = remappr_kbd_build_boot(&kbd_state, report_buf);
-	} else {
-		len = remappr_kbd_build_nkro(&kbd_state, report_buf);
+	/*
+	 * Route the keystroke to exactly ONE interface. The NKRO interface carries
+	 * it when the host is in report protocol and NKRO is enabled; otherwise the
+	 * boot 6KRO interface does (a BIOS/UEFI can always parse the 8-byte boot
+	 * report). Sending on only one interface avoids the host registering the
+	 * key twice; on a mode switch we release the interface we are leaving so it
+	 * holds no stale keys.
+	 */
+#if defined(REMAPPR_HID_HAVE_NKRO)
+	int want_boot = 1;
+
+	if (atomic_get(&protocol) == HID_PROTOCOL_REPORT &&
+	    atomic_get(&nkro_enabled) != 0 && atomic_get(&nkro_ready) != 0) {
+		want_boot = 0;
 	}
 
+	static int last_boot = -1; /* -1 = nothing sent yet (both interfaces idle) */
+
+	if (last_boot != -1 && last_boot != want_boot) {
+		if (want_boot) {
+			memset(nkro_buf, 0, REMAPPR_KBD_NKRO_LEN);
+			(void)hid_device_submit_report(nkro_dev,
+						       REMAPPR_KBD_NKRO_LEN,
+						       nkro_buf);
+		} else {
+			memset(report_buf, 0, REMAPPR_KBD_BOOT_LEN);
+			(void)hid_device_submit_report(hid_dev,
+						       REMAPPR_KBD_BOOT_LEN,
+						       report_buf);
+		}
+	}
+	last_boot = want_boot;
+
+	if (!want_boot) {
+		size_t nlen = remappr_kbd_build_nkro(&kbd_state, nkro_buf);
+
+		return hid_device_submit_report(nkro_dev, nlen, nkro_buf);
+	}
+#endif /* REMAPPR_HID_HAVE_NKRO */
+
+	size_t len = remappr_kbd_build_boot(&kbd_state, report_buf);
+
 	return hid_device_submit_report(hid_dev, len, report_buf);
+}
+
+int remappr_hid_consumer(uint16_t usage)
+{
+#if defined(REMAPPR_HID_HAVE_CONSUMER)
+	if (atomic_get(&consumer_ready) == 0) {
+		return -EAGAIN;
+	}
+
+	/* Full-state: `usage` on press, 0 on release (one usage at a time). */
+	sys_put_le16(usage, consumer_buf);
+	return hid_device_submit_report(consumer_dev, 2U, consumer_buf);
+#else
+	ARG_UNUSED(usage);
+	return -ENODEV; /* board declares no consumer interface */
+#endif
+}
+
+int remappr_hid_sysctrl(uint16_t usage)
+{
+#if defined(REMAPPR_HID_HAVE_SYSCTRL)
+	if (atomic_get(&sysctrl_ready) == 0) {
+		return -EAGAIN;
+	}
+
+	/* Full-state: `usage` on press, 0 on release (one usage at a time). */
+	sys_put_le16(usage, sysctrl_buf);
+	return hid_device_submit_report(sysctrl_dev, 2U, sysctrl_buf);
+#else
+	ARG_UNUSED(usage);
+	return -ENODEV; /* board declares no system-control interface */
+#endif
 }
 
 int remappr_hid_init(void)
 {
 	int err;
 
-	hid_dev = DEVICE_DT_GET_ONE(zephyr_hid_device);
+	/* DT_NODELABEL (not DEVICE_DT_GET_ONE): the control transport adds a second
+	 * zephyr,hid-device (hid_ctrl), so the keyboard is selected by label. */
+	hid_dev = DEVICE_DT_GET(DT_NODELABEL(hid_kbd));
 	if (!device_is_ready(hid_dev)) {
 		LOG_ERR("HID device not ready");
 		return -ENODEV;
@@ -211,6 +377,54 @@ int remappr_hid_init(void)
 		LOG_ERR("Failed to register HID device (%d)", err);
 		return err;
 	}
+
+#if defined(REMAPPR_HID_HAVE_NKRO)
+	/* Register the NKRO interface on the same usbd device, before it is enabled
+	 * below (the shared core enumerates every registered HID). */
+	nkro_dev = DEVICE_DT_GET(DT_NODELABEL(hid_nkro));
+	if (!device_is_ready(nkro_dev)) {
+		LOG_ERR("NKRO HID device not ready");
+		return -ENODEV;
+	}
+	err = hid_device_register(nkro_dev, nkro_report_desc,
+				  sizeof(nkro_report_desc), &nkro_ops);
+	if (err) {
+		LOG_ERR("Failed to register NKRO HID (%d)", err);
+		return err;
+	}
+#endif /* REMAPPR_HID_HAVE_NKRO */
+
+#if defined(REMAPPR_HID_HAVE_CONSUMER)
+	/* Register the consumer-control interface on the same usbd device, before
+	 * it is enabled below (the shared core enumerates every registered HID). */
+	consumer_dev = DEVICE_DT_GET(DT_NODELABEL(hid_consumer));
+	if (!device_is_ready(consumer_dev)) {
+		LOG_ERR("Consumer HID device not ready");
+		return -ENODEV;
+	}
+	err = hid_device_register(consumer_dev, consumer_report_desc,
+				  sizeof(consumer_report_desc), &consumer_ops);
+	if (err) {
+		LOG_ERR("Failed to register consumer HID (%d)", err);
+		return err;
+	}
+#endif /* REMAPPR_HID_HAVE_CONSUMER */
+
+#if defined(REMAPPR_HID_HAVE_SYSCTRL)
+	/* Register the system-control interface on the same usbd device, before
+	 * it is enabled below (the shared core enumerates every registered HID). */
+	sysctrl_dev = DEVICE_DT_GET(DT_NODELABEL(hid_sysctrl));
+	if (!device_is_ready(sysctrl_dev)) {
+		LOG_ERR("System-control HID device not ready");
+		return -ENODEV;
+	}
+	err = hid_device_register(sysctrl_dev, sysctrl_report_desc,
+				  sizeof(sysctrl_report_desc), &sysctrl_ops);
+	if (err) {
+		LOG_ERR("Failed to register system-control HID (%d)", err);
+		return err;
+	}
+#endif /* REMAPPR_HID_HAVE_SYSCTRL */
 
 	usbd_ctx = remappr_usbd_init_device(usbd_msg_cb);
 	if (usbd_ctx == NULL) {

@@ -1,0 +1,19 @@
+# Two-parameter keymap-dsl action token (e.g. &modtap MODS K, &layertap L K,
+# &autoshift MODS K). keymap-dsl §5.2.
+# SPDX-License-Identifier: Apache-2.0
+
+description: A keymap-dsl action with two parameters (param0, param1).
+
+compatible: "remappr,action-2"
+
+include: remappr,action-base.yaml
+
+properties:
+  "#action-cells":
+    type: int
+    const: 2
+    required: true
+
+action-cells:
+  - param0
+  - param1

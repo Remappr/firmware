@@ -1,0 +1,23 @@
+# Remappr unified boot path (architecture plan §5/§29, Phase D). OPT-IN.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_BOOT_SEQUENCE
+	bool "Remappr unified boot sequence (opt-in)"
+	depends on REMAPPR
+	select REMAPPR_ROLE_MGR_SVC
+	select REMAPPR_CAPABILITIES
+	select REMAPPR_CONFIG_BLOB
+	help
+	  Opt-in unified boot: an app calls remappr_boot_run() with an ops vtable to
+	  run the ordered sequence HAL -> board caps -> load config -> caps-validate
+	  -> resolve role/personality -> enable/disable modules -> start pipelines ->
+	  start transports. Off by default; apps that do not opt in keep their
+	  existing main.c unchanged. keyboard_node is the reference migration.
+
+if REMAPPR_BOOT_SEQUENCE
+
+module = REMAPPR_BOOT
+module-str = remappr boot
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_BOOT_SEQUENCE

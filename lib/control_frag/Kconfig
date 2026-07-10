@@ -1,0 +1,14 @@
+# RUCP §9.2 universal-response fragmentation (emit side).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONTROL_FRAG
+	bool "RUCP universal-response fragmentation (emit)"
+	depends on REMAPPR
+	help
+	  Pure-C splitter that emits an oversized universal control response
+	  [0xE2][UCH][inner] as a FRAG_FIRST+FRAG_MORE chain over a fixed
+	  transport frame (RUCP §9.2), keyed on the shared request_id. A response
+	  that already fits one frame is passed through unchanged, so a transport
+	  may route every reply through it. Emit only — the host reassembles; no
+	  device verb fragments a request. Zero kernel dependency, unit-tested on
+	  native_sim. Selected by the control core and the dongle hub.

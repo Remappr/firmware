@@ -6,8 +6,18 @@ project(remappr_config_blob_test)
 
 target_sources(app PRIVATE
 	src/test_container.c
+	src/test_composite.c
+	src/test_conditional_decode.c
+	src/test_key_override_decode.c
+	src/test_leader_decode.c
 	src/test_decode.c
 	src/test_e2e.c
 	src/test_fuzz.c
 	src/test_golden.c
+	src/test_golden_canonical.c
+	src/test_macro_decode.c
+	src/test_rgb_decode.c
+	src/test_personality_decode.c
+	src/test_action_decode.c
+	src/test_encode.c
 )

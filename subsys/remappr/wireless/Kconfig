@@ -1,0 +1,105 @@
+# Wireless MCU-family partition (include/remappr/wireless.h).
+#
+# One vendor family's radio backends are linked per image; a family is the
+# coherent bundle {PHY device/hub backend (radio_phy.h), coproc transport,
+# crypto} under subsys/remappr/wireless/<family>/. Selection is compile-time —
+# see docs/dev/adding-a-wireless-family.md.
+#
+# NATIVE_SIM SAFETY: the choice DEFAULTS to NONE and only the NORDIC arm
+# select's the Nordic radio driver (ESB). NONE selects nothing vendor-specific,
+# so native_sim / wired / BLE-only builds pull no radio driver. (A `choice` that
+# hard-select'ed ESB previously broke native_sim: a DONGLE_HUB build there
+# y-selected NRFX_GPPI with unmet HAS_NRFX.) Set the family in a real board's
+# .conf — never in a shared prj.conf.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+choice REMAPPR_WIRELESS_MCU_FAMILY
+	prompt "Wireless MCU family"
+	default REMAPPR_WIRELESS_FAMILY_NONE
+	help
+	  The MCU vendor family providing this build's 2.4 GHz radio. Picks the
+	  vendor backend bundle under subsys/remappr/wireless/<family>/. The
+	  dongle follows the same family as its nodes.
+
+config REMAPPR_WIRELESS_FAMILY_NONE
+	bool "None (native_sim / wired / BLE-only)"
+	help
+	  No proprietary radio family. Selects nothing vendor-specific; the
+	  wireless service reports family "none".
+
+config REMAPPR_WIRELESS_FAMILY_NORDIC
+	bool "Nordic nRF (Enhanced ShockBurst)"
+	select ESB
+	# ESB must start/stop the HFXO around init — without it the radio runs on
+	# the RC oscillator, off-frequency at 2.4 GHz, and is fully deaf (HW-proven
+	# on the split-tier bench). `select` forces it regardless of ESB_CLOCK_INIT's
+	# own default, so a Nordic board never has to remember this knob.
+	select ESB_CLOCK_INIT
+	help
+	  Nordic nRF52/nRF53/nRF54: the ESB PHY backend
+	  (subsys/remappr/wireless/nordic/) plus the nRF coprocessor SPI transport
+	  (app/radio_coprocessor, gated on SOC_FAMILY_NORDIC_NRF). Selecting the
+	  family pulls the ESB driver, the HFXO clock init and the on-air payload
+	  default, so a Nordic board's .conf only needs this one knob.
+
+# Non-Nordic families are declared slots — the config symbols exist and are
+# documented (subsys/remappr/wireless/<family>/README.md), but each stays
+# unselectable until its backend is written and it flips its HW gate below. This
+# honours "declare the family" without offering an un-backed build. A real port
+# also adds a PHY backend, a wireless_<family>.c descriptor, and an arm in
+# wireless.c's selector ladder.
+config REMAPPR_WIRELESS_FAMILY_ESP32
+	bool "Espressif ESP32 (no backend yet)"
+	depends on REMAPPR_WIRELESS_HW_ESP32
+	help
+	  Slot only. ESP32 has no ESB-class proprietary PHY; a real port adds
+	  ESP-NOW / 802.15.4 under subsys/remappr/wireless/esp32/.
+
+config REMAPPR_WIRELESS_FAMILY_STM32WB
+	bool "STMicro STM32WB (no backend yet)"
+	depends on REMAPPR_WIRELESS_HW_STM32WB
+	help
+	  Slot only. A real port adds the STM32WB 2.4 GHz proprietary / 802.15.4
+	  PHY under subsys/remappr/wireless/stm32wb/.
+
+config REMAPPR_WIRELESS_FAMILY_REALTEK
+	bool "Realtek (no backend yet)"
+	depends on REMAPPR_WIRELESS_HW_REALTEK
+	help
+	  Slot only. A real port adds the Realtek 2.4 GHz PHY under
+	  subsys/remappr/wireless/realtek/.
+
+config REMAPPR_WIRELESS_FAMILY_NXP
+	bool "NXP (no backend yet)"
+	depends on REMAPPR_WIRELESS_HW_NXP
+	help
+	  Slot only. A real port adds the NXP 2.4 GHz / 802.15.4 PHY under
+	  subsys/remappr/wireless/nxp/.
+
+endchoice
+
+# Hidden per-family "backend present" gates. Each stays n until that family's
+# slot is filled; flipping it y (in the family's own Kconfig.family, once a
+# backend exists) makes the family arm selectable in the choice above.
+config REMAPPR_WIRELESS_HW_ESP32
+	bool
+
+config REMAPPR_WIRELESS_HW_STM32WB
+	bool
+
+config REMAPPR_WIRELESS_HW_REALTEK
+	bool
+
+config REMAPPR_WIRELESS_HW_NXP
+	bool
+
+# Umbrella: gates add_subdirectory(remappr/wireless) in subsys/CMakeLists.txt so
+# the family lib (the descriptor + the selected PHY TUs) builds wherever radio
+# glue is present — on the node, the coprocessor AND the dongle.
+config REMAPPR_WIRELESS
+	bool
+	default y if REMAPPR_RADIO_PHY_ESB || REMAPPR_RADIO_PHY_MOCK || REMAPPR_DONGLE_HUB || REMAPPR_RADIO_LINK_SVC
+
+rsource "nordic/Kconfig.family"
+rsource "mock/Kconfig.family"

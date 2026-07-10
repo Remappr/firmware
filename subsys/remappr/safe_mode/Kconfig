@@ -1,0 +1,44 @@
+# Remappr safe-mode device glue (architecture plan §G, Phase G).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_SAFE_MODE_SVC
+	bool "Remappr safe-mode device glue (retained RAM + safe-boot button)"
+	depends on REMAPPR
+	select REMAPPR_SAFE_MODE
+	select REMAPPR_SAFE_BLOB
+	select REMAPPR_BOOT_SEQUENCE
+	help
+	  Device-side glue for safe mode: a retained-RAM backend for the boot-attempt
+	  counter (survives warm/watchdog reset, clears on a true power cycle), the
+	  safe-boot button reader (devicetree alias "safe_boot"), and the integration
+	  hook the unified boot path uses to enter the RECOVERY personality on a trip.
+	  Selects the pure boot-counter FSM (REMAPPR_SAFE_MODE), the compiled-in
+	  recovery blob (REMAPPR_SAFE_BLOB), and the unified boot path
+	  (REMAPPR_BOOT_SEQUENCE) — the boot counter, forced-recovery latch, and the
+	  RECOVERY verdict are all driven from remappr_boot.c, so without it the
+	  readers (safe-blob load, mark_good) would compile but never fire. Off by
+	  default; an app opts in by wiring remappr_safe_mode_retained_backend() into
+	  its boot ops, so the legacy build is byte-identical until then.
+
+if REMAPPR_SAFE_MODE_SVC
+
+config REMAPPR_SAFE_MODE_THRESHOLD
+	int "Un-confirmed boots before entering recovery"
+	default 3
+	range 1 255
+	help
+	  Consecutive boots that never reach mark_good (a crash-loop) before the next
+	  boot enters the recovery personality. Kept conservative so a couple of
+	  unlucky brownouts during a legitimate boot do not drop a working node into
+	  recovery; see the false-positive-recovery note in docs/standards.
+
+config REMAPPR_SAFE_MODE_MARK_GOOD_MS
+	int "Stable uptime (ms) before a boot is marked good"
+	default 8000
+	help
+	  How long the node must run continuously before the app calls mark_good() to
+	  reset the boot counter. Defined as a delayed uptime milestone rather than
+	  "transports came up", so a config that faults shortly after boot is still
+	  caught by the counter on the next reboot.
+
+endif # REMAPPR_SAFE_MODE_SVC

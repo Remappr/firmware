@@ -30,7 +30,6 @@
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_election.h>
-#include <remappr/node_route.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -38,89 +37,17 @@
 #include <remappr/config_blob.h>
 #endif
 
+#include "node_bus_internal.h"
+
 LOG_MODULE_REGISTER(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
 BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) > 0,
 	     "CONFIG_REMAPPR_NODE_BUS needs at least one remappr,node-bus-port");
 
-#define NB_PORT_COUNT     DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT)
-#define NB_RX_CHUNK       64
-#define NB_RX_RING_BYTES  256
+/* NB_PORT_COUNT / NB_RX_CHUNK / NB_RX_RING_BYTES / NB_PRESSED_MAX / NB_IS_MAIN /
+ * NB_MY_NODE_ID, the nb_direction / nb_child_state enums and struct nb_pressed /
+ * struct nb_port are shared with the split TUs — see node_bus_internal.h. */
 #define NB_TICK_MS        10
-#define NB_PRESSED_MAX    16
-
-#define NB_IS_MAIN        IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN)
-#define NB_MY_NODE_ID     ((uint16_t)CONFIG_REMAPPR_NODE_BUS_NODE_ID)
-
-/* Static M4 topology role (election is M5). */
-enum nb_direction {
-	NB_DOWNSTREAM = 0, /* faces children — this node parents them (join + serve) */
-	NB_UPSTREAM,       /* faces the parent / main — this node joins as a child */
-};
-
-/* Child-side join progress (the main side is modeled by struct remappr_join). */
-enum nb_child_state {
-	NB_CHILD_IDLE = 0,
-	NB_CHILD_HELLO_SENT, /* replied to the main's HELLO */
-	NB_CHILD_ASSIGNED,   /* received our short-ID */
-	NB_CHILD_READY,      /* time-synced (§23) — operational */
-};
-
-/* A pressed key whose source is reachable through a port, tracked so departure
- * can synthesize releases (rule 21). */
-struct nb_pressed {
-	uint8_t  src;
-	uint16_t input_id;
-};
-
-struct nb_port {
-	/* --- devicetree-fixed --- */
-	const struct device  *uart;
-	struct gpio_dt_spec    detect; /* .port == NULL when absent */
-	enum nb_direction      dir;
-	const char            *name;
-	uint16_t               assign_short_id;
-
-	/* --- async RX --- */
-	uint8_t  rx_buf[2][NB_RX_CHUNK];
-	uint8_t  rx_next;
-	struct ring_buf rx_rb;
-	uint8_t  rx_rb_data[NB_RX_RING_BYTES];
-	uint8_t  rx_acc[REMAPPR_CTRL_FRAME_MAX];
-	size_t   rx_len;
-	bool     rx_ovf;
-
-	/* --- TX --- */
-	struct remappr_tx_slot tx_slots[CONFIG_REMAPPR_NODE_BUS_TX_DEPTH];
-	struct remappr_tx_queue txq;
-	uint8_t  tx_active[REMAPPR_TX_SLOT_SIZE];
-	volatile bool tx_busy;
-
-	/* --- join / liveness --- */
-	struct remappr_join        join;     /* main side */
-	struct remappr_join_config join_cfg;
-	enum nb_child_state        child;    /* child side */
-	uint16_t  my_short_id;               /* assigned to us by the main */
-
-	/* --- multi-hop short-ID allocation (§12): a relay defers a downstream
-	 * child's join until the main grants a globally-unique short-id. --- */
-	struct remappr_hello pending_hello;  /* the child's HELLO, held until granted */
-	bool      awaiting_id;               /* a ROUTE_UPDATE request is outstanding */
-
-	/* --- time-sync (§23): child measures its offset to the parent --- */
-	struct remappr_timesync ts;          /* child clock-sync filter/state */
-	uint32_t  sync_t1;                   /* child: outstanding SYNC_REQ tx stamp */
-	bool      sync_pending;              /* child: a SYNC_REQ is awaiting its RESP */
-	bool      detect_virt;               /* virtual DETECT level (no GPIO) */
-	bool      detect_last;               /* debounced level last seen */
-	bool      ready;
-	uint32_t  last_rx_ms;
-	uint32_t  last_hb_ms;
-
-	/* --- rule-21 pressed-key tracker --- */
-	struct nb_pressed pressed[NB_PRESSED_MAX];
-	uint8_t  pressed_count;
-};
 
 /* Build the port table from devicetree. The "direction" enum binding orders
  * the values downstream(0), upstream(1) — DT_INST_ENUM_IDX_OR maps straight to
@@ -136,14 +63,16 @@ struct nb_port {
 		.assign_short_id = (uint16_t)(inst + 1),                       \
 	},
 
-static struct nb_port nb_ports[] = {
+/* Defined here (the owning TU); shared with the split TUs via node_bus_internal.h. */
+struct nb_port nb_ports[] = {
 	DT_INST_FOREACH_STATUS_OKAY(NB_PORT_INIT)
 };
 
 static remappr_node_bus_input_cb nb_sink_cb;
 static void                      *nb_sink_user;
 static bool                       nb_inited;
-static int                        nb_upstream = -1; /* index of the upstream port */
+/* The upstream-port index is shared with node_bus_rx.c via the header. */
+int nb_upstream = -1; /* index of the upstream port */
 
 /* §7 downstream CONTROL-verb handlers: one per verb a node applies locally, plus
  * an optional REMAPPR_PKT_NONE wildcard. Registered at init, read on delivery. */
@@ -155,8 +84,8 @@ struct nb_ctrl_handler {
 static struct nb_ctrl_handler nb_ctrl_handlers[CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS];
 
 /* Fan a delivered (CONSUME/FLOOD) verb out to every matching handler. */
-static void nb_dispatch_control(const struct remappr_ctrl_header *h,
-				const uint8_t *payload)
+void nb_dispatch_control(const struct remappr_ctrl_header *h,
+			 const uint8_t *payload)
 {
 	for (int i = 0; i < CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS; i++) {
 		struct nb_ctrl_handler *hd = &nb_ctrl_handlers[i];
@@ -173,7 +102,7 @@ static void nb_dispatch_control(const struct remappr_ctrl_header *h,
  * src field is one byte on the wire, so ids saturate at 0xFE (254 nodes). */
 static uint16_t                   nb_next_short_id = 1;
 
-static uint16_t nb_alloc_short_id(void)
+uint16_t nb_alloc_short_id(void)
 {
 	uint16_t id = nb_next_short_id;
 
@@ -186,27 +115,31 @@ static uint16_t nb_alloc_short_id(void)
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 /* Single per-node election FSM (§6). Driven from the node_bus thread: links up
  * when a port is present, campaigns once stable, and maps actions to flooded
- * CONTROL sends. Beacons (ROLE_ANNOUNCE) double as the liveness heartbeat. */
-static struct remappr_election        nb_elect;
-static struct remappr_election_config nb_elect_cfg;
-static bool                           nb_elect_link_seen; /* link_up reported once */
+ * CONTROL sends. Beacons (ROLE_ANNOUNCE) double as the liveness heartbeat. Owned
+ * here; the §6 control-plane (node_bus_election.c) reaches it via the header. */
+struct remappr_election        nb_elect;
+struct remappr_election_config nb_elect_cfg;
+bool                           nb_elect_link_seen; /* link_up reported once */
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 /* Cluster config replication (§19). The node holds the authoritative blob in a
  * RAM-backed dual-slot store; HEARTBEAT advertises its (version, crc32). A node
  * with an older/diverged config pulls the parent's blob via CONFIG_SYNC chunks
- * and stages it. One pull at a time per node (single reassembly buffer). */
-#define NB_CFG_MAX  CONFIG_REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
+ * and stages it. One pull at a time per node (single reassembly buffer).
+ * NB_CFG_MAX lives in node_bus_internal.h. The reassembly buffer + store +
+ * receiver + (version, crc) + in-progress flag are shared with the §19 exchange
+ * (node_bus_config_sync.c); the RAM slots + scratch + flash backend stay private
+ * to this owning TU. */
 
 static uint8_t nb_cfg_ram[REMAPPR_CONFIG_SLOTS][NB_CFG_MAX];
 static uint8_t nb_cfg_scratch[NB_CFG_MAX];
-static uint8_t nb_cfg_reasm[NB_CFG_MAX];   /* puller reassembly buffer */
-static struct remappr_config_store nb_store;
-static struct remappr_cfgsync_rx   nb_rx;  /* puller receiver */
-static bool     nb_pulling;                /* a pull is in progress */
-static uint32_t nb_cfg_version;            /* our active config version (0 = none) */
-static uint32_t nb_cfg_crc;                /* our active config crc32 */
+uint8_t nb_cfg_reasm[NB_CFG_MAX];   /* puller reassembly buffer */
+struct remappr_config_store nb_store;
+struct remappr_cfgsync_rx   nb_rx;  /* puller receiver */
+bool     nb_pulling;                /* a pull is in progress */
+uint32_t nb_cfg_version;            /* our active config version (0 = none) */
+uint32_t nb_cfg_crc;                /* our active config crc32 */
 
 static int nb_ram_read(void *ctx, uint8_t slot, uint32_t off, void *dst,
 		       size_t len)
@@ -240,8 +173,9 @@ static const struct remappr_flash_backend nb_cfg_be = {
 };
 
 /* Refresh our advertised (version, crc) from the active blob, and seed each
- * port's join compare hash with the crc so a matching child reaches READY. */
-static void nb_cfg_refresh_ident(void)
+ * port's join compare hash with the crc so a matching child reaches READY.
+ * Shared with the §19 exchange (node_bus_internal.h). */
+void nb_cfg_refresh_ident(void)
 {
 	const uint8_t *buf;
 	size_t len;
@@ -271,33 +205,17 @@ static inline uint32_t nb_now(void)
 	return k_uptime_get_32();
 }
 
-/* Free-running ~1 MHz (microsecond) timestamp for the PTP exchange (§23 — the
- * sync clock is the HF cycle counter, never the millisecond uptime). Wrap-safe
- * u32; on STM32 a dedicated 1 MHz timer/sync-pin replaces this (M4-on-hardware). */
-static inline uint32_t nb_ts_now(void)
-{
-	return k_cyc_to_us_near32(k_cycle_get_32());
-}
+/* nb_ts_now() (§23 PTP timestamp) and nb_role_is_main() are shared static-inline
+ * helpers — see node_bus_internal.h. */
 
-/* The runtime input-consuming role: the live election outcome when election is
- * enabled, else the static Kconfig pin. */
-static inline bool nb_role_is_main(void)
-{
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
-	return (remappr_election_role(&nb_elect) & REMAPPR_ROLE_CLUSTER_MAIN) != 0;
-#else
-	return NB_IS_MAIN;
-#endif
-}
-
-static void nb_deliver(const struct remappr_input_event *ev)
+void nb_deliver(const struct remappr_input_event *ev)
 {
 	if (nb_sink_cb != NULL) {
 		nb_sink_cb(ev, nb_sink_user);
 	}
 }
 
-static void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
+void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 {
 	if (ev->pressed) {
 		for (uint8_t i = 0; i < p->pressed_count; i++) {
@@ -323,8 +241,8 @@ static void nb_track_press(struct nb_port *p, const struct remappr_input_event *
 }
 
 /* Emit a release for every key still down through this port, then forget them
- * (rule 21: a departed subtree leaves no stuck keys). */
-static void nb_synthesize_releases(struct nb_port *p)
+ * (rule 21: a departed subtree leaves no stuck keys). Shared (node_bus_internal.h). */
+void nb_synthesize_releases(struct nb_port *p)
 {
 	for (uint8_t i = 0; i < p->pressed_count; i++) {
 		struct remappr_input_event rel = {
@@ -357,8 +275,8 @@ static void nb_kick_tx(struct nb_port *p)
 	}
 }
 
-static void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
-		       enum remappr_tx_class cls)
+void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
+		enum remappr_tx_class cls)
 {
 	int rc = remappr_tx_queue_push(&p->txq, frame, len, cls);
 
@@ -370,8 +288,8 @@ static void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
 	k_sem_give(&nb_wake);
 }
 
-static void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
-			    const uint8_t *payload, uint16_t len)
+void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
+		     const uint8_t *payload, uint16_t len)
 {
 	struct remappr_ctrl_header h = {
 		.len = len,
@@ -393,7 +311,7 @@ static void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
 	}
 }
 
-static void nb_send_hello(struct nb_port *p)
+void nb_send_hello(struct nb_port *p)
 {
 	const uint8_t uid[4] = {
 		(uint8_t)(NB_MY_NODE_ID & 0xFF), (uint8_t)(NB_MY_NODE_ID >> 8),
@@ -446,7 +364,7 @@ static void nb_send_heartbeat(struct nb_port *p)
  * the parent stamps t2 (rx) and t3 (tx) and answers with a RESP echoing t1 and
  * carrying its own offset-to-root; the child stamps t4 and folds the sample. */
 
-static void nb_send_sync_req(struct nb_port *p)
+void nb_send_sync_req(struct nb_port *p)
 {
 	struct remappr_sync_req req = {.t1 = nb_ts_now()};
 	uint8_t payload[REMAPPR_SYNC_REQ_WIRE];
@@ -460,7 +378,7 @@ static void nb_send_sync_req(struct nb_port *p)
 	}
 }
 
-static void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2)
+void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2)
 {
 	struct remappr_sync_resp resp = {
 		.t1 = t1,
@@ -482,282 +400,14 @@ static void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2)
 	}
 }
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-/* ---- config replication exchange (§19) ----------------------------------- *
- * CONFIG_SYNC is disambiguated by payload length: a 10-byte payload is a REQ
- * (puller->source), an 18+-byte payload a CHUNK (source->puller). The puller
- * requests offset == received() until the blob is whole, validates + stages it
- * into the dual-slot store, then advertises the new (version, crc) so its
- * parent's join FSM converges to READY. */
+/* The §19 config-replication exchange (nb_cfg_send_req / nb_cfg_serve_req /
+ * nb_cfg_on_parent_ident / nb_cfg_on_chunk) lives in node_bus_config_sync.c. */
 
-static void nb_cfg_send_req(struct nb_port *p, uint32_t version)
-{
-	struct remappr_cfgsync_req req = {
-		.version = version,
-		.offset = remappr_cfgsync_rx_received(&nb_rx),
-		.max_len = REMAPPR_CFGSYNC_CHUNK_MAX_DATA,
-	};
-	uint8_t payload[REMAPPR_CFGSYNC_REQ_WIRE];
-	int n = remappr_cfgsync_req_encode(&req, payload, sizeof(payload));
-
-	if (n > 0) {
-		nb_send_control(p, REMAPPR_PKT_CONFIG_SYNC, NB_MY_NODE_ID,
-				payload, (uint16_t)n);
-	}
-}
-
-/* Source side: answer a puller's REQ with one CHUNK of our active blob. */
-static void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload,
-			     uint16_t len)
-{
-	struct remappr_cfgsync_req req;
-	const uint8_t *blob;
-	size_t blob_len;
-	uint32_t avail;
-	struct remappr_cfgsync_chunk chunk;
-	uint8_t out[REMAPPR_CTRL_MAX_PAYLOAD];
-	int n;
-
-	if (remappr_cfgsync_req_decode(payload, len, &req) != REMAPPR_NP_OK) {
-		return;
-	}
-	if (remappr_config_store_active(&nb_store, &blob, &blob_len) !=
-	    REMAPPR_STORE_OK) {
-		return; /* nothing to serve */
-	}
-	if (req.offset >= blob_len) {
-		return; /* puller already has the whole blob */
-	}
-	avail = (uint32_t)blob_len - req.offset;
-	chunk.version = nb_cfg_version;
-	chunk.offset = req.offset;
-	chunk.total_len = (uint32_t)blob_len;
-	chunk.blob_crc = nb_cfg_crc;
-	chunk.len = (uint16_t)MIN(avail, (uint32_t)MIN(req.max_len,
-				  REMAPPR_CFGSYNC_CHUNK_MAX_DATA));
-	chunk.data = blob + req.offset;
-
-	n = remappr_cfgsync_chunk_encode(&chunk, out, sizeof(out));
-	if (n > 0) {
-		nb_send_control(p, REMAPPR_PKT_CONFIG_SYNC, p->join.short_id,
-				out, (uint16_t)n);
-	}
-}
-
-/* Puller side: a HEARTBEAT advertised the parent's config — pull if we are
- * behind. Idempotent while a pull is already running. */
-static void nb_cfg_on_parent_ident(struct nb_port *p, uint32_t version,
-				   uint32_t crc)
-{
-	enum remappr_cfgsync_verdict v =
-		remappr_cfgsync_compare(nb_cfg_version, nb_cfg_crc, version, crc);
-
-	if (v == REMAPPR_CFGSYNC_CURRENT || nb_pulling) {
-		return;
-	}
-	nb_pulling = true;
-	remappr_cfgsync_rx_init(&nb_rx, nb_cfg_reasm, NB_CFG_MAX);
-	LOG_INF("%s: config stale (have v%u, parent v%u) — pulling", p->name,
-		nb_cfg_version, version);
-	nb_cfg_send_req(p, version);
-}
-
-/* Puller side: a CHUNK arrived. Feed it; on completion validate + stage into
- * the dual-slot store and adopt the new identity, else re-request the gap. */
-static void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload,
-			    uint16_t len)
-{
-	struct remappr_cfgsync_chunk chunk;
-	int r;
-
-	if (!nb_pulling ||
-	    remappr_cfgsync_chunk_decode(payload, len, &chunk) != REMAPPR_NP_OK) {
-		return;
-	}
-	r = remappr_cfgsync_rx_feed(&nb_rx, &chunk);
-	switch (r) {
-	case REMAPPR_CFGSYNC_RX_OK:
-	case REMAPPR_CFGSYNC_RX_DUP:
-	case REMAPPR_CFGSYNC_RX_GAP:
-		nb_cfg_send_req(p, chunk.version); /* request received()..  */
-		break;
-	case REMAPPR_CFGSYNC_RX_DONE: {
-		uint32_t total = remappr_cfgsync_rx_received(&nb_rx);
-		int rc = remappr_config_store_stage_begin(&nb_store);
-
-		nb_pulling = false;
-		if (rc == REMAPPR_STORE_OK) {
-			rc = remappr_config_store_stage_write(&nb_store,
-							      nb_cfg_reasm, total);
-		}
-		if (rc == REMAPPR_STORE_OK) {
-			rc = remappr_config_store_commit(&nb_store);
-		}
-		if (rc == REMAPPR_STORE_OK) {
-			nb_cfg_refresh_ident();
-			LOG_INF("%s: config updated -> v%u crc 0x%08x", p->name,
-				nb_cfg_version, nb_cfg_crc);
-		} else {
-			(void)remappr_config_store_rollback(&nb_store);
-			LOG_WRN("%s: config stage failed (%d) — keeping current",
-				p->name, rc);
-		}
-		break;
-	}
-	default: /* RX_EINVAL / RX_ENOSPC */
-		nb_pulling = false;
-		LOG_WRN("%s: config reassembly error (%d)", p->name, r);
-		break;
-	}
-}
-#endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC */
-
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
-/* ---- election control-plane (§6) ----------------------------------------- */
-
-/* Flood a CONTROL payload out every port (the FSM's broadcast primitive). */
-static void nb_flood_control(uint8_t type, const uint8_t *payload, uint16_t len)
-{
-	for (int i = 0; i < NB_PORT_COUNT; i++) {
-		nb_send_control(&nb_ports[i], type, REMAPPR_CTRL_BROADCAST,
-				payload, len);
-	}
-}
-
-static void nb_send_offer(void)
-{
-	struct remappr_election_offer o = {
-		.epoch = remappr_election_epoch(&nb_elect),
-		.score = nb_elect_cfg.self,
-	};
-	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
-	int n = remappr_election_offer_encode(&o, payload, sizeof(payload));
-
-	if (n > 0) {
-		nb_flood_control(REMAPPR_PKT_ELECTION_OFFER, payload, (uint16_t)n);
-	}
-}
-
-/* A BEACON (ROLE_ANNOUNCE) announces the main and serves as the liveness
- * heartbeat; satellites refresh their failover timer on each one. */
-static void nb_send_beacon(void)
-{
-	struct remappr_beacon b = {
-		.epoch = remappr_election_epoch(&nb_elect),
-		.root = NB_MY_NODE_ID,
-		.depth = 0,
-	};
-	uint8_t payload[REMAPPR_BEACON_WIRE];
-	int n = remappr_beacon_encode(&b, payload, sizeof(payload));
-
-	if (n > 0) {
-		nb_flood_control(REMAPPR_PKT_ROLE_ANNOUNCE, payload, (uint16_t)n);
-	}
-}
-
-static void nb_send_handover(void)
-{
-	/* M5.5a carries an empty behavior snapshot; the engine fills active
-	 * layers / pending decisions / pressed-key set in M6. The mandatory
-	 * all-keys-up is emitted separately via HID_RELEASE_ALL below. */
-	struct remappr_main_handover h = {
-		.epoch = remappr_election_epoch(&nb_elect),
-	};
-	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
-	int n = remappr_main_handover_encode(&h, payload, sizeof(payload));
-
-	if (n > 0) {
-		nb_flood_control(REMAPPR_PKT_MAIN_HANDOVER, payload, (uint16_t)n);
-	}
-}
-
-/* Release every key still held through every port, to the local host (rule 21:
- * a demoting/failing main must never leave the host with stuck keys). */
-static void nb_release_all_ports(void)
-{
-	for (int i = 0; i < NB_PORT_COUNT; i++) {
-		nb_synthesize_releases(&nb_ports[i]);
-	}
-}
-
-static void nb_run_elect_actions(uint32_t act, uint32_t now)
-{
-	ARG_UNUSED(now);
-
-	if (act == REMAPPR_ELECT_ACT_NONE) {
-		return;
-	}
-	if (act & REMAPPR_ELECT_ACT_BROADCAST_OFFER) {
-		nb_send_offer();
-	}
-	if (act & REMAPPR_ELECT_ACT_BECOME_MAIN) {
-		LOG_INF("ELECTED MAIN epoch=%u node=%u",
-			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
-	}
-	/* FLOOD_BEACON and SEND_HEARTBEAT both map to one beacon flood. */
-	if (act & (REMAPPR_ELECT_ACT_FLOOD_BEACON |
-		   REMAPPR_ELECT_ACT_SEND_HEARTBEAT)) {
-		nb_send_beacon();
-	}
-	if (act & REMAPPR_ELECT_ACT_SEND_HANDOVER) {
-		nb_send_handover();
-	}
-	if (act & (REMAPPR_ELECT_ACT_HID_RELEASE_ALL |
-		   REMAPPR_ELECT_ACT_SYNTHESIZE_RELEASES)) {
-		nb_release_all_ports();
-	}
-	if (act & REMAPPR_ELECT_ACT_BECOME_SATELLITE) {
-		LOG_INF("SATELLITE epoch=%u node=%u",
-			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
-	}
-}
-
-/* Drive the FSM from a received election CONTROL packet. The packet still falls
- * through to the normal flood path so beacons/offers propagate hop-by-hop. */
-static void nb_handle_election(struct remappr_ctrl_header *h,
-			       const uint8_t *payload, uint32_t now)
-{
-	switch (h->type) {
-	case REMAPPR_PKT_ELECTION_OFFER: {
-		struct remappr_election_offer o;
-
-		if (remappr_election_offer_decode(payload, h->len, &o) ==
-		    REMAPPR_NP_OK) {
-			nb_run_elect_actions(
-				remappr_election_rx_offer(&nb_elect, &o, now), now);
-		}
-		break;
-	}
-	case REMAPPR_PKT_ROLE_ANNOUNCE: {
-		struct remappr_beacon b;
-
-		if (remappr_beacon_decode(payload, h->len, &b) == REMAPPR_NP_OK) {
-			nb_run_elect_actions(
-				remappr_election_rx_beacon(&nb_elect, &b, now), now);
-		}
-		break;
-	}
-	case REMAPPR_PKT_MAIN_HANDOVER: {
-		struct remappr_main_handover ho;
-
-		if (remappr_main_handover_decode(payload, h->len, &ho) ==
-		    REMAPPR_NP_OK) {
-			/* Successor reseed: accept + log; behavior-state apply (active
-			 * layers / pending decisions / pressed set) is M6. */
-			LOG_INF("rx MAIN_HANDOVER epoch=%u layers=0x%08x pressed=%u",
-				ho.epoch, ho.active_layers, ho.pressed_count);
-		}
-		break;
-	}
-	default:
-		break;
-	}
-}
-#endif /* CONFIG_REMAPPR_NODE_BUS_ELECTION */
+/* The §6 election control-plane (nb_flood_control / nb_send_offer /
+ * nb_send_beacon / nb_send_handover / nb_release_all_ports / nb_run_elect_actions
+ * / nb_handle_election / nb_service_election) lives in node_bus_election.c. */
 
 /* ---- join FSM action dispatch (main side) -------------------------------- */
-
-static void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
 
 static void nb_send_assign(struct nb_port *p)
 {
@@ -772,7 +422,7 @@ static void nb_send_assign(struct nb_port *p)
 			payload, sizeof(payload));
 }
 
-static void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
+void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
 {
 	if (actions & REMAPPR_JOIN_ACT_OPEN_AND_HELLO) {
 		nb_send_hello(p);
@@ -815,408 +465,13 @@ static void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
 }
 
 /* ---- received-packet handling -------------------------------------------- */
-
-static void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev)
-{
-	enum remappr_fwd fwd = remappr_forward_input(nb_role_is_main());
-
-	if (fwd == REMAPPR_FWD_CONSUME) {
-		nb_track_press(p, ev);
-		nb_deliver(ev);
-	} else if (fwd == REMAPPR_FWD_FORWARD && nb_upstream >= 0) {
-		uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
-		int n = remappr_input_event_frame(ev, frame, sizeof(frame));
-
-		if (n > 0) {
-			nb_enqueue(&nb_ports[nb_upstream], frame, (uint16_t)n,
-				   REMAPPR_TX_INPUT);
-		}
-	}
-}
-
-/* ---- multi-hop short-ID allocation (§12) --------------------------------- */
-
-/* Send a ROUTE_UPDATE on @p out. dst is unused (routing is explicit in
- * nb_handle_route), so it is broadcast. */
-static void nb_send_route(struct nb_port *out, const struct remappr_route_update *r)
-{
-	uint8_t payload[REMAPPR_ROUTE_WIRE_MAX];
-	int n = remappr_route_encode(r, payload, sizeof(payload));
-
-	if (n > 0) {
-		nb_send_control(out, REMAPPR_PKT_ROUTE_UPDATE, REMAPPR_CTRL_BROADCAST,
-				payload, (uint16_t)n);
-	}
-}
-
-/* A relay defers a downstream child's join until the main grants a short-id:
- * stash the HELLO and ask upstream. @p p is the child-facing downstream port;
- * the request's nonce is that port's index so the grant can be matched back. */
-static void nb_route_request_id(struct nb_port *p, const struct remappr_hello *hello)
-{
-	if (p->awaiting_id || nb_upstream < 0) {
-		return; /* already pending, or no parent to ask */
-	}
-	p->pending_hello = *hello;
-	p->awaiting_id = true;
-
-	struct remappr_route_update req = {
-		.kind = REMAPPR_ROUTE_REQUEST,
-		.origin_node_id = NB_MY_NODE_ID,
-		.nonce = (uint8_t)(p - nb_ports),
-	};
-	LOG_INF("%s: requesting short-id for child (nonce %u)", p->name, req.nonce);
-	nb_send_route(&nb_ports[nb_upstream], &req);
-}
-
-/* Handle a ROUTE_UPDATE (runs regardless of port direction; consumes the frame).
- * REQUEST flows up to the main, which allocates and floods a GRANT back down;
- * the requesting relay matches the grant by origin + nonce and resumes the join. */
-static void nb_handle_route(struct nb_port *p, const uint8_t *payload,
-			    uint16_t len, uint32_t now)
-{
-	struct remappr_route_update r;
-
-	if (remappr_route_decode(payload, len, &r) != REMAPPR_NP_OK) {
-		return;
-	}
-
-	if (r.kind == REMAPPR_ROUTE_REQUEST) {
-		if (nb_role_is_main()) {
-			struct remappr_route_update g = {
-				.kind = REMAPPR_ROUTE_GRANT,
-				.origin_node_id = r.origin_node_id,
-				.nonce = r.nonce,
-				.short_id = nb_alloc_short_id(),
-			};
-			LOG_INF("main: granting short-id %u to node %u (nonce %u)",
-				g.short_id, g.origin_node_id, g.nonce);
-			for (int i = 0; i < NB_PORT_COUNT; i++) {
-				if (nb_ports[i].dir == NB_DOWNSTREAM) {
-					nb_send_route(&nb_ports[i], &g);
-				}
-			}
-		} else if (nb_upstream >= 0) {
-			nb_send_route(&nb_ports[nb_upstream], &r); /* relay up */
-		}
-		return;
-	}
-
-	/* GRANT. */
-	if (r.origin_node_id == NB_MY_NODE_ID) {
-		if (r.nonce < NB_PORT_COUNT) {
-			struct nb_port *cp = &nb_ports[r.nonce];
-
-			if (cp->awaiting_id) {
-				cp->join_cfg.assign_short_id = r.short_id;
-				cp->awaiting_id = false;
-				nb_run_actions(cp, remappr_join_hello(&cp->join,
-						&cp->pending_hello, now), now);
-			}
-		}
-		return;
-	}
-
-	/* Not ours — flood it on, away from the ingress port. */
-	for (int i = 0; i < NB_PORT_COUNT; i++) {
-		if (&nb_ports[i] != p) {
-			nb_send_route(&nb_ports[i], &r);
-		}
-	}
-}
-
-static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
-			      const uint8_t *payload, uint32_t now)
-{
-	LOG_DBG("%s: rx CONTROL type=0x%02x len=%u src=%u state=%d", p->name,
-		h->type, h->len, h->src, p->join.state);
-
-	if (h->type == REMAPPR_PKT_ROUTE_UPDATE) {
-		nb_handle_route(p, payload, h->len, now);
-		return;
-	}
-
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
-	/* Drive the election FSM on election packets, then let them flood on
-	 * (handled below) so beacons/offers reach the rest of the tree. */
-	if (h->type == REMAPPR_PKT_ELECTION_OFFER ||
-	    h->type == REMAPPR_PKT_ROLE_ANNOUNCE ||
-	    h->type == REMAPPR_PKT_MAIN_HANDOVER) {
-		nb_handle_election(h, payload, now);
-	}
-#endif
-
-	/* Role is per-PORT, not per-node: a downstream port faces children, so it
-	 * runs the parent side of the join (assign short-id, serve time-sync +
-	 * config); an upstream port faces the parent, so it runs the child side.
-	 * The cluster main has no live upstream; a relay runs both — parent on its
-	 * downstream link, child on its upstream link (multi-hop join, §12). */
-	if (p->dir == NB_DOWNSTREAM) {
-		switch (h->type) {
-		case REMAPPR_PKT_HELLO: {
-			struct remappr_hello remote;
-
-			if (remappr_hello_decode(payload, h->len, &remote) !=
-			    REMAPPR_NP_OK) {
-				return;
-			}
-			/* Short-IDs are minted by the main so they are globally
-			 * unique (§12). The main allocates one now; a relay defers
-			 * the join and asks the main for an id first. */
-			if (nb_role_is_main()) {
-				p->join_cfg.assign_short_id = nb_alloc_short_id();
-				nb_run_actions(p, remappr_join_hello(&p->join,
-						&remote, now), now);
-			} else {
-				nb_route_request_id(p, &remote);
-			}
-			return;
-		}
-		case REMAPPR_PKT_TIME_SYNC: {
-			/* §23: answer the child's SYNC_REQ with a stamped SYNC_RESP.
-			 * t2 is the receive stamp; t3 is taken inside nb_send_sync_resp
-			 * just before transmit. Sending the RESP completes our part of
-			 * the exchange, so advance the join FSM. */
-			struct remappr_sync_req req;
-
-			if (h->len != REMAPPR_SYNC_REQ_WIRE ||
-			    remappr_sync_req_decode(payload, h->len, &req) !=
-			    REMAPPR_NP_OK) {
-				return; /* not a REQ (e.g. a stray RESP) — ignore */
-			}
-			nb_send_sync_resp(p, req.t1, nb_ts_now());
-			nb_run_actions(p, remappr_join_time_synced(&p->join, now),
-				       now);
-			return;
-		}
-		case REMAPPR_PKT_HEARTBEAT:
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-			/* §19: the child advertises its config (version, crc32). Its
-			 * crc is the join compare key. While the child is pulling
-			 * (state CONFIG_SYNC) a matching crc means it has caught up. */
-			if (h->len >= 8) {
-				uint32_t child_crc = (uint32_t)payload[4] |
-						     ((uint32_t)payload[5] << 8) |
-						     ((uint32_t)payload[6] << 16) |
-						     ((uint32_t)payload[7] << 24);
-
-				if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK) {
-					nb_run_actions(p, remappr_join_config_hash(
-						&p->join, child_crc, now), now);
-				} else if (p->join.state == REMAPPR_JOIN_CONFIG_SYNC &&
-					   child_crc == nb_cfg_crc) {
-					nb_run_actions(p, remappr_join_config_synced(
-						&p->join, now), now);
-				}
-			}
-#else
-			if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK &&
-			    h->len >= 4) {
-				uint32_t hash = (uint32_t)payload[0] |
-						((uint32_t)payload[1] << 8) |
-						((uint32_t)payload[2] << 16) |
-						((uint32_t)payload[3] << 24);
-				nb_run_actions(p, remappr_join_config_hash(
-						&p->join, hash, now), now);
-			}
-#endif
-			return;
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-		case REMAPPR_PKT_CONFIG_SYNC:
-			/* Source side: answer a child's pull REQ (10-byte payload). */
-			if (h->len == REMAPPR_CFGSYNC_REQ_WIRE) {
-				nb_cfg_serve_req(p, payload, h->len);
-			}
-			return;
-#endif
-		default:
-			break;
-		}
-	} else { /* child side */
-		switch (h->type) {
-		case REMAPPR_PKT_HELLO: {
-			struct remappr_hello remote;
-
-			if (remappr_hello_decode(payload, h->len, &remote) !=
-			    REMAPPR_NP_OK) {
-				return;
-			}
-			if (remappr_proto_negotiate(REMAPPR_NODE_PROTO_VERSION,
-						    REMAPPR_NODE_PROTO_VERSION,
-						    remote.proto_min,
-						    remote.proto_max) < 0) {
-				LOG_ERR("%s: no common version with main (§36)",
-					p->name);
-				return;
-			}
-			nb_send_hello(p); /* reply with ours */
-			p->child = NB_CHILD_HELLO_SENT;
-			return;
-		}
-		case REMAPPR_PKT_NODE_INFO:
-			if (h->len >= 2) {
-				p->my_short_id = (uint16_t)payload[0] |
-						 ((uint16_t)payload[1] << 8);
-				p->child = NB_CHILD_ASSIGNED;
-				LOG_INF("%s: assigned short-id %u", p->name,
-					p->my_short_id);
-				/* §23: kick off the two-way time-sync exchange. */
-				nb_send_sync_req(p);
-			}
-			return;
-		case REMAPPR_PKT_TIME_SYNC: {
-			/* §23: a SYNC_RESP for our outstanding SYNC_REQ. Stamp t4,
-			 * fold the offset/delay sample, and chain to the parent's
-			 * root offset. Completing this marks us operational. */
-			struct remappr_sync_resp resp;
-			struct remappr_sync_sample sample;
-			uint32_t t4 = nb_ts_now();
-
-			if (h->len != REMAPPR_SYNC_RESP_WIRE || !p->sync_pending ||
-			    remappr_sync_resp_decode(payload, h->len, &resp) !=
-			    REMAPPR_NP_OK || resp.t1 != p->sync_t1) {
-				return; /* not our RESP — ignore (stale/duplicate) */
-			}
-			p->sync_pending = false;
-			if (remappr_timesync_compute(resp.t1, resp.t2, resp.t3, t4,
-						     &sample) == REMAPPR_NP_OK) {
-				remappr_timesync_update(&p->ts, &sample,
-							resp.parent_root_offset);
-			}
-			if (p->child >= NB_CHILD_ASSIGNED) {
-				p->child = NB_CHILD_READY;
-				p->ready = true;
-				LOG_INF("%s: child READY (offset %d us, root %d us)",
-					p->name, p->ts.offset_to_parent,
-					p->ts.root_offset);
-			}
-			return;
-		}
-		case REMAPPR_PKT_HEARTBEAT:
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-			/* §19: the parent advertises its config (version, crc32). If
-			 * we are behind, pull it. */
-			if (h->len >= 8 && p->child >= NB_CHILD_ASSIGNED) {
-				uint32_t pv = (uint32_t)payload[0] |
-					      ((uint32_t)payload[1] << 8) |
-					      ((uint32_t)payload[2] << 16) |
-					      ((uint32_t)payload[3] << 24);
-				uint32_t pc = (uint32_t)payload[4] |
-					      ((uint32_t)payload[5] << 8) |
-					      ((uint32_t)payload[6] << 16) |
-					      ((uint32_t)payload[7] << 24);
-
-				nb_cfg_on_parent_ident(p, pv, pc);
-			}
-#endif
-			return; /* liveness only — last_rx already refreshed */
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-		case REMAPPR_PKT_CONFIG_SYNC:
-			/* Puller side: a CHUNK (18+-byte payload) of the parent's blob. */
-			if (h->len >= REMAPPR_CFGSYNC_CHUNK_WIRE_MIN) {
-				nb_cfg_on_chunk(p, payload, h->len);
-			}
-			return;
-#endif
-		default:
-			break;
-		}
-	}
-
-	/* Not consumed above: apply the generic forwarding verdict (§11). */
-	enum remappr_fwd fwd = remappr_forward_control(h, NB_MY_NODE_ID);
-
-	/* §7 downstream plane: a verb addressed to us (CONSUME) or broadcast
-	 * (FLOOD) is applied locally via the control sink. A FLOOD still floods on
-	 * below so the rest of the subtree applies it too. */
-	if (fwd == REMAPPR_FWD_CONSUME || fwd == REMAPPR_FWD_FLOOD) {
-		nb_dispatch_control(h, h->len ? payload : NULL);
-	}
-
-	if (fwd == REMAPPR_FWD_FORWARD || fwd == REMAPPR_FWD_FLOOD) {
-		uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
-		int n = remappr_ctrl_frame(h, h->len ? payload : NULL,
-					   frame, sizeof(frame));
-
-		if (n > 0) {
-			for (int i = 0; i < NB_PORT_COUNT; i++) {
-				struct nb_port *q = &nb_ports[i];
-
-				if (q == p) {
-					continue; /* never echo to ingress */
-				}
-				if (fwd == REMAPPR_FWD_FORWARD &&
-				    q->dir != NB_UPSTREAM) {
-					continue; /* unicast: toward parent */
-				}
-				nb_enqueue(q, frame, (uint16_t)n,
-					   REMAPPR_TX_CONTROL);
-			}
-		}
-	}
-}
-
-static void nb_process_frame(struct nb_port *p, const uint8_t *frame, size_t len,
-			     uint32_t now)
-{
-	uint8_t dec[REMAPPR_CTRL_RECORD_MAX];
-	int dl = remappr_cobs_decode(frame, len, dec, sizeof(dec));
-
-	if (dl < 0) {
-		LOG_DBG("%s: bad COBS frame (%d)", p->name, dl);
-		return;
-	}
-
-	p->last_rx_ms = now;
-
-	if (dl == REMAPPR_INPUT_EVENT_LEN + 1) {
-		/* Fast path: already decoded — verify CRC-8 and decode in place. */
-		struct remappr_input_event ev;
-
-		if (remappr_crc8_ccitt(dec, REMAPPR_INPUT_EVENT_LEN) !=
-		    dec[REMAPPR_INPUT_EVENT_LEN]) {
-			LOG_DBG("%s: input CRC fail", p->name);
-			return;
-		}
-		if (remappr_input_event_decode(dec, &ev) == REMAPPR_NP_OK) {
-			nb_handle_input(p, &ev);
-		}
-	} else {
-		struct remappr_ctrl_header h;
-		const uint8_t *payload;
-		uint8_t scratch[REMAPPR_CTRL_RECORD_MAX];
-
-		if (remappr_ctrl_deframe(frame, len, scratch, sizeof(scratch),
-					 &h, &payload) == REMAPPR_NP_OK) {
-			nb_handle_control(p, &h, payload, now);
-		} else {
-			LOG_DBG("%s: control deframe fail", p->name);
-		}
-	}
-}
-
-static void nb_drain_rx(struct nb_port *p, uint32_t now)
-{
-	uint8_t b;
-
-	while (ring_buf_get(&p->rx_rb, &b, 1) == 1) {
-		if (b == REMAPPR_FRAME_DELIMITER) {
-			if (p->rx_len > 0 && !p->rx_ovf) {
-				nb_process_frame(p, p->rx_acc, p->rx_len, now);
-			}
-			p->rx_len = 0;
-			p->rx_ovf = false;
-		} else if (p->rx_len < sizeof(p->rx_acc)) {
-			p->rx_acc[p->rx_len++] = b;
-		} else {
-			p->rx_ovf = true; /* oversize — drop to next delimiter */
-		}
-	}
-}
+/* The ingress packet pipeline (nb_handle_input, the §12 short-id routing
+ * nb_send_route / nb_route_request_id / nb_handle_route, nb_handle_control,
+ * nb_process_frame and nb_drain_rx) lives in node_bus_rx.c. */
 
 /* ---- presence + liveness ------------------------------------------------- */
 
-static bool nb_detect_level(struct nb_port *p)
+bool nb_detect_level(struct nb_port *p)
 {
 	if (p->detect.port != NULL) {
 		int v = gpio_pin_get_dt(&p->detect);
@@ -1313,38 +568,6 @@ static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
 		break;
 	}
 }
-
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
-/* Drive the per-node election each tick: track link presence for the candidacy
- * hysteresis, kick off the campaign once stable, and advance the FSM clock
- * (T_elect, beacon/heartbeat, failover). */
-static void nb_service_election(uint32_t now)
-{
-	bool present = false;
-
-	for (int i = 0; i < NB_PORT_COUNT; i++) {
-		if (nb_detect_level(&nb_ports[i])) {
-			present = true;
-			break;
-		}
-	}
-
-	if (present && !nb_elect_link_seen) {
-		remappr_election_link_up(&nb_elect, now);
-		nb_elect_link_seen = true;
-	} else if (!present && nb_elect_link_seen) {
-		remappr_election_link_down(&nb_elect, now);
-		nb_elect_link_seen = false;
-	}
-
-	if (remappr_election_state_get(&nb_elect) == REMAPPR_ELECT_IDLE &&
-	    remappr_election_can_campaign(&nb_elect, now)) {
-		nb_run_elect_actions(remappr_election_start(&nb_elect, now), now);
-	}
-
-	nb_run_elect_actions(remappr_election_tick(&nb_elect, now), now);
-}
-#endif
 
 /* ---- thread -------------------------------------------------------------- */
 

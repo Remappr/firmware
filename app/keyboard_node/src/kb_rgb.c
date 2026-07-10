@@ -1,0 +1,65 @@
+/*
+ * Remappr keyboard_node — per-key RGB map decode + apply.
+ *
+ * Split from main.c (see kb_internal.h). Owns the per-key color map decoded from
+ * the active config blob's TBL_RGB (§7/M12.5): rgb_apply_blob() hands a freshly
+ * committed blob's colors to the LED service, rgb_apply_from_store() re-applies
+ * whatever the active stored blob carries, and rgb_last_layer tracks the engine's
+ * active layer so the run loop / boot seed only re-render on a layer change. The
+ * effect-driven lighting sink (engine_lighting_action) stays with the behavior
+ * sinks; this is just the config-blob -> per-key-map path.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include "kb_internal.h"
+
+#if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR) && \
+	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && defined(CONFIG_REMAPPR_RGB_LED)
+
+#include <remappr/config_store.h>
+#include <remappr/config_blob.h>
+#include <remappr/rgb_led.h>
+
+LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
+
+/* Per-key RGB map decoded from the active config blob's TBL_RGB (§7/M12.5).
+ * Colors are local to this node — no flood — so the LED service just renders
+ * them for the engine's active layer. */
+static struct remappr_rgb         rgb_colors[KB_CFG_CELLS_CAP];
+static struct remappr_rgb_keymap  rgb_map;
+uint8_t                           rgb_last_layer;
+
+void rgb_apply_blob(const uint8_t *blob, size_t len)
+{
+	if (remappr_config_decode_rgb(blob, len, rgb_colors,
+				      ARRAY_SIZE(rgb_colors), &rgb_map) ==
+		    REMAPPR_CONFIG_OK &&
+	    rgb_map.colors != NULL) {
+		remappr_rgb_led_set_keymap(&rgb_map);
+		LOG_INF("Per-key RGB map active (%u layers x %u keys)",
+			rgb_map.num_layers, rgb_map.num_positions);
+	} else {
+		/* No per-key table (or decode failed): fall back to effects. */
+		remappr_rgb_led_set_keymap(NULL);
+	}
+}
+
+/* Apply whatever per-key map the currently-active stored blob carries. */
+void rgb_apply_from_store(void)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	if (remappr_config_store_active(&cfg_store, &buf, &len) ==
+	    REMAPPR_STORE_OK) {
+		rgb_apply_blob(buf, len);
+	} else {
+		remappr_rgb_led_set_keymap(NULL);
+	}
+}
+
+#endif /* HID && BEHAVIOR && CONFIG_STORE_FLASH && RGB_LED */

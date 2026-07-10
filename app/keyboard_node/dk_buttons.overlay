@@ -1,0 +1,80 @@
+/*
+ * keyboard_node bench overlay — nRF52840 DK with NO wired matrix, driving the
+ * engine from the four onboard user buttons (Button 1..4 = sw0..sw3 ->
+ * INPUT_KEY_0..3). A "buttons-only" node (keymap with no `scan` matrix, all
+ * positions are extra-input-codes), used to prove the nRF input + USB-HID path
+ * and read the §G3 engine cycle probe on real nRF silicon without a soldered
+ * matrix. Apply explicitly:
+ *
+ *   west build -b nrf52840dk/nrf52840 app/keyboard_node \
+ *     -- -DEXTRA_DTC_OVERLAY_FILE=dk_buttons.overlay \
+ *        -DCONFIG_REMAPPR_BEHAVIOR_PROFILE=y
+ *
+ * Layout (4 buttons): A  B  C  [momentary layer 1].
+ * Layer 1 (hold Button 4): macro "hi", mod-tap (Shift/D), tap-dance (C/X) — so
+ * the tap-hold / tap-dance hot path G3 measures is actually exercised.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h>
+#include <remappr/keymap-tokens.dtsi>
+#include <remappr/behavior-tokens.dtsi>
+
+/ {
+	remappr_keymap: remappr-keymap {
+		compatible = "remappr,keymap";
+		columns = <4>;
+		max-layers = <2>;
+		/* Four onboard buttons, no matrix: every position is an off-matrix
+		 * INPUT_KEY_* in order (keymap-dsl §7). The DK board DTS maps
+		 * button0..3 -> INPUT_KEY_0..3. */
+		extra-input-codes = <INPUT_KEY_0 INPUT_KEY_1 INPUT_KEY_2 INPUT_KEY_3>;
+		placement = <
+			KEY() KEY() KEY() KEY()
+		>;
+
+		layer_0 {
+			compatible = "remappr,keymap-layer";
+			index = <0>;
+			actions = <
+				&key RK_A &key RK_B &key RK_C &momentary 1
+			>;
+		};
+
+		layer_1: layer_1 {
+			compatible = "remappr,keymap-layer";
+			index = <1>;
+			actions = <
+				&macro_hi
+				&modtap_fast RK_LSHIFT RK_D
+				&multitap_cx
+				&pass
+			>;
+		};
+	};
+
+	/* Composite + tuned action nodes referenced by layer_1. */
+	macro_hi: macro_hi {
+		compatible = "remappr,macro";
+		#action-cells = <0>;
+		bh-type = <RBH_MACRO>;
+		steps = <&key RK_H &key RK_I>;        /* types "hi" */
+	};
+	multitap_cx: multitap_cx {
+		compatible = "remappr,multitap";
+		#action-cells = <0>;
+		bh-type = <RBH_TAP_DANCE>;
+		term-ms = <130>;
+		steps = <&key RK_C>, <&key RK_X>;     /* 1 tap = C, 2 taps = X */
+	};
+	modtap_fast: modtap_fast {
+		compatible = "remappr,action-2";
+		#action-cells = <2>;
+		bh-type = <RBH_MOD_TAP>;
+		term-ms = <150>;
+		flavor = "hold-preferred";
+	};
+};

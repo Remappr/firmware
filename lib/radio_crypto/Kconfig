@@ -5,6 +5,7 @@ config REMAPPR_RADIO_CRYPTO
 	bool "Remappr 2.4 GHz pairing + session crypto"
 	depends on REMAPPR
 	depends on REMAPPR_RADIO_PROTO
+	select REMAPPR_CRYPTO_CORE
 	help
 	  PSA-Crypto-backed §17 layer for the proprietary 2.4 GHz transport:
 	  X25519 ECDH + HKDF-SHA256 pairing to a long-term key, per-boot

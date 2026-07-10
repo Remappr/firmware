@@ -1,0 +1,13 @@
+# Remappr devicetree-backed board capabilities (architecture plan §4).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CAPABILITIES_DT
+	bool "Devicetree-backed board capabilities"
+	depends on REMAPPR
+	select REMAPPR_CAPABILITIES
+	help
+	  Resolve this board's physical capabilities from its
+	  remappr,capabilities devicetree node (plus a few capabilities inferred
+	  from the rest of the devicetree) into remappr_board_caps(). Enabled by
+	  the unified boot path (role manager); off by default so existing apps
+	  are unaffected.

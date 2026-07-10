@@ -13,6 +13,7 @@
 #include <remappr/usbd.h>
 
 #include <remappr/hid_mouse.h>
+#include <remappr/hid_report_desc.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
@@ -26,42 +27,7 @@ LOG_MODULE_DECLARE(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 /* Mouse: [buttons u8 | dx i16 | dy i16 | wheel i8 | pan i8] = 7 bytes,
  * matching the §15 radio mouse payload field-for-field (and the dongle's mouse
  * descriptor — a relayed report replays unchanged). */
-static const uint8_t mouse_report_desc[] = {
-	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-	HID_USAGE(HID_USAGE_GEN_DESKTOP_MOUSE),
-	HID_COLLECTION(HID_COLLECTION_APPLICATION),
-		HID_USAGE(HID_USAGE_GEN_DESKTOP_POINTER),
-		HID_COLLECTION(HID_COLLECTION_PHYSICAL),
-			HID_USAGE_PAGE(HID_USAGE_GEN_BUTTON),
-			HID_USAGE_MIN8(0x01),
-			HID_USAGE_MAX8(0x08),
-			HID_LOGICAL_MIN8(0),
-			HID_LOGICAL_MAX8(1),
-			HID_REPORT_SIZE(1),
-			HID_REPORT_COUNT(8),
-			HID_INPUT(0x02), /* Data,Var,Abs */
-			HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_X),
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_Y),
-			HID_LOGICAL_MIN16(0x01, 0x80), /* -32767 */
-			HID_LOGICAL_MAX16(0xFF, 0x7F), /*  32767 */
-			HID_REPORT_SIZE(16),
-			HID_REPORT_COUNT(2),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-			HID_USAGE(HID_USAGE_GEN_DESKTOP_WHEEL),
-			HID_LOGICAL_MIN8(-127),
-			HID_LOGICAL_MAX8(127),
-			HID_REPORT_SIZE(8),
-			HID_REPORT_COUNT(1),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-			HID_USAGE_PAGE(0x0C), /* Consumer */
-			HID_USAGE16(0x0238), /* AC Pan */
-			HID_REPORT_SIZE(8),
-			HID_REPORT_COUNT(1),
-			HID_INPUT(0x06), /* Data,Var,Rel */
-		HID_END_COLLECTION,
-	HID_END_COLLECTION,
-};
+static const uint8_t mouse_report_desc[] = {REMAPPR_HID_MOUSE_REPORT_DESC};
 
 UDC_STATIC_BUF_DEFINE(report_buf, REMAPPR_RADIO_MOUSE_PAYLOAD);
 

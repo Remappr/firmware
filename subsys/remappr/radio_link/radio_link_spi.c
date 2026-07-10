@@ -2,7 +2,7 @@
  * Remappr radio_link service — SPI backend (plan §13/§14, M7.5b): the split-tier
  * glue that drives the radio coprocessor over the framed SPI link v2.
  *
- * Unlike the LOCAL backend (backend_local.c), the device link core does NOT run
+ * Unlike the LOCAL backend (phy_esb_dev.c), the device link core does NOT run
  * here. On the split tier the coprocessor owns the whole radio_link core, the
  * §17 crypto and the bonds (§13); this file is a thin shim that implements the
  * same remappr/radio.h output API by translating it into high-level SPI link
@@ -16,7 +16,7 @@
  * the stored LTK after any reset, so a RESET_NOTIFY here just re-issues
  * SET_MODE_2G4 + SESSION_RESUME and the link returns within a few ms (§14).
  *
- * SPI transfer sizing is a bring-up compromise (like backend_local's PRX/PTX
+ * SPI transfer sizing is a bring-up compromise (like phy_esb_dev's PRX/PTX
  * flip): every transfer is a fixed REMAPPR_SPI_LINK_FRAME_MAX block, NOP-padded.
  * It wastes bus bytes but needs no length pre-exchange; revisit at the bench.
  *
@@ -44,8 +44,38 @@ BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
 
 #define SPI_OP (SPI_WORD_SET(8) | SPI_TRANSFER_MSB | SPI_OP_MODE_MASTER)
 
+/* Inter-frame spacing for a burst of CTRL SEND_CTRL transactions (a §9.2 reply
+ * FRAG chain), so the peripheral-side SPIS re-arms before the next master
+ * transaction and no fragment is lost (see remappr_radio_send_ctrl_reply). */
+/* Interim mitigation for the coprocessor's one-transceive-per-master-transaction
+ * SPIS (the §16 bring-up compromise): the peripheral is deaf between a completed
+ * transceive and the next arm, and its arm can be delayed by a radio-thread TX
+ * (~1-5 ms). At 300 us the master out-ran the arm and dropped a middle SEND_CTRL
+ * of a §9.2 reply chain — the coprocessor then sealed+TXed a SHORTER but
+ * counter-consecutive chain, so the dongle accepted it with no replay gap and the
+ * host saw a truncated read (HW: ~50% of relayed get-layout at 300 us; ~14% at
+ * 3 ms; ~6% at 10 ms — dongle GET_DIAG confirmed the frags never reach it, not a
+ * dongle-side loss). 3 ms trades a little reply latency (a multi-frame reply is
+ * essentially just GET_KEY_LAYOUT) for far fewer drops; the host FRAG retry covers
+ * the rest. The real fix is coprocessor-side (keep the SPIS always armed /
+ * decouple RX from handle_rx), pending bench J-Link. */
+#define REMAPPR_RADIO_SPI_CTRL_PACING_US 3000
+
+/* If the CTRL send window is momentarily empty — a burst of reply fragments
+ * (several rapid relayed reads) outran the coprocessor's periodic credit refill
+ * — wait for the next refill rather than returning -EAGAIN. -EAGAIN makes
+ * control_frag_send abort the FRAG chain mid-reply, dropping the remaining
+ * fragments and truncating the relayed read. Bounded so a genuinely dead link
+ * still fails (host retries) instead of hanging; each poll re-checks the mirror
+ * the SPI RX thread refreshes from the coprocessor's CREDITS frame. */
+#define REMAPPR_RADIO_SPI_CTRL_CREDIT_WAIT_US 150000
+#define REMAPPR_RADIO_SPI_CTRL_CREDIT_POLL_US 2000
+
+/* No trailing delay arg: that macro parameter is deprecated. Zephyr reads any
+ * CS setup/hold delay from the DT node's spi-cs-*-delay-ns props, defaulting to
+ * 0 — identical to the old explicit 0, which no overlay overrode. */
 static const struct spi_dt_spec spi_bus =
-	SPI_DT_SPEC_GET(SPI_LINK_NODE, SPI_OP, 0);
+	SPI_DT_SPEC_GET(SPI_LINK_NODE, SPI_OP);
 static const struct gpio_dt_spec data_ready =
 	GPIO_DT_SPEC_GET(SPI_LINK_NODE, data_ready_gpios);
 static const struct gpio_dt_spec reset_line =
@@ -66,6 +96,17 @@ static struct gpio_callback data_ready_cb;
 
 /* Keyboard state, single-writer like hid/ble (caller thread owns it). */
 static struct remappr_kbd_state kbd_state;
+
+/* Inbound §6 control requests the coprocessor relayed off the radio session (an
+ * RX_FRAME carrying a REPORT_CTRL body): staged here for control_poll() to drain
+ * via remappr_radio_poll_ctrl(). Mirrors the LOCAL backend's ctrl_rx_q — the
+ * coprocessor opened the frame, the main MCU dispatches it and seals the reply
+ * back through remappr_radio_send_ctrl_reply(). */
+struct spi_ctrl_rx {
+	uint8_t len;
+	uint8_t data[REMAPPR_RADIO_CTRL_MAX];
+};
+K_MSGQ_DEFINE(ctrl_rx_q, sizeof(struct spi_ctrl_rx), 4, 4);
 
 /* ---- SPI transfer primitives ------------------------------------------------- */
 
@@ -112,6 +153,19 @@ static int send_locked(uint8_t type, uint8_t flags, const uint8_t *pl, size_t le
 	err = spi_send(type, flags, pl, len);
 	k_mutex_unlock(&bus_lock);
 	return err;
+}
+
+/* Re-issue the §14 mode-select + version handshake. Idempotent: the
+ * coprocessor's VERSION reply sets link_negotiated from the rx thread. Used by
+ * both the initial bring-up burst and the rx-thread retry. */
+static void send_mode_version(void)
+{
+	const uint8_t mode = REMAPPR_SPI_LINK_MODE_2G4;
+	const uint8_t vpl[4] = {REMAPPR_SPI_LINK_VERSION_MIN,
+				REMAPPR_SPI_LINK_VERSION_MAX, 0, 0};
+
+	(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0, &mode, 1);
+	(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
 }
 
 /* ---- uplink input path (remappr/radio.h) ------------------------------------- */
@@ -212,9 +266,91 @@ int remappr_radio_pair(bool arm)
 				: REMAPPR_SPI_LINK_PAIR_STOP, 0, NULL, 0);
 }
 
+int remappr_radio_unpair(void)
+{
+	/* The bond lives on the coprocessor (§14); relay the forget-and-re-arm
+	 * command over SPI link v2. The coprocessor runs the unpair locally. */
+	return send_locked(REMAPPR_SPI_LINK_UNPAIR, 0, NULL, 0);
+}
+
+/* ---- control relay bridge (RUCP §6, split tier) -----------------------------
+ * On this tier the coprocessor owns the link session, so it seals/opens the
+ * CTRL frames. Both legs use the same payload convention as SEND_INPUT —
+ * payload[0] = report type (REPORT_CTRL), payload[1..] = the frame body:
+ *
+ *   inbound  a relayed request the coprocessor decrypted and surfaced as an
+ *            RX_FRAME (handle_frame) is staged in ctrl_rx_q; poll drains it.
+ *   reply    the dispatcher's 0xE2 response ships to the coprocessor as a
+ *            SEND_CTRL verb, which reseals + stages it back to the dongle.
+ */
+int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap)
+{
+	struct spi_ctrl_rx c;
+
+	if (buf == NULL || k_msgq_get(&ctrl_rx_q, &c, K_NO_WAIT) != 0) {
+		return 0;
+	}
+	if (c.len > cap) {
+		return -ENOMEM;
+	}
+	memcpy(buf, c.data, c.len);
+	return c.len;
+}
+
+int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
+{
+	uint8_t pl[1 + REMAPPR_RADIO_CTRL_MAX];
+	int err;
+
+	if (frame == NULL || len == 0U || len > REMAPPR_RADIO_CTRL_MAX) {
+		return -EINVAL;
+	}
+	pl[0] = REMAPPR_RADIO_REPORT_CTRL;
+	memcpy(&pl[1], frame, len);
+
+	/* CTRL is never silently dropped (§14): without credit, wait for the
+	 * coprocessor's next refill rather than aborting the reply FRAG chain. */
+	int waited_us = 0;
+
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	while (!remappr_spi_link_credits_take(&credits,
+					      REMAPPR_SPI_LINK_CLASS_CTRL)) {
+		k_mutex_unlock(&bus_lock);
+		if (waited_us >= REMAPPR_RADIO_SPI_CTRL_CREDIT_WAIT_US) {
+			return -EAGAIN; /* link stalled — let the host retry */
+		}
+		k_usleep(REMAPPR_RADIO_SPI_CTRL_CREDIT_POLL_US);
+		waited_us += REMAPPR_RADIO_SPI_CTRL_CREDIT_POLL_US;
+		k_mutex_lock(&bus_lock, K_FOREVER);
+	}
+	err = spi_send(REMAPPR_SPI_LINK_SEND_CTRL, 0, pl, 1 + len);
+	k_mutex_unlock(&bus_lock);
+
+	/* Pace consecutive CTRL frames. A §9.2 reply FRAG chain (e.g. GET_KEY_LAYOUT)
+	 * is emitted as several back-to-back SEND_CTRL transactions, but the
+	 * coprocessor's SPIS arms exactly one transceive per master transaction (the
+	 * bring-up transport compromise, §16). With no gap the master can clock the
+	 * next frame before the peripheral has re-armed, and that frame is lost — a
+	 * truncated relayed reply. A short spacing lets the coprocessor re-arm between
+	 * fragments; CTRL traffic is rare, so the added latency is invisible. */
+	if (err == 0) {
+		k_usleep(REMAPPR_RADIO_SPI_CTRL_PACING_US);
+	}
+	return err;
+}
+
 bool remappr_radio_ready(void)
 {
 	return atomic_get(&link_ready) != 0;
+}
+
+uint16_t remappr_radio_self_short_id(void)
+{
+	/* Split tier (§14): the coprocessor owns the bond and link identity;
+	 * the current SPI link v2 protocol exposes no verb to read it back, so
+	 * the main MCU cannot learn its own short-id. Report 0 (unassigned).
+	 * If a future link-v2 verb surfaces it, cache + return it here. */
+	return 0U;
 }
 
 /* ---- downlink dispatch (coprocessor -> main) --------------------------------- */
@@ -283,7 +419,28 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 	case REMAPPR_SPI_LINK_ERROR:
 		LOG_ERR("Coprocessor error %u", f->len ? f->payload[0] : 0);
 		break;
-	case REMAPPR_SPI_LINK_RX_FRAME:
+	case REMAPPR_SPI_LINK_RX_FRAME: {
+		/* A §6 control request the coprocessor decrypted off the radio
+		 * session and relayed up (payload[0] = REPORT_CTRL, payload[1..] =
+		 * the plaintext 0xE2 frame). Stage it for control_poll() to dispatch;
+		 * the sealed reply returns via remappr_radio_send_ctrl_reply(). */
+		struct spi_ctrl_rx c;
+
+		if (f->len < 2 || f->payload[0] != REMAPPR_RADIO_REPORT_CTRL) {
+			LOG_DBG("RX_FRAME without a CTRL body (len %u)", f->len);
+			break;
+		}
+		c.len = (uint8_t)(f->len - 1);
+		if (c.len > sizeof(c.data)) {
+			LOG_WRN("Relayed CTRL frame too large (%u B)", c.len);
+			break;
+		}
+		memcpy(c.data, &f->payload[1], c.len);
+		if (k_msgq_put(&ctrl_rx_q, &c, K_NO_WAIT) != 0) {
+			LOG_WRN("Control RX queue full, relayed frame dropped");
+		}
+		break;
+	}
 	case REMAPPR_SPI_LINK_RSSI_UPDATE:
 	case REMAPPR_SPI_LINK_CHANNEL_STATS:
 	case REMAPPR_SPI_LINK_DONGLE_CONN:
@@ -313,9 +470,15 @@ static void rx_thread_fn(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 
 	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	uint32_t idle_polls = 0; /* consecutive idle timeouts, for handshake retry */
 
 	while (true) {
-		k_sem_take(&data_ready_sem, K_FOREVER);
+		/* Wait for the edge ISR for low latency, but time out and re-poll
+		 * the level so we still service the line if its rising edge was
+		 * missed — e.g. the coprocessor already had DATA_READY asserted
+		 * before we armed the interrupt (no reset sync), which otherwise
+		 * wedges the whole reply path on an edge that never comes. */
+		int got = k_sem_take(&data_ready_sem, K_MSEC(20));
 
 		/* Drain every frame the coprocessor has staged while the line
 		 * stays asserted. */
@@ -337,6 +500,18 @@ static void rx_thread_fn(void *a, void *b, void *c)
 				break; /* nothing staged after all */
 			}
 			handle_frame(&f);
+		}
+
+		/* Keep nudging the version handshake until the coprocessor answers.
+		 * The init burst gives up after ~1 s, but the coprocessor can take
+		 * several seconds to boot and cold-sync to the dongle after we pulse
+		 * its reset; without this the link stayed down until the coprocessor
+		 * happened to speak first (~48 s observed on the bench). Re-send on
+		 * idle timeouts at a ~240 ms cadence while still unnegotiated. */
+		if (atomic_get(&link_negotiated)) {
+			idle_polls = 0;
+		} else if (got != 0 && (++idle_polls % 12) == 0) {
+			send_mode_version();
 		}
 	}
 }
@@ -389,21 +564,65 @@ int remappr_radio_init(void)
 			K_NO_WAIT);
 	k_thread_name_set(&rx_thread, "remappr_radio_spi");
 
-	/* Select the 2.4 GHz personality, advertise our version, then ask the
-	 * coprocessor to resume its session (it re-keys from the stored LTK). */
-	{
-		struct remappr_spi_link_version v = {
-			.min = REMAPPR_SPI_LINK_VERSION_MIN,
-			.max = REMAPPR_SPI_LINK_VERSION_MAX,
-		};
-		uint8_t vpl[4] = {v.min, v.max, 0, 0};
-
-		(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0,
-				  (const uint8_t[]){REMAPPR_SPI_LINK_MODE_2G4}, 1);
-		(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
-		(void)send_locked(REMAPPR_SPI_LINK_SESSION_RESUME, 0, NULL, 0);
+	/* Select the 2.4 GHz personality + advertise our version. The coprocessor
+	 * may still be booting when we first reach out, and its SPIS silently drops
+	 * any frame it is not yet armed for, so re-send the mode select + version
+	 * until it answers (its VERSION reply sets link_negotiated from the rx
+	 * thread). This initial fast burst (~1 s at 25 ms) catches a ready
+	 * coprocessor quickly; if it is still booting, the rx thread keeps retrying
+	 * at ~240 ms (see rx_thread_fn), so a slow coprocessor still links up soon
+	 * after it is ready instead of only when it happens to speak first. */
+	for (int i = 0; i < 40 && !atomic_get(&link_negotiated); i++) {
+		send_mode_version();
+		k_msleep(25);
 	}
 
-	LOG_INF("Radio SPI link up (coprocessor split tier)");
+	if (!atomic_get(&link_negotiated)) {
+		LOG_WRN("Coprocessor not ready after the initial handshake burst; the "
+			"rx thread will keep retrying (check SCK/MOSI/CS wiring or "
+			"coprocessor power if the link never connects)");
+		return 0;
+	}
+
+	(void)send_locked(REMAPPR_SPI_LINK_SESSION_RESUME, 0, NULL, 0);
+	LOG_INF("Radio SPI link up (coprocessor split tier, v2 negotiated)");
 	return 0;
 }
+
+/* ---- test seam --------------------------------------------------------------
+ * Compiled ONLY for ztest builds (CONFIG_ZTEST), never shipping firmware: the
+ * downlink dispatch and the link/version/credit state are file-static, so
+ * tests/radio_link_spi reaches them through these thin accessors instead of
+ * spinning up the rx thread + DATA_READY GPIO. handle_frame and the uplink API
+ * (send_input/pair/...) still run verbatim — only the way the test injects a
+ * coprocessor frame and reads back state is synthetic.
+ */
+#if defined(CONFIG_ZTEST)
+/* Bring the bus mutex + credit window to a known empty state between cases
+ * (init normally does this inside remappr_radio_init, which the test skips). */
+void remappr_radio_spi_test_reset(void)
+{
+	k_mutex_init(&bus_lock);
+	remappr_spi_link_credits_init(&credits);
+	k_msgq_purge(&ctrl_rx_q);
+	atomic_set(&link_ready, 0);
+	atomic_set(&link_negotiated, 0);
+	tx_seq = 0;
+}
+
+/* Inject one coprocessor->main frame through the real downlink dispatch. */
+void remappr_radio_spi_test_dispatch(const struct remappr_spi_link_frame *f)
+{
+	handle_frame(f);
+}
+
+bool remappr_radio_spi_test_negotiated(void)
+{
+	return atomic_get(&link_negotiated) != 0;
+}
+
+uint16_t remappr_radio_spi_test_credit(uint8_t cls)
+{
+	return cls < REMAPPR_SPI_LINK_CLASS_COUNT ? credits.avail[cls] : 0U;
+}
+#endif /* CONFIG_ZTEST */

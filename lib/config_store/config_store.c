@@ -9,14 +9,9 @@
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#include <remappr/byte_order.h>
 
 #include <string.h>
-
-static uint32_t rd_u32(const uint8_t *p)
-{
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 /* Read a slot's blob into scratch and validate it. */
 static int load_slot(struct remappr_config_store *s, uint8_t slot,
@@ -141,6 +136,21 @@ int remappr_config_store_stage_write(struct remappr_config_store *s,
 	return REMAPPR_STORE_OK;
 }
 
+int remappr_config_store_staged_header(struct remappr_config_store *s,
+				       uint8_t *out, size_t cap)
+{
+	if (s == NULL || out == NULL || cap == 0) {
+		return REMAPPR_STORE_ERR_STATE;
+	}
+	if (!s->staging || s->stage_off < cap) {
+		return REMAPPR_STORE_ERR_STATE;
+	}
+	if (s->be->read(s->be->ctx, (uint8_t)s->stage_slot, 0, out, cap) != 0) {
+		return REMAPPR_STORE_ERR_IO;
+	}
+	return REMAPPR_STORE_OK;
+}
+
 int remappr_config_store_commit(struct remappr_config_store *s)
 {
 	if (!s->staging) {
@@ -220,4 +230,29 @@ int remappr_config_store_rollback(struct remappr_config_store *s)
 		}
 	}
 	return REMAPPR_STORE_OK;
+}
+
+int remappr_config_store_wipe(struct remappr_config_store *s)
+{
+	int rc = REMAPPR_STORE_OK;
+
+	/* Erase every slot so neither validates at the next boot. Keep going on
+	 * an error so a single bad slot can't strand the other one half-erased;
+	 * report the first failure. */
+	for (uint8_t slot = 0; slot < REMAPPR_CONFIG_SLOTS; slot++) {
+		if (s->be->erase(s->be->ctx, slot) != 0) {
+			rc = REMAPPR_STORE_ERR_IO;
+		}
+	}
+
+	/* Drop to "no active config", matching a fresh remappr_config_store_init()
+	 * over erased flash. The old blob may linger in scratch, but active_slot < 0
+	 * gates remappr_config_store_active() / _has_active() so it is unreachable. */
+	s->active_slot = -1;
+	s->active_version = 0;
+	s->active_len = 0;
+	s->stage_slot = -1;
+	s->stage_off = 0;
+	s->staging = false;
+	return rc;
 }

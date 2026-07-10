@@ -1,0 +1,300 @@
+/*
+ * Remappr keyboard_node app — INTERNAL shared declarations (not a public API).
+ *
+ * The keyboard_node entry point is split across translation units for
+ * navigability (the dongle uses the same idiom: dongle_internal.h). main.c is
+ * the composition root (boot paths + run loop + transport bring-up); the kb_*.c
+ * units own one responsibility each and reach shared state through these
+ * declarations. Every file-scope object is DEFINED in exactly one owning TU and
+ * reached elsewhere via the extern below — never duplicated.
+ *
+ * The DT-derived geometry macros (KB_NUM_POSITIONS, KB_MAX_LAYERS, …) are pure
+ * devicetree queries: every TU that includes this header re-evaluates them to
+ * the identical value, so an array sized by one in its owning TU matches an
+ * extern of the same dimension elsewhere.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_KB_INTERNAL_H_
+#define REMAPPR_KB_INTERNAL_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <zephyr/devicetree.h>
+
+/* ---- Physical layout + position mapping (owned by kb_layout.c) -----------
+ *
+ * Each board's `remappr,keymap` devicetree node is the single source for where
+ * every engine position sits (placement -> geometry) and what it does (per-layer
+ * actions). The matrix is wired by `wiring`/CELL, which generates the Zephyr
+ * input-keymap with code = REMAPPR_KB_POS_BASE + position (keymap-dsl §7), so a
+ * matrix event's code IS its position; off-matrix inputs (an onboard button)
+ * keep an INPUT_KEY_* code listed in `extra-input-codes`. keymap[] holds geometry
+ * (filled at boot) plus the off-matrix codes; a position's no-config (§24)
+ * default HID label is its built-in layer-0 action.
+ */
+struct keymap_entry {
+	/* INPUT_KEY_* for an off-matrix position (onboard button, bench input);
+	 * unused (0) for a matrix position, whose code is the position itself. */
+	uint16_t input_code;
+	/* Physical geometry (keymap-dsl §6), in 1/100 key-unit except rotation in
+	 * 1/100 degree. Filled at boot by layout_build() from the `placement` token
+	 * stream; GET_KEY_LAYOUT ships these so the app can render the board. */
+	uint16_t x;          /* keycap top-left X */
+	uint16_t y;          /* keycap top-left Y */
+	uint16_t w;          /* width  (0 until layout_build; default 1.0u = 100) */
+	uint16_t h;          /* height (0 until layout_build; default 1.0u = 100) */
+	uint16_t rotation;   /* rotation 1/100 degree, 0..35999, clockwise */
+	uint16_t rotx;       /* rotation pivot X (default = key centre) */
+	uint16_t roty;       /* rotation pivot Y (default = key centre) */
+};
+
+/* ---- Tier 0 HIL bench inputs (§44.3 sink validation on real hardware) ------
+ * Compiled only when the bench overlay defines the input nodes (built via
+ * EXTRA_DTC_OVERLAY_FILE=bench/...). A normal build defines none of this. Shared
+ * by kb_layout.c (keymap[] init), the input callback and engine_setup() (the
+ * synthetic-encoder rebind), so it lives here. */
+#if DT_NODE_EXISTS(DT_NODELABEL(bench_qdec)) || \
+	DT_NODE_EXISTS(DT_NODELABEL(bench_keys))
+#define BENCH_INPUTS 1
+/* Synthetic input codes for the two encoder rotation directions, in a private
+ * range above the real INPUT_KEY_* space, so the position engine can bind a
+ * turn like any key. */
+#define BENCH_ENC_CW_CODE  0x0F00U
+#define BENCH_ENC_CCW_CODE 0x0F01U
+#endif
+
+#define KB_KEYMAP_NODE DT_NODELABEL(remappr_keymap)
+
+/* ---- Position counts (keymap-dsl §7) -------------------------------------
+ *
+ * The matrix position count is the entry count of the `scan` node's generated
+ * input-keymap; DT positions are matrix THEN off-matrix, one placement KEY()
+ * each. Counts use DT_PROP_LEN (not DT_FOREACH) so KB_NUM_MATRIX can index a
+ * designated initializer without nesting a DT_FOREACH inside another. */
+#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
+#if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, scan)
+#define KB_NUM_MATRIX \
+	DT_PROP_LEN(DT_CHILD(DT_PHANDLE(KB_KEYMAP_NODE, scan), keymap), keymap)
+#else
+/* Buttons-only node (no scan matrix): all positions are extra-input-codes. */
+#define KB_NUM_MATRIX 0
+#endif
+#if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, extra_input_codes)
+#define KB_EXTRA_COUNT DT_PROP_LEN(KB_KEYMAP_NODE, extra_input_codes)
+#else
+#define KB_EXTRA_COUNT 0
+#endif
+#define KB_DT_POSITIONS (KB_NUM_MATRIX + KB_EXTRA_COUNT)
+#else /* no keymap node (headless / bench) */
+#define KB_NUM_MATRIX 0
+#define KB_EXTRA_COUNT 0
+#define KB_DT_POSITIONS 0
+#endif
+
+#if defined(BENCH_INPUTS)
+#define KB_BENCH_COUNT 8 /* must equal the bench entries in keymap[] */
+#else
+#define KB_BENCH_COUNT 0
+#endif
+
+/* Total engine positions: DT positions (matrix + off-matrix) plus bench; at
+ * least one (the headless inert position). */
+#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
+#define KB_NUM_POSITIONS (KB_DT_POSITIONS + KB_BENCH_COUNT)
+#elif defined(BENCH_INPUTS)
+#define KB_NUM_POSITIONS KB_BENCH_COUNT
+#else
+#define KB_NUM_POSITIONS 1
+#endif
+
+/* Engine layer capacity (keymap-dsl §5.4) and the count of layer_* child nodes
+ * actually defined on the keymap node. A board with a keymap node sizes the
+ * layer store from its max-layers; bench / headless builds have one layer. */
+#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
+#define KB_MAX_LAYERS DT_PROP(KB_KEYMAP_NODE, max_layers)
+#define KB_LAYER_ADD_ONE(child) +1
+#define KB_NUM_LAYER_NODES \
+	(0 DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ADD_ONE))
+#else
+#define KB_MAX_LAYERS 1
+#define KB_NUM_LAYER_NODES 0
+#endif
+
+/* keymap[] is owned by kb_layout.c; geometry filled at boot by layout_build().
+ * code_to_position() maps a raw input code back to its engine position. */
+extern struct keymap_entry keymap[KB_NUM_POSITIONS];
+void layout_build(void);
+int code_to_position(uint16_t code);
+
+/* ---- Raw input ingress (owned by kb_input.c) -----------------------------
+ *
+ * The input callback (or, under CONFIG_REMAPPR_UI_INPUT_SVC, the pump thread)
+ * posts physical key/encoder events into kb_msgq; the run loop and the direct-M1
+ * loop drain it. struct k_msgq is left incomplete here — every consumer of
+ * kb_msgq already includes <zephyr/kernel.h> for the queue ops. */
+struct kb_event {
+	uint16_t code;
+	int32_t value;
+};
+
+extern struct k_msgq kb_msgq;
+
+/* ---- Stored config (owned by kb_config.c) --------------------------------
+ *
+ * load_stored_config() returns the keymap decoded from the active app-pushed
+ * blob (or the compiled-in safe blob in recovery), or NULL for the built-in
+ * fallback. Under CONFIG_REMAPPR_CONFIG_STORE_FLASH the decode pools + store are
+ * exposed so the RGB and control paths can re-decode / re-flash; without it the
+ * function is a stub. The externs use incomplete struct types on purpose — every
+ * consumer already pulls the matching <remappr/config_*.h>. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR)
+const struct remappr_keymap *load_stored_config(void);
+
+/* §24: when the store holds no config yet, materialize the built-in (DT-derived)
+ * keymap @p km as config v1 so the app can READ + round-trip a factory-fresh
+ * node's real multi-layer keymap (otherwise it looks empty and a save would
+ * clobber the real keys). Store-only — the running engine already uses the
+ * identical built-in keymap, so it does not re-activate. No-op without a flash
+ * store, in recovery, when a config already exists, or if the blob would not
+ * fit (the board still types from the built-in keymap). */
+void kb_seed_builtin_config(const struct remappr_keymap *km);
+
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+/* cfg_cells[] capacity, shared so the per-key RGB map sizes its color array to
+ * match without seeing the file-static cfg_cells array. */
+#define KB_CFG_CELLS_CAP 256
+extern struct remappr_config_store cfg_store;
+extern const struct remappr_config_pools cfg_pools;
+extern struct remappr_keymap cfg_keymap;
+#endif
+#endif
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+/* Recovery verdict: the boot path (main.c) resolves and owns it; load_stored_
+ * config() and the run loop read it. */
+extern bool kb_safe_mode;
+#endif
+
+/* ---- Per-key RGB map (owned by kb_rgb.c) ---------------------------------
+ *
+ * The config-blob -> per-key color map path: control re-applies a freshly
+ * committed blob via rgb_apply_blob(), the boot seed re-applies the stored one
+ * via rgb_apply_from_store(), and the run loop / boot seed track the engine's
+ * active layer through rgb_last_layer. The effect-driven lighting sink stays in
+ * main.c. Guarded to match the definitions (per-key map needs the cfg pools). */
+#if defined(CONFIG_REMAPPR_BEHAVIOR) && \
+	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && defined(CONFIG_REMAPPR_RGB_LED)
+extern uint8_t rgb_last_layer;
+void rgb_apply_blob(const uint8_t *blob, size_t len);
+void rgb_apply_from_store(void);
+#endif
+
+/* ---- Tier 1 HIL bench: ADC slide fader (§44; owned by kb_bench.c) ---------
+ *
+ * A linear slide potentiometer on the ADC drives the RGB master brightness, so
+ * an analog input is proven end-to-end on real hardware. Compiled only when a
+ * bench overlay declares a `zephyr,user` io-channels phandle (a normal build has
+ * none, so the unit is inert). The legacy path reads the wiper inline; under
+ * CONFIG_REMAPPR_UI_INPUT_SVC the shared subsys/remappr/ui ADC poller feeds the
+ * brightness sink instead. The run loop ticks kb_bench_fader_poll() at ~20 Hz;
+ * the legacy path also sets the channel up once at boot (kb_bench_fader_init).
+ * The activation macros are computed here so main.c (run loop + boot) and
+ * kb_bench.c agree on exactly when each entry point exists. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR)
+#if defined(CONFIG_ADC) && DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
+#define KB_BENCH_ADC_FADER 1
+#endif
+#if defined(KB_BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+#define KB_BENCH_FADER_INIT 1 /* legacy inline path sets up the ADC channel */
+void kb_bench_fader_init(void);
+#endif
+#if (defined(KB_BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)) || \
+	(defined(CONFIG_REMAPPR_UI_INPUT_SVC) && defined(CONFIG_REMAPPR_RGB_LED))
+#define KB_BENCH_FADER_POLL 1
+void kb_bench_fader_poll(void);
+#endif
+#endif /* CONFIG_REMAPPR_BEHAVIOR */
+
+/* ---- Engine + behavior action sinks (owned by main.c / kb_sinks.c) -------
+ *
+ * The one engine instance + its layer-0 cell grid (eng_cells, filled by
+ * engine_setup) are defined in main.c, the composition root. engine_setup()
+ * wires the action sinks via engine_register_sinks() — or, under the personality
+ * adapter, routes them through adapter_route() — and registers engine_report()
+ * as the engine's settled-state output callback. extpower_init() brings the
+ * switched peripheral rail up at boot. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR)
+#include <remappr/behavior.h> /* remappr_engine / remappr_behavior / remappr_kbd_state */
+/* adapter_route's descriptor type is defined in <remappr/personality_adapter.h>;
+ * forward-declared so its pointer parameter doesn't first-declare the tag in a
+ * parameter list (-Werror) on builds that don't pull that header. */
+struct remappr_output_descriptor;
+extern struct remappr_engine engine;
+extern struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS];
+void extpower_init(void);
+void engine_report(void *user, const struct remappr_kbd_state *state);
+#if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+void engine_register_sinks(void);
+#endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#include <remappr/role.h> /* enum remappr_personality */
+void adapter_route(void *user, const struct remappr_output_descriptor *desc);
+/* Personality the output adapter resolves/gates actions for; the boot path sets
+ * it from the resolved role before engine_setup(). Owned by kb_engine.c. */
+extern enum remappr_personality kb_adapter_personality;
+#endif
+
+/* engine_setup(): resolve the layout, assemble the keymap from the DT layers +
+ * composites (or the stored blob), and bring the engine up with its sinks. Owned
+ * by kb_engine.c; the boot paths call it. */
+void engine_setup(void);
+
+/* 1 ms-resolution uptime in microseconds. main.c owns it (the run loop stamps
+ * key events + pumps the engine with it); kb_control reads it for input events. */
+uint32_t now_us(void);
+#endif /* CONFIG_REMAPPR_BEHAVIOR */
+
+/* ---- Control plane (owned by kb_control.c) -------------------------------
+ *
+ * REMAPPR_HAVE_CONTROL: this node serves app control — over a local USB/BLE
+ * transport, OR (relay-only) over the 2.4 GHz dongle relay (RUCP §6) when CONTROL
+ * + the radio link are configured without a local transport. REMAPPR_HAVE_LOCAL_
+ * CONTROL_TX: a local USB/BLE transport exists, so live input is fanned to it via
+ * control_emit_input(). Computed here so main.c (run loop + boot) and kb_control.c
+ * agree; both stay defined file-wide once set. kb_boot_state is the captured boot
+ * verdict the GET_DIAGNOSTICS source (§20) reports. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+#if defined(CONFIG_REMAPPR_CONTROL_USB) || defined(CONFIG_REMAPPR_BLE_CONTROL)
+#define REMAPPR_HAVE_CONTROL 1
+#endif
+#if !defined(REMAPPR_HAVE_CONTROL) && defined(CONFIG_REMAPPR_CONTROL) && \
+	defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#define REMAPPR_HAVE_CONTROL 1
+#endif
+#if defined(CONFIG_REMAPPR_CONTROL_USB) || defined(CONFIG_REMAPPR_BLE_CONTROL)
+#define REMAPPR_HAVE_LOCAL_CONTROL_TX 1
+#endif
+#endif /* CONFIG_REMAPPR_BEHAVIOR && CONFIG_REMAPPR_CONFIG_STORE_FLASH */
+
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+extern struct remappr_boot_state kb_boot_state;
+#endif
+#if defined(REMAPPR_HAVE_CONTROL)
+void control_setup(void);
+void control_poll(void);
+#endif
+#if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
+void control_emit_input(uint16_t position, bool pressed);
+#endif
+
+/* ---- Status LED (owned by kb_status_led.c) ------------------------------
+ *
+ * The onboard link-status LED: a k_timer blinks LD1 (~1 Hz) while the radio link
+ * is down (doubling as a "powered, alive" sign) and holds it solid once up. A
+ * no-op on boards without the led0 alias (native_sim), so it always links. */
+void kb_status_leds_init(void);
+
+#endif /* REMAPPR_KB_INTERNAL_H_ */

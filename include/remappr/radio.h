@@ -19,6 +19,7 @@
 #ifndef REMAPPR_RADIO_H_
 #define REMAPPR_RADIO_H_
 
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -40,8 +41,20 @@ int remappr_radio_init(void);
 /** @return true while the link is up (session established — input flows). */
 bool remappr_radio_ready(void);
 
+/** This node's own RUCP §6 short relay address (the dongle-assigned pipe for a
+ *  direct bond), learned at pairing and persisted. @return the short-id, or 0
+ *  if unbonded / unassigned. */
+uint16_t remappr_radio_self_short_id(void);
+
 /** Arm/disarm pairing on an unbonded device (overrides AUTOPAIR policy). */
 int remappr_radio_pair(bool arm);
+
+/** Forget the current dongle bond and re-arm for a fresh pair (P1 re-pair):
+ *  drops the bond in RAM and at rest, then the next PAIR_OPEN beacon bonds the
+ *  node to a new/replacement dongle — no debugger, no chip-erase. Async (queued
+ *  to the link thread). @return 0 on enqueue, negative errno if the queue is
+ *  full. The split-tier backend relays it to the radio coprocessor over SPI. */
+int remappr_radio_unpair(void);
 
 /** Set or clear a key in the keyboard state (usage 0x04..0x77). */
 void remappr_radio_set_key(uint8_t usage, bool pressed);
@@ -74,6 +87,29 @@ int remappr_radio_input_consumer(uint16_t usage);
 
 /** Queue a system-control usage (full-state, 0 = release). */
 int remappr_radio_input_system(uint8_t usage);
+
+/* ---- control relay bridge (RUCP §6) ------------------------------------------
+ * The app reaches a wireless node THROUGH the dongle: the dongle seals an
+ * app->node control frame as a radio CTRL report, the link core decrypts it, and
+ * these two calls move the plaintext 0xE2 frame in and the sealed reply out. Call
+ * both from the control dispatch loop (the same thread polling USB/BLE control);
+ * the service thread owns the link core, so the reply is queued to it.
+ */
+
+/**
+ * Drain one inbound control frame relayed from the app via the dongle: a verbatim
+ * 0xE2 RUCP frame, already decrypted off the radio session.
+ * @return the frame length written to @p buf (>0), 0 if none pending, or -ENOMEM
+ * when @p cap is too small for the queued frame.
+ */
+int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap);
+
+/**
+ * Seal @p frame (a verbatim 0xE2 RUCP response, <= REMAPPR_RADIO_CTRL_MAX bytes)
+ * as a CTRL uplink back to the app via the dongle. Queued to the service thread.
+ * @return 0, or a negative errno (oversize / queue full).
+ */
+int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len);
 
 #ifdef __cplusplus
 }

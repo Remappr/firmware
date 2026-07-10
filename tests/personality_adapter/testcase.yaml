@@ -1,0 +1,7 @@
+tests:
+  remappr.personality_adapter:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr action personality

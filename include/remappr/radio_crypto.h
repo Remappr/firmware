@@ -88,7 +88,8 @@ enum remappr_radio_crypto_err {
  * jamming).
  *
  *   PAIR_REQ     dev->dgl { op | proto_min u16 | proto_max u16 |
- *                           device_type u8 | pub_dev[32] }          = 38 B
+ *                           device_type u8 | pub_dev[32] |
+ *                           device_id[6] | node_role u8 }           = 45 B
  *   PAIR_RSP     dgl->dev { op | version u16 | pipe u8 |
  *                           addr_base[4] | addr_prefix u8 |
  *                           pub_dgl[32] }                           = 41 B
@@ -97,7 +98,19 @@ enum remappr_radio_crypto_err {
  *   SESSION_REQ  dev->dgl { op | salt_dev[8] }                      =  9 B
  *   SESSION_RSP  dgl->dev { op | salt_dgl[8] }                      =  9 B
  *
- * All fit REMAPPR_RADIO_PAIR_MAX (48). Frozen wire constants.
+ * All fit REMAPPR_RADIO_PAIR_MAX (48). The device_id tail (added in REQ v2) is
+ * a STABLE per-node identifier (a 6-byte tail of the node's hwinfo device id);
+ * it lets the dongle recognise a re-pairing node and reuse its existing pipe
+ * instead of leaking a fresh one each re-pair. It is bookkeeping, NOT a security
+ * boundary — TOFU + the confirm tags still authenticate the exchange. The
+ * node_role tail (added in REQ v3, §5) is the low byte of the node's
+ * enum remappr_node_role election mask — the node tells the dongle whether it is
+ * the cluster/standalone MAIN (master) or a satellite, so DONGLE.LIST_NODES /
+ * GET_MASTER can surface the topology master. Also bookkeeping, not a boundary.
+ * For back-compat the dongle ALSO accepts the v2 44-byte REQ (no node_role ->
+ * treated as 0 = unknown) and the pre-v2 38-byte REQ (no device_id either ->
+ * id 0, never matched); the transcript hash covers the REQ verbatim at whatever
+ * length arrived, so old and new nodes all verify.
  */
 
 enum remappr_pair_op {
@@ -113,8 +126,15 @@ enum remappr_pair_op {
 #define REMAPPR_PAIR_TAG_LEN     16U
 #define REMAPPR_PAIR_SALT_LEN    8U
 #define REMAPPR_PAIR_ADDR_LEN    4U
+#define REMAPPR_PAIR_DEVICE_ID_LEN 6U /**< stable per-node id tail (re-pair pipe reuse) */
 
-#define REMAPPR_PAIR_REQ_LEN     38U
+#define REMAPPR_PAIR_REQ_LEN        45U /**< v3 (current): + node_role u8 (see wire layout) */
+#define REMAPPR_PAIR_REQ_LEN_V2     44U /**< v2: device_id[6], no node_role — still accepted */
+#define REMAPPR_PAIR_REQ_LEN_LEGACY 38U /**< pre-v2 REQ, still accepted (device_id = 0) */
+/** Offset of the v3 node_role byte: after op(1) + proto(4) + device_type(1) +
+ *  pub_dev(32) + device_id(6). The low byte of enum remappr_node_role. */
+#define REMAPPR_PAIR_NODE_ROLE_OFF                                              \
+	(6U + REMAPPR_PAIR_PUBKEY_LEN + REMAPPR_PAIR_DEVICE_ID_LEN)
 #define REMAPPR_PAIR_RSP_LEN     41U
 #define REMAPPR_PAIR_CONFIRM_LEN 17U
 #define REMAPPR_PAIR_DONE_LEN    17U
@@ -145,6 +165,7 @@ struct remappr_pair_dev {
 	uint16_t proto_min;
 	uint16_t proto_max;
 	uint8_t  device_type;
+	uint8_t  node_role;                   /**< low byte of our enum remappr_node_role (§5) */
 	uint8_t  req[REMAPPR_PAIR_REQ_LEN];   /**< transcript material */
 	uint8_t  rsp[REMAPPR_PAIR_RSP_LEN];
 	uint16_t version;              /**< negotiated, valid from WAIT_DONE */
@@ -156,10 +177,17 @@ struct remappr_pair_dev {
  * Start pairing: generate the ephemeral X25519 keypair and serialize
  * PAIR_REQ into @p out (>= REMAPPR_PAIR_REQ_LEN). @p device_type is one of
  * enum remappr_radio_device_type; [@p proto_min, @p proto_max] is the §36
- * version range. @return payload length or negative err.
+ * version range. @p device_id is the node's stable 6-byte identity (the dongle
+ * uses it to reuse this node's pipe on a re-pair); NULL serializes all-zero (the
+ * dongle then cannot reuse — it allocates a fresh pipe, the pre-v2 behaviour).
+ * @p node_role is the low byte of this node's enum remappr_node_role election
+ * mask (§5) — it tells the dongle whether this node is the cluster/standalone
+ * MAIN (master) or a satellite; 0 = unknown/idle.
+ * @return payload length or negative err.
  */
 int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 			   uint16_t proto_min, uint16_t proto_max,
+			   const uint8_t *device_id, uint8_t node_role,
 			   uint8_t *out, size_t out_cap);
 
 /**
@@ -198,9 +226,12 @@ struct remappr_pair_dgl {
 	uint16_t proto_min;
 	uint16_t proto_max;
 	uint8_t  req[REMAPPR_PAIR_REQ_LEN];
+	uint8_t  req_len;              /**< actual REQ length hashed: 38 (legacy), 44 (v2), 45 (v3) */
 	uint8_t  rsp[REMAPPR_PAIR_RSP_LEN];
 	uint16_t version;
 	uint8_t  device_type;          /**< from the REQ */
+	uint8_t  node_role;            /**< from a v3 REQ (low byte of enum remappr_node_role); 0 = unknown */
+	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN]; /**< from a v2 REQ; all-0 = legacy/unknown */
 	struct remappr_pair_link link;
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
 };

@@ -1,0 +1,97 @@
+# control_cli — Remappr control protocol host CLI
+
+Host-side bring-up tool for the wired control transport (architecture plan
+§18/§29). Talks to a `keyboard_node` over its **vendor-defined HID interface**
+(usage page `0xFF00`) — the same driverless channel the Remappr app uses, so no
+kernel driver or libusb is needed (hidraw / WebHID on the app side).
+
+This is the M12 milestone-1 verification tool: prove `GET_DEVICE_INFO` round-trips
+over USB, then drive the config push/commit path.
+
+## Requirements
+
+```sh
+pip install hidapi
+```
+
+The firmware must be built with `CONFIG_REMAPPR_CONTROL_USB=y` — enabled on the
+product boards (`nucleo_u5a5zj_q` / STM32U5A5, `nrf54lm20dk`). The `nrf52840dk`
+bench target does not carry the config partitions and is not enabled yet.
+
+On Linux, hidraw access to a `0x1209` device may need a udev rule:
+
+```
+# /etc/udev/rules.d/99-remappr.rules
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1209", MODE="0666"
+```
+
+…or run with `sudo`.
+
+## Usage
+
+```sh
+python3 control_cli.py info            # GET_DEVICE_INFO (proto, schema, fw, config)
+python3 control_cli.py schema          # GET_SCHEMA_VERSION
+python3 control_cli.py monitor         # stream live input events (Ctrl-C to stop)
+python3 control_cli.py push cfg.blob   # WRITE_BEGIN -> CHUNK* -> VALIDATE -> COMMIT
+python3 control_cli.py get-layout      # KEYBOARD.GET_KEY_LAYOUT (physical board layout)
+python3 control_cli.py get-layout --short-id 0x0007   # relayed via the dongle
+python3 control_cli.py --pid 0x0001 info
+```
+
+`get-layout` fetches the per-key physical layout (input code + centre x/y in
+key-units + rotation) so a host can render the board:
+
+```
+  10 positions:
+    pos  input_code        x        y      rot
+      0  0x0010      0.00u    0.00u    0.00deg
+      1  0x0011      1.00u    0.00u    0.00deg
+      ...
+```
+
+`monitor` prints physical key activity as it happens — type on the node and:
+
+```
+  input  key     id=4    down src=0 seq=1 t=12345
+  input  key     id=4    up   src=0 seq=2 t=12361
+```
+
+`info` output on a freshly flashed node (no stored config) looks like:
+
+```
+  proto range   : 1..1
+  schema version: 1
+  firmware      : 0.1.0
+  active config : no (version 0)
+```
+
+## Protocol
+
+Little-endian frames (see `include/remappr/control.h`):
+
+```
+request  : u8 cmd | u8 seq | u16 arg_len | arg[arg_len]
+response : u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len | data[]
+```
+
+Each frame rides one 64-byte HID report (host pads/zero-fills). Config blobs are
+chunked by the protocol's `WRITE_CONFIG_CHUNK`, so larger-than-report payloads
+ride many reports. The blob itself is the binary TLV container produced by
+`tools/config_compiler` (the app encodes JSON → blob; the firmware decodes it).
+
+### Event stream (node → host)
+
+The node also pushes unsolicited **event frames** on the same IN endpoint — the
+live telemetry the app shows while a node is open. Byte 0 demuxes the two: a
+control response leads with the echoed command id (`0x01..0x7F`); an event frame
+leads with the tag `0xE0`:
+
+```
+event : u8 0xE0 | u8 event_id | u16 len | payload[len]
+```
+
+`event_id = 0x01` (INPUT) carries a 6-byte `node_proto` INPUT_EVENT record —
+the same wire format the 2.4 GHz dongle relay will forward, so the host decodes
+one layout on every transport. `request()` skips event frames while awaiting a
+response, so events never corrupt a command round-trip.

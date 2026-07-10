@@ -58,10 +58,30 @@ extern "C" {
  * transmit PAIR_REQ to it, and the dongle broadcasts the sync beacon from it,
  * so every device — bonded or not — listens on this address between its own
  * slots. Bonded pipes 1..7 use a per-dongle base 1 + prefixes handed out in
- * PAIR_RSP (§17). Frozen wire constants.
+ * PAIR_RSP (§17).
+ *
+ * Config-driven RF identity (universal-config mandate): the value comes from
+ * CONFIG_REMAPPR_RADIO_PAIR_ADDR_{BASE,PREFIX} (lib/radio_proto/Kconfig), shared
+ * by the device PHY and the dongle hub so both ends agree. The literal fallbacks
+ * below — reproducing the original frozen wire constants byte-for-byte — apply
+ * only to builds without the radio Kconfig (e.g. native_sim codec tests).
  */
-#define REMAPPR_RADIO_PAIR_ADDR_BASE   {0x52, 0x4D, 0x50, 0x52} /* "RMPR" */
+#if defined(CONFIG_REMAPPR_RADIO_PAIR_ADDR_BASE)
+#define REMAPPR_RADIO_PAIR_ADDR_BASE_U32 CONFIG_REMAPPR_RADIO_PAIR_ADDR_BASE
+#else
+#define REMAPPR_RADIO_PAIR_ADDR_BASE_U32 0x524D5052U /* "RMPR" */
+#endif
+#define REMAPPR_RADIO_PAIR_ADDR_BASE                                            \
+	{(uint8_t)((REMAPPR_RADIO_PAIR_ADDR_BASE_U32 >> 24) & 0xFFU),           \
+	 (uint8_t)((REMAPPR_RADIO_PAIR_ADDR_BASE_U32 >> 16) & 0xFFU),           \
+	 (uint8_t)((REMAPPR_RADIO_PAIR_ADDR_BASE_U32 >> 8) & 0xFFU),            \
+	 (uint8_t)(REMAPPR_RADIO_PAIR_ADDR_BASE_U32 & 0xFFU)}
+
+#if defined(CONFIG_REMAPPR_RADIO_PAIR_ADDR_PREFIX)
+#define REMAPPR_RADIO_PAIR_ADDR_PREFIX ((uint8_t)CONFIG_REMAPPR_RADIO_PAIR_ADDR_PREFIX)
+#else
 #define REMAPPR_RADIO_PAIR_ADDR_PREFIX 0x70U
+#endif
 
 /** Device types a dongle accepts at pairing (§15). Frozen wire constants. */
 enum remappr_radio_device_type {
@@ -119,6 +139,23 @@ enum remappr_radio_report {
 	REMAPPR_RADIO_REPORT_CTRL      = 0x05,
 	/** Pairing handshake (§17, payload defined by M7.2 crypto), pipe 0. */
 	REMAPPR_RADIO_REPORT_PAIR      = 0x06,
+	/** Bond-revocation notice, dongle->node downlink (§17 re-pair fast-path):
+	 *  the dongle forgot this node (host CLEAR/FORGET) and tells it to drop its
+	 *  bond and re-arm immediately instead of waiting for resume failures. Empty
+	 *  payload, SEALED with the live session (16 B MIC) so only the real dongle
+	 *  can issue it — a spoofed REVOKE fails the MIC and is ignored. */
+	REMAPPR_RADIO_REPORT_REVOKE    = 0x07,
+	/** §16 bad-channel report, node->dongle uplink (adaptive hop map). Payload
+	 *  is one RF channel byte the node's PTX repeatedly failed to get ACKed on
+	 *  (Wi-Fi interference). Only the node can observe an uplink loss — the
+	 *  dongle's PRX simply receives nothing — so the node forwards the failed
+	 *  channel; the dongle records it as a fail sample (remappr_chanmap_record)
+	 *  and, once the channel's window crosses the fail threshold, swaps it out
+	 *  and re-broadcasts the map. Input-class 4 B MIC (rides the live session,
+	 *  so a spoofed report can't poison the map). An older dongle that predates
+	 *  this type drops it as unknown (append-only enum) — the map just stays
+	 *  static, i.e. today's behaviour. */
+	REMAPPR_RADIO_REPORT_CHAN_FAIL = 0x08,
 };
 
 #define REMAPPR_RADIO_HDR_LEN      2U
@@ -131,6 +168,7 @@ enum remappr_radio_report {
 #define REMAPPR_RADIO_MOUSE_PAYLOAD    7U
 #define REMAPPR_RADIO_CONSUMER_PAYLOAD 2U
 #define REMAPPR_RADIO_SYSTEM_PAYLOAD   1U
+#define REMAPPR_RADIO_CHAN_FAIL_PAYLOAD 1U /**< §16 failed RF channel byte */
 /** Variable-payload caps (fit ESB DPL on every supported PHY). */
 #define REMAPPR_RADIO_CTRL_MAX         64U
 #define REMAPPR_RADIO_PAIR_MAX         48U
@@ -228,6 +266,20 @@ enum remappr_radio_beacon_flags {
 
 #define REMAPPR_RADIO_HOP_MIN 8U  /**< hop table bounds (§16) */
 #define REMAPPR_RADIO_HOP_MAX 16U
+
+/**
+ * §16 channel dwell: the radio holds each hop-map entry for this many §15 TDMA
+ * periods before advancing, and the dongle transmits its sync beacon once per
+ * dwell (at the dwell's first period). This MUST match on the device and the
+ * dongle — it is the shared hop schedule, not a per-build knob. It exists
+ * because the dongle's PTX↔PRX beacon flip is a full ESB re-init that deafens
+ * the receiver if done every 8 ms period (HW-confirmed on nRF52840); dwelling
+ * for several periods cuts the re-init rate AND lets the dongle simply hold the
+ * channel between beacons while the device predicts the same channel from the
+ * map + epoch. 4 periods = a 32 ms dwell at the 8 ms tier, well inside the
+ * device's beacon-loss supervision.
+ */
+#define REMAPPR_RADIO_HOP_PERIODS 4U
 
 /** Fixed beacon bytes around the variable channel list. */
 #define REMAPPR_RADIO_BEACON_WIRE_MIN (9U + REMAPPR_RADIO_HOP_MIN)
@@ -337,7 +389,16 @@ int remappr_tdma_next_slot(const struct remappr_tdma_config *cfg,
  */
 
 #define REMAPPR_RADIO_KBD_REPEATS_DEFAULT   3U
-#define REMAPPR_RADIO_KEEPALIVE_US_DEFAULT  8000U /* 125 Hz */
+/*
+ * Idle keepalive cadence. Each device uplink is a full ESB PTX flip
+ * (esb_disable/esb_init), and flipping ~125x/s deafens the device's own PRX
+ * (the same re-init cost that gates the dongle beacon, §16) — it then misses
+ * sync beacons and the link flaps. Keep idle keepalives well under that rate
+ * (25 Hz) while staying safely inside the dongle's 100 ms failsafe (so a single
+ * dropped keepalive does not release held keys). Real key changes are sent
+ * immediately and are not gated by this — it only bounds the idle liveness TX.
+ */
+#define REMAPPR_RADIO_KEEPALIVE_US_DEFAULT  40000U /* 25 Hz */
 
 struct remappr_kbd_tx_config {
 	uint8_t  repeats;      /**< sends per state change (k, >= 1) */
@@ -375,14 +436,33 @@ void remappr_kbd_tx_sent(struct remappr_kbd_tx *t, uint32_t now_us);
 
 #define REMAPPR_RADIO_FAILSAFE_US_DEFAULT 100000U
 
+/*
+ * Roster-liveness horizon: how long a bonded node may go silent before the §5.9
+ * node directory reports it offline. DELIBERATELY much longer than the HID
+ * failsafe: at the 25 Hz idle keepalive cadence, ordinary RF loss opens >100 ms
+ * uplink gaps about once a second (HW-measured: the roster online flag flapped
+ * ~1/s, 6-8% duty, on a healthy idle link), and a WRITE_CONFIG flash-erase
+ * stalls the node's radio ~0.7 s. The HID failsafe MUST stay ~100 ms (a stuck
+ * key on screen), but "is this node connected?" answered on that timescale just
+ * flickers. 1.5 s rides out both (matches REMAPPR_LINK_CTRL_GRACE_US_DEFAULT's
+ * erase-stall reasoning); a genuinely dead node reads offline within it.
+ */
+#define REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT 1500000U
+
 struct remappr_failsafe {
 	uint32_t timeout_us;
+	uint32_t roster_live_us;
 	uint32_t last_rx_us[REMAPPR_RADIO_MAX_DEVICES + 1]; /**< by pipe, [0] unused */
 	uint8_t  alive;   /**< bit N = pipe N has traffic and is not expired */
+	/** bit N = pipe N heard within roster_live_us — the §5.9 directory's
+	 *  "online" (connectivity view). Slower to trip than alive (HID view). */
+	uint8_t  roster;
 };
 
-/** Initialize with @p timeout_us (0 = REMAPPR_RADIO_FAILSAFE_US_DEFAULT). */
-void remappr_failsafe_init(struct remappr_failsafe *f, uint32_t timeout_us);
+/** Initialize with @p timeout_us (0 = REMAPPR_RADIO_FAILSAFE_US_DEFAULT) and
+ *  @p roster_live_us (0 = REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT). */
+void remappr_failsafe_init(struct remappr_failsafe *f, uint32_t timeout_us,
+			   uint32_t roster_live_us);
 
 /** Record a received frame from @p pipe (1..7) at @p now_us. */
 void remappr_failsafe_rx(struct remappr_failsafe *f, uint8_t pipe,

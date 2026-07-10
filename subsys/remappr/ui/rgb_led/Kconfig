@@ -1,0 +1,78 @@
+# Remappr RGB LED service (architecture plan §7, M10b; per-key RGB M12.5).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RGB_LED
+	bool "Remappr RGB LED service"
+	depends on REMAPPR
+	select REMAPPR_RGB
+	help
+	  Drives the pure lib/rgb renderer onto real LEDs: a periodic render loop
+	  paints either the cluster-synced effect (§7) or a per-key static color
+	  map (§7 per-key RGB) through a pluggable output backend. The service runs
+	  standalone (single board, no node bus); the cluster flood/sink is the
+	  optional REMAPPR_RGB_LED_SYNC sub-option.
+
+	  With no output device bound (native_sim / a headless node) the render
+	  math still runs, only the hardware push is skipped, so the path stays
+	  native_sim-testable.
+
+if REMAPPR_RGB_LED
+
+config REMAPPR_RGB_LED_SYNC
+	bool "Cluster RGB sync over the node bus"
+	depends on REMAPPR_NODE_BUS
+	default y if REMAPPR_NODE_BUS
+	select REMAPPR_NODE_PROTO
+	help
+	  Carry the synced effect state across the cluster: the main floods one
+	  RGB_SYNC verb over the downstream CONTROL plane and every node latches it
+	  and renders the effect locally, in phase against the §9 cluster clock
+	  (synced by state, not pixels — §7). Disable on a single-board build; the
+	  render loop then uses the local uptime clock for effects, and per-key RGB
+	  (which is local, not flooded) is unaffected.
+
+choice REMAPPR_RGB_LED_BACKEND
+	prompt "LED output backend"
+	default REMAPPR_RGB_LED_BACKEND_STRIP
+	help
+	  Which LED driver family the render loop targets. Per-key and effect
+	  rendering are backend-agnostic; the backend just pushes rendered pixels.
+
+config REMAPPR_RGB_LED_BACKEND_STRIP
+	bool "Addressable strip (led-strip API)"
+	select LED_STRIP
+	help
+	  WS2812 / APA102-class addressable strips via the chosen
+	  `remappr,led-strip` device.
+
+config REMAPPR_RGB_LED_BACKEND_LEDCTLR
+	bool "RGB LED controller (led API)"
+	select LED
+	help
+	  RGB LED controller ICs (IS31FL3733, LP50xx, PCA963x, …) via the chosen
+	  `remappr,led-controller` device's led_set_color() channels. Each RGB unit
+	  is one led index of 3 color channels.
+
+endchoice
+
+config REMAPPR_RGB_LED_MAX
+	int "Maximum LED count (pixels / RGB units)"
+	default 64
+	range 1 1024
+	help
+	  Size of the static pixel buffer. The active count is clamped to the
+	  bound device's reported length at init.
+
+config REMAPPR_RGB_LED_FRAME_MS
+	int "Render period (ms)"
+	default 33
+	range 5 1000
+	help
+	  Interval of the periodic render loop. 33 ms is ~30 fps; lower it for
+	  smoother motion at the cost of CPU/bus-idle wakeups.
+
+module = REMAPPR_RGB_LED
+module-str = Remappr RGB LED
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_RGB_LED

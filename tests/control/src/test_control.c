@@ -424,4 +424,819 @@ ZTEST(control, test_set_rgb_handler_error_is_invalid)
 	zassert_equal(resp[2], REMAPPR_CTRL_ERR_INVALID, "handler error maps to INVALID");
 }
 
+/* ---- GET_CAPABILITIES (§18, M12.4) -------------------------------------- */
+
+static uint32_t resp_u32(const uint8_t *resp)
+{
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	return (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16) |
+	       ((uint32_t)d[3] << 24);
+}
+
+ZTEST(control, test_capabilities_reflect_wired_handlers)
+{
+	setup_all(); /* nothing optional wired */
+
+	uint8_t resp[32];
+	size_t n = req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN + 4, "u32 bitmask");
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(resp_u32(resp), (uint32_t)REMAPPR_CTRL_VERB_CAP_CONFIG,
+		      "config always, nothing else wired");
+
+	/* Wire each optional handler -> its bit turns on. */
+	remappr_profile_init(&profiles, 2);
+	remappr_control_set_profiles(&ctrl, &profiles, cap_action, NULL);
+	remappr_control_set_rgb_handler(&ctrl, rgb_handler, NULL);
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp_u32(resp),
+		      (uint32_t)(REMAPPR_CTRL_VERB_CAP_CONFIG | REMAPPR_CTRL_VERB_CAP_PROFILES |
+				 REMAPPR_CTRL_VERB_CAP_RGB),
+		      "profiles + rgb bits set");
+}
+
+/* ---- runtime layer ops (§28, M12.4) ------------------------------------- */
+
+static int tl_set_base(void *u, uint8_t layer)
+{
+	return remappr_engine_set_base_layer((struct remappr_engine *)u, layer)
+		       ? 0
+		       : -1;
+}
+
+static void tl_get_state(void *u, uint8_t *base, uint8_t *active,
+			 uint8_t *count)
+{
+	struct remappr_engine *e = u;
+
+	*base = remappr_engine_base_layer(e);
+	*active = remappr_engine_active_layer(e);
+	*count = remappr_engine_num_layers(e);
+}
+
+static const struct remappr_control_layer_ops test_layer_ops = {
+	.set_base = tl_set_base, .get_state = tl_get_state,
+};
+
+static struct remappr_behavior ml_cells[3];
+static struct remappr_keymap ml_km;
+
+/* 3-layer, 1-position keymap on the real engine, with layer ops wired. */
+static void setup_layers(void)
+{
+	setup_all();
+	ml_cells[0] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_A};
+	ml_cells[1] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_Z};
+	ml_cells[2] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_Z};
+	ml_km = (struct remappr_keymap){
+		.cells = ml_cells, .num_layers = 3, .num_positions = 1,
+		.default_tapping_term_ms = 200,
+	};
+	remappr_engine_set_keymap(&eng, &ml_km);
+	remappr_control_set_layer_ops(&ctrl, &test_layer_ops, &eng);
+}
+
+ZTEST(control, test_set_base_layer_switches)
+{
+	setup_layers();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_SET_BASE_LAYER, (uint8_t[]){2}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "set base layer 2");
+	zassert_equal(remappr_engine_base_layer(&eng), 2, "engine base switched");
+
+	size_t n = req(REMAPPR_CMD_GET_LAYER_STATE, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
+				 REMAPPR_CONTROL_LAYER_STATE_LEN);
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(d[0], 2, "base");
+	zassert_equal(d[1], 2, "active (no momentary stack)");
+	zassert_equal(d[2], 3, "layer count");
+}
+
+ZTEST(control, test_set_base_layer_out_of_range)
+{
+	setup_layers();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_SET_BASE_LAYER, (uint8_t[]){3}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "layer >= count refused");
+	zassert_equal(remappr_engine_base_layer(&eng), 0, "base unchanged");
+
+	/* Missing arg byte. */
+	req(REMAPPR_CMD_SET_BASE_LAYER, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "missing layer arg");
+}
+
+ZTEST(control, test_layer_verbs_disabled_when_unwired)
+{
+	setup_all(); /* no remappr_control_set_layer_ops */
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_SET_BASE_LAYER, (uint8_t[]){0}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "set w/o ops");
+	req(REMAPPR_CMD_GET_LAYER_STATE, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "get w/o ops");
+
+	/* And the capability bit stays clear. */
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_LAYERS, "no LAYERS cap");
+}
+
+ZTEST(control, test_layer_cap_set_when_wired)
+{
+	setup_layers();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_LAYERS, "LAYERS cap set");
+}
+
+/* ---- radio unpair (P1 node re-pair) ------------------------------------ */
+
+static int up_calls;
+static int up_ret;
+
+static int tl_unpair(void *u)
+{
+	ARG_UNUSED(u);
+	up_calls++;
+	return up_ret;
+}
+
+ZTEST(control, test_unpair_fires_hook)
+{
+	setup_all();
+	up_calls = 0;
+	up_ret = 0;
+	remappr_control_set_unpair(&ctrl, tl_unpair, NULL);
+
+	uint8_t resp[32];
+	size_t n = req(REMAPPR_CMD_UNPAIR_RADIO, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN, "status-only reply, no data");
+	/* Golden wire opcode: UNPAIR_RADIO is frozen at 0x18 (COMMON). */
+	zassert_equal(resp[0], 0x18, "wire opcode frozen at 0x18");
+	zassert_equal(resp[0], REMAPPR_CMD_UNPAIR_RADIO, "opcode echoed");
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "unpair ok");
+	zassert_equal(up_calls, 1, "hook fired exactly once");
+}
+
+ZTEST(control, test_unpair_hook_error_is_state)
+{
+	setup_all();
+	up_calls = 0;
+	up_ret = -1; /* e.g. the link enqueue queue is full */
+	remappr_control_set_unpair(&ctrl, tl_unpair, NULL);
+
+	uint8_t resp[32];
+	req(REMAPPR_CMD_UNPAIR_RADIO, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "hook failure -> ERR_STATE");
+	zassert_equal(up_calls, 1, "hook attempted once");
+}
+
+ZTEST(control, test_unpair_disabled_when_unwired)
+{
+	setup_all(); /* no remappr_control_set_unpair */
+
+	uint8_t resp[32];
+	req(REMAPPR_CMD_UNPAIR_RADIO, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "unpair w/o hook -> ERR_CMD");
+
+	/* And the capability bit stays clear. */
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_PAIRING, "no PAIRING cap");
+}
+
+ZTEST(control, test_unpair_cap_set_when_wired)
+{
+	setup_all();
+	up_ret = 0;
+	remappr_control_set_unpair(&ctrl, tl_unpair, NULL);
+
+	uint8_t resp[32];
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_PAIRING, "PAIRING cap set");
+}
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+/* ---- diagnostics (§20, Phase H) ---------------------------------------- */
+
+static int diag_fill_ok(void *user, struct remappr_diagnostics *out)
+{
+	ARG_UNUSED(user);
+	memset(out, 0, sizeof(*out));
+	out->role            = 2;
+	out->personality     = 1;
+	out->safe_mode       = true;
+	out->boot_attempts   = 0x0102;
+	out->reset_cause     = 0x00000008; /* RESET_POR */
+	out->config_version  = 0x11223344;
+	out->module_count    = 3;
+	out->enabled_modules = 0x0000000A;
+	out->stack_min_free  = 0x0240;
+	out->reset_cause_valid = true;
+	out->stack_valid     = true;
+	return 0;
+}
+
+static int diag_fill_fail(void *user, struct remappr_diagnostics *out)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(out);
+	return -1;
+}
+
+ZTEST(control, test_diagnostics_disabled_when_unwired)
+{
+	setup_all(); /* no diag source */
+
+	uint8_t resp[80];
+
+	req(REMAPPR_CMD_GET_DIAGNOSTICS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "diag w/o source");
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_DIAGNOSTICS, "no DIAG cap");
+}
+
+ZTEST(control, test_diagnostics_returns_frame)
+{
+	setup_all();
+	remappr_control_set_diag_source(&ctrl, diag_fill_ok, NULL);
+
+	uint8_t resp[80];
+	size_t n = req(REMAPPR_CMD_GET_DIAGNOSTICS, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN + REMAPPR_DIAG_WIRE_LEN,
+		      "full diagnostics frame");
+
+	struct remappr_diagnostics got;
+
+	zassert_equal(remappr_diagnostics_decode(
+			      &resp[REMAPPR_CONTROL_RESP_HDR_LEN],
+			      REMAPPR_DIAG_WIRE_LEN, &got),
+		      REMAPPR_DIAG_OK);
+	zassert_equal(got.role, 2);
+	zassert_equal(got.personality, 1);
+	zassert_true(got.safe_mode);
+	zassert_equal(got.config_version, 0x11223344);
+	zassert_equal(got.module_count, 3);
+	zassert_equal(got.enabled_modules, 0x0000000A);
+	zassert_true(got.reset_cause_valid);
+
+	/* capability bit now reflects the wired source */
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_DIAGNOSTICS, "DIAG cap set");
+}
+
+ZTEST(control, test_diagnostics_source_error_is_state)
+{
+	setup_all();
+	remappr_control_set_diag_source(&ctrl, diag_fill_fail, NULL);
+
+	uint8_t resp[80];
+
+	req(REMAPPR_CMD_GET_DIAGNOSTICS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "source failure -> STATE");
+}
+#endif /* CONFIG_REMAPPR_DIAGNOSTICS */
+
+/* ---- Universal (RUCP) request-response — Phase 1, direct-attach (§13.5) ----
+ * tests/control has no CONFIG_REMAPPR_CONTROL_AUTH, so these exercise the
+ * plaintext 0xE2/UCH path; the sealed round-trip lives in tests/control_auth. */
+
+/* A universal response is [0xE2][UCH:8][inner resp]. */
+#define URESP_INNER (1 + REMAPPR_UCH_LEN)
+#define URESP_DATA  (URESP_INNER + REMAPPR_CONTROL_RESP_HDR_LEN)
+#define uni_status(resp) ((resp)[URESP_INNER + 2])
+#define uni_data(resp)   (&(resp)[URESP_DATA])
+
+static uint16_t rd16(const uint8_t *p)
+{ return (uint16_t)(p[0] | (p[1] << 8)); }
+
+static uint32_t rd32(const uint8_t *p)
+{ return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+	 ((uint32_t)p[3] << 24); }
+
+/* Build [0xE2][UCH ns,rid,flags=0,target=0,reserved=0][inner cmd|seq|arglen|arg]
+ * and dispatch it through the universal router. */
+static size_t req_uch(uint8_t ns, uint8_t request_id, uint8_t cmd,
+		      const uint8_t *arg, uint16_t arg_len, uint8_t *resp,
+		      size_t cap)
+{
+	uint8_t buf[1024];
+
+	buf[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	buf[1] = REMAPPR_UCH_VERSION;
+	buf[2] = ns;
+	buf[3] = 0;            /* flags */
+	buf[4] = request_id;
+	buf[5] = 0; buf[6] = 0; /* target_node = 0 (direct attach)        */
+	buf[7] = 0; buf[8] = 0; /* reserved = 0                           */
+	buf[9] = cmd;
+	buf[10] = 0x42;        /* inner seq */
+	buf[11] = (uint8_t)(arg_len & 0xFF);
+	buf[12] = (uint8_t)(arg_len >> 8);
+	if (arg_len) {
+		memcpy(&buf[13], arg, arg_len);
+	}
+	return remappr_control_dispatch_universal(&ctrl, buf, 13U + arg_len, resp,
+						  cap);
+}
+
+ZTEST(control, test_uch_peel_and_namespace_routing)
+{
+	setup_all();
+	uint8_t resp[128];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x17, REMAPPR_CMD_GET_DEVICE_INFO,
+			   NULL, 0, resp, sizeof(resp));
+
+	zassert_true(n >= URESP_DATA + 16, "device-info payload present");
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2 tag");
+	zassert_equal(resp[1], REMAPPR_UCH_VERSION, "UCH version");
+	zassert_equal(resp[2], REMAPPR_NS_COMMON, "namespace echoed");
+	zassert_true(resp[3] & REMAPPR_UCH_FLAG_RESP, "RESP flag set");
+	zassert_equal(resp[4], 0x17, "request_id echoed");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK, "inner status OK");
+	zassert_equal(rd16(&uni_data(resp)[2]), REMAPPR_CONTROL_PROTO_MAX,
+		      "proto_max == 2 in device-info");
+}
+
+ZTEST(control, test_unknown_namespace_returns_err_cmd)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(0x7F, 0x01, REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "unknown namespace -> ERR_CMD (§5.1)");
+}
+
+ZTEST(control, test_unknown_opcode_in_known_namespace_returns_err_cmd)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, 0x99, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "unknown opcode in COMMON -> ERR_CMD (default-deny)");
+}
+
+ZTEST(control, test_get_personality_map_common_0x04)
+{
+	setup_all();
+	uint8_t resp[128];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x05, REMAPPR_CMD_GET_PERSONALITY_MAP,
+			   NULL, 0, resp, sizeof(resp));
+
+	zassert_true(n >= URESP_DATA + 8, "personality-map payload present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[2], REMAPPR_UCH_VERSION, "proto_major == 2");
+	zassert_true(d[3] >= 1, "at least one namespace served");
+	zassert_equal(d[4], REMAPPR_NS_COMMON, "first served namespace is COMMON");
+}
+
+ZTEST(control, test_get_manifest_common_0x05)
+{
+	setup_all();
+	uint8_t resp[256];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x06, REMAPPR_CMD_GET_MANIFEST, NULL,
+			   0, resp, sizeof(resp));
+
+	zassert_true(n >= URESP_DATA + 8, "manifest TLV present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 1, "first TLV is NS_DESC (type 1)");
+	zassert_equal(d[4], REMAPPR_NS_COMMON, "first NS_DESC is COMMON");
+}
+
+ZTEST(control, test_get_limits_common_0x06)
+{
+	setup_all();
+	uint8_t resp[64];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x07, REMAPPR_CMD_GET_LIMITS, NULL, 0,
+			   resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), 12, "limits payload is 12 bytes");
+	const uint8_t *d = uni_data(resp);
+
+	zassert_true(rd16(&d[0]) >= 48, "max_unsealed_chunk >= 48");
+	zassert_equal(rd16(&d[2]), 16, "max_sealed_chunk == 16 (universal row)");
+	zassert_equal(rd16(&d[4]), 64, "transport_frame_cap == 64");
+	zassert_equal(rd16(&d[6]), 16, "blob_align == 16");
+	zassert_equal(d[10], 16, "max_outstanding_requests == 16 (§12 Q1)");
+	zassert_equal(d[11], 1, "supports_fragmentation == 1 (§9.2 FRAG emit)");
+	(void)n;
+}
+
+/* ---- GET_KEY_LAYOUT (KEYBOARD §5.3) ----------------------------------- */
+
+static struct remappr_keymap_pos test_km[8];
+static uint16_t test_km_n;
+
+static uint16_t km_count(void *user)
+{ ARG_UNUSED(user); return test_km_n; }
+
+static int km_get(void *user, uint16_t idx, struct remappr_keymap_pos *out)
+{
+	ARG_UNUSED(user);
+	if (idx >= test_km_n) {
+		return -1;
+	}
+	*out = test_km[idx];
+	return 0;
+}
+
+static uint8_t test_km_max_layers = 4;
+static uint8_t test_km_active_layers = 2;
+
+static void km_bounds(void *user, uint8_t *max_layers, uint8_t *active_layers,
+		      uint16_t *num_positions)
+{
+	ARG_UNUSED(user);
+	*max_layers = test_km_max_layers;
+	*active_layers = test_km_active_layers;
+	*num_positions = test_km_n;
+}
+
+static const struct remappr_control_keymap_ops test_keymap_ops = {
+	.count = km_count, .get = km_get, .bounds = km_bounds,
+};
+
+/* Wire an @p n-position synthetic layout: position i = {keycode 0x100+i,
+ * x i*10, y i*20, w i*5, h i*7, rot i, rotx i*2, roty i*3} — distinct values
+ * per 16-B field so a parse error in any one is caught. */
+static void setup_keymap(uint16_t n)
+{
+	setup_all();
+	test_km_n = n;
+	for (uint16_t i = 0; i < n; i++) {
+		test_km[i] = (struct remappr_keymap_pos){
+			.keycode = (uint16_t)(0x100 + i),
+			.x = (uint16_t)(i * 10),
+			.y = (uint16_t)(i * 20),
+			.w = (uint16_t)(i * 5),
+			.h = (uint16_t)(i * 7),
+			.rotation = i,
+			.rotx = (uint16_t)(i * 2),
+			.roty = (uint16_t)(i * 3),
+		};
+	}
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops, NULL);
+}
+
+ZTEST(control, test_get_key_layout_returns_positions)
+{
+	setup_keymap(2); /* 2 x 16-B entries fit one frame (chunk cap is 2) */
+	uint8_t resp[128];
+	uint8_t arg[2] = {0, 0}; /* start = 0 */
+	size_t n = req_uch(REMAPPR_NS_KEYBOARD, 0x10, REMAPPR_CMD_GET_KEY_LAYOUT,
+			   arg, 2, resp, sizeof(resp));
+
+	zassert_true(n > URESP_DATA, "layout payload present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 2, "total positions");
+	zassert_equal(rd16(&d[2]), 0, "chunk start echoed");
+	zassert_equal(d[4], 2, "both fit one frame");
+
+	/* position 1: keycode 0x101, x 10, y 20, w 5, h 7, rot 1, rotx 2, roty 3 */
+	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+			     REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN];
+	zassert_equal(rd16(&e[0]), 0x101, "keycode");
+	zassert_equal(rd16(&e[2]), 10, "x");
+	zassert_equal(rd16(&e[4]), 20, "y");
+	zassert_equal(rd16(&e[6]), 5, "w");
+	zassert_equal(rd16(&e[8]), 7, "h");
+	zassert_equal(rd16(&e[10]), 1, "rotation");
+	zassert_equal(rd16(&e[12]), 2, "rotx");
+	zassert_equal(rd16(&e[14]), 3, "roty");
+}
+
+ZTEST(control, test_get_key_layout_plaintext_packs_all)
+{
+	setup_keymap(5); /* 5 x 16-B entries — more than one 64-B on-air frame holds */
+	uint8_t resp[128];
+
+	/* Plaintext GET_KEY_LAYOUT now packs the WHOLE matrix into one reply (a §9.2
+	 * FRAG chain the transport splits and the dongle relays intact), rather than
+	 * 2 entries/frame — so a behind-dongle read is ONE host round-trip, not
+	 * ceil(total/2). The host loop ends immediately (count == total). */
+	uint8_t a0[2] = {0, 0};
+	req_uch(REMAPPR_NS_KEYBOARD, 0x11, REMAPPR_CMD_GET_KEY_LAYOUT, a0, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 5, "total");
+	zassert_equal(rd16(&d[2]), 0, "start 0");
+	zassert_equal(d[4], 5, "all 5 entries in one reply (host loop ends at once)");
+
+	/* The assembled reply exceeds one on-air frame — proof the old 2/frame cap is
+	 * gone on the plaintext path and the reply will §9.2-fragment in transport. */
+	size_t reply = URESP_DATA + REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+		       5 * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
+	zassert_true(reply > REMAPPR_CONTROL_FRAME_CAP,
+		     "5-key reply spans multiple frames -> a FRAG chain");
+
+	/* Entry 2 is intact after the header + first two entries. */
+	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+			     2 * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN];
+	zassert_equal(rd16(&e[0]), 0x102, "position 2 keycode");
+}
+
+/* When the reply buffer cannot hold the whole matrix, the layout still chunks and
+ * the host loops start += count — the fallback for a board with more keys than one
+ * dispatch buffer holds. A tight response buffer stands in for that bound here. */
+ZTEST(control, test_get_key_layout_chunks_when_buffer_bound)
+{
+	setup_keymap(5);
+	uint8_t resp[64]; /* dcap here fits only 2 x 16-B entries */
+
+	uint8_t a0[2] = {0, 0};
+	req_uch(REMAPPR_NS_KEYBOARD, 0x11, REMAPPR_CMD_GET_KEY_LAYOUT, a0, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 5, "total");
+	zassert_equal(rd16(&d[2]), 0, "start 0");
+	uint8_t first = d[4];
+
+	zassert_true(first >= 1U && first < 5U,
+		     "a tight buffer returns a partial chunk, not all 5");
+
+	/* Second chunk resumes at start = first (host loop). */
+	uint8_t a2[2] = {first, 0};
+	req_uch(REMAPPR_NS_KEYBOARD, 0x12, REMAPPR_CMD_GET_KEY_LAYOUT, a2, 2,
+		resp, sizeof(resp));
+	d = uni_data(resp);
+	zassert_equal(rd16(&d[2]), first, "start echoes the resume offset");
+
+	const uint8_t *e = &d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN];
+	zassert_equal(rd16(&e[0]), (uint16_t)(0x100 + first),
+		      "resumes at the right position");
+}
+
+ZTEST(control, test_get_key_layout_start_at_or_past_end_is_empty)
+{
+	setup_keymap(3);
+	uint8_t resp[64];
+	uint8_t arg[2] = {3, 0}; /* start == total */
+
+	req_uch(REMAPPR_NS_KEYBOARD, 0x13, REMAPPR_CMD_GET_KEY_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[0]), 3, "total");
+	zassert_equal(d[4], 0, "no entries past the end (host stops)");
+}
+
+ZTEST(control, test_get_key_layout_disabled_when_unwired)
+{
+	setup_all(); /* no keymap ops */
+	uint8_t resp[64];
+	uint8_t arg[2] = {0, 0};
+
+	req_uch(REMAPPR_NS_KEYBOARD, 0x01, REMAPPR_CMD_GET_KEY_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "GET_KEY_LAYOUT w/o keymap ops -> ERR_CMD");
+}
+
+/* ---- GET_KEYMAP_BOUNDS (KEYBOARD §5.4) -------------------------------- */
+
+ZTEST(control, test_get_keymap_bounds_returns_values)
+{
+	setup_keymap(3);
+	test_km_max_layers = 4;
+	test_km_active_layers = 2;
+	uint8_t resp[64];
+	uint8_t none = 0;
+
+	size_t n = req_uch(REMAPPR_NS_KEYBOARD, 0x20,
+			   REMAPPR_CMD_GET_KEYMAP_BOUNDS, &none, 0, resp,
+			   sizeof(resp));
+
+	zassert_true(n > URESP_DATA, "bounds payload present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[0], 4, "max_layers");
+	zassert_equal(d[1], 2, "active_layers");
+	zassert_equal(rd16(&d[2]), 3, "num_positions");
+}
+
+ZTEST(control, test_get_keymap_bounds_disabled_when_unwired)
+{
+	setup_all(); /* no keymap ops */
+	uint8_t resp[64];
+	uint8_t none = 0;
+
+	req_uch(REMAPPR_NS_KEYBOARD, 0x21, REMAPPR_CMD_GET_KEYMAP_BOUNDS, &none, 0,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "GET_KEYMAP_BOUNDS w/o keymap ops -> ERR_CMD");
+}
+
+ZTEST(control, test_keymap_cap_set_when_wired)
+{
+	setup_keymap(2);
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_KEYMAP, "KEYMAP cap set");
+}
+
+ZTEST(control, test_get_config_metadata_active_slot_no_config)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_GET_CONFIG_METADATA,
+		(uint8_t[]){0}, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE,
+		      "active metadata with no active config -> ERR_STATE (§7.6)");
+}
+
+ZTEST(control, test_get_config_metadata_active_slot_with_config)
+{
+	setup_all();
+	zassert_equal(push_config(1), REMAPPR_CTRL_OK);
+
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_GET_CONFIG_METADATA,
+		(uint8_t[]){0}, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), 20, "RMBC header is 20 bytes");
+	zassert_equal(rd32(uni_data(resp)), 0x43424D52U, "RMBC magic");
+}
+
+ZTEST(control, test_get_config_metadata_staged_slot_no_stage)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_GET_CONFIG_METADATA,
+		(uint8_t[]){1}, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE,
+		      "staged metadata with no open stage -> ERR_STATE (§7.6)");
+}
+
+ZTEST(control, test_get_config_metadata_staged_slot_mid_write)
+{
+	setup_all();
+
+	struct bb b;
+	uint8_t resp[64];
+
+	build_blob(&b, 1);
+	req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0, resp, sizeof(resp));
+	req(REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf, (uint16_t)b.len, resp,
+	    sizeof(resp));
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_GET_CONFIG_METADATA,
+		(uint8_t[]){1}, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd32(uni_data(resp)), 0x43424D52U, "staged RMBC magic");
+}
+
+ZTEST(control, test_query_stage_offset_common_0x16)
+{
+	setup_all();
+
+	struct bb b;
+	uint8_t resp[64];
+
+	/* Not staging yet -> ERR_STATE. */
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_QUERY_STAGE_OFFSET, NULL, 0,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "no stage open");
+
+	/* Stage a known number of bytes, then the offset must equal them. */
+	build_blob(&b, 1);
+	req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0, resp, sizeof(resp));
+	req(REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf, (uint16_t)b.len, resp,
+	    sizeof(resp));
+
+	req_uch(REMAPPR_NS_COMMON, 0x01, REMAPPR_CMD_QUERY_STAGE_OFFSET, NULL, 0,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd32(uni_data(resp)), (uint32_t)b.len, "stage_off == bytes staged");
+
+	/* The same verb on the LEGACY flat path is rejected (0xE2-only, §5.2). */
+	req(REMAPPR_CMD_QUERY_STAGE_OFFSET, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "0x16 on legacy path -> ERR_CMD");
+}
+
+ZTEST(control, test_proto_max_negotiation_via_legacy_device_info)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req(REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, resp, sizeof(resp));
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(rd16(&d[0]), 1, "proto_min == 1 (bootstrap floor, §7.1)");
+	zassert_equal(rd16(&d[2]), 2, "proto_max == 2 (universal-capable)");
+}
+
+ZTEST(control, test_new_verbs_on_legacy_flat_path_return_err_cmd)
+{
+	setup_all();
+	uint8_t resp[32];
+
+	/* Every new universal verb must ERR_CMD on the legacy (no-0xE2) path. */
+	const uint8_t newv[] = {
+		REMAPPR_CMD_GET_PERSONALITY_MAP, REMAPPR_CMD_GET_MANIFEST,
+		REMAPPR_CMD_GET_LIMITS, REMAPPR_CMD_QUERY_STAGE_OFFSET,
+		REMAPPR_CMD_GET_CONFIG_METADATA,
+	};
+
+	for (size_t i = 0; i < sizeof(newv); i++) {
+		req(newv[i], NULL, 0, resp, sizeof(resp));
+		zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD,
+			      "new verb on legacy flat path -> ERR_CMD (§5.2)");
+	}
+}
+
+ZTEST(control, test_target_node_mismatch_on_direct_attach_is_err_cmd)
+{
+	setup_all();
+	uint8_t resp[64];
+	uint8_t buf[16];
+
+	buf[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	buf[1] = REMAPPR_UCH_VERSION;
+	buf[2] = REMAPPR_NS_COMMON;
+	buf[3] = 0;            /* flags */
+	buf[4] = 0x01;         /* request_id */
+	buf[5] = 1; buf[6] = 0; /* target_node = 0x0001 (a relay target) */
+	buf[7] = 0; buf[8] = 0; /* reserved = 0 */
+	buf[9] = REMAPPR_CMD_GET_DEVICE_INFO;
+	buf[10] = 0x42;
+	buf[11] = 0; buf[12] = 0;
+
+	size_t n = remappr_control_dispatch_universal(&ctrl, buf, 13, resp,
+						      sizeof(resp));
+
+	zassert_true(n >= URESP_INNER + REMAPPR_CONTROL_RESP_HDR_LEN);
+	zassert_equal(resp[4], 0x01, "request_id echoed on the error reply");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "Phase-1 direct-attach rejects target_node != 0");
+}
+
+ZTEST(control, test_keyboard_namespace_layer_verb_routes)
+{
+	setup_layers(); /* wires layer ops -> KEYBOARD namespace served */
+
+	uint8_t resp[64];
+
+	/* GET_LAYER_STATE is an open read; routes under the KEYBOARD namespace. */
+	size_t n = req_uch(REMAPPR_NS_KEYBOARD, 0x09, REMAPPR_CMD_GET_LAYER_STATE,
+			   NULL, 0, resp, sizeof(resp));
+
+	zassert_true(n >= URESP_DATA + REMAPPR_CONTROL_LAYER_STATE_LEN);
+	zassert_equal(resp[2], REMAPPR_NS_KEYBOARD, "namespace echoed");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(uni_data(resp)[2], 3, "layer count via KEYBOARD namespace");
+
+	/* The same opcode under MOUSE (unserved) namespace -> ERR_CMD. */
+	req_uch(REMAPPR_NS_MOUSE, 0x0A, REMAPPR_CMD_GET_LAYER_STATE, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "verb under the wrong namespace -> ERR_CMD");
+}
+
+ZTEST(control, test_fire_and_forget_request_id_suppresses_reply)
+{
+	setup_all();
+	uint8_t resp[64];
+	size_t n = req_uch(REMAPPR_NS_COMMON, REMAPPR_UCH_REQUEST_ID_NONE,
+			   REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, 0, "request_id 0xFF is fire-and-forget: no reply (§4.2)");
+}
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);

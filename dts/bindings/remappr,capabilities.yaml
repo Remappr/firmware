@@ -1,0 +1,82 @@
+# Remappr board capability declaration (architecture plan §4).
+#
+# A single board-level node listing the physical capabilities a board exposes.
+# The capabilities glue (subsys/remappr/capabilities) reads it into a pure
+# struct remappr_capabilities at boot; config validation, the role manager and
+# the module manager consult it so a config can never enable hardware the board
+# does not have.
+#
+# Declare only what cannot be reliably inferred from the rest of the
+# devicetree. Place the node at the board level, e.g.:
+#
+#     / {
+#         remappr_caps: remappr-capabilities {
+#             compatible = "remappr,capabilities";
+#             has-usb-hid;
+#             has-buttons;
+#             has-matrix;
+#             has-rgb;
+#         };
+#     };
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Board capability set for Remappr firmware. Each present boolean property sets
+  the matching capability bit (see enum remappr_capability). Absent = the board
+  does not have that capability.
+
+compatible: "remappr,capabilities"
+
+properties:
+  has-usb:
+    type: boolean
+    description: A USB device controller is present.
+  has-usb-hid:
+    type: boolean
+    description: USB HID class output is available.
+  has-radio-2g4:
+    type: boolean
+    description: Proprietary 2.4 GHz radio is present.
+  has-ble:
+    type: boolean
+    description: Bluetooth Low Energy is present.
+  has-buttons:
+    type: boolean
+    description: Discrete GPIO buttons are present.
+  has-matrix:
+    type: boolean
+    description: A key-scan matrix is present.
+  has-encoders:
+    type: boolean
+    description: One or more rotary encoders are present.
+  has-sliders:
+    type: boolean
+    description: An analog slider / fader is present.
+  has-touch:
+    type: boolean
+    description: A touch surface / touchpad is present.
+  has-pointer:
+    type: boolean
+    description: A PixArt / trackball motion sensor is present.
+  has-imu:
+    type: boolean
+    description: An inertial measurement unit is present.
+  has-rgb:
+    type: boolean
+    description: Addressable RGB LEDs are present.
+  has-leds:
+    type: boolean
+    description: Simple status LEDs are present.
+  has-display:
+    type: boolean
+    description: An OLED / display is present.
+  has-haptic:
+    type: boolean
+    description: A haptic actuator is present.
+  has-battery:
+    type: boolean
+    description: A battery / fuel gauge is present.
+  has-flash-storage:
+    type: boolean
+    description: Non-volatile config storage is present.

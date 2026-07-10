@@ -81,6 +81,36 @@ extern "C" {
 #ifndef REMAPPR_BEHAVIOR_COMBO_KEYS    /* keys captured while a combo forms */
 #define REMAPPR_BEHAVIOR_COMBO_KEYS 8
 #endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_MACRO_HELD
+#define REMAPPR_BEHAVIOR_MACRO_HELD CONFIG_REMAPPR_BEHAVIOR_MACRO_HELD
+#endif
+#ifndef REMAPPR_BEHAVIOR_MACRO_HELD    /* keys a macro may hold down at once */
+#define REMAPPR_BEHAVIOR_MACRO_HELD 8
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_LEADER_MAX
+#define REMAPPR_BEHAVIOR_LEADER_MAX CONFIG_REMAPPR_BEHAVIOR_LEADER_MAX
+#endif
+#ifndef REMAPPR_BEHAVIOR_LEADER_MAX    /* max keys captured in a leader sequence */
+#define REMAPPR_BEHAVIOR_LEADER_MAX 5
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_DYNMACRO_SLOTS
+#define REMAPPR_BEHAVIOR_DYNMACRO_SLOTS CONFIG_REMAPPR_BEHAVIOR_DYNMACRO_SLOTS
+#endif
+#ifndef REMAPPR_BEHAVIOR_DYNMACRO_SLOTS /* runtime record/replay macro slots */
+#define REMAPPR_BEHAVIOR_DYNMACRO_SLOTS 2
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_DYNMACRO_STEPS
+#define REMAPPR_BEHAVIOR_DYNMACRO_STEPS CONFIG_REMAPPR_BEHAVIOR_DYNMACRO_STEPS
+#endif
+#ifndef REMAPPR_BEHAVIOR_DYNMACRO_STEPS /* steps a dynamic macro may record */
+#define REMAPPR_BEHAVIOR_DYNMACRO_STEPS 32
+#endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS
+#define REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS CONFIG_REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS
+#endif
+#ifndef REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS /* pointer-idle before the auto layer pops */
+#define REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS 500
+#endif
 
 /** A raw key event: physical position + edge + capture timestamp (µs). */
 struct remappr_key_event {
@@ -96,9 +126,16 @@ struct remappr_engine_stats {
 	uint32_t forced_resolves;   /* pool exhaustion fail-open-as-tap (§28) */
 };
 
-/** Report callback: invoked on every settled HID keyboard state change. */
-typedef void (*remappr_report_cb)(void *user,
-				  const struct remappr_kbd_state *state);
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+/** Hot-path cycle profile (CONFIG_REMAPPR_BEHAVIOR_PROFILE; bench-only). */
+struct remappr_engine_profile {
+	uint32_t pump_calls;      /* remappr_engine_pump() invocations         */
+	uint64_t pump_cycles;     /* cumulative cycles spent in pump()         */
+	uint32_t pump_cycles_max; /* worst single pump() in cycles             */
+};
+#endif
+
+#include <remappr/behavior_callbacks.h>
 
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
@@ -116,6 +153,26 @@ struct remappr_pos_state {
 	bool     retro_pending;
 	uint8_t  retro_usage;
 	uint32_t retro_seq;
+
+	/* mod-morph: trigger mods this position is masking out of the report
+	 * (REMAPPR_BHF_MORPH_SUPPRESS_MODS); cleared on its release. */
+	uint8_t  morph_suppress;
+
+	/* REMAPPR_BH_MOUSE: this position is holding a mouse op so its release
+	 * can fire the matching release edge. */
+	bool     out_mouse;
+	uint8_t  mouse_op;
+	uint8_t  mouse_code;
+
+	/* REMAPPR_BH_CONSUMER: this position is asserting a Consumer-page usage
+	 * so its release can send the matching release (usage 0). */
+	bool     out_consumer;
+	uint16_t consumer_usage;
+
+	/* REMAPPR_BH_SYS_CTRL: this position is asserting a GD System Control
+	 * usage so its release can send the matching release (usage 0). */
+	bool     out_sysctrl;
+	uint16_t sysctrl_usage;
 };
 
 /** A single in-flight tap-hold decision (§28). One at a time; nested */
@@ -137,12 +194,48 @@ struct remappr_debounce {
 	uint32_t release_deadline_us;
 };
 
+/** An in-flight tap-dance: count same-key taps until the inter-tap window
+ *  lapses or another key interrupts, then fire sub[count-1] (§43.4). */
+struct remappr_tapdance {
+	bool     active;
+	uint16_t position;
+	struct remappr_behavior bh; /* the tap-dance cell (carries sub refs) */
+	uint8_t  count;             /* taps seen so far                      */
+	bool     key_down;          /* the tap-dance key is physically down  */
+	uint32_t deadline_us;       /* inter-tap window expiry               */
+};
+
 /** Combo match progress + the output it is currently driving. */
 struct remappr_combo_state {
 	bool     active;       /* this combo fired and is held               */
 	uint8_t  out_usage;    /* HID usage the combo output emitted          */
 	uint8_t  out_mods;     /* modifier bits the combo output contributes  */
 	int16_t  pushed_layer; /* momentary layer pushed by the combo (-1)    */
+};
+
+/** An in-flight macro playback (§43.5). At most one runs at a time; it owns the
+ *  keys/mods it presses so a WAIT (or premature config swap) can release them. */
+struct remappr_macro_player {
+	bool     active;
+	bool     waiting;      /* paused on a WAIT step until resume_us        */
+	const struct remappr_macro *macro;
+	uint16_t step_idx;     /* next step to run                            */
+	uint32_t resume_us;    /* when waiting, the time the pause ends        */
+	uint8_t  held_mods;    /* modifier bits currently held by the macro    */
+	uint8_t  held_keys[REMAPPR_BEHAVIOR_MACRO_HELD]; /* usages held down   */
+	uint8_t  held_key_count;
+};
+
+/** An in-flight leader sequence (§43.5): a leader press opens capture; the next
+ *  presses' usages accumulate until one matches a configured sequence (fire its
+ *  output) or the prefix becomes invalid / the per-key window lapses (cancel). */
+struct remappr_leader {
+	bool     active;
+	uint16_t position;     /* the leader key's position (drives the output) */
+	uint8_t  buf[REMAPPR_BEHAVIOR_LEADER_MAX]; /* captured usages           */
+	uint8_t  len;
+	uint32_t window_us;    /* per-key capture window (re-armed each key)     */
+	uint32_t deadline_us;  /* per-key window expiry                          */
 };
 
 /**
@@ -153,6 +246,42 @@ struct remappr_engine {
 	const struct remappr_keymap *km;
 	remappr_report_cb            report_cb;
 	void                        *user;
+
+	/* Optional system-action sink (REMAPPR_BH_SYSTEM). NULL = actions no-op. */
+	remappr_system_cb            system_cb;
+	void                        *system_user;
+
+	/* Optional mouse sink (REMAPPR_BH_MOUSE). NULL = mouse behaviors no-op. */
+	remappr_mouse_cb             mouse_cb;
+	void                        *mouse_user;
+
+	/* Optional output / lighting sinks (REMAPPR_BH_OUTPUT / _LIGHTING). */
+	remappr_output_cb            output_cb;
+	void                        *output_user;
+	remappr_lighting_cb          lighting_cb;
+	void                        *lighting_user;
+
+	/* Optional base-layer persist sink (REMAPPR_BH_TO_SAVED). */
+	remappr_base_persist_cb      base_persist_cb;
+	void                        *base_persist_user;
+
+	/* Optional Unicode / autocorrect sinks (§5.2-E). */
+	remappr_unicode_cb           unicode_cb;
+	void                        *unicode_user;
+	remappr_autocorrect_cb       autocorrect_cb;
+	void                        *autocorrect_user;
+
+	/* Optional peripheral sink (REMAPPR_BH_PERIPHERAL, §5.2-J). */
+	remappr_peripheral_cb        peripheral_cb;
+	void                        *peripheral_user;
+
+	/* Optional consumer-control (media key) sink (REMAPPR_BH_CONSUMER). */
+	remappr_consumer_cb          consumer_cb;
+	void                        *consumer_user;
+
+	/* Optional system-control sink (REMAPPR_BH_SYS_CTRL: power/sleep/wake). */
+	remappr_sysctrl_cb           sysctrl_cb;
+	void                        *sysctrl_user;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -165,8 +294,14 @@ struct remappr_engine {
 	uint16_t cap_count;
 
 	struct remappr_pending      pending;
+	struct remappr_tapdance     td;
+	struct remappr_macro_player mac;
+	struct remappr_leader       leader;
 	struct remappr_pos_state    pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 	struct remappr_debounce     deb[REMAPPR_BEHAVIOR_POSITIONS_MAX];
+	/* Count of deb[] slots with release_pending set, so the periodic tick
+	 * can skip the full POSITIONS_MAX deadline scan while idle (P2). */
+	uint16_t                    release_pending_count;
 	struct remappr_combo_state  combo[REMAPPR_BEHAVIOR_COMBO_MAX];
 
 	/* Combo formation capture (front of the pipeline). */
@@ -185,9 +320,49 @@ struct remappr_engine {
 	/* Output state. */
 	struct remappr_kbd_state out;
 	uint8_t  held_mods;        /* mods from held modifier keys + holds    */
+	uint8_t  suppress_mods;    /* mods masked out of the report (mod-morph) */
 	uint8_t  sticky_mods;      /* one-shot mods armed/applied             */
 	bool     sticky_armed;     /* sticky_mods waiting to be consumed       */
 	int16_t  sticky_owner_pos; /* position that consumed sticky (-1 none) */
+
+	/* Last real key emitted + the report mods active then, for KEY_REPEAT. */
+	uint8_t  last_usage;       /* 0 = nothing emitted yet to repeat        */
+	uint8_t  last_mods;        /* report-visible mods captured at emit time */
+
+	/* caps_word: while set, output_usage auto-shifts letters and ends the
+	 * mode on the first non-continuation key (external-firmware Caps Word). */
+	bool     caps_word_active;
+
+	/* §5.2-I device locks + §5.2-C runtime term tuning + §5.2-E autocorrect. */
+	bool     gui_locked;            /* &guilock: mask LGUI|RGUI from reports  */
+	bool     secure_locked;         /* &secure: swallow key input until unlock */
+	bool     autocorrect_enabled;   /* &autocorrect: on-device correction on   */
+	uint16_t tap_term_override_ms;  /* &tunetapterm: 0 => keymap default       */
+
+	/* §5.2-B auto mouse-layer (&autolayer): the app reports pointer activity. */
+	uint8_t  auto_layer;            /* configured layer index                  */
+	bool     auto_layer_on;         /* feature enabled                         */
+	bool     auto_layer_pushed;     /* layer currently pushed by activity      */
+	uint32_t auto_layer_deadline_us;/* pops on tick once idle past this        */
+
+	/* §5.2-D dynamic macros (&recordmacro / &playmacro). */
+	bool     rec_active;            /* a slot is being recorded                */
+	uint8_t  rec_slot;              /* the slot currently recording            */
+	uint8_t  dyn_len[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS];
+	struct remappr_macro_step
+		 dyn_steps[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS]
+			  [REMAPPR_BEHAVIOR_DYNMACRO_STEPS];
+	struct remappr_macro dyn_macro[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS];
+
+	/* Conditional layers (§44.3): bit i set => conditionals[i]'s then_layer
+	 * is currently auto-pushed. Reconciled before each press resolves. */
+	uint32_t cond_active;
+
+	/* Toggle behaviors (persist across the toggling key's release). */
+	uint32_t toggled_layers;   /* BH_TOGGLE_LAYER: layers currently on     */
+	uint8_t  toggled_mods;     /* BH_KEY_TOGGLE: modifier usages locked on  */
+	uint8_t  toggled_keys[REMAPPR_BEHAVIOR_MACRO_HELD]; /* keys locked on   */
+	uint8_t  toggled_key_count;
 
 	uint32_t now_us;           /* last injected time                       */
 	uint32_t last_input_us;    /* last key press time (require_prior_idle) */
@@ -196,6 +371,9 @@ struct remappr_engine {
 	uint32_t generation;       /* bumps on each keymap activation (§19)    */
 
 	struct remappr_engine_stats stats;
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+	struct remappr_engine_profile prof;
+#endif
 };
 
 /* ---- API ---------------------------------------------------------------- */
@@ -241,6 +419,60 @@ void remappr_engine_key(struct remappr_engine *e, uint16_t position,
 void remappr_engine_set_keymap(struct remappr_engine *e,
 			       const struct remappr_keymap *km);
 
+/**
+ * Register the system-action sink for REMAPPR_BH_SYSTEM behaviors (reset /
+ * bootloader / soft-off). Optional: until set, those behaviors are no-ops.
+ */
+void remappr_engine_set_system_cb(struct remappr_engine *e,
+				  remappr_system_cb cb, void *user);
+
+/**
+ * Register the mouse sink for REMAPPR_BH_MOUSE behaviors. Optional: until set,
+ * those behaviors are no-ops.
+ */
+void remappr_engine_set_mouse_cb(struct remappr_engine *e,
+				 remappr_mouse_cb cb, void *user);
+
+/** Register the output sink for REMAPPR_BH_OUTPUT behaviors. Optional. */
+void remappr_engine_set_output_cb(struct remappr_engine *e,
+				  remappr_output_cb cb, void *user);
+
+/** Register the lighting sink for REMAPPR_BH_LIGHTING behaviors. Optional. */
+void remappr_engine_set_lighting_cb(struct remappr_engine *e,
+				    remappr_lighting_cb cb, void *user);
+
+/** Register the base-layer persist sink for REMAPPR_BH_TO_SAVED behaviors.
+ *  Optional: until set, &setbasesaved switches the base layer without persisting. */
+void remappr_engine_set_base_persist_cb(struct remappr_engine *e,
+					remappr_base_persist_cb cb, void *user);
+
+/** Register the Unicode sink for REMAPPR_BH_UNICODE behaviors. Optional. */
+void remappr_engine_set_unicode_cb(struct remappr_engine *e,
+				   remappr_unicode_cb cb, void *user);
+
+/** Register the autocorrect-state sink for REMAPPR_BH_AUTOCORRECT. Optional. */
+void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
+				       remappr_autocorrect_cb cb, void *user);
+
+/** Tell the engine the pointer is active (motion / scroll) for the auto
+ *  mouse-layer (§5.2-B &autolayer). While the feature is enabled, the first call
+ *  pushes the configured layer and arms an idle timeout; the layer pops via
+ *  remappr_engine_tick once the pointer is idle past
+ *  REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS. No-op until an &autolayer enables it. */
+void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us);
+
+/** Register the peripheral sink for REMAPPR_BH_PERIPHERAL behaviors. Optional. */
+void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
+				      remappr_peripheral_cb cb, void *user);
+
+/** Register the consumer-control sink for REMAPPR_BH_CONSUMER behaviors. Optional. */
+void remappr_engine_set_consumer_cb(struct remappr_engine *e,
+				    remappr_consumer_cb cb, void *user);
+
+/** Register the system-control sink for REMAPPR_BH_SYS_CTRL behaviors. Optional. */
+void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
+				   remappr_sysctrl_cb cb, void *user);
+
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats
 remappr_engine_get_stats(const struct remappr_engine *e)
@@ -248,10 +480,52 @@ remappr_engine_get_stats(const struct remappr_engine *e)
 	return e->stats;
 }
 
+#ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
+/** Read the hot-path cycle profile (CONFIG_REMAPPR_BEHAVIOR_PROFILE). */
+static inline struct remappr_engine_profile
+remappr_engine_get_profile(const struct remappr_engine *e)
+{
+	return e->prof;
+}
+
+/** Frequency (Hz) of the profile cycle counter, for cycles->ns conversion. */
+uint32_t remappr_engine_profile_hz(void);
+#endif
+
 /** Keymap activation generation (starts at 0, bumps on each set_keymap). */
 static inline uint32_t remappr_engine_generation(const struct remappr_engine *e)
 {
 	return e->generation;
+}
+
+/**
+ * Switch the base layer at runtime (app-driven, the §18 SET_BASE_LAYER verb) —
+ * the same effect as a REMAPPR_BH_TO. Rejects @p layer >= num_layers (and a
+ * NULL keymap), returning false without changing state. Call between events.
+ */
+bool remappr_engine_set_base_layer(struct remappr_engine *e, uint8_t layer);
+
+/** Current base layer (the layer used once the momentary stack is empty). */
+static inline uint8_t remappr_engine_base_layer(const struct remappr_engine *e)
+{
+	return e->base_layer;
+}
+
+/**
+ * Effective active layer: the top of the momentary layer stack, or the base
+ * layer when nothing is pushed. Matches the engine's own keymap-lookup notion
+ * (a one-shot sticky layer is not reflected here — it arms the next key only).
+ */
+static inline uint8_t remappr_engine_active_layer(const struct remappr_engine *e)
+{
+	return e->layer_depth > 0U ? e->layer_stack[e->layer_depth - 1]
+				   : e->base_layer;
+}
+
+/** Number of layers in the active keymap (0 if no keymap is set). */
+static inline uint8_t remappr_engine_num_layers(const struct remappr_engine *e)
+{
+	return e->km != NULL ? e->km->num_layers : 0U;
 }
 
 #ifdef __cplusplus

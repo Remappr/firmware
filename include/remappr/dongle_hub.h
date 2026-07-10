@@ -66,7 +66,13 @@ enum remappr_hub_action {
 struct remappr_hub_bond {
 	uint8_t pipe;                          /**< 1..7 */
 	uint8_t device_type;                   /**< enum remappr_radio_device_type */
+	uint8_t node_role;                     /**< §5 election-role low byte (0 = unknown); persisted so the master survives a reboot-warm resume */
 	uint8_t ltk[REMAPPR_RADIO_LTK_LEN];
+	uint16_t short_id;                     /**< node-bus short-id (RUCP §6); 0 = unassigned */
+	/** Stable node identity from the v2 PAIR_REQ (§5.9 device_id_tail). The hub
+	 *  matches it on re-pair to reuse this pipe instead of leaking a new one.
+	 *  All-zero = legacy/unknown bond (never matched). */
+	uint8_t device_id[REMAPPR_PAIR_DEVICE_ID_LEN];
 };
 
 /** Out-parameters for one hub call. Valid per the returned action bits. */
@@ -76,7 +82,9 @@ struct remappr_hub_out {
 	uint16_t consumer;
 	uint8_t  system;
 	uint8_t  tx_pipe;
-	uint8_t  tx[REMAPPR_RADIO_PAIR_MAX + REMAPPR_RADIO_HDR_LEN];
+	/* Sized for the largest report (a sealed CTRL frame is HDR + CTRL_MAX +
+	 * MIC_CTRL = REMAPPR_RADIO_PKT_MAX); PAIR frames are smaller and unaffected. */
+	uint8_t  tx[REMAPPR_RADIO_PKT_MAX];
 	uint8_t  tx_len;
 	const struct remappr_hub_bond *bond;
 	const uint8_t *ctrl;
@@ -96,6 +104,10 @@ struct remappr_hub_config {
 	uint8_t  addr_prefix[REMAPPR_RADIO_MAX_DEVICES + 1];
 	/** Failsafe timeout, µs (0 = REMAPPR_RADIO_FAILSAFE_US_DEFAULT). */
 	uint32_t failsafe_us;
+	/** §5.9 roster-liveness horizon, µs (0 =
+	 *  REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT) — how long a silent node keeps
+	 *  reading online in the node directory. */
+	uint32_t roster_live_us;
 	/** Channel-map verdict tuning (NULL members = defaults). */
 	struct remappr_chanmap_config chan;
 };
@@ -105,6 +117,13 @@ struct remappr_hub_config {
 struct remappr_hub_pipe {
 	bool     bonded;
 	uint8_t  device_type;
+	/** §5 topology role: low byte of the node's enum remappr_node_role election
+	 *  mask, learned from the v3 PAIR_REQ (0 = unknown, e.g. a v2/legacy node).
+	 *  The MAIN bits (REMAPPR_NODE_ROLE_MASTER_MASK) mark the master node; a live
+	 *  node-bus handover later refreshes it via remappr_hub_node_set_role(). */
+	uint8_t  node_role;
+	uint16_t short_id;          /**< node-bus short-id for the RUCP relay (§6); 0 = unassigned */
+	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN]; /**< stable node identity (re-pair reuse); all-0 = unknown */
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
 	struct remappr_session session;
 	bool     session_up;
@@ -113,11 +132,56 @@ struct remappr_hub_pipe {
 	bool     kbd_any;
 	/* Beacon ACK bookkeeping: traffic seen since the last beacon. */
 	bool     acked;
+	/* §6.4 relay control-session ownership (per (origin_transport, target_node);
+	 * target_node maps 1:1 to a pipe). The host-via-dongle control owner of this
+	 * node — REMAPPR_ORIGIN_NONE when unclaimed. A relay-local lease, never on the
+	 * wire and not the request_id; a backstop guard, the node enforces end-to-end. */
+	uint8_t  ctrl_owner;
+	uint32_t ctrl_owner_deadline_ms;
+	/* §5.9 node-directory telemetry, surfaced in DONGLE.LIST_NODES. The node
+	 * reports battery over the 2.4 GHz link (bench-gated uplink); hop_count /
+	 * rssi are filled by the radio glue. battery_soc defaults to
+	 * REMAPPR_BATTERY_SOC_UNKNOWN (0xFF) so an un-reported node reads "unknown". */
+	uint8_t  hop_count;   /**< relay depth, 0 = directly behind the dongle */
+	int8_t   rssi;        /**< last-seen RSSI in dBm, 0 = unknown */
+	uint8_t  battery_soc; /**< 0..100, or 0xFF = unknown */
+};
+
+/* ---- RUCP relay (§6) ------------------------------------------------------- */
+
+/** Which host transport a relayed control request originated on, so the async
+ *  node reply is routed back to the right link. REMAPPR_ORIGIN_NONE is the
+ *  unclaimed sentinel for the §6.4 relay owner (NOT a real transport — and it
+ *  must NOT be 0, which is a valid origin: a zero-init pipe would falsely read
+ *  as USB-owned). */
+enum remappr_origin_transport {
+	REMAPPR_ORIGIN_USB = 0,
+	REMAPPR_ORIGIN_BLE = 1,
+	REMAPPR_ORIGIN_NONE = 0xFF,
+};
+
+/** Pipelining depth == GET_LIMITS.max_outstanding_requests (RUCP §4.2/§12 Q1). */
+#define REMAPPR_HUB_PENDING_MAX 16U
+
+/** One in-flight host->node control request awaiting its async reply. Keyed on
+ *  (origin, target_node, request_id) so two requests to different nodes that
+ *  reuse a request_id never collide (§6.2 step 6). */
+struct remappr_hub_pending {
+	bool     in_use;
+	uint8_t  origin;       /**< enum remappr_origin_transport */
+	uint16_t target_node;  /**< node short-id */
+	uint8_t  request_id;   /**< 0x00..0xFE; 0xFF (fire-and-forget) never stored */
+	uint8_t  ns;           /**< UCH namespace, for the synthetic timeout reply (§10).
+				*   The inner cmd/seq are opaque on a sealed relay (§6.3),
+				*   but ns rides the cleartext outer UCH, so a timed-out
+				*   node still yields a correctly-namespaced ERR_STATE. */
+	uint32_t deadline_ms;  /**< now_ms + relay timeout (§10) */
 };
 
 struct remappr_hub {
 	struct remappr_hub_config cfg;
 	struct remappr_hub_pipe pipe[REMAPPR_RADIO_MAX_DEVICES + 1]; /**< [1..7] */
+	struct remappr_hub_pending pending[REMAPPR_HUB_PENDING_MAX]; /**< RUCP §6 relay */
 	struct remappr_pair_dgl pairing;   /**< pipe-0 handshake in flight */
 	bool     pair_window;              /**< glue policy opens/closes (§17) */
 	uint8_t  pair_pipe;                /**< pipe reserved for the pairing in flight */
@@ -218,6 +282,270 @@ int remappr_hub_pair_window(struct remappr_hub *hub, bool open);
 /** Delete @p pipe's bond + session (user-initiated unbond). The glue
  *  removes the persisted bond itself. @return REMAPPR_RP_OK / EINVAL. */
 int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
+
+/* ==========================================================================
+ * RUCP control relay (§6) — app->dongle->node downlink + reply correlation.
+ * Pure logic; the app feeds host frames in and drains out->tx to the radio.
+ * ========================================================================== */
+
+/* RUCP wire constants the relay needs. Mirror include/remappr/control.h so the
+ * hub stays independent of the control core (which pulls in config_store etc.).
+ * A universal frame is [0xE2][UCH:8][...]; UCH = version|ns|flags|request_id|
+ * target_node(2 LE)|reserved(2). Frame offsets below include the 0xE2 tag. */
+#define REMAPPR_HUB_UNIVERSAL_TAG    0xE2U
+#define REMAPPR_HUB_UCH_LEN          8U
+#define REMAPPR_HUB_UCH_VERSION      2U    /**< == REMAPPR_UCH_VERSION (control.h) */
+#define REMAPPR_HUB_F_NS             2U    /**< frame[2] = UCH namespace      */
+#define REMAPPR_HUB_F_FLAGS          3U    /**< frame[3] = UCH flags          */
+#define REMAPPR_HUB_F_REQUEST_ID     4U    /**< frame[4] = UCH request_id     */
+#define REMAPPR_HUB_F_TARGET         5U    /**< frame[5..6] = UCH target LE   */
+#define REMAPPR_HUB_REQUEST_ID_NONE  0xFFU /**< fire-and-forget sentinel      */
+/* §9.2 FRAG-chain marker in the UCH flags byte (== REMAPPR_UCH_FLAG_FRAG_MORE,
+ * control.h): set on every fragment of a multi-frame reply except the last, so
+ * the relay keeps the pending entry alive until the whole chain has routed home. */
+#define REMAPPR_HUB_UCH_FLAG_FRAG_MORE 0x04U
+#define REMAPPR_HUB_RELAY_TIMEOUT_MS 1000U /**< §10 / §12 Q4 host-side expiry */
+/* §19 handshake verbs (== REMAPPR_CMD_CONTROL_AUTH_BEGIN/FINISH, control.h) —
+ * mirrored so the relay can peek a universal handshake without linking the
+ * control core (which pulls in config_store etc.). */
+#define REMAPPR_HUB_CMD_AUTH_BEGIN   0x60U
+#define REMAPPR_HUB_CMD_AUTH_FINISH  0x61U
+/* §6.4 relay-owner lease: the dongle cannot observe the end-to-end app<->node
+ * session closing, so ownership is leased (refreshed on each forward from the
+ * owner) and auto-frees an abandoned node. >> the 1 s relay request timeout. */
+#define REMAPPR_HUB_CTRL_OWNER_TTL_MS 10000U
+/** DONGLE-namespace node record (§5.9): u16 short_id | u8 personality | u8 pipe
+ *  | u8 flags | u8 hop_count | i8 rssi | 6B device_id_tail | u8 battery_soc
+ *  (0..100, 0xFF = unknown) | u8 node_role (§5 election-role low byte, 0 =
+ *  unknown). flags bit0 online, bit1 bonded, bit2 secured, bit3 master. */
+#define REMAPPR_DONGLE_NS_NODE_REC   15U
+
+/** §5.9 node-record flag bits (record byte 4). */
+#define REMAPPR_DONGLE_NODE_F_ONLINE  0x01U
+#define REMAPPR_DONGLE_NODE_F_BONDED  0x02U
+#define REMAPPR_DONGLE_NODE_F_SECURED 0x04U
+#define REMAPPR_DONGLE_NODE_F_MASTER  0x08U /**< holds a MAIN election bit (master) */
+
+/** The MAIN bits of a node_role byte: STANDALONE_MAIN (0x01) | CLUSTER_MAIN
+ *  (0x02) from enum remappr_node_role (node_election.h). Kept as a literal so
+ *  this header need not pull in node_proto.h; hub_relay.c BUILD_ASSERTs the match. */
+#define REMAPPR_NODE_ROLE_MASTER_MASK 0x03U
+
+/** True when @p node_role marks the node as a cluster/standalone MAIN (master). */
+static inline bool remappr_node_role_is_master(uint8_t node_role)
+{
+	return (node_role & REMAPPR_NODE_ROLE_MASTER_MASK) != 0U;
+}
+
+/** Assign @p short_id to @p pipe's bond (called at pairing/join, RUCP §6).
+ *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
+int remappr_hub_set_short_id(struct remappr_hub *hub, uint8_t pipe,
+			     uint16_t short_id);
+
+/** Map a node @p short_id to its ESB pipe (1..7), or REMAPPR_RP_EINVAL if no
+ *  bonded pipe carries it. The host addresses nodes by short-id (UCH
+ *  target_node); the dongle routes to the matching pipe. */
+int remappr_hub_short_id_to_pipe(const struct remappr_hub *hub,
+				 uint16_t short_id);
+
+/** Record @p pipe's last-reported battery state-of-charge (0..100, or 0xFF =
+ *  unknown) for the §5.9 node directory. Called by the radio glue when a node's
+ *  battery telemetry arrives. @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a
+ *  bad/unbonded pipe. */
+int remappr_hub_node_set_battery(struct remappr_hub *hub, uint8_t pipe,
+				 uint8_t soc_percent);
+
+/** Record @p pipe's link telemetry (relay @p hop_count, @p rssi in dBm) for the
+ *  §5.9 node directory. Called by the radio glue per received packet.
+ *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
+int remappr_hub_node_set_link(struct remappr_hub *hub, uint8_t pipe,
+			      uint8_t hop_count, int8_t rssi);
+
+/** Update @p pipe's §5 topology role (low byte of enum remappr_node_role) for the
+ *  node directory. The v3 PAIR_REQ seeds it at bond time; call this when a live
+ *  node-bus election/handover changes which node is master (P7). @p node_role's
+ *  MAIN bits (REMAPPR_NODE_ROLE_MASTER_MASK) mark the master.
+ *  @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a bad/unbonded pipe. */
+int remappr_hub_node_set_role(struct remappr_hub *hub, uint8_t pipe,
+			      uint8_t node_role);
+
+/** Find the bonded pipe of the current master (a node holding a MAIN election
+ *  bit, §5), preferring a CLUSTER_MAIN over a STANDALONE_MAIN. @return the pipe
+ *  (1..7), or REMAPPR_RP_EINVAL when no bonded node reports a MAIN role (e.g.
+ *  only v2/legacy nodes, which never carry a role). */
+int remappr_hub_master_pipe(const struct remappr_hub *hub);
+
+/**
+ * Seal @p frame (a verbatim RUCP 0xE2 frame, <= REMAPPR_RADIO_CTRL_MAX bytes)
+ * as a downlink CTRL report toward @p pipe and place it in @p out (§6.2 step 2:
+ * 0xE2 is byte 0 of the CTRL payload, no extra header). The dongle session seals
+ * with direction = DONGLE automatically. @return REMAPPR_HUB_ACT_TX on success
+ * (drain out->tx like any TX action), or a negative error (unbonded/no session/
+ * oversize/crypto).
+ */
+int remappr_hub_tx_control(struct remappr_hub *hub, uint8_t pipe,
+			   const uint8_t *frame, size_t frame_len,
+			   struct remappr_hub_out *out);
+
+/**
+ * Seal a bond-REVOKE notice toward @p pipe (§17 re-pair fast-path): tell an
+ * ONLINE node the dongle has forgotten it so it drops its bond and re-arms at
+ * once, rather than waiting for resume failures. Place it in @p out (drain
+ * out->tx like any TX action). Empty sealed payload — authenticated by the live
+ * session so a spoof can't force it. Call BEFORE unbonding the pipe (it needs
+ * the session). @return REMAPPR_HUB_ACT_TX, or REMAPPR_RP_EINVAL when the pipe
+ * has no live session (offline — the node re-arms via its own resume-failure
+ * fallback instead), or a negative crypto error.
+ */
+int remappr_hub_revoke(struct remappr_hub *hub, uint8_t pipe,
+		       struct remappr_hub_out *out);
+
+/**
+ * Register an in-flight host->node request so its async reply can be matched.
+ * Drops request_id 0xFF (fire-and-forget, never tabled). @return REMAPPR_RP_OK,
+ * or REMAPPR_RP_ENOSPC when the table is full (caller synthesizes a host
+ * ERR_STATE), or REMAPPR_RP_EINVAL.
+ */
+int remappr_hub_pending_add(struct remappr_hub *hub, uint8_t origin,
+			    uint16_t target_node, uint8_t request_id,
+			    uint8_t ns, uint32_t now_ms);
+
+/**
+ * Match an uplink reply @p frame (a 0xE2 RUCP frame received on @p pipe) to a
+ * pending request and clear that slot. The (target_node) is derived from the
+ * pipe's short-id and (request_id) from the frame's cleartext (outer) UCH.
+ * @p out_origin receives the originating transport. @return REMAPPR_RP_OK on a
+ * match, or REMAPPR_RP_EINVAL if there is no matching pending entry (drop).
+ */
+int remappr_hub_match_reply(struct remappr_hub *hub, const uint8_t *frame,
+			    size_t len, uint8_t pipe, uint8_t *out_origin);
+
+/**
+ * §6.4 relay owner guard. True iff a relayed UNIVERSAL frame is a §19 handshake
+ * (AUTH_BEGIN/FINISH) — i.e. [0xE2][UCH ver=2][inner 0x60/0x61]. The two sealed
+ * universal forms are excluded by construction (a handshake is never sealed).
+ * Pure; mirrors remappr_ctrl_frame_is_handshake for the relay's universal-only
+ * view, so the dongle agrees with the node without linking the control core.
+ */
+bool remappr_hub_frame_is_handshake(const uint8_t *req, size_t n);
+
+/**
+ * §6.4 relay single-active-connection guard (defense-in-depth — the node also
+ * enforces this end-to-end). True iff @p is_handshake and @p pipe's relayed
+ * control session is currently owned (lease unexpired) by an origin OTHER than
+ * @p origin: forward such a handshake would let a different host barge into a
+ * live session. An unclaimed pipe, an expired lease, or a handshake from the
+ * owning origin never blocks. Pure.
+ */
+bool remappr_hub_relay_handshake_blocks(const struct remappr_hub *hub,
+					uint8_t pipe, uint8_t origin,
+					bool is_handshake, uint32_t now_ms);
+
+/**
+ * Update @p pipe's relay owner AFTER forwarding a frame from @p origin: a
+ * handshake from the owning/unclaimed/expired origin claims the node; the
+ * owner's traffic (handshake or sealed) refreshes its lease. A non-handshake to
+ * an unowned pipe never claims. Pure (call only when the frame was forwarded).
+ */
+void remappr_hub_relay_owner_after(struct remappr_hub *hub, uint8_t pipe,
+				   uint8_t origin, bool is_handshake,
+				   uint32_t now_ms);
+
+/**
+ * Sweep expired pending entries (deadline <= @p now_ms), clearing each and
+ * copying it into @p expired (up to @p cap). The app turns each into a synthetic
+ * host ERR_STATE reply (§10). @return the number of entries that expired.
+ */
+size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
+				  struct remappr_hub_pending *expired,
+				  size_t cap);
+
+/**
+ * Encode a DONGLE-namespace LIST_NODES reply body (§5.9 verb 0x01) into @p resp:
+ * one REMAPPR_DONGLE_NS_NODE_REC-byte record per bonded pipe {u16 short_id, u8
+ * personality(device_type), u8 pipe, u8 flags(bit0 online=radio-live, bit1
+ * bonded, bit2 secured=session-up & online, bit3 master=holds a MAIN election
+ * bit), u8 hop_count, i8 rssi, 6B device_id_tail, u8 battery_soc, u8 node_role}.
+ * online is radio liveness (§15 failsafe), NOT the crypto session — a bonded node
+ * heard but not yet resumed still reads online; secured layers session_up on top.
+ * node_role (§5, low byte of enum remappr_node_role) is learned from the v3
+ * PAIR_REQ (0 = unknown for a v2/legacy node); master = its MAIN bits.
+ * hop_count/rssi/battery_soc come from the per-pipe telemetry set by
+ * remappr_hub_node_set_link / _set_battery (the radio uplink that drives them is
+ * bench-gated); device_id_tail is 0 in this phase.
+ * @return bytes written, or a negative error if @p resp_cap is too small.
+ */
+int remappr_dongle_ns_list_nodes(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap);
+
+/**
+ * Encode a DONGLE-namespace GET_NODE_INFO reply (§5.9 verb 0x02) for @p short_id
+ * into @p resp (one LIST_NODES record). @return bytes written
+ * (REMAPPR_DONGLE_NS_NODE_REC), or REMAPPR_RP_EINVAL if @p short_id is unknown /
+ * @p resp_cap too small.
+ */
+int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
+				    uint16_t short_id, uint8_t *resp,
+				    size_t resp_cap);
+
+/**
+ * Encode a DONGLE-namespace GET_MASTER reply (§5.9 verb 0x06) into @p resp: the
+ * one LIST_NODES record of the current master node (remappr_hub_master_pipe).
+ * @return bytes written (REMAPPR_DONGLE_NS_NODE_REC), or REMAPPR_RP_EINVAL when no
+ * bonded node reports a MAIN role / @p resp_cap too small.
+ */
+int remappr_dongle_ns_get_master(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap);
+
+/* ---- §7.2 dongle self-identification (COMMON ns, target_node == 0) ----------
+ * The dongle answers the COMMON discovery verbs about ITSELF so a host (the app /
+ * control_cli) identifies it as a ROLE_DONGLE device and lands on the node
+ * roster. Fixed records (the dongle has no config store); device-info just takes
+ * the app firmware version. Wire layout mirrors control.c h_device_info /
+ * h_personality_map and the §7.4 GET_LIMITS reply. */
+
+/** Encode the §7.2 GET_DEVICE_INFO 16-byte record: proto_min | proto_max(>=2) |
+ *  schema_version(0) | fw{major,minor,patch} | hw_rev(0) | has_active(0) |
+ *  config_version(0). @return 16, or REMAPPR_RP_ENOSPC if @p resp_cap < 16. */
+int remappr_dongle_self_device_info(uint8_t fw_major, uint8_t fw_minor,
+				    uint8_t fw_patch, uint8_t *resp,
+				    size_t resp_cap);
+
+/** Encode the §7.2 GET_PERSONALITY_MAP: role(DONGLE) | personality | proto_major
+ *  | ns_count | ns_count x {ns, u16 verb_mask} | u32 hw_caps. role = DONGLE is
+ *  the byte the app branches on. @return bytes written, or REMAPPR_RP_ENOSPC. */
+int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap);
+
+/** Encode the §7.4 GET_LIMITS reply (frame/chunk/pipelining figures); the dongle
+ *  reports no config store (max_config_bytes 0). @return 12, or
+ *  REMAPPR_RP_ENOSPC if @p resp_cap < 12. */
+int remappr_dongle_self_limits(uint8_t *resp, size_t resp_cap);
+
+/** A host-frame routing decision (RUCP §6.2 step 1-4), made by the pure
+ *  dongle_route_decide() so the app loop stays a thin adapter. */
+enum remappr_dongle_route {
+	REMAPPR_ROUTE_DROP = 0,  /**< not a 0xE2 frame / malformed → ignore */
+	REMAPPR_ROUTE_LOCAL_NS,  /**< DONGLE namespace, target 0 → serve locally */
+	REMAPPR_ROUTE_RELAY,     /**< target != 0 → inject downlink to .pipe */
+	REMAPPR_ROUTE_NO_NODE,   /**< target != 0 but no bonded pipe → host ERR_STATE */
+};
+
+struct remappr_dongle_route_out {
+	enum remappr_dongle_route kind;
+	uint8_t  ns;          /**< UCH namespace */
+	uint8_t  request_id;  /**< UCH request_id */
+	uint16_t target_node; /**< UCH target_node */
+	uint8_t  pipe;        /**< resolved pipe for RELAY (1..7) */
+};
+
+/**
+ * Decide how the dongle should handle a host control frame @p req (RUCP §6.2).
+ * Pure: peels the UCH, classifies, and (for a relay) resolves the pipe. Does not
+ * touch the radio. @return REMAPPR_RP_OK with @p d filled.
+ */
+int remappr_dongle_route_decide(const struct remappr_hub *hub,
+				const uint8_t *req, size_t len,
+				struct remappr_dongle_route_out *d);
 
 #ifdef __cplusplus
 }

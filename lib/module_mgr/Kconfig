@@ -1,0 +1,14 @@
+# Remappr runtime module manager (architecture plan §5/§7).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_MODULE_MGR
+	bool "Remappr runtime module manager"
+	depends on REMAPPR
+	select REMAPPR_CAPABILITIES
+	help
+	  Uniform module contract (struct remappr_module) plus the selection/drive
+	  logic that runs only the modules the active config + board capabilities
+	  allow. The pure logic is in lib/module_mgr (native_sim unit-tested); the
+	  link-time module registry (Zephyr iterable section) and the section walker
+	  remappr_module_mgr_run() are in subsys/remappr/module_mgr. Modules
+	  register with REMAPPR_MODULE_DEFINE() from <remappr/module_mgr.h>.

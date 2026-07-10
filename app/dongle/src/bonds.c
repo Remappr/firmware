@@ -16,12 +16,24 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/settings/settings.h>
+#include <zephyr/sys/byteorder.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_dongle_bonds, LOG_LEVEL_INF);
 
 #define BOND_KEY_PREFIX "remappr/bond"
-#define BOND_BLOB_LEN   (1U + REMAPPR_RADIO_LTK_LEN)
+/* [device_type u8 | LTK 16 B | short_id u16 LE | device_id 6 B | node_role u8] —
+ * short_id is the RUCP §6 relay address, device_id the stable node identity for
+ * re-pair pipe reuse, node_role the §5 election-role low byte (which node is the
+ * master) so it survives a reboot-warm resume that never re-pairs. */
+#define BOND_BLOB_LEN   (1U + REMAPPR_RADIO_LTK_LEN + 2U + REMAPPR_PAIR_DEVICE_ID_LEN + 1U)
+/* Back-compat lengths accepted on load (missing fields default to 0):
+ *   _V3     pre-node_role blob (device_id present, no role)
+ *   _V2     pre-device-id blob (short_id present, no device_id)
+ *   _LEGACY pre-RUCP blob (neither short_id nor device_id) */
+#define BOND_BLOB_LEN_V3     (1U + REMAPPR_RADIO_LTK_LEN + 2U + REMAPPR_PAIR_DEVICE_ID_LEN)
+#define BOND_BLOB_LEN_V2     (1U + REMAPPR_RADIO_LTK_LEN + 2U)
+#define BOND_BLOB_LEN_LEGACY (1U + REMAPPR_RADIO_LTK_LEN)
 
 struct bonds_load_ctx {
 	struct remappr_hub_bond *out;
@@ -40,21 +52,42 @@ static int bond_load_cb(const char *key, size_t len,
 		LOG_WRN("Skipping malformed bond key");
 		return 0;
 	}
-	if (len != sizeof(blob)) {
+	/* Accept the current 26-byte blob plus the three shorter back-compat forms. */
+	if (len != BOND_BLOB_LEN && len != BOND_BLOB_LEN_V3 &&
+	    len != BOND_BLOB_LEN_V2 && len != BOND_BLOB_LEN_LEGACY) {
 		LOG_WRN("Skipping bond %c: bad length %u", key[0], (unsigned)len);
 		return 0;
 	}
 	if (ctx->count >= ctx->cap) {
 		return 0;
 	}
-	if (read_cb(cb_arg, blob, sizeof(blob)) != (ssize_t)sizeof(blob)) {
+	if (read_cb(cb_arg, blob, len) != (ssize_t)len) {
 		LOG_WRN("Skipping bond %c: read failed", key[0]);
 		return 0;
 	}
 
-	ctx->out[ctx->count].pipe = (uint8_t)(key[0] - '0');
-	ctx->out[ctx->count].device_type = blob[0];
-	memcpy(ctx->out[ctx->count].ltk, &blob[1], REMAPPR_RADIO_LTK_LEN);
+	struct remappr_hub_bond *b = &ctx->out[ctx->count];
+
+	b->pipe = (uint8_t)(key[0] - '0');
+	b->device_type = blob[0];
+	memcpy(b->ltk, &blob[1], REMAPPR_RADIO_LTK_LEN);
+	/* short_id present from V2 on; legacy blob predates it. */
+	b->short_id = (len >= BOND_BLOB_LEN_V2)
+			      ? sys_get_le16(&blob[1U + REMAPPR_RADIO_LTK_LEN])
+			      : 0U;
+	/* device_id present from V3 on; zero it otherwise so a stale stack value can
+	 * never produce a false re-pair match. */
+	if (len >= BOND_BLOB_LEN_V3) {
+		memcpy(b->device_id, &blob[1U + REMAPPR_RADIO_LTK_LEN + 2U],
+		       REMAPPR_PAIR_DEVICE_ID_LEN);
+	} else {
+		memset(b->device_id, 0, REMAPPR_PAIR_DEVICE_ID_LEN);
+	}
+	/* node_role present only in the current blob; 0 = unknown (no master) otherwise. */
+	b->node_role = (len == BOND_BLOB_LEN)
+			       ? blob[1U + REMAPPR_RADIO_LTK_LEN + 2U +
+				      REMAPPR_PAIR_DEVICE_ID_LEN]
+			       : 0U;
 	ctx->count++;
 	return 0;
 }
@@ -92,6 +125,11 @@ int remappr_dongle_bonds_store(const struct remappr_hub_bond *bond)
 
 	blob[0] = bond->device_type;
 	memcpy(&blob[1], bond->ltk, REMAPPR_RADIO_LTK_LEN);
+	sys_put_le16(bond->short_id, &blob[1U + REMAPPR_RADIO_LTK_LEN]);
+	memcpy(&blob[1U + REMAPPR_RADIO_LTK_LEN + 2U], bond->device_id,
+	       REMAPPR_PAIR_DEVICE_ID_LEN);
+	blob[1U + REMAPPR_RADIO_LTK_LEN + 2U + REMAPPR_PAIR_DEVICE_ID_LEN] =
+		bond->node_role;
 	bond_key(key, sizeof(key), bond->pipe);
 
 	return settings_save_one(key, blob, sizeof(blob));

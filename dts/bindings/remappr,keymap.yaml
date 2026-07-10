@@ -1,0 +1,72 @@
+# Remappr default keymap + physical key layout (keymap-dsl §3, universal-config
+# mandate). THE single source (this overlay now, the JSON->RMBC config blob
+# later) for what each engine position is and where it sits, so no key /
+# position / size / rotation data lives in firmware C.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Default keymap and physical layout for an input-bearing personality. Position
+  index is the single ordering: placement key i, the layer actions[i] and the
+  matrix wiring all describe the same engine position i.
+
+  placement (keymap-dsl §6) is a phandle-array of place tokens built with the
+  KEY()/GAP/KW… macros in <dt-bindings/remappr/layout.h>. A bare KEY() drops a
+  key at the running grid cursor (columns wide, wrapping per `rows`); override
+  tokens (&x/&y/&w/&h/&rot/&rotx/&roty) set absolute position, size or rotation.
+  The firmware walks the flat token list into one geometry record per key, which
+  GET_KEY_LAYOUT (§6.5) ships to the app to render the board.
+
+  Matrix wiring lives in the board overlay (keymap-dsl §7): a CELL(row,col)
+  stream feeds REMAPPR_MATRIX_KEYMAP() to generate the Zephyr input-keymap with
+  code = position, so a matrix event's code is its position. Off-matrix inputs
+  (an onboard button) are listed in extra-input-codes and keep their INPUT_KEY_*
+  code. placement defines the position count (one KEY() per position, matrix then
+  off-matrix); the firmware build-asserts matrix count == placement - off-matrix.
+
+compatible: "remappr,keymap"
+
+properties:
+  placement:
+    type: phandle-array
+    required: true
+    specifier-space: place
+    description: |
+      Physical layout as a flat place-token list (keymap-dsl §6). One KEY()
+      (a leading &at) per position, optionally followed by &x/&y/&w/&h/&rot/
+      &rotx/&roty override tokens. Build the array with the layout.h macros.
+
+  columns:
+    type: int
+    required: true
+    description: Grid width (in keys) for KEY() auto-placement.
+
+  rows:
+    type: array
+    description: |
+      Optional keys-per-row for left-aligned uneven rows; the cursor wraps and
+      x resets to 0 at each row boundary. Omit for a plain `columns`-wide wrap.
+
+  max-layers:
+    type: int
+    default: 2
+    description: |
+      Engine layer capacity (keymap-dsl §5.4). The firmware sizes the layer
+      store from this; the app fills/edits layers up to this ceiling (a reflash
+      is needed for more). Default 2.
+
+  scan:
+    type: phandle
+    description: |
+      Matrix node (gpio-kbd-matrix) that scans this keymap. Its generated
+      input-keymap (REMAPPR_MATRIX_KEYMAP from the board `wiring`) carries one
+      entry per matrix position with code = REMAPPR_KB_POS_BASE + position; the
+      firmware build-asserts that entry count == placement KEY()s minus
+      extra-input-codes (keymap-dsl §7).
+
+  extra-input-codes:
+    type: array
+    description: |
+      INPUT_KEY_* code for each off-matrix input (an onboard button, encoder,
+      slider), in position order AFTER the matrix keys. These keep their
+      INPUT_KEY_* code (the firmware maps it to a position); a matrix key never
+      does. Omit when the board is matrix-only.
