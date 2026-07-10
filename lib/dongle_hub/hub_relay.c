@@ -469,6 +469,41 @@ int remappr_dongle_ns_get_master(const struct remappr_hub *hub, uint8_t *resp,
 	return ns_write_node(hub, (uint8_t)pipe, resp);
 }
 
+int remappr_dongle_ns_link_stats(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap)
+{
+	if (hub == NULL || resp == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	const struct remappr_chanmap *m = &hub->chanmap;
+	size_t need = REMAPPR_DONGLE_NS_LINK_STATS_HDR +
+		      (size_t)m->count * REMAPPR_DONGLE_NS_CHAN_REC;
+
+	if (resp_cap < need) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	resp[0] = 1U; /* reply format version */
+	resp[1] = m->count;
+	resp[2] = m->map_gen;
+	resp[3] = m->pool_count;
+	hub_wr16(&resp[4], m->cfg.window);
+	resp[6] = m->cfg.fail_pct;
+	resp[7] = 0U;
+
+	uint8_t *p = &resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR];
+
+	for (uint8_t i = 0; i < m->count; i++) {
+		p[0] = m->map[i];
+		p[1] = 0U;
+		hub_wr16(&p[2], m->stats[i].ok);
+		hub_wr16(&p[4], m->stats[i].fail);
+		p += REMAPPR_DONGLE_NS_CHAN_REC;
+	}
+	return (int)need;
+}
+
 /* ---- §7.2 dongle self-identification (COMMON ns, target_node == 0) ----------
  * A host's discovery opens with GET_DEVICE_INFO and, on proto_max >= 2, reads
  * GET_PERSONALITY_MAP to learn role = DONGLE and land on the node roster. The
