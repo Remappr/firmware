@@ -242,9 +242,13 @@ void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 	}
 	ps->has_output = false;
 
-	/* One-shot modifier: clear once the key that consumed it releases. */
+	/* One-shot modifier/key: clear once the key that consumed it releases. */
 	if (e->sticky_owner_pos == (int16_t)pos) {
 		e->sticky_mods = 0U;
+		if (e->sticky_usage != 0U) {
+			remappr_kbd_set_key(&e->out, e->sticky_usage, false);
+			e->sticky_usage = 0U;
+		}
 		e->sticky_armed = false;
 		e->sticky_owner_pos = -1;
 	}
@@ -549,6 +553,22 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		e->sticky_mods = (uint8_t)(e->sticky_mods | (uint8_t)bh->hold);
 		e->sticky_armed = true;
 		break;
+	case REMAPPR_BH_STICKY_KEY:
+		/* One-shot key (§5.2-A): pressed into the report now, released
+		 * when the next key that consumes it lifts — sticky-mod
+		 * semantics for an arbitrary usage. A modifier usage takes the
+		 * sticky-mod path so &sk LSHIFT behaves exactly like &skm. */
+		if (REMAPPR_USAGE_IS_MOD((uint8_t)bh->tap)) {
+			e->sticky_mods = (uint8_t)(e->sticky_mods |
+					 REMAPPR_USAGE_MOD_BIT((uint8_t)bh->tap));
+			e->sticky_armed = true;
+		} else if ((uint8_t)bh->tap != 0U) {
+			e->sticky_usage = (uint8_t)bh->tap;
+			remappr_kbd_set_key(&e->out, e->sticky_usage, true);
+			e->sticky_armed = true;
+			eng_emit(e);
+		}
+		break;
 	case REMAPPR_BH_STICKY_LAYER:
 		e->sticky_layer = (int16_t)bh->hold;
 		break;
@@ -652,7 +672,7 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		e->dyn_macro[slot].steps = e->dyn_steps[slot];
 		e->dyn_macro[slot].num_steps = e->dyn_len[slot];
 		e->dyn_macro[slot].flags = 0U;
-		eng_start_macro_direct(e, &e->dyn_macro[slot]);
+		eng_start_macro_direct(e, pos, &e->dyn_macro[slot]);
 		break;
 	}
 	case REMAPPR_BH_PERIPHERAL:
@@ -689,22 +709,33 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		}
 		break;
 	case REMAPPR_BH_MOD_MORPH: {
-		/* `hold` = trigger mod mask; morph iff all those mods are held.
+		/* `hold` = trigger mod mask; morph iff ALL those mods are held,
+		 * or ANY of them with MORPH_ANY_MOD (grave-escape: Shift OR GUI).
 		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
 		uint8_t trig = (uint8_t)bh->hold;
-		bool morphed = trig != 0U && (e->held_mods & trig) == trig;
+		bool any = (bh->flags & REMAPPR_BHF_MORPH_ANY_MOD) != 0U;
+		bool morphed = trig != 0U &&
+			       (any ? (e->held_mods & trig) != 0U
+				    : (e->held_mods & trig) == trig);
 		const struct remappr_behavior *sub =
 			remappr_keymap_sub(e->km, bh, morphed ? 1U : 0U);
 
 		if (sub == NULL) {
 			break;
 		}
-		/* Optionally drop the trigger mods from the report while morphed
-		 * (external-firmware-style), restored when this position releases. */
+		/* Optionally drop mods from the report while morphed (external-firmware-style),
+		 * restored when this position releases. A non-zero `tap` is the
+		 * explicit suppress mask (external-firmware keep-mods = trigger & ~kept);
+		 * tap = 0 suppresses the whole trigger mask (legacy blobs). */
 		if (morphed &&
 		    (bh->flags & REMAPPR_BHF_MORPH_SUPPRESS_MODS) != 0U) {
-			ps->morph_suppress = trig;
-			e->suppress_mods = (uint8_t)(e->suppress_mods | trig);
+			uint8_t sup = (uint8_t)bh->tap;
+
+			if (sup == 0U) {
+				sup = trig;
+			}
+			ps->morph_suppress = sup;
+			e->suppress_mods = (uint8_t)(e->suppress_mods | sup);
 		}
 		eng_apply_behavior(e, pos, sub, ev, prev_input, have_prev);
 		break;
@@ -718,7 +749,7 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		break;
 	case REMAPPR_BH_MACRO:
 		eng_consume_sticky_layer(e);
-		eng_start_macro(e, bh);
+		eng_start_macro(e, pos, bh);
 		break;
 	case REMAPPR_BH_TOGGLE_LAYER:
 		eng_toggle_layer(e, (uint8_t)bh->hold);
@@ -841,6 +872,7 @@ void eng_on_release(struct remappr_engine *e,
 	ps->retro_pending = false;
 
 	eng_release_pos_output(e, ev->position);
+	eng_macro_pos_released(e, ev->position);
 	ps->down = false;
 	ps->last_release_us = ev->time_us;
 
