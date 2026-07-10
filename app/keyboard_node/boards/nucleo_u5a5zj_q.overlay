@@ -14,9 +14,13 @@
 
 / {
 	/*
-	 * Keyboard HID interface (architecture plan §29, IF0). Boot-capable
-	 * (6KRO, 8 B) and NKRO in report protocol: the 16 B NKRO report sizes
-	 * the IN endpoint. 1 ms IN polling (1 kHz tier).
+	 * Keyboard HID interface (architecture plan §29, IF0): the boot 6KRO
+	 * 8-byte report [mods][reserved][6 keys]. IN-only — the LED OUTPUT report
+	 * is carried over the control endpoint (SET_REPORT), so there is NO
+	 * interrupt OUT endpoint (canonical boot-keyboard shape, matching the
+	 * reference keyboard; a stray OUT endpoint with no backing Output report
+	 * made ASUS/AMI UEFI refuse to bind IF0). Full NKRO lives on the separate
+	 * hid_nkro interface below. 1 ms IN polling (1 kHz tier).
 	 */
 	hid_kbd: hid_kbd {
 		compatible = "zephyr,hid-device";
@@ -24,8 +28,6 @@
 		protocol-code = "keyboard";
 		in-report-size = <8>;
 		in-polling-period-us = <1000>;
-		out-report-size = <1>;
-		out-polling-period-us = <1000>;
 	};
 
 	/* NKRO keyboard interface (boot-menu fix): the 16-byte modifier +
@@ -113,4 +115,17 @@
 			reg = <0x3e0000 DT_SIZE_K(128)>;
 		};
 	};
+};
+
+/*
+ * Force USB Full-Speed (12 Mbps) instead of the OTG-HS PHY's High-Speed
+ * (480 Mbps). Every mainstream keyboard enumerates Full-Speed, and this
+ * machine's UEFI systemd-boot input path only reads Full-Speed USB keyboards on
+ * ConIn: a High-Speed HID types in the BIOS setup browser but stays dead in the
+ * systemd-boot menu. Full-Speed matches the reference keyboard and costs nothing
+ * for HID (1 ms interrupt, 64 B max packet). The udc_stm32 driver maps
+ * maximum-speed="full-speed" to PCD_SPEED_FULL even with the HS PHY present.
+ */
+&zephyr_udc0 {
+	maximum-speed = "full-speed";
 };

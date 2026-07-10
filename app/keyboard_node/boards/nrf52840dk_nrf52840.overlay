@@ -18,8 +18,10 @@
 	/*
 	 * Boot keyboard HID interface (architecture plan §29, IF0): the fixed
 	 * 8-byte 6KRO report, so a BIOS/UEFI reads it even without
-	 * SET_PROTOCOL(Boot). Full N-key rollover is the separate hid_nkro
-	 * interface below. 1 ms IN polling (1 kHz tier).
+	 * SET_PROTOCOL(Boot). IN-only — the LED OUTPUT report rides the control
+	 * endpoint (SET_REPORT); a stray interrupt OUT endpoint makes ASUS/AMI
+	 * UEFI refuse to bind the interface. Full N-key rollover is the separate
+	 * hid_nkro interface below. 1 ms IN polling (1 kHz tier).
 	 */
 	hid_kbd: hid_kbd {
 		compatible = "zephyr,hid-device";
@@ -27,8 +29,6 @@
 		protocol-code = "keyboard";
 		in-report-size = <8>;
 		in-polling-period-us = <1000>;
-		out-report-size = <1>;
-		out-polling-period-us = <1000>;
 	};
 
 	/* NKRO keyboard interface (boot-menu fix): the 16-byte modifier +
