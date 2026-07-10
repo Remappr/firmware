@@ -65,6 +65,11 @@ UDC_STATIC_BUF_DEFINE(system_buf, 2);
 static const struct device *iface_dev[IFACE_COUNT];
 static atomic_t iface_ready_bits;
 static atomic_t kbd_protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
+/* 6KRO by default: relayed keystrokes go out the boot keyboard interface so a
+ * BIOS/UEFI reading the boot endpoint in report-default (no SET_PROTOCOL(Boot))
+ * still types. NKRO over the dongle is opt-in (app-driven via a later RUCP verb)
+ * — see the routing in remappr_dongle_usb_kbd. */
+static atomic_t kbd_nkro_enabled = ATOMIC_INIT(0);
 static struct usbd_context *usbd_ctx;
 
 static enum dongle_iface iface_of(const struct device *dev)
@@ -278,7 +283,9 @@ int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
 	 * interface carries the keys; on a mode switch we release the other so it
 	 * holds no stale keys. */
 	const atomic_val_t proto = atomic_get(&kbd_protocol);
-	const bool use_nkro = (proto != HID_PROTOCOL_BOOT) && iface_ready(IFACE_NKRO);
+	const bool use_nkro = atomic_get(&kbd_nkro_enabled) != 0 &&
+			      (proto != HID_PROTOCOL_BOOT) &&
+			      iface_ready(IFACE_NKRO);
 
 	static int last_nkro = -1; /* -1 = nothing sent yet (both interfaces idle) */
 

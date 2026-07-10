@@ -88,9 +88,12 @@ static const struct device *hid_dev;
 static struct usbd_context *usbd_ctx;
 static atomic_t iface_ready;
 static atomic_t protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
-/* N-key rollover on by default; the &nkro verb (§5.2-I) clears this to bound
- * the report path to 6 keys (6KRO-compatibility) without changing the format. */
-static atomic_t nkro_enabled = ATOMIC_INIT(1);
+/* 6KRO by default: keystrokes go out the boot keyboard interface (the fixed
+ * 8-byte report), so a BIOS/UEFI that reads the boot endpoint in report-default
+ * WITHOUT issuing SET_PROTOCOL(Boot) still types — the boot-menu fix. The &nkro
+ * verb (§5.2-I) enables N-key rollover in-OS, which routes keystrokes to the
+ * separate NKRO interface. Matches the reference keyboard's out-of-box 6KRO. */
+static atomic_t nkro_enabled = ATOMIC_INIT(0);
 
 /* Keyboard state, owned by the caller's thread (single writer). */
 static struct remappr_kbd_state kbd_state;
@@ -287,9 +290,9 @@ int remappr_hid_submit(void)
 	 * key twice; on a mode switch we release the interface we are leaving so it
 	 * holds no stale keys.
 	 */
+#if defined(REMAPPR_HID_HAVE_NKRO)
 	int want_boot = 1;
 
-#if defined(REMAPPR_HID_HAVE_NKRO)
 	if (atomic_get(&protocol) == HID_PROTOCOL_REPORT &&
 	    atomic_get(&nkro_enabled) != 0 && atomic_get(&nkro_ready) != 0) {
 		want_boot = 0;
