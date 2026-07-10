@@ -528,6 +528,65 @@ ZTEST(control, test_set_display_forwards_body)
 	zassert_equal(display_calls, 0, "handler not called on a short arg");
 }
 
+/* ---- GET_ERROR_COUNTERS (§20) --------------------------------------------- */
+
+static struct remappr_control_err_counters ec_snapshot;
+static int ec_ret;
+
+static int ec_source(void *user, struct remappr_control_err_counters *out)
+{
+	ARG_UNUSED(user);
+	*out = ec_snapshot;
+	return ec_ret;
+}
+
+ZTEST(control, test_error_counters_verb)
+{
+	setup_all(); /* no source wired yet */
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "verb w/o source");
+
+	/* Wired: the snapshot encodes as version|flags|u32|u16|u16 (LE). */
+	ec_snapshot = (struct remappr_control_err_counters){
+		.radio_valid = true,
+		.mic_fail = 0x01020304,
+		.tx_chan_fail = 0x0506,
+		.link_resync = 0x0708,
+	};
+	ec_ret = 0;
+	remappr_control_set_err_counters_source(&ctrl, ec_source, NULL);
+
+	size_t n = req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp,
+		       sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
+			      REMAPPR_CONTROL_ERR_COUNTERS_LEN);
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(d[0], 1, "reply format version");
+	zassert_equal(d[1], REMAPPR_CONTROL_ERR_F_RADIO_VALID, "valid flag");
+	zassert_equal((uint32_t)d[2] | ((uint32_t)d[3] << 8) |
+			      ((uint32_t)d[4] << 16) | ((uint32_t)d[5] << 24),
+		      0x01020304, "mic_fail LE");
+	zassert_equal(d[6] | (d[7] << 8), 0x0506, "tx_chan_fail LE");
+	zassert_equal(d[8] | (d[9] << 8), 0x0708, "link_resync LE");
+
+	/* An invalid radio (split tier / wired-only) encodes zeros, flag clear. */
+	ec_snapshot = (struct remappr_control_err_counters){0};
+	req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[REMAPPR_CONTROL_RESP_HDR_LEN + 1], 0, "flag clear");
+
+	/* A failing source maps to ERR_STATE. */
+	ec_ret = -1;
+	req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "source failure");
+}
+
 /* ---- GET_CAPABILITIES (§18, M12.4) -------------------------------------- */
 
 static uint32_t resp_u32(const uint8_t *resp)

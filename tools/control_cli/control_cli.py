@@ -47,6 +47,7 @@ CMD_GET_SCHEMA_VERSION = 0x02
 CMD_GET_PERSONALITY_MAP = 0x04
 CMD_UNPAIR_RADIO = 0x18  # COMMON: forget the bonded dongle, re-arm (owner-sealed)
 CMD_GET_DIAGNOSTICS = 0x50
+CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
 
 # Diagnostics frame (§20, include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
 # (adds ext_flags/link_state/battery/uptime). Decoder accepts both.
@@ -746,6 +747,28 @@ def cmd_diag(ctrl: Control, short_id: int = 0) -> None:
         print(f"    uptime        : {up_s}")
 
 
+# pattern-check: skip — flat cmd_* CLI handler (decode + print), same idiom as
+# every other subcommand in this tool; no abstraction warranted.
+def cmd_err_counters(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch the §20 error counters (GET_ERROR_COUNTERS): radio MIC failures,
+    unACKed-uplink channel fails, and link resyncs. Free-running since boot."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_ERROR_COUNTERS, short_id,
+                             retries=RELAY_READ_RETRIES if short_id else 0)
+    if len(data) < 10:
+        raise ControlError(f"error-counters payload too short ({len(data)} B)")
+    version, flags, mic, chan, resync = struct.unpack("<BBIHH", data[:10])
+    if version != 1:
+        raise ControlError(f"unknown error-counters version {version}")
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  error counters{where}:")
+    if flags & 0x01:
+        print(f"    radio MIC failures : {mic}")
+        print(f"    tx channel fails   : {chan}")
+        print(f"    link resyncs       : {resync}")
+    else:
+        print("    radio counters     : n/a (no readable radio on this build)")
+
+
 def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
     print one row per position so the layout can be rendered. Chunked: re-issue
@@ -940,6 +963,10 @@ def main() -> int:
                         help="GET_DIAGNOSTICS (role/link/battery/uptime/pools)")
     dg.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    ec = sub.add_parser("err-counters",
+                        help="GET_ERROR_COUNTERS (§20 radio error counters)")
+    ec.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     up = sub.add_parser("unpair",
                         help="COMMON.UNPAIR_RADIO (node forgets its dongle bond)")
     up.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -956,7 +983,7 @@ def main() -> int:
     if pid is None:
         relayed = args.cmd in relay_cmds or (
             args.cmd in ("get-layout", "get-bounds", "diag", "unpair",
-                         "haptic", "display")
+                         "haptic", "display", "err-counters")
             and args.short_id)
         pid = DONGLE_PID if relayed else KEYBOARD_PID
 
@@ -1002,6 +1029,8 @@ def main() -> int:
                 cmd_get_bounds(ctrl, args.short_id)
             elif args.cmd == "diag":
                 cmd_diag(ctrl, args.short_id)
+            elif args.cmd == "err-counters":
+                cmd_err_counters(ctrl, args.short_id)
             elif args.cmd == "unpair":
                 cmd_unpair(ctrl, args.short_id)
     except (ControlError, OSError) as e:

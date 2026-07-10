@@ -153,6 +153,7 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 	if (link->state != REMAPPR_LINK_LINKED || !link->synced || channel == 0U) {
 		return;
 	}
+	link->stat_tx_chan_fail++; /* §20 observability counter */
 	link->chan_fail_pending = channel;
 }
 
