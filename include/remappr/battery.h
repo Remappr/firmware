@@ -36,10 +36,29 @@ struct remappr_battery_reading {
 };
 
 /**
+ * Estimate state-of-charge (0..100 %) from a cell terminal voltage using a
+ * caller-supplied piecewise-linear open-circuit discharge curve. Pure;
+ * touches no hardware. The curve is flat {mv, pct} pairs sorted by strictly
+ * DESCENDING voltage ([mv0, pct0, mv1, pct1, ...] — the devicetree
+ * `ocv-curve` layout, see dts/bindings/remappr,battery.yaml); voltages
+ * between breakpoints interpolate linearly, outside the table they clamp to
+ * the first/last percentage. A NULL/short (< 2 pairs) curve falls back to
+ * the built-in single-cell Li-Po table.
+ *
+ * @param pairs   flat {mv, pct} breakpoint pairs, descending by voltage.
+ * @param n_pairs number of {mv, pct} pairs in @p pairs.
+ * @param mv      cell terminal voltage in millivolts.
+ * @return state-of-charge, 0..100.
+ */
+uint8_t remappr_battery_soc_from_table(const uint16_t *pairs, size_t n_pairs,
+				       uint16_t mv);
+
+/**
  * Estimate state-of-charge (0..100 %) from a single Li-ion / Li-Po cell
- * terminal voltage using a piecewise-linear open-circuit discharge curve.
- * Pure; touches no hardware. Voltages at or above full clamp to 100, at or
- * below empty clamp to 0.
+ * terminal voltage using the built-in default discharge curve (the
+ * no-config fallback of remappr_battery_soc_from_table()). Pure; touches no
+ * hardware. Voltages at or above full clamp to 100, at or below empty clamp
+ * to 0.
  *
  * @param mv cell terminal voltage in millivolts.
  * @return state-of-charge, 0..100.

@@ -23,6 +23,39 @@ static void battery_set_unknown(struct remappr_battery_reading *out)
 	out->charging = false;
 }
 
+#if defined(CONFIG_REMAPPR_BATTERY_SOURCE_FUEL_GAUGE) || \
+	defined(CONFIG_REMAPPR_BATTERY_SOURCE_ADC)
+
+#include <zephyr/devicetree.h>
+#include <zephyr/sys/util.h>
+
+/* Cell chemistry from the optional `remappr,battery` node (`ocv-curve`, flat
+ * <mv pct> pairs — dts/bindings/remappr,battery.yaml): a board that declares
+ * its cell gets its own discharge curve; the built-in single-cell Li-Po table
+ * is only the no-config fallback (universal config-driven mandate). */
+#if DT_HAS_COMPAT_STATUS_OKAY(remappr_battery) &&                             \
+	DT_NODE_HAS_PROP(DT_COMPAT_GET_ANY_STATUS_OKAY(remappr_battery),      \
+			 ocv_curve)
+static const uint16_t batt_ocv_curve[] =
+	DT_PROP(DT_COMPAT_GET_ANY_STATUS_OKAY(remappr_battery), ocv_curve);
+BUILD_ASSERT(ARRAY_SIZE(batt_ocv_curve) >= 4U &&
+		     (ARRAY_SIZE(batt_ocv_curve) % 2U) == 0U,
+	     "ocv-curve must be at least two flat <mv pct> pairs");
+
+static uint8_t battery_soc(uint16_t mv)
+{
+	return remappr_battery_soc_from_table(
+		batt_ocv_curve, ARRAY_SIZE(batt_ocv_curve) / 2U, mv);
+}
+#else
+static uint8_t battery_soc(uint16_t mv)
+{
+	return remappr_battery_soc_from_mv(mv);
+}
+#endif
+
+#endif /* fuel-gauge or ADC source */
+
 #if defined(CONFIG_REMAPPR_BATTERY_SOURCE_FUEL_GAUGE)
 
 #include <zephyr/device.h>
@@ -58,8 +91,7 @@ int remappr_battery_read(struct remappr_battery_reading *out)
 		/* Driver reports microvolts; the wire carries millivolts. */
 		out->millivolts = (uint16_t)(volt.voltage / 1000);
 		if (out->soc_percent == REMAPPR_BATTERY_SOC_UNKNOWN) {
-			out->soc_percent =
-				remappr_battery_soc_from_mv(out->millivolts);
+			out->soc_percent = battery_soc(out->millivolts);
 		}
 	}
 	return (out->soc_percent == REMAPPR_BATTERY_SOC_UNKNOWN) ? -EIO : 0;
@@ -115,7 +147,7 @@ int remappr_battery_read(struct remappr_battery_reading *out)
 		mv = 0;
 	}
 	out->millivolts = (uint16_t)mv;
-	out->soc_percent = remappr_battery_soc_from_mv(out->millivolts);
+	out->soc_percent = battery_soc(out->millivolts);
 	return 0;
 }
 

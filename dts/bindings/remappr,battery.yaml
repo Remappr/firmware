@@ -1,0 +1,33 @@
+# Remappr battery chemistry description (P2 power/battery).
+#
+# Optional board-level node describing the cell so nothing about the battery
+# is hardcoded in source (universal config-driven mandate): the open-circuit
+# voltage -> state-of-charge curve used when the measurement backend yields
+# only a voltage (ADC divider, or a fuel gauge without a SoC register).
+# Without this node the firmware falls back to a built-in single-cell
+# Li-ion / Li-Po curve.
+#
+#     remappr_battery: remappr-battery {
+#         compatible = "remappr,battery";
+#         ocv-curve = <4200 100  4100 90  4000 80  3920 70  3870 60
+#                      3820 50   3790 40  3770 30  3730 20  3680 10
+#                      3500 5    3300 0>;
+#     };
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Battery cell chemistry for the Remappr battery telemetry engine
+  (lib/battery). Declares the discharge curve so a board with a non-Li-Po
+  cell (or a differently-behaved pack) reports a correct state of charge.
+
+compatible: "remappr,battery"
+
+properties:
+  ocv-curve:
+    type: array
+    description: |
+      Open-circuit voltage -> state-of-charge breakpoints as flat
+      <millivolts percent> pairs, sorted by strictly DESCENDING voltage.
+      Voltages between breakpoints interpolate linearly; outside the table
+      they clamp to the first/last percentage. At least two pairs.
