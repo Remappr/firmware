@@ -32,6 +32,12 @@
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_mode.h> /* §19 rebind presence + post-COMMIT mark-good */
 #endif
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+#include <remappr/haptic_svc.h> /* HAPTIC_PULSE (§18) -> §7 cluster-wide fire */
+#endif
+#if defined(CONFIG_REMAPPR_OLED)
+#include <remappr/oled.h> /* SET_DISPLAY (§18) -> §7 cluster-wide push */
+#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #include <remappr/boot.h>
 #endif
@@ -340,11 +346,51 @@ static uint32_t kb_caps_bits(void)
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	bits |= REMAPPR_CAP_RGB;
 #endif
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+	bits |= REMAPPR_CAP_HAPTIC;
+#endif
+#if defined(CONFIG_REMAPPR_OLED)
+	bits |= REMAPPR_CAP_DISPLAY;
+#endif
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 	bits |= REMAPPR_CAP_FLASH_STORAGE;
 #endif
 	return bits;
 }
+
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+/* HAPTIC_PULSE (§18): fire the decoded trigger cluster-wide — §7 flood +
+ * self-apply. A bad effect id is the handler's -EINVAL -> ERR_INVALID. */
+static int kb_control_haptic(void *user, uint8_t effect, uint8_t intensity,
+			     uint16_t duration_ms)
+{
+	ARG_UNUSED(user);
+
+	struct remappr_haptic_trigger t = {
+		.effect = effect,
+		.intensity = intensity,
+		.duration_ms = duration_ms,
+	};
+
+	return remappr_haptic_fire(&t);
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_OLED)
+/* SET_DISPLAY (§18): decode the raw DISPLAY_DATA body and push it cluster-wide
+ * (§7 flood + self-apply). A bad slot / oversized text -> ERR_INVALID. */
+static int kb_control_display(void *user, const uint8_t *body, uint16_t len)
+{
+	ARG_UNUSED(user);
+
+	struct remappr_display_data d;
+
+	if (remappr_display_decode(body, len, &d) != 0) {
+		return -1;
+	}
+	return remappr_oled_show(&d);
+}
+#endif
 
 void control_setup(void)
 {
@@ -368,6 +414,12 @@ void control_setup(void)
 			     &engine);
 	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
 	remappr_control_set_keymap_ops(&control, &control_keymap_ops, NULL);
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+	remappr_control_set_haptic_handler(&control, kb_control_haptic, NULL);
+#endif
+#if defined(CONFIG_REMAPPR_OLED)
+	remappr_control_set_display_handler(&control, kb_control_display, NULL);
+#endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* P1 node re-pair: let the owner forget the bonded dongle over the sealed
 	 * control session. Wireless nodes only — a wired-only node has no bond. */
