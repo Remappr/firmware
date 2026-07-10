@@ -449,13 +449,18 @@ SET_RGB keeps opcode 0x30 and its exact 5-byte arg, so the existing RGB handler
 
 ### 5.9 DONGLE namespace (0x07) — served by ROLE_DONGLE, `target_node=0`
 
-| opcode | verb            | data                                              |
-|--------|-----------------|---------------------------------------------------|
-| 0x01   | LIST_NODES      | per node: `u16 short_id | u8 personality | u8 pipe | u8 flags(bit0 online=radio-live §15, bit1 bonded, bit2 secured=session-up & online) | u8 hop_count | i8 rssi | 6B device_id_tail | u8 battery_soc(0xFF=unknown)` |
-| 0x02   | GET_NODE_INFO   | arg: u16 short_id → one LIST_NODES record         |
-| 0x03   | GET_PIPE_TABLE  | the pipe↔short-id map                              |
-| 0x04   | FORGET_NODE     | arg: u16 short_id (sealed)                         |
-| 0x05   | GET_LINK_STATS  | per-pipe RF stats                                 |
+| opcode | verb             | data                                              |
+|--------|------------------|---------------------------------------------------|
+| 0x01   | LIST_NODES       | per node: `u16 short_id | u8 personality | u8 pipe | u8 flags(bit0 online=radio-live §15, bit1 bonded, bit2 secured=session-up & online, bit3 master) | u8 hop_count | i8 rssi | 6B device_id_tail | u8 battery_soc(0xFF=unknown) | u8 role` |
+| 0x02   | GET_NODE_INFO    | arg: u16 short_id → one LIST_NODES record         |
+| 0x03   | OPEN_PAIR_WINDOW | arg[0]: 1 open (default) / 0 close → u8 state. Gated by local-USB possession (same trust boundary as the physical pair button — the dongle holds no §19 session, §7.2) |
+| 0x04   | FORGET_NODE      | arg: u16 short_id — revoke (sealed, live session) + unbond, in RAM and at rest. Same possession gate |
+| 0x05   | CLEAR_ALL_BONDS  | no arg — factory-clear pipes 1..7 → u8 count unbonded. Same possession gate |
+| 0x06   | GET_MASTER       | no arg → node record of the topology master (§5 election role from the v3 PAIR_REQ); ERR_STATE when none |
+| 0x07   | SET_NKRO         | arg[0]: 1 = NKRO interface / 0 = boot 6KRO (default, BIOS-safe); **no arg = query** → u8 current state. Persists in the settings store |
+
+Reserved (unimplemented): GET_PIPE_TABLE / GET_LINK_STATS take the next free
+opcodes when built — the §5.9 space is append-only.
 
 ### 5.10 RADIO namespace (0x08) — served by ROLE_RADIO_COPROCESSOR
 Pairing window, channel/hop control, session stats. SPI link-management verbs.

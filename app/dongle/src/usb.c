@@ -25,6 +25,9 @@
 #endif
 
 #include <zephyr/kernel.h>
+#if defined(CONFIG_SETTINGS)
+#include <zephyr/settings/settings.h> /* persist the SET_NKRO choice (§5.9) */
+#endif
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/usb/usbd.h>
@@ -98,6 +101,56 @@ static void iface_ready_cb(const struct device *dev, const bool ready)
 static bool iface_ready(enum dongle_iface i)
 {
 	return (atomic_get(&iface_ready_bits) & BIT(i)) != 0;
+}
+
+/* ---- NKRO routing preference (DONGLE.SET_NKRO, §5.9 verb 0x07) --------------- */
+
+#if defined(CONFIG_SETTINGS)
+#define NKRO_SETTINGS_KEY "remappr/nkro" /* 1 B: 0 = boot 6KRO, 1 = NKRO */
+
+static int nkro_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			void *cb_arg, void *param)
+{
+	uint8_t v;
+
+	ARG_UNUSED(key);
+	ARG_UNUSED(param);
+	if (len >= 1U && read_cb(cb_arg, &v, 1) == 1) {
+		atomic_set(&kbd_nkro_enabled, v != 0U ? 1 : 0);
+	}
+	return 0;
+}
+#endif /* CONFIG_SETTINGS */
+
+/* Restore the persisted preference at bring-up (before bonds' own settings
+ * load — settings_subsys_init() is idempotent, so double-init is harmless). */
+static void nkro_pref_load(void)
+{
+#if defined(CONFIG_SETTINGS)
+	if (settings_subsys_init() == 0) {
+		(void)settings_load_subtree_direct(NKRO_SETTINGS_KEY,
+						   nkro_load_cb, NULL);
+	}
+#endif
+}
+
+void remappr_dongle_usb_nkro_set(bool enabled)
+{
+	if ((atomic_get(&kbd_nkro_enabled) != 0) == enabled) {
+		return; /* no change — skip the settings write (flash wear) */
+	}
+	atomic_set(&kbd_nkro_enabled, enabled ? 1 : 0);
+#if defined(CONFIG_SETTINGS)
+	uint8_t v = enabled ? 1U : 0U;
+
+	(void)settings_save_one(NKRO_SETTINGS_KEY, &v, sizeof(v));
+#endif
+	LOG_INF("keyboard routing: %s", enabled ? "NKRO" : "boot 6KRO");
+}
+
+bool remappr_dongle_usb_nkro_get(void)
+{
+	return atomic_get(&kbd_nkro_enabled) != 0;
 }
 
 static int dongle_get_report(const struct device *dev, const uint8_t type,
@@ -196,6 +249,8 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 
 int remappr_dongle_usb_init(void)
 {
+	nkro_pref_load();
+
 	static const struct {
 		const struct device *dev;
 		const uint8_t *desc;
