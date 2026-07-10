@@ -92,6 +92,7 @@ RELAY_READ_TIMEOUT_MS = 500
 # Namespaces (RUCP §5.1).
 NS_COMMON = 0x00
 NS_KEYBOARD = 0x01
+NS_LIGHTING = 0x05
 NS_DONGLE = 0x07
 
 # DONGLE-namespace verbs (RUCP §5.9).
@@ -111,6 +112,11 @@ NODE_REC_LEN = 15
 # KEYBOARD-namespace verbs (RUCP §5.3).
 KBD_GET_KEYMAP_BOUNDS = 0x42
 KBD_GET_KEY_LAYOUT = 0x43
+
+# LIGHTING-namespace output-feedback verbs (RUCP §5.7, sealed/mutating —
+# served plaintext while the node's §19 auth is dev-disabled).
+LIGHT_HAPTIC_PULSE = 0x33       # arg: effect, intensity, u16 duration_ms LE
+LIGHT_SET_DISPLAY = 0x34        # arg: DISPLAY_DATA body (slot, flags, len, text)
 
 # Device role (enum remappr_role, include/remappr/role.h) — reported by
 # GET_PERSONALITY_MAP byte 0. A dongle (role 1) self-identifies here.
@@ -645,6 +651,32 @@ def cmd_pipe_table(ctrl: Control) -> None:
               f"{fl:<26}  {own:>5}  {hops:>4}")
 
 
+# pattern-check: skip — flat cmd_* CLI handlers (encode + print), same idiom as
+# every other subcommand in this tool; no abstraction warranted.
+def cmd_haptic(ctrl: Control, effect: int, intensity: int, duration: int,
+               short_id: int = 0) -> None:
+    """LIGHTING.HAPTIC_PULSE — fire a haptic effect cluster-wide (§7/§18)."""
+    arg = struct.pack("<BBH", effect, intensity, duration)
+    ctrl.universal_ok(NS_LIGHTING, LIGHT_HAPTIC_PULSE, short_id, arg,
+                      retries=RELAY_READ_RETRIES if short_id else 0)
+    print(f"  haptic effect {effect} fired "
+          f"(intensity {intensity}, duration {duration} ms)")
+
+
+def cmd_display(ctrl: Control, slot: int, text: str, clear: bool, invert: bool,
+                short_id: int = 0) -> None:
+    """LIGHTING.SET_DISPLAY — push one OLED slot cluster-wide (§7/§18)."""
+    raw = text.encode()
+    if len(raw) > 30:
+        raise ControlError(f"text too long ({len(raw)} B, max 30)")
+    flags = (1 if clear else 0) | (2 if invert else 0)
+    arg = struct.pack("<BBB", slot, flags, len(raw)) + raw
+    ctrl.universal_ok(NS_LIGHTING, LIGHT_SET_DISPLAY, short_id, arg,
+                      retries=RELAY_READ_RETRIES if short_id else 0)
+    print(f"  display slot {slot} <- {text!r}"
+          f"{' (clear)' if clear else ''}{' (invert)' if invert else ''}")
+
+
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
@@ -876,6 +908,26 @@ def main() -> int:
     ri = sub.add_parser("relay-info",
                         help="relayed GET_DEVICE_INFO to a node <short_id>")
     ri.add_argument("short_id", type=lambda x: int(x, 0))
+    hp = sub.add_parser("haptic",
+                        help="LIGHTING.HAPTIC_PULSE (fire a haptic effect)")
+    hp.add_argument("effect", type=lambda x: int(x, 0),
+                    help="1 click, 2 double-click, 3 buzz, 4 ramp")
+    hp.add_argument("intensity", nargs="?", type=lambda x: int(x, 0),
+                    default=255, help="peak amplitude 0-255 (default 255)")
+    hp.add_argument("duration", nargs="?", type=lambda x: int(x, 0),
+                    default=0, help="ms for buzz/ramp (0 = effect default)")
+    hp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    dp = sub.add_parser("display",
+                        help="LIGHTING.SET_DISPLAY (push one OLED slot)")
+    dp.add_argument("slot", type=lambda x: int(x, 0), help="slot/line 0-3")
+    dp.add_argument("text", help="slot text (max 30 bytes)")
+    dp.add_argument("--clear", action="store_true",
+                    help="clear the whole screen first")
+    dp.add_argument("--invert", action="store_true",
+                    help="render this slot inverted")
+    dp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     gl = sub.add_parser("get-layout",
                         help="KEYBOARD.GET_KEY_LAYOUT (physical board layout)")
     gl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -903,7 +955,8 @@ def main() -> int:
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
-            args.cmd in ("get-layout", "get-bounds", "diag", "unpair")
+            args.cmd in ("get-layout", "get-bounds", "diag", "unpair",
+                         "haptic", "display")
             and args.short_id)
         pid = DONGLE_PID if relayed else KEYBOARD_PID
 
@@ -937,6 +990,12 @@ def main() -> int:
                 cmd_pipe_table(ctrl)
             elif args.cmd == "relay-info":
                 cmd_relay_info(ctrl, args.short_id)
+            elif args.cmd == "haptic":
+                cmd_haptic(ctrl, args.effect, args.intensity, args.duration,
+                           args.short_id)
+            elif args.cmd == "display":
+                cmd_display(ctrl, args.slot, args.text, args.clear,
+                            args.invert, args.short_id)
             elif args.cmd == "get-layout":
                 cmd_get_layout(ctrl, args.short_id)
             elif args.cmd == "get-bounds":
