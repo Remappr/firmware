@@ -497,6 +497,25 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
 int remappr_dongle_ns_get_master(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap);
 
+/** §5.9 GET_LINK_STATS (verb 0x08) reply header: {u8 version(=1), u8 map_count,
+ *  u8 map_gen, u8 pool_count, u16 window LE, u8 fail_pct, u8 rsvd(=0)}. */
+#define REMAPPR_DONGLE_NS_LINK_STATS_HDR 8U
+/** … followed by map_count per-channel records: {u8 channel, u8 rsvd(=0),
+ *  u16 ok LE, u16 fail LE} — the live §16 PER window (resets each verdict). */
+#define REMAPPR_DONGLE_NS_CHAN_REC       6U
+
+/**
+ * Encode a DONGLE-namespace GET_LINK_STATS reply (§5.9 verb 0x08) into @p resp:
+ * the §16 hop map with its live per-channel PER window — header (layout above)
+ * then one REMAPPR_DONGLE_NS_CHAN_REC record per active map slot. map_gen is
+ * the beacon-mirrored change counter (bumps every adaptive swap, wraps at 256),
+ * so a host polling it observes channel-map churn; ok/fail are the CURRENT
+ * window counters (reset after each verdict, so they read < window).
+ * @return bytes written, or REMAPPR_RP_EINVAL if @p resp_cap is too small.
+ */
+int remappr_dongle_ns_link_stats(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap);
+
 /* ---- §7.2 dongle self-identification (COMMON ns, target_node == 0) ----------
  * The dongle answers the COMMON discovery verbs about ITSELF so a host (the app /
  * control_cli) identifies it as a ROLE_DONGLE device and lands on the node

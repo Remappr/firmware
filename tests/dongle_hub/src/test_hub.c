@@ -540,6 +540,69 @@ ZTEST(dongle_hub, test_repair_reuses_pipe_by_device_id)
 	remappr_hub_reset(&hub);
 }
 
+/* GET_LINK_STATS (§5.9 verb 0x08): the encoder mirrors the live §16 chanmap —
+ * header (version/map/gen/pool/window/threshold) + one per-channel PER record,
+ * and tracks a windowed adaptive swap (map change + gen bump). */
+ZTEST(dongle_hub, test_link_stats_encoding_tracks_chanmap)
+{
+	static struct remappr_hub hub;
+	uint8_t resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR +
+		     REMAPPR_RADIO_HOP_MAX * REMAPPR_DONGLE_NS_CHAN_REC];
+
+	hub_init(&hub);
+
+	int n = remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
+
+	zassert_equal(n, (int)(REMAPPR_DONGLE_NS_LINK_STATS_HDR +
+			       8U * REMAPPR_DONGLE_NS_CHAN_REC));
+	zassert_equal(resp[0], 1, "reply format version");
+	zassert_equal(resp[1], 8, "map_count");
+	zassert_equal(resp[2], 0, "map_gen starts at 0");
+	zassert_equal(resp[3], ARRAY_SIZE(allowed_channels) - 8U, "pool_count");
+	zassert_equal((uint16_t)(resp[4] | (resp[5] << 8)),
+		      REMAPPR_CHANMAP_WINDOW_DEFAULT, "window");
+	zassert_equal(resp[6], REMAPPR_CHANMAP_FAIL_PCT_DEFAULT, "fail_pct");
+	for (uint8_t i = 0; i < 8U; i++) {
+		const uint8_t *rec =
+			&resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR +
+			      i * REMAPPR_DONGLE_NS_CHAN_REC];
+
+		zassert_equal(rec[0], allowed_channels[i], "map channel");
+		zassert_equal(rec[2] | (rec[3] << 8), 0, "ok starts 0");
+		zassert_equal(rec[4] | (rec[5] << 8), 0, "fail starts 0");
+	}
+
+	/* Live counters: successes on the first map channel show in its record. */
+	uint8_t ch0 = allowed_channels[0];
+
+	for (int i = 0; i < 5; i++) {
+		(void)remappr_chanmap_record(&hub.chanmap, ch0, true);
+	}
+	(void)remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
+	zassert_equal(resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR + 2] |
+		      (resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR + 3] << 8),
+		      5, "ok counter live");
+
+	/* Fail ch0 through a full window -> adaptive swap: gen bumps and the
+	 * first slot now carries a pool channel, all visible in the reply. */
+	for (uint16_t i = 0; i < REMAPPR_CHANMAP_WINDOW_DEFAULT + 1U; i++) {
+		if (remappr_chanmap_record(&hub.chanmap, ch0, false)) {
+			break;
+		}
+	}
+	(void)remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
+	zassert_equal(resp[2], 1, "map_gen bumped by the swap");
+	zassert_not_equal(resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR],
+			  ch0, "bad channel swapped out of slot 0");
+
+	/* Undersized buffer refused. */
+	zassert_equal(remappr_dongle_ns_link_stats(&hub, resp,
+						   REMAPPR_DONGLE_NS_LINK_STATS_HDR),
+		      REMAPPR_RP_EINVAL);
+
+	remappr_hub_reset(&hub);
+}
+
 /* Distinct nodes keep distinct pipes; an unknown/zero id (a legacy node with no
  * device_id) never matches, so it always takes a fresh pipe (the pre-fix leak
  * persists only for nodes that cannot identify themselves — by construction). */

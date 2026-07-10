@@ -458,9 +458,10 @@ SET_RGB keeps opcode 0x30 and its exact 5-byte arg, so the existing RGB handler
 | 0x05   | CLEAR_ALL_BONDS  | no arg — factory-clear pipes 1..7 → u8 count unbonded. Same possession gate |
 | 0x06   | GET_MASTER       | no arg → node record of the topology master (§5 election role from the v3 PAIR_REQ); ERR_STATE when none |
 | 0x07   | SET_NKRO         | arg[0]: 1 = NKRO interface / 0 = boot 6KRO (default, BIOS-safe); **no arg = query** → u8 current state. Persists in the settings store |
+| 0x08   | GET_LINK_STATS   | no arg → §16 hop map + live PER window: header `u8 version(=1) | u8 map_count | u8 map_gen | u8 pool_count | u16 window | u8 fail_pct | u8 rsvd`, then map_count × `u8 channel | u8 rsvd | u16 ok | u16 fail`. map_gen bumps on every adaptive swap (wraps at 256); ok/fail are the current window (reset per verdict) |
 
-Reserved (unimplemented): GET_PIPE_TABLE / GET_LINK_STATS take the next free
-opcodes when built — the §5.9 space is append-only.
+Reserved (unimplemented): GET_PIPE_TABLE takes the next free opcode when
+built — the §5.9 space is append-only.
 
 ### 5.10 RADIO namespace (0x08) — served by ROLE_RADIO_COPROCESSOR
 Pairing window, channel/hop control, session stats. SPI link-management verbs.
