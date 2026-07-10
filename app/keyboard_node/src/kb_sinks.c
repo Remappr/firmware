@@ -414,52 +414,136 @@ void engine_register_sinks(void)
 }
 #endif /* !CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
-/* Engine output sink: fan the settled keyboard state to every compiled output
- * transport (USB HID, BLE HOGP, 2.4 GHz radio). Each submit no-ops with
- * -EAGAIN when its host is not ready, so the report goes wherever a host is
- * currently listening. */
+/*
+ * Host-link arbitration: exactly ONE transport carries the keyboard report,
+ * picked by priority — USB, then the 2.4 GHz dongle, then BLE. A node plugged
+ * into a host by USB while still paired to a dongle would otherwise type twice
+ * on that host (once per path). Presence predicates: remappr_hid_ready() =
+ * USB configured, remappr_radio_ready() = dongle session live,
+ * remappr_ble_ready() = HOGP peer subscribed.
+ */
+enum kb_host_link {
+	KB_LINK_NONE,
+	KB_LINK_USB,
+	KB_LINK_RADIO,
+	KB_LINK_BLE,
+};
+
+static enum kb_host_link kb_host_link_pick(void)
+{
+	if (remappr_hid_ready()) {
+		return KB_LINK_USB;
+	}
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	if (remappr_radio_ready()) {
+		return KB_LINK_RADIO;
+	}
+#endif
+#if defined(CONFIG_REMAPPR_BLE)
+	if (remappr_ble_ready()) {
+		return KB_LINK_BLE;
+	}
+#endif
+	return KB_LINK_NONE;
+}
+
+/* Release every key on the transport we are leaving so a switch cannot strand
+ * a held key there (the radio module also keeps its last state across a link
+ * drop and replays it at link-up — scrub it too). */
+static void kb_host_link_release(enum kb_host_link link)
+{
+	switch (link) {
+	case KB_LINK_USB:
+		remappr_hid_set_modifiers(0);
+		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
+			remappr_hid_set_key(usage, false);
+		}
+		(void)remappr_hid_submit();
+		break;
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	case KB_LINK_RADIO:
+		remappr_radio_set_modifiers(0);
+		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
+			remappr_radio_set_key(usage, false);
+		}
+		(void)remappr_radio_submit();
+		break;
+#endif
+#if defined(CONFIG_REMAPPR_BLE)
+	case KB_LINK_BLE:
+		remappr_ble_set_modifiers(0);
+		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
+			remappr_ble_set_key(usage, false);
+		}
+		(void)remappr_ble_submit();
+		break;
+#endif
+	default:
+		break;
+	}
+}
+
+/* Engine output sink: hand the settled keyboard state to the single active
+ * host link (see kb_host_link_pick). With no host anywhere the report is
+ * dropped — there is nobody to type to. */
 void engine_report(void *user, const struct remappr_kbd_state *state)
 {
-	int err;
+	static enum kb_host_link active = KB_LINK_NONE;
+	enum kb_host_link link = kb_host_link_pick();
+	int err = 0;
 
 	ARG_UNUSED(user);
 
-	remappr_hid_set_modifiers(state->modifiers);
-#if defined(CONFIG_REMAPPR_BLE)
-	remappr_ble_set_modifiers(state->modifiers);
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	remappr_radio_set_modifiers(state->modifiers);
-#endif
-	for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-		bool down = (state->bitmap[usage >> 3] &
-			     (1U << (usage & 0x7))) != 0;
-
-		remappr_hid_set_key(usage, down);
-#if defined(CONFIG_REMAPPR_BLE)
-		remappr_ble_set_key(usage, down);
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-		remappr_radio_set_key(usage, down);
-#endif
+	if (link != active) {
+		kb_host_link_release(active);
+		if (link != KB_LINK_NONE) {
+			LOG_INF("Host link -> %s",
+				link == KB_LINK_USB	? "USB" :
+				link == KB_LINK_RADIO	? "2.4 GHz dongle" :
+							  "BLE");
+		}
+		active = link;
 	}
 
-	err = remappr_hid_submit();
-	if (err && err != -EAGAIN) {
-		LOG_WRN("HID report submit failed (%d)", err);
-	}
-#if defined(CONFIG_REMAPPR_BLE)
-	err = remappr_ble_submit();
-	if (err && err != -EAGAIN) {
-		LOG_WRN("BLE report submit failed (%d)", err);
-	}
-#endif
+	switch (link) {
+	case KB_LINK_USB:
+		remappr_hid_set_modifiers(state->modifiers);
+		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
+			remappr_hid_set_key(usage,
+					    (state->bitmap[usage >> 3] &
+					     (1U << (usage & 0x7))) != 0);
+		}
+		err = remappr_hid_submit();
+		break;
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	err = remappr_radio_submit();
-	if (err && err != -EAGAIN) {
-		LOG_WRN("Radio report submit failed (%d)", err);
-	}
+	case KB_LINK_RADIO:
+		remappr_radio_set_modifiers(state->modifiers);
+		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
+			remappr_radio_set_key(usage,
+					      (state->bitmap[usage >> 3] &
+					       (1U << (usage & 0x7))) != 0);
+		}
+		err = remappr_radio_submit();
+		break;
 #endif
+#if defined(CONFIG_REMAPPR_BLE)
+	case KB_LINK_BLE:
+		remappr_ble_set_modifiers(state->modifiers);
+		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
+			remappr_ble_set_key(usage,
+					    (state->bitmap[usage >> 3] &
+					     (1U << (usage & 0x7))) != 0);
+		}
+		err = remappr_ble_submit();
+		break;
+#endif
+	default:
+		break;
+	}
+
+	if (err && err != -EAGAIN) {
+		LOG_WRN("Report submit failed on active link (%d)", err);
+	}
 }
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
