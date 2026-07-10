@@ -174,6 +174,7 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 		return -1;
 	}
 	remappr_engine_set_keymap(e, &cfg_keymap);
+	kb_apply_matrix_debounce(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	/* Re-decode the per-key RGB map from the same freshly-committed blob. */
 	rgb_apply_blob(blob, len);
