@@ -318,6 +318,7 @@ Every current verb keeps its **exact opcode**, now reachable under COMMON:
 | **0x16** | **QUERY_STAGE_OFFSET** | **NEW** — resume support; returns u32 stage_off |
 | **0x17** | **GET_CONFIG_METADATA**| **NEW** — 20-byte RMBC header, active/staged (§7.6) |
 | 0x50   | GET_DIAGNOSTICS          | unchanged 49-byte frame (gated build)   |
+| 0x51   | GET_ERROR_COUNTERS       | §20 error counters — the v2 diagnostics frame has no payload headroom left (56 of 58 B), so these take their own verb: `u8 version(=1) | u8 flags(bit0 radio valid) | u32 mic_fail | u16 tx_chan_fail | u16 link_resync` (LE, free-running since boot). Manifest-listed only when a source is wired |
 | 0x60   | CONTROL_AUTH_BEGIN       | unchanged (32-byte device pubkey)       |
 | 0x61   | CONTROL_AUTH_FINISH      | unchanged (32-byte host pubkey)         |
 | 0x62/0x63 | reserved BEGIN_V2/FINISH_V2 | **reserved** for cipher agility (§8) |

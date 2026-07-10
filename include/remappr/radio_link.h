@@ -294,6 +294,15 @@ struct remappr_link {
 	 * in the next free owner slot so the dongle can swap the bad channel out
 	 * of the shared map. Fire-and-forget — a lost report just recurs. */
 	uint8_t  chan_fail_pending;
+
+	/* §20 error counters (GET_ERROR_COUNTERS observability): lifetime since
+	 * boot, free-running (wrap at 65535 — a host diffs successive reads).
+	 * tx_chan_fail counts on-link unACKed uplinks (every accepted
+	 * remappr_link_note_tx_fail report); resync counts LINKED sessions torn
+	 * back to SEARCHING (beacon loss / revoke / rekey). MIC failures already
+	 * live in session.mic_fail_count. */
+	uint16_t stat_tx_chan_fail;
+	uint16_t stat_resync;
 };
 
 /* ==========================================================================

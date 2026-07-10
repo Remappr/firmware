@@ -683,12 +683,15 @@ ZTEST(radio_link, test_beacon_loss_and_resync)
 	struct air a;
 
 	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(a.link.stat_resync, 0, "no resync while linked");
 
 	/* RF blackout -> the device falls back to the channel hunt. */
 	a.beacons_jammed = true;
 	air_run(&a, 32); /* > 128 ms loss threshold */
 	zassert_equal(remappr_link_state_get(&a.link),
 		      REMAPPR_LINK_SEARCHING);
+	zassert_equal(a.link.stat_resync, 1,
+		      "§20 resync counter tracks the LINKED->SEARCHING tear");
 
 	/* RF back -> re-sync, fresh session, typing works again. */
 	a.beacons_jammed = false;
@@ -766,6 +769,8 @@ ZTEST(radio_link, test_chan_fail_reported_over_air)
 	remappr_link_note_tx_fail(&a.link, victim);
 	zassert_equal(a.link.chan_fail_pending, victim,
 		      "a linked node must queue the failed channel");
+	zassert_equal(a.link.stat_tx_chan_fail, 1,
+		      "§20 tx_chan_fail counter tracks the accepted report");
 
 	/* Drain the report — it yields to any keepalive/input owed in the same
 	 * slot, so give it a keepalive cycle worth of free owner slots. */
@@ -792,6 +797,8 @@ ZTEST(radio_link, test_chan_fail_ignored_when_unlinked)
 	remappr_link_note_tx_fail(&a.link, 40U);
 	zassert_equal(a.link.chan_fail_pending, 0U,
 		      "must not arm a channel report before LINKED");
+	zassert_equal(a.link.stat_tx_chan_fail, 0,
+		      "off-link misses must not count as §20 channel fails");
 	air_teardown(&a);
 }
 

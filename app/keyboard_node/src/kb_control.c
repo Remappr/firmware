@@ -392,6 +392,24 @@ static int kb_control_display(void *user, const uint8_t *body, uint16_t len)
 }
 #endif
 
+/* GET_ERROR_COUNTERS (§20): snapshot the radio-link error counters. On a
+ * build without a readable radio (wired-only, or the split-tier SPI backend
+ * whose counters live on the coprocessor) the snapshot stays zeroed with
+ * radio_valid false — the verb still answers, honestly empty. */
+static int kb_err_counters_fill(void *user,
+				struct remappr_control_err_counters *out)
+{
+	ARG_UNUSED(user);
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	out->radio_valid = remappr_radio_error_counters(&out->mic_fail,
+							&out->tx_chan_fail,
+							&out->link_resync) == 0;
+#else
+	ARG_UNUSED(out);
+#endif
+	return 0;
+}
+
 void control_setup(void)
 {
 	/* Non-const so the universal GET_PERSONALITY_MAP (RUCP §7.2) can report this
@@ -428,6 +446,8 @@ void control_setup(void)
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, kb_diag_fill, NULL);
 #endif
+	remappr_control_set_err_counters_source(&control, kb_err_counters_fill,
+						NULL);
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
 	remappr_control_auth_reset(&control_auth);
 	remappr_control_set_auth(&control, &control_auth);

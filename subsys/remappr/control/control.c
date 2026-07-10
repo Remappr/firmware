@@ -77,6 +77,14 @@ void remappr_control_set_display_handler(struct remappr_control *c,
 	c->display_user = user;
 }
 
+void remappr_control_set_err_counters_source(struct remappr_control *c,
+					     remappr_control_err_counters_fn fn,
+					     void *user)
+{
+	c->err_counters = fn;
+	c->err_counters_user = user;
+}
+
 void remappr_control_set_layer_ops(struct remappr_control *c,
 				   const struct remappr_control_layer_ops *ops,
 				   void *user)
@@ -333,6 +341,32 @@ static uint8_t h_set_display(struct remappr_control *c, const uint8_t *arg,
 	return REMAPPR_CTRL_OK;
 }
 
+/* GET_ERROR_COUNTERS (§20): encode the wired source's snapshot — version,
+ * validity flags, then the free-running counters (LE). */
+static uint8_t h_err_counters(struct remappr_control *c, uint8_t *data,
+			      size_t dcap, uint16_t *dlen)
+{
+	if (c->err_counters == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (dcap < REMAPPR_CONTROL_ERR_COUNTERS_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	struct remappr_control_err_counters ec = {0};
+
+	if (c->err_counters(c->err_counters_user, &ec) != 0) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+	data[0] = 1U; /* reply format version */
+	data[1] = ec.radio_valid ? REMAPPR_CONTROL_ERR_F_RADIO_VALID : 0U;
+	wr_u32(&data[2], ec.mic_fail);
+	wr_u16(&data[6], ec.tx_chan_fail);
+	wr_u16(&data[8], ec.link_resync);
+	*dlen = REMAPPR_CONTROL_ERR_COUNTERS_LEN;
+	return REMAPPR_CTRL_OK;
+}
+
 /* UNPAIR_RADIO: forget the bonded dongle and re-arm for a fresh pair (P1 node
  * re-pair). Owner-sealed + mutating, so this handler only ever runs on the
  * sealed path; the plaintext gate already turned a cleartext request into
@@ -367,6 +401,9 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	}
 	if (c->display != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_DISPLAY;
+	}
+	if (c->err_counters != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_ERR_COUNTERS;
 	}
 	if (c->layer_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_LAYERS;
@@ -644,6 +681,7 @@ static bool cmd_open_plaintext(uint8_t cmd)
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif
+	case REMAPPR_CMD_GET_ERROR_COUNTERS:
 	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
 	case REMAPPR_CMD_CONTROL_AUTH_FINISH:
 		return true;
@@ -828,6 +866,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 			MV(REMAPPR_CMD_GET_DIAGNOSTICS, 0, 0);
 		}
 #endif
+		if (c->err_counters != NULL) {
+			MV(REMAPPR_CMD_GET_ERROR_COUNTERS, 0, 0);
+		}
 		/* The §19 auth handshake (AUTH_BEGIN/FINISH) is intentionally NOT listed
 		 * as a manifest verb: it is plaintext-only on every path (it establishes
 		 * the seal, so it can never carry the SEAL flag) and the host learns auth
@@ -1086,6 +1127,9 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		status = h_diagnostics(c, data, dcap, &dlen);
 		break;
 #endif
+	case REMAPPR_CMD_GET_ERROR_COUNTERS:
+		status = h_err_counters(c, data, dcap, &dlen);
+		break;
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
 		status = h_auth_begin(c, data, dcap, &dlen);
