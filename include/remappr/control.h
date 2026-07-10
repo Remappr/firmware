@@ -99,6 +99,9 @@ enum remappr_control_cmd {
 	 * via remappr_control_set_rgb_handler(); otherwise reports ERR_CMD. The
 	 * firmware owns the epoch clock, so the app sends only the effect state. */
 	REMAPPR_CMD_SET_RGB            = 0x30, /* arg: effect,hue,sat,val,speed */
+	/* 0x31 GET_RGB_STATE / 0x32 SET_PER_KEY are spec-reserved (§5.7), unbuilt. */
+	REMAPPR_CMD_HAPTIC_PULSE       = 0x33, /* arg: effect,intensity,u16 duration_ms */
+	REMAPPR_CMD_SET_DISPLAY        = 0x34, /* arg: DISPLAY_DATA body (slot,flags,len,text) */
 
 	/* Runtime layer control (§28, M12.4). Available only when layer ops are
 	 * wired via remappr_control_set_layer_ops(); otherwise report ERR_CMD.
@@ -159,6 +162,8 @@ enum remappr_control_cap {
 #endif
 	REMAPPR_CTRL_VERB_CAP_KEYMAP   = 1u << 6, /* GET_KEY_LAYOUT keymap ops wired   */
 	REMAPPR_CTRL_VERB_CAP_PAIRING  = 1u << 7, /* UNPAIR_RADIO unpair hook wired    */
+	REMAPPR_CTRL_VERB_CAP_HAPTIC   = 1u << 8, /* HAPTIC_PULSE handler wired        */
+	REMAPPR_CTRL_VERB_CAP_DISPLAY  = 1u << 9, /* SET_DISPLAY handler wired         */
 };
 
 /** GET_LAYER_STATE data length: base + active + count. */
@@ -166,6 +171,15 @@ enum remappr_control_cap {
 
 /** SET_RGB argument length: effect + hue + sat + val + speed. */
 #define REMAPPR_CONTROL_SET_RGB_ARGLEN 5
+
+/** HAPTIC_PULSE argument length: effect + intensity + u16 duration_ms LE
+ *  (== the HAPTIC_TRIGGER wire body, REMAPPR_HAPTIC_TRIGGER_LEN — kept as a
+ *  literal so control.h does not pull in haptic.h). */
+#define REMAPPR_CONTROL_HAPTIC_ARGLEN 4
+
+/** SET_DISPLAY minimum argument length: the DISPLAY_DATA fixed header
+ *  slot + flags + len before the variable text (== REMAPPR_DISPLAY_WIRE_MIN). */
+#define REMAPPR_CONTROL_DISPLAY_MIN_ARGLEN 3
 
 /** GET_KEY_LAYOUT (§5.3) wire sizes: per-chunk header (u16 total | u16 start |
  *  u8 count) and one position entry (u16 keycode | u16 x | u16 y | u16 w |
@@ -312,6 +326,26 @@ typedef int (*remappr_control_rgb_fn)(void *user, uint8_t effect, uint8_t hue,
 				      uint8_t sat, uint8_t val, uint8_t speed);
 
 /**
+ * Called on a HAPTIC_PULSE command with the decoded trigger. The glue fires it
+ * cluster-wide (remappr_haptic_fire: §7 HAPTIC_TRIGGER flood + self-apply).
+ * @return 0 on success; non-zero maps to REMAPPR_CTRL_ERR_INVALID (e.g. an
+ * unknown effect id).
+ */
+typedef int (*remappr_control_haptic_fn)(void *user, uint8_t effect,
+					 uint8_t intensity,
+					 uint16_t duration_ms);
+
+/**
+ * Called on a SET_DISPLAY command with the raw DISPLAY_DATA body (slot, flags,
+ * len, text — the §7 wire form; the glue decodes it with
+ * remappr_display_decode, so the control core stays display-agnostic) and
+ * pushes it cluster-wide (remappr_oled_show). @return 0 on success; non-zero
+ * maps to REMAPPR_CTRL_ERR_INVALID (bad slot / oversized text).
+ */
+typedef int (*remappr_control_display_fn)(void *user, const uint8_t *body,
+					  uint16_t len);
+
+/**
  * Runtime layer control ops (§28). @p set_base switches the base layer and
  * returns 0 on success, non-zero for an out-of-range layer (-> ERR_ARG).
  * @p get_state reports the base layer, the effective active layer, and the
@@ -405,6 +439,16 @@ struct remappr_control {
 	remappr_control_rgb_fn  rgb;
 	void                   *rgb_user;
 
+	/* Optional haptic handler (§7/§18). NULL until wired via
+	 * remappr_control_set_haptic_handler(); HAPTIC_PULSE then reports ERR_CMD. */
+	remappr_control_haptic_fn  haptic;
+	void                      *haptic_user;
+
+	/* Optional display handler (§7/§18). NULL until wired via
+	 * remappr_control_set_display_handler(); SET_DISPLAY then reports ERR_CMD. */
+	remappr_control_display_fn  display;
+	void                       *display_user;
+
 	/* Optional runtime layer ops (§28). NULL until wired via
 	 * remappr_control_set_layer_ops(); the layer verbs then report ERR_CMD. */
 	const struct remappr_control_layer_ops *layer_ops;
@@ -465,6 +509,26 @@ void remappr_control_set_profiles(struct remappr_control *c,
  */
 void remappr_control_set_rgb_handler(struct remappr_control *c,
 				     remappr_control_rgb_fn fn, void *user);
+
+/**
+ * Wire a haptic handler (§7/§18) into the control core, enabling the
+ * HAPTIC_PULSE command and the HAPTIC capability bit. @p fn receives the
+ * decoded trigger to fire cluster-wide. Pass @p fn = NULL to disable the
+ * command again (HAPTIC_PULSE then reports ERR_CMD).
+ */
+void remappr_control_set_haptic_handler(struct remappr_control *c,
+					remappr_control_haptic_fn fn,
+					void *user);
+
+/**
+ * Wire a display handler (§7/§18) into the control core, enabling the
+ * SET_DISPLAY command and the DISPLAY capability bit. @p fn receives the raw
+ * DISPLAY_DATA body to decode + push cluster-wide. Pass @p fn = NULL to
+ * disable the command again (SET_DISPLAY then reports ERR_CMD).
+ */
+void remappr_control_set_display_handler(struct remappr_control *c,
+					 remappr_control_display_fn fn,
+					 void *user);
 
 /**
  * Wire runtime layer ops (§28) into the control core, enabling the

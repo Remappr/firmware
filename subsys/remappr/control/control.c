@@ -62,6 +62,21 @@ void remappr_control_set_rgb_handler(struct remappr_control *c,
 	c->rgb_user = user;
 }
 
+void remappr_control_set_haptic_handler(struct remappr_control *c,
+					remappr_control_haptic_fn fn, void *user)
+{
+	c->haptic = fn;
+	c->haptic_user = user;
+}
+
+void remappr_control_set_display_handler(struct remappr_control *c,
+					 remappr_control_display_fn fn,
+					 void *user)
+{
+	c->display = fn;
+	c->display_user = user;
+}
+
 void remappr_control_set_layer_ops(struct remappr_control *c,
 				   const struct remappr_control_layer_ops *ops,
 				   void *user)
@@ -282,6 +297,42 @@ static uint8_t h_set_rgb(struct remappr_control *c, const uint8_t *arg,
 	return REMAPPR_CTRL_OK;
 }
 
+/* HAPTIC_PULSE: arg = effect,intensity,u16 duration_ms. Forward the decoded
+ * trigger to the wired handler (which floods it cluster-wide, §7/§18). */
+static uint8_t h_haptic(struct remappr_control *c, const uint8_t *arg,
+			uint16_t arg_len)
+{
+	if (c->haptic == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < REMAPPR_CONTROL_HAPTIC_ARGLEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (c->haptic(c->haptic_user, arg[0], arg[1],
+		      (uint16_t)arg[2] | ((uint16_t)arg[3] << 8)) != 0) {
+		return REMAPPR_CTRL_ERR_INVALID; /* e.g. unknown effect */
+	}
+	return REMAPPR_CTRL_OK;
+}
+
+/* SET_DISPLAY: arg = raw DISPLAY_DATA body (slot,flags,len,text). The wired
+ * handler decodes + floods it (§7/§18); the core only checks the fixed header
+ * is present so a truncated frame is ERR_ARG, not a handler decode error. */
+static uint8_t h_set_display(struct remappr_control *c, const uint8_t *arg,
+			     uint16_t arg_len)
+{
+	if (c->display == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < REMAPPR_CONTROL_DISPLAY_MIN_ARGLEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (c->display(c->display_user, arg, arg_len) != 0) {
+		return REMAPPR_CTRL_ERR_INVALID; /* bad slot / oversized text */
+	}
+	return REMAPPR_CTRL_OK;
+}
+
 /* UNPAIR_RADIO: forget the bonded dongle and re-arm for a fresh pair (P1 node
  * re-pair). Owner-sealed + mutating, so this handler only ever runs on the
  * sealed path; the plaintext gate already turned a cleartext request into
@@ -310,6 +361,12 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	}
 	if (c->rgb != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_RGB;
+	}
+	if (c->haptic != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_HAPTIC;
+	}
+	if (c->display != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_DISPLAY;
 	}
 	if (c->layer_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_LAYERS;
@@ -643,7 +700,9 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 	case REMAPPR_NS_COMMON:   return true;
 	case REMAPPR_NS_KEYBOARD: return c->layer_ops != NULL ||
 					 c->keymap_ops != NULL;
-	case REMAPPR_NS_LIGHTING: return c->rgb != NULL;
+	case REMAPPR_NS_LIGHTING: return c->rgb != NULL ||
+					 c->haptic != NULL ||
+					 c->display != NULL;
 	case REMAPPR_NS_PROFILES: return c->profiles != NULL;
 	default:                  return false;
 	}
@@ -788,8 +847,23 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		}
 		break;
 	case REMAPPR_NS_LIGHTING:
-		MV(REMAPPR_CMD_SET_RGB, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
-		   REMAPPR_CONTROL_SET_RGB_ARGLEN);
+		/* The output-feedback family (§5.7): each verb follows its own
+		 * wired handler now that serving LIGHTING no longer implies RGB. */
+		if (c->rgb != NULL) {
+			MV(REMAPPR_CMD_SET_RGB,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+			   REMAPPR_CONTROL_SET_RGB_ARGLEN);
+		}
+		if (c->haptic != NULL) {
+			MV(REMAPPR_CMD_HAPTIC_PULSE,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+			   REMAPPR_CONTROL_HAPTIC_ARGLEN);
+		}
+		if (c->display != NULL) {
+			MV(REMAPPR_CMD_SET_DISPLAY,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+			   REMAPPR_CONTROL_DISPLAY_MIN_ARGLEN);
+		}
 		break;
 	case REMAPPR_NS_PROFILES:
 		MV(REMAPPR_CMD_GET_PROFILE_STATUS, 0, 0);
@@ -991,6 +1065,12 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		break;
 	case REMAPPR_CMD_SET_RGB:
 		status = h_set_rgb(c, arg, arg_len);
+		break;
+	case REMAPPR_CMD_HAPTIC_PULSE:
+		status = h_haptic(c, arg, arg_len);
+		break;
+	case REMAPPR_CMD_SET_DISPLAY:
+		status = h_set_display(c, arg, arg_len);
 		break;
 	case REMAPPR_CMD_SET_BASE_LAYER:
 		status = h_set_base_layer(c, arg, arg_len);
