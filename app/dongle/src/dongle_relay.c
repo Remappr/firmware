@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "bonds.h"            /* persisted-bond delete for the FORGET_NODE verb */
+#include "usb.h"              /* NKRO routing preference for the SET_NKRO verb  */
 #include <app_version.h>     /* APP_VERSION_* for the §7.2 self device-info */
 #include <zephyr/kernel.h>
 
@@ -39,6 +40,8 @@ LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
 #define DONGLE_VERB_FORGET_NODE      0x04 /* arg: u16 short_id — unbond a node   */
 #define DONGLE_VERB_CLEAR_ALL_BONDS  0x05 /* no arg — wipe the whole bond table  */
 #define DONGLE_VERB_GET_MASTER       0x06 /* no arg — node record of the master  */
+#define DONGLE_VERB_SET_NKRO         0x07 /* arg[0]: 1 NKRO / 0 boot 6KRO; no arg
+					   * = query. Reply: u8 current state.   */
 
 /* Inner response area in one 64-byte host report: [0xE2][UCH:8][resp hdr:6][data]. */
 #define HOST_DATA_CAP                                                          \
@@ -289,6 +292,21 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 		LOG_INF("CLEAR_ALL_BONDS: %u pipe(s) unbonded", cleared);
 		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
 				REMAPPR_CTRL_OK, &cleared, 1);
+		return;
+	}
+	case DONGLE_VERB_SET_NKRO: {
+		/* Route relayed keystrokes out the NKRO interface (1) or the boot
+		 * 6KRO interface (0, the BIOS-safe default). No arg = query only.
+		 * Cosmetic host-facing routing, same local-USB possession gate as
+		 * OPEN_PAIR_WINDOW (the dongle holds no §19 session, §7.2); the
+		 * choice persists in the settings store. Reply: current state. */
+		if (arg_len >= 1U) {
+			remappr_dongle_usb_nkro_set(arg[0] != 0U);
+		}
+		uint8_t state = remappr_dongle_usb_nkro_get() ? 1U : 0U;
+
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				REMAPPR_CTRL_OK, &state, 1);
 		return;
 	}
 	default:

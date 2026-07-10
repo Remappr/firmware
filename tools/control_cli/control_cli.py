@@ -101,6 +101,7 @@ DONGLE_OPEN_PAIR_WINDOW = 0x03  # arg[0]: 1 open (default) / 0 close
 DONGLE_FORGET_NODE = 0x04       # arg: u16 short_id — unbond a node
 DONGLE_CLEAR_ALL_BONDS = 0x05   # no arg — wipe the whole bond table
 DONGLE_GET_MASTER = 0x06        # no arg — node record of the topology master (§5)
+DONGLE_SET_NKRO = 0x07          # arg[0]: 1 NKRO / 0 boot 6KRO; no arg = query
 
 # One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
 NODE_REC_LEN = 15
@@ -575,6 +576,16 @@ def cmd_clear_bonds(ctrl: Control) -> None:
     print(f"  cleared {cleared} bonded pipe(s) — bond table is now empty")
 
 
+def cmd_nkro(ctrl: Control, mode: str | None) -> None:
+    """DONGLE.SET_NKRO — route relayed keystrokes out the dongle's NKRO
+    interface (on) or the BIOS-safe boot 6KRO interface (off, the default).
+    No mode argument queries the current state. Persists across reboots."""
+    arg = b"" if mode is None else bytes([1 if mode == "on" else 0])
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_SET_NKRO, 0, arg)
+    state = data[0] if data else 0
+    print(f"  dongle keyboard routing: {'NKRO' if state else 'boot 6KRO'}")
+
+
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
@@ -782,6 +793,10 @@ def main() -> int:
     fg = sub.add_parser("forget",
                         help="DONGLE.FORGET_NODE <short_id> (unbond a node)")
     fg.add_argument("short_id", type=lambda x: int(x, 0))
+    nk = sub.add_parser("nkro",
+                        help="DONGLE.SET_NKRO (keystroke routing: NKRO vs boot 6KRO)")
+    nk.add_argument("mode", nargs="?", choices=("on", "off"), default=None,
+                    help="on = NKRO interface, off = boot 6KRO (omit to query)")
     sub.add_parser("clear-bonds",
                    help="DONGLE.CLEAR_ALL_BONDS (wipe all dongle bonds)")
     ri = sub.add_parser("relay-info",
@@ -809,7 +824,7 @@ def main() -> int:
     # default per command unless the user pinned one with --pid. get-layout is
     # direct by default but relayed when a --short-id is given.
     relay_cmds = {"list-nodes", "get-master", "node-info", "relay-info",
-                  "pair-window", "forget", "clear-bonds"}
+                  "pair-window", "forget", "clear-bonds", "nkro"}
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
@@ -839,6 +854,8 @@ def main() -> int:
                 cmd_forget(ctrl, args.short_id)
             elif args.cmd == "clear-bonds":
                 cmd_clear_bonds(ctrl)
+            elif args.cmd == "nkro":
+                cmd_nkro(ctrl, args.mode)
             elif args.cmd == "relay-info":
                 cmd_relay_info(ctrl, args.short_id)
             elif args.cmd == "get-layout":
