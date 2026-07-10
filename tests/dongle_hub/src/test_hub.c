@@ -603,6 +603,76 @@ ZTEST(dongle_hub, test_link_stats_encoding_tracks_chanmap)
 	remappr_hub_reset(&hub);
 }
 
+/* GET_PIPE_TABLE (§5.9 verb 0x09): the raw pipe table — a fixed record per pipe
+ * 1..7 (bonded or not) + the pair-window header — so a host can diagnose an
+ * incomplete bond / stuck reservation / control lease that LIST_NODES hides. */
+ZTEST(dongle_hub, test_pipe_table_encoding)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	static const uint8_t id_a[REMAPPR_PAIR_DEVICE_ID_LEN] = {0xAA, 1, 2,
+								 3, 4, 5};
+	uint8_t resp[REMAPPR_DONGLE_NS_PIPE_TABLE_HDR +
+		     7U * REMAPPR_DONGLE_NS_PIPE_REC];
+	const int need = (int)sizeof(resp);
+
+	hub_init(&hub);
+
+	/* Fresh hub: header shows a closed window, all 7 records empty. */
+	zassert_equal(remappr_dongle_ns_pipe_table(&hub, resp, sizeof(resp)),
+		      need);
+	zassert_equal(resp[0], 1, "reply format version");
+	zassert_equal(resp[1], 7, "record count");
+	zassert_equal(resp[2], 0, "pair window closed");
+	for (uint8_t i = 0; i < 7U; i++) {
+		const uint8_t *rec = &resp[REMAPPR_DONGLE_NS_PIPE_TABLE_HDR +
+					   i * REMAPPR_DONGLE_NS_PIPE_REC];
+
+		zassert_equal(rec[0], REMAPPR_RADIO_PIPE_FIRST + i, "pipe id");
+		zassert_equal(rec[1], 0, "no flags on an empty pipe");
+		zassert_equal(rec[2] | (rec[3] << 8), 0, "short_id unassigned");
+	}
+
+	/* Pair one identified node -> its record reads bonded + has_id, with the
+	 * device type and (once assigned) the short-id. */
+	uint8_t pipe = pair_device_full(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD,
+					id_a, 0U, NULL);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, pipe, 0x1234),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_dongle_ns_pipe_table(&hub, resp, sizeof(resp)),
+		      need);
+
+	const uint8_t *rec = &resp[REMAPPR_DONGLE_NS_PIPE_TABLE_HDR +
+				   (pipe - REMAPPR_RADIO_PIPE_FIRST) *
+					   REMAPPR_DONGLE_NS_PIPE_REC];
+
+	zassert_equal(rec[0], pipe);
+	zassert_true((rec[1] & REMAPPR_DONGLE_PIPE_F_BONDED) != 0, "bonded");
+	zassert_true((rec[1] & REMAPPR_DONGLE_PIPE_F_HAS_ID) != 0, "has_id");
+	zassert_true((rec[1] & REMAPPR_DONGLE_PIPE_F_CTRL_LEASED) == 0,
+		     "no §6.4 lease");
+	zassert_equal(rec[2] | (rec[3] << 8), 0x1234, "short_id");
+	zassert_equal(rec[4], REMAPPR_RADIO_DEV_KEYBOARD, "device_type");
+	zassert_equal(rec[6], REMAPPR_ORIGIN_NONE, "ctrl_owner unleased");
+
+	/* A pipe the pairing FSM holds reserved shows in the header. */
+	int reserved = remappr_hub_pair_window(&hub, true);
+
+	zassert_true(reserved >= REMAPPR_RADIO_PIPE_FIRST);
+	zassert_equal(remappr_dongle_ns_pipe_table(&hub, resp, sizeof(resp)),
+		      need);
+	zassert_equal(resp[2], 1, "pair window open");
+	zassert_equal(resp[3], (uint8_t)reserved, "reserved pipe surfaced");
+
+	/* Undersized buffer refused. */
+	zassert_equal(remappr_dongle_ns_pipe_table(&hub, resp, (size_t)need - 1U),
+		      REMAPPR_RP_EINVAL);
+
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}
+
 /* Distinct nodes keep distinct pipes; an unknown/zero id (a legacy node with no
  * device_id) never matches, so it always takes a fresh pipe (the pre-fix leak
  * persists only for nodes that cannot identify themselves — by construction). */
