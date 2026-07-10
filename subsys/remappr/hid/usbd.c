@@ -20,11 +20,12 @@
 LOG_MODULE_REGISTER(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
 /*
- * Development VID from pid.codes (community open-hardware allocation); the
- * PID is per-product Kconfig (keyboard 0x0001, dongle 0x0002). Replace with
- * a project allocation before any public release.
+ * USB identity is pure Kconfig (universal-config mandate): the development
+ * VID default is pid.codes (community open-hardware allocation), PIDs are
+ * per-product (keyboard 0x0001, dongle 0x0002). Replace with a project
+ * allocation before any public release.
  */
-#define REMAPPR_USB_VID 0x1209
+#define REMAPPR_USB_VID CONFIG_REMAPPR_USBD_VID
 #define REMAPPR_USB_PID CONFIG_REMAPPR_USBD_PID
 
 USBD_DEVICE_DEFINE(remappr_usbd,
@@ -32,7 +33,7 @@ USBD_DEVICE_DEFINE(remappr_usbd,
 		   REMAPPR_USB_VID, REMAPPR_USB_PID);
 
 USBD_DESC_LANG_DEFINE(remappr_lang);
-USBD_DESC_MANUFACTURER_DEFINE(remappr_mfr, "Remappr");
+USBD_DESC_MANUFACTURER_DEFINE(remappr_mfr, CONFIG_REMAPPR_USBD_MANUFACTURER);
 USBD_DESC_PRODUCT_DEFINE(remappr_product, CONFIG_REMAPPR_USBD_PRODUCT);
 IF_ENABLED(CONFIG_HWINFO, (USBD_DESC_SERIAL_NUMBER_DEFINE(remappr_sn)));
 
@@ -41,8 +42,10 @@ USBD_DESC_CONFIG_DEFINE(hs_cfg_desc, "HS Configuration");
 
 static const uint8_t attributes = USB_SCD_SELF_POWERED | USB_SCD_REMOTE_WAKEUP;
 
-USBD_CONFIGURATION_DEFINE(remappr_fs_config, attributes, 250, &fs_cfg_desc);
-USBD_CONFIGURATION_DEFINE(remappr_hs_config, attributes, 250, &hs_cfg_desc);
+USBD_CONFIGURATION_DEFINE(remappr_fs_config, attributes,
+			  CONFIG_REMAPPR_USBD_MAX_POWER, &fs_cfg_desc);
+USBD_CONFIGURATION_DEFINE(remappr_hs_config, attributes,
+			  CONFIG_REMAPPR_USBD_MAX_POWER, &hs_cfg_desc);
 
 static int add_descriptors(void)
 {

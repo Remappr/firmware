@@ -53,6 +53,39 @@ ZTEST(battery, test_soc_is_monotonic)
 	}
 }
 
+ZTEST(battery, test_soc_custom_table)
+{
+	/* A non-Li-Po chemistry via the flat {mv, pct} pair table (the DT
+	 * ocv-curve layout): clamps hit the table's own endpoints and the
+	 * interpolation runs on the caller's breakpoints. */
+	static const uint16_t nimh[] = { 1400, 100, 1300, 80, 1200, 40,
+					 1100, 10,  1000, 0 };
+	const size_t pairs = ARRAY_SIZE(nimh) / 2U;
+
+	zassert_equal(remappr_battery_soc_from_table(nimh, pairs, 1500), 100,
+		      "clamps to the table's full");
+	zassert_equal(remappr_battery_soc_from_table(nimh, pairs, 900), 0,
+		      "clamps to the table's empty");
+	zassert_equal(remappr_battery_soc_from_table(nimh, pairs, 1300), 80,
+		      "exact breakpoint");
+	zassert_equal(remappr_battery_soc_from_table(nimh, pairs, 1250), 60,
+		      "interpolates between the table's breakpoints");
+}
+
+ZTEST(battery, test_soc_table_fallback)
+{
+	/* NULL / too-short tables fall back to the built-in Li-Po curve, so a
+	 * board with no chemistry node keeps today's behavior. */
+	zassert_equal(remappr_battery_soc_from_table(NULL, 0, 4050),
+		      remappr_battery_soc_from_mv(4050), "NULL falls back");
+
+	static const uint16_t one_pair[] = { 4200, 100 };
+
+	zassert_equal(remappr_battery_soc_from_table(one_pair, 1, 4050),
+		      remappr_battery_soc_from_mv(4050),
+		      "a 1-pair table falls back");
+}
+
 /* ---- telemetry codec ----------------------------------------------------- */
 
 ZTEST(battery, test_frame_round_trip)
