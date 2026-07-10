@@ -14,6 +14,7 @@
 
 #include <zephyr/settings/settings.h>
 #include <zephyr/ztest.h>
+#include <errno.h>
 #include <string.h>
 
 #define PK REMAPPR_CTRL_AUTH_PUBKEY_LEN
@@ -260,6 +261,97 @@ ZTEST(control_auth_bond, test_first_contact_bootstrap_loop)
 
 	remappr_control_auth_reset(&dev);
 	remappr_crypto_destroy_key(host_id);
+}
+
+/* ---- multi-bond trust set (§19): match / add / evict / migrate -------- */
+
+ZTEST(control_auth_bond, test_match_semantics)
+{
+	uint8_t k1[PK];
+	uint8_t k2[PK];
+
+	fill_key(k1, 0x21);
+	fill_key(k2, 0x42);
+
+	/* Empty store: 0 (factory fresh), regardless of the key asked about. */
+	zassert_equal(remappr_control_auth_bond_match(k1), 0, "empty -> 0");
+
+	zassert_equal(remappr_control_auth_bond_add(k1), 0, "add k1");
+	zassert_equal(remappr_control_auth_bond_match(k1), 1, "member -> 1");
+	zassert_equal(remappr_control_auth_bond_match(k2), -ENOENT,
+		      "non-member with bonds present -> -ENOENT");
+	zassert_true(remappr_control_auth_bond_match(NULL) < 0, "match(NULL)");
+}
+
+ZTEST(control_auth_bond, test_add_is_idempotent_and_coexists)
+{
+	uint8_t k1[PK];
+	uint8_t k2[PK];
+	uint8_t k3[PK];
+
+	fill_key(k1, 0x11);
+	fill_key(k2, 0x22);
+	fill_key(k3, 0x33);
+
+	/* Three distinct hosts (app, browser, CLI) all become members. */
+	zassert_equal(remappr_control_auth_bond_add(k1), 0, "add k1");
+	zassert_equal(remappr_control_auth_bond_add(k2), 0, "add k2");
+	zassert_equal(remappr_control_auth_bond_add(k3), 0, "add k3");
+	zassert_equal(remappr_control_auth_bond_add(k2), 0, "re-add k2 (idempotent)");
+
+	zassert_equal(remappr_control_auth_bond_match(k1), 1, "k1 member");
+	zassert_equal(remappr_control_auth_bond_match(k2), 1, "k2 member");
+	zassert_equal(remappr_control_auth_bond_match(k3), 1, "k3 member");
+
+	/* Clear wipes the whole set. */
+	zassert_equal(remappr_control_auth_bond_clear(), 0, "clear all");
+	zassert_equal(remappr_control_auth_bond_match(k1), 0, "k1 gone");
+	zassert_equal(remappr_control_auth_bond_match(k3), 0, "k3 gone");
+}
+
+ZTEST(control_auth_bond, test_capacity_evicts_oldest)
+{
+	uint8_t k[CONFIG_REMAPPR_CONTROL_AUTH_MAX_BONDS + 1][PK];
+
+	for (int i = 0; i <= CONFIG_REMAPPR_CONTROL_AUTH_MAX_BONDS; i++) {
+		fill_key(k[i], (uint8_t)(0x50 + i));
+		zassert_equal(remappr_control_auth_bond_add(k[i]), 0, "add");
+	}
+
+	/* One past capacity: the OLDEST (k[0]) was evicted, everyone else stays. */
+	zassert_equal(remappr_control_auth_bond_match(k[0]), -ENOENT,
+		      "oldest evicted at capacity");
+	for (int i = 1; i <= CONFIG_REMAPPR_CONTROL_AUTH_MAX_BONDS; i++) {
+		zassert_equal(remappr_control_auth_bond_match(k[i]), 1,
+			      "newer bonds survive");
+	}
+}
+
+ZTEST(control_auth_bond, test_legacy_single_bond_migrates)
+{
+	uint8_t legacy[PK];
+	uint8_t fresh[PK];
+	uint8_t out[PK];
+
+	fill_key(legacy, 0x77);
+	fill_key(fresh, 0x99);
+
+	/* A pre-multi-bond device: one key under the legacy leaf. */
+	zassert_equal(settings_subsys_init(), 0, "settings init");
+	zassert_equal(settings_save_one("remappr/cauth/host", legacy, PK), 0,
+		      "plant legacy bond");
+
+	/* The legacy bond is already a member (no migration needed to match). */
+	zassert_equal(remappr_control_auth_bond_match(legacy), 1, "legacy member");
+	zassert_equal(remappr_control_auth_bond_load(out), 1, "legacy loads");
+	zassert_mem_equal(out, legacy, PK, "legacy bytes exact");
+
+	/* Adding a second host migrates the legacy entry into a slot: BOTH keys
+	 * are members afterwards — the upgrade must not orphan the old host. */
+	zassert_equal(remappr_control_auth_bond_add(fresh), 0, "add fresh");
+	zassert_equal(remappr_control_auth_bond_match(legacy), 1,
+		      "legacy survives migration");
+	zassert_equal(remappr_control_auth_bond_match(fresh), 1, "fresh member");
 }
 
 ZTEST_SUITE(control_auth_bond, NULL, NULL, bond_before, NULL, NULL);

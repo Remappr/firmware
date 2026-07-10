@@ -519,9 +519,9 @@ void remappr_control_set_auth(struct remappr_control *c,
 
 /* FINISH bond-policy verdict the hook returns per handshake. */
 enum remappr_control_bond_verdict {
-	REMAPPR_CONTROL_BOND_TOFU = 0, /* allow a first-contact/rebind bind (out unused) */
+	REMAPPR_CONTROL_BOND_TOFU = 0, /* allow a first-contact/added bind (out unused)  */
 	REMAPPR_CONTROL_BOND_ENFORCE,  /* require the presented key to equal @p out      */
-	REMAPPR_CONTROL_BOND_DENY,     /* refuse the handshake (e.g. bond unreadable)     */
+	REMAPPR_CONTROL_BOND_DENY,     /* refuse the handshake (unknown host, bad store) */
 };
 
 /**
@@ -533,11 +533,15 @@ enum remappr_control_bond_verdict {
  * hooks wired the handshake is first-contact TOFU.
  */
 struct remappr_control_auth_hooks {
-	/* Per-FINISH verdict: ENFORCE (fill @p out, 32 B, with the bonded host key
-	 * the presented key must match), TOFU (allow a bind — no bond stored, or a
-	 * presence-authorized rebind), or DENY (refuse: e.g. the bond store cannot be
-	 * read, so the gate fails closed instead of downgrading to TOFU). */
-	enum remappr_control_bond_verdict (*bond_policy)(void *ctx, uint8_t out[32]);
+	/* Per-FINISH verdict for the host key the handshake presented (32 B):
+	 * ENFORCE (fill @p out, 32 B, with the trusted key the presented key must
+	 * match — for a multi-bond trust set that is @p presented itself when it is
+	 * a member), TOFU (allow a bind: no bond stored, or a presence-authorized
+	 * addition), or DENY (refuse: an unknown host outside a presence window, or
+	 * an unreadable bond store — fail closed, never accept-any-host). */
+	enum remappr_control_bond_verdict (*bond_policy)(void *ctx,
+							  const uint8_t presented[32],
+							  uint8_t out[32]);
 	/* Called only after a TOFU FINISH establishes a session: persist @p peer
 	 * (32 B) as the new bond. The glue must also spend the presence window here
 	 * regardless of whether persistence succeeds (one rebind per window). */
