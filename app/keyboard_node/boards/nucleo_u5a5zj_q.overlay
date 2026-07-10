@@ -13,6 +13,13 @@
  */
 
 / {
+	aliases {
+		/* §G safe-boot / §19 rebind presence: the blue USER button (B1,
+		 * PC13). Held at power-on it forces recovery AND opens the
+		 * control-auth rebind window so a new host can TOFU-bind. */
+		safe-boot = &user_button;
+	};
+
 	/*
 	 * Keyboard HID interface (architecture plan §29, IF0): the boot 6KRO
 	 * 8-byte report [mods][reserved][6 keys]. IN-only — the LED OUTPUT report
