@@ -42,6 +42,7 @@ LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
 #define DONGLE_VERB_GET_MASTER       0x06 /* no arg — node record of the master  */
 #define DONGLE_VERB_SET_NKRO         0x07 /* arg[0]: 1 NKRO / 0 boot 6KRO; no arg
 					   * = query. Reply: u8 current state.   */
+#define DONGLE_VERB_GET_LINK_STATS   0x08 /* no arg — §16 hop map + PER window  */
 
 /* Inner response area in one 64-byte host report: [0xE2][UCH:8][resp hdr:6][data]. */
 #define HOST_DATA_CAP                                                          \
@@ -200,6 +201,12 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 		dn = remappr_dongle_ns_get_node_info(
 			&hub, (uint16_t)arg[0] | ((uint16_t)arg[1] << 8), data,
 			sizeof(data));
+		break;
+	case DONGLE_VERB_GET_LINK_STATS:
+		/* §16 observability: the live hop map, its generation counter and
+		 * the current per-channel PER window — lets a host watch adaptive
+		 * channel churn without a debugger on the dongle. */
+		dn = remappr_dongle_ns_link_stats(&hub, data, sizeof(data));
 		break;
 	case DONGLE_VERB_GET_MASTER:
 		/* §5.9: the node record of the current topology master (a node whose

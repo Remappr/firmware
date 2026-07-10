@@ -102,6 +102,7 @@ DONGLE_FORGET_NODE = 0x04       # arg: u16 short_id — unbond a node
 DONGLE_CLEAR_ALL_BONDS = 0x05   # no arg — wipe the whole bond table
 DONGLE_GET_MASTER = 0x06        # no arg — node record of the topology master (§5)
 DONGLE_SET_NKRO = 0x07          # arg[0]: 1 NKRO / 0 boot 6KRO; no arg = query
+DONGLE_GET_LINK_STATS = 0x08    # no arg — §16 hop map + live PER window
 
 # One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
 NODE_REC_LEN = 15
@@ -586,6 +587,34 @@ def cmd_nkro(ctrl: Control, mode: str | None) -> None:
     print(f"  dongle keyboard routing: {'NKRO' if state else 'boot 6KRO'}")
 
 
+# pattern-check: skip — flat cmd_* CLI handler (decode + print), same idiom as
+# every other subcommand in this tool; no abstraction warranted.
+def cmd_link_stats(ctrl: Control) -> None:
+    """DONGLE.GET_LINK_STATS — the §16 hop map with its live per-channel PER
+    window: header {version, map_count, map_gen, pool_count, window, fail_pct}
+    then one {channel, ok, fail} record per active map slot. map_gen bumps on
+    every adaptive swap; ok/fail reset each verdict window."""
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_LINK_STATS)
+    if len(data) < 8:
+        raise ControlError(f"link-stats header too short ({len(data)} B)")
+    version, count, gen, pool, window, fail_pct = struct.unpack(
+        "<BBBBHB", data[:7])
+    if version != 1:
+        raise ControlError(f"unknown link-stats version {version}")
+    if len(data) < 8 + count * 6:
+        raise ControlError(
+            f"link-stats truncated: {len(data)} B for {count} channels")
+    print(f"  channel map: {count} active, generation {gen}, "
+          f"{pool} pool candidate(s)")
+    print(f"  PER window : {window} samples, swap at >{fail_pct}% fail")
+    print("    slot  channel      ok    fail")
+    for i in range(count):
+        ch, _r, ok, fail = struct.unpack("<BBHH", data[8 + i * 6:14 + i * 6])
+        total = ok + fail
+        pct = f"{100 * fail / total:5.1f}%" if total else "    —"
+        print(f"    {i:>4}  {ch:>4} ({2400 + ch} MHz)  {ok:>5}  {fail:>5}  {pct}")
+
+
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
@@ -753,14 +782,25 @@ def cmd_monitor(ctrl: Control) -> None:
         print("\n  stopped")
 
 
+# pattern-check: skip — chunk-alignment bug fix inside the existing push helper
 def cmd_push(ctrl: Control, blob_path: str) -> None:
     with open(blob_path, "rb") as f:
         blob = f.read()
     print(f"  pushing {len(blob)} B from {blob_path}")
+
+    # The store writes each CHUNK straight to flash, so chunks (and the total)
+    # must be multiples of the largest flash write-block (16 B on an STM32 U5;
+    # §18 / GET_LIMITS blob_align — mirrors the TS client's padTo/sealedChunk).
+    # An unaligned 60-byte chunk is rejected by the flash driver -> ERR_STORAGE.
+    align = 16
+    if len(blob) % align:
+        blob = blob + b"\x00" * (align - len(blob) % align)
+
     ctrl.expect_ok(CMD_WRITE_CONFIG_BEGIN)
 
-    # Each CHUNK arg rides one report: REPORT_LEN - REQ_HDR_LEN bytes max.
-    chunk_max = REPORT_LEN - REQ_HDR_LEN
+    # Each CHUNK arg rides one report (REPORT_LEN - REQ_HDR_LEN = 60 B max),
+    # rounded down to the write-block alignment.
+    chunk_max = (REPORT_LEN - REQ_HDR_LEN) // align * align
     for off in range(0, len(blob), chunk_max):
         ctrl.expect_ok(CMD_WRITE_CONFIG_CHUNK, blob[off:off + chunk_max])
     ctrl.expect_ok(CMD_VALIDATE_CONFIG)
@@ -797,6 +837,8 @@ def main() -> int:
                         help="DONGLE.SET_NKRO (keystroke routing: NKRO vs boot 6KRO)")
     nk.add_argument("mode", nargs="?", choices=("on", "off"), default=None,
                     help="on = NKRO interface, off = boot 6KRO (omit to query)")
+    sub.add_parser("link-stats",
+                   help="DONGLE.GET_LINK_STATS (hop map + per-channel PER)")
     sub.add_parser("clear-bonds",
                    help="DONGLE.CLEAR_ALL_BONDS (wipe all dongle bonds)")
     ri = sub.add_parser("relay-info",
@@ -824,7 +866,7 @@ def main() -> int:
     # default per command unless the user pinned one with --pid. get-layout is
     # direct by default but relayed when a --short-id is given.
     relay_cmds = {"list-nodes", "get-master", "node-info", "relay-info",
-                  "pair-window", "forget", "clear-bonds", "nkro"}
+                  "pair-window", "forget", "clear-bonds", "nkro", "link-stats"}
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
@@ -856,6 +898,8 @@ def main() -> int:
                 cmd_clear_bonds(ctrl)
             elif args.cmd == "nkro":
                 cmd_nkro(ctrl, args.mode)
+            elif args.cmd == "link-stats":
+                cmd_link_stats(ctrl)
             elif args.cmd == "relay-info":
                 cmd_relay_info(ctrl, args.short_id)
             elif args.cmd == "get-layout":

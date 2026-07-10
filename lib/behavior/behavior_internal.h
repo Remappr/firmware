@@ -61,8 +61,10 @@ void eng_combo_flush_all(struct remappr_engine *e);
 
 /* ---- macros (behavior_macros.c) ------------------------------------------ */
 void eng_macro_release_all(struct remappr_engine *e);
-void eng_start_macro(struct remappr_engine *e, const struct remappr_behavior *bh);
-void eng_start_macro_direct(struct remappr_engine *e,
+void eng_macro_pos_released(struct remappr_engine *e, uint16_t pos);
+void eng_start_macro(struct remappr_engine *e, uint16_t pos,
+		     const struct remappr_behavior *bh);
+void eng_start_macro_direct(struct remappr_engine *e, uint16_t pos,
 			    const struct remappr_macro *m);
 bool eng_macro_tick(struct remappr_engine *e, uint32_t now);
 
