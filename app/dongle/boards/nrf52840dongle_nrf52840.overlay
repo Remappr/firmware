@@ -10,14 +10,16 @@
  */
 
 / {
+	/* Boot keyboard (IF0): fixed 8-byte 6KRO report. IN-only — the LED
+	 * OUTPUT report rides the control endpoint (SET_REPORT); a stray
+	 * interrupt OUT endpoint makes ASUS/AMI UEFI refuse to bind the
+	 * interface. */
 	hid_kbd: hid_kbd {
 		compatible = "zephyr,hid-device";
 		label = "Remappr Dongle Keyboard";
 		protocol-code = "keyboard";
 		in-report-size = <8>;
 		in-polling-period-us = <1000>;
-		out-report-size = <1>;
-		out-polling-period-us = <1000>;
 	};
 
 	/* NKRO keyboard interface (boot-menu fix): the 16-byte modifier +

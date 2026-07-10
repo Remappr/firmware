@@ -24,12 +24,19 @@
 #include <remappr/hid_report.h> /* REMAPPR_KBD_USAGE_MAX */
 
 /* Boot 6KRO keyboard: the fixed 8-byte report [modifiers][reserved][6 key
- * slots] of the HID boot protocol (spec Appendix B). This is the *primary*
- * keyboard interface (boot subclass) and it presents the boot shape in BOTH
- * boot and report protocol, so a BIOS/UEFI that reads the endpoint without ever
- * issuing SET_PROTOCOL(Boot) still gets a report it can parse. Full N-key
- * rollover lives on the separate NKRO interface below. Shared byte-for-byte
- * with the dongle keyboard interface (see the file header). */
+ * slots] of the HID boot protocol (spec Appendix B), plus the standard LED
+ * OUTPUT report (Num/Caps/Scroll/Compose/Kana). This is the *primary* keyboard
+ * interface (boot subclass) and it presents the boot shape in BOTH boot and
+ * report protocol, so a BIOS/UEFI that reads the endpoint without ever issuing
+ * SET_PROTOCOL(Boot) still gets a report it can parse. The descriptor is
+ * byte-identical to the canonical HID-spec boot keyboard (and to the reference
+ * keyboard that types in this machine's UEFI): the LED OUTPUT report is carried
+ * by the host over the control endpoint (SET_REPORT), so the interface needs NO
+ * interrupt OUT endpoint — the board overlay must NOT set out-report-size on
+ * hid_kbd. (A stray OUT endpoint with no backing Output report made ASUS/AMI
+ * UEFI refuse to bind the interface.) Full N-key rollover lives on the separate
+ * NKRO interface below. Shared byte-for-byte with the dongle keyboard interface
+ * (see the file header). */
 #define REMAPPR_HID_KBD_REPORT_DESC \
 	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP), \
 	HID_USAGE(HID_USAGE_GEN_DESKTOP_KEYBOARD), \
@@ -47,7 +54,20 @@
 		HID_REPORT_SIZE(8), \
 		HID_REPORT_COUNT(1), \
 		HID_INPUT(0x01), /* Const */ \
+		/* LED OUTPUT report: 5 LED bits (Num Lock..Kana) + 3 padding \
+		 * bits. Delivered via control-EP SET_REPORT; there is NO \
+		 * interrupt OUT endpoint (canonical boot-keyboard shape). */ \
+		HID_REPORT_SIZE(1), \
+		HID_REPORT_COUNT(5), \
+		HID_USAGE_PAGE(HID_USAGE_GEN_LEDS), \
+		HID_USAGE_MIN8(0x01), \
+		HID_USAGE_MAX8(0x05), \
+		HID_OUTPUT(0x02), /* Data,Var,Abs */ \
+		HID_REPORT_SIZE(3), \
+		HID_REPORT_COUNT(1), \
+		HID_OUTPUT(0x03), /* Const,Var,Abs (padding) */ \
 		/* Six key slots: array of usages 0x00..REMAPPR_KBD_USAGE_MAX. */ \
+		HID_USAGE_PAGE(HID_USAGE_GEN_KEYBOARD), \
 		HID_USAGE_MIN8(0x00), \
 		HID_USAGE_MAX8(REMAPPR_KBD_USAGE_MAX), \
 		HID_LOGICAL_MIN8(0), \
