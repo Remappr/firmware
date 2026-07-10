@@ -27,6 +27,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
+#include <remappr/kbd_matrix.h>
+
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_kbd_matrix, CONFIG_INPUT_LOG_LEVEL);
 
@@ -132,6 +134,35 @@ static void rkm_scan(const struct device *dev)
 	}
 }
 
+/* ms -> whole poll periods, >= 1 tick, capped to the u8 counter range. */
+static uint8_t rkm_debounce_ticks(const struct rkm_config *cfg, uint16_t ms)
+{
+	uint32_t ticks = DIV_ROUND_UP(ms, MAX(1, cfg->poll_period_ms));
+
+	return (uint8_t)CLAMP(ticks, 1U, UINT8_MAX);
+}
+
+int remappr_kbd_matrix_set_debounce(const struct device *dev,
+				    uint16_t press_ms, uint16_t release_ms)
+{
+	const struct rkm_config *cfg = dev->config;
+	struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+
+	if (press_ms != 0U) {
+		data->press_ticks = rkm_debounce_ticks(cfg, press_ms);
+	}
+	if (release_ms != 0U) {
+		data->release_ticks = rkm_debounce_ticks(cfg, release_ms);
+	}
+	LOG_INF("debounce retuned: press %u ticks, release %u ticks",
+		data->press_ticks, data->release_ticks);
+	return 0;
+}
+
 static void rkm_work_handler(struct k_work *work)
 {
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
@@ -151,10 +182,8 @@ static int rkm_init(const struct device *dev)
 	int err;
 
 	data->dev = dev;
-	data->press_ticks = MAX(1, DIV_ROUND_UP(cfg->debounce_press_ms,
-						MAX(1, cfg->poll_period_ms)));
-	data->release_ticks = MAX(1, DIV_ROUND_UP(cfg->debounce_release_ms,
-						  MAX(1, cfg->poll_period_ms)));
+	data->press_ticks = rkm_debounce_ticks(cfg, cfg->debounce_press_ms);
+	data->release_ticks = rkm_debounce_ticks(cfg, cfg->debounce_release_ms);
 
 	for (uint8_t i = 0; i < rkm_num_drive(cfg); i++) {
 		if (!gpio_is_ready_dt(&drive[i])) {

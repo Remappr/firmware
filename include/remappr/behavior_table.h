@@ -462,6 +462,12 @@ struct remappr_keymap {
 	uint16_t default_tapping_term_ms; /* applied when a cell's is 0 */
 	uint16_t release_debounce_ms;     /* defer-release window (§28)  */
 	uint16_t press_debounce_ms;       /* eager-press: normally 0     */
+
+	/* Matrix scan-level debounce (§20): consumed by the board glue, not
+	 * the engine — pushed into the matrix driver on config activation.
+	 * 0 = keep the board's devicetree default. */
+	uint16_t matrix_press_debounce_ms;
+	uint16_t matrix_release_debounce_ms;
 };
 
 /** Look up a cell. Returns NULL for out-of-range indices. */
