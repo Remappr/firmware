@@ -166,14 +166,19 @@ const uint8_t *remappr_control_auth_peer_pub(const struct remappr_control_auth *
  * subsys/remappr/control_auth under CONFIG_REMAPPR_CONTROL_AUTH_SVC. The pure
  * handshake above takes the bonded key by pointer (FINISH's @p expected_bond);
  * this is the device-side persistence the pure layer deliberately omits, so a
- * bond survives a reboot. One trusted host identity (the config tool); a new
- * bind replaces the old. Declared here (no Zephyr pulled in) so a transport can
- * load the bond and feed it to FINISH; the persisted key is exactly the 32-byte
- * value remappr_control_auth_peer_pub() yields after a presence-gated FINISH.
+ * bond survives a reboot. The store holds a TRUST SET of up to
+ * CONFIG_REMAPPR_CONTROL_AUTH_MAX_BONDS host identities (the user's config
+ * tools — desktop app, each browser origin, the CLI); an addition past capacity
+ * evicts the oldest slot (insertion-order ring). Declared here (no Zephyr
+ * pulled in) so a transport can consult the set at FINISH; each persisted key
+ * is exactly the 32-byte value remappr_control_auth_peer_pub() yields after a
+ * presence-gated FINISH.
  */
 
 /**
- * Load the bonded host's 32-byte public key into @p out.
+ * Load one bonded host public key (the first stored slot) into @p out. With a
+ * multi-slot set this answers "is at least one host bonded"; use
+ * remappr_control_auth_bond_match() to test a specific key.
  * @return 1 if a bond was present (@p out filled), 0 if none is stored, or a
  * negative errno on a settings init failure. A stored entry of the wrong size
  * (corruption or a format change) reads as 0 — treated as no bond, so auth
@@ -182,35 +187,56 @@ const uint8_t *remappr_control_auth_peer_pub(const struct remappr_control_auth *
 int remappr_control_auth_bond_load(uint8_t out[REMAPPR_CTRL_AUTH_PUBKEY_LEN]);
 
 /**
- * Persist @p host_pub as THE bonded host identity, replacing any prior bond.
- * The authorization to (re)bind — physical presence (§G) — is the caller's.
+ * Test @p host_pub for membership in the trust set.
+ * @return 1 if it is a bonded identity, 0 if the store holds NO bonds at all
+ * (factory fresh), -ENOENT if other bonds exist but @p host_pub is not one of
+ * them, or another negative errno on a settings failure (caller fails closed).
+ */
+int remappr_control_auth_bond_match(
+	const uint8_t host_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN]);
+
+/**
+ * Add @p host_pub to the trust set (idempotent if already present). When every
+ * slot is taken the OLDEST bond is evicted — the set self-heals rather than
+ * refusing a presence-authorized host. The authorization to add — physical
+ * presence (§G) or first contact — is the caller's.
+ * @return 0 on success or a negative errno.
+ */
+int remappr_control_auth_bond_add(
+	const uint8_t host_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN]);
+
+/**
+ * Persist @p host_pub as the ONLY bonded host identity: clears the whole trust
+ * set, then adds it. Kept for single-owner flows (tests, factory provisioning);
+ * interactive binds should use remappr_control_auth_bond_add().
  * @return 0 on success or a negative errno.
  */
 int remappr_control_auth_bond_store(
 	const uint8_t host_pub[REMAPPR_CTRL_AUTH_PUBKEY_LEN]);
 
 /**
- * Forget the stored host bond (user unbond / factory reset). A missing bond is
- * success. @return 0 on success or a negative errno.
+ * Forget every stored host bond (user unbond / factory reset). A missing bond
+ * is success. @return 0 on success or a negative errno.
  */
 int remappr_control_auth_bond_clear(void);
 
 /*
- * Physical-presence rebind window (§19) — a pure timing FSM plus a singleton
- * device glue. A device that already holds a bond accepts a TOFU rebind (FINISH
- * against expected_bond=NULL, then a fresh bond_store) ONLY while this window is
- * open; the window is opened by a deliberate physical-presence gesture (the §G
- * safe-boot button held at boot, which the app reads and passes in). A factory-
- * fresh device needs no window — it has no bond to protect, so the transport
- * TOFU-binds the first host (bond_load() == 0). The FSM takes an injected clock
- * so it is unit-tested on native_sim; the glue below drives it from k_uptime
- * under CONFIG_REMAPPR_CONTROL_AUTH_SVC.
+ * Physical-presence bind window (§19) — a pure timing FSM plus a singleton
+ * device glue. A device that already holds bonds accepts a TOFU bind of an
+ * UNKNOWN host (FINISH against expected_bond=NULL, then bond_add) ONLY while
+ * this window is open; the window is opened by a deliberate physical-presence
+ * gesture (the §G safe-boot button held at boot, which the app reads and passes
+ * in). The new host is ADDED to the trust set — already-bonded hosts keep
+ * working. A factory-fresh device needs no window — it has no bond to protect,
+ * so the transport TOFU-binds the first host (bond_match() == 0). The FSM takes
+ * an injected clock so it is unit-tested on native_sim; the glue below drives
+ * it from k_uptime under CONFIG_REMAPPR_CONTROL_AUTH_SVC.
  *
- * THREAT MODEL: a rebind requires physical presence ONLY — it deliberately does
- * NOT require proving possession of the OLD bonded key, because it must work
- * precisely when that host is lost or compromised (recovery). Physical presence
- * is therefore equivalent to a factory reset of the control bond: presence + the
- * boot gesture + the open window = the authority to install a new trusted host.
+ * THREAT MODEL: a bind requires physical presence ONLY — it deliberately does
+ * NOT require proving possession of an OLD bonded key, because it must work
+ * precisely when that host is lost or compromised (recovery). Presence + the
+ * boot gesture + the open window = the authority to install a new trusted host
+ * (and, at capacity, to displace the oldest one).
  */
 struct remappr_control_bind_window {
 	/* Treat as internal: query liveness ONLY via _is_open(). `open` is an arm
@@ -244,13 +270,13 @@ void remappr_control_bind_bootstrap(bool presence);
 bool remappr_control_bind_active(void);
 
 /**
- * Close the shared rebind window after a rebind (one rebind per window). The
- * transport MUST call this immediately after a successful presence rebind's
- * bond_store(), in the same control dispatch, or a second host arriving while
- * the window is still open could replace the bond again. The window is one
- * shared singleton across all transports, driven from the single control-
- * dispatch thread. Do NOT call it before a rebind attempt — a failed FINISH must
- * not burn the window (the clock still bounds it).
+ * Close the shared bind window after a bind (one added host per window). The
+ * transport MUST call this immediately after a successful presence bind's
+ * bond_add(), in the same control dispatch, or a second host arriving while
+ * the window is still open could add itself too. The window is one shared
+ * singleton across all transports, driven from the single control-dispatch
+ * thread. Do NOT call it before a bind attempt — a failed FINISH must not burn
+ * the window (the clock still bounds it).
  */
 void remappr_control_bind_consumed(void);
 

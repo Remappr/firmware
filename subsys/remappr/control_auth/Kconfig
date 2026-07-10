@@ -7,11 +7,11 @@ config REMAPPR_CONTROL_AUTH_SVC
 	depends on SETTINGS
 	select REMAPPR_CONTROL_AUTH
 	help
-	  Device-side glue for control-plane auth (§19): persists the bonded host's
-	  32-byte X25519 public key via the settings API ("remappr/cauth/host") so a
-	  trusted host survives a reboot. A transport loads it with
-	  remappr_control_auth_bond_load() and feeds it to FINISH as the expected
-	  bond; a presence-gated (re)bind calls remappr_control_auth_bond_store().
+	  Device-side glue for control-plane auth (§19): persists the bonded hosts'
+	  32-byte X25519 public keys via the settings API ("remappr/cauth/h<i>") so
+	  the trusted hosts survive a reboot. A transport tests the FINISH key with
+	  remappr_control_auth_bond_match(); a first-contact or presence-gated bind
+	  calls remappr_control_auth_bond_add().
 	  Selects the pure handshake (REMAPPR_CONTROL_AUTH); the settings backend and
 	  its flash storage are the board's to provide (NVS + a "storage" partition on
 	  product silicon, the flash simulator under native_sim) — the same split
@@ -26,16 +26,27 @@ config REMAPPR_CONTROL_AUTH_SVC
 if REMAPPR_CONTROL_AUTH_SVC
 
 config REMAPPR_CONTROL_BIND_WINDOW_MS
-	int "Presence rebind window (ms)"
+	int "Presence bind window (ms)"
 	default 30000
 	range 0 600000
 	help
-	  How long the presence-gated rebind window stays open after a held safe-boot
-	  button opens it at boot (remappr_control_bind_bootstrap). Within it a new
-	  host may replace the bonded identity, one rebind per window; outside it only
-	  the bonded host is accepted and a factory-fresh device still TOFU-binds the
-	  first host (it has no bond to protect). Mirrors the dongle's 30 s pairing
-	  window (§17). 0 = the window never opens (fails closed); the range bounds it
-	  so a misconfigured negative value can't wrap (uint32) into a ~49-day window.
+	  How long the presence-gated bind window stays open after a held safe-boot
+	  button opens it at boot (remappr_control_bind_bootstrap). Within it ONE new
+	  host may be ADDED to the trust set; outside it only already-bonded hosts
+	  are accepted and a factory-fresh device still TOFU-binds the first host (it
+	  has no bond to protect). Mirrors the dongle's 30 s pairing window (§17).
+	  0 = the window never opens (fails closed); the range bounds it so a
+	  misconfigured negative value can't wrap (uint32) into a ~49-day window.
+
+config REMAPPR_CONTROL_AUTH_MAX_BONDS
+	int "Trusted host identities (bond slots)"
+	default 4
+	range 1 8
+	help
+	  How many host identities the §19 trust set holds — one per config tool the
+	  user connects from (desktop app, each browser origin, the CLI). An addition
+	  past capacity evicts the oldest slot (insertion-order ring) rather than
+	  refusing a presence-authorized host. Each slot is one 32-byte settings
+	  entry.
 
 endif # REMAPPR_CONTROL_AUTH_SVC

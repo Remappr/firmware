@@ -106,27 +106,31 @@ static const void *ctrl_session_owner;
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH_SVC)
-/* FINISH bond policy. A presence-authorized rebind window, or a factory-fresh
- * device with no bond, allows a TOFU bind; otherwise the stored host bond is
- * enforced. If the bond store cannot be read (transient NVS/flash fault) the
- * gate FAILS CLOSED (DENY) — never downgrade a bonded device to accept-any-host. */
+/* FINISH bond policy over the §19 trust set (multi-bond). A host already in
+ * the set is accepted (ENFORCE against its own key); a presence-authorized bind
+ * window, or a factory-fresh device with no bonds, allows a TOFU bind (added to
+ * the set); an unknown host outside a window — or an unreadable bond store — is
+ * refused. FAILS CLOSED: never downgrade a bonded device to accept-any-host. */
 static enum remappr_control_bond_verdict kb_auth_bond_policy(void *ctx,
-							    uint8_t out[32])
+							     const uint8_t presented[32],
+							     uint8_t out[32])
 {
 	ARG_UNUSED(ctx);
-	if (remappr_control_bind_active()) {
-		return REMAPPR_CONTROL_BOND_TOFU; /* presence rebind: fresh identity */
-	}
 
-	int rc = remappr_control_auth_bond_load(out);
+	int rc = remappr_control_auth_bond_match(presented);
 
 	if (rc == 1) {
-		return REMAPPR_CONTROL_BOND_ENFORCE; /* pin the stored host */
+		/* Member of the trust set: pin FINISH to exactly this key. */
+		memcpy(out, presented, 32);
+		return REMAPPR_CONTROL_BOND_ENFORCE;
 	}
 	if (rc == 0) {
 		return REMAPPR_CONTROL_BOND_TOFU; /* factory-fresh: bind first host */
 	}
-	return REMAPPR_CONTROL_BOND_DENY; /* rc < 0: store unreadable -> fail closed */
+	if (rc == -ENOENT && remappr_control_bind_active()) {
+		return REMAPPR_CONTROL_BOND_TOFU; /* presence bind: add this host */
+	}
+	return REMAPPR_CONTROL_BOND_DENY; /* unknown host / unreadable store */
 }
 
 static void kb_auth_on_bound(void *ctx, const uint8_t peer[32])
@@ -134,13 +138,14 @@ static void kb_auth_on_bound(void *ctx, const uint8_t peer[32])
 	ARG_UNUSED(ctx);
 	/* A TOFU bind spends the presence window regardless of whether the store
 	 * succeeds — otherwise a flaky write would leave the window open for a
-	 * second rebind (one rebind per window). A no-op on the factory path. */
+	 * second bind (one added host per window). A no-op on the factory path. */
 	remappr_control_bind_consumed();
-	if (remappr_control_auth_bond_store(peer) == 0) {
-		LOG_INF("Control host bonded");
+	if (remappr_control_auth_bond_add(peer) == 0) {
+		LOG_INF("Control host bonded (added to trust set)");
 	} else {
 		/* The bond did not persist. Do NOT keep an established-but-unpersisted
-		 * session: after a reboot bond_load() would return "no bond" and the
+		 * session: after a reboot bond_match() would miss this host and the
+		 * next FINISH would be refused anyway — worse, on an empty store the
 		 * device would TOFU-bind the next host (silent accept-any-host). Fail
 		 * closed by dropping the session so the host must re-FINISH once the
 		 * store works — the invariant "a bonded session has a persisted bond"

@@ -544,7 +544,7 @@ static uint8_t h_auth_finish(struct remappr_control *c, const uint8_t *arg,
 	bool tofu = true;
 
 	if (c->auth_hooks != NULL && c->auth_hooks->bond_policy != NULL) {
-		switch (c->auth_hooks->bond_policy(c->auth_hooks->ctx, bond)) {
+		switch (c->auth_hooks->bond_policy(c->auth_hooks->ctx, arg, bond)) {
 		case REMAPPR_CONTROL_BOND_ENFORCE:
 			expected = bond;
 			tofu = false;

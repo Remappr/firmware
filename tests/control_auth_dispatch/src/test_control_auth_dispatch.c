@@ -368,10 +368,14 @@ static enum remappr_control_bond_verdict hook_verdict;
 static bool hook_on_bound_called;
 static uint8_t hook_peer[PK];
 
+static uint8_t hook_presented[PK];
+
 static enum remappr_control_bond_verdict fake_bond_policy(void *ctx,
-							 uint8_t out[32])
+							  const uint8_t presented[32],
+							  uint8_t out[32])
 {
 	ARG_UNUSED(ctx);
+	memcpy(hook_presented, presented, PK);
 	if (hook_verdict == REMAPPR_CONTROL_BOND_ENFORCE) {
 		memcpy(out, hook_bond, PK);
 	}
