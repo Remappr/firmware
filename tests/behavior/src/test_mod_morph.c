@@ -110,6 +110,67 @@ ZTEST(mod_morph, test_morphed_branch_suppresses_mods)
 	zassert_equal(cap_last()[0], 0, "shift released");
 }
 
+/* ---- ANY-mod trigger (grave-escape shape) ---------------------------------- */
+
+/* Rebuild with a two-mod trigger (LSHIFT|LCTRL) and pos1 holding only LSHIFT:
+ * ALL-semantics must NOT morph on the partial mask; ANY-semantics must. */
+static void build_two_mod(uint8_t flags, uint16_t suppress)
+{
+	build(flags);
+	cells[0].hold = REMAPPR_MOD_LSHIFT | REMAPPR_MOD_LCTRL;
+	cells[0].tap = suppress;
+	eng_start(&km);
+}
+
+ZTEST(mod_morph, test_partial_trigger_all_semantics_no_morph)
+{
+	build_two_mod(0, 0);
+	press(1, MS(0));  /* LSHIFT only — half the trigger mask */
+	press(0, MS(10));
+	release(0, MS(20));
+	release(1, MS(30));
+
+	zassert_true(cap_key_ever(U_A), "half the mask (ALL mode) => unmorphed");
+	zassert_false(cap_key_ever(U_B), "morphed sub must not fire");
+}
+
+ZTEST(mod_morph, test_partial_trigger_any_semantics_morphs)
+{
+	build_two_mod(REMAPPR_BHF_MORPH_ANY_MOD, 0);
+	press(1, MS(0));  /* LSHIFT only — enough under ANY */
+	press(0, MS(10));
+	release(0, MS(20));
+	release(1, MS(30));
+
+	zassert_true(cap_key_ever(U_B), "any trigger mod held => morphed sub B");
+	zassert_false(cap_key_ever(U_A), "unmorphed sub must not fire");
+}
+
+/* ---- explicit suppress mask (external-firmware keep-mods) -------------------------------- */
+
+ZTEST(mod_morph, test_explicit_suppress_mask_keeps_other_mods)
+{
+	/* Trigger = LSHIFT|LCTRL under ANY; suppress ONLY LSHIFT (`tap` mask) so
+	 * a held Ctrl survives into the morphed report (keep-mods). pos1 holds
+	 * LSHIFT; morph fires and the report must drop shift but keep... use a
+	 * second scenario: hold LSHIFT, suppress mask = LCTRL — shift is NOT in
+	 * the suppress mask, so it stays visible while morphed. */
+	build_two_mod(REMAPPR_BHF_MORPH_ANY_MOD | REMAPPR_BHF_MORPH_SUPPRESS_MODS,
+		      REMAPPR_MOD_LCTRL);
+	press(1, MS(0));  /* hold LSHIFT */
+	press(0, MS(10)); /* morphs; suppress mask names only LCTRL */
+
+	uint16_t last = cap_count() - 1;
+
+	zassert_true(cap_has_key(last, U_B), "morphed sub B emitted");
+	zassert_true((cap_mods(last) & REMAPPR_MOD_LSHIFT) != 0,
+		     "shift kept: it is outside the explicit suppress mask");
+
+	release(0, MS(20));
+	release(1, MS(30));
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
 /* ---- partial mask does not morph ------------------------------------------ */
 
 ZTEST(mod_morph, test_other_mod_does_not_trigger)

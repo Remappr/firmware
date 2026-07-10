@@ -114,7 +114,8 @@ BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
 		     RBH_MACRO_PLAY == REMAPPR_BH_MACRO_PLAY &&
 		     RBH_PERIPHERAL == REMAPPR_BH_PERIPHERAL &&
 		     RBH_CONSUMER == REMAPPR_BH_CONSUMER &&
-		     RBH_SYS_CTRL == REMAPPR_BH_SYS_CTRL,
+		     RBH_SYS_CTRL == REMAPPR_BH_SYS_CTRL &&
+		     RBH_STICKY_KEY == REMAPPR_BH_STICKY_KEY,
 	     "RBH_* (dt-bindings) must mirror enum remappr_behavior_type");
 
 /* §5.2-F/G/H + §5.5: the action VALUE mirrors (dt-bindings/remappr/actions.h)

@@ -9,6 +9,7 @@ target_sources(app PRIVATE
 	src/test_mod_morph.c
 	src/test_tap_dance.c
 	src/test_macro.c
+	src/test_sticky_key.c
 	src/test_toggle.c
 	src/test_key_repeat.c
 	src/test_chord.c

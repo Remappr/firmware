@@ -104,6 +104,9 @@ static void macro_pump(struct remappr_engine *e)
 			}
 			m->waiting = false;
 		}
+		if (m->pause_release) {
+			return; /* resumed by eng_macro_pos_released() */
+		}
 		if (m->step_idx >= m->macro->num_steps) {
 			eng_macro_release_all(e);
 			m->active = false;
@@ -129,13 +132,22 @@ static void macro_pump(struct remappr_engine *e)
 			m->waiting = true;
 			m->resume_us = e->now_us + MS_US(s->arg);
 			return;
+		case REMAPPR_MACRO_PAUSE_FOR_RELEASE:
+			/* Hold playback until the invoking key lifts (external-firmware
+			 * &macro_pause_for_release). Already lifted — or a
+			 * replay with no invoking position — runs through. */
+			if (m->invoker_down) {
+				m->pause_release = true;
+				return;
+			}
+			break;
 		default:
 			break;
 		}
 	}
 }
 
-void eng_start_macro(struct remappr_engine *e,
+void eng_start_macro(struct remappr_engine *e, uint16_t pos,
 			const struct remappr_behavior *bh)
 {
 	struct remappr_macro_player *m = &e->mac;
@@ -146,6 +158,9 @@ void eng_start_macro(struct remappr_engine *e,
 	}
 	m->active = true;
 	m->waiting = false;
+	m->pause_release = false;
+	m->invoker_down = true;
+	m->invoke_pos = pos;
 	m->macro = &e->km->macros[bh->tap];
 	m->step_idx = 0U;
 	m->held_mods = 0U;
@@ -154,7 +169,7 @@ void eng_start_macro(struct remappr_engine *e,
 }
 
 /* Play an arbitrary macro not in keymap->macros (dynamic record/replay, §5.2-D). */
-void eng_start_macro_direct(struct remappr_engine *e,
+void eng_start_macro_direct(struct remappr_engine *e, uint16_t pos,
 			       const struct remappr_macro *m)
 {
 	struct remappr_macro_player *p = &e->mac;
@@ -164,11 +179,30 @@ void eng_start_macro_direct(struct remappr_engine *e,
 	}
 	p->active = true;
 	p->waiting = false;
+	p->pause_release = false;
+	p->invoker_down = true;
+	p->invoke_pos = pos;
 	p->macro = m;
 	p->step_idx = 0U;
 	p->held_mods = 0U;
 	p->held_key_count = 0U;
 	macro_pump(e);
+}
+
+/* The invoking key lifted: run through a PAUSE_FOR_RELEASE, or just note the
+ * release so a later pause step falls through. */
+void eng_macro_pos_released(struct remappr_engine *e, uint16_t pos)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	if (!m->active || m->invoke_pos != pos) {
+		return;
+	}
+	m->invoker_down = false;
+	if (m->pause_release) {
+		m->pause_release = false;
+		macro_pump(e);
+	}
 }
 
 /* Resume a WAIT-paused macro when its delay is due. Returns true if it ran. */
