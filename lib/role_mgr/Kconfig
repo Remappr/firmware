@@ -1,0 +1,17 @@
+# Remappr role manager (architecture plan §5/§29, Phase D).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_ROLE_MGR
+	bool "Remappr role manager"
+	depends on REMAPPR
+	select REMAPPR_CAPABILITIES
+	help
+	  Pure-C resolver that maps (board capabilities, the personality declared
+	  by config/pairing, and optional election hints) onto a runtime {role,
+	  personality, enabled-module request mask}, with a safe default when the
+	  board cannot honor the declared personality. Zero kernel dependency
+	  (native_sim unit-tested). It also exposes the pure bridges between the
+	  new role/personality vocabulary and the frozen radio device-type and
+	  node-role enums (mapping them, never replacing them). The Zephyr glue
+	  that pulls real board caps and drives the module manager lives in
+	  subsys/remappr/role_mgr; the unified boot path in subsys/remappr/boot.

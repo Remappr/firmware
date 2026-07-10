@@ -1,0 +1,24 @@
+# One keymap layer (keymap-dsl §5.4) — a child of a remappr,keymap node holding
+# one action per engine position for layer `index`.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A keymap layer: `actions` is a phandle-array of action tokens (one per engine
+  position, in position order) built from the §5.2 vocabulary, e.g.
+  actions = <&key RK_1 &key RK_2 &momentary 1>. `index` is the layer number
+  (0 = base, must be < the parent keymap's max-layers). The actions count must
+  equal the position count (input-codes length); the firmware build asserts both.
+  Layers not defined (index < max-layers with no node) are implicitly all-&pass.
+
+compatible: "remappr,keymap-layer"
+
+properties:
+  index:
+    type: int
+    required: true
+    description: Layer number (0 = base; < parent max-layers).
+  actions:
+    type: phandle-array
+    required: true
+    specifier-space: action
+    description: One action token per engine position (position order).

@@ -1,0 +1,32 @@
+# Macro composite action (keymap-dsl §5.2-D / §5.5): play a fixed key sequence
+# on press. Engine BH_MACRO; the steps fill the engine macros[] / macro_steps[].
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Plays each step as a complete tap when the key is pressed. Referenced bare from
+  a layer's `actions` (&macro_name); set bh-type = <RBH_MACRO>. Each step is a
+  &key action whose keycode is tapped (press+release) in order. Example:
+    macro_hi: macro_hi {
+        compatible = "remappr,macro";
+        bh-type = <RBH_MACRO>;
+        steps = <&key RK_H &key RK_I>;     // types "hi"
+    };
+
+compatible: "remappr,macro"
+
+include: remappr,action-base.yaml
+
+properties:
+  "#action-cells":
+    type: int
+    const: 0
+    required: true
+  steps:
+    type: phandle-array
+    specifier-space: action
+    required: true
+    description: |
+      Ordered steps. A bare &key step taps its keycode; the macro-step tokens
+      &mtap / &mpress / &mrelease / &mwait (dts/remappr/behavior-tokens.dtsi)
+      give explicit ops so a macro can hold/release a modifier or pause, e.g.
+      steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>;

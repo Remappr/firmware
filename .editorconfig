@@ -1,0 +1,61 @@
+# EditorConfig: https://editorconfig.org/
+#
+# Mirrors Zephyr's editor defaults so remappr sources match upstream coding
+# style without per-editor configuration. Tabs (8-wide) for C/assembly/linker,
+# spaces elsewhere as noted.
+
+# top-most EditorConfig file
+root = true
+
+# All (defaults)
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+max_line_length = 100
+
+# C / C++ / assembly / linker scripts — tabs, 8 wide (Zephyr/Linux style)
+[*.{c,h,cpp,hpp,S,ld}]
+indent_style = tab
+indent_size = 8
+
+# CMake
+[{CMakeLists.txt,*.cmake}]
+indent_style = space
+indent_size = 2
+
+# Kconfig — tabs (Kconfig help text is tab-indented)
+[Kconfig*]
+indent_style = tab
+indent_size = 8
+
+# Devicetree sources / bindings overlays
+[*.{dts,dtsi,overlay}]
+indent_style = tab
+indent_size = 8
+
+# YAML (twister testcase.yaml, west.yml, bindings, CI)
+[*.{yml,yaml}]
+indent_style = space
+indent_size = 2
+
+# Python (tools, sim harness)
+[*.py]
+indent_style = space
+indent_size = 4
+
+# Shell scripts
+[*.sh]
+indent_style = space
+indent_size = 4
+
+# Markdown / reStructuredText docs
+[*.md]
+indent_style = space
+indent_size = 2
+trim_trailing_whitespace = false
+
+[*.rst]
+indent_style = space
+indent_size = 3

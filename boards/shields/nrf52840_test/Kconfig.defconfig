@@ -1,0 +1,11 @@
+# Defaults applied when the nrf52840_test shield is selected.
+# SPDX-License-Identifier: Apache-2.0
+
+if SHIELD_NRF52840_TEST
+
+# The matrix + keymap drivers auto-enable from devicetree (default y, depends on
+# DT_HAS_*); the input subsystem itself must be on.
+config INPUT
+	default y
+
+endif # SHIELD_NRF52840_TEST

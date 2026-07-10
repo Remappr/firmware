@@ -63,6 +63,16 @@ enum remappr_link_action {
 	REMAPPR_LINK_ACT_STATE      = 1u << 2,
 	/** Retune the receiver to out.listen_channel (hop follow / scan). */
 	REMAPPR_LINK_ACT_LISTEN     = 1u << 3,
+	/** A decrypted inbound control frame is in out.ctrl (out.ctrl_len bytes) —
+	 *  a verbatim 0xE2 RUCP frame relayed from the app via the dongle (§6).
+	 *  Deliver it to the control-protocol bridge; the sealed uplink reply goes
+	 *  back through remappr_link_send_ctrl(). */
+	REMAPPR_LINK_ACT_CTRL_RX    = 1u << 4,
+	/** The node forgot its bond and re-armed pairing (sustained resume failure
+	 *  while synced, §17 re-pair, or a dongle REVOKE). The glue must DELETE the
+	 *  persisted bond and clear the cached short-id; the core is already UNPAIRED
+	 *  + want_pair and will pair fresh on the next open window. */
+	REMAPPR_LINK_ACT_BOND_CLEAR = 1u << 5,
 };
 
 /** A stored bond: everything needed to come back after a reboot. */
@@ -71,6 +81,13 @@ struct remappr_link_bond {
 	uint8_t  device_type;          /**< enum remappr_radio_device_type */
 	struct remappr_pair_link link; /**< pipe + ESB address assignment */
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
+	/** RUCP §6 self relay address. The dongle assigns it at bond time and,
+	 *  for a node bonded directly to the dongle, it equals link.pipe (a
+	 *  stable 1..7 address — see dongle_hub bond accept). The pairing wire
+	 *  is frozen and does NOT carry it, so the node derives it from the
+	 *  assigned pipe; the field persists it so a future control-plane
+	 *  reassignment (short_id != pipe) survives a reboot. 0 = unassigned. */
+	uint16_t short_id;
 };
 
 /** Out-parameters for one call. Valid per the returned action bits. */
@@ -81,22 +98,95 @@ struct remappr_link_out {
 	uint8_t tx_channel;
 	struct remappr_link_bond bond;
 	uint8_t listen_channel;
+	/* Decrypted inbound control frame (RUCP §6 relay), valid on ACT_CTRL_RX:
+	 * the verbatim 0xE2 RUCP frame the dongle sealed toward this node. */
+	uint8_t ctrl[REMAPPR_RADIO_CTRL_MAX];
+	uint8_t ctrl_len;
 };
 
 /* ---- configuration ----------------------------------------------------------- */
 
-/** Beacon-loss default: 16 of the 8 ms periods (§15 supervision). */
-#define REMAPPR_LINK_BEACON_LOSS_US_DEFAULT 128000U
+/** Beacon-loss default: 75 of the 8 ms periods = 600 ms (§15 supervision).
+ *  Sized to ride out the brief §16 hop-rendezvous beacon gaps a receiver hits
+ *  every few seconds (measured ~230-330 ms on the split-tier bench). Tripping
+ *  SEARCHING on one of those tears the crypto session and drops any in-flight §6
+ *  relay reply → the dongle §10-times-out (ERR_STATE), so a multi-round-trip
+ *  read like GET_KEY_LAYOUT never completes over the relay. 600 ms rides the gap
+ *  yet stays under the 1 s relay timeout, so real link loss is still caught. */
+#define REMAPPR_LINK_BEACON_LOSS_US_DEFAULT 600000U
 /** Handshake retry default: re-send REQ after this many beacon periods
  *  without the expected response. */
 #define REMAPPR_LINK_RETRY_PERIODS_DEFAULT  10U
-/** Channel-scan dwell while unsynced: periods spent per channel. */
-#define REMAPPR_LINK_SCAN_DWELL_PERIODS     2U
+/** §6 relay CTRL reply: re-sends (at the RETRY_PERIODS cadence) before the
+ *  staged reply is abandoned and input is un-gated. Bounds how long a lost
+ *  reply can hold the input slot; the host's relay round-trip times out too.
+ *  Raised 3 -> 8 (2026-07-03): HW mem32 diag proved every rapid-read TRUNC is a
+ *  give-up here (a reply frag unACKed after the retries -> whole chain dropped);
+ *  the retry cadence (~tens of ms) leaves ample room under the ~1.5 s host
+ *  timeout, and the extra owner-slot attempts recover transient dongle-RX misses. */
+#define REMAPPR_LINK_CTRL_RETRY_MAX         8U
+/** §9.2 relay reply FRAG chain: sealed reply frames staged BEHIND the in-flight
+ *  ctrl_pend head, streamed one-per-owner-slot as each ACKs (a large read like
+ *  GET_KEY_LAYOUT fragments into several frames the node bursts back in ONE host
+ *  round-trip instead of N). Depth bounds the largest single-dispatch reply:
+ *  16 * (REMAPPR_RADIO_CTRL_MAX - FRAG_HDR) ≈ 880 B of inner payload, well over one
+ *  board's key matrix; an even bigger reply just re-issues the host read at the
+ *  next start offset (the host loops start += count). Sized to hold two full
+ *  relayed-read replies so a split-tier SEND_CTRL credit window can cover a
+ *  back-to-back burst without the main MCU stalling mid-chain (radio_link_spi.c). */
+#define REMAPPR_LINK_CTRL_FIFO_DEPTH        16U
+/** §6 relay control-grace: after a CTRL downlink is received (a relayed request
+ *  the node is about to answer) the beacon-loss flap is held off for this long,
+ *  so the whole request->process->stage->TX->ACK round-trip runs in one LINKED
+ *  window even when the node is beacon-deaf across its own reply burst. A CTRL
+ *  downlink proves the dongle is alive on-channel, so this only EXTENDS a proven
+ *  window; it is bounded (a dead dongle sends no more downlinks, so the grace
+ *  lapses and beacon-loss trips as normal). Sized to outlast the SLOWEST verb the
+ *  node runs before it can stage its reply: WRITE_CONFIG_BEGIN erases a whole
+ *  config slot, and nRF5x NVMC erase STALLS THE CPU — a 32 KB slot is ~0.5-0.7 s
+ *  during which the radio services no beacons at all. A shorter grace lapses
+ *  mid-erase and the link flaps out from under the reply (the §6.3 sealed-relay
+ *  ERR_STATE hunted across M12: the erase, not RF, was the killer). 1.5 s covers
+ *  a 32 KB erase with margin; commit is an A/B pointer swap, so it stays fast. */
+#define REMAPPR_LINK_CTRL_GRACE_US_DEFAULT  1500000U
+/** Resume-failure re-arm default: after this many consecutive session-resume
+ *  re-sends go unanswered WHILE synced (beacons heard but the dongle never
+ *  completes our resume — it forgot us, or it is a replacement dongle), the node
+ *  forgets its bond and re-arms pairing. At the default 10-period retry cadence
+ *  (~80 ms) this is ~2.6 s of "dongle present but won't resume me" — long enough
+ *  not to trip on a transient flap, short enough for hands-off recovery. */
+#define REMAPPR_LINK_RESUME_REARM_DEFAULT   32U
+/*
+ * §15 cold-scan dwell while unsynced: hold each candidate channel for at least
+ * one full §16 hop cycle (REMAPPR_RADIO_HOP_MAX channels x
+ * REMAPPR_RADIO_HOP_PERIODS periods) plus one dwell of margin.
+ *
+ * The dongle decimates its beacon to ONCE per HOP_PERIODS-period dwell (it TXes
+ * at the dwell's first period, then just holds the channel in PRX), so any
+ * given channel carries a beacon only once per full hop cycle. A short dwell
+ * almost never overlaps that brief per-channel instant, so a factory-new device
+ * sweeps the band forever without ever hearing the hopping dongle (HW-confirmed:
+ * a 2-period / 16 ms dwell never rendezvouses against the ~512 ms hop cycle).
+ * Holding each channel for a full cycle GUARANTEES the dongle hops onto it and
+ * beacons while we are still listening.
+ */
+#define REMAPPR_LINK_SCAN_DWELL_PERIODS \
+	((REMAPPR_RADIO_HOP_MAX + 1U) * REMAPPR_RADIO_HOP_PERIODS)
 /** Consumer/system full-state repeat default (mirrors kbd k, §15). */
 #define REMAPPR_LINK_INPUT_REPEATS_DEFAULT  3U
 
 struct remappr_link_config {
 	uint8_t  device_type;          /**< enum remappr_radio_device_type */
+	/** §5 topology role sent in the v3 PAIR_REQ (low byte of enum
+	 *  remappr_node_role) so the dongle knows which node is the master. The glue
+	 *  seeds it from the resolved role (a fresh node is its own STANDALONE_MAIN);
+	 *  0 = unknown. A live node-bus handover (P7) can re-issue pairing to update. */
+	uint8_t  node_role;
+	/** Stable per-node identity sent in PAIR_REQ so the dongle reuses this
+	 *  node's pipe on a re-pair instead of leaking a fresh one. The glue fills
+	 *  it from hwinfo_get_device_id() (the radio MCU that owns the bond, §14).
+	 *  All-zero = "unknown": pairing still works, the dongle just cannot reuse. */
+	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN];
 	uint16_t proto_min;            /**< §36 version range we speak */
 	uint16_t proto_max;
 	/** TDMA grid — MUST match the dongle tier (e.g. tick_us 250 on the
@@ -105,8 +195,12 @@ struct remappr_link_config {
 	/** Keyboard TX policy (zeroed members = §15 defaults). */
 	struct remappr_kbd_tx_config kbd_tx;
 	uint32_t beacon_loss_us;       /**< 0 = default */
+	uint32_t ctrl_grace_us;        /**< §6 relay flap-hold after a CTRL RX; 0 = default */
 	uint8_t  retry_periods;        /**< 0 = default */
 	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
+	/** Consecutive unanswered session-resumes (while synced) before the node
+	 *  forgets its bond and re-arms pairing (§17 re-pair). 0 = default. */
+	uint16_t resume_rearm_limit;
 };
 
 /* ---- link state --------------------------------------------------------------- */
@@ -148,6 +242,42 @@ struct remappr_link {
 	uint32_t pend_sent_us;
 	bool     pend_sent;
 
+	/* Pending §6 relay CTRL reply (§15). Sealed ONCE by remappr_link_send_ctrl,
+	 * then TXed from remappr_link_service in the input-owner slot — so the
+	 * dongle is listening and HW-ACKs it, and that ACK refreshes beacon
+	 * supervision (remappr_link_tx_acked). An off-slot send instead deafens a
+	 * beacon window without being heard, starving supervision until the link
+	 * flaps (the relayed-control HW symptom). Retried like the handshake pend;
+	 * input is held while one is in flight so the ACK that retires it is
+	 * unambiguously ours. */
+	uint8_t  ctrl_pend[REMAPPR_RADIO_PKT_MAX];
+	uint8_t  ctrl_pend_len;
+	uint8_t  ctrl_pend_pipe;
+	uint32_t ctrl_pend_sent_us;
+	bool     ctrl_pend_sent;
+	uint8_t  ctrl_pend_retries;
+	/* §9.2 FRAG tail: sealed reply frames waiting to be promoted into ctrl_pend
+	 * as each in-flight frame ACKs (ring; ctrl_pend is the head/frame-in-flight,
+	 * these are the 1..N behind it). remappr_link_send_ctrl seals a fragment into
+	 * ctrl_pend if the head is free, else appends here; remappr_link_tx_acked
+	 * promotes the next on each ACK. Cleared wholesale with the head on a LINKED
+	 * exit or a superseding inbound request (rl_ctrl_clear). */
+	struct remappr_link_ctrl_qframe {
+		uint8_t frame[REMAPPR_RADIO_PKT_MAX];
+		uint8_t len;
+	} ctrl_q[REMAPPR_LINK_CTRL_FIFO_DEPTH];
+	uint8_t  ctrl_q_head;  /* index of the next frame to promote */
+	uint8_t  ctrl_q_count; /* frames staged behind ctrl_pend */
+	/* Local time of the last §6 CTRL activity (a decrypted downlink request or a
+	 * staged reply). Beacon supervision is held off for cfg.ctrl_grace_us past it
+	 * so a relayed request->reply round-trip completes in one LINKED window even
+	 * across the node's own-TX-deaf reply burst (0 = no CTRL seen yet). */
+	uint32_t last_ctrl_us;
+
+	/* §17 re-pair: consecutive unanswered session-resumes while synced. Reset
+	 * on LINKED; trips remappr_link re-arm at cfg.resume_rearm_limit. */
+	uint16_t resume_fail;
+
 	/* Input state (§15 TX policy). */
 	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];
 	struct remappr_kbd_tx kbd_tx;
@@ -157,6 +287,13 @@ struct remappr_link {
 	uint8_t  consumer_reps;
 	uint8_t  system;
 	uint8_t  system_reps;
+
+	/* §16 adaptive hop map: the RF channel our last uplink went unACKed on
+	 * (0 = nothing to report). Set by remappr_link_note_tx_fail() from the
+	 * glue's TX-fail path; drained as a REMAPPR_RADIO_REPORT_CHAN_FAIL uplink
+	 * in the next free owner slot so the dongle can swap the bad channel out
+	 * of the shared map. Fire-and-forget — a lost report just recurs. */
+	uint8_t  chan_fail_pending;
 };
 
 /* ==========================================================================
@@ -179,6 +316,14 @@ void remappr_link_reset(struct remappr_link *link);
 /** Current state (for LEDs/logs after REMAPPR_LINK_ACT_STATE). */
 enum remappr_link_state remappr_link_state_get(const struct remappr_link *link);
 
+/**
+ * This node's own RUCP §6 short relay address, learned at pairing (== the
+ * dongle-assigned pipe for a direct bond) and persisted in the bond. Used to
+ * AEAD-bind our identity in the §19 control handshake transcript (#4). @return
+ * the short-id, or 0 if unbonded / unassigned.
+ */
+uint16_t remappr_link_self_short_id(const struct remappr_link *link);
+
 /* ==========================================================================
  * Pairing window (§17 — the glue's button policy arms it)
  * ========================================================================== */
@@ -189,6 +334,17 @@ enum remappr_link_state remappr_link_state_get(const struct remappr_link *link);
  * exchange. @return REMAPPR_RP_OK or REMAPPR_RP_EINVAL (already bonded).
  */
 int remappr_link_pair_start(struct remappr_link *link, bool arm);
+
+/**
+ * Forget the current bond and return to UNPAIRED, re-armed for a fresh pair —
+ * the "re-pair to a new dongle" primitive (P1). Scrubs the session/pairing
+ * crypto material (no stale keys linger), wipes the in-RAM bond, and re-arms
+ * want_pair so the next PAIR_OPEN beacon starts a fresh TOFU handshake instead
+ * of resuming the dead session. Pure: touches only @p link (the glue deletes
+ * the persisted bond on its side). No-op (returns REMAPPR_RP_OK) when already
+ * UNPAIRED. @return REMAPPR_RP_OK or a negative err.
+ */
+int remappr_link_unpair(struct remappr_link *link);
 
 /* ==========================================================================
  * RX / time
@@ -202,6 +358,47 @@ int remappr_link_pair_start(struct remappr_link *link, bool arm);
  */
 int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
 		    uint32_t now_us, struct remappr_link_out *out);
+
+/**
+ * Seal an outbound control reply toward the dongle (RUCP §6 relay reply leg):
+ * @p frame is a verbatim 0xE2 RUCP response frame (<= REMAPPR_RADIO_CTRL_MAX
+ * bytes), the answer to a frame just delivered via REMAPPR_LINK_ACT_CTRL_RX.
+ * Builds a CTRL report, seals it with the live session (role = DEVICE; the
+ * dongle opens it with peer = DONGLE), and STAGES it as the pending §6 relay
+ * reply. remappr_link_service then TXes it in the input-owner slot — where the
+ * dongle is listening and HW-ACKs it (the ACK holds beacon supervision, §15);
+ * an off-slot send would deafen the beacon and flap the link. Requires a
+ * session (LINKED) and no reply already in flight; @p out is untouched on
+ * success (the service loop owns the TX). @return REMAPPR_RP_OK (staged), or a
+ * negative err (no session / oversize / crypto / a reply still in flight).
+ */
+int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
+			   size_t len, uint32_t now_us,
+			   struct remappr_link_out *out);
+
+/**
+ * Report that a bonded-pipe uplink was HW-ACKed by the dongle at @p now_us: the
+ * dongle's PRX heard us this instant, the same reachability fact a beacon
+ * carries. Refreshes beacon supervision (§15) so a burst of own-TX — each a
+ * full ESB PTX<->PRX flip that deafens our PRX to the dongle's beacons — cannot
+ * trip beacon-loss while the link is healthy. Gated on LINKED+synced: it only
+ * EXTENDS an already-live supervision window, never fabricates sync; a dead
+ * dongle never ACKs, so loss still trips at the unchanged beacon_loss_us
+ * deadline. No actions emitted; a no-op for a NULL or non-LINKED link.
+ */
+void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us);
+
+/**
+ * Report that a bonded-pipe uplink on @p channel exhausted its ESB retransmits
+ * without an ACK (the dongle's PRX never heard it — a §16 channel-quality miss,
+ * typically Wi-Fi interference on that RF channel). The node queues @p channel
+ * for a REMAPPR_RADIO_REPORT_CHAN_FAIL uplink so the dongle — the sole owner of
+ * the shared hop map — can record the fail and swap the channel out. Only the
+ * PTX can observe an uplink loss, hence this node->dongle path. No-op unless
+ * LINKED+synced (an off-link "fail" is just the normal deaf window, not RF);
+ * fire-and-forget (a lost report recurs). Counterpart to remappr_link_tx_acked.
+ */
+void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel);
 
 /**
  * Advance time and emit due work: at most ONE transmission (the §15 slot

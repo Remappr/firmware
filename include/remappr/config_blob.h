@@ -28,6 +28,9 @@
 #include <stdint.h>
 
 #include <remappr/behavior_table.h>
+#include <remappr/rgb.h>
+#include <remappr/role.h>
+#include <remappr/action.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -56,7 +59,36 @@ enum remappr_table_id {
 	REMAPPR_TBL_PROFILE  = 9,
 	REMAPPR_TBL_ALIAS    = 10,
 	REMAPPR_TBL_SECURITY = 11,
+	REMAPPR_TBL_SUBS     = 12, /* sub-behaviors for composite cells (§43.3) */
+	REMAPPR_TBL_CONDITIONAL = 13, /* conditional (tri-)layers (§44.3) */
+	REMAPPR_TBL_KEY_OVERRIDE = 14, /* key overrides (§43.5; QMK key_overrides) */
+	REMAPPR_TBL_LEADER   = 15, /* leader sequences (§43.5; QMK/ZMK leader) */
+	REMAPPR_TBL_PERSONALITY = 16, /* declared device personality (§29, Phase D) */
+	REMAPPR_TBL_ACTION_BINDING = 17, /* semantic action bindings (§F, Phase F) */
+	REMAPPR_TBL_POSHOLD = 18, /* positional hold-trigger lists (§28; per behavior) */
+	REMAPPR_TBL_NAMES   = 19, /* display names for macros + composites (§24) */
 };
+
+/*
+ * TBL_NAMES v1 wire layout (little-endian) — advisory display labels for macros
+ * and composites so the app shows real DT names ("macro_hi") instead of the
+ * synthetic macro_N / td_N / mm_N ids. OPTIONAL and WRITE-ONLY from firmware:
+ * the firmware decoder never reads it (it carries no engine state), so it is
+ * pure forward-compatible metadata for the app. `ref` keys the named entry the
+ * decoder reconstructs — a macro index (kind MACRO) or the composite's sub_index
+ * (kind TAPDANCE / MODMORPH).
+ *
+ *   u16 count
+ *   repeat count:
+ *     u8  kind        ; REMAPPR_NAME_KIND_*
+ *     u8  reserved    ; 0
+ *     u16 ref         ; macro_index | sub_index
+ *     u8  name_len    ; bytes (<= 255)
+ *     name_len × u8   ; UTF-8, NOT NUL-terminated
+ */
+#define REMAPPR_NAME_KIND_MACRO    0U
+#define REMAPPR_NAME_KIND_TAPDANCE 1U
+#define REMAPPR_NAME_KIND_MODMORPH 2U
 
 /** Decoded blob header. */
 struct remappr_blob_header {
@@ -80,6 +112,8 @@ enum remappr_config_result {
 	REMAPPR_CONFIG_ERR_TABLE_VER   = -7, /* unsupported table version         */
 	REMAPPR_CONFIG_ERR_BOUNDS      = -8, /* a field/count exceeds a pool/limit */
 	REMAPPR_CONFIG_ERR_REFERENCE   = -9, /* an index points outside its table */
+	REMAPPR_CONFIG_ERR_CAPABILITY  = -10, /* a table needs absent board hardware (§4) */
+	REMAPPR_CONFIG_ERR_BUDGET      = -11, /* a pool's used count exceeds capacity (§15) */
 };
 
 /* ---- container codec ----------------------------------------------------- */
@@ -144,6 +178,46 @@ struct remappr_config_pools {
 
 	uint16_t                *combo_positions; /* backing for combo position lists */
 	uint16_t                 combo_positions_cap;
+
+	/* Backing for positional hold-trigger lists (§28; TBL_POSHOLD). Optional:
+	 * leave NULL / 0 when the blob has no positional-hold behaviors — the
+	 * decoded behaviors then keep trigger_positions = NULL. */
+	uint16_t                *trigger_positions;
+	uint16_t                 trigger_positions_cap;
+
+	/* Sub-behaviors referenced by composite cells (mod-morph etc., §43.3).
+	 * Optional: leave NULL / 0 when no composite behavior is used. */
+	struct remappr_behavior *subs;
+	uint16_t                 subs_cap;
+
+	/* Macros referenced by REMAPPR_BH_MACRO cells (§43.5). Optional: leave
+	 * NULL / 0 when the blob has no TBL_MACRO. `macro_steps` is the shared
+	 * backing pool the per-macro step lists point into. */
+	struct remappr_macro      *macros;
+	uint16_t                   macros_cap;
+	struct remappr_macro_step *macro_steps;
+	uint16_t                   macro_steps_cap;
+
+	/* Conditional layers (§44.3). Optional: leave NULL / 0 when the blob has
+	 * no TBL_CONDITIONAL. `conditional_if` is the shared backing pool the
+	 * per-conditional if-layer lists point into. */
+	struct remappr_conditional *conditionals;
+	uint8_t                     conditionals_cap;
+	uint8_t                    *conditional_if;
+	uint16_t                    conditional_if_cap;
+
+	/* Key overrides (§43.5; QMK key_overrides). Optional: leave NULL / 0 when
+	 * the blob has no TBL_KEY_OVERRIDE. */
+	struct remappr_key_override *key_overrides;
+	uint8_t                      key_overrides_cap;
+
+	/* Leader sequences (§43.5). Optional: leave NULL / 0 when the blob has no
+	 * TBL_LEADER. `leader_usages` is the shared backing pool the per-sequence
+	 * usage lists point into. */
+	struct remappr_leader_seq *leaders;
+	uint8_t                    leaders_cap;
+	uint8_t                   *leader_usages;
+	uint16_t                   leader_usages_cap;
 };
 
 /**
@@ -159,6 +233,152 @@ struct remappr_config_pools {
 int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
 				 struct remappr_keymap *out_km);
+
+/**
+ * Encode a live keymap back into an RMBC blob (inverse of decode_keymap): emits
+ * LAYER + BEHAVIOR + BINDING, plus SUBS / MACRO / POSHOLD when the keymap uses
+ * them, with an identity binding (BEHAVIOR = cells[] verbatim, BINDING = 0..N).
+ * Lets a node materialize its built-in (DT-derived) keymap as a stored config
+ * the app can read and round-trip (§19/§24). The blob is self-validating: feed
+ * it straight back to remappr_config_decode_keymap.
+ *
+ * @return the blob length in bytes (> 0), or a negative remappr_config_result
+ *         (ERR_BOUNDS for an empty keymap, ERR_BUDGET if @p cap is too small).
+ */
+int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
+				 size_t cap, uint32_t config_version);
+
+/* ---- macro secrets redaction (§17) -------------------------------------- */
+
+/**
+ * Zero, in @p data (a chunk of an already-validated blob spanning blob bytes
+ * [@p off, @p off + @p n)), the step bytes of every macro flagged
+ * REMAPPR_MACRO_FLAG_PRIVATE in a TBL_MACRO v2 table — so a write-only macro's
+ * keystroke payload is never returned over the control read path (§17). Macro
+ * structural fields (counts, num_steps, flags) are preserved: the host still
+ * sees a private macro's shape, just not its contents. A no-op when the blob has
+ * no macro table or carries only the legacy v1 (flag-less) table. Safe to call
+ * in place (@p data may alias @p blob): only step bytes are touched, never the
+ * headers the walk reads.
+ */
+void remappr_config_redact_private_macros(const uint8_t *blob, size_t blob_len,
+					  uint32_t off, uint8_t *data, size_t n);
+
+/* ---- per-key RGB decode (§7 per-key RGB, M12.5) -------------------------- */
+
+/*
+ * TBL_RGB v1 wire layout (little-endian), the per-key static color map:
+ *
+ *   u8  mode            0 = disabled (effects only), 1 = per-key static map
+ *   u8  flags           bit0 = per_layer (else one flat map for every layer)
+ *   u8  num_layers      colors layers (1 when !per_layer)
+ *   u8  _pad
+ *   u16 num_positions   keys
+ *   u16 _pad
+ *   u8  colors[num_layers * num_positions * 3]   row-major RGB888 [layer][pos]
+ *
+ * The map is consumed by the LED driver, not the behavior engine, so it decodes
+ * separately from the keymap.
+ */
+#define REMAPPR_RGB_TBL_HDR_LEN 8U
+
+enum remappr_rgb_blob_mode {
+	REMAPPR_RGB_MODE_DISABLED = 0, /* effects only — no per-key map */
+	REMAPPR_RGB_MODE_PER_KEY  = 1, /* render the static per-key map  */
+};
+
+#define REMAPPR_RGB_TBL_FLAG_PER_LAYER (1u << 0)
+
+/**
+ * Decode the optional TBL_RGB per-key color map of a validated blob into
+ * @p colors (capacity @p colors_cap cells) and fill @p out_map. When the table
+ * is absent or its mode is DISABLED, @p out_map is zeroed (colors = NULL) and
+ * OK is returned — per-key RGB is simply off. Bounds and the cell count are
+ * re-validated (the §21 final gate).
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
+			      struct remappr_rgb *colors, uint32_t colors_cap,
+			      struct remappr_rgb_keymap *out_map);
+
+/* ---- personality decode (§29, Phase D) ---------------------------------- */
+
+/*
+ * TBL_PERSONALITY v1 wire layout (little-endian): the personality a config
+ * declares this node should boot as. The role manager resolves it against the
+ * board's capabilities.
+ *
+ *   u8  personality   enum remappr_personality
+ *   u8  _reserved0     (= 0)
+ *   u16 _reserved1     (= 0)   reserved for future fields (append-only)
+ *
+ * Only the first byte is required; trailing bytes are reserved and skipped, so a
+ * future producer may append fields without a version bump. The table is
+ * OPTIONAL — an absent table yields REMAPPR_PERSONALITY_UNKNOWN, and old
+ * firmware skips the unknown table id entirely (forward-compat, §19).
+ */
+#define REMAPPR_PERSONALITY_TBL_MIN_LEN 1U
+
+/**
+ * Decode the optional TBL_PERSONALITY table of a validated blob into @p out. An
+ * absent table sets @p out to REMAPPR_PERSONALITY_UNKNOWN and returns OK. An
+ * unrecognized personality value is passed through verbatim (the role manager,
+ * not the codec, decides whether it can be honored), so a newer config degrades
+ * gracefully on older firmware rather than failing to decode.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_personality(const uint8_t *buf, size_t len,
+				      enum remappr_personality *out);
+
+/* ---- action bindings decode (§F, Phase F) ------------------------------- */
+
+/*
+ * TBL_ACTION_BINDING v1 wire layout (little-endian): a sparse list binding key
+ * positions to semantic actions, consumed by the personality output adapter
+ * (subsys/remappr/personality), NOT the behavior engine. It is ADDITIVE and
+ * OPTIONAL — it sits alongside the required TBL_BINDING (the direct keymap path),
+ * never replacing it, so the same cell can carry both a behavior and an action.
+ *
+ *   u16 count           number of {position, action} records
+ *   u16 num_positions   the position-space the records index into
+ *   record[count]:
+ *     u16 position      key position (< num_positions)
+ *     u8  kind          enum remappr_action_kind
+ *     u8  reserved      (= 0)
+ *     u16 code          kind-dependent (see struct remappr_action)
+ *     u16 arg0
+ *     u16 arg1
+ *
+ * Like TBL_PERSONALITY, the decoder validates only structural framing/bounds and
+ * passes the action fields through verbatim — an unrecognized kind is left for
+ * the resolver to reject, so a config built for newer firmware degrades to
+ * UNSUPPORTED instead of failing to decode. An absent table yields zero bindings.
+ */
+#define REMAPPR_ACTION_TBL_HDR_LEN 4U  /* u16 count + u16 num_positions      */
+#define REMAPPR_ACTION_TBL_REC_LEN 10U /* u16 position + 8-byte action body  */
+
+/** One decoded action binding: a key position and the action it emits. */
+struct remappr_action_binding {
+	uint16_t              position;
+	struct remappr_action action;
+};
+
+/**
+ * Decode the optional TBL_ACTION_BINDING table of a validated blob into the
+ * caller-owned @p out array (capacity @p out_cap records). An absent table sets
+ * @p out_count / @p out_num_positions to 0 and returns OK. Re-validates framing,
+ * the record count against @p out_cap (ERR_BOUNDS), and each position against the
+ * table's declared num_positions (ERR_REFERENCE). Action kind/code are passed
+ * through verbatim for the resolver to judge (forward-compat, §19).
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_actions(const uint8_t *buf, size_t len,
+				  struct remappr_action_binding *out,
+				  uint16_t out_cap, uint16_t *out_count,
+				  uint16_t *out_num_positions);
 
 #ifdef __cplusplus
 }

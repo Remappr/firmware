@@ -56,7 +56,7 @@ ZTEST(node_proto_hello, test_matches_golden)
 	struct remappr_hello h = {
 		.proto_min = 1,
 		.proto_max = 1,
-		.caps = REMAPPR_CAP_RGB | REMAPPR_CAP_BATTERY | REMAPPR_CAP_ENCODER,
+		.caps = REMAPPR_NODE_CAP_RGB | REMAPPR_NODE_CAP_BATTERY | REMAPPR_NODE_CAP_ENCODER,
 		.port_count = 2,
 		.max_baud = 4000000,
 		.uid_len = 4,
@@ -80,7 +80,7 @@ ZTEST(node_proto_hello, test_decode_golden)
 	zassert_equal(h.proto_min, 1);
 	zassert_equal(h.proto_max, 1);
 	zassert_equal(h.caps,
-		      REMAPPR_CAP_RGB | REMAPPR_CAP_BATTERY | REMAPPR_CAP_ENCODER);
+		      REMAPPR_NODE_CAP_RGB | REMAPPR_NODE_CAP_BATTERY | REMAPPR_NODE_CAP_ENCODER);
 	zassert_equal(h.port_count, 2);
 	zassert_equal(h.max_baud, 4000000);
 	zassert_equal(h.uid_len, 4);
@@ -92,7 +92,7 @@ ZTEST(node_proto_hello, test_hello_over_control_frame)
 {
 	struct remappr_hello hello = {
 		.proto_min = 1, .proto_max = 3,
-		.caps = REMAPPR_CAP_DISPLAY | REMAPPR_CAP_POINTER,
+		.caps = REMAPPR_NODE_CAP_DISPLAY | REMAPPR_NODE_CAP_POINTER,
 		.port_count = 4, .max_baud = 1000000, .uid_len = 8,
 		.uid = {1, 2, 3, 4, 5, 6, 7, 8},
 	};

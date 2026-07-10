@@ -1,0 +1,184 @@
+/*
+ * Remappr behavior engine — macros (§43.5) (split out of behavior.c for navigability;
+ * see behavior_internal.h). Pure C; all engine state lives in the caller-owned
+ * struct remappr_engine. Functions crossing the core boundary use the eng_
+ * prefix and are declared in behavior_internal.h.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/behavior.h>
+
+#include "behavior_internal.h"
+
+#include <string.h>
+
+/* ---- macros (§43.5) -------------------------------------------------------
+ *
+ * A macro plays an ordered step list to completion: PRESS/RELEASE hold or drop
+ * a usage, TAP does both, WAIT pauses until a later tick. At most one macro runs
+ * at a time (a second invocation while one is active is ignored). The player
+ * owns every key/mod it presses so a config swap (or a malformed unbalanced
+ * macro) can never strand output — macro_release_all drops the remainder.
+ *
+ * Press and release are SEPARATE eng_emit()s, so the host sees discrete keystrokes
+ * (a tap = a keydown report then a keyup report).
+ */
+
+static void macro_press_usage(struct remappr_engine *e, uint8_t usage)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	if (usage == 0U) {
+		return;
+	}
+	if (REMAPPR_USAGE_IS_MOD(usage)) {
+		uint8_t bit = REMAPPR_USAGE_MOD_BIT(usage);
+
+		e->held_mods |= bit;
+		m->held_mods = (uint8_t)(m->held_mods | bit);
+	} else {
+		remappr_kbd_set_key(&e->out, usage, true);
+		if (m->held_key_count < REMAPPR_BEHAVIOR_MACRO_HELD) {
+			m->held_keys[m->held_key_count++] = usage;
+		}
+	}
+	eng_emit(e);
+}
+
+static void macro_release_usage(struct remappr_engine *e, uint8_t usage)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	if (usage == 0U) {
+		return;
+	}
+	if (REMAPPR_USAGE_IS_MOD(usage)) {
+		uint8_t bit = REMAPPR_USAGE_MOD_BIT(usage);
+
+		e->held_mods = (uint8_t)(e->held_mods & ~bit);
+		m->held_mods = (uint8_t)(m->held_mods & ~bit);
+	} else {
+		remappr_kbd_set_key(&e->out, usage, false);
+		for (uint8_t i = 0; i < m->held_key_count; i++) {
+			if (m->held_keys[i] == usage) {
+				m->held_keys[i] =
+					m->held_keys[--m->held_key_count];
+				break;
+			}
+		}
+	}
+	eng_emit(e);
+}
+
+/* Drop anything the macro still holds (end-of-macro safety / config flush). */
+void eng_macro_release_all(struct remappr_engine *e)
+{
+	struct remappr_macro_player *m = &e->mac;
+	bool changed = false;
+
+	while (m->held_key_count > 0U) {
+		remappr_kbd_set_key(&e->out,
+				    m->held_keys[--m->held_key_count], false);
+		changed = true;
+	}
+	if (m->held_mods != 0U) {
+		e->held_mods = (uint8_t)(e->held_mods & ~m->held_mods);
+		m->held_mods = 0U;
+		changed = true;
+	}
+	if (changed) {
+		eng_emit(e);
+	}
+}
+
+/* Run steps until a WAIT pauses playback or the macro ends. */
+static void macro_pump(struct remappr_engine *e)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	while (m->active) {
+		if (m->waiting) {
+			if (e->now_us < m->resume_us) {
+				return;
+			}
+			m->waiting = false;
+		}
+		if (m->step_idx >= m->macro->num_steps) {
+			eng_macro_release_all(e);
+			m->active = false;
+			m->macro = NULL;
+			return;
+		}
+
+		const struct remappr_macro_step *s =
+			&m->macro->steps[m->step_idx++];
+
+		switch (s->op) {
+		case REMAPPR_MACRO_TAP:
+			macro_press_usage(e, (uint8_t)s->arg);
+			macro_release_usage(e, (uint8_t)s->arg);
+			break;
+		case REMAPPR_MACRO_PRESS:
+			macro_press_usage(e, (uint8_t)s->arg);
+			break;
+		case REMAPPR_MACRO_RELEASE:
+			macro_release_usage(e, (uint8_t)s->arg);
+			break;
+		case REMAPPR_MACRO_WAIT:
+			m->waiting = true;
+			m->resume_us = e->now_us + MS_US(s->arg);
+			return;
+		default:
+			break;
+		}
+	}
+}
+
+void eng_start_macro(struct remappr_engine *e,
+			const struct remappr_behavior *bh)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	if (m->active || e->km->macros == NULL ||
+	    bh->tap >= e->km->num_macros) {
+		return; /* one macro at a time; ignore bad index */
+	}
+	m->active = true;
+	m->waiting = false;
+	m->macro = &e->km->macros[bh->tap];
+	m->step_idx = 0U;
+	m->held_mods = 0U;
+	m->held_key_count = 0U;
+	macro_pump(e);
+}
+
+/* Play an arbitrary macro not in keymap->macros (dynamic record/replay, §5.2-D). */
+void eng_start_macro_direct(struct remappr_engine *e,
+			       const struct remappr_macro *m)
+{
+	struct remappr_macro_player *p = &e->mac;
+
+	if (p->active || m == NULL || m->num_steps == 0U) {
+		return;
+	}
+	p->active = true;
+	p->waiting = false;
+	p->macro = m;
+	p->step_idx = 0U;
+	p->held_mods = 0U;
+	p->held_key_count = 0U;
+	macro_pump(e);
+}
+
+/* Resume a WAIT-paused macro when its delay is due. Returns true if it ran. */
+bool eng_macro_tick(struct remappr_engine *e, uint32_t now)
+{
+	if (e->mac.active && e->mac.waiting && now >= e->mac.resume_us) {
+		e->now_us = now;
+		macro_pump(e);
+		return true;
+	}
+	return false;
+}
+

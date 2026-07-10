@@ -1,0 +1,29 @@
+# Multi-tap (tap-dance) composite action (keymap-dsl §5.2-D / §5.5): a different
+# result by tap count. Engine BH_TAP_DANCE; the steps fill the engine subs[] pool.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A tap-dance: tapping the key N times invokes steps[N-1] (counts past the last
+  step clamp to it). Referenced bare from a layer's `actions` (&multitap_name);
+  set bh-type = <RBH_TAP_DANCE> and term-ms = the inter-tap window. Example:
+    multitap_cx: multitap_cx {
+        compatible = "remappr,multitap";
+        bh-type = <RBH_TAP_DANCE>;
+        term-ms = <200>;
+        steps = <&key RK_C>, <&key RK_X>;   // 1 tap = C, 2 taps = X
+    };
+
+compatible: "remappr,multitap"
+
+include: remappr,action-base.yaml
+
+properties:
+  "#action-cells":
+    type: int
+    const: 0
+    required: true
+  steps:
+    type: phandle-array
+    specifier-space: action
+    required: true
+    description: One action per tap count (step[0] = 1 tap, step[1] = 2 taps, …).

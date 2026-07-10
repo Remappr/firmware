@@ -1,20 +1,24 @@
 /*
  * remappr_proto_matrix on the Nucleo-U5A5ZJ-Q — Arduino R3 header pinout.
- * Same logical D2..D7 layout as the nRF52840 DK; the connector abstracts the
- * STM32 pin mapping. (STM32U5A5 is the split-architecture main MCU.)
+ *
+ * The real 14-key 4x4 matrix (1 2 3 / Q W E / A S D F / Z X C V + USER button)
+ * lives in the board-agnostic ../proto_matrix_14key.dtsi; this board just
+ * includes it. HW-PROVEN on this board (all 14 keys + NKRO typing).
+ *
+ * Pin budget (Arduino R3 header -> STM32 port pin), avoiding everything the
+ * board's enabled peripherals already own:
+ *   - D0/D1  = PG8/PG7  -> lpuart1 console (ST-LINK VCP)
+ *   - D8     = PF12     -> split-tier SPI-link nRF coprocessor RESET line
+ *   - D9     = PD15     -> split-tier SPI-link DATA_READY to the radio coproc
+ *   - D10-13 = PD14/PA7/PA6/PA5 -> spi1 (the coproc SPI link: CS/MOSI/MISO/SCK)
+ *   - D14/15 = PB9/PB8  -> i2c1
+ *   - A3/A5  = PB0/PC0  -> adc4/adc1
+ * The matrix uses {D2 D3 D4 A1} + {D5 D6 D7 A0} (A0/A1 adjacent on the analog
+ * header); D8 stays clear for the coprocessor reset. The shared driver polls,
+ * which also sidesteps STM32 EXTI line sharing across ports (e.g. D2=PF15 vs the
+ * split-tier DATA_READY PD15, both EXTI15).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <zephyr/dt-bindings/gpio/arduino-header-r3.h>
-
-&kbd_matrix {
-	row-gpios =
-		<&arduino_header ARDUINO_HEADER_R3_D2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_D3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_D4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-	col-gpios =
-		<&arduino_header ARDUINO_HEADER_R3_D5 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_D6 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_D7 GPIO_ACTIVE_LOW>;
-};
+#include "../proto_matrix_14key.dtsi"

@@ -1,22 +1,18 @@
 /*
  * remappr_proto_matrix on the nRF52840 DK — Arduino R3 header pinout.
  *
- *   rows: D2/D3/D4 -> P1.03 / P1.04 / P1.05   (inputs, pull-up, active-low)
- *   cols: D5/D6/D7 -> P1.06 / P1.07 / P1.08   (outputs, active-low strobe)
- * All on GPIO port 1, clear of the DK LEDs/buttons (port 0) and the UART.
+ * The real 14-key 4x4 matrix (1 2 3 / Q W E / A S D F / Z X C V + USER button)
+ * lives in the board-agnostic ../proto_matrix_14key.dtsi; this board just
+ * includes it. The DK exposes the same Arduino R3 header as the Nucleo, so the
+ * identical wiring runs here — move the physical matrix to the DK header:
+ *
+ *   rows: D5/D6/D7/A0 -> P1.06 / P1.07 / P1.08 / P0.03
+ *   cols: D2/D3/D4/A1 -> P1.03 / P1.04 / P1.05 / P0.04
+ *
+ * The USER button (layer-1 hold, position 14) is the DK's Button 1 (sw0 ->
+ * INPUT_KEY_0). Clear of the DK LEDs/buttons (port 0 low pins) and the UART.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <zephyr/dt-bindings/gpio/arduino-header-r3.h>
-
-&kbd_matrix {
-	row-gpios =
-		<&arduino_header ARDUINO_HEADER_R3_D2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_D3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
-		<&arduino_header ARDUINO_HEADER_R3_D4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-	col-gpios =
-		<&arduino_header ARDUINO_HEADER_R3_D5 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_D6 GPIO_ACTIVE_LOW>,
-		<&arduino_header ARDUINO_HEADER_R3_D7 GPIO_ACTIVE_LOW>;
-};
+#include "../proto_matrix_14key.dtsi"

@@ -2,15 +2,17 @@
  * Remappr Firmware — keyboard_node entry point.
  *
  * M1: hand-wired matrix (remappr_proto_matrix shield) -> Zephyr input subsystem
- * -> fixed keymap -> USB keyboard. "It types."
+ * -> config-driven keymap -> USB keyboard. "It types."
  *
  * M2: the behavior engine (lib/behavior) now sits between the input callback
  * and the HID report builder. Raw key events are posted by physical position
  * into the engine; the engine applies the §28 pipeline (debounce, combos,
  * tap-hold, sticky, layers, keymap) and emits settled HID keyboard states,
- * which this file forwards to the HID interface. The default keymap below is a
- * plain pass-through (one KEY behavior per position) so M1 typing is preserved
- * until a runtime config blob arrives in M3.
+ * which this file forwards to the HID interface. The keymap is config-driven,
+ * not hardcoded: geometry + layers come from the board's `remappr,keymap`
+ * devicetree node (keymap-dsl, per-board overlay), and a stored RMBC config
+ * blob overrides them at boot (load_stored_config) — there is no fixed keymap
+ * baked into this file.
  *
  * On boards without the HID path (e.g. native_sim, which has no USB controller
  * and no shield), this compiles down to the boot log only — keeping the CI
@@ -34,221 +36,210 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #include <remappr/radio.h>
 #endif
 
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#include <remappr/personality_adapter.h>
+#endif
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+#include <remappr/safe_mode.h>
+#include <remappr/safe_blob.h>
+/* Recovery verdict, set by the boot path's pipelines phase (§G): read by
+ * load_stored_config() to load the compiled-in safe blob instead of the suspect
+ * stored config, and by the run loop to keep recovery sticky (no auto mark-good
+ * until a host commits a new config or the device is power-cycled). */
+bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loop */
+#endif
+
 #include <zephyr/input/input.h>
+#include <zephyr/input/input_hid.h>
 #include <zephyr/usb/class/hid.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/sys/byteorder.h>
+#include <dt-bindings/remappr/layout.h>   /* REMAPPR_PLACE_* token discriminators */
+#include <dt-bindings/remappr/behavior.h> /* RBH_* action behavior-type mirrors */
+#include <dt-bindings/remappr/actions.h>  /* RO_ RMS_ RL_ RMAC_ value mirrors */
+#include <remappr/keymap_parse.h>         /* pure parser: layout/actions/composites */
 
-/*
- * Fixed M1 keymap: input codes -> HID usage IDs. The array index doubles as the
- * physical "position" fed to the behavior engine.
- *  - proto_matrix shield (3x3):           Q W E / A S D / Z X C
- *  - onboard gpio-keys buttons (no wiring): INPUT_KEY_0..3 -> Q W E R
- *    (nRF52840 DK has 4 buttons; the Nucleo user button is INPUT_KEY_0 -> Q)
- */
-struct keymap_entry {
-	uint16_t input_code;
-	uint8_t hid_key;
-};
-
-static const struct keymap_entry keymap[] = {
-	{INPUT_KEY_Q, HID_KEY_Q}, {INPUT_KEY_W, HID_KEY_W}, {INPUT_KEY_E, HID_KEY_E},
-	{INPUT_KEY_A, HID_KEY_A}, {INPUT_KEY_S, HID_KEY_S}, {INPUT_KEY_D, HID_KEY_D},
-	{INPUT_KEY_Z, HID_KEY_Z}, {INPUT_KEY_X, HID_KEY_X}, {INPUT_KEY_C, HID_KEY_C},
-	/* onboard buttons */
-	{INPUT_KEY_0, HID_KEY_Q}, {INPUT_KEY_1, HID_KEY_W},
-	{INPUT_KEY_2, HID_KEY_E}, {INPUT_KEY_3, HID_KEY_R},
-};
-
-#define KB_NUM_POSITIONS ARRAY_SIZE(keymap)
-
-struct kb_event {
-	uint16_t code;
-	int32_t value;
-};
-
-K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), 8, 4);
-
-static int code_to_position(uint16_t code)
-{
-	for (size_t i = 0; i < KB_NUM_POSITIONS; i++) {
-		if (keymap[i].input_code == code) {
-			return (int)i;
-		}
-	}
-	return -1;
-}
-
-static void input_cb(struct input_event *evt, void *user_data)
-{
-	ARG_UNUSED(user_data);
-
-	if (evt->type != INPUT_EV_KEY) {
-		return;
-	}
-
-	struct kb_event kb_evt = {.code = evt->code, .value = evt->value};
-
-	if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) != 0) {
-		LOG_WRN("Input queue full, dropping event");
-	}
-}
-
-INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
+#include "kb_internal.h"                  /* keymap[], code_to_position, DT geometry macros */
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 
 #include <remappr/behavior.h>
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include <remappr/rgb_led.h> /* run-loop active-layer follow + kb_rgb_boot_seed effect */
+#endif
 
 /* Built-in fallback keymap: position -> plain KEY behavior. Used when no valid
  * stored config is present — the keyboard always types (§24). */
-static struct remappr_behavior eng_cells[KB_NUM_POSITIONS];
-static struct remappr_keymap eng_keymap;
-static struct remappr_engine engine;
+struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS]; /* shared: control_keymap_get reads layer-0 labels */
+struct remappr_engine engine; /* shared: kb_sinks register/report, control, run loop */
+
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+#include <remappr/boot.h>
+/* Captured boot verdict (role/personality/config flags) so GET_DIAGNOSTICS can
+ * report what the spine resolved at boot (§20). */
+struct remappr_boot_state kb_boot_state; /* shared: kb_control kb_diag_fill reads it */
+#define KB_BOOT_STATE_OUT (&kb_boot_state)
+#else
+#define KB_BOOT_STATE_OUT NULL
+#endif
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
 
-/* Decode storage for an app-pushed config blob (§19). Sized for a
- * single-keyboard config; the active blob is held in cfg_scratch. */
-#define CFG_SCRATCH_BYTES 8192
-static struct remappr_config_store cfg_store;
-static uint8_t cfg_scratch[CFG_SCRATCH_BYTES];
-static struct remappr_behavior cfg_behaviors[128];
-static struct remappr_behavior cfg_cells[256];
-static struct remappr_combo cfg_combos[32];
-static uint16_t cfg_combo_pos[128];
-static struct remappr_keymap cfg_keymap;
-static const struct remappr_config_pools cfg_pools = {
-	.behaviors = cfg_behaviors, .behaviors_cap = ARRAY_SIZE(cfg_behaviors),
-	.cells = cfg_cells, .cells_cap = ARRAY_SIZE(cfg_cells),
-	.combos = cfg_combos, .combos_cap = ARRAY_SIZE(cfg_combos),
-	.combo_positions = cfg_combo_pos,
-	.combo_positions_cap = ARRAY_SIZE(cfg_combo_pos),
-};
-
-/* Load + decode the active stored config. Returns the decoded keymap, or NULL
- * to use the built-in fallback. */
-static const struct remappr_keymap *load_stored_config(void)
-{
-	const uint8_t *buf;
-	size_t len;
-
-	if (remappr_config_store_init(&cfg_store,
-				      remappr_config_store_flash_backend(),
-				      cfg_scratch, sizeof(cfg_scratch)) !=
-	    REMAPPR_STORE_OK) {
-		return NULL;
-	}
-	if (remappr_config_store_active(&cfg_store, &buf, &len) !=
-	    REMAPPR_STORE_OK) {
-		return NULL;
-	}
-	if (remappr_config_decode_keymap(buf, len, &cfg_pools, &cfg_keymap) !=
-	    REMAPPR_CONFIG_OK) {
-		LOG_WRN("Stored config failed to decode; using built-in keymap");
-		return NULL;
-	}
-	return &cfg_keymap;
-}
-
-#else
-
-static const struct remappr_keymap *load_stored_config(void)
-{
-	return NULL;
-}
-
 #endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
 
 /* Poll cadence so tap-hold / debounce deadlines fire without a new key. */
-#define KB_TICK_MS 5
+#define KB_TICK_MS CONFIG_REMAPPR_KB_TICK_MS
 
-static uint32_t now_us(void)
+uint32_t now_us(void) /* shared: kb_control control_emit_input timestamps */
 {
 	return (uint32_t)k_uptime_get_32() * 1000U;
 }
 
-/* Engine output sink: fan the settled keyboard state to every compiled output
- * transport (USB HID, BLE HOGP, 2.4 GHz radio). Each submit no-ops with
- * -EAGAIN when its host is not ready, so the report goes wherever a host is
- * currently listening. */
-static void engine_report(void *user, const struct remappr_kbd_state *state)
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+/* The input pump thread lives in kb_input.c and the bench fader poll in
+ * kb_bench.c; the boot-time service init below (kb_input_start) still calls the
+ * shared UI input service directly. */
+#include <remappr/ui_input_svc.h>
+#endif
+
+/* The settled-event loop: pull queued key events into the engine, fire due
+ * deadlines, follow the active layer for per-key RGB, and service control +
+ * bench inputs. Shared verbatim by the legacy and unified-boot entry points. */
+static void kb_run_loop(void)
 {
-	int err;
+	while (true) {
+		struct kb_event kb_evt;
+		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
 
-	ARG_UNUSED(user);
+		if (ret == 0) {
+			int pos = code_to_position(kb_evt.code);
 
-	remappr_hid_set_modifiers(state->modifiers);
-#if defined(CONFIG_REMAPPR_BLE)
-	remappr_ble_set_modifiers(state->modifiers);
+			if (pos < 0) {
+				LOG_DBG("Unmapped input code %u", kb_evt.code);
+			} else {
+				struct remappr_key_event ev = {
+					.position = (uint16_t)pos,
+					.pressed = kb_evt.value != 0,
+					.time_us = now_us(),
+				};
+				(void)remappr_engine_post(&engine, &ev);
+#if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
+				/* Mirror the physical press to the app's live view. */
+				control_emit_input((uint16_t)pos, kb_evt.value != 0);
 #endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	remappr_radio_set_modifiers(state->modifiers);
-#endif
-	for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-		bool down = (state->bitmap[usage >> 3] &
-			     (1U << (usage & 0x7))) != 0;
+			}
+		}
 
-		remappr_hid_set_key(usage, down);
-#if defined(CONFIG_REMAPPR_BLE)
-		remappr_ble_set_key(usage, down);
+		/* Drain the queue and fire any due deadlines. */
+		remappr_engine_pump(&engine, now_us());
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+		/* Mark this boot good once it has run stably for a while — but NEVER in
+		 * recovery (recovery stays sticky until a host commits a new config or
+		 * the device is power-cycled), so a persistently bad config cannot
+		 * auto-clear its own trip. "Stable" is a delayed uptime milestone, not
+		 * "transports came up", so a config that faults seconds after boot is
+		 * still caught by the counter on the next reboot. */
+		{
+			static bool kb_marked_good;
+
+			if (!kb_safe_mode && !kb_marked_good &&
+			    k_uptime_get_32() >= CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS) {
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+				uint32_t good_ver = cfg_store.active_version;
+#else
+				uint32_t good_ver = 0U;
 #endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-		remappr_radio_set_key(usage, down);
+				(void)remappr_safe_mode_mark_good(
+					remappr_safe_mode_retained_backend(),
+					good_ver);
+				kb_marked_good = true;
+			}
+		}
+#endif
+
+#if defined(CONFIG_REMAPPR_RGB_LED)
+		/* Follow the engine's active layer so per-key colors track layer
+		 * changes (momentary holds, app SET_BASE_LAYER, etc.). */
+		{
+			uint8_t al = remappr_engine_active_layer(&engine);
+
+			if (al != rgb_last_layer) {
+				rgb_last_layer = al;
+				remappr_rgb_led_set_layer(al);
+			}
+		}
+#endif
+
+#if defined(KB_BENCH_FADER_POLL)
+		/* Sample the bench slide fader at ~20 Hz on THIS (engine) thread,
+		 * decoupled from the key tick, so the brightness sink stays
+		 * serialized with engine lighting (kb_bench.c; inert without a
+		 * fader). */
+		kb_bench_fader_poll();
+#endif
+
+#if defined(REMAPPR_HAVE_CONTROL)
+		/* Service any app control request between events (same thread as
+		 * the engine, so a COMMIT can activate a keymap safely). */
+		control_poll();
+#endif
+
+#if defined(CONFIG_REMAPPR_BEHAVIOR_PROFILE)
+		/* §G3: every ~2 s, report the engine hot-path cost so a real
+		 * typing session quantifies combo / key-override / layer-resolve
+		 * (bench-only; default off). */
+		{
+			static uint32_t prof_next_ms;
+			uint32_t ms = k_uptime_get_32();
+
+			if (ms >= prof_next_ms) {
+				struct remappr_engine_profile p =
+					remappr_engine_get_profile(&engine);
+
+				uint32_t hz = remappr_engine_profile_hz();
+
+				prof_next_ms = ms + 2000U;
+				if (p.pump_calls > 0U && hz > 0U) {
+					uint32_t avg = (uint32_t)(p.pump_cycles /
+								  p.pump_calls);
+
+					LOG_INF("eng G3: %u pumps, avg %u cyc "
+						"(%u ns), max %u cyc (%u ns)",
+						p.pump_calls, avg,
+						(uint32_t)((uint64_t)avg *
+							1000000000ULL / hz),
+						p.pump_cycles_max,
+						(uint32_t)((uint64_t)
+							p.pump_cycles_max *
+							1000000000ULL / hz));
+				}
+			}
+		}
 #endif
 	}
-
-	err = remappr_hid_submit();
-	if (err && err != -EAGAIN) {
-		LOG_WRN("HID report submit failed (%d)", err);
-	}
-#if defined(CONFIG_REMAPPR_BLE)
-	err = remappr_ble_submit();
-	if (err && err != -EAGAIN) {
-		LOG_WRN("BLE report submit failed (%d)", err);
-	}
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	err = remappr_radio_submit();
-	if (err && err != -EAGAIN) {
-		LOG_WRN("Radio report submit failed (%d)", err);
-	}
-#endif
 }
 
-static void engine_setup(void)
+/* Bring up the control plane + output transports in the order the shared usbd
+ * device requires: the control vendor-HID interface must register BEFORE
+ * remappr_hid_init() enables the device. BLE/radio are non-fatal (the wired USB
+ * path still types). Shared by both entry points. */
+static int kb_start_transports(void)
 {
-	for (size_t i = 0; i < KB_NUM_POSITIONS; i++) {
-		eng_cells[i].type = REMAPPR_BH_KEY;
-		eng_cells[i].tap = keymap[i].hid_key;
-	}
-	eng_keymap.cells = eng_cells;
-	eng_keymap.num_layers = 1;
-	eng_keymap.num_positions = KB_NUM_POSITIONS;
-	eng_keymap.default_tapping_term_ms = 200;
-	eng_keymap.release_debounce_ms = 5; /* §28 defer-release default */
+#if defined(REMAPPR_HAVE_CONTROL)
+	control_setup();
+#endif
 
-	/* Prefer the app-pushed config in flash; fall back to the built-in
-	 * keymap so the keyboard always types (§24). */
-	const struct remappr_keymap *stored = load_stored_config();
+	/* Bring the board's switched peripheral rail up before anything that may
+	 * sit behind it (no-op where the board declares no ext_power node). */
+	extpower_init();
 
-	if (stored != NULL) {
-		LOG_INF("Loaded stored config (keymap from flash)");
-		remappr_engine_init(&engine, stored, engine_report, NULL);
-	} else {
-		LOG_INF("No stored config; using built-in keymap");
-		remappr_engine_init(&engine, &eng_keymap, engine_report, NULL);
-	}
-}
+	int err = remappr_hid_init();
 
-int main(void)
-{
-	int err;
-
-	LOG_INF("Remappr keyboard_node boot");
-
-	err = remappr_hid_init();
 	if (err) {
 		LOG_ERR("HID init failed (%d)", err);
 		return err;
@@ -270,33 +261,211 @@ int main(void)
 	}
 #endif
 
-	engine_setup();
-
-	while (true) {
-		struct kb_event kb_evt;
-		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
-
-		if (ret == 0) {
-			int pos = code_to_position(kb_evt.code);
-
-			if (pos < 0) {
-				LOG_DBG("Unmapped input code %u", kb_evt.code);
-			} else {
-				struct remappr_key_event ev = {
-					.position = (uint16_t)pos,
-					.pressed = kb_evt.value != 0,
-					.time_us = now_us(),
-				};
-				(void)remappr_engine_post(&engine, &ev);
-			}
-		}
-
-		/* Drain the queue and fire any due deadlines. */
-		remappr_engine_pump(&engine, now_us());
-	}
-
 	return 0;
 }
+
+#if defined(CONFIG_REMAPPR_RGB_LED)
+/* Start the LED render loop, apply the per-key map from the stored config, and
+ * seed a visible boot effect. Must run after the engine is up (reads the active
+ * layer) and after cfg_store is initialized (read by rgb_apply_from_store).
+ * remappr_rgb_led_init() is idempotent, so a prior module-manager init is fine.
+ * Shared by both entry points. */
+static void kb_rgb_boot_seed(void)
+{
+	(void)remappr_rgb_led_init();
+	rgb_apply_from_store();
+	rgb_last_layer = remappr_engine_active_layer(&engine);
+	remappr_rgb_led_set_layer(rgb_last_layer);
+
+	/* Seed a default effect so the strip is visibly alive on boot even with
+	 * no pushed config. A per-key map (when present) takes render priority,
+	 * so this only shows on a fresh / config-less node. */
+	{
+		const struct remappr_rgb_sync boot_fx = {
+			.effect = REMAPPR_RGB_RAINBOW,
+			.hue = 0U,
+			.sat = 255U,
+			.val = 24U, /* dim default — 14 WS2812 at full are bright/draw a lot */
+			.speed = 2U, /* ~5 s per full hue cycle (phase = dt*(speed+1)>>6) */
+		};
+
+		(void)remappr_rgb_led_set(&boot_fx);
+	}
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+/* Phase E svc mode: purge the shared input ingress and, when this board has a
+ * fader channel + RGB, start the shared ADC slider poller feeding the
+ * brightness sink. The input pump thread is already live (K_THREAD_DEFINE).
+ * Shared by both entry points; idempotent. */
+static void kb_input_start(void)
+{
+	(void)remappr_ui_input_svc_init();
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	(void)remappr_ui_input_adc_init();
+#endif
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+
+/* ---- Phase D: unified boot path (opt-in) --------------------------------
+ *
+ * keyboard_node is the reference migration to remappr_boot_run(): the same init
+ * steps as the legacy path, but sequenced by the boot core (HAL -> caps ->
+ * config -> role -> modules -> pipelines -> transports). The personality is the
+ * app's KEYBOARD_NODE default (a stored config may declare it explicitly once
+ * config_load is wired into boot). Enabled with CONFIG_REMAPPR_BOOT_SEQUENCE=y.
+ */
+
+#include <remappr/boot.h>
+#include <remappr/capabilities.h>
+
+static int kb_boot_hal(void)
+{
+	kb_status_leds_init();
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* Latch a forced recovery before the boot path reads the counter, so holding
+	 * the safe-boot button at power-on always lands in recovery. */
+	if (remappr_safe_boot_button_pressed()) {
+		(void)remappr_safe_mode_force_recovery(
+			remappr_safe_mode_retained_backend());
+	}
+#endif
+#if defined(KB_BENCH_FADER_INIT)
+	kb_bench_fader_init();
+#endif
+	return 0;
+}
+
+/* Capabilities derived from the compiled feature set, until a board declares a
+ * remappr,capabilities devicetree node (CONFIG_REMAPPR_CAPABILITIES_DT). */
+static const struct remappr_capabilities *kb_boot_caps(void)
+{
+	static struct remappr_capabilities caps;
+
+	caps.bits = REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX;
+#if defined(CONFIG_REMAPPR_HID)
+	caps.bits |= REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID;
+#endif
+#if defined(CONFIG_REMAPPR_BLE)
+	caps.bits |= REMAPPR_CAP_BLE;
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	caps.bits |= REMAPPR_CAP_RADIO_2G4;
+#endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	caps.bits |= REMAPPR_CAP_RGB;
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	caps.bits |= REMAPPR_CAP_FLASH_STORAGE;
+#endif
+	return &caps;
+}
+
+static int kb_boot_pipelines(const struct remappr_role_output *role)
+{
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* The boot path resolved RECOVERY iff the safe-mode counter tripped (or a
+	 * forced request latched); record it before engine_setup() so the engine
+	 * loads the safe blob. */
+	kb_safe_mode = (role->personality == REMAPPR_PERSONALITY_RECOVERY);
+#endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	/* Label the output adapter with the personality the boot path resolved
+	 * (RECOVERY in a recovery boot), so its action gate matches the keymap. */
+	kb_adapter_personality = role->personality;
+#endif
+#if !defined(CONFIG_REMAPPR_SAFE_MODE_SVC) && !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	ARG_UNUSED(role);
+#endif
+	engine_setup();
+	return 0;
+}
+
+static int kb_boot_transports(const struct remappr_role_output *role)
+{
+	ARG_UNUSED(role);
+
+	int err = kb_start_transports();
+
+	if (err) {
+		return err;
+	}
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	/* The module manager already brought rgb_led's core up in the modules
+	 * phase; this adds the app-specific per-key map + boot effect. */
+	kb_rgb_boot_seed();
+#endif
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+	kb_input_start();
+#endif
+	return 0;
+}
+
+static const struct remappr_boot_ops kb_boot_ops = {
+	.hal_init = kb_boot_hal,
+	.board_caps = kb_boot_caps,
+	.pipelines_start = kb_boot_pipelines,
+	.transports_start = kb_boot_transports,
+	.default_personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+};
+
+int main(void)
+{
+	LOG_INF("Remappr keyboard_node boot (unified)");
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* Wire the retained-RAM boot counter at runtime (the backend pointer is not
+	 * a compile-time constant). boot_run then counts this attempt and resolves
+	 * RECOVERY on a trip. */
+	struct remappr_boot_ops ops = kb_boot_ops;
+
+	ops.safe_mode_backend = remappr_safe_mode_retained_backend();
+	(void)remappr_boot_run(&ops, KB_BOOT_STATE_OUT);
+#else
+	(void)remappr_boot_run(&kb_boot_ops, KB_BOOT_STATE_OUT);
+#endif
+	kb_run_loop();
+	return 0;
+}
+
+#else /* legacy hand-rolled boot (default) */
+
+int main(void)
+{
+	int err;
+
+	LOG_INF("Remappr keyboard_node boot");
+
+	/* Engine first: it initializes cfg_store (load_stored_config), which the
+	 * control core needs, and must precede the control transport. */
+	engine_setup();
+
+	err = kb_start_transports();
+	if (err) {
+		return err;
+	}
+
+	kb_status_leds_init();
+
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	kb_rgb_boot_seed();
+#endif
+
+#if defined(KB_BENCH_FADER_INIT)
+	kb_bench_fader_init();
+#endif
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+	kb_input_start();
+#endif
+
+	kb_run_loop();
+	return 0;
+}
+
+#endif /* CONFIG_REMAPPR_BOOT_SEQUENCE */
 
 #else /* !CONFIG_REMAPPR_BEHAVIOR — direct M1 path */
 
@@ -324,7 +493,9 @@ int main(void)
 			continue;
 		}
 
-		remappr_hid_set_key(keymap[pos].hid_key, kb_evt.value != 0);
+		int16_t hid = input_to_hid_code(keymap[pos].input_code);
+
+		remappr_hid_set_key((hid > 0) ? (uint8_t)hid : 0U, kb_evt.value != 0);
 
 		err = remappr_hid_submit();
 		if (err == -EAGAIN) {

@@ -24,7 +24,7 @@ static struct remappr_hello peer_hello(uint16_t vmin, uint16_t vmax)
 {
 	struct remappr_hello h = {
 		.proto_min = vmin, .proto_max = vmax,
-		.caps = REMAPPR_CAP_RGB, .port_count = 1,
+		.caps = REMAPPR_NODE_CAP_RGB, .port_count = 1,
 		.max_baud = 1000000, .uid_len = 2, .uid = {0xAA, 0xBB},
 	};
 	return h;

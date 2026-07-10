@@ -1,0 +1,63 @@
+# Shared base for the remappr keymap-dsl action tokens (keymap-dsl §5.2). Not a
+# standalone compatible — included by remappr,action-0/1/2, which add the arity
+# (#action-cells + the param cell names). Every action token carries bh-type.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Base properties for a keymap-dsl action token. An action is referenced from a
+  layer's `actions` phandle-array as <&token params…>; `bh-type` (an RBH_* from
+  dt-bindings/remappr/behavior.h) tells the firmware which engine behavior the
+  cell becomes, and the param cells (param0/param1, defined by the arity binding)
+  carry the keycode / layer / mods / value.
+
+properties:
+  bh-type:
+    type: int
+    required: true
+    description: Engine behavior type (RBH_*, dt-bindings/remappr/behavior.h).
+
+  # Optional tap-hold tuning (keymap-dsl §5.6). Apply to a named tuned instance,
+  # e.g. modtap_fast: modtap_fast { compatible="remappr,action-2";
+  # bh-type=<RBH_MOD_TAP>; term-ms=<150>; flavor="balanced"; };. Omitted => the
+  # keymap default. Ignored by behaviors that are not tap-hold.
+  term-ms:
+    type: int
+    description: Tap/hold decision threshold in ms (0 => keymap default).
+  quick-tap-ms:
+    type: int
+    description: Repeat-tap window in ms (a re-tap within this is always a tap).
+  prior-idle-ms:
+    type: int
+    description: Require this much idle before the key to allow a hold.
+  flavor:
+    type: string
+    enum:
+      - "hold-preferred"          # other-key press OR term => hold
+      - "balanced"                # other-key press+release OR term => hold
+      - "tap-preferred"           # only term => hold
+      - "tap-unless-interrupted"  # other-key press => hold; term => tap
+    description: |
+      Tap-hold decision flavor. The enum order matches enum remappr_th_flavor,
+      so DT_ENUM_IDX is the engine value.
+
+  hold-trigger-key-positions:
+    type: array
+    description: |
+      Positional-hold (keymap-dsl §5.6 / §28). When present on a tap-hold action,
+      ONLY an interrupting key at one of these engine positions counts toward a
+      hold; any other key resolves the decision as a tap. Empty / absent => every
+      key counts (the default). Positions are 0-based engine ordinals (same space
+      as the layer `actions` index). Ignored by behaviors that are not tap-hold.
+
+  # &light COLOR / SET payload (keymap-dsl §5.2-G). Carried on a labeled &light
+  # instance; the firmware feeds them to the lighting sink as the event HSV.
+  # Ignored by every behavior that is not RBH_LIGHTING.
+  hue:
+    type: int
+    description: Lighting hue 0..359 (RL_COLOR). 0 when unused.
+  sat:
+    type: int
+    description: Lighting saturation 0..255 (RL_COLOR). 0 when unused.
+  val:
+    type: int
+    description: Lighting value/level 0..255 (RL_COLOR / RL_SET). 0 when unused.

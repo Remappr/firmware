@@ -1,0 +1,47 @@
+# Remappr battery telemetry (architecture plan P2 — power / battery).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_BATTERY
+	bool "Remappr battery telemetry"
+	depends on REMAPPR
+	help
+	  Pure-C battery state-of-charge curve (single-cell Li-ion OCV -> %) and
+	  the 4-byte telemetry codec that carries {soc, charging, millivolts} to
+	  the 2.4 GHz node directory (DONGLE.LIST_NODES battery byte) and BLE BAS.
+	  No kernel dependency (integer math, no allocation) — unit-tested on
+	  native_sim. The measurement backend is devicetree-selected below.
+
+if REMAPPR_BATTERY
+
+choice REMAPPR_BATTERY_SOURCE
+	prompt "Battery measurement source"
+	default REMAPPR_BATTERY_SOURCE_NONE
+	help
+	  Where remappr_battery_read() samples the cell. Devicetree-selected per
+	  the universal config-driven mandate — no hardcoded pins.
+
+config REMAPPR_BATTERY_SOURCE_NONE
+	bool "None (no gauge)"
+	help
+	  remappr_battery_read() returns -ENOTSUP and an unknown reading. The
+	  curve + codec still build, so a node can relay a battery value sourced
+	  elsewhere. This is the CI / native_sim default.
+
+config REMAPPR_BATTERY_SOURCE_FUEL_GAUGE
+	bool "Fuel gauge (sensor)"
+	select FUEL_GAUGE
+	help
+	  Read state-of-charge and voltage from the chosen `remappr,fuel-gauge`
+	  device via the Zephyr fuel-gauge API.
+
+config REMAPPR_BATTERY_SOURCE_ADC
+	bool "ADC voltage divider"
+	select ADC
+	help
+	  Sample the chosen `remappr,battery-adc` io-channel and undo the
+	  resistor divider (full-ohms / output-ohms DT props) to recover the cell
+	  voltage, then estimate state-of-charge from the curve.
+
+endchoice
+
+endif # REMAPPR_BATTERY

@@ -7,4 +7,5 @@ project(remappr_rgb_test)
 target_sources(app PRIVATE
 	src/test_effects.c
 	src/test_sync.c
+	src/test_keymap.c
 )

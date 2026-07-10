@@ -1,0 +1,395 @@
+/*
+ * Remappr keymap-dsl action tokens (keymap-dsl §5.2) — the labeled behavior
+ * nodes a layer's `actions` phandle-array references (&key, &pass, &momentary,
+ * &modtap, …). The P2 set: keycode / layer / modifier / tap-hold + system; P4
+ * adds the connectivity verb &output (RO_* routes). Composites
+ * (&macro_/&multitap_/&modswap_) live in the board overlay; the enum-heavy
+ * &mouse and &light too (mirrors in dt-bindings/remappr/actions.h).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Every board overlay that defines layers #includes this once so the &name
+ * labels resolve. Each node carries its arity (compatible remappr,action-0/1/2
+ * + #action-cells) and bh-type (RBH_*); the firmware maps (bh-type, params) to a
+ * remappr_behavior cell. No ZMK / QMK identifiers (keymap-dsl §0).
+ */
+
+#include <dt-bindings/remappr/behavior.h>
+#include <dt-bindings/remappr/actions.h>
+
+#ifndef REMAPPR_BEHAVIOR_TOKENS_DTSI_
+#define REMAPPR_BEHAVIOR_TOKENS_DTSI_
+
+/ {
+	remappr_action_tokens: remappr-action-tokens {
+		/* Container only; the children carry the &labels + bh-types. */
+
+		/* 0-param */
+		pass: pass {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_TRANS>;
+		};
+		block: block {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_NONE>;
+		};
+		repeat: repeat {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_KEY_REPEAT>;
+		};
+		capsword: capsword {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_CAPS_WORD>;
+		};
+		/* &altrepeat — emit the directional opposite of the last key (§5.2-D). */
+		altrepeat: altrepeat {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_ALT_REPEAT>;
+		};
+		/* &layerlock — pin the current top layer until re-pressed (§5.2-B). */
+		layerlock: layerlock {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_LAYER_LOCK>;
+		};
+
+		/* 1-param */
+		key: key {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_KEY>;
+		};
+		momentary: momentary {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MOMENTARY>;
+		};
+		setbase: setbase {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_TO>;
+		};
+		togglelayer: togglelayer {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_TOGGLE_LAYER>;
+		};
+		stickylayer: stickylayer {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_STICKY_LAYER>;
+		};
+		/* &taptoggle L — hold = momentary layer L; tap = toggle L (§5.2-B). */
+		taptoggle: taptoggle {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_TAP_TOGGLE>;
+		};
+		/* &setbasesaved L — set base layer L and persist it across reboot. */
+		setbasesaved: setbasesaved {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_TO_SAVED>;
+		};
+		stickymod: stickymod {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_STICKY_MOD>;
+		};
+		keylock: keylock {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_KEY_TOGGLE>;
+		};
+		system: system {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_SYSTEM>;
+		};
+		/* &guilock ACT / &secure ACT — RLK_OFF/ON/TOGGLE (§5.2-I). */
+		guilock: guilock {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_GUI_LOCK>;
+		};
+		secure: secure {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_SECURE>;
+		};
+		/* &tunetapterm MS — runtime tap/hold term override (§5.2-C). */
+		tunetapterm: tunetapterm {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_TUNE_TERM>;
+		};
+		/* &unicode CP — emit a BMP Unicode codepoint via the input-method
+		 * sink (§5.2-E). */
+		unicode: unicode {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_UNICODE>;
+		};
+		/* &consumer RC_* — emit a Consumer-page media usage (Volume,
+		 * Play/Pause, …) on the consumer-control HID interface. */
+		consumer: consumer {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_CONSUMER>;
+		};
+		/* &syscontrol RSC_* — emit a Generic-Desktop System Control usage
+		 * (power down / sleep / wake) on the system-control HID interface.
+		 * Distinct from &system (on-device device verbs). */
+		syscontrol: syscontrol {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_SYS_CTRL>;
+		};
+		/* &autocorrect ACT — toggle on-device autocorrect, RLK_* (§5.2-E). */
+		autocorrect: autocorrect {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_AUTOCORRECT>;
+		};
+		/* &autolayer L — toggle the auto mouse-layer (§5.2-B). */
+		autolayer: autolayer {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_AUTO_LAYER>;
+		};
+		/* &recordmacro N / &playmacro N — runtime dynamic macros (§5.2-D). */
+		recordmacro: recordmacro {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MACRO_RECORD>;
+		};
+		playmacro: playmacro {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MACRO_PLAY>;
+		};
+
+		/* §5.2-J peripherals (HW-gated) — each lowers to BH_PERIPHERAL with a
+		 * fixed kind; the verb's argument rides in the single cell and the app
+		 * drives the device via the peripheral sink. &wpm takes no argument. */
+		encoder: encoder {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_ENCODER>;
+		};
+		dipswitch: dipswitch {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_DIPSWITCH>;
+		};
+		haptic: haptic {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_HAPTIC>;
+		};
+		audio: audio {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_AUDIO>;
+		};
+		joystick: joystick {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_JOYSTICK>;
+		};
+		midi: midi {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MIDI>;
+		};
+		steno: steno {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_STENO>;
+		};
+		sequencer: sequencer {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_SEQUENCER>;
+		};
+		rawhid: rawhid {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_RAWHID>;
+		};
+		wpm: wpm {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_WPM>;
+		};
+		leader: leader {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_LEADER>;
+		};
+		/* &output ROUTE — param0 = enum remappr_output_action (RO_* from
+		 * dt-bindings/remappr/actions.h): USB / BLE / TOGGLE / BT_*. The node
+		 * forwards it to the connectivity sink on press (keymap-dsl §5.2-H). */
+		output: output {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_OUTPUT>;
+		};
+
+		/* 2-param */
+		modtap: modtap {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_MOD_TAP>;
+		};
+		/* &layermod L MODS — momentary layer L while held + MODS held (§5.2-B). */
+		layermod: layermod {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_LAYER_MOD>;
+		};
+		layertap: layertap {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_LAYER_TAP>;
+		};
+		autoshift: autoshift {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_AUTO_SHIFT>;
+		};
+		/* &mods MODS K — hold MODS while K is down (one-slot chord, §5.2-A). */
+		mods: mods {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_KEY_MODS>;
+		};
+		/* &mouse OP CODE — param0 = enum remappr_mouse_op (RMS_*),
+		 * param1 = button (RMB_*) for RMS_KEY or direction (RMD_*) for
+		 * RMS_MOVE / RMS_SCROLL. Press/release edges drive the mouse sink
+		 * (keymap-dsl §5.2-F). */
+		mouse: mouse {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_MOUSE>;
+		};
+		/* &light ACT TARGET — param0 = enum remappr_lighting_action (RL_*),
+		 * param1 = enum remappr_lighting_target (RLT_*). Bare verbs (TOGGLE /
+		 * ON / BRI_UP / EFFECT_NEXT …) need no more; RL_COLOR / RL_SET carry
+		 * hue/sat/val on a labeled instance (keymap-dsl §5.2-G). */
+		light: light {
+			compatible = "remappr,action-2";
+			#action-cells = <2>;
+			bh-type = <RBH_LIGHTING>;
+		};
+
+		/* Granular sugar (keymap-dsl §5.2-F/G/I) — lower to &mouse / &light /
+		 * &system with the op/target fixed (RBH_* DSL band, no engine mirror).
+		 * &mousebtn BTN / &mousemove DIR / &mousescroll DIR (RMB_* / RMD_*);
+		 * &backlight ACT / &ledmatrix ACT (RL_*); &softoff (no param). */
+		mousebtn: mousebtn {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MOUSE_BTN>;
+		};
+		mousemove: mousemove {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MOUSE_MOVE>;
+		};
+		mousescroll: mousescroll {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_MOUSE_SCROLL>;
+		};
+		/* &dragscroll — hold: pointer motion becomes scroll (§5.2-F). */
+		dragscroll: dragscroll {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_DRAGSCROLL>;
+		};
+		backlight: backlight {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_BACKLIGHT>;
+		};
+		ledmatrix: ledmatrix {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_LEDMATRIX>;
+		};
+		/* &indicator ACT — lock-state / status LEDs (§5.2-G). */
+		indicator: indicator {
+			compatible = "remappr,action-1";
+			#action-cells = <1>;
+			bh-type = <RBH_INDICATOR>;
+		};
+		softoff: softoff {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_SOFTOFF>;
+		};
+		/* Device-verb sugar (§5.2-I) — lower to &system with a fixed action. */
+		extpower: extpower {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_EXTPOWER>;
+		};
+		cleareeprom: cleareeprom {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_CLEARSTORAGE>;
+		};
+		debug: debug {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_DEBUG>;
+		};
+		nkro: nkro {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_NKRO>;
+		};
+		swapkeys: swapkeys {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_SWAPKEYS>;
+		};
+		unpair: unpair {
+			compatible = "remappr,action-0";
+			#action-cells = <0>;
+			bh-type = <RBH_UNPAIR>;
+		};
+
+		/* Macro steps (§5.5) — used inside a macro node's `steps`, never a
+		 * layer's `actions`. param0 = HID usage (TAP/PRESS/RELEASE) or delay-ms
+		 * (WAIT); a bare &key step is equivalent to &mtap. */
+		mtap: mtap {
+			compatible = "remappr,macro-step";
+			#action-cells = <1>;
+			macro-op = <RMAC_TAP>;
+		};
+		mpress: mpress {
+			compatible = "remappr,macro-step";
+			#action-cells = <1>;
+			macro-op = <RMAC_PRESS>;
+		};
+		mrelease: mrelease {
+			compatible = "remappr,macro-step";
+			#action-cells = <1>;
+			macro-op = <RMAC_RELEASE>;
+		};
+		mwait: mwait {
+			compatible = "remappr,macro-step";
+			#action-cells = <1>;
+			macro-op = <RMAC_WAIT>;
+		};
+	};
+};
+
+#endif /* REMAPPR_BEHAVIOR_TOKENS_DTSI_ */

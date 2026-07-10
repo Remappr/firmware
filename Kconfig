@@ -24,30 +24,110 @@ config REMAPPR_RADIO_SPI
 
 endchoice
 
+# Settings / bond storage backend selection (universal-config mandate §: not
+# hardcoded per board). The bond + persisted-config stores ride the Zephyr
+# settings API, which is backend-transparent; this knob picks the storage tech,
+# and Zephyr's own `choice SETTINGS_BACKEND` then resolves SETTINGS_ZMS/_NVS from
+# whichever of ZMS/NVS this selects. Defaults by the chosen flash's
+# write-block-size and is user-overridable per node.
+DT_CHOSEN_ZEPHYR_FLASH := zephyr,flash
+
+config REMAPPR_FLASH_WRITE_BLOCK_SIZE
+	int
+	default $(dt_node_int_prop_int,$(dt_chosen_path,$(DT_CHOSEN_ZEPHYR_FLASH)),write-block-size) if $(dt_node_has_prop,$(dt_chosen_path,$(DT_CHOSEN_ZEPHYR_FLASH)),write-block-size)
+	default 0
+	help
+	  Internal helper: write-block-size (bytes) of the chosen zephyr,flash, read
+	  from devicetree to pick the REMAPPR_SETTINGS_BACKEND default. 0 when it
+	  cannot be discovered (then the safe NVS default applies).
+
+choice REMAPPR_SETTINGS_BACKEND
+	prompt "Settings / bond storage backend"
+	depends on SETTINGS
+	default REMAPPR_SETTINGS_BACKEND_ZMS if REMAPPR_FLASH_WRITE_BLOCK_SIZE >= 16
+	default REMAPPR_SETTINGS_BACKEND_NVS
+	help
+	  Backend for the Zephyr settings store (control-auth owner bond, radio
+	  pairing bonds, persisted config). Pick by flash technology; the default
+	  follows write-block-size (>= 16 -> ZMS, else NVS) and can be overridden.
+
+config REMAPPR_SETTINGS_BACKEND_ZMS
+	bool "ZMS (large write-block-size / RRAM, no-erase parts)"
+	select ZMS
+	help
+	  Zephyr Memory Storage — recommended on parts with write-block-size >= 16
+	  (STM32U5 internal flash, nRF54L RRAM) where NVS's small-record write +
+	  garbage-collect pattern is pathological.
+
+config REMAPPR_SETTINGS_BACKEND_NVS
+	bool "NVS (NOR / internal flash, small write-block-size)"
+	select NVS
+	help
+	  Non-Volatile Storage — suits NOR / internal flash with write-block-size
+	  <= 8 (e.g. nRF52840 internal flash).
+
+endchoice
+
+# Matrix scan direction (col2row vs row2col) is a devicetree property
+# (`diode-direction` on a remappr,kbd-matrix node), handled at runtime by the
+# driver (drivers/Kconfig, sourced below outside `if REMAPPR` since it is a
+# self-contained Zephyr input driver with no REMAPPR dependency) — NOT a Kconfig
+# symbol (Zephyr processes devicetree before Kconfig).
+
+rsource "lib/crc/Kconfig"
 rsource "lib/behavior/Kconfig"
+rsource "lib/keymap_parse/Kconfig"
 rsource "lib/config_blob/Kconfig"
+rsource "lib/control_frag/Kconfig"
 rsource "lib/config_store/Kconfig"
+rsource "lib/capabilities/Kconfig"
+rsource "lib/resource_budget/Kconfig"
+rsource "lib/module_mgr/Kconfig"
+rsource "lib/role_mgr/Kconfig"
 rsource "lib/node_proto/Kconfig"
 rsource "lib/profile_slots/Kconfig"
 rsource "lib/radio_proto/Kconfig"
+rsource "lib/crypto_core/Kconfig"
 rsource "lib/radio_crypto/Kconfig"
+rsource "lib/control_auth/Kconfig"
 rsource "lib/radio_link/Kconfig"
 rsource "lib/dongle_hub/Kconfig"
 rsource "lib/spi_link/Kconfig"
-rsource "lib/rgb/Kconfig"
-rsource "lib/haptic/Kconfig"
-rsource "lib/display/Kconfig"
+rsource "lib/ui/feedback/rgb/Kconfig"
+rsource "lib/ui/feedback/haptic/Kconfig"
+rsource "lib/ui/feedback/display/Kconfig"
 rsource "lib/mouse/Kconfig"
+rsource "lib/ui/input/Kconfig"
+rsource "lib/action/Kconfig"
 rsource "lib/ota/Kconfig"
+rsource "lib/safe_mode/Kconfig"
+rsource "lib/diagnostics/Kconfig"
+rsource "lib/battery/Kconfig"
+rsource "subsys/remappr/capabilities/Kconfig"
+rsource "subsys/remappr/role_mgr/Kconfig"
+rsource "subsys/remappr/personality/Kconfig"
+rsource "subsys/remappr/boot/Kconfig"
+rsource "subsys/remappr/safe_mode/Kconfig"
+rsource "subsys/remappr/diagnostics/Kconfig"
 rsource "subsys/remappr/node_bus/Kconfig"
 rsource "subsys/remappr/config_store/Kconfig"
 rsource "subsys/remappr/control/Kconfig"
+rsource "subsys/remappr/control_auth/Kconfig"
+rsource "subsys/remappr/control_usb/Kconfig"
 rsource "subsys/remappr/hid/Kconfig"
 rsource "subsys/remappr/ble/Kconfig"
 rsource "subsys/remappr/radio_link/Kconfig"
-rsource "subsys/remappr/rgb_led/Kconfig"
-rsource "subsys/remappr/haptic/Kconfig"
-rsource "subsys/remappr/oled/Kconfig"
+rsource "subsys/remappr/wireless/Kconfig"
+rsource "subsys/remappr/ui/rgb_led/Kconfig"
+rsource "subsys/remappr/ui/haptic/Kconfig"
+rsource "subsys/remappr/ui/input/Kconfig"
+rsource "subsys/remappr/ui/oled/Kconfig"
 rsource "subsys/remappr/ota/Kconfig"
 
 endif # REMAPPR
+
+# Self-contained Zephyr input drivers (no REMAPPR dependency): auto-enable from
+# their devicetree compatible so they are present in every image whose DT
+# instantiates them (e.g. the matrix node's input-keymap consumer links against
+# the matrix device even in the MCUboot image).
+rsource "drivers/Kconfig"

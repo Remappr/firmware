@@ -32,6 +32,51 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <remappr/radio.h>
 #endif
 
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+
+/* ---- Phase E: shared UI input service (opt-in) --------------------------
+ *
+ * The shared subsys/remappr/ui/input ingress owns the INPUT_CALLBACK + queue;
+ * this thread drains a neutral remappr_ui_raw and routes it into the pure
+ * lib/ui/input pointer normalizer. Enabled with CONFIG_REMAPPR_UI_INPUT_SVC=y;
+ * the legacy hand-rolled path below is the default. */
+
+#include <remappr/ui_input.h>
+#include <remappr/ui_input_svc.h>
+
+/* Route one neutral raw sample into the accumulator via the pure normalizer. */
+static void apply_event(struct remappr_mouse_acc *acc,
+			const struct remappr_ui_raw *ev)
+{
+	if (ev->type == REMAPPR_UI_EV_REL) {
+		switch (remappr_ui_pointer_axis(ev->code)) {
+		case REMAPPR_UI_AXIS_DX:
+			remappr_mouse_move(acc, ev->value, 0);
+			break;
+		case REMAPPR_UI_AXIS_DY:
+			remappr_mouse_move(acc, 0, ev->value);
+			break;
+		case REMAPPR_UI_AXIS_WHEEL:
+			remappr_mouse_wheel(acc, ev->value, 0);
+			break;
+		case REMAPPR_UI_AXIS_HWHEEL:
+			remappr_mouse_wheel(acc, 0, ev->value);
+			break;
+		default:
+			break;
+		}
+	} else if (ev->type == REMAPPR_UI_EV_KEY) {
+		int btn = remappr_ui_pointer_button_index(ev->code);
+
+		if (btn >= 0) {
+			remappr_mouse_button(acc, (uint8_t)btn,
+					     remappr_ui_value_pressed(ev->value));
+		}
+	}
+}
+
+#else /* legacy hand-rolled ingress (default) */
+
 #include <zephyr/input/input.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
@@ -105,6 +150,8 @@ static void apply_event(struct remappr_mouse_acc *acc, const struct mouse_evt *m
 	}
 }
 
+#endif /* CONFIG_REMAPPR_UI_INPUT_SVC */
+
 /* Coalesced report sink: fan one snapshot to every compiled output transport.
  * Each submit no-ops with -EAGAIN when its host is not ready. */
 static void submit_report(const struct remappr_radio_mouse *m)
@@ -143,9 +190,32 @@ int main(void)
 	}
 #endif
 
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+	(void)remappr_ui_input_svc_init();
+#endif
+
 	remappr_mouse_reset(&acc);
 
 	while (true) {
+#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
+		struct remappr_ui_raw ev;
+
+		if (remappr_ui_input_get(&ev, K_FOREVER) != 0) {
+			continue;
+		}
+
+		apply_event(&acc, &ev);
+
+		/* Submit at the input report boundary so dx/dy/buttons of one
+		 * physical sample land in a single HID report. */
+		if (ev.sync) {
+			struct remappr_radio_mouse report;
+
+			if (remappr_mouse_snapshot(&acc, &report)) {
+				submit_report(&report);
+			}
+		}
+#else
 		struct mouse_evt me;
 
 		if (k_msgq_get(&mouse_msgq, &me, K_FOREVER) != 0) {
@@ -163,6 +233,7 @@ int main(void)
 				submit_report(&report);
 			}
 		}
+#endif
 	}
 
 	return 0;

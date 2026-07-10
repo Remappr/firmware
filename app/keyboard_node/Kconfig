@@ -1,0 +1,27 @@
+# keyboard_node application configuration.
+#
+# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
+# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
+# module symbols exactly as the default root would.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_KB_TICK_MS
+	int "Keyboard settled-event loop period (ms)"
+	default 5
+	range 1 50
+	help
+	  Cadence of the keyboard_node run loop: each tick it drains queued key
+	  events into the behavior engine and fires due deadlines (tap/hold,
+	  combos, macros). Lower = snappier deadlines at higher CPU cost; 5 ms
+	  tracks the matrix poll period. Compile-time only.
+
+config REMAPPR_KB_LINK_BLINK_MS
+	int "Link-status LED blink half-period (ms)"
+	default 500
+	help
+	  Toggle interval of the keyboard_node status LED while the wireless link
+	  is down (~1 Hz blink); the LED is forced solid once linked. Mirrors the
+	  dongle's REMAPPR_DONGLE_LINK_BLINK_MS. Compile-time only.
+
+source "Kconfig.zephyr"

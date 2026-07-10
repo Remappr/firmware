@@ -3,6 +3,21 @@
  * KEEP IN SYNC with app/keyboard_node/boards/nrf54lm20dk_nrf54lm20a_cpuapp.overlay.
  */
 
+/*
+ * MCUboot itself must link into boot_partition, not slot0. The board's chosen
+ * code-partition defaults to &slot0_partition (correct for the application
+ * image). MCUboot normally overrides this to &boot_partition via its own
+ * boot/zephyr/app.overlay — but sysbuild.cmake hands us to the mcuboot image
+ * through mcuboot_DTC_OVERLAY_FILE, which REPLACES that default overlay. So the
+ * override is lost unless re-asserted here. Without it MCUboot links at the
+ * slot0 offset and the reset vector at flash base is empty -> boots garbage.
+ */
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};
+
 /delete-node/ &slot0_partition;
 /delete-node/ &slot1_partition;
 /delete-node/ &storage_partition;

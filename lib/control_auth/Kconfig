@@ -1,0 +1,17 @@
+# Remappr control-plane authentication (architecture plan §19).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONTROL_AUTH
+	bool "Remappr control-plane authentication (session handshake)"
+	depends on REMAPPR
+	select REMAPPR_CRYPTO_CORE
+	help
+	  Pure device-side authentication for the control plane (§19): an
+	  ephemeral-static X25519 handshake against a bonded host identity key,
+	  then an AES-128-CCM command envelope (counter + MIC, strict-increase
+	  replay) so the device accepts mutating control verbs only from a host
+	  that proves possession of the bonded identity. Reads stay open. Built on
+	  lib/crypto_core; zero kernel dependency (native_sim unit-tested and
+	  fuzzable). The bond store (NVS), the physical-presence bootstrap (the §G
+	  safe-boot button), and the control-verb wiring are separate glue layers.
+	  Default off; enabling this alone adds no runtime behavior.

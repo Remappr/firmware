@@ -1,4 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 
 zephyr_library()
-zephyr_library_sources(config_blob.c keymap_decode.c)
+zephyr_library_sources(config_blob.c keymap_decode.c keymap_encode.c
+		       personality_decode.c action_decode.c)
+# keymap_decode is split per blob table for navigability; cross-TU decoders are
+# the kmd_* declarations in keymap_decode_internal.h.
+zephyr_library_sources(decode_macros.c decode_combos.c decode_conditionals.c
+		       decode_key_overrides.c decode_leaders.c decode_poshold.c)
+
+# Compiled-in recovery (safe) blob — links into the config_blob library so it can
+# reuse remappr_crc32() / the wire constants (§G, Phase G).
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_SAFE_BLOB safe_blob.c)
+
+# Per-key RGB decode is reachable only behind CONFIG_REMAPPR_RGB_LED (its sole
+# caller — the keyboard_node RGB sink — is already #if'd on it), so drop the
+# otherwise-dead TU on nodes without RGB. personality_decode stays
+# unconditional: the boot identity path decodes a blob's declared personality
+# regardless of the runtime personality-adapter feature, so it is NOT gateable
+# under CONFIG_REMAPPR_PERSONALITY_ADAPTER.
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_RGB_LED rgb_decode.c)

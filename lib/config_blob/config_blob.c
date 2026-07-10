@@ -7,21 +7,9 @@
  */
 
 #include <remappr/config_blob.h>
+#include <remappr/byte_order.h>
 
 #include <string.h>
-
-/* ---- little-endian readers (alignment-safe) ------------------------------ */
-
-static uint16_t rd_u16(const uint8_t *p)
-{
-	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
-
-static uint32_t rd_u32(const uint8_t *p)
-{
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 /* ---- CRC32 (IEEE, reflected, poly 0xEDB88320) ---------------------------- */
 

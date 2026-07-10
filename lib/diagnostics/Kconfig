@@ -1,0 +1,17 @@
+# Remappr diagnostics surface (architecture plan §20, Phase H).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_DIAGNOSTICS
+	bool "Remappr diagnostics encoder/decoder"
+	depends on REMAPPR
+	help
+	  Pure-C encoder/decoder for the diagnostics snapshot the host reads over
+	  the control protocol (GET_DIAGNOSTICS): boot/reset reason incl. a
+	  safe-mode trip, the resolved role + personality, the enabled-module set,
+	  per-pool resource headroom, the active config version, and a worst-case
+	  stack high-water. Fixed-length, version-led wire frame that fits one
+	  control HID response. Zero kernel dependency (native_sim unit-tested).
+	  This builds only the pure codec; the Zephyr glue that reads the live
+	  values and the control command that serves the frame are the separate
+	  CONFIG_REMAPPR_DIAGNOSTICS_SVC in subsys/remappr/diagnostics. Default off;
+	  enabling this alone adds no runtime behavior.

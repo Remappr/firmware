@@ -1,0 +1,15 @@
+# Zero-parameter keymap-dsl action token (e.g. &pass, &block, &repeat,
+# &capsword). keymap-dsl §5.2.
+# SPDX-License-Identifier: Apache-2.0
+
+description: A keymap-dsl action with no parameters.
+
+compatible: "remappr,action-0"
+
+include: remappr,action-base.yaml
+
+properties:
+  "#action-cells":
+    type: int
+    const: 0
+    required: true

@@ -12,6 +12,9 @@ config REMAPPR_RADIO_LINK_SVC
 	select FLASH if REMAPPR_RADIO_LOCAL
 	select FLASH_MAP if REMAPPR_RADIO_LOCAL
 	select NVS if REMAPPR_RADIO_LOCAL
+	# Stable per-node identity in PAIR_REQ (dongle re-pair pipe reuse): the
+	# glue reads hwinfo_get_device_id() on the bond-owning SoC.
+	select HWINFO if REMAPPR_RADIO_LOCAL
 	# SPI tier: framed link v2 to the coprocessor, which owns the core,
 	# crypto and bonds (§14). The main MCU only needs the bus + DATA_READY.
 	select REMAPPR_SPI_LINK if REMAPPR_RADIO_SPI
@@ -41,3 +44,10 @@ module-str = Remappr radio link
 source "subsys/logging/Kconfig.template.log_config"
 
 endif # REMAPPR_RADIO_LINK_SVC
+
+# Radio PHY-HAL backend selection (include/remappr/radio_phy.h) moved to the
+# vendor-family partition subsys/remappr/wireless/: the family choice
+# (REMAPPR_WIRELESS_MCU_FAMILY) now drives it. REMAPPR_RADIO_PHY_ESB is defined
+# in wireless/nordic/Kconfig.family, REMAPPR_RADIO_PHY_MOCK in
+# wireless/mock/Kconfig.family — both rsource'd globally from wireless/Kconfig,
+# so they serve the node, coprocessor and dongle builds alike.

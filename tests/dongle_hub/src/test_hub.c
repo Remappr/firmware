@@ -11,6 +11,7 @@
 #include <zephyr/ztest.h>
 
 #include <remappr/dongle_hub.h>
+#include <remappr/role.h>
 
 #include <string.h>
 
@@ -25,6 +26,12 @@ static const struct remappr_hub_config hub_cfg = {
 	.addr_base = {0xE7, 0xE7, 0xE7, 0xE7},
 	.addr_prefix = {0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7},
 };
+
+/* §5 election-role low bytes carried in the v3 PAIR_REQ (literals, mirror of
+ * enum remappr_node_role — the test avoids pulling node_election.h). */
+#define ROLE_STANDALONE_MAIN 0x01U
+#define ROLE_CLUSTER_MAIN    0x02U
+#define ROLE_SATELLITE       0x04U
 
 /* One simulated wireless device: its pairing FSM + session. */
 struct sim_dev {
@@ -41,9 +48,17 @@ static void hub_init(struct remappr_hub *hub)
 		      REMAPPR_RP_OK);
 }
 
-/* Drive a full pairing through the hub's pipe 0. Returns the bonded pipe. */
-static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
-			   uint8_t device_type)
+/* Drive a full pairing through the hub's pipe 0, sending @p device_id and
+ * @p node_role in the v3 PAIR_REQ (device_id NULL = none; node_role 0 = unknown).
+ * Returns the pipe the bond actually landed on — for a fresh device that is the
+ * reserved free pipe; for a re-pairing device whose device_id already has a bond
+ * it is the REUSED pipe (so this helper does not assume bonded == reserved). The
+ * out-bond is captured into @p bond_out when non-NULL (lets a caller inspect the
+ * stored device_id / node_role). */
+static uint8_t pair_device_full(struct remappr_hub *hub, struct sim_dev *dev,
+				uint8_t device_type, const uint8_t *device_id,
+				uint8_t node_role,
+				struct remappr_hub_bond *bond_out)
 {
 	uint8_t payload[REMAPPR_RADIO_PAIR_MAX];
 	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
@@ -52,14 +67,14 @@ static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
 
 	memset(dev, 0, sizeof(*dev));
 
-	int pipe = remappr_hub_pair_window(hub, true);
+	int reserved = remappr_hub_pair_window(hub, true);
 
-	zassert_true(pipe >= REMAPPR_RADIO_PIPE_FIRST &&
-		     pipe <= REMAPPR_RADIO_PIPE_LAST);
+	zassert_true(reserved >= REMAPPR_RADIO_PIPE_FIRST &&
+		     reserved <= REMAPPR_RADIO_PIPE_LAST);
 
 	/* REQ -> hub answers RSP on pipe 0. */
-	int n = remappr_pair_dev_start(&dev->pair, device_type, 1, 1, payload,
-				       sizeof(payload));
+	int n = remappr_pair_dev_start(&dev->pair, device_type, 1, 1, device_id,
+				       node_role, payload, sizeof(payload));
 	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
 				      (size_t)n, pkt, sizeof(pkt), NULL);
 	int act = remappr_hub_rx(hub, REMAPPR_RADIO_PIPE_PAIRING, pkt,
@@ -80,8 +95,20 @@ static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
 	act = remappr_hub_rx(hub, REMAPPR_RADIO_PIPE_PAIRING, pkt, (size_t)len,
 			     0U, 0U, &out);
 	zassert_equal(act, REMAPPR_HUB_ACT_TX | REMAPPR_HUB_ACT_BOND_STORE);
-	zassert_equal(out.bond->pipe, (uint8_t)pipe);
+
+	uint8_t bonded = out.bond->pipe;
+
+	zassert_true(bonded >= REMAPPR_RADIO_PIPE_FIRST &&
+		     bonded <= REMAPPR_RADIO_PIPE_LAST);
 	zassert_equal(out.bond->device_type, device_type);
+	/* RUCP §6: the bond carries the relay short-id (pipe for direct bonds), so
+	 * the glue persists it and the host can address this node by short-id. */
+	zassert_equal(out.bond->short_id, (uint16_t)bonded, "short_id = pipe at bond");
+	zassert_equal(remappr_hub_short_id_to_pipe(hub, (uint16_t)bonded), bonded,
+		      "short_id routes to its pipe right after pairing");
+	if (bond_out != NULL) {
+		*bond_out = *out.bond;
+	}
 
 	/* DONE -> device PAIRED with the same LTK the hub stored. */
 	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v),
@@ -91,11 +118,19 @@ static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
 						   v.payload_len),
 		      REMAPPR_RC_OK);
 	zassert_mem_equal(dev->pair.ltk, out.bond->ltk, REMAPPR_RADIO_LTK_LEN);
-	zassert_equal(dev->pair.link.pipe, (uint8_t)pipe);
+	zassert_equal(dev->pair.link.pipe, bonded);
 
 	/* One device per window (§17): it shut itself. */
 	zassert_false(hub->pair_window);
-	return (uint8_t)pipe;
+	return bonded;
+}
+
+/* Fresh device, no identity (NULL device_id): the common case used by most
+ * tests — always lands on the reserved free pipe. */
+static uint8_t pair_device(struct remappr_hub *hub, struct sim_dev *dev,
+			   uint8_t device_type)
+{
+	return pair_device_full(hub, dev, device_type, NULL, 0U, NULL);
 }
 
 /* Run the 2-packet session resume through the hub. */
@@ -427,7 +462,7 @@ ZTEST(dongle_hub, test_window_policy_and_unbond)
 	memset(&dev, 0, sizeof(dev));
 
 	int n = remappr_pair_dev_start(&dev.pair, REMAPPR_RADIO_DEV_KEYBOARD,
-				       1, 1, payload, sizeof(payload));
+				       1, 1, NULL, 0U, payload, sizeof(payload));
 	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
 				      (size_t)n, pkt, sizeof(pkt), NULL);
 
@@ -453,5 +488,1006 @@ ZTEST(dongle_hub, test_window_policy_and_unbond)
 	zassert_equal(remappr_hub_pair_window(&hub, true), 4);
 	zassert_equal(remappr_hub_unbond(&hub, 4), REMAPPR_RP_EINVAL);
 
+	remappr_hub_reset(&hub);
+}
+
+/* Durable re-pair: a node that re-pairs (same device_id) lands back on its
+ * EXISTING pipe instead of leaking a fresh one — the dongle recognises the id
+ * and reuses the bond. This is the fix for the pipe exhaustion seen on the bench
+ * (every unpair -> re-pair otherwise consumed a new pipe until the table filled). */
+ZTEST(dongle_hub, test_repair_reuses_pipe_by_device_id)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	const uint8_t id_a[REMAPPR_PAIR_DEVICE_ID_LEN] = {
+		0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+	};
+	struct remappr_hub_bond bond;
+
+	hub_init(&hub);
+
+	/* First pair: first free pipe; the bond records the node device_id. */
+	uint8_t first = pair_device_full(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD,
+					 id_a, 0U, &bond);
+
+	zassert_mem_equal(bond.device_id, id_a, REMAPPR_PAIR_DEVICE_ID_LEN,
+			  "bond carries the node device_id");
+
+	/* The roster surfaces the same id in device_id_tail (§5.9, bytes 7..12). */
+	uint8_t rec[REMAPPR_DONGLE_NS_NODE_REC];
+
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, first, rec,
+						      sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_mem_equal(&rec[7], id_a, REMAPPR_PAIR_DEVICE_ID_LEN,
+			  "device_id_tail populated from the stored bond");
+
+	/* Re-pair the SAME node (same id, fresh ephemeral keys — as after a reboot
+	 * or unpair). It must reuse the SAME pipe, not consume another. */
+	uint8_t again = pair_device_full(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD,
+					 id_a, 0U, NULL);
+
+	zassert_equal(again, first, "re-pair reuses the node's existing pipe");
+
+	/* Exactly one bond -> no pipe leak across the re-pair. */
+	uint8_t resp[8 * REMAPPR_DONGLE_NS_NODE_REC];
+
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC,
+		      "single bond survives the re-pair");
+
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* Distinct nodes keep distinct pipes; an unknown/zero id (a legacy node with no
+ * device_id) never matches, so it always takes a fresh pipe (the pre-fix leak
+ * persists only for nodes that cannot identify themselves — by construction). */
+ZTEST(dongle_hub, test_distinct_ids_and_zero_id_no_reuse)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev da, db, dc;
+	const uint8_t id_a[REMAPPR_PAIR_DEVICE_ID_LEN] = {1, 0, 0, 0, 0, 0};
+	const uint8_t id_b[REMAPPR_PAIR_DEVICE_ID_LEN] = {2, 0, 0, 0, 0, 0};
+
+	hub_init(&hub);
+
+	uint8_t pa = pair_device_full(&hub, &da, REMAPPR_RADIO_DEV_KEYBOARD, id_a,
+				      0U, NULL);
+	uint8_t pb = pair_device_full(&hub, &db, REMAPPR_RADIO_DEV_KEYBOARD, id_b,
+				      0U, NULL);
+
+	zassert_not_equal(pa, pb, "different device_ids -> different pipes");
+
+	/* No identity (NULL/zero id): must NOT match the other zero region, so each
+	 * pairing consumes a fresh pipe. */
+	uint8_t pz1 = pair_device(&hub, &dc, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t pz2 = pair_device(&hub, &dc, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_not_equal(pz1, pz2, "zero id never matches -> fresh pipe each time");
+
+	uint8_t resp[8 * REMAPPR_DONGLE_NS_NODE_REC];
+
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp)),
+		      4 * (int)REMAPPR_DONGLE_NS_NODE_REC, "four distinct bonds");
+
+	remappr_pair_dev_reset(&da.pair);
+	remappr_pair_dev_reset(&db.pair);
+	remappr_pair_dev_reset(&dc.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* §5 master tracking: the node's election role rides the v3 PAIR_REQ into the
+ * bond, the roster marks the master (F_MASTER + node_role byte), and the dongle
+ * resolves which pipe is the master — preferring a CLUSTER_MAIN once a live
+ * handover (the setter) promotes one. */
+ZTEST(dongle_hub, test_master_role_tracking)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dm, ds;
+	const uint8_t id_m[REMAPPR_PAIR_DEVICE_ID_LEN] = {0xA1, 0, 0, 0, 0, 0};
+	const uint8_t id_s[REMAPPR_PAIR_DEVICE_ID_LEN] = {0xB2, 0, 0, 0, 0, 0};
+	struct remappr_hub_bond bond_m;
+	uint8_t rec[REMAPPR_DONGLE_NS_NODE_REC];
+
+	hub_init(&hub);
+
+	/* No bond yet -> no master. */
+	zassert_equal(remappr_hub_master_pipe(&hub), REMAPPR_RP_EINVAL,
+		      "no master before any node pairs");
+	zassert_true(remappr_dongle_ns_get_master(&hub, rec, sizeof(rec)) < 0,
+		     "GET_MASTER fails with no master");
+
+	/* Pair a standalone-main node (the master) and a satellite. The role rides
+	 * the v3 PAIR_REQ end-to-end into the stored bond. */
+	uint8_t pm = pair_device_full(&hub, &dm, REMAPPR_RADIO_DEV_KEYBOARD, id_m,
+				      ROLE_STANDALONE_MAIN, &bond_m);
+	uint8_t ps = pair_device_full(&hub, &ds, REMAPPR_RADIO_DEV_KEYBOARD, id_s,
+				      ROLE_SATELLITE, NULL);
+
+	zassert_equal(bond_m.node_role, ROLE_STANDALONE_MAIN,
+		      "role rode the PAIR_REQ into the bond");
+
+	/* The master's record: node_role byte set + F_MASTER flag. */
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, pm, rec, sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[14], ROLE_STANDALONE_MAIN, "record carries node_role");
+	zassert_true((rec[4] & REMAPPR_DONGLE_NODE_F_MASTER) != 0U,
+		     "master node flags F_MASTER");
+
+	/* The satellite's record: role present, but NOT flagged master. */
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, ps, rec, sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[14], ROLE_SATELLITE);
+	zassert_true((rec[4] & REMAPPR_DONGLE_NODE_F_MASTER) == 0U,
+		     "satellite is not the master");
+
+	/* The dongle resolves the master pipe; GET_MASTER returns its record. */
+	zassert_equal(remappr_hub_master_pipe(&hub), (int)pm);
+	zassert_equal(remappr_dongle_ns_get_master(&hub, rec, sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[3], pm, "GET_MASTER record is the master's pipe");
+
+	/* Live handover: promote the satellite to CLUSTER_MAIN via the setter. A
+	 * CLUSTER_MAIN outranks a STANDALONE_MAIN, so the master moves to it. */
+	zassert_equal(remappr_hub_node_set_role(&hub, ps, ROLE_CLUSTER_MAIN),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_master_pipe(&hub), (int)ps,
+		      "CLUSTER_MAIN outranks STANDALONE_MAIN");
+
+	/* The setter rejects a bad/unbonded pipe (pipe 0 is the pairing pipe). */
+	zassert_equal(remappr_hub_node_set_role(&hub, 0U, ROLE_CLUSTER_MAIN),
+		      REMAPPR_RP_EINVAL);
+
+	remappr_pair_dev_reset(&dm.pair);
+	remappr_pair_dev_reset(&ds.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* §17 re-pair fast-path: remappr_hub_revoke seals a REVOKE only toward an ONLINE
+ * (session-up) node — an unbonded or not-yet-resumed pipe has no session to seal
+ * under and must be rejected (the node re-arms via its own fallback instead). */
+ZTEST(dongle_hub, test_revoke_requires_live_session)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Bonded but not yet resumed: no session -> cannot seal a REVOKE. */
+	zassert_equal(remappr_hub_revoke(&hub, pipe, &out), REMAPPR_RP_EINVAL,
+		      "revoke needs a live session");
+
+	/* After a resume the session is up -> a sealed REVOKE report is emitted. */
+	resume_session(&hub, &dev, pipe);
+	zassert_equal(remappr_hub_revoke(&hub, pipe, &out), REMAPPR_HUB_ACT_TX);
+	zassert_equal(out.tx_pipe, pipe);
+
+	struct remappr_radio_view v;
+
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v), REMAPPR_RP_OK);
+	zassert_equal(v.report, REMAPPR_RADIO_REPORT_REVOKE, "it is a REVOKE frame");
+
+	/* An unbonded pipe is rejected outright. */
+	zassert_equal(remappr_hub_revoke(&hub, 6, &out), REMAPPR_RP_EINVAL);
+
+	remappr_session_reset(&dev.session);
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* A dropped first PAIR_DONE must not strand the device: when it re-sends the
+ * same CONFIRM after the window has shut, the hub replays the identical DONE
+ * and does NOT store the bond a second time, while still refusing new REQs. */
+ZTEST(dongle_hub, test_pair_done_replay_recovers_lost_done)
+{
+	struct remappr_hub hub;
+	struct sim_dev dev;
+	uint8_t payload[REMAPPR_RADIO_PAIR_MAX];
+	uint8_t confirm_pkt[REMAPPR_RADIO_PKT_MAX];
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_hub_out out;
+	struct remappr_radio_view v;
+
+	hub_init(&hub);
+	memset(&dev, 0, sizeof(dev));
+
+	int pipe = remappr_hub_pair_window(&hub, true);
+
+	zassert_true(pipe >= REMAPPR_RADIO_PIPE_FIRST);
+
+	/* REQ -> RSP. */
+	int n = remappr_pair_dev_start(&dev.pair, REMAPPR_RADIO_DEV_KEYBOARD, 1,
+				       1, NULL, 0U, payload, sizeof(payload));
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
+				      (size_t)n, pkt, sizeof(pkt), NULL);
+
+	zassert_equal(remappr_hub_rx(&hub, REMAPPR_RADIO_PIPE_PAIRING, pkt,
+				     (size_t)len, 0U, 0U, &out),
+		      REMAPPR_HUB_ACT_TX);
+
+	/* RSP -> CONFIRM. Keep the CONFIRM packet so we can replay it. */
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v),
+		      REMAPPR_RP_OK);
+	n = remappr_pair_dev_handle_rsp(&dev.pair, &out.tx[v.payload_off],
+					v.payload_len, payload,
+					sizeof(payload));
+	zassert_true(n > 0);
+
+	int clen = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload,
+				       (size_t)n, confirm_pkt,
+				       sizeof(confirm_pkt), NULL);
+
+	/* First CONFIRM -> DONE + BOND_STORE, window shuts. Capture DONE #1. */
+	int act = remappr_hub_rx(&hub, REMAPPR_RADIO_PIPE_PAIRING, confirm_pkt,
+				 (size_t)clen, 0U, 0U, &out);
+
+	zassert_equal(act, REMAPPR_HUB_ACT_TX | REMAPPR_HUB_ACT_BOND_STORE);
+	zassert_false(hub.pair_window);
+
+	uint8_t done1[REMAPPR_PAIR_DONE_LEN];
+
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v),
+		      REMAPPR_RP_OK);
+	zassert_equal((int)v.payload_len, REMAPPR_PAIR_DONE_LEN);
+	memcpy(done1, &out.tx[v.payload_off], REMAPPR_PAIR_DONE_LEN);
+
+	/* DONE #1 is "lost": the device re-sends the SAME CONFIRM with the
+	 * window already shut. The hub replays the identical DONE and must NOT
+	 * store the bond again. */
+	memset(&out, 0, sizeof(out));
+	act = remappr_hub_rx(&hub, REMAPPR_RADIO_PIPE_PAIRING, confirm_pkt,
+			     (size_t)clen, 0U, 0U, &out);
+	zassert_equal(act, REMAPPR_HUB_ACT_TX);
+	zassert_is_null(out.bond);
+	zassert_false(hub.pair_window);
+
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v),
+		      REMAPPR_RP_OK);
+	zassert_equal((int)v.payload_len, REMAPPR_PAIR_DONE_LEN);
+	zassert_mem_equal(&out.tx[v.payload_off], done1, REMAPPR_PAIR_DONE_LEN);
+
+	/* The replayed DONE closes the device side. */
+	zassert_equal(remappr_pair_dev_handle_done(&dev.pair, done1,
+						   REMAPPR_PAIR_DONE_LEN),
+		      REMAPPR_RC_OK);
+	zassert_equal(dev.pair.state, REMAPPR_PAIR_DEV_PAIRED);
+
+	/* A new device's REQ after the window shut is still ignored (§17). */
+	memset(&out, 0, sizeof(out));
+	zassert_equal(remappr_hub_rx(&hub, REMAPPR_RADIO_PIPE_PAIRING, pkt,
+				     (size_t)len, 0U, 0U, &out),
+		      0);
+
+	remappr_hub_reset(&hub);
+}
+
+/* ==========================================================================
+ * RUCP control relay (§6) — pure logic: tx_control, pending map, DONGLE
+ * namespace encoder, short-id routing, route decision.
+ * ========================================================================== */
+
+/* A small recognizable RUCP 0xE2 frame (opaque to the hub; round-trip verbatim). */
+static void make_e2_frame(uint8_t *f, size_t *len, uint8_t ns, uint8_t rid,
+			  uint16_t target)
+{
+	f[0] = REMAPPR_HUB_UNIVERSAL_TAG;
+	f[1] = 2;                 /* uch_version */
+	f[2] = ns;
+	f[3] = 0;                 /* flags */
+	f[4] = rid;
+	f[5] = (uint8_t)(target & 0xFF);
+	f[6] = (uint8_t)(target >> 8);
+	f[7] = 0;
+	f[8] = 0;                 /* reserved hi */
+	f[9] = 0x01;              /* inner cmd */
+	f[10] = 0x42;             /* inner seq */
+	f[11] = 0;
+	f[12] = 0;
+	*len = 13;
+}
+
+ZTEST(dongle_hub, test_relay_short_id_routing)
+{
+	struct remappr_hub hub;
+	struct sim_dev d1, d2;
+
+	hub_init(&hub);
+	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
+	uint8_t p2 = pair_device(&hub, &d2, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0007), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_set_short_id(&hub, p2, 0x0009), REMAPPR_RP_OK);
+
+	zassert_equal(remappr_hub_short_id_to_pipe(&hub, 0x0007), (int)p1);
+	zassert_equal(remappr_hub_short_id_to_pipe(&hub, 0x0009), (int)p2);
+	zassert_true(remappr_hub_short_id_to_pipe(&hub, 0x0042) < 0, "unknown id");
+	zassert_true(remappr_hub_short_id_to_pipe(&hub, 0x0000) < 0, "id 0 invalid");
+
+	remappr_pair_dev_reset(&d1.pair);
+	remappr_pair_dev_reset(&d2.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* A bond restored at init carries its short-id, so the relay can route to it
+ * across a reboot without re-pairing (Task 2: short_id NVS persistence). */
+ZTEST(dongle_hub, test_relay_short_id_restored_from_bond)
+{
+	struct remappr_hub hub;
+	const struct remappr_hub_bond bonds[] = {
+		{ .pipe = 2, .device_type = REMAPPR_RADIO_DEV_KEYBOARD,
+		  .short_id = 0x0042, .ltk = { 0 } },
+		{ .pipe = 5, .device_type = REMAPPR_RADIO_DEV_KEYBOARD,
+		  .short_id = 0x0000, .ltk = { 0 } }, /* legacy bond: unassigned */
+	};
+
+	zassert_equal(remappr_hub_init(&hub, &hub_cfg, allowed_channels,
+				       ARRAY_SIZE(allowed_channels), 8U, bonds,
+				       ARRAY_SIZE(bonds)),
+		      REMAPPR_RP_OK);
+
+	zassert_equal(remappr_hub_short_id_to_pipe(&hub, 0x0042), 2,
+		      "restored short_id routes to its pipe");
+	zassert_true(remappr_hub_short_id_to_pipe(&hub, 0x0000) < 0,
+		     "unassigned (legacy) bond is not addressable");
+
+	remappr_hub_reset(&hub);
+}
+
+ZTEST(dongle_hub, test_relay_tx_control_roundtrip)
+{
+	struct remappr_hub hub;
+	struct sim_dev dev;
+
+	hub_init(&hub);
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	resume_session(&hub, &dev, pipe);
+	zassert_true(hub.pipe[pipe].session_up, "session up after resume");
+
+	uint8_t frame[16];
+	size_t flen;
+
+	make_e2_frame(frame, &flen, 0x00, 0x11, 0x0007);
+
+	struct remappr_hub_out out;
+	int act = remappr_hub_tx_control(&hub, pipe, frame, flen, &out);
+
+	zassert_equal(act, REMAPPR_HUB_ACT_TX, "tx_control -> ACT_TX");
+	zassert_equal(out.tx_pipe, pipe);
+
+	/* The built packet is a CTRL report. */
+	struct remappr_radio_view v;
+
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v), REMAPPR_RP_OK);
+	zassert_equal(v.report, REMAPPR_RADIO_REPORT_CTRL, "CTRL report");
+
+	/* The node (sim device) opens it: 0xE2 frame recovered VERBATIM (§6.2). */
+	uint8_t buf[REMAPPR_RADIO_PKT_MAX];
+
+	memcpy(buf, out.tx, out.tx_len);
+	zassert_equal(remappr_session_open(&dev.session, REMAPPR_SESSION_CTRL, buf,
+					   out.tx_len, &v, 0U, NULL),
+		      REMAPPR_RC_OK, "node opens the sealed CTRL");
+	zassert_equal((size_t)v.payload_len, flen,
+		      "payload length matches the 0xE2 frame");
+	zassert_mem_equal(&buf[v.payload_off], frame, flen,
+			  "0xE2 frame rides the CTRL payload verbatim");
+
+	remappr_session_reset(&dev.session);
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}
+
+ZTEST(dongle_hub, test_relay_tx_control_rejects)
+{
+	struct remappr_hub hub;
+	struct sim_dev dev;
+
+	hub_init(&hub);
+
+	uint8_t frame[80];
+	size_t flen;
+
+	make_e2_frame(frame, &flen, 0, 1, 7);
+
+	struct remappr_hub_out out;
+
+	/* Unbonded pipe -> EINVAL. */
+	zassert_true(remappr_hub_tx_control(&hub, REMAPPR_RADIO_PIPE_FIRST, frame,
+					    flen, &out) < 0,
+		     "unbonded -> error");
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	/* Bonded but no resumed session -> EINVAL. */
+	zassert_false(hub.pipe[pipe].session_up, "no session yet");
+	zassert_true(remappr_hub_tx_control(&hub, pipe, frame, flen, &out) < 0,
+		     "no session -> error");
+
+	resume_session(&hub, &dev, pipe);
+
+	/* Oversize (> REMAPPR_RADIO_CTRL_MAX) -> ETOOLONG. */
+	zassert_equal(remappr_hub_tx_control(&hub, pipe, frame,
+					     REMAPPR_RADIO_CTRL_MAX + 1, &out),
+		      REMAPPR_RP_ETOOLONG, "oversize rejected");
+
+	remappr_session_reset(&dev.session);
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}
+
+ZTEST(dongle_hub, test_relay_pending_map)
+{
+	struct remappr_hub hub;
+
+	hub_init(&hub);
+
+	/* add + match round-trip (ns is opaque to the hub: any value, echoed back
+	 * only on the synthetic-timeout reply; 0x01 = KEYBOARD here). */
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7, 0x10,
+					      0x01, 0),
+		      REMAPPR_RP_OK);
+
+	uint8_t reply[16];
+	size_t rlen;
+
+	make_e2_frame(reply, &rlen, 0, 0x10, 7); /* request_id 0x10 in cleartext UCH */
+
+	/* Stub: bind pipe 3 -> short-id 7 by hand (bonded flag + short_id). */
+	hub.pipe[3].bonded = true;
+	hub.pipe[3].short_id = 7;
+
+	uint8_t origin = 0xFF;
+
+	zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin),
+		      REMAPPR_RP_OK, "reply matches pending");
+	zassert_equal(origin, REMAPPR_ORIGIN_USB);
+	/* Matched entry is cleared -> a second match fails. */
+	zassert_true(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin) < 0,
+		     "no double match");
+
+	/* target_node is part of the key: same request_id, different node. */
+	hub.pipe[4].bonded = true;
+	hub.pipe[4].short_id = 9;
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7, 0x20,
+					      0x00, 0),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 9, 0x20,
+					      0x00, 0),
+		      REMAPPR_RP_OK);
+	make_e2_frame(reply, &rlen, 0, 0x20, 9);
+	zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 4, &origin),
+		      REMAPPR_RP_OK, "node-9 reply matches the node-9 slot");
+	/* node-7 slot for request_id 0x20 is still pending. */
+	make_e2_frame(reply, &rlen, 0, 0x20, 7);
+	zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin),
+		      REMAPPR_RP_OK, "node-7 slot untouched by the node-9 reply");
+
+	/* Fire-and-forget request_id 0xFF is never tabled. */
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7,
+					      REMAPPR_HUB_REQUEST_ID_NONE, 0x00, 0),
+		      REMAPPR_RP_OK);
+	make_e2_frame(reply, &rlen, 0, REMAPPR_HUB_REQUEST_ID_NONE, 7);
+	zassert_true(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin) < 0,
+		     "0xFF never matches (not tabled)");
+
+	remappr_hub_reset(&hub);
+}
+
+/* A §9.2 FRAG chain shares ONE request_id across all its frames; the relay must
+ * keep the pending entry alive across every fragment (FRAG_MORE set) and retire it
+ * only on the final frame. Retiring on the first frame — the old behavior — dropped
+ * fragments 2..N as unsolicited: why a relayed multi-frame read (GET_KEY_LAYOUT)
+ * never completed over the dongle. */
+ZTEST(dongle_hub, test_relay_frag_chain_keeps_pending)
+{
+	struct remappr_hub hub;
+
+	hub_init(&hub);
+	hub.pipe[3].bonded = true;
+	hub.pipe[3].short_id = 7;
+
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7, 0x30,
+					      0x01, 0),
+		      REMAPPR_RP_OK);
+
+	uint8_t reply[16];
+	size_t rlen;
+	uint8_t origin = 0xFF;
+
+	/* Fragments 1..3 carry FRAG_MORE: each routes home, the entry stays pending. */
+	for (int i = 0; i < 3; i++) {
+		make_e2_frame(reply, &rlen, 0x01, 0x30, 7);
+		reply[REMAPPR_HUB_F_FLAGS] = REMAPPR_HUB_UCH_FLAG_FRAG_MORE;
+		zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin),
+			      REMAPPR_RP_OK, "fragment %d routes home", i);
+		zassert_equal(origin, REMAPPR_ORIGIN_USB, "origin echoed per fragment");
+	}
+
+	/* Final frame: no FRAG_MORE -> matches AND retires the entry. */
+	make_e2_frame(reply, &rlen, 0x01, 0x30, 7);
+	zassert_equal(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin),
+		      REMAPPR_RP_OK, "last fragment routes home");
+
+	/* Entry retired -> a late/duplicate frame for that request_id is now dropped. */
+	zassert_true(remappr_hub_match_reply(&hub, reply, rlen, 3, &origin) < 0,
+		     "pending retired only after the last fragment");
+
+	remappr_hub_reset(&hub);
+}
+
+ZTEST(dongle_hub, test_relay_pending_full_and_expire)
+{
+	struct remappr_hub hub;
+	struct remappr_hub_pending exp[REMAPPR_HUB_PENDING_MAX];
+
+	hub_init(&hub);
+
+	/* Fill the table (distinct request_ids, same node; ns 0x05 = LIGHTING). */
+	for (uint8_t i = 0; i < REMAPPR_HUB_PENDING_MAX; i++) {
+		zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7,
+						      (uint8_t)(i + 1), 0x05, 100),
+			      REMAPPR_RP_OK);
+	}
+	/* One more -> ENOSPC (caller synthesizes host ERR_STATE). */
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7, 0x80,
+					      0x05, 100),
+		      REMAPPR_RP_ENOSPC);
+
+	/* Nothing expired before the deadline. */
+	zassert_equal(remappr_hub_pending_expire(&hub, 100 + 999, exp,
+						 ARRAY_SIZE(exp)),
+		      0, "none expired pre-deadline");
+
+	/* All expire at deadline (100 + 1000). */
+	size_t n = remappr_hub_pending_expire(&hub, 100 + REMAPPR_HUB_RELAY_TIMEOUT_MS,
+					      exp, ARRAY_SIZE(exp));
+
+	zassert_equal(n, REMAPPR_HUB_PENDING_MAX, "all expired");
+	zassert_equal(exp[0].origin, REMAPPR_ORIGIN_USB);
+	zassert_equal(exp[0].target_node, 7);
+	zassert_equal(exp[0].ns, 0x05, "ns rides the expired entry for the synth reply");
+
+	/* Table is empty again -> add succeeds. */
+	zassert_equal(remappr_hub_pending_add(&hub, REMAPPR_ORIGIN_USB, 7, 1, 0x00, 0),
+		      REMAPPR_RP_OK);
+
+	remappr_hub_reset(&hub);
+}
+
+ZTEST(dongle_hub, test_relay_dongle_ns_list)
+{
+	struct remappr_hub hub;
+	struct sim_dev d1, d2;
+
+	hub_init(&hub);
+
+	uint8_t resp[64];
+
+	/* Empty: no bonds -> 0 bytes. */
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp)), 0,
+		      "no nodes");
+
+	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	resume_session(&hub, &d1, p1);
+	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0007), REMAPPR_RP_OK);
+	uint8_t p2 = pair_device(&hub, &d2, REMAPPR_RADIO_DEV_MOUSE);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p2, 0x0009), REMAPPR_RP_OK);
+
+	int n = remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp));
+
+	zassert_equal(n, 2 * (int)REMAPPR_DONGLE_NS_NODE_REC, "two records");
+
+	/* First record = pipe p1 (short_id 7): the resume frame armed failsafe AND
+	 * brought the session up -> online(0x1)+bonded(0x2)+secured(0x4) = 0x7. */
+	const uint8_t *r = resp;
+
+	zassert_equal(r[0] | (r[1] << 8), 0x0007, "short_id");
+	zassert_equal(r[2], REMAPPR_RADIO_DEV_KEYBOARD, "personality");
+	zassert_equal(r[3], p1, "pipe");
+	zassert_equal(r[4], 0x7, "flags online+bonded+secured (p1 live & resumed)");
+	zassert_equal(r[5], 0x00, "hop_count defaults 0");
+	zassert_equal(r[6], 0x00, "rssi defaults 0 (unknown)");
+	zassert_equal(r[13], 0xFF, "battery defaults 0xFF (unknown)");
+
+	/* Second record = pipe p2 (short_id 9): paired only -> never heard on its
+	 * bonded pipe, so failsafe is unarmed -> bonded bit only (offline). */
+	r = &resp[REMAPPR_DONGLE_NS_NODE_REC];
+	zassert_equal(r[0] | (r[1] << 8), 0x0009, "short_id");
+	zassert_equal(r[4] & 0x2, 0x2, "bonded bit set");
+	zassert_equal(r[4] & 0x1, 0x0, "p2 never heard -> offline");
+	zassert_equal(r[4] & 0x4, 0x0, "p2 no session -> not secured");
+
+	/* GET_NODE_INFO hit + miss. */
+	uint8_t one[REMAPPR_DONGLE_NS_NODE_REC];
+
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, 0x0009, one,
+						      sizeof(one)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(one[0] | (one[1] << 8), 0x0009);
+	zassert_true(remappr_dongle_ns_get_node_info(&hub, 0x00FF, one,
+						     sizeof(one)) < 0,
+		     "unknown node -> error");
+
+	remappr_session_reset(&d1.session);
+	remappr_pair_dev_reset(&d1.pair);
+	remappr_pair_dev_reset(&d2.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* The fix: §5.9 "online" tracks radio liveness (failsafe), NOT the crypto
+ * session. A bonded node heard on its pipe reads online before it ever resumes
+ * (so the app can show + reach it); a node whose session is up but that has
+ * gone silent past the failsafe reads offline and never lies "secured". */
+ZTEST(dongle_hub, test_relay_online_tracks_liveness_not_session)
+{
+	struct remappr_hub hub;
+	struct sim_dev d1, d2;
+	struct remappr_hub_out out;
+	uint8_t resp[REMAPPR_DONGLE_NS_NODE_REC];
+
+	hub_init(&hub);
+
+	/* d1: bonded + heard on its pipe but NOT resumed. A raw (unsealed) input
+	 * frame is rejected for want of a session, yet it still arms failsafe
+	 * (§15: any rx is liveness) -> online, but not secured. */
+	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0021), REMAPPR_RP_OK);
+
+	uint8_t kbd[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_KBD_STATE, 0, kbd,
+				      sizeof(kbd), pkt, sizeof(pkt), NULL);
+
+	zassert_true(len > 0);
+	zassert_equal(remappr_hub_rx(&hub, p1, pkt, (size_t)len, 1U, 1000U, &out),
+		      REMAPPR_RP_EINVAL, "input before session is rejected");
+	zassert_false(hub.pipe[p1].session_up, "still no session");
+
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(resp[4] & 0x1, 0x1, "heard -> online despite no session");
+	zassert_equal(resp[4] & 0x4, 0x0, "no session -> not secured");
+
+	/* d2 on a second pipe: resume (session up + heard at now_us 0), then go
+	 * silent. A gap past the 100 ms HID failsafe is an all-keys-up flap, NOT
+	 * a disconnect — the roster keeps the node online (ordinary idle RF loss
+	 * opens such gaps ~1/s). Only silence past the roster horizon takes it
+	 * offline; session_up stays set by design throughout, but once liveness
+	 * lapses secured is masked off. */
+	uint8_t p2 = pair_device(&hub, &d2, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p2, 0x0022), REMAPPR_RP_OK);
+	resume_session(&hub, &d2, p2);
+	zassert_true(hub.pipe[p2].session_up, "session up after resume");
+
+	(void)remappr_hub_tick(&hub, REMAPPR_RADIO_FAILSAFE_US_DEFAULT, &out);
+	zassert_true(hub.pipe[p2].session_up, "session survives a failsafe flap");
+
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, 0x0022, resp,
+						      sizeof(resp)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(resp[4] & 0x1, 0x1, "HID flap is not a disconnect");
+	zassert_equal(resp[4] & 0x4, 0x4, "secured rides the flap out");
+
+	(void)remappr_hub_tick(&hub, REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT, &out);
+	zassert_true(hub.pipe[p2].session_up, "session still kept by design");
+
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, 0x0022, resp,
+						      sizeof(resp)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(resp[4] & 0x1, 0x0, "silent past roster horizon -> offline");
+	zassert_equal(resp[4] & 0x4, 0x0, "offline masks secured (no stale)");
+	zassert_equal(resp[4] & 0x2, 0x2, "still bonded");
+
+	remappr_session_reset(&d2.session);
+	remappr_pair_dev_reset(&d1.pair);
+	remappr_pair_dev_reset(&d2.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* P2: node telemetry (battery / hop / rssi) recorded by the radio glue is
+ * surfaced verbatim in the §5.9 node directory; bad/unbonded pipes are rejected. */
+ZTEST(dongle_hub, test_node_telemetry_setters)
+{
+	struct remappr_hub hub;
+	struct sim_dev d1;
+
+	hub_init(&hub);
+
+	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0011), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_node_set_battery(&hub, p1, 76), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_node_set_link(&hub, p1, 2, -55), REMAPPR_RP_OK);
+
+	uint8_t resp[REMAPPR_DONGLE_NS_NODE_REC];
+	int n = remappr_dongle_ns_list_nodes(&hub, resp, sizeof(resp));
+
+	zassert_equal(n, (int)REMAPPR_DONGLE_NS_NODE_REC, "one record");
+	zassert_equal(resp[5], 2, "hop_count surfaced");
+	zassert_equal((int8_t)resp[6], -55, "rssi surfaced");
+	zassert_equal(resp[13], 76, "battery surfaced");
+
+	/* Bad pipe / NULL hub rejected, leaving the directory untouched. */
+	zassert_equal(remappr_hub_node_set_battery(&hub, 0, 50),
+		      REMAPPR_RP_EINVAL, "pipe 0 invalid");
+	zassert_equal(remappr_hub_node_set_link(NULL, p1, 0, 0),
+		      REMAPPR_RP_EINVAL, "null hub");
+
+	remappr_pair_dev_reset(&d1.pair);
+	remappr_hub_reset(&hub);
+}
+
+ZTEST(dongle_hub, test_relay_route_decide)
+{
+	struct remappr_hub hub;
+	struct sim_dev dev;
+	struct remappr_dongle_route_out d;
+
+	hub_init(&hub);
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, pipe, 0x0007), REMAPPR_RP_OK);
+
+	uint8_t f[16];
+	size_t flen;
+
+	/* Non-0xE2 -> DROP. */
+	f[0] = 0x01;
+	zassert_equal(remappr_dongle_route_decide(&hub, f, 13, &d), REMAPPR_RP_OK);
+	zassert_equal(d.kind, REMAPPR_ROUTE_DROP);
+
+	/* DONGLE ns, target 0 -> LOCAL_NS. */
+	make_e2_frame(f, &flen, 0x07 /*DONGLE*/, 0x01, 0x0000);
+	zassert_equal(remappr_dongle_route_decide(&hub, f, flen, &d), REMAPPR_RP_OK);
+	zassert_equal(d.kind, REMAPPR_ROUTE_LOCAL_NS);
+	zassert_equal(d.ns, 0x07);
+
+	/* target 7 (known) -> RELAY to its pipe. */
+	make_e2_frame(f, &flen, 0x00, 0x05, 0x0007);
+	zassert_equal(remappr_dongle_route_decide(&hub, f, flen, &d), REMAPPR_RP_OK);
+	zassert_equal(d.kind, REMAPPR_ROUTE_RELAY);
+	zassert_equal(d.pipe, pipe);
+	zassert_equal(d.request_id, 0x05);
+	zassert_equal(d.target_node, 0x0007);
+
+	/* target 0x42 (unknown) -> NO_NODE. */
+	make_e2_frame(f, &flen, 0x00, 0x06, 0x0042);
+	zassert_equal(remappr_dongle_route_decide(&hub, f, flen, &d), REMAPPR_RP_OK);
+	zassert_equal(d.kind, REMAPPR_ROUTE_NO_NODE);
+
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* §7.2 dongle self-identification: the COMMON discovery records a host reads to
+ * recognize a dongle (proto_max 2, role = DONGLE) and size its transport. These
+ * are fixed records — no hub state — so the dongle answers them with an empty
+ * roster, which is exactly the "connect to an unpaired dongle" case. */
+ZTEST(dongle_hub, test_self_identification)
+{
+	uint8_t buf[64];
+
+	/* GET_DEVICE_INFO: 16-byte record, proto_max 2, fw echoed, no config. */
+	int n = remappr_dongle_self_device_info(0, 1, 0, buf, sizeof(buf));
+
+	zassert_equal(n, 16, "device-info is 16 bytes");
+	zassert_equal(buf[0] | (buf[1] << 8), 1, "proto_min 1");
+	zassert_equal(buf[2] | (buf[3] << 8), 2, "proto_max 2 (universal-capable)");
+	zassert_equal(buf[4] | (buf[5] << 8), 0, "no config schema");
+	zassert_equal(buf[6], 0, "fw_major echoed");
+	zassert_equal(buf[7], 1, "fw_minor echoed");
+	zassert_equal(buf[8], 0, "fw_patch echoed");
+	zassert_equal(buf[11], 0, "no active config");
+	zassert_equal((uint32_t)(buf[12] | (buf[13] << 8) | (buf[14] << 16) |
+				 (buf[15] << 24)),
+		      0U, "config_version 0");
+
+	/* GET_PERSONALITY_MAP: role = DONGLE is the byte the app branches on. */
+	n = remappr_dongle_self_personality(buf, sizeof(buf));
+	zassert_equal(n, 4 + 2 * 3 + 4, "hdr + 2 ns records + hw_caps");
+	zassert_equal(buf[0], REMAPPR_ROLE_DONGLE, "role = DONGLE");
+	zassert_equal(buf[1], REMAPPR_PERSONALITY_UNKNOWN, "personality unset");
+	zassert_equal(buf[2], 2, "proto_major 2");
+	zassert_equal(buf[3], 2, "ns_count: COMMON + DONGLE");
+	zassert_equal(buf[4], 0x00, "first ns = COMMON");
+	zassert_equal(buf[5] | (buf[6] << 8),
+		      (1 << 0x01) | (1 << 0x04) | (1 << 0x06),
+		      "COMMON mask: device-info/personality/limits");
+	zassert_equal(buf[7], 0x07, "second ns = DONGLE");
+	zassert_equal(buf[8] | (buf[9] << 8),
+		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
+			      (1 << 0x05),
+		      "DONGLE mask: list-nodes/get-node-info/open-pair/forget/clear-bonds");
+	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
+				 (buf[13] << 24)),
+		      0U, "hw_caps 0");
+
+	/* GET_LIMITS: transport figures; no config store. */
+	n = remappr_dongle_self_limits(buf, sizeof(buf));
+	zassert_equal(n, 12, "limits is 12 bytes");
+	zassert_equal(buf[0] | (buf[1] << 8), 48, "max_unsealed_chunk");
+	zassert_equal(buf[2] | (buf[3] << 8), 16, "max_sealed_chunk");
+	zassert_equal(buf[4] | (buf[5] << 8), 64, "transport_frame_cap");
+	zassert_equal(buf[6] | (buf[7] << 8), 16, "blob_align");
+	zassert_equal(buf[8] | (buf[9] << 8), 0, "no config store");
+	zassert_equal(buf[10], 16, "max_outstanding");
+	zassert_equal(buf[11], 1, "supports_fragmentation");
+
+	/* Short buffers are rejected (ENOSPC), never a partial record. */
+	zassert_true(remappr_dongle_self_device_info(0, 0, 0, buf, 15) < 0,
+		     "device-info needs 16");
+	zassert_true(remappr_dongle_self_personality(buf, 13) < 0,
+		     "personality needs 14");
+	zassert_true(remappr_dongle_self_limits(buf, 11) < 0, "limits needs 12");
+}
+
+/* ==========================================================================
+ * §6.4 relay control-session ownership (defense-in-depth owner guard)
+ * ========================================================================== */
+
+/* The relay's universal-frame handshake peek: AUTH_BEGIN/FINISH only, sealed
+ * forms (inner 0xE1) and short/garbled frames excluded. */
+ZTEST(dongle_hub, test_relay_frame_is_handshake)
+{
+	uint8_t f[13];
+	size_t flen;
+
+	make_e2_frame(f, &flen, 0x00, 0x11, 0x0007);
+	f[9] = REMAPPR_HUB_CMD_AUTH_BEGIN;
+	zassert_true(remappr_hub_frame_is_handshake(f, flen), "BEGIN is a handshake");
+	f[9] = REMAPPR_HUB_CMD_AUTH_FINISH;
+	zassert_true(remappr_hub_frame_is_handshake(f, flen), "FINISH is a handshake");
+
+	f[9] = 0x01; /* a normal verb */
+	zassert_false(remappr_hub_frame_is_handshake(f, flen), "non-handshake verb");
+	f[9] = 0xE1; /* sealed relay inner tag */
+	zassert_false(remappr_hub_frame_is_handshake(f, flen), "sealed is not a handshake");
+
+	f[9] = REMAPPR_HUB_CMD_AUTH_BEGIN;
+	f[1] = 0x09; /* wrong UCH version */
+	zassert_false(remappr_hub_frame_is_handshake(f, flen), "wrong UCH version");
+	f[1] = REMAPPR_HUB_UCH_VERSION;
+	f[0] = 0x00; /* not the universal tag */
+	zassert_false(remappr_hub_frame_is_handshake(f, flen), "not 0xE2");
+	f[0] = REMAPPR_HUB_UNIVERSAL_TAG;
+	zassert_false(remappr_hub_frame_is_handshake(f, 9), "too short to hold inner");
+	zassert_false(remappr_hub_frame_is_handshake(NULL, 13), "NULL");
+}
+
+/* Concurrent handshakes to DIFFERENT nodes never block each other (per-pipe). */
+ZTEST(dongle_hub, test_relay_owner_concurrent_different_nodes)
+{
+	struct remappr_hub hub;
+	const uint8_t a = REMAPPR_RADIO_PIPE_FIRST;       /* node A */
+	const uint8_t b = REMAPPR_RADIO_PIPE_FIRST + 1U;  /* node B */
+
+	hub_init(&hub);
+
+	/* USB owns node A. */
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_USB,
+							 true, 1000U));
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, true, 1000U);
+
+	/* A handshake (even from another origin) to node B is independent. */
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, b, REMAPPR_ORIGIN_BLE,
+							 true, 1000U),
+		      "different node must not be blocked");
+	remappr_hub_relay_owner_after(&hub, b, REMAPPR_ORIGIN_BLE, true, 1000U);
+
+	/* Each node keeps its own owner; neither dislodges the other. */
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_USB,
+							 true, 1100U));
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, b, REMAPPR_ORIGIN_BLE,
+							 true, 1100U));
+	remappr_hub_reset(&hub);
+}
+
+/* A second origin must NOT barge into a live session to the SAME node; the owner
+ * re-handshakes freely; a non-handshake is never blocked here. */
+ZTEST(dongle_hub, test_relay_owner_second_origin_same_node_blocked)
+{
+	struct remappr_hub hub;
+	const uint8_t a = REMAPPR_RADIO_PIPE_FIRST;
+
+	hub_init(&hub);
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, true, 1000U);
+
+	zassert_true(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_BLE,
+							true, 1100U),
+		     "second origin's handshake must be blocked");
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_USB,
+							 true, 1100U),
+		      "owner may re-handshake (rekey)");
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_BLE,
+							 false, 1100U),
+		      "a non-handshake frame is never blocked by the owner guard");
+	remappr_hub_reset(&hub);
+}
+
+/* An idle lease expires (TTL), after which a different origin may claim. */
+ZTEST(dongle_hub, test_relay_owner_lease_expires)
+{
+	struct remappr_hub hub;
+	const uint8_t a = REMAPPR_RADIO_PIPE_FIRST;
+
+	hub_init(&hub);
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, true, 1000U);
+
+	zassert_true(remappr_hub_relay_handshake_blocks(
+			     &hub, a, REMAPPR_ORIGIN_BLE, true,
+			     1000U + REMAPPR_HUB_CTRL_OWNER_TTL_MS - 1U),
+		     "lease still live just before TTL");
+	zassert_false(remappr_hub_relay_handshake_blocks(
+			      &hub, a, REMAPPR_ORIGIN_BLE, true,
+			      1000U + REMAPPR_HUB_CTRL_OWNER_TTL_MS),
+		      "lease expired at TTL -> a new origin may claim");
+	remappr_hub_reset(&hub);
+}
+
+/* The owner's own NON-handshake (sealed-verb) traffic refreshes the lease, so a
+ * long-running session never lapses mid-flight and a second origin cannot barge
+ * in across the gap (§I MEDIUM: refresh on every sealed verb from the owner, not
+ * just on the handshake that opened the session). */
+ZTEST(dongle_hub, test_relay_owner_sealed_verb_refreshes_lease)
+{
+	struct remappr_hub hub;
+	const uint8_t a = REMAPPR_RADIO_PIPE_FIRST;
+	const uint32_t t0 = 1000U;
+	const uint32_t ttl = REMAPPR_HUB_CTRL_OWNER_TTL_MS;
+
+	hub_init(&hub);
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, true, t0);
+
+	/* Just before the original deadline the owner forwards a sealed verb (NOT a
+	 * handshake); it must extend the lease a full TTL from that moment. */
+	remappr_hub_relay_owner_after(&hub, a, REMAPPR_ORIGIN_USB, false,
+				      t0 + ttl - 1U);
+
+	/* Past the ORIGINAL deadline, where the lease would have lapsed without the
+	 * refresh, a second origin is still blocked. */
+	zassert_true(remappr_hub_relay_handshake_blocks(&hub, a, REMAPPR_ORIGIN_BLE,
+							true, t0 + ttl + 1U),
+		     "owner's sealed verb must refresh the lease past the old TTL");
+
+	/* It still expires a full TTL after the LAST owner frame, not forever. */
+	zassert_true(remappr_hub_relay_handshake_blocks(
+			     &hub, a, REMAPPR_ORIGIN_BLE, true,
+			     (t0 + ttl - 1U) + ttl - 1U),
+		     "refreshed lease live just before the new TTL");
+	zassert_false(remappr_hub_relay_handshake_blocks(
+			      &hub, a, REMAPPR_ORIGIN_BLE, true,
+			      (t0 + ttl - 1U) + ttl),
+		      "refreshed lease expires a full TTL after the last owner verb");
+	remappr_hub_reset(&hub);
+}
+
+/* Tearing the pipe down (unbond) releases its relay owner. */
+ZTEST(dongle_hub, test_relay_owner_released_on_unbond)
+{
+	struct remappr_hub hub;
+	struct sim_dev dev;
+
+	hub_init(&hub);
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	remappr_hub_relay_owner_after(&hub, pipe, REMAPPR_ORIGIN_USB, true, 1000U);
+	zassert_true(remappr_hub_relay_handshake_blocks(&hub, pipe, REMAPPR_ORIGIN_BLE,
+							true, 1100U));
+
+	zassert_equal(remappr_hub_unbond(&hub, pipe), REMAPPR_RP_OK);
+	zassert_false(remappr_hub_relay_handshake_blocks(&hub, pipe, REMAPPR_ORIGIN_BLE,
+							 true, 1100U),
+		      "unbond must release the relay owner");
+
+	remappr_pair_dev_reset(&dev.pair);
 	remappr_hub_reset(&hub);
 }

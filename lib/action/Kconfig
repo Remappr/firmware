@@ -1,0 +1,18 @@
+# Remappr semantic action namespace + resolver (architecture plan §F, Phase F).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_ACTION
+	bool "Remappr semantic action namespace + resolver"
+	depends on REMAPPR
+	help
+	  Pure-C semantic action namespace (struct remappr_action: keyboard,
+	  consumer/media, pointer, system, output, lighting; reserved gamepad/
+	  audio ranges) plus the pure resolver remappr_action_resolve() that maps
+	  (personality, action) onto a concrete output descriptor. The kinds MAP
+	  onto the frozen HID/mouse/connectivity/lighting outputs without collapsing
+	  them. Zero kernel dependency (native_sim unit-tested). This builds only the
+	  pure layer; the Zephyr output adapter that registers as the behavior-engine
+	  callbacks and drives the real transports is the separate
+	  CONFIG_REMAPPR_PERSONALITY_ADAPTER in subsys/remappr/personality. The
+	  existing direct keymap path stays the default until the adapter proves
+	  parity, so enabling this alone changes no runtime behavior.

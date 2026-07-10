@@ -1,0 +1,40 @@
+# Static Partition Manager layout for the nRF52840 Dongle.
+#
+# WHY THIS EXISTS: the dongle build pulls in the nRF Connect SDK Partition
+# Manager (the bare nRF52840 DK build does not). PM's *dynamic* layout places
+# `settings_storage` at 0xfe000-0x100000 — the very top of flash, which is
+# where the factory Open DFU Bootloader keeps its MBR-parameter page (0xfe000)
+# and bootloader-settings page (0xff000). Those pages are bootloader-protected,
+# so the NVS mount-time erase/write stalls NVMC forever and bring-up hangs in
+# settings_subsys_init() (HIL: LED bisect froze at the bonds stage, heartbeat
+# dead). A devicetree storage_partition override does NOT help because PM owns
+# the flash layout, not the DT.
+#
+# FIX: pin settings_storage into plain application flash, far below the
+# bootloader, and reserve the whole top region so PM never touches it. The app
+# image is ~121 KB (loads at 0x1000); leaving the gap 0x1000-0x80000 (508 KB)
+# for the dynamically placed `app` partition is ample. PM requires exactly one
+# gap for dynamic partitions, hence the explicit top reservation.
+
+nrf5_mbr:
+  address: 0x0
+  end_address: 0x1000
+  region: flash_primary
+  size: 0x1000
+
+# (gap 0x1000-0x80000 — PM places the dynamic `app` partition here)
+
+settings_storage:
+  address: 0x80000
+  end_address: 0x82000
+  region: flash_primary
+  size: 0x2000
+
+# Reserve everything above settings, including the factory bootloader region
+# (~0xe0000-0x100000) and its protected MBR-param / settings pages, so PM keeps
+# clear of it.
+bootloader_reserved:
+  address: 0x82000
+  end_address: 0x100000
+  region: flash_primary
+  size: 0x7e000

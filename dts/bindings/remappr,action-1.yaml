@@ -1,0 +1,18 @@
+# One-parameter keymap-dsl action token (e.g. &key K, &momentary L,
+# &stickymod MODS, &system ACT, &leader MS). keymap-dsl §5.2.
+# SPDX-License-Identifier: Apache-2.0
+
+description: A keymap-dsl action with one parameter (param0).
+
+compatible: "remappr,action-1"
+
+include: remappr,action-base.yaml
+
+properties:
+  "#action-cells":
+    type: int
+    const: 1
+    required: true
+
+action-cells:
+  - param0

@@ -1,0 +1,28 @@
+# Type-string composite action (keymap-dsl §5.2-D): type a literal on press.
+# Lowers to a macro (BH_MACRO) — the firmware expands `text` into per-glyph TAP
+# steps (with a Shift PRESS/RELEASE around shifted glyphs) at boot.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Types `text` as a sequence of keystrokes when the key is pressed. Referenced
+  bare from a layer's `actions` (&type_name); set bh-type = <RBH_MACRO>. Only
+  printable ASCII is mapped; unmappable glyphs are skipped. Example:
+    type_hi: type_hi {
+        compatible = "remappr,type";
+        bh-type = <RBH_MACRO>;
+        text = "hi there";
+    };
+
+compatible: "remappr,type"
+
+include: remappr,action-base.yaml
+
+properties:
+  "#action-cells":
+    type: int
+    const: 0
+    required: true
+  text:
+    type: string
+    required: true
+    description: The literal string to type (printable ASCII).

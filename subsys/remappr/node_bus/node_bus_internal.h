@@ -1,0 +1,197 @@
+/*
+ * Remappr node-bus subsystem — INTERNAL shared declarations (not a public API).
+ *
+ * The node_bus glue is split across translation units for navigability: node_bus.c
+ * is the core (port table + all file-scope state, small helpers, TX path, join
+ * action dispatch, time-sync send, presence/liveness, the async-UART callback,
+ * the service thread and the public API + init); node_bus_election.c owns the §6
+ * election control-plane; node_bus_config_sync.c owns the §19 config-replication
+ * exchange; node_bus_rx.c owns the ingress packet pipeline (input + CONTROL
+ * dispatch + §12 short-id routing + COBS deframing).
+ *
+ * Unlike the radio_link/dongle_hub splits, node_bus keeps mutable state in
+ * file-scope statics rather than a caller-owned struct, so the few data and
+ * helpers that cross the TU boundaries lose their `static` and are declared here.
+ * All such state stays DEFINED in exactly one owning TU (node_bus.c core) and is
+ * reached from the other TUs through these externs — never duplicated. The names
+ * are already `nb_`-prefixed, so nothing leaks a generic symbol into the global
+ * namespace. Module-private helpers stay `static` in their own TU.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_NODE_BUS_INTERNAL_H_
+#define REMAPPR_NODE_BUS_INTERNAL_H_
+
+#include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/sys/ring_buffer.h>
+
+#include <remappr/node_bus.h>
+#include <remappr/node_proto.h>
+#include <remappr/node_election.h>
+#include <remappr/node_timesync.h>
+#include <remappr/config_sync.h>
+
+/* ---- shared compile-time topology ---------------------------------------- */
+#define NB_PORT_COUNT     DT_NUM_INST_STATUS_OKAY(remappr_node_bus_port)
+#define NB_RX_CHUNK       64
+#define NB_RX_RING_BYTES  256
+#define NB_PRESSED_MAX    16
+
+#define NB_IS_MAIN        IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN)
+#define NB_MY_NODE_ID     ((uint16_t)CONFIG_REMAPPR_NODE_BUS_NODE_ID)
+
+/* Static M4 topology role (election is M5). */
+enum nb_direction {
+	NB_DOWNSTREAM = 0, /* faces children — this node parents them (join + serve) */
+	NB_UPSTREAM,       /* faces the parent / main — this node joins as a child */
+};
+
+/* Child-side join progress (the main side is modeled by struct remappr_join). */
+enum nb_child_state {
+	NB_CHILD_IDLE = 0,
+	NB_CHILD_HELLO_SENT, /* replied to the main's HELLO */
+	NB_CHILD_ASSIGNED,   /* received our short-ID */
+	NB_CHILD_READY,      /* time-synced (§23) — operational */
+};
+
+/* A pressed key whose source is reachable through a port, tracked so departure
+ * can synthesize releases (rule 21). */
+struct nb_pressed {
+	uint8_t  src;
+	uint16_t input_id;
+};
+
+struct nb_port {
+	/* --- devicetree-fixed --- */
+	const struct device  *uart;
+	struct gpio_dt_spec    detect; /* .port == NULL when absent */
+	enum nb_direction      dir;
+	const char            *name;
+	uint16_t               assign_short_id;
+
+	/* --- async RX --- */
+	uint8_t  rx_buf[2][NB_RX_CHUNK];
+	uint8_t  rx_next;
+	struct ring_buf rx_rb;
+	uint8_t  rx_rb_data[NB_RX_RING_BYTES];
+	uint8_t  rx_acc[REMAPPR_CTRL_FRAME_MAX];
+	size_t   rx_len;
+	bool     rx_ovf;
+
+	/* --- TX --- */
+	struct remappr_tx_slot tx_slots[CONFIG_REMAPPR_NODE_BUS_TX_DEPTH];
+	struct remappr_tx_queue txq;
+	uint8_t  tx_active[REMAPPR_TX_SLOT_SIZE];
+	volatile bool tx_busy;
+
+	/* --- join / liveness --- */
+	struct remappr_join        join;     /* main side */
+	struct remappr_join_config join_cfg;
+	enum nb_child_state        child;    /* child side */
+	uint16_t  my_short_id;               /* assigned to us by the main */
+
+	/* --- multi-hop short-ID allocation (§12): a relay defers a downstream
+	 * child's join until the main grants a globally-unique short-id. --- */
+	struct remappr_hello pending_hello;  /* the child's HELLO, held until granted */
+	bool      awaiting_id;               /* a ROUTE_UPDATE request is outstanding */
+
+	/* --- time-sync (§23): child measures its offset to the parent --- */
+	struct remappr_timesync ts;          /* child clock-sync filter/state */
+	uint32_t  sync_t1;                   /* child: outstanding SYNC_REQ tx stamp */
+	bool      sync_pending;              /* child: a SYNC_REQ is awaiting its RESP */
+	bool      detect_virt;               /* virtual DETECT level (no GPIO) */
+	bool      detect_last;               /* debounced level last seen */
+	bool      ready;
+	uint32_t  last_rx_ms;
+	uint32_t  last_hb_ms;
+
+	/* --- rule-21 pressed-key tracker --- */
+	struct nb_pressed pressed[NB_PRESSED_MAX];
+	uint8_t  pressed_count;
+};
+
+/* The devicetree port table + the upstream-port index (defined in node_bus.c). */
+extern struct nb_port nb_ports[];
+extern int nb_upstream;
+
+/* ---- core helpers shared with the split TUs (defined in node_bus.c) ------- */
+void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
+		     const uint8_t *payload, uint16_t len);
+void nb_synthesize_releases(struct nb_port *p);
+bool nb_detect_level(struct nb_port *p);
+
+/* TX path + join action dispatch + input delivery, reached from node_bus_rx.c. */
+void nb_deliver(const struct remappr_input_event *ev);
+void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
+void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
+		enum remappr_tx_class cls);
+void nb_send_hello(struct nb_port *p);
+void nb_send_sync_req(struct nb_port *p);
+void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2);
+uint16_t nb_alloc_short_id(void);
+void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
+void nb_dispatch_control(const struct remappr_ctrl_header *h,
+			 const uint8_t *payload);
+
+/* The ingress pipeline entry point (node_bus_rx.c), drained by the core thread. */
+void nb_drain_rx(struct nb_port *p, uint32_t now);
+
+/* ---- §6 election control-plane (node_bus_election.c) ---------------------- */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* Election FSM state lives in the core TU; the control-plane reaches it here. */
+extern struct remappr_election        nb_elect;
+extern struct remappr_election_config nb_elect_cfg;
+extern bool                           nb_elect_link_seen;
+
+void nb_handle_election(struct remappr_ctrl_header *h, const uint8_t *payload,
+		       uint32_t now);
+void nb_service_election(uint32_t now);
+#endif
+
+/* ---- §19 config replication (node_bus_config_sync.c) --------------------- */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+#include <remappr/config_store.h>
+
+#define NB_CFG_MAX  CONFIG_REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
+
+/* The config identity (version, crc) + dual-slot store + puller reassembly buffer
+ * + receiver + in-progress flag live in the core TU; the §19 exchange reaches
+ * them here. The RAM slots, scratch and flash backend stay private to the core. */
+extern uint8_t nb_cfg_reasm[NB_CFG_MAX];
+extern struct remappr_config_store nb_store;
+extern struct remappr_cfgsync_rx   nb_rx;
+extern bool     nb_pulling;
+extern uint32_t nb_cfg_version;
+extern uint32_t nb_cfg_crc;
+
+void nb_cfg_refresh_ident(void);
+void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload, uint16_t len);
+void nb_cfg_on_parent_ident(struct nb_port *p, uint32_t version, uint32_t crc);
+void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload, uint16_t len);
+#endif
+
+/* ---- shared static-inline helpers ---------------------------------------- */
+
+/* Free-running ~1 MHz (microsecond) timestamp for the PTP exchange (§23 — the
+ * sync clock is the HF cycle counter, never the millisecond uptime). Wrap-safe
+ * u32; on STM32 a dedicated 1 MHz timer/sync-pin replaces this (M4-on-hardware). */
+static inline uint32_t nb_ts_now(void)
+{
+	return k_cyc_to_us_near32(k_cycle_get_32());
+}
+
+/* The runtime input-consuming role: the live election outcome when election is
+ * enabled, else the static Kconfig pin. */
+static inline bool nb_role_is_main(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	return (remappr_election_role(&nb_elect) & REMAPPR_ROLE_CLUSTER_MAIN) != 0;
+#else
+	return NB_IS_MAIN;
+#endif
+}
+
+#endif /* REMAPPR_NODE_BUS_INTERNAL_H_ */

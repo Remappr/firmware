@@ -1,0 +1,218 @@
+/*
+ * Remappr GPIO keyboard matrix driver with a runtime diode-direction.
+ *
+ * A polled direct-drive GPIO matrix. The board lists its LOGICAL row-gpios and
+ * col-gpios plus a `diode-direction` (col2row | row2col); this driver decides at
+ * runtime which group to drive (strobe outputs) and which to sense (inputs), and
+ * always reports events in LOGICAL (row, col) coordinates. So the child
+ * input-keymap is authored once in natural row/col order and a board flips scan
+ * direction with one property — no keymap transpose, no preprocessor branches.
+ * This is the ZMK `diode-direction` authoring model on top of Zephyr's input
+ * subsystem (events feed a standard `input-keymap` child, exactly like the stock
+ * gpio-kbd-matrix driver).
+ *
+ * Polling-only by design: it avoids the GPIO interrupt path entirely, so it works
+ * on SoCs whose EXTI lines are shared by pin index across ports (e.g. STM32U5,
+ * where matrix row interrupts would collide with other peripherals).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define DT_DRV_COMPAT remappr_kbd_matrix
+
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/input/input.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
+
+#include <zephyr/logging/log.h>
+LOG_MODULE_REGISTER(remappr_kbd_matrix, CONFIG_INPUT_LOG_LEVEL);
+
+struct rkm_config {
+	const struct gpio_dt_spec *rows; /* logical row gpios */
+	const struct gpio_dt_spec *cols; /* logical col gpios */
+	uint8_t num_rows;
+	uint8_t num_cols;
+	bool row2col;            /* true: drive rows, sense cols; false: col2row */
+	uint16_t poll_period_ms;
+	uint16_t settle_us;
+	uint16_t debounce_press_ms;
+	uint16_t debounce_release_ms;
+};
+
+struct rkm_data {
+	const struct device *dev;
+	struct k_work_delayable work;
+	uint8_t *deb;     /* per-slot debounce counter, len num_rows*num_cols   */
+	bool    *pressed; /* per-slot settled state, len num_rows*num_cols      */
+	uint8_t press_ticks;
+	uint8_t release_ticks;
+};
+
+/* Drive group = the strobed outputs; sense group = the read inputs. */
+static inline const struct gpio_dt_spec *rkm_drive(const struct rkm_config *cfg)
+{
+	return cfg->row2col ? cfg->rows : cfg->cols;
+}
+static inline const struct gpio_dt_spec *rkm_sense(const struct rkm_config *cfg)
+{
+	return cfg->row2col ? cfg->cols : cfg->rows;
+}
+static inline uint8_t rkm_num_drive(const struct rkm_config *cfg)
+{
+	return cfg->row2col ? cfg->num_rows : cfg->num_cols;
+}
+static inline uint8_t rkm_num_sense(const struct rkm_config *cfg)
+{
+	return cfg->row2col ? cfg->num_cols : cfg->num_rows;
+}
+
+/* Fold a (drive index, sense index) pair into the LOGICAL (row, col) slot. In
+ * row2col the driven line is the row and the sensed line is the col; in col2row
+ * it is the reverse. This is the normalization that lets the keymap stay natural
+ * regardless of scan direction. */
+static inline uint16_t rkm_slot(const struct rkm_config *cfg, uint8_t drive_idx,
+				uint8_t sense_idx)
+{
+	uint8_t row = cfg->row2col ? drive_idx : sense_idx;
+	uint8_t col = cfg->row2col ? sense_idx : drive_idx;
+
+	return (uint16_t)row * cfg->num_cols + col;
+}
+
+static void rkm_report(const struct device *dev, uint8_t row, uint8_t col,
+		       bool pressed)
+{
+	input_report_abs(dev, INPUT_ABS_X, col, false, K_FOREVER);
+	input_report_abs(dev, INPUT_ABS_Y, row, false, K_FOREVER);
+	input_report_key(dev, INPUT_BTN_TOUCH, pressed, true, K_FOREVER);
+}
+
+static void rkm_scan(const struct device *dev)
+{
+	const struct rkm_config *cfg = dev->config;
+	struct rkm_data *data = dev->data;
+	const struct gpio_dt_spec *drive = rkm_drive(cfg);
+	const struct gpio_dt_spec *sense = rkm_sense(cfg);
+	uint8_t n_drive = rkm_num_drive(cfg);
+	uint8_t n_sense = rkm_num_sense(cfg);
+
+	for (uint8_t o = 0; o < n_drive; o++) {
+		gpio_pin_set_dt(&drive[o], 1); /* strobe active (logical) */
+		if (cfg->settle_us) {
+			k_busy_wait(cfg->settle_us);
+		}
+
+		for (uint8_t i = 0; i < n_sense; i++) {
+			bool active = gpio_pin_get_dt(&sense[i]) > 0;
+			uint16_t slot = rkm_slot(cfg, o, i);
+
+			if (active == data->pressed[slot]) {
+				data->deb[slot] = 0; /* stable, reset counter */
+				continue;
+			}
+
+			/* Changing: count stable opposite-state reads. */
+			uint8_t need = active ? data->press_ticks
+					      : data->release_ticks;
+
+			if (++data->deb[slot] < need) {
+				continue;
+			}
+
+			data->deb[slot] = 0;
+			data->pressed[slot] = active;
+			rkm_report(dev, cfg->row2col ? o : i,
+				   cfg->row2col ? i : o, active);
+		}
+
+		gpio_pin_set_dt(&drive[o], 0); /* strobe inactive */
+	}
+}
+
+static void rkm_work_handler(struct k_work *work)
+{
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct rkm_data *data = CONTAINER_OF(dwork, struct rkm_data, work);
+	const struct rkm_config *cfg = data->dev->config;
+
+	rkm_scan(data->dev);
+	k_work_reschedule(&data->work, K_MSEC(cfg->poll_period_ms));
+}
+
+static int rkm_init(const struct device *dev)
+{
+	const struct rkm_config *cfg = dev->config;
+	struct rkm_data *data = dev->data;
+	const struct gpio_dt_spec *drive = rkm_drive(cfg);
+	const struct gpio_dt_spec *sense = rkm_sense(cfg);
+	int err;
+
+	data->dev = dev;
+	data->press_ticks = MAX(1, DIV_ROUND_UP(cfg->debounce_press_ms,
+						MAX(1, cfg->poll_period_ms)));
+	data->release_ticks = MAX(1, DIV_ROUND_UP(cfg->debounce_release_ms,
+						  MAX(1, cfg->poll_period_ms)));
+
+	for (uint8_t i = 0; i < rkm_num_drive(cfg); i++) {
+		if (!gpio_is_ready_dt(&drive[i])) {
+			LOG_ERR("drive gpio %u not ready", i);
+			return -ENODEV;
+		}
+		err = gpio_pin_configure_dt(&drive[i], GPIO_OUTPUT_INACTIVE);
+		if (err) {
+			LOG_ERR("drive gpio %u config: %d", i, err);
+			return err;
+		}
+	}
+	for (uint8_t i = 0; i < rkm_num_sense(cfg); i++) {
+		if (!gpio_is_ready_dt(&sense[i])) {
+			LOG_ERR("sense gpio %u not ready", i);
+			return -ENODEV;
+		}
+		err = gpio_pin_configure_dt(&sense[i], GPIO_INPUT);
+		if (err) {
+			LOG_ERR("sense gpio %u config: %d", i, err);
+			return err;
+		}
+	}
+
+	k_work_init_delayable(&data->work, rkm_work_handler);
+	return k_work_reschedule(&data->work, K_MSEC(cfg->poll_period_ms)) < 0
+		       ? -EIO
+		       : 0;
+}
+
+#define RKM_GPIO(node_id, prop, idx) GPIO_DT_SPEC_GET_BY_IDX(node_id, prop, idx),
+
+#define RKM_INIT(n)                                                            \
+	static const struct gpio_dt_spec rkm_rows_##n[] = {                    \
+		DT_INST_FOREACH_PROP_ELEM(n, row_gpios, RKM_GPIO)};            \
+	static const struct gpio_dt_spec rkm_cols_##n[] = {                    \
+		DT_INST_FOREACH_PROP_ELEM(n, col_gpios, RKM_GPIO)};            \
+	static uint8_t rkm_deb_##n[DT_INST_PROP_LEN(n, row_gpios) *            \
+				   DT_INST_PROP_LEN(n, col_gpios)];           \
+	static bool rkm_state_##n[DT_INST_PROP_LEN(n, row_gpios) *             \
+				  DT_INST_PROP_LEN(n, col_gpios)];            \
+	static struct rkm_data rkm_data_##n = {                               \
+		.deb = rkm_deb_##n,                                            \
+		.pressed = rkm_state_##n,                                      \
+	};                                                                    \
+	static const struct rkm_config rkm_config_##n = {                     \
+		.rows = rkm_rows_##n,                                          \
+		.cols = rkm_cols_##n,                                          \
+		.num_rows = DT_INST_PROP_LEN(n, row_gpios),                    \
+		.num_cols = DT_INST_PROP_LEN(n, col_gpios),                    \
+		.row2col = DT_INST_ENUM_IDX(n, diode_direction) == 1,         \
+		.poll_period_ms = DT_INST_PROP(n, poll_period_ms),            \
+		.settle_us = DT_INST_PROP(n, settle_time_us),                 \
+		.debounce_press_ms = DT_INST_PROP(n, debounce_press_ms),      \
+		.debounce_release_ms = DT_INST_PROP(n, debounce_release_ms),  \
+	};                                                                    \
+	DEVICE_DT_INST_DEFINE(n, rkm_init, NULL, &rkm_data_##n,               \
+			      &rkm_config_##n, POST_KERNEL,                   \
+			      CONFIG_INPUT_INIT_PRIORITY, NULL);
+
+DT_INST_FOREACH_STATUS_OKAY(RKM_INIT)

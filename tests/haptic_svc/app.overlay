@@ -3,7 +3,7 @@
  * node-bus port. The test plays a peer node — injecting HAPTIC_TRIGGER frames as
  * RX and reading the firmware's flooded TX. No `remappr,haptic` actuator is
  * present, so the service runs envelope-only (amplitude still sampled, PWM push
- * skipped); the PWM math is exercised by lib/haptic's own tests.
+ * skipped); the PWM math is exercised by lib/ui/feedback/haptic's own tests.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

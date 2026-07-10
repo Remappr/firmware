@@ -21,14 +21,22 @@
 
 #include "dongle.h"
 #include "bonds.h"
-#include "radio.h"
+#include "led.h"
 #include "usb.h"
+
+#include <remappr/radio_phy.h>
 
 #include <string.h>
 
 #include <remappr/dongle_hub.h>
 #include <remappr/radio_proto.h>
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#include <remappr/control_usb.h>  /* host control transport (execute_actions reply leg) */
+#endif
 
+#include "dongle_internal.h"
+
+#include <zephyr/devicetree.h>
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
@@ -89,13 +97,16 @@ INPUT_CALLBACK_DEFINE(NULL, button_cb, NULL);
 
 struct tx_frame {
 	uint8_t len;
-	uint8_t data[REMAPPR_RADIO_PAIR_MAX + REMAPPR_RADIO_HDR_LEN];
+	/* Sized for the largest downlink: a sealed CTRL relay frame is
+	 * REMAPPR_RADIO_PKT_MAX (HDR + CTRL_MAX + MIC_CTRL); pairing/session
+	 * handshake frames are smaller and unaffected. */
+	uint8_t data[REMAPPR_RADIO_PKT_MAX];
 };
 
 static struct tx_frame tx_queue[TX_QUEUE_DEPTH];
 static uint8_t tx_queue_count;
 
-static void tx_queue_push(const uint8_t *data, uint8_t len)
+void tx_queue_push(const uint8_t *data, uint8_t len)
 {
 	if (tx_queue_count >= TX_QUEUE_DEPTH || len > sizeof(tx_queue[0].data)) {
 		LOG_WRN("Downlink queue full, frame dropped");
@@ -106,15 +117,55 @@ static void tx_queue_push(const uint8_t *data, uint8_t len)
 	tx_queue_count++;
 }
 
+/* ---- reliable §6 control-relay downlink queue ------------------------------- *
+ * Node-addressed control frames go out ACK'd (window_tx_uni) so a lost downlink
+ * is HW-retransmitted by ESB instead of being dropped like the broadcast beacon
+ * path. Kept separate from tx_queue: the beacon/pairing frames must stay no-ACK
+ * broadcasts, while these are unicast to a bonded pipe. */
+/* Windows a lost downlink is retried across before giving up (the host still
+ * has its own read retry beyond this). Each retry lands in a later beacon window
+ * — a different TDMA phase — so a node that was deaf (mid-uplink) this window is
+ * very likely reachable next window, where ESB's intra-window ARC alone was not
+ * enough. ~5 windows x 32 ms hop dwell stays well inside a host read timeout. */
+#define CTRL_DL_MAX_TRIES 5
+
+struct ctrl_dl_frame {
+	uint8_t pipe;
+	uint8_t len;
+	uint8_t tries;
+	uint8_t data[REMAPPR_RADIO_PKT_MAX];
+};
+
+static struct ctrl_dl_frame ctrl_dl_queue[TX_QUEUE_DEPTH];
+static uint8_t ctrl_dl_count;
+
+void ctrl_dl_push(uint8_t pipe, const uint8_t *data, uint8_t len)
+{
+	if (ctrl_dl_count >= TX_QUEUE_DEPTH ||
+	    len > sizeof(ctrl_dl_queue[0].data)) {
+		LOG_WRN("Control downlink queue full, frame dropped");
+		return;
+	}
+	ctrl_dl_queue[ctrl_dl_count].pipe = pipe;
+	ctrl_dl_queue[ctrl_dl_count].len = len;
+	ctrl_dl_queue[ctrl_dl_count].tries = 0;
+	memcpy(ctrl_dl_queue[ctrl_dl_count].data, data, len);
+	ctrl_dl_count++;
+}
+
 /* ---- hub + schedule state ----------------------------------------------------- */
 
-/* §15 default grid at the 2 Mbps tier: same 32 ticks, tick_us = 250 (4 kHz
- * cap) -> 8 ms beacon period. */
+/* §15 2 Mbps-tier grid, read from the shared CONFIG_REMAPPR_RADIO_TDMA_* knobs
+ * (lib/radio_proto/Kconfig) so it CANNOT drift from the device grid in
+ * radio_link.c — both ends read the same symbols. Defaults: 32 ticks x 250 us
+ * (4 kHz tick cap) -> 8 ms beacon period; kbd_every=4 = a 1 kHz keyboard slot
+ * (the dongle's Full-Speed USB polls at 1 kHz). The always-on PRX receives
+ * input in any slot, but identical grids preserve the shared §15 schedule. */
 static const struct remappr_tdma_config tdma_grid = {
-	.tick_us = 250,
-	.ticks = 32,
-	.kbd_every = 8,
-	.kbd_phase = 6,
+	.tick_us = CONFIG_REMAPPR_RADIO_TDMA_TICK_US,
+	.ticks = CONFIG_REMAPPR_RADIO_TDMA_TICKS,
+	.kbd_every = CONFIG_REMAPPR_RADIO_TDMA_KBD_EVERY,
+	.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
 };
 
 /*
@@ -122,16 +173,33 @@ static const struct remappr_tdma_config tdma_grid = {
  * channels spread across the band, interleaved so the initial 8-entry map
  * (the first 8) already spans it. remappr_chanmap swaps the bad ones out
  * at runtime either way.
+ *
+ * Config-driven per the universal-config mandate: the seed comes from the
+ * board's `remappr,radio-config` devicetree node (channel-seed). The literal
+ * fallback applies only to builds without that node (e.g. the native_sim CI
+ * smoke), and reproduces the historical seed byte-for-byte.
  */
+#define DONGLE_RADIO_NODE DT_NODELABEL(remappr_radio)
+#if DT_NODE_HAS_PROP(DONGLE_RADIO_NODE, channel_seed)
+static const uint8_t allowed_channels[] = DT_PROP(DONGLE_RADIO_NODE, channel_seed);
+#else
 static const uint8_t allowed_channels[] = {
-	4, 30, 54, 78, 8, 34, 58, 82,
-	12, 38, 62, 86, 16, 42, 66, 90,
+	/* active map (first 8, diverse spread); replacement pool (last 8,
+	 * clear Wi-Fi guard bands first). Mirrors the board overlays. */
+	2, 15, 24, 40, 50, 62, 74, 79,
+	25, 49, 76, 80, 34, 58, 12, 68,
 };
+#endif
 
-#define PAIR_WINDOW_MS 30000 /* §17 button-press TOFU window */
+#define PAIR_WINDOW_MS CONFIG_REMAPPR_DONGLE_PAIR_WINDOW_MS /* §17 button-press TOFU window */
 
-static struct remappr_hub hub; /* zero-initialized per radio_crypto.h rule */
+/* Owned here (the loop); shared with dongle_relay.c via dongle_internal.h. */
+struct remappr_hub hub; /* zero-initialized per radio_crypto.h rule */
 static uint64_t epoch_base_us;
+/* Current §16 dwell channel (set as beacon_window retunes). Read in the same
+ * single-threaded loop by handle_event to attribute a clean RX to its channel
+ * for the hop-map PER window — single byte, so no locking. */
+static uint8_t cur_rx_channel;
 static bool pair_open;
 static uint64_t pair_deadline_us;
 
@@ -149,22 +217,50 @@ static void submit_warn(const char *what, int err)
 	}
 }
 
-static void pair_window_set(bool open)
+/* Open/close the §17 pairing/TOFU window and reflect it on the LED + deadline.
+ * Single owner of the pair-window state (pair_open / pair_deadline_us), driven by
+ * the physical button (EVT_PAIR_BUTTON), the auto-close timeout, the bench
+ * auto-rearm, AND the remote DONGLE-ns OPEN_PAIR_WINDOW verb (dongle_relay.c) —
+ * hence non-static. @return the reserved pipe (>=0) on a successful open,
+ * REMAPPR_RP_OK on close, or a negative RP code when open is refused (all 7
+ * pipes bonded, §15). */
+int dongle_pair_window_set(bool open)
 {
 	int ret = remappr_hub_pair_window(&hub, open);
 
 	if (open) {
 		if (ret < 0) {
 			LOG_WRN("Pairing window refused (%d)", ret);
-			return;
+			return ret;
 		}
 		pair_open = true;
 		pair_deadline_us = now_us64() + (uint64_t)PAIR_WINDOW_MS * 1000U;
+		remappr_dongle_led_pairing(true);
 		LOG_INF("Pairing window open (pipe %d reserved)", ret);
-	} else {
-		pair_open = false;
-		LOG_INF("Pairing window closed");
+		return ret;
 	}
+	pair_open = false;
+	remappr_dongle_led_pairing(false);
+	LOG_INF("Pairing window closed");
+	return REMAPPR_RP_OK;
+}
+
+/*
+ * Bench/HIL affordance (CONFIG_REMAPPR_DONGLE_AUTO_PAIR, default n): a headless
+ * J-Link rig has no pair button wired, so re-open the §17 pairing/TOFU window
+ * whenever policy closed it. Invoked ONLY at the close transitions (boot, 30 s
+ * timeout, post-bond) — never per beacon — so it issues exactly one re-arm per
+ * close and does not spam once all pipes are bonded (the window returns
+ * -EINVAL and stays closed). Compiles to nothing in production, leaving the
+ * window strictly button-gated (EVT_PAIR_BUTTON).
+ */
+static void auto_pair_rearm(void)
+{
+#if defined(CONFIG_REMAPPR_DONGLE_AUTO_PAIR)
+	if (!pair_open) {
+		dongle_pair_window_set(true);
+	}
+#endif
 }
 
 static void execute_actions(int actions, const struct remappr_hub_out *out)
@@ -194,22 +290,55 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 		if (err) {
 			LOG_ERR("Bond store failed (%d)", err);
 		} else {
+			remappr_dongle_led_bonded();
 			LOG_INF("Device type %u bonded on pipe %u",
 				out->bond->device_type, out->bond->pipe);
 		}
 		/* One pairing per button press (§17). */
-		pair_window_set(false);
+		dongle_pair_window_set(false);
+		auto_pair_rearm();
 	}
 	if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
-		/* §18 control bridge is a later milestone. */
-		LOG_INF("Control fragment (%u B) from pipe %u dropped — no bridge yet",
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+		/* RUCP §6 reply leg: a node answered a relayed request. Match it to
+		 * a pending entry (keyed on the pipe's short-id + the cleartext UCH
+		 * request_id) and forward the verbatim 0xE2 frame to the host. An
+		 * unsolicited/late reply has no pending entry and is dropped. */
+		uint8_t origin = REMAPPR_ORIGIN_USB;
+
+		if (remappr_hub_match_reply(&hub, out->ctrl, out->ctrl_len,
+					    out->ctrl_pipe, &origin) == REMAPPR_RP_OK) {
+			(void)remappr_control_usb_send(out->ctrl, out->ctrl_len);
+		} else {
+			LOG_DBG("Unsolicited control reply (%u B) from pipe %u dropped",
+				out->ctrl_len, out->ctrl_pipe);
+		}
+#else
+		LOG_INF("Control fragment (%u B) from pipe %u dropped — no host transport",
 			out->ctrl_len, out->ctrl_pipe);
+#endif
 	}
 	if (actions & REMAPPR_HUB_ACT_LINK_DROP) {
 		LOG_WRN("Link dropped on pipe %u (MIC-failure limit)",
 			out->drop_pipe);
 	}
 }
+
+/* LD1 link indicator: solid while any bonded node is radio-LIVE (§15 failsafe),
+ * blinking otherwise. Reads liveness, NOT session_up — the latter is deliberately
+ * kept across a failsafe flap (see hub_teardown_pipe_session) so it would leave
+ * the LED solid after a node goes silent/off. failsafe.roster matches the §5.9
+ * directory's "online" bit (the connectivity horizon, not the ~100 ms HID
+ * all-keys-up mask that flaps on ordinary RF loss), so the LED reflects
+ * reality without flicker. Cheap to recompute each beacon. */
+static void update_link_led(void)
+{
+	remappr_dongle_led_link(hub.failsafe.roster != 0U);
+}
+
+/* The RUCP §6 control relay (host_send_reply / serve_dongle_ns / relay_to_node
+ * / host_control_in / host_control_poll / expire_pending) lives in
+ * dongle_relay.c — CONFIG_REMAPPR_CONTROL_USB. */
 
 /* ---- beacon window ------------------------------------------------------------- */
 
@@ -219,8 +348,6 @@ static void beacon_window(uint64_t now)
 	uint8_t beacon[REMAPPR_RADIO_BEACON_WIRE_MAX];
 	uint64_t epoch64 = now - epoch_base_us;
 	uint32_t period_us = remappr_tdma_period_us(&tdma_grid);
-	int len;
-	int err;
 
 	/* Re-zero the epoch at a period boundary long before u32 wrap. */
 	if (epoch64 >= BIT64(31)) {
@@ -229,42 +356,88 @@ static void beacon_window(uint64_t now)
 	}
 
 	uint32_t epoch = (uint32_t)epoch64;
-	uint8_t channel = remappr_hub_channel(&hub, epoch / period_us);
+	uint32_t period_num = epoch / period_us;
+	uint8_t channel =
+		remappr_hub_channel(&hub, period_num / REMAPPR_RADIO_HOP_PERIODS);
 
-	len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
-	if (len < 0) {
-		LOG_ERR("Beacon build failed (%d)", len);
-		return;
+	cur_rx_channel = channel; /* §16 PER: attribute the next RX to this channel */
+
+	/* §16 radio cadence: each PTX→PRX beacon flip is a full ESB re-init, so
+	 * flipping every 8 ms period deafens the PRX (HW-confirmed). The channel
+	 * dwells for REMAPPR_RADIO_HOP_PERIODS periods (the device predicts the
+	 * same schedule); beacon once per dwell — at its first period — and then
+	 * just HOLD that channel in PRX for the rest of the dwell. The device
+	 * transmits its uplinks on the same dwell channel, so they are received
+	 * without any per-period re-tune. */
+	if ((period_num % REMAPPR_RADIO_HOP_PERIODS) == 0U) {
+		int len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
+
+		if (len < 0) {
+			LOG_ERR("Beacon build failed (%d)", len);
+		} else if (remappr_phy_hub.window_begin(channel) != 0) {
+			LOG_ERR("Beacon window begin failed");
+		} else {
+			(void)remappr_phy_hub.window_tx(beacon, (size_t)len);
+
+			/* Downlink (pairing/session) frames ride right behind
+			 * the beacon, while devices listen on the beacon
+			 * address. */
+			for (uint8_t i = 0; i < tx_queue_count; i++) {
+				(void)remappr_phy_hub.window_tx(tx_queue[i].data,
+							      tx_queue[i].len);
+			}
+			tx_queue_count = 0;
+
+			/* §6 control-relay downlinks: unicast + HW-ACK'd so ESB
+			 * retransmits a lost one within the window (the node is
+			 * PRX on its bonded pipe here). A frame the node never
+			 * ACKs (it was mid-uplink / deaf this whole window) is
+			 * kept and retried in a later window — a different TDMA
+			 * phase — up to CTRL_DL_MAX_TRIES. Survivors compact to
+			 * the front (kept <= i, so the in-place move is safe). */
+			uint8_t kept = 0;
+
+			for (uint8_t i = 0; i < ctrl_dl_count; i++) {
+				int r = remappr_phy_hub.window_tx_uni(
+					ctrl_dl_queue[i].pipe,
+					ctrl_dl_queue[i].data,
+					ctrl_dl_queue[i].len);
+
+				if (r == REMAPPR_PHY_TX_ACKED) {
+					continue; /* delivered — drop it */
+				}
+				if (++ctrl_dl_queue[i].tries < CTRL_DL_MAX_TRIES) {
+					if (kept != i) {
+						ctrl_dl_queue[kept] =
+							ctrl_dl_queue[i];
+					}
+					kept++;
+				}
+			}
+			ctrl_dl_count = kept;
+
+			if (remappr_phy_hub.window_end() != 0) {
+				LOG_ERR("RX resume failed");
+			}
+		}
 	}
 
-	err = remappr_dongle_radio_window_begin(channel);
-	if (err) {
-		LOG_ERR("Beacon window failed (%d)", err);
-		return;
-	}
-
-	(void)remappr_dongle_radio_tx(beacon, (size_t)len);
-
-	/* Downlink (pairing/session) frames ride right behind the beacon,
-	 * while devices still listen on the beacon address. */
-	for (uint8_t i = 0; i < tx_queue_count; i++) {
-		(void)remappr_dongle_radio_tx(tx_queue[i].data, tx_queue[i].len);
-	}
-	tx_queue_count = 0;
-
-	err = remappr_dongle_radio_window_end();
-	if (err) {
-		LOG_ERR("RX resume failed (%d)", err);
-	}
-
-	/* Failsafe expiry check rides the beacon cadence. */
+	/* Failsafe + housekeeping ride every period, beacon or not. */
 	int actions = remappr_hub_tick(&hub, (uint32_t)now, &out);
 
 	execute_actions(actions, &out);
 
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	/* Expire relayed control requests a node never answered (§10). */
+	expire_pending(k_uptime_get_32());
+#endif
+
 	if (pair_open && now >= pair_deadline_us) {
-		pair_window_set(false);
+		dongle_pair_window_set(false);
+		auto_pair_rearm();
 	}
+
+	update_link_led();
 }
 
 /* ---- event handling -------------------------------------------------------------- */
@@ -285,11 +458,18 @@ static void handle_event(const struct dongle_evt *evt)
 				actions);
 			return;
 		}
+		/* §16 PER: a clean bonded uplink proves cur_rx_channel is carrying
+		 * traffic right now — an "ok" sample. The node reports the FAILS only
+		 * its PTX can see (REMAPPR_RADIO_REPORT_CHAN_FAIL); together they give
+		 * the chanmap a real per-channel error rate to swap bad channels on. */
+		if (evt->pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+			(void)remappr_hub_channel_result(&hub, cur_rx_channel, true);
+		}
 		execute_actions(actions, &out);
 		break;
 	}
 	case EVT_PAIR_BUTTON:
-		pair_window_set(!pair_open);
+		dongle_pair_window_set(!pair_open);
 		break;
 	default:
 		break;
@@ -334,9 +514,15 @@ int remappr_dongle_run(void)
 	uint8_t prefixes[8];
 	int err;
 
+	remappr_dongle_led_init();
+
+	/* USB HID is how keys reach the host, but it is not required to run the
+	 * 2.4 GHz receiver (pairing + beaconing are radio-side). Keep going on a
+	 * USB failure rather than killing the receiver — e.g. a host that never
+	 * raises VBUS still leaves the radio link fully functional. */
 	err = remappr_dongle_usb_init();
 	if (err) {
-		return err;
+		LOG_WRN("USB HID unavailable (%d) — running radio-only", err);
 	}
 
 	int bond_count = remappr_dongle_bonds_load(bonds, ARRAY_SIZE(bonds));
@@ -361,14 +547,17 @@ int remappr_dongle_run(void)
 
 	epoch_base_us = now_us64();
 
-	err = remappr_dongle_radio_init(cfg.addr_base, prefixes,
-					remappr_hub_channel(&hub, 0),
-					radio_rx_cb);
+	err = remappr_phy_hub.init(cfg.addr_base, prefixes,
+				   remappr_hub_channel(&hub, 0),
+				   radio_rx_cb);
 	if (err) {
 		return err;
 	}
 
 	LOG_INF("Receiver up: %d bond(s), period %u us", bond_count, period_us);
+
+	/* No-op in production; opens the pairing window at boot on bench builds. */
+	auto_pair_rearm();
 
 	uint64_t next_beacon = now_us64();
 
@@ -382,6 +571,12 @@ int remappr_dongle_run(void)
 			} while (next_beacon <= now_us64());
 			continue;
 		}
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+		/* Host control frames (RUCP §6) arrive on the vendor-HID OUT
+		 * endpoint and queue from USB context; drain them here. */
+		host_control_poll();
+#endif
 
 		struct dongle_evt evt;
 

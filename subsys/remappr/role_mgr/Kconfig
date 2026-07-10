@@ -1,0 +1,13 @@
+# Remappr role manager glue (architecture plan §5/§29, Phase D).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_ROLE_MGR_SVC
+	bool "Remappr role manager glue (resolve + drive modules)"
+	depends on REMAPPR
+	select REMAPPR_ROLE_MGR
+	select REMAPPR_MODULE_MGR
+	help
+	  Zephyr glue over the pure lib/role_mgr: resolves a declared personality
+	  against the board's capabilities, then drives the link-time module
+	  registry (remappr_module_mgr_run) with the resulting request mask. The
+	  unified boot path (subsys/remappr/boot) calls remappr_role_mgr_apply().

@@ -98,21 +98,31 @@ static inline void bb_layer(struct bb *b, uint16_t num_layers,
 	bb_table_end(b);
 }
 
-/* One 16-byte BEHAVIOR record (call between bb_behaviors_begin/end). */
-static inline void bb_behavior(struct bb *b, uint8_t type, uint8_t flavor,
-			       uint8_t flags, uint16_t tap, uint16_t hold,
-			       uint16_t term, uint16_t quick, uint16_t prior)
+/* One 16-byte record with explicit composite fields (sub_count, sub_index). */
+static inline void bb_behavior_ex(struct bb *b, uint8_t type, uint8_t flavor,
+				  uint8_t flags, uint16_t tap, uint16_t hold,
+				  uint16_t term, uint16_t quick, uint16_t prior,
+				  uint16_t sub_index, uint8_t sub_count)
 {
 	bb_put8(b, type);
 	bb_put8(b, flavor);
 	bb_put8(b, flags);
-	bb_put8(b, 0); /* pad */
+	bb_put8(b, sub_count);
 	bb_put16(b, tap);
 	bb_put16(b, hold);
 	bb_put16(b, term);
 	bb_put16(b, quick);
 	bb_put16(b, prior);
-	bb_put16(b, 0); /* reserved */
+	bb_put16(b, sub_index);
+}
+
+/* One 16-byte BEHAVIOR record (non-composite: sub_index/sub_count = 0). */
+static inline void bb_behavior(struct bb *b, uint8_t type, uint8_t flavor,
+			       uint8_t flags, uint16_t tap, uint16_t hold,
+			       uint16_t term, uint16_t quick, uint16_t prior)
+{
+	bb_behavior_ex(b, type, flavor, flags, tap, hold, term, quick, prior,
+		       0, 0);
 }
 
 static inline uint32_t bb_behaviors_begin(struct bb *b, uint16_t count)
@@ -123,6 +133,18 @@ static inline uint32_t bb_behaviors_begin(struct bb *b, uint16_t count)
 }
 
 static inline void bb_behaviors_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* SUBS table: identical record framing to BEHAVIOR (§43.3 composite subs). */
+static inline void bb_subs_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_SUBS, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_subs_end(struct bb *b)
 {
 	bb_table_end(b);
 }
@@ -159,6 +181,199 @@ static inline void bb_combo(struct bb *b, const uint16_t *positions,
 }
 
 static inline void bb_combos_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* MACRO table (§43.5): bb_macros_begin(count), then per macro a
+ * bb_macro_begin(num_steps) followed by num_steps × bb_macro_step, then
+ * bb_macros_end. Step layout: u8 op, u8 pad, u16 arg. */
+static inline void bb_macros_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_MACRO, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_macro_begin(struct bb *b, uint16_t num_steps)
+{
+	bb_put16(b, num_steps);
+}
+
+static inline void bb_macro_step(struct bb *b, uint8_t op, uint16_t arg)
+{
+	bb_put8(b, op);
+	bb_put8(b, 0); /* pad */
+	bb_put16(b, arg);
+}
+
+static inline void bb_macros_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* MACRO table v2 (§17 macro secrets): each macro header carries a u8 flags + u8
+ * reserved after num_steps. bb_macros_begin_v2(count), then per macro a
+ * bb_macro_begin_v2(num_steps, flags) followed by num_steps × bb_macro_step,
+ * then bb_macros_end. */
+static inline void bb_macros_begin_v2(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_MACRO, 2);
+	bb_put16(b, count);
+}
+
+static inline void bb_macro_begin_v2(struct bb *b, uint16_t num_steps,
+				     uint8_t flags)
+{
+	bb_put16(b, num_steps);
+	bb_put8(b, flags);
+	bb_put8(b, 0); /* reserved */
+}
+
+/* CONDITIONAL table (§44.3): bb_conditionals_begin(count), then bb_conditional
+ * per entry, then bb_conditionals_end. Per entry: u8 num_if, u8 then_layer,
+ * num_if × u8 if_layer. */
+static inline void bb_conditionals_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_CONDITIONAL, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_conditional(struct bb *b, const uint8_t *if_layers,
+				  uint8_t num_if, uint8_t then_layer)
+{
+	bb_put8(b, num_if);
+	bb_put8(b, then_layer);
+	for (uint8_t i = 0; i < num_if; i++) {
+		bb_put8(b, if_layers[i]);
+	}
+}
+
+static inline void bb_conditionals_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* KEY_OVERRIDE table (§43.5): bb_key_overrides_begin(count), then
+ * bb_key_override per entry, then bb_key_overrides_end. Per entry (8 bytes):
+ * u8 trigger, u8 trigger_mods, u8 negative_mods, u8 suppressed_mods,
+ * u8 replacement, u8 replacement_mods, u16 layers. */
+static inline void bb_key_overrides_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_KEY_OVERRIDE, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_key_override(struct bb *b, uint8_t trigger,
+				   uint8_t trigger_mods, uint8_t negative_mods,
+				   uint8_t suppressed_mods, uint8_t replacement,
+				   uint8_t replacement_mods, uint16_t layers)
+{
+	bb_put8(b, trigger);
+	bb_put8(b, trigger_mods);
+	bb_put8(b, negative_mods);
+	bb_put8(b, suppressed_mods);
+	bb_put8(b, replacement);
+	bb_put8(b, replacement_mods);
+	bb_put16(b, layers);
+}
+
+static inline void bb_key_overrides_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* LEADER table (§43.5): bb_leaders_begin(count), then bb_leader per entry, then
+ * bb_leaders_end. Per entry: u8 num_usages, u8 pad, u16 output_behavior_index,
+ * num_usages × u8 usage. */
+static inline void bb_leaders_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_LEADER, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_leader(struct bb *b, const uint8_t *usages,
+			     uint8_t num_usages, uint16_t output_index)
+{
+	bb_put8(b, num_usages);
+	bb_put8(b, 0); /* pad */
+	bb_put16(b, output_index);
+	for (uint8_t i = 0; i < num_usages; i++) {
+		bb_put8(b, usages[i]);
+	}
+}
+
+static inline void bb_leaders_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
+ * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
+static inline void bb_rgb(struct bb *b, uint8_t num_layers,
+			  uint16_t num_positions, bool per_layer,
+			  const uint8_t *colors)
+{
+	bb_table_begin(b, REMAPPR_TBL_RGB, 1);
+	bb_put8(b, REMAPPR_RGB_MODE_PER_KEY);
+	bb_put8(b, per_layer ? REMAPPR_RGB_TBL_FLAG_PER_LAYER : 0U);
+	bb_put8(b, num_layers);
+	bb_put8(b, 0); /* pad */
+	bb_put16(b, num_positions);
+	bb_put16(b, 0); /* pad */
+	for (uint32_t i = 0; i < (uint32_t)num_layers * num_positions * 3U; i++) {
+		bb_put8(b, colors[i]);
+	}
+	bb_table_end(b);
+}
+
+/* ACTION_BINDING table (§F): bb_actions_begin(count, num_positions), then
+ * bb_action per entry, then bb_actions_end. Per entry (10 bytes):
+ * u16 position, u8 kind, u8 reserved, u16 code, u16 arg0, u16 arg1. */
+static inline void bb_actions_begin(struct bb *b, uint16_t count,
+				    uint16_t num_positions)
+{
+	bb_table_begin(b, REMAPPR_TBL_ACTION_BINDING, 1);
+	bb_put16(b, count);
+	bb_put16(b, num_positions);
+}
+
+static inline void bb_action(struct bb *b, uint16_t position, uint8_t kind,
+			     uint16_t code, uint16_t arg0, uint16_t arg1)
+{
+	bb_put16(b, position);
+	bb_put8(b, kind);
+	bb_put8(b, 0); /* reserved */
+	bb_put16(b, code);
+	bb_put16(b, arg0);
+	bb_put16(b, arg1);
+}
+
+static inline void bb_actions_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
+/* POSHOLD table (§28): bb_poshold_begin(count), then bb_poshold per entry, then
+ * bb_poshold_end. Per entry: u16 behavior_index, u8 num_positions, u8 pad,
+ * num_positions × u16 position. */
+static inline void bb_poshold_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_POSHOLD, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_poshold(struct bb *b, uint16_t behavior_index,
+			      const uint16_t *positions, uint8_t num_positions)
+{
+	bb_put16(b, behavior_index);
+	bb_put8(b, num_positions);
+	bb_put8(b, 0); /* pad */
+	for (uint8_t i = 0; i < num_positions; i++) {
+		bb_put16(b, positions[i]);
+	}
+}
+
+static inline void bb_poshold_end(struct bb *b)
 {
 	bb_table_end(b);
 }

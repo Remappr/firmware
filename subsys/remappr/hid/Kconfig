@@ -16,9 +16,20 @@ config REMAPPR_USBD
 
 if REMAPPR_USBD
 
+config REMAPPR_USBD_MANUFACTURER
+	string "USB manufacturer string"
+	default "Remappr"
+
 config REMAPPR_USBD_PRODUCT
 	string "USB product string"
 	default "Remappr Keyboard"
+
+config REMAPPR_USBD_VID
+	hex "USB vendor ID"
+	default 0x1209
+	help
+	  Development VID from pid.codes (community open-hardware allocation).
+	  Replace with a project allocation before any public release.
 
 config REMAPPR_USBD_PID
 	hex "USB product ID"
@@ -27,6 +38,16 @@ config REMAPPR_USBD_PID
 	  Development PIDs under the pid.codes VID (0x1209): 0x0001 keyboard,
 	  0x0002 dongle. Replace with a project allocation before any public
 	  release.
+
+config REMAPPR_USBD_MAX_POWER
+	int "USB configuration bMaxPower (2 mA units)"
+	range 0 250
+	default 250
+	help
+	  Bus-power draw advertised in the FS/HS configuration descriptors, in
+	  the descriptor's native 2 mA units (250 = 500 mA). Lower it for a
+	  board that genuinely draws less so strict hosts (and battery-powered
+	  hubs) can budget correctly.
 
 module = REMAPPR_HID
 module-str = Remappr HID

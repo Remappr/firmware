@@ -7,31 +7,15 @@
  */
 
 #include <remappr/control.h>
+#include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
+#include <remappr/byte_order.h>
 
 #include <string.h>
 
-static void wr_u16(uint8_t *p, uint16_t v)
-{
-	p[0] = (uint8_t)(v & 0xFF);
-	p[1] = (uint8_t)(v >> 8);
-}
-
-static void wr_u32(uint8_t *p, uint32_t v)
-{
-	wr_u16(&p[0], (uint16_t)(v & 0xFFFF));
-	wr_u16(&p[2], (uint16_t)(v >> 16));
-}
-
-static uint16_t rd_u16(const uint8_t *p)
-{
-	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
-
-static uint32_t rd_u32(const uint8_t *p)
-{
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+#include <remappr/control_auth.h>
+#include <remappr/crypto_core.h> /* remappr_crypto_ct_equal: timing-safe §6.3 UCH compare */
+#endif
 
 /* Map a config-store result to a control status. */
 static uint8_t store_status(int rc)
@@ -77,6 +61,52 @@ void remappr_control_set_rgb_handler(struct remappr_control *c,
 	c->rgb = fn;
 	c->rgb_user = user;
 }
+
+void remappr_control_set_layer_ops(struct remappr_control *c,
+				   const struct remappr_control_layer_ops *ops,
+				   void *user)
+{
+	c->layer_ops = ops;
+	c->layer_user = user;
+}
+
+void remappr_control_set_keymap_ops(struct remappr_control *c,
+				    const struct remappr_control_keymap_ops *ops,
+				    void *user)
+{
+	c->keymap_ops = ops;
+	c->keymap_user = user;
+}
+
+void remappr_control_set_unpair(struct remappr_control *c,
+				remappr_control_unpair_fn fn, void *user)
+{
+	c->unpair = fn;
+	c->unpair_user = user;
+}
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+void remappr_control_set_diag_source(struct remappr_control *c,
+				     remappr_control_diag_fn fn, void *user)
+{
+	c->diag = fn;
+	c->diag_user = user;
+}
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+void remappr_control_set_auth(struct remappr_control *c,
+			      struct remappr_control_auth *auth)
+{
+	c->auth = auth;
+}
+
+void remappr_control_set_auth_hooks(struct remappr_control *c,
+				    const struct remappr_control_auth_hooks *hooks)
+{
+	c->auth_hooks = hooks;
+}
+#endif
 
 /* Handlers write payload into `data` (capacity dcap), returning data length via
  * *dlen and a status via the return value. */
@@ -163,6 +193,9 @@ static uint8_t h_read_chunk(struct remappr_control *c, const uint8_t *arg,
 		n = (uint16_t)dcap;
 	}
 	memcpy(data, &buf[off], n);
+	/* §17 macro secrets: blank out any private (write-only) macro's step bytes
+	 * in this chunk so a host can overwrite such a macro but never read it back. */
+	remappr_config_redact_private_macros(buf, len, off, data, n);
 	*dlen = n;
 	return REMAPPR_CTRL_OK;
 }
@@ -249,6 +282,645 @@ static uint8_t h_set_rgb(struct remappr_control *c, const uint8_t *arg,
 	return REMAPPR_CTRL_OK;
 }
 
+/* UNPAIR_RADIO: forget the bonded dongle and re-arm for a fresh pair (P1 node
+ * re-pair). Owner-sealed + mutating, so this handler only ever runs on the
+ * sealed path; the plaintext gate already turned a cleartext request into
+ * ERR_AUTH. A non-zero hook result (e.g. the link queue is full) is ERR_STATE. */
+static uint8_t h_unpair(struct remappr_control *c)
+{
+	if (c->unpair == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (c->unpair(c->unpair_user) != 0) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_CAPABILITIES: a u32 bitmask of the optional verbs this node serves, so
+ * the app probes once instead of trial-and-erroring each command. CONFIG is
+ * always set (the store is mandatory); the rest mirror the wired handlers. */
+static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
+			      size_t dcap, uint16_t *dlen)
+{
+	uint32_t caps = REMAPPR_CTRL_VERB_CAP_CONFIG;
+
+	if (c->profiles != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_PROFILES;
+	}
+	if (c->rgb != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_RGB;
+	}
+	if (c->layer_ops != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_LAYERS;
+	}
+	if (c->keymap_ops != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_KEYMAP;
+	}
+	if (c->unpair != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_PAIRING;
+	}
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	if (c->diag != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_DIAGNOSTICS;
+	}
+#endif
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	if (c->auth != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_AUTH;
+	}
+#endif
+
+	if (dcap < 4) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	wr_u32(data, caps);
+	*dlen = 4;
+	return REMAPPR_CTRL_OK;
+}
+
+/* SET_BASE_LAYER: arg[0] = layer index. Forward to the wired engine op; an
+ * out-of-range layer comes back non-zero and maps to ERR_ARG. */
+static uint8_t h_set_base_layer(struct remappr_control *c, const uint8_t *arg,
+				uint16_t arg_len)
+{
+	if (c->layer_ops == NULL || c->layer_ops->set_base == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < 1) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (c->layer_ops->set_base(c->layer_user, arg[0]) != 0) {
+		return REMAPPR_CTRL_ERR_ARG; /* out-of-range layer */
+	}
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_LAYER_STATE data: u8 base | u8 active | u8 count. */
+static uint8_t h_layer_state(struct remappr_control *c, uint8_t *data,
+			     size_t dcap, uint16_t *dlen)
+{
+	if (c->layer_ops == NULL || c->layer_ops->get_state == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (dcap < REMAPPR_CONTROL_LAYER_STATE_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	c->layer_ops->get_state(c->layer_user, &data[0], &data[1], &data[2]);
+	*dlen = REMAPPR_CONTROL_LAYER_STATE_LEN;
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_KEY_LAYOUT (§5.3): the physical layout from position `start` (arg u16 LE,
+ * default 0). Data: u16 total | u16 start | u8 count | count x keymap_pos.
+ *
+ * @p frag_ok picks the packing budget. On a FRAGMENTABLE transport (the plaintext
+ * universal path, incl. the dongle relay §9.2) fill the whole caller buffer (dcap)
+ * so a board's whole matrix ships as ONE FRAG chain in a single host round-trip —
+ * the fix that makes a behind-dongle layout read as fast as direct USB, instead of
+ * N single-frame chunk round-trips. On the SEALED path the AEAD reply cannot span
+ * frames, so cap to a single on-air frame (the host still re-issues with
+ * start += count). Either way the host loops until start >= total, so a board with
+ * more keys than one dispatch buffer holds simply takes another round-trip. */
+static uint8_t h_key_layout(struct remappr_control *c, const uint8_t *arg,
+			    uint16_t arg_len, uint8_t *data, size_t dcap,
+			    uint16_t *dlen, bool frag_ok)
+{
+	if (c->keymap_ops == NULL || c->keymap_ops->count == NULL ||
+	    c->keymap_ops->get == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	uint16_t total = c->keymap_ops->count(c->keymap_user);
+	uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
+
+	/* Single-frame budget (frame - 0xE2 - UCH - inner response header), used on
+	 * the sealed path where the reply cannot fragment. The fragmentable path
+	 * takes the caller's whole buffer (dcap) and lets the transport §9.2-split it. */
+	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 1U - REMAPPR_UCH_LEN -
+			      REMAPPR_CONTROL_RESP_HDR_LEN;
+	size_t budget = frag_ok ? dcap
+				: (dcap < frame_budget ? dcap : frame_budget);
+
+	if (budget < REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	size_t fit = (budget - REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN) /
+		     REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
+	size_t remaining = (start < total) ? (size_t)(total - start) : 0U;
+
+	if (fit == 0U && remaining > 0U) {
+		return REMAPPR_CTRL_ERR_ARG; /* buffer too small for even one entry */
+	}
+
+	size_t count = remaining < fit ? remaining : fit;
+
+	wr_u16(&data[0], total);
+	wr_u16(&data[2], start);
+	data[4] = (uint8_t)count;
+
+	uint8_t *p = &data[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN];
+
+	for (size_t i = 0; i < count; i++) {
+		struct remappr_keymap_pos pos;
+
+		if (c->keymap_ops->get(c->keymap_user, (uint16_t)(start + i),
+				       &pos) != 0) {
+			return REMAPPR_CTRL_ERR_ARG; /* count() over-reported total */
+		}
+		wr_u16(&p[0], pos.keycode);
+		wr_u16(&p[2], pos.x);
+		wr_u16(&p[4], pos.y);
+		wr_u16(&p[6], pos.w);
+		wr_u16(&p[8], pos.h);
+		wr_u16(&p[10], pos.rotation);
+		wr_u16(&p[12], pos.rotx);
+		wr_u16(&p[14], pos.roty);
+		p += REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN;
+	}
+
+	*dlen = (uint16_t)(REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+			   count * REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN);
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_KEYMAP_BOUNDS (§5.4): the layer capacity, defined-layer count and position
+ * count, so the app knows how many layers it may fill within the compiled
+ * budget. Served only when keymap ops with a bounds fn are wired. */
+static uint8_t h_keymap_bounds(struct remappr_control *c, uint8_t *data,
+			       size_t dcap, uint16_t *dlen)
+{
+	if (c->keymap_ops == NULL || c->keymap_ops->bounds == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (dcap < REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	uint8_t max_layers = 0;
+	uint8_t active_layers = 0;
+	uint16_t num_positions = 0;
+
+	c->keymap_ops->bounds(c->keymap_user, &max_layers, &active_layers,
+			      &num_positions);
+	data[0] = max_layers;
+	data[1] = active_layers;
+	wr_u16(&data[2], num_positions);
+	*dlen = REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN;
+	return REMAPPR_CTRL_OK;
+}
+
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+/* GET_DIAGNOSTICS: ask the wired source for a snapshot and serialize it. */
+static uint8_t h_diagnostics(struct remappr_control *c, uint8_t *data,
+			     size_t dcap, uint16_t *dlen)
+{
+	if (c->diag == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	struct remappr_diagnostics d;
+
+	if (c->diag(c->diag_user, &d) != 0) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+
+	size_t n = 0;
+
+	if (remappr_diagnostics_encode(&d, data, dcap, &n) != REMAPPR_DIAG_OK) {
+		return REMAPPR_CTRL_ERR_ARG; /* response payload too small */
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* CONTROL_AUTH_BEGIN: start a session — generate a fresh ephemeral keypair and
+ * return this session's 32-byte device public key. Reachable in the clear. */
+static uint8_t h_auth_begin(struct remappr_control *c, uint8_t *data,
+			    size_t dcap, uint16_t *dlen)
+{
+	if (c->auth == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	int n = remappr_control_auth_begin(c->auth, data, dcap);
+
+	if (n < 0) {
+		return (n == REMAPPR_CTRL_AUTH_ENOSPC) ? REMAPPR_CTRL_ERR_ARG
+						       : REMAPPR_CTRL_ERR_STATE;
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+
+/* The hooks pass 32-byte key buffers as literal uint8_t[32] (control.h stays
+ * free of <psa/crypto.h>); keep that in lockstep with the real key length. */
+_Static_assert(REMAPPR_CTRL_AUTH_PUBKEY_LEN == 32U,
+	       "control_auth_hooks key buffers are hard-coded to 32 bytes");
+
+/* CONTROL_AUTH_FINISH: complete the handshake with the host's 32-byte static
+ * public key, deriving the session key. The session is pinned to the bonded
+ * identity via the injected hooks (auth_hooks->bond_policy): a bonded device
+ * rejects a FINISH that carries the wrong host key (ENFORCE), and refuses
+ * outright when the bond store cannot be read (DENY) rather than downgrading to
+ * accept-any-host. With no hooks wired it is first-contact TOFU. On a TOFU
+ * establish the new peer is persisted via on_bound (NVS + the presence window
+ * live in glue, not here). Reachable in the clear. */
+static uint8_t h_auth_finish(struct remappr_control *c, const uint8_t *arg,
+			     uint16_t arg_len)
+{
+	if (c->auth == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len != REMAPPR_CTRL_AUTH_PUBKEY_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	const uint8_t *expected = NULL;
+	uint8_t bond[REMAPPR_CTRL_AUTH_PUBKEY_LEN];
+	bool tofu = true;
+
+	if (c->auth_hooks != NULL && c->auth_hooks->bond_policy != NULL) {
+		switch (c->auth_hooks->bond_policy(c->auth_hooks->ctx, arg, bond)) {
+		case REMAPPR_CONTROL_BOND_ENFORCE:
+			expected = bond;
+			tofu = false;
+			break;
+		case REMAPPR_CONTROL_BOND_DENY:
+			return REMAPPR_CTRL_ERR_AUTH; /* fail closed */
+		case REMAPPR_CONTROL_BOND_TOFU:
+		default:
+			break; /* expected = NULL, tofu = true */
+		}
+	}
+
+	switch (remappr_control_auth_finish(c->auth, arg, expected)) {
+	case REMAPPR_CTRL_AUTH_OK:
+		if (tofu && c->auth_hooks != NULL &&
+		    c->auth_hooks->on_bound != NULL) {
+			c->auth_hooks->on_bound(
+				c->auth_hooks->ctx,
+				remappr_control_auth_peer_pub(c->auth));
+		}
+		return REMAPPR_CTRL_OK;
+	case REMAPPR_CTRL_AUTH_EAUTH:  return REMAPPR_CTRL_ERR_AUTH;
+	case REMAPPR_CTRL_AUTH_EINVAL: return REMAPPR_CTRL_ERR_ARG;
+	default:                       return REMAPPR_CTRL_ERR_STATE;
+	}
+}
+
+/* True for verbs reachable over a plaintext frame: the read/observability set
+ * plus the handshake itself. Everything else — the mutating verbs, and any
+ * unknown opcode (default-deny) — requires the sealed, possession-proven path. */
+static bool cmd_open_plaintext(uint8_t cmd)
+{
+	switch (cmd) {
+	case REMAPPR_CMD_GET_DEVICE_INFO:
+	case REMAPPR_CMD_GET_SCHEMA_VERSION:
+	case REMAPPR_CMD_GET_CAPABILITIES:
+	case REMAPPR_CMD_READ_CONFIG_CHUNK:
+	case REMAPPR_CMD_GET_PROFILE_STATUS:
+	case REMAPPR_CMD_GET_LAYER_STATE:
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	case REMAPPR_CMD_GET_DIAGNOSTICS:
+#endif
+	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
+	case REMAPPR_CMD_CONTROL_AUTH_FINISH:
+		return true;
+	default:
+		return false;
+	}
+}
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+
+/* ---- Universal (RUCP §7) read handlers — served only via the 0xE2/UCH router.
+ * These are always compiled (discovery is plaintext-open and needs no crypto). ---- */
+
+#define REMAPPR_RMBC_HEADER_LEN 20U /* RMBC container header (config_blob.h §5.1) */
+#define REMAPPR_TLV_NS_DESC      1U
+#define REMAPPR_TLV_LIMITS       2U
+#define REMAPPR_VFLAG_SEAL    0x01U /* verb requires a sealed envelope          */
+#define REMAPPR_VFLAG_MUT     0x02U /* verb mutates device state                */
+
+/* GET_LIMITS payload (§7.4): 12 bytes. The blob-bytes-per-chunk maxima are
+ * already floored to the 16-byte flash quadword, so a host sizes
+ * WRITE_CONFIG_CHUNK to them directly (never to the inner-plaintext budget). */
+static uint16_t put_limits(struct remappr_control *c, uint8_t *d)
+{
+	size_t maxcfg = remappr_config_store_capacity(c->store);
+
+	wr_u16(&d[0], REMAPPR_CONTROL_MAX_UNSEALED_CHUNK);
+	wr_u16(&d[2], REMAPPR_CONTROL_MAX_SEALED_CHUNK);
+	wr_u16(&d[4], REMAPPR_CONTROL_FRAME_CAP);
+	wr_u16(&d[6], REMAPPR_CONTROL_BLOB_ALIGN);
+	wr_u16(&d[8], maxcfg > 0xFFFFU ? 0xFFFFU : (uint16_t)maxcfg);
+	d[10] = REMAPPR_CONTROL_MAX_OUTSTANDING;
+	d[11] = 1U; /* supports_fragmentation: device emits FRAG chains (§9.2) for an
+		     * oversized universal reply; the host reassembles per request_id. */
+	return 12U;
+}
+
+static uint8_t h_limits(struct remappr_control *c, uint8_t *data, size_t dcap,
+			uint16_t *dlen)
+{
+	if (dcap < 12U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	*dlen = put_limits(c, data);
+	return REMAPPR_CTRL_OK;
+}
+
+/* True iff this node serves the given personality namespace right now — the
+ * predicate the manifest and personality map are built from at request time
+ * (§7.3/§13.4). COMMON is always served; personality namespaces follow their
+ * wired handler pointer, so the manifest can never advertise a NULL handler. */
+static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
+{
+	switch (ns) {
+	case REMAPPR_NS_COMMON:   return true;
+	case REMAPPR_NS_KEYBOARD: return c->layer_ops != NULL ||
+					 c->keymap_ops != NULL;
+	case REMAPPR_NS_LIGHTING: return c->rgb != NULL;
+	case REMAPPR_NS_PROFILES: return c->profiles != NULL;
+	default:                  return false;
+	}
+}
+
+/* The opcodes < 16 a namespace serves, as the GET_PERSONALITY_MAP verb_mask
+ * quick-look (§7.2). Only COMMON has any in Phase 1; for the rest the manifest is
+ * authoritative. */
+static uint16_t ns_verb_mask(uint8_t ns)
+{
+	if (ns == REMAPPR_NS_COMMON) {
+		return (uint16_t)((1u << REMAPPR_CMD_GET_DEVICE_INFO) |
+				  (1u << REMAPPR_CMD_GET_SCHEMA_VERSION) |
+				  (1u << REMAPPR_CMD_GET_CAPABILITIES) |
+				  (1u << REMAPPR_CMD_GET_PERSONALITY_MAP) |
+				  (1u << REMAPPR_CMD_GET_MANIFEST) |
+				  (1u << REMAPPR_CMD_GET_LIMITS));
+	}
+	return 0U;
+}
+
+/* The namespaces this firmware can serve, in manifest/personality-map order. */
+static const uint8_t uni_namespaces[] = {
+	REMAPPR_NS_COMMON, REMAPPR_NS_KEYBOARD,
+	REMAPPR_NS_LIGHTING, REMAPPR_NS_PROFILES,
+};
+
+/* GET_PERSONALITY_MAP (§7.2): role | personality | proto_major | ns_count |
+ * ns_count x {ns, u16 verb_mask} | u32 hw_caps. */
+static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
+				 size_t dcap, uint16_t *dlen)
+{
+	uint8_t nscount = 0;
+
+	for (size_t i = 0; i < sizeof(uni_namespaces); i++) {
+		if (is_namespace_served(c, uni_namespaces[i])) {
+			nscount++;
+		}
+	}
+
+	size_t need = 4U + (size_t)nscount * 3U + 4U;
+
+	if (dcap < need) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	size_t o = 0;
+
+	data[o++] = c->info.role;
+	data[o++] = c->info.personality;
+	data[o++] = REMAPPR_UCH_VERSION; /* proto_major */
+	data[o++] = nscount;
+	for (size_t i = 0; i < sizeof(uni_namespaces); i++) {
+		uint8_t ns = uni_namespaces[i];
+
+		if (!is_namespace_served(c, ns)) {
+			continue;
+		}
+		data[o++] = ns;
+		wr_u16(&data[o], ns_verb_mask(ns));
+		o += 2;
+	}
+	wr_u32(&data[o], c->info.hw_caps);
+	o += 4;
+	*dlen = (uint16_t)o;
+	return REMAPPR_CTRL_OK;
+}
+
+/* Append one verb record [u8 verb][u8 flags][u16 min_arg]; false on overflow. */
+static bool man_verb(uint8_t *buf, size_t cap, size_t *off, uint8_t verb,
+		     uint8_t flags, uint16_t min_arg)
+{
+	if (*off + 4U > cap) {
+		return false;
+	}
+	buf[(*off)++] = verb;
+	buf[(*off)++] = flags;
+	wr_u16(&buf[*off], min_arg);
+	*off += 2;
+	return true;
+}
+
+/* Emit the verb records for a served namespace (§7.3) into buf, counting them in
+ * *count. False on overflow. */
+static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
+			 size_t cap, size_t *off, uint16_t *count)
+{
+	uint16_t vc = 0;
+
+	(void)c; /* gates per-handler verb visibility (KEYBOARD ops below, and the
+		  * DIAGNOSTICS/AUTH-gated COMMON cases); no-op when none compiled */
+
+#define MV(verb, flags, minarg)                                              \
+	do {                                                                 \
+		if (!man_verb(buf, cap, off, (verb), (flags), (minarg))) {   \
+			return false;                                        \
+		}                                                            \
+		vc++;                                                        \
+	} while (0)
+
+	switch (ns) {
+	case REMAPPR_NS_COMMON:
+		MV(REMAPPR_CMD_GET_DEVICE_INFO, 0, 0);
+		MV(REMAPPR_CMD_GET_SCHEMA_VERSION, 0, 0);
+		MV(REMAPPR_CMD_GET_CAPABILITIES, 0, 0);
+		MV(REMAPPR_CMD_GET_PERSONALITY_MAP, 0, 0);
+		MV(REMAPPR_CMD_GET_MANIFEST, 0, 0);
+		MV(REMAPPR_CMD_GET_LIMITS, 0, 0);
+		MV(REMAPPR_CMD_WRITE_CONFIG_BEGIN, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		MV(REMAPPR_CMD_WRITE_CONFIG_CHUNK, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		MV(REMAPPR_CMD_VALIDATE_CONFIG, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		MV(REMAPPR_CMD_COMMIT_CONFIG, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		MV(REMAPPR_CMD_ROLLBACK_CONFIG, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		MV(REMAPPR_CMD_READ_CONFIG_CHUNK, 0, 6);
+		MV(REMAPPR_CMD_QUERY_STAGE_OFFSET, 0, 0);
+		MV(REMAPPR_CMD_GET_CONFIG_METADATA, 0, 1);
+		if (c->unpair != NULL) {
+			MV(REMAPPR_CMD_UNPAIR_RADIO,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		}
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+		if (c->diag != NULL) {
+			MV(REMAPPR_CMD_GET_DIAGNOSTICS, 0, 0);
+		}
+#endif
+		/* The §19 auth handshake (AUTH_BEGIN/FINISH) is intentionally NOT listed
+		 * as a manifest verb: it is plaintext-only on every path (it establishes
+		 * the seal, so it can never carry the SEAL flag) and the host learns auth
+		 * is available via GET_CAPABILITIES (CAP_AUTH). It now travels on BOTH the
+		 * legacy plaintext path AND, for the dongle relay (§6), as a plaintext
+		 * inner COMMON verb in a 0xE2 frame (uni_route_plain). The cross-transport
+		 * owner guard recognises either framing via remappr_ctrl_frame_is_handshake. */
+		break;
+	case REMAPPR_NS_KEYBOARD:
+		if (c->layer_ops != NULL) {
+			MV(REMAPPR_CMD_SET_BASE_LAYER,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
+			MV(REMAPPR_CMD_GET_LAYER_STATE, 0, 0);
+		}
+		if (c->keymap_ops != NULL) {
+			MV(REMAPPR_CMD_GET_KEY_LAYOUT, 0, 0);
+		}
+		break;
+	case REMAPPR_NS_LIGHTING:
+		MV(REMAPPR_CMD_SET_RGB, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		   REMAPPR_CONTROL_SET_RGB_ARGLEN);
+		break;
+	case REMAPPR_NS_PROFILES:
+		MV(REMAPPR_CMD_GET_PROFILE_STATUS, 0, 0);
+		MV(REMAPPR_CMD_SELECT_PROFILE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
+		MV(REMAPPR_CMD_CLEAR_PROFILE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
+		break;
+	default:
+		break;
+	}
+#undef MV
+	*count = vc;
+	return true;
+}
+
+/* Emit one NS_DESC TLV for a served namespace (§7.3); a no-op if not served. */
+static bool man_ns_tlv(struct remappr_control *c, uint8_t ns, uint8_t *buf,
+		       size_t cap, size_t *off)
+{
+	if (!is_namespace_served(c, ns)) {
+		return true;
+	}
+	if (*off + 8U > cap) { /* TLV header (4) + ns/ns_version/verb_count (4) */
+		return false;
+	}
+
+	wr_u16(&buf[*off], REMAPPR_TLV_NS_DESC);
+	*off += 2;
+	size_t len_off = *off;
+
+	*off += 2; /* value length, backpatched */
+	size_t val_off = *off;
+
+	buf[(*off)++] = ns;
+	buf[(*off)++] = 1U; /* ns_version */
+	size_t vc_off = *off;
+
+	*off += 2; /* verb_count, backpatched */
+
+	uint16_t vc = 0;
+
+	if (!man_ns_verbs(c, ns, buf, cap, off, &vc)) {
+		return false;
+	}
+	wr_u16(&buf[vc_off], vc);
+	wr_u16(&buf[len_off], (uint16_t)(*off - val_off));
+	return true;
+}
+
+/* GET_MANIFEST (§7.3): an NS_DESC TLV per served namespace, then a LIMITS TLV so
+ * the manifest is self-contained. Built at request time from the live handler
+ * table — never a build-time constant. ERR_ARG if it exceeds the frame (Phase 1
+ * has no fragmentation). */
+static uint8_t h_manifest(struct remappr_control *c, uint8_t *data, size_t dcap,
+			  uint16_t *dlen)
+{
+	size_t off = 0;
+
+	for (size_t i = 0; i < sizeof(uni_namespaces); i++) {
+		if (!man_ns_tlv(c, uni_namespaces[i], data, dcap, &off)) {
+			return REMAPPR_CTRL_ERR_ARG;
+		}
+	}
+
+	if (off + 4U + 12U > dcap) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	wr_u16(&data[off], REMAPPR_TLV_LIMITS);
+	off += 2;
+	wr_u16(&data[off], 12U);
+	off += 2;
+	off += put_limits(c, &data[off]);
+
+	*dlen = (uint16_t)off;
+	return REMAPPR_CTRL_OK;
+}
+
+/* QUERY_STAGE_OFFSET (§7.6): the bytes staged so far, for resume. */
+static uint8_t h_query_stage_offset(struct remappr_control *c, uint8_t *data,
+				    size_t dcap, uint16_t *dlen)
+{
+	if (!remappr_config_store_staging(c->store)) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+	if (dcap < 4U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	wr_u32(data, (uint32_t)remappr_config_store_stage_offset(c->store));
+	*dlen = 4U;
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_CONFIG_METADATA (§7.6): the 20-byte RMBC header of the active or staged
+ * slot. arg[0]: 0 = active, 1 = staged. No active / no open stage -> ERR_STATE. */
+static uint8_t h_config_metadata(struct remappr_control *c, const uint8_t *arg,
+				 uint16_t arg_len, uint8_t *data, size_t dcap,
+				 uint16_t *dlen)
+{
+	if (arg_len < 1U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (dcap < REMAPPR_RMBC_HEADER_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	uint8_t which = arg[0];
+
+	if (which == 0U) { /* ACTIVE slot */
+		const uint8_t *buf;
+		size_t len;
+
+		if (remappr_config_store_active(c->store, &buf, &len) !=
+			    REMAPPR_STORE_OK ||
+		    len < REMAPPR_RMBC_HEADER_LEN) {
+			return REMAPPR_CTRL_ERR_STATE;
+		}
+		memcpy(data, buf, REMAPPR_RMBC_HEADER_LEN);
+		*dlen = REMAPPR_RMBC_HEADER_LEN;
+		return REMAPPR_CTRL_OK;
+	}
+	if (which == 1U) { /* STAGED slot */
+		if (remappr_config_store_staged_header(
+			    c->store, data, REMAPPR_RMBC_HEADER_LEN) !=
+		    REMAPPR_STORE_OK) {
+			return REMAPPR_CTRL_ERR_STATE;
+		}
+		*dlen = REMAPPR_RMBC_HEADER_LEN;
+		return REMAPPR_CTRL_OK;
+	}
+	return REMAPPR_CTRL_ERR_ARG;
+}
+
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap)
 {
@@ -314,8 +986,267 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		status = h_profile_op(c, cmd, arg, arg_len);
 		break;
 #endif
+	case REMAPPR_CMD_GET_CAPABILITIES:
+		status = h_capabilities(c, data, dcap, &dlen);
+		break;
 	case REMAPPR_CMD_SET_RGB:
 		status = h_set_rgb(c, arg, arg_len);
+		break;
+	case REMAPPR_CMD_SET_BASE_LAYER:
+		status = h_set_base_layer(c, arg, arg_len);
+		break;
+	case REMAPPR_CMD_GET_LAYER_STATE:
+		status = h_layer_state(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_UNPAIR_RADIO:
+		status = h_unpair(c);
+		break;
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+	case REMAPPR_CMD_GET_DIAGNOSTICS:
+		status = h_diagnostics(c, data, dcap, &dlen);
+		break;
+#endif
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
+		status = h_auth_begin(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_CONTROL_AUTH_FINISH:
+		status = h_auth_finish(c, arg, arg_len);
+		break;
+#endif
+	default:
+		status = REMAPPR_CTRL_ERR_CMD;
+		break;
+	}
+
+	resp[0] = cmd;
+	resp[1] = seq;
+	resp[2] = status;
+	resp[3] = 0;
+	wr_u16(&resp[4], dlen);
+	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
+}
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* Plaintext entry for an auth-aware transport. Reads and the handshake pass
+ * through; a mutating (or unknown) verb is refused with ERR_AUTH — it must
+ * arrive sealed (remappr_control_dispatch_sealed), which proves possession of
+ * the bonded identity. With no session wired this is a transparent pass-through,
+ * so a transport may call it unconditionally. The auto-enforcing gate cannot
+ * live in remappr_control_dispatch itself: that entry must stay byte-for-byte
+ * the pre-auth router so no-auth builds are unaffected, hence a thin wrapper. */
+size_t remappr_control_dispatch_gated(struct remappr_control *c,
+				      const uint8_t *req, size_t req_len,
+				      uint8_t *resp, size_t resp_cap)
+{
+	if (req_len >= REMAPPR_CONTROL_REQ_HDR_LEN &&
+	    resp_cap >= REMAPPR_CONTROL_RESP_HDR_LEN &&
+	    c->auth != NULL && !cmd_open_plaintext(req[0])) {
+		resp[0] = req[0];
+		resp[1] = req[1];
+		resp[2] = REMAPPR_CTRL_ERR_AUTH;
+		resp[3] = 0;
+		wr_u16(&resp[4], 0);
+		return REMAPPR_CONTROL_RESP_HDR_LEN;
+	}
+	return remappr_control_dispatch(c, req, req_len, resp, resp_cap);
+}
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* Scratch for the opened inner request and the inner response before sealing.
+ * Sized well above the 64-byte control transport frame; an inner verb whose
+ * payload would exceed it gets ERR_ARG (dcap too small) rather than a silent
+ * truncation. Both buffers live on the dispatch thread's stack. */
+#define REMAPPR_CONTROL_SEALED_SCRATCH 192U
+
+size_t remappr_control_dispatch_sealed(struct remappr_control *c,
+				       const uint8_t *env, size_t env_len,
+				       uint8_t *resp, size_t resp_cap)
+{
+	if (c->auth == NULL || resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+
+	uint8_t plain[REMAPPR_CONTROL_SEALED_SCRATCH];
+	size_t plain_len = 0;
+
+	/* Open proves the frame came from the bonded identity and is not a replay.
+	 * Any failure -> short plaintext ERR_AUTH: there is no trusted inner
+	 * cmd/seq to echo, and a forged or stale frame earns no sealed reply. */
+	if (remappr_control_auth_open(c->auth, env, env_len, plain, sizeof(plain),
+				      &plain_len) != REMAPPR_CTRL_AUTH_OK) {
+		resp[0] = 0;
+		resp[1] = 0;
+		resp[2] = REMAPPR_CTRL_ERR_AUTH;
+		resp[3] = 0;
+		wr_u16(&resp[4], 0);
+		return REMAPPR_CONTROL_RESP_HDR_LEN;
+	}
+
+	/* Possession is proven: route the inner plaintext verb through the raw,
+	 * UNGATED dispatch — mutating verbs are authorized on this path. */
+	uint8_t iresp[REMAPPR_CONTROL_SEALED_SCRATCH];
+	size_t ilen = remappr_control_dispatch(c, plain, plain_len, iresp,
+					       sizeof(iresp));
+
+	if (ilen == 0) {
+		/* Inner frame too short for the raw dispatch to parse: it is
+		 * authenticated but malformed -> a sealed ERR_ARG reply. */
+		iresp[0] = (plain_len >= 1) ? plain[0] : 0U;
+		iresp[1] = (plain_len >= 2) ? plain[1] : 0U;
+		iresp[2] = REMAPPR_CTRL_ERR_ARG;
+		iresp[3] = 0;
+		wr_u16(&iresp[4], 0);
+		ilen = REMAPPR_CONTROL_RESP_HDR_LEN;
+	}
+
+	size_t sealed_len = 0;
+
+	if (remappr_control_auth_seal(c->auth, iresp, ilen, resp, resp_cap,
+				      &sealed_len) != REMAPPR_CTRL_AUTH_OK) {
+		/* The inner reply is too large to seal into the transport frame (e.g. a
+		 * sealed READ_CONFIG_CHUNK asking for more than the sealed budget). Seal
+		 * a short ERR_ARG instead so the host gets a definite error rather than
+		 * silence, and can retry with a smaller request. The error frame is the
+		 * minimum response header, so it always fits where a reply did not. */
+		uint8_t err[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+		err[0] = iresp[0];
+		err[1] = iresp[1];
+		err[2] = REMAPPR_CTRL_ERR_ARG;
+		err[3] = 0;
+		wr_u16(&err[4], 0);
+
+		if (remappr_control_auth_seal(c->auth, err, sizeof(err), resp, resp_cap,
+					      &sealed_len) != REMAPPR_CTRL_AUTH_OK) {
+			return 0; /* resp_cap too small even for a sealed error */
+		}
+	}
+	return sealed_len;
+}
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+
+/* ---- Universal (RUCP §4-§9) request-response router — direct-attach (Phase 1) ----
+ *
+ * A universal frame is [0xE2][UCH:8][inner] (plaintext) or the sealed direct form
+ * [0xE2][0xE1][ctr]AEAD(UCH:8 || inner)[tag]. This router peels the UCH, enforces
+ * the Phase-1 direct-attach invariant (target_node == 0), routes the inner verb
+ * under its namespace through the EXISTING dispatch core, and wraps the response
+ * back as a universal frame. The new COMMON verbs (0x04-0x08, 0x16, 0x17) are
+ * served only here — never on the legacy flat path. Relay/broadcast targets and
+ * request flags (EVENT/FRAG) are later phases, refused here with ERR_CMD. */
+
+/* Build a bare inner response frame (6-byte header, no data). */
+static size_t uni_inner_status(uint8_t *resp, size_t cap, uint8_t cmd,
+			       uint8_t seq, uint8_t status)
+{
+	if (cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+	resp[0] = cmd;
+	resp[1] = seq;
+	resp[2] = status;
+	resp[3] = 0;
+	wr_u16(&resp[4], 0);
+	return REMAPPR_CONTROL_RESP_HDR_LEN;
+}
+
+static bool uni_is_common_new_verb(uint8_t cmd)
+{
+	switch (cmd) {
+	case REMAPPR_CMD_GET_PERSONALITY_MAP:
+	case REMAPPR_CMD_GET_MANIFEST:
+	case REMAPPR_CMD_GET_LIMITS:
+	case REMAPPR_CMD_QUERY_STAGE_OFFSET:
+	case REMAPPR_CMD_GET_CONFIG_METADATA:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* True iff (ns, cmd) is a legacy verb that legitimately lives in that namespace
+ * and is therefore routed to the existing flat dispatcher. A verb presented under
+ * the wrong namespace falls through to ERR_CMD (forward-compat law, §5.1). */
+static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
+{
+	switch (ns) {
+	case REMAPPR_NS_COMMON:
+		switch (cmd) {
+		case REMAPPR_CMD_GET_DEVICE_INFO:
+		case REMAPPR_CMD_GET_SCHEMA_VERSION:
+		case REMAPPR_CMD_GET_CAPABILITIES:
+		case REMAPPR_CMD_WRITE_CONFIG_BEGIN:
+		case REMAPPR_CMD_WRITE_CONFIG_CHUNK:
+		case REMAPPR_CMD_VALIDATE_CONFIG:
+		case REMAPPR_CMD_COMMIT_CONFIG:
+		case REMAPPR_CMD_ROLLBACK_CONFIG:
+		case REMAPPR_CMD_READ_CONFIG_CHUNK:
+		case REMAPPR_CMD_UNPAIR_RADIO:
+#ifdef CONFIG_REMAPPR_DIAGNOSTICS
+		case REMAPPR_CMD_GET_DIAGNOSTICS:
+#endif
+			/* AUTH_BEGIN/FINISH are deliberately excluded — the handshake is
+			 * legacy-path only in Phase 1 (see man_ns_verbs note). */
+			return true;
+		default:
+			return false;
+		}
+	case REMAPPR_NS_KEYBOARD:
+		return cmd == REMAPPR_CMD_SET_BASE_LAYER ||
+		       cmd == REMAPPR_CMD_GET_LAYER_STATE;
+	case REMAPPR_NS_LIGHTING:
+		return cmd == REMAPPR_CMD_SET_RGB;
+	case REMAPPR_NS_PROFILES:
+		return cmd == REMAPPR_CMD_GET_PROFILE_STATUS ||
+		       cmd == REMAPPR_CMD_SELECT_PROFILE ||
+		       cmd == REMAPPR_CMD_CLEAR_PROFILE;
+	default:
+		return false;
+	}
+}
+
+/* Dispatch a new COMMON verb (0x04-0x08/0x16/0x17): parse the inner frame like
+ * the base dispatcher and call the matching handler. */
+static size_t uni_dispatch_common_new(struct remappr_control *c,
+				      const uint8_t *req, size_t req_len,
+				      uint8_t *resp, size_t resp_cap)
+{
+	if (req_len < REMAPPR_CONTROL_REQ_HDR_LEN ||
+	    resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+
+	uint8_t cmd = req[0];
+	uint8_t seq = req[1];
+	uint16_t arg_len = rd_u16(&req[2]);
+	const uint8_t *arg = &req[REMAPPR_CONTROL_REQ_HDR_LEN];
+
+	if (arg_len > req_len - REMAPPR_CONTROL_REQ_HDR_LEN) {
+		arg_len = (uint16_t)(req_len - REMAPPR_CONTROL_REQ_HDR_LEN);
+	}
+
+	uint8_t *data = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	size_t dcap = resp_cap - REMAPPR_CONTROL_RESP_HDR_LEN;
+	uint16_t dlen = 0;
+	uint8_t status;
+
+	switch (cmd) {
+	case REMAPPR_CMD_GET_PERSONALITY_MAP:
+		status = h_personality_map(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_GET_MANIFEST:
+		status = h_manifest(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_GET_LIMITS:
+		status = h_limits(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_QUERY_STAGE_OFFSET:
+		status = h_query_stage_offset(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_GET_CONFIG_METADATA:
+		status = h_config_metadata(c, arg, arg_len, data, dcap, &dlen);
 		break;
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
@@ -328,4 +1259,413 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	resp[3] = 0;
 	wr_u16(&resp[4], dlen);
 	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
+}
+
+/* True iff cmd is a NEW KEYBOARD-namespace verb (0xE2-only, absent from the
+ * legacy flat switch): the physical layout + the layer/position bounds. */
+static bool uni_is_kbd_new_verb(uint8_t cmd)
+{
+	return cmd == REMAPPR_CMD_GET_KEY_LAYOUT ||
+	       cmd == REMAPPR_CMD_GET_KEYMAP_BOUNDS;
+}
+
+/* Dispatch a NEW KEYBOARD verb: parse the inner frame like the base dispatcher
+ * and call the matching handler. GET_KEY_LAYOUT is a read, so this is reached on
+ * both the plaintext and the sealed universal paths. */
+static size_t uni_dispatch_kbd_new(struct remappr_control *c,
+				   const uint8_t *req, size_t req_len,
+				   uint8_t *resp, size_t resp_cap, bool frag_ok)
+{
+	if (req_len < REMAPPR_CONTROL_REQ_HDR_LEN ||
+	    resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+
+	uint8_t cmd = req[0];
+	uint8_t seq = req[1];
+	uint16_t arg_len = rd_u16(&req[2]);
+	const uint8_t *arg = &req[REMAPPR_CONTROL_REQ_HDR_LEN];
+
+	if (arg_len > req_len - REMAPPR_CONTROL_REQ_HDR_LEN) {
+		arg_len = (uint16_t)(req_len - REMAPPR_CONTROL_REQ_HDR_LEN);
+	}
+
+	uint8_t *data = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	size_t dcap = resp_cap - REMAPPR_CONTROL_RESP_HDR_LEN;
+	uint16_t dlen = 0;
+	uint8_t status;
+
+	switch (cmd) {
+	case REMAPPR_CMD_GET_KEY_LAYOUT:
+		status = h_key_layout(c, arg, arg_len, data, dcap, &dlen, frag_ok);
+		break;
+	case REMAPPR_CMD_GET_KEYMAP_BOUNDS:
+		status = h_keymap_bounds(c, data, dcap, &dlen);
+		break;
+	default:
+		status = REMAPPR_CTRL_ERR_CMD;
+		break;
+	}
+
+	resp[0] = cmd;
+	resp[1] = seq;
+	resp[2] = status;
+	resp[3] = 0;
+	wr_u16(&resp[4], dlen);
+	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
+}
+
+/* Route a plaintext inner frame: new-COMMON verbs here, legacy verbs through the
+ * GATED dispatcher (a mutating verb in plaintext -> ERR_AUTH when auth wired). */
+static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
+			      const uint8_t *body, size_t body_len,
+			      uint8_t *iresp, size_t icap)
+{
+	if (body_len < REMAPPR_CONTROL_REQ_HDR_LEN) {
+		return 0;
+	}
+
+	uint8_t cmd = body[0];
+	uint8_t seq = body[1];
+
+	if (ns == REMAPPR_NS_COMMON && uni_is_common_new_verb(cmd)) {
+		return uni_dispatch_common_new(c, body, body_len, iresp, icap);
+	}
+	if (ns == REMAPPR_NS_KEYBOARD && uni_is_kbd_new_verb(cmd)) {
+		/* Plaintext universal reply: fragmentable (§9.2), incl. the dongle
+		 * relay — a large GET_KEY_LAYOUT ships as one FRAG chain. */
+		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap, true);
+	}
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* §19 handshake over the universal/relay path (§6 handshake-over-relay):
+	 * AUTH_BEGIN/FINISH ride as a PLAINTEXT inner COMMON verb — a handshake
+	 * cannot be sealed, it is what establishes the seal. Route to the gated
+	 * dispatcher, whose plaintext whitelist (cmd_open_plaintext) already admits
+	 * exactly these two and rejects everything mutating. Deliberately NOT added to
+	 * uni_legacy_pair: that predicate also feeds uni_route_sealed, and a
+	 * sealed-wrapped handshake would reset the very session that opened it. The
+	 * cross-transport owner guard recognises this relayed handshake by peeking the
+	 * inner verb (remappr_ctrl_frame_is_handshake, called from the transport glue). */
+	if (ns == REMAPPR_NS_COMMON &&
+	    (cmd == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
+	     cmd == REMAPPR_CMD_CONTROL_AUTH_FINISH)) {
+		return remappr_control_dispatch_gated(c, body, body_len, iresp, icap);
+	}
+#endif
+	if (uni_legacy_pair(ns, cmd)) {
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+		return remappr_control_dispatch_gated(c, body, body_len, iresp, icap);
+#else
+		return remappr_control_dispatch(c, body, body_len, iresp, icap);
+#endif
+	}
+	return uni_inner_status(iresp, icap, cmd, seq, REMAPPR_CTRL_ERR_CMD);
+}
+
+/* Write the response UCH (with the 0xE2 tag) into resp[0..8]. */
+static void uni_put_resp_uch(uint8_t *resp, uint8_t ns, uint8_t request_id)
+{
+	resp[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	resp[1] = REMAPPR_UCH_VERSION;
+	resp[2] = ns;
+	resp[3] = REMAPPR_UCH_FLAG_RESP;
+	resp[4] = request_id;
+	wr_u16(&resp[5], 0); /* target_node (direct attach) */
+	wr_u16(&resp[7], 0); /* reserved */
+}
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* Route a sealed (already AEAD-opened, authorized) inner frame: legacy verbs go
+ * UNGATED to the raw dispatcher (mutating verbs allowed), new COMMON verbs as
+ * usual. */
+static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
+			       const uint8_t *body, size_t body_len,
+			       uint8_t *iresp, size_t icap)
+{
+	if (body_len < REMAPPR_CONTROL_REQ_HDR_LEN) {
+		return 0;
+	}
+
+	uint8_t cmd = body[0];
+	uint8_t seq = body[1];
+
+	if (ns == REMAPPR_NS_COMMON && uni_is_common_new_verb(cmd)) {
+		return uni_dispatch_common_new(c, body, body_len, iresp, icap);
+	}
+	if (ns == REMAPPR_NS_KEYBOARD && uni_is_kbd_new_verb(cmd)) {
+		/* Sealed reply: the AEAD envelope cannot span frames, so the layout
+		 * is capped to one on-air frame (the host re-issues start += count). */
+		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap, false);
+	}
+	if (uni_legacy_pair(ns, cmd)) {
+		return remappr_control_dispatch(c, body, body_len, iresp, icap);
+	}
+	return uni_inner_status(iresp, icap, cmd, seq, REMAPPR_CTRL_ERR_CMD);
+}
+
+/* Direct-attach sealed universal frame: @p env = [ctr]AEAD(UCH || inner)[tag]
+ * (the bytes after [0xE2][0xE1]). Opens the AEAD, validates the authenticated
+ * UCH, routes the inner verb ungated, then seals UCH(RESP) || inner-response back
+ * as [0xE2][0xE1][ctr]AEAD(...)[tag]. */
+/* Dispatch a sealed universal frame. @p env = [ctr]AEAD(UCH||inner)[tag] (the
+ * bytes after the 0xE1 tag). @p outer_uch is NULL for the DIRECT-attach form
+ * ([0xE2][0xE1]...) or points at the 8-byte cleartext outer UCH for the RELAY
+ * form ([0xE2][UCH_outer][0xE1]..., §6.3). On the relay path the authenticated
+ * inner UCH MUST equal the cleartext outer UCH byte-for-byte, and target_node may
+ * be nonzero (the node's own short-id) — the one place a nonzero target is legal.
+ * The reply is framed symmetrically (relay reply carries the cleartext outer UCH
+ * so the dongle can correlate it). */
+static size_t uni_dispatch_sealed(struct remappr_control *c, const uint8_t *env,
+				  size_t env_len, uint8_t *resp, size_t resp_cap,
+				  const uint8_t *outer_uch)
+{
+	if (c->auth == NULL || resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+
+	bool relay = (outer_uch != NULL);
+	uint8_t plain[REMAPPR_CONTROL_SEALED_SCRATCH];
+	size_t plain_len = 0;
+
+	if (remappr_control_auth_open(c->auth, env, env_len, plain, sizeof(plain),
+				      &plain_len) != REMAPPR_CTRL_AUTH_OK) {
+		/* Tamper / replay / no session: the inner UCH never decrypted, so there is
+		 * no AUTHENTICATED address to echo. DIRECT attach returns a bare plaintext
+		 * ERR_AUTH (the attached host reads it as-is). On the RELAY path, though, a
+		 * bare reply has no outer UCH for the dongle to correlate (it keys reply
+		 * routing on the cleartext outer UCH's request_id/ns), so it is dropped and
+		 * the host sees a relay TIMEOUT instead of ERR_AUTH. Echo the cleartext outer
+		 * UCH the dongle routed on (with the RESP flag) so the error gets home. This
+		 * binds no trust and leaks nothing — the verb never ran — and the address is
+		 * the one the host itself sent. */
+		if (!relay) {
+			return uni_inner_status(resp, resp_cap, 0, 0,
+						REMAPPR_CTRL_ERR_AUTH);
+		}
+		if (resp_cap < 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN) {
+			return 0;
+		}
+		resp[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+		memcpy(&resp[1], outer_uch, REMAPPR_UCH_LEN);
+		resp[1 + 2] = REMAPPR_UCH_FLAG_RESP; /* UCH flags byte (offset 2) = RESP */
+		size_t il = uni_inner_status(&resp[1 + REMAPPR_UCH_LEN],
+					     resp_cap - 1 - REMAPPR_UCH_LEN, 0, 0,
+					     REMAPPR_CTRL_ERR_AUTH);
+
+		return 1U + REMAPPR_UCH_LEN + il;
+	}
+	if (plain_len < REMAPPR_UCH_LEN) {
+		return 0; /* authenticated but too short to even carry a UCH: drop */
+	}
+
+	uint8_t uch_version = plain[0];
+	uint8_t ns = plain[1];
+	uint8_t flags = plain[2];
+	uint8_t request_id = plain[3];
+	uint16_t target = rd_u16(&plain[4]);
+	uint16_t reserved = rd_u16(&plain[6]);
+	const uint8_t *inner = &plain[REMAPPR_UCH_LEN];
+	size_t inner_len = plain_len - REMAPPR_UCH_LEN;
+	uint8_t icmd = inner_len >= 1 ? inner[0] : 0U;
+	uint8_t iseq = inner_len >= 2 ? inner[1] : 0U;
+
+	/* §6.3 authenticated-addressing check. On the relay path the cleartext outer
+	 * UCH the dongle routed on MUST equal the sealed inner UCH over ALL 8 bytes
+	 * (version|ns|flags|request_id|target(2)|reserved(2)) — a relay can route but
+	 * cannot redirect target/namespace, flip flags, or splice request_id without
+	 * breaking the 16-byte AEAD tag. Direct-attach keeps the Phase-1 invariant
+	 * (target == 0). Either way: version 2, no request flags, reserved 0. */
+	bool uch_bad = (uch_version != REMAPPR_UCH_VERSION) || (reserved != 0x0000) ||
+		       (flags != 0);
+
+	if (relay) {
+		/* Constant-time over all 8 UCH bytes: the inner UCH is already AEAD-
+		 * authenticated, but a timing-safe compare keeps the §6.3 address match
+		 * free of any data-dependent early-out (free hardening, Phase I). */
+		uch_bad = uch_bad || !remappr_crypto_ct_equal(outer_uch, plain,
+							      REMAPPR_UCH_LEN);
+	} else {
+		uch_bad = uch_bad || (target != 0x0000);
+	}
+
+	/* Sealed plaintext response = UCH(RESP) || inner response. On the relay path
+	 * target_node is echoed so the dongle can correlate the async reply. */
+	uint8_t out[REMAPPR_CONTROL_SEALED_SCRATCH];
+
+	out[0] = REMAPPR_UCH_VERSION;
+	out[1] = ns;
+	out[2] = REMAPPR_UCH_FLAG_RESP;
+	out[3] = request_id;
+	wr_u16(&out[4], relay ? target : 0x0000U);
+	wr_u16(&out[6], 0);
+
+	size_t ilen;
+
+	if (uch_bad) {
+		ilen = uni_inner_status(&out[REMAPPR_UCH_LEN],
+					sizeof(out) - REMAPPR_UCH_LEN, icmd, iseq,
+					REMAPPR_CTRL_ERR_AUTH);
+	} else {
+		ilen = uni_route_sealed(c, ns, inner, inner_len,
+					&out[REMAPPR_UCH_LEN],
+					sizeof(out) - REMAPPR_UCH_LEN);
+		if (ilen == 0) {
+			ilen = uni_inner_status(&out[REMAPPR_UCH_LEN],
+						sizeof(out) - REMAPPR_UCH_LEN,
+						icmd, iseq, REMAPPR_CTRL_ERR_ARG);
+		}
+	}
+
+	if (request_id == REMAPPR_UCH_REQUEST_ID_NONE) {
+		return 0; /* fire-and-forget: executed, no reply */
+	}
+
+	/* Frame the reply. Direct: [0xE2][0xE1][ctr]AEAD(out)[tag]. Relay:
+	 * [0xE2][UCH_outer'(cleartext RESP)][0xE1][ctr]AEAD(out)[tag] (§6.3). */
+	size_t pos = 0;
+
+	if (resp_cap < (relay ? (size_t)(1 + REMAPPR_UCH_LEN + 1) : (size_t)2)) {
+		return 0;
+	}
+	resp[pos++] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	if (relay) {
+		memcpy(&resp[pos], out, REMAPPR_UCH_LEN); /* outer = the cleartext RESP UCH */
+		pos += REMAPPR_UCH_LEN;
+	}
+	resp[pos++] = REMAPPR_CONTROL_SEALED_TAG;
+
+	size_t sealed_len = 0;
+
+	if (remappr_control_auth_seal(c->auth, out, REMAPPR_UCH_LEN + ilen,
+				      &resp[pos], resp_cap - pos, &sealed_len) !=
+	    REMAPPR_CTRL_AUTH_OK) {
+		/* Reply too large to seal: seal a short ERR_ARG (UCH + header only). */
+		uint8_t small[REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN];
+
+		memcpy(small, out, REMAPPR_UCH_LEN);
+		(void)uni_inner_status(&small[REMAPPR_UCH_LEN],
+				       REMAPPR_CONTROL_RESP_HDR_LEN, icmd, iseq,
+				       REMAPPR_CTRL_ERR_ARG);
+		if (remappr_control_auth_seal(c->auth, small, sizeof(small),
+					      &resp[pos], resp_cap - pos,
+					      &sealed_len) != REMAPPR_CTRL_AUTH_OK) {
+			return 0;
+		}
+	}
+	return pos + sealed_len;
+}
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+
+bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n)
+{
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	if (req == NULL || n < 1U) {
+		return false;
+	}
+
+	/* Legacy / direct plaintext framing: the verb is the first byte. */
+	if (req[0] == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
+	    req[0] == REMAPPR_CMD_CONTROL_AUTH_FINISH) {
+		return true;
+	}
+
+	/* Universal plaintext framing (§6 relay): [0xE2][UCH ver=2 ...8...][inner].
+	 * The two SEALED universal forms are deliberately NOT handshakes and fall
+	 * outside this test: the direct sealed form is [0xE2][0xE1]... (req[1] is the
+	 * 0xE1 tag, not the UCH version 2), and the relay sealed form is
+	 * [0xE2][UCH][0xE1]... (the inner byte is 0xE1, not 0x60/0x61). A handshake
+	 * can never be sealed — it is what establishes the seal. */
+	if (req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG &&
+	    n >= 1U + REMAPPR_UCH_LEN + 1U && req[1] == REMAPPR_UCH_VERSION) {
+		uint8_t inner = req[1U + REMAPPR_UCH_LEN];
+
+		return inner == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
+		       inner == REMAPPR_CMD_CONTROL_AUTH_FINISH;
+	}
+
+	return false;
+#else
+	/* No auth compiled in: there is no handshake verb, so nothing ever qualifies. */
+	(void)req;
+	(void)n;
+	return false;
+#endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+}
+
+size_t remappr_control_dispatch_universal(struct remappr_control *c,
+					  const uint8_t *req, size_t req_len,
+					  uint8_t *resp, size_t resp_cap)
+{
+	if (req_len < 2U || req[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
+		return 0;
+	}
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	if (req[1] == REMAPPR_CONTROL_SEALED_TAG) {
+		/* Direct-attach sealed: [0xE2][0xE1][ctr]AEAD(UCH || inner)[tag]. */
+		return uni_dispatch_sealed(c, &req[2], req_len - 2, resp, resp_cap, NULL);
+	}
+#endif
+
+	/* Outer UCH present (plaintext direct attach; or the relay sealed form). */
+	if (req_len < 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_REQ_HDR_LEN ||
+	    resp_cap < 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN) {
+		return 0;
+	}
+
+	const uint8_t *u = &req[1];
+	const uint8_t *body = &req[1 + REMAPPR_UCH_LEN];
+	size_t body_len = req_len - 1 - REMAPPR_UCH_LEN;
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	/* Relay sealed form (§6.3): [0xE2][UCH_outer][0xE1][ctr]AEAD(UCH_inner||inner)
+	 * [tag]. Detected purely by the 0xE1 after the outer UCH — no plaintext verb
+	 * can carry 0xE1 as its cmd byte (opcodes 0x80-0xFF are reserved, §5.1). This
+	 * is checked BEFORE the outer-version gate on purpose: a corrupted outer UCH
+	 * byte — INCLUDING the version byte — must be caught by the authenticated
+	 * full-8-byte UCH equality inside uni_dispatch_sealed (-> ERR_AUTH), never
+	 * silently dropped. The cleartext outer UCH (@p u) is what the dongle routed
+	 * on; it is the ONE path where target_node != 0 is legal (the node's own
+	 * short-id, proven by the AEAD). */
+	if (body_len >= 1 && body[0] == REMAPPR_CONTROL_SEALED_TAG) {
+		return uni_dispatch_sealed(c, &body[1], body_len - 1, resp, resp_cap, u);
+	}
+#endif
+
+	if (u[0] != REMAPPR_UCH_VERSION) {
+		return 0; /* unknown framing — cannot trust the UCH */
+	}
+
+	uint8_t ns = u[1];
+	uint8_t flags = u[2];
+	uint8_t request_id = u[3];
+	uint16_t target = rd_u16(&u[4]);
+	uint16_t reserved = rd_u16(&u[6]);
+	bool suppress = (request_id == REMAPPR_UCH_REQUEST_ID_NONE);
+
+	/* Phase-1 direct-attach invariant for the PLAINTEXT path: target 0, reserved 0,
+	 * no request flags. A relay/broadcast target or any flag is a later phase. */
+	bool unsupported = (target != 0x0000) || (reserved != 0x0000) || (flags != 0);
+
+	if (unsupported) {
+		if (suppress) {
+			return 0;
+		}
+		uni_put_resp_uch(resp, ns, request_id);
+		(void)uni_inner_status(&resp[1 + REMAPPR_UCH_LEN],
+				       resp_cap - 1 - REMAPPR_UCH_LEN, body[0],
+				       body[1], REMAPPR_CTRL_ERR_CMD);
+		return 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN;
+	}
+
+	/* Plaintext universal: route the inner frame under its namespace into the
+	 * response's inner area (resp[9..]); then prepend the response UCH. */
+	size_t ilen = uni_route_plain(c, ns, body, body_len,
+				      &resp[1 + REMAPPR_UCH_LEN],
+				      resp_cap - 1 - REMAPPR_UCH_LEN);
+	if (ilen == 0 || suppress) {
+		return 0;
+	}
+	uni_put_resp_uch(resp, ns, request_id);
+	return 1U + REMAPPR_UCH_LEN + ilen;
 }

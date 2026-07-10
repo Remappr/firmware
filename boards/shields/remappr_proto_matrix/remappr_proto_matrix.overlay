@@ -16,28 +16,66 @@
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/dt-bindings/input/keymap.h>
+#include <zephyr/sys/util_macro.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h>
+#include <remappr/keymap-tokens.dtsi>
+#include <remappr/behavior-tokens.dtsi>
 
 / {
 	kbd_matrix: kbd-matrix {
-		compatible = "gpio-kbd-matrix";
-		no-ghostkey-check;
-		/* row-gpios / col-gpios: see boards/<board>.overlay */
+		/* Remappr matrix driver: scan direction is the per-board
+		 * `diode-direction` property (default col2row), normalized to logical
+		 * (row, col) so this keymap is the same for either direction. */
+		compatible = "remappr,kbd-matrix";
+		/* row-gpios / col-gpios + diode-direction: see boards/<board>.overlay */
 
 		keymap {
 			compatible = "input-keymap";
-			keymap = <
-				MATRIX_KEY(0, 0, INPUT_KEY_Q)
-				MATRIX_KEY(0, 1, INPUT_KEY_W)
-				MATRIX_KEY(0, 2, INPUT_KEY_E)
-				MATRIX_KEY(1, 0, INPUT_KEY_A)
-				MATRIX_KEY(1, 1, INPUT_KEY_S)
-				MATRIX_KEY(1, 2, INPUT_KEY_D)
-				MATRIX_KEY(2, 0, INPUT_KEY_Z)
-				MATRIX_KEY(2, 1, INPUT_KEY_X)
-				MATRIX_KEY(2, 2, INPUT_KEY_C)
-			>;
+			/* Wiring (keymap-dsl §7): one CELL(row,col) per key, ordinal ==
+			 * engine position (Q W E / A S D / Z X C). Generates the
+			 * input-keymap with code = position; the keycode lives in layer_0. */
+			keymap = <REMAPPR_MATRIX_KEYMAP(
+				CELL(0, 0), CELL(0, 1), CELL(0, 2),
+				CELL(1, 0), CELL(1, 1), CELL(1, 2),
+				CELL(2, 0), CELL(2, 1), CELL(2, 2))>;
 			row-size = <3>;
 			col-size = <3>;
+		};
+	};
+
+	/* Default keymap + physical layout (3x3: Q W E / A S D / Z X C, then the
+	 * onboard USER button). THE single source for what each position is and
+	 * where it sits — the nRF52840 DK and nRF54 DK inherit this; the Nucleo
+	 * board overlay re-opens &remappr_keymap to widen it to its 14-key matrix.
+	 * Layout is the keymap-dsl §6 `placement` array: bare KEY() auto-place on a
+	 * `columns`-wide grid; the USER button is placed off-grid with &x/&y. */
+	remappr_keymap: remappr-keymap {
+		compatible = "remappr,keymap";
+		scan = <&kbd_matrix>;
+		columns = <3>;
+		max-layers = <2>;
+		/* Off-matrix inputs after the 9 matrix positions: the onboard USER
+		 * button (board sw0 -> INPUT_KEY_0) is position 9. keymap-dsl §7. */
+		extra-input-codes = <INPUT_KEY_0>;
+		placement = <
+			KEY() KEY() KEY()        /* Q W E */
+			KEY() KEY() KEY()        /* A S D */
+			KEY() KEY() KEY()        /* Z X C */
+			KEY(&x 4 &y 0)           /* onboard USER button, off-grid */
+		>;
+
+		/* Layer 0 (base): each key types its label; the USER button holds
+		 * layer 1 (undefined here => all &pass). keymap-dsl §5.2. */
+		layer_0 {
+			compatible = "remappr,keymap-layer";
+			index = <0>;
+			actions = <
+				&key RK_Q &key RK_W &key RK_E
+				&key RK_A &key RK_S &key RK_D
+				&key RK_Z &key RK_X &key RK_C
+				&momentary 1
+			>;
 		};
 	};
 };

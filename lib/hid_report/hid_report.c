@@ -66,3 +66,26 @@ size_t remappr_kbd_build_nkro(const struct remappr_kbd_state *state,
 
 	return REMAPPR_KBD_NKRO_LEN;
 }
+
+size_t remappr_kbd_build_nkro_limited(const struct remappr_kbd_state *state,
+				      uint8_t *out, unsigned int max_keys)
+{
+	if (max_keys == 0U) {
+		return remappr_kbd_build_nkro(state, out);
+	}
+
+	out[0] = state->modifiers;
+	memset(&out[1], 0, REMAPPR_KBD_BITMAP_BYTES);
+
+	unsigned int kept = 0U;
+
+	for (uint16_t usage = 1U;
+	     usage <= REMAPPR_KBD_USAGE_MAX && kept < max_keys; usage++) {
+		if (state->bitmap[BYTE_OF(usage)] & BIT_OF(usage)) {
+			out[1U + BYTE_OF(usage)] |= BIT_OF(usage);
+			kept++;
+		}
+	}
+
+	return REMAPPR_KBD_NKRO_LEN;
+}

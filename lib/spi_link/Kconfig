@@ -4,6 +4,7 @@
 config REMAPPR_SPI_LINK
 	bool "Remappr SPI link v2 protocol codec"
 	depends on REMAPPR
+	select REMAPPR_CRC
 	help
 	  Pure-C byte-exact (de)serialization and control-plane logic for the
 	  framed SPI transport between the main MCU and the radio coprocessor on

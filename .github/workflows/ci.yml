@@ -82,6 +82,15 @@ jobs:
             -d build/kbd-lm20-matrix -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
           test -f build/kbd-lm20-matrix/keyboard_node/zephyr/zephyr.signed.bin
 
+      - name: Build keyboard_node (nrf54lm20dk + remappr-ble HOGP, M6)
+        # BLE HID-over-GATT keyboard + multi-host profile slots + GATT control
+        # (snippet remappr-ble). HW-proven (M6) but never compile-checked in CI —
+        # guards the BLE path from rot under WARNINGS_AS_ERRORS.
+        run: |
+          west build -p always -b nrf54lm20dk/nrf54lm20a/cpuapp remappr-firmware/app/keyboard_node \
+            -d build/kbd-lm20-ble -S remappr-ble
+          test -f build/kbd-lm20-ble/keyboard_node/zephyr/zephyr.signed.bin
+
       - name: Build keyboard_node (nrf52840dk + matrix + 2.4 GHz radio, M7.4b)
         # The radio personality: in-process ESB link to the dongle next to
         # USB HID (CONFIG_REMAPPR_RADIO_LOCAL via app-scoped EXTRA_CONF_FILE).
@@ -122,6 +131,15 @@ jobs:
 
       - name: Build mouse (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/mouse -d build/mouse-native
+
+      - name: Build mouse (nrf52840dk + 2.4 GHz radio, M9c)
+        # USB HID mouse + in-process ESB link to the dongle (CONFIG_REMAPPR_RADIO_LOCAL
+        # via app-scoped EXTRA_CONF_FILE). Guards the radio personality from rot — its
+        # ESB-clock + Oberon/heap crypto block mirrors keyboard_node's HW-proven conf.
+        run: |
+          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/mouse \
+            -d build/mouse-52840-radio -- -Dmouse_EXTRA_CONF_FILE=radio_local.conf
+          test -f build/mouse-52840-radio/mouse/zephyr/zephyr.hex
 
       - name: Build dongle (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/dongle -d build/dongle-native
@@ -307,3 +325,22 @@ jobs:
             xxd -i -n golden_basic tests/fixtures/basic.bin
           } > /tmp/golden_basic.h
           cmp tests/config_blob/src/golden_basic.h /tmp/golden_basic.h
+
+  format-check:
+    # Non-blocking: reports clang-format diffs on the repo's own C sources so
+    # style drift is visible, without gating merges or forcing a tree-wide
+    # reformat. Style is described in .clang-format (Zephyr/Linux kernel).
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: sudo apt-get update && sudo apt-get install -y clang-format
+
+      - name: clang-format --dry-run (remappr C sources only)
+        run: |
+          git ls-files '*.c' '*.h' \
+            ':!:tests/config_blob/src/golden_basic.h' \
+            | xargs --no-run-if-empty clang-format --dry-run --Werror

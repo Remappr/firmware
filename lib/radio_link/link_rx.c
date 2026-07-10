@@ -1,0 +1,286 @@
+/*
+ * Remappr radio link — receive path (beacon / handshake / control) (split out of link.c for navigability; see
+ * link_internal.h). Pure logic over radio_proto + radio_crypto; all state is
+ * in the caller-owned struct remappr_link. Cross-TU helpers use the rl_ prefix.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/radio_link.h>
+
+#include "link_internal.h"
+
+#include <string.h>
+
+/* ---- RX ------------------------------------------------------------------------- */
+
+static int rx_beacon(struct remappr_link *link, const uint8_t *data,
+		     size_t len, uint32_t now_us, struct remappr_link_out *out)
+{
+	struct remappr_radio_beacon b;
+	int err = remappr_radio_beacon_decode(data, len, &b);
+
+	if (err != REMAPPR_RP_OK) {
+		return err;
+	}
+
+	/* Anchor + hop-map adoption (§16: devices never negotiate). */
+	link->epoch_offset = b.epoch_us - now_us;
+	link->last_beacon_us = now_us;
+	link->beacon_epoch = b.epoch_us;
+	link->synced = true;
+	link->scan_active = false;
+	memcpy(link->map, b.channels, sizeof(link->map));
+	link->map_count = b.ch_count;
+	link->map_gen = b.map_gen;
+	if (link->bonded) {
+		link->acked = (b.ack_bitmap &
+			       (uint8_t)(1U << link->bond.link.pipe)) != 0U;
+	}
+
+	int acts = 0;
+
+	/* Coming out of the channel hunt: a bonded device owes a session
+	 * resume before any input may flow (§17). */
+	if (link->state == REMAPPR_LINK_SEARCHING) {
+		acts |= rl_set_state(link, REMAPPR_LINK_SESSION);
+		err = rl_issue_handshake(link);
+		if (err < 0) {
+			return err;
+		}
+	}
+
+	/* Armed TOFU + open window -> kick off pairing (§17). */
+	if (link->state == REMAPPR_LINK_UNPAIRED && link->want_pair &&
+	    (b.flags & REMAPPR_RADIO_BEACON_PAIR_OPEN) != 0U &&
+	    link->pair.state == REMAPPR_PAIR_DEV_IDLE) {
+		err = rl_issue_handshake(link);
+		if (err < 0) {
+			return err;
+		}
+	}
+
+	/* Follow the hop: listen where the NEXT beacon will be. */
+	acts |= rl_emit_listen(link, out,
+			    rl_channel_for_epoch(link,
+					      b.epoch_us + rl_period_of(link)));
+	return acts;
+}
+
+static int rx_handshake(struct remappr_link *link, const uint8_t *payload,
+			size_t len, struct remappr_link_out *out)
+{
+	uint8_t scratch[REMAPPR_RADIO_PAIR_MAX];
+
+	if (len < 1U) {
+		return REMAPPR_RP_ETOOSHORT;
+	}
+
+	switch (payload[0]) {
+	case REMAPPR_PAIR_OP_RSP: {
+		int n = remappr_pair_dev_handle_rsp(&link->pair, payload, len,
+						    scratch, sizeof(scratch));
+
+		if (n < 0) {
+			return n;
+		}
+		return rl_queue_handshake(link, REMAPPR_RADIO_PIPE_PAIRING,
+				       scratch, n);
+	}
+
+	case REMAPPR_PAIR_OP_DONE: {
+		int err = remappr_pair_dev_handle_done(&link->pair, payload,
+						       len);
+
+		if (err != REMAPPR_RC_OK) {
+			return err;
+		}
+
+		/* Paired: hand the bond to the glue, move on to session
+		 * establishment (fresh handshake, next contention slot). */
+		link->bond.version = link->pair.version;
+		link->bond.device_type = link->cfg.device_type;
+		link->bond.link = link->pair.link;
+		/* Learn our own RUCP §6 short relay address. The pairing wire is
+		 * frozen and carries no short-id, but for a direct dongle bond the
+		 * dongle assigns short_id == pipe (dongle_hub bond accept), so the
+		 * assigned pipe IS our short-id. Persisted with the bond. */
+		link->bond.short_id = link->pair.link.pipe;
+		memcpy(link->bond.ltk, link->pair.ltk, REMAPPR_RADIO_LTK_LEN);
+		link->bonded = true;
+		link->want_pair = false;
+		remappr_pair_dev_reset(&link->pair);
+		out->bond = link->bond;
+
+		int acts = REMAPPR_LINK_ACT_BOND_STORE |
+			   rl_set_state(link, REMAPPR_LINK_SESSION);
+
+		rl_clear_handshake(link);
+		err = rl_issue_handshake(link);
+		if (err < 0) {
+			return err;
+		}
+		return acts;
+	}
+
+	case REMAPPR_PAIR_OP_SESSION_RSP: {
+		int err = remappr_session_dev_complete(&link->session,
+						       link->bond.ltk, payload,
+						       len);
+
+		if (err != REMAPPR_RC_OK) {
+			return err;
+		}
+		rl_clear_handshake(link);
+		link->resume_fail = 0U; /* resume succeeded — reset §17 re-arm counter */
+
+		/* Push the current full keyboard state once linked — the
+		 * dongle starts from nothing after a resume (§15). */
+		remappr_kbd_tx_change(&link->kbd_tx);
+		return rl_set_state(link, REMAPPR_LINK_LINKED);
+	}
+
+	default:
+		return REMAPPR_RP_EBADTYPE;
+	}
+}
+
+/* Open a sealed downlink CTRL frame (RUCP §6 relay leg): the dongle forwarded an
+ * app->node control frame as a CTRL report on our bonded pipe. Decrypt under the
+ * session (CTRL class, peer = DONGLE) and hand the plaintext 0xE2 frame to the
+ * glue. A §17 abuse trip drops the session and re-arms a resume. */
+static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
+		   const struct remappr_radio_view *v, uint32_t now_us,
+		   struct remappr_link_out *out)
+{
+	if (link->state != REMAPPR_LINK_LINKED || !link->session.established) {
+		return REMAPPR_RP_EINVAL; /* CTRL before a session is up */
+	}
+	if (len > REMAPPR_RADIO_PKT_MAX) {
+		return REMAPPR_RP_ETOOLONG;
+	}
+
+	uint8_t buf[REMAPPR_RADIO_PKT_MAX];
+	bool drop = false;
+
+	memcpy(buf, data, len);
+	int err = remappr_session_open(&link->session, REMAPPR_SESSION_CTRL, buf,
+				       len, v, now_us / 1000U, &drop);
+
+	if (err == REMAPPR_RC_EREPLAY) {
+		return REMAPPR_RP_OK; /* benign duplicate (ESB retransmit) */
+	}
+	if (err != REMAPPR_RC_OK) {
+		if (drop) {
+			/* §17 abuse limit: tear the session down and resume, just
+			 * like the rekey path — the dongle re-establishes on its
+			 * next downlink. */
+			remappr_session_reset(&link->session);
+			int acts = rl_set_state(link, REMAPPR_LINK_SESSION);
+			int e2 = rl_issue_handshake(link);
+
+			if (e2 < 0) {
+				return e2;
+			}
+			return acts;
+		}
+		return err;
+	}
+	if (v->payload_len > sizeof(out->ctrl)) {
+		return REMAPPR_RP_ETOOLONG; /* cannot happen: CTRL cap == ctrl[] */
+	}
+	/* A decrypted downlink is as strong a liveness proof as a beacon: the dongle
+	 * sealed it under the live session and we heard it on-channel this instant.
+	 * Refresh supervision (as remappr_link_tx_acked does for an ACKed uplink) so a
+	 * control burst — during which the node is deaf to beacons in its own TX windows
+	 * and replies may go unACKed on a lossy link — cannot trip beacon-loss and flap
+	 * the link out of LINKED mid-exchange (a flap tears the session, so the reply
+	 * can no longer stage and the host sees a §6 relay timeout). */
+	link->last_beacon_us = now_us;
+	/* Open the control-grace window: the node is about to run the verb and stage
+	 * a reply, all while beacon-deaf in its own TX slots. Holding the flap off for
+	 * cfg.ctrl_grace_us keeps the whole request->stage->TX->ACK round-trip inside
+	 * ONE LINKED window — the reply cannot fail to stage on a mid-exchange flap
+	 * (remappr_link_service supervision). Bounded: a dead dongle stops sending
+	 * downlinks, the grace lapses, and beacon-loss trips normally. */
+	link->last_ctrl_us = now_us;
+
+	/* A fresh authenticated inbound request supersedes any reply still staged in
+	 * ctrl_pend. The §6 relay is synchronous request/response — the host sends the
+	 * next request only after it has received the prior reply or let its round-trip
+	 * time out — so a new request proves the prior reply's exchange is over. Retire
+	 * it: otherwise a prior reply whose HW-ACK was lost to a flaky link keeps
+	 * retrying (remappr_link_service) and head-of-line-blocks THIS request's reply
+	 * out of the single ctrl_pend slot — remappr_link_send_ctrl then refuses to
+	 * stage it (a reply already in flight) and the host sees a relay timeout. The
+	 * staged bytes are the ONLY casualty; the host already has them or gave up. */
+	rl_ctrl_clear(link);
+	memcpy(out->ctrl, &buf[v->payload_off], v->payload_len);
+	out->ctrl_len = (uint8_t)v->payload_len;
+	return REMAPPR_LINK_ACT_CTRL_RX;
+}
+
+/* A sealed bond-REVOKE downlink (§17 re-pair fast-path): the dongle forgot us
+ * (host CLEAR/FORGET) and tells us to drop the bond + re-arm at once. Opened
+ * under the session (CTRL class) so a spoofed REVOKE fails the MIC and is
+ * ignored — only the real dongle can force a re-pair. */
+static int rx_revoke(struct remappr_link *link, const uint8_t *data, size_t len,
+		     const struct remappr_radio_view *v, uint32_t now_us)
+{
+	if (link->state != REMAPPR_LINK_LINKED || !link->session.established) {
+		return REMAPPR_RP_EINVAL; /* REVOKE before a session is up */
+	}
+	if (len > REMAPPR_RADIO_PKT_MAX) {
+		return REMAPPR_RP_ETOOLONG;
+	}
+
+	uint8_t buf[REMAPPR_RADIO_PKT_MAX];
+	bool drop = false;
+
+	memcpy(buf, data, len);
+	int err = remappr_session_open(&link->session, REMAPPR_SESSION_CTRL, buf,
+				       len, v, now_us / 1000U, &drop);
+
+	if (err != REMAPPR_RC_OK) {
+		/* Forged or replayed REVOKE: ignore, never unpair on an unverified one. */
+		return (err == REMAPPR_RC_EREPLAY) ? REMAPPR_RP_OK : err;
+	}
+
+	/* Authenticated: forget the bond and re-arm. The glue drops the persisted
+	 * bond on ACT_BOND_CLEAR; unpair() scrubs the session we just opened. */
+	remappr_link_unpair(link);
+	return REMAPPR_LINK_ACT_BOND_CLEAR;
+}
+
+int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
+		    uint32_t now_us, struct remappr_link_out *out)
+{
+	if (link == NULL || data == NULL || out == NULL || len == 0U) {
+		return REMAPPR_RP_EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+
+	if (data[0] == REMAPPR_RADIO_BEACON_TYPE) {
+		return rx_beacon(link, data, len, now_us, out);
+	}
+
+	struct remappr_radio_view v;
+	int err = remappr_radio_parse(data, len, &v);
+
+	if (err != REMAPPR_RP_OK) {
+		return err;
+	}
+	/* The dongle sends beacons + handshake frames, plus (RUCP §6) sealed CTRL
+	 * frames relaying an app->node control request. */
+	if (v.report == REMAPPR_RADIO_REPORT_CTRL) {
+		return rx_ctrl(link, data, len, &v, now_us, out);
+	}
+	if (v.report == REMAPPR_RADIO_REPORT_REVOKE) {
+		return rx_revoke(link, data, len, &v, now_us);
+	}
+	if (v.report != REMAPPR_RADIO_REPORT_PAIR) {
+		return REMAPPR_RP_EBADTYPE;
+	}
+	return rx_handshake(link, &data[v.payload_off], v.payload_len, out);
+}
+

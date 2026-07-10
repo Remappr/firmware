@@ -7,7 +7,7 @@
  *
  * Pure C, no Zephyr dependency, no allocation, no floating point — the envelope
  * is a deterministic function of the elapsed time since the trigger, so it is
- * native_sim-testable and the driver glue (subsys/remappr/haptic) just samples
+ * native_sim-testable and the driver glue (subsys/remappr/ui/haptic) just samples
  * it each tick onto a PWM channel.
  *
  * Serialization rule (§12 applies bus-wide): little-endian, field-by-field;

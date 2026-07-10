@@ -49,6 +49,7 @@ void remappr_pair_dev_reset(struct remappr_pair_dev *p)
 
 int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 			   uint16_t proto_min, uint16_t proto_max,
+			   const uint8_t *device_id, uint8_t node_role,
 			   uint8_t *out, size_t out_cap)
 {
 	if (p == NULL || out == NULL) {
@@ -81,6 +82,7 @@ int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 	p->proto_min = proto_min;
 	p->proto_max = proto_max;
 	p->device_type = device_type;
+	p->node_role = node_role;
 
 	p->req[0] = REMAPPR_PAIR_OP_REQ;
 	p->req[1] = (uint8_t)(proto_min & 0xFFU);
@@ -89,6 +91,15 @@ int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 	p->req[4] = (uint8_t)(proto_max >> 8);
 	p->req[5] = device_type;
 	memcpy(&p->req[6], pub, REMAPPR_PAIR_PUBKEY_LEN);
+	/* device_id tail (v2). NULL leaves it zero (memset above) = "unknown", so
+	 * the dongle cannot reuse a pipe and falls back to first-free allocation. */
+	if (device_id != NULL) {
+		memcpy(&p->req[6 + REMAPPR_PAIR_PUBKEY_LEN], device_id,
+		       REMAPPR_PAIR_DEVICE_ID_LEN);
+	}
+	/* node_role tail (v3): the node's election-role low byte (§5) so the dongle
+	 * knows which node is the topology master. 0 = unknown/idle. */
+	p->req[REMAPPR_PAIR_NODE_ROLE_OFF] = node_role;
 
 	memcpy(out, p->req, REMAPPR_PAIR_REQ_LEN);
 	p->state = REMAPPR_PAIR_DEV_WAIT_RSP;
@@ -218,7 +229,14 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 	if (p == NULL || link == NULL || req == NULL || out == NULL) {
 		return REMAPPR_RC_EINVAL;
 	}
-	if (req_len != REMAPPR_PAIR_REQ_LEN || req[0] != REMAPPR_PAIR_OP_REQ) {
+	/* Accept the v3 REQ (45 B, + node_role), the v2 REQ (44 B, device_id only)
+	 * and the pre-v2 REQ (38 B) for back-compat: an older node still pairs
+	 * against a new dongle, just without the newer tails. The transcript is
+	 * hashed at the actual length so both ends agree (see p->req_len below). */
+	if ((req_len != REMAPPR_PAIR_REQ_LEN &&
+	     req_len != REMAPPR_PAIR_REQ_LEN_V2 &&
+	     req_len != REMAPPR_PAIR_REQ_LEN_LEGACY) ||
+	    req[0] != REMAPPR_PAIR_OP_REQ) {
 		return REMAPPR_RC_EBADOP;
 	}
 	if (!link_valid(link) || proto_min > proto_max || proto_min == 0U) {
@@ -265,7 +283,20 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 	p->version = version;
 	p->device_type = device_type;
 	p->link = *link;
-	memcpy(p->req, req, REMAPPR_PAIR_REQ_LEN);
+	p->req_len = (uint8_t)req_len;
+	memcpy(p->req, req, req_len);
+	/* v2+ REQ carries the node's stable device_id tail; a legacy REQ does not, so
+	 * it stays all-zero (memset above) = "unknown" and never matches a stored
+	 * bond on re-pair. */
+	if (req_len >= REMAPPR_PAIR_REQ_LEN_V2) {
+		memcpy(p->device_id, &req[6 + REMAPPR_PAIR_PUBKEY_LEN],
+		       REMAPPR_PAIR_DEVICE_ID_LEN);
+	}
+	/* v3 REQ appends the node's election-role low byte (§5); older REQs leave it
+	 * 0 = unknown (the dongle then reports no master for this node). */
+	if (req_len == REMAPPR_PAIR_REQ_LEN) {
+		p->node_role = req[REMAPPR_PAIR_NODE_ROLE_OFF];
+	}
 
 	p->rsp[0] = REMAPPR_PAIR_OP_RSP;
 	p->rsp[1] = (uint8_t)(version & 0xFFU);
@@ -277,7 +308,7 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 
 	uint8_t transcript[RC_TRANSCRIPT_HASH_LEN];
 
-	if (rc_transcript_hash(p->req, REMAPPR_PAIR_REQ_LEN, p->rsp,
+	if (rc_transcript_hash(p->req, p->req_len, p->rsp,
 			       REMAPPR_PAIR_RSP_LEN,
 			       transcript) != REMAPPR_RC_OK ||
 	    rc_derive_ltk(p->ecdh_key, &p->req[6], transcript,
@@ -298,7 +329,15 @@ int remappr_pair_dgl_handle_confirm(struct remappr_pair_dgl *p,
 	if (p == NULL || confirm == NULL || out == NULL) {
 		return REMAPPR_RC_EINVAL;
 	}
-	if (p->state != REMAPPR_PAIR_DGL_WAIT_CONFIRM) {
+
+	/* Idempotent close: accept a CONFIRM both when first awaited and when
+	 * already PAIRED. A lost PAIR_DONE makes the device re-send its CONFIRM,
+	 * so we must re-emit the same DONE (the transcript, LTK and req/rsp all
+	 * survive in @p, so the tags recompute identically) instead of failing
+	 * on the now-PAIRED state and stranding the device in WAIT_DONE. */
+	bool replay = (p->state == REMAPPR_PAIR_DGL_PAIRED);
+
+	if (p->state != REMAPPR_PAIR_DGL_WAIT_CONFIRM && !replay) {
 		return REMAPPR_RC_ESTATE;
 	}
 	if (confirm_len != REMAPPR_PAIR_CONFIRM_LEN ||
@@ -312,16 +351,22 @@ int remappr_pair_dgl_handle_confirm(struct remappr_pair_dgl *p,
 	uint8_t transcript[RC_TRANSCRIPT_HASH_LEN];
 	uint8_t expect[REMAPPR_PAIR_TAG_LEN];
 
-	if (rc_transcript_hash(p->req, REMAPPR_PAIR_REQ_LEN, p->rsp,
+	if (rc_transcript_hash(p->req, p->req_len, p->rsp,
 			       REMAPPR_PAIR_RSP_LEN,
 			       transcript) != REMAPPR_RC_OK ||
 	    confirm_tag(p->ltk, transcript, RC_INFO_CONFIRM_DEV,
 			expect) != REMAPPR_RC_OK) {
-		p->state = REMAPPR_PAIR_DGL_FAILED;
+		/* A stray/corrupt CONFIRM must not knock an already-PAIRED FSM
+		 * out of its DONE-replay state — only fail a fresh exchange. */
+		if (!replay) {
+			p->state = REMAPPR_PAIR_DGL_FAILED;
+		}
 		return REMAPPR_RC_ECRYPTO;
 	}
 	if (!rc_ct_equal(&confirm[1], expect, REMAPPR_PAIR_TAG_LEN)) {
-		p->state = REMAPPR_PAIR_DGL_FAILED;
+		if (!replay) {
+			p->state = REMAPPR_PAIR_DGL_FAILED;
+		}
 		return REMAPPR_RC_EAUTH;
 	}
 
@@ -329,15 +374,20 @@ int remappr_pair_dgl_handle_confirm(struct remappr_pair_dgl *p,
 
 	if (confirm_tag(p->ltk, transcript, RC_INFO_CONFIRM_DGL,
 			tag) != REMAPPR_RC_OK) {
-		p->state = REMAPPR_PAIR_DGL_FAILED;
+		if (!replay) {
+			p->state = REMAPPR_PAIR_DGL_FAILED;
+		}
 		return REMAPPR_RC_ECRYPTO;
 	}
 
 	out[0] = REMAPPR_PAIR_OP_DONE;
 	memcpy(&out[1], tag, REMAPPR_PAIR_TAG_LEN);
 
-	psa_destroy_key(p->ecdh_key);
-	p->ecdh_key = PSA_KEY_ID_NULL;
+	/* The ephemeral key has served its purpose (already gone on a replay). */
+	if (p->ecdh_key != PSA_KEY_ID_NULL) {
+		psa_destroy_key(p->ecdh_key);
+		p->ecdh_key = PSA_KEY_ID_NULL;
+	}
 	p->state = REMAPPR_PAIR_DGL_PAIRED;
 	return REMAPPR_PAIR_DONE_LEN;
 }
