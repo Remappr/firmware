@@ -351,6 +351,28 @@ static inline void bb_encoders_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* MOUSE table (§4b): pointer settings. Header (6 bytes): u16 cpi,
+ * u16 auto_layer_timeout_ms, u8 accel_point_count, u8 flags; then
+ * accel_point_count × { u16 speed_in, u16 mult_x100 } as a flat u16 array
+ * [speed0, mult0, speed1, mult1, ...]. Pass accel=NULL for a header-only table
+ * (count 0). */
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_mouse(struct bb *b, uint16_t cpi,
+			    uint16_t auto_layer_timeout_ms, uint8_t flags,
+			    const uint16_t *accel, uint8_t accel_point_count)
+{
+	bb_table_begin(b, REMAPPR_TBL_MOUSE, 1);
+	bb_put16(b, cpi);
+	bb_put16(b, auto_layer_timeout_ms);
+	bb_put8(b, accel_point_count);
+	bb_put8(b, flags);
+	for (uint8_t i = 0; i < accel_point_count; i++) {
+		bb_put16(b, accel[i * 2U]);      /* speed_in  */
+		bb_put16(b, accel[i * 2U + 1U]); /* mult_x100 */
+	}
+	bb_table_end(b);
+}
+
 /* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
  * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
 static inline void bb_rgb(struct bb *b, uint8_t num_layers,
