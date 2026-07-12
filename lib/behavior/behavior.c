@@ -135,8 +135,16 @@ void eng_output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 					ps->out_mods = (uint8_t)(ps->out_mods |
 								 REMAPPR_MOD_LSHIFT);
 				}
+				/* Re-arm the idle timeout on each kept key. */
+				if (e->km != NULL &&
+				    e->km->caps_word_idle_ms != 0U) {
+					e->caps_word_deadline_us =
+						e->now_us +
+						MS_US(e->km->caps_word_idle_ms);
+				}
 			} else {
 				e->caps_word_active = false;
+				e->caps_word_deadline_us = 0U;
 			}
 		}
 
@@ -783,6 +791,11 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_CAPS_WORD:
 		/* Toggle the modal auto-shift; emits nothing itself. */
 		e->caps_word_active = !e->caps_word_active;
+		e->caps_word_deadline_us =
+			(e->caps_word_active && e->km != NULL &&
+			 e->km->caps_word_idle_ms != 0U)
+				? e->now_us + MS_US(e->km->caps_word_idle_ms)
+				: 0U;
 		break;
 	case REMAPPR_BH_SYSTEM:
 		/* Momentary device action; fired on press via the app sink. */
@@ -1316,6 +1329,14 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			e->auto_layer_pushed = false;
 			again = true;
 		}
+		/* Caps-word idle timeout: auto-exit once idle past the deadline
+		 * (0 = never). */
+		if (e->caps_word_active && e->caps_word_deadline_us != 0U &&
+		    now_us >= e->caps_word_deadline_us) {
+			e->caps_word_active = false;
+			e->caps_word_deadline_us = 0U;
+			again = true;
+		}
 		for (uint16_t pos = 0;
 		     e->release_pending_count != 0U &&
 		     pos < REMAPPR_BEHAVIOR_POSITIONS_MAX;
@@ -1382,6 +1403,7 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 	e->sticky_layer = -1;
 	toggles_clear(e);
 	e->caps_word_active = false;
+	e->caps_word_deadline_us = 0U;
 	e->last_usage = 0U;
 	e->last_mods = 0U;
 	e->cond_active = 0U;
