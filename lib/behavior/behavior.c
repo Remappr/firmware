@@ -259,6 +259,7 @@ void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 		}
 		e->sticky_armed = false;
 		e->sticky_owner_pos = -1;
+		e->sticky_deadline_us = 0U;
 	}
 	eng_emit(e);
 }
@@ -483,6 +484,21 @@ static bool lock_apply(bool cur, uint8_t action)
 	}
 }
 
+/* Arm the one-shot release-after deadline for a just-armed sticky. A STICKY_*
+ * record reuses tapping_term_ms as its own timeout (0 => keymap default; 0 there
+ * => never auto-release, i.e. today's consume-on-next-key behavior). */
+static void eng_sticky_arm_deadline(struct remappr_engine *e,
+				    const struct remappr_behavior *bh)
+{
+	uint16_t ms = bh->tapping_term_ms != 0U
+			      ? bh->tapping_term_ms
+			      : (e->km != NULL
+					 ? e->km->sticky_release_default_ms
+					 : 0U);
+
+	e->sticky_deadline_us = ms != 0U ? e->now_us + MS_US(ms) : 0U;
+}
+
 /*
  * Apply one (possibly composite) behavior on a press at `pos`. This is the
  * §43.3 invocation primitive: composite behaviors (mod-morph now; tap-dance /
@@ -560,6 +576,7 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_STICKY_MOD:
 		e->sticky_mods = (uint8_t)(e->sticky_mods | (uint8_t)bh->hold);
 		e->sticky_armed = true;
+		eng_sticky_arm_deadline(e, bh);
 		break;
 	case REMAPPR_BH_STICKY_KEY:
 		/* One-shot key (§5.2-A): pressed into the report now, released
@@ -570,10 +587,12 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 			e->sticky_mods = (uint8_t)(e->sticky_mods |
 					 REMAPPR_USAGE_MOD_BIT((uint8_t)bh->tap));
 			e->sticky_armed = true;
+			eng_sticky_arm_deadline(e, bh);
 		} else if ((uint8_t)bh->tap != 0U) {
 			e->sticky_usage = (uint8_t)bh->tap;
 			remappr_kbd_set_key(&e->out, e->sticky_usage, true);
 			e->sticky_armed = true;
+			eng_sticky_arm_deadline(e, bh);
 			eng_emit(e);
 		}
 		break;
@@ -1337,6 +1356,23 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			e->caps_word_deadline_us = 0U;
 			again = true;
 		}
+		/* Sticky release-after: an armed one-shot not yet consumed by a
+		 * following key auto-releases once past its deadline (0 = never). */
+		if (e->sticky_armed && e->sticky_owner_pos < 0 &&
+		    e->sticky_deadline_us != 0U &&
+		    now_us >= e->sticky_deadline_us) {
+			e->sticky_mods = 0U;
+			if (e->sticky_usage != 0U) {
+				remappr_kbd_set_key(&e->out, e->sticky_usage,
+						    false);
+				e->sticky_usage = 0U;
+			}
+			e->sticky_armed = false;
+			e->sticky_owner_pos = -1;
+			e->sticky_deadline_us = 0U;
+			eng_emit(e);
+			again = true;
+		}
 		for (uint16_t pos = 0;
 		     e->release_pending_count != 0U &&
 		     pos < REMAPPR_BEHAVIOR_POSITIONS_MAX;
@@ -1400,6 +1436,7 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 	e->sticky_mods = 0U;
 	e->sticky_armed = false;
 	e->sticky_owner_pos = -1;
+	e->sticky_deadline_us = 0U;
 	e->sticky_layer = -1;
 	toggles_clear(e);
 	e->caps_word_active = false;

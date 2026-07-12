@@ -60,6 +60,56 @@ ZTEST(sticky_key, test_one_shot_key_spans_next_key)
 	release(2, MS(50));
 }
 
+ZTEST(sticky_key, test_release_after_expires_unconsumed)
+{
+	build(U_LSHIFT); /* mod-usage sticky via the sticky-mod path */
+	cells[0].tapping_term_ms = 500; /* per-record release-after = 500ms */
+	eng_start(&km);
+
+	press(0, MS(0));
+	release(0, MS(10));
+	zassert_equal(cap_last()[0], REMAPPR_MOD_LSHIFT, "sticky shift armed");
+
+	tick(MS(520)); /* past the release-after, still unconsumed */
+	zassert_equal(cap_last()[0], 0, "unconsumed sticky auto-released");
+
+	press(1, MS(600)); /* next key sees no lingering sticky mod */
+	zassert_equal(cap_mods(cap_count() - 1), 0, "no lingering sticky");
+	release(1, MS(610));
+}
+
+ZTEST(sticky_key, test_release_after_uses_keymap_default)
+{
+	build(U_LSHIFT);
+	km.sticky_release_default_ms = 300; /* record term 0 => keymap default */
+	eng_start(&km);
+
+	press(0, MS(0));
+	release(0, MS(10));
+	zassert_equal(cap_last()[0], REMAPPR_MOD_LSHIFT, "armed");
+
+	tick(MS(320)); /* past the default release-after */
+	zassert_equal(cap_last()[0], 0, "keymap-default release-after fired");
+}
+
+ZTEST(sticky_key, test_consumed_before_release_after)
+{
+	build(U_LSHIFT);
+	cells[0].tapping_term_ms = 500;
+	eng_start(&km);
+
+	press(0, MS(0));
+	release(0, MS(10));
+	press(1, MS(50)); /* consume well within the window */
+	zassert_equal(cap_mods(cap_count() - 1), REMAPPR_MOD_LSHIFT,
+		      "shift applied to the consuming key");
+	release(1, MS(60));
+	zassert_equal(cap_last()[0], 0, "cleared on consumer release");
+
+	tick(MS(600)); /* past the old deadline: must not re-fire */
+	zassert_equal(cap_last()[0], 0, "no spurious sticky after consume");
+}
+
 ZTEST(sticky_key, test_modifier_usage_routes_to_sticky_mods)
 {
 	build(U_LSHIFT);
