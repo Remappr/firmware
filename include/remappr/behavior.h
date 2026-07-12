@@ -338,6 +338,10 @@ struct remappr_engine {
 	/* caps_word: while set, output_usage auto-shifts letters and ends the
 	 * mode on the first non-continuation key (QMK Caps Word). */
 	bool     caps_word_active;
+	/* Idle deadline: caps-word auto-exits once now_us passes this. Armed on
+	 * toggle and re-armed on each emitted continuation key from
+	 * keymap->caps_word_idle_ms; 0 = no idle timeout (never auto-exit). */
+	uint32_t caps_word_deadline_us;
 
 	/* §5.2-I device locks + §5.2-C runtime term tuning + §5.2-E autocorrect. */
 	bool     gui_locked;            /* &guilock: mask LGUI|RGUI from reports  */
