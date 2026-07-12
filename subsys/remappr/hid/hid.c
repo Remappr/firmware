@@ -87,6 +87,12 @@ static atomic_t sysctrl_ready;
 static const struct device *hid_dev;
 static struct usbd_context *usbd_ctx;
 static atomic_t iface_ready;
+/* Bus-suspend latch: a controller with no VBUS sensing (STM32 OTG on the
+ * Nucleo) never reports a cable pull as VBUS_REMOVED — the bus just goes
+ * idle and the only signal is SUSPEND, while the interface stays
+ * "configured". Latch it so remappr_hid_ready() reads false and the node's
+ * host-link arbitration can fall through to the 2.4 GHz dongle / BLE. */
+static atomic_t bus_suspended;
 static atomic_t protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
 /* 6KRO by default: keystrokes go out the boot keyboard interface (the fixed
  * 8-byte report), so a BIOS/UEFI that reads the boot endpoint in report-default
@@ -235,6 +241,18 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 {
 	LOG_DBG("USBD message: %s", usbd_msg_type_string(msg->type));
 
+	switch (msg->type) {
+	case USBD_MSG_SUSPEND:
+		atomic_set(&bus_suspended, 1);
+		break;
+	case USBD_MSG_RESUME:
+	case USBD_MSG_RESET:
+		atomic_set(&bus_suspended, 0);
+		break;
+	default:
+		break;
+	}
+
 	if (!usbd_can_detect_vbus(ctx)) {
 		return;
 	}
@@ -252,7 +270,7 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 
 bool remappr_hid_ready(void)
 {
-	return atomic_get(&iface_ready) != 0;
+	return atomic_get(&iface_ready) != 0 && atomic_get(&bus_suspended) == 0;
 }
 
 void remappr_hid_set_key(uint8_t usage, bool pressed)

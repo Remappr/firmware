@@ -419,7 +419,9 @@ void engine_register_sinks(void)
  * picked by priority — USB, then the 2.4 GHz dongle, then BLE. A node plugged
  * into a host by USB while still paired to a dongle would otherwise type twice
  * on that host (once per path). Presence predicates: remappr_hid_ready() =
- * USB configured, remappr_radio_ready() = dongle session live,
+ * USB configured AND bus not suspended (a cable pull on a controller with no
+ * VBUS sensing only reads as suspend), remappr_radio_ready() = dongle session
+ * live,
  * remappr_ble_ready() = HOGP peer subscribed.
  */
 enum kb_host_link {
