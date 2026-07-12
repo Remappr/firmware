@@ -64,6 +64,14 @@ int remappr_radio_pair(bool arm);
  *  full. The split-tier backend relays it to the radio coprocessor over SPI. */
 int remappr_radio_unpair(void);
 
+/** Push this node's live §5 election-role byte (enum remappr_node_role low
+ *  byte) to the dongle (REMAPPR_RADIO_REPORT_ROLE) after a node-bus election
+ *  or handover, so the §5.9 roster tracks the change without a re-pair. Also
+ *  refreshes the value a future re-pair seeds (PAIR_REQ v3). Idempotent;
+ *  role 0 (IDLE) is ignored. On the split tier the coprocessor owns the link
+ *  and applies it there. @return 0 on enqueue/send, negative errno. */
+int remappr_radio_set_role(uint8_t role);
+
 /** Set or clear a key in the keyboard state (usage 0x04..0x77). */
 void remappr_radio_set_key(uint8_t usage, bool pressed);
 

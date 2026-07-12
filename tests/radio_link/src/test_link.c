@@ -1513,3 +1513,44 @@ ZTEST(radio_link, test_ctrl_grace_holds_then_trips)
 		     "the grace must lapse and beacon-loss must still trip a dead dongle");
 	air_teardown(&a);
 }
+
+/* §5 live role, node->dongle wire path: a node-bus election promoted this node,
+ * remappr_link_set_role queues a REPORT_ROLE uplink, and the dongle's roster
+ * entry (hub pipe node_role — what GET_MASTER/LIST_NODES serve) tracks it
+ * without a re-pair. */
+ZTEST(radio_link, test_role_reported_over_air)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.link.bond.link.pipe;
+	uint8_t role = 0x12U; /* CLUSTER_MAIN | USB_OUTPUT */
+
+	remappr_link_set_role(&a.link, role);
+	zassert_equal(a.link.role_pending, role,
+		      "a role change must queue a REPORT_ROLE uplink");
+	zassert_equal(a.link.cfg.node_role, role,
+		      "cfg.node_role must track the live role (re-pair seed)");
+
+	/* Drain — it yields to any keepalive/input owed in the same slot. */
+	for (int i = 0; i < 16 && a.link.role_pending != 0U; i++) {
+		air_run(&a, 1);
+	}
+	zassert_equal(a.link.role_pending, 0U,
+		      "ROLE report never drained to an owner slot");
+	zassert_equal(a.hub.pipe[pipe].node_role, role,
+		      "the dongle roster must track the live role");
+
+	/* Idempotent: re-setting the same role queues nothing new. */
+	remappr_link_set_role(&a.link, role);
+	zassert_equal(a.link.role_pending, 0U,
+		      "same role twice must not re-arm the report");
+
+	/* Role 0 (IDLE) is meaningless on the wire — ignored. */
+	remappr_link_set_role(&a.link, 0U);
+	zassert_equal(a.link.role_pending, 0U);
+	zassert_equal(a.link.cfg.node_role, role);
+
+	air_teardown(&a);
+}

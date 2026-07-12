@@ -200,3 +200,29 @@ ZTEST(radio_packet, test_mouse_payload_roundtrip)
 	zassert_equal(out.wheel, m.wheel);
 	zassert_equal(out.hwheel, m.hwheel);
 }
+
+ZTEST(radio_packet, test_role_roundtrip)
+{
+	/* §5 live role report: one election-role byte, input-class 4 B MIC. */
+	uint8_t role = 0x12U; /* CLUSTER_MAIN | USB_OUTPUT */
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_radio_view v;
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_ROLE, 0x22, &role,
+				      REMAPPR_RADIO_ROLE_PAYLOAD, pkt,
+				      sizeof(pkt), &v);
+
+	zassert_equal(len, 2 + 1 + 4);
+	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_ROLE), 4);
+
+	struct remappr_radio_view p;
+
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &p), REMAPPR_RP_OK);
+	zassert_equal(p.report, REMAPPR_RADIO_REPORT_ROLE);
+	zassert_equal(p.payload_len, 1);
+	zassert_equal(pkt[p.payload_off], 0x12U);
+
+	/* Fixed 1-byte type: a wrong payload size is rejected at build. */
+	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_ROLE, 0, &role,
+					  2, pkt, sizeof(pkt), NULL),
+		      REMAPPR_RP_EINVAL);
+}

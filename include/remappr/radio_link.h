@@ -295,6 +295,13 @@ struct remappr_link {
 	 * of the shared map. Fire-and-forget — a lost report just recurs. */
 	uint8_t  chan_fail_pending;
 
+	/* §5 live role: the election-role byte owed to the dongle (0 = nothing
+	 * pending — a real role always carries a MAIN/SATELLITE bit). Armed by
+	 * remappr_link_set_role(); drained as a REMAPPR_RADIO_REPORT_ROLE uplink
+	 * in the next free owner slot. Full-state — a lost report is repaired by
+	 * the next change. */
+	uint8_t  role_pending;
+
 	/* §20 error counters (GET_ERROR_COUNTERS observability): lifetime since
 	 * boot, free-running (wrap at 65535 — a host diffs successive reads).
 	 * tx_chan_fail counts on-link unACKed uplinks (every accepted
@@ -408,6 +415,17 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us);
  * fire-and-forget (a lost report recurs). Counterpart to remappr_link_tx_acked.
  */
 void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel);
+
+/**
+ * Update this node's §5 election-role byte (enum remappr_node_role low byte)
+ * after a live node-bus election/handover. Refreshes cfg.node_role (so a future
+ * re-pair seeds the new value) and queues a REMAPPR_RADIO_REPORT_ROLE uplink
+ * for the next free owner slot so the dongle's roster tracks the change now
+ * (remappr_hub_node_set_role). Full-state + idempotent: setting the same role
+ * twice queues nothing new. 0 (IDLE) is ignored — a real role always carries a
+ * MAIN/SATELLITE bit.
+ */
+void remappr_link_set_role(struct remappr_link *link, uint8_t role);
 
 /**
  * Advance time and emit due work: at most ONE transmission (the §15 slot

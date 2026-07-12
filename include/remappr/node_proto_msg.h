@@ -74,6 +74,8 @@ enum remappr_pkt_type {
 	REMAPPR_PKT_INPUT_SLIDER        = 0x1C,
 	REMAPPR_PKT_INPUT_TOUCH         = 0x1D,
 	REMAPPR_PKT_INPUT_JOYSTICK      = 0x1E,
+	/** §5 cluster roster snapshot, main → broadcast (see node_roster.h). */
+	REMAPPR_PKT_ROSTER_SYNC         = 0x1F,
 };
 
 /** INPUT_EVENT kind — the 4-bit type field packed into record byte 0. Distinct
