@@ -320,6 +320,14 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		return rc;
 	}
 
+	/* ENCODER: optional (§4a). */
+	uint8_t num_encoders;
+
+	rc = kmd_decode_encoders(buf, len, pools, num_behaviors, &num_encoders);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+
 	memset(out_km, 0, sizeof(*out_km));
 	out_km->cells = pools->cells;
 	out_km->num_layers = (uint8_t)num_layers;
@@ -338,6 +346,8 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	out_km->num_key_overrides = num_key_overrides;
 	out_km->leaders = num_leaders > 0U ? pools->leaders : NULL;
 	out_km->num_leaders = num_leaders;
+	out_km->encoders = num_encoders > 0U ? pools->encoders : NULL;
+	out_km->num_encoders = num_encoders;
 	out_km->default_tapping_term_ms = default_term_ms;
 	out_km->release_debounce_ms = release_debounce_ms;
 	out_km->press_debounce_ms = press_debounce_ms;

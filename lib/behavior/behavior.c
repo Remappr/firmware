@@ -1409,6 +1409,84 @@ void remappr_engine_key(struct remappr_engine *e, uint16_t position,
 	remappr_engine_pump(e, time_us);
 }
 
+/* Fire an encoder binding's output as one complete tap (apply + immediate
+ * release), mirroring leader_fire. Slot POSITIONS_MAX-1 is borrowed as the
+ * transient owner position: the tap is synchronous and — guarded by the caller
+ * (num_positions < POSITIONS_MAX) — that slot is never a real matrix key, so no
+ * state leaks across the borrow. */
+static void eng_encoder_fire(struct remappr_engine *e,
+			     const struct remappr_behavior *out)
+{
+	struct remappr_behavior bh = *out; /* copy: apply may re-enter */
+	uint16_t pos = REMAPPR_BEHAVIOR_POSITIONS_MAX - 1U;
+	struct remappr_key_event ev = {
+		.position = pos,
+		.pressed = true,
+		.time_us = e->now_us,
+	};
+
+	eng_apply_behavior(e, pos, &bh, &ev, e->last_input_us, e->have_input);
+	eng_release_pos_output(e, pos);
+	e->pos[pos].down = false;
+}
+
+void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
+			    enum remappr_encoder_dir dir)
+{
+	if (e == NULL || e->km == NULL || e->km->encoders == NULL) {
+		return;
+	}
+	/* Borrow slot POSITIONS_MAX-1 as the encoder-tap position; unavailable
+	 * only if the matrix already claims every tracked slot. */
+	if (e->km->num_positions >= REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+		return;
+	}
+
+	uint8_t active = active_layer_now(e);
+	const struct remappr_encoder *match = NULL;
+
+	/* An exact active-layer binding wins; otherwise the first any-layer one
+	 * for this encoder is the fallback (external-firmware per-layer encoder semantics). */
+	for (uint8_t i = 0U; i < e->km->num_encoders; i++) {
+		const struct remappr_encoder *enc = &e->km->encoders[i];
+
+		if (enc->encoder_index != encoder_index) {
+			continue;
+		}
+		if (enc->layer == active) {
+			match = enc;
+			break;
+		}
+		if (enc->layer == REMAPPR_ENCODER_ANY_LAYER && match == NULL) {
+			match = enc;
+		}
+	}
+	if (match == NULL) {
+		return;
+	}
+
+	const struct remappr_behavior *out;
+
+	switch (dir) {
+	case REMAPPR_ENCODER_DIR_CW:
+		out = &match->cw;
+		break;
+	case REMAPPR_ENCODER_DIR_CCW:
+		out = &match->ccw;
+		break;
+	case REMAPPR_ENCODER_DIR_PRESS:
+		out = &match->press;
+		break;
+	default:
+		return;
+	}
+	if (out->type == REMAPPR_BH_NONE) {
+		return; /* that direction / press is unbound */
+	}
+
+	eng_encoder_fire(e, out);
+}
+
 void remappr_engine_set_keymap(struct remappr_engine *e,
 			       const struct remappr_keymap *km)
 {

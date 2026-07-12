@@ -326,6 +326,31 @@ static inline void bb_leaders_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* ENCODER table (§4a): bb_encoders_begin(count), then bb_encoder per entry, then
+ * bb_encoders_end. Per entry (8 bytes): u8 encoder_index, u8 layer, u16 cw_bh,
+ * u16 ccw_bh, u16 press_bh — each behavior index into TBL_BEHAVIOR, 0xFFFF for
+ * an unbound direction/press. */
+static inline void bb_encoders_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_ENCODER, 1);
+	bb_put16(b, count);
+}
+
+static inline void bb_encoder(struct bb *b, uint8_t encoder_index, uint8_t layer,
+			      uint16_t cw_bh, uint16_t ccw_bh, uint16_t press_bh)
+{
+	bb_put8(b, encoder_index);
+	bb_put8(b, layer);
+	bb_put16(b, cw_bh);
+	bb_put16(b, ccw_bh);
+	bb_put16(b, press_bh);
+}
+
+static inline void bb_encoders_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
 /* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
  * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
 static inline void bb_rgb(struct bb *b, uint8_t num_layers,
