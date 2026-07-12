@@ -318,6 +318,7 @@ Every current verb keeps its **exact opcode**, now reachable under COMMON:
 | **0x16** | **QUERY_STAGE_OFFSET** | **NEW** — resume support; returns u32 stage_off |
 | **0x17** | **GET_CONFIG_METADATA**| **NEW** — 20-byte RMBC header, active/staged (§7.6) |
 | 0x50   | GET_DIAGNOSTICS          | unchanged 49-byte frame (gated build)   |
+| 0x51   | GET_ERROR_COUNTERS       | §20 error counters — the v2 diagnostics frame has no payload headroom left (56 of 58 B), so these take their own verb: `u8 version(=1) | u8 flags(bit0 radio valid) | u32 mic_fail | u16 tx_chan_fail | u16 link_resync` (LE, free-running since boot). Manifest-listed only when a source is wired |
 | 0x60   | CONTROL_AUTH_BEGIN       | unchanged (32-byte device pubkey)       |
 | 0x61   | CONTROL_AUTH_FINISH      | unchanged (32-byte host pubkey)         |
 | 0x62/0x63 | reserved BEGIN_V2/FINISH_V2 | **reserved** for cipher agility (§8) |
@@ -435,9 +436,15 @@ pair (§8.2). **PROVISIONAL** until first HW bring-up.
 | 0x30   | SET_RGB        | arg: `u8 effect,hue,sat,val,speed` (unchanged 5-byte form; sealed) |
 | 0x31   | GET_RGB_STATE  | data: current effect state              |
 | 0x32   | SET_PER_KEY    | per-key map (chunked if large; sealed)  |
+| 0x33   | HAPTIC_PULSE   | arg: `u8 effect, u8 intensity, u16 duration_ms` (== the §7 HAPTIC_TRIGGER body; sealed). The node fires it cluster-wide: §7 flood + self-apply |
+| 0x34   | SET_DISPLAY    | arg: raw DISPLAY_DATA body `u8 slot, u8 flags, u8 len, len×text` (§7 codec; sealed). Cluster-wide push like HAPTIC_PULSE |
 
 SET_RGB keeps opcode 0x30 and its exact 5-byte arg, so the existing RGB handler
-(`control.c:276-289`) is wired under LIGHTING with no change.
+(`control.c:276-289`) is wired under LIGHTING with no change. HAPTIC_PULSE /
+SET_DISPLAY ride LIGHTING as the wider "output feedback" family (one namespace
+for everything the host pushes at the cluster's indicators) rather than minting
+a namespace per actuator; each verb appears in the manifest only when its
+handler is wired, so a board without the hardware simply doesn't list it.
 
 ### 5.8 PROFILES namespace (0x06)
 

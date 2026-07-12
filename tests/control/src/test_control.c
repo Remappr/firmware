@@ -424,6 +424,169 @@ ZTEST(control, test_set_rgb_handler_error_is_invalid)
 	zassert_equal(resp[2], REMAPPR_CTRL_ERR_INVALID, "handler error maps to INVALID");
 }
 
+/* ---- HAPTIC_PULSE / SET_DISPLAY (§7/§18) --------------------------------- */
+
+static int haptic_calls;
+static uint8_t haptic_effect, haptic_intensity;
+static uint16_t haptic_duration;
+static int haptic_ret;
+
+static int haptic_handler(void *user, uint8_t effect, uint8_t intensity,
+			  uint16_t duration_ms)
+{
+	ARG_UNUSED(user);
+	haptic_effect = effect;
+	haptic_intensity = intensity;
+	haptic_duration = duration_ms;
+	haptic_calls++;
+	return haptic_ret;
+}
+
+static int display_calls;
+static uint8_t display_body[64];
+static uint16_t display_body_len;
+static int display_ret;
+
+static int display_handler(void *user, const uint8_t *body, uint16_t len)
+{
+	ARG_UNUSED(user);
+	display_body_len = len > sizeof(display_body) ? 0 : len;
+	memcpy(display_body, body, display_body_len);
+	display_calls++;
+	return display_ret;
+}
+
+ZTEST(control, test_haptic_display_disabled_when_unwired)
+{
+	setup_all(); /* neither handler wired */
+
+	uint8_t resp[16];
+	uint8_t harg[4] = {1, 200, 50, 0};
+	uint8_t darg[5] = {0, 0, 2, 'h', 'i'};
+
+	req(REMAPPR_CMD_HAPTIC_PULSE, harg, sizeof(harg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "HAPTIC_PULSE w/o handler");
+	req(REMAPPR_CMD_SET_DISPLAY, darg, sizeof(darg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "SET_DISPLAY w/o handler");
+}
+
+ZTEST(control, test_haptic_forwards_trigger)
+{
+	setup_all();
+	haptic_calls = 0;
+	haptic_ret = 0;
+	remappr_control_set_haptic_handler(&ctrl, haptic_handler, NULL);
+
+	uint8_t resp[16];
+	uint8_t arg[4] = {2 /*double click*/, 0xC0, 0x2C, 0x01}; /* 300 ms LE */
+
+	req(REMAPPR_CMD_HAPTIC_PULSE, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "HAPTIC_PULSE status");
+	zassert_equal(haptic_calls, 1, "handler called once");
+	zassert_equal(haptic_effect, 2, "effect");
+	zassert_equal(haptic_intensity, 0xC0, "intensity");
+	zassert_equal(haptic_duration, 300, "duration LE-decoded");
+
+	/* Handler rejection (e.g. unknown effect) maps to ERR_INVALID. */
+	haptic_ret = -1;
+	req(REMAPPR_CMD_HAPTIC_PULSE, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_INVALID, "handler reject");
+
+	/* Short arg is ERR_ARG before the handler runs. */
+	haptic_calls = 0;
+	req(REMAPPR_CMD_HAPTIC_PULSE, arg, 3, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "short arg");
+	zassert_equal(haptic_calls, 0, "handler not called on a short arg");
+}
+
+ZTEST(control, test_set_display_forwards_body)
+{
+	setup_all();
+	display_calls = 0;
+	display_ret = 0;
+	remappr_control_set_display_handler(&ctrl, display_handler, NULL);
+
+	uint8_t resp[16];
+	uint8_t arg[8] = {1 /*slot*/, 0 /*flags*/, 5 /*len*/,
+			  'h', 'e', 'l', 'l', 'o'};
+
+	req(REMAPPR_CMD_SET_DISPLAY, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "SET_DISPLAY status");
+	zassert_equal(display_calls, 1, "handler called once");
+	zassert_equal(display_body_len, sizeof(arg), "raw body length");
+	zassert_mem_equal(display_body, arg, sizeof(arg), "raw body verbatim");
+
+	/* Handler rejection (bad slot / oversized text) maps to ERR_INVALID. */
+	display_ret = -1;
+	req(REMAPPR_CMD_SET_DISPLAY, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_INVALID, "handler reject");
+
+	/* A frame shorter than the fixed header is ERR_ARG. */
+	display_calls = 0;
+	req(REMAPPR_CMD_SET_DISPLAY, arg, 2, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "short arg");
+	zassert_equal(display_calls, 0, "handler not called on a short arg");
+}
+
+/* ---- GET_ERROR_COUNTERS (§20) --------------------------------------------- */
+
+static struct remappr_control_err_counters ec_snapshot;
+static int ec_ret;
+
+static int ec_source(void *user, struct remappr_control_err_counters *out)
+{
+	ARG_UNUSED(user);
+	*out = ec_snapshot;
+	return ec_ret;
+}
+
+ZTEST(control, test_error_counters_verb)
+{
+	setup_all(); /* no source wired yet */
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "verb w/o source");
+
+	/* Wired: the snapshot encodes as version|flags|u32|u16|u16 (LE). */
+	ec_snapshot = (struct remappr_control_err_counters){
+		.radio_valid = true,
+		.mic_fail = 0x01020304,
+		.tx_chan_fail = 0x0506,
+		.link_resync = 0x0708,
+	};
+	ec_ret = 0;
+	remappr_control_set_err_counters_source(&ctrl, ec_source, NULL);
+
+	size_t n = req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp,
+		       sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
+			      REMAPPR_CONTROL_ERR_COUNTERS_LEN);
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(d[0], 1, "reply format version");
+	zassert_equal(d[1], REMAPPR_CONTROL_ERR_F_RADIO_VALID, "valid flag");
+	zassert_equal((uint32_t)d[2] | ((uint32_t)d[3] << 8) |
+			      ((uint32_t)d[4] << 16) | ((uint32_t)d[5] << 24),
+		      0x01020304, "mic_fail LE");
+	zassert_equal(d[6] | (d[7] << 8), 0x0506, "tx_chan_fail LE");
+	zassert_equal(d[8] | (d[9] << 8), 0x0708, "link_resync LE");
+
+	/* An invalid radio (split tier / wired-only) encodes zeros, flag clear. */
+	ec_snapshot = (struct remappr_control_err_counters){0};
+	req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[REMAPPR_CONTROL_RESP_HDR_LEN + 1], 0, "flag clear");
+
+	/* A failing source maps to ERR_STATE. */
+	ec_ret = -1;
+	req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "source failure");
+}
+
 /* ---- GET_CAPABILITIES (§18, M12.4) -------------------------------------- */
 
 static uint32_t resp_u32(const uint8_t *resp)
@@ -450,12 +613,15 @@ ZTEST(control, test_capabilities_reflect_wired_handlers)
 	remappr_profile_init(&profiles, 2);
 	remappr_control_set_profiles(&ctrl, &profiles, cap_action, NULL);
 	remappr_control_set_rgb_handler(&ctrl, rgb_handler, NULL);
+	remappr_control_set_haptic_handler(&ctrl, haptic_handler, NULL);
+	remappr_control_set_display_handler(&ctrl, display_handler, NULL);
 
 	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
 	zassert_equal(resp_u32(resp),
 		      (uint32_t)(REMAPPR_CTRL_VERB_CAP_CONFIG | REMAPPR_CTRL_VERB_CAP_PROFILES |
-				 REMAPPR_CTRL_VERB_CAP_RGB),
-		      "profiles + rgb bits set");
+				 REMAPPR_CTRL_VERB_CAP_RGB | REMAPPR_CTRL_VERB_CAP_HAPTIC |
+				 REMAPPR_CTRL_VERB_CAP_DISPLAY),
+		      "profiles + rgb + haptic + display bits set");
 }
 
 /* ---- runtime layer ops (§28, M12.4) ------------------------------------- */

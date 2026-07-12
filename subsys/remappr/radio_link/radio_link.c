@@ -435,6 +435,24 @@ uint16_t remappr_radio_self_short_id(void)
 	return (uint16_t)atomic_get(&self_short_id);
 }
 
+int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
+				 uint16_t *resync)
+{
+	/* Racy-but-benign reads of service-thread-owned free-running counters:
+	 * each is a single aligned load, and a diagnostic snapshot one tick stale
+	 * is fine (no cross-field invariant to preserve). */
+	if (mic_fail != NULL) {
+		*mic_fail = link.session.mic_fail_count;
+	}
+	if (tx_chan_fail != NULL) {
+		*tx_chan_fail = link.stat_tx_chan_fail;
+	}
+	if (resync != NULL) {
+		*resync = link.stat_resync;
+	}
+	return 0;
+}
+
 static int queue_evt(const struct evt *e)
 {
 	return (k_msgq_put(&evt_q, e, K_NO_WAIT) == 0) ? 0 : -ENOMEM;
