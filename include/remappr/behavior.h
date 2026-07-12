@@ -423,6 +423,24 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us);
 void remappr_engine_key(struct remappr_engine *e, uint16_t position,
 			bool pressed, uint32_t time_us);
 
+/** Rotary-encoder detent / press direction (§4a; TBL_ENCODER). */
+enum remappr_encoder_dir {
+	REMAPPR_ENCODER_DIR_CW = 0,    /* clockwise detent          */
+	REMAPPR_ENCODER_DIR_CCW = 1,   /* counter-clockwise detent  */
+	REMAPPR_ENCODER_DIR_PRESS = 2, /* encoder-switch press      */
+};
+
+/**
+ * Fire the binding for @p encoder_index in direction @p dir (§4a). Resolves the
+ * TBL_ENCODER binding for the current active layer (falling back to an
+ * any-layer binding) and runs its output behavior as one complete tap. A no-op
+ * when the encoder/direction is unbound, the keymap has no encoder table, or the
+ * matrix already claims every tracked position (no free tap slot). Call from the
+ * engine thread like remappr_engine_key.
+ */
+void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
+			    enum remappr_encoder_dir dir);
+
 /**
  * Atomically activate a new keymap (§19 config activation). Performs the
  * config-flush first — force-resolve any pending tap-hold/combo decision and

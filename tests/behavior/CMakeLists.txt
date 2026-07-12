@@ -24,6 +24,7 @@ target_sources(app PRIVATE
 	src/test_auto_shift.c
 	src/test_key_overrides.c
 	src/test_leader.c
+	src/test_encoder.c
 	src/test_conditional_layers.c
 	src/test_system.c
 	src/test_mouse.c

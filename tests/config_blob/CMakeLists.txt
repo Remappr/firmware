@@ -10,6 +10,7 @@ target_sources(app PRIVATE
 	src/test_conditional_decode.c
 	src/test_key_override_decode.c
 	src/test_leader_decode.c
+	src/test_encoder_decode.c
 	src/test_decode.c
 	src/test_e2e.c
 	src/test_fuzz.c

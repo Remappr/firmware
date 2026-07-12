@@ -40,6 +40,9 @@ int kmd_decode_key_overrides(const uint8_t *buf, size_t len,
 int kmd_decode_leaders(const uint8_t *buf, size_t len,
 		       const struct remappr_config_pools *pools,
 		       uint16_t num_behaviors, uint8_t *out_count);
+int kmd_decode_encoders(const uint8_t *buf, size_t len,
+			const struct remappr_config_pools *pools,
+			uint16_t num_behaviors, uint8_t *out_count);
 int kmd_decode_poshold(const uint8_t *buf, size_t len,
 		       const struct remappr_config_pools *pools,
 		       uint16_t num_behaviors, uint16_t num_positions);

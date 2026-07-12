@@ -30,6 +30,14 @@ static uint32_t table_required_caps(uint16_t table_id, const uint8_t *data, uint
 		 * the desired identity. Whether the board can honor that identity
 		 * is decided by the role manager (remappr_role_resolve), not here. */
 		return 0U;
+	case REMAPPR_TBL_ENCODER:
+		/* A non-empty encoder table binds physical rotary encoders (§4a),
+		 * so a board without one cannot honor it. An empty table (count 0)
+		 * demands nothing. Record count is at data[0..1]. */
+		if (data_len >= 2U && (data[0] != 0U || data[1] != 0U)) {
+			return REMAPPR_CAP_ENCODERS;
+		}
+		return 0U;
 	default:
 		return 0U;
 	}

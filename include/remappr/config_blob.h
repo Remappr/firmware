@@ -67,6 +67,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_ACTION_BINDING = 17, /* semantic action bindings (§F, Phase F) */
 	REMAPPR_TBL_POSHOLD = 18, /* positional hold-trigger lists (§28; per behavior) */
 	REMAPPR_TBL_NAMES   = 19, /* display names for macros + composites (§24) */
+	REMAPPR_TBL_ENCODER = 20, /* rotary-encoder detent/press bindings (§4a) */
 };
 
 /*
@@ -218,6 +219,12 @@ struct remappr_config_pools {
 	uint8_t                    leaders_cap;
 	uint8_t                   *leader_usages;
 	uint16_t                   leader_usages_cap;
+
+	/* Rotary-encoder bindings (§4a; TBL_ENCODER). Optional: leave NULL / 0
+	 * when the blob has no encoder table. Fixed-size records (each carries its
+	 * three resolved output behaviors), so no separate backing-list pool. */
+	struct remappr_encoder    *encoders;
+	uint8_t                    encoders_cap;
 };
 
 /**
