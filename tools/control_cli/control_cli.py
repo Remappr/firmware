@@ -103,6 +103,7 @@ DONGLE_CLEAR_ALL_BONDS = 0x05   # no arg — wipe the whole bond table
 DONGLE_GET_MASTER = 0x06        # no arg — node record of the topology master (§5)
 DONGLE_SET_NKRO = 0x07          # arg[0]: 1 NKRO / 0 boot 6KRO; no arg = query
 DONGLE_GET_LINK_STATS = 0x08    # no arg — §16 hop map + live PER window
+DONGLE_GET_PIPE_TABLE = 0x09    # no arg — raw pipe table (every pipe 1..7)
 
 # One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
 NODE_REC_LEN = 15
@@ -615,6 +616,35 @@ def cmd_link_stats(ctrl: Control) -> None:
         print(f"    {i:>4}  {ch:>4} ({2400 + ch} MHz)  {ok:>5}  {fail:>5}  {pct}")
 
 
+# pattern-check: skip — flat cmd_* CLI handler (decode + print), same idiom as
+# every other subcommand in this tool; no abstraction warranted.
+def cmd_pipe_table(ctrl: Control) -> None:
+    """DONGLE.GET_PIPE_TABLE — the raw radio pipe table, every pipe 1..7
+    bonded or not, plus the pair-window state: the diagnosis view behind
+    list-nodes (incomplete bonds, stuck pairing reservations, §6.4 leases)."""
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_PIPE_TABLE)
+    if len(data) < 4:
+        raise ControlError(f"pipe-table header too short ({len(data)} B)")
+    version, count, pair_window, pair_pipe = struct.unpack("<BBBB", data[:4])
+    if version != 1:
+        raise ControlError(f"unknown pipe-table version {version}")
+    if len(data) < 4 + count * 8:
+        raise ControlError(
+            f"pipe-table truncated: {len(data)} B for {count} pipes")
+    reserved = f", pipe {pair_pipe} reserved" if pair_pipe else ""
+    print(f"  pair window: {'OPEN' if pair_window else 'closed'}{reserved}")
+    print("    pipe  short_id  type  role  flags                       owner  hops")
+    for i in range(count):
+        pipe, flags, sid, dtype, role, owner, hops = struct.unpack(
+            "<BBHBBBB", data[4 + i * 8:12 + i * 8])
+        fl = ",".join(name for bit, name in (
+            (0x01, "bonded"), (0x02, "session"), (0x04, "online"),
+            (0x08, "id"), (0x10, "leased")) if flags & bit) or "-"
+        own = {0: "USB", 1: "BLE"}.get(owner, "-" if owner == 0xFF else str(owner))
+        print(f"    {pipe:>4}  0x{sid:04x}    {dtype:>4}  {role:>4}  "
+              f"{fl:<26}  {own:>5}  {hops:>4}")
+
+
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
@@ -839,6 +869,8 @@ def main() -> int:
                     help="on = NKRO interface, off = boot 6KRO (omit to query)")
     sub.add_parser("link-stats",
                    help="DONGLE.GET_LINK_STATS (hop map + per-channel PER)")
+    sub.add_parser("pipe-table",
+                   help="DONGLE.GET_PIPE_TABLE (raw pipe table, all pipes)")
     sub.add_parser("clear-bonds",
                    help="DONGLE.CLEAR_ALL_BONDS (wipe all dongle bonds)")
     ri = sub.add_parser("relay-info",
@@ -866,7 +898,8 @@ def main() -> int:
     # default per command unless the user pinned one with --pid. get-layout is
     # direct by default but relayed when a --short-id is given.
     relay_cmds = {"list-nodes", "get-master", "node-info", "relay-info",
-                  "pair-window", "forget", "clear-bonds", "nkro", "link-stats"}
+                  "pair-window", "forget", "clear-bonds", "nkro", "link-stats",
+                  "pipe-table"}
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
@@ -900,6 +933,8 @@ def main() -> int:
                 cmd_nkro(ctrl, args.mode)
             elif args.cmd == "link-stats":
                 cmd_link_stats(ctrl)
+            elif args.cmd == "pipe-table":
+                cmd_pipe_table(ctrl)
             elif args.cmd == "relay-info":
                 cmd_relay_info(ctrl, args.short_id)
             elif args.cmd == "get-layout":

@@ -516,6 +516,35 @@ int remappr_dongle_ns_get_master(const struct remappr_hub *hub, uint8_t *resp,
 int remappr_dongle_ns_link_stats(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap);
 
+/** §5.9 GET_PIPE_TABLE (verb 0x09) reply header: {u8 version(=1), u8 count(=7),
+ *  u8 pair_window(0/1), u8 pair_pipe (pipe reserved by an in-flight pairing,
+ *  0 = none)}. */
+#define REMAPPR_DONGLE_NS_PIPE_TABLE_HDR 4U
+/** … followed by count fixed records, one per radio pipe 1..7 (bonded or not):
+ *  {u8 pipe, u8 flags, u16 short_id LE, u8 device_type, u8 node_role,
+ *   u8 ctrl_owner (enum remappr_origin_transport; 0xFF = unleased),
+ *   u8 hop_count}. */
+#define REMAPPR_DONGLE_NS_PIPE_REC       8U
+
+/** §5.9 pipe-record flag bits (record byte 1). */
+#define REMAPPR_DONGLE_PIPE_F_BONDED      0x01U /**< bond present (RAM view)   */
+#define REMAPPR_DONGLE_PIPE_F_SESSION     0x02U /**< crypto session up         */
+#define REMAPPR_DONGLE_PIPE_F_ONLINE      0x04U /**< roster-live (§15 horizon) */
+#define REMAPPR_DONGLE_PIPE_F_HAS_ID      0x08U /**< non-zero device_id stored */
+#define REMAPPR_DONGLE_PIPE_F_CTRL_LEASED 0x10U /**< §6.4 relay owner leased   */
+
+/**
+ * Encode a DONGLE-namespace GET_PIPE_TABLE reply (§5.9 verb 0x09) into @p resp:
+ * the RAW radio pipe table — every pipe 1..7 whether bonded or not, plus the
+ * pairing-window state. This is the diagnosis view LIST_NODES hides: an
+ * incomplete bond that never got a short-id (unforgettable via FORGET_NODE), a
+ * pipe reserved by a stuck pairing, or a §6.4 control lease pinning a node all
+ * show here, so a host can see WHY a pair/forget is refused.
+ * @return bytes written, or REMAPPR_RP_EINVAL if @p resp_cap is too small.
+ */
+int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
+				 size_t resp_cap);
+
 /* ---- §7.2 dongle self-identification (COMMON ns, target_node == 0) ----------
  * The dongle answers the COMMON discovery verbs about ITSELF so a host (the app /
  * control_cli) identifies it as a ROLE_DONGLE device and lands on the node
