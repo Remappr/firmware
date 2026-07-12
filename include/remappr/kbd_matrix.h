@@ -42,6 +42,25 @@ extern "C" {
 int remappr_kbd_matrix_set_debounce(const struct device *dev,
 				    uint16_t press_ms, uint16_t release_ms);
 
+/**
+ * Retune the matrix scan poll period at runtime (§20).
+ *
+ * Reschedules the scan work to @p period_ms and requantizes the debounce tick
+ * counts so the wall-clock press/release debounce windows are preserved across
+ * the cadence change (the devicetree `poll-period-ms` is only the boot default).
+ *
+ * Safe to call while the scan is running (see set_debounce for the race notes).
+ *
+ * @param dev        A `remappr,kbd-matrix` device.
+ * @param period_ms  New poll period in ms; must be non-zero.
+ *
+ * @retval 0        on success
+ * @retval -ENODEV  when @p dev is not ready
+ * @retval -EINVAL  when @p period_ms is zero
+ */
+int remappr_kbd_matrix_set_poll_period(const struct device *dev,
+				       uint16_t period_ms);
+
 #ifdef __cplusplus
 }
 #endif

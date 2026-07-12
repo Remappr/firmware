@@ -266,6 +266,23 @@ struct remappr_control_err_counters {
 #define REMAPPR_CONTROL_MAX_SEALED_CHUNK   16U /* universal sealed, direct (§9.1) */
 #define REMAPPR_CONTROL_MAX_OUTSTANDING    16U /* request_id depth (§12 Q1)      */
 
+/* GET_LIMITS feature bitmask (§7.4): a u32 appended after supports_fragmentation
+ * advertising the optional behavior/timing features this build honors, so a host
+ * can gate its config UI without probing. Append-only; a set bit = supported.
+ * Pre-Phase-2 firmware omits the whole u32, which a host reads as all-zero (no
+ * optional features) — so 0 is the correct "unknown/unsupported" default. */
+#define REMAPPR_FEAT_HOLD_ON_RELEASE  (1U << 0) /* BHF bit4 hold-trigger-on-release */
+#define REMAPPR_FEAT_CAPS_WORD_IDLE   (1U << 1) /* keymap caps_word_idle_ms         */
+#define REMAPPR_FEAT_STICKY_RELEASE   (1U << 2) /* sticky one-shot release-after    */
+#define REMAPPR_FEAT_MACRO_DEFAULTS   (1U << 3) /* macro default wait/tap ms        */
+#define REMAPPR_FEAT_MATRIX_POLL      (1U << 4) /* runtime matrix poll period (§20) */
+#define REMAPPR_FEAT_LAYER_TAIL_V3    (1U << 5) /* LAYER dlen>=24 timing tail        */
+
+#define REMAPPR_CONTROL_FEATURES                                              \
+	(REMAPPR_FEAT_HOLD_ON_RELEASE | REMAPPR_FEAT_CAPS_WORD_IDLE |         \
+	 REMAPPR_FEAT_STICKY_RELEASE | REMAPPR_FEAT_MACRO_DEFAULTS |          \
+	 REMAPPR_FEAT_MATRIX_POLL | REMAPPR_FEAT_LAYER_TAIL_V3)
+
 /* §5.1 namespace registry (wire-frozen once shipped). The 1-byte UCH namespace
  * gives each personality its own collision-free 0x00..0x7F opcode space, so the
  * existing verb numbers are preserved verbatim under named namespaces. */

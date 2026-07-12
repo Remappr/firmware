@@ -1446,7 +1446,7 @@ ZTEST(dongle_hub, test_self_identification)
 
 	/* GET_LIMITS: transport figures; no config store. */
 	n = remappr_dongle_self_limits(buf, sizeof(buf));
-	zassert_equal(n, 12, "limits is 12 bytes");
+	zassert_equal(n, 16, "limits is 16 bytes");
 	zassert_equal(buf[0] | (buf[1] << 8), 48, "max_unsealed_chunk");
 	zassert_equal(buf[2] | (buf[3] << 8), 16, "max_sealed_chunk");
 	zassert_equal(buf[4] | (buf[5] << 8), 64, "transport_frame_cap");
@@ -1454,13 +1454,15 @@ ZTEST(dongle_hub, test_self_identification)
 	zassert_equal(buf[8] | (buf[9] << 8), 0, "no config store");
 	zassert_equal(buf[10], 16, "max_outstanding");
 	zassert_equal(buf[11], 1, "supports_fragmentation");
+	zassert_equal(buf[12] | (buf[13] << 8) | (buf[14] << 16) | (buf[15] << 24),
+		      0, "dongle advertises no keyboard behavior features (§7.4)");
 
 	/* Short buffers are rejected (ENOSPC), never a partial record. */
 	zassert_true(remappr_dongle_self_device_info(0, 0, 0, buf, 15) < 0,
 		     "device-info needs 16");
 	zassert_true(remappr_dongle_self_personality(buf, 13) < 0,
 		     "personality needs 14");
-	zassert_true(remappr_dongle_self_limits(buf, 11) < 0, "limits needs 12");
+	zassert_true(remappr_dongle_self_limits(buf, 15) < 0, "limits needs 16");
 }
 
 /* ==========================================================================

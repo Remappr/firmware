@@ -711,9 +711,11 @@ static bool cmd_open_plaintext(uint8_t cmd)
 #define REMAPPR_VFLAG_SEAL    0x01U /* verb requires a sealed envelope          */
 #define REMAPPR_VFLAG_MUT     0x02U /* verb mutates device state                */
 
-/* GET_LIMITS payload (§7.4): 12 bytes. The blob-bytes-per-chunk maxima are
+/* GET_LIMITS payload (§7.4): 16 bytes. The blob-bytes-per-chunk maxima are
  * already floored to the 16-byte flash quadword, so a host sizes
- * WRITE_CONFIG_CHUNK to them directly (never to the inner-plaintext budget). */
+ * WRITE_CONFIG_CHUNK to them directly (never to the inner-plaintext budget). The
+ * trailing u32 is the §7.4 feature bitmask; a pre-Phase-2 host that only reads
+ * the first 12 bytes ignores it, and an old firmware that omits it reads as 0. */
 static uint16_t put_limits(struct remappr_control *c, uint8_t *d)
 {
 	size_t maxcfg = remappr_config_store_capacity(c->store);
@@ -726,13 +728,14 @@ static uint16_t put_limits(struct remappr_control *c, uint8_t *d)
 	d[10] = REMAPPR_CONTROL_MAX_OUTSTANDING;
 	d[11] = 1U; /* supports_fragmentation: device emits FRAG chains (§9.2) for an
 		     * oversized universal reply; the host reassembles per request_id. */
-	return 12U;
+	wr_u32(&d[12], REMAPPR_CONTROL_FEATURES); /* §7.4 feature bitmask */
+	return 16U;
 }
 
 static uint8_t h_limits(struct remappr_control *c, uint8_t *data, size_t dcap,
 			uint16_t *dlen)
 {
-	if (dcap < 12U) {
+	if (dcap < 16U) {
 		return REMAPPR_CTRL_ERR_ARG;
 	}
 	*dlen = put_limits(c, data);
@@ -1001,12 +1004,12 @@ static uint8_t h_manifest(struct remappr_control *c, uint8_t *data, size_t dcap,
 		}
 	}
 
-	if (off + 4U + 12U > dcap) {
+	if (off + 4U + 16U > dcap) {
 		return REMAPPR_CTRL_ERR_ARG;
 	}
 	wr_u16(&data[off], REMAPPR_TLV_LIMITS);
 	off += 2;
-	wr_u16(&data[off], 12U);
+	wr_u16(&data[off], 16U);
 	off += 2;
 	off += put_limits(c, &data[off]);
 

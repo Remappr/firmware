@@ -808,7 +808,36 @@ u16 blob_align           (16 on STM32U5 quadword flash; backend-dependent)
 u16 max_config_bytes
 u8  max_outstanding_requests   (pipelining depth; bounds request_id space, <= 255)
 u8  supports_fragmentation     (0/1)
+u32 feature_bitmask            NEW (Phase 2) — optional behavior/timing features the
+                              build honors (§7.4.1). Append-only. Pre-Phase-2
+                              firmware omits it, so the payload is 12 bytes there and
+                              16 bytes now; a host reads the reported `dlen` and
+                              treats an absent word as 0 (no optional features).
 ```
+
+The payload is therefore **16 bytes** on Phase-2 firmware (12 on older builds). A
+host MUST size its read to the reported inner `dlen`, not a hardcoded 12/16.
+
+#### 7.4.1 feature_bitmask (u32, LE)
+Advertises the optional behavior/timing knobs a host may safely expose in its
+config UI. A set bit means the device honors that field in a pushed config blob;
+a clear bit (including the whole word being absent on old firmware) means it will
+ignore it. Append-only — new bits are added at the next free position, never
+renumbered.
+
+| Bit | Name                  | Meaning |
+|-----|-----------------------|---------|
+| 0   | `HOLD_ON_RELEASE`     | BHF bit4 hold-trigger-on-release on tap-hold behaviors |
+| 1   | `CAPS_WORD_IDLE`      | keymap `caps_word_idle_ms` idle auto-exit |
+| 2   | `STICKY_RELEASE`      | sticky one-shot release-after default lifetime |
+| 3   | `MACRO_DEFAULTS`      | macro default inter-step wait / tap-hold ms |
+| 4   | `MATRIX_POLL`         | runtime matrix scan poll period (§20) |
+| 5   | `LAYER_TAIL_V3`       | LAYER record `dlen>=24` timing tail decode |
+| 6-31| reserved              | must be 0 |
+
+A dongle answering `GET_LIMITS` for its own identity reports `feature_bitmask = 0`
+(it relays rather than running the behavior engine); a keyboard node reports the
+bits its firmware supports.
 **`max_unsealed_chunk` and `max_sealed_chunk` are both defined as the number of
 *blob bytes* a single `WRITE_CONFIG_CHUNK` may carry — i.e. after subtracting the
 4-byte inner request header AND after flooring to `blob_align`** so each chunk
