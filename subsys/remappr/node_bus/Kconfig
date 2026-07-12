@@ -58,6 +58,17 @@ config REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
 
 endif # REMAPPR_NODE_BUS_CONFIG_SYNC
 
+config REMAPPR_NODE_BUS_ROSTER
+	bool "Sync the §5 cluster roster (ROSTER_SYNC)"
+	default y
+	help
+	  The main maintains the cluster member table (short-id + §5 election
+	  role) and floods a ROSTER_SYNC snapshot on every change, so each node
+	  holds the full topology view — which peer is MASTER included — over
+	  the USART node-bus (one topology model, two transports; the radio
+	  REPORT_ROLE uplink mirrors the same byte to the dongle). Costs one
+	  control-handler slot and ~70 B of RAM.
+
 config REMAPPR_NODE_BUS_ELECTION
 	bool "Run the §6 main/coordinator election on the node-bus"
 	help

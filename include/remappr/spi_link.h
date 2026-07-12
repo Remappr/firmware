@@ -120,6 +120,7 @@ enum remappr_spi_link_type {
 	REMAPPR_SPI_LINK_WAKE            = 0x17,
 	REMAPPR_SPI_LINK_GET_STATUS      = 0x18,
 	REMAPPR_SPI_LINK_UNPAIR          = 0x19, /* forget bond, re-arm pair (P1) */
+	REMAPPR_SPI_LINK_SET_ROLE        = 0x1A, /* payload: §5 election-role u8 */
 	REMAPPR_SPI_LINK_FW_BEGIN        = 0x20, /* radio-MCU image bridging, §22 */
 	REMAPPR_SPI_LINK_FW_CHUNK        = 0x21,
 	REMAPPR_SPI_LINK_FW_GET_OFFSET   = 0x22,

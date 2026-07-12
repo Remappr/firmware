@@ -96,6 +96,9 @@ static void nb_run_elect_actions(uint32_t act, uint32_t now)
 	if (act & REMAPPR_ELECT_ACT_BECOME_MAIN) {
 		LOG_INF("ELECTED MAIN epoch=%u node=%u",
 			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
+		/* §5 roster: fresh authority — rebuild + flood the snapshot, and
+		 * notify the app glue so the live role reaches the radio too. */
+		nb_roster_on_become_main();
 	}
 	/* FLOOD_BEACON and SEND_HEARTBEAT both map to one beacon flood. */
 	if (act & (REMAPPR_ELECT_ACT_FLOOD_BEACON |
@@ -112,6 +115,7 @@ static void nb_run_elect_actions(uint32_t act, uint32_t now)
 	if (act & REMAPPR_ELECT_ACT_BECOME_SATELLITE) {
 		LOG_INF("SATELLITE epoch=%u node=%u",
 			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
+		nb_roster_on_become_satellite();
 	}
 }
 

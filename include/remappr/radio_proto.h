@@ -156,6 +156,15 @@ enum remappr_radio_report {
 	 *  this type drops it as unknown (append-only enum) — the map just stays
 	 *  static, i.e. today's behaviour. */
 	REMAPPR_RADIO_REPORT_CHAN_FAIL = 0x08,
+	/** §5 live role report, node->dongle uplink. Payload is the node's
+	 *  election-role byte (enum remappr_node_role low byte). PAIR_REQ v3
+	 *  seeds the dongle roster at bond time; this keeps it live across
+	 *  node-bus elections/handovers (remappr_hub_node_set_role). Sent when
+	 *  the role changes and re-sent on session resume — full-state, so a
+	 *  lost report is repaired by the next one. Input-class 4 B MIC. An
+	 *  older dongle drops it as unknown (append-only enum) — the roster
+	 *  just stays pair-time-static, i.e. today's behaviour. */
+	REMAPPR_RADIO_REPORT_ROLE      = 0x09,
 };
 
 #define REMAPPR_RADIO_HDR_LEN      2U
@@ -169,6 +178,7 @@ enum remappr_radio_report {
 #define REMAPPR_RADIO_CONSUMER_PAYLOAD 2U
 #define REMAPPR_RADIO_SYSTEM_PAYLOAD   1U
 #define REMAPPR_RADIO_CHAN_FAIL_PAYLOAD 1U /**< §16 failed RF channel byte */
+#define REMAPPR_RADIO_ROLE_PAYLOAD      1U /**< §5 election-role byte */
 /** Variable-payload caps (fit ESB DPL on every supported PHY). */
 #define REMAPPR_RADIO_CTRL_MAX         64U
 #define REMAPPR_RADIO_PAIR_MAX         48U

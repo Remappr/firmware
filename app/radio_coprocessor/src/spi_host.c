@@ -211,6 +211,13 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 		 * next PAIR_OPEN beacon bonds the node to a replacement dongle. */
 		(void)remappr_radio_unpair();
 		break;
+	case REMAPPR_SPI_LINK_SET_ROLE:
+		/* §5 live role from the main MCU: this coprocessor owns the link,
+		 * so apply it here — queues a REPORT_ROLE uplink to the dongle. */
+		if (f->len >= 1) {
+			(void)remappr_radio_set_role(f->payload[0]);
+		}
+		break;
 	case REMAPPR_SPI_LINK_SESSION_RESUME:
 		/* The local stack already resumed from its stored bond at init. */
 		LOG_INF("SESSION_RESUME (local stack resumes from bond)");

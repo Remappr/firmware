@@ -3,4 +3,4 @@
 zephyr_library()
 # crc.c now lives in lib/crc (shared with spi_link); pulled in via select REMAPPR_CRC.
 zephyr_library_sources(node_proto.c cobs.c hello.c join.c forward.c txqueue.c
-			election.c timesync.c config_sync.c route.c)
+			election.c timesync.c config_sync.c route.c roster.c)

@@ -104,6 +104,9 @@ static void nb_handle_route(struct nb_port *p, const uint8_t *payload,
 					nb_send_route(&nb_ports[i], &g);
 				}
 			}
+			/* §5 roster: a freshly minted member joins the cluster
+			 * view and the new snapshot floods with the grant. */
+			nb_roster_on_member(g.short_id);
 		} else if (nb_upstream >= 0) {
 			nb_send_route(&nb_ports[nb_upstream], &r); /* relay up */
 		}
