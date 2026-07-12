@@ -174,6 +174,7 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_VERB_CAP_HAPTIC   = 1u << 8, /* HAPTIC_PULSE handler wired        */
 	REMAPPR_CTRL_VERB_CAP_DISPLAY  = 1u << 9, /* SET_DISPLAY handler wired         */
 	REMAPPR_CTRL_VERB_CAP_ERR_COUNTERS = 1u << 10, /* GET_ERROR_COUNTERS wired      */
+	REMAPPR_CTRL_VERB_CAP_MOUSE    = 1u << 11, /* MOUSE-namespace ops wired (§5.4) */
 };
 
 /** GET_LAYER_STATE data length: base + active + count. */
@@ -430,6 +431,62 @@ struct remappr_control_keymap_ops {
 			   uint16_t *num_positions);
 };
 
+// pattern-check: skip — Strategy extended: mouse_ops mirrors the existing
+// layer_ops/keymap_ops wired-handler idiom in this header; consts + one struct.
+/* ---- MOUSE namespace (RUCP §5.4, 0x02) ------------------------------------
+ * Namespace-scoped opcodes: they share numbers with COMMON verbs and are
+ * served ONLY via the 0xE2/UCH router under REMAPPR_NS_MOUSE (never the legacy
+ * flat path — dispatch is on the (ns, opcode) pair). Wired via
+ * remappr_control_set_mouse_ops(); each verb is manifest-listed only when its
+ * op is non-NULL and reports ERR_CMD otherwise. */
+enum remappr_mouse_verb {
+	/** data: motion-config frame (below). Plaintext-open read. */
+	REMAPPR_MOUSE_GET_MOTION_CONFIG = 0x01,
+	/** arg: u16 dpi LE (sealed, mutating). ERR_ARG outside min..max. */
+	REMAPPR_MOUSE_SET_DPI           = 0x02,
+	/** arg: u8 acceleration profile id (sealed, mutating). */
+	REMAPPR_MOUSE_SET_ACCEL_PROFILE = 0x03,
+	/** arg: u8 scroll mode id (sealed, mutating). */
+	REMAPPR_MOUSE_SET_SCROLL_MODE   = 0x04,
+	/* 0x05..0x7F reserved (§5.4). */
+};
+
+/** GET_MOTION_CONFIG reply: u8 version(=1) | u8 rsvd | u16 dpi_min |
+ *  u16 dpi_max | u16 dpi_step | u16 dpi | u8 accel_profile | u8 scroll_mode
+ *  (LE). */
+#define REMAPPR_CONTROL_MOTION_CONFIG_LEN 12
+
+/** SET_DPI / SET_ACCEL_PROFILE / SET_SCROLL_MODE argument lengths. */
+#define REMAPPR_CONTROL_SET_DPI_ARGLEN    2
+#define REMAPPR_CONTROL_SET_ACCEL_ARGLEN  1
+#define REMAPPR_CONTROL_SET_SCROLL_ARGLEN 1
+
+/** The pointer device's motion configuration (GET_MOTION_CONFIG). @p dpi_min /
+ *  @p dpi_max / @p dpi_step describe the sensor's valid range so the app can
+ *  render a slider; @p dpi is the current setting. */
+struct remappr_control_motion_config {
+	uint16_t dpi_min;
+	uint16_t dpi_max;
+	uint16_t dpi_step;
+	uint16_t dpi;
+	uint8_t  accel_profile;
+	uint8_t  scroll_mode;
+};
+
+/**
+ * MOUSE-namespace ops (§5.4), wired by a pointer-bearing app. Any member may be
+ * NULL — that verb then reports ERR_CMD and is absent from the manifest. Each
+ * setter returns 0 on success or non-zero for an out-of-range value
+ * (-> ERR_ARG). All run on the dispatch thread.
+ */
+struct remappr_control_mouse_ops {
+	int (*get_motion_config)(void *user,
+				 struct remappr_control_motion_config *out);
+	int (*set_dpi)(void *user, uint16_t dpi);
+	int (*set_accel_profile)(void *user, uint8_t profile);
+	int (*set_scroll_mode)(void *user, uint8_t mode);
+};
+
 /**
  * Forget the bonded dongle and re-arm for a fresh pair (UNPAIR_RADIO, P1 node
  * re-pair — see docs/node-repair-design.md). The glue calls the radio core
@@ -500,6 +557,12 @@ struct remappr_control {
 	 * remappr_control_set_keymap_ops(); GET_KEY_LAYOUT then reports ERR_CMD. */
 	const struct remappr_control_keymap_ops *keymap_ops;
 	void                                    *keymap_user;
+
+	/* Optional MOUSE-namespace ops (§5.4). NULL until wired via
+	 * remappr_control_set_mouse_ops(); the MOUSE verbs then report ERR_CMD
+	 * and the namespace is absent from the manifest/personality map. */
+	const struct remappr_control_mouse_ops *mouse_ops;
+	void                                   *mouse_user;
 
 	/* Optional radio-unpair hook (P1 node re-pair). NULL until wired via
 	 * remappr_control_set_unpair(); UNPAIR_RADIO then reports ERR_CMD. */
@@ -600,6 +663,15 @@ void remappr_control_set_layer_ops(struct remappr_control *c,
 void remappr_control_set_keymap_ops(struct remappr_control *c,
 				    const struct remappr_control_keymap_ops *ops,
 				    void *user);
+
+/**
+ * Wire the MOUSE-namespace ops (§5.4) into the control core: the wired verbs
+ * appear in the manifest, the MOUSE namespace joins the personality map and
+ * the CAP_MOUSE capability bit is set. Pass @p ops = NULL to disable again.
+ */
+void remappr_control_set_mouse_ops(struct remappr_control *c,
+				   const struct remappr_control_mouse_ops *ops,
+				   void *user);
 
 /**
  * Wire a radio-unpair hook (P1 node re-pair) into the control core, enabling the

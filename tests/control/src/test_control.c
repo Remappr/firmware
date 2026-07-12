@@ -1406,3 +1406,233 @@ ZTEST(control, test_fire_and_forget_request_id_suppresses_reply)
 }
 
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
+
+/* ---- universal routing of the 2026-07-12 verb batch (regression) ----------
+ * The host CLI/TS client and the dongle relay drive HAPTIC_PULSE / SET_DISPLAY
+ * (LIGHTING) and GET_ERROR_COUNTERS (COMMON) through the 0xE2/UCH router, not
+ * the flat legacy path — uni_legacy_pair must admit them or every real
+ * transport gets ERR_CMD while the flat-path tests stay green. */
+
+ZTEST(control, test_uch_routes_haptic_and_display)
+{
+	setup_all();
+	haptic_calls = 0;
+	haptic_ret = 0;
+	display_calls = 0;
+	display_ret = 0;
+	remappr_control_set_haptic_handler(&ctrl, haptic_handler, NULL);
+	remappr_control_set_display_handler(&ctrl, display_handler, NULL);
+
+	uint8_t resp[64];
+	uint8_t harg[4] = { 2, 200, 0x2C, 0x01 }; /* effect 2, 200, 300 ms */
+
+	req_uch(REMAPPR_NS_LIGHTING, 0x31, REMAPPR_CMD_HAPTIC_PULSE, harg,
+		sizeof(harg), resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK,
+		      "HAPTIC_PULSE must be reachable via 0xE2/LIGHTING");
+	zassert_equal(haptic_calls, 1, "handler fired via the universal path");
+	zassert_equal(haptic_effect, 2);
+
+	uint8_t darg[5] = { 0, 0, 2, 'h', 'i' }; /* slot 0, no flags, "hi" */
+
+	req_uch(REMAPPR_NS_LIGHTING, 0x32, REMAPPR_CMD_SET_DISPLAY, darg,
+		sizeof(darg), resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK,
+		      "SET_DISPLAY must be reachable via 0xE2/LIGHTING");
+
+	/* Namespace law still holds: the same verbs under COMMON are ERR_CMD. */
+	req_uch(REMAPPR_NS_COMMON, 0x33, REMAPPR_CMD_HAPTIC_PULSE, harg,
+		sizeof(harg), resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "HAPTIC_PULSE under COMMON must stay ERR_CMD");
+}
+
+ZTEST(control, test_uch_routes_error_counters)
+{
+	setup_all();
+	ec_snapshot = (struct remappr_control_err_counters){
+		.radio_valid = true,
+		.mic_fail = 7,
+		.tx_chan_fail = 3,
+		.link_resync = 1,
+	};
+	ec_ret = 0;
+	remappr_control_set_err_counters_source(&ctrl, ec_source, NULL);
+
+	uint8_t resp[64];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x34,
+			   REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp,
+			   sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK,
+		      "GET_ERROR_COUNTERS must be reachable via 0xE2/COMMON");
+	zassert_equal(n, URESP_DATA + REMAPPR_CONTROL_ERR_COUNTERS_LEN);
+	zassert_equal(uni_data(resp)[0], 1, "reply version");
+	zassert_equal(rd32(&uni_data(resp)[2]), 7, "mic_fail");
+	zassert_equal(rd16(&uni_data(resp)[6]), 3, "tx_chan_fail");
+}
+
+/* ---- MOUSE namespace (§5.4) ------------------------------------------------ */
+
+static struct remappr_control_motion_config mouse_cfg_snapshot;
+static uint16_t mouse_dpi_set;
+static uint8_t mouse_accel_set, mouse_scroll_set;
+static int mouse_ret;
+
+static int fake_get_motion_config(void *user,
+				  struct remappr_control_motion_config *out)
+{
+	ARG_UNUSED(user);
+	*out = mouse_cfg_snapshot;
+	return mouse_ret;
+}
+
+static int fake_set_dpi(void *user, uint16_t dpi)
+{
+	ARG_UNUSED(user);
+	mouse_dpi_set = dpi;
+	return mouse_ret;
+}
+
+static int fake_set_accel(void *user, uint8_t profile)
+{
+	ARG_UNUSED(user);
+	mouse_accel_set = profile;
+	return mouse_ret;
+}
+
+static int fake_set_scroll(void *user, uint8_t mode)
+{
+	ARG_UNUSED(user);
+	mouse_scroll_set = mode;
+	return mouse_ret;
+}
+
+static const struct remappr_control_mouse_ops fake_mouse_ops = {
+	.get_motion_config = fake_get_motion_config,
+	.set_dpi = fake_set_dpi,
+	.set_accel_profile = fake_set_accel,
+	.set_scroll_mode = fake_set_scroll,
+};
+
+ZTEST(control, test_mouse_ns_err_cmd_when_unwired)
+{
+	setup_all(); /* no mouse ops */
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_MOUSE, 0x40, REMAPPR_MOUSE_GET_MOTION_CONFIG, NULL,
+		0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "MOUSE verbs must ERR_CMD without wired ops");
+
+	/* And the personality map must not list the namespace. */
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x41,
+			   REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0, resp,
+			   sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+	uint8_t nscount = d[3];
+
+	zassert_true(n > URESP_DATA + 4);
+	for (uint8_t i = 0; i < nscount; i++) {
+		zassert_not_equal(d[4 + i * 3], REMAPPR_NS_MOUSE,
+				  "unwired MOUSE ns leaked into the map");
+	}
+}
+
+ZTEST(control, test_mouse_motion_config_roundtrip)
+{
+	setup_all();
+	mouse_ret = 0;
+	mouse_cfg_snapshot = (struct remappr_control_motion_config){
+		.dpi_min = 400,
+		.dpi_max = 3200,
+		.dpi_step = 100,
+		.dpi = 800,
+		.accel_profile = 2,
+		.scroll_mode = 1,
+	};
+	remappr_control_set_mouse_ops(&ctrl, &fake_mouse_ops, NULL);
+
+	uint8_t resp[64];
+	size_t n = req_uch(REMAPPR_NS_MOUSE, 0x42,
+			   REMAPPR_MOUSE_GET_MOTION_CONFIG, NULL, 0, resp,
+			   sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + REMAPPR_CONTROL_MOTION_CONFIG_LEN);
+
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[0], 1, "reply version");
+	zassert_equal(rd16(&d[2]), 400, "dpi_min");
+	zassert_equal(rd16(&d[4]), 3200, "dpi_max");
+	zassert_equal(rd16(&d[6]), 100, "dpi_step");
+	zassert_equal(rd16(&d[8]), 800, "dpi");
+	zassert_equal(d[10], 2, "accel profile");
+	zassert_equal(d[11], 1, "scroll mode");
+
+	/* Wiring the ops also raises the capability bit + map entry. */
+	req_uch(REMAPPR_NS_COMMON, 0x43, REMAPPR_CMD_GET_CAPABILITIES, NULL, 0,
+		resp, sizeof(resp));
+	zassert_true(rd32(&uni_data(resp)[0]) & REMAPPR_CTRL_VERB_CAP_MOUSE,
+		     "CAP_MOUSE set when ops wired");
+}
+
+ZTEST(control, test_mouse_setters_validate_and_forward)
+{
+	setup_all();
+	mouse_ret = 0;
+	mouse_dpi_set = 0;
+	mouse_accel_set = 0;
+	mouse_scroll_set = 0;
+	remappr_control_set_mouse_ops(&ctrl, &fake_mouse_ops, NULL);
+
+	uint8_t resp[64];
+	uint8_t dpi[2] = { 0x20, 0x03 }; /* 800 LE */
+
+	req_uch(REMAPPR_NS_MOUSE, 0x44, REMAPPR_MOUSE_SET_DPI, dpi, 2, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(mouse_dpi_set, 800, "dpi forwarded LE-decoded");
+
+	uint8_t one = 3;
+
+	req_uch(REMAPPR_NS_MOUSE, 0x45, REMAPPR_MOUSE_SET_ACCEL_PROFILE, &one,
+		1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(mouse_accel_set, 3);
+
+	req_uch(REMAPPR_NS_MOUSE, 0x46, REMAPPR_MOUSE_SET_SCROLL_MODE, &one, 1,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(mouse_scroll_set, 3);
+
+	/* Short arg is ERR_ARG before the op runs. */
+	mouse_dpi_set = 0;
+	req_uch(REMAPPR_NS_MOUSE, 0x47, REMAPPR_MOUSE_SET_DPI, dpi, 1, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
+	zassert_equal(mouse_dpi_set, 0, "op not called on a short arg");
+
+	/* An op rejection (out-of-range) maps to ERR_ARG. */
+	mouse_ret = -1;
+	req_uch(REMAPPR_NS_MOUSE, 0x48, REMAPPR_MOUSE_SET_DPI, dpi, 2, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "op reject");
+	mouse_ret = 0;
+
+	/* Unknown MOUSE opcode stays ERR_CMD (forward-compat law). */
+	req_uch(REMAPPR_NS_MOUSE, 0x49, 0x60, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	/* Namespace scoping: the same opcode number under COMMON stays COMMON's
+	 * verb (0x02 = GET_SCHEMA_VERSION answers with its own 4-byte reply,
+	 * never the mouse op) — dispatch is on the (ns, opcode) pair. */
+	mouse_dpi_set = 0;
+	size_t cn = req_uch(REMAPPR_NS_COMMON, 0x4A, 0x02, NULL, 0, resp,
+			    sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_true(cn > URESP_DATA, "schema-version reply, not mouse");
+	zassert_equal(mouse_dpi_set, 0, "mouse op untouched");
+}
