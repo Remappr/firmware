@@ -102,6 +102,35 @@ ZTEST(blob_decode, test_decode_full)
 	zassert_equal(km.combos[0].positions[1], 2);
 	zassert_equal(km.combos[0].timeout_ms, 40);
 	zassert_equal(km.combos[0].output.tap, U_ESC);
+
+	/* Legacy 8-byte LAYER payload: the optional timing tail defaults to 0. */
+	zassert_equal(km.press_debounce_ms, 0);
+	zassert_equal(km.matrix_press_debounce_ms, 0);
+	zassert_equal(km.matrix_release_debounce_ms, 0);
+}
+
+/* Extended LAYER payload (dlen 14): the timing tail decodes (§20). */
+ZTEST(blob_decode, test_decode_layer_timing_tail)
+{
+	struct bb b;
+	struct remappr_keymap km;
+	static const uint16_t binds[2] = {0, 0};
+
+	bb_init(&b);
+	bb_layer_ext(&b, 1, 2, 200, 5, 3, 4, 8);
+	bb_behaviors_begin(&b, 1);
+	bb_behavior(&b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(&b);
+	bb_bindings(&b, binds, 2);
+	bb_finalize(&b, 2, 1, 7);
+
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(km.default_tapping_term_ms, 200);
+	zassert_equal(km.release_debounce_ms, 5);
+	zassert_equal(km.press_debounce_ms, 3);
+	zassert_equal(km.matrix_press_debounce_ms, 4);
+	zassert_equal(km.matrix_release_debounce_ms, 8);
 }
 
 ZTEST(blob_decode, test_missing_layer_table)

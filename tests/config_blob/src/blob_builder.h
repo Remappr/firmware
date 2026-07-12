@@ -98,6 +98,25 @@ static inline void bb_layer(struct bb *b, uint16_t num_layers,
 	bb_table_end(b);
 }
 
+/* LAYER table with the optional timing tail (§20: engine eager-press debounce
+ * + matrix scan debounce pair; dlen 14 instead of the legacy 8). */
+static inline void bb_layer_ext(struct bb *b, uint16_t num_layers,
+				uint16_t num_positions, uint16_t default_term_ms,
+				uint16_t release_debounce_ms,
+				uint16_t press_debounce_ms,
+				uint16_t matrix_press_ms, uint16_t matrix_release_ms)
+{
+	bb_table_begin(b, REMAPPR_TBL_LAYER, 1);
+	bb_put16(b, num_layers);
+	bb_put16(b, num_positions);
+	bb_put16(b, default_term_ms);
+	bb_put16(b, release_debounce_ms);
+	bb_put16(b, press_debounce_ms);
+	bb_put16(b, matrix_press_ms);
+	bb_put16(b, matrix_release_ms);
+	bb_table_end(b);
+}
+
 /* One 16-byte record with explicit composite fields (sub_count, sub_index). */
 static inline void bb_behavior_ex(struct bb *b, uint8_t type, uint8_t flavor,
 				  uint8_t flags, uint16_t tap, uint16_t hold,

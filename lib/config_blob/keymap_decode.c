@@ -10,6 +10,12 @@
  *
  *   LAYER    : u16 num_layers, u16 num_positions,
  *              u16 default_tapping_term_ms, u16 release_debounce_ms
+ *              [, u16 press_debounce_ms, u16 matrix_press_debounce_ms,
+ *                 u16 matrix_release_debounce_ms]
+ *              The optional 6-byte tail (dlen >= 14) carries the engine
+ *              eager-press debounce and the matrix scan debounce pair
+ *              (0 = keep the board's devicetree default). Legacy 8-byte
+ *              payloads decode with all three at 0.
  *   BEHAVIOR : u16 count, then count × 16-byte record:
  *                u8 type, u8 flavor, u8 flags, u8 sub_count,
  *                u16 tap, u16 hold, u16 tapping_term_ms,
@@ -167,6 +173,17 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	uint16_t default_term_ms = rd_u16(&data[4]);
 	uint16_t release_debounce_ms = rd_u16(&data[6]);
 
+	/* Optional timing tail (see the layout comment above). */
+	uint16_t press_debounce_ms = 0U;
+	uint16_t matrix_press_debounce_ms = 0U;
+	uint16_t matrix_release_debounce_ms = 0U;
+
+	if (dlen >= 14U) {
+		press_debounce_ms = rd_u16(&data[8]);
+		matrix_press_debounce_ms = rd_u16(&data[10]);
+		matrix_release_debounce_ms = rd_u16(&data[12]);
+	}
+
 	if (num_layers == 0U || num_positions == 0U) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
@@ -303,6 +320,9 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	out_km->num_leaders = num_leaders;
 	out_km->default_tapping_term_ms = default_term_ms;
 	out_km->release_debounce_ms = release_debounce_ms;
+	out_km->press_debounce_ms = press_debounce_ms;
+	out_km->matrix_press_debounce_ms = matrix_press_debounce_ms;
+	out_km->matrix_release_debounce_ms = matrix_release_debounce_ms;
 
 	return REMAPPR_CONFIG_OK;
 }
