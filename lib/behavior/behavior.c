@@ -135,8 +135,16 @@ void eng_output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 					ps->out_mods = (uint8_t)(ps->out_mods |
 								 REMAPPR_MOD_LSHIFT);
 				}
+				/* Re-arm the idle timeout on each kept key. */
+				if (e->km != NULL &&
+				    e->km->caps_word_idle_ms != 0U) {
+					e->caps_word_deadline_us =
+						e->now_us +
+						MS_US(e->km->caps_word_idle_ms);
+				}
 			} else {
 				e->caps_word_active = false;
+				e->caps_word_deadline_us = 0U;
 			}
 		}
 
@@ -251,6 +259,7 @@ void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 		}
 		e->sticky_armed = false;
 		e->sticky_owner_pos = -1;
+		e->sticky_deadline_us = 0U;
 	}
 	eng_emit(e);
 }
@@ -475,6 +484,21 @@ static bool lock_apply(bool cur, uint8_t action)
 	}
 }
 
+/* Arm the one-shot release-after deadline for a just-armed sticky. A STICKY_*
+ * record reuses tapping_term_ms as its own timeout (0 => keymap default; 0 there
+ * => never auto-release, i.e. today's consume-on-next-key behavior). */
+static void eng_sticky_arm_deadline(struct remappr_engine *e,
+				    const struct remappr_behavior *bh)
+{
+	uint16_t ms = bh->tapping_term_ms != 0U
+			      ? bh->tapping_term_ms
+			      : (e->km != NULL
+					 ? e->km->sticky_release_default_ms
+					 : 0U);
+
+	e->sticky_deadline_us = ms != 0U ? e->now_us + MS_US(ms) : 0U;
+}
+
 /*
  * Apply one (possibly composite) behavior on a press at `pos`. This is the
  * §43.3 invocation primitive: composite behaviors (mod-morph now; tap-dance /
@@ -552,6 +576,7 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_STICKY_MOD:
 		e->sticky_mods = (uint8_t)(e->sticky_mods | (uint8_t)bh->hold);
 		e->sticky_armed = true;
+		eng_sticky_arm_deadline(e, bh);
 		break;
 	case REMAPPR_BH_STICKY_KEY:
 		/* One-shot key (§5.2-A): pressed into the report now, released
@@ -562,10 +587,12 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 			e->sticky_mods = (uint8_t)(e->sticky_mods |
 					 REMAPPR_USAGE_MOD_BIT((uint8_t)bh->tap));
 			e->sticky_armed = true;
+			eng_sticky_arm_deadline(e, bh);
 		} else if ((uint8_t)bh->tap != 0U) {
 			e->sticky_usage = (uint8_t)bh->tap;
 			remappr_kbd_set_key(&e->out, e->sticky_usage, true);
 			e->sticky_armed = true;
+			eng_sticky_arm_deadline(e, bh);
 			eng_emit(e);
 		}
 		break;
@@ -783,6 +810,11 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_CAPS_WORD:
 		/* Toggle the modal auto-shift; emits nothing itself. */
 		e->caps_word_active = !e->caps_word_active;
+		e->caps_word_deadline_us =
+			(e->caps_word_active && e->km != NULL &&
+			 e->km->caps_word_idle_ms != 0U)
+				? e->now_us + MS_US(e->km->caps_word_idle_ms)
+				: 0U;
 		break;
 	case REMAPPR_BH_SYSTEM:
 		/* Momentary device action; fired on press via the app sink. */
@@ -895,6 +927,11 @@ static void handle_pending(struct remappr_engine *e,
 		return;
 	}
 
+	/* §28 companion: defer an interrupt-driven hold to the interrupting
+	 * key's RELEASE edge instead of its press (so a fast roll taps). */
+	bool hold_on_release =
+		(p->bh.flags & REMAPPR_BHF_HOLD_TRIGGER_ON_RELEASE) != 0U;
+
 	if (ev->pressed) {
 		bool counts = eng_interrupt_counts(p, ev->position);
 
@@ -906,11 +943,13 @@ static void handle_pending(struct remappr_engine *e,
 		switch (p->bh.flavor) {
 		case REMAPPR_TH_HOLD_PREFERRED:
 		case REMAPPR_TH_TAP_UNLESS_INTR:
-			if (counts) {
+			if (counts && !hold_on_release) {
 				eng_resolve_as_hold(e);
 				eng_process_event(e, ev); /* now no pending */
 				return;
 			}
+			/* hold_on_release: capture and wait for the interrupt
+			 * key's release (handled below). */
 			eng_capture_event(e, ev);
 			return;
 		case REMAPPR_TH_BALANCED:
@@ -923,8 +962,17 @@ static void handle_pending(struct remappr_engine *e,
 		}
 	}
 
-	/* Release of some other key while undecided. */
-	if (p->bh.flavor == REMAPPR_TH_BALANCED && p->interrupted &&
+	/* Release of some other key while undecided. Balanced resolves to hold
+	 * on the interrupt key's release; HOLD_TRIGGER_ON_RELEASE extends that to
+	 * the interrupt-resolving flavors (hold-preferred / tap-unless-intr),
+	 * leaving term-only tap-preferred untouched. */
+	bool release_resolves =
+		(p->bh.flavor == REMAPPR_TH_BALANCED) ||
+		(hold_on_release &&
+		 (p->bh.flavor == REMAPPR_TH_HOLD_PREFERRED ||
+		  p->bh.flavor == REMAPPR_TH_TAP_UNLESS_INTR));
+
+	if (release_resolves && p->interrupted &&
 	    ev->position == p->interrupt_pos) {
 		eng_resolve_as_hold(e);
 		eng_process_event(e, ev);
@@ -1300,6 +1348,31 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			e->auto_layer_pushed = false;
 			again = true;
 		}
+		/* Caps-word idle timeout: auto-exit once idle past the deadline
+		 * (0 = never). */
+		if (e->caps_word_active && e->caps_word_deadline_us != 0U &&
+		    now_us >= e->caps_word_deadline_us) {
+			e->caps_word_active = false;
+			e->caps_word_deadline_us = 0U;
+			again = true;
+		}
+		/* Sticky release-after: an armed one-shot not yet consumed by a
+		 * following key auto-releases once past its deadline (0 = never). */
+		if (e->sticky_armed && e->sticky_owner_pos < 0 &&
+		    e->sticky_deadline_us != 0U &&
+		    now_us >= e->sticky_deadline_us) {
+			e->sticky_mods = 0U;
+			if (e->sticky_usage != 0U) {
+				remappr_kbd_set_key(&e->out, e->sticky_usage,
+						    false);
+				e->sticky_usage = 0U;
+			}
+			e->sticky_armed = false;
+			e->sticky_owner_pos = -1;
+			e->sticky_deadline_us = 0U;
+			eng_emit(e);
+			again = true;
+		}
 		for (uint16_t pos = 0;
 		     e->release_pending_count != 0U &&
 		     pos < REMAPPR_BEHAVIOR_POSITIONS_MAX;
@@ -1363,9 +1436,11 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 	e->sticky_mods = 0U;
 	e->sticky_armed = false;
 	e->sticky_owner_pos = -1;
+	e->sticky_deadline_us = 0U;
 	e->sticky_layer = -1;
 	toggles_clear(e);
 	e->caps_word_active = false;
+	e->caps_word_deadline_us = 0U;
 	e->last_usage = 0U;
 	e->last_mods = 0U;
 	e->cond_active = 0U;

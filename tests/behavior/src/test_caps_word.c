@@ -47,6 +47,50 @@ ZTEST(caps_word, test_letters_get_shifted)
 	zassert_equal(cap_last()[0], 0, "shift clears with the key");
 }
 
+ZTEST(caps_word, test_idle_timeout_exits_word)
+{
+	build_caps_word();
+	cw_km.caps_word_idle_ms = 1000; /* auto-exit after 1s idle */
+	eng_start(&cw_km);
+
+	press(0, MS(0)); /* enable caps_word */
+	release(0, MS(5));
+	press(1, MS(10)); /* A shifted; arms the idle deadline at ~1010ms */
+	release(1, MS(15));
+
+	tick(MS(1011)); /* idle past the deadline => caps-word auto-exits */
+
+	press(1, MS(1100)); /* A again: word exited => plain, unshifted */
+	zassert_true(cap_has_key(cap_count() - 1, U_A), "A emitted");
+	zassert_equal(cap_mods(cap_count() - 1), 0,
+		      "caps-word timed out, no shift");
+	release(1, MS(1105));
+}
+
+ZTEST(caps_word, test_activity_keeps_word_alive)
+{
+	build_caps_word();
+	cw_km.caps_word_idle_ms = 1000;
+	eng_start(&cw_km);
+
+	press(0, MS(0));
+	release(0, MS(5));
+	press(1, MS(10)); /* deadline ~1010ms */
+	release(1, MS(15));
+
+	tick(MS(800)); /* still inside the idle window */
+	press(1, MS(900)); /* kept alive + re-arms deadline to ~1900ms */
+	zassert_equal(cap_mods(cap_count() - 1), REMAPPR_MOD_LSHIFT,
+		      "still in caps-word");
+	release(1, MS(905));
+
+	tick(MS(1500)); /* < 1900ms: activity kept the word alive */
+	press(1, MS(1600));
+	zassert_equal(cap_mods(cap_count() - 1), REMAPPR_MOD_LSHIFT,
+		      "activity kept caps-word alive");
+	release(1, MS(1605));
+}
+
 ZTEST(caps_word, test_space_ends_word_unshifted)
 {
 	build_caps_word();

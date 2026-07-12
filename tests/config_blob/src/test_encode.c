@@ -65,6 +65,9 @@ ZTEST(config_encode, test_roundtrip_all_tables)
 		.default_tapping_term_ms = 200, .release_debounce_ms = 5,
 		.press_debounce_ms = 3,
 		.matrix_press_debounce_ms = 4, .matrix_release_debounce_ms = 8,
+		.caps_word_idle_ms = 2000, .sticky_release_default_ms = 1000,
+		.macro_default_wait_ms = 10, .macro_default_tap_ms = 5,
+		.matrix_poll_period_ms = 2,
 	};
 	uint8_t buf[1024];
 	int n = remappr_config_encode_keymap(&km, buf, sizeof(buf), 7);
