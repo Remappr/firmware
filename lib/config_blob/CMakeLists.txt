@@ -7,7 +7,7 @@ zephyr_library_sources(config_blob.c keymap_decode.c keymap_encode.c
 # the kmd_* declarations in keymap_decode_internal.h.
 zephyr_library_sources(decode_macros.c decode_combos.c decode_conditionals.c
 		       decode_key_overrides.c decode_leaders.c decode_poshold.c
-		       decode_encoders.c)
+		       decode_encoders.c decode_mouse.c)
 
 # Compiled-in recovery (safe) blob — links into the config_blob library so it can
 # reuse remappr_crc32() / the wire constants (§G, Phase G).

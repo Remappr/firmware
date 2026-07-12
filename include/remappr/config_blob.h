@@ -309,6 +309,55 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
 			      struct remappr_rgb *colors, uint32_t colors_cap,
 			      struct remappr_rgb_keymap *out_map);
 
+/* ---- mouse / pointer config decode (§15 pointer, §4b) ------------------- */
+
+/*
+ * TBL_MOUSE v1 wire layout (little-endian) — pointer/mouse-node settings a
+ * config declares for the pointing device: sensor resolution plus a pointer
+ * acceleration curve. OPTIONAL: an absent table leaves the pointer on its
+ * built-in defaults. Consumed by the pointer driver, not the behavior engine,
+ * so it decodes separately from the keymap (like TBL_RGB).
+ *
+ *   u16 cpi                    ; sensor resolution (counts/inch); 0 = keep default
+ *   u16 auto_layer_timeout_ms  ; pointer-activity auto-layer hold; 0 = disabled
+ *   u8  accel_point_count      ; acceleration-curve points (may be 0)
+ *   u8  flags                  ; reserved (0)
+ *   repeat accel_point_count:
+ *     u16 speed_in             ; input speed threshold (counts/tick)
+ *     u16 mult_x100            ; output multiplier ×100 (100 = 1.0×)
+ */
+#define REMAPPR_MOUSE_TBL_HDR_LEN 6U
+
+/** One point on the pointer acceleration curve (input speed -> output gain). */
+struct remappr_mouse_accel_point {
+	uint16_t speed_in;   /* input speed threshold (counts/tick)         */
+	uint16_t mult_x100;  /* output multiplier x100 (100 = 1.0x)         */
+};
+
+/** Decoded TBL_MOUSE pointer settings. @ref accel points into a caller-provided
+ *  pool and is NULL when @ref accel_point_count is 0. */
+struct remappr_mouse_config {
+	uint16_t cpi;                   /* sensor resolution; 0 = keep default    */
+	uint16_t auto_layer_timeout_ms; /* auto-layer-on-motion hold; 0 = off     */
+	uint8_t  flags;                 /* reserved (0)                           */
+	uint8_t  accel_point_count;
+	struct remappr_mouse_accel_point *accel;
+};
+
+/**
+ * Decode the optional TBL_MOUSE pointer settings of a validated blob into
+ * @p out_cfg, copying up to @p accel_cap acceleration points into @p accel.
+ * When the table is absent, @p out_cfg is zeroed (accel = NULL) and OK is
+ * returned — the pointer simply keeps its built-in defaults. Bounds and the
+ * point count are re-validated (the §21 final gate).
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
+				struct remappr_mouse_accel_point *accel,
+				uint32_t accel_cap,
+				struct remappr_mouse_config *out_cfg);
+
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 
 /*
