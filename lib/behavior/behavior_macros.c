@@ -92,10 +92,16 @@ void eng_macro_release_all(struct remappr_engine *e)
 	}
 }
 
-/* Run steps until a WAIT pauses playback or the macro ends. */
+/* Run steps until a WAIT (or a default inter-step / tap-hold gap) pauses
+ * playback or the macro ends. keymap->macro_default_wait_ms inserts a gap
+ * between steps and macro_default_tap_ms holds each TAP for that long before
+ * releasing; both default to 0 (instant, today's behavior) and an explicit
+ * WAIT step always overrides the inter-step default. */
 static void macro_pump(struct remappr_engine *e)
 {
 	struct remappr_macro_player *m = &e->mac;
+	uint16_t tap_ms = (e->km != NULL) ? e->km->macro_default_tap_ms : 0U;
+	uint16_t wait_ms = (e->km != NULL) ? e->km->macro_default_wait_ms : 0U;
 
 	while (m->active) {
 		if (m->waiting) {
@@ -103,6 +109,21 @@ static void macro_pump(struct remappr_engine *e)
 				return;
 			}
 			m->waiting = false;
+
+			/* A deferred TAP release completes here (default tap
+			 * duration); then the inter-step gap applies. */
+			if (m->pending_tap_usage != 0U) {
+				macro_release_usage(e, m->pending_tap_usage);
+				m->pending_tap_usage = 0U;
+				if (wait_ms != 0U &&
+				    m->step_idx < m->macro->num_steps) {
+					m->waiting = true;
+					m->resume_us =
+						e->now_us + MS_US(wait_ms);
+					return;
+				}
+				continue;
+			}
 		}
 		if (m->pause_release) {
 			return; /* resumed by eng_macro_pos_released() */
@@ -111,15 +132,25 @@ static void macro_pump(struct remappr_engine *e)
 			eng_macro_release_all(e);
 			m->active = false;
 			m->macro = NULL;
+			m->pending_tap_usage = 0U;
 			return;
 		}
 
 		const struct remappr_macro_step *s =
 			&m->macro->steps[m->step_idx++];
+		bool inter_step_gap = true;
 
 		switch (s->op) {
 		case REMAPPR_MACRO_TAP:
 			macro_press_usage(e, (uint8_t)s->arg);
+			if (tap_ms != 0U && (uint8_t)s->arg != 0U) {
+				/* Hold the tap; release on resume, where the
+				 * inter-step gap then applies. */
+				m->pending_tap_usage = (uint8_t)s->arg;
+				m->waiting = true;
+				m->resume_us = e->now_us + MS_US(tap_ms);
+				return;
+			}
 			macro_release_usage(e, (uint8_t)s->arg);
 			break;
 		case REMAPPR_MACRO_PRESS:
@@ -131,7 +162,7 @@ static void macro_pump(struct remappr_engine *e)
 		case REMAPPR_MACRO_WAIT:
 			m->waiting = true;
 			m->resume_us = e->now_us + MS_US(s->arg);
-			return;
+			return; /* explicit wait overrides the default gap */
 		case REMAPPR_MACRO_PAUSE_FOR_RELEASE:
 			/* Hold playback until the invoking key lifts (ZMK
 			 * &macro_pause_for_release). Already lifted — or a
@@ -140,9 +171,20 @@ static void macro_pump(struct remappr_engine *e)
 				m->pause_release = true;
 				return;
 			}
+			inter_step_gap = false;
 			break;
 		default:
+			inter_step_gap = false;
 			break;
+		}
+
+		/* Default inter-step gap: pause between steps (never after the
+		 * last), unless the step already returned with its own timing. */
+		if (inter_step_gap && wait_ms != 0U &&
+		    m->step_idx < m->macro->num_steps) {
+			m->waiting = true;
+			m->resume_us = e->now_us + MS_US(wait_ms);
+			return;
 		}
 	}
 }
@@ -165,6 +207,7 @@ void eng_start_macro(struct remappr_engine *e, uint16_t pos,
 	m->step_idx = 0U;
 	m->held_mods = 0U;
 	m->held_key_count = 0U;
+	m->pending_tap_usage = 0U;
 	macro_pump(e);
 }
 
@@ -186,6 +229,7 @@ void eng_start_macro_direct(struct remappr_engine *e, uint16_t pos,
 	p->step_idx = 0U;
 	p->held_mods = 0U;
 	p->held_key_count = 0U;
+	p->pending_tap_usage = 0U;
 	macro_pump(e);
 }
 

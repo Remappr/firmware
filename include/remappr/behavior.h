@@ -229,6 +229,8 @@ struct remappr_macro_player {
 	uint8_t  held_mods;    /* modifier bits currently held by the macro    */
 	uint8_t  held_keys[REMAPPR_BEHAVIOR_MACRO_HELD]; /* usages held down   */
 	uint8_t  held_key_count;
+	uint8_t  pending_tap_usage; /* a TAP pressed but awaiting its default
+				     * tap-duration release on resume (0 none)   */
 };
 
 /** An in-flight leader sequence (§43.5): a leader press opens capture; the next
