@@ -353,6 +353,18 @@ uint16_t remappr_radio_self_short_id(void)
 	return 0U;
 }
 
+int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
+				 uint16_t *resync)
+{
+	/* Split tier: the link core (and its §20 counters) lives on the radio
+	 * coprocessor; the SPI link v2 protocol has no read-back verb for them
+	 * yet — same gap as self_short_id above. */
+	ARG_UNUSED(mic_fail);
+	ARG_UNUSED(tx_chan_fail);
+	ARG_UNUSED(resync);
+	return -ENOTSUP;
+}
+
 /* ---- downlink dispatch (coprocessor -> main) --------------------------------- */
 
 static void handle_frame(const struct remappr_spi_link_frame *f)

@@ -46,6 +46,14 @@ bool remappr_radio_ready(void);
  *  if unbonded / unassigned. */
 uint16_t remappr_radio_self_short_id(void);
 
+/** Radio-link error counters (§20 GET_ERROR_COUNTERS): free-running since
+ *  boot. mic_fail = AEAD MIC failures on the session; tx_chan_fail = on-link
+ *  unACKed uplinks (§16 CHAN_FAIL reports); resync = LINKED sessions torn back
+ *  to SEARCHING. @return 0, or -ENOTSUP on a backend that cannot read them
+ *  (the split-tier SPI backend — the counters live on the coprocessor). */
+int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
+				 uint16_t *resync);
+
 /** Arm/disarm pairing on an unbonded device (overrides AUTOPAIR policy). */
 int remappr_radio_pair(bool arm);
 

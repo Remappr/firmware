@@ -29,6 +29,9 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 	 * — which would burn its §17 abuse budget and tear the link down. */
 	if (link->state == REMAPPR_LINK_LINKED) {
 		rl_ctrl_clear(link);
+		if (s == REMAPPR_LINK_SEARCHING) {
+			link->stat_resync++; /* §20 observability counter */
+		}
 	}
 	link->state = s;
 	return REMAPPR_LINK_ACT_STATE;
