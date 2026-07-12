@@ -373,6 +373,21 @@ struct remappr_combo {
 
 #define REMAPPR_COMBO_ANY_LAYER 0xFFU
 
+/** A rotary-encoder binding (§4a): a clockwise/counter-clockwise detent or a
+ *  press fires the matching `output` behavior as one complete tap. A direction
+ *  or press left unbound carries a REMAPPR_BH_NONE output (wire index 0xFFFF)
+ *  and is a no-op. `layer` gates the binding to one active layer, or 0xFF/any. */
+struct remappr_encoder {
+	uint8_t encoder_index;         /* physical encoder ordinal              */
+	uint8_t layer;                 /* required active layer, or 0xFF = any  */
+	struct remappr_behavior cw;    /* clockwise detent output               */
+	struct remappr_behavior ccw;   /* counter-clockwise detent output       */
+	struct remappr_behavior press; /* encoder-switch press output           */
+};
+
+#define REMAPPR_ENCODER_ANY_LAYER 0xFFU
+#define REMAPPR_ENCODER_BH_NONE   0xFFFFU /* wire sentinel: direction unbound */
+
 /** A conditional layer (external-firmware tri-layer): while every layer in `if_layers` is
  *  active, `then_layer` is auto-activated; removed once the set no longer holds.
  *  `then_layer` may itself satisfy another conditional (chaining). */
@@ -461,6 +476,11 @@ struct remappr_keymap {
 	/* Leader sequences (§43.5). NULL when none. */
 	const struct remappr_leader_seq *leaders;
 	uint8_t                          num_leaders;
+
+	/* Rotary-encoder bindings (§4a; TBL_ENCODER). NULL when the blob has no
+	 * encoder table. Consumed by remappr_engine_encoder(), not the key path. */
+	const struct remappr_encoder *encoders;
+	uint8_t                       num_encoders;
 
 	/* Display names for macros + composites (§24 app round-trip). NULL when
 	 * the keymap has no named composites; advisory, engine-ignored. */
