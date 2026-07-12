@@ -90,6 +90,7 @@ static uint8_t cfg_cond_if[64];
 static struct remappr_key_override cfg_key_overrides[32];
 static struct remappr_leader_seq cfg_leaders[16];
 static uint8_t cfg_leader_usages[80];
+static struct remappr_encoder cfg_encoders[8];
 struct remappr_keymap cfg_keymap;
 const struct remappr_config_pools cfg_pools = {
 	.behaviors = cfg_behaviors, .behaviors_cap = ARRAY_SIZE(cfg_behaviors),
@@ -112,6 +113,7 @@ const struct remappr_config_pools cfg_pools = {
 	.leaders = cfg_leaders, .leaders_cap = ARRAY_SIZE(cfg_leaders),
 	.leader_usages = cfg_leader_usages,
 	.leader_usages_cap = ARRAY_SIZE(cfg_leader_usages),
+	.encoders = cfg_encoders, .encoders_cap = ARRAY_SIZE(cfg_encoders),
 };
 
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
