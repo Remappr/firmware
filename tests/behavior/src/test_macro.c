@@ -100,6 +100,75 @@ ZTEST(macro, test_wait_defers_later_steps)
 	zassert_equal(cap_last()[0], 0, "settles clean");
 }
 
+ZTEST(macro, test_default_wait_gaps_steps)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_TAP, U_A},
+		{REMAPPR_MACRO_TAP, U_B},
+	};
+	build(steps, 2);
+	km.macro_default_wait_ms = 100; /* implicit gap between steps */
+	eng_start(&km);
+
+	press(0, MS(0));
+	zassert_true(cap_key_ever(U_A), "A fired");
+	zassert_false(cap_key_ever(U_B), "B blocked behind the default gap");
+
+	tick(MS(50));
+	zassert_false(cap_key_ever(U_B), "still gapped at 50ms");
+
+	tick(MS(100)); /* gap elapses => B taps */
+	zassert_true(cap_key_ever(U_B), "B fires once the gap is due");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
+ZTEST(macro, test_default_tap_holds_key)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_TAP, U_A},
+	};
+	build(steps, 1);
+	km.macro_default_tap_ms = 80; /* hold each tap this long */
+	eng_start(&km);
+
+	press(0, MS(0));
+	zassert_true(cap_has_key(cap_count() - 1, U_A), "A held down");
+
+	tick(MS(40));
+	zassert_true(cap_has_key(cap_count() - 1, U_A), "A still held at 40ms");
+
+	tick(MS(80)); /* tap duration elapses => A releases */
+	zassert_false(cap_has_key(cap_count() - 1, U_A), "A released after tap");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
+ZTEST(macro, test_default_tap_then_gap)
+{
+	static const struct remappr_macro_step steps[] = {
+		{REMAPPR_MACRO_TAP, U_A},
+		{REMAPPR_MACRO_TAP, U_B},
+	};
+	build(steps, 2);
+	km.macro_default_tap_ms = 50;
+	km.macro_default_wait_ms = 50;
+	eng_start(&km);
+
+	press(0, MS(0)); /* A down, release deferred 50ms */
+	zassert_true(cap_has_key(cap_count() - 1, U_A), "A held");
+	zassert_false(cap_key_ever(U_B), "B not yet");
+
+	tick(MS(50)); /* A releases, then the 50ms gap before B */
+	zassert_false(cap_has_key(cap_count() - 1, U_A), "A released");
+	zassert_false(cap_key_ever(U_B), "B still behind the gap");
+
+	tick(MS(100)); /* gap elapses => B taps (also held 50ms) */
+	zassert_true(cap_has_key(cap_count() - 1, U_B), "B down");
+
+	tick(MS(150)); /* B releases */
+	zassert_false(cap_has_key(cap_count() - 1, U_B), "B released");
+	zassert_equal(cap_last()[0], 0, "clean");
+}
+
 ZTEST(macro, test_config_flush_releases_held_during_wait)
 {
 	static const struct remappr_macro_step steps[] = {

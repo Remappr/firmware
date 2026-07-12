@@ -250,6 +250,12 @@ enum remappr_th_flavor {
 						    * trigger mod is held (external-firmware
 						    * grave-escape shape) instead
 						    * of requiring all of them */
+#define REMAPPR_BHF_HOLD_TRIGGER_ON_RELEASE (1U << 4) /* tap-hold: an interrupting
+						    * key resolves the hold on its
+						    * RELEASE edge, not its press
+						    * (positional-hold companion,
+						    * §28). Older firmware ignores
+						    * the unknown bit. */
 
 /**
  * One keymap cell / combo output. Static, read-only config.
@@ -338,7 +344,9 @@ struct remappr_behavior {
 	uint16_t tap;
 	uint16_t hold;
 
-	/* Tap-hold timing. 0 tapping_term_ms => use keymap default. */
+	/* Tap-hold timing. 0 tapping_term_ms => use keymap default. On a
+	 * STICKY_* cell this same field is reused as the one-shot release-after
+	 * timeout in ms (0 => keymap->sticky_release_default_ms). */
 	uint16_t tapping_term_ms;
 	uint16_t quick_tap_ms;
 	uint16_t require_prior_idle_ms;
@@ -468,6 +476,24 @@ struct remappr_keymap {
 	 * 0 = keep the board's devicetree default. */
 	uint16_t matrix_press_debounce_ms;
 	uint16_t matrix_release_debounce_ms;
+
+	/* Engine timing defaults (LAYER tail v3, dlen >= 24). 0 = the built-in
+	 * behavior (never / firmware default), so an old blob without the tail
+	 * keeps today's semantics. */
+	uint16_t caps_word_idle_ms;        /* caps-word auto-exits after this idle
+					    * gap; 0 = never time out            */
+	uint16_t sticky_release_default_ms; /* default one-shot lifetime for a
+					    * STICKY_* cell whose own
+					    * tapping_term_ms is 0; 0 = never    */
+	uint16_t macro_default_wait_ms;    /* inter-step wait when a macro step
+					    * specifies none; 0 = no wait        */
+	uint16_t macro_default_tap_ms;     /* tap hold-time when a macro step
+					    * specifies none; 0 = engine minimum */
+
+	/* Matrix scan poll period (§20): board glue, pushed into the driver on
+	 * activation like the matrix debounce above. 0 = keep the devicetree
+	 * value. */
+	uint16_t matrix_poll_period_ms;
 };
 
 /** Look up a cell. Returns NULL for out-of-range indices. */

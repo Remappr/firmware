@@ -229,6 +229,8 @@ struct remappr_macro_player {
 	uint8_t  held_mods;    /* modifier bits currently held by the macro    */
 	uint8_t  held_keys[REMAPPR_BEHAVIOR_MACRO_HELD]; /* usages held down   */
 	uint8_t  held_key_count;
+	uint8_t  pending_tap_usage; /* a TAP pressed but awaiting its default
+				     * tap-duration release on resume (0 none)   */
 };
 
 /** An in-flight leader sequence (§43.5): a leader press opens capture; the next
@@ -330,6 +332,8 @@ struct remappr_engine {
 	uint8_t  sticky_usage;     /* one-shot key usage armed/applied (0 none) */
 	bool     sticky_armed;     /* sticky_mods/usage waiting to be consumed */
 	int16_t  sticky_owner_pos; /* position that consumed sticky (-1 none) */
+	uint32_t sticky_deadline_us; /* auto-release an unconsumed sticky once
+				      * now_us passes this; 0 = never          */
 
 	/* Last real key emitted + the report mods active then, for KEY_REPEAT. */
 	uint8_t  last_usage;       /* 0 = nothing emitted yet to repeat        */
@@ -338,6 +342,10 @@ struct remappr_engine {
 	/* caps_word: while set, output_usage auto-shifts letters and ends the
 	 * mode on the first non-continuation key (external-firmware Caps Word). */
 	bool     caps_word_active;
+	/* Idle deadline: caps-word auto-exits once now_us passes this. Armed on
+	 * toggle and re-armed on each emitted continuation key from
+	 * keymap->caps_word_idle_ms; 0 = no idle timeout (never auto-exit). */
+	uint32_t caps_word_deadline_us;
 
 	/* §5.2-I device locks + §5.2-C runtime term tuning + §5.2-E autocorrect. */
 	bool     gui_locked;            /* &guilock: mask LGUI|RGUI from reports  */

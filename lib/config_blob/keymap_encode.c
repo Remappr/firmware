@@ -140,6 +140,14 @@ int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 	e_u16(&e, km->press_debounce_ms);
 	e_u16(&e, km->matrix_press_debounce_ms);
 	e_u16(&e, km->matrix_release_debounce_ms);
+	/* v3 engine timing tail (dlen 24) — kept symmetric with the decoder so a
+	 * decode → encode round-trip is byte-stable; old fields stay at offsets
+	 * 0..12 so an older reader still finds them. */
+	e_u16(&e, km->caps_word_idle_ms);
+	e_u16(&e, km->sticky_release_default_ms);
+	e_u16(&e, km->macro_default_wait_ms);
+	e_u16(&e, km->macro_default_tap_ms);
+	e_u16(&e, km->matrix_poll_period_ms);
 	table_end(&e, lo);
 
 	/* BEHAVIOR: the cells verbatim (identity binding below indexes them 1:1). */
