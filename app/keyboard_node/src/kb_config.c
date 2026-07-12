@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
@@ -22,8 +23,29 @@
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
+#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
+#include <remappr/kbd_matrix.h>
+#endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
+
+/* §20: push a config's matrix scan debounce into the matrix driver (0/0 or a
+ * board without the remappr matrix = no-op, devicetree defaults stand). Called
+ * on boot load and on every COMMIT activation. */
+void kb_apply_matrix_debounce(const struct remappr_keymap *km)
+{
+#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
+	if (km->matrix_press_debounce_ms == 0U &&
+	    km->matrix_release_debounce_ms == 0U) {
+		return;
+	}
+	(void)remappr_kbd_matrix_set_debounce(
+		DEVICE_DT_GET_ONE(remappr_kbd_matrix),
+		km->matrix_press_debounce_ms, km->matrix_release_debounce_ms);
+#else
+	ARG_UNUSED(km);
+#endif
+}
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 
@@ -122,6 +144,7 @@ const struct remappr_keymap *load_stored_config(void)
 		LOG_WRN("Stored config failed to decode; using built-in keymap");
 		return NULL;
 	}
+	kb_apply_matrix_debounce(&cfg_keymap);
 	return &cfg_keymap;
 }
 

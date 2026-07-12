@@ -137,6 +137,9 @@ int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 	e_u16(&e, km->num_positions);
 	e_u16(&e, km->default_tapping_term_ms);
 	e_u16(&e, km->release_debounce_ms);
+	e_u16(&e, km->press_debounce_ms);
+	e_u16(&e, km->matrix_press_debounce_ms);
+	e_u16(&e, km->matrix_release_debounce_ms);
 	table_end(&e, lo);
 
 	/* BEHAVIOR: the cells verbatim (identity binding below indexes them 1:1). */

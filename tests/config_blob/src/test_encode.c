@@ -63,6 +63,8 @@ ZTEST(config_encode, test_roundtrip_all_tables)
 		.subs = subs_in, .num_subs = 2,
 		.macros = macros_in, .num_macros = 1,
 		.default_tapping_term_ms = 200, .release_debounce_ms = 5,
+		.press_debounce_ms = 3,
+		.matrix_press_debounce_ms = 4, .matrix_release_debounce_ms = 8,
 	};
 	uint8_t buf[1024];
 	int n = remappr_config_encode_keymap(&km, buf, sizeof(buf), 7);
@@ -94,6 +96,11 @@ ZTEST(config_encode, test_roundtrip_all_tables)
 	zassert_equal(km2.num_subs, 2);
 	zassert_equal(km2.subs[0].tap, 0x07);
 	zassert_equal(km2.subs[1].tap, 0x08);
+
+	/* §20 timing tail round-trips through the extended LAYER payload. */
+	zassert_equal(km2.press_debounce_ms, 3);
+	zassert_equal(km2.matrix_press_debounce_ms, 4);
+	zassert_equal(km2.matrix_release_debounce_ms, 8);
 
 	zassert_equal(km2.num_macros, 1);
 	zassert_equal(km2.macros[0].num_steps, 3);
