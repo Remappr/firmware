@@ -12,6 +12,9 @@
  *              u16 default_tapping_term_ms, u16 release_debounce_ms
  *              [, u16 press_debounce_ms, u16 matrix_press_debounce_ms,
  *                 u16 matrix_release_debounce_ms]
+ *              [, u16 caps_word_idle_ms, u16 sticky_release_default_ms,
+ *                 u16 macro_default_wait_ms, u16 macro_default_tap_ms,
+ *                 u16 matrix_poll_period_ms]   (v3 tail, dlen >= 24)
  *              The optional 6-byte tail (dlen >= 14) carries the engine
  *              eager-press debounce and the matrix scan debounce pair
  *              (0 = keep the board's devicetree default). Legacy 8-byte
@@ -184,6 +187,23 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		matrix_release_debounce_ms = rd_u16(&data[12]);
 	}
 
+	/* Engine timing tail v3 (dlen >= 24): caps-word idle, sticky
+	 * release-after default, macro default wait + tap, matrix poll period.
+	 * An older 8/14-byte payload leaves these at 0 (today's semantics). */
+	uint16_t caps_word_idle_ms = 0U;
+	uint16_t sticky_release_default_ms = 0U;
+	uint16_t macro_default_wait_ms = 0U;
+	uint16_t macro_default_tap_ms = 0U;
+	uint16_t matrix_poll_period_ms = 0U;
+
+	if (dlen >= 24U) {
+		caps_word_idle_ms = rd_u16(&data[14]);
+		sticky_release_default_ms = rd_u16(&data[16]);
+		macro_default_wait_ms = rd_u16(&data[18]);
+		macro_default_tap_ms = rd_u16(&data[20]);
+		matrix_poll_period_ms = rd_u16(&data[22]);
+	}
+
 	if (num_layers == 0U || num_positions == 0U) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
@@ -323,6 +343,11 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	out_km->press_debounce_ms = press_debounce_ms;
 	out_km->matrix_press_debounce_ms = matrix_press_debounce_ms;
 	out_km->matrix_release_debounce_ms = matrix_release_debounce_ms;
+	out_km->caps_word_idle_ms = caps_word_idle_ms;
+	out_km->sticky_release_default_ms = sticky_release_default_ms;
+	out_km->macro_default_wait_ms = macro_default_wait_ms;
+	out_km->macro_default_tap_ms = macro_default_tap_ms;
+	out_km->matrix_poll_period_ms = matrix_poll_period_ms;
 
 	return REMAPPR_CONFIG_OK;
 }
