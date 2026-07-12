@@ -101,6 +101,14 @@ void remappr_control_set_keymap_ops(struct remappr_control *c,
 	c->keymap_user = user;
 }
 
+void remappr_control_set_mouse_ops(struct remappr_control *c,
+				   const struct remappr_control_mouse_ops *ops,
+				   void *user)
+{
+	c->mouse_ops = ops;
+	c->mouse_user = user;
+}
+
 void remappr_control_set_unpair(struct remappr_control *c,
 				remappr_control_unpair_fn fn, void *user)
 {
@@ -410,6 +418,9 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	}
 	if (c->keymap_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_KEYMAP;
+	}
+	if (c->mouse_ops != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_MOUSE;
 	}
 	if (c->unpair != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_PAIRING;
@@ -738,6 +749,7 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 	case REMAPPR_NS_COMMON:   return true;
 	case REMAPPR_NS_KEYBOARD: return c->layer_ops != NULL ||
 					 c->keymap_ops != NULL;
+	case REMAPPR_NS_MOUSE:    return c->mouse_ops != NULL;
 	case REMAPPR_NS_LIGHTING: return c->rgb != NULL ||
 					 c->haptic != NULL ||
 					 c->display != NULL;
@@ -764,7 +776,7 @@ static uint16_t ns_verb_mask(uint8_t ns)
 
 /* The namespaces this firmware can serve, in manifest/personality-map order. */
 static const uint8_t uni_namespaces[] = {
-	REMAPPR_NS_COMMON, REMAPPR_NS_KEYBOARD,
+	REMAPPR_NS_COMMON, REMAPPR_NS_KEYBOARD, REMAPPR_NS_MOUSE,
 	REMAPPR_NS_LIGHTING, REMAPPR_NS_PROFILES,
 };
 
@@ -885,6 +897,27 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		}
 		if (c->keymap_ops != NULL) {
 			MV(REMAPPR_CMD_GET_KEY_LAYOUT, 0, 0);
+		}
+		break;
+	case REMAPPR_NS_MOUSE:
+		/* §5.4: each verb follows its own wired op. */
+		if (c->mouse_ops != NULL && c->mouse_ops->get_motion_config != NULL) {
+			MV(REMAPPR_MOUSE_GET_MOTION_CONFIG, 0, 0);
+		}
+		if (c->mouse_ops != NULL && c->mouse_ops->set_dpi != NULL) {
+			MV(REMAPPR_MOUSE_SET_DPI,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+			   REMAPPR_CONTROL_SET_DPI_ARGLEN);
+		}
+		if (c->mouse_ops != NULL && c->mouse_ops->set_accel_profile != NULL) {
+			MV(REMAPPR_MOUSE_SET_ACCEL_PROFILE,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+			   REMAPPR_CONTROL_SET_ACCEL_ARGLEN);
+		}
+		if (c->mouse_ops != NULL && c->mouse_ops->set_scroll_mode != NULL) {
+			MV(REMAPPR_MOUSE_SET_SCROLL_MODE,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+			   REMAPPR_CONTROL_SET_SCROLL_ARGLEN);
 		}
 		break;
 	case REMAPPR_NS_LIGHTING:
@@ -1311,6 +1344,7 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 		case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif
+		case REMAPPR_CMD_GET_ERROR_COUNTERS:
 			/* AUTH_BEGIN/FINISH are deliberately excluded — the handshake is
 			 * legacy-path only in Phase 1 (see man_ns_verbs note). */
 			return true;
@@ -1321,7 +1355,11 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 		return cmd == REMAPPR_CMD_SET_BASE_LAYER ||
 		       cmd == REMAPPR_CMD_GET_LAYER_STATE;
 	case REMAPPR_NS_LIGHTING:
-		return cmd == REMAPPR_CMD_SET_RGB;
+		/* The whole §5.7 output-feedback family — each verb still ERR_CMDs
+		 * in the flat dispatcher when its handler isn't wired. */
+		return cmd == REMAPPR_CMD_SET_RGB ||
+		       cmd == REMAPPR_CMD_HAPTIC_PULSE ||
+		       cmd == REMAPPR_CMD_SET_DISPLAY;
 	case REMAPPR_NS_PROFILES:
 		return cmd == REMAPPR_CMD_GET_PROFILE_STATUS ||
 		       cmd == REMAPPR_CMD_SELECT_PROFILE ||
@@ -1439,6 +1477,108 @@ static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
 }
 
+/* Dispatch a MOUSE-namespace verb (§5.4). MOUSE opcodes are namespace-scoped
+ * (they share numbers with COMMON), so this is reached ONLY under
+ * REMAPPR_NS_MOUSE from the universal router — never the legacy flat switch.
+ * @p sealed marks an authorized envelope: the SET_* verbs are mutating, so on
+ * the plaintext path they report ERR_AUTH while auth is wired (mirroring the
+ * gated dispatcher's plaintext policy); with auth off (dev builds) plaintext
+ * mutation is allowed, matching every other mutating verb. */
+static size_t uni_dispatch_mouse(struct remappr_control *c,
+				 const uint8_t *req, size_t req_len,
+				 uint8_t *resp, size_t resp_cap, bool sealed)
+{
+	if (req_len < REMAPPR_CONTROL_REQ_HDR_LEN ||
+	    resp_cap < REMAPPR_CONTROL_RESP_HDR_LEN +
+			       REMAPPR_CONTROL_MOTION_CONFIG_LEN) {
+		return 0;
+	}
+
+	uint8_t cmd = req[0];
+	uint8_t seq = req[1];
+	uint16_t arg_len = rd_u16(&req[2]);
+	const uint8_t *arg = &req[REMAPPR_CONTROL_REQ_HDR_LEN];
+
+	if (arg_len > req_len - REMAPPR_CONTROL_REQ_HDR_LEN) {
+		arg_len = (uint16_t)(req_len - REMAPPR_CONTROL_REQ_HDR_LEN);
+	}
+
+	uint8_t *data = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	uint16_t dlen = 0;
+	uint8_t status = REMAPPR_CTRL_OK;
+	const struct remappr_control_mouse_ops *ops = c->mouse_ops;
+
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+	if (!sealed && c->auth != NULL &&
+	    cmd != REMAPPR_MOUSE_GET_MOTION_CONFIG) {
+		status = REMAPPR_CTRL_ERR_AUTH;
+	} else
+#else
+	(void)sealed;
+#endif
+	switch (cmd) {
+	case REMAPPR_MOUSE_GET_MOTION_CONFIG: {
+		struct remappr_control_motion_config mc = {0};
+
+		if (ops == NULL || ops->get_motion_config == NULL) {
+			status = REMAPPR_CTRL_ERR_CMD;
+			break;
+		}
+		if (ops->get_motion_config(c->mouse_user, &mc) != 0) {
+			status = REMAPPR_CTRL_ERR_STATE;
+			break;
+		}
+		data[0] = 1U; /* reply format version */
+		data[1] = 0U;
+		wr_u16(&data[2], mc.dpi_min);
+		wr_u16(&data[4], mc.dpi_max);
+		wr_u16(&data[6], mc.dpi_step);
+		wr_u16(&data[8], mc.dpi);
+		data[10] = mc.accel_profile;
+		data[11] = mc.scroll_mode;
+		dlen = REMAPPR_CONTROL_MOTION_CONFIG_LEN;
+		break;
+	}
+	case REMAPPR_MOUSE_SET_DPI:
+		if (ops == NULL || ops->set_dpi == NULL) {
+			status = REMAPPR_CTRL_ERR_CMD;
+		} else if (arg_len < REMAPPR_CONTROL_SET_DPI_ARGLEN) {
+			status = REMAPPR_CTRL_ERR_ARG;
+		} else if (ops->set_dpi(c->mouse_user, rd_u16(arg)) != 0) {
+			status = REMAPPR_CTRL_ERR_ARG;
+		}
+		break;
+	case REMAPPR_MOUSE_SET_ACCEL_PROFILE:
+		if (ops == NULL || ops->set_accel_profile == NULL) {
+			status = REMAPPR_CTRL_ERR_CMD;
+		} else if (arg_len < REMAPPR_CONTROL_SET_ACCEL_ARGLEN) {
+			status = REMAPPR_CTRL_ERR_ARG;
+		} else if (ops->set_accel_profile(c->mouse_user, arg[0]) != 0) {
+			status = REMAPPR_CTRL_ERR_ARG;
+		}
+		break;
+	case REMAPPR_MOUSE_SET_SCROLL_MODE:
+		if (ops == NULL || ops->set_scroll_mode == NULL) {
+			status = REMAPPR_CTRL_ERR_CMD;
+		} else if (arg_len < REMAPPR_CONTROL_SET_SCROLL_ARGLEN) {
+			status = REMAPPR_CTRL_ERR_ARG;
+		} else if (ops->set_scroll_mode(c->mouse_user, arg[0]) != 0) {
+			status = REMAPPR_CTRL_ERR_ARG;
+		}
+		break;
+	default:
+		status = REMAPPR_CTRL_ERR_CMD;
+		break;
+	}
+
+	resp[0] = cmd;
+	resp[1] = seq;
+	resp[2] = status;
+	resp[3] = 0;
+	wr_u16(&resp[4], dlen);
+	return REMAPPR_CONTROL_RESP_HDR_LEN + dlen;
+}
+
 /* Route a plaintext inner frame: new-COMMON verbs here, legacy verbs through the
  * GATED dispatcher (a mutating verb in plaintext -> ERR_AUTH when auth wired). */
 static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
@@ -1459,6 +1599,9 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 		/* Plaintext universal reply: fragmentable (§9.2), incl. the dongle
 		 * relay — a large GET_KEY_LAYOUT ships as one FRAG chain. */
 		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap, true);
+	}
+	if (ns == REMAPPR_NS_MOUSE) {
+		return uni_dispatch_mouse(c, body, body_len, iresp, icap, false);
 	}
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* §19 handshake over the universal/relay path (§6 handshake-over-relay):
@@ -1520,6 +1663,9 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 		/* Sealed reply: the AEAD envelope cannot span frames, so the layout
 		 * is capped to one on-air frame (the host re-issues start += count). */
 		return uni_dispatch_kbd_new(c, body, body_len, iresp, icap, false);
+	}
+	if (ns == REMAPPR_NS_MOUSE) {
+		return uni_dispatch_mouse(c, body, body_len, iresp, icap, true);
 	}
 	if (uni_legacy_pair(ns, cmd)) {
 		return remappr_control_dispatch(c, body, body_len, iresp, icap);
