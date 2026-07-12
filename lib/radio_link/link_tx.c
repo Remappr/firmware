@@ -157,6 +157,21 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 	link->chan_fail_pending = channel;
 }
 
+void remappr_link_set_role(struct remappr_link *link, uint8_t role)
+{
+	if (link == NULL || role == 0U) {
+		return; /* IDLE carries no MAIN/SATELLITE bit — nothing to say */
+	}
+	if (link->cfg.node_role == role && link->role_pending == 0U) {
+		return; /* idempotent: already reported (or seeded at pair) */
+	}
+	/* Future re-pairs seed the new value (PAIR_REQ v3); the live session
+	 * gets a REPORT_ROLE uplink at the next free owner slot. Armed even
+	 * before LINKED — it drains once the session is up. */
+	link->cfg.node_role = role;
+	link->role_pending = role;
+}
+
 /* ---- input ------------------------------------------------------------------------ */
 
 int remappr_link_input_kbd(struct remappr_link *link,
@@ -304,16 +319,16 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	return REMAPPR_LINK_ACT_TX;
 }
 
-/* §16 bad-channel report: seal the pending failed channel as a CHAN_FAIL uplink
- * (input-class, 4 B MIC — rides the live session like any input frame). Same
- * build/seal/address dance as tx_input, one byte of payload. */
-static int tx_chan_fail(struct remappr_link *link, uint32_t now_us,
-			struct remappr_link_out *out)
+/* One-byte input-class report (CHAN_FAIL / ROLE): same build/seal/address
+ * dance as tx_input, one byte of payload, 4 B MIC on the live session. */
+static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
+			  struct remappr_link_out *out, uint8_t report,
+			  uint8_t payload_byte)
 {
-	uint8_t payload = link->chan_fail_pending;
+	uint8_t payload = payload_byte;
 	struct remappr_radio_view v;
-	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_CHAN_FAIL, 0, &payload,
-				      REMAPPR_RADIO_CHAN_FAIL_PAYLOAD, out->tx,
+	int len = remappr_radio_build(report, 0, &payload,
+				      1U, out->tx,
 				      sizeof(out->tx), &v);
 
 	if (len < 0) {
@@ -534,17 +549,35 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		}
 	} else if (link->state == REMAPPR_LINK_LINKED &&
 		   link->ctrl_pend_len == 0U && link->chan_fail_pending != 0U) {
-		/* §16 bad-channel report — the lowest-priority uplink. A keepalive or
+		/* §16 bad-channel report — a low-priority uplink. A keepalive or
 		 * real input owed in the same slot wins (the branches above); this
 		 * drains in the next free owner slot. Fire-and-forget: cleared on emit,
 		 * re-armed by remappr_link_note_tx_fail if the channel keeps failing. */
 		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
-			int r = tx_chan_fail(link, now_us, out);
+			int r = tx_byte_report(link, now_us, out,
+					       REMAPPR_RADIO_REPORT_CHAN_FAIL,
+					       link->chan_fail_pending);
 
 			if (r < 0) {
 				return r;
 			}
 			link->chan_fail_pending = 0U;
+			acts |= r;
+		}
+	} else if (link->state == REMAPPR_LINK_LINKED &&
+		   link->ctrl_pend_len == 0U && link->role_pending != 0U) {
+		/* §5 live role report — the lowest-priority uplink (role changes
+		 * are rare and full-state; a deferred report is repaired by the
+		 * next one). Cleared on emit, re-armed by remappr_link_set_role. */
+		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
+			int r = tx_byte_report(link, now_us, out,
+					       REMAPPR_RADIO_REPORT_ROLE,
+					       link->role_pending);
+
+			if (r < 0) {
+				return r;
+			}
+			link->role_pending = 0U;
 			acts |= r;
 		}
 	}
@@ -651,10 +684,10 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 			at = earlier(now_us, at, slot);
 		}
 
-		/* A pending §16 report needs its own owner slot — keepalive wakes
+		/* A pending §16/§5 report needs its own owner slot — keepalive wakes
 		 * land ON keepalive slots (input wins there), so without this the
 		 * report could sit until a keypress happens to free a slot. */
-		if (link->chan_fail_pending != 0U) {
+		if (link->chan_fail_pending != 0U || link->role_pending != 0U) {
 			at = earlier(now_us, at,
 				     next_slot_local(link, rl_input_owner(link),
 						     now_us, false));

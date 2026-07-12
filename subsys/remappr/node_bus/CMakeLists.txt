@@ -6,4 +6,5 @@ zephyr_library()
 # gated to their Kconfig.
 zephyr_library_sources(node_bus.c node_bus_rx.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_ELECTION node_bus_election.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_ROSTER node_bus_roster.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC node_bus_config_sync.c)

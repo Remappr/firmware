@@ -30,6 +30,7 @@
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_election.h>
+#include <remappr/node_roster.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -420,6 +421,9 @@ static void nb_send_assign(struct nb_port *p)
 
 	nb_send_control(p, REMAPPR_PKT_NODE_INFO, p->join.short_id,
 			payload, sizeof(payload));
+	/* §5 roster: a direct child just got its id — add it to the cluster
+	 * view and flood the new snapshot. */
+	nb_roster_on_member(p->join.short_id);
 }
 
 void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
@@ -904,7 +908,27 @@ int remappr_node_bus_init(void)
 	k_thread_name_set(&nb_thread, "node_bus");
 
 	nb_inited = true;
+	(void)nb_roster_init(); /* after nb_inited — it registers a handler */
 	LOG_INF("node_bus up: %d port(s), role=%s, node-id=%u", NB_PORT_COUNT,
 		NB_IS_MAIN ? "main" : "node", NB_MY_NODE_ID);
 	return 0;
 }
+
+#if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ROSTER)
+/* Roster plane compiled out: the public API keeps its contract — an empty
+ * roster and a role observer that never fires. */
+int remappr_node_bus_roster_get(struct remappr_roster *out)
+{
+	if (out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+	return 0;
+}
+
+void remappr_node_bus_set_role_cb(remappr_node_bus_role_cb cb, void *user)
+{
+	ARG_UNUSED(cb);
+	ARG_UNUSED(user);
+}
+#endif /* !CONFIG_REMAPPR_NODE_BUS_ROSTER */

@@ -1038,8 +1038,21 @@ STATE_SNAPSHOT         ELECTION_OFFER         MAIN_HANDOVER
 HID_LED_STATE          LAYER_STATE            PROFILE_STATE
 BATTERY_STATE          POWER_BUDGET_REQUEST   POWER_BUDGET_GRANT
 CHARGER_STATE          HAPTIC_TRIGGER         DISPLAY_DATA
+ROSTER_SYNC
 (reserved: INPUT_SLIDER, INPUT_TOUCH, INPUT_JOYSTICK — IDs reserved, not implemented)
 ```
+
+### ROSTER_SYNC (§5 cluster roster)
+
+The elected main maintains the member table (short-id + §5 election-role byte
++ personality) and floods a full snapshot — `u8 ver | u8 epoch | u16 main_id |
+u8 count | u8 rsvd | count×{u16 node_id, u8 role, u8 personality}` — whenever
+it changes (member minted, election won). Every node caches the latest snapshot
+(newest epoch wins), so the full topology, including which peer is MASTER, is
+node-local knowledge on every member — one topology model, two transports: the
+same election-role byte rides the 2.4 GHz link to the dongle as a
+`REMAPPR_RADIO_REPORT_ROLE` uplink (`remappr_hub_node_set_role`), keeping the
+§5.9 host roster live across handovers without a re-pair.
 
 ### HELLO
 
