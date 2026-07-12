@@ -330,6 +330,8 @@ struct remappr_engine {
 	uint8_t  sticky_usage;     /* one-shot key usage armed/applied (0 none) */
 	bool     sticky_armed;     /* sticky_mods/usage waiting to be consumed */
 	int16_t  sticky_owner_pos; /* position that consumed sticky (-1 none) */
+	uint32_t sticky_deadline_us; /* auto-release an unconsumed sticky once
+				      * now_us passes this; 0 = never          */
 
 	/* Last real key emitted + the report mods active then, for KEY_REPEAT. */
 	uint8_t  last_usage;       /* 0 = nothing emitted yet to repeat        */
