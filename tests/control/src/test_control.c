@@ -1001,7 +1001,7 @@ ZTEST(control, test_get_limits_common_0x06)
 			   resp, sizeof(resp));
 
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
-	zassert_equal(rd16(&resp[URESP_INNER + 4]), 12, "limits payload is 12 bytes");
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), 16, "limits payload is 16 bytes");
 	const uint8_t *d = uni_data(resp);
 
 	zassert_true(rd16(&d[0]) >= 48, "max_unsealed_chunk >= 48");
@@ -1010,6 +1010,12 @@ ZTEST(control, test_get_limits_common_0x06)
 	zassert_equal(rd16(&d[6]), 16, "blob_align == 16");
 	zassert_equal(d[10], 16, "max_outstanding_requests == 16 (§12 Q1)");
 	zassert_equal(d[11], 1, "supports_fragmentation == 1 (§9.2 FRAG emit)");
+	zassert_equal(rd32(&d[12]), REMAPPR_CONTROL_FEATURES,
+		      "feature bitmask (§7.4) advertises Phase 2 behavior features");
+	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_HOLD_ON_RELEASE,
+		     "hold-trigger-on-release advertised");
+	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_MATRIX_POLL,
+		     "matrix poll period advertised");
 	(void)n;
 }
 

@@ -626,7 +626,7 @@ int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap)
 
 int remappr_dongle_self_limits(uint8_t *resp, size_t resp_cap)
 {
-	if (resp == NULL || resp_cap < 12U) {
+	if (resp == NULL || resp_cap < 16U) {
 		return REMAPPR_RP_ENOSPC;
 	}
 	hub_wr16(&resp[0], 48U); /* max_unsealed_chunk (REMAPPR_CONTROL_MAX_UNSEALED_CHUNK) */
@@ -636,7 +636,9 @@ int remappr_dongle_self_limits(uint8_t *resp, size_t resp_cap)
 	hub_wr16(&resp[8], 0U);  /* max_config_bytes: dongle has no store                   */
 	resp[10] = 16U;          /* max_outstanding_requests (REMAPPR_CONTROL_MAX_OUTSTANDING) */
 	resp[11] = 1U;           /* supports_fragmentation                                  */
-	return 12;
+	hub_wr16(&resp[12], 0U); /* §7.4 feature bitmask lo: dongle honors no keyboard      */
+	hub_wr16(&resp[14], 0U); /* §7.4 feature bitmask hi: behavior/timing features       */
+	return 16;
 }
 
 int remappr_dongle_route_decide(const struct remappr_hub *hub,

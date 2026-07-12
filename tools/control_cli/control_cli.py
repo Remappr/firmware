@@ -45,7 +45,18 @@ RESP_HDR_LEN = 6
 CMD_GET_DEVICE_INFO = 0x01
 CMD_GET_SCHEMA_VERSION = 0x02
 CMD_GET_PERSONALITY_MAP = 0x04
+CMD_GET_LIMITS = 0x06  # COMMON: chunk/frame limits + §7.4.1 feature bitmask
 CMD_UNPAIR_RADIO = 0x18  # COMMON: forget the bonded dongle, re-arm (owner-sealed)
+
+# GET_LIMITS feature_bitmask (§7.4.1; include/remappr/control.h REMAPPR_FEAT_*).
+LIMITS_FEATURE_BITS = (
+    (1 << 0, "hold-trigger-on-release"),
+    (1 << 1, "caps-word-idle"),
+    (1 << 2, "sticky-release-after"),
+    (1 << 3, "macro-defaults"),
+    (1 << 4, "matrix-poll-period"),
+    (1 << 5, "layer-tail-v3"),
+)
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
 
@@ -495,6 +506,37 @@ def cmd_schema(ctrl: Control) -> None:
     print(f"  schema version: {schema}")
 
 
+def cmd_limits(ctrl: Control) -> None:
+    # COMMON GET_LIMITS (§7.4) addressed to the device itself (target 0). Works on
+    # a node and on the dongle's own identity (the dongle reports feature_bitmask 0).
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_LIMITS, 0)
+    if len(data) < 12:
+        raise ControlError(f"limits payload too short ({len(data)} B)")
+    unsealed, sealed, frame_cap, blob_align, max_cfg = struct.unpack(
+        "<HHHHH", data[:10])
+    print(f"  max_unsealed_chunk : {unsealed} B")
+    print(f"  max_sealed_chunk   : {sealed} B")
+    print(f"  transport_frame_cap: {frame_cap} B")
+    print(f"  blob_align         : {blob_align} B")
+    print(f"  max_config_bytes   : {max_cfg}")
+    print(f"  max_outstanding    : {data[10]}")
+    print(f"  supports_frag      : {'yes' if data[11] else 'no'}")
+    # feature_bitmask is Phase-2+; a 12-byte payload (older firmware) means 0.
+    if len(data) >= 16:
+        (features,) = struct.unpack("<I", data[12:16])
+        names = [name for bit, name in LIMITS_FEATURE_BITS if features & bit]
+        known = 0
+        for bit, _ in LIMITS_FEATURE_BITS:
+            known |= bit
+        unknown = features & ~known
+        summary = f"[{', '.join(names)}]" if names else "(none)"
+        if unknown:
+            summary += f" +unknown 0x{unknown:08x}"
+        print(f"  feature_bitmask    : 0x{features:08x} {summary}")
+    else:
+        print("  feature_bitmask    : absent (pre-Phase-2 firmware)")
+
+
 def _decode_node_record(rec: bytes) -> dict:
     """Decode one NODE_REC_LEN-byte DONGLE node record (RUCP §5.9)."""
     short_id, personality, pipe, flags, hop, rssi = struct.unpack(
@@ -935,6 +977,7 @@ def main() -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info", help="GET_DEVICE_INFO")
     sub.add_parser("schema", help="GET_SCHEMA_VERSION")
+    sub.add_parser("limits", help="GET_LIMITS (chunk/frame limits + feature bitmask)")
     sub.add_parser("monitor", help="stream live input events (Ctrl-C to stop)")
     push = sub.add_parser("push", help="write + validate + commit a config blob")
     push.add_argument("blob", help="path to a binary config blob")
@@ -1038,6 +1081,8 @@ def main() -> int:
                 cmd_info(ctrl)
             elif args.cmd == "schema":
                 cmd_schema(ctrl)
+            elif args.cmd == "limits":
+                cmd_limits(ctrl)
             elif args.cmd == "monitor":
                 cmd_monitor(ctrl)
             elif args.cmd == "push":

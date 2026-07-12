@@ -47,6 +47,23 @@ void kb_apply_matrix_debounce(const struct remappr_keymap *km)
 #endif
 }
 
+/* §20: push a config's matrix scan poll period into the matrix driver (0 or a
+ * board without the remappr matrix = no-op, devicetree default stands). Called
+ * beside kb_apply_matrix_debounce on boot load and on every COMMIT activation. */
+void kb_apply_matrix_poll(const struct remappr_keymap *km)
+{
+#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
+	if (km->matrix_poll_period_ms == 0U) {
+		return;
+	}
+	(void)remappr_kbd_matrix_set_poll_period(
+		DEVICE_DT_GET_ONE(remappr_kbd_matrix),
+		km->matrix_poll_period_ms);
+#else
+	ARG_UNUSED(km);
+#endif
+}
+
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 
 #include <remappr/config_store.h>
@@ -145,6 +162,7 @@ const struct remappr_keymap *load_stored_config(void)
 		return NULL;
 	}
 	kb_apply_matrix_debounce(&cfg_keymap);
+	kb_apply_matrix_poll(&cfg_keymap);
 	return &cfg_keymap;
 }
 
