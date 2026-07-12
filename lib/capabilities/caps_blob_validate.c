@@ -38,6 +38,17 @@ static uint32_t table_required_caps(uint16_t table_id, const uint8_t *data, uint
 			return REMAPPR_CAP_ENCODERS;
 		}
 		return 0U;
+	case REMAPPR_TBL_MOUSE:
+		/* A mouse table that sets a sensor resolution or an accel curve
+		 * binds a physical pointing device (§15, §4b), so a board without
+		 * one cannot honor it. A header-only table with no cpi and no accel
+		 * points (auto-layer timeout alone) demands no pointer. cpi is at
+		 * data[0..1], accel_point_count at data[4]. */
+		if (data_len >= REMAPPR_MOUSE_TBL_HDR_LEN &&
+		    (data[0] != 0U || data[1] != 0U || data[4] != 0U)) {
+			return REMAPPR_CAP_POINTER;
+		}
+		return 0U;
 	default:
 		return 0U;
 	}

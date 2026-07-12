@@ -18,6 +18,7 @@ target_sources(app PRIVATE
 	src/test_golden_canonical.c
 	src/test_macro_decode.c
 	src/test_rgb_decode.c
+	src/test_mouse_decode.c
 	src/test_personality_decode.c
 	src/test_action_decode.c
 	src/test_encode.c
