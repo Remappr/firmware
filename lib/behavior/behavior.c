@@ -895,6 +895,11 @@ static void handle_pending(struct remappr_engine *e,
 		return;
 	}
 
+	/* §28 companion: defer an interrupt-driven hold to the interrupting
+	 * key's RELEASE edge instead of its press (so a fast roll taps). */
+	bool hold_on_release =
+		(p->bh.flags & REMAPPR_BHF_HOLD_TRIGGER_ON_RELEASE) != 0U;
+
 	if (ev->pressed) {
 		bool counts = eng_interrupt_counts(p, ev->position);
 
@@ -906,11 +911,13 @@ static void handle_pending(struct remappr_engine *e,
 		switch (p->bh.flavor) {
 		case REMAPPR_TH_HOLD_PREFERRED:
 		case REMAPPR_TH_TAP_UNLESS_INTR:
-			if (counts) {
+			if (counts && !hold_on_release) {
 				eng_resolve_as_hold(e);
 				eng_process_event(e, ev); /* now no pending */
 				return;
 			}
+			/* hold_on_release: capture and wait for the interrupt
+			 * key's release (handled below). */
 			eng_capture_event(e, ev);
 			return;
 		case REMAPPR_TH_BALANCED:
@@ -923,8 +930,17 @@ static void handle_pending(struct remappr_engine *e,
 		}
 	}
 
-	/* Release of some other key while undecided. */
-	if (p->bh.flavor == REMAPPR_TH_BALANCED && p->interrupted &&
+	/* Release of some other key while undecided. Balanced resolves to hold
+	 * on the interrupt key's release; HOLD_TRIGGER_ON_RELEASE extends that to
+	 * the interrupt-resolving flavors (hold-preferred / tap-unless-intr),
+	 * leaving term-only tap-preferred untouched. */
+	bool release_resolves =
+		(p->bh.flavor == REMAPPR_TH_BALANCED) ||
+		(hold_on_release &&
+		 (p->bh.flavor == REMAPPR_TH_HOLD_PREFERRED ||
+		  p->bh.flavor == REMAPPR_TH_TAP_UNLESS_INTR));
+
+	if (release_resolves && p->interrupted &&
 	    ev->position == p->interrupt_pos) {
 		eng_resolve_as_hold(e);
 		eng_process_event(e, ev);
