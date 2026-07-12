@@ -405,12 +405,19 @@ part07 §43.7.4) — **not built**; today a behavior change is a whole-blob push
 
 ### 5.4 MOUSE namespace (0x02)
 
+Landed (control core hooks: `remappr_control_set_mouse_ops`). MOUSE opcodes are
+**namespace-scoped** (they reuse low numbers) and are served ONLY via the
+0xE2/UCH router — never the legacy flat path; dispatch is on the (ns, opcode)
+pair. Each verb is manifest-listed only when its op is wired (ERR_CMD
+otherwise); wiring any op raises `CAP_MOUSE` (1<<11) and adds the namespace to
+the personality map.
+
 | opcode | verb                | arg / data                         |
 |--------|---------------------|------------------------------------|
-| 0x01   | GET_MOTION_CONFIG   | data: min/max/step DPI, accel id   |
-| 0x02   | SET_DPI             | arg: u16 dpi (sealed)              |
-| 0x03   | SET_ACCEL_PROFILE   | arg: u8 profile (sealed)          |
-| 0x04   | SET_SCROLL_MODE     | arg: u8 mode (sealed)             |
+| 0x01   | GET_MOTION_CONFIG   | no arg → `u8 version(=1) \| u8 rsvd \| u16 dpi_min \| u16 dpi_max \| u16 dpi_step \| u16 dpi \| u8 accel_profile \| u8 scroll_mode` (LE, 12 B). Plaintext-open read |
+| 0x02   | SET_DPI             | arg: u16 dpi LE (sealed, mutating); ERR_ARG outside min..max |
+| 0x03   | SET_ACCEL_PROFILE   | arg: u8 profile (sealed, mutating) |
+| 0x04   | SET_SCROLL_MODE     | arg: u8 mode (sealed, mutating)   |
 | 0x05-0x7F | reserved         |                                    |
 
 ### 5.5 JOYSTICK namespace (0x03) — reserved (§29, ACT_GAMEPAD)
