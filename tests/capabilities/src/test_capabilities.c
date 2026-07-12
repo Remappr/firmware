@@ -33,6 +33,14 @@ static void build_min_rgb(struct bb *b)
 	bb_rgb(b, 1, 2, false, colors);
 }
 
+/* As build_min, plus a mouse table with a sensor cpi (demands
+ * REMAPPR_CAP_POINTER — it binds a physical pointing device). */
+static void build_min_mouse(struct bb *b)
+{
+	build_min(b);
+	bb_mouse(b, 1600, 0, 0, NULL, 0);
+}
+
 /* ---- model ---------------------------------------------------------------- */
 
 ZTEST(capabilities, test_has_and_set)
@@ -94,6 +102,39 @@ ZTEST(capabilities, test_validate_rgb_requires_rgb_cap)
 
 	/* Same blob, RGB-capable board → accepted. */
 	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &with_rgb, NULL),
+		      REMAPPR_CONFIG_OK);
+}
+
+ZTEST(capabilities, test_validate_mouse_requires_pointer_cap)
+{
+	struct bb b;
+	struct remappr_capabilities none = {0};
+	struct remappr_capabilities with_pointer = {.bits = REMAPPR_CAP_POINTER};
+
+	build_min_mouse(&b);
+	bb_finalize(&b, 2, 1, 9);
+
+	/* Mouse table sets a cpi → binds a pointer; board without one → rejected. */
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &none, NULL),
+		      REMAPPR_CONFIG_ERR_CAPABILITY);
+
+	/* Same blob, pointer-capable board → accepted. */
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &with_pointer, NULL),
+		      REMAPPR_CONFIG_OK);
+}
+
+ZTEST(capabilities, test_validate_mouse_header_only_needs_nothing)
+{
+	struct bb b;
+	struct remappr_capabilities none = {0};
+
+	/* A mouse table with no cpi and no accel points (auto-layer timeout only)
+	 * binds no pointer hardware, so it passes on a board with no caps. */
+	build_min(&b);
+	bb_mouse(&b, 0, 500, 0, NULL, 0);
+	bb_finalize(&b, 2, 1, 9);
+
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &none, NULL),
 		      REMAPPR_CONFIG_OK);
 }
 
