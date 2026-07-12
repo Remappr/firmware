@@ -273,6 +273,13 @@ int remappr_radio_unpair(void)
 	return send_locked(REMAPPR_SPI_LINK_UNPAIR, 0, NULL, 0);
 }
 
+int remappr_radio_set_role(uint8_t role)
+{
+	/* The link session lives on the coprocessor (§14); relay the §5 role
+	 * byte over SPI link v2 and it queues the REPORT_ROLE uplink there. */
+	return send_locked(REMAPPR_SPI_LINK_SET_ROLE, 0, &role, 1);
+}
+
 /* ---- control relay bridge (RUCP §6, split tier) -----------------------------
  * On this tier the coprocessor owns the link session, so it seals/opens the
  * CTRL frames. Both legs use the same payload convention as SEND_INPUT —

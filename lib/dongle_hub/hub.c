@@ -189,6 +189,13 @@ static int route_input(struct remappr_hub *hub, uint8_t pipe,
 		(void)remappr_hub_channel_result(hub, payload[0], false);
 		return 0;
 
+	case REMAPPR_RADIO_REPORT_ROLE:
+		/* §5 live role: a node-bus election/handover changed this node's
+		 * election role — refresh the §5.9 roster so GET_MASTER/LIST_NODES
+		 * track the live master without a re-pair. No HID action. */
+		(void)remappr_hub_node_set_role(hub, pipe, payload[0]);
+		return 0;
+
 	default:
 		return REMAPPR_RP_EBADTYPE;
 	}

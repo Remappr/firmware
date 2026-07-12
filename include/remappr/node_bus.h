@@ -106,6 +106,30 @@ int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
  */
 uint32_t remappr_node_bus_cluster_now_ms(void);
 
+// pattern-check: skip — Observer extended: same callback-observer idiom as
+// remappr_node_bus_control_cb above; plain typedef + getter, no new class.
+/**
+ * Copy the current §5 cluster roster (see <remappr/node_roster.h>) into @p out.
+ * On the elected main this is the authoritative member table; on a satellite it
+ * is the latest ROSTER_SYNC snapshot (empty until one lands). Thread-safe.
+ * @return 0 or -EINVAL. Compiled to an empty roster when
+ * CONFIG_REMAPPR_NODE_BUS_ROSTER is off.
+ */
+struct remappr_roster;
+int remappr_node_bus_roster_get(struct remappr_roster *out);
+
+/**
+ * Observer for THIS node's §5 election-role transitions: invoked from the
+ * node_bus thread with the new election-position bit (REMAPPR_ROLE_CLUSTER_MAIN
+ * or REMAPPR_ROLE_SATELLITE) whenever the election promotes/demotes this node.
+ * The app glue forwards it to remappr_radio_set_role(), whose backend preserves
+ * the seeded output bits — so the dongle roster tracks live handovers.
+ */
+typedef void (*remappr_node_bus_role_cb)(uint8_t role, void *user);
+
+/** Register (or replace) the role observer. Pass NULL to clear. */
+void remappr_node_bus_set_role_cb(remappr_node_bus_role_cb cb, void *user);
+
 /**
  * Bring up every devicetree node-bus port and start the node_bus thread.
  * Idempotent: a second call is a no-op. @return 0 or a negative errno.
