@@ -86,6 +86,41 @@ ZTEST(tap_hold, test_hold_preferred_interrupt_is_hold)
 	zassert_equal(cap_last()[0], 0, "all released");
 }
 
+/* ---- hold-trigger-on-release (§28 companion) ----------------------------- */
+
+ZTEST(tap_hold, test_hold_on_release_defers_hold_to_interrupt_release)
+{
+	build(REMAPPR_TH_HOLD_PREFERRED,
+	      REMAPPR_BHF_HOLD_TRIGGER_ON_RELEASE, 0, 0);
+	press(0, MS(0));
+	press(1, MS(50)); /* with the flag the hold is NOT decided on this press */
+	zassert_false(cap_mods_ever(REMAPPR_MOD_LSHIFT),
+		      "hold must wait for the interrupt release");
+
+	release(1, MS(80)); /* the interrupt key's release resolves the hold */
+	zassert_true(cap_mods_ever(REMAPPR_MOD_LSHIFT),
+		     "interrupt release => hold");
+	zassert_true(cap_key_ever(U_B), "B emitted");
+
+	release(0, MS(100));
+	zassert_equal(cap_last()[0], 0, "all released");
+}
+
+ZTEST(tap_hold, test_hold_on_release_roll_is_tap)
+{
+	build(REMAPPR_TH_HOLD_PREFERRED,
+	      REMAPPR_BHF_HOLD_TRIGGER_ON_RELEASE, 0, 0);
+	press(0, MS(0));
+	press(1, MS(50));
+	release(0, MS(70)); /* own key up before the interrupt release => tap */
+	release(1, MS(90));
+
+	zassert_false(cap_mods_ever(REMAPPR_MOD_LSHIFT),
+		      "rolling off before the interrupt release taps");
+	zassert_true(cap_key_ever(U_A), "A tapped");
+	zassert_true(cap_key_ever(U_B), "B emitted");
+}
+
 /* ---- balanced ------------------------------------------------------------- */
 
 ZTEST(tap_hold, test_balanced_completed_interrupt_is_hold)
