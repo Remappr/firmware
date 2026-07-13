@@ -1,0 +1,15 @@
+# Remappr HID report-rate step table + clamp (spec §7.4 report-rate ceiling).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_REPORT_RATE
+	bool "Remappr report-rate step table + clamp helper"
+	depends on REMAPPR
+	help
+	  Pure-C HID report-rate step table (125..8000 Hz) plus the clamp helper
+	  remappr_report_rate_clamp(), which snaps a desired rate down to the
+	  highest supported step within min(USB, radio) ceilings, and
+	  remappr_report_rate_supported_mask() for the GET_RATE_LIMITS reply. Zero
+	  kernel dependency (native_sim unit-tested). The control verbs
+	  GET_RATE_LIMITS / SET_REPORT_RATE (COMMON namespace) answer the app with
+	  this; the per-board glue that actually retunes the USB descriptor / radio
+	  TDMA leg wires remappr_control_set_rate_ops() separately.
