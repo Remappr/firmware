@@ -127,6 +127,23 @@ static void kb_run_loop(void)
 					.time_us = now_us(),
 				};
 				(void)remappr_engine_post(&engine, &ev);
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+				/* §F additive overlay: also feed the raw edge to the
+				 * semantic action bindings. Fires ALONGSIDE the engine
+				 * (spec row 17 "ln additive path") — a position with a
+				 * §F binding emits its pointer/consumer/system action on
+				 * top of any keymap behavior; unbound positions no-op. */
+				bool bound = remappr_personality_adapter_key(
+					(uint16_t)pos, kb_evt.value != 0);
+#if defined(BENCH_INPUTS)
+				if (bound) {
+					LOG_INF("§F binding fired @pos %d (%s)", pos,
+						kb_evt.value ? "press" : "release");
+				}
+#else
+				(void)bound;
+#endif
+#endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 				/* Mirror the physical press to the app's live view. */
 				control_emit_input((uint16_t)pos, kb_evt.value != 0);
