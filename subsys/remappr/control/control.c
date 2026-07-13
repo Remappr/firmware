@@ -17,6 +17,10 @@
 #include <remappr/crypto_core.h> /* remappr_crypto_ct_equal: timing-safe §6.3 UCH compare */
 #endif
 
+#ifdef CONFIG_REMAPPR_REPORT_RATE
+#include <remappr/report_rate.h> /* §7.4 clamp policy for GET_RATE_LIMITS/SET_REPORT_RATE */
+#endif
+
 /* Map a config-store result to a control status. */
 static uint8_t store_status(int rc)
 {
@@ -108,6 +112,17 @@ void remappr_control_set_mouse_ops(struct remappr_control *c,
 	c->mouse_ops = ops;
 	c->mouse_user = user;
 }
+
+#ifdef CONFIG_REMAPPR_REPORT_RATE
+// pattern-check: skip trivial wired-ops setter mirroring set_mouse_ops, no abstraction
+void remappr_control_set_rate_ops(struct remappr_control *c,
+				  const struct remappr_control_rate_ops *ops,
+				  void *user)
+{
+	c->rate_ops = ops;
+	c->rate_user = user;
+}
+#endif
 
 void remappr_control_set_unpair(struct remappr_control *c,
 				remappr_control_unpair_fn fn, void *user)
@@ -693,6 +708,9 @@ static bool cmd_open_plaintext(uint8_t cmd)
 	case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif
 	case REMAPPR_CMD_GET_ERROR_COUNTERS:
+#ifdef CONFIG_REMAPPR_REPORT_RATE
+	case REMAPPR_CMD_GET_RATE_LIMITS: /* open read; SET_REPORT_RATE stays sealed */
+#endif
 	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
 	case REMAPPR_CMD_CONTROL_AUTH_FINISH:
 		return true;
@@ -884,6 +902,14 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		if (c->err_counters != NULL) {
 			MV(REMAPPR_CMD_GET_ERROR_COUNTERS, 0, 0);
 		}
+#ifdef CONFIG_REMAPPR_REPORT_RATE
+		if (c->rate_ops != NULL) {
+			MV(REMAPPR_CMD_GET_RATE_LIMITS, 0, 0);
+			MV(REMAPPR_CMD_SET_REPORT_RATE,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+			   REMAPPR_CONTROL_SET_RATE_ARGLEN);
+		}
+#endif
 		/* The §19 auth handshake (AUTH_BEGIN/FINISH) is intentionally NOT listed
 		 * as a manifest verb: it is plaintext-only on every path (it establishes
 		 * the seal, so it can never carry the SEAL flag) and the host learns auth
@@ -1072,6 +1098,64 @@ static uint8_t h_config_metadata(struct remappr_control *c, const uint8_t *arg,
 	return REMAPPR_CTRL_ERR_ARG;
 }
 
+#ifdef CONFIG_REMAPPR_REPORT_RATE
+// pattern-check: skip protocol read/write handlers mirroring h_diagnostics, no abstraction
+/* GET_RATE_LIMITS: read the transport ceilings + current rate from the wired
+ * ops, then derive the supported-rate mask here (the core owns the one clamp
+ * policy) via the pure report-rate lib, and serialize the 8-byte frame. */
+static uint8_t h_rate_limits(struct remappr_control *c, uint8_t *data,
+			     size_t dcap, uint16_t *dlen)
+{
+	uint16_t usb = 0U, radio = 0U, current = 0U;
+
+	if (c->rate_ops == NULL || c->rate_ops->get_caps == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (dcap < REMAPPR_CONTROL_RATE_LIMITS_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	c->rate_ops->get_caps(c->rate_user, &usb, &radio, &current);
+	data[0] = 1U; /* reply format version */
+	data[1] = remappr_report_rate_supported_mask(usb, radio);
+	wr_u16(&data[2], usb);
+	wr_u16(&data[4], radio);
+	wr_u16(&data[6], current);
+	*dlen = REMAPPR_CONTROL_RATE_LIMITS_LEN;
+	return REMAPPR_CTRL_OK;
+}
+
+/* SET_REPORT_RATE: clamp the desired rate to the highest supported step within
+ * min(USB, radio) (the core owns the policy), hand the validated rate to the
+ * glue to apply, and echo the applied rate so the app updates its selector. */
+static uint8_t h_set_report_rate(struct remappr_control *c, const uint8_t *arg,
+				 uint16_t arg_len, uint8_t *data, size_t dcap,
+				 uint16_t *dlen)
+{
+	uint16_t usb = 0U, radio = 0U, current = 0U;
+	uint16_t desired, applied;
+
+	if (c->rate_ops == NULL || c->rate_ops->get_caps == NULL ||
+	    c->rate_ops->apply_rate == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < REMAPPR_CONTROL_SET_RATE_ARGLEN || dcap < 2U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	desired = rd_u16(arg);
+	c->rate_ops->get_caps(c->rate_user, &usb, &radio, &current);
+	applied = remappr_report_rate_clamp(desired, usb, radio);
+	if (applied == 0U) {
+		return REMAPPR_CTRL_ERR_ARG; /* below the lowest deliverable step */
+	}
+	if (c->rate_ops->apply_rate(c->rate_user, applied) != 0) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+	wr_u16(data, applied);
+	*dlen = 2U;
+	return REMAPPR_CTRL_OK;
+}
+#endif /* CONFIG_REMAPPR_REPORT_RATE */
+
 size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 				size_t req_len, uint8_t *resp, size_t resp_cap)
 {
@@ -1166,6 +1250,14 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	case REMAPPR_CMD_GET_ERROR_COUNTERS:
 		status = h_err_counters(c, data, dcap, &dlen);
 		break;
+#ifdef CONFIG_REMAPPR_REPORT_RATE
+	case REMAPPR_CMD_GET_RATE_LIMITS:
+		status = h_rate_limits(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_SET_REPORT_RATE:
+		status = h_set_report_rate(c, arg, arg_len, data, dcap, &dlen);
+		break;
+#endif
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	case REMAPPR_CMD_CONTROL_AUTH_BEGIN:
 		status = h_auth_begin(c, data, dcap, &dlen);
@@ -1348,6 +1440,10 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 		case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif
 		case REMAPPR_CMD_GET_ERROR_COUNTERS:
+#ifdef CONFIG_REMAPPR_REPORT_RATE
+		case REMAPPR_CMD_GET_RATE_LIMITS:
+		case REMAPPR_CMD_SET_REPORT_RATE:
+#endif
 			/* AUTH_BEGIN/FINISH are deliberately excluded — the handshake is
 			 * legacy-path only in Phase 1 (see man_ns_verbs note). */
 			return true;

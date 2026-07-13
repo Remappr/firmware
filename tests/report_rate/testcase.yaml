@@ -1,0 +1,7 @@
+tests:
+  remappr.report_rate:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr report_rate

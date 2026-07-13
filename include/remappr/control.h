@@ -144,6 +144,14 @@ enum remappr_control_cmd {
 	 *         u32 mic_fail | u16 tx_chan_fail | u16 link_resync (LE) */
 	REMAPPR_CMD_GET_ERROR_COUNTERS = 0x51,
 
+	/* Report-rate limits + selector (§7.4, 0x50 observability range). Available
+	 * only when a node wires remappr_control_set_rate_ops(); else ERR_CMD.
+	 * GET_RATE_LIMITS is an open read (caps + supported-rate mask + current);
+	 * SET_REPORT_RATE is sealed + mutating — the core clamps the desired u16 Hz
+	 * to min(USB, radio) and a supported step, applies it, and echoes the rate. */
+	REMAPPR_CMD_GET_RATE_LIMITS    = 0x52, /* data: rate-limits frame (8 B)       */
+	REMAPPR_CMD_SET_REPORT_RATE    = 0x53, /* arg: u16 desired_hz; data: u16 applied */
+
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* Control-plane auth handshake (§19, Phase I). Always reachable in the
 	 * clear so a host can open a session; the mutating verbs above are then
@@ -504,6 +512,36 @@ struct remappr_control_mouse_ops {
 	int (*set_scroll_mode)(void *user, uint8_t mode);
 };
 
+/* GET_RATE_LIMITS reply (§7.4): u8 version(=1) | u8 supported_mask | u16
+ * usb_cap_hz | u16 radio_cap_hz | u16 current_hz (LE). supported_mask indexes
+ * remappr_report_rate_steps[]; a cap of 0 means that transport leg is absent. */
+#define REMAPPR_CONTROL_RATE_LIMITS_LEN 8
+
+/* SET_REPORT_RATE argument: u16 desired_hz (LE). Reply: u16 applied_hz — the
+ * rate the core clamped to (min(usb, radio), snapped down to a supported step). */
+#define REMAPPR_CONTROL_SET_RATE_ARGLEN 2
+
+// pattern-check: skip Strategy extended — rate_ops mirrors the mouse_ops/layer_ops wired-handler idiom above
+/**
+ * COMMON-namespace report-rate ops (§7.4), wired by a host-facing node via
+ * remappr_control_set_rate_ops(). Either member NULL => GET_RATE_LIMITS /
+ * SET_REPORT_RATE report ERR_CMD and are absent from the manifest. The control
+ * core owns the clamp policy (remappr_report_rate_clamp / _supported_mask, see
+ * <remappr/report_rate.h>); the glue only reports the transport ceilings and
+ * applies an already-validated rate. All run on the dispatch thread.
+ */
+struct remappr_control_rate_ops {
+	/* Report the USB + 2.4GHz radio rate ceilings (Hz) and the currently
+	 * applied rate. A cap of 0 means that transport leg is absent (a wired
+	 * keyboard reports radio_cap=0; a dongle-only node reports usb_cap=0). */
+	void (*get_caps)(void *user, uint16_t *usb_cap_hz,
+			 uint16_t *radio_cap_hz, uint16_t *current_hz);
+	/* Apply @p applied_hz — already clamped by the core to a supported step
+	 * within the caps. May re-enumerate USB / retune the radio TDMA leg.
+	 * @return 0 on success; non-zero maps to ERR_STATE. */
+	int (*apply_rate)(void *user, uint16_t applied_hz);
+};
+
 /**
  * Forget the bonded dongle and re-arm for a fresh pair (UNPAIR_RADIO, P1 node
  * re-pair — see docs/node-repair-design.md). The glue calls the radio core
@@ -580,6 +618,12 @@ struct remappr_control {
 	 * and the namespace is absent from the manifest/personality map. */
 	const struct remappr_control_mouse_ops *mouse_ops;
 	void                                   *mouse_user;
+
+	/* Optional COMMON report-rate ops (§7.4). NULL until wired via
+	 * remappr_control_set_rate_ops(); GET_RATE_LIMITS / SET_REPORT_RATE then
+	 * report ERR_CMD and are absent from the manifest. */
+	const struct remappr_control_rate_ops *rate_ops;
+	void                                  *rate_user;
 
 	/* Optional radio-unpair hook (P1 node re-pair). NULL until wired via
 	 * remappr_control_set_unpair(); UNPAIR_RADIO then reports ERR_CMD. */
@@ -689,6 +733,17 @@ void remappr_control_set_keymap_ops(struct remappr_control *c,
 void remappr_control_set_mouse_ops(struct remappr_control *c,
 				   const struct remappr_control_mouse_ops *ops,
 				   void *user);
+
+/**
+ * Wire the COMMON report-rate ops (§7.4) into the control core, enabling the
+ * GET_RATE_LIMITS / SET_REPORT_RATE verbs. @p ops reports the transport rate
+ * ceilings + current rate and applies a core-clamped rate. Pass @p ops = NULL to
+ * disable the verbs again (they then report ERR_CMD). Built only when
+ * CONFIG_REMAPPR_REPORT_RATE is set.
+ */
+void remappr_control_set_rate_ops(struct remappr_control *c,
+				  const struct remappr_control_rate_ops *ops,
+				  void *user);
 
 /**
  * Wire a radio-unpair hook (P1 node re-pair) into the control core, enabling the
