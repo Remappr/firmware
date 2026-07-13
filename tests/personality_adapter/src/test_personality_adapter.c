@@ -11,6 +11,7 @@
 
 #include <remappr/personality_adapter.h>
 #include <remappr/behavior.h>
+#include <remappr/config_blob.h> /* struct remappr_action_binding */
 #include <zephyr/ztest.h>
 
 enum { POS_SYSTEM = 0, POS_LIGHTING, POS_MOUSE, POS_OUTPUT, NUM_POS };
@@ -167,6 +168,86 @@ ZTEST(personality_adapter, test_active_personality_reported)
 	setup_engine(REMAPPR_PERSONALITY_MOUSE_NODE, &s);
 	zassert_equal(remappr_personality_adapter_active(),
 		      REMAPPR_PERSONALITY_MOUSE_NODE);
+}
+
+/* ---- §F action bindings: position → semantic action, resolved + routed ---- */
+// pattern-check: skip action-binding fixtures driving the adapter via the spy sink, no abstraction
+
+static struct remappr_action_binding ab[3];
+
+static void setup_bindings_keyboard(struct spy *s)
+{
+	setup_engine(REMAPPR_PERSONALITY_KEYBOARD_NODE, s);
+	ab[0] = (struct remappr_action_binding){
+		.position = 10, .action = remappr_action_keyboard(0x04, 0) }; /* 'A' */
+	ab[1] = (struct remappr_action_binding){
+		.position = 11,
+		.action = remappr_action_pointer(REMAPPR_MOUSE_KEY,
+						 REMAPPR_MBTN_LEFT, 0) };
+	ab[2] = (struct remappr_action_binding){
+		.position = 12,
+		.action = remappr_action_system(REMAPPR_SYS_RESET) };
+	remappr_personality_adapter_set_action_bindings(ab, 3);
+}
+
+ZTEST(personality_adapter, test_action_binding_keyboard_routed)
+{
+	struct spy s;
+
+	setup_bindings_keyboard(&s);
+	zassert_true(remappr_personality_adapter_key(10, true));
+	zassert_equal(s.count, 1);
+	zassert_equal(s.last.kind, REMAPPR_ACT_KEYBOARD);
+	zassert_equal(s.last.u.kbd.usage, 0x04);
+	zassert_true(s.last.pressed);
+	/* the release edge is carried through */
+	zassert_true(remappr_personality_adapter_key(10, false));
+	zassert_equal(s.count, 2);
+	zassert_false(s.last.pressed);
+}
+
+ZTEST(personality_adapter, test_action_binding_pointer_routed)
+{
+	struct spy s;
+
+	setup_bindings_keyboard(&s);
+	zassert_true(remappr_personality_adapter_key(11, true));
+	zassert_equal(s.count, 1);
+	zassert_equal(s.last.kind, REMAPPR_ACT_POINTER);
+	zassert_equal(s.last.u.pointer.code, REMAPPR_MBTN_LEFT);
+}
+
+ZTEST(personality_adapter, test_action_binding_unbound_position_ignored)
+{
+	struct spy s;
+
+	setup_bindings_keyboard(&s);
+	zassert_false(remappr_personality_adapter_key(99, true));
+	zassert_equal(s.count, 0);
+}
+
+ZTEST(personality_adapter, test_action_binding_personality_gated)
+{
+	struct spy s;
+
+	/* A MOUSE_NODE cannot emit a keyboard action: the binding MATCHES (key
+	 * returns true) but resolves UNSUPPORTED, so nothing is routed. */
+	setup_engine(REMAPPR_PERSONALITY_MOUSE_NODE, &s);
+	ab[0] = (struct remappr_action_binding){
+		.position = 10, .action = remappr_action_keyboard(0x04, 0) };
+	remappr_personality_adapter_set_action_bindings(ab, 1);
+	zassert_true(remappr_personality_adapter_key(10, true));
+	zassert_equal(s.count, 0);
+}
+
+ZTEST(personality_adapter, test_action_binding_clear)
+{
+	struct spy s;
+
+	setup_bindings_keyboard(&s);
+	remappr_personality_adapter_set_action_bindings(NULL, 0);
+	zassert_false(remappr_personality_adapter_key(10, true));
+	zassert_equal(s.count, 0);
 }
 
 ZTEST_SUITE(personality_adapter, NULL, NULL, NULL, NULL, NULL);

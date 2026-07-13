@@ -10,6 +10,7 @@
 
 #include <remappr/personality_adapter.h>
 #include <remappr/behavior.h>
+#include <remappr/config_blob.h> /* struct remappr_action_binding (TBL_ACTION_BINDING) */
 
 /* One adapter per image (the app owns a single engine). */
 static struct {
@@ -17,6 +18,10 @@ static struct {
 	remappr_personality_route_cb route;
 	void                        *user;
 } adapter;
+
+/* The decoded §F action-binding table (borrowed; NULL until a config loads). */
+static const struct remappr_action_binding *act_bindings;
+static size_t act_binding_count;
 
 /* Resolve @p a for the active personality and, if emittable, route it. */
 static void emit(const struct remappr_action *a, bool pressed)
@@ -82,4 +87,23 @@ void remappr_personality_adapter_init(struct remappr_engine *engine,
 enum remappr_personality remappr_personality_adapter_active(void)
 {
 	return adapter.personality;
+}
+
+// pattern-check: skip §F action-binding table holder + lookup reusing emit(), no abstraction
+void remappr_personality_adapter_set_action_bindings(
+	const struct remappr_action_binding *bindings, size_t count)
+{
+	act_bindings = bindings;
+	act_binding_count = (bindings != NULL) ? count : 0U;
+}
+
+bool remappr_personality_adapter_key(uint16_t position, bool pressed)
+{
+	for (size_t i = 0U; i < act_binding_count; i++) {
+		if (act_bindings[i].position == position) {
+			emit(&act_bindings[i].action, pressed);
+			return true;
+		}
+	}
+	return false;
 }
