@@ -51,41 +51,50 @@ blob table (`enum remappr_table_id`). ✅ = implemented, ⛔ = gap (feeds §43 r
 | Canonical action | Blob encoding | Engine type | Status |
 |---|---|---|---|
 | bare key / `key_press {key}` | BEHAVIOR `tap`=usage | `BH_KEY` | ✅ |
-| `key_press {key, mods}` (e.g. "Ctrl+C") | needs usage **+ mod mask** | — | ⛔ extend BH_KEY (`hold`=mods) or macro |
+| `key_press {key, mods}` (e.g. "Ctrl+C") | BEHAVIOR `tap`=usage + `hold`=mod mask | `BH_KEY_MODS` | ✅ |
 | `tap_hold` / `mod_tap` | BEHAVIOR tap+hold(mods)+flavor+timing | `BH_MOD_TAP` | ✅ |
 | `tap_hold` / `layer_tap` | BEHAVIOR tap+hold(layer)+flavor+timing | `BH_LAYER_TAP` | ✅ |
 | `layer {mode:momentary}` | BEHAVIOR hold=layer | `BH_MOMENTARY` | ✅ |
 | `layer {mode:to}` | BEHAVIOR hold=layer | `BH_TO` | ✅ |
-| `layer {mode:toggle}` | BEHAVIOR hold=layer | `BH_TOGGLE_LAYER` | ⛔ new type |
+| `layer {mode:toggle}` | BEHAVIOR hold=layer | `BH_TOGGLE_LAYER` | ✅ |
 | `layer {mode:sticky}` | BEHAVIOR hold=layer | `BH_STICKY_LAYER` | ✅ |
 | `sticky_key {key}` | BEHAVIOR hold=mod mask | `BH_STICKY_MOD` | ✅ |
 | `transparent` / `none` | BEHAVIOR | `BH_TRANS` / `BH_NONE` | ✅ |
 | `tap_dance {ref}` | BEHAVIOR(sub_index/count) + SUBS + per-tap term | `BH_TAP_DANCE` | ✅ |
-| `mod_morph {ref}` | BEHAVIOR hold=mods + SUBS[2] + suppress flag | `BH_MOD_MORPH` | ✅ (¹) |
-| `caps_word` | BEHAVIOR | `BH_CAPS_WORD` | ⛔ new type + state |
-| `key_toggle {key}` | BEHAVIOR tap=usage | `BH_KEY_TOGGLE` | ⛔ new type |
-| `key_repeat` | BEHAVIOR | `BH_KEY_REPEAT` | ⛔ new type |
+| `mod_morph {ref}` | BEHAVIOR hold=mods + SUBS[2] + suppress mask | `BH_MOD_MORPH` | ✅ (¹) |
+| `caps_word` | BEHAVIOR + modal state | `BH_CAPS_WORD` | ✅ |
+| `key_toggle {key}` | BEHAVIOR tap=usage | `BH_KEY_TOGGLE` | ✅ |
+| `key_repeat` | BEHAVIOR | `BH_KEY_REPEAT` | ✅ |
 | `grave_escape` | express as `mod_morph` | `BH_MOD_MORPH` | ✅ (compile-time lowering) |
-| `macro {ref, param}` | TBL_MACRO + BEHAVIOR ref | `BH_MACRO` | ⛔ next (TBL_MACRO id 6 reserved) |
-| `output {action, profile}` | BEHAVIOR + profile verbs (§13) | `BH_OUTPUT` | ⛔ |
-| `lighting {target, action, hsv}` | BEHAVIOR + RGB path (§7) | `BH_LIGHTING` | ⛔ |
-| `mouse_key/move/scroll` | BEHAVIOR + lib/mouse | `BH_MOUSE_*` | ⛔ (lib exists, binding missing) |
-| `bootloader` / `reset` / `soft_off` | BEHAVIOR (system) | `BH_SYS_*` | ⛔ |
-| `ext_power {action}` | BEHAVIOR | `BH_EXT_POWER` | ⛔ |
+| `macro {ref, param}` | TBL_MACRO (id 6) + NAMES (id 19) + BEHAVIOR ref | `BH_MACRO` | ✅ (³) |
+| `output {action, profile}` | BEHAVIOR + profile verbs (§13) | `BH_OUTPUT` | ✅ |
+| `lighting {target, action, hsv}` | BEHAVIOR + RGB path (§7) | `BH_LIGHTING` | ✅ |
+| `mouse_key/move/scroll` | BEHAVIOR (op in `tap`, code in `hold`) | `BH_MOUSE` | ✅ (⁴) |
+| `bootloader` / `reset` / `soft_off` | BEHAVIOR (`tap`=system action) | `BH_SYSTEM` | ✅ |
+| `ext_power {action}` | BEHAVIOR (`tap`=ext-power action code) | `BH_SYSTEM` | ✅ |
 | `studio_unlock` | live-edit unlock | — | ⛔ Track D (§43.7) |
 | `combos[]` | TBL_COMBO (positions, timeout, layer, output) | combo engine | ✅ |
-| `conditionalLayers[]` | TBL_CONDITIONAL (if-layers → then-layer) | layer-combo eval | ⛔ new table + engine |
-| `holdTaps[]` custom (`holdTriggerKeyPositions`, `holdTriggerOnRelease`, `retroTap`, `requirePriorIdleMs`) | BEHAVIOR `trigger_positions` + flags | tap-hold engine | ⚠ partial (²) |
-| encoder / slider bindings | TBL_ENCODER / TBL_SLIDER + input attrs (§43.7.3) | input path | ⛔ |
+| `conditionalLayers[]` | TBL_CONDITIONAL id 13 (if-layers → then-layer) | conditional eval | ✅ |
+| `holdTaps[]` custom (`holdTriggerKeyPositions`, `holdTriggerOnRelease`, `retroTap`, `requirePriorIdleMs`) | BEHAVIOR flags + TBL_POSHOLD id 18 | tap-hold engine | ✅ (²) |
+| encoder bindings (detent CW/CCW + press) | TBL_ENCODER id 20 + input attrs (§43.7.3) | encoder engine | ✅ (⁴) |
+| slider bindings | (no blob table) | ADC `ui_input` path | ⛔ no `TBL_SLIDER` |
 
-(¹) mod-morph: JSON `mods` → blob `hold` trigger mask; JSON `keepMods` = the subset NOT
-suppressed. Firmware's single `REMAPPR_BHF_MORPH_SUPPRESS_MODS` suppresses **all** trigger mods.
-To honor `keepMods` precisely, add an explicit `suppress_mask` (mods − keepMods) rather than a
-boolean flag. Minor refinement.
+(¹) mod-morph: JSON `keepMods` now rides an explicit `suppress_mask = mods & ~keepMods` on the wire
+(carried in the sub-behavior's `tap` slot; `tap`=0 falls back to the legacy suppress-all-trigger-mods
+boolean `REMAPPR_BHF_MORPH_SUPPRESS_MODS`). Implemented — no longer a refinement.
 
-(²) tap-hold timing/flavor/retro_tap/quick_tap/require_prior_idle all decode today, but the
-BEHAVIOR record does **not yet** carry `trigger_positions` (positional hold) or a
-`holdTriggerOnRelease` flag — the engine fields exist; the wire/decoder do not populate them.
+(²) tap-hold: `trigger_positions` (positional hold) + `holdTriggerOnRelease` now decode into the
+BEHAVIOR record via `TBL_POSHOLD` (id 18) and are honored by the engine (alongside
+timing/flavor/retro_tap/quick_tap/require_prior_idle). Residual: a positional-hold list *inside a
+composite* (mod-morph / tap-dance sub-behavior) is still dropped.
+
+(³) macro `param`: honored host-side by cloning the macro per call-site for a single 1→1 remap; a
+multi-param macro (from→to ≠ 1→1) is rejected at compile time — a documented limit, not a wire gap.
+
+(⁴) mouse/encoder: the keymap *bindings* (`BH_MOUSE`; `TBL_ENCODER` id 20 detent/press) are wired
+end-to-end; the separate `TBL_MOUSE` (id 8) carries pointer *settings*. The physical pointer/rotary
+*driver glue* (hardware motion → engine) is HIL-deferred, and the keyed `encoderBindings` authoring
+form is not yet lowered.
 
 ### 44.4 Keycode model
 
@@ -113,10 +122,11 @@ consumer keys. (Firmware-side: add the consumer/system HID interface.)
 
 ### 44.6 Build order
 
-1. **Firmware**: close §44.3 gaps in roadmap order (§43.8) — macros next, then toggle-layer /
-   caps-word / key-toggle / conditional-layers, then output/lighting/mouse/system, then consumer
-   HID + usage-page model (§44.4), then encoder/slider input.
-2. **TS `remappr` target** (`remapprClientFirmware/src/config/compilers/remappr.ts`): canonical →
+1. **Firmware**: the §44.3 behavior/table gaps are closed — macros, toggle-layer, caps-word,
+   key-toggle, conditional-layers, output/lighting/mouse/system, and encoder bindings all decode +
+   dispatch today. Remaining: slider input (no `TBL_SLIDER`), the consumer HID + usage-page model
+   (§44.4), and the HIL-gated driver glue (physical pointer / rotary → engine).
+2. **TS `remappr` target** (`remapprClientFirmware/src/config/compilers/remappr/`): canonical →
    RMBC bytes. Golden-fixture-locked against the firmware decoder (feed the same fixtures both
    sides decode — the firmware's `tests/config_blob` blobs become the cross-check).
 3. **Transport**: app pushes the blob over the existing control verbs (§18); firmware already
