@@ -62,6 +62,30 @@ void remappr_personality_adapter_init(struct remappr_engine *engine,
 /** The personality the adapter is currently gating against. */
 enum remappr_personality remappr_personality_adapter_active(void);
 
+struct remappr_action_binding; /* fully defined via <remappr/config_blob.h> in the .c */
+
+// pattern-check: skip borrowed-table holder + linear position lookup reusing emit(), no abstraction
+/**
+ * Load the decoded §F action-binding table (TBL_ACTION_BINDING) the adapter
+ * consumes on key events. @p bindings is BORROWED — it must outlive the adapter
+ * (typically the decoded-keymap storage the app keeps for the active config).
+ * Replaces any previous table; pass @p bindings = NULL / @p count = 0 to clear.
+ * The table is a flat physical-position → semantic-action map.
+ */
+void remappr_personality_adapter_set_action_bindings(
+	const struct remappr_action_binding *bindings, size_t count);
+
+/**
+ * Feed a raw key event (physical @p position, @p pressed edge) to the §F action
+ * bindings: if a binding is present for @p position, resolve it for the active
+ * personality and route the output (the personality-OUTPUT path). The input glue
+ * calls this per key event; whether it ALSO runs the position through the
+ * behavior engine (additive) or suppresses it (replace) is the glue's policy —
+ * the adapter only reports whether a binding matched. @return true if a binding
+ * handled @p position, false if none matched.
+ */
+bool remappr_personality_adapter_key(uint16_t position, bool pressed);
+
 #ifdef __cplusplus
 }
 #endif
