@@ -1411,6 +1411,138 @@ ZTEST(control, test_fire_and_forget_request_id_suppresses_reply)
 	zassert_equal(n, 0, "request_id 0xFF is fire-and-forget: no reply (§4.2)");
 }
 
+/* ---- report-rate verbs (§7.4): GET_RATE_LIMITS + SET_REPORT_RATE --------- */
+// pattern-check: skip fake wired-ops + ztest cases mirroring the rgb/mouse verb tests, no abstraction
+
+static uint16_t rate_usb_cap, rate_radio_cap, rate_current;
+static uint16_t rate_applied_arg;
+static int rate_apply_calls;
+static int rate_apply_rc;
+
+static void fake_get_caps(void *user, uint16_t *usb, uint16_t *radio,
+			  uint16_t *current)
+{
+	ARG_UNUSED(user);
+	*usb = rate_usb_cap;
+	*radio = rate_radio_cap;
+	*current = rate_current;
+}
+
+static int fake_apply_rate(void *user, uint16_t applied_hz)
+{
+	ARG_UNUSED(user);
+	rate_applied_arg = applied_hz;
+	rate_apply_calls++;
+	return rate_apply_rc;
+}
+
+static const struct remappr_control_rate_ops fake_rate_ops = {
+	.get_caps = fake_get_caps,
+	.apply_rate = fake_apply_rate,
+};
+
+static void wire_rate(uint16_t usb, uint16_t radio, uint16_t current)
+{
+	rate_usb_cap = usb;
+	rate_radio_cap = radio;
+	rate_current = current;
+	rate_applied_arg = 0;
+	rate_apply_calls = 0;
+	rate_apply_rc = 0;
+	remappr_control_set_rate_ops(&ctrl, &fake_rate_ops, NULL);
+}
+
+ZTEST(control, test_rate_limits_disabled_when_unwired)
+{
+	uint8_t resp[64];
+	size_t n;
+
+	setup_all(); /* no remappr_control_set_rate_ops */
+	n = req(REMAPPR_CMD_GET_RATE_LIMITS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN);
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD);
+}
+
+ZTEST(control, test_rate_limits_reports_caps_and_mask)
+{
+	uint8_t resp[64];
+	const uint8_t *d;
+	size_t n;
+
+	setup_all();
+	wire_rate(1000, 0, 500); /* USB-FS keyboard: 1000 cap, no radio, at 500 */
+	n = req(REMAPPR_CMD_GET_RATE_LIMITS, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
+			     REMAPPR_CONTROL_RATE_LIMITS_LEN);
+	d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	zassert_equal(d[0], 1U);            /* reply version */
+	zassert_equal(d[1], 0x0FU);         /* 125/250/500/1000 deliverable */
+	zassert_equal(rd16(&d[2]), 1000U);  /* usb cap */
+	zassert_equal(rd16(&d[4]), 0U);     /* radio cap (absent) */
+	zassert_equal(rd16(&d[6]), 500U);   /* current */
+}
+
+ZTEST(control, test_set_report_rate_clamps_and_applies)
+{
+	uint8_t resp[64];
+	uint8_t arg[2] = {(uint8_t)(4000 & 0xFF), (uint8_t)(4000 >> 8)};
+	const uint8_t *d;
+	size_t n;
+
+	setup_all();
+	wire_rate(1000, 0, 250);              /* USB 1000 cap */
+	n = req(REMAPPR_CMD_SET_REPORT_RATE, arg, 2, resp, sizeof(resp)); /* want 4000 */
+
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN + 2U);
+	d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	zassert_equal(rd16(d), 1000U);        /* echoed applied = clamped */
+	zassert_equal(rate_apply_calls, 1);
+	zassert_equal(rate_applied_arg, 1000U); /* glue got the clamped rate */
+}
+
+ZTEST(control, test_set_report_rate_below_lowest_is_arg_error)
+{
+	uint8_t resp[64];
+	uint8_t arg[2] = {(uint8_t)(100 & 0xFF), (uint8_t)(100 >> 8)}; /* < 125 */
+
+	setup_all();
+	wire_rate(1000, 0, 250);
+	req(REMAPPR_CMD_SET_REPORT_RATE, arg, 2, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG);
+	zassert_equal(rate_apply_calls, 0); /* never applied */
+}
+
+ZTEST(control, test_set_report_rate_short_arg_is_arg_error)
+{
+	uint8_t resp[64];
+	uint8_t arg[1] = {0};
+
+	setup_all();
+	wire_rate(1000, 0, 250);
+	req(REMAPPR_CMD_SET_REPORT_RATE, arg, 1, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG);
+	zassert_equal(rate_apply_calls, 0);
+}
+
+ZTEST(control, test_set_report_rate_glue_error_is_state)
+{
+	uint8_t resp[64];
+	uint8_t arg[2] = {(uint8_t)(1000 & 0xFF), (uint8_t)(1000 >> 8)};
+
+	setup_all();
+	wire_rate(1000, 0, 250);
+	rate_apply_rc = -1; /* glue rejects the apply */
+	req(REMAPPR_CMD_SET_REPORT_RATE, arg, 2, resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE);
+	zassert_equal(rate_apply_calls, 1);
+}
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
 
 /* ---- universal routing of the 2026-07-12 verb batch (regression) ----------

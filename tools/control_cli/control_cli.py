@@ -59,6 +59,8 @@ LIMITS_FEATURE_BITS = (
 )
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
+CMD_GET_RATE_LIMITS = 0x52      # §7.4: ver|mask|u16 usb_cap|u16 radio_cap|u16 current
+CMD_SET_REPORT_RATE = 0x53      # §7.4: arg u16 desired_hz; reply u16 applied_hz
 
 # Diagnostics frame (§20, include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
 # (adds ext_flags/link_state/battery/uptime). Decoder accepts both.
@@ -843,6 +845,35 @@ def cmd_err_counters(ctrl: Control, short_id: int = 0) -> None:
         print("    radio counters     : n/a (no readable radio on this build)")
 
 
+# pattern-check: skip protocol read/set handlers mirroring cmd_err_counters/cmd_mouse_set, no abstraction
+def cmd_rate_limits(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch the report-rate limits (COMMON.GET_RATE_LIMITS, §7.4): the USB +
+    2.4GHz radio ceilings, the offerable rates, and the current applied rate."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_RATE_LIMITS, short_id,
+                             retries=RELAY_READ_RETRIES if short_id else 0)
+    if len(data) < 8:
+        raise ControlError(f"rate-limits payload too short ({len(data)} B)")
+    version, mask, usb, radio, current = struct.unpack("<BBHHH", data[:8])
+    if version != 1:
+        raise ControlError(f"unknown rate-limits version {version}")
+    steps = [125, 250, 500, 1000, 2000, 4000, 8000]
+    supported = [s for i, s in enumerate(steps) if mask & (1 << i)]
+    print(f"  supported    : {', '.join(f'{s}' for s in supported) or 'none'} Hz")
+    print(f"  usb cap      : {usb} Hz" if usb else "  usb cap      : n/a")
+    print(f"  radio cap    : {radio} Hz" if radio else "  radio cap    : n/a")
+    print(f"  current      : {current} Hz")
+
+
+def cmd_set_rate(ctrl: Control, hz: int, short_id: int = 0) -> None:
+    """Set the report rate (COMMON.SET_REPORT_RATE, §7.4). The device clamps to
+    the highest supported step within min(USB, radio) and echoes the applied
+    rate; a rate below the lowest step is rejected (ERR_ARG)."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_SET_REPORT_RATE, short_id,
+                             struct.pack("<H", hz))
+    applied = struct.unpack("<H", data[:2])[0] if len(data) >= 2 else hz
+    print(f"  report rate set: {applied} Hz (requested {hz})")
+
+
 def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
     print one row per position so the layout can be rendered. Chunked: re-issue
@@ -1058,6 +1089,15 @@ def main() -> int:
                         help="COMMON.UNPAIR_RADIO (node forgets its dongle bond)")
     up.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    rl = sub.add_parser("rate-limits",
+                        help="COMMON.GET_RATE_LIMITS (report-rate caps + current)")
+    rl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    sr = sub.add_parser("set-rate",
+                        help="COMMON.SET_REPORT_RATE <hz> (clamped to a supported step)")
+    sr.add_argument("hz", type=lambda x: int(x, 0), help="desired report rate (Hz)")
+    sr.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     args = p.parse_args()
 
     # Relay verbs target the dongle; node verbs target a node — pick the PID
@@ -1070,8 +1110,9 @@ def main() -> int:
     if pid is None:
         relayed = args.cmd in relay_cmds or (
             args.cmd in ("get-layout", "get-bounds", "diag", "unpair",
-                         "haptic", "display", "err-counters",
-                         "mouse-config", "set-dpi", "set-accel", "set-scroll")
+                         "haptic", "display", "err-counters", "rate-limits",
+                         "set-rate", "mouse-config", "set-dpi", "set-accel",
+                         "set-scroll")
             and args.short_id)
         pid = DONGLE_PID if relayed else KEYBOARD_PID
 
@@ -1137,6 +1178,10 @@ def main() -> int:
                 cmd_err_counters(ctrl, args.short_id)
             elif args.cmd == "unpair":
                 cmd_unpair(ctrl, args.short_id)
+            elif args.cmd == "rate-limits":
+                cmd_rate_limits(ctrl, args.short_id)
+            elif args.cmd == "set-rate":
+                cmd_set_rate(ctrl, args.hz, args.short_id)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

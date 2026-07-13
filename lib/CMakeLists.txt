@@ -105,6 +105,12 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
 # is CONFIG_REMAPPR_PERSONALITY_ADAPTER in subsys/remappr/personality.
 add_subdirectory_ifdef(CONFIG_REMAPPR_ACTION action)
 
+# HID report-rate step table + clamp: snaps a desired rate to the highest
+# supported step within min(USB, radio) ceilings (pure C, native_sim-tested) —
+# §7.4. Feeds the GET_RATE_LIMITS / SET_REPORT_RATE control verbs; the per-board
+# transport retune wires remappr_control_set_rate_ops() separately.
+add_subdirectory_ifdef(CONFIG_REMAPPR_REPORT_RATE report_rate)
+
 # OTA device-side model: BOOTLOADER_COMMAND codec + update-status state machine
 # (pure C, native_sim-tested) — §22.
 add_subdirectory_ifdef(CONFIG_REMAPPR_OTA ota)
