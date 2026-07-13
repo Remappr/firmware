@@ -559,24 +559,40 @@ void adapter_route(void *user,
 {
 	ARG_UNUSED(user);
 
+	/* The §F action-binding path (adapter_key) delivers BOTH the press and the
+	 * release edge; the engine discrete-callback path only ever presses. So the
+	 * edge (desc->pressed) must be honored here: a CONSUMER media key holds, and
+	 * the trigger verbs (system/output/lighting) fire once on press. Without this
+	 * a §F consumer key never releases (host auto-repeats) and the trigger verbs
+	 * double-fire on release. */
 	switch (desc->kind) {
-	case REMAPPR_ACT_SYSTEM:
-		engine_system_action(
-			NULL, (enum remappr_system_action)desc->u.system.action);
-		break;
 	case REMAPPR_ACT_CONSUMER:
-		(void)remappr_hid_consumer(desc->u.consumer.usage);
+		/* Media key: 16-bit usage on press, 0 (release) on the release edge. */
+		(void)remappr_hid_consumer(desc->pressed ? desc->u.consumer.usage
+							 : 0U);
+		break;
+	case REMAPPR_ACT_SYSTEM:
+		if (desc->pressed) {
+			engine_system_action(
+				NULL,
+				(enum remappr_system_action)desc->u.system.action);
+		}
 		break;
 #if defined(CONFIG_REMAPPR_BLE)
 	case REMAPPR_ACT_OUTPUT:
-		engine_output_action(
-			NULL, (enum remappr_output_action)desc->u.output.action,
-			desc->u.output.profile);
+		if (desc->pressed) {
+			engine_output_action(
+				NULL,
+				(enum remappr_output_action)desc->u.output.action,
+				desc->u.output.profile);
+		}
 		break;
 #endif
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	case REMAPPR_ACT_LIGHTING:
-		engine_lighting_action(NULL, &desc->u.lighting);
+		if (desc->pressed) {
+			engine_lighting_action(NULL, &desc->u.lighting);
+		}
 		break;
 #endif
 	default:

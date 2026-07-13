@@ -186,6 +186,11 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	/* Re-decode the per-key RGB map from the same freshly-committed blob. */
 	rgb_apply_blob(blob, len);
 #endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	/* §F: re-decode the semantic action bindings from the same blob and hand
+	 * them to the personality adapter (additive overlay on the keymap). */
+	kb_apply_action_bindings(blob, len);
+#endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 	/* A freshly committed config is presumed good: clear any boot-counter trip
 	 * (so a host re-flash exits recovery on the next boot) and record its
