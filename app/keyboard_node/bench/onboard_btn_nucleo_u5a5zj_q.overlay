@@ -1,0 +1,53 @@
+/*
+ * §F action-binding HIL bench — rig-free single input on the Nucleo-U5A5ZJ-Q.
+ *
+ * The bare board carries no keyboard matrix, so this overlay repurposes the
+ * onboard blue USER button (B1 / PC13) as the ONE pressable input for proving
+ * the §F semantic-action path (TBL_ACTION_BINDING -> personality adapter ->
+ * CONSUMER media). It reuses the tier-0 bench-input machinery: defining a
+ * `bench_keys` node trips BENCH_INPUTS, which appends 8 off-matrix positions to
+ * keymap[] (UP..SPACE, +2 synthetic encoder). The button emits INPUT_KEY_SPACE
+ * -> off-matrix position 5, which the pushed §F blob binds to Consumer Volume-Up.
+ *
+ * With no `remappr,keymap` node the engine's no-DT-layers fallback also makes
+ * position 5 type its own label (Space) on the keyboard HID interface, so one
+ * press exercises the ADDITIVE §F contract end to end: Space on the keyboard
+ * report AND Volume-Up on the consumer report.
+ *
+ * The base `user_button` gpio-keys child is disabled so this polling instance
+ * solely owns PC13 (no EXTI13 double-claim). Safe-boot still reads PC13 directly
+ * via the alias (a pin read, not the gpio-keys driver), but recovery is not
+ * needed for this bench.
+ *
+ * Apply on the bench build only:
+ *   west build -b nucleo_u5a5zj_q app/keyboard_node -- \
+ *     -DEXTRA_DTC_OVERLAY_FILE=bench/onboard_btn_nucleo_u5a5zj_q.overlay \
+ *     -DEXTRA_CONF_FILE=bench/onboard_btn.conf
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/* Free PC13 from the base (interrupt-driven) gpio-keys button so the polling
+ * bench_keys below is the sole gpio-keys consumer of the pin. */
+&user_button {
+	status = "disabled";
+};
+
+/ {
+	bench_keys: bench_keys {
+		compatible = "gpio-keys";
+		/* Poll (10 ms) rather than EXTI: matches the tier-0 rig and avoids the
+		 * STM32 shared-EXTI-line issue; also debounces the mechanical button. */
+		polling-mode;
+		debounce-interval-ms = <10>;
+
+		/* Onboard blue USER button, PC13, active-high (matches the base node),
+		 * emitting INPUT_KEY_SPACE -> off-matrix position 5. */
+		onboard_usr {
+			gpios = <&gpioc 13 GPIO_ACTIVE_HIGH>;
+			zephyr,code = <INPUT_KEY_SPACE>;
+		};
+	};
+};

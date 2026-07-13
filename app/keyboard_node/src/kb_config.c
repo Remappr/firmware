@@ -71,6 +71,9 @@ void kb_apply_matrix_poll(const struct remappr_keymap *km)
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_blob.h>
 #endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#include <remappr/personality_adapter.h> /* §F: consume TBL_ACTION_BINDING */
+#endif
 
 /* Decode storage for an app-pushed config blob (§19). Sized for a
  * single-keyboard config; the active blob is held in cfg_scratch. */
@@ -115,6 +118,38 @@ const struct remappr_config_pools cfg_pools = {
 	.leader_usages_cap = ARRAY_SIZE(cfg_leader_usages),
 	.encoders = cfg_encoders, .encoders_cap = ARRAY_SIZE(cfg_encoders),
 };
+
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+/* §F (Phase F): decode pool for the optional TBL_ACTION_BINDING table. Borrowed
+ * by the personality adapter (must outlive it — file-static, like cfg_keymap).
+ * Sized for a comfortable superset of a single keyboard's semantic bindings. */
+#define KB_CFG_ACTION_BINDINGS_CAP 64
+static struct remappr_action_binding cfg_action_bindings[KB_CFG_ACTION_BINDINGS_CAP];
+
+/* §F: (re)load the semantic action bindings from a freshly activated blob and
+ * hand them to the personality output adapter. Mirrors rgb_apply_blob() — a pure
+ * per-table re-decode called on boot load and every COMMIT activation. An absent
+ * table decodes to zero bindings, which clears any stale ones. A decode error
+ * (over-cap / malformed frame) also clears, so a bad table can never leave the
+ * previous config's bindings live. */
+void kb_apply_action_bindings(const uint8_t *buf, size_t len)
+{
+	uint16_t count = 0U, num_positions = 0U;
+	int rc = remappr_config_decode_actions(
+		buf, len, cfg_action_bindings,
+		(uint16_t)ARRAY_SIZE(cfg_action_bindings), &count, &num_positions);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Action bindings (§F) decode failed (%d); cleared", rc);
+		remappr_personality_adapter_set_action_bindings(NULL, 0);
+		return;
+	}
+	remappr_personality_adapter_set_action_bindings(cfg_action_bindings, count);
+	if (count > 0U) {
+		LOG_INF("Loaded %u §F action binding(s)", count);
+	}
+}
+#endif /* CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
  * to use the built-in fallback. */
@@ -165,6 +200,9 @@ const struct remappr_keymap *load_stored_config(void)
 	}
 	kb_apply_matrix_debounce(&cfg_keymap);
 	kb_apply_matrix_poll(&cfg_keymap);
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	kb_apply_action_bindings(buf, len); /* §F: overlay semantic bindings */
+#endif
 	return &cfg_keymap;
 }
 

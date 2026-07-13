@@ -174,6 +174,11 @@ void kb_seed_builtin_config(const struct remappr_keymap *km);
 extern struct remappr_config_store cfg_store;
 extern const struct remappr_config_pools cfg_pools;
 extern struct remappr_keymap cfg_keymap;
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+/* §F: re-decode the active blob's TBL_ACTION_BINDING into the adapter's borrowed
+ * table (boot load + every COMMIT). Absent/invalid table clears the bindings. */
+void kb_apply_action_bindings(const uint8_t *buf, size_t len);
+#endif
 #endif
 #endif
 
