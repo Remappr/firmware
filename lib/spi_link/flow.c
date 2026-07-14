@@ -132,3 +132,69 @@ int remappr_spi_link_parse_credits(const struct remappr_spi_link_frame *f,
 		(uint16_t)(f->payload[2] | ((uint16_t)f->payload[3] << 8));
 	return REMAPPR_SPI_LINK_OK;
 }
+
+/* ---- v3 read-back replies ------------------------------------------------- */
+
+int remappr_spi_link_encode_short_id(uint8_t *out, size_t out_cap, uint8_t seq,
+				     uint16_t short_id)
+{
+	uint8_t pl[2];
+
+	pl[0] = (uint8_t)(short_id & 0xFFU);
+	pl[1] = (uint8_t)((short_id >> 8) & 0xFFU);
+
+	return remappr_spi_link_encode(out, out_cap, REMAPPR_SPI_LINK_SHORT_ID, seq,
+				       0, pl, sizeof(pl));
+}
+
+int remappr_spi_link_parse_short_id(const struct remappr_spi_link_frame *f,
+				    uint16_t *short_id)
+{
+	if (f == NULL || short_id == NULL ||
+	    f->type != REMAPPR_SPI_LINK_SHORT_ID || f->len != 2 ||
+	    f->payload == NULL) {
+		return REMAPPR_SPI_LINK_E_ARG;
+	}
+	*short_id = (uint16_t)(f->payload[0] | ((uint16_t)f->payload[1] << 8));
+	return REMAPPR_SPI_LINK_OK;
+}
+
+int remappr_spi_link_encode_err_counters(uint8_t *out, size_t out_cap,
+					 uint8_t seq,
+					 const struct remappr_spi_link_err_counters *ec)
+{
+	uint8_t pl[8];
+
+	if (ec == NULL) {
+		return REMAPPR_SPI_LINK_E_ARG;
+	}
+	pl[0] = (uint8_t)(ec->mic_fail & 0xFFU);
+	pl[1] = (uint8_t)((ec->mic_fail >> 8) & 0xFFU);
+	pl[2] = (uint8_t)((ec->mic_fail >> 16) & 0xFFU);
+	pl[3] = (uint8_t)((ec->mic_fail >> 24) & 0xFFU);
+	pl[4] = (uint8_t)(ec->tx_chan_fail & 0xFFU);
+	pl[5] = (uint8_t)((ec->tx_chan_fail >> 8) & 0xFFU);
+	pl[6] = (uint8_t)(ec->link_resync & 0xFFU);
+	pl[7] = (uint8_t)((ec->link_resync >> 8) & 0xFFU);
+
+	return remappr_spi_link_encode(out, out_cap, REMAPPR_SPI_LINK_ERR_COUNTERS,
+				       seq, 0, pl, sizeof(pl));
+}
+
+int remappr_spi_link_parse_err_counters(const struct remappr_spi_link_frame *f,
+					struct remappr_spi_link_err_counters *ec)
+{
+	if (f == NULL || ec == NULL ||
+	    f->type != REMAPPR_SPI_LINK_ERR_COUNTERS || f->len != 8 ||
+	    f->payload == NULL) {
+		return REMAPPR_SPI_LINK_E_ARG;
+	}
+	ec->mic_fail = (uint32_t)f->payload[0] | ((uint32_t)f->payload[1] << 8) |
+		       ((uint32_t)f->payload[2] << 16) |
+		       ((uint32_t)f->payload[3] << 24);
+	ec->tx_chan_fail =
+		(uint16_t)(f->payload[4] | ((uint16_t)f->payload[5] << 8));
+	ec->link_resync =
+		(uint16_t)(f->payload[6] | ((uint16_t)f->payload[7] << 8));
+	return REMAPPR_SPI_LINK_OK;
+}

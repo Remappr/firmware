@@ -33,6 +33,82 @@ void remappr_radio_spi_test_dispatch(const struct remappr_spi_link_frame *f);
 bool remappr_radio_spi_test_negotiated(void);
 uint16_t remappr_radio_spi_test_credit(uint8_t cls);
 
+/* ---- coproc simulator (v3 read-back responder) ---------------------------
+ * The read-back getters (remappr_radio_self_short_id / _error_counters) issue a
+ * verb and BLOCK on a reply the rx thread normally delivers. There is no rx
+ * thread here, so a small simulator thread plays the coprocessor: the capture
+ * emulator wakes it when the main sends GET_SHORT_ID / GET_ERR_COUNTERS, and it
+ * injects the matching reply through the real downlink dispatch — so the
+ * getter's send->block->reply round-trip completes on native_sim. Per-verb
+ * replies mirror the coprocessor's handle_rx (app/radio_coprocessor/src/spi_host.c).
+ * The values it reports are test-set (sim_short_id / sim_errc). */
+static K_SEM_DEFINE(sim_req_sem, 0, 1);
+static uint8_t sim_req_type; /* last read-back opcode the main sent */
+static uint16_t sim_short_id;
+static struct remappr_spi_link_err_counters sim_errc;
+
+/* Called from the emulator's tx path (main's context): if @p frame is a
+ * read-back request, stash the opcode and wake the responder. */
+static void sim_note_tx(const uint8_t *frame, size_t len)
+{
+	struct remappr_spi_link_frame f;
+
+	if (remappr_spi_link_decode(frame, len, &f) <= 0) {
+		return;
+	}
+	if (f.type == REMAPPR_SPI_LINK_GET_SHORT_ID ||
+	    f.type == REMAPPR_SPI_LINK_GET_ERR_COUNTERS) {
+		sim_req_type = f.type;
+		k_sem_give(&sim_req_sem);
+	}
+}
+
+static void sim_dispatch_reply(uint8_t reply_type, const uint8_t *pl, size_t len)
+{
+	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	struct remappr_spi_link_frame f;
+	int n = remappr_spi_link_encode(buf, sizeof(buf), reply_type, 0, 0, pl, len);
+
+	if (n > 0 && remappr_spi_link_decode(buf, n, &f) == n) {
+		remappr_radio_spi_test_dispatch(&f);
+	}
+}
+
+static void sim_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	while (true) {
+		k_sem_take(&sim_req_sem, K_FOREVER);
+
+		if (sim_req_type == REMAPPR_SPI_LINK_GET_SHORT_ID) {
+			uint8_t pl[2] = {(uint8_t)(sim_short_id & 0xFFU),
+					 (uint8_t)(sim_short_id >> 8)};
+
+			sim_dispatch_reply(REMAPPR_SPI_LINK_SHORT_ID, pl, sizeof(pl));
+		} else if (sim_req_type == REMAPPR_SPI_LINK_GET_ERR_COUNTERS) {
+			uint8_t pl[8] = {
+				(uint8_t)(sim_errc.mic_fail & 0xFFU),
+				(uint8_t)((sim_errc.mic_fail >> 8) & 0xFFU),
+				(uint8_t)((sim_errc.mic_fail >> 16) & 0xFFU),
+				(uint8_t)((sim_errc.mic_fail >> 24) & 0xFFU),
+				(uint8_t)(sim_errc.tx_chan_fail & 0xFFU),
+				(uint8_t)(sim_errc.tx_chan_fail >> 8),
+				(uint8_t)(sim_errc.link_resync & 0xFFU),
+				(uint8_t)(sim_errc.link_resync >> 8),
+			};
+
+			sim_dispatch_reply(REMAPPR_SPI_LINK_ERR_COUNTERS, pl,
+					   sizeof(pl));
+		}
+	}
+}
+
+K_THREAD_STACK_DEFINE(sim_stack, 2048);
+static struct k_thread sim_thread;
+
 /* ---- uplink capture (the coprocessor side of the bus) -------------------- */
 
 #define CAP_MAX 8
@@ -49,6 +125,8 @@ static int radio_emul_io(const struct emul *target, const struct spi_config *con
 		size_t len = MIN(tx->buffers[0].len, sizeof(cap_buf[0]));
 
 		memcpy(cap_buf[cap_n++], tx->buffers[0].buf, len);
+		/* Let the coproc simulator answer a read-back request the main sent. */
+		sim_note_tx(cap_buf[cap_n - 1], len);
 	}
 	/* The glue never reads in these tests (no rx thread); stay quiet anyway. */
 	if (rx != NULL && rx->count >= 1 && rx->buffers[0].buf != NULL) {
@@ -137,6 +215,12 @@ static void *suite_setup(void)
 	cap_emul.api = &radio_emul_api;
 	cap_emul.chipsel = 0; /* radio_coproc reg = <0> */
 	zassert_ok(spi_emul_register(bus, &cap_emul), "spi_emul_register failed");
+
+	/* Start the coproc simulator so read-back round-trips can complete. */
+	k_thread_create(&sim_thread, sim_stack, K_THREAD_STACK_SIZEOF(sim_stack),
+			sim_thread_fn, NULL, NULL, NULL, K_PRIO_COOP(5), 0,
+			K_NO_WAIT);
+	k_thread_name_set(&sim_thread, "sim_coproc");
 	return NULL;
 }
 
@@ -145,6 +229,9 @@ static void before(void *fixture)
 	ARG_UNUSED(fixture);
 	remappr_radio_spi_test_reset();
 	cap_n = 0;
+	sim_short_id = 0;
+	memset(&sim_errc, 0, sizeof(sim_errc));
+	k_sem_reset(&sim_req_sem);
 }
 
 ZTEST_SUITE(radio_link_spi_glue, NULL, suite_setup, before, NULL, NULL);
@@ -331,8 +418,70 @@ ZTEST(radio_link_spi_glue, test_pair_unpair_emit_link_verbs)
 
 ZTEST(radio_link_spi_glue, test_self_short_id_unassigned)
 {
-	/* The coprocessor owns the bond identity; the main MCU reports 0. */
+	/* Not negotiated (no v3 peer): the read-back is gated off, so the getter
+	 * reports 0 without touching the wire — the pre-v3 behavior. */
 	zassert_equal(remappr_radio_self_short_id(), 0);
+	zassert_equal(cap_n, 0, "an ungated read-back must not hit the wire");
+}
+
+/* Negotiate a v3 peer advertising CAP_READBACK, so the read-back getters are
+ * live and the coproc simulator answers them. */
+static void negotiate_v3_readback(void)
+{
+	struct remappr_spi_link_version v = {
+		.min = 2, .max = 3, .caps = REMAPPR_SPI_LINK_CAP_READBACK,
+	};
+	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	struct remappr_spi_link_frame f;
+	int n = remappr_spi_link_encode_version(buf, sizeof(buf), 0, &v);
+
+	zassert_true(n > 0);
+	zassert_equal(remappr_spi_link_decode(buf, n, &f), n);
+	remappr_radio_spi_test_dispatch(&f);
+	zassert_true(remappr_radio_spi_test_negotiated());
+}
+
+ZTEST(radio_link_spi_glue, test_readback_short_id_roundtrip)
+{
+	negotiate_v3_readback();
+	sim_short_id = 0x0042;
+
+	/* The getter issues GET_SHORT_ID; the simulator replies SHORT_ID; the value
+	 * flows back through the real downlink dispatch. */
+	zassert_equal(remappr_radio_self_short_id(), 0x0042);
+}
+
+ZTEST(radio_link_spi_glue, test_readback_err_counters_roundtrip)
+{
+	uint32_t mic = 0;
+	uint16_t txf = 0;
+	uint16_t rsy = 0;
+
+	negotiate_v3_readback();
+	sim_errc.mic_fail = 0x00ABCDEF;
+	sim_errc.tx_chan_fail = 0x1234;
+	sim_errc.link_resync = 0x5678;
+
+	zassert_ok(remappr_radio_error_counters(&mic, &txf, &rsy));
+	zassert_equal(mic, 0x00ABCDEF);
+	zassert_equal(txf, 0x1234);
+	zassert_equal(rsy, 0x5678);
+}
+
+ZTEST(radio_link_spi_glue, test_readback_degrades_on_v2_peer)
+{
+	uint32_t mic = 0;
+	uint16_t txf = 0;
+	uint16_t rsy = 0;
+
+	/* A v2 coprocessor negotiates down and never sets CAP_READBACK, so the
+	 * getters keep the graceful stubs (0 / -ENOTSUP) — the mixed-flash path. */
+	dispatch_version(REMAPPR_SPI_LINK_VERSION_MIN, 2);
+	zassert_true(remappr_radio_spi_test_negotiated());
+
+	zassert_equal(remappr_radio_self_short_id(), 0);
+	zassert_equal(remappr_radio_error_counters(&mic, &txf, &rsy), -ENOTSUP);
+	zassert_equal(cap_n, 0, "no read-back verb should reach a v2 peer");
 }
 
 ZTEST(radio_link_spi_glue, test_poll_ctrl_empty_yields_nothing)

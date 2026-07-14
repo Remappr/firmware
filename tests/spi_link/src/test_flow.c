@@ -64,6 +64,62 @@ ZTEST(spi_link_flow, test_negotiate_exact)
 		      REMAPPR_SPI_LINK_PROTO_VERSION);
 }
 
+ZTEST(spi_link_flow, test_negotiate_readback_cap)
+{
+	struct remappr_spi_link_version v3 = {
+		.min = 2, .max = 3, .caps = REMAPPR_SPI_LINK_CAP_READBACK,
+	};
+	struct remappr_spi_link_version v2 = {.min = 2, .max = 2, .caps = 0};
+	uint16_t caps;
+
+	/* Two v3 peers keep the read-back capability. */
+	zassert_equal(remappr_spi_link_negotiate(&v3, &v3, &caps), 3);
+	zassert_true((caps & REMAPPR_SPI_LINK_CAP_READBACK) != 0);
+
+	/* v3 against a v2 peer negotiates down to 2 and ANDs read-back away. */
+	zassert_equal(remappr_spi_link_negotiate(&v3, &v2, &caps), 2);
+	zassert_false((caps & REMAPPR_SPI_LINK_CAP_READBACK) != 0);
+}
+
+ZTEST(spi_link_flow, test_short_id_roundtrip)
+{
+	struct remappr_spi_link_frame f;
+	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	uint16_t got;
+	int n;
+
+	n = remappr_spi_link_encode_short_id(buf, sizeof(buf), 3, 0x1234);
+	zassert_true(n > 0);
+	zassert_equal(remappr_spi_link_decode(buf, n, &f), n);
+	zassert_equal(f.type, REMAPPR_SPI_LINK_SHORT_ID);
+	zassert_equal(remappr_spi_link_parse_short_id(&f, &got),
+		      REMAPPR_SPI_LINK_OK);
+	zassert_equal(got, 0x1234);
+}
+
+ZTEST(spi_link_flow, test_err_counters_roundtrip)
+{
+	struct remappr_spi_link_err_counters ec = {
+		.mic_fail = 0xDEADBEEF,
+		.tx_chan_fail = 0x1234,
+		.link_resync = 0x5678,
+	};
+	struct remappr_spi_link_err_counters got;
+	struct remappr_spi_link_frame f;
+	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	int n;
+
+	n = remappr_spi_link_encode_err_counters(buf, sizeof(buf), 7, &ec);
+	zassert_true(n > 0);
+	zassert_equal(remappr_spi_link_decode(buf, n, &f), n);
+	zassert_equal(f.type, REMAPPR_SPI_LINK_ERR_COUNTERS);
+	zassert_equal(remappr_spi_link_parse_err_counters(&f, &got),
+		      REMAPPR_SPI_LINK_OK);
+	zassert_equal(got.mic_fail, 0xDEADBEEF);
+	zassert_equal(got.tx_chan_fail, 0x1234);
+	zassert_equal(got.link_resync, 0x5678);
+}
+
 ZTEST(spi_link_flow, test_credits_take_and_empty)
 {
 	struct remappr_spi_link_credits c;
