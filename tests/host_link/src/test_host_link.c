@@ -1,0 +1,359 @@
+/*
+ * Host-link arbiter contract test (universal node system plan §4.2). Drives the
+ * real subsys/remappr/host_link arbiter against mock remappr_hid_sink strategies
+ * on native_sim — no USB/BLE/radio hardware. Proves the behavior the keyboard_node
+ * app used to hand-roll: highest-priority ready sink wins, a switch releases every
+ * key on the outgoing sink, the settled bitmap fans out verbatim, media keys
+ * follow the active link, and the priority order matches the §6 election ranking.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <string.h>
+
+#include <remappr/host_link.h>
+#include <remappr/hid_report.h>
+#include <remappr/node_election.h>
+#include <zephyr/ztest.h>
+
+/* Test-only seam in host_link.c: clears the registry + active/observer state. */
+extern void remappr_host_link_reset_for_test(void);
+
+/* One recorder per mock transport. Function pointers carry no context, so each
+ * mock index gets its own set of trampolines (DEFINE_MOCK) over rec[i]. */
+struct mock_rec {
+	bool ready;
+	uint8_t modifiers;
+	uint8_t bitmap[REMAPPR_KBD_BITMAP_BYTES];
+	int submit_count;
+	int last_consumer; /* -1 = never called */
+	int last_sysctrl;  /* -1 = never called */
+};
+
+static struct mock_rec rec[3];
+
+#define DEFINE_MOCK(i)                                                          \
+	static bool mock##i##_ready(void) { return rec[i].ready; }              \
+	static void mock##i##_set_key(uint8_t u, bool p)                        \
+	{                                                                      \
+		if (u == 0U || u > REMAPPR_KBD_USAGE_MAX) {                     \
+			return;                                                \
+		}                                                              \
+		if (p) {                                                       \
+			rec[i].bitmap[u >> 3] |= (uint8_t)(1U << (u & 0x7U));   \
+		} else {                                                       \
+			rec[i].bitmap[u >> 3] &= (uint8_t)~(1U << (u & 0x7U));  \
+		}                                                              \
+	}                                                                      \
+	static void mock##i##_set_modifiers(uint8_t m) { rec[i].modifiers = m; }\
+	static int mock##i##_submit(void)                                      \
+	{                                                                      \
+		rec[i].submit_count++;                                         \
+		return 0;                                                      \
+	}                                                                      \
+	/* consumer/sysctrl are optional ops — a sink may leave them NULL, so the \
+	 * generated stub can be unreferenced. */                              \
+	static __maybe_unused int mock##i##_consumer(uint16_t u)               \
+	{                                                                      \
+		rec[i].last_consumer = (int)u;                                 \
+		return 0;                                                      \
+	}                                                                      \
+	static __maybe_unused int mock##i##_sysctrl(uint16_t u)                \
+	{                                                                      \
+		rec[i].last_sysctrl = (int)u;                                  \
+		return 0;                                                      \
+	}
+
+DEFINE_MOCK(0)
+DEFINE_MOCK(1)
+DEFINE_MOCK(2)
+
+/* Mirror the real builtins' shapes: USB has consumer+sysctrl, radio has consumer
+ * only, BLE has neither (so the arbiter must skip a NULL op, not crash). */
+static const struct remappr_hid_sink sink_usb = {
+	.name = "USB", .priority = REMAPPR_XPORT_USB,
+	.ready = mock0_ready, .set_key = mock0_set_key,
+	.set_modifiers = mock0_set_modifiers, .submit = mock0_submit,
+	.consumer = mock0_consumer, .sysctrl = mock0_sysctrl,
+};
+static const struct remappr_hid_sink sink_radio = {
+	.name = "2.4 GHz dongle", .priority = REMAPPR_XPORT_DONGLE,
+	.ready = mock1_ready, .set_key = mock1_set_key,
+	.set_modifiers = mock1_set_modifiers, .submit = mock1_submit,
+	.consumer = mock1_consumer, .sysctrl = NULL,
+};
+static const struct remappr_hid_sink sink_ble = {
+	.name = "BLE", .priority = REMAPPR_XPORT_BLE,
+	.ready = mock2_ready, .set_key = mock2_set_key,
+	.set_modifiers = mock2_set_modifiers, .submit = mock2_submit,
+	.consumer = NULL, .sysctrl = NULL,
+};
+
+static void register_all(void)
+{
+	zassert_ok(remappr_host_link_register(&sink_usb));
+	zassert_ok(remappr_host_link_register(&sink_radio));
+	zassert_ok(remappr_host_link_register(&sink_ble));
+}
+
+static bool bit_set(const uint8_t *bitmap, uint8_t usage)
+{
+	return (bitmap[usage >> 3] & (1U << (usage & 0x7U))) != 0U;
+}
+
+static void before(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	memset(rec, 0, sizeof(rec));
+	for (int i = 0; i < 3; i++) {
+		rec[i].last_consumer = -1;
+		rec[i].last_sysctrl = -1;
+	}
+	remappr_host_link_reset_for_test();
+}
+
+ZTEST_SUITE(host_link, NULL, NULL, before, NULL, NULL);
+
+/* USB(3) > dongle(2) > BLE(1): with all three ready the report goes to USB. */
+ZTEST(host_link, test_pick_highest_priority)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = rec[1].ready = rec[2].ready = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	(void)remappr_host_link_submit(&s);
+
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb);
+	zassert_equal(rec[0].submit_count, 1);
+	zassert_true(bit_set(rec[0].bitmap, 0x04));
+	zassert_equal(rec[1].submit_count, 0, "radio must not be driven");
+	zassert_equal(rec[2].submit_count, 0, "BLE must not be driven");
+}
+
+/* Losing the top link releases every key on it before driving the next. */
+ZTEST(host_link, test_switch_releases_outgoing_link)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	remappr_kbd_set_modifiers(&s, 0x02);
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	rec[0].ready = true; /* USB up */
+	(void)remappr_host_link_submit(&s);
+	zassert_true(bit_set(rec[0].bitmap, 0x04));
+
+	rec[0].ready = false; /* USB drops */
+	rec[1].ready = true;  /* dongle up */
+	(void)remappr_host_link_submit(&s);
+
+	/* USB was scrubbed: modifiers cleared, key released, extra submit. */
+	zassert_equal(rec[0].modifiers, 0, "modifiers not released on old link");
+	zassert_false(bit_set(rec[0].bitmap, 0x04), "key stranded on old link");
+	zassert_equal(rec[0].submit_count, 2);
+	/* Report now on the dongle. */
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
+	zassert_equal(rec[1].modifiers, 0x02);
+	zassert_true(bit_set(rec[1].bitmap, 0x04));
+}
+
+/* The settled modifiers + bitmap fan out verbatim to the active sink. */
+ZTEST(host_link, test_fanout_matches_state)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	remappr_kbd_set_modifiers(&s, 0x02);
+	remappr_kbd_set_key(&s, 0x04, true);
+	remappr_kbd_set_key(&s, 0x1D, true);
+
+	(void)remappr_host_link_submit(&s);
+
+	zassert_equal(rec[0].modifiers, 0x02);
+	zassert_true(bit_set(rec[0].bitmap, 0x04));
+	zassert_true(bit_set(rec[0].bitmap, 0x1D));
+	zassert_false(bit_set(rec[0].bitmap, 0x05), "unset key must stay clear");
+}
+
+/* Media keys follow the active link, and a sink with no consumer op is skipped. */
+ZTEST(host_link, test_consumer_follows_active_link)
+{
+	register_all();
+
+	/* Only BLE ready — it has no consumer op, so this is a silent no-op. */
+	rec[2].ready = true;
+	remappr_host_link_consumer(0xEA);
+	zassert_equal(rec[2].last_consumer, -1, "BLE has no consumer transport");
+
+	/* Dongle up (outranks BLE) — its consumer op receives the usage. */
+	rec[1].ready = true;
+	remappr_host_link_consumer(0xEB);
+	zassert_equal(rec[1].last_consumer, 0xEB);
+
+	/* USB up (outranks all) — routes there instead. */
+	rec[0].ready = true;
+	remappr_host_link_consumer(0xE9);
+	zassert_equal(rec[0].last_consumer, 0xE9);
+}
+
+/* System-control keys route like consumer keys; a NULL sysctrl op is skipped. */
+ZTEST(host_link, test_sysctrl_follows_active_link)
+{
+	register_all();
+
+	/* Dongle up — its sysctrl op is NULL (radio uses a different verb): no-op. */
+	rec[1].ready = true;
+	remappr_host_link_sysctrl(0x82);
+	zassert_equal(rec[1].last_sysctrl, -1, "radio has no u16 sysctrl transport");
+
+	/* USB up (outranks) — sysctrl reaches it. */
+	rec[0].ready = true;
+	remappr_host_link_sysctrl(0x82);
+	zassert_equal(rec[0].last_sysctrl, 0x82);
+}
+
+/* A media/system key held across a link switch is released on the outgoing link
+ * (the §4.1 "release covers all report kinds" contract), not stranded there. */
+ZTEST(host_link, test_held_aux_released_on_switch)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true; /* USB active */
+	(void)remappr_host_link_submit(&s);
+
+	remappr_host_link_consumer(0xE9); /* hold a media key on USB */
+	remappr_host_link_sysctrl(0x82);  /* hold a system key on USB */
+	zassert_equal(rec[0].last_consumer, 0xE9);
+	zassert_equal(rec[0].last_sysctrl, 0x82);
+
+	rec[0].ready = false; /* USB drops */
+	rec[1].ready = true;  /* dongle up */
+	(void)remappr_host_link_submit(&s); /* switch releases held aux on USB */
+
+	zassert_equal(rec[0].last_consumer, 0, "held media key not released on switch");
+	zassert_equal(rec[0].last_sysctrl, 0, "held system key not released on switch");
+	zassert_equal(rec[1].last_consumer, -1, "new link must not receive the old key");
+}
+
+/* An already-released aux key is not released a second time on a later switch. */
+ZTEST(host_link, test_no_spurious_aux_release)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	(void)remappr_host_link_submit(&s);
+
+	remappr_host_link_consumer(0xE9);
+	remappr_host_link_consumer(0);  /* released on USB by the caller */
+	rec[0].last_consumer = 999;     /* sentinel: any further call overwrites it */
+
+	rec[0].ready = false;
+	rec[1].ready = true;
+	(void)remappr_host_link_submit(&s);
+
+	zassert_equal(rec[0].last_consumer, 999, "consumer must not be re-released");
+}
+
+/* With nothing ready the report is dropped: no submit, no active link. */
+ZTEST(host_link, test_no_ready_link_drops_report)
+{
+	struct remappr_kbd_state s = {0};
+	int rc;
+
+	register_all();
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	rc = remappr_host_link_submit(&s);
+
+	zassert_equal(rc, 0);
+	zassert_is_null(remappr_host_link_active());
+	zassert_equal(rec[0].submit_count, 0);
+	zassert_equal(rec[1].submit_count, 0);
+	zassert_equal(rec[2].submit_count, 0);
+}
+
+/* The observer fires on every active-link change, including down to NULL. */
+static const struct remappr_hid_sink *obs_last;
+static int obs_calls;
+static void observer(const struct remappr_hid_sink *active)
+{
+	obs_last = active;
+	obs_calls++;
+}
+
+ZTEST(host_link, test_observer_fires_on_change)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	remappr_host_link_set_observer(observer);
+	obs_last = NULL;
+	obs_calls = 0;
+
+	rec[0].ready = true;
+	(void)remappr_host_link_submit(&s);
+	zassert_equal(obs_calls, 1);
+	zassert_equal_ptr(obs_last, &sink_usb);
+
+	rec[0].ready = false;
+	rec[1].ready = true;
+	(void)remappr_host_link_submit(&s);
+	zassert_equal(obs_calls, 2);
+	zassert_equal_ptr(obs_last, &sink_radio);
+
+	/* Same active link twice in a row must not re-fire. */
+	(void)remappr_host_link_submit(&s);
+	zassert_equal(obs_calls, 2, "observer must fire only on change");
+
+	rec[1].ready = false;
+	(void)remappr_host_link_submit(&s);
+	zassert_equal(obs_calls, 3);
+	zassert_is_null(obs_last);
+}
+
+/* Registration rejects NULL / incomplete sinks and is idempotent per instance. */
+ZTEST(host_link, test_register_validation)
+{
+	static const struct remappr_hid_sink incomplete = {
+		.name = "bad", .priority = 1, .ready = mock0_ready,
+		/* missing set_key/set_modifiers/submit */
+	};
+
+	zassert_equal(remappr_host_link_register(NULL), -EINVAL);
+	zassert_equal(remappr_host_link_register(&incomplete), -EINVAL);
+
+	struct remappr_kbd_state s = {0};
+
+	zassert_ok(remappr_host_link_register(&sink_usb));
+	zassert_ok(remappr_host_link_register(&sink_usb)); /* idempotent */
+
+	rec[0].ready = true;
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb);
+}
+
+/* The registry is bounded and reports -ENOMEM rather than overflowing. */
+ZTEST(host_link, test_registry_capacity)
+{
+	/* Distinct valid instances beyond the 4-slot registry. */
+	static const struct remappr_hid_sink extra[5] = {
+		[0 ... 4] = { .name = "x", .priority = 1, .ready = mock0_ready,
+			      .set_key = mock0_set_key,
+			      .set_modifiers = mock0_set_modifiers,
+			      .submit = mock0_submit },
+	};
+	int accepted = 0;
+
+	for (int i = 0; i < 5; i++) {
+		if (remappr_host_link_register(&extra[i]) == 0) {
+			accepted++;
+		}
+	}
+	zassert_equal(accepted, 4, "registry should accept exactly its capacity");
+	zassert_equal(remappr_host_link_register(&sink_usb), -ENOMEM);
+}
