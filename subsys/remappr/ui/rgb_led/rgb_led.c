@@ -105,6 +105,22 @@ static void rgb_render_work(struct k_work *w)
 
 	ARG_UNUSED(w);
 
+	/* The led-strip device can finish init AFTER the first probe (e.g. the
+	 * module manager runs remappr_rgb_led_init() before the POST_KERNEL strip
+	 * driver is ready). Re-probe here until it's ready so the strip comes alive
+	 * without depending on a fixed init order. */
+	if (rgb_be != NULL && rgb_count == 0U) {
+		int n = rgb_be->probe();
+
+		if (n > 0) {
+			rgb_count = (n < CONFIG_REMAPPR_RGB_LED_MAX)
+					    ? (uint16_t)n
+					    : CONFIG_REMAPPR_RGB_LED_MAX;
+			LOG_INF("RGB backend %s ready (late), %u LEDs",
+				rgb_be->name, rgb_count);
+		}
+	}
+
 	K_SPINLOCK(&rgb_lock) {
 		km = rgb_keymap;
 		layer = rgb_layer;
