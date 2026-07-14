@@ -1,0 +1,188 @@
+/*
+ * keyboard_node on the Nucleo-U575ZI-Q — STM32U575 satellite node for the P7
+ * node-bus bring-up. This board runs the SAME keyboard_node firmware as the
+ * U5A5 (universal-node goal): it resolves its local input against its keymap and
+ * — once node_bus is wired — forwards the resolved HID upstream over USART to
+ * the U5A5 master, which merges it into the host report.
+ *
+ * The bare Nucleo has no key matrix, so (like the §F onboard_btn bench) the
+ * onboard blue USER button (B1 / PC13) is the one pressable input: a polling
+ * `bench_keys` node trips BENCH_INPUTS -> 8 off-matrix positions, and the button
+ * emits INPUT_KEY_SPACE -> off-matrix position 5.
+ *
+ * Flash: 2 MiB &flash0, 8 KiB sectors. Frozen Remappr map (§19/§22) at half the
+ * U5A5 sizes — KEEP IN SYNC with sysbuild/mcuboot_flashmap/nucleo_u575zi_q.overlay.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h>
+#include <remappr/keymap-tokens.dtsi>
+#include <remappr/behavior-tokens.dtsi>
+
+/ {
+	aliases {
+		/* §G safe-boot / §19 rebind presence: the blue USER button (B1, PC13).
+		 * A raw pin read via the alias, so it still works with the gpio-keys
+		 * child below disabled. */
+		safe-boot = &user_button;
+	};
+
+	/* Keyboard HID interface (§29, IF0): boot 6KRO 8-byte report, IN-only. */
+	hid_kbd: hid_kbd {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard";
+		protocol-code = "keyboard";
+		in-report-size = <8>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* NKRO keyboard interface: 16-byte modifier + bitmap on a separate non-boot
+	 * interface (BIOS parses the 6KRO IF0 without SET_PROTOCOL(Boot)). */
+	hid_nkro: hid_nkro {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard NKRO";
+		in-report-size = <16>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* Consumer-control HID interface (§5.2 media): one 16-bit usage slot. */
+	hid_consumer: hid_consumer {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Consumer";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* System-control HID interface (§5.2 power/sleep/wake): 16-bit usage slot. */
+	hid_sysctrl: hid_sysctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr System Control";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* Control transport (§18/§29): vendor-defined HID (usage page 0xFF00),
+	 * 64 B OUT / 64 B IN, driverless on the host. */
+	hid_ctrl: hid_ctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Control";
+		in-report-size = <64>;
+		in-polling-period-us = <1000>;
+		out-report-size = <64>;
+		out-polling-period-us = <1000>;
+	};
+
+	/* Onboard USER button as the one bench input. Polling (10 ms) rather than
+	 * EXTI to avoid the STM32 shared-EXTI-line issue and debounce the button. */
+	bench_keys: bench_keys {
+		compatible = "gpio-keys";
+		polling-mode;
+		debounce-interval-ms = <10>;
+
+		onboard_usr {
+			gpios = <&gpioc 13 GPIO_ACTIVE_HIGH>;
+			zephyr,code = <INPUT_KEY_SPACE>;
+		};
+	};
+};
+
+/* Keymap: the one onboard button (INPUT_KEY_SPACE off-matrix position 0) maps to
+ * Consumer Volume-Up so this satellite emits a media key. Its resolved consumer
+ * usage is forwarded upstream over the node bus (kb_node_bus_forward_consumer);
+ * the master routes it out the active host link (USB/2.4 GHz/BLE). A stored flash
+ * config overrides this built-in map, so erase config-a/config-b to use it:
+ *   st-flash --serial <sn> erase 0x081d0000 0x10000
+ */
+/ {
+	remappr_keymap: remappr-keymap {
+		compatible = "remappr,keymap";
+		columns = <1>;
+		max-layers = <1>;
+		extra-input-codes = <INPUT_KEY_SPACE>;
+		placement = < KEY() >;
+
+		layer_0 {
+			compatible = "remappr,keymap-layer";
+			index = <0>;
+			actions = < &consumer RC_VOL_UP >;
+		};
+	};
+};
+
+/* Free PC13 from the base (interrupt-driven) gpio-keys button so the polling
+ * bench_keys above is the sole gpio-keys consumer of the pin. */
+&user_button {
+	status = "disabled";
+};
+
+/* ---- Node-bus upstream link to the U5A5 master (P7) ---------------------- *
+ * This satellite reaches its parent over usart2 (Zio USART2 block: PD5 TX /
+ * PD6 RX) at 1 Mbaud. node_bus drives it with the async UART API, so the USART
+ * needs a GPDMA tx+rx channel (GPDMA1 ch0/ch1, request lines usart2 tx27/rx26).
+ * Wire PD5<->PD6 crossover + common GND to the master's downstream usart2. */
+#include <zephyr/dt-bindings/dma/stm32_dma.h>
+
+&gpdma1 {
+	status = "okay";
+};
+
+&usart2 {
+	pinctrl-0 = <&usart2_tx_pd5 &usart2_rx_pd6>;
+	pinctrl-names = "default";
+	current-speed = <1000000>;
+	dmas = <&gpdma1 0 27 STM32_DMA_PERIPH_TX>,
+	       <&gpdma1 1 26 STM32_DMA_PERIPH_RX>;
+	dma-names = "tx", "rx";
+	status = "okay";
+};
+
+/ {
+	nb_up: nb_up {
+		compatible = "remappr,node-bus-port";
+		uart = <&usart2>;
+		direction = "upstream";
+		label = "up";
+		status = "okay";
+	};
+};
+
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+	partitions {
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x10000 DT_SIZE_K(896)>;
+		};
+
+		slot1_partition: partition@f0000 {
+			label = "image-1";
+			reg = <0xf0000 DT_SIZE_K(896)>;
+		};
+
+		config_a_partition: partition@1d0000 {
+			label = "config-a";
+			reg = <0x1d0000 DT_SIZE_K(32)>;
+		};
+
+		config_b_partition: partition@1d8000 {
+			label = "config-b";
+			reg = <0x1d8000 DT_SIZE_K(32)>;
+		};
+
+		coredump_partition: partition@1e0000 {
+			label = "coredump";
+			reg = <0x1e0000 DT_SIZE_K(32)>;
+		};
+
+		storage_partition: partition@1e8000 {
+			label = "storage";
+			reg = <0x1e8000 DT_SIZE_K(96)>;
+		};
+	};
+};

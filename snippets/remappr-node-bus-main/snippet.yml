@@ -1,0 +1,19 @@
+# Remappr node-bus MAIN snippet (P7 universal-node bring-up).
+#
+# Turns a keyboard_node build into the cluster main: it serves a downstream
+# satellite over usart2 and merges the satellite's forwarded HID into its local
+# USB host report. Composes with the board's shield (e.g. remappr_bench14 for the
+# 14-key matrix + RGB), the way remappr-radio-spi does:
+#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-node-bus-main \
+#     -- -Dkeyboard_node_SHIELD=remappr_bench14
+#
+# The satellite side needs no snippet — its board conf/overlay
+# (boards/nucleo_u575zi_q.*) already declare the upstream node-bus port. Hardware
+# only: native_sim has no USART wiring.
+name: remappr-node-bus-main
+append:
+  EXTRA_CONF_FILE: remappr-node-bus-main.conf
+boards:
+  /nucleo_u5a5zj_q.*/:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: boards/nucleo_u5a5zj_q.overlay

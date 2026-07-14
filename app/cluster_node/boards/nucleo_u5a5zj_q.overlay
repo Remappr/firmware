@@ -1,0 +1,73 @@
+/*
+ * cluster_node node-bus ports on the Nucleo-U5A5ZJ-Q (P7 HIL bring-up, §11/§12).
+ *
+ * This is the OWNER'S bench board (the U575ZI-Q overlay is the stock proxy);
+ * both are STM32U5 Nucleo-144, same USART2 PD5/PD6 pinout and the same U5-family
+ * GPDMAMUX request lines, so this ports 1:1. node_bus drives each port with the
+ * async UART API (uart_tx / uart_rx_enable, subsys/remappr/node_bus), which on
+ * STM32 means every node-bus USART needs a GPDMA tx+rx channel — enabling the
+ * USART alone is not enough. Two ports cover every M4 role: a leaf uses the
+ * upstream port, the main uses downstream, a relay both.
+ *
+ * Console stays on lpuart1 (PG7/PG8, ST-Link VCP); usart1 (PA9/PA10) untouched.
+ *
+ * Pins (Nucleo-144 Zio/morpho, verified free on this board's -common.dtsi):
+ *   usart2  TX PD5  RX PD6   (upstream / parent-facing)
+ *   usart3  TX PD8  RX PD9   (downstream / child-facing)
+ * GPDMA1 request lines (STM32U5 fixed GPDMAMUX): usart2 rx 26 / tx 27,
+ * usart3 rx 28 / tx 29. Channels 0..3 are distinct per stream and free in this
+ * standalone cluster_node build (no RGB/SPI contends for GPDMA1 here).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/dma/stm32_dma.h>
+
+&gpdma1 {
+	status = "okay";
+};
+
+/* Upstream node-bus port — faces the parent / main node. */
+&usart2 {
+	pinctrl-0 = <&usart2_tx_pd5 &usart2_rx_pd6>;
+	pinctrl-names = "default";
+	current-speed = <1000000>;
+	dmas = <&gpdma1 0 27 STM32_DMA_PERIPH_TX>,
+	       <&gpdma1 1 26 STM32_DMA_PERIPH_RX>;
+	dma-names = "tx", "rx";
+	status = "okay";
+};
+
+/* Downstream node-bus port — faces children. */
+&usart3 {
+	pinctrl-0 = <&usart3_tx_pd8 &usart3_rx_pd9>;
+	pinctrl-names = "default";
+	current-speed = <1000000>;
+	dmas = <&gpdma1 2 29 STM32_DMA_PERIPH_TX>,
+	       <&gpdma1 3 28 STM32_DMA_PERIPH_RX>;
+	dma-names = "tx", "rx";
+	status = "okay";
+};
+
+/ {
+	/* Downstream (child-facing) port is on usart2 (PD5 TX / PD6 RX) — the
+	 * physical inter-board link is wired on the Zio USART2 block (PD3-PD7).
+	 * As master this is the port that serves the U575 leaf. */
+	nb_dn: nb_dn {
+		compatible = "remappr,node-bus-port";
+		uart = <&usart2>;
+		direction = "downstream";
+		label = "dn";
+		status = "okay";
+	};
+
+	/* Upstream (parent-facing) port on usart3 — a root master has no parent,
+	 * so this stays unwired; kept for symmetry / relay reuse. */
+	nb_up: nb_up {
+		compatible = "remappr,node-bus-port";
+		uart = <&usart3>;
+		direction = "upstream";
+		label = "up";
+		status = "okay";
+	};
+};

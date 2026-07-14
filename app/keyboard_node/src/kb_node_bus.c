@@ -1,0 +1,139 @@
+/*
+ * Remappr keyboard_node — node-bus HID forwarding (P7 universal node).
+ *
+ * The universal firmware runs on every node; a node's role (a static M4 pin for
+ * now — CONFIG_REMAPPR_NODE_BUS_MAIN) decides which half of this compiles:
+ *
+ *   satellite: it has no local host, so its engine's settled keyboard report is
+ *              forwarded UPSTREAM over the node bus as per-key input events (the
+ *              resolved HID usage carried in input_id). The satellite already
+ *              resolved its own keymap, so the wire carries the finished HID —
+ *              the master does NOT re-process it.
+ *   master:    a satellite's forwarded key arrives on the upstream input sink and
+ *              is driven straight onto the shared USB keyboard report, merging
+ *              with the master's own local matrix keys.
+ *
+ * Only the keyboard report is forwarded today; consumer/mouse/joystick kinds and
+ * modifier usages (0xE0..0xE7) are the documented follow-ups.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include "kb_internal.h"
+
+#if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_HID) &&          \
+	defined(CONFIG_REMAPPR_BEHAVIOR)
+
+#include <remappr/node_bus.h>
+#include <remappr/node_proto.h>
+#include <remappr/hid.h>
+#include <remappr/hid_report.h>
+
+LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+
+/* Master: a satellite's resolved key arrives as an input event carrying the HID
+ * usage in input_id. Hand it to the merge (kb_sinks.c) — NOT straight to USB —
+ * so it joins this node's local report in the union that drives whichever host
+ * link is active (USB, else 2.4 GHz dongle, else BLE). No re-processing through
+ * this node's keymap: the satellite already resolved it. */
+static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
+{
+	ARG_UNUSED(user);
+
+	switch (ev->kind) {
+	case REMAPPR_INPUT_KEY:
+		kb_master_apply_remote((uint8_t)ev->input_id, ev->pressed);
+		LOG_INF("remote HID usage 0x%02x %s (node %u)",
+			(uint8_t)ev->input_id, ev->pressed ? "down" : "up",
+			ev->src);
+		break;
+	case REMAPPR_INPUT_CONSUMER:
+		/* Full-state Consumer usage: input_id carries it, 0 on release. */
+		kb_master_apply_remote_consumer(ev->input_id);
+		LOG_INF("remote consumer usage 0x%04x %s (node %u)", ev->input_id,
+			ev->pressed ? "down" : "up", ev->src);
+		break;
+	default:
+		return; /* encoder/pointer kinds -> mouse/joystick follow-up */
+	}
+}
+
+#else /* satellite */
+
+/* Last report forwarded upstream, so only changed keys (edges) go on the wire. */
+static struct remappr_kbd_state kb_fwd_last;
+static uint8_t kb_fwd_seq;
+
+void kb_node_bus_forward(const struct remappr_kbd_state *state)
+{
+	for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
+		bool now = (state->bitmap[usage >> 3] &
+			    (1U << (usage & 0x7))) != 0;
+		bool was = (kb_fwd_last.bitmap[usage >> 3] &
+			    (1U << (usage & 0x7))) != 0;
+
+		if (now == was) {
+			continue;
+		}
+
+		struct remappr_input_event ev = {
+			.kind = REMAPPR_INPUT_KEY,
+			.pressed = now,
+			.seq = kb_fwd_seq++ & 0x7,
+			.input_id = usage,
+		};
+
+		(void)remappr_node_bus_submit_input(&ev);
+		LOG_INF("forward HID usage 0x%02x %s upstream", usage,
+			now ? "down" : "up");
+	}
+
+	kb_fwd_last = *state;
+	/* Modifier usages (0xE0..0xE7) are a follow-up — the bench key is Space. */
+}
+
+/* The satellite's engine resolved a Consumer-page media key (e.g. Volume-Up).
+ * It has no local host, so forward the full-state usage upstream as an
+ * INPUT_CONSUMER event; the master routes it out the active host link. The
+ * consumer callback already fires once per edge (usage on press, 0 on release),
+ * so no diffing is needed — unlike the keyboard bitmap. */
+void kb_node_bus_forward_consumer(uint16_t usage)
+{
+	struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_CONSUMER,
+		.pressed = (usage != 0U),
+		.seq = kb_fwd_seq++ & 0x7,
+		.input_id = usage,
+	};
+
+	(void)remappr_node_bus_submit_input(&ev);
+	LOG_INF("forward consumer usage 0x%04x %s upstream", usage,
+		usage ? "down" : "up");
+}
+
+#endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
+
+int kb_node_bus_start(void)
+{
+	int err = remappr_node_bus_init();
+
+	if (err) {
+		LOG_ERR("node_bus init failed (%d)", err);
+		return err;
+	}
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+	remappr_node_bus_set_input_sink(kb_on_remote_input, NULL);
+	LOG_INF("node_bus master: satellite HID -> host merge armed");
+#else
+	LOG_INF("node_bus satellite: local HID -> upstream forward armed");
+#endif
+	return 0;
+}
+
+#endif /* CONFIG_REMAPPR_NODE_BUS && CONFIG_REMAPPR_HID && CONFIG_REMAPPR_BEHAVIOR */
