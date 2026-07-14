@@ -31,7 +31,7 @@ static const struct remappr_hub_config hub_cfg = {
  * enum remappr_node_role — the test avoids pulling node_election.h). */
 #define ROLE_STANDALONE_MAIN 0x01U
 #define ROLE_CLUSTER_MAIN    0x02U
-#define ROLE_SATELLITE       0x04U
+#define ROLE_FOLLOWER       0x04U
 
 /* One simulated wireless device: its pairing FSM + session. */
 struct sim_dev {
@@ -726,17 +726,17 @@ ZTEST(dongle_hub, test_master_role_tracking)
 	hub_init(&hub);
 
 	/* No bond yet -> no master. */
-	zassert_equal(remappr_hub_master_pipe(&hub), REMAPPR_RP_EINVAL,
+	zassert_equal(remappr_hub_coordinator_pipe(&hub), REMAPPR_RP_EINVAL,
 		      "no master before any node pairs");
-	zassert_true(remappr_dongle_ns_get_master(&hub, rec, sizeof(rec)) < 0,
+	zassert_true(remappr_dongle_ns_get_coordinator(&hub, rec, sizeof(rec)) < 0,
 		     "GET_MASTER fails with no master");
 
-	/* Pair a standalone-main node (the master) and a satellite. The role rides
+	/* Pair a standalone-main node (the master) and a follower. The role rides
 	 * the v3 PAIR_REQ end-to-end into the stored bond. */
 	uint8_t pm = pair_device_full(&hub, &dm, REMAPPR_RADIO_DEV_KEYBOARD, id_m,
 				      ROLE_STANDALONE_MAIN, &bond_m);
 	uint8_t ps = pair_device_full(&hub, &ds, REMAPPR_RADIO_DEV_KEYBOARD, id_s,
-				      ROLE_SATELLITE, NULL);
+				      ROLE_FOLLOWER, NULL);
 
 	zassert_equal(bond_m.node_role, ROLE_STANDALONE_MAIN,
 		      "role rode the PAIR_REQ into the bond");
@@ -748,24 +748,24 @@ ZTEST(dongle_hub, test_master_role_tracking)
 	zassert_true((rec[4] & REMAPPR_DONGLE_NODE_F_MASTER) != 0U,
 		     "master node flags F_MASTER");
 
-	/* The satellite's record: role present, but NOT flagged master. */
+	/* The follower's record: role present, but NOT flagged master. */
 	zassert_equal(remappr_dongle_ns_get_node_info(&hub, ps, rec, sizeof(rec)),
 		      (int)REMAPPR_DONGLE_NS_NODE_REC);
-	zassert_equal(rec[14], ROLE_SATELLITE);
+	zassert_equal(rec[14], ROLE_FOLLOWER);
 	zassert_true((rec[4] & REMAPPR_DONGLE_NODE_F_MASTER) == 0U,
-		     "satellite is not the master");
+		     "follower is not the master");
 
 	/* The dongle resolves the master pipe; GET_MASTER returns its record. */
-	zassert_equal(remappr_hub_master_pipe(&hub), (int)pm);
-	zassert_equal(remappr_dongle_ns_get_master(&hub, rec, sizeof(rec)),
+	zassert_equal(remappr_hub_coordinator_pipe(&hub), (int)pm);
+	zassert_equal(remappr_dongle_ns_get_coordinator(&hub, rec, sizeof(rec)),
 		      (int)REMAPPR_DONGLE_NS_NODE_REC);
 	zassert_equal(rec[3], pm, "GET_MASTER record is the master's pipe");
 
-	/* Live handover: promote the satellite to CLUSTER_MAIN via the setter. A
+	/* Live handover: promote the follower to CLUSTER_MAIN via the setter. A
 	 * CLUSTER_MAIN outranks a STANDALONE_MAIN, so the master moves to it. */
 	zassert_equal(remappr_hub_node_set_role(&hub, ps, ROLE_CLUSTER_MAIN),
 		      REMAPPR_RP_OK);
-	zassert_equal(remappr_hub_master_pipe(&hub), (int)ps,
+	zassert_equal(remappr_hub_coordinator_pipe(&hub), (int)ps,
 		      "CLUSTER_MAIN outranks STANDALONE_MAIN");
 
 	/* The setter rejects a bad/unbonded pipe (pipe 0 is the pairing pipe). */

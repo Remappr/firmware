@@ -42,7 +42,7 @@ static void nb_send_offer(void)
 }
 
 /* A BEACON (ROLE_ANNOUNCE) announces the main and serves as the liveness
- * heartbeat; satellites refresh their failover timer on each one. */
+ * heartbeat; followers refresh their failover timer on each one. */
 static void nb_send_beacon(void)
 {
 	struct remappr_beacon b = {
@@ -112,10 +112,10 @@ static void nb_run_elect_actions(uint32_t act, uint32_t now)
 		   REMAPPR_ELECT_ACT_SYNTHESIZE_RELEASES)) {
 		nb_release_all_ports();
 	}
-	if (act & REMAPPR_ELECT_ACT_BECOME_SATELLITE) {
-		LOG_INF("SATELLITE epoch=%u node=%u",
+	if (act & REMAPPR_ELECT_ACT_BECOME_FOLLOWER) {
+		LOG_INF("FOLLOWER epoch=%u node=%u",
 			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
-		nb_roster_on_become_satellite();
+		nb_roster_on_become_follower();
 	}
 }
 

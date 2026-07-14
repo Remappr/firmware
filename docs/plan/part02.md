@@ -3,7 +3,7 @@
 ### Keyboard Cluster Mode (upstream — unchanged from v1)
 
 ```text
-Satellite node
+Follower node
   → scans local inputs
   → debounces local inputs
   → timestamps physical input event
@@ -22,7 +22,7 @@ Main node
 
 ### Important Design Rule
 
-Satellite nodes send **physical input events**, not final actions.
+Follower nodes send **physical input events**, not final actions.
 
 Good:
 
@@ -45,7 +45,7 @@ The main node owns behavior resolution.
 
 ### Downstream Direction
 
-*v2 change: v1 had no host→satellite path at all — yet LED lock state, layer indicators, RGB
+*v2 change: v1 had no host→follower path at all — yet LED lock state, layer indicators, RGB
 sync, and power coordination all need one. Downstream frames are CONTROL-class packets (§12)
 flooded on the spanning tree; every node applies what is addressed to it and forwards the rest.*
 

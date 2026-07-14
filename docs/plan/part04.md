@@ -386,7 +386,7 @@ Everything is updateable:
     vendor HID        (host → any USB-connected device)
     SPI link          (main MCU → radio MCU, via FW_BEGIN/FW_CHUNK/FW_GET_OFFSET/
                        FW_VERIFY/FW_ABORT bridging, §14)
-    node bus          (main → satellite nodes, CONTROL class, priority 5)
+    node bus          (main → follower nodes, CONTROL class, priority 5)
     dongle bridge     (host → wireless devices via dongle vendor HID)
 ```
 

@@ -220,7 +220,7 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 		 * v3 PAIR_REQ reported a MAIN election bit). No master bonded yet (or
 		 * only v2/legacy nodes that carry no role) → ERR_STATE, distinct from a
 		 * malformed request. */
-		dn = remappr_dongle_ns_get_master(&hub, data, sizeof(data));
+		dn = remappr_dongle_ns_get_coordinator(&hub, data, sizeof(data));
 		if (dn < 0) {
 			host_send_reply(d->ns, d->request_id, 0, cmd, seq,
 					REMAPPR_CTRL_ERR_STATE, NULL, 0);

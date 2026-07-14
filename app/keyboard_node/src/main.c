@@ -420,7 +420,7 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 #endif
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	/* P7 universal node: bring the node-bus link up and arm the role's HID
-	 * forwarding (satellite forwards upstream; master merges satellites in). */
+	 * forwarding (follower forwards upstream; master merges followers in). */
 	(void)kb_node_bus_start();
 #endif
 	return 0;

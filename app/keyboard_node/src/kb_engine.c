@@ -436,7 +436,7 @@ void engine_setup(void)
 
 	/* Register the compiled-in USB/BLE/radio transports with the host-link
 	 * arbiter (engine_report / remappr_host_link_consumer drive it). A no-op on
-	 * a satellite build, which forwards upstream instead of driving a local
+	 * a follower build, which forwards upstream instead of driving a local
 	 * host. */
 	remappr_host_link_register_builtins();
 }

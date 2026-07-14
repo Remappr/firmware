@@ -155,12 +155,12 @@ void nb_service_election(uint32_t now);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ROSTER)
 int  nb_roster_init(void);
 void nb_roster_on_become_main(void);
-void nb_roster_on_become_satellite(void);
+void nb_roster_on_become_follower(void);
 void nb_roster_on_member(uint16_t short_id);
 #else
 static inline int  nb_roster_init(void) { return 0; }
 static inline void nb_roster_on_become_main(void) {}
-static inline void nb_roster_on_become_satellite(void) {}
+static inline void nb_roster_on_become_follower(void) {}
 static inline void nb_roster_on_member(uint16_t short_id)
 {
 	(void)short_id;

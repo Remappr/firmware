@@ -206,7 +206,7 @@ int main(void)
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	/* The designated main seeds the authoritative cluster config (§19); the
-	 * join pipeline replicates it down the line to every satellite. */
+	 * join pipeline replicates it down the line to every follower. */
 	if (IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN)) {
 		uint8_t seed[64];
 		size_t len = seed_config_build(seed, sizeof(seed), 1);

@@ -1,7 +1,7 @@
 /*
  * Seed config blob for the cluster_sim config-replication demo (§19). The
  * designated main loads this authoritative blob at boot; the join pipeline then
- * replicates it hop-by-hop down the line so every satellite converges on the
+ * replicates it hop-by-hop down the line so every follower converges on the
  * same (config_version, crc32). Only built when config-sync is enabled.
  *
  * This stands in for the §21 TypeScript compiler's output: a minimal but
