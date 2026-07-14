@@ -25,6 +25,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/wire_constants.h>
 #include <remappr/config_store.h>
 #include <remappr/profile_slots.h>
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
@@ -163,6 +164,15 @@ enum remappr_control_cmd {
 #endif
 };
 
+#ifdef CONFIG_REMAPPR_CONTROL_AUTH
+/* The §19 auth verbs are also mirrored in wire_constants.h for the pure relay
+ * (dongle_hub) that peeks a handshake without linking the control core — tie
+ * the two so they cannot drift. */
+_Static_assert(REMAPPR_CMD_CONTROL_AUTH_BEGIN == REMAPPR_WIRE_CMD_AUTH_BEGIN &&
+		       REMAPPR_CMD_CONTROL_AUTH_FINISH == REMAPPR_WIRE_CMD_AUTH_FINISH,
+	       "control auth verbs must match wire_constants.h");
+#endif
+
 /** Feature-capability bits reported by GET_CAPABILITIES (append only). These
  *  are control-verb capabilities, distinct from the node-bus HELLO caps
  *  (enum remappr_node_cap). */
@@ -238,8 +248,9 @@ struct remappr_control_err_counters {
  * the control-auth option; only the sealed path is gated by it. */
 
 /* Layer-0 transport demux tag for a universal (UCH-wrapped) frame (§4.1); joins
- * 0xE0 (event) / 0xE1 (sealed) in the byte-0 demux family. */
-#define REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U
+ * 0xE0 (event) / 0xE1 (sealed) in the byte-0 demux family. Value from
+ * wire_constants.h (single source of truth). */
+#define REMAPPR_CONTROL_UNIVERSAL_TAG REMAPPR_WIRE_UNIVERSAL_TAG
 
 /*
  * Transport frame tag (host<->device) marking a SEALED control envelope, so one
@@ -251,16 +262,17 @@ struct remappr_control_err_counters {
  * relay target-rewrite path inspects it to leave §6.3 sealed relay frames
  * untouched even on a no-auth (plaintext-relay-only) node.
  */
-#define REMAPPR_CONTROL_SEALED_TAG 0xE1U
+#define REMAPPR_CONTROL_SEALED_TAG REMAPPR_WIRE_SEALED_TAG
 
-#define REMAPPR_UCH_LEN             8U  /* on-wire size of struct remappr_uch    */
-#define REMAPPR_UCH_VERSION         2U  /* proto-v2 marker; bump on layout change */
-#define REMAPPR_UCH_REQUEST_ID_NONE 0xFFU /* fire-and-forget: device suppresses reply */
+/* UCH layout + flags — aliases of the wire_constants.h single source. */
+#define REMAPPR_UCH_LEN             REMAPPR_WIRE_UCH_LEN
+#define REMAPPR_UCH_VERSION         REMAPPR_WIRE_UCH_VERSION
+#define REMAPPR_UCH_REQUEST_ID_NONE REMAPPR_WIRE_UCH_REQUEST_ID_NONE
 
-#define REMAPPR_UCH_FLAG_RESP       0x01U /* bit0: 1=response, 0=request     */
-#define REMAPPR_UCH_FLAG_EVENT      0x02U /* bit1: unsolicited subscription  */
-#define REMAPPR_UCH_FLAG_FRAG_MORE  0x04U /* bit2: more fragments follow     */
-#define REMAPPR_UCH_FLAG_FRAG_FIRST 0x08U /* bit3: first fragment            */
+#define REMAPPR_UCH_FLAG_RESP       REMAPPR_WIRE_UCH_FLAG_RESP
+#define REMAPPR_UCH_FLAG_EVENT      REMAPPR_WIRE_UCH_FLAG_EVENT
+#define REMAPPR_UCH_FLAG_FRAG_MORE  REMAPPR_WIRE_UCH_FLAG_FRAG_MORE
+#define REMAPPR_UCH_FLAG_FRAG_FIRST REMAPPR_WIRE_UCH_FLAG_FRAG_FIRST
 /* bits4-7 reserved = 0 */
 
 /* GET_LIMITS (§7.4) values on the firmware's fixed 64-byte control transport.
