@@ -177,6 +177,13 @@ new `remappr` compiler target → RMBC blob → firmware. Contract in
 
 ## P7 — HIL-validate + harden the node-to-node (USART/UART) interconnect
 
+> **DONE + SUPERSEDED 2026-07-14.** P7 HIL is HW-proven and merged to main
+> (PR #67 node-bus USART STM32↔STM32 join/sync/input + HID relay; shield
+> PR #66). The remaining hardening work (roster sync, modifier/mouse
+> forwarding, runtime role, failover) is re-scoped and expanded by
+> `docs/universal-node-system-plan.md` — see its phases N4a/N4b/N5. That
+> plan supersedes this section for all node-system architecture.
+
 **End of the roadmap** (owner: bug fixes + improvements first, then test/improve
 node-to-node). The `node_bus` cluster interconnect (`app/cluster_node`,
 `CONFIG_REMAPPR_NODE_BUS`, M4/M5) is a major universal-firmware pillar that has
