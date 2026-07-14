@@ -14,6 +14,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/drivers/gpio.h>
 
 #include <remappr/node_bus.h>
 
@@ -118,6 +119,36 @@ static void on_role_change(uint8_t role, void *user)
 }
 #endif
 
+/* Boot/liveness heartbeat. A cluster_node is otherwise headless — the main role
+ * parks on K_FOREVER and a leaf only blinks its log — so a bench operator has no
+ * at-a-glance "is it alive". A 1 Hz toggle on led0 (role-independent, driven by a
+ * timer so it runs whether main() sleeps or loops) makes boot and liveness
+ * visible. Compiled out on boards/native_sim without a led0 alias. */
+#if DT_NODE_EXISTS(DT_ALIAS(led0))
+static const struct gpio_dt_spec heartbeat_led =
+	GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
+
+static void heartbeat_expiry(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+	(void)gpio_pin_toggle_dt(&heartbeat_led);
+}
+
+K_TIMER_DEFINE(heartbeat_timer, heartbeat_expiry, NULL);
+
+static void heartbeat_start(void)
+{
+	if (!gpio_is_ready_dt(&heartbeat_led) ||
+	    gpio_pin_configure_dt(&heartbeat_led, GPIO_OUTPUT_ACTIVE) != 0) {
+		LOG_WRN("heartbeat led unavailable");
+		return;
+	}
+	k_timer_start(&heartbeat_timer, K_MSEC(500), K_MSEC(500));
+}
+#else
+static void heartbeat_start(void) { }
+#endif
+
 int main(void)
 {
 	int err;
@@ -139,6 +170,9 @@ int main(void)
 		LOG_ERR("node_bus init failed (%d)", err);
 		return err;
 	}
+
+	/* Bus is up — start the visible liveness heartbeat (led0, both roles). */
+	heartbeat_start();
 
 #if IS_ENABLED(CONFIG_REMAPPR_RGB_LED)
 	/* Every node renders RGB locally; the main floods the synced state (§7). */
