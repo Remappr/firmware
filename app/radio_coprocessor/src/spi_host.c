@@ -9,7 +9,9 @@
  *
  *   main -> coprocessor    decode frame -> remappr_radio_* call
  *     SET_MODE_2G4           (already the active personality; logged)
- *     VERSION                reply with our supported range
+ *     VERSION                reply with our supported range + caps
+ *     GET_SHORT_ID           reply SHORT_ID — our assigned short-id (v3)
+ *     GET_ERR_COUNTERS       reply ERR_COUNTERS — the §20 link counters (v3)
  *     SEND_INPUT             inject report into the local link core
  *     SEND_CTRL              dispatch the sealed §6 reply back to the dongle
  *     PAIR_START / _STOP     remappr_radio_pair()
@@ -170,8 +172,11 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 
 	switch (f->type) {
 	case REMAPPR_SPI_LINK_VERSION: {
+		/* caps u16 LE — advertise CAP_READBACK so a v3 main enables the
+		 * read-back verbs; an old main ANDs it away and never issues them. */
 		uint8_t vpl[4] = {REMAPPR_SPI_LINK_VERSION_MIN,
-				  REMAPPR_SPI_LINK_VERSION_MAX, 0, 0};
+				  REMAPPR_SPI_LINK_VERSION_MAX,
+				  REMAPPR_SPI_LINK_CAP_READBACK, 0};
 
 		enqueue(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
 		break;
@@ -227,6 +232,35 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 					      : REMAPPR_SPI_LINK_LINK_LOST,
 			0, NULL, 0);
 		break;
+	case REMAPPR_SPI_LINK_GET_SHORT_ID: {
+		/* v3 read-back: this coprocessor owns the bond, so answer with our
+		 * assigned short-id (0 = unassigned). Payload built inline like the
+		 * VERSION/CREDITS replies — enqueue() carries payload, not a frame. */
+		uint16_t id = remappr_radio_self_short_id();
+		uint8_t pl[2] = {(uint8_t)(id & 0xFFU), (uint8_t)(id >> 8)};
+
+		enqueue(REMAPPR_SPI_LINK_SHORT_ID, 0, pl, sizeof(pl));
+		break;
+	}
+	case REMAPPR_SPI_LINK_GET_ERR_COUNTERS: {
+		/* v3 read-back: the §20 link counters live here on the coprocessor. */
+		uint32_t mic_fail = 0;
+		uint16_t tx_chan_fail = 0;
+		uint16_t resync = 0;
+		uint8_t pl[8];
+
+		(void)remappr_radio_error_counters(&mic_fail, &tx_chan_fail, &resync);
+		pl[0] = (uint8_t)(mic_fail & 0xFFU);
+		pl[1] = (uint8_t)((mic_fail >> 8) & 0xFFU);
+		pl[2] = (uint8_t)((mic_fail >> 16) & 0xFFU);
+		pl[3] = (uint8_t)((mic_fail >> 24) & 0xFFU);
+		pl[4] = (uint8_t)(tx_chan_fail & 0xFFU);
+		pl[5] = (uint8_t)(tx_chan_fail >> 8);
+		pl[6] = (uint8_t)(resync & 0xFFU);
+		pl[7] = (uint8_t)(resync >> 8);
+		enqueue(REMAPPR_SPI_LINK_ERR_COUNTERS, 0, pl, sizeof(pl));
+		break;
+	}
 	case REMAPPR_SPI_LINK_SLEEP:
 	case REMAPPR_SPI_LINK_WAKE:
 	case REMAPPR_SPI_LINK_FW_BEGIN:
