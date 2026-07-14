@@ -1,0 +1,41 @@
+/*
+ * U5A5 keyboard_node MASTER downstream node-bus link (P7 universal node).
+ *
+ * Layers on top of the remappr_bench14 shield (14-key matrix + WS2812 RGB) so
+ * the U5A5 keeps its local keyboard + lighting AND serves a downstream satellite
+ * (the U575ZI-Q) over usart2. The satellite forwards its resolved HID upstream;
+ * the master merges it into the USB host report.
+ *
+ * usart2 = Zio USART2 block (PD5 TX / PD6 RX) at 1 Mbaud, async UART => needs a
+ * GPDMA tx+rx channel. IMPORTANT: the bench14 shield's WS2812 already owns
+ * GPDMA1 ch0+ch1 (spi2), so this link uses ch2+ch3 (usart2 request lines
+ * tx27/rx26) to avoid a channel collision.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/dma/stm32_dma.h>
+
+&gpdma1 {
+	status = "okay";
+};
+
+&usart2 {
+	pinctrl-0 = <&usart2_tx_pd5 &usart2_rx_pd6>;
+	pinctrl-names = "default";
+	current-speed = <1000000>;
+	dmas = <&gpdma1 2 27 STM32_DMA_PERIPH_TX>,
+	       <&gpdma1 3 26 STM32_DMA_PERIPH_RX>;
+	dma-names = "tx", "rx";
+	status = "okay";
+};
+
+/ {
+	nb_dn: nb_dn {
+		compatible = "remappr,node-bus-port";
+		uart = <&usart2>;
+		direction = "downstream";
+		label = "dn";
+		status = "okay";
+	};
+};
