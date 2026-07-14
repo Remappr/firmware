@@ -373,19 +373,33 @@ debugging campaigns' worth) with mechanical cleanups, or a regression
 bisect has four suspects.
 
 **N2 (pure moves, byte-identical wire):**
-- `include/remappr/wire_constants.h` — single home for frozen RUCP
-  tags/UCH/auth verbs/role masks (kills the `dongle_hub.h:295` /
-  `radio_link_spi.c:173` / `spi_host.c:10` copy-paste, `BUILD_ASSERT`s stay
-  as tripwires).
-- One owner-lease FSM `lib/control_session/` — dongle relay guard and node
-  `ctrl_session_owner` become two *instances* of one implementation
-  (defense-in-depth preserved).
-- `lib/link_queue/` — the drop-oldest-input / never-drop-control policy
-  core, adopted by **edge-shipping transports only** (node-bus txqueue, SPI
-  ctrl flow, and the §4.1 arbiter→sink boundary). The radio kbd TX path is
-  **intentionally excluded**: k-repeat full-state shipping is a different
-  semantic (idempotent state, not edges) and is HW-proven; forcing it under
-  one primitive invites regressions for zero deduplication win.
+- **DONE** — `include/remappr/wire_constants.h` — single home for frozen RUCP
+  tags/UCH/auth verbs (killed the `dongle_hub.h` copy-paste that was kept in
+  sync by comments; `control.h`/`dongle_hub.h` alias the one source; a new
+  `static_assert` ties the auth-verb enum to it). Byte-identical, suite 55/55.
+
+Two further extractions were planned here; **investigating the code showed
+both are false duplication and were rejected** (see Appendix A.11/A.12). The
+smell scan read a shared *invariant/policy* as shared *code*; the actual
+implementations are correct, already-factored, transport-appropriate
+mechanisms, and forcing a merge would add a leaky abstraction over HW-proven
+paths for zero real dedup:
+- ~~One owner-lease FSM `lib/control_session/`~~ — **rejected.** The node
+  guard (`lib/control_auth`, session-lifetime, no TTL — the node sees the
+  session close) and the dongle relay guard (`lib/dongle_hub/hub_relay.c`,
+  per-pipe TTL lease — the relay is *blind* to session close, so it must
+  auto-expire) are already pure, native_sim-tested libs. They share the
+  invariant "one owner, only the owner re-handshakes", not the mechanism
+  (lifetime vs TTL, token vs origin, global vs per-pipe). The block check is
+  ~1 line each.
+- ~~`lib/link_queue/`~~ — **rejected as an extraction.** The "drop-oldest-
+  input / never-drop-control" policy shows up as *three different
+  mechanisms*: node_proto `remappr_tx_queue` (a bounded ring buffer,
+  already a reusable lib), SPI `spi_link/flow.c` (per-class **credit**
+  accounting, not a queue), and the radio k-repeat path (idempotent
+  full-state shipping). Only the policy is shared. A future arbiter→sink TX
+  queue (N3 SPI-pacing fix) can **reuse `remappr_tx_queue` directly** — no
+  new lib, no touching the proven credit/k-repeat paths.
 
 **N2b (behavior changes, own PRs, relay HIL recipe as entry AND exit gate):**
 - One FRAG engine: `lib/control_frag` becomes the only splitter/reassembler
@@ -488,7 +502,7 @@ the rollback boundary.
 | **N0** | Land in-flight work — **mostly done 2026-07-14**: p7 node-bus branch merged (PR #67), bench14 shield merged (PR #66). Remaining: confirm #55 (usb-suspend) merged + unplug retest; supersession back-pointers in v2-plan §7 + roadmap P7. (This doc ships on its own branch.) | none | — | none | (already proven) |
 | **N1** | `hid_sink` vtable + host-link arbiter subsystem (**keyboard_node only**; mouse app adopts sinks later — no blast-radius growth in the de-risking phase). Sink contract §4.1, concurrency model + debounce §4.2, priority-map equivalence asserts. | none | — | none | link-switch smoke STM32+DK |
 | **N1.5** | BLE consumer/media on HOGP (report-map change, Service Changed handling). | GATT report map | re-bond may be required; note in app | none | consumer key on *previously-bonded* macOS/Windows host |
-| **N2** | Pure-move consolidation: wire_constants.h, `control_session`, `link_queue` (edge-shipping only). | none (byte-identical, asserted by tests) | — | none | relay bench recipe (regression only) |
+| **N2** | Pure-move consolidation: **wire_constants.h only** — the `control_session` and `link_queue` extractions were investigated and rejected as false duplication (Appendix A.11/A.12). No relay code touched, so no relay gate. | none (byte-identical, asserted by tests) | — | none | full native_sim suite (55/55) |
 | **N2b** | FRAG unification (dongle+node; `ctrl_q` excluded) + relayed-target-rewrite removal (own PR + security review). | none | — | none | relay HIL recipe as entry AND exit gate |
 | **N3** | Radio backend parity: `kbd_accum`, **SPI v3 read-back verbs**, SPIS pacing/credit fix (pulled forward), coproc-simulator test fixture. | SPI v3 additive | v3 main + v2 coproc = graceful `-ENOTSUP`; mismatched-flash test | control_cli.py (stats) | split-tier stats read + deliberate skew test |
 | **N4a** | Mode-B completion: modifier/mouse/encoder forwarding (follows `9bcc872` pattern). Ships first — fixes live "satellite Ctrl/Shift lost" defect. | node-bus additive, caps-gated | old peer: usages absent, as today | protocol.ts | satellite modifiers/mouse on P7 bench |
@@ -675,3 +689,38 @@ per-knob overrides covers the imaginable cases.
 where cluster-wide overrides provably can't express the split.
 **Then build:** per-node override records in TBL_CLUSTER referencing the
 shared constraint table; COMMIT validates pairwise link agreements only.
+
+### A.11 Unified owner-lease FSM (`lib/control_session/`)
+*Planned in §7 as an N2 pure move; investigated 2026-07-14 and rejected.*
+**What:** merge the node control-session owner guard and the dongle relay
+owner guard into one FSM.
+**Why not (rejected, not deferred):** they are already two pure,
+native_sim-tested lib functions implementing one *invariant* via two
+*mechanisms* their vantage points require. The node
+(`remappr_ctrl_owner_guard_blocks`, `lib/control_auth`) is session-lifetime
+scoped with no TTL — it observes the real session open/close. The dongle
+(`remappr_hub_relay_handshake_blocks`, `lib/dongle_hub/hub_relay.c`) is a
+per-pipe TTL lease — the relay is *blind* to session close and must
+auto-expire. A shared FSM would parameterize over {lifetime vs TTL, token
+vs origin, global vs per-pipe} — a leaky abstraction over two HW-proven
+paths for zero dedup (the block check is ~1 line each).
+**Trigger that would revive it:** a third owner vantage point appears that
+genuinely matches one of the existing two's mechanism.
+
+### A.12 Unified `lib/link_queue/` reliability primitive
+*Planned in §7 as an N2 pure move; investigated 2026-07-14 and rejected as an
+extraction.*
+**What:** one queue/policy core for "drop-oldest input, never-drop control",
+adopted by node-bus, SPI, and (later) the arbiter.
+**Why not:** the policy shows up as three *different mechanisms*, each
+correct for its transport — node_proto `remappr_tx_queue` (bounded ring
+buffer, drop-oldest), SPI `spi_link/flow.c` (per-class **credit**
+accounting, not a queue at all), radio k-repeat (idempotent full-state
+shipping). Only the policy principle is shared. Forcing SPI/radio onto a
+ring buffer is a behavior change to HW-proven code, not a pure move.
+**The real answer:** `remappr_tx_queue` *is* the reusable queue already. A
+future consumer that needs a ring buffer (the arbiter→sink TX queue for the
+N3 SPI-pacing fix) reuses it directly — no new lib, no touching credit/
+k-repeat.
+**Trigger:** two+ transports that genuinely want the *same* ring-buffer
+mechanism (not just the same policy).
