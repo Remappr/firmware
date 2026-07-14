@@ -13,8 +13,8 @@
  *              is driven straight onto the shared USB keyboard report, merging
  *              with the master's own local matrix keys.
  *
- * Only the keyboard report is forwarded today; consumer/mouse/joystick kinds and
- * modifier usages (0xE0..0xE7) are the documented follow-ups.
+ * Keyboard usages, modifiers (0xE0..0xE7), and consumer/media keys are forwarded
+ * today; mouse/pointer and encoder kinds are the documented follow-ups.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -93,8 +93,34 @@ void kb_node_bus_forward(const struct remappr_kbd_state *state)
 			now ? "down" : "up");
 	}
 
+	/* Modifiers (0xE0..0xE7) live in a separate byte, above the bitmap range,
+	 * so the key loop above never sees them. Diff the modifier byte bit-for-bit
+	 * and forward each changed bit as an ordinary INPUT_KEY usage (0xE0+bit);
+	 * the master folds it back onto its modifier byte with
+	 * remappr_kbd_set_modifier_key. Same wire kind, same edge-diff discipline as
+	 * the key bitmap — an old master simply drops these usages (as today). */
+	uint8_t mod_changed = state->modifiers ^ kb_fwd_last.modifiers;
+
+	for (uint8_t bit = 0U; bit < 8U; bit++) {
+		if ((mod_changed & (1U << bit)) == 0U) {
+			continue;
+		}
+
+		bool now = (state->modifiers & (1U << bit)) != 0U;
+		uint8_t usage = (uint8_t)(REMAPPR_KBD_MODIFIER_USAGE_MIN + bit);
+		struct remappr_input_event ev = {
+			.kind = REMAPPR_INPUT_KEY,
+			.pressed = now,
+			.seq = kb_fwd_seq++ & 0x7,
+			.input_id = usage,
+		};
+
+		(void)remappr_node_bus_submit_input(&ev);
+		LOG_INF("forward modifier usage 0x%02x %s upstream", usage,
+			now ? "down" : "up");
+	}
+
 	kb_fwd_last = *state;
-	/* Modifier usages (0xE0..0xE7) are a follow-up — the bench key is Space. */
 }
 
 /* The satellite's engine resolved a Consumer-page media key (e.g. Volume-Up).

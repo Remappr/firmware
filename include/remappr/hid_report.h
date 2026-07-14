@@ -22,6 +22,12 @@ extern "C" {
 
 /** Highest HID keyboard/keypad usage carried in the NKRO bitmap (0x00..0x77). */
 #define REMAPPR_KBD_USAGE_MAX    0x77U
+/** HID modifier keys occupy usages 0xE0..0xE7; usage 0xE0+n is modifier-byte
+ *  bit n (LeftCtrl..RightGUI) per the HID Usage Tables. They live above the
+ *  bitmap range, so they ride the wire as ordinary usages and fold into the
+ *  modifier byte via remappr_kbd_set_modifier_key. */
+#define REMAPPR_KBD_MODIFIER_USAGE_MIN 0xE0U
+#define REMAPPR_KBD_MODIFIER_USAGE_MAX 0xE7U
 /** NKRO bitmap size: usages 0..0x77 = 120 bits = 15 bytes. */
 #define REMAPPR_KBD_BITMAP_BYTES 15U
 /** Boot keyboard report: [modifiers][reserved][6 usages]. */
@@ -52,6 +58,19 @@ void remappr_kbd_set_key(struct remappr_kbd_state *state, uint8_t usage,
 /** Set the modifier bitmap (HID_KBD_MODIFIER_*). */
 void remappr_kbd_set_modifiers(struct remappr_kbd_state *state,
 			       uint8_t modifiers);
+
+/**
+ * Apply a single modifier *usage* (0xE0..0xE7) to the modifier byte: usage
+ * 0xE0+n sets or clears modifier bit n. Lets a caller drive modifiers through
+ * the same per-usage interface as keys — e.g. a satellite forwarding held
+ * modifiers upstream as ordinary INPUT_KEY usages over the node bus.
+ *
+ * @return true if @p usage was a modifier usage and was applied; false if it is
+ *         outside 0xE0..0xE7, in which case the caller should fall back to
+ *         remappr_kbd_set_key for ordinary keys.
+ */
+bool remappr_kbd_set_modifier_key(struct remappr_kbd_state *state,
+				  uint8_t usage, bool pressed);
 
 /**
  * Serialize the boot 6KRO report into @p out (>= REMAPPR_KBD_BOOT_LEN bytes).
