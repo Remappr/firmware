@@ -471,6 +471,18 @@ standing rule made visible). Mixed-version behavior stated for every
 wire-touching phase. Rule: a wire capability and its consumer land in the
 same PR as the HIL-gated glue, gated on a caps bit that reverts clean.
 
+**Commit discipline (normative):** every phase is committed before the next
+begins — no phase starts on top of another's uncommitted working tree.
+Concretely: each phase gets its own branch off `main` (`feat/nX-<slug>`);
+within a phase, commit at each green checkpoint (twister passing) rather
+than one monolithic end-commit, so a failed HIL gate reverts to the last
+green state, not to zero. A phase merges to `main` only after its HIL gate
+(where it has one); the next phase branches from the updated `main`. A
+phase that splits (N4a/b/c) commits and — where independently shippable —
+merges each sub-phase separately. This keeps the "no phase half-lands wire
+semantics" rollback guarantee (§12) mechanically true: the git history is
+the rollback boundary.
+
 | Phase | Content | Wire | Mixed-version | Mirrors | HIL gate |
 |---|---|---|---|---|---|
 | **N0** | Land in-flight work — **mostly done 2026-07-14**: p7 node-bus branch merged (PR #67), bench14 shield merged (PR #66). Remaining: confirm #55 (usb-suspend) merged + unplug retest; supersession back-pointers in v2-plan §7 + roadmap P7. (This doc ships on its own branch.) | none | — | none | (already proven) |
