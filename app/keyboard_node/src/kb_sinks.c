@@ -430,12 +430,12 @@ void engine_register_sinks(void)
 #if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
 #include <remappr/hid_report.h> /* remappr_kbd_set_key on the remote union */
 
-/* Satellite-forwarded keys accumulate here and are OR-merged into every report,
+/* Follower-forwarded keys accumulate here and are OR-merged into every report,
  * so an aggregated node's keys ride whatever host link is active (USB, else the
  * 2.4 GHz dongle, else BLE) — NOT a hardwired USB submit. kb_local_state caches
  * this node's own last report so a remote-only change can re-drive the active
  * link. The recursive mutex serializes engine_report (engine thread) against
- * kb_master_apply_remote (node_bus RX thread). */
+ * kb_coordinator_apply_remote (node_bus RX thread). */
 static struct remappr_kbd_state kb_remote_state;
 static struct remappr_kbd_state kb_local_state;
 K_MUTEX_DEFINE(kb_report_lock);
@@ -448,7 +448,7 @@ static void kb_sinks_remote_merge(struct remappr_kbd_state *dst)
 	}
 }
 
-void kb_master_apply_remote(uint8_t usage, bool pressed)
+void kb_coordinator_apply_remote(uint8_t usage, bool pressed)
 {
 	k_mutex_lock(&kb_report_lock, K_FOREVER);
 	/* A forwarded 0xE0..0xE7 usage is a modifier — fold it into the modifier
@@ -460,10 +460,10 @@ void kb_master_apply_remote(uint8_t usage, bool pressed)
 	k_mutex_unlock(&kb_report_lock);
 }
 
-/* A satellite forwarded a Consumer-page media key. It rides its own consumer
+/* A follower forwarded a Consumer-page media key. It rides its own consumer
  * transport (not the keyboard report), so route it straight out the active host
  * link — no report union / re-drive needed. */
-void kb_master_apply_remote_consumer(uint16_t usage)
+void kb_coordinator_apply_remote_consumer(uint16_t usage)
 {
 	remappr_host_link_consumer(usage);
 }
@@ -475,15 +475,15 @@ void kb_master_apply_remote_consumer(uint16_t usage)
 void engine_report(void *user, const struct remappr_kbd_state *state)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS) && !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-	/* Satellite: no local host — forward the resolved report UPSTREAM to the
+	/* Follower: no local host — forward the resolved report UPSTREAM to the
 	 * master over node_bus instead of driving a local USB/BLE/radio link. */
 	ARG_UNUSED(user);
 	kb_node_bus_forward(state);
 #elif defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-	/* Master: aggregate this node's local report with every satellite's
-	 * forwarded keys and hand the union to the arbiter, so a wired satellite's
+	/* Master: aggregate this node's local report with every follower's
+	 * forwarded keys and hand the union to the arbiter, so a wired follower's
 	 * keys fall back to radio/BLE with ours when USB goes away. The recursive
-	 * report lock serializes this against kb_master_apply_remote (RX thread). */
+	 * report lock serializes this against kb_coordinator_apply_remote (RX thread). */
 	struct remappr_kbd_state merged = *state;
 
 	ARG_UNUSED(user);
@@ -496,7 +496,7 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 	/* Standalone: drive the settled report straight onto the active link. */
 	ARG_UNUSED(user);
 	(void)remappr_host_link_submit(state);
-#endif /* satellite forward vs master merge vs standalone */
+#endif /* follower forward vs master merge vs standalone */
 }
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -521,7 +521,7 @@ void adapter_route(void *user,
 		/* Media key: 16-bit usage on press, 0 (release) on the release edge. */
 		uint16_t usage = desc->pressed ? desc->u.consumer.usage : 0U;
 #if defined(CONFIG_REMAPPR_NODE_BUS) && !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-		/* Satellite: no local host — forward upstream to the master. */
+		/* Follower: no local host — forward upstream to the master. */
 		kb_node_bus_forward_consumer(usage);
 #else
 		/* Master / standalone: out the one active host link (USB/2.4G/BLE). */

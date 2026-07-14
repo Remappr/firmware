@@ -75,7 +75,7 @@ config REMAPPR_NODE_BUS_ELECTION
 	  Replace the static MAIN role pin with the scored election FSM
 	  (lib/node_proto election.c). The node campaigns once a link is stable,
 	  exchanges ELECTION_OFFER / BEACON (ROLE_ANNOUNCE), and the elected main
-	  consumes input locally while satellites forward upstream. Beacons double
+	  consumes input locally while followers forward upstream. Beacons double
 	  as the liveness heartbeat and propagate hop-by-hop via the normal flood
 	  path. Default off: builds keep the static CONFIG_REMAPPR_NODE_BUS_MAIN
 	  input role and the existing on-wire behavior is unchanged.

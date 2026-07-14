@@ -297,13 +297,13 @@ static void handle_event(const struct evt *e)
 		return;
 	}
 	case EVT_SET_ROLE: {
-		/* §5 live role: the election bit replaces the MAIN/SATELLITE
+		/* §5 live role: the election bit replaces the MAIN/FOLLOWER
 		 * position while the seeded output bits (USB/RADIO/ROUTER) are
 		 * preserved — the election says WHERE this node stands, not what
 		 * it outputs. Queues a REPORT_ROLE uplink for the next slot. */
 		uint8_t position = (uint8_t)(REMAPPR_ROLE_STANDALONE_MAIN |
 					     REMAPPR_ROLE_CLUSTER_MAIN |
-					     REMAPPR_ROLE_SATELLITE);
+					     REMAPPR_ROLE_FOLLOWER);
 		uint8_t outputs = link.cfg.node_role & (uint8_t)~position;
 
 		remappr_link_set_role(&link, outputs | (e->u.system & position));

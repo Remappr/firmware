@@ -334,7 +334,7 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 #define REMAPPR_NODE_ROLE_MASTER_MASK 0x03U
 
 /** True when @p node_role marks the node as a cluster/standalone MAIN (master). */
-static inline bool remappr_node_role_is_master(uint8_t node_role)
+static inline bool remappr_node_role_is_coordinator(uint8_t node_role)
 {
 	return (node_role & REMAPPR_NODE_ROLE_MASTER_MASK) != 0U;
 }
@@ -375,7 +375,7 @@ int remappr_hub_node_set_role(struct remappr_hub *hub, uint8_t pipe,
  *  bit, §5), preferring a CLUSTER_MAIN over a STANDALONE_MAIN. @return the pipe
  *  (1..7), or REMAPPR_RP_EINVAL when no bonded node reports a MAIN role (e.g.
  *  only v2/legacy nodes, which never carry a role). */
-int remappr_hub_master_pipe(const struct remappr_hub *hub);
+int remappr_hub_coordinator_pipe(const struct remappr_hub *hub);
 
 /**
  * Seal @p frame (a verbatim RUCP 0xE2 frame, <= REMAPPR_RADIO_CTRL_MAX bytes)
@@ -492,11 +492,11 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
 
 /**
  * Encode a DONGLE-namespace GET_MASTER reply (§5.9 verb 0x06) into @p resp: the
- * one LIST_NODES record of the current master node (remappr_hub_master_pipe).
+ * one LIST_NODES record of the current master node (remappr_hub_coordinator_pipe).
  * @return bytes written (REMAPPR_DONGLE_NS_NODE_REC), or REMAPPR_RP_EINVAL when no
  * bonded node reports a MAIN role / @p resp_cap too small.
  */
-int remappr_dongle_ns_get_master(const struct remappr_hub *hub, uint8_t *resp,
+int remappr_dongle_ns_get_coordinator(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap);
 
 /** §5.9 GET_LINK_STATS (verb 0x08) reply header: {u8 version(=1), u8 map_count,

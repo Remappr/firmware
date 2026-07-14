@@ -43,7 +43,7 @@ static void *nb_role_cb_user;
 static uint8_t nb_roster_self_role(bool is_main)
 {
 	return is_main ? (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN
-		       : (uint8_t)REMAPPR_ROLE_SATELLITE;
+		       : (uint8_t)REMAPPR_ROLE_FOLLOWER;
 }
 
 static void nb_roster_notify(uint8_t role)
@@ -99,7 +99,7 @@ void nb_roster_on_become_main(void)
 	nb_roster_notify(role);
 }
 
-void nb_roster_on_become_satellite(void)
+void nb_roster_on_become_follower(void)
 {
 	/* The table stays as-is until the new main's snapshot lands. */
 	nb_roster_notify(nb_roster_self_role(false));
@@ -113,7 +113,7 @@ void nb_roster_on_member(uint16_t short_id)
 		return;
 	}
 	K_SPINLOCK(&nb_roster_lock) {
-		/* A member we mint an id for is a satellite until it says
+		/* A member we mint an id for is a follower until it says
 		 * otherwise; make sure we are present too (covers the static
 		 * NB_IS_MAIN build where no election ever fires). */
 		(void)remappr_roster_upsert(&nb_roster, NB_MY_NODE_ID,
@@ -121,7 +121,7 @@ void nb_roster_on_member(uint16_t short_id)
 		nb_roster.main_id = NB_MY_NODE_ID;
 		changed = remappr_roster_upsert(
 			&nb_roster, short_id,
-			(uint8_t)REMAPPR_ROLE_SATELLITE, 0U);
+			(uint8_t)REMAPPR_ROLE_FOLLOWER, 0U);
 	}
 	if (changed) {
 		nb_roster_flood();
@@ -131,7 +131,7 @@ void nb_roster_on_member(uint16_t short_id)
 /* ROSTER_SYNC handler (registered on the downstream control sink): cache the
  * snapshot. The main ignores snapshots — it is the authority (its own flood
  * loops back through the local sink; a stale ex-main's flood is superseded by
- * our next change anyway, and epoch ordering guards the satellites). */
+ * our next change anyway, and epoch ordering guards the followers). */
 static void nb_roster_handle(const struct remappr_ctrl_header *h,
 			     const uint8_t *payload, void *user)
 {

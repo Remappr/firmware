@@ -62,7 +62,7 @@ void remappr_kbd_set_modifiers(struct remappr_kbd_state *state,
 /**
  * Apply a single modifier *usage* (0xE0..0xE7) to the modifier byte: usage
  * 0xE0+n sets or clears modifier bit n. Lets a caller drive modifiers through
- * the same per-usage interface as keys — e.g. a satellite forwarding held
+ * the same per-usage interface as keys — e.g. a follower forwarding held
  * modifiers upstream as ordinary INPUT_KEY usages over the node bus.
  *
  * @return true if @p usage was a modifier usage and was applied; false if it is

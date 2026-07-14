@@ -160,7 +160,7 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 void remappr_link_set_role(struct remappr_link *link, uint8_t role)
 {
 	if (link == NULL || role == 0U) {
-		return; /* IDLE carries no MAIN/SATELLITE bit — nothing to say */
+		return; /* IDLE carries no MAIN/FOLLOWER bit — nothing to say */
 	}
 	if (link->cfg.node_role == role && link->role_pending == 0U) {
 		return; /* idempotent: already reported (or seeded at pair) */
