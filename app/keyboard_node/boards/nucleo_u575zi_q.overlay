@@ -17,6 +17,10 @@
  */
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h>
+#include <remappr/keymap-tokens.dtsi>
+#include <remappr/behavior-tokens.dtsi>
 
 / {
 	aliases {
@@ -81,6 +85,29 @@
 		onboard_usr {
 			gpios = <&gpioc 13 GPIO_ACTIVE_HIGH>;
 			zephyr,code = <INPUT_KEY_SPACE>;
+		};
+	};
+};
+
+/* Keymap: the one onboard button (INPUT_KEY_SPACE off-matrix position 0) maps to
+ * Consumer Volume-Up so this satellite emits a media key. Its resolved consumer
+ * usage is forwarded upstream over the node bus (kb_node_bus_forward_consumer);
+ * the master routes it out the active host link (USB/2.4 GHz/BLE). A stored flash
+ * config overrides this built-in map, so erase config-a/config-b to use it:
+ *   st-flash --serial <sn> erase 0x081d0000 0x10000
+ */
+/ {
+	remappr_keymap: remappr-keymap {
+		compatible = "remappr,keymap";
+		columns = <1>;
+		max-layers = <1>;
+		extra-input-codes = <INPUT_KEY_SPACE>;
+		placement = < KEY() >;
+
+		layer_0 {
+			compatible = "remappr,keymap-layer";
+			index = <0>;
+			actions = < &consumer RC_VOL_UP >;
 		};
 	};
 };

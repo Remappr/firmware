@@ -69,6 +69,16 @@ static void on_lighting(void *user, const struct remappr_lighting_event *ev)
 	emit(&a, true);
 }
 
+static void on_consumer(void *user, uint16_t usage)
+{
+	struct remappr_action a = remappr_action_consumer(usage);
+
+	(void)user;
+	/* The engine emits the usage on press and 0 on release; carry that edge so
+	 * the media key releases (adapter_route forwards 0) instead of latching. */
+	emit(&a, usage != 0U);
+}
+
 void remappr_personality_adapter_init(struct remappr_engine *engine,
 				      enum remappr_personality personality,
 				      remappr_personality_route_cb route,
@@ -82,6 +92,7 @@ void remappr_personality_adapter_init(struct remappr_engine *engine,
 	remappr_engine_set_mouse_cb(engine, on_mouse, NULL);
 	remappr_engine_set_output_cb(engine, on_output, NULL);
 	remappr_engine_set_lighting_cb(engine, on_lighting, NULL);
+	remappr_engine_set_consumer_cb(engine, on_consumer, NULL);
 }
 
 enum remappr_personality remappr_personality_adapter_active(void)
