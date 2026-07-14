@@ -97,6 +97,23 @@ static struct gpio_callback data_ready_cb;
 /* Keyboard state, single-writer like hid/ble (caller thread owns it). */
 static struct remappr_kbd_state kbd_state;
 
+/* ---- v3 read-back (request/reply correlation) -------------------------------
+ * The read-back verbs (GET_SHORT_ID / GET_ERR_COUNTERS) are request->reply: a
+ * caller on the control path issues the verb and blocks until the rx thread
+ * delivers the matching reply into a slot here. readback_lock keeps a single
+ * read-back outstanding; readback_want tells the rx thread which reply opcode to
+ * signal on. The whole path is gated on the negotiated caps bit — a v2
+ * coprocessor never answers, so the getters keep returning their graceful
+ * stubs (0 / -ENOTSUP) exactly as before the verbs existed. */
+#define REMAPPR_RADIO_SPI_READBACK_MS 50
+
+static K_MUTEX_DEFINE(readback_lock);
+static K_SEM_DEFINE(readback_done, 0, 1);
+static atomic_t readback_want;   /* reply opcode the caller awaits, 0 = idle */
+static uint16_t negotiated_caps; /* VERSION caps AND, valid once link_negotiated */
+static uint16_t readback_short_id;
+static struct remappr_spi_link_err_counters readback_errc;
+
 /* Inbound §6 control requests the coprocessor relayed off the radio session (an
  * RX_FRAME carrying a REPORT_CTRL body): staged here for control_poll() to drain
  * via remappr_radio_poll_ctrl(). Mirrors the LOCAL backend's ctrl_rx_q — the
@@ -161,8 +178,11 @@ static int send_locked(uint8_t type, uint8_t flags, const uint8_t *pl, size_t le
 static void send_mode_version(void)
 {
 	const uint8_t mode = REMAPPR_SPI_LINK_MODE_2G4;
+	/* caps u16 LE — advertise CAP_READBACK (fits the low byte). A v2
+	 * coprocessor ignores caps and never sets it, so the AND drops it. */
 	const uint8_t vpl[4] = {REMAPPR_SPI_LINK_VERSION_MIN,
-				REMAPPR_SPI_LINK_VERSION_MAX, 0, 0};
+				REMAPPR_SPI_LINK_VERSION_MAX,
+				REMAPPR_SPI_LINK_CAP_READBACK, 0};
 
 	(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0, &mode, 1);
 	(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
@@ -351,25 +371,82 @@ bool remappr_radio_ready(void)
 	return atomic_get(&link_ready) != 0;
 }
 
+/* Issue a read-back verb and block until the rx thread delivers @p reply_type.
+ * Caller holds readback_lock (serializes read-backs, so the readback_* slot is
+ * read before another request can overwrite it). Returns 0 with the value cached
+ * in the slot, or -ETIMEDOUT. Never call from the rx thread — it would deadlock
+ * the reply it is waiting for. */
+static int readback_wait(uint8_t verb, uint8_t reply_type)
+{
+	int err;
+
+	k_sem_reset(&readback_done);
+	atomic_set(&readback_want, reply_type);
+
+	err = send_locked(verb, 0, NULL, 0);
+	if (err == 0 && k_sem_take(&readback_done,
+				   K_MSEC(REMAPPR_RADIO_SPI_READBACK_MS)) != 0) {
+		err = -ETIMEDOUT;
+	}
+	atomic_set(&readback_want, 0);
+	return err;
+}
+
+/* True once the handshake negotiated a peer that answers the read-back verbs.
+ * negotiated_caps is published before link_negotiated in handle_frame, so an
+ * observer seeing negotiated==1 also sees the matching caps. */
+static bool readback_supported(void)
+{
+	return atomic_get(&link_negotiated) != 0 &&
+	       (negotiated_caps & REMAPPR_SPI_LINK_CAP_READBACK) != 0U;
+}
+
 uint16_t remappr_radio_self_short_id(void)
 {
-	/* Split tier (§14): the coprocessor owns the bond and link identity;
-	 * the current SPI link v2 protocol exposes no verb to read it back, so
-	 * the main MCU cannot learn its own short-id. Report 0 (unassigned).
-	 * If a future link-v2 verb surfaces it, cache + return it here. */
-	return 0U;
+	uint16_t id = 0U;
+
+	/* Split tier (§14): the coprocessor owns the bond and link identity. A v3
+	 * peer answers GET_SHORT_ID; a v2 peer (or no reply) leaves it unassigned,
+	 * exactly as before the read-back verbs existed. */
+	if (!readback_supported()) {
+		return 0U;
+	}
+	k_mutex_lock(&readback_lock, K_FOREVER);
+	if (readback_wait(REMAPPR_SPI_LINK_GET_SHORT_ID,
+			  REMAPPR_SPI_LINK_SHORT_ID) == 0) {
+		id = readback_short_id;
+	}
+	k_mutex_unlock(&readback_lock);
+	return id;
 }
 
 int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
 				 uint16_t *resync)
 {
-	/* Split tier: the link core (and its §20 counters) lives on the radio
-	 * coprocessor; the SPI link v2 protocol has no read-back verb for them
-	 * yet — same gap as self_short_id above. */
-	ARG_UNUSED(mic_fail);
-	ARG_UNUSED(tx_chan_fail);
-	ARG_UNUSED(resync);
-	return -ENOTSUP;
+	int err;
+
+	/* Split tier: the §20 counters live on the coprocessor. Fetch them over
+	 * the v3 read-back verb; against a v2 peer keep the -ENOTSUP the caller
+	 * (kb_control.c) already treats as "radio counters unavailable". */
+	if (!readback_supported()) {
+		return -ENOTSUP;
+	}
+	k_mutex_lock(&readback_lock, K_FOREVER);
+	err = readback_wait(REMAPPR_SPI_LINK_GET_ERR_COUNTERS,
+			    REMAPPR_SPI_LINK_ERR_COUNTERS);
+	if (err == 0) {
+		if (mic_fail != NULL) {
+			*mic_fail = readback_errc.mic_fail;
+		}
+		if (tx_chan_fail != NULL) {
+			*tx_chan_fail = readback_errc.tx_chan_fail;
+		}
+		if (resync != NULL) {
+			*resync = readback_errc.link_resync;
+		}
+	}
+	k_mutex_unlock(&readback_lock);
+	return err;
 }
 
 /* ---- downlink dispatch (coprocessor -> main) --------------------------------- */
@@ -387,21 +464,28 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		struct remappr_spi_link_version local = {
 			.min = REMAPPR_SPI_LINK_VERSION_MIN,
 			.max = REMAPPR_SPI_LINK_VERSION_MAX,
+			.caps = REMAPPR_SPI_LINK_CAP_READBACK,
 		};
 		struct remappr_spi_link_version remote;
+		uint16_t caps = 0;
+		int v;
 
 		if (remappr_spi_link_parse_version(f, &remote) != REMAPPR_SPI_LINK_OK) {
 			return;
 		}
-		if (remappr_spi_link_negotiate(&local, &remote, NULL) < 0) {
+		v = remappr_spi_link_negotiate(&local, &remote, &caps);
+		if (v < 0) {
 			LOG_ERR("SPI link version mismatch (local %u-%u, radio %u-%u) — link held down",
 				local.min, local.max, remote.min, remote.max);
 			atomic_set(&link_negotiated, 0);
 			return;
 		}
+		/* Publish caps before flagging negotiated so a getter observing
+		 * link_negotiated==1 also sees the matching caps (§4.3 read-back). */
+		negotiated_caps = caps;
 		atomic_set(&link_negotiated, 1);
-		LOG_INF("SPI link negotiated v%u",
-			remappr_spi_link_negotiate(&local, &remote, NULL));
+		LOG_INF("SPI link negotiated v%u%s", v,
+			(caps & REMAPPR_SPI_LINK_CAP_READBACK) ? " +readback" : "");
 		break;
 	}
 	case REMAPPR_SPI_LINK_CREDITS: {
@@ -415,6 +499,22 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		k_mutex_unlock(&bus_lock);
 		break;
 	}
+	case REMAPPR_SPI_LINK_SHORT_ID:
+		/* v3 reply to GET_SHORT_ID. Only signal the waiter that asked for it
+		 * (readback_want), so an unsolicited frame can't wake a stale wait. */
+		if (atomic_get(&readback_want) == REMAPPR_SPI_LINK_SHORT_ID &&
+		    remappr_spi_link_parse_short_id(f, &readback_short_id) ==
+			    REMAPPR_SPI_LINK_OK) {
+			k_sem_give(&readback_done);
+		}
+		break;
+	case REMAPPR_SPI_LINK_ERR_COUNTERS:
+		if (atomic_get(&readback_want) == REMAPPR_SPI_LINK_ERR_COUNTERS &&
+		    remappr_spi_link_parse_err_counters(f, &readback_errc) ==
+			    REMAPPR_SPI_LINK_OK) {
+			k_sem_give(&readback_done);
+		}
+		break;
 	case REMAPPR_SPI_LINK_LINK_CONNECTED:
 		atomic_set(&link_ready, 1);
 		LOG_INF("Radio link connected");
@@ -626,6 +726,9 @@ void remappr_radio_spi_test_reset(void)
 	k_msgq_purge(&ctrl_rx_q);
 	atomic_set(&link_ready, 0);
 	atomic_set(&link_negotiated, 0);
+	atomic_set(&readback_want, 0);
+	negotiated_caps = 0;
+	k_sem_reset(&readback_done);
 	tx_seq = 0;
 }
 
