@@ -215,6 +215,50 @@ ZTEST(host_link, test_sysctrl_follows_active_link)
 	zassert_equal(rec[0].last_sysctrl, 0x82);
 }
 
+/* A media/system key held across a link switch is released on the outgoing link
+ * (the §4.1 "release covers all report kinds" contract), not stranded there. */
+ZTEST(host_link, test_held_aux_released_on_switch)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true; /* USB active */
+	(void)remappr_host_link_submit(&s);
+
+	remappr_host_link_consumer(0xE9); /* hold a media key on USB */
+	remappr_host_link_sysctrl(0x82);  /* hold a system key on USB */
+	zassert_equal(rec[0].last_consumer, 0xE9);
+	zassert_equal(rec[0].last_sysctrl, 0x82);
+
+	rec[0].ready = false; /* USB drops */
+	rec[1].ready = true;  /* dongle up */
+	(void)remappr_host_link_submit(&s); /* switch releases held aux on USB */
+
+	zassert_equal(rec[0].last_consumer, 0, "held media key not released on switch");
+	zassert_equal(rec[0].last_sysctrl, 0, "held system key not released on switch");
+	zassert_equal(rec[1].last_consumer, -1, "new link must not receive the old key");
+}
+
+/* An already-released aux key is not released a second time on a later switch. */
+ZTEST(host_link, test_no_spurious_aux_release)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	(void)remappr_host_link_submit(&s);
+
+	remappr_host_link_consumer(0xE9);
+	remappr_host_link_consumer(0);  /* released on USB by the caller */
+	rec[0].last_consumer = 999;     /* sentinel: any further call overwrites it */
+
+	rec[0].ready = false;
+	rec[1].ready = true;
+	(void)remappr_host_link_submit(&s);
+
+	zassert_equal(rec[0].last_consumer, 999, "consumer must not be re-released");
+}
+
 /* With nothing ready the report is dropped: no submit, no active link. */
 ZTEST(host_link, test_no_ready_link_drops_report)
 {

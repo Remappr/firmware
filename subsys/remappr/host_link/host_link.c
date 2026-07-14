@@ -35,6 +35,14 @@ static uint8_t sink_count;
  * path owns switching, exactly as the old engine_report `active` static did. */
 static const struct remappr_hid_sink *active_sink;
 
+/* Held media / system-control key state, so a switch can release it on the link
+ * the host is no longer reading (the keyboard bitmap is replayed on the new link
+ * by submit(); consumer/sysctrl are momentary and are not replayed). aux_link is
+ * the sink the most recent non-zero aux usage was routed to. */
+static const struct remappr_hid_sink *aux_link;
+static uint16_t held_consumer;
+static uint16_t held_sysctrl;
+
 static void (*link_observer)(const struct remappr_hid_sink *active);
 
 int remappr_host_link_register(const struct remappr_hid_sink *sink)
@@ -87,6 +95,26 @@ static void host_link_release(const struct remappr_hid_sink *s)
 	(void)s->submit();
 }
 
+/* Release a held media / system-control key on the link we are leaving so it
+ * cannot stick on a transport the host is no longer reading. @p keep is the
+ * link we are switching to — nothing is released if the held aux key already
+ * lives there. */
+static void host_link_release_aux(const struct remappr_hid_sink *keep)
+{
+	if (aux_link == NULL || aux_link == keep) {
+		return;
+	}
+	if (held_consumer != 0U && aux_link->consumer != NULL) {
+		(void)aux_link->consumer(0);
+	}
+	if (held_sysctrl != 0U && aux_link->sysctrl != NULL) {
+		(void)aux_link->sysctrl(0);
+	}
+	held_consumer = 0U;
+	held_sysctrl = 0U;
+	aux_link = NULL;
+}
+
 int remappr_host_link_submit(const struct remappr_kbd_state *state)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
@@ -94,6 +122,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 
 	if (link != active_sink) {
 		host_link_release(active_sink);
+		host_link_release_aux(link);
 		if (link != NULL) {
 			LOG_INF("Host link -> %s", link->name);
 		}
@@ -123,8 +152,13 @@ void remappr_host_link_consumer(uint16_t usage)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
-	if (link != NULL && link->consumer != NULL) {
-		(void)link->consumer(usage);
+	if (link == NULL || link->consumer == NULL) {
+		return;
+	}
+	(void)link->consumer(usage);
+	held_consumer = usage; /* 0 clears the held state on a release edge */
+	if (usage != 0U) {
+		aux_link = link;
 	}
 }
 
@@ -132,8 +166,13 @@ void remappr_host_link_sysctrl(uint16_t usage)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
-	if (link != NULL && link->sysctrl != NULL) {
-		(void)link->sysctrl(usage);
+	if (link == NULL || link->sysctrl == NULL) {
+		return;
+	}
+	(void)link->sysctrl(usage);
+	held_sysctrl = usage;
+	if (usage != 0U) {
+		aux_link = link;
 	}
 }
 
@@ -156,6 +195,9 @@ void remappr_host_link_reset_for_test(void)
 	}
 	sink_count = 0;
 	active_sink = NULL;
+	aux_link = NULL;
+	held_consumer = 0U;
+	held_sysctrl = 0U;
 	link_observer = NULL;
 }
 #endif

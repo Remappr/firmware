@@ -63,10 +63,14 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state);
  * Route a Consumer-page (media) usage out the one active host link, full-state
  * (0 = release), so a media key follows the same USB -> 2.4 GHz -> BLE
  * arbitration as the keyboard report. No-op on a sink with no consumer transport.
+ * A usage held across a link switch is released on the outgoing link (it is not
+ * replayed on the new one — the next press re-engages it), so it cannot stick on
+ * a transport the host is no longer reading.
  */
 void remappr_host_link_consumer(uint16_t usage);
 
-/** Route a Generic-Desktop system-control usage the same way (0 = release). */
+/** Route a Generic-Desktop system-control usage the same way (0 = release),
+ *  including release-on-switch of a held usage. */
 void remappr_host_link_sysctrl(uint16_t usage);
 
 /** @return the currently active sink, or NULL if none is ready. */
