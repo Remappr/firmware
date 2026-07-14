@@ -241,4 +241,43 @@ ZTEST(hid_report, test_nkro_limited_under_cap_unchanged)
 	zassert_true(BIT_SET(&lim[1], USAGE_C), "C dropped below the cap");
 }
 
+ZTEST(hid_report, test_modifier_key_usage)
+{
+	struct remappr_kbd_state s;
+
+	remappr_kbd_reset(&s);
+
+	/* 0xE0 (LeftCtrl) -> modifier bit 0; 0xE7 (RightGUI) -> bit 7. */
+	zassert_true(remappr_kbd_set_modifier_key(&s, 0xE0, true),
+		     "0xE0 not recognized as a modifier usage");
+	zassert_equal(s.modifiers, 0x01, "LeftCtrl should be bit 0");
+
+	zassert_true(remappr_kbd_set_modifier_key(&s, 0xE7, true));
+	zassert_equal(s.modifiers, 0x81, "RightGUI should be bit 7");
+
+	/* Release clears only that bit. */
+	zassert_true(remappr_kbd_set_modifier_key(&s, 0xE0, false));
+	zassert_equal(s.modifiers, 0x80, "LeftCtrl release should clear bit 0");
+
+	/* Modifier usages never touch the key bitmap. */
+	for (size_t i = 0; i < REMAPPR_KBD_BITMAP_BYTES; i++) {
+		zassert_equal(s.bitmap[i], 0, "modifier leaked into bitmap[%zu]", i);
+	}
+}
+
+ZTEST(hid_report, test_modifier_key_rejects_non_modifier)
+{
+	struct remappr_kbd_state s;
+
+	remappr_kbd_reset(&s);
+	remappr_kbd_set_modifiers(&s, 0x55);
+
+	/* An ordinary key and the boundaries just outside 0xE0..0xE7 are rejected
+	 * and leave the modifier byte untouched (caller falls back to set_key). */
+	zassert_false(remappr_kbd_set_modifier_key(&s, USAGE_A, true));
+	zassert_false(remappr_kbd_set_modifier_key(&s, 0xDF, true));
+	zassert_false(remappr_kbd_set_modifier_key(&s, 0xE8, true));
+	zassert_equal(s.modifiers, 0x55, "non-modifier usage changed modifiers");
+}
+
 ZTEST_SUITE(hid_report, NULL, NULL, NULL, NULL, NULL);

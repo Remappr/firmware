@@ -36,6 +36,24 @@ void remappr_kbd_set_modifiers(struct remappr_kbd_state *state,
 	state->modifiers = modifiers;
 }
 
+bool remappr_kbd_set_modifier_key(struct remappr_kbd_state *state,
+				  uint8_t usage, bool pressed)
+{
+	if (usage < REMAPPR_KBD_MODIFIER_USAGE_MIN ||
+	    usage > REMAPPR_KBD_MODIFIER_USAGE_MAX) {
+		return false;
+	}
+
+	uint8_t mask = (uint8_t)(1U << (usage - REMAPPR_KBD_MODIFIER_USAGE_MIN));
+
+	if (pressed) {
+		state->modifiers |= mask;
+	} else {
+		state->modifiers &= (uint8_t)~mask;
+	}
+	return true;
+}
+
 size_t remappr_kbd_build_boot(const struct remappr_kbd_state *state,
 			      uint8_t *out)
 {
