@@ -424,6 +424,11 @@ void engine_register_sinks(void)
  * live,
  * remappr_ble_ready() = HOGP peer subscribed.
  */
+/* Local host-link routing is compiled out on a satellite: it has no local host
+ * — engine_report forwards its resolved report upstream instead (see the top of
+ * engine_report). Guarding the picker/releaser here keeps -Werror=unused-function
+ * happy on that build. */
+#if !defined(CONFIG_REMAPPR_NODE_BUS) || defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
 enum kb_host_link {
 	KB_LINK_NONE,
 	KB_LINK_USB,
@@ -484,12 +489,19 @@ static void kb_host_link_release(enum kb_host_link link)
 		break;
 	}
 }
+#endif /* local host-link routing (compiled out on a satellite) */
 
 /* Engine output sink: hand the settled keyboard state to the single active
  * host link (see kb_host_link_pick). With no host anywhere the report is
  * dropped — there is nobody to type to. */
 void engine_report(void *user, const struct remappr_kbd_state *state)
 {
+#if defined(CONFIG_REMAPPR_NODE_BUS) && !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+	/* Satellite: no local host — forward the resolved report UPSTREAM to the
+	 * master over node_bus instead of driving a local USB/BLE/radio link. */
+	ARG_UNUSED(user);
+	kb_node_bus_forward(state);
+#else
 	static enum kb_host_link active = KB_LINK_NONE;
 	enum kb_host_link link = kb_host_link_pick();
 	int err = 0;
@@ -546,6 +558,7 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 	if (err && err != -EAGAIN) {
 		LOG_WRN("Report submit failed on active link (%d)", err);
 	}
+#endif /* satellite forward vs local host link */
 }
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
