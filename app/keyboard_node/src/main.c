@@ -418,6 +418,11 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	kb_input_start();
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	/* P7 universal node: bring the node-bus link up and arm the role's HID
+	 * forwarding (satellite forwards upstream; master merges satellites in). */
+	(void)kb_node_bus_start();
+#endif
 	return 0;
 }
 

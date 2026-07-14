@@ -246,6 +246,20 @@ extern struct remappr_engine engine;
 extern struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS];
 void extpower_init(void);
 void engine_report(void *user, const struct remappr_kbd_state *state);
+
+/* ---- Node-bus HID forwarding (P7 universal node; owned by kb_node_bus.c) ----
+ *
+ * A satellite forwards its settled keyboard report UPSTREAM as per-key input
+ * events (resolved HID usage in input_id); engine_report calls kb_node_bus_forward
+ * instead of a local host link. The master registers an upstream input sink that
+ * drives each forwarded key onto the shared USB report. kb_node_bus_start() inits
+ * the bus and arms the role-appropriate half. */
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+int kb_node_bus_start(void);
+#if !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+void kb_node_bus_forward(const struct remappr_kbd_state *state);
+#endif
+#endif
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 void engine_register_sinks(void);
 #endif
