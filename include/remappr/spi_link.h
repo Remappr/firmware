@@ -45,12 +45,24 @@ extern "C" {
  *  control, recovery or versioning; v2 specifies all of it (§14). Bump on any
  *  wire change — the post-reset handshake advertises [min, max] + caps and
  *  negotiates; a mismatch holds the link down (no silent misbehavior, §36). */
-#define REMAPPR_SPI_LINK_PROTO_VERSION 2U
+#define REMAPPR_SPI_LINK_PROTO_VERSION 3U
 
-/** Oldest/newest wire version this build can interoperate with. Kept equal to
- *  PROTO_VERSION until a backward-compatible revision actually ships. */
+/** Oldest/newest wire version this build can interoperate with. v3 adds the
+ *  read-back verbs (GET_SHORT_ID / GET_ERR_COUNTERS) gated on a caps bit, so a
+ *  v3 build still interoperates with a v2 peer: MIN stays 2, the handshake
+ *  negotiates down to 2, and the caps AND leaves read-back unsupported (the main
+ *  keeps its graceful stubs). Mixed flash is routine — the main and coproc are
+ *  flashed separately, so skew is expected (§14, §36). */
 #define REMAPPR_SPI_LINK_VERSION_MIN 2U
-#define REMAPPR_SPI_LINK_VERSION_MAX 2U
+#define REMAPPR_SPI_LINK_VERSION_MAX 3U
+
+/* ---- version capability bits (VERSION.caps, ANDed during negotiation) ----- */
+
+/** The peer answers the v3 read-back verbs (GET_SHORT_ID, GET_ERR_COUNTERS). A
+ *  v2 build never sets it (caps was always 0), so negotiation's AND leaves it
+ *  clear and the main keeps returning the graceful stubs — no version sniffing
+ *  on the read-back path, just the bit. */
+#define REMAPPR_SPI_LINK_CAP_READBACK (1U << 0)
 
 /* ---- frame geometry ------------------------------------------------------- */
 
@@ -121,6 +133,9 @@ enum remappr_spi_link_type {
 	REMAPPR_SPI_LINK_GET_STATUS      = 0x18,
 	REMAPPR_SPI_LINK_UNPAIR          = 0x19, /* forget bond, re-arm pair (P1) */
 	REMAPPR_SPI_LINK_SET_ROLE        = 0x1A, /* payload: §5 election-role u8 */
+	REMAPPR_SPI_LINK_GET_SHORT_ID    = 0x1B, /* v3: read self short-id (reply SHORT_ID) */
+	REMAPPR_SPI_LINK_GET_ERR_COUNTERS = 0x1C, /* v3: read error counters (reply ERR_COUNTERS) */
+	/* 0x1D reserved: GET_LINK_STATS — deferred (§4.3; no node-side data source yet) */
 	REMAPPR_SPI_LINK_FW_BEGIN        = 0x20, /* radio-MCU image bridging, §22 */
 	REMAPPR_SPI_LINK_FW_CHUNK        = 0x21,
 	REMAPPR_SPI_LINK_FW_GET_OFFSET   = 0x22,
@@ -139,6 +154,9 @@ enum remappr_spi_link_type {
 	REMAPPR_SPI_LINK_ERROR           = 0x88, /* payload: err u8 (see _ERR_*) */
 	REMAPPR_SPI_LINK_FW_STATUS       = 0x89,
 	REMAPPR_SPI_LINK_CREDITS         = 0x8A, /* advertise RX credits: input u16, ctrl u16 LE */
+	REMAPPR_SPI_LINK_SHORT_ID        = 0x8B, /* v3 reply to GET_SHORT_ID: short_id u16 LE */
+	REMAPPR_SPI_LINK_ERR_COUNTERS    = 0x8C, /* v3 reply to GET_ERR_COUNTERS: see struct */
+	/* 0x8D reserved: LINK_STATS reply — deferred (§4.3) */
 };
 
 /** True if @p type is a main->radio opcode. */
@@ -209,6 +227,15 @@ struct remappr_spi_link_credits {
 	uint16_t avail[REMAPPR_SPI_LINK_CLASS_COUNT];
 };
 
+/** Radio-link error counters (§20 observability), read back over the v3 link.
+ *  Field-for-field the coproc's live counters; the main maps this onto the
+ *  host-facing control reply. */
+struct remappr_spi_link_err_counters {
+	uint32_t mic_fail;     /* AEAD authentication failures */
+	uint16_t tx_chan_fail; /* TX channel-busy drops */
+	uint16_t link_resync;  /* session resyncs */
+};
+
 /* ---- codec ---------------------------------------------------------------- */
 
 /** CRC-16/CCITT (Kermit) over @p len bytes — exposed for tests / the peer. */
@@ -277,6 +304,26 @@ int remappr_spi_link_encode_credits(uint8_t *out, size_t out_cap, uint8_t seq,
 /** Parse a decoded CREDITS frame's payload into @p c. */
 int remappr_spi_link_parse_credits(const struct remappr_spi_link_frame *f,
 				   struct remappr_spi_link_credits *c);
+
+/* ---- v3 read-back replies (§4.3) ------------------------------------------ */
+
+/** Encode a SHORT_ID reply carrying the coproc's assigned short-id
+ *  (0 = unassigned). */
+int remappr_spi_link_encode_short_id(uint8_t *out, size_t out_cap, uint8_t seq,
+				     uint16_t short_id);
+
+/** Parse a decoded SHORT_ID reply into @p short_id. */
+int remappr_spi_link_parse_short_id(const struct remappr_spi_link_frame *f,
+				    uint16_t *short_id);
+
+/** Encode an ERR_COUNTERS reply carrying @p ec. */
+int remappr_spi_link_encode_err_counters(uint8_t *out, size_t out_cap,
+					 uint8_t seq,
+					 const struct remappr_spi_link_err_counters *ec);
+
+/** Parse a decoded ERR_COUNTERS reply into @p ec. */
+int remappr_spi_link_parse_err_counters(const struct remappr_spi_link_frame *f,
+					struct remappr_spi_link_err_counters *ec);
 
 #ifdef __cplusplus
 }
