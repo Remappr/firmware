@@ -37,10 +37,10 @@ LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
 
 /* Master: a satellite's resolved key arrives as an input event carrying the HID
- * usage in input_id. Drive it straight onto the shared keyboard report — no
- * re-processing through this node's keymap (the satellite already resolved it).
- * It shares the HID bitmap with the local matrix keys, so the two merge; a
- * cross-submit union for simultaneous local+remote holds is a follow-up. */
+ * usage in input_id. Hand it to the merge (kb_sinks.c) — NOT straight to USB —
+ * so it joins this node's local report in the union that drives whichever host
+ * link is active (USB, else 2.4 GHz dongle, else BLE). No re-processing through
+ * this node's keymap: the satellite already resolved it. */
 static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 {
 	ARG_UNUSED(user);
@@ -49,8 +49,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 		return; /* encoder/pointer kinds -> mouse/joystick follow-up */
 	}
 
-	remappr_hid_set_key((uint8_t)ev->input_id, ev->pressed);
-	(void)remappr_hid_submit();
+	kb_master_apply_remote((uint8_t)ev->input_id, ev->pressed);
 	LOG_INF("remote HID usage 0x%02x %s (node %u)", (uint8_t)ev->input_id,
 		ev->pressed ? "down" : "up", ev->src);
 }

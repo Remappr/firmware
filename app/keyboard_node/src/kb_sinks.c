@@ -491,6 +491,36 @@ static void kb_host_link_release(enum kb_host_link link)
 }
 #endif /* local host-link routing (compiled out on a satellite) */
 
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+#include <remappr/hid_report.h> /* remappr_kbd_set_key on the remote union */
+
+/* Satellite-forwarded keys accumulate here and are OR-merged into every report,
+ * so an aggregated node's keys ride whatever host link is active (USB, else the
+ * 2.4 GHz dongle, else BLE) — NOT a hardwired USB submit. kb_local_state caches
+ * this node's own last report so a remote-only change can re-drive the active
+ * link. The recursive mutex serializes engine_report (engine thread) against
+ * kb_master_apply_remote (node_bus RX thread). */
+static struct remappr_kbd_state kb_remote_state;
+static struct remappr_kbd_state kb_local_state;
+K_MUTEX_DEFINE(kb_report_lock);
+
+static void kb_sinks_remote_merge(struct remappr_kbd_state *dst)
+{
+	dst->modifiers |= kb_remote_state.modifiers;
+	for (size_t i = 0; i < sizeof(dst->bitmap); i++) {
+		dst->bitmap[i] |= kb_remote_state.bitmap[i];
+	}
+}
+
+void kb_master_apply_remote(uint8_t usage, bool pressed)
+{
+	k_mutex_lock(&kb_report_lock, K_FOREVER);
+	remappr_kbd_set_key(&kb_remote_state, usage, pressed);
+	engine_report(NULL, &kb_local_state);
+	k_mutex_unlock(&kb_report_lock);
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
+
 /* Engine output sink: hand the settled keyboard state to the single active
  * host link (see kb_host_link_pick). With no host anywhere the report is
  * dropped — there is nobody to type to. */
@@ -505,8 +535,21 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 	static enum kb_host_link active = KB_LINK_NONE;
 	enum kb_host_link link = kb_host_link_pick();
 	int err = 0;
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+	struct remappr_kbd_state merged = *state;
 
 	ARG_UNUSED(user);
+
+	/* Aggregate this node's local report with every satellite's forwarded keys
+	 * and drive the union out the one active link, so a wired satellite's keys
+	 * fall back to radio/BLE with ours when USB goes away. */
+	k_mutex_lock(&kb_report_lock, K_FOREVER);
+	kb_local_state = *state;
+	kb_sinks_remote_merge(&merged);
+	state = &merged;
+#else
+	ARG_UNUSED(user);
+#endif
 
 	if (link != active) {
 		kb_host_link_release(active);
@@ -558,6 +601,9 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 	if (err && err != -EAGAIN) {
 		LOG_WRN("Report submit failed on active link (%d)", err);
 	}
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+	k_mutex_unlock(&kb_report_lock);
+#endif
 #endif /* satellite forward vs local host link */
 }
 

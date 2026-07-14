@@ -256,7 +256,11 @@ void engine_report(void *user, const struct remappr_kbd_state *state);
  * the bus and arms the role-appropriate half. */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 int kb_node_bus_start(void);
-#if !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+/* Merge a satellite-forwarded key into the master report + re-drive the active
+ * host link (owned by kb_sinks.c; called from the node_bus RX thread). */
+void kb_master_apply_remote(uint8_t usage, bool pressed);
+#else
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
 #endif
 #endif
