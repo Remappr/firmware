@@ -45,13 +45,22 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 {
 	ARG_UNUSED(user);
 
-	if (ev->kind != REMAPPR_INPUT_KEY) {
+	switch (ev->kind) {
+	case REMAPPR_INPUT_KEY:
+		kb_master_apply_remote((uint8_t)ev->input_id, ev->pressed);
+		LOG_INF("remote HID usage 0x%02x %s (node %u)",
+			(uint8_t)ev->input_id, ev->pressed ? "down" : "up",
+			ev->src);
+		break;
+	case REMAPPR_INPUT_CONSUMER:
+		/* Full-state Consumer usage: input_id carries it, 0 on release. */
+		kb_master_apply_remote_consumer(ev->input_id);
+		LOG_INF("remote consumer usage 0x%04x %s (node %u)", ev->input_id,
+			ev->pressed ? "down" : "up", ev->src);
+		break;
+	default:
 		return; /* encoder/pointer kinds -> mouse/joystick follow-up */
 	}
-
-	kb_master_apply_remote((uint8_t)ev->input_id, ev->pressed);
-	LOG_INF("remote HID usage 0x%02x %s (node %u)", (uint8_t)ev->input_id,
-		ev->pressed ? "down" : "up", ev->src);
 }
 
 #else /* satellite */
@@ -86,6 +95,25 @@ void kb_node_bus_forward(const struct remappr_kbd_state *state)
 
 	kb_fwd_last = *state;
 	/* Modifier usages (0xE0..0xE7) are a follow-up — the bench key is Space. */
+}
+
+/* The satellite's engine resolved a Consumer-page media key (e.g. Volume-Up).
+ * It has no local host, so forward the full-state usage upstream as an
+ * INPUT_CONSUMER event; the master routes it out the active host link. The
+ * consumer callback already fires once per edge (usage on press, 0 on release),
+ * so no diffing is needed — unlike the keyboard bitmap. */
+void kb_node_bus_forward_consumer(uint16_t usage)
+{
+	struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_CONSUMER,
+		.pressed = (usage != 0U),
+		.seq = kb_fwd_seq++ & 0x7,
+		.input_id = usage,
+	};
+
+	(void)remappr_node_bus_submit_input(&ev);
+	LOG_INF("forward consumer usage 0x%04x %s upstream", usage,
+		usage ? "down" : "up");
 }
 
 #endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */

@@ -260,8 +260,13 @@ int kb_node_bus_start(void);
 /* Merge a satellite-forwarded key into the master report + re-drive the active
  * host link (owned by kb_sinks.c; called from the node_bus RX thread). */
 void kb_master_apply_remote(uint8_t usage, bool pressed);
+/* Route a satellite-forwarded Consumer-page usage (0 = release) out the active
+ * host link (owned by kb_sinks.c; called from the node_bus RX thread). */
+void kb_master_apply_remote_consumer(uint16_t usage);
 #else
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
+/* Forward this satellite's resolved Consumer-page usage (0 = release) upstream. */
+void kb_node_bus_forward_consumer(uint16_t usage);
 #endif
 #endif
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)

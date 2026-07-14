@@ -489,6 +489,32 @@ static void kb_host_link_release(enum kb_host_link link)
 		break;
 	}
 }
+
+/* Route a Consumer-page usage (0 = release) out the ONE active host link, so a
+ * media key follows the same USB -> 2.4 GHz -> BLE arbitration as the keyboard
+ * report instead of a hardwired USB submit. Drives both this node's own consumer
+ * keys (adapter_route) and a satellite's forwarded ones (kb_master_apply_remote_
+ * consumer). BLE has no consumer transport yet, so it is a no-op there. Defined
+ * only for its callers (the §F adapter or a node-bus master) so a plain
+ * direct-sink build does not trip -Werror=unused-function. */
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER) || \
+	defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+static void kb_consumer_route(uint16_t usage)
+{
+	switch (kb_host_link_pick()) {
+	case KB_LINK_USB:
+		(void)remappr_hid_consumer(usage);
+		break;
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	case KB_LINK_RADIO:
+		(void)remappr_radio_input_consumer(usage);
+		break;
+#endif
+	default:
+		break;
+	}
+}
+#endif /* PERSONALITY_ADAPTER || NODE_BUS_MAIN (kb_consumer_route callers) */
 #endif /* local host-link routing (compiled out on a satellite) */
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
@@ -518,6 +544,14 @@ void kb_master_apply_remote(uint8_t usage, bool pressed)
 	remappr_kbd_set_key(&kb_remote_state, usage, pressed);
 	engine_report(NULL, &kb_local_state);
 	k_mutex_unlock(&kb_report_lock);
+}
+
+/* A satellite forwarded a Consumer-page media key. It rides its own consumer
+ * transport (not the keyboard report), so route it straight out the active host
+ * link — no report union / re-drive needed. */
+void kb_master_apply_remote_consumer(uint16_t usage)
+{
+	kb_consumer_route(usage);
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
 
@@ -625,11 +659,18 @@ void adapter_route(void *user,
 	 * a §F consumer key never releases (host auto-repeats) and the trigger verbs
 	 * double-fire on release. */
 	switch (desc->kind) {
-	case REMAPPR_ACT_CONSUMER:
+	case REMAPPR_ACT_CONSUMER: {
 		/* Media key: 16-bit usage on press, 0 (release) on the release edge. */
-		(void)remappr_hid_consumer(desc->pressed ? desc->u.consumer.usage
-							 : 0U);
+		uint16_t usage = desc->pressed ? desc->u.consumer.usage : 0U;
+#if defined(CONFIG_REMAPPR_NODE_BUS) && !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+		/* Satellite: no local host — forward upstream to the master. */
+		kb_node_bus_forward_consumer(usage);
+#else
+		/* Master / standalone: out the one active host link (USB/2.4G/BLE). */
+		kb_consumer_route(usage);
+#endif
 		break;
+	}
 	case REMAPPR_ACT_SYSTEM:
 		if (desc->pressed) {
 			engine_system_action(

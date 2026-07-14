@@ -81,10 +81,15 @@ enum remappr_pkt_type {
 /** INPUT_EVENT kind — the 4-bit type field packed into record byte 0. Distinct
  *  from enum remappr_pkt_type (which selects CONTROL frames). */
 enum remappr_input_kind {
-	REMAPPR_INPUT_KEY     = 0x0,
-	REMAPPR_INPUT_ENCODER = 0x1,
-	REMAPPR_INPUT_POINTER = 0x2,
-	/* 0x3..0xF reserved (slider/touch/joystick, §12). */
+	REMAPPR_INPUT_KEY      = 0x0,
+	REMAPPR_INPUT_ENCODER  = 0x1,
+	REMAPPR_INPUT_POINTER  = 0x2,
+	/* A Consumer-page media usage (full 16-bit, 0 = release) carried in
+	 * input_id — a satellite forwards its resolved consumer key upstream so
+	 * the master routes it out the active host link. Append-only wire value;
+	 * the 6-byte record layout is unchanged (kind is a 4-bit field). */
+	REMAPPR_INPUT_CONSUMER = 0x3,
+	/* 0x4..0xF reserved (slider/touch/joystick, §12). */
 };
 
 /* ---- return codes -------------------------------------------------------- */
