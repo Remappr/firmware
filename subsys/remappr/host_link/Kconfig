@@ -1,0 +1,22 @@
+# Remappr host-link arbiter (universal node system plan §4.2).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_HOST_LINK
+	bool "Remappr host-link arbiter (single active HID transport)"
+	depends on REMAPPR
+	help
+	  Picks exactly one HID output transport at a time — USB, then the 2.4 GHz
+	  dongle, then BLE — and drives the settled keyboard report onto it through
+	  the remappr_hid_sink vtable (include/remappr/hid_sink.h). On a link change
+	  it releases every key on the transport it is leaving, so a switch cannot
+	  strand a held key. The arbiter core is pure (no transport dependency) and
+	  unit-tested on native_sim; the built-in USB/BLE/radio sink adapters are
+	  compiled only where their transport is enabled.
+
+if REMAPPR_HOST_LINK
+
+module = REMAPPR_HOST_LINK
+module-str = Remappr host-link
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_HOST_LINK

@@ -1,0 +1,86 @@
+/*
+ * Remappr host-link arbiter (universal node system plan §4.2).
+ *
+ * Exactly ONE transport carries the keyboard report at a time, picked by
+ * priority: USB, then the 2.4 GHz dongle, then BLE. A node plugged into a host
+ * by USB while still paired to a dongle would otherwise type twice on that host
+ * (once per path). This is the Strategy Context over the remappr_hid_sink
+ * strategies (hid_sink.h): it holds the active sink, and on a priority change it
+ * releases every key on the sink it is leaving (so a switch cannot strand a held
+ * key) before driving the new one.
+ *
+ * Threading: the arbiter is not internally locked. Callers drive it from the one
+ * report-owning context (the keyboard_node engine thread, or the node-bus RX
+ * thread under the master's report lock) — exactly the single-writer model the
+ * transports already require. Link-state changes observed from other threads
+ * (USB ISR, BT RX, radio service) must not call submit directly; they influence
+ * the pick only through each sink's ready() at the next submit.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_HOST_LINK_H_
+#define REMAPPR_HOST_LINK_H_
+
+#include <stdint.h>
+
+#include <remappr/hid_sink.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct remappr_kbd_state;
+
+/**
+ * Register a transport sink. Idempotent per instance; call once per transport at
+ * boot before the first submit. Sinks are stored by pointer (must be static).
+ * @return 0 on success, -ENOMEM if the registry is full, -EINVAL if @p sink or a
+ * required op is NULL.
+ */
+int remappr_host_link_register(const struct remappr_hid_sink *sink);
+
+/**
+ * Register the built-in USB / BLE / 2.4 GHz radio sinks that are compiled into
+ * this image (each is gated on its transport's Kconfig). Call once at boot. A
+ * no-op on a build with no HID transport (e.g. the native_sim contract test,
+ * which registers its own mock sinks instead).
+ */
+void remappr_host_link_register_builtins(void);
+
+/**
+ * Drive the settled keyboard state onto the single highest-priority ready sink.
+ * On a change of active sink, all keys are released on the outgoing sink and the
+ * link-change observer (if any) fires. With no ready sink the report is dropped —
+ * there is nobody to type to.
+ *
+ * @return the active sink's submit() result (0 / -EAGAIN / errno), or 0 when no
+ * sink is ready.
+ */
+int remappr_host_link_submit(const struct remappr_kbd_state *state);
+
+/**
+ * Route a Consumer-page (media) usage out the one active host link, full-state
+ * (0 = release), so a media key follows the same USB -> 2.4 GHz -> BLE
+ * arbitration as the keyboard report. No-op on a sink with no consumer transport.
+ */
+void remappr_host_link_consumer(uint16_t usage);
+
+/** Route a Generic-Desktop system-control usage the same way (0 = release). */
+void remappr_host_link_sysctrl(uint16_t usage);
+
+/** @return the currently active sink, or NULL if none is ready. */
+const struct remappr_hid_sink *remappr_host_link_active(void);
+
+/**
+ * Observer fired whenever the active link changes (including to NULL). Used for
+ * the "Host link -> X" log, status LED/RGB, and diagnostics. At most one
+ * observer; passing NULL clears it. @p active is the new active sink or NULL.
+ */
+void remappr_host_link_set_observer(void (*cb)(const struct remappr_hid_sink *active));
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_HOST_LINK_H_ */
