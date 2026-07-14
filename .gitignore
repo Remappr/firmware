@@ -9,3 +9,4 @@ compile_commands.json
 # production signing keys never enter git (dev keys in keys/ are allowed)
 keys/prod*
 .claude/
+twister-host*/

@@ -30,6 +30,7 @@
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
 #endif
+#include <remappr/host_link.h>
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/personality_adapter.h>
 #endif
@@ -415,107 +416,16 @@ void engine_register_sinks(void)
 #endif /* !CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
 /*
- * Host-link arbitration: exactly ONE transport carries the keyboard report,
- * picked by priority — USB, then the 2.4 GHz dongle, then BLE. A node plugged
- * into a host by USB while still paired to a dongle would otherwise type twice
- * on that host (once per path). Presence predicates: remappr_hid_ready() =
- * USB configured AND bus not suspended (a cable pull on a controller with no
- * VBUS sensing only reads as suspend), remappr_radio_ready() = dongle session
- * live,
- * remappr_ble_ready() = HOGP peer subscribed.
+ * Host-link arbitration now lives in the reusable arbiter subsystem
+ * (subsys/remappr/host_link): it picks the single highest-priority ready
+ * transport (USB > 2.4 GHz dongle > BLE), releases every key on the link it
+ * leaves so a switch cannot strand a held key, and fans the settled report out
+ * through the remappr_hid_sink vtable. A node plugged into a host by USB while
+ * still paired to a dongle would otherwise type twice on that host (once per
+ * path). This app just hands the arbiter the settled state (engine_report) and
+ * routes forwarded media keys (remappr_host_link_consumer); the built-in
+ * USB/BLE/radio sinks are registered once at init (kb_engine.c).
  */
-/* Local host-link routing is compiled out on a satellite: it has no local host
- * — engine_report forwards its resolved report upstream instead (see the top of
- * engine_report). Guarding the picker/releaser here keeps -Werror=unused-function
- * happy on that build. */
-#if !defined(CONFIG_REMAPPR_NODE_BUS) || defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-enum kb_host_link {
-	KB_LINK_NONE,
-	KB_LINK_USB,
-	KB_LINK_RADIO,
-	KB_LINK_BLE,
-};
-
-static enum kb_host_link kb_host_link_pick(void)
-{
-	if (remappr_hid_ready()) {
-		return KB_LINK_USB;
-	}
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	if (remappr_radio_ready()) {
-		return KB_LINK_RADIO;
-	}
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-	if (remappr_ble_ready()) {
-		return KB_LINK_BLE;
-	}
-#endif
-	return KB_LINK_NONE;
-}
-
-/* Release every key on the transport we are leaving so a switch cannot strand
- * a held key there (the radio module also keeps its last state across a link
- * drop and replays it at link-up — scrub it too). */
-static void kb_host_link_release(enum kb_host_link link)
-{
-	switch (link) {
-	case KB_LINK_USB:
-		remappr_hid_set_modifiers(0);
-		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-			remappr_hid_set_key(usage, false);
-		}
-		(void)remappr_hid_submit();
-		break;
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	case KB_LINK_RADIO:
-		remappr_radio_set_modifiers(0);
-		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-			remappr_radio_set_key(usage, false);
-		}
-		(void)remappr_radio_submit();
-		break;
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-	case KB_LINK_BLE:
-		remappr_ble_set_modifiers(0);
-		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-			remappr_ble_set_key(usage, false);
-		}
-		(void)remappr_ble_submit();
-		break;
-#endif
-	default:
-		break;
-	}
-}
-
-/* Route a Consumer-page usage (0 = release) out the ONE active host link, so a
- * media key follows the same USB -> 2.4 GHz -> BLE arbitration as the keyboard
- * report instead of a hardwired USB submit. Drives both this node's own consumer
- * keys (adapter_route) and a satellite's forwarded ones (kb_master_apply_remote_
- * consumer). BLE has no consumer transport yet, so it is a no-op there. Defined
- * only for its callers (the §F adapter or a node-bus master) so a plain
- * direct-sink build does not trip -Werror=unused-function. */
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER) || \
-	defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-static void kb_consumer_route(uint16_t usage)
-{
-	switch (kb_host_link_pick()) {
-	case KB_LINK_USB:
-		(void)remappr_hid_consumer(usage);
-		break;
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	case KB_LINK_RADIO:
-		(void)remappr_radio_input_consumer(usage);
-		break;
-#endif
-	default:
-		break;
-	}
-}
-#endif /* PERSONALITY_ADAPTER || NODE_BUS_MAIN (kb_consumer_route callers) */
-#endif /* local host-link routing (compiled out on a satellite) */
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
 #include <remappr/hid_report.h> /* remappr_kbd_set_key on the remote union */
@@ -551,13 +461,13 @@ void kb_master_apply_remote(uint8_t usage, bool pressed)
  * link — no report union / re-drive needed. */
 void kb_master_apply_remote_consumer(uint16_t usage)
 {
-	kb_consumer_route(usage);
+	remappr_host_link_consumer(usage);
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
 
-/* Engine output sink: hand the settled keyboard state to the single active
- * host link (see kb_host_link_pick). With no host anywhere the report is
- * dropped — there is nobody to type to. */
+/* Engine output sink: hand the settled keyboard state to the host-link arbiter,
+ * which drives it onto the single active transport (USB > 2.4 GHz > BLE). With
+ * no host anywhere the arbiter drops the report — there is nobody to type to. */
 void engine_report(void *user, const struct remappr_kbd_state *state)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS) && !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
@@ -565,80 +475,24 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 	 * master over node_bus instead of driving a local USB/BLE/radio link. */
 	ARG_UNUSED(user);
 	kb_node_bus_forward(state);
-#else
-	static enum kb_host_link active = KB_LINK_NONE;
-	enum kb_host_link link = kb_host_link_pick();
-	int err = 0;
-#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+#elif defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+	/* Master: aggregate this node's local report with every satellite's
+	 * forwarded keys and hand the union to the arbiter, so a wired satellite's
+	 * keys fall back to radio/BLE with ours when USB goes away. The recursive
+	 * report lock serializes this against kb_master_apply_remote (RX thread). */
 	struct remappr_kbd_state merged = *state;
 
 	ARG_UNUSED(user);
-
-	/* Aggregate this node's local report with every satellite's forwarded keys
-	 * and drive the union out the one active link, so a wired satellite's keys
-	 * fall back to radio/BLE with ours when USB goes away. */
 	k_mutex_lock(&kb_report_lock, K_FOREVER);
 	kb_local_state = *state;
 	kb_sinks_remote_merge(&merged);
-	state = &merged;
-#else
-	ARG_UNUSED(user);
-#endif
-
-	if (link != active) {
-		kb_host_link_release(active);
-		if (link != KB_LINK_NONE) {
-			LOG_INF("Host link -> %s",
-				link == KB_LINK_USB	? "USB" :
-				link == KB_LINK_RADIO	? "2.4 GHz dongle" :
-							  "BLE");
-		}
-		active = link;
-	}
-
-	switch (link) {
-	case KB_LINK_USB:
-		remappr_hid_set_modifiers(state->modifiers);
-		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-			remappr_hid_set_key(usage,
-					    (state->bitmap[usage >> 3] &
-					     (1U << (usage & 0x7))) != 0);
-		}
-		err = remappr_hid_submit();
-		break;
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	case KB_LINK_RADIO:
-		remappr_radio_set_modifiers(state->modifiers);
-		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-			remappr_radio_set_key(usage,
-					      (state->bitmap[usage >> 3] &
-					       (1U << (usage & 0x7))) != 0);
-		}
-		err = remappr_radio_submit();
-		break;
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-	case KB_LINK_BLE:
-		remappr_ble_set_modifiers(state->modifiers);
-		for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
-			remappr_ble_set_key(usage,
-					    (state->bitmap[usage >> 3] &
-					     (1U << (usage & 0x7))) != 0);
-		}
-		err = remappr_ble_submit();
-		break;
-#endif
-	default:
-		break;
-	}
-
-	if (err && err != -EAGAIN) {
-		LOG_WRN("Report submit failed on active link (%d)", err);
-	}
-#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+	(void)remappr_host_link_submit(&merged);
 	k_mutex_unlock(&kb_report_lock);
-#endif
-#endif /* satellite forward vs local host link */
+#else
+	/* Standalone: drive the settled report straight onto the active link. */
+	ARG_UNUSED(user);
+	(void)remappr_host_link_submit(state);
+#endif /* satellite forward vs master merge vs standalone */
 }
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -667,7 +521,7 @@ void adapter_route(void *user,
 		kb_node_bus_forward_consumer(usage);
 #else
 		/* Master / standalone: out the one active host link (USB/2.4G/BLE). */
-		kb_consumer_route(usage);
+		remappr_host_link_consumer(usage);
 #endif
 		break;
 	}

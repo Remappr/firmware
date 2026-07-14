@@ -27,6 +27,7 @@
 #include <dt-bindings/remappr/actions.h>  /* RO_/RMS_/RL_/RMAC_ value mirrors */
 #include <remappr/keymap_parse.h>         /* act/comp tokens, map_action, build_composites */
 #include <remappr/behavior.h>
+#include <remappr/host_link.h>            /* register built-in transports with the arbiter */
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/personality_adapter.h>
 #endif
@@ -432,6 +433,12 @@ void engine_setup(void)
 #else
 	engine_register_sinks();
 #endif
+
+	/* Register the compiled-in USB/BLE/radio transports with the host-link
+	 * arbiter (engine_report / remappr_host_link_consumer drive it). A no-op on
+	 * a satellite build, which forwards upstream instead of driving a local
+	 * host. */
+	remappr_host_link_register_builtins();
 }
 
 #endif /* CONFIG_REMAPPR_HID && CONFIG_REMAPPR_BEHAVIOR */
