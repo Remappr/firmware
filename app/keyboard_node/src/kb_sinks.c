@@ -451,7 +451,11 @@ static void kb_sinks_remote_merge(struct remappr_kbd_state *dst)
 void kb_master_apply_remote(uint8_t usage, bool pressed)
 {
 	k_mutex_lock(&kb_report_lock, K_FOREVER);
-	remappr_kbd_set_key(&kb_remote_state, usage, pressed);
+	/* A forwarded 0xE0..0xE7 usage is a modifier — fold it into the modifier
+	 * byte; every other usage is an ordinary key. */
+	if (!remappr_kbd_set_modifier_key(&kb_remote_state, usage, pressed)) {
+		remappr_kbd_set_key(&kb_remote_state, usage, pressed);
+	}
 	engine_report(NULL, &kb_local_state);
 	k_mutex_unlock(&kb_report_lock);
 }
