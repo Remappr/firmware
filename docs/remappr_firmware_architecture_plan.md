@@ -598,6 +598,14 @@ Main node
 
 ### Important Design Rule
 
+> **SUPERSEDED for forwarding mode by `docs/universal-node-system-plan.md`
+> §5.2 (2026-07-14).** This "physical events only" rule is now the *default
+> target* (mode A), but forwarding is **config-selectable**: the shipping,
+> HW-proven path forwards resolved HID (mode B) and remains the default
+> until mode A is failover-proven. See the redesign plan §5.2 for the
+> mode A/B model, loss repair, and the `TBL_CLUSTER` geometry table mode A
+> requires. The rule below still describes the *intended* end state.
+
 Satellite nodes send **physical input events**, not final actions.
 
 Good:
