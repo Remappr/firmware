@@ -30,6 +30,7 @@
 
 #include <remappr/radio_proto.h>
 #include <remappr/radio_crypto.h>
+#include <remappr/wire_constants.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -288,28 +289,29 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
  * Pure logic; the app feeds host frames in and drains out->tx to the radio.
  * ========================================================================== */
 
-/* RUCP wire constants the relay needs. Mirror include/remappr/control.h so the
- * hub stays independent of the control core (which pulls in config_store etc.).
- * A universal frame is [0xE2][UCH:8][...]; UCH = version|ns|flags|request_id|
- * target_node(2 LE)|reserved(2). Frame offsets below include the 0xE2 tag. */
-#define REMAPPR_HUB_UNIVERSAL_TAG    0xE2U
-#define REMAPPR_HUB_UCH_LEN          8U
-#define REMAPPR_HUB_UCH_VERSION      2U    /**< == REMAPPR_UCH_VERSION (control.h) */
+/* RUCP wire constants the relay needs. Aliased from wire_constants.h (the single
+ * source of truth) so the hub stays independent of the control core — which
+ * pulls in config_store etc. — without re-declaring literals kept in sync by
+ * hand. A universal frame is [0xE2][UCH:8][...]; UCH = version|ns|flags|
+ * request_id|target_node(2 LE)|reserved(2). Frame offsets below include the
+ * 0xE2 tag and are hub-local (control.h models the UCH as a struct, not offsets). */
+#define REMAPPR_HUB_UNIVERSAL_TAG    REMAPPR_WIRE_UNIVERSAL_TAG
+#define REMAPPR_HUB_UCH_LEN          REMAPPR_WIRE_UCH_LEN
+#define REMAPPR_HUB_UCH_VERSION      REMAPPR_WIRE_UCH_VERSION
 #define REMAPPR_HUB_F_NS             2U    /**< frame[2] = UCH namespace      */
 #define REMAPPR_HUB_F_FLAGS          3U    /**< frame[3] = UCH flags          */
 #define REMAPPR_HUB_F_REQUEST_ID     4U    /**< frame[4] = UCH request_id     */
 #define REMAPPR_HUB_F_TARGET         5U    /**< frame[5..6] = UCH target LE   */
-#define REMAPPR_HUB_REQUEST_ID_NONE  0xFFU /**< fire-and-forget sentinel      */
-/* §9.2 FRAG-chain marker in the UCH flags byte (== REMAPPR_UCH_FLAG_FRAG_MORE,
- * control.h): set on every fragment of a multi-frame reply except the last, so
- * the relay keeps the pending entry alive until the whole chain has routed home. */
-#define REMAPPR_HUB_UCH_FLAG_FRAG_MORE 0x04U
+#define REMAPPR_HUB_REQUEST_ID_NONE  REMAPPR_WIRE_UCH_REQUEST_ID_NONE
+/* §9.2 FRAG-chain marker in the UCH flags byte: set on every fragment of a
+ * multi-frame reply except the last, so the relay keeps the pending entry alive
+ * until the whole chain has routed home. */
+#define REMAPPR_HUB_UCH_FLAG_FRAG_MORE REMAPPR_WIRE_UCH_FLAG_FRAG_MORE
 #define REMAPPR_HUB_RELAY_TIMEOUT_MS 1000U /**< §10 / §12 Q4 host-side expiry */
-/* §19 handshake verbs (== REMAPPR_CMD_CONTROL_AUTH_BEGIN/FINISH, control.h) —
- * mirrored so the relay can peek a universal handshake without linking the
- * control core (which pulls in config_store etc.). */
-#define REMAPPR_HUB_CMD_AUTH_BEGIN   0x60U
-#define REMAPPR_HUB_CMD_AUTH_FINISH  0x61U
+/* §19 handshake verbs — aliased so the relay can peek a universal handshake
+ * without linking the control core. */
+#define REMAPPR_HUB_CMD_AUTH_BEGIN   REMAPPR_WIRE_CMD_AUTH_BEGIN
+#define REMAPPR_HUB_CMD_AUTH_FINISH  REMAPPR_WIRE_CMD_AUTH_FINISH
 /* §6.4 relay-owner lease: the dongle cannot observe the end-to-end app<->node
  * session closing, so ownership is leased (refreshed on each forward from the
  * owner) and auto-frees an abandoned node. >> the 1 s relay request timeout. */
