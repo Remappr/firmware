@@ -520,6 +520,32 @@ N4b (role manager) + N4c only for the mode-A-demote rule. N6 last-but-one
 because profiles want the consolidated knobs; N3's pacing fix must precede
 any latency sign-off.
 
+### 9.1 HIL status — bench log
+
+**2026-07-15** (STM32 U5A5 coordinator ↔ U575 follower over real USART; nRF52840-DK
+coproc; DFU dongle). N4b-1 + N4a + N3 shipped to `main` (`f2527dc`); the gates below
+were then exercised on silicon:
+
+- **N4b runtime role — smoke PROVEN.** Role resolves at runtime on both boards
+  (`kb_node_bus: runtime-role HID glue armed (role=coordinator/follower)`); join +
+  short-id + §23 time-sync succeed; the heartbeat-loss *departure* path runs under
+  the runtime role branch. A follower press forwards under the runtime
+  `remappr_node_bus_is_main()` dispatch (not the old `#ifdef`):
+  `forward HID usage 0x04` / `forward modifier usage 0xe1` → coordinator
+  `remote HID usage 0x04|0xe1 (node 1)`. **Still owed:** role-flip via a pushed
+  `TBL_PERSONALITY` role_flags blob; diagnostics-v3 + role-transition event (N4b-2/-3).
+- **N4a modifier forwarding — PROVEN.** Left-Shift (0xE1) crosses the bus and lands
+  on the coordinator's report — the exact "follower Ctrl/Shift lost" defect this phase
+  fixed. Mouse/encoder forwarding remains N/A (no pointer path yet — separate slice).
+- **N3 mismatch-safety — PROVEN.** A v2 coproc + v3 main negotiates down to v2
+  (`SPI link negotiated v2`) and keeps the read-back stubs — the graceful `-ENOTSUP`
+  path.
+- **N3 v3 stats — BLOCKED.** Current-`main` `radio_coprocessor` never completes the
+  SPI handshake with the master (`Coprocessor not ready…`), while the prior fw did.
+  Ruled out: both SPIS backends, raw-JLink + `west flash`, physical POR; master side
+  proven. Needs the coproc RTT boot log (boot-crash vs SPIS regression) — tracked as a
+  separate follow-up, NOT an N3-code defect (the v3 codec + negotiation are proven).
+
 ## 10. Test strategy
 
 - Extracted libs (`link_queue`, `control_session`, `kbd_accum`, role
