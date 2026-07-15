@@ -61,6 +61,9 @@ CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
 CMD_GET_RATE_LIMITS = 0x52      # §7.4: ver|mask|u16 usb_cap|u16 radio_cap|u16 current
 CMD_SET_REPORT_RATE = 0x53      # §7.4: arg u16 desired_hz; reply u16 applied_hz
+CMD_GET_CLUSTER_DIAG = 0x54     # §N4b-3: ver|local_role|flags|u16 term|peer_count|peers
+CMD_SUBSCRIBE_EVENTS = 0x07     # RUCP §7.5: arg u32 class mask; reply active mask
+CMD_UNSUBSCRIBE = 0x08          # RUCP §7.5: arg u32 class mask (absent = all)
 
 # Diagnostics frame (§20, include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
 # (adds ext_flags/link_state/battery/uptime). Decoder accepts both.
@@ -80,6 +83,7 @@ SEALED_TAG = 0xE1
 UCH_LEN = 8
 UCH_VERSION = 2
 UCH_FLAG_RESP = 0x01
+UCH_FLAG_EVENT = 0x02        # bit1: unsolicited subscription event (§7.5)
 UCH_FLAG_FRAG_MORE = 0x04   # bit2: more fragments follow for this request_id
 UCH_FLAG_FRAG_FIRST = 0x08  # bit3: first fragment of a multi-frame reply
 UCH_REQUEST_ID_NONE = 0xFF
@@ -149,6 +153,11 @@ ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
 EVENT_TAG = 0xE0
 EVENT_HDR_LEN = 4
 EVT_INPUT = 0x01
+
+# RUCP §7.5 events ride a UCH(EVENT) frame ([0xE2][UCH flag EVENT][event_id|seq|
+# u16 len|payload]) rather than the 0xE0 stream. Event classes = the SUBSCRIBE mask.
+EVT_CLASS_ROLE = 1 << 0     # cluster role transitions (§N4b-3)
+EVT_ROLE = 0x01             # event id: payload u8 role | u8 flags | u16 term LE
 
 INPUT_KIND_NAMES = {0x0: "key", 0x1: "encoder", 0x2: "pointer"}
 
@@ -845,6 +854,40 @@ def cmd_err_counters(ctrl: Control, short_id: int = 0) -> None:
         print("    radio counters     : n/a (no readable radio on this build)")
 
 
+# pattern-check: skip flat cmd_* decode/print handler mirroring cmd_err_counters, no abstraction
+def cmd_cluster_diag(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch cluster diagnostics (COMMON.GET_CLUSTER_DIAG, §N4b-3): this node's
+    cluster role plus each node-bus peer's advertised role status (from the N4b-2
+    HELLO caps + HEARTBEAT ROLE_STATUS tail)."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_CLUSTER_DIAG, short_id,
+                             retries=RELAY_READ_RETRIES if short_id else 0)
+    if len(data) < 6:
+        raise ControlError(f"cluster-diag payload too short ({len(data)} B)")
+    version, local_role, local_flags, local_term, peers = struct.unpack(
+        "<BBBHB", data[:6])
+    if version != 1:
+        raise ControlError(f"unknown cluster-diag version {version}")
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    extra = (f"  term={local_term}" if local_term else "") + \
+            (f"  flags=0x{local_flags:02x}" if local_flags else "")
+    print(f"  cluster diagnostics{where}:")
+    print(f"    local role : {'coordinator' if local_role else 'follower'}{extra}")
+    print(f"    peers      : {peers}")
+    off = 6
+    for i in range(peers):
+        if off + 5 > len(data):
+            break
+        pflags, prole, pterm, phb = struct.unpack("<BBHB", data[off:off + 5])
+        off += 5
+        state = "ready" if pflags & 0x01 else "down "
+        seen = "seen  " if pflags & 0x02 else "unseen"
+        line = (f"    port {i}: {'coordinator' if prole else 'follower':<11} "
+                f"{state} {seen}")
+        line += f" term={pterm}" if pterm else ""
+        line += f" hb=0x{phb:02x}" if phb else ""
+        print(line)
+
+
 # pattern-check: skip protocol read/set handlers mirroring cmd_err_counters/cmd_mouse_set, no abstraction
 def cmd_rate_limits(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the report-rate limits (COMMON.GET_RATE_LIMITS, §7.4): the USB +
@@ -961,15 +1004,72 @@ def print_event(report: bytes) -> None:
         print(f"  event  id=0x{event_id:02x} ({length} B): {payload.hex()}")
 
 
+def print_uch_event(report: bytes) -> None:
+    """Pretty-print a RUCP UCH(EVENT) frame: [0xE2][UCH flag EVENT][event_id|seq|
+    u16 len|payload]."""
+    if len(report) < 1 + UCH_LEN + EVENT_HDR_LEN:
+        return
+    ns, flags = report[2], report[3]
+    if not (flags & UCH_FLAG_EVENT):
+        return
+    inner = report[1 + UCH_LEN:]
+    event_id, seq = inner[0], inner[1]
+    length = inner[2] | (inner[3] << 8)
+    payload = inner[4:4 + length]
+    if event_id == EVT_ROLE and len(payload) >= 4:
+        role = "coordinator" if payload[0] else "follower"
+        term = payload[2] | (payload[3] << 8)
+        extra = (f" term={term}" if term else "") + \
+                (f" flags=0x{payload[1]:02x}" if payload[1] else "")
+        print(f"  role   -> {role}{extra}  seq={seq}")
+    else:
+        print(f"  event  id=0x{event_id:02x} ns=0x{ns:02x} "
+              f"({length} B): {payload.hex()}")
+
+
 def cmd_monitor(ctrl: Control) -> None:
-    print("  monitoring input events (Ctrl-C to stop)...")
+    print("  monitoring events (Ctrl-C to stop)...")
     try:
         while True:
             report = ctrl.read_report(timeout_ms=1000)
-            if report and report[0] == EVENT_TAG:
+            if not report:
+                continue
+            if report[0] == EVENT_TAG:
+                print_event(report)
+            elif report[0] == UNIVERSAL_TAG and (report[3] & UCH_FLAG_EVENT):
+                print_uch_event(report)
+    except KeyboardInterrupt:
+        print("\n  stopped")
+
+
+# pattern-check: skip flat cmd_* handler: subscribe then stream events, no abstraction
+def cmd_watch_role(ctrl: Control) -> None:
+    """Subscribe to cluster role-transition events (RUCP SUBSCRIBE_EVENTS, §7.5)
+    and stream them until Ctrl-C, then unsubscribe."""
+    data = ctrl.universal_ok(NS_COMMON, CMD_SUBSCRIBE_EVENTS, 0,
+                             struct.pack("<I", EVT_CLASS_ROLE))
+    active = struct.unpack("<I", data[:4])[0] if len(data) >= 4 else 0
+    if not (active & EVT_CLASS_ROLE):
+        print(f"  warning: device did not accept the ROLE class "
+              f"(active mask 0x{active:08x})")
+    print("  watching cluster role transitions (Ctrl-C to stop)...")
+    try:
+        while True:
+            report = ctrl.read_report(timeout_ms=1000)
+            if not report:
+                continue
+            if report[0] == UNIVERSAL_TAG and (report[3] & UCH_FLAG_EVENT):
+                print_uch_event(report)
+            elif report[0] == EVENT_TAG:
                 print_event(report)
     except KeyboardInterrupt:
         print("\n  stopped")
+    finally:
+        try:
+            ctrl.universal_ok(NS_COMMON, CMD_UNSUBSCRIBE, 0,
+                              struct.pack("<I", EVT_CLASS_ROLE))
+        except (ControlError, OSError):
+            pass
 
 
 # pattern-check: skip — chunk-alignment bug fix inside the existing push helper
@@ -1085,6 +1185,12 @@ def main() -> int:
                         help="GET_ERROR_COUNTERS (§20 radio error counters)")
     ec.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    cd = sub.add_parser("cluster-diag",
+                        help="GET_CLUSTER_DIAG (§N4b-3 cluster role + peer status)")
+    cd.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    sub.add_parser("watch-role",
+                   help="SUBSCRIBE_EVENTS: stream cluster role transitions (Ctrl-C)")
     up = sub.add_parser("unpair",
                         help="COMMON.UNPAIR_RADIO (node forgets its dongle bond)")
     up.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -1110,9 +1216,9 @@ def main() -> int:
     if pid is None:
         relayed = args.cmd in relay_cmds or (
             args.cmd in ("get-layout", "get-bounds", "diag", "unpair",
-                         "haptic", "display", "err-counters", "rate-limits",
-                         "set-rate", "mouse-config", "set-dpi", "set-accel",
-                         "set-scroll")
+                         "haptic", "display", "err-counters", "cluster-diag",
+                         "rate-limits", "set-rate", "mouse-config", "set-dpi",
+                         "set-accel", "set-scroll")
             and args.short_id)
         pid = DONGLE_PID if relayed else KEYBOARD_PID
 
@@ -1176,6 +1282,10 @@ def main() -> int:
                 cmd_diag(ctrl, args.short_id)
             elif args.cmd == "err-counters":
                 cmd_err_counters(ctrl, args.short_id)
+            elif args.cmd == "cluster-diag":
+                cmd_cluster_diag(ctrl, args.short_id)
+            elif args.cmd == "watch-role":
+                cmd_watch_role(ctrl)
             elif args.cmd == "unpair":
                 cmd_unpair(ctrl, args.short_id)
             elif args.cmd == "rate-limits":
