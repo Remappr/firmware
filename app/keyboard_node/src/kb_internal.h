@@ -256,18 +256,18 @@ void engine_report(void *user, const struct remappr_kbd_state *state);
  * the bus and arms the role-appropriate half. */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 int kb_node_bus_start(void);
-#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-/* Merge a follower-forwarded key into the master report + re-drive the active
- * host link (owned by kb_sinks.c; called from the node_bus RX thread). */
+/* Both role halves are declared in every node-bus build; the active role is a
+ * runtime choice (remappr_node_bus_is_main) made per-report in engine_report.
+ *
+ * Coordinator side (owned by kb_sinks.c; called from the node_bus RX thread):
+ * merge a follower-forwarded key into the report + re-drive the active host link, */
 void kb_coordinator_apply_remote(uint8_t usage, bool pressed);
-/* Route a follower-forwarded Consumer-page usage (0 = release) out the active
- * host link (owned by kb_sinks.c; called from the node_bus RX thread). */
+/* and route a follower-forwarded Consumer-page usage (0 = release) out that link. */
 void kb_coordinator_apply_remote_consumer(uint16_t usage);
-#else
+/* Follower side (owned by kb_node_bus.c): forward this node's settled report, */
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
-/* Forward this follower's resolved Consumer-page usage (0 = release) upstream. */
+/* and its resolved Consumer-page usage (0 = release), upstream to the coordinator. */
 void kb_node_bus_forward_consumer(uint16_t usage);
-#endif
 #endif
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 void engine_register_sinks(void);
