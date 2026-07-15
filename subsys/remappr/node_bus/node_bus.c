@@ -333,7 +333,9 @@ void nb_send_hello(struct nb_port *p)
 	struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION,
 		.proto_max = REMAPPR_NODE_PROTO_VERSION,
-		.caps = 0,
+		/* §N4b-2: advertise the HEARTBEAT role/term status tail so a peer
+		 * gates its tail parse on the bit, not on payload length. */
+		.caps = REMAPPR_NODE_CAP_ROLE_STATUS,
 		.port_count = NB_PORT_COUNT,
 		.max_baud = 1000000,
 		.uid_len = sizeof(uid),
@@ -351,21 +353,34 @@ void nb_send_hello(struct nb_port *p)
 
 static void nb_send_heartbeat(struct nb_port *p)
 {
+	uint8_t payload[NB_HB_BASE_LEN + REMAPPR_NODE_HB_STATUS_TAIL_LEN];
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	/* Advertise our active config identity (§19): version then crc32 (LE). */
-	uint8_t payload[8] = {
-		(uint8_t)nb_cfg_version, (uint8_t)(nb_cfg_version >> 8),
-		(uint8_t)(nb_cfg_version >> 16), (uint8_t)(nb_cfg_version >> 24),
-		(uint8_t)nb_cfg_crc, (uint8_t)(nb_cfg_crc >> 8),
-		(uint8_t)(nb_cfg_crc >> 16), (uint8_t)(nb_cfg_crc >> 24),
-	};
+	payload[0] = (uint8_t)nb_cfg_version;
+	payload[1] = (uint8_t)(nb_cfg_version >> 8);
+	payload[2] = (uint8_t)(nb_cfg_version >> 16);
+	payload[3] = (uint8_t)(nb_cfg_version >> 24);
+	payload[4] = (uint8_t)nb_cfg_crc;
+	payload[5] = (uint8_t)(nb_cfg_crc >> 8);
+	payload[6] = (uint8_t)(nb_cfg_crc >> 16);
+	payload[7] = (uint8_t)(nb_cfg_crc >> 24);
 #else
 	uint32_t hash = p->join_cfg.local_config_hash;
-	uint8_t payload[4] = {
-		(uint8_t)hash, (uint8_t)(hash >> 8),
-		(uint8_t)(hash >> 16), (uint8_t)(hash >> 24),
-	};
+
+	payload[0] = (uint8_t)hash;
+	payload[1] = (uint8_t)(hash >> 8);
+	payload[2] = (uint8_t)(hash >> 16);
+	payload[3] = (uint8_t)(hash >> 24);
 #endif
+
+	/* §N4b-2 status tail (a reader gates on the sender's ROLE_STATUS cap): the
+	 * real input-consuming role now; term + flags stay reserved (0) until the
+	 * election FSM and the degrade hold-off populate them (N5). */
+	payload[NB_HB_BASE_LEN + 0U] = nb_role_is_main() ? 1U : 0U;
+	payload[NB_HB_BASE_LEN + 1U] = 0U; /* term, LE low  */
+	payload[NB_HB_BASE_LEN + 2U] = 0U; /* term, LE high */
+	payload[NB_HB_BASE_LEN + 3U] = 0U; /* flags         */
 
 	nb_send_control(p, REMAPPR_PKT_HEARTBEAT, REMAPPR_CTRL_BROADCAST,
 			payload, sizeof(payload));
