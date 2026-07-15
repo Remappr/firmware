@@ -532,8 +532,19 @@ were then exercised on silicon:
   the runtime role branch. A follower press forwards under the runtime
   `remappr_node_bus_is_main()` dispatch (not the old `#ifdef`):
   `forward HID usage 0x04` / `forward modifier usage 0xe1` → coordinator
-  `remote HID usage 0x04|0xe1 (node 1)`. **Still owed:** role-flip via a pushed
-  `TBL_PERSONALITY` role_flags blob; diagnostics-v3 + role-transition event (N4b-2/-3).
+  `remote HID usage 0x04|0xe1 (node 1)`.
+- **N4b role-flip via pushed blob — PROVEN (follow-up bench, same day).** A
+  `control_cli push` of a config blob whose `TBL_PERSONALITY` byte 1 = role_flags
+  flips the boot role of one universal binary: role_flags `0x03` (VALID|COORD) →
+  `role=coordinator`, role_flags `0x01` (VALID) → `role=follower`, applied by
+  `kb_apply_role()` at config-load and confirmed in the boot log across reboots.
+  (A personality-only blob is rejected by the engine — `ERR_ACTIVATE` — so the blob
+  must carry a valid keymap; the compiled-in `safe_blob` LAYER/BEHAVIOR/BINDING set
+  is the minimal one that activates.) Fixed a stale diagnostic found here: the
+  `node_bus up … role=%s` line printed the compile-time `NB_IS_MAIN`, not the
+  resolved `nb_role_is_main()`, so a blob-flipped follower still logged `role=main`;
+  it now logs the runtime role (`main`/`node`). **Still owed:** diagnostics-v3 +
+  role-transition event (N4b-2/-3).
 - **N4a modifier forwarding — PROVEN.** Left-Shift (0xE1) crosses the bus and lands
   on the coordinator's report — the exact "follower Ctrl/Shift lost" defect this phase
   fixed. Mouse/encoder forwarding remains N/A (no pointer path yet — separate slice).
