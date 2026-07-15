@@ -167,9 +167,21 @@ bool remappr_node_bus_is_main(void);
 
 /**
  * Current node role bitmask (enum remappr_node_role from node_election.h). With
- * election disabled it is CLUSTER_MAIN or FOLLOWER per the static pin.
+ * election disabled it is CLUSTER_MAIN or FOLLOWER per the config-blob override,
+ * else the static pin.
  */
 uint32_t remappr_node_bus_role(void);
+
+/**
+ * Set the input-consuming role at runtime from the config blob (§29 personality
+ * role_flags), taking precedence over the compile-time CONFIG_REMAPPR_NODE_BUS_MAIN
+ * pin: @p coordinator true = this node merges followers' forwarded HID onto its
+ * host link; false = it forwards its own resolved HID upstream. Intended for the
+ * config-load path at boot; the node_bus thread reads the live value. @return 0,
+ * or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_ELECTION owns the role (the §6 election
+ * cannot be overridden this way).
+ */
+int remappr_node_bus_set_main(bool coordinator);
 
 /**
  * Load an authoritative config blob into this node's dual-slot store (§19), so
