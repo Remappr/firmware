@@ -34,10 +34,12 @@
 
 LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
 
-#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-
-/* Master: a follower's resolved key arrives as an input event carrying the HID
- * usage in input_id. Hand it to the merge (kb_sinks.c) — NOT straight to USB —
+/* Both role halves compile in every node-bus build; the active role is chosen at
+ * runtime (remappr_node_bus_is_main) in engine_report(). This node registers the
+ * coordinator RX sink unconditionally (kb_node_bus_start).
+ *
+ * Coordinator: a follower's resolved key arrives as an input event carrying the
+ * HID usage in input_id. Hand it to the merge (kb_sinks.c) — NOT straight to USB —
  * so it joins this node's local report in the union that drives whichever host
  * link is active (USB, else 2.4 GHz dongle, else BLE). No re-processing through
  * this node's keymap: the follower already resolved it. */
@@ -63,9 +65,8 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 	}
 }
 
-#else /* follower */
-
-/* Last report forwarded upstream, so only changed keys (edges) go on the wire. */
+/* Follower forward path. Last report forwarded upstream, so only changed keys
+ * (edges) go on the wire. */
 static struct remappr_kbd_state kb_fwd_last;
 static uint8_t kb_fwd_seq;
 
@@ -142,8 +143,6 @@ void kb_node_bus_forward_consumer(uint16_t usage)
 		usage ? "down" : "up");
 }
 
-#endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
-
 int kb_node_bus_start(void)
 {
 	int err = remappr_node_bus_init();
@@ -153,12 +152,13 @@ int kb_node_bus_start(void)
 		return err;
 	}
 
-#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+	/* Register the coordinator RX sink unconditionally: whether a forwarded key
+	 * is merged onto the active host link (coordinator) or this node forwards its
+	 * own settled report upstream (follower) is decided per-report at runtime in
+	 * engine_report(). A leaf follower simply never receives remote input. */
 	remappr_node_bus_set_input_sink(kb_on_remote_input, NULL);
-	LOG_INF("node_bus master: follower HID -> host merge armed");
-#else
-	LOG_INF("node_bus follower: local HID -> upstream forward armed");
-#endif
+	LOG_INF("node_bus: runtime-role HID glue armed (role=%s)",
+		remappr_node_bus_is_main() ? "coordinator" : "follower");
 	return 0;
 }
 
