@@ -259,7 +259,26 @@ enum remappr_node_cap {
 	REMAPPR_NODE_CAP_HAPTICS = 1u << 3,
 	REMAPPR_NODE_CAP_ENCODER = 1u << 4,
 	REMAPPR_NODE_CAP_POINTER = 1u << 5,
+	/* §N4b-2: the node appends a {role, term, flags} status tail to its
+	 * HEARTBEAT (see REMAPPR_NODE_HB_STATUS_* below). A peer without this bit
+	 * sends only the config-ident base, so a reader must gate the tail parse
+	 * on it rather than on payload length alone. */
+	REMAPPR_NODE_CAP_ROLE_STATUS = 1u << 6,
 };
+
+/*
+ * §N4b-2 HEARTBEAT status tail — appended after the config-ident base (the
+ * config-sync version+crc32, or the bare config hash) when the sender advertises
+ * REMAPPR_NODE_CAP_ROLE_STATUS. Little-endian, append-only:
+ *
+ *   u8  role    1 = coordinator (input-merging main), 0 = follower
+ *   u16 term    election term (0 when the election FSM is not compiled in)
+ *   u8  flags   REMAPPR_NODE_HB_FLAG_* — currently BUSY (degrade hold-off)
+ *
+ * Old firmware ignores the trailing bytes; the base parse is unchanged.
+ */
+#define REMAPPR_NODE_HB_STATUS_TAIL_LEN 4U
+#define REMAPPR_NODE_HB_FLAG_BUSY       (1u << 0) /* sender is in a degrade hold-off */
 
 /** Decoded HELLO payload (host representation — not the wire layout). Carried
  *  as the payload of a CONTROL frame of type REMAPPR_PKT_HELLO. */

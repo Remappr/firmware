@@ -111,7 +111,20 @@ struct nb_port {
 	/* --- rule-21 pressed-key tracker --- */
 	struct nb_pressed pressed[NB_PRESSED_MAX];
 	uint8_t  pressed_count;
+
+	/* --- §N4b-2: peer status observed over the bus --- */
+	uint32_t peer_caps;         /* remote HELLO.caps (REMAPPR_NODE_CAP_*) */
+	uint8_t  peer_role;         /* 1 = coordinator, 0 = follower (see below) */
+	uint16_t peer_term;         /* peer election term (0 without election) */
+	uint8_t  peer_flags;        /* REMAPPR_NODE_HB_FLAG_* from the last HEARTBEAT */
+	bool     peer_status_seen;  /* a ROLE_STATUS tail has been parsed at least once */
 };
+
+/* §N4b-2: length of the config-ident base that precedes the HEARTBEAT status
+ * tail — version+crc32 with config-sync, else the bare config hash. The
+ * ROLE_STATUS tail (REMAPPR_NODE_HB_STATUS_TAIL_LEN) is appended after it. */
+#define NB_HB_BASE_LEN \
+	(IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) ? 8U : 4U)
 
 /* The devicetree port table + the upstream-port index (defined in node_bus.c). */
 extern struct nb_port nb_ports[];
