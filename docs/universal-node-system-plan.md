@@ -540,11 +540,26 @@ were then exercised on silicon:
 - **N3 mismatch-safety — PROVEN.** A v2 coproc + v3 main negotiates down to v2
   (`SPI link negotiated v2`) and keeps the read-back stubs — the graceful `-ENOTSUP`
   path.
-- **N3 v3 stats — BLOCKED.** Current-`main` `radio_coprocessor` never completes the
-  SPI handshake with the master (`Coprocessor not ready…`), while the prior fw did.
-  Ruled out: both SPIS backends, raw-JLink + `west flash`, physical POR; master side
-  proven. Needs the coproc RTT boot log (boot-crash vs SPIS regression) — tracked as a
-  separate follow-up, NOT an N3-code defect (the v3 codec + negotiation are proven).
+- **N3 v3 stats — PROVEN (follow-up bench, same day).** The earlier "coproc never
+  handshakes" block was NOT an N3 regression: on current `main` the coproc boots clean
+  and completes a full bidirectional handshake (coproc `RESET_NOTIFY` → master
+  `Coprocessor reset — re-establishing session` → `SESSION_RESUME`). `control_cli
+  err-counters` over the master's USB returns real coproc §20 counters (`tx channel
+  fails: 512`) and `link-stats` returns live channel-map/PER, all over the v3 read-back
+  round-trip. With mismatch-safety above, the N3 gate is fully satisfied.
+- **SPI-link negotiation robustness — FIXED + PROVEN (`fix/spi-link-renegotiate`).**
+  Surfaced while proving N3: the master↔coproc VERSION handshake caught only ~1/5 cold
+  boots (SPIS deaf-window, per-VERSION catch ~1%), and a missed burst left
+  `link_negotiated` stuck at 0 *permanently* — keystrokes still flowed (input rides
+  `link_ready`) but the v3 read-back stayed dead. Root cause: the `RESET_NOTIFY` handler
+  re-sent `SESSION_RESUME` but never re-ran VERSION, and the rx-thread retry was gated on
+  idle timeouts that the coproc's 100 ms CREDITS kept waking. Fix: `RESET_NOTIFY` now
+  re-runs `send_mode_version()` (clearing the stale negotiation) and the retry re-sends
+  VERSION on a 240 ms wall-clock cadence regardless of traffic. HIL: 3/3 coproc resets
+  now re-negotiate deterministically (`re-establishing session` → `SPI link negotiated
+  v3 +readback`, ~24 ms). This does not change the underlying ~1% per-VERSION SPIS catch
+  rate (the deferred SPIS-pacing slice) — it converts *stuck-forever* into *reliably
+  recovers* (and makes a coproc reset a dependable manual recovery).
 
 ## 10. Test strategy
 

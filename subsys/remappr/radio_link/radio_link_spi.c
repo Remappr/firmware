@@ -71,6 +71,14 @@ BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
 #define REMAPPR_RADIO_SPI_CTRL_CREDIT_WAIT_US 150000
 #define REMAPPR_RADIO_SPI_CTRL_CREDIT_POLL_US 2000
 
+/* Wall-clock cadence for re-sending the version handshake while the link is
+ * still unnegotiated (rx_thread_fn). A boot's fast init burst can miss the
+ * coprocessor's SPIS arm window entirely; it then streams CREDITS every ~100 ms,
+ * whose data-ready edges kept an idle-timeout-gated retry from advancing, so a
+ * missed burst could leave the link unnegotiated indefinitely. Re-sending on a
+ * fixed wall-clock interval instead fires regardless of that traffic. */
+#define REMAPPR_RADIO_SPI_VERSION_RETRY_MS 240
+
 /* No trailing delay arg: that macro parameter is deprecated. Zephyr reads any
  * CS setup/hold delay from the DT node's spi-cs-*-delay-ns props, defaulting to
  * 0 — identical to the old explicit 0, which no overlay overrode. */
@@ -527,12 +535,18 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		LOG_INF("Pairing complete");
 		break;
 	case REMAPPR_SPI_LINK_RESET_NOTIFY:
-		/* Coprocessor rebooted; it resumes its own session from the
-		 * stored LTK (§14). Re-arm the personality + trigger resume. */
+		/* Coprocessor rebooted; it resumes its own session from the stored
+		 * LTK (§14). Its link is fresh, so any prior version negotiation is
+		 * stale — clear it and re-run the mode-select + version handshake
+		 * (send_mode_version), which re-arms the read-back caps, then trigger
+		 * the session resume. Without the re-negotiate a reboot reconnects
+		 * (link_ready via a later LINK_CONNECTED) but leaves link_negotiated
+		 * cleared, so the v3 read-back path stays dead until the next cold
+		 * boot happens to catch the burst. */
 		atomic_set(&link_ready, 0);
+		atomic_set(&link_negotiated, 0);
 		LOG_WRN("Coprocessor reset — re-establishing session");
-		(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0,
-				  (const uint8_t[]){REMAPPR_SPI_LINK_MODE_2G4}, 1);
+		send_mode_version();
 		(void)send_locked(REMAPPR_SPI_LINK_SESSION_RESUME, 0, NULL, 0);
 		break;
 	case REMAPPR_SPI_LINK_ERROR:
@@ -589,7 +603,7 @@ static void rx_thread_fn(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 
 	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
-	uint32_t idle_polls = 0; /* consecutive idle timeouts, for handshake retry */
+	uint32_t last_version_ms = 0; /* wall-clock of the last handshake retry */
 
 	while (true) {
 		/* Wait for the edge ISR for low latency, but time out and re-poll
@@ -597,7 +611,7 @@ static void rx_thread_fn(void *a, void *b, void *c)
 		 * missed — e.g. the coprocessor already had DATA_READY asserted
 		 * before we armed the interrupt (no reset sync), which otherwise
 		 * wedges the whole reply path on an edge that never comes. */
-		int got = k_sem_take(&data_ready_sem, K_MSEC(20));
+		(void)k_sem_take(&data_ready_sem, K_MSEC(20));
 
 		/* Drain every frame the coprocessor has staged while the line
 		 * stays asserted. */
@@ -625,12 +639,22 @@ static void rx_thread_fn(void *a, void *b, void *c)
 		 * The init burst gives up after ~1 s, but the coprocessor can take
 		 * several seconds to boot and cold-sync to the dongle after we pulse
 		 * its reset; without this the link stayed down until the coprocessor
-		 * happened to speak first (~48 s observed on the bench). Re-send on
-		 * idle timeouts at a ~240 ms cadence while still unnegotiated. */
+		 * happened to speak first (~48 s observed on the bench). Re-send on a
+		 * wall-clock cadence while still unnegotiated — NOT gated on an idle
+		 * timeout: once the coprocessor is up it streams CREDITS every ~100 ms,
+		 * whose data-ready wakeups otherwise starved the old idle-poll counter
+		 * and could leave a boot that missed the burst unnegotiated forever. */
 		if (atomic_get(&link_negotiated)) {
-			idle_polls = 0;
-		} else if (got != 0 && (++idle_polls % 12) == 0) {
-			send_mode_version();
+			last_version_ms = 0;
+		} else {
+			uint32_t now = k_uptime_get_32();
+
+			if (last_version_ms == 0 ||
+			    (uint32_t)(now - last_version_ms) >=
+				    REMAPPR_RADIO_SPI_VERSION_RETRY_MS) {
+				send_mode_version();
+				last_version_ms = now;
+			}
 		}
 	}
 }
