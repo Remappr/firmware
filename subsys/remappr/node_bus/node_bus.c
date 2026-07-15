@@ -932,8 +932,13 @@ int remappr_node_bus_init(void)
 
 	nb_inited = true;
 	(void)nb_roster_init(); /* after nb_inited — it registers a handler */
+	/* Print the RESOLVED runtime role (nb_role_is_main consults the config-blob
+	 * role_flags override applied by kb_apply_role at config-load, which runs
+	 * before this), not the compile-time NB_IS_MAIN default — otherwise a node
+	 * flipped to follower by its stored blob still logs "main" here. Falls back
+	 * to NB_IS_MAIN when no override is set (e.g. a standalone build). */
 	LOG_INF("node_bus up: %d port(s), role=%s, node-id=%u", NB_PORT_COUNT,
-		NB_IS_MAIN ? "main" : "node", NB_MY_NODE_ID);
+		nb_role_is_main() ? "main" : "node", NB_MY_NODE_ID);
 	return 0;
 }
 
