@@ -41,3 +41,29 @@ int remappr_config_decode_personality(const uint8_t *buf, size_t len,
 	*out = (enum remappr_personality)data[0];
 	return REMAPPR_CONFIG_OK;
 }
+
+int remappr_config_decode_role(const uint8_t *buf, size_t len,
+			       uint8_t *role_flags_out)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	/* Absent table, or a producer that predates the role_flags byte, leaves
+	 * the role unset (VALID clear) so the Kconfig default stands. */
+	*role_flags_out = 0U;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_PERSONALITY, &ver,
+				     &data, &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (ver != TBL_VERSION_SUPPORTED) {
+		return REMAPPR_CONFIG_ERR_TABLE_VER;
+	}
+	/* role_flags is the append-only byte at REMAPPR_PERSONALITY_ROLE_OFF; a
+	 * shorter (personality-only) table simply carries no role. */
+	if (dlen > REMAPPR_PERSONALITY_ROLE_OFF) {
+		*role_flags_out = data[REMAPPR_PERSONALITY_ROLE_OFF];
+	}
+	return REMAPPR_CONFIG_OK;
+}

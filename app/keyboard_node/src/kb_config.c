@@ -74,6 +74,9 @@ void kb_apply_matrix_poll(const struct remappr_keymap *km)
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/personality_adapter.h> /* §F: consume TBL_ACTION_BINDING */
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/node_bus.h> /* §N4b: config-blob role_flags -> runtime role */
+#endif
 
 /* Decode storage for an app-pushed config blob (§19). Sized for a
  * single-keyboard config; the active blob is held in cfg_scratch. */
@@ -151,6 +154,30 @@ void kb_apply_action_bindings(const uint8_t *buf, size_t len)
 }
 #endif /* CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+/* §N4b: apply the config blob's node-bus role_flags, letting a stored config pick
+ * this node's coordinator/follower role over the compile-time
+ * CONFIG_REMAPPR_NODE_BUS_MAIN pin. An absent/unset field — every pre-N4b blob —
+ * leaves the Kconfig default, so one universal binary can be role-specialized by
+ * its stored config. Applied at boot only: a role CHANGE takes effect on the next
+ * reboot, since flipping a live node's role needs the roster handover handled by
+ * the N4b role-transition slice. */
+static void kb_apply_role(const uint8_t *buf, size_t len)
+{
+	uint8_t role_flags = 0U;
+
+	if (remappr_config_decode_role(buf, len, &role_flags) != REMAPPR_CONFIG_OK ||
+	    (role_flags & REMAPPR_CFG_ROLE_VALID) == 0U) {
+		return; /* malformed table or no role declared: keep the default */
+	}
+	bool coordinator = (role_flags & REMAPPR_CFG_ROLE_COORD) != 0U;
+
+	(void)remappr_node_bus_set_main(coordinator);
+	LOG_INF("Config declares node role: %s",
+		coordinator ? "coordinator" : "follower");
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS */
+
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
  * to use the built-in fallback. */
 const struct remappr_keymap *load_stored_config(void)
@@ -200,6 +227,9 @@ const struct remappr_keymap *load_stored_config(void)
 	}
 	kb_apply_matrix_debounce(&cfg_keymap);
 	kb_apply_matrix_poll(&cfg_keymap);
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
+#endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	kb_apply_action_bindings(buf, len); /* §F: overlay semantic bindings */
 #endif

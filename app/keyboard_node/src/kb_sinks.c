@@ -427,10 +427,14 @@ void engine_register_sinks(void)
  * USB/BLE/radio sinks are registered once at init (kb_engine.c).
  */
 
-#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+#if defined(CONFIG_REMAPPR_NODE_BUS)
 #include <remappr/hid_report.h> /* remappr_kbd_set_key on the remote union */
+#include <remappr/node_bus.h>   /* remappr_node_bus_is_main — runtime role */
 
-/* Follower-forwarded keys accumulate here and are OR-merged into every report,
+/* The coordinator-merge machinery compiles in every node-bus build; whether it is
+ * exercised is a runtime decision (remappr_node_bus_is_main), so one binary can
+ * boot as coordinator or follower. Follower-forwarded keys accumulate here and are
+ * OR-merged into every report,
  * so an aggregated node's keys ride whatever host link is active (USB, else the
  * 2.4 GHz dongle, else BLE) — NOT a hardwired USB submit. kb_local_state caches
  * this node's own last report so a remote-only change can re-drive the active
@@ -467,26 +471,27 @@ void kb_coordinator_apply_remote_consumer(uint16_t usage)
 {
 	remappr_host_link_consumer(usage);
 }
-#endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
+#endif /* CONFIG_REMAPPR_NODE_BUS */
 
 /* Engine output sink: hand the settled keyboard state to the host-link arbiter,
  * which drives it onto the single active transport (USB > 2.4 GHz > BLE). With
  * no host anywhere the arbiter drops the report — there is nobody to type to. */
 void engine_report(void *user, const struct remappr_kbd_state *state)
 {
-#if defined(CONFIG_REMAPPR_NODE_BUS) && !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-	/* Follower: no local host — forward the resolved report UPSTREAM to the
-	 * master over node_bus instead of driving a local USB/BLE/radio link. */
 	ARG_UNUSED(user);
-	kb_node_bus_forward(state);
-#elif defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-	/* Master: aggregate this node's local report with every follower's
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	if (!remappr_node_bus_is_main()) {
+		/* Follower: no local host — forward the resolved report UPSTREAM to the
+		 * coordinator over node_bus instead of driving a local link. */
+		kb_node_bus_forward(state);
+		return;
+	}
+	/* Coordinator: aggregate this node's local report with every follower's
 	 * forwarded keys and hand the union to the arbiter, so a wired follower's
 	 * keys fall back to radio/BLE with ours when USB goes away. The recursive
 	 * report lock serializes this against kb_coordinator_apply_remote (RX thread). */
 	struct remappr_kbd_state merged = *state;
 
-	ARG_UNUSED(user);
 	k_mutex_lock(&kb_report_lock, K_FOREVER);
 	kb_local_state = *state;
 	kb_sinks_remote_merge(&merged);
@@ -494,9 +499,8 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 	k_mutex_unlock(&kb_report_lock);
 #else
 	/* Standalone: drive the settled report straight onto the active link. */
-	ARG_UNUSED(user);
 	(void)remappr_host_link_submit(state);
-#endif /* follower forward vs master merge vs standalone */
+#endif /* runtime coordinator merge / follower forward vs standalone */
 }
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -520,11 +524,16 @@ void adapter_route(void *user,
 	case REMAPPR_ACT_CONSUMER: {
 		/* Media key: 16-bit usage on press, 0 (release) on the release edge. */
 		uint16_t usage = desc->pressed ? desc->u.consumer.usage : 0U;
-#if defined(CONFIG_REMAPPR_NODE_BUS) && !defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-		/* Follower: no local host — forward upstream to the master. */
-		kb_node_bus_forward_consumer(usage);
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+		if (!remappr_node_bus_is_main()) {
+			/* Follower: no local host — forward upstream to the coordinator. */
+			kb_node_bus_forward_consumer(usage);
+		} else {
+			/* Coordinator: out the one active host link (USB/2.4G/BLE). */
+			remappr_host_link_consumer(usage);
+		}
 #else
-		/* Master / standalone: out the one active host link (USB/2.4G/BLE). */
+		/* Standalone: out the one active host link (USB/2.4G/BLE). */
 		remappr_host_link_consumer(usage);
 #endif
 		break;

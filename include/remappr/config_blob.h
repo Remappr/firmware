@@ -366,15 +366,25 @@ int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
  * board's capabilities.
  *
  *   u8  personality   enum remappr_personality
- *   u8  _reserved0     (= 0)
+ *   u8  role_flags     node-bus role override (§N4b; was _reserved0, = 0)
  *   u16 _reserved1     (= 0)   reserved for future fields (append-only)
  *
  * Only the first byte is required; trailing bytes are reserved and skipped, so a
  * future producer may append fields without a version bump. The table is
  * OPTIONAL — an absent table yields REMAPPR_PERSONALITY_UNKNOWN, and old
  * firmware skips the unknown table id entirely (forward-compat, §19).
+ *
+ * role_flags (byte 1) declares the input-consuming node-bus role, taking
+ * precedence over the compile-time CONFIG_REMAPPR_NODE_BUS_MAIN pin. It reuses
+ * the old _reserved0 byte append-only, so an omitted or zero byte (every blob
+ * built before §N4b) reads as VALID-clear = "unset", leaving the Kconfig default.
  */
 #define REMAPPR_PERSONALITY_TBL_MIN_LEN 1U
+
+/* role_flags byte layout (TBL_PERSONALITY byte REMAPPR_PERSONALITY_ROLE_OFF). */
+#define REMAPPR_PERSONALITY_ROLE_OFF 1U     /* byte offset of role_flags */
+#define REMAPPR_CFG_ROLE_VALID       0x01U  /* the role field is authoritative */
+#define REMAPPR_CFG_ROLE_COORD       0x02U  /* when VALID: 1 coordinator, 0 follower */
 
 /**
  * Decode the optional TBL_PERSONALITY table of a validated blob into @p out. An
@@ -387,6 +397,18 @@ int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_personality(const uint8_t *buf, size_t len,
 				      enum remappr_personality *out);
+
+/**
+ * Decode the node-bus role_flags byte of the optional TBL_PERSONALITY table
+ * (§N4b) into @p role_flags_out. An absent table, or a producer that omits the
+ * byte (append-only forward-compat), yields 0 (VALID clear = "unset", so the
+ * caller keeps the compile-time CONFIG_REMAPPR_NODE_BUS_MAIN default). The byte
+ * is passed through verbatim; interpret it with REMAPPR_CFG_ROLE_VALID /
+ * REMAPPR_CFG_ROLE_COORD. @return REMAPPR_CONFIG_OK, or REMAPPR_CONFIG_ERR_TABLE_VER
+ * for an unsupported table version.
+ */
+int remappr_config_decode_role(const uint8_t *buf, size_t len,
+			       uint8_t *role_flags_out);
 
 /* ---- action bindings decode (§F, Phase F) ------------------------------- */
 

@@ -199,14 +199,20 @@ static inline uint32_t nb_ts_now(void)
 	return k_cyc_to_us_near32(k_cycle_get_32());
 }
 
+#if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* Config-blob role override (defined in node_bus.c): -1 unset, 0 follower,
+ * 1 coordinator. See remappr_node_bus_set_main. */
+extern int8_t nb_role_ovr;
+#endif
+
 /* The runtime input-consuming role: the live election outcome when election is
- * enabled, else the static Kconfig pin. */
+ * enabled, else the config-blob override, else the static Kconfig pin. */
 static inline bool nb_role_is_main(void)
 {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 	return (remappr_election_role(&nb_elect) & REMAPPR_ROLE_CLUSTER_MAIN) != 0;
 #else
-	return NB_IS_MAIN;
+	return nb_role_ovr >= 0 ? (nb_role_ovr != 0) : NB_IS_MAIN;
 #endif
 }
 
