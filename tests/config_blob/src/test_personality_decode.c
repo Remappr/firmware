@@ -59,6 +59,23 @@ static void per_empty_frame(struct bb *b)
 	bb_table_end(b);
 }
 
+static void per_role_coordinator(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_put8(b, REMAPPR_CFG_ROLE_VALID | REMAPPR_CFG_ROLE_COORD); /* role_flags */
+	bb_put16(b, 0);
+	bb_table_end(b);
+}
+
+static void per_role_follower(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_put8(b, REMAPPR_CFG_ROLE_VALID); /* role_flags: valid, coord clear */
+	bb_table_end(b);
+}
+
 ZTEST(blob_personality, test_decode_present)
 {
 	struct bb b;
@@ -121,6 +138,77 @@ ZTEST(blob_personality, test_empty_frame_rejected)
 	build(&b, per_empty_frame);
 	zassert_equal(remappr_config_decode_personality(b.buf, b.len, &p),
 		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
+}
+
+/* ---- role_flags decode (§N4b, reused _reserved0 byte) -------------------- */
+
+ZTEST(blob_personality, test_role_coordinator)
+{
+	struct bb b;
+	uint8_t rf;
+
+	build(&b, per_role_coordinator);
+	zassert_equal(remappr_config_decode_role(b.buf, b.len, &rf),
+		      REMAPPR_CONFIG_OK);
+	zassert_true(rf & REMAPPR_CFG_ROLE_VALID, "role must be valid");
+	zassert_true(rf & REMAPPR_CFG_ROLE_COORD, "coordinator bit set");
+}
+
+ZTEST(blob_personality, test_role_follower)
+{
+	struct bb b;
+	uint8_t rf;
+
+	build(&b, per_role_follower);
+	zassert_equal(remappr_config_decode_role(b.buf, b.len, &rf),
+		      REMAPPR_CONFIG_OK);
+	zassert_true(rf & REMAPPR_CFG_ROLE_VALID, "role must be valid");
+	zassert_false(rf & REMAPPR_CFG_ROLE_COORD, "coordinator bit clear");
+}
+
+/* Old-style table (reserved0 = 0) and a personality-only table both read as
+ * unset, so the node keeps its Kconfig default role. */
+ZTEST(blob_personality, test_role_unset_zero_reserved)
+{
+	struct bb b;
+	uint8_t rf = 0xFF;
+
+	build(&b, per_keyboard_full); /* emits reserved0 = 0 */
+	zassert_equal(remappr_config_decode_role(b.buf, b.len, &rf),
+		      REMAPPR_CONFIG_OK);
+	zassert_false(rf & REMAPPR_CFG_ROLE_VALID, "zero reserved0 -> unset");
+}
+
+ZTEST(blob_personality, test_role_unset_short_table)
+{
+	struct bb b;
+	uint8_t rf = 0xFF;
+
+	build(&b, per_mouse_minimal); /* only the personality byte */
+	zassert_equal(remappr_config_decode_role(b.buf, b.len, &rf),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(rf, 0U, "personality-only table carries no role");
+}
+
+ZTEST(blob_personality, test_role_unset_absent_table)
+{
+	struct bb b;
+	uint8_t rf = 0xFF;
+
+	build(&b, NULL);
+	zassert_equal(remappr_config_decode_role(b.buf, b.len, &rf),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(rf, 0U, "absent table -> unset");
+}
+
+ZTEST(blob_personality, test_role_bad_version_rejected)
+{
+	struct bb b;
+	uint8_t rf;
+
+	build(&b, per_bad_version);
+	zassert_equal(remappr_config_decode_role(b.buf, b.len, &rf),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
 }
 
 ZTEST_SUITE(blob_personality, NULL, NULL, NULL, NULL, NULL);
