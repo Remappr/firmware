@@ -543,8 +543,16 @@ were then exercised on silicon:
   is the minimal one that activates.) Fixed a stale diagnostic found here: the
   `node_bus up … role=%s` line printed the compile-time `NB_IS_MAIN`, not the
   resolved `nb_role_is_main()`, so a blob-flipped follower still logged `role=main`;
-  it now logs the runtime role (`main`/`node`). **Still owed:** diagnostics-v3 +
-  role-transition event (N4b-2/-3).
+  it now logs the runtime role (`main`/`node`).
+- **N4b-2 HELLO caps + HEARTBEAT status tail — PROVEN (follow-up bench, same day).**
+  A node advertises `REMAPPR_NODE_CAP_ROLE_STATUS` in its HELLO and appends a
+  `{role u8, term u16, flags u8}` tail to its HEARTBEAT after the config-ident base;
+  a reader gates the tail parse on the peer's cap (append-only, so old firmware
+  ignores the trailing bytes). Two STM32s on the USART bus each observe the other's
+  role: coordinator logs `dn: peer role=follower term=0`, follower logs
+  `up: peer role=coordinator term=0`. `term`/BUSY are wired but reserved (0) until
+  the election FSM and the degrade hold-off populate them. **Still owed:** N4b-3
+  cluster-diag verb + role-transition event (`SUBSCRIBE_EVENTS`).
 - **N4a modifier forwarding — PROVEN.** Left-Shift (0xE1) crosses the bus and lands
   on the coordinator's report — the exact "follower Ctrl/Shift lost" defect this phase
   fixed. Mouse/encoder forwarding remains N/A (no pointer path yet — separate slice).
