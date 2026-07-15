@@ -281,6 +281,10 @@ ZTEST(radio_link_spi_glue, test_reset_notify_reestablishes_session)
 {
 	struct remappr_spi_link_frame f;
 
+	/* Negotiate first: a coprocessor reboot must invalidate that prior
+	 * negotiation, since the fresh coprocessor has not re-answered VERSION. */
+	dispatch_version(REMAPPR_SPI_LINK_VERSION_MIN, REMAPPR_SPI_LINK_VERSION_MAX);
+	zassert_true(remappr_radio_spi_test_negotiated());
 	dispatch(REMAPPR_SPI_LINK_LINK_CONNECTED, NULL, 0);
 	zassert_true(remappr_radio_ready());
 	cap_n = 0; /* only look at what RESET_NOTIFY itself emits */
@@ -288,7 +292,11 @@ ZTEST(radio_link_spi_glue, test_reset_notify_reestablishes_session)
 	dispatch(REMAPPR_SPI_LINK_RESET_NOTIFY, NULL, 0);
 
 	zassert_false(remappr_radio_ready(), "reset must drop the link");
-	zassert_equal(cap_n, 2, "reset should re-issue SET_MODE + SESSION_RESUME");
+	zassert_false(remappr_radio_spi_test_negotiated(),
+		      "reset must clear the stale negotiation until the coprocessor "
+		      "re-answers VERSION");
+	zassert_equal(cap_n, 3,
+		      "reset should re-issue SET_MODE + VERSION + SESSION_RESUME");
 
 	cap_get(0, &f);
 	zassert_equal(f.type, REMAPPR_SPI_LINK_SET_MODE);
@@ -296,6 +304,11 @@ ZTEST(radio_link_spi_glue, test_reset_notify_reestablishes_session)
 	zassert_equal(f.payload[0], REMAPPR_SPI_LINK_MODE_2G4);
 
 	cap_get(1, &f);
+	zassert_equal(f.type, REMAPPR_SPI_LINK_VERSION,
+		      "reset must re-run the version handshake so the read-back "
+		      "caps re-arm");
+
+	cap_get(2, &f);
 	zassert_equal(f.type, REMAPPR_SPI_LINK_SESSION_RESUME);
 }
 
