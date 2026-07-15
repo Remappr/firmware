@@ -86,6 +86,16 @@ int remappr_control_usb_send(const uint8_t *resp, size_t len);
 int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
 				   size_t len);
 
+/**
+ * Push a PRE-FRAMED control frame (@p frame, @p len bytes) as a HID Input report,
+ * verbatim and zero-padded — used for an unsolicited RUCP event ([0xE2][UCH with
+ * the EVENT flag]...), which is already fully framed by the control core. Unlike
+ * remappr_control_usb_send() this is fire-and-forget (never flow-controlled) and
+ * unlike remappr_control_usb_send_event() it adds no 0xE0 wrapper. @return 0,
+ * -EAGAIN (interface not ready / endpoint busy), -EMSGSIZE, or a HID-stack errno.
+ */
+int remappr_control_usb_send_frame(const uint8_t *frame, size_t len);
+
 #ifdef __cplusplus
 }
 #endif
