@@ -462,6 +462,27 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 	zassert_false(sink_evs[1].pressed, "synthesized event must be a release");
 }
 
+/* Runtime role override (§29): a config blob flips the role over the compile-time
+ * CONFIG_REMAPPR_NODE_BUS_MAIN pin without a rebuild. Pure accessor test — it
+ * touches no bus state, so it does not perturb the lifecycle test above. */
+ZTEST(node_bus_main, test_runtime_role_override)
+{
+	/* No blob loaded: the compile-time MAIN pin wins (coordinator). */
+	zassert_true(remappr_node_bus_is_main(), "MAIN build defaults to coordinator");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_CLUSTER_MAIN, "main role bit");
+
+	/* A blob demotes this node to follower at runtime. */
+	zassert_ok(remappr_node_bus_set_main(false), "set_main(false)");
+	zassert_false(remappr_node_bus_is_main(), "override -> follower");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_FOLLOWER, "follower role bit");
+	zassert_false(remappr_node_bus_role() & REMAPPR_ROLE_CLUSTER_MAIN, "main bit cleared");
+
+	/* And promotes it back, restoring the suite's default for any later test. */
+	zassert_ok(remappr_node_bus_set_main(true), "set_main(true)");
+	zassert_true(remappr_node_bus_is_main(), "override -> coordinator");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_CLUSTER_MAIN, "main role bit");
+}
+
 ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
 
 #else /* child role */
@@ -543,6 +564,24 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	zassert_equal(fwd.input_id, 0x0042, "wrong input_id forwarded");
 	zassert_equal(fwd.src, my_id, "input not stamped with our short-id");
 	zassert_true(fwd.pressed, "expected press");
+}
+
+/* Runtime role override (§29), follower build: default is follower, a blob can
+ * promote it to coordinator at runtime. Pure accessor test — no bus state. */
+ZTEST(node_bus_node, test_runtime_role_override)
+{
+	/* No blob loaded: a MAIN=n build is a follower. */
+	zassert_false(remappr_node_bus_is_main(), "node build defaults to follower");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_FOLLOWER, "follower role bit");
+
+	/* A blob promotes this node to coordinator at runtime. */
+	zassert_ok(remappr_node_bus_set_main(true), "set_main(true)");
+	zassert_true(remappr_node_bus_is_main(), "override -> coordinator");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_CLUSTER_MAIN, "main role bit");
+
+	/* Restore the suite default. */
+	zassert_ok(remappr_node_bus_set_main(false), "set_main(false)");
+	zassert_false(remappr_node_bus_is_main(), "override -> follower");
 }
 
 ZTEST_SUITE(node_bus_node, NULL, nb_setup, NULL, NULL, NULL);
