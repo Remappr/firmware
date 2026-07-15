@@ -113,6 +113,18 @@ uint16_t nb_alloc_short_id(void)
 	return id;
 }
 
+#if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* Runtime input-consuming role override, seeded from the config-blob personality
+ * role_flags (§29). -1 = unset (fall back to the compile-time
+ * CONFIG_REMAPPR_NODE_BUS_MAIN pin), 0 = follower, 1 = coordinator. The blob thus
+ * takes precedence over the pin: role_flags > CONFIG_REMAPPR_NODE_BUS_MAIN. Single
+ * writer (remappr_node_bus_set_main, from the config-load path) / multi-reader (the
+ * node_bus thread via nb_role_is_main); an aligned int8 store is atomic on every
+ * Zephyr target and the role changes at most a few times, so no lock is needed.
+ * With election enabled the §6 FSM owns the role and this override is compiled out. */
+int8_t nb_role_ovr = -1;
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 /* Single per-node election FSM (§6). Driven from the node_bus thread: links up
  * when a port is present, campaigns once stable, and maps actions to flooded
@@ -521,7 +533,7 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 	    (now - p->last_rx_ms) >= CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS) {
 		LOG_WRN("%s: heartbeat lost — departing", p->name);
 		p->ready = false;
-		if (NB_IS_MAIN) {
+		if (nb_role_is_main()) {
 			nb_run_actions(p, remappr_join_detect(&p->join, false, now),
 				       now);
 		} else {
@@ -756,8 +768,19 @@ uint32_t remappr_node_bus_role(void)
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 	return remappr_election_role(&nb_elect);
 #else
-	return NB_IS_MAIN ? REMAPPR_ROLE_CLUSTER_MAIN
-			  : (REMAPPR_ROLE_FOLLOWER | REMAPPR_ROLE_ROUTER);
+	return nb_role_is_main() ? REMAPPR_ROLE_CLUSTER_MAIN
+				 : (REMAPPR_ROLE_FOLLOWER | REMAPPR_ROLE_ROUTER);
+#endif
+}
+
+int remappr_node_bus_set_main(bool coordinator)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	ARG_UNUSED(coordinator);
+	return -ENOTSUP; /* the §6 election owns the role at runtime */
+#else
+	nb_role_ovr = coordinator ? 1 : 0;
+	return 0;
 #endif
 }
 
