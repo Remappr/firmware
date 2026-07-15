@@ -34,7 +34,7 @@ enum remappr_node_role {
 	REMAPPR_ROLE_IDLE            = 0,
 	REMAPPR_ROLE_STANDALONE_MAIN = 1u << 0,
 	REMAPPR_ROLE_CLUSTER_MAIN    = 1u << 1,
-	REMAPPR_ROLE_SATELLITE       = 1u << 2,
+	REMAPPR_ROLE_FOLLOWER       = 1u << 2,
 	REMAPPR_ROLE_ROUTER          = 1u << 3,
 	REMAPPR_ROLE_USB_OUTPUT      = 1u << 4,
 	REMAPPR_ROLE_RADIO_OUTPUT    = 1u << 5,
@@ -156,9 +156,9 @@ int remappr_main_handover_decode(const uint8_t *in, size_t len,
  * Election FSM (§6)
  * ========================================================================== *
  *   IDLE --start--> CANDIDATE --(T_elect, still best)--> MAIN
- *                       |  \--(a better offer won)-----> SATELLITE
- *   MAIN --(higher-epoch beacon from another root)------> SATELLITE (+release host)
- *   SATELLITE --(heartbeats stop)----------------------> CANDIDATE (epoch+1)
+ *                       |  \--(a better offer won)-----> FOLLOWER
+ *   MAIN --(higher-epoch beacon from another root)------> FOLLOWER (+release host)
+ *   FOLLOWER --(heartbeats stop)----------------------> CANDIDATE (epoch+1)
  *
  * Higher epoch always wins; stale-epoch messages are discarded (§6).
  */
@@ -167,7 +167,7 @@ enum remappr_election_state {
 	REMAPPR_ELECT_IDLE = 0,
 	REMAPPR_ELECT_CANDIDATE, /* campaigning, T_elect running */
 	REMAPPR_ELECT_MAIN,      /* won — CLUSTER_MAIN */
-	REMAPPR_ELECT_SATELLITE, /* following a stronger main */
+	REMAPPR_ELECT_FOLLOWER, /* following a stronger main */
 };
 
 /** Actions the FSM asks the glue to perform (bitmask, ascending-bit order). */
@@ -176,7 +176,7 @@ enum remappr_election_action {
 	REMAPPR_ELECT_ACT_BROADCAST_OFFER  = 1u << 0, /* send ELECTION_OFFER{epoch,score} */
 	REMAPPR_ELECT_ACT_BECOME_MAIN      = 1u << 1, /* adopt CLUSTER_MAIN */
 	REMAPPR_ELECT_ACT_FLOOD_BEACON     = 1u << 2, /* flood BEACON{epoch,root,depth} */
-	REMAPPR_ELECT_ACT_BECOME_SATELLITE = 1u << 3, /* adopt SATELLITE|ROUTER */
+	REMAPPR_ELECT_ACT_BECOME_FOLLOWER = 1u << 3, /* adopt FOLLOWER|ROUTER */
 	REMAPPR_ELECT_ACT_SEND_HEARTBEAT   = 1u << 4, /* main: emit HEARTBEAT on the tree */
 	REMAPPR_ELECT_ACT_SYNTHESIZE_RELEASES = 1u << 5, /* failover reseed (rule 21) */
 	REMAPPR_ELECT_ACT_HID_RELEASE_ALL  = 1u << 6, /* demoting main: all-keys-up to host */
@@ -210,7 +210,7 @@ struct remappr_election {
 	uint16_t main_id;                 /* current main's node-id (valid past CANDIDATE) */
 	uint32_t deadline_ms;             /* T_elect expiry */
 	uint32_t last_hb_tx_ms;           /* main: last heartbeat sent */
-	uint32_t last_hb_rx_ms;           /* satellite: last heartbeat heard */
+	uint32_t last_hb_rx_ms;           /* follower: last heartbeat heard */
 	struct remappr_election_score best; /* strongest score seen this epoch */
 
 	/* ---- hysteresis / graceful handover state (§6) --------------------- */

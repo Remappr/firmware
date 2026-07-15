@@ -105,7 +105,7 @@ enum remappr_radio_crypto_err {
  * boundary — TOFU + the confirm tags still authenticate the exchange. The
  * node_role tail (added in REQ v3, §5) is the low byte of the node's
  * enum remappr_node_role election mask — the node tells the dongle whether it is
- * the cluster/standalone MAIN (master) or a satellite, so DONGLE.LIST_NODES /
+ * the cluster/standalone MAIN (master) or a follower, so DONGLE.LIST_NODES /
  * GET_MASTER can surface the topology master. Also bookkeeping, not a boundary.
  * For back-compat the dongle ALSO accepts the v2 44-byte REQ (no node_role ->
  * treated as 0 = unknown) and the pre-v2 38-byte REQ (no device_id either ->
@@ -182,7 +182,7 @@ struct remappr_pair_dev {
  * dongle then cannot reuse — it allocates a fresh pipe, the pre-v2 behaviour).
  * @p node_role is the low byte of this node's enum remappr_node_role election
  * mask (§5) — it tells the dongle whether this node is the cluster/standalone
- * MAIN (master) or a satellite; 0 = unknown/idle.
+ * MAIN (master) or a follower; 0 = unknown/idle.
  * @return payload length or negative err.
  */
 int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,

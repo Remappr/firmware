@@ -757,7 +757,7 @@ uint32_t remappr_node_bus_role(void)
 	return remappr_election_role(&nb_elect);
 #else
 	return NB_IS_MAIN ? REMAPPR_ROLE_CLUSTER_MAIN
-			  : (REMAPPR_ROLE_SATELLITE | REMAPPR_ROLE_ROUTER);
+			  : (REMAPPR_ROLE_FOLLOWER | REMAPPR_ROLE_ROUTER);
 #endif
 }
 

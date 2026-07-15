@@ -2,7 +2,7 @@
 
 > **v2 note:** This revision integrates the findings of a full design review (87 critiques, 45
 > additions) and a set of confirmed hardware/scope decisions. The core architecture of v1 —
-> satellite→main physical-event model, fast/slow path split, JSON→binary configuration,
+> follower→main physical-event model, fast/slow path split, JSON→binary configuration,
 > fire-and-forget input packets — was confirmed sound and is preserved. What changed: the plan
 > now reuses Zephyr subsystems instead of reinventing them, commits to concrete dual hardware
 > targets, fixes internal contradictions (packet sizes vs latency budgets, config ownership vs
@@ -440,7 +440,7 @@ A node can have one or more roles:
 ```text
 STANDALONE_MAIN
 CLUSTER_MAIN
-SATELLITE
+FOLLOWER
 ROUTER
 USB_OUTPUT
 RADIO_OUTPUT
@@ -455,7 +455,7 @@ The node is not connected to a cluster and sends its own HID reports.
 
 The node coordinates the connected keyboard cluster.
 
-### SATELLITE
+### FOLLOWER
 
 The node scans its own inputs and sends raw physical input events to the main node.
 
@@ -530,7 +530,7 @@ BLE node = compatibility/convenience coordinator
 
 ```text
 - The main emits HEARTBEAT every 100 ms on the tree (carrying config version+hash, §19).
-- 3 consecutive missed heartbeats → satellites declare main lost → new election (epoch+1).
+- 3 consecutive missed heartbeats → followers declare main lost → new election (epoch+1).
 - Hard failover: the new main reseeds behavior state from the last STATE_SNAPSHOT it
   received (§12) and synthesizes releases for anything unaccounted for.
 ```
@@ -565,7 +565,7 @@ if (usb_connected()) {
 } else if (ble_connected()) {
     become(CLUSTER_MAIN | RADIO_OUTPUT);
 } else if (better_main_exists()) {
-    become(SATELLITE | ROUTER);
+    become(FOLLOWER | ROUTER);
 } else {
     become(STANDALONE_MAIN);
 }

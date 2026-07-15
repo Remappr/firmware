@@ -296,7 +296,7 @@ struct remappr_link {
 	uint8_t  chan_fail_pending;
 
 	/* §5 live role: the election-role byte owed to the dongle (0 = nothing
-	 * pending — a real role always carries a MAIN/SATELLITE bit). Armed by
+	 * pending — a real role always carries a MAIN/FOLLOWER bit). Armed by
 	 * remappr_link_set_role(); drained as a REMAPPR_RADIO_REPORT_ROLE uplink
 	 * in the next free owner slot. Full-state — a lost report is repaired by
 	 * the next change. */
@@ -423,7 +423,7 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel);
  * for the next free owner slot so the dongle's roster tracks the change now
  * (remappr_hub_node_set_role). Full-state + idempotent: setting the same role
  * twice queues nothing new. 0 (IDLE) is ignored — a real role always carries a
- * MAIN/SATELLITE bit.
+ * MAIN/FOLLOWER bit.
  */
 void remappr_link_set_role(struct remappr_link *link, uint8_t role);
 

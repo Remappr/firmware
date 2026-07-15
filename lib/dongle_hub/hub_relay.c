@@ -150,7 +150,7 @@ int remappr_hub_node_set_role(struct remappr_hub *hub, uint8_t pipe,
 	return REMAPPR_RP_OK;
 }
 
-int remappr_hub_master_pipe(const struct remappr_hub *hub)
+int remappr_hub_coordinator_pipe(const struct remappr_hub *hub)
 {
 	if (hub == NULL) {
 		return REMAPPR_RP_EINVAL;
@@ -400,7 +400,7 @@ static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p
 	bool secured = online && pp->session_up;
 	/* master = the node reported a MAIN election bit in its v3 PAIR_REQ (§5). A
 	 * v2/legacy node carries no role, so it never reads master. */
-	bool master = remappr_node_role_is_master(pp->node_role);
+	bool master = remappr_node_role_is_coordinator(pp->node_role);
 
 	hub_wr16(&p[0], pp->short_id);
 	p[2] = pp->device_type; /* personality */
@@ -455,10 +455,10 @@ int remappr_dongle_ns_get_node_info(const struct remappr_hub *hub,
 	return ns_write_node(hub, (uint8_t)pipe, resp);
 }
 
-int remappr_dongle_ns_get_master(const struct remappr_hub *hub, uint8_t *resp,
+int remappr_dongle_ns_get_coordinator(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap)
 {
-	int pipe = remappr_hub_master_pipe(hub);
+	int pipe = remappr_hub_coordinator_pipe(hub);
 
 	if (pipe < 0) {
 		return REMAPPR_RP_EINVAL; /* no bonded node reports a MAIN role */

@@ -188,13 +188,13 @@ ZTEST(election, test_weaker_candidate_yields)
 	zassert_equal(remappr_election_rx_offer(&e, &better, 20),
 		      REMAPPR_ELECT_ACT_NONE, "no reassert when out-scored");
 
-	/* At T_elect we are not best -> satellite, not main. */
+	/* At T_elect we are not best -> follower, not main. */
 	uint32_t act = remappr_election_tick(&e, 100);
-	zassert_true(act & REMAPPR_ELECT_ACT_BECOME_SATELLITE);
+	zassert_true(act & REMAPPR_ELECT_ACT_BECOME_FOLLOWER);
 	zassert_false(act & REMAPPR_ELECT_ACT_BECOME_MAIN);
-	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_SATELLITE);
+	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_FOLLOWER);
 	zassert_equal(remappr_election_role(&e),
-		      REMAPPR_ROLE_SATELLITE | REMAPPR_ROLE_ROUTER);
+		      REMAPPR_ROLE_FOLLOWER | REMAPPR_ROLE_ROUTER);
 }
 
 ZTEST(election, test_stronger_candidate_reasserts_and_discards_stale)
@@ -246,10 +246,10 @@ ZTEST(election, test_higher_epoch_beacon_demotes_main)
 		.depth = 0,
 	};
 	uint32_t act = remappr_election_rx_beacon(&e, &b, 150);
-	zassert_true(act & REMAPPR_ELECT_ACT_BECOME_SATELLITE);
+	zassert_true(act & REMAPPR_ELECT_ACT_BECOME_FOLLOWER);
 	zassert_true(act & REMAPPR_ELECT_ACT_HID_RELEASE_ALL,
 		     "demoting main releases host keys");
-	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_SATELLITE);
+	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_FOLLOWER);
 	zassert_equal(remappr_election_epoch(&e), b.epoch, "adopt newer epoch");
 }
 
@@ -263,12 +263,12 @@ ZTEST(election, test_heartbeat_loss_triggers_failover)
 	remappr_election_init(&e, &cfg);
 	remappr_election_start(&e, 0);
 
-	/* Lose to a main via a same-epoch beacon -> satellite. */
+	/* Lose to a main via a same-epoch beacon -> follower. */
 	struct remappr_beacon b = {
 		.epoch = remappr_election_epoch(&e), .root = 2, .depth = 1,
 	};
 	zassert_true(remappr_election_rx_beacon(&e, &b, 100) &
-		     REMAPPR_ELECT_ACT_BECOME_SATELLITE);
+		     REMAPPR_ELECT_ACT_BECOME_FOLLOWER);
 
 	/* Heartbeats keep us following. */
 	zassert_equal(remappr_election_rx_heartbeat(&e, b.epoch, 150),
@@ -439,8 +439,8 @@ ZTEST(election, test_voluntary_demotion_is_delayed)
 	zassert_true(act & REMAPPR_ELECT_ACT_SEND_HANDOVER, "flood MAIN_HANDOVER");
 	zassert_true(act & REMAPPR_ELECT_ACT_HID_RELEASE_ALL,
 		     "never leave the host with stuck keys");
-	zassert_true(act & REMAPPR_ELECT_ACT_BECOME_SATELLITE);
-	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_SATELLITE);
+	zassert_true(act & REMAPPR_ELECT_ACT_BECOME_FOLLOWER);
+	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_FOLLOWER);
 }
 
 /* A stronger offer to a main with no configured delay yields immediately
@@ -462,9 +462,9 @@ ZTEST(election, test_demotion_instant_when_delay_zero)
 		.score = score(REMAPPR_XPORT_USB, 0, true, hi_uid, 1),
 	};
 	uint32_t act = remappr_election_rx_offer(&e, &better, 150);
-	zassert_true(act & REMAPPR_ELECT_ACT_BECOME_SATELLITE, "instant yield");
+	zassert_true(act & REMAPPR_ELECT_ACT_BECOME_FOLLOWER, "instant yield");
 	zassert_true(act & REMAPPR_ELECT_ACT_HID_RELEASE_ALL);
-	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_SATELLITE);
+	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_FOLLOWER);
 }
 
 /* Migration rate-limit (§6): a second voluntary handover is held off until

@@ -245,7 +245,7 @@ jobs:
             --bin leaf=build/cn-eleaf/cluster_node/zephyr/zephyr.exe \
             --cut-at 4 --cut-link main:port_dn --duration 20
 
-      - name: Build cluster_node config-sync images (native_sim, main + 2 satellites)
+      - name: Build cluster_node config-sync images (native_sim, main + 2 followers)
         # §19 config replication: the main seeds the authoritative blob; a child
         # pulls it over real PTY-framed CONFIG_SYNC during join, and a relay (mid)
         # serves it onward to a grandchild (leaf) over multi-hop join (§12).

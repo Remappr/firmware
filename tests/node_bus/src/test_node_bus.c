@@ -186,8 +186,8 @@ ZTEST(node_bus_election, test_campaign_then_demote)
 	k_sleep(K_MSEC(80));
 	zassert_false(remappr_node_bus_is_main(),
 		      "node did not demote to the stronger main");
-	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_SATELLITE,
-		     "demoted node should be a SATELLITE");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_FOLLOWER,
+		     "demoted node should be a FOLLOWER");
 }
 
 ZTEST_SUITE(node_bus_election, NULL, nb_setup, NULL, NULL, NULL);
