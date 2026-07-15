@@ -65,6 +65,12 @@ int remappr_ble_control_send(const uint8_t *resp, size_t len);
 int remappr_ble_control_send_event(uint8_t event_id, const uint8_t *payload,
 				   size_t len);
 
+/** Notify a PRE-FRAMED control frame (@p frame, @p len bytes) verbatim on the
+ *  event characteristic to the control owner — used for an unsolicited RUCP event
+ *  ([0xE2][UCH with the EVENT flag]...) already framed by the control core (no
+ *  0xE0 wrapper). Fire-and-forget. @return 0, -ENOTCONN, -EMSGSIZE, or an errno. */
+int remappr_ble_control_send_frame(const uint8_t *frame, size_t len);
+
 /** Notify the control transport that @p conn dropped. If it was the control
  *  owner, the channel is released and an auth-session reset is queued (consumed
  *  on the dispatch thread via remappr_ble_control_take_pending_reset()). Call

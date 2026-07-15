@@ -54,6 +54,9 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #include <remappr/control_auth.h> /* §19 session, bond store, rebind window */
 #endif
 #include <remappr/node_proto.h>
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/node_bus.h> /* §N4b-3 cluster-diag source + role-transition event */
+#endif
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
 #include <remappr/ble_control.h>
 #endif
@@ -417,6 +420,73 @@ static int kb_err_counters_fill(void *user,
 	return 0;
 }
 
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+/* GET_CLUSTER_DIAG (§N4b-3): this node's cluster role + each node-bus peer's role
+ * status (from the §N4b-2 HELLO caps + HEARTBEAT ROLE_STATUS tail). */
+static int kb_cluster_diag_fill(void *user,
+				struct remappr_control_cluster_diag *out)
+{
+	ARG_UNUSED(user);
+
+	out->local_role = remappr_node_bus_is_main() ? 1U : 0U;
+	out->local_flags = 0U; /* reserved (BUSY etc. once election lands) */
+	out->local_term = 0U;  /* reserved until election */
+
+	uint8_t n = remappr_node_bus_port_count();
+
+	if (n > REMAPPR_CONTROL_CLUSTER_DIAG_MAX_PEERS) {
+		n = REMAPPR_CONTROL_CLUSTER_DIAG_MAX_PEERS;
+	}
+	out->peer_count = n;
+
+	for (uint8_t i = 0; i < n; i++) {
+		struct remappr_node_bus_peer_status ps;
+
+		if (remappr_node_bus_peer_status(i, &ps) != 0) {
+			continue;
+		}
+		out->peers[i].role = ps.role;
+		out->peers[i].term = ps.term;
+		out->peers[i].hb_flags = ps.flags;
+		out->peers[i].ready = ps.ready;
+		out->peers[i].seen = ps.seen;
+	}
+	return 0;
+}
+
+/* Role-transition observer (§N4b-3): push a RUCP UCH(EVENT) role event to any host
+ * subscribed via SUBSCRIBE_EVENTS. Runs on the node_bus thread; lossy fire-and-
+ * forget, like the live-input telemetry. Dormant until a runtime role change fires
+ * (config-blob role is boot-only; live flips arrive with the §6 election, N5). */
+static void kb_role_event_cb(uint8_t role, void *user)
+{
+	ARG_UNUSED(role);
+	ARG_UNUSED(user);
+
+	uint8_t payload[REMAPPR_CONTROL_EVENT_ROLE_LEN] = {
+		remappr_node_bus_is_main() ? 1U : 0U, /* role */
+		0U,                                   /* flags reserved */
+		0U, 0U,                               /* term LE reserved */
+	};
+	uint8_t frame[REMAPPR_CONTROL_USB_REPORT_LEN];
+
+	size_t n = remappr_control_encode_event(&control, REMAPPR_NS_COMMON,
+						REMAPPR_CONTROL_EVT_CLASS_ROLE,
+						REMAPPR_CONTROL_EVENT_ROLE,
+						payload, sizeof(payload),
+						frame, sizeof(frame));
+	if (n == 0U) {
+		return; /* no host subscribed to the ROLE class */
+	}
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	(void)remappr_control_usb_send_frame(frame, n);
+#endif
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+	(void)remappr_ble_control_send_frame(frame, n);
+#endif
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS */
+
 void control_setup(void)
 {
 	/* Non-const so the universal GET_PERSONALITY_MAP (RUCP §7.2) can report this
@@ -455,6 +525,13 @@ void control_setup(void)
 #endif
 	remappr_control_set_err_counters_source(&control, kb_err_counters_fill,
 						NULL);
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	/* §N4b-3: expose the cluster-diagnostics read verb and push role-transition
+	 * events (both dormant on a node with no node-bus port). */
+	remappr_control_set_cluster_diag_source(&control, kb_cluster_diag_fill,
+						NULL);
+	remappr_node_bus_set_role_cb(kb_role_event_cb, NULL);
+#endif
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
 	remappr_control_auth_reset(&control_auth);
 	remappr_control_set_auth(&control, &control_auth);
