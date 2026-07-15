@@ -22,6 +22,37 @@
 
 LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
+/* §N4b-2: parse the optional {role, term, flags} status tail a peer appends to
+ * its HEARTBEAT after the config-ident base. Gated on the sender's ROLE_STATUS
+ * cap (recorded from its HELLO), never on length alone — a config-sync base is
+ * already 8 bytes and must not be mistaken for a tail. Logs on first sight and
+ * on change and records the peer's role for a cluster-diagnostics reader
+ * (N4b-3). A peer without the cap omits the tail, so this is a no-op for it. */
+static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
+			      uint16_t len)
+{
+	if (!(p->peer_caps & REMAPPR_NODE_CAP_ROLE_STATUS) ||
+	    len < NB_HB_BASE_LEN + REMAPPR_NODE_HB_STATUS_TAIL_LEN) {
+		return;
+	}
+
+	uint8_t role = payload[NB_HB_BASE_LEN];
+	uint16_t term = (uint16_t)payload[NB_HB_BASE_LEN + 1U] |
+			((uint16_t)payload[NB_HB_BASE_LEN + 2U] << 8);
+	uint8_t flags = payload[NB_HB_BASE_LEN + 3U];
+
+	if (!p->peer_status_seen || p->peer_role != role ||
+	    p->peer_term != term || p->peer_flags != flags) {
+		LOG_INF("%s: peer role=%s term=%u%s", p->name,
+			role ? "coordinator" : "follower", term,
+			(flags & REMAPPR_NODE_HB_FLAG_BUSY) ? " BUSY" : "");
+	}
+	p->peer_role = role;
+	p->peer_term = term;
+	p->peer_flags = flags;
+	p->peer_status_seen = true;
+}
+
 /* ---- received-packet handling -------------------------------------------- */
 
 static void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev)
@@ -171,6 +202,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			    REMAPPR_NP_OK) {
 				return;
 			}
+			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
 			/* Short-IDs are minted by the main so they are globally
 			 * unique (§12). The main allocates one now; a relay defers
 			 * the join and asks the main for an id first. */
@@ -231,6 +263,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 						&p->join, hash, now), now);
 			}
 #endif
+			nb_rx_peer_status(p, payload, h->len); /* §N4b-2 */
 			return;
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 		case REMAPPR_PKT_CONFIG_SYNC:
@@ -252,6 +285,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			    REMAPPR_NP_OK) {
 				return;
 			}
+			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
 			if (remappr_proto_negotiate(REMAPPR_NODE_PROTO_VERSION,
 						    REMAPPR_NODE_PROTO_VERSION,
 						    remote.proto_min,
@@ -320,6 +354,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				nb_cfg_on_parent_ident(p, pv, pc);
 			}
 #endif
+			nb_rx_peer_status(p, payload, h->len); /* §N4b-2 */
 			return; /* liveness only — last_rx already refreshed */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 		case REMAPPR_PKT_CONFIG_SYNC:
