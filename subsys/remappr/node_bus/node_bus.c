@@ -788,6 +788,27 @@ uint32_t remappr_node_bus_role(void)
 #endif
 }
 
+int remappr_node_bus_peer_status(uint8_t port_index,
+				 struct remappr_node_bus_peer_status *out)
+{
+	if (out == NULL || port_index >= NB_PORT_COUNT) {
+		return -EINVAL;
+	}
+
+	/* Lock-free snapshot: the node_bus thread is the sole writer of these
+	 * fields (nb_rx_peer_status), a diagnostics reader tolerates a racy read
+	 * of aligned scalars — same contract as remappr_node_bus_port_ready. */
+	const struct nb_port *p = &nb_ports[port_index];
+
+	out->caps  = p->peer_caps;
+	out->role  = p->peer_role;
+	out->term  = p->peer_term;
+	out->flags = p->peer_flags;
+	out->ready = p->ready;
+	out->seen  = p->peer_status_seen;
+	return 0;
+}
+
 int remappr_node_bus_set_main(bool coordinator)
 {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)

@@ -153,6 +153,13 @@ enum remappr_control_cmd {
 	REMAPPR_CMD_GET_RATE_LIMITS    = 0x52, /* data: rate-limits frame (8 B)       */
 	REMAPPR_CMD_SET_REPORT_RATE    = 0x53, /* arg: u16 desired_hz; data: u16 applied */
 
+	/* Cluster diagnostics (§N4b-3, 0x50 observability range): this node's cluster
+	 * role plus each node-bus peer's advertised role status. Its own verb — the
+	 * GET_DIAGNOSTICS v2 frame has no headroom. Available only when a source is
+	 * wired via remappr_control_set_cluster_diag_source(); else ERR_CMD. Open read
+	 * (no auth), like GET_DIAGNOSTICS. data: remappr_control_cluster_diag frame. */
+	REMAPPR_CMD_GET_CLUSTER_DIAG   = 0x54,
+
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* Control-plane auth handshake (§19, Phase I). Always reachable in the
 	 * clear so a host can open a session; the mutating verbs above are then
@@ -193,6 +200,9 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_VERB_CAP_DISPLAY  = 1u << 9, /* SET_DISPLAY handler wired         */
 	REMAPPR_CTRL_VERB_CAP_ERR_COUNTERS = 1u << 10, /* GET_ERROR_COUNTERS wired      */
 	REMAPPR_CTRL_VERB_CAP_MOUSE    = 1u << 11, /* MOUSE-namespace ops wired (§5.4) */
+	REMAPPR_CTRL_VERB_CAP_CLUSTER_DIAG = 1u << 12, /* GET_CLUSTER_DIAG source wired */
+	/* SUBSCRIBE_EVENTS/UNSUBSCRIBE (§7.5) are discovered via the manifest, not a
+	 * capability bit — 1u << 13 is reserved for a future per-event-class cap. */
 };
 
 /** GET_LAYER_STATE data length: base + active + count. */
@@ -227,6 +237,63 @@ struct remappr_control_err_counters {
 	uint16_t tx_chan_fail;   /* on-link unACKed uplinks (§16 CHAN_FAIL)  */
 	uint16_t link_resync;    /* LINKED sessions torn back to SEARCHING   */
 };
+
+/* ---- GET_CLUSTER_DIAG (§N4b-3) ------------------------------------------------
+ * The local node's cluster role plus each node-bus peer's advertised role status
+ * (from the §N4b-2 HELLO caps + HEARTBEAT ROLE_STATUS tail). Its own verb because
+ * the GET_DIAGNOSTICS v2 frame has no headroom (56 of 58 bytes). */
+
+/** GET_CLUSTER_DIAG wire sizes: a fixed header (version | local_role | local_flags
+ *  | u16 local_term | peer_count) then peer_count peer entries. The peer cap keeps
+ *  the reply inside one control response payload (6 + 8*5 = 46 <= 58). */
+#define REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN   6
+#define REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN  5
+#define REMAPPR_CONTROL_CLUSTER_DIAG_MAX_PEERS 8
+
+/** GET_CLUSTER_DIAG per-peer flag bits (peer entry byte 0). */
+#define REMAPPR_CONTROL_CLUSTER_PEER_F_READY 0x01 /* the node-bus port reached READY */
+#define REMAPPR_CONTROL_CLUSTER_PEER_F_SEEN  0x02 /* a ROLE_STATUS tail was parsed    */
+
+/** One node-bus peer in the cluster-diagnostics snapshot. */
+struct remappr_control_cluster_peer {
+	uint8_t  role;      /* 1 = coordinator, 0 = follower */
+	uint16_t term;      /* peer election term (0 without election) */
+	uint8_t  hb_flags;  /* node-bus HEARTBEAT status flags, last seen */
+	bool     ready;     /* the port reached READY (peer is live) */
+	bool     seen;      /* a ROLE_STATUS tail was parsed at least once */
+};
+
+/** Cluster-diagnostics snapshot a wired source fills for GET_CLUSTER_DIAG. local_*
+ *  describe THIS node; peers[0..peer_count) mirror this node's node-bus ports. */
+struct remappr_control_cluster_diag {
+	uint8_t  local_role;   /* 1 = coordinator, 0 = follower */
+	uint8_t  local_flags;  /* reserved 0 (BUSY etc. once election lands) */
+	uint16_t local_term;   /* reserved 0 until election */
+	uint8_t  peer_count;
+	struct remappr_control_cluster_peer peers[REMAPPR_CONTROL_CLUSTER_DIAG_MAX_PEERS];
+};
+
+/* ---- RUCP §7.5 event subscription (SUBSCRIBE_EVENTS / UNSUBSCRIBE) -------------
+ * A host selects event classes with SUBSCRIBE_EVENTS; the device then pushes each
+ * subscribed class as an unsolicited UCH(EVENT) frame (UCH flags bit1). */
+
+/** Event classes: the u32 bitmask SUBSCRIBE_EVENTS selects and the device honours.
+ *  Append-only; a set bit = a class the device can push as an event. */
+enum remappr_control_event_class {
+	REMAPPR_CONTROL_EVT_CLASS_ROLE = 1u << 0, /* cluster role transitions (§N4b-3) */
+};
+
+/** The event classes THIS build can emit — a SUBSCRIBE mask is AND-ed with it. */
+#define REMAPPR_CONTROL_EVENT_CLASSES_SUPPORTED REMAPPR_CONTROL_EVT_CLASS_ROLE
+
+/** Event id in the UCH(EVENT) inner header (event_id | seq | u16 len | payload). */
+enum remappr_control_event_id {
+	REMAPPR_CONTROL_EVENT_ROLE = 0x01, /* payload: u8 role | u8 flags | u16 term LE */
+};
+
+/** UCH(EVENT) inner header length (event_id | seq | u16 len) and the ROLE payload. */
+#define REMAPPR_CONTROL_EVENT_HDR_LEN  4
+#define REMAPPR_CONTROL_EVENT_ROLE_LEN 4
 
 /** GET_KEY_LAYOUT (§5.3) wire sizes: per-chunk header (u16 total | u16 start |
  *  u8 count) and one position entry (u16 keycode | u16 x | u16 y | u16 w |
@@ -418,6 +485,14 @@ typedef int (*remappr_control_display_fn)(void *user, const uint8_t *body,
  */
 typedef int (*remappr_control_err_counters_fn)(
 	void *user, struct remappr_control_err_counters *out);
+
+/**
+ * Fill @p out with a fresh cluster-diagnostics snapshot for GET_CLUSTER_DIAG
+ * (§N4b-3): this node's role plus each node-bus peer's status. Runs on the
+ * dispatch thread. @return 0 on success; non-zero maps to ERR_STATE.
+ */
+typedef int (*remappr_control_cluster_diag_fn)(
+	void *user, struct remappr_control_cluster_diag *out);
 
 /**
  * Runtime layer control ops (§28). @p set_base switches the base layer and
@@ -615,6 +690,19 @@ struct remappr_control {
 	remappr_control_err_counters_fn  err_counters;
 	void                            *err_counters_user;
 
+	/* Optional cluster-diagnostics source (§N4b-3). NULL until wired via
+	 * remappr_control_set_cluster_diag_source(); GET_CLUSTER_DIAG then reports
+	 * ERR_CMD. */
+	remappr_control_cluster_diag_fn  cluster_diag;
+	void                            *cluster_diag_user;
+
+	/* RUCP §7.5 event subscription (§N4b-3): bitmask of subscribed event classes
+	 * (enum remappr_control_event_class), 0 = none. SUBSCRIBE_EVENTS/UNSUBSCRIBE
+	 * set/clear it; remappr_control_encode_event gates on it. Global to the context
+	 * (one host session at a time). event_seq stamps emitted event frames. */
+	uint32_t event_subs;
+	uint8_t  event_seq;
+
 	/* Optional runtime layer ops (§28). NULL until wired via
 	 * remappr_control_set_layer_ops(); the layer verbs then report ERR_CMD. */
 	const struct remappr_control_layer_ops *layer_ops;
@@ -716,6 +804,28 @@ void remappr_control_set_display_handler(struct remappr_control *c,
 void remappr_control_set_err_counters_source(struct remappr_control *c,
 					     remappr_control_err_counters_fn fn,
 					     void *user);
+
+/**
+ * Wire a cluster-diagnostics source (§N4b-3) into the control core, enabling the
+ * GET_CLUSTER_DIAG verb and the CLUSTER_DIAG capability bit. Pass @p fn = NULL to
+ * disable the verb again (it then reports ERR_CMD).
+ */
+void remappr_control_set_cluster_diag_source(struct remappr_control *c,
+					     remappr_control_cluster_diag_fn fn,
+					     void *user);
+
+/**
+ * Build an unsolicited RUCP event frame — [0xE2][UCH flags=EVENT][event_id | seq |
+ * u16 len | payload] — for @p event_id/@p payload into @p out, but ONLY if a host
+ * has subscribed to @p event_class via SUBSCRIBE_EVENTS. @return the framed length,
+ * or 0 when no subscriber / the arguments do not fit (the caller then emits
+ * nothing). Transport-agnostic: the app glue pushes the returned bytes on each
+ * connected transport's lossy event endpoint. @p ns is the UCH namespace.
+ */
+size_t remappr_control_encode_event(struct remappr_control *c, uint8_t ns,
+				    uint32_t event_class, uint8_t event_id,
+				    const uint8_t *payload, size_t plen,
+				    uint8_t *out, size_t cap);
 
 /**
  * Wire runtime layer ops (§28) into the control core, enabling the

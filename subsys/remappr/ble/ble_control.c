@@ -194,6 +194,25 @@ int remappr_ble_control_send_event(uint8_t event_id, const uint8_t *payload,
 	return rc;
 }
 
+int remappr_ble_control_send_frame(const uint8_t *frame, size_t len)
+{
+	/* Notify a PRE-FRAMED control frame (an unsolicited RUCP [0xE2][UCH EVENT]
+	 * event) verbatim on the event characteristic, to the control owner only. */
+	struct bt_conn *c = ctrl_conn_ref();
+	int rc;
+
+	if (c == NULL) {
+		return -ENOTCONN;
+	}
+	if (len > FRAME_MAX) {
+		bt_conn_unref(c);
+		return -EMSGSIZE;
+	}
+	rc = bt_gatt_notify(c, EVT_VALUE_ATTR, frame, len);
+	bt_conn_unref(c);
+	return rc;
+}
+
 void remappr_ble_control_on_disconnect(struct bt_conn *conn)
 {
 	k_spinlock_key_t key = k_spin_lock(&ctrl_lock);

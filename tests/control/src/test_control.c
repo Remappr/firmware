@@ -962,6 +962,141 @@ ZTEST(control, test_unknown_opcode_in_known_namespace_returns_err_cmd)
 		      "unknown opcode in COMMON -> ERR_CMD (default-deny)");
 }
 
+/* ---- GET_CLUSTER_DIAG + RUCP events (§N4b-3) ---------------------------- */
+
+static struct remappr_control_cluster_diag cd_snapshot;
+static int cd_ret;
+
+static int cd_source(void *user, struct remappr_control_cluster_diag *out)
+{
+	ARG_UNUSED(user);
+	*out = cd_snapshot;
+	return cd_ret;
+}
+
+ZTEST(control, test_cluster_diag_verb)
+{
+	setup_all(); /* no source wired yet */
+
+	uint8_t resp[64];
+
+	req(REMAPPR_CMD_GET_CLUSTER_DIAG, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "verb without a source");
+
+	/* Wired: local coordinator + two peers (one ready+seen follower, one unseen
+	 * coordinator with a term + BUSY flag). */
+	cd_snapshot = (struct remappr_control_cluster_diag){
+		.local_role = 1, .local_flags = 0, .local_term = 0, .peer_count = 2,
+	};
+	cd_snapshot.peers[0] = (struct remappr_control_cluster_peer){
+		.role = 0, .ready = true, .seen = true,
+	};
+	cd_snapshot.peers[1] = (struct remappr_control_cluster_peer){
+		.role = 1, .term = 5, .hb_flags = 0x01,
+	};
+	cd_ret = 0;
+	remappr_control_set_cluster_diag_source(&ctrl, cd_source, NULL);
+
+	size_t n = req(REMAPPR_CMD_GET_CLUSTER_DIAG, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
+			      REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN +
+			      2 * REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN, "reply length");
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(d[0], 1, "reply format version");
+	zassert_equal(d[1], 1, "local role coordinator");
+	zassert_equal(d[2], 0, "local flags reserved");
+	zassert_equal(d[3] | (d[4] << 8), 0, "local term reserved");
+	zassert_equal(d[5], 2, "peer count");
+
+	const uint8_t *p0 = &d[REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN];
+
+	zassert_equal(p0[0], REMAPPR_CONTROL_CLUSTER_PEER_F_READY |
+			     REMAPPR_CONTROL_CLUSTER_PEER_F_SEEN, "peer0 ready+seen");
+	zassert_equal(p0[1], 0, "peer0 role follower");
+
+	const uint8_t *p1 = p0 + REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN;
+
+	zassert_equal(p1[0], 0, "peer1 not ready, not seen");
+	zassert_equal(p1[1], 1, "peer1 role coordinator");
+	zassert_equal(p1[2] | (p1[3] << 8), 5, "peer1 term LE");
+	zassert_equal(p1[4], 0x01, "peer1 hb_flags");
+
+	/* A failing source maps to ERR_STATE; the peer cap clamps an over-count. */
+	cd_ret = -1;
+	req(REMAPPR_CMD_GET_CLUSTER_DIAG, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "source failure");
+}
+
+ZTEST(control, test_subscribe_events_and_role_event)
+{
+	setup_all();
+
+	uint8_t resp[64];
+	uint8_t frame[64];
+	uint8_t payload[REMAPPR_CONTROL_EVENT_ROLE_LEN] = {1, 0, 0, 0};
+
+	/* Before any subscription, the encoder emits nothing. */
+	zassert_equal(remappr_control_encode_event(&ctrl, REMAPPR_NS_COMMON,
+			REMAPPR_CONTROL_EVT_CLASS_ROLE, REMAPPR_CONTROL_EVENT_ROLE,
+			payload, sizeof(payload), frame, sizeof(frame)),
+		      0, "no emit before subscribe");
+
+	/* SUBSCRIBE_EVENTS(ROLE) via the universal router; reply echoes the active
+	 * mask (AND-ed to the supported classes). */
+	uint8_t sub[4] = {REMAPPR_CONTROL_EVT_CLASS_ROLE, 0, 0, 0};
+
+	req_uch(REMAPPR_NS_COMMON, 0x11, REMAPPR_CMD_SUBSCRIBE_EVENTS, sub,
+		sizeof(sub), resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK, "subscribe OK");
+
+	const uint8_t *sd = uni_data(resp);
+
+	zassert_equal((uint32_t)sd[0] | ((uint32_t)sd[1] << 8) |
+			      ((uint32_t)sd[2] << 16) | ((uint32_t)sd[3] << 24),
+		      REMAPPR_CONTROL_EVT_CLASS_ROLE, "active mask == ROLE");
+
+	/* Now the encoder frames a UCH(EVENT) with the ROLE payload. */
+	size_t fn = remappr_control_encode_event(&ctrl, REMAPPR_NS_COMMON,
+			REMAPPR_CONTROL_EVT_CLASS_ROLE, REMAPPR_CONTROL_EVENT_ROLE,
+			payload, sizeof(payload), frame, sizeof(frame));
+
+	zassert_equal(fn, 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_EVENT_HDR_LEN +
+			      REMAPPR_CONTROL_EVENT_ROLE_LEN, "event frame length");
+	zassert_equal(frame[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2 tag");
+	zassert_equal(frame[1], REMAPPR_UCH_VERSION, "UCH version");
+	zassert_equal(frame[2], REMAPPR_NS_COMMON, "namespace");
+	zassert_true(frame[3] & REMAPPR_UCH_FLAG_EVENT, "EVENT flag set");
+	zassert_false(frame[3] & REMAPPR_UCH_FLAG_RESP, "not a RESP");
+
+	const uint8_t *ev = &frame[1 + REMAPPR_UCH_LEN];
+
+	zassert_equal(ev[0], REMAPPR_CONTROL_EVENT_ROLE, "event id");
+	zassert_equal(ev[2] | (ev[3] << 8), REMAPPR_CONTROL_EVENT_ROLE_LEN, "len");
+	zassert_equal(ev[REMAPPR_CONTROL_EVENT_HDR_LEN], 1, "role payload byte");
+
+	/* An unsupported class is dropped from the accepted mask. */
+	uint8_t bogus[4] = {0, 0, 0, 0x80};
+
+	req_uch(REMAPPR_NS_COMMON, 0x12, REMAPPR_CMD_SUBSCRIBE_EVENTS, bogus,
+		sizeof(bogus), resp, sizeof(resp));
+	sd = uni_data(resp);
+	zassert_equal(sd[3], 0, "unsupported class not accepted");
+
+	/* UNSUBSCRIBE(ROLE) clears it; the encoder goes quiet again. */
+	uint8_t un[4] = {REMAPPR_CONTROL_EVT_CLASS_ROLE, 0, 0, 0};
+
+	req_uch(REMAPPR_NS_COMMON, 0x13, REMAPPR_CMD_UNSUBSCRIBE, un, sizeof(un),
+		resp, sizeof(resp));
+	zassert_equal(remappr_control_encode_event(&ctrl, REMAPPR_NS_COMMON,
+			REMAPPR_CONTROL_EVT_CLASS_ROLE, REMAPPR_CONTROL_EVENT_ROLE,
+			payload, sizeof(payload), frame, sizeof(frame)),
+		      0, "no emit after unsubscribe");
+}
+
 ZTEST(control, test_get_personality_map_common_0x04)
 {
 	setup_all();

@@ -173,6 +173,30 @@ bool remappr_node_bus_is_main(void);
 uint32_t remappr_node_bus_role(void);
 
 /**
+ * Snapshot of one peer's advertised role status (§N4b-2), observed from its
+ * HELLO caps and the HEARTBEAT ROLE_STATUS tail. Consumed by the §N4b-3
+ * cluster-diagnostics reader. @p seen is false until a status tail has been
+ * parsed at least once (a pre-N4b-2 peer, or one not yet heard from).
+ */
+struct remappr_node_bus_peer_status {
+	uint32_t caps;   /* peer HELLO caps (REMAPPR_NODE_CAP_*) */
+	uint8_t  role;   /* 1 = coordinator, 0 = follower */
+	uint16_t term;   /* peer election term (0 without election) */
+	uint8_t  flags;  /* REMAPPR_NODE_HB_FLAG_* from the last heartbeat */
+	bool     ready;  /* the port has reached READY (peer is live) */
+	bool     seen;   /* a ROLE_STATUS tail has been parsed */
+};
+
+/**
+ * Copy the peer status observed on port @p port_index into @p out. Lock-free
+ * single-writer snapshot (the node_bus thread writes these fields; a diagnostics
+ * reader on another thread gets a benign racy read of aligned scalars), matching
+ * remappr_node_bus_port_ready(). @return 0, or -EINVAL on a bad index / NULL out.
+ */
+int remappr_node_bus_peer_status(uint8_t port_index,
+				 struct remappr_node_bus_peer_status *out);
+
+/**
  * Set the input-consuming role at runtime from the config blob (§29 personality
  * role_flags), taking precedence over the compile-time CONFIG_REMAPPR_NODE_BUS_MAIN
  * pin: @p coordinator true = this node merges followers' forwarded HID onto its

@@ -89,6 +89,14 @@ void remappr_control_set_err_counters_source(struct remappr_control *c,
 	c->err_counters_user = user;
 }
 
+void remappr_control_set_cluster_diag_source(struct remappr_control *c,
+					     remappr_control_cluster_diag_fn fn,
+					     void *user)
+{
+	c->cluster_diag = fn;
+	c->cluster_diag_user = user;
+}
+
 void remappr_control_set_layer_ops(struct remappr_control *c,
 				   const struct remappr_control_layer_ops *ops,
 				   void *user)
@@ -390,6 +398,63 @@ static uint8_t h_err_counters(struct remappr_control *c, uint8_t *data,
 	return REMAPPR_CTRL_OK;
 }
 
+/* GET_CLUSTER_DIAG (§N4b-3): encode the wired cluster snapshot — this node's role
+ * then each node-bus peer's role status. Read-only, plaintext-open. */
+static uint8_t h_cluster_diag(struct remappr_control *c, uint8_t *data,
+			      size_t dcap, uint16_t *dlen)
+{
+	if (c->cluster_diag == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	struct remappr_control_cluster_diag d = {0};
+
+	if (c->cluster_diag(c->cluster_diag_user, &d) != 0) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+
+	uint8_t n = d.peer_count;
+
+	if (n > REMAPPR_CONTROL_CLUSTER_DIAG_MAX_PEERS) {
+		n = REMAPPR_CONTROL_CLUSTER_DIAG_MAX_PEERS;
+	}
+
+	size_t need = REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN +
+		      (size_t)n * REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN;
+
+	if (dcap < need) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	data[0] = 1U; /* reply format version */
+	data[1] = d.local_role ? 1U : 0U;
+	data[2] = d.local_flags;
+	wr_u16(&data[3], d.local_term);
+	data[5] = n;
+
+	uint8_t *p = &data[REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN];
+
+	for (uint8_t i = 0; i < n; i++) {
+		const struct remappr_control_cluster_peer *pe = &d.peers[i];
+		uint8_t pf = 0;
+
+		if (pe->ready) {
+			pf |= REMAPPR_CONTROL_CLUSTER_PEER_F_READY;
+		}
+		if (pe->seen) {
+			pf |= REMAPPR_CONTROL_CLUSTER_PEER_F_SEEN;
+		}
+		p[0] = pf;
+		p[1] = pe->role ? 1U : 0U;
+		wr_u16(&p[2], pe->term);
+		p[4] = pe->hb_flags;
+		p += REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN;
+	}
+
+	*dlen = (uint16_t)need;
+	return REMAPPR_CTRL_OK;
+}
+
 /* UNPAIR_RADIO: forget the bonded dongle and re-arm for a fresh pair (P1 node
  * re-pair). Owner-sealed + mutating, so this handler only ever runs on the
  * sealed path; the plaintext gate already turned a cleartext request into
@@ -427,6 +492,9 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	}
 	if (c->err_counters != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_ERR_COUNTERS;
+	}
+	if (c->cluster_diag != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_CLUSTER_DIAG;
 	}
 	if (c->layer_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_LAYERS;
@@ -708,6 +776,7 @@ static bool cmd_open_plaintext(uint8_t cmd)
 	case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif
 	case REMAPPR_CMD_GET_ERROR_COUNTERS:
+	case REMAPPR_CMD_GET_CLUSTER_DIAG:
 #ifdef CONFIG_REMAPPR_REPORT_RATE
 	case REMAPPR_CMD_GET_RATE_LIMITS: /* open read; SET_REPORT_RATE stays sealed */
 #endif
@@ -758,6 +827,81 @@ static uint8_t h_limits(struct remappr_control *c, uint8_t *data, size_t dcap,
 	}
 	*dlen = put_limits(c, data);
 	return REMAPPR_CTRL_OK;
+}
+
+/* SUBSCRIBE_EVENTS (§7.5): OR the host's requested class mask (u32 LE arg, absent
+ * = 0) into the context subscription, AND-ed to the classes this build supports;
+ * reply the resulting active mask. Plaintext-open — subscriptions are ephemeral,
+ * host-scoped, and touch no config or crypto state. */
+static uint8_t h_subscribe_events(struct remappr_control *c, const uint8_t *arg,
+				  size_t arg_len, uint8_t *data, size_t dcap,
+				  uint16_t *dlen)
+{
+	uint32_t want = (arg_len >= 4U) ? rd_u32(arg) : 0U;
+
+	c->event_subs |= (want & REMAPPR_CONTROL_EVENT_CLASSES_SUPPORTED);
+
+	if (dcap < 4U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	wr_u32(data, c->event_subs);
+	*dlen = 4U;
+	return REMAPPR_CTRL_OK;
+}
+
+/* UNSUBSCRIBE (§7.5): clear the given class bits (u32 LE arg; absent = clear all);
+ * reply the remaining active mask. */
+static uint8_t h_unsubscribe(struct remappr_control *c, const uint8_t *arg,
+			     size_t arg_len, uint8_t *data, size_t dcap,
+			     uint16_t *dlen)
+{
+	uint32_t drop = (arg_len >= 4U) ? rd_u32(arg) : 0xFFFFFFFFU;
+
+	c->event_subs &= ~drop;
+
+	if (dcap < 4U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	wr_u32(data, c->event_subs);
+	*dlen = 4U;
+	return REMAPPR_CTRL_OK;
+}
+
+size_t remappr_control_encode_event(struct remappr_control *c, uint8_t ns,
+				    uint32_t event_class, uint8_t event_id,
+				    const uint8_t *payload, size_t plen,
+				    uint8_t *out, size_t cap)
+{
+	if ((c->event_subs & event_class) == 0U) {
+		return 0; /* no host subscribed to this class */
+	}
+
+	size_t need = 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_EVENT_HDR_LEN + plen;
+
+	if (out == NULL || plen > 0xFFFFU || cap < need) {
+		return 0;
+	}
+
+	/* Outer UCH carrying the EVENT flag (unsolicited; request_id NONE; direct
+	 * attach target/reserved 0). The host demuxes byte0 0xE2 then the EVENT flag. */
+	out[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	out[1] = REMAPPR_UCH_VERSION;
+	out[2] = ns;
+	out[3] = REMAPPR_UCH_FLAG_EVENT;
+	out[4] = REMAPPR_UCH_REQUEST_ID_NONE;
+	wr_u16(&out[5], 0);
+	wr_u16(&out[7], 0);
+
+	/* Inner event header: event_id | seq | u16 len | payload. */
+	uint8_t *ev = &out[1 + REMAPPR_UCH_LEN];
+
+	ev[0] = event_id;
+	ev[1] = c->event_seq++;
+	wr_u16(&ev[2], (uint16_t)plen);
+	if (plen != 0U) {
+		memcpy(&ev[REMAPPR_CONTROL_EVENT_HDR_LEN], payload, plen);
+	}
+	return need;
 }
 
 /* True iff this node serves the given personality namespace right now — the
@@ -902,6 +1046,11 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		if (c->err_counters != NULL) {
 			MV(REMAPPR_CMD_GET_ERROR_COUNTERS, 0, 0);
 		}
+		if (c->cluster_diag != NULL) {
+			MV(REMAPPR_CMD_GET_CLUSTER_DIAG, 0, 0);
+		}
+		MV(REMAPPR_CMD_SUBSCRIBE_EVENTS, 0, 4);
+		MV(REMAPPR_CMD_UNSUBSCRIBE, 0, 4);
 #ifdef CONFIG_REMAPPR_REPORT_RATE
 		if (c->rate_ops != NULL) {
 			MV(REMAPPR_CMD_GET_RATE_LIMITS, 0, 0);
@@ -1250,6 +1399,9 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	case REMAPPR_CMD_GET_ERROR_COUNTERS:
 		status = h_err_counters(c, data, dcap, &dlen);
 		break;
+	case REMAPPR_CMD_GET_CLUSTER_DIAG:
+		status = h_cluster_diag(c, data, dcap, &dlen);
+		break;
 #ifdef CONFIG_REMAPPR_REPORT_RATE
 	case REMAPPR_CMD_GET_RATE_LIMITS:
 		status = h_rate_limits(c, data, dcap, &dlen);
@@ -1410,6 +1562,8 @@ static bool uni_is_common_new_verb(uint8_t cmd)
 	case REMAPPR_CMD_GET_PERSONALITY_MAP:
 	case REMAPPR_CMD_GET_MANIFEST:
 	case REMAPPR_CMD_GET_LIMITS:
+	case REMAPPR_CMD_SUBSCRIBE_EVENTS:
+	case REMAPPR_CMD_UNSUBSCRIBE:
 	case REMAPPR_CMD_QUERY_STAGE_OFFSET:
 	case REMAPPR_CMD_GET_CONFIG_METADATA:
 		return true;
@@ -1440,6 +1594,7 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 		case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif
 		case REMAPPR_CMD_GET_ERROR_COUNTERS:
+		case REMAPPR_CMD_GET_CLUSTER_DIAG:
 #ifdef CONFIG_REMAPPR_REPORT_RATE
 		case REMAPPR_CMD_GET_RATE_LIMITS:
 		case REMAPPR_CMD_SET_REPORT_RATE:
@@ -1502,6 +1657,12 @@ static size_t uni_dispatch_common_new(struct remappr_control *c,
 		break;
 	case REMAPPR_CMD_GET_LIMITS:
 		status = h_limits(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_SUBSCRIBE_EVENTS:
+		status = h_subscribe_events(c, arg, arg_len, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_UNSUBSCRIBE:
+		status = h_unsubscribe(c, arg, arg_len, data, dcap, &dlen);
 		break;
 	case REMAPPR_CMD_QUERY_STAGE_OFFSET:
 		status = h_query_stage_offset(c, data, dcap, &dlen);

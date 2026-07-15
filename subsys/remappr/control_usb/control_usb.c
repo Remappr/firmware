@@ -55,6 +55,9 @@ static const uint8_t ctrl_report_desc[] = {
  * (both are submitted from the main loop, but the transfers complete async). */
 UDC_STATIC_BUF_DEFINE(resp_buf, REPORT_LEN);
 UDC_STATIC_BUF_DEFINE(evt_buf, REPORT_LEN);
+/* Own buffer for a pre-framed push (an unsolicited RUCP [0xE2][UCH EVENT] frame),
+ * so it never clobbers an in-flight response or 0xE0 telemetry event. */
+UDC_STATIC_BUF_DEFINE(frame_buf, REPORT_LEN);
 
 /* Inbound request queue (mechanics shared with the BLE transport). */
 BUILD_ASSERT(REPORT_LEN <= REMAPPR_CTRL_INQ_MSG_MAX);
@@ -220,4 +223,22 @@ int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
 	/* Fire-and-forget: if the endpoint is still busy the event is dropped
 	 * (telemetry is lossy by design, matching node_proto INPUT_EVENT). */
 	return hid_device_submit_report(ctrl_dev, REPORT_LEN, evt_buf);
+}
+
+int remappr_control_usb_send_frame(const uint8_t *frame, size_t len)
+{
+	if (atomic_get(&iface_ready) == 0) {
+		return -EAGAIN;
+	}
+	if (len > REPORT_LEN) {
+		return -EMSGSIZE;
+	}
+
+	/* Push a pre-framed control frame (e.g. an unsolicited RUCP [0xE2][UCH EVENT]
+	 * event) verbatim on the shared IN endpoint — no 0xE0 wrapper (that is
+	 * send_event) and never flow-controlled (that is the resp_buf reply path). Own
+	 * buffer, fire-and-forget: dropped if the endpoint is still busy. */
+	memcpy(frame_buf, frame, len);
+	memset(frame_buf + len, 0, REPORT_LEN - len);
+	return hid_device_submit_report(ctrl_dev, REPORT_LEN, frame_buf);
 }
