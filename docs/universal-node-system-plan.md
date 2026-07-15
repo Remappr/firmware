@@ -20,14 +20,14 @@ P7) so they can't drift against this one.
 
 ## 1. Goals and constraints
 
-1. **One universal firmware.** Any node binary can be master, satellite, or
+1. **One universal firmware.** Any node binary can be master, follower, or
    standalone; role and behavior come from the config blob, never from a
-   compile-time `#ifdef` (universal-config-driven mandate). A satellite-only
+   compile-time `#ifdef` (universal-config-driven mandate). A follower-only
    reduced build stays a first-class supported Kconfig for flash-tight
    targets — the universal image is the *default*, not the only, shape.
 2. **Latency first — with honest arithmetic.** Budgets are per-path, p99,
    measured at the N6 gate:
-   - Wired path (satellite → USART → master → USB): **< 2 ms added**.
+   - Wired path (follower → USART → master → USB): **< 2 ms added**.
      (6-byte event at 1 Mbaud ≈ 80 µs/hop; budget dominated by queue/scheduler
      crossings, which is what this plan minimizes.)
    - Radio path (… → 2.4 GHz → dongle → USB): **< 5 ms added p99** — the
@@ -45,7 +45,7 @@ P7) so they can't drift against this one.
    SPI coproc), BLE HOGP/GATT, USB HID/control — no silent capability gaps.
 5. **Radio core lives on the radio MCU** (M7.5 ruling stands). One radio
    codebase, two mountings (in-process vs coproc).
-6. **Scope: wired-bus clusters.** Wireless (ESB-direct) satellites remain
+6. **Scope: wired-bus clusters.** Wireless (ESB-direct) followers remain
    independent dongle clients with today's resolved-HID semantics; extending
    mode A / election over ESB is explicitly out of scope until the wired
    model is HW-proven. This also answers the dongle's "two input sources"
@@ -63,7 +63,7 @@ P7) so they can't drift against this one.
 | Node-bus topology | Chain **and** star, config/DT-driven |
 | Radio core placement | Always radio MCU |
 | Failover | Degrade-first, promote-second. **N5 ships degrade-only; promote follows with explicit ownership-handover protocol and demotes cluster to mode B until app re-push** (§6) |
-| Satellite forwarding | Config-selectable. **Absent field / mixed-version = mode B (today's proven behavior); mode A opt-in until failover HIL-proven** (§5.2) |
+| Follower forwarding | Config-selectable. **Absent field / mixed-version = mode B (today's proven behavior); mode A opt-in until failover HIL-proven** (§5.2) |
 
 ## 3. Target layer model — two planes
 
@@ -197,15 +197,15 @@ Per-node config field `fwd_mode` (lives in the personality/role table, §5.3;
 wire layout specified there because it is compiler-visible — client mirrors
 in the same phase).
 
-**Mode B — resolved HID (default, today's proven behavior).** Satellite
+**Mode B — resolved HID (default, today's proven behavior).** Follower
 resolves its own keymap, master OR-merges. Absent config field = mode B;
 mixed-version link = mode B. Must be *completed* — modifier usages
 0xE0–0xE7, mouse, encoders are un-forwarded TODOs today (consumer landed
 `9bcc872`); these follow the same pattern and ship first (N2a) because
-"satellite Ctrl/Shift silently lost" is a live defect.
+"follower Ctrl/Shift silently lost" is a live defect.
 
 **Mode A — physical events (opt-in until N5 failover is HW-proven).**
-Satellite sends raw position events (node-relative position + edge +
+Follower sends raw position events (node-relative position + edge +
 timestamp delta); master resolves the whole-cluster keymap. Cross-node
 layers/combos/hold-taps work; one event format forwards everything.
 Honest sizing — this is the plan's long pole, not a bullet:
@@ -221,7 +221,7 @@ Honest sizing — this is the plan's long pole, not a bullet:
   `input_id` to carry a HID usage, and a receiver cannot tell which
   semantics apply from the frame alone. The mode-A caps bit therefore
   declares `input_id` = position *per-link*; it is not a new frame, it is a
-  negotiated reinterpretation. Satellites also start stamping `timestamp`
+  negotiated reinterpretation. Followers also start stamping `timestamp`
   (unset today) — new plumbing, not existing behavior. Revertable caps
   bit; `fwd_mode=A` on an old-master bus degrades to mode B + diagnostic
   flag — never a dead node.
@@ -230,7 +230,7 @@ Honest sizing — this is the plan's long pole, not a bullet:
   suffers stuck keys from a lost release; mode A is worse — a lost *press*
   silently corrupts combos/hold-taps the master is timing. Three
   mechanisms, all cheap: (a) periodic full-bitmap refresh frame from each
-  satellite (profile-tuned cadence), (b) seq-gap-triggered resync request
+  follower (profile-tuned cadence), (b) seq-gap-triggered resync request
   from the master, (c) master-side per-source failsafe (all-inputs-up
   after silence, analogous to the dongle's 100 ms HID failsafe).
 - **Mixed mode is supported by construction**: the master's merge layer
@@ -250,8 +250,8 @@ Honest sizing — this is the plan's long pole, not a bullet:
   port's sync has converged fall back to arrival time — degraded timing,
   never dropped. Resync cadence is a §8 profile knob.
 
-**Standalone fallback (both modes).** Parent lost → satellite resolves its
-own local keymap and drives its own best host link. Mode A satellites
+**Standalone fallback (both modes).** Parent lost → follower resolves its
+own local keymap and drives its own best host link. Mode A followers
 therefore always carry their local keymap even when they normally don't run
 it.
 
@@ -272,7 +272,7 @@ it.
   (length-discriminated); new shape emitted only when HELLO permits — the
   Kconfig-keyed fork is a silent wire break if "unified" naively.
 
-### 5.4 Downstream state plane (master → satellite)
+### 5.4 Downstream state plane (master → follower)
 
 The data plane is not upstream-only; three downstream flows exist or are
 already half-wired, and the role refactor must own them:
@@ -280,10 +280,10 @@ already half-wired, and the role refactor must own them:
 - **Host LED state** (Num/Caps/Scroll): `REMAPPR_PKT_HID_LED_STATE` is
   defined but unused; `hid.c` logs the LED output report and drops it. The
   arbiter forwards output reports from the active link (§4.2) to the role
-  manager, which broadcasts LED state on the bus — a satellite with a
+  manager, which broadcasts LED state on the bus — a follower with a
   caps-lock LED finally shows it.
 - **Layer state**: `REMAPPR_PKT_LAYER_STATE` reserved; master broadcasts
-  active-layer changes so satellite RGB/displays can indicate them.
+  active-layer changes so follower RGB/displays can indicate them.
 - **RGB_SYNC is already bus-wired** (`subsys/remappr/ui/rgb_led`). Its
   broadcast ownership is currently implicit in the compile-time main; the
   N4b role manager takes explicit ownership so a runtime role change does
@@ -296,7 +296,7 @@ All drop-oldest QoS, caps-gated.
 
 ### 5.5 Node onboarding
 
-Blank satellite: joins bus → JOIN carries hw-UID + matrix dimensions →
+Blank follower: joins bus → JOIN carries hw-UID + matrix dimensions →
 master (or app via master) assigns a persistent node_id (settings-stored) →
 node reports local keymap hash. If the master lacks that node's keymap
 (mode A), the node runs mode-B fallback with its own defaults and the app
@@ -314,7 +314,7 @@ just wiring.
    blind**: a master doing config COMMIT stalls 0.5–0.7 s on flash erase
    (the exact lesson the radio layer's grace constants encode —
    `radio_link.h:116`). Master announces planned outages with a
-   BUSY/hold-off heartbeat flag before erase; satellites suspend the timer.
+   BUSY/hold-off heartbeat flag before erase; followers suspend the timer.
    Unannounced silence uses a floor ≥ worst measured stall. Sleep intent
    (§8.1) uses the same flag. **Cadence coupling**: the degrade timeout and
    heartbeat period are not independent knobs — the profile derives cadence
@@ -322,7 +322,7 @@ just wiring.
    config-sync burst must not trip standalone), and re-join carries
    hysteresis so a marginal link doesn't oscillate
    standalone↔joined↔release-all.
-   **Local state on entry**: a satellite entering standalone starts from a
+   **Local state on entry**: a follower entering standalone starts from a
    clean engine state and re-evaluates physically-held keys against the
    local keymap as fresh presses (held keys keep working; in-flight
    hold-tap decisions are abandoned, not guessed). Host-side stuck keys
@@ -333,7 +333,7 @@ just wiring.
    priority table) among reachable nodes; winner becomes acting master.
    **The score gains a power term** (wall-powered ≻ battery bucket ≻
    existing transport-class ≻ UID tie-break) — today's score would happily
-   crown a coin-cell satellite. **Ownership handover is an explicit new
+   crown a coin-cell follower. **Ownership handover is an explicit new
    sub-protocol** (roster + config-sync ownership transfer — today
    config-sync assumes a fixed main). Graceful handovers (config change,
    low battery) consume the already-defined `MAIN_HANDOVER`
@@ -358,7 +358,7 @@ just wiring.
    CLAIM/quorum and ROSTER_SYNC/config-sync ctrl messages carry a short MAC
    (CMAC-AES, pure-C `lib/` discipline) keyed by a cluster secret derived
    at config-sync join; config-sync chunks additionally carry the existing
-   §19 seal so satellites verify blob *provenance*, not just CRC. Bus auth
+   §19 seal so followers verify blob *provenance*, not just CRC. Bus auth
    is gated behind a config bit so bench clusters stay frictionless. Input
    events stay unauthenticated (latency) but are accepted only from joined
    node_ids. Residual risk stated plainly: physical UART access on an
@@ -413,8 +413,8 @@ paths for zero real dedup:
 
 **Node-bus relay leg (reserved design):** the RUCP relay today reaches
 radio-bonded nodes only; an app connected to the master over USB cannot
-address a satellite's control plane (satellite GET_DIAGNOSTICS, per-node
-RGB/haptic verbs, satellite CLEAR_STORAGE). The universal router's relay
+address a follower's control plane (follower GET_DIAGNOSTICS, per-node
+RGB/haptic verbs, follower CLEAR_STORAGE). The universal router's relay
 mechanism gains node-bus as a hop type — one relay mechanism for both
 radio and bus. Design reserved here so N2b's router rework leaves the seam
 open; implemented alongside N4c or on first feature-ask.
@@ -473,7 +473,7 @@ baud (else one missed frame deafens the bus until re-DETECT).
   COMMIT like every other constraint (P2 battery lib provides the state).
 - Chain-relay duty: mid-chain nodes advertise a `relay-capable` bit tied to
   power budget; UART wake uses START-bit wakeup (STM32 UESM / nRF UARTE)
-  so STOP-mode satellites remain reachable.
+  so STOP-mode followers remain reachable.
 - Full PM policy remains P2's scope; this section only pins the contract
   points where the node system touches it.
 
@@ -505,7 +505,7 @@ the rollback boundary.
 | **N2** | Pure-move consolidation: **wire_constants.h only** — the `control_session` and `link_queue` extractions were investigated and rejected as false duplication (Appendix A.11/A.12). No relay code touched, so no relay gate. | none (byte-identical, asserted by tests) | — | none | full native_sim suite (55/55) |
 | **N2b** | FRAG unification (dongle+node; `ctrl_q` excluded) + relayed-target-rewrite removal (own PR + security review). | none | — | none | relay HIL recipe as entry AND exit gate |
 | **N3** | Radio backend parity: `kbd_accum`, **SPI v3 read-back verbs**, SPIS pacing/credit fix (pulled forward), coproc-simulator test fixture. | SPI v3 additive | v3 main + v2 coproc = graceful `-ENOTSUP`; mismatched-flash test | control_cli.py (stats) | split-tier stats read + deliberate skew test |
-| **N4a** | Mode-B completion: modifier/mouse/encoder forwarding (follows `9bcc872` pattern). Ships first — fixes live "satellite Ctrl/Shift lost" defect. | node-bus additive, caps-gated | old peer: usages absent, as today | protocol.ts | satellite modifiers/mouse on P7 bench |
+| **N4a** | Mode-B completion: modifier/mouse/encoder forwarding (follows `9bcc872` pattern). Ships first — fixes live "follower Ctrl/Shift lost" defect. | node-bus additive, caps-gated | old peer: usages absent, as today | protocol.ts | follower modifiers/mouse on P7 bench |
 | **N4b** | Runtime role manager (`#ifdef`→branch, precedence §5.3), diagnostics v3 {role, election term, fwd_mode, active profile, per-port peers} + role-transition RUCP event, UID/heartbeat cleanup (len-discriminated), BUSY heartbeat flag. | node-bus additive, caps-gated | old peer ignores new flags | protocol.ts + CLI (diag v3) | role flip via app on live cluster |
 | **N4c** | Mode A: position-semantics caps bit, `TBL_CLUSTER` (hw-UID→position base) + engine sizing from config, **loss repair (bitmap refresh + seq-gap resync + per-source failsafe)**, timesync hardening (delay gate, RX-boundary stamps, wrap bound) + ±1 ms/hop validation, config-sync join completion, onboarding §5.5. **Opt-in; absent/mixed = mode B.** | node-bus + blob table, caps/version-gated | per-link negotiate-down to B + diagnostic flag; mixed A/B cluster = one code path | protocol.ts + CLI + app + builder | cross-node layer/combo test, 1-hop and 2-hop chains; input-loss soak |
 | **N5a** | Failover degrade-only: parent-loss + BUSY/sleep-aware timers, standalone fallback, dongle MASTER-claim arbitration (epoch + NAK). | REPORT_ROLE payload extended (term/score) | old dongle: first-claim-wins (today) | protocol.ts (role events) | master-unplug live-typing; master-COMMIT no-false-degrade |
@@ -554,10 +554,10 @@ any latency sign-off.
 
 ## 12. Operations
 
-- **Cluster flash order** for wire-touching phases: satellites first,
+- **Cluster flash order** for wire-touching phases: followers first,
   master last (master is the negotiation ceiling; a new master with old
-  satellites negotiates every link down gracefully, the reverse leaves
-  satellites waiting on capabilities the master lacks). Coproc/main pairs:
+  followers negotiates every link down gracefully, the reverse leaves
+  followers waiting on capabilities the master lacks). Coproc/main pairs:
   flash both before use where an SPI version bump is involved; otherwise
   skew is supported via §4.3.
 - **Supported skew window**: a node must interoperate with peers at
@@ -584,7 +584,7 @@ flips the verdict, and what to build when it flips.
 ### A.1 Full cluster-blob replication to every master-capable node
 **What:** every node that could win election carries the entire cluster's
 keymaps/config, so promote keeps mode A seamlessly (no demote-to-B).
-**Why not now:** flash budget on small satellites; config-sync becomes
+**Why not now:** flash budget on small followers; config-sync becomes
 multi-blob; N5b's demote-to-B is honest and costs one app re-push.
 **Trigger:** users report the mode-B demote after failover as a real
 annoyance, or flash on the fleet's smallest master-capable target
@@ -636,7 +636,7 @@ input events get the radio path's 4-byte MIC treatment.
 
 ### A.6 Mode A / election over 2.4 GHz (wireless cluster members)
 **What:** physical-event forwarding and election participation for
-ESB-attached satellites — full cluster semantics without wires.
+ESB-attached followers — full cluster semantics without wires.
 **Why not now:** doubles the state space of §5/§6 before the wired model
 is HW-proven; radio input packets are HID-shaped today; dongle would need
 to relay election. Scoped out by §1.6.
@@ -647,11 +647,11 @@ ESB report type for position events, dongle relays election frames as §6
 relay traffic, roster already merges (Gap 7).
 
 ### A.7 OTA image distribution over the node bus
-**What:** master pushes firmware images to satellites over USART.
+**What:** master pushes firmware images to followers over USART.
 **Why not now:** M11 OTA is half-built even for single nodes; bus is
 1 Mbaud (a 200 KB image ≈ minutes of bus blackout or a background-priority
 drip feeding the drop-oldest queue's enemy — control starvation).
-**Trigger:** sealed-enclosure products where satellites have no USB.
+**Trigger:** sealed-enclosure products where followers have no USB.
 **Then build:** background CONTROL-class transfer with per-chunk CRC into
 the MCUboot secondary slot, BUSY-flagged so §6 timers hold; reuse §5
 config-sync chunking discipline.
@@ -673,14 +673,14 @@ over silent merge.
 NODE_INDICATE) with a generic keyed state-replication bus.
 **Why not now:** four message kinds don't justify a framework; enumerated
 types keep wire audits trivial and match the node_proto style.
-**Trigger:** §5.4 kinds exceeding ~8, or third-party/satellite plugins
+**Trigger:** §5.4 kinds exceeding ~8, or third-party/follower plugins
 needing arbitrary state.
 **Then build:** NODE_INDICATE is deliberately `{kind, payload}` — graduate
 it into the registry-based channel; existing kinds become well-known keys.
 
 ### A.10 Per-node latency profiles
 **What:** different `TBL_LINK_PROFILE` per cluster member (gaming master,
-power-save far satellite).
+power-save far follower).
 **Why not now:** cross-node timing knobs interlock (heartbeat cadence vs
 degrade timeout, coalescing vs combo windows); validating N×M combinations
 at COMMIT is real complexity for a niche win. One cluster-wide profile +

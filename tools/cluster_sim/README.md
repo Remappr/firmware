@@ -97,7 +97,7 @@ python3 $S/cluster_sim.py $S/scenarios/three_node_failover.json \
   --cut-at 4 --cut-link main:port_dn --duration 20
 ```
 
-The elected main logs `ELECTED MAIN epoch=.. node=..`; satellites log `SATELLITE`.
+The elected main logs `ELECTED MAIN epoch=.. node=..`; followers log `FOLLOWER`.
 
 ## Config replication scenarios (§19, §12 multi-hop)
 

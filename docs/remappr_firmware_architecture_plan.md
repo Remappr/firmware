@@ -2,7 +2,7 @@
 
 > **v2 note:** This revision integrates the findings of a full design review (87 critiques, 45
 > additions) and a set of confirmed hardware/scope decisions. The core architecture of v1 —
-> satellite→main physical-event model, fast/slow path split, JSON→binary configuration,
+> follower→main physical-event model, fast/slow path split, JSON→binary configuration,
 > fire-and-forget input packets — was confirmed sound and is preserved. What changed: the plan
 > now reuses Zephyr subsystems instead of reinventing them, commits to concrete dual hardware
 > targets, fixes internal contradictions (packet sizes vs latency budgets, config ownership vs
@@ -440,7 +440,7 @@ A node can have one or more roles:
 ```text
 STANDALONE_MAIN
 CLUSTER_MAIN
-SATELLITE
+FOLLOWER
 ROUTER
 USB_OUTPUT
 RADIO_OUTPUT
@@ -455,7 +455,7 @@ The node is not connected to a cluster and sends its own HID reports.
 
 The node coordinates the connected keyboard cluster.
 
-### SATELLITE
+### FOLLOWER
 
 The node scans its own inputs and sends raw physical input events to the main node.
 
@@ -530,7 +530,7 @@ BLE node = compatibility/convenience coordinator
 
 ```text
 - The main emits HEARTBEAT every 100 ms on the tree (carrying config version+hash, §19).
-- 3 consecutive missed heartbeats → satellites declare main lost → new election (epoch+1).
+- 3 consecutive missed heartbeats → followers declare main lost → new election (epoch+1).
 - Hard failover: the new main reseeds behavior state from the last STATE_SNAPSHOT it
   received (§12) and synthesizes releases for anything unaccounted for.
 ```
@@ -565,7 +565,7 @@ if (usb_connected()) {
 } else if (ble_connected()) {
     become(CLUSTER_MAIN | RADIO_OUTPUT);
 } else if (better_main_exists()) {
-    become(SATELLITE | ROUTER);
+    become(FOLLOWER | ROUTER);
 } else {
     become(STANDALONE_MAIN);
 }
@@ -579,7 +579,7 @@ if (usb_connected()) {
 ### Keyboard Cluster Mode (upstream — unchanged from v1)
 
 ```text
-Satellite node
+Follower node
   → scans local inputs
   → debounces local inputs
   → timestamps physical input event
@@ -606,7 +606,7 @@ Main node
 > mode A/B model, loss repair, and the `TBL_CLUSTER` geometry table mode A
 > requires. The rule below still describes the *intended* end state.
 
-Satellite nodes send **physical input events**, not final actions.
+Follower nodes send **physical input events**, not final actions.
 
 Good:
 
@@ -629,7 +629,7 @@ The main node owns behavior resolution.
 
 ### Downstream Direction
 
-*v2 change: v1 had no host→satellite path at all — yet LED lock state, layer indicators, RGB
+*v2 change: v1 had no host→follower path at all — yet LED lock state, layer indicators, RGB
 sync, and power coordination all need one. Downstream frames are CONTROL-class packets (§12)
 flooded on the spanning tree; every node applies what is addressed to it and forwards the rest.*
 
@@ -1854,7 +1854,7 @@ Everything is updateable:
     vendor HID        (host → any USB-connected device)
     SPI link          (main MCU → radio MCU, via FW_BEGIN/FW_CHUNK/FW_GET_OFFSET/
                        FW_VERIFY/FW_ABORT bridging, §14)
-    node bus          (main → satellite nodes, CONTROL class, priority 5)
+    node bus          (main → follower nodes, CONTROL class, priority 5)
     dongle bridge     (host → wireless devices via dongle vendor HID)
 ```
 
@@ -2811,7 +2811,7 @@ header, no matrix) — not an M1 typing board.*
 
 9.  Radio MCU is communication-only.
 
-10. Satellite nodes send physical input events, not final actions.
+10. Follower nodes send physical input events, not final actions.
 
 11. Intermediate nodes forward packets, not behavior.
 

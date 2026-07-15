@@ -4,12 +4,12 @@
  * The universal firmware runs on every node; a node's role (a static M4 pin for
  * now — CONFIG_REMAPPR_NODE_BUS_MAIN) decides which half of this compiles:
  *
- *   satellite: it has no local host, so its engine's settled keyboard report is
+ *   follower: it has no local host, so its engine's settled keyboard report is
  *              forwarded UPSTREAM over the node bus as per-key input events (the
- *              resolved HID usage carried in input_id). The satellite already
+ *              resolved HID usage carried in input_id). The follower already
  *              resolved its own keymap, so the wire carries the finished HID —
  *              the master does NOT re-process it.
- *   master:    a satellite's forwarded key arrives on the upstream input sink and
+ *   master:    a follower's forwarded key arrives on the upstream input sink and
  *              is driven straight onto the shared USB keyboard report, merging
  *              with the master's own local matrix keys.
  *
@@ -36,25 +36,25 @@ LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
 
-/* Master: a satellite's resolved key arrives as an input event carrying the HID
+/* Master: a follower's resolved key arrives as an input event carrying the HID
  * usage in input_id. Hand it to the merge (kb_sinks.c) — NOT straight to USB —
  * so it joins this node's local report in the union that drives whichever host
  * link is active (USB, else 2.4 GHz dongle, else BLE). No re-processing through
- * this node's keymap: the satellite already resolved it. */
+ * this node's keymap: the follower already resolved it. */
 static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 {
 	ARG_UNUSED(user);
 
 	switch (ev->kind) {
 	case REMAPPR_INPUT_KEY:
-		kb_master_apply_remote((uint8_t)ev->input_id, ev->pressed);
+		kb_coordinator_apply_remote((uint8_t)ev->input_id, ev->pressed);
 		LOG_INF("remote HID usage 0x%02x %s (node %u)",
 			(uint8_t)ev->input_id, ev->pressed ? "down" : "up",
 			ev->src);
 		break;
 	case REMAPPR_INPUT_CONSUMER:
 		/* Full-state Consumer usage: input_id carries it, 0 on release. */
-		kb_master_apply_remote_consumer(ev->input_id);
+		kb_coordinator_apply_remote_consumer(ev->input_id);
 		LOG_INF("remote consumer usage 0x%04x %s (node %u)", ev->input_id,
 			ev->pressed ? "down" : "up", ev->src);
 		break;
@@ -63,7 +63,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 	}
 }
 
-#else /* satellite */
+#else /* follower */
 
 /* Last report forwarded upstream, so only changed keys (edges) go on the wire. */
 static struct remappr_kbd_state kb_fwd_last;
@@ -123,7 +123,7 @@ void kb_node_bus_forward(const struct remappr_kbd_state *state)
 	kb_fwd_last = *state;
 }
 
-/* The satellite's engine resolved a Consumer-page media key (e.g. Volume-Up).
+/* The follower's engine resolved a Consumer-page media key (e.g. Volume-Up).
  * It has no local host, so forward the full-state usage upstream as an
  * INPUT_CONSUMER event; the master routes it out the active host link. The
  * consumer callback already fires once per edge (usage on press, 0 on release),
@@ -155,9 +155,9 @@ int kb_node_bus_start(void)
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
 	remappr_node_bus_set_input_sink(kb_on_remote_input, NULL);
-	LOG_INF("node_bus master: satellite HID -> host merge armed");
+	LOG_INF("node_bus master: follower HID -> host merge armed");
 #else
-	LOG_INF("node_bus satellite: local HID -> upstream forward armed");
+	LOG_INF("node_bus follower: local HID -> upstream forward armed");
 #endif
 	return 0;
 }

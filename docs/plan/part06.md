@@ -268,7 +268,7 @@ Tooling is a continuous track from here on — there is no "tooling phase".
 
 9.  Radio MCU is communication-only.
 
-10. Satellite nodes send physical input events, not final actions.
+10. Follower nodes send physical input events, not final actions.
 
 11. Intermediate nodes forward packets, not behavior.
 

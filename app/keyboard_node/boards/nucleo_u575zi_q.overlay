@@ -1,5 +1,5 @@
 /*
- * keyboard_node on the Nucleo-U575ZI-Q — STM32U575 satellite node for the P7
+ * keyboard_node on the Nucleo-U575ZI-Q — STM32U575 follower node for the P7
  * node-bus bring-up. This board runs the SAME keyboard_node firmware as the
  * U5A5 (universal-node goal): it resolves its local input against its keymap and
  * — once node_bus is wired — forwards the resolved HID upstream over USART to
@@ -90,7 +90,7 @@
 };
 
 /* Keymap: the one onboard button (INPUT_KEY_SPACE off-matrix position 0) maps to
- * Consumer Volume-Up so this satellite emits a media key. Its resolved consumer
+ * Consumer Volume-Up so this follower emits a media key. Its resolved consumer
  * usage is forwarded upstream over the node bus (kb_node_bus_forward_consumer);
  * the master routes it out the active host link (USB/2.4 GHz/BLE). A stored flash
  * config overrides this built-in map, so erase config-a/config-b to use it:
@@ -119,7 +119,7 @@
 };
 
 /* ---- Node-bus upstream link to the U5A5 master (P7) ---------------------- *
- * This satellite reaches its parent over usart2 (Zio USART2 block: PD5 TX /
+ * This follower reaches its parent over usart2 (Zio USART2 block: PD5 TX /
  * PD6 RX) at 1 Mbaud. node_bus drives it with the async UART API, so the USART
  * needs a GPDMA tx+rx channel (GPDMA1 ch0/ch1, request lines usart2 tx27/rx26).
  * Wire PD5<->PD6 crossover + common GND to the master's downstream usart2. */

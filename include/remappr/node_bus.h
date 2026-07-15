@@ -110,7 +110,7 @@ uint32_t remappr_node_bus_cluster_now_ms(void);
 // remappr_node_bus_control_cb above; plain typedef + getter, no new class.
 /**
  * Copy the current §5 cluster roster (see <remappr/node_roster.h>) into @p out.
- * On the elected main this is the authoritative member table; on a satellite it
+ * On the elected main this is the authoritative member table; on a follower it
  * is the latest ROSTER_SYNC snapshot (empty until one lands). Thread-safe.
  * @return 0 or -EINVAL. Compiled to an empty roster when
  * CONFIG_REMAPPR_NODE_BUS_ROSTER is off.
@@ -121,7 +121,7 @@ int remappr_node_bus_roster_get(struct remappr_roster *out);
 /**
  * Observer for THIS node's §5 election-role transitions: invoked from the
  * node_bus thread with the new election-position bit (REMAPPR_ROLE_CLUSTER_MAIN
- * or REMAPPR_ROLE_SATELLITE) whenever the election promotes/demotes this node.
+ * or REMAPPR_ROLE_FOLLOWER) whenever the election promotes/demotes this node.
  * The app glue forwards it to remappr_radio_set_role(), whose backend preserves
  * the seeded output bits — so the dongle roster tracks live handovers.
  */
@@ -167,7 +167,7 @@ bool remappr_node_bus_is_main(void);
 
 /**
  * Current node role bitmask (enum remappr_node_role from node_election.h). With
- * election disabled it is CLUSTER_MAIN or SATELLITE per the static pin.
+ * election disabled it is CLUSTER_MAIN or FOLLOWER per the static pin.
  */
 uint32_t remappr_node_bus_role(void);
 

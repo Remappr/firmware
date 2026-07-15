@@ -337,10 +337,10 @@ uint32_t remappr_election_rx_offer(struct remappr_election *e,
 		/* A stronger candidate appeared. Without a configured demotion
 		 * delay, yield immediately (un-hysteresed core behavior). */
 		if (e->cfg->demotion_delay_ms == 0) {
-			e->state = REMAPPR_ELECT_SATELLITE;
+			e->state = REMAPPR_ELECT_FOLLOWER;
 			e->last_hb_rx_ms = now_ms;
 			e->best = o->score;
-			return REMAPPR_ELECT_ACT_BECOME_SATELLITE |
+			return REMAPPR_ELECT_ACT_BECOME_FOLLOWER |
 			       REMAPPR_ELECT_ACT_HID_RELEASE_ALL;
 		}
 		/* Hysteresis (§6): hold the working main and arm a delayed,
@@ -397,9 +397,9 @@ uint32_t remappr_election_rx_beacon(struct remappr_election *e,
 		e->epoch = b->epoch;
 		e->main_id = b->root;
 		e->last_hb_rx_ms = now_ms;
-		e->state = REMAPPR_ELECT_SATELLITE;
+		e->state = REMAPPR_ELECT_FOLLOWER;
 		e->demote_pending = false;
-		return REMAPPR_ELECT_ACT_BECOME_SATELLITE |
+		return REMAPPR_ELECT_ACT_BECOME_FOLLOWER |
 		       (was_main ? REMAPPR_ELECT_ACT_HID_RELEASE_ALL : 0u);
 	}
 
@@ -410,8 +410,8 @@ uint32_t remappr_election_rx_beacon(struct remappr_election *e,
 	e->main_id = b->root;
 	e->last_hb_rx_ms = now_ms;
 	if (e->state == REMAPPR_ELECT_CANDIDATE || e->state == REMAPPR_ELECT_IDLE) {
-		e->state = REMAPPR_ELECT_SATELLITE;
-		return REMAPPR_ELECT_ACT_BECOME_SATELLITE;
+		e->state = REMAPPR_ELECT_FOLLOWER;
+		return REMAPPR_ELECT_ACT_BECOME_FOLLOWER;
 	}
 	return REMAPPR_ELECT_ACT_NONE;
 }
@@ -422,7 +422,7 @@ uint32_t remappr_election_rx_heartbeat(struct remappr_election *e,
 	if (e == NULL) {
 		return REMAPPR_ELECT_ACT_NONE;
 	}
-	if (e->state == REMAPPR_ELECT_SATELLITE && epoch >= e->epoch) {
+	if (e->state == REMAPPR_ELECT_FOLLOWER && epoch >= e->epoch) {
 		e->last_hb_rx_ms = now_ms;
 	}
 	return REMAPPR_ELECT_ACT_NONE;
@@ -449,9 +449,9 @@ uint32_t remappr_election_tick(struct remappr_election *e, uint32_t now_ms)
 			       REMAPPR_ELECT_ACT_FLOOD_BEACON |
 			       REMAPPR_ELECT_ACT_SEND_HEARTBEAT;
 		}
-		e->state = REMAPPR_ELECT_SATELLITE;
+		e->state = REMAPPR_ELECT_FOLLOWER;
 		e->last_hb_rx_ms = now_ms;
-		return REMAPPR_ELECT_ACT_BECOME_SATELLITE;
+		return REMAPPR_ELECT_ACT_BECOME_FOLLOWER;
 	}
 	case REMAPPR_ELECT_MAIN:
 		/* Graceful handover (§6): once the demotion delay elapses, hand the
@@ -462,19 +462,19 @@ uint32_t remappr_election_tick(struct remappr_election *e, uint32_t now_ms)
 			e->demote_pending = false;
 			e->handed_over = true;
 			e->last_handover_ms = now_ms;
-			e->state = REMAPPR_ELECT_SATELLITE;
+			e->state = REMAPPR_ELECT_FOLLOWER;
 			e->best = e->demote_to;
 			e->last_hb_rx_ms = now_ms; /* grace before failover watch */
 			return REMAPPR_ELECT_ACT_SEND_HANDOVER |
 			       REMAPPR_ELECT_ACT_HID_RELEASE_ALL |
-			       REMAPPR_ELECT_ACT_BECOME_SATELLITE;
+			       REMAPPR_ELECT_ACT_BECOME_FOLLOWER;
 		}
 		if ((uint32_t)(now_ms - e->last_hb_tx_ms) >= e->cfg->heartbeat_ms) {
 			e->last_hb_tx_ms = now_ms;
 			return REMAPPR_ELECT_ACT_SEND_HEARTBEAT;
 		}
 		break;
-	case REMAPPR_ELECT_SATELLITE: {
+	case REMAPPR_ELECT_FOLLOWER: {
 		uint32_t limit = e->cfg->heartbeat_ms *
 				 (uint32_t)e->cfg->heartbeat_miss_limit;
 
@@ -511,8 +511,8 @@ uint32_t remappr_election_role(const struct remappr_election *e)
 	switch (e->state) {
 	case REMAPPR_ELECT_MAIN:
 		return REMAPPR_ROLE_CLUSTER_MAIN;
-	case REMAPPR_ELECT_SATELLITE:
-		return REMAPPR_ROLE_SATELLITE | REMAPPR_ROLE_ROUTER;
+	case REMAPPR_ELECT_FOLLOWER:
+		return REMAPPR_ROLE_FOLLOWER | REMAPPR_ROLE_ROUTER;
 	default:
 		return REMAPPR_ROLE_IDLE;
 	}

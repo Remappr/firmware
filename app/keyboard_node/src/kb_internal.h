@@ -249,7 +249,7 @@ void engine_report(void *user, const struct remappr_kbd_state *state);
 
 /* ---- Node-bus HID forwarding (P7 universal node; owned by kb_node_bus.c) ----
  *
- * A satellite forwards its settled keyboard report UPSTREAM as per-key input
+ * A follower forwards its settled keyboard report UPSTREAM as per-key input
  * events (resolved HID usage in input_id); engine_report calls kb_node_bus_forward
  * instead of a local host link. The master registers an upstream input sink that
  * drives each forwarded key onto the shared USB report. kb_node_bus_start() inits
@@ -257,15 +257,15 @@ void engine_report(void *user, const struct remappr_kbd_state *state);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 int kb_node_bus_start(void);
 #if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
-/* Merge a satellite-forwarded key into the master report + re-drive the active
+/* Merge a follower-forwarded key into the master report + re-drive the active
  * host link (owned by kb_sinks.c; called from the node_bus RX thread). */
-void kb_master_apply_remote(uint8_t usage, bool pressed);
-/* Route a satellite-forwarded Consumer-page usage (0 = release) out the active
+void kb_coordinator_apply_remote(uint8_t usage, bool pressed);
+/* Route a follower-forwarded Consumer-page usage (0 = release) out the active
  * host link (owned by kb_sinks.c; called from the node_bus RX thread). */
-void kb_master_apply_remote_consumer(uint16_t usage);
+void kb_coordinator_apply_remote_consumer(uint16_t usage);
 #else
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
-/* Forward this satellite's resolved Consumer-page usage (0 = release) upstream. */
+/* Forward this follower's resolved Consumer-page usage (0 = release) upstream. */
 void kb_node_bus_forward_consumer(uint16_t usage);
 #endif
 #endif
