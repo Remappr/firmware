@@ -79,6 +79,17 @@ BUILD_ASSERT(DT_NODE_EXISTS(SPI_LINK_NODE),
  * fixed wall-clock interval instead fires regardless of that traffic. */
 #define REMAPPR_RADIO_SPI_VERSION_RETRY_MS 240
 
+/* Gap between the back-to-back SET_MODE and VERSION frames of one handshake
+ * attempt. On the coprocessor's one-transceive-per-transaction SPIS the peripheral
+ * is deaf for its re-arm window after each completed transfer; SET_MODE and VERSION
+ * fired with no gap made the coprocessor consistently miss VERSION (a warm
+ * coprocessor caught it only ~1/attempt, so a cold boot burnt ~all 40 burst
+ * attempts / ~900 ms before one landed). Pacing them apart lets the SPIS re-arm
+ * between the two so VERSION lands on the first attempt. Same rationale as
+ * CTRL_PACING_US; this runs ONLY while unnegotiated, never on the steady-state
+ * relay path. */
+#define REMAPPR_RADIO_SPI_HANDSHAKE_PACING_US 3000
+
 /* No trailing delay arg: that macro parameter is deprecated. Zephyr reads any
  * CS setup/hold delay from the DT node's spi-cs-*-delay-ns props, defaulting to
  * 0 — identical to the old explicit 0, which no overlay overrode. */
@@ -193,6 +204,7 @@ static void send_mode_version(void)
 				REMAPPR_SPI_LINK_CAP_READBACK, 0};
 
 	(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0, &mode, 1);
+	k_usleep(REMAPPR_RADIO_SPI_HANDSHAKE_PACING_US);
 	(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
 }
 
