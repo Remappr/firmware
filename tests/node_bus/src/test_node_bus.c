@@ -432,6 +432,78 @@ static void drive_main_to_ready(uint16_t child)
 		     "main port did not reach READY");
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+/* §5.2 loss-repair reconcile suite. Runs *instead of* node_bus_main in this
+ * config so the persistent node_bus thread still sees one deterministic join
+ * lifecycle (a second join-driving suite would race it). */
+
+/* Inject a child's held-key STATE_SNAPSHOT: u8 count, then count×{src,id_lo,id_hi}. */
+static void inject_snapshot(uint16_t src, const uint8_t *entries, uint8_t count)
+{
+	uint8_t pl[1 + 16 * 3]; /* up to NB_PRESSED_MAX (subsys-private) entries */
+
+	zassert_true(count <= 16, "snapshot too large for test buffer");
+	pl[0] = count;
+	if (count) {
+		memcpy(&pl[1], entries, (size_t)count * 3);
+	}
+	inject_control(REMAPPR_PKT_STATE_SNAPSHOT, src, pl,
+		       (uint16_t)(1 + (int)count * 3));
+}
+
+ZTEST(node_bus_refresh, test_snapshot_reconciles_lost_press_and_release)
+{
+	const uint16_t child = 7;
+
+	drive_main_to_ready(child);
+
+	/* Press A and B: both consumed, delivered, tracked in pressed[]. */
+	sink_count = 0;
+	inject_input(child, 0x0041, true);
+	inject_input(child, 0x0042, true);
+	k_sleep(K_MSEC(40));
+	zassert_equal(sink_count, 2, "two presses delivered");
+
+	/* The child's snapshot lists {A, C}: B's release was lost (stuck) and C's
+	 * press was lost (missing). Reconcile must release B and press C, leave A. */
+	sink_count = 0;
+	static const uint8_t snap[] = {
+		7, 0x41, 0x00, /* A still held */
+		7, 0x43, 0x00, /* C newly held (lost press) */
+	};
+	inject_snapshot(child, snap, 2);
+	k_sleep(K_MSEC(40));
+
+	bool rel_b = false, press_c = false;
+
+	for (uint8_t i = 0; i < sink_count; i++) {
+		zassert_not_equal(sink_evs[i].input_id, 0x0041,
+				  "key A must not be disturbed");
+		if (sink_evs[i].input_id == 0x0042 && !sink_evs[i].pressed) {
+			rel_b = true;
+		}
+		if (sink_evs[i].input_id == 0x0043 && sink_evs[i].pressed) {
+			press_c = true;
+		}
+	}
+	zassert_true(rel_b, "stuck key B not released");
+	zassert_true(press_c, "missing key C not pressed");
+	zassert_equal(sink_count, 2, "only B release + C press expected");
+
+	/* An empty snapshot then releases everything still held (A and C). */
+	sink_count = 0;
+	inject_snapshot(child, NULL, 0);
+	k_sleep(K_MSEC(40));
+	zassert_equal(sink_count, 2, "empty snapshot releases both held keys");
+	for (uint8_t i = 0; i < sink_count; i++) {
+		zassert_false(sink_evs[i].pressed,
+			      "empty snapshot must yield releases only");
+	}
+}
+
+ZTEST_SUITE(node_bus_refresh, NULL, nb_setup, NULL, NULL, NULL);
+
+#else /* !CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 /* One linear lifecycle: join -> forward input -> heartbeat-loss departure with
  * synthesized release. Single test so the persistent node_bus thread + FSM see
  * a deterministic sequence (the join handshake only happens once). */
@@ -484,6 +556,7 @@ ZTEST(node_bus_main, test_runtime_role_override)
 }
 
 ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
+#endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 
 #else /* child role */
 

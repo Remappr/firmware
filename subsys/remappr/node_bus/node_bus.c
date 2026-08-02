@@ -250,6 +250,7 @@ void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 			}
 		}
 		if (p->pressed_count < NB_PRESSED_MAX) {
+			p->pressed[p->pressed_count].kind = ev->kind;
 			p->pressed[p->pressed_count].src = ev->src;
 			p->pressed[p->pressed_count].input_id = ev->input_id;
 			p->pressed_count++;
@@ -271,7 +272,7 @@ void nb_synthesize_releases(struct nb_port *p)
 {
 	for (uint8_t i = 0; i < p->pressed_count; i++) {
 		struct remappr_input_event rel = {
-			.kind = REMAPPR_INPUT_KEY,
+			.kind = p->pressed[i].kind,
 			.pressed = false,
 			.src = p->pressed[i].src,
 			.input_id = p->pressed[i].input_id,
@@ -280,6 +281,159 @@ void nb_synthesize_releases(struct nb_port *p)
 	}
 	p->pressed_count = 0;
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+/* §5.2 loss-repair: this node's forwarded held-KEY set toward the single upstream
+ * link — the source of the periodic STATE_SNAPSHOT. Written only by the node_bus
+ * thread (both forward paths run there). */
+static struct nb_pressed nb_fwd_held[NB_PRESSED_MAX];
+static uint8_t  nb_fwd_count;
+static uint32_t nb_last_refresh_ms;
+
+void nb_fwd_track(const struct remappr_input_event *ev)
+{
+	if (ev->kind != REMAPPR_INPUT_KEY) {
+		return; /* keys are the stuck-key concern; consumer/pointer self-clear */
+	}
+	if (ev->pressed) {
+		for (uint8_t i = 0; i < nb_fwd_count; i++) {
+			if (nb_fwd_held[i].src == ev->src &&
+			    nb_fwd_held[i].input_id == ev->input_id) {
+				return; /* already advertised down */
+			}
+		}
+		if (nb_fwd_count < NB_PRESSED_MAX) {
+			nb_fwd_held[nb_fwd_count].kind = REMAPPR_INPUT_KEY;
+			nb_fwd_held[nb_fwd_count].src = ev->src;
+			nb_fwd_held[nb_fwd_count].input_id = ev->input_id;
+			nb_fwd_count++;
+		}
+	} else {
+		for (uint8_t i = 0; i < nb_fwd_count; i++) {
+			if (nb_fwd_held[i].src == ev->src &&
+			    nb_fwd_held[i].input_id == ev->input_id) {
+				nb_fwd_held[i] = nb_fwd_held[--nb_fwd_count];
+				return;
+			}
+		}
+	}
+}
+
+/* True if (src,input_id) is among the snapshot's @p count entries. */
+static bool nb_snapshot_has(const uint8_t *payload, uint8_t count,
+			    uint8_t src, uint16_t input_id)
+{
+	for (uint8_t i = 0; i < count; i++) {
+		const uint8_t *e = &payload[1 + (size_t)i * NB_SNAPSHOT_ENTRY_WIRE];
+
+		if (e[0] == src &&
+		    ((uint16_t)e[1] | ((uint16_t)e[2] << 8)) == input_id) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void nb_reconcile_snapshot(struct nb_port *p, const uint8_t *payload, uint16_t len)
+{
+	/* Only the input-consuming coordinator keeps a pressed tracker to repair. */
+	if (!nb_role_is_main() || len < 1U) {
+		return;
+	}
+
+	uint8_t count = payload[0];
+
+	if (count > NB_PRESSED_MAX ||
+	    len != (uint16_t)(1U + (uint16_t)count * NB_SNAPSHOT_ENTRY_WIRE)) {
+		LOG_DBG("%s: malformed snapshot (len %u count %u)", p->name, len, count);
+		return;
+	}
+
+	/* Lost press: the child holds a key the coordinator never saw go down. */
+	for (uint8_t i = 0; i < count; i++) {
+		const uint8_t *e = &payload[1 + (size_t)i * NB_SNAPSHOT_ENTRY_WIRE];
+		struct remappr_input_event ev = {
+			.kind = REMAPPR_INPUT_KEY,
+			.pressed = true,
+			.src = e[0],
+			.input_id = (uint16_t)e[1] | ((uint16_t)e[2] << 8),
+		};
+		bool held = false;
+
+		for (uint8_t j = 0; j < p->pressed_count; j++) {
+			if (p->pressed[j].kind == REMAPPR_INPUT_KEY &&
+			    p->pressed[j].src == ev.src &&
+			    p->pressed[j].input_id == ev.input_id) {
+				held = true;
+				break;
+			}
+		}
+		if (!held) {
+			LOG_DBG("%s: snapshot repairs lost press src %u id 0x%04x",
+				p->name, ev.src, ev.input_id);
+			nb_track_press(p, &ev);
+			nb_deliver(&ev);
+		}
+	}
+
+	/* Lost release: the coordinator still holds a KEY on this port that the
+	 * child's snapshot no longer lists — a stuck key. Swap-remove untracks, so
+	 * recheck the same index after a release. */
+	for (uint8_t j = 0; j < p->pressed_count;) {
+		if (p->pressed[j].kind != REMAPPR_INPUT_KEY ||
+		    nb_snapshot_has(payload, count, p->pressed[j].src,
+				    p->pressed[j].input_id)) {
+			j++;
+			continue;
+		}
+
+		struct remappr_input_event rel = {
+			.kind = REMAPPR_INPUT_KEY,
+			.pressed = false,
+			.src = p->pressed[j].src,
+			.input_id = p->pressed[j].input_id,
+		};
+
+		LOG_DBG("%s: snapshot repairs stuck key src %u id 0x%04x",
+			p->name, rel.src, rel.input_id);
+		nb_deliver(&rel);
+		p->pressed[j] = p->pressed[--p->pressed_count];
+	}
+}
+
+static void nb_send_input_snapshot(struct nb_port *p)
+{
+	uint8_t payload[1U + NB_PRESSED_MAX * NB_SNAPSHOT_ENTRY_WIRE];
+
+	payload[0] = nb_fwd_count;
+	for (uint8_t i = 0; i < nb_fwd_count; i++) {
+		uint8_t *e = &payload[1 + (size_t)i * NB_SNAPSHOT_ENTRY_WIRE];
+
+		e[0] = nb_fwd_held[i].src;
+		e[1] = (uint8_t)nb_fwd_held[i].input_id;
+		e[2] = (uint8_t)(nb_fwd_held[i].input_id >> 8);
+	}
+	nb_send_control(p, REMAPPR_PKT_STATE_SNAPSHOT, REMAPPR_CTRL_BROADCAST,
+			payload, (uint16_t)(1U + (uint16_t)nb_fwd_count *
+					    NB_SNAPSHOT_ENTRY_WIRE));
+}
+
+/* Re-advertise our forwarded held-key set on a READY upstream whose peer also
+ * negotiated the capability. Cadence-limited; an empty set is still sent so the
+ * coordinator can clear a key we no longer hold. */
+static void nb_service_input_refresh(struct nb_port *p, uint32_t now)
+{
+	if (p->dir != NB_UPSTREAM || !p->ready ||
+	    !(p->peer_caps & REMAPPR_NODE_CAP_INPUT_REFRESH)) {
+		return;
+	}
+	if ((now - nb_last_refresh_ms) < CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH_MS) {
+		return;
+	}
+	nb_last_refresh_ms = now;
+	nb_send_input_snapshot(p);
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 
 /* ---- TX path ------------------------------------------------------------- */
 
@@ -347,7 +501,11 @@ void nb_send_hello(struct nb_port *p)
 		.proto_max = REMAPPR_NODE_PROTO_VERSION,
 		/* §N4b-2: advertise the HEARTBEAT role/term status tail so a peer
 		 * gates its tail parse on the bit, not on payload length. */
-		.caps = REMAPPR_NODE_CAP_ROLE_STATUS,
+		.caps = REMAPPR_NODE_CAP_ROLE_STATUS
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+			| REMAPPR_NODE_CAP_INPUT_REFRESH /* §5.2 loss-repair */
+#endif
+			,
 		.port_count = NB_PORT_COUNT,
 		.max_baud = 1000000,
 		.uid_len = sizeof(uid),
@@ -714,6 +872,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_drain_rx(p, now);
 			nb_run_actions(p, remappr_join_tick(&p->join, now), now);
 			nb_service_liveness(p, now);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+			nb_service_input_refresh(p, now);
+#endif
 			nb_kick_tx(p);
 		}
 
@@ -846,6 +1007,9 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
 		}
 		nb_enqueue(&nb_ports[nb_upstream], frame, (uint16_t)n,
 			   REMAPPR_TX_INPUT);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+		nb_fwd_track(&local); /* §5.2: remember what we forwarded */
+#endif
 	}
 	return 0;
 }
