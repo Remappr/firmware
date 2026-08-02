@@ -373,6 +373,38 @@ static inline void bb_mouse(struct bb *b, uint16_t cpi,
 	bb_table_end(b);
 }
 
+/* One TBL_CLUSTER node entry for bb_cluster (§5.2 mode-A). uid points at the
+ * first uid_len bytes; the 16-byte wire field is zero-padded. */
+struct bb_cluster_node {
+	const uint8_t *uid;
+	uint8_t  uid_len;
+	uint16_t position_base;
+	uint8_t  rows;
+	uint8_t  cols;
+	uint16_t encoder_base;
+	uint16_t pointer_base;
+};
+
+static inline void bb_cluster(struct bb *b, uint8_t flags,
+			      const struct bb_cluster_node *nodes, uint8_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_CLUSTER, 1);
+	bb_put8(b, count);
+	bb_put8(b, flags);
+	for (uint8_t i = 0; i < count; i++) {
+		bb_put8(b, nodes[i].uid_len);
+		for (uint8_t j = 0; j < 16U; j++) {
+			bb_put8(b, j < nodes[i].uid_len ? nodes[i].uid[j] : 0U);
+		}
+		bb_put16(b, nodes[i].position_base);
+		bb_put8(b, nodes[i].rows);
+		bb_put8(b, nodes[i].cols);
+		bb_put16(b, nodes[i].encoder_base);
+		bb_put16(b, nodes[i].pointer_base);
+	}
+	bb_table_end(b);
+}
+
 /* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
  * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
 static inline void bb_rgb(struct bb *b, uint8_t num_layers,
