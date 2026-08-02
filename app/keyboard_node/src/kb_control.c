@@ -463,6 +463,12 @@ static void kb_role_event_cb(uint8_t role, void *user)
 	ARG_UNUSED(role);
 	ARG_UNUSED(user);
 
+	/* §N5a: a runtime role change (degrade/rejoin) invalidates the follower
+	 * forward edge-cache and the coordinator merge buffer — reset both so the
+	 * new role starts from a clean report. No-ops on a boot-only role. */
+	kb_node_bus_reset_forward();
+	kb_coordinator_reset_remote();
+
 	uint8_t payload[REMAPPR_CONTROL_EVENT_ROLE_LEN] = {
 		remappr_node_bus_is_main() ? 1U : 0U, /* role */
 		0U,                                   /* flags reserved */

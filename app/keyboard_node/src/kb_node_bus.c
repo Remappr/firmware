@@ -69,9 +69,26 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
  * (edges) go on the wire. */
 static struct remappr_kbd_state kb_fwd_last;
 static uint8_t kb_fwd_seq;
+/* §N5a: a role change (degrade/rejoin, fired on the node_bus thread) requests a
+ * cache re-sync; it is consumed here on the engine thread — the sole writer of
+ * kb_fwd_last — so the reset never races a live forward. */
+static atomic_t kb_fwd_reset;
+
+void kb_node_bus_reset_forward(void)
+{
+	atomic_set(&kb_fwd_reset, 1);
+}
 
 void kb_node_bus_forward(const struct remappr_kbd_state *state)
 {
+	if (atomic_cas(&kb_fwd_reset, 1, 0)) {
+		/* Drop the stale edge-cache so every currently-held key re-emits as a
+		 * fresh press upstream after a rejoin (no key silently stuck "already
+		 * forwarded" against the old coordinator). */
+		kb_fwd_last = (struct remappr_kbd_state){0};
+		kb_fwd_seq = 0;
+	}
+
 	for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
 		bool now = (state->bitmap[usage >> 3] &
 			    (1U << (usage & 0x7))) != 0;
