@@ -68,6 +68,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_POSHOLD = 18, /* positional hold-trigger lists (§28; per behavior) */
 	REMAPPR_TBL_NAMES   = 19, /* display names for macros + composites (§24) */
 	REMAPPR_TBL_ENCODER = 20, /* rotary-encoder detent/press bindings (§4a) */
+	REMAPPR_TBL_CLUSTER = 21, /* mode-A cluster address map (UID->position base, §5.2) */
 };
 
 /*
@@ -357,6 +358,74 @@ int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
 				struct remappr_mouse_accel_point *accel,
 				uint32_t accel_cap,
 				struct remappr_mouse_config *out_cfg);
+
+/* ---- cluster address map decode (§5.2 mode-A) --------------------------- */
+
+/*
+ * TBL_CLUSTER v1 wire layout (little-endian) — the coordinator's map from each
+ * cluster node's stable hardware UID to where that node's inputs land in the
+ * whole-cluster address space, so a mode-A follower can forward raw physical
+ * positions and the coordinator resolves them against one cluster keymap
+ * (architecture plan §5.2). OPTIONAL: an absent table means no mode-A cluster is
+ * declared and every link stays mode-B (resolved HID). Consumed by the node-bus
+ * merge layer, not the local behavior engine, so it decodes standalone (like
+ * TBL_MOUSE). Short-ids are assigned dynamically at join and are NOT stable, so
+ * the key is the hardware UID (carried in HELLO).
+ *
+ *   u8  node_count
+ *   u8  flags                  ; reserved (0)
+ *   repeat node_count:
+ *     u8  uid_len              ; valid bytes of uid (<= REMAPPR_CLUSTER_UID_MAX)
+ *     u8  uid[16]             ; hardware UID, zero-padded
+ *     u16 position_base        ; absolute cluster position of this node's pos 0
+ *     u8  rows
+ *     u8  cols
+ *     u16 encoder_base         ; absolute encoder-index base
+ *     u16 pointer_base         ; absolute pointer-index base
+ */
+#define REMAPPR_CLUSTER_TBL_HDR_LEN 2U
+#define REMAPPR_CLUSTER_UID_MAX     16U /* matches REMAPPR_HELLO_UID_MAX */
+#define REMAPPR_CLUSTER_NODE_WIRE   25U /* per-entry byte stride */
+
+/** One cluster node's address-space assignment, keyed by hardware UID. */
+struct remappr_cluster_node {
+	uint8_t  uid_len;
+	uint8_t  uid[REMAPPR_CLUSTER_UID_MAX];
+	uint16_t position_base; /* absolute cluster position of local position 0 */
+	uint8_t  rows;
+	uint8_t  cols;
+	uint16_t encoder_base;  /* absolute encoder-index base */
+	uint16_t pointer_base;  /* absolute pointer-index base */
+};
+
+/** Decoded TBL_CLUSTER. @ref nodes points into a caller pool, NULL when empty. */
+struct remappr_cluster_config {
+	uint8_t flags;      /* reserved (0) */
+	uint8_t node_count;
+	struct remappr_cluster_node *nodes;
+};
+
+/**
+ * Decode the optional TBL_CLUSTER map of a validated blob into @p out_cfg,
+ * copying up to @p nodes_cap entries into @p nodes. When the table is absent,
+ * @p out_cfg is zeroed (nodes = NULL) and OK is returned — no mode-A cluster is
+ * declared. Bounds and the node count are re-validated (the §21 final gate).
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
+				  struct remappr_cluster_node *nodes,
+				  uint32_t nodes_cap,
+				  struct remappr_cluster_config *out_cfg);
+
+/**
+ * Find the cluster node whose hardware UID matches (@p uid, @p uid_len) in a
+ * decoded @p cfg, or NULL if none — the coordinator's UID -> position-base
+ * lookup (a node absent from the map has its mode-A events dropped, §5.2).
+ */
+const struct remappr_cluster_node *remappr_cluster_find(
+	const struct remappr_cluster_config *cfg,
+	const uint8_t *uid, uint8_t uid_len);
 
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 

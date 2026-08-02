@@ -1,0 +1,99 @@
+/*
+ * Remappr config blob — CLUSTER table decoder (§5.2 mode-A): the coordinator's
+ * map from each node's stable hardware UID to its base in the whole-cluster
+ * address space (position / encoder / pointer). Decodes the optional TBL_CLUSTER
+ * table (layout documented in include/remappr/config_blob.h) into a
+ * remappr_cluster_config the node-bus merge layer consults to resolve a mode-A
+ * follower's raw physical positions against one cluster keymap. Pure C, fully
+ * bounds-checked — the §21 final gate, unit-tested and fuzzed on native_sim.
+ * Mirrors decode_mouse.c: a standalone table consumed outside the behavior
+ * engine.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/config_blob.h>
+#include <remappr/byte_order.h>
+
+#include <string.h>
+
+#define TBL_VERSION_SUPPORTED 1U
+
+int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
+				  struct remappr_cluster_node *nodes,
+				  uint32_t nodes_cap,
+				  struct remappr_cluster_config *out_cfg)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	memset(out_cfg, 0, sizeof(*out_cfg));
+
+	/* Optional: an absent table means no mode-A cluster is declared. */
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_CLUSTER, &ver, &data,
+				     &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (ver != TBL_VERSION_SUPPORTED) {
+		return REMAPPR_CONFIG_ERR_TABLE_VER;
+	}
+	if (dlen < REMAPPR_CLUSTER_TBL_HDR_LEN) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	uint8_t count = data[0];
+	uint8_t flags = data[1];
+
+	/* Entries must fit both the table frame and the caller pool. */
+	if ((uint32_t)count * REMAPPR_CLUSTER_NODE_WIRE >
+	    dlen - REMAPPR_CLUSTER_TBL_HDR_LEN) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+	if (count > nodes_cap) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+
+	const uint8_t *base = &data[REMAPPR_CLUSTER_TBL_HDR_LEN];
+
+	for (uint8_t i = 0; i < count; i++) {
+		const uint8_t *p = &base[(uint32_t)i * REMAPPR_CLUSTER_NODE_WIRE];
+		struct remappr_cluster_node *n = &nodes[i];
+		uint8_t uid_len = p[0];
+
+		/* A uid_len that overruns the fixed UID field is malformed. */
+		if (uid_len > REMAPPR_CLUSTER_UID_MAX) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+		n->uid_len       = uid_len;
+		memcpy(n->uid, &p[1], REMAPPR_CLUSTER_UID_MAX);
+		n->position_base = rd_u16(&p[1U + REMAPPR_CLUSTER_UID_MAX]);
+		n->rows          = p[3U + REMAPPR_CLUSTER_UID_MAX];
+		n->cols          = p[4U + REMAPPR_CLUSTER_UID_MAX];
+		n->encoder_base  = rd_u16(&p[5U + REMAPPR_CLUSTER_UID_MAX]);
+		n->pointer_base  = rd_u16(&p[7U + REMAPPR_CLUSTER_UID_MAX]);
+	}
+
+	out_cfg->flags      = flags;
+	out_cfg->node_count = count;
+	out_cfg->nodes      = count > 0U ? nodes : NULL;
+	return REMAPPR_CONFIG_OK;
+}
+
+const struct remappr_cluster_node *remappr_cluster_find(
+	const struct remappr_cluster_config *cfg,
+	const uint8_t *uid, uint8_t uid_len)
+{
+	if (cfg == NULL || uid == NULL || cfg->nodes == NULL ||
+	    uid_len == 0U || uid_len > REMAPPR_CLUSTER_UID_MAX) {
+		return NULL;
+	}
+	for (uint8_t i = 0; i < cfg->node_count; i++) {
+		const struct remappr_cluster_node *n = &cfg->nodes[i];
+
+		if (n->uid_len == uid_len && memcmp(n->uid, uid, uid_len) == 0) {
+			return n;
+		}
+	}
+	return NULL;
+}
