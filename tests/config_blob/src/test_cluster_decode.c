@@ -1,0 +1,137 @@
+/*
+ * CLUSTER decode suite (§5.2 mode-A): TBL_CLUSTER expands into a
+ * remappr_cluster_config (per-node UID -> absolute position/encoder/pointer
+ * base), UID lookup resolves a known node and drops an unknown one, an absent
+ * table declares no cluster, and the §21 final gate rejects a pool overflow or a
+ * truncated frame.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "blob_builder.h"
+#include <zephyr/ztest.h>
+#include <string.h>
+
+ZTEST_SUITE(cluster_decode, NULL, NULL, NULL, NULL, NULL);
+
+static struct remappr_cluster_node node_pool[8];
+
+static const uint8_t uid_a[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+static const uint8_t uid_b[6] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+
+ZTEST(cluster_decode, test_decode_two_nodes_and_find)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+	const struct bb_cluster_node nodes[2] = {
+		{uid_a, 4, 0,  6, 5, 0, 0},
+		{uid_b, 6, 30, 4, 4, 2, 1},
+	};
+
+	bb_init(&b);
+	bb_cluster(&b, 0, nodes, 2);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.node_count, 2);
+	zassert_not_null(cfg.nodes);
+	zassert_equal(cfg.nodes[0].uid_len, 4);
+	zassert_equal(cfg.nodes[0].position_base, 0);
+	zassert_equal(cfg.nodes[1].position_base, 30);
+	zassert_equal(cfg.nodes[1].rows, 4);
+	zassert_equal(cfg.nodes[1].cols, 4);
+	zassert_equal(cfg.nodes[1].encoder_base, 2);
+	zassert_equal(cfg.nodes[1].pointer_base, 1);
+
+	/* UID lookup resolves the right entry. */
+	const struct remappr_cluster_node *n = remappr_cluster_find(&cfg, uid_b, 6);
+
+	zassert_not_null(n);
+	zassert_equal(n->position_base, 30);
+	zassert_equal(remappr_cluster_find(&cfg, uid_a, 4)->position_base, 0);
+
+	/* An unknown UID drops (mode-A events from it are discarded, §5.2). */
+	const uint8_t nope[4] = {0x00, 0x00, 0x00, 0x01};
+
+	zassert_is_null(remappr_cluster_find(&cfg, nope, 4),
+			"absent UID must not resolve");
+	/* A matching prefix of the wrong length must not match. */
+	zassert_is_null(remappr_cluster_find(&cfg, uid_a, 3),
+			"prefix of wrong length must not match");
+}
+
+ZTEST(cluster_decode, test_absent_table_ok)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+
+	bb_init(&b);
+	bb_layer(&b, 1, 1, 200, 0); /* a blob with a LAYER table but no CLUSTER */
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.node_count, 0, "absent table declares no cluster");
+	zassert_is_null(cfg.nodes);
+
+	const uint8_t any[1] = {0x01};
+
+	zassert_is_null(remappr_cluster_find(&cfg, any, 1));
+}
+
+ZTEST(cluster_decode, test_pool_too_small_rejected)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+	struct remappr_cluster_node tiny[1];
+	const struct bb_cluster_node nodes[2] = {
+		{uid_a, 4, 0, 1, 1, 0, 0},
+		{uid_b, 6, 5, 1, 1, 0, 0},
+	};
+
+	bb_init(&b);
+	bb_cluster(&b, 0, nodes, 2);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, tiny,
+						    ARRAY_SIZE(tiny), &cfg),
+		      REMAPPR_CONFIG_ERR_BOUNDS, "count exceeds caller pool");
+}
+
+ZTEST(cluster_decode, test_truncated_frame_rejected)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+
+	/* Claim 3 nodes but write only the header — count*stride overruns. */
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_CLUSTER, 1);
+	bb_put8(&b, 3); /* node_count */
+	bb_put8(&b, 0); /* flags */
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_ERR_TABLE_FRAME, "count overruns the frame");
+}
+
+ZTEST(cluster_decode, test_bad_version_rejected)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_CLUSTER, 2); /* unsupported version */
+	bb_put8(&b, 0);
+	bb_put8(&b, 0);
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
