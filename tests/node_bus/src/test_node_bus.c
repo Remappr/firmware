@@ -586,4 +586,157 @@ ZTEST(node_bus_node, test_runtime_role_override)
 
 ZTEST_SUITE(node_bus_node, NULL, nb_setup, NULL, NULL, NULL);
 
+#if defined(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+
+/* ---- §N5a role failover (degrade-only) ----------------------------------- */
+
+static volatile uint8_t fo_role_events;
+static volatile uint8_t fo_last_role;
+
+static void fo_role_cb(uint8_t role, void *user)
+{
+	ARG_UNUSED(user);
+	fo_role_events++;
+	fo_last_role = role;
+}
+
+/* Like inject_hello, but advertises the ROLE_STATUS cap so the node parses our
+ * HEARTBEAT status tail (the default inject_hello sends caps=0, which suppresses
+ * the tail — including the BUSY flag). */
+static void fo_inject_hello_caps(uint16_t src)
+{
+	struct remappr_hello hello = {
+		.proto_min = REMAPPR_NODE_PROTO_VERSION,
+		.proto_max = REMAPPR_NODE_PROTO_VERSION,
+		.caps = REMAPPR_NODE_CAP_ROLE_STATUS,
+		.port_count = 1,
+		.max_baud = 1000000,
+		.uid_len = 4,
+		.uid = {0xDE, 0xAD, 0xBE, 0xEF},
+	};
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	int n = remappr_hello_encode(&hello, pl, sizeof(pl));
+
+	zassert_true(n > 0, "hello encode failed (%d)", n);
+	inject_control(REMAPPR_PKT_HELLO, src, pl, (uint16_t)n);
+}
+
+/* A parent HEARTBEAT carrying the §N4b-2 status tail; `busy` raises the degrade
+ * hold-off flag. Base (config-sync off) = 4-byte config hash, then the
+ * {role, term, flags} tail. */
+static void fo_inject_heartbeat(uint16_t src, bool busy)
+{
+	uint8_t pl[4 + REMAPPR_NODE_HB_STATUS_TAIL_LEN] = {0};
+
+	pl[4] = 1U;                                    /* role = coordinator */
+	pl[7] = busy ? REMAPPR_NODE_HB_FLAG_BUSY : 0U; /* flags */
+	inject_control(REMAPPR_PKT_HEARTBEAT, src, pl, sizeof(pl));
+}
+
+/* Drive the upstream port to READY as a clean follower. If a prior test left the
+ * node degraded, the rejoin + hysteresis wait below demotes it back first. */
+static void fo_drive_ready(uint16_t my_id)
+{
+	fo_inject_hello_caps(0);
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO), "no HELLO reply");
+
+	uint8_t assign[4] = {(uint8_t)my_id, (uint8_t)(my_id >> 8), 1, 0};
+	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+	k_sleep(K_MSEC(40));
+
+	uint8_t reqbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t reqlen = 0;
+	zassert_true(tx_get_control(REMAPPR_PKT_TIME_SYNC, reqbuf, &reqlen),
+		     "no SYNC_REQ from child");
+
+	struct remappr_sync_req req;
+	zassert_equal(remappr_sync_req_decode(reqbuf, reqlen, &req),
+		      REMAPPR_NP_OK, "SYNC_REQ decode");
+
+	struct remappr_sync_resp resp = {
+		.t1 = req.t1, .t2 = req.t1 + 50, .t3 = req.t1 + 60,
+	};
+	uint8_t respbuf[REMAPPR_SYNC_RESP_WIRE];
+	int rn = remappr_sync_resp_encode(&resp, respbuf, sizeof(respbuf));
+
+	inject_control(REMAPPR_PKT_TIME_SYNC, 0, respbuf, (uint16_t)rn);
+	k_sleep(K_MSEC(60));
+	zassert_true(remappr_node_bus_port_ready(0), "child not READY");
+
+	/* Let any lingering degrade (a prior test) demote back to follower. */
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_REJOIN_HYSTERESIS_MS + 60));
+
+	/* A normal (non-BUSY) parent heartbeat: refresh liveness and clear any BUSY
+	 * flag a prior test left in peer state, so the base departure threshold — not
+	 * the extended BUSY grace — governs the silence that follows. */
+	fo_inject_heartbeat(0, false);
+	k_sleep(K_MSEC(20));
+	zassert_false(remappr_node_bus_is_main(),
+		      "expected a clean follower start");
+}
+
+/* Losing the coordinator (upstream silent past the departure threshold) promotes
+ * the follower to standalone-main and fires the role-transition event; when the
+ * coordinator returns and the uplink restabilizes, it demotes back to follower. */
+ZTEST(node_bus_failover, test_parent_loss_degrades_then_rejoins)
+{
+	remappr_node_bus_set_role_cb(fo_role_cb, NULL);
+	fo_drive_ready(3);
+	fo_role_events = 0;
+
+	/* Coordinator goes silent (no injects). Past the base departure threshold
+	 * the follower promotes itself to standalone-main. */
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS + 120));
+	zassert_true(remappr_node_bus_is_main(),
+		     "follower did not degrade to standalone-main");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_CLUSTER_MAIN,
+		     "degraded role should carry CLUSTER_MAIN");
+	zassert_true(fo_role_events >= 1, "no role-transition event on degrade");
+	zassert_equal(fo_last_role, (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN,
+		      "degrade event should report coordinator");
+
+	/* Coordinator returns: the child rejoins and, once stable past the
+	 * hysteresis window, demotes back to follower. */
+	fo_role_events = 0;
+	fo_drive_ready(3);
+	zassert_false(remappr_node_bus_is_main(),
+		      "did not demote back to follower after rejoin");
+	zassert_true(fo_role_events >= 1, "no role-transition event on rejoin");
+	zassert_equal(fo_last_role, (uint8_t)REMAPPR_ROLE_FOLLOWER,
+		      "rejoin event should report follower");
+
+	remappr_node_bus_set_role_cb(NULL, NULL);
+}
+
+/* A coordinator that flagged BUSY (a planned flash-erase/sleep stall) earns the
+ * extended departure grace: the follower does not degrade within the base
+ * threshold, only once the longer BUSY threshold elapses. */
+ZTEST(node_bus_failover, test_busy_defers_degrade)
+{
+	fo_drive_ready(3);
+
+	/* Last heard from the parent: a BUSY heartbeat → the watcher switches to
+	 * the BUSY threshold rather than the base one. */
+	fo_inject_heartbeat(0, true);
+	k_sleep(K_MSEC(40));
+
+	/* Past the BASE threshold but within the BUSY grace — must NOT degrade. */
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS + 80));
+	zassert_false(remappr_node_bus_is_main(),
+		      "BUSY grace should defer the degrade past the base threshold");
+
+	/* Past the BUSY grace — now it degrades. */
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_BUSY_TIMEOUT_MS));
+	zassert_true(remappr_node_bus_is_main(),
+		     "should degrade once the BUSY grace elapses");
+
+	/* Restore a clean follower state for suite order-independence. */
+	fo_drive_ready(3);
+}
+
+ZTEST_SUITE(node_bus_failover, NULL, nb_setup, NULL, NULL, NULL);
+
+#endif /* CONFIG_REMAPPR_NODE_BUS_FAILOVER */
+
 #endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */

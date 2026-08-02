@@ -166,6 +166,39 @@ config REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS
 	int "Departure threshold: no frame for this long on a READY port (ms)"
 	default 1000
 
+config REMAPPR_NODE_BUS_FAILOVER
+	bool "N5a role failover: follower degrades to standalone on parent loss"
+	depends on REMAPPR_NODE_BUS_ROSTER && !REMAPPR_NODE_BUS_ELECTION
+	help
+	  When a follower's coordinator (its upstream parent) goes silent past the
+	  departure threshold, the follower promotes itself to standalone-main so
+	  its local keymap keeps typing on its own host link, and fires the §N4b-3
+	  role-transition event. It demotes back to follower once the coordinator
+	  returns and the uplink is stable. Degrade-only (N5a) — no election or
+	  promote here. Default off: opt-in until HW-proven; a build without it
+	  keeps today's behavior (a parent-less follower forwards into the void).
+
+if REMAPPR_NODE_BUS_FAILOVER
+
+config REMAPPR_NODE_BUS_BUSY_TIMEOUT_MS
+	int "Extended departure threshold while a peer flags BUSY (ms)"
+	default 2500
+	help
+	  A peer that announces a planned stall (config COMMIT flash-erase, sleep)
+	  sets the BUSY heartbeat flag; the watcher then uses this longer no-frame
+	  threshold before declaring departure, so a known stall does not trip a
+	  false degrade. Must exceed the worst measured flash-erase stall.
+
+config REMAPPR_NODE_BUS_REJOIN_HYSTERESIS_MS
+	int "Stable-uplink dwell before a degraded node demotes back (ms)"
+	default 500
+	help
+	  After degrading, the node waits for its upstream to be continuously READY
+	  for this long before demoting back to follower, so a marginal link does
+	  not oscillate the role.
+
+endif # REMAPPR_NODE_BUS_FAILOVER
+
 module = REMAPPR_NODE_BUS
 module-str = Remappr node-bus
 source "subsys/logging/Kconfig.template.log_config"

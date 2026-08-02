@@ -268,6 +268,11 @@ void kb_coordinator_apply_remote_consumer(uint16_t usage);
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
 /* and its resolved Consumer-page usage (0 = release), upstream to the coordinator. */
 void kb_node_bus_forward_consumer(uint16_t usage);
+/* §N5a role failover: clear the forward edge-cache (kb_node_bus.c) and the merge
+ * buffer (kb_sinks.c) on a runtime role change, so a rejoined follower re-syncs
+ * its upstream forwarding and a freshly-degraded node starts from a clean report. */
+void kb_node_bus_reset_forward(void);
+void kb_coordinator_reset_remote(void);
 #endif
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 void engine_register_sinks(void);
