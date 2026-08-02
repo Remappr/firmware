@@ -69,6 +69,9 @@ static void nb_handle_input(struct nb_port *p, const struct remappr_input_event 
 		if (n > 0) {
 			nb_enqueue(&nb_ports[nb_upstream], frame, (uint16_t)n,
 				   REMAPPR_TX_INPUT);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+			nb_fwd_track(ev); /* §5.2: a relayed key joins our snapshot */
+#endif
 		}
 	}
 }
@@ -271,6 +274,15 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			if (h->len == REMAPPR_CFGSYNC_REQ_WIRE) {
 				nb_cfg_serve_req(p, payload, h->len);
 			}
+			return;
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+		case REMAPPR_PKT_STATE_SNAPSHOT:
+			/* §5.2: a child re-advertised its forwarded held-key set. The
+			 * coordinator reconciles it against this port's tracker; a relay
+			 * ignores it (its own upstream snapshot re-represents this
+			 * subtree). Consumed either way — snapshots do not flood. */
+			nb_reconcile_snapshot(p, payload, h->len);
 			return;
 #endif
 		default:

@@ -44,3 +44,11 @@ tests:
       - CONFIG_REMAPPR_NODE_BUS_FAILOVER=y
       - CONFIG_REMAPPR_NODE_BUS_BUSY_TIMEOUT_MS=600
       - CONFIG_REMAPPR_NODE_BUS_REJOIN_HYSTERESIS_MS=100
+  remappr.node_bus.input_refresh:
+    # §5.2 loss-repair: the coordinator faces its child on the downstream port
+    # (app.overlay) and reconciles the child's held-key STATE_SNAPSHOT.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH=y
+      - CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH_MS=50
