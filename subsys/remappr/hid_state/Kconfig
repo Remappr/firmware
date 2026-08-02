@@ -1,0 +1,32 @@
+# Remappr downstream host-state plane (architecture plan §5.4).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_HID_STATE
+	bool "Remappr downstream host-state plane (LED + layer)"
+	depends on REMAPPR
+	help
+	  Carries the host keyboard LED state (Num/Caps/Scroll) and the active-layer
+	  mask from the coordinator to followers so a follower can light its own
+	  Caps-Lock LED or indicate the active layer. State-only, drop-oldest. The
+	  latch + change callback run standalone; the cluster flood/sink is the
+	  optional REMAPPR_HID_STATE_SYNC sub-option, so a single-board build keeps
+	  the API without pulling in the node bus.
+
+if REMAPPR_HID_STATE
+
+config REMAPPR_HID_STATE_SYNC
+	bool "Downstream host-state sync over the node bus"
+	depends on REMAPPR_NODE_BUS
+	default y if REMAPPR_NODE_BUS
+	select REMAPPR_NODE_PROTO
+	help
+	  The coordinator floods REMAPPR_PKT_HID_LED_STATE and REMAPPR_PKT_LAYER_STATE
+	  verbs over the downstream CONTROL plane; every node latches them and fires a
+	  change callback. Disable on a single-board build; the latch + getters then
+	  work purely locally.
+
+module = REMAPPR_HID_STATE
+module-str = Remappr hid-state
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_HID_STATE

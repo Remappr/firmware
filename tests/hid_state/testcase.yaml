@@ -1,0 +1,10 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr hid_state
+
+tests:
+  remappr.hid_state:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
