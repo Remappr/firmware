@@ -1,0 +1,25 @@
+/*
+ * hid_state service test fixture: one emulated UART backing a single downstream
+ * node-bus port. The test plays a peer node — injecting HID_LED_STATE /
+ * LAYER_STATE frames as RX and reading the firmware's flooded TX.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	hs_uart: uart-emul {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <256>;
+	};
+
+	hs_port0: hs_port0 {
+		compatible = "remappr,node-bus-port";
+		uart = <&hs_uart>;
+		direction = "downstream";
+		label = "hs0";
+		status = "okay";
+	};
+};
