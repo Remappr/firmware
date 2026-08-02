@@ -19,6 +19,9 @@
 #include <remappr/hid.h>
 #include <remappr/hid_report.h>
 #include <remappr/hid_report_desc.h>
+#if IS_ENABLED(CONFIG_REMAPPR_HID_STATE)
+#include <remappr/hid_state.h>
+#endif
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
@@ -133,11 +136,14 @@ static int kbd_set_report(const struct device *dev, const uint8_t type,
 		return -ENOTSUP;
 	}
 
-	/* LED OUTPUT report (NumLock/CapsLock/ScrollLock). M1: log only; the
-	 * host->node HID_LED_STATE path (§7) is wired in a later milestone.
-	 */
+	/* LED OUTPUT report (NumLock/CapsLock/ScrollLock). §5.4: publish it onto
+	 * the downstream host-state plane so a follower can mirror the LED; a build
+	 * without REMAPPR_HID_STATE keeps the log-only behavior. */
 	if (len >= 1) {
 		LOG_DBG("Host LED state 0x%02x", buf[0]);
+#if IS_ENABLED(CONFIG_REMAPPR_HID_STATE)
+		(void)remappr_hid_state_publish_leds(buf[0]);
+#endif
 	}
 
 	return 0;
