@@ -176,6 +176,25 @@ static void kb_apply_role(const uint8_t *buf, size_t len)
 	LOG_INF("Config declares node role: %s",
 		coordinator ? "coordinator" : "follower");
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A: apply the config-declared input-forwarding mode (personality
+ * fwd_mode byte) to the node bus, beside kb_apply_role. A mode-A node then
+ * advertises REMAPPR_NODE_CAP_POSITION so each hop negotiates position semantics;
+ * absent/mode-B keeps today's resolved-HID forwarding. */
+static void kb_apply_fwd_mode(const uint8_t *buf, size_t len)
+{
+	uint8_t fwd_mode = REMAPPR_FWD_MODE_RESOLVED;
+
+	if (remappr_config_decode_fwd_mode(buf, len, &fwd_mode) != REMAPPR_CONFIG_OK) {
+		return; /* malformed table: keep the default (mode B) */
+	}
+	(void)remappr_node_bus_set_fwd_mode(fwd_mode);
+	if (fwd_mode == REMAPPR_FWD_MODE_PHYSICAL) {
+		LOG_INF("Config selects mode-A physical-position forwarding");
+	}
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
@@ -229,6 +248,9 @@ const struct remappr_keymap *load_stored_config(void)
 	kb_apply_matrix_poll(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
+#endif
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	kb_apply_action_bindings(buf, len); /* §F: overlay semantic bindings */

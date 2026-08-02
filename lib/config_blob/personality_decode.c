@@ -67,3 +67,29 @@ int remappr_config_decode_role(const uint8_t *buf, size_t len,
 	}
 	return REMAPPR_CONFIG_OK;
 }
+
+int remappr_config_decode_fwd_mode(const uint8_t *buf, size_t len,
+				   uint8_t *fwd_mode_out)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	/* Absent table, or a producer that predates the fwd_mode byte, selects
+	 * mode B (RESOLVED) so every pre-§N4c blob keeps resolved-HID forwarding. */
+	*fwd_mode_out = REMAPPR_FWD_MODE_RESOLVED;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_PERSONALITY, &ver,
+				     &data, &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (ver != TBL_VERSION_SUPPORTED) {
+		return REMAPPR_CONFIG_ERR_TABLE_VER;
+	}
+	/* fwd_mode is the append-only byte at REMAPPR_PERSONALITY_FWD_OFF; a shorter
+	 * (personality-only or role-only) table carries no mode -> mode B. */
+	if (dlen > REMAPPR_PERSONALITY_FWD_OFF) {
+		*fwd_mode_out = data[REMAPPR_PERSONALITY_FWD_OFF];
+	}
+	return REMAPPR_CONFIG_OK;
+}
