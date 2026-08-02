@@ -324,9 +324,14 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			}
 			p->sync_pending = false;
 			if (remappr_timesync_compute(resp.t1, resp.t2, resp.t3, t4,
-						     &sample) == REMAPPR_NP_OK) {
-				remappr_timesync_update(&p->ts, &sample,
-							resp.parent_root_offset);
+						     &sample) == REMAPPR_NP_OK &&
+			    !remappr_timesync_update(&p->ts, &sample,
+						     resp.parent_root_offset)) {
+				/* §5.2 gate dropped this sample (bad or burst-skewed
+				 * delay); the estimate is unchanged, liveness already
+				 * refreshed in nb_process_frame. */
+				LOG_DBG("%s: timesync sample gated (delay %d us)",
+					p->name, sample.delay_us);
 			}
 			if (p->child >= NB_CHILD_ASSIGNED) {
 				p->child = NB_CHILD_READY;

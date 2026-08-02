@@ -159,4 +159,67 @@ ZTEST(timesync, test_root_offset_chains)
 	zassert_equal(remappr_timesync_to_root(&ts, 10), 300u);
 }
 
+/* ---- §5.2 delay gate ----------------------------------------------------- */
+
+ZTEST(timesync, test_delay_gate_first_sample_seeds_floor)
+{
+	struct remappr_timesync ts;
+
+	remappr_timesync_init(&ts);
+	/* No floor yet: even a large delay is taken so the filter can converge. */
+	struct remappr_sync_sample s = {.offset_us = 42, .delay_us = 5000};
+
+	zassert_true(remappr_timesync_update(&ts, &s, 0), "first sample taken");
+	zassert_true(ts.synced);
+	zassert_equal(ts.offset_to_parent, 42);
+	zassert_equal(ts.best_delay, 5000, "first sample seeds the floor");
+}
+
+ZTEST(timesync, test_delay_gate_rejects_negative_delay)
+{
+	struct remappr_timesync ts;
+
+	remappr_timesync_init(&ts);
+	/* Inconsistent stamps (clock ran backwards) -> negative delay -> rejected;
+	 * as the first sample this leaves the filter unsynced and untouched. */
+	struct remappr_sync_sample bad = {.offset_us = 999, .delay_us = -3};
+
+	zassert_false(remappr_timesync_update(&ts, &bad, 0), "negative delay gated");
+	zassert_false(ts.synced, "rejected first sample leaves unsynced");
+	zassert_equal(ts.offset_to_parent, 0, "estimate untouched");
+
+	/* A good sample afterwards still seeds normally. */
+	struct remappr_sync_sample ok = {.offset_us = 10, .delay_us = 4};
+
+	zassert_true(remappr_timesync_update(&ts, &ok, 0));
+	zassert_equal(ts.offset_to_parent, 10);
+}
+
+ZTEST(timesync, test_delay_gate_rejects_burst_skewed_sample)
+{
+	struct remappr_timesync ts;
+
+	remappr_timesync_init(&ts);
+	/* Establish a low delay floor. */
+	struct remappr_sync_sample base = {.offset_us = 100, .delay_us = 40};
+
+	zassert_true(remappr_timesync_update(&ts, &base, 0));
+	zassert_equal(ts.best_delay, 40);
+
+	/* A RESP queued behind a burst: delay far above the floor carries a wildly
+	 * wrong offset. It must be rejected and must not move the estimate. */
+	struct remappr_sync_sample skew = {.offset_us = -9000, .delay_us = 5000};
+
+	zassert_false(remappr_timesync_update(&ts, &skew, 0), "skewed sample gated");
+	zassert_equal(ts.offset_to_parent, 100, "offset unchanged by rejected sample");
+	zassert_equal(ts.best_delay, 40, "floor unchanged");
+	zassert_equal(ts.delay_to_parent, 40, "delay-to-parent reflects last accepted");
+
+	/* A sample within tolerance (normal jitter, ceiling = 40 + 20 + slack) is
+	 * still accepted. */
+	struct remappr_sync_sample jit = {.offset_us = 100, .delay_us = 60};
+
+	zassert_true(remappr_timesync_update(&ts, &jit, 0), "in-tolerance jitter kept");
+}
+
 ZTEST_SUITE(timesync, NULL, NULL, NULL, NULL, NULL);
