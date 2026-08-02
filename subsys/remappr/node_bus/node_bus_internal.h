@@ -60,6 +60,8 @@ enum nb_child_state {
 /* A pressed key whose source is reachable through a port, tracked so departure
  * can synthesize releases (rule 21). */
 struct nb_pressed {
+	uint8_t  kind;     /* enum remappr_input_kind — so a release is synthesized
+			    * with the right kind, and §5.2 reconcile touches keys only */
 	uint8_t  src;
 	uint16_t input_id;
 };
@@ -139,6 +141,21 @@ bool nb_detect_level(struct nb_port *p);
 /* TX path + join action dispatch + input delivery, reached from node_bus_rx.c. */
 void nb_deliver(const struct remappr_input_event *ev);
 void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+/* §5.2 loss-repair. STATE_SNAPSHOT payload = the forwarded held-KEY set:
+ *   u8 count, then count × { u8 src, u16 input_id (LE) }.
+ * Keys only — the stuck-key concern; consumer/pointer edges are not snapshotted. */
+#define NB_SNAPSHOT_ENTRY_WIRE 3U
+
+/* Track a KEY event this node forwards upstream so it can re-advertise the held
+ * set; called from both forward paths (local submit + relayed rx). node_bus.c. */
+void nb_fwd_track(const struct remappr_input_event *ev);
+
+/* Coordinator: fold a child's STATE_SNAPSHOT into that port's pressed tracker —
+ * press a lost-press key, release a stuck (lost-release) key. node_bus.c. */
+void nb_reconcile_snapshot(struct nb_port *p, const uint8_t *payload, uint16_t len);
+#endif
 void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
 		enum remappr_tx_class cls);
 void nb_send_hello(struct nb_port *p);
