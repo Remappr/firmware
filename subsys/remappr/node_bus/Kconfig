@@ -166,6 +166,30 @@ config REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS
 	int "Departure threshold: no frame for this long on a READY port (ms)"
 	default 1000
 
+config REMAPPR_NODE_BUS_INPUT_REFRESH
+	bool "Input loss-repair: periodic forwarded held-key snapshot + reconcile"
+	help
+	  A forwarding node periodically transmits a STATE_SNAPSHOT of the held-key
+	  set it has forwarded upstream; the coordinator reconciles each child's
+	  snapshot against that child's pressed-key tracker — pressing a key the
+	  snapshot holds but the coordinator missed (a lost press that would corrupt
+	  a combo) and releasing one the coordinator holds but the snapshot dropped
+	  (a lost release — a stuck key). Input frames are fire-and-forget (CRC-8,
+	  3-bit seq) and can drop either edge; this bounds the damage to one refresh
+	  interval. Caps-negotiated (REMAPPR_NODE_CAP_INPUT_REFRESH), default off: a
+	  build without it is byte-identical and never emits or expects a snapshot.
+
+config REMAPPR_NODE_BUS_INPUT_REFRESH_MS
+	int "Forwarded held-key snapshot cadence (ms)"
+	depends on REMAPPR_NODE_BUS_INPUT_REFRESH
+	default 250
+	help
+	  How often a forwarding node re-advertises its held-key set on a READY
+	  upstream link whose peer also negotiated the capability. Lower = faster
+	  stuck-key repair but more idle bus traffic; a stuck key survives at most
+	  this long. An empty snapshot is still sent, so a coordinator releases a
+	  key the follower no longer holds even when nothing is currently down.
+
 config REMAPPR_NODE_BUS_FAILOVER
 	bool "N5a role failover: follower degrades to standalone on parent loss"
 	depends on REMAPPR_NODE_BUS_ROSTER && !REMAPPR_NODE_BUS_ELECTION

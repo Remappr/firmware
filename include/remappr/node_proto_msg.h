@@ -264,6 +264,13 @@ enum remappr_node_cap {
 	 * sends only the config-ident base, so a reader must gate the tail parse
 	 * on it rather than on payload length alone. */
 	REMAPPR_NODE_CAP_ROLE_STATUS = 1u << 6,
+	/* §5.2 loss-repair: the node periodically emits a STATE_SNAPSHOT of the
+	 * held-key set it forwards upstream, and (as coordinator) reconciles a
+	 * child's snapshot into that child's pressed-key tracker — pressing a key
+	 * the snapshot holds but a lost frame skipped, releasing one held past a
+	 * lost release. Both ends gate on the bit; a peer without it neither sends
+	 * nor is sent a snapshot, so the link stays byte-identical to today. */
+	REMAPPR_NODE_CAP_INPUT_REFRESH = 1u << 7,
 };
 
 /*
