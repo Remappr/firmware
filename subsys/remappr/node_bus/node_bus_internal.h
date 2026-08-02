@@ -216,14 +216,32 @@ static inline uint32_t nb_ts_now(void)
 /* Config-blob role override (defined in node_bus.c): -1 unset, 0 follower,
  * 1 coordinator. See remappr_node_bus_set_main. */
 extern int8_t nb_role_ovr;
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+/* §N5a: set once this follower has promoted itself to standalone-main after its
+ * coordinator (upstream parent) departed; cleared on a stable rejoin. Forces
+ * nb_role_is_main() true while set, without disturbing the configured role
+ * (nb_role_ovr) so the original role is restored on demote. Defined in
+ * node_bus.c, written only by the node_bus thread. */
+extern bool nb_degraded;
+
+/* §N5a: refresh every port's last-rx stamp so this node's own known stall (a
+ * config COMMIT flash erase, which starves the node_bus thread) is not mistaken
+ * for a parent departure once the thread resumes. Called from the commit paths. */
+void nb_refresh_rx_all(void);
+#endif
 #endif
 
 /* The runtime input-consuming role: the live election outcome when election is
- * enabled, else the config-blob override, else the static Kconfig pin. */
+ * enabled, else a §N5a degrade override, else the config-blob override, else the
+ * static Kconfig pin. */
 static inline bool nb_role_is_main(void)
 {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 	return (remappr_election_role(&nb_elect) & REMAPPR_ROLE_CLUSTER_MAIN) != 0;
+#elif IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	return nb_degraded ||
+	       (nb_role_ovr >= 0 ? (nb_role_ovr != 0) : NB_IS_MAIN);
 #else
 	return nb_role_ovr >= 0 ? (nb_role_ovr != 0) : NB_IS_MAIN;
 #endif

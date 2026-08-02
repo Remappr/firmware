@@ -123,6 +123,18 @@ uint16_t nb_alloc_short_id(void)
  * Zephyr target and the role changes at most a few times, so no lock is needed.
  * With election enabled the §6 FSM owns the role and this override is compiled out. */
 int8_t nb_role_ovr = -1;
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+/* §N5a degrade-only failover state, owned by the node_bus thread. nb_degraded
+ * forces the standalone-main role after a coordinator loss (read by
+ * nb_role_is_main); nb_rejoin_since debounces the demote back to follower; nb_busy
+ * raises the BUSY heartbeat flag around this node's own flash-erase commits so a
+ * watcher grants extra grace. The configured role (nb_role_ovr) is left intact
+ * under nb_degraded so it is restored on demote. */
+bool            nb_degraded;
+static uint32_t nb_rejoin_since;
+static bool     nb_busy;
+#endif
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
@@ -380,7 +392,14 @@ static void nb_send_heartbeat(struct nb_port *p)
 	payload[NB_HB_BASE_LEN + 0U] = nb_role_is_main() ? 1U : 0U;
 	payload[NB_HB_BASE_LEN + 1U] = 0U; /* term, LE low  */
 	payload[NB_HB_BASE_LEN + 2U] = 0U; /* term, LE high */
-	payload[NB_HB_BASE_LEN + 3U] = 0U; /* flags         */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	/* §N5a: BUSY announces a planned stall (flash-erase COMMIT / sleep) so a
+	 * watcher grants extra grace before declaring departure. term stays
+	 * reserved (0) until the election FSM populates it. */
+	payload[NB_HB_BASE_LEN + 3U] = nb_busy ? REMAPPR_NODE_HB_FLAG_BUSY : 0U;
+#else
+	payload[NB_HB_BASE_LEN + 3U] = 0U; /* flags */
+#endif
 
 	nb_send_control(p, REMAPPR_PKT_HEARTBEAT, REMAPPR_CTRL_BROADCAST,
 			payload, sizeof(payload));
@@ -531,6 +550,65 @@ static void nb_service_detect(struct nb_port *p, uint32_t now)
 	}
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+/* §N5a: this node's own known stall (a config COMMIT flash erase) starves the
+ * node_bus thread, so on resume every READY port looks silent. Refresh the rx
+ * stamps to now so the stall is not mistaken for a peer departure. */
+void nb_refresh_rx_all(void)
+{
+	uint32_t now = nb_now();
+
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		nb_ports[i].last_rx_ms = now;
+	}
+}
+
+/* §N5a: promote to standalone-main after losing the coordinator. Force the role
+ * (nb_degraded), then run the roster/role-transition path so the §N4b-3 event
+ * reaches a subscribed host and downstream children learn the new main. The
+ * configured role (nb_role_ovr) is left intact for restoration on rejoin. */
+static void nb_degrade_to_standalone(void)
+{
+	if (nb_degraded) {
+		return;
+	}
+	nb_degraded = true;
+	nb_rejoin_since = 0;
+	LOG_WRN("coordinator lost — degrading to standalone-main");
+	nb_roster_on_become_main();
+}
+
+/* §N5a: once degraded, demote back to follower after the upstream has been
+ * continuously READY for the rejoin-hysteresis window (a completed join implies a
+ * stable link; the dwell guards against a flapping parent). Node-level state, so
+ * this runs once per tick rather than per port. */
+static void nb_service_degrade(uint32_t now)
+{
+	if (!nb_degraded) {
+		return;
+	}
+
+	struct nb_port *up = (nb_upstream >= 0) ? &nb_ports[nb_upstream] : NULL;
+	bool rejoined = up != NULL && up->ready && up->child >= NB_CHILD_READY;
+
+	if (!rejoined) {
+		nb_rejoin_since = 0;
+		return;
+	}
+	if (nb_rejoin_since == 0) {
+		nb_rejoin_since = now;
+		return;
+	}
+	if ((now - nb_rejoin_since) >=
+	    CONFIG_REMAPPR_NODE_BUS_REJOIN_HYSTERESIS_MS) {
+		nb_degraded = false;
+		nb_rejoin_since = 0;
+		LOG_INF("coordinator restored — rejoining as follower");
+		nb_roster_on_become_follower();
+	}
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_FAILOVER */
+
 static void nb_service_liveness(struct nb_port *p, uint32_t now)
 {
 	/* Periodic heartbeat once the link is up. */
@@ -544,8 +622,18 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 	/* Departure: a READY port that has gone silent. Drive a synthetic
 	 * DETECT deassert so the main side runs SYNTHESIZE_RELEASES (rule 21);
 	 * the child side simply drops back to IDLE. */
-	if (p->ready &&
-	    (now - p->last_rx_ms) >= CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS) {
+	uint32_t departure_ms = CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS;
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	/* §N5a: a peer that flagged BUSY in its last heartbeat announced a planned
+	 * stall — grant the longer grace so a known flash-erase/sleep does not trip
+	 * a false departure (upstream, a false degrade). */
+	if (p->peer_flags & REMAPPR_NODE_HB_FLAG_BUSY) {
+		departure_ms = CONFIG_REMAPPR_NODE_BUS_BUSY_TIMEOUT_MS;
+	}
+#endif
+
+	if (p->ready && (now - p->last_rx_ms) >= departure_ms) {
 		LOG_WRN("%s: heartbeat lost — departing", p->name);
 		p->ready = false;
 		if (nb_role_is_main()) {
@@ -556,6 +644,14 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 			p->sync_pending = false; /* resync on rejoin (§23) */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 			nb_pulling = false;      /* re-pull on rejoin (§19) */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+			/* §N5a: losing the upstream PARENT (not a downstream child)
+			 * means we have no coordinator — promote to standalone-main
+			 * so the local keymap keeps typing on our own host link. */
+			if (p->dir == NB_UPSTREAM) {
+				nb_degrade_to_standalone();
+			}
 #endif
 		}
 		/* Re-arm: the DETECT line may still be asserted (silent link,
@@ -620,6 +716,10 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_service_liveness(p, now);
 			nb_kick_tx(p);
 		}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+		nb_service_degrade(now);
+#endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 		nb_service_election(now);
@@ -820,6 +920,22 @@ int remappr_node_bus_set_main(bool coordinator)
 #endif
 }
 
+int remappr_node_bus_set_busy(bool busy)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	/* Raise/clear the BUSY heartbeat flag (§N5a): a watcher then grants the
+	 * extended departure grace so this node's planned stall (a config COMMIT
+	 * flash erase, a sleep window) is not read as a departure. The flag is
+	 * picked up by the next periodic heartbeat; bracket a known stall with
+	 * set_busy(true)/set_busy(false). Single aligned-bool store, lock-free. */
+	nb_busy = busy;
+	return 0;
+#else
+	ARG_UNUSED(busy);
+	return -ENOTSUP;
+#endif
+}
+
 int remappr_node_bus_load_config(const uint8_t *blob, size_t len)
 {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -828,6 +944,9 @@ int remappr_node_bus_load_config(const uint8_t *blob, size_t len)
 	if (!nb_inited || blob == NULL || len == 0 || len > NB_CFG_MAX) {
 		return -EINVAL;
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	nb_busy = true; /* §N5a: announce the flash-erase stall to our watchers */
+#endif
 	rc = remappr_config_store_stage_begin(&nb_store);
 	if (rc == REMAPPR_STORE_OK) {
 		rc = remappr_config_store_stage_write(&nb_store, blob, len);
@@ -835,6 +954,10 @@ int remappr_node_bus_load_config(const uint8_t *blob, size_t len)
 	if (rc == REMAPPR_STORE_OK) {
 		rc = remappr_config_store_commit(&nb_store);
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	nb_busy = false;
+	nb_refresh_rx_all(); /* our own stall must not read as a parent departure */
+#endif
 	if (rc != REMAPPR_STORE_OK) {
 		(void)remappr_config_store_rollback(&nb_store);
 		return -EINVAL;

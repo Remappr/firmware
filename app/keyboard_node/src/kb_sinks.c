@@ -471,6 +471,16 @@ void kb_coordinator_apply_remote_consumer(uint16_t usage)
 {
 	remappr_host_link_consumer(usage);
 }
+
+/* §N5a: clear the accumulated follower keys on a runtime role change. On a
+ * demote→follower this node stops merging; on a degrade→standalone it starts
+ * from a clean local report (no stale remote keys leak into its own output). */
+void kb_coordinator_reset_remote(void)
+{
+	k_mutex_lock(&kb_report_lock, K_FOREVER);
+	kb_remote_state = (struct remappr_kbd_state){0};
+	k_mutex_unlock(&kb_report_lock);
+}
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
 /* Engine output sink: hand the settled keyboard state to the host-link arbiter,
