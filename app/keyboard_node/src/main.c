@@ -68,6 +68,12 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h> /* run-loop active-layer follow + kb_rgb_boot_seed effect */
 #endif
+#if defined(CONFIG_REMAPPR_HID_STATE)
+#include <remappr/hid_state.h> /* §5.4 downstream host-state: boot-init + layer source */
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/node_bus.h>  /* remappr_node_bus_is_main: only the coordinator sources */
+#endif
+#endif
 
 /* Built-in fallback keymap: position -> plain KEY behavior. Used when no valid
  * stored config is present — the keyboard always types (§24). */
@@ -192,6 +198,27 @@ static void kb_run_loop(void)
 		}
 #endif
 
+#if defined(CONFIG_REMAPPR_HID_STATE)
+		/* §5.4: source the active-layer mask downstream so followers can
+		 * indicate the layer. Only the coordinator (or a standalone node)
+		 * publishes — a follower receives the coordinator's state via the sink,
+		 * so it must not flood its own layer back. */
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+		if (remappr_node_bus_is_main())
+#endif
+		{
+			static uint8_t hs_last_layer = 0xFF;
+			uint8_t al = remappr_engine_active_layer(&engine);
+
+			if (al != hs_last_layer) {
+				hs_last_layer = al;
+				/* Single top layer as a mask; multi-layer stacking is a
+				 * later refinement (no engine layer-mask accessor yet). */
+				(void)remappr_hid_state_publish_layers(1u << al);
+			}
+		}
+#endif
+
 #if defined(KB_BENCH_FADER_POLL)
 		/* Sample the bench slide fader at ~20 Hz on THIS (engine) thread,
 		 * decoupled from the key tick, so the brightness sink stays
@@ -241,6 +268,21 @@ static void kb_run_loop(void)
 	}
 }
 
+#if defined(CONFIG_REMAPPR_HID_STATE)
+/* §5.4 host-state indicator hook: the coordinator floods the host LED bitmap and
+ * active-layer mask downstream; every node latches them (hid_state.c) and calls
+ * this on a change. Runs on the node_bus RX context (or the publisher's) — keep it
+ * short. The physical indicator (a Caps-Lock LED, an RGB tint) is board-specific
+ * and wired per board; surfacing the latched state here keeps the plane live and
+ * observable regardless of board. */
+static void kb_hid_state_changed(void *user)
+{
+	ARG_UNUSED(user);
+	LOG_DBG("host-state update: LEDs 0x%02x, layer-mask 0x%08x",
+		remappr_hid_state_leds(), remappr_hid_state_layers());
+}
+#endif
+
 /* Bring up the control plane + output transports in the order the shared usbd
  * device requires: the control vendor-HID interface must register BEFORE
  * remappr_hid_init() enables the device. BLE/radio are non-fatal (the wired USB
@@ -276,6 +318,15 @@ static int kb_start_transports(void)
 		LOG_ERR("Radio link init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still types. */
 	}
+#endif
+
+#if defined(CONFIG_REMAPPR_HID_STATE)
+	/* §5.4 downstream host-state plane: register the LED/LAYER sinks (idempotent)
+	 * so a follower latches what the coordinator floods, and hook the indicator
+	 * callback. Without this the sinks are never registered and the plane is
+	 * dormant. Shared by both entry points via this function. */
+	(void)remappr_hid_state_init();
+	remappr_hid_state_set_cb(kb_hid_state_changed, NULL);
 #endif
 
 	return 0;
