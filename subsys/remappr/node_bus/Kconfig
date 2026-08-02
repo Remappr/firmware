@@ -190,6 +190,21 @@ config REMAPPR_NODE_BUS_INPUT_REFRESH_MS
 	  this long. An empty snapshot is still sent, so a coordinator releases a
 	  key the follower no longer holds even when nothing is currently down.
 
+config REMAPPR_NODE_BUS_POSITION_FWD
+	bool "N4c mode-A: negotiate physical-position forwarding semantics"
+	help
+	  Compiles in the runtime fwd_mode selector (remappr_node_bus_set_fwd_mode,
+	  driven from the config blob's personality fwd_mode byte) and the per-link
+	  capability it negotiates (REMAPPR_NODE_CAP_POSITION). A node whose blob
+	  selects PHYSICAL forwarding advertises the capability so each hop agrees to
+	  speak physical matrix positions — a follower forwards raw positions and the
+	  coordinator resolves them through a cluster keymap (TBL_CLUSTER) — instead
+	  of the pre-resolved HID usages of mode B. Default off: without it
+	  remappr_node_bus_set_fwd_mode() returns -ENOTSUP, the node never advertises
+	  the capability, and the link is byte-identical mode B. The follower emit and
+	  coordinator resolve paths land in later N4c increments; this option is just
+	  the field + capability negotiation.
+
 config REMAPPR_NODE_BUS_FAILOVER
 	bool "N5a role failover: follower degrades to standalone on parent loss"
 	depends on REMAPPR_NODE_BUS_ROSTER && !REMAPPR_NODE_BUS_ELECTION

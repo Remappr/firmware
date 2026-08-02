@@ -21,9 +21,7 @@
 #include <remappr/node_election.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
-#if defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-#include <remappr/config_blob.h>
-#endif
+#include <remappr/config_blob.h> /* REMAPPR_FWD_MODE_*, personality decoders */
 
 #define NB_UART DEVICE_DT_GET(DT_NODELABEL(nb_uart))
 
@@ -44,7 +42,7 @@ static void on_input(const struct remappr_input_event *ev, void *user)
 
 /* Drain everything the firmware has transmitted and report whether a CONTROL
  * frame of @p type appears among the delimiter-separated frames. */
-static bool tx_has_control(uint8_t type)
+__maybe_unused static bool tx_has_control(uint8_t type)
 {
 	uint8_t raw[512];
 	uint32_t n = uart_emul_get_tx_data(NB_UART, raw, sizeof(raw));
@@ -586,10 +584,35 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	const uint16_t my_id = 3;
 
 	/* Main's HELLO -> child negotiates and replies with its own HELLO. */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A: select physical forwarding, let any boot-time (mode-B)
+	 * detect-HELLO drain, then flush so the reply we decode reflects the
+	 * negotiated position capability. */
+	zassert_ok(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_PHYSICAL),
+		   "set mode-A");
+	k_sleep(K_MSEC(40));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain pre-mode-A TX */
+#endif
 	inject_hello(0);
 	k_sleep(K_MSEC(60));
-	zassert_true(tx_has_control(REMAPPR_PKT_HELLO),
+
+	/* Decode the child's HELLO reply and check the §N4c position capability:
+	 * a mode-A build advertises it, a mode-B build never does (byte-identical). */
+	uint8_t hello_pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t hello_len = 0;
+	zassert_true(tx_get_control(REMAPPR_PKT_HELLO, hello_pl, &hello_len),
 		     "child did not reply HELLO");
+
+	struct remappr_hello adv;
+	zassert_equal(remappr_hello_decode(hello_pl, hello_len, &adv),
+		      REMAPPR_NP_OK, "child HELLO decode");
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	zassert_true(adv.caps & REMAPPR_NODE_CAP_POSITION,
+		     "mode-A child must advertise the position capability");
+#else
+	zassert_false(adv.caps & REMAPPR_NODE_CAP_POSITION,
+		      "mode-B build must not advertise the position capability");
+#endif
 
 	/* Main assigns the short-id; the child then kicks off the §23 PTP
 	 * exchange by sending a SYNC_REQ (4-byte TIME_SYNC). */
@@ -655,6 +678,21 @@ ZTEST(node_bus_node, test_runtime_role_override)
 	/* Restore the suite default. */
 	zassert_ok(remappr_node_bus_set_main(false), "set_main(false)");
 	zassert_false(remappr_node_bus_is_main(), "override -> follower");
+}
+
+/* §N4c mode-A fwd_mode setter: accepted when POSITION_FWD is compiled in, -ENOTSUP
+ * otherwise. Pure accessor — touches no bus state, restores mode B at the end. */
+ZTEST(node_bus_node, test_fwd_mode_setter)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	zassert_ok(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_PHYSICAL),
+		   "mode-A accepted when enabled");
+	zassert_ok(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_RESOLVED),
+		   "mode-B accepted when enabled");
+#else
+	zassert_equal(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_PHYSICAL),
+		      -ENOTSUP, "disabled build must reject with -ENOTSUP");
+#endif
 }
 
 ZTEST_SUITE(node_bus_node, NULL, nb_setup, NULL, NULL, NULL);

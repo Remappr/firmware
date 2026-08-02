@@ -76,6 +76,16 @@ static void per_role_follower(struct bb *b)
 	bb_table_end(b);
 }
 
+static void per_fwd_physical(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_put8(b, 0);                         /* role_flags: unset */
+	bb_put8(b, REMAPPR_FWD_MODE_PHYSICAL); /* fwd_mode: mode A */
+	bb_put8(b, 0);                         /* reserved */
+	bb_table_end(b);
+}
+
 ZTEST(blob_personality, test_decode_present)
 {
 	struct bb b;
@@ -208,6 +218,64 @@ ZTEST(blob_personality, test_role_bad_version_rejected)
 
 	build(&b, per_bad_version);
 	zassert_equal(remappr_config_decode_role(b.buf, b.len, &rf),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
+/* ---- fwd_mode decode (§N4c mode-A, reused _reserved1 low byte) ----------- */
+
+ZTEST(blob_personality, test_fwd_mode_physical)
+{
+	struct bb b;
+	uint8_t fm = 0xFF;
+
+	build(&b, per_fwd_physical);
+	zassert_equal(remappr_config_decode_fwd_mode(b.buf, b.len, &fm),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(fm, REMAPPR_FWD_MODE_PHYSICAL, "mode-A byte decoded");
+}
+
+/* A full table with a zero fwd_mode byte reads as mode B (the default). */
+ZTEST(blob_personality, test_fwd_mode_zero_is_resolved)
+{
+	struct bb b;
+	uint8_t fm = 0xFF;
+
+	build(&b, per_keyboard_full); /* fwd_mode byte present and 0 */
+	zassert_equal(remappr_config_decode_fwd_mode(b.buf, b.len, &fm),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(fm, REMAPPR_FWD_MODE_RESOLVED, "zero fwd byte -> mode B");
+}
+
+/* A role-only table (two bytes, no fwd_mode byte) defaults to mode B. */
+ZTEST(blob_personality, test_fwd_mode_absent_short_table)
+{
+	struct bb b;
+	uint8_t fm = 0xFF;
+
+	build(&b, per_role_follower); /* personality + role_flags only */
+	zassert_equal(remappr_config_decode_fwd_mode(b.buf, b.len, &fm),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(fm, REMAPPR_FWD_MODE_RESOLVED, "short table -> mode B");
+}
+
+ZTEST(blob_personality, test_fwd_mode_absent_table)
+{
+	struct bb b;
+	uint8_t fm = 0xFF;
+
+	build(&b, NULL);
+	zassert_equal(remappr_config_decode_fwd_mode(b.buf, b.len, &fm),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(fm, REMAPPR_FWD_MODE_RESOLVED, "absent table -> mode B");
+}
+
+ZTEST(blob_personality, test_fwd_mode_bad_version_rejected)
+{
+	struct bb b;
+	uint8_t fm;
+
+	build(&b, per_bad_version);
+	zassert_equal(remappr_config_decode_fwd_mode(b.buf, b.len, &fm),
 		      REMAPPR_CONFIG_ERR_TABLE_VER);
 }
 

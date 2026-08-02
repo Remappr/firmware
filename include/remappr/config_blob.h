@@ -436,7 +436,8 @@ const struct remappr_cluster_node *remappr_cluster_find(
  *
  *   u8  personality   enum remappr_personality
  *   u8  role_flags     node-bus role override (§N4b; was _reserved0, = 0)
- *   u16 _reserved1     (= 0)   reserved for future fields (append-only)
+ *   u8  fwd_mode       input-forwarding mode (§N4c; was _reserved1 low, = 0)
+ *   u8  _reserved      (= 0)   reserved for future fields (append-only)
  *
  * Only the first byte is required; trailing bytes are reserved and skipped, so a
  * future producer may append fields without a version bump. The table is
@@ -447,6 +448,13 @@ const struct remappr_cluster_node *remappr_cluster_find(
  * precedence over the compile-time CONFIG_REMAPPR_NODE_BUS_MAIN pin. It reuses
  * the old _reserved0 byte append-only, so an omitted or zero byte (every blob
  * built before §N4b) reads as VALID-clear = "unset", leaving the Kconfig default.
+ *
+ * fwd_mode (byte 2) selects how a follower forwards input: RESOLVED (mode B — the
+ * follower resolves its own keymap and forwards HID usages, today's behavior) or
+ * PHYSICAL (mode A — the follower forwards raw matrix positions and the
+ * coordinator resolves them through a cluster keymap, TBL_CLUSTER). It reuses the
+ * low byte of the old _reserved1 field append-only, so an omitted or zero byte
+ * (every pre-§N4c blob) reads as RESOLVED = mode B.
  */
 #define REMAPPR_PERSONALITY_TBL_MIN_LEN 1U
 
@@ -454,6 +462,11 @@ const struct remappr_cluster_node *remappr_cluster_find(
 #define REMAPPR_PERSONALITY_ROLE_OFF 1U     /* byte offset of role_flags */
 #define REMAPPR_CFG_ROLE_VALID       0x01U  /* the role field is authoritative */
 #define REMAPPR_CFG_ROLE_COORD       0x02U  /* when VALID: 1 coordinator, 0 follower */
+
+/* fwd_mode byte layout (TBL_PERSONALITY byte REMAPPR_PERSONALITY_FWD_OFF, §N4c). */
+#define REMAPPR_PERSONALITY_FWD_OFF  2U     /* byte offset of fwd_mode */
+#define REMAPPR_FWD_MODE_RESOLVED    0U     /* mode B: follower forwards resolved HID (default) */
+#define REMAPPR_FWD_MODE_PHYSICAL    1U     /* mode A: follower forwards raw matrix positions */
 
 /**
  * Decode the optional TBL_PERSONALITY table of a validated blob into @p out. An
@@ -478,6 +491,18 @@ int remappr_config_decode_personality(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_role(const uint8_t *buf, size_t len,
 			       uint8_t *role_flags_out);
+
+/**
+ * Decode the node-bus fwd_mode byte of the optional TBL_PERSONALITY table (§N4c
+ * mode-A) into @p fwd_mode_out. An absent table, or a producer that omits the
+ * byte (append-only forward-compat), yields REMAPPR_FWD_MODE_RESOLVED (mode B),
+ * so every pre-§N4c blob keeps today's resolved-HID forwarding. The byte is
+ * passed through verbatim (an unrecognized mode the node cannot honor is left to
+ * the caller to reject). @return REMAPPR_CONFIG_OK, or REMAPPR_CONFIG_ERR_TABLE_VER
+ * for an unsupported table version.
+ */
+int remappr_config_decode_fwd_mode(const uint8_t *buf, size_t len,
+				   uint8_t *fwd_mode_out);
 
 /* ---- action bindings decode (§F, Phase F) ------------------------------- */
 
