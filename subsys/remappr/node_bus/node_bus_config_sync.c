@@ -139,6 +139,12 @@ void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload,
 			LOG_WRN("%s: config stage failed (%d) — keeping current",
 				p->name, rc);
 		}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+		/* §N5a: the commit above stalled the node_bus thread (flash erase),
+		 * so every READY port now looks silent. Refresh the rx stamps so our
+		 * own stall is not mistaken for a coordinator departure → degrade. */
+		nb_refresh_rx_all();
+#endif
 		break;
 	}
 	default: /* RX_EINVAL / RX_ENOSPC */

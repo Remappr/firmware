@@ -208,6 +208,15 @@ int remappr_node_bus_peer_status(uint8_t port_index,
 int remappr_node_bus_set_main(bool coordinator);
 
 /**
+ * Raise or clear the BUSY heartbeat flag (§N5a role failover): while set, a
+ * watcher grants this node an extended departure grace, so a planned stall — a
+ * config COMMIT flash erase, a sleep window — is not mistaken for a departure.
+ * Bracket a known stall with set_busy(true)/set_busy(false). @return 0, or
+ * -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_FAILOVER is disabled.
+ */
+int remappr_node_bus_set_busy(bool busy);
+
+/**
  * Load an authoritative config blob into this node's dual-slot store (§19), so
  * the node becomes a cluster source and advertises the blob's (version, crc32)
  * in its heartbeats. Requires CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC. @return 0,

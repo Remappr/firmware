@@ -34,3 +34,13 @@ tests:
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=y
       - CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC=y
+  remappr.node_bus.failover:
+    # §N5a degrade-only: the follower faces its parent on the upstream port, so
+    # use node.overlay; ROSTER backs the role-transition callback.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+      - CONFIG_REMAPPR_NODE_BUS_ROSTER=y
+      - CONFIG_REMAPPR_NODE_BUS_FAILOVER=y
+      - CONFIG_REMAPPR_NODE_BUS_BUSY_TIMEOUT_MS=600
+      - CONFIG_REMAPPR_NODE_BUS_REJOIN_HYSTERESIS_MS=100
