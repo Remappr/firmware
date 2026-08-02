@@ -35,6 +35,11 @@
 #include <remappr/config_sync.h>
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include <remappr/config_store.h>
+#endif
+/* config_blob.h supplies the replicated-config decoders (config-sync) and the
+ * §N4c fwd_mode constants (position forwarding); include it for either. */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) || \
+	IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 #include <remappr/config_blob.h>
 #endif
 
@@ -135,6 +140,15 @@ bool            nb_degraded;
 static uint32_t nb_rejoin_since;
 static bool     nb_busy;
 #endif
+#endif
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A: the config-blob personality fwd_mode selects resolved-HID (mode B)
+ * vs raw-position (mode A) forwarding. A mode-A node advertises
+ * REMAPPR_NODE_CAP_POSITION so each hop negotiates position semantics; the default
+ * RESOLVED keeps the link mode B. Set once at config load, read by the node_bus
+ * thread when it builds a HELLO — a single aligned-byte store, lock-free. */
+static uint8_t nb_fwd_mode = REMAPPR_FWD_MODE_RESOLVED;
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
@@ -504,6 +518,12 @@ void nb_send_hello(struct nb_port *p)
 		.caps = REMAPPR_NODE_CAP_ROLE_STATUS
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
 			| REMAPPR_NODE_CAP_INPUT_REFRESH /* §5.2 loss-repair */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+			/* §N4c mode-A: advertise position semantics only when the
+			 * config blob selected physical forwarding on this node. */
+			| (nb_fwd_mode == REMAPPR_FWD_MODE_PHYSICAL ?
+			   REMAPPR_NODE_CAP_POSITION : 0U)
 #endif
 			,
 		.port_count = NB_PORT_COUNT,
@@ -1096,6 +1116,20 @@ int remappr_node_bus_set_busy(bool busy)
 	return 0;
 #else
 	ARG_UNUSED(busy);
+	return -ENOTSUP;
+#endif
+}
+
+int remappr_node_bus_set_fwd_mode(uint8_t mode)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* Record the config-selected forwarding mode (§N4c); the next HELLO reads
+	 * it to decide whether to advertise REMAPPR_NODE_CAP_POSITION. Single aligned
+	 * store, lock-free — the node_bus thread only reads it. */
+	nb_fwd_mode = mode;
+	return 0;
+#else
+	ARG_UNUSED(mode);
 	return -ENOTSUP;
 #endif
 }

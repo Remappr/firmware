@@ -52,3 +52,10 @@ tests:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=y
       - CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH=y
       - CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH_MS=50
+  remappr.node_bus.position_fwd:
+    # §N4c mode-A: a follower faces its parent on the upstream port (node.overlay);
+    # with fwd_mode = PHYSICAL its reply HELLO advertises the position capability.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+      - CONFIG_REMAPPR_NODE_BUS_POSITION_FWD=y

@@ -217,6 +217,19 @@ int remappr_node_bus_set_main(bool coordinator);
 int remappr_node_bus_set_busy(bool busy);
 
 /**
+ * Select the input-forwarding mode at runtime from the config blob (§N4c mode-A
+ * personality fwd_mode): @p mode is REMAPPR_FWD_MODE_RESOLVED (mode B — forward
+ * resolved HID usages, the default) or REMAPPR_FWD_MODE_PHYSICAL (mode A —
+ * forward raw matrix positions for the coordinator to resolve through a cluster
+ * keymap). A mode-A node advertises REMAPPR_NODE_CAP_POSITION in its HELLO so the
+ * link negotiates position semantics per hop. Intended for the config-load path
+ * at boot; the node_bus thread reads the live value when it builds a HELLO.
+ * @return 0, or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is disabled
+ * (the build then stays byte-identical mode B).
+ */
+int remappr_node_bus_set_fwd_mode(uint8_t mode);
+
+/**
  * Load an authoritative config blob into this node's dual-slot store (§19), so
  * the node becomes a cluster source and advertises the blob's (version, crc32)
  * in its heartbeats. Requires CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC. @return 0,
