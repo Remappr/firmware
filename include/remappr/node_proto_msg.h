@@ -271,6 +271,16 @@ enum remappr_node_cap {
 	 * lost release. Both ends gate on the bit; a peer without it neither sends
 	 * nor is sent a snapshot, so the link stays byte-identical to today. */
 	REMAPPR_NODE_CAP_INPUT_REFRESH = 1u << 7,
+	/* §N4c mode-A position forwarding: the node speaks physical-position
+	 * semantics — a follower forwards raw matrix positions upstream and a
+	 * coordinator resolves them through a cluster keymap (TBL_CLUSTER, config-blob
+	 * table id 21), rather than exchanging pre-resolved HID usages (mode B). A
+	 * mode-A node advertises the bit; each hop negotiates position semantics from
+	 * its peer's caps, so a peer without the bit keeps mode B and the link stays
+	 * byte-identical. Selected at runtime by the config-blob personality fwd_mode
+	 * byte (REMAPPR_FWD_MODE_PHYSICAL); a build without
+	 * CONFIG_REMAPPR_NODE_BUS_POSITION_FWD never sets it. */
+	REMAPPR_NODE_CAP_POSITION = 1u << 8,
 };
 
 /*
