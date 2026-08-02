@@ -91,12 +91,25 @@ struct remappr_timesync {
 /** Reset to unsynced. Call on (re)join and on resync windows (§23). */
 void remappr_timesync_init(struct remappr_timesync *ts);
 
+/* §5.2 delay gate: remappr_timesync_update rejects a sample whose one-way delay
+ * exceeds 1.5x the smallest delay yet observed plus this slack (us). Sized above
+ * worst-case per-hop link jitter but far below a burst-induced multi-ms skew, so
+ * a SYNC_RESP queued behind a config-sync burst — which biases the computed
+ * offset by ~half the excess delay — is dropped rather than folded. */
+#define REMAPPR_TIMESYNC_DELAY_SLACK_US 250
+
 /**
  * Fold a new sample into the estimate (EMA, alpha = 1/4 once synced) and rechain
  * the root offset against the parent's advertised @p parent_root_offset. The
  * root itself uses offset 0. @p sample must be non-NULL.
+ *
+ * §5.2 hardening — the sample is delay-gated: a negative one-way delay (clock ran
+ * backwards / inconsistent stamps) or a delay far above the observed floor (see
+ * REMAPPR_TIMESYNC_DELAY_SLACK_US) is rejected and nothing is folded, leaving the
+ * estimate untouched. The first sample seeds the floor and, given a non-negative
+ * delay, is always taken. @return true if the sample was accepted, false if gated.
  */
-void remappr_timesync_update(struct remappr_timesync *ts,
+bool remappr_timesync_update(struct remappr_timesync *ts,
 			     const struct remappr_sync_sample *sample,
 			     int32_t parent_root_offset);
 

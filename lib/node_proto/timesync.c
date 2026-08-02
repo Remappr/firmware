@@ -105,12 +105,28 @@ void remappr_timesync_init(struct remappr_timesync *ts)
 	ts->root_offset = 0;
 }
 
-void remappr_timesync_update(struct remappr_timesync *ts,
+bool remappr_timesync_update(struct remappr_timesync *ts,
 			     const struct remappr_sync_sample *sample,
 			     int32_t parent_root_offset)
 {
 	if (ts == NULL || sample == NULL) {
-		return;
+		return false;
+	}
+
+	/* §5.2 delay gate: an inconsistent (negative) or asymmetrically delayed
+	 * sample carries a biased offset — reject it rather than poison the
+	 * estimate. best_delay is the jitter floor; until the first sample seeds
+	 * it (best_delay == INT32_MAX) only the negative-delay check applies. */
+	if (sample->delay_us < 0) {
+		return false;
+	}
+	if (ts->best_delay != INT32_MAX) {
+		int32_t ceiling = ts->best_delay + (ts->best_delay >> 1) +
+				  REMAPPR_TIMESYNC_DELAY_SLACK_US;
+
+		if (sample->delay_us > ceiling) {
+			return false;
+		}
 	}
 
 	if (!ts->synced) {
@@ -133,6 +149,7 @@ void remappr_timesync_update(struct remappr_timesync *ts,
 
 	/* Chain toward the root: (root - child) = (parent - child) + (root - parent). */
 	ts->root_offset = ts->offset_to_parent + parent_root_offset;
+	return true;
 }
 
 uint32_t remappr_timesync_to_root(const struct remappr_timesync *ts,
