@@ -44,6 +44,15 @@ static const uint8_t kbd_report_desc[] = {REMAPPR_HID_KBD_REPORT_DESC};
 
 UDC_STATIC_BUF_DEFINE(report_buf, REMAPPR_KBD_BOOT_LEN);
 
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+/* One credit per in-flight IN buffer (the pool is USBD_HID_IN_BUF_COUNT deep).
+ * Taken before each submit, returned by kbd_report_done() when the host drains
+ * that report. A host that has stopped reading exhausts the credits, so the take
+ * times out and the submit returns -EAGAIN instead of Zephyr's K_FOREVER block. */
+static K_SEM_DEFINE(kbd_credits, CONFIG_USBD_HID_IN_BUF_COUNT,
+		    CONFIG_USBD_HID_IN_BUF_COUNT);
+#endif
+
 #if DT_NODE_EXISTS(DT_NODELABEL(hid_nkro))
 #define REMAPPR_HID_HAVE_NKRO 1
 
@@ -58,6 +67,10 @@ static const uint8_t nkro_report_desc[] = {REMAPPR_HID_NKRO_REPORT_DESC};
 UDC_STATIC_BUF_DEFINE(nkro_buf, REMAPPR_KBD_NKRO_LEN);
 static const struct device *nkro_dev;
 static atomic_t nkro_ready;
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+static K_SEM_DEFINE(nkro_credits, CONFIG_USBD_HID_IN_BUF_COUNT,
+		    CONFIG_USBD_HID_IN_BUF_COUNT);
+#endif
 #endif /* hid_nkro */
 
 #if DT_NODE_EXISTS(DT_NODELABEL(hid_consumer))
@@ -71,6 +84,10 @@ static const uint8_t consumer_report_desc[] = {REMAPPR_HID_CONSUMER_REPORT_DESC}
 UDC_STATIC_BUF_DEFINE(consumer_buf, 2);
 static const struct device *consumer_dev;
 static atomic_t consumer_ready;
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+static K_SEM_DEFINE(consumer_credits, CONFIG_USBD_HID_IN_BUF_COUNT,
+		    CONFIG_USBD_HID_IN_BUF_COUNT);
+#endif
 #endif /* hid_consumer */
 
 #if DT_NODE_EXISTS(DT_NODELABEL(hid_sysctrl))
@@ -85,6 +102,10 @@ static const uint8_t sysctrl_report_desc[] = {REMAPPR_HID_SYSTEM_REPORT_DESC};
 UDC_STATIC_BUF_DEFINE(sysctrl_buf, 2);
 static const struct device *sysctrl_dev;
 static atomic_t sysctrl_ready;
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+static K_SEM_DEFINE(sysctrl_credits, CONFIG_USBD_HID_IN_BUF_COUNT,
+		    CONFIG_USBD_HID_IN_BUF_COUNT);
+#endif
 #endif /* hid_sysctrl */
 
 static const struct device *hid_dev;
@@ -107,12 +128,68 @@ static atomic_t nkro_enabled = ATOMIC_INIT(0);
 /* Keyboard state, owned by the caller's thread (single writer). */
 static struct remappr_kbd_state kbd_state;
 
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+/* Re-arm an interface's credits to the full pool depth on (re)enable: a disable
+ * that cancelled in-flight transfers may not have returned every credit, and a
+ * leaked credit would permanently shrink the in-flight budget. k_sem_give clamps
+ * at the limit, so a late completion after this reset cannot over-count. */
+static void hid_credit_reset(struct k_sem *credits)
+{
+	k_sem_reset(credits);
+	for (unsigned int i = 0; i < CONFIG_USBD_HID_IN_BUF_COUNT; i++) {
+		k_sem_give(credits);
+	}
+}
+
+/* Credit-metered, non-blocking submit. Waits up to REMAPPR_HID_SUBMIT_TIMEOUT_MS
+ * for a prior report to be drained by the host; on timeout it returns -EAGAIN
+ * (rather than the ops carrying no input_report_done and blocking K_FOREVER in
+ * usbd_hid), so the host-link arbiter can fall through to another transport. */
+static int hid_submit_metered(const struct device *dev, struct k_sem *credits,
+			      size_t len, const uint8_t *buf)
+{
+	int err;
+
+	if (k_sem_take(credits, K_MSEC(CONFIG_REMAPPR_HID_SUBMIT_TIMEOUT_MS)) != 0) {
+		return -EAGAIN;
+	}
+	err = hid_device_submit_report(dev, len, buf);
+	if (err) {
+		k_sem_give(credits); /* nothing was queued — return the credit */
+	}
+	return err;
+}
+
+#define HID_SUBMIT(dev, credits, len, buf)                                     \
+	hid_submit_metered((dev), &(credits), (len), (buf))
+#else
+#define HID_SUBMIT(dev, credits, len, buf)                                     \
+	hid_device_submit_report((dev), (len), (buf))
+#endif /* CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING */
+
 static void kbd_iface_ready(const struct device *dev, const bool ready)
 {
 	ARG_UNUSED(dev);
 	LOG_INF("HID interface %s", ready ? "ready" : "not ready");
 	atomic_set(&iface_ready, ready ? 1 : 0);
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+	if (ready) {
+		hid_credit_reset(&kbd_credits);
+	}
+#endif
 }
+
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+/* IN-transfer completion: the host drained a report, so return its credit.
+ * Wiring this callback also makes usbd_hid's submit non-blocking (it no longer
+ * waits K_FOREVER on its internal in_sem for these ops). */
+static void kbd_report_done(const struct device *dev, const uint8_t *buf)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(buf);
+	k_sem_give(&kbd_credits);
+}
+#endif
 
 static int kbd_get_report(const struct device *dev, const uint8_t type,
 			  const uint8_t id, const uint16_t len, uint8_t *const buf)
@@ -185,6 +262,9 @@ static struct hid_device_ops kbd_ops = {
 	.get_idle = kbd_get_idle,
 	.set_protocol = kbd_set_protocol,
 	.output_report = kbd_output_report,
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+	.input_report_done = kbd_report_done,
+#endif
 };
 
 #if defined(REMAPPR_HID_HAVE_NKRO)
@@ -192,7 +272,21 @@ static void nkro_iface_ready(const struct device *dev, const bool ready)
 {
 	ARG_UNUSED(dev);
 	atomic_set(&nkro_ready, ready ? 1 : 0);
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+	if (ready) {
+		hid_credit_reset(&nkro_credits);
+	}
+#endif
 }
+
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+static void nkro_report_done(const struct device *dev, const uint8_t *buf)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(buf);
+	k_sem_give(&nkro_credits);
+}
+#endif
 
 /* Non-boot interface: it never negotiates boot protocol, so it reuses the
  * harmless keyboard report/idle stubs and needs no set_protocol (the boot
@@ -203,6 +297,9 @@ static struct hid_device_ops nkro_ops = {
 	.set_report = kbd_set_report,
 	.set_idle = kbd_set_idle,
 	.get_idle = kbd_get_idle,
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+	.input_report_done = nkro_report_done,
+#endif
 };
 #endif /* REMAPPR_HID_HAVE_NKRO */
 
@@ -211,7 +308,21 @@ static void consumer_iface_ready(const struct device *dev, const bool ready)
 {
 	ARG_UNUSED(dev);
 	atomic_set(&consumer_ready, ready ? 1 : 0);
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+	if (ready) {
+		hid_credit_reset(&consumer_credits);
+	}
+#endif
 }
+
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+static void consumer_report_done(const struct device *dev, const uint8_t *buf)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(buf);
+	k_sem_give(&consumer_credits);
+}
+#endif
 
 /* Input-only interface: reuse the harmless keyboard report/idle stubs; it has no
  * boot protocol so set_protocol is never targeted at it. */
@@ -221,6 +332,9 @@ static struct hid_device_ops consumer_ops = {
 	.set_report = kbd_set_report,
 	.set_idle = kbd_set_idle,
 	.get_idle = kbd_get_idle,
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+	.input_report_done = consumer_report_done,
+#endif
 };
 #endif /* REMAPPR_HID_HAVE_CONSUMER */
 
@@ -229,7 +343,21 @@ static void sysctrl_iface_ready(const struct device *dev, const bool ready)
 {
 	ARG_UNUSED(dev);
 	atomic_set(&sysctrl_ready, ready ? 1 : 0);
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+	if (ready) {
+		hid_credit_reset(&sysctrl_credits);
+	}
+#endif
 }
+
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+static void sysctrl_report_done(const struct device *dev, const uint8_t *buf)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(buf);
+	k_sem_give(&sysctrl_credits);
+}
+#endif
 
 /* Input-only interface: reuse the harmless keyboard report/idle stubs; it has no
  * boot protocol so set_protocol is never targeted at it. */
@@ -239,6 +367,9 @@ static struct hid_device_ops sysctrl_ops = {
 	.set_report = kbd_set_report,
 	.set_idle = kbd_set_idle,
 	.get_idle = kbd_get_idle,
+#if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
+	.input_report_done = sysctrl_report_done,
+#endif
 };
 #endif /* REMAPPR_HID_HAVE_SYSCTRL */
 
@@ -327,14 +458,12 @@ int remappr_hid_submit(void)
 	if (last_boot != -1 && last_boot != want_boot) {
 		if (want_boot) {
 			memset(nkro_buf, 0, REMAPPR_KBD_NKRO_LEN);
-			(void)hid_device_submit_report(nkro_dev,
-						       REMAPPR_KBD_NKRO_LEN,
-						       nkro_buf);
+			(void)HID_SUBMIT(nkro_dev, nkro_credits,
+					 REMAPPR_KBD_NKRO_LEN, nkro_buf);
 		} else {
 			memset(report_buf, 0, REMAPPR_KBD_BOOT_LEN);
-			(void)hid_device_submit_report(hid_dev,
-						       REMAPPR_KBD_BOOT_LEN,
-						       report_buf);
+			(void)HID_SUBMIT(hid_dev, kbd_credits,
+					 REMAPPR_KBD_BOOT_LEN, report_buf);
 		}
 	}
 	last_boot = want_boot;
@@ -342,13 +471,13 @@ int remappr_hid_submit(void)
 	if (!want_boot) {
 		size_t nlen = remappr_kbd_build_nkro(&kbd_state, nkro_buf);
 
-		return hid_device_submit_report(nkro_dev, nlen, nkro_buf);
+		return HID_SUBMIT(nkro_dev, nkro_credits, nlen, nkro_buf);
 	}
 #endif /* REMAPPR_HID_HAVE_NKRO */
 
 	size_t len = remappr_kbd_build_boot(&kbd_state, report_buf);
 
-	return hid_device_submit_report(hid_dev, len, report_buf);
+	return HID_SUBMIT(hid_dev, kbd_credits, len, report_buf);
 }
 
 int remappr_hid_consumer(uint16_t usage)
@@ -360,7 +489,7 @@ int remappr_hid_consumer(uint16_t usage)
 
 	/* Full-state: `usage` on press, 0 on release (one usage at a time). */
 	sys_put_le16(usage, consumer_buf);
-	return hid_device_submit_report(consumer_dev, 2U, consumer_buf);
+	return HID_SUBMIT(consumer_dev, consumer_credits, 2U, consumer_buf);
 #else
 	ARG_UNUSED(usage);
 	return -ENODEV; /* board declares no consumer interface */
@@ -376,7 +505,7 @@ int remappr_hid_sysctrl(uint16_t usage)
 
 	/* Full-state: `usage` on press, 0 on release (one usage at a time). */
 	sys_put_le16(usage, sysctrl_buf);
-	return hid_device_submit_report(sysctrl_dev, 2U, sysctrl_buf);
+	return HID_SUBMIT(sysctrl_dev, sysctrl_credits, 2U, sysctrl_buf);
 #else
 	ARG_UNUSED(usage);
 	return -ENODEV; /* board declares no system-control interface */

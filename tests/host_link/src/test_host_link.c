@@ -14,6 +14,7 @@
 #include <remappr/host_link.h>
 #include <remappr/hid_report.h>
 #include <remappr/node_election.h>
+#include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
 /* Test-only seam in host_link.c: clears the registry + active/observer state. */
@@ -26,6 +27,7 @@ struct mock_rec {
 	uint8_t modifiers;
 	uint8_t bitmap[REMAPPR_KBD_BITMAP_BYTES];
 	int submit_count;
+	int submit_ret;    /* value submit() returns (0 = delivered); default 0 */
 	int last_consumer; /* -1 = never called */
 	int last_sysctrl;  /* -1 = never called */
 };
@@ -49,7 +51,7 @@ static struct mock_rec rec[3];
 	static int mock##i##_submit(void)                                      \
 	{                                                                      \
 		rec[i].submit_count++;                                         \
-		return 0;                                                      \
+		return rec[i].submit_ret;                                      \
 	}                                                                      \
 	/* consumer/sysctrl are optional ops — a sink may leave them NULL, so the \
 	 * generated stub can be unreferenced. */                              \
@@ -357,3 +359,102 @@ ZTEST(host_link, test_registry_capacity)
 	zassert_equal(accepted, 4, "registry should accept exactly its capacity");
 	zassert_equal(remappr_host_link_register(&sink_usb), -ENOMEM);
 }
+
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+/* §N5a link-health failover. A "ready" sink whose host is not draining its
+ * endpoint reports the failure through submit() (-EAGAIN from the non-blocking
+ * HID credit meter). The arbiter must then cool that link down, fall through to
+ * the next-ready transport, and re-probe the cooled link after the window. */
+
+/* USB ready but not delivering -> the report falls through to the dongle, and
+ * the key is not stranded on the link we left. */
+ZTEST(host_link, test_health_stalled_link_falls_through)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;          /* USB enumerated... */
+	rec[1].ready = true;          /* ...dongle ready too */
+	rec[0].submit_ret = -EAGAIN;  /* ...but the USB host is not draining */
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	int rc = remappr_host_link_submit(&s);
+
+	zassert_equal(rc, 0, "report should ride the fallback link");
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
+	zassert_true(bit_set(rec[1].bitmap, 0x04), "report not delivered on dongle");
+	zassert_true(rec[0].submit_count >= 1, "USB must have been attempted first");
+	zassert_false(bit_set(rec[0].bitmap, 0x04), "key stranded on the stalled link");
+}
+
+/* With no healthy fallback the report is dropped (not hung), and the cooling
+ * link is not re-hammered on the next report. */
+ZTEST(host_link, test_health_all_stalled_drops)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;          /* only USB ready */
+	rec[0].submit_ret = -EAGAIN;  /* and it cannot deliver */
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	(void)remappr_host_link_submit(&s);
+	zassert_is_null(remappr_host_link_active(), "no healthy link — must drop");
+
+	int attempts = rec[0].submit_count;
+
+	(void)remappr_host_link_submit(&s);
+	zassert_equal(rec[0].submit_count, attempts,
+		      "a cooling link must not be re-attempted every report");
+}
+
+/* A cooled link is skipped until the window elapses, then re-probed; a recovered
+ * host wins it back. */
+ZTEST(host_link, test_health_reprobe_after_cooldown)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	rec[1].ready = true;
+	rec[0].submit_ret = -EAGAIN; /* USB dead */
+
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio, "fell to dongle");
+
+	rec[0].submit_ret = 0; /* USB host recovers... */
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio,
+			  "still cooling — must stay on the fallback");
+
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_STALL_MS + 20);
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb,
+			  "USB must be re-probed and win once the cooldown elapses");
+}
+
+/* A momentary stall does not permanently condemn a link: once it delivers again
+ * the stall is cleared, so a later failure gets a fresh full cooldown. */
+ZTEST(host_link, test_health_success_clears_stall)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	rec[1].ready = true;
+
+	/* Deliver fine first: no stall recorded. */
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb);
+
+	/* USB stalls once -> dongle; recovers; re-probe returns to USB. */
+	rec[0].submit_ret = -EAGAIN;
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
+
+	rec[0].submit_ret = 0;
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_STALL_MS + 20);
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb, "stall not cleared on success");
+}
+#endif /* CONFIG_REMAPPR_HOST_LINK_HEALTH */
