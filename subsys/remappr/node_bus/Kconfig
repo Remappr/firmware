@@ -205,6 +205,19 @@ config REMAPPR_NODE_BUS_POSITION_FWD
 	  coordinator resolve paths land in later N4c increments; this option is just
 	  the field + capability negotiation.
 
+config REMAPPR_NODE_BUS_FWD_PHYSICAL_BOOT
+	bool "N4c mode-A: select PHYSICAL forwarding at boot (bench)"
+	depends on REMAPPR_NODE_BUS_POSITION_FWD
+	help
+	  Bench/bring-up shortcut: initialize nb_fwd_mode to PHYSICAL at boot so a
+	  follower selects mode-A (raw-position forwarding) without a pushed config
+	  blob, keeping its devicetree keymap and its deterministic off-matrix input
+	  positions. A later config-blob load still overrides it via
+	  remappr_node_bus_set_fwd_mode(). Default off: the boot default stays
+	  RESOLVED (mode B), byte-identical. Intended for the two-node USART mode-A
+	  HW validation, where erasing the follower's stored config is simpler than
+	  authoring and pushing a personality blob to it.
+
 config REMAPPR_NODE_BUS_FAILOVER
 	bool "N5a role failover: follower degrades to standalone on parent loss"
 	depends on REMAPPR_NODE_BUS_ROSTER && !REMAPPR_NODE_BUS_ELECTION

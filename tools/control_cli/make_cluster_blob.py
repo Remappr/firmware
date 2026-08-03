@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Author an RMBC config blob for the N4c mode-A cluster HW bring-up.
+
+Recreates the (lost) make_role_blob.py. Emits a coordinator blob carrying a
+whole-cluster keymap + TBL_CLUSTER (§5.2) + TBL_PERSONALITY, and optionally a
+follower blob that only selects mode-A (fwd_mode=PHYSICAL). Wire layout is the
+Python mirror of tests/config_blob/src/blob_builder.h and the decoders in
+lib/config_blob/ (ground truth). Little-endian throughout.
+
+Push with:  control_cli.py push <blob>   (erase the node's stored config first —
+§19 config_version is monotonic; a flashed-then-erased node accepts version 1).
+
+The blob is self-validated by round-tripping through the reader below before it
+is written, so a malformed table is caught here, not on the device.
+"""
+from __future__ import annotations
+
+import argparse
+import struct
+import zlib
+
+# ── constants (mirror include/remappr/config_blob.h + behavior_table.h) ──────
+BLOB_MAGIC = 0x43424D52          # "RMBC"
+HEADER_LEN = 20
+TABLE_HDR_LEN = 8
+
+TBL_LAYER = 1
+TBL_BINDING = 3
+TBL_BEHAVIOR = 4
+TBL_PERSONALITY = 16
+TBL_CLUSTER = 21
+
+BH_NONE = 0
+BH_TRANS = 1
+BH_KEY = 2
+
+# TBL_PERSONALITY payload bytes: [0]=personality, [1]=role_flags, [2]=fwd_mode.
+ROLE_VALID = 0x01
+ROLE_COORD = 0x02
+FWD_RESOLVED = 0                 # mode B (resolved HID)
+FWD_PHYSICAL = 1                 # mode A (raw position)
+
+CLUSTER_UID_MAX = 16
+
+# HID usages for a legible bench keymap (bench14 shield labels 1 2 3 / Q W E /
+# A S D F / Z X C V), plus two off-matrix bench buttons.
+HID = {
+    "1": 0x1E, "2": 0x1F, "3": 0x20,
+    "q": 0x14, "w": 0x1A, "e": 0x08,
+    "a": 0x04, "s": 0x16, "d": 0x07, "f": 0x09,
+    "z": 0x1D, "x": 0x1B, "c": 0x06, "v": 0x19,
+    "0": 0x27, "9": 0x26, "enter": 0x28,
+}
+BENCH14_LABELS = ["1", "2", "3", "q", "w", "e", "a", "s", "d", "f",
+                  "z", "x", "c", "v"]
+
+
+class BlobBuilder:
+    """Staged RMBC encoder — the Builder counterpart of blob_builder.h's bb_*.
+
+    Reserves the 20-byte header, appends length-framed tables, then patches the
+    header (magic/versions/body_len/CRC32) in finalize().
+    """
+
+    def __init__(self) -> None:
+        self.buf = bytearray(HEADER_LEN)   # header reserved, patched last
+        self._tlen_off = 0
+
+    # -- primitives --
+    def u8(self, v: int) -> None:
+        self.buf.append(v & 0xFF)
+
+    def u16(self, v: int) -> None:
+        self.buf += struct.pack("<H", v & 0xFFFF)
+
+    def u32(self, v: int) -> None:
+        self.buf += struct.pack("<I", v & 0xFFFFFFFF)
+
+    def table_begin(self, table_id: int, ver: int) -> None:
+        self.u16(table_id)
+        self.u16(ver)
+        self._tlen_off = len(self.buf)
+        self.u32(0)                        # payload length, patched in table_end
+
+    def table_end(self) -> None:
+        plen = len(self.buf) - (self._tlen_off + 4)
+        struct.pack_into("<I", self.buf, self._tlen_off, plen)
+
+    # -- tables --
+    def layer(self, num_layers: int, num_positions: int,
+              default_term_ms: int = 200, release_debounce_ms: int = 0) -> None:
+        self.table_begin(TBL_LAYER, 1)
+        self.u16(num_layers)
+        self.u16(num_positions)
+        self.u16(default_term_ms)
+        self.u16(release_debounce_ms)
+        self.table_end()
+
+    def behaviors(self, records: list) -> None:
+        """records: list of (type, flavor, flags, tap, hold, term, quick, prior)."""
+        self.table_begin(TBL_BEHAVIOR, 1)
+        self.u16(len(records))
+        for (typ, flavor, flags, tap, hold, term, quick, prior) in records:
+            self.u8(typ)
+            self.u8(flavor)
+            self.u8(flags)
+            self.u8(0)                     # sub_count (non-composite)
+            self.u16(tap)
+            self.u16(hold)
+            self.u16(term)
+            self.u16(quick)
+            self.u16(prior)
+            self.u16(0)                    # sub_index
+        self.table_end()
+
+    def bindings(self, idx: list) -> None:
+        """Layer-major behavior indices, length = num_layers * num_positions."""
+        self.table_begin(TBL_BINDING, 1)
+        for i in idx:
+            self.u16(i)
+        self.table_end()
+
+    def personality(self, personality: int, role_flags: int, fwd_mode: int) -> None:
+        self.table_begin(TBL_PERSONALITY, 1)
+        self.u8(personality)
+        self.u8(role_flags)
+        self.u8(fwd_mode)
+        self.table_end()
+
+    def cluster(self, nodes: list, flags: int = 0) -> None:
+        """nodes: [{uid: bytes, position_base, rows, cols, encoder_base,
+        pointer_base}]. 25-byte stride, UID zero-padded to 16."""
+        self.table_begin(TBL_CLUSTER, 1)
+        self.u8(len(nodes))
+        self.u8(flags)
+        for n in nodes:
+            uid = n["uid"]
+            self.u8(len(uid))
+            self.buf += bytes(uid) + bytes(CLUSTER_UID_MAX - len(uid))
+            self.u16(n["position_base"])
+            self.u8(n["rows"])
+            self.u8(n["cols"])
+            self.u16(n.get("encoder_base", 0))
+            self.u16(n.get("pointer_base", 0))
+        self.table_end()
+
+    def finalize(self, schema_ver: int = 1, min_reader: int = 1,
+                 config_ver: int = 1) -> bytes:
+        body = self.buf[HEADER_LEN:]
+        struct.pack_into("<I", self.buf, 0, BLOB_MAGIC)
+        struct.pack_into("<H", self.buf, 4, schema_ver)
+        struct.pack_into("<H", self.buf, 6, min_reader)
+        struct.pack_into("<I", self.buf, 8, config_ver)
+        struct.pack_into("<I", self.buf, 12, len(body))
+        struct.pack_into("<I", self.buf, 16, zlib.crc32(bytes(body)) & 0xFFFFFFFF)
+        return bytes(self.buf)
+
+
+def follower_uid(node_id: int) -> bytes:
+    """The 4-byte HELLO UID a follower advertises — node_bus.c nb_send_hello()."""
+    return bytes([node_id & 0xFF, (node_id >> 8) & 0xFF, 0xAA, 0x55])
+
+
+def build_key_behaviors(usages: list):
+    """One BH_TRANS (index 0) + one BH_KEY per distinct usage. Returns the record
+    list and a usage->index map."""
+    records = [(BH_TRANS, 0, 0, 0, 0, 0, 0, 0)]
+    idx_of = {}
+    for u in usages:
+        if u not in idx_of:
+            idx_of[u] = len(records)
+            records.append((BH_KEY, 0, 0, u, 0, 0, 0, 0))
+    return records, idx_of
+
+
+def build_coordinator(master_bench_b1: bool, follower_id: int,
+                      follower_key: int, config_ver: int) -> bytes:
+    """Whole-cluster keymap: master matrix (0..13), optional master bench block
+    (14..21, B1 at 19), then the follower key at position_base = master_positions.
+    """
+    master_positions = 22 if master_bench_b1 else 14   # +8 BENCH_INPUTS block
+    follower_base = master_positions
+    num_positions = follower_base + 1                   # 1x1 follower
+
+    # position -> HID usage (0 = transparent/no key)
+    pos_usage = [0] * num_positions
+    for p, label in enumerate(BENCH14_LABELS):
+        pos_usage[p] = HID[label]
+    if master_bench_b1:
+        pos_usage[14 + 5] = HID["0"]                    # bench SPACE index -> B1
+    pos_usage[follower_base] = follower_key             # cross-node key
+
+    used = [u for u in pos_usage if u]
+    records, idx_of = build_key_behaviors(used)
+    binding = [idx_of[u] if u else 0 for u in pos_usage]  # 0 = BH_TRANS
+
+    b = BlobBuilder()
+    b.layer(num_layers=1, num_positions=num_positions)
+    b.behaviors(records)
+    b.bindings(binding)                                 # 1 layer -> num_positions
+    # fwd_mode PHYSICAL on the coordinator: a MAIN never emits raw positions
+    # (position_mode_active() gates on !is_main), but nb_send_hello() advertises
+    # CAP_POSITION downstream only when this node's fwd_mode is PHYSICAL — that
+    # advertisement is what lets each follower negotiate mode-A onto this link.
+    b.personality(0, ROLE_VALID | ROLE_COORD, FWD_PHYSICAL)
+    b.cluster([{
+        "uid": follower_uid(follower_id),
+        "position_base": follower_base,
+        "rows": 1, "cols": 1,
+        "encoder_base": 0, "pointer_base": 0,
+    }])
+    return b.finalize(config_ver=config_ver)
+
+
+def build_follower(config_ver: int) -> bytes:
+    """Minimal blob that only selects mode-A. NOTE: pushing this REPLACES the
+    follower's DT keymap (losing extra-input-codes), so the forwarded button
+    position becomes DT+BENCH-dependent — discover it from the coordinator log.
+    The bench Kconfig fwd-physical-at-boot path avoids this entirely."""
+    b = BlobBuilder()
+    b.layer(num_layers=1, num_positions=1)
+    b.behaviors([(BH_TRANS, 0, 0, 0, 0, 0, 0, 0)])
+    b.bindings([0])
+    b.personality(0, ROLE_VALID, FWD_PHYSICAL)
+    return b.finalize(config_ver=config_ver)
+
+
+# ── self-check: re-parse the blob through a mirror reader ────────────────────
+def verify(blob: bytes) -> dict:
+    magic, schema, minr, cver, blen, crc = struct.unpack("<IHHIII", blob[:HEADER_LEN])
+    assert magic == BLOB_MAGIC, f"magic {magic:#x}"
+    body = blob[HEADER_LEN:]
+    assert len(body) == blen, f"body_len {blen} != {len(body)}"
+    assert zlib.crc32(body) & 0xFFFFFFFF == crc, "crc mismatch"
+    tables, off = {}, 0
+    while off + TABLE_HDR_LEN <= len(body):
+        tid, tver, plen = struct.unpack("<HHI", body[off:off + TABLE_HDR_LEN])
+        off += TABLE_HDR_LEN
+        assert off + plen <= len(body), f"table {tid} overruns body"
+        tables[tid] = (tver, body[off:off + plen])
+        off += plen
+    assert off == len(body), "trailing bytes after last table"
+    return {"schema": schema, "min_reader": minr, "config_ver": cver, "tables": tables}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out-coord", default="coord_modea.blob",
+                    help="coordinator blob path")
+    ap.add_argument("--out-follower", default=None,
+                    help="also emit a follower mode-A blob at this path")
+    ap.add_argument("--master-b1", action="store_true",
+                    help="master carries the onboard B1 bench block (positions 14..21)")
+    ap.add_argument("--follower-id", type=int, default=1,
+                    help="follower CONFIG_REMAPPR_NODE_BUS_NODE_ID (default 1)")
+    ap.add_argument("--follower-key", default="9",
+                    help="key the follower's B1 resolves to on the coordinator")
+    ap.add_argument("--config-ver", type=int, default=1,
+                    help="§19 monotonic config_version (must exceed stored)")
+    args = ap.parse_args()
+
+    fkey = HID.get(args.follower_key)
+    if fkey is None:
+        ap.error(f"unknown --follower-key {args.follower_key!r}; "
+                 f"choose from {sorted(HID)}")
+
+    coord = build_coordinator(args.master_b1, args.follower_id, fkey,
+                              args.config_ver)
+    info = verify(coord)
+    with open(args.out_coord, "wb") as f:
+        f.write(coord)
+    fbase = 22 if args.master_b1 else 14
+    print(f"coordinator blob: {args.out_coord}  ({len(coord)} B)")
+    print(f"  tables: {sorted(info['tables'])}  config_ver={info['config_ver']}")
+    print(f"  follower UID {follower_uid(args.follower_id).hex()} "
+          f"-> position {fbase} -> key {args.follower_key!r} (0x{fkey:02x})")
+
+    if args.out_follower:
+        fol = build_follower(args.config_ver)
+        verify(fol)
+        with open(args.out_follower, "wb") as f:
+            f.write(fol)
+        print(f"follower blob:    {args.out_follower}  ({len(fol)} B) "
+              f"[fwd_mode=PHYSICAL]")
+
+
+if __name__ == "__main__":
+    main()

@@ -148,7 +148,15 @@ static bool     nb_busy;
  * REMAPPR_NODE_CAP_POSITION so each hop negotiates position semantics; the default
  * RESOLVED keeps the link mode B. Set once at config load, read by the node_bus
  * thread when it builds a HELLO — a single aligned-byte store, lock-free. */
-static uint8_t nb_fwd_mode = REMAPPR_FWD_MODE_RESOLVED;
+static uint8_t nb_fwd_mode =
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FWD_PHYSICAL_BOOT)
+	/* Bench shortcut (§N4c HW validation): boot straight into mode-A so a
+	 * follower advertises CAP_POSITION with no pushed blob. A config-blob load
+	 * still overrides this via remappr_node_bus_set_fwd_mode(). */
+	REMAPPR_FWD_MODE_PHYSICAL;
+#else
+	REMAPPR_FWD_MODE_RESOLVED;
+#endif
 
 /* §N4c mode-A coordinator dispatch (short-id -> UID). A raw INPUT_EVENT carries
  * only the source short-id (ev->src); the cluster map (TBL_CLUSTER) is keyed by
