@@ -427,6 +427,37 @@ const struct remappr_cluster_node *remappr_cluster_find(
 	const struct remappr_cluster_config *cfg,
 	const uint8_t *uid, uint8_t uid_len);
 
+/**
+ * Outcome of resolving a mode-A follower's raw physical position against the
+ * cluster map (§5.2). A non-OK status is a *drop* the coordinator counts per
+ * reason (the "dropped with a diagnostics counter" the plan calls for), never an
+ * error the caller must abort on.
+ */
+enum remappr_cluster_resolve_status {
+	REMAPPR_CLUSTER_RESOLVE_OK = 0,   /**< abs_pos_out is the cluster position */
+	REMAPPR_CLUSTER_RESOLVE_NO_NODE,  /**< source UID absent from the map — drop */
+	REMAPPR_CLUSTER_RESOLVE_OOB,      /**< local position past the node's rows*cols — drop */
+};
+
+/**
+ * Resolve a mode-A follower's node-relative key position to its absolute
+ * position in the whole-cluster address space: look the source up by hardware
+ * UID (@ref remappr_cluster_find), bound @p local_pos against that node's
+ * rows*cols, then add its @ref remappr_cluster_node.position_base. The pure
+ * coordinator resolve step (§5.2) — its live caller (the node-bus RX merge,
+ * which maps a source short-id to its UID and hands @p abs_pos_out to the
+ * cluster keymap) lands with the engine wiring.
+ *
+ * Only key positions are resolved here; encoder/pointer bases follow with the
+ * mouse/encoder forward path. @p abs_pos_out is written only on OK.
+ *
+ * @return REMAPPR_CLUSTER_RESOLVE_OK, or NO_NODE / OOB (both a silent drop).
+ */
+enum remappr_cluster_resolve_status remappr_cluster_resolve(
+	const struct remappr_cluster_config *cfg,
+	const uint8_t *uid, uint8_t uid_len,
+	uint16_t local_pos, uint16_t *abs_pos_out);
+
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 
 /*
