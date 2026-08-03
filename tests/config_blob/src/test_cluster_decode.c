@@ -135,3 +135,87 @@ ZTEST(cluster_decode, test_bad_version_rejected)
 						    ARRAY_SIZE(node_pool), &cfg),
 		      REMAPPR_CONFIG_ERR_TABLE_VER);
 }
+
+/* §5.2 resolve step: a source UID + node-relative key position -> absolute
+ * cluster position. Node A owns positions [0,30) at base 0; node B owns [0,16)
+ * at base 30. In range -> OK with position_base added; a position past rows*cols
+ * or an unknown UID is a drop the coordinator counts, not an error. */
+ZTEST(cluster_decode, test_resolve_position)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+	uint16_t abs = 0xFFFF;
+	const struct bb_cluster_node nodes[2] = {
+		{uid_a, 4, 0,  6, 5, 0, 0}, /* 6*5 = 30 positions, base 0 */
+		{uid_b, 6, 30, 4, 4, 0, 0}, /* 4*4 = 16 positions, base 30 */
+	};
+
+	bb_init(&b);
+	bb_cluster(&b, 0, nodes, 2);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+
+	/* Node A: local 0 and the last valid position map through base 0. */
+	zassert_equal(remappr_cluster_resolve(&cfg, uid_a, 4, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 0);
+	zassert_equal(remappr_cluster_resolve(&cfg, uid_a, 4, 29, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 29);
+
+	/* Node B: local 0 lands at its base; the last valid at base + 15. */
+	zassert_equal(remappr_cluster_resolve(&cfg, uid_b, 6, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 30);
+	zassert_equal(remappr_cluster_resolve(&cfg, uid_b, 6, 15, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 45);
+
+	/* One past rows*cols is a drop (OOB), and abs is left untouched. */
+	abs = 0x1234;
+	zassert_equal(remappr_cluster_resolve(&cfg, uid_a, 4, 30, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OOB, "pos == span drops");
+	zassert_equal(abs, 0x1234, "abs must not be written on a drop");
+	zassert_equal(remappr_cluster_resolve(&cfg, uid_b, 6, 16, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OOB);
+
+	/* An unknown source UID drops (mode-A events from it are discarded). */
+	const uint8_t nope[4] = {0x00, 0x00, 0x00, 0x01};
+
+	zassert_equal(remappr_cluster_resolve(&cfg, nope, 4, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_NO_NODE);
+	/* An absent cluster (no table) resolves nothing. */
+	struct remappr_cluster_config empty = {0};
+
+	zassert_equal(remappr_cluster_resolve(&empty, uid_a, 4, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_NO_NODE);
+}
+
+/* A node whose base sits at the top of the u16 position space: a valid local
+ * position still overflows the absolute position. The widened add catches it as
+ * a drop rather than wrapping to a bogus low position (the §21 final gate). */
+ZTEST(cluster_decode, test_resolve_overflow_guard)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+	uint16_t abs = 0;
+	const struct bb_cluster_node nodes[1] = {
+		{uid_a, 4, 0xFFFF, 1, 4, 0, 0}, /* base 65535, 4 positions */
+	};
+
+	bb_init(&b);
+	bb_cluster(&b, 0, nodes, 1);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+
+	/* Local 0 still fits (== base); local 1 would be 65536 -> OOB. */
+	zassert_equal(remappr_cluster_resolve(&cfg, uid_a, 4, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 0xFFFF);
+	zassert_equal(remappr_cluster_resolve(&cfg, uid_a, 4, 1, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OOB, "base+pos past u16 must drop");
+}
