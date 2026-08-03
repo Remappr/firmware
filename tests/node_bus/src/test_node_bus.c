@@ -670,8 +670,15 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 		   "set mode-A");
 	k_sleep(K_MSEC(40));
 	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain pre-mode-A TX */
-#endif
+	/* fwd_mode is PHYSICAL, but no upstream has advertised CAP_POSITION yet — the
+	 * capability is negotiated per link, not unilateral — so mode A is not active. */
+	zassert_false(remappr_node_bus_position_mode_active(),
+		      "position mode needs the upstream capability too");
+	/* The parent advertises CAP_POSITION so the link negotiates mode A. */
+	inject_hello_pos(0, nb_pos_uid, sizeof(nb_pos_uid));
+#else
 	inject_hello(0);
+#endif
 	k_sleep(K_MSEC(60));
 
 	/* Decode the child's HELLO reply and check the §N4c position capability:
@@ -723,6 +730,13 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	zassert_true(remappr_node_bus_port_ready(0),
 		     "child did not reach READY after time-sync");
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* Parent advertised CAP_POSITION + our fwd_mode is PHYSICAL + the upstream is
+	 * up => the follower now emits raw positions (mode A active). */
+	zassert_true(remappr_node_bus_position_mode_active(),
+		     "negotiated position mode must be active after join");
+#endif
+
 	/* Local input is framed and forwarded upstream, stamped with our id. */
 	struct remappr_input_event local = {
 		.kind = REMAPPR_INPUT_KEY,
@@ -738,6 +752,13 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	zassert_equal(fwd.input_id, 0x0042, "wrong input_id forwarded");
 	zassert_equal(fwd.src, my_id, "input not stamped with our short-id");
 	zassert_true(fwd.pressed, "expected press");
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* Mode A + time-sync converged => submit_input stamps a root-clock timestamp
+	 * (16 µs ticks, §23); non-zero given the tens of ms elapsed since boot. A
+	 * mode-B build leaves it 0. */
+	zassert_not_equal(fwd.timestamp, 0,
+			  "mode-A forward must carry a root-clock timestamp");
+#endif
 }
 
 /* Runtime role override (§29), follower build: default is follower, a blob can
