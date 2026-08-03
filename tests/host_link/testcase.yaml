@@ -5,3 +5,15 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr host_link hid
+  # §N5a link-health failover: same arbiter, HOST_LINK_HEALTH on. A short
+  # cooldown keeps the re-probe test fast. The base scenario above proves the
+  # feature-off path stays byte-for-byte the original arbiter.
+  remappr.host_link.health:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_REMAPPR_HOST_LINK_HEALTH=y
+      - CONFIG_REMAPPR_HOST_LINK_STALL_MS=50
+    tags: remappr host_link hid

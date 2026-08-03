@@ -15,6 +15,34 @@ config REMAPPR_HOST_LINK
 
 if REMAPPR_HOST_LINK
 
+config REMAPPR_HOST_LINK_HEALTH
+	bool "Fall through to the next transport when the active link cannot deliver"
+	select REMAPPR_HID_SUBMIT_NONBLOCKING if REMAPPR_HID
+	help
+	  A sink's ready() reports only that the transport is enumerated and not
+	  suspended — NOT that the host is actually draining its endpoint. Without
+	  this, a report submitted to a "ready" USB link whose host has stopped
+	  reading (a §N5a degraded follower plugged into a passive/charging port)
+	  is lost and the arbiter keeps re-selecting that same dead link forever,
+	  never trying the 2.4 GHz dongle or BLE.
+
+	  Enabling this treats a submit() that returns -EAGAIN/-ENOMEM (the
+	  non-blocking HID path's "host not draining" signal) as a delivery
+	  failure: the arbiter cools that link down for REMAPPR_HOST_LINK_STALL_MS
+	  and re-picks, so the report falls through USB -> 2.4 GHz -> BLE, then
+	  re-probes the cooled link after the window. Default off: byte-identical
+	  until bench-enabled.
+
+config REMAPPR_HOST_LINK_STALL_MS
+	int "Stalled-link cooldown before re-probe (ms)"
+	depends on REMAPPR_HOST_LINK_HEALTH
+	default 1000
+	help
+	  How long a link that failed to deliver is skipped by the arbiter before
+	  it is tried again. During the cooldown the report rides the next-ready
+	  transport; after it, one report re-probes the cooled link — a healthy
+	  host clears the cooldown, a still-dead one re-arms it.
+
 module = REMAPPR_HOST_LINK
 module-str = Remappr host-link
 source "subsys/logging/Kconfig.template.log_config"
