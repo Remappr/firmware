@@ -56,6 +56,26 @@ LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
  *
  * @return true when @p ev is a mode-A event (resolved + fed to the engine, or a
  * §5.2 drop); false to let the mode-B path handle it. */
+
+/* Per-reason mode-A drop counters (§5.2): a source absent from the cluster map
+ * (NO_NODE — e.g. a mode-A follower not in TBL_CLUSTER, or a relayed descendant
+ * whose UID never reached the coordinator) or a position past the follower's
+ * declared rows*cols (OOB). Written on the node_bus RX thread; read for
+ * GET_CLUSTER_DIAG (kb_cluster_modea_drops). A u32 read/write is atomic on every
+ * target, and these are diagnostics — a torn count is harmless, so no lock. */
+static uint32_t kb_modea_drop_no_node;
+static uint32_t kb_modea_drop_oob;
+
+void kb_cluster_modea_drops(uint32_t *no_node, uint32_t *oob)
+{
+	if (no_node != NULL) {
+		*no_node = kb_modea_drop_no_node;
+	}
+	if (oob != NULL) {
+		*oob = kb_modea_drop_oob;
+	}
+}
+
 static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 {
 	const struct remappr_cluster_config *cc = kb_cluster_config();
@@ -73,10 +93,14 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 		remappr_cluster_find(cc, uid, uid_len), ev->input_id, &abs_pos);
 
 	if (st != REMAPPR_CLUSTER_RESOLVE_OK) {
-		/* §5.2 drop: source absent from the map (NO_NODE — e.g. a mode-A follower
-		 * not in TBL_CLUSTER) or a position past its declared rows*cols (OOB).
-		 * Per-reason counters + GET_CLUSTER_DIAG surfacing land in a follow-up;
-		 * logged here for bench visibility. */
+		/* §5.2 drop: source absent from the map (NO_NODE) or a position past its
+		 * declared rows*cols (OOB). Count per reason (surfaced via GET_CLUSTER_DIAG)
+		 * and log for bench visibility. */
+		if (st == REMAPPR_CLUSTER_RESOLVE_OOB) {
+			kb_modea_drop_oob++;
+		} else {
+			kb_modea_drop_no_node++;
+		}
 		LOG_DBG("mode-A drop (%s): src %u local-pos %u",
 			st == REMAPPR_CLUSTER_RESOLVE_OOB ? "OOB" : "NO_NODE",
 			ev->src, ev->input_id);

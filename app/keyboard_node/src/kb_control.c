@@ -451,6 +451,10 @@ static int kb_cluster_diag_fill(void *user,
 		out->peers[i].ready = ps.ready;
 		out->peers[i].seen = ps.seen;
 	}
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c: the coordinator's mode-A RX drop counts (0 on a follower / mode-B). */
+	kb_cluster_modea_drops(&out->modea_drops_no_node, &out->modea_drops_oob);
+#endif
 	return 0;
 }
 

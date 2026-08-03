@@ -422,6 +422,11 @@ static uint8_t h_cluster_diag(struct remappr_control *c, uint8_t *data,
 	size_t need = REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN +
 		      (size_t)n * REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN;
 
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c: reserve the mode-A drop-counter tail (appended after the peers). */
+	need += REMAPPR_CONTROL_CLUSTER_DIAG_TAIL_LEN;
+#endif
+
 	if (dcap < need) {
 		return REMAPPR_CTRL_ERR_ARG;
 	}
@@ -450,6 +455,12 @@ static uint8_t h_cluster_diag(struct remappr_control *c, uint8_t *data,
 		p[4] = pe->hb_flags;
 		p += REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN;
 	}
+
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A drop-counter tail (append-only; a reader stops at peer_count). */
+	wr_u32(&p[0], d.modea_drops_no_node);
+	wr_u32(&p[4], d.modea_drops_oob);
+#endif
 
 	*dlen = (uint16_t)need;
 	return REMAPPR_CTRL_OK;
