@@ -211,6 +211,18 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			 * the join and asks the main for an id first. */
 			if (nb_role_is_main()) {
 				p->join_cfg.assign_short_id = nb_alloc_short_id();
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+				/* §N4c mode-A: a follower advertising CAP_POSITION
+				 * forwards raw positions; cache its short-id -> UID so
+				 * the RX resolve path maps its events to a cluster node.
+				 * Direct children only — a relayed descendant's UID does
+				 * not reach the main (its join goes via ROUTE_UPDATE). */
+				if (remote.caps & REMAPPR_NODE_CAP_POSITION) {
+					nb_cluster_src_learn(
+						(uint8_t)p->join_cfg.assign_short_id,
+						remote.uid, remote.uid_len);
+				}
+#endif
 				nb_run_actions(p, remappr_join_hello(&p->join,
 						&remote, now), now);
 			} else {

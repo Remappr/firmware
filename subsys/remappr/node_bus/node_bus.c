@@ -149,6 +149,62 @@ static bool     nb_busy;
  * RESOLVED keeps the link mode B. Set once at config load, read by the node_bus
  * thread when it builds a HELLO — a single aligned-byte store, lock-free. */
 static uint8_t nb_fwd_mode = REMAPPR_FWD_MODE_RESOLVED;
+
+/* §N4c mode-A coordinator dispatch (short-id -> UID). A raw INPUT_EVENT carries
+ * only the source short-id (ev->src); the cluster map (TBL_CLUSTER) is keyed by
+ * hardware UID, and short-ids are minted dynamically at join, so they are not in
+ * the map. The main therefore records each mode-A node's (short-id -> UID) as it
+ * grants the id and answers the RX resolve path here, without carrying the UID on
+ * every 6-byte input record. Learned at the DIRECT main-side HELLO grant, where
+ * the child's HELLO (with UID) is in hand; a relayed descendant's UID never
+ * reaches the main (the ROUTE_UPDATE request carries none), so its events resolve
+ * NO_NODE and drop — multi-hop UID propagation is a later increment. Owned by the
+ * node_bus thread: learn (join) and read (RX) both run there, so no lock. Short-
+ * ids are monotonic (nb_alloc_short_id never reuses pre-wrap), so a departed
+ * node's slot is never re-queried before it would be overwritten — a stale slot
+ * is benign, hence no per-departure eviction. */
+struct nb_cluster_src {
+	uint8_t src;                          /* granted short-id, 0 = empty */
+	uint8_t uid_len;
+	uint8_t uid[REMAPPR_CLUSTER_UID_MAX];
+};
+
+#define NB_CLUSTER_SRC_MAX 16 /* a cluster is a handful of boards (roster-bounded) */
+static struct nb_cluster_src nb_cluster_srcs[NB_CLUSTER_SRC_MAX];
+
+static void nb_cluster_src_reset(void)
+{
+	memset(nb_cluster_srcs, 0, sizeof(nb_cluster_srcs));
+}
+
+void nb_cluster_src_learn(uint8_t src, const uint8_t *uid, uint8_t uid_len)
+{
+	if (src == 0U || uid == NULL || uid_len == 0U ||
+	    uid_len > REMAPPR_CLUSTER_UID_MAX) {
+		return; /* nothing to key on / malformed */
+	}
+
+	/* Upsert: an existing src updates in place (a re-join under the same id),
+	 * else the first empty slot takes it. A full table drops the newcomer —
+	 * a bounded cluster, like the roster. */
+	struct nb_cluster_src *slot = NULL;
+
+	for (int i = 0; i < NB_CLUSTER_SRC_MAX; i++) {
+		if (nb_cluster_srcs[i].src == src) {
+			slot = &nb_cluster_srcs[i];
+			break;
+		}
+		if (slot == NULL && nb_cluster_srcs[i].src == 0U) {
+			slot = &nb_cluster_srcs[i];
+		}
+	}
+	if (slot == NULL) {
+		return;
+	}
+	slot->src = src;
+	slot->uid_len = uid_len;
+	memcpy(slot->uid, uid, uid_len);
+}
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
@@ -921,6 +977,34 @@ void remappr_node_bus_set_input_sink(remappr_node_bus_input_cb cb, void *user)
 	nb_sink_user = user;
 }
 
+bool remappr_node_bus_src_uid(uint8_t src, uint8_t *uid_out, uint8_t *uid_len_out)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	if (src == 0U) {
+		return false; /* 0 is the empty-slot sentinel, never a real short-id */
+	}
+	for (int i = 0; i < NB_CLUSTER_SRC_MAX; i++) {
+		const struct nb_cluster_src *s = &nb_cluster_srcs[i];
+
+		if (s->src == src) {
+			if (uid_out != NULL) {
+				memcpy(uid_out, s->uid, s->uid_len);
+			}
+			if (uid_len_out != NULL) {
+				*uid_len_out = s->uid_len;
+			}
+			return true;
+		}
+	}
+	return false;
+#else
+	ARG_UNUSED(src);
+	ARG_UNUSED(uid_out);
+	ARG_UNUSED(uid_len_out);
+	return false;
+#endif
+}
+
 int remappr_node_bus_add_control_handler(uint8_t type,
 					 remappr_node_bus_control_cb cb,
 					 void *user)
@@ -1286,6 +1370,10 @@ int remappr_node_bus_init(void)
 			NULL, NULL, NULL,
 			CONFIG_REMAPPR_NODE_BUS_THREAD_PRIO, 0, K_NO_WAIT);
 	k_thread_name_set(&nb_thread, "node_bus");
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	nb_cluster_src_reset(); /* §N4c mode-A: empty the short-id -> UID dispatch */
+#endif
 
 	nb_inited = true;
 	(void)nb_roster_init(); /* after nb_inited — it registers a handler */
