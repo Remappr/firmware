@@ -62,6 +62,7 @@ CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resyn
 CMD_GET_RATE_LIMITS = 0x52      # §7.4: ver|mask|u16 usb_cap|u16 radio_cap|u16 current
 CMD_SET_REPORT_RATE = 0x53      # §7.4: arg u16 desired_hz; reply u16 applied_hz
 CMD_GET_CLUSTER_DIAG = 0x54     # §N4b-3: ver|local_role|flags|u16 term|peer_count|peers
+                                # §N4c tail (POSITION_FWD coord): u32 no_node|u32 oob
 CMD_SUBSCRIBE_EVENTS = 0x07     # RUCP §7.5: arg u32 class mask; reply active mask
 CMD_UNSUBSCRIBE = 0x08          # RUCP §7.5: arg u32 class mask (absent = all)
 
@@ -886,6 +887,11 @@ def cmd_cluster_diag(ctrl: Control, short_id: int = 0) -> None:
         line += f" term={pterm}" if pterm else ""
         line += f" hb=0x{phb:02x}" if phb else ""
         print(line)
+    # §N4c: optional mode-A drop-counter tail (append-only, POSITION_FWD coordinator);
+    # a §N4b-3 reply stops at peer_count and this is skipped.
+    if off + 8 <= len(data):
+        no_node, oob = struct.unpack("<II", data[off:off + 8])
+        print(f"    mode-A drops: no_node={no_node} oob={oob}")
 
 
 # pattern-check: skip protocol read/set handlers mirroring cmd_err_counters/cmd_mouse_set, no abstraction
