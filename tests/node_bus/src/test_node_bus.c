@@ -136,6 +136,37 @@ __maybe_unused static void inject_hello(uint16_t src)
 	inject_control(REMAPPR_PKT_HELLO, src, pl, (uint16_t)n);
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A dispatch fixtures: the mode-A child's UID and the short-id the main
+ * mints for it during the join (captured from the grant's NODE_INFO), so the
+ * lifecycle test can assert remappr_node_bus_src_uid maps ev->src -> that UID. */
+__maybe_unused static const uint8_t nb_pos_uid[5] = {0x11, 0x22, 0x33, 0x44, 0x55};
+__maybe_unused static uint8_t nb_pos_granted;
+
+/* Like inject_hello, but advertises the §N4c position capability and a chosen
+ * UID, so a MAIN build learns this source's granted short-id -> UID at the join
+ * grant (the mode-A coordinator dispatch). */
+__maybe_unused static void inject_hello_pos(uint16_t src, const uint8_t *uid,
+					    uint8_t uid_len)
+{
+	struct remappr_hello hello = {
+		.proto_min = REMAPPR_NODE_PROTO_VERSION,
+		.proto_max = REMAPPR_NODE_PROTO_VERSION,
+		.caps = REMAPPR_NODE_CAP_POSITION,
+		.port_count = 1,
+		.max_baud = 1000000,
+		.uid_len = uid_len,
+	};
+	memcpy(hello.uid, uid, uid_len);
+
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	int n = remappr_hello_encode(&hello, pl, sizeof(pl));
+
+	zassert_true(n > 0, "pos hello encode failed (%d)", n);
+	inject_control(REMAPPR_PKT_HELLO, src, pl, (uint16_t)n);
+}
+#endif
+
 /* ---- shared setup -------------------------------------------------------- */
 
 static void *nb_setup(void)
@@ -414,10 +445,27 @@ static void drive_main_to_ready(uint16_t child)
 	zassert_true(tx_has_control(REMAPPR_PKT_HELLO),
 		     "main did not send HELLO after detect");
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A: the child advertises CAP_POSITION, so the main caches its
+	 * short-id -> UID at the grant. Capture the minted id from the NODE_INFO —
+	 * it is what the child would stamp as ev->src, the RX resolve key. */
+	inject_hello_pos(child, nb_pos_uid, sizeof(nb_pos_uid));
+	k_sleep(K_MSEC(60));
+	{
+		uint8_t ni[REMAPPR_CTRL_MAX_PAYLOAD];
+		uint16_t ni_len = 0;
+
+		zassert_true(tx_get_control(REMAPPR_PKT_NODE_INFO, ni, &ni_len),
+			     "main did not assign a short-id");
+		zassert_true(ni_len >= 2, "NODE_INFO payload too short");
+		nb_pos_granted = ni[0];
+	}
+#else
 	inject_hello(child);
 	k_sleep(K_MSEC(60));
 	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO),
 		     "main did not assign a short-id");
+#endif
 
 	/* Child echoes TIME_SYNC -> sync complete; then heartbeats its config
 	 * hash -> config check passes -> READY. */
@@ -510,6 +558,36 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 	const uint16_t child = 7;
 
 	drive_main_to_ready(child);
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A coordinator dispatch: the join above cached the child's
+	 * (granted short-id -> UID); the RX resolve path reads it via
+	 * remappr_node_bus_src_uid. An unknown src (a relayed descendant, a mode-B
+	 * node, a bad id) and the 0 sentinel resolve to nothing — the NO_NODE drop. */
+	{
+		uint8_t out[REMAPPR_CLUSTER_UID_MAX];
+		uint8_t out_len = 0;
+
+		zassert_not_equal(nb_pos_granted, 0, "a granted short-id is never 0");
+		zassert_true(remappr_node_bus_src_uid(nb_pos_granted, out, &out_len),
+			     "granted mode-A src must resolve to its UID");
+		zassert_equal(out_len, sizeof(nb_pos_uid), "wrong UID length");
+		zassert_mem_equal(out, nb_pos_uid, sizeof(nb_pos_uid), "wrong UID bytes");
+
+		/* uid_len_out alone (uid_out == NULL) is a valid presence probe. */
+		uint8_t len_only = 0;
+
+		zassert_true(remappr_node_bus_src_uid(nb_pos_granted, NULL, &len_only),
+			     "presence probe must succeed");
+		zassert_equal(len_only, sizeof(nb_pos_uid), "probe wrong length");
+
+		zassert_false(remappr_node_bus_src_uid((uint8_t)(nb_pos_granted + 100),
+						       out, &out_len),
+			      "unknown src must not resolve");
+		zassert_false(remappr_node_bus_src_uid(0, out, &out_len),
+			      "src 0 is the empty-slot sentinel");
+	}
+#endif
 
 	/* A forwarded key press from the child is consumed and delivered. */
 	sink_count = 0;

@@ -230,6 +230,22 @@ int remappr_node_bus_set_busy(bool busy);
 int remappr_node_bus_set_fwd_mode(uint8_t mode);
 
 /**
+ * Resolve a source short-id (INPUT_EVENT @c ev->src) to the hardware UID of the
+ * node that owns it (§N4c mode-A coordinator dispatch). The main learns each
+ * mode-A node's short-id -> UID as it grants the id at join; a mode-A RX resolve
+ * then maps @p src to a UID and, via the cluster map (TBL_CLUSTER), to an
+ * absolute cluster position. @p uid_out (when non-NULL) must hold at least
+ * REMAPPR_CLUSTER_UID_MAX bytes and receives the UID; @p uid_len_out (when
+ * non-NULL) receives its length.
+ *
+ * @return true and fills the outputs when @p src is a known mode-A source; false
+ * for an unknown source (a relayed descendant, a mode-B node, or before its
+ * join), for @p src == 0, or when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is off. A
+ * false result is the RX path's NO_NODE drop.
+ */
+bool remappr_node_bus_src_uid(uint8_t src, uint8_t *uid_out, uint8_t *uid_len_out);
+
+/**
  * Load an authoritative config blob into this node's dual-slot store (§19), so
  * the node becomes a cluster source and advertises the blob's (version, crc32)
  * in its heartbeats. Requires CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC. @return 0,

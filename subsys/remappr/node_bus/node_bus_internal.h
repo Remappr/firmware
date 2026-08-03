@@ -162,6 +162,12 @@ void nb_send_hello(struct nb_port *p);
 void nb_send_sync_req(struct nb_port *p);
 void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2);
 uint16_t nb_alloc_short_id(void);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A: record a joining node's granted short-id -> hardware UID so the RX
+ * resolve path (remappr_node_bus_src_uid) can map ev->src back to its cluster
+ * node. Called from the main-side HELLO grant (node_bus_rx.c). */
+void nb_cluster_src_learn(uint8_t src, const uint8_t *uid, uint8_t uid_len);
+#endif
 void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
 void nb_dispatch_control(const struct remappr_ctrl_header *h,
 			 const uint8_t *payload);
