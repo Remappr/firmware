@@ -31,6 +31,9 @@
 #include <remappr/node_proto.h>
 #include <remappr/hid.h>
 #include <remappr/hid_report.h>
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#include <remappr/config_blob.h> /* §N4c mode-A: cluster find/resolve + UID_MAX */
+#endif
 
 LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
 
@@ -43,12 +46,76 @@ LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
  * so it joins this node's local report in the union that drives whichever host
  * link is active (USB, else 2.4 GHz dongle, else BLE). No re-processing through
  * this node's keymap: the follower already resolved it. */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A coordinator RX. A follower that negotiated CAP_POSITION forwards raw
+ * physical positions instead of resolved HID, and the coordinator resolves them
+ * against the whole-cluster keymap. Membership in the node-bus dispatch
+ * (remappr_node_bus_src_uid) IS the per-source mode-A signal — it is populated only
+ * for CAP_POSITION followers at join — so a mode-B / unknown source returns false
+ * and falls through to the resolved-HID merge.
+ *
+ * @return true when @p ev is a mode-A event (resolved + fed to the engine, or a
+ * §5.2 drop); false to let the mode-B path handle it. */
+static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
+{
+	const struct remappr_cluster_config *cc = kb_cluster_config();
+	uint8_t uid[REMAPPR_CLUSTER_UID_MAX];
+	uint8_t uid_len = 0U;
+
+	if (cc == NULL || !remappr_node_bus_src_uid(ev->src, uid, &uid_len)) {
+		return false; /* no cluster map, or a mode-B / unknown source */
+	}
+
+	/* ev->input_id is the follower's local matrix position (mode A). Resolve it to
+	 * its absolute whole-cluster position via the cached UID -> cluster node. */
+	uint16_t abs_pos = 0U;
+	enum remappr_cluster_resolve_status st = remappr_cluster_resolve_node(
+		remappr_cluster_find(cc, uid, uid_len), ev->input_id, &abs_pos);
+
+	if (st != REMAPPR_CLUSTER_RESOLVE_OK) {
+		/* §5.2 drop: source absent from the map (NO_NODE — e.g. a mode-A follower
+		 * not in TBL_CLUSTER) or a position past its declared rows*cols (OOB).
+		 * Per-reason counters + GET_CLUSTER_DIAG surfacing land in a follow-up;
+		 * logged here for bench visibility. */
+		LOG_DBG("mode-A drop (%s): src %u local-pos %u",
+			st == REMAPPR_CLUSTER_RESOLVE_OOB ? "OOB" : "NO_NODE",
+			ev->src, ev->input_id);
+		return true;
+	}
+
+	/* Feed the absolute position to THIS node's engine as if it were a local key —
+	 * the coordinator resolves the whole-cluster keymap. The RX sink runs on the
+	 * node_bus thread while the engine is single-threaded on the run-loop thread,
+	 * so marshal through kb_msgq (thread-safe) rather than touch the engine here;
+	 * kb_run_loop maps REMAPPR_KB_CLUSTER_POS_BASE + pos back and posts it. */
+	struct kb_event kev = {
+		.code = (uint16_t)(REMAPPR_KB_CLUSTER_POS_BASE + abs_pos),
+		.value = ev->pressed ? 1 : 0,
+	};
+
+	if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {
+		LOG_WRN("mode-A: input queue full, dropping cluster pos %u", abs_pos);
+	} else {
+		LOG_DBG("mode-A: src %u local-pos %u -> cluster pos %u %s", ev->src,
+			ev->input_id, abs_pos, ev->pressed ? "down" : "up");
+	}
+	return true;
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+
 static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 {
 	ARG_UNUSED(user);
 
 	switch (ev->kind) {
 	case REMAPPR_INPUT_KEY:
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* mode-A source: input_id is a raw position resolved through the cluster
+		 * keymap on this node's engine. mode-B falls through to the HID merge. */
+		if (kb_coordinator_apply_mode_a(ev)) {
+			break;
+		}
+#endif
 		kb_coordinator_apply_remote((uint8_t)ev->input_id, ev->pressed);
 		LOG_INF("remote HID usage 0x%02x %s (node %u)",
 			(uint8_t)ev->input_id, ev->pressed ? "down" : "up",

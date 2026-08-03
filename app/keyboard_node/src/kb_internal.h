@@ -129,6 +129,25 @@ extern struct keymap_entry keymap[KB_NUM_POSITIONS];
 void layout_build(void);
 int code_to_position(uint16_t code);
 
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A: an absolute whole-cluster position the coordinator RX path
+ * (kb_node_bus.c) resolved from a follower's raw event rides kb_msgq as
+ * REMAPPR_KB_CLUSTER_POS_BASE + position, so it reaches the engine on the run-loop
+ * thread like a local key; code_to_position maps it straight back to the position
+ * (the engine bounds-checks it against the loaded cluster keymap's num_positions).
+ * Chosen above the matrix code space (REMAPPR_KB_POS_BASE = 0x1000) and every
+ * INPUT_KEY_* code so a real input code can never alias a cluster position. */
+#define REMAPPR_KB_CLUSTER_POS_BASE 0x8000U
+
+/* §N4c mode-A: the coordinator's decoded + validated cluster address map
+ * (TBL_CLUSTER), or NULL when this node declares no cluster or its map failed the
+ * §21 keymap-fit/overlap gate (degraded to mode B). Owned by kb_config.c
+ * (decoded at config-load beside the keymap); the node-bus RX path reads it to
+ * resolve a mode-A follower's raw position against the whole-cluster keymap. */
+struct remappr_cluster_config; /* fwd-decl: consumers pull <remappr/config_blob.h> */
+const struct remappr_cluster_config *kb_cluster_config(void);
+#endif
+
 /* ---- Raw input ingress (owned by kb_input.c) -----------------------------
  *
  * The input callback (or, under CONFIG_REMAPPR_UI_INPUT_SVC, the pump thread)
