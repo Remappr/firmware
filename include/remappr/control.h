@@ -250,6 +250,12 @@ struct remappr_control_err_counters {
 #define REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN  5
 #define REMAPPR_CONTROL_CLUSTER_DIAG_MAX_PEERS 8
 
+/** §N4c mode-A RX drop-counter tail, APPENDED after the peer entries (no version
+ *  bump — a reader stops at peer_count and skips it): u32 no_node | u32 oob, both
+ *  little-endian. Present only when the source reports mode-A counters. Total reply
+ *  still fits one response payload (6 + 8*5 + 8 = 54 <= 58). */
+#define REMAPPR_CONTROL_CLUSTER_DIAG_TAIL_LEN  8
+
 /** GET_CLUSTER_DIAG per-peer flag bits (peer entry byte 0). */
 #define REMAPPR_CONTROL_CLUSTER_PEER_F_READY 0x01 /* the node-bus port reached READY */
 #define REMAPPR_CONTROL_CLUSTER_PEER_F_SEEN  0x02 /* a ROLE_STATUS tail was parsed    */
@@ -271,6 +277,11 @@ struct remappr_control_cluster_diag {
 	uint16_t local_term;   /* reserved 0 until election */
 	uint8_t  peer_count;
 	struct remappr_control_cluster_peer peers[REMAPPR_CONTROL_CLUSTER_DIAG_MAX_PEERS];
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A RX drop counters (coordinator); appended after the peers. */
+	uint32_t modea_drops_no_node;
+	uint32_t modea_drops_oob;
+#endif
 };
 
 /* ---- RUCP §7.5 event subscription (SUBSCRIBE_EVENTS / UNSUBSCRIBE) -------------
