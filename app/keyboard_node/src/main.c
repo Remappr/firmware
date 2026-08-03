@@ -74,6 +74,12 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #include <remappr/node_bus.h>  /* remappr_node_bus_is_main: only the coordinator sources */
 #endif
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A follower emit: the run loop forwards raw positions upstream when the
+ * link negotiated position mode (node_bus.h has include guards — safe if also
+ * pulled above). */
+#include <remappr/node_bus.h>
+#endif
 
 /* Built-in fallback keymap: position -> plain KEY behavior. Used when no valid
  * stored config is present — the keyboard always types (§24). */
@@ -133,6 +139,22 @@ static void kb_run_loop(void)
 					.time_us = now_us(),
 				};
 				(void)remappr_engine_post(&engine, &ev);
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+				/* §N4c mode-A: a follower on a negotiated position link
+				 * ALSO forwards the RAW position upstream — the coordinator
+				 * resolves the whole-cluster keymap. Additive: the engine_post
+				 * above keeps this node ready to fall back to its own keymap on
+				 * parent-loss (§5.2). No-op for a coordinator / mode-B link. */
+				if (remappr_node_bus_position_mode_active()) {
+					struct remappr_input_event pev = {
+						.kind = REMAPPR_INPUT_KEY,
+						.pressed = kb_evt.value != 0,
+						.input_id = (uint16_t)pos,
+					};
+
+					(void)remappr_node_bus_submit_input(&pev);
+				}
+#endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 				/* §F additive overlay: also feed the raw edge to the
 				 * semantic action bindings. Fires ALONGSIDE the engine

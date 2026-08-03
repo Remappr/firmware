@@ -1102,6 +1102,17 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
 
 	local = *ev;
 	local.src = (uint8_t)nb_ports[nb_upstream].my_short_id;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A: stamp the root-corrected time (16 µs ticks, §23) on a raw
+	 * position so the coordinator can order cross-node events on one clock. Only
+	 * for a mode-A emit and only once time-sync has converged; otherwise the field
+	 * stays as the caller left it (0) and the coordinator uses arrival time. */
+	if (remappr_node_bus_position_mode_active() &&
+	    nb_ports[nb_upstream].ts.synced) {
+		local.timestamp = (uint16_t)((remappr_timesync_to_root(
+			&nb_ports[nb_upstream].ts, nb_ts_now()) / 16U) & 0xFFFFU);
+	}
+#endif
 	{
 		uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
 		int n = remappr_input_event_frame(&local, frame, sizeof(frame));
@@ -1144,6 +1155,23 @@ bool remappr_node_bus_port_ready(uint8_t port_index)
 bool remappr_node_bus_is_main(void)
 {
 	return nb_role_is_main();
+}
+
+bool remappr_node_bus_position_mode_active(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* This node forwards RAW physical positions (mode A) only as a FOLLOWER whose
+	 * configured fwd_mode is PHYSICAL and whose upstream coordinator advertised
+	 * REMAPPR_NODE_CAP_POSITION (per-link negotiation, §5.2). A coordinator, a
+	 * degraded standalone-main (nb_role_is_main), or a link to a mode-B coordinator
+	 * (no cap — e.g. it failed its cluster-map validate) all stay mode B, so a
+	 * follower never emits a position the other end cannot resolve. */
+	return !nb_role_is_main() && nb_fwd_mode == REMAPPR_FWD_MODE_PHYSICAL &&
+	       nb_upstream >= 0 &&
+	       (nb_ports[nb_upstream].peer_caps & REMAPPR_NODE_CAP_POSITION) != 0U;
+#else
+	return false;
+#endif
 }
 
 uint32_t remappr_node_bus_role(void)
