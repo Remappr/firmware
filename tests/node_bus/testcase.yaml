@@ -59,3 +59,11 @@ tests:
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=n
       - CONFIG_REMAPPR_NODE_BUS_POSITION_FWD=y
+  remappr.node_bus.position_fwd_main:
+    # §N4c mode-A: the coordinator faces its child on the downstream port
+    # (app.overlay) and learns the child's granted short-id -> hardware UID at the
+    # join, answering remappr_node_bus_src_uid for the RX resolve path.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_NODE_BUS_POSITION_FWD=y
