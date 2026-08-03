@@ -219,3 +219,83 @@ ZTEST(cluster_decode, test_resolve_overflow_guard)
 	zassert_equal(remappr_cluster_resolve(&cfg, uid_a, 4, 1, &abs),
 		      REMAPPR_CLUSTER_RESOLVE_OOB, "base+pos past u16 must drop");
 }
+
+/* §21 final gate for the map itself: every node's [base, base+rows*cols) must fit
+ * the coordinator's keymap (num_positions), and ranges must be disjoint. */
+ZTEST(cluster_decode, test_validate_fit)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+	uint8_t bad = 0xFF;
+	const struct bb_cluster_node ok[2] = {
+		{uid_a, 4, 0,  6, 5, 0, 0}, /* [0, 30)  */
+		{uid_b, 6, 30, 4, 4, 0, 0}, /* [30, 46) */
+	};
+
+	bb_init(&b);
+	bb_cluster(&b, 0, ok, 2);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+
+	/* Disjoint and inside a 46-cell keymap. */
+	zassert_equal(remappr_cluster_validate(&cfg, 46, &bad),
+		      REMAPPR_CLUSTER_VALIDATE_OK);
+	/* One cell short: the last node runs past the keymap, and is named. */
+	zassert_equal(remappr_cluster_validate(&cfg, 45, &bad),
+		      REMAPPR_CLUSTER_VALIDATE_OOB);
+	zassert_equal(bad, 1);
+	/* NULL bad_node_out is allowed. */
+	zassert_equal(remappr_cluster_validate(&cfg, 45, NULL),
+		      REMAPPR_CLUSTER_VALIDATE_OOB);
+	/* An absent cluster validates trivially. */
+	struct remappr_cluster_config empty = {0};
+
+	zassert_equal(remappr_cluster_validate(&empty, 0, NULL),
+		      REMAPPR_CLUSTER_VALIDATE_OK);
+}
+
+ZTEST(cluster_decode, test_validate_overlap_and_empty)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+	uint8_t bad = 0xFF;
+	const uint8_t uid_c[4] = {0x0C, 0x1C, 0x2C, 0x3C};
+	/* B [20,24) lands inside A [0,30); C is a zero-key node whose base sits in
+	 * A's range on paper but occupies nothing, so it must not trip overlap. */
+	const struct bb_cluster_node nodes[3] = {
+		{uid_a, 4, 0,  6, 5, 0, 0}, /* [0, 30)          */
+		{uid_b, 6, 20, 2, 2, 0, 0}, /* [20, 24) — overlaps A */
+		{uid_c, 4, 5,  0, 4, 0, 0}, /* span 0 — benign  */
+	};
+
+	bb_init(&b);
+	bb_cluster(&b, 0, nodes, 3);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+
+	zassert_equal(remappr_cluster_validate(&cfg, 100, &bad),
+		      REMAPPR_CLUSTER_VALIDATE_OVERLAP);
+	zassert_equal(bad, 1, "the later overlapping node is reported");
+
+	/* Drop the overlapping node: A + the empty C validate clean, even with the
+	 * empty node's base inside A's range and a keymap sized to A alone. */
+	const struct bb_cluster_node clean[2] = {
+		{uid_a, 4, 0, 6, 5, 0, 0},
+		{uid_c, 4, 5, 0, 4, 0, 0},
+	};
+	struct bb b2;
+
+	bb_init(&b2);
+	bb_cluster(&b2, 0, clean, 2);
+	bb_finalize(&b2, 2, 1, 1);
+	zassert_equal(remappr_config_decode_cluster(b2.buf, b2.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(remappr_cluster_validate(&cfg, 30, NULL),
+		      REMAPPR_CLUSTER_VALIDATE_OK,
+		      "an empty node neither overruns nor overlaps");
+}

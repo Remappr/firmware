@@ -458,6 +458,36 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve(
 	const uint8_t *uid, uint8_t uid_len,
 	uint16_t local_pos, uint16_t *abs_pos_out);
 
+/**
+ * Outcome of validating a decoded cluster map against the coordinator's
+ * whole-cluster keymap (§5.2 / §21 final gate). A non-OK map is a configuration
+ * error the coordinator refuses, not a per-event drop.
+ */
+enum remappr_cluster_validate_status {
+	REMAPPR_CLUSTER_VALIDATE_OK = 0,   /**< every node fits and none overlap */
+	REMAPPR_CLUSTER_VALIDATE_OOB,      /**< a node's position range exceeds num_positions */
+	REMAPPR_CLUSTER_VALIDATE_OVERLAP,  /**< two nodes claim overlapping cluster positions */
+};
+
+/**
+ * Validate that a decoded cluster map is self-consistent and addressable by a
+ * keymap of @p num_positions cells: every node's [position_base, position_base +
+ * rows*cols) range must fit within @p num_positions (else @ref
+ * remappr_cluster_resolve would produce positions the keymap cannot hold), and no
+ * two nodes' ranges may overlap (an overlap silently shadows one node's keys onto
+ * another's cluster cells). The complement to @ref remappr_cluster_resolve — run
+ * once when a mode-A coordinator loads its config, before any RX resolve. Nodes
+ * with a zero-key range (rows*cols == 0) neither overrun nor overlap.
+ *
+ * @p bad_node_out (optional; may be NULL) receives the index of the offending
+ * node on a non-OK result — for an overlap, the later of the two.
+ *
+ * @return REMAPPR_CLUSTER_VALIDATE_OK, or OOB / OVERLAP.
+ */
+enum remappr_cluster_validate_status remappr_cluster_validate(
+	const struct remappr_cluster_config *cfg,
+	uint16_t num_positions, uint8_t *bad_node_out);
+
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 
 /*
