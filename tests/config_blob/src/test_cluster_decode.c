@@ -220,6 +220,71 @@ ZTEST(cluster_decode, test_resolve_overflow_guard)
 		      REMAPPR_CLUSTER_RESOLVE_OOB, "base+pos past u16 must drop");
 }
 
+/* resolve_node is the fast-path primitive the RX merge caches per source: it
+ * takes an already-found node (no UID search) and runs the identical bound/base
+ * math. It must match remappr_cluster_resolve node-for-node (find + this), and a
+ * NULL node (a cache miss) must drop as NO_NODE just like an absent UID. */
+ZTEST(cluster_decode, test_resolve_node)
+{
+	struct bb b;
+	struct remappr_cluster_config cfg;
+	uint16_t abs = 0xFFFF;
+	const struct bb_cluster_node nodes[2] = {
+		{uid_a, 4, 0,  6, 5, 0, 0}, /* [0, 30)  */
+		{uid_b, 6, 30, 4, 4, 0, 0}, /* [30, 46) */
+	};
+
+	bb_init(&b);
+	bb_cluster(&b, 0, nodes, 2);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_cluster(b.buf, b.len, node_pool,
+						    ARRAY_SIZE(node_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+
+	const struct remappr_cluster_node *na = remappr_cluster_find(&cfg, uid_a, 4);
+	const struct remappr_cluster_node *nb = remappr_cluster_find(&cfg, uid_b, 6);
+
+	zassert_not_null(na);
+	zassert_not_null(nb);
+
+	/* Direct node resolve: first, last-valid, and one-past (OOB, abs kept). */
+	zassert_equal(remappr_cluster_resolve_node(na, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 0);
+	zassert_equal(remappr_cluster_resolve_node(na, 29, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 29);
+	zassert_equal(remappr_cluster_resolve_node(nb, 15, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 45);
+
+	abs = 0x1234;
+	zassert_equal(remappr_cluster_resolve_node(na, 30, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OOB, "pos == span drops");
+	zassert_equal(abs, 0x1234, "abs must not be written on a drop");
+
+	/* A NULL node (cache miss) drops as NO_NODE — same as an absent UID. */
+	zassert_equal(remappr_cluster_resolve_node(NULL, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_NO_NODE);
+
+	/* Equivalence sweep: for every source and a range spanning valid + OOB, the
+	 * cached (find + resolve_node) path must equal the one-shot resolve, status
+	 * and abs alike — the refactor is behavior-preserving. */
+	for (uint16_t pos = 0; pos < 40; pos++) {
+		uint16_t abs_direct = 0xAAAA, abs_oneshot = 0x5555;
+		enum remappr_cluster_resolve_status s_direct =
+			remappr_cluster_resolve_node(na, pos, &abs_direct);
+		enum remappr_cluster_resolve_status s_oneshot =
+			remappr_cluster_resolve(&cfg, uid_a, 4, pos, &abs_oneshot);
+
+		zassert_equal(s_direct, s_oneshot, "status mismatch at pos %u", pos);
+		if (s_direct == REMAPPR_CLUSTER_RESOLVE_OK) {
+			zassert_equal(abs_direct, abs_oneshot,
+				      "abs mismatch at pos %u", pos);
+		}
+	}
+}
+
 /* §21 final gate for the map itself: every node's [base, base+rows*cols) must fit
  * the coordinator's keymap (num_positions), and ranges must be disjoint. */
 ZTEST(cluster_decode, test_validate_fit)
