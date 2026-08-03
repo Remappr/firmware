@@ -146,6 +146,12 @@ int code_to_position(uint16_t code);
  * resolve a mode-A follower's raw position against the whole-cluster keymap. */
 struct remappr_cluster_config; /* fwd-decl: consumers pull <remappr/config_blob.h> */
 const struct remappr_cluster_config *kb_cluster_config(void);
+
+/* §N4c mode-A per-reason RX drop counters (owned by kb_node_bus.c): NO_NODE (a
+ * source absent from the cluster map) and OOB (a position past the follower's
+ * rows*cols). Read by the GET_CLUSTER_DIAG source so a bench sees why a mode-A key
+ * did not resolve. Either out pointer may be NULL. */
+void kb_cluster_modea_drops(uint32_t *no_node, uint32_t *oob);
 #endif
 
 /* ---- Raw input ingress (owned by kb_input.c) -----------------------------
