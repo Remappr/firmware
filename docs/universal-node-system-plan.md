@@ -580,6 +580,75 @@ were then exercised on silicon:
   rate (the deferred SPIS-pacing slice) — it converts *stuck-forever* into *reliably
   recovers* (and makes a coproc reset a dependable manual recovery).
 
+### 9.2 Mode-A CORE — build status + live-RX wiring recipe
+
+Mode A is landing in gated, native-provable increments so the pure logic is
+tested and byte-identical before any engine/HW wiring. **Done (all `main`,
+default-off or unreferenced ⇒ byte-identical):**
+
+- **Wire + decode** — `TBL_CLUSTER` (config-blob id 21; hw-UID → position /
+  encoder / pointer base, 25 B stride) with `remappr_config_decode_cluster()` +
+  `remappr_cluster_find()` (PR #86); `fwd_mode` personality byte 2 +
+  `REMAPPR_NODE_CAP_POSITION` (1<<8), HELLO-negotiated, gated
+  `CONFIG_REMAPPR_NODE_BUS_POSITION_FWD` (PR #87).
+- **Pure cluster toolkit (complete):** `decode → find → resolve → validate`.
+  - `remappr_cluster_resolve(cfg, uid, uid_len, local_pos, *abs)` → `OK` /
+    `NO_NODE` / `OOB` — find + bound `local_pos` vs `rows*cols` + add
+    `position_base` (u32-widened) (PR #90).
+  - `remappr_cluster_validate(cfg, num_positions, *bad_node)` → `OK` / `OOB` /
+    `OVERLAP` — the §21 final gate for the *map*: every node fits `num_positions`
+    and no two ranges overlap (PR #91).
+- **Cross-repo:** RMBC compiler mirror (client #82); `RemapprConfigEditing`
+  get/setNode + editorFields + the app **Node & cluster** modal (client #84/#86,
+  app #181).
+
+**Remaining — the live RX wiring (HW/engine, one PR with the caps-gated glue):**
+
+1. **Per-source short-id → UID dispatch.** `struct remappr_input_event` carries
+   only `ev->src` (short-id); the roster carries no UID
+   (`remappr_roster_entry` = {node_id, role, personality}). So the coordinator
+   must cache the mapping at join: a child's HELLO already lands in
+   `p->pending_hello` (has `uid`/`uid_len`), and the coordinator already keeps
+   per-downstream-`nb_port` state (the loss-repair `pressed[]` tracker). On join,
+   resolve `remappr_cluster_find(cfg, hello.uid, hello.uid_len)` **once** and
+   stash the resulting `const struct remappr_cluster_node *` (or the uid) on that
+   `nb_port`; at RX, dispatch `ev->src` → port → cached node. (A small
+   `remappr_cluster_resolve_node(node, local_pos, *abs)` split would avoid a
+   re-`find` per event — the current `resolve` re-looks-up by uid.)
+2. **RX mode-A branch.** `kb_on_remote_input()` (`app/keyboard_node/src/kb_node_bus.c:52`)
+   today treats `ev->input_id` as a resolved HID usage and calls
+   `kb_coordinator_apply_remote()`. When the per-link effective mode is A
+   (`caps ∧ config`), interpret `ev->input_id` as the follower's **local
+   position**, run step 1 → `resolve` → absolute cluster position, then feed that
+   position (with `ev->pressed` edge + root-clock `ev->timestamp`) into **this
+   node's engine** as if it were a local key — the coordinator resolves the
+   whole-cluster keymap. A `NO_NODE`/`OOB` result is a silent drop + a per-reason
+   diagnostic counter (surface via the N4b-3 `GET_CLUSTER_DIAG` verb).
+3. **`num_positions` provenance — DECISION: from the keymap, validated by
+   TBL_CLUSTER, *not* computed from it.** The coordinator loads a whole-cluster
+   keymap whose LAYER/BEHAVIOR tables already declare `num_positions`
+   (`behavior_table` u16). The engine sizes from that; `KB_NUM_POSITIONS`
+   (`kb_internal.h`, today the local DT matrix size) must, for a coordinator,
+   track the loaded blob's `num_positions` (config-driven) rather than DT. At
+   config-load, call `remappr_cluster_validate(cfg, keymap.num_positions, &bad)`
+   — a non-OK map (a node overrunning the keymap, or two nodes overlapping) is
+   logged with the bad node + reason and **refuses mode-A, degrading to mode-B**
+   (never a dead node). This is `validate`'s live caller. (Computing sizing from a
+   TBL_CLUSTER span was considered and rejected: the keymap is authoritative and a
+   span computation would only duplicate it — `validate` is the consistency check
+   instead.)
+4. **Follower raw-position emit (inc3).** `kb_node_bus_forward()` walks the
+   resolved HID bitmap today; a mode-A follower (`nb_fwd_mode == PHYSICAL`) must
+   instead emit `{kind=KEY, input_id=local_position, pressed=edge, timestamp}`
+   from the pre-keymap-resolve matrix scan, and start stamping `timestamp`
+   (root-clock via `remappr_timesync_to_root()`, unset today). Standalone
+   fallback: a mode-A follower still carries its local keymap for parent-loss
+   (§5.2), so the emit path is additive, not a replacement of the resolve path.
+
+**HIL gate (from the §9 table):** cross-node layer/combo/hold-tap resolves on the
+coordinator; 1-hop and 2-hop chains; input-loss soak. Per-link negotiate-down to B
+proven by a mode-A follower on a mode-B coordinator (diagnostic flag, no dead node).
+
 ## 10. Test strategy
 
 - Extracted libs (`link_queue`, `control_session`, `kbd_accum`, role
