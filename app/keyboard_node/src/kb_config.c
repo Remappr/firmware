@@ -194,6 +194,64 @@ static void kb_apply_fwd_mode(const uint8_t *buf, size_t len)
 		LOG_INF("Config selects mode-A physical-position forwarding");
 	}
 }
+
+/* §N4c mode-A coordinator map. Decoded from the active blob's TBL_CLUSTER and
+ * held beside cfg_keymap (must outlive the node-bus RX path — file-static). */
+#define KB_CFG_CLUSTER_NODES_CAP 16 /* a cluster is a handful of boards */
+static struct remappr_cluster_node cfg_cluster_nodes[KB_CFG_CLUSTER_NODES_CAP];
+static struct remappr_cluster_config cfg_cluster;
+static bool cfg_cluster_active;
+
+/* §N4c mode-A: (re)decode the coordinator's TBL_CLUSTER address map from a freshly
+ * activated blob and gate it against this node's loaded keymap (§21 final map
+ * check — the live caller of remappr_cluster_validate). Mirrors kb_apply_role /
+ * kb_apply_action_bindings: a pure per-table re-decode on boot load + every COMMIT.
+ *
+ * The map is ACTIVATED (kb_cluster_config() non-NULL) only when it decodes AND
+ * every node fits @p num_positions with no cross-node overlap. Otherwise the node
+ * degrades to mode B: it RETRACTS the position capability (set_fwd_mode RESOLVED,
+ * so each follower negotiates resolved-HID and never emits a raw position the
+ * coordinator cannot place) and leaves kb_cluster_config() NULL — a bad map never
+ * resolves a live event, never a dead key. An absent table is plain mode B with
+ * the capability left as the blob's fwd_mode set it (no cluster was declared). */
+static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positions)
+{
+	cfg_cluster_active = false;
+
+	int rc = remappr_config_decode_cluster(buf, len, cfg_cluster_nodes,
+					       ARRAY_SIZE(cfg_cluster_nodes),
+					       &cfg_cluster);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Cluster map (§N4c) decode failed (%d); mode B", rc);
+		(void)remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_RESOLVED);
+		return;
+	}
+	if (cfg_cluster.node_count == 0U) {
+		return; /* no cluster declared: plain mode B, capability untouched */
+	}
+
+	uint8_t bad = 0U;
+	enum remappr_cluster_validate_status vs =
+		remappr_cluster_validate(&cfg_cluster, num_positions, &bad);
+
+	if (vs != REMAPPR_CLUSTER_VALIDATE_OK) {
+		LOG_WRN("Cluster map invalid (%s at node %u vs %u positions); mode B",
+			vs == REMAPPR_CLUSTER_VALIDATE_OVERLAP ? "overlap" : "OOB",
+			bad, num_positions);
+		(void)remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_RESOLVED);
+		return;
+	}
+
+	cfg_cluster_active = true;
+	LOG_INF("Cluster map active (§N4c mode-A): %u node(s), %u positions",
+		cfg_cluster.node_count, num_positions);
+}
+
+const struct remappr_cluster_config *kb_cluster_config(void)
+{
+	return cfg_cluster_active ? &cfg_cluster : NULL;
+}
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
@@ -250,6 +308,9 @@ const struct remappr_keymap *load_stored_config(void)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
+	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
+	 * a bad map degrades to mode B (retracts the capability). */
+	kb_apply_cluster(buf, len, cfg_keymap.num_positions);
 #endif
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -329,6 +390,15 @@ void kb_seed_builtin_config(const struct remappr_keymap *km)
 {
 	ARG_UNUSED(km);
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A: with no config store there is no pushed cluster map, so the RX path
+ * always sees mode B (NULL). */
+const struct remappr_cluster_config *kb_cluster_config(void)
+{
+	return NULL;
+}
+#endif
 
 #endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
 
