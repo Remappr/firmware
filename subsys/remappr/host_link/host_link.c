@@ -45,6 +45,57 @@ static uint16_t held_sysctrl;
 
 static void (*link_observer)(const struct remappr_hid_sink *active);
 
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+/* §N5a link-health: a sink's ready() means "enumerated & not suspended", NOT
+ * "the host is draining". When submit() reports it could not deliver (the
+ * non-blocking HID path returns -EAGAIN once its in-flight credits stall), cool
+ * that sink down so host_link_pick() skips it and the report falls through to
+ * the next transport; re-probe once the window elapses. Parallel to sinks[]:
+ * 0 = healthy, else a k_uptime_get_32() deadline (a stored 0 would read as
+ * healthy, so a wrapped-to-0 deadline is bumped to 1). */
+static uint32_t sink_stall_until[HOST_LINK_MAX_SINKS];
+
+static bool host_link_stalled(uint8_t i, uint32_t now)
+{
+	return sink_stall_until[i] != 0U &&
+	       (int32_t)(sink_stall_until[i] - now) > 0;
+}
+
+static void host_link_mark_stalled(const struct remappr_hid_sink *link, uint32_t now)
+{
+	uint32_t until = now + CONFIG_REMAPPR_HOST_LINK_STALL_MS;
+
+	if (until == 0U) {
+		until = 1U;
+	}
+	for (uint8_t i = 0; i < sink_count; i++) {
+		if (sinks[i] == link) {
+			sink_stall_until[i] = until;
+			return;
+		}
+	}
+}
+
+static void host_link_clear_stall(const struct remappr_hid_sink *link)
+{
+	for (uint8_t i = 0; i < sink_count; i++) {
+		if (sinks[i] == link) {
+			sink_stall_until[i] = 0U;
+			return;
+		}
+	}
+}
+
+/* A delivery failure from a link pick() thought was ready: the non-blocking HID
+ * submit could not hand the report to a draining host. -EAGAIN is the credit
+ * stall signal; -ENOMEM is a raw pool exhaustion (defensive — the credit meter
+ * should preclude it, but a mock or a future transport may return it). */
+static inline bool host_link_delivery_failed(int err)
+{
+	return err == -EAGAIN || err == -ENOMEM;
+}
+#endif /* CONFIG_REMAPPR_HOST_LINK_HEALTH */
+
 int remappr_host_link_register(const struct remappr_hid_sink *sink)
 {
 	if (sink == NULL || sink->ready == NULL || sink->set_key == NULL ||
@@ -69,13 +120,23 @@ int remappr_host_link_register(const struct remappr_hid_sink *sink)
 static const struct remappr_hid_sink *host_link_pick(void)
 {
 	const struct remappr_hid_sink *best = NULL;
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+	uint32_t now = k_uptime_get_32();
+#endif
 
 	for (uint8_t i = 0; i < sink_count; i++) {
 		const struct remappr_hid_sink *s = sinks[i];
 
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+		if (s->ready() && !host_link_stalled(i, now) &&
+		    (best == NULL || s->priority > best->priority)) {
+			best = s;
+		}
+#else
 		if (s->ready() && (best == NULL || s->priority > best->priority)) {
 			best = s;
 		}
+#endif
 	}
 	return best;
 }
@@ -115,6 +176,57 @@ static void host_link_release_aux(const struct remappr_hid_sink *keep)
 	aux_link = NULL;
 }
 
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+int remappr_host_link_submit(const struct remappr_kbd_state *state)
+{
+	/* Drive the highest-priority healthy link; if it cannot deliver (its host
+	 * is not draining its endpoint), cool it down and fall through to the
+	 * next-ready transport so a degraded node keeps typing on whatever host
+	 * link still works. Bounded: each failure removes one candidate from
+	 * host_link_pick(), which returns NULL once every ready link is cooling. */
+	for (uint8_t attempt = 0; attempt <= sink_count; attempt++) {
+		const struct remappr_hid_sink *link = host_link_pick();
+		int err;
+
+		if (link != active_sink) {
+			host_link_release(active_sink);
+			host_link_release_aux(link);
+			if (link != NULL) {
+				LOG_INF("Host link -> %s", link->name);
+			}
+			active_sink = link;
+			if (link_observer != NULL) {
+				link_observer(link);
+			}
+		}
+
+		if (link == NULL) {
+			return 0; /* nobody (left) to type to — drop the report */
+		}
+
+		link->set_modifiers(state->modifiers);
+		for (uint8_t usage = 1; usage <= REMAPPR_KBD_USAGE_MAX; usage++) {
+			link->set_key(usage, (state->bitmap[usage >> 3] &
+					      (1U << (usage & 0x7))) != 0);
+		}
+		err = link->submit();
+
+		if (host_link_delivery_failed(err)) {
+			host_link_mark_stalled(link, k_uptime_get_32());
+			LOG_WRN("Host link %s cannot deliver (%d) — falling through",
+				link->name, err);
+			continue; /* re-pick: this link is now skipped */
+		}
+
+		host_link_clear_stall(link);
+		if (err && err != -EAGAIN) {
+			LOG_WRN("Report submit failed on active link (%d)", err);
+		}
+		return err;
+	}
+	return -EAGAIN; /* every ready link stalled this round */
+}
+#else
 int remappr_host_link_submit(const struct remappr_kbd_state *state)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
@@ -147,6 +259,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 	}
 	return err;
 }
+#endif /* CONFIG_REMAPPR_HOST_LINK_HEALTH */
 
 void remappr_host_link_consumer(uint16_t usage)
 {
@@ -192,6 +305,9 @@ void remappr_host_link_reset_for_test(void)
 {
 	for (uint8_t i = 0; i < HOST_LINK_MAX_SINKS; i++) {
 		sinks[i] = NULL;
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+		sink_stall_until[i] = 0U;
+#endif
 	}
 	sink_count = 0;
 	active_sink = NULL;

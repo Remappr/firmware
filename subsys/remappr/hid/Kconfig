@@ -65,6 +65,39 @@ config REMAPPR_HID
 	  (zephyr_udc0) in devicetree, so enable it per-board rather than in a
 	  shared prj.conf (native_sim has no UDC).
 
+config REMAPPR_HID_SUBMIT_NONBLOCKING
+	bool "Non-blocking, credit-metered HID report submit"
+	depends on REMAPPR_HID
+	help
+	  By default Zephyr's usbd_hid submit blocks the calling thread on an
+	  internal semaphore until the host drains the interrupt IN endpoint: the
+	  Remappr HID ops carry no input_report_done callback, so the class waits
+	  K_FOREVER. That is fine while a host is actively polling, but if the
+	  interface is enumerated yet the host is NOT reading it — a node that has
+	  just degraded to standalone-main (§N5a) and is driving its own USB for
+	  the first time into a passive/charging port — the engine thread blocks
+	  forever and the node goes catatonic (it cannot even process the key
+	  release or rejoin the cluster).
+
+	  Enabling this wires an input_report_done callback (making the submit
+	  non-blocking) and meters in-flight reports with a per-interface credit
+	  semaphore sized to USBD_HID_IN_BUF_COUNT. A submit that cannot obtain a
+	  credit within REMAPPR_HID_SUBMIT_TIMEOUT_MS returns -EAGAIN instead of
+	  blocking, so the host-link arbiter (REMAPPR_HOST_LINK_HEALTH) can fall
+	  through to another transport. Default off: proven byte-identical so the
+	  merged tree keeps the current blocking path until it is bench-enabled.
+
+config REMAPPR_HID_SUBMIT_TIMEOUT_MS
+	int "HID submit stall timeout (ms)"
+	depends on REMAPPR_HID_SUBMIT_NONBLOCKING
+	default 20
+	help
+	  How long remappr_hid_submit() waits for an in-flight credit (a prior
+	  report to be drained by the host) before giving up with -EAGAIN. Long
+	  enough to ride out a normally-polling host's scheduling jitter (many
+	  1 kHz poll intervals), short enough that a black-hole host is detected
+	  quickly. Only used when REMAPPR_HID_SUBMIT_NONBLOCKING is set.
+
 config REMAPPR_HID_MOUSE
 	bool "Remappr USB HID mouse interface"
 	depends on REMAPPR
