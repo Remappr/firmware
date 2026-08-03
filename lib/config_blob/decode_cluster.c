@@ -98,28 +98,24 @@ const struct remappr_cluster_node *remappr_cluster_find(
 	return NULL;
 }
 
-enum remappr_cluster_resolve_status remappr_cluster_resolve(
-	const struct remappr_cluster_config *cfg,
-	const uint8_t *uid, uint8_t uid_len,
+enum remappr_cluster_resolve_status remappr_cluster_resolve_node(
+	const struct remappr_cluster_node *node,
 	uint16_t local_pos, uint16_t *abs_pos_out)
 {
-	const struct remappr_cluster_node *n =
-		remappr_cluster_find(cfg, uid, uid_len);
-
-	if (n == NULL) {
+	if (node == NULL) {
 		return REMAPPR_CLUSTER_RESOLVE_NO_NODE;
 	}
 
 	/* The node's local key space is rows*cols; a position outside it is a
 	 * foreign or malformed event (§5.2 drop). rows,cols are u8 so the product
 	 * fits u16, but the sum below can overflow it, so widen for both checks. */
-	uint32_t span = (uint32_t)n->rows * n->cols;
+	uint32_t span = (uint32_t)node->rows * node->cols;
 
 	if (local_pos >= span) {
 		return REMAPPR_CLUSTER_RESOLVE_OOB;
 	}
 
-	uint32_t abs = (uint32_t)n->position_base + local_pos;
+	uint32_t abs = (uint32_t)node->position_base + local_pos;
 
 	if (abs > UINT16_MAX) {
 		return REMAPPR_CLUSTER_RESOLVE_OOB;
@@ -127,6 +123,17 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve(
 
 	*abs_pos_out = (uint16_t)abs;
 	return REMAPPR_CLUSTER_RESOLVE_OK;
+}
+
+enum remappr_cluster_resolve_status remappr_cluster_resolve(
+	const struct remappr_cluster_config *cfg,
+	const uint8_t *uid, uint8_t uid_len,
+	uint16_t local_pos, uint16_t *abs_pos_out)
+{
+	/* Find + resolve_node: the UID lookup then the identical bound/base math.
+	 * A missing node maps to NO_NODE inside resolve_node (NULL -> NO_NODE). */
+	return remappr_cluster_resolve_node(
+		remappr_cluster_find(cfg, uid, uid_len), local_pos, abs_pos_out);
 }
 
 enum remappr_cluster_validate_status remappr_cluster_validate(
