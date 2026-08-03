@@ -148,6 +148,15 @@ void kb_node_bus_reset_forward(void)
 
 void kb_node_bus_forward(const struct remappr_kbd_state *state)
 {
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A: this follower forwards RAW positions from the run loop (the
+	 * coordinator resolves the whole-cluster keymap), so its locally-resolved
+	 * report is NOT forwarded — the local engine ran only to stay ready for a
+	 * standalone (parent-loss) fallback to its own keymap. */
+	if (remappr_node_bus_position_mode_active()) {
+		return;
+	}
+#endif
 	if (atomic_cas(&kb_fwd_reset, 1, 0)) {
 		/* Drop the stale edge-cache so every currently-held key re-emits as a
 		 * fresh press upstream after a rejoin (no key silently stuck "already
@@ -215,6 +224,14 @@ void kb_node_bus_forward(const struct remappr_kbd_state *state)
  * so no diffing is needed — unlike the keyboard bitmap. */
 void kb_node_bus_forward_consumer(uint16_t usage)
 {
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A: consumer usages are resolved by the coordinator from the raw
+	 * position too, so a mode-A follower does not forward its locally-resolved
+	 * consumer key (same rationale as kb_node_bus_forward). */
+	if (remappr_node_bus_position_mode_active()) {
+		return;
+	}
+#endif
 	struct remappr_input_event ev = {
 		.kind = REMAPPR_INPUT_CONSUMER,
 		.pressed = (usage != 0U),

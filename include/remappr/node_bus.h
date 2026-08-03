@@ -246,6 +246,17 @@ int remappr_node_bus_set_fwd_mode(uint8_t mode);
 bool remappr_node_bus_src_uid(uint8_t src, uint8_t *uid_out, uint8_t *uid_len_out);
 
 /**
+ * Whether this node forwards RAW physical positions upstream (§N4c mode A) right
+ * now: true only for a FOLLOWER whose config selected fwd_mode PHYSICAL and whose
+ * upstream coordinator advertised REMAPPR_NODE_CAP_POSITION (per-link negotiation).
+ * The follower emit path uses it to send positions instead of resolved HID and to
+ * suppress the resolved-HID forward; a coordinator, a degraded standalone-main, or
+ * a link to a mode-B coordinator all return false (mode B). Always false when
+ * CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is off.
+ */
+bool remappr_node_bus_position_mode_active(void);
+
+/**
  * Load an authoritative config blob into this node's dual-slot store (§19), so
  * the node becomes a cluster source and advertises the blob's (version, crc32)
  * in its heartbeats. Requires CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC. @return 0,
