@@ -459,6 +459,24 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve(
 	uint16_t local_pos, uint16_t *abs_pos_out);
 
 /**
+ * Resolve @p local_pos against an already-found cluster @p node — the same bound
+ * (@p local_pos vs rows*cols) + add @ref remappr_cluster_node.position_base as
+ * @ref remappr_cluster_resolve, minus the UID lookup. The live coordinator RX
+ * path caches the @ref remappr_cluster_node pointer per source at join (short-id
+ * -> node) and calls this once per input event, so the O(node_count) UID search
+ * runs only at join, never on the fast path. @ref remappr_cluster_resolve is the
+ * one-shot convenience (find + this) for callers holding only a UID.
+ *
+ * A NULL @p node yields NO_NODE, so a cache miss drops with the same status as a
+ * UID absent from the map. @p abs_pos_out is written only on OK.
+ *
+ * @return REMAPPR_CLUSTER_RESOLVE_OK, or NO_NODE / OOB (both a silent drop).
+ */
+enum remappr_cluster_resolve_status remappr_cluster_resolve_node(
+	const struct remappr_cluster_node *node,
+	uint16_t local_pos, uint16_t *abs_pos_out);
+
+/**
  * Outcome of validating a decoded cluster map against the coordinator's
  * whole-cluster keymap (§5.2 / §21 final gate). A non-OK map is a configuration
  * error the coordinator refuses, not a per-event drop.
