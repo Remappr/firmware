@@ -128,3 +128,58 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve(
 	*abs_pos_out = (uint16_t)abs;
 	return REMAPPR_CLUSTER_RESOLVE_OK;
 }
+
+enum remappr_cluster_validate_status remappr_cluster_validate(
+	const struct remappr_cluster_config *cfg,
+	uint16_t num_positions, uint8_t *bad_node_out)
+{
+	if (cfg == NULL || cfg->nodes == NULL) {
+		return REMAPPR_CLUSTER_VALIDATE_OK;
+	}
+
+	for (uint8_t i = 0; i < cfg->node_count; i++) {
+		const struct remappr_cluster_node *a = &cfg->nodes[i];
+
+		/* rows,cols are u8 so the product fits u16; base+span can overflow it,
+		 * so widen. An empty node (rows*cols == 0) occupies no positions — it
+		 * can neither overrun the keymap nor overlap a peer. */
+		uint32_t a_span = (uint32_t)a->rows * a->cols;
+
+		if (a_span == 0U) {
+			continue;
+		}
+
+		uint32_t a_end = (uint32_t)a->position_base + a_span;
+
+		/* Every key the node forwards must land in a keymap cell, else
+		 * remappr_cluster_resolve yields a position the engine cannot hold. */
+		if (a_end > num_positions) {
+			if (bad_node_out != NULL) {
+				*bad_node_out = i;
+			}
+			return REMAPPR_CLUSTER_VALIDATE_OOB;
+		}
+
+		/* Ranges must be disjoint: an overlap maps two followers' keys onto the
+		 * same cluster cells. [a,b) and [c,d) overlap iff a < d && c < b.
+		 * O(n^2) over a handful of nodes (bounded by the roster). */
+		for (uint8_t j = 0; j < i; j++) {
+			const struct remappr_cluster_node *b = &cfg->nodes[j];
+			uint32_t b_span = (uint32_t)b->rows * b->cols;
+
+			if (b_span == 0U) {
+				continue;
+			}
+
+			uint32_t b_end = (uint32_t)b->position_base + b_span;
+
+			if (a->position_base < b_end && b->position_base < a_end) {
+				if (bad_node_out != NULL) {
+					*bad_node_out = i; /* the later of the pair */
+				}
+				return REMAPPR_CLUSTER_VALIDATE_OVERLAP;
+			}
+		}
+	}
+	return REMAPPR_CLUSTER_VALIDATE_OK;
+}
