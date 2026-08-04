@@ -171,6 +171,26 @@ static uint8_t nb_fwd_mode =
 	REMAPPR_FWD_MODE_RESOLVED;
 #endif
 
+/* §6 (N5b) promote->mode-B: true when this node holds a RESOLVABLE whole-cluster
+ * map (a designated mode-A coordinator does — set from kb_apply_cluster; a
+ * follower just promoted to main by election does NOT). A mode-A main that lacks
+ * it must retract CAP_POSITION, else its followers forward raw positions it
+ * cannot place (dead keys) until the app re-pushes a cluster map. */
+static bool nb_cluster_resolvable;
+
+/* Effective forwarding mode: the configured mode, except a main advertising
+ * position semantics with no resolvable cluster map is forced to mode B so it
+ * stops advertising the position capability. A follower (never main) and a
+ * mapped coordinator are unaffected. */
+static uint8_t nb_fwd_mode_effective(void)
+{
+	if (nb_fwd_mode == REMAPPR_FWD_MODE_PHYSICAL && nb_role_is_main() &&
+	    !nb_cluster_resolvable) {
+		return REMAPPR_FWD_MODE_RESOLVED;
+	}
+	return nb_fwd_mode;
+}
+
 /* §N4c mode-A coordinator dispatch (short-id -> UID). A raw INPUT_EVENT carries
  * only the source short-id (ev->src); the cluster map (TBL_CLUSTER) is keyed by
  * hardware UID, and short-ids are minted dynamically at join, so they are not in
@@ -598,8 +618,9 @@ void nb_send_hello(struct nb_port *p)
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 			/* §N4c mode-A: advertise position semantics only when the
-			 * config blob selected physical forwarding on this node. */
-			| (nb_fwd_mode == REMAPPR_FWD_MODE_PHYSICAL ?
+			 * config blob selected physical forwarding AND (§6 N5b) this
+			 * node can actually resolve the cluster if it is the main. */
+			| (nb_fwd_mode_effective() == REMAPPR_FWD_MODE_PHYSICAL ?
 			   REMAPPR_NODE_CAP_POSITION : 0U)
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
@@ -1278,6 +1299,32 @@ int remappr_node_bus_set_fwd_mode(uint8_t mode)
 	return -ENOTSUP;
 #endif
 }
+
+int remappr_node_bus_set_cluster_resolvable(bool resolvable)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §6 N5b: gates whether a mode-A MAIN advertises CAP_POSITION (a promoted
+	 * main with no map retracts it). Single aligned store, read by the HELLO
+	 * builder via nb_fwd_mode_effective(). */
+	nb_cluster_resolvable = resolvable;
+	return 0;
+#else
+	ARG_UNUSED(resolvable);
+	return -ENOTSUP;
+#endif
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* Re-send HELLO on every port so peers re-negotiate this node's caps after a
+ * role/mode change — §6 N5b: a freshly-promoted main re-advertises here and, with
+ * no cluster map, retracts CAP_POSITION so its followers fall back to mode B. */
+void nb_rehello_all(void)
+{
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		nb_send_hello(&nb_ports[i]);
+	}
+}
+#endif
 
 int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len)
 {

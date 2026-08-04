@@ -114,6 +114,12 @@ static void nb_run_elect_actions(uint32_t act, uint32_t now)
 		/* §5 roster: fresh authority — rebuild + flood the snapshot, and
 		 * notify the app glue so the live role reaches the radio too. */
 		nb_roster_on_become_main();
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* §6 N5b: re-advertise caps — a promoted main with no resolvable
+		 * cluster map retracts CAP_POSITION (mode B) so followers don't
+		 * forward positions it cannot place. */
+		nb_rehello_all();
+#endif
 	}
 	/* FLOOD_BEACON and SEND_HEARTBEAT both map to one beacon flood. */
 	if (act & (REMAPPR_ELECT_ACT_FLOOD_BEACON |

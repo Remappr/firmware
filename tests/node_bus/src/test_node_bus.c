@@ -631,6 +631,46 @@ ZTEST(node_bus_main, test_runtime_role_override)
 	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_CLUSTER_MAIN, "main role bit");
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §6 (N5b) promote->mode-B: a mode-A MAIN re-advertises via nb_rehello_all and
+ * carries CAP_POSITION only while it holds a resolvable cluster map. */
+void nb_rehello_all(void);
+
+static bool main_hello_advertises_position(void)
+{
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t len = 0;
+	struct remappr_hello adv;
+
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain prior TX */
+	nb_rehello_all();
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_HELLO, pl, &len), "no HELLO emitted");
+	zassert_equal(remappr_hello_decode(pl, len, &adv), REMAPPR_NP_OK,
+		      "HELLO decode");
+	return (adv.caps & REMAPPR_NODE_CAP_POSITION) != 0U;
+}
+
+ZTEST(node_bus_main, test_promote_demotes_to_mode_b)
+{
+	zassert_ok(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_PHYSICAL),
+		   "select mode-A");
+
+	/* A mode-A main WITHOUT a resolvable cluster map (e.g. a follower just
+	 * promoted by election) must retract CAP_POSITION so its followers stay
+	 * mode B instead of forwarding raw positions it cannot place. */
+	zassert_ok(remappr_node_bus_set_cluster_resolvable(false), "no map");
+	zassert_false(main_hello_advertises_position(),
+		      "a mode-A main with no cluster map must retract CAP_POSITION");
+
+	/* A mode-A main WITH a resolvable map (a designated coordinator) advertises
+	 * mode A as usual. */
+	zassert_ok(remappr_node_bus_set_cluster_resolvable(true), "map present");
+	zassert_true(main_hello_advertises_position(),
+		     "a mode-A main with a cluster map advertises CAP_POSITION");
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+
 ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 
