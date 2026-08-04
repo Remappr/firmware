@@ -207,6 +207,17 @@ int remappr_node_bus_peer_status(uint8_t port_index,
  */
 int remappr_node_bus_set_main(bool coordinator);
 
+struct remappr_link_profile;
+/**
+ * Apply the effective link profile (§8, N6): override the §6 election cadence
+ * (campaign / heartbeat / candidacy / demotion / handover) with the profile's
+ * knobs. Latched when called before remappr_node_bus_init (the config-load path
+ * runs first), applied to the live FSM otherwise. A no-op without
+ * CONFIG_REMAPPR_NODE_BUS_ELECTION (the election cadence is the only profile
+ * consumer today). @return 0 or -EINVAL on a NULL profile.
+ */
+int remappr_node_bus_apply_link_profile(const struct remappr_link_profile *p);
+
 /**
  * Raise or clear the BUSY heartbeat flag (§N5a role failover): while set, a
  * watcher grants this node an extended departure grace, so a planned stall — a
