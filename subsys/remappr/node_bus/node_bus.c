@@ -1174,9 +1174,16 @@ bool remappr_node_bus_position_mode_active(void)
 	 * degraded standalone-main (nb_role_is_main), or a link to a mode-B coordinator
 	 * (no cap — e.g. it failed its cluster-map validate) all stay mode B, so a
 	 * follower never emits a position the other end cannot resolve. */
-	return !nb_role_is_main() && nb_fwd_mode == REMAPPR_FWD_MODE_PHYSICAL &&
-	       nb_upstream >= 0 &&
-	       (nb_ports[nb_upstream].peer_caps & REMAPPR_NODE_CAP_POSITION) != 0U;
+	bool follower = !nb_role_is_main();
+	bool phys = nb_fwd_mode == REMAPPR_FWD_MODE_PHYSICAL;
+	bool up = nb_upstream >= 0;
+	uint32_t caps = up ? nb_ports[nb_upstream].peer_caps : 0U;
+
+	if (follower) {
+		LOG_DBG("posmode: phys=%d up=%d peer_caps=0x%x", phys, up, caps);
+	}
+	return follower && phys && up &&
+	       (caps & REMAPPR_NODE_CAP_POSITION) != 0U;
 #else
 	return false;
 #endif
