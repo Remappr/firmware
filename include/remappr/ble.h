@@ -76,6 +76,16 @@ void remappr_ble_set_modifiers(uint8_t modifiers);
  */
 int remappr_ble_submit(void);
 
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+/**
+ * Send a Consumer-page (media) usage over HOGP, full-state (0 = release), §N1.5.
+ * Requires CONFIG_REMAPPR_BLE_CONSUMER (adds the consumer report + HID report
+ * IDs; a host bonded before that was enabled must re-pair). @return 0, -EAGAIN
+ * if no peer is ready, else negative errno from the host stack.
+ */
+int remappr_ble_consumer(uint16_t usage);
+#endif
+
 /* ---- profile control ----------------------------------------------------- *
  * These drive the manager and immediately apply the resulting action bitmask
  * against the host stack. They exist so a future control-protocol transport

@@ -32,14 +32,17 @@
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h> /* sys_put_le16 (consumer report, §N1.5) */
 
 #include <bluetooth/services/hids.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_ble, CONFIG_REMAPPR_BLE_LOG_LEVEL);
 
-/* Single keyboard input report (boot 6KRO, 8 B) + one LED output report. No
- * report IDs: one input and one output report on the interface. */
+/* Keyboard input report (boot 6KRO, 8 B) + LED output report. With
+ * CONFIG_REMAPPR_BLE_CONSUMER a second 2-byte Consumer Control input report is
+ * added (§N1.5), which forces HID report IDs (keyboard = 1, consumer = 2) on the
+ * report-protocol map; without it the map has no report IDs, exactly as before. */
 #define INPUT_REPORT_KEYS_MAX_LEN  REMAPPR_KBD_BOOT_LEN /* mod + reserved + 6 */
 #define OUTPUT_REPORT_MAX_LEN      1U                   /* LED bitfield */
 #define INPUT_REP_KEYS_IDX         0
@@ -48,11 +51,77 @@ LOG_MODULE_REGISTER(remappr_ble, CONFIG_REMAPPR_BLE_LOG_LEVEL);
 /* HID 1.11; appearance 0x03C1 = HID Keyboard. */
 #define BASE_USB_HID_SPEC_VERSION  0x0101
 
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+#define INPUT_REPORT_CONSUMER_MAX_LEN 2U   /* one 16-bit Consumer usage */
+#define INPUT_REP_CONSUMER_IDX        1
+#define HID_REPORT_ID_KEYS            0x01U
+#define HID_REPORT_ID_CONSUMER        0x02U
+BT_HIDS_DEF(hids_obj, OUTPUT_REPORT_MAX_LEN, INPUT_REPORT_KEYS_MAX_LEN,
+	    INPUT_REPORT_CONSUMER_MAX_LEN);
+#else
 BT_HIDS_DEF(hids_obj, OUTPUT_REPORT_MAX_LEN, INPUT_REPORT_KEYS_MAX_LEN);
+#endif
 
 /* Standard boot keyboard report map: 8 modifier bits, 1 reserved byte, 6 key
  * array bytes (input); 5 LED bits + 3 padding (output). Matches the bytes the
- * hid_report boot codec produces, so USB and BLE reports are interchangeable. */
+ * hid_report boot codec produces, so USB and BLE reports are interchangeable.
+ * With CONFIG_REMAPPR_BLE_CONSUMER the keyboard collection carries Report ID 1
+ * and a Consumer Control collection (Report ID 2) is appended; report IDs are
+ * mandatory once a second report shares the map. Boot protocol is unaffected. */
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+static const uint8_t kbd_report_map[] = {
+	0x05, 0x01,       /* Usage Page (Generic Desktop) */
+	0x09, 0x06,       /* Usage (Keyboard) */
+	0xA1, 0x01,       /* Collection (Application) */
+	0x85, HID_REPORT_ID_KEYS, /* Report ID (1) */
+	/* Modifier bits */
+	0x05, 0x07,       /* Usage Page (Key Codes) */
+	0x19, 0xE0,       /* Usage Minimum (224) */
+	0x29, 0xE7,       /* Usage Maximum (231) */
+	0x15, 0x00,       /* Logical Minimum (0) */
+	0x25, 0x01,       /* Logical Maximum (1) */
+	0x75, 0x01,       /* Report Size (1) */
+	0x95, 0x08,       /* Report Count (8) */
+	0x81, 0x02,       /* Input (Data, Var, Abs) */
+	/* Reserved byte */
+	0x95, 0x01,       /* Report Count (1) */
+	0x75, 0x08,       /* Report Size (8) */
+	0x81, 0x01,       /* Input (Const) */
+	/* Key array (6 bytes) */
+	0x95, 0x06,       /* Report Count (6) */
+	0x75, 0x08,       /* Report Size (8) */
+	0x15, 0x00,       /* Logical Minimum (0) */
+	0x25, 0x65,       /* Logical Maximum (101) */
+	0x05, 0x07,       /* Usage Page (Key Codes) */
+	0x19, 0x00,       /* Usage Minimum (0) */
+	0x29, 0x65,       /* Usage Maximum (101) */
+	0x81, 0x00,       /* Input (Data, Array) */
+	/* LED output */
+	0x95, 0x05,       /* Report Count (5) */
+	0x75, 0x01,       /* Report Size (1) */
+	0x05, 0x08,       /* Usage Page (LEDs) */
+	0x19, 0x01,       /* Usage Minimum (1) */
+	0x29, 0x05,       /* Usage Maximum (5) */
+	0x91, 0x02,       /* Output (Data, Var, Abs) */
+	0x95, 0x01,       /* Report Count (1) */
+	0x75, 0x03,       /* Report Size (3) */
+	0x91, 0x01,       /* Output (Const) padding */
+	0xC0,             /* End Collection (keyboard) */
+	/* Consumer Control (media keys): one 16-bit usage array, Report ID 2. */
+	0x05, 0x0C,       /* Usage Page (Consumer) */
+	0x09, 0x01,       /* Usage (Consumer Control) */
+	0xA1, 0x01,       /* Collection (Application) */
+	0x85, HID_REPORT_ID_CONSUMER, /* Report ID (2) */
+	0x15, 0x00,       /* Logical Minimum (0) */
+	0x26, 0xFF, 0x0F, /* Logical Maximum (0x0FFF) */
+	0x19, 0x00,       /* Usage Minimum (0) */
+	0x2A, 0xFF, 0x0F, /* Usage Maximum (0x0FFF) */
+	0x75, 0x10,       /* Report Size (16) */
+	0x95, 0x01,       /* Report Count (1) */
+	0x81, 0x00,       /* Input (Data, Array, Abs) */
+	0xC0              /* End Collection (consumer) */
+};
+#else
 static const uint8_t kbd_report_map[] = {
 	0x05, 0x01,       /* Usage Page (Generic Desktop) */
 	0x09, 0x06,       /* Usage (Keyboard) */
@@ -91,6 +160,7 @@ static const uint8_t kbd_report_map[] = {
 	0x91, 0x01,       /* Output (Const) padding */
 	0xC0              /* End Collection */
 };
+#endif /* CONFIG_REMAPPR_BLE_CONSUMER */
 
 /* Advertising payload: keyboard appearance, LE-only flags, HIDS + BAS UUIDs.
  * The name rides the scan response. */
@@ -384,13 +454,29 @@ static int hids_init(void)
 
 	inp = &init.inp_rep_group_init.reports[INPUT_REP_KEYS_IDX];
 	inp->size = INPUT_REPORT_KEYS_MAX_LEN;
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+	inp->id = HID_REPORT_ID_KEYS; /* report IDs are on once consumer shares the map */
+#else
 	inp->id = 0;
+#endif
 	inp->handler = inp_rep_notif_handler;
 	init.inp_rep_group_init.cnt++;
 
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+	inp = &init.inp_rep_group_init.reports[INPUT_REP_CONSUMER_IDX];
+	inp->size = INPUT_REPORT_CONSUMER_MAX_LEN;
+	inp->id = HID_REPORT_ID_CONSUMER;
+	inp->handler = inp_rep_notif_handler; /* same subscribe-tracking handler */
+	init.inp_rep_group_init.cnt++;
+#endif
+
 	outp = &init.outp_rep_group_init.reports[OUTPUT_REP_KEYS_IDX];
 	outp->size = OUTPUT_REPORT_MAX_LEN;
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+	outp->id = HID_REPORT_ID_KEYS; /* LED output lives inside the keyboard collection */
+#else
 	outp->id = 0;
+#endif
 	outp->handler = led_outp_rep_handler;
 	init.outp_rep_group_init.cnt++;
 
@@ -427,6 +513,22 @@ int remappr_ble_submit(void)
 	return bt_hids_inp_rep_send(&hids_obj, active_conn, INPUT_REP_KEYS_IDX,
 				    report, len, NULL);
 }
+
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+int remappr_ble_consumer(uint16_t usage)
+{
+	uint8_t report[INPUT_REPORT_CONSUMER_MAX_LEN];
+
+	if (!remappr_ble_ready()) {
+		return -EAGAIN;
+	}
+	/* Full-state 16-bit Consumer usage (0 = release), same layout as the USB /
+	 * 2.4 GHz consumer reports, so the host-link arbiter routes it unchanged. */
+	sys_put_le16(usage, report);
+	return bt_hids_inp_rep_send(&hids_obj, active_conn, INPUT_REP_CONSUMER_IDX,
+				    report, sizeof(report), NULL);
+}
+#endif /* CONFIG_REMAPPR_BLE_CONSUMER */
 
 /* ---- profile control ----------------------------------------------------- */
 

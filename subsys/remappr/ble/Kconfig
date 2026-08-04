@@ -39,6 +39,22 @@ config REMAPPR_BLE_CONTROL
 
 if REMAPPR_BLE
 
+config REMAPPR_BLE_CONSUMER
+	bool "BLE HOGP consumer-control (media keys) report"
+	select BT_GATT_SERVICE_CHANGED
+	help
+	  Add a Consumer Control (media/volume) input report to the HOGP service
+	  (§N1.5) so a BLE-connected host receives media keys through the same
+	  host-link arbiter as the keyboard. This introduces HID report IDs
+	  (keyboard = 1, consumer = 2) on the report-protocol map — a report-map
+	  change that invalidates the map a previously-bonded host cached, so a host
+	  bonded before this was enabled must RE-PAIR (a GATT Service Changed
+	  indication prompts re-discovery). Boot-protocol keyboard input is unaffected
+	  (its own fixed characteristic). Default off: the report map and existing
+	  bonds stay byte-identical to a pre-N1.5 build until a bench proves media
+	  keys on a bonded macOS/Windows host and re-verifies BIOS boot-protocol
+	  typing.
+
 module = REMAPPR_BLE
 module-str = Remappr BLE
 source "subsys/logging/Kconfig.template.log_config"
