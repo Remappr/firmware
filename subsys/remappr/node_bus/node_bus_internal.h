@@ -159,6 +159,9 @@ void nb_reconcile_snapshot(struct nb_port *p, const uint8_t *payload, uint16_t l
 void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
 		enum remappr_tx_class cls);
 void nb_send_hello(struct nb_port *p);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+void nb_rehello_all(void); /* §6 N5b: re-advertise caps after a role/mode change */
+#endif
 void nb_send_sync_req(struct nb_port *p);
 void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2);
 uint16_t nb_alloc_short_id(void);

@@ -349,6 +349,9 @@ const struct remappr_keymap *load_stored_config(void)
 	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
 	 * a bad map degrades to mode B (retracts the capability). */
 	kb_apply_cluster(buf, len, cfg_keymap.num_positions);
+	/* §6 N5b: publish whether we hold a resolvable cluster map so a mode-A main
+	 * that lacks one retracts CAP_POSITION (promote->mode-B). */
+	(void)remappr_node_bus_set_cluster_resolvable(kb_cluster_config() != NULL);
 #endif
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
