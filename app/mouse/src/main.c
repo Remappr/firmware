@@ -27,6 +27,9 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+#include <remappr/host_link.h> /* single-active-transport arbiter (N7) */
+#endif
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
@@ -152,10 +155,16 @@ static void apply_event(struct remappr_mouse_acc *acc, const struct mouse_evt *m
 
 #endif /* CONFIG_REMAPPR_UI_INPUT_SVC */
 
-/* Coalesced report sink: fan one snapshot to every compiled output transport.
- * Each submit no-ops with -EAGAIN when its host is not ready. */
+/* Coalesced report sink. With the host-link arbiter compiled in, the report
+ * rides the single highest-priority ready transport (USB -> 2.4 GHz -> BLE),
+ * matching the keyboard node — no double-emit when a wired node is still paired
+ * to a dongle. Without the arbiter it falls back to fanning to every compiled
+ * transport directly (each submit no-ops with -EAGAIN when its host isn't ready). */
 static void submit_report(const struct remappr_radio_mouse *m)
 {
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+	remappr_host_link_mouse(m);
+#else
 	int err = remappr_hid_mouse_submit(m);
 
 	if (err && err != -EAGAIN) {
@@ -167,6 +176,7 @@ static void submit_report(const struct remappr_radio_mouse *m)
 		LOG_WRN("Radio mouse submit failed (%d)", err);
 	}
 #endif
+#endif /* CONFIG_REMAPPR_HOST_LINK */
 }
 
 int main(void)
@@ -192,6 +202,12 @@ int main(void)
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	(void)remappr_ui_input_svc_init();
+#endif
+
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+	/* Register the USB (+ 2.4 GHz) pointer sinks now that their transports are
+	 * up, so the report rides one arbitrated host link (N7). */
+	remappr_host_link_register_builtins();
 #endif
 
 	remappr_mouse_reset(&acc);
