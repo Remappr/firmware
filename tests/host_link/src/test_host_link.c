@@ -14,6 +14,7 @@
 #include <remappr/host_link.h>
 #include <remappr/hid_report.h>
 #include <remappr/node_election.h>
+#include <remappr/radio_proto.h> /* struct remappr_radio_mouse (pointer report) */
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
@@ -30,6 +31,8 @@ struct mock_rec {
 	int submit_ret;    /* value submit() returns (0 = delivered); default 0 */
 	int last_consumer; /* -1 = never called */
 	int last_sysctrl;  /* -1 = never called */
+	int mouse_submits; /* count of mouse() calls */
+	uint8_t last_mouse_buttons; /* button byte of the last routed report */
 };
 
 static struct mock_rec rec[3];
@@ -70,6 +73,22 @@ DEFINE_MOCK(0)
 DEFINE_MOCK(1)
 DEFINE_MOCK(2)
 
+/* Pointer op (N7) — only the USB(0) and dongle(1) sinks carry it, matching the
+ * real builtins; BLE(2) has no pointer transport. Kept out of DEFINE_MOCK so
+ * that macro stays focused on the keyboard triplet. */
+static int mock0_mouse(const struct remappr_radio_mouse *m)
+{
+	rec[0].mouse_submits++;
+	rec[0].last_mouse_buttons = m ? m->buttons : 0xFFU;
+	return 0;
+}
+static int mock1_mouse(const struct remappr_radio_mouse *m)
+{
+	rec[1].mouse_submits++;
+	rec[1].last_mouse_buttons = m ? m->buttons : 0xFFU;
+	return 0;
+}
+
 /* Mirror the real builtins' shapes: USB has consumer+sysctrl, radio has consumer
  * only, BLE has neither (so the arbiter must skip a NULL op, not crash). */
 static const struct remappr_hid_sink sink_usb = {
@@ -77,12 +96,14 @@ static const struct remappr_hid_sink sink_usb = {
 	.ready = mock0_ready, .set_key = mock0_set_key,
 	.set_modifiers = mock0_set_modifiers, .submit = mock0_submit,
 	.consumer = mock0_consumer, .sysctrl = mock0_sysctrl,
+	.mouse = mock0_mouse,
 };
 static const struct remappr_hid_sink sink_radio = {
 	.name = "2.4 GHz dongle", .priority = REMAPPR_XPORT_DONGLE,
 	.ready = mock1_ready, .set_key = mock1_set_key,
 	.set_modifiers = mock1_set_modifiers, .submit = mock1_submit,
 	.consumer = mock1_consumer, .sysctrl = NULL,
+	.mouse = mock1_mouse,
 };
 static const struct remappr_hid_sink sink_ble = {
 	.name = "BLE", .priority = REMAPPR_XPORT_BLE,
@@ -358,6 +379,83 @@ ZTEST(host_link, test_registry_capacity)
 	}
 	zassert_equal(accepted, 4, "registry should accept exactly its capacity");
 	zassert_equal(remappr_host_link_register(&sink_usb), -ENOMEM);
+}
+
+/* A pointer report rides the single highest-priority ready sink that has a mouse
+ * op, exactly like the keyboard report; a sink with no mouse op is skipped. */
+ZTEST(host_link, test_mouse_follows_active_link)
+{
+	struct remappr_radio_mouse m = { .buttons = 0x01, .dx = 5 };
+
+	register_all();
+
+	/* Only BLE ready — it has no mouse op, so this is a silent no-op. */
+	rec[2].ready = true;
+	remappr_host_link_mouse(&m);
+	zassert_equal(rec[2].mouse_submits, 0, "BLE has no pointer transport");
+
+	/* Dongle up (outranks BLE) — its mouse op receives the report. */
+	rec[1].ready = true;
+	remappr_host_link_mouse(&m);
+	zassert_equal(rec[1].mouse_submits, 1);
+	zassert_equal(rec[1].last_mouse_buttons, 0x01);
+
+	/* USB up (outranks all) — routes there instead. */
+	rec[0].ready = true;
+	remappr_host_link_mouse(&m);
+	zassert_equal(rec[0].mouse_submits, 1);
+	zassert_equal(rec[0].last_mouse_buttons, 0x01);
+}
+
+/* A held mouse button is released (report zeroed) on the outgoing link when the
+ * active pointer link switches, so it cannot stick on a transport the host is no
+ * longer reading — the §4.1 "release covers all report kinds" contract. */
+ZTEST(host_link, test_mouse_released_on_switch)
+{
+	struct remappr_radio_mouse m = { .buttons = 0x01 };
+
+	register_all();
+	rec[0].ready = true; /* USB active */
+	remappr_host_link_mouse(&m);
+	zassert_equal(rec[0].mouse_submits, 1);
+	zassert_equal(rec[0].last_mouse_buttons, 0x01);
+
+	rec[0].ready = false; /* USB drops */
+	rec[1].ready = true;  /* dongle up */
+	remappr_host_link_mouse(&m);
+
+	/* USB got a zeroed report on the way out; the dongle now carries it. */
+	zassert_equal(rec[0].last_mouse_buttons, 0x00, "held button not released on old link");
+	zassert_equal(rec[1].mouse_submits, 1);
+	zassert_equal(rec[1].last_mouse_buttons, 0x01);
+}
+
+/* A pointer-only sink (no keyboard triplet, mouse set) is accepted; sinks with
+ * no output kind or a partial keyboard triplet are still rejected. */
+ZTEST(host_link, test_register_pointer_only_sink)
+{
+	static const struct remappr_hid_sink mouse_only = {
+		.name = "USB mouse", .priority = REMAPPR_XPORT_USB,
+		.ready = mock0_ready, .mouse = mock0_mouse,
+	};
+	static const struct remappr_hid_sink neither = {
+		.name = "bad", .priority = 1, .ready = mock0_ready,
+	};
+	static const struct remappr_hid_sink partial_kbd = {
+		.name = "half", .priority = 1, .ready = mock0_ready,
+		.set_key = mock0_set_key, /* missing set_modifiers/submit */
+	};
+	struct remappr_radio_mouse m = { .buttons = 0x02 };
+
+	zassert_ok(remappr_host_link_register(&mouse_only));
+	zassert_equal(remappr_host_link_register(&neither), -EINVAL);
+	zassert_equal(remappr_host_link_register(&partial_kbd), -EINVAL);
+
+	/* The registered pointer sink receives a routed report. */
+	rec[0].ready = true;
+	remappr_host_link_mouse(&m);
+	zassert_equal(rec[0].mouse_submits, 1);
+	zassert_equal(rec[0].last_mouse_buttons, 0x02);
 }
 
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
