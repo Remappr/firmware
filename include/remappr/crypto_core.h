@@ -36,6 +36,7 @@ enum remappr_crypto_result {
 
 #define REMAPPR_CRYPTO_X25519_PUBLIC_LEN 32U
 #define REMAPPR_CRYPTO_AES128_KEY_LEN    16U
+#define REMAPPR_CRYPTO_SHA256_LEN        32U
 
 /** Ensure psa_crypto_init() ran (idempotent). */
 int remappr_crypto_init(void);
@@ -98,6 +99,17 @@ int remappr_crypto_aead_ccm_open(psa_key_id_t key, size_t tag_len,
 				 const uint8_t *aad, size_t aad_len,
 				 const uint8_t *cipher, size_t cipher_len,
 				 uint8_t *out, size_t out_cap, size_t *out_len);
+
+/**
+ * HMAC-SHA256 keyed MAC over @p data (@p data_len bytes), written to @p out
+ * truncated to its @p out_len leading bytes (1..REMAPPR_CRYPTO_SHA256_LEN).
+ * @p key is the raw MAC key of @p key_len bytes. Wire-AGNOSTIC: the caller
+ * frames the covered bytes (domain-separation label, message type, epoch, …)
+ * and picks the truncation length. @return REMAPPR_CRYPTO_OK on success.
+ */
+int remappr_crypto_hmac_sha256(const uint8_t *key, size_t key_len,
+			       const uint8_t *data, size_t data_len,
+			       uint8_t *out, size_t out_len);
 
 /** Constant-time comparison. @return true iff the @p len bytes are equal. */
 bool remappr_crypto_ct_equal(const uint8_t *a, const uint8_t *b, size_t len);
