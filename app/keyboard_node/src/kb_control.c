@@ -573,27 +573,28 @@ void control_setup(void)
 
 /* Dispatch one request from @p req/@p n and send the reply via @p send.
  * @p owner_token identifies the originating transport (CTRL_OWNER_USB/BLE) for
- * the cross-transport session-owner guard; ignored on no-auth builds. */
+ * the cross-transport session-owner guard; ignored on no-auth builds.
+ * @p relayed is true ONLY for the radio relay leg (CTRL_OWNER_RADIO), letting a
+ * plaintext outer-UCH target_node != 0 through; the caller sets it explicitly
+ * per transport (see below). */
 static void control_dispatch_one(const uint8_t *req, int n,
 				 int (*send)(const uint8_t *, size_t),
-				 const void *owner_token)
+				 const void *owner_token, bool relayed)
 {
 	uint8_t resp[CONTROL_DISPATCH_CAP];
 	size_t rlen;
 
-#if !defined(CONFIG_REMAPPR_CONTROL_AUTH) && !defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#if !defined(CONFIG_REMAPPR_CONTROL_AUTH)
 	ARG_UNUSED(owner_token);
 #endif
 
-	/* A frame off the radio relay leg (app -> dongle -> node) may carry a
-	 * plaintext outer-UCH target_node != 0: the dongle routed it here on our
-	 * short-id over the authenticated radio session, so the relay leg
-	 * authenticates the target (N2b). Direct USB/BLE frames stay strict. */
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	bool relayed = (owner_token == CTRL_OWNER_RADIO);
-#else
-	const bool relayed = false;
-#endif
+	/* @p relayed marks a frame off the radio relay leg (app -> dongle -> node):
+	 * it may carry a plaintext outer-UCH target_node != 0 because the dongle
+	 * routed it here on our short-id over the authenticated radio session, so the
+	 * relay leg authenticates the target (N2b). Direct USB/BLE frames pass
+	 * relayed=false and stay strict. Set per-transport by the caller — NOT
+	 * inferred from owner_token, which aliases to NULL for every transport on
+	 * no-auth builds (a local USB/BLE frame would then be mis-tagged relayed). */
 
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
 	/* A handshake (BEGIN/FINISH) from a foreign transport may not tear down a
@@ -727,14 +728,14 @@ void control_poll(void)
 	n = remappr_control_usb_poll(req, sizeof(req));
 	if (n > 0) {
 		control_dispatch_one(req, n, remappr_control_usb_send,
-				     CTRL_OWNER_USB);
+				     CTRL_OWNER_USB, false);
 	}
 #endif
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
 	n = remappr_ble_control_poll(req, sizeof(req));
 	if (n > 0) {
 		control_dispatch_one(req, n, remappr_ble_control_send,
-				     CTRL_OWNER_BLE);
+				     CTRL_OWNER_BLE, false);
 	}
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
@@ -746,7 +747,7 @@ void control_poll(void)
 		 * CTRL_OWNER_RADIO frame through the relayed universal entry, which
 		 * accepts the dongle-routed target_node (authenticated by the relay). */
 		control_dispatch_one(req, n, radio_send_control_reply,
-				     CTRL_OWNER_RADIO);
+				     CTRL_OWNER_RADIO, true);
 	}
 #endif
 }
