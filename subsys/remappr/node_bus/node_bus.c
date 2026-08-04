@@ -661,6 +661,10 @@ void nb_send_hello(struct nb_port *p)
 			 * PSK is provisioned (enforcement keys off the local PSK). */
 			| (nb_cluster_psk_present ? REMAPPR_NODE_CAP_ELECT_MAC : 0U)
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+			/* §8 N6: this node can renegotiate the USART baud at runtime. */
+			| REMAPPR_NODE_CAP_BAUD_SWITCH
+#endif
 			,
 		.port_count = NB_PORT_COUNT,
 		.max_baud = 1000000,
@@ -670,6 +674,18 @@ void nb_send_hello(struct nb_port *p)
 	int n;
 
 	memcpy(hello.uid, uid, sizeof(uid));
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+	/* Advertise the negotiable ceiling (the firmware-owned USART_BAUD knob max),
+	 * not the hardcoded default, so a peer knows how high a switch may go. */
+	{
+		struct remappr_link_profile_limit lim;
+
+		if (remappr_link_profile_limit(REMAPPR_LPK_USART_BAUD, &lim) ==
+		    REMAPPR_LINK_PROFILE_OK) {
+			hello.max_baud = lim.max;
+		}
+	}
+#endif
 	n = remappr_hello_encode(&hello, payload, sizeof(payload));
 	if (n > 0) {
 		nb_send_control(p, REMAPPR_PKT_HELLO, REMAPPR_CTRL_BROADCAST,
@@ -1012,6 +1028,197 @@ static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
 
 /* ---- thread -------------------------------------------------------------- */
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+/* ---- §8 (N6) runtime node-bus baud switch -------------------------------- *
+ * A node whose resolved link profile asks for a baud different from the
+ * devicetree current-speed negotiates it with every peer that advertises
+ * REMAPPR_NODE_CAP_BAUD_SWITCH: REQ(baud) -> ACK(baud), then both reconfigure
+ * their USART. A switch that goes silent (the peer's silicon cannot sustain the
+ * rate) reverts to the previous baud after NB_BAUD_CONFIRM_MS. The live
+ * uart_configure() path is HW-validated; uart_emul ignores the rate, so the
+ * native tests exercise the handshake, gating and revert bookkeeping only. */
+#define NB_BAUD_CONFIRM_MS  300U
+#define NB_BAUD_MAX_RETRIES 3U
+
+enum nb_baud_phase {
+	NB_BAUD_IDLE = 0,  /* converged: baud_cur == baud_target (or no target)  */
+	NB_BAUD_WAIT_ACK,  /* initiator sent a REQ, awaiting the peer's ACK       */
+	NB_BAUD_CONFIRM,   /* switched; awaiting an RX frame to confirm the link  */
+};
+
+static uint32_t nb_baud_rd(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void nb_baud_wr(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;         p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+/* Clamp a requested baud to the firmware-owned knob range (§8 constraint table). */
+static uint32_t nb_baud_clamp(uint32_t baud)
+{
+	struct remappr_link_profile_limit lim;
+
+	if (remappr_link_profile_limit(REMAPPR_LPK_USART_BAUD, &lim) !=
+	    REMAPPR_LINK_PROFILE_OK) {
+		return baud;
+	}
+	return baud < lim.min ? lim.min : (baud > lim.max ? lim.max : baud);
+}
+
+/* Reconfigure a port's UART to @p baud (quiesce RX, set the rate, re-arm). On
+ * success updates p->baud_cur; the port is left armed either way. */
+static int nb_port_apply_baud(struct nb_port *p, uint32_t baud)
+{
+	struct uart_config cfg;
+	int rc = uart_config_get(p->uart, &cfg);
+
+	if (rc != 0) {
+		return rc; /* driver has no runtime config (e.g. uart_emul) */
+	}
+	if (cfg.baudrate == baud) {
+		p->baud_cur = baud;
+		return 0;
+	}
+
+	(void)uart_rx_disable(p->uart); /* async: the driver re-arms via the cb */
+	cfg.baudrate = baud;
+	rc = uart_configure(p->uart, &cfg);
+	p->rx_next = 1U;
+	(void)uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+	if (rc == 0) {
+		p->baud_cur = baud;
+		LOG_INF("%s: node-bus baud -> %u", p->name, baud);
+	} else {
+		LOG_ERR("%s: uart_configure(%u) failed (%d)", p->name, baud, rc);
+	}
+	return rc;
+}
+
+/* Enter CONFIRM after a switch: revert to @p prev if no valid RX frame arrives
+ * before the deadline. */
+static void nb_baud_enter_confirm(struct nb_port *p, uint32_t prev, uint32_t now)
+{
+	p->baud_prev = prev;
+	p->baud_switch_rx = p->last_rx_ms;
+	p->baud_deadline = now + NB_BAUD_CONFIRM_MS;
+	p->baud_phase = NB_BAUD_CONFIRM;
+}
+
+/* Responder: the peer proposes a baud. Accept only if we both advertise the cap;
+ * clamp it, ACK at the CURRENT baud (so the still-old-rate initiator hears it),
+ * then switch under the flushed ACK. */
+void nb_baud_on_req(struct nb_port *p, const uint8_t *payload, uint16_t len)
+{
+	if (len < 4U || !(p->peer_caps & REMAPPR_NODE_CAP_BAUD_SWITCH)) {
+		return;
+	}
+	uint32_t baud = nb_baud_clamp(nb_baud_rd(payload));
+	uint32_t prev = p->baud_cur;
+	uint8_t  ack[4];
+
+	nb_baud_wr(ack, baud);
+	nb_send_control(p, REMAPPR_PKT_BAUD_SWITCH_ACK, REMAPPR_CTRL_BROADCAST, ack, 4U);
+	nb_kick_tx(p); /* flush the ACK before the rate changes under it */
+
+	if (baud != prev && nb_port_apply_baud(p, baud) == 0) {
+		p->baud_target = baud; /* converged; do not counter-initiate */
+		nb_baud_enter_confirm(p, prev, nb_now());
+	} else {
+		/* Already at @p baud, or the local switch could not apply — converge the
+		 * target on the live rate so we neither counter-initiate nor loop. */
+		p->baud_target = p->baud_cur;
+		p->baud_phase = NB_BAUD_IDLE;
+	}
+}
+
+/* Initiator: the peer ACKed our REQ. Switch to the agreed baud, then confirm. */
+void nb_baud_on_ack(struct nb_port *p, const uint8_t *payload, uint16_t len)
+{
+	if (len < 4U || p->baud_phase != NB_BAUD_WAIT_ACK) {
+		return; /* no REQ outstanding on this port */
+	}
+	uint32_t baud = nb_baud_clamp(nb_baud_rd(payload));
+	uint32_t prev = p->baud_cur;
+
+	if (baud != prev && nb_port_apply_baud(p, baud) == 0) {
+		nb_baud_enter_confirm(p, prev, nb_now());
+	} else {
+		p->baud_target = p->baud_cur; /* nothing to do / failed — stop */
+		p->baud_phase = NB_BAUD_IDLE;
+		p->baud_deadline = 0U;
+	}
+}
+
+/* Per-port service tick: initiate a REQ when the target differs from the live
+ * rate and the peer supports the switch; time out a missing ACK (bounded
+ * retries); and confirm or revert a completed switch. */
+static void nb_service_baud(struct nb_port *p, uint32_t now)
+{
+	switch (p->baud_phase) {
+	case NB_BAUD_IDLE:
+		if (p->baud_target != 0U && p->baud_target != p->baud_cur &&
+		    (p->peer_caps & REMAPPR_NODE_CAP_BAUD_SWITCH) &&
+		    (p->ready || p->child >= NB_CHILD_HELLO_SENT ||
+		     p->join.state >= REMAPPR_JOIN_TIME_SYNC)) {
+			uint8_t req[4];
+
+			nb_baud_wr(req, p->baud_target);
+			nb_send_control(p, REMAPPR_PKT_BAUD_SWITCH_REQ,
+					REMAPPR_CTRL_BROADCAST, req, 4U);
+			p->baud_phase = NB_BAUD_WAIT_ACK;
+			p->baud_deadline = now + NB_BAUD_CONFIRM_MS;
+		}
+		break;
+	case NB_BAUD_WAIT_ACK:
+		if ((int32_t)(now - p->baud_deadline) >= 0) {
+			if (++p->baud_retries >= NB_BAUD_MAX_RETRIES) {
+				LOG_WRN("%s: BAUD_SWITCH got no ACK — giving up", p->name);
+				p->baud_target = p->baud_cur; /* stop re-requesting */
+				p->baud_retries = 0U;
+			}
+			p->baud_phase = NB_BAUD_IDLE; /* re-REQ next tick until capped */
+			p->baud_deadline = 0U;
+		}
+		break;
+	case NB_BAUD_CONFIRM:
+		if (p->last_rx_ms != p->baud_switch_rx) {
+			p->baud_phase = NB_BAUD_IDLE; /* a frame arrived at the new baud */
+			p->baud_deadline = 0U;
+			p->baud_retries = 0U;
+		} else if ((int32_t)(now - p->baud_deadline) >= 0) {
+			LOG_WRN("%s: new baud %u silent — reverting to %u", p->name,
+				p->baud_cur, p->baud_prev);
+			(void)nb_port_apply_baud(p, p->baud_prev);
+			p->baud_target = p->baud_prev; /* do not immediately retry */
+			p->baud_phase = NB_BAUD_IDLE;
+			p->baud_deadline = 0U;
+		}
+		break;
+	default:
+		p->baud_phase = NB_BAUD_IDLE;
+		break;
+	}
+}
+
+/* §8 consumer: a resolved link profile's usart_baud, applied per port. Seeds the
+ * target; nb_service_baud drives the negotiation once the peer is up. */
+static void nb_baud_set_target(uint32_t baud)
+{
+	uint32_t clamped = nb_baud_clamp(baud);
+
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		nb_ports[i].baud_target = clamped;
+		nb_ports[i].baud_phase = NB_BAUD_IDLE;
+		nb_ports[i].baud_retries = 0U;
+	}
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH */
+
 static void nb_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -1030,6 +1237,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_service_liveness(p, now);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
 			nb_service_input_refresh(p, now);
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+			nb_service_baud(p, now);
 #endif
 			nb_kick_tx(p);
 		}
@@ -1317,6 +1527,11 @@ int remappr_node_bus_apply_link_profile(const struct remappr_link_profile *p)
 	if (p == NULL) {
 		return -EINVAL;
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+	/* §8 (N6): consume the profile's node-bus baud — negotiated per peer by
+	 * nb_service_baud once the link is up; independent of election. */
+	nb_baud_set_target(p->usart_baud);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 	/* Override the §6 election cadence with the profile's knobs (N6). Latched
 	 * if we are not up yet (the config-load path runs before init), applied to
@@ -1327,8 +1542,8 @@ int remappr_node_bus_apply_link_profile(const struct remappr_link_profile *p)
 	} else {
 		nb_link_profile_pending = true;
 	}
-#else
-	ARG_UNUSED(p); /* the election cadence is the only profile consumer today */
+#elif !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+	ARG_UNUSED(p); /* no profile consumer in this build */
 #endif
 	return 0;
 }
@@ -1482,6 +1697,20 @@ static int nb_port_setup(struct nb_port *p, int index)
 		LOG_ERR("%s: UART not ready", p->name);
 		return -ENODEV;
 	}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+	/* §8 (N6): seed the live baud from the devicetree current-speed so a revert
+	 * restores exactly the boot rate. A driver without runtime config leaves
+	 * baud_cur 0 — a switch's target-differs guard then never latches a wrong
+	 * "current" rate. */
+	{
+		struct uart_config ucfg;
+
+		if (uart_config_get(p->uart, &ucfg) == 0) {
+			p->baud_cur = ucfg.baudrate;
+		}
+	}
+#endif
 
 	ring_buf_init(&p->rx_rb, sizeof(p->rx_rb_data), p->rx_rb_data);
 	remappr_tx_queue_init(&p->txq, p->tx_slots,

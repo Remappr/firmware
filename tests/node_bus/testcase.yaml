@@ -67,6 +67,16 @@ tests:
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=y
       - CONFIG_REMAPPR_NODE_BUS_POSITION_FWD=y
+  remappr.node_bus.baud_switch:
+    # §8 (N6): the coordinator faces its child on the downstream port; with the
+    # runtime baud-switch capability it advertises CAP_BAUD_SWITCH, answers a
+    # capable peer's BAUD_SWITCH_REQ with an ACK, gates a peer that lacks the
+    # cap, and initiates its own REQ when a link profile sets a non-default baud.
+    # uart_emul does not model the physical rate — the switch itself is HW-gated.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH=y
   remappr.node_bus.elect_mac:
     # §6 (N5b): authenticate election/roster with the cluster-PSK HMAC. Pulls in a
     # PSA backend (mbedTLS) for lib/crypto_core, like tests/crypto_core.
