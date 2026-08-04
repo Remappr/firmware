@@ -22,6 +22,7 @@
 
 #include <remappr/host_link.h>
 #include <remappr/hid_report.h>
+#include <remappr/radio_proto.h> /* struct remappr_radio_mouse (pointer report) */
 
 LOG_MODULE_REGISTER(remappr_host_link, CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL);
 
@@ -98,8 +99,19 @@ static inline bool host_link_delivery_failed(int err)
 
 int remappr_host_link_register(const struct remappr_hid_sink *sink)
 {
-	if (sink == NULL || sink->ready == NULL || sink->set_key == NULL ||
-	    sink->set_modifiers == NULL || sink->submit == NULL) {
+	bool has_kbd, any_kbd;
+
+	if (sink == NULL || sink->ready == NULL) {
+		return -EINVAL;
+	}
+	/* A sink must carry at least one output kind. The keyboard report needs the
+	 * full set_key/set_modifiers/submit triplet (a partial triplet is malformed);
+	 * a pointer node registers a sink with that triplet NULL and mouse set. */
+	has_kbd = sink->set_key != NULL && sink->set_modifiers != NULL &&
+		  sink->submit != NULL;
+	any_kbd = sink->set_key != NULL || sink->set_modifiers != NULL ||
+		  sink->submit != NULL;
+	if ((any_kbd && !has_kbd) || (!has_kbd && sink->mouse == NULL)) {
 		return -EINVAL;
 	}
 	for (uint8_t i = 0; i < sink_count; i++) {
@@ -146,8 +158,8 @@ static const struct remappr_hid_sink *host_link_pick(void)
  * at link-up is scrubbed too). */
 static void host_link_release(const struct remappr_hid_sink *s)
 {
-	if (s == NULL) {
-		return;
+	if (s == NULL || s->set_key == NULL || s->submit == NULL) {
+		return; /* nothing, or a pointer-only sink with no keyboard state */
 	}
 	s->set_modifiers(0);
 	for (uint8_t usage = 1; usage <= REMAPPR_KBD_USAGE_MAX; usage++) {
@@ -176,6 +188,38 @@ static void host_link_release_aux(const struct remappr_hid_sink *keep)
 	aux_link = NULL;
 }
 
+/* Zero the pointer report on the link we are leaving so a held mouse button
+ * cannot stick on a transport the host is no longer reading. No-op on a
+ * keyboard-only sink (mouse == NULL). */
+static void host_link_release_mouse(const struct remappr_hid_sink *s)
+{
+	static const struct remappr_radio_mouse released = {0};
+
+	if (s == NULL || s->mouse == NULL) {
+		return;
+	}
+	(void)s->mouse(&released);
+}
+
+/* Switch the active link, releasing every report kind on the outgoing sink
+ * first — keyboard keys, a held pointer button, and a held media/system key —
+ * so no state is stranded on a transport the host is no longer reading. Shared
+ * by the keyboard and pointer submit paths, which both own active_sink. Each
+ * release is a no-op on a sink that lacks that report kind. */
+static void host_link_switch_to(const struct remappr_hid_sink *link)
+{
+	host_link_release(active_sink);
+	host_link_release_mouse(active_sink);
+	host_link_release_aux(link);
+	if (link != NULL) {
+		LOG_INF("Host link -> %s", link->name);
+	}
+	active_sink = link;
+	if (link_observer != NULL) {
+		link_observer(link);
+	}
+}
+
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 int remappr_host_link_submit(const struct remappr_kbd_state *state)
 {
@@ -189,15 +233,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 		int err;
 
 		if (link != active_sink) {
-			host_link_release(active_sink);
-			host_link_release_aux(link);
-			if (link != NULL) {
-				LOG_INF("Host link -> %s", link->name);
-			}
-			active_sink = link;
-			if (link_observer != NULL) {
-				link_observer(link);
-			}
+			host_link_switch_to(link);
 		}
 
 		if (link == NULL) {
@@ -233,15 +269,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 	int err;
 
 	if (link != active_sink) {
-		host_link_release(active_sink);
-		host_link_release_aux(link);
-		if (link != NULL) {
-			LOG_INF("Host link -> %s", link->name);
-		}
-		active_sink = link;
-		if (link_observer != NULL) {
-			link_observer(link);
-		}
+		host_link_switch_to(link);
 	}
 
 	if (link == NULL) {
@@ -287,6 +315,22 @@ void remappr_host_link_sysctrl(uint16_t usage)
 	if (usage != 0U) {
 		aux_link = link;
 	}
+}
+
+void remappr_host_link_mouse(const struct remappr_radio_mouse *report)
+{
+	const struct remappr_hid_sink *link = host_link_pick();
+
+	/* Same USB -> dongle -> BLE pick as the keyboard report. A pointer node
+	 * runs no keyboard submit, so this path owns the active-link switch (and
+	 * its outgoing-link release) on such a node. */
+	if (link != active_sink) {
+		host_link_switch_to(link);
+	}
+	if (link == NULL || link->mouse == NULL) {
+		return; /* no ready link, or the active link has no pointer transport */
+	}
+	(void)link->mouse(report);
 }
 
 const struct remappr_hid_sink *remappr_host_link_active(void)

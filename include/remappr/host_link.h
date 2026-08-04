@@ -73,6 +73,16 @@ void remappr_host_link_consumer(uint16_t usage);
  *  including release-on-switch of a held usage. */
 void remappr_host_link_sysctrl(uint16_t usage);
 
+/**
+ * Route a coalesced pointer (mouse) report out the one active host link, so a
+ * standalone pointer node's output follows the same USB -> 2.4 GHz -> BLE
+ * arbitration as the keyboard report instead of fanning to every transport at
+ * once. No-op on a sink with no pointer transport (@ref remappr_hid_sink::mouse
+ * NULL). On a link switch the outgoing link is sent a zeroed report so a held
+ * button cannot stick on a transport the host is no longer reading.
+ */
+void remappr_host_link_mouse(const struct remappr_radio_mouse *report);
+
 /** @return the currently active sink, or NULL if none is ready. */
 const struct remappr_hid_sink *remappr_host_link_active(void);
 
