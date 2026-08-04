@@ -120,6 +120,17 @@ struct nb_port {
 	uint16_t peer_term;         /* peer election term (0 without election) */
 	uint8_t  peer_flags;        /* REMAPPR_NODE_HB_FLAG_* from the last HEARTBEAT */
 	bool     peer_status_seen;  /* a ROLE_STATUS tail has been parsed at least once */
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+	/* --- §8 (N6) runtime baud switch (state machine in node_bus.c) --- */
+	uint32_t baud_cur;       /* live USART baud (seeded from DT current-speed)   */
+	uint32_t baud_target;    /* profile-requested baud (0 = none set yet)        */
+	uint32_t baud_prev;      /* baud to revert to if a switch goes silent        */
+	uint32_t baud_deadline;  /* ms: give-up / revert deadline (0 = no switch)    */
+	uint32_t baud_switch_rx; /* last_rx_ms snapshot at switch (confirm detector) */
+	uint8_t  baud_phase;     /* enum nb_baud_phase (node_bus.c)                  */
+	uint8_t  baud_retries;   /* REQ attempts made without an ACK                 */
+#endif
 };
 
 /* §N4b-2: length of the config-ident base that precedes the HEARTBEAT status
@@ -174,6 +185,12 @@ void nb_cluster_src_learn(uint8_t src, const uint8_t *uid, uint8_t uid_len);
 void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
 void nb_dispatch_control(const struct remappr_ctrl_header *h,
 			 const uint8_t *payload);
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+/* §8 (N6) baud renegotiation ingress, driven from node_bus_rx.c on REQ/ACK. */
+void nb_baud_on_req(struct nb_port *p, const uint8_t *payload, uint16_t len);
+void nb_baud_on_ack(struct nb_port *p, const uint8_t *payload, uint16_t len);
+#endif
 
 /* The ingress pipeline entry point (node_bus_rx.c), drained by the core thread. */
 void nb_drain_rx(struct nb_port *p, uint32_t now);

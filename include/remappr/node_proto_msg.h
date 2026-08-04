@@ -76,6 +76,12 @@ enum remappr_pkt_type {
 	REMAPPR_PKT_INPUT_JOYSTICK      = 0x1E,
 	/** §5 cluster roster snapshot, main → broadcast (see node_roster.h). */
 	REMAPPR_PKT_ROSTER_SYNC         = 0x1F,
+	/** §8 (N6) node-bus baud renegotiation. REQ carries the proposed baud
+	 *  (u32 LE); ACK echoes the accepted baud. Both peers reconfigure their
+	 *  USART after the ACK is flushed. Gated by REMAPPR_NODE_CAP_BAUD_SWITCH —
+	 *  a peer without the capability never emits or receives these. */
+	REMAPPR_PKT_BAUD_SWITCH_REQ     = 0x20,
+	REMAPPR_PKT_BAUD_SWITCH_ACK     = 0x21,
 };
 
 /** INPUT_EVENT kind — the 4-bit type field packed into record byte 0. Distinct
@@ -288,6 +294,12 @@ enum remappr_node_cap {
 	 * un-MAC'd or keyless peer is a default election loser yet still a working
 	 * follower. A cluster with no PSK provisioned never sets it — wire unchanged. */
 	REMAPPR_NODE_CAP_ELECT_MAC = 1u << 9,
+	/* §8 (N6) runtime node-bus baud switch: the node can renegotiate its USART
+	 * baud on a live link via BAUD_SWITCH_REQ/ACK (e.g. a gaming link profile
+	 * raising it to 2 Mbaud). The bit advertises the capability; a peer without
+	 * it never receives a REQ and the link stays at the devicetree baud. Set
+	 * only when CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH is enabled. */
+	REMAPPR_NODE_CAP_BAUD_SWITCH = 1u << 10,
 };
 
 /* §6 (N5b): the election/roster MAC is HMAC-SHA256 truncated to this many bytes,

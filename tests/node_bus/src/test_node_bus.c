@@ -22,6 +22,7 @@
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
 #include <remappr/config_blob.h> /* REMAPPR_FWD_MODE_*, personality decoders */
+#include <remappr/link_profile.h> /* N6 baud-switch: link profile + knob limits */
 
 #define NB_UART DEVICE_DT_GET(DT_NODELABEL(nb_uart))
 
@@ -458,8 +459,16 @@ static void inject_input(uint16_t src, uint16_t input_id, bool pressed)
  * READY by playing the child's half of the handshake. */
 static void drive_main_to_ready(uint16_t child)
 {
-	/* Detect was auto-asserted at init (no DETECT gpio); the main debounces
-	 * then emits HELLO. */
+	/* Force a fresh DETECT edge so the HELLO fires here regardless of a prior
+	 * test in this shared-singleton suite having consumed the boot HELLO (the
+	 * detect was auto-asserted once at init; the main emits HELLO on the edge,
+	 * not periodically). */
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(60));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* flush any stale TX */
+	remappr_node_bus_set_detect(0, true);
+
+	/* Detect debounce -> HELLO. */
 	k_sleep(K_MSEC(120));
 	zassert_true(tx_has_control(REMAPPR_PKT_HELLO),
 		     "main did not send HELLO after detect");
@@ -689,6 +698,119 @@ ZTEST(node_bus_main, test_promote_demotes_to_mode_b)
 		     "a mode-A main with a cluster map advertises CAP_POSITION");
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+/* ---- §8 (N6) runtime baud switch ----------------------------------------- *
+ * uart_emul stores the configured rate but does not model the physical baud, so
+ * these cover the wire handshake, the capability gating and the initiator
+ * trigger. The live uart_configure() sequencing + silent-link revert are
+ * validated on hardware (two nodes). */
+
+static uint32_t rd_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+/* Inject a peer HELLO advertising a chosen capability set. */
+static void inject_hello_caps(uint16_t src, uint32_t caps)
+{
+	struct remappr_hello hello = {
+		.proto_min = REMAPPR_NODE_PROTO_VERSION,
+		.proto_max = REMAPPR_NODE_PROTO_VERSION,
+		.caps = caps,
+		.port_count = 1,
+		.max_baud = 2000000,
+		.uid_len = 4,
+		.uid = {0xDE, 0xAD, 0xBE, 0xEF},
+	};
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	int n = remappr_hello_encode(&hello, pl, sizeof(pl));
+
+	zassert_true(n > 0, "hello encode failed (%d)", n);
+	inject_control(REMAPPR_PKT_HELLO, src, pl, (uint16_t)n);
+}
+
+/* Our own HELLO advertises the capability and the negotiable ceiling. */
+ZTEST(node_bus_main, test_baud_switch_hello_advertises_cap)
+{
+	uint8_t hb[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t hl = 0;
+	struct remappr_hello h;
+
+	/* Bounce DETECT so a fresh HELLO is emitted regardless of prior drains. */
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(80));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* flush TX */
+	remappr_node_bus_set_detect(0, true);
+	k_sleep(K_MSEC(160));
+
+	zassert_true(tx_get_control(REMAPPR_PKT_HELLO, hb, &hl), "no HELLO emitted");
+	zassert_equal(remappr_hello_decode(hb, hl, &h), REMAPPR_NP_OK, "HELLO decode");
+	zassert_true(h.caps & REMAPPR_NODE_CAP_BAUD_SWITCH,
+		     "HELLO must advertise CAP_BAUD_SWITCH");
+	zassert_equal(h.max_baud, 2000000U,
+		      "HELLO advertises the firmware USART_BAUD knob ceiling");
+}
+
+/* A capable peer's REQ is answered with an ACK echoing the clamped baud. */
+ZTEST(node_bus_main, test_baud_switch_req_acked)
+{
+	uint8_t req[4], ack[16];
+	uint16_t acklen = 0;
+
+	inject_hello_caps(7, REMAPPR_NODE_CAP_BAUD_SWITCH);
+	k_sleep(K_MSEC(40));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain the join grant + HELLO */
+
+	req[0] = 0x80; req[1] = 0x84; req[2] = 0x1E; req[3] = 0x00; /* 2000000 LE */
+	inject_control(REMAPPR_PKT_BAUD_SWITCH_REQ, 7, req, sizeof(req));
+	k_sleep(K_MSEC(40));
+
+	zassert_true(tx_get_control(REMAPPR_PKT_BAUD_SWITCH_ACK, ack, &acklen),
+		     "no ACK to a capable peer's REQ");
+	zassert_equal(acklen, 4, "ACK carries the u32 baud");
+	zassert_equal(rd_le32(ack), 2000000U, "ACK echoes the clamped baud");
+}
+
+/* A REQ from a peer that never advertised the capability is ignored. */
+ZTEST(node_bus_main, test_baud_switch_req_gated_without_cap)
+{
+	uint8_t req[4] = { 0x80, 0x84, 0x1E, 0x00 };
+
+	inject_hello_caps(8, 0U); /* peer without CAP_BAUD_SWITCH */
+	k_sleep(K_MSEC(40));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* flush TX */
+
+	inject_control(REMAPPR_PKT_BAUD_SWITCH_REQ, 8, req, sizeof(req));
+	k_sleep(K_MSEC(40));
+
+	zassert_false(tx_has_control(REMAPPR_PKT_BAUD_SWITCH_ACK),
+		      "must not ACK a peer that never advertised the capability");
+}
+
+/* A resolved link profile with a non-default baud makes the node initiate a REQ
+ * to a capable peer. */
+ZTEST(node_bus_main, test_baud_switch_initiates_on_profile)
+{
+	struct remappr_link_profile prof;
+	uint8_t reqbuf[16];
+	uint16_t reqlen = 0;
+
+	remappr_link_profile_default(&prof);
+	prof.usart_baud = 1500000U; /* in-range, != the DT current-speed (0) */
+	zassert_ok(remappr_node_bus_apply_link_profile(&prof), "apply link profile");
+
+	inject_hello_caps(9, REMAPPR_NODE_CAP_BAUD_SWITCH);
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* flush prior TX */
+	k_sleep(K_MSEC(80)); /* join + a service tick fires the REQ */
+
+	zassert_true(tx_get_control(REMAPPR_PKT_BAUD_SWITCH_REQ, reqbuf, &reqlen),
+		     "node did not initiate a REQ for the profile baud");
+	zassert_equal(reqlen, 4, "REQ carries the u32 baud");
+	zassert_equal(rd_le32(reqbuf), 1500000U, "REQ proposes the profile baud");
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH */
 
 ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */

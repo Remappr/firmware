@@ -297,6 +297,14 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			nb_reconcile_snapshot(p, payload, h->len);
 			return;
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+		case REMAPPR_PKT_BAUD_SWITCH_REQ:
+			nb_baud_on_req(p, payload, h->len);
+			return;
+		case REMAPPR_PKT_BAUD_SWITCH_ACK:
+			nb_baud_on_ack(p, payload, h->len);
+			return;
+#endif
 		default:
 			break;
 		}
@@ -391,6 +399,14 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			if (h->len >= REMAPPR_CFGSYNC_CHUNK_WIRE_MIN) {
 				nb_cfg_on_chunk(p, payload, h->len);
 			}
+			return;
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+		case REMAPPR_PKT_BAUD_SWITCH_REQ:
+			nb_baud_on_req(p, payload, h->len);
+			return;
+		case REMAPPR_PKT_BAUD_SWITCH_ACK:
+			nb_baud_on_ack(p, payload, h->len);
 			return;
 #endif
 		default:
