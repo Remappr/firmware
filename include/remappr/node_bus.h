@@ -201,9 +201,13 @@ int remappr_node_bus_peer_status(uint8_t port_index,
  * role_flags), taking precedence over the compile-time CONFIG_REMAPPR_NODE_BUS_MAIN
  * pin: @p coordinator true = this node merges followers' forwarded HID onto its
  * host link; false = it forwards its own resolved HID upstream. Intended for the
- * config-load path at boot; the node_bus thread reads the live value. @return 0,
- * or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_ELECTION owns the role (the §6 election
- * cannot be overridden this way).
+ * config-load path at boot; the node_bus thread reads the live value.
+ *
+ * With CONFIG_REMAPPR_NODE_BUS_ELECTION the §6 election owns the runtime role, so
+ * this instead SEEDS the election starting score (N5b-5): a coordinator campaigns
+ * at the USB top rank (like a static NB_MAIN pin), a follower at NONE. The seed is
+ * latched when called before remappr_node_bus_init (the config-load path runs
+ * first) and applied to the live score otherwise. @return 0.
  */
 int remappr_node_bus_set_main(bool coordinator);
 

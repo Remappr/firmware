@@ -281,6 +281,14 @@ static void nb_elect_apply_profile(void)
 	nb_elect_cfg.handover_min_interval_ms =
 		nb_link_profile.handover_min_interval_ms;
 }
+
+/* §6 N5b-5: the config-blob role (kb_apply_role -> remappr_node_bus_set_main)
+ * seeds the election starting score. -1 = unset (keep the Kconfig transport-class
+ * seed), 0 = follower, 1 = coordinator. Latched here because kb_apply_role runs
+ * before remappr_node_bus_init; both the init seed and a post-init live re-seed
+ * read it. Single writer (set_main) / read on the node_bus init + campaign path;
+ * an aligned int8 store is atomic on every Zephyr target. */
+static int8_t                  nb_elect_seed_role = -1;
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -1287,8 +1295,17 @@ int remappr_node_bus_peer_status(uint8_t port_index,
 int remappr_node_bus_set_main(bool coordinator)
 {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
-	ARG_UNUSED(coordinator);
-	return -ENOTSUP; /* the §6 election owns the role at runtime */
+	/* The §6 election owns the runtime role, but the config-blob role still
+	 * seeds the starting score (N5b-5): a coordinator campaigns at the USB top
+	 * rank (like a static NB_MAIN pin), a follower at NONE. Latch it —
+	 * kb_apply_role runs before remappr_node_bus_init — and, if the FSM is
+	 * already up, re-seed its live score too. */
+	nb_elect_seed_role = coordinator ? 1 : 0;
+	if (nb_inited) {
+		nb_elect_cfg.self.transport_class = coordinator ?
+			(uint8_t)REMAPPR_XPORT_USB : (uint8_t)REMAPPR_XPORT_NONE;
+	}
+	return 0;
 #else
 	nb_role_ovr = coordinator ? 1 : 0;
 	return 0;
@@ -1525,6 +1542,14 @@ int remappr_node_bus_init(void)
 		(uint8_t)CONFIG_REMAPPR_NODE_BUS_TRANSPORT_CLASS;
 	nb_elect_cfg.self.config_priority =
 		(uint8_t)CONFIG_REMAPPR_NODE_BUS_MAIN_PRIORITY;
+	/* A config-blob role designation (N5b-5), latched by set_main before this
+	 * runs (kb_apply_role at config-load), overrides the Kconfig transport-class
+	 * seed: coordinator -> USB top rank, follower -> NONE. */
+	if (nb_elect_seed_role == 1) {
+		nb_elect_cfg.self.transport_class = (uint8_t)REMAPPR_XPORT_USB;
+	} else if (nb_elect_seed_role == 0) {
+		nb_elect_cfg.self.transport_class = (uint8_t)REMAPPR_XPORT_NONE;
+	}
 	nb_elect_cfg.self.config_crc_valid = false; /* set once §19 sync lands */
 	nb_elect_cfg.self.uid_len = 4;
 	nb_elect_cfg.self.uid[0] = (uint8_t)(NB_MY_NODE_ID & 0xFF);
