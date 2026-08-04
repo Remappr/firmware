@@ -238,4 +238,27 @@ ZTEST(link_profile, test_decode_unknown_profile_rejected)
 	zassert_false(present);
 }
 
+/* §8.1 (N6): a WIRED-tier profile (gaming) is permitted only on external power;
+ * ANY-tier carries no constraint; NULL is refused. */
+ZTEST(link_profile, test_power_tier_enforcement)
+{
+	struct remappr_link_profile prof;
+
+	remappr_link_profile_default(&prof);
+	zassert_equal(prof.power_tier, REMAPPR_POWER_TIER_ANY,
+		      "the balanced default is ANY tier");
+	zassert_true(remappr_link_profile_power_ok(&prof, false),
+		     "ANY tier permitted on battery");
+	zassert_true(remappr_link_profile_power_ok(&prof, true),
+		     "ANY tier permitted on wired");
+
+	prof.power_tier = REMAPPR_POWER_TIER_WIRED;
+	zassert_false(remappr_link_profile_power_ok(&prof, false),
+		      "WIRED tier rejected on battery");
+	zassert_true(remappr_link_profile_power_ok(&prof, true),
+		     "WIRED tier permitted when charging/wired");
+
+	zassert_false(remappr_link_profile_power_ok(NULL, true), "NULL rejected");
+}
+
 ZTEST_SUITE(link_profile, NULL, NULL, NULL, NULL, NULL);

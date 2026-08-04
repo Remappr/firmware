@@ -24,6 +24,9 @@
 
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6) */
+#if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
+#include <remappr/battery.h> /* §8.1 power-tier COMMIT enforcement (N6) */
+#endif
 #if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
 #include <remappr/kbd_matrix.h>
 #endif
@@ -221,6 +224,28 @@ static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 	if (!present) {
 		return;
 	}
+
+	/* §8.1 (N6) power-tier enforcement: a WIRED-tier profile (gaming) requires
+	 * external/charging power. Fail OPEN — a node with no battery source
+	 * (remappr_battery_read -> -ENOTSUP, or no battery lib) is assumed wired, so
+	 * a plain USB node is never blocked; only a node positively on battery and
+	 * NOT charging keeps the built-in cadence. */
+	bool powered = true;
+#if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
+	{
+		struct remappr_battery_reading br;
+
+		if (remappr_battery_read(&br) == 0) {
+			powered = br.charging;
+		}
+	}
+#endif
+	if (!remappr_link_profile_power_ok(&profile, powered)) {
+		LOG_WRN("Link profile id=%u needs wired power (on battery) — keeping the "
+			"built-in cadence", profile.profile_id);
+		return;
+	}
+
 	LOG_INF("Link profile id=%u (baud=%u, heartbeat=%ums)", profile.profile_id,
 		profile.usart_baud, profile.elect_heartbeat_ms);
 	(void)remappr_node_bus_apply_link_profile(&profile);
