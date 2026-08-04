@@ -2234,6 +2234,14 @@ size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
 	 * node's short-id, so a plaintext outer-UCH target_node != 0 is authenticated
 	 * by the relay leg. Every other invariant (reserved, flags, the sealed AEAD
 	 * path) is identical to the direct entry above. Callers MUST restrict this to
-	 * frames that genuinely arrived over the relay leg (CTRL_OWNER_RADIO). */
+	 * frames that genuinely arrived over the relay leg (CTRL_OWNER_RADIO).
+	 *
+	 * ENDPOINT-ONLY: this node is the terminal recipient. `target` is admitted
+	 * (non-zero allowed) but is NEVER used to route or forward — uni_route_plain
+	 * ignores it. If node-bus 2-hop control forwarding (ROUTE_UPDATE) is ever
+	 * added, the forwarding site MUST re-check `target` against this node's own
+	 * short-id before relaying onward; do NOT turn the accepted plaintext target
+	 * into a routing primitive (that would move the trust boundary — a frame
+	 * sealed for node A could be forwarded to an arbitrary node B). */
 	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, true);
 }
