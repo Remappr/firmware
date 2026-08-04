@@ -230,6 +230,27 @@ int remappr_node_bus_set_busy(bool busy);
 int remappr_node_bus_set_fwd_mode(uint8_t mode);
 
 /**
+ * Provision the 16-byte cluster pre-shared key (TBL_CLUSTER_SEC, §6 N5b) the
+ * election/roster control plane authenticates with (HMAC-SHA256). Pass
+ * @p psk = NULL or @p len = 0 to clear it (an unauthenticated cluster — the
+ * wire then stays byte-identical to a pre-N5b build). Intended for the
+ * config-load path at boot.
+ * @return 0, -EINVAL for a key whose length is not REMAPPR_CLUSTER_PSK_LEN, or
+ * -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_ELECTION is disabled.
+ */
+int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len);
+
+/**
+ * Tell the node bus whether this node holds a RESOLVABLE whole-cluster map (§6
+ * N5b): a designated mode-A coordinator does; a follower promoted to main by
+ * election does not. A mode-A main without one retracts REMAPPR_NODE_CAP_POSITION
+ * so its followers fall back to mode B rather than forwarding raw positions it
+ * cannot place. Intended for the config-load path (from the cluster-map decode).
+ * @return 0, or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is disabled.
+ */
+int remappr_node_bus_set_cluster_resolvable(bool resolvable);
+
+/**
  * Resolve a source short-id (INPUT_EVENT @c ev->src) to the hardware UID of the
  * node that owns it (§N4c mode-A coordinator dispatch). The main learns each
  * mode-A node's short-id -> UID as it grants the id at join; a mode-A RX resolve

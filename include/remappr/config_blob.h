@@ -69,6 +69,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_NAMES   = 19, /* display names for macros + composites (§24) */
 	REMAPPR_TBL_ENCODER = 20, /* rotary-encoder detent/press bindings (§4a) */
 	REMAPPR_TBL_CLUSTER = 21, /* mode-A cluster address map (UID->position base, §5.2) */
+	REMAPPR_TBL_CLUSTER_SEC = 22, /* cluster PSK for §6 election/roster MAC (N5b) */
 };
 
 /*
@@ -417,6 +418,32 @@ int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 				  struct remappr_cluster_node *nodes,
 				  uint32_t nodes_cap,
 				  struct remappr_cluster_config *out_cfg);
+
+/* ---- cluster security key decode (§6 election/roster MAC, N5b) ---------- */
+
+/*
+ * TBL_CLUSTER_SEC v1 wire layout — a single 16-byte cluster pre-shared key that
+ * the §6 election/roster control plane authenticates with (HMAC-SHA256). Unlike
+ * the per-node TBL_PERSONALITY, this table is CLUSTER-SCOPED: byte-identical on
+ * every node, minted once by the app builder (CSPRNG) and replicated cluster-wide
+ * by config-sync (§19). OPTIONAL: an absent table means the cluster runs
+ * unauthenticated, so the MAC gate stays off and the wire is byte-identical to a
+ * pre-N5b blob (a bench cluster stays frictionless).
+ *
+ *   u8 psk[16]
+ */
+#define REMAPPR_CLUSTER_PSK_LEN 16U
+
+/**
+ * Decode the optional TBL_CLUSTER_SEC table's 16-byte cluster PSK into @p out
+ * (REMAPPR_CLUSTER_PSK_LEN bytes). Sets *@p present true iff a PSK is carried; an
+ * absent table leaves @p out zeroed and *@p present false (unauthenticated
+ * cluster). @return REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_TABLE_VER, or
+ * REMAPPR_CONFIG_ERR_TABLE_FRAME for a truncated key.
+ */
+int remappr_config_decode_cluster_psk(const uint8_t *buf, size_t len,
+				      uint8_t out[REMAPPR_CLUSTER_PSK_LEN],
+				      bool *present);
 
 /**
  * Find the cluster node whose hardware UID matches (@p uid, @p uid_len) in a

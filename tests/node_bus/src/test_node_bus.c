@@ -631,6 +631,46 @@ ZTEST(node_bus_main, test_runtime_role_override)
 	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_CLUSTER_MAIN, "main role bit");
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §6 (N5b) promote->mode-B: a mode-A MAIN re-advertises via nb_rehello_all and
+ * carries CAP_POSITION only while it holds a resolvable cluster map. */
+void nb_rehello_all(void);
+
+static bool main_hello_advertises_position(void)
+{
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t len = 0;
+	struct remappr_hello adv;
+
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain prior TX */
+	nb_rehello_all();
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_HELLO, pl, &len), "no HELLO emitted");
+	zassert_equal(remappr_hello_decode(pl, len, &adv), REMAPPR_NP_OK,
+		      "HELLO decode");
+	return (adv.caps & REMAPPR_NODE_CAP_POSITION) != 0U;
+}
+
+ZTEST(node_bus_main, test_promote_demotes_to_mode_b)
+{
+	zassert_ok(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_PHYSICAL),
+		   "select mode-A");
+
+	/* A mode-A main WITHOUT a resolvable cluster map (e.g. a follower just
+	 * promoted by election) must retract CAP_POSITION so its followers stay
+	 * mode B instead of forwarding raw positions it cannot place. */
+	zassert_ok(remappr_node_bus_set_cluster_resolvable(false), "no map");
+	zassert_false(main_hello_advertises_position(),
+		      "a mode-A main with no cluster map must retract CAP_POSITION");
+
+	/* A mode-A main WITH a resolvable map (a designated coordinator) advertises
+	 * mode A as usual. */
+	zassert_ok(remappr_node_bus_set_cluster_resolvable(true), "map present");
+	zassert_true(main_hello_advertises_position(),
+		     "a mode-A main with a cluster map advertises CAP_POSITION");
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+
 ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 
@@ -950,3 +990,65 @@ ZTEST_SUITE(node_bus_failover, NULL, nb_setup, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_NODE_BUS_FAILOVER */
 
 #endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
+/* §6 (N5b) election/roster MAC — direct round-trip of the internal helpers
+ * (node_bus_elect_mac.c) that the send/receive hooks call. Forward-declared
+ * (they are node-bus-internal glue, linked from the library). */
+int  nb_elect_mac_append(uint8_t type, uint8_t *payload, uint16_t *len,
+			 uint16_t cap);
+bool nb_elect_mac_ok(uint8_t type, const uint8_t *payload, uint16_t len);
+
+ZTEST(node_bus_elect_mac, test_mac_roundtrip_and_rejects)
+{
+	const uint8_t psk[REMAPPR_CLUSTER_PSK_LEN] = {
+		0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+		0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f};
+	const uint8_t psk2[REMAPPR_CLUSTER_PSK_LEN] = {0};
+	uint8_t buf[64];
+	uint16_t len;
+
+	/* No PSK: append is a no-op and verify accepts as-is (unauth cluster). */
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+	memset(buf, 0xAB, 8);
+	len = 8;
+	zassert_equal(nb_elect_mac_append(REMAPPR_PKT_ELECTION_OFFER, buf, &len,
+					  sizeof(buf)), 0);
+	zassert_equal(len, 8, "no PSK -> no tag appended");
+	zassert_true(nb_elect_mac_ok(REMAPPR_PKT_ELECTION_OFFER, buf, len),
+		     "no PSK -> accept as-is");
+
+	/* Provision a PSK: append adds the tag; a valid tag verifies. */
+	zassert_equal(remappr_node_bus_set_cluster_psk(psk, sizeof(psk)), 0);
+	memset(buf, 0xAB, 8);
+	len = 8;
+	zassert_equal(nb_elect_mac_append(REMAPPR_PKT_ELECTION_OFFER, buf, &len,
+					  sizeof(buf)), 0);
+	zassert_equal(len, 8U + REMAPPR_ELECT_MAC_LEN, "PSK -> tag appended");
+	zassert_true(nb_elect_mac_ok(REMAPPR_PKT_ELECTION_OFFER, buf, len),
+		     "valid tag verifies");
+
+	/* A tampered body is rejected. */
+	buf[0] ^= 0xFFU;
+	zassert_false(nb_elect_mac_ok(REMAPPR_PKT_ELECTION_OFFER, buf, len),
+		      "tampered body rejected");
+	buf[0] ^= 0xFFU;
+
+	/* The message type is bound into the tag: same bytes, different type. */
+	zassert_false(nb_elect_mac_ok(REMAPPR_PKT_ROLE_ANNOUNCE, buf, len),
+		      "cross-type replay rejected");
+
+	/* A held PSK requires a tag: a bare (tag-less) message is rejected. */
+	zassert_false(nb_elect_mac_ok(REMAPPR_PKT_ELECTION_OFFER, buf, 8),
+		      "missing tag rejected under PSK");
+
+	/* A different key rejects the tag (default-loser: a keyless/rogue peer). */
+	zassert_equal(remappr_node_bus_set_cluster_psk(psk2, sizeof(psk2)), 0);
+	zassert_false(nb_elect_mac_ok(REMAPPR_PKT_ELECTION_OFFER, buf, len),
+		      "wrong key rejected");
+
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0);
+}
+
+ZTEST_SUITE(node_bus_elect_mac, NULL, NULL, NULL, NULL, NULL);
+#endif /* CONFIG_REMAPPR_NODE_BUS_ELECT_MAC */

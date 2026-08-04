@@ -405,6 +405,17 @@ static inline void bb_cluster(struct bb *b, uint8_t flags,
 	bb_table_end(b);
 }
 
+/* CLUSTER_SEC table (§6 election/roster MAC, N5b): a single 16-byte cluster PSK. */
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_cluster_psk(struct bb *b, const uint8_t psk[16])
+{
+	bb_table_begin(b, REMAPPR_TBL_CLUSTER_SEC, 1);
+	for (uint8_t i = 0; i < REMAPPR_CLUSTER_PSK_LEN; i++) {
+		bb_put8(b, psk[i]);
+	}
+	bb_table_end(b);
+}
+
 /* RGB table (per-key static map). @p colors = num_layers*num_positions*3 bytes,
  * row-major [layer][pos] RGB888. Pass per_layer=false for a flat map. */
 static inline void bb_rgb(struct bb *b, uint8_t num_layers,
