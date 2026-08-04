@@ -177,6 +177,26 @@ static void kb_apply_role(const uint8_t *buf, size_t len)
 		coordinator ? "coordinator" : "follower");
 }
 
+/* §6 (N5b): provision the cluster PSK (TBL_CLUSTER_SEC) that authenticates the
+ * election/roster control plane. Independent of mode-A position forwarding, so it
+ * sits outside the POSITION_FWD gate beside kb_apply_role. An absent table clears
+ * the key (unauthenticated cluster); remappr_node_bus_set_cluster_psk() stubs to
+ * -ENOTSUP unless election is compiled in, so this is a no-op on a non-election
+ * build. */
+static void kb_apply_cluster_psk(const uint8_t *buf, size_t len)
+{
+	uint8_t psk[REMAPPR_CLUSTER_PSK_LEN];
+	bool present = false;
+
+	if (remappr_config_decode_cluster_psk(buf, len, psk, &present) !=
+	    REMAPPR_CONFIG_OK) {
+		return; /* malformed table: keep any previously provisioned key */
+	}
+	(void)remappr_node_bus_set_cluster_psk(present ? psk : NULL,
+					       present ? sizeof(psk) : 0U);
+	(void)memset(psk, 0, sizeof(psk)); /* drop the transient stack copy */
+}
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A: apply the config-declared input-forwarding mode (personality
  * fwd_mode byte) to the node bus, beside kb_apply_role. A mode-A node then
@@ -323,11 +343,15 @@ const struct remappr_keymap *load_stored_config(void)
 	kb_apply_matrix_poll(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
+	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
 	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
 	 * a bad map degrades to mode B (retracts the capability). */
 	kb_apply_cluster(buf, len, cfg_keymap.num_positions);
+	/* §6 N5b: publish whether we hold a resolvable cluster map so a mode-A main
+	 * that lacks one retracts CAP_POSITION (promote->mode-B). */
+	(void)remappr_node_bus_set_cluster_resolvable(kb_cluster_config() != NULL);
 #endif
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)

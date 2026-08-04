@@ -211,4 +211,73 @@ ZTEST(crypto_core, test_ct_equal_and_zeroize)
 	zassert_true(all_zero(a, sizeof(a)), "zeroized");
 }
 
+/* ---- HMAC-SHA256 (N5b cluster election/roster MAC) ------------------- */
+
+/* RFC 4231 Test Case 1: key = 0x0b x20, data = "Hi There". */
+ZTEST(crypto_core, test_hmac_sha256_known_answer)
+{
+	const uint8_t key[20] = {0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+				 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+				 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b};
+	const uint8_t data[8] = {0x48, 0x69, 0x20, 0x54, 0x68, 0x65, 0x72, 0x65};
+	const uint8_t expect[REMAPPR_CRYPTO_SHA256_LEN] = {
+		0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53,
+		0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b, 0xf1, 0x2b,
+		0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7,
+		0x26, 0xe9, 0x37, 0x6c, 0x2e, 0x32, 0xcf, 0xf7};
+	uint8_t out[REMAPPR_CRYPTO_SHA256_LEN];
+	uint8_t t8[8];
+
+	zassert_equal(remappr_crypto_hmac_sha256(key, sizeof(key), data,
+						 sizeof(data), out, sizeof(out)),
+		      REMAPPR_CRYPTO_OK);
+	zassert_mem_equal(out, expect, sizeof(expect), "RFC 4231 TC1");
+
+	/* Left-truncation to 8 bytes = the leading 8 bytes of the full tag. */
+	zassert_equal(remappr_crypto_hmac_sha256(key, sizeof(key), data,
+						 sizeof(data), t8, sizeof(t8)),
+		      REMAPPR_CRYPTO_OK);
+	zassert_mem_equal(t8, expect, sizeof(t8), "truncation = leading bytes");
+}
+
+ZTEST(crypto_core, test_hmac_sha256_key_and_data_matter)
+{
+	const uint8_t k1[4] = {1, 2, 3, 4};
+	const uint8_t k2[4] = {1, 2, 3, 5};
+	const uint8_t d1[3] = {0xAA, 0xBB, 0xCC};
+	const uint8_t d2[3] = {0xAA, 0xBB, 0xCD};
+	uint8_t a[8], b[8], c[8];
+
+	zassert_equal(remappr_crypto_hmac_sha256(k1, sizeof(k1), d1, sizeof(d1),
+						 a, sizeof(a)),
+		      REMAPPR_CRYPTO_OK);
+	zassert_equal(remappr_crypto_hmac_sha256(k2, sizeof(k2), d1, sizeof(d1),
+						 b, sizeof(b)),
+		      REMAPPR_CRYPTO_OK);
+	zassert_equal(remappr_crypto_hmac_sha256(k1, sizeof(k1), d2, sizeof(d2),
+						 c, sizeof(c)),
+		      REMAPPR_CRYPTO_OK);
+	zassert_false(remappr_crypto_ct_equal(a, b, sizeof(a)), "key matters");
+	zassert_false(remappr_crypto_ct_equal(a, c, sizeof(a)), "data matters");
+}
+
+ZTEST(crypto_core, test_hmac_sha256_einval)
+{
+	const uint8_t key[4] = {1, 2, 3, 4};
+	const uint8_t data[4] = {5, 6, 7, 8};
+	uint8_t out[REMAPPR_CRYPTO_SHA256_LEN];
+
+	zassert_equal(remappr_crypto_hmac_sha256(NULL, 4, data, 4, out, 8),
+		      REMAPPR_CRYPTO_EINVAL, "NULL key");
+	zassert_equal(remappr_crypto_hmac_sha256(key, 4, NULL, 4, out, 8),
+		      REMAPPR_CRYPTO_EINVAL, "NULL data");
+	zassert_equal(remappr_crypto_hmac_sha256(key, 4, data, 4, NULL, 8),
+		      REMAPPR_CRYPTO_EINVAL, "NULL out");
+	zassert_equal(remappr_crypto_hmac_sha256(key, 4, data, 4, out, 0),
+		      REMAPPR_CRYPTO_EINVAL, "zero out_len");
+	zassert_equal(remappr_crypto_hmac_sha256(key, 4, data, 4, out,
+						 REMAPPR_CRYPTO_SHA256_LEN + 1U),
+		      REMAPPR_CRYPTO_EINVAL, "over-long out_len");
+}
+
 ZTEST_SUITE(crypto_core, NULL, NULL, NULL, NULL, NULL);

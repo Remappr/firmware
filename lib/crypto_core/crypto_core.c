@@ -15,6 +15,9 @@
 #define CC_AGREE_ALG \
 	PSA_ALG_KEY_AGREEMENT(PSA_ALG_ECDH, PSA_ALG_HKDF(PSA_ALG_SHA_256))
 
+/* Keyed MAC for the §6 cluster control plane (election/roster auth). */
+#define CC_HMAC_ALG PSA_ALG_HMAC(PSA_ALG_SHA_256)
+
 int remappr_crypto_init(void)
 {
 	return (psa_crypto_init() == PSA_SUCCESS) ? REMAPPR_CRYPTO_OK
@@ -198,6 +201,44 @@ int remappr_crypto_aead_ccm_open(psa_key_id_t key, size_t tag_len,
 		return REMAPPR_CRYPTO_ECRYPTO;
 	}
 	*out_len = n;
+	return REMAPPR_CRYPTO_OK;
+}
+
+int remappr_crypto_hmac_sha256(const uint8_t *key, size_t key_len,
+			       const uint8_t *data, size_t data_len,
+			       uint8_t *out, size_t out_len)
+{
+	psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+	psa_key_id_t k = PSA_KEY_ID_NULL;
+	uint8_t full[REMAPPR_CRYPTO_SHA256_LEN];
+	size_t n = 0;
+	psa_status_t st;
+
+	if (key == NULL || data == NULL || out == NULL || out_len == 0U ||
+	    out_len > REMAPPR_CRYPTO_SHA256_LEN) {
+		return REMAPPR_CRYPTO_EINVAL;
+	}
+
+	psa_set_key_type(&attr, PSA_KEY_TYPE_HMAC);
+	psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
+	psa_set_key_algorithm(&attr, CC_HMAC_ALG);
+	st = psa_import_key(&attr, key, key_len, &k);
+	psa_reset_key_attributes(&attr);
+	if (st != PSA_SUCCESS) {
+		return REMAPPR_CRYPTO_ECRYPTO;
+	}
+
+	/* Compute the full 32-byte tag, then take the leading out_len bytes
+	 * (RFC 2104 left-truncation) so the caller can pick any tag length. */
+	st = psa_mac_compute(k, CC_HMAC_ALG, data, data_len, full, sizeof(full),
+			     &n);
+	psa_destroy_key(k);
+	if (st != PSA_SUCCESS || n != REMAPPR_CRYPTO_SHA256_LEN) {
+		remappr_crypto_zeroize(full, sizeof(full));
+		return REMAPPR_CRYPTO_ECRYPTO;
+	}
+	memcpy(out, full, out_len);
+	remappr_crypto_zeroize(full, sizeof(full));
 	return REMAPPR_CRYPTO_OK;
 }
 

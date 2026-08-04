@@ -122,6 +122,21 @@ config REMAPPR_NODE_BUS_HANDOVER_MIN_INTERVAL_MS
 	int "Hysteresis: minimum spacing between voluntary handovers (ms)"
 	default 3000
 
+config REMAPPR_NODE_BUS_ELECT_MAC
+	bool "Authenticate election/roster with a cluster-PSK HMAC (§6, N5b)"
+	select REMAPPR_CRYPTO_CORE
+	help
+	  Append an HMAC-SHA256 tag (cluster PSK from TBL_CLUSTER_SEC) to every
+	  ELECTION_OFFER / ROLE_ANNOUNCE / MAIN_HANDOVER / ROSTER_SYNC, and require a
+	  valid tag before an inbound one is admitted to the election FSM or cached as
+	  a roster snapshot. A node holding a PSK rejects un-MAC'd / bad-MAC control
+	  messages for election purposes — the sender is a default election loser —
+	  yet still follows the authenticated winner; a cluster with no PSK
+	  provisioned runs unauthenticated and the wire stays byte-identical. Pulls in
+	  PSA crypto (mbedTLS / nrf_security) via REMAPPR_CRYPTO_CORE, so the build
+	  must provide a PSA backend (every board already running the radio/control
+	  crypto has one). Default off.
+
 endif # REMAPPR_NODE_BUS_ELECTION
 
 config REMAPPR_NODE_BUS_THREAD_STACK_SIZE

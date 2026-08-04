@@ -159,6 +159,9 @@ void nb_reconcile_snapshot(struct nb_port *p, const uint8_t *payload, uint16_t l
 void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
 		enum remappr_tx_class cls);
 void nb_send_hello(struct nb_port *p);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+void nb_rehello_all(void); /* §6 N5b: re-advertise caps after a role/mode change */
+#endif
 void nb_send_sync_req(struct nb_port *p);
 void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2);
 uint16_t nb_alloc_short_id(void);
@@ -185,6 +188,35 @@ extern bool                           nb_elect_link_seen;
 void nb_handle_election(struct remappr_ctrl_header *h, const uint8_t *payload,
 		       uint32_t now);
 void nb_service_election(uint32_t now);
+#endif
+
+/* ---- §6 election/roster MAC (node_bus_elect_mac.c, N5b) ------------------- */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
+/* Cluster PSK accessor (the key lives in the core TU); returns the present flag,
+ * *psk_out points at the REMAPPR_CLUSTER_PSK_LEN-byte key. */
+bool nb_cluster_psk_get(const uint8_t **psk_out);
+/* Append the REMAPPR_ELECT_MAC_LEN-byte HMAC tag over (label ‖ type ‖ payload) in
+ * place, growing *len; a no-op returning 0 when no PSK is provisioned. Returns
+ * -ENOMEM if @p cap cannot hold the tag, -EIO on a crypto failure. */
+int  nb_elect_mac_append(uint8_t type, uint8_t *payload, uint16_t *len,
+			 uint16_t cap);
+/* True iff an inbound control payload may be admitted to the FSM/roster cache: a
+ * verified tag when this node holds a PSK, or unconditionally when the cluster is
+ * unauthenticated (no PSK). A held-PSK node drops an un-MAC'd / bad-MAC message. */
+bool nb_elect_mac_ok(uint8_t type, const uint8_t *payload, uint16_t len);
+#else
+static inline int nb_elect_mac_append(uint8_t type, uint8_t *payload,
+				      uint16_t *len, uint16_t cap)
+{
+	(void)type; (void)payload; (void)len; (void)cap;
+	return 0;
+}
+static inline bool nb_elect_mac_ok(uint8_t type, const uint8_t *payload,
+				   uint16_t len)
+{
+	(void)type; (void)payload; (void)len;
+	return true;
+}
 #endif
 
 /* ---- §5 cluster-roster plane (node_bus_roster.c) -------------------------- */
