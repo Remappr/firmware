@@ -281,7 +281,20 @@ enum remappr_node_cap {
 	 * byte (REMAPPR_FWD_MODE_PHYSICAL); a build without
 	 * CONFIG_REMAPPR_NODE_BUS_POSITION_FWD never sets it. */
 	REMAPPR_NODE_CAP_POSITION = 1u << 8,
+	/* §6 (N5b) election/roster authentication: the node MACs its ELECTION_OFFER
+	 * / ROLE_ANNOUNCE / MAIN_HANDOVER / ROSTER_SYNC with the cluster PSK
+	 * (HMAC-SHA256, REMAPPR_ELECT_MAC_LEN-byte tail). The bit advertises the
+	 * capability; enforcement keys off whether THIS node holds a PSK, so an
+	 * un-MAC'd or keyless peer is a default election loser yet still a working
+	 * follower. A cluster with no PSK provisioned never sets it — wire unchanged. */
+	REMAPPR_NODE_CAP_ELECT_MAC = 1u << 9,
 };
+
+/* §6 (N5b): the election/roster MAC is HMAC-SHA256 truncated to this many bytes,
+ * appended after the FSM payload of an authenticated control message. Decoders
+ * read a fixed/counted body and ignore trailing bytes, so the tag is append-only
+ * and backward-compatible (old firmware just skips it). */
+#define REMAPPR_ELECT_MAC_LEN 8U
 
 /*
  * §N4b-2 HEARTBEAT status tail — appended after the config-ident base (the

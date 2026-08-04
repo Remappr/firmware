@@ -61,7 +61,9 @@ static void nb_roster_notify(uint8_t role)
 static void nb_roster_flood(void)
 {
 	uint8_t payload[REMAPPR_ROSTER_WIRE_MIN +
-			REMAPPR_ROSTER_MAX * REMAPPR_ROSTER_ENTRY_WIRE];
+			REMAPPR_ROSTER_MAX * REMAPPR_ROSTER_ENTRY_WIRE +
+			REMAPPR_ELECT_MAC_LEN];
+	uint16_t len;
 	int n;
 
 	K_SPINLOCK(&nb_roster_lock) {
@@ -70,10 +72,17 @@ static void nb_roster_flood(void)
 	if (n <= 0) {
 		return;
 	}
+	/* §6 N5b: authenticate the snapshot (outside the roster lock — crypto). A
+	 * no-PSK cluster leaves it unchanged. */
+	len = (uint16_t)n;
+	if (nb_elect_mac_append(REMAPPR_PKT_ROSTER_SYNC, payload, &len,
+				sizeof(payload)) != 0) {
+		return;
+	}
 
 	int rc = remappr_node_bus_send_control(REMAPPR_PKT_ROSTER_SYNC,
 					       REMAPPR_CTRL_BROADCAST,
-					       payload, (uint16_t)n);
+					       payload, len);
 
 	if (rc != 0) {
 		LOG_WRN("roster flood failed (%d)", rc);
@@ -142,9 +151,13 @@ static void nb_roster_handle(const struct remappr_ctrl_header *h,
 	if (nb_role_is_main()) {
 		return;
 	}
+	/* §6 N5b: reject an un-MAC'd / forged snapshot when we hold a cluster PSK, so
+	 * a rogue can't rewrite the roster (main identity); a no-PSK cluster accepts
+	 * as today. The decoder ignores the trailing MAC bytes. */
 	if (payload == NULL ||
+	    !nb_elect_mac_ok(REMAPPR_PKT_ROSTER_SYNC, payload, h->len) ||
 	    remappr_roster_decode(payload, h->len, &snap) != 0) {
-		LOG_WRN("bad ROSTER_SYNC (%u B)", h->len);
+		LOG_WRN("bad/unauth ROSTER_SYNC (%u B)", h->len);
 		return;
 	}
 	K_SPINLOCK(&nb_roster_lock) {
