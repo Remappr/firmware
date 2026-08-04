@@ -23,7 +23,9 @@
 	bench_keys: bench_keys {
 		compatible = "gpio-keys";
 		polling-mode;
-		debounce-interval-ms = <10>;
+		/* 50 ms (was 10): the diode-less USER button chatters; a clean hold keeps
+		 * a mode-A momentary-layer / combo stable (spurious release edges break it). */
+		debounce-interval-ms = <50>;
 
 		onboard_usr {
 			gpios = <&gpioc 13 GPIO_ACTIVE_HIGH>;
