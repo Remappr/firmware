@@ -33,6 +33,7 @@
 #include <remappr/node_roster.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
+#include <remappr/link_profile.h> /* §8 effective link knobs (N6 consumer) */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include <remappr/config_store.h>
 #endif
@@ -256,6 +257,30 @@ void nb_cluster_src_learn(uint8_t src, const uint8_t *uid, uint8_t uid_len)
 struct remappr_election        nb_elect;
 struct remappr_election_config nb_elect_cfg;
 bool                           nb_elect_link_seen; /* link_up reported once */
+
+/* N6: a config-blob link profile (§8) overrides the Kconfig election cadence.
+ * Default-equivalence is structural — kb_apply_link_profile applies a profile
+ * ONLY when the blob carries TBL_LINK_PROFILE, so a blob without it leaves the
+ * Kconfig-seeded cadence (whatever the build set) untouched; the balanced
+ * profile mirrors the documented Kconfig defaults (asserted in tests). */
+
+/* Latched effective profile — kb_apply_link_profile runs before init (like the
+ * config role), so the pending flag gates a one-time overlay at init; a call
+ * after init re-seeds the live cadence directly. */
+static struct remappr_link_profile nb_link_profile;
+static bool                        nb_link_profile_pending;
+
+/* Overlay the profile's election cadence onto the live FSM config. */
+static void nb_elect_apply_profile(void)
+{
+	nb_elect_cfg.t_elect_ms = nb_link_profile.t_elect_ms;
+	nb_elect_cfg.heartbeat_ms = nb_link_profile.elect_heartbeat_ms;
+	nb_elect_cfg.heartbeat_miss_limit = nb_link_profile.elect_miss_limit;
+	nb_elect_cfg.candidacy_stable_ms = nb_link_profile.candidacy_stable_ms;
+	nb_elect_cfg.demotion_delay_ms = nb_link_profile.demotion_delay_ms;
+	nb_elect_cfg.handover_min_interval_ms =
+		nb_link_profile.handover_min_interval_ms;
+}
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -1270,6 +1295,27 @@ int remappr_node_bus_set_main(bool coordinator)
 #endif
 }
 
+int remappr_node_bus_apply_link_profile(const struct remappr_link_profile *p)
+{
+	if (p == NULL) {
+		return -EINVAL;
+	}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	/* Override the §6 election cadence with the profile's knobs (N6). Latched
+	 * if we are not up yet (the config-load path runs before init), applied to
+	 * the live FSM config otherwise. */
+	nb_link_profile = *p;
+	if (nb_inited) {
+		nb_elect_apply_profile();
+	} else {
+		nb_link_profile_pending = true;
+	}
+#else
+	ARG_UNUSED(p); /* the election cadence is the only profile consumer today */
+#endif
+	return 0;
+}
+
 int remappr_node_bus_set_busy(bool busy)
 {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
@@ -1495,6 +1541,11 @@ int remappr_node_bus_init(void)
 	nb_elect_cfg.demotion_delay_ms = CONFIG_REMAPPR_NODE_BUS_DEMOTION_DELAY_MS;
 	nb_elect_cfg.handover_min_interval_ms =
 		CONFIG_REMAPPR_NODE_BUS_HANDOVER_MIN_INTERVAL_MS;
+	/* N6: overlay the config-blob link profile's cadence over the Kconfig
+	 * defaults above, before the FSM copies the config. */
+	if (nb_link_profile_pending) {
+		nb_elect_apply_profile();
+	}
 	remappr_election_init(&nb_elect, &nb_elect_cfg);
 #endif
 
