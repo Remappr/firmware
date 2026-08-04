@@ -27,12 +27,16 @@ TABLE_HDR_LEN = 8
 TBL_LAYER = 1
 TBL_BINDING = 3
 TBL_BEHAVIOR = 4
+TBL_COMBO = 5
 TBL_PERSONALITY = 16
 TBL_CLUSTER = 21
 
 BH_NONE = 0
 BH_TRANS = 1
 BH_KEY = 2
+BH_MOMENTARY = 5          # momentary layer `hold` while held (MO)
+
+COMBO_ANY_LAYER = 0xFF    # combo active regardless of the active layer
 
 # TBL_PERSONALITY payload bytes: [0]=personality, [1]=role_flags, [2]=fwd_mode.
 ROLE_VALID = 0x01
@@ -49,7 +53,7 @@ HID = {
     "q": 0x14, "w": 0x1A, "e": 0x08,
     "a": 0x04, "s": 0x16, "d": 0x07, "f": 0x09,
     "z": 0x1D, "x": 0x1B, "c": 0x06, "v": 0x19,
-    "0": 0x27, "9": 0x26, "enter": 0x28,
+    "0": 0x27, "4": 0x21, "5": 0x22, "9": 0x26, "enter": 0x28,
 }
 BENCH14_LABELS = ["1", "2", "3", "q", "w", "e", "a", "s", "d", "f",
                   "z", "x", "c", "v"]
@@ -144,6 +148,23 @@ class BlobBuilder:
             self.u16(n.get("pointer_base", 0))
         self.table_end()
 
+    def combos(self, combo_list: list) -> None:
+        """combo_list: [{positions:[int], timeout, layer, out}]. out indexes
+        TBL_BEHAVIOR. Per combo: num_positions u16, timeout u16, layer u8, pad u8,
+        out_behavior_index u16, positions×u16 (decode_combos.c layout)."""
+        self.table_begin(TBL_COMBO, 1)
+        self.u16(len(combo_list))
+        for c in combo_list:
+            pos = c["positions"]
+            self.u16(len(pos))
+            self.u16(c["timeout"])
+            self.u8(c["layer"])
+            self.u8(0)                     # pad
+            self.u16(c["out"])
+            for p in pos:
+                self.u16(p)
+        self.table_end()
+
     def finalize(self, schema_ver: int = 1, min_reader: int = 1,
                  config_ver: int = 1) -> bytes:
         body = self.buf[HEADER_LEN:]
@@ -212,6 +233,63 @@ def build_coordinator(master_bench_b1: bool, follower_id: int,
     return b.finalize(config_ver=config_ver)
 
 
+def build_layer_combo(follower_id: int, config_ver: int) -> bytes:
+    """Cross-node LAYER + COMBO proof (only the two B1 buttons).
+
+    Layout (master B1 present -> 22 master positions, follower at 22):
+      * follower B1 (pos 22) = MO(layer 1): held, it raises layer 1 on the
+        coordinator's engine -> the coordinator's own keys resolve on layer 1.
+      * coord B1 (pos 19) = '0' on L0, '5' on L1 -> hold follower B1 + press
+        coord B1 types '5' (CROSS-NODE LAYER: the follower shifts the coord map).
+      * combo {follower B1 (22), coord matrix key 0 ('1')} -> 'x'. A combo needs
+        >=2 keys and the follower has one button, so the chord spans both nodes
+        (CROSS-NODE COMBO). Matched on raw positions before layers, so ANY_LAYER.
+    """
+    master_positions = 22                      # 14 matrix + 8 bench, B1 at 19
+    follower_base = master_positions           # 22
+    num_positions = follower_base + 1          # 23
+    num_layers = 2
+
+    records = [(BH_TRANS, 0, 0, 0, 0, 0, 0, 0)]
+    idx = {}
+
+    def key(usage):
+        if usage not in idx:
+            idx[usage] = len(records)
+            records.append((BH_KEY, 0, 0, usage, 0, 0, 0, 0))
+        return idx[usage]
+
+    for label in BENCH14_LABELS:               # matrix letters (also combo pos 0)
+        key(HID[label])
+    key(HID["0"]); key(HID["5"]); key(HID["x"])
+    mo_idx = len(records)
+    records.append((BH_MOMENTARY, 0, 0, 0, 1, 0, 0, 0))   # hold = layer 1
+
+    layer0 = [0] * num_positions               # 0 = BH_TRANS
+    for p, label in enumerate(BENCH14_LABELS):
+        layer0[p] = idx[HID[label]]
+    layer0[19] = idx[HID["0"]]                 # coord B1 -> '0'
+    layer0[22] = mo_idx                        # follower B1 -> MO(L1)
+
+    layer1 = [0] * num_positions               # all TRANS (fall through)...
+    layer1[19] = idx[HID["5"]]                 # ...except coord B1 -> '5'
+
+    b = BlobBuilder()
+    b.layer(num_layers=num_layers, num_positions=num_positions)
+    b.behaviors(records)
+    b.bindings(layer0 + layer1)                # layer-major
+    b.combos([{"positions": [follower_base, 0], "timeout": 500,
+               "layer": COMBO_ANY_LAYER, "out": idx[HID["x"]]}])
+    b.personality(0, ROLE_VALID | ROLE_COORD, FWD_PHYSICAL)
+    b.cluster([{
+        "uid": follower_uid(follower_id),
+        "position_base": follower_base,
+        "rows": 1, "cols": 1,
+        "encoder_base": 0, "pointer_base": 0,
+    }])
+    return b.finalize(config_ver=config_ver)
+
+
 def build_follower(config_ver: int) -> bytes:
     """Minimal blob that only selects mode-A. NOTE: pushing this REPLACES the
     follower's DT keymap (losing extra-input-codes), so the forwarded button
@@ -258,6 +336,9 @@ def main() -> None:
                     help="key the follower's B1 resolves to on the coordinator")
     ap.add_argument("--config-ver", type=int, default=1,
                     help="§19 monotonic config_version (must exceed stored)")
+    ap.add_argument("--mode", choices=["single", "layer-combo"], default="single",
+                    help="single: one-layer cross-node key. layer-combo: 2-layer "
+                         "+ TBL_COMBO cross-node layer/combo proof (implies master B1)")
     args = ap.parse_args()
 
     fkey = HID.get(args.follower_key)
@@ -265,16 +346,23 @@ def main() -> None:
         ap.error(f"unknown --follower-key {args.follower_key!r}; "
                  f"choose from {sorted(HID)}")
 
-    coord = build_coordinator(args.master_b1, args.follower_id, fkey,
-                              args.config_ver)
+    if args.mode == "layer-combo":
+        coord = build_layer_combo(args.follower_id, args.config_ver)
+    else:
+        coord = build_coordinator(args.master_b1, args.follower_id, fkey,
+                                  args.config_ver)
     info = verify(coord)
     with open(args.out_coord, "wb") as f:
         f.write(coord)
-    fbase = 22 if args.master_b1 else 14
-    print(f"coordinator blob: {args.out_coord}  ({len(coord)} B)")
+    fbase = 22 if (args.master_b1 or args.mode == "layer-combo") else 14
+    print(f"coordinator blob: {args.out_coord}  ({len(coord)} B)  mode={args.mode}")
     print(f"  tables: {sorted(info['tables'])}  config_ver={info['config_ver']}")
-    print(f"  follower UID {follower_uid(args.follower_id).hex()} "
-          f"-> position {fbase} -> key {args.follower_key!r} (0x{fkey:02x})")
+    print(f"  follower UID {follower_uid(args.follower_id).hex()} -> position {fbase}")
+    if args.mode == "layer-combo":
+        print("  LAYER: hold follower B1 + press coord B1 -> '5' (vs '0' on L0)")
+        print("  COMBO: follower B1 + coord matrix key '1' (pos 0) -> 'x'")
+    else:
+        print(f"  KEY:   follower B1 -> {args.follower_key!r} (0x{fkey:02x})")
 
     if args.out_follower:
         fol = build_follower(args.config_ver)
