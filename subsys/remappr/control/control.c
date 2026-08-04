@@ -2133,9 +2133,9 @@ bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n)
 #endif /* CONFIG_REMAPPR_CONTROL_AUTH */
 }
 
-size_t remappr_control_dispatch_universal(struct remappr_control *c,
-					  const uint8_t *req, size_t req_len,
-					  uint8_t *resp, size_t resp_cap)
+static size_t uni_dispatch_ex(struct remappr_control *c,
+			      const uint8_t *req, size_t req_len,
+			      uint8_t *resp, size_t resp_cap, bool relayed)
 {
 	if (req_len < 2U || req[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
 		return 0;
@@ -2184,9 +2184,14 @@ size_t remappr_control_dispatch_universal(struct remappr_control *c,
 	uint16_t reserved = rd_u16(&u[6]);
 	bool suppress = (request_id == REMAPPR_UCH_REQUEST_ID_NONE);
 
-	/* Phase-1 direct-attach invariant for the PLAINTEXT path: target 0, reserved 0,
-	 * no request flags. A relay/broadcast target or any flag is a later phase. */
-	bool unsupported = (target != 0x0000) || (reserved != 0x0000) || (flags != 0);
+	/* Direct-attach invariant for the PLAINTEXT path: reserved 0, no request
+	 * flags, and target 0 UNLESS the frame was relayed. A relayed frame arrived
+	 * over the authenticated radio session and the dongle routed it here on this
+	 * node's short-id, so a plaintext outer-UCH target_node != 0 is authenticated
+	 * by the relay leg (N2b, replacing the old kb_control outer-target rewrite).
+	 * reserved/flags stay strict on every path. */
+	bool unsupported = (!relayed && target != 0x0000) || (reserved != 0x0000) ||
+			   (flags != 0);
 
 	if (unsupported) {
 		if (suppress) {
@@ -2209,4 +2214,26 @@ size_t remappr_control_dispatch_universal(struct remappr_control *c,
 	}
 	uni_put_resp_uch(resp, ns, request_id);
 	return 1U + REMAPPR_UCH_LEN + ilen;
+}
+
+size_t remappr_control_dispatch_universal(struct remappr_control *c,
+					  const uint8_t *req, size_t req_len,
+					  uint8_t *resp, size_t resp_cap)
+{
+	/* Direct attach (USB / BLE): the strict Phase-1 invariant (target 0). */
+	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, false);
+}
+
+size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
+						  const uint8_t *req,
+						  size_t req_len, uint8_t *resp,
+						  size_t resp_cap)
+{
+	/* App -> dongle -> node relayed control (RUCP §6): the frame was decrypted
+	 * off the authenticated radio session and routed here by the dongle on this
+	 * node's short-id, so a plaintext outer-UCH target_node != 0 is authenticated
+	 * by the relay leg. Every other invariant (reserved, flags, the sealed AEAD
+	 * path) is identical to the direct entry above. Callers MUST restrict this to
+	 * frames that genuinely arrived over the relay leg (CTRL_OWNER_RADIO). */
+	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, true);
 }

@@ -1024,6 +1024,21 @@ size_t remappr_control_dispatch_universal(struct remappr_control *c,
 					  uint8_t *resp, size_t resp_cap);
 
 /**
+ * As remappr_control_dispatch_universal(), but for a frame that arrived over the
+ * authenticated RELAY leg (app -> dongle -> node, RUCP §6): the dongle routed it
+ * here on this node's short-id, so a plaintext outer-UCH target_node != 0 is
+ * authenticated by the relay leg and accepted. Every other invariant (reserved,
+ * flags, the sealed AEAD path) is identical. Callers MUST invoke this ONLY for
+ * frames that genuinely arrived off the relay leg (the radio control owner),
+ * never for a direct USB/BLE frame — it replaces the app-side outer-target
+ * rewrite (N2b) and shifts the target's trust onto the relay session.
+ */
+size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
+						  const uint8_t *req,
+						  size_t req_len, uint8_t *resp,
+						  size_t resp_cap);
+
+/**
  * True iff @p req carries a §19 auth handshake (AUTH_BEGIN/FINISH), in EITHER
  * framing the cross-transport owner guard must gate before dispatch:
  *   legacy/direct : req[0] == 0x60 / 0x61
