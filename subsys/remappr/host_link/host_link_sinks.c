@@ -91,8 +91,12 @@ static const struct remappr_hid_sink ble_sink = {
 	.set_key = remappr_ble_set_key,
 	.set_modifiers = remappr_ble_set_modifiers,
 	.submit = remappr_ble_submit,
-	/* BLE HOGP consumer/media report is a later plan phase (N1.5). */
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+	.consumer = remappr_ble_consumer, /* §N1.5 media over HOGP (opt-in) */
+#else
+	/* BLE HOGP consumer/media report is opt-in (CONFIG_REMAPPR_BLE_CONSUMER). */
 	.consumer = NULL,
+#endif
 	.sysctrl = NULL,
 };
 #endif
