@@ -183,3 +183,17 @@ remappr_link_profile_limit(uint8_t knob, struct remappr_link_profile_limit *out)
 	*out = knob_limits[knob];
 	return REMAPPR_LINK_PROFILE_OK;
 }
+
+bool remappr_link_profile_power_ok(const struct remappr_link_profile *p,
+				   bool powered)
+{
+	if (p == NULL) {
+		return false;
+	}
+	/* §8.1: a WIRED-tier profile (gaming) requires external/charging power; an
+	 * ANY-tier profile carries no power constraint. */
+	if (p->power_tier == REMAPPR_POWER_TIER_WIRED) {
+		return powered;
+	}
+	return true;
+}

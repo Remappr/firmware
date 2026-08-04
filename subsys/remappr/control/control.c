@@ -8,6 +8,7 @@
 
 #include <remappr/control.h>
 #include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
+#include <remappr/link_profile.h> /* §8 N6: firmware-owned knob-range limits export */
 #include <remappr/byte_order.h>
 
 #include <string.h>
@@ -840,6 +841,36 @@ static uint8_t h_limits(struct remappr_control *c, uint8_t *data, size_t dcap,
 	return REMAPPR_CTRL_OK;
 }
 
+/* GET_LINK_LIMITS (§8, N6): export the firmware-owned link-profile knob ranges
+ * so the app's profile UI cannot offer an out-of-range value. Static/const — it
+ * needs no config store or capability wiring; the constraint table is compiled
+ * in (lib/config_blob/link_profile.c). Layout: [u8 knob_count] then, per knob in
+ * enum remappr_link_profile_knob order, { u32 min LE, u32 max LE }. */
+static uint8_t h_link_limits(struct remappr_control *c, uint8_t *data, size_t dcap,
+			     uint16_t *dlen)
+{
+	(void)c; /* limits are compiled-in; no store/session needed */
+
+	const size_t need = 1U + (size_t)REMAPPR_LPK_COUNT * 8U;
+
+	if (dcap < need) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	data[0] = (uint8_t)REMAPPR_LPK_COUNT;
+	for (uint8_t k = 0; k < REMAPPR_LPK_COUNT; k++) {
+		struct remappr_link_profile_limit lim;
+
+		if (remappr_link_profile_limit(k, &lim) != REMAPPR_LINK_PROFILE_OK) {
+			return REMAPPR_CTRL_ERR_STATE; /* compiled-in table/knob mismatch */
+		}
+		wr_u32(&data[1U + (size_t)k * 8U + 0U], lim.min);
+		wr_u32(&data[1U + (size_t)k * 8U + 4U], lim.max);
+	}
+	*dlen = (uint16_t)need;
+	return REMAPPR_CTRL_OK;
+}
+
 /* SUBSCRIBE_EVENTS (§7.5): OR the host's requested class mask (u32 LE arg, absent
  * = 0) into the context subscription, AND-ed to the classes this build supports;
  * reply the resulting active mask. Plaintext-open — subscriptions are ephemeral,
@@ -1573,6 +1604,7 @@ static bool uni_is_common_new_verb(uint8_t cmd)
 	case REMAPPR_CMD_GET_PERSONALITY_MAP:
 	case REMAPPR_CMD_GET_MANIFEST:
 	case REMAPPR_CMD_GET_LIMITS:
+	case REMAPPR_CMD_GET_LINK_LIMITS:
 	case REMAPPR_CMD_SUBSCRIBE_EVENTS:
 	case REMAPPR_CMD_UNSUBSCRIBE:
 	case REMAPPR_CMD_QUERY_STAGE_OFFSET:
@@ -1668,6 +1700,9 @@ static size_t uni_dispatch_common_new(struct remappr_control *c,
 		break;
 	case REMAPPR_CMD_GET_LIMITS:
 		status = h_limits(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_GET_LINK_LIMITS:
+		status = h_link_limits(c, data, dcap, &dlen);
 		break;
 	case REMAPPR_CMD_SUBSCRIBE_EVENTS:
 		status = h_subscribe_events(c, arg, arg_len, data, dcap, &dlen);

@@ -27,6 +27,7 @@
 #ifndef REMAPPR_LINK_PROFILE_H_
 #define REMAPPR_LINK_PROFILE_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -142,6 +143,17 @@ struct remappr_link_profile_limit {
  */
 enum remappr_link_profile_status
 remappr_link_profile_limit(uint8_t knob, struct remappr_link_profile_limit *out);
+
+/**
+ * True iff @p p's power tier permits activation given the live @p powered state
+ * (charging / on external power). A WIRED-tier profile (gaming, §8.1) requires
+ * external power; an ANY-tier profile is always permitted; @p p NULL -> false.
+ * COMMIT-time enforcement against the P2 battery/charger state — callers should
+ * fail OPEN (treat an unknown power source as powered) so a node with no
+ * charging sensor is never blocked.
+ */
+bool remappr_link_profile_power_ok(const struct remappr_link_profile *p,
+				   bool powered);
 
 #ifdef __cplusplus
 }
