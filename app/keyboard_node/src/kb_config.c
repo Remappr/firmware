@@ -23,6 +23,7 @@
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
+#include <remappr/link_profile.h> /* §8 effective link knobs (N6) */
 #if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
 #include <remappr/kbd_matrix.h>
 #endif
@@ -197,6 +198,34 @@ static void kb_apply_cluster_psk(const uint8_t *buf, size_t len)
 	(void)memset(psk, 0, sizeof(psk)); /* drop the transient stack copy */
 }
 
+/* §8 (N6): decode the optional TBL_LINK_PROFILE, resolve + validate it against
+ * the firmware constraint table, and apply the effective knobs to the node bus
+ * (today: the §6 election cadence). An absent table resolves to the balanced
+ * default (= today's build); an invalid combo is logged and rejected, keeping
+ * defaults. Independent of mode-A forwarding, so it sits outside the POSITION_FWD
+ * gate beside kb_apply_cluster_psk. */
+static void kb_apply_link_profile(const uint8_t *buf, size_t len)
+{
+	struct remappr_link_profile profile;
+	bool present = false;
+	int rc = remappr_config_decode_link_profile(buf, len, &profile, &present);
+
+	/* Default-equivalence: apply the profile ONLY when the blob actually carries
+	 * TBL_LINK_PROFILE. An absent table (present == false) or a rejected one
+	 * leaves the node bus on its Kconfig-seeded cadence, so a pre-N6 blob is
+	 * bit-identical to today's build for any Kconfig timing. */
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Link profile rejected (%d): keeping the built-in cadence", rc);
+		return;
+	}
+	if (!present) {
+		return;
+	}
+	LOG_INF("Link profile id=%u (baud=%u, heartbeat=%ums)", profile.profile_id,
+		profile.usart_baud, profile.elect_heartbeat_ms);
+	(void)remappr_node_bus_apply_link_profile(&profile);
+}
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A: apply the config-declared input-forwarding mode (personality
  * fwd_mode byte) to the node bus, beside kb_apply_role. A mode-A node then
@@ -344,6 +373,7 @@ const struct remappr_keymap *load_stored_config(void)
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
 	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
+	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
 	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
