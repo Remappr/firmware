@@ -37,7 +37,12 @@ static void nb_send_offer(void)
 	int n = remappr_election_offer_encode(&o, payload, sizeof(payload));
 
 	if (n > 0) {
-		nb_flood_control(REMAPPR_PKT_ELECTION_OFFER, payload, (uint16_t)n);
+		uint16_t len = (uint16_t)n;
+
+		if (nb_elect_mac_append(REMAPPR_PKT_ELECTION_OFFER, payload, &len,
+					sizeof(payload)) == 0) {
+			nb_flood_control(REMAPPR_PKT_ELECTION_OFFER, payload, len);
+		}
 	}
 }
 
@@ -50,11 +55,16 @@ static void nb_send_beacon(void)
 		.root = NB_MY_NODE_ID,
 		.depth = 0,
 	};
-	uint8_t payload[REMAPPR_BEACON_WIRE];
+	uint8_t payload[REMAPPR_BEACON_WIRE + REMAPPR_ELECT_MAC_LEN];
 	int n = remappr_beacon_encode(&b, payload, sizeof(payload));
 
 	if (n > 0) {
-		nb_flood_control(REMAPPR_PKT_ROLE_ANNOUNCE, payload, (uint16_t)n);
+		uint16_t len = (uint16_t)n;
+
+		if (nb_elect_mac_append(REMAPPR_PKT_ROLE_ANNOUNCE, payload, &len,
+					sizeof(payload)) == 0) {
+			nb_flood_control(REMAPPR_PKT_ROLE_ANNOUNCE, payload, len);
+		}
 	}
 }
 
@@ -70,7 +80,12 @@ static void nb_send_handover(void)
 	int n = remappr_main_handover_encode(&h, payload, sizeof(payload));
 
 	if (n > 0) {
-		nb_flood_control(REMAPPR_PKT_MAIN_HANDOVER, payload, (uint16_t)n);
+		uint16_t len = (uint16_t)n;
+
+		if (nb_elect_mac_append(REMAPPR_PKT_MAIN_HANDOVER, payload, &len,
+					sizeof(payload)) == 0) {
+			nb_flood_control(REMAPPR_PKT_MAIN_HANDOVER, payload, len);
+		}
 	}
 }
 
@@ -124,6 +139,12 @@ static void nb_run_elect_actions(uint32_t act, uint32_t now)
 void nb_handle_election(struct remappr_ctrl_header *h,
 		       const uint8_t *payload, uint32_t now)
 {
+	/* §6 N5b: a node holding a cluster PSK admits an election packet only if its
+	 * MAC verifies — an un-MAC'd / forged offer or beacon is never authoritative
+	 * (its sender is a default election loser). No PSK => accept as today. */
+	if (!nb_elect_mac_ok(h->type, payload, h->len)) {
+		return;
+	}
 	switch (h->type) {
 	case REMAPPR_PKT_ELECTION_OFFER: {
 		struct remappr_election_offer o;

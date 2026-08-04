@@ -187,6 +187,35 @@ void nb_handle_election(struct remappr_ctrl_header *h, const uint8_t *payload,
 void nb_service_election(uint32_t now);
 #endif
 
+/* ---- §6 election/roster MAC (node_bus_elect_mac.c, N5b) ------------------- */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
+/* Cluster PSK accessor (the key lives in the core TU); returns the present flag,
+ * *psk_out points at the REMAPPR_CLUSTER_PSK_LEN-byte key. */
+bool nb_cluster_psk_get(const uint8_t **psk_out);
+/* Append the REMAPPR_ELECT_MAC_LEN-byte HMAC tag over (label ‖ type ‖ payload) in
+ * place, growing *len; a no-op returning 0 when no PSK is provisioned. Returns
+ * -ENOMEM if @p cap cannot hold the tag, -EIO on a crypto failure. */
+int  nb_elect_mac_append(uint8_t type, uint8_t *payload, uint16_t *len,
+			 uint16_t cap);
+/* True iff an inbound control payload may be admitted to the FSM/roster cache: a
+ * verified tag when this node holds a PSK, or unconditionally when the cluster is
+ * unauthenticated (no PSK). A held-PSK node drops an un-MAC'd / bad-MAC message. */
+bool nb_elect_mac_ok(uint8_t type, const uint8_t *payload, uint16_t len);
+#else
+static inline int nb_elect_mac_append(uint8_t type, uint8_t *payload,
+				      uint16_t *len, uint16_t cap)
+{
+	(void)type; (void)payload; (void)len; (void)cap;
+	return 0;
+}
+static inline bool nb_elect_mac_ok(uint8_t type, const uint8_t *payload,
+				   uint16_t len)
+{
+	(void)type; (void)payload; (void)len;
+	return true;
+}
+#endif
+
 /* ---- §5 cluster-roster plane (node_bus_roster.c) -------------------------- */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ROSTER)
 int  nb_roster_init(void);

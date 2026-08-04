@@ -144,6 +144,17 @@ static bool     nb_busy;
 #endif
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* §6 cluster PSK (TBL_CLUSTER_SEC, N5b): authenticates the election/roster
+ * control plane (HMAC-SHA256). Provisioned at config load, consumed by the
+ * election MAC layer; the HELLO builder advertises CAP_ELECT_MAC when present.
+ * Absent (present=false) => the cluster runs unauthenticated and the wire stays
+ * byte-identical to a pre-N5b build. Kept OUTSIDE the POSITION_FWD gate below so
+ * an election-only build (no mode-A forwarding) still carries it. */
+static uint8_t nb_cluster_psk[REMAPPR_CLUSTER_PSK_LEN];
+static bool nb_cluster_psk_present;
+#endif
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A: the config-blob personality fwd_mode selects resolved-HID (mode B)
  * vs raw-position (mode A) forwarding. A mode-A node advertises
@@ -590,6 +601,11 @@ void nb_send_hello(struct nb_port *p)
 			 * config blob selected physical forwarding on this node. */
 			| (nb_fwd_mode == REMAPPR_FWD_MODE_PHYSICAL ?
 			   REMAPPR_NODE_CAP_POSITION : 0U)
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
+			/* §6 N5b: advertise the election-MAC capability when a cluster
+			 * PSK is provisioned (enforcement keys off the local PSK). */
+			| (nb_cluster_psk_present ? REMAPPR_NODE_CAP_ELECT_MAC : 0U)
 #endif
 			,
 		.port_count = NB_PORT_COUNT,
@@ -1263,15 +1279,6 @@ int remappr_node_bus_set_fwd_mode(uint8_t mode)
 #endif
 }
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
-/* §6 cluster PSK (TBL_CLUSTER_SEC, N5b): authenticates the election/roster
- * control plane (HMAC-SHA256). Provisioned at config load, consumed by the
- * election MAC layer. Absent (present=false) => the cluster runs unauthenticated
- * and the wire stays byte-identical to a pre-N5b build. */
-static uint8_t nb_cluster_psk[REMAPPR_CLUSTER_PSK_LEN];
-static bool nb_cluster_psk_present;
-#endif
-
 int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len)
 {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
@@ -1292,6 +1299,19 @@ int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len)
 	return -ENOTSUP;
 #endif
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
+/* Expose the provisioned cluster PSK to the election-MAC glue TU
+ * (node_bus_elect_mac.c). @return the present flag; *psk_out points at the
+ * REMAPPR_CLUSTER_PSK_LEN-byte key when present. */
+bool nb_cluster_psk_get(const uint8_t **psk_out)
+{
+	if (psk_out != NULL) {
+		*psk_out = nb_cluster_psk;
+	}
+	return nb_cluster_psk_present;
+}
+#endif
 
 int remappr_node_bus_load_config(const uint8_t *blob, size_t len)
 {

@@ -67,3 +67,19 @@ tests:
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=y
       - CONFIG_REMAPPR_NODE_BUS_POSITION_FWD=y
+  remappr.node_bus.elect_mac:
+    # §6 (N5b): authenticate election/roster with the cluster-PSK HMAC. Pulls in a
+    # PSA backend (mbedTLS) for lib/crypto_core, like tests/crypto_core.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_NODE_BUS_ELECTION=y
+      - CONFIG_REMAPPR_NODE_BUS_ELECT_MAC=y
+      - CONFIG_REMAPPR_NODE_BUS_CANDIDACY_STABLE_MS=50
+      - CONFIG_REMAPPR_NODE_BUS_T_ELECT_MS=50
+      - CONFIG_REMAPPR_NODE_BUS_ELECT_HEARTBEAT_MS=50
+      - CONFIG_MBEDTLS=y
+      - CONFIG_MBEDTLS_PSA_CRYPTO_C=y
+      - CONFIG_PSA_WANT_ALG_HMAC=y
+      - CONFIG_PSA_WANT_ALG_SHA_256=y
+      - CONFIG_ENTROPY_GENERATOR=y
