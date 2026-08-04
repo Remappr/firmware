@@ -36,10 +36,12 @@
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include <remappr/config_store.h>
 #endif
-/* config_blob.h supplies the replicated-config decoders (config-sync) and the
- * §N4c fwd_mode constants (position forwarding); include it for either. */
+/* config_blob.h supplies the replicated-config decoders (config-sync), the §N4c
+ * fwd_mode constants (position forwarding), and the §6 cluster-PSK length
+ * (election/roster MAC); include it for any of the three. */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) || \
-	IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || \
+	IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 #include <remappr/config_blob.h>
 #endif
 
@@ -1257,6 +1259,36 @@ int remappr_node_bus_set_fwd_mode(uint8_t mode)
 	return 0;
 #else
 	ARG_UNUSED(mode);
+	return -ENOTSUP;
+#endif
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* §6 cluster PSK (TBL_CLUSTER_SEC, N5b): authenticates the election/roster
+ * control plane (HMAC-SHA256). Provisioned at config load, consumed by the
+ * election MAC layer. Absent (present=false) => the cluster runs unauthenticated
+ * and the wire stays byte-identical to a pre-N5b build. */
+static uint8_t nb_cluster_psk[REMAPPR_CLUSTER_PSK_LEN];
+static bool nb_cluster_psk_present;
+#endif
+
+int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	if (psk == NULL || len == 0U) {
+		(void)memset(nb_cluster_psk, 0, sizeof(nb_cluster_psk));
+		nb_cluster_psk_present = false;
+		return 0;
+	}
+	if (len != REMAPPR_CLUSTER_PSK_LEN) {
+		return -EINVAL;
+	}
+	(void)memcpy(nb_cluster_psk, psk, REMAPPR_CLUSTER_PSK_LEN);
+	nb_cluster_psk_present = true;
+	return 0;
+#else
+	ARG_UNUSED(psk);
+	ARG_UNUSED(len);
 	return -ENOTSUP;
 #endif
 }

@@ -80,6 +80,36 @@ int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 	return REMAPPR_CONFIG_OK;
 }
 
+int remappr_config_decode_cluster_psk(const uint8_t *buf, size_t len,
+				      uint8_t out[REMAPPR_CLUSTER_PSK_LEN],
+				      bool *present)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	memset(out, 0, REMAPPR_CLUSTER_PSK_LEN);
+	*present = false;
+
+	/* Optional: an absent table means the cluster runs unauthenticated. */
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_CLUSTER_SEC, &ver,
+				     &data, &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (ver != TBL_VERSION_SUPPORTED) {
+		return REMAPPR_CONFIG_ERR_TABLE_VER;
+	}
+	if (dlen < REMAPPR_CLUSTER_PSK_LEN) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	/* Copy exactly the key; trailing reserved bytes (future rotation id, etc.)
+	 * are ignored, keeping the table append-only forward-compatible. */
+	memcpy(out, data, REMAPPR_CLUSTER_PSK_LEN);
+	*present = true;
+	return REMAPPR_CONFIG_OK;
+}
+
 const struct remappr_cluster_node *remappr_cluster_find(
 	const struct remappr_cluster_config *cfg,
 	const uint8_t *uid, uint8_t uid_len)

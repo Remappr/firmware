@@ -364,3 +364,85 @@ ZTEST(cluster_decode, test_validate_overlap_and_empty)
 		      REMAPPR_CLUSTER_VALIDATE_OK,
 		      "an empty node neither overruns nor overlaps");
 }
+
+/* ---- TBL_CLUSTER_SEC (§6 election/roster PSK, N5b-2) ------------------- */
+
+ZTEST(cluster_decode, test_psk_present)
+{
+	struct bb b;
+	uint8_t out[REMAPPR_CLUSTER_PSK_LEN];
+	bool present = false;
+	const uint8_t psk[REMAPPR_CLUSTER_PSK_LEN] = {
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+		0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+
+	bb_init(&b);
+	bb_cluster_psk(&b, psk);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster_psk(b.buf, b.len, out,
+							&present),
+		      REMAPPR_CONFIG_OK);
+	zassert_true(present, "a PSK table sets present");
+	zassert_mem_equal(out, psk, sizeof(psk), "key copied verbatim");
+}
+
+ZTEST(cluster_decode, test_psk_absent)
+{
+	struct bb b;
+	uint8_t out[REMAPPR_CLUSTER_PSK_LEN];
+	uint8_t zero[REMAPPR_CLUSTER_PSK_LEN] = {0};
+	bool present = true;
+	const struct bb_cluster_node nodes[1] = {{uid_a, 4, 0, 6, 5, 0, 0}};
+
+	/* A blob with a CLUSTER map but no CLUSTER_SEC -> unauthenticated. */
+	bb_init(&b);
+	bb_cluster(&b, 0, nodes, 1);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster_psk(b.buf, b.len, out,
+							&present),
+		      REMAPPR_CONFIG_OK);
+	zassert_false(present, "absent table -> not present");
+	zassert_mem_equal(out, zero, sizeof(zero), "absent -> zeroed out");
+}
+
+ZTEST(cluster_decode, test_psk_truncated_rejected)
+{
+	struct bb b;
+	uint8_t out[REMAPPR_CLUSTER_PSK_LEN];
+	bool present = true;
+
+	/* A CLUSTER_SEC table shorter than the 16-byte key is a malformed frame. */
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_CLUSTER_SEC, 1);
+	for (uint8_t i = 0; i < 8U; i++) {
+		bb_put8(&b, 0xAB);
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster_psk(b.buf, b.len, out,
+							&present),
+		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
+	zassert_false(present);
+}
+
+ZTEST(cluster_decode, test_psk_bad_version_rejected)
+{
+	struct bb b;
+	uint8_t out[REMAPPR_CLUSTER_PSK_LEN];
+	bool present = true;
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_CLUSTER_SEC, 2); /* unsupported version */
+	for (uint8_t i = 0; i < REMAPPR_CLUSTER_PSK_LEN; i++) {
+		bb_put8(&b, (uint8_t)(i + 1U));
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_cluster_psk(b.buf, b.len, out,
+							&present),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
