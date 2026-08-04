@@ -219,6 +219,25 @@ ZTEST(node_bus_election, test_campaign_then_demote)
 		     "demoted node should be a FOLLOWER");
 }
 
+/* N5b-5: remappr_node_bus_set_main seeds the election score from the config-blob
+ * role — a coordinator campaigns at the USB top rank, a follower at NONE — and
+ * returns 0 under election (it latches/seeds rather than the pre-N5b -ENOTSUP).
+ * White-box on the FSM config, matching the elect_mac suite's extern idiom; the
+ * seed field is set directly by set_main, so this is robust to FSM epoch state. */
+ZTEST(node_bus_election, test_role_seeds_election_score)
+{
+	extern struct remappr_election_config nb_elect_cfg;
+
+	/* Post-init live re-seed (the FSM is already up from nb_setup). */
+	zassert_ok(remappr_node_bus_set_main(true), "set_main(true) under election");
+	zassert_equal(nb_elect_cfg.self.transport_class, REMAPPR_XPORT_USB,
+		      "coordinator role must seed the USB transport class");
+
+	zassert_ok(remappr_node_bus_set_main(false), "set_main(false) under election");
+	zassert_equal(nb_elect_cfg.self.transport_class, REMAPPR_XPORT_NONE,
+		      "follower role must seed the NONE transport class");
+}
+
 ZTEST_SUITE(node_bus_election, NULL, nb_setup, NULL, NULL, NULL);
 
 #elif defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
