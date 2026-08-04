@@ -9,6 +9,7 @@
 
 #include <remappr/control.h>
 #include <remappr/config_blob.h>
+#include <remappr/link_profile.h> /* N6: GET_LINK_LIMITS source-of-truth table */
 #include <remappr/behavior.h>
 #include "blob_builder.h" /* from tests/config_blob/src (see CMakeLists) */
 #include <zephyr/ztest.h>
@@ -1188,6 +1189,34 @@ ZTEST(control, test_get_limits_common_0x06)
 		     "hold-trigger-on-release advertised");
 	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_MATRIX_POLL,
 		     "matrix poll period advertised");
+	(void)n;
+}
+
+/* GET_LINK_LIMITS (§8, N6): the exported knob ranges must byte-match the
+ * compiled-in constraint table (lib/config_blob/link_profile.c) for EVERY knob,
+ * at the right wire offset. */
+ZTEST(control, test_get_link_limits_common_0x09)
+{
+	setup_all();
+	uint8_t resp[128];
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x08, REMAPPR_CMD_GET_LINK_LIMITS,
+			   NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK, "GET_LINK_LIMITS ok");
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), 1 + REMAPPR_LPK_COUNT * 8,
+		      "payload = count byte + {u32 min,u32 max} per knob");
+
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[0], REMAPPR_LPK_COUNT, "knob_count == REMAPPR_LPK_COUNT");
+	for (uint8_t k = 0; k < REMAPPR_LPK_COUNT; k++) {
+		struct remappr_link_profile_limit lim;
+
+		zassert_equal(remappr_link_profile_limit(k, &lim),
+			      REMAPPR_LINK_PROFILE_OK, "knob %u has a limit", k);
+		zassert_equal(rd32(&d[1 + k * 8]), lim.min, "knob %u min matches table", k);
+		zassert_equal(rd32(&d[1 + k * 8 + 4]), lim.max, "knob %u max matches table", k);
+	}
 	(void)n;
 }
 
