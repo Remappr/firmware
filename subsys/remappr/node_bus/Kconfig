@@ -233,6 +233,24 @@ config REMAPPR_NODE_BUS_FWD_PHYSICAL_BOOT
 	  HW validation, where erasing the follower's stored config is simpler than
 	  authoring and pushing a personality blob to it.
 
+config REMAPPR_NODE_BUS_BAUD_SWITCH
+	bool "N6: renegotiate the node-bus USART baud on a live link (§8)"
+	select REMAPPR_CONFIG_BLOB # the §8 knob-limit constraint table (link_profile.c)
+	help
+	  Compiles in the BAUD_SWITCH_REQ/ACK handshake and the runtime UART
+	  reconfigure so two peers can raise (or lower) their shared node-bus baud
+	  without a reboot — e.g. a gaming link profile requesting 2 Mbaud. The node
+	  advertises REMAPPR_NODE_CAP_BAUD_SWITCH in its HELLO; the initiator (the
+	  side whose resolved link profile sets a baud different from the devicetree
+	  current-speed) sends a REQ, the peer ACKs, and both call uart_configure()
+	  after the ACK is flushed. If the new baud goes silent (the peer's silicon
+	  cannot sustain it, or noise), each side reverts to the previous baud after
+	  a short timeout. Default off: the node never advertises the capability,
+	  never initiates a switch, and the link stays at the devicetree baud —
+	  byte-identical. The live uart_configure() sequencing is validated on
+	  hardware (two nodes); native tests cover the handshake, gating and revert
+	  logic on uart_emul (which does not model the physical baud change).
+
 config REMAPPR_NODE_BUS_FAILOVER
 	bool "N5a role failover: follower degrades to standalone on parent loss"
 	depends on REMAPPR_NODE_BUS_ROSTER && !REMAPPR_NODE_BUS_ELECTION
