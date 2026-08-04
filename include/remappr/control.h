@@ -68,6 +68,11 @@ enum remappr_control_cmd {
 	REMAPPR_CMD_GET_LIMITS          = 0x06, /* frame/chunk/pipelining (§7.4)    */
 	REMAPPR_CMD_SUBSCRIBE_EVENTS    = 0x07, /* event subscription (§7.5; Phase 2) */
 	REMAPPR_CMD_UNSUBSCRIBE         = 0x08, /* (§7.5; Phase 2)                  */
+	/* Firmware-owned link/latency-profile knob ranges (§8, N6) so the app's
+	 * profile UI cannot offer an out-of-range value. COMMON, 0xE2/UCH-only,
+	 * always available. data: [u8 knob_count] then per knob {u32 min, u32 max}
+	 * LE in knob-id order (enum remappr_link_profile_knob). */
+	REMAPPR_CMD_GET_LINK_LIMITS     = 0x09,
 
 	REMAPPR_CMD_WRITE_CONFIG_BEGIN = 0x10,
 	REMAPPR_CMD_WRITE_CONFIG_CHUNK = 0x11,
