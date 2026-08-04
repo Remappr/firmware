@@ -189,6 +189,23 @@ static void kb_apply_fwd_mode(const uint8_t *buf, size_t len)
 	if (remappr_config_decode_fwd_mode(buf, len, &fwd_mode) != REMAPPR_CONFIG_OK) {
 		return; /* malformed table: keep the default (mode B) */
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FWD_PHYSICAL_BOOT)
+	/* A config with no explicit fwd_mode (decode returns RESOLVED for an absent
+	 * TBL_PERSONALITY — e.g. the auto-seeded built-in DT keymap) must NOT pull a
+	 * FWD_PHYSICAL_BOOT follower back to mode B: keep the PHYSICAL boot default so
+	 * mode-A survives across reboots without a pushed personality blob. */
+	{
+		uint16_t pver;
+		const uint8_t *pdata;
+		uint32_t pdlen;
+
+		if (fwd_mode == REMAPPR_FWD_MODE_RESOLVED &&
+		    !remappr_blob_find_table(buf, len, REMAPPR_TBL_PERSONALITY, &pver,
+					     &pdata, &pdlen)) {
+			fwd_mode = REMAPPR_FWD_MODE_PHYSICAL;
+		}
+	}
+#endif
 	(void)remappr_node_bus_set_fwd_mode(fwd_mode);
 	if (fwd_mode == REMAPPR_FWD_MODE_PHYSICAL) {
 		LOG_INF("Config selects mode-A physical-position forwarding");
