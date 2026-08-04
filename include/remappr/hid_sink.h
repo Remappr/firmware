@@ -22,9 +22,11 @@
  *   - priority uses enum remappr_transport_class values (higher wins), so the
  *     arbiter's pick order and the §6 election transport score share one ranking.
  *
- * Mouse and other report kinds are added here when the mouse app adopts the sink
- * interface (a later plan phase); keyboard_node carries no pointer interface, so
- * a mouse pointer that is NULL on every current sink is left out for now.
+ * The pointer (mouse) report is the optional `mouse` op (plan §4.1/N7): the mouse
+ * app registers a sink whose keyboard triplet is NULL and whose `mouse` carries
+ * the coalesced pointer report, so a standalone pointer node's output rides the
+ * same USB -> 2.4 GHz -> BLE arbitration. Keyboard-only nodes leave it NULL, the
+ * same way BLE leaves consumer/sysctrl NULL.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -38,6 +40,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Full pointer report (radio_proto.h) — declared, not included: the vtable only
+ * takes a pointer to it, keeping this header free of any transport dependency. */
+struct remappr_radio_mouse;
 
 /**
  * One HID output transport (a Strategy). All function pointers except the
@@ -74,6 +80,12 @@ struct remappr_hid_sink {
 	/** Generic-Desktop system-control usage, full-state (0 = release). NULL if
 	 *  the transport has no system-control interface. */
 	int (*sysctrl)(uint16_t usage);
+
+	/** Full-state pointer report — buttons + X/Y deltas + wheel/pan. NULL on
+	 *  every keyboard-only sink (the arbiter then skips it, matching the old
+	 *  no-op fan-out). A pointer node's sink provides this and leaves the
+	 *  keyboard triplet NULL; remappr_host_link_mouse() routes here. */
+	int (*mouse)(const struct remappr_radio_mouse *report);
 };
 
 #ifdef __cplusplus
