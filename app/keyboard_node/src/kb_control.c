@@ -581,8 +581,18 @@ static void control_dispatch_one(const uint8_t *req, int n,
 	uint8_t resp[CONTROL_DISPATCH_CAP];
 	size_t rlen;
 
-#if !defined(CONFIG_REMAPPR_CONTROL_AUTH)
+#if !defined(CONFIG_REMAPPR_CONTROL_AUTH) && !defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	ARG_UNUSED(owner_token);
+#endif
+
+	/* A frame off the radio relay leg (app -> dongle -> node) may carry a
+	 * plaintext outer-UCH target_node != 0: the dongle routed it here on our
+	 * short-id over the authenticated radio session, so the relay leg
+	 * authenticates the target (N2b). Direct USB/BLE frames stay strict. */
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	bool relayed = (owner_token == CTRL_OWNER_RADIO);
+#else
+	const bool relayed = false;
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
@@ -619,8 +629,11 @@ static void control_dispatch_one(const uint8_t *req, int n,
 		 * a relayed BEGIN/FINISH claims/defends ownership just like the legacy
 		 * path; a sealed 0xE2 frame is not a handshake and fails to open without
 		 * the session key. */
-		rlen = remappr_control_dispatch_universal(&control, req, (size_t)n, resp,
-							  sizeof(resp));
+		rlen = relayed
+			? remappr_control_dispatch_universal_relayed(
+				  &control, req, (size_t)n, resp, sizeof(resp))
+			: remappr_control_dispatch_universal(
+				  &control, req, (size_t)n, resp, sizeof(resp));
 	} else if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_SEALED_TAG) {
 		/* Sealed envelope follows the tag. dispatch_sealed returns either a real
 		 * sealed reply (>= envelope overhead) or, on an open failure, a short
@@ -647,8 +660,11 @@ static void control_dispatch_one(const uint8_t *req, int n,
 	}
 #else
 	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
-		rlen = remappr_control_dispatch_universal(&control, req, (size_t)n, resp,
-							  sizeof(resp));
+		rlen = relayed
+			? remappr_control_dispatch_universal_relayed(
+				  &control, req, (size_t)n, resp, sizeof(resp))
+			: remappr_control_dispatch_universal(
+				  &control, req, (size_t)n, resp, sizeof(resp));
 	} else {
 		rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
 						CONTROL_FRAME_CAP);
@@ -683,22 +699,6 @@ static void control_dispatch_one(const uint8_t *req, int n,
 static int radio_send_control_reply(const uint8_t *resp, size_t len)
 {
 	return remappr_radio_send_ctrl_reply(resp, len);
-}
-
-/* A plaintext frame relayed through the dongle arrives addressed to this node's
- * short-id (target_node != 0), but the universal router's plaintext path enforces
- * the direct-attach invariant (target == 0). The node IS the endpoint, so rewrite
- * the outer-UCH target to 0. Sealed relay frames ([0xE2][UCH][0xE1]…, §6.3) keep
- * their target — that path proves it via the AEAD-tagged inner UCH copy. */
-static void radio_normalize_relayed_target(uint8_t *req, int n)
-{
-	if (n >= (int)(1 + REMAPPR_UCH_LEN + 1) &&
-	    req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG &&
-	    req[1] == REMAPPR_UCH_VERSION &&
-	    req[1 + REMAPPR_UCH_LEN] != REMAPPR_CONTROL_SEALED_TAG) {
-		req[5] = 0; /* UCH target_node LE = tag(1) + UCH offset 4 */
-		req[6] = 0;
-	}
 }
 #endif
 
@@ -742,7 +742,9 @@ void control_poll(void)
 	 * CTRL frame off the radio session; dispatch it and seal the reply uplink. */
 	n = remappr_radio_poll_ctrl(req, sizeof(req));
 	if (n > 0) {
-		radio_normalize_relayed_target(req, n);
+		/* N2b: no outer-target rewrite — control_dispatch_one routes a
+		 * CTRL_OWNER_RADIO frame through the relayed universal entry, which
+		 * accepts the dongle-routed target_node (authenticated by the relay). */
 		control_dispatch_one(req, n, radio_send_control_reply,
 				     CTRL_OWNER_RADIO);
 	}
