@@ -941,6 +941,43 @@ ZTEST(control, test_uch_peel_and_namespace_routing)
 		      "proto_max == 2 in device-info");
 }
 
+/* N2b: a plaintext universal frame with target_node != 0 is REJECTED on the
+ * direct entry (the Phase-1 direct-attach invariant) but ACCEPTED on the relayed
+ * entry — the dongle routed it here on our short-id over the authenticated radio
+ * session, so the relay leg authenticates the target. This replaces the app-side
+ * outer-target rewrite (radio_normalize_relayed_target). */
+ZTEST(control, test_relayed_target_accepted_direct_rejected)
+{
+	setup_all();
+	uint8_t buf[64];
+	uint8_t resp[128];
+
+	buf[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	buf[1] = REMAPPR_UCH_VERSION;
+	buf[2] = REMAPPR_NS_COMMON;
+	buf[3] = 0;                /* flags = 0 */
+	buf[4] = 0x21;             /* request_id (not NONE, so errors reply) */
+	buf[5] = 0x05; buf[6] = 0; /* target_node = 5 (a dongle-routed short-id) */
+	buf[7] = 0; buf[8] = 0;    /* reserved = 0 */
+	buf[9] = REMAPPR_CMD_GET_DEVICE_INFO;
+	buf[10] = 0x42;            /* inner seq */
+	buf[11] = 0; buf[12] = 0;  /* arg_len = 0 */
+
+	/* Direct entry: target != 0 violates the direct-attach invariant -> ERR_CMD. */
+	size_t nd = remappr_control_dispatch_universal(&ctrl, buf, 13U, resp,
+						       sizeof(resp));
+	zassert_true(nd > 0, "direct dispatch replies (request_id != NONE)");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD,
+		      "direct entry must reject a non-zero target");
+
+	/* Relayed entry: the same frame is accepted and the verb runs. */
+	size_t nr = remappr_control_dispatch_universal_relayed(&ctrl, buf, 13U, resp,
+							       sizeof(resp));
+	zassert_true(nr >= URESP_DATA + 16, "relayed device-info payload present");
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK,
+		      "relayed entry accepts the dongle-routed target");
+}
+
 ZTEST(control, test_unknown_namespace_returns_err_cmd)
 {
 	setup_all();
