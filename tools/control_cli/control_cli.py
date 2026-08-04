@@ -46,6 +46,15 @@ CMD_GET_DEVICE_INFO = 0x01
 CMD_GET_SCHEMA_VERSION = 0x02
 CMD_GET_PERSONALITY_MAP = 0x04
 CMD_GET_LIMITS = 0x06  # COMMON: chunk/frame limits + §7.4.1 feature bitmask
+CMD_GET_LINK_LIMITS = 0x09  # COMMON §8 (N6): link-profile knob min/max ranges
+
+# enum remappr_link_profile_knob order (include/remappr/link_profile.h), for the
+# GET_LINK_LIMITS pretty-print.
+LINK_PROFILE_KNOBS = [
+    "usart_baud", "t_elect_ms", "elect_heartbeat_ms", "elect_miss_limit",
+    "candidacy_stable_ms", "demotion_delay_ms", "handover_min_interval_ms",
+    "power_tier",
+]
 CMD_UNPAIR_RADIO = 0x18  # COMMON: forget the bonded dongle, re-arm (owner-sealed)
 
 # GET_LIMITS feature_bitmask (§7.4.1; include/remappr/control.h REMAPPR_FEAT_*).
@@ -547,6 +556,25 @@ def cmd_limits(ctrl: Control) -> None:
         print(f"  feature_bitmask    : 0x{features:08x} {summary}")
     else:
         print("  feature_bitmask    : absent (pre-Phase-2 firmware)")
+
+
+def cmd_link_limits(ctrl: Control) -> None:
+    # COMMON GET_LINK_LIMITS (§8, N6): the firmware-owned link-profile knob
+    # ranges, so a profile UI never offers an out-of-range value. Payload:
+    # [u8 count] then count x { u32 min, u32 max } LE in knob-id order.
+    data = ctrl.universal_ok(NS_COMMON, CMD_GET_LINK_LIMITS, 0)
+    if len(data) < 1:
+        raise ControlError("link-limits payload empty")
+    count = data[0]
+    need = 1 + count * 8
+    if len(data) < need:
+        raise ControlError(
+            f"link-limits payload too short ({len(data)} B, need {need})")
+    print(f"  link-profile knobs : {count}")
+    for i in range(count):
+        lo, hi = struct.unpack_from("<II", data, 1 + i * 8)
+        name = LINK_PROFILE_KNOBS[i] if i < len(LINK_PROFILE_KNOBS) else f"knob{i}"
+        print(f"  {name:<24}: {lo} .. {hi}")
 
 
 def _decode_node_record(rec: bytes) -> dict:
@@ -1115,6 +1143,8 @@ def main() -> int:
     sub.add_parser("info", help="GET_DEVICE_INFO")
     sub.add_parser("schema", help="GET_SCHEMA_VERSION")
     sub.add_parser("limits", help="GET_LIMITS (chunk/frame limits + feature bitmask)")
+    sub.add_parser("link-limits",
+                   help="GET_LINK_LIMITS (§8 link-profile knob min/max ranges)")
     sub.add_parser("monitor", help="stream live input events (Ctrl-C to stop)")
     push = sub.add_parser("push", help="write + validate + commit a config blob")
     push.add_argument("blob", help="path to a binary config blob")
@@ -1236,6 +1266,8 @@ def main() -> int:
                 cmd_schema(ctrl)
             elif args.cmd == "limits":
                 cmd_limits(ctrl)
+            elif args.cmd == "link-limits":
+                cmd_link_limits(ctrl)
             elif args.cmd == "monitor":
                 cmd_monitor(ctrl)
             elif args.cmd == "push":
