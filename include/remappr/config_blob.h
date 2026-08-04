@@ -70,6 +70,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_ENCODER = 20, /* rotary-encoder detent/press bindings (§4a) */
 	REMAPPR_TBL_CLUSTER = 21, /* mode-A cluster address map (UID->position base, §5.2) */
 	REMAPPR_TBL_CLUSTER_SEC = 22, /* cluster PSK for §6 election/roster MAC (N5b) */
+	REMAPPR_TBL_LINK_PROFILE = 23, /* latency/link profile + knob overrides (§8, N6) */
 };
 
 /*
@@ -444,6 +445,41 @@ int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 int remappr_config_decode_cluster_psk(const uint8_t *buf, size_t len,
 				      uint8_t out[REMAPPR_CLUSTER_PSK_LEN],
 				      bool *present);
+
+/* ---- link/latency profile decode (§8, N6) ------------------------------- */
+
+/*
+ * TBL_LINK_PROFILE v1 wire layout — a base profile selector plus optional
+ * per-knob override records (the timing-defaults pattern). OPTIONAL: an absent
+ * table resolves to the balanced profile, whose knobs are bit-identical to
+ * today's compile-time defaults (the plan's default-equivalence invariant), so
+ * the wire stays byte-identical to a pre-N6 blob.
+ *
+ *   u8  profile_id                 (enum remappr_link_profile_id)
+ *   u8  override_count
+ *   override_count x {
+ *       u8  knob                   (enum remappr_link_profile_knob)
+ *       u32 value  (LE)            (replaces that knob; range-checked at decode)
+ *   }
+ */
+#define REMAPPR_LINK_PROFILE_TBL_HDR_LEN 2U
+#define REMAPPR_LINK_PROFILE_OVR_WIRE    5U
+#define REMAPPR_LINK_PROFILE_OVR_MAX     8U /* == REMAPPR_LPK_COUNT */
+
+struct remappr_link_profile;
+
+/**
+ * Decode the optional TBL_LINK_PROFILE table into the fully-resolved effective
+ * knobs @p out (base profile + overrides, validated against the firmware
+ * constraint table). Sets *@p present true iff the table is carried; an absent
+ * table leaves @p out = the balanced default and *@p present false. @return
+ * REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_TABLE_VER, REMAPPR_CONFIG_ERR_TABLE_FRAME
+ * (truncated), or REMAPPR_CONFIG_ERR_BOUNDS (an unknown profile/knob or an
+ * out-of-range / dependency-violating value — the app must not submit it).
+ */
+int remappr_config_decode_link_profile(const uint8_t *buf, size_t len,
+				       struct remappr_link_profile *out,
+				       bool *present);
 
 /**
  * Find the cluster node whose hardware UID matches (@p uid, @p uid_len) in a

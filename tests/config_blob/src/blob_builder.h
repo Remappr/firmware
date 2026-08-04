@@ -10,6 +10,7 @@
 #define REMAPPR_TEST_BLOB_BUILDER_H_
 
 #include <remappr/config_blob.h>
+#include <remappr/link_profile.h>
 #include <string.h>
 
 #define BB_CAP 4096
@@ -412,6 +413,23 @@ static inline void bb_cluster_psk(struct bb *b, const uint8_t psk[16])
 	bb_table_begin(b, REMAPPR_TBL_CLUSTER_SEC, 1);
 	for (uint8_t i = 0; i < REMAPPR_CLUSTER_PSK_LEN; i++) {
 		bb_put8(b, psk[i]);
+	}
+	bb_table_end(b);
+}
+
+/* LINK_PROFILE table (§8, N6): base profile byte + per-knob overrides, each
+ * {u8 knob, u32 value LE}. Pass ovr=NULL/n=0 for a profile-only table. */
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_link_profile(struct bb *b, uint8_t profile_id,
+				   const struct remappr_link_profile_override *ovr,
+				   uint8_t n)
+{
+	bb_table_begin(b, REMAPPR_TBL_LINK_PROFILE, 1);
+	bb_put8(b, profile_id);
+	bb_put8(b, n);
+	for (uint8_t i = 0; i < n; i++) {
+		bb_put8(b, ovr[i].knob);
+		bb_put32(b, ovr[i].value);
 	}
 	bb_table_end(b);
 }
