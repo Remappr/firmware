@@ -129,4 +129,29 @@ ZTEST(node_proto_input_event, test_frame_enospc)
 		      REMAPPR_NP_ENOSPC);
 }
 
+/* §N4c coordinator timestamp-consume (remappr_input_event_age_us): interpret a
+ * follower's 16-bit / 16 µs root-clock stamp as an age the coordinator subtracts
+ * from its own clock. */
+ZTEST(node_proto_input_event, test_age_us_unstamped_is_zero)
+{
+	/* ts16 == 0 means the follower did not stamp (mode-B / pre-sync). */
+	zassert_equal(remappr_input_event_age_us(0, 12345U), 0U);
+}
+
+ZTEST(node_proto_input_event, test_age_us_basic)
+{
+	/* root_now_ms = 16 -> 16000 µs -> 1000 ticks of 16 µs. A stamp 50 ticks
+	 * earlier (950) is 50 * 16 = 800 µs old; the same instant is zero age. */
+	zassert_equal(remappr_input_event_age_us(950, 16U), 800U);
+	zassert_equal(remappr_input_event_age_us(1000, 16U), 0U);
+}
+
+ZTEST(node_proto_input_event, test_age_us_wraps_across_16bit_boundary)
+{
+	/* now = 1000 ticks, stamp = 65500: the naive 1000 - 65500 is negative, but
+	 * the unsigned 16-bit delta is 1036 ticks — the stamp is ~16.5 ms in the
+	 * past, across one counter wrap — i.e. 1036 * 16 = 16576 µs. */
+	zassert_equal(remappr_input_event_age_us(65500, 16U), 16576U);
+}
+
 ZTEST_SUITE(node_proto_input_event, NULL, NULL, NULL, NULL, NULL);
