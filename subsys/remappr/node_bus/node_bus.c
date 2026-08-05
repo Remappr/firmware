@@ -1592,6 +1592,24 @@ int remappr_node_bus_set_cluster_resolvable(bool resolvable)
 #endif
 }
 
+/* pattern-check: skip idempotent runtime retract, mirrors set_cluster_resolvable */
+int remappr_node_bus_retract_position(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	if (!nb_cluster_resolvable) {
+		return 0; /* already mode B — nothing to retract */
+	}
+	/* An unplaceable follower means this node's cluster map is incomplete, so it
+	 * can no longer be trusted to resolve raw positions: drop mode A cluster-wide
+	 * (every follower falls back to self-resolved HID) and re-advertise. */
+	nb_cluster_resolvable = false;
+	nb_rehello_all();
+	return 0;
+#else
+	return -ENOTSUP;
+#endif
+}
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* Re-send HELLO on every port so peers re-negotiate this node's caps after a
  * role/mode change — §6 N5b: a freshly-promoted main re-advertises here and, with
