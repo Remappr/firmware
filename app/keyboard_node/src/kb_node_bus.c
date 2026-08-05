@@ -120,6 +120,11 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 			kb_modea_drop_oob++;
 		} else {
 			kb_modea_drop_no_node++;
+			/* NO_NODE = an unmapped / hot-plugged follower this coordinator
+			 * cannot place. Rather than leave its keys dead, retract mode A
+			 * cluster-wide so every follower self-resolves to HID (mode B,
+			 * zero coordinator config). Idempotent; re-HELLOs the change. */
+			(void)remappr_node_bus_retract_position();
 		}
 		LOG_DBG("mode-A drop (%s): src %u local-pos %u",
 			st == REMAPPR_CLUSTER_RESOLVE_OOB ? "OOB" : "NO_NODE",

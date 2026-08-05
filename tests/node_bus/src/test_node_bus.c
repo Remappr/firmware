@@ -697,6 +697,32 @@ ZTEST(node_bus_main, test_promote_demotes_to_mode_b)
 	zassert_true(main_hello_advertises_position(),
 		     "a mode-A main with a cluster map advertises CAP_POSITION");
 }
+
+ZTEST(node_bus_main, test_retract_position_drops_cluster_to_mode_b)
+{
+	/* Self-contained preconditions (suite runs alphabetically): a mode-A
+	 * coordinator that holds a resolvable map advertises CAP_POSITION. */
+	zassert_ok(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_PHYSICAL),
+		   "select mode-A");
+	zassert_ok(remappr_node_bus_set_cluster_resolvable(true), "map present");
+	zassert_true(main_hello_advertises_position(),
+		     "a mode-A coordinator with a map advertises CAP_POSITION");
+
+	/* An unplaceable (unmapped / hot-plugged) follower — a NO_NODE resolve on
+	 * the app RX path — retracts mode A at runtime, so every follower falls back
+	 * to self-resolved HID (mode B) rather than forwarding positions this node
+	 * cannot place. */
+	zassert_ok(remappr_node_bus_retract_position(), "retract");
+	zassert_false(main_hello_advertises_position(),
+		      "after retract, the coordinator must not advertise CAP_POSITION");
+
+	/* Idempotent while already mode B. */
+	zassert_ok(remappr_node_bus_retract_position(), "retract is idempotent");
+	zassert_false(main_hello_advertises_position(), "still mode B");
+
+	/* Restore for any later test that assumes a resolvable coordinator. */
+	zassert_ok(remappr_node_bus_set_cluster_resolvable(true), "restore");
+}
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
