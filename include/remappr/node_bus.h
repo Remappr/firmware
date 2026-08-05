@@ -265,6 +265,19 @@ int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len);
  */
 int remappr_node_bus_set_cluster_resolvable(bool resolvable);
 
+/* pattern-check: skip one public runtime setter beside set_cluster_resolvable */
+/**
+ * Retract this node's mode-A position capability at RUNTIME: a coordinator that
+ * cannot place a forwarded position — an unmapped or hot-plugged follower absent
+ * from the cluster map (a NO_NODE resolve) — drops the whole cluster to mode B so
+ * every follower self-resolves to HID, instead of leaving that follower's keys
+ * dead. Clears the cluster-resolvable flag and re-HELLOs so peers re-negotiate.
+ * Idempotent (a no-op once retracted); persists until reconfiguration / reboot.
+ * The complement of the config-time remappr_node_bus_set_cluster_resolvable().
+ * @return 0, or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is disabled.
+ */
+int remappr_node_bus_retract_position(void);
+
 /**
  * Resolve a source short-id (INPUT_EVENT @c ev->src) to the hardware UID of the
  * node that owns it (§N4c mode-A coordinator dispatch). The main learns each
