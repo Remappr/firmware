@@ -136,7 +136,12 @@ static void kb_run_loop(void)
 				struct remappr_key_event ev = {
 					.position = (uint16_t)pos,
 					.pressed = kb_evt.value != 0,
-					.time_us = now_us(),
+					/* A forwarded mode-A event carries the follower's
+					 * unwrapped root-clock capture time (§N4c); a local
+					 * event has 0 → use the local arrival time. */
+					.time_us = kb_evt.time_us != 0U
+							   ? kb_evt.time_us
+							   : now_us(),
 				};
 				(void)remappr_engine_post(&engine, &ev);
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)

@@ -76,6 +76,26 @@ void kb_cluster_modea_drops(uint32_t *no_node, uint32_t *oob)
 	}
 }
 
+/* Capture time (µs, local now_us() domain) for a forwarded mode-A event. The
+ * follower stamps in the root-clock (cycle counter) domain, which is NOT this
+ * node's now_us() (uptime) domain, so we can't use the stamp as an absolute time.
+ * Instead take its AGE — how long ago it was pressed, a domain-free duration
+ * (root-now minus stamp) — and subtract that from now_us(). That both lands the
+ * event in the engine's own clock and folds in the real transport latency, so a
+ * key that took a few ms to arrive is timed from its press, not its arrival.
+ * ts16 == 0 (unstamped: mode-B / pre-sync) → 0, and the run loop uses now_us(). */
+static uint32_t kb_modea_capture_us(uint16_t ts16)
+{
+	if (ts16 == 0U) {
+		return 0U;
+	}
+	uint32_t age = remappr_input_event_age_us(
+		ts16, remappr_node_bus_cluster_now_ms());
+	uint32_t now = now_us();
+
+	return age < now ? now - age : now; /* clamp: never before boot */
+}
+
 static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 {
 	const struct remappr_cluster_config *cc = kb_cluster_config();
@@ -115,6 +135,7 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 	struct kb_event kev = {
 		.code = (uint16_t)(REMAPPR_KB_CLUSTER_POS_BASE + abs_pos),
 		.value = ev->pressed ? 1 : 0,
+		.time_us = kb_modea_capture_us(ev->timestamp),
 	};
 
 	if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {

@@ -56,6 +56,21 @@ int remappr_input_event_decode(const uint8_t in[REMAPPR_INPUT_EVENT_LEN],
 	return REMAPPR_NP_OK;
 }
 
+/* pattern-check: skip pure arithmetic helper on the wire timestamp field */
+uint32_t remappr_input_event_age_us(uint16_t ts16, uint32_t root_now_ms)
+{
+	if (ts16 == 0U) {
+		return 0U;
+	}
+	/* Root "now" in 16 µs ticks, low 16 bits (1000 µs / 16 = 125/2). The 16-bit
+	 * unsigned subtraction below yields the elapsed ticks and wraps correctly
+	 * for any true age under 65536 ticks (~1.05 s). */
+	uint16_t now16 = (uint16_t)(((uint64_t)root_now_ms * 125U / 2U) & 0xFFFFU);
+	uint16_t age16 = (uint16_t)(now16 - ts16);
+
+	return (uint32_t)age16 * 16U;
+}
+
 int remappr_input_event_frame(const struct remappr_input_event *ev,
 			      uint8_t *out, size_t out_cap)
 {
