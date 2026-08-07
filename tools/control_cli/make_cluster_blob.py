@@ -29,7 +29,12 @@ TBL_BINDING = 3
 TBL_BEHAVIOR = 4
 TBL_COMBO = 5
 TBL_PERSONALITY = 16
+TBL_ENCODER = 20
 TBL_CLUSTER = 21
+
+# §4a encoder table sentinels (behavior_table.h).
+ENC_ANY_LAYER = 0xFF
+ENC_BH_NONE = 0xFFFF
 
 BH_NONE = 0
 BH_TRANS = 1
@@ -146,6 +151,21 @@ class BlobBuilder:
             self.u8(n["cols"])
             self.u16(n.get("encoder_base", 0))
             self.u16(n.get("pointer_base", 0))
+        self.table_end()
+
+    def encoders(self, enc_list: list) -> None:
+        """§4a TBL_ENCODER. enc_list: [{index, layer, cw, ccw, press}] where the
+        three behavior fields index TBL_BEHAVIOR and ENC_BH_NONE binds nothing.
+        Per encoder (8 B): u8 index, u8 layer, u16 cw, u16 ccw, u16 press
+        (decode_encoders.c layout)."""
+        self.table_begin(TBL_ENCODER, 1)
+        self.u16(len(enc_list))
+        for e in enc_list:
+            self.u8(e["index"])
+            self.u8(e.get("layer", ENC_ANY_LAYER))
+            self.u16(e.get("cw", ENC_BH_NONE))
+            self.u16(e.get("ccw", ENC_BH_NONE))
+            self.u16(e.get("press", ENC_BH_NONE))
         self.table_end()
 
     def combos(self, combo_list: list) -> None:
@@ -292,12 +312,18 @@ def build_layer_combo(follower_id: int, config_ver: int) -> bytes:
 
 # pattern-check: skip bench blob variant, reuses existing BlobBuilder inline
 def build_hotplug(follower_key: int, config_ver: int,
-                  num_positions: int = 40) -> bytes:
+                  num_positions: int = 40, encoders: bool = False) -> bytes:
     """§N4c self-describing join: whole-cluster keymap with free headroom and
     NO TBL_CLUSTER. The coordinator activates the map EMPTY (kb_apply_cluster)
     and places a joining follower from its HELLO geometry, first-fit above the
     coordinator's own 22 positions — so every headroom position (22..N-1) binds
-    the same key: wherever the follower lands, its B1 types it."""
+    the same key: wherever the follower lands, its B1 types it.
+
+    With `encoders`, also carry a §4a TBL_ENCODER covering the whole cluster
+    encoder index space: the coordinator owns no encoder (no gpio-qdec in its
+    devicetree), so a follower's is placed from index 0 up — bind a span of
+    indices so a detent types regardless of where it lands. CW -> '4',
+    CCW -> '5', any layer."""
     master_positions = 22                      # 14 matrix + 8 bench, B1 at 19
     assert num_positions > master_positions
 
@@ -309,6 +335,8 @@ def build_hotplug(follower_key: int, config_ver: int,
         pos_usage[p] = follower_key            # anywhere a follower is placed
 
     used = [u for u in pos_usage if u]
+    if encoders:
+        used += [HID["4"], HID["5"]]
     records, idx_of = build_key_behaviors(used)
     binding = [idx_of[u] if u else 0 for u in pos_usage]
 
@@ -316,6 +344,10 @@ def build_hotplug(follower_key: int, config_ver: int,
     b.layer(num_layers=1, num_positions=num_positions)
     b.behaviors(records)
     b.bindings(binding)
+    if encoders:
+        b.encoders([{"index": i, "layer": ENC_ANY_LAYER,
+                     "cw": idx_of[HID["4"]], "ccw": idx_of[HID["5"]]}
+                    for i in range(4)])
     b.personality(0, ROLE_VALID | ROLE_COORD, FWD_PHYSICAL)
     # deliberately NO b.cluster(): the empty-map activation is the test
     return b.finalize(config_ver=config_ver)
@@ -373,6 +405,9 @@ def main() -> None:
                          "+ TBL_COMBO cross-node layer/combo proof (implies master "
                          "B1). hotplug: NO TBL_CLUSTER, headroom keymap — §N4c "
                          "self-describing join places the follower at runtime")
+    ap.add_argument("--encoder", action="store_true",
+                    help="hotplug mode: also carry a §4a TBL_ENCODER "
+                         "(cluster encoders 0..3 -> CW '4' / CCW '5')")
     args = ap.parse_args()
 
     fkey = HID.get(args.follower_key)
@@ -383,7 +418,7 @@ def main() -> None:
     if args.mode == "layer-combo":
         coord = build_layer_combo(args.follower_id, args.config_ver)
     elif args.mode == "hotplug":
-        coord = build_hotplug(fkey, args.config_ver)
+        coord = build_hotplug(fkey, args.config_ver, encoders=args.encoder)
     else:
         coord = build_coordinator(args.master_b1, args.follower_id, fkey,
                                   args.config_ver)
@@ -396,6 +431,8 @@ def main() -> None:
     if args.mode == "hotplug":
         print(f"  NO TBL_CLUSTER; positions {fbase}.. free for runtime placement")
         print(f"  KEY:   placed follower B1 -> {args.follower_key!r} (0x{fkey:02x})")
+        if args.encoder:
+            print("  ENC:   cluster encoders 0..3 -> CW '4' / CCW '5' (§4a)")
     else:
         print(f"  follower UID {follower_uid(args.follower_id).hex()} "
               f"-> position {fbase}")
