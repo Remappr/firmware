@@ -126,6 +126,39 @@ const struct remappr_config_pools cfg_pools = {
 	.encoders = cfg_encoders, .encoders_cap = ARRAY_SIZE(cfg_encoders),
 };
 
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+/* §15 TBL_MOUSE pointer settings. Decoded beside the keymap and read by the §F
+ * pointer path, which had been ramping at built-in constants — the table was
+ * decodable and app-writable but nothing ever consumed it. Held file-static: the
+ * accel curve outlives the decode, like cfg_keymap. */
+static struct remappr_mouse_accel_point cfg_mouse_accel[8];
+static struct remappr_mouse_config cfg_mouse;
+
+const struct remappr_mouse_config *kb_mouse_config(void)
+{
+	return &cfg_mouse;
+}
+
+/* (Re)decode TBL_MOUSE on boot load and on every COMMIT, like the other tables.
+ * An absent table zeroes the config, which the pointer path reads as "keep the
+ * built-in ramp" — so a blob without it behaves exactly as before. */
+static void kb_apply_mouse(const uint8_t *buf, size_t len)
+{
+	int rc = remappr_config_decode_mouse(buf, len, cfg_mouse_accel,
+					     ARRAY_SIZE(cfg_mouse_accel), &cfg_mouse);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Pointer settings (§15) decode failed (%d); built-in ramp", rc);
+		memset(&cfg_mouse, 0, sizeof(cfg_mouse));
+		return;
+	}
+	if (cfg_mouse.accel_point_count > 0U) {
+		LOG_INF("Pointer accel curve active: %u point(s)",
+			cfg_mouse.accel_point_count);
+	}
+}
+#endif /* CONFIG_REMAPPR_HID_MOUSE */
+
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 /* §F (Phase F): decode pool for the optional TBL_ACTION_BINDING table. Borrowed
  * by the personality adapter (must outlive it — file-static, like cfg_keymap).
@@ -497,6 +530,9 @@ const struct remappr_keymap *load_stored_config(void)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
 	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
 	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+	kb_apply_mouse(buf, len); /* §15: pointer ramp for key-driven motion */
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
 	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
