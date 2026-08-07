@@ -209,20 +209,40 @@ struct nb_cluster_src {
 	uint8_t src;                          /* granted short-id, 0 = empty */
 	uint8_t uid_len;
 	uint8_t uid[REMAPPR_CLUSTER_UID_MAX];
+	/* §N4c self-describing join: what the node said about itself in its HELLO.
+	 * has_geom is false for a peer whose firmware predates the geometry tail —
+	 * the coordinator then has only the static map to place it by. */
+	bool     has_geom;
+	uint8_t  rows;
+	uint8_t  cols;
+	uint16_t encoder_count;
+	uint16_t pointer_count;
 };
 
 #define NB_CLUSTER_SRC_MAX 16 /* a cluster is a handful of boards (roster-bounded) */
 static struct nb_cluster_src nb_cluster_srcs[NB_CLUSTER_SRC_MAX];
+
+/* §N4c self-describing join: what THIS node declares about itself in every HELLO
+ * (remappr_node_bus_set_geometry, from the boot path's devicetree dimensions).
+ * Left undeclared until the app sets it, so a build that never calls the setter
+ * emits exactly the HELLO it emitted before. */
+static struct {
+	bool     declared;
+	uint8_t  rows;
+	uint8_t  cols;
+	uint16_t encoder_count;
+	uint16_t pointer_count;
+} nb_own_geom;
 
 static void nb_cluster_src_reset(void)
 {
 	memset(nb_cluster_srcs, 0, sizeof(nb_cluster_srcs));
 }
 
-void nb_cluster_src_learn(uint8_t src, const uint8_t *uid, uint8_t uid_len)
+void nb_cluster_src_learn(uint8_t src, const struct remappr_hello *hello)
 {
-	if (src == 0U || uid == NULL || uid_len == 0U ||
-	    uid_len > REMAPPR_CLUSTER_UID_MAX) {
+	if (src == 0U || hello == NULL || hello->uid_len == 0U ||
+	    hello->uid_len > REMAPPR_CLUSTER_UID_MAX) {
 		return; /* nothing to key on / malformed */
 	}
 
@@ -244,8 +264,13 @@ void nb_cluster_src_learn(uint8_t src, const uint8_t *uid, uint8_t uid_len)
 		return;
 	}
 	slot->src = src;
-	slot->uid_len = uid_len;
-	memcpy(slot->uid, uid, uid_len);
+	slot->uid_len = hello->uid_len;
+	memcpy(slot->uid, hello->uid, hello->uid_len);
+	slot->has_geom      = hello->has_geometry;
+	slot->rows          = hello->rows;
+	slot->cols          = hello->cols;
+	slot->encoder_count = hello->encoder_count;
+	slot->pointer_count = hello->pointer_count;
 }
 #endif
 
@@ -655,6 +680,9 @@ void nb_send_hello(struct nb_port *p)
 			 * node can actually resolve the cluster if it is the main. */
 			| (nb_fwd_mode_effective() == REMAPPR_FWD_MODE_PHYSICAL ?
 			   REMAPPR_NODE_CAP_POSITION : 0U)
+			/* §N4c self-describing join: advertise our own geometry so a
+			 * coordinator can place us without a static map entry. */
+			| (nb_own_geom.declared ? REMAPPR_NODE_CAP_GEOMETRY : 0U)
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
 			/* §6 N5b: advertise the election-MAC capability when a cluster
@@ -674,6 +702,13 @@ void nb_send_hello(struct nb_port *p)
 	int n;
 
 	memcpy(hello.uid, uid, sizeof(uid));
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	hello.has_geometry  = nb_own_geom.declared;
+	hello.rows          = nb_own_geom.rows;
+	hello.cols          = nb_own_geom.cols;
+	hello.encoder_count = nb_own_geom.encoder_count;
+	hello.pointer_count = nb_own_geom.pointer_count;
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
 	/* Advertise the negotiable ceiling (the firmware-owned USART_BAUD knob max),
 	 * not the hardcoded default, so a peer knows how high a switch may go. */
@@ -1292,6 +1327,68 @@ bool remappr_node_bus_src_uid(uint8_t src, uint8_t *uid_out, uint8_t *uid_len_ou
 	ARG_UNUSED(uid_out);
 	ARG_UNUSED(uid_len_out);
 	return false;
+#endif
+}
+
+bool remappr_node_bus_src_geometry(uint8_t src, uint8_t *rows_out, uint8_t *cols_out,
+				   uint16_t *encoder_out, uint16_t *pointer_out)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	if (src == 0U) {
+		return false; /* 0 is the empty-slot sentinel, never a real short-id */
+	}
+	for (int i = 0; i < NB_CLUSTER_SRC_MAX; i++) {
+		const struct nb_cluster_src *s = &nb_cluster_srcs[i];
+
+		if (s->src != src) {
+			continue;
+		}
+		if (!s->has_geom) {
+			return false; /* joined without the tail — nothing declared */
+		}
+		if (rows_out != NULL) {
+			*rows_out = s->rows;
+		}
+		if (cols_out != NULL) {
+			*cols_out = s->cols;
+		}
+		if (encoder_out != NULL) {
+			*encoder_out = s->encoder_count;
+		}
+		if (pointer_out != NULL) {
+			*pointer_out = s->pointer_count;
+		}
+		return true;
+	}
+	return false;
+#else
+	ARG_UNUSED(src);
+	ARG_UNUSED(rows_out);
+	ARG_UNUSED(cols_out);
+	ARG_UNUSED(encoder_out);
+	ARG_UNUSED(pointer_out);
+	return false;
+#endif
+}
+
+int remappr_node_bus_set_geometry(uint8_t rows, uint8_t cols,
+				  uint16_t encoder_count, uint16_t pointer_count)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	nb_own_geom.rows          = rows;
+	nb_own_geom.cols          = cols;
+	nb_own_geom.encoder_count = encoder_count;
+	nb_own_geom.pointer_count = pointer_count;
+	/* Declared only when there is a key space to place: a headless or
+	 * buttons-only node advertises nothing and its HELLO is unchanged. */
+	nb_own_geom.declared = ((uint32_t)rows * cols) > 0U;
+	return 0;
+#else
+	ARG_UNUSED(rows);
+	ARG_UNUSED(cols);
+	ARG_UNUSED(encoder_count);
+	ARG_UNUSED(pointer_count);
+	return -ENOTSUP;
 #endif
 }
 

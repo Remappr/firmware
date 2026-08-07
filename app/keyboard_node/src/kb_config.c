@@ -305,9 +305,15 @@ static bool cfg_cluster_active;
  * coordinator cannot place) and leaves kb_cluster_config() NULL — a bad map never
  * resolves a live event, never a dead key. An absent table is plain mode B with
  * the capability left as the blob's fwd_mode set it (no cluster was declared). */
+/* Cluster keymap size the map is gated against — kept from the last apply so the
+ * §N4c self-describing placement below can bound a runtime assignment by the same
+ * keymap the static entries were validated against. */
+static uint16_t cfg_cluster_positions;
+
 static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positions)
 {
 	cfg_cluster_active = false;
+	cfg_cluster_positions = num_positions;
 
 	int rc = remappr_config_decode_cluster(buf, len, cfg_cluster_nodes,
 					       ARRAY_SIZE(cfg_cluster_nodes),
@@ -319,7 +325,19 @@ static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positi
 		return;
 	}
 	if (cfg_cluster.node_count == 0U) {
-		return; /* no cluster declared: plain mode B, capability untouched */
+		/* §N4c self-describing join: no static map, but a keymap with room
+		 * beyond this node's own keys is a cluster waiting to be filled —
+		 * activate it EMPTY so followers can be placed from what they declare
+		 * at join (kb_cluster_place). Without that headroom there is nowhere to
+		 * place anyone, so this stays plain mode B with the capability
+		 * untouched, exactly as before. */
+		if (num_positions > KB_NUM_POSITIONS) {
+			cfg_cluster_active = true;
+			LOG_INF("Cluster open (§N4c self-describing): %u position(s) "
+				"free for followers to claim",
+				num_positions - KB_NUM_POSITIONS);
+		}
+		return;
 	}
 
 	uint8_t bad = 0U;
@@ -342,6 +360,73 @@ static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positi
 const struct remappr_cluster_config *kb_cluster_config(void)
 {
 	return cfg_cluster_active ? &cfg_cluster : NULL;
+}
+
+bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
+		      uint16_t encoder_count, uint16_t pointer_count)
+{
+	uint32_t span = (uint32_t)rows * cols;
+
+	if (uid == NULL || uid_len == 0U || uid_len > REMAPPR_CLUSTER_UID_MAX ||
+	    span == 0U) {
+		return false; /* nothing to place, or a UID we cannot key on */
+	}
+	if (remappr_cluster_find(&cfg_cluster, uid, uid_len) != NULL) {
+		return true; /* already placed (a re-join keeps its range) */
+	}
+	if (cfg_cluster.node_count >= ARRAY_SIZE(cfg_cluster_nodes)) {
+		LOG_WRN("Cluster full (%u nodes); cannot place a new follower",
+			cfg_cluster.node_count);
+		return false;
+	}
+
+	/* Place it after everything already claimed — the static entries this blob
+	 * declared plus any follower placed before it — and after this node's OWN key
+	 * space, which occupies the bottom of the cluster keymap. Bumping a cursor
+	 * (never filling holes) keeps ranges disjoint by construction, so a placement
+	 * needs no re-validation pass against its peers. */
+	uint32_t cursor = KB_NUM_POSITIONS;
+
+	for (uint8_t i = 0; i < cfg_cluster.node_count; i++) {
+		const struct remappr_cluster_node *n = &cfg_cluster_nodes[i];
+		uint32_t end = (uint32_t)n->position_base +
+			       (uint32_t)n->rows * n->cols;
+
+		if (end > cursor) {
+			cursor = end;
+		}
+	}
+
+	/* Every key it forwards must land in a cell of THIS node's cluster keymap —
+	 * the same §21 gate remappr_cluster_validate applies to the static map. A
+	 * follower that does not fit is left unplaced; the caller then retracts mode A
+	 * so its keys work as self-resolved HID rather than resolving out of bounds. */
+	if (cursor + span > cfg_cluster_positions) {
+		LOG_WRN("Cannot place follower (%ux%u at base %u vs %u positions)",
+			rows, cols, (unsigned int)cursor, cfg_cluster_positions);
+		return false;
+	}
+
+	struct remappr_cluster_node *n = &cfg_cluster_nodes[cfg_cluster.node_count];
+
+	memset(n, 0, sizeof(*n));
+	n->uid_len       = uid_len;
+	memcpy(n->uid, uid, uid_len);
+	n->position_base = (uint16_t)cursor;
+	n->rows          = rows;
+	n->cols          = cols;
+	n->encoder_base  = 0U; /* encoder / pointer address spaces are not placed yet */
+	n->pointer_base  = 0U;
+	ARG_UNUSED(encoder_count);
+	ARG_UNUSED(pointer_count);
+
+	cfg_cluster.node_count++;
+	cfg_cluster.nodes = cfg_cluster_nodes;
+	cfg_cluster_active = true; /* a placed follower activates a blob-less cluster */
+
+	LOG_INF("Placed follower (%ux%u) at cluster position base %u (%u node(s))",
+		rows, cols, n->position_base, cfg_cluster.node_count);
+	return true;
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 #endif /* CONFIG_REMAPPR_NODE_BUS */
@@ -493,6 +578,18 @@ void kb_seed_builtin_config(const struct remappr_keymap *km)
 const struct remappr_cluster_config *kb_cluster_config(void)
 {
 	return NULL;
+}
+
+bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
+		      uint16_t encoder_count, uint16_t pointer_count)
+{
+	ARG_UNUSED(uid);
+	ARG_UNUSED(uid_len);
+	ARG_UNUSED(rows);
+	ARG_UNUSED(cols);
+	ARG_UNUSED(encoder_count);
+	ARG_UNUSED(pointer_count);
+	return false; /* nothing to place into */
 }
 #endif
 
