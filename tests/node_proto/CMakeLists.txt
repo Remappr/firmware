@@ -20,4 +20,5 @@ target_sources(app PRIVATE
 	src/test_config_sync.c
 	src/test_route.c
 	src/test_roster.c
+	src/test_node_desc.c
 )
