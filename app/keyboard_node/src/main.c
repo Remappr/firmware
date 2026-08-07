@@ -215,6 +215,10 @@ static void kb_run_loop(void)
 		/* Drain the queue and fire any due deadlines. */
 		remappr_engine_pump(&engine, now_us());
 
+		/* §F pointer: a held mouse-move / scroll key produces motion per tick,
+		 * not per press. No-op while nothing pointer-ish is held. */
+		kb_pointer_tick();
+
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 		/* Mark this boot good once it has run stably for a while — but NEVER in
 		 * recovery (recovery stays sticky until a host commits a new config or

@@ -139,6 +139,28 @@ struct keymap_entry {
  * axis per node (WHEEL, then HWHEEL, …), so the axis is the local index. */
 int kb_encoder_index_for_code(uint16_t code);
 
+#if defined(CONFIG_REMAPPR_HID_MOUSE) && defined(CONFIG_REMAPPR_BEHAVIOR)
+/* §F pointer output (kb_pointer.c). kb_pointer_action() takes one key EDGE of a
+ * REMAPPR_ACT_POINTER binding — a button, or a held move/scroll direction;
+ * kb_pointer_tick() is called once per run-loop tick and turns a held direction
+ * into motion; kb_pointer_release_all() drops everything held (link switch /
+ * parent loss). All three run on the run-loop thread. */
+void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitude);
+void kb_pointer_tick(void);
+void kb_pointer_release_all(void);
+#else
+static inline void kb_pointer_action(uint8_t op, uint8_t code, bool pressed,
+				     uint16_t magnitude)
+{
+	(void)op;
+	(void)code;
+	(void)pressed;
+	(void)magnitude;
+}
+static inline void kb_pointer_tick(void) { }
+static inline void kb_pointer_release_all(void) { }
+#endif
+
 /* keymap[] is owned by kb_layout.c; geometry filled at boot by layout_build().
  * code_to_position() maps a raw input code back to its engine position. */
 extern struct keymap_entry keymap[KB_NUM_POSITIONS];
@@ -334,6 +356,10 @@ void kb_coordinator_apply_remote_consumer(uint16_t usage);
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
 /* and its resolved Consumer-page usage (0 = release), upstream to the coordinator. */
 void kb_node_bus_forward_consumer(uint16_t usage);
+
+/* §F: forward one pointer-action edge (button / move / scroll) upstream, so a
+ * follower's mouse binding lands on the coordinator's host link. */
+void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed);
 /* §N5a role failover: clear the forward edge-cache (kb_node_bus.c) and the merge
  * buffer (kb_sinks.c) on a runtime role change, so a rejoined follower re-syncs
  * its upstream forwarding and a freshly-degraded node starts from a clean report. */

@@ -1,0 +1,18 @@
+# Remappr HID mouse snippet (§F pointer output on a keyboard node).
+#
+# A keyboard can bind a key to a mouse button, a pointer move or a scroll
+# (REMAPPR_ACT_POINTER). Emitting that needs a second USB HID interface, which
+# changes the device's descriptor set — a host that has already enumerated (or,
+# over BLE, bonded) caches it. So it is per-board opt-in rather than a default:
+#
+#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-hid-mouse
+#
+# A follower needs no snippet — it forwards the pointer action upstream and the
+# COORDINATOR emits it, so only the node facing the host carries the interface.
+name: remappr-hid-mouse
+append:
+  EXTRA_CONF_FILE: remappr-hid-mouse.conf
+boards:
+  /nucleo_u5a5zj_q.*/:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: boards/nucleo_u5a5zj_q.overlay

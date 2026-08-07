@@ -7,7 +7,8 @@ project(remappr_keyboard_node)
 # with CONFIG_REMAPPR_HID, so a headless/native_sim build compiles them empty).
 target_sources(app PRIVATE src/main.c src/kb_layout.c src/kb_input.c src/kb_config.c
 		       src/kb_rgb.c src/kb_sinks.c src/kb_control.c src/kb_engine.c
-		       src/kb_bench.c src/kb_status_led.c src/kb_node_bus.c)
+		       src/kb_bench.c src/kb_status_led.c src/kb_node_bus.c
+		       src/kb_pointer.c)
 
 # Under CONFIG_REMAPPR_CONTROL_AUTH, main.c includes control_auth.h which pulls
 # in <psa/crypto.h> — take the include paths from the mbedTLS interface lib on

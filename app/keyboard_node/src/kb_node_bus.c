@@ -262,8 +262,20 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 		/* mode B resolves a detent to key/consumer usages on the follower, so
 		 * a raw encoder event from a mode-B link is not something to apply. */
 		return;
+	case REMAPPR_INPUT_POINTER:
+		/* §F pointer action from a follower: input_id packs the op and its
+		 * button/direction code, the edge rides `pressed`. Applied exactly as
+		 * a local binding would be — the coordinator owns the pointer state
+		 * and the host link, so held motion repeats on ITS tick. */
+		kb_pointer_action((uint8_t)(ev->input_id >> 8),
+				  (uint8_t)(ev->input_id & 0xFFU), ev->pressed, 0U);
+		LOG_INF("remote pointer op %u code %u %s (node %u)",
+			(unsigned int)(ev->input_id >> 8),
+			(unsigned int)(ev->input_id & 0xFFU),
+			ev->pressed ? "down" : "up", ev->src);
+		break;
 	default:
-		return; /* pointer kinds -> mouse follow-up */
+		return; /* slider / touch / joystick kinds are reserved */
 	}
 }
 
@@ -275,6 +287,22 @@ static uint8_t kb_fwd_seq;
  * cache re-sync; it is consumed here on the engine thread — the sole writer of
  * kb_fwd_last — so the reset never races a live forward. */
 static atomic_t kb_fwd_reset;
+
+void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed)
+{
+	struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_POINTER,
+		.pressed = pressed,
+		.seq = kb_fwd_seq++ & 0x7,
+		/* (logical_id << 8) | local_index, the documented input_id shape:
+		 * the pointer op is the logical id, its button/direction the index. */
+		.input_id = (uint16_t)(((uint16_t)op << 8) | code),
+	};
+
+	(void)remappr_node_bus_submit_input(&ev);
+	LOG_INF("forward pointer op %u code %u %s upstream", op, code,
+		pressed ? "down" : "up");
+}
 
 void kb_node_bus_reset_forward(void)
 {
