@@ -7,6 +7,9 @@
  */
 
 #include <remappr/radio_link.h>
+/* Header-only (stdint/stdbool): for REMAPPR_BATTERY_SOC_UNKNOWN, the one
+ * out-of-range charge value the §5.9 battery report is allowed to carry. */
+#include <remappr/battery.h>
 
 #include "link_internal.h"
 
@@ -170,6 +173,21 @@ void remappr_link_set_role(struct remappr_link *link, uint8_t role)
 	 * before LINKED — it drains once the session is up. */
 	link->cfg.node_role = role;
 	link->role_pending = role;
+}
+
+void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent)
+{
+	if (link == NULL) {
+		return;
+	}
+	if (soc_percent > 100U && soc_percent != REMAPPR_BATTERY_SOC_UNKNOWN) {
+		return; /* a bad sensor read never reaches the wire */
+	}
+	if (link->battery_pending && link->battery_soc == soc_percent) {
+		return; /* this exact value is already queued — do not re-arm */
+	}
+	link->battery_soc = soc_percent;
+	link->battery_pending = true;
 }
 
 /* ---- input ------------------------------------------------------------------------ */
@@ -580,6 +598,23 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			link->role_pending = 0U;
 			acts |= r;
 		}
+	} else if (link->state == REMAPPR_LINK_LINKED &&
+		   link->ctrl_pend_len == 0U && link->battery_pending) {
+		/* §5.9 battery report — the lowest-priority uplink of all (charge
+		 * moves slowly and the value is full-state, so a deferred report is
+		 * stale at worst, never wrong). Cleared on emit, re-armed by
+		 * remappr_link_set_battery when the level changes. */
+		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
+			int r = tx_byte_report(link, now_us, out,
+					       REMAPPR_RADIO_REPORT_BATTERY,
+					       link->battery_soc);
+
+			if (r < 0) {
+				return r;
+			}
+			link->battery_pending = false;
+			acts |= r;
+		}
 	}
 
 	/* Keep listening where the next beacon will be. */
@@ -684,10 +719,11 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 			at = earlier(now_us, at, slot);
 		}
 
-		/* A pending §16/§5 report needs its own owner slot — keepalive wakes
-		 * land ON keepalive slots (input wins there), so without this the
-		 * report could sit until a keypress happens to free a slot. */
-		if (link->chan_fail_pending != 0U || link->role_pending != 0U) {
+		/* A pending §16/§5/§5.9 report needs its own owner slot — keepalive
+		 * wakes land ON keepalive slots (input wins there), so without this
+		 * the report could sit until a keypress happens to free a slot. */
+		if (link->chan_fail_pending != 0U || link->role_pending != 0U ||
+		    link->battery_pending) {
 			at = earlier(now_us, at,
 				     next_slot_local(link, rl_input_owner(link),
 						     now_us, false));

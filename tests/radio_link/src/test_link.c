@@ -17,6 +17,7 @@
 
 #include <zephyr/ztest.h>
 
+#include <remappr/battery.h> /* REMAPPR_BATTERY_SOC_UNKNOWN */
 #include <remappr/dongle_hub.h>
 #include <remappr/radio_link.h>
 
@@ -1551,6 +1552,61 @@ ZTEST(radio_link, test_role_reported_over_air)
 	remappr_link_set_role(&a.link, 0U);
 	zassert_equal(a.link.role_pending, 0U);
 	zassert_equal(a.link.cfg.node_role, role);
+
+	air_teardown(&a);
+}
+
+/* §5.9 battery, node->dongle wire path: only the node can read its own charge,
+ * so REPORT_BATTERY is the dongle directory's sole source — before it,
+ * LIST_NODES/GET_NODE_INFO reported 0 for every node forever. */
+ZTEST(radio_link, test_battery_reported_over_air)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.link.bond.link.pipe;
+
+	zassert_equal(a.hub.pipe[pipe].battery_soc, REMAPPR_BATTERY_SOC_UNKNOWN,
+		      "a fresh bond seeds UNKNOWN (0xFF), which is NOT 0 = 0%%");
+
+	remappr_link_set_battery(&a.link, 76U);
+	zassert_true(a.link.battery_pending, "a charge must queue an uplink");
+
+	for (int i = 0; i < 16 && a.link.battery_pending; i++) {
+		air_run(&a, 1);
+	}
+	zassert_false(a.link.battery_pending,
+		      "BATTERY report never drained to an owner slot");
+	zassert_equal(a.hub.pipe[pipe].battery_soc, 76U,
+		      "the dongle directory must carry the reported charge");
+
+	/* 0% is a real charge level, not "nothing pending" — it must reach the
+	 * dongle like any other value (the reason the pending flag is separate
+	 * from the value, unlike role/chan_fail). */
+	remappr_link_set_battery(&a.link, 0U);
+	zassert_true(a.link.battery_pending, "0%% is a legitimate charge to report");
+	for (int i = 0; i < 16 && a.link.battery_pending; i++) {
+		air_run(&a, 1);
+	}
+	zassert_equal(a.hub.pipe[pipe].battery_soc, 0U, "0%% must reach the directory");
+
+	/* Full-state refresh: re-reporting an unchanged charge RE-ARMS, so a
+	 * periodic caller repairs a dongle that restarted and forgot. */
+	remappr_link_set_battery(&a.link, 0U);
+	zassert_true(a.link.battery_pending,
+		     "an unchanged charge must still re-arm (dongle-restart repair)");
+	/* ...but the same value already queued is not queued twice. */
+	a.link.battery_soc = 55U;
+	remappr_link_set_battery(&a.link, 55U);
+	zassert_true(a.link.battery_pending);
+
+	/* A bad sensor read never reaches the wire; UNKNOWN is allowed through. */
+	remappr_link_set_battery(&a.link, 101U);
+	zassert_equal(a.link.battery_soc, 55U, "an out-of-range charge must be rejected");
+	remappr_link_set_battery(&a.link, REMAPPR_BATTERY_SOC_UNKNOWN);
+	zassert_equal(a.link.battery_soc, REMAPPR_BATTERY_SOC_UNKNOWN,
+		      "the UNKNOWN sentinel is a legal report");
 
 	air_teardown(&a);
 }
