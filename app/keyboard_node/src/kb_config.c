@@ -310,10 +310,15 @@ static bool cfg_cluster_active;
  * keymap the static entries were validated against. */
 static uint16_t cfg_cluster_positions;
 
+/* How many of the pool's entries came from the blob. Placements append after
+ * them and only placements are ever released, so this prefix is the config's. */
+static uint8_t cfg_cluster_static_count;
+
 static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positions)
 {
 	cfg_cluster_active = false;
 	cfg_cluster_positions = num_positions;
+	cfg_cluster_static_count = 0U;
 
 	int rc = remappr_config_decode_cluster(buf, len, cfg_cluster_nodes,
 					       ARRAY_SIZE(cfg_cluster_nodes),
@@ -332,6 +337,9 @@ static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positi
 		 * place anyone, so this stays plain mode B with the capability
 		 * untouched, exactly as before. */
 		if (num_positions > KB_NUM_POSITIONS) {
+			/* The decode leaves nodes NULL for an empty table; point it at
+			 * the pool so a placement has somewhere to append. */
+			cfg_cluster.nodes = cfg_cluster_nodes;
 			cfg_cluster_active = true;
 			LOG_INF("Cluster open (§N4c self-describing): %u position(s) "
 				"free for followers to claim",
@@ -353,6 +361,7 @@ static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positi
 	}
 
 	cfg_cluster_active = true;
+	cfg_cluster_static_count = cfg_cluster.node_count;
 	LOG_INF("Cluster map active (§N4c mode-A): %u node(s), %u positions",
 		cfg_cluster.node_count, num_positions);
 }
@@ -365,68 +374,60 @@ const struct remappr_cluster_config *kb_cluster_config(void)
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
 		      uint16_t encoder_count, uint16_t pointer_count)
 {
-	uint32_t span = (uint32_t)rows * cols;
+	const struct remappr_cluster_node *placed = NULL;
+	/* The address arithmetic lives in the pure cluster toolkit beside
+	 * find/resolve/validate; this node supplies the two facts only it knows —
+	 * its own key space (the floor the cursor starts at) and the cluster keymap
+	 * the range must fit. Encoder/pointer counts are declared but not yet placed
+	 * (those address spaces land with the mouse/encoder forward path). */
+	enum remappr_cluster_place_status st = remappr_cluster_place(
+		&cfg_cluster, (uint8_t)ARRAY_SIZE(cfg_cluster_nodes), uid, uid_len,
+		rows, cols, cfg_cluster_positions, KB_NUM_POSITIONS, &placed);
 
-	if (uid == NULL || uid_len == 0U || uid_len > REMAPPR_CLUSTER_UID_MAX ||
-	    span == 0U) {
-		return false; /* nothing to place, or a UID we cannot key on */
-	}
-	if (remappr_cluster_find(&cfg_cluster, uid, uid_len) != NULL) {
-		return true; /* already placed (a re-join keeps its range) */
-	}
-	if (cfg_cluster.node_count >= ARRAY_SIZE(cfg_cluster_nodes)) {
-		LOG_WRN("Cluster full (%u nodes); cannot place a new follower",
-			cfg_cluster.node_count);
-		return false;
-	}
-
-	/* Place it after everything already claimed — the static entries this blob
-	 * declared plus any follower placed before it — and after this node's OWN key
-	 * space, which occupies the bottom of the cluster keymap. Bumping a cursor
-	 * (never filling holes) keeps ranges disjoint by construction, so a placement
-	 * needs no re-validation pass against its peers. */
-	uint32_t cursor = KB_NUM_POSITIONS;
-
-	for (uint8_t i = 0; i < cfg_cluster.node_count; i++) {
-		const struct remappr_cluster_node *n = &cfg_cluster_nodes[i];
-		uint32_t end = (uint32_t)n->position_base +
-			       (uint32_t)n->rows * n->cols;
-
-		if (end > cursor) {
-			cursor = end;
-		}
-	}
-
-	/* Every key it forwards must land in a cell of THIS node's cluster keymap —
-	 * the same §21 gate remappr_cluster_validate applies to the static map. A
-	 * follower that does not fit is left unplaced; the caller then retracts mode A
-	 * so its keys work as self-resolved HID rather than resolving out of bounds. */
-	if (cursor + span > cfg_cluster_positions) {
-		LOG_WRN("Cannot place follower (%ux%u at base %u vs %u positions)",
-			rows, cols, (unsigned int)cursor, cfg_cluster_positions);
-		return false;
-	}
-
-	struct remappr_cluster_node *n = &cfg_cluster_nodes[cfg_cluster.node_count];
-
-	memset(n, 0, sizeof(*n));
-	n->uid_len       = uid_len;
-	memcpy(n->uid, uid, uid_len);
-	n->position_base = (uint16_t)cursor;
-	n->rows          = rows;
-	n->cols          = cols;
-	n->encoder_base  = 0U; /* encoder / pointer address spaces are not placed yet */
-	n->pointer_base  = 0U;
 	ARG_UNUSED(encoder_count);
 	ARG_UNUSED(pointer_count);
 
-	cfg_cluster.node_count++;
-	cfg_cluster.nodes = cfg_cluster_nodes;
-	cfg_cluster_active = true; /* a placed follower activates a blob-less cluster */
+	switch (st) {
+	case REMAPPR_CLUSTER_PLACE_OK:
+		cfg_cluster_active = true; /* a placed follower activates an empty map */
+		LOG_INF("Placed follower (%ux%u) at cluster position base %u (%u node(s))",
+			rows, cols, placed->position_base, cfg_cluster.node_count);
+		return true;
+	case REMAPPR_CLUSTER_PLACE_PRESENT:
+		return true; /* a re-join keeps the range it already holds */
+	case REMAPPR_CLUSTER_PLACE_FULL:
+		LOG_WRN("Cluster full (%u nodes); cannot place a new follower",
+			cfg_cluster.node_count);
+		return false;
+	case REMAPPR_CLUSTER_PLACE_NO_SPACE:
+		LOG_WRN("Cannot place follower (%ux%u vs %u cluster positions)",
+			rows, cols, cfg_cluster_positions);
+		return false;
+	default:
+		return false; /* nothing to place, or a UID we cannot key on */
+	}
+}
 
-	LOG_INF("Placed follower (%ux%u) at cluster position base %u (%u node(s))",
-		rows, cols, n->position_base, cfg_cluster.node_count);
-	return true;
+void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
+{
+	/* A follower we PLACED has gone for good: hand its range back so the next
+	 * module to arrive can claim it. A statically mapped node is left alone —
+	 * its entry belongs to the config, which re-decodes it on the next load, and
+	 * dropping it here would silently edit the user's map.
+	 *
+	 * The blob's entries occupy the front of the pool (the decode fills it) and
+	 * placements only ever append, so an index below the static count is the
+	 * config's; releases never disturb that prefix. */
+	const struct remappr_cluster_node *n =
+		remappr_cluster_find(&cfg_cluster, uid, uid_len);
+
+	if (n == NULL || (size_t)(n - cfg_cluster_nodes) < cfg_cluster_static_count) {
+		return;
+	}
+	if (remappr_cluster_unplace(&cfg_cluster, uid, uid_len)) {
+		LOG_INF("Released departed follower's cluster range (%u node(s) left)",
+			cfg_cluster.node_count);
+	}
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 #endif /* CONFIG_REMAPPR_NODE_BUS */
@@ -590,6 +591,12 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 	ARG_UNUSED(encoder_count);
 	ARG_UNUSED(pointer_count);
 	return false; /* nothing to place into */
+}
+
+void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
+{
+	ARG_UNUSED(uid);
+	ARG_UNUSED(uid_len);
 }
 #endif
 

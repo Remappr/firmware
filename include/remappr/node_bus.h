@@ -131,6 +131,24 @@ typedef void (*remappr_node_bus_role_cb)(uint8_t role, void *user);
 void remappr_node_bus_set_role_cb(remappr_node_bus_role_cb cb, void *user);
 
 /**
+ * Observer for a mode-A CHILD's departure (§N4c): invoked from the node_bus
+ * thread with the departed node's hardware UID when a coordinator's downstream
+ * port loses a follower it had learned (heartbeat timeout — an unplug, not a
+ * flap it recovers from within the grace). A coordinator that placed that
+ * follower from its own declaration uses this to release its cluster address
+ * range, so swapping modules does not slowly exhaust the address space.
+ *
+ * Fires only for a node whose identity the coordinator learned, i.e. a mode-A
+ * child (@ref remappr_node_bus_src_uid). @p uid points at node_bus-owned storage
+ * valid for the duration of the call.
+ */
+typedef void (*remappr_node_bus_departed_cb)(const uint8_t *uid, uint8_t uid_len,
+					     void *user);
+
+/** Register (or replace) the departure observer. Pass NULL to clear. */
+void remappr_node_bus_set_departed_cb(remappr_node_bus_departed_cb cb, void *user);
+
+/**
  * Bring up every devicetree node-bus port and start the node_bus thread.
  * Idempotent: a second call is a no-op. @return 0 or a negative errno.
  */

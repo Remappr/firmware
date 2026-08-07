@@ -96,6 +96,15 @@ static uint32_t kb_modea_capture_us(uint16_t ts16)
 	return age < now ? now - age : now; /* clamp: never before boot */
 }
 
+/* §N4c departure observer (node_bus thread): a placed follower is gone for good,
+ * so its cluster range returns to the pool. The map is read on this same thread
+ * (the mode-A RX resolve below), so no lock is needed. */
+static void kb_cluster_on_departed(const uint8_t *uid, uint8_t uid_len, void *user)
+{
+	ARG_UNUSED(user);
+	kb_cluster_release(uid, uid_len);
+}
+
 static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 {
 	const struct remappr_cluster_config *cc = kb_cluster_config();
@@ -341,6 +350,11 @@ int kb_node_bus_start(void)
 
 		(void)remappr_node_bus_set_geometry(rows, cols, 0, 0);
 	}
+
+	/* §N4c: hand a departed follower's cluster range back to the pool, so a
+	 * coordinator that outlives several module swaps still has space to place
+	 * the next arrival. */
+	remappr_node_bus_set_departed_cb(kb_cluster_on_departed, NULL);
 #endif
 
 	LOG_INF("node_bus: runtime-role HID glue armed (role=%s)",
