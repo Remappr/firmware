@@ -263,6 +263,10 @@ int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
 /** Fixed part of the HELLO payload, before the variable-length UID. */
 #define REMAPPR_HELLO_WIRE_MIN 14
 
+/** §N4c self-describing join: bytes of the geometry tail appended after the UID
+ *  when the sender advertises REMAPPR_NODE_CAP_GEOMETRY (see struct remappr_hello). */
+#define REMAPPR_HELLO_GEOM_WIRE 6U
+
 /*
  * Node capability bits (HELLO.caps). Append only — the integer VALUES are frozen
  * wire constants. The identifiers carry a REMAPPR_NODE_CAP_ prefix to stay
@@ -312,6 +316,15 @@ enum remappr_node_cap {
 	 * it never receives a REQ and the link stays at the devicetree baud. Set
 	 * only when CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH is enabled. */
 	REMAPPR_NODE_CAP_BAUD_SWITCH = 1u << 10,
+	/* §N4c self-describing join: the node appends its own input geometry
+	 * (rows, cols, encoder count, pointer count) to its HELLO, after the UID.
+	 * A coordinator that sees the bit can PLACE the node in the cluster address
+	 * space itself — sizing a position range from the advertised rows*cols —
+	 * instead of requiring a static per-follower TBL_CLUSTER entry keyed by UID.
+	 * The bit gates the tail parse (a peer without it sends the bare UID body and
+	 * the wire stays byte-identical), so geometry is append-only and mixed-version
+	 * safe: an old coordinator ignores the tail and falls back to the static map. */
+	REMAPPR_NODE_CAP_GEOMETRY = 1u << 11,
 };
 
 /* §6 (N5b): the election/roster MAC is HMAC-SHA256 truncated to this many bytes,
@@ -344,12 +357,23 @@ struct remappr_hello {
 	uint32_t max_baud;    /**< highest UART baud the node supports (bps) */
 	uint8_t  uid_len;     /**< UID length, <= REMAPPR_HELLO_UID_MAX */
 	uint8_t  uid[REMAPPR_HELLO_UID_MAX]; /**< hardware unique id */
+	/* §N4c self-describing join — geometry tail, present iff the sender set
+	 * REMAPPR_NODE_CAP_GEOMETRY. The encoder writes the tail when @ref
+	 * has_geometry is set (the caller owns setting the cap bit alongside it);
+	 * the decoder sets @ref has_geometry only when the bit AND the bytes are
+	 * both there, so a truncated tail reads as "no geometry", never as zeros. */
+	bool     has_geometry;   /**< geometry fields below are meaningful */
+	uint8_t  rows;           /**< matrix rows this node scans */
+	uint8_t  cols;           /**< matrix columns this node scans */
+	uint16_t encoder_count;  /**< encoders this node reports */
+	uint16_t pointer_count;  /**< pointing devices this node reports */
 };
 
 /**
  * Serialize @p hello into a CONTROL payload buffer @p out (suitable to pass to
  * remappr_ctrl_frame with type REMAPPR_PKT_HELLO). @return payload length
- * (REMAPPR_HELLO_WIRE_MIN + uid_len) or negative err.
+ * (REMAPPR_HELLO_WIRE_MIN + uid_len, plus REMAPPR_HELLO_GEOM_WIRE when
+ * @c has_geometry) or negative err.
  */
 int remappr_hello_encode(const struct remappr_hello *hello,
 			 uint8_t *out, size_t out_cap);
