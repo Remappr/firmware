@@ -121,7 +121,9 @@ static int mock_dev_tx(uint8_t pipe, uint8_t channel, const uint8_t *buf,
 	bool delivered = (hub_rx != NULL && hub_channel == (int)channel);
 
 	if (delivered) {
-		hub_rx(out_pipe, buf, (uint8_t)len);
+		/* No radio, so no measurement: 0 is the "unknown" RSSI the node
+		 * directory already defaults to. */
+		hub_rx(out_pipe, buf, (uint8_t)len, 0);
 	}
 
 	/* Mirror the ESB tx() return contract (radio_phy.h): the no-ACK pairing
