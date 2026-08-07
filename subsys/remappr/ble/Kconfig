@@ -55,6 +55,21 @@ config REMAPPR_BLE_CONSUMER
 	  keys on a bonded macOS/Windows host and re-verifies BIOS boot-protocol
 	  typing.
 
+config REMAPPR_BLE_BATTERY_REPORT_S
+	int "Seconds between BLE Battery Service (BAS) updates"
+	depends on REMAPPR_BATTERY
+	default 60
+	range 1 3600
+	help
+	  How often the node samples its gauge and pushes the charge to the BLE
+	  Battery Service, which is a direct-BLE host's only source of battery
+	  level (the 2.4 GHz path reports separately, see
+	  REMAPPR_RADIO_BATTERY_REPORT_S). Without this the BAS level stays at the
+	  placeholder set when the glue came up. Charge moves over minutes, so the
+	  default is deliberately slow; BAS only notifies a subscribed host on a
+	  change, so an unchanged reading costs nothing on air. A board whose
+	  remappr_battery_read() returns -ENOTSUP never pushes regardless.
+
 module = REMAPPR_BLE
 module-str = Remappr BLE
 source "subsys/logging/Kconfig.template.log_config"
