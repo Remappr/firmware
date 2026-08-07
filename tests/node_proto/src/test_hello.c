@@ -151,6 +151,76 @@ ZTEST(node_proto_hello, test_encode_enospc)
 		      REMAPPR_NP_ENOSPC);
 }
 
+/* §N4c self-describing join: the geometry tail rides after the UID, gated by the
+ * capability bit — a full round-trip carries rows/cols/encoder/pointer counts. */
+ZTEST(node_proto_hello, test_geometry_tail_roundtrip)
+{
+	struct remappr_hello in = {
+		.proto_min = 1, .proto_max = 1,
+		.caps = REMAPPR_NODE_CAP_POSITION | REMAPPR_NODE_CAP_GEOMETRY,
+		.port_count = 1, .max_baud = 1000000, .uid_len = 4,
+		.uid = {0xDE, 0xAD, 0xBE, 0xEF},
+		.has_geometry = true,
+		.rows = 5, .cols = 7, .encoder_count = 2, .pointer_count = 1,
+	};
+	uint8_t buf[REMAPPR_CTRL_MAX_PAYLOAD];
+	struct remappr_hello out;
+	int n = remappr_hello_encode(&in, buf, sizeof(buf));
+
+	zassert_equal(n, REMAPPR_HELLO_WIRE_MIN + 4 + REMAPPR_HELLO_GEOM_WIRE,
+		      "len %d", n);
+	zassert_equal(remappr_hello_decode(buf, n, &out), REMAPPR_NP_OK);
+	expect_eq(&in, &out);
+	zassert_true(out.has_geometry);
+	zassert_equal(out.rows, 5);
+	zassert_equal(out.cols, 7);
+	zassert_equal(out.encoder_count, 2);
+	zassert_equal(out.pointer_count, 1);
+}
+
+/* An old peer sends the bare UID body: no cap bit, no tail. The decode must report
+ * has_geometry false with the fields zeroed, so a coordinator falls back to the
+ * static map instead of placing a phantom 0x0 node. */
+ZTEST(node_proto_hello, test_no_geometry_when_cap_absent)
+{
+	struct remappr_hello in = {
+		.proto_min = 1, .proto_max = 1,
+		.caps = REMAPPR_NODE_CAP_POSITION, /* no CAP_GEOMETRY */
+		.port_count = 1, .max_baud = 1000000, .uid_len = 4,
+		.uid = {1, 2, 3, 4},
+	};
+	uint8_t buf[REMAPPR_CTRL_MAX_PAYLOAD];
+	struct remappr_hello out;
+	int n = remappr_hello_encode(&in, buf, sizeof(buf));
+
+	zassert_equal(n, REMAPPR_HELLO_WIRE_MIN + 4, "tail must not ride");
+	zassert_equal(remappr_hello_decode(buf, n, &out), REMAPPR_NP_OK);
+	zassert_false(out.has_geometry);
+	zassert_equal(out.rows, 0);
+	zassert_equal(out.cols, 0);
+}
+
+/* Cap bit set but the tail truncated (a clipped frame): geometry is dropped
+ * rather than half-read — the body still decodes so the join proceeds in mode B. */
+ZTEST(node_proto_hello, test_truncated_geometry_tail_ignored)
+{
+	struct remappr_hello in = {
+		.proto_min = 1, .proto_max = 1,
+		.caps = REMAPPR_NODE_CAP_GEOMETRY,
+		.port_count = 1, .max_baud = 1000000, .uid_len = 4,
+		.uid = {1, 2, 3, 4},
+		.has_geometry = true, .rows = 4, .cols = 4,
+	};
+	uint8_t buf[REMAPPR_CTRL_MAX_PAYLOAD];
+	struct remappr_hello out;
+	int n = remappr_hello_encode(&in, buf, sizeof(buf));
+
+	zassert_true(n > 0);
+	zassert_equal(remappr_hello_decode(buf, (size_t)n - 1, &out), REMAPPR_NP_OK);
+	zassert_false(out.has_geometry);
+	zassert_equal(out.rows, 0);
+}
+
 ZTEST(node_proto_hello, test_negotiate)
 {
 	/* Overlapping ranges -> highest common. */
