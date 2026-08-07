@@ -144,6 +144,12 @@ __maybe_unused static void inject_hello(uint16_t src)
 __maybe_unused static const uint8_t nb_pos_uid[5] = {0x11, 0x22, 0x33, 0x44, 0x55};
 __maybe_unused static uint8_t nb_pos_granted;
 
+/* §N4c self-describing join: the geometry that child declares about itself. */
+#define NB_POS_ROWS 4U
+#define NB_POS_COLS 6U
+#define NB_POS_ENCODERS 1U
+#define NB_POS_POINTERS 0U
+
 /* Like inject_hello, but advertises the §N4c position capability and a chosen
  * UID, so a MAIN build learns this source's granted short-id -> UID at the join
  * grant (the mode-A coordinator dispatch). */
@@ -153,10 +159,15 @@ __maybe_unused static void inject_hello_pos(uint16_t src, const uint8_t *uid,
 	struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION,
 		.proto_max = REMAPPR_NODE_PROTO_VERSION,
-		.caps = REMAPPR_NODE_CAP_POSITION,
+		.caps = REMAPPR_NODE_CAP_POSITION | REMAPPR_NODE_CAP_GEOMETRY,
 		.port_count = 1,
 		.max_baud = 1000000,
 		.uid_len = uid_len,
+		/* §N4c: the child also describes its own key space, so a coordinator
+		 * can place it without a static map entry. */
+		.has_geometry = true,
+		.rows = NB_POS_ROWS, .cols = NB_POS_COLS,
+		.encoder_count = NB_POS_ENCODERS, .pointer_count = NB_POS_POINTERS,
 	};
 	memcpy(hello.uid, uid, uid_len);
 
@@ -614,6 +625,31 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 			      "unknown src must not resolve");
 		zassert_false(remappr_node_bus_src_uid(0, out, &out_len),
 			      "src 0 is the empty-slot sentinel");
+
+		/* §N4c self-describing join: the same grant cached what the child
+		 * declared about its own key space, so the coordinator can size the
+		 * position range it hands it. */
+		uint8_t rows = 0, cols = 0;
+		uint16_t enc = 0xFFFF, ptr = 0xFFFF;
+
+		zassert_true(remappr_node_bus_src_geometry(nb_pos_granted, &rows, &cols,
+							   &enc, &ptr),
+			     "granted mode-A src declared geometry");
+		zassert_equal(rows, NB_POS_ROWS, "rows");
+		zassert_equal(cols, NB_POS_COLS, "cols");
+		zassert_equal(enc, NB_POS_ENCODERS, "encoders");
+		zassert_equal(ptr, NB_POS_POINTERS, "pointers");
+
+		/* NULL outs are a valid presence probe; an unknown src declares nothing. */
+		zassert_true(remappr_node_bus_src_geometry(nb_pos_granted, NULL, NULL,
+							   NULL, NULL),
+			     "presence probe must succeed");
+		zassert_false(remappr_node_bus_src_geometry(
+				      (uint8_t)(nb_pos_granted + 100), &rows, &cols,
+				      &enc, &ptr),
+			      "unknown src declares no geometry");
+		zassert_false(remappr_node_bus_src_geometry(0, NULL, NULL, NULL, NULL),
+			      "src 0 is the empty-slot sentinel");
 	}
 #endif
 
@@ -696,6 +732,40 @@ ZTEST(node_bus_main, test_promote_demotes_to_mode_b)
 	zassert_ok(remappr_node_bus_set_cluster_resolvable(true), "map present");
 	zassert_true(main_hello_advertises_position(),
 		     "a mode-A main with a cluster map advertises CAP_POSITION");
+}
+
+/* §N4c self-describing join: what this node declares about itself rides its own
+ * HELLO, gated on the declaration — an undeclared (headless / buttons-only) node
+ * emits the HELLO it always did. */
+ZTEST(node_bus_main, test_own_geometry_rides_hello)
+{
+	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t len = 0;
+	struct remappr_hello adv;
+
+	zassert_ok(remappr_node_bus_set_geometry(3, 5, 2, 1), "declare geometry");
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain prior TX */
+	nb_rehello_all();
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_HELLO, pl, &len), "no HELLO emitted");
+	zassert_equal(remappr_hello_decode(pl, len, &adv), REMAPPR_NP_OK, "decode");
+	zassert_true(adv.caps & REMAPPR_NODE_CAP_GEOMETRY, "cap must be advertised");
+	zassert_true(adv.has_geometry, "tail must be present");
+	zassert_equal(adv.rows, 3, "rows");
+	zassert_equal(adv.cols, 5, "cols");
+	zassert_equal(adv.encoder_count, 2, "encoders");
+	zassert_equal(adv.pointer_count, 1, "pointers");
+
+	/* A zero key space declares nothing: no cap bit, no tail. Also restores the
+	 * suite default (the fixtures above never set geometry on this node). */
+	zassert_ok(remappr_node_bus_set_geometry(0, 0, 0, 0), "undeclare");
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	nb_rehello_all();
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_HELLO, pl, &len), "no HELLO emitted");
+	zassert_equal(remappr_hello_decode(pl, len, &adv), REMAPPR_NP_OK, "decode");
+	zassert_false(adv.caps & REMAPPR_NODE_CAP_GEOMETRY, "cap must be cleared");
+	zassert_false(adv.has_geometry, "tail must not ride");
 }
 
 ZTEST(node_bus_main, test_retract_position_drops_cluster_to_mode_b)

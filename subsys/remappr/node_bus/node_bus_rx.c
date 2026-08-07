@@ -111,6 +111,55 @@ static void nb_route_request_id(struct nb_port *p, const struct remappr_hello *h
 	nb_send_route(&nb_ports[nb_upstream], &req);
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c: pass a relayed node's identity toward the main. Emitted by the relay that
+ * admitted it (once, at the grant) and re-emitted by each further relay on the way
+ * up — like a ROUTE_REQUEST, it travels hop-by-hop rather than through the generic
+ * §11 forwarding, so it never floods back down the tree. A node with no upstream
+ * (the main itself) sends nothing. */
+static void nb_send_node_desc(uint16_t short_id, const struct remappr_hello *hello)
+{
+	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
+	struct remappr_node_desc d = {
+		.short_id = short_id,
+		.hello = *hello,
+	};
+	int n;
+
+	if (nb_upstream < 0 || !(hello->caps & REMAPPR_NODE_CAP_POSITION)) {
+		/* No parent to tell, or a mode-B node the main never resolves by
+		 * identity — stay silent and keep the link as quiet as before. */
+		return;
+	}
+	n = remappr_node_desc_encode(&d, payload, sizeof(payload));
+	if (n > 0) {
+		LOG_DBG("relaying descriptor for short-id %u upstream", short_id);
+		nb_send_control(&nb_ports[nb_upstream], REMAPPR_PKT_NODE_DESCRIPTOR,
+				REMAPPR_CTRL_BROADCAST, payload, (uint16_t)n);
+	}
+}
+
+/* A NODE_DESCRIPTOR arriving from below: the main LEARNS the node (its events can
+ * now resolve to a cluster node), any other relay passes it further up. Consumes
+ * the frame either way. */
+static void nb_handle_node_desc(const uint8_t *payload, uint16_t len)
+{
+	struct remappr_node_desc d;
+
+	if (remappr_node_desc_decode(payload, len, &d) != REMAPPR_NP_OK ||
+	    d.short_id == 0U || d.short_id > UINT8_MAX) {
+		return; /* malformed, or an id outside the 1-byte source space */
+	}
+	if (nb_role_is_main()) {
+		LOG_INF("main: learned relayed node short-id %u (%s geometry)",
+			d.short_id, d.hello.has_geometry ? "with" : "no");
+		nb_cluster_src_learn((uint8_t)d.short_id, &d.hello);
+	} else {
+		nb_send_node_desc(d.short_id, &d.hello);
+	}
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+
 /* Handle a ROUTE_UPDATE (runs regardless of port direction; consumes the frame).
  * REQUEST flows up to the main, which allocates and floods a GRANT back down;
  * the requesting relay matches the grant by origin + nonce and resumes the join. */
@@ -155,6 +204,13 @@ static void nb_handle_route(struct nb_port *p, const uint8_t *payload,
 			if (cp->awaiting_id) {
 				cp->join_cfg.assign_short_id = r.short_id;
 				cp->awaiting_id = false;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+				/* §N4c: the main minted this id but never saw whose
+				 * it is — the child's HELLO stopped here. Re-state it
+				 * upstream so a mode-A main can map this node's events
+				 * (and place it from the geometry it declared). */
+				nb_send_node_desc(r.short_id, &cp->pending_hello);
+#endif
 				nb_run_actions(cp, remappr_join_hello(&cp->join,
 						&cp->pending_hello, now), now);
 			}
@@ -180,6 +236,16 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 		nb_handle_route(p, payload, h->len, now);
 		return;
 	}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c: a relayed node's identity, travelling up like a ROUTE_REQUEST. */
+	if (h->type == REMAPPR_PKT_NODE_DESCRIPTOR) {
+		if (p->dir == NB_DOWNSTREAM) {
+			nb_handle_node_desc(payload, h->len);
+		}
+		return; /* never travels back down the tree */
+	}
+#endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 	/* Drive the election FSM on election packets, then let them flood on
@@ -220,7 +286,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				if (remote.caps & REMAPPR_NODE_CAP_POSITION) {
 					nb_cluster_src_learn(
 						(uint8_t)p->join_cfg.assign_short_id,
-						remote.uid, remote.uid_len);
+						&remote);
 				}
 #endif
 				nb_run_actions(p, remappr_join_hello(&p->join,

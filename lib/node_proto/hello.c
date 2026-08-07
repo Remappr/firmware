@@ -18,6 +18,16 @@
  *   9  u32 max_baud
  *   13 u8  uid_len
  *   14 uid_len bytes
+ *
+ * §N4c self-describing join — optional geometry tail, appended after the UID and
+ * present iff the sender set REMAPPR_NODE_CAP_GEOMETRY (REMAPPR_HELLO_GEOM_WIRE
+ * bytes). Append-only: a reader gates on the cap bit, and a short/absent tail
+ * decodes as "no geometry" rather than as zero rows/cols.
+ *
+ *   14+uid_len u8  rows
+ *   15+uid_len u8  cols
+ *   16+uid_len u16 encoder_count
+ *   18+uid_len u16 pointer_count
  */
 
 
@@ -37,6 +47,9 @@ int remappr_hello_encode(const struct remappr_hello *hello,
 	}
 
 	len = (size_t)REMAPPR_HELLO_WIRE_MIN + hello->uid_len;
+	if (hello->has_geometry) {
+		len += REMAPPR_HELLO_GEOM_WIRE;
+	}
 	if (out_cap < len) {
 		return REMAPPR_NP_ENOSPC;
 	}
@@ -49,6 +62,14 @@ int remappr_hello_encode(const struct remappr_hello *hello,
 	out[13] = hello->uid_len;
 	for (uint8_t i = 0; i < hello->uid_len; i++) {
 		out[REMAPPR_HELLO_WIRE_MIN + i] = hello->uid[i];
+	}
+	if (hello->has_geometry) {
+		uint8_t *tail = &out[REMAPPR_HELLO_WIRE_MIN + hello->uid_len];
+
+		tail[0] = hello->rows;
+		tail[1] = hello->cols;
+		wr_u16(&tail[2], hello->encoder_count);
+		wr_u16(&tail[4], hello->pointer_count);
 	}
 
 	return (int)len;
@@ -86,6 +107,26 @@ int remappr_hello_decode(const uint8_t *in, size_t len,
 	/* Zero the unused tail so callers can compare uid[] deterministically. */
 	for (uint8_t i = uid_len; i < REMAPPR_HELLO_UID_MAX; i++) {
 		hello->uid[i] = 0;
+	}
+
+	/* §N4c geometry tail: only when the sender advertises the capability AND the
+	 * bytes are all present. A peer without the bit, or a truncated frame, leaves
+	 * has_geometry false with the fields zeroed — a reader can never mistake a
+	 * missing tail for a node that declares a 0x0 matrix. */
+	hello->has_geometry  = false;
+	hello->rows          = 0;
+	hello->cols          = 0;
+	hello->encoder_count = 0;
+	hello->pointer_count = 0;
+	if ((hello->caps & REMAPPR_NODE_CAP_GEOMETRY) != 0U &&
+	    len >= (size_t)REMAPPR_HELLO_WIRE_MIN + uid_len + REMAPPR_HELLO_GEOM_WIRE) {
+		const uint8_t *tail = &in[REMAPPR_HELLO_WIRE_MIN + uid_len];
+
+		hello->has_geometry  = true;
+		hello->rows          = tail[0];
+		hello->cols          = tail[1];
+		hello->encoder_count = rd_u16(&tail[2]);
+		hello->pointer_count = rd_u16(&tail[4]);
 	}
 
 	if (hello->proto_min > hello->proto_max) {
