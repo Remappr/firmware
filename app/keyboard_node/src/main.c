@@ -30,6 +30,9 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h>
+#if defined(CONFIG_REMAPPR_BATTERY)
+#include <remappr/battery.h> /* gauge source for the BLE Battery Service (P2) */
+#endif
 #endif
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
@@ -290,6 +293,31 @@ static void kb_run_loop(void)
 		/* Service any app control request between events (same thread as
 		 * the engine, so a COMMIT can activate a keymap safely). */
 		control_poll();
+#endif
+
+#if defined(CONFIG_REMAPPR_BLE) && defined(CONFIG_REMAPPR_BATTERY)
+		/* P2: keep the BLE Battery Service current. The glue seeds a
+		 * placeholder level when it comes up and has no gauge of its own, so
+		 * without this a direct-BLE host reads that placeholder forever — the
+		 * 2.4 GHz path reports the same charge on its own timer (§5.9), but a
+		 * BLE-only node has no dongle to report to. Slow on purpose: charge
+		 * moves over minutes and BAS notifies only on a change. An unknown
+		 * reading (0xFF) is rejected by the setter rather than reported as a
+		 * bogus charge, and a board with no gauge never gets past the read. */
+		{
+			static uint32_t bas_next_ms;
+			uint32_t ms = k_uptime_get_32();
+
+			if (ms >= bas_next_ms) {
+				struct remappr_battery_reading br;
+
+				bas_next_ms = ms + (uint32_t)
+					CONFIG_REMAPPR_BLE_BATTERY_REPORT_S * 1000U;
+				if (remappr_battery_read(&br) == 0) {
+					(void)remappr_ble_set_battery(br.soc_percent);
+				}
+			}
+		}
 #endif
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR_PROFILE)
