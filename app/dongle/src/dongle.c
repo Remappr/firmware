@@ -55,14 +55,18 @@ struct dongle_evt {
 	uint8_t type;
 	uint8_t pipe;
 	uint8_t len;
+	int8_t  rssi; /**< dBm of the received packet (§5.9 node directory) */
 	uint8_t data[REMAPPR_RADIO_PKT_MAX];
 };
 
 K_MSGQ_DEFINE(evt_q, sizeof(struct dongle_evt), 16, 4);
 
-static void radio_rx_cb(uint8_t pipe, const uint8_t *data, uint8_t len)
+static void radio_rx_cb(uint8_t pipe, const uint8_t *data, uint8_t len, int8_t rssi)
 {
-	struct dongle_evt evt = { .type = EVT_RX, .pipe = pipe, .len = len };
+	/* IRQ context: the RSSI rides the queue like the payload — the §5.9 node
+	 * directory is touched by handle_event() on the dongle thread, never here. */
+	struct dongle_evt evt = { .type = EVT_RX, .pipe = pipe, .len = len,
+				  .rssi = rssi };
 
 	if (len > sizeof(evt.data)) {
 		return;
@@ -464,6 +468,15 @@ static void handle_event(const struct dongle_evt *evt)
 		 * the chanmap a real per-channel error rate to swap bad channels on. */
 		if (evt->pipe != REMAPPR_RADIO_PIPE_PAIRING) {
 			(void)remappr_hub_channel_result(&hub, cur_rx_channel, true);
+			/* §5.9 node directory: record this uplink's signal strength so
+			 * LIST_NODES / GET_NODE_INFO report a real RSSI instead of the
+			 * 0 = unknown default. hop_count has no source yet (relay
+			 * telemetry is not implemented), so it is passed through
+			 * unchanged rather than fabricated. Unbonded pipes are rejected
+			 * by the setter, which is the intended no-op. */
+			(void)remappr_hub_node_set_link(&hub, evt->pipe,
+							hub.pipe[evt->pipe].hop_count,
+							evt->rssi);
 		}
 		execute_actions(actions, &out);
 		break;

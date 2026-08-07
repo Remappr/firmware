@@ -60,7 +60,7 @@ static void radio_evt_handler(struct esb_evt const *event)
 	case ESB_EVENT_RX_RECEIVED:
 		while ((err = esb_read_rx_payload(&rx)) == 0) {
 			if (rx_cb != NULL && rx.length > 0) {
-				rx_cb(rx.pipe, rx.data, rx.length);
+				rx_cb(rx.pipe, rx.data, rx.length, rx.rssi);
 			}
 		}
 		if (err != -ENODATA) {

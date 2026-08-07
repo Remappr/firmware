@@ -26,6 +26,7 @@ static uint8_t dev_rx_len;
 static uint8_t hub_rx_pipe;
 static uint8_t hub_rx_buf[REMAPPR_RADIO_PKT_MAX];
 static uint8_t hub_rx_len;
+static int8_t hub_rx_rssi;
 
 static void on_dev_rx(const uint8_t *d, uint8_t l)
 {
@@ -33,10 +34,11 @@ static void on_dev_rx(const uint8_t *d, uint8_t l)
 	memcpy(dev_rx_buf, d, l);
 }
 
-static void on_hub_rx(uint8_t pipe, const uint8_t *d, uint8_t l)
+static void on_hub_rx(uint8_t pipe, const uint8_t *d, uint8_t l, int8_t rssi)
 {
 	hub_rx_pipe = pipe;
 	hub_rx_len = l;
+	hub_rx_rssi = rssi;
 	memcpy(hub_rx_buf, d, l);
 }
 
@@ -45,6 +47,7 @@ static void reset_all(void)
 	dev_rx_len = 0;
 	hub_rx_pipe = 0xFF;
 	hub_rx_len = 0;
+	hub_rx_rssi = INT8_MIN;
 	memset(dev_rx_buf, 0, sizeof(dev_rx_buf));
 	memset(hub_rx_buf, 0, sizeof(hub_rx_buf));
 }
@@ -121,6 +124,9 @@ ZTEST(radio_phy, test_pipe_is_identity_roundtrip)
 	zassert_equal(hub_rx_len, sizeof(f), "len mismatch");
 	zassert_true(hub_rx_pipe != REMAPPR_RADIO_PIPE_PAIRING, "bonded must not be pipe 0");
 	zassert_mem_equal(hub_rx_buf, f, sizeof(f), "payload corrupted");
+	/* The RX callback carries the packet's RSSI (radio_phy.h): a backend with no
+	 * radio must report the directory's "unknown" 0, never leave it untouched. */
+	zassert_equal(hub_rx_rssi, 0, "mock backend must report RSSI 0 (unknown)");
 
 	/* A bonded uplink that reaches no listener (hub parked elsewhere) gets no
 	 * ACK -> -EIO, never the ACK sentinel. This is the dead-peer signal the
