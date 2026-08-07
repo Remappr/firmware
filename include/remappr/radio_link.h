@@ -302,6 +302,15 @@ struct remappr_link {
 	 * the next change. */
 	uint8_t  role_pending;
 
+	/* §5.9 battery: the state-of-charge byte owed to the dongle. 0 is a
+	 * legitimate charge level, so the pending flag is separate rather than a
+	 * zero sentinel (unlike role/chan_fail above). Armed by
+	 * remappr_link_set_battery(); drained as a REMAPPR_RADIO_REPORT_BATTERY
+	 * uplink in the next free owner slot. Full-state — a lost report is
+	 * repaired by the next change. */
+	uint8_t  battery_soc;
+	bool     battery_pending;
+
 	/* §20 error counters (GET_ERROR_COUNTERS observability): lifetime since
 	 * boot, free-running (wrap at 65535 — a host diffs successive reads).
 	 * tx_chan_fail counts on-link unACKed uplinks (every accepted
@@ -426,6 +435,21 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel);
  * MAIN/FOLLOWER bit.
  */
 void remappr_link_set_role(struct remappr_link *link, uint8_t role);
+
+/**
+ * Report this node's battery state-of-charge (@p soc_percent 0..100, or
+ * REMAPPR_BATTERY_SOC_UNKNOWN) to the dongle: queues a
+ * REMAPPR_RADIO_REPORT_BATTERY uplink for the next free owner slot, which fills
+ * the §5.9 node directory (remappr_hub_node_set_battery) that LIST_NODES /
+ * GET_NODE_INFO already carry. Values above 100 other than the UNKNOWN sentinel
+ * are rejected, so a bad sensor read cannot put nonsense on the wire.
+ *
+ * Full-state, and deliberately NOT deduplicated against history: re-reporting
+ * an unchanged charge re-arms the uplink, so a periodic caller repairs a dongle
+ * that restarted and forgot. Only a value already QUEUED is skipped, so a
+ * caller in a tight loop cannot queue the same byte twice.
+ */
+void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent);
 
 /**
  * Advance time and emit due work: at most ONE transmission (the §15 slot

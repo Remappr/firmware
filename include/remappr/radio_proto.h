@@ -165,6 +165,19 @@ enum remappr_radio_report {
 	 *  older dongle drops it as unknown (append-only enum) — the roster
 	 *  just stays pair-time-static, i.e. today's behaviour. */
 	REMAPPR_RADIO_REPORT_ROLE      = 0x09,
+	/** §5.9 battery report, node->dongle uplink. Payload is the node's
+	 *  state-of-charge (0..100, or REMAPPR_BATTERY_SOC_UNKNOWN = 0xFF).
+	 *  Fills the node directory's battery_soc, which LIST_NODES /
+	 *  GET_NODE_INFO already carry (remappr_hub_node_set_battery) — before
+	 *  this the dongle had no way to learn it and always reported 0.
+	 *  Re-sent periodically (not only on change) — full-state, so a lost
+	 *  report, or a dongle that restarted and forgot, is repaired by the
+	 *  next one without any resume handshake. Lowest
+	 *  priority uplink (below ROLE): a deferred report is never wrong, only
+	 *  stale. Input-class 4 B MIC. An older dongle drops it as unknown
+	 *  (append-only enum) — the directory just keeps reporting 0, i.e.
+	 *  today's behaviour. */
+	REMAPPR_RADIO_REPORT_BATTERY   = 0x0A,
 };
 
 #define REMAPPR_RADIO_HDR_LEN      2U
@@ -179,6 +192,7 @@ enum remappr_radio_report {
 #define REMAPPR_RADIO_SYSTEM_PAYLOAD   1U
 #define REMAPPR_RADIO_CHAN_FAIL_PAYLOAD 1U /**< §16 failed RF channel byte */
 #define REMAPPR_RADIO_ROLE_PAYLOAD      1U /**< §5 election-role byte */
+#define REMAPPR_RADIO_BATTERY_PAYLOAD   1U /**< §5.9 state-of-charge byte */
 /** Variable-payload caps (fit ESB DPL on every supported PHY). */
 #define REMAPPR_RADIO_CTRL_MAX         64U
 #define REMAPPR_RADIO_PAIR_MAX         48U

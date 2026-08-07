@@ -196,6 +196,13 @@ static int route_input(struct remappr_hub *hub, uint8_t pipe,
 		(void)remappr_hub_node_set_role(hub, pipe, payload[0]);
 		return 0;
 
+	case REMAPPR_RADIO_REPORT_BATTERY:
+		/* §5.9 battery: only the node can read its own charge, so this is
+		 * the directory's sole source — without it LIST_NODES /
+		 * GET_NODE_INFO report 0 for every node forever. No HID action. */
+		(void)remappr_hub_node_set_battery(hub, pipe, payload[0]);
+		return 0;
+
 	default:
 		return REMAPPR_RP_EBADTYPE;
 	}
