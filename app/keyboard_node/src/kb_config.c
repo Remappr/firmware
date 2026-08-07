@@ -384,12 +384,24 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 		&cfg_cluster, (uint8_t)ARRAY_SIZE(cfg_cluster_nodes), uid, uid_len,
 		rows, cols, cfg_cluster_positions, KB_NUM_POSITIONS, &placed);
 
-	ARG_UNUSED(encoder_count);
 	ARG_UNUSED(pointer_count);
 
 	switch (st) {
 	case REMAPPR_CLUSTER_PLACE_OK:
 		cfg_cluster_active = true; /* a placed follower activates an empty map */
+		/* §4a: give it a slice of the cluster ENCODER space too, above the
+		 * encoders this node owns. A follower with none is a no-op; one that
+		 * does not fit keeps encoder_base 0 and its detents land on ours, so
+		 * refuse the whole placement rather than shadow our own encoders. */
+		if (!remappr_cluster_place_encoders(
+			    &cfg_cluster,
+			    &cfg_cluster_nodes[cfg_cluster.node_count - 1U],
+			    encoder_count, UINT8_MAX + 1, KB_NUM_ENCODERS)) {
+			LOG_WRN("Cannot place follower's %u encoder(s); dropping it",
+				encoder_count);
+			(void)remappr_cluster_unplace(&cfg_cluster, uid, uid_len);
+			return false;
+		}
 		LOG_INF("Placed follower (%ux%u) at cluster position base %u (%u node(s))",
 			rows, cols, placed->position_base, cfg_cluster.node_count);
 		return true;
