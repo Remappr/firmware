@@ -369,6 +369,13 @@ static int kb_start_transports(void)
 		LOG_ERR("BLE init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still types. */
 	}
+#if defined(REMAPPR_HAVE_CONTROL)
+	else {
+		/* Only now does the glue own a profile manager, so the §13 profile
+		 * verbs can be wired (control_setup() ran before BLE came up). */
+		control_wire_profiles();
+	}
+#endif
 #endif
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
