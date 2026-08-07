@@ -307,4 +307,36 @@ ZTEST(node_proto_fuzz, test_route_decode_arbitrary)
 	}
 }
 
+/* §N4c NODE_DESCRIPTOR: arbitrary bytes must never yield a UID or a geometry the
+ * body did not carry — the main places a relayed node from exactly these fields. */
+ZTEST(node_proto_fuzz, test_node_desc_decode_arbitrary)
+{
+	rng_state = 0x5ac31e07u;
+	for (int it = 0; it < ITERS; it++) {
+		uint8_t in[40];
+		struct remappr_node_desc d;
+		size_t n = rnd() % (sizeof(in) + 1);
+
+		fill_random(in, n);
+		int rc = remappr_node_desc_decode(in, n, &d);
+
+		zassert_true(rc == REMAPPR_NP_OK || rc == REMAPPR_NP_EINVAL ||
+				     rc == REMAPPR_NP_ETOOSHORT,
+			     "unexpected node_desc rc %d", rc);
+		if (rc != REMAPPR_NP_OK) {
+			continue;
+		}
+		zassert_true(d.hello.uid_len <= REMAPPR_HELLO_UID_MAX,
+			     "accepted uid_len %u", d.hello.uid_len);
+		zassert_true((size_t)REMAPPR_NODE_DESC_WIRE_MIN + d.hello.uid_len <= n,
+			     "accepted a UID the body cannot hold");
+		if (d.hello.has_geometry) {
+			zassert_true((size_t)REMAPPR_NODE_DESC_WIRE_MIN +
+					     d.hello.uid_len +
+					     REMAPPR_HELLO_GEOM_WIRE <= n,
+				     "accepted a geometry tail the body cannot hold");
+		}
+	}
+}
+
 ZTEST_SUITE(node_proto_fuzz, NULL, NULL, NULL, NULL, NULL);
