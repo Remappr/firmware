@@ -214,6 +214,8 @@ Honest sizing — this is the plan's long pole, not a bullet:
   assigned dynamically at join and are not stable across reboots): UID →
   position base + rows×cols + encoder/pointer index bases. Events from a
   node absent from the table are dropped with a diagnostics counter.
+  (Superseded in part by §8.1: a node absent from the table is now *placed*
+  from the geometry it declares at join, and the table is optional.)
   Engine table sizing moves from local DT to config. Version-gated table
   change; TS/app/CLI/builder mirrors budgeted in the phase row.
 - **Wire precision**: `struct remappr_input_event` is *already*
@@ -507,7 +509,7 @@ the rollback boundary.
 | **N3** | Radio backend parity: `kbd_accum`, **SPI v3 read-back verbs**, SPIS pacing/credit fix (pulled forward), coproc-simulator test fixture. | SPI v3 additive | v3 main + v2 coproc = graceful `-ENOTSUP`; mismatched-flash test | control_cli.py (stats) | split-tier stats read + deliberate skew test |
 | **N4a** | Mode-B completion: modifier/mouse/encoder forwarding (follows `9bcc872` pattern). Ships first — fixes live "follower Ctrl/Shift lost" defect. | node-bus additive, caps-gated | old peer: usages absent, as today | protocol.ts | follower modifiers/mouse on P7 bench |
 | **N4b** | Runtime role manager (`#ifdef`→branch, precedence §5.3), diagnostics v3 {role, election term, fwd_mode, active profile, per-port peers} + role-transition RUCP event, UID/heartbeat cleanup (len-discriminated), BUSY heartbeat flag. | node-bus additive, caps-gated | old peer ignores new flags | protocol.ts + CLI (diag v3) | role flip via app on live cluster |
-| **N4c** | Mode A: position-semantics caps bit, `TBL_CLUSTER` (hw-UID→position base) + engine sizing from config, **loss repair (bitmap refresh + seq-gap resync + per-source failsafe)**, timesync hardening (delay gate, RX-boundary stamps, wrap bound) + ±1 ms/hop validation, config-sync join completion, onboarding §5.5. **Opt-in; absent/mixed = mode B.** | node-bus + blob table, caps/version-gated | per-link negotiate-down to B + diagnostic flag; mixed A/B cluster = one code path | protocol.ts + CLI + app + builder | cross-node layer/combo test, 1-hop and 2-hop chains; input-loss soak |
+| **N4c** | Mode A: position-semantics caps bit, `TBL_CLUSTER` (hw-UID→position base, now optional — self-describing join §8.1) + engine sizing from config, **loss repair (bitmap refresh + seq-gap resync + per-source failsafe)**, timesync hardening (delay gate, RX-boundary stamps, wrap bound) + ±1 ms/hop validation, config-sync join completion, onboarding §5.5. **Opt-in; absent/mixed = mode B.** | node-bus + blob table, caps/version-gated | per-link negotiate-down to B + diagnostic flag; mixed A/B cluster = one code path | protocol.ts + CLI + app + builder | cross-node layer/combo test, 1-hop and 2-hop chains; input-loss soak |
 | **N5a** | Failover degrade-only: parent-loss + BUSY/sleep-aware timers, standalone fallback, dongle MASTER-claim arbitration (epoch + NAK). | REPORT_ROLE payload extended (term/score) | old dongle: first-claim-wins (today) | protocol.ts (role events) | master-unplug live-typing; master-COMMIT no-false-degrade |
 | **N5b** | Promote: election on data path, ownership-handover sub-protocol, promote-demotes-to-mode-B, election/roster MAC (cluster PSK from join). | node-bus additive, caps-gated | un-MAC'd peers can't join election (default loser) | protocol.ts + app (master indicator) | kill master → acting master serves; partition-heal reconcile |
 | **N6** | `TBL_LINK_PROFILE` + constraint table + limits export + default-equivalence test + power tiers §8.1 + `BAUD_SWITCH` handshake. | blob table additive; node-bus BAUD_SWITCH caps-gated | absent table = today's constants (bit-identical); old peer never offered baud switch | protocol.ts + CLI + app UI + builder | per-profile latency measurement (per-path budgets §1); baud-switch fallback test |
@@ -648,6 +650,54 @@ default-off or unreferenced ⇒ byte-identical):**
 **HIL gate (from the §9 table):** cross-node layer/combo/hold-tap resolves on the
 coordinator; 1-hop and 2-hop chains; input-loss soak. Per-link negotiate-down to B
 proven by a mode-A follower on a mode-B coordinator (diagnostic flag, no dead node).
+
+### 8.1 Self-describing join — placement without per-follower config
+
+The plan above assumes a `TBL_CLUSTER` entry exists for every follower, authored
+ahead of time and keyed by a UID the author had to know. That makes adding a node
+a config exercise: pair it, read its UID off a diagnostic, edit the map, push the
+blob. The following increments remove that step — **a follower earns its place in
+the cluster by describing itself at join.**
+
+- **Declaration (`REMAPPR_NODE_CAP_GEOMETRY`, 1<<11).** A node appends its own
+  input geometry — `{rows, cols, encoder_count, pointer_count}` — to its HELLO,
+  after the UID. Append-only and gated on the capability bit, never on payload
+  length: a peer without the bit sends the bare UID body and the wire is
+  byte-identical, and a truncated tail reads as *no geometry* rather than a
+  phantom 0×0 matrix. A node with no key space (headless / buttons-only) declares
+  nothing.
+- **Placement.** A coordinator that cannot find a forwarded event's source in the
+  map (the `NO_NODE` resolve) now *places* it instead of dropping the cluster:
+  assign a position range after the coordinator's own key space and after every
+  range already claimed, then resolve again. Bumping a cursor rather than filling
+  holes keeps ranges disjoint by construction, so a placement needs no
+  re-validation against its peers; the §21 keymap-fit gate still applies to the
+  result. Placement is idempotent per UID, so a re-join keeps the range it holds.
+- **Open clusters.** A blob whose keymap declares more positions than the
+  coordinator's own keys activates the cluster **empty**, so mode A can run with
+  no `TBL_CLUSTER` at all and followers claim space as they arrive. Without that
+  headroom there is nowhere to place anyone and the node stays mode B, unchanged.
+- **Multi-hop identity (`REMAPPR_PKT_NODE_DESCRIPTOR`, 0x22).** A relayed
+  descendant's HELLO stops at its parent and the `ROUTE_REQUEST` carries no
+  identity, so the main used to mint a short-id without learning whose it was —
+  every mode-A event beyond one hop resolved `NO_NODE`. The relay now re-states
+  the child's HELLO upstream at the GRANT, tagged with the granted short-id
+  (payload = short-id + the HELLO payload verbatim, so identity and geometry
+  cannot drift from the HELLO wire). It travels hop-by-hop toward the main like a
+  `ROUTE_REQUEST`, never flooding back down. The legacy REQUEST/GRANT exchange is
+  untouched — deliberately: the route decoder rejects a length that does not match
+  its kind, so extending the REQUEST would make an old main reject the join
+  outright rather than ignore an unknown tail.
+
+`TBL_CLUSTER` remains the authority where it is present: a static entry wins, a
+declaration only fills a gap, and a follower that declares nothing, does not fit
+the keymap, or overflows the table still retracts mode A cluster-wide so its keys
+work as self-resolved HID. Nothing here is host-visible — the additions are
+inter-node, so no `protocol.ts` / CLI mirror is owed.
+
+**HIL gate:** 2-node hot-plug (a follower joins a coordinator holding no map entry
+for it and its keys resolve) and a 3-node chain (coordinator ← relay ← follower)
+resolving the far follower's keys.
 
 ## 10. Test strategy
 
