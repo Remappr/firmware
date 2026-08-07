@@ -38,6 +38,9 @@
 #if defined(CONFIG_REMAPPR_OLED)
 #include <remappr/oled.h> /* SET_DISPLAY (§18) -> §7 cluster-wide push */
 #endif
+#if defined(CONFIG_REMAPPR_BLE)
+#include <remappr/ble.h> /* §13 profile slots: the manager + its action sink */
+#endif
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h> /* SET_RGB (§18) -> §7 cluster-wide flood */
 #endif
@@ -599,6 +602,22 @@ void control_setup(void)
 	}
 #endif
 }
+
+#if defined(CONFIG_REMAPPR_BLE)
+void control_wire_profiles(void)
+{
+	struct remappr_profile_mgr *mgr = remappr_ble_profiles();
+
+	if (mgr == NULL) {
+		return; /* BLE init failed: leave the profile verbs reporting ERR_CMD */
+	}
+
+	/* The manager is the glue's own (one slot per bt_id/bond); the action sink is
+	 * the same one the local profile-switch bindings already drive, so a host
+	 * switch over the control plane and one from a key take the identical path. */
+	remappr_control_set_profiles(&control, mgr, remappr_ble_apply_action, NULL);
+}
+#endif
 
 /* Dispatch one request from @p req/@p n and send the reply via @p send.
  * @p owner_token identifies the originating transport (CTRL_OWNER_USB/BLE) for
