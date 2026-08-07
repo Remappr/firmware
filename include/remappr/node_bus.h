@@ -294,6 +294,33 @@ int remappr_node_bus_retract_position(void);
  */
 bool remappr_node_bus_src_uid(uint8_t src, uint8_t *uid_out, uint8_t *uid_len_out);
 
+/* pattern-check: skip one public geometry setter beside set_cluster_resolvable */
+/**
+ * Declare this node's OWN input geometry (§N4c self-describing join): the matrix
+ * it scans plus the encoders / pointing devices it reports. The node advertises it
+ * in every HELLO (REMAPPR_NODE_CAP_GEOMETRY), so a coordinator can PLACE this node
+ * in the cluster address space from what it says about itself rather than from a
+ * static per-follower TBL_CLUSTER entry. Intended for the boot path, from the
+ * node's devicetree-derived dimensions; a rows*cols of 0 (a headless / buttons-only
+ * node) advertises nothing and the HELLO stays byte-identical to before.
+ * @return 0, or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is disabled.
+ */
+int remappr_node_bus_set_geometry(uint8_t rows, uint8_t cols,
+				  uint16_t encoder_count, uint16_t pointer_count);
+
+/**
+ * Geometry a mode-A source declared in its HELLO (§N4c self-describing join), by
+ * source short-id — the companion of @ref remappr_node_bus_src_uid, learned in the
+ * same main-side grant. A coordinator uses it to size the position range it hands
+ * an unmapped follower. Every out pointer may be NULL.
+ *
+ * @return true when @p src is a known mode-A source that ADVERTISED geometry;
+ * false for an unknown source, for one whose firmware predates the tail (fall back
+ * to the static map), or when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is off.
+ */
+bool remappr_node_bus_src_geometry(uint8_t src, uint8_t *rows_out, uint8_t *cols_out,
+				   uint16_t *encoder_out, uint16_t *pointer_out);
+
 /**
  * Whether this node forwards RAW physical positions upstream (§N4c mode A) right
  * now: true only for a FOLLOWER whose config selected fwd_mode PHYSICAL and whose
