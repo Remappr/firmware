@@ -168,6 +168,14 @@ static inline void kb_pointer_tick(void) { }
 static inline void kb_pointer_release_all(void) { }
 #endif
 
+/* §5.2-B base-layer persistence (owned by kb_engine.c). &setbasesaved switches
+ * the base layer and calls kb_base_layer_persist() to record it; kb_base_layer_
+ * restore() applies the stored layer at boot, before the engine runs. Both are
+ * no-ops without CONFIG_SETTINGS. */
+struct remappr_engine;
+void kb_base_layer_persist(void *user, uint8_t base_layer);
+void kb_base_layer_restore(struct remappr_engine *e);
+
 /* keymap[] is owned by kb_layout.c; geometry filled at boot by layout_build().
  * code_to_position() maps a raw input code back to its engine position. */
 extern struct keymap_entry keymap[KB_NUM_POSITIONS];
