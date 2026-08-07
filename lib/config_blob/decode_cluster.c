@@ -248,6 +248,70 @@ enum remappr_cluster_place_status remappr_cluster_place(
 	return REMAPPR_CLUSTER_PLACE_OK;
 }
 
+bool remappr_cluster_place_encoders(struct remappr_cluster_config *cfg,
+				    struct remappr_cluster_node *node,
+				    uint16_t encoder_count, uint16_t num_encoders,
+				    uint16_t floor)
+{
+	if (cfg == NULL || cfg->nodes == NULL || node == NULL) {
+		return false;
+	}
+	if (encoder_count == 0U) {
+		return true; /* nothing to place — a node with keys but no encoders */
+	}
+
+	/* First fit in the ENCODER index space, mirroring the position pass: slide
+	 * past any live range the candidate overlaps and re-check, since sliding
+	 * may collide with a range considered earlier. Nodes with no encoders
+	 * (encoder_base 0 and no count) claim nothing, so they never block. */
+	uint32_t cursor = floor;
+	bool moved;
+
+	do {
+		moved = false;
+		for (uint8_t i = 0; i < cfg->node_count; i++) {
+			const struct remappr_cluster_node *n = &cfg->nodes[i];
+
+			if (n == node || n->encoder_base == 0U) {
+				continue; /* self, or a node holding no encoder range */
+			}
+			/* A placed peer's span is not on the wire; the only bound we
+			 * have is its base, so treat a peer as occupying up to the next
+			 * base. Overlap is therefore decided by base equality/order:
+			 * slide past any peer whose base falls inside our candidate. */
+			uint32_t base = n->encoder_base;
+
+			if (base >= cursor && base < cursor + encoder_count) {
+				cursor = base + 1U;
+				moved = true;
+			}
+		}
+	} while (moved);
+
+	if (cursor + encoder_count > num_encoders) {
+		return false;
+	}
+	node->encoder_base = (uint16_t)cursor;
+	return true;
+}
+
+enum remappr_cluster_resolve_status remappr_cluster_resolve_encoder(
+	const struct remappr_cluster_node *node,
+	uint16_t local_index, uint16_t *abs_index_out)
+{
+	if (node == NULL) {
+		return REMAPPR_CLUSTER_RESOLVE_NO_NODE;
+	}
+
+	uint32_t abs = (uint32_t)node->encoder_base + local_index;
+
+	if (abs > UINT16_MAX) {
+		return REMAPPR_CLUSTER_RESOLVE_OOB;
+	}
+	*abs_index_out = (uint16_t)abs;
+	return REMAPPR_CLUSTER_RESOLVE_OK;
+}
+
 /* pattern-check: skip the release half of remappr_cluster_place */
 bool remappr_cluster_unplace(struct remappr_cluster_config *cfg,
 			     const uint8_t *uid, uint8_t uid_len)

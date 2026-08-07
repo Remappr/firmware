@@ -123,6 +123,22 @@ struct keymap_entry {
 #define KB_NUM_LAYER_NODES 0
 #endif
 
+/* Rotary encoders this board scans (gpio-qdec nodes). Used to declare our own
+ * geometry at join and as the floor of the cluster encoder space — a follower's
+ * encoders are placed above the ones we own. */
+#define KB_QDEC_ADD_ONE(node) +1
+#define KB_NUM_ENCODERS (0 DT_FOREACH_STATUS_OKAY(gpio_qdec, KB_QDEC_ADD_ONE))
+
+/* An encoder detent reaches the run loop through kb_msgq like a key, in a code
+ * space of its own: code = REMAPPR_KB_ENCODER_BASE + cluster encoder index, with
+ * the DIRECTION in kb_event.value (enum remappr_encoder_dir). Chosen above the
+ * §N4c cluster-position space so the three ranges cannot alias. */
+#define REMAPPR_KB_ENCODER_BASE 0xC000U
+
+/* Which encoder a relative-axis input code belongs to. gpio-qdec emits one
+ * axis per node (WHEEL, then HWHEEL, …), so the axis is the local index. */
+int kb_encoder_index_for_code(uint16_t code);
+
 /* keymap[] is owned by kb_layout.c; geometry filled at boot by layout_build().
  * code_to_position() maps a raw input code back to its engine position. */
 extern struct keymap_entry keymap[KB_NUM_POSITIONS];

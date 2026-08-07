@@ -680,3 +680,78 @@ ZTEST(cluster_decode, test_unplace_unknown_is_noop)
 	zassert_equal(cfg.node_count, 1, "map untouched");
 	zassert_not_null(remappr_cluster_find(&cfg, uid_a, 4));
 }
+
+/* ---- §4a cluster encoder space ------------------------------------------- *
+ * Encoders are addressed by index, not by matrix cell, so they get their own
+ * first-fit pass above the encoders the coordinator itself owns. */
+
+ZTEST(cluster_decode, test_place_encoders_stack_above_floor)
+{
+	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};
+	const struct remappr_cluster_node *a = NULL, *b = NULL;
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_a, 4,
+					    2, 2, 100, 0, &a),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	/* floor 2 = the coordinator's own two encoders. */
+	zassert_true(remappr_cluster_place_encoders(&cfg,
+						    (struct remappr_cluster_node *)a,
+						    1, 256, 2));
+	zassert_equal(a->encoder_base, 2, "first follower sits above our own");
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_b, 6,
+					    2, 2, 100, 0, &b),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_true(remappr_cluster_place_encoders(&cfg,
+						    (struct remappr_cluster_node *)b,
+						    1, 256, 2));
+	zassert_not_equal(b->encoder_base, a->encoder_base,
+			  "two followers must not share an encoder index");
+}
+
+/* A node with no encoders claims nothing and never blocks a peer. */
+ZTEST(cluster_decode, test_place_encoders_zero_count_is_noop)
+{
+	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};
+	const struct remappr_cluster_node *n = NULL;
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_a, 4,
+					    2, 2, 100, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_true(remappr_cluster_place_encoders(&cfg,
+						    (struct remappr_cluster_node *)n,
+						    0, 256, 3));
+	zassert_equal(n->encoder_base, 0, "no encoders declared, none claimed");
+}
+
+/* Refused rather than wrapped when the range leaves the encoder space. */
+ZTEST(cluster_decode, test_place_encoders_refuses_beyond_space)
+{
+	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};
+	const struct remappr_cluster_node *n = NULL;
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_a, 4,
+					    2, 2, 100, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_false(remappr_cluster_place_encoders(
+			      &cfg, (struct remappr_cluster_node *)n, 4, 5, 2),
+		      "2 + 4 > 5");
+	zassert_equal(n->encoder_base, 0, "a refused placement claims nothing");
+}
+
+ZTEST(cluster_decode, test_resolve_encoder)
+{
+	struct remappr_cluster_node node = {.encoder_base = 4};
+	uint16_t abs = 0xFFFF;
+
+	zassert_equal(remappr_cluster_resolve_encoder(&node, 2, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 6, "base + local index");
+
+	zassert_equal(remappr_cluster_resolve_encoder(NULL, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_NO_NODE);
+
+	node.encoder_base = 0xFFFF;
+	zassert_equal(remappr_cluster_resolve_encoder(&node, 1, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OOB, "must not wrap the index space");
+}

@@ -128,6 +128,34 @@ static void kb_run_loop(void)
 		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
 
 		if (ret == 0) {
+			/* §4a encoder detent: its own code space, resolved against the
+			 * keymap's encoder table rather than a key position. */
+			if (kb_evt.code >= REMAPPR_KB_ENCODER_BASE) {
+				uint8_t idx = (uint8_t)(kb_evt.code -
+							REMAPPR_KB_ENCODER_BASE);
+
+				remappr_engine_encoder(&engine, idx,
+						       (enum remappr_encoder_dir)kb_evt.value);
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+				/* Mode A: a follower ALSO forwards the raw detent upstream
+				 * — the coordinator fires the whole-cluster encoder table.
+				 * Direction rides the pressed bit (1 = CW), the only two
+				 * senses a detent has; the encoder SWITCH is an ordinary key
+				 * and travels the position path. */
+				if (remappr_node_bus_position_mode_active()) {
+					struct remappr_input_event eev = {
+						.kind = REMAPPR_INPUT_ENCODER,
+						.pressed = kb_evt.value ==
+							   REMAPPR_ENCODER_DIR_CW,
+						.input_id = idx,
+					};
+
+					(void)remappr_node_bus_submit_input(&eev);
+				}
+#endif
+				continue;
+			}
+
 			int pos = code_to_position(kb_evt.code);
 
 			if (pos < 0) {
