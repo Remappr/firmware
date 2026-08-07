@@ -38,6 +38,9 @@
 #if defined(CONFIG_REMAPPR_OLED)
 #include <remappr/oled.h> /* SET_DISPLAY (§18) -> §7 cluster-wide push */
 #endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include <remappr/rgb_led.h> /* SET_RGB (§18) -> §7 cluster-wide flood */
+#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #include <remappr/boot.h>
 #endif
@@ -386,6 +389,29 @@ static int kb_control_haptic(void *user, uint8_t effect, uint8_t intensity,
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_RGB_LED)
+/* SET_RGB (§7/§18): the app sends only the effect state — the firmware owns the
+ * epoch clock — so hand it straight to the §7 RGB service, which bounds-checks
+ * the effect id, stamps (or preserves) the cluster epoch and floods the state
+ * downstream. An unknown effect returns -EINVAL, which the core maps to
+ * ERR_INVALID. */
+static int kb_control_rgb(void *user, uint8_t effect, uint8_t hue, uint8_t sat,
+			  uint8_t val, uint8_t speed)
+{
+	ARG_UNUSED(user);
+
+	const struct remappr_rgb_sync s = {
+		.effect = effect,
+		.hue = hue,
+		.sat = sat,
+		.val = val,
+		.speed = speed,
+	};
+
+	return remappr_rgb_led_set(&s);
+}
+#endif
+
 #if defined(CONFIG_REMAPPR_OLED)
 /* SET_DISPLAY (§18): decode the raw DISPLAY_DATA body and push it cluster-wide
  * (§7 flood + self-apply). A bad slot / oversized text -> ERR_INVALID. */
@@ -524,6 +550,9 @@ void control_setup(void)
 #endif
 #if defined(CONFIG_REMAPPR_OLED)
 	remappr_control_set_display_handler(&control, kb_control_display, NULL);
+#endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	remappr_control_set_rgb_handler(&control, kb_control_rgb, NULL);
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* P1 node re-pair: let the owner forget the bonded dongle over the sealed
