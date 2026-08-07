@@ -154,9 +154,12 @@ extern const struct remappr_phy_dev_api remappr_phy_dev;
 
 /* ---- HUB / PRX role (== old dongle radio.h, renamed + grouped) ------------ */
 
-/** RX callback — runs in radio IRQ context, must only queue. (== old contract) */
+/** RX callback — runs in radio IRQ context, must only queue. (== old contract)
+ *  @p rssi is the received packet's signal strength in dBm (ESB reports it per
+ *  payload); it feeds the §5.9 node directory via remappr_hub_node_set_link.
+ *  A backend with no radio (the mock) reports 0. */
 typedef void (*remappr_phy_hub_rx_cb)(uint8_t pipe, const uint8_t *data,
-				      uint8_t len);
+				      uint8_t len, int8_t rssi);
 
 /**
  * Hub-role PHY ops. Identical contract to the dongle's former radio.h surface.
