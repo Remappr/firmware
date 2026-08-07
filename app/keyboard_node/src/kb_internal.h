@@ -162,6 +162,11 @@ const struct remappr_cluster_config *kb_cluster_config(void);
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
 		      uint16_t encoder_count, uint16_t pointer_count);
 
+/* §N4c: release the range a departed follower was PLACED in (node-bus departure
+ * observer), so swapping modules does not slowly exhaust the cluster address
+ * space. A statically mapped node is left alone — its entry is the config's. */
+void kb_cluster_release(const uint8_t *uid, uint8_t uid_len);
+
 /* §N4c mode-A per-reason RX drop counters (owned by kb_node_bus.c): NO_NODE (a
  * source absent from the cluster map) and OOB (a position past the follower's
  * rows*cols). Read by the GET_CLUSTER_DIAG source so a bench sees why a mode-A key

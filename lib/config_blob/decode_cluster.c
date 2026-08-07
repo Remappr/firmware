@@ -194,19 +194,33 @@ enum remappr_cluster_place_status remappr_cluster_place(
 		return REMAPPR_CLUSTER_PLACE_FULL;
 	}
 
-	/* Bump a cursor past this node's own key space and every claimed range;
-	 * never fill holes, so ranges stay disjoint without a re-validation pass. */
+	/* FIRST FIT from the floor up: walk the claimed ranges in address order and
+	 * take the first gap the node fits in, else the space above the highest
+	 * range. Filling gaps is what makes swapping modules sustainable — an
+	 * unplaced node (@ref remappr_cluster_unplace) leaves a hole that the next
+	 * one of its size reclaims, instead of the address space only ever growing.
+	 * The chosen range still cannot overlap a live one, so the map stays
+	 * disjoint by construction and needs no re-validation pass.
+	 *
+	 * O(n^2) over a pool of a handful of nodes, and only at join. */
 	uint32_t cursor = floor;
+	bool moved;
 
-	for (uint8_t i = 0; i < cfg->node_count; i++) {
-		const struct remappr_cluster_node *n = &cfg->nodes[i];
-		uint32_t end = (uint32_t)n->position_base +
-			       (uint32_t)n->rows * n->cols;
+	do {
+		moved = false;
+		for (uint8_t i = 0; i < cfg->node_count; i++) {
+			const struct remappr_cluster_node *n = &cfg->nodes[i];
+			uint32_t base = n->position_base;
+			uint32_t end = base + (uint32_t)n->rows * n->cols;
 
-		if (end > cursor) {
-			cursor = end;
+			/* Overlaps the candidate range [cursor, cursor+span)? Slide past
+			 * it and re-check the rest — a later entry may now collide. */
+			if (base < cursor + span && cursor < end) {
+				cursor = end;
+				moved = true;
+			}
 		}
-	}
+	} while (moved);
 
 	/* The §21 keymap-fit gate, applied to one range instead of a whole map:
 	 * every key this node forwards must land in a cell the coordinator's
@@ -232,6 +246,34 @@ enum remappr_cluster_place_status remappr_cluster_place(
 		*out_node = n;
 	}
 	return REMAPPR_CLUSTER_PLACE_OK;
+}
+
+/* pattern-check: skip the release half of remappr_cluster_place */
+bool remappr_cluster_unplace(struct remappr_cluster_config *cfg,
+			     const uint8_t *uid, uint8_t uid_len)
+{
+	if (cfg == NULL || cfg->nodes == NULL || uid == NULL || uid_len == 0U ||
+	    uid_len > REMAPPR_CLUSTER_UID_MAX) {
+		return false;
+	}
+
+	for (uint8_t i = 0; i < cfg->node_count; i++) {
+		if (cfg->nodes[i].uid_len != uid_len ||
+		    memcmp(cfg->nodes[i].uid, uid, uid_len) != 0) {
+			continue;
+		}
+		/* Compact: shift the tail down so node_count stays the live count and
+		 * the pool has no holes to skip. Order carries no meaning — placement
+		 * scans by address, not by index — so a plain shift is safe. */
+		for (uint8_t j = i; j + 1U < cfg->node_count; j++) {
+			cfg->nodes[j] = cfg->nodes[j + 1U];
+		}
+		cfg->node_count--;
+		memset(&cfg->nodes[cfg->node_count], 0,
+		       sizeof(cfg->nodes[cfg->node_count]));
+		return true;
+	}
+	return false;
 }
 
 enum remappr_cluster_validate_status remappr_cluster_validate(

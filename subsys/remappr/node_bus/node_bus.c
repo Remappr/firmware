@@ -239,6 +239,33 @@ static void nb_cluster_src_reset(void)
 	memset(nb_cluster_srcs, 0, sizeof(nb_cluster_srcs));
 }
 
+/* §N4c departure observer: a coordinator releasing a departed follower's cluster
+ * range (see remappr_node_bus_set_departed_cb). */
+static remappr_node_bus_departed_cb nb_departed_cb;
+static void *nb_departed_user;
+
+/* Forget a departed child and tell the app whose range just freed up. Called on
+ * the main side when a READY downstream port times out. A node that never
+ * advertised mode-A identity has no slot and no observer call. */
+void nb_cluster_src_forget(uint8_t src)
+{
+	if (src == 0U) {
+		return;
+	}
+	for (int i = 0; i < NB_CLUSTER_SRC_MAX; i++) {
+		struct nb_cluster_src *s = &nb_cluster_srcs[i];
+
+		if (s->src != src) {
+			continue;
+		}
+		if (nb_departed_cb != NULL && s->uid_len > 0U) {
+			nb_departed_cb(s->uid, s->uid_len, nb_departed_user);
+		}
+		memset(s, 0, sizeof(*s));
+		return;
+	}
+}
+
 void nb_cluster_src_learn(uint8_t src, const struct remappr_hello *hello)
 {
 	if (src == 0U || hello == NULL || hello->uid_len == 0U ||
@@ -1002,6 +1029,12 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 		LOG_WRN("%s: heartbeat lost — departing", p->name);
 		p->ready = false;
 		if (nb_role_is_main()) {
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+			/* §N4c: forget the departed child's identity and let the app
+			 * release the cluster range it placed that node in. Before the
+			 * join FSM resets the port, while its short-id is still ours. */
+			nb_cluster_src_forget((uint8_t)p->join_cfg.assign_short_id);
+#endif
 			nb_run_actions(p, remappr_join_detect(&p->join, false, now),
 				       now);
 		} else {
@@ -1368,6 +1401,17 @@ bool remappr_node_bus_src_geometry(uint8_t src, uint8_t *rows_out, uint8_t *cols
 	ARG_UNUSED(encoder_out);
 	ARG_UNUSED(pointer_out);
 	return false;
+#endif
+}
+
+void remappr_node_bus_set_departed_cb(remappr_node_bus_departed_cb cb, void *user)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	nb_departed_cb = cb;
+	nb_departed_user = user;
+#else
+	ARG_UNUSED(cb);
+	ARG_UNUSED(user);
 #endif
 }
 
