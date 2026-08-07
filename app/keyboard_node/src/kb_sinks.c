@@ -548,6 +548,22 @@ void adapter_route(void *user,
 #endif
 		break;
 	}
+	case REMAPPR_ACT_POINTER:
+		/* Mouse button / move / scroll bound to a key. On a follower the edge
+		 * goes upstream (a pointer action is identical under mode A and B, so
+		 * it needs no position semantics); a coordinator or standalone node
+		 * applies it to its own pointer state. */
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+		if (!remappr_node_bus_is_main()) {
+			kb_node_bus_forward_pointer(desc->u.pointer.op,
+						    desc->u.pointer.code,
+						    desc->pressed);
+			break;
+		}
+#endif
+		kb_pointer_action(desc->u.pointer.op, desc->u.pointer.code,
+				  desc->pressed, desc->u.pointer.magnitude);
+		break;
 	case REMAPPR_ACT_SYSTEM:
 		if (desc->pressed) {
 			engine_system_action(

@@ -1,0 +1,20 @@
+# Remappr §N5a failover — DEGRADE-ONLY bench build.
+#
+# Everything N5a needs in one flag, so the owed hardware run is a build command
+# rather than five -D flags:
+#
+#   west build -b nucleo_u575zi_q app/keyboard_node -S remappr-failover-degrade
+#
+# What it turns on: a follower that loses its coordinator promotes itself to
+# standalone so its local keymap keeps typing (NODE_BUS_FAILOVER, which pulls in
+# the §5 roster), plus link health, so a degraded follower plugged into a passive
+# / charging port falls through USB -> 2.4 GHz -> BLE instead of typing into a
+# host that never drains the endpoint. That pairing is the point: degrading is
+# only useful if the node then reaches a host that listens.
+#
+# Mutually exclusive with remappr-failover-election (N5b) — NODE_BUS_FAILOVER
+# depends on !NODE_BUS_ELECTION, since degrade-only and the scored election are
+# two answers to the same question.
+name: remappr-failover-degrade
+append:
+  EXTRA_CONF_FILE: remappr-failover-degrade.conf

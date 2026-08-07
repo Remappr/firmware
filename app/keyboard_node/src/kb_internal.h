@@ -123,6 +123,59 @@ struct keymap_entry {
 #define KB_NUM_LAYER_NODES 0
 #endif
 
+/* Rotary encoders this board scans (gpio-qdec nodes). Used to declare our own
+ * geometry at join and as the floor of the cluster encoder space — a follower's
+ * encoders are placed above the ones we own. */
+#define KB_QDEC_ADD_ONE(node) +1
+#define KB_NUM_ENCODERS (0 DT_FOREACH_STATUS_OKAY(gpio_qdec, KB_QDEC_ADD_ONE))
+
+/* An encoder detent reaches the run loop through kb_msgq like a key, in a code
+ * space of its own: code = REMAPPR_KB_ENCODER_BASE + cluster encoder index, with
+ * the DIRECTION in kb_event.value (enum remappr_encoder_dir). Chosen above the
+ * §N4c cluster-position space so the three ranges cannot alias. */
+#define REMAPPR_KB_ENCODER_BASE 0xC000U
+
+/* Which encoder a relative-axis input code belongs to. gpio-qdec emits one
+ * axis per node (WHEEL, then HWHEEL, …), so the axis is the local index. */
+int kb_encoder_index_for_code(uint16_t code);
+
+/* §15 TBL_MOUSE pointer settings from the active blob (owned by kb_config.c).
+ * Never NULL; an absent table reads as all-zero = keep the built-in ramp. */
+struct remappr_mouse_config;
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+const struct remappr_mouse_config *kb_mouse_config(void);
+#endif
+
+#if defined(CONFIG_REMAPPR_HID_MOUSE) && defined(CONFIG_REMAPPR_BEHAVIOR)
+/* §F pointer output (kb_pointer.c). kb_pointer_action() takes one key EDGE of a
+ * REMAPPR_ACT_POINTER binding — a button, or a held move/scroll direction;
+ * kb_pointer_tick() is called once per run-loop tick and turns a held direction
+ * into motion; kb_pointer_release_all() drops everything held (link switch /
+ * parent loss). All three run on the run-loop thread. */
+void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitude);
+void kb_pointer_tick(void);
+void kb_pointer_release_all(void);
+#else
+static inline void kb_pointer_action(uint8_t op, uint8_t code, bool pressed,
+				     uint16_t magnitude)
+{
+	(void)op;
+	(void)code;
+	(void)pressed;
+	(void)magnitude;
+}
+static inline void kb_pointer_tick(void) { }
+static inline void kb_pointer_release_all(void) { }
+#endif
+
+/* §5.2-B base-layer persistence (owned by kb_engine.c). &setbasesaved switches
+ * the base layer and calls kb_base_layer_persist() to record it; kb_base_layer_
+ * restore() applies the stored layer at boot, before the engine runs. Both are
+ * no-ops without CONFIG_SETTINGS. */
+struct remappr_engine;
+void kb_base_layer_persist(void *user, uint8_t base_layer);
+void kb_base_layer_restore(struct remappr_engine *e);
+
 /* keymap[] is owned by kb_layout.c; geometry filled at boot by layout_build().
  * code_to_position() maps a raw input code back to its engine position. */
 extern struct keymap_entry keymap[KB_NUM_POSITIONS];
@@ -318,6 +371,10 @@ void kb_coordinator_apply_remote_consumer(uint16_t usage);
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
 /* and its resolved Consumer-page usage (0 = release), upstream to the coordinator. */
 void kb_node_bus_forward_consumer(uint16_t usage);
+
+/* §F: forward one pointer-action edge (button / move / scroll) upstream, so a
+ * follower's mouse binding lands on the coordinator's host link. */
+void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed);
 /* §N5a role failover: clear the forward edge-cache (kb_node_bus.c) and the merge
  * buffer (kb_sinks.c) on a runtime role change, so a rejoined follower re-syncs
  * its upstream forwarding and a freshly-degraded node starts from a clean report. */

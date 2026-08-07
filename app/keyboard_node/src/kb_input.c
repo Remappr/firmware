@@ -24,6 +24,44 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
 K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), 8, 4);
 
+int kb_encoder_index_for_code(uint16_t code)
+{
+	/* gpio-qdec reports one relative axis per node, so the axis identifies the
+	 * encoder: WHEEL is the first, HWHEEL the second, MISC the third. An axis
+	 * this board does not use is not an encoder we can name. */
+	switch (code) {
+	case INPUT_REL_WHEEL:
+		return 0;
+	case INPUT_REL_HWHEEL:
+		return 1;
+	case INPUT_REL_MISC:
+		return 2;
+	default:
+		return -1;
+	}
+}
+
+/* Queue one detent for the run loop, which fires the keymap's encoder binding
+ * (and, on a mode-A follower, forwards it upstream). Direction rides value.
+ * Unused in a BENCH_INPUTS build, where a detent drives a synthesized key tap. */
+__maybe_unused static void kb_encoder_post(int index, bool cw, uint32_t steps)
+{
+	if (index < 0) {
+		return;
+	}
+	for (uint32_t i = 0; i < steps; i++) {
+		struct kb_event ev = {
+			.code = (uint16_t)(REMAPPR_KB_ENCODER_BASE + (unsigned int)index),
+			.value = cw ? REMAPPR_ENCODER_DIR_CW : REMAPPR_ENCODER_DIR_CCW,
+		};
+
+		if (k_msgq_put(&kb_msgq, &ev, K_NO_WAIT) != 0) {
+			LOG_WRN("Input queue full, dropping encoder detent");
+			return;
+		}
+	}
+}
+
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 
 /* ---- shared UI input service (opt-in) -----------------------------------
@@ -43,9 +81,7 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
-#if defined(BENCH_INPUTS)
 	struct remappr_ui_encoder enc = {0};
-#endif
 
 	while (true) {
 		struct remappr_ui_raw raw;
@@ -61,16 +97,16 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 			raw.code, raw.value, raw.sync);
 #endif
 
-#if defined(BENCH_INPUTS)
-		/* Encoder relative axis -> synthesized CW/CCW key taps, one
-		 * press+release per detent (pure detent decode). */
 		if (raw.type == REMAPPR_UI_EV_REL) {
 			struct remappr_ui_detents det;
-			uint16_t code;
 
 			remappr_ui_encoder_feed(&enc, raw.value, 1, &det);
-			code = (det.dir == REMAPPR_UI_CW) ? BENCH_ENC_CW_CODE
-							  : BENCH_ENC_CCW_CODE;
+#if defined(BENCH_INPUTS)
+			/* HIL bring-up: the bench overlay has no encoder table, so a
+			 * detent drives a synthesized CW/CCW key tap on a keymap
+			 * position instead of the §4a binding. */
+			uint16_t code = (det.dir == REMAPPR_UI_CW) ? BENCH_ENC_CW_CODE
+								   : BENCH_ENC_CCW_CODE;
 
 			for (uint32_t i = 0; i < det.steps; i++) {
 				struct kb_event press = {.code = code, .value = 1};
@@ -81,9 +117,15 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 					LOG_WRN("Input queue full, dropping encoder step");
 				}
 			}
+#else
+			/* §4a: a detent fires the keymap's encoder binding (TBL_ENCODER)
+			 * through the run loop — the live caller the engine's encoder
+			 * entry point never had. */
+			kb_encoder_post(kb_encoder_index_for_code(raw.code),
+					det.dir == REMAPPR_UI_CW, det.steps);
+#endif
 			continue;
 		}
-#endif
 
 		if (raw.type != REMAPPR_UI_EV_KEY) {
 			continue;
@@ -113,14 +155,14 @@ static void input_cb(struct input_event *evt, void *user_data)
 		evt->value, evt->sync);
 #endif
 
-#if defined(BENCH_INPUTS)
-	/* Bridge the encoder's relative axis onto the position engine: emit one
-	 * synthesized CW/CCW tap (press+release) per detent step so a rotation
-	 * drives a key-position behavior like any switch. */
 	if (evt->type == INPUT_EV_REL) {
+		int32_t steps = (evt->value >= 0) ? evt->value : -evt->value;
+#if defined(BENCH_INPUTS)
+		/* Bridge the encoder's relative axis onto the position engine: emit one
+		 * synthesized CW/CCW tap (press+release) per detent step so a rotation
+		 * drives a key-position behavior like any switch. */
 		uint16_t code = (evt->value >= 0) ? BENCH_ENC_CW_CODE
 						  : BENCH_ENC_CCW_CODE;
-		int32_t steps = (evt->value >= 0) ? evt->value : -evt->value;
 
 		for (int32_t i = 0; i < steps; i++) {
 			struct kb_event press = {.code = code, .value = 1};
@@ -131,9 +173,14 @@ static void input_cb(struct input_event *evt, void *user_data)
 				LOG_WRN("Input queue full, dropping encoder step");
 			}
 		}
+#else
+		/* §4a: fire the keymap's encoder binding for this detent. The driver
+		 * already reports whole steps here, so no residual to carry. */
+		kb_encoder_post(kb_encoder_index_for_code((uint16_t)evt->code),
+				evt->value >= 0, (uint32_t)steps);
+#endif
 		return;
 	}
-#endif
 
 	if (evt->type != INPUT_EV_KEY) {
 		return;

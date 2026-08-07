@@ -34,6 +34,80 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
+/* ---- §5.2-B base-layer persistence --------------------------------------
+ *
+ * &setbasesaved is "switch the base layer AND remember it". The engine applies
+ * the switch and calls a sink to record it; that sink was never registered, so
+ * the behavior was indistinguishable from a plain &setbase — the user's choice
+ * died at the next reboot. One byte in the settings store closes it, on the
+ * same backend the radio bond and control-auth bonds already use.
+ *
+ * Without CONFIG_SETTINGS (a board with no storage partition) both halves
+ * compile to no-ops and the behavior degrades exactly as it did before.
+ */
+#if defined(CONFIG_SETTINGS)
+#include <zephyr/settings/settings.h>
+
+#define KB_BASE_LAYER_KEY "remappr/kb/base_layer"
+
+static int kb_base_layer_load_cb(const char *key, size_t len,
+				 settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	uint8_t *out = param;
+
+	ARG_UNUSED(key);
+	if (len != sizeof(*out)) {
+		return -EINVAL;
+	}
+	return read_cb(cb_arg, out, sizeof(*out)) == (ssize_t)sizeof(*out) ? 0 : -EIO;
+}
+
+void kb_base_layer_persist(void *user, uint8_t base_layer)
+{
+	ARG_UNUSED(user);
+
+	int rc = settings_save_one(KB_BASE_LAYER_KEY, &base_layer,
+				   sizeof(base_layer));
+
+	if (rc != 0) {
+		LOG_WRN("Base layer %u not persisted (%d)", base_layer, rc);
+	} else {
+		LOG_INF("Base layer %u persisted", base_layer);
+	}
+}
+
+void kb_base_layer_restore(struct remappr_engine *e)
+{
+	uint8_t stored = 0xFFU;
+
+	(void)settings_subsys_init();
+	if (settings_load_subtree_direct(KB_BASE_LAYER_KEY, kb_base_layer_load_cb,
+					 &stored) != 0 ||
+	    stored == 0xFFU) {
+		return; /* nothing stored — keep the keymap's own base layer */
+	}
+	/* A stored layer outside the loaded keymap (the config shrank since) is
+	 * refused by the engine; keep the keymap default rather than a dead base. */
+	if (!remappr_engine_set_base_layer(e, stored)) {
+		LOG_WRN("Stored base layer %u is outside this keymap; ignoring",
+			stored);
+		return;
+	}
+	LOG_INF("Base layer %u restored", stored);
+}
+#else
+void kb_base_layer_persist(void *user, uint8_t base_layer)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(base_layer);
+}
+
+void kb_base_layer_restore(struct remappr_engine *e)
+{
+	ARG_UNUSED(e);
+}
+#endif /* CONFIG_SETTINGS */
+
 /* Composite actions (keymap-dsl §5.5): &multitap_/&modswap_ fill the engine
  * subs[] pool, &macro_ fills macros[]/macro_steps[]. Counts + pool caps are
  * computed exactly from the DT (+1 keeps an array non-zero-length when its
@@ -433,6 +507,15 @@ void engine_setup(void)
 #else
 	engine_register_sinks();
 #endif
+
+	/* §5.2-B base-layer persistence. Registered on BOTH paths: the personality
+	 * adapter replaces the discrete ACTION sinks, and this is not one of them —
+	 * &setbasesaved is a layer operation the engine applies itself, and this sink
+	 * only records the result. Without it the behavior silently degrades to a
+	 * plain &setbase: the layer switches and the choice is gone on the next boot.
+	 * Restore runs before this, so the stored layer is the engine's start state. */
+	kb_base_layer_restore(&engine);
+	remappr_engine_set_base_persist_cb(&engine, kb_base_layer_persist, NULL);
 
 	/* Register the compiled-in USB/BLE/radio transports with the host-link
 	 * arbiter (engine_report / remappr_host_link_consumer drive it). A no-op on
