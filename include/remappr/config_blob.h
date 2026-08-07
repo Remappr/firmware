@@ -569,6 +569,50 @@ enum remappr_cluster_validate_status remappr_cluster_validate(
 	const struct remappr_cluster_config *cfg,
 	uint16_t num_positions, uint8_t *bad_node_out);
 
+/* pattern-check: skip pure allocator declared beside find/resolve/validate */
+/**
+ * Outcome of PLACING a node in the cluster address space from the geometry it
+ * declared about itself at join (§N4c self-describing join). Placement is what
+ * lets a coordinator admit a follower no static TBL_CLUSTER entry mentions.
+ */
+enum remappr_cluster_place_status {
+	REMAPPR_CLUSTER_PLACE_OK = 0,      /**< a new range was assigned */
+	REMAPPR_CLUSTER_PLACE_PRESENT,     /**< this UID already holds a range */
+	REMAPPR_CLUSTER_PLACE_EINVAL,      /**< bad UID, or a zero-key geometry */
+	REMAPPR_CLUSTER_PLACE_FULL,        /**< the node pool has no free entry */
+	REMAPPR_CLUSTER_PLACE_NO_SPACE,    /**< the range would not fit num_positions */
+};
+
+/**
+ * Place a node declaring a @p rows x @p cols key space into @p cfg, appending it
+ * to the caller pool @p cfg->nodes (capacity @p nodes_cap) and assigning it a
+ * position base.
+ *
+ * The base is a CURSOR bumped past everything already claimed: the maximum of
+ * @p floor — the coordinator's own key space, which occupies the bottom of the
+ * cluster keymap — and the end of every existing node's range. Bumping rather
+ * than filling holes keeps ranges disjoint by construction, so a placement needs
+ * no @ref remappr_cluster_validate pass against its peers; the keymap-fit half of
+ * that gate is applied here instead, against @p num_positions.
+ *
+ * Idempotent per UID: a node already in @p cfg (a re-join) keeps the range it
+ * holds and is reported as PRESENT, never given a second one.
+ *
+ * Encoder and pointer bases are left 0 — those address spaces are not placed
+ * until the mouse/encoder forward path lands.
+ *
+ * @p out_node (optional; may be NULL) receives the placed — or already-present —
+ * node on OK / PRESENT.
+ *
+ * @return REMAPPR_CLUSTER_PLACE_OK / PRESENT, or EINVAL / FULL / NO_SPACE (all of
+ * which leave @p cfg untouched; the caller then keeps the node out of mode A).
+ */
+enum remappr_cluster_place_status remappr_cluster_place(
+	struct remappr_cluster_config *cfg, uint8_t nodes_cap,
+	const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
+	uint16_t num_positions, uint16_t floor,
+	const struct remappr_cluster_node **out_node);
+
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 
 /*

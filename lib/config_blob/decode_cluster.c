@@ -166,6 +166,74 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve(
 		remappr_cluster_find(cfg, uid, uid_len), local_pos, abs_pos_out);
 }
 
+/* pattern-check: skip pure allocator beside find/resolve/validate */
+enum remappr_cluster_place_status remappr_cluster_place(
+	struct remappr_cluster_config *cfg, uint8_t nodes_cap,
+	const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
+	uint16_t num_positions, uint16_t floor,
+	const struct remappr_cluster_node **out_node)
+{
+	uint32_t span = (uint32_t)rows * cols;
+
+	if (cfg == NULL || cfg->nodes == NULL || uid == NULL || uid_len == 0U ||
+	    uid_len > REMAPPR_CLUSTER_UID_MAX || span == 0U) {
+		/* Nothing to key on, nowhere to put it, or a node with no keys —
+		 * a declaration this coarse cannot address anything. */
+		return REMAPPR_CLUSTER_PLACE_EINVAL;
+	}
+
+	const struct remappr_cluster_node *found = remappr_cluster_find(cfg, uid, uid_len);
+
+	if (found != NULL) {
+		if (out_node != NULL) {
+			*out_node = found;
+		}
+		return REMAPPR_CLUSTER_PLACE_PRESENT; /* a re-join keeps its range */
+	}
+	if (cfg->node_count >= nodes_cap) {
+		return REMAPPR_CLUSTER_PLACE_FULL;
+	}
+
+	/* Bump a cursor past this node's own key space and every claimed range;
+	 * never fill holes, so ranges stay disjoint without a re-validation pass. */
+	uint32_t cursor = floor;
+
+	for (uint8_t i = 0; i < cfg->node_count; i++) {
+		const struct remappr_cluster_node *n = &cfg->nodes[i];
+		uint32_t end = (uint32_t)n->position_base +
+			       (uint32_t)n->rows * n->cols;
+
+		if (end > cursor) {
+			cursor = end;
+		}
+	}
+
+	/* The §21 keymap-fit gate, applied to one range instead of a whole map:
+	 * every key this node forwards must land in a cell the coordinator's
+	 * cluster keymap actually has. (u16-bounded too — cursor + span is widened
+	 * above, and num_positions is itself a u16, so a fit implies no wrap.) */
+	if (cursor + span > num_positions) {
+		return REMAPPR_CLUSTER_PLACE_NO_SPACE;
+	}
+
+	struct remappr_cluster_node *n = &cfg->nodes[cfg->node_count];
+
+	memset(n, 0, sizeof(*n));
+	n->uid_len       = uid_len;
+	memcpy(n->uid, uid, uid_len);
+	n->position_base = (uint16_t)cursor;
+	n->rows          = rows;
+	n->cols          = cols;
+	/* encoder_base / pointer_base stay 0: those address spaces are not placed
+	 * until the mouse/encoder forward path lands. */
+
+	cfg->node_count++;
+	if (out_node != NULL) {
+		*out_node = n;
+	}
+	return REMAPPR_CLUSTER_PLACE_OK;
+}
+
 enum remappr_cluster_validate_status remappr_cluster_validate(
 	const struct remappr_cluster_config *cfg,
 	uint16_t num_positions, uint8_t *bad_node_out)
