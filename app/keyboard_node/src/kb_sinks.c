@@ -389,15 +389,6 @@ static void engine_consumer_action(void *user, uint16_t usage)
 	(void)remappr_hid_consumer(usage);
 }
 
-/* REMAPPR_BH_SYS_CTRL: forward the GD System Control usage (0 on release) to the
- * USB system-control interface. Returns -ENODEV on a board with no such
- * interface, where the power/sleep/wake key is simply a no-op. */
-static void engine_sysctrl_action(void *user, uint16_t usage)
-{
-	ARG_UNUSED(user);
-	(void)remappr_hid_sysctrl(usage);
-}
-
 void engine_register_sinks(void)
 {
 	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
@@ -405,7 +396,6 @@ void engine_register_sinks(void)
 	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
 	remappr_engine_set_peripheral_cb(&engine, engine_peripheral_action, NULL);
 	remappr_engine_set_consumer_cb(&engine, engine_consumer_action, NULL);
-	remappr_engine_set_sysctrl_cb(&engine, engine_sysctrl_action, NULL);
 #if defined(CONFIG_REMAPPR_BLE)
 	remappr_engine_set_output_cb(&engine, engine_output_action, NULL);
 #endif
@@ -414,6 +404,27 @@ void engine_register_sinks(void)
 #endif
 }
 #endif /* !CONFIG_REMAPPR_PERSONALITY_ADAPTER */
+
+/* REMAPPR_BH_SYS_CTRL: route the GD System Control usage (0 on release) out the
+ * one active host link, exactly as a media key is routed — the arbiter picks the
+ * transport and releases a held usage when the link changes, so a power key
+ * cannot fire on a host the node is no longer typing to. A transport with no
+ * system-control leg leaves the sink NULL and the key is a no-op there.
+ *
+ * Registered on BOTH sink paths (see kb_register_sysctrl_sink): the §F action
+ * model has no system-control action kind — the kinds are wire-frozen and
+ * appending one is a spec change — so this stays a direct engine callback rather
+ * than going through the personality adapter's resolver. */
+static void engine_sysctrl_action(void *user, uint16_t usage)
+{
+	ARG_UNUSED(user);
+	remappr_host_link_sysctrl(usage);
+}
+
+void kb_register_sysctrl_sink(void)
+{
+	remappr_engine_set_sysctrl_cb(&engine, engine_sysctrl_action, NULL);
+}
 
 /*
  * Host-link arbitration now lives in the reusable arbiter subsystem
