@@ -381,6 +381,10 @@ void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed);
 void kb_node_bus_reset_forward(void);
 void kb_coordinator_reset_remote(void);
 #endif
+/* Register the GD System Control sink. Called on BOTH sink paths: the §F action
+ * model has no system-control kind, so the personality adapter does not cover
+ * this behavior and would otherwise leave power/sleep/wake keys inert. */
+void kb_register_sysctrl_sink(void);
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 void engine_register_sinks(void);
 #endif
