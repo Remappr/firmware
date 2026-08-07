@@ -147,6 +147,21 @@ int code_to_position(uint16_t code);
 struct remappr_cluster_config; /* fwd-decl: consumers pull <remappr/config_blob.h> */
 const struct remappr_cluster_config *kb_cluster_config(void);
 
+/* §N4c self-describing join: PLACE a follower the static map never mentioned. Given
+ * what the follower declared about itself in its HELLO (its UID and the matrix it
+ * scans), assign it a range in this node's cluster address space — after this
+ * node's own key space and after every range already claimed — and activate the
+ * map. Idempotent per UID (a re-join keeps the range it already holds), so the
+ * coordinator needs no per-follower config: plug a node in and its keys resolve.
+ *
+ * @return true when the follower holds a range afterwards; false when it declares
+ * no key space, when the cluster table is full, or when the range would not fit
+ * the loaded cluster keymap (§21) — the caller then retracts mode A so the
+ * follower self-resolves to HID rather than forwarding positions that cannot land.
+ */
+bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
+		      uint16_t encoder_count, uint16_t pointer_count);
+
 /* §N4c mode-A per-reason RX drop counters (owned by kb_node_bus.c): NO_NODE (a
  * source absent from the cluster map) and OOB (a position past the follower's
  * rows*cols). Read by the GET_CLUSTER_DIAG source so a bench sees why a mode-A key
