@@ -507,6 +507,11 @@ void engine_setup(void)
 #else
 	engine_register_sinks();
 #endif
+	/* Registered on BOTH paths for the same reason as the base-layer sink below:
+	 * system control is not one of the discrete ACTION sinks the adapter
+	 * replaces (there is no system-control action kind), so without this a
+	 * &syscontrol key is silently inert on an adapter build. */
+	kb_register_sysctrl_sink();
 
 	/* §5.2-B base-layer persistence. Registered on BOTH paths: the personality
 	 * adapter replaces the discrete ACTION sinks, and this is not one of them —
