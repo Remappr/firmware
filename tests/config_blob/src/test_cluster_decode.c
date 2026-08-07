@@ -483,9 +483,10 @@ ZTEST(cluster_decode, test_place_into_empty_map)
 		      REMAPPR_CLUSTER_VALIDATE_OK);
 }
 
-/* A placement lands past STATIC entries too, whatever order they were authored
- * in — the cursor is the max end, not the last entry's end. */
-ZTEST(cluster_decode, test_place_after_static_entries)
+/* A placement fits itself AROUND static entries, whatever order they were
+ * authored in: a small node takes the gap below them, a node too big for every
+ * gap clears the highest range. Authored order must not matter. */
+ZTEST(cluster_decode, test_place_around_static_entries)
 {
 	struct bb b;
 	struct remappr_cluster_config cfg;
@@ -502,8 +503,19 @@ ZTEST(cluster_decode, test_place_after_static_entries)
 						    ARRAY_SIZE(node_pool), &cfg),
 		      REMAPPR_CONFIG_OK);
 
+	/* 5 cells fit the [0,20) gap below both static entries. */
 	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_c, 4,
 					    1, 5, 200, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_equal(n->position_base, 0, "takes the gap below the static entries");
+
+	/* 70 cells fit no gap — [5,20) is 15 and [36,100) is 64 — so they clear the
+	 * top entry at 100+4, proving the scan considers the max end, not the last
+	 * index (uid_a was authored first, yet sits highest). */
+	uint8_t uid_d[3] = {0xAB, 0xCD, 0xEF};
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_d,
+					    sizeof(uid_d), 7, 10, 200, 0, &n),
 		      REMAPPR_CLUSTER_PLACE_OK);
 	zassert_equal(n->position_base, 104, "must clear the highest range (100+4)");
 	zassert_equal(remappr_cluster_validate(&cfg, 200, NULL),
@@ -593,4 +605,78 @@ ZTEST(cluster_decode, test_place_rejects_bad_declarations)
 	zassert_equal(remappr_cluster_place(&no_pool, 8, uid_a, 4, 4, 6, 100, 0, NULL),
 		      REMAPPR_CLUSTER_PLACE_EINVAL, "no pool to append to");
 	zassert_equal(cfg.node_count, 0);
+}
+
+/* A released range is RECLAIMED by the next node that fits it — the point of
+ * first-fit. Without reuse a coordinator that outlives a few module swaps runs
+ * out of address space even though most of it is idle. */
+ZTEST(cluster_decode, test_unplace_frees_range_for_reuse)
+{
+	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};
+	const struct remappr_cluster_node *n = NULL;
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_a, 4,
+					    2, 5, 100, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_equal(n->position_base, 0);
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_b, 6,
+					    2, 5, 100, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_equal(n->position_base, 10);
+
+	/* Unplug the FIRST one: its [0,10) range must come back. */
+	zassert_true(remappr_cluster_unplace(&cfg, uid_a, 4));
+	zassert_equal(cfg.node_count, 1, "released node is gone from the map");
+	zassert_is_null(remappr_cluster_find(&cfg, uid_a, 4), "and unfindable");
+	zassert_not_null(remappr_cluster_find(&cfg, uid_b, 6), "peer survives");
+	zassert_equal(remappr_cluster_find(&cfg, uid_b, 6)->position_base, 10,
+		      "a surviving node keeps its range");
+
+	/* A same-size replacement lands in the hole rather than above everything. */
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_c, 4,
+					    2, 5, 100, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_equal(n->position_base, 0, "reclaims the freed range");
+	zassert_equal(remappr_cluster_validate(&cfg, 100, NULL),
+		      REMAPPR_CLUSTER_VALIDATE_OK);
+}
+
+/* A node too big for the hole skips past the live range instead of overlapping. */
+ZTEST(cluster_decode, test_place_skips_hole_that_is_too_small)
+{
+	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};
+	const struct remappr_cluster_node *n = NULL;
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_a, 4,
+					    1, 4, 100, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);            /* [0,4)   */
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_b, 6,
+					    1, 6, 100, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);            /* [4,10)  */
+	zassert_true(remappr_cluster_unplace(&cfg, uid_a, 4)); /* frees [0,4) */
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_c, 4,
+					    1, 8, 100, 0, &n),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_equal(n->position_base, 10, "8 cells cannot fit the 4-cell hole");
+	zassert_equal(remappr_cluster_validate(&cfg, 100, NULL),
+		      REMAPPR_CLUSTER_VALIDATE_OK);
+}
+
+/* Releasing something that was never placed is a no-op, not a corruption. */
+ZTEST(cluster_decode, test_unplace_unknown_is_noop)
+{
+	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};
+	struct remappr_cluster_config no_pool = {.node_count = 0, .nodes = NULL};
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_a, 4,
+					    2, 2, 100, 0, NULL),
+		      REMAPPR_CLUSTER_PLACE_OK);
+
+	zassert_false(remappr_cluster_unplace(&cfg, uid_b, 6), "unknown uid");
+	zassert_false(remappr_cluster_unplace(&cfg, uid_a, 3), "wrong uid length");
+	zassert_false(remappr_cluster_unplace(&cfg, NULL, 4), "null uid");
+	zassert_false(remappr_cluster_unplace(&no_pool, uid_a, 4), "no pool");
+	zassert_equal(cfg.node_count, 1, "map untouched");
+	zassert_not_null(remappr_cluster_find(&cfg, uid_a, 4));
 }

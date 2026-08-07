@@ -310,10 +310,15 @@ static bool cfg_cluster_active;
  * keymap the static entries were validated against. */
 static uint16_t cfg_cluster_positions;
 
+/* How many of the pool's entries came from the blob. Placements append after
+ * them and only placements are ever released, so this prefix is the config's. */
+static uint8_t cfg_cluster_static_count;
+
 static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positions)
 {
 	cfg_cluster_active = false;
 	cfg_cluster_positions = num_positions;
+	cfg_cluster_static_count = 0U;
 
 	int rc = remappr_config_decode_cluster(buf, len, cfg_cluster_nodes,
 					       ARRAY_SIZE(cfg_cluster_nodes),
@@ -356,6 +361,7 @@ static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positi
 	}
 
 	cfg_cluster_active = true;
+	cfg_cluster_static_count = cfg_cluster.node_count;
 	LOG_INF("Cluster map active (§N4c mode-A): %u node(s), %u positions",
 		cfg_cluster.node_count, num_positions);
 }
@@ -399,6 +405,28 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 		return false;
 	default:
 		return false; /* nothing to place, or a UID we cannot key on */
+	}
+}
+
+void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
+{
+	/* A follower we PLACED has gone for good: hand its range back so the next
+	 * module to arrive can claim it. A statically mapped node is left alone —
+	 * its entry belongs to the config, which re-decodes it on the next load, and
+	 * dropping it here would silently edit the user's map.
+	 *
+	 * The blob's entries occupy the front of the pool (the decode fills it) and
+	 * placements only ever append, so an index below the static count is the
+	 * config's; releases never disturb that prefix. */
+	const struct remappr_cluster_node *n =
+		remappr_cluster_find(&cfg_cluster, uid, uid_len);
+
+	if (n == NULL || (size_t)(n - cfg_cluster_nodes) < cfg_cluster_static_count) {
+		return;
+	}
+	if (remappr_cluster_unplace(&cfg_cluster, uid, uid_len)) {
+		LOG_INF("Released departed follower's cluster range (%u node(s) left)",
+			cfg_cluster.node_count);
 	}
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
@@ -563,6 +591,12 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 	ARG_UNUSED(encoder_count);
 	ARG_UNUSED(pointer_count);
 	return false; /* nothing to place into */
+}
+
+void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
+{
+	ARG_UNUSED(uid);
+	ARG_UNUSED(uid_len);
 }
 #endif
 

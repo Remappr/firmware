@@ -588,11 +588,14 @@ enum remappr_cluster_place_status {
  * to the caller pool @p cfg->nodes (capacity @p nodes_cap) and assigning it a
  * position base.
  *
- * The base is a CURSOR bumped past everything already claimed: the maximum of
- * @p floor — the coordinator's own key space, which occupies the bottom of the
- * cluster keymap — and the end of every existing node's range. Bumping rather
- * than filling holes keeps ranges disjoint by construction, so a placement needs
- * no @ref remappr_cluster_validate pass against its peers; the keymap-fit half of
+ * The base is FIRST FIT from @p floor — the coordinator's own key space, which
+ * occupies the bottom of the cluster keymap — upward: the first gap between
+ * claimed ranges the node fits in, else the space above the highest range.
+ * Filling gaps is what makes swapping modules sustainable: a range released by
+ * @ref remappr_cluster_unplace is reclaimed by the next node of its size instead
+ * of the address space only ever growing. The chosen range never overlaps a live
+ * one, so the map stays disjoint by construction and a placement needs no
+ * @ref remappr_cluster_validate pass against its peers; the keymap-fit half of
  * that gate is applied here instead, against @p num_positions.
  *
  * Idempotent per UID: a node already in @p cfg (a re-join) keeps the range it
@@ -612,6 +615,24 @@ enum remappr_cluster_place_status remappr_cluster_place(
 	const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
 	uint16_t num_positions, uint16_t floor,
 	const struct remappr_cluster_node **out_node);
+/* pattern-check: skip release half of the existing place() allocator pair */
+
+/**
+ * Release the range held by the node with hardware UID (@p uid, @p uid_len),
+ * removing it from @p cfg and compacting the pool — the complement of @ref
+ * remappr_cluster_place. Called when a placed follower departs for good (a module
+ * unplugged from a modular board), so its address space returns to the pool for
+ * the next node to claim; without it a coordinator that outlives several module
+ * swaps eventually has nowhere left to place anyone.
+ *
+ * Only nodes PLACED at runtime should be released — a statically mapped node's
+ * entry is the config's, not the join's, and re-appears on the next config load
+ * regardless.
+ *
+ * @return true if a node was released, false if no entry matched.
+ */
+bool remappr_cluster_unplace(struct remappr_cluster_config *cfg,
+			     const uint8_t *uid, uint8_t uid_len);
 
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 
