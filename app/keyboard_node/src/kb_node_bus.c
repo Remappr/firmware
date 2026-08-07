@@ -112,6 +112,22 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 	enum remappr_cluster_resolve_status st = remappr_cluster_resolve_node(
 		remappr_cluster_find(cc, uid, uid_len), ev->input_id, &abs_pos);
 
+	if (st == REMAPPR_CLUSTER_RESOLVE_NO_NODE) {
+		/* §N4c self-describing join: the map does not mention this follower, but
+		 * the follower described itself at join. Place it now — a hot-plugged
+		 * node earns a cluster range from what it declared, with no coordinator
+		 * config — and resolve again against the map it is now in. */
+		uint8_t rows = 0, cols = 0;
+		uint16_t enc = 0, ptr = 0;
+
+		if (remappr_node_bus_src_geometry(ev->src, &rows, &cols, &enc, &ptr) &&
+		    kb_cluster_place(uid, uid_len, rows, cols, enc, ptr)) {
+			st = remappr_cluster_resolve_node(
+				remappr_cluster_find(kb_cluster_config(), uid, uid_len),
+				ev->input_id, &abs_pos);
+		}
+	}
+
 	if (st != REMAPPR_CLUSTER_RESOLVE_OK) {
 		/* §5.2 drop: source absent from the map (NO_NODE) or a position past its
 		 * declared rows*cols (OOB). Count per reason (surfaced via GET_CLUSTER_DIAG)
@@ -308,6 +324,25 @@ int kb_node_bus_start(void)
 	 * own settled report upstream (follower) is decided per-report at runtime in
 	 * engine_report(). A leaf follower simply never receives remote input. */
 	remappr_node_bus_set_input_sink(kb_on_remote_input, NULL);
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c self-describing join: tell peers how much key space this node owns, so
+	 * a coordinator can place it without a per-follower entry. Mode-A forwards a
+	 * flat engine POSITION (not a row/col pair), so what matters is the span: the
+	 * factors below cover exactly KB_NUM_POSITIONS for any board up to 255
+	 * positions, and round up past that (rows/cols are u8) — an over-declared span
+	 * only reserves a few spare cluster cells, and the engine still bounds-checks
+	 * every resolved position against its keymap. */
+	{
+		const uint8_t cols = (uint8_t)(KB_NUM_POSITIONS < 255 ? KB_NUM_POSITIONS
+								      : 255);
+		const uint8_t rows = (uint8_t)DIV_ROUND_UP(KB_NUM_POSITIONS,
+							   cols > 0 ? cols : 1);
+
+		(void)remappr_node_bus_set_geometry(rows, cols, 0, 0);
+	}
+#endif
+
 	LOG_INF("node_bus: runtime-role HID glue armed (role=%s)",
 		remappr_node_bus_is_main() ? "coordinator" : "follower");
 	return 0;
