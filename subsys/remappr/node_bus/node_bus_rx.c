@@ -220,7 +220,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				if (remote.caps & REMAPPR_NODE_CAP_POSITION) {
 					nb_cluster_src_learn(
 						(uint8_t)p->join_cfg.assign_short_id,
-						remote.uid, remote.uid_len);
+						&remote);
 				}
 #endif
 				nb_run_actions(p, remappr_join_hello(&p->join,
