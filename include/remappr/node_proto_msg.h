@@ -82,6 +82,12 @@ enum remappr_pkt_type {
 	 *  a peer without the capability never emits or receives these. */
 	REMAPPR_PKT_BAUD_SWITCH_REQ     = 0x20,
 	REMAPPR_PKT_BAUD_SWITCH_ACK     = 0x21,
+	/** §12/§N4c: a relay re-stating a descendant's HELLO upstream, tagged with
+	 *  the short-id the main granted it (see struct remappr_node_desc). Sent
+	 *  once per relayed join, so the main can identify a node whose own HELLO
+	 *  never reached it. Additive: firmware that does not know the type applies
+	 *  the generic §11 forwarding verdict, exactly as for any other packet. */
+	REMAPPR_PKT_NODE_DESCRIPTOR     = 0x22,
 };
 
 /** INPUT_EVENT kind — the 4-bit type field packed into record byte 0. Distinct
@@ -381,6 +387,31 @@ int remappr_hello_encode(const struct remappr_hello *hello,
 /** Deserialize a HELLO payload (@p in, @p len) into @p hello. */
 int remappr_hello_decode(const uint8_t *in, size_t len,
 			 struct remappr_hello *hello);
+
+/**
+ * §12/§N4c NODE_DESCRIPTOR — a relay re-stating a descendant's identity upstream,
+ * tagged with the short-id the main granted it. A relayed node's HELLO stops at
+ * its parent, so without this the main knows the short-id it minted but not WHOSE
+ * it is, and a mode-A event from beyond one hop cannot be mapped to a cluster
+ * node. Carried as the payload of a CONTROL frame of type
+ * REMAPPR_PKT_NODE_DESCRIPTOR: a u16 short-id followed verbatim by the child's
+ * HELLO payload (identity + the §N4c geometry tail, unmodified).
+ */
+struct remappr_node_desc {
+	uint16_t short_id;          /**< the id the main granted this node */
+	struct remappr_hello hello; /**< the node's own HELLO, as its parent saw it */
+};
+
+/** Smallest NODE_DESCRIPTOR payload: the short-id plus a UID-less HELLO. */
+#define REMAPPR_NODE_DESC_WIRE_MIN (2U + REMAPPR_HELLO_WIRE_MIN)
+
+/** Serialize @p d into @p out. @return payload length or negative err. */
+int remappr_node_desc_encode(const struct remappr_node_desc *d, uint8_t *out,
+			     size_t out_cap);
+
+/** Deserialize a NODE_DESCRIPTOR payload (@p in, @p len) into @p d. */
+int remappr_node_desc_decode(const uint8_t *in, size_t len,
+			     struct remappr_node_desc *d);
 
 /**
  * Negotiate the highest wire version common to a local [min,max] and a remote
