@@ -569,6 +569,71 @@ enum remappr_cluster_validate_status remappr_cluster_validate(
 	const struct remappr_cluster_config *cfg,
 	uint16_t num_positions, uint8_t *bad_node_out);
 
+/* pattern-check: skip pure allocator declared beside find/resolve/validate */
+/**
+ * Outcome of PLACING a node in the cluster address space from the geometry it
+ * declared about itself at join (§N4c self-describing join). Placement is what
+ * lets a coordinator admit a follower no static TBL_CLUSTER entry mentions.
+ */
+enum remappr_cluster_place_status {
+	REMAPPR_CLUSTER_PLACE_OK = 0,      /**< a new range was assigned */
+	REMAPPR_CLUSTER_PLACE_PRESENT,     /**< this UID already holds a range */
+	REMAPPR_CLUSTER_PLACE_EINVAL,      /**< bad UID, or a zero-key geometry */
+	REMAPPR_CLUSTER_PLACE_FULL,        /**< the node pool has no free entry */
+	REMAPPR_CLUSTER_PLACE_NO_SPACE,    /**< the range would not fit num_positions */
+};
+
+/**
+ * Place a node declaring a @p rows x @p cols key space into @p cfg, appending it
+ * to the caller pool @p cfg->nodes (capacity @p nodes_cap) and assigning it a
+ * position base.
+ *
+ * The base is FIRST FIT from @p floor — the coordinator's own key space, which
+ * occupies the bottom of the cluster keymap — upward: the first gap between
+ * claimed ranges the node fits in, else the space above the highest range.
+ * Filling gaps is what makes swapping modules sustainable: a range released by
+ * @ref remappr_cluster_unplace is reclaimed by the next node of its size instead
+ * of the address space only ever growing. The chosen range never overlaps a live
+ * one, so the map stays disjoint by construction and a placement needs no
+ * @ref remappr_cluster_validate pass against its peers; the keymap-fit half of
+ * that gate is applied here instead, against @p num_positions.
+ *
+ * Idempotent per UID: a node already in @p cfg (a re-join) keeps the range it
+ * holds and is reported as PRESENT, never given a second one.
+ *
+ * Encoder and pointer bases are left 0 — those address spaces are not placed
+ * until the mouse/encoder forward path lands.
+ *
+ * @p out_node (optional; may be NULL) receives the placed — or already-present —
+ * node on OK / PRESENT.
+ *
+ * @return REMAPPR_CLUSTER_PLACE_OK / PRESENT, or EINVAL / FULL / NO_SPACE (all of
+ * which leave @p cfg untouched; the caller then keeps the node out of mode A).
+ */
+enum remappr_cluster_place_status remappr_cluster_place(
+	struct remappr_cluster_config *cfg, uint8_t nodes_cap,
+	const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
+	uint16_t num_positions, uint16_t floor,
+	const struct remappr_cluster_node **out_node);
+/* pattern-check: skip release half of the existing place() allocator pair */
+
+/**
+ * Release the range held by the node with hardware UID (@p uid, @p uid_len),
+ * removing it from @p cfg and compacting the pool — the complement of @ref
+ * remappr_cluster_place. Called when a placed follower departs for good (a module
+ * unplugged from a modular board), so its address space returns to the pool for
+ * the next node to claim; without it a coordinator that outlives several module
+ * swaps eventually has nowhere left to place anyone.
+ *
+ * Only nodes PLACED at runtime should be released — a statically mapped node's
+ * entry is the config's, not the join's, and re-appears on the next config load
+ * regardless.
+ *
+ * @return true if a node was released, false if no entry matched.
+ */
+bool remappr_cluster_unplace(struct remappr_cluster_config *cfg,
+			     const uint8_t *uid, uint8_t uid_len);
+
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 
 /*

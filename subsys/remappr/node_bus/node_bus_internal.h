@@ -182,6 +182,9 @@ uint16_t nb_alloc_short_id(void);
  * resolve path (remappr_node_bus_src_uid / _src_geometry) can map ev->src back to
  * its cluster node. Called from the main-side HELLO grant (node_bus_rx.c). */
 void nb_cluster_src_learn(uint8_t src, const struct remappr_hello *hello);
+/* §N4c: drop a departed child's identity and notify the departure observer, so a
+ * coordinator can release the cluster range it placed that node in. */
+void nb_cluster_src_forget(uint8_t src);
 #endif
 void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
 void nb_dispatch_control(const struct remappr_ctrl_header *h,
