@@ -139,6 +139,13 @@ struct keymap_entry {
  * axis per node (WHEEL, then HWHEEL, …), so the axis is the local index. */
 int kb_encoder_index_for_code(uint16_t code);
 
+/* §15 TBL_MOUSE pointer settings from the active blob (owned by kb_config.c).
+ * Never NULL; an absent table reads as all-zero = keep the built-in ramp. */
+struct remappr_mouse_config;
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+const struct remappr_mouse_config *kb_mouse_config(void);
+#endif
+
 #if defined(CONFIG_REMAPPR_HID_MOUSE) && defined(CONFIG_REMAPPR_BEHAVIOR)
 /* §F pointer output (kb_pointer.c). kb_pointer_action() takes one key EDGE of a
  * REMAPPR_ACT_POINTER binding — a button, or a held move/scroll direction;
