@@ -46,8 +46,10 @@ static const uint8_t NB_ELECT_MAC_LABEL[] = "remappr-elect-mac-v1";
 #define NB_ELECT_MAC_LABEL_LEN (sizeof(NB_ELECT_MAC_LABEL) - 1U)
 
 /* Compute the truncated HMAC tag over (label ‖ type ‖ body) with the cluster PSK.
- * @return 0 on success, -ENOKEY if no PSK is provisioned, -EINVAL for an over-long
- * body, -EIO on a crypto failure. */
+ * @return 0 on success, -EACCES if no PSK is provisioned, -EINVAL for an
+ * over-long body, -EIO on a crypto failure. (ENOKEY would read better, but it is
+ * a GNU extension the ARM toolchain's newlib does not define — this file only
+ * ever built on native_sim's glibc before.) */
 static int nb_elect_mac_compute(uint8_t type, const uint8_t *body, uint16_t body_len,
 				uint8_t out[REMAPPR_ELECT_MAC_LEN])
 {
@@ -59,7 +61,7 @@ static int nb_elect_mac_compute(uint8_t type, const uint8_t *body, uint16_t body
 		return -EINVAL;
 	}
 	if (!nb_cluster_psk_get(&psk)) {
-		return -ENOKEY;
+		return -EACCES;
 	}
 
 	/* PSA import needs the crypto subsystem up; idempotent, cheap after first. */

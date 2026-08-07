@@ -178,6 +178,54 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A encoder: map a follower's local encoder index into the cluster
+ * encoder space and queue the detent for the run loop, which fires this node's
+ * encoder table. Mirrors kb_coordinator_apply_mode_a for keys — same source
+ * lookup, same marshalling through kb_msgq (the RX sink runs on the node_bus
+ * thread, the engine on the run-loop thread).
+ *
+ * @return true when the event was handled as mode A (including a drop). */
+static bool kb_coordinator_apply_mode_a_encoder(const struct remappr_input_event *ev)
+{
+	const struct remappr_cluster_config *cc = kb_cluster_config();
+	uint8_t uid[REMAPPR_CLUSTER_UID_MAX];
+	uint8_t uid_len = 0U;
+
+	if (cc == NULL || !remappr_node_bus_src_uid(ev->src, uid, &uid_len)) {
+		return false; /* no cluster map, or a mode-B / unknown source */
+	}
+
+	uint16_t abs_index = 0U;
+
+	if (remappr_cluster_resolve_encoder(remappr_cluster_find(cc, uid, uid_len),
+					    ev->input_id, &abs_index) !=
+	    REMAPPR_CLUSTER_RESOLVE_OK ||
+	    abs_index > UINT8_MAX) {
+		/* An unplaced source, or an index outside the engine's u8 encoder
+		 * space. Counted with the key drops — same cause, same diagnostic. */
+		kb_modea_drop_no_node++;
+		LOG_DBG("mode-A encoder drop: src %u local-index %u", ev->src,
+			ev->input_id);
+		return true;
+	}
+
+	struct kb_event kev = {
+		.code = (uint16_t)(REMAPPR_KB_ENCODER_BASE + abs_index),
+		.value = ev->pressed ? REMAPPR_ENCODER_DIR_CW : REMAPPR_ENCODER_DIR_CCW,
+		.time_us = kb_modea_capture_us(ev->timestamp),
+	};
+
+	if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {
+		LOG_WRN("mode-A: input queue full, dropping encoder %u", abs_index);
+	} else {
+		LOG_DBG("mode-A: src %u encoder %u -> cluster encoder %u %s", ev->src,
+			ev->input_id, abs_index, ev->pressed ? "CW" : "CCW");
+	}
+	return true;
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+
 static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 {
 	ARG_UNUSED(user);
@@ -202,8 +250,32 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 		LOG_INF("remote consumer usage 0x%04x %s (node %u)", ev->input_id,
 			ev->pressed ? "down" : "up", ev->src);
 		break;
+	case REMAPPR_INPUT_ENCODER:
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* mode-A source: input_id is the follower's LOCAL encoder index,
+		 * resolved through the cluster encoder space so it fires this node's
+		 * whole-cluster encoder table (§4a). */
+		if (kb_coordinator_apply_mode_a_encoder(ev)) {
+			break;
+		}
+#endif
+		/* mode B resolves a detent to key/consumer usages on the follower, so
+		 * a raw encoder event from a mode-B link is not something to apply. */
+		return;
+	case REMAPPR_INPUT_POINTER:
+		/* §F pointer action from a follower: input_id packs the op and its
+		 * button/direction code, the edge rides `pressed`. Applied exactly as
+		 * a local binding would be — the coordinator owns the pointer state
+		 * and the host link, so held motion repeats on ITS tick. */
+		kb_pointer_action((uint8_t)(ev->input_id >> 8),
+				  (uint8_t)(ev->input_id & 0xFFU), ev->pressed, 0U);
+		LOG_INF("remote pointer op %u code %u %s (node %u)",
+			(unsigned int)(ev->input_id >> 8),
+			(unsigned int)(ev->input_id & 0xFFU),
+			ev->pressed ? "down" : "up", ev->src);
+		break;
 	default:
-		return; /* encoder/pointer kinds -> mouse/joystick follow-up */
+		return; /* slider / touch / joystick kinds are reserved */
 	}
 }
 
@@ -215,6 +287,22 @@ static uint8_t kb_fwd_seq;
  * cache re-sync; it is consumed here on the engine thread — the sole writer of
  * kb_fwd_last — so the reset never races a live forward. */
 static atomic_t kb_fwd_reset;
+
+void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed)
+{
+	struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_POINTER,
+		.pressed = pressed,
+		.seq = kb_fwd_seq++ & 0x7,
+		/* (logical_id << 8) | local_index, the documented input_id shape:
+		 * the pointer op is the logical id, its button/direction the index. */
+		.input_id = (uint16_t)(((uint16_t)op << 8) | code),
+	};
+
+	(void)remappr_node_bus_submit_input(&ev);
+	LOG_INF("forward pointer op %u code %u %s upstream", op, code,
+		pressed ? "down" : "up");
+}
 
 void kb_node_bus_reset_forward(void)
 {
@@ -348,7 +436,7 @@ int kb_node_bus_start(void)
 		const uint8_t rows = (uint8_t)DIV_ROUND_UP(KB_NUM_POSITIONS,
 							   cols > 0 ? cols : 1);
 
-		(void)remappr_node_bus_set_geometry(rows, cols, 0, 0);
+		(void)remappr_node_bus_set_geometry(rows, cols, KB_NUM_ENCODERS, 0);
 	}
 
 	/* §N4c: hand a departed follower's cluster range back to the pool, so a

@@ -634,6 +634,44 @@ enum remappr_cluster_place_status remappr_cluster_place(
 bool remappr_cluster_unplace(struct remappr_cluster_config *cfg,
 			     const uint8_t *uid, uint8_t uid_len);
 
+/**
+ * Give an already-placed @p node a range in the cluster ENCODER index space,
+ * sized by the @p encoder_count it declared at join. The encoder space is
+ * addressed separately from key positions (an encoder is identified by index,
+ * not by a matrix cell), so it gets its own first-fit pass: the first gap from
+ * @p floor — the coordinator's own encoders, which occupy the bottom — that the
+ * node fits in, bounded by @p num_encoders.
+ *
+ * Split from @ref remappr_cluster_place because a node may place its keys and
+ * still have no encoders; a @p encoder_count of 0 is a successful no-op leaving
+ * encoder_base 0.
+ *
+ * @return true when @p node holds an encoder range afterwards (including the
+ * empty case), false when it does not fit @p num_encoders or on a bad argument.
+ */
+bool remappr_cluster_place_encoders(struct remappr_cluster_config *cfg,
+				    struct remappr_cluster_node *node,
+				    uint16_t encoder_count, uint16_t num_encoders,
+				    uint16_t floor);
+
+/**
+ * Resolve a mode-A follower's node-relative ENCODER index to its absolute index
+ * in the whole-cluster encoder space: add the node's @ref
+ * remappr_cluster_node.encoder_base. The key-position counterpart is @ref
+ * remappr_cluster_resolve_node.
+ *
+ * Unlike a key position there is no per-node count on the wire to bound against,
+ * so an index the node never declared resolves to an absolute index that is
+ * simply unbound in the coordinator's encoder table — the engine ignores it. Only
+ * the u16 space itself is bounded here.
+ *
+ * @return REMAPPR_CLUSTER_RESOLVE_OK (writing @p abs_index_out), NO_NODE for a
+ * NULL @p node, or OOB when the sum leaves the index space.
+ */
+enum remappr_cluster_resolve_status remappr_cluster_resolve_encoder(
+	const struct remappr_cluster_node *node,
+	uint16_t local_index, uint16_t *abs_index_out);
+
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 
 /*

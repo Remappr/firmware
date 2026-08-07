@@ -9,3 +9,10 @@ zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_ELECTION node_bus_election.
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC node_bus_elect_mac.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_ROSTER node_bus_roster.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC node_bus_config_sync.c)
+
+# The §6 (N5b) election MAC includes <remappr/crypto_core.h>, which pulls in
+# <psa/crypto.h>. On a PSA-via-mbedTLS target (STM32 and native_sim; Nordic parts
+# get it from nrf_security) the header only resolves through the mbedTLS
+# interface library — the same link lib/crypto_core itself takes. Without this an
+# ELECT_MAC build fails at the include, not at a symbol.
+zephyr_library_link_libraries_ifdef(CONFIG_MBEDTLS mbedTLS)

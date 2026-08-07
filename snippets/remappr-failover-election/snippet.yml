@@ -1,0 +1,18 @@
+# Remappr §6 / N5b failover — ELECTION + PROMOTE bench build.
+#
+#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-failover-election
+#
+# Replaces the static MAIN pin with the scored election: nodes campaign once a
+# link is stable, the winner consumes input locally and the losers forward to it,
+# and killing the coordinator hands the role over rather than splitting the
+# cluster. Election and roster traffic is authenticated with the cluster PSK
+# (TBL_CLUSTER_SEC) — enforcement keys off whether THIS node holds a key, so a
+# cluster with no PSK provisioned still runs, just unauthenticated.
+#
+# Link health rides along for the same reason as in the degrade build: a promoted
+# node is only useful if it can reach a host that listens.
+#
+# Mutually exclusive with remappr-failover-degrade (N5a).
+name: remappr-failover-election
+append:
+  EXTRA_CONF_FILE: remappr-failover-election.conf
