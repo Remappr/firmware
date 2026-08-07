@@ -290,6 +290,37 @@ def build_layer_combo(follower_id: int, config_ver: int) -> bytes:
     return b.finalize(config_ver=config_ver)
 
 
+# pattern-check: skip bench blob variant, reuses existing BlobBuilder inline
+def build_hotplug(follower_key: int, config_ver: int,
+                  num_positions: int = 40) -> bytes:
+    """§N4c self-describing join: whole-cluster keymap with free headroom and
+    NO TBL_CLUSTER. The coordinator activates the map EMPTY (kb_apply_cluster)
+    and places a joining follower from its HELLO geometry, first-fit above the
+    coordinator's own 22 positions — so every headroom position (22..N-1) binds
+    the same key: wherever the follower lands, its B1 types it."""
+    master_positions = 22                      # 14 matrix + 8 bench, B1 at 19
+    assert num_positions > master_positions
+
+    pos_usage = [0] * num_positions
+    for p, label in enumerate(BENCH14_LABELS):
+        pos_usage[p] = HID[label]
+    pos_usage[19] = HID["0"]                   # coord B1
+    for p in range(master_positions, num_positions):
+        pos_usage[p] = follower_key            # anywhere a follower is placed
+
+    used = [u for u in pos_usage if u]
+    records, idx_of = build_key_behaviors(used)
+    binding = [idx_of[u] if u else 0 for u in pos_usage]
+
+    b = BlobBuilder()
+    b.layer(num_layers=1, num_positions=num_positions)
+    b.behaviors(records)
+    b.bindings(binding)
+    b.personality(0, ROLE_VALID | ROLE_COORD, FWD_PHYSICAL)
+    # deliberately NO b.cluster(): the empty-map activation is the test
+    return b.finalize(config_ver=config_ver)
+
+
 def build_follower(config_ver: int) -> bytes:
     """Minimal blob that only selects mode-A. NOTE: pushing this REPLACES the
     follower's DT keymap (losing extra-input-codes), so the forwarded button
@@ -336,9 +367,12 @@ def main() -> None:
                     help="key the follower's B1 resolves to on the coordinator")
     ap.add_argument("--config-ver", type=int, default=1,
                     help="§19 monotonic config_version (must exceed stored)")
-    ap.add_argument("--mode", choices=["single", "layer-combo"], default="single",
+    ap.add_argument("--mode", choices=["single", "layer-combo", "hotplug"],
+                    default="single",
                     help="single: one-layer cross-node key. layer-combo: 2-layer "
-                         "+ TBL_COMBO cross-node layer/combo proof (implies master B1)")
+                         "+ TBL_COMBO cross-node layer/combo proof (implies master "
+                         "B1). hotplug: NO TBL_CLUSTER, headroom keymap — §N4c "
+                         "self-describing join places the follower at runtime")
     args = ap.parse_args()
 
     fkey = HID.get(args.follower_key)
@@ -348,20 +382,27 @@ def main() -> None:
 
     if args.mode == "layer-combo":
         coord = build_layer_combo(args.follower_id, args.config_ver)
+    elif args.mode == "hotplug":
+        coord = build_hotplug(fkey, args.config_ver)
     else:
         coord = build_coordinator(args.master_b1, args.follower_id, fkey,
                                   args.config_ver)
     info = verify(coord)
     with open(args.out_coord, "wb") as f:
         f.write(coord)
-    fbase = 22 if (args.master_b1 or args.mode == "layer-combo") else 14
+    fbase = 22 if (args.master_b1 or args.mode != "single") else 14
     print(f"coordinator blob: {args.out_coord}  ({len(coord)} B)  mode={args.mode}")
     print(f"  tables: {sorted(info['tables'])}  config_ver={info['config_ver']}")
-    print(f"  follower UID {follower_uid(args.follower_id).hex()} -> position {fbase}")
+    if args.mode == "hotplug":
+        print(f"  NO TBL_CLUSTER; positions {fbase}.. free for runtime placement")
+        print(f"  KEY:   placed follower B1 -> {args.follower_key!r} (0x{fkey:02x})")
+    else:
+        print(f"  follower UID {follower_uid(args.follower_id).hex()} "
+              f"-> position {fbase}")
     if args.mode == "layer-combo":
         print("  LAYER: hold follower B1 + press coord B1 -> '5' (vs '0' on L0)")
         print("  COMBO: follower B1 + coord matrix key '1' (pos 0) -> 'x'")
-    else:
+    elif args.mode == "single":
         print(f"  KEY:   follower B1 -> {args.follower_key!r} (0x{fkey:02x})")
 
     if args.out_follower:
