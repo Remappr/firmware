@@ -242,6 +242,41 @@ static const struct remappr_control_layer_ops control_layer_ops = {
 	.get_state = control_layer_get_state,
 };
 
+/* Unicode input-method ops (§5.2-E). The engine types &unicode codepoints as a
+ * per-OS keystroke sequence; which one is a property of the host the node is
+ * plugged into, so the app owns it as a persisted setting and the engine only
+ * holds the current selection. Every method the engine can build is offered —
+ * they need no board support, only the right host-side configuration. */
+#define KB_UNICODE_SUPPORTED_MASK                                              \
+	((1U << REMAPPR_UNICODE_NONE) | (1U << REMAPPR_UNICODE_LINUX) |        \
+	 (1U << REMAPPR_UNICODE_MACOS) | (1U << REMAPPR_UNICODE_WINDOWS) |     \
+	 (1U << REMAPPR_UNICODE_WINCOMPOSE))
+
+static void control_unicode_get(void *user, uint8_t *mode, uint8_t *supported)
+{
+	struct remappr_engine *e = user;
+
+	*mode = (uint8_t)remappr_engine_unicode_mode(e);
+	*supported = (uint8_t)KB_UNICODE_SUPPORTED_MASK;
+}
+
+static int control_unicode_set(void *user, uint8_t mode)
+{
+	struct remappr_engine *e = user;
+
+	if (mode > REMAPPR_UNICODE_WINCOMPOSE) {
+		return -EINVAL; /* -> ERR_ARG; never type an unknown sequence */
+	}
+	remappr_engine_set_unicode_mode(e, (enum remappr_unicode_mode)mode);
+	kb_unicode_mode_persist(mode);
+	return 0;
+}
+
+static const struct remappr_control_unicode_ops control_unicode_ops = {
+	.get = control_unicode_get,
+	.set = control_unicode_set,
+};
+
 /* Keymap/layout ops (§5.3): expose the board's devicetree keymap so the app can
  * fetch GET_KEY_LAYOUT and render the physical board. The data is the file-static
  * keymap[] generated from the remappr,keymap DT node (position == array index),
@@ -548,6 +583,7 @@ void control_setup(void)
 			     &engine);
 	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
 	remappr_control_set_keymap_ops(&control, &control_keymap_ops, NULL);
+	remappr_control_set_unicode_ops(&control, &control_unicode_ops, &engine);
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
 	remappr_control_set_haptic_handler(&control, kb_control_haptic, NULL);
 #endif

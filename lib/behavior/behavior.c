@@ -644,11 +644,15 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		e->tap_term_override_ms = bh->tap;
 		break;
 	case REMAPPR_BH_UNICODE:
-		/* Emit a Unicode codepoint via the app's input-method sink (§5.2-E). */
+		/* Type a Unicode codepoint (§5.2-E). The sink callback fires first
+		 * as an observer (an app may log it or run its own input method);
+		 * then the engine types the configured host sequence, which is a
+		 * no-op while the mode is REMAPPR_UNICODE_NONE. */
 		eng_consume_sticky_layer(e);
 		if (e->unicode_cb != NULL) {
 			e->unicode_cb(e->unicode_user, (uint32_t)bh->tap);
 		}
+		eng_unicode_emit(e, pos, bh->tap);
 		break;
 	case REMAPPR_BH_AUTOCORRECT:
 		/* Toggle the on-device autocorrect flag; signal the new state (§5.2-E). */
@@ -1168,6 +1172,21 @@ void remappr_engine_set_unicode_cb(struct remappr_engine *e,
 {
 	e->unicode_cb = cb;
 	e->unicode_user = user;
+}
+
+void remappr_engine_set_unicode_mode(struct remappr_engine *e,
+				     enum remappr_unicode_mode mode)
+{
+	if (e == NULL || mode > REMAPPR_UNICODE_WINCOMPOSE) {
+		return; /* an unknown method would type garbage into the host */
+	}
+	e->unicode_mode = (uint8_t)mode;
+}
+
+enum remappr_unicode_mode remappr_engine_unicode_mode(const struct remappr_engine *e)
+{
+	return (e == NULL) ? REMAPPR_UNICODE_NONE
+			   : (enum remappr_unicode_mode)e->unicode_mode;
 }
 
 void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,

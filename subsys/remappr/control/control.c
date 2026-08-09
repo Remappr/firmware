@@ -106,6 +106,15 @@ void remappr_control_set_layer_ops(struct remappr_control *c,
 	c->layer_user = user;
 }
 
+// pattern-check: skip — setter mirroring set_keymap_ops, no abstraction
+void remappr_control_set_unicode_ops(struct remappr_control *c,
+				     const struct remappr_control_unicode_ops *ops,
+				     void *user)
+{
+	c->unicode_ops = ops;
+	c->unicode_user = user;
+}
+
 void remappr_control_set_keymap_ops(struct remappr_control *c,
 				    const struct remappr_control_keymap_ops *ops,
 				    void *user)
@@ -514,6 +523,9 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	if (c->keymap_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_KEYMAP;
 	}
+	if (c->unicode_ops != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_UNICODE;
+	}
 	if (c->mouse_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_MOUSE;
 	}
@@ -552,6 +564,39 @@ static uint8_t h_set_base_layer(struct remappr_control *c, const uint8_t *arg,
 	}
 	if (c->layer_ops->set_base(c->layer_user, arg[0]) != 0) {
 		return REMAPPR_CTRL_ERR_ARG; /* out-of-range layer */
+	}
+	return REMAPPR_CTRL_OK;
+}
+
+/* GET_UNICODE_MODE data: u8 mode | u8 supported bitmask (§5.2-E). */
+static uint8_t h_unicode_get(struct remappr_control *c, uint8_t *data,
+			     size_t dcap, uint16_t *dlen)
+{
+	if (c->unicode_ops == NULL || c->unicode_ops->get == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (dcap < REMAPPR_CONTROL_UNICODE_MODE_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	c->unicode_ops->get(c->unicode_user, &data[0], &data[1]);
+	*dlen = REMAPPR_CONTROL_UNICODE_MODE_LEN;
+	return REMAPPR_CTRL_OK;
+}
+
+/* SET_UNICODE_MODE: arg[0] = mode. A method this node cannot type comes back
+ * non-zero and maps to ERR_ARG — typing an unknown sequence at a host would
+ * inject garbage, so the node refuses rather than guesses. */
+static uint8_t h_unicode_set(struct remappr_control *c, const uint8_t *arg,
+			     uint16_t arg_len)
+{
+	if (c->unicode_ops == NULL || c->unicode_ops->set == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < REMAPPR_CONTROL_SET_UNICODE_MODE_ARGLEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (c->unicode_ops->set(c->unicode_user, arg[0]) != 0) {
+		return REMAPPR_CTRL_ERR_ARG;
 	}
 	return REMAPPR_CTRL_OK;
 }
@@ -784,6 +829,7 @@ static bool cmd_open_plaintext(uint8_t cmd)
 	case REMAPPR_CMD_READ_CONFIG_CHUNK:
 	case REMAPPR_CMD_GET_PROFILE_STATUS:
 	case REMAPPR_CMD_GET_LAYER_STATE:
+	case REMAPPR_CMD_GET_UNICODE_MODE: /* open read; SET stays sealed */
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif
@@ -955,7 +1001,8 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 	switch (ns) {
 	case REMAPPR_NS_COMMON:   return true;
 	case REMAPPR_NS_KEYBOARD: return c->layer_ops != NULL ||
-					 c->keymap_ops != NULL;
+					 c->keymap_ops != NULL ||
+					 c->unicode_ops != NULL;
 	case REMAPPR_NS_MOUSE:    return c->mouse_ops != NULL;
 	case REMAPPR_NS_LIGHTING: return c->rgb != NULL ||
 					 c->haptic != NULL ||
@@ -1117,6 +1164,12 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		}
 		if (c->keymap_ops != NULL) {
 			MV(REMAPPR_CMD_GET_KEY_LAYOUT, 0, 0);
+		}
+		if (c->unicode_ops != NULL) {
+			MV(REMAPPR_CMD_GET_UNICODE_MODE, 0, 0);
+			MV(REMAPPR_CMD_SET_UNICODE_MODE,
+			   REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+			   REMAPPR_CONTROL_SET_UNICODE_MODE_ARGLEN);
 		}
 		break;
 	case REMAPPR_NS_MOUSE:
@@ -1430,6 +1483,12 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	case REMAPPR_CMD_GET_LAYER_STATE:
 		status = h_layer_state(c, data, dcap, &dlen);
 		break;
+	case REMAPPR_CMD_GET_UNICODE_MODE:
+		status = h_unicode_get(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_SET_UNICODE_MODE:
+		status = h_unicode_set(c, arg, arg_len);
+		break;
 	case REMAPPR_CMD_UNPAIR_RADIO:
 		status = h_unpair(c);
 		break;
@@ -1650,7 +1709,9 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 		}
 	case REMAPPR_NS_KEYBOARD:
 		return cmd == REMAPPR_CMD_SET_BASE_LAYER ||
-		       cmd == REMAPPR_CMD_GET_LAYER_STATE;
+		       cmd == REMAPPR_CMD_GET_LAYER_STATE ||
+		       cmd == REMAPPR_CMD_GET_UNICODE_MODE ||
+		       cmd == REMAPPR_CMD_SET_UNICODE_MODE;
 	case REMAPPR_NS_LIGHTING:
 		/* The whole §5.7 output-feedback family — each verb still ERR_CMDs
 		 * in the flat dispatcher when its handler isn't wired. */
