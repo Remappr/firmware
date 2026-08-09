@@ -101,7 +101,12 @@ enum remappr_input_kind {
 	 * the master routes it out the active host link. Append-only wire value;
 	 * the 6-byte record layout is unchanged (kind is a 4-bit field). */
 	REMAPPR_INPUT_CONSUMER = 0x3,
-	/* 0x4..0xF reserved (slider/touch/joystick, §12). */
+	/* A Generic-Desktop System Control usage (full 16-bit, 0 = release) carried
+	 * in input_id — same shape and rationale as CONSUMER: a follower has no
+	 * local host link, so its resolved power/sleep/wake key goes upstream and
+	 * the master routes it out the active link. Append-only wire value. */
+	REMAPPR_INPUT_SYSCTRL  = 0x4,
+	/* 0x5..0xF reserved (slider/touch/joystick, §12). */
 };
 
 /* ---- return codes -------------------------------------------------------- */
