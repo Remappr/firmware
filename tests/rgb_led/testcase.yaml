@@ -8,3 +8,8 @@ common:
 tests:
   remappr.rgb_led:
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
+  # Same service with two `remappr,led-zone` slices declared, so the per-target
+  # routing runs against real zones. The zone-less build above stays the
+  # regression guard that a board declaring none behaves as it always did.
+  remappr.rgb_led.zones:
+    extra_args: "DTC_OVERLAY_FILE=zones.overlay"

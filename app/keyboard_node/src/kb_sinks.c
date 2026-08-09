@@ -266,8 +266,9 @@ static uint8_t rgb_sub_sat(uint8_t v, uint8_t step)
 
 /* REMAPPR_BH_LIGHTING: drive the §7 RGB effect state. A per-key static map (when
  * present) takes render priority over effects, so effect verbs may not be
- * visible on a per-key-mapped node — the verb still latches. `target` is logged
- * but not yet honored (single strip). */
+ * visible on a per-key-mapped node — the verb still latches. `target` selects
+ * the board's LED zone for that lighting role (see remappr,led-zone); a board
+ * declaring no zones drives its whole strip from every target. */
 static void engine_lighting_action(void *user,
 				   const struct remappr_lighting_event *ev)
 {
@@ -275,7 +276,7 @@ static void engine_lighting_action(void *user,
 
 	ARG_UNUSED(user);
 
-	if (!remappr_rgb_led_current(&s)) {
+	if (!remappr_rgb_led_current_target(ev->target, &s)) {
 		s = (struct remappr_rgb_sync){ .effect = REMAPPR_RGB_SOLID,
 					       .hue = 0U, .sat = 255U,
 					       .val = 128U, .speed = 2U };
@@ -343,15 +344,20 @@ static void engine_lighting_action(void *user,
 		break;
 	}
 
-	if (ev->target != REMAPPR_LIGHT_UNDERGLOW) {
-		LOG_DBG("Lighting target %u not yet routed (single strip)",
+	LOG_INF("Lighting sink: target=%u action=%u -> effect=%u hue=%u sat=%u val=%u",
+		ev->target, ev->action, s.effect, s.hue, s.sat, s.val);
+
+	/* Routed per target: on a board that declares `remappr,led-zone` nodes the
+	 * action lands on that role's slice of the strip; on a board that declares
+	 * none, every target is the whole strip (the pre-zone behavior). A target
+	 * with no zone on THIS board reports -ENODEV and is dropped rather than
+	 * lighting another role's LEDs. */
+	int rc = remappr_rgb_led_set_target(ev->target, &s);
+
+	if (rc == -ENODEV) {
+		LOG_DBG("No LED zone for lighting target %u on this board",
 			ev->target);
 	}
-
-	LOG_INF("Lighting sink: action=%u -> effect=%u hue=%u sat=%u val=%u",
-		ev->action, s.effect, s.hue, s.sat, s.val);
-
-	(void)remappr_rgb_led_set(&s);
 }
 #endif /* CONFIG_REMAPPR_RGB_LED */
 

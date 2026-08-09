@@ -1,0 +1,27 @@
+/*
+ * Zoned variant of the rgb_led fixture: the same emulated node-bus port, plus
+ * two `remappr,led-zone` slices so the per-target routing (§5.2-G lighting
+ * targets) is exercised. PER_KEY and INDICATOR are deliberately left undeclared
+ * — a target with no zone on this board must be refused, not silently rendered
+ * onto another role's LEDs.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "app.overlay"
+
+/ {
+	backlight_zone: backlight_zone {
+		compatible = "remappr,led-zone";
+		target = "backlight";
+		offset = <0>;
+		length = <12>;
+	};
+
+	underglow_zone: underglow_zone {
+		compatible = "remappr,led-zone";
+		target = "underglow";
+		offset = <12>;
+		length = <6>;
+	};
+};
