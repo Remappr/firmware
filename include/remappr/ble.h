@@ -86,6 +86,17 @@ int remappr_ble_submit(void);
 int remappr_ble_consumer(uint16_t usage);
 #endif
 
+#if defined(CONFIG_REMAPPR_BLE_SYSCTRL)
+/**
+ * Send a Generic-Desktop System Control usage (power/sleep/wake) over HOGP,
+ * full-state (0 = release). Requires CONFIG_REMAPPR_BLE_SYSCTRL, which adds the
+ * report + HID report IDs to the map, so a host bonded before it was enabled
+ * must re-pair. @return 0, -EAGAIN if no peer is ready, else negative errno from
+ * the host stack.
+ */
+int remappr_ble_sysctrl(uint16_t usage);
+#endif
+
 /* ---- profile control ----------------------------------------------------- *
  * These drive the manager and immediately apply the resulting action bitmask
  * against the host stack. They exist so a future control-protocol transport
