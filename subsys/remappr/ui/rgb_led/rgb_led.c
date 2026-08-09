@@ -35,9 +35,58 @@ LOG_MODULE_REGISTER(remappr_rgb_led, CONFIG_REMAPPR_RGB_LED_LOG_LEVEL);
  * the render work. Tiny copies under a spinlock. */
 static struct k_spinlock rgb_lock;
 
-/* Synced effect state. */
+/* Synced effect state (zone 0 / whole device). */
 static struct remappr_rgb_sync rgb_state;
 static bool                    rgb_have;
+
+/* ---- lighting zones (§5.2-G) ---------------------------------------------
+ *
+ * A board splits its strip into per-target slices with `remappr,led-zone`
+ * nodes. Declaring none — the normal case — leaves ONE implicit zone covering
+ * the whole strip that every target drives, so a board that never heard of
+ * zones renders exactly as before.
+ *
+ * The table is built from devicetree at compile time; `target` is the
+ * enum remappr_light_target the zone serves (the binding's enum is in the same
+ * order), and a length of 0 means "to the end of the strip" — which is how the
+ * implicit zone tracks a strip whose length is only known after probe.
+ */
+#define RGB_ZONE_TARGETS 4 /* enum remappr_light_target */
+
+struct rgb_zone {
+	uint8_t  target;
+	uint16_t offset;
+	uint16_t length; /* 0 => to the end of the strip */
+};
+
+#define RGB_ZONE_ENTRY(node)                                                   \
+	{                                                                      \
+		.target = (uint8_t)DT_ENUM_IDX(node, target),                  \
+		.offset = (uint16_t)DT_PROP(node, offset),                     \
+		.length = (uint16_t)DT_PROP(node, length),                     \
+	},
+
+static const struct rgb_zone rgb_zones[] = {
+	DT_FOREACH_STATUS_OKAY(remappr_led_zone, RGB_ZONE_ENTRY)
+};
+
+#define RGB_HAVE_ZONES (ARRAY_SIZE(rgb_zones) > 0)
+
+/* Per-target effect state. Index 0 doubles as the whole-device state when the
+ * board declares no zones (see rgb_target_state). */
+static struct remappr_rgb_sync rgb_zone_state[RGB_ZONE_TARGETS];
+static bool                    rgb_zone_have[RGB_ZONE_TARGETS];
+
+/* The zone serving @p target, or NULL when the board declares none for it. */
+static const struct rgb_zone *rgb_zone_of(uint8_t target)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(rgb_zones); i++) {
+		if (rgb_zones[i].target == target) {
+			return &rgb_zones[i];
+		}
+	}
+	return NULL;
+}
 
 /* Per-key static map (NULL => render the effect instead). */
 static const struct remappr_rgb_keymap *rgb_keymap;
@@ -73,6 +122,13 @@ static void rgb_latch(const struct remappr_rgb_sync *s)
 	K_SPINLOCK(&rgb_lock) {
 		rgb_state = *s;
 		rgb_have = true;
+		/* RGB_SYNC is whole-device (§7 carries one state), so a synced
+		 * effect drives every zone. A later per-target set overrides just
+		 * that zone. */
+		for (size_t i = 0; i < RGB_ZONE_TARGETS; i++) {
+			rgb_zone_state[i] = *s;
+			rgb_zone_have[i] = true;
+		}
 	}
 }
 
@@ -138,6 +194,49 @@ static void rgb_render_work(struct k_work *w)
 					km, layer, i, master);
 			}
 			(void)rgb_be->update(rgb_pixels, rgb_count);
+		} else if (RGB_HAVE_ZONES) {
+			/* Zoned board: each target renders its own state into its
+			 * own slice, phased against the same clock. A zone with no
+			 * state stays dark rather than borrowing another's. */
+			uint32_t now = rgb_now_ms();
+			bool any = false;
+
+			memset(rgb_pixels, 0,
+			       sizeof(rgb_pixels[0]) * rgb_count);
+
+			for (size_t z = 0; z < ARRAY_SIZE(rgb_zones); z++) {
+				const struct rgb_zone *zone = &rgb_zones[z];
+				struct remappr_rgb_sync zs;
+				bool zhave;
+				uint16_t off = zone->offset;
+				uint16_t len = zone->length;
+
+				if (off >= rgb_count) {
+					continue; /* zone past the real strip */
+				}
+				if (len == 0U || (uint32_t)off + len > rgb_count) {
+					len = (uint16_t)(rgb_count - off);
+				}
+
+				K_SPINLOCK(&rgb_lock) {
+					zs = rgb_zone_state[zone->target];
+					zhave = rgb_zone_have[zone->target];
+				}
+				if (!zhave) {
+					continue;
+				}
+				/* Rendered with the ZONE's length, so a gradient or
+				 * rainbow spreads across the zone, not the chain. */
+				for (uint16_t i = 0; i < len; i++) {
+					rgb_pixels[off + i] =
+						remappr_rgb_render(&zs, i, len, now);
+				}
+				any = true;
+			}
+
+			if (any) {
+				(void)rgb_be->update(rgb_pixels, rgb_count);
+			}
 		} else if (have) {
 			uint32_t now = rgb_now_ms();
 
@@ -210,10 +309,113 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 			}
 			rgb_state = local;
 			rgb_have = true;
+			/* Whole-device set drives every zone too (see rgb_latch). */
+			for (size_t i = 0; i < RGB_ZONE_TARGETS; i++) {
+				rgb_zone_state[i] = local;
+				rgb_zone_have[i] = true;
+			}
 		}
 		return 0;
 	}
 #endif
+}
+
+int remappr_rgb_led_set_target(uint8_t target, const struct remappr_rgb_sync *s)
+{
+	if (s == NULL || s->effect >= REMAPPR_RGB_EFFECT_COUNT) {
+		return -EINVAL;
+	}
+	if (target >= RGB_ZONE_TARGETS) {
+		return -EINVAL;
+	}
+	if (RGB_HAVE_ZONES && rgb_zone_of(target) == NULL) {
+		return -ENODEV; /* this board wires no LEDs for that role */
+	}
+	if (!RGB_HAVE_ZONES) {
+		/* No zones: every target IS the whole device, so this is the
+		 * ordinary whole-device set (and still floods, as before). */
+		return remappr_rgb_led_set(s);
+	}
+
+	/* Zone-local: nothing is flooded — which LEDs serve which role is a
+	 * property of THIS board's wiring, not of the cluster effect. Preserve a
+	 * running effect's epoch across parameter nudges, same rule as the
+	 * whole-device path, so a brightness step does not restart the animation. */
+	{
+		struct remappr_rgb_sync local = *s;
+
+		K_SPINLOCK(&rgb_lock) {
+			if (rgb_zone_have[target] &&
+			    rgb_zone_state[target].effect == local.effect) {
+				local.epoch_ms = rgb_zone_state[target].epoch_ms;
+			} else {
+				local.epoch_ms = rgb_now_ms();
+			}
+			rgb_zone_state[target] = local;
+			rgb_zone_have[target] = true;
+		}
+	}
+	return 0;
+}
+
+bool remappr_rgb_led_current_target(uint8_t target, struct remappr_rgb_sync *out)
+{
+	bool have;
+
+	if (target >= RGB_ZONE_TARGETS) {
+		return false;
+	}
+	if (!RGB_HAVE_ZONES) {
+		return remappr_rgb_led_current(out);
+	}
+	if (rgb_zone_of(target) == NULL) {
+		return false;
+	}
+
+	K_SPINLOCK(&rgb_lock) {
+		have = rgb_zone_have[target];
+		if (have && out != NULL) {
+			*out = rgb_zone_state[target];
+		}
+	}
+	return have;
+}
+
+bool remappr_rgb_led_zone_span(uint8_t target, uint16_t *offset, uint16_t *len)
+{
+	const struct rgb_zone *zone;
+
+	if (target >= RGB_ZONE_TARGETS) {
+		return false;
+	}
+	if (!RGB_HAVE_ZONES) {
+		/* One implicit zone: the whole strip, for every target. */
+		if (offset != NULL) {
+			*offset = 0U;
+		}
+		if (len != NULL) {
+			*len = rgb_count;
+		}
+		return true;
+	}
+
+	zone = rgb_zone_of(target);
+	if (zone == NULL) {
+		return false;
+	}
+	if (offset != NULL) {
+		*offset = zone->offset;
+	}
+	if (len != NULL) {
+		/* A 0-length zone runs to the end of the strip; report what that
+		 * resolves to now (0 until the strip has been probed). */
+		*len = (zone->length != 0U)
+			       ? zone->length
+			       : (uint16_t)((zone->offset < rgb_count)
+						    ? (rgb_count - zone->offset)
+						    : 0U);
+	}
+	return true;
 }
 
 bool remappr_rgb_led_current(struct remappr_rgb_sync *out)

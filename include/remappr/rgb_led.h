@@ -87,6 +87,43 @@ void remappr_rgb_led_set_layer(uint8_t layer);
 /** Master brightness 0..255 for per-key colors (255 = as authored, default). */
 void remappr_rgb_led_set_brightness(uint8_t val);
 
+/* ---- lighting zones (§5.2-G lighting targets) ----------------------------
+ *
+ * A board may split the bound strip into zones, one per lighting TARGET
+ * (`remappr,led-zone` devicetree nodes), so &backlight and &underglow drive
+ * different LEDs of the same chain instead of fighting over all of them.
+ *
+ * With NO zones declared — the normal case — the whole strip is one implicit
+ * zone that every target drives, which is exactly the pre-zone behavior.
+ *
+ * Cluster sync is unchanged and remains WHOLE-DEVICE: an RGB_SYNC frame carries
+ * one state (§7 wire), so a received sync latches every zone. Per-zone cluster
+ * sync would be a wire change.
+ */
+
+/**
+ * Set the effect state for one lighting target (enum remappr_light_target).
+ * Local only — nothing is flooded, because the target is a property of THIS
+ * board's wiring.
+ * @return 0, -EINVAL on a NULL/bad effect, or -ENODEV when this board declares
+ * no zone for @p target (the action is then dropped rather than leaking onto
+ * another role's LEDs).
+ */
+int remappr_rgb_led_set_target(uint8_t target, const struct remappr_rgb_sync *s);
+
+/**
+ * Copy the effect state currently latched for @p target into @p out.
+ * @return true when that target has a state (and a zone), false otherwise.
+ */
+bool remappr_rgb_led_current_target(uint8_t target, struct remappr_rgb_sync *out);
+
+/**
+ * Report the strip slice serving @p target: @p offset / @p len (either may be
+ * NULL). @return true when the target has a zone. With no zones declared every
+ * target reports the whole strip.
+ */
+bool remappr_rgb_led_zone_span(uint8_t target, uint16_t *offset, uint16_t *len);
+
 #ifdef __cplusplus
 }
 #endif
