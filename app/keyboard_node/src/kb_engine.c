@@ -76,6 +76,38 @@ void kb_base_layer_persist(void *user, uint8_t base_layer)
 	}
 }
 
+/* §5.2-E unicode input method: which host input method a &unicode key types
+ * with is a property of the HOST, not of the board or the keymap — the same
+ * node moved between a Linux and a macOS machine needs a different sequence.
+ * So it is a persisted device setting, set over the control plane, on the same
+ * backend as the base layer above. */
+#define KB_UNICODE_MODE_KEY "remappr/kb/unicode_mode"
+
+void kb_unicode_mode_persist(uint8_t mode)
+{
+	int rc = settings_save_one(KB_UNICODE_MODE_KEY, &mode, sizeof(mode));
+
+	if (rc != 0) {
+		LOG_WRN("Unicode mode %u not persisted (%d)", mode, rc);
+	} else {
+		LOG_INF("Unicode mode %u persisted", mode);
+	}
+}
+
+void kb_unicode_mode_restore(struct remappr_engine *e)
+{
+	uint8_t stored = 0xFFU;
+
+	(void)settings_subsys_init();
+	if (settings_load_subtree_direct(KB_UNICODE_MODE_KEY,
+					 kb_base_layer_load_cb, &stored) != 0 ||
+	    stored == 0xFFU) {
+		return; /* nothing stored — stay on REMAPPR_UNICODE_NONE */
+	}
+	remappr_engine_set_unicode_mode(e, (enum remappr_unicode_mode)stored);
+	LOG_INF("Unicode mode %u restored", stored);
+}
+
 void kb_base_layer_restore(struct remappr_engine *e)
 {
 	uint8_t stored = 0xFFU;
@@ -103,6 +135,16 @@ void kb_base_layer_persist(void *user, uint8_t base_layer)
 }
 
 void kb_base_layer_restore(struct remappr_engine *e)
+{
+	ARG_UNUSED(e);
+}
+
+void kb_unicode_mode_persist(uint8_t mode)
+{
+	ARG_UNUSED(mode); /* no storage: the mode holds until reboot */
+}
+
+void kb_unicode_mode_restore(struct remappr_engine *e)
 {
 	ARG_UNUSED(e);
 }
@@ -520,6 +562,7 @@ void engine_setup(void)
 	 * plain &setbase: the layer switches and the choice is gone on the next boot.
 	 * Restore runs before this, so the stored layer is the engine's start state. */
 	kb_base_layer_restore(&engine);
+	kb_unicode_mode_restore(&engine);
 	remappr_engine_set_base_persist_cb(&engine, kb_base_layer_persist, NULL);
 
 	/* Register the compiled-in USB/BLE/radio transports with the host-link

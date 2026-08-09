@@ -68,6 +68,16 @@ void eng_start_macro_direct(struct remappr_engine *e, uint16_t pos,
 			    const struct remappr_macro *m);
 bool eng_macro_tick(struct remappr_engine *e, uint32_t now);
 
+/* ---- Unicode emitter (behavior_unicode.c) -------------------------------- */
+/* Build the per-OS keystroke sequence for @p cp into @p steps (capacity
+ * REMAPPR_BEHAVIOR_UNICODE_STEPS); returns the step count, 0 when the mode emits
+ * nothing. Split out from the emitter so the sequences are unit-testable without
+ * running a whole engine. */
+uint16_t eng_unicode_build(struct remappr_macro_step *steps, uint16_t cp,
+			   uint8_t mode);
+/* Build and play the sequence for @p cp, invoked from @p pos. */
+void eng_unicode_emit(struct remappr_engine *e, uint16_t pos, uint16_t cp);
+
 /* ---- conditional layers (behavior_conditionals.c) ------------------------ */
 void eng_recompute_conditionals(struct remappr_engine *e);
 
