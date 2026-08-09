@@ -103,6 +103,11 @@ config REMAPPR_HID_MOUSE
 	depends on REMAPPR
 	select REMAPPR_USBD
 	select REMAPPR_RADIO_PROTO
+	# The interface carries coalesced reports and has no other source: every
+	# user (the pointer node, a keyboard's mouse bindings) feeds it from the
+	# lib/mouse accumulator, so selecting it here keeps the two from being
+	# enabled apart and failing at link time.
+	select REMAPPR_MOUSE
 	help
 	  Standalone pointer-node USB mouse (8 buttons, 16-bit X/Y deltas, wheel
 	  + AC pan) on the usbd (device_next) stack. The report bytes are
@@ -110,5 +115,9 @@ config REMAPPR_HID_MOUSE
 	  fans to this interface and the 2.4 GHz link unchanged. Requires a
 	  zephyr,hid-device node labelled hid_mouse and a usb-device controller
 	  (zephyr_udc0) in devicetree, so enable it per-board rather than in a
-	  shared prj.conf (native_sim has no UDC). M9 ships the mouse standalone,
-	  so do not enable it alongside REMAPPR_HID on one image.
+	  shared prj.conf (native_sim has no UDC).
+
+	  Enabling it alongside REMAPPR_HID gives a keyboard+pointer COMPOSITE:
+	  the keyboard init registers this interface on the same usbd device and
+	  enables the stack once, which is what a keyboard binding mouse actions
+	  (&mousekey / &mousemove / &scroll) needs to reach a wired host.

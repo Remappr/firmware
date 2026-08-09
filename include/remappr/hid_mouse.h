@@ -40,6 +40,21 @@ extern "C" {
  */
 int remappr_hid_mouse_init(void);
 
+/**
+ * Register the mouse HID interface WITHOUT bringing up the USB device stack —
+ * the composite half of the call above.
+ *
+ * A keyboard that also has a pointer needs one usbd device carrying both, and
+ * the stack must be enabled exactly once AFTER every interface is registered.
+ * So the keyboard HID init registers this interface alongside its own and then
+ * enables the device; remappr_hid_mouse_init() stays the standalone
+ * pointer-node entry point (register + enable) and must not be called on an
+ * image that also runs the keyboard HID init.
+ *
+ * @return 0 on success, negative errno otherwise.
+ */
+int remappr_hid_mouse_register(void);
+
 /** @return true once the host has selected a configuration and the IN endpoint
  *  is ready to accept reports.
  */
