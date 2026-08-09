@@ -19,6 +19,9 @@
 #include <remappr/hid.h>
 #include <remappr/hid_report.h>
 #include <remappr/hid_report_desc.h>
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+#include <remappr/hid_mouse.h> /* composite pointer interface (register-only) */
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_HID_STATE)
 #include <remappr/hid_state.h>
 #endif
@@ -578,6 +581,17 @@ int remappr_hid_init(void)
 		return err;
 	}
 #endif /* REMAPPR_HID_HAVE_SYSCTRL */
+
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+	/* Pointer interface on the SAME usbd device (a keyboard that binds mouse
+	 * actions needs both). Register-only: the stack must be enabled exactly
+	 * once, after every interface is registered, which happens below. */
+	err = remappr_hid_mouse_register();
+	if (err) {
+		LOG_ERR("Failed to register mouse HID (%d)", err);
+		return err;
+	}
+#endif /* CONFIG_REMAPPR_HID_MOUSE */
 
 	usbd_ctx = remappr_usbd_init_device(usbd_msg_cb);
 	if (usbd_ctx == NULL) {

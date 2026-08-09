@@ -54,6 +54,19 @@
 		in-polling-period-us = <1000>;
 	};
 
+	/* Pointer HID interface (§F mouse bindings): 7-byte report
+	 * [buttons u8 | dx i16 | dy i16 | wheel i8 | pan i8] — byte-identical to
+	 * the §15 radio mouse payload and to the dongle's mouse interface, so a
+	 * report fans to USB or the 2.4 GHz link unchanged. Input-only, no boot
+	 * protocol. Backs &mousekey / &mousemove / &scroll on a wired host. */
+	hid_mouse: hid_mouse {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Pointer";
+		protocol-code = "mouse";
+		in-report-size = <7>;
+		in-polling-period-us = <1000>;
+	};
+
 	/*
 	 * Control transport (architecture plan §18/§29): a vendor-defined HID
 	 * interface (usage page 0xFF00) carrying app<->firmware control frames.

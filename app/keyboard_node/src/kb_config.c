@@ -526,13 +526,17 @@ const struct remappr_keymap *load_stored_config(void)
 	}
 	kb_apply_matrix_debounce(&cfg_keymap);
 	kb_apply_matrix_poll(&cfg_keymap);
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+	/* §15: pointer ramp for key-driven motion. Outside the node-bus block —
+	 * the pointer path has nothing to do with clustering, and nesting it there
+	 * meant a standalone board with a pointer silently kept the built-in ramp
+	 * however its blob authored TBL_MOUSE. */
+	kb_apply_mouse(buf, len);
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
 	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
 	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
-	kb_apply_mouse(buf, len); /* §15: pointer ramp for key-driven motion */
-#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
 	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
@@ -645,6 +649,16 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 {
 	ARG_UNUSED(uid);
 	ARG_UNUSED(uid_len);
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+/* No config store on this board, so TBL_MOUSE can never arrive — but the §F
+ * pointer path still asks for the settings every tick. Report "none", which it
+ * reads as "keep the built-in ramp". */
+const struct remappr_mouse_config *kb_mouse_config(void)
+{
+	return NULL;
 }
 #endif
 

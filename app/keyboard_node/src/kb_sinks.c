@@ -52,9 +52,10 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
  * The engine is platform-pure: non-HID behaviors (system / output / lighting)
  * report through callbacks and the app maps them onto real ops. Each sink is
  * compiled only where its transport exists; until registered the behavior is a
- * no-op (engine contract). Mouse is intentionally NOT wired here — keyboard_node
- * carries no mouse HID interface on any board; that needs a composite USB
- * descriptor + per-board hid_mouse node + an app motion-repeat timer (follow-up).
+ * no-op (engine contract). Pointer actions do NOT come through here: they are a
+ * §F action kind handled by kb_pointer.c, which owns the hold-repeat state and
+ * submits through the host-link arbiter (every board now carries the composite
+ * mouse interface, CONFIG_REMAPPR_HID_MOUSE).
  */
 
 #include <zephyr/sys/reboot.h>
@@ -556,8 +557,8 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 /* Route sink for the §F personality adapter: a RESOLVED descriptor demuxed back
  * to the same per-kind transport handlers used by the direct path — no transport
  * code is duplicated. The adapter has already personality-gated and validated the
- * action, so this only dispatches. keyboard_node has no pointer interface yet
- * (§F OQ2), so that kind is surfaced and dropped. */
+ * action, so this only dispatches — including POINTER, which now lands on the
+ * board's composite mouse interface (§F OQ2 closed). */
 void adapter_route(void *user,
 			  const struct remappr_output_descriptor *desc)
 {
