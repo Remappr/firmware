@@ -703,6 +703,107 @@ ZTEST(control, test_set_base_layer_out_of_range)
 	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "missing layer arg");
 }
 
+/* ---- unicode input method (§5.2-E) --------------------------------------- */
+
+static uint8_t g_uni_mode;
+static uint8_t g_uni_persisted;
+
+static void test_uni_get(void *user, uint8_t *mode, uint8_t *supported)
+{
+	ARG_UNUSED(user);
+	*mode = g_uni_mode;
+	*supported = 0x1FU; /* NONE + the four methods */
+}
+
+static int test_uni_set(void *user, uint8_t mode)
+{
+	ARG_UNUSED(user);
+	if (mode > REMAPPR_UNICODE_WINCOMPOSE) {
+		return -EINVAL;
+	}
+	g_uni_mode = mode;
+	g_uni_persisted++;
+	return 0;
+}
+
+static const struct remappr_control_unicode_ops test_unicode_ops = {
+	.get = test_uni_get,
+	.set = test_uni_set,
+};
+
+static void setup_unicode(void)
+{
+	setup_all();
+	g_uni_mode = REMAPPR_UNICODE_NONE;
+	g_uni_persisted = 0;
+	remappr_control_set_unicode_ops(&ctrl, &test_unicode_ops, NULL);
+}
+
+ZTEST(control, test_unicode_mode_round_trip)
+{
+	setup_unicode();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_SET_UNICODE_MODE, (uint8_t[]){REMAPPR_UNICODE_MACOS}, 1,
+	    resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_OK, "mode selected");
+	zassert_equal(g_uni_mode, REMAPPR_UNICODE_MACOS, "op saw the mode");
+	zassert_equal(g_uni_persisted, 1, "and persisted it once");
+
+	size_t n = req(REMAPPR_CMD_GET_UNICODE_MODE, NULL, 0, resp, sizeof(resp));
+
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
+				 REMAPPR_CONTROL_UNICODE_MODE_LEN);
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(d[0], REMAPPR_UNICODE_MACOS, "reads back the selection");
+	zassert_equal(d[1], 0x1FU, "supported bitmask reported");
+}
+
+ZTEST(control, test_unicode_mode_rejects_unknown_method)
+{
+	setup_unicode();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_SET_UNICODE_MODE, (uint8_t[]){99}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "unknown method refused");
+	zassert_equal(g_uni_mode, REMAPPR_UNICODE_NONE, "selection unchanged");
+
+	req(REMAPPR_CMD_SET_UNICODE_MODE, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "missing mode arg");
+}
+
+ZTEST(control, test_unicode_verbs_disabled_when_unwired)
+{
+	setup_all(); /* no remappr_control_set_unicode_ops */
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_GET_UNICODE_MODE, NULL, 0, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "get w/o ops");
+	req(REMAPPR_CMD_SET_UNICODE_MODE, (uint8_t[]){1}, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_CMD, "set w/o ops");
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_false(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_UNICODE,
+		      "no UNICODE cap");
+}
+
+ZTEST(control, test_unicode_cap_set_when_wired)
+{
+	setup_unicode();
+
+	uint8_t resp[32];
+
+	req(REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp, sizeof(resp));
+	zassert_true(resp_u32(resp) & REMAPPR_CTRL_VERB_CAP_UNICODE,
+		     "UNICODE cap set");
+}
+
 ZTEST(control, test_layer_verbs_disabled_when_unwired)
 {
 	setup_all(); /* no remappr_control_set_layer_ops */

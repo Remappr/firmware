@@ -133,6 +133,18 @@ enum remappr_control_cmd {
 	 * The host re-issues with start += count until start >= total. */
 	REMAPPR_CMD_GET_KEY_LAYOUT     = 0x43,
 
+	/* Host input method used to type a &unicode codepoint (§5.2-E, KEYBOARD
+	 * ns). There is no HID report carrying a codepoint, so the node types a
+	 * per-OS keystroke sequence and the host must already be configured for
+	 * the selected method — which the device cannot detect, hence a setting.
+	 * Available only when unicode ops are wired
+	 * (remappr_control_set_unicode_ops); otherwise ERR_CMD.
+	 *   data: u8 mode | u8 supported  (see REMAPPR_CONTROL_UNICODE_*_LEN) */
+	REMAPPR_CMD_GET_UNICODE_MODE   = 0x44,
+	/* Select it. Sealed + mutating; persisted by the node, so it survives a
+	 * reboot. arg: u8 mode. An unsupported mode reports ERR_ARG. */
+	REMAPPR_CMD_SET_UNICODE_MODE   = 0x45,
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	/* Read-only diagnostics snapshot (§20, Phase H). Available only when a
 	 * source is wired via remappr_control_set_diag_source(); otherwise reports
@@ -206,6 +218,7 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_VERB_CAP_ERR_COUNTERS = 1u << 10, /* GET_ERROR_COUNTERS wired      */
 	REMAPPR_CTRL_VERB_CAP_MOUSE    = 1u << 11, /* MOUSE-namespace ops wired (§5.4) */
 	REMAPPR_CTRL_VERB_CAP_CLUSTER_DIAG = 1u << 12, /* GET_CLUSTER_DIAG source wired */
+	REMAPPR_CTRL_VERB_CAP_UNICODE  = 1u << 14, /* unicode input-method ops wired  */
 	/* SUBSCRIBE_EVENTS/UNSUBSCRIBE (§7.5) are discovered via the manifest, not a
 	 * capability bit — 1u << 13 is reserved for a future per-event-class cap. */
 };
@@ -516,6 +529,23 @@ typedef int (*remappr_control_cluster_diag_fn)(
  * @p get_state reports the base layer, the effective active layer, and the
  * total layer count. Both run on the dispatch thread (the engine's thread).
  */
+/** GET_UNICODE_MODE data length: mode + supported bitmask. */
+#define REMAPPR_CONTROL_UNICODE_MODE_LEN 2
+/** SET_UNICODE_MODE arg length: the mode byte. */
+#define REMAPPR_CONTROL_SET_UNICODE_MODE_ARGLEN 1
+
+/**
+ * Unicode input-method ops (§5.2-E). @p get reports the selected method and a
+ * bitmask of the ones this node can type (bit i = method i, so bit 0 is always
+ * set: "off" is always available). @p set selects one and persists it; it
+ * returns non-zero for a method the node does not support, which the verb maps
+ * to ERR_ARG.
+ */
+struct remappr_control_unicode_ops {
+	void (*get)(void *user, uint8_t *mode, uint8_t *supported);
+	int  (*set)(void *user, uint8_t mode);
+};
+
 struct remappr_control_layer_ops {
 	int  (*set_base)(void *user, uint8_t layer);
 	void (*get_state)(void *user, uint8_t *base, uint8_t *active,
@@ -729,6 +759,12 @@ struct remappr_control {
 	const struct remappr_control_keymap_ops *keymap_ops;
 	void                                    *keymap_user;
 
+	/* Optional unicode input-method ops (§5.2-E). NULL until wired via
+	 * remappr_control_set_unicode_ops(); GET/SET_UNICODE_MODE then report
+	 * ERR_CMD and the verbs are absent from the manifest. */
+	const struct remappr_control_unicode_ops *unicode_ops;
+	void                                     *unicode_user;
+
 	/* Optional MOUSE-namespace ops (§5.4). NULL until wired via
 	 * remappr_control_set_mouse_ops(); the MOUSE verbs then report ERR_CMD
 	 * and the namespace is absent from the manifest/personality map. */
@@ -862,6 +898,15 @@ void remappr_control_set_layer_ops(struct remappr_control *c,
 void remappr_control_set_keymap_ops(struct remappr_control *c,
 				    const struct remappr_control_keymap_ops *ops,
 				    void *user);
+
+/**
+ * Wire the unicode input-method ops (§5.2-E) into the control core, enabling
+ * GET/SET_UNICODE_MODE and the UNICODE capability bit. @p ops must outlive the
+ * control core. Pass @p ops = NULL to disable the verbs again.
+ */
+void remappr_control_set_unicode_ops(struct remappr_control *c,
+				     const struct remappr_control_unicode_ops *ops,
+				     void *user);
 
 /**
  * Wire the MOUSE-namespace ops (§5.4) into the control core: the wired verbs
