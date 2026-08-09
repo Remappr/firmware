@@ -112,6 +112,28 @@ extern "C" {
 #define REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS 500
 #endif
 
+/* Longest per-OS Unicode sequence, in macro steps: LINUX is the worst case at
+ * 10 (2 modifier presses + 'u' + 2 releases + 4 hex digits + Enter). */
+#ifndef REMAPPR_BEHAVIOR_UNICODE_STEPS
+#define REMAPPR_BEHAVIOR_UNICODE_STEPS 12
+#endif
+
+/** Host input method used to type a REMAPPR_BH_UNICODE codepoint (§5.2-E).
+ *  There is no HID report that carries a codepoint, so the node types a
+ *  per-OS keystroke sequence instead; the host must already be set up for the
+ *  selected method (see the notes on each mode) and the device cannot detect
+ *  which one that is. */
+enum remappr_unicode_mode {
+	REMAPPR_UNICODE_NONE = 0,   /**< emit nothing; the sink callback (if any)
+				     *   is still invoked                      */
+	REMAPPR_UNICODE_LINUX,      /**< IBUS/GTK: Ctrl+Shift+U, hex, Enter     */
+	REMAPPR_UNICODE_MACOS,      /**< Option held + hex; needs the "Unicode
+				     *   Hex Input" layout selected            */
+	REMAPPR_UNICODE_WINDOWS,    /**< Alt held + keypad '+' + hex; needs the
+				     *   EnableHexNumpad registry value        */
+	REMAPPR_UNICODE_WINCOMPOSE, /**< WinCompose: Compose, 'u', hex, Enter   */
+};
+
 /** A raw key event: physical position + edge + capture timestamp (µs). */
 struct remappr_key_event {
 	uint16_t position;
@@ -368,6 +390,14 @@ struct remappr_engine {
 			  [REMAPPR_BEHAVIOR_DYNMACRO_STEPS];
 	struct remappr_macro dyn_macro[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS];
 
+	// pattern-check: skip — three state fields on the existing engine struct
+	/* §5.2-E Unicode: the per-OS sequence is built here and played through
+	 * the macro player, so it must outlive the dispatch call (the player
+	 * borrows the step list until playback ends). */
+	uint8_t  unicode_mode;          /* enum remappr_unicode_mode           */
+	struct remappr_macro_step uni_steps[REMAPPR_BEHAVIOR_UNICODE_STEPS];
+	struct remappr_macro uni_macro;
+
 	/* Conditional layers (§44.3): bit i set => conditionals[i]'s then_layer
 	 * is currently auto-pushed. Reconciled before each press resolves. */
 	uint32_t cond_active;
@@ -478,9 +508,22 @@ void remappr_engine_set_lighting_cb(struct remappr_engine *e,
 void remappr_engine_set_base_persist_cb(struct remappr_engine *e,
 					remappr_base_persist_cb cb, void *user);
 
-/** Register the Unicode sink for REMAPPR_BH_UNICODE behaviors. Optional. */
+/** Register the Unicode sink for REMAPPR_BH_UNICODE behaviors. Optional, and
+ *  independent of the emitter below: the callback is an observer (logging, an
+ *  app-specific input method), it does not replace the typed sequence. */
 void remappr_engine_set_unicode_cb(struct remappr_engine *e,
 				   remappr_unicode_cb cb, void *user);
+
+/** Select the host input method the engine types a REMAPPR_BH_UNICODE codepoint
+ *  with. REMAPPR_UNICODE_NONE (the default) types nothing — the behavior then
+ *  only reaches the sink callback, which is the pre-emitter behavior. The
+ *  sequence plays through the ordinary macro player, so it occupies the single
+ *  macro slot for its duration and follows the same inter-step timing. */
+void remappr_engine_set_unicode_mode(struct remappr_engine *e,
+				     enum remappr_unicode_mode mode);
+
+/** The currently selected input method (REMAPPR_UNICODE_NONE when unset). */
+enum remappr_unicode_mode remappr_engine_unicode_mode(const struct remappr_engine *e);
 
 /** Register the autocorrect-state sink for REMAPPR_BH_AUTOCORRECT. Optional. */
 void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,

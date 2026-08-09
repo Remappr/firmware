@@ -175,6 +175,11 @@ static inline void kb_pointer_release_all(void) { }
 struct remappr_engine;
 void kb_base_layer_persist(void *user, uint8_t base_layer);
 void kb_base_layer_restore(struct remappr_engine *e);
+/* §5.2-E unicode input method: same store, set over the control plane
+ * (GET/SET_UNICODE_MODE) rather than by a behavior. Both are no-ops without
+ * CONFIG_SETTINGS, where the selection simply does not survive a reboot. */
+void kb_unicode_mode_persist(uint8_t mode);
+void kb_unicode_mode_restore(struct remappr_engine *e);
 
 /* keymap[] is owned by kb_layout.c; geometry filled at boot by layout_build().
  * code_to_position() maps a raw input code back to its engine position. */
