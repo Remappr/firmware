@@ -39,6 +39,17 @@ config REMAPPR_BLE_CONTROL
 
 if REMAPPR_BLE
 
+# The HIDS input-report group is sized at compile time, and the glue indexes it
+# per enabled report: keyboard, then consumer, then system control. Sizing it
+# here rather than in the BLE snippet keeps the count and the reports that need
+# it in one place — a snippet pinning it to 1 silently let an enabled consumer
+# or system-control report index PAST the array.
+config BT_HIDS_INPUT_REP_MAX
+	int
+	default 3 if REMAPPR_BLE_CONSUMER && REMAPPR_BLE_SYSCTRL
+	default 2 if REMAPPR_BLE_CONSUMER || REMAPPR_BLE_SYSCTRL
+	default 1 if REMAPPR_BLE
+
 config REMAPPR_BLE_CONSUMER
 	bool "BLE HOGP consumer-control (media keys) report"
 	select BT_GATT_SERVICE_CHANGED
@@ -54,6 +65,24 @@ config REMAPPR_BLE_CONSUMER
 	  bonds stay byte-identical to a pre-N1.5 build until a bench proves media
 	  keys on a bonded macOS/Windows host and re-verifies BIOS boot-protocol
 	  typing.
+
+config REMAPPR_BLE_SYSCTRL
+	bool "BLE HOGP system-control (power/sleep/wake) report"
+	select BT_GATT_SERVICE_CHANGED
+	help
+	  Add a Generic-Desktop System Control input report to the HOGP service so
+	  a &syscontrol key reaches a BLE-connected host through the same host-link
+	  arbiter as the keyboard — without it the BLE sink has no system-control
+	  leg and the key is a no-op on that transport.
+
+	  Like the consumer report above this introduces HID report IDs on the
+	  report-protocol map (keyboard = 1, consumer = 2, system control = 3),
+	  which invalidates the map a previously-bonded host cached: a host bonded
+	  before this was enabled must RE-PAIR (a GATT Service Changed indication
+	  prompts re-discovery). Boot-protocol keyboard input is unaffected (its own
+	  fixed characteristic). Default off for the same reason — the map and
+	  existing bonds stay byte-identical until a bench proves power/sleep on a
+	  bonded host and re-verifies BIOS boot-protocol typing.
 
 config REMAPPR_BLE_BATTERY_REPORT_S
 	int "Seconds between BLE Battery Service (BAS) updates"

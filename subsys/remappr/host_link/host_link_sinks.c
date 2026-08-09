@@ -116,7 +116,13 @@ static const struct remappr_hid_sink ble_sink = {
 	/* BLE HOGP consumer/media report is opt-in (CONFIG_REMAPPR_BLE_CONSUMER). */
 	.consumer = NULL,
 #endif
+#if defined(CONFIG_REMAPPR_BLE_SYSCTRL)
+	.sysctrl = remappr_ble_sysctrl, /* GD System Control over HOGP (opt-in) */
+#else
+	/* Without the report there is no system-control leg on this transport, so
+	 * the key is a no-op here rather than misdirected. */
 	.sysctrl = NULL,
+#endif
 };
 #endif
 
