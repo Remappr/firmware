@@ -146,7 +146,7 @@ int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
 					report_buf);
 }
 
-int remappr_hid_mouse_init(void)
+int remappr_hid_mouse_register(void)
 {
 	int err;
 
@@ -160,6 +160,16 @@ int remappr_hid_mouse_init(void)
 				  sizeof(mouse_report_desc), &mouse_ops);
 	if (err) {
 		LOG_ERR("Failed to register HID mouse device (%d)", err);
+		return err;
+	}
+	return 0;
+}
+
+int remappr_hid_mouse_init(void)
+{
+	int err = remappr_hid_mouse_register();
+
+	if (err) {
 		return err;
 	}
 
