@@ -367,10 +367,15 @@ int kb_node_bus_start(void);
 void kb_coordinator_apply_remote(uint8_t usage, bool pressed);
 /* and route a follower-forwarded Consumer-page usage (0 = release) out that link. */
 void kb_coordinator_apply_remote_consumer(uint16_t usage);
+/* and likewise a follower-forwarded GD System Control usage (0 = release). */
+void kb_coordinator_apply_remote_sysctrl(uint16_t usage);
 /* Follower side (owned by kb_node_bus.c): forward this node's settled report, */
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
 /* and its resolved Consumer-page usage (0 = release), upstream to the coordinator. */
 void kb_node_bus_forward_consumer(uint16_t usage);
+/* and its resolved GD System Control usage (0 = release) the same way — a
+ * follower has no local host link, so a &syscontrol key is otherwise inert. */
+void kb_node_bus_forward_sysctrl(uint16_t usage);
 
 /* §F: forward one pointer-action edge (button / move / scroll) upstream, so a
  * follower's mouse binding lands on the coordinator's host link. */

@@ -31,6 +31,13 @@
 #include <remappr/radio.h>
 #endif
 #include <remappr/host_link.h>
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+/* remappr_node_bus_is_main — the runtime role, read by every sink that has to
+ * pick "drive my own host link" vs "forward upstream" (sysctrl, consumer, the
+ * settled report). Included here rather than beside the coordinator-merge block
+ * below because the sinks above it need it too. */
+#include <remappr/node_bus.h>
+#endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/personality_adapter.h>
 #endif
@@ -418,6 +425,14 @@ void engine_register_sinks(void)
 static void engine_sysctrl_action(void *user, uint16_t usage)
 {
 	ARG_UNUSED(user);
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	if (!remappr_node_bus_is_main()) {
+		/* Follower: no local host — forward upstream, exactly as a media key
+		 * is forwarded, so the coordinator routes it out the active link. */
+		kb_node_bus_forward_sysctrl(usage);
+		return;
+	}
+#endif
 	remappr_host_link_sysctrl(usage);
 }
 
@@ -440,7 +455,6 @@ void kb_register_sysctrl_sink(void)
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 #include <remappr/hid_report.h> /* remappr_kbd_set_key on the remote union */
-#include <remappr/node_bus.h>   /* remappr_node_bus_is_main — runtime role */
 
 /* The coordinator-merge machinery compiles in every node-bus build; whether it is
  * exercised is a runtime decision (remappr_node_bus_is_main), so one binary can
@@ -481,6 +495,14 @@ void kb_coordinator_apply_remote(uint8_t usage, bool pressed)
 void kb_coordinator_apply_remote_consumer(uint16_t usage)
 {
 	remappr_host_link_consumer(usage);
+}
+
+/* Same for a follower-forwarded GD System Control usage: the arbiter owns the
+ * held-usage state and the release-on-link-switch, so this is a straight route
+ * out the active link. */
+void kb_coordinator_apply_remote_sysctrl(uint16_t usage)
+{
+	remappr_host_link_sysctrl(usage);
 }
 
 /* §N5a: clear the accumulated follower keys on a runtime role change. On a

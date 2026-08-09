@@ -250,6 +250,12 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 		LOG_INF("remote consumer usage 0x%04x %s (node %u)", ev->input_id,
 			ev->pressed ? "down" : "up", ev->src);
 		break;
+	case REMAPPR_INPUT_SYSCTRL:
+		/* Full-state GD System Control usage: input_id carries it, 0 on release. */
+		kb_coordinator_apply_remote_sysctrl(ev->input_id);
+		LOG_INF("remote sysctrl usage 0x%04x %s (node %u)", ev->input_id,
+			ev->pressed ? "down" : "up", ev->src);
+		break;
 	case REMAPPR_INPUT_ENCODER:
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 		/* mode-A source: input_id is the follower's LOCAL encoder index,
@@ -404,6 +410,32 @@ void kb_node_bus_forward_consumer(uint16_t usage)
 
 	(void)remappr_node_bus_submit_input(&ev);
 	LOG_INF("forward consumer usage 0x%04x %s upstream", usage,
+		usage ? "down" : "up");
+}
+
+/* Same as the consumer path for a GD System Control usage (power/sleep/wake).
+ * The follower has no host link of its own, so without this a &syscontrol key on
+ * a follower module does nothing at all — the limit noted in the sysctrl-sink
+ * fix. The sysctrl callback is full-state per edge (usage on press, 0 on
+ * release), so no diffing is needed. */
+void kb_node_bus_forward_sysctrl(uint16_t usage)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A: the coordinator resolves this node's positions itself, so a
+	 * mode-A follower must not also forward its locally-resolved usage. */
+	if (remappr_node_bus_position_mode_active()) {
+		return;
+	}
+#endif
+	struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_SYSCTRL,
+		.pressed = (usage != 0U),
+		.seq = kb_fwd_seq++ & 0x7,
+		.input_id = usage,
+	};
+
+	(void)remappr_node_bus_submit_input(&ev);
+	LOG_INF("forward sysctrl usage 0x%04x %s upstream", usage,
 		usage ? "down" : "up");
 }
 
