@@ -265,4 +265,129 @@ ZTEST(rgb_led, test_send_control_generic_verb)
 	zassert_equal(cur.hue, 99, "rgb hue clobbered");
 }
 
+/* ---- lighting zones (§5.2-G targets) -------------------------------------
+ *
+ * Two builds share this file: the zone-less fixture (app.overlay) proves the
+ * pre-zone behavior is untouched, and the zoned fixture (zones.overlay, with a
+ * backlight and an underglow slice) proves per-target routing. Each set of
+ * assertions compiles only in the build it describes.
+ */
+
+#include <remappr/behavior_table.h> /* enum remappr_light_target */
+
+#if DT_HAS_COMPAT_STATUS_OKAY(remappr_led_zone)
+
+ZTEST(rgb_led, test_zone_targets_hold_independent_state)
+{
+	struct remappr_rgb_sync back = {
+		.effect = REMAPPR_RGB_SOLID, .hue = 5, .sat = 6, .val = 7, .speed = 1,
+	};
+	struct remappr_rgb_sync under = {
+		.effect = REMAPPR_RGB_BREATHING, .hue = 50, .sat = 60, .val = 70,
+		.speed = 3,
+	};
+	struct remappr_rgb_sync got;
+
+	zassert_ok(remappr_rgb_led_set_target(REMAPPR_LIGHT_BACKLIGHT, &back));
+	zassert_ok(remappr_rgb_led_set_target(REMAPPR_LIGHT_UNDERGLOW, &under));
+
+	zassert_true(remappr_rgb_led_current_target(REMAPPR_LIGHT_BACKLIGHT, &got));
+	zassert_equal(got.effect, REMAPPR_RGB_SOLID, "backlight effect");
+	zassert_equal(got.hue, 5, "backlight hue");
+
+	zassert_true(remappr_rgb_led_current_target(REMAPPR_LIGHT_UNDERGLOW, &got));
+	zassert_equal(got.effect, REMAPPR_RGB_BREATHING, "underglow effect");
+	zassert_equal(got.hue, 50, "underglow untouched by the backlight set");
+}
+
+ZTEST(rgb_led, test_zone_set_is_local_not_flooded)
+{
+	struct remappr_rgb_sync s = {
+		.effect = REMAPPR_RGB_SOLID, .hue = 1, .sat = 2, .val = 3, .speed = 4,
+	};
+	uint8_t body[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t len = 0;
+
+	(void)uart_emul_get_tx_data(RGB_UART, body, sizeof(body)); /* drain */
+
+	zassert_ok(remappr_rgb_led_set_target(REMAPPR_LIGHT_BACKLIGHT, &s));
+	k_sleep(K_MSEC(30));
+
+	/* Which LEDs serve which role is this board's wiring, not cluster state. */
+	zassert_false(tx_get_control(REMAPPR_PKT_RGB_SYNC, body, &len),
+		      "a per-target set must not flood RGB_SYNC");
+}
+
+ZTEST(rgb_led, test_undeclared_target_is_refused)
+{
+	struct remappr_rgb_sync s = {
+		.effect = REMAPPR_RGB_SOLID, .hue = 1, .sat = 2, .val = 3, .speed = 4,
+	};
+
+	/* No INDICATOR zone on this fixture: refused, not rendered elsewhere. */
+	zassert_equal(remappr_rgb_led_set_target(REMAPPR_LIGHT_INDICATOR, &s),
+		      -ENODEV, "undeclared target must report -ENODEV");
+	zassert_false(remappr_rgb_led_current_target(REMAPPR_LIGHT_INDICATOR, &s),
+		      "and hold no state");
+	zassert_false(remappr_rgb_led_zone_span(REMAPPR_LIGHT_INDICATOR, NULL, NULL),
+		      "and have no span");
+}
+
+ZTEST(rgb_led, test_zone_spans_come_from_devicetree)
+{
+	uint16_t off = 0xFFFF, len = 0xFFFF;
+
+	zassert_true(remappr_rgb_led_zone_span(REMAPPR_LIGHT_BACKLIGHT, &off, &len));
+	zassert_equal(off, 0, "backlight offset");
+	zassert_equal(len, 12, "backlight length");
+
+	zassert_true(remappr_rgb_led_zone_span(REMAPPR_LIGHT_UNDERGLOW, &off, &len));
+	zassert_equal(off, 12, "underglow offset");
+	zassert_equal(len, 6, "underglow length");
+}
+
+ZTEST(rgb_led, test_synced_state_reaches_every_zone)
+{
+	struct remappr_rgb_sync synced = {
+		.effect = REMAPPR_RGB_RAINBOW, .hue = 11, .sat = 22, .val = 33,
+		.speed = 5,
+	};
+	struct remappr_rgb_sync got;
+
+	/* RGB_SYNC carries ONE state (§7 wire), so a cluster effect drives every
+	 * zone — per-zone cluster sync would be a wire change. */
+	inject_rgb_sync(REMAPPR_CTRL_BROADCAST, &synced);
+	k_sleep(K_MSEC(30));
+
+	zassert_true(remappr_rgb_led_current_target(REMAPPR_LIGHT_BACKLIGHT, &got));
+	zassert_equal(got.effect, REMAPPR_RGB_RAINBOW, "backlight took the sync");
+	zassert_true(remappr_rgb_led_current_target(REMAPPR_LIGHT_UNDERGLOW, &got));
+	zassert_equal(got.effect, REMAPPR_RGB_RAINBOW, "underglow took the sync");
+}
+
+#else /* no zones declared — the pre-zone board */
+
+ZTEST(rgb_led, test_zoneless_board_treats_every_target_as_the_whole_strip)
+{
+	struct remappr_rgb_sync s = {
+		.effect = REMAPPR_RGB_SOLID, .hue = 9, .sat = 8, .val = 7, .speed = 6,
+	};
+	struct remappr_rgb_sync got;
+
+	/* Every target resolves to the one whole-device state, so a &backlight
+	 * key on a board with a single strip still lights it — the behavior
+	 * before zones existed. */
+	zassert_ok(remappr_rgb_led_set_target(REMAPPR_LIGHT_BACKLIGHT, &s));
+
+	zassert_true(remappr_rgb_led_current(&got), "whole-device state set");
+	zassert_equal(got.hue, 9, "the whole device took it");
+	zassert_true(remappr_rgb_led_current_target(REMAPPR_LIGHT_INDICATOR, &got),
+		     "an undeclared target still reads the whole device");
+	zassert_equal(got.hue, 9, "same state");
+	zassert_true(remappr_rgb_led_zone_span(REMAPPR_LIGHT_PER_KEY, NULL, NULL),
+		     "every target spans the whole strip");
+}
+
+#endif /* DT_HAS_COMPAT_STATUS_OKAY(remappr_led_zone) */
+
 ZTEST_SUITE(rgb_led, NULL, rgb_led_setup, NULL, NULL, NULL);
