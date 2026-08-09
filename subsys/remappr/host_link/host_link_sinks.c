@@ -17,6 +17,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
+
 #include <zephyr/toolchain.h>
 
 #include <remappr/host_link.h>
@@ -64,6 +66,21 @@ static const struct remappr_hid_sink usb_sink = {
 #endif
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* The 2.4 GHz leg carries a system-control usage as a u8 (§5 REPORT_SYSTEM),
+ * while the sink vtable — like the USB interface — is u16. The width is not a
+ * real limit: both ends build their System Control report from the SAME
+ * descriptor macro (REMAPPR_HID_SYSTEM_REPORT_DESC), whose usage range is
+ * 0..0xB7, and the dongle widens the byte back to the 16-bit report before
+ * submitting it. A usage outside that range cannot be expressed on the wire, so
+ * it is refused here rather than silently truncated into a DIFFERENT usage. */
+static int radio_sysctrl(uint16_t usage)
+{
+	if (usage > 0xFFU) {
+		return -ENOTSUP;
+	}
+	return remappr_radio_input_system((uint8_t)usage);
+}
+
 static const struct remappr_hid_sink radio_sink = {
 	.name = "2.4 GHz dongle",
 	.priority = REMAPPR_XPORT_DONGLE,
@@ -72,9 +89,11 @@ static const struct remappr_hid_sink radio_sink = {
 	.set_modifiers = remappr_radio_set_modifiers,
 	.submit = remappr_radio_submit,
 	.consumer = remappr_radio_input_consumer,
-	/* radio system-control is a u8 verb, not the u16 sysctrl signature; the
-	 * host system-control key stays USB-only as before (left NULL). */
-	.sysctrl = NULL,
+	/* Power/sleep/wake over the dongle: the shim above narrows the usage to
+	 * the wire's u8. Without it the key died at the wireless boundary even
+	 * though the whole path (link REPORT_SYSTEM -> hub HUB_ACT_SYSTEM ->
+	 * remappr_dongle_usb_system) already existed on the far side. */
+	.sysctrl = radio_sysctrl,
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* A pointer node on the 2.4 GHz uplink relays its report through the
 	 * dongle's mouse interface — same 7-byte layout, no re-encode. */
