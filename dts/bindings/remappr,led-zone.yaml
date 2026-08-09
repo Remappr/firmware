@@ -1,0 +1,56 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  One lighting zone: a contiguous slice of the bound LED strip that a lighting
+  behavior can address by TARGET (&backlight vs &underglow vs &indicator), so a
+  board wiring several lighting roles onto one WS2812 chain can drive them
+  independently.
+
+  A board declares one node per role, as children of any node (they are found by
+  compatible):
+
+      backlight_zone: backlight_zone {
+          compatible = "remappr,led-zone";
+          target = "backlight";
+          offset = <0>;
+          length = <12>;
+      };
+      underglow_zone: underglow_zone {
+          compatible = "remappr,led-zone";
+          target = "underglow";
+          offset = <12>;
+          length = <6>;
+      };
+
+  Declaring NO zones is the normal case and keeps the pre-zone behavior: the
+  whole strip is one implicit zone that every target drives.
+
+  A target with no zone on this board is not rendered — the lighting action is
+  dropped rather than leaking onto another role's LEDs.
+
+compatible: "remappr,led-zone"
+
+properties:
+  target:
+    type: string
+    required: true
+    description: |
+      Which lighting role this slice serves. The order matches
+      enum remappr_light_target (include/remappr/behavior_table.h) — a lighting
+      behavior's target selects the zone with the same name.
+    enum:
+      - "underglow"
+      - "backlight"
+      - "per-key"
+      - "indicator"
+
+  offset:
+    type: int
+    required: true
+    description: Index of the zone's first LED in the strip.
+
+  length:
+    type: int
+    required: true
+    description: Number of LEDs in the zone.
