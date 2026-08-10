@@ -42,6 +42,21 @@ static const uint8_t dict_nested[] = {
 	0x81, 0x04, 0x04, 't', 'h', 'a', 't', 0x00,           /* match "that" */
 };
 
+/*
+ * The SAME dictionary as the host encoder emits it (client-lib
+ * src/config/compilers/remappr/autocorrect.ts, asserted byte-for-byte there).
+ * A single continuation is a one-character CHAIN rather than a BRANCH — two
+ * bytes smaller, and equally legal — so this pins the decoder against the shape
+ * real blobs will actually carry, while dict_nested above keeps the BRANCH shape
+ * covered.
+ */
+static const uint8_t dict_nested_encoded[] = {
+	0x00, 'e', 't', 'h', 0x00,                  /* chain e -> t -> h */
+	0x80, 0x03, 0x03, 't', 'h', 'e',            /* match "the" ... */
+	't', 0x00,                                  /* ... continuing as a chain */
+	0x81, 0x04, 0x04, 't', 'h', 'a', 't', 0x00, /* match "that" */
+};
+
 /** Feed a whole string, returning true if the LAST character fired a match. */
 static bool feed_str(struct remappr_autocorrect *ac, const char *s,
 		     struct remappr_autocorrect_match *out)
@@ -259,6 +274,29 @@ ZTEST(autocorrect, test_history_wraps_without_false_match)
 	}
 	zassert_true(feed_str(&ac, "teh", &m));
 	zassert_equal(m.backspaces, 3);
+}
+
+ZTEST(autocorrect, test_host_encoder_output_decodes)
+{
+	struct remappr_autocorrect ac;
+	struct remappr_autocorrect_match m = {0};
+
+	/* The exact bytes the host encoder emits must validate and match — this is
+	 * the cross-check that the two independent implementations of the format
+	 * agree, which self-consistent round-tripping on either side cannot show. */
+	zassert_true(remappr_autocorrect_validate(dict_nested_encoded,
+						  sizeof(dict_nested_encoded)));
+
+	remappr_autocorrect_init(&ac, dict_nested_encoded,
+				 sizeof(dict_nested_encoded));
+	zassert_true(feed_str(&ac, "hte", &m));
+	zassert_equal(m.backspaces, 3);
+	zassert_mem_equal(m.repl, "the", 3);
+
+	remappr_autocorrect_reset(&ac);
+	zassert_true(feed_str(&ac, "thte", &m));
+	zassert_equal(m.backspaces, 4);
+	zassert_mem_equal(m.repl, "that", 4, "the longer entry still wins");
 }
 
 ZTEST_SUITE(autocorrect, NULL, NULL, NULL, NULL, NULL);
