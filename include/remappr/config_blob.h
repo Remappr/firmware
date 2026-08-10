@@ -71,6 +71,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_CLUSTER = 21, /* mode-A cluster address map (UID->position base, §5.2) */
 	REMAPPR_TBL_CLUSTER_SEC = 22, /* cluster PSK for §6 election/roster MAC (N5b) */
 	REMAPPR_TBL_LINK_PROFILE = 23, /* latency/link profile + knob overrides (§8, N6) */
+	REMAPPR_TBL_AUTOCORRECT = 24, /* on-device autocorrect dictionary (§5.2-E) */
 };
 
 /*
@@ -445,6 +446,32 @@ int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 int remappr_config_decode_cluster_psk(const uint8_t *buf, size_t len,
 				      uint8_t out[REMAPPR_CLUSTER_PSK_LEN],
 				      bool *present);
+
+/* ---- autocorrect dictionary decode (§5.2-E) ----------------------------- */
+
+/*
+ * TBL_AUTOCORRECT v1 wire layout — the serialized autocorrect trie, carried
+ * verbatim as an opaque byte string (format in include/remappr/autocorrect.h):
+ *
+ *   u8 trie[]
+ *
+ * OPTIONAL, and an EMPTY table is meaningful: it clears the dictionary without
+ * the app having to drop the table from the blob.
+ */
+
+/**
+ * Point @p dict at the optional TBL_AUTOCORRECT payload, INSIDE @p buf — the
+ * matcher walks the dictionary in place, so on a device whose active config
+ * lives in flash it costs no RAM. @p buf must therefore outlive every use.
+ *
+ * An absent or empty table leaves *@p dict NULL and *@p dict_len 0 (no
+ * correction). The trie's STRUCTURE is not checked here — that would couple the
+ * blob codec to lib/autocorrect; the engine validates at bind time and refuses a
+ * dictionary that fails. @return REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_BOUNDS for
+ * a NULL out-param, or REMAPPR_CONFIG_ERR_TABLE_VER.
+ */
+int remappr_config_decode_autocorrect(const uint8_t *buf, size_t len,
+				      const uint8_t **dict, uint32_t *dict_len);
 
 /* ---- link/latency profile decode (§8, N6) ------------------------------- */
 

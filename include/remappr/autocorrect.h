@@ -13,24 +13,39 @@
  * user just finish a known typo?" into a plain root-down descent, with no
  * rescanning of the buffer per candidate length.
  *
+ * The node taxonomy follows the approach Pascal Getreuer describes for QMK
+ * autocorrection (getreuer.info/posts/keyboards/autocorrection): a reversed
+ * trie, 16-bit little-endian offsets from the array start, and — the part that
+ * actually buys the space — CHAIN nodes, because the overwhelming majority of
+ * trie nodes have exactly one child and deserve one byte, not a link record.
+ * This is an independent implementation written from that description; no QMK
+ * code is used, and two things differ by necessity:
+ *
+ *   - the node kind lives in an explicit header byte rather than the top bits of
+ *     the first payload byte. That trick needs an alphabet below 0x40 (HID
+ *     keycodes); ours is ASCII, where 'a' is 0x61 and would read as a tag.
+ *   - a match node may still carry children, so a longer typo can extend a
+ *     shorter one ("hte" and "thte" share a suffix once reversed).
+ *
  * Every node is byte-aligned and self-describing:
  *
- *   u8  header      bit7 = this node ends a typo, bits0-6 = child count (0..127)
+ *   u8  header       bit7 = a typo ends here, bit0 = node kind
  *   if (header & MATCH):
- *     u8  backspaces  characters to delete before typing the replacement
- *     u8  repl_len    replacement length in bytes (0 = delete only)
+ *     u8  backspaces   characters to delete before typing the replacement
+ *     u8  repl_len     replacement length in bytes (0 = delete only)
  *     u8  repl[repl_len]
- *   child_count x:
- *     u8  ch          next character walking BACKWARD through the typed text
- *     u16 offset      absolute byte offset of the child node, little-endian
+ *   kind CHAIN (bit0 = 0): a run of single-child links
+ *     u8  ch[]         characters, walking BACKWARD, terminated by 0x00.
+ *                      The next node begins immediately after the terminator.
+ *   kind BRANCH (bit0 = 1): a fan-out
+ *     { u8 ch, u16 offset }*   sorted ascending by ch, terminated by ch == 0x00
  *
- * Children are sorted ascending by `ch` so a lookup is a bounded scan (child
- * counts are tiny — an alphabet slice, not the alphabet) and so an encoder has
- * one canonical output for a given dictionary.
+ * A leaf is simply a BRANCH whose list is empty — one terminator byte.
  *
  * Offsets are absolute from the start of the dictionary, so a node can be shared
  * by several parents (a suffix-compressing encoder gets that for free) and the
- * whole thing stays position-independent.
+ * whole thing stays position-independent. Sorted branch children give a bounded
+ * scan with an early exit, and one canonical encoding per dictionary.
  *
  * The dictionary arrives from the HOST inside a config blob, so it is UNTRUSTED:
  * remappr_autocorrect_validate() must pass before any lookup, and the matcher
@@ -52,8 +67,10 @@ extern "C" {
 
 /** Node header bit marking "a typo ends here". */
 #define REMAPPR_AUTOCORRECT_MATCH_BIT 0x80U
-/** Maximum children per node (the header's low 7 bits). */
-#define REMAPPR_AUTOCORRECT_MAX_CHILDREN 0x7FU
+/** Node kind, in header bit 0. */
+#define REMAPPR_AUTOCORRECT_KIND_MASK  0x01U
+#define REMAPPR_AUTOCORRECT_KIND_CHAIN 0x00U
+#define REMAPPR_AUTOCORRECT_KIND_BRANCH 0x01U
 
 /**
  * Longest typo the matcher can recognise. Also the size of the typed-character

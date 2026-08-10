@@ -159,6 +159,32 @@ static void kb_apply_mouse(const uint8_t *buf, size_t len)
 }
 #endif /* CONFIG_REMAPPR_HID_MOUSE */
 
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+/* (Re)bind TBL_AUTOCORRECT on boot load and on every COMMIT (§5.2-E).
+ *
+ * The dictionary is bound BY POINTER into the active config blob — the matcher
+ * walks it in place, so it costs no RAM — which means every rebind must happen
+ * while `buf` is the live active blob, exactly like the keymap itself. The
+ * engine validates the trie and refuses a broken one, so a bad table degrades to
+ * "no correction" rather than to nonsense corrections. */
+static void kb_apply_autocorrect(const uint8_t *buf, size_t len)
+{
+	const uint8_t *dict = NULL;
+	uint32_t dict_len = 0;
+	int rc = remappr_config_decode_autocorrect(buf, len, &dict, &dict_len);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Autocorrect dictionary (§5.2-E) decode failed (%d); off", rc);
+		remappr_engine_set_autocorrect_dict(&engine, NULL, 0U);
+		return;
+	}
+	remappr_engine_set_autocorrect_dict(&engine, dict, dict_len);
+	if (dict_len > 0U) {
+		LOG_INF("Autocorrect dictionary active (%u bytes)", dict_len);
+	}
+}
+#endif /* CONFIG_REMAPPR_AUTOCORRECT */
+
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 /* §F (Phase F): decode pool for the optional TBL_ACTION_BINDING table. Borrowed
  * by the personality adapter (must outlive it — file-static, like cfg_keymap).
@@ -532,6 +558,9 @@ const struct remappr_keymap *load_stored_config(void)
 	 * meant a standalone board with a pointer silently kept the built-in ramp
 	 * however its blob authored TBL_MOUSE. */
 	kb_apply_mouse(buf, len);
+#endif
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+	kb_apply_autocorrect(buf, len); /* §5.2-E: the correction dictionary */
 #endif
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */

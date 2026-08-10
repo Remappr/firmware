@@ -12,40 +12,34 @@
 
 /* ---- hand-built dictionaries ---------------------------------------------
  *
- * Typos are stored REVERSED, so "teh" descends 'h' -> 'e' -> 't'. Offsets are
- * absolute from byte 0. Layout of the one used by most cases below:
+ * Typos are stored REVERSED, so "teh" descends 'h' -> 'e' -> 't'. A run of
+ * single-child links is one CHAIN node (header 0x00, characters, 0x00), and the
+ * node that follows the terminator continues the path — which is the whole
+ * point of chains: this dictionary is 12 bytes where per-link records took 18.
  *
- *   off 0 : root, 1 child   'h' -> 4
- *   off 4 : 1 child         'e' -> 8
- *   off 8 : 1 child         't' -> 12
- *   off 12: MATCH backspaces=3 repl="the", no children
+ *   off 0 : CHAIN "het"
+ *   off 5 : MATCH (bs=3, "the") + empty BRANCH list = leaf
  */
 static const uint8_t dict_teh[] = {
-	0x01, 'h', 0x04, 0x00,             /* root */
-	0x01, 'e', 0x08, 0x00,             /* h */
-	0x01, 't', 0x0C, 0x00,             /* e */
-	0x80, 0x03, 0x03, 't', 'h', 'e',   /* t: match, delete 3, type "the" */
+	0x00, 'h', 'e', 't', 0x00,               /* chain: h -> e -> t */
+	0x81, 0x03, 0x03, 't', 'h', 'e', 0x00,   /* match "the", no children */
 };
 
 /*
  * Two entries sharing a suffix, one a continuation of the other: "hte" -> "the"
  * and "thte" -> "that". Reversed they share 'e' -> 't' -> 'h', and the longer
  * one continues past the shorter one's match node — the case that proves the
- * walk does not stop at the first match.
+ * walk does not stop at the first match, and that a match node can carry
+ * children (where the published format's leaves are terminal).
  *
- *   off 0 : root, 1 child     'e' -> 4
- *   off 4 : 1 child           't' -> 8
- *   off 8 : 1 child           'h' -> 12
- *   off 12: MATCH bs=3 repl="the", 1 child 't' -> 21
- *   off 21: MATCH bs=4 repl="that", no children
+ *   off 0 : CHAIN "eth"
+ *   off 5 : MATCH (bs=3, "the") + BRANCH ['t' -> 15]
+ *   off 15: MATCH (bs=4, "that") + empty BRANCH list
  */
 static const uint8_t dict_nested[] = {
-	0x01, 'e', 0x04, 0x00,                    /* root */
-	0x01, 't', 0x08, 0x00,                    /* e */
-	0x01, 'h', 0x0C, 0x00,                    /* t */
-	0x81, 0x03, 0x03, 't', 'h', 'e',          /* h: match "the" ... */
-	't', 0x15, 0x00,                          /*    ... and a child 't' */
-	0x80, 0x04, 0x04, 't', 'h', 'a', 't',     /* t: match "that" */
+	0x00, 'e', 't', 'h', 0x00,                            /* chain e -> t -> h */
+	0x81, 0x03, 0x03, 't', 'h', 'e', 't', 0x0F, 0x00, 0x00, /* match + child 't' */
+	0x81, 0x04, 0x04, 't', 'h', 'a', 't', 0x00,           /* match "that" */
 };
 
 /** Feed a whole string, returning true if the LAST character fired a match. */
@@ -76,15 +70,40 @@ ZTEST(autocorrect, test_validate_accepts_empty)
 
 ZTEST(autocorrect, test_validate_rejects_offset_past_end)
 {
-	uint8_t bad[] = {0x01, 'h', 0xFF, 0x00};
+	uint8_t bad[] = {0x01, 'h', 0xFF, 0x00, 0x00};
 
 	zassert_false(remappr_autocorrect_validate(bad, sizeof(bad)));
 }
 
-ZTEST(autocorrect, test_validate_rejects_truncated_child_table)
+ZTEST(autocorrect, test_validate_rejects_truncated_branch_entry)
 {
-	/* Claims two children but only one entry's worth of bytes follows. */
-	uint8_t bad[] = {0x02, 'h', 0x04, 0x00};
+	/* A branch entry needs 3 bytes; only 2 follow before the buffer ends. */
+	uint8_t bad[] = {0x01, 'h', 0x04};
+
+	zassert_false(remappr_autocorrect_validate(bad, sizeof(bad)));
+}
+
+ZTEST(autocorrect, test_validate_rejects_unterminated_branch_list)
+{
+	/* Well-formed entry, but nothing marks the end of the list. */
+	uint8_t bad[] = {0x01, 'h', 0x05, 0x00, 0x01};
+
+	zassert_false(remappr_autocorrect_validate(bad, sizeof(bad)));
+}
+
+ZTEST(autocorrect, test_validate_rejects_unterminated_chain)
+{
+	/* Chain characters run to the end of the buffer with no terminator. */
+	uint8_t bad[] = {0x00, 'h', 'e', 't'};
+
+	zassert_false(remappr_autocorrect_validate(bad, sizeof(bad)));
+}
+
+ZTEST(autocorrect, test_validate_rejects_empty_chain)
+{
+	/* A chain consuming no characters is a link that advances nothing — it
+	 * would let an encoder build an infinite path out of finite bytes. */
+	uint8_t bad[] = {0x00, 0x00, 0x01, 0x00};
 
 	zassert_false(remappr_autocorrect_validate(bad, sizeof(bad)));
 }
@@ -92,18 +111,18 @@ ZTEST(autocorrect, test_validate_rejects_truncated_child_table)
 ZTEST(autocorrect, test_validate_rejects_replacement_past_end)
 {
 	/* Match node claiming an 8-byte replacement with 2 bytes left. */
-	uint8_t bad[] = {0x80, 0x03, 0x08, 'a', 'b'};
+	uint8_t bad[] = {0x81, 0x03, 0x08, 'a', 'b'};
 
 	zassert_false(remappr_autocorrect_validate(bad, sizeof(bad)));
 }
 
 ZTEST(autocorrect, test_validate_rejects_backward_offset)
 {
-	/* A child pointing at or before its parent would let a crafted blob
+	/* A branch pointing at or before its own node would let a crafted blob
 	 * build a cycle and walk forever. */
 	uint8_t bad[] = {
 		0x00, 0x00, 0x00, 0x00,
-		0x01, 'h', 0x00, 0x00, /* node at 4 pointing back to 0 */
+		0x01, 'h', 0x00, 0x00, 0x00, /* node at 4 pointing back to 0 */
 	};
 
 	zassert_false(remappr_autocorrect_validate(&bad[4], sizeof(bad) - 4));
@@ -111,10 +130,11 @@ ZTEST(autocorrect, test_validate_rejects_backward_offset)
 
 ZTEST(autocorrect, test_validate_rejects_unsorted_children)
 {
-	/* 'z' before 'a' breaks the early-out in the child scan. */
+	/* 'z' before 'a' breaks the early-out in the branch scan. */
 	uint8_t bad[] = {
-		0x02, 'z', 0x07, 0x00, 'a', 0x08, 0x00,
-		0x00, 0x00,
+		0x01, 'z', 0x08, 0x00, 'a', 0x0A, 0x00, 0x00,
+		0x01, 0x00,
+		0x01, 0x00,
 	};
 
 	zassert_false(remappr_autocorrect_validate(bad, sizeof(bad)));
@@ -123,7 +143,7 @@ ZTEST(autocorrect, test_validate_rejects_unsorted_children)
 ZTEST(autocorrect, test_validate_rejects_match_at_root)
 {
 	/* Would "correct" the empty string on every single keystroke. */
-	uint8_t bad[] = {0x80, 0x01, 0x01, 'x'};
+	uint8_t bad[] = {0x81, 0x01, 0x01, 'x', 0x00};
 
 	zassert_false(remappr_autocorrect_validate(bad, sizeof(bad)));
 }
@@ -215,8 +235,8 @@ ZTEST(autocorrect, test_backspaces_clamped_to_typed_length)
 	/* One character deep but claiming 9 backspaces: a blob must not be able
 	 * to eat text the user typed before this word. */
 	const uint8_t greedy[] = {
-		0x01, 'x', 0x04, 0x00,
-		0x80, 0x09, 0x01, 'y',
+		0x00, 'x', 0x00,               /* chain: one character */
+		0x81, 0x09, 0x01, 'y', 0x00,   /* match claiming 9 backspaces */
 	};
 
 	zassert_true(remappr_autocorrect_validate(greedy, sizeof(greedy)));

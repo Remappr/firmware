@@ -1,11 +1,12 @@
 /*
  * lib/autocorrect — on-device autocorrect matcher (§5.2-E).
  *
- * See include/remappr/autocorrect.h for the dictionary format. Everything here
- * treats the dictionary as untrusted input: validate() proves the structure once
- * after a config commit, and the matcher still re-checks each bound as it walks,
- * so a blob that slipped through (or flash rot) can misbehave but cannot read
- * outside the buffer.
+ * See include/remappr/autocorrect.h for the dictionary format, including which
+ * parts follow Getreuer's published description and which differ. Everything
+ * here treats the dictionary as untrusted input: validate() proves the structure
+ * once after a config commit, and the matcher still re-checks each bound as it
+ * walks, so a blob that slipped through (or flash rot) can misbehave but cannot
+ * read outside the buffer.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -14,10 +15,9 @@
 
 #include <string.h>
 
-/* A node's fixed part: header byte, plus the match record when present. */
 #define NODE_HDR_LEN 1U
-#define MATCH_HDR_LEN 2U /* backspaces + repl_len */
-#define CHILD_LEN 3U     /* ch + u16 offset */
+#define MATCH_HDR_LEN 2U    /* backspaces + repl_len */
+#define BRANCH_ENTRY_LEN 3U /* ch + u16 offset */
 
 static uint16_t rd_u16(const uint8_t *p)
 {
@@ -25,13 +25,34 @@ static uint16_t rd_u16(const uint8_t *p)
 }
 
 /*
- * Decode one node at @p off. Fills the child-table offset/count and, for a match
- * node, the correction. Returns false if any part of the node would fall outside
- * the dictionary — the single bounds gate every walk goes through.
+ * A decoded node: where its payload starts (just past the header and any match
+ * record), its kind, and the correction it carries.
  */
-static bool node_at(const uint8_t *dict, size_t len, size_t off, uint8_t *children,
-		    size_t *child_off, struct remappr_autocorrect_match *match,
-		    bool *is_match)
+struct node {
+	size_t payload;
+	bool is_chain;
+	bool is_match;
+	struct remappr_autocorrect_match match;
+};
+
+/*
+ * Walk position. A walk is either sitting on a node header or part-way through a
+ * chain's run of characters — matches can only exist at a node, which is exactly
+ * why `in_chain` is tracked rather than synthesizing a header mid-run (the
+ * preceding byte is a character, and would decode as some other node kind).
+ */
+struct cursor {
+	size_t off;    /* node header, or the next chain character */
+	bool in_chain;
+};
+
+/*
+ * Decode the fixed part of the node at @p off. Returns false if any of it would
+ * fall outside the dictionary — the single bounds gate every walk goes through.
+ * The variable-length tail is bounds-checked as it is consumed, since its length
+ * is only known by scanning for the terminator.
+ */
+static bool node_at(const uint8_t *dict, size_t len, size_t off, struct node *out)
 {
 	if (off >= len) {
 		return false;
@@ -40,10 +61,12 @@ static bool node_at(const uint8_t *dict, size_t len, size_t off, uint8_t *childr
 	uint8_t hdr = dict[off];
 	size_t p = off + NODE_HDR_LEN;
 
-	*is_match = (hdr & REMAPPR_AUTOCORRECT_MATCH_BIT) != 0U;
-	*children = (uint8_t)(hdr & REMAPPR_AUTOCORRECT_MAX_CHILDREN);
+	memset(out, 0, sizeof(*out));
+	out->is_match = (hdr & REMAPPR_AUTOCORRECT_MATCH_BIT) != 0U;
+	out->is_chain = (hdr & REMAPPR_AUTOCORRECT_KIND_MASK) ==
+			REMAPPR_AUTOCORRECT_KIND_CHAIN;
 
-	if (*is_match) {
+	if (out->is_match) {
 		if (p + MATCH_HDR_LEN > len) {
 			return false;
 		}
@@ -54,36 +77,78 @@ static bool node_at(const uint8_t *dict, size_t len, size_t off, uint8_t *childr
 		if (p + repl_len > len) {
 			return false;
 		}
-		if (match != NULL) {
-			match->backspaces = backspaces;
-			match->repl = repl_len ? &dict[p] : NULL;
-			match->repl_len = repl_len;
-		}
+		out->match.backspaces = backspaces;
+		out->match.repl = repl_len ? &dict[p] : NULL;
+		out->match.repl_len = repl_len;
 		p += repl_len;
 	}
 
-	/* The child table must fit whole: a truncated one would be read as
-	 * children whose offset bytes are someone else's payload. */
-	if (p + (size_t)(*children) * CHILD_LEN > len) {
-		return false;
+	if (p >= len) {
+		return false; /* every node has at least a terminator byte */
 	}
-	*child_off = p;
+	out->payload = p;
 	return true;
 }
 
-/* Find @p ch among a node's children. Children are sorted, so stop early. */
-static bool child_lookup(const uint8_t *dict, size_t child_off, uint8_t children,
-			 uint8_t ch, size_t *next_off)
+/* Consume the chain character at @p pos, advancing the cursor past it. */
+static bool chain_step(const uint8_t *dict, size_t len, size_t pos, uint8_t ch,
+		       struct cursor *cur)
 {
-	for (uint8_t i = 0; i < children; i++) {
-		const uint8_t *e = &dict[child_off + (size_t)i * CHILD_LEN];
+	if (pos >= len || dict[pos] == 0U || dict[pos] != ch) {
+		return false;
+	}
+	pos++;
+	if (pos >= len) {
+		return false;
+	}
+	if (dict[pos] == 0U) {
+		/* Run consumed: the next node begins after the terminator. */
+		cur->off = pos + 1U;
+		cur->in_chain = false;
+		return (cur->off < len);
+	}
+	cur->off = pos;
+	cur->in_chain = true;
+	return true;
+}
 
-		if (e[0] == ch) {
-			*next_off = rd_u16(&e[1]);
+/*
+ * Follow @p ch from the current position. BRANCH entries are sorted, so a miss
+ * stops early; the list is tiny (an alphabet slice, not the alphabet).
+ */
+static bool step(const uint8_t *dict, size_t len, struct cursor *cur, uint8_t ch)
+{
+	if (cur->in_chain) {
+		return chain_step(dict, len, cur->off, ch, cur);
+	}
+
+	struct node n;
+
+	if (!node_at(dict, len, cur->off, &n)) {
+		return false;
+	}
+	if (n.is_chain) {
+		return chain_step(dict, len, n.payload, ch, cur);
+	}
+
+	for (size_t p = n.payload; p + BRANCH_ENTRY_LEN <= len; p += BRANCH_ENTRY_LEN) {
+		uint8_t entry_ch = dict[p];
+
+		if (entry_ch == 0U) {
+			return false; /* end of list */
+		}
+		if (entry_ch == ch) {
+			size_t next = rd_u16(&dict[p + 1]);
+
+			if (next >= len) {
+				return false;
+			}
+			cur->off = next;
+			cur->in_chain = false;
 			return true;
 		}
-		if (e[0] > ch) {
-			break; /* sorted: no later entry can match */
+		if (entry_ch > ch) {
+			return false; /* sorted: no later entry can match */
 		}
 	}
 	return false;
@@ -91,36 +156,66 @@ static bool child_lookup(const uint8_t *dict, size_t child_off, uint8_t children
 
 /*
  * Recursive structural check. @p depth counts characters consumed so far, which
- * is what bounds a typo's length. Child offsets must strictly increase, so the
- * recursion cannot revisit a node and the depth bound alone terminates it.
+ * bounds a typo's length. Branch offsets must strictly increase relative to the
+ * node they leave, so the recursion cannot revisit a node and the depth bound
+ * alone terminates it.
  */
 static bool validate_node(const uint8_t *dict, size_t len, size_t off, uint8_t depth)
 {
-	uint8_t children = 0;
-	size_t child_off = 0;
-	bool is_match = false;
+	struct node n;
 
 	if (depth > REMAPPR_AUTOCORRECT_MAX_TYPO) {
 		return false;
 	}
-	if (!node_at(dict, len, off, &children, &child_off, NULL, &is_match)) {
+	if (!node_at(dict, len, off, &n)) {
 		return false;
 	}
 	/* A match at depth 0 would "correct" the empty string on every keystroke. */
-	if (is_match && depth == 0U) {
+	if (n.is_match && depth == 0U) {
 		return false;
+	}
+
+	if (n.is_chain) {
+		size_t p = n.payload;
+		uint8_t used = depth;
+
+		while (p < len && dict[p] != 0U) {
+			used++;
+			if (used > REMAPPR_AUTOCORRECT_MAX_TYPO) {
+				return false;
+			}
+			p++;
+		}
+		if (p >= len) {
+			return false; /* unterminated run */
+		}
+		if (used == depth) {
+			return false; /* empty chain: a link that consumes nothing */
+		}
+		/* The node after the terminator continues the same path. */
+		return validate_node(dict, len, p + 1U, used);
 	}
 
 	uint8_t prev = 0;
 
-	for (uint8_t i = 0; i < children; i++) {
-		const uint8_t *e = &dict[child_off + (size_t)i * CHILD_LEN];
-		size_t next = rd_u16(&e[1]);
+	for (size_t p = n.payload;; p += BRANCH_ENTRY_LEN) {
+		if (p >= len) {
+			return false; /* unterminated list */
+		}
+		if (dict[p] == 0U) {
+			return true; /* end of list: node is well formed */
+		}
+		if (p + BRANCH_ENTRY_LEN > len) {
+			return false; /* truncated entry */
+		}
 
-		if (i > 0 && e[0] <= prev) {
+		uint8_t ch = dict[p];
+		size_t next = rd_u16(&dict[p + 1]);
+
+		if (prev != 0U && ch <= prev) {
 			return false; /* unsorted or duplicated */
 		}
-		prev = e[0];
+		prev = ch;
 
 		if (next <= off) {
 			return false; /* forward-only keeps the graph acyclic */
@@ -129,7 +224,6 @@ static bool validate_node(const uint8_t *dict, size_t len, size_t off, uint8_t d
 			return false;
 		}
 	}
-	return true;
 }
 
 bool remappr_autocorrect_validate(const uint8_t *dict, size_t len)
@@ -186,43 +280,34 @@ bool remappr_autocorrect_feed(struct remappr_autocorrect *ac, uint8_t ch,
 		return false;
 	}
 
-	size_t off = 0;
-	uint8_t children = 0;
-	size_t child_off = 0;
-	bool is_match = false;
+	struct cursor cur = {.off = 0U, .in_chain = false};
 	bool found = false;
 	struct remappr_autocorrect_match best = {0};
 
 	/* Descend the reversed trie over the history, newest character first.
 	 * Keep going past a match so a longer entry can win. */
 	for (uint8_t i = 0; i < ac->depth; i++) {
-		if (!node_at(ac->dict, ac->dict_len, off, &children, &child_off, NULL,
-			     &is_match)) {
-			break;
-		}
-		if (!child_lookup(ac->dict, child_off, children, hist_at(ac, i), &off)) {
-			break;
-		}
+		struct node n;
 
-		struct remappr_autocorrect_match cand = {0};
-
-		if (!node_at(ac->dict, ac->dict_len, off, &children, &child_off, &cand,
-			     &is_match)) {
+		if (!step(ac->dict, ac->dict_len, &cur, hist_at(ac, i))) {
 			break;
 		}
-		if (is_match) {
+		if (cur.in_chain) {
+			continue; /* mid-run: a match can only sit on a node */
+		}
+		if (!node_at(ac->dict, ac->dict_len, cur.off, &n)) {
+			break;
+		}
+		if (n.is_match) {
 			/* Never delete more than the user actually typed: a blob
 			 * claiming otherwise would eat text behind the word. */
 			uint8_t typed = (uint8_t)(i + 1U);
 
-			if (cand.backspaces > typed) {
-				cand.backspaces = typed;
+			best = n.match;
+			if (best.backspaces > typed) {
+				best.backspaces = typed;
 			}
-			best = cand;
 			found = true;
-		}
-		if (children == 0U) {
-			break;
 		}
 	}
 

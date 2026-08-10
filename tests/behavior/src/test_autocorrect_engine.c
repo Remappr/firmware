@@ -26,10 +26,8 @@
  * out in tests/autocorrect; this is the same dictionary.
  */
 static const uint8_t dict_teh[] = {
-	0x01, 'h', 0x04, 0x00,
-	0x01, 'e', 0x08, 0x00,
-	0x01, 't', 0x0C, 0x00,
-	0x80, 0x03, 0x03, 't', 'h', 'e',
+	0x00, 'h', 'e', 't', 0x00,             /* chain: h -> e -> t */
+	0x81, 0x03, 0x03, 't', 'h', 'e', 0x00, /* match "the", no children */
 };
 
 static uint32_t g_now_ms;
@@ -172,7 +170,7 @@ ZTEST(autocorrect_engine, test_invalid_dictionary_is_refused)
 {
 	/* Offset past the end: bind must fall back to "no dictionary" rather
 	 * than leaving the engine matching against a broken structure. */
-	static const uint8_t bad[] = {0x01, 'h', 0xFF, 0x00};
+	static const uint8_t bad[] = {0x01, 'h', 0xFF, 0x00, 0x00};
 
 	build_autocorrect(true, bad, sizeof(bad));
 
