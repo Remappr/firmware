@@ -1,0 +1,50 @@
+/*
+ * Bench fixture for the §5 &syscontrol report over BLE HOGP (PR #128).
+ *
+ * The DK has no key matrix, so — like the U575 bench node — the onboard Button 1
+ * (P0.11) is the one pressable input: a polling `bench_keys` gpio-keys node
+ * emits INPUT_KEY_SPACE, which the keymap's `extra-input-codes` maps to
+ * off-matrix position 0, bound here to `&syscontrol RSC_WAKE`.
+ *
+ * RSC_WAKE deliberately, not RSC_POWER/RSC_SLEEP: this reaches a real BLE host
+ * as a real System Control report, and waking an already-awake host is a no-op.
+ *
+ * Inject without pressing anything (Zephyr input shell over the J-Link VCOM):
+ *   input report 1 57 1 1
+ *   input report 1 57 0 1
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/remappr/keys.h>
+#include <dt-bindings/remappr/layout.h>
+#include <remappr/keymap-tokens.dtsi>
+#include <remappr/behavior-tokens.dtsi>
+
+/ {
+	bench_keys: bench_keys {
+		compatible = "gpio-keys";
+		polling-mode;
+		debounce-interval-ms = <50>;
+
+		onboard_btn1 {
+			gpios = <&gpio0 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_KEY_SPACE>;
+		};
+	};
+
+	remappr_keymap: remappr-keymap {
+		compatible = "remappr,keymap";
+		columns = <1>;
+		max-layers = <1>;
+		extra-input-codes = <INPUT_KEY_SPACE>;
+		placement = < KEY() >;
+
+		layer_0 {
+			compatible = "remappr,keymap-layer";
+			index = <0>;
+			actions = < &syscontrol RSC_WAKE >;
+		};
+	};
+};
