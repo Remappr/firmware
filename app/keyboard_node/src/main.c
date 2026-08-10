@@ -388,7 +388,11 @@ static int kb_start_transports(void)
 
 	if (err) {
 		LOG_ERR("HID init failed (%d)", err);
-		return err;
+		/* Non-fatal, like the BLE and radio legs below. A follower has no
+		 * host USB to fail into, and returning here aborted the whole
+		 * transports phase — node-bus included — so a board that merely
+		 * cannot fit its USB descriptors came up with no transport at all
+		 * rather than losing only the wired one. */
 	}
 
 #if defined(CONFIG_REMAPPR_BLE)
