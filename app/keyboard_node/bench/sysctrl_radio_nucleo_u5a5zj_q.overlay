@@ -1,0 +1,29 @@
+/*
+ * Bench fixture for the §5 &syscontrol forward over the 2.4 GHz uplink (PR #124).
+ *
+ * Rebinds position 0 of the remappr_bench14 shield to `&syscontrol RSC_WAKE`, so
+ * the press has to travel host_link -> radio_sink.sysctrl -> the SPI coprocessor
+ * -> the dongle, which widens the wire's u8 usage back into a System Control
+ * report on its own USB.
+ *
+ * RSC_WAKE deliberately, not RSC_POWER/RSC_SLEEP: the dongle emits a REAL report
+ * at the host, and waking an already-awake host is a no-op.
+ *
+ * Inject the press over the console (matrix codes are REMAPPR_KB_POS_BASE +
+ * position, see dt-bindings/remappr/layout.h):
+ *   input report 1 4096 1
+ *   input report 1 4096 0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&remappr_keymap {
+	layer_0 {
+		actions = <
+			&syscontrol RSC_WAKE &key 0x1F &key 0x20
+			&key 0x14 &key 0x1A &key 0x08
+			&key 0x04 &key 0x16 &key 0x07 &key 0x09
+			&key 0x1D &key 0x1B &key 0x06 &key 0x19
+		>;
+	};
+};
