@@ -417,6 +417,17 @@ static inline void bb_cluster_psk(struct bb *b, const uint8_t psk[16])
 	bb_table_end(b);
 }
 
+/* AUTOCORRECT table (§5.2-E): the serialized trie, carried verbatim. */
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_autocorrect(struct bb *b, const uint8_t *dict, uint32_t len)
+{
+	bb_table_begin(b, REMAPPR_TBL_AUTOCORRECT, 1);
+	for (uint32_t i = 0; i < len; i++) {
+		bb_put8(b, dict[i]);
+	}
+	bb_table_end(b);
+}
+
 /* LINK_PROFILE table (§8, N6): base profile byte + per-knob overrides, each
  * {u8 knob, u32 value LE}. Pass ovr=NULL/n=0 for a profile-only table. */
 // pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
