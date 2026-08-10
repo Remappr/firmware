@@ -6,3 +6,7 @@ zephyr_library()
 zephyr_library_sources(behavior.c behavior_taphold.c behavior_combos.c
 		       behavior_macros.c behavior_conditionals.c behavior_sequences.c
 		       behavior_unicode.c)
+
+# §5.2-E autocorrect glue: usage<->character mapping + correction playback over
+# lib/autocorrect's matcher. Only built when the matcher is in the image.
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_AUTOCORRECT behavior_autocorrect.c)
