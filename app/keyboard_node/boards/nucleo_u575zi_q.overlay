@@ -75,6 +75,13 @@
 		protocol-code = "mouse";
 		in-report-size = <7>;
 		in-polling-period-us = <1000>;
+		/* Disabled on this board only: the OTG FS controller has six bidir
+		 * endpoints, and the other five IN interfaces already claim them.
+		 * An `okay` node here is added to the USB configuration whether or
+		 * not CONFIG_REMAPPR_HID_MOUSE registers a descriptor for it, so it
+		 * has to be disabled in lockstep with that symbol — see the note in
+		 * nucleo_u575zi_q.conf. */
+		status = "disabled";
 	};
 
 	/* Control transport (§18/§29): vendor-defined HID (usage page 0xFF00),

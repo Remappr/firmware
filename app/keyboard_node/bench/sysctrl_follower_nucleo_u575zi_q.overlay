@@ -1,0 +1,27 @@
+/*
+ * Bench fixture for the §N4c follower &syscontrol forward (PR #123).
+ *
+ * The board overlay binds this follower's single position to `&consumer
+ * RC_VOL_UP` (the consumer-forward proof); this swaps it for `&syscontrol
+ * RSC_WAKE` so the new REMAPPR_INPUT_SYSCTRL (0x4) node-bus wire kind is what
+ * travels upstream to the coordinator.
+ *
+ * RSC_WAKE deliberately, not RSC_POWER/RSC_SLEEP: the coordinator turns the
+ * forwarded event into a real System Control HID report on the host, and
+ * waking an already-awake host is a no-op.
+ *
+ * Inject the press over the console (INPUT_KEY_SPACE = the extra-input-code
+ * this keymap maps to position 0):
+ *   input report 1 57 1 1
+ *   input report 1 57 0 1
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <dt-bindings/remappr/keys.h>
+
+&remappr_keymap {
+	layer_0 {
+		actions = < &syscontrol RSC_WAKE >;
+	};
+};
