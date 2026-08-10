@@ -755,3 +755,64 @@ ZTEST(cluster_decode, test_resolve_encoder)
 	zassert_equal(remappr_cluster_resolve_encoder(&node, 1, &abs),
 		      REMAPPR_CLUSTER_RESOLVE_OOB, "must not wrap the index space");
 }
+
+/* ---- TBL_AUTOCORRECT (§5.2-E dictionary) -------------------------------- */
+
+/* A minimal valid trie: chain "het" then a match node. Its structure is the
+ * autocorrect suite's business; here it only has to survive the round trip. */
+static const uint8_t ac_dict[] = {
+	0x00, 'h', 'e', 't', 0x00,
+	0x81, 0x03, 0x03, 't', 'h', 'e', 0x00,
+};
+
+ZTEST(cluster_decode, test_autocorrect_present)
+{
+	struct bb b;
+	const uint8_t *dict = NULL;
+	uint32_t dlen = 0;
+
+	bb_init(&b);
+	bb_autocorrect(&b, ac_dict, sizeof(ac_dict));
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_autocorrect(b.buf, b.len, &dict, &dlen),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(dlen, sizeof(ac_dict), "whole payload reported");
+	zassert_mem_equal(dict, ac_dict, sizeof(ac_dict), "carried verbatim");
+	/* Zero-copy: the pointer must land INSIDE the blob, since the matcher
+	 * walks it in place rather than owning a copy. */
+	zassert_true(dict > b.buf && dict < b.buf + b.len, "points into the blob");
+}
+
+ZTEST(cluster_decode, test_autocorrect_absent)
+{
+	struct bb b;
+	const uint8_t *dict = (const uint8_t *)0x1234;
+	uint32_t dlen = 99;
+
+	bb_init(&b);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_autocorrect(b.buf, b.len, &dict, &dlen),
+		      REMAPPR_CONFIG_OK);
+	zassert_is_null(dict, "absent table -> no dictionary");
+	zassert_equal(dlen, 0, "absent table -> zero length");
+}
+
+ZTEST(cluster_decode, test_autocorrect_empty_clears)
+{
+	struct bb b;
+	const uint8_t *dict = (const uint8_t *)0x1234;
+	uint32_t dlen = 99;
+
+	/* An empty table is how an app clears the dictionary without dropping
+	 * the table — it must read as "no dictionary", not as an error. */
+	bb_init(&b);
+	bb_autocorrect(&b, ac_dict, 0);
+	bb_finalize(&b, 2, 1, 1);
+
+	zassert_equal(remappr_config_decode_autocorrect(b.buf, b.len, &dict, &dlen),
+		      REMAPPR_CONFIG_OK);
+	zassert_is_null(dict, "empty table -> no dictionary");
+	zassert_equal(dlen, 0, "empty table -> zero length");
+}

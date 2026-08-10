@@ -173,6 +173,16 @@ void eng_output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 		if (e->sticky_armed && e->sticky_owner_pos < 0) {
 			e->sticky_owner_pos = (int16_t)pos;
 		}
+
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+		/* §5.2-E: every emitted key passes through here, which is what
+		 * autocorrect needs — it must see the RESOLVED usage (after
+		 * layers, tap-hold and morphs), not the raw position. Emitted
+		 * last so the key itself is already in the report: the
+		 * correction's backspaces then delete a typo the host has
+		 * actually seen. */
+		eng_autocorrect_on_key(e, pos, (uint8_t)usage);
+#endif
 	}
 	eng_emit(e);
 }
@@ -1195,6 +1205,27 @@ void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
 	e->autocorrect_cb = cb;
 	e->autocorrect_user = user;
 }
+
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+void remappr_engine_set_autocorrect_dict(struct remappr_engine *e,
+					 const uint8_t *dict, size_t len)
+{
+	if (e == NULL) {
+		return;
+	}
+	eng_autocorrect_set_dict(e, dict, len);
+}
+
+void remappr_engine_set_autocorrect(struct remappr_engine *e, bool enabled)
+{
+	if (e == NULL) {
+		return;
+	}
+	e->autocorrect_enabled = enabled;
+	/* Whatever was typed before the switch is not part of the next word. */
+	eng_autocorrect_reset(e);
+}
+#endif
 
 void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
 {

@@ -99,6 +99,10 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY ui/feedback/display)
 # report per tick (pure C, native_sim-tested) — §15/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
 
+# On-device autocorrect: reversed-trie dictionary + matcher behind
+# REMAPPR_BH_AUTOCORRECT (pure C, native_sim-tested) — §5.2-E.
+add_subdirectory_ifdef(CONFIG_REMAPPR_AUTOCORRECT autocorrect)
+
 # Semantic action namespace + resolver: maps (personality, action) -> concrete
 # output descriptor, mapping (not collapsing) the frozen HID/mouse/connectivity/
 # lighting outputs (pure C, native_sim-tested) — §F. The Zephyr output adapter
