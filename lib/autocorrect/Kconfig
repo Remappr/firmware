@@ -1,0 +1,16 @@
+# Remappr on-device autocorrect matcher (keymap-dsl §5.2-E).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_AUTOCORRECT
+	bool "Remappr on-device autocorrect matcher"
+	depends on REMAPPR
+	help
+	  Pure-C corrector behind REMAPPR_BH_AUTOCORRECT: a reversed trie over typo
+	  spellings plus a matcher that walks it against the characters typed so
+	  far, reporting how many to delete and what to type instead. The dictionary
+	  is a flat, position-independent byte array used IN PLACE (it lives in the
+	  config blob), and arrives from the host untrusted — validate it once after
+	  a commit with remappr_autocorrect_validate(); the matcher re-checks every
+	  bound regardless. No kernel dependency and no allocation, so it is
+	  unit-tested on native_sim. The behavior + callback path already exists;
+	  this is the corrector module it was waiting for.
