@@ -616,6 +616,7 @@ static void rx_thread_fn(void *a, void *b, void *c)
 
 	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
 	uint32_t last_version_ms = 0; /* wall-clock of the last handshake retry */
+	uint32_t last_status_ms = 0;  /* ... and of the last link-state re-query */
 
 	while (true) {
 		/* Wait for the edge ISR for low latency, but time out and re-poll
@@ -658,6 +659,35 @@ static void rx_thread_fn(void *a, void *b, void *c)
 		 * and could leave a boot that missed the burst unnegotiated forever. */
 		if (atomic_get(&link_negotiated)) {
 			last_version_ms = 0;
+			/* Negotiated but the link still reads down: ask for the
+			 * CURRENT state on the same cadence. LINK_CONNECTED is only
+			 * ever sent on the connect EDGE, so a main MCU that reboots
+			 * (or is re-flashed) while the coprocessor stays up never
+			 * hears one — link_ready sticks at 0, remappr_radio_ready()
+			 * stays false, and the host-link arbiter can never pick the
+			 * dongle. The 2.4 GHz leg is then silently dead until
+			 * something happens to reset the coprocessor. GET_STATUS is
+			 * already answered with LINK_CONNECTED/LINK_LOST
+			 * (app/radio_coprocessor/src/spi_host.c); asking here rather
+			 * than from the VERSION handler keeps the reply on the next
+			 * drain instead of racing the transfer we are inside of.
+			 * Self-limiting: it stops as soon as the state comes back
+			 * connected, and a genuinely down link re-asks at the same
+			 * slow cadence as the handshake retry. */
+			if (!atomic_get(&link_ready)) {
+				uint32_t now = k_uptime_get_32();
+
+				if (last_status_ms == 0 ||
+				    (uint32_t)(now - last_status_ms) >=
+					    REMAPPR_RADIO_SPI_VERSION_RETRY_MS) {
+					(void)send_locked(
+						REMAPPR_SPI_LINK_GET_STATUS, 0,
+						NULL, 0);
+					last_status_ms = now;
+				}
+			} else {
+				last_status_ms = 0;
+			}
 		} else {
 			uint32_t now = k_uptime_get_32();
 
