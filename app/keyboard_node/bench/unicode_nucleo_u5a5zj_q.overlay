@@ -1,0 +1,25 @@
+/*
+ * Bench fixture for the §5.2-E &unicode emitter (PR #125).
+ *
+ * Rebinds position 0 of the remappr_bench14 shield to `&unicode 0x263A` (☺) so
+ * the per-OS keystroke sequence can be observed on the keyboard HID interface
+ * without a config push. Every other position keeps the shield's binding.
+ *
+ * Inject a press without touching the matrix (Zephyr input shell; matrix codes
+ * are REMAPPR_KB_POS_BASE + position, see dt-bindings/remappr/layout.h):
+ *   input report 1 4096 1
+ *   input report 1 4096 0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&remappr_keymap {
+	layer_0 {
+		actions = <
+			&unicode 0x263A &key 0x1F &key 0x20
+			&key 0x14 &key 0x1A &key 0x08
+			&key 0x04 &key 0x16 &key 0x07 &key 0x09
+			&key 0x1D &key 0x1B &key 0x06 &key 0x19
+		>;
+	};
+};
