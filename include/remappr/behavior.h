@@ -33,6 +33,9 @@
 
 #include <remappr/behavior_table.h>
 #include <remappr/hid_report.h>
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+#include <remappr/autocorrect.h> /* §5.2-E matcher state embedded in the engine */
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -116,6 +119,13 @@ extern "C" {
  * 10 (2 modifier presses + 'u' + 2 releases + 4 hex digits + Enter). */
 #ifndef REMAPPR_BEHAVIOR_UNICODE_STEPS
 #define REMAPPR_BEHAVIOR_UNICODE_STEPS 12
+#endif
+
+/* Longest autocorrect sequence, in macro steps: the backspaces that delete the
+ * typo, plus the replacement (up to 3 steps per character when it needs a shift
+ * press/release around the tap). */
+#ifndef REMAPPR_BEHAVIOR_AUTOCORRECT_STEPS
+#define REMAPPR_BEHAVIOR_AUTOCORRECT_STEPS 64
 #endif
 
 /** Host input method used to type a REMAPPR_BH_UNICODE codepoint (§5.2-E).
@@ -398,6 +408,16 @@ struct remappr_engine {
 	struct remappr_macro_step uni_steps[REMAPPR_BEHAVIOR_UNICODE_STEPS];
 	struct remappr_macro uni_macro;
 
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+	// pattern-check: skip — three state fields on the existing engine struct
+	/* §5.2-E autocorrect: the typed-character history + the correction the
+	 * matcher fires, built here and played through the macro player, so both
+	 * must outlive the dispatch call that started them. */
+	struct remappr_autocorrect ac;
+	struct remappr_macro_step ac_steps[REMAPPR_BEHAVIOR_AUTOCORRECT_STEPS];
+	struct remappr_macro ac_macro;
+#endif
+
 	/* Conditional layers (§44.3): bit i set => conditionals[i]'s then_layer
 	 * is currently auto-pushed. Reconciled before each press resolves. */
 	uint32_t cond_active;
@@ -528,6 +548,21 @@ enum remappr_unicode_mode remappr_engine_unicode_mode(const struct remappr_engin
 /** Register the autocorrect-state sink for REMAPPR_BH_AUTOCORRECT. Optional. */
 void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
 				       remappr_autocorrect_cb cb, void *user);
+
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+/** Bind the §5.2-E autocorrect dictionary (config-blob bytes, used in place —
+ *  it must outlive the engine). A dictionary that fails validation is REFUSED
+ *  and leaves correction off: the matcher would stay bounds-safe, but a broken
+ *  structure can only produce nonsense corrections, and silently correcting
+ *  wrongly is worse than not correcting. Pass NULL/0 to unbind. */
+void remappr_engine_set_autocorrect_dict(struct remappr_engine *e,
+					 const uint8_t *dict, size_t len);
+
+/** Set the autocorrect flag directly — the same state REMAPPR_BH_AUTOCORRECT
+ *  toggles, for a config default or a host-side switch. Does NOT fire the sink
+ *  callback: that reports the BEHAVIOR toggling, not an external set. */
+void remappr_engine_set_autocorrect(struct remappr_engine *e, bool enabled);
+#endif
 
 /** Tell the engine the pointer is active (motion / scroll) for the auto
  *  mouse-layer (§5.2-B &autolayer). While the feature is enabled, the first call
