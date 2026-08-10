@@ -147,6 +147,13 @@ MOUSE_SET_SCROLL_MODE = 0x04    # arg: u8 mode (sealed/mutating)
 # KEYBOARD-namespace verbs (RUCP §5.3).
 KBD_GET_KEYMAP_BOUNDS = 0x42
 KBD_GET_KEY_LAYOUT = 0x43
+KBD_GET_UNICODE_MODE = 0x44     # §5.2-E: -> u8 mode | u8 supported bitmask
+KBD_SET_UNICODE_MODE = 0x45     # §5.2-E: arg u8 mode (sealed/mutating, persisted)
+
+# Host input methods a &unicode codepoint can be typed with (§5.2-E;
+# enum remappr_unicode_mode in include/remappr/behavior.h). Index = mode value,
+# and bit i of the GET reply's `supported` mask = mode i.
+UNICODE_MODE_NAMES = ("off", "linux", "macos", "windows", "wincompose")
 
 # LIGHTING-namespace output-feedback verbs (RUCP §5.7, sealed/mutating —
 # served plaintext while the node's §19 auth is dev-disabled).
@@ -951,6 +958,36 @@ def cmd_set_rate(ctrl: Control, hz: int, short_id: int = 0) -> None:
     print(f"  report rate set: {applied} Hz (requested {hz})")
 
 
+def cmd_unicode_mode(ctrl: Control, short_id: int = 0) -> None:
+    """Read the host input method used to type &unicode codepoints
+    (KEYBOARD.GET_UNICODE_MODE, §5.2-E): the selected mode plus the bitmask of
+    the ones this node can type. Open read; ERR_CMD where no unicode ops are
+    wired (a node without a keyboard engine)."""
+    data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_UNICODE_MODE, short_id,
+                             retries=RELAY_READ_RETRIES if short_id else 0)
+    if len(data) < 2:
+        raise ControlError(f"unicode-mode payload too short ({len(data)} B)")
+    mode, supported = data[0], data[1]
+    name = (UNICODE_MODE_NAMES[mode] if mode < len(UNICODE_MODE_NAMES)
+            else f"unknown({mode})")
+    avail = [n for i, n in enumerate(UNICODE_MODE_NAMES) if supported & (1 << i)]
+    print(f"  mode         : {name} ({mode})")
+    print(f"  supported    : {', '.join(avail) or 'none'}")
+
+
+def cmd_set_unicode(ctrl: Control, mode: str, short_id: int = 0) -> None:
+    """Select the host input method (KEYBOARD.SET_UNICODE_MODE, §5.2-E). Sealed
+    and mutating; the node persists the choice across reboots. A method the node
+    cannot type is rejected (ERR_ARG) rather than guessed at."""
+    value = (UNICODE_MODE_NAMES.index(mode) if mode in UNICODE_MODE_NAMES
+             else int(mode, 0))
+    ctrl.universal_ok(NS_KEYBOARD, KBD_SET_UNICODE_MODE, short_id,
+                      bytes([value]))
+    name = (UNICODE_MODE_NAMES[value] if value < len(UNICODE_MODE_NAMES)
+            else str(value))
+    print(f"  unicode mode set: {name} ({value})")
+
+
 def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
     print one row per position so the layout can be rendered. Chunked: re-issue
@@ -1209,6 +1246,16 @@ def main() -> int:
                         help="KEYBOARD.GET_KEY_LAYOUT (physical board layout)")
     gl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    um = sub.add_parser("unicode-mode",
+                        help="KEYBOARD.GET_UNICODE_MODE (&unicode input method)")
+    um.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    su = sub.add_parser("set-unicode",
+                        help="KEYBOARD.SET_UNICODE_MODE <mode> (persisted)")
+    su.add_argument("mode",
+                    help=f"one of {', '.join(UNICODE_MODE_NAMES)}, or a raw number")
+    su.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     gb = sub.add_parser("get-bounds",
                         help="KEYBOARD.GET_KEYMAP_BOUNDS (layer/position budget)")
     gb.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -1316,6 +1363,10 @@ def main() -> int:
                 cmd_get_layout(ctrl, args.short_id)
             elif args.cmd == "get-bounds":
                 cmd_get_bounds(ctrl, args.short_id)
+            elif args.cmd == "unicode-mode":
+                cmd_unicode_mode(ctrl, args.short_id)
+            elif args.cmd == "set-unicode":
+                cmd_set_unicode(ctrl, args.mode, args.short_id)
             elif args.cmd == "diag":
                 cmd_diag(ctrl, args.short_id)
             elif args.cmd == "err-counters":
