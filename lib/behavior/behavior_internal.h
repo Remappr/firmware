@@ -64,6 +64,17 @@ void eng_macro_release_all(struct remappr_engine *e);
 void eng_macro_pos_released(struct remappr_engine *e, uint16_t pos);
 void eng_start_macro(struct remappr_engine *e, uint16_t pos,
 		     const struct remappr_behavior *bh);
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+/* ---- autocorrect (behavior_autocorrect.c), §5.2-E ------------------------- */
+/* Feed one emitted key usage; plays a correction when the dictionary fires. */
+void eng_autocorrect_on_key(struct remappr_engine *e, uint16_t pos, uint8_t usage);
+/* Break the typed run (word boundary handled by the caller, layer/cursor moves). */
+void eng_autocorrect_reset(struct remappr_engine *e);
+/* Bind a dictionary; a blob that fails validation disables correction. */
+void eng_autocorrect_set_dict(struct remappr_engine *e, const uint8_t *dict,
+			      size_t len);
+#endif
+
 void eng_start_macro_direct(struct remappr_engine *e, uint16_t pos,
 			    const struct remappr_macro *m);
 bool eng_macro_tick(struct remappr_engine *e, uint32_t now);
