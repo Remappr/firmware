@@ -142,7 +142,7 @@ const struct remappr_mouse_config *kb_mouse_config(void)
 /* (Re)decode TBL_MOUSE on boot load and on every COMMIT, like the other tables.
  * An absent table zeroes the config, which the pointer path reads as "keep the
  * built-in ramp" — so a blob without it behaves exactly as before. */
-static void kb_apply_mouse(const uint8_t *buf, size_t len)
+void kb_apply_mouse(const uint8_t *buf, size_t len)
 {
 	int rc = remappr_config_decode_mouse(buf, len, cfg_mouse_accel,
 					     ARRAY_SIZE(cfg_mouse_accel), &cfg_mouse);

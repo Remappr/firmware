@@ -287,6 +287,12 @@ extern struct remappr_keymap cfg_keymap;
  * table (boot load + every COMMIT). Absent/invalid table clears the bindings. */
 void kb_apply_action_bindings(const uint8_t *buf, size_t len);
 
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+/* §15: (re)decode TBL_MOUSE (pointer CPI / accel curve) from `buf`. The pointer
+ * path reads the result live, so a COMMIT re-decode takes effect immediately. */
+void kb_apply_mouse(const uint8_t *buf, size_t len);
+#endif
+
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 /* §5.2-E: bind TBL_AUTOCORRECT from `buf` into the engine (by pointer — the
  * matcher walks the dictionary in place, so `buf` must be the LIVE blob), and

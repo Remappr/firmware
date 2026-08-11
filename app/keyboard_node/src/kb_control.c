@@ -200,6 +200,13 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	 * them to the personality adapter (additive overlay on the keymap). */
 	kb_apply_action_bindings(blob, len);
 #endif
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+	/* §15: re-decode the pointer settings from the same freshly-committed blob.
+	 * kb_apply_mouse has always documented itself as running "on boot load and
+	 * on every COMMIT" — the COMMIT half was simply never called, so an app that
+	 * edited the CPI or the accel curve saw nothing until the next reboot. */
+	kb_apply_mouse(blob, len);
+#endif
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 	/* §5.2-E: re-bind the dictionary from the same freshly-committed blob.
 	 * Without this a pushed dictionary did not take effect until the next
