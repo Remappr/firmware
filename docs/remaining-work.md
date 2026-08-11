@@ -45,7 +45,7 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 | Item | Plan § | Status | Effort | Blocking | Note / path |
 |---|---|---|---|---|---|
 | Self-describing behavior metadata / GET_BEHAVIOR_CATALOG enabler | §43.3 | partial (apply_behavior + subs pool done) | medium | feature | No catalog/descriptor code; deferred to M14.0 |
-| Autocorrect (trie dictionary in blob) | §43.5 | **partial (2026-06-24)** | medium | feature | `BH_AUTOCORRECT` (type 32) toggle + `autocorrect_cb` sink DONE (backs `&autocorrect`); the **trie dictionary / correction logic** is still the gap |
+| Autocorrect (trie dictionary in blob) | §43.5 | **DONE 2026-08-11** | medium | feature | `BH_AUTOCORRECT` (type 32) toggle + `autocorrect_cb` sink, the reversed-trie matcher (`lib/autocorrect`), `TBL_AUTOCORRECT` (24) decode, the host encoder, and the app's dictionary editor. The engine flag now follows the bind, so a committed dictionary corrects without a key press. HIL-unproven |
 | Runtime mouse config: CPI / accel curves / drag-scroll / auto-mouse-layer (`TBL_MOUSE`) | §43.4, §43.6, §44.3 | **partial (2026-06-24)** | large | feature | **drag-scroll** (`BH_MOUSE` DRAGSCROLL op / `&dragscroll`) + **auto-mouse-layer** (`BH_AUTO_LAYER` / `&autolayer` + `remappr_engine_pointer_active()`) DONE as behaviors. The `TBL_MOUSE` runtime-config table (CPI/accel curves) is still gap; M14.2 |
 | Encoders: `TBL_ENCODER` + INPUT_ENCODER binding | §43.4, §44.3 | **partial (2026-06-24)** | medium | feature | A key can now *fire* `&encoder` via `BH_PERIPHERAL` (type 36, ENCODER kind) → peripheral sink. The **input-side** `TBL_ENCODER` binding (turn → behavior) is still gap; M14.3 |
 | Aliases (`TBL_ALIAS`) | §43.4 | gap (slot 10 reserved) | small | optional | M14.3 |

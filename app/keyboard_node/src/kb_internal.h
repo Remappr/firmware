@@ -286,6 +286,17 @@ extern struct remappr_keymap cfg_keymap;
 /* §F: re-decode the active blob's TBL_ACTION_BINDING into the adapter's borrowed
  * table (boot load + every COMMIT). Absent/invalid table clears the bindings. */
 void kb_apply_action_bindings(const uint8_t *buf, size_t len);
+
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+/* §5.2-E: bind TBL_AUTOCORRECT from `buf` into the engine (by pointer — the
+ * matcher walks the dictionary in place, so `buf` must be the LIVE blob), and
+ * set the engine's autocorrect flag from whether that dictionary has entries.
+ * Called on every COMMIT with the freshly activated blob. */
+void kb_apply_autocorrect(const uint8_t *buf, size_t len);
+/* The same bind against whatever blob is active now. Boot calls this AFTER
+ * remappr_engine_init(), which would otherwise zero the binding. */
+void kb_bind_active_autocorrect(void);
+#endif
 #endif
 #endif
 #endif
