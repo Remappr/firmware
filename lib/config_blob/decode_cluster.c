@@ -110,6 +110,52 @@ int remappr_config_decode_cluster_psk(const uint8_t *buf, size_t len,
 	return REMAPPR_CONFIG_OK;
 }
 
+/* §6 N5b: zero the cluster PSK inside a chunk of the active blob before it is
+ * handed to a host.
+ *
+ * READ_CONFIG_CHUNK is an OPEN, unsealed verb — any host that can reach the
+ * control interface may read the active blob back — and the PSK is what
+ * authenticates §6 election and roster messages. Handing it out in the clear
+ * would let a reader forge them. §17 already scrubs private macro bodies on this
+ * exact path; the key is at least as sensitive, so it gets the same treatment.
+ *
+ * @p data holds blob bytes [@p off, @p off + @p n). The table HEADER is left
+ * intact, so a host still learns that the cluster is authenticated (and the blob
+ * still frames correctly) — only the key bytes are hidden. Safe to call in place.
+ */
+void remappr_config_redact_cluster_psk(const uint8_t *blob, size_t blob_len,
+				       uint32_t off, uint8_t *data, size_t n)
+{
+	const uint8_t *tbl;
+	uint32_t dlen;
+	uint16_t ver;
+	uint64_t tbl_off, win_lo, win_hi, a, b, lo, hi;
+
+	if (blob == NULL || data == NULL || n == 0U) {
+		return;
+	}
+	if (!remappr_blob_find_table(blob, blob_len, REMAPPR_TBL_CLUSTER_SEC, &ver,
+				     &tbl, &dlen)) {
+		return; /* unauthenticated cluster: no key to hide */
+	}
+
+	/* Hide the WHOLE payload, not just the first PSK_LEN bytes: the table is
+	 * append-only (a future rotation id or second key lands in the same
+	 * payload), and a scrubber that only knew about today's field would leak
+	 * tomorrow's. */
+	tbl_off = (uint64_t)(uintptr_t)(tbl - blob);
+	win_lo = (uint64_t)off;
+	win_hi = (uint64_t)off + (uint64_t)n;
+	a = tbl_off;
+	b = tbl_off + (uint64_t)dlen;
+	lo = a > win_lo ? a : win_lo;
+	hi = b < win_hi ? b : win_hi;
+
+	for (uint64_t q = lo; q < hi; q++) {
+		data[(size_t)(q - win_lo)] = 0U;
+	}
+}
+
 const struct remappr_cluster_node *remappr_cluster_find(
 	const struct remappr_cluster_config *cfg,
 	const uint8_t *uid, uint8_t uid_len)

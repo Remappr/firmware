@@ -260,6 +260,10 @@ static uint8_t h_read_chunk(struct remappr_control *c, const uint8_t *arg,
 	/* §17 macro secrets: blank out any private (write-only) macro's step bytes
 	 * in this chunk so a host can overwrite such a macro but never read it back. */
 	remappr_config_redact_private_macros(buf, len, off, data, n);
+	/* §6 N5b: same reasoning for the cluster PSK. This verb is unsealed, and the
+	 * key authenticates election/roster messages — a host that could read it
+	 * could forge them. The table header stays, only the key bytes go. */
+	remappr_config_redact_cluster_psk(buf, len, off, data, n);
 	*dlen = n;
 	return REMAPPR_CTRL_OK;
 }
