@@ -166,7 +166,15 @@ static void kb_apply_mouse(const uint8_t *buf, size_t len)
  * walks it in place, so it costs no RAM — which means every rebind must happen
  * while `buf` is the live active blob, exactly like the keymap itself. The
  * engine validates the trie and refuses a broken one, so a bad table degrades to
- * "no correction" rather than to nonsense corrections. */
+ * "no correction" rather than to nonsense corrections.
+ *
+ * The bind also decides the engine's autocorrect FLAG, because nothing else
+ * does: the flag starts clear, so a device whose config carries a dictionary
+ * would correct nothing until some key happened to fire &autocorrect — a
+ * dictionary the user deliberately pushed, silently inert. Committing a
+ * non-empty dictionary is the request; an empty or rejected one turns it back
+ * off so the toggle can never be left on with nothing to match against.
+ * &autocorrect still overrides this at runtime, until the next commit. */
 static void kb_apply_autocorrect(const uint8_t *buf, size_t len)
 {
 	const uint8_t *dict = NULL;
@@ -176,9 +184,11 @@ static void kb_apply_autocorrect(const uint8_t *buf, size_t len)
 	if (rc != REMAPPR_CONFIG_OK) {
 		LOG_WRN("Autocorrect dictionary (§5.2-E) decode failed (%d); off", rc);
 		remappr_engine_set_autocorrect_dict(&engine, NULL, 0U);
+		remappr_engine_set_autocorrect(&engine, false);
 		return;
 	}
 	remappr_engine_set_autocorrect_dict(&engine, dict, dict_len);
+	remappr_engine_set_autocorrect(&engine, dict_len > 0U);
 	if (dict_len > 0U) {
 		LOG_INF("Autocorrect dictionary active (%u bytes)", dict_len);
 	}
