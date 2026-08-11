@@ -529,6 +529,13 @@ void engine_setup(void)
 	if (stored != NULL) {
 		LOG_INF("Loaded stored config (keymap from flash)");
 		remappr_engine_init(&engine, stored, engine_report, NULL);
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+		/* §5.2-E: AFTER the init, which memsets the engine. Binding during
+		 * the config load (where every other table is decoded) left the
+		 * dictionary pointer and the enable flag zeroed a moment later, so a
+		 * stored dictionary silently never reached the matcher. */
+		kb_bind_active_autocorrect();
+#endif
 	} else {
 		LOG_INF("No stored config; using built-in keymap");
 		remappr_engine_init(&engine, &eng_keymap, engine_report, NULL);

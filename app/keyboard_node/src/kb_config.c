@@ -166,8 +166,16 @@ static void kb_apply_mouse(const uint8_t *buf, size_t len)
  * walks it in place, so it costs no RAM — which means every rebind must happen
  * while `buf` is the live active blob, exactly like the keymap itself. The
  * engine validates the trie and refuses a broken one, so a bad table degrades to
- * "no correction" rather than to nonsense corrections. */
-static void kb_apply_autocorrect(const uint8_t *buf, size_t len)
+ * "no correction" rather than to nonsense corrections.
+ *
+ * The bind also decides the engine's autocorrect FLAG, because nothing else
+ * does: the flag starts clear, so a device whose config carries a dictionary
+ * would correct nothing until some key happened to fire &autocorrect — a
+ * dictionary the user deliberately pushed, silently inert. Committing a
+ * non-empty dictionary is the request; an empty or rejected one turns it back
+ * off so the toggle can never be left on with nothing to match against.
+ * &autocorrect still overrides this at runtime, until the next commit. */
+void kb_apply_autocorrect(const uint8_t *buf, size_t len)
 {
 	const uint8_t *dict = NULL;
 	uint32_t dict_len = 0;
@@ -176,12 +184,32 @@ static void kb_apply_autocorrect(const uint8_t *buf, size_t len)
 	if (rc != REMAPPR_CONFIG_OK) {
 		LOG_WRN("Autocorrect dictionary (§5.2-E) decode failed (%d); off", rc);
 		remappr_engine_set_autocorrect_dict(&engine, NULL, 0U);
+		remappr_engine_set_autocorrect(&engine, false);
 		return;
 	}
 	remappr_engine_set_autocorrect_dict(&engine, dict, dict_len);
+	remappr_engine_set_autocorrect(&engine, dict_len > 0U);
 	if (dict_len > 0U) {
 		LOG_INF("Autocorrect dictionary active (%u bytes)", dict_len);
 	}
+}
+
+/* Bind the dictionary from whatever blob is ACTIVE right now.
+ *
+ * Boot has to do this AFTER remappr_engine_init(), which memsets the whole
+ * engine — binding during the config load (where every other table is decoded)
+ * left the pointer and the flag zeroed a moment later, so a stored dictionary
+ * never reached the matcher at all. Nothing reported it: the decode succeeded,
+ * the log line printed, and the keyboard just never corrected. */
+void kb_bind_active_autocorrect(void)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	if (remappr_config_store_active(&cfg_store, &buf, &len) != REMAPPR_STORE_OK) {
+		return; /* built-in keymap: no blob, nothing to bind */
+	}
+	kb_apply_autocorrect(buf, len);
 }
 #endif /* CONFIG_REMAPPR_AUTOCORRECT */
 
@@ -559,9 +587,10 @@ const struct remappr_keymap *load_stored_config(void)
 	 * however its blob authored TBL_MOUSE. */
 	kb_apply_mouse(buf, len);
 #endif
-#if defined(CONFIG_REMAPPR_AUTOCORRECT)
-	kb_apply_autocorrect(buf, len); /* §5.2-E: the correction dictionary */
-#endif
+	/* NOTE: the autocorrect dictionary is deliberately NOT bound here — it is
+	 * engine state, and remappr_engine_init() (which runs after this returns)
+	 * would zero it. kb_bind_active_autocorrect() does it once the engine
+	 * exists. */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
 	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
