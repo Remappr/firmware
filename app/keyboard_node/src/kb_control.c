@@ -200,6 +200,12 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	 * them to the personality adapter (additive overlay on the keymap). */
 	kb_apply_action_bindings(blob, len);
 #endif
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+	/* §5.2-E: re-bind the dictionary from the same freshly-committed blob.
+	 * Without this a pushed dictionary did not take effect until the next
+	 * reboot — and the boot path did not bind it either. */
+	kb_apply_autocorrect(blob, len);
+#endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 	/* A freshly committed config is presumed good: clear any boot-counter trip
 	 * (so a host re-flash exits recovery on the next boot) and record its
