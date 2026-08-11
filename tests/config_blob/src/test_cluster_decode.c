@@ -387,6 +387,81 @@ ZTEST(cluster_decode, test_psk_present)
 	zassert_mem_equal(out, psk, sizeof(psk), "key copied verbatim");
 }
 
+/* The PSK never leaves the device on the read-back path. READ_CONFIG_CHUNK is
+ * unsealed, so anything left in the returned bytes is readable by any host.
+ *
+ * Note the returned image no longer matches the blob's CRC — scrubbing body
+ * bytes necessarily breaks it, exactly as the §17 private-macro scrub does. A
+ * read-back is for inspection, not for pushing straight back. */
+ZTEST(cluster_decode, test_redacts_psk_on_read_back)
+{
+	struct bb b;
+	uint8_t orig[BB_CAP];
+	const uint8_t psk[REMAPPR_CLUSTER_PSK_LEN] = {
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+		0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+	uint32_t key_at = 0;
+	bool located = false;
+
+	bb_init(&b);
+	bb_cluster_psk(&b, psk);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_blob_validate(b.buf, b.len, NULL), REMAPPR_CONFIG_OK);
+	memcpy(orig, b.buf, b.len);
+
+	for (uint32_t i = 0; i + REMAPPR_CLUSTER_PSK_LEN <= b.len; i++) {
+		if (memcmp(&orig[i], psk, REMAPPR_CLUSTER_PSK_LEN) == 0) {
+			key_at = i;
+			located = true;
+			break;
+		}
+	}
+	zassert_true(located, "test blob must actually carry the key");
+
+	/* Redact the whole blob in place, as the control read path does per chunk. */
+	remappr_config_redact_cluster_psk(b.buf, b.len, 0, b.buf, b.len);
+
+	for (uint32_t i = 0; i + REMAPPR_CLUSTER_PSK_LEN <= b.len; i++) {
+		zassert_true(memcmp(&b.buf[i], psk, REMAPPR_CLUSTER_PSK_LEN) != 0,
+			     "cluster PSK leaked at offset %u", i);
+	}
+	for (uint32_t i = key_at; i < key_at + REMAPPR_CLUSTER_PSK_LEN; i++) {
+		zassert_equal(b.buf[i], 0, "key byte %u not zeroed", i);
+	}
+	/* Everything else — blob header, table header — is untouched, so a host
+	 * still sees that the cluster is authenticated. */
+	for (uint32_t i = 0; i < b.len; i++) {
+		if (i >= key_at && i < key_at + REMAPPR_CLUSTER_PSK_LEN) {
+			continue;
+		}
+		zassert_equal(b.buf[i], orig[i], "non-key byte %u changed", i);
+	}
+}
+
+/* A chunked read must scrub the part of the key inside ITS window — the host
+ * reads the blob back in frames, so the key routinely straddles a boundary. */
+ZTEST(cluster_decode, test_redacts_psk_across_chunk_boundary)
+{
+	struct bb b;
+	uint8_t win[16];
+	const uint8_t psk[REMAPPR_CLUSTER_PSK_LEN] = {
+		0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+		0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10};
+
+	bb_init(&b);
+	bb_cluster_psk(&b, psk);
+	bb_finalize(&b, 2, 1, 1);
+
+	for (uint32_t off = 0; off + sizeof(win) <= b.len; off += 4U) {
+		memcpy(win, &b.buf[off], sizeof(win));
+		remappr_config_redact_cluster_psk(b.buf, b.len, off, win, sizeof(win));
+		for (uint32_t i = 0; i + 4U <= sizeof(win); i++) {
+			zassert_true(memcmp(&win[i], psk, 4U) != 0,
+				     "key bytes leaked in the window at %u", off);
+		}
+	}
+}
+
 ZTEST(cluster_decode, test_psk_absent)
 {
 	struct bb b;

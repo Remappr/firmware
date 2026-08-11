@@ -275,6 +275,17 @@ int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 void remappr_config_redact_private_macros(const uint8_t *blob, size_t blob_len,
 					  uint32_t off, uint8_t *data, size_t n);
 
+/*
+ * Zero the §6 cluster PSK (TBL_CLUSTER_SEC) inside a chunk of the active blob,
+ * for the same read-back path as the private-macro scrub above: READ_CONFIG_CHUNK
+ * is unsealed, and the key authenticates election/roster messages. The table
+ * header survives — a host may know the cluster is authenticated — but the key
+ * bytes never leave the device. A no-op when the blob carries no PSK. Safe to
+ * call in place (@p data may alias @p blob).
+ */
+void remappr_config_redact_cluster_psk(const uint8_t *blob, size_t blob_len,
+				       uint32_t off, uint8_t *data, size_t n);
+
 /* ---- per-key RGB decode (§7 per-key RGB, M12.5) -------------------------- */
 
 /*
