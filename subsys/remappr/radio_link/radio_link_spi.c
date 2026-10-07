@@ -790,16 +790,14 @@ int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
 	err = spi_send(REMAPPR_SPI_LINK_SEND_CTRL, 0, pl, 1 + len);
 	k_mutex_unlock(&bus_lock);
 
-	/* Pace consecutive CTRL frames. A §9.2 reply FRAG chain (e.g. GET_KEY_LAYOUT)
-	 * is emitted as several back-to-back SEND_CTRL transactions, but the
-	 * coprocessor's SPIS arms exactly one transceive per master transaction (the
-	 * bring-up transport compromise, §16). With no gap the master can clock the
-	 * next frame before the peripheral has re-armed, and that frame is lost — a
-	 * truncated relayed reply. A short spacing lets the coprocessor re-arm between
-	 * fragments; CTRL traffic is rare, so the added latency is invisible. */
-	if (err == 0) {
-		k_usleep(REMAPPR_RADIO_SPI_CTRL_PACING_US);
-	}
+	/* A §9.2 reply FRAG chain (e.g. GET_KEY_LAYOUT) is several back-to-back
+	 * SEND_CTRL transactions, and the coprocessor's SPIS arms exactly one
+	 * transceive per master transaction (the bring-up transport compromise,
+	 * §16): with no gap the next fragment meets a deaf peripheral and the reply
+	 * is truncated. spi_send's send gate already holds every write until
+	 * CTRL_PACING_US after the previous transaction, so there is nothing left to
+	 * wait for here. (A sleep here used to cost the caller — the keyboard run
+	 * loop, servicing a relayed request — another 3 ms on every reply.) */
 	return err;
 }
 
