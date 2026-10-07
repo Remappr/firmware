@@ -8,8 +8,9 @@
  * Two packet classes share one framing pipeline:
  *
  *   INPUT_EVENT (fast path, §12): 6-byte record, CRC-8/CCITT, fire-and-forget.
- *   CONTROL     (slow path, §12): 14-byte header + payload (<=128), CRC-16/CCITT,
- *                                 ACKed/retried by the layer above.
+ *   CONTROL     (slow path, §12): 14-byte header + payload (<=128), CRC-16/CCITT.
+ *                                 Not ACKed: an exchange that must complete (the
+ *                                 §19 config pull) re-requests on its own.
  *
  * On the wire every frame is:  record || CRC  -> COBS  -> 0x00 delimiter.
  *

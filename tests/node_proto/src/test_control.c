@@ -165,4 +165,44 @@ ZTEST(node_proto_control, test_deframe_rejects_truncated)
 	}
 }
 
+/* The record-level parser (used by a receiver that already COBS-decoded the
+ * frame to classify it) accepts exactly what deframe accepts. */
+ZTEST(node_proto_control, test_parse_record_matches_deframe)
+{
+	const uint8_t pl[3] = {0x11, 0x00, 0x22};
+	struct remappr_ctrl_header h = {
+		.len = sizeof(pl), .type = REMAPPR_PKT_HEARTBEAT, .src = 7,
+		.dst = REMAPPR_CTRL_BROADCAST, .hop_limit = 4,
+	};
+	uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
+	uint8_t rec[REMAPPR_CTRL_RECORD_MAX];
+	struct remappr_ctrl_header out_h;
+	const uint8_t *out_pl;
+	int n = remappr_ctrl_frame(&h, pl, frame, sizeof(frame));
+
+	zassert_true(n > 0);
+	/* Strip the delimiter and decode once, as the node_bus receiver does. */
+	int dl = remappr_cobs_decode(frame, (size_t)n - 1, rec, sizeof(rec));
+
+	zassert_equal(dl, REMAPPR_CTRL_HEADER_LEN + (int)sizeof(pl) + 2);
+	zassert_equal(remappr_ctrl_parse_record(rec, (size_t)dl, &out_h, &out_pl),
+		      REMAPPR_NP_OK);
+	zassert_equal(out_h.type, REMAPPR_PKT_HEARTBEAT);
+	zassert_equal(out_h.len, sizeof(pl));
+	zassert_mem_equal(out_pl, pl, sizeof(pl));
+	zassert_true(out_pl >= rec && out_pl < rec + dl, "payload points into rec");
+
+	/* Short, length-mismatched and CRC-corrupt records are rejected. */
+	zassert_equal(remappr_ctrl_parse_record(rec, REMAPPR_CTRL_HEADER_LEN + 1,
+						&out_h, &out_pl),
+		      REMAPPR_NP_ETOOSHORT);
+	zassert_equal(remappr_ctrl_parse_record(rec, (size_t)dl - 1, &out_h, &out_pl),
+		      REMAPPR_NP_EBADFRAME);
+	rec[REMAPPR_CTRL_HEADER_LEN] ^= 0x01U;
+	zassert_equal(remappr_ctrl_parse_record(rec, (size_t)dl, &out_h, &out_pl),
+		      REMAPPR_NP_ECRC);
+	zassert_equal(remappr_ctrl_parse_record(NULL, (size_t)dl, &out_h, &out_pl),
+		      REMAPPR_NP_EINVAL);
+}
+
 ZTEST_SUITE(node_proto_control, NULL, NULL, NULL, NULL, NULL);

@@ -434,6 +434,70 @@ ZTEST(node_bus_config_sync, test_child_pulls_stale_config)
 		      "child did not adopt the pulled crc");
 }
 
+/* §19 pull robustness (runs after the pull above — alphabetical): a pull that
+ * stalls (lost REQ/CHUNK) is re-requested on the next parent heartbeat, and a
+ * blob that cannot be adopted is not pulled again until the parent advertises a
+ * different identity — no full-blob re-pull every heartbeat. */
+ZTEST(node_bus_config_sync, test_child_retries_stall_and_skips_failed_blob)
+{
+	struct bb blob;
+	struct remappr_blob_header hdr;
+	uint8_t reqbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t reqlen = 0;
+
+	cfg_drive_child_ready(3);
+	cfg_build_blob(&blob, 3);
+	zassert_equal(remappr_blob_validate(blob.buf, blob.len, &hdr),
+		      REMAPPR_CONFIG_OK, "built test blob is invalid");
+
+	/* Parent advertises v3 -> pull starts. */
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	cfg_send_heartbeat(0, hdr.config_version, hdr.crc32);
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_CONFIG_SYNC, reqbuf, &reqlen),
+		     "child did not start the pull");
+
+	/* The REQ is "lost" (never answered): the next heartbeat re-requests. */
+	cfg_send_heartbeat(0, hdr.config_version, hdr.crc32);
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_CONFIG_SYNC, reqbuf, &reqlen),
+		     "a stalled pull must be re-requested");
+
+	/* Serve a corrupted copy (its body no longer matches the header crc): the
+	 * child assembles it, the store rejects it, the child keeps v2. */
+	blob.buf[blob.len - 1] ^= 0xFFU;
+
+	struct remappr_cfgsync_chunk chunk = {
+		.version = hdr.config_version,
+		.offset = 0,
+		.total_len = blob.len,
+		.blob_crc = hdr.crc32,
+		.len = (uint16_t)blob.len,
+		.data = blob.buf,
+	};
+	uint8_t cbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	int cn = remappr_cfgsync_chunk_encode(&chunk, cbuf, sizeof(cbuf));
+
+	zassert_true(cn > 0, "chunk encode failed (%d)", cn);
+	inject_control(REMAPPR_PKT_CONFIG_SYNC, 0, cbuf, (uint16_t)cn);
+	k_sleep(K_MSEC(60));
+	zassert_equal(remappr_node_bus_config_version(), 2,
+		      "a blob that fails validation must not be adopted");
+
+	/* Same identity again: latched as failed, so no new pull. */
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	cfg_send_heartbeat(0, hdr.config_version, hdr.crc32);
+	k_sleep(K_MSEC(40));
+	zassert_false(tx_has_control(REMAPPR_PKT_CONFIG_SYNC),
+		      "a failed blob must not be re-pulled every heartbeat");
+
+	/* A different identity from the parent is pulled as usual. */
+	cfg_send_heartbeat(0, hdr.config_version + 1U, hdr.crc32 ^ 0x5A5A5A5AU);
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_has_control(REMAPPR_PKT_CONFIG_SYNC),
+		     "a new parent identity must start a pull");
+}
+
 #endif /* CONFIG_REMAPPR_NODE_BUS_MAIN (config-sync role) */
 
 ZTEST_SUITE(node_bus_config_sync, NULL, nb_setup, NULL, NULL, NULL);
@@ -653,6 +717,26 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 	}
 #endif
 
+	/* A READY child's extra HELLO (a re-HELLO after a caps change, a reply to a
+	 * HELLO of ours) only refreshes its caps: no second short-id is minted, no
+	 * second NODE_INFO goes out, and no stale mode-A identity is learned. */
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	inject_hello_pos(child, nb_pos_uid, sizeof(nb_pos_uid));
+#else
+	inject_hello(child);
+#endif
+	k_sleep(K_MSEC(40));
+	zassert_false(tx_has_control(REMAPPR_PKT_NODE_INFO),
+		      "a duplicate HELLO must not mint another short-id");
+	zassert_true(remappr_node_bus_port_ready(0), "join undisturbed");
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	zassert_true(remappr_node_bus_src_uid(nb_pos_granted, NULL, NULL),
+		     "the granted src still resolves");
+	zassert_false(remappr_node_bus_src_uid((uint8_t)(nb_pos_granted + 1), NULL, NULL),
+		      "no identity learned under a burned id");
+#endif
+
 	/* A forwarded key press from the child is consumed and delivered. */
 	sink_count = 0;
 	inject_input(child, 0x0102, true);
@@ -672,6 +756,12 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 	zassert_equal(sink_count, 2, "expected a synthesized release");
 	zassert_equal(sink_evs[1].input_id, 0x0102, "released wrong key");
 	zassert_false(sink_evs[1].pressed, "synthesized event must be a release");
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* The departure handed the child's short-id back: its mode-A identity is
+	 * forgotten (after the release above, which still had to resolve). */
+	zassert_false(remappr_node_bus_src_uid(nb_pos_granted, NULL, NULL),
+		      "a departed child's identity must be forgotten");
+#endif
 }
 
 /* Runtime role override (§29): a config blob flips the role over the compile-time
@@ -938,6 +1028,19 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 {
 	const uint16_t my_id = 3;
 
+#if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	/* Not joined yet: there is no short-id to stamp, so nothing goes upstream
+	 * (a frame with src 0 would reach a coordinator that cannot place it). A
+	 * failover build runs this suite after its own, from a joined/degraded node. */
+	struct remappr_input_event early = {
+		.kind = REMAPPR_INPUT_KEY, .pressed = true, .input_id = 0x0041,
+	};
+
+	zassert_false(remappr_node_bus_port_ready(0), "precondition: not joined");
+	zassert_equal(remappr_node_bus_submit_input(&early), -EAGAIN,
+		      "an unjoined child must not forward input");
+#endif
+
 	/* Main's HELLO -> child negotiates and replies with its own HELLO. */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	/* §N4c mode-A: select physical forwarding, let any boot-time (mode-B)
@@ -1124,6 +1227,10 @@ static void fo_inject_heartbeat(uint16_t src, bool busy)
  * node degraded, the rejoin + hysteresis wait below demotes it back first. */
 static void fo_drive_ready(uint16_t my_id)
 {
+	/* Start from an empty emul TX FIFO: the silent stretches these tests wait
+	 * out fill it with heartbeats (and a degraded node's roster flood), and a
+	 * 256 B overflow flush could swallow the HELLO reply checked below. */
+	(void)tx_has_control(REMAPPR_PKT_NONE);
 	fo_inject_hello_caps(0);
 	k_sleep(K_MSEC(60));
 	zassert_true(tx_has_control(REMAPPR_PKT_HELLO), "no HELLO reply");

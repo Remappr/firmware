@@ -59,6 +59,37 @@ ZTEST(node_proto_route, test_grant_roundtrip)
 	zassert_equal(out.short_id, 0x0042);
 }
 
+/* A relay hands a departed child's id back to the main: same layout as a GRANT,
+ * its own kind byte. */
+ZTEST(node_proto_route, test_release_roundtrip)
+{
+	struct remappr_route_update rel = {
+		.kind = REMAPPR_ROUTE_RELEASE,
+		.origin_node_id = 0x0102,
+		.nonce = 0x01,
+		.short_id = 0x0017,
+	};
+	uint8_t wire[REMAPPR_ROUTE_WIRE_MAX];
+	int n = remappr_route_encode(&rel, wire, sizeof(wire));
+
+	zassert_equal(n, REMAPPR_ROUTE_RELEASE_WIRE);
+	zassert_equal(wire[0], REMAPPR_ROUTE_RELEASE);
+	zassert_equal(wire[4], 0x17, "short_id LE low");
+	zassert_equal(wire[5], 0x00, "short_id LE high");
+
+	struct remappr_route_update out;
+
+	zassert_equal(remappr_route_decode(wire, n, &out), REMAPPR_NP_OK);
+	zassert_equal(out.kind, REMAPPR_ROUTE_RELEASE);
+	zassert_equal(out.origin_node_id, 0x0102);
+	zassert_equal(out.nonce, 0x01);
+	zassert_equal(out.short_id, 0x0017);
+
+	/* Truncated to request length -> rejected. */
+	zassert_equal(remappr_route_decode(wire, REMAPPR_ROUTE_REQUEST_WIRE, &out),
+		      REMAPPR_NP_EINVAL);
+}
+
 ZTEST(node_proto_route, test_decode_rejects_bad)
 {
 	struct remappr_route_update out;
