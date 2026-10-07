@@ -216,9 +216,8 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 	struct remappr_key_event ev = {
 		.position = (uint16_t)pos,
 		.pressed = kb_evt->value != 0,
-		/* A forwarded mode-A event carries the follower's unwrapped root-clock
-		 * capture time (§N4c); a local event has 0 → use the local arrival
-		 * time. */
+		/* Local and forwarded mode-A events carry their capture time (see
+		 * struct kb_event); only an unstamped one uses the arrival time. */
 		.time_us = kb_evt->time_us != 0U ? kb_evt->time_us : now_us(),
 	};
 	(void)remappr_engine_post(&engine, &ev);
