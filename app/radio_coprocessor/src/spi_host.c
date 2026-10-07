@@ -93,6 +93,7 @@ struct out_frame {
 K_MSGQ_DEFINE(out_q, sizeof(struct out_frame), 8, 4);
 
 static uint8_t tx_seq; /* radio->main sequence (backend arm-context owned) */
+static uint32_t out_q_drops; /* frames enqueue() dropped on a full out_q */
 
 static void enqueue(uint8_t type, uint8_t flags, const uint8_t *pl, uint8_t len)
 {
@@ -105,7 +106,11 @@ static void enqueue(uint8_t type, uint8_t flags, const uint8_t *pl, uint8_t len)
 		memcpy(f.pl, pl, len);
 	}
 	if (k_msgq_put(&out_q, &f, K_NO_WAIT) != 0) {
-		LOG_WRN("Outbound queue full, status frame dropped");
+		/* Fills ~9 times a second whenever the main is not reading (the
+		 * CREDITS refill alone), so rate-limit it and keep the count. */
+		out_q_drops++;
+		LOG_WRN_RATELIMIT("Outbound queue full, status frame dropped (%u so far)",
+				  out_q_drops);
 		return;
 	}
 	(void)gpio_pin_set_dt(&data_ready, 1); /* announce a pending frame */

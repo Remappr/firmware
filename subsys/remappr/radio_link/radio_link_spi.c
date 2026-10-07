@@ -1046,7 +1046,7 @@ int remappr_radio_init(void)
 	}
 
 	(void)send_locked(REMAPPR_SPI_LINK_SESSION_RESUME, 0, NULL, 0);
-	LOG_INF("Radio SPI link up (coprocessor split tier, v2 negotiated)");
+	LOG_INF("Radio SPI link up (coprocessor split tier)");
 	return 0;
 }
 
