@@ -518,6 +518,72 @@ ZTEST(host_link, test_set_state_fast_path)
 	zassert_equal(rec[0].submit_count, 2, "release submitted");
 }
 
+/* Stale-host replay: a release no host took must be re-driven once a link can
+ * take it, instead of the key staying held on the host until the next event. */
+ZTEST(host_link, test_replay_dropped_release)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+	zassert_ok(remappr_host_link_submit(&s)); /* the host now holds 'a' */
+
+	rec[0].ready = false; /* the link drops... */
+	remappr_kbd_set_key(&s, 0x04, false);
+	zassert_ok(remappr_host_link_submit(&s)); /* ...and the release is lost */
+	zassert_false(remappr_host_link_replay_due(), "replay must wait its backoff");
+
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_REPLAY_MS + 5);
+	zassert_true(remappr_host_link_replay_due(), "host still holds 'a'");
+
+	rec[0].ready = true; /* the link is back: the app re-drives its state */
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_false(bit_set(rec[0].bitmap, 0x04), "release not re-driven");
+	zassert_false(remappr_host_link_replay_due(), "a delivery clears the replay");
+}
+
+/* A refused report the host already shows costs nothing: no host link at all and
+ * nothing held never arms a replay. */
+ZTEST(host_link, test_no_replay_when_host_current)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all(); /* nothing ready */
+	zassert_ok(remappr_host_link_submit(&s));
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_REPLAY_MS + 5);
+	zassert_false(remappr_host_link_replay_due());
+
+	/* A press then its release, both refused: the host never saw either. */
+	remappr_kbd_set_key(&s, 0x04, true);
+	(void)remappr_host_link_submit(&s);
+	remappr_kbd_set_key(&s, 0x04, false);
+	(void)remappr_host_link_submit(&s);
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_REPLAY_MS + 5);
+	zassert_false(remappr_host_link_replay_due(), "the host never saw the press");
+}
+
+/* A link that keeps refusing is re-tried with a doubling backoff, not hammered. */
+ZTEST(host_link, test_replay_backoff_doubles)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	rec[0].submit_ret = -ENOMEM; /* ready, but every submit fails */
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	(void)remappr_host_link_submit(&s);
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_REPLAY_MS + 5);
+	zassert_true(remappr_host_link_replay_due());
+
+	(void)remappr_host_link_submit(&s); /* the replay fails too */
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_REPLAY_MS + 5);
+	zassert_false(remappr_host_link_replay_due(), "second wait must be doubled");
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_REPLAY_MS);
+	zassert_true(remappr_host_link_replay_due());
+}
+
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 /* §N5a link-health failover. A "ready" sink whose host is not draining its
  * endpoint reports the failure through submit() (-EAGAIN from the non-blocking
@@ -567,6 +633,35 @@ ZTEST(host_link, test_health_all_stalled_drops)
 	(void)remappr_host_link_submit(&s);
 	zassert_equal(rec[0].submit_count, attempts,
 		      "a cooling link must not be re-attempted every report");
+}
+
+/* Every ready link stalled on the release: it is re-driven once the cooled link
+ * is re-probed, so the key does not stay held on that host. */
+ZTEST(host_link, test_health_stalled_release_replayed)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true; /* only USB */
+	remappr_kbd_set_key(&s, 0x04, true);
+	zassert_ok(remappr_host_link_submit(&s));
+
+	rec[0].submit_ret = -EAGAIN; /* the host stops draining on the release */
+	remappr_kbd_set_key(&s, 0x04, false);
+	(void)remappr_host_link_submit(&s);
+	zassert_is_null(remappr_host_link_active(), "no healthy link — dropped");
+
+	rec[0].submit_ret = 0; /* the host drains again */
+	k_msleep(MAX(CONFIG_REMAPPR_HOST_LINK_STALL_MS,
+		     CONFIG_REMAPPR_HOST_LINK_REPLAY_MS) + 20);
+	zassert_true(remappr_host_link_replay_due(), "the release is still owed");
+
+	int before = rec[0].submit_count;
+
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_true(rec[0].submit_count > before, "cooled link not re-probed");
+	zassert_false(bit_set(rec[0].bitmap, 0x04), "release not delivered");
+	zassert_false(remappr_host_link_replay_due());
 }
 
 /* A cooled link is skipped until the window elapses, then re-probed; a recovered
