@@ -78,9 +78,11 @@ struct nb_port {
 	const char            *name;
 	uint16_t               assign_short_id;
 
-	/* --- async RX --- */
+	/* --- RX --- */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_UART_ASYNC)
 	uint8_t  rx_buf[2][NB_RX_CHUNK];
 	uint8_t  rx_next;
+#endif
 	bool     rx_ovf;
 	bool     rx_stop;   /* do not re-arm on UART_RX_DISABLED (failed init) */
 	struct ring_buf rx_rb;
@@ -98,6 +100,10 @@ struct nb_port {
 	struct remappr_tx_queue txq;
 	uint8_t  tx_active[REMAPPR_TX_SLOT_SIZE];
 	volatile bool tx_busy;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_UART_IRQ)
+	uint16_t tx_len;    /* bytes of tx_active in flight (interrupt backend) */
+	uint16_t tx_off;    /* bytes already handed to the TX FIFO */
+#endif
 
 	/* --- join / liveness --- */
 	struct remappr_join        join;     /* main side */
