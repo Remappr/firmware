@@ -39,16 +39,26 @@ struct rkm_config {
 	uint8_t num_cols;
 	bool row2col;            /* true: drive rows, sense cols; false: col2row */
 	uint16_t settle_us;
+	/* Devicetree boot defaults; a runtime set_*() of 0 restores these (§20). */
 	uint16_t debounce_press_ms;
 	uint16_t debounce_release_ms;
+	uint16_t poll_period_ms;
 };
+
+/* Per-slot scan state, one byte: the settled pressed state in the top bit and
+ * the debounce counter (opposite-state reads so far) in the low seven. */
+#define RKM_PRESSED BIT(7)
+#define RKM_DEB_MAX 0x7FU
 
 struct rkm_data {
 	const struct device *dev;
 	struct k_work_delayable work;
-	uint8_t *deb;     /* per-slot debounce counter, len num_rows*num_cols   */
-	bool    *pressed; /* per-slot settled state, len num_rows*num_cols      */
-	uint16_t poll_period_ms; /* mutable scan cadence, seeded from DT (§20)  */
+	uint8_t *slot;    /* per-slot RKM_PRESSED | counter, len num_rows*num_cols */
+	uint16_t poll_period_ms; /* live scan cadence (§20)                      */
+	/* Live debounce windows in ms (§20). Kept in ms, not ticks, so a cadence
+	 * change requantizes exactly instead of compounding rounding. */
+	uint16_t press_ms;
+	uint16_t release_ms;
 	uint8_t press_ticks;
 	uint8_t release_ticks;
 };
@@ -109,23 +119,25 @@ static void rkm_scan(const struct device *dev)
 
 		for (uint8_t i = 0; i < n_sense; i++) {
 			bool active = gpio_pin_get_dt(&sense[i]) > 0;
-			uint16_t slot = rkm_slot(cfg, o, i);
+			uint8_t *st = &data->slot[rkm_slot(cfg, o, i)];
+			bool pressed = (*st & RKM_PRESSED) != 0U;
 
-			if (active == data->pressed[slot]) {
-				data->deb[slot] = 0; /* stable, reset counter */
+			if (active == pressed) {
+				*st &= RKM_PRESSED; /* stable, reset counter */
 				continue;
 			}
 
 			/* Changing: count stable opposite-state reads. */
 			uint8_t need = active ? data->press_ticks
 					      : data->release_ticks;
+			uint8_t count = (uint8_t)((*st & RKM_DEB_MAX) + 1U);
 
-			if (++data->deb[slot] < need) {
+			if (count < need) {
+				*st = (uint8_t)((*st & RKM_PRESSED) | count);
 				continue;
 			}
 
-			data->deb[slot] = 0;
-			data->pressed[slot] = active;
+			*st = active ? RKM_PRESSED : 0U;
 			rkm_report(dev, cfg->row2col ? o : i,
 				   cfg->row2col ? i : o, active);
 		}
@@ -134,62 +146,61 @@ static void rkm_scan(const struct device *dev)
 	}
 }
 
-/* ms -> whole poll periods, >= 1 tick, capped to the u8 counter range. Takes the
- * live poll period (now mutable, §20) so a retune requantizes against the new
- * cadence; ms is u32 so the setter can pass a reconstructed effective window. */
+/* ms -> whole poll periods, >= 1 tick, capped to the 7-bit counter range. Takes
+ * the live poll period (mutable, §20) so a retune requantizes against the new
+ * cadence. */
 static uint8_t rkm_debounce_ticks(uint16_t poll_period_ms, uint32_t ms)
 {
 	uint32_t ticks = DIV_ROUND_UP(ms, MAX(1U, poll_period_ms));
 
-	return (uint8_t)CLAMP(ticks, 1U, UINT8_MAX);
+	return (uint8_t)CLAMP(ticks, 1U, RKM_DEB_MAX);
+}
+
+static void rkm_requantize(struct rkm_data *data)
+{
+	data->press_ticks = rkm_debounce_ticks(data->poll_period_ms, data->press_ms);
+	data->release_ticks = rkm_debounce_ticks(data->poll_period_ms, data->release_ms);
 }
 
 int remappr_kbd_matrix_set_debounce(const struct device *dev,
 				    uint16_t press_ms, uint16_t release_ms)
 {
+	const struct rkm_config *cfg = dev->config;
 	struct rkm_data *data = dev->data;
 
 	if (!device_is_ready(dev)) {
 		return -ENODEV;
 	}
 
-	if (press_ms != 0U) {
-		data->press_ticks = rkm_debounce_ticks(data->poll_period_ms,
-						       press_ms);
-	}
-	if (release_ms != 0U) {
-		data->release_ticks = rkm_debounce_ticks(data->poll_period_ms,
-							 release_ms);
-	}
+	/* 0 = the devicetree boot default, so a config that carries no override
+	 * undoes a previous config's tuning instead of inheriting it. */
+	data->press_ms = (press_ms != 0U) ? press_ms : cfg->debounce_press_ms;
+	data->release_ms = (release_ms != 0U) ? release_ms : cfg->debounce_release_ms;
+	rkm_requantize(data);
 	LOG_INF("debounce retuned: press %u ticks, release %u ticks",
 		data->press_ticks, data->release_ticks);
 	return 0;
 }
 
 /* Retune the scan cadence at runtime (§20). Reschedules the poll work to the new
- * period and requantizes both debounce tick counts so the wall-clock debounce
- * windows are preserved across the change (old_ticks * old_period = effective ms,
- * re-divided by the new period). Safe to call while scanning: the reschedule and
- * single-byte tick writes race at worst one poll early/late. */
+ * period and requantizes both debounce tick counts from the stored millisecond
+ * windows, so the wall-clock debounce is preserved across the change. Safe to
+ * call while scanning: the reschedule and single-byte tick writes race at worst
+ * one poll early/late. */
 int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 				       uint16_t period_ms)
 {
+	const struct rkm_config *cfg = dev->config;
 	struct rkm_data *data = dev->data;
 
 	if (!device_is_ready(dev)) {
 		return -ENODEV;
 	}
-	if (period_ms == 0U) {
-		return -EINVAL;
-	}
 
-	uint32_t press_ms = (uint32_t)data->press_ticks * data->poll_period_ms;
-	uint32_t release_ms =
-		(uint32_t)data->release_ticks * data->poll_period_ms;
-
-	data->poll_period_ms = period_ms;
-	data->press_ticks = rkm_debounce_ticks(period_ms, press_ms);
-	data->release_ticks = rkm_debounce_ticks(period_ms, release_ms);
+	/* 0 = the devicetree boot default (see set_debounce). */
+	data->poll_period_ms = (period_ms != 0U) ? period_ms : cfg->poll_period_ms;
+	rkm_requantize(data);
+	period_ms = data->poll_period_ms;
 
 	k_work_reschedule(&data->work, K_MSEC(period_ms));
 	LOG_INF("poll period retuned: %u ms (press %u, release %u ticks)",
@@ -215,11 +226,10 @@ static int rkm_init(const struct device *dev)
 	int err;
 
 	data->dev = dev;
-	/* data->poll_period_ms is seeded from DT by the RKM_INIT initializer. */
-	data->press_ticks =
-		rkm_debounce_ticks(data->poll_period_ms, cfg->debounce_press_ms);
-	data->release_ticks = rkm_debounce_ticks(data->poll_period_ms,
-						 cfg->debounce_release_ms);
+	data->poll_period_ms = cfg->poll_period_ms;
+	data->press_ms = cfg->debounce_press_ms;
+	data->release_ms = cfg->debounce_release_ms;
+	rkm_requantize(data);
 
 	for (uint8_t i = 0; i < rkm_num_drive(cfg); i++) {
 		if (!gpio_is_ready_dt(&drive[i])) {
@@ -257,14 +267,10 @@ static int rkm_init(const struct device *dev)
 		DT_INST_FOREACH_PROP_ELEM(n, row_gpios, RKM_GPIO)};            \
 	static const struct gpio_dt_spec rkm_cols_##n[] = {                    \
 		DT_INST_FOREACH_PROP_ELEM(n, col_gpios, RKM_GPIO)};            \
-	static uint8_t rkm_deb_##n[DT_INST_PROP_LEN(n, row_gpios) *            \
-				   DT_INST_PROP_LEN(n, col_gpios)];           \
-	static bool rkm_state_##n[DT_INST_PROP_LEN(n, row_gpios) *             \
-				  DT_INST_PROP_LEN(n, col_gpios)];            \
+	static uint8_t rkm_slot_##n[DT_INST_PROP_LEN(n, row_gpios) *           \
+				    DT_INST_PROP_LEN(n, col_gpios)];          \
 	static struct rkm_data rkm_data_##n = {                               \
-		.deb = rkm_deb_##n,                                            \
-		.pressed = rkm_state_##n,                                      \
-		.poll_period_ms = DT_INST_PROP(n, poll_period_ms),            \
+		.slot = rkm_slot_##n,                                          \
 	};                                                                    \
 	static const struct rkm_config rkm_config_##n = {                     \
 		.rows = rkm_rows_##n,                                          \
@@ -275,6 +281,7 @@ static int rkm_init(const struct device *dev)
 		.settle_us = DT_INST_PROP(n, settle_time_us),                 \
 		.debounce_press_ms = DT_INST_PROP(n, debounce_press_ms),      \
 		.debounce_release_ms = DT_INST_PROP(n, debounce_release_ms),  \
+		.poll_period_ms = DT_INST_PROP(n, poll_period_ms),            \
 	};                                                                    \
 	DEVICE_DT_INST_DEFINE(n, rkm_init, NULL, &rkm_data_##n,               \
 			      &rkm_config_##n, POST_KERNEL,                   \

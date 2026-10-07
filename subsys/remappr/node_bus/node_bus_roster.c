@@ -27,7 +27,7 @@
 
 #include "node_bus_internal.h"
 
-LOG_MODULE_DECLARE(remappr_node_bus);
+LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
 /* The cached cluster view. On the main this is authoritative; elsewhere it is
  * the last ROSTER_SYNC snapshot. Guarded by nb_roster_lock — the node_bus
@@ -55,9 +55,9 @@ static void nb_roster_notify(uint8_t role)
 	}
 }
 
-/* Flood the current table as one broadcast snapshot (main only). The public
- * send API also applies the frame locally; our own handler ignores it because
- * we are the authority. */
+/* Flood the current table as one broadcast snapshot (main only), out of EVERY
+ * port: an elected main may have members on its upstream side too. The frame is
+ * also applied locally; our own handler ignores it because we are the authority. */
 static void nb_roster_flood(void)
 {
 	uint8_t payload[REMAPPR_ROSTER_WIRE_MIN +
@@ -80,9 +80,8 @@ static void nb_roster_flood(void)
 		return;
 	}
 
-	int rc = remappr_node_bus_send_control(REMAPPR_PKT_ROSTER_SYNC,
-					       REMAPPR_CTRL_BROADCAST,
-					       payload, len);
+	int rc = nb_originate_control(REMAPPR_PKT_ROSTER_SYNC, REMAPPR_CTRL_BROADCAST,
+				      payload, len, true);
 
 	if (rc != 0) {
 		LOG_WRN("roster flood failed (%d)", rc);
@@ -118,6 +117,8 @@ void nb_roster_on_member(uint16_t short_id)
 {
 	bool changed;
 
+	/* The main is keyed by its node-id, members by short-id; the allocator
+	 * never mints the main's own node-id, so this guard is only defensive. */
 	if (!nb_role_is_main() || short_id == NB_MY_NODE_ID) {
 		return;
 	}
@@ -133,6 +134,26 @@ void nb_roster_on_member(uint16_t short_id)
 			(uint8_t)REMAPPR_ROLE_FOLLOWER, 0U);
 	}
 	if (changed) {
+		nb_roster_flood();
+	}
+}
+
+bool nb_roster_drop_member(uint16_t short_id)
+{
+	bool changed = false;
+
+	if (!nb_role_is_main() || short_id == NB_MY_NODE_ID) {
+		return false;
+	}
+	K_SPINLOCK(&nb_roster_lock) {
+		changed = remappr_roster_remove(&nb_roster, short_id);
+	}
+	return changed;
+}
+
+void nb_roster_publish(void)
+{
+	if (nb_role_is_main()) {
 		nb_roster_flood();
 	}
 }

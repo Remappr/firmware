@@ -219,11 +219,18 @@ int remappr_link_unpair(struct remappr_link *link)
 	 * factory-new autopair node takes). cfg is already defaulted, so init's
 	 * "== 0 => default" checks are all no-ops and validation cannot fail. */
 	struct remappr_link_config cfg = link->cfg;
+	/* The §20 error counters are "since boot", not "since this bond". */
+	uint32_t mic_fail = link->stat_mic_fail;
+	uint16_t tx_chan_fail = link->stat_tx_chan_fail;
+	uint16_t resync = link->stat_resync;
 	int err = remappr_link_init(link, &cfg, NULL);
 
 	if (err != REMAPPR_RP_OK) {
 		return err;
 	}
+	link->stat_mic_fail = mic_fail;
+	link->stat_tx_chan_fail = tx_chan_fail;
+	link->stat_resync = resync;
 	link->want_pair = true;
 	return REMAPPR_RP_OK;
 }

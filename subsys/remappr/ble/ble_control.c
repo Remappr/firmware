@@ -81,6 +81,11 @@ static ssize_t ctrl_write(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	if (offset != 0U) {
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
 	}
+	/* The ATT MTU allows longer writes than one control frame; refuse them
+	 * rather than queue a truncated frame that fails later as ERR_AUTH/ERR_ARG. */
+	if (len > REMAPPR_CTRL_INQ_MSG_MAX) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+	}
 
 	/* Bind the control channel to the first writer; ignore any other peer so a
 	 * second connection cannot drive or tear down the owner's session. */

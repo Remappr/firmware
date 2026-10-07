@@ -21,6 +21,16 @@ int remappr_dongle_usb_init(void);
 void remappr_dongle_usb_nkro_set(bool enabled);
 bool remappr_dongle_usb_nkro_get(void);
 
+/** Re-submit any report that could not get its interface buffer in time (the
+ *  host had not read the previous one). Never blocks; call once per receiver
+ *  loop pass (the beacon period). */
+void remappr_dongle_usb_flush(void);
+
+/* The submit calls below never block: a report whose interface is still busy
+ * after CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS is latched (latest state
+ * wins; mouse motion accumulates), they return -EAGAIN, and
+ * remappr_dongle_usb_flush() sends it once the host reads the interface. */
+
 /** Submit the 16-byte NKRO merge (or its boot 6KRO projection when the host
  *  selected boot protocol). @return 0, -EAGAIN when no host listens. */
 int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD]);

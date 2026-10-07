@@ -59,14 +59,17 @@ int remappr_config_store_init(struct remappr_config_store *s,
 	int8_t best = -1;
 	uint32_t best_ver = 0;
 	size_t best_len = 0;
+	int8_t in_scratch = -1; /* slot whose full blob scratch holds right now */
 
 	for (uint8_t slot = 0; slot < REMAPPR_CONFIG_SLOTS; slot++) {
 		uint32_t ver;
 		size_t len;
 
 		if (load_slot(s, slot, &ver, &len) != REMAPPR_STORE_OK) {
+			in_scratch = -1; /* a failed load may have clobbered it */
 			continue;
 		}
+		in_scratch = (int8_t)slot;
 		if (best < 0 || ver > best_ver) {
 			best = (int8_t)slot;
 			best_ver = ver;
@@ -78,12 +81,15 @@ int remappr_config_store_init(struct remappr_config_store *s,
 		return REMAPPR_STORE_ERR_NO_ACTIVE;
 	}
 
-	/* Reload the winner into scratch (the loop may have overwritten it). */
-	uint32_t ver;
-	size_t len;
+	/* Reload the winner into scratch only if a later slot's load replaced it
+	 * (saves a full read + CRC pass at boot when the winner was loaded last). */
+	if (in_scratch != best) {
+		uint32_t ver;
+		size_t len;
 
-	if (load_slot(s, (uint8_t)best, &ver, &len) != REMAPPR_STORE_OK) {
-		return REMAPPR_STORE_ERR_IO;
+		if (load_slot(s, (uint8_t)best, &ver, &len) != REMAPPR_STORE_OK) {
+			return REMAPPR_STORE_ERR_IO;
+		}
 	}
 	s->active_slot = best;
 	s->active_version = best_ver;
@@ -161,11 +167,18 @@ int remappr_config_store_commit(struct remappr_config_store *s)
 	size_t len;
 	int rc = load_slot(s, (uint8_t)s->stage_slot, &ver, &len);
 
-	if (rc == REMAPPR_STORE_ERR_IO) {
-		return rc;
-	}
 	if (rc != REMAPPR_STORE_OK) {
-		return REMAPPR_STORE_ERR_INVALID;
+		/* load_slot() used scratch as its work buffer, and scratch is the
+		 * live active blob (callers hold pointers into it — the engine walks
+		 * the autocorrect dictionary in place). Put the active blob back
+		 * before reporting the rejection, exactly as validate_staged() does. */
+		if (s->active_slot >= 0) {
+			uint32_t aver;
+			size_t alen;
+
+			(void)load_slot(s, (uint8_t)s->active_slot, &aver, &alen);
+		}
+		return rc == REMAPPR_STORE_ERR_IO ? rc : REMAPPR_STORE_ERR_INVALID;
 	}
 	/* Monotonic config_version guards against activating a stale or rolled
 	 * config (§19). A first-ever config (no active) is always accepted. */

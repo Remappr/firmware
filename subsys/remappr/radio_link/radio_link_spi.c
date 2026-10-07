@@ -113,6 +113,43 @@ static struct k_mutex bus_lock;   /* serializes SPI transfers + tx_seq + credits
 static K_SEM_DEFINE(data_ready_sem, 0, 1);
 static struct gpio_callback data_ready_cb;
 
+/* Our version advertisement — the single source for the VERSION frame we send
+ * (send_mode_version) and the local range we negotiate against (handle_frame).
+ * caps: CAP_READBACK; a v2 coprocessor never sets it, so the AND drops it. */
+static const struct remappr_spi_link_version local_version = {
+	.min = REMAPPR_SPI_LINK_VERSION_MIN,
+	.max = REMAPPR_SPI_LINK_VERSION_MAX,
+	.caps = REMAPPR_SPI_LINK_CAP_READBACK,
+};
+
+/* Full duplex: the coprocessor's SPIS presents whatever frame it has staged on
+ * EVERY transaction, including the ones where we write a verb. Discarding MISO
+ * on a write silently lost that frame for good (a relayed §6 request, a
+ * read-back reply, LINK_CONNECTED, ...). spi_send() therefore clocks MISO into
+ * xfer_rx (bus_lock owned) and parks any real frame here; the rx thread
+ * dispatches it exactly like a frame it read itself. */
+#define SIDE_RX_DEPTH 4
+K_MSGQ_DEFINE(side_rx_q, REMAPPR_SPI_LINK_FRAME_MAX, SIDE_RX_DEPTH, 1);
+static uint8_t xfer_rx[REMAPPR_SPI_LINK_FRAME_MAX];
+
+/* Latest not-yet-sent input per report type (bus_lock owned). Input is
+ * full-state and superseded by newer state, so §14's policy is drop-OLDEST:
+ * with the INPUT credit window empty, a new report REPLACES the pending one of
+ * its type (mouse motion accumulates; buttons / wheel take the latest) and the
+ * pending set flushes as soon as credit returns — the next CREDITS refill or
+ * the next submit. Dropping the newest report instead (the old behavior) lost
+ * key and media RELEASES and left them stuck on the host. */
+static struct {
+	bool kbd;
+	bool consumer;
+	bool system;
+	bool mouse;
+	uint8_t system_usage;
+	uint16_t consumer_usage;
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+	struct remappr_radio_mouse mouse_acc;
+} in_pend;
+
 /* Keyboard state, single-writer like hid/ble (caller thread owns it). */
 static struct remappr_kbd_state kbd_state;
 
@@ -143,13 +180,18 @@ struct spi_ctrl_rx {
 	uint8_t data[REMAPPR_RADIO_CTRL_MAX];
 };
 K_MSGQ_DEFINE(ctrl_rx_q, sizeof(struct spi_ctrl_rx), 4, 4);
+/* Optional push forwarder (remappr_radio_set_ctrl_rx_cb); NULL = ctrl_rx_q. */
+static atomic_ptr_t ctrl_rx_cb;
 
 /* ---- SPI transfer primitives ------------------------------------------------- */
 
-/* Send one frame to the coprocessor. Caller holds bus_lock. */
+/* Send one frame to the coprocessor, full duplex (see side_rx_q): a real frame
+ * the coprocessor clocked back during this write is parked for the rx thread,
+ * which dispatches it after we release the bus. Caller holds bus_lock. */
 static int spi_send(uint8_t type, uint8_t flags, const uint8_t *payload, size_t len)
 {
 	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	struct remappr_spi_link_frame f;
 	int n;
 
 	memset(buf, REMAPPR_SPI_LINK_NOP, sizeof(buf));
@@ -160,9 +202,20 @@ static int spi_send(uint8_t type, uint8_t flags, const uint8_t *payload, size_t 
 	}
 
 	const struct spi_buf tx = {.buf = buf, .len = sizeof(buf)};
+	const struct spi_buf rx = {.buf = xfer_rx, .len = sizeof(xfer_rx)};
 	const struct spi_buf_set tx_set = {.buffers = &tx, .count = 1};
+	const struct spi_buf_set rx_set = {.buffers = &rx, .count = 1};
+	int err = spi_transceive_dt(&spi_bus, &tx_set, &rx_set);
 
-	return spi_write_dt(&spi_bus, &tx_set);
+	if (err == 0 && remappr_spi_link_decode(xfer_rx, sizeof(xfer_rx), &f) > 0 &&
+	    f.type != REMAPPR_SPI_LINK_NOP) {
+		if (k_msgq_put(&side_rx_q, xfer_rx, K_NO_WAIT) == 0) {
+			k_sem_give(&data_ready_sem); /* wake the rx thread to dispatch */
+		} else {
+			LOG_WRN("Side-RX queue full, frame 0x%02x dropped", f.type);
+		}
+	}
+	return err;
 }
 
 /* Clock one frame out of the coprocessor into @p f (payload aliases @p buf). */
@@ -197,12 +250,9 @@ static int send_locked(uint8_t type, uint8_t flags, const uint8_t *pl, size_t le
 static void send_mode_version(void)
 {
 	const uint8_t mode = REMAPPR_SPI_LINK_MODE_2G4;
-	/* caps u16 LE — advertise CAP_READBACK (fits the low byte). A v2
-	 * coprocessor ignores caps and never sets it, so the AND drops it. */
-	const uint8_t vpl[4] = {REMAPPR_SPI_LINK_VERSION_MIN,
-				REMAPPR_SPI_LINK_VERSION_MAX,
-				REMAPPR_SPI_LINK_CAP_READBACK, 0};
+	uint8_t vpl[REMAPPR_SPI_LINK_VERSION_PL_LEN];
 
+	remappr_spi_link_put_version(vpl, &local_version);
 	(void)send_locked(REMAPPR_SPI_LINK_SET_MODE, 0, &mode, 1);
 	k_usleep(REMAPPR_RADIO_SPI_HANDSHAKE_PACING_US);
 	(void)send_locked(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
@@ -221,30 +271,73 @@ static void send_mode_version(void)
  *
  * The coprocessor feeds payload[1..] straight into remappr_link_input_*.
  */
-static int send_input(uint8_t report_type, const uint8_t *body, size_t body_len)
+
+/* Pick the highest-priority pending input (kbd > consumer > system > mouse)
+ * and serialize it into @p pl in the convention above. @return payload length,
+ * 0 when nothing is pending. Caller holds bus_lock. */
+static size_t pending_input_payload(uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	if (in_pend.kbd) {
+		pl[0] = REMAPPR_RADIO_REPORT_KBD_STATE;
+		memcpy(&pl[1], in_pend.nkro, REMAPPR_RADIO_KBD_PAYLOAD);
+		return 1U + REMAPPR_RADIO_KBD_PAYLOAD;
+	}
+	if (in_pend.consumer) {
+		pl[0] = REMAPPR_RADIO_REPORT_CONSUMER;
+		pl[1] = (uint8_t)(in_pend.consumer_usage & 0xFFU);
+		pl[2] = (uint8_t)(in_pend.consumer_usage >> 8);
+		return 1U + REMAPPR_RADIO_CONSUMER_PAYLOAD;
+	}
+	if (in_pend.system) {
+		pl[0] = REMAPPR_RADIO_REPORT_SYSTEM;
+		pl[1] = in_pend.system_usage;
+		return 1U + REMAPPR_RADIO_SYSTEM_PAYLOAD;
+	}
+	if (in_pend.mouse) {
+		pl[0] = REMAPPR_RADIO_REPORT_MOUSE;
+		(void)remappr_radio_mouse_encode(&in_pend.mouse_acc, &pl[1]);
+		return 1U + REMAPPR_RADIO_MOUSE_PAYLOAD;
+	}
+	return 0U;
+}
+
+/* Send pending input, highest priority first, while INPUT credit lasts. A
+ * report that is not sent stays pending (latest state) for the next flush.
+ * Caller holds bus_lock. @return 0, or the SPI error of a failed send. */
+static int flush_input_locked(void)
 {
 	uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD];
-	int err;
+	size_t n;
 
-	if (body_len > sizeof(pl) - 1) {
-		return -EINVAL;
-	}
-	pl[0] = report_type;
-	if (body_len != 0) {
-		memcpy(&pl[1], body, body_len);
-	}
+	while ((n = pending_input_payload(pl)) != 0U) {
+		if (!remappr_spi_link_credits_take(&credits, REMAPPR_SPI_LINK_CLASS_INPUT)) {
+			return 0; /* window empty: flushed on the next CREDITS refill */
+		}
 
-	k_mutex_lock(&bus_lock, K_FOREVER);
-	/* Input class is superseded by newer state: drop-oldest when out of
-	 * credit rather than block (§14). We simply skip the send; the next
-	 * full-state submit supersedes it. */
-	if (!remappr_spi_link_credits_take(&credits, REMAPPR_SPI_LINK_CLASS_INPUT)) {
-		k_mutex_unlock(&bus_lock);
-		return -EAGAIN;
+		int err = spi_send(REMAPPR_SPI_LINK_SEND_INPUT, 0, pl, n);
+
+		if (err != 0) {
+			/* Not delivered: keep it pending and return the credit. */
+			remappr_spi_link_credits_add(&credits, REMAPPR_SPI_LINK_CLASS_INPUT, 1U);
+			return err;
+		}
+		switch (pl[0]) {
+		case REMAPPR_RADIO_REPORT_KBD_STATE:
+			in_pend.kbd = false;
+			break;
+		case REMAPPR_RADIO_REPORT_CONSUMER:
+			in_pend.consumer = false;
+			break;
+		case REMAPPR_RADIO_REPORT_SYSTEM:
+			in_pend.system = false;
+			break;
+		default:
+			in_pend.mouse = false;
+			memset(&in_pend.mouse_acc, 0, sizeof(in_pend.mouse_acc));
+			break;
+		}
 	}
-	err = spi_send(REMAPPR_SPI_LINK_SEND_INPUT, 0, pl, 1 + body_len);
-	k_mutex_unlock(&bus_lock);
-	return err;
+	return 0;
 }
 
 void remappr_radio_set_key(uint8_t usage, bool pressed)
@@ -257,47 +350,86 @@ void remappr_radio_set_modifiers(uint8_t modifiers)
 	remappr_kbd_set_modifiers(&kbd_state, modifiers);
 }
 
+int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	memcpy(in_pend.nkro, nkro, REMAPPR_RADIO_KBD_PAYLOAD);
+	in_pend.kbd = true; /* replaces any older pending state */
+	(void)flush_input_locked();
+	k_mutex_unlock(&bus_lock);
+	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
 int remappr_radio_submit(void)
 {
 	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
 
 	(void)remappr_kbd_build_nkro(&kbd_state, nkro);
-	(void)send_input(REMAPPR_RADIO_REPORT_KBD_STATE, nkro, sizeof(nkro));
-
-	return remappr_radio_ready() ? 0 : -EAGAIN;
+	return remappr_radio_submit_nkro(nkro);
 }
 
-int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+static int16_t sat_add16(int16_t a, int16_t b)
 {
-	(void)send_input(REMAPPR_RADIO_REPORT_KBD_STATE, nkro,
-			 REMAPPR_RADIO_KBD_PAYLOAD);
-	return remappr_radio_ready() ? 0 : -EAGAIN;
+	int32_t s = (int32_t)a + b;
+
+	return (int16_t)CLAMP(s, INT16_MIN, INT16_MAX);
+}
+
+static int8_t sat_add8(int8_t a, int8_t b)
+{
+	int32_t s = (int32_t)a + b;
+
+	return (int8_t)CLAMP(s, INT8_MIN, INT8_MAX);
 }
 
 int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
 {
-	uint8_t body[REMAPPR_RADIO_MOUSE_PAYLOAD];
-
-	if (remappr_radio_mouse_encode(m, body) != REMAPPR_RP_OK) {
+	if (m == NULL) {
 		return -EINVAL;
 	}
-	return send_input(REMAPPR_RADIO_REPORT_MOUSE, body, sizeof(body));
+
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	if (!in_pend.mouse) {
+		in_pend.mouse_acc = *m;
+	} else {
+		/* Motion is relative: fold it in so no movement is lost while the
+		 * window is empty. Buttons are state: the latest wins. */
+		in_pend.mouse_acc.buttons = m->buttons;
+		in_pend.mouse_acc.dx = sat_add16(in_pend.mouse_acc.dx, m->dx);
+		in_pend.mouse_acc.dy = sat_add16(in_pend.mouse_acc.dy, m->dy);
+		in_pend.mouse_acc.wheel = sat_add8(in_pend.mouse_acc.wheel, m->wheel);
+		in_pend.mouse_acc.hwheel = sat_add8(in_pend.mouse_acc.hwheel, m->hwheel);
+	}
+	in_pend.mouse = true;
+
+	int err = flush_input_locked();
+
+	k_mutex_unlock(&bus_lock);
+	return err;
 }
 
 int remappr_radio_input_consumer(uint16_t usage)
 {
-	uint8_t body[REMAPPR_RADIO_CONSUMER_PAYLOAD] = {
-		(uint8_t)(usage & 0xFFU), (uint8_t)(usage >> 8),
-	};
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	in_pend.consumer_usage = usage; /* full-state: latest wins */
+	in_pend.consumer = true;
 
-	return send_input(REMAPPR_RADIO_REPORT_CONSUMER, body, sizeof(body));
+	int err = flush_input_locked();
+
+	k_mutex_unlock(&bus_lock);
+	return err;
 }
 
 int remappr_radio_input_system(uint8_t usage)
 {
-	uint8_t body[REMAPPR_RADIO_SYSTEM_PAYLOAD] = {usage};
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	in_pend.system_usage = usage; /* full-state: latest wins */
+	in_pend.system = true;
 
-	return send_input(REMAPPR_RADIO_REPORT_SYSTEM, body, sizeof(body));
+	int err = flush_input_locked();
+
+	k_mutex_unlock(&bus_lock);
+	return err;
 }
 
 int remappr_radio_pair(bool arm)
@@ -342,6 +474,11 @@ int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap)
 	}
 	memcpy(buf, c.data, c.len);
 	return c.len;
+}
+
+void remappr_radio_set_ctrl_rx_cb(remappr_radio_ctrl_rx_cb cb)
+{
+	atomic_ptr_set(&ctrl_rx_cb, (void *)cb);
 }
 
 int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
@@ -481,11 +618,6 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 
 	switch (f->type) {
 	case REMAPPR_SPI_LINK_VERSION: {
-		struct remappr_spi_link_version local = {
-			.min = REMAPPR_SPI_LINK_VERSION_MIN,
-			.max = REMAPPR_SPI_LINK_VERSION_MAX,
-			.caps = REMAPPR_SPI_LINK_CAP_READBACK,
-		};
 		struct remappr_spi_link_version remote;
 		uint16_t caps = 0;
 		int v;
@@ -493,10 +625,10 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		if (remappr_spi_link_parse_version(f, &remote) != REMAPPR_SPI_LINK_OK) {
 			return;
 		}
-		v = remappr_spi_link_negotiate(&local, &remote, &caps);
+		v = remappr_spi_link_negotiate(&local_version, &remote, &caps);
 		if (v < 0) {
 			LOG_ERR("SPI link version mismatch (local %u-%u, radio %u-%u) — link held down",
-				local.min, local.max, remote.min, remote.max);
+				local_version.min, local_version.max, remote.min, remote.max);
 			atomic_set(&link_negotiated, 0);
 			return;
 		}
@@ -516,6 +648,8 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		}
 		k_mutex_lock(&bus_lock, K_FOREVER);
 		credits = adv;
+		/* Refill: send whatever input state the empty window held back. */
+		(void)flush_input_locked();
 		k_mutex_unlock(&bus_lock);
 		break;
 	}
@@ -580,6 +714,14 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 			LOG_WRN("Relayed CTRL frame too large (%u B)", c.len);
 			break;
 		}
+
+		remappr_radio_ctrl_rx_cb cb =
+			(remappr_radio_ctrl_rx_cb)atomic_ptr_get(&ctrl_rx_cb);
+
+		if (cb != NULL) {
+			cb(&f->payload[1], c.len);
+			break;
+		}
 		memcpy(c.data, &f->payload[1], c.len);
 		if (k_msgq_put(&ctrl_rx_q, &c, K_NO_WAIT) != 0) {
 			LOG_WRN("Control RX queue full, relayed frame dropped");
@@ -608,6 +750,21 @@ static void data_ready_isr(const struct device *port, struct gpio_callback *cb,
 	k_sem_give(&data_ready_sem);
 }
 
+/* Dispatch the frames spi_send() caught on MISO during our own writes. Runs on
+ * the rx thread only, so handle_frame stays single-threaded and never runs
+ * under bus_lock (it takes the lock itself). */
+static void drain_side_rx(void)
+{
+	uint8_t raw[REMAPPR_SPI_LINK_FRAME_MAX];
+	struct remappr_spi_link_frame f;
+
+	while (k_msgq_get(&side_rx_q, raw, K_NO_WAIT) == 0) {
+		if (remappr_spi_link_decode(raw, sizeof(raw), &f) > 0) {
+			handle_frame(&f);
+		}
+	}
+}
+
 static void rx_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -625,9 +782,12 @@ static void rx_thread_fn(void *a, void *b, void *c)
 		 * before we armed the interrupt (no reset sync), which otherwise
 		 * wedges the whole reply path on an edge that never comes. */
 		(void)k_sem_take(&data_ready_sem, K_MSEC(20));
+		drain_side_rx();
 
 		/* Drain every frame the coprocessor has staged while the line
 		 * stays asserted. */
+		int nop_retries = 0;
+
 		while (gpio_pin_get_dt(&data_ready) == 1) {
 			struct remappr_spi_link_frame f;
 			int err;
@@ -643,9 +803,20 @@ static void rx_thread_fn(void *a, void *b, void *c)
 				break;
 			}
 			if (f.type == REMAPPR_SPI_LINK_NOP) {
-				break; /* nothing staged after all */
+				/* DATA_READY is up but the transaction clocked a NOP:
+				 * the coprocessor armed this transfer BEFORE queueing
+				 * the frame it announced and re-stages only between
+				 * transactions. Re-read after a short gap instead of
+				 * falling back to the 20 ms poll (no new edge comes). */
+				if (nop_retries++ < CONFIG_REMAPPR_RADIO_SPI_NOP_RETRIES) {
+					k_usleep(CONFIG_REMAPPR_RADIO_SPI_NOP_RETRY_US);
+					continue;
+				}
+				break;
 			}
+			nop_retries = 0;
 			handle_frame(&f);
+			drain_side_rx();
 		}
 
 		/* Keep nudging the version handshake until the coprocessor answers.
@@ -789,7 +960,10 @@ void remappr_radio_spi_test_reset(void)
 {
 	k_mutex_init(&bus_lock);
 	remappr_spi_link_credits_init(&credits);
+	memset(&in_pend, 0, sizeof(in_pend));
+	atomic_ptr_clear(&ctrl_rx_cb);
 	k_msgq_purge(&ctrl_rx_q);
+	k_msgq_purge(&side_rx_q);
 	atomic_set(&link_ready, 0);
 	atomic_set(&link_negotiated, 0);
 	atomic_set(&readback_want, 0);
@@ -802,6 +976,13 @@ void remappr_radio_spi_test_reset(void)
 void remappr_radio_spi_test_dispatch(const struct remappr_spi_link_frame *f)
 {
 	handle_frame(f);
+}
+
+/* Run the rx thread's side-RX drain: dispatch frames the coprocessor clocked
+ * back on MISO during the main's own writes. */
+void remappr_radio_spi_test_drain_side(void)
+{
+	drain_side_rx();
 }
 
 bool remappr_radio_spi_test_negotiated(void)

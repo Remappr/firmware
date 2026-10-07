@@ -28,9 +28,9 @@ static int be_probe(void)
 
 	size_t len = led_strip_length(strip);
 
-	return (len > 0) ? (int)len : -ENODEV;
+	return (len > 0) ? (int)len : -ENOTSUP;
 #else
-	return -ENODEV;
+	return -ENOTSUP; /* no strip declared: never retry */
 #endif
 }
 

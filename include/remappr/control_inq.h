@@ -22,6 +22,8 @@
 
 #include <zephyr/kernel.h>
 
+#include <remappr/control.h> /* REMAPPR_CONTROL_MAX_OUTSTANDING (queue depth) */
+
 /* Largest inbound control frame: a USB vendor-HID report and a BLE control
  * write are both 64 bytes. Transports BUILD_ASSERT their own cap fits this. */
 #define REMAPPR_CTRL_INQ_MSG_MAX 64
@@ -31,10 +33,12 @@ struct remappr_ctrl_inq_msg {
 	uint8_t data[REMAPPR_CTRL_INQ_MSG_MAX];
 };
 
-/* Define a transport's inbound queue. Depth 4 is plenty — the host waits for
- * each response before sending the next request. */
+/* Define a transport's inbound queue. Its depth IS the pipelining limit the
+ * control core advertises in GET_LIMITS (max_outstanding), so a host that stays
+ * within the advertised limit never has a request dropped here. */
 #define REMAPPR_CTRL_INQ_DEFINE(name)                                          \
-	K_MSGQ_DEFINE(name, sizeof(struct remappr_ctrl_inq_msg), 4, 4)
+	K_MSGQ_DEFINE(name, sizeof(struct remappr_ctrl_inq_msg),               \
+		      REMAPPR_CONTROL_MAX_OUTSTANDING, 4)
 
 /* Enqueue @p len bytes of @p buf without blocking (safe from ISR / BT RX
  * thread). On overflow the oldest frame is dropped to make room. Returns true

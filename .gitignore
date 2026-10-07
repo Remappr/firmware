@@ -10,3 +10,7 @@ compile_commands.json
 keys/prod*
 .claude/
 twister-host*/
+# IDE (CLion / CMake Tools): per-user preset overrides and default CLion build dirs.
+# Shared presets live in app/*/CMakePresets.json; their build dirs (build-ide/) match build*/.
+CMakeUserPresets.json
+cmake-build-*/

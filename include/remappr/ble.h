@@ -24,6 +24,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/hid_report.h> /* struct remappr_kbd_state (set_state) */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -67,6 +69,10 @@ void remappr_ble_set_key(uint8_t usage, bool pressed);
 /** Set the modifier bitmap (HID_KBD_MODIFIER_*). */
 void remappr_ble_set_modifiers(uint8_t modifiers);
 
+/** Replace the whole pending keyboard state (modifiers + bitmap) in one copy —
+ *  the host-link arbiter's fast path instead of a set_key per usage. */
+void remappr_ble_set_state(const struct remappr_kbd_state *state);
+
 /**
  * Build the boot keyboard report from the current state and notify it to the
  * connected peer on the active slot.
@@ -98,9 +104,11 @@ int remappr_ble_sysctrl(uint16_t usage);
 #endif
 
 /* ---- profile control ----------------------------------------------------- *
- * These drive the manager and immediately apply the resulting action bitmask
- * against the host stack. They exist so a future control-protocol transport
- * (remappr_control_set_profiles) or a local input binding can switch hosts.
+ * These drive the manager and queue the resulting action bitmask for the host
+ * stack: the Bluetooth host calls run on one system-workqueue item, so these
+ * return without waiting on an HCI round-trip and never interleave with the BT
+ * RX thread's re-advertise. Used by the control protocol
+ * (remappr_control_set_profiles) and the local profile-switch bindings.
  */
 
 /** The profile-slot manager owned by the glue, for remappr_control_set_profiles
@@ -108,8 +116,9 @@ int remappr_ble_sysctrl(uint16_t usage);
 struct remappr_profile_mgr *remappr_ble_profiles(void);
 
 /**
- * Control-protocol action sink: applies a manager-emitted action bitmask to the
- * Bluetooth stack. Matches remappr_control_profile_action_fn so it can be passed
+ * Control-protocol action sink: queues a manager-emitted action bitmask for the
+ * Bluetooth stack (applied on the system workqueue, merged with any action still
+ * pending). Matches remappr_control_profile_action_fn so it can be passed
  * straight to remappr_control_set_profiles(); @p user is ignored.
  */
 void remappr_ble_apply_action(void *user, uint32_t action);

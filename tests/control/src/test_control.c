@@ -1282,7 +1282,11 @@ ZTEST(control, test_get_limits_common_0x06)
 	zassert_equal(rd16(&d[2]), 16, "max_sealed_chunk == 16 (universal row)");
 	zassert_equal(rd16(&d[4]), 64, "transport_frame_cap == 64");
 	zassert_equal(rd16(&d[6]), 16, "blob_align == 16");
-	zassert_equal(d[10], 16, "max_outstanding_requests == 16 (§12 Q1)");
+	/* The real inbound-queue depth (control_inq.h), not the provisional 16: a
+	 * host pipelining past what the queue holds would lose requests. */
+	zassert_equal(d[10], REMAPPR_CONTROL_MAX_OUTSTANDING,
+		      "max_outstanding_requests == the inbound queue depth");
+	zassert_equal(d[10], 4, "max_outstanding_requests == 4");
 	zassert_equal(d[11], 1, "supports_fragmentation == 1 (§9.2 FRAG emit)");
 	zassert_equal(rd32(&d[12]), REMAPPR_CONTROL_FEATURES,
 		      "feature bitmask (§7.4) advertises Phase 2 behavior features");

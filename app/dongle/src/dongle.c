@@ -28,6 +28,7 @@
 
 #include <string.h>
 
+#include <remappr/crypto_core.h> /* remappr_crypto_zeroize: transient LTK copies */
 #include <remappr/dongle_hub.h>
 #include <remappr/radio_proto.h>
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
@@ -206,6 +207,12 @@ static uint64_t epoch_base_us;
 static uint8_t cur_rx_channel;
 static bool pair_open;
 static uint64_t pair_deadline_us;
+/* §17 PAIR_DONE replay grace (CONFIG_REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS): after
+ * a bond the hub keeps the completed exchange so a node whose DONE was lost on
+ * air — it keeps re-sending CONFIRM — gets the DONE replayed. Ended (and the
+ * exchange + its LTK zeroized) at the deadline, or by any window transition. */
+static bool pair_replay_armed;
+static uint64_t pair_replay_deadline_us;
 
 static uint64_t now_us64(void)
 {
@@ -221,6 +228,15 @@ static void submit_warn(const char *what, int err)
 	}
 }
 
+/* Glue-side half of a window close (state + LED). The hub half is
+ * remappr_hub_pair_window(false), which also resets the pairing FSM. */
+static void pair_window_ui_closed(void)
+{
+	pair_open = false;
+	remappr_dongle_led_pairing(false);
+	LOG_INF("Pairing window closed");
+}
+
 /* Open/close the §17 pairing/TOFU window and reflect it on the LED + deadline.
  * Single owner of the pair-window state (pair_open / pair_deadline_us), driven by
  * the physical button (EVT_PAIR_BUTTON), the auto-close timeout, the bench
@@ -232,6 +248,9 @@ int dongle_pair_window_set(bool open)
 {
 	int ret = remappr_hub_pair_window(&hub, open);
 
+	/* Either transition resets the hub's pairing FSM — including a completed
+	 * exchange held for PAIR_DONE replay — so that grace is over. */
+	pair_replay_armed = false;
 	if (open) {
 		if (ret < 0) {
 			LOG_WRN("Pairing window refused (%d)", ret);
@@ -243,9 +262,7 @@ int dongle_pair_window_set(bool open)
 		LOG_INF("Pairing window open (pipe %d reserved)", ret);
 		return ret;
 	}
-	pair_open = false;
-	remappr_dongle_led_pairing(false);
-	LOG_INF("Pairing window closed");
+	pair_window_ui_closed();
 	return REMAPPR_RP_OK;
 }
 
@@ -298,9 +315,19 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 			LOG_INF("Device type %u bonded on pipe %u",
 				out->bond->device_type, out->bond->pipe);
 		}
-		/* One pairing per button press (§17). */
-		dongle_pair_window_set(false);
-		auto_pair_rearm();
+		/* The persisted copy is written: wipe the hub's hand-off copy of the
+		 * LTK (the live one stays in the pipe table). */
+		remappr_crypto_zeroize(hub.bond_out.ltk, sizeof(hub.bond_out.ltk));
+		/* One pairing per button press (§17): the hub already shut the window
+		 * itself. Mirror that in the glue only — remappr_hub_pair_window(false)
+		 * would also reset the completed exchange, and a node whose PAIR_DONE
+		 * is lost could then never get it replayed (it re-sends CONFIRM forever,
+		 * stuck in WAIT_DONE). beacon_window ends the replay grace; the bench
+		 * auto-rearm waits for it too (a re-open would reset the exchange). */
+		pair_window_ui_closed();
+		pair_replay_armed = true;
+		pair_replay_deadline_us = now_us64() +
+			(uint64_t)CONFIG_REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS * 1000U;
 	}
 	if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
@@ -398,19 +425,33 @@ static void beacon_window(uint64_t now)
 			 * ACKs (it was mid-uplink / deaf this whole window) is
 			 * kept and retried in a later window — a different TDMA
 			 * phase — up to CTRL_DL_MAX_TRIES. Survivors compact to
-			 * the front (kept <= i, so the in-place move is safe). */
+			 * the front (kept <= i, so the in-place move is safe).
+			 *
+			 * Per-pipe ORDER is preserved: once a frame to a pipe
+			 * misses its ACK, the later frames to that pipe are held
+			 * (not sent, tries untouched) for the next window. Each
+			 * is sealed with the next session counter, and the node
+			 * only accepts strictly increasing counters — a retry
+			 * landing after a newer frame fails its MIC (and counts
+			 * toward the §17 abuse limit). Holding also spares the
+			 * window a retransmit span per frame to a deaf node. */
 			uint8_t kept = 0;
+			uint8_t held = 0; /* bit P = pipe P missed an ACK this window */
 
 			for (uint8_t i = 0; i < ctrl_dl_count; i++) {
-				int r = remappr_phy_hub.window_tx_uni(
-					ctrl_dl_queue[i].pipe,
-					ctrl_dl_queue[i].data,
-					ctrl_dl_queue[i].len);
+				uint8_t pbit = (uint8_t)BIT(ctrl_dl_queue[i].pipe);
+				bool hold = (held & pbit) != 0U;
+				int r = hold ? -EAGAIN :
+					remappr_phy_hub.window_tx_uni(
+						ctrl_dl_queue[i].pipe,
+						ctrl_dl_queue[i].data,
+						ctrl_dl_queue[i].len);
 
 				if (r == REMAPPR_PHY_TX_ACKED) {
 					continue; /* delivered — drop it */
 				}
-				if (++ctrl_dl_queue[i].tries < CTRL_DL_MAX_TRIES) {
+				held |= pbit;
+				if (hold || ++ctrl_dl_queue[i].tries < CTRL_DL_MAX_TRIES) {
 					if (kept != i) {
 						ctrl_dl_queue[kept] =
 							ctrl_dl_queue[i];
@@ -431,6 +472,9 @@ static void beacon_window(uint64_t now)
 
 	execute_actions(actions, &out);
 
+	/* Re-submit any HID report a slow/absent host reader left latched. */
+	remappr_dongle_usb_flush();
+
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 	/* Expire relayed control requests a node never answered (§10). */
 	expire_pending(k_uptime_get_32());
@@ -438,6 +482,16 @@ static void beacon_window(uint64_t now)
 
 	if (pair_open && now >= pair_deadline_us) {
 		dongle_pair_window_set(false);
+		auto_pair_rearm();
+	}
+
+	if (pair_replay_armed && now >= pair_replay_deadline_us) {
+		/* PAIR_DONE replay grace over: end the completed exchange (the hub
+		 * zeroizes its LTK). The window is already shut (glue state + LED
+		 * too), so only the hub FSM resets. Then the bench auto-rearm,
+		 * deferred until now. */
+		pair_replay_armed = false;
+		(void)remappr_hub_pair_window(&hub, false);
 		auto_pair_rearm();
 	}
 
@@ -551,6 +605,9 @@ int remappr_dongle_run(void)
 			       ARRAY_SIZE(allowed_channels),
 			       REMAPPR_RADIO_HOP_MIN, bonds,
 			       (size_t)bond_count);
+	/* The hub copied the LTKs into its pipe table; this run loop never
+	 * returns, so this frame would otherwise hold every LTK for good. */
+	remappr_crypto_zeroize(bonds, sizeof(bonds));
 	if (err != REMAPPR_RP_OK) {
 		LOG_ERR("Hub init failed (%d)", err);
 		return -EIO;

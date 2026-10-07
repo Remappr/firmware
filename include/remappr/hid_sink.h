@@ -13,12 +13,14 @@
  * Contract (normative):
  *   - Every op is non-blocking and callable from the report thread. A sink must
  *     not sleep or take a lock shared with an ISR/RX thread on this path.
- *   - set_key / set_modifiers mutate the sink's pending state; submit() flushes
- *     one report. The arbiter always calls set_modifiers, then the set_key loop,
- *     then submit — so a report is atomic per flush.
+ *   - set_key / set_modifiers (or the optional set_state) mutate the sink's
+ *     pending state; submit() flushes one report. The arbiter always sets the
+ *     whole state (set_state, else set_modifiers then the set_key loop), then
+ *     calls submit — so a report is atomic per flush.
  *   - consumer / sysctrl are full-state (usage on press, 0 on release) and may be
  *     NULL where the transport has no such interface (then the arbiter skips it,
- *     matching the old "no-op" behavior — e.g. BLE has no consumer path yet).
+ *     matching the old "no-op" behavior — e.g. BLE without the opt-in
+ *     REMAPPR_BLE_CONSUMER / REMAPPR_BLE_SYSCTRL reports).
  *   - priority uses enum remappr_transport_class values (higher wins), so the
  *     arbiter's pick order and the §6 election transport score share one ranking.
  *
@@ -41,14 +43,17 @@
 extern "C" {
 #endif
 
-/* Full pointer report (radio_proto.h) — declared, not included: the vtable only
- * takes a pointer to it, keeping this header free of any transport dependency. */
+/* Full pointer report (radio_proto.h) and keyboard state (hid_report.h) —
+ * declared, not included: the vtable only takes pointers to them, keeping this
+ * header free of any transport dependency. */
 struct remappr_radio_mouse;
+struct remappr_kbd_state;
 
 /**
- * One HID output transport (a Strategy). All function pointers except the
- * optional consumer/sysctrl are required. Instances are static (registered once
- * at boot); the arbiter never mutates them.
+ * One HID output transport (a Strategy). ready() is required, plus the keyboard
+ * triplet (set_key / set_modifiers / submit) and/or mouse; set_state, consumer
+ * and sysctrl are optional. Instances are static (registered once at boot); the
+ * arbiter never mutates them.
  */
 struct remappr_hid_sink {
 	/** Stable, human-readable name for logs ("USB", "2.4 GHz dongle", "BLE"). */
@@ -72,6 +77,12 @@ struct remappr_hid_sink {
 
 	/** Flush the pending report. @return 0, -EAGAIN if not ready, else errno. */
 	int (*submit)(void);
+
+	/** Optional fast path: replace the whole pending keyboard state (modifiers +
+	 *  bitmap) in one copy. When set, the arbiter calls it instead of
+	 *  set_modifiers + a set_key per usage; NULL keeps that loop. The state it
+	 *  passes never carries usage 0 (the loop never did either). */
+	void (*set_state)(const struct remappr_kbd_state *state);
 
 	/** Consumer-page (media) usage, full-state (0 = release). NULL if the
 	 *  transport has no consumer interface. */

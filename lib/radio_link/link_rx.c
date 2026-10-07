@@ -33,10 +33,8 @@ static int rx_beacon(struct remappr_link *link, const uint8_t *data,
 	memcpy(link->map, b.channels, sizeof(link->map));
 	link->map_count = b.ch_count;
 	link->map_gen = b.map_gen;
-	if (link->bonded) {
-		link->acked = (b.ack_bitmap &
-			       (uint8_t)(1U << link->bond.link.pipe)) != 0U;
-	}
+	/* The beacon's ack_bitmap is not consumed here: bonded uplinks are
+	 * HW-ACKed by ESB and fed back through remappr_link_tx_acked(). */
 
 	int acts = 0;
 
@@ -137,6 +135,12 @@ static int rx_handshake(struct remappr_link *link, const uint8_t *payload,
 		/* Push the current full keyboard state once linked — the
 		 * dongle starts from nothing after a resume (§15). */
 		remappr_kbd_tx_change(&link->kbd_tx);
+		/* Re-send the §5 role on every resume too (radio_proto.h REPORT_ROLE
+		 * contract): a ROLE uplink is cleared when emitted, ACKed or not, so
+		 * this is what repairs a lost one without waiting for a role change. */
+		if (link->cfg.node_role != 0U) {
+			link->role_pending = link->cfg.node_role;
+		}
 		return rl_set_state(link, REMAPPR_LINK_LINKED);
 	}
 
@@ -169,6 +173,9 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 
 	if (err == REMAPPR_RC_EREPLAY) {
 		return REMAPPR_RP_OK; /* benign duplicate (ESB retransmit) */
+	}
+	if (err == REMAPPR_RC_EAUTH) {
+		link->stat_mic_fail++; /* §20 lifetime counter */
 	}
 	if (err != REMAPPR_RC_OK) {
 		if (drop) {
@@ -242,6 +249,9 @@ static int rx_revoke(struct remappr_link *link, const uint8_t *data, size_t len,
 				       len, v, now_us / 1000U, &drop);
 
 	if (err != REMAPPR_RC_OK) {
+		if (err == REMAPPR_RC_EAUTH) {
+			link->stat_mic_fail++; /* §20 lifetime counter */
+		}
 		/* Forged or replayed REVOKE: ignore, never unpair on an unverified one. */
 		return (err == REMAPPR_RC_EREPLAY) ? REMAPPR_RP_OK : err;
 	}

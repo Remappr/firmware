@@ -36,13 +36,18 @@
 
 /* ---- inferred from the rest of the devicetree --------------------------- */
 
-#if DT_HAS_CHOSEN(zephyr_udc0)
+/* zephyr_udc0 is the conventional NODE LABEL of the USB device controller (the
+ * one remappr_usbd binds to), not a /chosen property — DT_HAS_CHOSEN never
+ * matched it. */
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(zephyr_udc0))
 #define CAPS_INFER_USB ((uint32_t)REMAPPR_CAP_USB)
 #else
 #define CAPS_INFER_USB 0u
 #endif
 
-#if DT_HAS_COMPAT_STATUS_OKAY(gpio_kbd_matrix)
+/* Either matrix scanner: Zephyr's gpio-kbd-matrix or Remappr's own driver
+ * (runtime diode direction, drivers/input). */
+#if DT_HAS_COMPAT_STATUS_OKAY(gpio_kbd_matrix) || DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
 #define CAPS_INFER_MATRIX ((uint32_t)REMAPPR_CAP_MATRIX)
 #else
 #define CAPS_INFER_MATRIX 0u

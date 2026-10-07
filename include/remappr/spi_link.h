@@ -100,6 +100,13 @@ extern "C" {
 
 /* ---- flags ---------------------------------------------------------------- */
 
+/*
+ * RESERVED — defined by §14 but implemented by neither end today: every
+ * production frame is sent with flags 0 and no receiver checks them. Control
+ * reliability currently rests on CTRL credits + inter-frame pacing (main side)
+ * and the host's relay retry, not on per-frame ACKs. Keep the bit values
+ * frozen so a future ACK'd SEND_CTRL can claim them without a wire break.
+ */
 /** Sender wants this frame acknowledged (control class reliability, §14). */
 #define REMAPPR_SPI_LINK_FLAG_ACK_REQ (1U << 0)
 /** This frame IS an acknowledgement; payload[0] echoes the acked seq. */
@@ -259,6 +266,28 @@ int remappr_spi_link_encode(uint8_t *out, size_t out_cap, uint8_t type,
  */
 int remappr_spi_link_decode(const uint8_t *buf, size_t buf_len,
 			    struct remappr_spi_link_frame *f);
+
+/* ---- payload serializers ---------------------------------------------------
+ * The fixed control payloads, byte-exact (§12 field-by-field rule). The
+ * encode_* frame helpers below use them, and so does any caller that queues a
+ * PAYLOAD for a transport which frames it later (the coprocessor's outbound
+ * queue, the main side's send path) — one layout definition, no hand-rolled
+ * copies that the codec tests would not see drift. */
+
+#define REMAPPR_SPI_LINK_VERSION_PL_LEN      4U /**< min u8 | max u8 | caps u16 LE */
+#define REMAPPR_SPI_LINK_CREDITS_PL_LEN      4U /**< input u16 LE | ctrl u16 LE */
+#define REMAPPR_SPI_LINK_SHORT_ID_PL_LEN     2U /**< short_id u16 LE */
+#define REMAPPR_SPI_LINK_ERR_COUNTERS_PL_LEN 8U /**< mic u32 | chan u16 | resync u16, LE */
+
+void remappr_spi_link_put_version(uint8_t pl[REMAPPR_SPI_LINK_VERSION_PL_LEN],
+				  const struct remappr_spi_link_version *v);
+void remappr_spi_link_put_credits(uint8_t pl[REMAPPR_SPI_LINK_CREDITS_PL_LEN],
+				  const struct remappr_spi_link_credits *c);
+void remappr_spi_link_put_short_id(uint8_t pl[REMAPPR_SPI_LINK_SHORT_ID_PL_LEN],
+				   uint16_t short_id);
+void remappr_spi_link_put_err_counters(
+	uint8_t pl[REMAPPR_SPI_LINK_ERR_COUNTERS_PL_LEN],
+	const struct remappr_spi_link_err_counters *ec);
 
 /* ---- version handshake ---------------------------------------------------- */
 

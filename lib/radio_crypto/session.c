@@ -130,6 +130,7 @@ int remappr_session_dev_complete(struct remappr_session *s,
 	s->role = REMAPPR_SESSION_DEVICE;
 	s->awaiting_rsp = false;
 	memset(s->dir, 0, sizeof(s->dir));
+	memset(s->rx_any, 0, sizeof(s->rx_any));
 	s->mic_fail_count = 0U;
 	s->mic_window_open = false;
 	s->established = true;
@@ -269,7 +270,7 @@ int remappr_session_open(struct remappr_session *s,
 	uint8_t seq = pkt[1];
 	uint64_t candidate;
 
-	if (d->rx_any) {
+	if (s->rx_any[cls]) {
 		/* An exact re-delivery of the last frame (ESB-level
 		 * retransmit) is a benign duplicate — drop WITHOUT counting
 		 * it as an attack. The rare false hit (a genuine packet
@@ -314,7 +315,7 @@ int remappr_session_open(struct remappr_session *s,
 
 	memcpy(&pkt[view->payload_off], buf, out_len);
 	d->rx_last = candidate;
-	d->rx_any = true;
+	s->rx_any[cls] = true;
 	return REMAPPR_RC_OK;
 }
 

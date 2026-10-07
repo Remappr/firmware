@@ -38,6 +38,35 @@ config REMAPPR_DONGLE_PAIR_WINDOW_MS
 	  How long the §17 button-press trust-on-first-use pairing window stays
 	  open before it times out and re-locks.
 
+config REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS
+	int "PAIR_DONE replay grace after a bond (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 2000
+	range 0 30000
+	help
+	  After a successful bond the dongle keeps the completed pairing
+	  exchange (and its LTK) this long, so a node whose PAIR_DONE was lost
+	  on air — it keeps re-sending CONFIRM — still gets the DONE replayed
+	  instead of being stranded in WAIT_DONE. The exchange is then wiped
+	  (zeroized). A pairing-window open within the grace ends it early.
+	  The node retries CONFIRM every ~80 ms, so 2 s covers ~25 retries.
+	  0 = wipe immediately (no replay).
+
+config REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS
+	int "USB HID submit wait for a busy report buffer (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 2
+	range 0 50
+	help
+	  How long the receiver loop waits for the host to read an
+	  interface's previous report before latching the new one for a later
+	  re-submit (remappr_dongle_usb_flush, once per beacon period). The
+	  dongle's interfaces poll at 1 ms, so a polling host never hits it; a
+	  host that does NOT read an interface (BIOS with NKRO on, a suspended
+	  host) costs at most this per report instead of blocking the loop —
+	  and every node's beacon — forever. Keep it well under the beacon
+	  period.
+
 config REMAPPR_DONGLE_LINK_BLINK_MS
 	int "Link-status LED blink half-period (ms)"
 	depends on REMAPPR_DONGLE_HUB

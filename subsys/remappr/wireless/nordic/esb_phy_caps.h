@@ -1,7 +1,8 @@
 /*
  * esb_phy_caps.h — the single source of truth for the ESB backend's caps,
  * shared by the device backend (phy_esb_dev.c) and the dongle hub backend
- * (app/dongle/src/phy_esb_hub.c) so the two ESB caps instances cannot drift.
+ * (phy_esb_hub.c, both in this folder) so the two ESB caps instances cannot
+ * drift.
  *
  * Pure data describing what the existing ESB code already does on air; nothing
  * here changes a register or a timing. The numeric facts are exposed as plain

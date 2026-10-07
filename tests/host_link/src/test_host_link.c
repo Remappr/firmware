@@ -33,6 +33,8 @@ struct mock_rec {
 	int last_sysctrl;  /* -1 = never called */
 	int mouse_submits; /* count of mouse() calls */
 	uint8_t last_mouse_buttons; /* button byte of the last routed report */
+	int set_key_calls;   /* per-usage set_key() calls */
+	int set_state_calls; /* whole-state set_state() calls (fast path) */
 };
 
 static struct mock_rec rec[3];
@@ -41,6 +43,7 @@ static struct mock_rec rec[3];
 	static bool mock##i##_ready(void) { return rec[i].ready; }              \
 	static void mock##i##_set_key(uint8_t u, bool p)                        \
 	{                                                                      \
+		rec[i].set_key_calls++;                                        \
 		if (u == 0U || u > REMAPPR_KBD_USAGE_MAX) {                     \
 			return;                                                \
 		}                                                              \
@@ -89,6 +92,15 @@ static int mock1_mouse(const struct remappr_radio_mouse *m)
 	return 0;
 }
 
+/* Whole-state fast path (optional set_state op) for the USB mock: copies the
+ * state verbatim so a test can see exactly what the arbiter handed over. */
+static void mock0_set_state(const struct remappr_kbd_state *st)
+{
+	rec[0].set_state_calls++;
+	rec[0].modifiers = st->modifiers;
+	memcpy(rec[0].bitmap, st->bitmap, sizeof(rec[0].bitmap));
+}
+
 /* Mirror the real builtins' shapes: USB has consumer+sysctrl, radio has consumer
  * only, BLE has neither (so the arbiter must skip a NULL op, not crash). */
 static const struct remappr_hid_sink sink_usb = {
@@ -110,6 +122,14 @@ static const struct remappr_hid_sink sink_ble = {
 	.ready = mock2_ready, .set_key = mock2_set_key,
 	.set_modifiers = mock2_set_modifiers, .submit = mock2_submit,
 	.consumer = NULL, .sysctrl = NULL,
+};
+
+/* USB again, with the set_state fast path wired (the real USB/BLE sinks have it). */
+static const struct remappr_hid_sink sink_usb_fast = {
+	.name = "USB", .priority = REMAPPR_XPORT_USB,
+	.ready = mock0_ready, .set_key = mock0_set_key,
+	.set_modifiers = mock0_set_modifiers, .set_state = mock0_set_state,
+	.submit = mock0_submit,
 };
 
 static void register_all(void)
@@ -458,6 +478,46 @@ ZTEST(host_link, test_register_pointer_only_sink)
 	zassert_equal(rec[0].last_mouse_buttons, 0x02);
 }
 
+/* A sink with the set_state fast path gets the whole state in ONE call (no
+ * per-usage set_key loop), minus the reserved usage-0 bit the loop never
+ * carried; a switch away releases it the same way. */
+ZTEST(host_link, test_set_state_fast_path)
+{
+	struct remappr_kbd_state s = {0};
+
+	zassert_ok(remappr_host_link_register(&sink_usb_fast));
+	zassert_ok(remappr_host_link_register(&sink_radio));
+	rec[0].ready = true;
+	rec[1].ready = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+	remappr_kbd_set_key(&s, REMAPPR_KBD_USAGE_MAX, true);
+	remappr_kbd_set_modifiers(&s, 0x22);
+	s.bitmap[0] |= 0x01U; /* usage 0: e.g. merged in from a remote bitmap */
+
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal(rec[0].set_state_calls, 1, "one whole-state copy");
+	zassert_equal(rec[0].set_key_calls, 0, "no per-usage loop on the fast path");
+	zassert_equal(rec[0].modifiers, 0x22);
+	zassert_true(bit_set(rec[0].bitmap, 0x04));
+	zassert_true(bit_set(rec[0].bitmap, REMAPPR_KBD_USAGE_MAX));
+	zassert_false(bit_set(rec[0].bitmap, 0x00), "usage 0 must not ride the fast path");
+	zassert_equal(rec[0].submit_count, 1);
+
+	/* The loop-only sink still gets the same keys via set_key. */
+	rec[0].ready = false;
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
+	zassert_true(bit_set(rec[1].bitmap, 0x04));
+	zassert_false(bit_set(rec[1].bitmap, 0x00));
+	zassert_true(rec[1].set_key_calls > 0);
+
+	/* ...and the switch released the fast sink with one zeroed state. */
+	zassert_equal(rec[0].set_state_calls, 2, "release via set_state");
+	zassert_equal(rec[0].modifiers, 0);
+	zassert_false(bit_set(rec[0].bitmap, 0x04), "key stranded on the old link");
+	zassert_equal(rec[0].submit_count, 2, "release submitted");
+}
+
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 /* §N5a link-health failover. A "ready" sink whose host is not draining its
  * endpoint reports the failure through submit() (-EAGAIN from the non-blocking
@@ -483,6 +543,9 @@ ZTEST(host_link, test_health_stalled_link_falls_through)
 	zassert_true(bit_set(rec[1].bitmap, 0x04), "report not delivered on dongle");
 	zassert_true(rec[0].submit_count >= 1, "USB must have been attempted first");
 	zassert_false(bit_set(rec[0].bitmap, 0x04), "key stranded on the stalled link");
+	/* The release scrubs the stalled link's pending state but does not submit
+	 * it: that submit could only stall the switch for another full timeout. */
+	zassert_equal(rec[0].submit_count, 1, "no release submit on a stalled link");
 }
 
 /* With no healthy fallback the report is dropped (not hung), and the cooling

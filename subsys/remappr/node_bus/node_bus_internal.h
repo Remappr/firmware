@@ -43,6 +43,10 @@
 #define NB_IS_MAIN        IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_MAIN)
 #define NB_MY_NODE_ID     ((uint16_t)CONFIG_REMAPPR_NODE_BUS_NODE_ID)
 
+/* Short-ids (§12) are the 1-byte INPUT_EVENT source: 1..NB_SID_MAX, 0 = none. */
+#define NB_SID_MAX        0xFEU
+#define NB_SID_WORDS      ((NB_SID_MAX / 32U) + 1U)
+
 /* Static M4 topology role (election is M5). */
 enum nb_direction {
 	NB_DOWNSTREAM = 0, /* faces children — this node parents them (join + serve) */
@@ -77,13 +81,19 @@ struct nb_port {
 	/* --- async RX --- */
 	uint8_t  rx_buf[2][NB_RX_CHUNK];
 	uint8_t  rx_next;
+	bool     rx_ovf;
+	bool     rx_stop;   /* do not re-arm on UART_RX_DISABLED (failed init) */
 	struct ring_buf rx_rb;
 	uint8_t  rx_rb_data[NB_RX_RING_BYTES];
 	uint8_t  rx_acc[REMAPPR_CTRL_FRAME_MAX];
 	size_t   rx_len;
-	bool     rx_ovf;
+	uint32_t rx_drops;  /* bytes the UART delivered but the ring had no room for */
 
-	/* --- TX --- */
+	/* --- TX ---
+	 * txq is pushed from any thread (the engine's submit_input, the UI services'
+	 * send_control) and popped by the node_bus thread, so every queue access and
+	 * the tx_busy handshake with the UART callback hold tx_lock. */
+	struct k_spinlock tx_lock;
 	struct remappr_tx_slot tx_slots[CONFIG_REMAPPR_NODE_BUS_TX_DEPTH];
 	struct remappr_tx_queue txq;
 	uint8_t  tx_active[REMAPPR_TX_SLOT_SIZE];
@@ -99,10 +109,16 @@ struct nb_port {
 	 * child's join until the main grants a globally-unique short-id. --- */
 	struct remappr_hello pending_hello;  /* the child's HELLO, held until granted */
 	bool      awaiting_id;               /* a ROUTE_UPDATE request is outstanding */
+	uint32_t  awaiting_since;            /* ms the request went out (grant wait bound) */
+
+	/* --- main only: the short-ids minted through this port — its direct child's
+	 * and every relayed descendant's — so a departure frees the whole subtree's. */
+	uint32_t  sid_owned[NB_SID_WORDS];
 
 	/* --- time-sync (§23): child measures its offset to the parent --- */
 	struct remappr_timesync ts;          /* child clock-sync filter/state */
 	uint32_t  sync_t1;                   /* child: outstanding SYNC_REQ tx stamp */
+	uint32_t  last_sync_ms;              /* child: when the last SYNC_REQ went out */
 	bool      sync_pending;              /* child: a SYNC_REQ is awaiting its RESP */
 	bool      detect_virt;               /* virtual DETECT level (no GPIO) */
 	bool      detect_last;               /* debounced level last seen */
@@ -144,7 +160,10 @@ extern struct nb_port nb_ports[];
 extern int nb_upstream;
 
 /* ---- core helpers shared with the split TUs (defined in node_bus.c) ------- */
-void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
+/* Frame + queue one CONTROL frame on @p p. @return 0, REMAPPR_NP_EFULL when the
+ * port's queue is full (CONTROL is never evicted, so the frame was NOT sent — an
+ * exchange that must complete retries on its own), or another negative error. */
+int  nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
 		     const uint8_t *payload, uint16_t len);
 void nb_synthesize_releases(struct nb_port *p);
 bool nb_detect_level(struct nb_port *p);
@@ -152,6 +171,15 @@ bool nb_detect_level(struct nb_port *p);
 /* TX path + join action dispatch + input delivery, reached from node_bus_rx.c. */
 void nb_deliver(const struct remappr_input_event *ev);
 void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
+/* Frame @p ev and queue it out the upstream port (and, with §5.2 loss-repair,
+ * record it in the held-key snapshot under the same lock). -ENODEV without an
+ * upstream port; a negative node_proto error if the event cannot be framed. */
+int  nb_forward_upstream(const struct remappr_input_event *ev);
+/* Originate a CONTROL verb from this node: flood it out every downstream port (or
+ * every port, when @p all_ports — the §5 roster must reach a main's upstream side
+ * too) and apply it locally. The engine of remappr_node_bus_send_control(). */
+int  nb_originate_control(uint8_t type, uint16_t dst, const uint8_t *payload,
+			  uint16_t len, bool all_ports);
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
 /* §5.2 loss-repair. STATE_SNAPSHOT payload = the forwarded held-KEY set:
@@ -159,23 +187,27 @@ void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
  * Keys only — the stuck-key concern; consumer/pointer edges are not snapshotted. */
 #define NB_SNAPSHOT_ENTRY_WIRE 3U
 
-/* Track a KEY event this node forwards upstream so it can re-advertise the held
- * set; called from both forward paths (local submit + relayed rx). node_bus.c. */
-void nb_fwd_track(const struct remappr_input_event *ev);
-
 /* Coordinator: fold a child's STATE_SNAPSHOT into that port's pressed tracker —
  * press a lost-press key, release a stuck (lost-release) key. node_bus.c. */
 void nb_reconcile_snapshot(struct nb_port *p, const uint8_t *payload, uint16_t len);
 #endif
-void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
+int  nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
 		enum remappr_tx_class cls);
 void nb_send_hello(struct nb_port *p);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 void nb_rehello_all(void); /* §6 N5b: re-advertise caps after a role/mode change */
 #endif
-void nb_send_sync_req(struct nb_port *p);
+void nb_send_sync_req(struct nb_port *p, uint32_t now);
 void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2);
-uint16_t nb_alloc_short_id(void);
+/* Main only: mint a short-id owned by downstream port @p via (0 = none free), and
+ * hand one back (a relay's ROUTE_RELEASE / a refused join). The release drops the
+ * id's roster entry and mode-A identity too; it is a no-op for an id @p via does
+ * not own. */
+uint16_t nb_alloc_short_id(struct nb_port *via);
+void nb_release_short_id(struct nb_port *via, uint16_t id);
+/* Relay: tell the main a short-id it granted for downstream port @p nonce is free
+ * again (a departed child, or a grant for a request this relay dropped). */
+void nb_route_release(uint8_t nonce, uint16_t short_id);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode-A: record a joining node's granted short-id -> hardware UID (and the
  * geometry it declared about itself, when its HELLO carried the tail) so the RX
@@ -185,6 +217,11 @@ void nb_cluster_src_learn(uint8_t src, const struct remappr_hello *hello);
 /* §N4c: drop a departed child's identity and notify the departure observer, so a
  * coordinator can release the cluster range it placed that node in. */
 void nb_cluster_src_forget(uint8_t src);
+#else
+static inline void nb_cluster_src_forget(uint8_t src)
+{
+	(void)src;
+}
 #endif
 void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now);
 void nb_dispatch_control(const struct remappr_ctrl_header *h,
@@ -246,6 +283,10 @@ int  nb_roster_init(void);
 void nb_roster_on_become_main(void);
 void nb_roster_on_become_follower(void);
 void nb_roster_on_member(uint16_t short_id);
+/* Main: drop a departed member without flooding (returns true if it was listed);
+ * nb_roster_publish() then floods the table once for a batch of drops. */
+bool nb_roster_drop_member(uint16_t short_id);
+void nb_roster_publish(void);
 #else
 static inline int  nb_roster_init(void) { return 0; }
 static inline void nb_roster_on_become_main(void) {}
@@ -254,6 +295,12 @@ static inline void nb_roster_on_member(uint16_t short_id)
 {
 	(void)short_id;
 }
+static inline bool nb_roster_drop_member(uint16_t short_id)
+{
+	(void)short_id;
+	return false;
+}
+static inline void nb_roster_publish(void) {}
 #endif
 
 /* ---- §19 config replication (node_bus_config_sync.c) --------------------- */
@@ -280,12 +327,19 @@ void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload, uint16_t len);
 
 /* ---- shared static-inline helpers ---------------------------------------- */
 
-/* Free-running ~1 MHz (microsecond) timestamp for the PTP exchange (§23 — the
- * sync clock is the HF cycle counter, never the millisecond uptime). Wrap-safe
- * u32; on STM32 a dedicated 1 MHz timer/sync-pin replaces this (M4-on-hardware). */
+/* Free-running 1 MHz (microsecond) timestamp for the PTP exchange (§23 — the
+ * sync clock is the HF cycle counter, never the millisecond uptime). A true µs
+ * count truncated to u32, so it wraps every 2^32 µs (~71.6 min) and the u32
+ * differences the sync math takes stay valid across the wrap. It must NOT come
+ * from k_cycle_get_32(): that wraps every 2^32 CYCLES (26.8 s at 160 MHz), where
+ * the µs value would saw-tooth back to 0 instead of wrapping at 2^32. */
 static inline uint32_t nb_ts_now(void)
 {
-	return k_cyc_to_us_near32(k_cycle_get_32());
+#if IS_ENABLED(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
+	return (uint32_t)k_cyc_to_us_floor64(k_cycle_get_64());
+#else
+	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
+#endif
 }
 
 #if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
@@ -302,8 +356,10 @@ extern int8_t nb_role_ovr;
 extern bool nb_degraded;
 
 /* §N5a: refresh every port's last-rx stamp so this node's own known stall (a
- * config COMMIT flash erase, which starves the node_bus thread) is not mistaken
- * for a parent departure once the thread resumes. Called from the commit paths. */
+ * config commit, which starves the node_bus thread) is not mistaken for a parent
+ * departure once the thread resumes. Called after the node bus's own §19 store
+ * commits (load_config + a completed pull); a stall outside this subsystem is
+ * announced with remappr_node_bus_set_busy() instead. */
 void nb_refresh_rx_all(void);
 #endif
 #endif

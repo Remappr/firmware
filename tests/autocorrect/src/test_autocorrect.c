@@ -299,4 +299,34 @@ ZTEST(autocorrect, test_host_encoder_output_decodes)
 	zassert_mem_equal(m.repl, "that", 4, "the longer entry still wins");
 }
 
+/*
+ * Regression: a DAG whose every branch entry points at the same next node makes
+ * the per-path walk exponential — 24 levels of 3-way fan-in is 3^24 visits from
+ * a ~300-byte blob, which hung validation (boot / COMMIT). The visit budget must
+ * refuse it promptly. Each level: BRANCH {'a','b','c' -> next level}.
+ */
+ZTEST(autocorrect, test_validate_refuses_exponential_sharing_promptly)
+{
+	enum { LEVELS = REMAPPR_AUTOCORRECT_MAX_TYPO, LEVEL_LEN = 1 + 3 * 3 + 1 };
+	static uint8_t dict[LEVELS * LEVEL_LEN + 2];
+	size_t off = 0;
+
+	for (int l = 0; l < LEVELS; l++) {
+		uint16_t next = (uint16_t)((l + 1) * LEVEL_LEN);
+
+		dict[off++] = REMAPPR_AUTOCORRECT_KIND_BRANCH;
+		for (uint8_t ch = 'a'; ch <= 'c'; ch++) {
+			dict[off++] = ch;
+			dict[off++] = (uint8_t)(next & 0xFFU);
+			dict[off++] = (uint8_t)(next >> 8);
+		}
+		dict[off++] = 0x00; /* end of list */
+	}
+	dict[off++] = REMAPPR_AUTOCORRECT_KIND_BRANCH; /* leaf: empty branch */
+	dict[off++] = 0x00;
+
+	zassert_false(remappr_autocorrect_validate(dict, off),
+		      "exponential sharing must be refused, not walked");
+}
+
 ZTEST_SUITE(autocorrect, NULL, NULL, NULL, NULL, NULL);

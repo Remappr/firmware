@@ -397,6 +397,16 @@ int remappr_tdma_next_slot(const struct remappr_tdma_config *cfg,
 			   enum remappr_tdma_owner owner,
 			   uint32_t now_us, uint32_t *slot_us);
 
+/**
+ * remappr_tdma_next_slot() minus the per-call argument checks, for the
+ * per-slot hot path: @p cfg MUST already have passed remappr_tdma_validate()
+ * (the link core validates its grid once at init) and @p slot_us must be
+ * non-NULL. Same clock contract and result. @return REMAPPR_RP_OK.
+ */
+int remappr_tdma_next_slot_prevalidated(const struct remappr_tdma_config *cfg,
+					enum remappr_tdma_owner owner,
+					uint32_t now_us, uint32_t *slot_us);
+
 /* ==========================================================================
  * Keyboard TX policy (device side), §15
  * ==========================================================================
@@ -511,10 +521,11 @@ uint8_t remappr_failsafe_tick(struct remappr_failsafe *f, uint32_t now_us);
  * beacon. Algorithm modelled on Nordic Gazell's channel model, reimplemented
  * for the ESB link layer (§16).
  *
- * The hop cadence is one channel per beacon period:
- *   channel = map[ (epoch_us / period_us) % ch_count ]
+ * The hop cadence is one channel per REMAPPR_RADIO_HOP_PERIODS-period dwell:
+ *   channel = map[ (epoch_us / (period_us * HOP_PERIODS)) % ch_count ]
  * so any device that has the current beacon knows the channel of every
- * future period with no per-tick bookkeeping.
+ * future dwell with no per-tick bookkeeping (remappr_chanmap_channel_for()
+ * takes that dwell index).
  */
 
 /** 2.4 GHz band: ESB RF channels 0..100 (2400+n MHz). */
@@ -561,8 +572,8 @@ int remappr_chanmap_init(struct remappr_chanmap *m,
 			 const uint8_t *allowed, size_t allowed_count,
 			 uint8_t map_count);
 
-/** Channel in use during the beacon period that starts at @p period_index
- *  (= epoch_us / period_us). */
+/** Channel in use during hop dwell @p period_index
+ *  (= epoch_us / (period_us * REMAPPR_RADIO_HOP_PERIODS)). */
 uint8_t remappr_chanmap_channel_for(const struct remappr_chanmap *m,
 				    uint32_t period_index);
 

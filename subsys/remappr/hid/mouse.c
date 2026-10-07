@@ -32,7 +32,6 @@ static const uint8_t mouse_report_desc[] = {REMAPPR_HID_MOUSE_REPORT_DESC};
 UDC_STATIC_BUF_DEFINE(report_buf, REMAPPR_RADIO_MOUSE_PAYLOAD);
 
 static const struct device *hid_dev;
-static struct usbd_context *usbd_ctx;
 static atomic_t iface_ready;
 
 static void mouse_iface_ready(const struct device *dev, const bool ready)
@@ -40,18 +39,6 @@ static void mouse_iface_ready(const struct device *dev, const bool ready)
 	ARG_UNUSED(dev);
 	LOG_INF("HID mouse interface %s", ready ? "ready" : "not ready");
 	atomic_set(&iface_ready, ready ? 1 : 0);
-}
-
-static int mouse_get_report(const struct device *dev, const uint8_t type,
-			    const uint8_t id, const uint16_t len,
-			    uint8_t *const buf)
-{
-	ARG_UNUSED(dev);
-	ARG_UNUSED(type);
-	ARG_UNUSED(id);
-	ARG_UNUSED(len);
-	ARG_UNUSED(buf);
-	return 0;
 }
 
 static int mouse_set_report(const struct device *dev, const uint8_t type,
@@ -66,21 +53,6 @@ static int mouse_set_report(const struct device *dev, const uint8_t type,
 	return type == HID_REPORT_TYPE_OUTPUT ? -ENOTSUP : 0;
 }
 
-static void mouse_set_idle(const struct device *dev, const uint8_t id,
-			   const uint32_t duration)
-{
-	ARG_UNUSED(dev);
-	ARG_UNUSED(id);
-	ARG_UNUSED(duration);
-}
-
-static uint32_t mouse_get_idle(const struct device *dev, const uint8_t id)
-{
-	ARG_UNUSED(dev);
-	ARG_UNUSED(id);
-	return 0;
-}
-
 static void mouse_set_protocol(const struct device *dev, const uint8_t proto)
 {
 	ARG_UNUSED(dev);
@@ -93,39 +65,24 @@ static void mouse_output_report(const struct device *dev, const uint16_t len,
 	(void)mouse_set_report(dev, HID_REPORT_TYPE_OUTPUT, 0U, len, buf);
 }
 
-static struct hid_device_ops mouse_ops = {
+static const struct hid_device_ops mouse_ops = {
 	.iface_ready = mouse_iface_ready,
-	.get_report = mouse_get_report,
+	.get_report = remappr_usbd_hid_get_report_nop,
 	.set_report = mouse_set_report,
-	.set_idle = mouse_set_idle,
-	.get_idle = mouse_get_idle,
+	.set_idle = remappr_usbd_hid_set_idle_nop,
+	.get_idle = remappr_usbd_hid_get_idle_nop,
 	.set_protocol = mouse_set_protocol,
 	.output_report = mouse_output_report,
 };
 
-static void usbd_msg_cb(struct usbd_context *const ctx,
-			const struct usbd_msg *const msg)
-{
-	LOG_DBG("USBD message: %s", usbd_msg_type_string(msg->type));
-
-	if (!usbd_can_detect_vbus(ctx)) {
-		return;
-	}
-
-	if (msg->type == USBD_MSG_VBUS_READY) {
-		if (usbd_enable(ctx)) {
-			LOG_ERR("Failed to enable device on VBUS ready");
-		}
-	} else if (msg->type == USBD_MSG_VBUS_REMOVED) {
-		if (usbd_disable(ctx)) {
-			LOG_ERR("Failed to disable device on VBUS removed");
-		}
-	}
-}
-
 bool remappr_hid_mouse_ready(void)
 {
-	return atomic_get(&iface_ready) != 0;
+	/* The submit below blocks until the host reads the report, so a suspended
+	 * bus — the host asleep, or a cable pull on a controller with no VBUS
+	 * sensing — must read not-ready, exactly as the keyboard interface does;
+	 * else the pointer node's thread would hang on its next report and the
+	 * host-link arbiter would never fall through to the dongle / BLE. */
+	return atomic_get(&iface_ready) != 0 && !remappr_usbd_suspended();
 }
 
 int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
@@ -173,17 +130,9 @@ int remappr_hid_mouse_init(void)
 		return err;
 	}
 
-	usbd_ctx = remappr_usbd_init_device(usbd_msg_cb);
-	if (usbd_ctx == NULL) {
-		return -ENODEV;
-	}
-
-	if (!usbd_can_detect_vbus(usbd_ctx)) {
-		err = usbd_enable(usbd_ctx);
-		if (err) {
-			LOG_ERR("Failed to enable USB device (%d)", err);
-			return err;
-		}
+	err = remappr_usbd_start();
+	if (err) {
+		return err;
 	}
 
 	LOG_INF("Remappr HID mouse initialized (8 buttons, 16-bit deltas)");

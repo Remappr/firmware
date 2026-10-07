@@ -139,7 +139,10 @@ static void serve_common_discovery(const uint8_t *req, int n,
 		dn = remappr_dongle_self_personality(data, sizeof(data));
 		break;
 	case REMAPPR_CMD_GET_LIMITS:
-		dn = remappr_dongle_self_limits(data, sizeof(data));
+		/* Advertise the real inbound-queue depth (control_inq.h is sized
+		 * from the same constant), not more than it holds. */
+		dn = remappr_dongle_self_limits(REMAPPR_CONTROL_MAX_OUTSTANDING, data,
+						sizeof(data));
 		break;
 	default:
 		host_send_reply(d->ns, d->request_id, 0, cmd, seq,

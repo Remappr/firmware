@@ -139,6 +139,13 @@ uint16_t eng_unicode_build(struct remappr_macro_step *steps, uint16_t cp,
 
 void eng_unicode_emit(struct remappr_engine *e, uint16_t pos, uint16_t cp)
 {
+	/* One macro runs at a time: a unicode key pressed while another macro
+	 * plays is dropped, not queued. Checked BEFORE building, because the
+	 * macro still playing may be the previous codepoint out of uni_steps. */
+	if (e->mac.active) {
+		return;
+	}
+
 	uint16_t n = eng_unicode_build(e->uni_steps, cp, e->unicode_mode);
 
 	if (n == 0U) {
@@ -147,8 +154,7 @@ void eng_unicode_emit(struct remappr_engine *e, uint16_t pos, uint16_t cp)
 
 	/* The player borrows this step list for the whole playback, so it lives
 	 * in the engine, not on the stack (same arrangement as a dynamic-macro
-	 * slot). One macro runs at a time: a unicode key pressed while another
-	 * macro plays is dropped by the player, not queued. */
+	 * slot). */
 	e->uni_macro.steps = e->uni_steps;
 	e->uni_macro.num_steps = n;
 	e->uni_macro.flags = 0U;

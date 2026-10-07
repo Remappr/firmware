@@ -7,6 +7,7 @@
  */
 
 #include "blob_builder.h"
+#include <remappr/behavior.h> /* POSITIONS_MAX / COMBO_KEYS bounds */
 #include <zephyr/ztest.h>
 
 #define U_A 0x04
@@ -296,6 +297,72 @@ ZTEST(blob_decode, test_poshold_bad_position_ref)
 	build_poshold(&b, 2, trig, 1);
 	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
 		      REMAPPR_CONFIG_ERR_REFERENCE);
+}
+
+/* One layer of @p npos KEY-A cells, optionally with one combo over @p combo_np
+ * keys (positions 0..combo_np-1). */
+static void build_wide(struct bb *b, uint16_t npos, uint16_t combo_np)
+{
+	static uint16_t binds[REMAPPR_BEHAVIOR_POSITIONS_MAX + 1U];
+	static uint16_t keys[REMAPPR_BEHAVIOR_COMBO_KEYS + 1U];
+
+	memset(binds, 0, sizeof(binds));
+	for (uint16_t i = 0; i < ARRAY_SIZE(keys); i++) {
+		keys[i] = i;
+	}
+	bb_init(b);
+	bb_layer(b, 1, npos, 200, 0);
+	bb_behaviors_begin(b, 1);
+	bb_behavior(b, REMAPPR_BH_KEY, 0, 0, U_A, 0, 0, 0, 0);
+	bb_behaviors_end(b);
+	bb_bindings(b, binds, npos);
+	if (combo_np != UINT16_MAX) {
+		bb_combos_begin(b, 1);
+		bb_combo(b, keys, combo_np, 40, REMAPPR_COMBO_ANY_LAYER, 0);
+		bb_combos_end(b);
+	}
+	bb_finalize(b, 2, 1, 7);
+}
+
+/* Regression: a keymap wider than the engine's per-position state used to
+ * decode, and every event past REMAPPR_BEHAVIOR_POSITIONS_MAX then indexed the
+ * engine out of bounds. */
+ZTEST(blob_decode, test_rejects_more_positions_than_the_engine_tracks)
+{
+	static struct remappr_behavior wide_cells[REMAPPR_BEHAVIOR_POSITIONS_MAX + 1U];
+	struct remappr_config_pools wide = pools;
+	struct bb b;
+	struct remappr_keymap km;
+
+	wide.cells = wide_cells;
+	wide.cells_cap = ARRAY_SIZE(wide_cells);
+
+	build_wide(&b, REMAPPR_BEHAVIOR_POSITIONS_MAX, UINT16_MAX);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &wide, &km),
+		      REMAPPR_CONFIG_OK, "exactly POSITIONS_MAX fits");
+
+	build_wide(&b, REMAPPR_BEHAVIOR_POSITIONS_MAX + 1U, UINT16_MAX);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &wide, &km),
+		      REMAPPR_CONFIG_ERR_BOUNDS, "one more does not");
+}
+
+/* A combo the engine's capture cannot hold (or an empty one) could never fire. */
+ZTEST(blob_decode, test_rejects_combo_wider_than_capture)
+{
+	struct bb b;
+	struct remappr_keymap km;
+
+	build_wide(&b, 10, REMAPPR_BEHAVIOR_COMBO_KEYS);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_OK, "COMBO_KEYS keys fit the capture");
+
+	build_wide(&b, 10, REMAPPR_BEHAVIOR_COMBO_KEYS + 1U);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_BOUNDS);
+
+	build_wide(&b, 10, 0);
+	zassert_equal(remappr_config_decode_keymap(b.buf, b.len, &pools, &km),
+		      REMAPPR_CONFIG_ERR_BOUNDS, "an empty combo is refused");
 }
 
 ZTEST_SUITE(blob_decode, NULL, NULL, NULL, NULL, NULL);

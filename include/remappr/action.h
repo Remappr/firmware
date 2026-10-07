@@ -19,9 +19,10 @@
  * them (the §29 invariant): keyboard usages 0x04..0x77 + modifier byte
  * (hid_report.h), consumer/media (HID page 0x0C, 16-bit usage), pointer
  * (enum remappr_mouse_op + button/dir, fed to the lib/mouse accumulator with the
- * motion rate kept app-side), the device system verbs (enum remappr_system_action
- * RESET/BOOTLOADER/SOFT_OFF), the connectivity verbs (enum remappr_output_action)
- * and the lighting verbs (struct remappr_lighting_event, lossless). Gamepad and
+ * motion rate kept app-side), the device system verbs (every enum
+ * remappr_system_action value up to REMAPPR_SYS_ACTION_LAST), the connectivity
+ * verbs (enum remappr_output_action) and the lighting verbs (struct
+ * remappr_lighting_event, lossless). Gamepad and
  * audio action kinds are RESERVED up front so a future config can declare one
  * without renumbering; the resolver returns UNSUPPORTED for them until Phase G/H.
  *
@@ -83,12 +84,14 @@ enum remappr_action_kind {
  *   KEYBOARD : code = HID usage (0 or 0x04..0x77, or a modifier 0xE0..0xE7);
  *              arg0 = extra REMAPPR_MOD_* mask asserted with it (low 8 bits)
  *   CONSUMER : code = 16-bit consumer usage (page 0x0C); 0 = release. arg0/arg1=0
- *   POINTER  : code = enum remappr_mouse_op (KEY/MOVE/SCROLL);
+ *   POINTER  : code = enum remappr_mouse_op (KEY/MOVE/SCROLL/DRAGSCROLL);
  *              arg0 = enum remappr_mouse_button (KEY) or remappr_mouse_dir (MOVE/
- *                     SCROLL);
+ *                     SCROLL); unused for DRAGSCROLL (a held mode);
  *              arg1 = motion-rate hint, 0 => the personality/app default (the
  *                     motion rate lives app-side, near the mouse driver)
- *   SYSTEM   : code = enum remappr_system_action (RESET/BOOTLOADER/SOFT_OFF)
+ *   SYSTEM   : code = enum remappr_system_action (any value up to
+ *              REMAPPR_SYS_ACTION_LAST: reset, bootloader, soft-off, ext-power,
+ *              clear-storage, debug, nkro, swap-keys, unpair, ...)
  *   OUTPUT   : code = enum remappr_output_action;
  *              arg0 = BLE profile, or REMAPPR_OUTPUT_NO_PROFILE (0xFF)
  *   LIGHTING : the packed lossless mirror of struct remappr_lighting_event —

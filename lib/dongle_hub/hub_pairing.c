@@ -27,12 +27,13 @@ static bool device_id_is_zero(const uint8_t *id)
 
 /* Re-pair pipe reuse (§17): if this PAIR_REQ carries a known device_id that
  * already has a bond, return that pipe so the node lands back on it instead of
- * leaking a fresh pipe each re-pair. A legacy (38-B) REQ or an all-zero/unknown
- * id never matches. @p payload/@p len are the PAIR payload (payload[0] == op). */
+ * leaking a fresh pipe each re-pair. Both the v2 (44-B) and v3 (45-B) REQ carry
+ * the id at the same offset; a legacy (38-B) REQ or an all-zero/unknown id never
+ * matches. @p payload/@p len are the PAIR payload (payload[0] == op). */
 static uint8_t hub_pair_reuse_pipe(const struct remappr_hub *hub,
 				   const uint8_t *payload, size_t len)
 {
-	if (len != REMAPPR_PAIR_REQ_LEN) {
+	if (len != REMAPPR_PAIR_REQ_LEN && len != REMAPPR_PAIR_REQ_LEN_V2) {
 		return 0U; /* legacy REQ: no identity carried */
 	}
 
@@ -101,12 +102,13 @@ int hub_rx_pairing_pipe(struct remappr_hub *hub, const uint8_t *payload,
 		/* If this node is re-pairing (its device_id already has a bond), land
 		 * it back on that pipe — same ESB address it had — instead of consuming
 		 * the reserved free pipe. The pipe/address are committed into PAIR_RSP
-		 * here, so the choice MUST be made now, before the RSP is built. */
+		 * here, so the choice MUST be made now, before the RSP is built — and
+		 * made afresh per REQ: a non-matching REQ falls back to the window's
+		 * free pipe, never to a bonded pipe an earlier (aborted) re-pair REQ
+		 * redirected pair_pipe to, which would evict that node's bond. */
 		uint8_t reuse = hub_pair_reuse_pipe(hub, payload, len);
 
-		if (reuse != 0U) {
-			hub->pair_pipe = reuse;
-		}
+		hub->pair_pipe = (reuse != 0U) ? reuse : hub->pair_free_pipe;
 
 		const struct remappr_pair_link link = {
 			.pipe = hub->pair_pipe,

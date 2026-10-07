@@ -1,11 +1,12 @@
 /*
  * Remappr keyboard_node — physical layout + position mapping.
  *
- * Split from main.c (see kb_internal.h). Owns keymap[] (geometry + off-matrix
- * input codes), resolves the board's `placement` token stream into that geometry
- * at boot (layout_build, via the pure lib/keymap_parse), and maps a raw input
- * event code back to its engine position (code_to_position). The DT-derived
- * geometry macros live in kb_internal.h so every TU sizes its arrays alike.
+ * Split from main.c (see kb_internal.h). Owns keymap[] (the off-matrix input
+ * codes, const) and the per-position geometry table, resolves the board's
+ * `placement` token stream into that table at boot (layout_build, via the pure
+ * lib/keymap_parse), and maps a raw input event code back to its engine position
+ * (code_to_position). The DT-derived geometry macros live in kb_internal.h so
+ * every TU sizes its arrays alike.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -25,16 +26,16 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
 /* One off-matrix position entry: its INPUT_KEY_* code, placed right after the
  * matrix positions (matrix slots stay zero — their position is in the event
- * code itself, and geometry is filled by layout_build()). */
+ * code itself). */
 #if DT_NODE_EXISTS(KB_KEYMAP_NODE) && \
 	DT_NODE_HAS_PROP(KB_KEYMAP_NODE, extra_input_codes)
 #define KB_EXTRA_ENTRY(node, prop, idx) \
 	[KB_NUM_MATRIX + idx] = { .input_code = DT_PROP_BY_IDX(node, prop, idx) },
 #endif
 
-struct keymap_entry keymap[KB_NUM_POSITIONS] = {
-	/* Element 0 (and, by zero-init, every matrix slot) starts cleared;
-	 * layout_build() fills geometry and matrix positions need no input_code. */
+const struct keymap_entry keymap[KB_NUM_POSITIONS] = {
+	/* Element 0 (and, by zero-init, every matrix slot) starts cleared: a
+	 * matrix position needs no input_code. */
 	{0},
 #if DT_NODE_EXISTS(KB_KEYMAP_NODE) && \
 	DT_NODE_HAS_PROP(KB_KEYMAP_NODE, extra_input_codes)
@@ -64,7 +65,16 @@ struct keymap_entry keymap[KB_NUM_POSITIONS] = {
  * &at marker, optionally followed by &x/&y/&w/&h/&rot/&rotx/&roty overrides;
  * GAP is a bare &skip. Each token carries one cell (`val`) plus a `kind`
  * discriminator (REMAPPR_PLACE_*). layout_build() walks it into one geometry
- * record per key, indexed by position (position == the ordinal &at). */
+ * record per key, indexed by position (position == the ordinal &at), straight
+ * into kb_geom[] — the one copy GET_KEY_LAYOUT reads. Zero until layout_build()
+ * (and for good on a board with no keymap node). */
+static struct remappr_key_geom kb_geom[KB_NUM_POSITIONS];
+
+const struct remappr_key_geom *kb_key_geom(uint16_t position)
+{
+	return (position < KB_NUM_POSITIONS) ? &kb_geom[position] : NULL;
+}
+
 #if DT_NODE_EXISTS(KB_KEYMAP_NODE)
 
 #define KB_PLACE_TOK(node, prop, idx) { \
@@ -93,12 +103,10 @@ static const uint16_t kb_rows[] = DT_PROP(KB_KEYMAP_NODE, rows);
 #define KB_NUM_ROWS ARRAY_SIZE(kb_rows)
 #endif
 
-/* Resolve the `placement` token stream into keymap[] geometry via the pure
- * parser (lib/keymap_parse), then copy each record into the keymap entries.
- * Runs once at boot, before any GET_KEY_LAYOUT request. */
+/* Resolve the `placement` token stream into kb_geom[] via the pure parser
+ * (lib/keymap_parse). Runs once at boot, before any GET_KEY_LAYOUT request. */
 void layout_build(void)
 {
-	static struct remappr_key_geom geoms[KB_NUM_POSITIONS];
 	const struct remappr_layout_grid grid = {
 		.columns = KB_COLUMNS,
 #if DT_NODE_HAS_PROP(KB_KEYMAP_NODE, rows)
@@ -108,17 +116,7 @@ void layout_build(void)
 	};
 
 	remappr_layout_build(kb_place_tokens, ARRAY_SIZE(kb_place_tokens), &grid,
-			     geoms, KB_NUM_POSITIONS);
-
-	for (size_t k = 0; k < KB_NUM_POSITIONS; k++) {
-		keymap[k].x = geoms[k].x;
-		keymap[k].y = geoms[k].y;
-		keymap[k].w = geoms[k].w;
-		keymap[k].h = geoms[k].h;
-		keymap[k].rotation = geoms[k].rotation;
-		keymap[k].rotx = geoms[k].rotx;
-		keymap[k].roty = geoms[k].roty;
-	}
+			     kb_geom, KB_NUM_POSITIONS);
 }
 
 #else /* no keymap node (bench / headless): geometry stays zero */
@@ -130,8 +128,10 @@ int code_to_position(uint16_t code)
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	/* §N4c mode-A: a coordinator-injected absolute whole-cluster position
 	 * (kb_node_bus.c resolved it from a follower's raw event and posted it into
-	 * kb_msgq) maps straight through — the engine bounds-checks it against the
-	 * loaded cluster keymap's num_positions. Its code space sits above the matrix
+	 * kb_msgq) maps straight through — the engine refuses a position past
+	 * REMAPPR_BEHAVIOR_POSITIONS_MAX at post (the decoder refuses a cluster
+	 * keymap wider than that), and one past the keymap's num_positions resolves
+	 * to no cell. Its code space sits above the matrix
 	 * range so a real matrix/off-matrix code can never alias a cluster position. */
 	if (code >= REMAPPR_KB_CLUSTER_POS_BASE) {
 		return (int)(code - REMAPPR_KB_CLUSTER_POS_BASE);
