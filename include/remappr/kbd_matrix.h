@@ -28,6 +28,7 @@ extern "C" {
  * the devicetree `debounce-press-ms` / `debounce-release-ms` boot defaults.
  * A zero restores that side's devicetree default, so applying a config that
  * carries no override undoes an earlier config's tuning rather than keeping it.
+ * Re-applying the values already in force is a silent no-op.
  *
  * Safe to call while the scan is running: the tick counts are single-byte
  * state consumed once per poll, and an in-flight per-key debounce counter is
@@ -49,6 +50,7 @@ int remappr_kbd_matrix_set_debounce(const struct device *dev,
  * Reschedules the scan work to @p period_ms and requantizes the debounce tick
  * counts so the wall-clock press/release debounce windows are preserved across
  * the cadence change (the devicetree `poll-period-ms` is only the boot default).
+ * Re-applying the period already in force is a silent no-op (no reschedule).
  *
  * Safe to call while the scan is running (see set_debounce for the race notes).
  *
