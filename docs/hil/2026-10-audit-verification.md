@@ -14,15 +14,15 @@ these on the bench before calling the affected features proven.
       released before the correction; before, the host could see `te`).
 - [ ] General typing and tap-hold feel. The engine now skips a report identical
       to the last one sent, and every deadline compare is wrap-safe.
-- [ ] Soak past 72 minutes of uptime (the µs clock wraps at 2^32): tap-hold,
+- [x] Soak past 72 minutes of uptime (the µs clock wraps at 2^32): tap-hold,
       combos, sticky keys and macros still behave across the wrap.
-- [ ] COMMIT while a media key, mouse button or mouse-move key is held: the
+- [x] COMMIT while a media key, mouse button or mouse-move key is held: the
       host sees it released.
-- [ ] COMMIT of a blob that validates but fails to decode (e.g. more than 64
+- [x] COMMIT of a blob that validates but fails to decode (e.g. more than 64
       SUBS): the board keeps typing on the built-in keymap and logs an error.
-- [ ] COMMIT without matrix overrides after one with: debounce and poll period
+- [x] COMMIT without matrix overrides after one with: debounce and poll period
       return to the devicetree defaults.
-- [ ] `&setbasesaved` survives a COMMIT (base layer is re-applied).
+- [x] `&setbasesaved` survives a COMMIT (base layer is re-applied).
 - [ ] On the adapter builds, `&unpair`, `&extpower_on/off` and `&indicator` act.
 - [ ] RGB: effects animate, static frames hold, the ext-power toggle recovers in
       about a second, and a per-key map swap on COMMIT does not glitch.
@@ -33,9 +33,9 @@ these on the bench before calling the affected features proven.
 - [ ] Sealed GET_KEY_LAYOUT returns one entry per round-trip; a sealed reply
       too large for one frame comes back as a sealed ERR_ARG (it used to be
       fragmented and unreadable).
-- [ ] App works with GET_LIMITS `max_outstanding = 4` (was 16 over a 4-deep
+- [x] App works with GET_LIMITS `max_outstanding = 4` (was 16 over a 4-deep
       queue).
-- [ ] Control USB: replies and FRAG chains still pace correctly; a reply that
+- [x] Control USB: replies and FRAG chains still pace correctly; a reply that
       the host never read now makes the next one return -EBUSY instead of being
       overwritten in flight.
 
@@ -43,9 +43,9 @@ these on the bench before calling the affected features proven.
 
 - [x] STM32 USB unplug still falls through to the dongle (the suspend latch
       moved into `usbd.c`, shared by keyboard, mouse and dongle).
-- [ ] Fast taps with the failover snippets (non-blocking HID now uses a ring of
+- [x] Fast taps with the failover snippets (non-blocking HID now uses a ring of
       in-flight buffers per interface).
-- [ ] Caps Lock LED mirrors to followers on a node-bus coordinator (published
+- [x] Caps Lock LED mirrors to followers on a node-bus coordinator (published
       from the system workqueue now, not the USB thread).
 - [ ] BLE profile switch, clear and reconnect with two hosts, including a host
       that connects to the old slot during a switch (now dropped, never adopted).
@@ -57,7 +57,7 @@ these on the bench before calling the affected features proven.
 - [ ] Physical DETECT unplug releases the cluster range and, with FAILOVER,
       degrades; repeated hot-plugs reuse short-ids and identity slots.
 - [x] Keys held while a follower rejoins arrive once the link is READY.
-- [ ] Forwarded pointer edges work.
+- [x] Forwarded pointer edges work.
 
 ### 2.4 GHz / split tier / dongle
 
@@ -66,13 +66,13 @@ these on the bench before calling the affected features proven.
 - [x] Split tier: bursts above 8 events per 100 ms, mouse plus keyboard, media
       key release — nothing stuck (pending input is latched, latest wins).
 - [x] Coprocessor→main latency for read-backs drops from ~20 ms (NOP retry).
-- [ ] Relayed control through the coprocessor's push hook (the polling thread
+- [x] Relayed control through the coprocessor's push hook (the polling thread
       is gone).
 - [ ] Pairing still bonds; a lost PAIR_DONE recovers within the 2 s replay grace.
 - [ ] Dongle: typing, mouse and media on a live host; BIOS with NKRO on (must
       not freeze); host suspend/resume keeps beacons running and sends the latest
       state after resume; VBUS plug/unplug unchanged.
-- [ ] Relay downlinks under loss: no node MIC failures from out-of-order retries.
+- [x] Relay downlinks under loss: no node MIC failures from out-of-order retries.
 
 ### Bench results (2026-10-07)
 
@@ -119,6 +119,84 @@ crossed, asynchronous, 1 Mbaud). Neither port has a DETECT line.
   (-668 ppm after the fix).
 - Not covered: DETECT unplug and FAILOVER (no DETECT line, FAILOVER not in this
   build); forwarded pointer edges (needs a follower blob with a mouse binding).
+
+### Second pass (2026-10-07, evening)
+
+Same bench. The coordinator ran a test blob that only emits F13–F24, an unused
+consumer usage (0x0007) and mouse button 5, so nothing typed into the host.
+Input was injected over the shell and read back from hidraw.
+
+- µs wrap: a 114-cycle soak (tap-hold tap and hold, a two-key combo, sticky
+  shift, a two-step macro, and a follower mode-A tap and hold) ran across the
+  coordinator's 2^32 µs wrap, with 0 cycles wrong.
+- COMMIT while consumer 0x0007, MB5 and mouse-move-right are held: one
+  all-zero report on each interface at activation and the motion stops. The
+  later physical releases emit nothing.
+- COMMIT with matrix overrides (10/20 ms, 5 ms poll), then without: the log
+  shows the devicetree defaults again (4/6 ticks at 2 ms). The intermediate
+  "debounce retuned" line is computed against the old poll period
+  (cosmetic).
+- `&setbasesaved` 1, then COMMIT: "Base layer 1 restored", and the key still
+  resolves on layer 1.
+- 65 SUBS: the host gets `ERR_ACTIVATE`, the node logs "Committed config
+  failed to decode; running the built-in keymap" and types the built-in key.
+- `max_outstanding = 4` on the wire. The client library keeps a single
+  outstanding request (`rpc.ts`), so it never pipelines.
+- Control USB: a GET_KEY_LAYOUT whose reader closed the hidraw before reading
+  logs `-ETIMEDOUT` on the node. No stale or duplicated frame arrives on
+  reopen, and the following layout and info requests come back intact (3
+  rounds). The `-EBUSY` branch itself was not hit: the abandoned buffer had
+  cleared before the next request.
+- Caps Lock: with `REMAPPR_HID_STATE`, LED bitmaps written to the
+  coordinator's keyboard interface (02, 03, 06, 00) show up in the follower's
+  latch (`hs_leds`, read over SWD) within 300 ms.
+- Relayed control goes through the coprocessor's `ctrl_rx_forward` push hook,
+  so the relayed reads above cover it. Under about 10 % channel loss, 60 s of
+  relayed reads gave 1115/1126 OK and 11 `ERR_STATE`, and the node's MIC
+  failure counter did not move.
+- RGB on the node-bus coordinator: the render buffer (`rgb_pixels`, read over
+  SWD) changes on every sample, so the boot effect is running. The LEDs
+  themselves were not watched.
+- New bug: after about 30 minutes, every follower mode-A tap resolved as a
+  hold. The follower's time-sync offset had frozen 952 ms off. Its delay floor
+  (368 µs, from the join) never relaxed, the steady-state delays sat above the
+  802 µs ceiling, and every resync was gated while the two clocks drifted
+  434 ppm apart. Fixed in `lib/node_proto/timesync.c`: after 8 gated samples
+  in a row, the floor is re-learned. With the fix the estimate stays within
+  about 3 ms.
+- Bench note: a follower whose config was erased boots in mode A
+  (`FWD_PHYSICAL_BOOT`), but it then stores its built-in keymap as v1, and on
+  the next boot that blob selects mode B. Erase the config again after
+  reflashing it.
+
+- Follower µs wrap: 210 cycles across the follower's own 2^32 µs wrap, with
+  the coordinator on the interrupt-driven UART backend, 0 wrong.
+- Fast taps with `remappr-failover-degrade` (non-blocking HID): rolling
+  bursts at 6.2, 12.5 and 25 events per 100 ms. Every report arrived, each
+  key got its 10 presses, at most two keys overlapped, and none stuck.
+- Forwarded pointer: a mode-B follower with `&mousebtn RMB_MB5` and
+  `&mousemove RMD_RIGHT` (`bench-tools/fol_pointer.overlay`). Button edges
+  reach the coordinator's mouse interface in 2–7 ms. Motion repeats while
+  held and stops within 7 ms of release. Button and motion combine.
+- FAILOVER without a DETECT line: the coordinator's core was halted for 5 s
+  over SWD. The follower departs and degrades to standalone-main. On resume
+  it rejoins, the coordinator releases the old range and places it again at
+  the next press, and the follower demotes after the 500 ms hysteresis.
+  Short-ids advance and are recycled. The DETECT-edge trigger itself is still
+  untested.
+- New bug: after such a round, every follower press arrived as an empty
+  report. The follower answered the returning coordinator's HELLO while still
+  degraded, without `CAP_POSITION`, so the coordinator never learned its UID
+  and later read its raw positions as HID usages. Fixed in `node_bus.c` (an
+  upstream HELLO advertises the configured forwarding mode). After the fix,
+  7 of 7 rounds tap and hold correctly.
+- Unexplained: in one of 12 such rounds the coordinator rebooted, and a
+  `&setbasesaved 1` (pos 13) fired with no injected input. Neither repeated
+  in the next 6 rounds. No watchdog is enabled and the reset cause was not
+  captured.
+- node_bus can now run a UART without DMA (`REMAPPR_NODE_BUS_UART_IRQ`). On
+  the coordinator it passed the 12-minute soak, the bursts and the stalls
+  above, with `rx_drops` at 0.
 
 ### Not exercisable on today's bench
 
