@@ -771,6 +771,181 @@ static void nb_service_input_refresh(struct nb_port *p, uint32_t now)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 
+/* ---- UART backends ------------------------------------------------------- *
+ * Both feed rx_rb and clear tx_busy once the frame in flight has left; nothing
+ * outside this section knows which one is compiled in. */
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_UART_ASYNC)
+
+static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
+		       void *user_data)
+{
+	struct nb_port *p = user_data;
+
+	ARG_UNUSED(dev);
+
+	switch (evt->type) {
+	case UART_RX_RDY: {
+		uint32_t put = ring_buf_put(&p->rx_rb,
+					    evt->data.rx.buf + evt->data.rx.offset,
+					    evt->data.rx.len);
+
+		/* The ring is ~2.5 ms of line time at 1 Mbaud: a starved node_bus
+		 * thread loses bytes here (the CRC then drops the frame) — count them
+		 * so the loss is visible in the peer status. */
+		p->rx_drops += (uint32_t)evt->data.rx.len - put;
+		k_sem_give(&nb_wake);
+		break;
+	}
+	case UART_RX_BUF_REQUEST:
+		uart_rx_buf_rsp(p->uart, p->rx_buf[p->rx_next], NB_RX_CHUNK);
+		p->rx_next ^= 1U;
+		break;
+	case UART_RX_DISABLED:
+		/* Re-arm continuous reception — unless init gave this port up. */
+		if (p->rx_stop) {
+			break;
+		}
+		p->rx_next = 1U;
+		uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
+			       1000); /* 1 ms idle flush */
+		break;
+	case UART_TX_DONE:
+	case UART_TX_ABORTED:
+		K_SPINLOCK(&p->tx_lock) {
+			p->tx_busy = false;
+		}
+		k_sem_give(&nb_wake);
+		break;
+	default:
+		break;
+	}
+}
+
+static int nb_uart_tx_start(struct nb_port *p, size_t len)
+{
+	return uart_tx(p->uart, p->tx_active, len, SYS_FOREVER_US);
+}
+
+static int nb_uart_rx_start(struct nb_port *p)
+{
+	int rc = uart_callback_set(p->uart, nb_uart_cb, p);
+
+	if (rc != 0) {
+		LOG_ERR("%s: UART has no async API (%d) — wire DMA to it or build "
+			"with REMAPPR_NODE_BUS_UART_IRQ", p->name, rc);
+		return rc;
+	}
+	p->rx_next = 1U;
+	rc = uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+
+	/* -EBUSY: still receiving from an init that failed on a later port (its
+	 * disable may not have completed) — the callback re-arms, rx_stop is clear. */
+	return (rc == -EBUSY) ? 0 : rc;
+}
+
+static void nb_uart_rx_stop(struct nb_port *p)
+{
+	(void)uart_rx_disable(p->uart);
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+static int nb_uart_reconfigure(struct nb_port *p, const struct uart_config *cfg)
+{
+	(void)uart_rx_disable(p->uart); /* async: the driver re-arms via the cb */
+	int rc = uart_configure(p->uart, cfg);
+
+	p->rx_next = 1U;
+	(void)uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+	return rc;
+}
+#endif
+
+#else /* CONFIG_REMAPPR_NODE_BUS_UART_IRQ */
+
+/* Hand the rest of tx_active to the TX FIFO; once all of it is in, stop the TX
+ * interrupt and free the slot for nb_kick_tx. */
+static void nb_uart_irq_tx(struct nb_port *p)
+{
+	if (p->tx_off < p->tx_len) {
+		int n = uart_fifo_fill(p->uart, &p->tx_active[p->tx_off],
+				       p->tx_len - p->tx_off);
+
+		if (n > 0) {
+			p->tx_off += (uint16_t)n;
+		}
+		if (p->tx_off < p->tx_len) {
+			return; /* the rest goes when the FIFO has room again */
+		}
+	}
+	uart_irq_tx_disable(p->uart);
+	K_SPINLOCK(&p->tx_lock) {
+		p->tx_busy = false;
+	}
+	k_sem_give(&nb_wake);
+}
+
+static void nb_uart_isr(const struct device *dev, void *user_data)
+{
+	struct nb_port *p = user_data;
+	uint8_t buf[16];
+
+	(void)uart_irq_update(dev);
+	while (uart_irq_rx_ready(dev) > 0) {
+		int n = uart_fifo_read(dev, buf, sizeof(buf));
+
+		if (n <= 0) {
+			break;
+		}
+		/* Same ring and drop accounting as the async RX_RDY path. */
+		uint32_t put = ring_buf_put(&p->rx_rb, buf, (uint32_t)n);
+
+		p->rx_drops += (uint32_t)n - put;
+		k_sem_give(&nb_wake);
+	}
+	if (uart_irq_tx_ready(dev) > 0) {
+		nb_uart_irq_tx(p);
+	}
+}
+
+static int nb_uart_tx_start(struct nb_port *p, size_t len)
+{
+	p->tx_len = (uint16_t)len;
+	p->tx_off = 0U;
+	uart_irq_tx_enable(p->uart); /* the ISR fills the FIFO */
+	return 0;
+}
+
+static int nb_uart_rx_start(struct nb_port *p)
+{
+	int rc = uart_irq_callback_user_data_set(p->uart, nb_uart_isr, p);
+
+	if (rc != 0) {
+		LOG_ERR("%s: UART has no interrupt-driven API (%d)", p->name, rc);
+		return rc;
+	}
+	uart_irq_rx_enable(p->uart);
+	return 0;
+}
+
+static void nb_uart_rx_stop(struct nb_port *p)
+{
+	uart_irq_rx_disable(p->uart);
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+static int nb_uart_reconfigure(struct nb_port *p, const struct uart_config *cfg)
+{
+	uart_irq_rx_disable(p->uart);
+	int rc = uart_configure(p->uart, cfg);
+
+	uart_irq_rx_enable(p->uart);
+	return rc;
+}
+#endif
+
+#endif /* CONFIG_REMAPPR_NODE_BUS_UART_ASYNC */
+
 /* ---- TX path ------------------------------------------------------------- */
 
 /* Only the node_bus thread kicks, so tx_active is refilled by one thread, and only
@@ -789,8 +964,8 @@ static void nb_kick_tx(struct nb_port *p)
 	if (n <= 0) {
 		return;
 	}
-	/* Outside the lock: a driver may report TX_DONE from inside uart_tx(). */
-	if (uart_tx(p->uart, p->tx_active, (size_t)n, SYS_FOREVER_US) != 0) {
+	/* Outside the lock: a backend may report completion from inside the start. */
+	if (nb_uart_tx_start(p, (size_t)n) != 0) {
 		K_SPINLOCK(&p->tx_lock) {
 			p->tx_busy = false; /* driver refused — retry next tick */
 		}
@@ -1329,51 +1504,6 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 
 /* ---- async UART callback ------------------------------------------------- */
 
-static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
-		       void *user_data)
-{
-	struct nb_port *p = user_data;
-
-	ARG_UNUSED(dev);
-
-	switch (evt->type) {
-	case UART_RX_RDY: {
-		uint32_t put = ring_buf_put(&p->rx_rb,
-					    evt->data.rx.buf + evt->data.rx.offset,
-					    evt->data.rx.len);
-
-		/* The ring is ~2.5 ms of line time at 1 Mbaud: a starved node_bus
-		 * thread loses bytes here (the CRC then drops the frame) — count them
-		 * so the loss is visible in the peer status. */
-		p->rx_drops += (uint32_t)evt->data.rx.len - put;
-		k_sem_give(&nb_wake);
-		break;
-	}
-	case UART_RX_BUF_REQUEST:
-		uart_rx_buf_rsp(p->uart, p->rx_buf[p->rx_next], NB_RX_CHUNK);
-		p->rx_next ^= 1U;
-		break;
-	case UART_RX_DISABLED:
-		/* Re-arm continuous reception — unless init gave this port up. */
-		if (p->rx_stop) {
-			break;
-		}
-		p->rx_next = 1U;
-		uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
-			       1000); /* 1 ms idle flush */
-		break;
-	case UART_TX_DONE:
-	case UART_TX_ABORTED:
-		K_SPINLOCK(&p->tx_lock) {
-			p->tx_busy = false;
-		}
-		k_sem_give(&nb_wake);
-		break;
-	default:
-		break;
-	}
-}
-
 /* ---- thread -------------------------------------------------------------- */
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
@@ -1433,11 +1563,8 @@ static int nb_port_apply_baud(struct nb_port *p, uint32_t baud)
 		return 0;
 	}
 
-	(void)uart_rx_disable(p->uart); /* async: the driver re-arms via the cb */
 	cfg.baudrate = baud;
-	rc = uart_configure(p->uart, &cfg);
-	p->rx_next = 1U;
-	(void)uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+	rc = nb_uart_reconfigure(p, &cfg);
 	if (rc == 0) {
 		p->baud_cur = baud;
 		LOG_INF("%s: node-bus baud -> %u", p->name, baud);
@@ -2200,15 +2327,8 @@ static int nb_port_setup(struct nb_port *p, int index)
 		nb_upstream = index;
 	}
 
-	uart_callback_set(p->uart, nb_uart_cb, p);
 	p->rx_stop = false;
-	p->rx_next = 1U;
-
-	int rc = uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
-
-	/* -EBUSY: still receiving from an init that failed on a later port (its
-	 * disable may not have completed) — the callback re-arms, rx_stop is clear. */
-	return (rc == -EBUSY) ? 0 : rc;
+	return nb_uart_rx_start(p);
 }
 
 /* Undo nb_port_setup() on the ports a failed init already armed, so their UARTs
@@ -2217,7 +2337,7 @@ static void nb_ports_disarm(int count)
 {
 	for (int i = 0; i < count; i++) {
 		nb_ports[i].rx_stop = true;
-		(void)uart_rx_disable(nb_ports[i].uart);
+		nb_uart_rx_stop(&nb_ports[i]);
 	}
 	nb_upstream = -1;
 }

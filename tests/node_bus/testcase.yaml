@@ -14,6 +14,18 @@ tests:
     extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+  remappr.node_bus.main_irq:
+    # The interrupt-driven UART backend (a UART with no DMA) under the same
+    # main and node scenarios as the default async backend.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_NODE_BUS_UART_IRQ=y
+  remappr.node_bus.node_irq:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+      - CONFIG_REMAPPR_NODE_BUS_UART_IRQ=y
   remappr.node_bus.election:
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
     extra_configs:
@@ -88,6 +100,12 @@ tests:
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=y
       - CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH=y
+  remappr.node_bus.baud_switch_irq:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH=y
+      - CONFIG_REMAPPR_NODE_BUS_UART_IRQ=y
   remappr.node_bus.elect_mac:
     # §6 (N5b): authenticate election/roster with the cluster-PSK HMAC. Pulls in a
     # PSA backend (mbedTLS) for lib/crypto_core, like tests/crypto_core.
