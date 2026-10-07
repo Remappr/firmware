@@ -52,11 +52,11 @@ these on the bench before calling the affected features proven.
 
 ### Node bus (U5A5 coordinator + U575 follower)
 
-- [ ] Mode-A tap-hold on a follower key past 27 s of uptime (the follower
+- [x] Mode-A tap-hold on a follower key past 27 s of uptime (the follower
       timebase no longer wraps every 26.8 s on SysTick boards).
 - [ ] Physical DETECT unplug releases the cluster range and, with FAILOVER,
       degrades; repeated hot-plugs reuse short-ids and identity slots.
-- [ ] Keys held while a follower rejoins arrive once the link is READY.
+- [x] Keys held while a follower rejoins arrive once the link is READY.
 - [ ] Forwarded pointer edges work.
 
 ### 2.4 GHz / split tier / dongle
@@ -93,6 +93,32 @@ U5A5 + bench14, nRF52840-DK coprocessor over SPI, nRF52840 USB-stick dongle.
   70 reports/s, taps closer together than the uplink can carry still merge
   (latest state wins, by design), and under relay load releases can arrive a
   few ms late, so up to four keys briefly overlap.
+
+### Node bus results (2026-10-07)
+
+U5A5 coordinator and U575 follower on the CN9 "USART" pins (USART2, TX/RX
+crossed, asynchronous, 1 Mbaud). Neither port has a DETECT line.
+
+- Mode-A tap-hold with the follower up 273 s: 60/120 ms presses tap, 300/500 ms
+  presses hold.
+- A follower away for more than about 2 s (held in reset while flashing, or
+  booted after the coordinator) never rejoined: after two unanswered HELLOs the
+  coordinator waited for a DETECT edge that a pinless port never produces, and
+  a child only answers a parent HELLO. The coordinator now re-probes an
+  abandoned port every `REMAPPR_NODE_BUS_REPROBE_MS` (1 s): rejoin about 1 s
+  after a 16 s absence, about 0.3 s across quick resets, short-ids recycled.
+- After a coordinator reboot every follower tap resolved as a hold for at least
+  15 s: the reboot is shorter than the heartbeat timeout, so the follower kept
+  its pre-reboot clock offset and the averaging filter took tens of seconds to
+  correct it. The follower now restarts its time sync when the parent restarts
+  the join: 15 of 15 taps right after a reboot.
+- A key held across a coordinator reboot comes back only with
+  `REMAPPR_NODE_BUS_INPUT_REFRESH`, which is now on by default.
+- The U575 Nucleo has no HSE crystal; its MSI ran 1.2 % fast because the LSE
+  calibration never engaged at boot. `REMAPPR_STM32_MSI_PLL_RELOCK` re-arms it
+  (-668 ppm after the fix).
+- Not covered: DETECT unplug and FAILOVER (no DETECT line, FAILOVER not in this
+  build); forwarded pointer edges (needs a follower blob with a mouse binding).
 
 ### Not exercisable on today's bench
 

@@ -471,6 +471,16 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 					p->name);
 				return;
 			}
+			/* A parent HELLO means the parent is (re)starting our join,
+			 * and its clock may have restarted with it: a parent that
+			 * reboots inside the heartbeat timeout never made us depart, so
+			 * the estimate still held its pre-reboot offset, off by its old
+			 * uptime. The EMA closes a quarter of that per resync, so mode-A
+			 * stamps stayed wrong for tens of seconds (on HW every follower
+			 * tap resolved as a hold for >15 s). Start over: the rejoin's
+			 * first SYNC sample then seeds the offset outright. */
+			remappr_timesync_init(&p->ts);
+			p->sync_pending = false;
 			nb_send_hello(p); /* reply with ours */
 			p->child = NB_CHILD_HELLO_SENT;
 			return;

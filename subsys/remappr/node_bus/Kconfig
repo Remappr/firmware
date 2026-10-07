@@ -179,6 +179,18 @@ config REMAPPR_NODE_BUS_HELLO_TIMEOUT_MS
 	int "HELLO reply wait before auto-crossover retry (ms)"
 	default 100
 
+config REMAPPR_NODE_BUS_REPROBE_MS
+	int "Re-probe period for a downstream port whose join was abandoned (ms, 0 = never)"
+	default 1000
+	range 0 60000
+	help
+	  A HELLO that goes unanswered twice abandons the join until DETECT
+	  rises again. A port with no DETECT line never sees that edge, and a
+	  child that power-cycles while plugged in does not cause one, while
+	  the child only ever answers a parent HELLO. So a downstream port with
+	  DETECT asserted re-sends its HELLO on this cadence until a child
+	  answers. 0 restores the wait-for-re-plug behaviour.
+
 config REMAPPR_NODE_BUS_HEARTBEAT_MS
 	int "Heartbeat send period (ms)"
 	default 250
@@ -199,6 +211,7 @@ config REMAPPR_NODE_BUS_RESYNC_MS
 
 config REMAPPR_NODE_BUS_INPUT_REFRESH
 	bool "Input loss-repair: periodic forwarded held-key snapshot + reconcile"
+	default y
 	help
 	  A forwarding node periodically transmits a STATE_SNAPSHOT of the held-key
 	  set it has forwarded upstream; the coordinator reconciles each child's
@@ -207,8 +220,11 @@ config REMAPPR_NODE_BUS_INPUT_REFRESH
 	  a combo) and releasing one the coordinator holds but the snapshot dropped
 	  (a lost release — a stuck key). Input frames are fire-and-forget (CRC-8,
 	  3-bit seq) and can drop either edge; this bounds the damage to one refresh
-	  interval. Caps-negotiated (REMAPPR_NODE_CAP_INPUT_REFRESH), default off: a
-	  build without it is byte-identical and never emits or expects a snapshot.
+	  interval. It is also what brings a key held across a rejoin back once
+	  the link is READY: a coordinator that rebooted, or a link that dropped,
+	  has no record of it otherwise (seen on HW). Caps-negotiated
+	  (REMAPPR_NODE_CAP_INPUT_REFRESH), so a node built without it still
+	  interoperates; such a build never emits or expects a snapshot.
 
 config REMAPPR_NODE_BUS_INPUT_REFRESH_MS
 	int "Forwarded held-key snapshot cadence (ms)"

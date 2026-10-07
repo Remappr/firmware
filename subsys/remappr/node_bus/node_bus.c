@@ -1250,6 +1250,25 @@ static void nb_service_detect(struct nb_port *p, uint32_t now)
 	}
 }
 
+/* A downstream join whose HELLO went unanswered twice is abandoned to IDLE until
+ * DETECT rises again. Without a DETECT line that edge never comes, nor does it
+ * when a child power-cycles while plugged in, and a child only ever answers a
+ * parent HELLO — so neither side would probe again and the link stayed down
+ * until the parent rebooted. Re-probe on a slow cadence while DETECT is
+ * asserted; an empty port costs one HELLO per period. */
+static void nb_service_reprobe(struct nb_port *p, uint32_t now)
+{
+	if (CONFIG_REMAPPR_NODE_BUS_REPROBE_MS == 0 || p->dir != NB_DOWNSTREAM ||
+	    p->join.state != REMAPPR_JOIN_IDLE || !nb_detect_level(p)) {
+		return;
+	}
+	if ((now - p->last_probe_ms) < (uint32_t)CONFIG_REMAPPR_NODE_BUS_REPROBE_MS) {
+		return;
+	}
+	p->last_probe_ms = now;
+	nb_run_actions(p, remappr_join_detect(&p->join, true, now), now);
+}
+
 /* §23: a converged child keeps re-measuring its parent offset, so crystal drift
  * and a parent's own re-sync keep reaching its root-clock stamps. */
 static void nb_service_resync(struct nb_port *p, uint32_t now)
@@ -1566,6 +1585,7 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_drain_rx(p, now);
 			nb_service_join_tick(p, now);
 			nb_service_liveness(p, now);
+			nb_service_reprobe(p, now);
 			nb_service_resync(p, now);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
 			nb_service_input_refresh(p, now);
