@@ -33,6 +33,7 @@ void remappr_radio_spi_test_dispatch(const struct remappr_spi_link_frame *f);
 void remappr_radio_spi_test_drain_side(void);
 bool remappr_radio_spi_test_negotiated(void);
 uint16_t remappr_radio_spi_test_credit(uint8_t cls);
+void remappr_radio_spi_test_flush(void);
 
 /* ---- coproc simulator (v3 read-back responder) ---------------------------
  * The read-back getters (remappr_radio_self_short_id / _error_counters) issue a
@@ -112,7 +113,7 @@ static struct k_thread sim_thread;
 
 /* ---- uplink capture (the coprocessor side of the bus) -------------------- */
 
-#define CAP_MAX 8
+#define CAP_MAX 24
 static uint8_t cap_buf[CAP_MAX][REMAPPR_SPI_LINK_FRAME_MAX];
 static size_t cap_n;
 
@@ -211,6 +212,48 @@ static void cap_get(size_t i, struct remappr_spi_link_frame *f)
 	zassert_true(i < cap_n, "no captured frame %zu (have %zu)", i, cap_n);
 	zassert_true(remappr_spi_link_decode(cap_buf[i], sizeof(cap_buf[i]), f) > 0,
 		     "captured frame %zu did not decode", i);
+}
+
+/* A submit only queues the report; the tx thread drains the queue right after
+ * (it is woken by the submit and outranks the caller). These do both, so a case
+ * sees what the coprocessor receives in production. */
+static void submit_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	(void)remappr_radio_submit_nkro(nkro);
+	remappr_radio_spi_test_flush();
+}
+
+static void submit_consumer(uint16_t usage)
+{
+	zassert_ok(remappr_radio_input_consumer(usage));
+	remappr_radio_spi_test_flush();
+}
+
+static void submit_mouse(const struct remappr_radio_mouse *m)
+{
+	zassert_ok(remappr_radio_input_mouse(m));
+	remappr_radio_spi_test_flush();
+}
+
+/* Assert captured frame @p i is a KBD_STATE whose NKRO byte 2 is @p b2. */
+static void expect_kbd(size_t i, uint8_t b2)
+{
+	struct remappr_spi_link_frame f;
+
+	cap_get(i, &f);
+	zassert_equal(f.type, REMAPPR_SPI_LINK_SEND_INPUT, "frame %zu type", i);
+	zassert_equal(f.payload[0], REMAPPR_RADIO_REPORT_KBD_STATE, "frame %zu kind", i);
+	zassert_equal(f.payload[1 + 2], b2, "frame %zu: nkro[2] 0x%02x != 0x%02x", i,
+		      f.payload[1 + 2], b2);
+}
+
+static void expect_consumer(size_t i, uint16_t usage)
+{
+	struct remappr_spi_link_frame f;
+
+	cap_get(i, &f);
+	zassert_equal(f.payload[0], REMAPPR_RADIO_REPORT_CONSUMER, "frame %zu kind", i);
+	zassert_equal(f.payload[1] | (f.payload[2] << 8), usage, "frame %zu usage", i);
 }
 
 /* ---- suite --------------------------------------------------------------- */
@@ -351,7 +394,7 @@ ZTEST(radio_link_spi_glue, test_submit_without_credit_drops)
 {
 	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
 
-	(void)remappr_radio_submit_nkro(nkro);
+	submit_kbd(nkro);
 	zassert_equal(cap_n, 0, "input with no credit drops-oldest, never sends");
 	zassert_equal(remappr_radio_spi_test_credit(REMAPPR_SPI_LINK_CLASS_INPUT), 0);
 }
@@ -366,7 +409,7 @@ ZTEST(radio_link_spi_glue, test_submit_with_credit_frames_send_input)
 	}
 	dispatch_credits(2, 0);
 
-	(void)remappr_radio_submit_nkro(nkro);
+	submit_kbd(nkro);
 
 	zassert_equal(cap_n, 1, "one SEND_INPUT expected");
 	cap_get(0, &f);
@@ -388,10 +431,10 @@ ZTEST(radio_link_spi_glue, test_input_without_credit_flushes_latest_on_refill)
 	uint8_t release[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
 	struct remappr_spi_link_frame f;
 
-	(void)remappr_radio_submit_nkro(press);
-	(void)remappr_radio_submit_nkro(release);
-	zassert_ok(remappr_radio_input_consumer(0x00E9));
-	zassert_ok(remappr_radio_input_consumer(0)); /* media release */
+	submit_kbd(press);
+	submit_kbd(release);
+	submit_consumer(0x00E9);
+	submit_consumer(0); /* media release */
 	zassert_equal(cap_n, 0, "nothing may be sent without credit");
 
 	dispatch_credits(4, 0);
@@ -416,8 +459,8 @@ ZTEST(radio_link_spi_glue, test_mouse_accumulates_without_credit)
 	struct remappr_radio_mouse got;
 	struct remappr_spi_link_frame f;
 
-	zassert_ok(remappr_radio_input_mouse(&a));
-	zassert_ok(remappr_radio_input_mouse(&b));
+	submit_mouse(&a);
+	submit_mouse(&b);
 	zassert_equal(cap_n, 0);
 
 	dispatch_credits(1, 0);
@@ -442,9 +485,9 @@ ZTEST(radio_link_spi_glue, test_refill_resends_latest_state_then_stops)
 	struct remappr_spi_link_frame f;
 
 	dispatch_credits(8, 0);
-	(void)remappr_radio_submit_nkro(press);
-	(void)remappr_radio_submit_nkro(release); /* say this one is lost */
-	zassert_ok(remappr_radio_input_consumer(0));
+	submit_kbd(press);
+	submit_kbd(release); /* say this one is lost */
+	submit_consumer(0);
 	zassert_equal(cap_n, 3);
 
 	for (int refill = 0; refill < 2; refill++) {
@@ -472,7 +515,7 @@ ZTEST(radio_link_spi_glue, test_refresh_skips_flush_refill_and_resends_buttons_o
 	struct remappr_radio_mouse got;
 	struct remappr_spi_link_frame f;
 
-	zassert_ok(remappr_radio_input_mouse(&m)); /* no credit: held back */
+	submit_mouse(&m); /* no credit: held back */
 	dispatch_credits(8, 0);
 	zassert_equal(cap_n, 1, "the flush refill sends the held state only");
 
@@ -486,6 +529,127 @@ ZTEST(radio_link_spi_glue, test_refresh_skips_flush_refill_and_resends_buttons_o
 	zassert_equal(got.dx, 0, "motion is never re-sent");
 	zassert_equal(got.dy, 0);
 	zassert_equal(got.wheel, 0);
+}
+
+/* A submit never touches the bus: the caller (the keyboard run loop) must not
+ * wait behind relayed CTRL traffic or the send gate. The tx thread sends. */
+ZTEST(radio_link_spi_glue, test_submit_only_queues)
+{
+	uint8_t press[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0, 0x10};
+
+	dispatch_credits(4, 0);
+	(void)remappr_radio_submit_nkro(press);
+	zassert_ok(remappr_radio_input_consumer(0x00E9));
+	zassert_equal(cap_n, 0, "a submit must not send inline");
+
+	remappr_radio_spi_test_flush();
+	zassert_equal(cap_n, 2);
+	expect_kbd(0, 0x10);
+	expect_consumer(1, 0x00E9);
+}
+
+/* With credit, every queued state goes out, in production order — a tap or a
+ * macro emitted in one engine pump keeps each of its states, and a media key
+ * produced before a keyboard state is sent first. */
+ZTEST(radio_link_spi_glue, test_queued_states_all_sent_in_order)
+{
+	uint8_t k1[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0, 0x01};
+	uint8_t up[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	uint8_t k2[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0, 0x02};
+
+	dispatch_credits(8, 0);
+	zassert_ok(remappr_radio_input_consumer(0x00B5));
+	(void)remappr_radio_submit_nkro(k1);
+	(void)remappr_radio_submit_nkro(up);
+	(void)remappr_radio_submit_nkro(k2);
+	(void)remappr_radio_submit_nkro(up);
+	remappr_radio_spi_test_flush();
+
+	zassert_equal(cap_n, 5, "every state must be sent");
+	expect_consumer(0, 0x00B5);
+	expect_kbd(1, 0x01);
+	expect_kbd(2, 0x00);
+	expect_kbd(3, 0x02);
+	expect_kbd(4, 0x00);
+}
+
+/* Credit runs out mid-queue: what is sent went out in order, and the rest
+ * collapses to the newest report of each type for the next refill. */
+ZTEST(radio_link_spi_glue, test_credit_runs_out_mid_queue)
+{
+	uint8_t k1[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0, 0x01};
+	uint8_t up[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	uint8_t k2[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0, 0x02};
+
+	dispatch_credits(2, 0);
+	(void)remappr_radio_submit_nkro(k1);
+	(void)remappr_radio_submit_nkro(up);
+	(void)remappr_radio_submit_nkro(k2);
+	zassert_ok(remappr_radio_input_consumer(0x00E9));
+	(void)remappr_radio_submit_nkro(up);
+	zassert_ok(remappr_radio_input_consumer(0));
+	remappr_radio_spi_test_flush();
+	zassert_equal(cap_n, 2);
+	expect_kbd(0, 0x01);
+	expect_kbd(1, 0x00);
+
+	cap_n = 0;
+	dispatch_credits(8, 0);
+	zassert_equal(cap_n, 2, "one newest report per type after the refill");
+	expect_kbd(0, 0x00);
+	expect_consumer(1, 0);
+}
+
+/* A full queue drops its oldest superseded report: the latest state of every
+ * type survives, and the order of what is kept is unchanged. */
+ZTEST(radio_link_spi_glue, test_full_queue_keeps_latest_of_each_type)
+{
+	const int extra = 5;
+
+	zassert_ok(remappr_radio_input_consumer(0x00E9)); /* oldest, never superseded */
+	for (int i = 1; i <= CONFIG_REMAPPR_RADIO_SPI_INPUT_QUEUE + extra; i++) {
+		uint8_t k[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0, (uint8_t)i};
+
+		(void)remappr_radio_submit_nkro(k);
+	}
+	dispatch_credits(32, 0);
+
+	zassert_equal(cap_n, CONFIG_REMAPPR_RADIO_SPI_INPUT_QUEUE, "the queue was full");
+	expect_consumer(0, 0x00E9);
+	for (size_t i = 1; i < cap_n; i++) {
+		expect_kbd(i, (uint8_t)(i + extra + 1));
+	}
+}
+
+/* Motion-only mouse reports merge into a queued one with the same buttons; a
+ * button change gets its own report, so a quick click is never merged away. */
+ZTEST(radio_link_spi_glue, test_mouse_merges_motion_keeps_clicks)
+{
+	struct remappr_radio_mouse mv1 = {.dx = 3};
+	struct remappr_radio_mouse mv2 = {.dx = 4, .dy = 1};
+	struct remappr_radio_mouse down = {.buttons = 1};
+	struct remappr_radio_mouse up = {.buttons = 0};
+	struct remappr_radio_mouse got;
+	struct remappr_spi_link_frame f;
+
+	dispatch_credits(8, 0);
+	zassert_ok(remappr_radio_input_mouse(&mv1));
+	zassert_ok(remappr_radio_input_mouse(&mv2));
+	zassert_ok(remappr_radio_input_mouse(&down));
+	zassert_ok(remappr_radio_input_mouse(&up));
+	remappr_radio_spi_test_flush();
+
+	zassert_equal(cap_n, 3, "motion merged; press and release kept apart");
+	cap_get(0, &f);
+	zassert_equal(remappr_radio_mouse_decode(&f.payload[1], &got), REMAPPR_RP_OK);
+	zassert_equal(got.dx, 7);
+	zassert_equal(got.dy, 1);
+	cap_get(1, &f);
+	zassert_equal(remappr_radio_mouse_decode(&f.payload[1], &got), REMAPPR_RP_OK);
+	zassert_equal(got.buttons, 1);
+	cap_get(2, &f);
+	zassert_equal(remappr_radio_mouse_decode(&f.payload[1], &got), REMAPPR_RP_OK);
+	zassert_equal(got.buttons, 0);
 }
 
 /* Full duplex: a frame the coprocessor had staged when the main WROTE a verb

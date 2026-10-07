@@ -9,10 +9,13 @@
  * verbs — SET_MODE_2G4, SEND_INPUT, PAIR_START, SESSION_RESUME — and consuming
  * the coprocessor's status reports (LINK_CONNECTED, RESET_NOTIFY, CREDITS, …).
  *
- * Threading: the application threads call the output API and queue frames onto
- * the SPI bus under a mutex. A dedicated RX thread blocks on the DATA_READY
- * line (a GPIO IRQ gives a semaphore), clocks each pending frame out of the
- * coprocessor and dispatches it. The coprocessor recovers its own session from
+ * Threading: the application threads call the output API. Input reports only
+ * join a queue (in_pend) that a TX thread drains onto the SPI bus, so the
+ * keyboard run loop never waits on the bus; control replies, pairing and
+ * read-backs still go out on the caller's thread, under the bus mutex. A
+ * dedicated RX thread blocks on the DATA_READY line (a GPIO IRQ gives a
+ * semaphore), clocks each pending frame out of the coprocessor and dispatches
+ * it. The coprocessor recovers its own session from
  * the stored LTK after any reset, so a RESET_NOTIFY here just re-issues
  * SET_MODE_2G4 + SESSION_RESUME and the link returns within a few ms (§14).
  *
@@ -145,13 +148,24 @@ static const struct remappr_spi_link_version local_version = {
 K_MSGQ_DEFINE(side_rx_q, REMAPPR_SPI_LINK_FRAME_MAX, SIDE_RX_DEPTH, 1);
 static uint8_t xfer_rx[REMAPPR_SPI_LINK_FRAME_MAX];
 
-/* Latest not-yet-sent input per report type (bus_lock owned). Input is
- * full-state and superseded by newer state, so §14's policy is drop-OLDEST:
- * with the INPUT credit window empty, a new report REPLACES the pending one of
- * its type (mouse motion accumulates; buttons / wheel take the latest) and the
- * pending set flushes as soon as credit returns — the next CREDITS refill or
- * the next submit. Dropping the newest report instead (the old behavior) lost
- * key and media RELEASES and left them stuck on the host.
+/* Uplink input queue (in_lock owned). Input is full state, so the policy is
+ * about which states to keep — never about losing the latest one:
+ *
+ *  - A producer (the host-link arbiter, on the keyboard run loop) only queues a
+ *    report and wakes the tx thread, which owns the bus. It used to take
+ *    bus_lock and send inline, so the run loop sat behind every relayed CTRL
+ *    transfer, every rx read and the 3 ms send gate, and the engine's timers
+ *    fired late under relay load.
+ *  - Reports go out in the order they were produced, one SEND_INPUT each, while
+ *    INPUT credit lasts, so a tap's or a macro's back-to-back states all reach
+ *    the coprocessor, as they did when the producer sent inline.
+ *  - With the credit window empty the queue collapses to the newest report of
+ *    each type (mouse motion accumulates; buttons / wheel take the latest) and
+ *    flushes as soon as credit returns — the next CREDITS refill or the next
+ *    submit. Dropping the newest instead (the original behavior) lost key and
+ *    media RELEASES and left them stuck on the host.
+ *  - A full queue drops its oldest superseded report (one with a newer report
+ *    of the same type behind it), so the latest state of every type survives.
  *
  * A sent frame can still be lost: SEND_INPUT is fire-and-forget, and the
  * coprocessor's SPIS is deaf for a moment between transactions (its arm thread
@@ -169,19 +183,38 @@ static uint8_t xfer_rx[REMAPPR_SPI_LINK_FRAME_MAX];
 #define IN_SYSTEM   BIT(2)
 #define IN_MOUSE    BIT(3)
 
+#define IN_Q_DEPTH CONFIG_REMAPPR_RADIO_SPI_INPUT_QUEUE
+/* Four report types plus the one on the wire: a full queue then always holds a
+ * superseded report to drop (pigeonhole), so a push never fails. */
+BUILD_ASSERT(IN_Q_DEPTH >= 6, "the input queue needs room for every type + 2");
+
+struct in_rep {
+	uint8_t type; /* REMAPPR_RADIO_REPORT_* */
+	union {
+		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+		uint16_t consumer;
+		uint8_t system;
+		struct remappr_radio_mouse mouse;
+	};
+};
+
+static struct k_spinlock in_lock;
 static struct {
-	bool kbd;
-	bool consumer;
-	bool system;
-	bool mouse;
-	uint8_t system_usage;
-	uint16_t consumer_usage;
-	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
-	struct remappr_radio_mouse mouse_acc;
+	struct in_rep q[IN_Q_DEPTH];
+	uint8_t head;
+	uint8_t count;
+	bool sending; /* q[head] is on the wire: never merge into or drop it */
+	/* Latest state produced per type, for the refresh re-sends. */
+	uint8_t kbd_last[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint16_t consumer_last;
+	uint8_t system_last;
+	uint8_t mouse_buttons_sent; /* buttons of the last mouse frame sent */
 	uint8_t refresh_owed;       /* re-sends still owed for the latest state */
 	uint8_t touched;            /* IN_* types changed since the last refresh cycle */
-	uint8_t mouse_buttons_sent; /* buttons of the last mouse frame sent */
 } in_pend;
+
+/* Wakes the tx thread (tx_thread_fn) to drain the input queue. */
+static K_SEM_DEFINE(tx_sem, 0, 1);
 
 /* Keyboard state, single-writer like hid/ble (caller thread owns it). */
 static struct remappr_kbd_state kbd_state;
@@ -320,148 +353,6 @@ static void send_mode_version(void)
 
 /* ---- uplink input path (remappr/radio.h) ------------------------------------- */
 
-/*
- * SEND_INPUT / SEND_CTRL payload convention (mirrored by the coprocessor's
- * SPI link service, M7.5c):
- *
- *   payload[0]   = report type (REMAPPR_RADIO_REPORT_*)
- *   payload[1..] = the typed report payload, in the radio_proto wire layout:
- *                  KBD_STATE -> 16 B NKRO, MOUSE -> 7 B (remappr_radio_mouse_
- *                  encode), CONSUMER -> 2 B LE usage, SYSTEM -> 1 B usage.
- *
- * The coprocessor feeds payload[1..] straight into remappr_link_input_*.
- */
-
-/* Pick the highest-priority pending input (kbd > consumer > system > mouse)
- * and serialize it into @p pl in the convention above. @return payload length,
- * 0 when nothing is pending. Caller holds bus_lock. */
-static size_t pending_input_payload(uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD])
-{
-	if (in_pend.kbd) {
-		pl[0] = REMAPPR_RADIO_REPORT_KBD_STATE;
-		memcpy(&pl[1], in_pend.nkro, REMAPPR_RADIO_KBD_PAYLOAD);
-		return 1U + REMAPPR_RADIO_KBD_PAYLOAD;
-	}
-	if (in_pend.consumer) {
-		pl[0] = REMAPPR_RADIO_REPORT_CONSUMER;
-		pl[1] = (uint8_t)(in_pend.consumer_usage & 0xFFU);
-		pl[2] = (uint8_t)(in_pend.consumer_usage >> 8);
-		return 1U + REMAPPR_RADIO_CONSUMER_PAYLOAD;
-	}
-	if (in_pend.system) {
-		pl[0] = REMAPPR_RADIO_REPORT_SYSTEM;
-		pl[1] = in_pend.system_usage;
-		return 1U + REMAPPR_RADIO_SYSTEM_PAYLOAD;
-	}
-	if (in_pend.mouse) {
-		pl[0] = REMAPPR_RADIO_REPORT_MOUSE;
-		(void)remappr_radio_mouse_encode(&in_pend.mouse_acc, &pl[1]);
-		return 1U + REMAPPR_RADIO_MOUSE_PAYLOAD;
-	}
-	return 0U;
-}
-
-/* Send pending input, highest priority first, while INPUT credit lasts. A
- * report that is not sent stays pending (latest state) for the next flush.
- * Caller holds bus_lock. @return 0, or the SPI error of a failed send. */
-static int flush_input_locked(void)
-{
-	uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD];
-	size_t n;
-
-	while ((n = pending_input_payload(pl)) != 0U) {
-		if (!remappr_spi_link_credits_take(&credits, REMAPPR_SPI_LINK_CLASS_INPUT)) {
-			return 0; /* window empty: flushed on the next CREDITS refill */
-		}
-
-		int err = spi_send(REMAPPR_SPI_LINK_SEND_INPUT, 0, pl, n);
-
-		if (err != 0) {
-			/* Not delivered: keep it pending and return the credit. */
-			remappr_spi_link_credits_add(&credits, REMAPPR_SPI_LINK_CLASS_INPUT, 1U);
-			return err;
-		}
-		switch (pl[0]) {
-		case REMAPPR_RADIO_REPORT_KBD_STATE:
-			in_pend.kbd = false;
-			break;
-		case REMAPPR_RADIO_REPORT_CONSUMER:
-			in_pend.consumer = false;
-			break;
-		case REMAPPR_RADIO_REPORT_SYSTEM:
-			in_pend.system = false;
-			break;
-		default:
-			in_pend.mouse = false;
-			in_pend.mouse_buttons_sent = in_pend.mouse_acc.buttons;
-			memset(&in_pend.mouse_acc, 0, sizeof(in_pend.mouse_acc));
-			break;
-		}
-	}
-	return 0;
-}
-
-/* A new input state of type @p in (IN_*): owe it fresh re-sends. Caller holds
- * bus_lock. */
-static void note_input_locked(uint8_t in)
-{
-	in_pend.touched |= in;
-	in_pend.refresh_owed = INPUT_REFRESHES;
-}
-
-/* One refresh: re-queue the latest state of every recently touched type and
- * send it. Mouse motion was already delivered, so only the buttons go again.
- * Caller holds bus_lock. */
-static void refresh_input_locked(void)
-{
-	if (in_pend.refresh_owed == 0U) {
-		return;
-	}
-	in_pend.refresh_owed--;
-	in_pend.kbd |= (in_pend.touched & IN_KBD) != 0U;
-	in_pend.consumer |= (in_pend.touched & IN_CONSUMER) != 0U;
-	in_pend.system |= (in_pend.touched & IN_SYSTEM) != 0U;
-	if ((in_pend.touched & IN_MOUSE) != 0U && !in_pend.mouse) {
-		in_pend.mouse_acc = (struct remappr_radio_mouse){
-			.buttons = in_pend.mouse_buttons_sent,
-		};
-		in_pend.mouse = true;
-	}
-	if (in_pend.refresh_owed == 0U) {
-		in_pend.touched = 0U;
-	}
-	(void)flush_input_locked();
-}
-
-void remappr_radio_set_key(uint8_t usage, bool pressed)
-{
-	remappr_kbd_set_key(&kbd_state, usage, pressed);
-}
-
-void remappr_radio_set_modifiers(uint8_t modifiers)
-{
-	remappr_kbd_set_modifiers(&kbd_state, modifiers);
-}
-
-int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
-{
-	k_mutex_lock(&bus_lock, K_FOREVER);
-	memcpy(in_pend.nkro, nkro, REMAPPR_RADIO_KBD_PAYLOAD);
-	in_pend.kbd = true; /* replaces any older pending state */
-	note_input_locked(IN_KBD);
-	(void)flush_input_locked();
-	k_mutex_unlock(&bus_lock);
-	return remappr_radio_ready() ? 0 : -EAGAIN;
-}
-
-int remappr_radio_submit(void)
-{
-	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
-
-	(void)remappr_kbd_build_nkro(&kbd_state, nkro);
-	return remappr_radio_submit_nkro(nkro);
-}
-
 static int16_t sat_add16(int16_t a, int16_t b)
 {
 	int32_t s = (int32_t)a + b;
@@ -476,57 +367,349 @@ static int8_t sat_add8(int8_t a, int8_t b)
 	return (int8_t)CLAMP(s, INT8_MIN, INT8_MAX);
 }
 
+/* Fold @p src's relative motion into @p dst (buttons untouched). */
+static void mouse_add_motion(struct remappr_radio_mouse *dst,
+			     const struct remappr_radio_mouse *src)
+{
+	dst->dx = sat_add16(dst->dx, src->dx);
+	dst->dy = sat_add16(dst->dy, src->dy);
+	dst->wheel = sat_add8(dst->wheel, src->wheel);
+	dst->hwheel = sat_add8(dst->hwheel, src->hwheel);
+}
+
+/* The queue helpers below all run under in_lock. */
+
+static struct in_rep *in_q_at(uint8_t i)
+{
+	return &in_pend.q[(in_pend.head + i) % IN_Q_DEPTH];
+}
+
+/* Index of the next report after @p i with the same type, or count. */
+static uint8_t in_q_next_same(uint8_t i)
+{
+	uint8_t type = in_q_at(i)->type;
+
+	for (uint8_t j = i + 1U; j < in_pend.count; j++) {
+		if (in_q_at(j)->type == type) {
+			return j;
+		}
+	}
+	return in_pend.count;
+}
+
+/* Drop report @p i, superseded by the same-type report at @p later. Mouse motion
+ * is relative, so it carries into the later report instead of being lost. */
+static void in_q_drop_superseded(uint8_t i, uint8_t later)
+{
+	if (in_q_at(i)->type == REMAPPR_RADIO_REPORT_MOUSE) {
+		mouse_add_motion(&in_q_at(later)->mouse, &in_q_at(i)->mouse);
+	}
+	for (; i + 1U < in_pend.count; i++) {
+		*in_q_at(i) = *in_q_at(i + 1U);
+	}
+	in_pend.count--;
+}
+
+/* First report that may be dropped or rewritten: not the one on the wire. */
+static uint8_t in_q_first_mutable(void)
+{
+	return in_pend.sending ? 1U : 0U;
+}
+
+/* Keep only the newest report of each type (the credit window is empty). */
+static void in_q_collapse(void)
+{
+	uint8_t i = in_q_first_mutable();
+
+	while (i < in_pend.count) {
+		uint8_t later = in_q_next_same(i);
+
+		if (later < in_pend.count) {
+			in_q_drop_superseded(i, later);
+			continue;
+		}
+		i++;
+	}
+}
+
+/* Full queue: drop the oldest superseded report (one always exists, see
+ * IN_Q_DEPTH). */
+static void in_q_make_room(void)
+{
+	for (uint8_t i = in_q_first_mutable(); i < in_pend.count; i++) {
+		uint8_t later = in_q_next_same(i);
+
+		if (later < in_pend.count) {
+			in_q_drop_superseded(i, later);
+			return;
+		}
+	}
+}
+
+/* Remember @p r as the latest state of its type (for the refresh re-sends). */
+static void in_note_latest(const struct in_rep *r)
+{
+	switch (r->type) {
+	case REMAPPR_RADIO_REPORT_KBD_STATE:
+		memcpy(in_pend.kbd_last, r->nkro, sizeof(in_pend.kbd_last));
+		break;
+	case REMAPPR_RADIO_REPORT_CONSUMER:
+		in_pend.consumer_last = r->consumer;
+		break;
+	case REMAPPR_RADIO_REPORT_SYSTEM:
+		in_pend.system_last = r->system;
+		break;
+	default:
+		break; /* mouse: only the buttons are re-sent, from what was sent */
+	}
+}
+
+/* True when @p r adds nothing to the queue's tail: a motion-only mouse report
+ * with the tail's buttons merges into it (motion accumulates, a click still
+ * gets its own report), and a keyboard state equal to the tail is a no-op. The
+ * report on the wire is never rewritten. */
+static bool in_q_absorb(const struct in_rep *r)
+{
+	if (in_pend.count == 0U || (in_pend.sending && in_pend.count == 1U)) {
+		return false;
+	}
+
+	struct in_rep *tail = in_q_at(in_pend.count - 1U);
+
+	if (tail->type != r->type) {
+		return false;
+	}
+	if (r->type == REMAPPR_RADIO_REPORT_MOUSE &&
+	    tail->mouse.buttons == r->mouse.buttons) {
+		mouse_add_motion(&tail->mouse, &r->mouse);
+		return true;
+	}
+	return r->type == REMAPPR_RADIO_REPORT_KBD_STATE &&
+	       memcmp(tail->nkro, r->nkro, sizeof(tail->nkro)) == 0;
+}
+
+static void in_q_push(const struct in_rep *r)
+{
+	in_note_latest(r);
+	if (in_q_absorb(r)) {
+		return;
+	}
+	if (in_pend.count == IN_Q_DEPTH) {
+		in_q_make_room();
+	}
+	*in_q_at(in_pend.count) = *r;
+	in_pend.count++;
+}
+
+/* The head report went out: retire it. */
+static void in_q_sent_head(void)
+{
+	const struct in_rep *head = in_q_at(0);
+
+	if (head->type == REMAPPR_RADIO_REPORT_MOUSE) {
+		in_pend.mouse_buttons_sent = head->mouse.buttons;
+	}
+	in_pend.head = (uint8_t)((in_pend.head + 1U) % IN_Q_DEPTH);
+	in_pend.count--;
+}
+
+/*
+ * SEND_INPUT / SEND_CTRL payload convention (mirrored by the coprocessor's
+ * SPI link service, M7.5c):
+ *
+ *   payload[0]   = report type (REMAPPR_RADIO_REPORT_*)
+ *   payload[1..] = the typed report payload, in the radio_proto wire layout:
+ *                  KBD_STATE -> 16 B NKRO, MOUSE -> 7 B (remappr_radio_mouse_
+ *                  encode), CONSUMER -> 2 B LE usage, SYSTEM -> 1 B usage.
+ *
+ * The coprocessor feeds payload[1..] straight into remappr_link_input_*.
+ */
+static size_t in_rep_encode(const struct in_rep *r, uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	pl[0] = r->type;
+	switch (r->type) {
+	case REMAPPR_RADIO_REPORT_KBD_STATE:
+		memcpy(&pl[1], r->nkro, REMAPPR_RADIO_KBD_PAYLOAD);
+		return 1U + REMAPPR_RADIO_KBD_PAYLOAD;
+	case REMAPPR_RADIO_REPORT_CONSUMER:
+		pl[1] = (uint8_t)(r->consumer & 0xFFU);
+		pl[2] = (uint8_t)(r->consumer >> 8);
+		return 1U + REMAPPR_RADIO_CONSUMER_PAYLOAD;
+	case REMAPPR_RADIO_REPORT_SYSTEM:
+		pl[1] = r->system;
+		return 1U + REMAPPR_RADIO_SYSTEM_PAYLOAD;
+	default:
+		(void)remappr_radio_mouse_encode(&r->mouse, &pl[1]);
+		return 1U + REMAPPR_RADIO_MOUSE_PAYLOAD;
+	}
+}
+
+/* Send queued input in order while INPUT credit lasts; with the window empty,
+ * collapse what is left to the newest report of each type. Caller holds
+ * bus_lock (credits + the wire); in_lock is dropped around each transfer so a
+ * producer never waits for the bus. @return 0, or the SPI error of a failed send
+ * (that report stays queued). */
+static int flush_input_locked(void)
+{
+	uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD];
+
+	for (;;) {
+		k_spinlock_key_t key = k_spin_lock(&in_lock);
+
+		if (in_pend.count == 0U) {
+			k_spin_unlock(&in_lock, key);
+			return 0;
+		}
+		if (!remappr_spi_link_credits_take(&credits, REMAPPR_SPI_LINK_CLASS_INPUT)) {
+			in_q_collapse(); /* flushed on the next CREDITS refill */
+			k_spin_unlock(&in_lock, key);
+			return 0;
+		}
+		size_t n = in_rep_encode(in_q_at(0), pl);
+
+		in_pend.sending = true;
+		k_spin_unlock(&in_lock, key);
+
+		int err = spi_send(REMAPPR_SPI_LINK_SEND_INPUT, 0, pl, n);
+
+		key = k_spin_lock(&in_lock);
+		in_pend.sending = false;
+		if (err == 0) {
+			in_q_sent_head();
+		}
+		k_spin_unlock(&in_lock, key);
+		if (err != 0) {
+			/* Not delivered: it stays queued; return the credit. */
+			remappr_spi_link_credits_add(&credits, REMAPPR_SPI_LINK_CLASS_INPUT, 1U);
+			return err;
+		}
+	}
+}
+
+/* True while any input report is still queued. */
+static bool input_held_back(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&in_lock);
+	bool held = in_pend.count != 0U;
+
+	k_spin_unlock(&in_lock, key);
+	return held;
+}
+
+/* Queue the latest state of every recently touched type again (one refresh).
+ * Mouse motion was already delivered, so only the buttons go again. */
+static void in_q_push_latest(uint8_t touched)
+{
+	struct in_rep r;
+
+	if ((touched & IN_KBD) != 0U) {
+		r = (struct in_rep){.type = REMAPPR_RADIO_REPORT_KBD_STATE};
+		memcpy(r.nkro, in_pend.kbd_last, sizeof(r.nkro));
+		in_q_push(&r);
+	}
+	if ((touched & IN_CONSUMER) != 0U) {
+		r = (struct in_rep){.type = REMAPPR_RADIO_REPORT_CONSUMER,
+				    .consumer = in_pend.consumer_last};
+		in_q_push(&r);
+	}
+	if ((touched & IN_SYSTEM) != 0U) {
+		r = (struct in_rep){.type = REMAPPR_RADIO_REPORT_SYSTEM,
+				    .system = in_pend.system_last};
+		in_q_push(&r);
+	}
+	if ((touched & IN_MOUSE) != 0U) {
+		r = (struct in_rep){.type = REMAPPR_RADIO_REPORT_MOUSE,
+				    .mouse = {.buttons = in_pend.mouse_buttons_sent}};
+		in_q_push(&r);
+	}
+}
+
+/* One refresh: re-queue the latest state of every recently touched type and
+ * send it. Caller holds bus_lock. */
+static void refresh_input_locked(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&in_lock);
+
+	if (in_pend.refresh_owed == 0U) {
+		k_spin_unlock(&in_lock, key);
+		return;
+	}
+	in_pend.refresh_owed--;
+	in_q_push_latest(in_pend.touched);
+	if (in_pend.refresh_owed == 0U) {
+		in_pend.touched = 0U;
+	}
+	k_spin_unlock(&in_lock, key);
+	(void)flush_input_locked();
+}
+
+/* Queue one input report and wake the tx thread. Never touches the bus, so the
+ * caller (the keyboard run loop) is never held up by SPI traffic. A new state
+ * owes fresh refresh re-sends of its type. */
+static void submit_input(const struct in_rep *r, uint8_t in)
+{
+	k_spinlock_key_t key = k_spin_lock(&in_lock);
+
+	in_q_push(r);
+	in_pend.touched |= in;
+	in_pend.refresh_owed = INPUT_REFRESHES;
+	k_spin_unlock(&in_lock, key);
+	k_sem_give(&tx_sem);
+}
+
+void remappr_radio_set_key(uint8_t usage, bool pressed)
+{
+	remappr_kbd_set_key(&kbd_state, usage, pressed);
+}
+
+void remappr_radio_set_modifiers(uint8_t modifiers)
+{
+	remappr_kbd_set_modifiers(&kbd_state, modifiers);
+}
+
+int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	struct in_rep r = {.type = REMAPPR_RADIO_REPORT_KBD_STATE};
+
+	memcpy(r.nkro, nkro, sizeof(r.nkro));
+	submit_input(&r, IN_KBD);
+	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
+int remappr_radio_submit(void)
+{
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+
+	(void)remappr_kbd_build_nkro(&kbd_state, nkro);
+	return remappr_radio_submit_nkro(nkro);
+}
+
 int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
 {
 	if (m == NULL) {
 		return -EINVAL;
 	}
 
-	k_mutex_lock(&bus_lock, K_FOREVER);
-	if (!in_pend.mouse) {
-		in_pend.mouse_acc = *m;
-	} else {
-		/* Motion is relative: fold it in so no movement is lost while the
-		 * window is empty. Buttons are state: the latest wins. */
-		in_pend.mouse_acc.buttons = m->buttons;
-		in_pend.mouse_acc.dx = sat_add16(in_pend.mouse_acc.dx, m->dx);
-		in_pend.mouse_acc.dy = sat_add16(in_pend.mouse_acc.dy, m->dy);
-		in_pend.mouse_acc.wheel = sat_add8(in_pend.mouse_acc.wheel, m->wheel);
-		in_pend.mouse_acc.hwheel = sat_add8(in_pend.mouse_acc.hwheel, m->hwheel);
-	}
-	in_pend.mouse = true;
-	note_input_locked(IN_MOUSE);
+	struct in_rep r = {.type = REMAPPR_RADIO_REPORT_MOUSE, .mouse = *m};
 
-	int err = flush_input_locked();
-
-	k_mutex_unlock(&bus_lock);
-	return err;
+	submit_input(&r, IN_MOUSE);
+	return 0;
 }
 
 int remappr_radio_input_consumer(uint16_t usage)
 {
-	k_mutex_lock(&bus_lock, K_FOREVER);
-	in_pend.consumer_usage = usage; /* full-state: latest wins */
-	in_pend.consumer = true;
-	note_input_locked(IN_CONSUMER);
+	struct in_rep r = {.type = REMAPPR_RADIO_REPORT_CONSUMER, .consumer = usage};
 
-	int err = flush_input_locked();
-
-	k_mutex_unlock(&bus_lock);
-	return err;
+	submit_input(&r, IN_CONSUMER);
+	return 0;
 }
 
 int remappr_radio_input_system(uint8_t usage)
 {
-	k_mutex_lock(&bus_lock, K_FOREVER);
-	in_pend.system_usage = usage; /* full-state: latest wins */
-	in_pend.system = true;
-	note_input_locked(IN_SYSTEM);
+	struct in_rep r = {.type = REMAPPR_RADIO_REPORT_SYSTEM, .system = usage};
 
-	int err = flush_input_locked();
-
-	k_mutex_unlock(&bus_lock);
-	return err;
+	submit_input(&r, IN_SYSTEM);
+	return 0;
 }
 
 int remappr_radio_pair(bool arm)
@@ -748,8 +931,7 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		/* Refill: send whatever input state the empty window held back;
 		 * on a refill with nothing held back, re-send the latest state in
 		 * case its frame was lost on the wire (see in_pend). */
-		bool held_back = in_pend.kbd || in_pend.consumer ||
-				 in_pend.system || in_pend.mouse;
+		bool held_back = input_held_back();
 
 		(void)flush_input_locked();
 		if (!held_back) {
@@ -980,6 +1162,27 @@ static void rx_thread_fn(void *a, void *b, void *c)
 K_THREAD_STACK_DEFINE(rx_stack, 2048);
 static struct k_thread rx_thread;
 
+/* Drains the input queue onto the bus (see in_pend). Cooperative and one step
+ * below the rx thread: a submit wakes it at once, so input still leaves without
+ * delay when the bus is free, but its waits for bus_lock and the send gate are
+ * its own, not the producer's. */
+static void tx_thread_fn(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	while (true) {
+		(void)k_sem_take(&tx_sem, K_FOREVER);
+		k_mutex_lock(&bus_lock, K_FOREVER);
+		(void)flush_input_locked();
+		k_mutex_unlock(&bus_lock);
+	}
+}
+
+K_THREAD_STACK_DEFINE(tx_stack, 1024);
+static struct k_thread tx_thread;
+
 /* ---- bring-up ---------------------------------------------------------------- */
 
 int remappr_radio_init(void)
@@ -1024,6 +1227,10 @@ int remappr_radio_init(void)
 			rx_thread_fn, NULL, NULL, NULL, K_PRIO_COOP(4), 0,
 			K_NO_WAIT);
 	k_thread_name_set(&rx_thread, "remappr_radio_spi");
+	k_thread_create(&tx_thread, tx_stack, K_THREAD_STACK_SIZEOF(tx_stack),
+			tx_thread_fn, NULL, NULL, NULL, K_PRIO_COOP(5), 0,
+			K_NO_WAIT);
+	k_thread_name_set(&tx_thread, "remappr_radio_tx");
 
 	/* Select the 2.4 GHz personality + advertise our version. The coprocessor
 	 * may still be booting when we first reach out, and its SPIS silently drops
@@ -1066,6 +1273,7 @@ void remappr_radio_spi_test_reset(void)
 	k_mutex_init(&bus_lock);
 	remappr_spi_link_credits_init(&credits);
 	memset(&in_pend, 0, sizeof(in_pend));
+	k_sem_reset(&tx_sem);
 	atomic_ptr_clear(&ctrl_rx_cb);
 	k_msgq_purge(&ctrl_rx_q);
 	k_msgq_purge(&side_rx_q);
@@ -1076,6 +1284,15 @@ void remappr_radio_spi_test_reset(void)
 	k_sem_reset(&readback_done);
 	tx_seq = 0;
 	any_xfer = false;
+}
+
+/* Drain the input queue the way the tx thread does (no tx thread here: the test
+ * never runs remappr_radio_init). */
+void remappr_radio_spi_test_flush(void)
+{
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	(void)flush_input_locked();
+	k_mutex_unlock(&bus_lock);
 }
 
 /* Inject one coprocessor->main frame through the real downlink dispatch. */
