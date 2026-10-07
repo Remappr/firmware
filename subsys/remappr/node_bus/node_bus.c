@@ -276,6 +276,21 @@ static uint8_t nb_fwd_mode_effective(void)
 	return nb_fwd_mode;
 }
 
+/* CAP_POSITION says different things per direction. Downstream it tells
+ * children "I can resolve raw positions", which a main with no cluster map
+ * cannot (nb_fwd_mode_effective). Upstream it tells the parent "I forward raw
+ * positions", which is the configured mode: a follower that degraded to
+ * standalone-main answers its returning parent's HELLO while still main, and
+ * forwards positions again once it demotes. Dropping the cap there kept the
+ * parent from learning its UID, so on HW its positions were then read as HID
+ * usages. */
+static bool nb_hello_position_cap(const struct nb_port *p)
+{
+	uint8_t mode = (p->dir == NB_UPSTREAM) ? nb_fwd_mode : nb_fwd_mode_effective();
+
+	return mode == REMAPPR_FWD_MODE_PHYSICAL;
+}
+
 /* §N4c mode-A coordinator dispatch (short-id -> UID). A raw INPUT_EVENT carries
  * only the source short-id (ev->src); the cluster map (TBL_CLUSTER) is keyed by
  * hardware UID, and short-ids are minted dynamically at join, so they are not in
@@ -894,10 +909,9 @@ void nb_send_hello(struct nb_port *p)
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 			/* §N4c mode-A: advertise position semantics only when the
-			 * config blob selected physical forwarding AND (§6 N5b) this
-			 * node can actually resolve the cluster if it is the main. */
-			| (nb_fwd_mode_effective() == REMAPPR_FWD_MODE_PHYSICAL ?
-			   REMAPPR_NODE_CAP_POSITION : 0U)
+			 * config blob selected physical forwarding AND (§6 N5b, on a
+			 * downstream port) this node can resolve the cluster as main. */
+			| (nb_hello_position_cap(p) ? REMAPPR_NODE_CAP_POSITION : 0U)
 			/* §N4c self-describing join: advertise our own geometry so a
 			 * coordinator can place us without a static map entry. */
 			| (nb_own_geom.declared ? REMAPPR_NODE_CAP_GEOMETRY : 0U)
