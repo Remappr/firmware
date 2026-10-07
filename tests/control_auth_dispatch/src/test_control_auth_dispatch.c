@@ -1187,6 +1187,182 @@ ZTEST(control_auth_dispatch, test_universal_handshake_then_sealed_push)
 	teardown_host(&h);
 }
 
+/* As uni_sealed_status(), but hands back the opened reply plaintext (UCH ||
+ * inner response) and the on-wire reply length. The reply buffer is the
+ * keyboard_node dispatch buffer's size (CONTROL_DISPATCH_CAP, 320 B), not one
+ * frame: the CORE must keep a direct sealed reply inside one transport frame,
+ * because the transport would §9.2-fragment anything longer as if its bytes 1..8
+ * were a UCH — stamping FRAG flags/seq into the AEAD counter and ciphertext. */
+static size_t uni_sealed_xfer(uint8_t ns, uint8_t request_id, uint8_t cmd,
+			      const uint8_t *arg, uint16_t arg_len, uint8_t *got,
+			      size_t got_cap, size_t *wire_len)
+{
+	uint8_t plain[64];
+	uint8_t env[96];
+	uint8_t frame[100];
+	uint8_t resp[320];
+
+	zassert_true(12U + arg_len <= sizeof(plain));
+	plain[0] = REMAPPR_UCH_VERSION;
+	plain[1] = ns;
+	plain[2] = 0;                /* flags */
+	plain[3] = request_id;
+	plain[4] = 0; plain[5] = 0;  /* target_node = 0 (direct) */
+	plain[6] = 0; plain[7] = 0;  /* reserved */
+	plain[8] = cmd;
+	plain[9] = 0x42;             /* inner seq */
+	plain[10] = (uint8_t)(arg_len & 0xFF);
+	plain[11] = (uint8_t)(arg_len >> 8);
+	if (arg_len) {
+		memcpy(&plain[12], arg, arg_len);
+	}
+
+	size_t env_len = host_seal(&h, plain, 12U + arg_len, env, sizeof(env));
+
+	frame[0] = REMAPPR_CONTROL_UNIVERSAL_TAG;
+	frame[1] = REMAPPR_CONTROL_SEALED_TAG;
+	memcpy(&frame[2], env, env_len);
+
+	size_t rlen = remappr_control_dispatch_universal(&ctrl, frame, 2U + env_len,
+							 resp, sizeof(resp));
+
+	zassert_true(rlen > 2, "sealed universal reply produced");
+	zassert_equal(resp[0], REMAPPR_CONTROL_UNIVERSAL_TAG, "0xE2 reply tag");
+	zassert_equal(resp[1], REMAPPR_CONTROL_SEALED_TAG, "0xE1 sealed reply");
+	*wire_len = rlen;
+	return host_open_resp(&resp[2], rlen - 2, got, got_cap);
+}
+
+/* Offsets into an opened sealed-universal reply: UCH, then the inner response
+ * header (cmd | seq | status | pad | u16 dlen), then its data. */
+#define UREPLY_STATUS (REMAPPR_UCH_LEN + 2U)
+#define UREPLY_DLEN   (REMAPPR_UCH_LEN + 4U)
+#define UREPLY_DATA   (REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN)
+
+/* A sealed direct-attach reply that would not fit one 64 B frame comes back as a
+ * sealed ERR_ARG that does — never as an oversized sealed frame for the
+ * transport to fragment (and corrupt). The largest read that fits is served. */
+ZTEST(control_auth_dispatch, test_sealed_uch_reply_capped_to_one_frame)
+{
+	struct bb b;
+	uint8_t got[128];
+	size_t wire = 0;
+
+	setup_all();
+	do_handshake();
+
+	build_blob(&b, 1);
+	zassert_true(b.len >= 48U, "blob long enough to over-ask");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x01,
+					REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0),
+		      REMAPPR_CTRL_OK);
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x02,
+					REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf,
+					(uint16_t)b.len),
+		      REMAPPR_CTRL_OK);
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x03,
+					REMAPPR_CMD_VALIDATE_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK);
+	zassert_equal(uni_sealed_status(REMAPPR_NS_COMMON, 0x04,
+					REMAPPR_CMD_COMMIT_CONFIG, NULL, 0),
+		      REMAPPR_CTRL_OK);
+
+	/* off = 0, want = 48: a 84 B sealed frame — too big, so a sealed ERR_ARG. */
+	uint8_t arg[6] = {0, 0, 0, 0, 48, 0};
+	size_t ilen = uni_sealed_xfer(REMAPPR_NS_COMMON, 0x05,
+				      REMAPPR_CMD_READ_CONFIG_CHUNK, arg, sizeof(arg),
+				      got, sizeof(got), &wire);
+
+	zassert_true(wire <= REMAPPR_CONTROL_FRAME_CAP, "reply fits one frame (%zu)",
+		     wire);
+	zassert_equal(ilen, (size_t)UREPLY_DATA, "error frame only");
+	zassert_equal(got[REMAPPR_UCH_LEN], REMAPPR_CMD_READ_CONFIG_CHUNK,
+		      "echoes the inner cmd");
+	zassert_equal(got[UREPLY_STATUS], REMAPPR_CTRL_ERR_ARG,
+		      "oversized sealed read -> sealed ERR_ARG");
+
+	/* want = 28: exactly one 64 B frame — served. */
+	arg[4] = 28;
+	ilen = uni_sealed_xfer(REMAPPR_NS_COMMON, 0x06, REMAPPR_CMD_READ_CONFIG_CHUNK,
+			       arg, sizeof(arg), got, sizeof(got), &wire);
+	zassert_equal(wire, (size_t)REMAPPR_CONTROL_FRAME_CAP, "a full frame");
+	zassert_equal(got[UREPLY_STATUS], REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&got[UREPLY_DLEN]), 28);
+	zassert_equal(ilen, (size_t)UREPLY_DATA + 28U);
+	zassert_mem_equal(&got[UREPLY_DATA], b.buf, 28, "active blob bytes");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* ---- keymap ops for sealed GET_KEY_LAYOUT ---- */
+#define KL_TOTAL 3U
+
+static uint16_t kl_count(void *user)
+{
+	ARG_UNUSED(user);
+	return KL_TOTAL;
+}
+
+static int kl_get(void *user, uint16_t idx, struct remappr_keymap_pos *out)
+{
+	ARG_UNUSED(user);
+	if (idx >= KL_TOTAL) {
+		return -1;
+	}
+	*out = (struct remappr_keymap_pos){
+		.keycode = (uint16_t)(0x04U + idx), .x = (uint16_t)(idx * 100U),
+		.w = 100U, .h = 100U,
+	};
+	return 0;
+}
+
+static const struct remappr_control_keymap_ops kl_ops = {
+	.count = kl_count, .get = kl_get,
+};
+
+/* Sealed GET_KEY_LAYOUT cannot fragment, so the core budgets the AEAD envelope
+ * and ships ONE position per round-trip (two used to slip through: a 73 B
+ * sealed frame). The host walks start += count until start >= total. */
+ZTEST(control_auth_dispatch, test_sealed_uch_key_layout_one_entry_per_frame)
+{
+	uint8_t got[128];
+	size_t wire = 0;
+	uint16_t start = 0;
+	int trips = 0;
+
+	setup_all();
+	remappr_control_set_keymap_ops(&ctrl, &kl_ops, NULL);
+	do_handshake();
+
+	while (start < KL_TOTAL) {
+		uint8_t arg[2] = {(uint8_t)start, (uint8_t)(start >> 8)};
+		size_t ilen = uni_sealed_xfer(REMAPPR_NS_KEYBOARD,
+					      (uint8_t)(0x10 + trips),
+					      REMAPPR_CMD_GET_KEY_LAYOUT, arg,
+					      sizeof(arg), got, sizeof(got), &wire);
+		const uint8_t *d = &got[UREPLY_DATA];
+
+		zassert_true(wire <= REMAPPR_CONTROL_FRAME_CAP,
+			     "sealed layout reply fits one frame (%zu)", wire);
+		zassert_equal(got[UREPLY_STATUS], REMAPPR_CTRL_OK);
+		zassert_equal(rd16(&d[0]), KL_TOTAL, "total");
+		zassert_equal(rd16(&d[2]), start, "start echoed");
+		zassert_equal(d[4], 1, "one entry per sealed round-trip");
+		zassert_equal(ilen, (size_t)UREPLY_DATA +
+				    REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN +
+				    REMAPPR_CONTROL_KEY_LAYOUT_ENTRY_LEN);
+		zassert_equal(rd16(&d[REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN]),
+			      0x04U + start, "keycode of position start");
+		start += d[4];
+		trips++;
+	}
+	zassert_equal(trips, (int)KL_TOTAL, "one round-trip per position");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
 /* The pure owner-guard peek (remappr_ctrl_frame_is_handshake): it must see a
  * handshake in BOTH the legacy byte-0 framing and the universal-wrapped framing,
  * and must NOT mistake either sealed universal form for a handshake. */

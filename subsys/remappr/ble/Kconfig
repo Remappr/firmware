@@ -33,9 +33,10 @@ config REMAPPR_BLE_CONTROL
 	  Carry the control protocol (REMAPPR_CONTROL) and its live event stream
 	  over a custom GATT service: a Write+Notify control characteristic and a
 	  Notify-only event characteristic. The wireless twin of REMAPPR_CONTROL_USB
-	  — same frames, so the host app speaks one protocol over USB or BLE. The
-	  host must negotiate an ATT MTU large enough for one frame (>= 67); the
-	  remappr-ble snippet raises CONFIG_BT_L2CAP_TX_MTU accordingly.
+	  — same frames, so the host app speaks one protocol over USB or BLE. A
+	  frame needs an ATT MTU >= 67: the node requests the exchange itself on
+	  connect, and the remappr-ble snippet raises CONFIG_BT_L2CAP_TX_MTU so
+	  the stack can offer it.
 
 if REMAPPR_BLE
 

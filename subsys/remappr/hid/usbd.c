@@ -14,6 +14,7 @@
 
 #include <errno.h>
 
+#include <zephyr/sys/atomic.h>
 #include <zephyr/usb/usbd.h>
 
 #include <zephyr/logging/log.h>
@@ -143,6 +144,96 @@ struct usbd_context *remappr_usbd_init_device(usbd_msg_cb_t msg_cb)
 	}
 
 	return &remappr_usbd;
+}
+
+/* Bus-suspend latch. A controller with no VBUS sensing (STM32 OTG on the
+ * Nucleo) never reports a cable pull as VBUS_REMOVED — the bus just goes idle
+ * and the only signal is SUSPEND, while every interface stays "configured". A
+ * submit then never completes (a blocking one never returns), so each HID
+ * interface's ready() consults this and reads false until RESUME / RESET. */
+static atomic_t bus_suspended;
+
+static void usbd_msg_cb(struct usbd_context *const ctx,
+			const struct usbd_msg *const msg)
+{
+	LOG_DBG("USBD message: %s", usbd_msg_type_string(msg->type));
+
+	switch (msg->type) {
+	case USBD_MSG_SUSPEND:
+		atomic_set(&bus_suspended, 1);
+		break;
+	case USBD_MSG_RESUME:
+	case USBD_MSG_RESET:
+		atomic_set(&bus_suspended, 0);
+		break;
+	default:
+		break;
+	}
+
+	if (!usbd_can_detect_vbus(ctx)) {
+		return;
+	}
+
+	if (msg->type == USBD_MSG_VBUS_READY) {
+		if (usbd_enable(ctx)) {
+			LOG_ERR("Failed to enable device on VBUS ready");
+		}
+	} else if (msg->type == USBD_MSG_VBUS_REMOVED) {
+		if (usbd_disable(ctx)) {
+			LOG_ERR("Failed to disable device on VBUS removed");
+		}
+	}
+}
+
+int remappr_usbd_start(void)
+{
+	struct usbd_context *ctx = remappr_usbd_init_device(usbd_msg_cb);
+	int err;
+
+	if (ctx == NULL) {
+		return -ENODEV;
+	}
+
+	/* A VBUS-aware controller is enabled from usbd_msg_cb on VBUS ready. */
+	if (!usbd_can_detect_vbus(ctx)) {
+		err = usbd_enable(ctx);
+		if (err) {
+			LOG_ERR("Failed to enable USB device (%d)", err);
+			return err;
+		}
+	}
+	return 0;
+}
+
+bool remappr_usbd_suspended(void)
+{
+	return atomic_get(&bus_suspended) != 0;
+}
+
+int remappr_usbd_hid_get_report_nop(const struct device *dev, uint8_t type,
+				    uint8_t id, uint16_t len, uint8_t *buf)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(type);
+	ARG_UNUSED(id);
+	ARG_UNUSED(len);
+	ARG_UNUSED(buf);
+	return 0;
+}
+
+void remappr_usbd_hid_set_idle_nop(const struct device *dev, uint8_t id,
+				   uint32_t duration)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(id);
+	ARG_UNUSED(duration);
+}
+
+uint32_t remappr_usbd_hid_get_idle_nop(const struct device *dev, uint8_t id)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(id);
+	return 0;
 }
 
 int remappr_usbd_reenumerate(void)

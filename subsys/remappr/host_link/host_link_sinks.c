@@ -3,9 +3,10 @@
  * (universal node system plan §4.1/§4.2).
  *
  * USB / BLE / 2.4 GHz radio already expose byte-identical set_key / set_modifiers
- * / submit / ready keyboard APIs (plus consumer where the transport has one), so
- * each sink is just a static remappr_hid_sink binding those existing functions —
- * no wrapper glue. remappr_host_link_register_builtins() registers whichever are
+ * / submit / ready keyboard APIs (plus consumer where the transport has one, and
+ * the optional whole-state set_state fast path where it is implemented), so each
+ * sink is just a static remappr_hid_sink binding those existing functions — no
+ * wrapper glue. remappr_host_link_register_builtins() registers whichever are
  * compiled into this image. Each block is gated on its transport's Kconfig, so
  * the file is inert on a build with no HID transport (the native_sim contract
  * test registers its own mock sinks instead).
@@ -50,6 +51,7 @@ static const struct remappr_hid_sink usb_sink = {
 	.ready = remappr_hid_ready,
 	.set_key = remappr_hid_set_key,
 	.set_modifiers = remappr_hid_set_modifiers,
+	.set_state = remappr_hid_set_state,
 	.submit = remappr_hid_submit,
 	.consumer = remappr_hid_consumer,
 	.sysctrl = remappr_hid_sysctrl,
@@ -109,6 +111,7 @@ static const struct remappr_hid_sink ble_sink = {
 	.ready = remappr_ble_ready,
 	.set_key = remappr_ble_set_key,
 	.set_modifiers = remappr_ble_set_modifiers,
+	.set_state = remappr_ble_set_state,
 	.submit = remappr_ble_submit,
 #if defined(CONFIG_REMAPPR_BLE_CONSUMER)
 	.consumer = remappr_ble_consumer, /* §N1.5 media over HOGP (opt-in) */

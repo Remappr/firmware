@@ -87,6 +87,19 @@ static void host_link_clear_stall(const struct remappr_hid_sink *link)
 	}
 }
 
+/* True while @p link is cooling down after failing to deliver. */
+static bool host_link_sink_stalled(const struct remappr_hid_sink *link)
+{
+	uint32_t now = k_uptime_get_32();
+
+	for (uint8_t i = 0; i < sink_count; i++) {
+		if (sinks[i] == link) {
+			return host_link_stalled(i, now);
+		}
+	}
+	return false;
+}
+
 /* A delivery failure from a link pick() thought was ready: the non-blocking HID
  * submit could not hand the report to a draining host. -EAGAIN is the credit
  * stall signal; -ENOMEM is a raw pool exhaustion (defensive — the credit meter
@@ -153,19 +166,56 @@ static const struct remappr_hid_sink *host_link_pick(void)
 	return best;
 }
 
+/* Load @p state into @p link's pending keyboard report: one copy through the
+ * optional set_state op, else set_modifiers + a set_key per usage (the
+ * per-report hot path — about 120 indirect calls without set_state). */
+static void host_link_load(const struct remappr_hid_sink *link,
+			   const struct remappr_kbd_state *state)
+{
+	if (link->set_state != NULL) {
+		struct remappr_kbd_state s = *state;
+
+		/* Usage 0 is "no event": the set_key loop below never carries it, so
+		 * the fast path must not either (a merged remote bitmap could). */
+		s.bitmap[0] &= (uint8_t)~BIT(0);
+		link->set_state(&s);
+		return;
+	}
+	link->set_modifiers(state->modifiers);
+	for (uint8_t usage = 1; usage <= REMAPPR_KBD_USAGE_MAX; usage++) {
+		link->set_key(usage, (state->bitmap[usage >> 3] &
+				      (1U << (usage & 0x7))) != 0);
+	}
+}
+
+/* True when a release on @p s should clear its pending state but skip the
+ * submit: under link health, a sink cooling down for not delivering would only
+ * fail the release too — after another full submit timeout on this thread, or,
+ * for a blocking pointer submit, never. It gets the full state when re-probed. */
+static bool host_link_skip_release_submit(const struct remappr_hid_sink *s)
+{
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+	return host_link_sink_stalled(s);
+#else
+	ARG_UNUSED(s);
+	return false;
+#endif
+}
+
 /* Release every key on the sink we are leaving so a switch cannot strand a held
  * key there (a transport that keeps its last state across a drop and replays it
  * at link-up is scrubbed too). */
 static void host_link_release(const struct remappr_hid_sink *s)
 {
+	static const struct remappr_kbd_state released; /* every key up */
+
 	if (s == NULL || s->set_key == NULL || s->submit == NULL) {
 		return; /* nothing, or a pointer-only sink with no keyboard state */
 	}
-	s->set_modifiers(0);
-	for (uint8_t usage = 1; usage <= REMAPPR_KBD_USAGE_MAX; usage++) {
-		s->set_key(usage, false);
+	host_link_load(s, &released);
+	if (!host_link_skip_release_submit(s)) {
+		(void)s->submit();
 	}
-	(void)s->submit();
 }
 
 /* Release a held media / system-control key on the link we are leaving so it
@@ -177,11 +227,13 @@ static void host_link_release_aux(const struct remappr_hid_sink *keep)
 	if (aux_link == NULL || aux_link == keep) {
 		return;
 	}
-	if (held_consumer != 0U && aux_link->consumer != NULL) {
-		(void)aux_link->consumer(0);
-	}
-	if (held_sysctrl != 0U && aux_link->sysctrl != NULL) {
-		(void)aux_link->sysctrl(0);
+	if (!host_link_skip_release_submit(aux_link)) {
+		if (held_consumer != 0U && aux_link->consumer != NULL) {
+			(void)aux_link->consumer(0);
+		}
+		if (held_sysctrl != 0U && aux_link->sysctrl != NULL) {
+			(void)aux_link->sysctrl(0);
+		}
 	}
 	held_consumer = 0U;
 	held_sysctrl = 0U;
@@ -195,7 +247,7 @@ static void host_link_release_mouse(const struct remappr_hid_sink *s)
 {
 	static const struct remappr_radio_mouse released = {0};
 
-	if (s == NULL || s->mouse == NULL) {
+	if (s == NULL || s->mouse == NULL || host_link_skip_release_submit(s)) {
 		return;
 	}
 	(void)s->mouse(&released);
@@ -240,11 +292,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 			return 0; /* nobody (left) to type to — drop the report */
 		}
 
-		link->set_modifiers(state->modifiers);
-		for (uint8_t usage = 1; usage <= REMAPPR_KBD_USAGE_MAX; usage++) {
-			link->set_key(usage, (state->bitmap[usage >> 3] &
-					      (1U << (usage & 0x7))) != 0);
-		}
+		host_link_load(link, state);
 		err = link->submit();
 
 		if (host_link_delivery_failed(err)) {
@@ -276,11 +324,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 		return 0; /* nobody to type to — drop the report */
 	}
 
-	link->set_modifiers(state->modifiers);
-	for (uint8_t usage = 1; usage <= REMAPPR_KBD_USAGE_MAX; usage++) {
-		link->set_key(usage, (state->bitmap[usage >> 3] &
-				      (1U << (usage & 0x7))) != 0);
-	}
+	host_link_load(link, state);
 	err = link->submit();
 	if (err && err != -EAGAIN) {
 		LOG_WRN("Report submit failed on active link (%d)", err);
