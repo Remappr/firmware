@@ -762,6 +762,33 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 	zassert_false(remappr_node_bus_src_uid(nb_pos_granted, NULL, NULL),
 		      "a departed child's identity must be forgotten");
 #endif
+
+	/* The child stays away (powered off, held in reset while flashing). The
+	 * departure re-arms the join once; its HELLO and the crossover retry go
+	 * unanswered and the join is abandoned. DETECT never drops on a port with
+	 * no DETECT line, so no re-plug edge will come: the port must re-probe on
+	 * its own, or the child could never rejoin. */
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS +
+		       2 * CONFIG_REMAPPR_NODE_BUS_HELLO_TIMEOUT_MS + 180));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain the abandoned attempt */
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HELLO_TIMEOUT_MS + 300));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO),
+		     "an abandoned port with DETECT asserted must re-probe");
+
+	/* The child is back and answers the probe: it rejoins without a re-plug. */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	inject_hello_pos(child, nb_pos_uid, sizeof(nb_pos_uid));
+#else
+	inject_hello(child);
+#endif
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO),
+		     "the returning child must be granted a short-id");
+
+	/* Park the port the way the next drive_main_to_ready() expects. */
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(60));
+	remappr_node_bus_set_detect(0, true);
 }
 
 /* Runtime role override (§29): a config blob flips the role over the compile-time
@@ -1139,6 +1166,45 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	zassert_not_equal(fwd.timestamp, 0,
 			  "mode-A forward must carry a root-clock timestamp");
 #endif
+
+	/* The parent reboots inside the heartbeat timeout (we never depart) and
+	 * re-joins us: its clock restarted, so the true offset jumped by its old
+	 * uptime. The rejoin's first sample must be adopted outright — blended into
+	 * the stale estimate (EMA, 1/4 per resync) the cluster clock stayed off by
+	 * most of the jump for tens of seconds, and every mode-A tap aged into a
+	 * hold. */
+	const int64_t jump_us = 100000000; /* 100 s */
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	inject_hello_pos(0, nb_pos_uid, sizeof(nb_pos_uid));
+#else
+	inject_hello(0);
+#endif
+	k_sleep(K_MSEC(40));
+	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_TIME_SYNC, reqbuf, &reqlen),
+		     "rejoin did not send a SYNC_REQ");
+	zassert_equal(remappr_sync_req_decode(reqbuf, reqlen, &req), REMAPPR_NP_OK);
+
+	struct remappr_sync_resp resp2 = {
+		.t1 = req.t1,
+		.t2 = (uint32_t)(req.t1 + 50 + jump_us),
+		.t3 = (uint32_t)(req.t1 + 60 + jump_us),
+		.parent_root_offset = 0,
+	};
+
+	rn = remappr_sync_resp_encode(&resp2, respbuf, sizeof(respbuf));
+	zassert_equal(rn, REMAPPR_SYNC_RESP_WIRE);
+	inject_control(REMAPPR_PKT_TIME_SYNC, 0, respbuf, (uint16_t)rn);
+	k_sleep(K_MSEC(60));
+	zassert_true(remappr_node_bus_port_ready(0), "rejoin did not reach READY");
+
+	int32_t ahead_ms = (int32_t)(remappr_node_bus_cluster_now_ms() - k_uptime_get_32());
+
+	zassert_within(ahead_ms, (int32_t)(jump_us / 1000), 1000,
+		       "rejoin must adopt the restarted parent's offset (got %d ms)",
+		       ahead_ms);
 }
 
 /* Runtime role override (§29), follower build: default is follower, a blob can

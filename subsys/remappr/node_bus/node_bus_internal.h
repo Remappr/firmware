@@ -125,6 +125,7 @@ struct nb_port {
 	bool      ready;
 	uint32_t  last_rx_ms;
 	uint32_t  last_hb_ms;
+	uint32_t  last_probe_ms;             /* parent: last re-probe of an abandoned join */
 
 	/* --- rule-21 pressed-key tracker --- */
 	struct nb_pressed pressed[NB_PRESSED_MAX];

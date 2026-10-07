@@ -179,6 +179,18 @@ config REMAPPR_NODE_BUS_HELLO_TIMEOUT_MS
 	int "HELLO reply wait before auto-crossover retry (ms)"
 	default 100
 
+config REMAPPR_NODE_BUS_REPROBE_MS
+	int "Re-probe period for a downstream port whose join was abandoned (ms, 0 = never)"
+	default 1000
+	range 0 60000
+	help
+	  A HELLO that goes unanswered twice abandons the join until DETECT
+	  rises again. A port with no DETECT line never sees that edge, and a
+	  child that power-cycles while plugged in does not cause one, while
+	  the child only ever answers a parent HELLO. So a downstream port with
+	  DETECT asserted re-sends its HELLO on this cadence until a child
+	  answers. 0 restores the wait-for-re-plug behaviour.
+
 config REMAPPR_NODE_BUS_HEARTBEAT_MS
 	int "Heartbeat send period (ms)"
 	default 250
