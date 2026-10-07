@@ -189,6 +189,18 @@ ZTEST(action, test_pointer_bad_direction_invalid)
 		      REMAPPR_ACTION_INVALID);
 }
 
+/* Regression: &dragscroll (op DRAGSCROLL) fell into the INVALID default. */
+ZTEST(action, test_pointer_dragscroll_resolves)
+{
+	struct remappr_action a =
+		remappr_action_pointer(REMAPPR_MOUSE_DRAGSCROLL, 0, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.pointer.op, REMAPPR_MOUSE_DRAGSCROLL);
+}
+
 ZTEST(action, test_pointer_bad_op_invalid)
 {
 	struct remappr_action a = {.kind = REMAPPR_ACT_POINTER, .code = 99};
@@ -215,7 +227,7 @@ ZTEST(action, test_system_verb)
 ZTEST(action, test_system_out_of_range_invalid)
 {
 	struct remappr_action a = {.kind = REMAPPR_ACT_SYSTEM,
-				   .code = REMAPPR_SYS_SWAP_KEYS + 1};
+				   .code = REMAPPR_SYS_ACTION_LAST + 1};
 	struct remappr_output_descriptor out;
 
 	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
@@ -228,6 +240,25 @@ ZTEST(action, test_system_out_of_range_invalid)
 	zassert_equal(remappr_action_resolve(KBD, &ok, true, &out),
 		      REMAPPR_ACTION_OK);
 	zassert_equal(out.u.system.action, REMAPPR_SYS_SWAP_KEYS);
+}
+
+/* Regression: the verbs appended after SWAP_KEYS (&unpair, &extpower_on/_off)
+ * were rejected by a stale bound, so they did nothing on adapter builds. */
+ZTEST(action, test_system_verbs_after_swap_keys_resolve)
+{
+	static const uint16_t verbs[] = {REMAPPR_SYS_UNPAIR,
+					 REMAPPR_SYS_EXT_POWER_ON,
+					 REMAPPR_SYS_EXT_POWER_OFF};
+	struct remappr_output_descriptor out;
+
+	for (size_t i = 0; i < ARRAY_SIZE(verbs); i++) {
+		struct remappr_action a = {.kind = REMAPPR_ACT_SYSTEM,
+					   .code = verbs[i]};
+
+		zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+			      REMAPPR_ACTION_OK, "system verb %u", verbs[i]);
+		zassert_equal(out.u.system.action, verbs[i]);
+	}
 }
 
 /* ---- OUTPUT (connectivity) ---------------------------------------------- */
@@ -319,12 +350,27 @@ ZTEST(action, test_lighting_bad_action_invalid)
 ZTEST(action, test_lighting_bad_target_invalid)
 {
 	uint16_t code = (uint16_t)(REMAPPR_LIGHT_TOGGLE |
-				   ((REMAPPR_LIGHT_PER_KEY + 1) << 8));
+				   ((REMAPPR_LIGHT_TARGET_LAST + 1) << 8));
 	struct remappr_action a = {.kind = REMAPPR_ACT_LIGHTING, .code = code};
 	struct remappr_output_descriptor out;
 
 	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
 		      REMAPPR_ACTION_INVALID);
+}
+
+/* Regression: &indicator (target INDICATOR) was rejected by a stale bound. */
+ZTEST(action, test_lighting_indicator_target_resolves)
+{
+	struct remappr_lighting_event ev = {
+		.action = REMAPPR_LIGHT_TOGGLE,
+		.target = REMAPPR_LIGHT_INDICATOR,
+	};
+	struct remappr_action a = remappr_action_lighting(&ev);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.lighting.target, REMAPPR_LIGHT_INDICATOR);
 }
 
 /* ---- NONE: transparent no-op ------------------------------------------- */

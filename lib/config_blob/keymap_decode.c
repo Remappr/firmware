@@ -1,9 +1,11 @@
 /*
  * Remappr config blob — keymap decoder (see include/remappr/config_blob.h).
  *
- * Expands the BEHAVIOR / LAYER / BINDING / COMBO tables of a validated blob
- * into the engine's read-only structs (lib/behavior), re-checking every bound
- * and cross-table reference. This is the firmware "final gate" (§21): even a
+ * Expands the keymap tables of a validated blob (LAYER / BEHAVIOR / BINDING plus
+ * the optional SUBS / MACRO / POSHOLD / COMBO / CONDITIONAL / KEY_OVERRIDE /
+ * LEADER / ENCODER, each in its own decode_<table>.c) into the engine's
+ * read-only structs (lib/behavior), re-checking every bound and cross-table
+ * reference. This is the firmware "final gate" (§21): even a
  * blob the compiler swears is good is re-validated before it can drive keys.
  *
  * Table payload layouts (little-endian, table_version 1):
@@ -51,6 +53,7 @@
 
 #include <remappr/config_blob.h>
 #include <remappr/byte_order.h>
+#include <remappr/behavior.h> /* REMAPPR_BEHAVIOR_POSITIONS_MAX */
 
 #include <string.h>
 
@@ -107,7 +110,7 @@ static int decode_record_table(const uint8_t *buf, size_t len, uint16_t table_id
 		b->quick_tap_ms          = rd_u16(&r[10]);
 		b->require_prior_idle_ms = rd_u16(&r[12]);
 		b->sub_index             = rd_u16(&r[14]);
-		/* positional trigger handling lands later */
+		/* Patched in afterwards by TBL_POSHOLD (kmd_decode_poshold). */
 		b->trigger_positions = NULL;
 		b->num_trigger_positions = 0U;
 	}
@@ -205,6 +208,13 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	}
 
 	if (num_layers == 0U || num_positions == 0U) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	/* The keymap carries num_layers as a u8, and the engine tracks at most
+	 * POSITIONS_MAX positions: wider would truncate the layer count, or index
+	 * the engine's per-position state out of bounds. */
+	if (num_layers > UINT8_MAX ||
+	    num_positions > REMAPPR_BEHAVIOR_POSITIONS_MAX) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	uint32_t num_cells = (uint32_t)num_layers * num_positions;

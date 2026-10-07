@@ -96,10 +96,12 @@ static uint8_t ac_usage_of_char(uint8_t ch, bool *shift)
 	return 0U;
 }
 
+/* Append one step; sets *full instead when the buffer has no room for it. */
 static uint16_t ac_push(struct remappr_macro_step *steps, uint16_t n, uint8_t op,
-			uint8_t arg)
+			uint8_t arg, bool *full)
 {
 	if (n >= REMAPPR_BEHAVIOR_AUTOCORRECT_STEPS) {
+		*full = true;
 		return n;
 	}
 	steps[n].op = op;
@@ -117,9 +119,10 @@ static uint16_t ac_build(struct remappr_macro_step *steps,
 			 const struct remappr_autocorrect_match *m)
 {
 	uint16_t n = 0;
+	bool full = false;
 
 	for (uint8_t i = 0; i < m->backspaces; i++) {
-		n = ac_push(steps, n, REMAPPR_MACRO_TAP, AC_USAGE_BACKSPACE);
+		n = ac_push(steps, n, REMAPPR_MACRO_TAP, AC_USAGE_BACKSPACE, &full);
 	}
 
 	for (uint8_t i = 0; i < m->repl_len; i++) {
@@ -130,20 +133,19 @@ static uint16_t ac_build(struct remappr_macro_step *steps,
 			return 0U; /* untypeable byte: abandon the whole correction */
 		}
 		if (shift) {
-			n = ac_push(steps, n, REMAPPR_MACRO_PRESS, AC_USAGE_LSHIFT);
-			n = ac_push(steps, n, REMAPPR_MACRO_TAP, usage);
-			n = ac_push(steps, n, REMAPPR_MACRO_RELEASE, AC_USAGE_LSHIFT);
+			n = ac_push(steps, n, REMAPPR_MACRO_PRESS, AC_USAGE_LSHIFT,
+				    &full);
+			n = ac_push(steps, n, REMAPPR_MACRO_TAP, usage, &full);
+			n = ac_push(steps, n, REMAPPR_MACRO_RELEASE, AC_USAGE_LSHIFT,
+				    &full);
 		} else {
-			n = ac_push(steps, n, REMAPPR_MACRO_TAP, usage);
+			n = ac_push(steps, n, REMAPPR_MACRO_TAP, usage, &full);
 		}
 	}
 
-	/* ac_push() saturates, so a sequence that did not fit is detectable by
-	 * the buffer being full — refuse rather than type a truncated word. */
-	if (n >= REMAPPR_BEHAVIOR_AUTOCORRECT_STEPS) {
-		return 0U;
-	}
-	return n;
+	/* A sequence that did not fit is refused rather than typed truncated (one
+	 * that fills the buffer exactly is complete and plays). */
+	return full ? 0U : n;
 }
 
 void eng_autocorrect_reset(struct remappr_engine *e)
@@ -185,6 +187,13 @@ void eng_autocorrect_on_key(struct remappr_engine *e, uint16_t pos, uint8_t usag
 	if (!remappr_autocorrect_feed(&e->ac, ch, &m)) {
 		return;
 	}
+	/* One macro plays at a time and a correction may still be playing out of
+	 * ac_steps: rebuilding it now would rewrite the steps under the player.
+	 * The typo stands; restart the history so it does not fire later. */
+	if (e->mac.active) {
+		remappr_autocorrect_reset(&e->ac);
+		return;
+	}
 
 	uint16_t n = ac_build(e->ac_steps, &m);
 
@@ -195,6 +204,18 @@ void eng_autocorrect_on_key(struct remappr_engine *e, uint16_t pos, uint8_t usag
 	/* The correction rewrites the characters before the cursor, so the
 	 * history no longer describes them — start the next word clean. */
 	remappr_autocorrect_reset(&e->ac);
+
+	/* The typo's last key is in the report bitmap but not yet on the wire
+	 * (eng_output_usage emits after this hook). Send it on its own, then
+	 * release it: otherwise the first backspace rides in the same report (in
+	 * an order the host picks), and a replacement letter equal to the still-
+	 * held key is no new key-down at all ("teh" would come out "te"). */
+	eng_emit(e);
+	remappr_kbd_set_key(&e->out, usage, false);
+	if (e->pos[pos].out_usage == usage) {
+		e->pos[pos].out_usage = 0U;
+	}
+	eng_emit(e);
 
 	/* The player borrows the step list for the whole playback, so it lives
 	 * in the engine (same arrangement as the Unicode emitter). */

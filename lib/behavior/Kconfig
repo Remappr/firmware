@@ -15,30 +15,55 @@ if REMAPPR_BEHAVIOR
 config REMAPPR_BEHAVIOR_EVENT_QUEUE
 	int "Raw input event queue depth"
 	default 64
+	range 1 4096
 	help
-	  SPSC ring between the scan/bus producer and the engine. On overflow the
-	  never-drop-release policy applies (§24): presses are dropped newest, a
-	  release evicts the newest queued press so a release is never lost.
+	  Ring between the scan/bus producer and the engine (post and pump run
+	  on the engine thread). On overflow the never-drop-release policy
+	  applies (§24): presses are dropped newest, a release evicts the newest
+	  queued press so a release is never lost.
 
 config REMAPPR_BEHAVIOR_CAPTURED_MAX
 	int "Max events captured behind a pending decision"
 	default 64
+	range 1 255
+	help
+	  Each replay copies the captured events onto the stack (8 bytes each),
+	  so this also bounds the replay's stack use.
 
 config REMAPPR_BEHAVIOR_LAYER_STACK
 	int "Max momentary layers held at once"
 	default 8
+	range 1 255
 
 config REMAPPR_BEHAVIOR_POSITIONS_MAX
 	int "Max tracked physical key positions"
 	default 128
+	range 2 32767
+	help
+	  Events at or past this position are refused (counted in the engine
+	  stats); the config decoder refuses keymaps wider than this. The last
+	  slot doubles as the encoder-tap position when the keymap leaves it
+	  free.
 
 config REMAPPR_BEHAVIOR_COMBO_MAX
 	int "Max combos the keymap may define"
 	default 32
+	range 1 255
 
 config REMAPPR_BEHAVIOR_COMBO_KEYS
 	int "Max keys captured while a combo is forming"
 	default 8
+	range 1 255
+
+config REMAPPR_BEHAVIOR_COMPOSITE_DEPTH
+	int "Max nested composite (mod-morph) hops per key press"
+	default 8
+	range 1 32
+	help
+	  A mod-morph sub may itself be a composite. The decoder range-checks the
+	  links but cannot rule out a cycle, so nesting deeper than this is cut
+	  off (counted in the engine stats) instead of recursing until the
+	  stack overflows.
 
 config REMAPPR_BEHAVIOR_PROFILE
 	bool "Profile the engine hot path (cycle counter)"

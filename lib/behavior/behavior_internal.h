@@ -22,6 +22,30 @@
 /* µs helpers — config times are in ms. */
 #define MS_US(ms) ((uint32_t)(ms) * 1000U)
 
+/* Wrap-safe µs deadline test: true once @p now has reached @p deadline. The
+ * injected clock is a free-running u32 (k_uptime_get_32() * 1000 wraps every
+ * ~71.6 min), so a plain `now >= deadline` misfires for any deadline armed
+ * across the wrap. The signed difference is exact while the two are within
+ * 2^31 µs (~35 min) of each other — every engine deadline is < 66 s out. */
+static inline bool eng_due(uint32_t now, uint32_t deadline)
+{
+	return (int32_t)(now - deadline) >= 0;
+}
+
+/* Wrap-safe "@p a is earlier than @p b", for picking the nearer deadline. */
+static inline bool eng_before(uint32_t a, uint32_t b)
+{
+	return (int32_t)(a - b) < 0;
+}
+
+/* Is @p layer an index the active keymap actually has? Blob layer fields are
+ * u16, so an out-of-range target is ignored rather than pushed / switched to
+ * (a TO to a missing layer would leave every cell unresolvable). */
+static inline bool eng_layer_valid(const struct remappr_engine *e, uint16_t layer)
+{
+	return e->km != NULL && layer < e->km->num_layers;
+}
+
 /* ---- core (behavior.c): output, layers, dispatch, event pump --------------
  * Defined in behavior.c, called by the feature modules below. */
 void eng_emit(struct remappr_engine *e);
@@ -30,7 +54,10 @@ void eng_output_repeat(struct remappr_engine *e, uint16_t pos);
 void eng_release_pos_output(struct remappr_engine *e, uint16_t pos);
 void eng_layer_push(struct remappr_engine *e, uint8_t layer);
 void eng_layer_pop(struct remappr_engine *e, uint8_t layer);
-void eng_toggle_layer(struct remappr_engine *e, uint8_t layer);
+/* Push @p layer owned by @p pos (popped by its release); a no-op for an
+ * out-of-range layer so the position never records a layer it did not push. */
+void eng_push_owned_layer(struct remappr_engine *e, uint16_t pos, uint16_t layer);
+void eng_toggle_layer(struct remappr_engine *e, uint16_t layer);
 const struct remappr_behavior *eng_resolve_cell(struct remappr_engine *e,
 						uint16_t pos);
 void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
@@ -41,6 +68,11 @@ void eng_on_release(struct remappr_engine *e,
 		    const struct remappr_key_event *ev);
 void eng_process_event(struct remappr_engine *e,
 		       const struct remappr_key_event *ev);
+/* Close a one-shot invocation at @p pos (encoder detent, leader match, tap-dance
+ * fire): it has no physical release of its own, so anything the behavior left
+ * waiting on one is finished here — a tap-hold decision resolves as its tap, a
+ * macro paused for release runs on — then the position's output is released. */
+void eng_one_shot_release(struct remappr_engine *e, uint16_t pos);
 
 /* ---- tap-hold (behavior_taphold.c) --------------------------------------- */
 void eng_consume_sticky_layer(struct remappr_engine *e);

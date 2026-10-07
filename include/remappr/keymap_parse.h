@@ -69,23 +69,26 @@ void remappr_layout_build(const struct remappr_place_tok *toks, size_t ntoks,
 /* One parsed action token: behavior type (RBH_* == REMAPPR_BH_*) plus up to two
  * raw params, optional tap-hold tuning (§5.6; 0 => keymap default), and the
  * DT_DEP_ORD that links a composite reference to its built pool entry (unused
- * for simple actions). */
+ * for simple actions). One per keymap cell in the app's const (flash) layer
+ * tables, so the fields are ordered widest-first (28 bytes on 32-bit, not 32);
+ * initialize by designator only. */
+// pattern-check: skip reordering a POD token struct's fields to drop padding
 struct remappr_act_tok {
-	uint8_t  type;
+	uint32_t ref_ord;
+	/* Positional-hold (§5.6/§28): when non-NULL, only these interrupting engine
+	 * positions count toward a hold. Borrowed pointer (caller-owned storage). */
+	const uint16_t *trigger_positions;
 	uint16_t p0;
 	uint16_t p1;
 	uint16_t term_ms;
 	uint16_t quick_tap_ms;
 	uint16_t prior_idle_ms;
-	uint8_t  flavor;
-	uint32_t ref_ord;
-	/* Positional-hold (§5.6/§28): when non-NULL, only these interrupting engine
-	 * positions count toward a hold. Borrowed pointer (caller-owned storage). */
-	const uint16_t *trigger_positions;
-	uint8_t         num_trigger_positions;
 	/* &light COLOR/SET payload (§5.2-G); 0 for every non-lighting action. The
 	 * engine reads these back as the lighting event's hue/sat/val. */
 	uint16_t hue;
+	uint8_t  type;
+	uint8_t  flavor;
+	uint8_t  num_trigger_positions;
 	uint8_t  sat;
 	uint8_t  val;
 };
@@ -125,14 +128,15 @@ struct remappr_comp_def {
 						 * NULL => unnamed (no TBL_NAMES entry) */
 };
 
-/* Per-composite resolved pool offset, keyed by ord. */
+/* Per-composite resolved pool offset, keyed by ord (widest-first: 12 bytes). */
+// pattern-check: skip reordering a POD result struct's fields to drop padding
 struct remappr_comp_res {
 	uint32_t ord;
-	uint8_t  type;
 	uint16_t mods;
 	uint16_t sub_index;
-	uint8_t  sub_count;
 	uint16_t macro_index;
+	uint8_t  type;
+	uint8_t  sub_count;
 };
 
 /* Output pools + caps handed to remappr_build_composites(). */

@@ -21,6 +21,20 @@ static int8_t sat8(int32_t v)
 				       : (v < INT8_MIN) ? INT8_MIN : v);
 }
 
+/* Saturating i32 accumulate: deltas pile up for as long as no snapshot drains
+ * them (a stalled link), and signed overflow would be undefined behavior. The
+ * wire ranges are int16/int8 anyway, so clamping at the i32 rails loses nothing. */
+static int32_t sat_add32(int32_t acc, int32_t d)
+{
+	if (d > 0 && acc > INT32_MAX - d) {
+		return INT32_MAX;
+	}
+	if (d < 0 && acc < INT32_MIN - d) {
+		return INT32_MIN;
+	}
+	return acc + d;
+}
+
 void remappr_mouse_reset(struct remappr_mouse_acc *acc)
 {
 	if (acc == NULL) {
@@ -39,8 +53,8 @@ void remappr_mouse_move(struct remappr_mouse_acc *acc, int32_t dx, int32_t dy)
 	if (acc == NULL) {
 		return;
 	}
-	acc->dx += dx;
-	acc->dy += dy;
+	acc->dx = sat_add32(acc->dx, dx);
+	acc->dy = sat_add32(acc->dy, dy);
 	if (dx != 0 || dy != 0) {
 		acc->dirty = true;
 	}
@@ -52,8 +66,8 @@ void remappr_mouse_wheel(struct remappr_mouse_acc *acc, int32_t wheel,
 	if (acc == NULL) {
 		return;
 	}
-	acc->wheel += wheel;
-	acc->hwheel += hwheel;
+	acc->wheel = sat_add32(acc->wheel, wheel);
+	acc->hwheel = sat_add32(acc->hwheel, hwheel);
 	if (wheel != 0 || hwheel != 0) {
 		acc->dirty = true;
 	}

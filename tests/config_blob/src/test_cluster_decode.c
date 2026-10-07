@@ -438,6 +438,34 @@ ZTEST(cluster_decode, test_redacts_psk_on_read_back)
 	}
 }
 
+/* Regression: a blob may carry TBL_CLUSTER_SEC twice (the validator admits
+ * duplicate ids; the decoder uses the first). The second, shadow key was left in
+ * the clear because only the first table was scrubbed. */
+ZTEST(cluster_decode, test_redacts_every_duplicate_psk_table)
+{
+	struct bb b;
+	const uint8_t psk1[REMAPPR_CLUSTER_PSK_LEN] = {
+		0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7,
+		0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF};
+	const uint8_t psk2[REMAPPR_CLUSTER_PSK_LEN] = {
+		0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7,
+		0xB8, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF};
+
+	bb_init(&b);
+	bb_cluster_psk(&b, psk1);
+	bb_cluster_psk(&b, psk2);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_blob_validate(b.buf, b.len, NULL), REMAPPR_CONFIG_OK,
+		      "duplicates stay structurally valid");
+
+	remappr_config_redact_cluster_psk(b.buf, b.len, 0, b.buf, b.len);
+
+	for (uint32_t i = 0; i + 4U <= b.len; i++) {
+		zassert_true(memcmp(&b.buf[i], psk1, 4U) != 0, "first key leaked");
+		zassert_true(memcmp(&b.buf[i], psk2, 4U) != 0, "shadow key leaked");
+	}
+}
+
 /* A chunked read must scrub the part of the key inside ITS window — the host
  * reads the blob back in frames, so the key routinely straddles a boundary. */
 ZTEST(cluster_decode, test_redacts_psk_across_chunk_boundary)
@@ -782,6 +810,41 @@ ZTEST(cluster_decode, test_place_encoders_stack_above_floor)
 						    1, 256, 2));
 	zassert_not_equal(b->encoder_base, a->encoder_base,
 			  "two followers must not share an encoder index");
+}
+
+/* Regression: a peer's whole [base, base + count) range is avoided — the old
+ * pass assumed every peer held ONE encoder (so a 2-encoder follower's second
+ * index was handed out again), and treated a base of 0 as "no range". */
+ZTEST(cluster_decode, test_place_encoders_multi_encoder_ranges_are_disjoint)
+{
+	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};
+	const struct remappr_cluster_node *a = NULL, *b = NULL;
+	uint16_t abs = 0U;
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_a, 4,
+					    2, 2, 100, 0, &a),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	/* floor 0: a coordinator with no encoders of its own. */
+	zassert_true(remappr_cluster_place_encoders(&cfg,
+						    (struct remappr_cluster_node *)a,
+						    2, 256, 0));
+	zassert_equal(a->encoder_base, 0, "first follower at the floor");
+	zassert_equal(a->encoder_count, 2, "its count is recorded");
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_b, 6,
+					    2, 2, 100, 0, &b),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_true(remappr_cluster_place_encoders(&cfg,
+						    (struct remappr_cluster_node *)b,
+						    2, 256, 0));
+	zassert_equal(b->encoder_base, 2, "second follower starts past A's range");
+
+	/* A's indices stay within A; past its count is a drop, not B's encoder. */
+	zassert_equal(remappr_cluster_resolve_encoder(a, 1, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 1);
+	zassert_equal(remappr_cluster_resolve_encoder(a, 2, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OOB);
 }
 
 /* A node with no encoders claims nothing and never blocks a peer. */

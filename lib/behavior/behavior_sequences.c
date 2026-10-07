@@ -36,7 +36,6 @@ void eng_start_tapdance(struct remappr_engine *e, uint16_t pos,
 	e->td.position = pos;
 	e->td.bh = *bh;
 	e->td.count = 1U;
-	e->td.key_down = true;
 	e->td.deadline_us = now + tapdance_window_us(e, bh);
 }
 
@@ -68,8 +67,7 @@ void eng_resolve_tapdance(struct remappr_engine *e)
 	};
 
 	eng_apply_behavior(e, td.position, sub, &ev, e->last_input_us, e->have_input);
-	eng_release_pos_output(e, td.position);
-	e->pos[td.position].down = false;
+	eng_one_shot_release(e, td.position);
 	e->pos[td.position].last_release_us = e->now_us;
 }
 
@@ -82,12 +80,10 @@ void eng_handle_tapdance(struct remappr_engine *e,
 	if (ev->position == td->position) {
 		if (ev->pressed) {
 			td->count++;
-			td->key_down = true;
 			td->deadline_us = ev->time_us +
 					  tapdance_window_us(e, &td->bh);
-		} else {
-			td->key_down = false; /* await more taps or the window */
 		}
+		/* A release just awaits more taps or the window. */
 		return;
 	}
 
@@ -143,8 +139,7 @@ static void leader_fire(struct remappr_engine *e,
 	e->leader.len = 0U;
 
 	eng_apply_behavior(e, pos, &bh, &ev, e->last_input_us, e->have_input);
-	eng_release_pos_output(e, pos);
-	e->pos[pos].down = false;
+	eng_one_shot_release(e, pos);
 }
 
 /* The HID usage a pressed key contributes to a leader sequence, or 0 if the key
@@ -173,10 +168,12 @@ void eng_handle_leader(struct remappr_engine *e,
 	uint8_t usage;
 	bool prefix = false;
 
-	/* Leader keys never type: swallow every release (incl. the leader key's
-	 * own) while capturing. */
+	/* Releases run the ordinary release path: a key captured into the
+	 * sequence never went down (its press was swallowed), so its release is a
+	 * no-op there — but a key held from BEFORE the leader opened (a modifier,
+	 * a momentary layer) must still retract its output, or it stays stuck. */
 	if (!ev->pressed) {
-		e->pos[ev->position].down = false;
+		eng_on_release(e, ev);
 		return;
 	}
 
