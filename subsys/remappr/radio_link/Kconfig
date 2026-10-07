@@ -75,6 +75,20 @@ config REMAPPR_RADIO_SPI_NOP_RETRY_US
 	  Long enough for the coprocessor's SPIS loop to re-stage between
 	  transactions.
 
+config REMAPPR_RADIO_SPI_INPUT_QUEUE
+	int "SPI tier: input reports queued for the coprocessor"
+	depends on REMAPPR_RADIO_SPI
+	default 8
+	range 6 64
+	help
+	  Input reports (keyboard state, media, system, mouse) wait in this
+	  queue until the SPI TX thread sends them, so the keyboard run loop
+	  never waits on the bus. They leave in order, one SEND_INPUT each,
+	  while the coprocessor grants INPUT credit, so back-to-back states
+	  (a tap, a macro) all reach it. A full queue drops its oldest report
+	  that a newer one of the same type supersedes, so the latest state of
+	  every type always survives. About 20 bytes per entry.
+
 module = REMAPPR_RADIO_LINK_SVC
 module-str = Remappr radio link
 source "subsys/logging/Kconfig.template.log_config"
