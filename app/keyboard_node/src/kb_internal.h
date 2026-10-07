@@ -31,24 +31,15 @@
  * actions). The matrix is wired by `wiring`/CELL, which generates the Zephyr
  * input-keymap with code = REMAPPR_KB_POS_BASE + position (keymap-dsl §7), so a
  * matrix event's code IS its position; off-matrix inputs (an onboard button)
- * keep an INPUT_KEY_* code listed in `extra-input-codes`. keymap[] holds geometry
- * (filled at boot) plus the off-matrix codes; a position's no-config (§24)
+ * keep an INPUT_KEY_* code listed in `extra-input-codes`. keymap[] holds the
+ * off-matrix codes (const, from devicetree); the physical geometry is resolved at
+ * boot into a separate table (kb_key_geom()); a position's no-config (§24)
  * default HID label is its built-in layer-0 action.
  */
 struct keymap_entry {
 	/* INPUT_KEY_* for an off-matrix position (onboard button, bench input);
 	 * unused (0) for a matrix position, whose code is the position itself. */
 	uint16_t input_code;
-	/* Physical geometry (keymap-dsl §6), in 1/100 key-unit except rotation in
-	 * 1/100 degree. Filled at boot by layout_build() from the `placement` token
-	 * stream; GET_KEY_LAYOUT ships these so the app can render the board. */
-	uint16_t x;          /* keycap top-left X */
-	uint16_t y;          /* keycap top-left Y */
-	uint16_t w;          /* width  (0 until layout_build; default 1.0u = 100) */
-	uint16_t h;          /* height (0 until layout_build; default 1.0u = 100) */
-	uint16_t rotation;   /* rotation 1/100 degree, 0..35999, clockwise */
-	uint16_t rotx;       /* rotation pivot X (default = key centre) */
-	uint16_t roty;       /* rotation pivot Y (default = key centre) */
 };
 
 /* ---- Tier 0 HIL bench inputs (§44.3 sink validation on real hardware) ------
@@ -132,15 +123,29 @@ struct keymap_entry {
 /* An encoder detent reaches the run loop through kb_msgq like a key, in a code
  * space of its own: code = REMAPPR_KB_ENCODER_BASE + cluster encoder index, with
  * the DIRECTION in kb_event.value (enum remappr_encoder_dir). Chosen above the
- * §N4c cluster-position space so the three ranges cannot alias. */
+ * §N4c cluster-position space so the three ranges cannot alias. The index is a
+ * u8, so only REMAPPR_KB_ENCODER_BASE + 0..255 is ever used. */
 #define REMAPPR_KB_ENCODER_BASE 0xC000U
+
+/* A follower-forwarded §F pointer edge (node-bus RX thread) reaches the pointer
+ * state on the run-loop thread through kb_msgq too, so that state has exactly one
+ * owner. One reserved code, far above every encoder index; kb_event.value packs
+ * op << 16 | code << 8 | pressed (KB_POINTER_EVT_* below). */
+#define REMAPPR_KB_POINTER_CODE 0xFFFFU
+#define KB_POINTER_EVT_PACK(op, code, pressed)                                 \
+	((int32_t)(((uint32_t)(op) << 16) | ((uint32_t)(code) << 8) |          \
+		   ((pressed) ? 1U : 0U)))
+#define KB_POINTER_EVT_OP(v)      ((uint8_t)(((uint32_t)(v) >> 16) & 0xFFU))
+#define KB_POINTER_EVT_CODE(v)    ((uint8_t)(((uint32_t)(v) >> 8) & 0xFFU))
+#define KB_POINTER_EVT_PRESSED(v) (((uint32_t)(v) & 1U) != 0U)
 
 /* Which encoder a relative-axis input code belongs to. gpio-qdec emits one
  * axis per node (WHEEL, then HWHEEL, …), so the axis is the local index. */
 int kb_encoder_index_for_code(uint16_t code);
 
 /* §15 TBL_MOUSE pointer settings from the active blob (owned by kb_config.c).
- * Never NULL; an absent table reads as all-zero = keep the built-in ramp. */
+ * An absent table reads as all-zero = keep the built-in ramp; NULL on a board
+ * with no config store, read the same way. */
 struct remappr_mouse_config;
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 const struct remappr_mouse_config *kb_mouse_config(void);
@@ -149,12 +154,13 @@ const struct remappr_mouse_config *kb_mouse_config(void);
 #if defined(CONFIG_REMAPPR_HID_MOUSE) && defined(CONFIG_REMAPPR_BEHAVIOR)
 /* §F pointer output (kb_pointer.c). kb_pointer_action() takes one key EDGE of a
  * REMAPPR_ACT_POINTER binding — a button, or a held move/scroll direction;
- * kb_pointer_tick() is called once per run-loop tick and turns a held direction
- * into motion; kb_pointer_release_all() drops everything held (link switch /
- * parent loss). All three run on the run-loop thread. */
+ * kb_pointer_tick() is called every run-loop iteration and turns a held direction
+ * into motion once per KB tick period. Both run on the run-loop thread only (a
+ * follower's forwarded edge is marshalled there via REMAPPR_KB_POINTER_CODE). A
+ * departed follower's held edges are released by node_bus's synthesized
+ * releases, so no separate release-all path is needed. */
 void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitude);
 void kb_pointer_tick(void);
-void kb_pointer_release_all(void);
 #else
 static inline void kb_pointer_action(uint8_t op, uint8_t code, bool pressed,
 				     uint16_t magnitude)
@@ -165,13 +171,13 @@ static inline void kb_pointer_action(uint8_t op, uint8_t code, bool pressed,
 	(void)magnitude;
 }
 static inline void kb_pointer_tick(void) { }
-static inline void kb_pointer_release_all(void) { }
 #endif
 
 /* §5.2-B base-layer persistence (owned by kb_engine.c). &setbasesaved switches
  * the base layer and calls kb_base_layer_persist() to record it; kb_base_layer_
- * restore() applies the stored layer at boot, before the engine runs. Both are
- * no-ops without CONFIG_SETTINGS. */
+ * restore() applies the stored layer at boot and again after every COMMIT (a
+ * keymap swap resets the engine's base layer). Both are no-ops without
+ * CONFIG_SETTINGS. */
 struct remappr_engine;
 void kb_base_layer_persist(void *user, uint8_t base_layer);
 void kb_base_layer_restore(struct remappr_engine *e);
@@ -181,10 +187,14 @@ void kb_base_layer_restore(struct remappr_engine *e);
 void kb_unicode_mode_persist(uint8_t mode);
 void kb_unicode_mode_restore(struct remappr_engine *e);
 
-/* keymap[] is owned by kb_layout.c; geometry filled at boot by layout_build().
- * code_to_position() maps a raw input code back to its engine position. */
-extern struct keymap_entry keymap[KB_NUM_POSITIONS];
+/* keymap[] is owned by kb_layout.c. layout_build() resolves each position's
+ * physical geometry at boot; kb_key_geom() returns it (keymap-dsl §6, for
+ * GET_KEY_LAYOUT). code_to_position() maps a raw input code back to its engine
+ * position. */
+extern const struct keymap_entry keymap[KB_NUM_POSITIONS];
+struct remappr_key_geom; /* <remappr/keymap_parse.h> */
 void layout_build(void);
+const struct remappr_key_geom *kb_key_geom(uint16_t position);
 int code_to_position(uint16_t code);
 
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -277,8 +287,14 @@ void kb_seed_builtin_config(const struct remappr_keymap *km);
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 /* cfg_cells[] capacity, shared so the per-key RGB map sizes its color array to
- * match without seeing the file-static cfg_cells array. */
-#define KB_CFG_CELLS_CAP 256
+ * match without seeing the file-static cfg_cells array. Never below the board's
+ * own built-in grid, so the §24 seed of the built-in keymap (one BEHAVIOR record
+ * per cell) fits the decode pools; kb_seed_builtin_config() still trial-decodes
+ * the seed before writing it, for the pools this does not scale. */
+#define KB_BUILTIN_CELLS (KB_MAX_LAYERS * KB_NUM_POSITIONS)
+#define KB_CFG_CELLS_CAP                                                       \
+	((CONFIG_REMAPPR_KB_CFG_CELLS > KB_BUILTIN_CELLS) ? CONFIG_REMAPPR_KB_CFG_CELLS \
+							   : KB_BUILTIN_CELLS)
 extern struct remappr_config_store cfg_store;
 extern const struct remappr_config_pools cfg_pools;
 extern struct remappr_keymap cfg_keymap;
@@ -286,6 +302,7 @@ extern struct remappr_keymap cfg_keymap;
 /* §F: re-decode the active blob's TBL_ACTION_BINDING into the adapter's borrowed
  * table (boot load + every COMMIT). Absent/invalid table clears the bindings. */
 void kb_apply_action_bindings(const uint8_t *buf, size_t len);
+#endif
 
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 /* §15: (re)decode TBL_MOUSE (pointer CPI / accel curve) from `buf`. The pointer
@@ -303,9 +320,8 @@ void kb_apply_autocorrect(const uint8_t *buf, size_t len);
  * remappr_engine_init(), which would otherwise zero the binding. */
 void kb_bind_active_autocorrect(void);
 #endif
-#endif
-#endif
-#endif
+#endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
+#endif /* CONFIG_REMAPPR_BEHAVIOR */
 
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 /* Recovery verdict: the boot path (main.c) resolves and owns it; load_stored_
@@ -402,6 +418,17 @@ void kb_node_bus_forward_sysctrl(uint16_t usage);
 /* §F: forward one pointer-action edge (button / move / scroll) upstream, so a
  * follower's mouse binding lands on the coordinator's host link. */
 void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed);
+/* Retry every forward edge the bus refused (upstream not READY during a
+ * (re)join, TX queue full). The forward caches commit an edge only once it is
+ * accepted; the run loop calls this every iteration (cheap when nothing is
+ * pending). Run-loop thread. */
+void kb_node_bus_forward_retry(void);
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode A: forward one raw local position edge upstream (the run loop calls
+ * it while remappr_node_bus_position_mode_active()). A refused edge is retried
+ * by kb_node_bus_forward_retry(); a press and release both refused cancel. */
+void kb_node_bus_forward_position(uint16_t pos, bool pressed);
+#endif
 /* §N5a role failover: clear the forward edge-cache (kb_node_bus.c) and the merge
  * buffer (kb_sinks.c) on a runtime role change, so a rejoined follower re-syncs
  * its upstream forwarding and a freshly-degraded node starts from a clean report. */
@@ -427,6 +454,16 @@ extern enum remappr_personality kb_adapter_personality;
  * composites (or the stored blob), and bring the engine up with its sinks. Owned
  * by kb_engine.c; the boot paths call it. */
 void engine_setup(void);
+
+/* The built-in (devicetree) keymap engine_setup() assembled. The COMMIT path
+ * falls back to it when a freshly committed blob fails to decode. Owned by
+ * kb_engine.c. */
+const struct remappr_keymap *kb_builtin_keymap(void);
+
+/* Hardware-capability bitmask from the compiled feature set (REMAPPR_CAP_*), the
+ * one source for both the boot caps and the control GET_PERSONALITY_MAP. Owned
+ * by main.c. */
+uint32_t kb_caps_bits(void);
 
 /* 1 ms-resolution uptime in microseconds. main.c owns it (the run loop stamps
  * key events + pumps the engine with it); kb_control reads it for input events. */

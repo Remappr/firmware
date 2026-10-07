@@ -33,16 +33,13 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-/* §20: push a config's matrix scan debounce into the matrix driver (0/0 or a
- * board without the remappr matrix = no-op, devicetree defaults stand). Called
- * on boot load and on every COMMIT activation. */
+/* §20: push a config's matrix scan debounce into the matrix driver. A 0 side
+ * restores the devicetree default (so a config without an override undoes an
+ * earlier config's tuning rather than inheriting it); a board without the
+ * remappr matrix is a no-op. Called on boot load and on every COMMIT activation. */
 void kb_apply_matrix_debounce(const struct remappr_keymap *km)
 {
 #if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
-	if (km->matrix_press_debounce_ms == 0U &&
-	    km->matrix_release_debounce_ms == 0U) {
-		return;
-	}
 	(void)remappr_kbd_matrix_set_debounce(
 		DEVICE_DT_GET_ONE(remappr_kbd_matrix),
 		km->matrix_press_debounce_ms, km->matrix_release_debounce_ms);
@@ -51,15 +48,12 @@ void kb_apply_matrix_debounce(const struct remappr_keymap *km)
 #endif
 }
 
-/* §20: push a config's matrix scan poll period into the matrix driver (0 or a
- * board without the remappr matrix = no-op, devicetree default stands). Called
- * beside kb_apply_matrix_debounce on boot load and on every COMMIT activation. */
+/* §20: push a config's matrix scan poll period into the matrix driver (0 =
+ * devicetree default, see kb_apply_matrix_debounce; no remappr matrix = no-op).
+ * Called beside kb_apply_matrix_debounce on boot load and on every COMMIT. */
 void kb_apply_matrix_poll(const struct remappr_keymap *km)
 {
 #if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
-	if (km->matrix_poll_period_ms == 0U) {
-		return;
-	}
 	(void)remappr_kbd_matrix_set_poll_period(
 		DEVICE_DT_GET_ONE(remappr_kbd_matrix),
 		km->matrix_poll_period_ms);
@@ -87,7 +81,10 @@ void kb_apply_matrix_poll(const struct remappr_keymap *km)
 #define CFG_SCRATCH_BYTES 8192
 struct remappr_config_store cfg_store;
 static uint8_t cfg_scratch[CFG_SCRATCH_BYTES];
-static struct remappr_behavior cfg_behaviors[128];
+/* At least one record per built-in cell: the §24 seed encodes the built-in grid
+ * one BEHAVIOR record per cell, and it must decode back on the next boot. */
+static struct remappr_behavior
+	cfg_behaviors[(KB_BUILTIN_CELLS > 128) ? KB_BUILTIN_CELLS : 128];
 static struct remappr_behavior cfg_cells[KB_CFG_CELLS_CAP];
 static struct remappr_combo cfg_combos[32];
 static uint16_t cfg_combo_pos[128];
@@ -205,6 +202,15 @@ void kb_bind_active_autocorrect(void)
 {
 	const uint8_t *buf;
 	size_t len;
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	if (kb_safe_mode) {
+		/* Recovery runs the compiled-in safe blob; the store's active blob is
+		 * the suspect config, so none of its tables may run (the safe blob
+		 * carries no dictionary). */
+		return;
+	}
+#endif
 
 	if (remappr_config_store_active(&cfg_store, &buf, &len) != REMAPPR_STORE_OK) {
 		return; /* built-in keymap: no blob, nothing to bind */
@@ -611,10 +617,13 @@ const struct remappr_keymap *load_stored_config(void)
 	return &cfg_keymap;
 }
 
-/* Big enough for this node's built-in keymap encoded to RMBC (header + LAYER +
- * BEHAVIOR(cells) + BINDING + SUBS + MACRO + POSHOLD). A keymap that does not
- * fit simply isn't seeded (encode returns ERR_BUDGET) — the board still types. */
-#define KB_SEED_BUF_BYTES 2048
+/* Put the store's view of the active slot back into cfg_scratch after the seed
+ * path borrowed the buffer and then gave up (re-scans the slots; erases nothing). */
+static void seed_restore_scratch(void)
+{
+	(void)remappr_config_store_init(&cfg_store, remappr_config_store_flash_backend(),
+					cfg_scratch, sizeof(cfg_scratch));
+}
 
 void kb_seed_builtin_config(const struct remappr_keymap *km)
 {
@@ -635,11 +644,19 @@ void kb_seed_builtin_config(const struct remappr_keymap *km)
 	 * accepts it (a valid stored config never reaches here — it loads instead). */
 	const uint32_t seed_ver = cfg_store.active_version + 1U;
 
-	static uint8_t seed[KB_SEED_BUF_BYTES];
-	int n = remappr_config_encode_keymap(km, seed, sizeof(seed), seed_ver);
+	/* Encode straight into the store's scratch buffer rather than a dedicated
+	 * one that would sit idle in RAM for the life of the image after this
+	 * one-shot first boot. Nothing references the scratch on this path: no
+	 * stored config decoded (that is why we are here), the control transports
+	 * are not up yet, stage_write() streams the bytes to flash, and commit()
+	 * reloads the new active blob into it. A keymap that does not fit is simply
+	 * not seeded (encode returns ERR_BUDGET) — the board still types. */
+	uint8_t *seed = cfg_scratch;
+	int n = remappr_config_encode_keymap(km, seed, sizeof(cfg_scratch), seed_ver);
 
 	if (n <= 0) {
 		LOG_WRN("Built-in keymap encode failed (%d); store left empty", n);
+		seed_restore_scratch();
 		return;
 	}
 	/* The raw config-slot flash backend writes at the device block size (16-byte
@@ -648,12 +665,27 @@ void kb_seed_builtin_config(const struct remappr_keymap *km)
 	 * decode ignores trailing padding: every table is bounded by body_len. */
 	size_t padded = ((size_t)n + 15U) & ~(size_t)15U;
 
-	if (padded > sizeof(seed)) {
+	if (padded > sizeof(cfg_scratch)) {
 		LOG_WRN("Built-in keymap seed too large (%zu B); store left empty",
 			padded);
+		seed_restore_scratch();
 		return;
 	}
 	memset(&seed[n], 0, padded - (size_t)n);
+
+	/* Trial-decode the seed against the pools a boot load uses. A built-in
+	 * keymap they cannot hold (more composites/macros than the pools) would be
+	 * stored, fail to decode on every following boot, and be re-seeded each
+	 * time — a slot erase + write per boot. The engine runs the built-in keymap
+	 * here, so the pools are free to borrow. */
+	int drc = remappr_config_decode_keymap(seed, (size_t)n, &cfg_pools, &cfg_keymap);
+
+	if (drc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Built-in keymap does not fit the config pools (%d); not seeded",
+			drc);
+		seed_restore_scratch();
+		return;
+	}
 
 	/* commit() validates the staged slot and flips it active (§21). */
 	int rc = remappr_config_store_stage_begin(&cfg_store);
@@ -666,6 +698,7 @@ void kb_seed_builtin_config(const struct remappr_keymap *km)
 	}
 	if (rc != REMAPPR_STORE_OK) {
 		LOG_WRN("Built-in keymap seed to store failed (rc=%d)", rc);
+		seed_restore_scratch();
 		return;
 	}
 	LOG_INF("Seeded built-in keymap as config v%u (%d bytes)", seed_ver, n);

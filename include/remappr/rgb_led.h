@@ -39,8 +39,10 @@ extern "C" {
  */
 struct remappr_rgb_backend {
 	const char *name;
-	/** Bind the chosen device; return the LED count (>0) or a negative
-	 *  errno when absent/not ready (render math still runs, push skipped). */
+	/** Bind the chosen device; return the LED count (>0), -ENOTSUP when no
+	 *  device is declared at all (the service then stays state-only and
+	 *  never re-probes), or another negative errno while a declared device
+	 *  is not ready yet (re-probed with back-off). */
 	int (*probe)(void);
 	/** Push @p count rendered pixels to the device. @return 0 or -errno. */
 	int (*update)(const struct remappr_rgb *px, uint16_t count);
@@ -78,6 +80,11 @@ bool remappr_rgb_led_current(struct remappr_rgb_sync *out);
  * TBL_RGB). While a map is set the render loop paints per-key colors for the
  * active layer instead of the effect. @p km must outlive the call; pass NULL to
  * clear it and fall back to effect rendering.
+ *
+ * The render loop reads the map's contents on its own thread. This call does
+ * not return while a frame is still reading the PREVIOUS map, so to rewrite a
+ * map in place: set_keymap(NULL), rewrite, set_keymap(map). May block briefly;
+ * not callable from an ISR.
  */
 void remappr_rgb_led_set_keymap(const struct remappr_rgb_keymap *km);
 

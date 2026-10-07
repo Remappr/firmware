@@ -187,6 +187,76 @@ ZTEST(config_store, test_corrupt_active_falls_back)
 	zassert_equal(s2.active_version, 5);
 }
 
+/* Regression: a rejected COMMIT must leave the ACTIVE blob in scratch. commit()
+ * borrows scratch to validate the staged slot; on the invalid path it used to
+ * return with the rejected bytes still there, so remappr_config_store_active()
+ * (and anything holding a pointer into the live blob, e.g. the in-place
+ * autocorrect dictionary) saw the rejected config. */
+ZTEST(config_store, test_rejected_commit_keeps_active_bytes)
+{
+	static uint8_t before[SLOT_SZ];
+	const uint8_t *buf;
+	size_t len, before_len;
+	struct bb b;
+
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_active(&store, &buf, &before_len),
+		      REMAPPR_STORE_OK);
+	memcpy(before, buf, before_len);
+
+	/* A newer blob with a corrupted body: magic + length pass, CRC fails. */
+	build_blob(&b, 9);
+	b.buf[REMAPPR_BLOB_HEADER_LEN] ^= 0xFF;
+	zassert_equal(remappr_config_store_stage_begin(&store), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_stage_write(&store, b.buf, b.len),
+		      REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_commit(&store), REMAPPR_STORE_ERR_INVALID);
+
+	zassert_equal(store.active_version, 5, "active unchanged");
+	zassert_equal(remappr_config_store_active(&store, &buf, &len),
+		      REMAPPR_STORE_OK);
+	zassert_equal(len, before_len);
+	zassert_mem_equal(buf, before, len, "scratch must still hold the active blob");
+
+	/* Same for a staged slot whose header is garbage (only the header read). */
+	(void)remappr_config_store_rollback(&store);
+	memset(b.buf, 0x5A, REMAPPR_BLOB_HEADER_LEN);
+	zassert_equal(remappr_config_store_stage_begin(&store), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_stage_write(&store, b.buf, b.len),
+		      REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_commit(&store), REMAPPR_STORE_ERR_INVALID);
+	zassert_equal(remappr_config_store_active(&store, &buf, &len),
+		      REMAPPR_STORE_OK);
+	zassert_mem_equal(buf, before, len, "header must not be clobbered");
+}
+
+/* Boot selection where the winner is scanned FIRST and a later slot is corrupt:
+ * the failed load of the later slot clobbers scratch, so init must reload the
+ * winner (the reload is skipped only when the winner was the last good load). */
+ZTEST(config_store, test_init_reloads_winner_after_corrupt_later_slot)
+{
+	struct remappr_config_store s2;
+	const uint8_t *buf;
+	size_t len;
+
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	(void)push(5); /* slot 1 (first config lands there) */
+	(void)push(6); /* slot 0, active */
+	zassert_equal(remappr_config_store_active_index(&store), 0);
+
+	ram[1][REMAPPR_BLOB_HEADER_LEN] ^= 0xFF; /* slot 1 now fails its CRC */
+	memset(scratch, 0, sizeof(scratch));
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(s2.active_version, 6);
+	zassert_equal(remappr_config_store_active(&s2, &buf, &len), REMAPPR_STORE_OK);
+	zassert_mem_equal(buf, ram[0], len, "scratch must hold the winning slot");
+}
+
 ZTEST(config_store, test_wipe_clears_both_slots)
 {
 	wipe();

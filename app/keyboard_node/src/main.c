@@ -68,6 +68,13 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 
 #include <remappr/behavior.h>
+#include <remappr/capabilities.h> /* kb_caps_bits(): boot caps + control map */
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+#include <remappr/haptic_svc.h> /* self-apply sink for HAPTIC_PULSE / §7 floods */
+#endif
+#if defined(CONFIG_REMAPPR_OLED)
+#include <remappr/oled.h> /* self-apply sink for SET_DISPLAY / §7 floods */
+#endif
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h> /* run-loop active-layer follow + kb_rgb_boot_seed effect */
 #endif
@@ -109,9 +116,42 @@ struct remappr_boot_state kb_boot_state; /* shared: kb_control kb_diag_fill read
 /* Poll cadence so tap-hold / debounce deadlines fire without a new key. */
 #define KB_TICK_MS CONFIG_REMAPPR_KB_TICK_MS
 
+/* Free-running u32 µs: wraps every ~71.6 min (like the node-bus cluster clock),
+ * so every age/deadline derived from it is a modular difference, never `a > b`. */
 uint32_t now_us(void) /* shared: kb_control control_emit_input timestamps */
 {
 	return (uint32_t)k_uptime_get_32() * 1000U;
+}
+
+/* Hardware-capability bitmask from the compiled feature set — the one source
+ * for the boot path's caps (module gating) and the control plane's universal
+ * GET_PERSONALITY_MAP (RUCP §7.2), so the two cannot drift. */
+uint32_t kb_caps_bits(void)
+{
+	uint32_t bits = REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX;
+
+#if defined(CONFIG_REMAPPR_HID)
+	bits |= REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID;
+#endif
+#if defined(CONFIG_REMAPPR_BLE)
+	bits |= REMAPPR_CAP_BLE;
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	bits |= REMAPPR_CAP_RADIO_2G4;
+#endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	bits |= REMAPPR_CAP_RGB;
+#endif
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+	bits |= REMAPPR_CAP_HAPTIC;
+#endif
+#if defined(CONFIG_REMAPPR_OLED)
+	bits |= REMAPPR_CAP_DISPLAY;
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	bits |= REMAPPR_CAP_FLASH_STORAGE;
+#endif
+	return bits;
 }
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
@@ -120,6 +160,97 @@ uint32_t now_us(void) /* shared: kb_control control_emit_input timestamps */
  * shared UI input service directly. */
 #include <remappr/ui_input_svc.h>
 #endif
+
+/* Route one queued raw event into the engine and its additive sinks: a key
+ * position, a §4a encoder detent, or a follower's forwarded §F pointer edge. */
+static void kb_handle_event(const struct kb_event *kb_evt)
+{
+	/* §F pointer edge forwarded by a follower (node-bus RX marshals it here so
+	 * the pointer state has one owner, this thread). Checked before the encoder
+	 * range, which its reserved code sits in. */
+	if (kb_evt->code == REMAPPR_KB_POINTER_CODE) {
+		kb_pointer_action(KB_POINTER_EVT_OP(kb_evt->value),
+				  KB_POINTER_EVT_CODE(kb_evt->value),
+				  KB_POINTER_EVT_PRESSED(kb_evt->value), 0U);
+		return;
+	}
+
+	/* §4a encoder detent: its own code space, resolved against the keymap's
+	 * encoder table rather than a key position. */
+	if (kb_evt->code >= REMAPPR_KB_ENCODER_BASE) {
+		uint8_t idx = (uint8_t)(kb_evt->code - REMAPPR_KB_ENCODER_BASE);
+
+		/* The binding is chosen by the active layer NOW, so let the engine
+		 * settle every key queued ahead of this detent first (a held layer
+		 * key earlier in the same burst must already be in effect). */
+		remappr_engine_pump(&engine, now_us());
+		remappr_engine_encoder(&engine, idx,
+				       (enum remappr_encoder_dir)kb_evt->value);
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* Mode A: a follower ALSO forwards the raw detent upstream — the
+		 * coordinator fires the whole-cluster encoder table. Direction rides
+		 * the pressed bit (1 = CW), the only two senses a detent has; the
+		 * encoder SWITCH is an ordinary key and travels the position path.
+		 * A detent the bus refuses (link not READY) is dropped: it carries
+		 * no held state, so nothing is left stuck. */
+		if (remappr_node_bus_position_mode_active()) {
+			struct remappr_input_event eev = {
+				.kind = REMAPPR_INPUT_ENCODER,
+				.pressed = kb_evt->value == REMAPPR_ENCODER_DIR_CW,
+				.input_id = idx,
+			};
+
+			(void)remappr_node_bus_submit_input(&eev);
+		}
+#endif
+		return;
+	}
+
+	int pos = code_to_position(kb_evt->code);
+
+	if (pos < 0) {
+		LOG_DBG("Unmapped input code %u", kb_evt->code);
+		return;
+	}
+
+	struct remappr_key_event ev = {
+		.position = (uint16_t)pos,
+		.pressed = kb_evt->value != 0,
+		/* A forwarded mode-A event carries the follower's unwrapped root-clock
+		 * capture time (§N4c); a local event has 0 → use the local arrival
+		 * time. */
+		.time_us = kb_evt->time_us != 0U ? kb_evt->time_us : now_us(),
+	};
+	(void)remappr_engine_post(&engine, &ev);
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A: a follower on a negotiated position link ALSO forwards the
+	 * RAW position upstream — the coordinator resolves the whole-cluster keymap.
+	 * Additive: the engine_post above keeps this node ready to fall back to its
+	 * own keymap on parent-loss (§5.2). No-op for a coordinator / mode-B link. */
+	if (remappr_node_bus_position_mode_active()) {
+		kb_node_bus_forward_position((uint16_t)pos, kb_evt->value != 0);
+	}
+#endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	/* §F additive overlay: also feed the raw edge to the semantic action
+	 * bindings. Fires ALONGSIDE the engine (spec row 17 "ln additive path") — a
+	 * position with a §F binding emits its pointer/consumer/system action on
+	 * top of any keymap behavior; unbound positions no-op. */
+	bool bound = remappr_personality_adapter_key((uint16_t)pos, kb_evt->value != 0);
+#if defined(BENCH_INPUTS)
+	if (bound) {
+		LOG_INF("§F binding fired @pos %d (%s)", pos,
+			kb_evt->value ? "press" : "release");
+	}
+#else
+	(void)bound;
+#endif
+#endif
+#if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
+	/* Mirror the physical press to the app's live view. */
+	control_emit_input((uint16_t)pos, kb_evt->value != 0);
+#endif
+}
 
 /* The settled-event loop: pull queued key events into the engine, fire due
  * deadlines, follow the active layer for per-key RGB, and service control +
@@ -130,93 +261,27 @@ static void kb_run_loop(void)
 		struct kb_event kb_evt;
 		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
 
-		if (ret == 0) {
-			/* §4a encoder detent: its own code space, resolved against the
-			 * keymap's encoder table rather than a key position. */
-			if (kb_evt.code >= REMAPPR_KB_ENCODER_BASE) {
-				uint8_t idx = (uint8_t)(kb_evt.code -
-							REMAPPR_KB_ENCODER_BASE);
-
-				remappr_engine_encoder(&engine, idx,
-						       (enum remappr_encoder_dir)kb_evt.value);
-#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-				/* Mode A: a follower ALSO forwards the raw detent upstream
-				 * — the coordinator fires the whole-cluster encoder table.
-				 * Direction rides the pressed bit (1 = CW), the only two
-				 * senses a detent has; the encoder SWITCH is an ordinary key
-				 * and travels the position path. */
-				if (remappr_node_bus_position_mode_active()) {
-					struct remappr_input_event eev = {
-						.kind = REMAPPR_INPUT_ENCODER,
-						.pressed = kb_evt.value ==
-							   REMAPPR_ENCODER_DIR_CW,
-						.input_id = idx,
-					};
-
-					(void)remappr_node_bus_submit_input(&eev);
-				}
-#endif
-				continue;
+		/* Drain every event already queued before pumping: a chord settling in
+		 * one scan pass (or a forwarded cluster burst) arrives together, and
+		 * taking one per iteration let the producers overrun kb_msgq. The engine
+		 * replays them in timestamp order. Bounded by the engine's own input
+		 * ring so a long burst still pumps between batches. */
+		for (uint32_t i = 1U; ret == 0; i++) {
+			kb_handle_event(&kb_evt);
+			if (i >= REMAPPR_BEHAVIOR_EVENT_QUEUE) {
+				break;
 			}
-
-			int pos = code_to_position(kb_evt.code);
-
-			if (pos < 0) {
-				LOG_DBG("Unmapped input code %u", kb_evt.code);
-			} else {
-				struct remappr_key_event ev = {
-					.position = (uint16_t)pos,
-					.pressed = kb_evt.value != 0,
-					/* A forwarded mode-A event carries the follower's
-					 * unwrapped root-clock capture time (§N4c); a local
-					 * event has 0 → use the local arrival time. */
-					.time_us = kb_evt.time_us != 0U
-							   ? kb_evt.time_us
-							   : now_us(),
-				};
-				(void)remappr_engine_post(&engine, &ev);
-#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-				/* §N4c mode-A: a follower on a negotiated position link
-				 * ALSO forwards the RAW position upstream — the coordinator
-				 * resolves the whole-cluster keymap. Additive: the engine_post
-				 * above keeps this node ready to fall back to its own keymap on
-				 * parent-loss (§5.2). No-op for a coordinator / mode-B link. */
-				if (remappr_node_bus_position_mode_active()) {
-					struct remappr_input_event pev = {
-						.kind = REMAPPR_INPUT_KEY,
-						.pressed = kb_evt.value != 0,
-						.input_id = (uint16_t)pos,
-					};
-
-					(void)remappr_node_bus_submit_input(&pev);
-				}
-#endif
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-				/* §F additive overlay: also feed the raw edge to the
-				 * semantic action bindings. Fires ALONGSIDE the engine
-				 * (spec row 17 "ln additive path") — a position with a
-				 * §F binding emits its pointer/consumer/system action on
-				 * top of any keymap behavior; unbound positions no-op. */
-				bool bound = remappr_personality_adapter_key(
-					(uint16_t)pos, kb_evt.value != 0);
-#if defined(BENCH_INPUTS)
-				if (bound) {
-					LOG_INF("§F binding fired @pos %d (%s)", pos,
-						kb_evt.value ? "press" : "release");
-				}
-#else
-				(void)bound;
-#endif
-#endif
-#if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
-				/* Mirror the physical press to the app's live view. */
-				control_emit_input((uint16_t)pos, kb_evt.value != 0);
-#endif
-			}
+			ret = k_msgq_get(&kb_msgq, &kb_evt, K_NO_WAIT);
 		}
 
-		/* Drain the queue and fire any due deadlines. */
+		/* Drain the engine queue and fire any due deadlines. */
 		remappr_engine_pump(&engine, now_us());
+
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+		/* Follower: re-send forward edges the bus refused while the upstream
+		 * link was (re)joining. No-op when nothing is pending. */
+		kb_node_bus_forward_retry();
+#endif
 
 		/* §F pointer: a held mouse-move / scroll key produces motion per tick,
 		 * not per press. No-op while nothing pointer-ish is held. */
@@ -275,8 +340,11 @@ static void kb_run_loop(void)
 			if (al != hs_last_layer) {
 				hs_last_layer = al;
 				/* Single top layer as a mask; multi-layer stacking is a
-				 * later refinement (no engine layer-mask accessor yet). */
-				(void)remappr_hid_state_publish_layers(1u << al);
+				 * later refinement (no engine layer-mask accessor yet). A
+				 * pushed keymap may have more layers than the 32-bit mask
+				 * can name: those publish as no bit rather than as UB. */
+				(void)remappr_hid_state_publish_layers(
+					(al < 32U) ? (1u << al) : 0U);
 			}
 		}
 #endif
@@ -308,7 +376,8 @@ static void kb_run_loop(void)
 			static uint32_t bas_next_ms;
 			uint32_t ms = k_uptime_get_32();
 
-			if (ms >= bas_next_ms) {
+			/* Wrap-safe (uptime ms wraps at ~49.7 days). */
+			if ((int32_t)(ms - bas_next_ms) >= 0) {
 				struct remappr_battery_reading br;
 
 				bas_next_ms = ms + (uint32_t)
@@ -328,7 +397,7 @@ static void kb_run_loop(void)
 			static uint32_t prof_next_ms;
 			uint32_t ms = k_uptime_get_32();
 
-			if (ms >= prof_next_ms) {
+			if ((int32_t)(ms - prof_next_ms) >= 0) {
 				struct remappr_engine_profile p =
 					remappr_engine_get_profile(&engine);
 
@@ -373,7 +442,9 @@ static void kb_hid_state_changed(void *user)
 /* Bring up the control plane + output transports in the order the shared usbd
  * device requires: the control vendor-HID interface must register BEFORE
  * remappr_hid_init() enables the device. BLE/radio are non-fatal (the wired USB
- * path still types). Shared by both entry points. */
+ * path still types). The node bus comes up last here — before the RGB boot seed,
+ * whose effect is flooded over it — together with the §7 services whose verbs
+ * the control plane drives. Shared by both entry points. */
 static int kb_start_transports(void)
 {
 #if defined(REMAPPR_HAVE_CONTROL)
@@ -427,6 +498,23 @@ static int kb_start_transports(void)
 	remappr_hid_state_set_cb(kb_hid_state_changed, NULL);
 #endif
 
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	/* P7 universal node: bring the node-bus link up and arm the role's HID
+	 * forwarding (follower forwards upstream; master merges followers in). Here,
+	 * not in one boot path, so the legacy entry point gets a bus too. */
+	(void)kb_node_bus_start();
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+	/* Register the HAPTIC_TRIGGER self-apply sink: HAPTIC_PULSE (and any §7
+	 * flood) is otherwise sent to the cluster but never felt on this node. A
+	 * board with no `remappr,haptic` actuator runs envelope-only. */
+	(void)remappr_haptic_init();
+#endif
+#if defined(CONFIG_REMAPPR_OLED)
+	/* Same for DISPLAY_DATA; state-only without a chosen zephyr,display. */
+	(void)remappr_oled_init();
+#endif
+#endif
+
 	return 0;
 }
 
@@ -445,8 +533,10 @@ static void kb_rgb_boot_seed(void)
 
 	/* Seed a default effect so the strip is visibly alive on boot even with
 	 * no pushed config. A per-key map (when present) takes render priority,
-	 * so this only shows on a fresh / config-less node. */
-	{
+	 * so this only shows on a fresh / config-less node. Skipped when a state is
+	 * already latched (a cluster RGB_SYNC that arrived once the node bus came
+	 * up), which must not be overridden and re-flooded by this default. */
+	if (!remappr_rgb_led_current(NULL)) {
 		const struct remappr_rgb_sync boot_fx = {
 			.effect = REMAPPR_RGB_RAINBOW,
 			.hue = 0U,
@@ -486,7 +576,6 @@ static void kb_input_start(void)
  */
 
 #include <remappr/boot.h>
-#include <remappr/capabilities.h>
 
 static int kb_boot_hal(void)
 {
@@ -505,28 +594,14 @@ static int kb_boot_hal(void)
 	return 0;
 }
 
-/* Capabilities derived from the compiled feature set, until a board declares a
- * remappr,capabilities devicetree node (CONFIG_REMAPPR_CAPABILITIES_DT). */
+/* Capabilities derived from the compiled feature set (kb_caps_bits(), shared
+ * with the control plane), until a board declares a remappr,capabilities
+ * devicetree node (CONFIG_REMAPPR_CAPABILITIES_DT). */
 static const struct remappr_capabilities *kb_boot_caps(void)
 {
 	static struct remappr_capabilities caps;
 
-	caps.bits = REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX;
-#if defined(CONFIG_REMAPPR_HID)
-	caps.bits |= REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID;
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-	caps.bits |= REMAPPR_CAP_BLE;
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	caps.bits |= REMAPPR_CAP_RADIO_2G4;
-#endif
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	caps.bits |= REMAPPR_CAP_RGB;
-#endif
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-	caps.bits |= REMAPPR_CAP_FLASH_STORAGE;
-#endif
+	caps.bits = kb_caps_bits();
 	return &caps;
 }
 
@@ -566,11 +641,6 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 #endif
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	kb_input_start();
-#endif
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* P7 universal node: bring the node-bus link up and arm the role's HID
-	 * forwarding (follower forwards upstream; master merges followers in). */
-	(void)kb_node_bus_start();
 #endif
 	return 0;
 }

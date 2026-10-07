@@ -86,9 +86,9 @@ static void apply_event(struct remappr_mouse_acc *acc,
 /* Raw pointer event handed from the input callback to the report thread. The
  * sync flag marks an input report boundary — the cue to coalesce and submit. */
 struct mouse_evt {
-	uint8_t  type;
+	int32_t  value; /* widest first: 8 bytes per queued sample, not 12 */
 	uint16_t code;
-	int32_t  value;
+	uint8_t  type;
 	uint8_t  sync;
 };
 
@@ -108,8 +108,16 @@ static void input_cb(struct input_event *evt, void *user_data)
 		.value = evt->value,
 		.sync = evt->sync,
 	};
+	/* A dropped motion sample is merely lost, but a dropped button RELEASE is
+	 * a button stuck down on the host: a release that finds the queue full
+	 * waits (bounded) for the report thread to drain it, unless reported from
+	 * an ISR, which cannot block. */
+	k_timeout_t wait = K_NO_WAIT;
 
-	if (k_msgq_put(&mouse_msgq, &me, K_NO_WAIT) != 0) {
+	if (evt->type == INPUT_EV_KEY && evt->value == 0 && !k_is_in_isr()) {
+		wait = K_MSEC(CONFIG_REMAPPR_MOUSE_RELEASE_WAIT_MS);
+	}
+	if (k_msgq_put(&mouse_msgq, &me, wait) != 0) {
 		LOG_WRN("Input queue full, dropping event");
 	}
 }
