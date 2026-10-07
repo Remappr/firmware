@@ -47,6 +47,13 @@
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #include <remappr/boot.h>
 #endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#include <remappr/personality_adapter.h> /* COMMIT-failure: drop the old §F bindings */
+#endif
+#if defined(CONFIG_REMAPPR_BATTERY)
+#include <remappr/battery.h> /* GET_DIAGNOSTICS v2 battery_soc */
+#endif
+#include <remappr/keymap_parse.h> /* struct remappr_key_geom for GET_KEY_LAYOUT */
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
@@ -177,6 +184,36 @@ static const struct remappr_control_auth_hooks kb_auth_hooks = {
 };
 #endif
 
+/* A committed blob passed the store's validation but not the keymap decode. The
+ * decode fills cfg_pools IN PLACE and can stop partway (a later table over its
+ * cap, a bad reference), so the pools the engine is running are now a mix of the
+ * old and the rejected config, and the commit already replaced the blob the
+ * autocorrect dictionary points into. Move the engine onto the built-in
+ * (devicetree) keymap — what the next boot runs anyway, since the same blob will
+ * not decode there either — and drop every table bound from the old blob.
+ * (Decoding into a second pool set first would avoid the swap, at the cost of
+ * doubling the ~17 KB of decode pools.) */
+static void control_activate_fallback(struct remappr_engine *e)
+{
+	const struct remappr_keymap *km = kb_builtin_keymap();
+
+	LOG_ERR("Committed config failed to decode; running the built-in keymap");
+	remappr_engine_set_keymap(e, km);
+	kb_apply_matrix_debounce(km); /* built-in carries no override: DT defaults */
+	kb_apply_matrix_poll(km);
+#if defined(CONFIG_REMAPPR_AUTOCORRECT)
+	remappr_engine_set_autocorrect_dict(e, NULL, 0U);
+	remappr_engine_set_autocorrect(e, false);
+#endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	remappr_personality_adapter_set_action_bindings(NULL, 0);
+#endif
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	remappr_rgb_led_set_keymap(NULL);
+#endif
+	kb_base_layer_restore(e);
+}
+
 /* COMMIT activation (§19): decode the freshly committed blob and hand the new
  * keymap to the engine. Runs in the main loop (where dispatch happens), so
  * remappr_engine_set_keymap()'s single-thread contract holds. */
@@ -186,9 +223,14 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 
 	if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) !=
 	    REMAPPR_CONFIG_OK) {
+		control_activate_fallback(e);
 		return -1;
 	}
 	remappr_engine_set_keymap(e, &cfg_keymap);
+	/* The keymap swap resets the engine's base layer; re-apply a persisted
+	 * &setbasesaved choice exactly as boot does (the engine refuses a layer
+	 * the new keymap no longer has). */
+	kb_base_layer_restore(e);
 	kb_apply_matrix_debounce(&cfg_keymap);
 	kb_apply_matrix_poll(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_RGB_LED)
@@ -291,8 +333,8 @@ static const struct remappr_control_unicode_ops control_unicode_ops = {
 };
 
 /* Keymap/layout ops (§5.3): expose the board's devicetree keymap so the app can
- * fetch GET_KEY_LAYOUT and render the physical board. The data is the file-static
- * keymap[] generated from the remappr,keymap DT node (position == array index),
+ * fetch GET_KEY_LAYOUT and render the physical board. The geometry is the table
+ * layout_build() resolved from the remappr,keymap DT node (position == index),
  * so @p user is unused. Runs on the main loop thread where dispatch happens. */
 static uint16_t control_keymap_count(void *user)
 {
@@ -313,14 +355,16 @@ static int control_keymap_get(void *user, uint16_t idx,
 	 * the engine cell grid built at boot (eng_cells[0..positions) is layer 0);
 	 * 0 when the layer-0 action carries no tap usage (a layer / composite key).
 	 * Geometry was filled by layout_build() from the `placement` array. */
+	const struct remappr_key_geom *g = kb_key_geom(idx);
+
 	out->keycode = eng_cells[idx].tap;
-	out->x = keymap[idx].x;
-	out->y = keymap[idx].y;
-	out->w = keymap[idx].w;
-	out->h = keymap[idx].h;
-	out->rotation = keymap[idx].rotation;
-	out->rotx = keymap[idx].rotx;
-	out->roty = keymap[idx].roty;
+	out->x = g->x;
+	out->y = g->y;
+	out->w = g->w;
+	out->h = g->h;
+	out->rotation = g->rotation;
+	out->rotx = g->rotx;
+	out->roty = g->roty;
 	return 0;
 }
 
@@ -355,6 +399,21 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 		.watch_thread = k_current_get(),
 	};
 
+	/* Per-pool headroom, for the config the engine is actually running: after a
+	 * COMMIT-decode fallback the engine is on the built-in keymap and cfg_pools
+	 * hold a half-decoded blob, so report nothing rather than that. */
+	if (engine.km == &cfg_keymap) {
+		src.keymap = &cfg_keymap;
+		src.pools = &cfg_pools;
+	}
+#if defined(CONFIG_REMAPPR_BATTERY)
+	struct remappr_battery_reading br;
+
+	if (remappr_battery_read(&br) == 0) {
+		src.battery_soc = &br.soc_percent;
+	}
+#endif
+
 #if defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 	src.boot = &kb_boot_state;
 #endif
@@ -362,8 +421,7 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 	src.safe = remappr_safe_mode_retained_backend();
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	/* §20 v2 link state: a wireless node reports up/down from the radio link.
-	 * (battery_soc stays unset until the node battery poller lands — bench.) */
+	/* §20 v2 link state: a wireless node reports up/down from the radio link. */
 	uint8_t link = remappr_radio_ready() ? (uint8_t)REMAPPR_DIAG_LINK_UP
 					     : (uint8_t)REMAPPR_DIAG_LINK_DOWN;
 	src.link_state = &link;
@@ -385,42 +443,6 @@ static int kb_control_unpair(void *user)
 	return remappr_radio_unpair();
 }
 #endif
-
-/* Wire the control dispatch core to every compiled transport. cfg_store is
- * already initialized by load_stored_config(); the USB interface must be
- * registered before remappr_hid_init() enables the shared usbd device (the BLE
- * GATT service is static, so it needs no setup here). */
-/* Hardware-capability bitmask from the compiled feature set, for the universal
- * GET_PERSONALITY_MAP (RUCP §7.2). Mirrors the boot path's kb_boot_caps() bit
- * logic but lives in the control block so it is available regardless of
- * CONFIG_REMAPPR_BOOT_SEQUENCE (kb_boot_caps is compiled only under that option). */
-static uint32_t kb_caps_bits(void)
-{
-	uint32_t bits = REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX;
-
-#if defined(CONFIG_REMAPPR_HID)
-	bits |= REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID;
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-	bits |= REMAPPR_CAP_BLE;
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	bits |= REMAPPR_CAP_RADIO_2G4;
-#endif
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	bits |= REMAPPR_CAP_RGB;
-#endif
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-	bits |= REMAPPR_CAP_HAPTIC;
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-	bits |= REMAPPR_CAP_DISPLAY;
-#endif
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-	bits |= REMAPPR_CAP_FLASH_STORAGE;
-#endif
-	return bits;
-}
 
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
 /* HAPTIC_PULSE (§18): fire the decoded trigger cluster-wide — §7 flood +
@@ -535,10 +557,15 @@ static int kb_cluster_diag_fill(void *user,
 	return 0;
 }
 
-/* Role-transition observer (§N4b-3): push a RUCP UCH(EVENT) role event to any host
- * subscribed via SUBSCRIBE_EVENTS. Runs on the node_bus thread; lossy fire-and-
- * forget, like the live-input telemetry. Dormant until a runtime role change fires
- * (config-blob role is boot-only; live flips arrive with the §6 election, N5). */
+/* Set by the role observer (node_bus thread), consumed by control_poll() on the
+ * dispatch thread, which owns the control core (event sequence, subscriptions)
+ * and the transports' TX — so the event is encoded where they are. */
+static atomic_t kb_role_event_pending;
+
+/* Role-transition observer (§N4b-3). Runs on the node_bus thread: resets the
+ * forwarding caches here (both are thread-safe) and latches the host EVENT for
+ * control_poll(). Dormant until a runtime role change fires (config-blob role is
+ * boot-only; live flips arrive with the §6 election, N5). */
 static void kb_role_event_cb(uint8_t role, void *user)
 {
 	ARG_UNUSED(role);
@@ -549,7 +576,13 @@ static void kb_role_event_cb(uint8_t role, void *user)
 	 * new role starts from a clean report. No-ops on a boot-only role. */
 	kb_node_bus_reset_forward();
 	kb_coordinator_reset_remote();
+	atomic_set(&kb_role_event_pending, 1);
+}
 
+/* Push a RUCP UCH(EVENT) role event to any host subscribed via SUBSCRIBE_EVENTS;
+ * lossy fire-and-forget, like the live-input telemetry. Dispatch thread only. */
+static void kb_role_event_emit(void)
+{
 	uint8_t payload[REMAPPR_CONTROL_EVENT_ROLE_LEN] = {
 		remappr_node_bus_is_main() ? 1U : 0U, /* role */
 		0U,                                   /* flags reserved */
@@ -574,6 +607,10 @@ static void kb_role_event_cb(uint8_t role, void *user)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
+/* Wire the control dispatch core to every compiled transport. cfg_store is
+ * already initialized by load_stored_config(); the USB interface must be
+ * registered before remappr_hid_init() enables the shared usbd device (the BLE
+ * GATT service is static, so it needs no setup here). */
 void control_setup(void)
 {
 	/* Non-const so the universal GET_PERSONALITY_MAP (RUCP §7.2) can report this
@@ -674,9 +711,9 @@ void control_wire_profiles(void)
  * @p relayed is true ONLY for the radio relay leg (CTRL_OWNER_RADIO), letting a
  * plaintext outer-UCH target_node != 0 through; the caller sets it explicitly
  * per transport (see below). */
-static void control_dispatch_one(const uint8_t *req, int n,
-				 int (*send)(const uint8_t *, size_t),
-				 const void *owner_token, bool relayed)
+static void control_dispatch_frame(const uint8_t *req, int n,
+				   int (*send)(const uint8_t *, size_t),
+				   const void *owner_token, bool relayed)
 {
 	uint8_t resp[CONTROL_DISPATCH_CAP];
 	size_t rlen;
@@ -792,6 +829,25 @@ static void control_dispatch_one(const uint8_t *req, int n,
 	}
 }
 
+static void control_dispatch_one(const uint8_t *req, int n,
+				 int (*send)(const uint8_t *, size_t),
+				 const void *owner_token, bool relayed)
+{
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	/* §N5a: a request may erase/write a config slot (WRITE_CONFIG_BEGIN/CHUNK,
+	 * COMMIT + activation) and stall this node for a while. Raise the BUSY
+	 * heartbeat flag across the dispatch so a watcher extends its departure
+	 * grace instead of failing over. Sealed frames cannot be classified before
+	 * they are opened, so every dispatch is bracketed: the flag is a lock-free
+	 * store, and a read sampled as BUSY only lengthens a grace window. */
+	(void)remappr_node_bus_set_busy(true);
+#endif
+	control_dispatch_frame(req, n, send, owner_token, relayed);
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	(void)remappr_node_bus_set_busy(false);
+#endif
+}
+
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 /* Send a control reply back to the app via the dongle (RUCP §6 reply leg). */
 static int radio_send_control_reply(const uint8_t *resp, size_t len)
@@ -805,6 +861,12 @@ void control_poll(void)
 {
 	uint8_t req[CONTROL_FRAME_CAP];
 	int n;
+
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	if (atomic_cas(&kb_role_event_pending, 1, 0)) {
+		kb_role_event_emit();
+	}
+#endif
 
 #if defined(CONFIG_REMAPPR_BLE_CONTROL) && defined(CONFIG_REMAPPR_CONTROL_AUTH)
 	/* The BLE control owner dropped (see ble_control.c): reset the session it

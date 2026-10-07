@@ -69,7 +69,29 @@ config REMAPPR_RGB_LED_FRAME_MS
 	range 5 1000
 	help
 	  Interval of the periodic render loop. 33 ms is ~30 fps; lower it for
-	  smoother motion at the cost of CPU/bus-idle wakeups.
+	  smoother motion at the cost of CPU/bus-idle wakeups. A frame that does
+	  not change with time (per-key map, solid, gradient, off) is pushed to
+	  the device only when its state changes.
+
+config REMAPPR_RGB_LED_STATIC_REFRESH_MS
+	int "Re-push interval for an unchanged static frame (ms)"
+	default 1000
+	range 0 60000
+	help
+	  A frame that does not change with time is pushed once per state change;
+	  it is also re-pushed at this interval so LEDs that lost power (a
+	  switched ext-power rail) or a glitched strip recover without waiting
+	  for the next change. 0 = never re-push an unchanged static frame.
+
+config REMAPPR_RGB_LED_REPROBE_MAX_MS
+	int "Longest re-probe interval for a not-yet-ready LED device (ms)"
+	default 1000
+	range 5 60000
+	help
+	  A declared LED device that is not ready at init is re-probed, starting
+	  at the render period and doubling up to this bound, so a device that
+	  never comes up does not cost a wakeup every frame. A board that
+	  declares no LED device at all is never polled.
 
 module = REMAPPR_RGB_LED
 module-str = Remappr RGB LED

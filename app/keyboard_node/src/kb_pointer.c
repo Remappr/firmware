@@ -34,10 +34,10 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-/* Motion applied per run-loop tick while a move/scroll key is held — the BASE
- * rate, before the §15 acceleration curve. A binding may override it (the
- * action's magnitude); 0 means "use this". Deliberately modest — the tick is
- * KB_TICK_MS, so this is a rate, not a jump. */
+/* Motion applied per tick (CONFIG_REMAPPR_KB_TICK_MS) while a move/scroll key is
+ * held — the BASE rate, before the §15 acceleration curve. A binding may
+ * override it (the action's magnitude); 0 means "use this". Deliberately modest
+ * — one step per tick period, so this is a rate, not a jump. */
 #define KB_PTR_MOVE_STEP   8
 #define KB_PTR_SCROLL_STEP 1
 /* Scroll is far coarser than motion: only every Nth tick emits a wheel click. */
@@ -49,6 +49,11 @@ static uint8_t kb_ptr_move_held;
 static uint8_t kb_ptr_scroll_held;
 static uint16_t kb_ptr_move_rate = KB_PTR_MOVE_STEP;
 static uint8_t kb_ptr_scroll_div;
+/* Uptime of the last motion step. The run loop calls kb_pointer_tick() on every
+ * iteration — after each queued event as well as on the tick timeout — so the
+ * step is gated on elapsed time; otherwise held motion (and the ticks-held
+ * acceleration input) would speed up whenever other keys are typed. */
+static uint32_t kb_ptr_last_step_ms;
 /* Consecutive ticks the current motion has been held — the "input speed" the
  * §15 acceleration curve is looked up by (see kb_ptr_accel_mult). Reset the
  * moment nothing is held, so each new flick starts from the bottom of the ramp. */
@@ -77,9 +82,10 @@ static uint16_t kb_ptr_accel_mult(void)
 	return mult;
 }
 
-/* Owned by the run-loop thread: kb_pointer_action runs from the engine callback
- * and the node-bus RX marshals through kb_msgq, so both reach here on that one
- * thread — no lock. */
+/* Owned by the run-loop thread: kb_pointer_action runs from the engine / §F
+ * adapter callbacks, and a follower's forwarded edge is marshalled through
+ * kb_msgq (REMAPPR_KB_POINTER_CODE) by the node-bus RX path, so every caller
+ * reaches here on that one thread — no lock. */
 static struct remappr_mouse_acc kb_ptr_acc;
 
 static void kb_ptr_dir_delta(uint8_t dirs, int32_t rate, int32_t *dx, int32_t *dy)
@@ -120,8 +126,11 @@ void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitud
 		break;
 	case REMAPPR_MOUSE_MOVE:
 		WRITE_BIT(kb_ptr_move_held, code, pressed);
-		if (magnitude != 0U) {
-			kb_ptr_move_rate = magnitude;
+		if (pressed) {
+			/* The latest press sets the rate; a binding without a
+			 * magnitude (and every forwarded edge, which carries none)
+			 * is the built-in default, not whatever ran before it. */
+			kb_ptr_move_rate = (magnitude != 0U) ? magnitude : KB_PTR_MOVE_STEP;
 		}
 		break;
 	case REMAPPR_MOUSE_SCROLL:
@@ -138,12 +147,20 @@ void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitud
 void kb_pointer_tick(void)
 {
 	int32_t dx, dy;
+	uint32_t now_ms = k_uptime_get_32();
 
 	if (kb_ptr_move_held == 0U && kb_ptr_scroll_held == 0U) {
 		kb_ptr_scroll_div = 0U;
 		kb_ptr_held_ticks = 0U;
 		return;
 	}
+	/* One step per tick period (the first one right away: a stale stamp from
+	 * the previous hold has long elapsed). */
+	if (kb_ptr_held_ticks != 0U &&
+	    (uint32_t)(now_ms - kb_ptr_last_step_ms) < CONFIG_REMAPPR_KB_TICK_MS) {
+		return;
+	}
+	kb_ptr_last_step_ms = now_ms;
 	if (kb_ptr_held_ticks < UINT16_MAX) {
 		kb_ptr_held_ticks++;
 	}
@@ -167,15 +184,6 @@ void kb_pointer_tick(void)
 			remappr_mouse_wheel(&kb_ptr_acc, -dy, dx);
 		}
 	}
-	kb_ptr_flush();
-}
-
-void kb_pointer_release_all(void)
-{
-	kb_ptr_move_held = 0U;
-	kb_ptr_scroll_held = 0U;
-	kb_ptr_scroll_div = 0U;
-	remappr_mouse_set_buttons(&kb_ptr_acc, 0U);
 	kb_ptr_flush();
 }
 

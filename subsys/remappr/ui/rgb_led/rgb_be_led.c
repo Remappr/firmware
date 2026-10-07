@@ -37,9 +37,9 @@ static int be_probe(void)
 		ctlr = NULL;
 		return -ENODEV;
 	}
-	return (LEDCTLR_COUNT > 0) ? (int)LEDCTLR_COUNT : -ENODEV;
+	return (LEDCTLR_COUNT > 0) ? (int)LEDCTLR_COUNT : -ENOTSUP;
 #else
-	return -ENODEV;
+	return -ENOTSUP; /* no controller declared: never retry */
 #endif
 }
 

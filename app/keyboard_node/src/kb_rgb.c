@@ -35,6 +35,11 @@ uint8_t                           rgb_last_layer;
 
 void rgb_apply_blob(const uint8_t *blob, size_t len)
 {
+	/* The decode rewrites rgb_colors/rgb_map IN PLACE while the LED render
+	 * work reads them on its own thread. Unpublish first — set_keymap(NULL)
+	 * returns only once no frame is still reading the old map — then decode,
+	 * then publish the result. */
+	remappr_rgb_led_set_keymap(NULL);
 	if (remappr_config_decode_rgb(blob, len, rgb_colors,
 				      ARRAY_SIZE(rgb_colors), &rgb_map) ==
 		    REMAPPR_CONFIG_OK &&
@@ -42,10 +47,8 @@ void rgb_apply_blob(const uint8_t *blob, size_t len)
 		remappr_rgb_led_set_keymap(&rgb_map);
 		LOG_INF("Per-key RGB map active (%u layers x %u keys)",
 			rgb_map.num_layers, rgb_map.num_positions);
-	} else {
-		/* No per-key table (or decode failed): fall back to effects. */
-		remappr_rgb_led_set_keymap(NULL);
 	}
+	/* else: no per-key table (or decode failed) — stay on effects. */
 }
 
 /* Apply whatever per-key map the currently-active stored blob carries. */
@@ -53,6 +56,15 @@ void rgb_apply_from_store(void)
 {
 	const uint8_t *buf;
 	size_t len;
+
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	if (kb_safe_mode) {
+		/* Recovery: the store's active blob is the suspect config, so none of
+		 * its tables run — effects only. */
+		remappr_rgb_led_set_keymap(NULL);
+		return;
+	}
+#endif
 
 	if (remappr_config_store_active(&cfg_store, &buf, &len) ==
 	    REMAPPR_STORE_OK) {

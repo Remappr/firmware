@@ -131,9 +131,11 @@ enum remappr_ui_ev_type {
  * output element type of remappr_ui_encoder_expand().
  */
 struct remappr_ui_raw {
-	uint8_t  type;  /**< enum remappr_ui_ev_type */
-	uint16_t code;  /**< INPUT_REL_x / INPUT_BTN_x / INPUT_KEY_x / INPUT_ABS_x */
+	/* Widest first: 8 bytes, not 12, per queued sample (host-only struct,
+	 * never serialized, initialized by field name everywhere). */
 	int32_t  value; /**< rel delta, abs raw sample, or key value (0/1)        */
+	uint16_t code;  /**< INPUT_REL_x / INPUT_BTN_x / INPUT_KEY_x / INPUT_ABS_x */
+	uint8_t  type;  /**< enum remappr_ui_ev_type */
 	bool     sync;  /**< raw report-boundary flag (coalesce cue), preserved   */
 };
 
