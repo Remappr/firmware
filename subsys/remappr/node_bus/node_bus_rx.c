@@ -520,12 +520,15 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				LOG_DBG("%s: timesync sample gated (delay %d us)",
 					p->name, sample.delay_us);
 			}
-			if (p->child >= NB_CHILD_ASSIGNED) {
-				p->child = NB_CHILD_READY;
-				p->ready = true;
+			if (p->child == NB_CHILD_ASSIGNED) {
+				/* Logged once per join, not on every 1 s resync. */
 				LOG_INF("%s: child READY (offset %d us, root %d us)",
 					p->name, p->ts.offset_to_parent,
 					p->ts.root_offset);
+			}
+			if (p->child >= NB_CHILD_ASSIGNED) {
+				p->child = NB_CHILD_READY;
+				p->ready = true;
 			}
 			return;
 		}
