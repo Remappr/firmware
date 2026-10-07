@@ -86,6 +86,8 @@ struct remappr_timesync {
 	int32_t delay_to_parent;   /* last one-way delay */
 	int32_t best_delay;        /* smallest delay observed (jitter floor) */
 	int32_t root_offset;       /* root - child (add to local to reach root) */
+	uint8_t gated_run;         /* consecutive samples the delay gate rejected */
+	int32_t gated_min;         /* smallest delay within that run */
 };
 
 /** Reset to unsynced. Call on (re)join and on resync windows (§23). */
@@ -98,6 +100,13 @@ void remappr_timesync_init(struct remappr_timesync *ts);
  * offset by ~half the excess delay — is dropped rather than folded. */
 #define REMAPPR_TIMESYNC_DELAY_SLACK_US 250
 
+/* The floor is a running minimum, so one lucky early sample, or a link whose
+ * steady delay has since risen (another frame queued ahead of every SYNC_REQ),
+ * would gate every later sample and freeze the offset while the two clocks
+ * drift apart. After this many consecutive gated samples the floor is
+ * re-learned from the smallest delay of that run. */
+#define REMAPPR_TIMESYNC_REFLOOR_RUN 8
+
 /**
  * Fold a new sample into the estimate (EMA, alpha = 1/4 once synced) and rechain
  * the root offset against the parent's advertised @p parent_root_offset. The
@@ -107,7 +116,9 @@ void remappr_timesync_init(struct remappr_timesync *ts);
  * backwards / inconsistent stamps) or a delay far above the observed floor (see
  * REMAPPR_TIMESYNC_DELAY_SLACK_US) is rejected and nothing is folded, leaving the
  * estimate untouched. The first sample seeds the floor and, given a non-negative
- * delay, is always taken. @return true if the sample was accepted, false if gated.
+ * delay, is always taken. REMAPPR_TIMESYNC_REFLOOR_RUN gated samples in a row
+ * re-learn the floor, so a lasting rise in delay cannot starve the filter.
+ * @return true if the sample was accepted, false if gated.
  */
 bool remappr_timesync_update(struct remappr_timesync *ts,
 			     const struct remappr_sync_sample *sample,
