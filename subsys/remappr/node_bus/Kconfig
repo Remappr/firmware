@@ -6,7 +6,6 @@ config REMAPPR_NODE_BUS
 	depends on REMAPPR
 	select REMAPPR_NODE_PROTO
 	select SERIAL
-	select UART_ASYNC_API
 	select GPIO
 	select RING_BUFFER
 	help
@@ -17,6 +16,29 @@ config REMAPPR_NODE_BUS
 	  the cluster simulator over native-pty-uart.
 
 if REMAPPR_NODE_BUS
+
+choice REMAPPR_NODE_BUS_UART_API
+	prompt "UART driver API for the node-bus ports"
+	default REMAPPR_NODE_BUS_UART_ASYNC
+
+config REMAPPR_NODE_BUS_UART_ASYNC
+	bool "Asynchronous (DMA)"
+	select UART_ASYNC_API
+	help
+	  Double-buffered DMA reception and DMA transmit. Needs a UART whose
+	  driver implements the async API, which on STM32 means DMA channels
+	  assigned to the USART in devicetree.
+
+config REMAPPR_NODE_BUS_UART_IRQ
+	bool "Interrupt-driven (FIFO)"
+	select UART_INTERRUPT_DRIVEN
+	help
+	  For a UART with no DMA: the interrupt handler drains the RX FIFO into
+	  the port's ring and refills the TX FIFO from the frame in flight. Costs
+	  an interrupt every few bytes (at 1 Mbaud, up to about 100k per second
+	  on a UART without a FIFO), so prefer the async API where DMA exists.
+
+endchoice
 
 config REMAPPR_NODE_BUS_MAIN
 	bool "This node is the cluster main (static M4 role)"

@@ -351,7 +351,7 @@ Zephyr subsystem, and the custom-code list is closed.*
 | matrix scan (≤1 kHz) | `input` subsystem: `gpio-kbd-matrix` + `input-keymap` |
 | 8 kHz scan | custom `fast_kbd_scan` driver reusing `input_kbd_matrix` common lib, same input API |
 | 8 kHz tick | `counter` API (k_timer cannot do 125 µs reliably) |
-| node bus UART | UART async API + DMA |
+| node bus UART | UART async API + DMA; the interrupt-driven API (`REMAPPR_NODE_BUS_UART_IRQ`) on a UART with no DMA |
 | COBS framing | `zephyr/data/cobs.h` |
 | CRC-8/16/32 | `sys/crc.h` |
 | USB | usbd device_next (`CONFIG_USB_DEVICE_STACK_NEXT`; legacy stack removed in 4.5) |
