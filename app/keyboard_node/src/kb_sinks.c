@@ -553,6 +553,22 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 #endif /* runtime coordinator merge / follower forward vs standalone */
 }
 
+void kb_report_retry(void)
+{
+	if (!remappr_host_link_replay_due()) {
+		return;
+	}
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	if (!remappr_node_bus_is_main()) {
+		return; /* a follower has no host link; a re-promotion replays */
+	}
+#endif
+	/* The engine never re-sends a state it already handed over, so re-drive
+	 * its current one (engine_report merges live follower keys on a
+	 * coordinator) rather than a copy that may have gone stale since. */
+	engine_report(NULL, &engine.sent);
+}
+
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 /* Route sink for the §F personality adapter: a RESOLVED descriptor demuxed back
  * to the same per-kind transport handlers used by the direct path — no transport

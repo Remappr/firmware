@@ -277,6 +277,10 @@ static void kb_run_loop(void)
 		/* Drain the engine queue and fire any due deadlines. */
 		remappr_engine_pump(&engine, now_us());
 
+		/* Re-drive a report no host took (all links down or refusing) so a
+		 * dropped release cannot stay held on the host. No-op when idle. */
+		kb_report_retry();
+
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 		/* Follower: re-send forward edges the bus refused while the upstream
 		 * link was (re)joining. No-op when nothing is pending. */

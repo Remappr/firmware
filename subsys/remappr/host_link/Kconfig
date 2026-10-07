@@ -43,6 +43,20 @@ config REMAPPR_HOST_LINK_STALL_MS
 	  transport; after it, one report re-probes the cooled link — a healthy
 	  host clears the cooldown, a still-dead one re-arms it.
 
+config REMAPPR_HOST_LINK_REPLAY_MS
+	int "Re-drive a keyboard report no host took after (ms)"
+	default 20
+	range 0 1000
+	help
+	  When no sink takes a keyboard report (no link ready, every ready link
+	  failed, or the submit errored) and that report differs from what a host
+	  last accepted, remappr_host_link_replay_due() turns true after this
+	  delay, so the app re-drives its current state. Without it a dropped
+	  RELEASE leaves the key held (auto-repeating) on the host until the next
+	  key event. The delay doubles on each further refusal, up to 1 s. A
+	  refused report the host already shows is never re-driven. 0 disables
+	  the replay.
+
 module = REMAPPR_HOST_LINK
 module-str = Remappr host-link
 source "subsys/logging/Kconfig.template.log_config"

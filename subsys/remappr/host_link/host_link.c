@@ -16,6 +16,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -45,6 +46,62 @@ static uint16_t held_consumer;
 static uint16_t held_sysctrl;
 
 static void (*link_observer)(const struct remappr_hid_sink *active);
+
+/* Internal "no sink took it" result of host_link_drive(): positive so it can
+ * never collide with a sink's -errno. The public submit maps it to 0. */
+#define HOST_LINK_DROPPED 1
+
+#if CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0
+/* Ceiling for the doubling replay backoff: a link that keeps refusing is
+ * re-tried (and logs) about once a second, not every run-loop tick. */
+#define HOST_LINK_REPLAY_MAX_MS 1000U
+
+/* Stale-host replay. A keyboard report no sink took (none ready, every ready
+ * one failed, or the submit errored) used to be dropped for good, so a dropped
+ * RELEASE left the key held on the host — auto-repeating — until the next key
+ * event. replay_host is the last state a host accepted; replay_stale says the
+ * latest settled state differs from it and still has to be re-driven
+ * (remappr_host_link_replay_due). A refused state equal to replay_host is not
+ * stale: the host already shows it, so a dead host with nothing held costs no
+ * retries at all. */
+static struct remappr_kbd_state replay_host;
+static bool replay_stale;
+static uint32_t replay_due_ms;
+static uint32_t replay_backoff_ms;
+
+static bool host_link_state_equal(const struct remappr_kbd_state *a,
+				  const struct remappr_kbd_state *b)
+{
+	return a->modifiers == b->modifiers &&
+	       memcmp(a->bitmap, b->bitmap, sizeof(a->bitmap)) == 0;
+}
+
+/* Record the outcome of driving @p state: @p err 0 = a host accepted it. */
+static void host_link_track(const struct remappr_kbd_state *state, int err)
+{
+	if (err == 0) {
+		replay_host = *state;
+		replay_stale = false;
+		replay_backoff_ms = 0U;
+		return;
+	}
+	if (host_link_state_equal(state, &replay_host)) {
+		replay_stale = false; /* the host already shows exactly this */
+		return;
+	}
+	replay_backoff_ms = (replay_backoff_ms == 0U)
+				    ? CONFIG_REMAPPR_HOST_LINK_REPLAY_MS
+				    : MIN(replay_backoff_ms * 2U, HOST_LINK_REPLAY_MAX_MS);
+	replay_due_ms = k_uptime_get_32() + replay_backoff_ms;
+	replay_stale = true;
+}
+#else
+static inline void host_link_track(const struct remappr_kbd_state *state, int err)
+{
+	ARG_UNUSED(state);
+	ARG_UNUSED(err);
+}
+#endif /* CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0 */
 
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 /* §N5a link-health: a sink's ready() means "enumerated & not suspended", NOT
@@ -273,7 +330,9 @@ static void host_link_switch_to(const struct remappr_hid_sink *link)
 }
 
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
-int remappr_host_link_submit(const struct remappr_kbd_state *state)
+/* Drive @p state onto the active link. @return the sink's submit() result, or
+ * HOST_LINK_DROPPED when no sink was left to take it. */
+static int host_link_drive(const struct remappr_kbd_state *state)
 {
 	/* Drive the highest-priority healthy link; if it cannot deliver (its host
 	 * is not draining its endpoint), cool it down and fall through to the
@@ -289,7 +348,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 		}
 
 		if (link == NULL) {
-			return 0; /* nobody (left) to type to — drop the report */
+			return HOST_LINK_DROPPED; /* nobody (left) to type to */
 		}
 
 		host_link_load(link, state);
@@ -311,7 +370,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 	return -EAGAIN; /* every ready link stalled this round */
 }
 #else
-int remappr_host_link_submit(const struct remappr_kbd_state *state)
+static int host_link_drive(const struct remappr_kbd_state *state)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 	int err;
@@ -321,7 +380,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 	}
 
 	if (link == NULL) {
-		return 0; /* nobody to type to — drop the report */
+		return HOST_LINK_DROPPED; /* nobody to type to */
 	}
 
 	host_link_load(link, state);
@@ -332,6 +391,23 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 	return err;
 }
 #endif /* CONFIG_REMAPPR_HOST_LINK_HEALTH */
+
+int remappr_host_link_submit(const struct remappr_kbd_state *state)
+{
+	int err = host_link_drive(state);
+
+	host_link_track(state, err);
+	return (err == HOST_LINK_DROPPED) ? 0 : err; /* a drop is not an error */
+}
+
+bool remappr_host_link_replay_due(void)
+{
+#if CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0
+	return replay_stale && (int32_t)(k_uptime_get_32() - replay_due_ms) >= 0;
+#else
+	return false;
+#endif
+}
 
 void remappr_host_link_consumer(uint16_t usage)
 {
@@ -403,5 +479,10 @@ void remappr_host_link_reset_for_test(void)
 	held_consumer = 0U;
 	held_sysctrl = 0U;
 	link_observer = NULL;
+#if CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0
+	replay_host = (struct remappr_kbd_state){0};
+	replay_stale = false;
+	replay_backoff_ms = 0U;
+#endif
 }
 #endif
