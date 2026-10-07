@@ -1,0 +1,20 @@
+# mouse application configuration.
+#
+# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
+# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
+# module symbols exactly as the default root would.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_MOUSE_RELEASE_WAIT_MS
+	int "Max wait to queue a button release (ms)"
+	default 20
+	range 0 1000
+	help
+	  Legacy input path: when the pointer event queue is full a motion
+	  sample is dropped, but a button release blocks the reporting thread up
+	  to this long for the report thread to drain the queue — a dropped
+	  release is a button stuck down on the host. 0 restores drop-on-full.
+	  Never waits when the event is reported from an ISR.
+
+source "Kconfig.zephyr"

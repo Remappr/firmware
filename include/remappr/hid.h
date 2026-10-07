@@ -1,14 +1,15 @@
 /*
  * Remappr HID output interface (architecture plan §29).
  *
- * M1 scope: one USB keyboard interface that is both boot-capable (6KRO, for
- * BIOS) and NKRO in report protocol. The host picks the protocol via
- * SET_PROTOCOL; the report format follows automatically.
+ * The USB keyboard: a boot 6KRO interface (the fixed 8-byte report a BIOS/UEFI
+ * can always parse) plus, where the board declares them, a separate report-
+ * protocol NKRO interface and consumer / system-control interfaces, all on the
+ * shared Remappr usbd device. A keystroke goes out exactly one keyboard
+ * interface (see remappr_hid_set_nkro()).
  *
- * The interface owns the keyboard state (modifier byte + NKRO bitmap); callers
- * toggle keys and submit. The M2 behavior engine becomes the caller. The IF0/IF1
- * split, consumer/system-control reports, the vendor interface and the
- * host->node LED path land in later milestones.
+ * The module owns the keyboard state (modifier byte + NKRO bitmap); the caller
+ * (the behavior engine, via the host-link arbiter) sets it and submits. The host
+ * LED OUTPUT report is published onto the §5.4 host-state plane.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -19,12 +20,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/hid_report.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Highest HID keyboard/keypad usage carried in the NKRO bitmap (0x00..0x77). */
-#define REMAPPR_HID_USAGE_MAX 0x77U
+/* Highest HID keyboard/keypad usage carried in the NKRO bitmap — the codec's
+ * limit, aliased so the two cannot drift. */
+#define REMAPPR_HID_USAGE_MAX REMAPPR_KBD_USAGE_MAX
 
 /**
  * Bring up the USB device stack and register the keyboard HID interface.
@@ -38,7 +42,8 @@ extern "C" {
 int remappr_hid_init(void);
 
 /** @return true once the host has selected a configuration and the IN endpoint
- *  is ready to accept reports.
+ *  is ready to accept reports, and the bus is not suspended
+ *  (remappr_usbd_suspended()).
  */
 bool remappr_hid_ready(void);
 
@@ -54,6 +59,10 @@ void remappr_hid_set_key(uint8_t usage, bool pressed);
 /** Set the modifier bitmap (HID_KBD_MODIFIER_*). */
 void remappr_hid_set_modifiers(uint8_t modifiers);
 
+/** Replace the whole keyboard state (modifiers + bitmap) in one copy — the
+ *  host-link arbiter's fast path instead of a set_key per usage. */
+void remappr_hid_set_state(const struct remappr_kbd_state *state);
+
 /**
  * Build a report from the current state and submit it on the IN endpoint,
  * formatted for the host-selected protocol (boot 6KRO or report NKRO).
@@ -66,15 +75,16 @@ void remappr_hid_set_modifiers(uint8_t modifiers);
 int remappr_hid_submit(void);
 
 /**
- * Enable or disable N-key rollover. NKRO is the default; when disabled the
- * report path keeps at most 6 simultaneous keys (6KRO-compatibility mode) for
- * hosts that misbehave with full rollover. The HID report format and descriptor
- * are unchanged either way — only the number of concurrent keys is bounded.
- * Backs the &nkro / NKRO-toggle system verb (§5.2-I).
+ * Enable or disable N-key rollover. 6KRO is the default: keystrokes go out the
+ * boot keyboard interface, so a BIOS/UEFI that never issues SET_PROTOCOL(Boot)
+ * still types. Enabled (and with the host in report protocol and the board
+ * declaring an NKRO interface), keystrokes go out the separate NKRO interface
+ * instead; the interface being left is released first. Backs the &nkro /
+ * NKRO-toggle system verb (§5.2-I).
  */
 void remappr_hid_set_nkro(bool enabled);
 
-/** @return true if N-key rollover is enabled (the default), false in 6KRO mode. */
+/** @return true if N-key rollover is enabled, false in 6KRO mode (the default). */
 bool remappr_hid_nkro_enabled(void);
 
 /**

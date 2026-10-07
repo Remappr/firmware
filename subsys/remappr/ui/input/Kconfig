@@ -26,6 +26,17 @@ config REMAPPR_UI_INPUT_SVC_QUEUE_DEPTH
 	  input callback and the app drain. 16 covers a mouse report burst; a
 	  keyboard-only node can drop to 8.
 
+config REMAPPR_UI_INPUT_SVC_RELEASE_WAIT_MS
+	int "Max wait to queue a key/button release (ms)"
+	default 20
+	range 0 1000
+	help
+	  When the ingress queue is full, a press or motion sample is dropped,
+	  but a release (EV_KEY value 0) blocks the reporting thread up to this
+	  long for the drain thread to make room — a dropped release is a stuck
+	  key or button on the host. 0 restores drop-on-full for releases too.
+	  Never waits when the event is reported from an ISR.
+
 config REMAPPR_UI_INPUT_SVC_ADC
 	bool "ADC slider poller"
 	select ADC

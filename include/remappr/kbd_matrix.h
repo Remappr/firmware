@@ -3,9 +3,9 @@
  * Remappr keyboard-matrix driver — runtime controls (§20).
  *
  * Extra knobs on the `remappr,kbd-matrix` input driver beyond the standard
- * Zephyr input API. Today: runtime debounce, so an app-pushed config blob can
- * tune the scan-level debounce without a reflash (the devicetree values are
- * only the boot defaults).
+ * Zephyr input API: runtime debounce and poll period, so an app-pushed config
+ * blob can tune the scan without a reflash (the devicetree values are only the
+ * boot defaults, and a 0 restores them).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -26,15 +26,16 @@ extern "C" {
  *
  * Values are rounded up to whole poll periods (minimum one tick) exactly like
  * the devicetree `debounce-press-ms` / `debounce-release-ms` boot defaults.
- * A zero keeps that side unchanged, so a config can tune one direction only.
+ * A zero restores that side's devicetree default, so applying a config that
+ * carries no override undoes an earlier config's tuning rather than keeping it.
  *
  * Safe to call while the scan is running: the tick counts are single-byte
  * state consumed once per poll, and an in-flight per-key debounce counter is
  * at worst compared against the new threshold one poll early/late.
  *
  * @param dev        A `remappr,kbd-matrix` device.
- * @param press_ms   New press debounce in ms, 0 = keep current.
- * @param release_ms New release debounce in ms, 0 = keep current.
+ * @param press_ms   New press debounce in ms, 0 = devicetree default.
+ * @param release_ms New release debounce in ms, 0 = devicetree default.
  *
  * @retval 0        on success
  * @retval -ENODEV  when @p dev is not ready
@@ -52,11 +53,10 @@ int remappr_kbd_matrix_set_debounce(const struct device *dev,
  * Safe to call while the scan is running (see set_debounce for the race notes).
  *
  * @param dev        A `remappr,kbd-matrix` device.
- * @param period_ms  New poll period in ms; must be non-zero.
+ * @param period_ms  New poll period in ms, 0 = devicetree default.
  *
  * @retval 0        on success
  * @retval -ENODEV  when @p dev is not ready
- * @retval -EINVAL  when @p period_ms is zero
  */
 int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 				       uint16_t period_ms);

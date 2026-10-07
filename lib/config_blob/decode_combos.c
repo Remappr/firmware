@@ -9,6 +9,7 @@
 
 #include <remappr/config_blob.h>
 #include <remappr/byte_order.h>
+#include <remappr/behavior.h> /* REMAPPR_BEHAVIOR_COMBO_KEYS */
 
 #include <string.h>
 
@@ -55,6 +56,12 @@ int kmd_decode_combos(const uint8_t *buf, size_t len,
 		off += 8U;
 		if ((uint32_t)np * 2U > dlen - off) {
 			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+		}
+		/* A combo can only form while all its keys fit the engine's
+		 * capture (REMAPPR_BEHAVIOR_COMBO_KEYS); a wider (or empty) one
+		 * could never fire — refuse it like the leader-length bound. */
+		if (np == 0U || np > REMAPPR_BEHAVIOR_COMBO_KEYS) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
 		}
 		if (out_idx >= num_behaviors) {
 			return REMAPPR_CONFIG_ERR_REFERENCE;

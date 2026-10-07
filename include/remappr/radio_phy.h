@@ -78,10 +78,11 @@ struct remappr_phy_caps {
 
 /*
  * TDMA tick derivation (§15): a 2 Mbps-class PHY runs tick_us=250, a 4 Mbps
- * one 125. radio_link.c / dongle.c still pass the literal 250 today (so ESB
- * timing is untouched); this helper exists so a FUTURE faster PHY needs no glue
- * edit and so the conformance test can sanity-check rate_bps. Header-inline =
- * no new object, no runtime cost on the ESB path.
+ * one 125. radio_link.c / dongle.c take the tick from the shared
+ * CONFIG_REMAPPR_RADIO_TDMA_TICK_US (default 250, so ESB timing is untouched);
+ * this helper lets a FUTURE faster PHY derive its tick and lets the conformance
+ * test sanity-check rate_bps. Header-inline = no new object, no runtime cost on
+ * the ESB path.
  */
 static inline uint32_t remappr_radio_phy_tick_us(const struct remappr_phy_caps *c)
 {

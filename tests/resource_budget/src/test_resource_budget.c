@@ -58,6 +58,21 @@ ZTEST(resource_budget, test_headroom_within_budget)
 	zassert_equal(remappr_budget_check(&km, &pools, &b), REMAPPR_CONFIG_OK);
 }
 
+/* Encoder bindings are a budgeted pool too (they were missing from the report). */
+ZTEST(resource_budget, test_encoders_reported_and_budgeted)
+{
+	struct remappr_keymap km = make_keymap(2, 10, 3);
+	struct remappr_config_pools pools = make_pools();
+	struct remappr_resource_budget b;
+
+	km.num_encoders = 3;
+	pools.encoders_cap = 2;
+	zassert_equal(remappr_budget_check(&km, &pools, &b), REMAPPR_CONFIG_ERR_BUDGET);
+	zassert_equal(b.encoders.used, 3U);
+	zassert_equal(b.encoders.capacity, 2U);
+	zassert_mem_equal(remappr_budget_overflow(&b), "encoders", 9);
+}
+
 ZTEST(resource_budget, test_combos_over_budget)
 {
 	struct remappr_keymap km = make_keymap(2, 10, 20); /* 20 > combos_cap 8 */

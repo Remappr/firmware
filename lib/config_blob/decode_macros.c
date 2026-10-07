@@ -94,33 +94,18 @@ int kmd_decode_macros(const uint8_t *buf, size_t len,
 	return REMAPPR_CONFIG_OK;
 }
 
-/* §17 macro secrets: zero, within a chunk of the active blob, the STEP bytes of
- * every macro flagged PRIVATE in a TBL_MACRO v2 table. @p data holds blob bytes
- * [@p off, @p off + @p n); structural fields (table/macro headers, num_steps,
- * flags) are left intact so the host still sees each macro's shape — only the
- * op/arg secret payload is hidden, so a private macro "can never be read back"
- * over the control protocol. A no-op when the blob has no macro table or carries
- * only the legacy v1 (flag-less) table. The blob must already be validated (the
- * store only hands out validated active bytes); bounds are re-checked defensively. */
-void remappr_config_redact_private_macros(const uint8_t *blob, size_t blob_len,
-					  uint32_t off, uint8_t *data, size_t n)
+/* Scrub the private-macro step bytes of ONE TBL_MACRO v2 payload @p tbl. */
+static void redact_macro_table(const uint8_t *blob, const uint8_t *tbl,
+			       uint32_t dlen, uint32_t off, uint8_t *data,
+			       size_t n)
 {
-	const uint8_t *tbl;
-	uint32_t dlen, p;
-	uint16_t ver, count;
+	uint32_t p;
+	uint16_t count;
 	uint64_t tbl_off, win_lo, win_hi;
 
-	if (blob == NULL || data == NULL || n == 0U) {
+	if (dlen < 2U) {
 		return;
 	}
-	if (!remappr_blob_find_table(blob, blob_len, REMAPPR_TBL_MACRO, &ver,
-				     &tbl, &dlen)) {
-		return; /* no macros to hide */
-	}
-	if (ver < MACRO_TBL_V2 || dlen < 2U) {
-		return; /* v1 has no private flag */
-	}
-
 	tbl_off = (uint64_t)(uintptr_t)(tbl - blob); /* payload's blob-absolute offset */
 	win_lo = (uint64_t)off;
 	win_hi = (uint64_t)off + (uint64_t)n;
@@ -151,5 +136,37 @@ void remappr_config_redact_private_macros(const uint8_t *blob, size_t blob_len,
 			}
 		}
 		p += (uint32_t)ns * 4U;
+	}
+}
+
+/* §17 macro secrets: zero, within a chunk of the active blob, the STEP bytes of
+ * every macro flagged PRIVATE in a TBL_MACRO v2 table. @p data holds blob bytes
+ * [@p off, @p off + @p n); structural fields (table/macro headers, num_steps,
+ * flags) are left intact so the host still sees each macro's shape — only the
+ * op/arg secret payload is hidden, so a private macro "can never be read back"
+ * over the control protocol. A no-op when the blob has no macro table or carries
+ * only the legacy v1 (flag-less) table. The blob must already be validated (the
+ * store only hands out validated active bytes); bounds are re-checked defensively.
+ *
+ * EVERY TBL_MACRO table is scrubbed, not just the first: the validator admits
+ * duplicate table ids and the decoder reads only the first, so a second (shadow)
+ * copy is never executed — but it is still part of the blob a host can read. */
+void remappr_config_redact_private_macros(const uint8_t *blob, size_t blob_len,
+					  uint32_t off, uint8_t *data, size_t n)
+{
+	struct remappr_blob_iter it;
+	const uint8_t *tbl;
+	uint32_t dlen;
+	uint16_t id, ver;
+
+	if (blob == NULL || data == NULL || n == 0U) {
+		return;
+	}
+	remappr_blob_iter_init(&it, blob, blob_len);
+	while (remappr_blob_iter_next(&it, &id, &ver, &tbl, &dlen)) {
+		/* v1 has no private flag. */
+		if (id == REMAPPR_TBL_MACRO && ver >= MACRO_TBL_V2) {
+			redact_macro_table(blob, tbl, dlen, off, data, n);
+		}
 	}
 }

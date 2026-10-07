@@ -121,10 +121,12 @@ bool remappr_timesync_update(struct remappr_timesync *ts,
 		return false;
 	}
 	if (ts->best_delay != INT32_MAX) {
-		int32_t ceiling = ts->best_delay + (ts->best_delay >> 1) +
+		/* 64-bit: best_delay comes from the wire and may be near INT32_MAX,
+		 * where 1.5x of it would overflow a signed 32-bit sum. */
+		int64_t ceiling = (int64_t)ts->best_delay + (ts->best_delay >> 1) +
 				  REMAPPR_TIMESYNC_DELAY_SLACK_US;
 
-		if (sample->delay_us > ceiling) {
+		if ((int64_t)sample->delay_us > ceiling) {
 			return false;
 		}
 	}
@@ -135,11 +137,13 @@ bool remappr_timesync_update(struct remappr_timesync *ts,
 	} else {
 		/* EMA, alpha = 1/4: smooths jitter while tracking drift. Round
 		 * the step to nearest so integer truncation does not leave a
-		 * standing offset error (a plain /4 stalls ~3 us short). */
-		int32_t delta = sample->offset_us - ts->offset_to_parent;
-		int32_t step = (delta + (delta >= 0 ? 2 : -2)) / 4;
+		 * standing offset error (a plain /4 stalls ~3 us short). The delta
+		 * of two wire-derived int32 offsets needs 33 bits; the step, a
+		 * quarter of it, fits back in 32. */
+		int64_t delta = (int64_t)sample->offset_us - ts->offset_to_parent;
+		int64_t step = (delta + (delta >= 0 ? 2 : -2)) / 4;
 
-		ts->offset_to_parent += step;
+		ts->offset_to_parent = (int32_t)(ts->offset_to_parent + step);
 	}
 
 	ts->delay_to_parent = sample->delay_us;
@@ -147,8 +151,11 @@ bool remappr_timesync_update(struct remappr_timesync *ts,
 		ts->best_delay = sample->delay_us;
 	}
 
-	/* Chain toward the root: (root - child) = (parent - child) + (root - parent). */
-	ts->root_offset = ts->offset_to_parent + parent_root_offset;
+	/* Chain toward the root: (root - child) = (parent - child) + (root - parent).
+	 * Summed mod 2^32 like every clock in this domain (the parent's half is wire
+	 * input, so a signed add could overflow). */
+	ts->root_offset = (int32_t)((uint32_t)ts->offset_to_parent +
+				    (uint32_t)parent_root_offset);
 	return true;
 }
 

@@ -48,18 +48,55 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #if defined(CONFIG_SETTINGS)
 #include <zephyr/settings/settings.h>
 
-#define KB_BASE_LAYER_KEY "remappr/kb/base_layer"
+#define KB_SETTINGS_SUBTREE "remappr/kb"
+#define KB_BASE_LAYER_KEY   KB_SETTINGS_SUBTREE "/base_layer"
 
-static int kb_base_layer_load_cb(const char *key, size_t len,
-				 settings_read_cb read_cb, void *cb_arg, void *param)
+/* §5.2-E unicode input method: which host input method a &unicode key types
+ * with is a property of the HOST, not of the board or the keymap — the same
+ * node moved between a Linux and a macOS machine needs a different sequence.
+ * So it is a persisted device setting, set over the control plane, on the same
+ * backend as the base layer above. */
+#define KB_UNICODE_MODE_KEY KB_SETTINGS_SUBTREE "/unicode_mode"
+
+/* Both bytes are read in ONE subtree scan at boot (each scan walks the whole
+ * settings partition) and cached here, so a COMMIT can re-apply the saved base
+ * layer without touching flash. 0xFF = nothing stored. The persist setters keep
+ * the cache current; everything runs on the run-loop thread. */
+static uint8_t kb_saved_base_layer = 0xFFU;
+static uint8_t kb_saved_unicode_mode = 0xFFU;
+static bool kb_settings_loaded;
+
+static int kb_settings_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			       void *cb_arg, void *param)
 {
-	uint8_t *out = param;
+	uint8_t *out;
 
-	ARG_UNUSED(key);
-	if (len != sizeof(*out)) {
-		return -EINVAL;
+	ARG_UNUSED(param);
+	if (settings_name_steq(key, "base_layer", NULL)) {
+		out = &kb_saved_base_layer;
+	} else if (settings_name_steq(key, "unicode_mode", NULL)) {
+		out = &kb_saved_unicode_mode;
+	} else {
+		return 0; /* not ours: skip, keep scanning */
 	}
-	return read_cb(cb_arg, out, sizeof(*out)) == (ssize_t)sizeof(*out) ? 0 : -EIO;
+	if (len != sizeof(*out)) {
+		return 0; /* wrong-sized record: ignore it, keep the default */
+	}
+	if (read_cb(cb_arg, out, sizeof(*out)) != (ssize_t)sizeof(*out)) {
+		*out = 0xFFU;
+	}
+	return 0;
+}
+
+static void kb_settings_load(void)
+{
+	if (kb_settings_loaded) {
+		return;
+	}
+	kb_settings_loaded = true;
+	(void)settings_subsys_init();
+	(void)settings_load_subtree_direct(KB_SETTINGS_SUBTREE, kb_settings_load_cb,
+					   NULL);
 }
 
 void kb_base_layer_persist(void *user, uint8_t base_layer)
@@ -72,16 +109,10 @@ void kb_base_layer_persist(void *user, uint8_t base_layer)
 	if (rc != 0) {
 		LOG_WRN("Base layer %u not persisted (%d)", base_layer, rc);
 	} else {
+		kb_saved_base_layer = base_layer;
 		LOG_INF("Base layer %u persisted", base_layer);
 	}
 }
-
-/* §5.2-E unicode input method: which host input method a &unicode key types
- * with is a property of the HOST, not of the board or the keymap — the same
- * node moved between a Linux and a macOS machine needs a different sequence.
- * So it is a persisted device setting, set over the control plane, on the same
- * backend as the base layer above. */
-#define KB_UNICODE_MODE_KEY "remappr/kb/unicode_mode"
 
 void kb_unicode_mode_persist(uint8_t mode)
 {
@@ -90,42 +121,35 @@ void kb_unicode_mode_persist(uint8_t mode)
 	if (rc != 0) {
 		LOG_WRN("Unicode mode %u not persisted (%d)", mode, rc);
 	} else {
+		kb_saved_unicode_mode = mode;
 		LOG_INF("Unicode mode %u persisted", mode);
 	}
 }
 
 void kb_unicode_mode_restore(struct remappr_engine *e)
 {
-	uint8_t stored = 0xFFU;
-
-	(void)settings_subsys_init();
-	if (settings_load_subtree_direct(KB_UNICODE_MODE_KEY,
-					 kb_base_layer_load_cb, &stored) != 0 ||
-	    stored == 0xFFU) {
+	kb_settings_load();
+	if (kb_saved_unicode_mode == 0xFFU) {
 		return; /* nothing stored — stay on REMAPPR_UNICODE_NONE */
 	}
-	remappr_engine_set_unicode_mode(e, (enum remappr_unicode_mode)stored);
-	LOG_INF("Unicode mode %u restored", stored);
+	remappr_engine_set_unicode_mode(e, (enum remappr_unicode_mode)kb_saved_unicode_mode);
+	LOG_INF("Unicode mode %u restored", kb_saved_unicode_mode);
 }
 
 void kb_base_layer_restore(struct remappr_engine *e)
 {
-	uint8_t stored = 0xFFU;
-
-	(void)settings_subsys_init();
-	if (settings_load_subtree_direct(KB_BASE_LAYER_KEY, kb_base_layer_load_cb,
-					 &stored) != 0 ||
-	    stored == 0xFFU) {
+	kb_settings_load();
+	if (kb_saved_base_layer == 0xFFU) {
 		return; /* nothing stored — keep the keymap's own base layer */
 	}
 	/* A stored layer outside the loaded keymap (the config shrank since) is
 	 * refused by the engine; keep the keymap default rather than a dead base. */
-	if (!remappr_engine_set_base_layer(e, stored)) {
+	if (!remappr_engine_set_base_layer(e, kb_saved_base_layer)) {
 		LOG_WRN("Stored base layer %u is outside this keymap; ignoring",
-			stored);
+			kb_saved_base_layer);
 		return;
 	}
-	LOG_INF("Base layer %u restored", stored);
+	LOG_INF("Base layer %u restored", kb_saved_base_layer);
 }
 #else
 void kb_base_layer_persist(void *user, uint8_t base_layer)
@@ -577,6 +601,11 @@ void engine_setup(void)
 	 * a follower build, which forwards upstream instead of driving a local
 	 * host. */
 	remappr_host_link_register_builtins();
+}
+
+const struct remappr_keymap *kb_builtin_keymap(void)
+{
+	return &eng_keymap;
 }
 
 #endif /* CONFIG_REMAPPR_HID && CONFIG_REMAPPR_BEHAVIOR */

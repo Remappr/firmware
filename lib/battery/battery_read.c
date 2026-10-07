@@ -101,10 +101,31 @@ int remappr_battery_read(struct remappr_battery_reading *out)
 
 #include <zephyr/drivers/adc.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/sys/atomic.h>
 
 #define BATT_NODE DT_CHOSEN(remappr_battery_adc)
 
 static const struct adc_dt_spec batt_adc = ADC_DT_SPEC_GET(BATT_NODE);
+
+/* The channel must be configured once before the first read (an unconfigured
+ * SAADC channel fails every read). Done lazily — readers run on several threads
+ * (run loop, radio link, control) and none owns an init hook. A duplicate setup
+ * from a racing first read is harmless; a failed one is retried next read. */
+static atomic_t batt_adc_ready;
+
+static int batt_adc_prepare(void)
+{
+	if (atomic_get(&batt_adc_ready) != 0) {
+		return 0;
+	}
+
+	int err = adc_channel_setup_dt(&batt_adc);
+
+	if (err == 0) {
+		atomic_set(&batt_adc_ready, 1);
+	}
+	return err;
+}
 
 /* Resistor-divider scale: Vcell = Vadc * full_ohms / output_ohms. Defaults to
  * 2:1 (the common single-cell halving divider) when the DT omits the values. */
@@ -122,12 +143,17 @@ int remappr_battery_read(struct remappr_battery_reading *out)
 		return -ENODEV;
 	}
 
+	int err = batt_adc_prepare();
+
+	if (err != 0) {
+		return err;
+	}
+
 	int16_t raw;
 	struct adc_sequence seq = {
 		.buffer = &raw,
 		.buffer_size = sizeof(raw),
 	};
-	int err;
 
 	(void)adc_sequence_init_dt(&batt_adc, &seq);
 	err = adc_read_dt(&batt_adc, &seq);
@@ -141,8 +167,11 @@ int remappr_battery_read(struct remappr_battery_reading *out)
 	if (err != 0) {
 		return err;
 	}
-	/* Undo the resistor divider to recover the cell voltage. */
-	mv = (mv * (int32_t)BATT_FULL_OHMS) / (int32_t)BATT_OUTPUT_OHMS;
+	/* Undo the resistor divider to recover the cell voltage. 64-bit: the props
+	 * are real ohm values (voltage-divider convention), so mV x full-ohms passes
+	 * INT32_MAX for ordinary dividers (3000 mV x 2.8 MOhm is ~8.4e9). */
+	mv = (int32_t)(((int64_t)mv * (int64_t)BATT_FULL_OHMS) /
+		       (int64_t)BATT_OUTPUT_OHMS);
 	if (mv < 0) {
 		mv = 0;
 	}

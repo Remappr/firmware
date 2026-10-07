@@ -41,8 +41,16 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		.value = evt->value,
 		.sync = (bool)evt->sync,
 	};
+	/* A dropped press or motion sample is merely lost, but a dropped RELEASE
+	 * leaves a key or button stuck on the host. So a release that finds the
+	 * queue full waits (bounded) for the drain thread to make room — when the
+	 * reporting context may block; an ISR reporter cannot. */
+	k_timeout_t wait = K_NO_WAIT;
 
-	if (k_msgq_put(&ui_input_msgq, &raw, K_NO_WAIT) != 0) {
+	if (evt->type == INPUT_EV_KEY && evt->value == 0 && !k_is_in_isr()) {
+		wait = K_MSEC(CONFIG_REMAPPR_UI_INPUT_SVC_RELEASE_WAIT_MS);
+	}
+	if (k_msgq_put(&ui_input_msgq, &raw, wait) != 0) {
 		LOG_WRN("UI input queue full, dropping event");
 	}
 }

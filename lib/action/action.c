@@ -21,6 +21,17 @@ _Static_assert(REMAPPR_ACT_MAX_KNOWN < REMAPPR_ACT_RESERVED_GAMEPAD_BASE,
 _Static_assert(REMAPPR_ACT_RESERVED_AUDIO_LAST == REMAPPR_ACT_KIND_MAX,
 	       "reserved audio block must end at the namespace ceiling");
 
+/* The code bounds below come from the *_LAST macros beside each verb enum. Pin
+ * the verbs the engine emits today so a stale bound cannot silently reject one
+ * of them again (the §F adapter routes every engine verb through here). */
+_Static_assert(REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_EXT_POWER_OFF &&
+		       REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_UNPAIR,
+	       "system bound must admit every shipped system verb");
+_Static_assert(REMAPPR_LIGHT_TARGET_LAST >= REMAPPR_LIGHT_INDICATOR,
+	       "lighting target bound must admit &indicator");
+_Static_assert(REMAPPR_MOUSE_OP_LAST >= REMAPPR_MOUSE_DRAGSCROLL,
+	       "pointer op bound must admit &dragscroll");
+
 bool remappr_personality_can_emit(enum remappr_personality pers,
 				  enum remappr_action_kind kind)
 {
@@ -96,16 +107,18 @@ static int resolve_pointer(const struct remappr_action *act,
 
 	switch (op) {
 	case REMAPPR_MOUSE_KEY:
-		if (act->arg0 > REMAPPR_MBTN_MB5) {
+		if (act->arg0 > REMAPPR_MBTN_LAST) {
 			return REMAPPR_ACTION_INVALID;
 		}
 		break;
 	case REMAPPR_MOUSE_MOVE:
 	case REMAPPR_MOUSE_SCROLL:
-		if (act->arg0 > REMAPPR_MDIR_RIGHT) {
+		if (act->arg0 > REMAPPR_MDIR_LAST) {
 			return REMAPPR_ACTION_INVALID;
 		}
 		break;
+	case REMAPPR_MOUSE_DRAGSCROLL:
+		break; /* a held mode, no code: whether it applies is the sink's call */
 	default:
 		return REMAPPR_ACTION_INVALID;
 	}
@@ -124,7 +137,7 @@ static int resolve_lighting(const struct remappr_action *act,
 	uint8_t action = (uint8_t)(act->code & 0xFFU);
 	uint8_t target = (uint8_t)((act->code >> 8) & 0xFFU);
 
-	if (action > REMAPPR_LIGHT_SET || target > REMAPPR_LIGHT_PER_KEY) {
+	if (action > REMAPPR_LIGHT_ACTION_LAST || target > REMAPPR_LIGHT_TARGET_LAST) {
 		return REMAPPR_ACTION_INVALID;
 	}
 
@@ -173,7 +186,7 @@ int remappr_action_resolve(enum remappr_personality pers,
 	case REMAPPR_ACT_POINTER:
 		return resolve_pointer(act, out);
 	case REMAPPR_ACT_SYSTEM:
-		if (act->code > REMAPPR_SYS_SWAP_KEYS) {
+		if (act->code > REMAPPR_SYS_ACTION_LAST) {
 			return REMAPPR_ACTION_INVALID;
 		}
 		out->u.system.action = (uint8_t)act->code;
@@ -181,7 +194,7 @@ int remappr_action_resolve(enum remappr_personality pers,
 		out->targets         = REMAPPR_OUT_TGT_LOCAL;
 		return REMAPPR_ACTION_OK;
 	case REMAPPR_ACT_OUTPUT:
-		if (act->code > REMAPPR_OUT_BT_DISCONNECT) {
+		if (act->code > REMAPPR_OUT_ACTION_LAST) {
 			return REMAPPR_ACTION_INVALID;
 		}
 		out->u.output.action  = (uint8_t)act->code;

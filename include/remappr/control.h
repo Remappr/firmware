@@ -380,7 +380,12 @@ enum remappr_control_event_id {
 #define REMAPPR_CONTROL_BLOB_ALIGN         16U
 #define REMAPPR_CONTROL_MAX_UNSEALED_CHUNK 48U /* universal unsealed (§9.1)     */
 #define REMAPPR_CONTROL_MAX_SEALED_CHUNK   16U /* universal sealed, direct (§9.1) */
-#define REMAPPR_CONTROL_MAX_OUTSTANDING    16U /* request_id depth (§12 Q1)      */
+/* Requests a host may have in flight (§7.4 max_outstanding). This is the depth
+ * of each transport's inbound request queue (control_inq.h), which drops the
+ * OLDEST frame on overflow — so advertising more than it holds (the spec's
+ * provisional 16) let a host pipelining to the advertised limit lose requests
+ * silently. The queue is sized from this constant, so the two cannot drift. */
+#define REMAPPR_CONTROL_MAX_OUTSTANDING    4U
 
 /* GET_LIMITS feature bitmask (§7.4): a u32 appended after supports_fragmentation
  * advertising the optional behavior/timing features this build honors, so a host
@@ -1063,7 +1068,7 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
  * through the EXISTING dispatch core (plaintext reads gated; sealed verbs
  * ungated/authorized), and wraps the response back as a universal frame
  * ([0xE2][UCH RESP][inner response], sealed symmetrically). The new COMMON
- * discovery verbs (0x04-0x08, 0x16, 0x17) are served only here, never on the
+ * discovery verbs (0x04-0x09, 0x16, 0x17) are served only here, never on the
  * legacy flat path. A transport demuxes byte 0 and calls this on a 0xE2 frame.
  *
  * @return universal response length, or 0 for no reply (fire-and-forget

@@ -16,6 +16,28 @@ config REMAPPR_KB_TICK_MS
 	  combos, macros). Lower = snappier deadlines at higher CPU cost; 5 ms
 	  tracks the matrix poll period. Compile-time only.
 
+config REMAPPR_KB_EVENT_QUEUE_DEPTH
+	int "Raw input event queue depth"
+	default 32
+	range 8 256
+	help
+	  Depth of kb_msgq, the queue between the input sources (matrix scan,
+	  encoders, the node-bus RX path) and the run loop. A source that finds
+	  it full drops the event, and a dropped release is a stuck key, so it
+	  is sized for a whole-hand chord settling in one scan pass plus
+	  forwarded cluster traffic. Each entry is 12 bytes.
+
+config REMAPPR_KB_CFG_CELLS
+	int "Config keymap cell capacity (layers x positions)"
+	default 256
+	range 16 4096
+	help
+	  Cells the decode pools accept from an app-pushed config blob
+	  (num_layers * num_positions), also the size of the per-key RGB color
+	  map. Raised automatically to the board's built-in grid
+	  (max-layers * positions) when that is larger. Each cell costs a
+	  behavior record in RAM, plus 3 bytes with per-key RGB.
+
 config REMAPPR_KB_LINK_BLINK_MS
 	int "Link-status LED blink half-period (ms)"
 	default 500

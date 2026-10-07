@@ -33,7 +33,7 @@ static void nb_send_offer(void)
 		.epoch = remappr_election_epoch(&nb_elect),
 		.score = nb_elect_cfg.self,
 	};
-	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint8_t payload[REMAPPR_ELECTION_OFFER_WIRE_MAX + REMAPPR_ELECT_MAC_LEN];
 	int n = remappr_election_offer_encode(&o, payload, sizeof(payload));
 
 	if (n > 0) {

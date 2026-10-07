@@ -7,6 +7,10 @@
 #ifndef REMAPPR_USBD_H_
 #define REMAPPR_USBD_H_
 
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
 #include <zephyr/usb/usbd.h>
 
 /**
@@ -17,6 +21,38 @@
  * @return the initialized device context, or NULL on failure.
  */
 struct usbd_context *remappr_usbd_init_device(usbd_msg_cb_t msg_cb);
+
+/**
+ * Initialize the Remappr USB device with the shared message handler and enable
+ * it — at once on a controller without VBUS detection, else on VBUS ready. Call
+ * exactly once, after every interface of the image is registered (the keyboard
+ * HID init, or the standalone pointer node).
+ *
+ * The shared handler latches bus SUSPEND (read with remappr_usbd_suspended())
+ * and, on a VBUS-aware controller, enables/disables the device on VBUS
+ * ready/removed.
+ *
+ * @return 0 on success, negative errno otherwise.
+ */
+int remappr_usbd_start(void);
+
+/**
+ * @return true while the bus is suspended: the host is asleep, or — on a
+ * controller with no VBUS sensing (STM32 OTG on the Nucleo) — the cable was
+ * pulled, where SUSPEND is the only signal and the interface stays
+ * "configured". A HID interface reports not-ready while this holds, so a submit
+ * that could never complete is not attempted and the host-link arbiter falls
+ * through to the next transport. Cleared by RESUME / bus RESET.
+ */
+bool remappr_usbd_suspended(void);
+
+/* No-op HID callbacks shared by the Remappr interfaces that have nothing to
+ * report on a GET_REPORT and keep no idle rate (hid_device_ops members). */
+int remappr_usbd_hid_get_report_nop(const struct device *dev, uint8_t type,
+				    uint8_t id, uint16_t len, uint8_t *buf);
+void remappr_usbd_hid_set_idle_nop(const struct device *dev, uint8_t id,
+				   uint32_t duration);
+uint32_t remappr_usbd_hid_get_idle_nop(const struct device *dev, uint8_t id);
 
 /**
  * Re-enumerate the USB device after a personality change (§11/§29, Phase D seam).

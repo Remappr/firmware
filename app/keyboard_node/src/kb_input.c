@@ -22,7 +22,9 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), 8, 4);
+/* Sized by Kconfig: a producer that finds it full drops the event, and a dropped
+ * release is a stuck key (the run loop drains it whole each iteration). */
+K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH, 4);
 
 int kb_encoder_index_for_code(uint16_t code)
 {

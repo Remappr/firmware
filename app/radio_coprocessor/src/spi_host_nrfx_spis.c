@@ -68,6 +68,11 @@ static nrfx_spis_t spis = NRFX_SPIS_INSTANCE(DT_REG_ADDR(SPIS_NODE));
 static uint8_t rx_bufs[2][FRAME_MAX];
 static uint8_t tx_buf[FRAME_MAX];
 static volatile uint8_t rx_idx;
+/* tx_buf holds a frame next_tx() already dequeued from the outbound queue but
+ * no transaction has clocked yet: the arm that should have presented it failed,
+ * so the next XFER_DONE was an unarmed (DEF/over-read) transfer. Re-present the
+ * same frame instead of re-staging over it — which lost it for good. ISR-owned. */
+static bool tx_unsent;
 
 static const struct coproc_spis_core *g_core;
 
@@ -75,15 +80,18 @@ static const struct coproc_spis_core *g_core;
  * XFER_DONE handler the HW semaphore is CPU-owned, so this normally acquires
  * immediately. If the master has already begun the next transaction the set is
  * deferred; that transaction clocks the over-read char and still raises
- * XFER_DONE, where we re-arm again — so the link self-heals, never wedges. */
-static void arm(uint8_t *rx)
+ * XFER_DONE, where we re-arm again — so the link self-heals, never wedges.
+ * @return true when the buffers were accepted. */
+static bool arm(uint8_t *rx)
 {
 	/* nrfx 4.0 drivers return an int errno; 0 == success. */
 	int err = nrfx_spis_buffers_set(&spis, tx_buf, FRAME_MAX, rx, FRAME_MAX);
 
 	if (err != 0) {
 		LOG_DBG("buffers_set busy (%d) — re-arm on next XFER_DONE", err);
+		return false;
 	}
+	return true;
 }
 
 static void spis_handler(nrfx_spis_event_t const *ev, void *ctx)
@@ -100,8 +108,11 @@ static void spis_handler(nrfx_spis_event_t const *ev, void *ctx)
 	size_t rx_amount = ev->rx_amount;
 
 	rx_idx ^= 1U;
-	(void)g_core->next_tx(tx_buf, sizeof(tx_buf)); /* stage next tx + DATA_READY */
-	arm(rx_bufs[rx_idx]);
+	if (!tx_unsent) {
+		/* stage next tx + DATA_READY (a frame still unsent stays put) */
+		(void)g_core->next_tx(tx_buf, sizeof(tx_buf));
+	}
+	tx_unsent = !arm(rx_bufs[rx_idx]);
 
 	/* Hand the completed frame up (the core copies it out of `received`). */
 	g_core->deliver_rx(received, rx_amount);
@@ -150,7 +161,7 @@ static int nrfx_start(const struct coproc_spis_core *core)
 	/* Stage the first tx (NOP unless the status thread already queued a frame)
 	 * and arm the first RX buffer. Every subsequent arm happens in the ISR. */
 	(void)g_core->next_tx(tx_buf, sizeof(tx_buf));
-	arm(rx_bufs[rx_idx]);
+	tx_unsent = !arm(rx_bufs[rx_idx]);
 
 	LOG_INF("nrfx SPIS armed (always-armed backend)");
 	return 0;

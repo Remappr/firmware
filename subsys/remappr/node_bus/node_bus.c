@@ -9,11 +9,12 @@
  * over the UART. Presence is a debounced DETECT GPIO where one exists, or an
  * API-driven virtual line on transports without one (cluster simulator).
  *
- * Framing, forwarding, the join handshake and heartbeat-loss departure (rule 21
- * release synthesis) are real. The join TIME_SYNC step now runs a real §23 PTP
- * two-way exchange (child-initiated SYNC_REQ/RESP via lib/node_proto timesync);
- * config replication (§19) over the bus is still join-stubbed (M5.5b config
- * sync) — CONFIG_CHECK compares a heartbeat-advertised hash and completes.
+ * Framing, forwarding, the join handshake and departure (heartbeat loss or a
+ * DETECT drop, rule 21 release synthesis) are real. The join TIME_SYNC step runs
+ * a §23 PTP two-way exchange (child-initiated SYNC_REQ/RESP via lib/node_proto
+ * timesync), repeated while the link is up. With config sync (§19) a child pulls
+ * a newer parent blob on its own (node_bus_config_sync.c) and the parent's join
+ * does not wait for it; without it CONFIG_CHECK compares a heartbeat hash.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -25,6 +26,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/sys/ring_buffer.h>
+#include <zephyr/sys/barrier.h>
 #include <zephyr/logging/log.h>
 
 #include <remappr/node_bus.h>
@@ -58,6 +60,19 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) > 0,
  * struct nb_port are shared with the split TUs — see node_bus_internal.h. */
 #define NB_TICK_MS        10
 
+/* The devicetree-fixed half of struct nb_port, kept apart so it stays in flash.
+ * A single non-zero initializer on nb_ports[] would put every port's RX/TX
+ * buffers (~1 KB each) into .data, costing the same again in flash for an
+ * initializer image that is almost all zeros. remappr_node_bus_init() copies
+ * these into nb_ports[] before any port is touched. */
+struct nb_port_dt {
+	const struct device *uart;
+	struct gpio_dt_spec  detect;
+	enum nb_direction    dir;
+	const char          *name;
+	uint16_t             assign_short_id;
+};
+
 /* Build the port table from devicetree. The "direction" enum binding orders
  * the values downstream(0), upstream(1) — DT_INST_ENUM_IDX_OR maps straight to
  * enum nb_direction. */
@@ -72,10 +87,14 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) > 0,
 		.assign_short_id = (uint16_t)(inst + 1),                       \
 	},
 
-/* Defined here (the owning TU); shared with the split TUs via node_bus_internal.h. */
-struct nb_port nb_ports[] = {
+static const struct nb_port_dt nb_port_dt[] = {
 	DT_INST_FOREACH_STATUS_OKAY(NB_PORT_INIT)
 };
+BUILD_ASSERT(ARRAY_SIZE(nb_port_dt) == NB_PORT_COUNT);
+
+/* Defined here (the owning TU); shared with the split TUs via node_bus_internal.h.
+ * Zero-initialized (.bss); the devicetree fields arrive from nb_port_dt[] at init. */
+struct nb_port nb_ports[NB_PORT_COUNT];
 
 static remappr_node_bus_input_cb nb_sink_cb;
 static void                      *nb_sink_user;
@@ -108,17 +127,82 @@ void nb_dispatch_control(const struct remappr_ctrl_header *h,
 
 /* Cluster-wide short-ID allocator (§12). The main owns it so every node's src
  * short-ID is globally unique; relays request ids from it via ROUTE_UPDATE. The
- * src field is one byte on the wire, so ids saturate at 0xFE (254 nodes). */
-static uint16_t                   nb_next_short_id = 1;
+ * src field is one byte on the wire (1..NB_SID_MAX). Each id is recorded against
+ * the downstream port it was minted through and handed back when that subtree
+ * departs (or a relay releases it), so hot-plug never exhausts the space. The
+ * search is round-robin from the last grant, so a just-freed id is not reissued
+ * while a stale frame may still carry it, and it skips the main's own node-id: the
+ * roster keys the main by node-id and its members by short-id, so the two must not
+ * collide. Owned by the node_bus thread (join, routing and departure run there). */
+static uint8_t nb_next_short_id = 1U;
 
-uint16_t nb_alloc_short_id(void)
+static bool nb_sid_owned_by(const struct nb_port *p, uint16_t id)
 {
-	uint16_t id = nb_next_short_id;
+	return (p->sid_owned[id / 32U] & BIT(id % 32U)) != 0U;
+}
 
-	if (nb_next_short_id < 0xFEU) {
-		nb_next_short_id++;
+static bool nb_sid_in_use(uint16_t id)
+{
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		if (nb_sid_owned_by(&nb_ports[i], id)) {
+			return true;
+		}
 	}
-	return id;
+	return false;
+}
+
+uint16_t nb_alloc_short_id(struct nb_port *via)
+{
+	for (uint16_t tries = 0U; tries < NB_SID_MAX; tries++) {
+		uint16_t id = nb_next_short_id;
+
+		nb_next_short_id = (nb_next_short_id >= NB_SID_MAX) ?
+			1U : (uint8_t)(nb_next_short_id + 1U);
+		if (id == NB_MY_NODE_ID || nb_sid_in_use(id)) {
+			continue;
+		}
+		via->sid_owned[id / 32U] |= BIT(id % 32U);
+		return id;
+	}
+	return 0U; /* every id is held by a live member */
+}
+
+/* Hand one id back: free it, drop it from the roster and forget its mode-A
+ * identity (whose departure observer then releases its cluster range). @return
+ * true if the roster changed, so a batch of drops floods the table once. */
+static bool nb_sid_drop(struct nb_port *via, uint16_t id)
+{
+	if (id == 0U || id > NB_SID_MAX || !nb_sid_owned_by(via, id)) {
+		return false;
+	}
+	via->sid_owned[id / 32U] &= ~BIT(id % 32U);
+	nb_cluster_src_forget((uint8_t)id);
+	return nb_roster_drop_member(id);
+}
+
+void nb_release_short_id(struct nb_port *via, uint16_t id)
+{
+	if (nb_sid_drop(via, id)) {
+		nb_roster_publish();
+	}
+}
+
+/* A downstream subtree departed: return every id minted through its port. */
+static void nb_release_port_ids(struct nb_port *p)
+{
+	bool changed = false;
+
+	for (uint16_t w = 0U; w < NB_SID_WORDS; w++) {
+		if (p->sid_owned[w] == 0U) {
+			continue;
+		}
+		for (uint16_t b = 0U; b < 32U; b++) {
+			changed |= nb_sid_drop(p, (uint16_t)(w * 32U + b));
+		}
+	}
+	if (changed) {
+		nb_roster_publish();
+	}
 }
 
 #if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
@@ -200,11 +284,10 @@ static uint8_t nb_fwd_mode_effective(void)
  * every 6-byte input record. Learned at the DIRECT main-side HELLO grant, where
  * the child's HELLO (with UID) is in hand; a relayed descendant's UID never
  * reaches the main (the ROUTE_UPDATE request carries none), so its events resolve
- * NO_NODE and drop — multi-hop UID propagation is a later increment. Owned by the
- * node_bus thread: learn (join) and read (RX) both run there, so no lock. Short-
- * ids are monotonic (nb_alloc_short_id never reuses pre-wrap), so a departed
- * node's slot is never re-queried before it would be overwritten — a stale slot
- * is benign, hence no per-departure eviction. */
+ * NO_NODE and drop — unless the relay re-states it upstream (NODE_DESCRIPTOR).
+ * Owned by the node_bus thread: learn (join), read (RX) and forget (departure,
+ * via the short-id release) all run there, so no lock. A slot is keyed by short-id
+ * but upserted by UID, so a node that rejoins under a new id reuses its slot. */
 struct nb_cluster_src {
 	uint8_t src;                          /* granted short-id, 0 = empty */
 	uint8_t uid_len;
@@ -273,19 +356,30 @@ void nb_cluster_src_learn(uint8_t src, const struct remappr_hello *hello)
 		return; /* nothing to key on / malformed */
 	}
 
-	/* Upsert: an existing src updates in place (a re-join under the same id),
-	 * else the first empty slot takes it. A full table drops the newcomer —
-	 * a bounded cluster, like the roster. */
+	/* Upsert: the slot already holding this src or this UID (a node that
+	 * rejoined under a new id) updates in place, else the first empty slot takes
+	 * it. A full table drops the newcomer — a bounded cluster, like the roster. */
 	struct nb_cluster_src *slot = NULL;
+	struct nb_cluster_src *empty = NULL;
 
 	for (int i = 0; i < NB_CLUSTER_SRC_MAX; i++) {
-		if (nb_cluster_srcs[i].src == src) {
-			slot = &nb_cluster_srcs[i];
+		struct nb_cluster_src *s = &nb_cluster_srcs[i];
+
+		if (s->src == 0U) {
+			if (empty == NULL) {
+				empty = s;
+			}
+			continue;
+		}
+		if (s->src == src ||
+		    (s->uid_len == hello->uid_len &&
+		     memcmp(s->uid, hello->uid, hello->uid_len) == 0)) {
+			slot = s;
 			break;
 		}
-		if (slot == NULL && nb_cluster_srcs[i].src == 0U) {
-			slot = &nb_cluster_srcs[i];
-		}
+	}
+	if (slot == NULL) {
+		slot = empty;
 	}
 	if (slot == NULL) {
 		return;
@@ -412,6 +506,11 @@ void nb_cfg_refresh_ident(void)
 	for (int i = 0; i < NB_PORT_COUNT; i++) {
 		nb_ports[i].join_cfg.local_config_hash = nb_cfg_crc;
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	/* §6 score criterion 3: a node holding a valid replicated config is the
+	 * better main. Live — the FSM reads its config through a pointer. */
+	nb_elect_cfg.self.config_crc_valid = (nb_cfg_version != 0U);
+#endif
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC */
 
@@ -462,8 +561,10 @@ void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 	}
 }
 
-/* Emit a release for every key still down through this port, then forget them
- * (rule 21: a departed subtree leaves no stuck keys). Shared (node_bus_internal.h). */
+/* Emit a release for every key still down through this port to the LOCAL sink,
+ * then forget them (rule 21: a departed subtree leaves no stuck keys). The §6
+ * release-all calls this directly — a demoting main releases to its own host.
+ * Shared (node_bus_internal.h). */
 void nb_synthesize_releases(struct nb_port *p)
 {
 	for (uint8_t i = 0; i < p->pressed_count; i++) {
@@ -478,15 +579,21 @@ void nb_synthesize_releases(struct nb_port *p)
 	p->pressed_count = 0;
 }
 
+static int nb_frame_control(uint8_t type, uint16_t dst, const uint8_t *payload,
+			    uint16_t len, uint8_t *frame, size_t cap);
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
 /* §5.2 loss-repair: this node's forwarded held-KEY set toward the single upstream
- * link — the source of the periodic STATE_SNAPSHOT. Written only by the node_bus
- * thread (both forward paths run there). */
+ * link — the source of the periodic STATE_SNAPSHOT. Both forward paths write it:
+ * the node_bus thread (relayed rx) and the caller of remappr_node_bus_submit_input
+ * (the engine thread). Every access holds the upstream port's tx_lock, together
+ * with the queue push it describes, so the snapshot matches the FIFO around it. */
 static struct nb_pressed nb_fwd_held[NB_PRESSED_MAX];
 static uint8_t  nb_fwd_count;
 static uint32_t nb_last_refresh_ms;
 
-void nb_fwd_track(const struct remappr_input_event *ev)
+/* Caller holds nb_ports[nb_upstream].tx_lock. */
+static void nb_fwd_track(const struct remappr_input_event *ev)
 {
 	if (ev->kind != REMAPPR_INPUT_KEY) {
 		return; /* keys are the stuck-key concern; consumer/pointer self-clear */
@@ -597,21 +704,39 @@ void nb_reconcile_snapshot(struct nb_port *p, const uint8_t *payload, uint16_t l
 	}
 }
 
+/* @p p is the upstream port (nb_service_input_refresh checks), whose tx_lock also
+ * guards nb_fwd_held: copy the set and queue its frame in one critical section, so
+ * no key edge can slip between the snapshot and its place in the FIFO. */
 static void nb_send_input_snapshot(struct nb_port *p)
 {
 	uint8_t payload[1U + NB_PRESSED_MAX * NB_SNAPSHOT_ENTRY_WIRE];
+	uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
+	int rc = REMAPPR_NP_EINVAL;
 
-	payload[0] = nb_fwd_count;
-	for (uint8_t i = 0; i < nb_fwd_count; i++) {
-		uint8_t *e = &payload[1 + (size_t)i * NB_SNAPSHOT_ENTRY_WIRE];
+	K_SPINLOCK(&p->tx_lock) {
+		int n;
 
-		e[0] = nb_fwd_held[i].src;
-		e[1] = (uint8_t)nb_fwd_held[i].input_id;
-		e[2] = (uint8_t)(nb_fwd_held[i].input_id >> 8);
+		payload[0] = nb_fwd_count;
+		for (uint8_t i = 0; i < nb_fwd_count; i++) {
+			uint8_t *e = &payload[1 + (size_t)i * NB_SNAPSHOT_ENTRY_WIRE];
+
+			e[0] = nb_fwd_held[i].src;
+			e[1] = (uint8_t)nb_fwd_held[i].input_id;
+			e[2] = (uint8_t)(nb_fwd_held[i].input_id >> 8);
+		}
+		n = nb_frame_control(REMAPPR_PKT_STATE_SNAPSHOT, REMAPPR_CTRL_BROADCAST,
+				     payload, (uint16_t)(1U + (uint16_t)nb_fwd_count *
+							 NB_SNAPSHOT_ENTRY_WIRE),
+				     frame, sizeof(frame));
+		if (n > 0) {
+			rc = remappr_tx_queue_push(&p->txq, frame, (uint16_t)n,
+						   REMAPPR_TX_CONTROL);
+		}
 	}
-	nb_send_control(p, REMAPPR_PKT_STATE_SNAPSHOT, REMAPPR_CTRL_BROADCAST,
-			payload, (uint16_t)(1U + (uint16_t)nb_fwd_count *
-					    NB_SNAPSHOT_ENTRY_WIRE));
+	if (rc != REMAPPR_NP_OK) {
+		LOG_DBG("%s: snapshot not queued (%d)", p->name, rc);
+	}
+	k_sem_give(&nb_wake);
 }
 
 /* Re-advertise our forwarded held-key set on a READY upstream whose peer also
@@ -633,38 +758,50 @@ static void nb_service_input_refresh(struct nb_port *p, uint32_t now)
 
 /* ---- TX path ------------------------------------------------------------- */
 
+/* Only the node_bus thread kicks, so tx_active is refilled by one thread, and only
+ * once the UART callback has dropped tx_busy. */
 static void nb_kick_tx(struct nb_port *p)
 {
-	int n;
+	int n = 0;
 
-	if (p->tx_busy || remappr_tx_queue_count(&p->txq) == 0) {
-		return;
+	K_SPINLOCK(&p->tx_lock) {
+		if (!p->tx_busy && remappr_tx_queue_count(&p->txq) != 0U) {
+			n = remappr_tx_queue_pop(&p->txq, p->tx_active,
+						 sizeof(p->tx_active), NULL);
+			p->tx_busy = (n > 0);
+		}
 	}
-	n = remappr_tx_queue_pop(&p->txq, p->tx_active, sizeof(p->tx_active), NULL);
 	if (n <= 0) {
 		return;
 	}
-	p->tx_busy = true;
+	/* Outside the lock: a driver may report TX_DONE from inside uart_tx(). */
 	if (uart_tx(p->uart, p->tx_active, (size_t)n, SYS_FOREVER_US) != 0) {
-		p->tx_busy = false; /* driver refused — retry next tick */
+		K_SPINLOCK(&p->tx_lock) {
+			p->tx_busy = false; /* driver refused — retry next tick */
+		}
 	}
 }
 
-void nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
-		enum remappr_tx_class cls)
+int nb_enqueue(struct nb_port *p, const uint8_t *frame, uint16_t len,
+	       enum remappr_tx_class cls)
 {
-	int rc = remappr_tx_queue_push(&p->txq, frame, len, cls);
+	int rc = REMAPPR_NP_EINVAL;
 
+	K_SPINLOCK(&p->tx_lock) {
+		rc = remappr_tx_queue_push(&p->txq, frame, len, cls);
+	}
 	if (rc == REMAPPR_NP_EFULL) {
-		LOG_WRN("%s: CONTROL TX back-pressure (queue full)", p->name);
+		LOG_WRN("%s: CONTROL TX queue full — frame dropped", p->name);
 	} else if (rc != REMAPPR_NP_OK) {
 		LOG_WRN("%s: TX enqueue failed (%d)", p->name, rc);
 	}
 	k_sem_give(&nb_wake);
+	return rc;
 }
 
-void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
-		     const uint8_t *payload, uint16_t len)
+/* Build one CONTROL frame originated by this node into @p frame. */
+static int nb_frame_control(uint8_t type, uint16_t dst, const uint8_t *payload,
+			    uint16_t len, uint8_t *frame, size_t cap)
 {
 	struct remappr_ctrl_header h = {
 		.len = len,
@@ -676,14 +813,68 @@ void nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
 		.hop_limit = 8,
 		.timestamp = nb_now() * 1000U,
 	};
-	uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
-	int n = remappr_ctrl_frame(&h, payload, frame, sizeof(frame));
 
-	if (n > 0) {
-		nb_enqueue(p, frame, (uint16_t)n, REMAPPR_TX_CONTROL);
-	} else {
+	return remappr_ctrl_frame(&h, payload, frame, cap);
+}
+
+int nb_send_control(struct nb_port *p, uint8_t type, uint16_t dst,
+		    const uint8_t *payload, uint16_t len)
+{
+	uint8_t frame[REMAPPR_CTRL_FRAME_MAX];
+	int n = nb_frame_control(type, dst, payload, len, frame, sizeof(frame));
+
+	if (n <= 0) {
 		LOG_ERR("%s: control frame build failed (%d)", p->name, n);
+		return (n < 0) ? n : REMAPPR_NP_EINVAL;
 	}
+	return nb_enqueue(p, frame, (uint16_t)n, REMAPPR_TX_CONTROL);
+}
+
+int nb_forward_upstream(const struct remappr_input_event *ev)
+{
+	uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
+	struct nb_port *up;
+	int n, rc = REMAPPR_NP_EINVAL;
+
+	if (nb_upstream < 0) {
+		return -ENODEV;
+	}
+	n = remappr_input_event_frame(ev, frame, sizeof(frame));
+	if (n <= 0) {
+		return (n < 0) ? n : REMAPPR_NP_EINVAL;
+	}
+	up = &nb_ports[nb_upstream];
+	K_SPINLOCK(&up->tx_lock) {
+		rc = remappr_tx_queue_push(&up->txq, frame, (uint16_t)n,
+					   REMAPPR_TX_INPUT);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
+		nb_fwd_track(ev); /* §5.2: remember what we forwarded */
+#endif
+	}
+	k_sem_give(&nb_wake);
+	return rc;
+}
+
+/* A downstream subtree departed: release every key still down through it — to
+ * the local sink on the input-consuming main, or forwarded upstream on a relay,
+ * where the main saw those presses arrive through us (rule 21 across hops). */
+static void nb_port_release_held(struct nb_port *p)
+{
+	if (nb_role_is_main()) {
+		nb_synthesize_releases(p);
+		return;
+	}
+	for (uint8_t i = 0; i < p->pressed_count; i++) {
+		struct remappr_input_event rel = {
+			.kind = p->pressed[i].kind,
+			.pressed = false,
+			.src = p->pressed[i].src,
+			.input_id = p->pressed[i].input_id,
+		};
+
+		(void)nb_forward_upstream(&rel);
+	}
+	p->pressed_count = 0;
 }
 
 void nb_send_hello(struct nb_port *p)
@@ -725,7 +916,7 @@ void nb_send_hello(struct nb_port *p)
 		.max_baud = 1000000,
 		.uid_len = sizeof(uid),
 	};
-	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint8_t payload[REMAPPR_HELLO_WIRE_MAX];
 	int n;
 
 	memcpy(hello.uid, uid, sizeof(uid));
@@ -803,15 +994,18 @@ static void nb_send_heartbeat(struct nb_port *p)
  * the parent stamps t2 (rx) and t3 (tx) and answers with a RESP echoing t1 and
  * carrying its own offset-to-root; the child stamps t4 and folds the sample. */
 
-void nb_send_sync_req(struct nb_port *p)
+void nb_send_sync_req(struct nb_port *p, uint32_t now)
 {
 	struct remappr_sync_req req = {.t1 = nb_ts_now()};
 	uint8_t payload[REMAPPR_SYNC_REQ_WIRE];
 	int n = remappr_sync_req_encode(&req, payload, sizeof(payload));
 
 	if (n > 0) {
+		/* A newer REQ supersedes an unanswered one: a late RESP to the old
+		 * t1 no longer matches and is dropped. */
 		p->sync_t1 = req.t1;
 		p->sync_pending = true;
+		p->last_sync_ms = now;
 		nb_send_control(p, REMAPPR_PKT_TIME_SYNC, NB_MY_NODE_ID,
 				payload, (uint16_t)n);
 	}
@@ -879,9 +1073,10 @@ void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
 		LOG_DBG("%s: awaiting child SYNC_REQ", p->name);
 	}
 	if (actions & REMAPPR_JOIN_ACT_REQUEST_CONFIG_SYNC) {
-		/* M4 stub: config replication (§19) is M5 — treat the pull as
-		 * instantly complete so the FSM reaches READY. */
-		LOG_DBG("%s: config-sync stub -> immediate", p->name);
+		/* The parent does not wait out the child's §19 pull: the child pulls
+		 * on its own (it watches our HEARTBEAT identity, see
+		 * node_bus_config_sync.c), so the link goes READY now. */
+		LOG_DBG("%s: config differs — child pulls (§19)", p->name);
 		nb_run_actions(p, remappr_join_config_synced(&p->join, now), now);
 	}
 	if (actions & REMAPPR_JOIN_ACT_MARK_READY) {
@@ -891,7 +1086,7 @@ void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
 			p->join.short_id, p->join.negotiated_ver);
 	}
 	if (actions & REMAPPR_JOIN_ACT_SYNTHESIZE_RELEASES) {
-		nb_synthesize_releases(p);
+		nb_port_release_held(p);
 	}
 	if (actions & REMAPPR_JOIN_ACT_SWAP_AND_RETRY) {
 		/* No pin crossover on emul/native-pty; resend HELLO. On STM32
@@ -921,25 +1116,6 @@ bool nb_detect_level(struct nb_port *p)
 		return v > 0;
 	}
 	return p->detect_virt;
-}
-
-static void nb_service_detect(struct nb_port *p, uint32_t now)
-{
-	bool level = nb_detect_level(p);
-
-	if (level != p->detect_last) {
-		p->detect_last = level;
-		if (!level) {
-			p->ready = false;
-			p->child = NB_CHILD_IDLE;
-			p->sync_pending = false; /* resync on rejoin (§23) */
-			p->awaiting_id = false;  /* re-request a short-id on rejoin (§12) */
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-			nb_pulling = false;      /* re-pull on rejoin (§19) */
-#endif
-		}
-		nb_run_actions(p, remappr_join_detect(&p->join, level, now), now);
-	}
 }
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
@@ -1001,19 +1177,102 @@ static void nb_service_degrade(uint32_t now)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_FAILOVER */
 
+/* A peer is (being) joined on this port: either side of the handshake has moved
+ * past HELLO. An INCOMPATIBLE port (§36) is idle, not engaged. */
+static bool nb_link_engaged(const struct nb_port *p)
+{
+	return p->ready || p->child >= NB_CHILD_HELLO_SENT ||
+	       (p->join.state >= REMAPPR_JOIN_TIME_SYNC &&
+		p->join.state <= REMAPPR_JOIN_READY);
+}
+
+/* One teardown for a port whose peer is gone — its DETECT line dropped or its
+ * heartbeats stopped. Chosen by the port's DIRECTION, not by this node's role: a
+ * relay is the parent on its downstream ports and a child on its upstream one. */
+static void nb_port_departed(struct nb_port *p, uint32_t now)
+{
+	bool was_ready = p->ready;
+	/* Captured before the join FSM resets: the short-id this port's child was
+	 * granted, if its join got that far. */
+	bool had_id = p->join.state >= REMAPPR_JOIN_TIME_SYNC &&
+		      p->join.state <= REMAPPR_JOIN_READY;
+	uint16_t sid = p->join.short_id;
+
+	p->ready = false;
+	p->sync_pending = false; /* resync on rejoin (§23) */
+	p->awaiting_id = false;  /* re-request a short-id on rejoin (§12) */
+	p->peer_caps = 0U;       /* re-learned from the next HELLO */
+	p->peer_flags = 0U;      /* a BUSY grace belonged to the departed peer */
+
+	/* Release held keys (rule 21) before the ids go: a mode-A coordinator
+	 * resolves each release through the src -> UID map the release forgets. */
+	nb_run_actions(p, remappr_join_detect(&p->join, false, now), now);
+
+	if (p->dir == NB_DOWNSTREAM) {
+		if (nb_role_is_main()) {
+			nb_release_port_ids(p); /* the subtree's ids, roster, identity */
+		} else if (had_id && sid != 0U) {
+			nb_route_release((uint8_t)(p - nb_ports), sid); /* tell the main */
+		}
+		return;
+	}
+
+	/* Child side: we lost our parent. */
+	p->child = NB_CHILD_IDLE;
+	p->my_short_id = 0U;           /* forward nothing until re-assigned */
+	remappr_timesync_init(&p->ts); /* the parent's clock may have restarted */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+	nb_pulling = false;            /* re-pull on rejoin (§19) */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	/* §N5a: losing a live PARENT means we have no coordinator — promote to
+	 * standalone-main so the local keymap keeps typing on our own host link. */
+	if (was_ready) {
+		nb_degrade_to_standalone();
+	}
+#else
+	ARG_UNUSED(was_ready);
+#endif
+}
+
+static void nb_service_detect(struct nb_port *p, uint32_t now)
+{
+	bool level = nb_detect_level(p);
+
+	if (level == p->detect_last) {
+		return;
+	}
+	p->detect_last = level;
+	if (level) {
+		nb_run_actions(p, remappr_join_detect(&p->join, true, now), now);
+	} else {
+		nb_port_departed(p, now);
+	}
+}
+
+/* §23: a converged child keeps re-measuring its parent offset, so crystal drift
+ * and a parent's own re-sync keep reaching its root-clock stamps. */
+static void nb_service_resync(struct nb_port *p, uint32_t now)
+{
+	if (CONFIG_REMAPPR_NODE_BUS_RESYNC_MS == 0 || p->dir != NB_UPSTREAM ||
+	    p->child != NB_CHILD_READY) {
+		return;
+	}
+	if ((now - p->last_sync_ms) >= (uint32_t)CONFIG_REMAPPR_NODE_BUS_RESYNC_MS) {
+		nb_send_sync_req(p, now);
+	}
+}
+
 static void nb_service_liveness(struct nb_port *p, uint32_t now)
 {
 	/* Periodic heartbeat once the link is up. */
-	if ((p->ready || p->child >= NB_CHILD_HELLO_SENT ||
-	     p->join.state >= REMAPPR_JOIN_TIME_SYNC) &&
+	if (nb_link_engaged(p) &&
 	    (now - p->last_hb_ms) >= CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_MS) {
 		p->last_hb_ms = now;
 		nb_send_heartbeat(p);
 	}
 
-	/* Departure: a READY port that has gone silent. Drive a synthetic
-	 * DETECT deassert so the main side runs SYNTHESIZE_RELEASES (rule 21);
-	 * the child side simply drops back to IDLE. */
+	/* Departure: a READY port that has gone silent. */
 	uint32_t departure_ms = CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS;
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
@@ -1027,31 +1286,7 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 
 	if (p->ready && (now - p->last_rx_ms) >= departure_ms) {
 		LOG_WRN("%s: heartbeat lost — departing", p->name);
-		p->ready = false;
-		if (nb_role_is_main()) {
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-			/* §N4c: forget the departed child's identity and let the app
-			 * release the cluster range it placed that node in. Before the
-			 * join FSM resets the port, while its short-id is still ours. */
-			nb_cluster_src_forget((uint8_t)p->join_cfg.assign_short_id);
-#endif
-			nb_run_actions(p, remappr_join_detect(&p->join, false, now),
-				       now);
-		} else {
-			p->child = NB_CHILD_IDLE;
-			p->sync_pending = false; /* resync on rejoin (§23) */
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-			nb_pulling = false;      /* re-pull on rejoin (§19) */
-#endif
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
-			/* §N5a: losing the upstream PARENT (not a downstream child)
-			 * means we have no coordinator — promote to standalone-main
-			 * so the local keymap keeps typing on our own host link. */
-			if (p->dir == NB_UPSTREAM) {
-				nb_degrade_to_standalone();
-			}
-#endif
-		}
+		nb_port_departed(p, now);
 		/* Re-arm: the DETECT line may still be asserted (silent link,
 		 * not an unplug). Force a fresh rising edge so the join retries
 		 * if the peer comes back without a physical re-plug. */
@@ -1069,24 +1304,36 @@ static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
 	ARG_UNUSED(dev);
 
 	switch (evt->type) {
-	case UART_RX_RDY:
-		ring_buf_put(&p->rx_rb, evt->data.rx.buf + evt->data.rx.offset,
-			     evt->data.rx.len);
+	case UART_RX_RDY: {
+		uint32_t put = ring_buf_put(&p->rx_rb,
+					    evt->data.rx.buf + evt->data.rx.offset,
+					    evt->data.rx.len);
+
+		/* The ring is ~2.5 ms of line time at 1 Mbaud: a starved node_bus
+		 * thread loses bytes here (the CRC then drops the frame) — count them
+		 * so the loss is visible in the peer status. */
+		p->rx_drops += (uint32_t)evt->data.rx.len - put;
 		k_sem_give(&nb_wake);
 		break;
+	}
 	case UART_RX_BUF_REQUEST:
 		uart_rx_buf_rsp(p->uart, p->rx_buf[p->rx_next], NB_RX_CHUNK);
 		p->rx_next ^= 1U;
 		break;
 	case UART_RX_DISABLED:
-		/* Re-arm continuous reception. */
+		/* Re-arm continuous reception — unless init gave this port up. */
+		if (p->rx_stop) {
+			break;
+		}
 		p->rx_next = 1U;
 		uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
 			       1000); /* 1 ms idle flush */
 		break;
 	case UART_TX_DONE:
 	case UART_TX_ABORTED:
-		p->tx_busy = false;
+		K_SPINLOCK(&p->tx_lock) {
+			p->tx_busy = false;
+		}
 		k_sem_give(&nb_wake);
 		break;
 	default:
@@ -1231,8 +1478,7 @@ static void nb_service_baud(struct nb_port *p, uint32_t now)
 	case NB_BAUD_IDLE:
 		if (p->baud_target != 0U && p->baud_target != p->baud_cur &&
 		    (p->peer_caps & REMAPPR_NODE_CAP_BAUD_SWITCH) &&
-		    (p->ready || p->child >= NB_CHILD_HELLO_SENT ||
-		     p->join.state >= REMAPPR_JOIN_TIME_SYNC)) {
+		    nb_link_engaged(p)) {
 			uint8_t req[4];
 
 			nb_baud_wr(req, p->baud_target);
@@ -1287,6 +1533,23 @@ static void nb_baud_set_target(uint32_t baud)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH */
 
+/* Advance the port's join FSM — except while a relay holds its child's join in
+ * HELLO_WAIT for the main's short-id grant (§12): the grant crosses every hop to
+ * the main and back, which can outlast the HELLO timeout. Bounded, so a lost
+ * grant still falls through to the normal retry/abandon. */
+static void nb_service_join_tick(struct nb_port *p, uint32_t now)
+{
+	if (p->awaiting_id) {
+		if ((now - p->awaiting_since) <
+		    2U * (uint32_t)CONFIG_REMAPPR_NODE_BUS_HELLO_TIMEOUT_MS) {
+			return;
+		}
+		LOG_WRN("%s: no short-id grant — retrying the join", p->name);
+		p->awaiting_id = false;
+	}
+	nb_run_actions(p, remappr_join_tick(&p->join, now), now);
+}
+
 static void nb_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -1301,8 +1564,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 
 			nb_service_detect(p, now);
 			nb_drain_rx(p, now);
-			nb_run_actions(p, remappr_join_tick(&p->join, now), now);
+			nb_service_join_tick(p, now);
 			nb_service_liveness(p, now);
+			nb_service_resync(p, now);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
 			nb_service_input_refresh(p, now);
 #endif
@@ -1457,16 +1721,21 @@ int remappr_node_bus_add_control_handler(uint8_t type,
 		}
 	}
 	if (free_slot == NULL) {
+		LOG_ERR("no CONTROL handler slot for verb 0x%02x "
+			"(CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS)", type);
 		return -ENOMEM;
 	}
 	free_slot->type = type;
-	free_slot->cb = cb;
 	free_slot->user = user;
+	/* Publish cb last: the node_bus thread may already be dispatching, and a
+	 * slot goes live the moment its cb is non-NULL. */
+	barrier_dmem_fence_full();
+	free_slot->cb = cb;
 	return 0;
 }
 
-int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
-				  const uint8_t *payload, uint16_t len)
+int nb_originate_control(uint8_t type, uint16_t dst, const uint8_t *payload,
+			 uint16_t len, bool all_ports)
 {
 	if (!nb_inited) {
 		return -ENODEV;
@@ -1478,10 +1747,9 @@ int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
 		return REMAPPR_NP_EINVAL;
 	}
 
-	/* Flood out every downstream port toward the leaves (§7). */
 	for (int i = 0; i < NB_PORT_COUNT; i++) {
-		if (nb_ports[i].dir == NB_DOWNSTREAM) {
-			nb_send_control(&nb_ports[i], type, dst, payload, len);
+		if (all_ports || nb_ports[i].dir == NB_DOWNSTREAM) {
+			(void)nb_send_control(&nb_ports[i], type, dst, payload, len);
 		}
 	}
 
@@ -1502,16 +1770,27 @@ int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
 	return 0;
 }
 
+int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
+				  const uint8_t *payload, uint16_t len)
+{
+	/* Flood out every downstream port toward the leaves (§7). */
+	return nb_originate_control(type, dst, payload, len, false);
+}
+
 uint32_t remappr_node_bus_cluster_now_ms(void)
 {
-	/* A synced child reports its parent/root-corrected time so the whole tree
-	 * shares one phase reference (§9); the root and any unsynced node fall back
-	 * to local uptime. The sync filter runs in the 1 MHz domain (§23). */
+	/* The cluster clock is the ROOT's 1 MHz counter (§9/§23), in ms: a synced
+	 * child maps its own µs into the root's domain, the root (and any unsynced
+	 * node) reads its own. It is the same u32 µs count mode-A INPUT_EVENT stamps
+	 * come from, so a coordinator ageing a forwarded event compares like with
+	 * like. Only the root's µs mod 2^32 is shared over the wire, so the ms value
+	 * wraps with it — every ~71.6 min, on every node at the same instant. */
+	uint32_t us = nb_ts_now();
+
 	if (nb_upstream >= 0 && nb_ports[nb_upstream].ts.synced) {
-		return remappr_timesync_to_root(&nb_ports[nb_upstream].ts,
-						nb_ts_now()) / 1000U;
+		us = remappr_timesync_to_root(&nb_ports[nb_upstream].ts, us);
 	}
-	return nb_now();
+	return us / 1000U;
 }
 
 int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
@@ -1530,6 +1809,11 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
 	if (nb_upstream < 0) {
 		return -ENODEV;
 	}
+	/* Not joined (or rejoining): there is no short-id to stamp yet, and a frame
+	 * with src 0 or a stale id would reach a coordinator that cannot place it. */
+	if (nb_ports[nb_upstream].child != NB_CHILD_READY) {
+		return -EAGAIN;
+	}
 
 	local = *ev;
 	local.src = (uint8_t)nb_ports[nb_upstream].my_short_id;
@@ -1544,20 +1828,7 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
 			&nb_ports[nb_upstream].ts, nb_ts_now()) / 16U) & 0xFFFFU);
 	}
 #endif
-	{
-		uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
-		int n = remappr_input_event_frame(&local, frame, sizeof(frame));
-
-		if (n <= 0) {
-			return n;
-		}
-		nb_enqueue(&nb_ports[nb_upstream], frame, (uint16_t)n,
-			   REMAPPR_TX_INPUT);
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
-		nb_fwd_track(&local); /* §5.2: remember what we forwarded */
-#endif
-	}
-	return 0;
+	return nb_forward_upstream(&local);
 }
 
 int remappr_node_bus_set_detect(uint8_t port_index, bool present)
@@ -1640,6 +1911,7 @@ int remappr_node_bus_peer_status(uint8_t port_index,
 	out->flags = p->peer_flags;
 	out->ready = p->ready;
 	out->seen  = p->peer_status_seen;
+	out->rx_drops = p->rx_drops;
 	return 0;
 }
 
@@ -1895,8 +2167,25 @@ static int nb_port_setup(struct nb_port *p, int index)
 	}
 
 	uart_callback_set(p->uart, nb_uart_cb, p);
+	p->rx_stop = false;
 	p->rx_next = 1U;
-	return uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+
+	int rc = uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+
+	/* -EBUSY: still receiving from an init that failed on a later port (its
+	 * disable may not have completed) — the callback re-arms, rx_stop is clear. */
+	return (rc == -EBUSY) ? 0 : rc;
+}
+
+/* Undo nb_port_setup() on the ports a failed init already armed, so their UARTs
+ * stop filling rings no thread drains and a retried init can arm them again. */
+static void nb_ports_disarm(int count)
+{
+	for (int i = 0; i < count; i++) {
+		nb_ports[i].rx_stop = true;
+		(void)uart_rx_disable(nb_ports[i].uart);
+	}
+	nb_upstream = -1;
 }
 
 int remappr_node_bus_init(void)
@@ -1908,17 +2197,24 @@ int remappr_node_bus_init(void)
 	for (int i = 0; i < NB_PORT_COUNT; i++) {
 		struct nb_port *p = &nb_ports[i];
 
+		p->uart = nb_port_dt[i].uart;
+		p->detect = nb_port_dt[i].detect;
+		p->dir = nb_port_dt[i].dir;
+		p->name = nb_port_dt[i].name;
+		p->assign_short_id = nb_port_dt[i].assign_short_id;
+
 		p->join_cfg.debounce_ms = CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS;
 		p->join_cfg.hello_timeout_ms =
 			CONFIG_REMAPPR_NODE_BUS_HELLO_TIMEOUT_MS;
 		p->join_cfg.local_proto_min = REMAPPR_NODE_PROTO_VERSION;
 		p->join_cfg.local_proto_max = REMAPPR_NODE_PROTO_VERSION;
 		p->join_cfg.assign_short_id = p->assign_short_id;
-		p->join_cfg.local_config_hash = 0; /* §19 config hash is M5 */
+		p->join_cfg.local_config_hash = 0; /* §19: seeded by nb_cfg_refresh_ident */
 
 		int rc = nb_port_setup(p, i);
 
 		if (rc != 0) {
+			nb_ports_disarm(i);
 			return rc;
 		}
 	}
@@ -1938,7 +2234,8 @@ int remappr_node_bus_init(void)
 	} else if (nb_elect_seed_role == 0) {
 		nb_elect_cfg.self.transport_class = (uint8_t)REMAPPR_XPORT_NONE;
 	}
-	nb_elect_cfg.self.config_crc_valid = false; /* set once §19 sync lands */
+	/* §19: nb_cfg_refresh_ident() raises it while a replicated config is held. */
+	nb_elect_cfg.self.config_crc_valid = false;
 	nb_elect_cfg.self.uid_len = 4;
 	nb_elect_cfg.self.uid[0] = (uint8_t)(NB_MY_NODE_ID & 0xFF);
 	nb_elect_cfg.self.uid[1] = (uint8_t)(NB_MY_NODE_ID >> 8);
@@ -1955,7 +2252,8 @@ int remappr_node_bus_init(void)
 	nb_elect_cfg.handover_min_interval_ms =
 		CONFIG_REMAPPR_NODE_BUS_HANDOVER_MIN_INTERVAL_MS;
 	/* N6: overlay the config-blob link profile's cadence over the Kconfig
-	 * defaults above, before the FSM copies the config. */
+	 * defaults above. The FSM keeps a pointer to nb_elect_cfg, so a later
+	 * set_main / link-profile edit applies to the live election directly. */
 	if (nb_link_profile_pending) {
 		nb_elect_apply_profile();
 	}

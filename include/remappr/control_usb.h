@@ -70,8 +70,11 @@ int remappr_control_usb_poll(uint8_t *req, size_t cap);
 
 /**
  * Submit @p len response bytes as a HID Input report (zero-padded to the report
- * size). @return 0 on success, -EAGAIN if the host has not configured the
- * interface yet, or another negative errno from the HID stack.
+ * size) and wait (bounded) for the host to read it, so a §9.2 FRAG chain is paced
+ * one frame per host read. @return 0 on success, -EAGAIN if the host has not
+ * configured the interface yet, -ETIMEDOUT if the host did not read it in time,
+ * -EBUSY while an earlier timed-out reply still owns the (zero-copy) staging
+ * buffer, or another negative errno from the HID stack.
  */
 int remappr_control_usb_send(const uint8_t *resp, size_t len);
 
@@ -79,9 +82,9 @@ int remappr_control_usb_send(const uint8_t *resp, size_t len);
  * Push an unsolicited event frame (tag | @p event_id | len | @p payload) as a
  * HID Input report. Fire-and-forget telemetry: callers ignore the return.
  *
- * @return 0 on success, -EAGAIN if the interface is not ready or the endpoint
- *         is busy (the event is dropped), -EMSGSIZE if the payload is too large,
- *         or another negative errno from the HID stack.
+ * @return 0 on success, -EAGAIN if the interface is not ready, -EBUSY while the
+ *         previous event is still unread (this one is dropped), -EMSGSIZE if the
+ *         payload is too large, or another negative errno from the HID stack.
  */
 int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
 				   size_t len);
@@ -92,7 +95,8 @@ int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
  * the EVENT flag]...), which is already fully framed by the control core. Unlike
  * remappr_control_usb_send() this is fire-and-forget (never flow-controlled) and
  * unlike remappr_control_usb_send_event() it adds no 0xE0 wrapper. @return 0,
- * -EAGAIN (interface not ready / endpoint busy), -EMSGSIZE, or a HID-stack errno.
+ * -EAGAIN (interface not ready), -EBUSY (the previous push is still unread; this
+ * one is dropped), -EMSGSIZE, or a HID-stack errno.
  */
 int remappr_control_usb_send_frame(const uint8_t *frame, size_t len);
 

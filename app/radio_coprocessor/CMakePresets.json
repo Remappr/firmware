@@ -1,0 +1,14 @@
+{
+  "version": 6,
+  "include": ["../../tools/ide/CMakePresets.common.json"],
+  "configurePresets": [
+    {
+      "name": "coproc-52840dk",
+      "displayName": "radio_coprocessor · nrf52840dk (2.4 GHz)",
+      "inherits": "nrf52840dk"
+    }
+  ],
+  "buildPresets": [
+    { "name": "coproc-52840dk", "configurePreset": "coproc-52840dk" }
+  ]
+}

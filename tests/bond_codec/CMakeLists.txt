@@ -14,3 +14,8 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
 	src/test_bond_codec.c
 )
+
+# <psa/crypto.h> (pulled in via radio_crypto.h) lives in the mbedTLS interface.
+if(CONFIG_MBEDTLS)
+  target_link_libraries(app PRIVATE mbedTLS)
+endif()

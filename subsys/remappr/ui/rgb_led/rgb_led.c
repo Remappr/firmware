@@ -32,8 +32,10 @@
 LOG_MODULE_REGISTER(remappr_rgb_led, CONFIG_REMAPPR_RGB_LED_LOG_LEVEL);
 
 /* Shared state, written by set()/the control sink/the per-key setters, read by
- * the render work. Tiny copies under a spinlock. */
+ * the render work. Tiny copies under a spinlock. rgb_gen bumps on every change
+ * that can alter a frame, so the render can skip re-pushing a static frame. */
 static struct k_spinlock rgb_lock;
+static uint32_t          rgb_gen;
 
 /* Synced effect state (zone 0 / whole device). */
 static struct remappr_rgb_sync rgb_state;
@@ -88,7 +90,12 @@ static const struct rgb_zone *rgb_zone_of(uint8_t target)
 	return NULL;
 }
 
-/* Per-key static map (NULL => render the effect instead). */
+/* Per-key static map (NULL => render the effect instead). The map's CONTENTS
+ * are read by the render loop outside the spinlock, so the pointer is guarded by
+ * a mutex the render holds for its whole per-key pass: set_keymap() returning
+ * means no frame is still reading the previous map, and its owner may rewrite
+ * it. */
+K_MUTEX_DEFINE(rgb_km_mutex);
 static const struct remappr_rgb_keymap *rgb_keymap;
 static uint8_t                          rgb_layer;
 static uint8_t                          rgb_master = 255U;
@@ -101,6 +108,27 @@ static uint16_t          rgb_count;
 static struct remappr_rgb rgb_pixels[CONFIG_REMAPPR_RGB_LED_MAX];
 
 static struct k_work_delayable rgb_dwork;
+
+/* Render bookkeeping (render work only): the generation + LED count the last
+ * pushed frame was built from, and whether that frame animates with time. A
+ * static frame (per-key map, solid, gradient, off) is pushed once per change
+ * instead of every period — on an I2C LED controller that is a bus transaction
+ * per LED per frame. */
+static uint32_t rgb_pushed_gen;
+static uint32_t rgb_pushed_ms;
+static uint16_t rgb_pushed_count;
+static bool     rgb_pushed_valid;
+static bool     rgb_pushed_animates;
+
+/* Re-probe interval for a declared-but-not-ready LED device: starts at the frame
+ * period and doubles up to CONFIG_REMAPPR_RGB_LED_REPROBE_MAX_MS. */
+static uint32_t rgb_reprobe_ms;
+
+static bool rgb_effect_animates(uint8_t effect)
+{
+	return effect == REMAPPR_RGB_BREATHING || effect == REMAPPR_RGB_RAINBOW ||
+	       effect == REMAPPR_RGB_CYCLE;
+}
 
 /* Shared clock: cluster time when synced, local uptime standalone. */
 static uint32_t rgb_now_ms(void)
@@ -122,6 +150,7 @@ static void rgb_latch(const struct remappr_rgb_sync *s)
 	K_SPINLOCK(&rgb_lock) {
 		rgb_state = *s;
 		rgb_have = true;
+		rgb_gen++;
 		/* RGB_SYNC is whole-device (§7 carries one state), so a synced
 		 * effect drives every zone. A later per-target set overrides just
 		 * that zone. */
@@ -152,100 +181,146 @@ static void rgb_on_control(const struct remappr_ctrl_header *h,
 
 /* ---- periodic render ----------------------------------------------------- */
 
-static void rgb_render_work(struct k_work *w)
+/* Render one frame into rgb_pixels. @return true if there is something to push;
+ * *animates reports whether the frame changes with time alone. */
+static bool rgb_render_frame(bool *animates)
 {
-	const struct remappr_rgb_keymap *km;
 	struct remappr_rgb_sync s;
 	uint8_t layer, master;
 	bool have;
+
+	*animates = false;
+
+	/* Per-key: each LED renders its authored color (1:1 LED index = key
+	 * position) for the active layer. The mutex keeps the map's owner from
+	 * rewriting it mid-pass (see rgb_km_mutex). */
+	k_mutex_lock(&rgb_km_mutex, K_FOREVER);
+	if (rgb_keymap != NULL && rgb_keymap->colors != NULL) {
+		K_SPINLOCK(&rgb_lock) {
+			layer = rgb_layer;
+			master = rgb_master;
+		}
+		for (uint16_t i = 0; i < rgb_count; i++) {
+			rgb_pixels[i] = remappr_rgb_keymap_render(rgb_keymap, layer, i,
+								  master);
+		}
+		k_mutex_unlock(&rgb_km_mutex);
+		return true;
+	}
+	k_mutex_unlock(&rgb_km_mutex);
+
+	if (RGB_HAVE_ZONES) {
+		/* Zoned board: each target renders its own state into its own
+		 * slice, phased against the same clock. A zone with no state stays
+		 * dark rather than borrowing another's. */
+		uint32_t now = rgb_now_ms();
+		bool any = false;
+
+		memset(rgb_pixels, 0, sizeof(rgb_pixels[0]) * rgb_count);
+
+		for (size_t z = 0; z < ARRAY_SIZE(rgb_zones); z++) {
+			const struct rgb_zone *zone = &rgb_zones[z];
+			struct remappr_rgb_sync zs;
+			bool zhave;
+			uint16_t off = zone->offset;
+			uint16_t len = zone->length;
+
+			if (off >= rgb_count) {
+				continue; /* zone past the real strip */
+			}
+			if (len == 0U || (uint32_t)off + len > rgb_count) {
+				len = (uint16_t)(rgb_count - off);
+			}
+
+			K_SPINLOCK(&rgb_lock) {
+				zs = rgb_zone_state[zone->target];
+				zhave = rgb_zone_have[zone->target];
+			}
+			if (!zhave) {
+				continue;
+			}
+			/* Rendered with the ZONE's length, so a gradient or rainbow
+			 * spreads across the zone, not the chain. */
+			for (uint16_t i = 0; i < len; i++) {
+				rgb_pixels[off + i] = remappr_rgb_render(&zs, i, len, now);
+			}
+			*animates = *animates || rgb_effect_animates(zs.effect);
+			any = true;
+		}
+		return any;
+	}
+
+	K_SPINLOCK(&rgb_lock) {
+		s = rgb_state;
+		have = rgb_have;
+	}
+	if (!have) {
+		return false;
+	}
+
+	uint32_t now = rgb_now_ms();
+
+	for (uint16_t i = 0; i < rgb_count; i++) {
+		rgb_pixels[i] = remappr_rgb_render(&s, i, rgb_count, now);
+	}
+	*animates = rgb_effect_animates(s.effect);
+	return true;
+}
+
+static void rgb_render_work(struct k_work *w)
+{
+	uint32_t gen;
+	bool animates;
 
 	ARG_UNUSED(w);
 
 	/* The led-strip device can finish init AFTER the first probe (e.g. the
 	 * module manager runs remappr_rgb_led_init() before the POST_KERNEL strip
-	 * driver is ready). Re-probe here until it's ready so the strip comes alive
-	 * without depending on a fixed init order. */
-	if (rgb_be != NULL && rgb_count == 0U) {
+	 * driver is ready). Re-probe until it's ready so the strip comes alive
+	 * without depending on a fixed init order — backing off, so a device that
+	 * never comes up does not cost a wakeup every frame. */
+	if (rgb_count == 0U) {
 		int n = rgb_be->probe();
 
-		if (n > 0) {
-			rgb_count = (n < CONFIG_REMAPPR_RGB_LED_MAX)
-					    ? (uint16_t)n
-					    : CONFIG_REMAPPR_RGB_LED_MAX;
-			LOG_INF("RGB backend %s ready (late), %u LEDs",
-				rgb_be->name, rgb_count);
+		if (n == -ENOTSUP) {
+			return; /* nothing declared after all: state-only, stop here */
 		}
+		if (n <= 0) {
+			rgb_reprobe_ms = MIN(rgb_reprobe_ms * 2U,
+					     (uint32_t)CONFIG_REMAPPR_RGB_LED_REPROBE_MAX_MS);
+			k_work_reschedule(&rgb_dwork, K_MSEC(rgb_reprobe_ms));
+			return;
+		}
+		rgb_count = (n < CONFIG_REMAPPR_RGB_LED_MAX) ? (uint16_t)n
+							     : CONFIG_REMAPPR_RGB_LED_MAX;
+		LOG_INF("RGB backend %s ready (late), %u LEDs", rgb_be->name, rgb_count);
 	}
 
 	K_SPINLOCK(&rgb_lock) {
-		km = rgb_keymap;
-		layer = rgb_layer;
-		master = rgb_master;
-		s = rgb_state;
-		have = rgb_have;
+		gen = rgb_gen;
 	}
 
-	if (rgb_be != NULL && rgb_count > 0U) {
-		if (km != NULL && km->colors != NULL) {
-			/* Per-key: each LED renders its authored color (1:1 LED
-			 * index = key position) for the active layer. */
-			for (uint16_t i = 0; i < rgb_count; i++) {
-				rgb_pixels[i] = remappr_rgb_keymap_render(
-					km, layer, i, master);
-			}
-			(void)rgb_be->update(rgb_pixels, rgb_count);
-		} else if (RGB_HAVE_ZONES) {
-			/* Zoned board: each target renders its own state into its
-			 * own slice, phased against the same clock. A zone with no
-			 * state stays dark rather than borrowing another's. */
-			uint32_t now = rgb_now_ms();
-			bool any = false;
+	/* Nothing changed since a static frame went out: the device still shows
+	 * it, so skip the render and the push — but re-push it now and then, so a
+	 * strip that lost power (a switched ext-power rail) does not stay dark
+	 * until the next state change. */
+	uint32_t now_ms = k_uptime_get_32();
 
-			memset(rgb_pixels, 0,
-			       sizeof(rgb_pixels[0]) * rgb_count);
+	if (rgb_pushed_valid && !rgb_pushed_animates && gen == rgb_pushed_gen &&
+	    rgb_count == rgb_pushed_count &&
+	    (CONFIG_REMAPPR_RGB_LED_STATIC_REFRESH_MS == 0 ||
+	     (uint32_t)(now_ms - rgb_pushed_ms) < CONFIG_REMAPPR_RGB_LED_STATIC_REFRESH_MS)) {
+		k_work_reschedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));
+		return;
+	}
 
-			for (size_t z = 0; z < ARRAY_SIZE(rgb_zones); z++) {
-				const struct rgb_zone *zone = &rgb_zones[z];
-				struct remappr_rgb_sync zs;
-				bool zhave;
-				uint16_t off = zone->offset;
-				uint16_t len = zone->length;
-
-				if (off >= rgb_count) {
-					continue; /* zone past the real strip */
-				}
-				if (len == 0U || (uint32_t)off + len > rgb_count) {
-					len = (uint16_t)(rgb_count - off);
-				}
-
-				K_SPINLOCK(&rgb_lock) {
-					zs = rgb_zone_state[zone->target];
-					zhave = rgb_zone_have[zone->target];
-				}
-				if (!zhave) {
-					continue;
-				}
-				/* Rendered with the ZONE's length, so a gradient or
-				 * rainbow spreads across the zone, not the chain. */
-				for (uint16_t i = 0; i < len; i++) {
-					rgb_pixels[off + i] =
-						remappr_rgb_render(&zs, i, len, now);
-				}
-				any = true;
-			}
-
-			if (any) {
-				(void)rgb_be->update(rgb_pixels, rgb_count);
-			}
-		} else if (have) {
-			uint32_t now = rgb_now_ms();
-
-			for (uint16_t i = 0; i < rgb_count; i++) {
-				rgb_pixels[i] = remappr_rgb_render(&s, i,
-								   rgb_count, now);
-			}
-			(void)rgb_be->update(rgb_pixels, rgb_count);
-		}
+	if (rgb_render_frame(&animates)) {
+		(void)rgb_be->update(rgb_pixels, rgb_count);
+		rgb_pushed_ms = now_ms;
+		rgb_pushed_gen = gen;
+		rgb_pushed_count = rgb_count;
+		rgb_pushed_animates = animates;
+		rgb_pushed_valid = true;
 	}
 
 	k_work_reschedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));
@@ -288,9 +363,17 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 			return n;
 		}
 		/* Flood downstream; send_control also delivers to our own sink. */
-		return remappr_node_bus_send_control(REMAPPR_PKT_RGB_SYNC,
-						     REMAPPR_CTRL_BROADCAST, body,
-						     REMAPPR_RGB_SYNC_LEN);
+		n = remappr_node_bus_send_control(REMAPPR_PKT_RGB_SYNC,
+						  REMAPPR_CTRL_BROADCAST, body,
+						  REMAPPR_RGB_SYNC_LEN);
+		if (n != 0) {
+			/* send_control fails only before it floods or self-applies
+			 * (bus not up yet, bad length) — so this node's own strip would
+			 * stay dark. Latch locally; the cluster catches up on the next
+			 * successful set. */
+			rgb_latch(&local);
+		}
+		return n;
 	}
 #else
 	/* Standalone: latch directly off the local clock. Preserve the running
@@ -309,6 +392,7 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 			}
 			rgb_state = local;
 			rgb_have = true;
+			rgb_gen++;
 			/* Whole-device set drives every zone too (see rgb_latch). */
 			for (size_t i = 0; i < RGB_ZONE_TARGETS; i++) {
 				rgb_zone_state[i] = local;
@@ -353,6 +437,7 @@ int remappr_rgb_led_set_target(uint8_t target, const struct remappr_rgb_sync *s)
 			}
 			rgb_zone_state[target] = local;
 			rgb_zone_have[target] = true;
+			rgb_gen++;
 		}
 	}
 	return 0;
@@ -433,22 +518,32 @@ bool remappr_rgb_led_current(struct remappr_rgb_sync *out)
 
 void remappr_rgb_led_set_keymap(const struct remappr_rgb_keymap *km)
 {
+	/* Blocks until an in-flight per-key pass is done with the old map. */
+	k_mutex_lock(&rgb_km_mutex, K_FOREVER);
+	rgb_keymap = km;
 	K_SPINLOCK(&rgb_lock) {
-		rgb_keymap = km;
+		rgb_gen++;
 	}
+	k_mutex_unlock(&rgb_km_mutex);
 }
 
 void remappr_rgb_led_set_layer(uint8_t layer)
 {
 	K_SPINLOCK(&rgb_lock) {
-		rgb_layer = layer;
+		if (rgb_layer != layer) {
+			rgb_layer = layer;
+			rgb_gen++;
+		}
 	}
 }
 
 void remappr_rgb_led_set_brightness(uint8_t val)
 {
 	K_SPINLOCK(&rgb_lock) {
-		rgb_master = val;
+		if (rgb_master != val) {
+			rgb_master = val;
+			rgb_gen++;
+		}
 	}
 }
 
@@ -464,6 +559,9 @@ int remappr_rgb_led_init(void)
 #endif
 
 	rgb_be = remappr_rgb_backend();
+	k_work_init_delayable(&rgb_dwork, rgb_render_work);
+	rgb_reprobe_ms = CONFIG_REMAPPR_RGB_LED_FRAME_MS;
+	rgb_inited = true;
 
 	int n = rgb_be->probe();
 
@@ -472,15 +570,19 @@ int remappr_rgb_led_init(void)
 				    ? (uint16_t)n
 				    : CONFIG_REMAPPR_RGB_LED_MAX;
 		LOG_INF("RGB backend %s, %u LEDs", rgb_be->name, rgb_count);
+	} else if (n == -ENOTSUP) {
+		/* No LED device declared at all: the service is state-only for good,
+		 * so do not keep a render work waking the system every frame. */
+		rgb_count = 0U;
+		LOG_INF("RGB backend %s: no device declared — state-only",
+			rgb_be->name);
+		return 0;
 	} else {
 		rgb_count = 0U;
-		LOG_INF("RGB backend %s not ready — render disabled (state-only)",
+		LOG_INF("RGB backend %s not ready — re-probing (state-only until then)",
 			rgb_be->name);
 	}
 
-	k_work_init_delayable(&rgb_dwork, rgb_render_work);
 	k_work_reschedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));
-
-	rgb_inited = true;
 	return 0;
 }

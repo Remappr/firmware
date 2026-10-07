@@ -74,6 +74,25 @@ ZTEST(mouse_acc, test_saturation)
 	zassert_equal(out.hwheel, INT8_MIN);
 }
 
+/* Regression: deltas piling up with no snapshot (a stalled link) must clamp at
+ * the i32 rails instead of overflowing (undefined behavior, sign flip). */
+ZTEST(mouse_acc, test_accumulator_saturates_at_i32_rails)
+{
+	struct remappr_mouse_acc acc;
+	struct remappr_radio_mouse out;
+
+	remappr_mouse_reset(&acc);
+	remappr_mouse_move(&acc, INT32_MAX, INT32_MIN);
+	remappr_mouse_move(&acc, 1000, -1000);
+	remappr_mouse_wheel(&acc, INT32_MAX, INT32_MIN);
+	remappr_mouse_wheel(&acc, 1, -1);
+	zassert_true(remappr_mouse_snapshot(&acc, &out));
+	zassert_equal(out.dx, INT16_MAX, "no wrap to negative");
+	zassert_equal(out.dy, INT16_MIN, "no wrap to positive");
+	zassert_equal(out.wheel, INT8_MAX);
+	zassert_equal(out.hwheel, INT8_MIN);
+}
+
 /* Wheel and horizontal wheel land in their own fields. */
 ZTEST(mouse_acc, test_wheel)
 {

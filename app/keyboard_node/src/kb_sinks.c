@@ -367,17 +367,17 @@ static void engine_lighting_action(void *user,
  * The §F personality adapter replaces this (it registers the same engine
  * callbacks through the action resolver), so it is compiled out when the adapter
  * owns the discrete sinks — avoiding an unused-function warning. */
-/* REMAPPR_BH_UNICODE: emit a codepoint per the host's Unicode input method. The
- * per-OS sequence is wired incrementally; the behavior + callback are complete. */
+/* REMAPPR_BH_UNICODE observer. The engine itself types the codepoint with the
+ * host input-method sequence selected over GET/SET_UNICODE_MODE (§5.2-E); this
+ * callback only observes it. */
 static void engine_unicode_action(void *user, uint32_t codepoint)
 {
 	ARG_UNUSED(user);
-	LOG_INF("Unicode behavior: U+%04X (TODO: host input-method sequence)",
-		(unsigned int)codepoint);
+	LOG_DBG("Unicode behavior: U+%04X", (unsigned int)codepoint);
 }
 
-/* REMAPPR_BH_AUTOCORRECT: the on-device corrector toggled on/off (the corrector
- * module itself is a separate feature). */
+/* REMAPPR_BH_AUTOCORRECT observer: the engine's on-device corrector was toggled
+ * (the matcher runs inside the engine against the bound TBL_AUTOCORRECT). */
 static void engine_autocorrect_action(void *user, bool enabled)
 {
 	ARG_UNUSED(user);

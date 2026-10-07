@@ -204,12 +204,49 @@ static const struct bt_data sd[] = {
 		sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 };
 
-/* Glue state. Single-peer at a time (the active slot's link). */
+/* Glue state. Single-peer at a time (the active slot's link).
+ *
+ * Threading: the BT RX thread (connection / pairing callbacks) and the engine
+ * thread (profile switch / clear, the report path) share profile_mgr and
+ * active_conn. ble_lock guards both for every access made in this file and is
+ * held only around pure bookkeeping — never across a Bluetooth host call — so
+ * no thread can block while holding it. The host calls a profile action needs
+ * run on one work item instead (act_work, below). The control core's profile
+ * verbs (control.c, via remappr_ble_profiles()) step the manager on the engine
+ * thread without this lock; every field they share with the callbacks is a
+ * single byte, and act_work re-reads the manager when it executes, so a callback
+ * landing in between can only change which slot the queued action applies to. */
 static struct remappr_profile_mgr profile_mgr;
 static struct remappr_kbd_state kbd_state;
+/* The active slot's link. Written from the BT RX thread (connected /
+ * disconnected); read from the engine thread, which must work on a reffed
+ * snapshot (active_conn_ref) — a bare read could see the pointer cleared or
+ * unreffed between its NULL check and the send, and bt_hids_inp_rep_send() with
+ * a NULL conn notifies EVERY subscribed peer. */
 static struct bt_conn *active_conn;
+static struct k_spinlock ble_lock;
 static atomic_t notif_enabled;
 static bool initialised;
+
+/* A fresh reference to the active link, or NULL. Caller must bt_conn_unref(). */
+static struct bt_conn *active_conn_ref(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&ble_lock);
+	struct bt_conn *c = (active_conn != NULL) ? bt_conn_ref(active_conn) : NULL;
+
+	k_spin_unlock(&ble_lock, key);
+	return c;
+}
+
+/* The active slot index, read under the lock. */
+static uint8_t active_slot(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&ble_lock);
+	uint8_t id = remappr_profile_active(&profile_mgr);
+
+	k_spin_unlock(&ble_lock, key);
+	return id;
+}
 
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
 /* Proactively raise the ATT MTU on connect so a 64-byte control frame / event
@@ -235,12 +272,21 @@ static void fal_add_cb(const struct bt_bond_info *info, void *user)
 	(void)bt_le_filter_accept_list_add(&info->addr);
 }
 
-/* Start advertising for the active slot. When @p bonded, restrict connections
+/* Start advertising for the active slot. When it is bonded, restrict connections
  * to the slot's bonded peer (reconnect only, no new pairing); otherwise open
- * connectable + general-discoverable pairing. */
-static void start_adv(bool bonded)
+ * connectable + general-discoverable pairing. The mode is read from the manager
+ * HERE, at execution time, rather than taken from the requesting action: two
+ * requests merged by act_work (a switch to a bonded slot, then on to an empty
+ * one) must advertise for the slot that is active now. */
+static void start_adv(void)
 {
+	k_spinlock_key_t key = k_spin_lock(&ble_lock);
 	uint8_t id = remappr_profile_active(&profile_mgr);
+	const struct remappr_pslot *s = remappr_profile_slot(&profile_mgr, id);
+	bool bonded = s != NULL && s->bonded;
+
+	k_spin_unlock(&ble_lock, key);
+
 	struct bt_le_adv_param param = {
 		.id = id,
 		.sid = 0,
@@ -299,10 +345,21 @@ static bool bond_exists(uint8_t id)
  * background slot alike. */
 static void reconcile_bonds(void)
 {
-	for (uint8_t i = 0; i < profile_mgr.count; i++) {
+	uint32_t unbonded = 0U; /* bit i: the manager holds no bond for slot i */
+	k_spinlock_key_t key = k_spin_lock(&ble_lock);
+	uint8_t count = profile_mgr.count;
+
+	for (uint8_t i = 0; i < count; i++) {
 		const struct remappr_pslot *s = remappr_profile_slot(&profile_mgr, i);
 
-		if (s != NULL && !s->bonded && bond_exists(i)) {
+		if (s != NULL && !s->bonded) {
+			unbonded |= BIT(i);
+		}
+	}
+	k_spin_unlock(&ble_lock, key);
+
+	for (uint8_t i = 0; i < count; i++) {
+		if ((unbonded & BIT(i)) != 0U && bond_exists(i)) {
 			(void)bt_unpair(i, BT_ADDR_LE_ANY);
 			LOG_INF("unbonded slot %u", i);
 		}
@@ -311,6 +368,75 @@ static void reconcile_bonds(void)
 
 /* ---- action application -------------------------------------------------- */
 
+/* Glue-private action bit (above the manager's enum remappr_pslot_action):
+ * disconnect every peripheral link whose identity is not the active slot's — a
+ * host that finished connecting to the slot we just switched away from. */
+#define BLE_ACT_DROP_STRAY BIT(31)
+BUILD_ASSERT((REMAPPR_PSLOT_ACT_UNBOND << 1) <= BLE_ACT_DROP_STRAY,
+	     "glue-private action bit collides with the manager's actions");
+
+/* Every Bluetooth host call a profile action needs — advertising, the filter
+ * accept list, disconnect, unpair — runs here, on the system workqueue, and
+ * nowhere else. Actions are requested from the engine thread (a profile switch,
+ * the control verbs) and from the BT RX thread (re-advertise after a drop);
+ * executing them from both let two FAL-clear/add/adv-start sequences interleave.
+ * Pending requests merge into one bitmask; each step re-reads the manager at
+ * execution time, so a merged mask still acts on the slot that is active NOW.
+ * No lock is held across a host call, so this cannot deadlock against the RX
+ * path an HCI round-trip needs. */
+static atomic_t pending_act;
+
+/* act_work blocks on HCI command round-trips; with BT RX on the system workqueue
+ * those completions would queue behind act_work itself. */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BT_RECV_WORKQ_SYS),
+	     "BLE profile actions run on the system workqueue: needs a separate BT RX thread");
+
+static void drop_stray_cb(struct bt_conn *conn, void *user)
+{
+	uint8_t active = *(const uint8_t *)user;
+	struct bt_conn_info info;
+
+	if (bt_conn_get_info(conn, &info) == 0 &&
+	    info.state == BT_CONN_STATE_CONNECTED &&
+	    info.role == BT_CONN_ROLE_PERIPHERAL && info.id != active) {
+		(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		LOG_INF("dropped a link on inactive slot %u", info.id);
+	}
+}
+
+static void act_work_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	uint32_t action = (uint32_t)atomic_clear(&pending_act);
+
+	/* Tear down the old link before bringing up the new one. */
+	if (action & REMAPPR_PSLOT_ACT_STOP_ADV) {
+		(void)bt_le_adv_stop();
+	}
+	if (action & REMAPPR_PSLOT_ACT_DISCONNECT) {
+		struct bt_conn *c = active_conn_ref();
+
+		if (c != NULL) {
+			(void)bt_conn_disconnect(c, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+			bt_conn_unref(c);
+		}
+	}
+	if (action & BLE_ACT_DROP_STRAY) {
+		uint8_t active = active_slot();
+
+		bt_conn_foreach(BT_CONN_TYPE_LE, drop_stray_cb, &active);
+	}
+	if (action & REMAPPR_PSLOT_ACT_UNBOND) {
+		reconcile_bonds();
+	}
+	if (action & (REMAPPR_PSLOT_ACT_ADV_DIRECTED | REMAPPR_PSLOT_ACT_ADV_PAIRABLE)) {
+		start_adv(); /* directed vs pairable from the slot active now */
+	}
+}
+
+static K_WORK_DEFINE(act_work, act_work_fn);
+
 void remappr_ble_apply_action(void *user, uint32_t action)
 {
 	ARG_UNUSED(user);
@@ -318,24 +444,8 @@ void remappr_ble_apply_action(void *user, uint32_t action)
 	if (!initialised || action == REMAPPR_PSLOT_ACT_NONE) {
 		return;
 	}
-
-	/* Tear down the old link before bringing up the new one. */
-	if (action & REMAPPR_PSLOT_ACT_STOP_ADV) {
-		(void)bt_le_adv_stop();
-	}
-	if ((action & REMAPPR_PSLOT_ACT_DISCONNECT) && active_conn != NULL) {
-		(void)bt_conn_disconnect(active_conn,
-					 BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-	}
-	if (action & REMAPPR_PSLOT_ACT_UNBOND) {
-		reconcile_bonds();
-	}
-	if (action & REMAPPR_PSLOT_ACT_ADV_DIRECTED) {
-		start_adv(true);
-	}
-	if (action & REMAPPR_PSLOT_ACT_ADV_PAIRABLE) {
-		start_adv(false);
-	}
+	(void)atomic_or(&pending_act, (atomic_val_t)action);
+	(void)k_work_submit(&act_work);
 }
 
 /* ---- connection / pairing callbacks -------------------------------------- */
@@ -344,11 +454,15 @@ void remappr_ble_apply_action(void *user, uint32_t action)
 static uint8_t conn_slot(struct bt_conn *conn)
 {
 	struct bt_conn_info info;
+	k_spinlock_key_t key = k_spin_lock(&ble_lock);
+	uint8_t count = profile_mgr.count;
+	uint8_t active = remappr_profile_active(&profile_mgr);
 
-	if (bt_conn_get_info(conn, &info) == 0 && info.id < profile_mgr.count) {
+	k_spin_unlock(&ble_lock, key);
+	if (bt_conn_get_info(conn, &info) == 0 && info.id < count) {
 		return info.id;
 	}
-	return remappr_profile_active(&profile_mgr);
+	return active;
 }
 
 static void connected(struct bt_conn *conn, uint8_t err)
@@ -357,14 +471,41 @@ static void connected(struct bt_conn *conn, uint8_t err)
 
 	if (err) {
 		LOG_WRN("connection failed (slot %u, err %u)", slot, err);
-		start_adv(bond_exists(remappr_profile_active(&profile_mgr)));
+		/* Re-advertise the active slot (start_adv picks the mode). */
+		remappr_ble_apply_action(NULL, REMAPPR_PSLOT_ACT_ADV_PAIRABLE);
 		return;
 	}
 
-	if (active_conn == NULL) {
+	/* Adopt a link on the ACTIVE slot — also while the previous slot's link is
+	 * still tearing down: a profile switch disconnects the old link
+	 * asynchronously and advertises the new slot at once, so the new host can
+	 * connect before the old disconnected() runs, and keeping the old pointer
+	 * would leave BLE output dead once it is cleared. A link on any OTHER slot is
+	 * a host that finished connecting to the slot we just switched away from:
+	 * never adopt it (it would receive the keystrokes meant for the new host);
+	 * drop it. */
+	struct bt_conn *replaced = NULL;
+	bool adopted = false;
+	bool stray;
+	k_spinlock_key_t key = k_spin_lock(&ble_lock);
+
+	stray = slot != remappr_profile_active(&profile_mgr);
+	if (!stray && active_conn != conn) {
+		replaced = active_conn;
 		active_conn = bt_conn_ref(conn);
+		adopted = true;
 	}
-	atomic_set(&notif_enabled, 0);
+	(void)remappr_profile_on_connected(&profile_mgr, slot);
+	k_spin_unlock(&ble_lock, key);
+	if (replaced != NULL) {
+		bt_conn_unref(replaced);
+	}
+	if (adopted) {
+		atomic_set(&notif_enabled, 0);
+	}
+	if (stray) {
+		remappr_ble_apply_action(NULL, BLE_ACT_DROP_STRAY);
+	}
 
 	/* Require an encrypted (bonded) link: the control GATT attributes demand
 	 * encryption, and the HID reports already do. */
@@ -377,8 +518,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	if (bt_hids_connected(&hids_obj, conn) != 0) {
 		LOG_ERR("bt_hids_connected failed");
 	}
-	(void)remappr_profile_on_connected(&profile_mgr, slot);
-	LOG_INF("connected (slot %u)", slot);
+	LOG_INF("connected (slot %u%s)", slot, stray ? ", inactive: dropping" : "");
 }
 
 static void disconnected(struct bt_conn *conn, uint8_t reason)
@@ -393,17 +533,28 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 	(void)bt_hids_disconnected(&hids_obj, conn);
 
-	if (conn == active_conn) {
-		bt_conn_unref(active_conn);
+	uint32_t a = REMAPPR_PSLOT_ACT_NONE;
+	k_spinlock_key_t key = k_spin_lock(&ble_lock);
+	bool was_active = (conn == active_conn);
+
+	if (was_active) {
 		active_conn = NULL;
-		atomic_set(&notif_enabled, 0);
-
-		/* on_disconnected re-advertises the active slot so the link
-		 * auto-recovers (directed if still bonded, else pairable). */
-		uint32_t a = remappr_profile_on_disconnected(&profile_mgr, slot);
-
-		remappr_ble_apply_action(NULL, a);
 	}
+	/* Report the drop for the active link (on_disconnected re-advertises the
+	 * active slot so the link auto-recovers) and for a link on an inactive slot
+	 * (a replaced or stray link: it only clears that slot's connected flag). A
+	 * superseded link on the ACTIVE slot is skipped — its replacement is the one
+	 * connected there now. */
+	if (was_active || slot != remappr_profile_active(&profile_mgr)) {
+		a = remappr_profile_on_disconnected(&profile_mgr, slot);
+	}
+	k_spin_unlock(&ble_lock, key);
+
+	if (was_active) {
+		bt_conn_unref(conn);
+		atomic_set(&notif_enabled, 0);
+	}
+	remappr_ble_apply_action(NULL, a);
 	LOG_INF("disconnected (slot %u, reason %u)", slot, reason);
 }
 
@@ -428,7 +579,10 @@ static void pairing_complete(struct bt_conn *conn, bool bonded)
 	uint8_t slot = conn_slot(conn);
 
 	if (bonded) {
+		k_spinlock_key_t key = k_spin_lock(&ble_lock);
+
 		(void)remappr_profile_on_bonded(&profile_mgr, slot);
+		k_spin_unlock(&ble_lock, key);
 		LOG_INF("bonded (slot %u)", slot);
 	}
 }
@@ -523,6 +677,26 @@ bool remappr_ble_ready(void)
 	return active_conn != NULL && atomic_get(&notif_enabled) != 0;
 }
 
+/* Send one input report on the active link only. Re-checks readiness on a reffed
+ * snapshot: the link can drop between a caller's ready() check and the send. */
+static int send_input_report(uint8_t rep_idx, const uint8_t *report, size_t len)
+{
+	if (atomic_get(&notif_enabled) == 0) {
+		return -EAGAIN;
+	}
+
+	struct bt_conn *c = active_conn_ref();
+
+	if (c == NULL) {
+		return -EAGAIN;
+	}
+
+	int rc = bt_hids_inp_rep_send(&hids_obj, c, rep_idx, report, len, NULL);
+
+	bt_conn_unref(c);
+	return rc;
+}
+
 void remappr_ble_set_key(uint8_t usage, bool pressed)
 {
 	remappr_kbd_set_key(&kbd_state, usage, pressed);
@@ -531,6 +705,11 @@ void remappr_ble_set_key(uint8_t usage, bool pressed)
 void remappr_ble_set_modifiers(uint8_t modifiers)
 {
 	remappr_kbd_set_modifiers(&kbd_state, modifiers);
+}
+
+void remappr_ble_set_state(const struct remappr_kbd_state *state)
+{
+	kbd_state = *state;
 }
 
 int remappr_ble_submit(void)
@@ -543,8 +722,7 @@ int remappr_ble_submit(void)
 	}
 
 	len = remappr_kbd_build_boot(&kbd_state, report);
-	return bt_hids_inp_rep_send(&hids_obj, active_conn, INPUT_REP_KEYS_IDX,
-				    report, len, NULL);
+	return send_input_report(INPUT_REP_KEYS_IDX, report, len);
 }
 
 #if defined(CONFIG_REMAPPR_BLE_CONSUMER)
@@ -558,8 +736,7 @@ int remappr_ble_consumer(uint16_t usage)
 	/* Full-state 16-bit Consumer usage (0 = release), same layout as the USB /
 	 * 2.4 GHz consumer reports, so the host-link arbiter routes it unchanged. */
 	sys_put_le16(usage, report);
-	return bt_hids_inp_rep_send(&hids_obj, active_conn, INPUT_REP_CONSUMER_IDX,
-				    report, sizeof(report), NULL);
+	return send_input_report(INPUT_REP_CONSUMER_IDX, report, sizeof(report));
 }
 #endif /* CONFIG_REMAPPR_BLE_CONSUMER */
 
@@ -575,8 +752,7 @@ int remappr_ble_sysctrl(uint16_t usage)
 	 * the USB system-control report, so the arbiter routes it unchanged and
 	 * releases it on a link switch like every other held usage. */
 	sys_put_le16(usage, report);
-	return bt_hids_inp_rep_send(&hids_obj, active_conn, INPUT_REP_SYSCTRL_IDX,
-				    report, sizeof(report), NULL);
+	return send_input_report(INPUT_REP_SYSCTRL_IDX, report, sizeof(report));
 }
 #endif /* CONFIG_REMAPPR_BLE_SYSCTRL */
 
@@ -587,40 +763,57 @@ struct remappr_profile_mgr *remappr_ble_profiles(void)
 	return initialised ? &profile_mgr : NULL;
 }
 
-int remappr_ble_select_profile(uint8_t idx)
+enum profile_op { PROFILE_SELECT, PROFILE_NEXT, PROFILE_PREV, PROFILE_CLEAR };
+
+/* Run one manager transition under the lock (it races the BT RX callbacks),
+ * then queue the resulting action — host calls run on act_work, not here. */
+static int profile_op(enum profile_op op, uint8_t idx)
 {
 	if (!initialised) {
 		return -EINVAL;
 	}
-	remappr_ble_apply_action(NULL, remappr_profile_select(&profile_mgr, idx));
+
+	uint32_t a;
+	k_spinlock_key_t key = k_spin_lock(&ble_lock);
+
+	switch (op) {
+	case PROFILE_SELECT:
+		a = remappr_profile_select(&profile_mgr, idx);
+		break;
+	case PROFILE_NEXT:
+		a = remappr_profile_next(&profile_mgr);
+		break;
+	case PROFILE_PREV:
+		a = remappr_profile_prev(&profile_mgr);
+		break;
+	default:
+		a = remappr_profile_clear(&profile_mgr, idx);
+		break;
+	}
+	k_spin_unlock(&ble_lock, key);
+
+	remappr_ble_apply_action(NULL, a);
 	return 0;
+}
+
+int remappr_ble_select_profile(uint8_t idx)
+{
+	return profile_op(PROFILE_SELECT, idx);
 }
 
 int remappr_ble_next_profile(void)
 {
-	if (!initialised) {
-		return -EINVAL;
-	}
-	remappr_ble_apply_action(NULL, remappr_profile_next(&profile_mgr));
-	return 0;
+	return profile_op(PROFILE_NEXT, 0U);
 }
 
 int remappr_ble_prev_profile(void)
 {
-	if (!initialised) {
-		return -EINVAL;
-	}
-	remappr_ble_apply_action(NULL, remappr_profile_prev(&profile_mgr));
-	return 0;
+	return profile_op(PROFILE_PREV, 0U);
 }
 
 int remappr_ble_clear_profile(uint8_t idx)
 {
-	if (!initialised) {
-		return -EINVAL;
-	}
-	remappr_ble_apply_action(NULL, remappr_profile_clear(&profile_mgr, idx));
-	return 0;
+	return profile_op(PROFILE_CLEAR, idx);
 }
 
 /* ---- init ---------------------------------------------------------------- */

@@ -53,8 +53,8 @@ config REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
 	default 1024
 	help
 	  Sizes the dual-slot RAM store, the staging scratch and the pull
-	  reassembly buffer (4x this on native_sim). Must hold the largest blob
-	  the cluster replicates.
+	  reassembly buffer (4x this in RAM). Must hold the largest blob the
+	  cluster replicates.
 
 endif # REMAPPR_NODE_BUS_CONFIG_SYNC
 
@@ -141,7 +141,13 @@ endif # REMAPPR_NODE_BUS_ELECTION
 
 config REMAPPR_NODE_BUS_THREAD_STACK_SIZE
 	int "node_bus thread stack size"
+	default 3072 if REMAPPR_NODE_BUS_ELECT_MAC
 	default 2048
+	help
+	  The receive path nests frame decode, the CONTROL handler and, with
+	  REMAPPR_NODE_BUS_ELECT_MAC, an HMAC-SHA256 verify plus a MAC'd reply inside
+	  one call chain; the PSA MAC context alone is several hundred bytes, hence
+	  the larger default there. Check headroom with CONFIG_THREAD_ANALYZER.
 
 config REMAPPR_NODE_BUS_THREAD_PRIO
 	int "node_bus thread priority"
@@ -180,6 +186,16 @@ config REMAPPR_NODE_BUS_HEARTBEAT_MS
 config REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS
 	int "Departure threshold: no frame for this long on a READY port (ms)"
 	default 1000
+
+config REMAPPR_NODE_BUS_RESYNC_MS
+	int "Time-sync re-measure period on a joined link (ms, 0 = join only)"
+	default 1000
+	range 0 60000
+	help
+	  A child re-runs the §23 two-way time-sync with its parent this often once
+	  joined, so crystal drift (tens of ppm — ~0.1 s per hour) and a parent's own
+	  re-sync keep reaching the root-clock stamps on mode-A input events. Each
+	  round is one 4-byte request and one 16-byte reply. 0 measures only at join.
 
 config REMAPPR_NODE_BUS_INPUT_REFRESH
 	bool "Input loss-repair: periodic forwarded held-key snapshot + reconcile"

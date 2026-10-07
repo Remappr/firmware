@@ -226,7 +226,6 @@ struct remappr_link {
 	uint8_t  map[REMAPPR_RADIO_HOP_MAX];
 	uint8_t  map_count;
 	uint8_t  map_gen;
-	bool     acked;                /**< our pipe's bit in the last beacon */
 	uint8_t  listen_last;          /**< last listen channel emitted */
 	bool     listen_any;
 
@@ -315,8 +314,11 @@ struct remappr_link {
 	 * boot, free-running (wrap at 65535 — a host diffs successive reads).
 	 * tx_chan_fail counts on-link unACKed uplinks (every accepted
 	 * remappr_link_note_tx_fail report); resync counts LINKED sessions torn
-	 * back to SEARCHING (beacon loss / revoke / rekey). MIC failures already
-	 * live in session.mic_fail_count. */
+	 * back to SEARCHING (beacon loss / revoke / rekey); mic_fail counts every
+	 * sealed downlink that failed authentication. (session.mic_fail_count is
+	 * the §17 abuse limiter's per-window count — it restarts every window and
+	 * on every session reset, so it is not this statistic.) */
+	uint32_t stat_mic_fail;
 	uint16_t stat_tx_chan_fail;
 	uint16_t stat_resync;
 };
@@ -393,9 +395,11 @@ int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
  * reply. remappr_link_service then TXes it in the input-owner slot — where the
  * dongle is listening and HW-ACKs it (the ACK holds beacon supervision, §15);
  * an off-slot send would deafen the beacon and flap the link. Requires a
- * session (LINKED) and no reply already in flight; @p out is untouched on
- * success (the service loop owns the TX). @return REMAPPR_RP_OK (staged), or a
- * negative err (no session / oversize / crypto / a reply still in flight).
+ * session (LINKED). While a frame is already in flight, further §9.2 FRAG
+ * frames are sealed in order into the REMAPPR_LINK_CTRL_FIFO_DEPTH ring behind
+ * it; @p out is untouched on success (the service loop owns the TX).
+ * @return REMAPPR_RP_OK (staged), or a negative err (no session / oversize /
+ * crypto / REMAPPR_RP_ENOSPC when the FRAG ring is full).
  */
 int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 			   size_t len, uint32_t now_us,

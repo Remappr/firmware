@@ -224,14 +224,51 @@ int remappr_ctrl_frame(const struct remappr_ctrl_header *h,
 	return rc + 1;
 }
 
+int remappr_ctrl_parse_record(const uint8_t *rec, size_t len,
+			      struct remappr_ctrl_header *h,
+			      const uint8_t **out_payload)
+{
+	int hrc;
+	size_t reclen;
+	uint16_t crc_calc, crc_wire;
+
+	if (rec == NULL || h == NULL || out_payload == NULL) {
+		return REMAPPR_NP_EINVAL;
+	}
+	/* Need at least a header and the CRC-16 trailer. */
+	if (len < REMAPPR_CTRL_HEADER_LEN + 2) {
+		return REMAPPR_NP_ETOOSHORT;
+	}
+
+	hrc = remappr_ctrl_header_decode(rec, h);
+	if (hrc != REMAPPR_NP_OK) {
+		return hrc;
+	}
+
+	/* The header's declared payload length must account for the whole framed
+	 * record exactly: header || payload(len) || CRC-16. */
+	reclen = (size_t)REMAPPR_CTRL_HEADER_LEN + h->len;
+	if (len != reclen + 2) {
+		return REMAPPR_NP_EBADFRAME;
+	}
+
+	crc_wire = rd_u16(&rec[reclen]);
+	crc_calc = remappr_crc16_ccitt(rec, reclen);
+	if (crc_wire != crc_calc) {
+		return REMAPPR_NP_ECRC;
+	}
+
+	*out_payload = (h->len > 0) ? &rec[REMAPPR_CTRL_HEADER_LEN] : NULL;
+
+	return REMAPPR_NP_OK;
+}
+
 int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
 			 uint8_t *scratch, size_t scratch_cap,
 			 struct remappr_ctrl_header *h,
 			 const uint8_t **out_payload)
 {
-	int dec, hrc;
-	size_t reclen;
-	uint16_t crc_calc, crc_wire;
+	int dec;
 
 	if (frame == NULL || scratch == NULL || h == NULL || out_payload == NULL) {
 		return REMAPPR_NP_EINVAL;
@@ -247,30 +284,6 @@ int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
 	if (dec < 0) {
 		return dec;
 	}
-	/* Need at least a header and the CRC-16 trailer. */
-	if (dec < REMAPPR_CTRL_HEADER_LEN + 2) {
-		return REMAPPR_NP_ETOOSHORT;
-	}
 
-	hrc = remappr_ctrl_header_decode(scratch, h);
-	if (hrc != REMAPPR_NP_OK) {
-		return hrc;
-	}
-
-	/* The header's declared payload length must account for the whole framed
-	 * record exactly: header || payload(len) || CRC-16. */
-	reclen = (size_t)REMAPPR_CTRL_HEADER_LEN + h->len;
-	if ((size_t)dec != reclen + 2) {
-		return REMAPPR_NP_EBADFRAME;
-	}
-
-	crc_wire = rd_u16(&scratch[reclen]);
-	crc_calc = remappr_crc16_ccitt(scratch, reclen);
-	if (crc_wire != crc_calc) {
-		return REMAPPR_NP_ECRC;
-	}
-
-	*out_payload = (h->len > 0) ? &scratch[REMAPPR_CTRL_HEADER_LEN] : NULL;
-
-	return REMAPPR_NP_OK;
+	return remappr_ctrl_parse_record(scratch, (size_t)dec, h, out_payload);
 }

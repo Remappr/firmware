@@ -30,6 +30,7 @@
 /* Test seam exported by radio_link_spi.c under CONFIG_ZTEST. */
 void remappr_radio_spi_test_reset(void);
 void remappr_radio_spi_test_dispatch(const struct remappr_spi_link_frame *f);
+void remappr_radio_spi_test_drain_side(void);
 bool remappr_radio_spi_test_negotiated(void);
 uint16_t remappr_radio_spi_test_credit(uint8_t cls);
 
@@ -115,6 +116,12 @@ static struct k_thread sim_thread;
 static uint8_t cap_buf[CAP_MAX][REMAPPR_SPI_LINK_FRAME_MAX];
 static size_t cap_n;
 
+/* One-shot frame the simulated coprocessor has staged on MISO: it is clocked
+ * back during the main's NEXT transaction, whatever that transaction is (the
+ * SPIS is full duplex — exactly the case a write must not discard). */
+static uint8_t miso_frame[REMAPPR_SPI_LINK_FRAME_MAX];
+static size_t miso_len;
+
 static int radio_emul_io(const struct emul *target, const struct spi_config *config,
 			 const struct spi_buf_set *tx, const struct spi_buf_set *rx)
 {
@@ -128,9 +135,13 @@ static int radio_emul_io(const struct emul *target, const struct spi_config *con
 		/* Let the coproc simulator answer a read-back request the main sent. */
 		sim_note_tx(cap_buf[cap_n - 1], len);
 	}
-	/* The glue never reads in these tests (no rx thread); stay quiet anyway. */
+	/* MISO: NOP-padded, carrying the staged frame (if any) once. */
 	if (rx != NULL && rx->count >= 1 && rx->buffers[0].buf != NULL) {
 		memset(rx->buffers[0].buf, REMAPPR_SPI_LINK_NOP, rx->buffers[0].len);
+		if (miso_len != 0U && miso_len <= rx->buffers[0].len) {
+			memcpy(rx->buffers[0].buf, miso_frame, miso_len);
+			miso_len = 0U;
+		}
 	}
 	return 0;
 }
@@ -229,6 +240,7 @@ static void before(void *fixture)
 	ARG_UNUSED(fixture);
 	remappr_radio_spi_test_reset();
 	cap_n = 0;
+	miso_len = 0U;
 	sim_short_id = 0;
 	memset(&sim_errc, 0, sizeof(sim_errc));
 	k_sem_reset(&sim_req_sem);
@@ -365,6 +377,77 @@ ZTEST(radio_link_spi_glue, test_submit_with_credit_frames_send_input)
 	zassert_mem_equal(&f.payload[1], nkro, sizeof(nkro), "nkro body mismatch");
 	zassert_equal(remappr_radio_spi_test_credit(REMAPPR_SPI_LINK_CLASS_INPUT), 1,
 		      "exactly one input credit should be spent");
+}
+
+/* Drop-OLDEST: with the window empty, input is latched (latest state wins per
+ * type) and flushed on the next CREDITS refill — the final key RELEASE must
+ * reach the coprocessor, never be the frame that gets dropped. */
+ZTEST(radio_link_spi_glue, test_input_without_credit_flushes_latest_on_refill)
+{
+	uint8_t press[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0, 0x10};
+	uint8_t release[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	struct remappr_spi_link_frame f;
+
+	(void)remappr_radio_submit_nkro(press);
+	(void)remappr_radio_submit_nkro(release);
+	zassert_ok(remappr_radio_input_consumer(0x00E9));
+	zassert_ok(remappr_radio_input_consumer(0)); /* media release */
+	zassert_equal(cap_n, 0, "nothing may be sent without credit");
+
+	dispatch_credits(4, 0);
+
+	zassert_equal(cap_n, 2, "one latest frame per pending type");
+	cap_get(0, &f);
+	zassert_equal(f.payload[0], REMAPPR_RADIO_REPORT_KBD_STATE);
+	zassert_mem_equal(&f.payload[1], release, sizeof(release),
+			  "the latest (released) state must be what is sent");
+	cap_get(1, &f);
+	zassert_equal(f.payload[0], REMAPPR_RADIO_REPORT_CONSUMER);
+	zassert_equal(f.payload[1] | (f.payload[2] << 8), 0, "consumer release");
+	zassert_equal(remappr_radio_spi_test_credit(REMAPPR_SPI_LINK_CLASS_INPUT), 2);
+}
+
+/* Mouse motion is relative: deltas accumulate while the window is empty, the
+ * buttons take the latest value. */
+ZTEST(radio_link_spi_glue, test_mouse_accumulates_without_credit)
+{
+	struct remappr_radio_mouse a = {.buttons = 1, .dx = 5, .dy = -3, .wheel = 1};
+	struct remappr_radio_mouse b = {.buttons = 0, .dx = 7, .dy = -4, .wheel = 2};
+	struct remappr_radio_mouse got;
+	struct remappr_spi_link_frame f;
+
+	zassert_ok(remappr_radio_input_mouse(&a));
+	zassert_ok(remappr_radio_input_mouse(&b));
+	zassert_equal(cap_n, 0);
+
+	dispatch_credits(1, 0);
+	zassert_equal(cap_n, 1);
+	cap_get(0, &f);
+	zassert_equal(f.payload[0], REMAPPR_RADIO_REPORT_MOUSE);
+	zassert_equal(remappr_radio_mouse_decode(&f.payload[1], &got), REMAPPR_RP_OK);
+	zassert_equal(got.dx, 12);
+	zassert_equal(got.dy, -7);
+	zassert_equal(got.wheel, 3);
+	zassert_equal(got.buttons, 0, "buttons are state: latest wins");
+}
+
+/* Full duplex: a frame the coprocessor had staged when the main WROTE a verb
+ * rides back on MISO and must be dispatched, not discarded. */
+ZTEST(radio_link_spi_glue, test_frame_clocked_during_write_is_dispatched)
+{
+	int n = remappr_spi_link_encode(miso_frame, sizeof(miso_frame),
+					REMAPPR_SPI_LINK_LINK_CONNECTED, 0, 0, NULL, 0);
+
+	zassert_true(n > 0);
+	miso_len = (size_t)n;
+
+	zassert_ok(remappr_radio_pair(true)); /* a plain main->coproc write */
+	zassert_equal(cap_n, 1);
+	zassert_false(remappr_radio_ready(), "dispatch happens on the rx side");
+
+	remappr_radio_spi_test_drain_side();
+	zassert_true(remappr_radio_ready(),
+		     "LINK_CONNECTED clocked during a write must not be lost");
 }
 
 /* ---- uplink: control-reply relay (RUCP §6) ------------------------------- */

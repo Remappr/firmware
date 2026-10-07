@@ -80,6 +80,9 @@ int remappr_election_score_cmp(const struct remappr_election_score *a,
  *   6  uid_len bytes
  */
 #define REMAPPR_ELECTION_OFFER_WIRE_MIN 6
+/** Largest ELECTION_OFFER payload: the fixed part plus a full UID. */
+#define REMAPPR_ELECTION_OFFER_WIRE_MAX \
+	(REMAPPR_ELECTION_OFFER_WIRE_MIN + REMAPPR_HELLO_UID_MAX)
 
 struct remappr_election_offer {
 	uint16_t epoch;

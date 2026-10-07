@@ -157,13 +157,24 @@ static bool step(const uint8_t *dict, size_t len, struct cursor *cur, uint8_t ch
 /*
  * Recursive structural check. @p depth counts characters consumed so far, which
  * bounds a typo's length. Branch offsets must strictly increase relative to the
- * node they leave, so the recursion cannot revisit a node and the depth bound
- * alone terminates it.
+ * node they leave, so the recursion cannot revisit a node ON ONE PATH and the
+ * depth bound terminates it.
+ *
+ * Shared nodes (a DAG) are re-walked once per path that reaches them, though, so
+ * a crafted blob — every branch entry pointing at the same next node, two dozen
+ * levels deep — would cost 2^24 (or k^24) visits and hang the boot / COMMIT path.
+ * @p budget caps the total visits; a real dictionary's walk is bounded by its
+ * expanded trie, far below the cap (see remappr_autocorrect_validate()).
  */
-static bool validate_node(const uint8_t *dict, size_t len, size_t off, uint8_t depth)
+static bool validate_node(const uint8_t *dict, size_t len, size_t off, uint8_t depth,
+			  size_t *budget)
 {
 	struct node n;
 
+	if (*budget == 0U) {
+		return false; /* pathological sharing: refuse rather than hang */
+	}
+	(*budget)--;
 	if (depth > REMAPPR_AUTOCORRECT_MAX_TYPO) {
 		return false;
 	}
@@ -193,7 +204,7 @@ static bool validate_node(const uint8_t *dict, size_t len, size_t off, uint8_t d
 			return false; /* empty chain: a link that consumes nothing */
 		}
 		/* The node after the terminator continues the same path. */
-		return validate_node(dict, len, p + 1U, used);
+		return validate_node(dict, len, p + 1U, used, budget);
 	}
 
 	uint8_t prev = 0;
@@ -220,7 +231,7 @@ static bool validate_node(const uint8_t *dict, size_t len, size_t off, uint8_t d
 		if (next <= off) {
 			return false; /* forward-only keeps the graph acyclic */
 		}
-		if (!validate_node(dict, len, next, (uint8_t)(depth + 1U))) {
+		if (!validate_node(dict, len, next, (uint8_t)(depth + 1U), budget)) {
 			return false;
 		}
 	}
@@ -231,7 +242,13 @@ bool remappr_autocorrect_validate(const uint8_t *dict, size_t len)
 	if (dict == NULL || len == 0U) {
 		return true; /* no dictionary: valid, matches nothing */
 	}
-	return validate_node(dict, len, 0U, 0U);
+	/* The walk visits each root-path prefix of the expanded trie once, and a
+	 * path is at most MAX_TYPO + 1 nodes: a genuine dictionary (suffix-shared
+	 * or not) stays far below len * (MAX_TYPO + 1) visits, while a hostile one
+	 * is held to that linear bound instead of an exponential walk. */
+	size_t budget = len * (REMAPPR_AUTOCORRECT_MAX_TYPO + 1U);
+
+	return validate_node(dict, len, 0U, 0U, &budget);
 }
 
 void remappr_autocorrect_init(struct remappr_autocorrect *ac, const uint8_t *dict,

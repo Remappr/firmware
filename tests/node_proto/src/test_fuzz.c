@@ -301,7 +301,8 @@ ZTEST(node_proto_fuzz, test_route_decode_arbitrary)
 			     "unexpected route rc %d", rc);
 		if (rc == REMAPPR_NP_OK) {
 			zassert_true(r.kind == REMAPPR_ROUTE_REQUEST ||
-					     r.kind == REMAPPR_ROUTE_GRANT,
+					     r.kind == REMAPPR_ROUTE_GRANT ||
+					     r.kind == REMAPPR_ROUTE_RELEASE,
 				     "accepted unknown kind %u", r.kind);
 		}
 	}

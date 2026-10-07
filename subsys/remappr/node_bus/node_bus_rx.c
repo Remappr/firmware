@@ -22,6 +22,22 @@
 
 LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
+/* Length of the config-ident base a peer put at the front of its HEARTBEAT: 8
+ * (version + crc32, a config-sync peer), 4 (bare hash) or 0 (too short). Read
+ * from the frame, not from this node's build, so a cluster mixing config-sync
+ * and plain builds still finds each peer's status tail: a ROLE_STATUS peer
+ * appends exactly REMAPPR_NODE_HB_STATUS_TAIL_LEN bytes after its base. */
+static uint16_t nb_hb_base_len(const struct nb_port *p, uint16_t len)
+{
+	uint16_t base = len;
+
+	if (p->peer_caps & REMAPPR_NODE_CAP_ROLE_STATUS) {
+		base = (len >= REMAPPR_NODE_HB_STATUS_TAIL_LEN) ?
+			(uint16_t)(len - REMAPPR_NODE_HB_STATUS_TAIL_LEN) : 0U;
+	}
+	return (base >= 8U) ? 8U : ((base >= 4U) ? 4U : 0U);
+}
+
 /* §N4b-2: parse the optional {role, term, flags} status tail a peer appends to
  * its HEARTBEAT after the config-ident base. Gated on the sender's ROLE_STATUS
  * cap (recorded from its HELLO), never on length alone — a config-sync base is
@@ -31,15 +47,17 @@ LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
 			      uint16_t len)
 {
-	if (!(p->peer_caps & REMAPPR_NODE_CAP_ROLE_STATUS) ||
-	    len < NB_HB_BASE_LEN + REMAPPR_NODE_HB_STATUS_TAIL_LEN) {
+	uint16_t base = nb_hb_base_len(p, len);
+
+	if (!(p->peer_caps & REMAPPR_NODE_CAP_ROLE_STATUS) || base == 0U ||
+	    len < base + REMAPPR_NODE_HB_STATUS_TAIL_LEN) {
 		return;
 	}
 
-	uint8_t role = payload[NB_HB_BASE_LEN];
-	uint16_t term = (uint16_t)payload[NB_HB_BASE_LEN + 1U] |
-			((uint16_t)payload[NB_HB_BASE_LEN + 2U] << 8);
-	uint8_t flags = payload[NB_HB_BASE_LEN + 3U];
+	uint8_t role = payload[base];
+	uint16_t term = (uint16_t)payload[base + 1U] |
+			((uint16_t)payload[base + 2U] << 8);
+	uint8_t flags = payload[base + 3U];
 
 	if (!p->peer_status_seen || p->peer_role != role ||
 	    p->peer_term != term || p->peer_flags != flags) {
@@ -59,20 +77,23 @@ static void nb_handle_input(struct nb_port *p, const struct remappr_input_event 
 {
 	enum remappr_fwd fwd = remappr_forward_input(nb_role_is_main());
 
+	/* A child earns its source id at ASSIGN; before that (or once its port has
+	 * departed) its frames carry no id we granted, so they are not ours to act on. */
+	if (p->dir == NB_DOWNSTREAM &&
+	    !(p->join.state >= REMAPPR_JOIN_TIME_SYNC &&
+	      p->join.state <= REMAPPR_JOIN_READY)) {
+		LOG_DBG("%s: input from an unjoined port dropped", p->name);
+		return;
+	}
+
 	if (fwd == REMAPPR_FWD_CONSUME) {
 		nb_track_press(p, ev);
 		nb_deliver(ev);
 	} else if (fwd == REMAPPR_FWD_FORWARD && nb_upstream >= 0) {
-		uint8_t frame[REMAPPR_INPUT_EVENT_FRAME_MAX];
-		int n = remappr_input_event_frame(ev, frame, sizeof(frame));
-
-		if (n > 0) {
-			nb_enqueue(&nb_ports[nb_upstream], frame, (uint16_t)n,
-				   REMAPPR_TX_INPUT);
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH)
-			nb_fwd_track(ev); /* §5.2: a relayed key joins our snapshot */
-#endif
-		}
+		/* A relay tracks what it forwards per ingress port too, so a departing
+		 * subtree's held keys are released upstream (rule 21 across hops). */
+		nb_track_press(p, ev);
+		(void)nb_forward_upstream(ev); /* §5.2: also joins our snapshot */
 	}
 }
 
@@ -101,6 +122,7 @@ static void nb_route_request_id(struct nb_port *p, const struct remappr_hello *h
 	}
 	p->pending_hello = *hello;
 	p->awaiting_id = true;
+	p->awaiting_since = k_uptime_get_32();
 
 	struct remappr_route_update req = {
 		.kind = REMAPPR_ROUTE_REQUEST,
@@ -111,6 +133,22 @@ static void nb_route_request_id(struct nb_port *p, const struct remappr_hello *h
 	nb_send_route(&nb_ports[nb_upstream], &req);
 }
 
+void nb_route_release(uint8_t nonce, uint16_t short_id)
+{
+	struct remappr_route_update rel = {
+		.kind = REMAPPR_ROUTE_RELEASE,
+		.origin_node_id = NB_MY_NODE_ID,
+		.nonce = nonce,
+		.short_id = short_id,
+	};
+
+	if (nb_upstream < 0 || short_id == 0U) {
+		return;
+	}
+	LOG_DBG("releasing short-id %u (port %u) upstream", short_id, nonce);
+	nb_send_route(&nb_ports[nb_upstream], &rel);
+}
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c: pass a relayed node's identity toward the main. Emitted by the relay that
  * admitted it (once, at the grant) and re-emitted by each further relay on the way
@@ -119,7 +157,7 @@ static void nb_route_request_id(struct nb_port *p, const struct remappr_hello *h
  * (the main itself) sends nothing. */
 static void nb_send_node_desc(uint16_t short_id, const struct remappr_hello *hello)
 {
-	uint8_t payload[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint8_t payload[REMAPPR_NODE_DESC_WIRE_MAX];
 	struct remappr_node_desc d = {
 		.short_id = short_id,
 		.hello = *hello,
@@ -172,14 +210,34 @@ static void nb_handle_route(struct nb_port *p, const uint8_t *payload,
 		return;
 	}
 
+	if (r.kind == REMAPPR_ROUTE_RELEASE) {
+		/* A relay's child departed (or a grant went stale): the main takes
+		 * the id back — only from the port it was minted through. */
+		if (nb_role_is_main()) {
+			LOG_INF("main: short-id %u released by node %u", r.short_id,
+				r.origin_node_id);
+			nb_release_short_id(p, r.short_id);
+		} else if (nb_upstream >= 0) {
+			nb_send_route(&nb_ports[nb_upstream], &r); /* relay up */
+		}
+		return;
+	}
+
 	if (r.kind == REMAPPR_ROUTE_REQUEST) {
 		if (nb_role_is_main()) {
 			struct remappr_route_update g = {
 				.kind = REMAPPR_ROUTE_GRANT,
 				.origin_node_id = r.origin_node_id,
 				.nonce = r.nonce,
-				.short_id = nb_alloc_short_id(),
+				/* Owned by the ingress port: the requester's subtree. */
+				.short_id = nb_alloc_short_id(p),
 			};
+
+			if (g.short_id == 0U) {
+				LOG_ERR("main: short-id space exhausted — node %u not "
+					"admitted", r.origin_node_id);
+				return;
+			}
 			LOG_INF("main: granting short-id %u to node %u (nonce %u)",
 				g.short_id, g.origin_node_id, g.nonce);
 			for (int i = 0; i < NB_PORT_COUNT; i++) {
@@ -198,23 +256,31 @@ static void nb_handle_route(struct nb_port *p, const uint8_t *payload,
 
 	/* GRANT. */
 	if (r.origin_node_id == NB_MY_NODE_ID) {
-		if (r.nonce < NB_PORT_COUNT) {
-			struct nb_port *cp = &nb_ports[r.nonce];
+		struct nb_port *cp = (r.nonce < NB_PORT_COUNT) ? &nb_ports[r.nonce] : NULL;
+		uint32_t act = REMAPPR_JOIN_ACT_NONE;
 
-			if (cp->awaiting_id) {
-				cp->join_cfg.assign_short_id = r.short_id;
-				cp->awaiting_id = false;
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-				/* §N4c: the main minted this id but never saw whose
-				 * it is — the child's HELLO stopped here. Re-state it
-				 * upstream so a mode-A main can map this node's events
-				 * (and place it from the geometry it declared). */
-				nb_send_node_desc(r.short_id, &cp->pending_hello);
-#endif
-				nb_run_actions(cp, remappr_join_hello(&cp->join,
-						&cp->pending_hello, now), now);
-			}
+		if (cp != NULL && cp->awaiting_id) {
+			cp->join_cfg.assign_short_id = r.short_id;
+			cp->awaiting_id = false;
+			act = remappr_join_hello(&cp->join, &cp->pending_hello, now);
 		}
+		if (!(act & REMAPPR_JOIN_ACT_ASSIGN_SHORT_ID)) {
+			/* Nobody to give it to (the child left, the request was
+			 * abandoned, or the child is incompatible): hand it back. */
+			nb_route_release(r.nonce, r.short_id);
+			if (cp != NULL) {
+				nb_run_actions(cp, act, now);
+			}
+			return;
+		}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* §N4c: the main minted this id but never saw whose it is — the
+		 * child's HELLO stopped here. Re-state it upstream so a mode-A main
+		 * can map this node's events (and place it from the geometry it
+		 * declared). */
+		nb_send_node_desc(r.short_id, &cp->pending_hello);
+#endif
+		nb_run_actions(cp, act, now);
 		return;
 	}
 
@@ -272,28 +338,46 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				return;
 			}
 			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
+			/* Only the HELLO that answers ours starts a join. A child sends
+			 * several (its own probes, a reply to each of ours, a re-HELLO
+			 * after a caps change); the rest just refresh its caps above. */
+			if (p->join.state != REMAPPR_JOIN_HELLO_WAIT || p->awaiting_id) {
+				return;
+			}
 			/* Short-IDs are minted by the main so they are globally
 			 * unique (§12). The main allocates one now; a relay defers
 			 * the join and asks the main for an id first. */
-			if (nb_role_is_main()) {
-				p->join_cfg.assign_short_id = nb_alloc_short_id();
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-				/* §N4c mode-A: a follower advertising CAP_POSITION
-				 * forwards raw positions; cache its short-id -> UID so
-				 * the RX resolve path maps its events to a cluster node.
-				 * Direct children only — a relayed descendant's UID does
-				 * not reach the main (its join goes via ROUTE_UPDATE). */
-				if (remote.caps & REMAPPR_NODE_CAP_POSITION) {
-					nb_cluster_src_learn(
-						(uint8_t)p->join_cfg.assign_short_id,
-						&remote);
-				}
-#endif
-				nb_run_actions(p, remappr_join_hello(&p->join,
-						&remote, now), now);
-			} else {
+			if (!nb_role_is_main()) {
 				nb_route_request_id(p, &remote);
+				return;
 			}
+
+			uint16_t sid = nb_alloc_short_id(p);
+
+			if (sid == 0U) {
+				LOG_ERR("%s: short-id space exhausted — join refused",
+					p->name);
+				return;
+			}
+			p->join_cfg.assign_short_id = sid;
+
+			uint32_t act = remappr_join_hello(&p->join, &remote, now);
+
+			if (!(act & REMAPPR_JOIN_ACT_ASSIGN_SHORT_ID)) {
+				nb_release_short_id(p, sid); /* incompatible peer */
+				nb_run_actions(p, act, now);
+				return;
+			}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+			/* §N4c mode-A: a follower advertising CAP_POSITION forwards
+			 * raw positions; cache its short-id -> UID so the RX resolve
+			 * path maps its events to a cluster node. A relayed
+			 * descendant arrives as a NODE_DESCRIPTOR instead. */
+			if (remote.caps & REMAPPR_NODE_CAP_POSITION) {
+				nb_cluster_src_learn((uint8_t)sid, &remote);
+			}
+#endif
+			nb_run_actions(p, act, now);
 			return;
 		}
 		case REMAPPR_PKT_TIME_SYNC: {
@@ -315,27 +399,22 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 		}
 		case REMAPPR_PKT_HEARTBEAT:
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-			/* §19: the child advertises its config (version, crc32). Its
-			 * crc is the join compare key. While the child is pulling
-			 * (state CONFIG_SYNC) a matching crc means it has caught up. */
-			if (h->len >= 8) {
+			/* §19: the child advertises its config (version, crc32); its
+			 * crc is the join compare key. A mismatch completes the join at
+			 * once (nb_run_actions) — the child pulls on its own. */
+			if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK &&
+			    nb_hb_base_len(p, h->len) >= 8U) {
 				uint32_t child_crc = (uint32_t)payload[4] |
 						     ((uint32_t)payload[5] << 8) |
 						     ((uint32_t)payload[6] << 16) |
 						     ((uint32_t)payload[7] << 24);
 
-				if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK) {
-					nb_run_actions(p, remappr_join_config_hash(
-						&p->join, child_crc, now), now);
-				} else if (p->join.state == REMAPPR_JOIN_CONFIG_SYNC &&
-					   child_crc == nb_cfg_crc) {
-					nb_run_actions(p, remappr_join_config_synced(
-						&p->join, now), now);
-				}
+				nb_run_actions(p, remappr_join_config_hash(
+					&p->join, child_crc, now), now);
 			}
 #else
 			if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK &&
-			    h->len >= 4) {
+			    nb_hb_base_len(p, h->len) >= 4U) {
 				uint32_t hash = (uint32_t)payload[0] |
 						((uint32_t)payload[1] << 8) |
 						((uint32_t)payload[2] << 16) |
@@ -404,7 +483,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				LOG_INF("%s: assigned short-id %u", p->name,
 					p->my_short_id);
 				/* §23: kick off the two-way time-sync exchange. */
-				nb_send_sync_req(p);
+				nb_send_sync_req(p, now);
 			}
 			return;
 		case REMAPPR_PKT_TIME_SYNC: {
@@ -444,7 +523,8 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 			/* §19: the parent advertises its config (version, crc32). If
 			 * we are behind, pull it. */
-			if (h->len >= 8 && p->child >= NB_CHILD_ASSIGNED) {
+			if (nb_hb_base_len(p, h->len) >= 8U &&
+			    p->child >= NB_CHILD_ASSIGNED) {
 				uint32_t pv = (uint32_t)payload[0] |
 					      ((uint32_t)payload[1] << 8) |
 					      ((uint32_t)payload[2] << 16) |
@@ -513,6 +593,9 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 	}
 }
 
+/* One COBS decode classifies and parses the frame (the record-level parser reads
+ * the CONTROL header + CRC straight out of @c dec). Liveness is refreshed only by
+ * a frame whose CRC checks out, so line noise cannot keep a dead link alive. */
 static void nb_process_frame(struct nb_port *p, const uint8_t *frame, size_t len,
 			     uint32_t now)
 {
@@ -524,8 +607,6 @@ static void nb_process_frame(struct nb_port *p, const uint8_t *frame, size_t len
 		return;
 	}
 
-	p->last_rx_ms = now;
-
 	if (dl == REMAPPR_INPUT_EVENT_LEN + 1) {
 		/* Fast path: already decoded — verify CRC-8 and decode in place. */
 		struct remappr_input_event ev;
@@ -535,16 +616,17 @@ static void nb_process_frame(struct nb_port *p, const uint8_t *frame, size_t len
 			LOG_DBG("%s: input CRC fail", p->name);
 			return;
 		}
+		p->last_rx_ms = now;
 		if (remappr_input_event_decode(dec, &ev) == REMAPPR_NP_OK) {
 			nb_handle_input(p, &ev);
 		}
 	} else {
 		struct remappr_ctrl_header h;
 		const uint8_t *payload;
-		uint8_t scratch[REMAPPR_CTRL_RECORD_MAX];
 
-		if (remappr_ctrl_deframe(frame, len, scratch, sizeof(scratch),
-					 &h, &payload) == REMAPPR_NP_OK) {
+		if (remappr_ctrl_parse_record(dec, (size_t)dl, &h, &payload) ==
+		    REMAPPR_NP_OK) {
+			p->last_rx_ms = now;
 			nb_handle_control(p, &h, payload, now);
 		} else {
 			LOG_DBG("%s: control deframe fail", p->name);

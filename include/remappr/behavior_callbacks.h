@@ -68,8 +68,9 @@ typedef void (*remappr_lighting_cb)(void *user,
 typedef void (*remappr_base_persist_cb)(void *user, uint8_t base_layer);
 
 /** Unicode callback: invoked on press when a REMAPPR_BH_UNICODE behavior fires,
- *  with the BMP codepoint. The app emits it per the host's Unicode input method
- *  (Linux / macOS / Windows differ). Optional — no-op until registered (§5.2-E). */
+ *  with the BMP codepoint. An observer (logging, an app-specific input method):
+ *  the engine itself types the per-OS sequence selected with
+ *  remappr_engine_set_unicode_mode(). Optional — no-op until registered (§5.2-E). */
 typedef void (*remappr_unicode_cb)(void *user, uint32_t codepoint);
 
 /** Autocorrect callback: invoked when a REMAPPR_BH_AUTOCORRECT behavior toggles

@@ -46,7 +46,8 @@ enum remappr_role_result {
  * 0 means "use the personality's default request set". @ref paired_device_type
  * and @ref node_role_hint are optional hints from the radio/election layers
  * (0 = none) — plain integers so this header keeps no dependency on the frozen
- * enum headers.
+ * enum headers. They are RESERVED: accepted, but remappr_role_resolve() does not
+ * consult them yet, and the svc glue leaves them 0.
  */
 struct remappr_role_input {
 	struct remappr_capabilities board;

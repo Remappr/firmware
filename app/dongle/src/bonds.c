@@ -1,15 +1,18 @@
 /*
  * Remappr dongle bond persistence (architecture plan §17, M7.3b).
  *
- * One settings entry per bonded pipe — "remappr/bond/<pipe>" holding
- * [device_type u8 | LTK 16 B]. Plain NVS for the M7.3b bring-up dongle;
- * KMU/SAES key wrapping is product-silicon glue (§17), not the nRF52840
- * devkit's.
+ * One settings entry per bonded pipe — "remappr/bond/<pipe>" holding the
+ * BOND_BLOB_LEN record below (device_type, LTK, short_id, device_id,
+ * node_role). Plain NVS for the M7.3b bring-up dongle; KMU/SAES key wrapping
+ * is product-silicon glue (§17), not the nRF52840 devkit's. Every stack copy
+ * of a blob is zeroized after use (it carries the LTK).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include "bonds.h"
+
+#include <remappr/crypto_core.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -63,6 +66,7 @@ static int bond_load_cb(const char *key, size_t len,
 	}
 	if (read_cb(cb_arg, blob, len) != (ssize_t)len) {
 		LOG_WRN("Skipping bond %c: read failed", key[0]);
+		remappr_crypto_zeroize(blob, sizeof(blob));
 		return 0;
 	}
 
@@ -89,6 +93,7 @@ static int bond_load_cb(const char *key, size_t len,
 				      REMAPPR_PAIR_DEVICE_ID_LEN]
 			       : 0U;
 	ctx->count++;
+	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
 	return 0;
 }
 
@@ -132,7 +137,10 @@ int remappr_dongle_bonds_store(const struct remappr_hub_bond *bond)
 		bond->node_role;
 	bond_key(key, sizeof(key), bond->pipe);
 
-	return settings_save_one(key, blob, sizeof(blob));
+	int err = settings_save_one(key, blob, sizeof(blob));
+
+	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
+	return err;
 }
 
 int remappr_dongle_bonds_delete(uint8_t pipe)
