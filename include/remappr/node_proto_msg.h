@@ -260,6 +260,17 @@ int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
 			 struct remappr_ctrl_header *h,
 			 const uint8_t **out_payload);
 
+// pattern-check: skip record-level half of the existing deframe codec, no new type
+/**
+ * Parse an already COBS-decoded CONTROL record (@p rec, @p len) — verify CRC-16,
+ * split header and payload. The record-level half of remappr_ctrl_deframe(), for
+ * a receiver that has decoded the frame once to classify it. On success
+ * @p out_payload points INTO @p rec. @return REMAPPR_NP_OK or negative err.
+ */
+int remappr_ctrl_parse_record(const uint8_t *rec, size_t len,
+			      struct remappr_ctrl_header *h,
+			      const uint8_t **out_payload);
+
 /* ==========================================================================
  * HELLO payload + protocol-version negotiation, §12/§36
  * ========================================================================== */
@@ -277,6 +288,10 @@ int remappr_ctrl_deframe(const uint8_t *frame, size_t len,
 /** §N4c self-describing join: bytes of the geometry tail appended after the UID
  *  when the sender advertises REMAPPR_NODE_CAP_GEOMETRY (see struct remappr_hello). */
 #define REMAPPR_HELLO_GEOM_WIRE 6U
+
+/** Largest HELLO payload: the fixed part, a full UID and the geometry tail. */
+#define REMAPPR_HELLO_WIRE_MAX \
+	(REMAPPR_HELLO_WIRE_MIN + REMAPPR_HELLO_UID_MAX + REMAPPR_HELLO_GEOM_WIRE)
 
 /*
  * Node capability bits (HELLO.caps). Append only — the integer VALUES are frozen
@@ -409,6 +424,9 @@ struct remappr_node_desc {
 
 /** Smallest NODE_DESCRIPTOR payload: the short-id plus a UID-less HELLO. */
 #define REMAPPR_NODE_DESC_WIRE_MIN (2U + REMAPPR_HELLO_WIRE_MIN)
+
+/** Largest NODE_DESCRIPTOR payload: the short-id plus the largest HELLO. */
+#define REMAPPR_NODE_DESC_WIRE_MAX (2U + REMAPPR_HELLO_WIRE_MAX)
 
 /** Serialize @p d into @p out. @return payload length or negative err. */
 int remappr_node_desc_encode(const struct remappr_node_desc *d, uint8_t *out,

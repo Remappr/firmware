@@ -222,4 +222,35 @@ ZTEST(timesync, test_delay_gate_rejects_burst_skewed_sample)
 	zassert_true(remappr_timesync_update(&ts, &jit, 0), "in-tolerance jitter kept");
 }
 
+/* Wire-extreme inputs must not hit signed overflow: a first sample whose delay is
+ * near INT32_MAX seeds the floor, and the 1.5x ceiling for the next sample is then
+ * computed without wrapping (a wrapped ceiling would gate every later sample, or
+ * admit an absurd one). Offsets at opposite int32 extremes fold without wrapping. */
+ZTEST(timesync, test_extreme_wire_values_do_not_overflow)
+{
+	struct remappr_timesync ts;
+
+	remappr_timesync_init(&ts);
+	struct remappr_sync_sample huge = {.offset_us = INT32_MAX, .delay_us = INT32_MAX - 1};
+
+	zassert_true(remappr_timesync_update(&ts, &huge, 0), "first sample taken");
+	zassert_equal(ts.best_delay, INT32_MAX - 1);
+
+	/* Any non-negative delay is under 1.5x of that floor: still accepted. */
+	struct remappr_sync_sample next = {.offset_us = INT32_MIN, .delay_us = 10};
+
+	zassert_true(remappr_timesync_update(&ts, &next, 0), "ceiling did not wrap");
+	/* EMA moved a quarter of the (33-bit) way from INT32_MAX toward INT32_MIN. */
+	zassert_true(ts.offset_to_parent > 0 && ts.offset_to_parent < INT32_MAX,
+		     "EMA step stayed in range (%d)", ts.offset_to_parent);
+
+	/* Root chaining is mod 2^32, like the clock domain itself. */
+	struct remappr_sync_sample s = {.offset_us = 10, .delay_us = 10};
+
+	remappr_timesync_init(&ts);
+	zassert_true(remappr_timesync_update(&ts, &s, INT32_MAX));
+	zassert_equal((uint32_t)ts.root_offset, (uint32_t)INT32_MAX + 10U,
+		      "root offset wraps like the u32 clock");
+}
+
 ZTEST_SUITE(timesync, NULL, NULL, NULL, NULL, NULL);
