@@ -431,6 +431,63 @@ ZTEST(radio_link_spi_glue, test_mouse_accumulates_without_credit)
 	zassert_equal(got.buttons, 0, "buttons are state: latest wins");
 }
 
+/* A SEND_INPUT frame can vanish into a deaf SPIS with no error on either side.
+ * The latest state therefore goes again on the next two quiet refills, so a lost
+ * final key RELEASE heals instead of sticking until the next keypress — and the
+ * re-sends stop, so an idle link carries no input traffic. */
+ZTEST(radio_link_spi_glue, test_refill_resends_latest_state_then_stops)
+{
+	uint8_t press[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0x80};
+	uint8_t release[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	struct remappr_spi_link_frame f;
+
+	dispatch_credits(8, 0);
+	(void)remappr_radio_submit_nkro(press);
+	(void)remappr_radio_submit_nkro(release); /* say this one is lost */
+	zassert_ok(remappr_radio_input_consumer(0));
+	zassert_equal(cap_n, 3);
+
+	for (int refill = 0; refill < 2; refill++) {
+		cap_n = 0;
+		dispatch_credits(8, 0);
+		zassert_equal(cap_n, 2, "refill %d: one re-send per touched type", refill);
+		cap_get(0, &f);
+		zassert_equal(f.payload[0], REMAPPR_RADIO_REPORT_KBD_STATE);
+		zassert_mem_equal(&f.payload[1], release, sizeof(release),
+				  "the re-send must be the latest (released) state");
+		cap_get(1, &f);
+		zassert_equal(f.payload[0], REMAPPR_RADIO_REPORT_CONSUMER);
+	}
+
+	cap_n = 0;
+	dispatch_credits(8, 0);
+	zassert_equal(cap_n, 0, "re-sends must stop once owed ones are spent");
+}
+
+/* A refill that flushes held-back input is that state's own delivery, not a
+ * re-send; mouse re-sends carry the buttons only (motion already went). */
+ZTEST(radio_link_spi_glue, test_refresh_skips_flush_refill_and_resends_buttons_only)
+{
+	struct remappr_radio_mouse m = {.buttons = 1, .dx = 9, .dy = 2, .wheel = 1};
+	struct remappr_radio_mouse got;
+	struct remappr_spi_link_frame f;
+
+	zassert_ok(remappr_radio_input_mouse(&m)); /* no credit: held back */
+	dispatch_credits(8, 0);
+	zassert_equal(cap_n, 1, "the flush refill sends the held state only");
+
+	cap_n = 0;
+	dispatch_credits(8, 0);
+	zassert_equal(cap_n, 1);
+	cap_get(0, &f);
+	zassert_equal(f.payload[0], REMAPPR_RADIO_REPORT_MOUSE);
+	zassert_equal(remappr_radio_mouse_decode(&f.payload[1], &got), REMAPPR_RP_OK);
+	zassert_equal(got.buttons, 1, "held button state is re-sent");
+	zassert_equal(got.dx, 0, "motion is never re-sent");
+	zassert_equal(got.dy, 0);
+	zassert_equal(got.wheel, 0);
+}
+
 /* Full duplex: a frame the coprocessor had staged when the main WROTE a verb
  * rides back on MISO and must be dispatched, not discarded. */
 ZTEST(radio_link_spi_glue, test_frame_clocked_during_write_is_dispatched)
