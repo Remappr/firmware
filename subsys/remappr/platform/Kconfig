@@ -1,0 +1,15 @@
+# Remappr per-SoC platform fixups.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_STM32_MSI_PLL_RELOCK
+	bool "Re-arm the STM32U5 MSI LSE calibration after clock init"
+	default y
+	depends on REMAPPR
+	depends on SOC_SERIES_STM32U5X
+	depends on $(dt_nodelabel_bool_prop,clk_msis,msi-pll-mode)
+	help
+	  On a board that clocks SYSCLK from MSIS with msi-pll-mode (no HSE
+	  crystal, e.g. the Nucleo-U575ZI-Q) the LSE calibration does not engage
+	  at boot and the MSI free-runs about 1 % off. This clears and sets
+	  MSIPLLEN once the LSE is running, which locks it. Boards on HSE, or on
+	  MSI without PLL mode, are unaffected.
