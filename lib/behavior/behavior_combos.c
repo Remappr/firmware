@@ -15,6 +15,15 @@
 
 /* ---- combos --------------------------------------------------------------- */
 
+/* Combos the engine can track: the keymap's count is a config u8, but the
+ * per-combo state array is only REMAPPR_BEHAVIOR_COMBO_MAX long. */
+static uint8_t combo_count(const struct remappr_engine *e)
+{
+	return (e->km->num_combos < REMAPPR_BEHAVIOR_COMBO_MAX)
+		       ? e->km->num_combos
+		       : (uint8_t)REMAPPR_BEHAVIOR_COMBO_MAX;
+}
+
 static bool combo_matches_layer(struct remappr_engine *e,
 				const struct remappr_combo *c)
 {
@@ -27,7 +36,7 @@ static bool combo_matches_layer(struct remappr_engine *e,
 
 static bool key_in_any_candidate_combo(struct remappr_engine *e, uint16_t pos)
 {
-	for (uint8_t i = 0; i < e->km->num_combos; i++) {
+	for (uint8_t i = 0; i < combo_count(e); i++) {
 		const struct remappr_combo *c = &e->km->combos[i];
 
 		if (!e->combo[i].active && combo_matches_layer(e, c) &&
@@ -41,7 +50,7 @@ static bool key_in_any_candidate_combo(struct remappr_engine *e, uint16_t pos)
 /* A combo is complete when every one of its positions is in the capture set. */
 static int find_complete_combo(struct remappr_engine *e)
 {
-	for (uint8_t i = 0; i < e->km->num_combos; i++) {
+	for (uint8_t i = 0; i < combo_count(e); i++) {
 		const struct remappr_combo *c = &e->km->combos[i];
 
 		if (e->combo[i].active || !combo_matches_layer(e, c)) {
@@ -71,7 +80,49 @@ static int find_complete_combo(struct remappr_engine *e)
 	return -1;
 }
 
-static void combo_output_press(struct remappr_engine *e, int idx)
+/* Any other combo output runs through the shared invocation primitive, owned by
+ * the combo's first member position — idle while the combo holds it, since the
+ * members' presses were consumed by the combo — so it gets the full behavior
+ * pipeline (mods, macros, media keys, toggles, ...) and is retracted through
+ * that position when the combo releases. */
+static void combo_dispatch(struct remappr_engine *e, int idx,
+			   const struct remappr_key_event *ev)
+{
+	const struct remappr_combo *c = &e->km->combos[idx];
+	struct remappr_combo_state *cs = &e->combo[idx];
+	struct remappr_behavior bh = c->output; /* copy: apply may re-enter */
+	uint16_t owner = c->positions[0];
+	struct remappr_key_event oev = {
+		.position = owner,
+		.pressed = true,
+		.time_us = ev->time_us,
+	};
+
+	if (owner >= REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+		return;
+	}
+	cs->dispatched = true;
+	eng_apply_behavior(e, owner, &bh, &oev, e->last_input_us, e->have_input);
+
+	/* A combo is decided the moment it forms, so an output that would wait
+	 * on a further decision settles now: a tap-hold as its tap (held until
+	 * the combo releases), a tap-dance as its first tap. A leader keeps
+	 * capturing and swallows the members' releases, so the combo has nothing
+	 * left to hold. */
+	if (e->pending.active && e->pending.position == owner) {
+		eng_resolve_as_tap(e, false);
+	}
+	if (e->td.active && e->td.position == owner) {
+		eng_resolve_tapdance(e);
+	}
+	if (e->leader.active && e->leader.position == owner) {
+		cs->active = false;
+		cs->dispatched = false;
+	}
+}
+
+static void combo_output_press(struct remappr_engine *e, int idx,
+			       const struct remappr_key_event *ev)
 {
 	const struct remappr_behavior *o = &e->km->combos[idx].output;
 	struct remappr_combo_state *cs = &e->combo[idx];
@@ -79,6 +130,7 @@ static void combo_output_press(struct remappr_engine *e, int idx)
 	cs->active = true;
 	cs->out_usage = 0U;
 	cs->out_mods = 0U;
+	cs->dispatched = false;
 	cs->pushed_layer = -1;
 
 	switch (o->type) {
@@ -94,11 +146,14 @@ static void combo_output_press(struct remappr_engine *e, int idx)
 		}
 		break;
 	case REMAPPR_BH_MOMENTARY:
-		eng_layer_push(e, (uint8_t)o->hold);
-		cs->pushed_layer = (int16_t)o->hold;
+		if (eng_layer_valid(e, o->hold)) {
+			eng_layer_push(e, (uint8_t)o->hold);
+			cs->pushed_layer = (int16_t)o->hold;
+		}
 		break;
 	default:
-		break;
+		combo_dispatch(e, idx, ev);
+		return; /* the invocation emitted whatever it changed */
 	}
 	eng_emit(e);
 }
@@ -107,6 +162,13 @@ static void combo_output_release(struct remappr_engine *e, int idx)
 {
 	struct remappr_combo_state *cs = &e->combo[idx];
 
+	if (cs->dispatched) {
+		uint16_t owner = e->km->combos[idx].positions[0];
+
+		eng_release_pos_output(e, owner);
+		eng_macro_pos_released(e, owner);
+		cs->dispatched = false;
+	}
 	if (cs->out_usage != 0U) {
 		remappr_kbd_set_key(&e->out, cs->out_usage, false);
 	}
@@ -125,7 +187,7 @@ static void combo_output_release(struct remappr_engine *e, int idx)
 
 static int active_combo_with_member(struct remappr_engine *e, uint16_t pos)
 {
-	for (uint8_t i = 0; i < e->km->num_combos; i++) {
+	for (uint8_t i = 0; i < combo_count(e); i++) {
 		if (e->combo[i].active &&
 		    eng_position_in_list(e->km->combos[i].positions,
 				     e->km->combos[i].num_positions, pos)) {
@@ -193,13 +255,22 @@ bool eng_combos_try(struct remappr_engine *e,
 
 	if (ev->pressed) {
 		if (e->combo_capturing) {
-			if (e->combo_cap_count < REMAPPR_BEHAVIOR_COMBO_KEYS) {
-				e->combo_cap[e->combo_cap_count++] = *ev;
+			if (e->combo_cap_count >= REMAPPR_BEHAVIOR_COMBO_KEYS) {
+				/* Capture pool full without a combo forming: give
+				 * up on it (flush the candidates as ordinary keys)
+				 * and run this press afresh — it may start a new
+				 * capture — instead of silently dropping it. */
+				e->stats.combo_overflows++;
+				eng_combo_flush_all(e);
+				eng_process_event(e, ev);
+				return true;
 			}
+			e->combo_cap[e->combo_cap_count++] = *ev;
+
 			int idx = find_complete_combo(e);
 
 			if (idx >= 0) {
-				combo_output_press(e, idx);
+				combo_output_press(e, idx, ev);
 				combo_flush_nonmembers(e, idx);
 				return true;
 			}
@@ -215,7 +286,9 @@ bool eng_combos_try(struct remappr_engine *e,
 			e->combo_cap[e->combo_cap_count++] = *ev;
 			e->combo_deadline_us = ev->time_us;
 			/* Window = shortest candidate timeout touching this key. */
-			for (uint8_t i = 0; i < e->km->num_combos; i++) {
+			bool first = true;
+
+			for (uint8_t i = 0; i < combo_count(e); i++) {
 				const struct remappr_combo *c = &e->km->combos[i];
 
 				if (!e->combo[i].active &&
@@ -226,9 +299,10 @@ bool eng_combos_try(struct remappr_engine *e,
 					uint32_t dl = ev->time_us +
 						      MS_US(c->timeout_ms);
 
-					if (e->combo_cap_count == 1U ||
-					    dl < e->combo_deadline_us) {
+					if (first ||
+					    eng_before(dl, e->combo_deadline_us)) {
 						e->combo_deadline_us = dl;
+						first = false;
 					}
 				}
 			}

@@ -19,6 +19,9 @@
 
 #define TBL_VERSION_SUPPORTED 1U
 
+_Static_assert(sizeof(struct remappr_cluster_node) == 26U,
+	       "encoder_count must stay in the old padding byte (pool sizing)");
+
 int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 				  struct remappr_cluster_node *nodes,
 				  uint32_t nodes_cap,
@@ -67,6 +70,7 @@ int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 		}
 		n->uid_len       = uid_len;
 		memcpy(n->uid, &p[1], REMAPPR_CLUSTER_UID_MAX);
+		n->encoder_count = 0U; /* not on the wire: span unknown */
 		n->position_base = rd_u16(&p[1U + REMAPPR_CLUSTER_UID_MAX]);
 		n->rows          = p[3U + REMAPPR_CLUSTER_UID_MAX];
 		n->cols          = p[4U + REMAPPR_CLUSTER_UID_MAX];
@@ -126,33 +130,38 @@ int remappr_config_decode_cluster_psk(const uint8_t *buf, size_t len,
 void remappr_config_redact_cluster_psk(const uint8_t *blob, size_t blob_len,
 				       uint32_t off, uint8_t *data, size_t n)
 {
+	struct remappr_blob_iter it;
 	const uint8_t *tbl;
 	uint32_t dlen;
-	uint16_t ver;
-	uint64_t tbl_off, win_lo, win_hi, a, b, lo, hi;
+	uint16_t id;
+	uint64_t win_lo, win_hi;
 
 	if (blob == NULL || data == NULL || n == 0U) {
 		return;
 	}
-	if (!remappr_blob_find_table(blob, blob_len, REMAPPR_TBL_CLUSTER_SEC, &ver,
-				     &tbl, &dlen)) {
-		return; /* unauthenticated cluster: no key to hide */
-	}
-
-	/* Hide the WHOLE payload, not just the first PSK_LEN bytes: the table is
-	 * append-only (a future rotation id or second key lands in the same
-	 * payload), and a scrubber that only knew about today's field would leak
-	 * tomorrow's. */
-	tbl_off = (uint64_t)(uintptr_t)(tbl - blob);
 	win_lo = (uint64_t)off;
 	win_hi = (uint64_t)off + (uint64_t)n;
-	a = tbl_off;
-	b = tbl_off + (uint64_t)dlen;
-	lo = a > win_lo ? a : win_lo;
-	hi = b < win_hi ? b : win_hi;
 
-	for (uint64_t q = lo; q < hi; q++) {
-		data[(size_t)(q - win_lo)] = 0U;
+	/* EVERY TBL_CLUSTER_SEC, not just the first: the validator admits a
+	 * duplicate table id and the decoder honors only the first, but a second
+	 * (shadow) key is still blob bytes a host could read back. */
+	remappr_blob_iter_init(&it, blob, blob_len);
+	while (remappr_blob_iter_next(&it, &id, NULL, &tbl, &dlen)) {
+		if (id != REMAPPR_TBL_CLUSTER_SEC) {
+			continue;
+		}
+		/* Hide the WHOLE payload, not just the first PSK_LEN bytes: the
+		 * table is append-only (a future rotation id or second key lands
+		 * in the same payload), and a scrubber that only knew about
+		 * today's field would leak tomorrow's. */
+		uint64_t a = (uint64_t)(uintptr_t)(tbl - blob);
+		uint64_t b = a + (uint64_t)dlen;
+		uint64_t lo = a > win_lo ? a : win_lo;
+		uint64_t hi = b < win_hi ? b : win_hi;
+
+		for (uint64_t q = lo; q < hi; q++) {
+			data[(size_t)(q - win_lo)] = 0U;
+		}
 	}
 }
 
@@ -305,11 +314,17 @@ bool remappr_cluster_place_encoders(struct remappr_cluster_config *cfg,
 	if (encoder_count == 0U) {
 		return true; /* nothing to place — a node with keys but no encoders */
 	}
+	if (encoder_count > UINT8_MAX) {
+		return false; /* the engine's encoder index space is u8 */
+	}
 
 	/* First fit in the ENCODER index space, mirroring the position pass: slide
 	 * past any live range the candidate overlaps and re-check, since sliding
-	 * may collide with a range considered earlier. Nodes with no encoders
-	 * (encoder_base 0 and no count) claim nothing, so they never block. */
+	 * may collide with a range considered earlier. A node placed here records
+	 * its count, so its whole [base, base + count) range is known. A statically
+	 * mapped node (TBL_CLUSTER) carries only a base — its span is not on the
+	 * wire — so it is taken to occupy at least that one index; base 0 with no
+	 * count is a node holding no encoder range, which never blocks. */
 	uint32_t cursor = floor;
 	bool moved;
 
@@ -317,18 +332,23 @@ bool remappr_cluster_place_encoders(struct remappr_cluster_config *cfg,
 		moved = false;
 		for (uint8_t i = 0; i < cfg->node_count; i++) {
 			const struct remappr_cluster_node *n = &cfg->nodes[i];
+			uint32_t span = n->encoder_count;
 
-			if (n == node || n->encoder_base == 0U) {
-				continue; /* self, or a node holding no encoder range */
+			if (n == node) {
+				continue;
 			}
-			/* A placed peer's span is not on the wire; the only bound we
-			 * have is its base, so treat a peer as occupying up to the next
-			 * base. Overlap is therefore decided by base equality/order:
-			 * slide past any peer whose base falls inside our candidate. */
-			uint32_t base = n->encoder_base;
+			if (span == 0U) {
+				if (n->encoder_base == 0U) {
+					continue; /* holds no encoder range */
+				}
+				span = 1U; /* static map: only its base is known */
+			}
 
-			if (base >= cursor && base < cursor + encoder_count) {
-				cursor = base + 1U;
+			uint32_t base = n->encoder_base;
+			uint32_t end = base + span;
+
+			if (base < cursor + encoder_count && cursor < end) {
+				cursor = end;
 				moved = true;
 			}
 		}
@@ -338,6 +358,7 @@ bool remappr_cluster_place_encoders(struct remappr_cluster_config *cfg,
 		return false;
 	}
 	node->encoder_base = (uint16_t)cursor;
+	node->encoder_count = (uint8_t)encoder_count;
 	return true;
 }
 
@@ -347,6 +368,11 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve_encoder(
 {
 	if (node == NULL) {
 		return REMAPPR_CLUSTER_RESOLVE_NO_NODE;
+	}
+	/* A placed node's range is known: an index past it would alias the next
+	 * node's encoders, so it drops instead. */
+	if (node->encoder_count != 0U && local_index >= node->encoder_count) {
+		return REMAPPR_CLUSTER_RESOLVE_OOB;
 	}
 
 	uint32_t abs = (uint32_t)node->encoder_base + local_index;

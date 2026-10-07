@@ -280,6 +280,44 @@ ZTEST(blob_macro, test_redacts_across_chunk_boundary)
 	}
 }
 
+/* Regression: a second (shadow) TBL_MACRO v2 table — duplicate ids are admitted
+ * by the validator, the decoder uses only the first — must be scrubbed too. */
+ZTEST(blob_macro, test_redacts_private_steps_in_every_macro_table)
+{
+	struct bb b;
+	uint32_t s1_off = 0U, s1_end = 0U, s2_off = 0U, s2_end = 0U;
+
+	bb_init(&b);
+	for (int t = 0; t < 2; t++) {
+		bb_macros_begin_v2(&b, 1);
+		bb_macro_begin_v2(&b, 2, REMAPPR_MACRO_FLAG_PRIVATE);
+		if (t == 0) {
+			s1_off = b.len;
+		} else {
+			s2_off = b.len;
+		}
+		bb_macro_step(&b, REMAPPR_MACRO_TAP, 0x04);
+		bb_macro_step(&b, REMAPPR_MACRO_TAP, 0x05);
+		if (t == 0) {
+			s1_end = b.len;
+		} else {
+			s2_end = b.len;
+		}
+		bb_macros_end(&b);
+	}
+	bb_finalize(&b, 1, REMAPPR_BLOB_READER_VERSION, 1);
+	zassert_equal(remappr_blob_validate(b.buf, b.len, NULL), REMAPPR_CONFIG_OK);
+
+	remappr_config_redact_private_macros(b.buf, b.len, 0, b.buf, b.len);
+
+	for (uint32_t i = s1_off; i < s1_end; i++) {
+		zassert_equal(b.buf[i], 0, "first table step byte %u leaked", i);
+	}
+	for (uint32_t i = s2_off; i < s2_end; i++) {
+		zassert_equal(b.buf[i], 0, "shadow table step byte %u leaked", i);
+	}
+}
+
 /* A legacy v1 macro table has no flags field, so nothing is ever redacted (the
  * read-back is byte-identical to the stored blob). */
 ZTEST(blob_macro, test_v1_macro_never_redacted)

@@ -460,9 +460,15 @@ void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
 	for (size_t i = 0; i < ndefs; i++) {
 		const struct remappr_comp_def *c = &defs[i];
 
-		res[i].ord = c->ord;
-		res[i].type = c->type;
-		res[i].mods = c->mods;
+		/* A composite skipped below (pool full) keeps an empty link — no
+		 * subs, an out-of-range macro index the engine refuses — so pass 2
+		 * and remappr_fill_composite never follow a stale one. */
+		res[i] = (struct remappr_comp_res){
+			.ord = c->ord,
+			.type = c->type,
+			.mods = c->mods,
+			.macro_index = UINT16_MAX,
+		};
 
 		if (c->type == REMAPPR_BH_MACRO) {
 			uint16_t nsteps;
@@ -519,7 +525,9 @@ void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
 		if (defs[i].type == REMAPPR_BH_MACRO) {
 			continue; /* macro steps are usages, never composites */
 		}
-		for (uint8_t j = 0; j < defs[i].nsubs; j++) {
+		/* res[i].sub_count, not defs[i].nsubs: a composite pass 1 could
+		 * not place has no subs to patch (count 0). */
+		for (uint8_t j = 0; j < res[i].sub_count; j++) {
 			struct remappr_behavior *sb =
 				&pools->subs[res[i].sub_index + j];
 

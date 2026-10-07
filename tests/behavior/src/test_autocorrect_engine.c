@@ -117,6 +117,34 @@ ZTEST(autocorrect_engine, test_typo_is_corrected)
 	zassert_true(e_idx < cap_count(), "'e' after 'h'");
 }
 
+/*
+ * The typo's last key ('h') is still physically held when the correction plays,
+ * and the replacement types 'h' again. The host only sees a new 'h' if the typo
+ * 'h' went up first — so 'h' must go down twice in the trace, and the typo 'h'
+ * must be on the wire on its own (released) before the first backspace.
+ */
+ZTEST(autocorrect_engine, test_replacement_retypes_the_held_typo_letter)
+{
+	build_autocorrect(true, dict_teh, sizeof(dict_teh));
+
+	tap_pos(0); /* t */
+	tap_pos(1); /* e */
+	press(2, MS(g_now_ms)); /* h — completes "teh"; correction plays now */
+
+	zassert_equal(count_taps(U_H), 2,
+		      "typo 'h' and replacement 'h' are two distinct key-downs");
+
+	uint16_t h_typo = first_down(U_H, 0);
+	uint16_t bs = first_down(U_BACKSPACE, 0);
+
+	zassert_true(h_typo < bs, "the typo 'h' reaches the host first");
+	zassert_false(cap_has_key(bs, U_H),
+		      "and is released before the first backspace");
+
+	release(2, MS(g_now_ms + 10U));
+	zassert_false(cap_has_key(cap_count() - 1, U_H), "nothing left held");
+}
+
 ZTEST(autocorrect_engine, test_disabled_flag_types_nothing_extra)
 {
 	build_autocorrect(false, dict_teh, sizeof(dict_teh));

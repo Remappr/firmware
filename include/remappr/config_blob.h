@@ -232,12 +232,15 @@ struct remappr_config_pools {
 };
 
 /**
- * Decode the keymap-producing tables (BEHAVIOR, LAYER, BINDING, COMBO) of a
- * validated blob into engine-ready structs, writing into @p pools and filling
- * @p out_km. Re-validates all bounds and references (the §21 final gate).
+ * Decode the keymap-producing tables (LAYER, BEHAVIOR, BINDING and the optional
+ * SUBS, MACRO, POSHOLD, COMBO, CONDITIONAL, KEY_OVERRIDE, LEADER, ENCODER) of a
+ * blob into engine-ready structs, writing into @p pools and filling @p out_km.
+ * Validates the container first, then re-validates all bounds and references
+ * (the §21 final gate) — including num_layers <= 255 and num_positions <=
+ * REMAPPR_BEHAVIOR_POSITIONS_MAX (ERR_BOUNDS).
  *
- * Optional tables not yet consumed by the engine (RGB, MOUSE, MACRO, …) are
- * ignored here per forward-compat rules.
+ * Tables consumed outside the engine (RGB, MOUSE, CLUSTER, …) have their own
+ * decoders and are ignored here per forward-compat rules.
  *
  * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
  */
@@ -402,9 +405,14 @@ int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
 #define REMAPPR_CLUSTER_NODE_WIRE   25U /* per-entry byte stride */
 
 /** One cluster node's address-space assignment, keyed by hardware UID. */
+// pattern-check: skip one u8 added into the existing padding byte of a POD struct
 struct remappr_cluster_node {
 	uint8_t  uid_len;
 	uint8_t  uid[REMAPPR_CLUSTER_UID_MAX];
+	/* Encoders placed for this node by remappr_cluster_place_encoders()
+	 * (0 = no encoder range; not on the TBL_CLUSTER wire). Sits in what was
+	 * padding, so the struct size is unchanged. */
+	uint8_t  encoder_count;
 	uint16_t position_base; /* absolute cluster position of local position 0 */
 	uint8_t  rows;
 	uint8_t  cols;
@@ -684,8 +692,13 @@ bool remappr_cluster_unplace(struct remappr_cluster_config *cfg,
  * still have no encoders; a @p encoder_count of 0 is a successful no-op leaving
  * encoder_base 0.
  *
+ * The placed count is recorded in remappr_cluster_node.encoder_count, so later
+ * placements avoid the node's whole range. A statically mapped node (TBL_CLUSTER
+ * carries no count) is taken to occupy just its base index.
+ *
  * @return true when @p node holds an encoder range afterwards (including the
- * empty case), false when it does not fit @p num_encoders or on a bad argument.
+ * empty case), false when it does not fit @p num_encoders, exceeds the u8 encoder
+ * index space, or on a bad argument.
  */
 bool remappr_cluster_place_encoders(struct remappr_cluster_config *cfg,
 				    struct remappr_cluster_node *node,
@@ -698,13 +711,16 @@ bool remappr_cluster_place_encoders(struct remappr_cluster_config *cfg,
  * remappr_cluster_node.encoder_base. The key-position counterpart is @ref
  * remappr_cluster_resolve_node.
  *
- * Unlike a key position there is no per-node count on the wire to bound against,
- * so an index the node never declared resolves to an absolute index that is
- * simply unbound in the coordinator's encoder table — the engine ignores it. Only
- * the u16 space itself is bounded here.
+ * A node placed by remappr_cluster_place_encoders() has a known count, so an
+ * index past it is OOB (it would alias the next node's encoders). A statically
+ * mapped node has no count on the wire to bound against, so an index it never
+ * declared resolves to an absolute index that is simply unbound in the
+ * coordinator's encoder table — the engine ignores it. The u16 space itself is
+ * always bounded.
  *
  * @return REMAPPR_CLUSTER_RESOLVE_OK (writing @p abs_index_out), NO_NODE for a
- * NULL @p node, or OOB when the sum leaves the index space.
+ * NULL @p node, or OOB when the index is past a placed node's count or the sum
+ * leaves the index space.
  */
 enum remappr_cluster_resolve_status remappr_cluster_resolve_encoder(
 	const struct remappr_cluster_node *node,

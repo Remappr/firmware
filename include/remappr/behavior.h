@@ -114,6 +114,12 @@ extern "C" {
 #ifndef REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS /* pointer-idle before the auto layer pops */
 #define REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS 500
 #endif
+#ifdef CONFIG_REMAPPR_BEHAVIOR_COMPOSITE_DEPTH
+#define REMAPPR_BEHAVIOR_COMPOSITE_DEPTH CONFIG_REMAPPR_BEHAVIOR_COMPOSITE_DEPTH
+#endif
+#ifndef REMAPPR_BEHAVIOR_COMPOSITE_DEPTH /* max nested composite (mod-morph) hops */
+#define REMAPPR_BEHAVIOR_COMPOSITE_DEPTH 8
+#endif
 
 /* Longest per-OS Unicode sequence, in macro steps: LINUX is the worst case at
  * 10 (2 modifier presses + 'u' + 2 releases + 4 hex digits + Enter). */
@@ -152,10 +158,14 @@ struct remappr_key_event {
 };
 
 /** Diagnostic counters — drops are NEVER silent (§24). */
+// pattern-check: skip appending counters to an existing POD stats struct
 struct remappr_engine_stats {
 	uint32_t dropped_presses;   /* queue full, a press was discarded     */
 	uint32_t dropped_releases;  /* queue full AND no press to evict       */
 	uint32_t forced_resolves;   /* pool exhaustion fail-open-as-tap (§28) */
+	uint32_t dropped_positions; /* event position >= POSITIONS_MAX        */
+	uint32_t combo_overflows;   /* combo capture full: flushed early      */
+	uint32_t composite_cutoffs; /* composite nesting hit COMPOSITE_DEPTH  */
 };
 
 #ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
@@ -171,20 +181,22 @@ struct remappr_engine_profile {
 
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
-/** Per-position record so a release undoes exactly what its press did. */
+/** Per-position record so a release undoes exactly what its press did.
+ *  Instantiated REMAPPR_BEHAVIOR_POSITIONS_MAX times, so the fields are ordered
+ *  widest-first to keep it at 24 bytes (no interior padding). */
+// pattern-check: skip reordering an existing POD state struct to drop padding
 struct remappr_pos_state {
-	bool    down;          /* post-debounce physically down              */
-	bool    has_output;    /* contributed something to undo on release   */
-	uint8_t out_usage;     /* HID usage emitted by this position (0=none) */
-	uint8_t out_mods;      /* modifier bits this position contributes     */
-	int16_t pushed_layer;  /* momentary layer pushed (-1 = none)          */
 	uint32_t last_release_us; /* for quick_tap re-press detection          */
-
 	/* retro_tap: a hold resolved while held alone; emit a tap on release
 	 * iff no other key intervened (press_seq unchanged). */
+	uint32_t retro_seq;
+	int16_t  pushed_layer;  /* momentary layer pushed (-1 = none)          */
+	bool     down;          /* post-debounce physically down              */
+	bool     has_output;    /* contributed something to undo on release   */
+	uint8_t  out_usage;     /* HID usage emitted by this position (0=none) */
+	uint8_t  out_mods;      /* modifier bits this position contributes     */
 	bool     retro_pending;
 	uint8_t  retro_usage;
-	uint32_t retro_seq;
 
 	/* mod-morph: trigger mods this position is masking out of the report
 	 * (REMAPPR_BHF_MORPH_SUPPRESS_MODS); cleared on its release. */
@@ -196,15 +208,15 @@ struct remappr_pos_state {
 	uint8_t  mouse_op;
 	uint8_t  mouse_code;
 
-	/* REMAPPR_BH_CONSUMER: this position is asserting a Consumer-page usage
-	 * so its release can send the matching release (usage 0). */
+	/* REMAPPR_BH_CONSUMER / _SYS_CTRL: this position is asserting a
+	 * Consumer-page / GD System Control usage, so its release sends the
+	 * matching release (usage 0 — the sinks are full-state, one usage). */
 	bool     out_consumer;
-	uint16_t consumer_usage;
-
-	/* REMAPPR_BH_SYS_CTRL: this position is asserting a GD System Control
-	 * usage so its release can send the matching release (usage 0). */
 	bool     out_sysctrl;
-	uint16_t sysctrl_usage;
+
+	/* §28 defer-release debounce: a release is held back until
+	 * remappr_engine::deb_deadline_us[pos] (kept in a parallel array). */
+	bool     release_pending;
 };
 
 /** A single in-flight tap-hold decision (§28). One at a time; nested */
@@ -213,17 +225,10 @@ struct remappr_pending {
 	bool     active;
 	uint16_t position;
 	struct remappr_behavior bh;
-	uint32_t press_time_us;
 	uint32_t deadline_us;
 	bool     hold_sent;     /* hold_while_undecided: hold already emitted */
 	bool     interrupted;   /* another key was pressed while undecided    */
 	uint16_t interrupt_pos;
-};
-
-/** Per-position release-defer debounce state (§28). */
-struct remappr_debounce {
-	bool     release_pending;
-	uint32_t release_deadline_us;
 };
 
 /** An in-flight tap-dance: count same-key taps until the inter-tap window
@@ -233,15 +238,17 @@ struct remappr_tapdance {
 	uint16_t position;
 	struct remappr_behavior bh; /* the tap-dance cell (carries sub refs) */
 	uint8_t  count;             /* taps seen so far                      */
-	bool     key_down;          /* the tap-dance key is physically down  */
 	uint32_t deadline_us;       /* inter-tap window expiry               */
 };
 
 /** Combo match progress + the output it is currently driving. */
+// pattern-check: skip one flag added into existing padding of a POD struct
 struct remappr_combo_state {
 	bool     active;       /* this combo fired and is held               */
 	uint8_t  out_usage;    /* HID usage the combo output emitted          */
 	uint8_t  out_mods;     /* modifier bits the combo output contributes  */
+	bool     dispatched;   /* output runs through eng_apply_behavior, owned
+				* by the combo's first member position       */
 	int16_t  pushed_layer; /* momentary layer pushed by the combo (-1)    */
 };
 
@@ -337,8 +344,10 @@ struct remappr_engine {
 	struct remappr_macro_player mac;
 	struct remappr_leader       leader;
 	struct remappr_pos_state    pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
-	struct remappr_debounce     deb[REMAPPR_BEHAVIOR_POSITIONS_MAX];
-	/* Count of deb[] slots with release_pending set, so the periodic tick
+	/* §28 defer-release deadline per position, valid while
+	 * pos[i].release_pending is set. */
+	uint32_t                    deb_deadline_us[REMAPPR_BEHAVIOR_POSITIONS_MAX];
+	/* Count of positions with release_pending set, so the periodic tick
 	 * can skip the full POSITIONS_MAX deadline scan while idle (P2). */
 	uint16_t                    release_pending_count;
 	struct remappr_combo_state  combo[REMAPPR_BEHAVIOR_COMBO_MAX];
@@ -363,9 +372,10 @@ struct remappr_engine {
 	uint8_t  sticky_mods;      /* one-shot mods armed/applied             */
 	uint8_t  sticky_usage;     /* one-shot key usage armed/applied (0 none) */
 	bool     sticky_armed;     /* sticky_mods/usage waiting to be consumed */
+	bool     sticky_timed;     /* sticky_deadline_us is armed              */
 	int16_t  sticky_owner_pos; /* position that consumed sticky (-1 none) */
 	uint32_t sticky_deadline_us; /* auto-release an unconsumed sticky once
-				      * now_us passes this; 0 = never          */
+				      * now_us reaches this (iff sticky_timed) */
 
 	/* Last real key emitted + the report mods active then, for KEY_REPEAT. */
 	uint8_t  last_usage;       /* 0 = nothing emitted yet to repeat        */
@@ -374,9 +384,11 @@ struct remappr_engine {
 	/* caps_word: while set, output_usage auto-shifts letters and ends the
 	 * mode on the first non-continuation key (external-firmware Caps Word). */
 	bool     caps_word_active;
-	/* Idle deadline: caps-word auto-exits once now_us passes this. Armed on
-	 * toggle and re-armed on each emitted continuation key from
-	 * keymap->caps_word_idle_ms; 0 = no idle timeout (never auto-exit). */
+	/* Idle deadline: caps-word auto-exits once now_us reaches this. Armed
+	 * (caps_word_timed) on toggle and re-armed on each emitted continuation
+	 * key from keymap->caps_word_idle_ms; an idle_ms of 0 leaves it unarmed
+	 * (never auto-exit). */
+	bool     caps_word_timed;
 	uint32_t caps_word_deadline_us;
 
 	/* §5.2-I device locks + §5.2-C runtime term tuning + §5.2-E autocorrect. */
@@ -433,6 +445,12 @@ struct remappr_engine {
 	bool     have_input;       /* last_input_us is valid                   */
 	uint32_t press_seq;        /* monotonic press counter (retro_tap)      */
 	uint32_t generation;       /* bumps on each keymap activation (§19)    */
+	uint8_t  composite_depth;  /* live mod-morph nesting (recursion cap)   */
+
+	/* The last report handed to report_cb: a settled state identical to it
+	 * is not re-sent (every report costs a full host-link submit). */
+	// pattern-check: skip one cached report field on the existing engine struct
+	struct remappr_kbd_state sent;
 
 	struct remappr_engine_stats stats;
 #ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
@@ -448,11 +466,15 @@ void remappr_engine_init(struct remappr_engine *e,
 			 remappr_report_cb cb, void *user);
 
 /**
- * Enqueue a raw key event (the "ISR" side). Does not process. Applies the
- * never-drop-release queue policy on overflow (§24): an incoming press is
- * dropped newest-first; an incoming release evicts the newest queued press to
- * make room so a release is never lost. Returns 0, or -1 if an event was
- * dropped (see stats).
+ * Enqueue a raw key event. Normally does not process; but on overflow it applies
+ * the never-drop-release queue policy (§24) — it first force-resolves any
+ * pending decision (which runs the pipeline and may emit reports), then an
+ * incoming press is dropped newest-first and an incoming release evicts the
+ * newest queued press so a release is never lost. NOT ISR- or thread-safe
+ * against remappr_engine_pump(): call both from the engine thread. An event
+ * whose position is >= REMAPPR_BEHAVIOR_POSITIONS_MAX is refused (counted in
+ * stats.dropped_positions). Returns 0, or -1 if an event was dropped (see
+ * stats).
  */
 int remappr_engine_post(struct remappr_engine *e,
 			const struct remappr_key_event *ev);

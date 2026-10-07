@@ -52,10 +52,15 @@ void eng_recompute_conditionals(struct remappr_engine *e)
 	if (e->km == NULL || e->km->num_conditionals == 0U) {
 		return;
 	}
-	for (uint8_t pass = 0; pass < e->km->num_conditionals; pass++) {
+	/* cond_active is a u32 bitmask: conditionals past bit 31 are not
+	 * trackable (and 1U << 32+ would be undefined), so they are ignored. */
+	uint8_t n = (e->km->num_conditionals < 32U) ? e->km->num_conditionals
+						    : 32U;
+
+	for (uint8_t pass = 0; pass < n; pass++) {
 		bool changed = false;
 
-		for (uint8_t i = 0; i < e->km->num_conditionals; i++) {
+		for (uint8_t i = 0; i < n; i++) {
 			const struct remappr_conditional *c =
 				&e->km->conditionals[i];
 			bool hold = cond_holds(e, c);

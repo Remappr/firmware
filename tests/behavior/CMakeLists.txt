@@ -37,4 +37,5 @@ target_sources(app PRIVATE
 	src/test_queue.c
 	src/test_trace_replay.c
 	src/test_activation.c
+	src/test_engine_regressions.c
 )

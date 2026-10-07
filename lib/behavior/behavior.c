@@ -72,7 +72,16 @@ uint32_t remappr_engine_profile_hz(void)
  * settled change calls the report callback.
  */
 
-void eng_emit(struct remappr_engine *e)
+_Static_assert(sizeof(struct remappr_pos_state) == 24U,
+	       "remappr_pos_state is instantiated POSITIONS_MAX times: keep it padding-free");
+_Static_assert(sizeof(struct remappr_behavior) == (sizeof(void *) == 4U ? 24U : 32U),
+	       "remappr_behavior is one record per cell: keep it widest-first");
+
+/* Compose the settled report and hand it to the sink. Unless @p force, a report
+ * identical to the last one sent is skipped: many paths settle without changing
+ * anything (a layer key's release, a no-op behavior) and each report costs a
+ * full host-link submit. */
+static void emit_report(struct remappr_engine *e, bool force)
 {
 	/* mod-morph may mask trigger mods out of the report (suppress_mods);
 	 * &guilock additionally masks the GUI keys out (gaming, §5.2-I). */
@@ -82,9 +91,18 @@ void eng_emit(struct remappr_engine *e)
 		mods &= (uint8_t)~(REMAPPR_MOD_LGUI | REMAPPR_MOD_RGUI);
 	}
 	remappr_kbd_set_modifiers(&e->out, mods);
+	if (!force && memcmp(&e->sent, &e->out, sizeof(e->out)) == 0) {
+		return;
+	}
+	e->sent = e->out;
 	if (e->report_cb != NULL) {
 		e->report_cb(e->user, &e->out);
 	}
+}
+
+void eng_emit(struct remappr_engine *e)
+{
+	emit_report(e, false);
 }
 
 /* HID usages 0x04..0x1D are the letters a..z. */
@@ -138,13 +156,14 @@ void eng_output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 				/* Re-arm the idle timeout on each kept key. */
 				if (e->km != NULL &&
 				    e->km->caps_word_idle_ms != 0U) {
+					e->caps_word_timed = true;
 					e->caps_word_deadline_us =
 						e->now_us +
 						MS_US(e->km->caps_word_idle_ms);
 				}
 			} else {
 				e->caps_word_active = false;
-				e->caps_word_deadline_us = 0U;
+				e->caps_word_timed = false;
 			}
 		}
 
@@ -177,10 +196,9 @@ void eng_output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 		/* §5.2-E: every emitted key passes through here, which is what
 		 * autocorrect needs — it must see the RESOLVED usage (after
-		 * layers, tap-hold and morphs), not the raw position. Emitted
-		 * last so the key itself is already in the report: the
-		 * correction's backspaces then delete a typo the host has
-		 * actually seen. */
+		 * layers, tap-hold and morphs), not the raw position. The key is
+		 * in the bitmap but NOT yet on the wire (the emit is below), so a
+		 * firing correction first sends it as a complete tap itself. */
 		eng_autocorrect_on_key(e, pos, (uint8_t)usage);
 #endif
 	}
@@ -249,14 +267,12 @@ void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 			e->consumer_cb(e->consumer_user, 0U); /* release */
 		}
 		ps->out_consumer = false;
-		ps->consumer_usage = 0U;
 	}
 	if (ps->out_sysctrl) {
 		if (e->sysctrl_cb != NULL) {
 			e->sysctrl_cb(e->sysctrl_user, 0U); /* release */
 		}
 		ps->out_sysctrl = false;
-		ps->sysctrl_usage = 0U;
 	}
 	ps->has_output = false;
 
@@ -269,9 +285,20 @@ void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 		}
 		e->sticky_armed = false;
 		e->sticky_owner_pos = -1;
-		e->sticky_deadline_us = 0U;
+		e->sticky_timed = false;
 	}
 	eng_emit(e);
+}
+
+void eng_one_shot_release(struct remappr_engine *e, uint16_t pos)
+{
+	if (e->pending.active && e->pending.position == pos) {
+		/* Emits the tap + its release and marks the position up. */
+		eng_resolve_as_tap(e, true);
+	}
+	eng_release_pos_output(e, pos);
+	eng_macro_pos_released(e, pos);
+	e->pos[pos].down = false;
 }
 
 /* ---- layers --------------------------------------------------------------- */
@@ -281,6 +308,18 @@ void eng_layer_push(struct remappr_engine *e, uint8_t layer)
 	if (e->layer_depth < REMAPPR_BEHAVIOR_LAYER_STACK) {
 		e->layer_stack[e->layer_depth++] = layer;
 	}
+}
+
+void eng_push_owned_layer(struct remappr_engine *e, uint16_t pos, uint16_t layer)
+{
+	struct remappr_pos_state *ps = &e->pos[pos];
+
+	if (!eng_layer_valid(e, layer)) {
+		return;
+	}
+	eng_layer_push(e, (uint8_t)layer);
+	ps->pushed_layer = (int16_t)layer;
+	ps->has_output = true;
 }
 
 void eng_layer_pop(struct remappr_engine *e, uint8_t layer)
@@ -330,15 +369,18 @@ eng_resolve_cell(struct remappr_engine *e, uint16_t pos)
  * key's release and is cleared on a config flush.
  */
 
-void eng_toggle_layer(struct remappr_engine *e, uint8_t layer)
+void eng_toggle_layer(struct remappr_engine *e, uint16_t layer)
 {
 	uint32_t bit = layer < 32U ? (1U << layer) : 0U;
 
+	if (!eng_layer_valid(e, layer)) {
+		return;
+	}
 	if (bit != 0U && (e->toggled_layers & bit) != 0U) {
-		eng_layer_pop(e, layer);
+		eng_layer_pop(e, (uint8_t)layer);
 		e->toggled_layers &= ~bit;
 	} else {
-		eng_layer_push(e, layer);
+		eng_layer_push(e, (uint8_t)layer);
 		e->toggled_layers |= bit;
 	}
 }
@@ -368,10 +410,13 @@ static void toggle_key(struct remappr_engine *e, uint8_t usage)
 				return;
 			}
 		}
-		remappr_kbd_set_key(&e->out, usage, true);
-		if (e->toggled_key_count < REMAPPR_BEHAVIOR_MACRO_HELD) {
-			e->toggled_keys[e->toggled_key_count++] = usage;
+		/* Refuse a lock the pool cannot track: an untracked key could
+		 * never be toggled back up nor cleared on a config flush. */
+		if (e->toggled_key_count >= REMAPPR_BEHAVIOR_MACRO_HELD) {
+			return;
 		}
+		remappr_kbd_set_key(&e->out, usage, true);
+		e->toggled_keys[e->toggled_key_count++] = usage;
 	}
 	eng_emit(e);
 }
@@ -432,8 +477,10 @@ static bool apply_key_override(struct remappr_engine *e, uint16_t pos,
 		if ((mods & ko->negative_mods) != 0U) {
 			continue;
 		}
+		/* The mask is u16: a layer >= 16 can never be named by it (and a
+		 * shift by >= 32 would be undefined). */
 		if (ko->layers != 0U &&
-		    (ko->layers & (uint16_t)(1U << layer)) == 0U) {
+		    (layer >= 16U || (ko->layers & (1U << layer)) == 0U)) {
 			continue;
 		}
 
@@ -506,7 +553,8 @@ static void eng_sticky_arm_deadline(struct remappr_engine *e,
 					 ? e->km->sticky_release_default_ms
 					 : 0U);
 
-	e->sticky_deadline_us = ms != 0U ? e->now_us + MS_US(ms) : 0U;
+	e->sticky_timed = ms != 0U;
+	e->sticky_deadline_us = e->now_us + MS_US(ms);
 }
 
 /*
@@ -576,12 +624,12 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		break;
 	}
 	case REMAPPR_BH_MOMENTARY:
-		eng_layer_push(e, (uint8_t)bh->hold);
-		ps->pushed_layer = (int16_t)bh->hold;
-		ps->has_output = true;
+		eng_push_owned_layer(e, pos, bh->hold);
 		break;
 	case REMAPPR_BH_TO:
-		e->base_layer = (uint8_t)bh->hold;
+		if (eng_layer_valid(e, bh->hold)) {
+			e->base_layer = (uint8_t)bh->hold;
+		}
 		break;
 	case REMAPPR_BH_STICKY_MOD:
 		e->sticky_mods = (uint8_t)(e->sticky_mods | (uint8_t)bh->hold);
@@ -607,15 +655,16 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		}
 		break;
 	case REMAPPR_BH_STICKY_LAYER:
-		e->sticky_layer = (int16_t)bh->hold;
+		if (eng_layer_valid(e, bh->hold)) {
+			e->sticky_layer = (int16_t)bh->hold;
+		}
 		break;
 	case REMAPPR_BH_LAYER_MOD: {
 		/* Momentary layer + held mods (§5.2-B): push the layer and assert the
 		 * mods, both owned by this position so its release pops / clears them. */
 		uint8_t mods = (uint8_t)bh->tap;
 
-		eng_layer_push(e, (uint8_t)bh->hold);
-		ps->pushed_layer = (int16_t)bh->hold;
+		eng_push_owned_layer(e, pos, bh->hold);
 		if (mods != 0U) {
 			e->held_mods |= mods;
 			ps->out_mods = (uint8_t)(ps->out_mods | mods);
@@ -635,6 +684,9 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		break;
 	case REMAPPR_BH_TO_SAVED:
 		/* Set the base layer like TO, then signal the app to persist it. */
+		if (!eng_layer_valid(e, bh->hold)) {
+			break;
+		}
 		e->base_layer = (uint8_t)bh->hold;
 		if (e->base_persist_cb != NULL) {
 			e->base_persist_cb(e->base_persist_user, (uint8_t)bh->hold);
@@ -675,6 +727,9 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_AUTO_LAYER:
 		/* Toggle the auto mouse-layer (§5.2-B). Turning it off pops the layer
 		 * if it is currently active. */
+		if (!eng_layer_valid(e, bh->hold)) {
+			break;
+		}
 		if (e->auto_layer_on && e->auto_layer == (uint8_t)bh->hold) {
 			e->auto_layer_on = false;
 			if (e->auto_layer_pushed) {
@@ -730,7 +785,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		 * release (usage 0) fires from the release path when this position
 		 * lifts, mirroring REMAPPR_BH_MOUSE's two-edge handling. */
 		eng_consume_sticky_layer(e);
-		ps->consumer_usage = bh->tap;
 		ps->out_consumer = true;
 		ps->has_output = true;
 		if (e->consumer_cb != NULL) {
@@ -742,7 +796,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		 * REMAPPR_BH_CONSUMER: assert the usage now, release (usage 0)
 		 * fires from the release path when this position lifts. */
 		eng_consume_sticky_layer(e);
-		ps->sysctrl_usage = bh->tap;
 		ps->out_sysctrl = true;
 		ps->has_output = true;
 		if (e->sysctrl_cb != NULL) {
@@ -764,6 +817,13 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		if (sub == NULL) {
 			break;
 		}
+		/* A sub may itself be a composite; the decoder range-checks the
+		 * links but cannot rule out a cycle, so bound the nesting rather
+		 * than recurse until the stack overflows. */
+		if (e->composite_depth >= REMAPPR_BEHAVIOR_COMPOSITE_DEPTH) {
+			e->stats.composite_cutoffs++;
+			break;
+		}
 		/* Optionally drop mods from the report while morphed (external-firmware-style),
 		 * restored when this position releases. A non-zero `tap` is the
 		 * explicit suppress mask (external-firmware keep-mods = trigger & ~kept);
@@ -778,7 +838,9 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 			ps->morph_suppress = sup;
 			e->suppress_mods = (uint8_t)(e->suppress_mods | sup);
 		}
+		e->composite_depth++;
 		eng_apply_behavior(e, pos, sub, ev, prev_input, have_prev);
+		e->composite_depth--;
 		break;
 	}
 	case REMAPPR_BH_TAP_DANCE:
@@ -793,7 +855,7 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		eng_start_macro(e, pos, bh);
 		break;
 	case REMAPPR_BH_TOGGLE_LAYER:
-		eng_toggle_layer(e, (uint8_t)bh->hold);
+		eng_toggle_layer(e, bh->hold);
 		break;
 	case REMAPPR_BH_KEY_TOGGLE:
 		eng_consume_sticky_layer(e);
@@ -824,11 +886,12 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_CAPS_WORD:
 		/* Toggle the modal auto-shift; emits nothing itself. */
 		e->caps_word_active = !e->caps_word_active;
-		e->caps_word_deadline_us =
-			(e->caps_word_active && e->km != NULL &&
-			 e->km->caps_word_idle_ms != 0U)
-				? e->now_us + MS_US(e->km->caps_word_idle_ms)
-				: 0U;
+		e->caps_word_timed = e->caps_word_active && e->km != NULL &&
+				     e->km->caps_word_idle_ms != 0U;
+		if (e->caps_word_timed) {
+			e->caps_word_deadline_us =
+				e->now_us + MS_US(e->km->caps_word_idle_ms);
+		}
 		break;
 	case REMAPPR_BH_SYSTEM:
 		/* Momentary device action; fired on press via the app sink. */
@@ -1038,85 +1101,92 @@ void eng_process_event(struct remappr_engine *e,
 static void debounce_feed(struct remappr_engine *e,
 			  const struct remappr_key_event *ev)
 {
-	struct remappr_debounce *d = &e->deb[ev->position];
+	struct remappr_pos_state *ps = &e->pos[ev->position];
 
 	if (ev->pressed) {
-		uint32_t pw = MS_US(e->km->press_debounce_ms);
-
 		/* Re-press cancels a pending release (bounce filtered out). */
-		if (d->release_pending) {
-			d->release_pending = false;
+		if (ps->release_pending) {
+			ps->release_pending = false;
 			e->release_pending_count--;
 			return; /* key never actually went up */
 		}
-		if (pw == 0U) {
-			eng_process_event(e, ev);
-		} else {
-			/* Eager-press is the default; a non-zero press window
-			 * would defer here. Treated as eager for simplicity. */
-			eng_process_event(e, ev);
-		}
+		/* Presses are always eager: keymap->press_debounce_ms is carried
+		 * by the blob but reserved (no deferred-press window today). */
+		eng_process_event(e, ev);
 	} else {
 		uint32_t rw = MS_US(e->km->release_debounce_ms);
 
 		if (rw == 0U) {
 			eng_process_event(e, ev);
 		} else {
-			if (!d->release_pending) {
+			if (!ps->release_pending) {
 				e->release_pending_count++;
 			}
-			d->release_pending = true;
-			d->release_deadline_us = ev->time_us + rw;
+			ps->release_pending = true;
+			e->deb_deadline_us[ev->position] = ev->time_us + rw;
 		}
 	}
 }
 
-/* Fire any deferred releases that are due at or before `now`. */
-static void debounce_tick(struct remappr_engine *e, uint32_t now)
+/* Fire any deferred releases that are due at `now`. Returns true if one fired. */
+static bool debounce_tick(struct remappr_engine *e, uint32_t now)
 {
-	if (e->release_pending_count == 0U) {
-		return; /* idle: skip the full POSITIONS_MAX scan (P2) */
-	}
-	for (uint16_t pos = 0; pos < REMAPPR_BEHAVIOR_POSITIONS_MAX; pos++) {
-		struct remappr_debounce *d = &e->deb[pos];
+	bool fired = false;
 
-		if (d->release_pending && now >= d->release_deadline_us) {
+	for (uint16_t pos = 0; e->release_pending_count != 0U &&
+			       pos < REMAPPR_BEHAVIOR_POSITIONS_MAX; pos++) {
+		/* The count lets an idle tick skip the full scan (P2). */
+		if (e->pos[pos].release_pending &&
+		    eng_due(now, e->deb_deadline_us[pos])) {
 			struct remappr_key_event rel = {
 				.position = pos,
 				.pressed = false,
-				.time_us = d->release_deadline_us,
+				.time_us = e->deb_deadline_us[pos],
 			};
-			d->release_pending = false;
+			e->pos[pos].release_pending = false;
 			e->release_pending_count--;
 			eng_process_event(e, &rel);
+			fired = true;
 		}
 	}
+	return fired;
 }
 
 /* ---- timers (tap-hold + combo) ------------------------------------------- */
 
-static void timers_tick(struct remappr_engine *e, uint32_t now)
+/* Fire the combo / tap-hold / tap-dance / leader / macro deadlines due at `now`.
+ * Returns true if any fired. */
+static bool timers_tick(struct remappr_engine *e, uint32_t now)
 {
-	if (e->combo_capturing && now >= e->combo_deadline_us) {
+	bool fired = false;
+
+	if (e->combo_capturing && eng_due(now, e->combo_deadline_us)) {
 		eng_combo_flush_all(e);
+		fired = true;
 	}
-	if (e->pending.active && now >= e->pending.deadline_us) {
+	if (e->pending.active && eng_due(now, e->pending.deadline_us)) {
 		e->now_us = e->pending.deadline_us;
 		if (e->pending.bh.flavor == REMAPPR_TH_TAP_UNLESS_INTR) {
 			eng_resolve_as_tap(e, false);
 		} else {
 			eng_resolve_as_hold(e);
 		}
+		fired = true;
 	}
-	if (e->td.active && now >= e->td.deadline_us) {
+	if (e->td.active && eng_due(now, e->td.deadline_us)) {
 		e->now_us = e->td.deadline_us;
 		eng_resolve_tapdance(e);
+		fired = true;
 	}
-	if (e->leader.active && now >= e->leader.deadline_us) {
+	if (e->leader.active && eng_due(now, e->leader.deadline_us)) {
 		e->now_us = e->leader.deadline_us;
 		eng_leader_cancel(e); /* window lapsed before a sequence completed */
+		fired = true;
 	}
-	(void)eng_macro_tick(e, now);
+	if (eng_macro_tick(e, now)) {
+		fired = true;
+	}
+	return fired;
 }
 
 /* ---- public API ----------------------------------------------------------- */
@@ -1265,6 +1335,13 @@ void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
 int remappr_engine_post(struct remappr_engine *e,
 			const struct remappr_key_event *ev)
 {
+	/* Every per-position array is POSITIONS_MAX long; a position past it
+	 * (a keymap or cluster map wider than the engine) would index out of
+	 * bounds all the way down the pipeline, so it stops here. */
+	if (ev->position >= REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+		e->stats.dropped_positions++;
+		return -1;
+	}
 	if (e->inq_count < REMAPPR_BEHAVIOR_EVENT_QUEUE) {
 		e->inq[e->inq_tail] = *ev;
 		e->inq_tail = (uint16_t)((e->inq_tail + 1U) %
@@ -1338,8 +1415,8 @@ void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us)
 		e->inq_count--;
 
 		/* Fire any timers that come due before this event. */
-		timers_tick(e, ev.time_us);
-		debounce_tick(e, ev.time_us);
+		(void)timers_tick(e, ev.time_us);
+		(void)debounce_tick(e, ev.time_us);
 
 		debounce_feed(e, &ev);
 	}
@@ -1364,53 +1441,35 @@ void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us)
 
 void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 {
-	/* Process due timers in time order until none remain due. */
+	/* Fire due deadlines until none remain due. Each pass runs the sources
+	 * in a fixed category order (timers, auto-layer, caps-word, sticky,
+	 * debounce) — not strictly earliest-first across categories. */
 	bool again = true;
 
 	e->now_us = now_us;
 	while (again) {
-		again = false;
+		again = timers_tick(e, now_us);
 
-		/* Earliest due deadline among combo / pending / debounce. */
-		if (e->combo_capturing && now_us >= e->combo_deadline_us) {
-			eng_combo_flush_all(e);
-			again = true;
-		}
-		if (e->pending.active && now_us >= e->pending.deadline_us) {
-			timers_tick(e, now_us);
-			again = true;
-		}
-		if (e->td.active && now_us >= e->td.deadline_us) {
-			timers_tick(e, now_us);
-			again = true;
-		}
-		if (e->leader.active && now_us >= e->leader.deadline_us) {
-			timers_tick(e, now_us);
-			again = true;
-		}
-		if (eng_macro_tick(e, now_us)) {
-			again = true;
-		}
 		/* §5.2-B auto mouse-layer: pop once the pointer has been idle. */
 		if (e->auto_layer_on && e->auto_layer_pushed &&
-		    now_us >= e->auto_layer_deadline_us) {
+		    eng_due(now_us, e->auto_layer_deadline_us)) {
 			eng_layer_pop(e, e->auto_layer);
 			e->auto_layer_pushed = false;
 			again = true;
 		}
 		/* Caps-word idle timeout: auto-exit once idle past the deadline
-		 * (0 = never). */
-		if (e->caps_word_active && e->caps_word_deadline_us != 0U &&
-		    now_us >= e->caps_word_deadline_us) {
+		 * (unarmed = never). */
+		if (e->caps_word_active && e->caps_word_timed &&
+		    eng_due(now_us, e->caps_word_deadline_us)) {
 			e->caps_word_active = false;
-			e->caps_word_deadline_us = 0U;
+			e->caps_word_timed = false;
 			again = true;
 		}
 		/* Sticky release-after: an armed one-shot not yet consumed by a
-		 * following key auto-releases once past its deadline (0 = never). */
+		 * following key auto-releases once past its deadline (unarmed =
+		 * never). */
 		if (e->sticky_armed && e->sticky_owner_pos < 0 &&
-		    e->sticky_deadline_us != 0U &&
-		    now_us >= e->sticky_deadline_us) {
+		    e->sticky_timed && eng_due(now_us, e->sticky_deadline_us)) {
 			e->sticky_mods = 0U;
 			if (e->sticky_usage != 0U) {
 				remappr_kbd_set_key(&e->out, e->sticky_usage,
@@ -1419,28 +1478,12 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			}
 			e->sticky_armed = false;
 			e->sticky_owner_pos = -1;
-			e->sticky_deadline_us = 0U;
+			e->sticky_timed = false;
 			eng_emit(e);
 			again = true;
 		}
-		for (uint16_t pos = 0;
-		     e->release_pending_count != 0U &&
-		     pos < REMAPPR_BEHAVIOR_POSITIONS_MAX;
-		     pos++) {
-			struct remappr_debounce *d = &e->deb[pos];
-
-			if (d->release_pending &&
-			    now_us >= d->release_deadline_us) {
-				struct remappr_key_event rel = {
-					.position = pos,
-					.pressed = false,
-					.time_us = d->release_deadline_us,
-				};
-				d->release_pending = false;
-				e->release_pending_count--;
-				eng_process_event(e, &rel);
-				again = true;
-			}
+		if (debounce_tick(e, now_us)) {
+			again = true;
 		}
 	}
 	e->now_us = now_us;
@@ -1462,8 +1505,9 @@ void remappr_engine_key(struct remappr_engine *e, uint16_t position,
 /* Fire an encoder binding's output as one complete tap (apply + immediate
  * release), mirroring leader_fire. Slot POSITIONS_MAX-1 is borrowed as the
  * transient owner position: the tap is synchronous and — guarded by the caller
- * (num_positions < POSITIONS_MAX) — that slot is never a real matrix key, so no
- * state leaks across the borrow. */
+ * (num_positions < POSITIONS_MAX) — that slot is never a real matrix key, so it
+ * never sees a physical release; eng_one_shot_release() finishes anything the
+ * output would otherwise wait on one for (a tap-hold, a paused macro). */
 static void eng_encoder_fire(struct remappr_engine *e,
 			     const struct remappr_behavior *out)
 {
@@ -1476,8 +1520,7 @@ static void eng_encoder_fire(struct remappr_engine *e,
 	};
 
 	eng_apply_behavior(e, pos, &bh, &ev, e->last_input_us, e->have_input);
-	eng_release_pos_output(e, pos);
-	e->pos[pos].down = false;
+	eng_one_shot_release(e, pos);
 }
 
 void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
@@ -1556,6 +1599,17 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 		e->mac.macro = NULL;
 	}
 
+	/* Release every held position output through the normal path first, so
+	 * the side channels see their release edge: a held mouse button / motion
+	 * key, media key or system-control usage would otherwise stay asserted on
+	 * the host (the key's later physical release is ignored once down is
+	 * cleared below). */
+	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
+		if (e->pos[i].has_output) {
+			eng_release_pos_output(e, i);
+		}
+	}
+
 	/* All-keys-up: drop every output and layer so no state straddles the
 	 * two configs. */
 	remappr_kbd_reset(&e->out);
@@ -1564,15 +1618,16 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 	e->sticky_mods = 0U;
 	e->sticky_armed = false;
 	e->sticky_owner_pos = -1;
-	e->sticky_deadline_us = 0U;
+	e->sticky_timed = false;
 	e->sticky_layer = -1;
 	toggles_clear(e);
 	e->caps_word_active = false;
-	e->caps_word_deadline_us = 0U;
+	e->caps_word_timed = false;
 	e->last_usage = 0U;
 	e->last_mods = 0U;
 	e->cond_active = 0U;
 	e->layer_depth = 0U;
+	e->auto_layer_pushed = false; /* its layer went with the stack */
 	e->base_layer = 0U;
 	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
 		e->pos[i].down = false;
@@ -1583,8 +1638,21 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 		e->pos[i].retro_pending = false;
 		e->pos[i].morph_suppress = 0U;
 		e->pos[i].out_mouse = false;
+		e->pos[i].out_consumer = false;
+		e->pos[i].out_sysctrl = false;
+		/* A deferred release would only re-cancel a fresh press as
+		 * "bounce" against the new config; the key is up now. */
+		e->pos[i].release_pending = false;
 	}
-	eng_emit(e); /* settled all-keys-up report */
+	e->release_pending_count = 0U;
+	/* Combo outputs were cleared with the report / mods / layers above (a
+	 * dispatched output with its owner position); forget which combos were
+	 * held, or a member's later release would retract state it no longer
+	 * owns under the new keymap. */
+	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_COMBO_MAX; i++) {
+		e->combo[i] = (struct remappr_combo_state){.pushed_layer = -1};
+	}
+	emit_report(e, true); /* settled all-keys-up report, always sent */
 
 	e->km = km;
 	e->generation++;

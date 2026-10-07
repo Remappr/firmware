@@ -48,9 +48,7 @@ static void apply_hold_output(struct remappr_engine *e,
 		eng_emit(e);
 	} else if (p->bh.type == REMAPPR_BH_LAYER_TAP ||
 		   p->bh.type == REMAPPR_BH_LAYER_TAP_TOGGLE) {
-		eng_layer_push(e, (uint8_t)p->bh.hold);
-		ps->pushed_layer = (int16_t)p->bh.hold;
-		ps->has_output = true;
+		eng_push_owned_layer(e, p->position, p->bh.hold);
 	} else if (p->bh.type == REMAPPR_BH_AUTO_SHIFT) {
 		/* Held past the term: emit the shifted form (mods+usage) as a
 		 * momentary key. Both the mods and the usage are owned by this
@@ -79,8 +77,12 @@ static void undo_hold_output(struct remappr_engine *e,
 		eng_emit(e);
 	} else if (p->bh.type == REMAPPR_BH_LAYER_TAP ||
 		   p->bh.type == REMAPPR_BH_LAYER_TAP_TOGGLE) {
-		eng_layer_pop(e, (uint8_t)p->bh.hold);
-		ps->pushed_layer = -1;
+		/* Pop only what the eager hold actually pushed (an out-of-range
+		 * layer was never pushed, and its low byte may alias another). */
+		if (ps->pushed_layer >= 0) {
+			eng_layer_pop(e, (uint8_t)ps->pushed_layer);
+			ps->pushed_layer = -1;
+		}
 	} else if (p->bh.type == REMAPPR_BH_AUTO_SHIFT) {
 		/* Eager hold (hold_while_undecided) converted to a tap: retract
 		 * the shifted key + mods before resolve_as_tap emits the plain
@@ -135,7 +137,7 @@ void eng_resolve_as_tap(struct remappr_engine *e, bool from_release)
 
 	if (p.bh.type == REMAPPR_BH_LAYER_TAP_TOGGLE) {
 		/* Tap of a tap-toggle: flip the layer on/off (persists), no key. */
-		eng_toggle_layer(e, (uint8_t)p.bh.hold);
+		eng_toggle_layer(e, p.bh.hold);
 		if (from_release) {
 			e->pos[p.position].down = false;
 			e->pos[p.position].last_release_us = e->now_us;
@@ -181,7 +183,6 @@ void eng_start_pending(struct remappr_engine *e, uint16_t pos,
 	e->pending.active = true;
 	e->pending.position = pos;
 	e->pending.bh = *bh;
-	e->pending.press_time_us = now;
 	e->pending.deadline_us = now + tapping_term_us(e, bh);
 	e->pending.hold_sent = false;
 	e->pending.interrupted = false;
@@ -221,8 +222,16 @@ void eng_capture_event(struct remappr_engine *e,
 {
 	if (e->cap_count >= REMAPPR_BEHAVIOR_CAPTURED_MAX) {
 		/* Captured pool exhausted: force the oldest (only) pending
-		 * decision fail-open-as-tap to free the queue, then retry. */
+		 * decision fail-open-as-tap to free the queue (its replay drains
+		 * the pool). Unless a replayed event opened a new decision, there
+		 * is now nothing to wait behind: run this event through the
+		 * pipeline instead of parking it in captured[], where nothing
+		 * would replay it until some unrelated later decision. */
 		eng_force_resolve(e);
+		if (!e->pending.active) {
+			eng_process_event(e, ev);
+			return;
+		}
 	}
 	if (e->cap_count < REMAPPR_BEHAVIOR_CAPTURED_MAX) {
 		e->captured[e->cap_count++] = *ev;
@@ -235,7 +244,7 @@ static void replay_captured(struct remappr_engine *e)
 	 * replayed event may itself start a new pending decision and re-capture
 	 * the remainder — process_event handles that re-entrantly. */
 	struct remappr_key_event batch[REMAPPR_BEHAVIOR_CAPTURED_MAX];
-	uint8_t n = e->cap_count;
+	uint16_t n = e->cap_count;
 
 	if (n == 0U) {
 		return;
@@ -243,7 +252,7 @@ static void replay_captured(struct remappr_engine *e)
 	memcpy(batch, e->captured, sizeof(batch[0]) * n);
 	e->cap_count = 0U;
 
-	for (uint8_t i = 0; i < n; i++) {
+	for (uint16_t i = 0; i < n; i++) {
 		eng_process_event(e, &batch[i]);
 	}
 }

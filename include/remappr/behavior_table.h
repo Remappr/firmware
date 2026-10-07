@@ -124,6 +124,12 @@ enum remappr_system_action {
 	REMAPPR_SYS_EXT_POWER_OFF,    /* &extpower_off: drive the VCC rail off (absolute) */
 };
 
+/* Each verb enum in this header has a *_LAST macro right after it naming its
+ * last value. Validators (lib/action) bound codes with these, so APPENDING A
+ * VERB MEANS MOVING ITS _LAST — otherwise the new verb is silently rejected on
+ * the §F personality-adapter path. */
+#define REMAPPR_SYS_ACTION_LAST REMAPPR_SYS_EXT_POWER_OFF
+
 /** REMAPPR_BH_MOUSE operation (the behavior's `tap`). The engine reports
  *  press/release edges through its mouse callback; the app drives the actual
  *  pointer (button down/up for KEY; start/stop repeating motion for MOVE /
@@ -134,6 +140,7 @@ enum remappr_mouse_op {
 	REMAPPR_MOUSE_SCROLL,    /* `code` = direction (enum remappr_mouse_dir) */
 	REMAPPR_MOUSE_DRAGSCROLL,/* hold: pointer motion -> scroll (§5.2-F)     */
 };
+#define REMAPPR_MOUSE_OP_LAST REMAPPR_MOUSE_DRAGSCROLL
 
 /** REMAPPR_MOUSE_KEY button codes (the behavior's `hold`). */
 enum remappr_mouse_button {
@@ -143,6 +150,7 @@ enum remappr_mouse_button {
 	REMAPPR_MBTN_MB4,
 	REMAPPR_MBTN_MB5,
 };
+#define REMAPPR_MBTN_LAST REMAPPR_MBTN_MB5
 
 /** REMAPPR_MOUSE_MOVE / SCROLL direction codes (the behavior's `hold`). */
 enum remappr_mouse_dir {
@@ -151,6 +159,7 @@ enum remappr_mouse_dir {
 	REMAPPR_MDIR_LEFT,
 	REMAPPR_MDIR_RIGHT,
 };
+#define REMAPPR_MDIR_LAST REMAPPR_MDIR_RIGHT
 
 /** REMAPPR_BH_OUTPUT actions (the behavior's `tap`). The app maps them onto its
  *  USB/BLE connectivity. `hold` carries a BLE profile index, or
@@ -165,6 +174,7 @@ enum remappr_output_action {
 	REMAPPR_OUT_BT_PREV,
 	REMAPPR_OUT_BT_DISCONNECT,
 };
+#define REMAPPR_OUT_ACTION_LAST REMAPPR_OUT_BT_DISCONNECT
 
 #define REMAPPR_OUTPUT_NO_PROFILE 0xFFU
 
@@ -175,6 +185,7 @@ enum remappr_lighting_target {
 	REMAPPR_LIGHT_PER_KEY,
 	REMAPPR_LIGHT_INDICATOR, /* lock-state / status LEDs (§5.2-G &indicator) */
 };
+#define REMAPPR_LIGHT_TARGET_LAST REMAPPR_LIGHT_INDICATOR
 
 /** REMAPPR_BH_LIGHTING action (the behavior's `tap`). Order matches the
  *  canonical config LightingAction enum so the TS target maps 1:1. COLOR carries
@@ -197,6 +208,7 @@ enum remappr_lighting_action {
 	REMAPPR_LIGHT_COLOR,
 	REMAPPR_LIGHT_SET,
 };
+#define REMAPPR_LIGHT_ACTION_LAST REMAPPR_LIGHT_SET
 
 /** A macro step opcode (§43.5). `arg` is a HID usage (TAP/PRESS/RELEASE) or a
  *  delay in milliseconds (WAIT). */
@@ -321,11 +333,14 @@ enum remappr_th_flavor {
  *   TUNE_TERM          -> tap = new tap/hold term in ms (0 = keymap default).
  *                         Overrides the engine's tap/hold threshold at runtime.
  *   UNICODE            -> tap = a BMP codepoint (<= 0xFFFF). On press it fires the
- *                         unicode callback; the app emits it per the host input
- *                         method. Astral-plane codepoints are a future extension.
+ *                         unicode callback (an observer), then the engine types
+ *                         the per-OS sequence for remappr_engine_set_unicode_mode()
+ *                         through the macro player (nothing in mode NONE).
+ *                         Astral-plane codepoints are a future extension.
  *   AUTOCORRECT        -> tap = lock action. Toggles the engine's autocorrect flag
- *                         and fires the autocorrect callback (the corrector module
- *                         itself is a separate feature).
+ *                         and fires the autocorrect callback; with
+ *                         CONFIG_REMAPPR_AUTOCORRECT the engine corrects typed
+ *                         words against the bound dictionary while it is on.
  *   AUTO_LAYER         -> hold = layer index. Press toggles the auto mouse-layer:
  *                         while on, remappr_engine_pointer_active() pushes the
  *                         layer and arms an idle timeout that pops it on tick.
@@ -337,10 +352,16 @@ enum remappr_th_flavor {
  *                         press it fires the peripheral callback (kind, code); the
  *                         app drives the encoder/haptic/audio/… (§5.2-J).
  */
+// pattern-check: skip reordering a POD config struct's fields to drop padding
 struct remappr_behavior {
-	uint8_t  type;    /* enum remappr_behavior_type   */
-	uint8_t  flavor;  /* enum remappr_th_flavor       */
-	uint8_t  flags;   /* REMAPPR_BHF_*                */
+	/* Positional hold: when non-NULL, only an interrupting key whose
+	 * position is in this list counts toward a hold decision (§28). The
+	 * count is num_trigger_positions below. (Fields are ordered widest-first:
+	 * one record per keymap cell / sub / combo / leader / encoder output, so
+	 * the 4 bytes of padding the natural order cost add up; initialize by
+	 * designator only.) */
+	const uint16_t *trigger_positions;
+
 	uint16_t tap;
 	uint16_t hold;
 
@@ -351,15 +372,15 @@ struct remappr_behavior {
 	uint16_t quick_tap_ms;
 	uint16_t require_prior_idle_ms;
 
-	/* Positional hold: when non-NULL, only an interrupting key whose
-	 * position is in this list counts toward a hold decision (§28). */
-	const uint16_t *trigger_positions;
-	uint8_t         num_trigger_positions;
-
 	/* Composite behaviors (mod-morph now; tap-dance / macro later, §43.3)
 	 * reference sub-behaviors in keymap->subs[sub_index .. +sub_count). */
 	uint16_t sub_index;
 	uint8_t  sub_count;
+
+	uint8_t  type;    /* enum remappr_behavior_type   */
+	uint8_t  flavor;  /* enum remappr_th_flavor       */
+	uint8_t  flags;   /* REMAPPR_BHF_*                */
+	uint8_t  num_trigger_positions;
 };
 
 /** A combo: all `positions` pressed within `timeout_ms` => `output` fires. */

@@ -38,10 +38,13 @@ static void macro_press_usage(struct remappr_engine *e, uint8_t usage)
 		e->held_mods |= bit;
 		m->held_mods = (uint8_t)(m->held_mods | bit);
 	} else {
-		remappr_kbd_set_key(&e->out, usage, true);
-		if (m->held_key_count < REMAPPR_BEHAVIOR_MACRO_HELD) {
-			m->held_keys[m->held_key_count++] = usage;
+		/* Refuse a press the pool cannot track: an untracked key would
+		 * survive macro_release_all and stay down after the macro ends. */
+		if (m->held_key_count >= REMAPPR_BEHAVIOR_MACRO_HELD) {
+			return;
 		}
+		remappr_kbd_set_key(&e->out, usage, true);
+		m->held_keys[m->held_key_count++] = usage;
 	}
 	eng_emit(e);
 }
@@ -105,7 +108,7 @@ static void macro_pump(struct remappr_engine *e)
 
 	while (m->active) {
 		if (m->waiting) {
-			if (e->now_us < m->resume_us) {
+			if (!eng_due(e->now_us, m->resume_us)) {
 				return;
 			}
 			m->waiting = false;
@@ -252,7 +255,7 @@ void eng_macro_pos_released(struct remappr_engine *e, uint16_t pos)
 /* Resume a WAIT-paused macro when its delay is due. Returns true if it ran. */
 bool eng_macro_tick(struct remappr_engine *e, uint32_t now)
 {
-	if (e->mac.active && e->mac.waiting && now >= e->mac.resume_us) {
+	if (e->mac.active && e->mac.waiting && eng_due(now, e->mac.resume_us)) {
 		e->now_us = now;
 		macro_pump(e);
 		return true;
