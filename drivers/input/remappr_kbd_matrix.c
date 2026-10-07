@@ -174,11 +174,17 @@ int remappr_kbd_matrix_set_debounce(const struct device *dev,
 
 	/* 0 = the devicetree boot default, so a config that carries no override
 	 * undoes a previous config's tuning instead of inheriting it. */
-	data->press_ms = (press_ms != 0U) ? press_ms : cfg->debounce_press_ms;
-	data->release_ms = (release_ms != 0U) ? release_ms : cfg->debounce_release_ms;
+	press_ms = (press_ms != 0U) ? press_ms : cfg->debounce_press_ms;
+	release_ms = (release_ms != 0U) ? release_ms : cfg->debounce_release_ms;
+	if (press_ms == data->press_ms && release_ms == data->release_ms) {
+		return 0; /* every COMMIT re-applies: stay quiet when nothing changed */
+	}
+	data->press_ms = press_ms;
+	data->release_ms = release_ms;
 	rkm_requantize(data);
-	LOG_INF("debounce retuned: press %u ticks, release %u ticks",
-		data->press_ticks, data->release_ticks);
+	/* Milliseconds only: the tick counts depend on the poll period, which the
+	 * caller usually retunes next (its line reports the final ticks). */
+	LOG_INF("debounce retuned: press %u ms, release %u ms", press_ms, release_ms);
 	return 0;
 }
 
@@ -198,9 +204,12 @@ int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 	}
 
 	/* 0 = the devicetree boot default (see set_debounce). */
-	data->poll_period_ms = (period_ms != 0U) ? period_ms : cfg->poll_period_ms;
+	period_ms = (period_ms != 0U) ? period_ms : cfg->poll_period_ms;
+	if (period_ms == data->poll_period_ms) {
+		return 0; /* unchanged: the running poll keeps its cadence */
+	}
+	data->poll_period_ms = period_ms;
 	rkm_requantize(data);
-	period_ms = data->poll_period_ms;
 
 	k_work_reschedule(&data->work, K_MSEC(period_ms));
 	LOG_INF("poll period retuned: %u ms (press %u, release %u ticks)",
