@@ -1,0 +1,43 @@
+{
+  "version": 6,
+  "include": ["../../tools/ide/CMakePresets.common.json"],
+  "configurePresets": [
+    {
+      "name": "kbd-native_sim",
+      "displayName": "keyboard_node · native_sim (run/debug on host)",
+      "inherits": "native_sim"
+    },
+    {
+      "name": "kbd-u5a5-bench14",
+      "displayName": "keyboard_node · nucleo_u5a5zj_q + remappr_bench14",
+      "inherits": "nucleo_u5a5zj_q",
+      "cacheVariables": {
+        "SHIELD": "remappr_bench14"
+      }
+    },
+    {
+      "name": "kbd-u5a5-radio-spi",
+      "displayName": "keyboard_node · nucleo_u5a5zj_q + proto matrix + SPI radio",
+      "inherits": "nucleo_u5a5zj_q",
+      "cacheVariables": {
+        "SHIELD": "remappr_proto_matrix",
+        "SNIPPET": "remappr-radio-spi"
+      }
+    },
+    {
+      "name": "kbd-52840-radio",
+      "displayName": "keyboard_node · nrf52840dk + proto matrix + 2.4 GHz",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "SHIELD": "remappr_proto_matrix",
+        "EXTRA_CONF_FILE": "radio_local.conf"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "kbd-native_sim", "configurePreset": "kbd-native_sim" },
+    { "name": "kbd-u5a5-bench14", "configurePreset": "kbd-u5a5-bench14" },
+    { "name": "kbd-u5a5-radio-spi", "configurePreset": "kbd-u5a5-radio-spi" },
+    { "name": "kbd-52840-radio", "configurePreset": "kbd-52840-radio" }
+  ]
+}

@@ -45,6 +45,10 @@ west twister -T remappr-firmware/tests -p native_sim --inline-logs
 west build -p always -b native_sim remappr-firmware/app/keyboard_node -d /tmp/kn
 ```
 
+`tools/dev/twister.sh [tests/<suite> ...]` does the venv/`ZEPHYR_BASE` setup itself.
+For CLion or any CMake-aware editor, each app ships `CMakePresets.json`; see
+[`docs/dev/ide-clion.md`](docs/dev/ide-clion.md).
+
 **Gate before opening a PR:** all twister suites green on `native_sim`, and the apps you
 touched still build for their boards. See `docs/standards/` for full conventions.
 
