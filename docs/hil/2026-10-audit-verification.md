@@ -10,7 +10,7 @@ these on the bench before calling the affected features proven.
 
 ### Keyboard node (U5A5 bench14 unless noted)
 
-- [ ] Autocorrect: `teh` types `the` (the typo's last key now goes out and is
+- [x] Autocorrect: `teh` types `the` (the typo's last key now goes out and is
       released before the correction; before, the host could see `te`).
 - [ ] General typing and tap-hold feel. The engine now skips a report identical
       to the last one sent, and every deadline compare is wrap-safe.
@@ -41,7 +41,7 @@ these on the bench before calling the affected features proven.
 
 ### USB / BLE
 
-- [ ] STM32 USB unplug still falls through to the dongle (the suspend latch
+- [x] STM32 USB unplug still falls through to the dongle (the suspend latch
       moved into `usbd.c`, shared by keyboard, mouse and dongle).
 - [ ] Fast taps with the failover snippets (non-blocking HID now uses a ring of
       in-flight buffers per interface).
@@ -61,11 +61,11 @@ these on the bench before calling the affected features proven.
 
 ### 2.4 GHz / split tier / dongle
 
-- [ ] Split tier: relayed reads and read-back verbs while typing (the main now
+- [x] Split tier: relayed reads and read-back verbs while typing (the main now
       reads MISO on writes, so frames clocked during a write are no longer lost).
-- [ ] Split tier: bursts above 8 events per 100 ms, mouse plus keyboard, media
+- [x] Split tier: bursts above 8 events per 100 ms, mouse plus keyboard, media
       key release — nothing stuck (pending input is latched, latest wins).
-- [ ] Coprocessor→main latency for read-backs drops from ~20 ms (NOP retry).
+- [x] Coprocessor→main latency for read-backs drops from ~20 ms (NOP retry).
 - [ ] Relayed control through the coprocessor's push hook (the polling thread
       is gone).
 - [ ] Pairing still bonds; a lost PAIR_DONE recovers within the 2 s replay grace.
@@ -73,6 +73,26 @@ these on the bench before calling the affected features proven.
       not freeze); host suspend/resume keeps beacons running and sends the latest
       state after resume; VBUS plug/unplug unchanged.
 - [ ] Relay downlinks under loss: no node MIC failures from out-of-order retries.
+
+### Bench results (2026-10-07)
+
+U5A5 + bench14, nRF52840-DK coprocessor over SPI, nRF52840 USB-stick dongle.
+
+- Autocorrect (dictionary `wsa` → `was`, as the bench14 keymap has no `t`/`h`):
+  the typo's last key goes down and up before the three backspaces.
+- Read-back: `GET_ERROR_COUNTERS` over USB → SPI → coprocessor, median 8.0 ms
+  against 6.0 ms for a USB-only verb, so the SPI read-back costs about 2 ms.
+- Relayed reads through the dongle → coprocessor → main: 30/30 idle; about
+  95 % without host retries under burst load (median 32 ms).
+- Bursts of 12.5 events per 100 ms over the split tier while relayed reads ran
+  left a key stuck on the host in 7 of 11 runs. The main sent the final
+  release, the coprocessor never processed it: a write issued right after a
+  read (the input flush on a CREDITS refill) reached the SPIS before it had
+  re-armed. Fixed in `radio_link_spi.c` (3 ms gap before every write, latest
+  input re-sent on the next two refills): 0 of 15 runs stuck. Above about
+  70 reports/s, taps closer together than the uplink can carry still merge
+  (latest state wins, by design), and under relay load releases can arrive a
+  few ms late, so up to four keys briefly overlap.
 
 ### Not exercisable on today's bench
 
