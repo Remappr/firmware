@@ -251,10 +251,11 @@ void kb_cluster_modea_drops(uint32_t *no_node, uint32_t *oob);
 struct kb_event {
 	uint16_t code;
 	int32_t value;
-	/* §N4c: capture time (µs) for a forwarded mode-A cluster event — the
-	 * follower's unwrapped root-clock stamp, so the engine times a remote key by
-	 * when it was pressed, not when it arrived. 0 for a local / unstamped event,
-	 * where the run loop substitutes the local arrival time (now_us()). */
+	/* Capture time (µs, now_us() domain), so the engine times a key by when it
+	 * was pressed, not when the run loop got to it: kb_input.c stamps local keys
+	 * at the input callback, and a forwarded mode-A cluster event (§N4c) carries
+	 * the follower's press time. 0 = unstamped (e.g. a synthesized bench tap),
+	 * where the run loop substitutes its own arrival time. */
 	uint32_t time_us;
 };
 

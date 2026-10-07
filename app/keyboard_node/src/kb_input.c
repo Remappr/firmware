@@ -26,6 +26,24 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
  * release is a stuck key (the run loop drains it whole each iteration). */
 K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH, 4);
 
+/* Stamp a local key event when it is captured, not when the run loop dequeues
+ * it. The loop can sit blocked for several ms in a host-link submit (the split
+ * tier's SPI bus, under relayed control traffic); every event queued meanwhile
+ * then got the same late arrival time, so a release and the next press tied and
+ * the release's §28 defer window ended after that press — a phantom two-key
+ * report. 0 is kb_event's "unstamped" value, so an exact 0 is nudged to 1 µs
+ * (as kb_modea_capture_us does for forwarded events). */
+static uint32_t kb_capture_us(void)
+{
+#if defined(CONFIG_REMAPPR_BEHAVIOR)
+	uint32_t t = now_us();
+
+	return (t != 0U) ? t : 1U;
+#else
+	return 0U; /* no engine: nothing consumes the stamp */
+#endif
+}
+
 int kb_encoder_index_for_code(uint16_t code)
 {
 	/* gpio-qdec reports one relative axis per node, so the axis identifies the
@@ -133,7 +151,11 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 			continue;
 		}
 
-		struct kb_event kb_evt = {.code = raw.code, .value = raw.value};
+		struct kb_event kb_evt = {
+			.code = raw.code,
+			.value = raw.value,
+			.time_us = kb_capture_us(),
+		};
 
 		if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) != 0) {
 			LOG_WRN("Input queue full, dropping event");
@@ -188,7 +210,11 @@ static void input_cb(struct input_event *evt, void *user_data)
 		return;
 	}
 
-	struct kb_event kb_evt = {.code = evt->code, .value = evt->value};
+	struct kb_event kb_evt = {
+		.code = evt->code,
+		.value = evt->value,
+		.time_us = kb_capture_us(),
+	};
 
 	if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) != 0) {
 		LOG_WRN("Input queue full, dropping event");
