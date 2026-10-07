@@ -56,7 +56,8 @@ int remappr_hid_mouse_init(void);
 int remappr_hid_mouse_register(void);
 
 /** @return true once the host has selected a configuration and the IN endpoint
- *  is ready to accept reports.
+ *  is ready to accept reports, and the bus is not suspended
+ *  (remappr_usbd_suspended()) — the submit blocks until the host reads it.
  */
 bool remappr_hid_mouse_ready(void);
 

@@ -77,22 +77,20 @@ static atomic_t iface_ready;
 static K_SEM_DEFINE(resp_done_sem, 0, 1);
 #define CTRL_RESP_DONE_TIMEOUT_MS 250
 
+/* usbd_hid submits zero-copy: the endpoint reads the staging buffer itself when
+ * the host polls, so a buffer must not be rewritten until its transfer completes
+ * (ctrl_input_report_done, which also runs when a transfer is cancelled). One
+ * flag per buffer; a send that finds its buffer still in flight returns -EBUSY
+ * instead of overwriting bytes the host has not read yet. */
+static atomic_t resp_inflight;
+static atomic_t evt_inflight;
+static atomic_t frame_inflight;
+
 static void ctrl_iface_ready(const struct device *dev, const bool ready)
 {
 	ARG_UNUSED(dev);
 	LOG_INF("Control HID interface %s", ready ? "ready" : "not ready");
 	atomic_set(&iface_ready, ready ? 1 : 0);
-}
-
-static int ctrl_get_report(const struct device *dev, const uint8_t type,
-			   const uint8_t id, const uint16_t len, uint8_t *const buf)
-{
-	ARG_UNUSED(dev);
-	ARG_UNUSED(type);
-	ARG_UNUSED(id);
-	ARG_UNUSED(len);
-	ARG_UNUSED(buf);
-	return 0;
 }
 
 static int ctrl_set_report(const struct device *dev, const uint8_t type,
@@ -120,26 +118,48 @@ static void ctrl_output_report(const struct device *dev, const uint16_t len,
 	(void)ctrl_set_report(dev, HID_REPORT_TYPE_OUTPUT, 0U, len, buf);
 }
 
-/* Providing this (even as a no-op) makes hid_device_submit_report() asynchronous:
- * without it the USB-HID core blocks on k_sem_take(K_FOREVER) until the host
- * reads the IN endpoint. Nothing on the host drains the live-event endpoint, so
- * a blocking send would freeze the caller (the main loop) on the first event.
- * The event stream is lossy by design, so completion needs no action here. */
+/* Providing this makes hid_device_submit_report() asynchronous: without it the
+ * USB-HID core blocks on k_sem_take(K_FOREVER) until the host reads the IN
+ * endpoint. Nothing on the host drains the live-event endpoint, so a blocking
+ * send would freeze the caller (the main loop) on the first event. */
 static void ctrl_input_report_done(const struct device *dev,
 				   const uint8_t *const report)
 {
 	ARG_UNUSED(dev);
 	/* Wake a response send waiting for the host to consume this report (frees the
-	 * net_buf so the next FRAG frame can submit). ONLY the response buffer signals;
-	 * an event completion is ignored so the lossy event path never blocks a send. */
+	 * net_buf so the next FRAG frame can submit). ONLY the response buffer signals,
+	 * so the lossy event path never blocks a send. Give BEFORE clearing the flag:
+	 * the next send can only claim the buffer after the clear, and its
+	 * k_sem_reset() then swallows this give instead of an early wake-up. */
 	if (report == resp_buf) {
 		k_sem_give(&resp_done_sem);
+		atomic_clear(&resp_inflight);
+	} else if (report == evt_buf) {
+		atomic_clear(&evt_inflight);
+	} else if (report == frame_buf) {
+		atomic_clear(&frame_inflight);
 	}
 }
 
-static struct hid_device_ops ctrl_ops = {
+/* Copy @p len bytes into the claimed staging @p buf (zero-padded to the fixed
+ * report length) and submit it; releases the claim if the submit fails. */
+static int submit_staged(uint8_t *buf, atomic_t *inflight, const uint8_t *src,
+			 size_t len)
+{
+	memcpy(buf, src, len);
+	memset(buf + len, 0, REPORT_LEN - len);
+
+	int rc = hid_device_submit_report(ctrl_dev, REPORT_LEN, buf);
+
+	if (rc != 0) {
+		atomic_clear(inflight);
+	}
+	return rc;
+}
+
+static const struct hid_device_ops ctrl_ops = {
 	.iface_ready = ctrl_iface_ready,
-	.get_report = ctrl_get_report,
+	.get_report = remappr_usbd_hid_get_report_nop,
 	.set_report = ctrl_set_report,
 	.input_report_done = ctrl_input_report_done,
 	.output_report = ctrl_output_report,
@@ -179,10 +199,12 @@ int remappr_control_usb_send(const uint8_t *resp, size_t len)
 	if (len > REPORT_LEN) {
 		len = REPORT_LEN;
 	}
-
-	/* HID input reports are fixed size: copy + zero-pad to the report length. */
-	memcpy(resp_buf, resp, len);
-	memset(resp_buf + len, 0, REPORT_LEN - len);
+	/* A previous reply the host never read (its send timed out) still owns the
+	 * buffer; overwriting it would hand the host this reply twice and let the
+	 * stale completion pace the wrong frame. */
+	if (!atomic_cas(&resp_inflight, 0, 1)) {
+		return -EBUSY;
+	}
 
 	/* Clear any stale completion, submit, then wait for the host to read this
 	 * report before returning — so remappr_control_frag_send() sends the next
@@ -191,7 +213,7 @@ int remappr_control_usb_send(const uint8_t *resp, size_t len)
 	 * a host that abandoned the read hits the timeout and the chain aborts cleanly. */
 	k_sem_reset(&resp_done_sem);
 
-	int rc = hid_device_submit_report(ctrl_dev, REPORT_LEN, resp_buf);
+	int rc = submit_staged(resp_buf, &resp_inflight, resp, len);
 
 	if (rc) {
 		return rc;
@@ -211,6 +233,13 @@ int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
 	if (atomic_get(&iface_ready) == 0) {
 		return -EAGAIN;
 	}
+	/* Fire-and-forget: while the previous event is still unread the new one is
+	 * dropped (telemetry is lossy by design, matching node_proto INPUT_EVENT) —
+	 * which also keeps a host that never opens the interface from exhausting the
+	 * endpoint's buffer pool on every keypress. */
+	if (!atomic_cas(&evt_inflight, 0, 1)) {
+		return -EBUSY;
+	}
 
 	evt_buf[0] = REMAPPR_CONTROL_USB_EVENT_TAG;
 	evt_buf[1] = event_id;
@@ -220,9 +249,12 @@ int remappr_control_usb_send_event(uint8_t event_id, const uint8_t *payload,
 	memset(evt_buf + REMAPPR_CONTROL_USB_EVENT_HDR_LEN + len, 0,
 	       REPORT_LEN - REMAPPR_CONTROL_USB_EVENT_HDR_LEN - len);
 
-	/* Fire-and-forget: if the endpoint is still busy the event is dropped
-	 * (telemetry is lossy by design, matching node_proto INPUT_EVENT). */
-	return hid_device_submit_report(ctrl_dev, REPORT_LEN, evt_buf);
+	int rc = hid_device_submit_report(ctrl_dev, REPORT_LEN, evt_buf);
+
+	if (rc != 0) {
+		atomic_clear(&evt_inflight);
+	}
+	return rc;
 }
 
 int remappr_control_usb_send_frame(const uint8_t *frame, size_t len)
@@ -237,8 +269,9 @@ int remappr_control_usb_send_frame(const uint8_t *frame, size_t len)
 	/* Push a pre-framed control frame (e.g. an unsolicited RUCP [0xE2][UCH EVENT]
 	 * event) verbatim on the shared IN endpoint — no 0xE0 wrapper (that is
 	 * send_event) and never flow-controlled (that is the resp_buf reply path). Own
-	 * buffer, fire-and-forget: dropped if the endpoint is still busy. */
-	memcpy(frame_buf, frame, len);
-	memset(frame_buf + len, 0, REPORT_LEN - len);
-	return hid_device_submit_report(ctrl_dev, REPORT_LEN, frame_buf);
+	 * buffer, fire-and-forget: dropped while the previous push is still unread. */
+	if (!atomic_cas(&frame_inflight, 0, 1)) {
+		return -EBUSY;
+	}
+	return submit_staged(frame_buf, &frame_inflight, frame, len);
 }
