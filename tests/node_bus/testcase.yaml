@@ -44,6 +44,17 @@ tests:
       - CONFIG_REMAPPR_NODE_BUS_FAILOVER=y
       - CONFIG_REMAPPR_NODE_BUS_BUSY_TIMEOUT_MS=600
       - CONFIG_REMAPPR_NODE_BUS_REJOIN_HYSTERESIS_MS=100
+  remappr.node_bus.failover_position:
+    # The failover cases on a mode-A follower: a degraded follower answering
+    # its returning parent must keep advertising CAP_POSITION upstream.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+      - CONFIG_REMAPPR_NODE_BUS_ROSTER=y
+      - CONFIG_REMAPPR_NODE_BUS_FAILOVER=y
+      - CONFIG_REMAPPR_NODE_BUS_BUSY_TIMEOUT_MS=600
+      - CONFIG_REMAPPR_NODE_BUS_REJOIN_HYSTERESIS_MS=100
+      - CONFIG_REMAPPR_NODE_BUS_POSITION_FWD=y
   remappr.node_bus.input_refresh:
     # §5.2 loss-repair: the coordinator faces its child on the downstream port
     # (app.overlay) and reconciles the child's held-key STATE_SNAPSHOT.
