@@ -222,6 +222,85 @@ ZTEST(timesync, test_delay_gate_rejects_burst_skewed_sample)
 	zassert_true(remappr_timesync_update(&ts, &jit, 0), "in-tolerance jitter kept");
 }
 
+/* On HW (U5A5 + U575 over USART) the floor came from the first samples at join;
+ * the steady delay then sat above its ceiling for good, every resync was gated
+ * and the offset froze while the clocks drifted 434 ppm apart: 36 min later a
+ * follower's mode-A stamps were 950 ms off and every tap resolved as a hold. */
+ZTEST(timesync, test_delay_gate_refloors_after_persistent_rise)
+{
+	struct remappr_timesync ts;
+
+	remappr_timesync_init(&ts);
+	struct remappr_sync_sample base = {.offset_us = 100, .delay_us = 40};
+
+	zassert_true(remappr_timesync_update(&ts, &base, 0));
+
+	/* The link's delay rises for good (and the clocks keep drifting). */
+	struct remappr_sync_sample risen = {.offset_us = 500, .delay_us = 900};
+
+	for (int i = 1; i < REMAPPR_TIMESYNC_REFLOOR_RUN; i++) {
+		zassert_false(remappr_timesync_update(&ts, &risen, 0),
+			      "gated sample %d", i);
+	}
+	zassert_equal(ts.offset_to_parent, 100, "run so far leaves the estimate");
+	zassert_equal(ts.best_delay, 40);
+
+	zassert_true(remappr_timesync_update(&ts, &risen, 0),
+		     "the run's last sample re-learns the floor and is taken");
+	zassert_equal(ts.best_delay, 900, "floor re-learned from the run");
+	zassert_equal(ts.offset_to_parent, 200, "estimate tracks again (EMA)");
+	zassert_true(remappr_timesync_update(&ts, &risen, 0), "and keeps tracking");
+}
+
+ZTEST(timesync, test_delay_gate_accepted_sample_restarts_run)
+{
+	struct remappr_timesync ts;
+
+	remappr_timesync_init(&ts);
+	struct remappr_sync_sample base = {.offset_us = 100, .delay_us = 40};
+	struct remappr_sync_sample skew = {.offset_us = -9000, .delay_us = 5000};
+
+	zassert_true(remappr_timesync_update(&ts, &base, 0));
+	for (int i = 1; i < REMAPPR_TIMESYNC_REFLOOR_RUN; i++) {
+		zassert_false(remappr_timesync_update(&ts, &skew, 0));
+	}
+	/* One good sample: the skewed ones were bursts, not a new floor. */
+	zassert_true(remappr_timesync_update(&ts, &base, 0));
+	for (int i = 1; i < REMAPPR_TIMESYNC_REFLOOR_RUN; i++) {
+		zassert_false(remappr_timesync_update(&ts, &skew, 0),
+			      "run restarted, sample %d still gated", i);
+	}
+	zassert_equal(ts.best_delay, 40, "floor kept");
+	zassert_equal(ts.offset_to_parent, 100, "estimate untouched by bursts");
+}
+
+ZTEST(timesync, test_delay_gate_refloor_takes_run_minimum)
+{
+	struct remappr_timesync ts;
+
+	remappr_timesync_init(&ts);
+	struct remappr_sync_sample base = {.offset_us = 100, .delay_us = 40};
+
+	zassert_true(remappr_timesync_update(&ts, &base, 0));
+	for (int i = 1; i < REMAPPR_TIMESYNC_REFLOOR_RUN; i++) {
+		struct remappr_sync_sample s = {.offset_us = 500,
+						.delay_us = (i == 3) ? 700 : 900};
+
+		zassert_false(remappr_timesync_update(&ts, &s, 0));
+	}
+	/* The run ends on an outlier: the floor drops to the run's best (700,
+	 * ceiling 1300) and the outlier itself is still refused. */
+	struct remappr_sync_sample spike = {.offset_us = -9000, .delay_us = 2000};
+
+	zassert_false(remappr_timesync_update(&ts, &spike, 0), "outlier gated");
+	zassert_equal(ts.best_delay, 700, "floor = run minimum");
+	zassert_equal(ts.offset_to_parent, 100, "estimate untouched");
+
+	struct remappr_sync_sample ok = {.offset_us = 500, .delay_us = 800};
+
+	zassert_true(remappr_timesync_update(&ts, &ok, 0), "next normal sample taken");
+}
+
 /* Wire-extreme inputs must not hit signed overflow: a first sample whose delay is
  * near INT32_MAX seeds the floor, and the 1.5x ceiling for the next sample is then
  * computed without wrapping (a wrapped ceiling would gate every later sample, or

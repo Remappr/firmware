@@ -103,6 +103,33 @@ void remappr_timesync_init(struct remappr_timesync *ts)
 	ts->delay_to_parent = 0;
 	ts->best_delay = INT32_MAX;
 	ts->root_offset = 0;
+	ts->gated_run = 0;
+	ts->gated_min = INT32_MAX;
+}
+
+/* 64-bit: the floor comes from the wire and may be near INT32_MAX, where 1.5x of
+ * it would overflow a signed 32-bit sum. */
+static bool timesync_over_ceiling(int32_t floor_us, int32_t delay_us)
+{
+	int64_t ceiling = (int64_t)floor_us + (floor_us >> 1) +
+			  REMAPPR_TIMESYNC_DELAY_SLACK_US;
+
+	return (int64_t)delay_us > ceiling;
+}
+
+/* Count one gated sample. The REFLOOR_RUN-th in a row adopts the run's smallest
+ * delay as the new floor; returns true if @p delay_us passes against it. */
+static bool timesync_refloor(struct remappr_timesync *ts, int32_t delay_us)
+{
+	if (ts->gated_run == 0U || delay_us < ts->gated_min) {
+		ts->gated_min = delay_us;
+	}
+	if (++ts->gated_run < REMAPPR_TIMESYNC_REFLOOR_RUN) {
+		return false;
+	}
+	ts->best_delay = ts->gated_min;
+	ts->gated_run = 0;
+	return !timesync_over_ceiling(ts->best_delay, delay_us);
 }
 
 bool remappr_timesync_update(struct remappr_timesync *ts,
@@ -120,16 +147,12 @@ bool remappr_timesync_update(struct remappr_timesync *ts,
 	if (sample->delay_us < 0) {
 		return false;
 	}
-	if (ts->best_delay != INT32_MAX) {
-		/* 64-bit: best_delay comes from the wire and may be near INT32_MAX,
-		 * where 1.5x of it would overflow a signed 32-bit sum. */
-		int64_t ceiling = (int64_t)ts->best_delay + (ts->best_delay >> 1) +
-				  REMAPPR_TIMESYNC_DELAY_SLACK_US;
-
-		if ((int64_t)sample->delay_us > ceiling) {
-			return false;
-		}
+	if (ts->best_delay != INT32_MAX &&
+	    timesync_over_ceiling(ts->best_delay, sample->delay_us) &&
+	    !timesync_refloor(ts, sample->delay_us)) {
+		return false;
 	}
+	ts->gated_run = 0;
 
 	if (!ts->synced) {
 		ts->offset_to_parent = sample->offset_us;
