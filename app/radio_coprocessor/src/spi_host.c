@@ -24,8 +24,9 @@
  *     CREDITS                periodic full-window advertisement (§14 flow ctrl)
  *
  * This file is the transport-agnostic core: the outbound queue, the inbound
- * decode/dispatch, DATA_READY, and the status + control-forward threads. The
- * SPI peripheral itself is driven by a swappable backend (spi_host_backend.h) —
+ * decode/dispatch, DATA_READY, the status thread and the control-frame forward
+ * hook. The SPI peripheral itself is driven by a swappable backend
+ * (spi_host_backend.h) —
  * a portable Zephyr spi_transceive loop by default, or an nRF always-armed
  * nrfx_spis driver when REMAPPR_COPROC_SPIS_ALWAYS_ARMED=y. The core exchanges
  * frame bytes with whichever backend is linked through struct coproc_spis_core.
@@ -44,6 +45,7 @@
 #include "spi_host_backend.h"
 
 #include <remappr/radio.h>
+#include <remappr/radio_link.h> /* REMAPPR_LINK_CTRL_FIFO_DEPTH (credit sizing) */
 #include <remappr/radio_proto.h>
 #include <remappr/spi_link.h>
 
@@ -66,6 +68,12 @@ static const struct gpio_dt_spec data_ready =
 #define CREDIT_INPUT_WINDOW CONFIG_REMAPPR_COPROC_CREDIT_INPUT_WINDOW
 #define CREDIT_CTRL_WINDOW  CONFIG_REMAPPR_COPROC_CREDIT_CTRL_WINDOW
 #define CREDIT_PERIOD_MS    CONFIG_REMAPPR_COPROC_CREDIT_PERIOD_MS
+
+/* One refill must cover a whole §9.2 reply FRAG chain the link core can hold
+ * (the in-flight ctrl_pend head + its REMAPPR_LINK_CTRL_FIFO_DEPTH tail), or
+ * the main MCU stalls mid-chain waiting for the next refill. */
+BUILD_ASSERT(CREDIT_CTRL_WINDOW >= REMAPPR_LINK_CTRL_FIFO_DEPTH + 1,
+	     "REMAPPR_COPROC_CREDIT_CTRL_WINDOW must cover a full reply FRAG chain");
 
 /* The linked SPIS transport backend (resolved at bring-up). */
 static const struct coproc_spis_backend *g_backend;
@@ -172,12 +180,16 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 
 	switch (f->type) {
 	case REMAPPR_SPI_LINK_VERSION: {
-		/* caps u16 LE — advertise CAP_READBACK so a v3 main enables the
-		 * read-back verbs; an old main ANDs it away and never issues them. */
-		uint8_t vpl[4] = {REMAPPR_SPI_LINK_VERSION_MIN,
-				  REMAPPR_SPI_LINK_VERSION_MAX,
-				  REMAPPR_SPI_LINK_CAP_READBACK, 0};
+		/* Advertise CAP_READBACK so a v3 main enables the read-back verbs;
+		 * an old main ANDs it away and never issues them. */
+		static const struct remappr_spi_link_version v = {
+			.min = REMAPPR_SPI_LINK_VERSION_MIN,
+			.max = REMAPPR_SPI_LINK_VERSION_MAX,
+			.caps = REMAPPR_SPI_LINK_CAP_READBACK,
+		};
+		uint8_t vpl[REMAPPR_SPI_LINK_VERSION_PL_LEN];
 
+		remappr_spi_link_put_version(vpl, &v);
 		enqueue(REMAPPR_SPI_LINK_VERSION, 0, vpl, sizeof(vpl));
 		break;
 	}
@@ -236,28 +248,20 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 		/* v3 read-back: this coprocessor owns the bond, so answer with our
 		 * assigned short-id (0 = unassigned). Payload built inline like the
 		 * VERSION/CREDITS replies — enqueue() carries payload, not a frame. */
-		uint16_t id = remappr_radio_self_short_id();
-		uint8_t pl[2] = {(uint8_t)(id & 0xFFU), (uint8_t)(id >> 8)};
+		uint8_t pl[REMAPPR_SPI_LINK_SHORT_ID_PL_LEN];
 
+		remappr_spi_link_put_short_id(pl, remappr_radio_self_short_id());
 		enqueue(REMAPPR_SPI_LINK_SHORT_ID, 0, pl, sizeof(pl));
 		break;
 	}
 	case REMAPPR_SPI_LINK_GET_ERR_COUNTERS: {
 		/* v3 read-back: the §20 link counters live here on the coprocessor. */
-		uint32_t mic_fail = 0;
-		uint16_t tx_chan_fail = 0;
-		uint16_t resync = 0;
-		uint8_t pl[8];
+		struct remappr_spi_link_err_counters ec = {0};
+		uint8_t pl[REMAPPR_SPI_LINK_ERR_COUNTERS_PL_LEN];
 
-		(void)remappr_radio_error_counters(&mic_fail, &tx_chan_fail, &resync);
-		pl[0] = (uint8_t)(mic_fail & 0xFFU);
-		pl[1] = (uint8_t)((mic_fail >> 8) & 0xFFU);
-		pl[2] = (uint8_t)((mic_fail >> 16) & 0xFFU);
-		pl[3] = (uint8_t)((mic_fail >> 24) & 0xFFU);
-		pl[4] = (uint8_t)(tx_chan_fail & 0xFFU);
-		pl[5] = (uint8_t)(tx_chan_fail >> 8);
-		pl[6] = (uint8_t)(resync & 0xFFU);
-		pl[7] = (uint8_t)(resync >> 8);
+		(void)remappr_radio_error_counters(&ec.mic_fail, &ec.tx_chan_fail,
+						   &ec.link_resync);
+		remappr_spi_link_put_err_counters(pl, &ec);
 		enqueue(REMAPPR_SPI_LINK_ERR_COUNTERS, 0, pl, sizeof(pl));
 		break;
 	}
@@ -277,19 +281,31 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 
 /* ---- SPI transport core ops (called by the linked backend) --------------------- */
 
-/* Raw inbound frame handed from the backend's arm path to the dispatch thread.
- * A full copy of the transceive RX buffer: the decoded frame view's payload
- * aliases this buffer, so the dispatch thread must own it — the arm path
- * overwrites its own rx buffer on the very next transaction. */
-struct rx_raw {
-	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+/* Largest main->coprocessor payload this build acts on: SEND_CTRL (REPORT_CTRL
+ * byte + a REMAPPR_RADIO_CTRL_MAX relay frame). Every other implemented verb is
+ * smaller; the FW_* image-bridging verbs (§22) are not implemented yet — raise
+ * this with them. */
+#define RX_PL_MAX (1U + REMAPPR_RADIO_CTRL_MAX)
+
+/* One inbound frame handed from the backend's arm path to the dispatch thread,
+ * decoded (and CRC-checked) exactly once there: the header fields plus an OWNED
+ * copy of the payload — the decoded view aliased the backend's rx buffer, which
+ * the arm path overwrites on the very next transaction. ~70 B per slot instead
+ * of a whole 135-byte raw transfer, and no second CRC pass on the thread. */
+struct rx_frame {
+	uint8_t type;
+	uint8_t seq;
+	uint8_t flags;
+	uint8_t len;
+	uint8_t pl[RX_PL_MAX];
 };
 
-K_MSGQ_DEFINE(rx_raw_q, sizeof(struct rx_raw), 8, 4);
+K_MSGQ_DEFINE(rx_q, sizeof(struct rx_frame), 8, 1);
 
-/* Stage the next outbound frame for the backend to present. THREAD context
- * (touches out_q). Drives DATA_READY: asserted while a real frame is staged,
- * dropped once the queue is idle. */
+/* Stage the next outbound frame for the backend to present. ISR-safe (out_q is
+ * read with K_NO_WAIT; the nrfx backend calls this from its completion ISR).
+ * Drives DATA_READY: asserted while a real frame is staged, dropped once the
+ * queue is idle. */
 static size_t core_next_tx(uint8_t *tx, size_t cap)
 {
 	struct out_frame f;
@@ -314,25 +330,31 @@ static size_t core_next_tx(uint8_t *tx, size_t cap)
 }
 
 /* Deliver a completed transaction's raw RX bytes. May be called from ISR
- * context (the nrfx backend re-arms in its completion ISR): peek only to filter
- * NOP/garbage so the dispatch queue stays clean, copy the raw bytes into the
- * dispatch queue and return — all radio-core work runs on rx_proc_thread. */
+ * context (the nrfx backend re-arms in its completion ISR): decode once to
+ * filter NOP/garbage, copy the decoded frame into the dispatch queue and
+ * return — all radio-core work runs on rx_proc_thread. */
 static void core_deliver_rx(const uint8_t *rx, size_t len)
 {
 	struct remappr_spi_link_frame in;
-	struct rx_raw r;
+	struct rx_frame r;
 
-	if (remappr_spi_link_decode(rx, len, &in) > 0 &&
-	    in.type != REMAPPR_SPI_LINK_NOP) {
-		size_t n = MIN(len, sizeof(r.buf));
-
-		memcpy(r.buf, rx, n);
-		if (n < sizeof(r.buf)) {
-			memset(r.buf + n, 0, sizeof(r.buf) - n);
-		}
-		if (k_msgq_put(&rx_raw_q, &r, K_NO_WAIT) != 0) {
-			LOG_WRN("RX dispatch queue full, frame dropped");
-		}
+	if (remappr_spi_link_decode(rx, len, &in) <= 0 ||
+	    in.type == REMAPPR_SPI_LINK_NOP) {
+		return;
+	}
+	if (in.len > sizeof(r.pl)) {
+		LOG_WRN("RX frame 0x%02x too large (%u B), dropped", in.type, in.len);
+		return;
+	}
+	r.type = in.type;
+	r.seq = in.seq;
+	r.flags = in.flags;
+	r.len = (uint8_t)in.len;
+	if (in.len != 0U) {
+		memcpy(r.pl, in.payload, in.len);
+	}
+	if (k_msgq_put(&rx_q, &r, K_NO_WAIT) != 0) {
+		LOG_WRN("RX dispatch queue full, frame dropped");
 	}
 }
 
@@ -341,25 +363,30 @@ static const struct coproc_spis_core core_ops = {
 	.deliver_rx = core_deliver_rx,
 };
 
-/* Dispatch thread: re-decode from our own copy (payload then aliases r.buf) and
- * run the frame handler, which may block/yield in the radio core. Kept off the
- * backend's arm path so that work never widens the SPIS deaf window. */
+/* Dispatch thread: rebuild the frame view over our own copy (payload aliases
+ * r.pl) and run the frame handler, which may block/yield in the radio core.
+ * Kept off the backend's arm path so that work never widens the SPIS deaf
+ * window. */
 static void rx_proc_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
 
-	struct rx_raw r;
-	struct remappr_spi_link_frame in;
+	struct rx_frame r;
 
 	while (true) {
-		(void)k_msgq_get(&rx_raw_q, &r, K_FOREVER);
+		(void)k_msgq_get(&rx_q, &r, K_FOREVER);
 
-		if (remappr_spi_link_decode(r.buf, sizeof(r.buf), &in) > 0 &&
-		    in.type != REMAPPR_SPI_LINK_NOP) {
-			handle_rx(&in);
-		}
+		const struct remappr_spi_link_frame in = {
+			.type = r.type,
+			.seq = r.seq,
+			.flags = r.flags,
+			.len = r.len,
+			.payload = (r.len != 0U) ? r.pl : NULL,
+		};
+
+		handle_rx(&in);
 	}
 }
 
@@ -390,18 +417,15 @@ static void status_thread_fn(void *a, void *b, void *c)
 		}
 
 		/* Refill the main MCU's send window (it overwrites its mirror). */
-		struct remappr_spi_link_credits c;
-		uint8_t cpl[4];
+		static const struct remappr_spi_link_credits window = {
+			.avail = {
+				[REMAPPR_SPI_LINK_CLASS_INPUT] = CREDIT_INPUT_WINDOW,
+				[REMAPPR_SPI_LINK_CLASS_CTRL] = CREDIT_CTRL_WINDOW,
+			},
+		};
+		uint8_t cpl[REMAPPR_SPI_LINK_CREDITS_PL_LEN];
 
-		remappr_spi_link_credits_init(&c);
-		remappr_spi_link_credits_add(&c, REMAPPR_SPI_LINK_CLASS_INPUT,
-					     CREDIT_INPUT_WINDOW);
-		remappr_spi_link_credits_add(&c, REMAPPR_SPI_LINK_CLASS_CTRL,
-					     CREDIT_CTRL_WINDOW);
-		cpl[0] = (uint8_t)c.avail[REMAPPR_SPI_LINK_CLASS_INPUT];
-		cpl[1] = (uint8_t)(c.avail[REMAPPR_SPI_LINK_CLASS_INPUT] >> 8);
-		cpl[2] = (uint8_t)c.avail[REMAPPR_SPI_LINK_CLASS_CTRL];
-		cpl[3] = (uint8_t)(c.avail[REMAPPR_SPI_LINK_CLASS_CTRL] >> 8);
+		remappr_spi_link_put_credits(cpl, &window);
 		enqueue(REMAPPR_SPI_LINK_CREDITS, 0, cpl, sizeof(cpl));
 
 		k_msleep(CREDIT_PERIOD_MS);
@@ -412,39 +436,25 @@ K_THREAD_STACK_DEFINE(status_stack, 1536);
 static struct k_thread status_thread;
 
 /* ---- inbound control relay (radio -> main, RUCP §6 split tier) ------------------
- * The local link core decrypts app->node CTRL frames off the radio session and
- * stages them in its ctrl_rx_q; the coprocessor runs no control dispatcher, so
- * we poll that queue and forward each frame up as RX_FRAME (payload[0] =
- * REPORT_CTRL, payload[1..] = the plaintext 0xE2 frame). The main MCU dispatches
- * it and returns the sealed reply as SEND_CTRL, which handle_rx feeds back into
- * remappr_radio_send_ctrl_reply() to TX to the dongle. Poll (no notify hook on
- * the queue); control frames are rare, so a few ms of latency is invisible next
- * to the RF round-trip.
+ * The local link core decrypts app->node CTRL frames off the radio session; the
+ * coprocessor runs no control dispatcher, so each frame is forwarded straight up
+ * as RX_FRAME (payload[0] = REPORT_CTRL, payload[1..] = the plaintext 0xE2
+ * frame). The main MCU dispatches it and returns the sealed reply as SEND_CTRL,
+ * which handle_rx feeds back into remappr_radio_send_ctrl_reply() to TX to the
+ * dongle. Pushed from the radio service thread via remappr_radio_set_ctrl_rx_cb
+ * — enqueue() never blocks — so no thread polls a queue (and no 5 ms latency).
  */
-static void ctrl_forward_thread_fn(void *a, void *b, void *c)
+static void ctrl_rx_forward(const uint8_t *frame, size_t len)
 {
-	ARG_UNUSED(a);
-	ARG_UNUSED(b);
-	ARG_UNUSED(c);
-
-	uint8_t frame[REMAPPR_RADIO_CTRL_MAX];
 	uint8_t pl[1 + REMAPPR_RADIO_CTRL_MAX];
 
-	while (true) {
-		int n = remappr_radio_poll_ctrl(frame, sizeof(frame));
-
-		if (n <= 0) {
-			k_msleep(CONFIG_REMAPPR_COPROC_CTRL_POLL_MS);
-			continue;
-		}
-		pl[0] = REMAPPR_RADIO_REPORT_CTRL;
-		memcpy(&pl[1], frame, n);
-		enqueue(REMAPPR_SPI_LINK_RX_FRAME, 0, pl, (uint8_t)(1 + n));
+	if (len == 0U || len > REMAPPR_RADIO_CTRL_MAX) {
+		return;
 	}
+	pl[0] = REMAPPR_RADIO_REPORT_CTRL;
+	memcpy(&pl[1], frame, len);
+	enqueue(REMAPPR_SPI_LINK_RX_FRAME, 0, pl, (uint8_t)(1U + len));
 }
-
-K_THREAD_STACK_DEFINE(ctrl_fwd_stack, 1536);
-static struct k_thread ctrl_fwd_thread;
 
 /* ---- bring-up ------------------------------------------------------------------ */
 
@@ -477,11 +487,16 @@ int remappr_coproc_spi_host_init(void)
 			NULL, NULL, NULL, K_PRIO_PREEMPT(7), 0, K_NO_WAIT);
 	k_thread_name_set(&status_thread, "coproc_status");
 
-	k_thread_create(&ctrl_fwd_thread, ctrl_fwd_stack,
-			K_THREAD_STACK_SIZEOF(ctrl_fwd_stack),
-			ctrl_forward_thread_fn, NULL, NULL, NULL,
-			K_PRIO_PREEMPT(7), 0, K_NO_WAIT);
-	k_thread_name_set(&ctrl_fwd_thread, "coproc_ctrl_fwd");
+	/* Relayed §6 requests: push-forward from the radio thread from now on, and
+	 * flush any the link queued before this hook existed (boot window). */
+	remappr_radio_set_ctrl_rx_cb(ctrl_rx_forward);
+
+	uint8_t frame[REMAPPR_RADIO_CTRL_MAX];
+	int n;
+
+	while ((n = remappr_radio_poll_ctrl(frame, sizeof(frame))) > 0) {
+		ctrl_rx_forward(frame, (size_t)n);
+	}
 
 	/* Bring up the SPIS hardware + arm the transport (Kconfig-selected backend). */
 	err = g_backend->start(&core_ops);

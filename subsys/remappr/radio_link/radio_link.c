@@ -22,6 +22,7 @@
 #endif
 
 #include <remappr/radio_phy.h>
+#include <remappr/crypto_core.h> /* remappr_crypto_zeroize: LTK copies */
 
 #include "bond_codec.h" /* BOND_BLOB_LEN[_V1] + bond_encode/bond_decode */
 
@@ -82,6 +83,9 @@ static atomic_t link_ready;
  * bond directly, so we mirror the value here whenever the bond changes —
  * exactly as link_ready mirrors the link state. 0 = unbonded/unassigned. */
 static atomic_t self_short_id;
+/* Optional push forwarder for inbound control frames (remappr_radio_set_ctrl_rx_cb);
+ * NULL = the polled ctrl_rx_q. Set from another thread, read on the service one. */
+static atomic_ptr_t ctrl_rx_cb;
 
 /* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
 static struct remappr_kbd_state kbd_state;
@@ -121,10 +125,17 @@ static int bond_load_cb(const char *key, size_t len,
 		return 0;
 	}
 	if (read_cb(cb_arg, blob, len) != (ssize_t)len) {
+		remappr_crypto_zeroize(blob, sizeof(blob));
 		return 0;
 	}
-	bond_decode(blob, len, ctx->bond);
-	ctx->found = true;
+	if (bond_decode(blob, len, ctx->bond)) {
+		ctx->found = true;
+	} else {
+		/* Corrupt (pipe outside 1..7): boot unpaired rather than restore it. */
+		LOG_WRN("Stored bond has invalid pipe %u — ignored", ctx->bond->link.pipe);
+		remappr_crypto_zeroize(ctx->bond, sizeof(*ctx->bond));
+	}
+	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
 	return 0;
 }
 
@@ -133,7 +144,11 @@ static int bond_store(const struct remappr_link_bond *b)
 	uint8_t blob[BOND_BLOB_LEN];
 
 	bond_encode(b, blob);
-	return settings_save_one(BOND_KEY, blob, sizeof(blob));
+
+	int err = settings_save_one(BOND_KEY, blob, sizeof(blob));
+
+	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
+	return err;
 }
 
 /* ---- core action fan-out -------------------------------------------------------- */
@@ -214,10 +229,14 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 	}
 	if (acts & REMAPPR_LINK_ACT_CTRL_RX) {
 		/* A decrypted app->node control frame (RUCP §6): hand it to the
-		 * dispatch loop, which answers via remappr_radio_send_ctrl_reply(). */
+		 * dispatch loop, which answers via remappr_radio_send_ctrl_reply() —
+		 * or push it to a registered forwarder (remappr_radio_set_ctrl_rx_cb). */
+		remappr_radio_ctrl_rx_cb cb = (remappr_radio_ctrl_rx_cb)atomic_ptr_get(&ctrl_rx_cb);
 		struct ctrl_frame f = { .len = out->ctrl_len };
 
-		if (out->ctrl_len <= sizeof(f.data)) {
+		if (cb != NULL) {
+			cb(out->ctrl, out->ctrl_len);
+		} else if (out->ctrl_len <= sizeof(f.data)) {
 			memcpy(f.data, out->ctrl, out->ctrl_len);
 			if (k_msgq_put(&ctrl_rx_q, &f, K_NO_WAIT) != 0) {
 				LOG_WRN("Control RX queue full, frame dropped");
@@ -247,6 +266,11 @@ static void handle_event(const struct evt *e)
 			return;
 		}
 		execute_actions(acts, &out);
+		if ((acts & REMAPPR_LINK_ACT_BOND_STORE) != 0) {
+			/* The persisted copy is written; don't leave the LTK on
+			 * this stack frame (the core keeps its own for resume). */
+			remappr_crypto_zeroize(out.bond.ltk, sizeof(out.bond.ltk));
+		}
 		return;
 	case EVT_KBD:
 		(void)remappr_link_input_kbd(&link, e->u.nkro);
@@ -287,8 +311,9 @@ static void handle_event(const struct evt *e)
 		/* Seal + STAGE the dispatch loop's 0xE2 reply (RUCP §6); the service
 		 * call below TXes it in our input-owner slot so the dongle is listening
 		 * and ACKs it (an off-slot send deafens the beacon and flaps the link).
-		 * Returns OK (staged) or a negative err (reply in flight / no session /
-		 * oversize) — no TX action is emitted here. */
+		 * Returns OK (staged; a FRAG follow-on queues behind the in-flight frame)
+		 * or a negative err (FRAG ring full / no session / oversize) — no TX
+		 * action is emitted here. */
 		int acts = remappr_link_send_ctrl(&link, e->u.data, e->len,
 						  now_us(), &out);
 
@@ -397,6 +422,7 @@ int remappr_radio_init(void)
 	err = settings_load_subtree_direct("remappr/dev", bond_load_cb, &ctx);
 	if (err) {
 		LOG_ERR("Bond load failed (%d)", err);
+		remappr_crypto_zeroize(&bond, sizeof(bond));
 		return err;
 	}
 
@@ -439,6 +465,8 @@ int remappr_radio_init(void)
 
 	memset(&link, 0, sizeof(link));
 	err = remappr_link_init(&link, &cfg, ctx.found ? &bond : NULL);
+	/* The core holds its own copy now; only bond.link is still needed here. */
+	remappr_crypto_zeroize(bond.ltk, sizeof(bond.ltk));
 	if (err != REMAPPR_RP_OK) {
 		LOG_ERR("Link core init failed (%d)", err);
 		return -EIO;
@@ -489,7 +517,9 @@ int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
 	 * each is a single aligned load, and a diagnostic snapshot one tick stale
 	 * is fine (no cross-field invariant to preserve). */
 	if (mic_fail != NULL) {
-		*mic_fail = link.session.mic_fail_count;
+		/* The lifetime count — session.mic_fail_count is only the §17
+		 * limiter's current 10 s window and resets with every session. */
+		*mic_fail = link.stat_mic_fail;
 	}
 	if (tx_chan_fail != NULL) {
 		*tx_chan_fail = link.stat_tx_chan_fail;
@@ -599,6 +629,11 @@ int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap)
 	}
 	memcpy(buf, f.data, f.len);
 	return f.len;
+}
+
+void remappr_radio_set_ctrl_rx_cb(remappr_radio_ctrl_rx_cb cb)
+{
+	atomic_ptr_set(&ctrl_rx_cb, (void *)cb);
 }
 
 int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)

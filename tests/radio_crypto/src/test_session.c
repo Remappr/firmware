@@ -325,3 +325,13 @@ ZTEST(radio_session, test_unestablished_and_bad_args)
 	remappr_session_reset(&dev);
 	remappr_session_reset(&dgl);
 }
+
+/* Footprint guard: the session is replicated per bonded dongle pipe, so its
+ * field order is packed (u64 counters first, byte flags last) — 64 B on ARM
+ * EABI and on native_sim alike. A reorder that reintroduces padding fails here. */
+ZTEST(radio_session, test_session_struct_is_packed)
+{
+	zassert_true(sizeof(struct remappr_session) <= 64U,
+		     "struct remappr_session grew to %u B",
+		     (unsigned int)sizeof(struct remappr_session));
+}

@@ -6,6 +6,7 @@
  */
 
 #include <remappr/dongle_hub.h>
+#include <remappr/crypto_core.h> /* remappr_crypto_zeroize (bond LTK wipe) */
 
 #include <string.h>
 
@@ -298,13 +299,31 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 	}
 	memset(out, 0, sizeof(*out));
 
+	/* Releases an unbond left owed (its pipe's failsafe was cleared with the
+	 * bond, so nothing else would ever lift a key/usage it was holding). The
+	 * keyboard bit just forces a re-merge below; the unbond already zeroed the
+	 * pipe's contribution. */
+	uint8_t owed = hub->release_pending;
+	int actions = 0;
+
+	hub->release_pending = 0U;
+	if ((owed & REMAPPR_HUB_ACT_CONSUMER) != 0U) {
+		out->consumer = 0U;
+		actions |= REMAPPR_HUB_ACT_CONSUMER;
+	}
+	if ((owed & REMAPPR_HUB_ACT_SYSTEM) != 0U) {
+		out->system = 0U;
+		actions |= REMAPPR_HUB_ACT_SYSTEM;
+	}
+
 	uint8_t expired = remappr_failsafe_tick(&hub->failsafe, now_us);
 
 	if (expired == 0U) {
-		return 0;
+		if ((owed & REMAPPR_HUB_ACT_KBD_REPORT) != 0U) {
+			actions |= kbd_emit_if_changed(hub, out);
+		}
+		return actions;
 	}
-
-	int actions = 0;
 
 	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST;
 	     p <= REMAPPR_RADIO_PIPE_LAST; p++) {
@@ -385,6 +404,7 @@ int remappr_hub_pair_window(struct remappr_hub *hub, bool open)
 		if (!hub->pipe[p].bonded) {
 			hub->pair_window = true;
 			hub->pair_pipe = p;
+			hub->pair_free_pipe = p;
 			return p;
 		}
 	}
@@ -399,9 +419,25 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe)
 
 	struct remappr_hub_pipe *pp = &hub->pipe[pipe];
 
+	/* The failsafe that would release whatever this pipe still holds is cleared
+	 * with the bond, so owe the release to the next remappr_hub_tick instead of
+	 * leaving a key / media usage stuck on the host. */
+	if (pp->kbd_any) {
+		hub->release_pending |= REMAPPR_HUB_ACT_KBD_REPORT;
+	}
+	if (hub->consumer_pipe == pipe) {
+		hub->consumer_pipe = 0U;
+		hub->release_pending |= REMAPPR_HUB_ACT_CONSUMER;
+	}
+	if (hub->system_pipe == pipe) {
+		hub->system_pipe = 0U;
+		hub->release_pending |= REMAPPR_HUB_ACT_SYSTEM;
+	}
+
 	teardown_pipe_session(hub, pipe);
 	remappr_failsafe_clear(&hub->failsafe, pipe);
-	memset(pp, 0, sizeof(*pp));
-	pp->ctrl_owner = REMAPPR_ORIGIN_NONE; /* memset left it 0 == USB; §6.4 */
+	/* Zeroizing wipe: the pipe carries the LTK. */
+	remappr_crypto_zeroize(pp, sizeof(*pp));
+	pp->ctrl_owner = REMAPPR_ORIGIN_NONE; /* the wipe left it 0 == USB; §6.4 */
 	return REMAPPR_RP_OK;
 }

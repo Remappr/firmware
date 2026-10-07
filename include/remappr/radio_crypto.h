@@ -287,24 +287,30 @@ enum remappr_session_role {
 
 struct remappr_session_dir_state {
 	uint64_t tx_counter;       /**< next counter to use (40-bit space) */
-	uint64_t rx_last;          /**< highest counter accepted */
-	bool     rx_any;           /**< rx_last is valid */
+	uint64_t rx_last;          /**< highest counter accepted (valid iff rx_any[]) */
 };
 
 /* Lifetime rule (applies to all three structs above/below): ZERO-INITIALIZE
  * before first use — the reset/start paths destroy any PSA key handle they
- * find, so a garbage handle field would destroy someone else's key. */
+ * find, so a garbage handle field would destroy someone else's key.
+ *
+ * Field order is size-driven (one session per bonded dongle pipe): the 8-byte
+ * counters lead and every byte-wide flag trails, so the struct packs to 64 B
+ * instead of the 88 B a per-direction trailing bool + a 4-byte enum role cost. */
 struct remappr_session {
-	bool established;
-	enum remappr_session_role role;
-	psa_key_id_t key[2];       /**< by enum remappr_session_class */
 	struct remappr_session_dir_state dir[2]; /**< by class */
-	/* Abuse rate limiting (§17). */
+	psa_key_id_t key[2];       /**< by enum remappr_session_class */
+	/* Abuse rate limiting (§17): failures in the CURRENT window only — it
+	 * restarts every REMAPPR_SESSION_MIC_WINDOW_MS and on every reset, so it
+	 * is NOT a lifetime statistic. */
 	uint32_t mic_fail_count;
 	uint32_t mic_window_start_ms;
-	bool     mic_window_open;
 	/* Resume handshake scratch. */
 	uint8_t  salt_dev[REMAPPR_PAIR_SALT_LEN];
+	uint8_t  role;             /**< enum remappr_session_role */
+	bool     established;
+	bool     rx_any[2];        /**< by class: dir[].rx_last is valid */
+	bool     mic_window_open;
 	bool     awaiting_rsp;
 };
 

@@ -16,6 +16,7 @@
 #ifndef REMAPPR_RADIO_LINK_BOND_CODEC_H_
 #define REMAPPR_RADIO_LINK_BOND_CODEC_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -43,8 +44,12 @@ static inline void bond_encode(const struct remappr_link_bond *b,
 }
 
 /* Deserialize @p len bytes of @p blob into @p b. @p len is the actual stored
- * length (BOND_BLOB_LEN_V1 or BOND_BLOB_LEN); a v1 blob backfills short_id. */
-static inline void bond_decode(const uint8_t *blob, size_t len,
+ * length (BOND_BLOB_LEN_V1 or BOND_BLOB_LEN); a v1 blob backfills short_id.
+ * @return true iff the decoded bond is usable: its pipe is a bonded pipe
+ * (REMAPPR_RADIO_PIPE_FIRST..LAST). A corrupt blob outside that range must not
+ * be restored — the link core shifts by the pipe number and a pipe-0 "bond"
+ * would send sealed input on the pairing address. */
+static inline bool bond_decode(const uint8_t *blob, size_t len,
 			       struct remappr_link_bond *b)
 {
 	memset(b, 0, sizeof(*b));
@@ -63,6 +68,8 @@ static inline void bond_decode(const uint8_t *blob, size_t len,
 		 * invariant (short_id == pipe) so we boot with a valid address. */
 		b->short_id = b->link.pipe;
 	}
+	return b->link.pipe >= REMAPPR_RADIO_PIPE_FIRST &&
+	       b->link.pipe <= REMAPPR_RADIO_PIPE_LAST;
 }
 
 #endif /* REMAPPR_RADIO_LINK_BOND_CODEC_H_ */

@@ -605,6 +605,9 @@ ZTEST(radio_link, test_forged_revoke_ignored)
 	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
 		      "link must stay up on a forged REVOKE");
 	zassert_true(a.link.bonded, "bond must survive a forged REVOKE");
+	/* §20: the lifetime MIC-failure statistic counts it (the session's own
+	 * mic_fail_count is the abuse limiter's per-window count, not this). */
+	zassert_equal(a.link.stat_mic_fail, 1U, "forged downlink counted");
 	air_teardown(&a);
 }
 
@@ -1553,6 +1556,40 @@ ZTEST(radio_link, test_role_reported_over_air)
 	zassert_equal(a.link.role_pending, 0U);
 	zassert_equal(a.link.cfg.node_role, role);
 
+	air_teardown(&a);
+}
+
+/* REPORT_ROLE is cleared when emitted, ACKed or not, so every session resume
+ * re-sends the current role: a lost report (or a dongle that forgot) is
+ * repaired without waiting for the next role change (radio_proto.h contract). */
+ZTEST(radio_link, test_role_resent_on_resume)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.link.bond.link.pipe;
+	uint8_t role = 0x12U; /* CLUSTER_MAIN | USB_OUTPUT */
+
+	remappr_link_set_role(&a.link, role);
+	for (int i = 0; i < 16 && a.link.role_pending != 0U; i++) {
+		air_run(&a, 1);
+	}
+	zassert_equal(a.hub.pipe[pipe].node_role, role);
+
+	a.hub.pipe[pipe].node_role = 0U; /* the report was lost / dongle forgot */
+
+	a.beacons_jammed = true;
+	air_run(&a, 32);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_SEARCHING);
+	a.beacons_jammed = false;
+	run_until_linked(&a, SCAN_PERIODS);
+
+	for (int i = 0; i < 16 && a.link.role_pending != 0U; i++) {
+		air_run(&a, 1);
+	}
+	zassert_equal(a.hub.pipe[pipe].node_role, role,
+		      "a resume must re-send the live role");
 	air_teardown(&a);
 }
 

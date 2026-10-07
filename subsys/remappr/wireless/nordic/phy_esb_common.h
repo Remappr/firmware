@@ -1,8 +1,9 @@
 /*
  * Shared ESB radio (re)configuration for the Remappr 2.4 GHz PHY (plan §15/§16,
- * C2). Both the dongle hub (PTX, app/dongle/phy_esb_hub.c) and the device
- * (PRX, radio_link/phy_esb_dev.c) bring the stock nRF ESB driver up the same
- * way — full esb_disable()/esb_init() (the driver has no live PTX/PRX switch),
+ * C2). Both the dongle hub (phy_esb_hub.c) and the device (phy_esb_dev.c) —
+ * each PRX by default, flipping to PTX only for its own transmissions — bring
+ * the stock nRF ESB driver up the same way — full esb_disable()/esb_init()
+ * (the driver has no live PTX/PRX switch),
  * then base-address-0, optional base-address-1, pipe prefixes and the RF
  * channel. Only the address *sources* and the event handler differ per role, so
  * the apply sequence lives here once: a swapped address or call order is a

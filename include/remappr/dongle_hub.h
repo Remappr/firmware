@@ -116,6 +116,16 @@ struct remappr_hub_config {
 /* ---- hub state -------------------------------------------------------------- */
 
 struct remappr_hub_pipe {
+	/* Field order is size-driven (the table is per pipe): the 8-byte-aligned
+	 * session leads, then wider fields, then arrays, with every byte-wide
+	 * field last — 120 B per pipe instead of 152 B. */
+	struct remappr_session session;
+	uint32_t ctrl_owner_deadline_ms; /**< §6.4 lease expiry (see ctrl_owner) */
+	uint16_t short_id;          /**< node-bus short-id for the RUCP relay (§6); 0 = unassigned */
+	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
+	/* Per-pipe input state for the merged HID outputs. */
+	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN]; /**< stable node identity (re-pair reuse); all-0 = unknown */
 	bool     bonded;
 	uint8_t  device_type;
 	/** §5 topology role: low byte of the node's enum remappr_node_role election
@@ -123,13 +133,7 @@ struct remappr_hub_pipe {
 	 *  The MAIN bits (REMAPPR_NODE_ROLE_MASTER_MASK) mark the master node; a live
 	 *  node-bus handover later refreshes it via remappr_hub_node_set_role(). */
 	uint8_t  node_role;
-	uint16_t short_id;          /**< node-bus short-id for the RUCP relay (§6); 0 = unassigned */
-	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN]; /**< stable node identity (re-pair reuse); all-0 = unknown */
-	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
-	struct remappr_session session;
 	bool     session_up;
-	/* Per-pipe input state for the merged HID outputs. */
-	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];
 	bool     kbd_any;
 	/* Beacon ACK bookkeeping: traffic seen since the last beacon. */
 	bool     acked;
@@ -138,7 +142,6 @@ struct remappr_hub_pipe {
 	 * node — REMAPPR_ORIGIN_NONE when unclaimed. A relay-local lease, never on the
 	 * wire and not the request_id; a backstop guard, the node enforces end-to-end. */
 	uint8_t  ctrl_owner;
-	uint32_t ctrl_owner_deadline_ms;
 	/* §5.9 node-directory telemetry, surfaced in DONGLE.LIST_NODES. The node
 	 * reports battery over the 2.4 GHz link (bench-gated uplink); hop_count /
 	 * rssi are filled by the radio glue. battery_soc defaults to
@@ -186,6 +189,10 @@ struct remappr_hub {
 	struct remappr_pair_dgl pairing;   /**< pipe-0 handshake in flight */
 	bool     pair_window;              /**< glue policy opens/closes (§17) */
 	uint8_t  pair_pipe;                /**< pipe reserved for the pairing in flight */
+	/** First free pipe reserved when the window opened. A re-pair REQ may point
+	 *  pair_pipe at the re-pairing node's own bonded pipe; every other REQ must
+	 *  fall back to THIS, never to a pipe a previous REQ redirected. */
+	uint8_t  pair_free_pipe;
 	struct remappr_failsafe failsafe;
 	struct remappr_chanmap chanmap;
 	struct remappr_hub_bond bond_out;  /**< storage for ACT_BOND_STORE */
@@ -194,6 +201,10 @@ struct remappr_hub {
 	uint8_t  kbd_last[REMAPPR_RADIO_KBD_PAYLOAD]; /**< last emitted merge */
 	uint8_t  consumer_pipe; /**< pipe holding a nonzero consumer usage (0 = none) */
 	uint8_t  system_pipe;   /**< pipe holding a nonzero system usage (0 = none) */
+	/** HID releases owed by an unbond (REMAPPR_HUB_ACT_KBD_REPORT / _CONSUMER /
+	 *  _SYSTEM bits): remappr_hub_unbond has no out-param and clears the pipe's
+	 *  failsafe, so the next remappr_hub_tick emits them instead. */
+	uint8_t  release_pending;
 };
 
 /* ==========================================================================
@@ -240,6 +251,7 @@ int remappr_hub_rx(struct remappr_hub *hub, uint8_t pipe,
  * Advance time (call at least once per beacon period): fires failsafe
  * expiries. A fired pipe clears its keyboard contribution — the returned
  * bits then include REMAPPR_HUB_ACT_KBD_REPORT with the re-merged state.
+ * Also emits the releases an unbond left owed (hub->release_pending).
  * @return action bitmask.
  */
 int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
@@ -258,8 +270,9 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 int remappr_hub_beacon(struct remappr_hub *hub, uint32_t epoch_us,
 		       uint8_t *buf, size_t cap);
 
-/** Channel for the beacon period starting at @p period_index (glue hops the
- *  radio to it before transmitting the beacon). */
+/** Channel for hop dwell @p period_index (= beacon period number /
+ *  REMAPPR_RADIO_HOP_PERIODS; the glue hops the radio to it before
+ *  transmitting the dwell's beacon). */
 uint8_t remappr_hub_channel(const struct remappr_hub *hub,
 			    uint32_t period_index);
 
@@ -274,14 +287,19 @@ bool remappr_hub_channel_result(struct remappr_hub *hub, uint8_t channel,
 
 /**
  * Open/close the pairing window. Opening picks the first free pipe for the
- * next handshake; closing aborts any half-done exchange. @return the
+ * next handshake; closing aborts any half-done exchange and also ends a
+ * completed one's PAIR_DONE replay (the glue therefore defers the close of a
+ * just-bonded exchange for a grace period, see app/dongle). @return the
  * reserved pipe (1..7) on open, REMAPPR_RP_OK on close, or
  * REMAPPR_RP_EINVAL when opening with all 7 pipes bonded.
  */
 int remappr_hub_pair_window(struct remappr_hub *hub, bool open);
 
 /** Delete @p pipe's bond + session (user-initiated unbond). The glue
- *  removes the persisted bond itself. @return REMAPPR_RP_OK / EINVAL. */
+ *  removes the persisted bond itself. Any key / consumer / system usage the
+ *  pipe still held is released by the next remappr_hub_tick (the failsafe that
+ *  would otherwise release it is cleared with the bond).
+ *  @return REMAPPR_RP_OK / EINVAL. */
 int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 
 /* ==========================================================================
@@ -474,7 +492,8 @@ size_t remappr_hub_pending_expire(struct remappr_hub *hub, uint32_t now_ms,
  * PAIR_REQ (0 = unknown for a v2/legacy node); master = its MAIN bits.
  * hop_count/rssi/battery_soc come from the per-pipe telemetry set by
  * remappr_hub_node_set_link / _set_battery (the radio uplink that drives them is
- * bench-gated); device_id_tail is 0 in this phase.
+ * bench-gated); device_id_tail is the node's v2+ PAIR_REQ identity (all-0 for a
+ * legacy bond).
  * @return bytes written, or a negative error if @p resp_cap is too small.
  */
 int remappr_dongle_ns_list_nodes(const struct remappr_hub *hub, uint8_t *resp,
@@ -567,9 +586,14 @@ int remappr_dongle_self_device_info(uint8_t fw_major, uint8_t fw_minor,
 int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap);
 
 /** Encode the §7.4 GET_LIMITS reply (frame/chunk/pipelining figures); the dongle
- *  reports no config store (max_config_bytes 0). @return 12, or
- *  REMAPPR_RP_ENOSPC if @p resp_cap < 12. */
-int remappr_dongle_self_limits(uint8_t *resp, size_t resp_cap);
+ *  reports no config store (max_config_bytes 0). @p max_outstanding is the
+ *  depth of the caller's inbound host-request queue (the app passes
+ *  REMAPPR_CONTROL_MAX_OUTSTANDING); it is advertised capped at
+ *  REMAPPR_HUB_PENDING_MAX — advertising more than the queue holds let a host
+ *  pipelining to the limit lose requests silently. @return 16 (incl. the 4-byte
+ *  §7.4 feature bitmask), or REMAPPR_RP_ENOSPC if @p resp_cap < 16. */
+int remappr_dongle_self_limits(uint8_t max_outstanding, uint8_t *resp,
+			       size_t resp_cap);
 
 /** A host-frame routing decision (RUCP §6.2 step 1-4), made by the pure
  *  dongle_route_decide() so the app loop stays a thin adapter. */

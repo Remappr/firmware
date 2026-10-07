@@ -542,3 +542,32 @@ ZTEST(radio_pairing, test_confirm_done_replay_idempotent)
 	remappr_pair_dev_reset(&dev);
 	remappr_pair_dgl_reset(&dgl);
 }
+
+/* Restarting an exchange WITHOUT an explicit reset (a mid-handshake retry) must
+ * destroy the previous ephemeral key instead of overwriting its handle — a
+ * plain memset leaked one PSA key slot per abandoned exchange, so a few dozen
+ * restarts exhausted the key store and keygen started failing. */
+ZTEST(radio_pairing, test_restart_does_not_leak_ephemeral_keys)
+{
+	struct remappr_pair_dev dev;
+	struct remappr_pair_dgl dgl;
+	uint8_t req[REMAPPR_PAIR_REQ_LEN];
+	uint8_t rsp[REMAPPR_PAIR_RSP_LEN];
+
+	memset(&dev, 0, sizeof(dev));
+	memset(&dgl, 0, sizeof(dgl));
+
+	/* Well past any PSA key-slot pool (MBEDTLS_PSA_KEY_SLOT_COUNT). */
+	for (int i = 0; i < 64; i++) {
+		zassert_equal(remappr_pair_dev_start(&dev, REMAPPR_RADIO_DEV_KEYBOARD,
+						     1, 1, NULL, 0, req, sizeof(req)),
+			      REMAPPR_PAIR_REQ_LEN, "dev restart %d", i);
+		zassert_equal(remappr_pair_dgl_handle_req(&dgl, 1, 1, &test_link, req,
+							  sizeof(req), rsp,
+							  sizeof(rsp)),
+			      REMAPPR_PAIR_RSP_LEN, "dgl restart %d", i);
+	}
+
+	remappr_pair_dev_reset(&dev);
+	remappr_pair_dgl_reset(&dgl);
+}

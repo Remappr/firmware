@@ -366,9 +366,10 @@ static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
 	return REMAPPR_LINK_ACT_TX;
 }
 
-/* The §15 scan policy while unsynced: dwell on each candidate channel for a
- * couple of beacon periods. A stale hop map is the best guess; a factory-new
- * device sweeps the whole band. */
+/* The §15 scan policy while unsynced: dwell on each candidate channel for
+ * REMAPPR_LINK_SCAN_DWELL_PERIODS beacon periods (one full §16 hop cycle plus
+ * margin). A stale hop map is the best guess; a factory-new device sweeps the
+ * whole band. */
 static int service_unsynced(struct remappr_link *link, uint32_t now_us,
 			    struct remappr_link_out *out)
 {
@@ -635,7 +636,10 @@ static uint32_t next_slot_local(const struct remappr_link *link,
 	uint32_t from = include_now ? epoch_now : epoch_now + 1U;
 	uint32_t slot = 0;
 
-	(void)remappr_tdma_next_slot(&link->cfg.tdma, owner, from, &slot);
+	/* The grid was validated once in remappr_link_init — skip the per-call
+	 * re-validation on this per-wakeup path. */
+	(void)remappr_tdma_next_slot_prevalidated(&link->cfg.tdma, owner, from,
+						  &slot);
 	return slot - link->epoch_offset;
 }
 

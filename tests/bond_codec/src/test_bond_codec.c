@@ -111,3 +111,24 @@ ZTEST(bond_codec, test_v1_to_v2_upgrade)
 	zassert_equal(out.short_id, in.link.pipe);
 	assert_bond_eq(&out, &mid);
 }
+
+/* A blob whose pipe is not a bonded pipe (1..7) is corrupt and must be
+ * reported unusable instead of restored. */
+ZTEST(bond_codec, test_out_of_range_pipe_rejected)
+{
+	struct remappr_link_bond in = sample_bond();
+	uint8_t blob[BOND_BLOB_LEN];
+	struct remappr_link_bond out;
+	static const uint8_t bad_pipes[] = {0U, 8U, 31U, 0xFFU};
+
+	bond_encode(&in, blob);
+	zassert_true(bond_decode(blob, BOND_BLOB_LEN, &out), "pipe 5 is valid");
+
+	for (size_t i = 0; i < ARRAY_SIZE(bad_pipes); i++) {
+		blob[3] = bad_pipes[i];
+		zassert_false(bond_decode(blob, BOND_BLOB_LEN, &out),
+			      "pipe %u must be rejected", bad_pipes[i]);
+		zassert_false(bond_decode(blob, BOND_BLOB_LEN_V1, &out),
+			      "v1 pipe %u must be rejected", bad_pipes[i]);
+	}
+}
