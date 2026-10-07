@@ -1,0 +1,43 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "remappr-base",
+      "hidden": true,
+      "description": "Shared settings for opening a remappr app as a plain CMake project (CLion, VS Code CMake Tools). Paths follow the west.yml workspace layout: <ws>/zephyr, <ws>/.venv, <ws>/remappr-firmware. Override any of them in a git-ignored CMakeUserPresets.json next to the app's CMakePresets.json.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../../build-ide/${sourceDirName}/${presetName}",
+      "environment": {
+        "ZEPHYR_BASE": "${sourceDir}/../../../zephyr"
+      },
+      "cacheVariables": {
+        "Python3_EXECUTABLE": "${sourceDir}/../../../.venv/bin/python3",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "native_sim",
+      "hidden": true,
+      "inherits": "remappr-base",
+      "cacheVariables": {
+        "BOARD": "native_sim"
+      }
+    },
+    {
+      "name": "nrf52840dk",
+      "hidden": true,
+      "inherits": "remappr-base",
+      "cacheVariables": {
+        "BOARD": "nrf52840dk/nrf52840"
+      }
+    },
+    {
+      "name": "nucleo_u5a5zj_q",
+      "hidden": true,
+      "inherits": "remappr-base",
+      "cacheVariables": {
+        "BOARD": "nucleo_u5a5zj_q"
+      }
+    }
+  ]
+}

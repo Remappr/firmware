@@ -1,0 +1,32 @@
+{
+  "version": 6,
+  "include": ["../../tools/ide/CMakePresets.common.json"],
+  "configurePresets": [
+    {
+      "name": "cn-native_sim-main",
+      "displayName": "cluster_node · native_sim coordinator (main.conf)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "EXTRA_CONF_FILE": "main.conf"
+      }
+    },
+    {
+      "name": "cn-native_sim-node",
+      "displayName": "cluster_node · native_sim follower",
+      "inherits": "native_sim"
+    },
+    {
+      "name": "cn-52840-ui",
+      "displayName": "cluster_node · nrf52840dk + RGB + haptics + OLED",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "EXTRA_CONF_FILE": "rgb.conf;haptic.conf;oled.conf"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "cn-native_sim-main", "configurePreset": "cn-native_sim-main" },
+    { "name": "cn-native_sim-node", "configurePreset": "cn-native_sim-node" },
+    { "name": "cn-52840-ui", "configurePreset": "cn-52840-ui" }
+  ]
+}
