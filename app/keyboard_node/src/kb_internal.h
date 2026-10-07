@@ -387,6 +387,11 @@ extern struct remappr_engine engine;
 extern struct remappr_behavior eng_cells[KB_MAX_LAYERS * KB_NUM_POSITIONS];
 void extpower_init(void);
 void engine_report(void *user, const struct remappr_kbd_state *state);
+/* Re-drive the engine's current settled report once the host-link arbiter says
+ * a report no host took left the host stale (remappr_host_link_replay_due) — a
+ * dropped release must not stay held on the host until the next key event.
+ * Owned by kb_sinks.c; the run loop calls it every tick (cheap when idle). */
+void kb_report_retry(void);
 
 /* ---- Node-bus HID forwarding (P7 universal node; owned by kb_node_bus.c) ----
  *

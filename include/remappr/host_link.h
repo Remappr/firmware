@@ -22,6 +22,7 @@
 #ifndef REMAPPR_HOST_LINK_H_
 #define REMAPPR_HOST_LINK_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <remappr/hid_sink.h>
@@ -58,6 +59,15 @@ void remappr_host_link_register_builtins(void);
  * sink is ready.
  */
 int remappr_host_link_submit(const struct remappr_kbd_state *state);
+
+/**
+ * True when the last submitted keyboard state reached no host, differs from what
+ * a host last accepted, and its CONFIG_REMAPPR_HOST_LINK_REPLAY_MS backoff has
+ * elapsed. The caller then re-submits its CURRENT state (not a cached copy), so
+ * a dropped release cannot leave a key held on the host. Cheap; meant to be
+ * polled every run-loop tick. Always false when the replay is disabled (0).
+ */
+bool remappr_host_link_replay_due(void);
 
 /**
  * Route a Consumer-page (media) usage out the one active host link, full-state
