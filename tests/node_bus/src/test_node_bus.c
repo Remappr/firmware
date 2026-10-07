@@ -1395,6 +1395,38 @@ ZTEST(node_bus_failover, test_busy_defers_degrade)
 	fo_drive_ready(3);
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* On HW (U5A5 coordinator, U575 follower) a coordinator stall made the follower
+ * degrade; it then answered the returning coordinator's HELLO while still
+ * standalone-main, without CAP_POSITION, so the coordinator never learned its
+ * UID. Once it demoted it forwarded raw positions, which the coordinator read as
+ * HID usages. Upstream, the cap must follow the configured mode. */
+ZTEST(node_bus_failover, test_degraded_rejoin_hello_keeps_position_cap)
+{
+	zassert_ok(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_PHYSICAL));
+	fo_drive_ready(3);
+
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS + 120));
+	zassert_true(remappr_node_bus_is_main(), "follower did not degrade");
+
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	fo_inject_hello_caps(0);
+	k_sleep(K_MSEC(60));
+
+	uint8_t buf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t len = 0;
+	struct remappr_hello reply;
+
+	zassert_true(tx_get_control(REMAPPR_PKT_HELLO, buf, &len), "no HELLO reply");
+	zassert_equal(remappr_hello_decode(buf, len, &reply), REMAPPR_NP_OK);
+	zassert_true(reply.caps & REMAPPR_NODE_CAP_POSITION,
+		     "degraded follower's upstream HELLO dropped CAP_POSITION");
+
+	fo_drive_ready(3); /* demote back for the next test */
+	zassert_ok(remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_RESOLVED));
+}
+#endif
+
 ZTEST_SUITE(node_bus_failover, NULL, nb_setup, NULL, NULL, NULL);
 
 #endif /* CONFIG_REMAPPR_NODE_BUS_FAILOVER */
