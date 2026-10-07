@@ -67,7 +67,9 @@ int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 		return REMAPPR_RC_ECRYPTO;
 	}
 
-	memset(p, 0, sizeof(*p));
+	/* Reset, not memset: destroys any ephemeral key a prior exchange left
+	 * behind (FAILED / mid-handshake) instead of leaking its PSA slot. */
+	remappr_pair_dev_reset(p);
 	if (rc_gen_x25519(&p->ecdh_key) != REMAPPR_RC_OK) {
 		return REMAPPR_RC_ECRYPTO;
 	}
@@ -266,7 +268,8 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 		return REMAPPR_RC_ECRYPTO;
 	}
 
-	memset(p, 0, sizeof(*p));
+	/* Reset, not memset: a prior exchange's ephemeral key is destroyed. */
+	remappr_pair_dgl_reset(p);
 	if (rc_gen_x25519(&p->ecdh_key) != REMAPPR_RC_OK) {
 		return REMAPPR_RC_ECRYPTO;
 	}

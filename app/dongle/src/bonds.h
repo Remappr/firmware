@@ -1,6 +1,6 @@
 /*
- * Remappr dongle bond persistence: settings-backed {device_type, LTK} per
- * bonded pipe (§17 key storage at rest).
+ * Remappr dongle bond persistence: settings-backed {device_type, LTK,
+ * short_id, device_id, node_role} per bonded pipe (§17 key storage at rest).
  * SPDX-License-Identifier: Apache-2.0
  */
 

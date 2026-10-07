@@ -9,7 +9,9 @@
  * well-known pairing/beacon address, then reception resumes on the period's
  * hop channel. Devices listen on that address around tick 0, so downlink
  * frames ride directly behind the beacon instead of ESB ACK payloads —
- * which a mode flip would flush anyway.
+ * which a mode flip would flush anyway. §6 control-relay downlinks are the
+ * exception: they go out ACK'd + auto-retransmitted, unicast to the node's
+ * bonded pipe (window_tx_uni).
  *
  * The nRF52840 is a 2 Mbps-class radio, so the grid runs tick_us = 250
  * (4 kHz cap, §15); mode flips are full esb_disable()/esb_init() cycles
@@ -32,7 +34,7 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_dongle_radio, LOG_LEVEL_INF);
 
-static uint8_t addr_base0[4] = REMAPPR_RADIO_PAIR_ADDR_BASE;
+static const uint8_t addr_base0[4] = REMAPPR_RADIO_PAIR_ADDR_BASE;
 static uint8_t addr_base1[4];
 static uint8_t addr_prefixes[8];
 static uint8_t cur_channel;

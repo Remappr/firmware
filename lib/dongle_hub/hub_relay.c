@@ -575,9 +575,12 @@ int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
  * verbs the dongle answers about itself, and the DONGLE roster verbs. */
 #define HUB_SELF_COMMON_MASK ((1U << 0x01) | (1U << 0x04) | (1U << 0x06))
 /* list-nodes(0x01) | get-node-info(0x02) | open-pair-window(0x03) | forget(0x04)
- * | clear-all-bonds(0x05) */
+ * | clear-all-bonds(0x05) | get-master(0x06) | set-nkro(0x07) |
+ * get-link-stats(0x08) | get-pipe-table(0x09) — every verb app/dongle's relay
+ * serves (dongle_relay.c serve_dongle_ns); keep the two in step. */
 #define HUB_SELF_DONGLE_MASK                                                    \
-	((1U << 0x01) | (1U << 0x02) | (1U << 0x03) | (1U << 0x04) | (1U << 0x05))
+	((1U << 0x01) | (1U << 0x02) | (1U << 0x03) | (1U << 0x04) | (1U << 0x05) | \
+	 (1U << 0x06) | (1U << 0x07) | (1U << 0x08) | (1U << 0x09))
 
 int remappr_dongle_self_device_info(uint8_t fw_major, uint8_t fw_minor,
 				    uint8_t fw_patch, uint8_t *resp,
@@ -624,7 +627,8 @@ int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap)
 	return (int)o;
 }
 
-int remappr_dongle_self_limits(uint8_t *resp, size_t resp_cap)
+int remappr_dongle_self_limits(uint8_t max_outstanding, uint8_t *resp,
+			       size_t resp_cap)
 {
 	if (resp == NULL || resp_cap < 16U) {
 		return REMAPPR_RP_ENOSPC;
@@ -634,7 +638,12 @@ int remappr_dongle_self_limits(uint8_t *resp, size_t resp_cap)
 	hub_wr16(&resp[4], 64U); /* transport_frame_cap (REMAPPR_CONTROL_FRAME_CAP)         */
 	hub_wr16(&resp[6], 16U); /* blob_align          (REMAPPR_CONTROL_BLOB_ALIGN)        */
 	hub_wr16(&resp[8], 0U);  /* max_config_bytes: dongle has no store                   */
-	resp[10] = 16U;          /* max_outstanding_requests (REMAPPR_CONTROL_MAX_OUTSTANDING) */
+	/* max_outstanding_requests: the caller's inbound-queue depth (the glue
+	 * passes REMAPPR_CONTROL_MAX_OUTSTANDING — the hub stays independent of the
+	 * control core), never above what the relay pending table can track. */
+	resp[10] = (max_outstanding < REMAPPR_HUB_PENDING_MAX)
+			   ? max_outstanding
+			   : (uint8_t)REMAPPR_HUB_PENDING_MAX;
 	resp[11] = 1U;           /* supports_fragmentation                                  */
 	hub_wr16(&resp[12], 0U); /* §7.4 feature bitmask lo: dongle honors no keyboard      */
 	hub_wr16(&resp[14], 0U); /* §7.4 feature bitmask hi: behavior/timing features       */

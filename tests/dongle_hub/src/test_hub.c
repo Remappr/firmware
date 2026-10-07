@@ -1438,31 +1438,38 @@ ZTEST(dongle_hub, test_self_identification)
 	zassert_equal(buf[7], 0x07, "second ns = DONGLE");
 	zassert_equal(buf[8] | (buf[9] << 8),
 		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
-			      (1 << 0x05),
-		      "DONGLE mask: list-nodes/get-node-info/open-pair/forget/clear-bonds");
+			      (1 << 0x05) | (1 << 0x06) | (1 << 0x07) | (1 << 0x08) |
+			      (1 << 0x09),
+		      "DONGLE mask: every served verb 0x01..0x09");
 	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
 				 (buf[13] << 24)),
 		      0U, "hw_caps 0");
 
 	/* GET_LIMITS: transport figures; no config store. */
-	n = remappr_dongle_self_limits(buf, sizeof(buf));
+	/* The app passes its inbound-queue depth (REMAPPR_CONTROL_MAX_OUTSTANDING,
+	 * 4): advertised verbatim, never more than the queue holds. */
+	n = remappr_dongle_self_limits(4U, buf, sizeof(buf));
 	zassert_equal(n, 16, "limits is 16 bytes");
 	zassert_equal(buf[0] | (buf[1] << 8), 48, "max_unsealed_chunk");
 	zassert_equal(buf[2] | (buf[3] << 8), 16, "max_sealed_chunk");
 	zassert_equal(buf[4] | (buf[5] << 8), 64, "transport_frame_cap");
 	zassert_equal(buf[6] | (buf[7] << 8), 16, "blob_align");
 	zassert_equal(buf[8] | (buf[9] << 8), 0, "no config store");
-	zassert_equal(buf[10], 16, "max_outstanding");
+	zassert_equal(buf[10], 4, "max_outstanding = the inbound queue depth");
 	zassert_equal(buf[11], 1, "supports_fragmentation");
 	zassert_equal(buf[12] | (buf[13] << 8) | (buf[14] << 16) | (buf[15] << 24),
 		      0, "dongle advertises no keyboard behavior features (§7.4)");
+
+	/* ... and capped at what the relay pending table can track. */
+	zassert_equal(remappr_dongle_self_limits(200U, buf, sizeof(buf)), 16);
+	zassert_equal(buf[10], REMAPPR_HUB_PENDING_MAX, "capped at the pending table");
 
 	/* Short buffers are rejected (ENOSPC), never a partial record. */
 	zassert_true(remappr_dongle_self_device_info(0, 0, 0, buf, 15) < 0,
 		     "device-info needs 16");
 	zassert_true(remappr_dongle_self_personality(buf, 13) < 0,
 		     "personality needs 14");
-	zassert_true(remappr_dongle_self_limits(buf, 15) < 0, "limits needs 16");
+	zassert_true(remappr_dongle_self_limits(4U, buf, 15) < 0, "limits needs 16");
 }
 
 /* ==========================================================================
@@ -1625,4 +1632,149 @@ ZTEST(dongle_hub, test_relay_owner_released_on_unbond)
 
 	remappr_pair_dev_reset(&dev.pair);
 	remappr_hub_reset(&hub);
+}
+
+/* Send one PAIR_REQ through pipe 0 of an already-open window and return the
+ * pipe the hub assigned in its PAIR_RSP. @p req_len trims the REQ to an older
+ * wire version (REMAPPR_PAIR_REQ_LEN_V2 = v2, no node_role). */
+static uint8_t send_req_get_rsp_pipe(struct remappr_hub *hub, struct sim_dev *dev,
+				     const uint8_t *device_id, size_t req_len)
+{
+	uint8_t payload[REMAPPR_RADIO_PAIR_MAX];
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_hub_out out;
+	struct remappr_radio_view v;
+
+	memset(dev, 0, sizeof(*dev));
+
+	int n = remappr_pair_dev_start(&dev->pair, REMAPPR_RADIO_DEV_KEYBOARD, 1, 1,
+				       device_id, 0U, payload, sizeof(payload));
+
+	zassert_equal(n, REMAPPR_PAIR_REQ_LEN);
+
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_PAIR, 0, payload, req_len,
+				      pkt, sizeof(pkt), NULL);
+
+	zassert_equal(remappr_hub_rx(hub, REMAPPR_RADIO_PIPE_PAIRING, pkt,
+				     (size_t)len, 0U, 0U, &out),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_equal(remappr_radio_parse(out.tx, out.tx_len, &v), REMAPPR_RP_OK);
+	zassert_equal(out.tx[v.payload_off], REMAPPR_PAIR_OP_RSP);
+	return out.tx[v.payload_off + 3U]; /* PAIR_RSP pipe byte */
+}
+
+/* A re-pair REQ points pair_pipe at the node's own bonded pipe. If that exchange
+ * is abandoned, the NEXT (different) device pairing in the same window must get
+ * the window's reserved free pipe — not the re-pairing node's pipe, which would
+ * evict that node's bond on CONFIRM. */
+ZTEST(dongle_hub, test_aborted_repair_does_not_redirect_next_pairing)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev x, x_retry, y;
+	static const uint8_t id_x[REMAPPR_PAIR_DEVICE_ID_LEN] = {
+		0x51, 0x52, 0x53, 0x54, 0x55, 0x56,
+	};
+
+	hub_init(&hub);
+
+	uint8_t px = pair_device_full(&hub, &x, REMAPPR_RADIO_DEV_KEYBOARD, id_x,
+				      0U, NULL);
+	int reserved = remappr_hub_pair_window(&hub, true);
+
+	zassert_true(reserved > 0 && reserved != (int)px);
+
+	/* X re-pairs (lands on its own pipe) but never confirms. */
+	zassert_equal(send_req_get_rsp_pipe(&hub, &x_retry, id_x,
+					    REMAPPR_PAIR_REQ_LEN),
+		      px);
+
+	/* Fresh device Y in the same window gets the reserved free pipe. */
+	zassert_equal(send_req_get_rsp_pipe(&hub, &y, NULL, REMAPPR_PAIR_REQ_LEN),
+		      (uint8_t)reserved,
+		      "a non-matching REQ must not inherit the redirected pipe");
+	zassert_true(hub.pipe[px].bonded, "X's bond untouched");
+
+	remappr_pair_dev_reset(&x.pair);
+	remappr_pair_dev_reset(&x_retry.pair);
+	remappr_pair_dev_reset(&y.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* The v2 (44-byte) PAIR_REQ carries the device_id at the same offset as v3, so
+ * a v2 node re-pairing must reuse its pipe too instead of leaking a fresh one. */
+ZTEST(dongle_hub, test_v2_req_reuses_pipe_by_device_id)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev, retry;
+	static const uint8_t id_a[REMAPPR_PAIR_DEVICE_ID_LEN] = {
+		0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
+	};
+
+	hub_init(&hub);
+
+	uint8_t first = pair_device_full(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD,
+					 id_a, 0U, NULL);
+
+	zassert_true(remappr_hub_pair_window(&hub, true) > 0);
+	zassert_equal(send_req_get_rsp_pipe(&hub, &retry, id_a,
+					    REMAPPR_PAIR_REQ_LEN_V2),
+		      first, "v2 re-pair reuses the node's existing pipe");
+
+	remappr_pair_dev_reset(&dev.pair);
+	remappr_pair_dev_reset(&retry.pair);
+	remappr_hub_reset(&hub);
+}
+
+/* Forgetting a node that still holds a key and a media usage must release both
+ * on the host: unbond clears the pipe's failsafe, so the hub owes the releases
+ * and the next tick emits them. */
+ZTEST(dongle_hub, test_unbond_releases_held_usages)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t cp[REMAPPR_RADIO_CONSUMER_PAYLOAD] = {0xE9, 0x00};
+	uint8_t sp[REMAPPR_RADIO_SYSTEM_PAYLOAD] = {0x82};
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	resume_session(&hub, &dev, pipe);
+	nkro_with(nkro, 2, 0x04);
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_KBD_STATE,
+				 nkro, sizeof(nkro), 0U, 1000U, &out),
+		      REMAPPR_HUB_ACT_KBD_REPORT);
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_CONSUMER, cp,
+				 sizeof(cp), 1U, 1100U, &out),
+		      REMAPPR_HUB_ACT_CONSUMER);
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_SYSTEM, sp,
+				 sizeof(sp), 2U, 1200U, &out),
+		      REMAPPR_HUB_ACT_SYSTEM);
+
+	zassert_equal(remappr_hub_unbond(&hub, pipe), REMAPPR_RP_OK);
+
+	int act = remappr_hub_tick(&hub, 1300U, &out);
+	uint8_t zeros[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	zassert_equal(act, REMAPPR_HUB_ACT_KBD_REPORT | REMAPPR_HUB_ACT_CONSUMER |
+				   REMAPPR_HUB_ACT_SYSTEM);
+	zassert_mem_equal(out.kbd, zeros, sizeof(zeros));
+	zassert_equal(out.consumer, 0U);
+	zassert_equal(out.system, 0U);
+
+	/* Owed once, not forever. */
+	zassert_equal(remappr_hub_tick(&hub, 1400U, &out), 0);
+
+	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
+}
+
+/* Footprint guard for the per-pipe table (8 entries): field order is packed. */
+ZTEST(dongle_hub, test_pipe_struct_is_packed)
+{
+	zassert_true(sizeof(struct remappr_hub_pipe) <= 120U,
+		     "struct remappr_hub_pipe grew to %u B",
+		     (unsigned int)sizeof(struct remappr_hub_pipe));
 }

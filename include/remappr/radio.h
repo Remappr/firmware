@@ -120,6 +120,18 @@ int remappr_radio_input_system(uint8_t usage);
  */
 int remappr_radio_poll_ctrl(uint8_t *buf, size_t cap);
 
+/** Push-delivery alternative to remappr_radio_poll_ctrl(), see below. */
+typedef void (*remappr_radio_ctrl_rx_cb)(const uint8_t *frame, size_t len);
+
+/**
+ * Route every inbound relayed control frame straight to @p cb instead of the
+ * remappr_radio_poll_ctrl() queue — for a host that only FORWARDS the frame
+ * (the split-tier radio coprocessor relays it up to the main MCU) and would
+ * otherwise need a thread polling that queue. @p cb runs on the radio service
+ * thread and must not block. NULL restores the polled queue.
+ */
+void remappr_radio_set_ctrl_rx_cb(remappr_radio_ctrl_rx_cb cb);
+
 /**
  * Seal @p frame (a verbatim 0xE2 RUCP response, <= REMAPPR_RADIO_CTRL_MAX bytes)
  * as a CTRL uplink back to the app via the dongle. Queued to the service thread.

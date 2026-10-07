@@ -1,6 +1,7 @@
 /*
- * TDMA tick-grid math (§15). Pure functions over the injected grid config —
- * wrap-safe on the u32 epoch clock.
+ * TDMA tick-grid math (§15). Pure functions over the injected grid config.
+ * The slot search is NOT wrap-safe across the u32 epoch rollover — see the
+ * clock contract on remappr_tdma_next_slot() in radio_proto.h.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -57,12 +58,17 @@ int remappr_tdma_next_slot(const struct remappr_tdma_config *cfg,
 	if (remappr_tdma_validate(cfg) != REMAPPR_RP_OK || slot_us == NULL) {
 		return REMAPPR_RP_EINVAL;
 	}
+	return remappr_tdma_next_slot_prevalidated(cfg, owner, now_us, slot_us);
+}
 
-	/* Work in ticks since epoch zero. The epoch clock wraps at 2^32 µs;
-	 * everything below is modular arithmetic on the same wrap, so the
-	 * result is correct across the rollover as long as period_us divides
-	 * the search window — we simply scan forward tick by tick (at most
-	 * one full period, <= 255 iterations). */
+int remappr_tdma_next_slot_prevalidated(const struct remappr_tdma_config *cfg,
+					enum remappr_tdma_owner owner,
+					uint32_t now_us, uint32_t *slot_us)
+{
+	/* Work in ticks since epoch zero and scan forward tick by tick (at most
+	 * one full period, <= 255 iterations). Not wrap-safe: 2^32 µs is not a
+	 * period multiple, so the grid phase jumps at rollover — callers only ask
+	 * about slots a few periods past a fresh beacon anchor (header contract). */
 	uint32_t tick_no = now_us / cfg->tick_us;
 
 	if ((now_us % cfg->tick_us) != 0U) {

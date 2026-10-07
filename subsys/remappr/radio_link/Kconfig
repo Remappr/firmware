@@ -53,6 +53,28 @@ config REMAPPR_RADIO_BATTERY_REPORT_S
 	  input traffic. A board whose remappr_battery_read() returns
 	  -ENOTSUP never sends regardless of this setting.
 
+config REMAPPR_RADIO_SPI_NOP_RETRIES
+	int "SPI tier: re-reads when DATA_READY is up but a NOP was clocked"
+	depends on REMAPPR_RADIO_SPI
+	default 4
+	range 0 32
+	help
+	  The coprocessor arms each SPIS transfer before it learns about the
+	  frame it later announces on DATA_READY, so the first read after the
+	  announcement often clocks a NOP; the real frame is staged right
+	  after. Re-read this many times (REMAPPR_RADIO_SPI_NOP_RETRY_US apart)
+	  instead of waiting for the 20 ms idle re-poll. 0 = the old
+	  behavior (give up on the first NOP).
+
+config REMAPPR_RADIO_SPI_NOP_RETRY_US
+	int "SPI tier: gap before re-reading after a NOP (us)"
+	depends on REMAPPR_RADIO_SPI
+	default 500
+	range 50 20000
+	help
+	  Long enough for the coprocessor's SPIS loop to re-stage between
+	  transactions.
+
 module = REMAPPR_RADIO_LINK_SVC
 module-str = Remappr radio link
 source "subsys/logging/Kconfig.template.log_config"

@@ -2,8 +2,8 @@
  * Radio coprocessor SPI-host transport backend interface (§14, M7.5c).
  *
  * The SPI-host bridge is split into a portable CORE (spi_host.c — the outbound
- * queue, the inbound dispatch/radio glue, DATA_READY, the status and control-
- * forward threads) and a swappable TRANSPORT BACKEND that actually drives the
+ * queue, the inbound dispatch/radio glue, DATA_READY, the status thread and the
+ * control-frame forward hook) and a swappable TRANSPORT BACKEND that drives the
  * SPI peripheral. The core is MCU-agnostic; each backend owns exactly one
  * vendor's SPIS hardware and its re-arm discipline.
  *
@@ -46,7 +46,10 @@ struct coproc_spis_core {
 	 * least REMAPPR_SPI_LINK_FRAME_MAX). Encodes the queued frame and returns
 	 * its byte length, or NOP-pads @p tx and returns 0 when the outbound queue
 	 * is idle. Also drives DATA_READY (asserted while a real frame is staged).
-	 * Call from THREAD context only — it touches the outbound queue.
+	 * ISR-safe: the outbound queue is read with K_NO_WAIT and the GPIO write is
+	 * IRQ-safe, so the nrfx backend calls it from its completion ISR and the
+	 * Zephyr backend from its arm thread. Each call DEQUEUES the frame it
+	 * stages — a backend must not call it again while that frame is unsent.
 	 */
 	size_t (*next_tx)(uint8_t *tx, size_t cap);
 

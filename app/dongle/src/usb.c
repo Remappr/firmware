@@ -73,7 +73,34 @@ static atomic_t kbd_protocol = ATOMIC_INIT(HID_PROTOCOL_REPORT);
  * still types. NKRO over the dongle is opt-in (app-driven via a later RUCP verb)
  * — see the routing in remappr_dongle_usb_kbd. */
 static atomic_t kbd_nkro_enabled = ATOMIC_INIT(0);
-static struct usbd_context *usbd_ctx;
+
+/* ---- non-blocking, zero-copy-safe submit -------------------------------------
+ * dongle_hid_ops carries input_report_done, which makes usbd_hid's submit
+ * asynchronous. Without it the class blocks K_FOREVER until the host polls the
+ * IN endpoint, and the single receiver loop — which also runs the beacon
+ * schedule for every node — froze on any interface the host never reads (a
+ * BIOS that polls only the boot interface, mouse/media keys in the BIOS, a
+ * suspended host). usbd_hid submits ZERO-COPY: the endpoint reads the report
+ * buffer itself when the host polls, so a buffer must not be rewritten until
+ * its completion. iface_free[] is that per-buffer in-flight flag (count 1 =
+ * free) and the bounded wait. A report that cannot get its buffer within
+ * CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS is LATCHED in iface_pend[] (the
+ * latest full state wins; mouse motion accumulates) and re-submitted by
+ * remappr_dongle_usb_flush() from the loop — never blocking, never dropped.
+ * iface_pend[] is touched only by the receiver loop. */
+static struct k_sem iface_free[IFACE_COUNT];
+static uint8_t *const iface_buf[IFACE_COUNT] = {
+	[IFACE_KBD] = kbd_buf,
+	[IFACE_NKRO] = nkro_buf,
+	[IFACE_MOUSE] = mouse_buf,
+	[IFACE_CONSUMER] = consumer_buf,
+	[IFACE_SYSTEM] = system_buf,
+};
+static struct {
+	bool pending;
+	uint8_t len;
+	uint8_t data[REMAPPR_KBD_NKRO_LEN]; /* the largest report */
+} iface_pend[IFACE_COUNT];
 
 static enum dongle_iface iface_of(const struct device *dev)
 {
@@ -92,10 +119,25 @@ static void iface_ready_cb(const struct device *dev, const bool ready)
 
 	LOG_INF("HID interface %d %s", i, ready ? "ready" : "not ready");
 	if (ready) {
+		/* (Re)enable: the disable cancelled any in-flight transfer, so the
+		 * buffer is free; reset rather than trust every completion arrived.
+		 * k_sem_give clamps at the limit, so a late completion can't
+		 * over-count. */
+		k_sem_reset(&iface_free[i]);
+		k_sem_give(&iface_free[i]);
 		atomic_or(&iface_ready_bits, BIT(i));
 	} else {
 		atomic_and(&iface_ready_bits, ~BIT(i));
 	}
+}
+
+/* IN transfer completed (or was cancelled): the endpoint released the buffer.
+ * Wiring this also makes usbd_hid's submit non-blocking for these ops. */
+static void dongle_input_report_done(const struct device *dev,
+				     const uint8_t *const report)
+{
+	ARG_UNUSED(report);
+	k_sem_give(&iface_free[iface_of(dev)]);
 }
 
 static bool iface_ready(enum dongle_iface i)
@@ -215,7 +257,7 @@ static void dongle_output_report(const struct device *dev, const uint16_t len,
 	(void)dongle_set_report(dev, HID_REPORT_TYPE_OUTPUT, 0U, len, buf);
 }
 
-static struct hid_device_ops dongle_hid_ops = {
+static const struct hid_device_ops dongle_hid_ops = {
 	.iface_ready = iface_ready_cb,
 	.get_report = dongle_get_report,
 	.set_report = dongle_set_report,
@@ -223,33 +265,80 @@ static struct hid_device_ops dongle_hid_ops = {
 	.get_idle = dongle_get_idle,
 	.set_protocol = dongle_set_protocol,
 	.output_report = dongle_output_report,
+	.input_report_done = dongle_input_report_done,
 };
 
-static void usbd_msg_cb(struct usbd_context *const ctx,
-			const struct usbd_msg *const msg)
+/* Try to put interface @p i's latched report on the wire, waiting up to @p wait
+ * for its buffer. @return 0 (sent or nothing latched), -EAGAIN (still latched /
+ * interface down), or a submit error (the report stays latched). */
+static int iface_flush_one(enum dongle_iface i, k_timeout_t wait)
 {
-	LOG_DBG("USBD message: %s", usbd_msg_type_string(msg->type));
-
-	if (!usbd_can_detect_vbus(ctx)) {
-		return;
+	if (!iface_pend[i].pending) {
+		return 0;
+	}
+	if (!iface_ready(i)) {
+		/* Deconfigured: the host state is gone, a replay would be stale. */
+		iface_pend[i].pending = false;
+		return -EAGAIN;
+	}
+	if (remappr_usbd_suspended()) {
+		/* Host asleep: nothing would read it. Keep the latest state latched
+		 * (no wait) and flush it once the bus RESUMEs. */
+		return -EAGAIN;
+	}
+	if (k_sem_take(&iface_free[i], wait) != 0) {
+		return -EAGAIN; /* the host has not read the previous report yet */
 	}
 
-	if (msg->type == USBD_MSG_VBUS_READY) {
-		if (usbd_enable(ctx)) {
-			LOG_ERR("Failed to enable device on VBUS ready");
-		}
-	} else if (msg->type == USBD_MSG_VBUS_REMOVED) {
-		if (usbd_disable(ctx)) {
-			LOG_ERR("Failed to disable device on VBUS removed");
-		}
+	memcpy(iface_buf[i], iface_pend[i].data, iface_pend[i].len);
+
+	int err = hid_device_submit_report(iface_dev[i], iface_pend[i].len,
+					   iface_buf[i]);
+
+	if (err != 0) {
+		k_sem_give(&iface_free[i]); /* nothing went in flight */
+		return err;
 	}
+	iface_pend[i].pending = false;
+	return 0;
+}
+
+/* Latch @p report as interface @p i's latest state (superseding an unsent one)
+ * and try to send it within the configured submit timeout. */
+static int iface_send(enum dongle_iface i, const uint8_t *report, size_t len)
+{
+	memcpy(iface_pend[i].data, report, len);
+	iface_pend[i].len = (uint8_t)len;
+	iface_pend[i].pending = true;
+	return iface_flush_one(i, K_MSEC(CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS));
+}
+
+static int16_t sat_add16(int16_t a, int16_t b)
+{
+	return (int16_t)CLAMP((int32_t)a + b, INT16_MIN, INT16_MAX);
+}
+
+static int8_t sat_add8(int8_t a, int8_t b)
+{
+	return (int8_t)CLAMP((int32_t)a + b, INT8_MIN, INT8_MAX);
 }
 
 /* ---- public API --------------------------------------------------------------- */
 
+void remappr_dongle_usb_flush(void)
+{
+	for (int i = 0; i < IFACE_COUNT; i++) {
+		(void)iface_flush_one((enum dongle_iface)i, K_NO_WAIT);
+	}
+}
+
 int remappr_dongle_usb_init(void)
 {
 	nkro_pref_load();
+
+	for (int i = 0; i < IFACE_COUNT; i++) {
+		k_sem_init(&iface_free[i], 1, 1); /* buffer free */
+	}
 
 	static const struct {
 		const struct device *dev;
@@ -305,17 +394,12 @@ int remappr_dongle_usb_init(void)
 	}
 #endif
 
-	usbd_ctx = remappr_usbd_init_device(usbd_msg_cb);
-	if (usbd_ctx == NULL) {
-		return -ENODEV;
-	}
-
-	if (!usbd_can_detect_vbus(usbd_ctx)) {
-		err = usbd_enable(usbd_ctx);
-		if (err) {
-			LOG_ERR("Failed to enable USB device (%d)", err);
-			return err;
-		}
+	/* Shared bring-up + message handler (subsys/remappr/hid/usbd.c): the same
+	 * VBUS enable/disable this file used to carry, plus the bus-SUSPEND latch
+	 * the submit path reads (remappr_usbd_suspended). */
+	err = remappr_usbd_start();
+	if (err) {
+		return err;
 	}
 
 	LOG_INF("Composite HID up (kbd + nkro + mouse + consumer + system)");
@@ -343,36 +427,30 @@ int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
 			      iface_ready(IFACE_NKRO);
 
 	static int last_nkro = -1; /* -1 = nothing sent yet (both interfaces idle) */
+	static const uint8_t released[REMAPPR_KBD_NKRO_LEN];
 
 	if (last_nkro != -1 && last_nkro != (int)use_nkro) {
 		if (use_nkro) {
-			memset(kbd_buf, 0, REMAPPR_KBD_BOOT_LEN);
-			(void)hid_device_submit_report(iface_dev[IFACE_KBD],
-						       REMAPPR_KBD_BOOT_LEN,
-						       kbd_buf);
+			(void)iface_send(IFACE_KBD, released, REMAPPR_KBD_BOOT_LEN);
 		} else {
-			memset(nkro_buf, 0, REMAPPR_KBD_NKRO_LEN);
-			(void)hid_device_submit_report(iface_dev[IFACE_NKRO],
-						       REMAPPR_KBD_NKRO_LEN,
-						       nkro_buf);
+			(void)iface_send(IFACE_NKRO, released, REMAPPR_KBD_NKRO_LEN);
 		}
 	}
 	last_nkro = (int)use_nkro;
 
 	if (use_nkro) {
-		memcpy(nkro_buf, nkro, REMAPPR_KBD_NKRO_LEN);
-		return hid_device_submit_report(iface_dev[IFACE_NKRO],
-						REMAPPR_KBD_NKRO_LEN, nkro_buf);
+		return iface_send(IFACE_NKRO, nkro, REMAPPR_KBD_NKRO_LEN);
 	}
 
 	struct remappr_kbd_state state;
+	uint8_t boot[REMAPPR_KBD_BOOT_LEN];
 
 	state.modifiers = nkro[0];
 	memcpy(state.bitmap, &nkro[1], REMAPPR_KBD_BITMAP_BYTES);
 
-	len = remappr_kbd_build_boot(&state, kbd_buf);
+	len = remappr_kbd_build_boot(&state, boot);
 
-	return hid_device_submit_report(iface_dev[IFACE_KBD], len, kbd_buf);
+	return iface_send(IFACE_KBD, boot, len);
 }
 
 int remappr_dongle_usb_mouse(const struct remappr_radio_mouse *m)
@@ -381,32 +459,48 @@ int remappr_dongle_usb_mouse(const struct remappr_radio_mouse *m)
 		return -EAGAIN;
 	}
 
-	/* The radio payload layout doubles as the report layout. */
-	if (remappr_radio_mouse_encode(m, mouse_buf) != REMAPPR_RP_OK) {
-		return -EINVAL;
+	struct remappr_radio_mouse acc = *m;
+	uint8_t report[REMAPPR_RADIO_MOUSE_PAYLOAD];
+
+	/* Motion is relative: fold a still-latched report's deltas in rather than
+	 * overwrite them. Buttons are state: the latest wins. */
+	if (iface_pend[IFACE_MOUSE].pending) {
+		struct remappr_radio_mouse prev;
+
+		(void)remappr_radio_mouse_decode(iface_pend[IFACE_MOUSE].data, &prev);
+		acc.dx = sat_add16(prev.dx, m->dx);
+		acc.dy = sat_add16(prev.dy, m->dy);
+		acc.wheel = sat_add8(prev.wheel, m->wheel);
+		acc.hwheel = sat_add8(prev.hwheel, m->hwheel);
 	}
 
-	return hid_device_submit_report(iface_dev[IFACE_MOUSE],
-					REMAPPR_RADIO_MOUSE_PAYLOAD, mouse_buf);
+	/* The radio payload layout doubles as the report layout. */
+	if (remappr_radio_mouse_encode(&acc, report) != REMAPPR_RP_OK) {
+		return -EINVAL;
+	}
+	return iface_send(IFACE_MOUSE, report, sizeof(report));
 }
 
 int remappr_dongle_usb_consumer(uint16_t usage)
 {
+	uint8_t report[2];
+
 	if (!iface_ready(IFACE_CONSUMER)) {
 		return -EAGAIN;
 	}
 
-	sys_put_le16(usage, consumer_buf);
-	return hid_device_submit_report(iface_dev[IFACE_CONSUMER], 2,
-					consumer_buf);
+	sys_put_le16(usage, report);
+	return iface_send(IFACE_CONSUMER, report, sizeof(report));
 }
 
 int remappr_dongle_usb_system(uint8_t usage)
 {
+	uint8_t report[2];
+
 	if (!iface_ready(IFACE_SYSTEM)) {
 		return -EAGAIN;
 	}
 
-	sys_put_le16(usage, system_buf);
-	return hid_device_submit_report(iface_dev[IFACE_SYSTEM], 2, system_buf);
+	sys_put_le16(usage, report);
+	return iface_send(IFACE_SYSTEM, report, sizeof(report));
 }

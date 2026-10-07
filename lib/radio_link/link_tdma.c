@@ -53,11 +53,12 @@ uint8_t rl_channel_for_epoch(const struct remappr_link *link,
 }
 
 /*
- * Beacon-window math (§16): the dongle hops once per beacon PERIOD, and the
- * period boundaries are the beacon instants — which need not coincide with
- * the epoch grid's tick 0 (the dongle glue seeds its epoch independently of
- * its beacon timer). Anchor every window calculation at the last beacon's
- * own epoch stamp, never at epoch zero.
+ * Beacon-window math (§16): the beacon-period boundaries are the beacon
+ * instants — which need not coincide with the epoch grid's tick 0 (the dongle
+ * glue seeds its epoch independently of its beacon timer). Anchor every window
+ * calculation at the last beacon's own epoch stamp, never at epoch zero. (The
+ * channel itself then advances once per REMAPPR_RADIO_HOP_PERIODS-period dwell,
+ * rl_channel_for_epoch() above.)
  */
 uint32_t rl_cur_window_epoch(const struct remappr_link *link,
 				 uint32_t epoch_now)
