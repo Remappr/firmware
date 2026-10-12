@@ -7,7 +7,7 @@ target_sources(app PRIVATE src/main.c)
 # Receiver glue — board-gated (native_sim smoke builds stay boot-log only).
 # dongle.c = bring-up + main loop; dongle_relay.c = RUCP §6 host<->node control
 # relay (cross-TU helpers in dongle_internal.h, active under CONTROL_USB).
-target_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB app PRIVATE src/dongle.c src/dongle_relay.c src/bonds.c src/led.c)
+target_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB app PRIVATE src/dongle.c src/dongle_relay.c src/bonds.c)
 target_sources_ifdef(CONFIG_REMAPPR_USBD app PRIVATE src/usb.c)
 # PHY-HAL hub backend (radio_phy.h) now builds in the wireless family library
 # (subsys/remappr/wireless/nordic/phy_esb_hub.c), linked here via

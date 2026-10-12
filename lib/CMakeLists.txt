@@ -95,6 +95,10 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC ui/feedback/haptic)
 # DISPLAY_DATA codec for the OLED (pure C, native_sim-tested) — §7.
 add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY ui/feedback/display)
 
+# Status LED level logic: which LED is lit for link / pairing / bonded /
+# heartbeat (pure C, native_sim-tested).
+add_subdirectory_ifdef(CONFIG_REMAPPR_STATUS_LED ui/feedback/status_led)
+
 # Pointer accumulator: coalesces motion/wheel/button events into one mouse
 # report per tick (pure C, native_sim-tested) — §15/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)

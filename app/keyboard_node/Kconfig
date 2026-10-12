@@ -38,12 +38,4 @@ config REMAPPR_KB_CFG_CELLS
 	  (max-layers * positions) when that is larger. Each cell costs a
 	  behavior record in RAM, plus 3 bytes with per-key RGB.
 
-config REMAPPR_KB_LINK_BLINK_MS
-	int "Link-status LED blink half-period (ms)"
-	default 500
-	help
-	  Toggle interval of the keyboard_node status LED while the wireless link
-	  is down (~1 Hz blink); the LED is forced solid once linked. Mirrors the
-	  dongle's REMAPPR_DONGLE_LINK_BLINK_MS. Compile-time only.
-
 source "Kconfig.zephyr"

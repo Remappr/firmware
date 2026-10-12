@@ -1,0 +1,117 @@
+/*
+ * Remappr status LEDs — which board LED shows what, from devicetree.
+ *
+ * A device's status LEDs are declared in devicetree, one `remappr,status-led`
+ * node per LED (dts/bindings/remappr,status-led.yaml): the LED to drive, the
+ * status FUNCTION it shows and its timing. No image hardcodes an LED alias or a
+ * blink pattern. The image only reports the facts the functions read (link up,
+ * pairing window open, a device bonded); the service maps them onto every LED
+ * declared for each function.
+ *
+ * The level of an LED is a pure function of its function, its timing, the
+ * reported facts and the time (remappr_status_led_level, lib/ui/feedback/
+ * status_led, native_sim-tested). The service (subsys/remappr/ui/status_led)
+ * samples it on a work-queue tick and writes the GPIO.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_STATUS_LED_H_
+#define REMAPPR_STATUS_LED_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** What a status LED shows. Order matches the `function` enum of the
+ *  remappr,status-led binding (the devicetree string's index). */
+enum remappr_status_led_fn {
+	/** Blinks while no link is up; solid once one is. Also a "powered and
+	 *  running" sign on a device that is not linked. */
+	REMAPPR_STATUS_LED_LINK = 0,
+	/** On while the pairing window is open. */
+	REMAPPR_STATUS_LED_PAIRING = 1,
+	/** Lit for flash-ms after a device bonds. */
+	REMAPPR_STATUS_LED_BONDED = 2,
+	/** Blinks for as long as the firmware runs. */
+	REMAPPR_STATUS_LED_HEARTBEAT = 3,
+	/** Lit for flash-ms after each reported activity (e.g. a frame from the
+	 *  main MCU), so steady traffic reads as a flicker. */
+	REMAPPR_STATUS_LED_ACTIVITY = 4,
+	REMAPPR_STATUS_LED_FN_COUNT,
+};
+
+/** One LED's timing (from its devicetree node). */
+struct remappr_status_led_timing {
+	uint16_t blink_ms; /**< half-period of a blink; 0 = solid on */
+	uint16_t flash_ms; /**< how long a one-shot flash stays lit */
+};
+
+/** The facts the functions read, as last reported by the image. */
+struct remappr_status_led_facts {
+	bool link_up;
+	bool pairing_open;
+	bool bonded_seen;        /**< a bond has happened since boot */
+	uint32_t bonded_at_ms;   /**< when the last one did (valid if bonded_seen) */
+	bool activity_seen;      /**< activity has been reported since boot */
+	uint32_t activity_at_ms; /**< when it last was (valid if activity_seen) */
+};
+
+/**
+ * Pure: whether an LED showing @p fn is lit at @p now_ms (a free-running u32 ms
+ * clock; differences are wrap-safe). An unknown @p fn is off.
+ */
+bool remappr_status_led_level(enum remappr_status_led_fn fn,
+			      const struct remappr_status_led_timing *timing,
+			      const struct remappr_status_led_facts *facts, uint32_t now_ms);
+
+/* ---- Service (CONFIG_REMAPPR_STATUS_LED_SVC) ------------------------------ *
+ * Callable from any thread; each only records the fact, the next service tick
+ * shows it. The service is enabled by any `remappr,status-led` node in the
+ * devicetree; without one these are empty inlines, so an image reports its facts
+ * unconditionally and a board without status LEDs costs nothing. */
+
+#if defined(CONFIG_REMAPPR_STATUS_LED_SVC)
+
+/** Report whether a link is up (the LINK function). */
+void remappr_status_led_link(bool up);
+
+/** Report whether the pairing window is open (the PAIRING function). */
+void remappr_status_led_pairing(bool open);
+
+/** Report that a device just bonded (the BONDED function flashes). */
+void remappr_status_led_bonded(void);
+
+/** Report activity, e.g. a frame received (the ACTIVITY function flashes). */
+void remappr_status_led_activity(void);
+
+#else
+
+static inline void remappr_status_led_link(bool up)
+{
+	(void)up;
+}
+
+static inline void remappr_status_led_pairing(bool open)
+{
+	(void)open;
+}
+
+static inline void remappr_status_led_bonded(void)
+{
+}
+
+static inline void remappr_status_led_activity(void)
+{
+}
+
+#endif /* CONFIG_REMAPPR_STATUS_LED_SVC */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_STATUS_LED_H_ */
