@@ -27,6 +27,7 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_HID)
 
 #include <remappr/hid.h>
+#include <remappr/status_led.h> /* LINK LED follows the radio link (devicetree-declared) */
 
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h>
@@ -280,6 +281,12 @@ static void kb_run_loop(void)
 		/* Re-drive a report no host took (all links down or refusing) so a
 		 * dropped release cannot stay held on the host. No-op when idle. */
 		kb_report_retry();
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+		/* A `link` status LED (if the board declares one) shows the 2.4 GHz
+		 * link: solid while up, blinking while down. */
+		remappr_status_led_link(remappr_radio_ready());
+#endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 		/* Follower: re-send forward edges the bus refused while the upstream
@@ -583,7 +590,6 @@ static void kb_input_start(void)
 
 static int kb_boot_hal(void)
 {
-	kb_status_leds_init();
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 	/* Latch a forced recovery before the boot path reads the counter, so holding
 	 * the safe-boot button at power-on always lands in recovery. */
@@ -692,8 +698,6 @@ int main(void)
 	if (err) {
 		return err;
 	}
-
-	kb_status_leds_init();
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	kb_rgb_boot_seed();

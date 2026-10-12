@@ -48,6 +48,7 @@
 #include <remappr/radio_link.h> /* REMAPPR_LINK_CTRL_FIFO_DEPTH (credit sizing) */
 #include <remappr/radio_proto.h>
 #include <remappr/spi_link.h>
+#include <remappr/status_led.h>
 
 #include <string.h>
 
@@ -165,18 +166,11 @@ static void inject_input(const struct remappr_spi_link_frame *f)
 	}
 }
 
-/* SPI frames received from the main MCU — a liveness tally surfaced on a
- * diagnostic LED so the bench can see the SPI link actually exchanging. */
-static volatile uint32_t rx_from_main;
-
-uint32_t remappr_coproc_spi_host_rx_count(void)
-{
-	return rx_from_main;
-}
-
 static void handle_rx(const struct remappr_spi_link_frame *f)
 {
-	rx_from_main++;
+	/* An `activity` status LED (if the board declares one) flickers with the
+	 * frames from the main MCU: the SPI link is exchanging, not just up. */
+	remappr_status_led_activity();
 	if (!remappr_spi_link_is_m2r(f->type) &&
 	    f->type != REMAPPR_SPI_LINK_VERSION) {
 		LOG_WRN("Unexpected opcode 0x%02x from main", f->type);

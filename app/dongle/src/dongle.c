@@ -21,7 +21,6 @@
 
 #include "dongle.h"
 #include "bonds.h"
-#include "led.h"
 #include "usb.h"
 
 #include <remappr/radio_phy.h>
@@ -31,6 +30,7 @@
 #include <remappr/crypto_core.h> /* remappr_crypto_zeroize: transient LTK copies */
 #include <remappr/dongle_hub.h>
 #include <remappr/radio_proto.h>
+#include <remappr/status_led.h> /* link / pairing / bonded LEDs, from devicetree */
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h>  /* host control transport (execute_actions reply leg) */
 #endif
@@ -233,7 +233,7 @@ static void submit_warn(const char *what, int err)
 static void pair_window_ui_closed(void)
 {
 	pair_open = false;
-	remappr_dongle_led_pairing(false);
+	remappr_status_led_pairing(false);
 	LOG_INF("Pairing window closed");
 }
 
@@ -258,7 +258,7 @@ int dongle_pair_window_set(bool open)
 		}
 		pair_open = true;
 		pair_deadline_us = now_us64() + (uint64_t)PAIR_WINDOW_MS * 1000U;
-		remappr_dongle_led_pairing(true);
+		remappr_status_led_pairing(true);
 		LOG_INF("Pairing window open (pipe %d reserved)", ret);
 		return ret;
 	}
@@ -311,7 +311,7 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 		if (err) {
 			LOG_ERR("Bond store failed (%d)", err);
 		} else {
-			remappr_dongle_led_bonded();
+			remappr_status_led_bonded();
 			LOG_INF("Device type %u bonded on pipe %u",
 				out->bond->device_type, out->bond->pipe);
 		}
@@ -364,7 +364,7 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
  * reality without flicker. Cheap to recompute each beacon. */
 static void update_link_led(void)
 {
-	remappr_dongle_led_link(hub.failsafe.roster != 0U);
+	remappr_status_led_link(hub.failsafe.roster != 0U);
 }
 
 /* The RUCP §6 control relay (host_send_reply / serve_dongle_ns / relay_to_node
@@ -580,8 +580,6 @@ int remappr_dongle_run(void)
 	};
 	uint8_t prefixes[8];
 	int err;
-
-	remappr_dongle_led_init();
 
 	/* USB HID is how keys reach the host, but it is not required to run the
 	 * 2.4 GHz receiver (pairing + beaconing are radio-side). Keep going on a

@@ -1,0 +1,42 @@
+/*
+ * Status LED service test fixture: three LEDs on the emulated GPIO controller,
+ * one per function under test. The service is enabled by these nodes alone.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	test_leds {
+		compatible = "gpio-leds";
+
+		led_link: led_link {
+			gpios = <&gpio0 0 GPIO_ACTIVE_HIGH>;
+		};
+		led_pair: led_pair {
+			gpios = <&gpio0 1 GPIO_ACTIVE_HIGH>;
+		};
+		led_bond: led_bond {
+			gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	link_status {
+		compatible = "remappr,status-led";
+		led = <&led_link>;
+		function = "link";
+		blink-ms = <100>;
+	};
+
+	pairing_status {
+		compatible = "remappr,status-led";
+		led = <&led_pair>;
+		function = "pairing";
+	};
+
+	bonded_status {
+		compatible = "remappr,status-led";
+		led = <&led_bond>;
+		function = "bonded";
+		flash-ms = <300>;
+	};
+};

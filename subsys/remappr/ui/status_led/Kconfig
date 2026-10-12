@@ -1,0 +1,31 @@
+# Remappr status LED service.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_STATUS_LED_SVC
+	bool "Remappr status LED service"
+	default y if DT_HAS_REMAPPR_STATUS_LED_ENABLED
+	depends on DT_HAS_REMAPPR_STATUS_LED_ENABLED
+	depends on GPIO
+	select REMAPPR_STATUS_LED
+	help
+	  Drives the status LEDs the devicetree declares (`remappr,status-led`
+	  nodes: which LED, which function, its timing) from the facts the image
+	  reports — link up, pairing window open, a device bonded. Enabled by
+	  the first such node; a device without one has no status LEDs and pays
+	  nothing.
+
+if REMAPPR_STATUS_LED_SVC
+
+config REMAPPR_STATUS_LED_TICK_MS
+	int "Status LED update period (ms)"
+	default 50
+	range 10 1000
+	help
+	  How often the LEDs are re-evaluated. Blink and flash times are rounded
+	  up to this period.
+
+module = REMAPPR_STATUS_LED_SVC
+module-str = Remappr status LED service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_STATUS_LED_SVC
