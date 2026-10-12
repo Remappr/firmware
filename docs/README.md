@@ -54,6 +54,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [hil/2026-10-audit-verification.md](hil/2026-10-audit-verification.md) | **The current bench checklist and results**, plus deferred findings |
 | [hil/dongle-connect-bench.md](hil/dongle-connect-bench.md) | Procedure: dongle self-identification and remote pairing (not yet run) |
 | [hil/control-auth-bench.md](hil/control-auth-bench.md) | Procedure: control-plane authentication (not yet run) |
+| [../tests/hil/keyboard_node](../tests/hil/keyboard_node) | keyboard_node bench fixtures (overlays + config fragments) |
 
 ## Design records (implemented)
 
@@ -99,12 +100,8 @@ configured by JSON). Checked against the code on 2026-10-12.
 
 **Organization**
 
-- Bench-only material lives inside the product app: `app/keyboard_node/bench/`,
-  `dk_buttons.overlay` and `src/kb_bench.c`.
 - `app/cluster_node` is a simulator harness among the product apps.
-- The status-LED code exists three times (`cluster_node`, `keyboard_node`,
-  `dongle`), and `radio_local.conf` is duplicated between `keyboard_node` and
-  `mouse`.
+- `radio_local.conf` is duplicated between `keyboard_node` and `mouse`.
 - `subsys/remappr/wireless/{esp32,nxp,realtek,stm32wb}` and `lib/sensors` are
   placeholders (README only).
 - The personality enum covers keyboard, mouse and recovery; the dongle and
