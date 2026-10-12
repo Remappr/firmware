@@ -63,11 +63,16 @@ uint32_t remappr_input_event_age_us(uint16_t ts16, uint32_t root_now_ms)
 		return 0U;
 	}
 	/* Root "now" in 16 µs ticks, low 16 bits (1000 µs / 16 = 125/2). The 16-bit
-	 * unsigned subtraction below yields the elapsed ticks and wraps correctly
-	 * for any true age under 65536 ticks (~1.05 s). */
+	 * unsigned subtraction below yields the elapsed ticks, wrap-safe for any
+	 * true age in the lower half of the range. The upper half is a stamp just
+	 * ahead of the floored-ms "now" (or of a slightly-off synced clock): the
+	 * event is brand new, not a second old. */
 	uint16_t now16 = (uint16_t)(((uint64_t)root_now_ms * 125U / 2U) & 0xFFFFU);
 	uint16_t age16 = (uint16_t)(now16 - ts16);
 
+	if ((uint32_t)age16 * 16U >= REMAPPR_INPUT_EVENT_AGE_MAX_US) {
+		return 0U;
+	}
 	return (uint32_t)age16 * 16U;
 }
 

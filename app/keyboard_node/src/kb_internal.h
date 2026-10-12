@@ -431,9 +431,11 @@ void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed);
 void kb_node_bus_forward_retry(void);
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode A: forward one raw local position edge upstream (the run loop calls
- * it while remappr_node_bus_position_mode_active()). A refused edge is retried
- * by kb_node_bus_forward_retry(); a press and release both refused cancel. */
-void kb_node_bus_forward_position(uint16_t pos, bool pressed);
+ * it while remappr_node_bus_position_mode_active()), stamped with its capture
+ * time @p time_us (now_us() clock; 0 = unstamped, use the send time). A refused
+ * edge is retried by kb_node_bus_forward_retry(); a press and release both
+ * refused cancel. */
+void kb_node_bus_forward_position(uint16_t pos, bool pressed, uint32_t time_us);
 #endif
 /* §N5a role failover: clear the forward edge-cache (kb_node_bus.c) and the merge
  * buffer (kb_sinks.c) on a runtime role change, so a rejoined follower re-syncs

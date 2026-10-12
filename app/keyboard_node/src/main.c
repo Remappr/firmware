@@ -227,7 +227,8 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 	 * Additive: the engine_post above keeps this node ready to fall back to its
 	 * own keymap on parent-loss (§5.2). No-op for a coordinator / mode-B link. */
 	if (remappr_node_bus_position_mode_active()) {
-		kb_node_bus_forward_position((uint16_t)pos, kb_evt->value != 0);
+		kb_node_bus_forward_position((uint16_t)pos, kb_evt->value != 0,
+					     kb_evt->time_us);
 	}
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
