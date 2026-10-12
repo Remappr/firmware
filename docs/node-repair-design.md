@@ -1,8 +1,12 @@
 # Node re-pairing ("forget dongle" / pair to a new dongle) — design
 
-Status: **PLAN ONLY** (2026-06-26). Not yet implemented. Authored after a bench
-session where a coproc bonded to one dongle could not pair to a replacement
-dongle without a full `--chiperase`.
+Status: **IMPLEMENTED** and proven on hardware. Forget-dongle and re-pair
+without a chip erase landed in `a3e7fcd` (2026-06-26); the dongle's remote
+pair-window and forget-node verbs in `e52d7aa`; the node `UNPAIR_RADIO` control
+verb and the dongle's `CLEAR_ALL_BONDS` in `30b8c12`; automatic re-pair when the
+dongle forgets a node in `cf04faa`. The design below is kept as the record.
+Authored after a bench session where a coproc bonded to one dongle could not
+pair to a replacement dongle without a full `--chiperase`.
 
 > **This is P1** in `docs/improvement-roadmap.md`. The requirement (owner,
 > 2026-06-26) is simple: a node stays bonded to **one** dongle, but if that dongle

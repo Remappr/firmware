@@ -1,8 +1,19 @@
 # Remappr App-Client Firmware Session Starter
 
 > **Audience:** a developer starting work on the **remappr APP client** (the TypeScript side that produces config the firmware consumes) and/or the host control client.
-> **Source of truth:** the firmware repo. Every claim below is grounded in a file path. Where a claim contradicts the `docs/plan/part08.md` §44.3 table or a file's own header comment, **trust the code** — both the plan table and the `remappr` compiler's "thin slice" header comment are stale.
-> **Date of inventory:** 2026-06-21.
+> **Source of truth:** the firmware repo. Every claim below is grounded in a file path. Where a claim contradicts the architecture plan §44.3 table or a file's own header comment, **trust the code** — both the plan table and the `remappr` compiler's "thin slice" header comment are stale.
+> **Date of inventory:** 2026-06-21. **Changed since (2026-10-12):**
+> - Matrix press/release debounce, the engine press debounce and the matrix poll
+>   period are now runtime, in the TBL_LAYER v2/v3 tail (`e4bfb1b`, `37673b9`,
+>   `aae4fbf`; 0 keeps the devicetree default). The "gap" rows for them in §6–§7
+>   and the "two new app-config asks" below are closed for debounce and poll
+>   period; the runtime report-rate selector is still open.
+> - Consumer/media and system-control keys have their own behaviors and USB
+>   interfaces (`&consumer`, `&syscontrol`); the behavior enum has 40 kinds.
+> - The `remappr` compiler in `remapprClientFirmware` emits every table the
+>   firmware decodes, not a thin slice.
+> - TBL_MOUSE, TBL_ENCODER, TBL_CLUSTER, TBL_LINK_PROFILE and TBL_AUTOCORRECT
+>   were added after this inventory (`include/remappr/config_blob.h`).
 
 ---
 
@@ -86,7 +97,7 @@ Key pipeline facts:
 | Profiles + OTA | `lib/profile_slots/`, `lib/ota/`, `subsys/remappr/ota/` |
 | **Working reference host (Python)** | `tools/control_cli/control_auth_cli.py`, `tools/control_cli/control_cli.py` |
 | **Old prototype blob writer (do NOT trust)** | `tools/config_compiler/src/blob.ts` |
-| Plan docs | `docs/plan/part04.md` (§22 OTA), `docs/plan/part07.md` (§43), `docs/plan/part08.md` (§44 split/gaps) |
+| Plan docs | `docs/remappr_firmware_architecture_plan.md` (§22 OTA, §43 feature roadmap, §44 JSON↔blob contract) |
 
 ### Sibling TS repos
 | Repo | Path | Role |
@@ -153,7 +164,7 @@ Reads + the handshake are **plaintext**; **every mutating verb** (and any unknow
 - **BLE GATT:** svc `52454d50-5200-4354-4c00-000000000001`; control char `…0002` (Write+WriteNoRsp+Notify, WRITE_ENCRYPT); event char `…0003` (Notify). Needs ATT MTU ≥ 67. Code-complete + hardened; **HIL pending**.
 
 ### 4.5 Transport GAPs
-- **OTA is NOT a control verb** — it is mcumgr SMP tunneled over the same vendor-HID transport (§22, `docs/plan/part04.md`), and that SMP binding + signing keys are unbuilt.
+- **OTA is NOT a control verb** — it is mcumgr SMP tunneled over the same vendor-HID transport (architecture plan §22), and that SMP binding + signing keys are unbuilt.
 - **Dongle 2.4 GHz control relay is stubbed** ("Control fragment dropped — no bridge yet").
 - **The entire app/host TS client is greenfield** (only the Python CLI reference exists).
 
@@ -391,7 +402,7 @@ Almost entirely **build-time** today.
 |---|---|---|---|---|---|---|
 | bootloader_command.command/flags/image/delay_ms | wire struct | ENTER_DFU/ABORT/CONFIRM; ATOMIC_PAIR/FORCE; img 0/1; delay u16 | runtime-blob (node-bus) | node-bus pkt 0x0C (5B LE body) | **partial** | internal flood only; **no host control verb originates it** |
 | ota_status state/error/percent/ux | FSM | IDLE..CONFIRMING/ERROR; 0..100 | informational | not on any wire | **partial** | not surfaced to app |
-| mcumgr SMP firmware-update transport | binding | image upload/confirm | control | not bound to vendor-HID/SPI | **gap** | §22 `part04.md`; the app firmware-update flow is greenfield |
+| mcumgr SMP firmware-update transport | binding | image upload/confirm | control | not bound to vendor-HID/SPI | **gap** | architecture plan §22; the app firmware-update flow is greenfield |
 | real OTA board ops / signing keys / anti-rollback | — | — | build-time | — | **gap** | HW-gated; unbuilt |
 
 ### 6.10 Device info & capabilities the app reads back (`control.c` handlers)
@@ -421,10 +432,10 @@ Almost entirely **build-time** today.
 ## 7. Runtime-vs-build-time split (§44.2) made explicit
 
 **Runtime → RMBC blob (the app produces, pushes via §18, firmware decodes):**
-layers (cell grid), all behavior types, combos, tap_dances, macros (incl §17 private flag), mod_morphs, hold-tap timing/flavor/flags, conditional layers, key_overrides, leaders, subs, per-key RGB (TBL_RGB), personality (TBL_PERSONALITY), action bindings (TBL_ACTION_BINDING), and the **only** input-tuning fields currently on the wire: `default_tapping_term_ms` + `release_debounce_ms` (TBL_LAYER). `schema_version`/`config_version` live in the blob header.
+layers (cell grid), all behavior types, combos, tap_dances, macros (incl §17 private flag), mod_morphs, hold-tap timing/flavor/flags, conditional layers, key_overrides, leaders, subs, per-key RGB (TBL_RGB), personality (TBL_PERSONALITY), action bindings (TBL_ACTION_BINDING), and the **only** input-tuning fields currently on the wire: `default_tapping_term_ms` + `release_debounce_ms` (TBL_LAYER), plus (since the v2/v3 tail) press debounce, matrix press/release debounce and matrix poll period. `schema_version`/`config_version` live in the blob header.
 
 **Build-time → firmware image (devicetree overlay / Kconfig — never pushable):**
-keyboard matrix / pins / controller / kscan (incl. **matrix debounce down/up/poll**, idle-mode), transform, WS2812 strip (chain-length/color-mapping/SPI/data-pin), split, USB **in/out-polling-period** (descriptor), TDMA grid (tick/ticks/kbd_every/kbd_phase), USB VID/PID, profile slot count, RGB Kconfig (`_MAX`/`_FRAME_MS`), OTA signing keys.
+keyboard matrix / pins / controller / kscan (incl. idle-mode; matrix debounce/poll defaults, which the blob can override), transform, WS2812 strip (chain-length/color-mapping/SPI/data-pin), split, USB **in/out-polling-period** (descriptor), TDMA grid (tick/ticks/kbd_every/kbd_phase), USB VID/PID, profile slot count, RGB Kconfig (`_MAX`/`_FRAME_MS`), OTA signing keys.
 
 **Control protocol (verbs / auth-transport, not the blob):**
 config push/commit/rollback/read, device info / schema / capabilities / diagnostics, profile status/select/clear, SET_RGB, SET_BASE_LAYER / GET_LAYER_STATE, the §19 X25519/AES-CCM sealed envelope.
