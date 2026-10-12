@@ -7,7 +7,7 @@
  * matrix. Apply explicitly:
  *
  *   west build -b nrf52840dk/nrf52840 app/keyboard_node \
- *     -- -DEXTRA_DTC_OVERLAY_FILE=dk_buttons.overlay \
+ *     -- -DEXTRA_DTC_OVERLAY_FILE=$HIL/dk_buttons_nrf52840dk_nrf52840.overlay \
  *        -DCONFIG_REMAPPR_BEHAVIOR_PROFILE=y
  *
  * Layout (4 buttons): A  B  C  [momentary layer 1].

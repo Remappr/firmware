@@ -2,10 +2,10 @@
 #
 # Adds the Nucleo blue USER button (B1 / PC13) as a pollable bench input on top
 # of a shield-defined matrix, WITHOUT the -Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE
-# command-line flag that breaks shield discovery (P7 lesson). Declaring a
-# `bench_keys` gpio-keys node trips BENCH_INPUTS, appending 8 off-matrix
-# positions after the shield's keymap; the button emits INPUT_KEY_SPACE, landing
-# at off-matrix index 5. Composes with the shield + other snippets like
+# command-line flag that breaks shield discovery (P7 lesson). A gpio-keys node
+# reports the button as INPUT_KEY_SPACE and a `remappr,extra-input` node gives it
+# the first position after the shield's keymap. Composes with the shield + other
+# snippets like
 # remappr-node-bus-main / remappr-radio-spi do:
 #   west build -b nucleo_u5a5zj_q app/keyboard_node \
 #     -S remappr-node-bus-main -S remappr-radio-spi -S remappr-onboard-btn \

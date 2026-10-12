@@ -4,16 +4,17 @@
  * Pure-GPIO test rig — NO external resistors: every line uses the STM32 internal
  * pull-up and the switch/encoder shorts it to GND (GPIO_PULL_UP | ACTIVE_LOW).
  *
- *   - bench_keys (gpio-keys): ALPS RKJXT1F 4-way + centre + EC11 push button,
- *     mapped to WASD / E / Q in the firmware so the host sees real keystrokes.
- *   - bench_qdec (gpio-qdec): EC11 (or EC25) A/B quadrature -> INPUT_REL_WHEEL.
- *     main.c bridges the REL axis to two synthetic key positions bound to RGB
- *     brightness, so a turn exercises the §44.3 lighting sink.
+ *   - rig_keys (gpio-keys): ALPS RKJXT1F 4-way + centre + EC11 push button.
+ *     Each code gets an engine position from a `remappr,extra-input` node and
+ *     types its own label (arrows, Enter, Space) until a pushed config binds it.
+ *   - rig_qdec (gpio-qdec): EC11 (or EC25) A/B quadrature -> INPUT_REL_WHEEL.
+ *     An ordinary encoder: a pushed config's encoder table (TBL_ENCODER) binds
+ *     its turns, e.g. to RGB brightness.
  *
  * Apply only on the bench build (keeps the production overlay clean):
  *   west build -b nucleo_u5a5zj_q app/keyboard_node -- \
- *     -DEXTRA_DTC_OVERLAY_FILE=bench/tier0_nucleo_u5a5zj_q.overlay \
- *     -DEXTRA_CONF_FILE=bench/tier0.conf
+ *     -DEXTRA_DTC_OVERLAY_FILE=$HIL/tier0_nucleo_u5a5zj_q.overlay \
+ *     -DEXTRA_CONF_FILE=$HIL/tier0.conf
  *
  * Rewire freely: the Arduino-R3 header phandle keeps pin choices portable.
  *
@@ -24,7 +25,7 @@
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
 / {
-	bench_keys: bench_keys {
+	rig_keys: rig_keys {
 		compatible = "gpio-keys";
 		/* Poll the pins (10 ms) instead of GPIO interrupts: STM32 EXTI shares
 		 * one interrupt line per pin-number across all ports, so PF13/PE13
@@ -65,7 +66,7 @@
 		};
 	};
 
-	bench_qdec: bench_qdec {
+	rig_qdec: rig_qdec {
 		compatible = "gpio-qdec";
 		gpios = <&arduino_header ARDUINO_HEADER_R3_D2
 			 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
@@ -76,7 +77,33 @@
 		sample-time-us = <2000>;
 		idle-timeout-ms = <200>;
 		/* Poll while idle too (no GPIO interrupt) — same shared-EXTI reason
-		 * as bench_keys; PF15/PF14 here would clash with the key pins. */
+		 * as rig_keys; PF15/PF14 here would clash with the key pins. */
 		idle-poll-time-us = <5000>;
+	};
+
+	/* One engine position per rig key, after the keymap's positions. */
+	rig_key_up {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_UP>;
+	};
+	rig_key_down {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_DOWN>;
+	};
+	rig_key_left {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_LEFT>;
+	};
+	rig_key_right {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_RIGHT>;
+	};
+	rig_key_enter {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_ENTER>;
+	};
+	rig_key_space {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_SPACE>;
 	};
 };

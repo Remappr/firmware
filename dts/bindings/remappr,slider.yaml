@@ -1,0 +1,45 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  An analog slider (a potentiometer wiper on an ADC channel) and what it
+  controls. The firmware hardcodes no slider: a device has the sliders its
+  board or shield declares here, one node per slider (found by compatible).
+
+      brightness_slider: brightness_slider {
+          compatible = "remappr,slider";
+          io-channels = <&adc1 1>;
+          function = "rgb-brightness";
+      };
+
+  The ADC channel itself is configured on the ADC node as usual (gain,
+  reference, resolution).
+
+compatible: "remappr,slider"
+
+properties:
+  io-channels:
+    type: phandle-array
+    required: true
+    description: The ADC channel the wiper is wired to.
+
+  function:
+    type: string
+    required: true
+    enum:
+      - "rgb-brightness"
+    description: |
+      What the slider controls; its position maps 0..full scale to 0..255.
+        rgb-brightness - the RGB master brightness
+
+  deadband:
+    type: int
+    default: 4
+    description: |
+      Smallest change (on the 0..255 scale) that is applied, so a jittery
+      wiper does not keep re-applying the same value.
+
+  poll-ms:
+    type: int
+    default: 50
+    description: How often the slider is read, in ms.
