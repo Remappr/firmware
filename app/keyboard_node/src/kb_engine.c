@@ -502,33 +502,22 @@ void engine_setup(void)
 			eng_cells[base + pos] = b;
 		}
 	}
-#else
-	/* No DT layers: each key types its own label so the board always types
-	 * (§24). Bench / headless lands here too. */
-	for (size_t i = 0; i < KB_NUM_POSITIONS; i++) {
+	/* Extra-input nodes sit past the layers' actions: on the base layer each
+	 * types its own label until the config binds it. */
+	for (size_t i = KB_DT_POSITIONS; i < KB_NUM_POSITIONS; i++) {
 		int16_t hid = input_to_hid_code(keymap[i].input_code);
 
 		eng_cells[i].type = REMAPPR_BH_KEY;
 		eng_cells[i].tap = (hid > 0) ? (uint8_t)hid : 0U;
 	}
-#endif
-#if defined(BENCH_INPUTS) && defined(CONFIG_REMAPPR_RGB_LED)
-	/* Rebind the synthetic encoder positions to RGB brightness so an EC11/EC25
-	 * turn exercises the §44.3 lighting sink end-to-end on real hardware. */
-	{
-		int cw = code_to_position(BENCH_ENC_CW_CODE);
-		int ccw = code_to_position(BENCH_ENC_CCW_CODE);
+#else
+	/* No DT layers: each key types its own label so the board always types
+	 * (§24). Headless boards land here too. */
+	for (size_t i = 0; i < KB_NUM_POSITIONS; i++) {
+		int16_t hid = input_to_hid_code(keymap[i].input_code);
 
-		if (cw >= 0) {
-			eng_cells[cw].type = REMAPPR_BH_LIGHTING;
-			eng_cells[cw].tap = REMAPPR_LIGHT_BRI_UP;
-			eng_cells[cw].hold = REMAPPR_LIGHT_UNDERGLOW;
-		}
-		if (ccw >= 0) {
-			eng_cells[ccw].type = REMAPPR_BH_LIGHTING;
-			eng_cells[ccw].tap = REMAPPR_LIGHT_BRI_DOWN;
-			eng_cells[ccw].hold = REMAPPR_LIGHT_UNDERGLOW;
-		}
+		eng_cells[i].type = REMAPPR_BH_KEY;
+		eng_cells[i].tap = (hid > 0) ? (uint8_t)hid : 0U;
 	}
 #endif
 	eng_keymap.cells = eng_cells;

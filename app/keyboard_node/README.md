@@ -57,7 +57,6 @@ Extra config files in this directory:
 - `radio_local.conf` — in-process 2.4 GHz radio (ESB) with the config store and
   control plane, so the node answers relayed reads.
 - `election.conf` — node-bus main election (opt-in).
-- `dk_buttons.overlay` — a development kit's buttons as a test keymap.
 
 ## Configure and control
 
@@ -67,12 +66,13 @@ Push a config with the Remappr app, or with
 GATT service with `remappr-ble`, or relayed through the dongle with a radio
 build. A board that enables none of these has no control interface.
 
-## Bench-only files
+## Bench fixtures
 
-`bench/` holds overlays and config fragments for bench bring-up (tier tests,
-RGB/WS2812, ADC fader, system-control and unicode shells, an onboard button).
-`src/kb_bench.c` stays inert unless a bench overlay enables it. None of these
-are used by a product build.
+The image has no bench-only code. Bench rigs are described with the same
+devicetree nodes a product board uses (`remappr,extra-input` keys,
+`remappr,slider` sliders, `remappr,status-led` LEDs), and their overlays and
+config fragments live in
+[`tests/hil/keyboard_node`](../../tests/hil/keyboard_node).
 
 ## Status
 

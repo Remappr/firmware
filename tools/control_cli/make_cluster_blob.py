@@ -216,10 +216,11 @@ def build_key_behaviors(usages: list):
 
 def build_coordinator(master_bench_b1: bool, follower_id: int,
                       follower_key: int, config_ver: int) -> bytes:
-    """Whole-cluster keymap: master matrix (0..13), optional master bench block
-    (14..21, B1 at 19), then the follower key at position_base = master_positions.
+    """Whole-cluster keymap: master matrix (0..13), the optional master USER
+    button (14, the remappr-onboard-btn snippet's extra-input node), then the
+    follower key at position_base = master_positions.
     """
-    master_positions = 22 if master_bench_b1 else 14   # +8 BENCH_INPUTS block
+    master_positions = 15 if master_bench_b1 else 14   # +1 onboard-button position
     follower_base = master_positions
     num_positions = follower_base + 1                   # 1x1 follower
 
@@ -228,7 +229,7 @@ def build_coordinator(master_bench_b1: bool, follower_id: int,
     for p, label in enumerate(BENCH14_LABELS):
         pos_usage[p] = HID[label]
     if master_bench_b1:
-        pos_usage[14 + 5] = HID["0"]                    # bench SPACE index -> B1
+        pos_usage[14] = HID["0"]                        # onboard USER button (B1)
     pos_usage[follower_base] = follower_key             # cross-node key
 
     used = [u for u in pos_usage if u]
@@ -256,18 +257,18 @@ def build_coordinator(master_bench_b1: bool, follower_id: int,
 def build_layer_combo(follower_id: int, config_ver: int) -> bytes:
     """Cross-node LAYER + COMBO proof (only the two B1 buttons).
 
-    Layout (master B1 present -> 22 master positions, follower at 22):
-      * follower B1 (pos 22) = MO(layer 1): held, it raises layer 1 on the
+    Layout (master B1 present -> 15 master positions, follower at 15):
+      * follower B1 (pos 15) = MO(layer 1): held, it raises layer 1 on the
         coordinator's engine -> the coordinator's own keys resolve on layer 1.
-      * coord B1 (pos 19) = '0' on L0, '5' on L1 -> hold follower B1 + press
+      * coord B1 (pos 14) = '0' on L0, '5' on L1 -> hold follower B1 + press
         coord B1 types '5' (CROSS-NODE LAYER: the follower shifts the coord map).
-      * combo {follower B1 (22), coord matrix key 0 ('1')} -> 'x'. A combo needs
+      * combo {follower B1 (15), coord matrix key 0 ('1')} -> 'x'. A combo needs
         >=2 keys and the follower has one button, so the chord spans both nodes
         (CROSS-NODE COMBO). Matched on raw positions before layers, so ANY_LAYER.
     """
-    master_positions = 22                      # 14 matrix + 8 bench, B1 at 19
-    follower_base = master_positions           # 22
-    num_positions = follower_base + 1          # 23
+    master_positions = 15                      # 14 matrix + onboard B1 at 14
+    follower_base = master_positions           # 15
+    num_positions = follower_base + 1          # 16
     num_layers = 2
 
     records = [(BH_TRANS, 0, 0, 0, 0, 0, 0, 0)]
@@ -288,11 +289,11 @@ def build_layer_combo(follower_id: int, config_ver: int) -> bytes:
     layer0 = [0] * num_positions               # 0 = BH_TRANS
     for p, label in enumerate(BENCH14_LABELS):
         layer0[p] = idx[HID[label]]
-    layer0[19] = idx[HID["0"]]                 # coord B1 -> '0'
-    layer0[22] = mo_idx                        # follower B1 -> MO(L1)
+    layer0[14] = idx[HID["0"]]                 # coord B1 -> '0'
+    layer0[15] = mo_idx                        # follower B1 -> MO(L1)
 
     layer1 = [0] * num_positions               # all TRANS (fall through)...
-    layer1[19] = idx[HID["5"]]                 # ...except coord B1 -> '5'
+    layer1[14] = idx[HID["5"]]                 # ...except coord B1 -> '5'
 
     b = BlobBuilder()
     b.layer(num_layers=num_layers, num_positions=num_positions)
@@ -316,7 +317,7 @@ def build_hotplug(follower_key: int, config_ver: int,
     """§N4c self-describing join: whole-cluster keymap with free headroom and
     NO TBL_CLUSTER. The coordinator activates the map EMPTY (kb_apply_cluster)
     and places a joining follower from its HELLO geometry, first-fit above the
-    coordinator's own 22 positions — so every headroom position (22..N-1) binds
+    coordinator's own 15 positions — so every headroom position (15..N-1) binds
     the same key: wherever the follower lands, its B1 types it.
 
     With `encoders`, also carry a §4a TBL_ENCODER covering the whole cluster
@@ -324,13 +325,13 @@ def build_hotplug(follower_key: int, config_ver: int,
     devicetree), so a follower's is placed from index 0 up — bind a span of
     indices so a detent types regardless of where it lands. CW -> '4',
     CCW -> '5', any layer."""
-    master_positions = 22                      # 14 matrix + 8 bench, B1 at 19
+    master_positions = 15                      # 14 matrix + onboard B1 at 14
     assert num_positions > master_positions
 
     pos_usage = [0] * num_positions
     for p, label in enumerate(BENCH14_LABELS):
         pos_usage[p] = HID[label]
-    pos_usage[19] = HID["0"]                   # coord B1
+    pos_usage[14] = HID["0"]                   # coord B1
     for p in range(master_positions, num_positions):
         pos_usage[p] = follower_key            # anywhere a follower is placed
 
@@ -392,7 +393,7 @@ def main() -> None:
     ap.add_argument("--out-follower", default=None,
                     help="also emit a follower mode-A blob at this path")
     ap.add_argument("--master-b1", action="store_true",
-                    help="master carries the onboard B1 bench block (positions 14..21)")
+                    help="master carries the onboard B1 button (position 14, remappr-onboard-btn)")
     ap.add_argument("--follower-id", type=int, default=1,
                     help="follower CONFIG_REMAPPR_NODE_BUS_NODE_ID (default 1)")
     ap.add_argument("--follower-key", default="9",
@@ -425,7 +426,7 @@ def main() -> None:
     info = verify(coord)
     with open(args.out_coord, "wb") as f:
         f.write(coord)
-    fbase = 22 if (args.master_b1 or args.mode != "single") else 14
+    fbase = 15 if (args.master_b1 or args.mode != "single") else 14
     print(f"coordinator blob: {args.out_coord}  ({len(coord)} B)  mode={args.mode}")
     print(f"  tables: {sorted(info['tables'])}  config_ver={info['config_ver']}")
     if args.mode == "hotplug":

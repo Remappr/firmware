@@ -129,6 +129,7 @@ rsource "subsys/remappr/ui/haptic/Kconfig"
 rsource "subsys/remappr/ui/input/Kconfig"
 rsource "subsys/remappr/ui/oled/Kconfig"
 rsource "subsys/remappr/ui/status_led/Kconfig"
+rsource "subsys/remappr/ui/slider/Kconfig"
 rsource "subsys/remappr/ota/Kconfig"
 
 endif # REMAPPR

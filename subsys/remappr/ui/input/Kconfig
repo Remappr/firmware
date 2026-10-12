@@ -37,29 +37,6 @@ config REMAPPR_UI_INPUT_SVC_RELEASE_WAIT_MS
 	  key or button on the host. 0 restores drop-on-full for releases too.
 	  Never waits when the event is reported from an ISR.
 
-config REMAPPR_UI_INPUT_SVC_ADC
-	bool "ADC slider poller"
-	select ADC
-	help
-	  Compile the optional ADC slider poll: remappr_ui_input_adc_poll(), a
-	  caller-driven read of the board's `zephyr,user` io-channel through the
-	  pure remappr_ui_slider_update() that hands each published 0..255 value
-	  to a sink. The app calls it from its own engine thread at the desired
-	  cadence (no work item). Inert unless the board defines a `zephyr,user`
-	  io-channel (bench fader overlay).
-
-if REMAPPR_UI_INPUT_SVC_ADC
-
-config REMAPPR_UI_INPUT_SVC_ADC_DEADBAND
-	int "ADC slider deadband (0..255)"
-	default 4
-	range 0 255
-	help
-	  Minimum 0..255 change before a new slider value is published, so a
-	  jittery wiper does not spam the sink.
-
-endif # REMAPPR_UI_INPUT_SVC_ADC
-
 module = REMAPPR_UI_INPUT_SVC
 module-str = Remappr UI input service
 source "subsys/logging/Kconfig.template.log_config"

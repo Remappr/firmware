@@ -2,7 +2,7 @@
  * Bench fixture for the §5 &syscontrol report over BLE HOGP (PR #128).
  *
  * The DK has no key matrix, so — like the U575 bench node — the onboard Button 1
- * (P0.11) is the one pressable input: a polling `bench_keys` gpio-keys node
+ * (P0.11) is the one pressable input: a polling gpio-keys node
  * emits INPUT_KEY_SPACE, which the keymap's `extra-input-codes` maps to
  * off-matrix position 0, bound here to `&syscontrol RSC_WAKE`.
  *
@@ -23,7 +23,7 @@
 #include <remappr/behavior-tokens.dtsi>
 
 / {
-	bench_keys: bench_keys {
+	onboard_keys: onboard_keys {
 		compatible = "gpio-keys";
 		polling-mode;
 		debounce-interval-ms = <50>;
