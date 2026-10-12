@@ -29,6 +29,7 @@ struct mock_rec {
 	uint8_t bitmap[REMAPPR_KBD_BITMAP_BYTES];
 	int submit_count;
 	int submit_ret;    /* value submit() returns (0 = delivered); default 0 */
+	uint8_t sent_bitmap[REMAPPR_KBD_BITMAP_BYTES]; /* last bitmap the host took */
 	int last_consumer; /* -1 = never called */
 	int last_sysctrl;  /* -1 = never called */
 	int mouse_submits; /* count of mouse() calls */
@@ -57,6 +58,10 @@ static struct mock_rec rec[3];
 	static int mock##i##_submit(void)                                      \
 	{                                                                      \
 		rec[i].submit_count++;                                         \
+		if (rec[i].submit_ret == 0) {                                  \
+			memcpy(rec[i].sent_bitmap, rec[i].bitmap,              \
+			       sizeof(rec[i].sent_bitmap));                    \
+		}                                                              \
 		return rec[i].submit_ret;                                      \
 	}                                                                      \
 	/* consumer/sysctrl are optional ops — a sink may leave them NULL, so the \
@@ -570,7 +575,10 @@ ZTEST(host_link, test_replay_backoff_doubles)
 
 	register_all();
 	rec[0].ready = true;
-	rec[0].submit_ret = -ENOMEM; /* ready, but every submit fails */
+	/* Ready, but every submit fails. -EIO, not the link-health stall signal
+	 * (-EAGAIN/-ENOMEM): a stalled link's cooldown re-probe would pace the
+	 * retries instead, and this case is about the replay backoff alone. */
+	rec[0].submit_ret = -EIO;
 	remappr_kbd_set_key(&s, 0x04, true);
 
 	(void)remappr_host_link_submit(&s);
@@ -712,5 +720,98 @@ ZTEST(host_link, test_health_success_clears_stall)
 	k_msleep(CONFIG_REMAPPR_HOST_LINK_STALL_MS + 20);
 	(void)remappr_host_link_submit(&s);
 	zassert_equal_ptr(remappr_host_link_active(), &sink_usb, "stall not cleared on success");
+}
+
+/* The release stalls on USB and rides the dongle instead. The dongle host took
+ * it, so nothing is stale there — but the USB host still shows the key held.
+ * Once USB cools down, the owed release is due on its own (no new key event)
+ * and is delivered to USB, which wins the link back. */
+ZTEST(host_link, test_health_fallthrough_release_owed)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = rec[1].ready = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_true(bit_set(rec[0].sent_bitmap, 0x04));
+
+	rec[0].submit_ret = -EAGAIN; /* the USB host stops draining on the release */
+	remappr_kbd_set_key(&s, 0x04, false);
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
+	zassert_true(bit_set(rec[0].sent_bitmap, 0x04), "USB host still shows the key");
+	zassert_false(remappr_host_link_replay_due(), "nothing due while USB cools down");
+
+	rec[0].submit_ret = 0; /* the USB host drains again */
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_STALL_MS + 20);
+	zassert_true(remappr_host_link_replay_due(), "USB is owed the release");
+
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_false(bit_set(rec[0].sent_bitmap, 0x04), "owed release not delivered");
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb, "recovered USB not won back");
+	zassert_false(remappr_host_link_replay_due(), "the debt must be cleared");
+}
+
+/* A cooled link that still cannot deliver keeps the debt and is cooled again,
+ * without bouncing the fallback link through a release-all on the way. */
+ZTEST(host_link, test_health_owed_reprobe_fails_keeps_fallback)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = rec[1].ready = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+	zassert_ok(remappr_host_link_submit(&s));
+
+	rec[0].submit_ret = -EAGAIN; /* USB dead from here on */
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
+
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_STALL_MS + 20);
+	zassert_true(remappr_host_link_replay_due());
+
+	int usb_before = rec[0].submit_count;
+	int dongle_before = rec[1].submit_count;
+
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal(rec[0].submit_count, usb_before + 1, "one re-probe of USB");
+	zassert_equal(rec[1].submit_count, dongle_before + 1,
+		      "the dongle must only get the state, not a release first");
+	zassert_true(bit_set(rec[1].sent_bitmap, 0x04), "held key dropped on the dongle");
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
+	zassert_false(remappr_host_link_replay_due(), "USB cooling again");
+
+	rec[0].submit_ret = 0;
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_STALL_MS + 20);
+	zassert_true(remappr_host_link_replay_due(), "the debt survives a failed re-probe");
+}
+
+/* A held mouse button and media key skipped on the stalled link are released
+ * there too, once its keyboard re-probe proves the host drains again. */
+ZTEST(host_link, test_health_owed_mouse_and_media_release)
+{
+	struct remappr_kbd_state s = {0};
+	struct remappr_radio_mouse m = {.buttons = 0x01};
+
+	register_all();
+	rec[0].ready = rec[1].ready = true;
+	zassert_ok(remappr_host_link_submit(&s));
+	remappr_host_link_mouse(&m);
+	remappr_host_link_consumer(0xE9);
+	zassert_equal(rec[0].last_mouse_buttons, 0x01);
+
+	rec[0].submit_ret = -EAGAIN;
+	remappr_kbd_set_key(&s, 0x04, true);
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio);
+	zassert_equal(rec[0].last_mouse_buttons, 0x01, "no pointer submit to a cooling link");
+	zassert_equal(rec[0].last_consumer, 0xE9, "no media submit to a cooling link");
+
+	rec[0].submit_ret = 0;
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_STALL_MS + 20);
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal(rec[0].last_mouse_buttons, 0x00, "mouse button left held on USB");
+	zassert_equal(rec[0].last_consumer, 0, "media key left held on USB");
 }
 #endif /* CONFIG_REMAPPR_HOST_LINK_HEALTH */
