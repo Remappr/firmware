@@ -1,0 +1,133 @@
+/*
+ * Remappr device config service (see remappr/device_config.h): the flash config
+ * store, gated on the image's personality, plus a control core whose COMMIT
+ * applies the new config through the image's apply().
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+
+#include <zephyr/logging/log.h>
+
+#include <remappr/byte_order.h>
+#include <remappr/config_blob.h>
+#include <remappr/config_store.h>
+#include <remappr/device_config.h>
+
+LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
+
+/* The store reads a whole blob into this buffer, so it caps the config size and
+ * is what GET_LIMITS reports as max_config_bytes. */
+static uint8_t scratch[CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES] __aligned(4);
+static struct remappr_config_store store;
+static struct remappr_control control;
+static const struct remappr_device_config_desc *desc;
+
+static void apply_defaults(void)
+{
+	(void)desc->apply(NULL, 0);
+}
+
+/* Store gate: keep only a config that declares this image's personality and
+ * whose tables the image can apply. */
+static int accept_for_this_device(void *user, const uint8_t *blob, size_t len)
+{
+	ARG_UNUSED(user);
+
+	int rc = remappr_config_check_personality(blob, len, desc->personality);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Config v%u refused: not for this device (%d)",
+			rd_u32(&blob[8]), rc);
+		return rc;
+	}
+	rc = (desc->check != NULL) ? desc->check(blob, len) : 0;
+	if (rc != 0) {
+		LOG_WRN("Config v%u refused: bad table (%d)", rd_u32(&blob[8]), rc);
+	}
+	return rc;
+}
+
+/* COMMIT hook: the store already holds the new config as active, and the gate
+ * passed it. If applying still fails, run on the defaults — what the next boot
+ * would do with this config — rather than on a mix of old and new. */
+static int activate(void *user, const uint8_t *blob, size_t len)
+{
+	ARG_UNUSED(user);
+
+	int rc = desc->apply(blob, len);
+
+	if (rc != 0) {
+		LOG_WRN("Config v%u not applied (%d); using defaults",
+			rd_u32(&blob[8]), rc);
+		apply_defaults();
+		return rc;
+	}
+	LOG_INF("Config v%u applied", rd_u32(&blob[8]));
+	return 0;
+}
+
+int remappr_device_config_init(const struct remappr_device_config_desc *d)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	desc = d;
+	int rc = remappr_config_store_init_ex(&store,
+					      remappr_config_store_flash_backend(),
+					      scratch, sizeof(scratch),
+					      accept_for_this_device, NULL);
+
+	remappr_control_init(&control, &d->info, &store, activate, NULL);
+
+	if (rc == REMAPPR_STORE_ERR_NO_ACTIVE) {
+		LOG_INF("No stored config; using defaults");
+		apply_defaults();
+		return 0;
+	}
+	if (rc != REMAPPR_STORE_OK ||
+	    remappr_config_store_active(&store, &buf, &len) != REMAPPR_STORE_OK) {
+		LOG_ERR("Config store unreadable (%d); using defaults", rc);
+		apply_defaults();
+		return -EIO;
+	}
+	if (d->apply(buf, len) != 0) {
+		LOG_WRN("Stored config v%u not applied; using defaults",
+			rd_u32(&buf[8]));
+		apply_defaults();
+		return 0;
+	}
+	LOG_INF("Stored config v%u applied", rd_u32(&buf[8]));
+	return 0;
+}
+
+size_t remappr_device_config_dispatch(const uint8_t *req, size_t len,
+				      uint8_t *resp, size_t resp_cap)
+{
+	if (desc == NULL) {
+		return 0; /* not initialized: the caller answers ERR_CMD itself */
+	}
+	return remappr_control_dispatch_universal(&control, req, len, resp,
+						  resp_cap);
+}
+
+bool remappr_device_config_active(uint32_t *version_out)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	if (!remappr_config_store_has_active(&store) ||
+	    remappr_config_store_active(&store, &buf, &len) != REMAPPR_STORE_OK) {
+		return false;
+	}
+	if (version_out != NULL) {
+		*version_out = rd_u32(&buf[8]);
+	}
+	return true;
+}
+
+size_t remappr_device_config_capacity(void)
+{
+	return sizeof(scratch);
+}

@@ -34,14 +34,14 @@ and shield devicetree supply them.
 | --- | --- | --- | --- | --- |
 | Keyboard node — standalone, or the coordinator / follower of a cluster | [`app/keyboard_node`](app/keyboard_node) | Key inputs (matrix, direct pins, encoders); a USB device controller; optionally a 2.4 GHz radio (on-chip or a coprocessor over SPI), BLE, UARTs for the node bus, LEDs | Yes: the full blob | Proven on hardware |
 | Mouse | [`app/mouse`](app/mouse) | A pointer sensor or input device; USB; optionally a 2.4 GHz radio | No | Builds; not yet proven on hardware |
-| 2.4 GHz USB dongle | [`app/dongle`](app/dongle) | A 2.4 GHz radio and a USB device controller | No | Proven on hardware |
+| 2.4 GHz USB dongle | [`app/dongle`](app/dongle) | A 2.4 GHz radio and a USB device controller | Yes: its own settings (pairing window, failsafe, NKRO, …) | Proven on hardware |
 | Radio coprocessor — the radio half of a split device | [`app/radio_coprocessor`](app/radio_coprocessor) | A 2.4 GHz radio and an SPI slave | No (follows its main MCU) | Proven on hardware |
 | Cluster simulator — a test harness, not a product | [`app/cluster_node`](app/cluster_node) | — | — | `native_sim` |
 
 Known gaps against the vision (tracked in [docs/README.md](docs/README.md#known-gaps)):
 
-- Only `keyboard_node` reads the config blob. The mouse, dongle and coprocessor
-  are configured at build time.
+- The mouse and the radio coprocessor do not read a config blob yet; they are
+  configured at build time ([plan](docs/device-config-plan.md)).
 - Some identity and timing values are still build-time settings: the node-bus
   node ID, USB VID/PID and strings, the BLE name, and the 2.4 GHz timing
   constants.

@@ -13,6 +13,12 @@ void remappr_failsafe_init(struct remappr_failsafe *f, uint32_t timeout_us,
 			   uint32_t roster_live_us)
 {
 	memset(f, 0, sizeof(*f));
+	remappr_failsafe_set_timeouts(f, timeout_us, roster_live_us);
+}
+
+void remappr_failsafe_set_timeouts(struct remappr_failsafe *f,
+				   uint32_t timeout_us, uint32_t roster_live_us)
+{
 	f->timeout_us = (timeout_us != 0U) ? timeout_us
 					   : REMAPPR_RADIO_FAILSAFE_US_DEFAULT;
 	f->roster_live_us = (roster_live_us != 0U)

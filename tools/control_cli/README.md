@@ -39,6 +39,16 @@ python3 control_cli.py get-layout --short-id 0x0007   # relayed via the dongle
 python3 control_cli.py --pid 0x0001 info
 ```
 
+`push` sends the config verbs as plain frames to a node and as universal
+(0xE2) frames to a device that only takes those, such as the dongle. To build a
+dongle config without the app:
+
+```sh
+python3 make_dongle_blob.py dongle.rmbc --version 2 --nkro on \
+	--pair-window-ms 60000 --failsafe-ms 150 --roster-live-ms 2500
+python3 control_cli.py --pid 0x0002 push dongle.rmbc
+```
+
 `get-layout` fetches the per-key physical layout (input code + centre x/y in
 key-units + rotation) so a host can render the board:
 
