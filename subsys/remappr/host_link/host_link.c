@@ -51,6 +51,16 @@ static void (*link_observer)(const struct remappr_hid_sink *active);
  * never collide with a sink's -errno. The public submit maps it to 0. */
 #define HOST_LINK_DROPPED 1
 
+/* Report kinds a link switch releases on the outgoing sink — and, under link
+ * health, the ones a cooling sink still owes its host (sink_owed[]). */
+#define HOST_LINK_REL_KBD      BIT(0)
+#define HOST_LINK_REL_MOUSE    BIT(1)
+#define HOST_LINK_REL_CONSUMER BIT(2)
+#define HOST_LINK_REL_SYSCTRL  BIT(3)
+
+static const struct remappr_kbd_state kbd_released;     /* every key up */
+static const struct remappr_radio_mouse mouse_released; /* no button, no motion */
+
 #if CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0
 /* Ceiling for the doubling replay backoff: a link that keeps refusing is
  * re-tried (and logs) about once a second, not every run-loop tick. */
@@ -113,6 +123,14 @@ static inline void host_link_track(const struct remappr_kbd_state *state, int er
  * healthy, so a wrapped-to-0 deadline is bumped to 1). */
 static uint32_t sink_stall_until[HOST_LINK_MAX_SINKS];
 
+/* Releases a cooling sink skipped when the arbiter fell away from it
+ * (HOST_LINK_REL_* bits, parallel to sinks[]). Its host still shows what it last
+ * took — a held key auto-repeating there — and a link that is no longer picked
+ * is never driven again, so the debt is paid by host_link_flush_owed() once the
+ * cooldown elapses. Only a sink the keyboard path stalled can owe, so it always
+ * carries the keyboard triplet. */
+static uint8_t sink_owed[HOST_LINK_MAX_SINKS];
+
 static bool host_link_stalled(uint8_t i, uint32_t now)
 {
 	return sink_stall_until[i] != 0U &&
@@ -144,14 +162,34 @@ static void host_link_clear_stall(const struct remappr_hid_sink *link)
 	}
 }
 
-/* True while @p link is cooling down after failing to deliver. */
-static bool host_link_sink_stalled(const struct remappr_hid_sink *link)
+/* While @p link is cooling down after failing to deliver, record the release
+ * kinds in @p kinds as owed to its host and return true; else return false. */
+static bool host_link_owe_if_stalled(const struct remappr_hid_sink *link, uint8_t kinds)
 {
 	uint32_t now = k_uptime_get_32();
 
 	for (uint8_t i = 0; i < sink_count; i++) {
-		if (sinks[i] == link) {
-			return host_link_stalled(i, now);
+		if (sinks[i] != link) {
+			continue;
+		}
+		if (!host_link_stalled(i, now)) {
+			return false;
+		}
+		sink_owed[i] |= kinds;
+		return true;
+	}
+	return false;
+}
+
+/* True when some sink owes its host a release and can be tried again: cooled
+ * down and ready. Cheap while nothing is owed (no sink op is called). */
+static bool host_link_owed_due(void)
+{
+	uint32_t now = k_uptime_get_32();
+
+	for (uint8_t i = 0; i < sink_count; i++) {
+		if (sink_owed[i] != 0U && !host_link_stalled(i, now) && sinks[i]->ready()) {
+			return true;
 		}
 	}
 	return false;
@@ -245,18 +283,31 @@ static void host_link_load(const struct remappr_hid_sink *link,
 	}
 }
 
-/* True when a release on @p s should clear its pending state but skip the
+/* True when a release on @p s should clear its pending state but defer the
  * submit: under link health, a sink cooling down for not delivering would only
  * fail the release too — after another full submit timeout on this thread, or,
- * for a blocking pointer submit, never. It gets the full state when re-probed. */
-static bool host_link_skip_release_submit(const struct remappr_hid_sink *s)
+ * for a blocking pointer submit, never. The release kinds in @p kinds are owed
+ * instead and paid once the cooldown elapses (host_link_flush_owed). */
+static bool host_link_defer_release(const struct remappr_hid_sink *s, uint8_t kinds)
 {
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
-	return host_link_sink_stalled(s);
+	return host_link_owe_if_stalled(s, kinds);
 #else
 	ARG_UNUSED(s);
+	ARG_UNUSED(kinds);
 	return false;
 #endif
+}
+
+/* Send the media / system-control releases in @p kinds on @p s. */
+static void host_link_send_aux_release(const struct remappr_hid_sink *s, uint8_t kinds)
+{
+	if ((kinds & HOST_LINK_REL_CONSUMER) != 0U) {
+		(void)s->consumer(0);
+	}
+	if ((kinds & HOST_LINK_REL_SYSCTRL) != 0U) {
+		(void)s->sysctrl(0);
+	}
 }
 
 /* Release every key on the sink we are leaving so a switch cannot strand a held
@@ -264,13 +315,11 @@ static bool host_link_skip_release_submit(const struct remappr_hid_sink *s)
  * at link-up is scrubbed too). */
 static void host_link_release(const struct remappr_hid_sink *s)
 {
-	static const struct remappr_kbd_state released; /* every key up */
-
 	if (s == NULL || s->set_key == NULL || s->submit == NULL) {
 		return; /* nothing, or a pointer-only sink with no keyboard state */
 	}
-	host_link_load(s, &released);
-	if (!host_link_skip_release_submit(s)) {
+	host_link_load(s, &kbd_released);
+	if (!host_link_defer_release(s, HOST_LINK_REL_KBD)) {
 		(void)s->submit();
 	}
 }
@@ -281,16 +330,19 @@ static void host_link_release(const struct remappr_hid_sink *s)
  * lives there. */
 static void host_link_release_aux(const struct remappr_hid_sink *keep)
 {
+	uint8_t kinds = 0U;
+
 	if (aux_link == NULL || aux_link == keep) {
 		return;
 	}
-	if (!host_link_skip_release_submit(aux_link)) {
-		if (held_consumer != 0U && aux_link->consumer != NULL) {
-			(void)aux_link->consumer(0);
-		}
-		if (held_sysctrl != 0U && aux_link->sysctrl != NULL) {
-			(void)aux_link->sysctrl(0);
-		}
+	if (held_consumer != 0U && aux_link->consumer != NULL) {
+		kinds |= HOST_LINK_REL_CONSUMER;
+	}
+	if (held_sysctrl != 0U && aux_link->sysctrl != NULL) {
+		kinds |= HOST_LINK_REL_SYSCTRL;
+	}
+	if (kinds != 0U && !host_link_defer_release(aux_link, kinds)) {
+		host_link_send_aux_release(aux_link, kinds);
 	}
 	held_consumer = 0U;
 	held_sysctrl = 0U;
@@ -302,13 +354,49 @@ static void host_link_release_aux(const struct remappr_hid_sink *keep)
  * keyboard-only sink (mouse == NULL). */
 static void host_link_release_mouse(const struct remappr_hid_sink *s)
 {
-	static const struct remappr_radio_mouse released = {0};
-
-	if (s == NULL || s->mouse == NULL || host_link_skip_release_submit(s)) {
+	if (s == NULL || s->mouse == NULL || host_link_defer_release(s, HOST_LINK_REL_MOUSE)) {
 		return;
 	}
-	(void)s->mouse(&released);
+	(void)s->mouse(&mouse_released);
 }
+
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+/* Pay the releases each cooled-down, ready sink still owes its host. The
+ * keyboard release doubles as the re-probe: a failure re-arms the cooldown and
+ * keeps the debt; only a delivered one (proof the host drains again) clears the
+ * stall and lets the pointer / media releases follow — a blocking pointer
+ * submit into a host that is not draining would never return. Runs before the
+ * drive, so a recovered higher-priority link is won back on the same submit. */
+static void host_link_flush_owed(void)
+{
+	uint32_t now = k_uptime_get_32();
+
+	for (uint8_t i = 0; i < sink_count; i++) {
+		const struct remappr_hid_sink *s = sinks[i];
+		uint8_t owed = sink_owed[i];
+
+		if (owed == 0U || host_link_stalled(i, now) || !s->ready()) {
+			continue;
+		}
+		host_link_load(s, &kbd_released);
+		if (s->submit() != 0) {
+			host_link_mark_stalled(s, now);
+			continue;
+		}
+		sink_stall_until[i] = 0U;
+		sink_owed[i] = 0U;
+		LOG_INF("Host link %s: owed release delivered", s->name);
+		if ((owed & HOST_LINK_REL_MOUSE) != 0U) {
+			(void)s->mouse(&mouse_released);
+		}
+		host_link_send_aux_release(s, owed);
+	}
+}
+#else
+static inline void host_link_flush_owed(void)
+{
+}
+#endif /* CONFIG_REMAPPR_HOST_LINK_HEALTH */
 
 /* Switch the active link, releasing every report kind on the outgoing sink
  * first — keyboard keys, a held pointer button, and a held media/system key —
@@ -394,14 +482,21 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 
 int remappr_host_link_submit(const struct remappr_kbd_state *state)
 {
-	int err = host_link_drive(state);
+	int err;
 
+	host_link_flush_owed();
+	err = host_link_drive(state);
 	host_link_track(state, err);
 	return (err == HOST_LINK_DROPPED) ? 0 : err; /* a drop is not an error */
 }
 
 bool remappr_host_link_replay_due(void)
 {
+#if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
+	if (host_link_owed_due()) {
+		return true; /* the re-submit pays a cooled link's owed release */
+	}
+#endif
 #if CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0
 	return replay_stale && (int32_t)(k_uptime_get_32() - replay_due_ms) >= 0;
 #else
@@ -471,6 +566,7 @@ void remappr_host_link_reset_for_test(void)
 		sinks[i] = NULL;
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 		sink_stall_until[i] = 0U;
+		sink_owed[i] = 0U;
 #endif
 	}
 	sink_count = 0;

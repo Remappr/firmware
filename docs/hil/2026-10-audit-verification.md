@@ -198,6 +198,24 @@ Input was injected over the shell and read back from hidraw.
   the coordinator it passed the 12-minute soak, the bursts and the stalls
   above, with `rx_drops` at 0.
 
+### Third pass (2026-10-12)
+
+- New bug: with `REMAPPR_HOST_LINK_HEALTH`, a release that stalls on USB
+  falls through to the dongle, but the stalled link's own release was
+  skipped, so the USB host kept the key held (auto-repeating) until the next
+  key event. A held media key and mouse button stuck the same way. Fixed in
+  `host_link.c`: the skipped releases are recorded per link and delivered once
+  its cooldown elapses, with no new key event needed. The keyboard release
+  goes first and doubles as the re-probe; the pointer and media releases
+  follow only if it was delivered.
+- Bench: U5A5 coordinator with `HOST_LINK_HEALTH`, USB and dongle both up.
+  Keys held on USB, then the NKRO and boot HID credits zeroed over SWD, so the
+  next USB submit times out. Old arbiter: F19, consumer 0x0007 and MB5 stayed
+  held on the USB host after the credits came back (2 of 2 runs). Fixed
+  arbiter: all three released on USB within 1 s of the credits coming back
+  (7 of 7 runs). A key held on the dongle through four failed USB re-probes
+  saw no release or re-press. Script: `bench-tools/oct2026/hl_owed.py`.
+
 ### Not exercisable on today's bench
 
 - Battery ADC path (no board declares a battery ADC).
@@ -208,7 +226,6 @@ Input was injected over the shell and read back from hidraw.
 
 | Area | Item | Why deferred |
 | --- | --- | --- |
-| host_link | When every link fails, the report is dropped and nothing re-sends it once a link recovers (a release can stick). | Needs a host_link retry hook; the engine's duplicate-report skip removed only an incidental retry. |
 | behavior | Due timers fire by category, not strictly in time order (a release and a tap-hold term due in the same tick). | Behavior-sensitive; needs its own tests. |
 | behavior | Decoded cells copy whole behaviors (~5.6 KB on keyboard_node could become a u16 index per cell). | Engine/keymap API change. |
 | behavior | `replay_captured` copies 512 B of stack per nesting level. | An in-place ring reorders nested replays; needs a different design. |

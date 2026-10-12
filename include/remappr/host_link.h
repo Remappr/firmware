@@ -65,7 +65,12 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state);
  * a host last accepted, and its CONFIG_REMAPPR_HOST_LINK_REPLAY_MS backoff has
  * elapsed. The caller then re-submits its CURRENT state (not a cached copy), so
  * a dropped release cannot leave a key held on the host. Cheap; meant to be
- * polled every run-loop tick. Always false when the replay is disabled (0).
+ * polled every run-loop tick. With the replay disabled (0) it is false, except:
+ *
+ * Under CONFIG_REMAPPR_HOST_LINK_HEALTH it is also true when a link the arbiter
+ * fell away from while it was cooling down still owes its host a release (the
+ * key it last took stays held there) and that link has cooled down and is
+ * ready. The re-submit delivers the owed release first, then drives the state.
  */
 bool remappr_host_link_replay_due(void);
 
