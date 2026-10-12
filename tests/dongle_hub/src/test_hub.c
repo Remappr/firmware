@@ -1410,7 +1410,8 @@ ZTEST(dongle_hub, test_self_identification)
 	uint8_t buf[64];
 
 	/* GET_DEVICE_INFO: 16-byte record, proto_max 2, fw echoed, no config. */
-	int n = remappr_dongle_self_device_info(0, 1, 0, buf, sizeof(buf));
+	struct remappr_dongle_self self = {.fw_minor = 1};
+	int n = remappr_dongle_self_device_info(&self, buf, sizeof(buf));
 
 	zassert_equal(n, 16, "device-info is 16 bytes");
 	zassert_equal(buf[0] | (buf[1] << 8), 1, "proto_min 1");
@@ -1428,7 +1429,7 @@ ZTEST(dongle_hub, test_self_identification)
 	n = remappr_dongle_self_personality(buf, sizeof(buf));
 	zassert_equal(n, 4 + 2 * 3 + 4, "hdr + 2 ns records + hw_caps");
 	zassert_equal(buf[0], REMAPPR_ROLE_DONGLE, "role = DONGLE");
-	zassert_equal(buf[1], REMAPPR_PERSONALITY_UNKNOWN, "personality unset");
+	zassert_equal(buf[1], REMAPPR_PERSONALITY_DONGLE, "personality = DONGLE");
 	zassert_equal(buf[2], 2, "proto_major 2");
 	zassert_equal(buf[3], 2, "ns_count: COMMON + DONGLE");
 	zassert_equal(buf[4], 0x00, "first ns = COMMON");
@@ -1448,7 +1449,7 @@ ZTEST(dongle_hub, test_self_identification)
 	/* GET_LIMITS: transport figures; no config store. */
 	/* The app passes its inbound-queue depth (REMAPPR_CONTROL_MAX_OUTSTANDING,
 	 * 4): advertised verbatim, never more than the queue holds. */
-	n = remappr_dongle_self_limits(4U, buf, sizeof(buf));
+	n = remappr_dongle_self_limits(&self, 4U, buf, sizeof(buf));
 	zassert_equal(n, 16, "limits is 16 bytes");
 	zassert_equal(buf[0] | (buf[1] << 8), 48, "max_unsealed_chunk");
 	zassert_equal(buf[2] | (buf[3] << 8), 16, "max_sealed_chunk");
@@ -1461,15 +1462,32 @@ ZTEST(dongle_hub, test_self_identification)
 		      0, "dongle advertises no keyboard behavior features (§7.4)");
 
 	/* ... and capped at what the relay pending table can track. */
-	zassert_equal(remappr_dongle_self_limits(200U, buf, sizeof(buf)), 16);
+	zassert_equal(remappr_dongle_self_limits(&self, 200U, buf, sizeof(buf)), 16);
 	zassert_equal(buf[10], REMAPPR_HUB_PENDING_MAX, "capped at the pending table");
 
 	/* Short buffers are rejected (ENOSPC), never a partial record. */
-	zassert_true(remappr_dongle_self_device_info(0, 0, 0, buf, 15) < 0,
+	zassert_true(remappr_dongle_self_device_info(&self, buf, 15) < 0,
 		     "device-info needs 16");
 	zassert_true(remappr_dongle_self_personality(buf, 13) < 0,
 		     "personality needs 14");
-	zassert_true(remappr_dongle_self_limits(4U, buf, 15) < 0, "limits needs 16");
+	zassert_true(remappr_dongle_self_limits(&self, 4U, buf, 15) < 0,
+		     "limits needs 16");
+
+	/* With a config store: schema, active version and capacity are reported. */
+	self = (struct remappr_dongle_self){
+		.schema_version = 1,
+		.has_active = true,
+		.config_version = 0x01020304U,
+		.max_config_bytes = 1024,
+	};
+	zassert_equal(remappr_dongle_self_device_info(&self, buf, sizeof(buf)), 16);
+	zassert_equal(buf[4] | (buf[5] << 8), 1, "schema version");
+	zassert_equal(buf[11], 1, "active config");
+	zassert_equal((uint32_t)(buf[12] | (buf[13] << 8) | (buf[14] << 16) |
+				 ((uint32_t)buf[15] << 24)),
+		      0x01020304U, "config_version");
+	zassert_equal(remappr_dongle_self_limits(&self, 4U, buf, sizeof(buf)), 16);
+	zassert_equal(buf[8] | (buf[9] << 8), 1024, "max_config_bytes");
 }
 
 /* ==========================================================================

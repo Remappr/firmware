@@ -297,4 +297,69 @@ ZTEST(config_store, test_wipe_then_reuse)
 	zassert_equal(store.active_version, 1);
 }
 
+/* Content gate for the accept tests: refuse odd config_versions (header +8). */
+static int reject_odd(void *user, const uint8_t *blob, size_t len)
+{
+	ARG_UNUSED(user);
+	zassert_true(len >= REMAPPR_BLOB_HEADER_LEN);
+	return (blob[8] & 1U) ? -1 : 0;
+}
+
+ZTEST(config_store, test_accept_gate_refuses_commit)
+{
+	wipe();
+	(void)remappr_config_store_init_ex(&store, &be, scratch, SLOT_SZ,
+					   reject_odd, NULL);
+	zassert_equal(push(4), REMAPPR_STORE_OK);
+	int active = remappr_config_store_active_index(&store);
+
+	zassert_equal(push(5), REMAPPR_STORE_ERR_INVALID, "gate refuses the blob");
+	zassert_equal(store.active_version, 4, "refused blob never activates");
+	zassert_equal(remappr_config_store_active_index(&store), active);
+
+	const uint8_t *buf;
+	size_t len;
+
+	zassert_equal(remappr_config_store_active(&store, &buf, &len),
+		      REMAPPR_STORE_OK);
+	zassert_equal(buf[8], 4, "scratch still holds the active blob");
+}
+
+ZTEST(config_store, test_accept_gate_refuses_validate)
+{
+	struct bb b;
+
+	wipe();
+	(void)remappr_config_store_init_ex(&store, &be, scratch, SLOT_SZ,
+					   reject_odd, NULL);
+	build_blob(&b, 7);
+	zassert_equal(remappr_config_store_stage_begin(&store), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_stage_write(&store, b.buf, b.len),
+		      REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_validate_staged(&store),
+		      REMAPPR_STORE_ERR_INVALID);
+	zassert_equal(remappr_config_store_rollback(&store), REMAPPR_STORE_OK);
+	zassert_false(remappr_config_store_has_active(&store));
+}
+
+ZTEST(config_store, test_accept_gate_skips_slot_at_init)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(4), REMAPPR_STORE_OK);
+	zassert_equal(push(5), REMAPPR_STORE_OK); /* ungated: 5 is active */
+
+	zassert_equal(remappr_config_store_init_ex(&store, &be, scratch, SLOT_SZ,
+						   reject_odd, NULL),
+		      REMAPPR_STORE_OK);
+	zassert_equal(store.active_version, 4, "falls back to the accepted slot");
+
+	const uint8_t *buf;
+	size_t len;
+
+	zassert_equal(remappr_config_store_active(&store, &buf, &len),
+		      REMAPPR_STORE_OK);
+	zassert_equal(buf[8], 4);
+}
+
 ZTEST_SUITE(config_store, NULL, NULL, NULL, NULL, NULL);

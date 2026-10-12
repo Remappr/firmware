@@ -30,6 +30,10 @@
 #include <remappr/control.h>      /* RUCP UCH/status constants for the relay (§6/§10) */
 #include <remappr/control_frag.h> /* §9.2 FRAG: split an oversized reply into frames */
 #include <remappr/control_usb.h>  /* host control transport */
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+#include <remappr/config_blob.h>   /* REMAPPR_BLOB_READER_VERSION */
+#include <remappr/device_config.h> /* the dongle's own config store (TBL_DONGLE) */
+#endif
 
 LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
 
@@ -103,12 +107,60 @@ static void host_send_reply(uint8_t ns, uint8_t request_id, uint16_t target_node
 		REMAPPR_CONTROL_USB_REPORT_LEN, remappr_control_usb_send);
 }
 
-/* Serve a COMMON-namespace discovery verb the dongle answers about ITSELF
- * (target_node == 0, §7.2), so a host (the app / control_cli) identifies it as a
- * ROLE_DONGLE device and lands on the node roster. The records are built by the
- * pure hub library (remappr_dongle_self_*, unit-tested); this is the thin
- * transport wrapper. The config/auth COMMON verbs a dongle has no store for fall
- * to ERR_CMD, matching a node that does not serve them. */
+/* What the dongle reports about itself: firmware version, plus its config
+ * store when the device-config service is built in. */
+static void self_state(struct remappr_dongle_self *self)
+{
+	*self = (struct remappr_dongle_self){
+		.fw_major = APP_VERSION_MAJOR,
+		.fw_minor = APP_VERSION_MINOR,
+		.fw_patch = APP_PATCHLEVEL,
+	};
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+	size_t cap = remappr_device_config_capacity();
+
+	self->schema_version = REMAPPR_BLOB_READER_VERSION;
+	self->has_active = remappr_device_config_active(&self->config_version);
+	self->max_config_bytes = cap > 0xFFFFU ? 0xFFFFU : (uint16_t)cap;
+#endif
+}
+
+/* Hand a COMMON verb other than discovery (the config verbs: WRITE / VALIDATE /
+ * COMMIT / ROLLBACK, READ_CONFIG_CHUNK, …) to the device-config control core,
+ * which frames its own reply. Without the service the dongle has no store and
+ * answers ERR_CMD, matching a node that does not serve them. Not sealed: the
+ * dongle holds no §19 session, so like OPEN_PAIR_WINDOW and FORGET_NODE these
+ * are gated by local USB access. */
+static void serve_common_config(const uint8_t *req, int n,
+				const struct remappr_dongle_route_out *d,
+				uint8_t cmd, uint8_t seq)
+{
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+	uint8_t resp[REMAPPR_CONTROL_USB_REPORT_LEN * 4U];
+	size_t rlen = remappr_device_config_dispatch(req, (size_t)n, resp,
+						     sizeof(resp));
+
+	if (rlen > 0U) {
+		(void)remappr_control_frag_send(resp, rlen,
+						REMAPPR_CONTROL_USB_REPORT_LEN,
+						remappr_control_usb_send);
+	}
+	ARG_UNUSED(d);
+	ARG_UNUSED(cmd);
+	ARG_UNUSED(seq);
+#else
+	ARG_UNUSED(req);
+	ARG_UNUSED(n);
+	host_send_reply(d->ns, d->request_id, 0, cmd, seq, REMAPPR_CTRL_ERR_CMD,
+			NULL, 0);
+#endif
+}
+
+/* Serve a COMMON-namespace verb addressed to the dongle ITSELF (target_node ==
+ * 0, §7.2). Discovery (device info, personality map, limits) identifies it as a
+ * ROLE_DONGLE device so a host lands on the node roster; the records are built
+ * by the pure hub library (remappr_dongle_self_*, unit-tested). Everything else
+ * goes to serve_common_config(). */
 static void serve_common_discovery(const uint8_t *req, int n,
 				   const struct remappr_dongle_route_out *d)
 {
@@ -126,14 +178,13 @@ static void serve_common_discovery(const uint8_t *req, int n,
 	uint8_t cmd = inner[0];
 	uint8_t seq = inner[1];
 	uint8_t data[32];
+	struct remappr_dongle_self self;
 	int dn;
 
+	self_state(&self);
 	switch (cmd) {
 	case REMAPPR_CMD_GET_DEVICE_INFO:
-		dn = remappr_dongle_self_device_info(APP_VERSION_MAJOR,
-						     APP_VERSION_MINOR,
-						     APP_PATCHLEVEL, data,
-						     sizeof(data));
+		dn = remappr_dongle_self_device_info(&self, data, sizeof(data));
 		break;
 	case REMAPPR_CMD_GET_PERSONALITY_MAP:
 		dn = remappr_dongle_self_personality(data, sizeof(data));
@@ -141,12 +192,11 @@ static void serve_common_discovery(const uint8_t *req, int n,
 	case REMAPPR_CMD_GET_LIMITS:
 		/* Advertise the real inbound-queue depth (control_inq.h is sized
 		 * from the same constant), not more than it holds. */
-		dn = remappr_dongle_self_limits(REMAPPR_CONTROL_MAX_OUTSTANDING, data,
-						sizeof(data));
+		dn = remappr_dongle_self_limits(&self, REMAPPR_CONTROL_MAX_OUTSTANDING,
+						data, sizeof(data));
 		break;
 	default:
-		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
-				REMAPPR_CTRL_ERR_CMD, NULL, 0);
+		serve_common_config(req, n, d, cmd, seq);
 		return;
 	}
 

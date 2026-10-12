@@ -1144,6 +1144,17 @@ def cmd_watch_role(ctrl: Control) -> None:
 
 
 # pattern-check: skip — chunk-alignment bug fix inside the existing push helper
+def _uses_universal(ctrl: Control) -> bool:
+    """True when the device takes only universal (0xE2) frames — a dongle drops
+    legacy ones — so config verbs must ride the UCH (target 0, COMMON)."""
+    try:
+        ctrl.expect_ok(CMD_GET_DEVICE_INFO)
+        return False
+    except ControlError:
+        ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, 0)
+        return True
+
+
 def cmd_push(ctrl: Control, blob_path: str) -> None:
     with open(blob_path, "rb") as f:
         blob = f.read()
@@ -1157,15 +1168,23 @@ def cmd_push(ctrl: Control, blob_path: str) -> None:
     if len(blob) % align:
         blob = blob + b"\x00" * (align - len(blob) % align)
 
-    ctrl.expect_ok(CMD_WRITE_CONFIG_BEGIN)
+    if _uses_universal(ctrl):
+        # Universal frame: [0xE2][UCH:8][inner hdr:4][arg] -> 51 B of arg.
+        def send(cmd: int, arg: bytes = b"") -> bytes:
+            return ctrl.universal_ok(NS_COMMON, cmd, 0, arg)
+        room = REPORT_LEN - 1 - UCH_LEN - REQ_HDR_LEN
+        print("  (universal frames)")
+    else:
+        send = ctrl.expect_ok
+        room = REPORT_LEN - REQ_HDR_LEN
 
-    # Each CHUNK arg rides one report (REPORT_LEN - REQ_HDR_LEN = 60 B max),
-    # rounded down to the write-block alignment.
-    chunk_max = (REPORT_LEN - REQ_HDR_LEN) // align * align
+    send(CMD_WRITE_CONFIG_BEGIN)
+    # Each CHUNK arg rides one report, rounded down to the write-block alignment.
+    chunk_max = room // align * align
     for off in range(0, len(blob), chunk_max):
-        ctrl.expect_ok(CMD_WRITE_CONFIG_CHUNK, blob[off:off + chunk_max])
-    ctrl.expect_ok(CMD_VALIDATE_CONFIG)
-    ctrl.expect_ok(CMD_COMMIT_CONFIG)
+        send(CMD_WRITE_CONFIG_CHUNK, blob[off:off + chunk_max])
+    send(CMD_VALIDATE_CONFIG)
+    send(CMD_COMMIT_CONFIG)
     print("  committed + activated")
 
 

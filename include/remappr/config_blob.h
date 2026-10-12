@@ -72,6 +72,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_CLUSTER_SEC = 22, /* cluster PSK for §6 election/roster MAC (N5b) */
 	REMAPPR_TBL_LINK_PROFILE = 23, /* latency/link profile + knob overrides (§8, N6) */
 	REMAPPR_TBL_AUTOCORRECT = 24, /* on-device autocorrect dictionary (§5.2-E) */
+	REMAPPR_TBL_DONGLE = 25, /* 2.4 GHz dongle settings (device-config plan) */
 };
 
 /*
@@ -119,6 +120,7 @@ enum remappr_config_result {
 	REMAPPR_CONFIG_ERR_REFERENCE   = -9, /* an index points outside its table */
 	REMAPPR_CONFIG_ERR_CAPABILITY  = -10, /* a table needs absent board hardware (§4) */
 	REMAPPR_CONFIG_ERR_BUDGET      = -11, /* a pool's used count exceeds capacity (§15) */
+	REMAPPR_CONFIG_ERR_DEVICE      = -12, /* the config declares another device type */
 };
 
 /* ---- container codec ----------------------------------------------------- */
@@ -802,6 +804,86 @@ int remappr_config_decode_role(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_fwd_mode(const uint8_t *buf, size_t len,
 				   uint8_t *fwd_mode_out);
+
+/**
+ * Check that a validated blob is meant for this device: its TBL_PERSONALITY
+ * byte 0 must equal @p want. Images that own their config through the
+ * device-config service gate every slot and every staged blob on it, so a
+ * keyboard config pushed to a dongle is refused instead of half-applied.
+ *
+ * @return REMAPPR_CONFIG_OK on a match; REMAPPR_CONFIG_ERR_MISSING when the blob
+ *         declares no personality; REMAPPR_CONFIG_ERR_DEVICE when it declares a
+ *         different one; REMAPPR_CONFIG_ERR_TABLE_VER / _TABLE_FRAME on a
+ *         malformed table.
+ */
+int remappr_config_check_personality(const uint8_t *buf, size_t len,
+				     enum remappr_personality want);
+
+/* ---- dongle settings decode (device-config plan, step 1) ----------------- */
+
+/*
+ * TBL_DONGLE v1 wire layout (little-endian), 16 bytes. Settings of a 2.4 GHz
+ * dongle. Every field is optional: a bit in `set` says the config sets it, a
+ * clear bit keeps the image default (its Kconfig value), so a config may carry
+ * only the fields the user changed. An absent table sets nothing.
+ *
+ *   u16 set                   ; REMAPPR_DONGLE_SET_* bitmask (unknown bits ignored)
+ *   u8  flags                 ; bit0 NKRO (route keystrokes out NKRO, else boot 6KRO)
+ *   u8  hid_submit_timeout_ms ; wait for a busy USB report buffer, 0..50
+ *   u32 pair_window_ms        ; pairing window length, 5000..600000
+ *   u16 pair_done_replay_ms   ; PAIR_DONE replay grace after a bond, 0..30000
+ *   u16 failsafe_ms           ; silent node -> all-keys-up after, 50..2000
+ *   u16 roster_live_ms        ; silent node -> listed offline after, 100..60000
+ *   u16 _reserved             ; 0
+ *
+ * Deliberately NOT here: auto-pair (bench-only, it defeats the pair-button
+ * trust-on-first-use) and the TDMA timing / channel seed (the dongle and every
+ * node must agree on them, so they stay build-time). Bytes past 16 are skipped
+ * so a later version may append fields.
+ */
+#define REMAPPR_DONGLE_TBL_LEN 16U
+
+#define REMAPPR_DONGLE_SET_NKRO             (1U << 0)
+#define REMAPPR_DONGLE_SET_PAIR_WINDOW      (1U << 1)
+#define REMAPPR_DONGLE_SET_PAIR_DONE_REPLAY (1U << 2)
+#define REMAPPR_DONGLE_SET_FAILSAFE         (1U << 3)
+#define REMAPPR_DONGLE_SET_ROSTER_LIVE      (1U << 4)
+#define REMAPPR_DONGLE_SET_HID_SUBMIT       (1U << 5)
+
+#define REMAPPR_DONGLE_FLAG_NKRO 0x01U
+
+/* Accepted ranges (the decoder rejects a set field outside them). */
+#define REMAPPR_DONGLE_PAIR_WINDOW_MIN_MS      5000U
+#define REMAPPR_DONGLE_PAIR_WINDOW_MAX_MS      600000U
+#define REMAPPR_DONGLE_PAIR_DONE_REPLAY_MAX_MS 30000U
+#define REMAPPR_DONGLE_FAILSAFE_MIN_MS         50U
+#define REMAPPR_DONGLE_FAILSAFE_MAX_MS         2000U
+#define REMAPPR_DONGLE_ROSTER_LIVE_MIN_MS      100U
+#define REMAPPR_DONGLE_ROSTER_LIVE_MAX_MS      60000U
+#define REMAPPR_DONGLE_HID_SUBMIT_MAX_MS       50U
+
+/** Decoded TBL_DONGLE. Only the fields whose REMAPPR_DONGLE_SET_* bit is in
+ *  @ref set are meaningful; the rest are zero. */
+struct remappr_dongle_settings {
+	uint16_t set;
+	bool     nkro;
+	uint8_t  hid_submit_timeout_ms;
+	uint32_t pair_window_ms;
+	uint16_t pair_done_replay_ms;
+	uint16_t failsafe_ms;
+	uint16_t roster_live_ms;
+};
+
+/**
+ * Decode the optional TBL_DONGLE of a validated blob into @p out. An absent
+ * table zeroes @p out (set == 0) and returns OK. A set field outside its range,
+ * or a roster-live horizon shorter than the failsafe when both are set, is
+ * rejected with REMAPPR_CONFIG_ERR_BOUNDS.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_dongle(const uint8_t *buf, size_t len,
+				 struct remappr_dongle_settings *out);
 
 /* ---- action bindings decode (§F, Phase F) ------------------------------- */
 
