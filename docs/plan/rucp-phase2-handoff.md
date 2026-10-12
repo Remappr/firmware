@@ -1,5 +1,9 @@
 # RUCP Phase 2 — Session Handoff
 
+> **Historical session handoff.** The protocol it built is specified in
+> [universal-request-response-protocol.md](../universal-request-response-protocol.md);
+> treat the "next steps" below as done or superseded.
+
 Session-starter for continuing the **Remappr Universal Control Protocol (RUCP)**
 app↔firmware relay. Read this first, then the spec.
 

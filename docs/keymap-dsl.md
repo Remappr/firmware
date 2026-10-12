@@ -38,7 +38,7 @@ the end goal. The JSON schema mirrors §5.2/§6 **1:1** — same action
 names, same layout tokens — so there is **one vocabulary** across JSON, devicetree,
 the RMBC blob, and the engine. §5.2 is that single registry: a feature is defined
 once and every layer reuses it. This realizes the config-json pipeline
-(docs/plan/part08.md §44) and the universal-config mandate (no board-specific C).
+(docs/remappr_firmware_architecture_plan.md §44) and the universal-config mandate (no board-specific C).
 
 At runtime the app still pushes an RMBC blob to remap live (§8.4); the generated
 default is just the power-on state. The generator + engine are MCU-agnostic (STM32U5
@@ -601,24 +601,26 @@ nRF52840 + STM32U5 (signed) + nRF54LM20 (signed):**
 - **Two implementation tiers:** *sugar verbs* are parse-only **pseudo-RBH values in a
   `≥0x80` band** (`RBH_DSL_BASE`) lowered in `keymap_parse` to a canonical engine type
   (no engine change, never on the RMBC wire); *new behaviors* are real
-  `REMAPPR_BH_*` enum entries (now up to 36) + dispatch + tests. `&type` lowers to a
+  `REMAPPR_BH_*` enum entries (40 kinds today, 0..39) + dispatch + tests. `&type` lowers to a
   MACRO; `&<peripheral>` lower to one generic `BH_PERIPHERAL`.
-- External-control encoding of all 37 behavior types is documented in
-  `docs/remappr-app-client-firmware-spec.md` §6.2 (the authoritative app-author vocabulary).
+- External-control encoding of the behavior types is documented in
+  `docs/remappr-app-client-firmware-spec.md` §6.2 (written when there were 37;
+  `BH_CONSUMER`, `BH_SYS_CTRL` and `BH_STICKY_KEY` came after — see
+  `include/remappr/behavior_table.h`).
 
 **NOT done (out of the §5.2 DSL scope, tracked elsewhere):**
 - **HW-visual proof** of the dispatch-only verbs (`&light`/`&mouse`/`&output`/
   `&backlight`/`&ledmatrix`/`&indicator`/`&dragscroll`, peripheral drivers, `&type`
   on real HW, `&autolayer` with a live pointer) — build/dispatch-verified only; needs
   RGB / USB-mouse / etc. on the bench (`docs/hil/*`, bench-test-checklist memory).
-- **Heavyweight backends behind the new dispatch sinks:** the autocorrect dictionary,
-  full dynamic-macro fidelity (mods/timing — today it records key taps only), per-OS
-  `&unicode` emission, and the actual peripheral drivers (haptic/audio/midi/…). The
-  behavior + callback path is complete; these are app-side / HW-gated follow-ups.
-- **Blob-side positional-hold** (`trigger_positions`) — works via DT (P4a) but the RMBC
-  decoder still hard-NULLs it (needs a sub-table/version bump). §44.3, remaining-work §B.
-- **The JSON schema + generator** (§12) and the app-side `remappr` TS compiler — the real
-  user-facing unlock; firmware now accepts the whole surface, the app can't author it yet.
+- **Heavyweight backends behind the new dispatch sinks:** full dynamic-macro fidelity
+  (mods/timing — today it records key taps only) and the actual peripheral drivers
+  (haptic/audio/midi/…). The behavior + callback path is complete; these are
+  app-side / HW-gated follow-ups. (Done since: the autocorrect dictionary
+  (TBL_AUTOCORRECT, proven on hardware) and per-OS `&unicode` emission (`2648e76`).)
+- (Done since: blob-side positional-hold, TBL_POSHOLD, `56fe052`.)
+- (Done since: the JSON schema and the app-side `remappr` compiler, in
+  `remapprClientFirmware` `src/config/`; the app authors the whole surface.)
 
 ---
 
@@ -643,6 +645,6 @@ nRF52840 + STM32U5 (signed) + nRF54LM20 (signed):**
 Spec the **JSON board schema** + the **generator** (JSON → overlay/conf/blob), since
 JSON is now the source of truth. That schema mirrors this doc 1:1 (same action
 registry, same layout tokens) and connects to the existing config-json pipeline
-(docs/plan/part08.md §44; the missing `remappr` compiler target). The devicetree
+(docs/remappr_firmware_architecture_plan.md §44; the missing `remappr` compiler target). The devicetree
 build of P1–P3 below remains the bring-up path and the generator's emit target.
 ```
