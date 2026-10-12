@@ -46,6 +46,11 @@ west build -p always -b native_sim remappr-firmware/app/keyboard_node -d /tmp/kn
 ```
 
 `tools/dev/twister.sh [tests/<suite> ...]` does the venv/`ZEPHYR_BASE` setup itself.
+It also leaves the machine usable. It runs half as many jobs as there are CPU
+threads, compiles one file at a time per build, and runs at low CPU and I/O
+priority. On 32 threads the full suite takes about 90 s with the CPU about 60 %
+busy. `REMAPPR_TWISTER_JOBS=8` is lighter (about 35 %, 140 s); `-- -j N` overrides
+the job count for one run.
 For CLion or any CMake-aware editor, each app ships `CMakePresets.json`; see
 [`docs/dev/ide-clion.md`](docs/dev/ide-clion.md).
 
