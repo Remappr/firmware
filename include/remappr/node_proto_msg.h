@@ -193,13 +193,24 @@ int remappr_input_event_frame(const struct remappr_input_event *ev,
 int remappr_input_event_deframe(const uint8_t *frame, size_t len,
 				struct remappr_input_event *ev);
 
+/**
+ * Largest age a mode-A INPUT_EVENT stamp can express: half the 16-bit / 16 µs
+ * timestamp range (~524 ms). The other half reads as a stamp slightly AHEAD of
+ * the receiver's clock, so a follower stamps "now" rather than a capture time
+ * older than this.
+ */
+#define REMAPPR_INPUT_EVENT_AGE_MAX_US (0x8000U * 16U)
+
 /* pattern-check: skip pure arithmetic helper on the wire timestamp field */
 /**
  * Age (µs) of a mode-A INPUT_EVENT stamp: the elapsed time from a follower's
  * 16-bit / 16 µs root-clock @p ts16 (remappr_input_event.timestamp) to the
  * coordinator's current root time @p root_now_ms, as an unsigned wrap-around
- * delta — correct while the true span is under 65536 ticks (~1.05 s), which a
- * forwarded event's transport latency always is. A coordinator subtracts this
+ * delta — correct while the true span is under REMAPPR_INPUT_EVENT_AGE_MAX_US.
+ * A stamp up to that far AHEAD of @p root_now_ms is age 0: the receiver's ms
+ * clock is floored and time-sync carries some error, so a stamp taken less than
+ * a millisecond before it arrives can read as just past "now" — as a plain
+ * wrap-around delta that was an age of ~1.05 s. A coordinator subtracts the age
  * from its own clock so the engine times a remote key by when it was pressed,
  * not when it arrived. @p ts16 == 0 (unstamped: mode-B or pre-sync) -> 0.
  */
