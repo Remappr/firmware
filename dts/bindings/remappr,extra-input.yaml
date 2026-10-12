@@ -1,0 +1,29 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  One off-matrix key declared outside the keymap node: a board's own button, a
+  test rig's buttons. It becomes an engine position without editing the
+  keymap, so a snippet or a board overlay can add a key to any shield.
+
+  The input itself comes from an input driver (for example a gpio-keys child
+  with `zephyr,code`); this node gives that code a position. Extra-input nodes
+  take the positions after the keymap's (matrix + extra-input-codes), in
+  instance order, and type their own label (the HID usage of `input-code`)
+  until the config binds them.
+
+      user_button_key {
+          compatible = "remappr,extra-input";
+          input-code = <INPUT_KEY_SPACE>;
+      };
+
+  Keys that belong to the device's own layout should stay in the keymap node
+  (placement + extra-input-codes) instead, so they get a place in the layout.
+
+compatible: "remappr,extra-input"
+
+properties:
+  input-code:
+    type: int
+    required: true
+    description: The INPUT_KEY_* code the input driver reports for this key.

@@ -18,7 +18,6 @@
 
 #if defined(CONFIG_REMAPPR_HID)
 
-#include <zephyr/input/input.h>          /* INPUT_KEY_* for the bench keymap[] init */
 #include <dt-bindings/remappr/layout.h>  /* REMAPPR_PLACE_* + REMAPPR_KB_POS_BASE */
 #include <remappr/keymap_parse.h>        /* pure parser: layout tokens + geometry */
 
@@ -43,20 +42,12 @@ const struct keymap_entry keymap[KB_NUM_POSITIONS] = {
 	 * code_to_position() can find them. */
 	DT_FOREACH_PROP_ELEM(KB_KEYMAP_NODE, extra_input_codes, KB_EXTRA_ENTRY)
 #endif
-#if defined(BENCH_INPUTS)
-	/* Tier-0 HIL bench inputs (§44.3) appended after the DT positions; they
-	 * keep their INPUT_KEY_* / synthetic codes and type their label via the
-	 * no-DT-layers fallback (input_to_hid_code) in engine_setup. The two
-	 * synthetic encoder codes are rebound to RGB brightness there. */
-	[KB_DT_POSITIONS +0] = {INPUT_KEY_UP},
-	[KB_DT_POSITIONS +1] = {INPUT_KEY_DOWN},
-	[KB_DT_POSITIONS +2] = {INPUT_KEY_LEFT},
-	[KB_DT_POSITIONS +3] = {INPUT_KEY_RIGHT},
-	[KB_DT_POSITIONS +4] = {INPUT_KEY_ENTER},
-	[KB_DT_POSITIONS +5] = {INPUT_KEY_SPACE},
-	[KB_DT_POSITIONS +6] = {BENCH_ENC_CW_CODE},
-	[KB_DT_POSITIONS +7] = {BENCH_ENC_CCW_CODE},
-#endif
+	/* Extra-input nodes: off-matrix keys declared outside the keymap node,
+	 * after the keymap's positions in instance order. */
+#define KB_EXTRA_NODE_ENTRY(inst, _) \
+	[KB_DT_POSITIONS + inst] = { \
+		.input_code = DT_PROP(DT_INST(inst, remappr_extra_input), input_code) },
+	LISTIFY(KB_NUM_EXTRA_NODES, KB_EXTRA_NODE_ENTRY, ())
 };
 
 /* ---- Physical layout from `placement` (keymap-dsl §6) --------------------

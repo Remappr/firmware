@@ -28,6 +28,7 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 
 #include <remappr/hid.h>
 #include <remappr/status_led.h> /* LINK LED follows the radio link (devicetree-declared) */
+#include <remappr/slider.h> /* devicetree-declared analog sliders */
 
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h>
@@ -156,9 +157,8 @@ uint32_t kb_caps_bits(void)
 }
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-/* The input pump thread lives in kb_input.c and the bench fader poll in
- * kb_bench.c; the boot-time service init below (kb_input_start) still calls the
- * shared UI input service directly. */
+/* The input pump thread lives in kb_input.c; the boot-time service init below
+ * (kb_input_start) calls the shared UI input service directly. */
 #include <remappr/ui_input_svc.h>
 #endif
 
@@ -238,14 +238,7 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 	 * position with a §F binding emits its pointer/consumer/system action on
 	 * top of any keymap behavior; unbound positions no-op. */
 	bool bound = remappr_personality_adapter_key((uint16_t)pos, kb_evt->value != 0);
-#if defined(BENCH_INPUTS)
-	if (bound) {
-		LOG_INF("§F binding fired @pos %d (%s)", pos,
-			kb_evt->value ? "press" : "release");
-	}
-#else
 	(void)bound;
-#endif
 #endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 	/* Mirror the physical press to the app's live view. */
@@ -360,13 +353,10 @@ static void kb_run_loop(void)
 		}
 #endif
 
-#if defined(KB_BENCH_FADER_POLL)
-		/* Sample the bench slide fader at ~20 Hz on THIS (engine) thread,
-		 * decoupled from the key tick, so the brightness sink stays
-		 * serialized with engine lighting (kb_bench.c; inert without a
-		 * fader). */
-		kb_bench_fader_poll();
-#endif
+		/* Read the sliders the board declares (`remappr,slider`) on THIS
+		 * (engine) thread, so a brightness change stays serialized with
+		 * engine lighting. No-op without sliders. */
+		remappr_slider_poll();
 
 #if defined(REMAPPR_HAVE_CONTROL)
 		/* Service any app control request between events (same thread as
@@ -562,16 +552,11 @@ static void kb_rgb_boot_seed(void)
 #endif
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-/* Phase E svc mode: purge the shared input ingress and, when this board has a
- * fader channel + RGB, start the shared ADC slider poller feeding the
- * brightness sink. The input pump thread is already live (K_THREAD_DEFINE).
- * Shared by both entry points; idempotent. */
+/* Phase E svc mode: purge the shared input ingress. The input pump thread is
+ * already live (K_THREAD_DEFINE). Shared by both entry points; idempotent. */
 static void kb_input_start(void)
 {
 	(void)remappr_ui_input_svc_init();
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	(void)remappr_ui_input_adc_init();
-#endif
 }
 #endif
 
@@ -597,9 +582,6 @@ static int kb_boot_hal(void)
 		(void)remappr_safe_mode_force_recovery(
 			remappr_safe_mode_retained_backend());
 	}
-#endif
-#if defined(KB_BENCH_FADER_INIT)
-	kb_bench_fader_init();
 #endif
 	return 0;
 }
@@ -703,9 +685,6 @@ int main(void)
 	kb_rgb_boot_seed();
 #endif
 
-#if defined(KB_BENCH_FADER_INIT)
-	kb_bench_fader_init();
-#endif
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 	kb_input_start();
 #endif

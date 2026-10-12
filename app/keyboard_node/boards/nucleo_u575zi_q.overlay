@@ -5,10 +5,9 @@
  * — once node_bus is wired — forwards the resolved HID upstream over USART to
  * the U5A5 master, which merges it into the host report.
  *
- * The bare Nucleo has no key matrix, so (like the §F onboard_btn bench) the
- * onboard blue USER button (B1 / PC13) is the one pressable input: a polling
- * `bench_keys` node trips BENCH_INPUTS -> 8 off-matrix positions, and the button
- * emits INPUT_KEY_SPACE -> off-matrix position 5.
+ * The bare Nucleo has no key matrix, so the onboard blue USER button (B1 /
+ * PC13) is the one pressable input: a polling gpio-keys node reports it as
+ * INPUT_KEY_SPACE, which the keymap below places at position 0.
  *
  * Flash: 2 MiB &flash0, 8 KiB sectors. Frozen Remappr map (§19/§22) at half the
  * U5A5 sizes — KEEP IN SYNC with sysbuild/mcuboot_flashmap/nucleo_u575zi_q.overlay.
@@ -95,9 +94,9 @@
 		out-polling-period-us = <1000>;
 	};
 
-	/* Onboard USER button as the one bench input. Polling (10 ms) rather than
-	 * EXTI to avoid the STM32 shared-EXTI-line issue and debounce the button. */
-	bench_keys: bench_keys {
+	/* Onboard USER button as the one input. Polling rather than EXTI to avoid
+	 * the STM32 shared-EXTI-line issue and debounce the button. */
+	onboard_keys: onboard_keys {
 		compatible = "gpio-keys";
 		polling-mode;
 		/* 50 ms (was 10): the diode-less USER button chatters, and a mode-A
@@ -136,7 +135,7 @@
 };
 
 /* Free PC13 from the base (interrupt-driven) gpio-keys button so the polling
- * bench_keys above is the sole gpio-keys consumer of the pin. */
+ * onboard_keys above is the sole gpio-keys consumer of the pin. */
 &user_button {
 	status = "disabled";
 };
