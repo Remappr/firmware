@@ -114,6 +114,6 @@ configured by JSON). Checked against the code on 2026-10-12.
 
 **Hardware proof still owed**
 
-- The mouse app; nRF54 targets; control-plane authentication; BLE profile
+- The mouse app; the build-only microcontrollers in the README; control-plane authentication; BLE profile
   switching; the dongle with a host in BIOS, suspend/resume and VBUS events.
   Details in the bench checklist.

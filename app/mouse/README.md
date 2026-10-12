@@ -10,18 +10,18 @@ It has **no runtime config and no control interface** yet: CPI, acceleration
 and the rest are build-time settings here. (`keyboard_node` already decodes a
 mouse table from the config blob; this app does not read one.)
 
-## Boards
+## Hardware
 
-| Board | Notes |
-| --- | --- |
-| `nrf52840dk/nrf52840` | USB mouse, or 2.4 GHz with `radio_local.conf`. No MCUboot. |
-| `native_sim` | Build check. |
+Any Zephyr board with a USB device controller and a pointer input that reports
+Zephyr input events (a sensor driver, or buttons for testing), described in the
+board overlay. `radio_local.conf` adds an on-chip 2.4 GHz radio. Where it has
+been built: [tested microcontrollers](../../README.md#tested-microcontrollers).
 
 ## Build
 
 ```sh
-west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/mouse \
-	-- -Dmouse_EXTRA_CONF_FILE=radio_local.conf
+west build -p always -b <board> remappr-firmware/app/mouse \
+	[-- -Dmouse_EXTRA_CONF_FILE=radio_local.conf]
 ```
 
 `radio_local.conf` adds the in-process 2.4 GHz radio (ESB) and its crypto. App

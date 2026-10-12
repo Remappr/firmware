@@ -11,20 +11,18 @@ Real clustered keyboards use [`keyboard_node`](../keyboard_node), whose role
 time instead: `main.conf` builds the main (`NODE_ID=0`), the default build is a
 follower.
 
-## Boards
+## Targets
 
-| Board | Notes |
-| --- | --- |
-| `native_sim` | The simulator target (PTY node-bus ports). |
-| `nrf52840dk/nrf52840` | UI demo: WS2812, PWM haptic, SSD1306 OLED. |
-| `nucleo_u5a5zj_q`, `nucleo_u575zi_q` | Node-bus ports on USART2/3 (U575 pins are placeholders). |
+`native_sim` is the simulator target (the node-bus ports are PTYs). The overlays
+in `boards/` map the node-bus ports and the demo LEDs, haptics and display onto
+real boards for bring-up.
 
 ## Build
 
 ```sh
 west build -p always -b native_sim remappr-firmware/app/cluster_node \
 	-- -DEXTRA_CONF_FILE=main.conf
-west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/cluster_node \
+west build -p always -b <board> remappr-firmware/app/cluster_node \
 	-- -DEXTRA_CONF_FILE="rgb.conf;haptic.conf;oled.conf"
 ```
 
