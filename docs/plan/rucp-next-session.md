@@ -1,5 +1,9 @@
 # RUCP — Next-Session Handoff
 
+> **Historical session handoff.** The protocol it built is specified in
+> [universal-request-response-protocol.md](../universal-request-response-protocol.md);
+> treat the "next steps" below as done or superseded.
+
 Session-starter for the **Remappr Universal Control Protocol (RUCP)** work. Read
 this first, then the spec. Supersedes `rucp-phase2-handoff.md` (now historical).
 
@@ -83,7 +87,7 @@ the board's physical key layout so the app can render it. Read-only, plaintext-o
   `CAP_KEYMAP` bit); `control.c` (`h_key_layout`, `uni_is_kbd_new_verb` /
   `uni_dispatch_kbd_new` wired into BOTH `uni_route_plain` and `uni_route_sealed`,
   `is_namespace_served(KEYBOARD)` = `layer_ops || keymap_ops`, per-handler manifest
-  gating); `app/keyboard_node/main.c` ops over `keymap[]` wired in `control_setup`.
+  gating); `app/keyboard_node/src/main.c` ops over `keymap[]` wired in `control_setup`.
 - **Host:** `control_cli.py get-layout [--short-id N]` (direct, or relayed via dongle).
 - **Spec:** `universal-request-response-protocol.md` §5.3 updated (0x43 row + format).
 - **Verify:** twister **control 45/45** (+5 new), **control_auth + control_auth_dispatch

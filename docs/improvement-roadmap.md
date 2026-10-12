@@ -1,5 +1,21 @@
 # Remappr firmware — improvement roadmap (post-refactor)
 
+> **Status (2026-10-12).** This roadmap is mostly delivered:
+>
+> - **P1 re-pair** — done and proven on hardware (see `docs/node-repair-design.md`).
+> - **P2 power/battery** — battery telemetry is done (BLE BAS `d08f6a3`, node
+>   battery to the dongle `2d4a924`, real RSSI `34f2625`). `CONFIG_PM`/sleep and
+>   interrupt-idle matrix scanning are still open.
+> - **P3 OTA** — the OTA service runs in `cluster_node` (`51388d2`); the SMP
+>   transport, signing keys and LED UX are still open.
+> - **P4 diagnostics + tests** — done (`4e13d22` and the suites below).
+> - **P5 app control** — the verbs below exist and the app uses them.
+> - **P6 JSON→RMBC compiler** — exists in `remapprClientFirmware`
+>   (`src/config/compilers/remappr/`) and emits every table the firmware
+>   decodes. What is left is making every *device type* configurable, not just
+>   `keyboard_node` (see the known gaps in [docs/README.md](README.md#known-gaps)).
+> - **P7 node-bus HIL** — done (below).
+
 **Execution order (owner, 2026-06-26): P5 → P1 → P2 → P3 → P4 → P6 → P7.**
 The labels P1–P6 are stable *feature IDs*; the order below is the order to build
 them. **P5 (app control) goes first** so the remappr app becomes the cockpit for
@@ -111,7 +127,7 @@ the radio glue; `CONFIG_PM` + sleep; matrix interrupt-idle; real battery on HW.
 **Why:** field-updatable firmware is table stakes; today a fix needs a cable.
 
 **Scope:** SMP transport + signing keys + the LED UX + real-ops wiring that
-`lib/ota` / `subsys/remappr/ota` left open. See `docs/plan/part04.md` (§22) and
+`lib/ota` / `subsys/remappr/ota` left open. See `docs/remappr_firmware_architecture_plan.md` (§22) and
 memory `m11-ota-status`. Largely host/key-gated.
 
 ---
@@ -171,7 +187,7 @@ in one big push.
 
 **Scope:** app JSON → canonical (sibling `remapprClientFirmware/src/config`) →
 new `remappr` compiler target → RMBC blob → firmware. Contract in
-`docs/plan/part08.md` §44.
+`docs/remappr_firmware_architecture_plan.md` §44.
 
 ---
 

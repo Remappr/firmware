@@ -1,0 +1,119 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Remappr firmware docs
+
+Start with the root [README](../README.md): what Remappr is, the device types,
+how configuration flows, and the repo layout. Then pick from below.
+
+## Start here
+
+| Doc | What it covers |
+| --- | --- |
+| [../README.md](../README.md) | The vision, the state of each device type, config flow, layout, build and test |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | The three code tiers and their rules, workspace setup, the PR gate, style and commits |
+| `../app/*/README.md` | One per device image: [keyboard_node](../app/keyboard_node/README.md), [mouse](../app/mouse/README.md), [dongle](../app/dongle/README.md), [radio_coprocessor](../app/radio_coprocessor/README.md), [cluster_node](../app/cluster_node/README.md) |
+
+## Architecture
+
+| Doc | What it covers |
+| --- | --- |
+| [remappr_firmware_architecture_plan.md](remappr_firmware_architecture_plan.md) | **The canonical architecture plan** (§0–§44): device classes, data flow, radio, protocols, config, power, testing, the feature roadmap (§43) and the JSON↔blob contract (§44). Parts marked "As built" say where the tree differs from the plan. |
+| [universal_modular_firmware_architecture_plan.md](universal_modular_firmware_architecture_plan.md) | The "one platform, many runtime personalities" vision and its phases A–H (built; see Known gaps for the boot path). |
+| [universal-node-system-plan.md](universal-node-system-plan.md) | The node system: host-link arbiter, coordinator/follower clusters, mode A/B forwarding, failover, link profiles. Overrides the architecture plan's node-system sections. Phases N0–N6 shipped. |
+
+## Protocols and formats
+
+| Doc | What it covers |
+| --- | --- |
+| [universal-request-response-protocol.md](universal-request-response-protocol.md) | RUCP: the control protocol over USB, BLE and the dongle relay (framing, namespaces, verbs, fragmentation, auth). |
+| [keymap-dsl.md](keymap-dsl.md) | The devicetree keymap and physical-layout DSL (default keymaps in boards and shields). |
+| [remappr-app-client-firmware-spec.md](remappr-app-client-firmware-spec.md) | What the app must produce: blob tables, behavior encodings, runtime vs build-time settings. An inventory from 2026-06-21 with a list of changes since at the top. |
+| [`include/remappr/config_blob.h`](../include/remappr/config_blob.h) | The RMBC blob format itself (header, table ids, per-table layouts in the decoders). |
+
+## Standards
+
+| Doc | What it covers |
+| --- | --- |
+| [standards/coding-standard.md](standards/coding-standard.md) | Naming and C style |
+| [standards/error-handling.md](standards/error-handling.md) | Result codes and error paths |
+| [standards/module-contract.md](standards/module-contract.md) | The runtime module contract |
+| [standards/diagnostics.md](standards/diagnostics.md) | The diagnostics frame (v2, 56 bytes) and its sources |
+| [standards/safe-mode-and-config-slots.md](standards/safe-mode-and-config-slots.md) | Safe mode and the dual config slots |
+
+## Developer guides
+
+| Doc | What it covers |
+| --- | --- |
+| [dev/adding-a-wireless-family.md](dev/adding-a-wireless-family.md) | Adding a wireless MCU family (`subsys/remappr/wireless/<vendor>`) |
+| [dev/adding-a-radio-backend.md](dev/adding-a-radio-backend.md) | Adding a 2.4 GHz radio PHY backend |
+| [dev/ide-clion.md](dev/ide-clion.md) | CLion / CMake presets |
+
+## Bench (hardware-in-the-loop)
+
+| Doc | What it covers |
+| --- | --- |
+| [hil/2026-10-audit-verification.md](hil/2026-10-audit-verification.md) | **The current bench checklist and results**, plus deferred findings |
+| [hil/dongle-connect-bench.md](hil/dongle-connect-bench.md) | Procedure: dongle self-identification and remote pairing (not yet run) |
+| [hil/control-auth-bench.md](hil/control-auth-bench.md) | Procedure: control-plane authentication (not yet run) |
+
+## Design records (implemented)
+
+| Doc | What it covers |
+| --- | --- |
+| [node-repair-design.md](node-repair-design.md) | Forget the dongle and re-pair to a new one |
+| [dongle-connect-design.md](dongle-connect-design.md) | Dongle self-identification and the node roster in the app |
+
+## Plans and history
+
+Kept for context; not maintained.
+
+| Doc | What it covers |
+| --- | --- |
+| [improvement-roadmap.md](improvement-roadmap.md) | The P1–P7 roadmap from 2026-06, with a status note at the top |
+| [remaining-work.md](remaining-work.md) | A prioritized gap list from 2026-06-21, with a list of what has shipped since |
+| [plan/initial-plan.md](plan/initial-plan.md) | The working plan used to write the v2 architecture plan |
+| [plan/rucp-phase2-handoff.md](plan/rucp-phase2-handoff.md), [plan/rucp-next-session.md](plan/rucp-next-session.md) | Session handoffs from building RUCP |
+
+`vendor-device-k5v2-port-plan.md`, when present, is a draft port plan that has not
+been committed yet.
+
+## Known gaps
+
+Where the tree does not yet match the vision (universal, modular, fully
+configured by JSON). Checked against the code on 2026-10-12.
+
+**Configuration**
+
+- Only `keyboard_node` reads the runtime config blob. The mouse, the dongle and
+  the radio coprocessor have no config store or config path; their settings
+  are build-time Kconfig.
+- Still build-time where the vision wants runtime config: the node-bus node ID
+  (`CONFIG_REMAPPR_NODE_BUS_NODE_ID`, per board or snippet); USB VID/PID and
+  strings; the BLE device name; the 2.4 GHz TDMA, keepalive and failsafe
+  timings; the device-info role and personality on `keyboard_node`
+  (`src/kb_control.c`).
+- The blob tables `LAYOUT`, `PROFILE`, `ALIAS` and `SECURITY` are reserved but
+  not decoded, so key geometry comes only from devicetree.
+- `tools/config_compiler` and `schema/` are the early prototype (tables 1–11)
+  that CI still uses for its golden test. The real schema and compiler are in
+  `remapprClientFirmware`.
+
+**Organization**
+
+- Bench-only material lives inside the product app: `app/keyboard_node/bench/`,
+  `dk_buttons.overlay` and `src/kb_bench.c`.
+- `app/cluster_node` is a simulator harness among the product apps.
+- The status-LED code exists three times (`cluster_node`, `keyboard_node`,
+  `dongle`), and `radio_local.conf` is duplicated between `keyboard_node` and
+  `mouse`.
+- `subsys/remappr/wireless/{esp32,nxp,realtek,stm32wb}` and `lib/sensors` are
+  placeholders (README only).
+- The personality enum covers keyboard, mouse and recovery; the dongle and
+  coprocessor are not personalities.
+- The unified boot path (`CONFIG_REMAPPR_BOOT_SEQUENCE`) is built and tested but
+  no shipped image enables it yet.
+
+**Hardware proof still owed**
+
+- The mouse app; the build-only microcontrollers in the README; control-plane authentication; BLE profile
+  switching; the dongle with a host in BIOS, suspend/resume and VBUS events.
+  Details in the bench checklist.

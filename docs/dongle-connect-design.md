@@ -1,6 +1,7 @@
-# Dongle connect → show nodes — cross-repo design (plan only)
+# Dongle connect → show nodes — cross-repo design
 
-Status: **IMPLEMENTED 2026-06-27 (Option A + Option B + Layer 2), UNCOMMITTED.**
+Status: **IMPLEMENTED 2026-06-27 (Option A + Option B + Layer 2)**, firmware side
+in `450beb0`.
 Firmware self-ID + app detection + `DongleLanding` roster view all landed and
 tested (dongle_hub 23/23, full native_sim green, app vitest 53/53 + tsc clean).
 Layer 3 (dongle settings) deferred. Plan below kept as the design record.
@@ -28,7 +29,7 @@ dispatcher**:
   `REMAPPR_ROUTE_DROP` → *"not a RUCP frame — ignore"* (line 233-235).
 
 The app's discovery opens with a **direct legacy `GET_DEVICE_INFO`** (a flat,
-non-`0xE2` frame): `remappr-app/src/firmware/remappr/discovery.ts:52`
+non-`0xE2` frame): `remapprClientFirmware/src/clients/remappr/discovery.ts` (line 52 at the time)
 (`rpc.callPlain(GET_DEVICE_INFO)`). The dongle drops it (no dispatcher, and a
 non-`0xE2` frame is `ROUTE_DROP`). The probe times out →
 `adapter.ts:131` returns `"not a Remappr device"` → **connect fails**.
@@ -118,7 +119,7 @@ firmware handlers in `serve_dongle_ns`. Out of scope for "connect → show nodes
 
 ## Concrete change list
 
-**App (`remapprClientFirmware/src/firmware/remappr/` + renderer):**
+**App (`remapprClientFirmware/src/clients/remappr/` + renderer):**
 1. `protocol.ts` — add `export const ROLE_DONGLE = 1`.
 2. `discovery.ts` — dongle detection fallback (Option B: `LIST_NODES` probe on
    legacy-probe failure; Option A adds: universal `GET_DEVICE_INFO` target 0).

@@ -401,7 +401,7 @@ rule that the DT/JSON **sugar `≥0x80` pseudo-types never appear on the wire** 
 blob carries only `type` 0..36, and `&type "…"` is emitted as a normal MACRO) is
 `docs/remappr-app-client-firmware-spec.md` §6.2. The reserved `0x44-0x7F` KEYBOARD
 opcodes are earmarked for *future* granular live-edit (PATCH_BINDING / per-cell GET,
-part07 §43.7.4) — **not built**; today a behavior change is a whole-blob push.
+architecture plan §43.7.4) — **not built**; today a behavior change is a whole-blob push.
 
 ### 5.4 MOUSE namespace (0x02)
 
@@ -1167,6 +1167,15 @@ is safe.
 > (d) the §9.2 FRAG reassembler; (e) the HW round-trip / multi-hop / concurrent-
 > session / lossy-FRAG bench (HIL). The per-`(origin,target_node)` owner-token
 > minting (§6.4) lives with the dongle app glue (b).
+>
+> **UPDATE 2026-10-12 — Phase 2 is complete.** (a) the node radio-CTRL path and
+> the §9.2 FRAG chain landed in `2d3a89d` (Stage B, proven on hardware); (b) the
+> dongle's vendor-HID host transport and relay glue in `49cb119`, now in
+> `app/dongle/src/dongle_relay.c` (`f7ced0f`); (c) the dongle bond record
+> carries `short_id` (and `device_id`, `node_role`) in NVS (`app/dongle/src/bonds.c`);
+> the handshake also travels the relay (`9a63bd8`); (e) relayed reads, FRAG chains
+> and the split-tier relay are proven on the bench
+> ([hil/2026-10-audit-verification.md](hil/2026-10-audit-verification.md)).
 
 - Implement `remappr_hub_tx_control(hub, pipe, frame, len)` downlink injection
   (rejecting `len > 64`, the `REMAPPR_RADIO_CTRL_MAX` cap; `0xE2` is byte 0 of the

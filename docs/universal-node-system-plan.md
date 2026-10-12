@@ -499,6 +499,15 @@ merges each sub-phase separately. This keeps the "no phase half-lands wire
 semantics" rollback guarantee (§12) mechanically true: the git history is
 the rollback boundary.
 
+> **Status (2026-10-12): N0–N6 have shipped; N7 is partly done.** N1 host-link
+> arbiter `70c1036`; N1.5 BLE consumer PR #105; N2 wire constants `6fb8248`;
+> N2b PRs #102/#107; N4b runtime role and `GET_CLUSTER_DIAG` (`8165fcb`…`f617704`,
+> PR #75); N4c mode A PRs #86–#116 and follow-up fixes through #151; N5a failover
+> `c6ed2b7`, `55234fe`; N5b election PRs #101/#106; N6 link profile and baud
+> switch PRs #104/#108/#109; N7 pointer through the arbiter `fddafb6`, PR #103.
+> The "Remaining" notes in the table are historical. Hardware results are in
+> [hil/2026-10-audit-verification.md](hil/2026-10-audit-verification.md).
+
 | Phase | Content | Wire | Mixed-version | Mirrors | HIL gate |
 |---|---|---|---|---|---|
 | **N0** | Land in-flight work — **mostly done 2026-07-14**: p7 node-bus branch merged (PR #67), bench14 shield merged (PR #66). Remaining: confirm #55 (usb-suspend) merged + unplug retest; supersession back-pointers in v2-plan §7 + roadmap P7. (This doc ships on its own branch.) | none | — | none | (already proven) |
