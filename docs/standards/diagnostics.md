@@ -26,12 +26,14 @@ build that does not opt in is **byte-identical** to before.
 ## Wire frame
 
 Fixed-length, little-endian, led by a version byte so it round-trips through one
-64-byte control HID report (49-byte payload ≤ the 58-byte response budget) and
-can grow additively behind a version bump.
+64-byte control HID report (56-byte payload ≤ the 58-byte response budget) and
+can grow additively behind a version bump. Frame version 2 (`4e13d22`) appended
+link state, battery and uptime; a 49-byte v1 frame still decodes with those
+fields zero.
 
 ```
 off  size  field            notes
- 0    1    frame_version    REMAPPR_DIAG_FRAME_VERSION (1)
+ 0    1    frame_version    REMAPPR_DIAG_FRAME_VERSION (2)
  1    1    role             enum remappr_role (raw)
  2    1    personality      enum remappr_personality (raw)
  3    1    flags            enum remappr_diag_flag bitmask (see below)
@@ -42,7 +44,11 @@ off  size  field            notes
 15    4    enabled_modules  resolved module request mask
 19    2    stack_min_free   bytes free in the watched thread's stack
 21   28    pools[7]         each: u16 used, u16 capacity (enum remappr_diag_pool order)
-49        == REMAPPR_DIAG_WIRE_LEN
+49    1    ext_flags        link / battery / uptime valid bits                [v2]
+50    1    link_state       enum remappr_diag_link                            [v2]
+51    1    battery_soc      0..100                                            [v2]
+52    4    uptime_s         seconds since boot                                [v2]
+56        == REMAPPR_DIAG_WIRE_LEN (v1 frames: 49 == REMAPPR_DIAG_WIRE_LEN_V1)
 ```
 
 `flags` bits: `SAFE_MODE`, `CONFIG_PRESENT`, `CONFIG_VALID`, `ROLE_FALLBACK`,

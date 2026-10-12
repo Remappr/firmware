@@ -1,5 +1,25 @@
 # Remaining Work From the Plans — Prioritized
 
+> **Snapshot from 2026-06-21, no longer maintained.** Much of it has shipped
+> since. Done after this was written, among others:
+>
+> - The app-side `remappr` JSON→RMBC compiler (item 1 below) exists and emits
+>   every table the firmware decodes. It lives in `remapprClientFirmware`
+>   (`src/config/compilers/remappr/`); `tools/config_compiler` here is the old
+>   prototype.
+> - Phase D role/personality (`1033537` and follow-ups).
+> - `TBL_MOUSE` (`a609b10`) and `TBL_ENCODER` (`5f49aa8`, `0f9734e`).
+> - Runtime matrix debounce and poll period from the blob (`e4bfb1b`,
+>   `37673b9`, `aae4fbf`).
+> - A pointer interface on `keyboard_node` (`d4930f8`).
+> - Node-bus held-key snapshot (`9ea5126`) and runtime baud switch (`72b0e51`).
+> - Dongle control relay (`49cb119`, `2d3a89d`).
+> - BLE Battery Service with the real charge (`d08f6a3`).
+> - The behavior enum now has 40 kinds (0..39, `REMAPPR_BH_STICKY_KEY` last).
+>
+> For what is open now, see the known gaps in [docs/README.md](README.md#known-gaps)
+> and the bench checklist in [hil/2026-10-audit-verification.md](hil/2026-10-audit-verification.md).
+
 Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status legend: **blocker** = stops a daily-driver or app workflow · **feature** = real capability gap · **polish** = refinement · **HW-proof** = code exists, only hardware/host validation pending.
 
 ---
@@ -60,7 +80,7 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 | Versioned TLV live-edit envelope (proto_ver/op/flags/TLV) | §43.7.1 | gap | large | feature | control.h is legacy flat per-verb model |
 | Typed attribute model (GET/SET/SUBSCRIBE/NOTIFY/CATALOG over attr_id) | §43.7.2 | gap | large | feature | Today's verbs special-cased (SET_RGB 0x30 etc.) |
 | Entities/actuators/bulk payloads/real-time loops | §43.7.3 | gap | large | optional | Depends on .1/.2 |
-| Granular patch verbs (PATCH_BINDING/COMBO/SUB) + introspection | §43.7.4 | partial (whole-blob push works; physical-layout introspection landed) | large | feature | Transactional machinery exists (WRITE/VALIDATE/COMMIT/ROLLBACK); per-cell edit + GET_BEHAVIOR_CATALOG still gap. **GET_KEY_LAYOUT** (KEYBOARD ns 0x43, per-key `code/x/y/rot` chunked) DONE 2026-06-23 — first `GET_KEYMAP_META` piece (the "layout" the generic editor needs, part07 §43.7.2); app-render consumer + full meta (layers/combos counts) still pending |
+| Granular patch verbs (PATCH_BINDING/COMBO/SUB) + introspection | §43.7.4 | partial (whole-blob push works; physical-layout introspection landed) | large | feature | Transactional machinery exists (WRITE/VALIDATE/COMMIT/ROLLBACK); per-cell edit + GET_BEHAVIOR_CATALOG still gap. **GET_KEY_LAYOUT** (KEYBOARD ns 0x43, per-key `code/x/y/rot` chunked) DONE 2026-06-23 — first `GET_KEYMAP_META` piece (the "layout" the generic editor needs, architecture plan §43.7.2); app-render consumer + full meta (layers/combos counts) still pending |
 
 ### E. Universal modular role/personality + boot
 
