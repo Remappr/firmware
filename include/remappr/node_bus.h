@@ -169,6 +169,16 @@ int remappr_node_bus_init(void);
 int remappr_node_bus_submit_input(const struct remappr_input_event *ev);
 
 /**
+ * remappr_node_bus_submit_input() for an edge captured @p age_us before this
+ * call. A mode-A follower stamps its raw positions with the root-clock time of
+ * the capture rather than of the submit, so an edge that waited in the run loop
+ * is still timed from when it happened on the coordinator. An age at or past
+ * REMAPPR_INPUT_EVENT_AGE_MAX_US cannot be expressed and stamps the submit time.
+ * Same return values.
+ */
+int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uint32_t age_us);
+
+/**
  * Drive a port's presence-detect state by index, for transports without a
  * detect GPIO (cluster simulator / unit tests). Ports that declare detect-gpios
  * ignore this and follow the hardware line. @return 0 or -EINVAL on a bad index.

@@ -1165,6 +1165,23 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	 * mode-B build leaves it 0. */
 	zassert_not_equal(fwd.timestamp, 0,
 			  "mode-A forward must carry a root-clock timestamp");
+	zassert_true(remappr_input_event_age_us(fwd.timestamp,
+						remappr_node_bus_cluster_now_ms()) < 100000U,
+		     "a fresh edge must not read as old");
+
+	/* An edge captured 200 ms before its submit (it waited in the run loop) is
+	 * stamped with the capture time, so the coordinator ages it from the press. */
+	local.pressed = false;
+	zassert_ok(remappr_node_bus_submit_input_aged(&local, 200000U), "aged submit failed");
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_first_input(&fwd), "aged input not forwarded upstream");
+	zassert_false(fwd.pressed, "expected the release");
+
+	uint32_t age = remappr_input_event_age_us(fwd.timestamp,
+						  remappr_node_bus_cluster_now_ms());
+
+	zassert_true(age >= 200000U && age < 300000U,
+		     "aged edge stamped %u us old, want 200 ms + transit", age);
 #endif
 
 	/* The parent reboots inside the heartbeat timeout (we never depart) and
