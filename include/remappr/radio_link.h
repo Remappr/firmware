@@ -135,6 +135,13 @@ struct remappr_link_out {
  *  relayed-read replies so a split-tier SEND_CTRL credit window can cover a
  *  back-to-back burst without the main MCU stalling mid-chain (radio_link_spi.c). */
 #define REMAPPR_LINK_CTRL_FIFO_DEPTH        16U
+/** §15 keyboard state FIFO: full keyboard states waiting behind the one on the
+ *  air until that one is delivered (HW-ACKed) or has used its k sends. Without
+ *  it, a state that changed again before its first owner slot was overwritten
+ *  and never sent: the press of an instant tap (mod-tap, macro step, a follower
+ *  tap relayed by the coordinator), or keys typed while a §6 relay reply holds
+ *  the input path. A full queue folds the newest arrival into its last entry. */
+#define REMAPPR_LINK_KBD_QUEUE_DEPTH        8U
 /** §6 relay control-grace: after a CTRL downlink is received (a relayed request
  *  the node is about to answer) the beacon-loss flap is held off for this long,
  *  so the whole request->process->stage->TX->ACK round-trip runs in one LINKED
@@ -277,8 +284,17 @@ struct remappr_link {
 	 * on LINKED; trips remappr_link re-arm at cfg.resume_rearm_limit. */
 	uint16_t resume_fail;
 
-	/* Input state (§15 TX policy). */
+	/* Input state (§15 TX policy). kbd is the keyboard state on the air; newer
+	 * states wait in kbd_q (ring, REMAPPR_LINK_KBD_QUEUE_DEPTH) until kbd is
+	 * delivered or used its sends. kbd_acked: a HW ACK proved kbd reached the
+	 * dongle. kbd_in_flight: this service pass's uplink carried kbd, so the
+	 * glue's ACK verdict that follows belongs to it. */
 	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t  kbd_q[REMAPPR_LINK_KBD_QUEUE_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t  kbd_q_head;
+	uint8_t  kbd_q_count;
+	bool     kbd_acked;
+	bool     kbd_in_flight;
 	struct remappr_kbd_tx kbd_tx;
 	struct remappr_radio_mouse mouse_acc;
 	bool     mouse_pending;
@@ -479,7 +495,9 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
  * ========================================================================== */
 
 /** New settled keyboard state (16-byte NKRO buffer from lib/hid_report):
- *  arms the k-repeat policy. No-op when identical to the current state. */
+ *  arms the k-repeat policy. No-op when identical to the newest state held.
+ *  While linked, a state arriving before the one on the air was delivered (or
+ *  used its k sends) is queued behind it, so every state is sent in order. */
 int remappr_link_input_kbd(struct remappr_link *link,
 			   const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD]);
 

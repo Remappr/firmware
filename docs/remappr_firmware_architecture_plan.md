@@ -1325,7 +1325,12 @@ PHY end-to-end (device and dongle). Stated honestly in user-facing docs.
 
 ```text
 keyboard frames: carry the FULL key-state bitmap — any received packet fully resyncs state;
-                 k=3 transmit repeats for each change + 125 Hz keepalive when idle
+                 k=3 transmit repeats for each change + 25 Hz keepalive when idle.
+                 States are sent in order: one that changes again before it is
+                 delivered waits in a small queue (8) instead of being overwritten,
+                 and the next follows as soon as a HW ACK confirms delivery (or
+                 after k sends). An instant tap's press is never replaced by its
+                 release. Off the link only the newest state is kept.
 mouse frames:    deltas; dongle ACKs every Nth frame (beacon ACK bitmap), lost deltas are
                  absorbed by the next frame
 control frames:  ACKed in the contention slot
