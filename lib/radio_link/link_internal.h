@@ -39,5 +39,8 @@ int rl_issue_handshake(struct remappr_link *link);
  * FRAG tail behind it. A LINKED exit (the reply is sealed under the ending
  * session) or a superseding inbound request invalidates the entire chain. */
 void rl_ctrl_clear(struct remappr_link *link);
+/* Fold the queued keyboard states into the newest one, which goes on the air.
+ * Off the link only the latest state matters (it is pushed on resume). */
+void rl_kbd_collapse(struct remappr_link *link);
 
 #endif /* REMAPPR_RADIO_LINK_INTERNAL_H_ */
