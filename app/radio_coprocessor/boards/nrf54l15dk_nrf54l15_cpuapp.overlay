@@ -59,3 +59,25 @@ coproc_spis: &spi21 {
 		data-ready-gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;
 	};
 };
+
+/* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows
+ * what. Nothing in the image hardcodes an LED. */
+/ {
+	heartbeat_status {
+		compatible = "remappr,status-led";
+		led = <&led0>;
+		function = "heartbeat";
+		blink-ms = <150>;
+	};
+	link_status {
+		compatible = "remappr,status-led";
+		led = <&led1>;
+		function = "link";
+	};
+	activity_status {
+		compatible = "remappr,status-led";
+		led = <&led2>;
+		function = "activity";
+		flash-ms = <150>;
+	};
+};

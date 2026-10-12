@@ -18,8 +18,4 @@
  */
 int remappr_coproc_spi_host_init(void);
 
-/** Running count of frames received from the main MCU over SPI — a bench
- *  liveness signal (a changing value means the SPI link is exchanging). */
-uint32_t remappr_coproc_spi_host_rx_count(void);
-
 #endif /* REMAPPR_COPROC_SPI_HOST_H_ */

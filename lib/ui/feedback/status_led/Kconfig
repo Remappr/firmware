@@ -1,0 +1,11 @@
+# Remappr status LED level logic.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_STATUS_LED
+	bool "Remappr status LED level logic"
+	depends on REMAPPR
+	help
+	  Pure C: whether a status LED is lit, from the function it shows
+	  (link, pairing, bonded, heartbeat), its timing and the facts the image
+	  reported. No kernel dependency; unit-tested on native_sim and used by
+	  the status LED service (subsys/remappr/ui/status_led).
