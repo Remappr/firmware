@@ -10,6 +10,17 @@
 # The workspace layout comes from west.yml: <ws>/zephyr, <ws>/.venv and this repo
 # at <ws>/remappr-firmware. Override with ZEPHYR_BASE / REMAPPR_VENV if yours
 # differs. Output lands in <ws>/twister-out (twister's own rotation applies).
+#
+# The machine stays usable while it runs. Twister defaults to one job per CPU
+# thread, and its jobserver does not reach ninja (twister passes a pipe-style
+# jobserver; ninja 1.13 only joins a FIFO one), so every build also compiled on
+# every thread: a full run sat at a load of ~100 on 32 threads. Here twister
+# runs half as many jobs, each build compiles one file at a time, and the
+# whole run gets low CPU and I/O priority.
+#   REMAPPR_TWISTER_JOBS=N       concurrent builds/tests (default: half the CPU threads)
+#   CMAKE_BUILD_PARALLEL_LEVEL=N compile jobs per build (default 1)
+#   REMAPPR_TWISTER_NICE=N       CPU niceness, 0-19 (default 10)
+# A -j/--jobs after -- still wins (twister takes the last one).
 set -euo pipefail
 
 fw_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -35,5 +46,12 @@ done
 [[ ${1:-} == -- ]] && shift
 [[ ${#suites[@]} -eq 0 ]] && suites=("-T" "$fw_dir/tests")
 
+jobs=${REMAPPR_TWISTER_JOBS:-$(( $(nproc) / 2 ))}
+(( jobs >= 1 )) || jobs=1
+export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-1}
+prio=(nice -n "${REMAPPR_TWISTER_NICE:-10}")
+command -v ionice >/dev/null 2>&1 && prio+=(ionice -c 3)
+
 cd "$ws_dir"
-exec python3 "$ZEPHYR_BASE/scripts/twister" -p native_sim --inline-logs "${suites[@]}" "$@"
+exec "${prio[@]}" python3 "$ZEPHYR_BASE/scripts/twister" -p native_sim --inline-logs \
+	-j "$jobs" "${suites[@]}" "$@"
