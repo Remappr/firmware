@@ -66,18 +66,3 @@ config REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS
 	  host) costs at most this per report instead of blocking the loop —
 	  and every node's beacon — forever. Keep it well under the beacon
 	  period.
-
-config REMAPPR_DONGLE_LINK_BLINK_MS
-	int "Link-status LED blink half-period (ms)"
-	depends on REMAPPR_DONGLE_HUB
-	default 500
-	help
-	  Toggle interval of the dongle link-status LED while unlinked (~1 Hz
-	  blink). The LED is forced solid while a node is linked.
-
-config REMAPPR_DONGLE_BOND_FLASH_MS
-	int "Bond/pairing LED flash duration (ms)"
-	depends on REMAPPR_DONGLE_HUB
-	default 1500
-	help
-	  One-shot LED flash duration shown on a successful bond / pairing.

@@ -15,36 +15,12 @@
 #include "spi_host.h"
 
 #include <remappr/radio.h>
+#include <remappr/status_led.h>
 
 #include <zephyr/kernel.h>
-#include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
 
 LOG_MODULE_REGISTER(remappr_radio_coprocessor, LOG_LEVEL_INF);
-
-/* Bench diagnostic LEDs (the coprocessor is otherwise headless): LED1 = boot
- * heartbeat (proves the firmware is running), LED2 = 2.4 GHz link up (radio
- * ready/bonded), LED3 = pulses while SPI frames arrive from the main MCU
- * (proves the SPI link is actually exchanging, not just initialised). Absent
- * on boards without the led aliases (port == NULL → skipped). */
-#define DIAG_LED(n) GPIO_DT_SPEC_GET_OR(DT_ALIAS(led##n), gpios, {0})
-static const struct gpio_dt_spec led_alive = DIAG_LED(0);
-static const struct gpio_dt_spec led_link  = DIAG_LED(1);
-static const struct gpio_dt_spec led_spi   = DIAG_LED(2);
-
-static void diag_led_setup(const struct gpio_dt_spec *l)
-{
-	if (l->port != NULL && gpio_is_ready_dt(l)) {
-		(void)gpio_pin_configure_dt(l, GPIO_OUTPUT_INACTIVE);
-	}
-}
-
-static void diag_led_set(const struct gpio_dt_spec *l, int on)
-{
-	if (l->port != NULL) {
-		(void)gpio_pin_set_dt(l, on);
-	}
-}
 
 int main(void)
 {
@@ -64,26 +40,15 @@ int main(void)
 		return err;
 	}
 
-	/* Heartbeat + status on the on-board LEDs (the main thread is otherwise
-	 * idle once the radio/SPI threads are up). */
-	diag_led_setup(&led_alive);
-	diag_led_setup(&led_link);
-	diag_led_setup(&led_spi);
-
-	uint32_t last_rx = 0;
-	bool hb = false;
-
+#if defined(CONFIG_REMAPPR_STATUS_LED_SVC)
+	/* The status LEDs the board declares (heartbeat, link, SPI activity) run
+	 * on their own; only the radio link state is polled here, since the main
+	 * thread is otherwise idle once the radio and SPI threads are up. */
 	for (;;) {
-		hb = !hb;
-		diag_led_set(&led_alive, hb);                       /* ~3 Hz blink */
-		diag_led_set(&led_link, remappr_radio_ready() ? 1 : 0);
-
-		uint32_t rx = remappr_coproc_spi_host_rx_count();
-
-		diag_led_set(&led_spi, rx != last_rx ? 1 : 0);      /* SPI traffic */
-		last_rx = rx;
-		k_msleep(150);
+		remappr_status_led_link(remappr_radio_ready());
+		k_msleep(CONFIG_REMAPPR_STATUS_LED_TICK_MS);
 	}
+#endif
 
 	return 0;
 }

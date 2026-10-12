@@ -1,0 +1,70 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A status LED: one of the board's LEDs given a status function to show. The
+  firmware hardcodes no LED and no blink pattern — a device's status LEDs are
+  whatever its board or shield declares here. A device with none declared has
+  no status LEDs.
+
+  Declare one node per LED, anywhere in the tree (they are found by
+  compatible). `led` points at an LED the board already defines (a child of a
+  gpio-leds node), so the pin is described once:
+
+      link_status: link_status {
+          compatible = "remappr,status-led";
+          led = <&led0>;
+          function = "link";
+      };
+      pairing_status: pairing_status {
+          compatible = "remappr,status-led";
+          led = <&led3>;
+          function = "pairing";
+      };
+
+  Several LEDs may show the same function.
+
+compatible: "remappr,status-led"
+
+properties:
+  led:
+    type: phandle
+    required: true
+    description: |
+      The LED to drive: a child node of a gpio-leds node (it carries the
+      `gpios` property, including the active level).
+
+  function:
+    type: string
+    required: true
+    enum:
+      - "link"
+      - "pairing"
+      - "bonded"
+      - "heartbeat"
+      - "activity"
+    description: |
+      What the LED shows. The order matches enum remappr_status_led_fn
+      (include/remappr/status_led.h).
+        link      - blinks while no link is up, solid once one is (also a
+                    "powered and running" sign while unlinked)
+        pairing   - on while the pairing window is open
+        bonded    - lit for flash-ms after a device bonds
+        heartbeat - blinks for as long as the firmware runs
+        activity  - lit for flash-ms after each reported activity (for
+                    example a frame from the main MCU), so steady traffic
+                    reads as a flicker
+
+  blink-ms:
+    type: int
+    default: 500
+    description: |
+      Half-period of a blink in ms (500 = 1 Hz). 0 keeps a blinking function
+      solid on.
+
+  flash-ms:
+    type: int
+    default: 1500
+    description: |
+      How long a one-shot flash (the bonded and activity functions) stays lit,
+      in ms.

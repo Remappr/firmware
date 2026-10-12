@@ -79,3 +79,23 @@
 		channel-seed = /bits/ 8 <2 15 24 40 50 62 74 79 25 49 76 80 34 58 12 68>;
 	};
 };
+
+/* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows
+ * what. Nothing in the image hardcodes an LED. */
+/ {
+	link_status {
+		compatible = "remappr,status-led";
+		led = <&led0_green>;
+		function = "link";
+	};
+	bonded_status {
+		compatible = "remappr,status-led";
+		led = <&led1_green>;
+		function = "bonded";
+	};
+	pairing_status {
+		compatible = "remappr,status-led";
+		led = <&led1_blue>;
+		function = "pairing";
+	};
+};
