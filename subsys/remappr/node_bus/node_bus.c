@@ -1956,6 +1956,11 @@ uint32_t remappr_node_bus_cluster_now_ms(void)
 
 int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
 {
+	return remappr_node_bus_submit_input_aged(ev, 0U);
+}
+
+int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uint32_t age_us)
+{
 	struct remappr_input_event local;
 
 	if (!nb_inited || ev == NULL) {
@@ -1979,15 +1984,24 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
 	local = *ev;
 	local.src = (uint8_t)nb_ports[nb_upstream].my_short_id;
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-	/* §N4c mode-A: stamp the root-corrected time (16 µs ticks, §23) on a raw
-	 * position so the coordinator can order cross-node events on one clock. Only
-	 * for a mode-A emit and only once time-sync has converged; otherwise the field
-	 * stays as the caller left it (0) and the coordinator uses arrival time. */
+	/* §N4c mode-A: stamp the root-corrected capture time (16 µs ticks, §23) on a
+	 * raw position so the coordinator can order cross-node events on one clock.
+	 * Only for a mode-A emit and only once time-sync has converged; otherwise the
+	 * field stays as the caller left it (0) and the coordinator uses arrival time.
+	 * The local clock is a free-running u32 µs count, so the capture time is a
+	 * plain modular difference. */
 	if (remappr_node_bus_position_mode_active() &&
 	    nb_ports[nb_upstream].ts.synced) {
+		uint32_t at = nb_ts_now();
+
+		if (age_us < REMAPPR_INPUT_EVENT_AGE_MAX_US) {
+			at -= age_us;
+		}
 		local.timestamp = (uint16_t)((remappr_timesync_to_root(
-			&nb_ports[nb_upstream].ts, nb_ts_now()) / 16U) & 0xFFFFU);
+			&nb_ports[nb_upstream].ts, at) / 16U) & 0xFFFFU);
 	}
+#else
+	ARG_UNUSED(age_us);
 #endif
 	return nb_forward_upstream(&local);
 }

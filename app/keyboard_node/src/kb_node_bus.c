@@ -322,9 +322,10 @@ static uint8_t kb_fwd_seq;
  * the caches — so the reset never races a live forward. */
 static atomic_t kb_fwd_reset;
 
-/* Submit one forward edge; the sequence number advances only for an edge the bus
- * accepted, so the wire sequence has no holes. @return true when accepted. */
-static bool kb_fwd_submit(uint8_t kind, uint16_t input_id, bool pressed)
+/* Submit one forward edge, captured @p age_us ago (0 = now); the sequence number
+ * advances only for an edge the bus accepted, so the wire sequence has no holes.
+ * @return true when accepted. */
+static bool kb_fwd_submit(uint8_t kind, uint16_t input_id, bool pressed, uint32_t age_us)
 {
 	struct remappr_input_event ev = {
 		.kind = kind,
@@ -332,7 +333,7 @@ static bool kb_fwd_submit(uint8_t kind, uint16_t input_id, bool pressed)
 		.seq = kb_fwd_seq & 0x7,
 		.input_id = input_id,
 	};
-	int rc = remappr_node_bus_submit_input(&ev);
+	int rc = remappr_node_bus_submit_input_aged(&ev, age_us);
 
 	if (rc != 0) {
 		LOG_DBG("forward kind %u id 0x%04x %s refused (%d)", kind, input_id,
@@ -360,7 +361,7 @@ static void kb_pos_retry(void)
 			continue;
 		}
 		if (!kb_fwd_submit(REMAPPR_INPUT_KEY, pos,
-				   (kb_pos_pending_down[pos >> 3] & m) != 0U)) {
+				   (kb_pos_pending_down[pos >> 3] & m) != 0U, 0U)) {
 			kb_fwd_dirty = true;
 			return; /* still not accepted: keep order, retry next tick */
 		}
@@ -368,7 +369,7 @@ static void kb_pos_retry(void)
 	}
 }
 
-void kb_node_bus_forward_position(uint16_t pos, bool pressed)
+void kb_node_bus_forward_position(uint16_t pos, bool pressed, uint32_t time_us)
 {
 	if (pos >= KB_NUM_POSITIONS) {
 		return;
@@ -384,7 +385,13 @@ void kb_node_bus_forward_position(uint16_t pos, bool pressed)
 		}
 		return;
 	}
-	if (!kb_fwd_submit(REMAPPR_INPUT_KEY, pos, pressed)) {
+	/* Stamped with its capture time: an edge that waited in the run loop (or
+	 * queued behind others) still reaches the coordinator timed from the press.
+	 * Both clocks are free-running u32 µs, so the age is a modular difference.
+	 * A refused edge goes out later, from the retry, stamped when it is sent. */
+	uint32_t age_us = (time_us != 0U) ? (uint32_t)(now_us() - time_us) : 0U;
+
+	if (!kb_fwd_submit(REMAPPR_INPUT_KEY, pos, pressed, age_us)) {
 		kb_pos_pending[pos >> 3] |= m;
 		WRITE_BIT(kb_pos_pending_down[pos >> 3], pos & 0x7U, pressed);
 		kb_fwd_dirty = true;
@@ -430,7 +437,7 @@ static void kb_fwd_sync(void)
 		if (now == was) {
 			continue;
 		}
-		if (!kb_fwd_submit(REMAPPR_INPUT_KEY, usage, now)) {
+		if (!kb_fwd_submit(REMAPPR_INPUT_KEY, usage, now, 0U)) {
 			ok = false;
 			continue;
 		}
@@ -457,7 +464,7 @@ static void kb_fwd_sync(void)
 		bool now = (kb_fwd_want.modifiers & m) != 0U;
 		uint8_t usage = (uint8_t)(REMAPPR_KBD_MODIFIER_USAGE_MIN + bit);
 
-		if (!kb_fwd_submit(REMAPPR_INPUT_KEY, usage, now)) {
+		if (!kb_fwd_submit(REMAPPR_INPUT_KEY, usage, now, 0U)) {
 			ok = false;
 			continue;
 		}
@@ -470,7 +477,7 @@ static void kb_fwd_sync(void)
 	 * send the current value whenever it differs from what went out. */
 	if (kb_fwd_consumer_want != kb_fwd_consumer_sent) {
 		if (kb_fwd_submit(REMAPPR_INPUT_CONSUMER, kb_fwd_consumer_want,
-				  kb_fwd_consumer_want != 0U)) {
+				  kb_fwd_consumer_want != 0U, 0U)) {
 			kb_fwd_consumer_sent = kb_fwd_consumer_want;
 		} else {
 			ok = false;
@@ -478,7 +485,7 @@ static void kb_fwd_sync(void)
 	}
 	if (kb_fwd_sysctrl_want != kb_fwd_sysctrl_sent) {
 		if (kb_fwd_submit(REMAPPR_INPUT_SYSCTRL, kb_fwd_sysctrl_want,
-				  kb_fwd_sysctrl_want != 0U)) {
+				  kb_fwd_sysctrl_want != 0U, 0U)) {
 			kb_fwd_sysctrl_sent = kb_fwd_sysctrl_want;
 		} else {
 			ok = false;
@@ -509,7 +516,7 @@ void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed)
 	 * a departed or rejoining follower's held pointer is released by the
 	 * coordinator's synthesized releases. */
 	(void)kb_fwd_submit(REMAPPR_INPUT_POINTER,
-			    (uint16_t)(((uint16_t)op << 8) | code), pressed);
+			    (uint16_t)(((uint16_t)op << 8) | code), pressed, 0U);
 	LOG_DBG("forward pointer op %u code %u %s upstream", op, code,
 		pressed ? "down" : "up");
 }

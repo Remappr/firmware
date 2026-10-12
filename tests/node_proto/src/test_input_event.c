@@ -154,4 +154,16 @@ ZTEST(node_proto_input_event, test_age_us_wraps_across_16bit_boundary)
 	zassert_equal(remappr_input_event_age_us(65500, 16U), 16576U);
 }
 
+ZTEST(node_proto_input_event, test_age_us_stamp_ahead_is_zero)
+{
+	/* now = 16 ms = 1000 ticks, but the receiver's clock is floored to the ms:
+	 * a stamp taken 0.4 ms past that ms boundary (1025) arrives "before" it was
+	 * taken. That is a brand-new event, not one 65511 ticks (~1.05 s) old. */
+	zassert_equal(remappr_input_event_age_us(1025, 16U), 0U);
+	/* The far edge of the lower half is still a real age. */
+	zassert_equal(remappr_input_event_age_us((uint16_t)(1000U - 0x7FFFU), 16U),
+		      0x7FFFU * 16U);
+	zassert_equal(remappr_input_event_age_us((uint16_t)(1000U - 0x8000U), 16U), 0U);
+}
+
 ZTEST_SUITE(node_proto_input_event, NULL, NULL, NULL, NULL, NULL);
