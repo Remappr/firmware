@@ -134,6 +134,7 @@ static int rx_handshake(struct remappr_link *link, const uint8_t *payload,
 
 		/* Push the current full keyboard state once linked — the
 		 * dongle starts from nothing after a resume (§15). */
+		link->kbd_acked = false;
 		remappr_kbd_tx_change(&link->kbd_tx);
 		/* Re-send the §5 role on every resume too (radio_proto.h REPORT_ROLE
 		 * contract): a ROLE uplink is cleared when emitted, ACKed or not, so

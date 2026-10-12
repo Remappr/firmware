@@ -48,6 +48,7 @@ static const struct remappr_hub_config hub_cfg = {
 
 #define DOWNLINK_DEPTH 4
 #define CTRL_LOG_DEPTH 12 /* room for a full §9.2 reply chain + margin */
+#define KBD_LOG_DEPTH 16  /* hub keyboard reports, in arrival order */
 
 struct air {
 	struct remappr_hub hub;
@@ -81,6 +82,7 @@ struct air {
 	/* Captured hub-side outputs. */
 	uint8_t  last_kbd[REMAPPR_RADIO_KBD_PAYLOAD];
 	uint32_t kbd_reports;
+	uint8_t  kbd_log[KBD_LOG_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD];
 	struct remappr_radio_mouse last_mouse;
 	uint32_t mouse_reports;
 	uint16_t last_consumer;
@@ -113,6 +115,9 @@ static void capture_hub(struct air *a, int acts,
 	zassert_true(acts >= 0, "hub action err %d", acts);
 	if (acts & REMAPPR_HUB_ACT_KBD_REPORT) {
 		memcpy(a->last_kbd, out->kbd, sizeof(a->last_kbd));
+		if (a->kbd_reports < KBD_LOG_DEPTH) {
+			memcpy(a->kbd_log[a->kbd_reports], out->kbd, sizeof(a->last_kbd));
+		}
 		a->kbd_reports++;
 	}
 	if (acts & REMAPPR_HUB_ACT_MOUSE_REPORT) {
@@ -679,6 +684,118 @@ ZTEST(radio_link, test_keepalive_holds_failsafe)
 
 	zassert_mem_equal(a.last_kbd, up, sizeof(up),
 			  "failsafe did not release the stuck key");
+	air_teardown(&a);
+}
+
+/* Feed @p n keyboard states back to back (no slot in between), as the engine
+ * does for an instant tap or a macro, then let the link drain them. */
+static void kbd_burst(struct air *a, const uint8_t (*states)[REMAPPR_RADIO_KBD_PAYLOAD],
+		      size_t n, uint32_t periods)
+{
+	for (size_t i = 0; i < n; i++) {
+		zassert_equal(remappr_link_input_kbd(&a->link, states[i]), REMAPPR_RP_OK);
+	}
+	air_run(a, periods);
+}
+
+/* Linked and idle, with every report so far accounted: @return the log index
+ * the next hub keyboard report lands at. */
+static uint32_t kbd_settle(struct air *a)
+{
+	air_run(a, 2);
+	return a->kbd_reports;
+}
+
+/* An instant tap — the press and its release handed over in the same instant —
+ * reaches the dongle as a press then a release. The press used to be
+ * overwritten by the release before its first owner slot and never sent. */
+ZTEST(radio_link, test_kbd_instant_tap_not_collapsed)
+{
+	static const uint8_t tap[2][REMAPPR_RADIO_KBD_PAYLOAD] = {
+		{0, 0x10}, /* usage 0x04 down */
+		{0},       /* all up */
+	};
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint32_t base = kbd_settle(&a);
+
+	kbd_burst(&a, tap, ARRAY_SIZE(tap), 3);
+	zassert_equal(a.kbd_reports - base, 2U, "saw %u reports", a.kbd_reports - base);
+	zassert_mem_equal(a.kbd_log[base], tap[0], sizeof(tap[0]), "press lost");
+	zassert_mem_equal(a.kbd_log[base + 1U], tap[1], sizeof(tap[1]));
+	air_teardown(&a);
+}
+
+/* With HW ACKs the next state follows as soon as the one before it is delivered,
+ * not after its k repeats: the whole tap fits in one period's owner slots. */
+ZTEST(radio_link, test_kbd_queue_advances_on_ack)
+{
+	static const uint8_t tap[2][REMAPPR_RADIO_KBD_PAYLOAD] = {{0, 0x10}, {0}};
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+
+	uint32_t base = kbd_settle(&a);
+	uint32_t frames = a.uplink_frames;
+
+	kbd_burst(&a, tap, ARRAY_SIZE(tap), 1);
+	zassert_equal(a.kbd_reports - base, 2U, "tap not delivered within one period");
+	zassert_mem_equal(a.kbd_log[base], tap[0], sizeof(tap[0]));
+	/* 1 ACKed press + the release's 3 repeats = the period's 4 owner slots. */
+	zassert_equal(a.uplink_frames - frames, 4U, "saw %u uplinks",
+		      a.uplink_frames - frames);
+	air_teardown(&a);
+}
+
+/* A macro's taps (F17 down/up, F18 down/up) all reach the dongle, in order. */
+ZTEST(radio_link, test_kbd_macro_burst_in_order)
+{
+	static const uint8_t steps[4][REMAPPR_RADIO_KBD_PAYLOAD] = {
+		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01}, /* 0x6C F17 */
+		{0},
+		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02}, /* 0x6D F18 */
+		{0},
+	};
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint32_t base = kbd_settle(&a);
+
+	kbd_burst(&a, steps, ARRAY_SIZE(steps), 6);
+	zassert_equal(a.kbd_reports - base, 4U, "saw %u reports", a.kbd_reports - base);
+	for (uint32_t i = 0; i < 4U; i++) {
+		zassert_mem_equal(a.kbd_log[base + i], steps[i], sizeof(steps[i]),
+				  "step %u out of order", i);
+	}
+	air_teardown(&a);
+}
+
+/* More states than the queue holds: the oldest ones keep their place and the
+ * overflow folds into the newest entry, so the final state always lands. */
+ZTEST(radio_link, test_kbd_queue_overflow_keeps_latest)
+{
+	const uint32_t n = REMAPPR_LINK_KBD_QUEUE_DEPTH + 3U;
+	uint8_t states[REMAPPR_LINK_KBD_QUEUE_DEPTH + 3U][REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	struct air a;
+
+	for (uint32_t i = 0; i < n; i++) {
+		states[i][1] = (uint8_t)(i + 1U); /* distinct key sets */
+	}
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+
+	uint32_t base = kbd_settle(&a);
+
+	kbd_burst(&a, (const uint8_t (*)[REMAPPR_RADIO_KBD_PAYLOAD])states, n, 6);
+	/* The one on the air + a full queue, the last entry holding the final state. */
+	zassert_equal(a.kbd_reports - base, REMAPPR_LINK_KBD_QUEUE_DEPTH + 1U,
+		      "saw %u reports", a.kbd_reports - base);
+	zassert_mem_equal(a.kbd_log[base], states[0], sizeof(states[0]));
+	zassert_mem_equal(a.last_kbd, states[n - 1U], sizeof(states[0]), "final state lost");
 	air_teardown(&a);
 }
 

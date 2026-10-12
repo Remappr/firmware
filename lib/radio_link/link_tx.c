@@ -130,6 +130,12 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	if (link->state == REMAPPR_LINK_LINKED && link->synced) {
 		link->last_beacon_us = now_us;
 	}
+	/* The uplink just ACKed carried the keyboard state on the air: it reached
+	 * the dongle, so a queued successor may follow in the next owner slot. */
+	if (link->kbd_in_flight) {
+		link->kbd_in_flight = false;
+		link->kbd_acked = true;
+	}
 	/* Input is gated while a §6 relay reply is in flight, so a HW-ACKed uplink
 	 * here is the in-flight fragment reaching the dongle: retire it and promote
 	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
@@ -192,17 +198,74 @@ void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent)
 
 /* ---- input ------------------------------------------------------------------------ */
 
+/* Ring index of the newest queued keyboard state (kbd_q_count > 0). */
+static uint8_t rl_kbd_tail(const struct remappr_link *link)
+{
+	return (uint8_t)((link->kbd_q_head + link->kbd_q_count - 1U) %
+			 REMAPPR_LINK_KBD_QUEUE_DEPTH);
+}
+
+/* Put @p nkro on the air: it owes its k sends and no ACK has seen it yet. */
+static void rl_kbd_set_current(struct remappr_link *link, const uint8_t *nkro)
+{
+	memcpy(link->kbd, nkro, REMAPPR_RADIO_KBD_PAYLOAD);
+	link->kbd_acked = false;
+	remappr_kbd_tx_change(&link->kbd_tx);
+}
+
+void rl_kbd_collapse(struct remappr_link *link)
+{
+	if (link->kbd_q_count == 0U) {
+		return;
+	}
+	rl_kbd_set_current(link, link->kbd_q[rl_kbd_tail(link)]);
+	link->kbd_q_head = 0U;
+	link->kbd_q_count = 0U;
+}
+
+/* Once the state on the air is delivered (ACKed) or has used its k sends, the
+ * next queued one takes its place. */
+static void rl_kbd_advance(struct remappr_link *link)
+{
+	if (link->kbd_q_count == 0U ||
+	    (!link->kbd_acked && link->kbd_tx.pending > 0U)) {
+		return;
+	}
+	rl_kbd_set_current(link, link->kbd_q[link->kbd_q_head]);
+	link->kbd_q_head = (uint8_t)((link->kbd_q_head + 1U) % REMAPPR_LINK_KBD_QUEUE_DEPTH);
+	link->kbd_q_count--;
+}
+
 int remappr_link_input_kbd(struct remappr_link *link,
 			   const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
 {
 	if (link == NULL || nkro == NULL) {
 		return REMAPPR_RP_EINVAL;
 	}
-	if (memcmp(link->kbd, nkro, REMAPPR_RADIO_KBD_PAYLOAD) == 0) {
+
+	const uint8_t *newest = (link->kbd_q_count > 0U) ? link->kbd_q[rl_kbd_tail(link)]
+							 : link->kbd;
+
+	if (memcmp(newest, nkro, REMAPPR_RADIO_KBD_PAYLOAD) == 0) {
 		return REMAPPR_RP_OK;
 	}
-	memcpy(link->kbd, nkro, REMAPPR_RADIO_KBD_PAYLOAD);
-	remappr_kbd_tx_change(&link->kbd_tx);
+	/* Replace the state on the air only when nothing is queued and it no
+	 * longer owes a delivery (or nothing is sent at all, off the link). Else
+	 * queue behind it: overwriting a state that never left — the press of an
+	 * instant tap — loses the key. */
+	bool owed = !link->kbd_acked && link->kbd_tx.pending > 0U;
+
+	if (link->kbd_q_count == 0U && (!owed || link->state != REMAPPR_LINK_LINKED)) {
+		rl_kbd_set_current(link, nkro);
+		return REMAPPR_RP_OK;
+	}
+	if (link->kbd_q_count == REMAPPR_LINK_KBD_QUEUE_DEPTH) {
+		/* Full: fold into the newest entry; everything before it survives. */
+		memcpy(link->kbd_q[rl_kbd_tail(link)], nkro, REMAPPR_RADIO_KBD_PAYLOAD);
+		return REMAPPR_RP_OK;
+	}
+	link->kbd_q_count++;
+	memcpy(link->kbd_q[rl_kbd_tail(link)], nkro, REMAPPR_RADIO_KBD_PAYLOAD);
 	return REMAPPR_RP_OK;
 }
 
@@ -260,7 +323,7 @@ int remappr_link_input_system(struct remappr_link *link, uint8_t usage)
 
 static bool input_due(const struct remappr_link *link, uint32_t now_us)
 {
-	return remappr_kbd_tx_due(&link->kbd_tx, now_us) ||
+	return remappr_kbd_tx_due(&link->kbd_tx, now_us) || link->kbd_q_count > 0U ||
 	       link->consumer_reps > 0U || link->system_reps > 0U ||
 	       link->mouse_pending;
 }
@@ -276,6 +339,7 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	const uint8_t *p;
 	size_t plen;
 
+	rl_kbd_advance(link);
 	if (remappr_kbd_tx_due(&link->kbd_tx, now_us)) {
 		report = REMAPPR_RADIO_REPORT_KBD_STATE;
 		p = link->kbd;
@@ -318,6 +382,7 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	switch (report) {
 	case REMAPPR_RADIO_REPORT_KBD_STATE:
 		remappr_kbd_tx_sent(&link->kbd_tx, now_us);
+		link->kbd_in_flight = true;
 		break;
 	case REMAPPR_RADIO_REPORT_CONSUMER:
 		link->consumer_reps--;
@@ -407,6 +472,9 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		return REMAPPR_RP_EINVAL;
 	}
 	memset(out, 0, sizeof(*out));
+	/* The previous pass's uplink has had its ACK verdict (or none came):
+	 * whatever this pass sends is attributed afresh. */
+	link->kbd_in_flight = false;
 
 	int acts = 0;
 
