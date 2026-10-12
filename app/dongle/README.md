@@ -14,26 +14,27 @@ sealed, to the addressed node.
 It has **no runtime config blob**: no config store, no dispatcher. Its settings
 are build-time Kconfig plus the NKRO preference it stores itself.
 
-## Boards
+## Hardware
 
-| Board | Notes |
-| --- | --- |
-| `nrf52840dongle/nrf52840` | The product target (Nordic USB dongle, open bootloader). Settings are pinned at 0x80000 by `pm_static_nrf52840dongle_nrf52840.yml` to stay clear of the bootloader. |
-| `nrf52840dk/nrf52840` | Debug target with a UART console. |
-| `native_sim` | Build check. |
+Any Zephyr board with a 2.4 GHz radio the radio layer supports and a USB device
+controller. Status LEDs come from the board's `led0`/`led2`/`led3` aliases. A
+board whose bootloader owns part of the flash pins the settings partition away
+from it (for example `pm_static_nrf52840dongle_nrf52840.yml`). Where it has
+run: [tested microcontrollers](../../README.md#tested-microcontrollers).
 
 ## Build and flash
 
 ```sh
-west build -p always -b nrf52840dongle/nrf52840 remappr-firmware/app/dongle
+west build -p always -b <board> remappr-firmware/app/dongle
 ```
 
-The dongle has no SWD header: flash it over USB DFU with `nrfutil` (see
+Flash it the way the board allows: a debug probe, or USB DFU for a USB-stick
+board without a debug header (see
 [`docs/hil/dongle-connect-bench.md`](../../docs/hil/dongle-connect-bench.md)).
 
 ## Status
 
-Proven on hardware as the receiver for the U5A5 + coprocessor split tier and for
-single-chip nRF52840 nodes, including relayed control reads. Dongle-side node
+Proven on hardware as the receiver for split devices (main MCU + radio
+coprocessor) and for single-chip radio nodes, including relayed control reads. Dongle-side node
 self-identification and remote pairing are still listed as unproven in the
 bench procedure above.

@@ -12,48 +12,52 @@ behaviors, combos, macros, RGB, encoders, cluster map, link profile and
 autocorrect all come from the stored RMBC blob (`src/kb_config.c`). Without a
 stored blob it falls back to the devicetree `remappr,keymap` defaults.
 
-## Boards
+## Hardware
 
-| Board | Notes |
-| --- | --- |
-| `nucleo_u5a5zj_q` | STM32U5A5. Main MCU of the split tier (radio on a coprocessor over SPI). MCUboot. |
-| `nucleo_u575zi_q` | STM32U575. Node-bus follower on the bench. MCUboot. No mouse interface (out of USB endpoints). |
-| `nrf52840dk/nrf52840` | Single-chip 2.4 GHz node (`radio_local.conf`) or matrix test board. No MCUboot. |
-| `promicro_nrf52840/nrf52840/uf2` | UF2 build for the `nrf52840_test` macropad. |
-| `nrf54lm20dk/nrf54lm20a/cpuapp` | Builds in CI (MCUboot, frozen flash map); not run on hardware. |
-| `native_sim` | Boot smoke test only. |
+Any Zephyr board with a USB device controller and GPIOs for the keys. What the
+device has is described in devicetree, not in this app's code:
 
-Hardware comes from a shield, scoped to this image so it does not leak into
-MCUboot: `-Dkeyboard_node_SHIELD=<shield>` with `remappr_bench14`,
-`remappr_proto_matrix` or `nrf52840_test` (see [`boards/shields/`](../../boards/shields)).
+- **Keys and LEDs** come from a shield (`boards/shields/`), applied to this
+  image only so they do not leak into MCUboot: `-Dkeyboard_node_SHIELD=<shield>`.
+  The matrix driver (`remappr,kbd-matrix`) takes rows, columns and diode
+  direction from devicetree.
+- **Board files** in `boards/` add what a board needs beyond the shield: which
+  subsystems it enables, the control interface, flash partitions for MCUboot.
+  A new board adds a `<board>.conf` and `<board>.overlay` here.
+- **Transports and roles** are added with [snippets](../../snippets):
+  `remappr-radio-spi` (2.4 GHz through a radio coprocessor), `remappr-ble`,
+  `remappr-node-bus-main`, `remappr-failover-degrade`,
+  `remappr-failover-election`, `remappr-hid-mouse`, `remappr-onboard-btn`.
+  `radio_local.conf` enables an on-chip 2.4 GHz radio instead.
 
-Transports and roles are added with [snippets](../../snippets):
-`remappr-radio-spi` (2.4 GHz through a coprocessor), `remappr-ble`,
-`remappr-node-bus-main`, `remappr-failover-degrade`, `remappr-failover-election`,
-`remappr-hid-mouse`, `remappr-onboard-btn`.
+Where it has run: [tested microcontrollers](../../README.md#tested-microcontrollers).
 
 ## Build
 
 ```sh
-# STM32U5A5 + bench shield + 2.4 GHz through the coprocessor
-west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
-	-S remappr-radio-spi -- -Dkeyboard_node_SHIELD=remappr_bench14
+# A board with a shield
+west build -p always -b <board> remappr-firmware/app/keyboard_node \
+	-- -Dkeyboard_node_SHIELD=<shield>
 
-# nRF52840 DK as a single-chip 2.4 GHz node
-west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/keyboard_node \
-	-- -Dkeyboard_node_SHIELD=remappr_proto_matrix -Dkeyboard_node_EXTRA_CONF_FILE=radio_local.conf
+# The same, with 2.4 GHz through a radio coprocessor
+west build -p always -b <board> remappr-firmware/app/keyboard_node \
+	-S remappr-radio-spi -- -Dkeyboard_node_SHIELD=<shield>
+
+# The same, with an on-chip 2.4 GHz radio
+west build -p always -b <board> remappr-firmware/app/keyboard_node \
+	-- -Dkeyboard_node_SHIELD=<shield> -Dkeyboard_node_EXTRA_CONF_FILE=radio_local.conf
 ```
 
-MCUboot boards build through sysbuild: flash `mcuboot` once, then
-`keyboard_node/zephyr/zephyr.signed.hex`. CLion presets are in
-`CMakePresets.json` (app image only, no MCUboot).
+Boards with an MCUboot flash map (see `sysbuild/`) build through sysbuild:
+flash `mcuboot` once, then `keyboard_node/zephyr/zephyr.signed.hex`. CLion
+presets are in `CMakePresets.json` (app image only, no MCUboot).
 
 Extra config files in this directory:
 
 - `radio_local.conf` — in-process 2.4 GHz radio (ESB) with the config store and
   control plane, so the node answers relayed reads.
 - `election.conf` — node-bus main election (opt-in).
-- `dk_buttons.overlay` — the nRF52840 DK's four buttons as a test keymap.
+- `dk_buttons.overlay` — a development kit's buttons as a test keymap.
 
 ## Configure and control
 
@@ -61,7 +65,7 @@ Push a config with the Remappr app, or with
 [`tools/control_cli`](../../tools/control_cli) (`push`, `info`, `diag`,
 `cluster-diag`, …). The control interface is a vendor HID interface on USB, a
 GATT service with `remappr-ble`, or relayed through the dongle with a radio
-build. The plain nRF52840 DK build has no control interface.
+build. A board that enables none of these has no control interface.
 
 ## Bench-only files
 
@@ -72,9 +76,9 @@ are used by a product build.
 
 ## Status
 
-Proven on the U5A5 and U575 Nucleo boards (standalone, split tier with the
-coprocessor and dongle, and as a node-bus coordinator/follower pair) and on the
-nRF52840 DK. Bench results and open checks:
+Proven on hardware: standalone, split (with a radio coprocessor and the
+dongle), and as a coordinator/follower pair on the node bus. Bench results and
+open checks are in
 [`docs/hil/2026-10-audit-verification.md`](../../docs/hil/2026-10-audit-verification.md).
 Control-plane authentication is built but off on every board (`CONTROL_AUTH=n`,
 marked DEV) and not yet proven on hardware.

@@ -3,9 +3,11 @@
 
 Remappr is one modular firmware platform for many kinds of input devices:
 keyboards and keyboard nodes, mice, 2.4 GHz dongles, radio coprocessors and the
-split or clustered devices built from them. It is built on Zephyr (Nordic nRF
-Connect SDK 3.3). It runs on nRF52840 and STM32U5 boards today; nRF54 targets
-build in CI but have not been run on hardware.
+split or clustered devices built from them. It is built on Zephyr (through the
+Nordic nRF Connect SDK), so it is not tied to one chip or one board: a device is
+any board Zephyr supports that has the peripherals its role needs, described in
+devicetree. The microcontrollers it has been tested on are listed
+[below](#tested-microcontrollers).
 
 Three rules shape the whole tree:
 
@@ -23,18 +25,18 @@ The long-form vision is in the
 [architecture plan](docs/remappr_firmware_architecture_plan.md) (§0–§1) and the
 [universal modular architecture plan](docs/universal_modular_firmware_architecture_plan.md).
 
-## Where things stand
+## Device types
 
-The platform is real but the vision is not complete everywhere. What is true
-today:
+One image per device type. Each needs only the peripherals listed; the board
+and shield devicetree supply them.
 
-| Device type | App | Runtime JSON config | Hardware status |
-| --- | --- | --- | --- |
-| Keyboard node (also the cluster coordinator and follower) | [`app/keyboard_node`](app/keyboard_node) | Yes: the full blob | Proven on STM32U5A5 / U575 Nucleo boards and the nRF52840 DK |
-| Mouse | [`app/mouse`](app/mouse) | No | Builds; not yet proven on hardware |
-| 2.4 GHz USB dongle | [`app/dongle`](app/dongle) | No | Proven (nRF52840 dongle and DK) |
-| Radio coprocessor (the radio half of a split device) | [`app/radio_coprocessor`](app/radio_coprocessor) | No (follows its main MCU) | Proven (nRF52840 DK behind an STM32U5A5) |
-| Cluster simulator (test harness, not a product) | [`app/cluster_node`](app/cluster_node) | — | `native_sim` only |
+| Device type | Image | Needs | Runtime JSON config | Status |
+| --- | --- | --- | --- | --- |
+| Keyboard node — standalone, or the coordinator / follower of a cluster | [`app/keyboard_node`](app/keyboard_node) | Key inputs (matrix, direct pins, encoders); a USB device controller; optionally a 2.4 GHz radio (on-chip or a coprocessor over SPI), BLE, UARTs for the node bus, LEDs | Yes: the full blob | Proven on hardware |
+| Mouse | [`app/mouse`](app/mouse) | A pointer sensor or input device; USB; optionally a 2.4 GHz radio | No | Builds; not yet proven on hardware |
+| 2.4 GHz USB dongle | [`app/dongle`](app/dongle) | A 2.4 GHz radio and a USB device controller | No | Proven on hardware |
+| Radio coprocessor — the radio half of a split device | [`app/radio_coprocessor`](app/radio_coprocessor) | A 2.4 GHz radio and an SPI slave | No (follows its main MCU) | Proven on hardware |
+| Cluster simulator — a test harness, not a product | [`app/cluster_node`](app/cluster_node) | — | — | `native_sim` |
 
 Known gaps against the vision (tracked in [docs/README.md](docs/README.md#known-gaps)):
 
@@ -43,6 +45,26 @@ Known gaps against the vision (tracked in [docs/README.md](docs/README.md#known-
 - Some identity and timing values are still build-time settings: the node-bus
   node ID, USB VID/PID and strings, the BLE name, and the 2.4 GHz timing
   constants.
+
+## Tested microcontrollers
+
+The firmware is written against Zephyr APIs and devicetree, not against these
+parts; this is where it has actually run. "Build only" means the image builds in
+CI but has not been run on that part.
+
+| Microcontroller | Roles tested | Status |
+| --- | --- | --- |
+| STM32U5A5 | Keyboard node; split-device main MCU (radio on a coprocessor); cluster coordinator | Proven on hardware |
+| STM32U575 | Keyboard node; cluster follower | Proven on hardware |
+| nRF52840 | Keyboard node with on-chip 2.4 GHz and BLE; 2.4 GHz dongle; radio coprocessor | Proven on hardware |
+| nRF52840 | Mouse | Build only |
+| nRF54LM20A | Keyboard node | Build only |
+| nRF54L15 | Radio coprocessor | Build only |
+
+The 2.4 GHz radio currently has a Nordic (ESB) backend; other radio families
+plug in behind the same interface
+([adding a wireless family](docs/dev/adding-a-wireless-family.md),
+[adding a radio backend](docs/dev/adding-a-radio-backend.md)).
 
 ## How configuration flows
 
@@ -76,9 +98,9 @@ compiler kept for the CI golden test; the real one is the package above.
 | --- | --- |
 | [`lib/`](lib) | Pure C logic: no Zephyr calls, unit-tested on `native_sim` (behavior engine, config blob, radio protocol and link core, node protocol, crypto, …) |
 | [`subsys/remappr/`](subsys/remappr) | The only code that touches Zephyr: USB/BLE HID, host-link arbiter, node bus, radio link, control plane, config store, UI, OTA |
-| [`app/`](app) | One thin image per device type (table above) |
+| [`app/`](app) | One thin image per device type ([table above](#device-types)) |
 | [`include/remappr/`](include/remappr) | Public headers for `lib/` and `subsys/` |
-| [`boards/shields/`](boards/shields) | Keyboard shields (matrix, LEDs) for the supported boards |
+| [`boards/shields/`](boards/shields) | Shields: the keys, LEDs and other parts of a device, in devicetree, on top of any board |
 | [`snippets/`](snippets) | Build add-ons: radio over SPI, BLE, node-bus roles, failover |
 | [`drivers/`](drivers), [`dts/`](dts) | Out-of-tree drivers and devicetree bindings (e.g. `remappr,kbd-matrix`) |
 | [`tests/`](tests) | One `native_sim` twister suite per module |
@@ -96,13 +118,16 @@ This repo is the west manifest of a T2 workspace (it pins NCS 3.3.0):
 west init -l remappr-firmware && west update
 ```
 
-Build an app for a board (the shield and snippets select the hardware and
-transports):
+Build an image for a board. The shield describes the device's keys and LEDs;
+snippets add transports and roles (for example `remappr-radio-spi`,
+`remappr-ble`, `remappr-node-bus-main`):
 
 ```sh
-west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
-	-S remappr-radio-spi -- -Dkeyboard_node_SHIELD=remappr_bench14
+west build -p always -b <board> remappr-firmware/app/<image> \
+	[-S <snippet> ...] -- -D<image>_SHIELD=<shield>
 ```
+
+Each `app/*/README.md` has a concrete example.
 
 Run the unit tests on `native_sim` (about 90 s, about 60 % of the CPU):
 
