@@ -42,21 +42,6 @@ struct keymap_entry {
 	uint16_t input_code;
 };
 
-/* ---- Tier 0 HIL bench inputs (§44.3 sink validation on real hardware) ------
- * Compiled only when the bench overlay defines the input nodes (built via
- * EXTRA_DTC_OVERLAY_FILE=bench/...). A normal build defines none of this. Shared
- * by kb_layout.c (keymap[] init), the input callback and engine_setup() (the
- * synthetic-encoder rebind), so it lives here. */
-#if DT_NODE_EXISTS(DT_NODELABEL(bench_qdec)) || \
-	DT_NODE_EXISTS(DT_NODELABEL(bench_keys))
-#define BENCH_INPUTS 1
-/* Synthetic input codes for the two encoder rotation directions, in a private
- * range above the real INPUT_KEY_* space, so the position engine can bind a
- * turn like any key. */
-#define BENCH_ENC_CW_CODE  0x0F00U
-#define BENCH_ENC_CCW_CODE 0x0F01U
-#endif
-
 #define KB_KEYMAP_NODE DT_NODELABEL(remappr_keymap)
 
 /* ---- Position counts (keymap-dsl §7) -------------------------------------
@@ -85,25 +70,23 @@ struct keymap_entry {
 #define KB_DT_POSITIONS 0
 #endif
 
-#if defined(BENCH_INPUTS)
-#define KB_BENCH_COUNT 8 /* must equal the bench entries in keymap[] */
-#else
-#define KB_BENCH_COUNT 0
-#endif
+/* Extra inputs: `remappr,extra-input` nodes (dts/bindings/remappr,extra-input.yaml)
+ * declare off-matrix keys outside the keymap node — a board button, a test rig —
+ * without editing the keymap. They take the positions after the keymap's, in
+ * instance order, and type their own label until the config binds them. */
+#define KB_NUM_EXTRA_NODES DT_NUM_INST_STATUS_OKAY(remappr_extra_input)
 
-/* Total engine positions: DT positions (matrix + off-matrix) plus bench; at
- * least one (the headless inert position). */
-#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
-#define KB_NUM_POSITIONS (KB_DT_POSITIONS + KB_BENCH_COUNT)
-#elif defined(BENCH_INPUTS)
-#define KB_NUM_POSITIONS KB_BENCH_COUNT
+/* Total engine positions: DT positions (matrix + off-matrix) plus extra-input
+ * nodes; at least one (the headless inert position). */
+#if DT_NODE_EXISTS(KB_KEYMAP_NODE) || KB_NUM_EXTRA_NODES > 0
+#define KB_NUM_POSITIONS (KB_DT_POSITIONS + KB_NUM_EXTRA_NODES)
 #else
 #define KB_NUM_POSITIONS 1
 #endif
 
 /* Engine layer capacity (keymap-dsl §5.4) and the count of layer_* child nodes
  * actually defined on the keymap node. A board with a keymap node sizes the
- * layer store from its max-layers; bench / headless builds have one layer. */
+ * layer store from its max-layers; headless builds have one layer. */
 #if DT_NODE_EXISTS(KB_KEYMAP_NODE)
 #define KB_MAX_LAYERS DT_PROP(KB_KEYMAP_NODE, max_layers)
 #define KB_LAYER_ADD_ONE(child) +1
@@ -343,32 +326,6 @@ extern uint8_t rgb_last_layer;
 void rgb_apply_blob(const uint8_t *blob, size_t len);
 void rgb_apply_from_store(void);
 #endif
-
-/* ---- Tier 1 HIL bench: ADC slide fader (§44; owned by kb_bench.c) ---------
- *
- * A linear slide potentiometer on the ADC drives the RGB master brightness, so
- * an analog input is proven end-to-end on real hardware. Compiled only when a
- * bench overlay declares a `zephyr,user` io-channels phandle (a normal build has
- * none, so the unit is inert). The legacy path reads the wiper inline; under
- * CONFIG_REMAPPR_UI_INPUT_SVC the shared subsys/remappr/ui ADC poller feeds the
- * brightness sink instead. The run loop ticks kb_bench_fader_poll() at ~20 Hz;
- * the legacy path also sets the channel up once at boot (kb_bench_fader_init).
- * The activation macros are computed here so main.c (run loop + boot) and
- * kb_bench.c agree on exactly when each entry point exists. */
-#if defined(CONFIG_REMAPPR_BEHAVIOR)
-#if defined(CONFIG_ADC) && DT_NODE_HAS_PROP(DT_PATH(zephyr_user), io_channels)
-#define KB_BENCH_ADC_FADER 1
-#endif
-#if defined(KB_BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-#define KB_BENCH_FADER_INIT 1 /* legacy inline path sets up the ADC channel */
-void kb_bench_fader_init(void);
-#endif
-#if (defined(KB_BENCH_ADC_FADER) && !defined(CONFIG_REMAPPR_UI_INPUT_SVC)) || \
-	(defined(CONFIG_REMAPPR_UI_INPUT_SVC) && defined(CONFIG_REMAPPR_RGB_LED))
-#define KB_BENCH_FADER_POLL 1
-void kb_bench_fader_poll(void);
-#endif
-#endif /* CONFIG_REMAPPR_BEHAVIOR */
 
 /* ---- Engine + behavior action sinks (owned by main.c / kb_sinks.c) -------
  *

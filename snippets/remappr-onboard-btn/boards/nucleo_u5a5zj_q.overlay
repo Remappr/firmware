@@ -2,11 +2,11 @@
  * §N4c mode-A bench: the onboard blue USER button (B1 / PC13) as a pollable
  * cluster input on the coordinator, alongside the remappr_bench14 matrix.
  *
- * Declaring `bench_keys` trips BENCH_INPUTS (kb_internal.h), which appends 8
- * off-matrix positions after the shield's 14 matrix keys (positions 14..21).
- * The button emits INPUT_KEY_SPACE -> off-matrix index 5 -> position 19 (14+5).
- * Poll (not EXTI13) to dodge the STM32 shared-EXTI-line issue and to coexist
- * with the coproc's data-ready EXTI (PD15) — bench_keys claims no interrupt.
+ * The gpio-keys node reports the button as INPUT_KEY_SPACE; the
+ * `remappr,extra-input` node gives that code the first position after the
+ * shield's keymap (position 14 with the 14-key remappr_bench14). Poll (not
+ * EXTI13) to dodge the STM32 shared-EXTI-line issue and to coexist with the
+ * coproc's data-ready EXTI (PD15) — the node claims no interrupt.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -14,13 +14,13 @@
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
 /* Free PC13 from the base (interrupt-driven) gpio-keys button so the polling
- * bench_keys below is the sole gpio-keys consumer of the pin. */
+ * onboard_keys below is the sole gpio-keys consumer of the pin. */
 &user_button {
 	status = "disabled";
 };
 
 / {
-	bench_keys: bench_keys {
+	onboard_keys: onboard_keys {
 		compatible = "gpio-keys";
 		polling-mode;
 		/* 50 ms (was 10): the diode-less USER button chatters; a clean hold keeps
@@ -31,5 +31,10 @@
 			gpios = <&gpioc 13 GPIO_ACTIVE_HIGH>;
 			zephyr,code = <INPUT_KEY_SPACE>;
 		};
+	};
+
+	onboard_usr_key {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_SPACE>;
 	};
 };
