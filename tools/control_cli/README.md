@@ -49,6 +49,16 @@ python3 make_dongle_blob.py dongle.rmbc --version 2 --nkro on \
 python3 control_cli.py --pid 0x0002 push dongle.rmbc
 ```
 
+`make_radio_blob.py` adds a node's radio link settings (`TBL_RADIO`) to a
+config. A keyboard needs its keymap in the same blob, so pass the current
+config as `--base`; only the settings you name are set:
+
+```sh
+python3 make_radio_blob.py radio.rmbc --base current.rmbc --version 32 \
+	--keepalive-ms 30 --beacon-loss-ms 900 --input-repeats 4 --auto-pair on
+python3 control_cli.py push radio.rmbc
+```
+
 `get-layout` fetches the per-key physical layout (input code + centre x/y in
 key-units + rotation) so a host can render the board:
 

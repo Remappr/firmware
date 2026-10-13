@@ -64,6 +64,12 @@ extern "C" {
  *  on the read-back path, just the bit. */
 #define REMAPPR_SPI_LINK_CAP_READBACK (1U << 0)
 
+/** The peer takes SET_RADIO_CONFIG (device-config plan, step 2): the radio
+ *  settings the main MCU's config carries. The main sends them only when the
+ *  negotiated caps hold this bit, so an older coprocessor never sees the verb
+ *  and simply keeps its build defaults. */
+#define REMAPPR_SPI_LINK_CAP_RADIO_CONFIG (1U << 1)
+
 /* ---- frame geometry ------------------------------------------------------- */
 
 /*
@@ -143,6 +149,8 @@ enum remappr_spi_link_type {
 	REMAPPR_SPI_LINK_GET_SHORT_ID    = 0x1B, /* v3: read self short-id (reply SHORT_ID) */
 	REMAPPR_SPI_LINK_GET_ERR_COUNTERS = 0x1C, /* v3: read error counters (reply ERR_COUNTERS) */
 	/* 0x1D reserved: GET_LINK_STATS — deferred (§4.3; no node-side data source yet) */
+	REMAPPR_SPI_LINK_SET_RADIO_CONFIG = 0x1E, /* CAP_RADIO_CONFIG: payload = 8-byte
+						   * radio settings (radio_settings.h) */
 	REMAPPR_SPI_LINK_FW_BEGIN        = 0x20, /* radio-MCU image bridging, §22 */
 	REMAPPR_SPI_LINK_FW_CHUNK        = 0x21,
 	REMAPPR_SPI_LINK_FW_GET_OFFSET   = 0x22,

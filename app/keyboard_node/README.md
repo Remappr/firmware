@@ -7,10 +7,11 @@ then the 2.4 GHz dongle, then BLE. The same image is also the node-bus
 **coordinator** or **follower** of a clustered keyboard, chosen at runtime by
 the config and the link negotiation.
 
-It is the only app that reads the runtime config blob today: the keymap,
-behaviors, combos, macros, RGB, encoders, cluster map, link profile and
-autocorrect all come from the stored RMBC blob (`src/kb_config.c`). Without a
-stored blob it falls back to the devicetree `remappr,keymap` defaults.
+The keymap, behaviors, combos, macros, RGB, encoders, cluster map, link
+profile, 2.4 GHz radio settings and autocorrect all come from the stored RMBC
+blob (`src/kb_config.c`). On a split build the radio settings go on to the
+radio coprocessor over SPI. Without a stored blob it falls back to the
+devicetree `remappr,keymap` defaults.
 
 ## Hardware
 

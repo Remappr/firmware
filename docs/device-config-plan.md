@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Device config for the mouse, dongle and radio coprocessor — plan v0.1
 
-Status: **approved 2026-10-12. Step 1 (the dongle) done and proven on
-hardware 2026-10-13; step 2 next.** Rulings: dongle first;
+Status: **approved 2026-10-12. Step 1 (the dongle) and step 2 (the radio
+settings and the coprocessor) done and proven on hardware 2026-10-13; step 3
+(the mouse) next.** Rulings: dongle first;
 the coprocessor takes its radio settings from the main MCU's config; a live
 command sticks until the next COMMIT. Closes the Known gap "only `keyboard_node`
 is JSON-configurable" ([docs/README.md](README.md)).
@@ -73,7 +74,7 @@ value. The JSON side already has `node.personality: "dongle"`.
 | --- | --- | --- |
 | `TBL_MOUSE` v2 (8) | mouse | v1 fields, plus: scroll divisor, invert X/Y/wheel, swap X/Y, DPI step list, button remap (8 entries) |
 | `TBL_DONGLE` (25, new) | dongle | `set` bitmask, NKRO, pair window ms, pair-done replay ms, failsafe ms, roster-live ms, HID submit timeout ms (built) |
-| `TBL_RADIO` (26, new) | any node with a radio | auto-pair, keepalive ms, input repeats, beacon loss ms |
+| `TBL_RADIO` (26, new) | any node with a radio | `set` bitmask, auto-pair, input repeats (sends per change, keyboard state and media/system alike) 1–8, keepalive ms 20–1000, beacon loss ms 200–10000 (built; 8-byte form in `include/remappr/radio_settings.h`) |
 
 Unknown tables are already skipped by older readers, and v1 readers ignore
 v2's tail.
@@ -115,11 +116,20 @@ the saved config; a live command is a quick tweak.
 
 **Radio coprocessor**
 - No store of its own: the main MCU owns the config (split tier, §13).
-- New SPI link opcode `SET_RADIO_CONFIG` carries the `TBL_RADIO` fields. The
-  main MCU sends it after every link negotiation (so a coprocessor reset gets
-  it again) and after a COMMIT that changes it.
+- New SPI link opcode `SET_RADIO_CONFIG` (0x1E) carries the 8-byte
+  `TBL_RADIO` form. It is gated on a new caps bit, `CAP_RADIO_CONFIG`, so a
+  coprocessor without it never sees the verb and keeps its defaults. The main
+  MCU sends it once per link negotiation (so a coprocessor reset gets it
+  again), and on every COMMIT. With no `TBL_RADIO` it still sends the
+  defaults, so a main reboot undoes settings a coprocessor kept. (Built.)
 - `keyboard_node` applies `TBL_RADIO` locally on a single-chip radio build, and
-  forwards it on a split build.
+  forwards it on a split build, through one call,
+  `remappr_radio_apply_settings()`. It may run before `remappr_radio_init()`;
+  the radio service keeps the settings. (Built.)
+- Auto-pair only arms or disarms pairing while the node is unbonded, and never
+  overrides an explicit pair or unpair request. The keepalive must stay below
+  the dongle's failsafe with room for one lost frame; that rule spans two
+  devices, so the node cannot check it.
 - SPI credit windows and queue depths stay build-time (link internals, not
   user settings).
 

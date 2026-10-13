@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include <remappr/radio_proto.h>
+#include <remappr/radio_settings.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -71,6 +72,17 @@ int remappr_radio_unpair(void);
  *  role 0 (IDLE) is ignored. On the split tier the coprocessor owns the link
  *  and applies it there. @return 0 on enqueue/send, negative errno. */
 int remappr_radio_set_role(uint8_t role);
+
+/** Apply a config's radio settings (TBL_RADIO; device-config plan, step 2):
+ *  auto-pair, sends per input change, idle keepalive and beacon-loss horizon.
+ *  @p s NULL, or a field whose set bit is clear, means the build default.
+ *  Callable before remappr_radio_init(): the settings are kept and used from
+ *  the start. Auto-pair only arms or disarms pairing while unbonded and only
+ *  when no explicit remappr_radio_pair() / _unpair() request stands. On the
+ *  split tier the main MCU forwards the settings to the coprocessor now and
+ *  again after every link negotiation, so a coprocessor reset keeps them.
+ *  @return 0, -EINVAL for an out-of-range field, or a negative errno. */
+int remappr_radio_apply_settings(const struct remappr_radio_settings *s);
 
 /** Set or clear a key in the keyboard state (usage 0x04..0x77). */
 void remappr_radio_set_key(uint8_t usage, bool pressed);

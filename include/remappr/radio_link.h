@@ -389,6 +389,18 @@ int remappr_link_pair_start(struct remappr_link *link, bool arm);
  */
 int remappr_link_unpair(struct remappr_link *link);
 
+/**
+ * Change the link's user-tunable timing at runtime (device-config plan, step 2;
+ * a config's TBL_RADIO): the idle keepalive period, the beacon-loss
+ * supervision horizon and the sends per input change (keyboard state and
+ * consumer/system alike). A 0 restores that knob's default, exactly as
+ * remappr_link_init() fills a zeroed config. Takes effect at once: keepalive
+ * and supervision read the config live, a new repeat count applies from the
+ * next input change. Pure: touches only @p link.
+ */
+void remappr_link_set_tuning(struct remappr_link *link, uint32_t keepalive_us,
+			     uint32_t beacon_loss_us, uint8_t repeats);
+
 /* ==========================================================================
  * RX / time
  * ========================================================================== */
