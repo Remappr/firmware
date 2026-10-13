@@ -25,6 +25,7 @@
 
 #include <remappr/radio_proto.h>
 #include <remappr/radio_settings.h>
+#include <remappr/relay_stats.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -54,6 +55,13 @@ uint16_t remappr_radio_self_short_id(void);
  *  (the split-tier SPI backend — the counters live on the coprocessor). */
 int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
 				 uint16_t *resync);
+
+/** Relay counters (relay_stats.h): what became of each control frame the
+ *  dongle relayed to this node and of each reply, indexed by enum
+ *  remappr_relay_stat. Free-running since boot. @return 0, or -ENOTSUP on the
+ *  split-tier SPI backend (the relay leg runs on the coprocessor, and no SPI
+ *  verb carries these counters yet). */
+int remappr_radio_relay_stats(uint16_t out[REMAPPR_RELAY_STAT_COUNT]);
 
 /** Arm/disarm pairing on an unbonded device (overrides AUTOPAIR policy). */
 int remappr_radio_pair(bool arm);

@@ -521,6 +521,7 @@ static int kb_err_counters_fill(void *user,
 	out->radio_valid = remappr_radio_error_counters(&out->mic_fail,
 							&out->tx_chan_fail,
 							&out->link_resync) == 0;
+	out->relay_valid = remappr_radio_relay_stats(out->relay) == 0;
 #else
 	ARG_UNUSED(out);
 #endif

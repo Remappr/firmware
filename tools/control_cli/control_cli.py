@@ -68,6 +68,15 @@ LIMITS_FEATURE_BITS = (
 )
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
+# GET_ERROR_COUNTERS relay tail (flags bit1): one u16 per outcome, in the
+# include/remappr/relay_stats.h enum order.
+ERR_F_RELAY_VALID = 0x02
+RELAY_STAT_NAMES = (
+    "rx ok", "rx not linked", "rx replay", "rx MIC fail", "rx malformed",
+    "rx abuse trip", "rx event q full", "rx request q full",
+    "tx reply q full", "tx stage fail", "tx staged", "tx ACKed", "tx retry",
+    "tx gave up", "tx superseded", "tx link lost",
+)
 CMD_GET_RATE_LIMITS = 0x52      # §7.4: ver|mask|u16 usb_cap|u16 radio_cap|u16 current
 CMD_SET_REPORT_RATE = 0x53      # §7.4: arg u16 desired_hz; reply u16 applied_hz
 CMD_GET_CLUSTER_DIAG = 0x54     # §N4b-3: ver|local_role|flags|u16 term|peer_count|peers
@@ -872,7 +881,8 @@ def cmd_diag(ctrl: Control, short_id: int = 0) -> None:
 # every other subcommand in this tool; no abstraction warranted.
 def cmd_err_counters(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the §20 error counters (GET_ERROR_COUNTERS): radio MIC failures,
-    unACKed-uplink channel fails, and link resyncs. Free-running since boot."""
+    unACKed-uplink channel fails, and link resyncs, plus the relay outcome
+    counters when the node sends them. Free-running since boot."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_ERROR_COUNTERS, short_id,
                              retries=RELAY_READ_RETRIES if short_id else 0)
     if len(data) < 10:
@@ -888,6 +898,14 @@ def cmd_err_counters(ctrl: Control, short_id: int = 0) -> None:
         print(f"    link resyncs       : {resync}")
     else:
         print("    radio counters     : n/a (no readable radio on this build)")
+    tail = data[10:10 + 2 * len(RELAY_STAT_NAMES)]
+    if not flags & ERR_F_RELAY_VALID or len(tail) < 2 * len(RELAY_STAT_NAMES):
+        print("    relay counters     : n/a")
+        return
+    print("    relay (dongle -> this node):")
+    for name, value in zip(RELAY_STAT_NAMES,
+                           struct.unpack(f"<{len(RELAY_STAT_NAMES)}H", tail)):
+        print(f"      {name:<17}: {value}")
 
 
 # pattern-check: skip flat cmd_* decode/print handler mirroring cmd_err_counters, no abstraction
