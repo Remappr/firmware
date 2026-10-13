@@ -66,6 +66,9 @@ void kb_apply_matrix_poll(const struct remappr_keymap *km)
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#include <remappr/radio.h> /* TBL_RADIO -> remappr_radio_apply_settings */
+#endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_blob.h>
 #endif
@@ -155,6 +158,29 @@ void kb_apply_mouse(const uint8_t *buf, size_t len)
 	}
 }
 #endif /* CONFIG_REMAPPR_HID_MOUSE */
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* (Re)apply TBL_RADIO on boot load and on every COMMIT (device-config plan,
+ * step 2). The radio service keeps the settings, so this may run before
+ * remappr_radio_init(); on a split build it forwards them to the coprocessor.
+ * An absent or rejected table restores the build defaults, so a blob without
+ * it behaves exactly as before. */
+void kb_apply_radio(const uint8_t *buf, size_t len)
+{
+	struct remappr_radio_settings rs = {0};
+	int rc = (buf != NULL) ? remappr_config_decode_radio(buf, len, &rs)
+			       : REMAPPR_CONFIG_OK;
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Radio settings decode failed (%d); build defaults", rc);
+		rs = (struct remappr_radio_settings){0};
+	}
+	rc = remappr_radio_apply_settings(&rs);
+	if (rc != 0) {
+		LOG_WRN("Radio settings not applied (%d)", rc);
+	}
+}
+#endif /* CONFIG_REMAPPR_RADIO_LINK_SVC */
 
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 /* (Re)bind TBL_AUTOCORRECT on boot load and on every COMMIT (§5.2-E).
@@ -592,6 +618,9 @@ const struct remappr_keymap *load_stored_config(void)
 	 * meant a standalone board with a pointer silently kept the built-in ramp
 	 * however its blob authored TBL_MOUSE. */
 	kb_apply_mouse(buf, len);
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	kb_apply_radio(buf, len); /* kept until remappr_radio_init() picks it up */
 #endif
 	/* NOTE: the autocorrect dictionary is deliberately NOT bound here — it is
 	 * engine state, and remappr_engine_init() (which runs after this returns)

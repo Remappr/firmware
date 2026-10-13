@@ -801,6 +801,117 @@ ZTEST(radio_link_spi_glue, test_readback_degrades_on_v2_peer)
 	zassert_equal(cap_n, 0, "no read-back verb should reach a v2 peer");
 }
 
+/* ---- radio settings forwarding (device-config plan, step 2) -------------- */
+
+static void negotiate_caps(uint16_t caps)
+{
+	struct remappr_spi_link_version v = {
+		.min = REMAPPR_SPI_LINK_VERSION_MIN,
+		.max = REMAPPR_SPI_LINK_VERSION_MAX,
+		.caps = caps,
+	};
+	uint8_t buf[REMAPPR_SPI_LINK_FRAME_MAX];
+	struct remappr_spi_link_frame f;
+	int n = remappr_spi_link_encode_version(buf, sizeof(buf), 0, &v);
+
+	zassert_true(n > 0);
+	zassert_equal(remappr_spi_link_decode(buf, n, &f), n);
+	remappr_radio_spi_test_dispatch(&f);
+	zassert_true(remappr_radio_spi_test_negotiated());
+}
+
+static const struct remappr_radio_settings rs_sample = {
+	.set = REMAPPR_RADIO_SET_KEEPALIVE | REMAPPR_RADIO_SET_BEACON_LOSS,
+	.keepalive_ms = 30,
+	.beacon_loss_ms = 900,
+};
+
+/* Assert captured frame @p i is SET_RADIO_CONFIG carrying @p want. */
+static void expect_radio_cfg(size_t i, const struct remappr_radio_settings *want)
+{
+	struct remappr_spi_link_frame f;
+	uint8_t pl[REMAPPR_RADIO_SETTINGS_LEN] = {0};
+
+	if (want != NULL) {
+		remappr_radio_settings_put(pl, want);
+	}
+	cap_get(i, &f);
+	zassert_equal(f.type, REMAPPR_SPI_LINK_SET_RADIO_CONFIG, "frame %zu type", i);
+	zassert_equal(f.len, REMAPPR_RADIO_SETTINGS_LEN);
+	zassert_mem_equal(f.payload, pl, sizeof(pl));
+}
+
+ZTEST(radio_link_spi_glue, test_radio_cfg_sent_on_negotiation)
+{
+	zassert_ok(remappr_radio_apply_settings(&rs_sample));
+	zassert_equal(cap_n, 0, "nothing goes out before the handshake");
+
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_READBACK | REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_equal(cap_n, 1);
+	expect_radio_cfg(0, &rs_sample);
+
+	/* The handshake is retried, so more VERSION replies can follow: the
+	 * settings go out once per negotiation, not once per reply. */
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_equal(cap_n, 1);
+}
+
+ZTEST(radio_link_spi_glue, test_radio_cfg_defaults_then_changes)
+{
+	/* No config yet: the coprocessor still gets the defaults, so a main
+	 * reboot without TBL_RADIO undoes settings a coprocessor kept. */
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_equal(cap_n, 1);
+	expect_radio_cfg(0, NULL);
+
+	zassert_ok(remappr_radio_apply_settings(&rs_sample));
+	zassert_equal(cap_n, 2, "a change goes out at once");
+	expect_radio_cfg(1, &rs_sample);
+
+	zassert_ok(remappr_radio_apply_settings(NULL));
+	zassert_equal(cap_n, 3);
+	expect_radio_cfg(2, NULL);
+}
+
+ZTEST(radio_link_spi_glue, test_radio_cfg_not_sent_to_old_peer)
+{
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_READBACK);
+	zassert_ok(remappr_radio_apply_settings(&rs_sample));
+	zassert_equal(cap_n, 0, "a peer without CAP_RADIO_CONFIG never sees the verb");
+}
+
+ZTEST(radio_link_spi_glue, test_radio_cfg_resent_after_coproc_reset)
+{
+	zassert_ok(remappr_radio_apply_settings(&rs_sample));
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	dispatch(REMAPPR_SPI_LINK_RESET_NOTIFY, NULL, 0);
+	cap_n = 0;
+
+	/* The rebooted coprocessor answers the re-sent VERSION. */
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_equal(cap_n, 1);
+	expect_radio_cfg(0, &rs_sample);
+}
+
+ZTEST(radio_link_spi_glue, test_radio_cfg_out_of_range_refused)
+{
+	const struct remappr_radio_settings bad = {
+		.set = REMAPPR_RADIO_SET_INPUT_REPEATS, .input_repeats = 9,
+	};
+
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_ok(remappr_radio_apply_settings(&rs_sample));
+	cap_n = 0;
+	zassert_equal(remappr_radio_apply_settings(&bad), -EINVAL);
+	zassert_equal(cap_n, 0);
+
+	/* The refused call left the previous settings in place. */
+	dispatch(REMAPPR_SPI_LINK_RESET_NOTIFY, NULL, 0);
+	cap_n = 0;
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	expect_radio_cfg(0, &rs_sample);
+}
+
 ZTEST(radio_link_spi_glue, test_poll_ctrl_empty_yields_nothing)
 {
 	uint8_t buf[REMAPPR_RADIO_CTRL_MAX];

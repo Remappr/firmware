@@ -18,8 +18,10 @@
  *
  * Pure C (no Zephyr): defaults are literals here; a consumer maps the resolved
  * knobs onto its subsystem (node_bus seeds the election cadence from them). The
- * knob set is append-only — new knobs (radio keepalive, BLE conn interval,
- * coalescing window, ...) get added here and default to today's values.
+ * knob set is append-only — new knobs (BLE conn interval, coalescing window,
+ * ...) get added here and default to today's values. The 2.4 GHz radio knobs
+ * (keepalive, beacon loss, repeats, auto-pair) live in TBL_RADIO instead
+ * (remappr/radio_settings.h): they are per-device settings, not presets.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
