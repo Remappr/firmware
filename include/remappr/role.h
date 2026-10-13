@@ -67,7 +67,11 @@ enum remappr_personality {
 	REMAPPR_PERSONALITY_KEYBOARD_NODE = 1, /* keyboard (matrix/buttons → HID) */
 	REMAPPR_PERSONALITY_MOUSE_NODE    = 2, /* pointer (sensor → HID mouse)    */
 	REMAPPR_PERSONALITY_RECOVERY      = 3, /* minimal re-flash personality (§G) */
-	/* 4..15 reserved: JOYSTICK_NODE, AUDIO_IN, AUDIO_OUT, … (§29). */
+	/* A dongle's config declares this so a node config is never applied to a
+	 * dongle (and the reverse). Not a node personality: the role manager never
+	 * realizes it, so remappr_personality_is_known() leaves it out. */
+	REMAPPR_PERSONALITY_DONGLE        = 4,
+	/* 5..15 reserved: JOYSTICK_NODE, AUDIO_IN, AUDIO_OUT, … (§29). */
 };
 
 /**

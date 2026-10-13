@@ -13,7 +13,8 @@
 
 #include <string.h>
 
-/* Read a slot's blob into scratch and validate it. */
+/* Read a slot's blob into scratch and validate it (structure, then the
+ * optional content gate). */
 static int load_slot(struct remappr_config_store *s, uint8_t slot,
 		     uint32_t *out_version, size_t *out_len)
 {
@@ -39,6 +40,9 @@ static int load_slot(struct remappr_config_store *s, uint8_t slot,
 	if (remappr_blob_validate(s->scratch, total, &h) != REMAPPR_CONFIG_OK) {
 		return REMAPPR_STORE_ERR_INVALID;
 	}
+	if (s->accept != NULL && s->accept(s->accept_user, s->scratch, total) != 0) {
+		return REMAPPR_STORE_ERR_INVALID;
+	}
 
 	*out_version = h.config_version;
 	*out_len = total;
@@ -49,10 +53,20 @@ int remappr_config_store_init(struct remappr_config_store *s,
 			      const struct remappr_flash_backend *be,
 			      uint8_t *scratch, size_t scratch_cap)
 {
+	return remappr_config_store_init_ex(s, be, scratch, scratch_cap, NULL, NULL);
+}
+
+int remappr_config_store_init_ex(struct remappr_config_store *s,
+				 const struct remappr_flash_backend *be,
+				 uint8_t *scratch, size_t scratch_cap,
+				 remappr_config_accept_fn accept, void *accept_user)
+{
 	memset(s, 0, sizeof(*s));
 	s->be = be;
 	s->scratch = scratch;
 	s->scratch_cap = scratch_cap;
+	s->accept = accept;
+	s->accept_user = accept_user;
 	s->active_slot = -1;
 	s->stage_slot = -1;
 

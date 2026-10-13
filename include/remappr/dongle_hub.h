@@ -569,30 +569,45 @@ int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
 /* ---- §7.2 dongle self-identification (COMMON ns, target_node == 0) ----------
  * The dongle answers the COMMON discovery verbs about ITSELF so a host (the app /
  * control_cli) identifies it as a ROLE_DONGLE device and lands on the node
- * roster. Fixed records (the dongle has no config store); device-info just takes
- * the app firmware version. Wire layout mirrors control.c h_device_info /
- * h_personality_map and the §7.4 GET_LIMITS reply. */
+ * roster. The config fields come from the caller (a dongle with the
+ * device-config service reports its store; one without reports none). Wire
+ * layout mirrors control.c h_device_info / h_personality_map and the §7.4
+ * GET_LIMITS reply. */
+
+/** What the dongle reports about itself (§7.2). A dongle built without a config
+ *  store leaves the config fields zero (schema 0, no active config, capacity 0). */
+struct remappr_dongle_self {
+	uint8_t  fw_major;
+	uint8_t  fw_minor;
+	uint8_t  fw_patch;
+	uint16_t schema_version;   /* config blob reader version; 0 = no store */
+	bool     has_active;       /* a config is stored and applied           */
+	uint32_t config_version;   /* its header config_version                */
+	uint16_t max_config_bytes; /* largest config accepted; 0 = no store    */
+};
 
 /** Encode the §7.2 GET_DEVICE_INFO 16-byte record: proto_min | proto_max(>=2) |
- *  schema_version(0) | fw{major,minor,patch} | hw_rev(0) | has_active(0) |
- *  config_version(0). @return 16, or REMAPPR_RP_ENOSPC if @p resp_cap < 16. */
-int remappr_dongle_self_device_info(uint8_t fw_major, uint8_t fw_minor,
-				    uint8_t fw_patch, uint8_t *resp,
-				    size_t resp_cap);
+ *  schema_version | fw{major,minor,patch} | hw_rev(0) | has_active |
+ *  config_version, from @p self. @return 16, or REMAPPR_RP_ENOSPC if
+ *  @p resp_cap < 16. */
+int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
+				    uint8_t *resp, size_t resp_cap);
 
-/** Encode the §7.2 GET_PERSONALITY_MAP: role(DONGLE) | personality | proto_major
- *  | ns_count | ns_count x {ns, u16 verb_mask} | u32 hw_caps. role = DONGLE is
- *  the byte the app branches on. @return bytes written, or REMAPPR_RP_ENOSPC. */
+/** Encode the §7.2 GET_PERSONALITY_MAP: role(DONGLE) | personality(DONGLE) |
+ *  proto_major | ns_count | ns_count x {ns, u16 verb_mask} | u32 hw_caps.
+ *  role = DONGLE is the byte the app branches on. @return bytes written, or
+ *  REMAPPR_RP_ENOSPC. */
 int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap);
 
-/** Encode the §7.4 GET_LIMITS reply (frame/chunk/pipelining figures); the dongle
- *  reports no config store (max_config_bytes 0). @p max_outstanding is the
- *  depth of the caller's inbound host-request queue (the app passes
+/** Encode the §7.4 GET_LIMITS reply (frame/chunk/pipelining figures, and
+ *  max_config_bytes from @p self). @p max_outstanding is the depth of the
+ *  caller's inbound host-request queue (the app passes
  *  REMAPPR_CONTROL_MAX_OUTSTANDING); it is advertised capped at
  *  REMAPPR_HUB_PENDING_MAX — advertising more than the queue holds let a host
  *  pipelining to the limit lose requests silently. @return 16 (incl. the 4-byte
  *  §7.4 feature bitmask), or REMAPPR_RP_ENOSPC if @p resp_cap < 16. */
-int remappr_dongle_self_limits(uint8_t max_outstanding, uint8_t *resp,
+int remappr_dongle_self_limits(const struct remappr_dongle_self *self,
+			       uint8_t max_outstanding, uint8_t *resp,
 			       size_t resp_cap);
 
 /** A host-frame routing decision (RUCP §6.2 step 1-4), made by the pure

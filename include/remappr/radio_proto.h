@@ -498,6 +498,12 @@ struct remappr_failsafe {
 void remappr_failsafe_init(struct remappr_failsafe *f, uint32_t timeout_us,
 			   uint32_t roster_live_us);
 
+/** Change both horizons in place (0 = the default), keeping every pipe's
+ *  last-heard time and alive/roster bits, so a running dongle can take a new
+ *  config without forgetting which nodes are up. */
+void remappr_failsafe_set_timeouts(struct remappr_failsafe *f,
+				   uint32_t timeout_us, uint32_t roster_live_us);
+
 /** Record a received frame from @p pipe (1..7) at @p now_us. */
 void remappr_failsafe_rx(struct remappr_failsafe *f, uint8_t pipe,
 			 uint32_t now_us);

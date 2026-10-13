@@ -84,11 +84,14 @@ static atomic_t kbd_nkro_enabled = ATOMIC_INIT(0);
  * buffer itself when the host polls, so a buffer must not be rewritten until
  * its completion. iface_free[] is that per-buffer in-flight flag (count 1 =
  * free) and the bounded wait. A report that cannot get its buffer within
- * CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS is LATCHED in iface_pend[] (the
+ * submit_timeout_ms is LATCHED in iface_pend[] (the
  * latest full state wins; mouse motion accumulates) and re-submitted by
  * remappr_dongle_usb_flush() from the loop — never blocking, never dropped.
  * iface_pend[] is touched only by the receiver loop. */
 static struct k_sem iface_free[IFACE_COUNT];
+/* Wait for a busy report buffer (CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS,
+ * or a pushed config's value). Written and read on the receiver loop. */
+static uint32_t submit_timeout_ms = CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS;
 static uint8_t *const iface_buf[IFACE_COUNT] = {
 	[IFACE_KBD] = kbd_buf,
 	[IFACE_NKRO] = nkro_buf,
@@ -147,8 +150,14 @@ static bool iface_ready(enum dongle_iface i)
 
 /* ---- NKRO routing preference (DONGLE.SET_NKRO, §5.9 verb 0x07) --------------- */
 
+/* config_version of the pushed config whose NKRO choice was last applied. A
+ * config's choice is applied once, when that config is first committed; a later
+ * SET_NKRO then stands until the next config (it is not undone at boot). */
+static uint32_t nkro_cfg_ver;
+
 #if defined(CONFIG_SETTINGS)
-#define NKRO_SETTINGS_KEY "remappr/nkro" /* 1 B: 0 = boot 6KRO, 1 = NKRO */
+#define NKRO_SETTINGS_KEY     "remappr/nkro"    /* 1 B: 0 = boot 6KRO, 1 = NKRO */
+#define NKRO_CFG_SETTINGS_KEY "remappr/nkrocfg" /* u32: nkro_cfg_ver */
 
 static int nkro_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 			void *cb_arg, void *param)
@@ -162,6 +171,17 @@ static int nkro_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 	}
 	return 0;
 }
+
+static int nkro_cfg_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			    void *cb_arg, void *param)
+{
+	ARG_UNUSED(key);
+	ARG_UNUSED(param);
+	if (len == sizeof(nkro_cfg_ver)) {
+		(void)read_cb(cb_arg, &nkro_cfg_ver, sizeof(nkro_cfg_ver));
+	}
+	return 0;
+}
 #endif /* CONFIG_SETTINGS */
 
 /* Restore the persisted preference at bring-up (before bonds' own settings
@@ -172,6 +192,8 @@ static void nkro_pref_load(void)
 	if (settings_subsys_init() == 0) {
 		(void)settings_load_subtree_direct(NKRO_SETTINGS_KEY,
 						   nkro_load_cb, NULL);
+		(void)settings_load_subtree_direct(NKRO_CFG_SETTINGS_KEY,
+						   nkro_cfg_load_cb, NULL);
 	}
 #endif
 }
@@ -193,6 +215,24 @@ void remappr_dongle_usb_nkro_set(bool enabled)
 bool remappr_dongle_usb_nkro_get(void)
 {
 	return atomic_get(&kbd_nkro_enabled) != 0;
+}
+
+void remappr_dongle_usb_nkro_from_config(bool enabled, uint32_t cfg_ver)
+{
+	if (cfg_ver == nkro_cfg_ver) {
+		return; /* already applied: a later SET_NKRO stands */
+	}
+	nkro_cfg_ver = cfg_ver;
+#if defined(CONFIG_SETTINGS)
+	(void)settings_save_one(NKRO_CFG_SETTINGS_KEY, &nkro_cfg_ver,
+				sizeof(nkro_cfg_ver));
+#endif
+	remappr_dongle_usb_nkro_set(enabled);
+}
+
+void remappr_dongle_usb_set_submit_timeout_ms(uint32_t ms)
+{
+	submit_timeout_ms = ms;
 }
 
 static int dongle_get_report(const struct device *dev, const uint8_t type,
@@ -310,7 +350,7 @@ static int iface_send(enum dongle_iface i, const uint8_t *report, size_t len)
 	memcpy(iface_pend[i].data, report, len);
 	iface_pend[i].len = (uint8_t)len;
 	iface_pend[i].pending = true;
-	return iface_flush_one(i, K_MSEC(CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS));
+	return iface_flush_one(i, K_MSEC(submit_timeout_ms));
 }
 
 static int16_t sat_add16(int16_t a, int16_t b)

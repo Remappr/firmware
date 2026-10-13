@@ -11,15 +11,48 @@ the relay. The dongle answers its own verbs (list nodes, node info, open the
 pairing window, forget a node, NKRO, link stats) and forwards everything else,
 sealed, to the addressed node.
 
-It has **no runtime config blob**: no config store, no dispatcher. Its settings
-are build-time Kconfig plus the NKRO preference it stores itself.
+## Configure
+
+The dongle takes its own config blob, pushed to it directly (target 0) over the
+vendor HID interface. A dongle config declares the dongle personality and
+carries a `TBL_DONGLE` table (`include/remappr/config_blob.h`):
+
+| Setting | Default (Kconfig) | Range |
+| --- | --- | --- |
+| Pairing window | `REMAPPR_DONGLE_PAIR_WINDOW_MS` (30 s) | 5 s – 10 min |
+| PAIR_DONE replay grace | `REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS` (2 s) | 0 – 30 s |
+| HID failsafe (silent node → all keys up) | 100 ms | 50 ms – 2 s |
+| Roster horizon (silent node → listed offline) | 1.5 s | 100 ms – 60 s, not below the failsafe |
+| USB report-buffer wait | `REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS` (2 ms) | 0 – 50 ms |
+| Keyboard routing | boot 6KRO | NKRO or boot 6KRO |
+
+A setting the config leaves out keeps its default. A config for another device,
+or with a value out of range, is refused at VALIDATE and the stored one stays
+active. The live `SET_NKRO` verb still works; its choice stands until the next
+config that sets NKRO is committed.
+
+Not settable from a config on purpose: auto-pair (a bench-only Kconfig that
+defeats the pair button) and the TDMA timing and channel seed, which every node
+must share with the dongle.
+
+From the command line:
+
+```sh
+python3 tools/control_cli/make_dongle_blob.py dongle.rmbc --version 2 \
+	--pair-window-ms 60000 --failsafe-ms 150
+python3 tools/control_cli/control_cli.py --pid 0x0002 push dongle.rmbc
+```
+
+The config lives in two 8 KiB slots (`config_a_partition` / `config_b_partition`
+in the board's `pm_static_*.yml`) and survives a firmware update.
 
 ## Hardware
 
 Any Zephyr board with a 2.4 GHz radio the radio layer supports and a USB device
-controller. Status LEDs come from the board's `led0`/`led2`/`led3` aliases. A
-board whose bootloader owns part of the flash pins the settings partition away
-from it (for example `pm_static_nrf52840dongle_nrf52840.yml`). Where it has
+controller. Status LEDs are `remappr,status-led` nodes in the board overlay.
+The flash map comes from a `pm_static_<board>.yml` (Partition Manager): it
+places the settings and config partitions, away from a USB bootloader's pages
+where the board has one. Where it has
 run: [tested microcontrollers](../../README.md#tested-microcontrollers).
 
 ## Build and flash

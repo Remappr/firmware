@@ -21,13 +21,23 @@ int remappr_dongle_usb_init(void);
 void remappr_dongle_usb_nkro_set(bool enabled);
 bool remappr_dongle_usb_nkro_get(void);
 
+/** A pushed config's NKRO choice (TBL_DONGLE). Applied once per config_version
+ *  @p cfg_ver: when that config is committed. Re-applying the same config at
+ *  boot does nothing, so a SET_NKRO made after the commit stands until the
+ *  next config. */
+void remappr_dongle_usb_nkro_from_config(bool enabled, uint32_t cfg_ver);
+
+/** How long a report may wait for its busy buffer before it is latched
+ *  (default CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS). */
+void remappr_dongle_usb_set_submit_timeout_ms(uint32_t ms);
+
 /** Re-submit any report that could not get its interface buffer in time (the
  *  host had not read the previous one). Never blocks; call once per receiver
  *  loop pass (the beacon period). */
 void remappr_dongle_usb_flush(void);
 
 /* The submit calls below never block: a report whose interface is still busy
- * after CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS is latched (latest state
+ * after the submit timeout is latched (latest state
  * wins; mouse motion accumulates), they return -EAGAIN, and
  * remappr_dongle_usb_flush() sends it once the host reads the interface. */
 
