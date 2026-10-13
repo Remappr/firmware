@@ -196,38 +196,64 @@ ZTEST(radio_session, test_duplicate_is_replay_not_attack)
 	remappr_session_reset(&dgl);
 }
 
+/* Seal a frame of @p cls on @p dev, corrupt it and open it on @p dgl at
+ * @p now_ms: EAUTH every time. Returns the drop verdict. */
+static bool open_tampered(struct remappr_session *dev,
+			  struct remappr_session *dgl,
+			  enum remappr_session_class cls, uint32_t now_ms)
+{
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	uint8_t payload[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	struct remappr_radio_view v, rv;
+	uint8_t type = (cls == REMAPPR_SESSION_CTRL) ? REMAPPR_RADIO_REPORT_CTRL
+						     : REMAPPR_RADIO_REPORT_KBD_STATE;
+	int len = remappr_radio_build(type, 0, payload, sizeof(payload), pkt,
+				      sizeof(pkt), &v);
+	bool drop = false;
+
+	zassert_true(len > 0);
+	zassert_equal(remappr_session_seal(dev, cls, pkt, (size_t)len, &v),
+		      REMAPPR_RC_OK);
+	pkt[v.payload_off] ^= 0xFFU; /* corrupt ciphertext */
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_equal(remappr_session_open(dgl, cls, pkt, (size_t)len, &rv,
+					   now_ms, &drop),
+		      REMAPPR_RC_EAUTH);
+	return drop;
+}
+
+/* One INPUT frame sealed on @p dev that opens on @p dgl. */
+static void open_good(struct remappr_session *dev, struct remappr_session *dgl,
+		      uint32_t now_ms)
+{
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_radio_view v, rv;
+	bool drop = true;
+	int len = sealed_kbd(dev, 0x12, pkt, sizeof(pkt), &v);
+
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_equal(remappr_session_open(dgl, REMAPPR_SESSION_INPUT, pkt,
+					   (size_t)len, &rv, now_ms, &drop),
+		      REMAPPR_RC_OK);
+	zassert_false(drop);
+}
+
 ZTEST(radio_session, test_tamper_fails_and_rate_limit_drops_link)
 {
 	struct remappr_session dev, dgl;
-	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
-	struct remappr_radio_view v, rv;
-	bool drop;
 
 	establish(&dev, &dgl);
 
-	/* 9 garbage frames inside 10 s: EAUTH each time, link stays. */
+	/* 9 garbage frames inside 10 s, among genuine traffic (so no run of
+	 * REMAPPR_SESSION_MIC_RUN_MAX builds up): EAUTH each time, link stays. */
 	for (uint32_t i = 0; i < REMAPPR_SESSION_MIC_FAILS - 1U; i++) {
-		int len = sealed_kbd(&dev, 0x55, pkt, sizeof(pkt), &v);
-
-		pkt[v.payload_off] ^= 0xFFU; /* corrupt ciphertext */
-		zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv),
-			      REMAPPR_RP_OK);
-		zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_INPUT,
-						   pkt, (size_t)len, &rv,
-						   100U * i, &drop),
-			      REMAPPR_RC_EAUTH);
-		zassert_false(drop);
+		zassert_false(open_tampered(&dev, &dgl, REMAPPR_SESSION_INPUT,
+					    100U * i));
+		open_good(&dev, &dgl, 100U * i);
 	}
 
 	/* The 10th within the window trips the §17 abuse limit. */
-	int len = sealed_kbd(&dev, 0x55, pkt, sizeof(pkt), &v);
-
-	pkt[v.payload_off] ^= 0xFFU;
-	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
-	zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_INPUT, pkt,
-					   (size_t)len, &rv, 900U, &drop),
-		      REMAPPR_RC_EAUTH);
-	zassert_true(drop);
+	zassert_true(open_tampered(&dev, &dgl, REMAPPR_SESSION_INPUT, 900U));
 
 	remappr_session_reset(&dev);
 	remappr_session_reset(&dgl);
@@ -235,15 +261,112 @@ ZTEST(radio_session, test_tamper_fails_and_rate_limit_drops_link)
 	/* Spread over >10 s the window resets and the link survives. */
 	establish(&dev, &dgl);
 	for (uint32_t i = 0; i < 30U; i++) {
-		len = sealed_kbd(&dev, 0x66, pkt, sizeof(pkt), &v);
-		pkt[v.payload_off] ^= 0xFFU;
-		zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv),
-			      REMAPPR_RP_OK);
-		zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_INPUT,
-						   pkt, (size_t)len, &rv,
-						   i * 11000U, &drop),
+		zassert_false(open_tampered(&dev, &dgl, REMAPPR_SESSION_INPUT,
+					    i * 11000U));
+		open_good(&dev, &dgl, i * 11000U);
+	}
+
+	remappr_session_reset(&dev);
+	remappr_session_reset(&dgl);
+}
+
+/* A sender whose counter ran 255+ frames ahead of ours fails every frame from
+ * then on, however slowly they come: REMAPPR_SESSION_MIC_RUN_MAX failures in a
+ * row drop the link even when the 10 s window never fills. A retransmitted copy
+ * of a failed frame counts once, a frame that opens starts the run over, and
+ * each class keeps its own run. */
+ZTEST(radio_session, test_mic_run_drops_sparse_failures)
+{
+	struct remappr_session dev, dgl;
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	uint8_t payload[4] = {0};
+	struct remappr_radio_view v, rv;
+	uint32_t t = 0;
+	bool drop;
+
+	establish(&dev, &dgl);
+
+	/* One short of the run, 11 s apart: the window never trips. */
+	for (uint32_t i = 0; i + 1U < REMAPPR_SESSION_MIC_RUN_MAX; i++) {
+		zassert_false(open_tampered(&dev, &dgl, REMAPPR_SESSION_CTRL,
+					    t += 11000U));
+	}
+
+	/* The next failure completes the run. */
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_CTRL, 0, payload,
+				      sizeof(payload), pkt, sizeof(pkt), &v);
+
+	zassert_equal(remappr_session_seal(&dev, REMAPPR_SESSION_CTRL, pkt,
+					   (size_t)len, &v),
+		      REMAPPR_RC_OK);
+	pkt[v.payload_off] ^= 0xFFU;
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_CTRL, pkt,
+					   (size_t)len, &rv, t += 11000U, &drop),
+		      REMAPPR_RC_EAUTH);
+	zassert_true(drop, "the run is complete");
+
+	remappr_session_reset(&dev);
+	remappr_session_reset(&dgl);
+	establish(&dev, &dgl);
+
+	/* A retransmitted copy of the failure that completes it counts once:
+	 * it drops the link the first time only. */
+	for (uint32_t i = 0; i + 1U < REMAPPR_SESSION_MIC_RUN_MAX; i++) {
+		zassert_false(open_tampered(&dev, &dgl, REMAPPR_SESSION_CTRL,
+					    t += 11000U));
+	}
+	len = remappr_radio_build(REMAPPR_RADIO_REPORT_CTRL, 0, payload,
+				  sizeof(payload), pkt, sizeof(pkt), &v);
+	zassert_equal(remappr_session_seal(&dev, REMAPPR_SESSION_CTRL, pkt,
+					   (size_t)len, &v),
+		      REMAPPR_RC_OK);
+	pkt[v.payload_off] ^= 0xFFU;
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	for (int copy = 0; copy < 3; copy++) {
+		zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_CTRL, pkt,
+						   (size_t)len, &rv, t, &drop),
 			      REMAPPR_RC_EAUTH);
-		zassert_false(drop);
+		zassert_equal(drop, copy == 0, "copy %d", copy);
+	}
+
+	remappr_session_reset(&dev);
+	remappr_session_reset(&dgl);
+	establish(&dev, &dgl);
+
+	/* INPUT failures and INPUT traffic leave the CTRL run alone. */
+	for (uint32_t i = 0; i + 1U < REMAPPR_SESSION_MIC_RUN_MAX; i++) {
+		zassert_false(open_tampered(&dev, &dgl, REMAPPR_SESSION_CTRL,
+					    t += 11000U));
+		open_good(&dev, &dgl, t);
+		zassert_false(open_tampered(&dev, &dgl, REMAPPR_SESSION_INPUT, t));
+		open_good(&dev, &dgl, t);
+	}
+	zassert_true(open_tampered(&dev, &dgl, REMAPPR_SESSION_CTRL, t += 11000U),
+		     "CTRL run counted across INPUT traffic");
+
+	remappr_session_reset(&dev);
+	remappr_session_reset(&dgl);
+	establish(&dev, &dgl);
+
+	/* A CTRL frame that opens starts the run over. */
+	for (uint32_t i = 0; i + 1U < REMAPPR_SESSION_MIC_RUN_MAX; i++) {
+		zassert_false(open_tampered(&dev, &dgl, REMAPPR_SESSION_CTRL,
+					    t += 11000U));
+	}
+	len = remappr_radio_build(REMAPPR_RADIO_REPORT_CTRL, 0, payload,
+				  sizeof(payload), pkt, sizeof(pkt), &v);
+	zassert_equal(remappr_session_seal(&dev, REMAPPR_SESSION_CTRL, pkt,
+					   (size_t)len, &v),
+		      REMAPPR_RC_OK);
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_CTRL, pkt,
+					   (size_t)len, &rv, t, &drop),
+		      REMAPPR_RC_OK);
+	for (uint32_t i = 0; i + 1U < REMAPPR_SESSION_MIC_RUN_MAX; i++) {
+		zassert_false(open_tampered(&dev, &dgl, REMAPPR_SESSION_CTRL,
+					    t += 11000U),
+			      "run restarted after the CTRL frame opened");
 	}
 
 	remappr_session_reset(&dev);

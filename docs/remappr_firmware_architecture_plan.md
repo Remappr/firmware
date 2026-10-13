@@ -1434,6 +1434,16 @@ counter > last-seen. No window needed.
 ≥10 MIC failures within 10 s → drop the link, require session re-establishment. (Counters
 surface in diagnostics.)
 
+Also 6 MIC failures in a row on one class (input or control), with no frame of that
+class opening in between, however slowly they arrive (`REMAPPR_SESSION_MIC_RUN_MAX`).
+The receiver rebuilds the 40-bit counter from the 8-bit seq, so a sender that got 255 or
+more frames ahead (frames it sealed that never arrived, such as relay requests the dongle
+dropped from a full queue) fails every frame from then on. A slow sender, such as a relay
+request every few seconds, never fills the 10 s window, and without this rule the relay
+stays dead until a reset. A retransmitted copy of a failed frame counts once. The limit
+is 6 because the dongle's downlink queue holds 4: frames still queued under a session
+that a resume just replaced cannot trip it on their own.
+
 ### Key Storage at Rest
 
 ```text
