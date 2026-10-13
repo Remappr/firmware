@@ -140,8 +140,9 @@ static int rx_session_handshake(struct remappr_hub *hub, uint8_t pipe,
 		return REMAPPR_RP_EBADTYPE;
 	}
 
-	/* remappr_session_dgl_handle_req resets the old session itself —
-	 * a resume replaces it outright (§17). */
+	/* remappr_session_dgl_handle_req resets the old session itself — a
+	 * resume replaces it outright (§17) — except for a retransmit of the
+	 * REQ that made the live session, which gets the same RSP again. */
 	int n = remappr_session_dgl_handle_req(&pp->session, pp->ltk, payload,
 					       len, scratch, sizeof(scratch));
 
@@ -245,15 +246,21 @@ int remappr_hub_rx(struct remappr_hub *hub, uint8_t pipe,
 		return REMAPPR_RP_EINVAL; /* traffic on an unbonded pipe */
 	}
 
-	/* Any frame from a bonded device is liveness + an ACK-bitmap bit —
-	 * even one that fails to open (the radio got it; crypto state is a
-	 * separate problem with its own §17 policy). */
+	/* Any frame from a bonded device is liveness — even one that fails to
+	 * open (the radio got it; crypto state is a separate problem with its
+	 * own §17 policy). The ACK-bitmap bit is not: it says the session took
+	 * a frame lately, so a device whose frames reach the radio but not a
+	 * session (we dropped it below) learns to resume (§17). */
 	remappr_failsafe_rx(&hub->failsafe, pipe, now_us);
-	pp->acked = true;
 
 	if (v.report == REMAPPR_RADIO_REPORT_PAIR) {
-		return rx_session_handshake(hub, pipe, &data[v.payload_off],
-					    v.payload_len, out);
+		int n = rx_session_handshake(hub, pipe, &data[v.payload_off],
+					     v.payload_len, out);
+
+		if (n >= 0) {
+			pp->ack_hold = REMAPPR_RADIO_ACK_HOLD_PERIODS;
+		}
+		return n;
 	}
 
 	if (!pp->session_up) {
@@ -271,6 +278,7 @@ int remappr_hub_rx(struct remappr_hub *hub, uint8_t pipe,
 	err = remappr_session_open(&pp->session, cls, buf, len, &v, now_ms,
 				   &drop);
 	if (err == REMAPPR_RC_EREPLAY) {
+		pp->ack_hold = REMAPPR_RADIO_ACK_HOLD_PERIODS;
 		return 0; /* benign duplicate (ESB retransmit) */
 	}
 	if (err != REMAPPR_RC_OK) {
@@ -283,6 +291,7 @@ int remappr_hub_rx(struct remappr_hub *hub, uint8_t pipe,
 		}
 		return err;
 	}
+	pp->ack_hold = REMAPPR_RADIO_ACK_HOLD_PERIODS;
 
 	if (cls == REMAPPR_SESSION_CTRL) {
 		memcpy(hub->ctrl_buf, &buf[v.payload_off], v.payload_len);
@@ -380,9 +389,9 @@ int remappr_hub_beacon(struct remappr_hub *hub, uint32_t epoch_us,
 	remappr_chanmap_fill_beacon(&hub->chanmap, &b);
 	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST;
 	     p <= REMAPPR_RADIO_PIPE_LAST; p++) {
-		if (hub->pipe[p].acked) {
+		if (hub->pipe[p].ack_hold > 0U) {
 			b.ack_bitmap |= (uint8_t)(1U << p);
-			hub->pipe[p].acked = false;
+			hub->pipe[p].ack_hold--;
 		}
 	}
 	return remappr_radio_beacon_encode(&b, buf, cap);

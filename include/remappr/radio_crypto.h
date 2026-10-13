@@ -305,8 +305,10 @@ struct remappr_session {
 	 * is NOT a lifetime statistic. */
 	uint32_t mic_fail_count;
 	uint32_t mic_window_start_ms;
-	/* Resume handshake scratch. */
+	/* Resume handshake scratch. The dongle keeps both salts of the exchange
+	 * that made the live session, so a retransmitted REQ gets the same RSP. */
 	uint8_t  salt_dev[REMAPPR_PAIR_SALT_LEN];
+	uint8_t  salt_dgl[REMAPPR_PAIR_SALT_LEN];
 	uint8_t  role;             /**< enum remappr_session_role */
 	bool     established;
 	bool     rx_any[2];        /**< by class: dir[].rx_last is valid */

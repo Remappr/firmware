@@ -381,9 +381,18 @@ ZTEST(dongle_hub, test_beacon_acks_and_pair_flag)
 	zassert_equal(b.ack_bitmap, (uint8_t)(1U << pipe),
 		      "resume traffic acks the pipe");
 
+	/* The bit is held REMAPPR_RADIO_ACK_HOLD_PERIODS beacons, then clears. */
+	uint32_t epoch = 12000U;
+
+	for (uint32_t i = 1U; i < REMAPPR_RADIO_ACK_HOLD_PERIODS; i++) {
+		epoch += 4000U;
+		len = remappr_hub_beacon(&hub, epoch, buf, sizeof(buf));
+		(void)remappr_radio_beacon_decode(buf, (size_t)len, &b);
+		zassert_equal(b.ack_bitmap, (uint8_t)(1U << pipe), "held (%u)", i);
+	}
 	len = remappr_hub_beacon(&hub, 16000U, buf, sizeof(buf));
 	(void)remappr_radio_beacon_decode(buf, (size_t)len, &b);
-	zassert_equal(b.ack_bitmap, 0U, "ACK bits clear after each beacon");
+	zassert_equal(b.ack_bitmap, 0U, "ACK bit clears after the hold");
 
 	/* Hop-on-failure bumps map_gen in the next beacon. */
 	uint8_t ch = remappr_hub_channel(&hub, 0U);
@@ -1859,10 +1868,60 @@ ZTEST(dongle_hub, test_unbond_releases_mouse_buttons)
 	remappr_hub_reset(&hub);
 }
 
-/* Footprint guard for the per-pipe table (8 entries): field order is packed. */
+/* The beacon ACK bit says the session took a frame. Input on a bonded pipe
+ * whose session is gone (the dongle restarted, or dropped it on the abuse
+ * limit) still reaches the radio but leaves the bit clear, which is what tells
+ * the node to resume. */
+ZTEST(dongle_hub, test_ack_bit_needs_a_session)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+	struct remappr_radio_beacon b;
+	uint8_t buf[REMAPPR_RADIO_BEACON_WIRE_MAX];
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	resume_session(&hub, &dev, pipe);
+	for (uint32_t i = 0U; i < REMAPPR_RADIO_ACK_HOLD_PERIODS; i++) {
+		(void)remappr_hub_beacon(&hub, 4000U, buf, sizeof(buf)); /* drain */
+	}
+
+	nkro_with(nkro, 2, 0x04);
+	zassert_true(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_KBD_STATE,
+				nkro, sizeof(nkro), 0U, 5000U, &out) >= 0);
+	int len = remappr_hub_beacon(&hub, 8000U, buf, sizeof(buf));
+
+	(void)remappr_radio_beacon_decode(buf, (size_t)len, &b);
+	zassert_equal(b.ack_bitmap, (uint8_t)(1U << pipe), "session took it");
+
+	/* What the §17 abuse limit leaves: the bond, no session. Once the hold of
+	 * the last accepted frame runs out, rejected frames do not renew it. */
+	remappr_session_reset(&hub.pipe[pipe].session);
+	hub.pipe[pipe].session_up = false;
+	for (uint32_t i = 1U; i < REMAPPR_RADIO_ACK_HOLD_PERIODS; i++) {
+		(void)remappr_hub_beacon(&hub, 8000U, buf, sizeof(buf));
+	}
+
+	nkro_with(nkro, 2, 0x05);
+	zassert_true(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_KBD_STATE,
+				nkro, sizeof(nkro), 1U, 9000U, &out) < 0);
+	len = remappr_hub_beacon(&hub, 12000U, buf, sizeof(buf));
+	(void)remappr_radio_beacon_decode(buf, (size_t)len, &b);
+	zassert_equal(b.ack_bitmap, 0U, "no session, no ACK bit");
+
+	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
+}
+
+/* Footprint guard for the per-pipe table (8 entries): field order is packed.
+ * 128: + the session's salt_dgl (8 B per pipe). */
 ZTEST(dongle_hub, test_pipe_struct_is_packed)
 {
-	zassert_true(sizeof(struct remappr_hub_pipe) <= 120U,
+	zassert_true(sizeof(struct remappr_hub_pipe) <= 128U,
 		     "struct remappr_hub_pipe grew to %u B",
 		     (unsigned int)sizeof(struct remappr_hub_pipe));
 }
