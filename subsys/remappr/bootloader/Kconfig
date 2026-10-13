@@ -1,0 +1,26 @@
+# Remappr bootloader entry (include/remappr/bootloader.h).
+# SPDX-License-Identifier: Apache-2.0
+
+DT_COMPAT_REMAPPR_BOOTLOADER_ENTRY := remappr,bootloader-entry
+
+config REMAPPR_BOOTLOADER
+	bool "Reboot into the board's bootloader from software"
+	default y if DT_HAS_REMAPPR_BOOTLOADER_ENTRY_ENABLED
+	depends on REMAPPR
+	select RETAINED_MEM if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_BOOTLOADER_ENTRY),retained-mem)
+	select GPIO if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_BOOTLOADER_ENTRY),reset-gpios)
+	select REBOOT
+	help
+	  remappr_bootloader_enter() reboots into the board's own bootloader so
+	  firmware can be loaded without a button press: it writes the marker the
+	  bootloader looks for and/or pulls a GPIO wired to the reset line, as the
+	  board's remappr,bootloader-entry devicetree node says. Without that
+	  node, the API reports -ENOTSUP. On by default when the board declares it.
+
+if REMAPPR_BOOTLOADER
+
+module = REMAPPR_BOOTLOADER
+module-str = Remappr bootloader entry
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_BOOTLOADER

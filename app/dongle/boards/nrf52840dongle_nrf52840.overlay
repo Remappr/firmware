@@ -99,3 +99,14 @@
 		function = "pairing";
 	};
 };
+
+/* The factory Nordic bootloader enters USB DFU on a pin reset (GPREGRET entry
+ * is not built into it), and P0.19 is tied to the RESET line on this board, so
+ * pulling it low lets the dongle reboot into the bootloader for an update
+ * (DONGLE.ENTER_BOOTLOADER) instead of someone pressing RESET. */
+/ {
+	bootloader-entry {
+		compatible = "remappr,bootloader-entry";
+		reset-gpios = <&gpio0 19 GPIO_ACTIVE_LOW>;
+	};
+};

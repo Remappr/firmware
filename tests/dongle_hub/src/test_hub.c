@@ -1438,7 +1438,7 @@ ZTEST(dongle_hub, test_self_identification)
 		      0U, "config_version 0");
 
 	/* GET_PERSONALITY_MAP: role = DONGLE is the byte the app branches on. */
-	n = remappr_dongle_self_personality(buf, sizeof(buf));
+	n = remappr_dongle_self_personality(&self, buf, sizeof(buf));
 	zassert_equal(n, 4 + 2 * 3 + 4, "hdr + 2 ns records + hw_caps");
 	zassert_equal(buf[0], REMAPPR_ROLE_DONGLE, "role = DONGLE");
 	zassert_equal(buf[1], REMAPPR_PERSONALITY_DONGLE, "personality = DONGLE");
@@ -1457,6 +1457,17 @@ ZTEST(dongle_hub, test_self_identification)
 	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
 				 (buf[13] << 24)),
 		      0U, "hw_caps 0");
+
+	/* A board that declares a bootloader entry also lists ENTER_BOOTLOADER. */
+	self.can_enter_bootloader = true;
+	zassert_equal(remappr_dongle_self_personality(&self, buf, sizeof(buf)),
+		      4 + 2 * 3 + 4);
+	zassert_equal(buf[8] | (buf[9] << 8),
+		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
+			      (1 << 0x05) | (1 << 0x06) | (1 << 0x07) | (1 << 0x08) |
+			      (1 << 0x09) | (1 << 0x0A),
+		      "DONGLE mask + enter-bootloader 0x0A");
+	self.can_enter_bootloader = false;
 
 	/* GET_LIMITS: transport figures; no config store. */
 	/* The app passes its inbound-queue depth (REMAPPR_CONTROL_MAX_OUTSTANDING,
@@ -1480,7 +1491,7 @@ ZTEST(dongle_hub, test_self_identification)
 	/* Short buffers are rejected (ENOSPC), never a partial record. */
 	zassert_true(remappr_dongle_self_device_info(&self, buf, 15) < 0,
 		     "device-info needs 16");
-	zassert_true(remappr_dongle_self_personality(buf, 13) < 0,
+	zassert_true(remappr_dongle_self_personality(&self, buf, 13) < 0,
 		     "personality needs 14");
 	zassert_true(remappr_dongle_self_limits(&self, 4U, buf, 15) < 0,
 		     "limits needs 16");
