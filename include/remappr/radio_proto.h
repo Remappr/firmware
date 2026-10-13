@@ -275,10 +275,17 @@ int remappr_radio_mouse_decode(const uint8_t in[REMAPPR_RADIO_MOUSE_PAYLOAD],
  * must read it before it has a slot to speak in. Spoofing it is at worst a
  * jam, which raw RF interference achieves anyway (§17 trust model).
  *
- * ack_bitmap bit N (N = 1..7) acknowledges the last frame received on pipe N
- * — the every-Nth-frame mouse ACK and the contention-slot control ACK ride
- * here instead of per-packet ESB ACKs.
+ * ack_bitmap bit N (N = 1..7): the dongle's session for pipe N accepted a
+ * frame within the last REMAPPR_RADIO_ACK_HOLD_PERIODS beacons. A frame that
+ * reaches the radio (and is HW-ACKed) but not a session — the dongle dropped
+ * the session on the §17 abuse limit — leaves it clear, so a device that keeps
+ * getting HW ACKs without its bit resumes its session (lib/radio_link).
  */
+
+/** Beacons an accepted frame keeps its pipe's ack_bitmap bit set. A device
+ *  often misses the beacon right after its own uplink (its radio is just back
+ *  from transmitting), so the bit outlives that one beacon. */
+#define REMAPPR_RADIO_ACK_HOLD_PERIODS 8U
 
 #define REMAPPR_RADIO_BEACON_TYPE 0x80U
 
@@ -316,7 +323,7 @@ struct remappr_radio_beacon {
 	uint8_t  map_gen;     /**< channel-map generation (bumps on hop, §16) */
 	uint8_t  ch_count;    /**< REMAPPR_RADIO_HOP_MIN..MAX */
 	uint8_t  channels[REMAPPR_RADIO_HOP_MAX]; /**< RF channel numbers */
-	uint8_t  ack_bitmap;  /**< bit N = pipe N's last frame ACKed (N=1..7) */
+	uint8_t  ack_bitmap;  /**< bit N = pipe N's session took a frame (N=1..7) */
 };
 
 /** Serialize @p b into @p out. @return beacon length (>0) or negative err. */

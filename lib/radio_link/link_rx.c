@@ -14,6 +14,40 @@
 
 /* ---- RX ------------------------------------------------------------------------- */
 
+/* §17 session liveness. The beacon's ACK bit for our pipe means the dongle's
+ * session took a frame from us within the last REMAPPR_RADIO_ACK_HOLD_PERIODS
+ * beacons. A beacon inside that span after a HW-ACKed uplink, with the bit
+ * clear, beacon after beacon, means our frames reach its radio but no session:
+ * it dropped ours (the §17 abuse limit) and nothing else would tell us.
+ * Resume, as after a channel hunt. The span outlives the beacon right after
+ * our uplink, which we often miss while the radio comes back from TX. */
+static int session_watch(struct remappr_link *link,
+			 const struct remappr_radio_beacon *b)
+{
+	uint32_t since = b->epoch_us - link->uplink_acked_epoch;
+	bool evidence = link->uplink_acked && since > 0U &&
+			since <= REMAPPR_RADIO_ACK_HOLD_PERIODS * rl_period_of(link);
+
+	if (link->state != REMAPPR_LINK_LINKED ||
+	    (b->ack_bitmap & (1U << link->bond.link.pipe)) != 0U) {
+		link->session_miss = 0U;
+		return 0;
+	}
+	if (!evidence) {
+		return 0;
+	}
+	if (++link->session_miss < REMAPPR_LINK_SESSION_MISS_MAX) {
+		return 0;
+	}
+	link->session_miss = 0U;
+	link->uplink_acked = false;
+
+	int acts = rl_set_state(link, REMAPPR_LINK_SESSION);
+	int err = rl_issue_handshake(link);
+
+	return (err < 0) ? err : acts;
+}
+
 static int rx_beacon(struct remappr_link *link, const uint8_t *data,
 		     size_t len, uint32_t now_us, struct remappr_link_out *out)
 {
@@ -33,10 +67,14 @@ static int rx_beacon(struct remappr_link *link, const uint8_t *data,
 	memcpy(link->map, b.channels, sizeof(link->map));
 	link->map_count = b.ch_count;
 	link->map_gen = b.map_gen;
-	/* The beacon's ack_bitmap is not consumed here: bonded uplinks are
-	 * HW-ACKed by ESB and fed back through remappr_link_tx_acked(). */
+	/* Delivery is the ESB HW ACK (remappr_link_tx_acked()); the beacon's
+	 * ack_bitmap only says whether a session took it (session_watch). */
 
-	int acts = 0;
+	int acts = session_watch(link, &b);
+
+	if (acts < 0) {
+		return acts;
+	}
 
 	/* Coming out of the channel hunt: a bonded device owes a session
 	 * resume before any input may flow (§17). */

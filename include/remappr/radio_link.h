@@ -142,6 +142,13 @@ struct remappr_link_out {
  *  tap relayed by the coordinator), or keys typed while a §6 relay reply holds
  *  the input path. A full queue folds the newest arrival into its last entry. */
 #define REMAPPR_LINK_KBD_QUEUE_DEPTH        8U
+/** §17 session liveness: consecutive beacons, each within
+ *  REMAPPR_RADIO_ACK_HOLD_PERIODS of a HW-ACKed uplink, without our ACK bit
+ *  before the node resumes its session: the dongle's radio takes our frames but
+ *  no session does (it dropped ours on the abuse limit). The bit lapses
+ *  ACK_HOLD beacons after the last accepted frame, then about this many beacon
+ *  periods more. */
+#define REMAPPR_LINK_SESSION_MISS_MAX       6U
 /** §15 mouse delivery: re-sends of an unACKed mouse frame before its motion is
  *  given up. Each goes out in the next mouse slot (they are dense), on top of
  *  the PHY's own retransmits, so a frame is only lost when every try misses. */
@@ -287,6 +294,12 @@ struct remappr_link {
 	/* §17 re-pair: consecutive unanswered session-resumes while synced. Reset
 	 * on LINKED; trips remappr_link re-arm at cfg.resume_rearm_limit. */
 	uint16_t resume_fail;
+	/* §17 session liveness (REMAPPR_LINK_SESSION_MISS_MAX): dongle-epoch time
+	 * of the last HW-ACKed uplink (valid while uplink_acked), and beacons in a
+	 * row whose window held one but whose ACK bit for us was clear. */
+	uint32_t uplink_acked_epoch;
+	bool     uplink_acked;
+	uint8_t  session_miss;
 
 	/* Input state (§15 TX policy). kbd is the keyboard state on the air; newer
 	 * states wait in kbd_q (ring, REMAPPR_LINK_KBD_QUEUE_DEPTH) until kbd is
