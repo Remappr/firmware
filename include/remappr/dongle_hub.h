@@ -201,9 +201,11 @@ struct remappr_hub {
 	uint8_t  kbd_last[REMAPPR_RADIO_KBD_PAYLOAD]; /**< last emitted merge */
 	uint8_t  consumer_pipe; /**< pipe holding a nonzero consumer usage (0 = none) */
 	uint8_t  system_pipe;   /**< pipe holding a nonzero system usage (0 = none) */
-	/** HID releases owed by an unbond (REMAPPR_HUB_ACT_KBD_REPORT / _CONSUMER /
-	 *  _SYSTEM bits): remappr_hub_unbond has no out-param and clears the pipe's
-	 *  failsafe, so the next remappr_hub_tick emits them instead. */
+	uint8_t  mouse_pipe;    /**< pipe holding mouse buttons down (0 = none) */
+	/** HID releases owed by an unbond (REMAPPR_HUB_ACT_KBD_REPORT / _MOUSE_REPORT
+	 *  / _CONSUMER / _SYSTEM bits): remappr_hub_unbond has no out-param and
+	 *  clears the pipe's failsafe, so the next remappr_hub_tick emits them
+	 *  instead. */
 	uint8_t  release_pending;
 };
 

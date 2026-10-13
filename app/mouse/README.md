@@ -51,9 +51,13 @@ Push a config without the app:
 ```sh
 python3 remappr-firmware/tools/control_cli/make_mouse_blob.py m.rmbc \
 	--version 2 --cpi 1600 --invert-wheel --button-map 1,0,2,3,4,5,6,7
-python3 remappr-firmware/tools/control_cli/control_cli.py --hidraw /dev/hidrawN push m.rmbc
+python3 remappr-firmware/tools/control_cli/control_cli.py --pid 0x0003 push m.rmbc
+python3 remappr-firmware/tools/control_cli/control_cli.py push --short-id N m.rmbc  # via the dongle
 ```
 
 ## Status
 
-Builds in CI. Not yet proven on hardware.
+Proven on an nRF52840 DK (2026-10-13), over USB and over the 2.4 GHz radio:
+configs pushed directly and through the dongle, the motion settings and button
+map checked with motion injected from the input shell, live DPI kept across a
+reboot. Not yet run with a real pointer sensor.

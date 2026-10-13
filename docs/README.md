@@ -19,7 +19,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [remappr_firmware_architecture_plan.md](remappr_firmware_architecture_plan.md) | **The canonical architecture plan** (§0–§44): device classes, data flow, radio, protocols, config, power, testing, the feature roadmap (§43) and the JSON↔blob contract (§44). Parts marked "As built" say where the tree differs from the plan. |
 | [universal_modular_firmware_architecture_plan.md](universal_modular_firmware_architecture_plan.md) | The "one platform, many runtime personalities" vision and its phases A–H (built; see Known gaps for the boot path). |
 | [universal-node-system-plan.md](universal-node-system-plan.md) | The node system: host-link arbiter, coordinator/follower clusters, mode A/B forwarding, failover, link profiles. Overrides the architecture plan's node-system sections. Phases N0–N6 shipped. |
-| [device-config-plan.md](device-config-plan.md) | **Active plan:** a pushed config for the mouse, the dongle and the radio coprocessor. Steps 1 (the dongle) and 2 (radio settings, the coprocessor) are done; step 3 (the mouse) is built. |
+| [device-config-plan.md](device-config-plan.md) | **Active plan:** a pushed config for the mouse, the dongle and the radio coprocessor. Firmware and compiler done and proven on hardware (steps 1–3); the app pages for the dongle and the mouse remain. |
 
 ## Protocols and formats
 
@@ -108,13 +108,14 @@ configured by JSON). Checked against the code on 2026-10-12.
 - `radio_local.conf` is duplicated between `keyboard_node` and `mouse`.
 - `subsys/remappr/wireless/{esp32,nxp,realtek,stm32wb}` and `lib/sensors` are
   placeholders (README only).
-- The personality enum covers keyboard, mouse and recovery; the dongle and
-  coprocessor are not personalities.
+- The personality enum covers keyboard, mouse, recovery and the dongle; the
+  radio coprocessor is not a personality (it takes its settings from the main
+  MCU).
 - The unified boot path (`CONFIG_REMAPPR_BOOT_SEQUENCE`) is built and tested but
   no shipped image enables it yet.
 
 **Hardware proof still owed**
 
-- The mouse app; the build-only microcontrollers in the README; control-plane authentication; BLE profile
+- The build-only microcontrollers in the README; control-plane authentication; BLE profile
   switching; the dongle with a host in BIOS, suspend/resume and VBUS events.
   Details in the bench checklist.
