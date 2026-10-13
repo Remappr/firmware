@@ -167,6 +167,20 @@ int remappr_link_init(struct remappr_link *link,
 	return REMAPPR_RP_OK;
 }
 
+void remappr_link_set_tuning(struct remappr_link *link, uint32_t keepalive_us,
+			     uint32_t beacon_loss_us, uint8_t repeats)
+{
+	if (link == NULL) {
+		return;
+	}
+	link->cfg.kbd_tx.keepalive_us =
+		keepalive_us ? keepalive_us : REMAPPR_RADIO_KEEPALIVE_US_DEFAULT;
+	link->cfg.beacon_loss_us =
+		beacon_loss_us ? beacon_loss_us : REMAPPR_LINK_BEACON_LOSS_US_DEFAULT;
+	link->cfg.kbd_tx.repeats = repeats ? repeats : REMAPPR_RADIO_KBD_REPEATS_DEFAULT;
+	link->cfg.input_repeats = repeats ? repeats : REMAPPR_LINK_INPUT_REPEATS_DEFAULT;
+}
+
 void remappr_link_reset(struct remappr_link *link)
 {
 	remappr_pair_dev_reset(&link->pair);

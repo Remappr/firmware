@@ -687,6 +687,62 @@ ZTEST(radio_link, test_keepalive_holds_failsafe)
 	air_teardown(&a);
 }
 
+/* Device-config plan, step 2 (TBL_RADIO): set_tuning changes the live config
+ * the TX policy and supervision read, and 0 restores each default. */
+ZTEST(radio_link, test_set_tuning_live_and_defaults)
+{
+	struct remappr_link link;
+	const struct remappr_link_config cfg = {
+		.device_type = REMAPPR_RADIO_DEV_KEYBOARD,
+		.proto_min = 1,
+		.proto_max = 1,
+	};
+
+	zassert_equal(remappr_link_init(&link, &cfg, NULL), REMAPPR_RP_OK);
+	remappr_link_set_tuning(&link, 80000U, 2000000U, 5U);
+	zassert_equal(link.cfg.kbd_tx.keepalive_us, 80000U);
+	zassert_equal(link.cfg.beacon_loss_us, 2000000U);
+	zassert_equal(link.cfg.kbd_tx.repeats, 5U);
+	zassert_equal(link.cfg.input_repeats, 5U);
+
+	/* The policy holds a pointer to the config, so it sees the new period. */
+	remappr_kbd_tx_sent(&link.kbd_tx, 1000U);
+	zassert_false(remappr_kbd_tx_due(&link.kbd_tx, 1000U + 79999U));
+	zassert_true(remappr_kbd_tx_due(&link.kbd_tx, 1000U + 80000U));
+	remappr_kbd_tx_change(&link.kbd_tx);
+	zassert_equal(link.kbd_tx.pending, 5U);
+
+	remappr_link_set_tuning(&link, 0U, 0U, 0U);
+	zassert_equal(link.cfg.kbd_tx.keepalive_us, REMAPPR_RADIO_KEEPALIVE_US_DEFAULT);
+	zassert_equal(link.cfg.beacon_loss_us, REMAPPR_LINK_BEACON_LOSS_US_DEFAULT);
+	zassert_equal(link.cfg.kbd_tx.repeats, REMAPPR_RADIO_KBD_REPEATS_DEFAULT);
+	zassert_equal(link.cfg.input_repeats, REMAPPR_LINK_INPUT_REPEATS_DEFAULT);
+	remappr_link_reset(&link);
+}
+
+/* A tuned repeat count reaches the air: k = 2 sends per change, not 3. */
+ZTEST(radio_link, test_set_tuning_repeats_on_air)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	/* Keep the pinned 128 ms supervision; only the repeats change. */
+	remappr_link_set_tuning(&a.link, 0U, 128000U, 2U);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[1] = 0x10;
+
+	uint32_t frames_before = a.uplink_frames;
+
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 1);
+	zassert_equal(a.uplink_frames - frames_before, 2U,
+		      "expected 2 repeats, saw %u", a.uplink_frames - frames_before);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro));
+	air_teardown(&a);
+}
+
 /* Feed @p n keyboard states back to back (no slot in between), as the engine
  * does for an instant tap or a macro, then let the link drain them. */
 static void kbd_burst(struct air *a, const uint8_t (*states)[REMAPPR_RADIO_KBD_PAYLOAD],

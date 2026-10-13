@@ -211,6 +211,9 @@ static void control_activate_fallback(struct remappr_engine *e)
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	remappr_rgb_led_set_keymap(NULL);
 #endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	kb_apply_radio(NULL, 0U);
+#endif
 	kb_base_layer_restore(e);
 }
 
@@ -248,6 +251,11 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	 * on every COMMIT" — the COMMIT half was simply never called, so an app that
 	 * edited the CPI or the accel curve saw nothing until the next reboot. */
 	kb_apply_mouse(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	/* Device-config plan, step 2: the radio link settings (TBL_RADIO), live;
+	 * a split build forwards them to the coprocessor right away. */
+	kb_apply_radio(blob, len);
 #endif
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 	/* §5.2-E: re-bind the dictionary from the same freshly-committed blob.
