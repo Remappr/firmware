@@ -9,6 +9,7 @@
 #include <errno.h>
 
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
 
 #include <remappr/byte_order.h>
 #include <remappr/config_blob.h>
@@ -16,6 +17,9 @@
 #include <remappr/device_config.h>
 
 LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
+
+/* Largest legacy (flat) reply: one 64-byte control report. */
+#define LEGACY_REPLY_CAP 64U
 
 /* The store reads a whole blob into this buffer, so it caps the config size and
  * is what GET_LIMITS reports as max_config_bytes. */
@@ -105,11 +109,31 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 size_t remappr_device_config_dispatch(const uint8_t *req, size_t len,
 				      uint8_t *resp, size_t resp_cap)
 {
-	if (desc == NULL) {
+	if (desc == NULL || len == 0U) {
 		return 0; /* not initialized: the caller answers ERR_CMD itself */
 	}
-	return remappr_control_dispatch_universal(&control, req, len, resp,
-						  resp_cap);
+	if (req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
+		return remappr_control_dispatch_universal(&control, req, len, resp,
+							  resp_cap);
+	}
+	/* A legacy reply is one frame: the host never reassembles one. */
+	return remappr_control_dispatch(&control, req, len, resp,
+					MIN(resp_cap, LEGACY_REPLY_CAP));
+}
+
+size_t remappr_device_config_dispatch_relayed(const uint8_t *req, size_t len,
+					      uint8_t *resp, size_t resp_cap)
+{
+	if (desc == NULL || len == 0U || req[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
+		return 0; /* the relay only carries universal frames */
+	}
+	return remappr_control_dispatch_universal_relayed(&control, req, len, resp,
+							  resp_cap);
+}
+
+struct remappr_control *remappr_device_config_control(void)
+{
+	return (desc != NULL) ? &control : NULL;
 }
 
 bool remappr_device_config_active(uint32_t *version_out)

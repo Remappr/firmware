@@ -1,15 +1,16 @@
 /*
  * Remappr Firmware — mouse_node entry point.
  *
- * M9b: bring up the USB HID mouse interface so the node enumerates as a pointer
- * device ("it enumerates").
+ * Zephyr input events (relative motion, wheel, buttons) are gathered per input
+ * report (the sync flag marks its end), passed through the motion transform the
+ * config sets (lib/mouse: DPI scaling, acceleration curve, axis swap/inverts,
+ * scroll divisor, button remap; app src/mouse_config.c), coalesced by the
+ * accumulator into one report and sent over the host link (USB first, then the
+ * 2.4 GHz dongle).
  *
- * M9c: the Zephyr input subsystem now feeds the report path. Relative motion
- * (REL_X/Y), wheel (REL_WHEEL/HWHEEL) and mouse buttons (BTN_*) are coalesced
- * by the pure accumulator (lib/mouse) into one report per input report boundary
- * (the sync flag), which is fanned to every compiled output transport — USB HID
- * and the 2.4 GHz link — exactly like the keyboard node's engine sink. "It
- * moves."
+ * Between events the loop serves the control plane (USB control interface and
+ * the dongle relay), so a COMMIT or a live MOUSE verb changes the settings on
+ * this same thread.
  *
  * On boards without the HID path (e.g. native_sim, which has no USB
  * controller), this compiles down to the boot log only — keeping the CI smoke
@@ -25,57 +26,171 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 
+#include <string.h>
+
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter (N7) */
 #endif
-
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
 #endif
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+#include <remappr/control_usb.h>
+#endif
+
+#include "mouse_config.h"
+
+/* With a control plane the loop wakes this often to serve it; without one it
+ * sleeps until the next input event. */
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+#define LOOP_WAIT K_MSEC(CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS)
+#else
+#define LOOP_WAIT K_FOREVER
+#endif
+
+/* Raw deltas of the current input report, transformed together at its sync so
+ * the acceleration curve sees the sample's real speed. */
+struct raw_sample {
+	int32_t dx;
+	int32_t dy;
+	int32_t wheel;
+	int32_t hwheel;
+};
+
+static struct remappr_mouse_acc acc;
+static struct remappr_mouse_xform xform;
+static struct raw_sample raw;
+static uint32_t seen_generation;
+static uint8_t seen_map[REMAPPR_MOUSE_BUTTONS];
+
+/* Coalesced report sink. With the host-link arbiter compiled in, the report
+ * rides the single highest-priority ready transport (USB -> 2.4 GHz -> BLE),
+ * matching the keyboard node — no double-emit when a wired node is still paired
+ * to a dongle. Without the arbiter it falls back to fanning to every compiled
+ * transport directly (each submit no-ops with -EAGAIN when its host isn't ready). */
+static void submit_report(const struct remappr_radio_mouse *m)
+{
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+	remappr_host_link_mouse(m);
+#else
+	int err = remappr_hid_mouse_submit(m);
+
+	if (err && err != -EAGAIN) {
+		LOG_WRN("HID mouse submit failed (%d)", err);
+	}
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	err = remappr_radio_input_mouse(m);
+	if (err && err != -EAGAIN) {
+		LOG_WRN("Radio mouse submit failed (%d)", err);
+	}
+#endif
+#endif /* CONFIG_REMAPPR_HOST_LINK */
+}
+
+static void flush(void)
+{
+	struct remappr_radio_mouse report;
+
+	if (remappr_mouse_snapshot(&acc, &report)) {
+		submit_report(&report);
+	}
+}
+
+/* A physical button edge, reported as the button the config maps it to. */
+static void button_edge(int physical, bool pressed)
+{
+	int to = (physical < 0) ? -1
+				: remappr_mouse_map_button(mouse_config_motion(),
+							   (uint8_t)physical);
+
+	if (to >= 0) {
+		remappr_mouse_button(&acc, (uint8_t)to, pressed);
+	}
+}
+
+/* End of an input report: transform its deltas, accumulate, send. */
+static void sample_done(void)
+{
+	const struct remappr_mouse_motion *m = mouse_config_motion();
+	int32_t out[2];
+
+	if (raw.dx != 0 || raw.dy != 0) {
+		remappr_mouse_xform_move(&xform, m, raw.dx, raw.dy, out);
+		remappr_mouse_move(&acc, out[0], out[1]);
+	}
+	if (raw.wheel != 0 || raw.hwheel != 0) {
+		remappr_mouse_xform_wheel(&xform, m, raw.wheel, raw.hwheel, out);
+		remappr_mouse_wheel(&acc, out[0], out[1]);
+	}
+	raw = (struct raw_sample){0};
+	flush();
+}
+
+/* The settings changed (a COMMIT or a live verb): drop the carried remainders,
+ * and release every button if the map changed, since a button held under the
+ * old map would never see its release under the new one. */
+static void follow_settings(void)
+{
+	const struct remappr_mouse_motion *m = mouse_config_motion();
+
+	if (mouse_config_generation() == seen_generation) {
+		return;
+	}
+	seen_generation = mouse_config_generation();
+	remappr_mouse_xform_reset(&xform);
+	if (memcmp(seen_map, m->button_map, sizeof(seen_map)) == 0) {
+		return;
+	}
+	memcpy(seen_map, m->button_map, sizeof(seen_map));
+	remappr_mouse_set_buttons(&acc, 0U);
+	flush();
+}
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
 
 /* ---- Phase E: shared UI input service (opt-in) --------------------------
  *
  * The shared subsys/remappr/ui/input ingress owns the INPUT_CALLBACK + queue;
- * this thread drains a neutral remappr_ui_raw and routes it into the pure
+ * this loop drains a neutral remappr_ui_raw and routes it through the pure
  * lib/ui/input pointer normalizer. Enabled with CONFIG_REMAPPR_UI_INPUT_SVC=y;
  * the legacy hand-rolled path below is the default. */
 
 #include <remappr/ui_input.h>
 #include <remappr/ui_input_svc.h>
 
-/* Route one neutral raw sample into the accumulator via the pure normalizer. */
-static void apply_event(struct remappr_mouse_acc *acc,
-			const struct remappr_ui_raw *ev)
+static void apply_event(const struct remappr_ui_raw *ev)
 {
 	if (ev->type == REMAPPR_UI_EV_REL) {
 		switch (remappr_ui_pointer_axis(ev->code)) {
-		case REMAPPR_UI_AXIS_DX:
-			remappr_mouse_move(acc, ev->value, 0);
-			break;
-		case REMAPPR_UI_AXIS_DY:
-			remappr_mouse_move(acc, 0, ev->value);
-			break;
-		case REMAPPR_UI_AXIS_WHEEL:
-			remappr_mouse_wheel(acc, ev->value, 0);
-			break;
-		case REMAPPR_UI_AXIS_HWHEEL:
-			remappr_mouse_wheel(acc, 0, ev->value);
-			break;
-		default:
-			break;
+		case REMAPPR_UI_AXIS_DX:     raw.dx += ev->value; break;
+		case REMAPPR_UI_AXIS_DY:     raw.dy += ev->value; break;
+		case REMAPPR_UI_AXIS_WHEEL:  raw.wheel += ev->value; break;
+		case REMAPPR_UI_AXIS_HWHEEL: raw.hwheel += ev->value; break;
+		default: break;
 		}
 	} else if (ev->type == REMAPPR_UI_EV_KEY) {
-		int btn = remappr_ui_pointer_button_index(ev->code);
-
-		if (btn >= 0) {
-			remappr_mouse_button(acc, (uint8_t)btn,
-					     remappr_ui_value_pressed(ev->value));
-		}
+		button_edge(remappr_ui_pointer_button_index(ev->code),
+			    remappr_ui_value_pressed(ev->value));
 	}
+	if (ev->sync) {
+		sample_done();
+	}
+}
+
+static void wait_event(k_timeout_t wait)
+{
+	struct remappr_ui_raw ev;
+
+	if (remappr_ui_input_get(&ev, wait) == 0) {
+		apply_event(&ev);
+	}
+}
+
+static void ingress_init(void)
+{
+	(void)remappr_ui_input_svc_init();
 }
 
 #else /* legacy hand-rolled ingress (default) */
@@ -83,7 +198,7 @@ static void apply_event(struct remappr_mouse_acc *acc,
 #include <zephyr/input/input.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
-/* Raw pointer event handed from the input callback to the report thread. The
+/* Raw pointer event handed from the input callback to the report loop. The
  * sync flag marks an input report boundary — the cue to coalesce and submit. */
 struct mouse_evt {
 	int32_t  value; /* widest first: 8 bytes per queued sample, not 12 */
@@ -110,7 +225,7 @@ static void input_cb(struct input_event *evt, void *user_data)
 	};
 	/* A dropped motion sample is merely lost, but a dropped button RELEASE is
 	 * a button stuck down on the host: a release that finds the queue full
-	 * waits (bounded) for the report thread to drain it, unless reported from
+	 * waits (bounded) for the report loop to drain it, unless reported from
 	 * an ISR, which cannot block. */
 	k_timeout_t wait = K_NO_WAIT;
 
@@ -141,64 +256,68 @@ static int button_index(uint16_t code)
 	}
 }
 
-static void apply_event(struct remappr_mouse_acc *acc, const struct mouse_evt *me)
+static void apply_event(const struct mouse_evt *me)
 {
 	if (me->type == INPUT_EV_REL) {
 		switch (me->code) {
-		case INPUT_REL_X:      remappr_mouse_move(acc, me->value, 0); break;
-		case INPUT_REL_Y:      remappr_mouse_move(acc, 0, me->value); break;
-		case INPUT_REL_WHEEL:  remappr_mouse_wheel(acc, me->value, 0); break;
+		case INPUT_REL_X:      raw.dx += me->value; break;
+		case INPUT_REL_Y:      raw.dy += me->value; break;
+		case INPUT_REL_WHEEL:  raw.wheel += me->value; break;
 		case INPUT_REL_HWHEEL:
-		case INPUT_REL_MISC:   remappr_mouse_wheel(acc, 0, me->value); break;
+		case INPUT_REL_MISC:   raw.hwheel += me->value; break;
 		default: break;
 		}
 	} else { /* INPUT_EV_KEY */
-		int btn = button_index(me->code);
-
-		if (btn >= 0) {
-			remappr_mouse_button(acc, (uint8_t)btn, me->value != 0);
-		}
+		button_edge(button_index(me->code), me->value != 0);
 	}
+	if (me->sync) {
+		sample_done();
+	}
+}
+
+static void wait_event(k_timeout_t wait)
+{
+	struct mouse_evt me;
+
+	if (k_msgq_get(&mouse_msgq, &me, wait) == 0) {
+		apply_event(&me);
+	}
+}
+
+static void ingress_init(void)
+{
 }
 
 #endif /* CONFIG_REMAPPR_UI_INPUT_SVC */
 
-/* Coalesced report sink. With the host-link arbiter compiled in, the report
- * rides the single highest-priority ready transport (USB -> 2.4 GHz -> BLE),
- * matching the keyboard node — no double-emit when a wired node is still paired
- * to a dongle. Without the arbiter it falls back to fanning to every compiled
- * transport directly (each submit no-ops with -EAGAIN when its host isn't ready). */
-static void submit_report(const struct remappr_radio_mouse *m)
-{
-#if defined(CONFIG_REMAPPR_HOST_LINK)
-	remappr_host_link_mouse(m);
-#else
-	int err = remappr_hid_mouse_submit(m);
-
-	if (err && err != -EAGAIN) {
-		LOG_WRN("HID mouse submit failed (%d)", err);
-	}
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	err = remappr_radio_input_mouse(m);
-	if (err && err != -EAGAIN) {
-		LOG_WRN("Radio mouse submit failed (%d)", err);
-	}
-#endif
-#endif /* CONFIG_REMAPPR_HOST_LINK */
-}
-
 int main(void)
 {
-	struct remappr_mouse_acc acc;
 	int err;
 
 	LOG_INF("Remappr mouse_node boot");
+
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	/* Registered before the HID mouse starts the shared USB device, so the
+	 * control interface enumerates alongside the pointer. */
+	err = remappr_control_usb_init();
+	if (err) {
+		LOG_ERR("USB control init failed (%d)", err);
+	}
+#endif
 
 	err = remappr_hid_mouse_init();
 	if (err) {
 		LOG_ERR("HID mouse init failed (%d)", err);
 		return err;
 	}
+
+	/* Before the radio: the config's radio settings are kept until it starts. */
+	err = mouse_config_init();
+	if (err) {
+		LOG_WRN("Mouse config init (%d); running on defaults", err);
+	}
+	memcpy(seen_map, mouse_config_motion()->button_map, sizeof(seen_map));
+	seen_generation = mouse_config_generation();
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	err = remappr_radio_init();
@@ -208,9 +327,7 @@ int main(void)
 	}
 #endif
 
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-	(void)remappr_ui_input_svc_init();
-#endif
+	ingress_init();
 
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 	/* Register the USB (+ 2.4 GHz) pointer sinks now that their transports are
@@ -219,45 +336,12 @@ int main(void)
 #endif
 
 	remappr_mouse_reset(&acc);
+	remappr_mouse_xform_reset(&xform);
 
 	while (true) {
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-		struct remappr_ui_raw ev;
-
-		if (remappr_ui_input_get(&ev, K_FOREVER) != 0) {
-			continue;
-		}
-
-		apply_event(&acc, &ev);
-
-		/* Submit at the input report boundary so dx/dy/buttons of one
-		 * physical sample land in a single HID report. */
-		if (ev.sync) {
-			struct remappr_radio_mouse report;
-
-			if (remappr_mouse_snapshot(&acc, &report)) {
-				submit_report(&report);
-			}
-		}
-#else
-		struct mouse_evt me;
-
-		if (k_msgq_get(&mouse_msgq, &me, K_FOREVER) != 0) {
-			continue;
-		}
-
-		apply_event(&acc, &me);
-
-		/* Submit at the input report boundary so dx/dy/buttons of one
-		 * physical sample land in a single HID report. */
-		if (me.sync) {
-			struct remappr_radio_mouse report;
-
-			if (remappr_mouse_snapshot(&acc, &report)) {
-				submit_report(&report);
-			}
-		}
-#endif
+		wait_event(LOOP_WAIT);
+		mouse_control_poll();
+		follow_settings();
 	}
 
 	return 0;
