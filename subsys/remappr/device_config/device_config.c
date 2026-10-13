@@ -8,6 +8,7 @@
 
 #include <errno.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
@@ -15,6 +16,9 @@
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
 #include <remappr/device_config.h>
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
+#include <remappr/diagnostics_svc.h>
+#endif
 
 LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
 
@@ -27,11 +31,41 @@ static uint8_t scratch[CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES] __aligned(4);
 static struct remappr_config_store store;
 static struct remappr_control control;
 static const struct remappr_device_config_desc *desc;
+/* The active config is the one the image runs on (false: on the defaults). */
+static bool config_applied;
 
 static void apply_defaults(void)
 {
+	config_applied = false;
 	(void)desc->apply(NULL, 0);
 }
+
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
+/* GET_DIAGNOSTICS source (§20): the config from the store, the stack of the
+ * thread that dispatches control frames, uptime and reset cause from the kernel,
+ * role and personality from the image's identity, and the link if it has one. */
+static int diag_fill(void *user, struct remappr_diagnostics *out)
+{
+	ARG_UNUSED(user);
+
+	uint8_t link = REMAPPR_DIAG_LINK_DOWN;
+	struct remappr_diag_sources src = {
+		.store = &store,
+		.watch_thread = k_current_get(),
+	};
+
+	if (desc->link_up != NULL) {
+		link = desc->link_up() ? REMAPPR_DIAG_LINK_UP : REMAPPR_DIAG_LINK_DOWN;
+		src.link_state = &link;
+	}
+	remappr_diagnostics_collect(&src, out);
+	out->role = desc->info.role;
+	out->personality = desc->info.personality;
+	out->config_present = remappr_config_store_has_active(&store);
+	out->config_valid = config_applied;
+	return 0;
+}
+#endif
 
 /* Store gate: keep only a config that declares this image's personality and
  * whose tables the image can apply. */
@@ -68,6 +102,7 @@ static int activate(void *user, const uint8_t *blob, size_t len)
 		apply_defaults();
 		return rc;
 	}
+	config_applied = true;
 	LOG_INF("Config v%u applied", rd_u32(&blob[8]));
 	return 0;
 }
@@ -84,6 +119,9 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 					      accept_for_this_device, NULL);
 
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
+#if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
+	remappr_control_set_diag_source(&control, diag_fill, NULL);
+#endif
 
 	if (rc == REMAPPR_STORE_ERR_NO_ACTIVE) {
 		LOG_INF("No stored config; using defaults");
@@ -102,6 +140,7 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 		apply_defaults();
 		return 0;
 	}
+	config_applied = true;
 	LOG_INF("Stored config v%u applied", rd_u32(&buf[8]));
 	return 0;
 }
