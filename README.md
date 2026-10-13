@@ -33,18 +33,16 @@ and shield devicetree supply them.
 | Device type | Image | Needs | Runtime JSON config | Status |
 | --- | --- | --- | --- | --- |
 | Keyboard node — standalone, or the coordinator / follower of a cluster | [`app/keyboard_node`](app/keyboard_node) | Key inputs (matrix, direct pins, encoders); a USB device controller; optionally a 2.4 GHz radio (on-chip or a coprocessor over SPI), BLE, UARTs for the node bus, LEDs | Yes: the full blob | Proven on hardware |
-| Mouse | [`app/mouse`](app/mouse) | A pointer sensor or input device; USB; optionally a 2.4 GHz radio | No | Builds; not yet proven on hardware |
+| Mouse | [`app/mouse`](app/mouse) | A pointer sensor or input device; USB; optionally a 2.4 GHz radio | Yes: DPI, acceleration curve, inverts, scroll, button map, radio settings | Proven on hardware (motion injected; no real sensor yet) |
 | 2.4 GHz USB dongle | [`app/dongle`](app/dongle) | A 2.4 GHz radio and a USB device controller | Yes: its own settings (pairing window, failsafe, NKRO, …) | Proven on hardware |
-| Radio coprocessor — the radio half of a split device | [`app/radio_coprocessor`](app/radio_coprocessor) | A 2.4 GHz radio and an SPI slave | No (follows its main MCU) | Proven on hardware |
+| Radio coprocessor — the radio half of a split device | [`app/radio_coprocessor`](app/radio_coprocessor) | A 2.4 GHz radio and an SPI slave | Its radio settings, from the main MCU's config | Proven on hardware |
 | Cluster simulator — a test harness, not a product | [`app/cluster_node`](app/cluster_node) | — | — | `native_sim` |
 
 Known gaps against the vision (tracked in [docs/README.md](docs/README.md#known-gaps)):
 
-- The mouse and the radio coprocessor do not read a config blob yet; they are
-  configured at build time ([plan](docs/device-config-plan.md)).
-- Some identity and timing values are still build-time settings: the node-bus
-  node ID, USB VID/PID and strings, the BLE name, and the 2.4 GHz timing
-  constants.
+- Some identity values are still build-time settings: the node-bus node ID,
+  USB VID/PID and strings, and the BLE name. The 2.4 GHz TDMA timing stays
+  build-time on purpose: the dongle and every node must agree on it.
 
 ## Tested microcontrollers
 
@@ -56,8 +54,7 @@ CI but has not been run on that part.
 | --- | --- | --- |
 | STM32U5A5 | Keyboard node; split-device main MCU (radio on a coprocessor); cluster coordinator | Proven on hardware |
 | STM32U575 | Keyboard node; cluster follower | Proven on hardware |
-| nRF52840 | Keyboard node with on-chip 2.4 GHz and BLE; 2.4 GHz dongle; radio coprocessor | Proven on hardware |
-| nRF52840 | Mouse | Build only |
+| nRF52840 | Keyboard node with on-chip 2.4 GHz and BLE; mouse; 2.4 GHz dongle; radio coprocessor | Proven on hardware |
 | nRF54LM20A | Keyboard node | Build only |
 | nRF54L15 | Radio coprocessor | Build only |
 
