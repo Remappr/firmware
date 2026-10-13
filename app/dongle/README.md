@@ -65,6 +65,22 @@ Flash it the way the board allows: a debug probe, or USB DFU for a USB-stick
 board without a debug header (see
 [`docs/hil/dongle-connect-bench.md`](../../docs/hil/dongle-connect-bench.md)).
 
+A board whose devicetree declares a `remappr,bootloader-entry` node can be
+updated without pressing RESET. The nRF52840 Dongle does: its factory Nordic
+bootloader enters USB DFU on a pin reset, and the dongle pulls its own RESET
+line low through P0.19. `DONGLE.ENTER_BOOTLOADER` reboots it into the bootloader, and
+`control_cli.py` does the whole round trip:
+
+```sh
+python tools/control_cli/control_cli.py update-dongle build/dongle/zephyr/zephyr.hex
+```
+
+It asks the dongle to enter its bootloader, packages the `.hex` (or takes a
+ready `.zip`), loads it with `nrfutil`, then waits for the dongle to come back
+and prints its device info. Config and bonds live in their own partitions and
+survive. If an update stops halfway, load the package again with `nrfutil`
+while the bootloader is still up, or press RESET to reach it by hand.
+
 ## Status
 
 Proven on hardware as the receiver for split devices (main MCU + radio
