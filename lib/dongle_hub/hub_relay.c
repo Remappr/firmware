@@ -582,23 +582,22 @@ int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
 	((1U << 0x01) | (1U << 0x02) | (1U << 0x03) | (1U << 0x04) | (1U << 0x05) | \
 	 (1U << 0x06) | (1U << 0x07) | (1U << 0x08) | (1U << 0x09))
 
-int remappr_dongle_self_device_info(uint8_t fw_major, uint8_t fw_minor,
-				    uint8_t fw_patch, uint8_t *resp,
-				    size_t resp_cap)
+int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
+				    uint8_t *resp, size_t resp_cap)
 {
-	if (resp == NULL || resp_cap < 16U) {
+	if (self == NULL || resp == NULL || resp_cap < 16U) {
 		return REMAPPR_RP_ENOSPC;
 	}
 	hub_wr16(&resp[0], HUB_SELF_PROTO_MIN);
 	hub_wr16(&resp[2], HUB_SELF_PROTO_MAX);
-	hub_wr16(&resp[4], 0U); /* schema_version: no config schema */
-	resp[6] = fw_major;
-	resp[7] = fw_minor;
-	resp[8] = fw_patch;
-	hub_wr16(&resp[9], 0U);  /* hw_rev */
-	resp[11] = 0U;           /* has_active config: none on a dongle */
-	hub_wr16(&resp[12], 0U); /* config_version low  */
-	hub_wr16(&resp[14], 0U); /* config_version high */
+	hub_wr16(&resp[4], self->schema_version);
+	resp[6] = self->fw_major;
+	resp[7] = self->fw_minor;
+	resp[8] = self->fw_patch;
+	hub_wr16(&resp[9], 0U); /* hw_rev */
+	resp[11] = self->has_active ? 1U : 0U;
+	hub_wr16(&resp[12], (uint16_t)(self->config_version & 0xFFFFU));
+	hub_wr16(&resp[14], (uint16_t)(self->config_version >> 16));
 	return 16;
 }
 
@@ -611,7 +610,7 @@ int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap)
 		return REMAPPR_RP_ENOSPC;
 	}
 	resp[o++] = REMAPPR_ROLE_DONGLE;
-	resp[o++] = REMAPPR_PERSONALITY_UNKNOWN;
+	resp[o++] = REMAPPR_PERSONALITY_DONGLE;
 	resp[o++] = REMAPPR_HUB_UCH_VERSION; /* proto_major (== REMAPPR_UCH_VERSION) */
 	resp[o++] = 2U;                      /* ns_count: COMMON + DONGLE */
 	resp[o++] = HUB_SELF_NS_COMMON;
@@ -627,17 +626,18 @@ int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap)
 	return (int)o;
 }
 
-int remappr_dongle_self_limits(uint8_t max_outstanding, uint8_t *resp,
+int remappr_dongle_self_limits(const struct remappr_dongle_self *self,
+			       uint8_t max_outstanding, uint8_t *resp,
 			       size_t resp_cap)
 {
-	if (resp == NULL || resp_cap < 16U) {
+	if (self == NULL || resp == NULL || resp_cap < 16U) {
 		return REMAPPR_RP_ENOSPC;
 	}
 	hub_wr16(&resp[0], 48U); /* max_unsealed_chunk (REMAPPR_CONTROL_MAX_UNSEALED_CHUNK) */
 	hub_wr16(&resp[2], 16U); /* max_sealed_chunk   (REMAPPR_CONTROL_MAX_SEALED_CHUNK)   */
 	hub_wr16(&resp[4], 64U); /* transport_frame_cap (REMAPPR_CONTROL_FRAME_CAP)         */
 	hub_wr16(&resp[6], 16U); /* blob_align          (REMAPPR_CONTROL_BLOB_ALIGN)        */
-	hub_wr16(&resp[8], 0U);  /* max_config_bytes: dongle has no store                   */
+	hub_wr16(&resp[8], self->max_config_bytes); /* 0 = no config store              */
 	/* max_outstanding_requests: the caller's inbound-queue depth (the glue
 	 * passes REMAPPR_CONTROL_MAX_OUTSTANDING — the hub stays independent of the
 	 * control core), never above what the relay pending table can track. */

@@ -428,6 +428,42 @@ static inline void bb_autocorrect(struct bb *b, const uint8_t *dict, uint32_t le
 	bb_table_end(b);
 }
 
+/* DONGLE table (device-config plan): a field is written whatever @p set says,
+ * so a test can prove the decoder ignores the bytes of a clear field. */
+struct bb_dongle {
+	uint16_t set;
+	uint8_t  flags;
+	uint8_t  hid_submit_timeout_ms;
+	uint32_t pair_window_ms;
+	uint16_t pair_done_replay_ms;
+	uint16_t failsafe_ms;
+	uint16_t roster_live_ms;
+};
+
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_dongle(struct bb *b, const struct bb_dongle *d)
+{
+	bb_table_begin(b, REMAPPR_TBL_DONGLE, 1);
+	bb_put16(b, d->set);
+	bb_put8(b, d->flags);
+	bb_put8(b, d->hid_submit_timeout_ms);
+	bb_put32(b, d->pair_window_ms);
+	bb_put16(b, d->pair_done_replay_ms);
+	bb_put16(b, d->failsafe_ms);
+	bb_put16(b, d->roster_live_ms);
+	bb_put16(b, 0); /* reserved */
+	bb_table_end(b);
+}
+
+/* PERSONALITY table with just the required first byte. */
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_personality(struct bb *b, uint8_t personality)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, personality);
+	bb_table_end(b);
+}
+
 /* LINK_PROFILE table (§8, N6): base profile byte + per-knob overrides, each
  * {u8 knob, u32 value LE}. Pass ovr=NULL/n=0 for a profile-only table. */
 // pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters

@@ -35,6 +35,7 @@
 #include <remappr/control_usb.h>  /* host control transport (execute_actions reply leg) */
 #endif
 
+#include "dongle_config.h"
 #include "dongle_internal.h"
 
 #include <zephyr/devicetree.h>
@@ -196,7 +197,6 @@ static const uint8_t allowed_channels[] = {
 };
 #endif
 
-#define PAIR_WINDOW_MS CONFIG_REMAPPR_DONGLE_PAIR_WINDOW_MS /* §17 button-press TOFU window */
 
 /* Owned here (the loop); shared with dongle_relay.c via dongle_internal.h. */
 struct remappr_hub hub; /* zero-initialized per radio_crypto.h rule */
@@ -207,7 +207,7 @@ static uint64_t epoch_base_us;
 static uint8_t cur_rx_channel;
 static bool pair_open;
 static uint64_t pair_deadline_us;
-/* §17 PAIR_DONE replay grace (CONFIG_REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS): after
+/* §17 PAIR_DONE replay grace (dongle_config_pair_done_replay_ms()): after
  * a bond the hub keeps the completed exchange so a node whose DONE was lost on
  * air — it keeps re-sending CONFIRM — gets the DONE replayed. Ended (and the
  * exchange + its LTK zeroized) at the deadline, or by any window transition. */
@@ -257,7 +257,8 @@ int dongle_pair_window_set(bool open)
 			return ret;
 		}
 		pair_open = true;
-		pair_deadline_us = now_us64() + (uint64_t)PAIR_WINDOW_MS * 1000U;
+		pair_deadline_us = now_us64() +
+				   (uint64_t)dongle_config_pair_window_ms() * 1000U;
 		remappr_status_led_pairing(true);
 		LOG_INF("Pairing window open (pipe %d reserved)", ret);
 		return ret;
@@ -327,7 +328,7 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 		pair_window_ui_closed();
 		pair_replay_armed = true;
 		pair_replay_deadline_us = now_us64() +
-			(uint64_t)CONFIG_REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS * 1000U;
+			(uint64_t)dongle_config_pair_done_replay_ms() * 1000U;
 	}
 	if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
@@ -610,6 +611,10 @@ int remappr_dongle_run(void)
 		LOG_ERR("Hub init failed (%d)", err);
 		return -EIO;
 	}
+
+	/* Pushed settings (TBL_DONGLE) over the Kconfig defaults; after the hub
+	 * init, which would otherwise reset the failsafe horizons it sets. */
+	(void)dongle_config_init();
 
 	uint32_t period_us = remappr_tdma_period_us(&tdma_grid);
 

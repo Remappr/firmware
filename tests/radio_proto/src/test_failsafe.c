@@ -122,3 +122,20 @@ ZTEST(radio_failsafe, test_roster_custom_horizon)
 	(void)remappr_failsafe_tick(&f, 300000U);
 	zassert_equal(f.roster, 0U);
 }
+
+ZTEST(radio_failsafe, test_set_timeouts_keeps_state)
+{
+	struct remappr_failsafe f;
+
+	remappr_failsafe_init(&f, 0U, 0U);
+	remappr_failsafe_rx(&f, 2, 0U);
+
+	/* A new config lengthens the failsafe to 300 ms mid-run: pipe 2 stays
+	 * alive (not forgotten) and expires on the new horizon. */
+	remappr_failsafe_set_timeouts(&f, 300000U, 0U);
+	zassert_equal(f.roster_live_us, REMAPPR_RADIO_ROSTER_LIVE_US_DEFAULT,
+		      "0 keeps the default");
+	zassert_equal(remappr_failsafe_tick(&f, 299999U), 0U);
+	zassert_equal(remappr_failsafe_tick(&f, 300000U), (uint8_t)(1U << 2));
+	zassert_true((f.roster & (1U << 2)) != 0U, "roster bit survives");
+}

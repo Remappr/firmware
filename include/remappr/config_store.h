@@ -52,11 +52,24 @@ struct remappr_flash_backend {
 		     size_t len);
 };
 
+/**
+ * Optional content gate on top of the structural checks: called with every blob
+ * that passed magic/framing/CRC (a slot read at init, the staged blob at
+ * VALIDATE and COMMIT). Return 0 to accept, non-zero to reject. A rejected
+ * staged blob never becomes active, and a rejected slot is skipped at init. The
+ * device-config service uses it to refuse a config built for another device.
+ */
+typedef int (*remappr_config_accept_fn)(void *user, const uint8_t *blob,
+					size_t len);
+
 /** Caller-allocated; treat fields as private. */
 struct remappr_config_store {
 	const struct remappr_flash_backend *be;
 	uint8_t *scratch;       /* holds the active blob; >= max blob size */
 	size_t   scratch_cap;
+
+	remappr_config_accept_fn accept; /* NULL = structural checks only */
+	void                    *accept_user;
 
 	int8_t   active_slot;   /* -1 = none valid                         */
 	uint32_t active_version;
@@ -78,6 +91,17 @@ struct remappr_config_store {
 int remappr_config_store_init(struct remappr_config_store *s,
 			      const struct remappr_flash_backend *be,
 			      uint8_t *scratch, size_t scratch_cap);
+
+/**
+ * remappr_config_store_init() with a content gate (see remappr_config_accept_fn):
+ * a slot the gate rejects is treated as invalid, so init falls back to the other
+ * slot, and VALIDATE / COMMIT report REMAPPR_STORE_ERR_INVALID for a staged blob
+ * it rejects. @p accept may be NULL (same as plain init).
+ */
+int remappr_config_store_init_ex(struct remappr_config_store *s,
+				 const struct remappr_flash_backend *be,
+				 uint8_t *scratch, size_t scratch_cap,
+				 remappr_config_accept_fn accept, void *accept_user);
 
 /** True if a valid active config is loaded. */
 static inline bool
