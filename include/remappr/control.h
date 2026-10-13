@@ -28,6 +28,7 @@
 #include <remappr/wire_constants.h>
 #include <remappr/config_store.h>
 #include <remappr/profile_slots.h>
+#include <remappr/relay_stats.h>
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 #include <remappr/diagnostics.h>
 #endif
@@ -242,18 +243,29 @@ enum remappr_control_cap {
  *  u16 tx_chan_fail + u16 link_resync. */
 #define REMAPPR_CONTROL_ERR_COUNTERS_LEN 10
 
+/** GET_ERROR_COUNTERS relay tail: one u16 LE per enum remappr_relay_stat, in
+ *  enum order, APPENDED after the 10-byte body when
+ *  REMAPPR_CONTROL_ERR_F_RELAY_VALID is set (no version bump — a reader that
+ *  stops at byte 10 is unaffected). The whole reply still fits one response
+ *  payload (10 + 32 = 42 <= 58). */
+#define REMAPPR_CONTROL_ERR_RELAY_TAIL_LEN (2U * REMAPPR_RELAY_STAT_COUNT)
+
 /** GET_ERROR_COUNTERS flags (data byte 1). */
 #define REMAPPR_CONTROL_ERR_F_RADIO_VALID 0x01 /* radio counters populated */
+#define REMAPPR_CONTROL_ERR_F_RELAY_VALID 0x02 /* relay tail appended      */
 
 /** Error-counter snapshot a wired source fills for GET_ERROR_COUNTERS (§20).
  *  radio_valid = false when the radio counters are unreadable on this build
  *  (no radio, or the split-tier SPI backend where they live on the radio
- *  coprocessor) — the counters then encode as 0 with the flag clear. */
+ *  coprocessor) — the counters then encode as 0 with the flag clear.
+ *  relay_valid = false likewise leaves the relay tail out of the reply. */
 struct remappr_control_err_counters {
 	bool     radio_valid;
 	uint32_t mic_fail;       /* AEAD MIC failures on the radio session   */
 	uint16_t tx_chan_fail;   /* on-link unACKed uplinks (§16 CHAN_FAIL)  */
 	uint16_t link_resync;    /* LINKED sessions torn back to SEARCHING   */
+	bool     relay_valid;
+	uint16_t relay[REMAPPR_RELAY_STAT_COUNT]; /* RUCP §6 relay outcomes  */
 };
 
 /* ---- GET_CLUSTER_DIAG (§N4b-3) ------------------------------------------------

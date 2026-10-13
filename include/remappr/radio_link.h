@@ -29,6 +29,7 @@
 
 #include <remappr/radio_proto.h>
 #include <remappr/radio_crypto.h>
+#include <remappr/relay_stats.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -368,6 +369,9 @@ struct remappr_link {
 	uint32_t stat_mic_fail;
 	uint16_t stat_tx_chan_fail;
 	uint16_t stat_resync;
+	/* Relay outcomes (relay_stats.h), same lifetime and wrap. The core counts
+	 * the RX and TX outcomes; the queue ones stay 0 here (the glue owns them). */
+	uint16_t stat_relay[REMAPPR_RELAY_STAT_COUNT];
 };
 
 /* ==========================================================================

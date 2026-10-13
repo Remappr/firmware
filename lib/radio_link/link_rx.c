@@ -188,18 +188,38 @@ static int rx_handshake(struct remappr_link *link, const uint8_t *payload,
 	}
 }
 
+/* Count a CTRL frame the session refused to open (relay_stats.h). */
+static void count_ctrl_open_fail(struct remappr_link *link, int err)
+{
+	switch (err) {
+	case REMAPPR_RC_EREPLAY:
+		link->stat_relay[REMAPPR_RELAY_RX_REPLAY]++;
+		return;
+	case REMAPPR_RC_EAUTH:
+		link->stat_mic_fail++; /* §20 lifetime counter */
+		link->stat_relay[REMAPPR_RELAY_RX_AUTH]++;
+		return;
+	default:
+		link->stat_relay[REMAPPR_RELAY_RX_BAD]++;
+		return;
+	}
+}
+
 /* Open a sealed downlink CTRL frame (RUCP §6 relay leg): the dongle forwarded an
  * app->node control frame as a CTRL report on our bonded pipe. Decrypt under the
  * session (CTRL class, peer = DONGLE) and hand the plaintext 0xE2 frame to the
- * glue. A §17 abuse trip drops the session and re-arms a resume. */
+ * glue. A §17 abuse trip drops the session and re-arms a resume. Every outcome
+ * is counted in stat_relay. */
 static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 		   const struct remappr_radio_view *v, uint32_t now_us,
 		   struct remappr_link_out *out)
 {
 	if (link->state != REMAPPR_LINK_LINKED || !link->session.established) {
+		link->stat_relay[REMAPPR_RELAY_RX_NOT_LINKED]++;
 		return REMAPPR_RP_EINVAL; /* CTRL before a session is up */
 	}
 	if (len > REMAPPR_RADIO_PKT_MAX) {
+		link->stat_relay[REMAPPR_RELAY_RX_BAD]++;
 		return REMAPPR_RP_ETOOLONG;
 	}
 
@@ -210,17 +230,18 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 	int err = remappr_session_open(&link->session, REMAPPR_SESSION_CTRL, buf,
 				       len, v, now_us / 1000U, &drop);
 
+	if (err != REMAPPR_RC_OK) {
+		count_ctrl_open_fail(link, err);
+	}
 	if (err == REMAPPR_RC_EREPLAY) {
 		return REMAPPR_RP_OK; /* benign duplicate (ESB retransmit) */
-	}
-	if (err == REMAPPR_RC_EAUTH) {
-		link->stat_mic_fail++; /* §20 lifetime counter */
 	}
 	if (err != REMAPPR_RC_OK) {
 		if (drop) {
 			/* §17 abuse limit: tear the session down and resume, just
 			 * like the rekey path — the dongle re-establishes on its
 			 * next downlink. */
+			link->stat_relay[REMAPPR_RELAY_RX_ABUSE]++;
 			remappr_session_reset(&link->session);
 			int acts = rl_set_state(link, REMAPPR_LINK_SESSION);
 			int e2 = rl_issue_handshake(link);
@@ -233,6 +254,7 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 		return err;
 	}
 	if (v->payload_len > sizeof(out->ctrl)) {
+		link->stat_relay[REMAPPR_RELAY_RX_BAD]++;
 		return REMAPPR_RP_ETOOLONG; /* cannot happen: CTRL cap == ctrl[] */
 	}
 	/* A decrypted downlink is as strong a liveness proof as a beacon: the dongle
@@ -260,9 +282,13 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 	 * out of the single ctrl_pend slot — remappr_link_send_ctrl then refuses to
 	 * stage it (a reply already in flight) and the host sees a relay timeout. The
 	 * staged bytes are the ONLY casualty; the host already has them or gave up. */
+	if (link->ctrl_pend_len > 0U) {
+		link->stat_relay[REMAPPR_RELAY_TX_SUPERSEDED]++;
+	}
 	rl_ctrl_clear(link);
 	memcpy(out->ctrl, &buf[v->payload_off], v->payload_len);
 	out->ctrl_len = (uint8_t)v->payload_len;
+	link->stat_relay[REMAPPR_RELAY_RX_OK]++;
 	return REMAPPR_LINK_ACT_CTRL_RX;
 }
 

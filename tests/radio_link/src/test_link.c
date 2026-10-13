@@ -1224,6 +1224,16 @@ ZTEST(radio_link, test_ctrl_relay_roundtrip)
 	zassert_equal(a.last_ctrl_len, sizeof(rsp), "reply length round-trips");
 	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp), "reply bytes round-trip");
 
+	/* Relay counters: one request in, one reply frame staged and ACKed. */
+	const uint16_t *st = a.link.stat_relay;
+
+	zassert_equal(st[REMAPPR_RELAY_RX_OK], 1U, "request counted");
+	zassert_equal(st[REMAPPR_RELAY_TX_STAGED], 1U, "reply staged counted");
+	zassert_equal(st[REMAPPR_RELAY_TX_ACKED], 1U, "reply ACK counted");
+	zassert_equal(st[REMAPPR_RELAY_TX_RETRY] + st[REMAPPR_RELAY_TX_GAVE_UP] +
+			      st[REMAPPR_RELAY_RX_AUTH] + st[REMAPPR_RELAY_RX_REPLAY],
+		      0U, "nothing went wrong");
+
 	uint8_t origin = 0xFF;
 
 	zassert_equal(remappr_hub_match_reply(&a.hub, a.last_ctrl, a.last_ctrl_len,
@@ -1256,6 +1266,68 @@ ZTEST(radio_link, test_ctrl_rejected_before_link)
 	zassert_equal(remappr_link_send_ctrl(&a.link, frame, sizeof(frame), 0,
 					     &out),
 		      REMAPPR_RP_EINVAL, "outbound CTRL refused before link");
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_RX_NOT_LINKED], 1U,
+		      "inbound refusal counted");
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_STAGE_FAIL], 1U,
+		      "outbound refusal counted");
+	air_teardown(&a);
+}
+
+/* Relay counters (relay_stats.h): a request the node drops is counted by why.
+ * An exact duplicate is a REPLAY (not abuse); a tampered frame fails its MIC;
+ * enough of those inside the §17 window trip the abuse limit, which tears the
+ * session down — and with it a reply still waiting for its ACK. */
+ZTEST(radio_link, test_ctrl_relay_drop_counters)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, pipe, 0x00, 0x00, 0x00,
+		0x04, 0x55, 0x00, 0x00,
+	};
+	const uint16_t *st = a.link.stat_relay;
+	struct remappr_hub_out hout;
+	struct remappr_link_out lout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX, "request delivered");
+
+	/* The same frame again (an ESB retransmit): dropped quietly. */
+	zassert_equal(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout),
+		      REMAPPR_RP_OK, "duplicate is not an error");
+	zassert_equal(st[REMAPPR_RELAY_RX_OK], 1U);
+	zassert_equal(st[REMAPPR_RELAY_RX_REPLAY], 1U, "duplicate counted");
+
+	/* A reply waits for its ACK while tampered requests arrive. */
+	zassert_equal(remappr_link_send_ctrl(&a.link, req, sizeof(req), a.now,
+					     &lout),
+		      REMAPPR_RP_OK);
+	for (uint32_t i = 0; i < REMAPPR_SESSION_MIC_FAILS; i++) {
+		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+						     &hout),
+			      REMAPPR_HUB_ACT_TX);
+		hout.tx[hout.tx_len - 1U] ^= 0x40U;
+		(void)remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+	}
+	zassert_equal(st[REMAPPR_RELAY_RX_AUTH], REMAPPR_SESSION_MIC_FAILS,
+		      "each MIC failure counted");
+	zassert_equal(a.link.stat_mic_fail, REMAPPR_SESSION_MIC_FAILS,
+		      "the §20 lifetime count agrees");
+	zassert_equal(st[REMAPPR_RELAY_RX_ABUSE], 1U, "the limit tripped once");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_SESSION,
+		      "session torn down to resume");
+	zassert_equal(st[REMAPPR_RELAY_TX_LINK_LOST], 1U,
+		      "the waiting reply went with the session");
+
+	/* Until the session is back, a request has nothing to open it. */
+	(void)remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+	zassert_equal(st[REMAPPR_RELAY_RX_NOT_LINKED], 1U, "no-session drop counted");
+	zassert_equal(st[REMAPPR_RELAY_RX_OK], 1U, "nothing more delivered");
 	air_teardown(&a);
 }
 
@@ -1517,6 +1589,10 @@ ZTEST(radio_link, test_ctrl_reply_retries_when_dropped)
 		     "the retried reply eventually reached the hub");
 	zassert_equal(a.last_ctrl_len, sizeof(rsp), "retried reply length");
 	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp), "retried reply bytes");
+	zassert_true(a.link.stat_relay[REMAPPR_RELAY_TX_RETRY] >= 1U,
+		     "the re-send counted");
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_ACKED], 1U,
+		      "the retried reply's ACK counted");
 	air_teardown(&a);
 }
 
@@ -1623,6 +1699,12 @@ ZTEST(radio_link, test_ctrl_reply_dropped_on_link_loss)
 		     "supervision must trip once the abandoned reply stops holding it");
 	zassert_equal(a.link.ctrl_pend_len, 0U,
 		      "the staged reply must be dropped, never re-sent under a re-key");
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_RETRY],
+		      REMAPPR_LINK_CTRL_RETRY_MAX, "every re-send counted");
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_GAVE_UP], 1U,
+		      "the abandon counted");
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_LINK_LOST], 0U,
+		      "already abandoned when the link dropped");
 	air_teardown(&a);
 }
 
@@ -1679,6 +1761,8 @@ ZTEST(radio_link, test_new_request_supersedes_stale_ctrl_reply)
 		     lacts);
 	zassert_equal(a.link.ctrl_pend_len, 0U,
 		      "the fresh request #2 retires the stale in-flight reply #1");
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_SUPERSEDED], 1U,
+		      "the retired reply counted");
 
 	/* Reply #2 now stages cleanly instead of being refused as "a reply in flight". */
 	const uint8_t rsp2[] = {

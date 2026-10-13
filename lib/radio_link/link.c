@@ -28,6 +28,9 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 	 * re-established/re-keyed session never TXes a frame the dongle cannot open
 	 * — which would burn its §17 abuse budget and tear the link down. */
 	if (link->state == REMAPPR_LINK_LINKED) {
+		if (link->ctrl_pend_len > 0U) {
+			link->stat_relay[REMAPPR_RELAY_TX_LINK_LOST]++;
+		}
 		rl_ctrl_clear(link);
 		rl_kbd_collapse(link);
 		/* A kept mouse frame is sealed under the ending session too. */

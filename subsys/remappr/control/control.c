@@ -387,7 +387,9 @@ static uint8_t h_set_display(struct remappr_control *c, const uint8_t *arg,
 }
 
 /* GET_ERROR_COUNTERS (§20): encode the wired source's snapshot — version,
- * validity flags, then the free-running counters (LE). */
+ * validity flags, then the free-running counters (LE), then the relay tail
+ * when the source has one and the reply has room for it (a sealed single-frame
+ * reply does not: the tail is then left out, its flag clear). */
 static uint8_t h_err_counters(struct remappr_control *c, uint8_t *data,
 			      size_t dcap, uint16_t *dlen)
 {
@@ -403,12 +405,24 @@ static uint8_t h_err_counters(struct remappr_control *c, uint8_t *data,
 	if (c->err_counters(c->err_counters_user, &ec) != 0) {
 		return REMAPPR_CTRL_ERR_STATE;
 	}
+	bool relay = ec.relay_valid &&
+		     dcap >= REMAPPR_CONTROL_ERR_COUNTERS_LEN +
+				     REMAPPR_CONTROL_ERR_RELAY_TAIL_LEN;
+
 	data[0] = 1U; /* reply format version */
-	data[1] = ec.radio_valid ? REMAPPR_CONTROL_ERR_F_RADIO_VALID : 0U;
+	data[1] = (ec.radio_valid ? REMAPPR_CONTROL_ERR_F_RADIO_VALID : 0U) |
+		  (relay ? REMAPPR_CONTROL_ERR_F_RELAY_VALID : 0U);
 	wr_u32(&data[2], ec.mic_fail);
 	wr_u16(&data[6], ec.tx_chan_fail);
 	wr_u16(&data[8], ec.link_resync);
 	*dlen = REMAPPR_CONTROL_ERR_COUNTERS_LEN;
+	if (!relay) {
+		return REMAPPR_CTRL_OK;
+	}
+	for (size_t i = 0; i < REMAPPR_RELAY_STAT_COUNT; i++) {
+		wr_u16(&data[*dlen], ec.relay[i]);
+		*dlen += 2U;
+	}
 	return REMAPPR_CTRL_OK;
 }
 
