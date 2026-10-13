@@ -426,10 +426,11 @@ ZTEST(dongle_hub, test_abuse_drops_link_until_resume)
 	resume_session(&hub, &dev, pipe);
 	nkro_with(nkro, 0, 0x01);
 
-	/* 10 corrupted frames inside 10 s -> ACT_LINK_DROP on the last. */
+	/* Corrupted frames in a row -> ACT_LINK_DROP on the
+	 * REMAPPR_SESSION_MIC_RUN_MAX-th. */
 	int act = 0;
 
-	for (uint32_t i = 0; i < REMAPPR_SESSION_MIC_FAILS; i++) {
+	for (uint32_t i = 0; i < REMAPPR_SESSION_MIC_RUN_MAX; i++) {
 		int len = remappr_radio_build(REMAPPR_RADIO_REPORT_KBD_STATE,
 					      0, nkro, sizeof(nkro), pkt,
 					      sizeof(pkt), &v);
