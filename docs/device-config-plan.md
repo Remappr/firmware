@@ -3,7 +3,7 @@
 
 Status: **approved 2026-10-12. Step 1 (the dongle) and step 2 (the radio
 settings and the coprocessor) done and proven on hardware 2026-10-13. Step 3
-(the mouse) built 2026-10-13; its bench check needs the second nRF52840 DK.** Rulings: dongle first;
+(the mouse) done and proven on hardware 2026-10-13.** Rulings: dongle first;
 the coprocessor takes its radio settings from the main MCU's config; a live
 command sticks until the next COMMIT. Closes the Known gap "only `keyboard_node`
 is JSON-configurable" ([docs/README.md](README.md)).
@@ -96,10 +96,11 @@ the saved config; a live command is a quick tweak.
 
 ### 5. Per image
 
-**Mouse** (built)
+**Mouse** (built, proven on the nRF52840 DK)
 - Own identity: product "Remappr Mouse", PID 0x0003 (board conf), radio
   device type MOUSE (`CONFIG_REMAPPR_RADIO_DEVICE_MOUSE`, a choice in the
-  radio service; the link core already serves mouse slots).
+  radio service that `app/mouse/Kconfig` defaults to MOUSE; the link core
+  already serves mouse slots).
 - Control plane: vendor HID on USB, plus relayed frames over the radio, both
   served by the device-config service from the report loop
   (`src/mouse_control.c`). The service now takes legacy flat frames too, and
@@ -122,6 +123,14 @@ the saved config; a live command is a quick tweak.
   config becomes active.
 - A COMMIT that changes the button map releases every held button first.
 - Applies `TBL_RADIO`.
+- Bench result: pairs as personality 2; config pushes over USB and through
+  the dongle; DPI, curve, swap, inverts, scroll divisor and button map exact
+  on injected input; a live SET_DPI (direct or relayed) survives a reboot and
+  the next COMMIT clears it; a held button is released on a map change.
+- A relayed push erases the config slot while the radio runs on the same
+  chip. A whole-page erase stalled the CPU long enough to drop the link and
+  lose the reply, so Nordic radio images erase in short slices
+  (`SOC_FLASH_NRF_PARTIAL_ERASE`, defaulted in the wireless family Kconfig).
 - Dropped from the first table sketch: the DPI step list. Nothing on the mouse
   cycles DPI yet; it needs a button-to-action binding, which is its own step.
 
@@ -190,8 +199,10 @@ Each step lands as its own PR with twister plus a bench check.
   pages. The current `pm_static` comment explains why; keep the new partitions
   below 0xe0000.
 - A mouse switching from the keyboard slot to the mouse slot changes its radio
-  timing. The dongle already serves mouse slots, but this has never run on
-  hardware.
+  timing. Ran on hardware 2026-10-13: pairing, relayed control and input all
+  work in mouse slots, but about 15% of motion samples are ACKed on air and
+  still never reach the dongle's USB report. Tracked separately; it is not
+  part of the config work.
 - An older app talking to a dongle that now has a control core: GET_LIMITS and
   device info change. That is additive: `has_active` goes from 0 to 1, and
   `max_config_bytes` from 0 to non-zero.

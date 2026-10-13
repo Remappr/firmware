@@ -1155,10 +1155,14 @@ def _uses_universal(ctrl: Control) -> bool:
         return True
 
 
-def cmd_push(ctrl: Control, blob_path: str) -> None:
+def cmd_push(ctrl: Control, blob_path: str, short_id: int = 0) -> None:
+    """Write + validate + commit a config blob. short_id 0 = the attached
+    device; >0 = a node behind the dongle (the dongle relays each 0xE2 frame
+    verbatim, so the same chunking applies)."""
     with open(blob_path, "rb") as f:
         blob = f.read()
-    print(f"  pushing {len(blob)} B from {blob_path}")
+    where = f" to node 0x{short_id:04x} via dongle" if short_id else ""
+    print(f"  pushing {len(blob)} B from {blob_path}{where}")
 
     # The store writes each CHUNK straight to flash, so chunks (and the total)
     # must be multiples of the largest flash write-block (16 B on an STM32 U5;
@@ -1168,10 +1172,10 @@ def cmd_push(ctrl: Control, blob_path: str) -> None:
     if len(blob) % align:
         blob = blob + b"\x00" * (align - len(blob) % align)
 
-    if _uses_universal(ctrl):
+    if short_id or _uses_universal(ctrl):
         # Universal frame: [0xE2][UCH:8][inner hdr:4][arg] -> 51 B of arg.
         def send(cmd: int, arg: bytes = b"") -> bytes:
-            return ctrl.universal_ok(NS_COMMON, cmd, 0, arg)
+            return ctrl.universal_ok(NS_COMMON, cmd, short_id, arg)
         room = REPORT_LEN - 1 - UCH_LEN - REQ_HDR_LEN
         print("  (universal frames)")
     else:
@@ -1204,6 +1208,8 @@ def main() -> int:
     sub.add_parser("monitor", help="stream live input events (Ctrl-C to stop)")
     push = sub.add_parser("push", help="write + validate + commit a config blob")
     push.add_argument("blob", help="path to a binary config blob")
+    push.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                      help="node short_id behind the dongle (0 = attached device)")
     # RUCP relay verbs (talk to the dongle's hid_ctrl, PID 0x0002 by default).
     sub.add_parser("list-nodes", help="DONGLE.LIST_NODES (nodes behind the dongle)")
     sub.add_parser("get-master", help="DONGLE.GET_MASTER (which node is the master)")
@@ -1317,7 +1323,7 @@ def main() -> int:
     pid = args.pid
     if pid is None:
         relayed = args.cmd in relay_cmds or (
-            args.cmd in ("get-layout", "get-bounds", "diag", "unpair",
+            args.cmd in ("push", "get-layout", "get-bounds", "diag", "unpair",
                          "haptic", "display", "err-counters", "cluster-diag",
                          "rate-limits", "set-rate", "mouse-config", "set-dpi",
                          "set-accel", "set-scroll")
@@ -1337,7 +1343,7 @@ def main() -> int:
             elif args.cmd == "monitor":
                 cmd_monitor(ctrl)
             elif args.cmd == "push":
-                cmd_push(ctrl, args.blob)
+                cmd_push(ctrl, args.blob, args.short_id)
             elif args.cmd == "list-nodes":
                 cmd_list_nodes(ctrl)
             elif args.cmd == "get-master":
