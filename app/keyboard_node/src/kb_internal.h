@@ -294,6 +294,12 @@ void kb_apply_action_bindings(const uint8_t *buf, size_t len);
 void kb_apply_mouse(const uint8_t *buf, size_t len);
 #endif
 
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* Device-config plan, step 2: (re)apply TBL_RADIO from `buf` (boot load + every
+ * COMMIT); `buf` NULL restores the build defaults (fallback keymap). */
+void kb_apply_radio(const uint8_t *buf, size_t len);
+#endif
+
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 /* §5.2-E: bind TBL_AUTOCORRECT from `buf` into the engine (by pointer — the
  * matcher walks the dictionary in place, so `buf` must be the LIVE blob), and

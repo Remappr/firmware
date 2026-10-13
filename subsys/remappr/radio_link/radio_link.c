@@ -50,6 +50,7 @@ enum evt_type {
 	EVT_UNPAIR,
 	EVT_CTRL_TX,
 	EVT_SET_ROLE,
+	EVT_SETTINGS, /* wake only: the loop applies settings_dirty */
 };
 
 struct evt {
@@ -86,6 +87,16 @@ static atomic_t self_short_id;
 /* Optional push forwarder for inbound control frames (remappr_radio_set_ctrl_rx_cb);
  * NULL = the polled ctrl_rx_q. Set from another thread, read on the service one. */
 static atomic_ptr_t ctrl_rx_cb;
+
+/* Radio settings (TBL_RADIO). remappr_radio_apply_settings() stores them from
+ * any thread and raises settings_dirty; the service thread applies the latest
+ * copy, so a full event queue can delay an update but never lose it. */
+static struct k_spinlock settings_lock;
+static struct remappr_radio_settings settings;
+static atomic_t settings_dirty;
+/* An explicit remappr_radio_pair() / _unpair() stands until the bond changes;
+ * the config's auto-pair never overrides it (service-thread owned). */
+static bool pair_user_set;
 
 /* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
 static struct remappr_kbd_state kbd_state;
@@ -154,6 +165,7 @@ static int bond_store(const struct remappr_link_bond *b)
 /* ---- core action fan-out -------------------------------------------------------- */
 
 static uint32_t now_us(void);
+static void auto_pair_sync(void);
 
 static void execute_actions(int acts, const struct remappr_link_out *out)
 {
@@ -214,6 +226,10 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		atomic_set(&self_short_id, 0);
 		atomic_set(&link_ready, 0);
 		LOG_INF("Bond cleared — re-armed for a fresh pair");
+		/* The core re-armed on its own; from here the config's auto-pair
+		 * decides, as for a factory-new node. */
+		pair_user_set = false;
+		auto_pair_sync();
 	}
 	if (acts & REMAPPR_LINK_ACT_STATE) {
 		enum remappr_link_state s = remappr_link_state_get(&link);
@@ -285,6 +301,7 @@ static void handle_event(const struct evt *e)
 		(void)remappr_link_input_system(&link, e->u.system);
 		return;
 	case EVT_PAIR:
+		pair_user_set = true;
 		(void)remappr_link_pair_start(&link, e->u.arm);
 		return;
 	case EVT_UNPAIR: {
@@ -298,6 +315,7 @@ static void handle_event(const struct evt *e)
 			LOG_WRN("Unpair failed (%d)", err);
 			return;
 		}
+		pair_user_set = true;
 		err = settings_delete(BOND_KEY);
 		if (err) {
 			LOG_WRN("Bond delete failed (%d)", err);
@@ -340,6 +358,54 @@ static void handle_event(const struct evt *e)
 	default:
 		return;
 	}
+}
+
+static struct remappr_radio_settings settings_snapshot(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&settings_lock);
+	struct remappr_radio_settings s = settings;
+
+	k_spin_unlock(&settings_lock, key);
+	return s;
+}
+
+static bool auto_pair_wanted(const struct remappr_radio_settings *s)
+{
+	if ((s->set & REMAPPR_RADIO_SET_AUTO_PAIR) != 0U) {
+		return s->auto_pair;
+	}
+	return IS_ENABLED(CONFIG_REMAPPR_RADIO_AUTOPAIR);
+}
+
+/* Arm or disarm pairing to match auto-pair while unbonded, unless an explicit
+ * request stands. Disarming aborts a half-done handshake, so only touch the
+ * core when the state actually differs. */
+static void auto_pair_sync(void)
+{
+	struct remappr_radio_settings s = settings_snapshot();
+	bool arm = auto_pair_wanted(&s);
+
+	if (link.bonded || pair_user_set || link.want_pair == arm) {
+		return;
+	}
+	(void)remappr_link_pair_start(&link, arm);
+	LOG_INF("Auto-pair %s", arm ? "armed" : "disarmed");
+}
+
+/* Service thread: put the latest radio settings into the core. Unset fields
+ * are zero, which set_tuning maps to the defaults. */
+static void settings_apply(void)
+{
+	struct remappr_radio_settings s = settings_snapshot();
+
+	remappr_link_set_tuning(&link, (uint32_t)s.keepalive_ms * 1000U,
+				(uint32_t)s.beacon_loss_ms * 1000U,
+				s.input_repeats);
+	auto_pair_sync();
+	LOG_INF("Radio settings: keepalive %u ms, beacon loss %u ms, %u repeats, "
+		"auto-pair %s",
+		link.cfg.kbd_tx.keepalive_us / 1000U, link.cfg.beacon_loss_us / 1000U,
+		link.cfg.input_repeats, auto_pair_wanted(&s) ? "on" : "off");
 }
 
 #if defined(CONFIG_REMAPPR_BATTERY)
@@ -385,6 +451,9 @@ static void link_thread_fn(void *a, void *b, void *c)
 
 		if (k_msgq_get(&evt_q, &e, timeout) == 0) {
 			handle_event(&e);
+		}
+		if (atomic_cas(&settings_dirty, 1, 0)) {
+			settings_apply();
 		}
 
 #if defined(CONFIG_REMAPPR_BATTERY)
@@ -475,9 +544,10 @@ int remappr_radio_init(void)
 	 * before the service thread starts. */
 	atomic_set(&self_short_id, remappr_link_self_short_id(&link));
 
-	if (!ctx.found && IS_ENABLED(CONFIG_REMAPPR_RADIO_AUTOPAIR)) {
-		(void)remappr_link_pair_start(&link, true);
-	}
+	/* Settings a config applied before init take effect from the start,
+	 * including whether an unbonded node arms pairing (auto-pair). */
+	atomic_set(&settings_dirty, 0);
+	settings_apply();
 
 	err = remappr_phy_dev.init(backend_rx);
 	if (err) {
@@ -554,6 +624,25 @@ int remappr_radio_set_role(uint8_t role)
 	struct evt e = { .type = EVT_SET_ROLE, .u.system = role };
 
 	return queue_evt(&e);
+}
+
+int remappr_radio_apply_settings(const struct remappr_radio_settings *s)
+{
+	struct remappr_radio_settings n;
+	struct evt e = { .type = EVT_SETTINGS };
+
+	if (!remappr_radio_settings_normalize(s, &n)) {
+		return -EINVAL;
+	}
+	k_spinlock_key_t key = k_spin_lock(&settings_lock);
+
+	settings = n;
+	k_spin_unlock(&settings_lock, key);
+	atomic_set(&settings_dirty, 1);
+	/* Only a wake-up: if the queue is full the loop is busy and applies the
+	 * dirty settings on its next pass anyway. */
+	(void)queue_evt(&e);
+	return 0;
 }
 
 void remappr_radio_set_key(uint8_t usage, bool pressed)

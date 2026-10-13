@@ -31,6 +31,7 @@
 #include <remappr/rgb.h>
 #include <remappr/role.h>
 #include <remappr/action.h>
+#include <remappr/radio_settings.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -73,6 +74,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_LINK_PROFILE = 23, /* latency/link profile + knob overrides (§8, N6) */
 	REMAPPR_TBL_AUTOCORRECT = 24, /* on-device autocorrect dictionary (§5.2-E) */
 	REMAPPR_TBL_DONGLE = 25, /* 2.4 GHz dongle settings (device-config plan) */
+	REMAPPR_TBL_RADIO = 26, /* a node's 2.4 GHz link settings (device-config plan) */
 };
 
 /*
@@ -884,6 +886,26 @@ struct remappr_dongle_settings {
  */
 int remappr_config_decode_dongle(const uint8_t *buf, size_t len,
 				 struct remappr_dongle_settings *out);
+
+/* ---- radio settings decode (device-config plan, step 2) ----------------- */
+
+/*
+ * TBL_RADIO v1 wire layout: the 8-byte form in include/remappr/radio_settings.h
+ * (set mask, auto-pair flag, input repeats, keepalive ms, beacon loss ms). The
+ * settings of a node's own 2.4 GHz link; any node with a radio reads it. On a
+ * split build the main MCU forwards them to the radio coprocessor
+ * (SET_RADIO_CONFIG). Bytes past 8 are skipped so a later version may append.
+ */
+
+/**
+ * Decode the optional TBL_RADIO of a validated blob into @p out. An absent
+ * table zeroes @p out (set == 0, all build defaults) and returns OK. A set
+ * field outside its range is rejected with REMAPPR_CONFIG_ERR_BOUNDS.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_radio(const uint8_t *buf, size_t len,
+				struct remappr_radio_settings *out);
 
 /* ---- action bindings decode (§F, Phase F) ------------------------------- */
 

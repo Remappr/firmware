@@ -15,6 +15,8 @@
  *     SEND_INPUT             inject report into the local link core
  *     SEND_CTRL              dispatch the sealed §6 reply back to the dongle
  *     PAIR_START / _STOP     remappr_radio_pair()
+ *     SET_RADIO_CONFIG       remappr_radio_apply_settings() — the main's
+ *                            config carries them; re-sent each negotiation
  *     SESSION_RESUME         no-op (the local stack resumes from its stored
  *                            bond at init; logged)
  *
@@ -179,12 +181,14 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 
 	switch (f->type) {
 	case REMAPPR_SPI_LINK_VERSION: {
-		/* Advertise CAP_READBACK so a v3 main enables the read-back verbs;
-		 * an old main ANDs it away and never issues them. */
+		/* Advertise CAP_READBACK so a v3 main enables the read-back verbs,
+		 * and CAP_RADIO_CONFIG so it sends its config's radio settings; an
+		 * old main ANDs them away and never issues those verbs. */
 		static const struct remappr_spi_link_version v = {
 			.min = REMAPPR_SPI_LINK_VERSION_MIN,
 			.max = REMAPPR_SPI_LINK_VERSION_MAX,
-			.caps = REMAPPR_SPI_LINK_CAP_READBACK,
+			.caps = REMAPPR_SPI_LINK_CAP_READBACK |
+				REMAPPR_SPI_LINK_CAP_RADIO_CONFIG,
 		};
 		uint8_t vpl[REMAPPR_SPI_LINK_VERSION_PL_LEN];
 
@@ -234,6 +238,21 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 			(void)remappr_radio_set_role(f->payload[0]);
 		}
 		break;
+	case REMAPPR_SPI_LINK_SET_RADIO_CONFIG: {
+		/* The radio settings of the main MCU's config (TBL_RADIO). This
+		 * coprocessor keeps no config of its own: the main re-sends them
+		 * after every negotiation, so a reset here comes back on defaults
+		 * only until the handshake completes. */
+		struct remappr_radio_settings rs;
+
+		if (f->len < REMAPPR_RADIO_SETTINGS_LEN ||
+		    !remappr_radio_settings_get(f->payload, &rs)) {
+			LOG_WRN("SET_RADIO_CONFIG rejected (len %u)", f->len);
+			break;
+		}
+		(void)remappr_radio_apply_settings(&rs);
+		break;
+	}
 	case REMAPPR_SPI_LINK_SESSION_RESUME:
 		/* The local stack already resumed from its stored bond at init. */
 		LOG_INF("SESSION_RESUME (local stack resumes from bond)");

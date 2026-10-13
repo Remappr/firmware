@@ -25,4 +25,5 @@ target_sources(app PRIVATE
 	src/test_encode.c
 	src/test_link_profile_decode.c
 	src/test_dongle_decode.c
+	src/test_radio_decode.c
 )

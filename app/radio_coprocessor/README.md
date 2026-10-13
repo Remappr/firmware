@@ -11,8 +11,12 @@ BLE on the split tier is a different image (Zephyr's stock `hci_spi`), not this
 one.
 
 It has **no config blob of its own**: it follows the main MCU, which owns the
-configuration. Build-time options (credit windows and period, SPI slave stack,
-the opt-in always-armed SPIS backend) are in `Kconfig`.
+configuration. The radio settings of that config (`TBL_RADIO`: auto-pair,
+sends per input change, keepalive, beacon loss) arrive as `SET_RADIO_CONFIG`
+after every SPI link negotiation and on every COMMIT, so a reset of this chip
+runs on build defaults only until the handshake completes. Build-time options
+(credit windows and period, SPI slave stack, the opt-in always-armed SPIS
+backend) are in `Kconfig`.
 
 ## Hardware
 
@@ -33,5 +37,7 @@ MCU afterwards so the SPI link renegotiates.
 ## Status
 
 Proven on hardware with a main MCU and the dongle: SPI link negotiation,
-coprocessor reset recovery, relayed control reads and keyboard reports. See
+coprocessor reset recovery, relayed control reads and keyboard reports, and
+the radio settings from the main MCU's config (applied on COMMIT, again after a
+reset of either chip, auto-pair on and off). See
 [`docs/hil/2026-10-audit-verification.md`](../../docs/hil/2026-10-audit-verification.md).

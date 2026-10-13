@@ -131,12 +131,21 @@ static struct gpio_callback data_ready_cb;
 
 /* Our version advertisement — the single source for the VERSION frame we send
  * (send_mode_version) and the local range we negotiate against (handle_frame).
- * caps: CAP_READBACK; a v2 coprocessor never sets it, so the AND drops it. */
+ * caps: CAP_READBACK and CAP_RADIO_CONFIG; a peer that lacks one never sets
+ * it, so the AND drops it. */
 static const struct remappr_spi_link_version local_version = {
 	.min = REMAPPR_SPI_LINK_VERSION_MIN,
 	.max = REMAPPR_SPI_LINK_VERSION_MAX,
-	.caps = REMAPPR_SPI_LINK_CAP_READBACK,
+	.caps = REMAPPR_SPI_LINK_CAP_READBACK | REMAPPR_SPI_LINK_CAP_RADIO_CONFIG,
 };
+
+/* The radio settings of the active config (TBL_RADIO). The coprocessor has no
+ * config store, so they live here and go out as SET_RADIO_CONFIG on every link
+ * negotiation (a coprocessor reset forgets them) and on every change. The
+ * mutex spans copy + send, so two senders cannot deliver an older copy last;
+ * it is always taken before bus_lock. All-zero = build defaults. */
+static K_MUTEX_DEFINE(radio_cfg_lock);
+static struct remappr_radio_settings radio_cfg;
 
 /* Full duplex: the coprocessor's SPIS presents whatever frame it has staged on
  * EVERY transaction, including the ones where we write a verb. Discarding MISO
@@ -884,6 +893,41 @@ int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
 	return err;
 }
 
+/* ---- radio settings (device-config plan, step 2) ------------------------------ */
+
+/* Send the current radio settings when the negotiated peer takes them. */
+static int radio_cfg_send(void)
+{
+	uint8_t pl[REMAPPR_RADIO_SETTINGS_LEN];
+	int err = 0;
+
+	if (atomic_get(&link_negotiated) == 0 ||
+	    (negotiated_caps & REMAPPR_SPI_LINK_CAP_RADIO_CONFIG) == 0U) {
+		return 0; /* sent on the next negotiation, or never to an old peer */
+	}
+	k_mutex_lock(&radio_cfg_lock, K_FOREVER);
+	remappr_radio_settings_put(pl, &radio_cfg);
+	err = send_locked(REMAPPR_SPI_LINK_SET_RADIO_CONFIG, 0, pl, sizeof(pl));
+	k_mutex_unlock(&radio_cfg_lock);
+	if (err) {
+		LOG_WRN("SET_RADIO_CONFIG send failed (%d)", err);
+	}
+	return err;
+}
+
+int remappr_radio_apply_settings(const struct remappr_radio_settings *s)
+{
+	struct remappr_radio_settings n;
+
+	if (!remappr_radio_settings_normalize(s, &n)) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&radio_cfg_lock, K_FOREVER);
+	radio_cfg = n;
+	k_mutex_unlock(&radio_cfg_lock);
+	return radio_cfg_send();
+}
+
 /* ---- downlink dispatch (coprocessor -> main) --------------------------------- */
 
 static void handle_frame(const struct remappr_spi_link_frame *f)
@@ -913,9 +957,16 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		/* Publish caps before flagging negotiated so a getter observing
 		 * link_negotiated==1 also sees the matching caps (§4.3 read-back). */
 		negotiated_caps = caps;
-		atomic_set(&link_negotiated, 1);
-		LOG_INF("SPI link negotiated v%u%s", v,
-			(caps & REMAPPR_SPI_LINK_CAP_READBACK) ? " +readback" : "");
+		bool was_negotiated = atomic_set(&link_negotiated, 1) != 0;
+
+		LOG_INF("SPI link negotiated v%u%s%s", v,
+			(caps & REMAPPR_SPI_LINK_CAP_READBACK) ? " +readback" : "",
+			(caps & REMAPPR_SPI_LINK_CAP_RADIO_CONFIG) ? " +radio-config" : "");
+		/* The handshake is re-sent until answered, so several VERSION
+		 * replies can arrive; push the settings once per negotiation. */
+		if (!was_negotiated) {
+			(void)radio_cfg_send();
+		}
 		break;
 	}
 	case REMAPPR_SPI_LINK_CREDITS: {
@@ -1282,6 +1333,7 @@ void remappr_radio_spi_test_reset(void)
 	k_sem_reset(&readback_done);
 	tx_seq = 0;
 	any_xfer = false;
+	memset(&radio_cfg, 0, sizeof(radio_cfg));
 }
 
 /* Drain the input queue the way the tx thread does (no tx thread here: the test

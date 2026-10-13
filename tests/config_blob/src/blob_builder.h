@@ -455,6 +455,29 @@ static inline void bb_dongle(struct bb *b, const struct bb_dongle *d)
 	bb_table_end(b);
 }
 
+/* RADIO table (device-config plan, step 2): the 8-byte radio settings, laid
+ * out field by field here so the tests pin the wire form independently of the
+ * header's own codec. */
+struct bb_radio {
+	uint16_t set;
+	uint8_t  flags;
+	uint8_t  input_repeats;
+	uint16_t keepalive_ms;
+	uint16_t beacon_loss_ms;
+};
+
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_radio(struct bb *b, const struct bb_radio *r)
+{
+	bb_table_begin(b, REMAPPR_TBL_RADIO, 1);
+	bb_put16(b, r->set);
+	bb_put8(b, r->flags);
+	bb_put8(b, r->input_repeats);
+	bb_put16(b, r->keepalive_ms);
+	bb_put16(b, r->beacon_loss_ms);
+	bb_table_end(b);
+}
+
 /* PERSONALITY table with just the required first byte. */
 // pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
 static inline void bb_personality(struct bb *b, uint8_t personality)
