@@ -153,6 +153,18 @@ int remappr_session_dgl_handle_req(struct remappr_session *s,
 		return REMAPPR_RC_ENOSPC;
 	}
 
+	/* The device re-sends the SAME REQ when our RSP is late or lost. If this
+	 * one made the live session, answer it again and keep the keys: the device
+	 * may already be on them (the first RSP arrived after it re-sent), and
+	 * re-keying here would leave the two sides on different keys. A new resume
+	 * draws a new device salt, so it still replaces the session. */
+	if (s->established && s->role == REMAPPR_SESSION_DONGLE &&
+	    memcmp(&req[1], s->salt_dev, REMAPPR_PAIR_SALT_LEN) == 0) {
+		out[0] = REMAPPR_PAIR_OP_SESSION_RSP;
+		memcpy(&out[1], s->salt_dgl, REMAPPR_PAIR_SALT_LEN);
+		return REMAPPR_SESSION_RSP_LEN;
+	}
+
 	uint8_t salt_dgl[REMAPPR_PAIR_SALT_LEN];
 
 	if (rc_psa_ready() != REMAPPR_RC_OK ||
@@ -174,6 +186,8 @@ int remappr_session_dgl_handle_req(struct remappr_session *s,
 
 	s->role = REMAPPR_SESSION_DONGLE;
 	s->established = true;
+	memcpy(s->salt_dev, &req[1], REMAPPR_PAIR_SALT_LEN);
+	memcpy(s->salt_dgl, salt_dgl, REMAPPR_PAIR_SALT_LEN);
 
 	out[0] = REMAPPR_PAIR_OP_SESSION_RSP;
 	memcpy(&out[1], salt_dgl, REMAPPR_PAIR_SALT_LEN);

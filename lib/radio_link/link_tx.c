@@ -130,6 +130,11 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	if (link->state == REMAPPR_LINK_LINKED && link->synced) {
 		link->last_beacon_us = now_us;
 	}
+	/* Evidence for the session check on the next beacon (link_rx.c). */
+	if (link->state == REMAPPR_LINK_LINKED) {
+		link->uplink_acked_epoch = rl_epoch_at(link, now_us);
+		link->uplink_acked = true;
+	}
 	/* The uplink just ACKed carried the keyboard state on the air: it reached
 	 * the dongle, so a queued successor may follow in the next owner slot. */
 	if (link->kbd_in_flight) {

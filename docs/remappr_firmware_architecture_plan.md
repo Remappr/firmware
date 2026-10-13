@@ -1331,10 +1331,16 @@ keyboard frames: carry the FULL key-state bitmap — any received packet fully r
                  and the next follows as soon as a HW ACK confirms delivery (or
                  after k sends). An instant tap's press is never replaced by its
                  release. Off the link only the newest state is kept.
-mouse frames:    deltas; dongle ACKs every Nth frame (beacon ACK bitmap), lost deltas are
-                 absorbed by the next frame
+mouse frames:    deltas; kept until HW-ACKed, and an unACKed frame is re-sent unchanged
+                 (same counter) as the next input frame, so motion arrives exactly once
+                 (the dongle drops a repeat as a duplicate)
 control frames:  ACKed in the contention slot
 ```
+
+The beacon's ACK bitmap is session-level: a pipe's bit is set for 8 beacons
+after the dongle's session accepts a frame from it. A node whose HW-ACKed frames
+leave the bit clear, beacon after beacon, knows the dongle has no session for it
+and resumes (see Session Resume).
 
 ### Dongle HID Failsafe
 
@@ -1441,6 +1447,13 @@ surface in diagnostics.)
 2-packet resume from LTK on wake/reset: **2–5 ms**. Re-pairing is never required by a reboot —
 this is also the first-event-after-idle budget item (§10) and the radio-MCU reset recovery
 (§14).
+
+A device re-sends its SESSION_REQ until the RSP lands; the dongle answers a
+re-sent REQ with the same RSP and keeps the keys (a new resume draws a new device
+salt and replaces the session). If the dongle drops a session anyway (the MIC
+abuse limit), its radio still HW-ACKs the device's frames, so beacon supervision
+holds; the device resumes when the beacon ACK bit for its pipe stays clear after
+its uplinks (six beacons in a row).
 
 ### Production Hardening: Debug Port Lockdown
 

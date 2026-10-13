@@ -1274,6 +1274,80 @@ static void drive_uplink_period(struct air *a, uint32_t p)
 	air_run(a, 1);
 }
 
+/* The dongle drops our session (its §17 abuse limit) while the radio link
+ * stays in sync: its radio keeps HW-ACKing our frames but no session takes
+ * them. The node must see it in the beacon ACK bits and resume on its own,
+ * then input flows again — also when, as on hardware, it misses the beacon
+ * right after each of its own uplinks (own-TX deafness). */
+ZTEST(radio_link, test_resumes_when_dongle_drops_session)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	a.tx_deaf_model = true;
+	a.hub_may_drop = true; /* frames with no session are rejected meanwhile */
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	remappr_session_reset(&a.hub.pipe[pipe].session);
+	a.hub.pipe[pipe].session_up = false;
+
+	uint32_t p = 0U;
+
+	for (; p < 120U && !a.hub.pipe[pipe].session_up; p++) {
+		if ((p % 3U) == 0U) {
+			drive_uplink_period(&a, p); /* sparse, like a keepalive */
+		} else {
+			air_run(&a, 1);
+		}
+	}
+	zassert_true(a.hub.pipe[pipe].session_up, "node resumed (%u periods)", p);
+	zassert_true(p >= REMAPPR_LINK_SESSION_MISS_MAX, "not before the misses");
+	/* Detection held under deafness. The model's deafness is total (every
+	 * beacon after a TX is lost, the RSP rides one), so lift it to let the
+	 * handshake land; a REQ re-send meanwhile gets the same RSP (session.c). */
+	a.tx_deaf_model = false;
+	run_until_linked(&a, 40U);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[3] = 0x08;
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro), "input flows again");
+	air_teardown(&a);
+}
+
+/* A healthy link never resumes on its own, idle or busy, even while the node
+ * misses beacons after its own uplinks (own-TX deafness). */
+ZTEST(radio_link, test_session_watch_quiet_when_healthy)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	a.tx_deaf_model = true;
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	uint8_t salt[REMAPPR_PAIR_SALT_LEN];
+
+	memcpy(salt, a.hub.pipe[pipe].session.salt_dev, sizeof(salt));
+	for (uint32_t p = 0U; p < 300U; p++) {
+		if ((p % 3U) == 0U) {
+			drive_uplink_period(&a, p);
+		} else {
+			air_run(&a, 1);
+		}
+		zassert_equal(remappr_link_state_get(&a.link),
+			      REMAPPR_LINK_LINKED, "period %u", p);
+	}
+	zassert_mem_equal(a.hub.pipe[pipe].session.salt_dev, salt, sizeof(salt),
+			  "no resume on a healthy link");
+	air_teardown(&a);
+}
+
 /* Without the ACK-liveness refresh, a sustained uplink burst that shadows the
  * beacons (own-TX deafness) starves beacon supervision and flaps the link —
  * the HW symptom that blocks relayed multi-leg control. */
