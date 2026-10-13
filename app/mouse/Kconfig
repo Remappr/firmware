@@ -27,4 +27,10 @@ config REMAPPR_MOUSE_CONTROL_POLL_MS
 	  interface, dongle relay) between input events. Input itself is never
 	  delayed by it.
 
+# A radio build pairs with the dongle as a mouse (the radio service defaults to
+# keyboard). Defined before Kconfig.zephyr so this default wins.
+choice REMAPPR_RADIO_DEVICE_TYPE
+	default REMAPPR_RADIO_DEVICE_MOUSE
+endchoice
+
 source "Kconfig.zephyr"

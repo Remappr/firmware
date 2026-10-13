@@ -56,8 +56,12 @@ python3 control_cli.py --pid 0x0002 push dongle.rmbc
 ```sh
 python3 make_mouse_blob.py mouse.rmbc --version 2 --cpi 1600 --invert-y \
 	--scroll-div 2 --button-map 1,0,2,3,4,5,6,off --radio-keepalive-ms 60
-python3 control_cli.py --hidraw /dev/hidrawN push mouse.rmbc
+python3 control_cli.py --pid 0x0003 push mouse.rmbc
+python3 control_cli.py push --short-id 2 mouse.rmbc   # relayed via the dongle
 ```
+
+`--short-id` sends the same frames to a node behind the dongle (see
+`list-nodes`); the dongle relays each one unchanged.
 
 `make_radio_blob.py` adds a node's radio link settings (`TBL_RADIO`) to a
 config. A keyboard needs its keymap in the same blob, so pass the current
