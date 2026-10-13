@@ -30,6 +30,29 @@ extern "C" {
 
 /** Highest mouse button index carried in the button bitmap (buttons 1..8). */
 #define REMAPPR_MOUSE_BUTTON_MAX 7U
+/** Buttons a button map covers (indices 0..REMAPPR_MOUSE_BUTTON_MAX). */
+#define REMAPPR_MOUSE_BUTTONS 8U
+/** Button-map entry: this physical button reports nothing. */
+#define REMAPPR_MOUSE_BUTTON_OFF 0xFFU
+
+/* Motion flags (TBL_MOUSE byte 5 from table version 2; struct
+ * remappr_mouse_motion). Swap happens before the inverts, so INVERT_X always
+ * flips the reported X. */
+#define REMAPPR_MOUSE_FLAG_INVERT_X      (1U << 0)
+#define REMAPPR_MOUSE_FLAG_INVERT_Y      (1U << 1)
+#define REMAPPR_MOUSE_FLAG_INVERT_WHEEL  (1U << 2)
+#define REMAPPR_MOUSE_FLAG_INVERT_HWHEEL (1U << 3)
+#define REMAPPR_MOUSE_FLAG_SWAP_XY       (1U << 4)
+#define REMAPPR_MOUSE_FLAGS_KNOWN        0x1FU
+
+/** Largest scroll divisor (wheel counts per reported step). */
+#define REMAPPR_MOUSE_SCROLL_DIV_MAX 16U
+
+/** One point on the pointer acceleration curve (input speed -> output gain). */
+struct remappr_mouse_accel_point {
+	uint16_t speed_in;   /* input speed threshold (counts per sample)   */
+	uint16_t mult_x100;  /* output multiplier x100 (100 = 1.0x)         */
+};
 
 /**
  * Pointer accumulator. Deltas (dx/dy/wheel/hwheel) sum across raw events in a
@@ -82,6 +105,71 @@ bool remappr_mouse_pending(const struct remappr_mouse_acc *acc);
  */
 bool remappr_mouse_snapshot(struct remappr_mouse_acc *acc,
 			    struct remappr_radio_mouse *out);
+
+/* ---- motion transform (device-config plan, step 3) ---------------------------
+ *
+ * What a mouse's config does to its raw sensor samples before they reach the
+ * accumulator: swap and invert the axes, scale the counts from the sensor's
+ * resolution to the configured one, apply the acceleration curve, divide the
+ * wheel, and remap the buttons. Integer math with per-axis remainders, so slow
+ * motion below one output count is carried, not lost. Pure; the image owns the
+ * settings and one transform state.
+ */
+
+/** Motion settings. remappr_mouse_motion_defaults() gives the identity. */
+struct remappr_mouse_motion {
+	uint16_t native_cpi;     /**< sensor counts per inch; 0 = no scaling     */
+	uint16_t cpi;            /**< reported counts per inch; 0 = native_cpi   */
+	uint8_t  flags;          /**< REMAPPR_MOUSE_FLAG_*                       */
+	uint8_t  scroll_divisor; /**< wheel counts per reported step; 0/1 = 1:1  */
+	uint8_t  accel_point_count;
+	/** Curve, ascending by speed_in; NULL / 0 points = flat (1.0x). */
+	const struct remappr_mouse_accel_point *accel;
+	/** Physical button i reports as button_map[i]; REMAPPR_MOUSE_BUTTON_OFF
+	 *  drops it. */
+	uint8_t  button_map[REMAPPR_MOUSE_BUTTONS];
+};
+
+/** Remainders carried between samples (sub-count motion, partial wheel steps). */
+struct remappr_mouse_xform {
+	int64_t rem_x;
+	int64_t rem_y;
+	int32_t rem_wheel;
+	int32_t rem_hwheel;
+};
+
+/** Identity settings: no scaling, no curve, 1:1 wheel, buttons unchanged. */
+void remappr_mouse_motion_defaults(struct remappr_mouse_motion *m);
+
+/** Drop the carried remainders (after the settings change). */
+void remappr_mouse_xform_reset(struct remappr_mouse_xform *x);
+
+/**
+ * Multiplier x100 the curve gives at @p speed: the last point whose speed_in is
+ * at or below it, or 100 (1.0x) when none is. Shared with keyboard_node's key-
+ * driven pointer, which feeds its held time as the speed.
+ */
+uint16_t remappr_mouse_accel_mult(const struct remappr_mouse_accel_point *pts,
+				  uint8_t count, uint32_t speed);
+
+/**
+ * Transform one raw motion sample (@p dx, @p dy in sensor counts) into the
+ * deltas to accumulate (*@p out_x, *@p out_y): swap, invert, scale by
+ * cpi / native_cpi and by the curve at this sample's speed (max |d|).
+ */
+void remappr_mouse_xform_move(struct remappr_mouse_xform *x,
+			      const struct remappr_mouse_motion *m,
+			      int32_t dx, int32_t dy, int32_t out[2]);
+
+/** Transform one raw wheel sample: invert, then divide by scroll_divisor. */
+void remappr_mouse_xform_wheel(struct remappr_mouse_xform *x,
+			       const struct remappr_mouse_motion *m,
+			       int32_t wheel, int32_t hwheel, int32_t out[2]);
+
+/** The button index physical @p button reports as, or -1 when it is dropped
+ *  or out of range. */
+int remappr_mouse_map_button(const struct remappr_mouse_motion *m,
+			     uint8_t button);
 
 #ifdef __cplusplus
 }

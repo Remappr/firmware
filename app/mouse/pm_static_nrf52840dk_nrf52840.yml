@@ -1,0 +1,28 @@
+# Static Partition Manager layout for the mouse on an nRF52840 DK.
+#
+# The mouse build runs the nRF Connect SDK Partition Manager, so the flash map
+# comes from here, not from devicetree. Dynamically PM puts `app` at 0x0 and
+# `settings_storage` (bonds, NVS) in the top 8 KiB; this file keeps that and
+# pins the two config-store slots (device-config service, TBL_MOUSE) right
+# below settings. The names are the fixed-partition labels the flash backend
+# opens (FIXED_PARTITION_ID maps them to these PM partitions).
+
+# (gap 0x0-0xfa000 — PM places the dynamic `app` partition here)
+
+config_a_partition:
+  address: 0xfa000
+  end_address: 0xfc000
+  region: flash_primary
+  size: 0x2000
+
+config_b_partition:
+  address: 0xfc000
+  end_address: 0xfe000
+  region: flash_primary
+  size: 0x2000
+
+settings_storage:
+  address: 0xfe000
+  end_address: 0x100000
+  region: flash_primary
+  size: 0x2000

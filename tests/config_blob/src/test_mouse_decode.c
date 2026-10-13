@@ -112,3 +112,129 @@ ZTEST(mouse_decode, test_truncated_points)
 						  ARRAY_SIZE(accel_pool), &cfg),
 		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
 }
+
+/* ---- TBL_MOUSE version 2 (device-config plan, step 3) ---------------------- */
+
+static const uint8_t swap_lr[8] = {1, 0, 2, 3, 4, 5, 6, 0xFF};
+
+ZTEST(mouse_decode, test_v1_reads_v2_fields_as_identity)
+{
+	struct bb b;
+	struct remappr_mouse_config cfg;
+
+	bb_init(&b);
+	bb_mouse(&b, 800, 0, 0x1F /* v1 reserved byte, junk */, NULL, 0);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.flags, 0, "v1 flags are reserved");
+	zassert_equal(cfg.scroll_divisor, 0);
+	for (uint8_t i = 0; i < 8; i++) {
+		zassert_equal(cfg.button_map[i], i);
+	}
+}
+
+ZTEST(mouse_decode, test_v2_full)
+{
+	struct bb b;
+	struct remappr_mouse_config cfg;
+
+	bb_init(&b);
+	bb_mouse_v2(&b, 1200,
+		    REMAPPR_MOUSE_FLAG_INVERT_Y | REMAPPR_MOUSE_FLAG_SWAP_XY | 0x80,
+		    two_points, 2, 4, swap_lr);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.cpi, 1200);
+	zassert_equal(cfg.flags,
+		      REMAPPR_MOUSE_FLAG_INVERT_Y | REMAPPR_MOUSE_FLAG_SWAP_XY,
+		      "unknown flag bits are dropped");
+	zassert_equal(cfg.accel_point_count, 2);
+	zassert_equal(cfg.accel[1].mult_x100, 180);
+	zassert_equal(cfg.scroll_divisor, 4);
+	zassert_mem_equal(cfg.button_map, swap_lr, sizeof(swap_lr));
+}
+
+ZTEST(mouse_decode, test_v2_bounds)
+{
+	struct bb b;
+	struct remappr_mouse_config cfg;
+	uint8_t bad_map[8] = {0, 1, 2, 3, 4, 5, 6, 8};
+
+	bb_init(&b);
+	bb_mouse_v2(&b, 800, 0, NULL, 0, 17, swap_lr);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_ERR_BOUNDS, "divisor above 16");
+
+	bb_init(&b);
+	bb_mouse_v2(&b, 800, 0, NULL, 0, 2, bad_map);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_ERR_BOUNDS, "map entry past button 8");
+}
+
+ZTEST(mouse_decode, test_v2_short_tail_and_version)
+{
+	struct bb b;
+	struct remappr_mouse_config cfg;
+
+	/* Version 2 without its tail. */
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 2);
+	bb_put16(&b, 800);
+	bb_put16(&b, 0);
+	bb_put8(&b, 0);
+	bb_put8(&b, 0);
+	bb_put8(&b, 1); /* only the divisor */
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 3);
+	for (int i = 0; i < 16; i++) {
+		bb_put8(&b, 0);
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
+/* The TBL_MOUSE v2 payload the client compiler writes for
+ * { cpi: 1600, invertY: true, scrollDivisor: 2, buttonMap: [1,0,2,3,4,5,6,null] }
+ * (remapprClientFirmware src/config/__tests__/remappr.device.test.ts). */
+ZTEST(mouse_decode, test_v2_golden)
+{
+	static const uint8_t payload[] = {
+		0x40, 0x06, 0x00, 0x00, 0x00, 0x02,
+		0x02, 0x00, 0x01, 0x00, 0x02, 0x03, 0x04, 0x05, 0x06, 0xFF,
+	};
+	static const uint8_t want_map[8] = {1, 0, 2, 3, 4, 5, 6, 0xFF};
+	struct bb b;
+	struct remappr_mouse_config cfg;
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 2);
+	for (size_t i = 0; i < sizeof(payload); i++) {
+		bb_put8(&b, payload[i]);
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.cpi, 1600);
+	zassert_equal(cfg.flags, REMAPPR_MOUSE_FLAG_INVERT_Y);
+	zassert_equal(cfg.scroll_divisor, 2);
+	zassert_mem_equal(cfg.button_map, want_map, sizeof(want_map));
+}

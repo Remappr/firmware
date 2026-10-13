@@ -20,4 +20,43 @@
 		in-report-size = <7>;
 		in-polling-period-us = <1000>;
 	};
+
+	/* Control interface (vendor 0xFF00, 64-byte in/out): config push and the
+	 * MOUSE verbs from the app (subsys/remappr/control_usb). */
+	hid_ctrl: hid_ctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Mouse Control";
+		in-report-size = <64>;
+		in-polling-period-us = <1000>;
+		out-report-size = <64>;
+		out-polling-period-us = <1000>;
+	};
+
+	/* No sensor on the DK: motion comes from the input shell on a bench build.
+	 * The numbers set the DPI range the config and SET_DPI may pick; the counts
+	 * are scaled from native-cpi in software. */
+	mouse_sensor: mouse_sensor {
+		compatible = "remappr,mouse";
+		native-cpi = <800>;
+		cpi-min = <100>;
+		cpi-max = <3200>;
+		cpi-step = <100>;
+	};
+};
+
+/* The DK's four buttons are mouse buttons: left, right, middle, back. */
+&button0 {
+	zephyr,code = <INPUT_BTN_LEFT>;
+};
+
+&button1 {
+	zephyr,code = <INPUT_BTN_RIGHT>;
+};
+
+&button2 {
+	zephyr,code = <INPUT_BTN_MIDDLE>;
+};
+
+&button3 {
+	zephyr,code = <INPUT_BTN_BACK>;
 };

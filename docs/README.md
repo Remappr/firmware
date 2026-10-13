@@ -19,7 +19,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [remappr_firmware_architecture_plan.md](remappr_firmware_architecture_plan.md) | **The canonical architecture plan** (§0–§44): device classes, data flow, radio, protocols, config, power, testing, the feature roadmap (§43) and the JSON↔blob contract (§44). Parts marked "As built" say where the tree differs from the plan. |
 | [universal_modular_firmware_architecture_plan.md](universal_modular_firmware_architecture_plan.md) | The "one platform, many runtime personalities" vision and its phases A–H (built; see Known gaps for the boot path). |
 | [universal-node-system-plan.md](universal-node-system-plan.md) | The node system: host-link arbiter, coordinator/follower clusters, mode A/B forwarding, failover, link profiles. Overrides the architecture plan's node-system sections. Phases N0–N6 shipped. |
-| [device-config-plan.md](device-config-plan.md) | **Active plan:** a pushed config for the mouse, the dongle and the radio coprocessor. Steps 1 (the dongle) and 2 (radio settings, the coprocessor) are done. |
+| [device-config-plan.md](device-config-plan.md) | **Active plan:** a pushed config for the mouse, the dongle and the radio coprocessor. Steps 1 (the dongle) and 2 (radio settings, the coprocessor) are done; step 3 (the mouse) is built. |
 
 ## Protocols and formats
 
@@ -85,10 +85,9 @@ configured by JSON). Checked against the code on 2026-10-12.
 
 **Configuration**
 
-- `keyboard_node` and the dongle read a runtime config blob. The radio
-  coprocessor takes its radio settings (`TBL_RADIO`) from the main MCU's
-  config over SPI. The mouse has no config path yet; its settings are
-  build-time Kconfig. Plan and progress:
+- `keyboard_node`, the dongle and the mouse read a runtime config blob. The
+  radio coprocessor takes its radio settings (`TBL_RADIO`) from the main MCU's
+  config over SPI. Plan and progress:
   [device-config-plan.md](device-config-plan.md).
 - Still build-time where the vision wants runtime config: the node-bus node ID
   (`CONFIG_REMAPPR_NODE_BUS_NODE_ID`, per board or snippet); USB VID/PID and

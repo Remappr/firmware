@@ -2,8 +2,8 @@
 # Device config for the mouse, dongle and radio coprocessor — plan v0.1
 
 Status: **approved 2026-10-12. Step 1 (the dongle) and step 2 (the radio
-settings and the coprocessor) done and proven on hardware 2026-10-13; step 3
-(the mouse) next.** Rulings: dongle first;
+settings and the coprocessor) done and proven on hardware 2026-10-13. Step 3
+(the mouse) built 2026-10-13; its bench check needs the second nRF52840 DK.** Rulings: dongle first;
 the coprocessor takes its radio settings from the main MCU's config; a live
 command sticks until the next COMMIT. Closes the Known gap "only `keyboard_node`
 is JSON-configurable" ([docs/README.md](README.md)).
@@ -72,7 +72,7 @@ value. The JSON side already has `node.personality: "dongle"`.
 
 | Table | For | Fields |
 | --- | --- | --- |
-| `TBL_MOUSE` v2 (8) | mouse | v1 fields, plus: scroll divisor, invert X/Y/wheel, swap X/Y, DPI step list, button remap (8 entries) |
+| `TBL_MOUSE` v2 (8) | mouse | v1 fields; the v1 reserved flags byte becomes invert X/Y/wheel/hwheel + swap X/Y; a tail after the curve: scroll divisor (0–16), reserved, button map (8 entries, 0xFF drops). A compiler writes v1 unless a v2 field is used, so a v1-only reader keeps working (built; DPI step list dropped, see below) |
 | `TBL_DONGLE` (25, new) | dongle | `set` bitmask, NKRO, pair window ms, pair-done replay ms, failsafe ms, roster-live ms, HID submit timeout ms (built) |
 | `TBL_RADIO` (26, new) | any node with a radio | `set` bitmask, auto-pair, input repeats (sends per change, keyboard state and media/system alike) 1–8, keepalive ms 20–1000, beacon loss ms 200–10000 (built; 8-byte form in `include/remappr/radio_settings.h`) |
 
@@ -96,15 +96,34 @@ the saved config; a live command is a quick tweak.
 
 ### 5. Per image
 
-**Mouse**
-- Own identity: product "Remappr Mouse", PID 0x0003, radio device type MOUSE.
-- Control plane: vendor HID on USB, plus relayed frames over the radio (poll
-  `remappr_radio_poll_ctrl`).
-- Config store partitions in the nRF52840 DK overlay.
-- Apply `TBL_MOUSE`: CPI scaling, the accel curve (shared with `kb_pointer.c`
-  through `lib/mouse`), scroll divisor, inverts, swap and button remap.
-- Wire the MOUSE namespace verbs (`remappr_control_set_mouse_ops`).
-- Apply `TBL_RADIO`.
+**Mouse** (built)
+- Own identity: product "Remappr Mouse", PID 0x0003 (board conf), radio
+  device type MOUSE (`CONFIG_REMAPPR_RADIO_DEVICE_MOUSE`, a choice in the
+  radio service; the link core already serves mouse slots).
+- Control plane: vendor HID on USB, plus relayed frames over the radio, both
+  served by the device-config service from the report loop
+  (`src/mouse_control.c`). The service now takes legacy flat frames too, and
+  has a relayed entry and an accessor for the control core.
+- Config store partitions: `app/mouse/pm_static_nrf52840dk_nrf52840.yml` (the
+  DK build uses Partition Manager, like the dongle).
+- Motion transform in `lib/mouse` (`motion.c`): swap, inverts, DPI scaling
+  from the sensor's `native-cpi` with carried remainders, the acceleration
+  curve by sample speed (lookup shared with `kb_pointer.c`), scroll divisor,
+  button remap. Raw deltas are gathered per input report and transformed at
+  its sync.
+- The DPI range comes from a `remappr,mouse` devicetree node (native-cpi,
+  cpi-min/max/step); without it the mouse does not scale and refuses SET_DPI.
+  Scaling is in software; a sensor driver that sets its own resolution is a
+  later change.
+- MOUSE verbs: GET_MOTION_CONFIG, SET_DPI, SET_ACCEL_PROFILE (0 flat, 1 the
+  config's curve), SET_SCROLL_MODE (0 normal, 1 inverted). A live tweak is
+  stored with the config_version it was made under (settings
+  `remappr/mouse/live`), survives a reboot, and is dropped when a different
+  config becomes active.
+- A COMMIT that changes the button map releases every held button first.
+- Applies `TBL_RADIO`.
+- Dropped from the first table sketch: the DPI step list. Nothing on the mouse
+  cycles DPI yet; it needs a button-to-action binding, which is its own step.
 
 **Dongle**
 - Config store partitions pinned in `pm_static_nrf52840dongle_nrf52840.yml`

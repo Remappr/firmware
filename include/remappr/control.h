@@ -619,6 +619,15 @@ enum remappr_mouse_verb {
  *  (LE). */
 #define REMAPPR_CONTROL_MOTION_CONFIG_LEN 12
 
+/** SET_ACCEL_PROFILE ids: the acceleration curve of the active config, or none
+ *  (1.0x at every speed). */
+#define REMAPPR_MOUSE_ACCEL_FLAT  0U
+#define REMAPPR_MOUSE_ACCEL_CURVE 1U
+
+/** SET_SCROLL_MODE ids: the wheel as the sensor reports it, or inverted. */
+#define REMAPPR_MOUSE_SCROLL_NORMAL   0U
+#define REMAPPR_MOUSE_SCROLL_INVERTED 1U
+
 /** SET_DPI / SET_ACCEL_PROFILE / SET_SCROLL_MODE argument lengths. */
 #define REMAPPR_CONTROL_SET_DPI_ARGLEN    2
 #define REMAPPR_CONTROL_SET_ACCEL_ARGLEN  1

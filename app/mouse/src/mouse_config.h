@@ -1,0 +1,33 @@
+/*
+ * Remappr mouse — what the config and the app set: the motion settings the
+ * report loop transforms raw sensor samples with, and the control plane that
+ * reaches them (device-config plan, step 3).
+ *
+ * Everything here runs on the report loop (main.c): init, the control poll and
+ * the COMMIT it may carry, so the settings need no locking.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_MOUSE_CONFIG_H_
+#define REMAPPR_MOUSE_CONFIG_H_
+
+#include <stdint.h>
+
+#include <remappr/mouse.h>
+
+/** Load the stored config (or the defaults) and wire the MOUSE verbs. Call
+ *  after the USB control interface is registered and before the loop starts. */
+int mouse_config_init(void);
+
+/** The motion settings in force: config values with any live override on top. */
+const struct remappr_mouse_motion *mouse_config_motion(void);
+
+/** Changes whenever mouse_config_motion() does (a COMMIT or a live verb). */
+uint32_t mouse_config_generation(void);
+
+/** Serve at most one pending control request per transport (USB, and the
+ *  dongle relay on a radio build). Non-blocking. */
+void mouse_control_poll(void);
+
+#endif /* REMAPPR_MOUSE_CONFIG_H_ */

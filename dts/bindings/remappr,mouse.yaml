@@ -1,0 +1,41 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  The pointer sensor of a mouse image: the resolution it reports at and the
+  DPI range a config or the app may ask for. The mouse scales the sensor's
+  counts in software from native-cpi to the configured DPI (TBL_MOUSE cpi, or
+  a live SET_DPI), so any range works with any sensor. One node per image.
+
+      mouse_sensor: mouse_sensor {
+          compatible = "remappr,mouse";
+          native-cpi = <800>;
+          cpi-min = <100>;
+          cpi-max = <3200>;
+          cpi-step = <100>;
+      };
+
+  Without this node the mouse does not scale motion and refuses SET_DPI.
+
+compatible: "remappr,mouse"
+
+properties:
+  native-cpi:
+    type: int
+    required: true
+    description: Counts per inch the sensor reports as wired (its own setting).
+
+  cpi-min:
+    type: int
+    default: 100
+    description: Lowest DPI a config or SET_DPI may select.
+
+  cpi-max:
+    type: int
+    default: 3200
+    description: Highest DPI a config or SET_DPI may select.
+
+  cpi-step:
+    type: int
+    default: 100
+    description: DPI granularity the app offers (reported, not enforced).

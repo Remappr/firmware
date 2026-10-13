@@ -49,6 +49,16 @@ python3 make_dongle_blob.py dongle.rmbc --version 2 --nkro on \
 python3 control_cli.py --pid 0x0002 push dongle.rmbc
 ```
 
+`make_mouse_blob.py` builds a mouse config (`TBL_PERSONALITY` mouse +
+`TBL_MOUSE`, version 2 only when a v2 field is given, plus optional
+`TBL_RADIO`):
+
+```sh
+python3 make_mouse_blob.py mouse.rmbc --version 2 --cpi 1600 --invert-y \
+	--scroll-div 2 --button-map 1,0,2,3,4,5,6,off --radio-keepalive-ms 60
+python3 control_cli.py --hidraw /dev/hidrawN push mouse.rmbc
+```
+
 `make_radio_blob.py` adds a node's radio link settings (`TBL_RADIO`) to a
 config. A keyboard needs its keymap in the same blob, so pass the current
 config as `--base`; only the settings you name are set:
