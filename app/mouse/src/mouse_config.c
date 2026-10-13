@@ -323,6 +323,9 @@ int mouse_config_init(void)
 		.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
 		.check = check,
 		.apply = apply,
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+		.link_up = remappr_radio_ready,
+#endif
 	};
 
 	/* The overrides must be in place before the stored config is applied, so

@@ -62,6 +62,9 @@ struct remappr_device_config_desc {
 	remappr_device_config_check_fn check;
 	/** Applies a config, or the defaults on NULL. */
 	remappr_device_config_apply_fn apply;
+	/** Radio link state for GET_DIAGNOSTICS: true while up. NULL for an image
+	 *  without a link of its own (the dongle). */
+	bool (*link_up)(void);
 };
 
 /**

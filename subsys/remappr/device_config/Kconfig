@@ -7,12 +7,14 @@ config REMAPPR_DEVICE_CONFIG
 	select REMAPPR_CONTROL
 	select REMAPPR_CONFIG_STORE
 	select REMAPPR_CONFIG_STORE_FLASH
+	imply REMAPPR_DIAGNOSTICS_SVC
 	help
 	  Lets an image other than the keyboard be configured by a pushed config:
 	  the flash config store, gated on the image's personality, plus the
 	  control core that answers the config verbs and applies a committed
 	  config through the image's apply() (include/remappr/device_config.h).
-	  Needs the config_a / config_b partitions.
+	  Also answers GET_DIAGNOSTICS when REMAPPR_DIAGNOSTICS_SVC is on (the
+	  default). Needs the config_a / config_b partitions.
 
 if REMAPPR_DEVICE_CONFIG
 

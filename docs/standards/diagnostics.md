@@ -16,12 +16,13 @@ end-to-end — you can *see* the personality, modules, and budget the device cho
 | Pure codec | `lib/diagnostics` (`remappr_diagnostics_{encode,decode}`) | `CONFIG_REMAPPR_DIAGNOSTICS` |
 | Device glue (reads live values) | `subsys/remappr/diagnostics` (`remappr_diagnostics_collect`) | `CONFIG_REMAPPR_DIAGNOSTICS_SVC` (selects the codec) |
 | Transport command | `GET_DIAGNOSTICS` + diag-source seam in `subsys/remappr/control` | `CONFIG_REMAPPR_DIAGNOSTICS` (gated, additive) |
-| App opt-in | `keyboard_node` wires `remappr_diagnostics_collect` as the control diag source | `CONFIG_REMAPPR_DIAGNOSTICS_SVC` |
+| App opt-in | `keyboard_node` wires `remappr_diagnostics_collect` as the control diag source; the device-config service does the same for the mouse and the dongle | `CONFIG_REMAPPR_DIAGNOSTICS_SVC` (implied by `CONFIG_REMAPPR_DEVICE_CONFIG`) |
 
 The codec is pure C (no Zephyr), unit-tested on native_sim; the command path is
 exercised end-to-end with a fake source in `tests/control`; the live reads are
-covered in `tests/diagnostics_collect`. Everything is `default n` and gated, so a
-build that does not opt in is **byte-identical** to before.
+covered in `tests/diagnostics_collect`. Everything is gated, so a build that
+does not opt in is **byte-identical** to before. The device-config service
+implies the glue, so the mouse and the dongle answer by default.
 
 ## Wire frame
 
@@ -80,6 +81,10 @@ flag clear, rather than failing the call:
 - `keyboard_node` reports the dispatch thread's stack (the handler runs there)
   and does not yet supply a keymap/pools, so `BUDGET_VALID` is clear on it until
   the active pools are threaded through — a later, additive step.
+- The mouse and the dongle (device-config service) have no boot state: role and
+  personality come from the image's identity, `config_present` from the store
+  and `config_valid` from whether the active config applied. The mouse reports
+  its radio link; the dongle has no link of its own and leaves it invalid.
 - New fields grow the frame behind `REMAPPR_DIAG_FRAME_VERSION`; a host that
   knows only an older version rejects a newer frame (`ERR_VERSION`) rather than
   misreading it.
