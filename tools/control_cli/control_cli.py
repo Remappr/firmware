@@ -21,10 +21,13 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import select
 import struct
+import subprocess
 import sys
+import tempfile
 import time
 
 try:
@@ -143,6 +146,8 @@ DONGLE_GET_MASTER = 0x06        # no arg — node record of the topology master 
 DONGLE_SET_NKRO = 0x07          # arg[0]: 1 NKRO / 0 boot 6KRO; no arg = query
 DONGLE_GET_LINK_STATS = 0x08    # no arg — §16 hop map + live PER window
 DONGLE_GET_PIPE_TABLE = 0x09    # no arg — raw pipe table (every pipe 1..7)
+DONGLE_ENTER_BOOTLOADER = 0x0A  # arg "DFU!" — reboot into the board's bootloader
+DONGLE_ENTER_BOOTLOADER_ARG = b"DFU!"
 
 # One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
 NODE_REC_LEN = 15
@@ -757,6 +762,98 @@ def cmd_pipe_table(ctrl: Control) -> None:
               f"{fl:<26}  {own:>5}  {hops:>4}")
 
 
+# ---- update-dongle: DONGLE.ENTER_BOOTLOADER + the board's own USB DFU ----------
+# The nRF52840 Dongle keeps Nordic's factory bootloader: nrfutil loads a package
+# into it once the dongle has rebooted into it (no RESET press needed).
+
+DFU_APPEAR_TIMEOUT_S = 15.0
+DONGLE_RETURN_TIMEOUT_S = 20.0
+
+
+def _nrfutil(*args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["nrfutil", *args], capture_output=True,
+                              text=True, check=False)
+    except FileNotFoundError as e:
+        raise ControlError("nrfutil not found on PATH") from e
+
+
+def _dfu_package(firmware: str, workdir: str) -> str:
+    """A DFU .zip for the Nordic bootloader: @p firmware itself, or one built
+    from an application .hex (unsigned — the factory Open Bootloader takes it)."""
+    if firmware.endswith(".zip"):
+        return firmware
+    pkg = os.path.join(workdir, "dongle_dfu.zip")
+    r = _nrfutil("nrf5sdk-tools", "pkg", "generate", "--application", firmware,
+                 "--application-version", "1", "--hw-version", "52",
+                 "--sd-req", "0x00", pkg)
+    if r.returncode != 0:
+        raise ControlError(f"packaging {firmware} failed: {r.stderr.strip()}")
+    return pkg
+
+
+def _dfu_serials() -> list[str]:
+    """Serial numbers of the devices sitting in a Nordic DFU bootloader."""
+    r = _nrfutil("device", "list", "--json")
+    serials = []
+    for line in r.stdout.splitlines():
+        msg = json.loads(line) if line.startswith("{") else {}
+        result = (msg.get("data") or {}).get("data") or {}
+        for dev in result.get("devices", []):
+            if dev.get("traits", {}).get("nordicDfu"):
+                serials.append(dev["serialNumber"])
+    return serials
+
+
+def _wait_dfu_serial(want: str | None) -> str:
+    deadline = time.monotonic() + DFU_APPEAR_TIMEOUT_S
+    while time.monotonic() < deadline:
+        found = _dfu_serials()
+        if want is not None and want in found:
+            return want
+        if want is None and len(found) == 1:
+            return found[0]
+        if want is None and len(found) > 1:
+            raise ControlError(f"several devices in DFU ({', '.join(found)}): "
+                               "pick one with --serial")
+        time.sleep(0.5)
+    raise ControlError("the dongle did not show up in its bootloader")
+
+
+def _wait_dongle_back(vid: int) -> None:
+    deadline = time.monotonic() + DONGLE_RETURN_TIMEOUT_S
+    while time.monotonic() < deadline:
+        try:
+            with Control(vid, DONGLE_PID) as ctrl:
+                cmd_info(ctrl)
+                return
+        except (ControlError, OSError):
+            time.sleep(0.5)
+    raise ControlError("the dongle did not come back after the update")
+
+
+# pattern-check: skip — flat cmd_* CLI handler: one linear flow over the helpers
+# above, same idiom as every other subcommand in this tool.
+def cmd_update_dongle(vid: int, hidraw: str | None, firmware: str,
+                      serial: str | None) -> None:
+    """Load @p firmware (.zip DFU package or application .hex) into the dongle:
+    DONGLE.ENTER_BOOTLOADER, then nrfutil over the bootloader's USB DFU, then wait
+    for the dongle to come back and print its device info."""
+    with tempfile.TemporaryDirectory() as workdir:
+        pkg = _dfu_package(firmware, workdir)
+        with Control(vid, DONGLE_PID, hidraw) as ctrl:
+            ctrl.universal_ok(NS_DONGLE, DONGLE_ENTER_BOOTLOADER, 0,
+                              DONGLE_ENTER_BOOTLOADER_ARG)
+        print("  dongle rebooting into its bootloader")
+        sn = _wait_dfu_serial(serial)
+        print(f"  bootloader up ({sn}); loading {os.path.basename(pkg)}")
+        r = _nrfutil("device", "program", "--firmware", pkg,
+                     "--serial-number", sn, "--traits", "nordicDfu")
+        if r.returncode != 0:
+            raise ControlError(f"nrfutil program failed: {r.stderr.strip()}")
+    _wait_dongle_back(vid)
+
+
 # pattern-check: skip — flat cmd_* CLI handlers (encode + print), same idiom as
 # every other subcommand in this tool; no abstraction warranted.
 def cmd_haptic(ctrl: Control, effect: int, intensity: int, duration: int,
@@ -1250,6 +1347,13 @@ def main() -> int:
                    help="DONGLE.GET_PIPE_TABLE (raw pipe table, all pipes)")
     sub.add_parser("clear-bonds",
                    help="DONGLE.CLEAR_ALL_BONDS (wipe all dongle bonds)")
+    ud = sub.add_parser("update-dongle",
+                        help="load firmware into the dongle via its bootloader "
+                             "(DONGLE.ENTER_BOOTLOADER + nrfutil)")
+    ud.add_argument("firmware",
+                    help="DFU package (.zip) or application .hex (zephyr.hex)")
+    ud.add_argument("--serial", default=None,
+                    help="bootloader serial number, if several devices are in DFU")
     ri = sub.add_parser("relay-info",
                         help="relayed GET_DEVICE_INFO to a node <short_id>")
     ri.add_argument("short_id", type=lambda x: int(x, 0))
@@ -1347,6 +1451,15 @@ def main() -> int:
                          "set-accel", "set-scroll")
             and args.short_id)
         pid = DONGLE_PID if relayed else KEYBOARD_PID
+
+    if args.cmd == "update-dongle":
+        # The dongle leaves and returns as another USB device: no one session.
+        try:
+            cmd_update_dongle(args.vid, args.hidraw, args.firmware, args.serial)
+        except (ControlError, OSError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        return 0
 
     try:
         with Control(args.vid, pid, args.hidraw) as ctrl:

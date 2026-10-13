@@ -577,10 +577,12 @@ int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
 /* list-nodes(0x01) | get-node-info(0x02) | open-pair-window(0x03) | forget(0x04)
  * | clear-all-bonds(0x05) | get-master(0x06) | set-nkro(0x07) |
  * get-link-stats(0x08) | get-pipe-table(0x09) — every verb app/dongle's relay
- * serves (dongle_relay.c serve_dongle_ns); keep the two in step. */
+ * serves (dongle_relay.c serve_dongle_ns); keep the two in step. Plus
+ * enter-bootloader(0x0A) on a board that declares a bootloader entry. */
 #define HUB_SELF_DONGLE_MASK                                                    \
 	((1U << 0x01) | (1U << 0x02) | (1U << 0x03) | (1U << 0x04) | (1U << 0x05) | \
 	 (1U << 0x06) | (1U << 0x07) | (1U << 0x08) | (1U << 0x09))
+#define HUB_SELF_DONGLE_BOOTLOADER (1U << 0x0A)
 
 int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
 				    uint8_t *resp, size_t resp_cap)
@@ -601,12 +603,13 @@ int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
 	return 16;
 }
 
-int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap)
+int remappr_dongle_self_personality(const struct remappr_dongle_self *self,
+				    uint8_t *resp, size_t resp_cap)
 {
 	const size_t need = 4U + 2U * 3U + 4U; /* hdr + {COMMON,DONGLE} + hw_caps */
 	size_t o = 0;
 
-	if (resp == NULL || resp_cap < need) {
+	if (self == NULL || resp == NULL || resp_cap < need) {
 		return REMAPPR_RP_ENOSPC;
 	}
 	resp[o++] = REMAPPR_ROLE_DONGLE;
@@ -617,7 +620,9 @@ int remappr_dongle_self_personality(uint8_t *resp, size_t resp_cap)
 	hub_wr16(&resp[o], HUB_SELF_COMMON_MASK);
 	o += 2;
 	resp[o++] = HUB_SELF_NS_DONGLE;
-	hub_wr16(&resp[o], HUB_SELF_DONGLE_MASK);
+	hub_wr16(&resp[o], HUB_SELF_DONGLE_MASK |
+				   (self->can_enter_bootloader ? HUB_SELF_DONGLE_BOOTLOADER
+							       : 0U));
 	o += 2;
 	hub_wr16(&resp[o], 0U); /* hw_caps low  */
 	o += 2;
