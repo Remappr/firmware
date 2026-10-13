@@ -169,6 +169,9 @@ static int route_input(struct remappr_hub *hub, uint8_t pipe,
 		    REMAPPR_RP_OK) {
 			return REMAPPR_RP_EINVAL;
 		}
+		/* Buttons are state (the latest report wins on the host), so the
+		 * pipe that last pressed one owns the release. */
+		hub->mouse_pipe = (out->mouse.buttons != 0U) ? pipe : 0U;
 		return REMAPPR_HUB_ACT_MOUSE_REPORT;
 
 	case REMAPPR_RADIO_REPORT_CONSUMER:
@@ -315,6 +318,10 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 		out->system = 0U;
 		actions |= REMAPPR_HUB_ACT_SYSTEM;
 	}
+	if ((owed & REMAPPR_HUB_ACT_MOUSE_REPORT) != 0U) {
+		out->mouse = (struct remappr_radio_mouse){0};
+		actions |= REMAPPR_HUB_ACT_MOUSE_REPORT;
+	}
 
 	uint8_t expired = remappr_failsafe_tick(&hub->failsafe, now_us);
 
@@ -334,7 +341,8 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 		struct remappr_hub_pipe *pp = &hub->pipe[p];
 
 		/* All-keys-up for the dead link (§15): drop its keyboard
-		 * contribution and release a held consumer/system usage. */
+		 * contribution and release a held consumer/system usage and
+		 * mouse buttons. */
 		memset(pp->kbd, 0, sizeof(pp->kbd));
 		pp->kbd_any = false;
 		if (hub->consumer_pipe == p) {
@@ -346,6 +354,11 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 			hub->system_pipe = 0U;
 			out->system = 0U;
 			actions |= REMAPPR_HUB_ACT_SYSTEM;
+		}
+		if (hub->mouse_pipe == p) {
+			hub->mouse_pipe = 0U;
+			out->mouse = (struct remappr_radio_mouse){0};
+			actions |= REMAPPR_HUB_ACT_MOUSE_REPORT;
 		}
 	}
 	actions |= kbd_emit_if_changed(hub, out);
@@ -432,6 +445,10 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe)
 	if (hub->system_pipe == pipe) {
 		hub->system_pipe = 0U;
 		hub->release_pending |= REMAPPR_HUB_ACT_SYSTEM;
+	}
+	if (hub->mouse_pipe == pipe) {
+		hub->mouse_pipe = 0U;
+		hub->release_pending |= REMAPPR_HUB_ACT_MOUSE_REPORT;
 	}
 
 	teardown_pipe_session(hub, pipe);

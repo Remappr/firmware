@@ -336,6 +336,9 @@ ZTEST(dongle_hub, test_mouse_consumer_system_ctrl_routing)
 	act = remappr_hub_tick(&hub, 5000U + 100000U, &out);
 	zassert_true((act & REMAPPR_HUB_ACT_CONSUMER) != 0);
 	zassert_equal(out.consumer, 0U);
+	/* ... and the button the first mouse report still holds. */
+	zassert_true((act & REMAPPR_HUB_ACT_MOUSE_REPORT) != 0);
+	zassert_equal(out.mouse.buttons, 0U);
 
 	remappr_session_reset(&dev.session);
 	remappr_hub_reset(&hub);
@@ -1784,6 +1787,73 @@ ZTEST(dongle_hub, test_unbond_releases_held_usages)
 
 	/* Owed once, not forever. */
 	zassert_equal(remappr_hub_tick(&hub, 1400U, &out), 0);
+
+	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
+}
+
+/* A mouse that goes silent with a button down must not leave it held on the
+ * host: the failsafe releases it, and only when one is held. */
+ZTEST(dongle_hub, test_failsafe_releases_mouse_buttons)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+	uint8_t mp[REMAPPR_RADIO_MOUSE_PAYLOAD];
+	struct remappr_radio_mouse m = {.buttons = 0x01, .dx = 3};
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_MOUSE);
+
+	resume_session(&hub, &dev, pipe);
+	zassert_equal(remappr_radio_mouse_encode(&m, mp), REMAPPR_RP_OK);
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_MOUSE, mp,
+				 sizeof(mp), 0U, 1000U, &out),
+		      REMAPPR_HUB_ACT_MOUSE_REPORT);
+
+	int act = remappr_hub_tick(&hub, 1000U + 100000U, &out);
+
+	zassert_equal(act, REMAPPR_HUB_ACT_MOUSE_REPORT, "release on expiry");
+	zassert_equal(out.mouse.buttons, 0U);
+	zassert_equal(out.mouse.dx, 0, "a release carries no motion");
+
+	/* Buttons up before going silent: nothing to release. */
+	m.buttons = 0U;
+	zassert_equal(remappr_radio_mouse_encode(&m, mp), REMAPPR_RP_OK);
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_MOUSE, mp,
+				 sizeof(mp), 1U, 200000U, &out),
+		      REMAPPR_HUB_ACT_MOUSE_REPORT);
+	zassert_equal(remappr_hub_tick(&hub, 200000U + 100000U, &out), 0);
+
+	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
+}
+
+/* Forgetting a mouse that holds a button owes the release to the next tick. */
+ZTEST(dongle_hub, test_unbond_releases_mouse_buttons)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+	uint8_t mp[REMAPPR_RADIO_MOUSE_PAYLOAD];
+	const struct remappr_radio_mouse m = {.buttons = 0x02};
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_MOUSE);
+
+	resume_session(&hub, &dev, pipe);
+	zassert_equal(remappr_radio_mouse_encode(&m, mp), REMAPPR_RP_OK);
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_MOUSE, mp,
+				 sizeof(mp), 0U, 1000U, &out),
+		      REMAPPR_HUB_ACT_MOUSE_REPORT);
+	zassert_equal(remappr_hub_unbond(&hub, pipe), REMAPPR_RP_OK);
+
+	zassert_equal(remappr_hub_tick(&hub, 1100U, &out),
+		      REMAPPR_HUB_ACT_MOUSE_REPORT);
+	zassert_equal(out.mouse.buttons, 0U);
+	zassert_equal(remappr_hub_tick(&hub, 1200U, &out), 0, "owed once");
 
 	remappr_session_reset(&dev.session);
 	remappr_hub_reset(&hub);
