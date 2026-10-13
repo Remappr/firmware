@@ -70,6 +70,12 @@ struct air {
 	bool tx_deaf_model;    /* enable the deafness model (default off) */
 	bool tx_recent;        /* device transmitted in the period just elapsed */
 	bool ack_uplink;       /* a delivered bonded uplink HW-ACKs (liveness feed) */
+	/* Mouse-frame loss (§15 delivery): eat the next N mouse uplinks, or deliver
+	 * the next one but lose its ACK. Either way the device gets the PHY's
+	 * no-ACK verdict (remappr_link_note_tx_fail), as the real glue does on
+	 * -EIO. */
+	uint8_t drop_mouse;
+	bool lose_mouse_ack;
 
 	uint8_t dev_listen;    /* channel the device receiver is tuned to */
 	bool dev_listening;
@@ -85,6 +91,7 @@ struct air {
 	uint8_t  kbd_log[KBD_LOG_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD];
 	struct remappr_radio_mouse last_mouse;
 	uint32_t mouse_reports;
+	int32_t mouse_dx_sum;  /* motion the hub reported, summed */
 	uint16_t last_consumer;
 	uint32_t consumer_reports;
 	uint8_t  last_system;
@@ -123,6 +130,7 @@ static void capture_hub(struct air *a, int acts,
 	if (acts & REMAPPR_HUB_ACT_MOUSE_REPORT) {
 		a->last_mouse = out->mouse;
 		a->mouse_reports++;
+		a->mouse_dx_sum += out->mouse.dx;
 	}
 	if (acts & REMAPPR_HUB_ACT_CONSUMER) {
 		a->last_consumer = out->consumer;
@@ -261,7 +269,20 @@ static void air_run(struct air *a, uint32_t periods)
 					      lout.tx_channel, ch);
 				/* The radio flipped to PTX -> deaf to the next beacon. */
 				a->tx_recent = true;
-				if (a->drop_uplink) {
+				bool mouse = lout.tx[0] == REMAPPR_RADIO_REPORT_MOUSE;
+
+				if (mouse && a->drop_mouse > 0U) {
+					a->drop_mouse--;
+					remappr_link_note_tx_fail(&a->link,
+								  lout.tx_channel);
+				} else if (mouse && a->lose_mouse_ack) {
+					a->lose_mouse_ack = false;
+					a->uplink_frames++;
+					deliver_to_hub(a, lout.tx_pipe, lout.tx,
+						       lout.tx_len);
+					remappr_link_note_tx_fail(&a->link,
+								  lout.tx_channel);
+				} else if (a->drop_uplink) {
 					a->drop_uplink = false;
 				} else {
 					a->uplink_frames++;
@@ -1028,6 +1049,81 @@ ZTEST(radio_link, test_mouse_accumulation)
 	zassert_equal(a.last_mouse.dy, -5);
 	zassert_equal(a.last_mouse.wheel, 1);
 	zassert_equal(a.last_mouse.hwheel, -1);
+	air_teardown(&a);
+}
+
+/* A mouse frame lost on air is re-sent and its motion arrives exactly once,
+ * and input queued meanwhile still gets through behind it (the hub would
+ * reject it if the counter order broke: capture_hub asserts no error). */
+ZTEST(radio_link, test_mouse_resent_after_lost_frame)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	a.ack_uplink = true;
+	a.drop_mouse = 1U;
+
+	const struct remappr_radio_mouse m = {.dx = 7, .dy = -2};
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+
+	nkro[1] = 0x04;
+	zassert_equal(remappr_link_input_mouse(&a.link, &m), REMAPPR_RP_OK);
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 3);
+
+	zassert_equal(a.drop_mouse, 0U, "the first mouse frame was lost");
+	zassert_equal(a.mouse_reports, 1U, "the re-send arrived once");
+	zassert_equal(a.mouse_dx_sum, 7);
+	zassert_equal(a.last_mouse.dy, -2);
+	zassert_mem_equal(a.last_kbd, nkro, sizeof(nkro), "kbd state behind it");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	air_teardown(&a);
+}
+
+/* Only the ACK was lost: the dongle has the frame, so the re-send must not
+ * add the motion again. */
+ZTEST(radio_link, test_mouse_lost_ack_not_doubled)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	a.ack_uplink = true;
+	a.lose_mouse_ack = true;
+
+	const struct remappr_radio_mouse m = {.dx = 7};
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &m), REMAPPR_RP_OK);
+	air_run(&a, 3);
+
+	zassert_false(a.lose_mouse_ack, "the first ACK was lost");
+	zassert_equal(a.mouse_reports, 1U, "the duplicate was dropped");
+	zassert_equal(a.mouse_dx_sum, 7);
+	air_teardown(&a);
+}
+
+/* Every try lost: the frame is given up after REMAPPR_LINK_MOUSE_RETRY_MAX
+ * re-sends, and the next motion still flows. */
+ZTEST(radio_link, test_mouse_resend_gives_up)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	a.ack_uplink = true;
+	a.drop_mouse = 1U + REMAPPR_LINK_MOUSE_RETRY_MAX + 1U; /* one spare */
+
+	const struct remappr_radio_mouse lost = {.dx = 7};
+	const struct remappr_radio_mouse next = {.dx = 5};
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &lost), REMAPPR_RP_OK);
+	air_run(&a, 3);
+	zassert_equal(a.drop_mouse, 1U, "1 send + the re-sends, then nothing");
+	a.drop_mouse = 0U;
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &next), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_equal(a.mouse_reports, 1U);
+	zassert_equal(a.mouse_dx_sum, 5);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
 	air_teardown(&a);
 }
 

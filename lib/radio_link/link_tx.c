@@ -136,6 +136,8 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 		link->kbd_in_flight = false;
 		link->kbd_acked = true;
 	}
+	/* Likewise a mouse frame: delivered, its kept copy is done with. */
+	link->mouse_in_flight = false;
 	/* Input is gated while a §6 relay reply is in flight, so a HW-ACKed uplink
 	 * here is the in-flight fragment reaching the dongle: retire it and promote
 	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
@@ -153,6 +155,12 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 	if (link == NULL) {
 		return;
 	}
+	/* An unACKed mouse frame owes a re-send while the session that sealed it
+	 * lives (see mouse_frame in radio_link.h). */
+	if (link->mouse_in_flight && link->state == REMAPPR_LINK_LINKED) {
+		link->mouse_resend = link->mouse_retries < REMAPPR_LINK_MOUSE_RETRY_MAX;
+	}
+	link->mouse_in_flight = false;
 	/* Only a healthy bonded link yields a meaningful channel verdict; an
 	 * off-link miss is the ordinary own-TX deaf window, not RF loss. channel 0
 	 * doubles as the "nothing pending" sentinel (the hop-map seeds never use
@@ -325,7 +333,35 @@ static bool input_due(const struct remappr_link *link, uint32_t now_us)
 {
 	return remappr_kbd_tx_due(&link->kbd_tx, now_us) || link->kbd_q_count > 0U ||
 	       link->consumer_reps > 0U || link->system_reps > 0U ||
-	       link->mouse_pending;
+	       link->mouse_pending || link->mouse_resend;
+}
+
+/* Put the kept mouse frame on the air again, unchanged: same counter, so the
+ * dongle drops it if the first copy did arrive. */
+static int tx_mouse_resend(struct remappr_link *link, uint32_t now_us,
+			   struct remappr_link_out *out)
+{
+	memcpy(out->tx, link->mouse_frame, link->mouse_frame_len);
+	out->tx_len = link->mouse_frame_len;
+	out->tx_pipe = link->bond.link.pipe;
+	out->tx_channel = rl_window_channel(link, rl_epoch_at(link, now_us));
+	link->mouse_resend = false;
+	link->mouse_retries++;
+	link->mouse_in_flight = true;
+	return REMAPPR_LINK_ACT_TX;
+}
+
+/* Keep a just-sealed mouse frame until its ACK verdict. */
+static void mouse_keep(struct remappr_link *link, const uint8_t *frame,
+		       uint8_t len)
+{
+	if (len > sizeof(link->mouse_frame)) {
+		return; /* cannot happen (fixed size); then just no re-send */
+	}
+	memcpy(link->mouse_frame, frame, len);
+	link->mouse_frame_len = len;
+	link->mouse_retries = 0U;
+	link->mouse_in_flight = true;
 }
 
 /* Build + seal + emit one input frame (priority: kbd > consumer > system >
@@ -339,6 +375,10 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	const uint8_t *p;
 	size_t plen;
 
+	/* An owed mouse re-send goes before anything new is sealed. */
+	if (link->mouse_resend) {
+		return tx_mouse_resend(link, now_us, out);
+	}
 	rl_kbd_advance(link);
 	if (remappr_kbd_tx_due(&link->kbd_tx, now_us)) {
 		report = REMAPPR_RADIO_REPORT_KBD_STATE;
@@ -390,7 +430,7 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	case REMAPPR_RADIO_REPORT_SYSTEM:
 		link->system_reps--;
 		break;
-	default: /* mouse: deltas flushed */
+	default: /* mouse: deltas move into the kept frame */
 		memset(&link->mouse_acc, 0, sizeof(link->mouse_acc));
 		link->mouse_pending = false;
 		break;
@@ -399,6 +439,9 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	out->tx_len = (uint8_t)len;
 	out->tx_pipe = link->bond.link.pipe;
 	out->tx_channel = rl_window_channel(link, rl_epoch_at(link, now_us));
+	if (report == REMAPPR_RADIO_REPORT_MOUSE) {
+		mouse_keep(link, out->tx, out->tx_len);
+	}
 	return REMAPPR_LINK_ACT_TX;
 }
 
@@ -475,6 +518,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	/* The previous pass's uplink has had its ACK verdict (or none came):
 	 * whatever this pass sends is attributed afresh. */
 	link->kbd_in_flight = false;
+	link->mouse_in_flight = false;
 
 	int acts = 0;
 

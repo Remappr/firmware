@@ -142,6 +142,10 @@ struct remappr_link_out {
  *  tap relayed by the coordinator), or keys typed while a §6 relay reply holds
  *  the input path. A full queue folds the newest arrival into its last entry. */
 #define REMAPPR_LINK_KBD_QUEUE_DEPTH        8U
+/** §15 mouse delivery: re-sends of an unACKed mouse frame before its motion is
+ *  given up. Each goes out in the next mouse slot (they are dense), on top of
+ *  the PHY's own retransmits, so a frame is only lost when every try misses. */
+#define REMAPPR_LINK_MOUSE_RETRY_MAX        3U
 /** §6 relay control-grace: after a CTRL downlink is received (a relayed request
  *  the node is about to answer) the beacon-loss flap is held off for this long,
  *  so the whole request->process->stage->TX->ACK round-trip runs in one LINKED
@@ -298,6 +302,20 @@ struct remappr_link {
 	struct remappr_kbd_tx kbd_tx;
 	struct remappr_radio_mouse mouse_acc;
 	bool     mouse_pending;
+	/* §15 mouse delivery. Deltas are relative: a frame lost on air loses its
+	 * motion, and adding its deltas back would double them whenever only the
+	 * ACK was lost. So the sealed frame is kept until its ACK verdict, and an
+	 * unACKed one goes out again verbatim (same counter) as the very next
+	 * input frame; the dongle's session drops an exact repeat as a duplicate.
+	 * Nothing else is sealed while a re-send is owed, which keeps the counter
+	 * order the dongle expects. mouse_in_flight: this service pass's uplink
+	 * carried mouse_frame, so the ACK verdict that follows belongs to it. */
+	uint8_t  mouse_frame[REMAPPR_RADIO_HDR_LEN + REMAPPR_RADIO_MOUSE_PAYLOAD +
+			     REMAPPR_RADIO_MIC_INPUT];
+	uint8_t  mouse_frame_len;
+	uint8_t  mouse_retries;
+	bool     mouse_in_flight;
+	bool     mouse_resend;
 	uint16_t consumer;
 	uint8_t  consumer_reps;
 	uint8_t  system;
@@ -454,6 +472,8 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us);
  * PTX can observe an uplink loss, hence this node->dongle path. No-op unless
  * LINKED+synced (an off-link "fail" is just the normal deaf window, not RF);
  * fire-and-forget (a lost report recurs). Counterpart to remappr_link_tx_acked.
+ * If the uplink was a mouse frame, it is also owed a re-send while LINKED
+ * (see mouse_frame).
  */
 void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel);
 
@@ -514,7 +534,8 @@ int remappr_link_input_kbd(struct remappr_link *link,
 			   const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD]);
 
 /** Mouse movement/buttons: deltas accumulate (saturating) until the next
- *  owned slot flushes them; buttons/wheel ride along. */
+ *  owned slot flushes them into one frame; buttons/wheel ride along. The frame
+ *  is kept until ACKed and re-sent unchanged on a miss (see mouse_frame). */
 int remappr_link_input_mouse(struct remappr_link *link,
 			     const struct remappr_radio_mouse *m);
 

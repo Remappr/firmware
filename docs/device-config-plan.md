@@ -200,9 +200,10 @@ Each step lands as its own PR with twister plus a bench check.
   below 0xe0000.
 - A mouse switching from the keyboard slot to the mouse slot changes its radio
   timing. Ran on hardware 2026-10-13: pairing, relayed control and input all
-  work in mouse slots, but about 15% of motion samples are ACKed on air and
-  still never reach the dongle's USB report. Tracked separately; it is not
-  part of the config work.
+  work in mouse slots. Motion lost about 15% of samples on a busy bench: the
+  link cleared a frame's deltas when it was sent, so an unACKed frame lost
+  them. Fixed separately: the link keeps the sealed frame and re-sends it
+  unchanged (`mouse_frame` in `radio_link.h`).
 - An older app talking to a dongle that now has a control core: GET_LIMITS and
   device info change. That is additive: `has_active` goes from 0 to 1, and
   `max_config_bytes` from 0 to non-zero.

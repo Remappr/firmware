@@ -30,6 +30,9 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 	if (link->state == REMAPPR_LINK_LINKED) {
 		rl_ctrl_clear(link);
 		rl_kbd_collapse(link);
+		/* A kept mouse frame is sealed under the ending session too. */
+		link->mouse_resend = false;
+		link->mouse_in_flight = false;
 		if (s == REMAPPR_LINK_SEARCHING) {
 			link->stat_resync++; /* §20 observability counter */
 		}
