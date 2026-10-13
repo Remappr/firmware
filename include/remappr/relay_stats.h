@@ -32,8 +32,9 @@ enum remappr_relay_stat {
 				      * a duplicate, not counted as abuse      */
 	REMAPPR_RELAY_RX_AUTH,       /* failed its MIC: dropped                 */
 	REMAPPR_RELAY_RX_BAD,        /* malformed: dropped                      */
-	REMAPPR_RELAY_RX_ABUSE,      /* MIC failures hit the §17 limit: session
-				      * torn down and resumed                  */
+	REMAPPR_RELAY_RX_ABUSE,      /* MIC failures hit a §17 limit (10 in 10 s,
+				      * or REMAPPR_SESSION_MIC_RUN_MAX in a
+				      * row): session torn down and resumed    */
 	REMAPPR_RELAY_RX_EVT_FULL,   /* radio event queue full: a received frame
 				      * of ANY kind dropped after its HW ACK   */
 	REMAPPR_RELAY_RX_Q_FULL,     /* opened, but the request queue was full  */

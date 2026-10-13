@@ -1275,8 +1275,8 @@ ZTEST(radio_link, test_ctrl_rejected_before_link)
 
 /* Relay counters (relay_stats.h): a request the node drops is counted by why.
  * An exact duplicate is a REPLAY (not abuse); a tampered frame fails its MIC;
- * enough of those inside the §17 window trip the abuse limit, which tears the
- * session down — and with it a reply still waiting for its ACK. */
+ * enough of those in a row trip the §17 limit, which tears the session down —
+ * and with it a reply still waiting for its ACK. */
 ZTEST(radio_link, test_ctrl_relay_drop_counters)
 {
 	struct air a;
@@ -1307,16 +1307,16 @@ ZTEST(radio_link, test_ctrl_relay_drop_counters)
 	zassert_equal(remappr_link_send_ctrl(&a.link, req, sizeof(req), a.now,
 					     &lout),
 		      REMAPPR_RP_OK);
-	for (uint32_t i = 0; i < REMAPPR_SESSION_MIC_FAILS; i++) {
+	for (uint32_t i = 0; i < REMAPPR_SESSION_MIC_RUN_MAX; i++) {
 		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
 						     &hout),
 			      REMAPPR_HUB_ACT_TX);
 		hout.tx[hout.tx_len - 1U] ^= 0x40U;
 		(void)remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
 	}
-	zassert_equal(st[REMAPPR_RELAY_RX_AUTH], REMAPPR_SESSION_MIC_FAILS,
+	zassert_equal(st[REMAPPR_RELAY_RX_AUTH], REMAPPR_SESSION_MIC_RUN_MAX,
 		      "each MIC failure counted");
-	zassert_equal(a.link.stat_mic_fail, REMAPPR_SESSION_MIC_FAILS,
+	zassert_equal(a.link.stat_mic_fail, REMAPPR_SESSION_MIC_RUN_MAX,
 		      "the §20 lifetime count agrees");
 	zassert_equal(st[REMAPPR_RELAY_RX_ABUSE], 1U, "the limit tripped once");
 	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_SESSION,
@@ -1328,6 +1328,72 @@ ZTEST(radio_link, test_ctrl_relay_drop_counters)
 	(void)remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
 	zassert_equal(st[REMAPPR_RELAY_RX_NOT_LINKED], 1U, "no-session drop counted");
 	zassert_equal(st[REMAPPR_RELAY_RX_OK], 1U, "nothing more delivered");
+	air_teardown(&a);
+}
+
+/* A relay whose counter ran away must heal (the mouse relay that stayed dead
+ * after a USB push until reset). The dongle seals a relayed request when it
+ * queues it, so requests the node never hears (dropped by a full downlink
+ * queue, or given up after their retries) still use up counter values. Once
+ * the node has missed 255 or more in a row it rebuilds the wrong counter from
+ * the 8-bit seq, and every later request fails its MIC while input keeps
+ * flowing. A request a second never fills the 10 s abuse window; the run limit
+ * drops the session instead, the node resumes, and the relay works again. */
+ZTEST(radio_link, test_ctrl_relay_heals_after_counter_gap)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, pipe, 0x00, 0x00, 0x00,
+		0x04, 0x55, 0x00, 0x00,
+	};
+	const uint16_t *st = a.link.stat_relay;
+	struct remappr_hub_out hout;
+	struct remappr_link_out lout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX, "relay works");
+
+	/* 300 requests sealed for the node that it never hears. */
+	for (uint32_t i = 0; i < 300U; i++) {
+		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+						     &hout),
+			      REMAPPR_HUB_ACT_TX);
+	}
+
+	/* From here on, a request a second: none opens, until the run trips. */
+	uint32_t sent = 0;
+
+	while (remappr_link_state_get(&a.link) == REMAPPR_LINK_LINKED &&
+	       sent < 2U * REMAPPR_SESSION_MIC_RUN_MAX) {
+		air_run(&a, 1000000U / PERIOD_US);
+		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+						     &hout),
+			      REMAPPR_HUB_ACT_TX);
+
+		int r = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+		zassert_false(r > 0 && (r & REMAPPR_LINK_ACT_CTRL_RX) != 0,
+			      "a request opened across the gap");
+		sent++;
+	}
+	zassert_equal(sent, REMAPPR_SESSION_MIC_RUN_MAX, "tripped after %u", sent);
+	zassert_equal(st[REMAPPR_RELAY_RX_AUTH], REMAPPR_SESSION_MIC_RUN_MAX);
+	zassert_equal(st[REMAPPR_RELAY_RX_ABUSE], 1U, "the run limit dropped it");
+
+	/* The node resumes; the dongle seals the next request under the new
+	 * session, and it opens. */
+	run_until_linked(&a, SCAN_PERIODS);
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX, "relay works again");
+	zassert_equal(st[REMAPPR_RELAY_RX_OK], 2U);
 	air_teardown(&a);
 }
 
