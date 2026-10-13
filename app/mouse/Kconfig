@@ -17,4 +17,14 @@ config REMAPPR_MOUSE_RELEASE_WAIT_MS
 	  release is a button stuck down on the host. 0 restores drop-on-full.
 	  Never waits when the event is reported from an ISR.
 
+config REMAPPR_MOUSE_CONTROL_POLL_MS
+	int "Control-plane poll period while idle (ms)"
+	default 10
+	range 1 100
+	help
+	  With the device-config service (REMAPPR_DEVICE_CONFIG) the report loop
+	  wakes at least this often to serve the control plane (USB control
+	  interface, dongle relay) between input events. Input itself is never
+	  delayed by it.
+
 source "Kconfig.zephyr"

@@ -69,17 +69,12 @@ static uint16_t kb_ptr_held_ticks;
 static uint16_t kb_ptr_accel_mult(void)
 {
 	const struct remappr_mouse_config *mc = kb_mouse_config();
-	uint16_t mult = 100U;
 
-	if (mc == NULL || mc->accel == NULL) {
-		return mult;
+	if (mc == NULL) {
+		return 100U;
 	}
-	for (uint8_t i = 0; i < mc->accel_point_count; i++) {
-		if (kb_ptr_held_ticks >= mc->accel[i].speed_in) {
-			mult = mc->accel[i].mult_x100;
-		}
-	}
-	return mult;
+	return remappr_mouse_accel_mult(mc->accel, mc->accel_point_count,
+					kb_ptr_held_ticks);
 }
 
 /* Owned by the run-loop thread: kb_pointer_action runs from the engine / §F

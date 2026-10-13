@@ -374,6 +374,30 @@ static inline void bb_mouse(struct bb *b, uint16_t cpi,
 	bb_table_end(b);
 }
 
+/* TBL_MOUSE version 2: the v1 fields plus the tail (scroll divisor, reserved,
+ * 8-entry button map). @p flags are REMAPPR_MOUSE_FLAG_*. */
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_mouse_v2(struct bb *b, uint16_t cpi, uint8_t flags,
+			       const uint16_t *accel, uint8_t accel_point_count,
+			       uint8_t scroll_divisor, const uint8_t map[8])
+{
+	bb_table_begin(b, REMAPPR_TBL_MOUSE, 2);
+	bb_put16(b, cpi);
+	bb_put16(b, 0); /* auto_layer_timeout_ms */
+	bb_put8(b, accel_point_count);
+	bb_put8(b, flags);
+	for (uint8_t i = 0; i < accel_point_count; i++) {
+		bb_put16(b, accel[i * 2U]);
+		bb_put16(b, accel[i * 2U + 1U]);
+	}
+	bb_put8(b, scroll_divisor);
+	bb_put8(b, 0); /* reserved */
+	for (uint8_t i = 0; i < 8U; i++) {
+		bb_put8(b, map[i]);
+	}
+	bb_table_end(b);
+}
+
 /* One TBL_CLUSTER node entry for bb_cluster (§5.2 mode-A). uid points at the
  * first uid_len bytes; the 16-byte wire field is zero-padded. */
 struct bb_cluster_node {

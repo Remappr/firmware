@@ -416,9 +416,12 @@ the personality map.
 |--------|---------------------|------------------------------------|
 | 0x01   | GET_MOTION_CONFIG   | no arg → `u8 version(=1) \| u8 rsvd \| u16 dpi_min \| u16 dpi_max \| u16 dpi_step \| u16 dpi \| u8 accel_profile \| u8 scroll_mode` (LE, 12 B). Plaintext-open read |
 | 0x02   | SET_DPI             | arg: u16 dpi LE (sealed, mutating); ERR_ARG outside min..max |
-| 0x03   | SET_ACCEL_PROFILE   | arg: u8 profile (sealed, mutating) |
-| 0x04   | SET_SCROLL_MODE     | arg: u8 mode (sealed, mutating)   |
+| 0x03   | SET_ACCEL_PROFILE   | arg: u8 profile (sealed, mutating): 0 flat, 1 the config's acceleration curve |
+| 0x04   | SET_SCROLL_MODE     | arg: u8 mode (sealed, mutating): 0 normal, 1 inverted wheel |
 | 0x05-0x7F | reserved         |                                    |
+
+On the mouse image these are live tweaks: one stands until a different config
+becomes active, and survives a reboot (device-config plan, step 3).
 
 ### 5.5 JOYSTICK namespace (0x03) — reserved (§29, ACT_GAMEPAD)
 `GET_AXIS_STATE`, `SET_AXIS_MAP`, `SET_DEADZONE`, `CALIBRATE`. **PROVISIONAL** until

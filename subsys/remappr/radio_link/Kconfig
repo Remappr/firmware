@@ -30,6 +30,23 @@ config REMAPPR_RADIO_LINK_SVC
 
 if REMAPPR_RADIO_LINK_SVC
 
+choice REMAPPR_RADIO_DEVICE_TYPE
+	prompt "What this node pairs with the dongle as"
+	default REMAPPR_RADIO_DEVICE_KEYBOARD
+	help
+	  The device type sent in the pairing request. The dongle lists the node
+	  by it, and the link core picks the TDMA slot from it (keyboard or
+	  mouse slots). A mouse image picks MOUSE; everything else stays a
+	  keyboard.
+
+config REMAPPR_RADIO_DEVICE_KEYBOARD
+	bool "Keyboard"
+
+config REMAPPR_RADIO_DEVICE_MOUSE
+	bool "Mouse"
+
+endchoice
+
 config REMAPPR_RADIO_AUTOPAIR
 	bool "Arm pairing automatically while unbonded"
 	default y

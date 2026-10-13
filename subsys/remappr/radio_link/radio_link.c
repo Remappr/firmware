@@ -496,7 +496,9 @@ int remappr_radio_init(void)
 	}
 
 	struct remappr_link_config cfg = {
-		.device_type = REMAPPR_RADIO_DEV_KEYBOARD,
+		.device_type = IS_ENABLED(CONFIG_REMAPPR_RADIO_DEVICE_MOUSE)
+				       ? REMAPPR_RADIO_DEV_MOUSE
+				       : REMAPPR_RADIO_DEV_KEYBOARD,
 		/* §5 role seed reported to the dongle in the v3 PAIR_REQ: a fresh node
 		 * is its own STANDALONE_MAIN (+ USB_OUTPUT), matching role_mgr's
 		 * REMAPPR_ROLE_NODE seed — so the dongle sees this node as the master

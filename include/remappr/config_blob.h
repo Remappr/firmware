@@ -32,6 +32,7 @@
 #include <remappr/role.h>
 #include <remappr/action.h>
 #include <remappr/radio_settings.h>
+#include <remappr/mouse.h> /* accel point, motion flags, button-map size */
 
 #ifdef __cplusplus
 extern "C" {
@@ -343,27 +344,37 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
  *   u16 cpi                    ; sensor resolution (counts/inch); 0 = keep default
  *   u16 auto_layer_timeout_ms  ; pointer-activity auto-layer hold; 0 = disabled
  *   u8  accel_point_count      ; acceleration-curve points (may be 0)
- *   u8  flags                  ; reserved (0)
+ *   u8  flags                  ; v1: reserved (read as 0)
+ *                              ; v2: REMAPPR_MOUSE_FLAG_* (invert X/Y/wheel/
+ *                              ;     hwheel, swap X/Y); unknown bits ignored
  *   repeat accel_point_count:
- *     u16 speed_in             ; input speed threshold (counts/tick)
+ *     u16 speed_in             ; input speed threshold (counts per sample)
  *     u16 mult_x100            ; output multiplier ×100 (100 = 1.0×)
+ *   v2 only, after the points (REMAPPR_MOUSE_TBL_V2_TAIL_LEN bytes):
+ *     u8  scroll_divisor       ; wheel counts per reported step, 0..16 (0 = 1)
+ *     u8  reserved             ; 0
+ *     u8  button_map[8]        ; physical button i reports as button_map[i]
+ *                              ; (0..7), or 0xFF to drop it
+ *
+ * Table version 2 carries the tail; a compiler writes version 1 when no v2
+ * field differs from the identity, so a config stays readable by firmware that
+ * only knows version 1 (it refuses a version-2 table and keeps its defaults).
  */
-#define REMAPPR_MOUSE_TBL_HDR_LEN 6U
-
-/** One point on the pointer acceleration curve (input speed -> output gain). */
-struct remappr_mouse_accel_point {
-	uint16_t speed_in;   /* input speed threshold (counts/tick)         */
-	uint16_t mult_x100;  /* output multiplier x100 (100 = 1.0x)         */
-};
+#define REMAPPR_MOUSE_TBL_HDR_LEN     6U
+#define REMAPPR_MOUSE_TBL_V2_TAIL_LEN 10U
 
 /** Decoded TBL_MOUSE pointer settings. @ref accel points into a caller-provided
- *  pool and is NULL when @ref accel_point_count is 0. */
+ *  pool and is NULL when @ref accel_point_count is 0. A version-1 table (or an
+ *  absent one) decodes the v2 fields to the identity: flags 0, divisor 0,
+ *  button_map[i] = i. */
 struct remappr_mouse_config {
 	uint16_t cpi;                   /* sensor resolution; 0 = keep default    */
 	uint16_t auto_layer_timeout_ms; /* auto-layer-on-motion hold; 0 = off     */
-	uint8_t  flags;                 /* reserved (0)                           */
+	uint8_t  flags;                 /* REMAPPR_MOUSE_FLAG_* (v2)              */
 	uint8_t  accel_point_count;
 	struct remappr_mouse_accel_point *accel;
+	uint8_t  scroll_divisor;        /* 0/1 = 1:1 (v2)                         */
+	uint8_t  button_map[REMAPPR_MOUSE_BUTTONS]; /* (v2)                       */
 };
 
 /**

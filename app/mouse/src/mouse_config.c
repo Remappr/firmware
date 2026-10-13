@@ -1,0 +1,347 @@
+/*
+ * Remappr mouse — settings from a pushed config (TBL_MOUSE, TBL_RADIO) and the
+ * MOUSE verbs (device-config plan, step 3).
+ *
+ * The motion settings in force are the config's values with the live overrides
+ * on top. A live verb (SET_DPI, SET_ACCEL_PROFILE, SET_SCROLL_MODE) is a quick
+ * tweak: it is remembered together with the config_version it was made under,
+ * survives a reboot, and is dropped when a different config becomes active.
+ *
+ * The sensor's own resolution and the DPI range come from the board's
+ * `remappr,mouse` node; without one the mouse does not scale and refuses
+ * SET_DPI. Without CONFIG_REMAPPR_DEVICE_CONFIG the mouse runs on defaults.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/devicetree.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+
+#include <remappr/config_blob.h>
+#include <remappr/control.h> /* REMAPPR_MOUSE_ACCEL_* / _SCROLL_* ids */
+#include <remappr/mouse.h>
+
+#include "mouse_config.h"
+
+LOG_MODULE_REGISTER(remappr_mouse_cfg, LOG_LEVEL_INF);
+
+#define SENSOR_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(remappr_mouse)
+#if DT_NODE_EXISTS(SENSOR_NODE)
+#define NATIVE_CPI DT_PROP(SENSOR_NODE, native_cpi)
+#define CPI_MIN    DT_PROP(SENSOR_NODE, cpi_min)
+#define CPI_MAX    DT_PROP(SENSOR_NODE, cpi_max)
+#define CPI_STEP   DT_PROP(SENSOR_NODE, cpi_step)
+#else
+#define NATIVE_CPI 0
+#define CPI_MIN    0
+#define CPI_MAX    0
+#define CPI_STEP   0
+#endif
+
+#define ACCEL_POINTS_MAX 8U
+
+/* Live overrides, persisted as one record. `set` says which fields hold. */
+#define LIVE_DPI    BIT(0)
+#define LIVE_ACCEL  BIT(1)
+#define LIVE_SCROLL BIT(2)
+
+struct live_overrides {
+	uint32_t config_version; /* the config they were made under (0 = none) */
+	uint16_t dpi;
+	uint8_t  accel_profile;  /* REMAPPR_MOUSE_ACCEL_* */
+	uint8_t  scroll_mode;    /* REMAPPR_MOUSE_SCROLL_* */
+	uint8_t  set;
+	uint8_t  reserved[3];
+};
+
+static struct remappr_mouse_config cfg;
+static struct live_overrides live;
+static struct remappr_mouse_motion motion;
+static uint32_t generation;
+
+const struct remappr_mouse_motion *mouse_config_motion(void)
+{
+	return &motion;
+}
+
+uint32_t mouse_config_generation(void)
+{
+	return generation;
+}
+
+/* What no config means: no scaling request, flat, 1:1, buttons unchanged. */
+static void cfg_identity(struct remappr_mouse_config *c)
+{
+	memset(c, 0, sizeof(*c));
+	for (uint8_t i = 0; i < REMAPPR_MOUSE_BUTTONS; i++) {
+		c->button_map[i] = i;
+	}
+}
+
+/* The config's values, then the live overrides on top. */
+static void rebuild(void)
+{
+	bool curve_on = !(live.set & LIVE_ACCEL) ||
+			live.accel_profile == REMAPPR_MOUSE_ACCEL_CURVE;
+
+	remappr_mouse_motion_defaults(&motion);
+	motion.native_cpi = NATIVE_CPI;
+	motion.cpi = (live.set & LIVE_DPI) ? live.dpi : cfg.cpi;
+	motion.flags = cfg.flags;
+	motion.scroll_divisor = cfg.scroll_divisor;
+	motion.accel = curve_on ? cfg.accel : NULL;
+	motion.accel_point_count = curve_on ? cfg.accel_point_count : 0U;
+	memcpy(motion.button_map, cfg.button_map, sizeof(motion.button_map));
+	if (live.set & LIVE_SCROLL) {
+		motion.flags &= (uint8_t)~REMAPPR_MOUSE_FLAG_INVERT_WHEEL;
+		if (live.scroll_mode == REMAPPR_MOUSE_SCROLL_INVERTED) {
+			motion.flags |= REMAPPR_MOUSE_FLAG_INVERT_WHEEL;
+		}
+	}
+	generation++;
+}
+
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+
+/* Backing for the active config's curve (cfg.accel points here). */
+static struct remappr_mouse_accel_point curve[ACCEL_POINTS_MAX];
+static uint32_t cfg_version; /* the active config's, 0 = none */
+
+/* The DPI a config or SET_DPI may select: 0 (the sensor's own), or inside the
+ * board's range. */
+static bool cpi_ok(uint16_t cpi)
+{
+	return cpi == 0U || (NATIVE_CPI != 0 && cpi >= CPI_MIN && cpi <= CPI_MAX);
+}
+
+#if defined(CONFIG_SETTINGS)
+#include <zephyr/settings/settings.h>
+
+#define LIVE_KEY "remappr/mouse/live"
+
+static int live_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			void *cb_arg, void *param)
+{
+	ARG_UNUSED(param);
+
+	if (strcmp(key, "live") != 0 || len != sizeof(live)) {
+		return 0;
+	}
+	if (read_cb(cb_arg, &live, sizeof(live)) != (ssize_t)sizeof(live)) {
+		memset(&live, 0, sizeof(live));
+	}
+	return 0;
+}
+
+static void live_load(void)
+{
+	int err = settings_subsys_init();
+
+	if (err == 0) {
+		err = settings_load_subtree_direct("remappr/mouse", live_load_cb, NULL);
+	}
+	if (err) {
+		LOG_WRN("Live settings not loaded (%d)", err);
+	}
+}
+
+static void live_store(void)
+{
+	int err = (live.set != 0U)
+			  ? settings_save_one(LIVE_KEY, &live, sizeof(live))
+			  : settings_delete(LIVE_KEY);
+
+	if (err) {
+		LOG_WRN("Live settings not saved (%d)", err);
+	}
+}
+#else
+static void live_load(void)
+{
+}
+
+static void live_store(void)
+{
+}
+#endif /* CONFIG_SETTINGS */
+
+#include <app_version.h>
+
+#include <remappr/byte_order.h>
+#include <remappr/device_config.h>
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#include <remappr/radio.h>
+#endif
+
+static int decode(const uint8_t *blob, size_t len, struct remappr_mouse_config *out,
+		  struct remappr_mouse_accel_point *pts)
+{
+	int rc = remappr_config_decode_mouse(blob, len, pts, ACCEL_POINTS_MAX, out);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	return cpi_ok(out->cpi) ? REMAPPR_CONFIG_OK : REMAPPR_CONFIG_ERR_BOUNDS;
+}
+
+static int radio_decode(const uint8_t *blob, size_t len,
+			struct remappr_radio_settings *rs)
+{
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	return remappr_config_decode_radio(blob, len, rs);
+#else
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	ARG_UNUSED(rs);
+	return REMAPPR_CONFIG_OK; /* no radio: the table is not ours to read */
+#endif
+}
+
+static int check(const uint8_t *blob, size_t len)
+{
+	struct remappr_mouse_accel_point pts[ACCEL_POINTS_MAX];
+	struct remappr_mouse_config c;
+	struct remappr_radio_settings rs;
+	int rc = decode(blob, len, &c, pts);
+
+	return (rc != REMAPPR_CONFIG_OK) ? rc : radio_decode(blob, len, &rs);
+}
+
+static int apply(const uint8_t *blob, size_t len)
+{
+	struct remappr_radio_settings rs = {0};
+	struct remappr_mouse_config c;
+
+	cfg_identity(&c);
+	if (blob != NULL) {
+		int rc = decode(blob, len, &c, curve);
+
+		rc = (rc != REMAPPR_CONFIG_OK) ? rc : radio_decode(blob, len, &rs);
+		if (rc != REMAPPR_CONFIG_OK) {
+			return rc;
+		}
+	}
+	cfg = c;
+	cfg_version = (blob != NULL) ? rd_u32(&blob[8]) : 0U;
+	/* Live tweaks belong to the config they were made under. */
+	if (live.set != 0U && live.config_version != cfg_version) {
+		memset(&live, 0, sizeof(live));
+		live_store();
+	}
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	(void)remappr_radio_apply_settings(&rs);
+#endif
+	rebuild();
+	LOG_INF("Motion: %u cpi (sensor %u), flags 0x%02x, %u curve points, "
+		"wheel /%u", motion.cpi, NATIVE_CPI, motion.flags,
+		motion.accel_point_count, MAX(motion.scroll_divisor, 1U));
+	return 0;
+}
+
+/* ---- MOUSE verbs (RUCP §5.4) ---------------------------------------------- */
+
+static int get_motion_config(void *user, struct remappr_control_motion_config *out)
+{
+	ARG_UNUSED(user);
+	out->dpi_min = CPI_MIN;
+	out->dpi_max = CPI_MAX;
+	out->dpi_step = CPI_STEP;
+	out->dpi = (motion.cpi != 0U) ? motion.cpi : NATIVE_CPI;
+	out->accel_profile = (live.set & LIVE_ACCEL) ? live.accel_profile
+						     : REMAPPR_MOUSE_ACCEL_CURVE;
+	out->scroll_mode = (motion.flags & REMAPPR_MOUSE_FLAG_INVERT_WHEEL)
+				   ? REMAPPR_MOUSE_SCROLL_INVERTED
+				   : REMAPPR_MOUSE_SCROLL_NORMAL;
+	return 0;
+}
+
+/* Record one live override under the active config and apply it. */
+static void live_set(uint8_t bit)
+{
+	live.set |= bit;
+	live.config_version = cfg_version;
+	live_store();
+	rebuild();
+}
+
+static int set_dpi(void *user, uint16_t dpi)
+{
+	ARG_UNUSED(user);
+	if (dpi == 0U || !cpi_ok(dpi)) {
+		return -EINVAL;
+	}
+	live.dpi = dpi;
+	live_set(LIVE_DPI);
+	LOG_INF("Live DPI %u", dpi);
+	return 0;
+}
+
+static int set_accel_profile(void *user, uint8_t profile)
+{
+	ARG_UNUSED(user);
+	if (profile > REMAPPR_MOUSE_ACCEL_CURVE) {
+		return -EINVAL;
+	}
+	live.accel_profile = profile;
+	live_set(LIVE_ACCEL);
+	return 0;
+}
+
+static int set_scroll_mode(void *user, uint8_t mode)
+{
+	ARG_UNUSED(user);
+	if (mode > REMAPPR_MOUSE_SCROLL_INVERTED) {
+		return -EINVAL;
+	}
+	live.scroll_mode = mode;
+	live_set(LIVE_SCROLL);
+	return 0;
+}
+
+static const struct remappr_control_mouse_ops mouse_ops = {
+	.get_motion_config = get_motion_config,
+	.set_dpi = set_dpi,
+	.set_accel_profile = set_accel_profile,
+	.set_scroll_mode = set_scroll_mode,
+};
+
+int mouse_config_init(void)
+{
+	static const struct remappr_device_config_desc desc = {
+		.info = {
+			.schema_version = REMAPPR_BLOB_READER_VERSION,
+			.fw_major = APP_VERSION_MAJOR,
+			.fw_minor = APP_VERSION_MINOR,
+			.fw_patch = APP_PATCHLEVEL,
+			.role = REMAPPR_ROLE_NODE,
+			.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
+		},
+		.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
+		.check = check,
+		.apply = apply,
+	};
+
+	/* The overrides must be in place before the stored config is applied, so
+	 * apply() can tell whether they still belong to it. */
+	live_load();
+	int rc = remappr_device_config_init(&desc);
+
+	remappr_control_set_mouse_ops(remappr_device_config_control(), &mouse_ops,
+				      NULL);
+	return rc;
+}
+
+#else /* !CONFIG_REMAPPR_DEVICE_CONFIG */
+
+int mouse_config_init(void)
+{
+	cfg_identity(&cfg);
+	rebuild();
+	return 0;
+}
+
+#endif /* CONFIG_REMAPPR_DEVICE_CONFIG */
