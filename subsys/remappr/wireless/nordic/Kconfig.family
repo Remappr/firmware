@@ -26,4 +26,12 @@ if REMAPPR_WIRELESS_FAMILY_NORDIC
 config ESB_MAX_PAYLOAD_LENGTH
 	default 82
 
+# A whole-page flash erase stalls the CPU, radio ISRs included, for up to ~85 ms
+# per page on nRF52 — long enough to time out an in-flight uplink and drop the
+# link (a config push relayed over the radio erases the store slot, so its reply
+# was lost). Erase in short slices so the radio thread runs between them. No
+# effect on parts without NVMC partial erase (nRF54L RRAM).
+config SOC_FLASH_NRF_PARTIAL_ERASE
+	default y
+
 endif # REMAPPR_WIRELESS_FAMILY_NORDIC
