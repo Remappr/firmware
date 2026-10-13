@@ -19,6 +19,9 @@
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h>
 #endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#include <remappr/radio.h>
+#endif
 
 LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
 
@@ -63,6 +66,23 @@ static int diag_fill(void *user, struct remappr_diagnostics *out)
 	out->personality = desc->info.personality;
 	out->config_present = remappr_config_store_has_active(&store);
 	out->config_valid = config_applied;
+	return 0;
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* GET_ERROR_COUNTERS source (§20), for an image that is a radio node (the
+ * mouse): the link's error counters plus what became of each relayed control
+ * frame. A backend that cannot read them leaves its part flagged invalid. */
+static int err_counters_fill(void *user,
+			     struct remappr_control_err_counters *out)
+{
+	ARG_UNUSED(user);
+
+	out->radio_valid = remappr_radio_error_counters(&out->mic_fail,
+							&out->tx_chan_fail,
+							&out->link_resync) == 0;
+	out->relay_valid = remappr_radio_relay_stats(out->relay) == 0;
 	return 0;
 }
 #endif
@@ -121,6 +141,9 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, diag_fill, NULL);
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	remappr_control_set_err_counters_source(&control, err_counters_fill, NULL);
 #endif
 
 	if (rc == REMAPPR_STORE_ERR_NO_ACTIVE) {

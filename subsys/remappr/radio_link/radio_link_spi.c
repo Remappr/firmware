@@ -893,6 +893,14 @@ int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
 	return err;
 }
 
+int remappr_radio_relay_stats(uint16_t out[REMAPPR_RELAY_STAT_COUNT])
+{
+	/* Split tier: the radio link, and so the relay leg, runs on the
+	 * coprocessor, and no SPI verb carries these counters yet. */
+	ARG_UNUSED(out);
+	return -ENOTSUP;
+}
+
 /* ---- radio settings (device-config plan, step 2) ------------------------------ */
 
 /* Send the current radio settings when the negotiated peer takes them. */

@@ -14,7 +14,10 @@ through that transform (`lib/mouse`) before they are reported. The app reaches
 it over the vendor-HID control interface on USB, or through the dongle relay;
 the MOUSE verbs (`GET_MOTION_CONFIG`, `SET_DPI`, `SET_ACCEL_PROFILE`,
 `SET_SCROLL_MODE`) are live tweaks that stand until a different config becomes
-active. A config for another device is refused. It enumerates as "Remappr
+active. A config for another device is refused. `GET_DIAGNOSTICS` and
+`GET_ERROR_COUNTERS` (`control_cli.py err-counters`) report its state; the
+error counters include what became of each request the dongle relayed to it
+and of each reply, so a relay that stops answering can be read over USB. It enumerates as "Remappr
 Mouse" (1209:0003) and pairs with the dongle as a mouse.
 
 ## Hardware
