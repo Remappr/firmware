@@ -588,6 +588,52 @@ ZTEST(control, test_error_counters_verb)
 	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "source failure");
 }
 
+ZTEST(control, test_error_counters_relay_tail)
+{
+	setup_all();
+
+	ec_snapshot = (struct remappr_control_err_counters){
+		.radio_valid = true,
+		.mic_fail = 3,
+		.relay_valid = true,
+	};
+	for (size_t i = 0; i < REMAPPR_RELAY_STAT_COUNT; i++) {
+		ec_snapshot.relay[i] = (uint16_t)(0x0100U + i);
+	}
+	ec_ret = 0;
+	remappr_control_set_err_counters_source(&ctrl, ec_source, NULL);
+
+	/* Room for it: the tail follows the v1 body, one u16 LE per outcome in
+	 * enum order, flagged; the version stays 1. */
+	uint8_t resp[64];
+	size_t n = req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, resp,
+		       sizeof(resp));
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
+			      REMAPPR_CONTROL_ERR_COUNTERS_LEN +
+			      REMAPPR_CONTROL_ERR_RELAY_TAIL_LEN);
+	zassert_equal(d[0], 1, "version unchanged");
+	zassert_equal(d[1], REMAPPR_CONTROL_ERR_F_RADIO_VALID |
+				    REMAPPR_CONTROL_ERR_F_RELAY_VALID);
+	zassert_equal(d[2], 3, "v1 body intact");
+	for (size_t i = 0; i < REMAPPR_RELAY_STAT_COUNT; i++) {
+		const uint8_t *t = &d[REMAPPR_CONTROL_ERR_COUNTERS_LEN + 2U * i];
+
+		zassert_equal(t[0] | (t[1] << 8), 0x0100U + i, "relay[%u]", i);
+	}
+
+	/* No room (a sealed single-frame reply): body only, flag clear. */
+	uint8_t small[REMAPPR_CONTROL_RESP_HDR_LEN + REMAPPR_CONTROL_ERR_COUNTERS_LEN];
+
+	n = req(REMAPPR_CMD_GET_ERROR_COUNTERS, NULL, 0, small, sizeof(small));
+	zassert_equal(small[2], REMAPPR_CTRL_OK);
+	zassert_equal(n, sizeof(small), "tail left out");
+	zassert_equal(small[REMAPPR_CONTROL_RESP_HDR_LEN + 1],
+		      REMAPPR_CONTROL_ERR_F_RADIO_VALID, "relay flag clear");
+}
+
 /* ---- GET_CAPABILITIES (§18, M12.4) -------------------------------------- */
 
 static uint32_t resp_u32(const uint8_t *resp)

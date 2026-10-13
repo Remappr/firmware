@@ -62,20 +62,15 @@ static void ctrl_promote_next(struct remappr_link *link)
 	link->ctrl_q_count--;
 }
 
-int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
-			   size_t len, uint32_t now_us,
-			   struct remappr_link_out *out)
+static int ctrl_stage(struct remappr_link *link, const uint8_t *frame,
+		      size_t len)
 {
-	if (link == NULL || frame == NULL || out == NULL) {
-		return REMAPPR_RP_EINVAL;
-	}
 	if (link->state != REMAPPR_LINK_LINKED || !link->session.established) {
 		return REMAPPR_RP_EINVAL; /* nothing to seal toward */
 	}
 	if (len == 0U || len > REMAPPR_RADIO_CTRL_MAX) {
 		return REMAPPR_RP_ETOOLONG; /* §6.2 CTRL payload cap */
 	}
-	(void)now_us; /* send time is stamped at TX in remappr_link_service */
 
 	/* Head free: seal this fragment straight into ctrl_pend (a single-frame
 	 * reply, or the FIRST frame of a §9.2 chain). Otherwise a chain is already
@@ -111,6 +106,25 @@ int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 		link->ctrl_q[tail].len = (uint8_t)blen;
 		link->ctrl_q_count++;
 	}
+	return REMAPPR_RP_OK;
+}
+
+int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
+			   size_t len, uint32_t now_us,
+			   struct remappr_link_out *out)
+{
+	if (link == NULL || frame == NULL || out == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	/* Send time is stamped at TX in remappr_link_service. */
+	int err = ctrl_stage(link, frame, len);
+
+	if (err < 0) {
+		link->stat_relay[REMAPPR_RELAY_TX_STAGE_FAIL]++;
+		return err;
+	}
+	link->stat_relay[REMAPPR_RELAY_TX_STAGED]++;
 	/* Extend the control-grace window across the reply's TX/retry lifetime too, so
 	 * a supervision trip is held off from request-RX right through to the ACK. */
 	link->last_ctrl_us = now_us;
@@ -149,6 +163,7 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	 * frame per owner slot. An empty tail leaves the head cleared and un-gates
 	 * input, so the ACK of the LAST fragment ends the burst. */
 	if (link->ctrl_pend_len > 0U && link->ctrl_pend_sent) {
+		link->stat_relay[REMAPPR_RELAY_TX_ACKED]++;
 		link->ctrl_pend_len = 0U;
 		link->ctrl_pend_retries = 0U;
 		ctrl_promote_next(link);
@@ -636,11 +651,13 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		if (link->ctrl_pend_retries < REMAPPR_LINK_CTRL_RETRY_MAX) {
 			link->ctrl_pend_retries++;
 			link->ctrl_pend_sent = false; /* re-send next owner slot */
+			link->stat_relay[REMAPPR_RELAY_TX_RETRY]++;
 		} else {
 			/* Give up: a lost fragment breaks the whole reply, so drop
 			 * the ctrl_q tail too rather than TX orphaned FRAG_MORE
 			 * frames the host can't reassemble. The host's relay
 			 * round-trip times out and re-issues the read; input un-gated. */
+			link->stat_relay[REMAPPR_RELAY_TX_GAVE_UP]++;
 			rl_ctrl_clear(link);
 		}
 	}

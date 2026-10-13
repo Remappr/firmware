@@ -87,6 +87,12 @@ static atomic_t self_short_id;
 /* Optional push forwarder for inbound control frames (remappr_radio_set_ctrl_rx_cb);
  * NULL = the polled ctrl_rx_q. Set from another thread, read on the service one. */
 static atomic_ptr_t ctrl_rx_cb;
+/* The relay counters (relay_stats.h) for the drops in this file: a received
+ * frame lost to a full evt_q (IRQ side), a request lost to a full ctrl_rx_q,
+ * a reply lost to a full evt_q (caller's thread). The core counts the rest. */
+static atomic_t stat_rx_evt_full;
+static atomic_t stat_rx_q_full;
+static atomic_t stat_tx_q_full;
 
 /* Radio settings (TBL_RADIO). remappr_radio_apply_settings() stores them from
  * any thread and raises settings_dirty; the service thread applies the latest
@@ -111,6 +117,7 @@ static void backend_rx(const uint8_t *data, uint8_t len)
 	memcpy(e.u.data, data, len);
 
 	if (k_msgq_put(&evt_q, &e, K_NO_WAIT) != 0) {
+		atomic_inc(&stat_rx_evt_full);
 		LOG_WRN("Event queue full, frame dropped");
 	}
 }
@@ -255,6 +262,7 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		} else if (out->ctrl_len <= sizeof(f.data)) {
 			memcpy(f.data, out->ctrl, out->ctrl_len);
 			if (k_msgq_put(&ctrl_rx_q, &f, K_NO_WAIT) != 0) {
+				atomic_inc(&stat_rx_q_full);
 				LOG_WRN("Control RX queue full, frame dropped");
 			}
 		}
@@ -602,6 +610,19 @@ int remappr_radio_error_counters(uint32_t *mic_fail, uint16_t *tx_chan_fail,
 	return 0;
 }
 
+int remappr_radio_relay_stats(uint16_t out[REMAPPR_RELAY_STAT_COUNT])
+{
+	if (out == NULL) {
+		return -EINVAL;
+	}
+	/* Racy-but-benign, as above: each counter is one aligned load. */
+	memcpy(out, link.stat_relay, sizeof(link.stat_relay));
+	out[REMAPPR_RELAY_RX_EVT_FULL] = (uint16_t)atomic_get(&stat_rx_evt_full);
+	out[REMAPPR_RELAY_RX_Q_FULL] = (uint16_t)atomic_get(&stat_rx_q_full);
+	out[REMAPPR_RELAY_TX_Q_FULL] = (uint16_t)atomic_get(&stat_tx_q_full);
+	return 0;
+}
+
 static int queue_evt(const struct evt *e)
 {
 	return (k_msgq_put(&evt_q, e, K_NO_WAIT) == 0) ? 0 : -ENOMEM;
@@ -735,5 +756,11 @@ int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
 		return -EINVAL;
 	}
 	memcpy(e.u.data, frame, len);
-	return queue_evt(&e);
+
+	int err = queue_evt(&e);
+
+	if (err) {
+		atomic_inc(&stat_tx_q_full);
+	}
+	return err;
 }
