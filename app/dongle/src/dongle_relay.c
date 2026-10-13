@@ -30,6 +30,9 @@
 #include <remappr/control.h>      /* RUCP UCH/status constants for the relay (§6/§10) */
 #include <remappr/control_frag.h> /* §9.2 FRAG: split an oversized reply into frames */
 #include <remappr/control_usb.h>  /* host control transport */
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+#include <remappr/bootloader.h>   /* ENTER_BOOTLOADER */
+#endif
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
 #include <remappr/config_blob.h>   /* REMAPPR_BLOB_READER_VERSION */
 #include <remappr/device_config.h> /* the dongle's own config store (TBL_DONGLE) */
@@ -48,6 +51,16 @@ LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
 					   * = query. Reply: u8 current state.   */
 #define DONGLE_VERB_GET_LINK_STATS   0x08 /* no arg — §16 hop map + PER window  */
 #define DONGLE_VERB_GET_PIPE_TABLE   0x09 /* no arg — raw pipe table (§5.9)     */
+#define DONGLE_VERB_ENTER_BOOTLOADER 0x0A /* arg "DFU!" — reboot into the board's
+					   * bootloader for an update            */
+
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+/* ENTER_BOOTLOADER's confirmation argument: the dongle stops relaying until it
+ * is reflashed or replugged, so a stray frame must not trigger it. */
+static const uint8_t enter_bootloader_arg[] = {'D', 'F', 'U', '!'};
+/* Time for the reply to leave over USB before the reboot. */
+#define ENTER_BOOTLOADER_DELAY_MS 200U
+#endif
 
 /* Inner response area in one 64-byte host report: [0xE2][UCH:8][resp hdr:6][data]. */
 #define HOST_DATA_CAP                                                          \
@@ -123,6 +136,9 @@ static void self_state(struct remappr_dongle_self *self)
 	self->has_active = remappr_device_config_active(&self->config_version);
 	self->max_config_bytes = cap > 0xFFFFU ? 0xFFFFU : (uint16_t)cap;
 #endif
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+	self->can_enter_bootloader = remappr_bootloader_available();
+#endif
 }
 
 /* Hand a COMMON verb other than discovery (the config verbs: WRITE / VALIDATE /
@@ -187,7 +203,7 @@ static void serve_common_discovery(const uint8_t *req, int n,
 		dn = remappr_dongle_self_device_info(&self, data, sizeof(data));
 		break;
 	case REMAPPR_CMD_GET_PERSONALITY_MAP:
-		dn = remappr_dongle_self_personality(data, sizeof(data));
+		dn = remappr_dongle_self_personality(&self, data, sizeof(data));
 		break;
 	case REMAPPR_CMD_GET_LIMITS:
 		/* Advertise the real inbound-queue depth (control_inq.h is sized
@@ -207,6 +223,34 @@ static void serve_common_discovery(const uint8_t *req, int n,
 	}
 	host_send_reply(d->ns, d->request_id, 0, cmd, seq, REMAPPR_CTRL_OK,
 			data, (uint16_t)dn);
+}
+
+/* ENTER_BOOTLOADER: reboot into the board's bootloader so the host can load
+ * new firmware (control_cli.py update-dongle). Same local-USB possession gate as
+ * the other DONGLE mutations (§7.2); the "DFU!" argument guards against a stray
+ * frame, since the dongle relays nothing until it is reflashed or replugged.
+ * The reply goes out first; the reboot follows ENTER_BOOTLOADER_DELAY_MS later.
+ * @return the reply status. */
+static uint8_t enter_bootloader(const uint8_t *arg, uint16_t arg_len)
+{
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+	if (!remappr_bootloader_available()) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len != sizeof(enter_bootloader_arg) ||
+	    memcmp(arg, enter_bootloader_arg, arg_len) != 0) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	if (remappr_bootloader_enter(ENTER_BOOTLOADER_DELAY_MS) != 0) {
+		return REMAPPR_CTRL_ERR_STATE;
+	}
+	LOG_INF("Entering the bootloader on host request");
+	return REMAPPR_CTRL_OK;
+#else
+	ARG_UNUSED(arg);
+	ARG_UNUSED(arg_len);
+	return REMAPPR_CTRL_ERR_CMD; /* this board declares no bootloader entry */
+#endif
 }
 
 /* Serve a DONGLE-namespace verb locally (target_node == 0, §5.9). The inner
@@ -361,6 +405,10 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 				REMAPPR_CTRL_OK, &cleared, 1);
 		return;
 	}
+	case DONGLE_VERB_ENTER_BOOTLOADER:
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				enter_bootloader(arg, arg_len), NULL, 0);
+		return;
 	case DONGLE_VERB_SET_NKRO: {
 		/* Route relayed keystrokes out the NKRO interface (1) or the boot
 		 * 6KRO interface (0, the BIOS-safe default). No arg = query only.
