@@ -284,6 +284,15 @@ enum remappr_session_role {
 #define REMAPPR_SESSION_MIC_FAILS    10U
 /** … within this window drops the link. */
 #define REMAPPR_SESSION_MIC_WINDOW_MS 10000U
+/** This many MIC failures in a row on one class, with no frame of that class
+ *  opening in between, also drops the link — however slowly they come. A peer
+ *  whose counter got >= 255 frames ahead of ours (frames it sealed that we never
+ *  heard) fails every frame from then on; a sparse sender, such as a relay
+ *  request every few seconds, never fills the window above. Each frame counts
+ *  once (a retransmitted copy of a failed frame does not). Above 4 so the
+ *  frames still queued for us under the session a resume just replaced (the
+ *  dongle's downlink queue holds 4) cannot trip it on their own. */
+#define REMAPPR_SESSION_MIC_RUN_MAX   6U
 
 struct remappr_session_dir_state {
 	uint64_t tx_counter;       /**< next counter to use (40-bit space) */
@@ -300,15 +309,19 @@ struct remappr_session_dir_state {
 struct remappr_session {
 	struct remappr_session_dir_state dir[2]; /**< by class */
 	psa_key_id_t key[2];       /**< by enum remappr_session_class */
-	/* Abuse rate limiting (§17): failures in the CURRENT window only — it
-	 * restarts every REMAPPR_SESSION_MIC_WINDOW_MS and on every reset, so it
-	 * is NOT a lifetime statistic. */
-	uint32_t mic_fail_count;
 	uint32_t mic_window_start_ms;
 	/* Resume handshake scratch. The dongle keeps both salts of the exchange
 	 * that made the live session, so a retransmitted REQ gets the same RSP. */
 	uint8_t  salt_dev[REMAPPR_PAIR_SALT_LEN];
 	uint8_t  salt_dgl[REMAPPR_PAIR_SALT_LEN];
+	/* Abuse rate limiting (§17): failures in the CURRENT window only — it
+	 * restarts every REMAPPR_SESSION_MIC_WINDOW_MS and on every reset, so it
+	 * is NOT a lifetime statistic. Saturates. */
+	uint8_t  mic_fail_count;
+	/* By class: MIC failures in a row (REMAPPR_SESSION_MIC_RUN_MAX), and the
+	 * seq of the last one, so its retransmitted copy is not counted again. */
+	uint8_t  mic_run[2];
+	uint8_t  mic_run_seq[2];
 	uint8_t  role;             /**< enum remappr_session_role */
 	bool     established;
 	bool     rx_any[2];        /**< by class: dir[].rx_last is valid */

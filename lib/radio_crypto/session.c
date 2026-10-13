@@ -131,6 +131,7 @@ int remappr_session_dev_complete(struct remappr_session *s,
 	s->awaiting_rsp = false;
 	memset(s->dir, 0, sizeof(s->dir));
 	memset(s->rx_any, 0, sizeof(s->rx_any));
+	memset(s->mic_run, 0, sizeof(s->mic_run));
 	s->mic_fail_count = 0U;
 	s->mic_window_open = false;
 	s->established = true;
@@ -242,7 +243,8 @@ int remappr_session_seal(struct remappr_session *s,
 	return REMAPPR_RC_OK;
 }
 
-static bool mic_fail(struct remappr_session *s, uint32_t now_ms)
+/* §17 abuse limit: MIC failures within the current window. */
+static bool mic_window_trip(struct remappr_session *s, uint32_t now_ms)
 {
 	if (!s->mic_window_open ||
 	    (uint32_t)(now_ms - s->mic_window_start_ms) >
@@ -252,8 +254,35 @@ static bool mic_fail(struct remappr_session *s, uint32_t now_ms)
 		s->mic_fail_count = 1U;
 		return false;
 	}
-	s->mic_fail_count++;
+	if (s->mic_fail_count < UINT8_MAX) {
+		s->mic_fail_count++;
+	}
 	return s->mic_fail_count >= REMAPPR_SESSION_MIC_FAILS;
+}
+
+/* MIC failures in a row on one class (REMAPPR_SESSION_MIC_RUN_MAX). */
+static bool mic_run_trip(struct remappr_session *s,
+			 enum remappr_session_class cls, uint8_t seq)
+{
+	if (s->mic_run[cls] != 0U && s->mic_run_seq[cls] == seq) {
+		return false; /* a retransmitted copy of the frame that just failed */
+	}
+	s->mic_run_seq[cls] = seq;
+	if (s->mic_run[cls] < UINT8_MAX) {
+		s->mic_run[cls]++;
+	}
+	return s->mic_run[cls] >= REMAPPR_SESSION_MIC_RUN_MAX;
+}
+
+/* A frame failed its MIC: true when the link should be dropped. Both limits
+ * are updated every time. */
+static bool mic_fail(struct remappr_session *s, enum remappr_session_class cls,
+		     uint8_t seq, uint32_t now_ms)
+{
+	bool window = mic_window_trip(s, now_ms);
+	bool run = mic_run_trip(s, cls, seq);
+
+	return window || run;
 }
 
 int remappr_session_open(struct remappr_session *s,
@@ -318,8 +347,10 @@ int remappr_session_open(struct remappr_session *s,
 					 &pkt[view->payload_off], ct_len, buf,
 					 sizeof(buf), &out_len) !=
 	    REMAPPR_CRYPTO_OK) {
+		bool drop = mic_fail(s, cls, seq, now_ms);
+
 		if (drop_link != NULL) {
-			*drop_link = mic_fail(s, now_ms);
+			*drop_link = drop;
 		}
 		return REMAPPR_RC_EAUTH;
 	}
@@ -330,6 +361,7 @@ int remappr_session_open(struct remappr_session *s,
 	memcpy(&pkt[view->payload_off], buf, out_len);
 	d->rx_last = candidate;
 	s->rx_any[cls] = true;
+	s->mic_run[cls] = 0U;
 	return REMAPPR_RC_OK;
 }
 
