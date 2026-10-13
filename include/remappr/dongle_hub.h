@@ -135,8 +135,9 @@ struct remappr_hub_pipe {
 	uint8_t  node_role;
 	bool     session_up;
 	bool     kbd_any;
-	/* Beacon ACK bookkeeping: traffic seen since the last beacon. */
-	bool     acked;
+	/* Beacon ACK bookkeeping: beacons left that carry this pipe's ACK bit
+	 * (REMAPPR_RADIO_ACK_HOLD_PERIODS after the session accepted a frame). */
+	uint8_t  ack_hold;
 	/* §6.4 relay control-session ownership (per (origin_transport, target_node);
 	 * target_node maps 1:1 to a pipe). The host-via-dongle control owner of this
 	 * node — REMAPPR_ORIGIN_NONE when unclaimed. A relay-local lease, never on the
@@ -265,8 +266,9 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 
 /**
  * Build this period's sync beacon into @p buf: current hop map + map_gen,
- * the ACK bitmap accumulated since the previous beacon (cleared by this
- * call), the pairing-window flag and @p epoch_us.
+ * the ACK bitmap (pipes whose session accepted a frame within the last
+ * REMAPPR_RADIO_ACK_HOLD_PERIODS beacons; this call counts one down), the
+ * pairing-window flag and @p epoch_us.
  * @return beacon length (>0) or negative err.
  */
 int remappr_hub_beacon(struct remappr_hub *hub, uint32_t epoch_us,

@@ -329,9 +329,68 @@ ZTEST(radio_session, test_unestablished_and_bad_args)
 /* Footprint guard: the session is replicated per bonded dongle pipe, so its
  * field order is packed (u64 counters first, byte flags last) — 64 B on ARM
  * EABI and on native_sim alike. A reorder that reintroduces padding fails here. */
+/* The device re-sends its REQ when the RSP is late or lost. A retransmit of
+ * the REQ that made the live session gets the same RSP and keeps the keys, so a
+ * device already on the first RSP still talks to us; a new REQ re-keys. */
+ZTEST(radio_session, test_retransmitted_req_keeps_keys)
+{
+	struct remappr_session dev, dgl;
+	uint8_t req[REMAPPR_SESSION_REQ_LEN];
+	uint8_t rsp1[REMAPPR_SESSION_RSP_LEN];
+	uint8_t rsp2[REMAPPR_SESSION_RSP_LEN];
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_radio_view v, rv;
+	bool drop;
+
+	memset(&dev, 0, sizeof(dev));
+	memset(&dgl, 0, sizeof(dgl));
+	zassert_equal(remappr_session_dev_start(&dev, req, sizeof(req)),
+		      REMAPPR_SESSION_REQ_LEN);
+	zassert_equal(remappr_session_dgl_handle_req(&dgl, test_ltk, req,
+						     sizeof(req), rsp1,
+						     sizeof(rsp1)),
+		      REMAPPR_SESSION_RSP_LEN);
+	zassert_equal(remappr_session_dev_complete(&dev, test_ltk, rsp1,
+						   sizeof(rsp1)),
+		      REMAPPR_RC_OK);
+
+	/* A frame already went through, then the retransmitted REQ lands. */
+	int len = sealed_kbd(&dev, 0x11, pkt, sizeof(pkt), &v);
+
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_INPUT, pkt,
+					   (size_t)len, &rv, 0U, &drop),
+		      REMAPPR_RC_OK);
+	zassert_equal(remappr_session_dgl_handle_req(&dgl, test_ltk, req,
+						     sizeof(req), rsp2,
+						     sizeof(rsp2)),
+		      REMAPPR_SESSION_RSP_LEN);
+	zassert_mem_equal(rsp2, rsp1, sizeof(rsp1), "same RSP for the same REQ");
+
+	/* Same keys and counters: the device's next frame still opens. */
+	len = sealed_kbd(&dev, 0x22, pkt, sizeof(pkt), &v);
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_INPUT, pkt,
+					   (size_t)len, &rv, 0U, &drop),
+		      REMAPPR_RC_OK);
+
+	/* A new resume (fresh device salt) still replaces the session. */
+	zassert_equal(remappr_session_dev_start(&dev, req, sizeof(req)),
+		      REMAPPR_SESSION_REQ_LEN);
+	zassert_equal(remappr_session_dgl_handle_req(&dgl, test_ltk, req,
+						     sizeof(req), rsp2,
+						     sizeof(rsp2)),
+		      REMAPPR_SESSION_RSP_LEN);
+	zassert_true(memcmp(rsp2, rsp1, sizeof(rsp1)) != 0, "new REQ re-keys");
+
+	remappr_session_reset(&dev);
+	remappr_session_reset(&dgl);
+}
+
 ZTEST(radio_session, test_session_struct_is_packed)
 {
-	zassert_true(sizeof(struct remappr_session) <= 64U,
+	/* 72: + the dongle's salt_dgl, kept to answer a retransmitted REQ. */
+	zassert_true(sizeof(struct remappr_session) <= 72U,
 		     "struct remappr_session grew to %u B",
 		     (unsigned int)sizeof(struct remappr_session));
 }
