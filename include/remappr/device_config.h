@@ -72,12 +72,26 @@ struct remappr_device_config_desc {
 int remappr_device_config_init(const struct remappr_device_config_desc *desc);
 
 /**
- * Dispatch one universal (0xE2) control frame addressed to this device
- * (target_node 0) and write the self-framed reply to @p resp.
- * @return reply length, 0 for no reply.
+ * Dispatch one control frame that reached this device directly (USB, or the
+ * dongle's own target 0): a universal (0xE2) frame, or a legacy flat frame.
+ * Writes the reply to @p resp. @return reply length, 0 for no reply.
  */
 size_t remappr_device_config_dispatch(const uint8_t *req, size_t len,
 				      uint8_t *resp, size_t resp_cap);
+
+/**
+ * Dispatch one universal (0xE2) frame that arrived over the dongle relay (RUCP
+ * §6): its target_node is this device's short-id, authenticated by the radio
+ * session. Call it ONLY for frames off the relay leg. @return reply length.
+ */
+size_t remappr_device_config_dispatch_relayed(const uint8_t *req, size_t len,
+					      uint8_t *resp, size_t resp_cap);
+
+/**
+ * The control core, so the image can register its optional verb handlers
+ * (mouse ops, unpair, diagnostics, ...). NULL before remappr_device_config_init().
+ */
+struct remappr_control *remappr_device_config_control(void);
 
 /** True when a stored config is active; its config_version goes to
  *  @p version_out (may be NULL). */
