@@ -57,8 +57,10 @@ bool remappr_personality_can_emit(enum remappr_personality pers,
 		       kind == REMAPPR_ACT_LIGHTING ||
 		       kind == REMAPPR_ACT_POINTER;
 	case REMAPPR_PERSONALITY_MOUSE_NODE:
+		/* DEVICE: the DPI stage and sniper buttons (input-layout plan §3). */
 		return kind == REMAPPR_ACT_POINTER ||
-		       kind == REMAPPR_ACT_OUTPUT;
+		       kind == REMAPPR_ACT_OUTPUT ||
+		       kind == REMAPPR_ACT_DEVICE;
 	default:
 		/* UNKNOWN / unsupported personality: only the no-op above. */
 		return false;
@@ -151,6 +153,28 @@ static int resolve_lighting(const struct remappr_action *act,
 	return REMAPPR_ACTION_OK;
 }
 
+/* DEVICE (input-layout plan §3): a known code; DPI_SET and SNIPER need their
+ * DPI, the stage steps take none. Routed on the device itself. */
+static int resolve_device(const struct remappr_action *act,
+			  struct remappr_output_descriptor *out)
+{
+	uint16_t code = act->code;
+	bool takes_dpi = code == REMAPPR_DEV_DPI_SET || code == REMAPPR_DEV_SNIPER;
+
+	if (code == 0U || code > REMAPPR_DEV_ACTION_LAST) {
+		return REMAPPR_ACTION_INVALID;
+	}
+	if (takes_dpi && act->arg0 == 0U) {
+		return REMAPPR_ACTION_INVALID;
+	}
+
+	out->u.device.action = (uint8_t)code;
+	out->u.device.value  = takes_dpi ? act->arg0 : 0U;
+	out->kind            = REMAPPR_ACT_DEVICE;
+	out->targets         = REMAPPR_OUT_TGT_LOCAL;
+	return REMAPPR_ACTION_OK;
+}
+
 int remappr_action_resolve(enum remappr_personality pers,
 			   const struct remappr_action *act, bool pressed,
 			   struct remappr_output_descriptor *out)
@@ -204,6 +228,8 @@ int remappr_action_resolve(enum remappr_personality pers,
 		return REMAPPR_ACTION_OK;
 	case REMAPPR_ACT_LIGHTING:
 		return resolve_lighting(act, out);
+	case REMAPPR_ACT_DEVICE:
+		return resolve_device(act, out);
 	default:
 		/* Unreachable: can_emit() already rejected reserved kinds. */
 		return REMAPPR_ACTION_UNSUPPORTED;

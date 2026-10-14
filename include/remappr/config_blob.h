@@ -350,23 +350,31 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
  *   repeat accel_point_count:
  *     u16 speed_in             ; input speed threshold (counts per sample)
  *     u16 mult_x100            ; output multiplier ×100 (100 = 1.0×)
- *   v2 only, after the points (REMAPPR_MOUSE_TBL_V2_TAIL_LEN bytes):
+ *   v2 and up, after the points (REMAPPR_MOUSE_TBL_V2_TAIL_LEN bytes):
  *     u8  scroll_divisor       ; wheel counts per reported step, 0..16 (0 = 1)
  *     u8  reserved             ; 0
  *     u8  button_map[8]        ; physical button i reports as button_map[i]
  *                              ; (0..7), or 0xFF to drop it
+ *   v3, after the v2 tail (REMAPPR_MOUSE_TBL_V3_TAIL_LEN bytes; input-layout
+ *   plan §3):
+ *     u8  dpi_stage_count      ; 0..REMAPPR_MOUSE_DPI_STAGES_MAX (0 = none)
+ *     u8  dpi_stage            ; the stage the mouse starts on (< count)
+ *     u16 dpi_stages[5]        ; non-zero for each listed stage, rest 0
  *
- * Table version 2 carries the tail; a compiler writes version 1 when no v2
- * field differs from the identity, so a config stays readable by firmware that
- * only knows version 1 (it refuses a version-2 table and keeps its defaults).
+ * Table version 2 carries the v2 tail, version 3 both tails; a compiler writes
+ * the lowest version its fields need, so a config stays readable by firmware
+ * that only knows the older one (it refuses a newer table and keeps its
+ * defaults). With stages listed the mouse starts on dpi_stages[dpi_stage]; a
+ * compiler also writes that value as cpi.
  */
 #define REMAPPR_MOUSE_TBL_HDR_LEN     6U
 #define REMAPPR_MOUSE_TBL_V2_TAIL_LEN 10U
+#define REMAPPR_MOUSE_TBL_V3_TAIL_LEN 12U
 
 /** Decoded TBL_MOUSE pointer settings. @ref accel points into a caller-provided
  *  pool and is NULL when @ref accel_point_count is 0. A version-1 table (or an
  *  absent one) decodes the v2 fields to the identity: flags 0, divisor 0,
- *  button_map[i] = i. */
+ *  button_map[i] = i; below version 3 there are no DPI stages. */
 struct remappr_mouse_config {
 	uint16_t cpi;                   /* sensor resolution; 0 = keep default    */
 	uint16_t auto_layer_timeout_ms; /* auto-layer-on-motion hold; 0 = off     */
@@ -375,6 +383,9 @@ struct remappr_mouse_config {
 	struct remappr_mouse_accel_point *accel;
 	uint8_t  scroll_divisor;        /* 0/1 = 1:1 (v2)                         */
 	uint8_t  button_map[REMAPPR_MOUSE_BUTTONS]; /* (v2)                       */
+	uint8_t  dpi_stage_count;       /* 0 = no stages (v3)                     */
+	uint8_t  dpi_stage;             /* the starting stage (v3)                */
+	uint16_t dpi_stages[REMAPPR_MOUSE_DPI_STAGES_MAX]; /* (v3)                */
 };
 
 /**

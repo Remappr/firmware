@@ -57,9 +57,11 @@ exists in-tree:
   KEYBOARD, CONSUMER, POINTER, SYSTEM, OUTPUT, LIGHTING`, with **reserved `GAMEPAD`
   (16–23) and `AUDIO` (24–31)** blocks for joystick/audio nodes. `struct
   remappr_action` is the 8-byte blob record — one wire format for every kind.
+  Kind 7 `DEVICE` (the device's own settings: DPI stages, sniper) followed
+  ([input-layout plan](input-layout-joystick-plan.md) §3).
 - **Per-personality gate** (`remappr_personality_can_emit(personality, kind)`) — a
   node advertises which kinds it can emit (today: keyboard → keyboard/consumer/
-  pointer/system/output/lighting; mouse → pointer/output).
+  pointer/system/output/lighting; mouse → pointer/output/device).
 - **Personality adapter** (`subsys/remappr/personality`) — routes resolved actions to
   the node's output sink; one per image, personality-agnostic.
 

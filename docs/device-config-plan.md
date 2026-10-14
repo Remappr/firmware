@@ -72,7 +72,7 @@ value. The JSON side already has `node.personality: "dongle"`.
 
 | Table | For | Fields |
 | --- | --- | --- |
-| `TBL_MOUSE` v2 (8) | mouse | v1 fields; the v1 reserved flags byte becomes invert X/Y/wheel/hwheel + swap X/Y; a tail after the curve: scroll divisor (0–16), reserved, button map (8 entries, 0xFF drops). A compiler writes v1 unless a v2 field is used, so a v1-only reader keeps working (built; DPI step list dropped, see below) |
+| `TBL_MOUSE` v2 (8) | mouse | v1 fields; the v1 reserved flags byte becomes invert X/Y/wheel/hwheel + swap X/Y; a tail after the curve: scroll divisor (0–16), reserved, button map (8 entries, 0xFF drops). A compiler writes v1 unless a v2 field is used, so a v1-only reader keeps working (built; DPI step list dropped, see below — it came back as v3: [input-layout plan](input-layout-joystick-plan.md) §3) |
 | `TBL_DONGLE` (25, new) | dongle | `set` bitmask, NKRO, pair window ms, pair-done replay ms, failsafe ms, roster-live ms, HID submit timeout ms (built) |
 | `TBL_RADIO` (26, new) | any node with a radio | `set` bitmask, auto-pair, input repeats (sends per change, keyboard state and media/system alike) 1–8, keepalive ms 20–1000, beacon loss ms 200–10000 (built; 8-byte form in `include/remappr/radio_settings.h`) |
 

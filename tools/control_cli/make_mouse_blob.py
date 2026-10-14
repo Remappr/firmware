@@ -2,17 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build a mouse config blob (RMBC): TBL_PERSONALITY (mouse) + TBL_MOUSE.
 
-Optional radio settings (TBL_RADIO) are added with the --radio-* options. Only
-the settings you pass are set; the rest keep the mouse's defaults. TBL_MOUSE is
-written as version 1 unless a version-2 field (flags, scroll divisor, button
-map) is given. Push the result with `control_cli.py push <blob>` over the
-mouse's own control interface, or through the dongle relay. The layout mirrors
-include/remappr/config_blob.h (TBL_MOUSE) and radio_settings.h (TBL_RADIO).
+Optional radio settings (TBL_RADIO) are added with the --radio-* options, and
+button actions (TBL_ACTION_BINDING) with --button-action. Only the settings you
+pass are set; the rest keep the mouse's defaults. TBL_MOUSE is written at the
+lowest version its fields need: 1, 2 for a v2 field (flags, scroll divisor,
+button map), 3 for DPI stages. Push the result with `control_cli.py push
+<blob>` over the mouse's own control interface, or through the dongle relay.
+The layout mirrors include/remappr/config_blob.h (TBL_MOUSE,
+TBL_ACTION_BINDING), include/remappr/action.h (DEVICE) and radio_settings.h
+(TBL_RADIO).
 
   make_mouse_blob.py m.rmbc --version 2 --cpi 1600 --invert-y --scroll-div 2
   make_mouse_blob.py m.rmbc --version 3 --button-map 1,0,2,3,4,5,6,7
   make_mouse_blob.py m.rmbc --version 4 --accel 0:100,8:150,16:200
   make_mouse_blob.py m.rmbc --version 5 --radio-keepalive-ms 60
+  make_mouse_blob.py m.rmbc --version 6 --dpi-stages 400,800,1600 --dpi-stage 1 \
+      --button-action 3:cycle --button-action 4:sniper=400
 """
 
 from __future__ import annotations
@@ -23,7 +28,14 @@ from make_cluster_blob import TBL_PERSONALITY, BlobBuilder
 from make_radio_blob import radio_table
 
 TBL_MOUSE = 8
+TBL_ACTION_BINDING = 17
 PERSONALITY_MOUSE = 2
+BUTTONS = 8
+DPI_STAGES_MAX = 5
+
+# Action kind DEVICE and its codes (include/remappr/action.h).
+ACT_DEVICE = 7
+DEVICE_ACTIONS = {"cycle": 1, "up": 2, "down": 3, "set": 4, "sniper": 5}
 
 FLAG_INVERT_X = 1 << 0
 FLAG_INVERT_Y = 1 << 1
@@ -50,6 +62,26 @@ def parse_map(text: str | None) -> list | None:
     return out
 
 
+def parse_stages(text: str | None) -> list:
+    """'400,800,1600' (1..5 DPI values) -> [int, ...]"""
+    if not text:
+        return []
+    out = [int(v) for v in text.split(",")]
+    if not 1 <= len(out) <= DPI_STAGES_MAX or 0 in out:
+        raise SystemExit(f"--dpi-stages needs 1..{DPI_STAGES_MAX} non-zero DPIs")
+    return out
+
+
+def parse_action(text: str) -> tuple:
+    """'3:cycle' / '4:sniper=400' -> (button, code, dpi)"""
+    button, _, what = text.partition(":")
+    name, _, dpi = what.partition("=")
+    if name not in DEVICE_ACTIONS or not 0 <= int(button) < BUTTONS:
+        raise SystemExit(f"--button-action {text!r}: want BUTTON:"
+                         f"{'|'.join(DEVICE_ACTIONS)}[=DPI]")
+    return int(button), DEVICE_ACTIONS[name], int(dpi or 0)
+
+
 # pattern-check: skip bench table emitter, same idiom as make_dongle_blob
 def mouse_table(b: BlobBuilder, a: argparse.Namespace) -> None:
     flags = ((FLAG_INVERT_X if a.invert_x else 0) |
@@ -59,10 +91,13 @@ def mouse_table(b: BlobBuilder, a: argparse.Namespace) -> None:
              (FLAG_SWAP_XY if a.swap_xy else 0))
     accel = parse_accel(a.accel)
     bmap = parse_map(a.button_map)
-    v2 = flags != 0 or a.scroll_div is not None or bmap is not None
+    stages = parse_stages(a.dpi_stages)
+    v3 = bool(stages)
+    v2 = v3 or flags != 0 or a.scroll_div is not None or bmap is not None
+    cpi = stages[a.dpi_stage] if stages else (a.cpi or 0)
 
-    b.table_begin(TBL_MOUSE, 2 if v2 else 1)
-    b.u16(a.cpi or 0)
+    b.table_begin(TBL_MOUSE, 3 if v3 else 2 if v2 else 1)
+    b.u16(cpi)
     b.u16(0)  # auto_layer_timeout_ms (keyboard pointer only)
     b.u8(len(accel))
     b.u8(flags if v2 else 0)
@@ -74,6 +109,30 @@ def mouse_table(b: BlobBuilder, a: argparse.Namespace) -> None:
         b.u8(0)  # reserved
         for to in bmap or range(8):
             b.u8(to)
+    if v3:
+        b.u8(len(stages))
+        b.u8(a.dpi_stage)
+        for dpi in stages + [0] * (DPI_STAGES_MAX - len(stages)):
+            b.u16(dpi)
+    b.table_end()
+
+
+def action_table(b: BlobBuilder, a: argparse.Namespace) -> None:
+    """TBL_ACTION_BINDING: one DEVICE action per button (position = HID
+    button index)."""
+    actions = [parse_action(t) for t in a.button_action or []]
+    if not actions:
+        return
+    b.table_begin(TBL_ACTION_BINDING, 1)
+    b.u16(len(actions))
+    b.u16(BUTTONS)  # num_positions
+    for button, code, dpi in actions:
+        b.u16(button)
+        b.u8(ACT_DEVICE)
+        b.u8(0)  # reserved
+        b.u16(code)
+        b.u16(dpi)
+        b.u16(0)
     b.table_end()
 
 
@@ -93,6 +152,11 @@ def main() -> None:
     ap.add_argument("--swap-xy", action="store_true")
     ap.add_argument("--scroll-div", type=int, help="wheel counts per step, 1..16")
     ap.add_argument("--button-map", help="8 entries: index 0..7 or 'off'")
+    ap.add_argument("--dpi-stages", help="1..5 DPIs the DPI buttons step through")
+    ap.add_argument("--dpi-stage", type=int, default=0,
+                    help="the stage to start on (index into --dpi-stages)")
+    ap.add_argument("--button-action", action="append",
+                    help="BUTTON:cycle|up|down|set=DPI|sniper=DPI (repeatable)")
     ap.add_argument("--radio-auto-pair", dest="auto_pair", choices=("on", "off"))
     ap.add_argument("--radio-keepalive-ms", dest="keepalive_ms", type=int)
     ap.add_argument("--radio-input-repeats", dest="input_repeats", type=int)
@@ -105,6 +169,7 @@ def main() -> None:
         b.u8(a.personality)
         b.table_end()
     mouse_table(b, a)
+    action_table(b, a)
     radio_table(b, a)
     blob = b.finalize(config_ver=a.version)
     with open(a.out, "wb") as f:

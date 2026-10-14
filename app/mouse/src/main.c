@@ -28,6 +28,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <string.h>
 
+#include <remappr/action.h>
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
 #include <remappr/report_rate.h>
@@ -71,6 +72,7 @@ static uint32_t last_sent_us;
 static bool held_back;
 static struct raw_sample raw;
 static uint32_t seen_generation;
+static uint32_t seen_applied;
 static uint8_t seen_map[REMAPPR_MOUSE_BUTTONS];
 
 /* Coalesced report sink. With the host-link arbiter compiled in, the report
@@ -141,12 +143,58 @@ static k_timeout_t loop_wait(void)
 	return K_USEC(MIN(pace_wait_us(now_us()), LOOP_WAIT_US));
 }
 
-/* A physical button edge, reported as the button the config maps it to. */
+/* ---- button actions (TBL_ACTION_BINDING; input-layout plan §3) ---- */
+
+/* A mouse button reported as a button (POINTER KEY). Other pointer ops (move,
+ * scroll) are not a mouse button's to make yet. */
+static void route_pointer(const struct remappr_output_descriptor *d)
+{
+	if (d->u.pointer.op == REMAPPR_MOUSE_KEY) {
+		remappr_mouse_button(&acc, d->u.pointer.code, d->pressed);
+	}
+}
+
+static void route_device(const struct remappr_output_descriptor *d)
+{
+	mouse_config_device_action(d->u.device.action, d->u.device.value,
+				   d->pressed);
+}
+
+typedef void (*route_fn)(const struct remappr_output_descriptor *d);
+
+/* Where a resolved action goes, by kind. NONE (a disabled button) and OUTPUT
+ * (no transport switch on the mouse yet) go nowhere. */
+static const route_fn routes[] = {
+	[REMAPPR_ACT_POINTER] = route_pointer,
+	[REMAPPR_ACT_DEVICE] = route_device,
+};
+
+/* Run @p physical's bound action. False when it has none, or one this mouse
+ * cannot do: then the button map applies. */
+static bool bound_edge(uint8_t physical, bool pressed)
+{
+	const struct remappr_action *a = mouse_config_binding(physical);
+	struct remappr_output_descriptor d;
+
+	if (a == NULL ||
+	    remappr_action_resolve(REMAPPR_PERSONALITY_MOUSE_NODE, a, pressed,
+				   &d) != REMAPPR_ACTION_OK) {
+		return false;
+	}
+	if (d.kind < ARRAY_SIZE(routes) && routes[d.kind] != NULL) {
+		routes[d.kind](&d);
+	}
+	return true;
+}
+
+/* A physical button edge: its bound action, else the button the config maps
+ * it to. */
 static void button_edge(int physical, bool pressed)
 {
-	int to = (physical < 0) ? -1
-				: remappr_mouse_map_button(mouse_config_motion(),
-							   (uint8_t)physical);
+	if (physical < 0 || bound_edge((uint8_t)physical, pressed)) {
+		return;
+	}
+	int to = remappr_mouse_map_button(mouse_config_motion(), (uint8_t)physical);
 
 	if (to >= 0) {
 		remappr_mouse_button(&acc, (uint8_t)to, pressed);
@@ -171,9 +219,10 @@ static void sample_done(void)
 	flush();
 }
 
-/* The settings changed (a COMMIT or a live verb): drop the carried remainders,
- * and release every button if the map changed, since a button held under the
- * old map would never see its release under the new one. */
+/* The settings changed (a COMMIT, a live verb or a DPI button): drop the
+ * carried remainders, and release every button if the map or the button
+ * actions may have changed, since a button held under the old ones would never
+ * see its release under the new ones. */
 static void follow_settings(void)
 {
 	const struct remappr_mouse_motion *m = mouse_config_motion();
@@ -183,10 +232,12 @@ static void follow_settings(void)
 	}
 	seen_generation = mouse_config_generation();
 	remappr_mouse_xform_reset(&xform);
-	if (memcmp(seen_map, m->button_map, sizeof(seen_map)) == 0) {
+	if (memcmp(seen_map, m->button_map, sizeof(seen_map)) == 0 &&
+	    mouse_config_applied() == seen_applied) {
 		return;
 	}
 	memcpy(seen_map, m->button_map, sizeof(seen_map));
+	seen_applied = mouse_config_applied();
 	remappr_mouse_set_buttons(&acc, 0U);
 	flush();
 }
@@ -361,6 +412,7 @@ int main(void)
 	}
 	memcpy(seen_map, mouse_config_motion()->button_map, sizeof(seen_map));
 	seen_generation = mouse_config_generation();
+	seen_applied = mouse_config_applied();
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	err = remappr_radio_init();
