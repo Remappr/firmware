@@ -19,6 +19,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [remappr_firmware_architecture_plan.md](remappr_firmware_architecture_plan.md) | **The canonical architecture plan** (§0–§44): device classes, data flow, radio, protocols, config, power, testing, the feature roadmap (§43) and the JSON↔blob contract (§44). Parts marked "As built" say where the tree differs from the plan. |
 | [universal_modular_firmware_architecture_plan.md](universal_modular_firmware_architecture_plan.md) | The "one platform, many runtime personalities" vision and its phases A–H (built; see Known gaps for the boot path). |
 | [universal-node-system-plan.md](universal-node-system-plan.md) | The node system: host-link arbiter, coordinator/follower clusters, mode A/B forwarding, failover, link profiles. Overrides the architecture plan's node-system sections. Phases N0–N6 shipped. |
+| [input-layout-joystick-plan.md](input-layout-joystick-plan.md) | **Active plan:** hardware capabilities on every image, a layout verb for every device type (INPUT namespace), mouse buttons to actions, and the joystick personality. |
 | [device-config-plan.md](device-config-plan.md) | **Active plan:** a pushed config for the mouse, the dongle and the radio coprocessor. Firmware and compiler done and proven on hardware (steps 1–3); the app pages for the dongle and the mouse remain. |
 
 ## Protocols and formats
