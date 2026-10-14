@@ -57,3 +57,15 @@ uint8_t remappr_report_rate_supported_mask(uint16_t usb_cap_hz,
 	}
 	return mask;
 }
+
+uint32_t remappr_report_rate_wait_us(uint32_t now_us, uint32_t last_us,
+				     uint16_t hz)
+{
+	if (hz == 0U) {
+		return 0U;
+	}
+	uint32_t period = 1000000U / hz;
+	uint32_t elapsed = now_us - last_us;
+
+	return elapsed >= period ? 0U : period - elapsed;
+}
