@@ -29,6 +29,7 @@
 #include <remappr/config_store.h>
 #include <remappr/profile_slots.h>
 #include <remappr/relay_stats.h>
+#include <remappr/input_layout.h>
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 #include <remappr/diagnostics.h>
 #endif
@@ -429,7 +430,10 @@ enum remappr_control_namespace {
 	REMAPPR_NS_PROFILES = 0x06,
 	REMAPPR_NS_DONGLE   = 0x07,
 	REMAPPR_NS_RADIO    = 0x08,
-	/* 0x09-0x7F reserved (append-only); 0x80-0xFF never valid */
+	/* Personality-neutral input verbs: the input layout of any device
+	 * (docs/input-layout-joystick-plan.md §2). */
+	REMAPPR_NS_INPUT    = 0x09,
+	/* 0x0A-0x7F reserved (append-only); 0x80-0xFF never valid */
 };
 
 /* Universal Control Header (§4.2): 8 bytes, little-endian. The member is named
@@ -671,6 +675,19 @@ struct remappr_control_mouse_ops {
 	int (*set_scroll_mode)(void *user, uint8_t mode);
 };
 
+/* ---- INPUT namespace (0x09, input-layout plan §2) -------------------------
+ * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
+ * REMAPPR_NS_INPUT. Wired via remappr_control_set_input_ops(); the namespace is
+ * absent from the manifest/personality map until then. */
+enum remappr_input_verb {
+	/** arg: u16 start (absent = 0). data: u8 version | u8 form | u16 total |
+	 *  u16 start | u8 count | count x 20-B entry (<remappr/input_layout.h>).
+	 *  Plaintext-open read, paged like GET_KEY_LAYOUT: the host re-issues with
+	 *  start += count until start >= total. */
+	REMAPPR_INPUT_GET_INPUT_LAYOUT = 0x01,
+	/* 0x02..0x7F reserved. */
+};
+
 /* GET_RATE_LIMITS reply (§7.4): u8 version(=1) | u8 supported_mask | u16
  * usb_cap_hz | u16 radio_cap_hz | u16 current_hz (LE). supported_mask indexes
  * remappr_report_rate_steps[]; a cap of 0 means that transport leg is absent. */
@@ -796,6 +813,14 @@ struct remappr_control {
 	 * and the namespace is absent from the manifest/personality map. */
 	const struct remappr_control_mouse_ops *mouse_ops;
 	void                                   *mouse_user;
+
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	/* Optional INPUT-namespace layout source (input-layout plan §2). NULL
+	 * until wired via remappr_control_set_input_ops(); GET_INPUT_LAYOUT then
+	 * reports ERR_CMD and the namespace is absent from the manifest. */
+	const struct remappr_input_layout_ops *input_ops;
+	void                                  *input_user;
+#endif
 
 	/* Optional COMMON report-rate ops (§7.4). NULL until wired via
 	 * remappr_control_set_rate_ops(); GET_RATE_LIMITS / SET_REPORT_RATE then
@@ -953,6 +978,17 @@ void remappr_control_set_mouse_ops(struct remappr_control *c,
 void remappr_control_set_rate_ops(struct remappr_control *c,
 				  const struct remappr_control_rate_ops *ops,
 				  void *user);
+
+/**
+ * Wire the INPUT-namespace layout source (input-layout plan §2) into the
+ * control core: GET_INPUT_LAYOUT answers from @p ops and INPUT joins the
+ * manifest and the personality map. @p ops must outlive the control core.
+ * Pass @p ops = NULL to disable again. Built only when
+ * CONFIG_REMAPPR_INPUT_LAYOUT is set.
+ */
+void remappr_control_set_input_ops(struct remappr_control *c,
+				   const struct remappr_input_layout_ops *ops,
+				   void *user);
 
 /**
  * Wire a radio-unpair hook (P1 node re-pair) into the control core, enabling the

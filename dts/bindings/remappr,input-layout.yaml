@@ -1,0 +1,83 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Where every input of a device sits, for the app to draw it
+  (GET_INPUT_LAYOUT, INPUT namespace; docs/input-layout-joystick-plan.md §2).
+  One node per image, one child per input. Constants are in
+  <dt-bindings/remappr/input_layout.h>.
+
+      #include <dt-bindings/remappr/input_layout.h>
+
+      input_layout {
+          compatible = "remappr,input-layout";
+          form = <INPUT_FORM_MOUSE>;
+
+          left {
+              class = <INPUT_CLASS_BUTTON>;
+              shape = <INPUT_SHAPE_MOUSE_LEFT>;
+              rect = <0 0 150 300>;
+              rot = <(-500)>;
+              position = <0>;
+              label = "Left";
+          };
+
+          wheel {
+              class = <INPUT_CLASS_WHEEL>;
+              rect = <165 60 70 110>;
+          };
+      };
+
+  Geometry is in 1/100 key-unit (100 = 1.0u), top-left corner; fractional
+  sizes are fine. A keyboard needs no node: its keys come from the
+  remappr,keymap placement. Its children, if any (an encoder, a knob), follow
+  the keys.
+
+compatible: "remappr,input-layout"
+
+properties:
+  form:
+    type: int
+    default: 0
+    description: |
+      The device's physical form (INPUT_FORM_*). 0 = derive it from the
+      personality.
+
+child-binding:
+  description: One input of the device.
+  properties:
+    class:
+      type: int
+      required: true
+      description: What the input is (INPUT_CLASS_*).
+
+    shape:
+      type: int
+      default: 0
+      description: Draw hint (INPUT_SHAPE_*). 0 = the class default.
+
+    rect:
+      type: array
+      required: true
+      description: x, y, w, h in 1/100 key-unit; x/y is the top-left corner.
+
+    rot:
+      type: int
+      default: 0
+      description: Rotation in 1/100 degree, clockwise (negative allowed).
+
+    pivot:
+      type: array
+      description: |
+        Rotation pivot x, y in 1/100 key-unit. Default: the centre of rect.
+
+    position:
+      type: int
+      default: 0xFFFF
+      description: |
+        Binding position of the input (a mouse button's HID index, a keymap
+        position). INPUT_POSITION_NONE (the default) = not bound by position.
+
+    label:
+      type: string
+      description: Display name for the app (served by a later verb).

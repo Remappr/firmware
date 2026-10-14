@@ -54,6 +54,9 @@
 #include <remappr/battery.h> /* GET_DIAGNOSTICS v2 battery_soc */
 #endif
 #include <remappr/keymap_parse.h> /* struct remappr_key_geom for GET_KEY_LAYOUT */
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+#include <remappr/input_layout_dt.h> /* GET_INPUT_LAYOUT (input-layout plan §2) */
+#endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
@@ -395,6 +398,38 @@ static const struct remappr_control_keymap_ops control_keymap_ops = {
 	.bounds = control_keymap_bounds,
 };
 
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+/* GET_INPUT_LAYOUT (input-layout plan §2): every keymap position as a KEY input
+ * (the same geometry GET_KEY_LAYOUT serves), then whatever the board declares
+ * in remappr,input-layout. The wire rotation is signed, so a key turned past
+ * 180° goes the other way round. */
+static int input_key_geom(void *user, uint16_t pos, struct remappr_input_def *out)
+{
+	ARG_UNUSED(user);
+
+	const struct remappr_key_geom *g = kb_key_geom(pos);
+
+	if (g == NULL) {
+		return -1;
+	}
+	out->x = g->x;
+	out->y = g->y;
+	out->w = g->w;
+	out->h = g->h;
+	out->rot = (int16_t)(g->rotation > 18000U ? (int32_t)g->rotation - 36000
+						 : (int32_t)g->rotation);
+	out->rotx = g->rotx;
+	out->roty = g->roty;
+	return 0;
+}
+
+static struct remappr_input_table kb_inputs = {
+	.form = REMAPPR_INPUT_FORM_PERSONALITY,
+	.key_count = (uint16_t)KB_NUM_POSITIONS,
+	.key_geom = input_key_geom,
+};
+#endif
+
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 /* GET_DIAGNOSTICS source (§20): gather the live values into a snapshot. Runs on
  * the dispatch thread, so it reports that thread's stack high-water. */
@@ -642,6 +677,10 @@ void control_setup(void)
 			     &engine);
 	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
 	remappr_control_set_keymap_ops(&control, &control_keymap_ops, NULL);
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+	(void)remappr_input_layout_dt(&kb_inputs); /* extra inputs, if declared */
+	remappr_control_set_input_ops(&control, &remappr_input_table_ops, &kb_inputs);
+#endif
 	remappr_control_set_unicode_ops(&control, &control_unicode_ops, &engine);
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
 	remappr_control_set_haptic_handler(&control, kb_control_haptic, NULL);

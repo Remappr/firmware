@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Input layout, hardware capabilities, mouse actions and the joystick — plan v0.1
 
-Status: **approved 2026-10-14. Step 1 (§1) in progress.** Rulings: the layout
+Status: **approved 2026-10-14. §1 and §2 built; §3 next.** Rulings: the layout
 verb lives in a new INPUT namespace (0x09); `hw_caps` gains ANALOG_AXES (bit 17)
 and HID_GAMEPAD (bit 24); DPI and sniper are a new action kind 7 `DEVICE`; on
 the mouse an action binding wins and `button_map` covers the rest; the
@@ -111,6 +111,16 @@ request through §9.2 fragmentation.
   `remappr_control_set_input_ops()`, INPUT in `uni_namespaces[]`,
   `is_namespace_served`, the manifest and both routes. Also add the missing
   `GET_KEYMAP_BOUNDS` manifest entry.
+- As built: `lib/input_layout` (pager + a table source that puts the keymap
+  positions first, then the declared inputs, ordinals counted per class),
+  `subsys/remappr/input_layout` (the devicetree table,
+  `CONFIG_REMAPPR_INPUT_LAYOUT_DT`, on by default for the keyboard and the
+  mouse), constants in `<dt-bindings/remappr/input_layout.h>`. The node takes
+  `position` directly; `input-code` is left out until something reads it
+  (live input). `input_id` is 0xFFFF past the 256th input of a class (the app
+  then uses the position). A keyboard rotation past 180° is sent negative. On
+  the mouse, the wheel's `position` is the HID button its click reports (2).
+  The nRF52840 DK mouse declares its buttons, wheel and sensor.
 
 ## §3 Mouse buttons to actions
 

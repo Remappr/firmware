@@ -278,7 +278,8 @@ transport-tag space if ever flattened).
 | 0x06 | PROFILES       | BLE/dongle multi-host roles       |
 | 0x07 | DONGLE         | ROLE_DONGLE only                  |
 | 0x08 | RADIO          | ROLE_RADIO_COPROCESSOR only       |
-| 0x09-0x7F | reserved   | future personalities (append-only)|
+| 0x09 | INPUT          | every personality (input layout, §5.12) |
+| 0x0A-0x7F | reserved   | future personalities (append-only)|
 | 0x80-0xFF | reserved   | never a valid namespace           |
 
 **Forward-compat law** (mirrors RMBC "skip unknown table", `config_blob.h:13`):
@@ -488,11 +489,31 @@ Pairing window, channel/hop control, session stats. SPI link-management verbs.
 
 | space                         | meaning                                  |
 |-------------------------------|------------------------------------------|
-| namespace 0x09-0x7F           | future personalities (append-only)       |
+| namespace 0x0A-0x7F           | future personalities (append-only)       |
 | namespace 0x80-0xFF           | never valid                              |
 | COMMON opcode 0x62/0x63       | BEGIN_V2/FINISH_V2 (cipher agility)      |
 | any-ns opcode 0x80-0xFF       | reserved (alias of transport-tag space)  |
 | transport byte0 0xE3-0xEF     | reserved transport tags                  |
+
+### 5.12 INPUT namespace (0x09)
+
+Personality-neutral input verbs ([input-layout plan](input-layout-joystick-plan.md)
+§2). Landed (control core hook: `remappr_control_set_input_ops`). Opcodes are
+namespace-scoped and served only via the 0xE2/UCH router. The namespace joins
+the manifest and the personality map once a layout source is wired; ERR_CMD
+otherwise.
+
+| opcode | verb             | arg / data |
+|--------|------------------|------------|
+| 0x01   | GET_INPUT_LAYOUT | arg: u16 start (absent = 0) → `u8 version(=1) \| u8 form \| u16 total \| u16 start \| u8 count` + count × 20-B entry `u8 class \| u8 shape \| u16 input_id \| u16 position \| u16 x, y, w, h \| i16 rot \| u16 rotx, roty` (LE; 1/100 key-unit, top-left; rot 1/100 deg clockwise). Plaintext-open read, paged like GET_KEY_LAYOUT: plaintext packs the whole buffer (§9.2 FRAG), sealed one entry per frame |
+| 0x02-0x7F | reserved      |            |
+
+`form`: 0 from the personality, 1 keyboard, 2 macropad, 3 mouse, 4 gamepad,
+5 flightstick. `class`: KEY 0, BUTTON 1, ENCODER 2, WHEEL 3, SENSOR 4, STICK 5,
+TRIGGER 6, HAT 7, AXIS 8, SLIDER 9. `input_id` = (class << 8) | ordinal within
+the class (0xFFFF past 255). `position` = binding position (a keymap position, a
+mouse button's HID index; 0xFFFF = none). A keyboard serves its keymap
+positions first, then any `remappr,input-layout` inputs.
 
 ---
 

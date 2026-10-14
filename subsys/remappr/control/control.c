@@ -142,6 +142,17 @@ void remappr_control_set_rate_ops(struct remappr_control *c,
 }
 #endif
 
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+// pattern-check: skip trivial wired-ops setter mirroring set_mouse_ops, no abstraction
+void remappr_control_set_input_ops(struct remappr_control *c,
+				   const struct remappr_input_layout_ops *ops,
+				   void *user)
+{
+	c->input_ops = ops;
+	c->input_user = user;
+}
+#endif
+
 void remappr_control_set_unpair(struct remappr_control *c,
 				remappr_control_unpair_fn fn, void *user)
 {
@@ -637,6 +648,31 @@ static uint8_t h_layer_state(struct remappr_control *c, uint8_t *data,
 	return REMAPPR_CTRL_OK;
 }
 
+/* How many reply-data bytes a paged layout read may fill. @p frag_ok picks the
+ * packing budget: on a FRAGMENTABLE transport (the plaintext universal path,
+ * incl. the dongle relay §9.2) the whole caller buffer, which the transport
+ * §9.2-splits; on the SEALED path the AEAD reply cannot span frames, so one
+ * on-air frame: the frame minus the [0xE2][0xE1] tags, the AEAD envelope
+ * (counter + tag), the sealed response UCH and the inner response header — 28 B,
+ * i.e. one 16-B key entry per round-trip. (Budgeting only the plaintext overhead
+ * let two entries through: a 73 B sealed frame that the transport then
+ * fragmented, stamping FRAG flags into the counter and ciphertext.) */
+static size_t layout_read_budget(size_t dcap, bool frag_ok)
+{
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 2U -
+			      REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD - REMAPPR_UCH_LEN -
+			      REMAPPR_CONTROL_RESP_HDR_LEN;
+#else
+	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 1U - REMAPPR_UCH_LEN -
+			      REMAPPR_CONTROL_RESP_HDR_LEN; /* no sealed path built */
+#endif
+	if (frag_ok) {
+		return dcap;
+	}
+	return dcap < frame_budget ? dcap : frame_budget;
+}
+
 /* GET_KEY_LAYOUT (§5.3): the physical layout from position `start` (arg u16 LE,
  * default 0). Data: u16 total | u16 start | u8 count | count x keymap_pos.
  *
@@ -659,24 +695,7 @@ static uint8_t h_key_layout(struct remappr_control *c, const uint8_t *arg,
 
 	uint16_t total = c->keymap_ops->count(c->keymap_user);
 	uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
-
-	/* Single-frame budget for the sealed path, where the reply cannot fragment:
-	 * the frame minus the [0xE2][0xE1] tags, the AEAD envelope (counter + tag),
-	 * the sealed response UCH and the inner response header — 28 B, i.e. one
-	 * entry per round-trip. (Budgeting only the plaintext overhead let two
-	 * entries through: a 73 B sealed frame that the transport then fragmented,
-	 * stamping FRAG flags into the counter and ciphertext.) The fragmentable path
-	 * takes the caller's whole buffer (dcap) and lets the transport §9.2-split it. */
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
-	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 2U -
-			      REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD - REMAPPR_UCH_LEN -
-			      REMAPPR_CONTROL_RESP_HDR_LEN;
-#else
-	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 1U - REMAPPR_UCH_LEN -
-			      REMAPPR_CONTROL_RESP_HDR_LEN; /* no sealed path built */
-#endif
-	size_t budget = frag_ok ? dcap
-				: (dcap < frame_budget ? dcap : frame_budget);
+	size_t budget = layout_read_budget(dcap, frag_ok);
 
 	if (budget < REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN) {
 		return REMAPPR_CTRL_ERR_ARG;
@@ -749,6 +768,33 @@ static uint8_t h_keymap_bounds(struct remappr_control *c, uint8_t *data,
 	*dlen = REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN;
 	return REMAPPR_CTRL_OK;
 }
+
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+/* GET_INPUT_LAYOUT (input-layout plan §2): every input of the device from
+ * `start` (arg u16 LE, default 0), packed by the lib pager under the same
+ * budget rule as GET_KEY_LAYOUT. ERR_ARG when not even one entry fits or the
+ * source over-reports its count. */
+static uint8_t h_input_layout(struct remappr_control *c, const uint8_t *arg,
+			      uint16_t arg_len, uint8_t *data, size_t dcap,
+			      uint16_t *dlen, bool frag_ok)
+{
+	if (c->input_ops == NULL || c->input_ops->count == NULL ||
+	    c->input_ops->get == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
+	size_t len = 0;
+
+	if (remappr_input_layout_page(c->input_ops, c->input_user, start, data,
+				      layout_read_budget(dcap, frag_ok),
+				      &len) != 0) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	*dlen = (uint16_t)len;
+	return REMAPPR_CTRL_OK;
+}
+#endif
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 /* GET_DIAGNOSTICS: ask the wired source for a snapshot and serialize it. */
@@ -1042,6 +1088,9 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 					 c->haptic != NULL ||
 					 c->display != NULL;
 	case REMAPPR_NS_PROFILES: return c->profiles != NULL;
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	case REMAPPR_NS_INPUT:    return c->input_ops != NULL;
+#endif
 	default:                  return false;
 	}
 }
@@ -1066,6 +1115,9 @@ static uint16_t ns_verb_mask(uint8_t ns)
 static const uint8_t uni_namespaces[] = {
 	REMAPPR_NS_COMMON, REMAPPR_NS_KEYBOARD, REMAPPR_NS_MOUSE,
 	REMAPPR_NS_LIGHTING, REMAPPR_NS_PROFILES,
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	REMAPPR_NS_INPUT,
+#endif
 };
 
 /* GET_PERSONALITY_MAP (§7.2): role | personality | proto_major | ns_count |
@@ -1199,6 +1251,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		if (c->keymap_ops != NULL) {
 			MV(REMAPPR_CMD_GET_KEY_LAYOUT, 0, 0);
 		}
+		if (c->keymap_ops != NULL && c->keymap_ops->bounds != NULL) {
+			MV(REMAPPR_CMD_GET_KEYMAP_BOUNDS, 0, 0);
+		}
 		if (c->unicode_ops != NULL) {
 			MV(REMAPPR_CMD_GET_UNICODE_MODE, 0, 0);
 			MV(REMAPPR_CMD_SET_UNICODE_MODE,
@@ -1251,6 +1306,12 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_SELECT_PROFILE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
 		MV(REMAPPR_CMD_CLEAR_PROFILE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
 		break;
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	case REMAPPR_NS_INPUT:
+		/* Served only while a layout source is wired. */
+		MV(REMAPPR_INPUT_GET_INPUT_LAYOUT, 0, 0);
+		break;
+#endif
 	default:
 		break;
 	}
@@ -1894,6 +1955,32 @@ static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 	return put_resp_hdr(resp, cmd, r.seq, status, dlen);
 }
 
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+/* Dispatch an INPUT-namespace verb (input-layout plan §2). Reads only, so it is
+ * reached on both universal paths; @p frag_ok as for uni_dispatch_kbd_new. */
+static size_t uni_dispatch_input(struct remappr_control *c,
+				 const uint8_t *req, size_t req_len,
+				 uint8_t *resp, size_t resp_cap, bool frag_ok)
+{
+	struct inner_req r;
+
+	if (!inner_parse(req, req_len, resp_cap, &r)) {
+		return 0;
+	}
+
+	uint8_t *data = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	size_t dcap = resp_cap - REMAPPR_CONTROL_RESP_HDR_LEN;
+	uint16_t dlen = 0;
+	uint8_t status = REMAPPR_CTRL_ERR_CMD;
+
+	if (r.cmd == REMAPPR_INPUT_GET_INPUT_LAYOUT) {
+		status = h_input_layout(c, r.arg, r.arg_len, data, dcap, &dlen,
+					frag_ok);
+	}
+	return put_resp_hdr(resp, r.cmd, r.seq, status, dlen);
+}
+#endif
+
 /* Dispatch a MOUSE-namespace verb (§5.4). MOUSE opcodes are namespace-scoped
  * (they share numbers with COMMON), so this is reached ONLY under
  * REMAPPR_NS_MOUSE from the universal router — never the legacy flat switch.
@@ -2012,6 +2099,12 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 	if (ns == REMAPPR_NS_MOUSE) {
 		return uni_dispatch_mouse(c, body, body_len, iresp, icap, false);
 	}
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	if (ns == REMAPPR_NS_INPUT) {
+		/* Plaintext: fragmentable, like GET_KEY_LAYOUT. */
+		return uni_dispatch_input(c, body, body_len, iresp, icap, true);
+	}
+#endif
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* §19 handshake over the universal/relay path (§6 handshake-over-relay):
 	 * AUTH_BEGIN/FINISH ride as a PLAINTEXT inner COMMON verb — a handshake
@@ -2076,6 +2169,12 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 	if (ns == REMAPPR_NS_MOUSE) {
 		return uni_dispatch_mouse(c, body, body_len, iresp, icap, true);
 	}
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	if (ns == REMAPPR_NS_INPUT) {
+		/* Sealed: one on-air frame per page. */
+		return uni_dispatch_input(c, body, body_len, iresp, icap, false);
+	}
+#endif
 	if (uni_legacy_pair(ns, cmd)) {
 		return remappr_control_dispatch(c, body, body_len, iresp, icap);
 	}

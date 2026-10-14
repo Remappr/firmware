@@ -45,6 +45,11 @@ config REMAPPR_REPORT_RATE
 config REMAPPR_CAPABILITIES_DT
 	default y
 
+# Serve GET_INPUT_LAYOUT (INPUT namespace) from the board's
+# remappr,input-layout node, so the app draws the mouse as built (§2).
+config REMAPPR_INPUT_LAYOUT_DT
+	default y
+
 # A radio build pairs with the dongle as a mouse (the radio service defaults to
 # keyboard). Defined before Kconfig.zephyr so this default wins.
 choice REMAPPR_RADIO_DEVICE_TYPE

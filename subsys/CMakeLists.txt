@@ -1,6 +1,7 @@
 # Remappr Zephyr services (node_bus, control, radio_link, hid, update, power, diag)
 
 add_subdirectory_ifdef(CONFIG_REMAPPR_CAPABILITIES_DT remappr/capabilities)
+add_subdirectory_ifdef(CONFIG_REMAPPR_INPUT_LAYOUT_DT remappr/input_layout)
 add_subdirectory_ifdef(CONFIG_REMAPPR_MODULE_MGR remappr/module_mgr)
 add_subdirectory_ifdef(CONFIG_REMAPPR_ROLE_MGR_SVC remappr/role_mgr)
 add_subdirectory_ifdef(CONFIG_REMAPPR_PERSONALITY_ADAPTER remappr/personality)

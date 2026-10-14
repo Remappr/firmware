@@ -7,6 +7,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <dt-bindings/remappr/input_layout.h>
+
 / {
 	/*
 	 * Mouse HID interface (architecture plan §29). 8 buttons, 16-bit X/Y
@@ -41,6 +43,56 @@
 		cpi-min = <100>;
 		cpi-max = <3200>;
 		cpi-step = <100>;
+	};
+
+	/*
+	 * Where the inputs sit, for the app to draw this mouse
+	 * (GET_INPUT_LAYOUT; input-layout plan §2). 1/100 key-unit, top-left.
+	 * position = the HID button the input reports: the wheel's click is the
+	 * middle button (2), so the DK's third button is drawn as the wheel.
+	 */
+	input_layout {
+		compatible = "remappr,input-layout";
+		form = <INPUT_FORM_MOUSE>;
+
+		left {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_MOUSE_LEFT>;
+			rect = <0 0 260 410>;
+			position = <0>;
+			label = "Left button";
+		};
+
+		right {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_MOUSE_RIGHT>;
+			rect = <275 0 260 410>;
+			position = <1>;
+			label = "Right button";
+		};
+
+		wheel {
+			class = <INPUT_CLASS_WHEEL>;
+			shape = <INPUT_SHAPE_WHEEL>;
+			rect = <230 70 75 190>;
+			position = <2>;
+			label = "Scroll wheel";
+		};
+
+		back {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_PILL>;
+			rect = <243 295 50 75>;
+			position = <3>;
+			label = "Back";
+		};
+
+		sensor {
+			class = <INPUT_CLASS_SENSOR>;
+			shape = <INPUT_SHAPE_SENSOR>;
+			rect = <198 760 140 140>;
+			label = "Sensor";
+		};
 	};
 };
 
