@@ -30,4 +30,20 @@ uint32_t mouse_config_generation(void);
  *  dongle relay on a radio build). Non-blocking. */
 void mouse_control_poll(void);
 
+#if defined(CONFIG_REMAPPR_REPORT_RATE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+struct remappr_control;
+
+/** Load the stored report rate and wire GET_RATE_LIMITS / SET_REPORT_RATE into
+ *  @p control (mouse_rate.c). */
+void mouse_rate_init(struct remappr_control *control);
+
+/** The report rate the loop paces to, Hz; 0 = unpaced (every report at once). */
+uint16_t mouse_rate_hz(void);
+#else
+static inline uint16_t mouse_rate_hz(void)
+{
+	return 0U;
+}
+#endif
+
 #endif /* REMAPPR_MOUSE_CONFIG_H_ */

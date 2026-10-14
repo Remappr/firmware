@@ -171,6 +171,7 @@ static void live_store(void)
 
 #include <app_version.h>
 
+#include <remappr/board_caps.h>
 #include <remappr/byte_order.h>
 #include <remappr/device_config.h>
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
@@ -311,7 +312,7 @@ static const struct remappr_control_mouse_ops mouse_ops = {
 
 int mouse_config_init(void)
 {
-	static const struct remappr_device_config_desc desc = {
+	static struct remappr_device_config_desc desc = {
 		.info = {
 			.schema_version = REMAPPR_BLOB_READER_VERSION,
 			.fw_major = APP_VERSION_MAJOR,
@@ -328,6 +329,8 @@ int mouse_config_init(void)
 #endif
 	};
 
+	/* The hardware this mouse reports to the host (input-layout plan §1). */
+	desc.info.hw_caps = remappr_caps_runtime();
 	/* The overrides must be in place before the stored config is applied, so
 	 * apply() can tell whether they still belong to it. */
 	live_load();
@@ -335,6 +338,9 @@ int mouse_config_init(void)
 
 	remappr_control_set_mouse_ops(remappr_device_config_control(), &mouse_ops,
 				      NULL);
+#if defined(CONFIG_REMAPPR_REPORT_RATE)
+	mouse_rate_init(remappr_device_config_control());
+#endif
 	return rc;
 }
 

@@ -55,7 +55,19 @@ lands in `lib/` with a `tests/<module>` suite first, `subsys/` glue next and
 - Meaning: `hw_caps` says what hardware is present. What can be configured is
   still the manifest.
 - Same step: the mouse wires the report-rate ops, so `GET_RATE_LIMITS` and
-  `SET_REPORT_RATE` answer on it.
+  `SET_REPORT_RATE` answer on it. USB ceiling = the pointer interface's IN
+  polling period; radio ceiling = `CONFIG_REMAPPR_MOUSE_RADIO_RATE_CAP_HZ`
+  (1 kHz: the dongle's own USB leg). With no rate set every report goes at
+  once, as before; a lower rate paces the reports (`lib/report_rate`
+  `remappr_report_rate_wait_us`) while the accumulator coalesces. The rate
+  belongs to the unit, not the config: its own settings key, so a COMMIT
+  does not reset it.
+- As built: board caps are inferred from nodes that are the fact —
+  `zephyr,hid-device` → USB_HID, `gpio-keys` → BUTTONS, `gpio-qdec` /
+  `nordic,nrf-qdec` → ENCODERS, `remappr,mouse` → POINTER, `remappr,slider`
+  → SLIDERS, `remappr,battery` → BATTERY, `remappr,haptic` → HAPTIC,
+  `analog-axis` → ANALOG_AXES; `remappr,capabilities` declares the rest
+  (`has-analog-axes`, `has-hid-gamepad` added).
 
 ## §2 INPUT namespace and `GET_INPUT_LAYOUT`
 

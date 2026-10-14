@@ -30,6 +30,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
+#include <remappr/report_rate.h>
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter (N7) */
 #endif
@@ -45,9 +46,11 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 /* With a control plane the loop wakes this often to serve it; without one it
  * sleeps until the next input event. */
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
-#define LOOP_WAIT K_MSEC(CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS)
+#define LOOP_WAIT    K_MSEC(CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS)
+#define LOOP_WAIT_US (CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS * 1000U)
 #else
-#define LOOP_WAIT K_FOREVER
+#define LOOP_WAIT    K_FOREVER
+#define LOOP_WAIT_US UINT32_MAX
 #endif
 
 /* Raw deltas of the current input report, transformed together at its sync so
@@ -61,6 +64,11 @@ struct raw_sample {
 
 static struct remappr_mouse_acc acc;
 static struct remappr_mouse_xform xform;
+/* Report pacing (mouse_rate_hz(); input-layout plan §1): when the last report
+ * went, and whether one is waiting for its slot while the accumulator keeps
+ * coalescing. Unpaced (rate 0) nothing ever waits. */
+static uint32_t last_sent_us;
+static bool held_back;
 static struct raw_sample raw;
 static uint32_t seen_generation;
 static uint8_t seen_map[REMAPPR_MOUSE_BUTTONS];
@@ -89,13 +97,48 @@ static void submit_report(const struct remappr_radio_mouse *m)
 #endif /* CONFIG_REMAPPR_HOST_LINK */
 }
 
+/* Free-running µs clock (wraps every ~71.6 min; the pacer takes modular
+ * differences). Tick resolution, not the ms uptime: 1 kHz pacing needs it. */
+static uint32_t now_us(void)
+{
+	return k_ticks_to_us_floor32(k_uptime_ticks());
+}
+
+/* µs until the next report may go at the set rate (0 = now). */
+static uint32_t pace_wait_us(uint32_t now)
+{
+#if defined(CONFIG_REMAPPR_REPORT_RATE)
+	return remappr_report_rate_wait_us(now, last_sent_us, mouse_rate_hz());
+#else
+	ARG_UNUSED(now);
+	return 0U;
+#endif
+}
+
 static void flush(void)
 {
 	struct remappr_radio_mouse report;
+	uint32_t now = now_us();
 
+	if (pace_wait_us(now) != 0U) {
+		held_back = true;
+		return;
+	}
+	held_back = false;
 	if (remappr_mouse_snapshot(&acc, &report)) {
+		last_sent_us = now;
 		submit_report(&report);
 	}
+}
+
+/* How long the loop may wait for input: until a held-back report's slot, but
+ * never past the control poll. */
+static k_timeout_t loop_wait(void)
+{
+	if (!held_back) {
+		return LOOP_WAIT;
+	}
+	return K_USEC(MIN(pace_wait_us(now_us()), LOOP_WAIT_US));
 }
 
 /* A physical button edge, reported as the button the config maps it to. */
@@ -339,7 +382,10 @@ int main(void)
 	remappr_mouse_xform_reset(&xform);
 
 	while (true) {
-		wait_event(LOOP_WAIT);
+		wait_event(loop_wait());
+		if (held_back) {
+			flush();
+		}
 		mouse_control_poll();
 		follow_settings();
 	}
