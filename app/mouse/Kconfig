@@ -45,6 +45,11 @@ config REMAPPR_REPORT_RATE
 config REMAPPR_CAPABILITIES_DT
 	default y
 
+# Button actions (DPI stages, sniper) resolve through the shared action
+# resolver (input-layout plan §3).
+config REMAPPR_ACTION
+	default y
+
 # Serve GET_INPUT_LAYOUT (INPUT namespace) from the board's
 # remappr,input-layout node, so the app draws the mouse as built (§2).
 config REMAPPR_INPUT_LAYOUT_DT

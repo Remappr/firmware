@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Input layout, hardware capabilities, mouse actions and the joystick — plan v0.1
 
-Status: **approved 2026-10-14. §1 and §2 built; §3 next.** Rulings: the layout
+Status: **approved 2026-10-14. §1, §2 and §3 built; §4 next (needs hardware).** Rulings: the layout
 verb lives in a new INPUT namespace (0x09); `hw_caps` gains ANALOG_AXES (bit 17)
 and HID_GAMEPAD (bit 24); DPI and sniper are a new action kind 7 `DEVICE`; on
 the mouse an action binding wins and `button_map` covers the rest; the
@@ -136,6 +136,16 @@ request through §9.2 fragmentation.
 - One action per button in this step. Hold actions need the shared behavior
   engine on the mouse (keymap-dsl gap #1); keyboard or media actions need a
   composite HID report on the mouse (gap #2). Both are later steps.
+- As built: the personality adapter is bound to the behavior engine, which the
+  mouse does not have, so the mouse resolves its bindings through
+  `remappr_action_resolve()` directly (app/mouse main.c) and routes POINTER
+  (button) and DEVICE; a binding it cannot emit falls back to `button_map`.
+  The DPI state is `lib/mouse` `remappr_mouse_dpi_*`: a button's choice stands
+  over the base DPI (the config's starting stage, or a live `SET_DPI`) until
+  the base changes; a held sniper stands over both; nothing a button chooses is
+  persisted. With stages listed the mouse starts on `stages[active]` (a
+  compiler also writes it as `cpi`). The mouse refuses a binding past button 8
+  or a DPI out of its range; `make_mouse_blob.py` writes both tables.
 
 ## §4 The joystick personality
 

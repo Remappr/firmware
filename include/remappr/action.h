@@ -47,8 +47,8 @@ extern "C" {
 #endif
 
 /**
- * Semantic action kind. The low values (1..6) are the shipped output classes;
- * 7..15 are RESERVED for further shipped classes, and the 16..31 blocks are
+ * Semantic action kind. The low values (1..7) are the shipped output classes;
+ * 8..15 are RESERVED for further shipped classes, and the 16..31 blocks are
  * RESERVED for gamepad (§G) and audio (§H) so a future config can declare one
  * without renumbering (mirrors the personality 3..15 reserve in role.h). This is
  * also the action_type byte of the TBL_ACTION_BINDING blob record (§F) — once
@@ -62,11 +62,28 @@ enum remappr_action_kind {
 	REMAPPR_ACT_SYSTEM   = 4, /* device system verb (enum remappr_system_action)  */
 	REMAPPR_ACT_OUTPUT   = 5, /* connectivity route (enum remappr_output_action)  */
 	REMAPPR_ACT_LIGHTING = 6, /* lighting verb (struct remappr_lighting_event)    */
-	/* 7..15 reserved (shipped-class growth); 16..23 gamepad, 24..31 audio. */
+	REMAPPR_ACT_DEVICE   = 7, /* the device's own setting (enum remappr_device_action) */
+	/* 8..15 reserved (shipped-class growth); 16..23 gamepad, 24..31 audio. */
 };
 
+/**
+ * DEVICE action codes (docs/input-layout-joystick-plan.md §3): settings of the
+ * device itself, not tied to a personality. Wire-frozen once shipped; append
+ * only. 0 is not an action.
+ */
+enum remappr_device_action {
+	REMAPPR_DEV_DPI_CYCLE = 1, /* next DPI stage, wrapping                  */
+	REMAPPR_DEV_DPI_UP    = 2, /* next DPI stage, stopping at the last       */
+	REMAPPR_DEV_DPI_DOWN  = 3, /* previous DPI stage, stopping at the first  */
+	REMAPPR_DEV_DPI_SET   = 4, /* arg0 = the DPI                             */
+	REMAPPR_DEV_SNIPER    = 5, /* arg0 = the DPI while held                  */
+};
+
+/** Highest DEVICE action code this firmware knows. */
+#define REMAPPR_DEV_ACTION_LAST REMAPPR_DEV_SNIPER
+
 /** Highest action kind this firmware knows how to realize. */
-#define REMAPPR_ACT_MAX_KNOWN            REMAPPR_ACT_LIGHTING
+#define REMAPPR_ACT_MAX_KNOWN            REMAPPR_ACT_DEVICE
 /** Reserved gamepad action-kind block (§G) — resolves UNSUPPORTED today. */
 #define REMAPPR_ACT_RESERVED_GAMEPAD_BASE 16U
 #define REMAPPR_ACT_RESERVED_GAMEPAD_LAST 23U
@@ -97,6 +114,8 @@ enum remappr_action_kind {
  *   LIGHTING : the packed lossless mirror of struct remappr_lighting_event —
  *              code = lo8 action | hi8 target; arg0 = hue; arg1 = lo8 sat | hi8 val
  *              (use remappr_action_lighting() to encode it).
+ *   DEVICE   : code = enum remappr_device_action; arg0 = the DPI for DPI_SET and
+ *              SNIPER (non-zero), 0 otherwise.
  *   reserved : opaque; the resolver returns REMAPPR_ACTION_UNSUPPORTED.
  */
 struct remappr_action {
@@ -161,6 +180,11 @@ struct remappr_output_descriptor {
 		} output;
 		/* LIGHTING: lossless mirror of the decoded lighting verb. */
 		struct remappr_lighting_event lighting;
+		/* DEVICE: a setting of the device itself (DPI stages, sniper). */
+		struct {
+			uint8_t  action; /* enum remappr_device_action      */
+			uint16_t value;  /* DPI for DPI_SET / SNIPER, else 0 */
+		} device;
 	} u;
 };
 
@@ -188,8 +212,8 @@ int remappr_action_resolve(enum remappr_personality pers,
  * Pure predicate: can @p pers emit action kind @p kind? Lets a caller reject up
  * front, and is the single source of truth the resolver uses for its UNSUPPORTED
  * decision. KEYBOARD_NODE emits keyboard/consumer/system/output/lighting AND
- * pointer (mouse-keys are common on keyboards); MOUSE_NODE emits pointer/output
- * only; UNKNOWN emits nothing but the transparent NONE. Reserved kinds are never
+ * pointer (mouse-keys are common on keyboards); MOUSE_NODE emits pointer, output
+ * and device (DPI); UNKNOWN emits nothing but the transparent NONE. Reserved kinds are never
  * emittable.
  */
 bool remappr_personality_can_emit(enum remappr_personality pers,
@@ -275,6 +299,18 @@ remappr_action_lighting(const struct remappr_lighting_event *ev)
 	a.code = (uint16_t)(ev->action | ((uint16_t)ev->target << 8));
 	a.arg0 = ev->hue;
 	a.arg1 = (uint16_t)(ev->sat | ((uint16_t)ev->val << 8));
+	return a;
+}
+
+/** Build a DEVICE action: @p action plus its DPI @p value (DPI_SET / SNIPER). */
+static inline struct remappr_action
+remappr_action_device(enum remappr_device_action action, uint16_t value)
+{
+	struct remappr_action a = {0};
+
+	a.kind = REMAPPR_ACT_DEVICE;
+	a.code = (uint16_t)action;
+	a.arg0 = value;
 	return a;
 }
 

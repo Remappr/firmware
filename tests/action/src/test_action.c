@@ -399,9 +399,11 @@ ZTEST(action, test_can_emit_table)
 	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_LIGHTING));
 	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_POINTER));
 
-	/* Mouse node: pointer + output only. */
+	/* Mouse node: pointer, output and its own device settings (DPI). */
 	zassert_true(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_POINTER));
 	zassert_true(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_OUTPUT));
+	zassert_true(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_DEVICE));
+	zassert_false(remappr_personality_can_emit(KBD, REMAPPR_ACT_DEVICE));
 	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_KEYBOARD));
 	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_CONSUMER));
 	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_LIGHTING));
@@ -450,6 +452,69 @@ ZTEST(action, test_mouse_node_rejects_keyboard_unsupported)
 	zassert_equal(out.kind, REMAPPR_ACT_NONE);
 	zassert_equal(out.targets, 0);
 	zassert_true(out.pressed);
+}
+
+/* ---- DEVICE (input-layout plan §3): DPI stages and sniper -------------- */
+
+ZTEST(action, test_device_stage_steps_resolve_local)
+{
+	struct remappr_action a = remappr_action_device(REMAPPR_DEV_DPI_CYCLE, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_DEVICE);
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_LOCAL, "never a host report");
+	zassert_equal(out.u.device.action, REMAPPR_DEV_DPI_CYCLE);
+	zassert_equal(out.u.device.value, 0);
+	zassert_true(out.pressed);
+
+	/* A stray arg on a step is dropped, not carried. */
+	a = remappr_action_device(REMAPPR_DEV_DPI_DOWN, 1234);
+	zassert_equal(remappr_action_resolve(MOUSE, &a, false, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.device.value, 0);
+	zassert_false(out.pressed);
+}
+
+ZTEST(action, test_device_dpi_carries_its_value)
+{
+	struct remappr_action a = remappr_action_device(REMAPPR_DEV_SNIPER, 400);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_OK);
+	zassert_equal(out.u.device.action, REMAPPR_DEV_SNIPER);
+	zassert_equal(out.u.device.value, 400);
+
+	a = remappr_action_device(REMAPPR_DEV_DPI_SET, 0);
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_INVALID, "DPI_SET needs its DPI");
+	a = remappr_action_device(REMAPPR_DEV_SNIPER, 0);
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_INVALID, "SNIPER needs its DPI");
+}
+
+ZTEST(action, test_device_unknown_code_invalid)
+{
+	struct remappr_action a = remappr_action_device(0, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+	a.code = REMAPPR_DEV_ACTION_LAST + 1U;
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+ZTEST(action, test_device_unsupported_on_keyboard)
+{
+	struct remappr_action a = remappr_action_device(REMAPPR_DEV_DPI_UP, 0);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_UNSUPPORTED);
+	zassert_equal(out.kind, REMAPPR_ACT_NONE);
 }
 
 /* ---- reserved gamepad/audio kinds: primed but UNSUPPORTED today --------- */
