@@ -119,6 +119,11 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_ACTION action)
 # transport retune wires remappr_control_set_rate_ops() separately.
 add_subdirectory_ifdef(CONFIG_REMAPPR_REPORT_RATE report_rate)
 
+# Input layout: the GET_INPUT_LAYOUT pager (INPUT namespace) + a table source
+# merging keymap positions with the board's declared inputs (pure C,
+# native_sim-tested) — input-layout plan §2.
+add_subdirectory_ifdef(CONFIG_REMAPPR_INPUT_LAYOUT input_layout)
+
 # OTA device-side model: BOOTLOADER_COMMAND codec + update-status state machine
 # (pure C, native_sim-tested) — §22.
 add_subdirectory_ifdef(CONFIG_REMAPPR_OTA ota)

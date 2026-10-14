@@ -43,4 +43,9 @@ config REMAPPR_KB_CFG_CELLS
 config REMAPPR_CAPABILITIES_DT
 	default y
 
+# Serve GET_INPUT_LAYOUT (INPUT namespace): the keymap positions as keys, then
+# any inputs a board declares in remappr,input-layout (input-layout plan §2).
+config REMAPPR_INPUT_LAYOUT_DT
+	default y
+
 source "Kconfig.zephyr"

@@ -1895,6 +1895,180 @@ ZTEST(control, test_set_report_rate_glue_error_is_state)
 	zassert_equal(rate_apply_calls, 1);
 }
 
+/* ---- INPUT namespace: GET_INPUT_LAYOUT (input-layout plan §2) ---------- */
+
+/* Walk the GET_MANIFEST NS_DESC TLVs: true iff namespace @p ns is described
+ * and lists @p verb. */
+static bool manifest_has(const uint8_t *d, size_t len, uint8_t ns, uint8_t verb)
+{
+	size_t o = 0;
+
+	while (o + 4U <= len) {
+		uint16_t type = rd16(&d[o]);
+		uint16_t vlen = rd16(&d[o + 2]);
+		const uint8_t *v = &d[o + 4];
+
+		o += 4U + vlen;
+		if (type != 1U || v[0] != ns) {
+			continue;
+		}
+		for (uint16_t i = 0; i < rd16(&v[2]); i++) {
+			if (v[4 + i * 4] == verb) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static size_t manifest(uint8_t *resp, size_t cap)
+{
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x30, REMAPPR_CMD_GET_MANIFEST, NULL,
+			   0, resp, cap);
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK, "manifest ok");
+	return n - URESP_DATA;
+}
+
+static const struct remappr_input_def test_inputs[] = {
+	{ .cls = REMAPPR_INPUT_CLASS_BUTTON, .shape = REMAPPR_INPUT_SHAPE_MOUSE_LEFT,
+	  .position = 0, .w = 150, .h = 300, .rotx = 75, .roty = 150 },
+	{ .cls = REMAPPR_INPUT_CLASS_BUTTON, .shape = REMAPPR_INPUT_SHAPE_MOUSE_RIGHT,
+	  .position = 1, .x = 250, .w = 150, .h = 300, .rotx = 325, .roty = 150 },
+	{ .cls = REMAPPR_INPUT_CLASS_WHEEL, .shape = REMAPPR_INPUT_SHAPE_WHEEL,
+	  .position = REMAPPR_INPUT_POSITION_NONE, .x = 175, .y = 50, .w = 50,
+	  .h = 100, .rotx = 200, .roty = 100 },
+};
+
+static const struct remappr_input_table test_input_table = {
+	.form = REMAPPR_INPUT_FORM_MOUSE,
+	.defs = test_inputs,
+	.def_count = ARRAY_SIZE(test_inputs),
+};
+
+static void setup_inputs(void)
+{
+	setup_all();
+	remappr_control_set_input_ops(&ctrl, &remappr_input_table_ops,
+				      (void *)&test_input_table);
+}
+
+ZTEST(control, test_get_input_layout_returns_every_input)
+{
+	setup_inputs();
+	uint8_t resp[160];
+	uint8_t arg[2] = {0, 0};
+
+	req_uch(REMAPPR_NS_INPUT, 0x31, REMAPPR_INPUT_GET_INPUT_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[0], REMAPPR_INPUT_LAYOUT_VERSION, "version");
+	zassert_equal(d[1], REMAPPR_INPUT_FORM_MOUSE, "form");
+	zassert_equal(rd16(&d[2]), 3, "total");
+	zassert_equal(rd16(&d[4]), 0, "start");
+	zassert_equal(d[6], 3, "plaintext packs all three");
+
+	const uint8_t *wheel = &d[REMAPPR_INPUT_LAYOUT_HDR_LEN +
+				  2 * REMAPPR_INPUT_LAYOUT_ENTRY_LEN];
+
+	zassert_equal(wheel[0], REMAPPR_INPUT_CLASS_WHEEL, "class");
+	zassert_equal(rd16(&wheel[2]), 0x0300, "input_id");
+	zassert_equal(rd16(&wheel[4]), REMAPPR_INPUT_POSITION_NONE, "position");
+	zassert_equal(rd16(&wheel[6]), 175, "x");
+}
+
+ZTEST(control, test_get_input_layout_without_arg_starts_at_zero)
+{
+	setup_inputs();
+	uint8_t resp[160];
+
+	req_uch(REMAPPR_NS_INPUT, 0x32, REMAPPR_INPUT_GET_INPUT_LAYOUT, NULL, 0,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&uni_data(resp)[4]), 0, "start 0");
+}
+
+ZTEST(control, test_get_input_layout_pages_when_buffer_bound)
+{
+	setup_inputs();
+	uint8_t resp[URESP_DATA + REMAPPR_INPUT_LAYOUT_HDR_LEN +
+		     2 * REMAPPR_INPUT_LAYOUT_ENTRY_LEN];
+	uint8_t arg[2] = {1, 0};
+
+	req_uch(REMAPPR_NS_INPUT, 0x33, REMAPPR_INPUT_GET_INPUT_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[4]), 1, "start echoed");
+	zassert_equal(d[6], 2, "two fit");
+	zassert_equal(d[REMAPPR_INPUT_LAYOUT_HDR_LEN + 1],
+		      REMAPPR_INPUT_SHAPE_MOUSE_RIGHT, "resumes at entry 1");
+}
+
+ZTEST(control, test_input_ns_absent_until_wired)
+{
+	setup_all();
+	uint8_t resp[320];
+	uint8_t arg[2] = {0, 0};
+
+	req_uch(REMAPPR_NS_INPUT, 0x34, REMAPPR_INPUT_GET_INPUT_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD, "unwired -> ERR_CMD");
+
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_false(manifest_has(uni_data(resp), n, REMAPPR_NS_INPUT,
+				   REMAPPR_INPUT_GET_INPUT_LAYOUT),
+		      "no INPUT in the manifest");
+}
+
+ZTEST(control, test_input_ns_in_manifest_and_personality_map)
+{
+	setup_inputs();
+	uint8_t resp[320];
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_INPUT,
+				  REMAPPR_INPUT_GET_INPUT_LAYOUT),
+		     "INPUT lists GET_INPUT_LAYOUT");
+
+	req_uch(REMAPPR_NS_COMMON, 0x35, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0,
+		resp, sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+	bool found = false;
+
+	for (uint8_t i = 0; i < d[3]; i++) {
+		found = found || d[4 + i * 3] == REMAPPR_NS_INPUT;
+	}
+	zassert_true(found, "INPUT in the personality map");
+}
+
+ZTEST(control, test_input_ns_unknown_verb_is_err_cmd)
+{
+	setup_inputs();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_INPUT, 0x36, 0x02, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+}
+
+ZTEST(control, test_manifest_lists_keymap_bounds)
+{
+	setup_keymap(2);
+	uint8_t resp[320];
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_KEYBOARD,
+				  REMAPPR_CMD_GET_KEYMAP_BOUNDS),
+		     "GET_KEYMAP_BOUNDS is in the manifest");
+	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_KEYBOARD,
+				  REMAPPR_CMD_GET_KEY_LAYOUT),
+		     "GET_KEY_LAYOUT still is");
+}
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
 
 /* ---- universal routing of the 2026-07-12 verb batch (regression) ----------

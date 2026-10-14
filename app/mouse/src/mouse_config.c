@@ -174,6 +174,9 @@ static void live_store(void)
 #include <remappr/board_caps.h>
 #include <remappr/byte_order.h>
 #include <remappr/device_config.h>
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+#include <remappr/input_layout_dt.h> /* GET_INPUT_LAYOUT (input-layout plan §2) */
+#endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
 #endif
@@ -338,6 +341,16 @@ int mouse_config_init(void)
 
 	remappr_control_set_mouse_ops(remappr_device_config_control(), &mouse_ops,
 				      NULL);
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+	/* Where the buttons, wheel and sensor sit, when the board says (§2);
+	 * without the node the app draws its generic mouse. */
+	static struct remappr_input_table inputs;
+
+	if (remappr_input_layout_dt(&inputs)) {
+		remappr_control_set_input_ops(remappr_device_config_control(),
+					      &remappr_input_table_ops, &inputs);
+	}
+#endif
 #if defined(CONFIG_REMAPPR_REPORT_RATE)
 	mouse_rate_init(remappr_device_config_control());
 #endif

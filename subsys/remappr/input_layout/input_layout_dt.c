@@ -1,0 +1,80 @@
+/*
+ * Input layout from the devicetree (docs/input-layout-joystick-plan.md §2): the
+ * board's `remappr,input-layout` node, one child per input, turned into a const
+ * remappr_input_def table at compile time. The pure table source and pager are
+ * in lib/input_layout.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+// pattern-check: skip devicetree-to-const-table glue plus one accessor, no abstraction
+
+#include <zephyr/devicetree.h>
+#include <zephyr/sys/util.h>
+
+#include <dt-bindings/remappr/input_layout.h>
+#include <remappr/input_layout_dt.h>
+
+/* The devicetree constants are the wire enums. */
+BUILD_ASSERT(INPUT_CLASS_SLIDER == REMAPPR_INPUT_CLASS_SLIDER &&
+	     INPUT_SHAPE_MOUSE_RIGHT == REMAPPR_INPUT_SHAPE_MOUSE_RIGHT &&
+	     INPUT_FORM_FLIGHTSTICK == REMAPPR_INPUT_FORM_FLIGHTSTICK &&
+	     INPUT_POSITION_NONE == REMAPPR_INPUT_POSITION_NONE,
+	     "dt-bindings/remappr/input_layout.h drifted from the wire enums");
+
+#define IL_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(remappr_input_layout)
+
+#if DT_NODE_EXISTS(IL_NODE)
+#if DT_CHILD_NUM_STATUS_OKAY(IL_NODE) > 0
+
+#define IL_RECT(n, i) DT_PROP_BY_IDX(n, rect, i)
+
+/* Pivot coordinate @p i (0 = x, 1 = y), or the centre of rect along it (@p o is
+ * the origin index, @p s the size index) when the node gives none. Indices are
+ * literals: DT_PROP_BY_IDX pastes them. */
+#define IL_PIVOT(n, i, o, s)                                                   \
+	COND_CODE_1(DT_NODE_HAS_PROP(n, pivot), (DT_PROP_BY_IDX(n, pivot, i)), \
+		    (IL_RECT(n, o) + IL_RECT(n, s) / 2))
+
+#define IL_DEF(n)                                                              \
+	{                                                                      \
+		.cls = (uint8_t)DT_PROP(n, class),                             \
+		.shape = (uint8_t)DT_PROP(n, shape),                           \
+		.position = (uint16_t)DT_PROP(n, position),                    \
+		.x = (uint16_t)IL_RECT(n, 0),                                  \
+		.y = (uint16_t)IL_RECT(n, 1),                                  \
+		.w = (uint16_t)IL_RECT(n, 2),                                  \
+		.h = (uint16_t)IL_RECT(n, 3),                                  \
+		.rot = (int16_t)(uint16_t)DT_PROP(n, rot),                     \
+		.rotx = (uint16_t)IL_PIVOT(n, 0, 0, 2),                        \
+		.roty = (uint16_t)IL_PIVOT(n, 1, 1, 3),                        \
+	},
+
+#define IL_RECT_LEN_OK(n) && (DT_PROP_LEN(n, rect) == 4)
+BUILD_ASSERT(1 DT_FOREACH_CHILD_STATUS_OKAY(IL_NODE, IL_RECT_LEN_OK),
+	     "remappr,input-layout: every rect is <x y w h>");
+
+static const struct remappr_input_def il_defs[] = {
+	DT_FOREACH_CHILD_STATUS_OKAY(IL_NODE, IL_DEF)
+};
+
+#define IL_DEFS      il_defs
+#define IL_DEF_COUNT ARRAY_SIZE(il_defs)
+
+#endif /* children */
+#endif /* node */
+
+#ifndef IL_DEFS
+#define IL_DEFS      NULL
+#define IL_DEF_COUNT 0U
+#endif
+
+bool remappr_input_layout_dt(struct remappr_input_table *t)
+{
+	if (!DT_NODE_EXISTS(IL_NODE)) {
+		return false;
+	}
+	t->form = (uint8_t)DT_PROP_OR(IL_NODE, form, REMAPPR_INPUT_FORM_PERSONALITY);
+	t->defs = IL_DEFS;
+	t->def_count = (uint16_t)IL_DEF_COUNT;
+	return true;
+}

@@ -135,6 +135,7 @@ NS_KEYBOARD = 0x01
 NS_MOUSE = 0x02
 NS_LIGHTING = 0x05
 NS_DONGLE = 0x07
+NS_INPUT = 0x09  # personality-neutral input verbs (input-layout plan §2)
 
 # DONGLE-namespace verbs (RUCP §5.9).
 DONGLE_LIST_NODES = 0x01
@@ -157,6 +158,20 @@ MOUSE_GET_MOTION_CONFIG = 0x01  # -> ver|rsvd|u16 min|max|step|dpi|u8 accel|scro
 MOUSE_SET_DPI = 0x02            # arg: u16 dpi LE (sealed/mutating)
 MOUSE_SET_ACCEL_PROFILE = 0x03  # arg: u8 profile (sealed/mutating)
 MOUSE_SET_SCROLL_MODE = 0x04    # arg: u8 mode (sealed/mutating)
+
+# INPUT-namespace verbs (input-layout plan §2) — 0xE2-only.
+INPUT_GET_INPUT_LAYOUT = 0x01   # arg: u16 start -> 7-B header + 20-B entries
+INPUT_LAYOUT_HDR_LEN = 7        # u8 version | u8 form | u16 total | u16 start | u8 count
+INPUT_LAYOUT_ENTRY_LEN = 20
+INPUT_POSITION_NONE = 0xFFFF
+# Wire enums (include/remappr/input_layout.h); index = value, append-only.
+INPUT_CLASS_NAMES = ("key", "button", "encoder", "wheel", "sensor", "stick",
+                     "trigger", "hat", "axis", "slider")
+INPUT_SHAPE_NAMES = ("auto", "key", "round", "pill", "stick", "dpad", "hat",
+                     "trigger", "trigger-side", "wheel", "ring", "knob",
+                     "sensor", "mouse-left", "mouse-right")
+INPUT_FORM_NAMES = ("from personality", "keyboard", "macropad", "mouse",
+                    "gamepad", "flightstick")
 
 # KEYBOARD-namespace verbs (RUCP §5.3).
 KBD_GET_KEYMAP_BOUNDS = 0x42
@@ -964,6 +979,72 @@ def cmd_get_bounds(ctrl: Control, short_id: int = 0) -> None:
     print(f"    positions     : {num_positions}")
 
 
+def _enum_name(names: tuple, value: int) -> str:
+    return names[value] if value < len(names) else str(value)
+
+
+def parse_input_layout_page(data: bytes) -> tuple:
+    """Decode one GET_INPUT_LAYOUT reply page (input-layout plan §2):
+    (version, form, total, start, entries). Each entry is a dict with class,
+    shape, input_id, position, x, y, w, h (1/100 key-unit), rot (signed 1/100
+    deg), rotx, roty. Raises ControlError on a short or truncated page."""
+    if len(data) < INPUT_LAYOUT_HDR_LEN:
+        raise ControlError(f"input layout page too short ({len(data)} B)")
+    version, form, total, start, count = struct.unpack(
+        "<BBHHB", data[:INPUT_LAYOUT_HDR_LEN])
+    body = data[INPUT_LAYOUT_HDR_LEN:]
+    if len(body) < count * INPUT_LAYOUT_ENTRY_LEN:
+        raise ControlError(
+            f"input layout page truncated: {len(body)} B for {count} entries")
+    entries = []
+    for i in range(count):
+        off = i * INPUT_LAYOUT_ENTRY_LEN
+        (cls, shape, input_id, position, x, y, w, h, rot, rotx,
+         roty) = struct.unpack("<BBHHHHHHhHH",
+                               body[off:off + INPUT_LAYOUT_ENTRY_LEN])
+        entries.append({"class": cls, "shape": shape, "input_id": input_id,
+                        "position": position, "x": x, "y": y, "w": w, "h": h,
+                        "rot": rot, "rotx": rotx, "roty": roty})
+    return version, form, total, start, entries
+
+
+def cmd_get_inputs(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch every input of the device (INPUT.GET_INPUT_LAYOUT, input-layout
+    plan §2) and print one row per input. Paged like get-layout: re-issue with
+    start += count until all `total` inputs are read. short_id 0 = directly
+    attached; >0 = a node behind the dongle (relayed)."""
+    start = 0
+    total = 0
+    form = 0
+    entries = []
+    while True:
+        data = ctrl.universal_ok(NS_INPUT, INPUT_GET_INPUT_LAYOUT, short_id,
+                                 struct.pack("<H", start),
+                                 retries=RELAY_READ_RETRIES if short_id else 0)
+        _, form, total, page_start, page = parse_input_layout_page(data)
+        entries.extend(page)
+        start = page_start + len(page)
+        if not page or start >= total:
+            break
+
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  {total} inputs, form {_enum_name(INPUT_FORM_NAMES, form)}{where}:")
+    if not entries:
+        return
+    print("    class    shape         id      pos       x       y       w       h"
+          "      rot   pivot")
+    for e in entries:
+        pos = ("-" if e["position"] == INPUT_POSITION_NONE
+               else str(e["position"]))
+        print(f"    {_enum_name(INPUT_CLASS_NAMES, e['class']):<8} "
+              f"{_enum_name(INPUT_SHAPE_NAMES, e['shape']):<12} "
+              f"0x{e['input_id']:04x} {pos:>5} "
+              f"{e['x'] / 100:6.2f}u {e['y'] / 100:6.2f}u "
+              f"{e['w'] / 100:6.2f}u {e['h'] / 100:6.2f}u "
+              f"{e['rot'] / 100:7.2f}deg "
+              f"({e['rotx'] / 100:.2f}, {e['roty'] / 100:.2f})")
+
+
 def cmd_diag(ctrl: Control, short_id: int = 0) -> None:
     """Fetch a diagnostics snapshot (GET_DIAGNOSTICS, §20): role/personality,
     boot + reset state, config version, per-pool headroom, and (v2) link state,
@@ -1420,6 +1501,10 @@ def main() -> int:
                         help="KEYBOARD.GET_KEY_LAYOUT (physical board layout)")
     gl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    gi = sub.add_parser("get-inputs",
+                        help="INPUT.GET_INPUT_LAYOUT (every input of any device)")
+    gi.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     um = sub.add_parser("unicode-mode",
                         help="KEYBOARD.GET_UNICODE_MODE (&unicode input method)")
     um.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -1544,6 +1629,8 @@ def main() -> int:
                             args.invert, args.short_id)
             elif args.cmd == "get-layout":
                 cmd_get_layout(ctrl, args.short_id)
+            elif args.cmd == "get-inputs":
+                cmd_get_inputs(ctrl, args.short_id)
             elif args.cmd == "get-bounds":
                 cmd_get_bounds(ctrl, args.short_id)
             elif args.cmd == "unicode-mode":

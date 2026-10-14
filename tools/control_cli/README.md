@@ -36,6 +36,7 @@ python3 control_cli.py monitor         # stream live input events (Ctrl-C to sto
 python3 control_cli.py push cfg.blob   # WRITE_BEGIN -> CHUNK* -> VALIDATE -> COMMIT
 python3 control_cli.py get-layout      # KEYBOARD.GET_KEY_LAYOUT (physical board layout)
 python3 control_cli.py get-layout --short-id 0x0007   # relayed via the dongle
+python3 control_cli.py get-inputs      # INPUT.GET_INPUT_LAYOUT (every input of any device)
 python3 control_cli.py --pid 0x0001 info
 ```
 

@@ -1363,6 +1363,56 @@ ZTEST(control_auth_dispatch, test_sealed_uch_key_layout_one_entry_per_frame)
 	teardown_host(&h);
 }
 
+/* Sealed GET_INPUT_LAYOUT (input-layout plan §2) shares the layout budget: one
+ * 20-B entry per sealed round-trip, each reply within one frame. */
+static const struct remappr_input_def il_defs[] = {
+	{ .cls = REMAPPR_INPUT_CLASS_BUTTON, .position = 0, .w = 100, .h = 100 },
+	{ .cls = REMAPPR_INPUT_CLASS_BUTTON, .position = 1, .x = 100, .w = 100,
+	  .h = 100 },
+};
+
+static const struct remappr_input_table il_table = {
+	.form = REMAPPR_INPUT_FORM_MOUSE,
+	.defs = il_defs,
+	.def_count = ARRAY_SIZE(il_defs),
+};
+
+ZTEST(control_auth_dispatch, test_sealed_uch_input_layout_one_entry_per_frame)
+{
+	uint8_t got[128];
+	size_t wire = 0;
+	uint16_t start = 0;
+	int trips = 0;
+
+	setup_all();
+	remappr_control_set_input_ops(&ctrl, &remappr_input_table_ops,
+				      (void *)&il_table);
+	do_handshake();
+
+	while (start < ARRAY_SIZE(il_defs)) {
+		uint8_t arg[2] = {(uint8_t)start, (uint8_t)(start >> 8)};
+
+		uni_sealed_xfer(REMAPPR_NS_INPUT, (uint8_t)(0x20 + trips),
+				REMAPPR_INPUT_GET_INPUT_LAYOUT, arg, sizeof(arg),
+				got, sizeof(got), &wire);
+		const uint8_t *d = &got[UREPLY_DATA];
+
+		zassert_true(wire <= REMAPPR_CONTROL_FRAME_CAP,
+			     "sealed input-layout reply fits one frame (%zu)", wire);
+		zassert_equal(got[UREPLY_STATUS], REMAPPR_CTRL_OK);
+		zassert_equal(rd16(&d[4]), start, "start echoed");
+		zassert_equal(d[6], 1, "one entry per sealed round-trip");
+		zassert_equal(rd16(&d[REMAPPR_INPUT_LAYOUT_HDR_LEN + 4]), start,
+			      "position of entry start");
+		start += d[6];
+		trips++;
+	}
+	zassert_equal(trips, (int)ARRAY_SIZE(il_defs));
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
 /* The pure owner-guard peek (remappr_ctrl_frame_is_handshake): it must see a
  * handshake in BOTH the legacy byte-0 framing and the universal-wrapped framing,
  * and must NOT mistake either sealed universal form for a handshake. */
