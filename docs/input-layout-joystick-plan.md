@@ -1,0 +1,177 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Input layout, hardware capabilities, mouse actions and the joystick — plan v0.1
+
+Status: **approved 2026-10-14. Step 1 (§1) in progress.** Rulings: the layout
+verb lives in a new INPUT namespace (0x09); `hw_caps` gains ANALOG_AXES (bit 17)
+and HID_GAMEPAD (bit 24); DPI and sniper are a new action kind 7 `DEVICE`; on
+the mouse an action binding wins and `button_map` covers the rest; the
+joystick sends one fixed HID report. Feeds the app's device editor (every
+device type: mouse, gamepad, flight stick), which today draws a generic layout
+for anything that is not a keyboard.
+
+Every wire change here is mirrored in the app's `protocol.ts` and in
+`tools/control_cli.py`, with byte-locked goldens on both sides
+([device-config-plan.md](device-config-plan.md), "wire-change rule"). Logic
+lands in `lib/` with a `tests/<module>` suite first, `subsys/` glue next and
+`app/` last ([CONTRIBUTING](../CONTRIBUTING.md)).
+
+## §0 Where things stand
+
+- **Layout.** `KEYBOARD.GET_KEY_LAYOUT` (0x43) serves keys only: 16-byte
+  entries `{u16 keycode, x, y, w, h, rot, rotx, roty}` in centi-units, with no
+  input class. Its source, `remappr,keymap` `placement`, takes whole units only.
+  A mouse or a joystick has no way to say where its controls are
+  ([keymap-dsl.md](keymap-dsl.md) §0.7 gap #4).
+- **Capabilities.** `hw_caps` in `GET_PERSONALITY_MAP` has 17 bits. The
+  keyboard never sets ENCODERS or POINTER; the mouse and the dongle send 0.
+  `remappr_board_caps()` reads the `remappr,capabilities` node, but nothing
+  uses it.
+- **Mouse.** Eight HID buttons from gpio-keys; `TBL_MOUSE` v2 `button_map[8]`
+  remaps a button to another button or drops it. `MOUSE_NODE` may emit POINTER
+  and OUTPUT actions only. The report-rate verbs (COMMON 0x52 / 0x53) are built
+  but no image wires them.
+- **Joystick.** Reserved ids only: personality slots 5..15, namespace 0x03 with
+  no handler, action kinds 16..23 unnamed. No HID gamepad descriptor, no axis
+  binding. [RUCP](universal-request-response-protocol.md) §5.5 names four verbs
+  with no opcodes or payloads, "provisional behind `proto_minor`", which no
+  frame defines.
+- **Table ids** are used up to 26; 27 is promised to `TBL_UPDATE` (the
+  firmware-update draft plan). New tables start at 28.
+
+## §1 Hardware capabilities on every image
+
+- One helper, `remappr_caps_runtime(features)`: the board's devicetree
+  capabilities (`remappr_board_caps()`) OR the bits the image's build turns on.
+  The keyboard, the mouse, the dongle and the joystick all report it in
+  `GET_PERSONALITY_MAP`.
+  - keyboard: also ENCODERS when the board has encoders, POINTER when it has a
+    pointing sensor;
+  - mouse: USB, USB_HID, BUTTONS, POINTER, plus RADIO_2G4 / BATTERY /
+    FLASH_STORAGE as built;
+  - dongle: USB, USB_HID, RADIO_2G4.
+- New bits: **17 `ANALOG_AXES`** (sticks, triggers, throttle read from an ADC
+  or a sensor) and **24 `HID_GAMEPAD`** (a gamepad or joystick HID interface;
+  bits 24..31 were already reserved with "joystick HID" among them).
+- Meaning: `hw_caps` says what hardware is present. What can be configured is
+  still the manifest.
+- Same step: the mouse wires the report-rate ops, so `GET_RATE_LIMITS` and
+  `SET_REPORT_RATE` answer on it.
+
+## §2 INPUT namespace and `GET_INPUT_LAYOUT`
+
+New namespace **INPUT = 0x09**: personality-neutral input verbs (the layout
+now; later live input state and labels). `KEYBOARD.GET_KEY_LAYOUT` stays as it
+is for existing hosts.
+
+`INPUT.GET_INPUT_LAYOUT` = **0x01**, plaintext read, arg `u16 start` (absent =
+0), paged exactly like `GET_KEY_LAYOUT`:
+
+```
+header (7 B): u8 version (=1) | u8 form | u16 total | u16 start | u8 count
+entry (20 B): u8  class      remappr_input_class
+              u8  shape      draw hint, 0 = the class default
+              u16 input_id   stable within the device: (class << 8) | ordinal
+              u16 position   binding position, 0xFFFF = none
+              u16 x, y, w, h centi-units, top-left corner
+              i16 rot        centi-degrees, clockwise
+              u16 rotx, roty centi-units
+```
+
+7 + 2 × 20 = 47 bytes fit one bare 64-byte frame; about 15 entries fit one
+request through §9.2 fragmentation.
+
+- `form`: 0 from the personality, 1 keyboard, 2 macropad, 3 mouse, 4 gamepad,
+  5 flightstick.
+- `remappr_input_class` (a new wire enum, append-only): KEY 0, BUTTON 1,
+  ENCODER 2, WHEEL 3, SENSOR 4, STICK 5, TRIGGER 6, HAT 7, AXIS 8, SLIDER 9.
+  Not `remappr_ui_kind`: its SLIDER = 3 / TOUCH = 4 clash with the wire
+  `remappr_input_kind` CONSUMER = 3 / SYSCTRL = 4.
+- `shape`: 0 auto, 1 key, 2 round, 3 pill, 4 stick, 5 dpad, 6 hat, 7 trigger,
+  8 trigger-side, 9 wheel, 10 ring, 11 knob, 12 sensor, 13 mouse-left,
+  14 mouse-right.
+- Source: a new devicetree binding `remappr,input-layout` (`form`, one child
+  per input: `class`, `shape`, `rect = <x y w h>` in centi-units, optional
+  `rot` and `pivot`, `input-code` or `position`, `label`), turned into a const
+  table at build time. Keyboards keep `remappr,keymap` `placement` for their
+  KEY entries (plus extra inputs and encoders), served ahead of any
+  `remappr,input-layout` children, so no keyboard board changes.
+- Code: `lib/input_layout/` (pager and encoder, with tests),
+  `remappr_control_set_input_ops()`, INPUT in `uni_namespaces[]`,
+  `is_namespace_served`, the manifest and both routes. Also add the missing
+  `GET_KEYMAP_BOUNDS` manifest entry.
+
+## §3 Mouse buttons to actions
+
+- Bindings use `TBL_ACTION_BINDING` (17); position = the HID button index
+  (0..7). The mouse image turns on the personality adapter. On a button edge, a
+  binding for that position wins; otherwise `button_map` applies, so existing
+  configs behave the same.
+- New action kind **7 `DEVICE`** (the first of the 7..15 growth block, not tied
+  to a personality): 1 DPI_CYCLE, 2 DPI_UP, 3 DPI_DOWN, 4 DPI_SET
+  (arg0 = dpi), 5 SNIPER (while held, arg0 = dpi). `MOUSE_NODE` may emit it.
+- DPI stages: `TBL_MOUSE` v3 tail `u8 stage_count (≤ 5) | u8 active |
+  u16 stages[5]`. A compiler writes v3 only when stages are used.
+- One action per button in this step. Hold actions need the shared behavior
+  engine on the mouse (keymap-dsl gap #1); keyboard or media actions need a
+  composite HID report on the mouse (gap #2). Both are later steps.
+
+## §4 The joystick personality
+
+- `REMAPPR_PERSONALITY_JOYSTICK_NODE = 5`, known to `remappr_personality_is_known`;
+  role resolution requires BUTTONS or ANALOG_AXES. Radio device type
+  JOYSTICK = 4.
+- A new image, `app/joystick`, on the device-config path like `app/mouse`.
+- Inputs through the Zephyr input subsystem: axes from Zephyr's
+  `zephyr,input-analog-axis` driver (ADC, deadzone, invert, calibration and its
+  settings), buttons from gpio-keys `zephyr,code`, a hat from the four d-pad
+  codes.
+- One fixed HID report, Gamepad (0x05) or Joystick (0x04) usage chosen by the
+  devicetree `form`: `u32 buttons (32) | u8 hat (low nibble, 8 = centred) |
+  i16 X, Y, Z, Rx, Ry, Rz` = 17 bytes, no report id; unused fields stay 0. USB
+  first; over the radio and the dongle later.
+- Action kinds: **16 GAMEPAD_BUTTON** (code = 1..32), **17 GAMEPAD_HAT**
+  (code = direction 0..7), **18 GAMEPAD_AXIS** (code = axis 0..5, arg0 = i16
+  value); 19..23 stay reserved. `JOYSTICK_NODE` may emit GAMEPAD_*, DEVICE and
+  OUTPUT. Button bindings use `TBL_ACTION_BINDING` (default: button i →
+  GAMEPAD_BUTTON i + 1).
+- **`TBL_JOYSTICK` (id 28)**: `u8 hat_ways` then per axis 8 bytes `{u8 input,
+  u8 out_axis (0..5, 0xFF off), u8 flags (bit0 invert), u8 curve (0 linear,
+  1 aggressive, 2 relaxed, 3 precise), u8 inner_pct, u8 outer_pct, u16 rsvd}`.
+  Calibration (raw min, centre, max) belongs to the unit, not the config: it
+  lives in settings, never in the blob.
+- JOYSTICK verbs (0x03), provisional while the manifest's `ns_version` is 0
+  (instead of the undefined `proto_minor`):
+
+| Op | Verb | Access | Arg → reply |
+| --- | --- | --- | --- |
+| 0x01 | GET_AXIS_STATE | plaintext | — → `u8 ver \| u8 n \| n × i16 \| u32 buttons \| u8 hat` |
+| 0x02 | SET_AXIS_MAP | sealed, live until COMMIT | `u8 axis \| u8 out_axis \| u8 flags` |
+| 0x03 | SET_DEADZONE | sealed, live until COMMIT | `u8 axis \| u8 inner_pct \| u8 outer_pct` |
+| 0x04 | CALIBRATE | sealed | `u8 axis \| u8 step`: 0 begin, 1 centre, 2 finish and save, 3 cancel, 4 reset |
+| 0x05 | GET_AXIS_CONFIG | plaintext | — → per axis `{out, flags, curve, inner, outer, i16 min, centre, max}` |
+
+## §5 Steps
+
+Each step: all twister suites green on `native_sim`, the touched apps build,
+the app mirrors the wire change.
+
+1. §1 — `hw_caps` on every image, the two new bits, the mouse report rate.
+2. §2 — INPUT namespace, `GET_INPUT_LAYOUT`, `remappr,input-layout`, keyboard
+   and mouse wiring, the manifest fix.
+3. §3 — action kind `DEVICE`, mouse action bindings, `TBL_MOUSE` v3.
+4. §4 — the joystick personality, image, report, action kinds, `TBL_JOYSTICK`
+   and verbs. Needs bring-up hardware.
+5. Later — composite keyboard and consumer reports on the mouse and joystick,
+   the gamepad over the radio, live input events, `GET_INPUT_LABEL`,
+   `TBL_LAYOUT` (geometry drawn in the app's builder), hold actions.
+
+## §6 Found while mapping
+
+- `GET_KEYMAP_BOUNDS` is served but missing from the manifest (fixed in §2).
+- `ui_input.h` SLIDER = 3 / TOUCH = 4 clash with the wire `remappr_input_kind`
+  CONSUMER = 3 / SYSCTRL = 4, and its "0x5..0xF reserved" comment is stale.
+- RUCP §5.9 says the next DONGLE opcode is 0x0A; that is `ENTER_BOOTLOADER`.
+  The next free one is 0x0B.
+- Table 27 is promised to `TBL_UPDATE` but is not in `config_blob.h`.
+- "Phase G/H" names GAMEPAD/AUDIO in `action.h` and keymap-dsl but safe mode
+  and diagnostics in `docs/standards`.
