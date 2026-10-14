@@ -28,4 +28,32 @@ ZTEST(board_caps, test_undeclared_caps_absent)
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_DISPLAY));
 }
 
+ZTEST(board_caps, test_new_declared_bits)
+{
+	const struct remappr_capabilities *caps = remappr_board_caps();
+
+	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_HID_GAMEPAD));
+	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_ANALOG_AXES),
+		      "no analog-axis node and not declared");
+}
+
+/* A node of its own is the fact: a pointer sensor and gpio-keys buttons need
+ * no declaration (input-layout plan §1). */
+ZTEST(board_caps, test_caps_inferred_from_nodes)
+{
+	const struct remappr_capabilities *caps = remappr_board_caps();
+
+	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_POINTER));
+	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_BUTTONS));
+	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_ENCODERS),
+		      "no quadrature decoder node");
+}
+
+/* This test image turns on no hardware feature, so what it reports is exactly
+ * the board's caps. */
+ZTEST(board_caps, test_runtime_is_board_plus_build)
+{
+	zassert_equal(remappr_caps_runtime(), remappr_board_caps()->bits);
+}
+
 ZTEST_SUITE(board_caps, NULL, NULL, NULL, NULL, NULL);

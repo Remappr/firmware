@@ -1459,6 +1459,15 @@ ZTEST(dongle_hub, test_self_identification)
 				 (buf[13] << 24)),
 		      0U, "hw_caps 0");
 
+	/* The dongle's hardware rides the same u32 (input-layout plan §1). */
+	self.hw_caps = 0x01000207U;
+	zassert_equal(remappr_dongle_self_personality(&self, buf, sizeof(buf)),
+		      4 + 2 * 3 + 4);
+	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
+				 ((uint32_t)buf[13] << 24)),
+		      0x01000207U, "hw_caps echoed");
+	self.hw_caps = 0U;
+
 	/* A board that declares a bootloader entry also lists ENTER_BOOTLOADER. */
 	self.can_enter_bootloader = true;
 	zassert_equal(remappr_dongle_self_personality(&self, buf, sizeof(buf)),

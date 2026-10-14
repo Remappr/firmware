@@ -624,9 +624,9 @@ int remappr_dongle_self_personality(const struct remappr_dongle_self *self,
 				   (self->can_enter_bootloader ? HUB_SELF_DONGLE_BOOTLOADER
 							       : 0U));
 	o += 2;
-	hub_wr16(&resp[o], 0U); /* hw_caps low  */
+	hub_wr16(&resp[o], (uint16_t)(self->hw_caps & 0xFFFFU)); /* hw_caps low  */
 	o += 2;
-	hub_wr16(&resp[o], 0U); /* hw_caps high */
+	hub_wr16(&resp[o], (uint16_t)(self->hw_caps >> 16));     /* hw_caps high */
 	o += 2;
 	return (int)o;
 }

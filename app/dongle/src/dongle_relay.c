@@ -26,6 +26,9 @@
 #include <zephyr/kernel.h>
 
 #include <remappr/dongle_hub.h>
+#if defined(CONFIG_REMAPPR_CAPABILITIES_DT)
+#include <remappr/board_caps.h>     /* hw_caps for the §7.2 self personality map */
+#endif
 #include <remappr/radio_proto.h>
 #include <remappr/control.h>      /* RUCP UCH/status constants for the relay (§6/§10) */
 #include <remappr/control_frag.h> /* §9.2 FRAG: split an oversized reply into frames */
@@ -138,6 +141,9 @@ static void self_state(struct remappr_dongle_self *self)
 #endif
 #if defined(CONFIG_REMAPPR_BOOTLOADER)
 	self->can_enter_bootloader = remappr_bootloader_available();
+#endif
+#if defined(CONFIG_REMAPPR_CAPABILITIES_DT)
+	self->hw_caps = remappr_caps_runtime(); /* input-layout plan §1 */
 #endif
 }
 

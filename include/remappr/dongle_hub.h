@@ -589,6 +589,7 @@ struct remappr_dongle_self {
 	uint32_t config_version;   /* its header config_version                */
 	uint16_t max_config_bytes; /* largest config accepted; 0 = no store    */
 	bool     can_enter_bootloader; /* serves DONGLE.ENTER_BOOTLOADER (0x0A) */
+	uint32_t hw_caps;          /* enum remappr_capability bits it reports */
 };
 
 /** Encode the §7.2 GET_DEVICE_INFO 16-byte record: proto_min | proto_max(>=2) |
