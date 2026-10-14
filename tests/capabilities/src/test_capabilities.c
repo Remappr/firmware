@@ -43,6 +43,15 @@ static void build_min_mouse(struct bb *b)
 
 /* ---- model ---------------------------------------------------------------- */
 
+/* The bits are a wire ABI (GET_PERSONALITY_MAP hw_caps, mirrored in the app):
+ * pin the ones the input-layout plan added (§1) so a renumber fails here. */
+ZTEST(capabilities, test_bit_values_are_frozen)
+{
+	zassert_equal(REMAPPR_CAP_FLASH_STORAGE, 1u << 16);
+	zassert_equal(REMAPPR_CAP_ANALOG_AXES, 1u << 17);
+	zassert_equal(REMAPPR_CAP_HID_GAMEPAD, 1u << 24);
+}
+
 ZTEST(capabilities, test_has_and_set)
 {
 	struct remappr_capabilities caps = {0};

@@ -29,8 +29,10 @@ struct remappr_blob_header;
 /**
  * Capability bits. One bit per physical feature a board may expose. The values
  * are an ABI (matched by the host app and by module required-cap masks), so
- * they are append-only — never renumber. Bits 24..31 are reserved for future
- * domains (audio codec, I2S/TDM, mic preamp, phantom power, joystick HID).
+ * they are append-only — never renumber. Bit 24 is the gamepad/joystick HID
+ * interface; bits 25..31 stay reserved for the audio domain (codec, I2S/TDM,
+ * mic preamp, phantom power). Reported to the host in GET_PERSONALITY_MAP
+ * (docs/input-layout-joystick-plan.md §1).
  */
 enum remappr_capability {
 	REMAPPR_CAP_USB           = 1u << 0,  /* a USB device controller        */
@@ -50,6 +52,8 @@ enum remappr_capability {
 	REMAPPR_CAP_HAPTIC        = 1u << 14, /* haptic actuator                */
 	REMAPPR_CAP_BATTERY       = 1u << 15, /* battery / fuel gauge           */
 	REMAPPR_CAP_FLASH_STORAGE = 1u << 16, /* non-volatile config storage    */
+	REMAPPR_CAP_ANALOG_AXES   = 1u << 17, /* sticks / triggers / throttle   */
+	REMAPPR_CAP_HID_GAMEPAD   = 1u << 24, /* gamepad / joystick HID iface   */
 };
 
 /** A board's full capability set. */

@@ -179,6 +179,30 @@ LIGHT_SET_DISPLAY = 0x34        # arg: DISPLAY_DATA body (slot, flags, len, text
 ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
               4: "devkit"}
 
+# Hardware capability bits (enum remappr_capability, include/remappr/
+# capabilities.h) — GET_PERSONALITY_MAP's trailing u32 hw_caps.
+HW_CAP_NAMES = {
+    0: "usb", 1: "usb-hid", 2: "radio-2g4", 3: "ble", 4: "buttons",
+    5: "matrix", 6: "encoders", 7: "sliders", 8: "touch", 9: "pointer",
+    10: "imu", 11: "rgb", 12: "leds", 13: "display", 14: "haptic",
+    15: "battery", 16: "flash-storage", 17: "analog-axes", 24: "hid-gamepad",
+}
+
+
+def hw_caps_of(personality_map: bytes) -> int | None:
+    """The u32 hw_caps after the namespace records, or None if absent."""
+    if len(personality_map) < 4:
+        return None
+    off = 4 + 3 * personality_map[3]
+    if len(personality_map) < off + 4:
+        return None
+    return struct.unpack_from("<I", personality_map, off)[0]
+
+
+def hw_cap_names(bits: int) -> str:
+    names = [HW_CAP_NAMES.get(i, f"bit{i}") for i in range(32) if bits >> i & 1]
+    return ", ".join(names) or "none"
+
 # Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
 # control responses (which lead with the echoed command id, 0x01..0x7F).
 EVENT_TAG = 0xE0
@@ -540,6 +564,9 @@ def cmd_info(ctrl: Control) -> None:
         if len(pm) >= 2:
             print(f"  role          : {ROLE_NAMES.get(pm[0], pm[0])}")
             print(f"  personality   : {pm[1]}")
+        caps = hw_caps_of(pm)
+        if caps is not None:
+            print(f"  hardware      : {hw_cap_names(caps)} (0x{caps:08x})")
 
 
 def cmd_schema(ctrl: Control) -> None:

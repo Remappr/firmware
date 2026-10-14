@@ -740,11 +740,13 @@ namespace_count × {
     u16 verb_mask    (bit n set ⇒ opcode (namespace<<0 | n) for n in 0..15 is served;
                       for wider spaces the manifest (0x05) is authoritative)
 }
-u32 hw_caps_bitmask  (enum remappr_capability, capabilities.h:35-53 — the enum
-                      spans line 35 `enum remappr_capability {` through line 53
-                      `};`; the 17 bit definitions are capabilities.h:36-52:
-                      USB/USB_HID/RADIO_2G4/BLE/BUTTONS/MATRIX/ENCODERS/SLIDERS/
-                      TOUCH/POINTER/IMU/RGB/LEDS/DISPLAY/HAPTIC/BATTERY/FLASH_STORAGE)
+u32 hw_caps_bitmask  (enum remappr_capability, include/remappr/capabilities.h:
+                      bits 0..16 USB/USB_HID/RADIO_2G4/BLE/BUTTONS/MATRIX/
+                      ENCODERS/SLIDERS/TOUCH/POINTER/IMU/RGB/LEDS/DISPLAY/HAPTIC/
+                      BATTERY/FLASH_STORAGE, 17 ANALOG_AXES, 24 HID_GAMEPAD.
+                      Every image fills it from remappr_caps_runtime(): the
+                      board's devicetree plus the build — keyboard, mouse and
+                      dongle alike; docs/input-layout-joystick-plan.md §1)
 ```
 Hardware caps (`hw_caps_bitmask`) and control-verb caps (`GET_CAPABILITIES`) are
 now **distinct** (the survey flagged that today's single bitmask conflates them).

@@ -70,7 +70,7 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 
 #include <remappr/behavior.h>
-#include <remappr/capabilities.h> /* kb_caps_bits(): boot caps + control map */
+#include <remappr/board_caps.h> /* kb_caps_bits(): boot caps + control map */
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
 #include <remappr/haptic_svc.h> /* self-apply sink for HAPTIC_PULSE / §7 floods */
 #endif
@@ -125,35 +125,14 @@ uint32_t now_us(void) /* shared: kb_control control_emit_input timestamps */
 	return (uint32_t)k_uptime_get_32() * 1000U;
 }
 
-/* Hardware-capability bitmask from the compiled feature set — the one source
- * for the boot path's caps (module gating) and the control plane's universal
- * GET_PERSONALITY_MAP (RUCP §7.2), so the two cannot drift. */
+/* Hardware-capability bitmask — the one source for the boot path's caps
+ * (module gating) and the control plane's universal GET_PERSONALITY_MAP
+ * (RUCP §7.2), so the two cannot drift. A keyboard always has its key matrix;
+ * everything else (encoders, a pointer, USB HID, radio, RGB …) comes from the
+ * board's devicetree and the build (input-layout plan §1). */
 uint32_t kb_caps_bits(void)
 {
-	uint32_t bits = REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX;
-
-#if defined(CONFIG_REMAPPR_HID)
-	bits |= REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID;
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-	bits |= REMAPPR_CAP_BLE;
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	bits |= REMAPPR_CAP_RADIO_2G4;
-#endif
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	bits |= REMAPPR_CAP_RGB;
-#endif
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-	bits |= REMAPPR_CAP_HAPTIC;
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-	bits |= REMAPPR_CAP_DISPLAY;
-#endif
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-	bits |= REMAPPR_CAP_FLASH_STORAGE;
-#endif
-	return bits;
+	return REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX | remappr_caps_runtime();
 }
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
@@ -586,9 +565,7 @@ static int kb_boot_hal(void)
 	return 0;
 }
 
-/* Capabilities derived from the compiled feature set (kb_caps_bits(), shared
- * with the control plane), until a board declares a remappr,capabilities
- * devicetree node (CONFIG_REMAPPR_CAPABILITIES_DT). */
+/* The board's capabilities (kb_caps_bits(), shared with the control plane). */
 static const struct remappr_capabilities *kb_boot_caps(void)
 {
 	static struct remappr_capabilities caps;
