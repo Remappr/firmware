@@ -178,6 +178,16 @@
 	zephyr,code = <INPUT_BTN_WEST>; /* Y */
 };
 
+/*
+ * gpio-keys takes one GPIOTE channel per edge-interrupt pin and the nRF52840
+ * has eight: the DK's four buttons plus the five below make nine, and the
+ * ninth failed with -ENOMEM. The wired pins (P1.03-P1.07) detect their edges
+ * with the port's SENSE mechanism instead, which needs no channel.
+ */
+&gpio1 {
+	sense-edge-mask = <0xf8>;
+};
+
 /* Positions 4-8, after the DK's own four (children keep their order). */
 &{/buttons} {
 	stick_click {
