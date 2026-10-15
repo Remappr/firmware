@@ -13,7 +13,7 @@ include/remappr/action.h (GAMEPAD_*).
 
   make_joystick_blob.py j.rmbc --version 1 --hat-ways 4
   make_joystick_blob.py j.rmbc --version 2 --axis 0:x:aggressive:8:5 \
-      --axis 1:y:linear:8:5:invert
+      --axis 1:y:linear:8:5:invert,radial
   make_joystick_blob.py j.rmbc --version 3 --button-action 4:button=10 \
       --button-action 0:hat=0 --button-action 1:axis=z@32767
 """
@@ -33,6 +33,8 @@ POSITIONS = 40  # JOYSTICK_POSITIONS_MAX (app/joystick)
 AXES = {"x": 0, "y": 1, "z": 2, "rx": 3, "ry": 4, "rz": 5, "off": 0xFF}
 CURVES = {"linear": 0, "aggressive": 1, "relaxed": 2, "precise": 3}
 FLAG_INVERT = 1 << 0
+FLAG_RADIAL = 1 << 1  # with its partner input (input ^ 1): one round stick
+FLAGS = {"invert": FLAG_INVERT, "radial": FLAG_RADIAL}
 
 # Gamepad action kinds (include/remappr/action.h).
 ACT_GAMEPAD_BUTTON = 16
@@ -41,16 +43,19 @@ ACT_GAMEPAD_AXIS = 18
 
 
 def parse_axis(text: str) -> tuple:
-    """'INPUT:OUT:CURVE:INNER:OUTER[:invert]' -> (input, out, flags, curve,
-    inner, outer)"""
+    """'INPUT:OUT:CURVE:INNER:OUTER[:FLAG,FLAG]' -> (input, out, flags, curve,
+    inner, outer); FLAG is invert or radial."""
     parts = text.split(":")
     if len(parts) not in (5, 6) or parts[1] not in AXES or parts[2] not in CURVES:
         raise SystemExit(f"--axis {text!r}: want INPUT:{'|'.join(AXES)}:"
-                         f"{'|'.join(CURVES)}:INNER:OUTER[:invert]")
+                         f"{'|'.join(CURVES)}:INNER:OUTER[:invert,radial]")
     inp, inner, outer = int(parts[0]), int(parts[3]), int(parts[4])
     if not 0 <= inp < INPUTS_MAX or inner + outer >= 100:
         raise SystemExit(f"--axis {text!r}: input 0..5, inner + outer < 100")
-    flags = FLAG_INVERT if parts[5:] == ["invert"] else 0
+    names = parts[5].split(",") if parts[5:] else []
+    if any(n not in FLAGS for n in names):
+        raise SystemExit(f"--axis {text!r}: flags are {','.join(FLAGS)}")
+    flags = sum(FLAGS[n] for n in set(names))
     return inp, AXES[parts[1]], flags, CURVES[parts[2]], inner, outer
 
 
@@ -115,7 +120,7 @@ def main() -> None:
                     help="declared personality (default 5 = joystick; -1 = omit)")
     ap.add_argument("--hat-ways", type=int, choices=(4, 8))
     ap.add_argument("--axis", action="append",
-                    help="INPUT:OUT:CURVE:INNER:OUTER[:invert] (repeatable)")
+                    help="INPUT:OUT:CURVE:INNER:OUTER[:invert,radial] (repeatable)")
     ap.add_argument("--button-action", action="append",
                     help="POS:button=N|hat=DIR|axis=AXIS@VALUE (repeatable)")
     a = ap.parse_args()

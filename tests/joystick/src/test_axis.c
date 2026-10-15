@@ -132,4 +132,89 @@ ZTEST(joystick_axis, test_cfg_range)
 	zassert_true(remappr_joy_axis_cfg_ok(&c));
 }
 
+/* ---- a radial stick -------------------------------------------------------- */
+
+static void stick(const int16_t n[2], const struct remappr_joy_axis_cfg *c,
+		  int16_t out[2])
+{
+	const struct remappr_joy_axis_cfg *cfg[2] = {c, c};
+
+	remappr_joy_shape_stick(n, cfg, out);
+}
+
+ZTEST(joystick_axis, test_radial_deadzone_is_round)
+{
+	struct remappr_joy_axis_cfg c = linear();
+	const int16_t diagonal[2] = {3000, 3000};
+	int16_t out[2];
+
+	c.inner_pct = 10; /* 3276 */
+	stick(diagonal, &c, out);
+	/* 4242 from centre: out of the deadzone, though each axis is inside. */
+	zassert_equal(remappr_joy_shape(3000, &c), 0, "per axis: dead");
+	zassert_equal(out[0], 758, "got %d", out[0]);
+	zassert_equal(out[1], 758);
+}
+
+ZTEST(joystick_axis, test_radial_on_an_axis_matches_per_axis)
+{
+	struct remappr_joy_axis_cfg c = linear();
+	const int16_t right[2] = {16000, 0};
+	int16_t out[2];
+
+	c.inner_pct = 10;
+	c.curve = REMAPPR_JOY_CURVE_AGGRESSIVE;
+	stick(right, &c, out);
+	zassert_equal(out[0], remappr_joy_shape(16000, &c));
+	zassert_equal(out[1], 0);
+}
+
+ZTEST(joystick_axis, test_radial_corner_reads_a_full_circle)
+{
+	struct remappr_joy_axis_cfg c = linear();
+	const int16_t corner[2] = {FULL, FULL};
+	int16_t out[2];
+
+	stick(corner, &c, out);
+	zassert_equal(out[0], 23170, "full / sqrt 2, got %d", out[0]);
+	zassert_equal(out[1], 23170);
+}
+
+ZTEST(joystick_axis, test_radial_inverts_per_axis)
+{
+	struct remappr_joy_axis_cfg x = linear();
+	struct remappr_joy_axis_cfg y = linear();
+	const struct remappr_joy_axis_cfg *cfg[2] = {&x, &y};
+	const int16_t down[2] = {0, 20000};
+	int16_t out[2];
+
+	y.flags = REMAPPR_JOY_AXIS_FLAG_INVERT | REMAPPR_JOY_AXIS_FLAG_RADIAL;
+	remappr_joy_shape_stick(down, cfg, out);
+	zassert_equal(out[0], 0);
+	zassert_equal(out[1], -20000);
+}
+
+ZTEST(joystick_axis, test_radial_centre_is_zero)
+{
+	struct remappr_joy_axis_cfg c = linear();
+	const int16_t centre[2] = {0, 0};
+	int16_t out[2] = {1, 1};
+
+	stick(centre, &c, out);
+	zassert_equal(out[0], 0);
+	zassert_equal(out[1], 0);
+}
+
+/* ---- the noise filter ------------------------------------------------------ */
+
+ZTEST(joystick_axis, test_defuzz)
+{
+	zassert_equal(remappr_joy_defuzz(2000, 2009, 20), 2000, "inside fuzz / 2");
+	zassert_equal(remappr_joy_defuzz(2000, 2010, 20), 2002, "a quarter");
+	zassert_equal(remappr_joy_defuzz(2000, 2030, 20), 2015, "half");
+	zassert_equal(remappr_joy_defuzz(2000, 2040, 20), 2040, "a real move");
+	zassert_equal(remappr_joy_defuzz(2000, 1960, 20), 1960);
+	zassert_equal(remappr_joy_defuzz(2000, 2001, 0), 2001, "no filter");
+}
+
 ZTEST_SUITE(joystick_axis, NULL, NULL, NULL, NULL, NULL);

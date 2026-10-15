@@ -5,8 +5,8 @@
  * joystick model (lib/joystick). A button runs its bound action
  * (TBL_ACTION_BINDING) or its default: a d-pad direction moves the hat, any
  * other button reports position + 1. An analog sample goes through the unit's
- * calibration and the config's deadzone, curve and invert onto its report
- * axis. Whenever the queue drains, the 17-byte report goes out over USB if it
+ * noise filter and calibration and the config's deadzone, curve and invert
+ * onto its report axis; a radial stick's two inputs are shaped together. Whenever the queue drains, the 17-byte report goes out over USB if it
  * changed.
  *
  * Between events the loop serves the control plane (USB control interface),
@@ -59,6 +59,7 @@ K_MSGQ_DEFINE(joy_msgq, sizeof(struct joy_evt), 32, 4);
 
 static struct remappr_joy_state st;
 static int16_t raw[REMAPPR_JOY_INPUTS_MAX];
+static int16_t held[REMAPPR_JOY_INPUTS_MAX]; /* raw through the noise filter */
 static int16_t value[REMAPPR_JOY_INPUTS_MAX];
 static uint8_t last_sent[REMAPPR_JOY_REPORT_LEN];
 static bool dirty = true; /* the first report goes out once the host is ready */
@@ -86,16 +87,43 @@ void joystick_state(struct remappr_control_joy_state *out)
 
 /* ---- analog inputs ---------------------------------------------------------- */
 
-/* Input @p input through its calibration and config onto its report axis. */
-static void axis_update(uint8_t input)
+static void axis_put(uint8_t input, int16_t v)
 {
 	const struct remappr_joy_axis_cfg *c = joystick_axis_cfg(input);
 
-	value[input] = remappr_joy_axis_value(raw[input], joystick_cal(input), c);
+	value[input] = v;
 	if (c->out_axis != REMAPPR_JOY_AXIS_OFF) {
-		remappr_joy_set_axis(&st, c->out_axis, value[input]);
+		remappr_joy_set_axis(&st, c->out_axis, v);
 	}
 	dirty = true;
+}
+
+/* A radial stick's two inputs (from @p x) onto their report axes, shaped on
+ * the stick's distance from centre. */
+static void stick_update(uint8_t x)
+{
+	int16_t n[2];
+	int16_t out[2];
+	const struct remappr_joy_axis_cfg *cfg[2];
+
+	for (uint8_t k = 0; k < 2U; k++) {
+		n[k] = remappr_joy_normalize(held[x + k], joystick_cal(x + k));
+		cfg[k] = joystick_axis_cfg(x + k);
+	}
+	remappr_joy_shape_stick(n, cfg, out);
+	axis_put(x, out[0]);
+	axis_put(x + 1U, out[1]);
+}
+
+/* Input @p input through its calibration and config onto its report axis. */
+static void axis_update(uint8_t input)
+{
+	if (joystick_radial_pair(input)) {
+		stick_update((uint8_t)(input & ~1U));
+		return;
+	}
+	axis_put(input, remappr_joy_axis_value(held[input], joystick_cal(input),
+					       joystick_axis_cfg(input)));
 }
 
 /* Every input again: a mapping may have moved, so the axes start centred. */
@@ -117,6 +145,8 @@ static void abs_edge(const struct device *dev, uint16_t code, int32_t v)
 		return;
 	}
 	raw[input] = (int16_t)CLAMP(v, INT16_MIN, INT16_MAX);
+	held[input] = remappr_joy_defuzz(held[input], raw[input],
+					 joystick_cal(input)->fuzz);
 	joystick_cal_sample((uint8_t)input, raw[input]);
 	axis_update((uint8_t)input);
 }
@@ -299,6 +329,7 @@ int main(void)
 	}
 	for (uint8_t i = 0; i < joystick_input_count(); i++) {
 		raw[i] = joystick_cal(i)->centre;
+		held[i] = raw[i];
 	}
 	seen_applied = joystick_config_applied();
 	seen_generation = joystick_config_generation();

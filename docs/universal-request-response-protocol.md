@@ -438,15 +438,15 @@ board's analog-axis children), not the report axis it maps to.
 
 | opcode | verb            | arg / data |
 |--------|-----------------|------------|
-| 0x01   | GET_AXIS_STATE  | no arg → `u8 version(=1) \| u8 n \| n × {i16 raw, i16 value} \| u32 buttons \| u8 hat` (LE). raw = the input's ADC count, value = what it puts on its report axis (-32767..32767); hat 0..7 from up clockwise, 8 centred. Plaintext-open read |
-| 0x02   | SET_AXIS_MAP    | arg: `u8 axis \| u8 out_axis (0..5 = X Y Z Rx Ry Rz, 0xFF off) \| u8 flags (bit0 invert)` (sealed, mutating). Live until the next COMMIT, never stored |
+| 0x01   | GET_AXIS_STATE  | no arg → `u8 version(=1) \| u8 n \| n × {i16 raw, i16 value} \| u32 buttons \| u8 hat` (LE). raw = the input's ADC count (before the noise filter), value = what it puts on its report axis (-32767..32767); hat 0..7 from up clockwise, 8 centred. Plaintext-open read |
+| 0x02   | SET_AXIS_MAP    | arg: `u8 axis \| u8 out_axis (0..5 = X Y Z Rx Ry Rz, 0xFF off) \| u8 flags (bit0 invert, bit1 radial: with its partner input axis ^ 1, the two take their deadzones and curve on the stick's distance from centre)` (sealed, mutating). Live until the next COMMIT, never stored |
 | 0x03   | SET_DEADZONE    | arg: `u8 axis \| u8 inner_pct \| u8 outer_pct`, inner + outer < 100 (sealed, mutating). Live until the next COMMIT |
-| 0x04   | CALIBRATE       | arg: `u8 axis (0xFF = every input) \| u8 step` (sealed, mutating): 0 begin (sweep the stick to its ends), 1 centre (it rests), 2 finish (apply and store), 3 cancel, 4 reset (the board default, stored). ERR_ARG for an input or step out of range; ERR_STATE for a step out of turn or a sweep under 64 counts a side. FINISH replies the deadzones the capture's holds suggest: `u8 version(=1) \| u8 n \| n × {u8 inner_pct, u8 outer_pct}` (0xFF = none measured; inner = the furthest rest + 1 %, outer = the edge band past the weakest held end + 1 %). The other steps, and firmware without the measurement, reply nothing |
-| 0x05   | GET_AXIS_CONFIG | no arg → `u8 version(=1) \| u8 hat_ways \| u8 n \| n × {u8 out_axis \| u8 flags \| u8 curve \| u8 inner_pct \| u8 outer_pct \| i16 min \| i16 centre \| i16 max}` (LE, 11 B each). Plaintext-open read |
+| 0x04   | CALIBRATE       | arg: `u8 axis (0xFF = every input) \| u8 step` (sealed, mutating): 0 begin (sweep the stick round its rim, let it go from each side), 1 centre (it rests), 2 finish (apply and store), 3 cancel, 4 reset (the board default, stored), 5 undo (back to the calibration the last FINISH, RESET or UNDO replaced, stored; kept until the unit restarts). ERR_ARG for an input or step out of range; ERR_STATE for a step out of turn, a sweep under 64 counts a side or nothing to undo. FINISH centres each input on the midpoint of its rests and sizes its noise filter from their jitter, then replies the deadzones the capture suggests: `u8 version(=1) \| u8 n \| n × {u8 inner_pct, u8 outer_pct}` (0xFF = none measured; inner = the furthest rest plus its jitter + 1 %, outer = the edge band past the weakest held end + 1 %; a radial stick's two inputs carry the stick's: its rests as one distance, and the weakest rim direction). The other steps, and firmware without the measurement, reply nothing |
+| 0x05   | GET_AXIS_CONFIG | no arg → `u8 version(=1) \| u8 hat_ways \| u8 n \| n × {u8 out_axis \| u8 flags \| u8 curve \| u8 inner_pct \| u8 outer_pct \| i16 min \| i16 centre \| i16 max}` (LE, 11 B each), then `n × {u8 fuzz \| u8 cal_flags}`: the noise filter in raw counts (capped at 255; 0 = off) and bit0 = an UNDO is kept. A reader that stops after the entries is unaffected. Plaintext-open read |
 | 0x06-0x7F | reserved     |            |
 
 `curve`: 0 linear, 1 aggressive, 2 relaxed, 3 precise. The calibration (raw
-min, centre, max) belongs to the unit: it is stored in its own settings key, so
+min, centre, max and the noise filter) belongs to the unit: it is stored in its own settings key, so
 a COMMIT never resets it, and it is never in a config (`TBL_JOYSTICK` carries
 the mapping, curve and deadzones).
 

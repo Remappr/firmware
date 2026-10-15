@@ -56,6 +56,10 @@ int joystick_config_init(void);
 /** What analog input @p input does: the config's entry with any live tweak. */
 const struct remappr_joy_axis_cfg *joystick_axis_cfg(uint8_t input);
 
+/** Input @p input and its partner (input ^ 1) are a radial stick: both flagged
+ *  REMAPPR_JOY_AXIS_FLAG_RADIAL. */
+bool joystick_radial_pair(uint8_t input);
+
 /** The config's hat ways (4 or 8). */
 uint8_t joystick_hat_ways(void);
 
@@ -83,6 +87,9 @@ void joystick_cal_init(void);
 /** The calibration analog input @p input is read with. */
 const struct remappr_joy_cal *joystick_cal(uint8_t input);
 
+/** REMAPPR_JOY_CAL_FLAG_* of input @p input (GET_AXIS_CONFIG). */
+uint8_t joystick_cal_flags(uint8_t input);
+
 /** A raw sample of @p input, for a capture in progress. */
 void joystick_cal_sample(uint8_t input, int16_t raw);
 
@@ -92,7 +99,7 @@ void joystick_cal_tick(void);
 
 /** One CALIBRATE step on @p axis (an input, or REMAPPR_JOY_CAL_ALL_AXES).
  *  0, -EINVAL (input or step out of range), -EAGAIN (the step does not fit
- *  the capture), or a store error. */
+ *  the capture, or there is nothing to undo), or a store error. */
 int joystick_cal_step(uint8_t axis, uint8_t step);
 
 /** The deadzones each input's finished capture suggests (0xFF where it has
@@ -101,7 +108,7 @@ void joystick_cal_suggest(struct remappr_control_joy_suggest *out);
 
 /* ---- main.c: the live state ---------------------------------------------- */
 
-/** The last raw count of analog input @p input. */
+/** The last raw count of analog input @p input (before the noise filter). */
 int16_t joystick_raw(uint8_t input);
 
 /** The live state for GET_AXIS_STATE. */

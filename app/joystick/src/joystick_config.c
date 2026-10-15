@@ -32,10 +32,23 @@ static struct remappr_action_binding binds[JOYSTICK_POSITIONS_MAX];
 static uint16_t bind_count;
 static uint32_t generation;
 static uint32_t applied;
+/* Inputs the board's sticks read (the n-th stick: inputs 2n and 2n + 1). With
+ * no config entry they are radial. */
+static uint8_t stick_inputs;
 
 const struct remappr_joy_axis_cfg *joystick_axis_cfg(uint8_t input)
 {
 	return &axis[input < REMAPPR_JOY_INPUTS_MAX ? input : 0];
+}
+
+bool joystick_radial_pair(uint8_t input)
+{
+	uint8_t x = (uint8_t)(input & ~1U);
+
+	if (x + 1U >= joystick_input_count()) {
+		return false;
+	}
+	return (axis[x].flags & axis[x + 1U].flags & REMAPPR_JOY_AXIS_FLAG_RADIAL) != 0U;
 }
 
 uint8_t joystick_hat_ways(void)
@@ -68,10 +81,16 @@ void joystick_config_touch(void)
 	generation++;
 }
 
-/* The config in force, live tweaks dropped. */
+/* The config in force, live tweaks dropped. A stick input the config leaves
+ * out is radial: its default. */
 static void take(const struct remappr_joystick_config *c)
 {
 	cfg = *c;
+	for (uint8_t i = 0; i < stick_inputs && i < REMAPPR_JOY_INPUTS_MAX; i++) {
+		if (!(cfg.axis_set & BIT(i))) {
+			cfg.axis[i].flags |= REMAPPR_JOY_AXIS_FLAG_RADIAL;
+		}
+	}
 	memcpy(axis, cfg.axis, sizeof(axis));
 	applied++;
 	generation++;
@@ -210,6 +229,8 @@ static int get_axis_config(void *user, struct remappr_control_joy_config *out)
 			.min = c->min,
 			.centre = c->centre,
 			.max = c->max,
+			.fuzz = c->fuzz,
+			.cal_flags = joystick_cal_flags(i),
 		};
 	}
 	return 0;
@@ -223,6 +244,19 @@ static const struct remappr_control_joystick_ops joystick_ops = {
 	.cal_suggest = cal_suggest,
 	.get_axis_config = get_axis_config,
 };
+
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+/* Two analog inputs per stick the board declares. */
+static uint8_t count_stick_inputs(const struct remappr_input_table *t)
+{
+	uint8_t n = 0U;
+
+	for (uint16_t i = 0; i < t->def_count; i++) {
+		n += (t->defs[i].cls == REMAPPR_INPUT_CLASS_STICK) ? 2U : 0U;
+	}
+	return n;
+}
+#endif
 
 int joystick_config_init(void)
 {
@@ -240,6 +274,15 @@ int joystick_config_init(void)
 		.apply = apply,
 	};
 
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+	/* Where the stick, the d-pad and the buttons sit, when the board says;
+	 * its sticks' inputs are radial by default, so this comes before the
+	 * stored config is applied. */
+	static struct remappr_input_table inputs;
+	bool has_layout = remappr_input_layout_dt(&inputs);
+
+	stick_inputs = has_layout ? count_stick_inputs(&inputs) : 0U;
+#endif
 	/* The hardware this joystick reports to the host (input-layout plan §1). */
 	desc.info.hw_caps = remappr_caps_runtime();
 	joystick_cal_init();
@@ -248,10 +291,7 @@ int joystick_config_init(void)
 	remappr_control_set_joystick_ops(remappr_device_config_control(),
 					 &joystick_ops, NULL);
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
-	/* Where the stick, the d-pad and the buttons sit, when the board says. */
-	static struct remappr_input_table inputs;
-
-	if (remappr_input_layout_dt(&inputs)) {
+	if (has_layout) {
 		remappr_control_set_input_ops(remappr_device_config_control(),
 					      &remappr_input_table_ops, &inputs);
 	}

@@ -2417,13 +2417,16 @@ ZTEST(control, test_joystick_axis_state_golden)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "source failed");
 }
 
-/* The byte-locked GET_AXIS_CONFIG golden the app mirrors. */
+/* The byte-locked GET_AXIS_CONFIG golden the app mirrors: the entries, then
+ * each input's noise filter (capped at 255) and calibration flags. */
 ZTEST(control, test_joystick_axis_config_golden)
 {
 	static const uint8_t golden[] = {
 		0x01, 0x08, 0x02,
 		0x00, 0x00, 0x01, 0x08, 0x05, 0x64, 0x00, 0x00, 0x08, 0xA0, 0x0F,
-		0x01, 0x01, 0x00, 0x08, 0x05, 0x00, 0x00, 0xD0, 0x07, 0xFF, 0x0F,
+		0x01, 0x03, 0x00, 0x08, 0x05, 0x00, 0x00, 0xD0, 0x07, 0xFF, 0x0F,
+		0x0C, 0x01,
+		0xFF, 0x00,
 	};
 	uint8_t resp[64];
 
@@ -2432,8 +2435,9 @@ ZTEST(control, test_joystick_axis_config_golden)
 		.hat_ways = 8,
 		.count = 2,
 		.axis = {
-			{0, 0, 1, 8, 5, 100, 2048, 4000},
-			{1, 1, 0, 8, 5, 0, 2000, 4095},
+			{0, 0, 1, 8, 5, 100, 2048, 4000, 12, REMAPPR_JOY_CAL_FLAG_UNDO},
+			{1, REMAPPR_JOY_AXIS_FLAG_INVERT | REMAPPR_JOY_AXIS_FLAG_RADIAL,
+			 0, 8, 5, 0, 2000, 4095, 300, 0},
 		},
 	};
 	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x54,

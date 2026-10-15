@@ -180,8 +180,8 @@ request through §9.2 fragmentation.
 | 0x01 | GET_AXIS_STATE | plaintext | — → `u8 ver \| u8 n \| n × i16 \| u32 buttons \| u8 hat` |
 | 0x02 | SET_AXIS_MAP | sealed, live until COMMIT | `u8 axis \| u8 out_axis \| u8 flags` |
 | 0x03 | SET_DEADZONE | sealed, live until COMMIT | `u8 axis \| u8 inner_pct \| u8 outer_pct` |
-| 0x04 | CALIBRATE | sealed | `u8 axis \| u8 step`: 0 begin, 1 centre, 2 finish and save, 3 cancel, 4 reset |
-| 0x05 | GET_AXIS_CONFIG | plaintext | — → per axis `{out, flags, curve, inner, outer, i16 min, centre, max}` |
+| 0x04 | CALIBRATE | sealed | `u8 axis \| u8 step`: 0 begin, 1 centre, 2 finish and save, 3 cancel, 4 reset, 5 undo |
+| 0x05 | GET_AXIS_CONFIG | plaintext | — → per axis `{out, flags, curve, inner, outer, i16 min, centre, max}`, then per axis `{u8 fuzz, u8 cal_flags}` |
 
 - As built (2026-10-15):
   - Zephyr's compatible is `analog-axis` (not `zephyr,input-analog-axis`), and
@@ -227,6 +227,44 @@ request through §9.2 fragmentation.
     neither, so inner <= 13 % and outer <= 11 %. FINISH replies them
     (`u8 version | u8 n | n × {inner, outer}`, 0xFF = none). The app shows
     them per stick with Apply, which stages them like any edit.
+  - Calibration review against dualshock-tools and calibrate-joystick
+    (2026-10-15):
+    - Centre from rests: CENTRE takes the still window the stick rests in
+      (its midpoint, not one reading) as a first guess; FINISH takes the
+      midpoint of every rest within 12 % of it. A stick let go from one side
+      stops short on that side, so one reading carried that bias into the
+      centre and doubled the inner deadzone needed. Inner = the furthest
+      rest from that centre plus half its jitter, + 1 % (<= 14 %).
+    - Noise filter: a hold is where the stick settled — the readings from
+      the moment the window counts as still, not the creep back before it
+      (first HW run: whole-window spreads hit the 40-count band, true rest
+      noise is 16–17 counts p-p) — and keeps their spread, and their jitter:
+      the spread over the first 150 ms of it (second run: an open-ended
+      settled band still caught a long rest's spikes and drift, 26–29); FINISH
+      stores the rests' median jitter as the input's `fuzz`, applied to raw counts before the calibration the way
+      the Linux input core does (`remappr_joy_defuzz`: within fuzz/2 stay,
+      within fuzz a quarter, within 2·fuzz half, else follow). The capture,
+      the rim and GET_AXIS_STATE's raw see the unfiltered count. The stored
+      record gained a version byte (1) and `fuzz`; a version-0 record (38 B)
+      still loads, with no filter.
+    - Radial sticks: `TBL_JOYSTICK` / SET_AXIS_MAP flags bit1 RADIAL. When
+      both inputs of a stick (2n, 2n + 1) carry it, each takes its deadzones
+      and curve on the stick's distance from centre (`remappr_joy_shape_stick`),
+      then its own invert; the distance reads full from 32767, so a square
+      gate's corner reports a full circle. A stick input the config leaves
+      out (the board's STICK entries) is radial by default; an entry decides
+      for itself. While both inputs of a stick capture, their readings trace
+      the rim in 16 directions (the furthest reading in each); a radial
+      stick's FINISH suggestion takes inner from both axes' rests as one
+      distance and outer = 100 − the weakest direction pushed past 80 % + 1 %.
+    - UNDO (step 5): FINISH, RESET and UNDO keep the calibration they
+      replace; UNDO swaps it back (a second UNDO goes forward again), for
+      every selected input or none, until the unit restarts.
+      GET_AXIS_CONFIG's tail `cal_flags` bit0 says one is kept.
+    - Host side, calibrate-joystick's lesson: Linux gives a USB gamepad's
+      axes `flat` = range/16 (12.5 % of a half-range) and `fuzz` = range/256;
+      apps that honour `flat` stack it on the joystick's own deadzone. The
+      app ships a hwdb rule that sets `flat` to 0 for 1209:0004.
   - Radio device type JOYSTICK = 4 is defined and bridged, but pairing still
     refuses device types past CONFIG_TOOL (3): the radio leg is step 5.
 
