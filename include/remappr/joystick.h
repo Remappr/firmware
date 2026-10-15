@@ -168,21 +168,24 @@ struct remappr_action remappr_joy_default_action(uint16_t position, int dpad_dir
 
 /*
  * While it captures, a calibration also notes where the stick is held still:
- * a hold is REMAPPR_JOY_SETTLE_SAMPLES readings in a row that stay within
- * REMAPPR_JOY_SETTLE_DELTA counts (100 ms at the 5 ms poll). Holds near the
- * centre are where the stick comes to rest, so the furthest one sizes the
- * inner deadzone; holds near an end are how far it is pushed, so the weakest
- * sizes the outer one (remappr_joy_calib_suggest). A diagonal, which reaches
- * neither band on either axis, counts for neither.
+ * a hold is a reading that stays within REMAPPR_JOY_SETTLE_DELTA counts for
+ * REMAPPR_JOY_SETTLE_MS. It is timed, not counted: an ADC driver that reports
+ * only changes sends a still stick no samples at all and a slow sweep many
+ * small ones, so the caller passes the time with each sample and ticks the
+ * capture between them (remappr_joy_calib_tick). Holds near the centre are
+ * where the stick comes to rest, so the furthest one sizes the inner
+ * deadzone; holds at an end are how far it is pushed, so the weakest sizes
+ * the outer one (remappr_joy_calib_suggest). Anything between (a slow pass,
+ * a diagonal) counts for neither.
  */
 #define REMAPPR_JOY_SETTLE_DELTA   40
-#define REMAPPR_JOY_SETTLE_SAMPLES 20U
+#define REMAPPR_JOY_SETTLE_MS      150U
 /** Holds a capture keeps (the latest). */
 #define REMAPPR_JOY_CALIB_HOLDS    16U
 /** A hold within this % of a side from the centre is a rest. */
-#define REMAPPR_JOY_REST_BAND_PCT  25U
+#define REMAPPR_JOY_REST_BAND_PCT  12U
 /** A hold at least this % of a side from the centre is an end. */
-#define REMAPPR_JOY_EDGE_BAND_PCT  75U
+#define REMAPPR_JOY_EDGE_BAND_PCT  90U
 /** No suggestion: nothing was measured for it. */
 #define REMAPPR_JOY_SUGGEST_NONE   0xFFU
 
@@ -193,11 +196,12 @@ struct remappr_joy_calib {
 	int16_t min;
 	int16_t max;
 	int16_t centre;
-	/* The current still window and whether it was taken as a hold. */
-	int16_t win_lo;
-	int16_t win_hi;
-	uint8_t still;
-	bool    held;
+	/* The current still window: its band, when it opened (ms), whether it
+	 * was taken as a hold. */
+	int16_t  win_lo;
+	int16_t  win_hi;
+	uint32_t win_start;
+	bool     held;
 	/* The latest holds (midpoints of their windows), oldest overwritten. */
 	uint8_t holds;
 	uint8_t next_hold;
@@ -219,11 +223,19 @@ enum remappr_joy_calib_result {
 	REMAPPR_JOY_CALIB_TOO_NARROW = -2, /* a side spans < CAL_MIN_SPAN counts */
 };
 
-/** Start a capture at @p raw (the current reading). */
-void remappr_joy_calib_begin(struct remappr_joy_calib *c, int16_t raw);
+/** Start a capture at @p raw (the current reading) at @p now_ms. */
+void remappr_joy_calib_begin(struct remappr_joy_calib *c, int16_t raw,
+			     uint32_t now_ms);
 
-/** Widen the captured range by @p raw (no-op unless active). */
-void remappr_joy_calib_sample(struct remappr_joy_calib *c, int16_t raw);
+/** Widen the captured range by @p raw, read at @p now_ms, and follow the
+ *  still window (no-op unless active). */
+void remappr_joy_calib_sample(struct remappr_joy_calib *c, int16_t raw,
+			      uint32_t now_ms);
+
+/** Take the current still window as a hold once it has lasted
+ *  REMAPPR_JOY_SETTLE_MS, with no new sample needed (no-op unless active).
+ *  Call it between samples. */
+void remappr_joy_calib_tick(struct remappr_joy_calib *c, uint32_t now_ms);
 
 /** Take @p raw as the rest position. False unless active. */
 bool remappr_joy_calib_centre(struct remappr_joy_calib *c, int16_t raw);
@@ -236,7 +248,7 @@ void remappr_joy_calib_cancel(struct remappr_joy_calib *c);
 
 /** The deadzones @p c's holds suggest, against @p cal (the calibration it
  *  finished into): inner = the furthest rest + 1 %, outer = 100 - the weakest
- *  end + 1 %. Both stay under 30 %, so inner + outer < 100. */
+ *  end + 1 %. The bands keep inner <= 13 % and outer <= 11 %. */
 void remappr_joy_calib_suggest(const struct remappr_joy_calib *c,
 			       const struct remappr_joy_cal *cal,
 			       struct remappr_joy_suggest *out);

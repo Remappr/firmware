@@ -311,6 +311,7 @@ int main(void)
 		if (k_msgq_get(&joy_msgq, &je, LOOP_WAIT) == 0) {
 			apply_event(&je);
 		}
+		joystick_cal_tick();
 		joystick_control_poll();
 		follow_settings();
 		if (k_msgq_num_used_get(&joy_msgq) == 0U) {

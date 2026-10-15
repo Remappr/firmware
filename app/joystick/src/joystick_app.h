@@ -86,6 +86,10 @@ const struct remappr_joy_cal *joystick_cal(uint8_t input);
 /** A raw sample of @p input, for a capture in progress. */
 void joystick_cal_sample(uint8_t input, int16_t raw);
 
+/** Let the captures in progress see time pass: the ADC driver reports only
+ *  changes, so a stick held still sends nothing. Call it every loop. */
+void joystick_cal_tick(void);
+
 /** One CALIBRATE step on @p axis (an input, or REMAPPR_JOY_CAL_ALL_AXES).
  *  0, -EINVAL (input or step out of range), -EAGAIN (the step does not fit
  *  the capture), or a store error. */

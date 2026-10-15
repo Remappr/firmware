@@ -15,12 +15,13 @@
 
 #include <remappr/joystick.h>
 
-/* Start a still window at @p raw. */
-static void window_start(struct remappr_joy_calib *c, int16_t raw)
+/* Start a still window at @p raw, opened at @p now_ms. */
+static void window_start(struct remappr_joy_calib *c, int16_t raw,
+			 uint32_t now_ms)
 {
 	c->win_lo = raw;
 	c->win_hi = raw;
-	c->still = 1U;
+	c->win_start = now_ms;
 	c->held = false;
 }
 
@@ -33,45 +34,66 @@ static void hold_record(struct remappr_joy_calib *c, int16_t at)
 	}
 }
 
-/* Grow the still window by @p raw, or start a new one when it moves out of
- * the settle band; a window that lasts SETTLE_SAMPLES is one hold. */
-static void hold_track(struct remappr_joy_calib *c, int16_t raw)
+/* The still window, once it has lasted SETTLE_MS, is one hold. */
+static void hold_check(struct remappr_joy_calib *c, uint32_t now_ms)
+{
+	if (c->held || now_ms - c->win_start < REMAPPR_JOY_SETTLE_MS) {
+		return;
+	}
+	hold_record(c, (int16_t)(((int32_t)c->win_lo + c->win_hi) / 2));
+	c->held = true;
+}
+
+/* Grow the still window by @p raw, or close it and start a new one when the
+ * reading leaves the settle band. A window that lasted SETTLE_MS before it
+ * closed is a hold even if no tick saw it. */
+static void hold_track(struct remappr_joy_calib *c, int16_t raw,
+		       uint32_t now_ms)
 {
 	int16_t lo = (raw < c->win_lo) ? raw : c->win_lo;
 	int16_t hi = (raw > c->win_hi) ? raw : c->win_hi;
 
-	if (c->still == 0U || (int32_t)hi - lo > REMAPPR_JOY_SETTLE_DELTA) {
-		window_start(c, raw);
+	hold_check(c, now_ms);
+	if ((int32_t)hi - lo > REMAPPR_JOY_SETTLE_DELTA) {
+		window_start(c, raw, now_ms);
 		return;
 	}
 	c->win_lo = lo;
 	c->win_hi = hi;
-	if (c->still < REMAPPR_JOY_SETTLE_SAMPLES) {
-		c->still++;
-	}
-	if (c->still == REMAPPR_JOY_SETTLE_SAMPLES && !c->held) {
-		hold_record(c, (int16_t)(((int32_t)lo + hi) / 2));
-		c->held = true;
-	}
 }
 
-void remappr_joy_calib_begin(struct remappr_joy_calib *c, int16_t raw)
+/* Widen the captured range by @p raw. */
+static void widen(struct remappr_joy_calib *c, int16_t raw)
+{
+	c->min = (raw < c->min) ? raw : c->min;
+	c->max = (raw > c->max) ? raw : c->max;
+}
+
+void remappr_joy_calib_begin(struct remappr_joy_calib *c, int16_t raw,
+			     uint32_t now_ms)
 {
 	memset(c, 0, sizeof(*c));
 	c->active = true;
 	c->min = raw;
 	c->max = raw;
-	window_start(c, raw);
+	window_start(c, raw, now_ms);
 }
 
-void remappr_joy_calib_sample(struct remappr_joy_calib *c, int16_t raw)
+void remappr_joy_calib_sample(struct remappr_joy_calib *c, int16_t raw,
+			      uint32_t now_ms)
 {
 	if (!c->active) {
 		return;
 	}
-	c->min = (raw < c->min) ? raw : c->min;
-	c->max = (raw > c->max) ? raw : c->max;
-	hold_track(c, raw);
+	widen(c, raw);
+	hold_track(c, raw, now_ms);
+}
+
+void remappr_joy_calib_tick(struct remappr_joy_calib *c, uint32_t now_ms)
+{
+	if (c->active) {
+		hold_check(c, now_ms);
+	}
 }
 
 bool remappr_joy_calib_centre(struct remappr_joy_calib *c, int16_t raw)
@@ -79,7 +101,7 @@ bool remappr_joy_calib_centre(struct remappr_joy_calib *c, int16_t raw)
 	if (!c->active) {
 		return false;
 	}
-	remappr_joy_calib_sample(c, raw);
+	widen(c, raw);
 	c->centre = raw;
 	c->centred = true;
 	return true;

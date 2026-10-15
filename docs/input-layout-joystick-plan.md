@@ -217,10 +217,14 @@ request through §9.2 fragmentation.
     gpio-keys takes a GPIOTE channel per pin and the nine keys outnumber the
     eight channels. The main stack is 4 KB: VALIDATE_CONFIG overflowed 1 KB.
   - Deadzone suggestion (2026-10-15, first hardware bring-up): a capture
-    also notes holds — 20 readings in a row within 40 counts (100 ms) — and
-    keeps the latest 16. At finish, holds within 25 % of a side from the
-    centre are rests (inner = furthest + 1 %), holds past 75 % are ends
-    (outer = 100 − weakest + 1 %); a diagonal is neither. FINISH replies them
+    also notes holds — a reading that stays within 40 counts for 150 ms —
+    and keeps the latest 16. Holds are timed, not counted: analog-axis
+    reports only changes, so a still stick sends no samples (the main loop
+    ticks the capture) and a slow sweep sends many small ones (which once
+    passed for a hold and suggested inner 21 %). At finish, holds within
+    12 % of a side from the centre are rests (inner = furthest + 1 %), holds
+    past 90 % are ends (outer = 100 − weakest + 1 %); anything between is
+    neither, so inner <= 13 % and outer <= 11 %. FINISH replies them
     (`u8 version | u8 n | n × {inner, outer}`, 0xFF = none). The app shows
     them per stick with Apply, which stages them like any edit.
   - Radio device type JOYSTICK = 4 is defined and bridged, but pairing still
