@@ -39,7 +39,16 @@ const struct remappr_joy_cal *joystick_cal(uint8_t input)
 void joystick_cal_sample(uint8_t input, int16_t raw)
 {
 	if (input < REMAPPR_JOY_INPUTS_MAX) {
-		remappr_joy_calib_sample(&capture[input], raw);
+		remappr_joy_calib_sample(&capture[input], raw, k_uptime_get_32());
+	}
+}
+
+void joystick_cal_tick(void)
+{
+	uint32_t now = k_uptime_get_32();
+
+	for (uint8_t i = 0; i < REMAPPR_JOY_INPUTS_MAX; i++) {
+		remappr_joy_calib_tick(&capture[i], now);
 	}
 }
 
@@ -125,7 +134,8 @@ void joystick_cal_init(void)
 static int step_begin(uint8_t first, uint8_t last)
 {
 	for (uint8_t i = first; i < last; i++) {
-		remappr_joy_calib_begin(&capture[i], joystick_raw(i));
+		remappr_joy_calib_begin(&capture[i], joystick_raw(i),
+					k_uptime_get_32());
 	}
 	return 0;
 }
