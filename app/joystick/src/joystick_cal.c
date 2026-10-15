@@ -188,6 +188,23 @@ static int (*const steps[])(uint8_t first, uint8_t last) = {
 	[REMAPPR_JOY_CAL_RESET] = step_reset,
 };
 
+void joystick_cal_suggest(struct remappr_control_joy_suggest *out)
+{
+	out->count = joystick_input_count();
+	for (uint8_t i = 0; i < out->count && i < REMAPPR_JOY_INPUTS_MAX; i++) {
+		struct remappr_joy_suggest s = {
+			REMAPPR_JOY_SUGGEST_NONE, REMAPPR_JOY_SUGGEST_NONE,
+		};
+
+		/* Finished: centred and no longer capturing. */
+		if (capture[i].centred && !capture[i].active) {
+			remappr_joy_calib_suggest(&capture[i], &cal[i], &s);
+		}
+		out->inner_pct[i] = s.inner_pct;
+		out->outer_pct[i] = s.outer_pct;
+	}
+}
+
 int joystick_cal_step(uint8_t axis, uint8_t step)
 {
 	uint8_t n = joystick_input_count();

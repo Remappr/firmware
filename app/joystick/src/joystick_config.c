@@ -186,6 +186,13 @@ static int calibrate(void *user, uint8_t input, uint8_t step)
 	return joystick_cal_step(input, step);
 }
 
+static int cal_suggest(void *user, struct remappr_control_joy_suggest *out)
+{
+	ARG_UNUSED(user);
+	joystick_cal_suggest(out);
+	return 0;
+}
+
 static int get_axis_config(void *user, struct remappr_control_joy_config *out)
 {
 	ARG_UNUSED(user);
@@ -213,6 +220,7 @@ static const struct remappr_control_joystick_ops joystick_ops = {
 	.set_axis_map = set_axis_map,
 	.set_deadzone = set_deadzone,
 	.calibrate = calibrate,
+	.cal_suggest = cal_suggest,
 	.get_axis_config = get_axis_config,
 };
 

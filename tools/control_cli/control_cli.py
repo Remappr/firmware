@@ -166,7 +166,8 @@ MOUSE_SET_SCROLL_MODE = 0x04    # arg: u8 mode (sealed/mutating)
 JOY_GET_AXIS_STATE = 0x01   # -> ver|n|n x {i16 raw, i16 value}|u32 buttons|u8 hat
 JOY_SET_AXIS_MAP = 0x02     # arg: u8 axis|u8 out_axis|u8 flags (sealed, live)
 JOY_SET_DEADZONE = 0x03     # arg: u8 axis|u8 inner|u8 outer (sealed, live)
-JOY_CALIBRATE = 0x04        # arg: u8 axis (0xFF = all)|u8 step (sealed)
+JOY_CALIBRATE = 0x04        # arg: u8 axis (0xFF = all)|u8 step (sealed);
+                            # FINISH -> ver|n|n x {u8 inner, u8 outer} (0xFF none)
 JOY_GET_AXIS_CONFIG = 0x05  # -> ver|hat_ways|n|n x 11-B axis config
 JOY_CAL_STEPS = {"begin": 0, "centre": 1, "finish": 2, "cancel": 3, "reset": 4}
 JOY_CAL_ALL = 0xFF
@@ -989,6 +990,36 @@ def parse_joy_config(data: bytes) -> dict:
     return {"hat_ways": data[1], "axes": axes}
 
 
+JOY_SUGGEST_NONE = 0xFF
+
+
+def parse_joy_suggest(data: bytes) -> list:
+    """CALIBRATE FINISH reply -> [(inner_pct, outer_pct)] per input, None where
+    nothing was measured. An empty reply (older firmware) -> []."""
+    if not data:
+        return []
+    if len(data) < 2 or data[0] != 1:
+        raise ControlError("unknown calibrate reply")
+    n = data[1]
+    if len(data) < 2 + 2 * n:
+        raise ControlError(f"calibrate payload too short ({len(data)} B)")
+    pct = lambda v: None if v == JOY_SUGGEST_NONE else v  # noqa: E731
+    return [(pct(data[2 + 2 * i]), pct(data[3 + 2 * i])) for i in range(n)]
+
+
+def cmd_joy_cal(ctrl: Control, which: int, step: str) -> None:
+    """JOYSTICK.CALIBRATE one step; FINISH prints the deadzones the capture
+    suggests (input-layout plan §4)."""
+    data = ctrl.universal_ok(NS_JOYSTICK, JOY_CALIBRATE, 0,
+                             bytes([which, JOY_CAL_STEPS[step]]))
+    name = "all" if which == JOY_CAL_ALL else str(which)
+    print(f"  calibrate {name}: {step}")
+    for i, (inner, outer) in enumerate(parse_joy_suggest(data)):
+        show = lambda v: "-" if v is None else f"{v}%"  # noqa: E731
+        print(f"  input {i}: suggested deadzone inner {show(inner)}, "
+              f"outer {show(outer)}")
+
+
 def _joy_axis_name(out: int) -> str:
     return JOY_AXIS_NAMES[out] if out < len(JOY_AXIS_NAMES) else "off"
 
@@ -1733,9 +1764,7 @@ def main() -> int:
                             f"{args.outer}% (live)")
             elif args.cmd == "joy-cal":
                 which = JOY_CAL_ALL if args.input == "all" else int(args.input)
-                cmd_joy_set(ctrl, JOY_CALIBRATE,
-                            bytes([which, JOY_CAL_STEPS[args.step]]),
-                            f"calibrate {args.input}: {args.step}")
+                cmd_joy_cal(ctrl, which, args.step)
             elif args.cmd == "haptic":
                 cmd_haptic(ctrl, args.effect, args.intensity, args.duration,
                            args.short_id)
