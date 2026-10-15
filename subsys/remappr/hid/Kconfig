@@ -36,7 +36,7 @@ config REMAPPR_USBD_PID
 	default 0x0001
 	help
 	  Development PIDs under the pid.codes VID (0x1209): 0x0001 keyboard,
-	  0x0002 dongle. Replace with a project allocation before any public
+	  0x0002 dongle, 0x0003 mouse, 0x0004 joystick. Replace with a project allocation before any public
 	  release.
 
 config REMAPPR_USBD_MAX_POWER
@@ -121,3 +121,18 @@ config REMAPPR_HID_MOUSE
 	  the keyboard init registers this interface on the same usbd device and
 	  enables the stack once, which is what a keyboard binding mouse actions
 	  (&mousekey / &mousemove / &scroll) needs to reach a wired host.
+
+config REMAPPR_HID_GAMEPAD
+	bool "Remappr USB HID gamepad / joystick interface"
+	depends on REMAPPR
+	select REMAPPR_USBD
+	# The report comes from the joystick model (lib/joystick), so the two are
+	# never enabled apart.
+	select REMAPPR_JOYSTICK
+	help
+	  Standalone joystick-node USB interface (input-layout plan §4): one
+	  17-byte report, 32 buttons, an 8-way hat and six 16-bit axes, no
+	  report id. The application usage is Gamepad, or Joystick when the
+	  board's remappr,input-layout form is INPUT_FORM_FLIGHTSTICK. Requires
+	  a zephyr,hid-device node labelled hid_gamepad (in-report-size 17) and
+	  a usb-device controller (zephyr_udc0), so enable it per board.

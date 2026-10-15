@@ -221,6 +221,7 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_VERB_CAP_MOUSE    = 1u << 11, /* MOUSE-namespace ops wired (§5.4) */
 	REMAPPR_CTRL_VERB_CAP_CLUSTER_DIAG = 1u << 12, /* GET_CLUSTER_DIAG source wired */
 	REMAPPR_CTRL_VERB_CAP_UNICODE  = 1u << 14, /* unicode input-method ops wired  */
+	REMAPPR_CTRL_VERB_CAP_JOYSTICK = 1u << 15, /* JOYSTICK-namespace ops wired    */
 	/* SUBSCRIBE_EVENTS/UNSUBSCRIBE (§7.5) are discovered via the manifest, not a
 	 * capability bit — 1u << 13 is reserved for a future per-event-class cap. */
 };
@@ -675,6 +676,115 @@ struct remappr_control_mouse_ops {
 	int (*set_scroll_mode)(void *user, uint8_t mode);
 };
 
+// pattern-check: skip Strategy extended — joystick_ops mirrors the mouse_ops wired-handler idiom above; consts + structs
+/* ---- JOYSTICK namespace (0x03, input-layout plan §4) ----------------------
+ * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
+ * REMAPPR_NS_JOYSTICK. PROVISIONAL: the manifest lists the namespace with
+ * ns_version 0 until the layouts below are frozen. Wired via
+ * remappr_control_set_joystick_ops(); each verb is manifest-listed only when
+ * its op is non-NULL. "axis" in an argument is the ANALOG INPUT index (0..5),
+ * not the report axis it maps to. */
+enum remappr_joystick_verb {
+	/** data: u8 version(=1) | u8 n | n x {i16 raw, i16 value} | u32 buttons |
+	 *  u8 hat. raw = the input's ADC count, value = what it puts on its report
+	 *  axis. Plaintext-open read. */
+	REMAPPR_JOYSTICK_GET_AXIS_STATE  = 0x01,
+	/** arg: u8 axis | u8 out_axis (0..5, 0xFF off) | u8 flags. Sealed,
+	 *  mutating; live until the next COMMIT, not stored. */
+	REMAPPR_JOYSTICK_SET_AXIS_MAP    = 0x02,
+	/** arg: u8 axis | u8 inner_pct | u8 outer_pct. Sealed, mutating; live
+	 *  until the next COMMIT, not stored. */
+	REMAPPR_JOYSTICK_SET_DEADZONE    = 0x03,
+	/** arg: u8 axis (0xFF = every input) | u8 step (enum
+	 *  remappr_joy_calibrate_step). Sealed, mutating. FINISH stores the
+	 *  calibration (the unit's, never the config's). */
+	REMAPPR_JOYSTICK_CALIBRATE       = 0x04,
+	/** data: u8 version(=1) | u8 hat_ways | u8 n | n x {u8 out_axis | u8 flags
+	 *  | u8 curve | u8 inner_pct | u8 outer_pct | i16 min | i16 centre |
+	 *  i16 max}. Plaintext-open read. */
+	REMAPPR_JOYSTICK_GET_AXIS_CONFIG = 0x05,
+	/* 0x06..0x7F reserved. */
+};
+
+/** The JOYSTICK namespace's manifest ns_version while provisional. */
+#define REMAPPR_JOYSTICK_NS_VERSION 0U
+
+/** CALIBRATE steps. */
+enum remappr_joy_calibrate_step {
+	REMAPPR_JOY_CAL_BEGIN  = 0, /* start capturing: sweep the stick       */
+	REMAPPR_JOY_CAL_CENTRE = 1, /* the stick rests: take it as the centre */
+	REMAPPR_JOY_CAL_FINISH = 2, /* end the capture, apply and store it    */
+	REMAPPR_JOY_CAL_CANCEL = 3, /* drop the capture                       */
+	REMAPPR_JOY_CAL_RESET  = 4, /* back to the board's default, stored    */
+};
+
+/** CALIBRATE axis byte: every input at once. */
+#define REMAPPR_JOY_CAL_ALL_AXES 0xFFU
+
+/** Analog inputs a joystick reply may carry (= the report's axes). */
+#define REMAPPR_CONTROL_JOY_AXES_MAX 6U
+
+/** JOYSTICK wire sizes. */
+#define REMAPPR_CONTROL_JOY_STATE_HDR_LEN   2U /* version + n            */
+#define REMAPPR_CONTROL_JOY_STATE_AXIS_LEN  4U /* i16 raw + i16 value     */
+#define REMAPPR_CONTROL_JOY_STATE_TAIL_LEN  5U /* u32 buttons + u8 hat    */
+#define REMAPPR_CONTROL_JOY_CONFIG_HDR_LEN  3U /* version + hat_ways + n  */
+#define REMAPPR_CONTROL_JOY_CONFIG_AXIS_LEN 11U
+#define REMAPPR_CONTROL_SET_AXIS_MAP_ARGLEN 3U
+#define REMAPPR_CONTROL_SET_DEADZONE_ARGLEN 3U
+#define REMAPPR_CONTROL_CALIBRATE_ARGLEN    2U
+
+/** One analog input's live state (GET_AXIS_STATE). */
+struct remappr_control_joy_axis_state {
+	int16_t raw;
+	int16_t value;
+};
+
+/** The joystick's live state (GET_AXIS_STATE). */
+struct remappr_control_joy_state {
+	uint8_t  count; /* analog inputs, <= REMAPPR_CONTROL_JOY_AXES_MAX */
+	struct remappr_control_joy_axis_state axis[REMAPPR_CONTROL_JOY_AXES_MAX];
+	uint32_t buttons;
+	uint8_t  hat;
+};
+
+/** One analog input's config and calibration (GET_AXIS_CONFIG). */
+struct remappr_control_joy_axis_config {
+	uint8_t out_axis;
+	uint8_t flags;
+	uint8_t curve;
+	uint8_t inner_pct;
+	uint8_t outer_pct;
+	int16_t min;
+	int16_t centre;
+	int16_t max;
+};
+
+/** The joystick's config (GET_AXIS_CONFIG). */
+struct remappr_control_joy_config {
+	uint8_t hat_ways;
+	uint8_t count; /* analog inputs, <= REMAPPR_CONTROL_JOY_AXES_MAX */
+	struct remappr_control_joy_axis_config axis[REMAPPR_CONTROL_JOY_AXES_MAX];
+};
+
+/**
+ * JOYSTICK-namespace ops (§4), wired by the joystick app. Any member may be
+ * NULL — that verb then reports ERR_CMD and is absent from the manifest. The
+ * getters return 0, or non-zero for ERR_STATE. The setters return 0, or
+ * non-zero for an input or value out of range (ERR_ARG). calibrate returns 0,
+ * -EINVAL for an input or step out of range (ERR_ARG), or another negative
+ * value when the step does not fit the capture (finish before a centre, too
+ * narrow a sweep, a store failure: ERR_STATE). All run on the dispatch thread.
+ */
+struct remappr_control_joystick_ops {
+	int (*get_axis_state)(void *user, struct remappr_control_joy_state *out);
+	int (*set_axis_map)(void *user, uint8_t axis, uint8_t out_axis, uint8_t flags);
+	int (*set_deadzone)(void *user, uint8_t axis, uint8_t inner_pct,
+			    uint8_t outer_pct);
+	int (*calibrate)(void *user, uint8_t axis, uint8_t step);
+	int (*get_axis_config)(void *user, struct remappr_control_joy_config *out);
+};
+
 /* ---- INPUT namespace (0x09, input-layout plan §2) -------------------------
  * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
  * REMAPPR_NS_INPUT. Wired via remappr_control_set_input_ops(); the namespace is
@@ -813,6 +923,12 @@ struct remappr_control {
 	 * and the namespace is absent from the manifest/personality map. */
 	const struct remappr_control_mouse_ops *mouse_ops;
 	void                                   *mouse_user;
+
+	/* Optional JOYSTICK-namespace ops (input-layout plan §4). NULL until
+	 * wired via remappr_control_set_joystick_ops(); the JOYSTICK verbs then
+	 * report ERR_CMD and the namespace is absent from the manifest. */
+	const struct remappr_control_joystick_ops *joystick_ops;
+	void                                      *joystick_user;
 
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	/* Optional INPUT-namespace layout source (input-layout plan §2). NULL
@@ -967,6 +1083,16 @@ void remappr_control_set_unicode_ops(struct remappr_control *c,
 void remappr_control_set_mouse_ops(struct remappr_control *c,
 				   const struct remappr_control_mouse_ops *ops,
 				   void *user);
+
+/**
+ * Wire the JOYSTICK-namespace ops (input-layout plan §4) into the control
+ * core: the wired verbs appear in the manifest (ns_version 0, provisional),
+ * the JOYSTICK namespace joins the personality map and the CAP_JOYSTICK bit is
+ * set. Pass @p ops = NULL to disable again.
+ */
+void remappr_control_set_joystick_ops(struct remappr_control *c,
+				      const struct remappr_control_joystick_ops *ops,
+				      void *user);
 
 /**
  * Wire the COMMON report-rate ops (§7.4) into the control core, enabling the

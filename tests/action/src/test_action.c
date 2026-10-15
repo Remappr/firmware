@@ -12,6 +12,7 @@
 
 #define KBD  REMAPPR_PERSONALITY_KEYBOARD_NODE
 #define MOUSE REMAPPR_PERSONALITY_MOUSE_NODE
+#define JOY  REMAPPR_PERSONALITY_JOYSTICK_NODE
 
 /* ---- the action record is the 8-byte blob record (§F) ------------------- */
 
@@ -517,16 +518,100 @@ ZTEST(action, test_device_unsupported_on_keyboard)
 	zassert_equal(out.kind, REMAPPR_ACT_NONE);
 }
 
+/* ---- GAMEPAD: the joystick's report (input-layout plan §4) -------------- */
+
+ZTEST(action, test_gamepad_button_to_index)
+{
+	struct remappr_action a = remappr_action_gamepad_button(1);
+	struct remappr_output_descriptor out;
+
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out), REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_GAMEPAD_BUTTON);
+	zassert_equal(out.u.gamepad.index, 0, "button 1 is index 0");
+	zassert_equal(out.targets, REMAPPR_OUT_TGT_HID);
+	zassert_true(out.pressed);
+
+	a = remappr_action_gamepad_button(32);
+	zassert_equal(remappr_action_resolve(JOY, &a, false, &out), REMAPPR_ACTION_OK);
+	zassert_equal(out.u.gamepad.index, 31);
+	zassert_false(out.pressed);
+}
+
+ZTEST(action, test_gamepad_button_out_of_range_invalid)
+{
+	struct remappr_output_descriptor out;
+	struct remappr_action a = remappr_action_gamepad_button(0);
+
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+	a = remappr_action_gamepad_button(33);
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+	zassert_equal(out.kind, REMAPPR_ACT_NONE);
+}
+
+ZTEST(action, test_gamepad_hat_directions)
+{
+	struct remappr_output_descriptor out;
+	struct remappr_action a = remappr_action_gamepad_hat(7);
+
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out), REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_GAMEPAD_HAT);
+	zassert_equal(out.u.gamepad.index, 7);
+
+	a = remappr_action_gamepad_hat(8);
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+ZTEST(action, test_gamepad_axis_value)
+{
+	struct remappr_output_descriptor out;
+	struct remappr_action a = remappr_action_gamepad_axis(5, -1200);
+
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out), REMAPPR_ACTION_OK);
+	zassert_equal(out.kind, REMAPPR_ACT_GAMEPAD_AXIS);
+	zassert_equal(out.u.gamepad.index, 5);
+	zassert_equal(out.u.gamepad.value, -1200);
+
+	/* -32768 is outside the report's logical range: it reads as -32767. */
+	a = remappr_action_gamepad_axis(0, INT16_MIN);
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out), REMAPPR_ACTION_OK);
+	zassert_equal(out.u.gamepad.value, -32767);
+
+	a = remappr_action_gamepad_axis(6, 0);
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out),
+		      REMAPPR_ACTION_INVALID);
+}
+
+ZTEST(action, test_gamepad_only_on_a_joystick)
+{
+	struct remappr_output_descriptor out;
+	struct remappr_action a = remappr_action_gamepad_button(1);
+
+	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+		      REMAPPR_ACTION_UNSUPPORTED);
+	zassert_equal(remappr_action_resolve(MOUSE, &a, true, &out),
+		      REMAPPR_ACTION_UNSUPPORTED);
+	zassert_true(remappr_personality_can_emit(JOY, REMAPPR_ACT_OUTPUT));
+	zassert_true(remappr_personality_can_emit(JOY, REMAPPR_ACT_DEVICE));
+	zassert_false(remappr_personality_can_emit(JOY, REMAPPR_ACT_KEYBOARD));
+	zassert_false(remappr_personality_can_emit(JOY, REMAPPR_ACT_POINTER));
+}
+
 /* ---- reserved gamepad/audio kinds: primed but UNSUPPORTED today --------- */
 
 ZTEST(action, test_reserved_gamepad_unsupported)
 {
-	struct remappr_action a = {.kind = REMAPPR_ACT_RESERVED_GAMEPAD_BASE};
+	struct remappr_action a = {.kind = REMAPPR_ACT_GAMEPAD_LAST_KNOWN + 1U};
 	struct remappr_output_descriptor out;
 
-	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out),
 		      REMAPPR_ACTION_UNSUPPORTED);
 	zassert_equal(out.kind, REMAPPR_ACT_NONE);
+	a.kind = REMAPPR_ACT_RESERVED_GAMEPAD_LAST;
+	zassert_equal(remappr_action_resolve(JOY, &a, true, &out),
+		      REMAPPR_ACTION_UNSUPPORTED);
 }
 
 ZTEST(action, test_reserved_audio_unsupported)

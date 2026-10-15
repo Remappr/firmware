@@ -33,6 +33,7 @@
 #include <remappr/action.h>
 #include <remappr/radio_settings.h>
 #include <remappr/mouse.h> /* accel point, motion flags, button-map size */
+#include <remappr/joystick.h> /* axis config, curves, input count */
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,6 +77,8 @@ enum remappr_table_id {
 	REMAPPR_TBL_AUTOCORRECT = 24, /* on-device autocorrect dictionary (§5.2-E) */
 	REMAPPR_TBL_DONGLE = 25, /* 2.4 GHz dongle settings (device-config plan) */
 	REMAPPR_TBL_RADIO = 26, /* a node's 2.4 GHz link settings (device-config plan) */
+	/* 27 is promised to TBL_UPDATE. */
+	REMAPPR_TBL_JOYSTICK = 28, /* joystick axes + hat (input-layout plan §4) */
 };
 
 /*
@@ -928,6 +931,49 @@ int remappr_config_decode_dongle(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_radio(const uint8_t *buf, size_t len,
 				struct remappr_radio_settings *out);
+
+/* ---- joystick decode (input-layout plan §4) ----------------------------- */
+
+/*
+ * TBL_JOYSTICK v1 wire layout (little-endian): what a config makes of the
+ * joystick's analog inputs and its hat. Calibration (raw min, centre, max)
+ * belongs to the unit and is never in a config.
+ *
+ *   u8  hat_ways        ; 4 or 8 (0 = 8)
+ *   u8  axis_count      ; entries that follow, 0..REMAPPR_JOY_INPUTS_MAX
+ *   repeat axis_count (REMAPPR_JOYSTICK_TBL_AXIS_LEN bytes each):
+ *     u8  input         ; analog input 0..5, each listed at most once
+ *     u8  out_axis      ; report axis 0..5 (X Y Z Rx Ry Rz), 0xFF = off
+ *     u8  flags         ; REMAPPR_JOY_AXIS_FLAG_*; unknown bits ignored
+ *     u8  curve         ; enum remappr_joy_curve
+ *     u8  inner_pct     ; centre deadzone
+ *     u8  outer_pct     ; edge band read as full; inner + outer < 100
+ *     u16 reserved      ; 0
+ *
+ * An input with no entry keeps the default (same axis, linear, no deadzone).
+ * Bytes past the entries are skipped so a later version may append.
+ */
+#define REMAPPR_JOYSTICK_TBL_HDR_LEN  2U
+#define REMAPPR_JOYSTICK_TBL_AXIS_LEN 8U
+
+/** Decoded TBL_JOYSTICK: one config per analog input (by input index). */
+struct remappr_joystick_config {
+	uint8_t hat_ways;   /* REMAPPR_JOY_HAT_4WAY or _8WAY             */
+	uint8_t axis_set;   /* bit i: the table configured input i        */
+	struct remappr_joy_axis_cfg axis[REMAPPR_JOY_INPUTS_MAX];
+};
+
+/**
+ * Decode the optional TBL_JOYSTICK of a validated blob into @p out. An absent
+ * table yields an 8-way hat and every input on its default. A hat_ways other
+ * than 0/4/8, more than six entries, an input past the sixth or listed twice,
+ * or an entry outside its range (remappr_joy_axis_cfg_ok) is rejected with
+ * REMAPPR_CONFIG_ERR_BOUNDS.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_joystick(const uint8_t *buf, size_t len,
+				   struct remappr_joystick_config *out);
 
 /* ---- action bindings decode (§F, Phase F) ------------------------------- */
 

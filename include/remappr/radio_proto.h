@@ -89,6 +89,9 @@ enum remappr_radio_device_type {
 	REMAPPR_RADIO_DEV_KEYBOARD    = 0x01,
 	REMAPPR_RADIO_DEV_MOUSE       = 0x02,
 	REMAPPR_RADIO_DEV_CONFIG_TOOL = 0x03,
+	/* A gamepad or flight stick (input-layout plan §4). Paired over USB
+	 * only so far: the radio leg is a later step. */
+	REMAPPR_RADIO_DEV_JOYSTICK    = 0x04,
 };
 
 /* ---- return codes --------------------------------------------------------- */

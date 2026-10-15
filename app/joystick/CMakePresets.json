@@ -1,0 +1,20 @@
+{
+  "version": 6,
+  "include": ["../../tools/ide/CMakePresets.common.json"],
+  "configurePresets": [
+    {
+      "name": "joystick-native_sim",
+      "displayName": "joystick · native_sim (run/debug on host)",
+      "inherits": "native_sim"
+    },
+    {
+      "name": "joystick-52840",
+      "displayName": "joystick · nrf52840dk (USB)",
+      "inherits": "nrf52840dk"
+    }
+  ],
+  "buildPresets": [
+    { "name": "joystick-native_sim", "configurePreset": "joystick-native_sim" },
+    { "name": "joystick-52840", "configurePreset": "joystick-52840" }
+  ]
+}

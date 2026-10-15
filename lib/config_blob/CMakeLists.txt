@@ -24,3 +24,7 @@ zephyr_library_sources_ifdef(CONFIG_REMAPPR_SAFE_BLOB safe_blob.c)
 # regardless of the runtime personality-adapter feature, so it is NOT gateable
 # under CONFIG_REMAPPR_PERSONALITY_ADAPTER.
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_RGB_LED rgb_decode.c)
+
+# TBL_JOYSTICK reads through the joystick model (axis config range checks), so
+# it builds only where that model does: the joystick image and the tests.
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_JOYSTICK decode_joystick.c)

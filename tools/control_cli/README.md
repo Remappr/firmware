@@ -38,6 +38,11 @@ python3 control_cli.py get-layout      # KEYBOARD.GET_KEY_LAYOUT (physical board
 python3 control_cli.py get-layout --short-id 0x0007   # relayed via the dongle
 python3 control_cli.py get-inputs      # INPUT.GET_INPUT_LAYOUT (every input of any device)
 python3 control_cli.py --pid 0x0001 info
+python3 control_cli.py joy-state       # JOYSTICK.GET_AXIS_STATE (PID 0x0004 by default)
+python3 control_cli.py joy-config      # JOYSTICK.GET_AXIS_CONFIG
+python3 control_cli.py joy-cal all begin   # CALIBRATE: begin, centre, finish, cancel, reset
+python3 control_cli.py joy-map 0 x --invert   # SET_AXIS_MAP, live until the next COMMIT
+python3 control_cli.py joy-deadzone 0 8 5     # SET_DEADZONE, live until the next COMMIT
 ```
 
 `push` sends the config verbs as plain frames to a node and as universal
@@ -130,3 +135,14 @@ event : u8 0xE0 | u8 event_id | u16 len | payload[len]
 the same wire format the 2.4 GHz dongle relay will forward, so the host decodes
 one layout on every transport. `request()` skips event frames while awaiting a
 response, so events never corrupt a command round-trip.
+
+`make_joystick_blob.py` builds a joystick config (`TBL_PERSONALITY` joystick +
+`TBL_JOYSTICK`, plus optional `TBL_ACTION_BINDING` gamepad actions).
+Calibration is never in a config; use `joy-cal`:
+
+```sh
+python3 make_joystick_blob.py j.rmbc --version 1 --hat-ways 4 \
+	--axis 0:x:aggressive:8:5 --axis 1:y:linear:8:5:invert \
+	--button-action 4:button=10
+python3 control_cli.py --pid 0x0004 push j.rmbc
+```

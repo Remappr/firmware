@@ -13,6 +13,8 @@
 
 #include <string.h>
 
+#include "control_joystick.h"
+
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 #include <remappr/control_auth.h>
 #include <remappr/crypto_core.h> /* remappr_crypto_ct_equal: timing-safe §6.3 UCH compare */
@@ -558,6 +560,9 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	if (c->mouse_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_MOUSE;
 	}
+	if (c->joystick_ops != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_JOYSTICK;
+	}
 	if (c->unpair != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_PAIRING;
 	}
@@ -1084,6 +1089,7 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 					 c->keymap_ops != NULL ||
 					 c->unicode_ops != NULL;
 	case REMAPPR_NS_MOUSE:    return c->mouse_ops != NULL;
+	case REMAPPR_NS_JOYSTICK: return c->joystick_ops != NULL;
 	case REMAPPR_NS_LIGHTING: return c->rgb != NULL ||
 					 c->haptic != NULL ||
 					 c->display != NULL;
@@ -1114,7 +1120,7 @@ static uint16_t ns_verb_mask(uint8_t ns)
 /* The namespaces this firmware can serve, in manifest/personality-map order. */
 static const uint8_t uni_namespaces[] = {
 	REMAPPR_NS_COMMON, REMAPPR_NS_KEYBOARD, REMAPPR_NS_MOUSE,
-	REMAPPR_NS_LIGHTING, REMAPPR_NS_PROFILES,
+	REMAPPR_NS_JOYSTICK, REMAPPR_NS_LIGHTING, REMAPPR_NS_PROFILES,
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	REMAPPR_NS_INPUT,
 #endif
@@ -1173,6 +1179,44 @@ static bool man_verb(uint8_t *buf, size_t cap, size_t *off, uint8_t verb,
 	wr_u16(&buf[*off], min_arg);
 	*off += 2;
 	return true;
+}
+
+/* The JOYSTICK verb records (input-layout plan §4): one per wired op, counted
+ * into *count; *count = UINT16_MAX on overflow. */
+static void man_joystick_verbs(const struct remappr_control_joystick_ops *ops,
+			       uint8_t *buf, size_t cap, size_t *off,
+			       uint16_t *count)
+{
+	const struct {
+		bool wired;
+		uint8_t verb;
+		uint8_t flags;
+		uint16_t min_arg;
+	} recs[] = {
+		{ops->get_axis_state != NULL, REMAPPR_JOYSTICK_GET_AXIS_STATE, 0, 0},
+		{ops->set_axis_map != NULL, REMAPPR_JOYSTICK_SET_AXIS_MAP,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		 REMAPPR_CONTROL_SET_AXIS_MAP_ARGLEN},
+		{ops->set_deadzone != NULL, REMAPPR_JOYSTICK_SET_DEADZONE,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		 REMAPPR_CONTROL_SET_DEADZONE_ARGLEN},
+		{ops->calibrate != NULL, REMAPPR_JOYSTICK_CALIBRATE,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		 REMAPPR_CONTROL_CALIBRATE_ARGLEN},
+		{ops->get_axis_config != NULL, REMAPPR_JOYSTICK_GET_AXIS_CONFIG, 0, 0},
+	};
+
+	for (size_t i = 0; i < sizeof(recs) / sizeof(recs[0]); i++) {
+		if (!recs[i].wired) {
+			continue;
+		}
+		if (!man_verb(buf, cap, off, recs[i].verb, recs[i].flags,
+			      recs[i].min_arg)) {
+			*count = UINT16_MAX;
+			return;
+		}
+		(*count)++;
+	}
 }
 
 /* Emit the verb records for a served namespace (§7.3) into buf, counting them in
@@ -1282,6 +1326,13 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 			   REMAPPR_CONTROL_SET_SCROLL_ARGLEN);
 		}
 		break;
+	case REMAPPR_NS_JOYSTICK:
+		/* Input-layout plan §4: each verb follows its own wired op. */
+		man_joystick_verbs(c->joystick_ops, buf, cap, off, &vc);
+		if (vc == UINT16_MAX) {
+			return false;
+		}
+		break;
 	case REMAPPR_NS_LIGHTING:
 		/* The output-feedback family (§5.7): each verb follows its own
 		 * wired handler now that serving LIGHTING no longer implies RGB. */
@@ -1339,7 +1390,8 @@ static bool man_ns_tlv(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 	size_t val_off = *off;
 
 	buf[(*off)++] = ns;
-	buf[(*off)++] = 1U; /* ns_version */
+	/* ns_version: JOYSTICK is provisional (0) until its layouts freeze. */
+	buf[(*off)++] = (ns == REMAPPR_NS_JOYSTICK) ? REMAPPR_JOYSTICK_NS_VERSION : 1U;
 	size_t vc_off = *off;
 
 	*off += 2; /* verb_count, backpatched */
@@ -2099,6 +2151,10 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 	if (ns == REMAPPR_NS_MOUSE) {
 		return uni_dispatch_mouse(c, body, body_len, iresp, icap, false);
 	}
+	if (ns == REMAPPR_NS_JOYSTICK) {
+		return remappr_control_joystick_dispatch(c, body, body_len, iresp,
+							 icap, false);
+	}
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	if (ns == REMAPPR_NS_INPUT) {
 		/* Plaintext: fragmentable, like GET_KEY_LAYOUT. */
@@ -2168,6 +2224,10 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 	}
 	if (ns == REMAPPR_NS_MOUSE) {
 		return uni_dispatch_mouse(c, body, body_len, iresp, icap, true);
+	}
+	if (ns == REMAPPR_NS_JOYSTICK) {
+		return remappr_control_joystick_dispatch(c, body, body_len, iresp,
+							 icap, true);
 	}
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	if (ns == REMAPPR_NS_INPUT) {
