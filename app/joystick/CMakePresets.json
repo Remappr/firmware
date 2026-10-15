@@ -11,10 +11,19 @@
       "name": "joystick-52840",
       "displayName": "joystick · nrf52840dk (USB)",
       "inherits": "nrf52840dk"
+    },
+    {
+      "name": "joystick-52840-radio",
+      "displayName": "joystick · nrf52840dk + 2.4 GHz",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "EXTRA_CONF_FILE": "radio_local.conf"
+      }
     }
   ],
   "buildPresets": [
     { "name": "joystick-native_sim", "configurePreset": "joystick-native_sim" },
-    { "name": "joystick-52840", "configurePreset": "joystick-52840" }
+    { "name": "joystick-52840", "configurePreset": "joystick-52840" },
+    { "name": "joystick-52840-radio", "configurePreset": "joystick-52840-radio" }
   ]
 }

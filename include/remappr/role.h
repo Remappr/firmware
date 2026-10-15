@@ -38,6 +38,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/radio_proto.h> /* enum remappr_radio_device_type (wire) */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -76,6 +78,47 @@ enum remappr_personality {
 	REMAPPR_PERSONALITY_JOYSTICK_NODE = 5,
 	/* 6..15 reserved: AUDIO_IN, AUDIO_OUT, … (§29). */
 };
+
+/* ---- pure bridges to the FROZEN radio device types (map, never replace) -- */
+
+/**
+ * Map a frozen enum remappr_radio_device_type value (radio_proto.h) to the
+ * personality it represents. Unknown/NONE/CONFIG_TOOL →
+ * REMAPPR_PERSONALITY_UNKNOWN. The dongle's LIST_NODES / GET_NODE_INFO write
+ * this, never the raw device type: JOYSTICK (4) is not DONGLE (4).
+ */
+static inline enum remappr_personality
+remappr_personality_from_device_type(uint8_t device_type)
+{
+	switch (device_type) {
+	case REMAPPR_RADIO_DEV_KEYBOARD:
+		return REMAPPR_PERSONALITY_KEYBOARD_NODE;
+	case REMAPPR_RADIO_DEV_MOUSE:
+		return REMAPPR_PERSONALITY_MOUSE_NODE;
+	case REMAPPR_RADIO_DEV_JOYSTICK:
+		return REMAPPR_PERSONALITY_JOYSTICK_NODE;
+	default: /* NONE, CONFIG_TOOL, or anything unknown */
+		return REMAPPR_PERSONALITY_UNKNOWN;
+	}
+}
+
+/**
+ * Map a personality to its frozen enum remappr_radio_device_type value
+ * (radio_proto.h). Unknown → REMAPPR_RADIO_DEV_NONE (0).
+ */
+static inline uint8_t remappr_personality_to_device_type(enum remappr_personality p)
+{
+	switch (p) {
+	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
+		return REMAPPR_RADIO_DEV_KEYBOARD;
+	case REMAPPR_PERSONALITY_MOUSE_NODE:
+		return REMAPPR_RADIO_DEV_MOUSE;
+	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
+		return REMAPPR_RADIO_DEV_JOYSTICK;
+	default:
+		return REMAPPR_RADIO_DEV_NONE;
+	}
+}
 
 /**
  * RECOVERY (§G, Phase G) is the boot-resilience personality the safe-mode path

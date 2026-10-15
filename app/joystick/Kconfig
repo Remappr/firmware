@@ -37,4 +37,10 @@ config REMAPPR_ACTION
 config REMAPPR_INPUT_LAYOUT_DT
 	default y
 
+# A radio build pairs with the dongle as a joystick (the radio service defaults
+# to keyboard), plan §7. Defined before Kconfig.zephyr so this default wins.
+choice REMAPPR_RADIO_DEVICE_TYPE
+	default REMAPPR_RADIO_DEVICE_JOYSTICK
+endchoice
+
 source "Kconfig.zephyr"

@@ -36,6 +36,7 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 		/* A kept mouse frame is sealed under the ending session too. */
 		link->mouse_resend = false;
 		link->mouse_in_flight = false;
+		rl_gamepad_link_lost(link);
 		if (s == REMAPPR_LINK_SEARCHING) {
 			link->stat_resync++; /* §20 observability counter */
 		}
@@ -132,6 +133,7 @@ int remappr_link_init(struct remappr_link *link,
 
 	memset(link, 0, sizeof(*link));
 	link->cfg = *cfg;
+	rl_gamepad_reset(link);
 
 	if (link->cfg.tdma.tick_us == 0U) {
 		link->cfg.tdma = remappr_tdma_default;

@@ -110,6 +110,60 @@ ZTEST(radio_pairing, test_handshake_agrees_on_ltk)
 	remappr_pair_dgl_reset(&dgl2);
 }
 
+/* A joystick pairs like a keyboard or mouse (input-layout plan §7); a device
+ * type past JOYSTICK is refused on both ends. */
+ZTEST(radio_pairing, test_joystick_pairs_unknown_type_refused)
+{
+	struct remappr_pair_dev dev;
+	struct remappr_pair_dgl dgl;
+	uint8_t req[REMAPPR_PAIR_REQ_LEN];
+	uint8_t rsp[REMAPPR_PAIR_RSP_LEN];
+	uint8_t confirm[REMAPPR_PAIR_CONFIRM_LEN];
+	uint8_t done[REMAPPR_PAIR_DONE_LEN];
+
+	memset(&dev, 0, sizeof(dev));
+	memset(&dgl, 0, sizeof(dgl));
+	zassert_equal(remappr_pair_dev_start(&dev, REMAPPR_RADIO_DEV_JOYSTICK,
+					     1, 1, test_device_id,
+					     TEST_NODE_ROLE, req, sizeof(req)),
+		      REMAPPR_PAIR_REQ_LEN);
+	zassert_equal(remappr_pair_dgl_handle_req(&dgl, 1, 1, &test_link, req,
+						  sizeof(req), rsp,
+						  sizeof(rsp)),
+		      REMAPPR_PAIR_RSP_LEN);
+	zassert_equal(remappr_pair_dev_handle_rsp(&dev, rsp, sizeof(rsp),
+						  confirm, sizeof(confirm)),
+		      REMAPPR_PAIR_CONFIRM_LEN);
+	zassert_equal(remappr_pair_dgl_handle_confirm(&dgl, confirm,
+						      sizeof(confirm), done,
+						      sizeof(done)),
+		      REMAPPR_PAIR_DONE_LEN);
+	zassert_equal(remappr_pair_dev_handle_done(&dev, done, sizeof(done)),
+		      REMAPPR_RC_OK);
+	zassert_equal(dgl.device_type, REMAPPR_RADIO_DEV_JOYSTICK);
+	zassert_mem_equal(dev.ltk, dgl.ltk, REMAPPR_RADIO_LTK_LEN);
+
+	/* The node will not ask as a type past JOYSTICK… */
+	remappr_pair_dev_reset(&dev);
+	zassert_equal(remappr_pair_dev_start(&dev, REMAPPR_RADIO_DEV_JOYSTICK + 1,
+					     1, 1, NULL, 0, req, sizeof(req)),
+		      REMAPPR_RC_EINVAL);
+
+	/* …and the dongle refuses a REQ that carries one. */
+	remappr_pair_dgl_reset(&dgl);
+	zassert_equal(remappr_pair_dev_start(&dev, REMAPPR_RADIO_DEV_JOYSTICK,
+					     1, 1, NULL, 0, req, sizeof(req)),
+		      REMAPPR_PAIR_REQ_LEN);
+	req[5] = REMAPPR_RADIO_DEV_JOYSTICK + 1;
+	zassert_equal(remappr_pair_dgl_handle_req(&dgl, 1, 1, &test_link, req,
+						  sizeof(req), rsp,
+						  sizeof(rsp)),
+		      REMAPPR_RC_EINVAL);
+
+	remappr_pair_dev_reset(&dev);
+	remappr_pair_dgl_reset(&dgl);
+}
+
 ZTEST(radio_pairing, test_payloads_fit_pair_report)
 {
 	/* Every handshake payload must fit REMAPPR_RADIO_REPORT_PAIR. */

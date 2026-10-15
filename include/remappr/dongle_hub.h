@@ -61,6 +61,9 @@ enum remappr_hub_action {
 	/** Drop the link with out.drop_pipe: too many MIC failures (§17).
 	 *  The hub already tore the session down; the glue should log it. */
 	REMAPPR_HUB_ACT_LINK_DROP    = 1u << 7,
+	/** Send out.gamepad (the joystick's 17-byte report, verbatim) on the
+	 *  gamepad HID interface (input-layout plan §7). */
+	REMAPPR_HUB_ACT_GAMEPAD      = 1u << 8,
 };
 
 /** A stored bond: everything needed to re-establish a device's session. */
@@ -82,6 +85,7 @@ struct remappr_hub_out {
 	struct remappr_radio_mouse mouse;
 	uint16_t consumer;
 	uint8_t  system;
+	uint8_t  gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 	uint8_t  tx_pipe;
 	/* Sized for the largest report (a sealed CTRL frame is HDR + CTRL_MAX +
 	 * MIC_CTRL = REMAPPR_RADIO_PKT_MAX); PAIR frames are smaller and unaffected. */
@@ -203,11 +207,12 @@ struct remappr_hub {
 	uint8_t  consumer_pipe; /**< pipe holding a nonzero consumer usage (0 = none) */
 	uint8_t  system_pipe;   /**< pipe holding a nonzero system usage (0 = none) */
 	uint8_t  mouse_pipe;    /**< pipe holding mouse buttons down (0 = none) */
+	uint8_t  gamepad_pipe;  /**< pipe holding the gamepad off neutral (0 = none) */
 	/** HID releases owed by an unbond (REMAPPR_HUB_ACT_KBD_REPORT / _MOUSE_REPORT
-	 *  / _CONSUMER / _SYSTEM bits): remappr_hub_unbond has no out-param and
-	 *  clears the pipe's failsafe, so the next remappr_hub_tick emits them
-	 *  instead. */
-	uint8_t  release_pending;
+	 *  / _CONSUMER / _SYSTEM / _GAMEPAD bits): remappr_hub_unbond has no
+	 *  out-param and clears the pipe's failsafe, so the next remappr_hub_tick
+	 *  emits them instead. */
+	uint16_t release_pending;
 };
 
 /* ==========================================================================

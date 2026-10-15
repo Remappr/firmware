@@ -51,7 +51,17 @@ enum evt_type {
 	EVT_CTRL_TX,
 	EVT_SET_ROLE,
 	EVT_SETTINGS, /* wake only: the loop applies settings_dirty */
+	EVT_GAMEPAD,
 };
+
+/* What this image pairs as (Kconfig choice REMAPPR_RADIO_DEVICE_TYPE). */
+#if defined(CONFIG_REMAPPR_RADIO_DEVICE_MOUSE)
+#define NODE_DEVICE_TYPE REMAPPR_RADIO_DEV_MOUSE
+#elif defined(CONFIG_REMAPPR_RADIO_DEVICE_JOYSTICK)
+#define NODE_DEVICE_TYPE REMAPPR_RADIO_DEV_JOYSTICK
+#else
+#define NODE_DEVICE_TYPE REMAPPR_RADIO_DEV_KEYBOARD
+#endif
 
 struct evt {
 	uint8_t type;
@@ -60,6 +70,7 @@ struct evt {
 		uint8_t data[REMAPPR_RADIO_PKT_MAX];
 		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
 		struct remappr_radio_mouse mouse;
+		uint8_t gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 		uint16_t consumer;
 		uint8_t system;
 		bool arm;
@@ -302,6 +313,9 @@ static void handle_event(const struct evt *e)
 	case EVT_MOUSE:
 		(void)remappr_link_input_mouse(&link, &e->u.mouse);
 		return;
+	case EVT_GAMEPAD:
+		(void)remappr_link_input_gamepad(&link, e->u.gamepad);
+		return;
 	case EVT_CONSUMER:
 		(void)remappr_link_input_consumer(&link, e->u.consumer);
 		return;
@@ -504,9 +518,7 @@ int remappr_radio_init(void)
 	}
 
 	struct remappr_link_config cfg = {
-		.device_type = IS_ENABLED(CONFIG_REMAPPR_RADIO_DEVICE_MOUSE)
-				       ? REMAPPR_RADIO_DEV_MOUSE
-				       : REMAPPR_RADIO_DEV_KEYBOARD,
+		.device_type = NODE_DEVICE_TYPE,
 		/* §5 role seed reported to the dongle in the v3 PAIR_REQ: a fresh node
 		 * is its own STANDALONE_MAIN (+ USB_OUTPUT), matching role_mgr's
 		 * REMAPPR_ROLE_NODE seed — so the dongle sees this node as the master
@@ -712,6 +724,18 @@ int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
 {
 	struct evt e = { .type = EVT_MOUSE, .u.mouse = *m };
 
+	return queue_evt(&e);
+}
+
+int remappr_radio_input_gamepad(const uint8_t *report)
+{
+	if (report == NULL) {
+		return -EINVAL;
+	}
+
+	struct evt e = { .type = EVT_GAMEPAD };
+
+	memcpy(e.u.gamepad, report, sizeof(e.u.gamepad));
 	return queue_evt(&e);
 }
 

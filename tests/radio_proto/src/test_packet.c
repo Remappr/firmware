@@ -23,6 +23,7 @@ ZTEST(radio_packet, test_mic_len_per_class)
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_CTRL), 16);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_PAIR), 0);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_CHAN_FAIL), 4);
+	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_GAMEPAD), 4);
 	zassert_equal(remappr_radio_mic_len(0x7F), REMAPPR_RP_EBADTYPE);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_NONE),
 		      REMAPPR_RP_EBADTYPE);
@@ -117,6 +118,21 @@ ZTEST(radio_packet, test_fixed_payload_enforced)
 
 	zassert_equal(remappr_radio_parse(longwire, sizeof(longwire), &v),
 		      REMAPPR_RP_ETOOLONG);
+
+	/* A gamepad packet is exactly 2 + 17 + 4, at build and at parse. */
+	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_GAMEPAD, 0, buf,
+					  16, pkt, sizeof(pkt), NULL),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_GAMEPAD, 0, buf,
+					  18, pkt, sizeof(pkt), NULL),
+		      REMAPPR_RP_EINVAL);
+
+	uint8_t pad[2 + 17 + 4] = {REMAPPR_RADIO_REPORT_GAMEPAD, 0};
+
+	zassert_equal(remappr_radio_parse(pad, sizeof(pad), &v), REMAPPR_RP_OK);
+	zassert_equal(v.payload_len, REMAPPR_RADIO_GAMEPAD_PAYLOAD);
+	zassert_equal(remappr_radio_parse(pad, sizeof(pad) - 1, &v),
+		      REMAPPR_RP_ETOOSHORT);
 }
 
 ZTEST(radio_packet, test_variable_caps)

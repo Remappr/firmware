@@ -619,6 +619,43 @@ ZTEST(dongle_hub, test_link_stats_encoding_tracks_chanmap)
 /* GET_PIPE_TABLE (§5.9 verb 0x09): the raw pipe table — a fixed record per pipe
  * 1..7 (bonded or not) + the pair-window header — so a host can diagnose an
  * incomplete bond / stuck reservation / control lease that LIST_NODES hides. */
+/* §5.9 LIST_NODES / GET_NODE_INFO carry the node's PERSONALITY: a joystick
+ * (radio device type 4) reads JOYSTICK_NODE (5), never DONGLE (4). The pipe
+ * table keeps the raw device type its record documents. */
+ZTEST(dongle_hub, test_relay_joystick_reads_as_joystick)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	uint8_t rec[REMAPPR_DONGLE_NS_NODE_REC];
+	uint8_t table[REMAPPR_DONGLE_NS_PIPE_TABLE_HDR +
+		      7U * REMAPPR_DONGLE_NS_PIPE_REC];
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_JOYSTICK);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, pipe, 0x0042),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, rec, sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[2], REMAPPR_PERSONALITY_JOYSTICK_NODE, "list personality");
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, 0x0042, rec,
+						      sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[2], REMAPPR_PERSONALITY_JOYSTICK_NODE, "info personality");
+
+	zassert_equal(remappr_dongle_ns_pipe_table(&hub, table, sizeof(table)),
+		      (int)sizeof(table));
+
+	const uint8_t *p = &table[REMAPPR_DONGLE_NS_PIPE_TABLE_HDR +
+				  (pipe - REMAPPR_RADIO_PIPE_FIRST) *
+					  REMAPPR_DONGLE_NS_PIPE_REC];
+
+	zassert_equal(p[4], REMAPPR_RADIO_DEV_JOYSTICK, "pipe table device_type");
+
+	remappr_hub_reset(&hub);
+}
+
 ZTEST(dongle_hub, test_pipe_table_encoding)
 {
 	static struct remappr_hub hub;
@@ -1235,7 +1272,7 @@ ZTEST(dongle_hub, test_relay_dongle_ns_list)
 	const uint8_t *r = resp;
 
 	zassert_equal(r[0] | (r[1] << 8), 0x0007, "short_id");
-	zassert_equal(r[2], REMAPPR_RADIO_DEV_KEYBOARD, "personality");
+	zassert_equal(r[2], REMAPPR_PERSONALITY_KEYBOARD_NODE, "personality");
 	zassert_equal(r[3], p1, "pipe");
 	zassert_equal(r[4], 0x7, "flags online+bonded+secured (p1 live & resumed)");
 	zassert_equal(r[5], 0x00, "hop_count defaults 0");
@@ -1246,6 +1283,7 @@ ZTEST(dongle_hub, test_relay_dongle_ns_list)
 	 * bonded pipe, so failsafe is unarmed -> bonded bit only (offline). */
 	r = &resp[REMAPPR_DONGLE_NS_NODE_REC];
 	zassert_equal(r[0] | (r[1] << 8), 0x0009, "short_id");
+	zassert_equal(r[2], REMAPPR_PERSONALITY_MOUSE_NODE, "personality");
 	zassert_equal(r[4] & 0x2, 0x2, "bonded bit set");
 	zassert_equal(r[4] & 0x1, 0x0, "p2 never heard -> offline");
 	zassert_equal(r[4] & 0x4, 0x0, "p2 no session -> not secured");
@@ -1945,4 +1983,74 @@ ZTEST(dongle_hub, test_pipe_struct_is_packed)
 	zassert_true(sizeof(struct remappr_hub_pipe) <= 128U,
 		     "struct remappr_hub_pipe grew to %u B",
 		     (unsigned int)sizeof(struct remappr_hub_pipe));
+}
+
+/* A joystick's gamepad report (input-layout plan §7) reaches the gamepad
+ * interface byte for byte; a joystick that goes silent off-centre is put back
+ * to neutral, and one already neutral is left alone. */
+ZTEST(dongle_hub, test_gamepad_routing_and_failsafe)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+	uint8_t gp[REMAPPR_RADIO_GAMEPAD_PAYLOAD] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_JOYSTICK);
+
+	resume_session(&hub, &dev, pipe);
+	gp[0] = 0x01;              /* button 1 */
+	gp[4] = 2U;                /* hat right */
+	gp[5] = 0x01;              /* X = -32767 (0x8001 LE) */
+	gp[6] = 0x80;
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_GAMEPAD,
+				 gp, sizeof(gp), 0U, 1000U, &out),
+		      REMAPPR_HUB_ACT_GAMEPAD);
+	zassert_mem_equal(out.gamepad, gp, sizeof(gp));
+
+	int act = remappr_hub_tick(&hub, 1000U + 100000U, &out);
+
+	zassert_equal(act, REMAPPR_HUB_ACT_GAMEPAD, "neutral on expiry");
+	zassert_mem_equal(out.gamepad, neutral, sizeof(neutral));
+
+	/* Back at neutral before going silent: nothing to put back. */
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_GAMEPAD,
+				 neutral, sizeof(neutral), 1U, 200000U, &out),
+		      REMAPPR_HUB_ACT_GAMEPAD);
+	zassert_equal(remappr_hub_tick(&hub, 200000U + 100000U, &out), 0);
+
+	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
+}
+
+/* Forgetting a joystick held off-centre owes a neutral report to the next
+ * tick, once. */
+ZTEST(dongle_hub, test_unbond_neutralises_gamepad)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+	uint8_t gp[REMAPPR_RADIO_GAMEPAD_PAYLOAD] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_JOYSTICK);
+
+	resume_session(&hub, &dev, pipe);
+	gp[7] = 0xE8; /* Y = 1000 (0x03E8 LE) */
+	gp[8] = 0x03;
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_GAMEPAD,
+				 gp, sizeof(gp), 0U, 1000U, &out),
+		      REMAPPR_HUB_ACT_GAMEPAD);
+
+	zassert_equal(remappr_hub_unbond(&hub, pipe), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_tick(&hub, 1100U, &out), REMAPPR_HUB_ACT_GAMEPAD);
+	zassert_mem_equal(out.gamepad, neutral, sizeof(neutral));
+	zassert_equal(remappr_hub_tick(&hub, 1200U, &out), 0, "owed once");
+
+	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
 }

@@ -15,6 +15,20 @@
 
 ZTEST_SUITE(radio_golden, NULL, NULL, NULL, NULL, NULL);
 
+/* Build a GAMEPAD packet from @p golden's payload bytes and its seq, and
+ * check it lays out byte for byte as @p golden. */
+static void pkt_check_gamepad(const uint8_t *golden, size_t len)
+{
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	int n = remappr_radio_build(REMAPPR_RADIO_REPORT_GAMEPAD, golden[1],
+				    &golden[REMAPPR_RADIO_HDR_LEN],
+				    REMAPPR_RADIO_GAMEPAD_PAYLOAD, pkt,
+				    sizeof(pkt), NULL);
+
+	zassert_equal(n, (int)len);
+	zassert_mem_equal(pkt, golden, len);
+}
+
 ZTEST(radio_golden, test_kbd_packet_layout)
 {
 	/* KBD_STATE seq=0x42, NKRO payload 0xA0..0xAF, zeroed 4-byte MIC. */
@@ -72,6 +86,37 @@ ZTEST(radio_golden, test_mouse_packet_layout)
 	zassert_mem_equal(pkt, golden, sizeof(golden));
 }
 
+ZTEST(radio_golden, test_gamepad_packet_layout)
+{
+	/* GAMEPAD seq=0x09: buttons 0x80000001, hat 2 (right), X=-32767
+	 * (0x8001), Y=1000 (0x03E8), Z..Rz 0 — the USB gamepad report verbatim,
+	 * little-endian, then the 4-byte MIC. */
+	static const uint8_t golden[] = {
+		0x0B, 0x09,             /* type, seq */
+		0x01, 0x00, 0x00, 0x80, /* buttons LE */
+		0x02,                   /* hat */
+		0x01, 0x80,             /* X LE */
+		0xE8, 0x03,             /* Y LE */
+		0x00, 0x00, 0x00, 0x00, /* Z, Rx */
+		0x00, 0x00, 0x00, 0x00, /* Ry, Rz */
+		0x00, 0x00, 0x00, 0x00, /* MIC */
+	};
+	pkt_check_gamepad(golden, sizeof(golden));
+}
+
+ZTEST(radio_golden, test_gamepad_neutral)
+{
+	/* What the dongle drives when the joystick's link drops: no buttons,
+	 * hat centred (8), every axis at 0. */
+	static const uint8_t golden[REMAPPR_RADIO_GAMEPAD_PAYLOAD] = {
+		0x00, 0x00, 0x00, 0x00, 0x08,
+	};
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	zassert_equal(sizeof(neutral), REMAPPR_RADIO_GAMEPAD_PAYLOAD);
+	zassert_mem_equal(neutral, golden, sizeof(golden));
+}
+
 ZTEST(radio_golden, test_beacon_layout)
 {
 	/* 8-channel map, pairing window open, epoch 0x00C0FFEE, gen 3,
@@ -126,4 +171,10 @@ ZTEST(radio_golden, test_frozen_constants)
 	zassert_equal(REMAPPR_RADIO_REPORT_SYSTEM, 0x04);
 	zassert_equal(REMAPPR_RADIO_REPORT_CTRL, 0x05);
 	zassert_equal(REMAPPR_RADIO_REPORT_PAIR, 0x06);
+	zassert_equal(REMAPPR_RADIO_REPORT_GAMEPAD, 0x0B);
+	zassert_equal(REMAPPR_RADIO_GAMEPAD_PAYLOAD, 17);
+	zassert_equal(REMAPPR_RADIO_DEV_KEYBOARD, 0x01);
+	zassert_equal(REMAPPR_RADIO_DEV_MOUSE, 0x02);
+	zassert_equal(REMAPPR_RADIO_DEV_CONFIG_TOOL, 0x03);
+	zassert_equal(REMAPPR_RADIO_DEV_JOYSTICK, 0x04);
 }

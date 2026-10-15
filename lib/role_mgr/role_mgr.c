@@ -18,34 +18,6 @@
 
 /* ---- pure bridges to the FROZEN enums ------------------------------------ */
 
-enum remappr_personality remappr_personality_from_device_type(uint8_t device_type)
-{
-	switch (device_type) {
-	case REMAPPR_RADIO_DEV_KEYBOARD:
-		return REMAPPR_PERSONALITY_KEYBOARD_NODE;
-	case REMAPPR_RADIO_DEV_MOUSE:
-		return REMAPPR_PERSONALITY_MOUSE_NODE;
-	case REMAPPR_RADIO_DEV_JOYSTICK:
-		return REMAPPR_PERSONALITY_JOYSTICK_NODE;
-	default: /* NONE, CONFIG_TOOL, or anything unknown */
-		return REMAPPR_PERSONALITY_UNKNOWN;
-	}
-}
-
-uint8_t remappr_personality_to_device_type(enum remappr_personality p)
-{
-	switch (p) {
-	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
-		return REMAPPR_RADIO_DEV_KEYBOARD;
-	case REMAPPR_PERSONALITY_MOUSE_NODE:
-		return REMAPPR_RADIO_DEV_MOUSE;
-	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
-		return REMAPPR_RADIO_DEV_JOYSTICK;
-	default:
-		return REMAPPR_RADIO_DEV_NONE;
-	}
-}
-
 enum remappr_role remappr_role_for_personality(enum remappr_personality p)
 {
 	/* Every shipped input personality runs as a NODE; dongle/coprocessor/

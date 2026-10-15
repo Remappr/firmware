@@ -35,15 +35,22 @@ choice REMAPPR_RADIO_DEVICE_TYPE
 	default REMAPPR_RADIO_DEVICE_KEYBOARD
 	help
 	  The device type sent in the pairing request. The dongle lists the node
-	  by it, and the link core picks the TDMA slot from it (keyboard or
-	  mouse slots). A mouse image picks MOUSE; everything else stays a
-	  keyboard.
+	  by it, and the link core picks the TDMA slot from it (keyboard slots,
+	  or the dense mouse slots for a mouse or joystick). A mouse image picks
+	  MOUSE, a joystick image JOYSTICK; everything else stays a keyboard.
 
 config REMAPPR_RADIO_DEVICE_KEYBOARD
 	bool "Keyboard"
 
 config REMAPPR_RADIO_DEVICE_MOUSE
 	bool "Mouse"
+
+config REMAPPR_RADIO_DEVICE_JOYSTICK
+	bool "Joystick"
+	help
+	  A gamepad or flight stick: it sends its gamepad report over the
+	  radio (REMAPPR_RADIO_REPORT_GAMEPAD) and the dongle hands it to its
+	  gamepad interface (docs/input-layout-joystick-plan.md §7).
 
 endchoice
 

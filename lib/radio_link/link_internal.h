@@ -26,6 +26,10 @@ uint8_t rl_channel_for_epoch(const struct remappr_link *link, uint32_t epoch_us)
 uint32_t rl_cur_window_epoch(const struct remappr_link *link, uint32_t epoch_now);
 uint8_t rl_window_channel(const struct remappr_link *link, uint32_t epoch_now);
 enum remappr_tdma_owner rl_input_owner(const struct remappr_link *link);
+/* Gamepad state (link_tx.c): neutral and quiet at init; on leaving LINKED a
+ * state off neutral is owed again (the dongle failsafe neutralised it). */
+void rl_gamepad_reset(struct remappr_link *link);
+void rl_gamepad_link_lost(struct remappr_link *link);
 
 /* ---- state + handshake (link.c core) ------------------------------------- */
 int rl_set_state(struct remappr_link *link, enum remappr_link_state s);

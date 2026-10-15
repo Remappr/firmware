@@ -29,6 +29,8 @@ static int fixed_payload_len(uint8_t report)
 		return REMAPPR_RADIO_ROLE_PAYLOAD;
 	case REMAPPR_RADIO_REPORT_BATTERY:
 		return REMAPPR_RADIO_BATTERY_PAYLOAD;
+	case REMAPPR_RADIO_REPORT_GAMEPAD:
+		return REMAPPR_RADIO_GAMEPAD_PAYLOAD;
 	case REMAPPR_RADIO_REPORT_REVOKE:
 		return 0; /* sealed empty payload: the report type + MIC is the signal */
 	case REMAPPR_RADIO_REPORT_CTRL:
@@ -55,6 +57,7 @@ int remappr_radio_mic_len(uint8_t report)
 	case REMAPPR_RADIO_REPORT_CHAN_FAIL:
 	case REMAPPR_RADIO_REPORT_ROLE:
 	case REMAPPR_RADIO_REPORT_BATTERY:
+	case REMAPPR_RADIO_REPORT_GAMEPAD:
 		return REMAPPR_RADIO_MIC_INPUT;
 	case REMAPPR_RADIO_REPORT_CTRL:
 	case REMAPPR_RADIO_REPORT_REVOKE:

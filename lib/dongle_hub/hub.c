@@ -153,6 +153,16 @@ static int rx_session_handshake(struct remappr_hub *hub, uint8_t pipe,
 	return hub_tx_pair(out, pipe, scratch, n);
 }
 
+static const uint8_t gamepad_neutral[REMAPPR_RADIO_GAMEPAD_PAYLOAD] =
+	REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+/* Put the gamepad interface back to neutral: no buttons, hat centred, axes 0. */
+static int gamepad_release(struct remappr_hub_out *out)
+{
+	memcpy(out->gamepad, gamepad_neutral, sizeof(out->gamepad));
+	return REMAPPR_HUB_ACT_GAMEPAD;
+}
+
 static int route_input(struct remappr_hub *hub, uint8_t pipe,
 		       const struct remappr_radio_view *v,
 		       const uint8_t *payload, struct remappr_hub_out *out)
@@ -185,6 +195,16 @@ static int route_input(struct remappr_hub *hub, uint8_t pipe,
 		out->system = payload[0];
 		hub->system_pipe = (out->system != 0U) ? pipe : 0U;
 		return REMAPPR_HUB_ACT_SYSTEM;
+
+	case REMAPPR_RADIO_REPORT_GAMEPAD:
+		/* Full state, forwarded verbatim. Like the mouse buttons, the pipe
+		 * that last moved it off neutral owns putting it back. */
+		memcpy(out->gamepad, payload, REMAPPR_RADIO_GAMEPAD_PAYLOAD);
+		hub->gamepad_pipe = (memcmp(payload, gamepad_neutral,
+					    sizeof(gamepad_neutral)) != 0)
+					    ? pipe
+					    : 0U;
+		return REMAPPR_HUB_ACT_GAMEPAD;
 
 	case REMAPPR_RADIO_REPORT_CHAN_FAIL:
 		/* §16: the node's PTX exhausted retransmits on payload[0] (only it
@@ -315,7 +335,7 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 	 * bond, so nothing else would ever lift a key/usage it was holding). The
 	 * keyboard bit just forces a re-merge below; the unbond already zeroed the
 	 * pipe's contribution. */
-	uint8_t owed = hub->release_pending;
+	uint16_t owed = hub->release_pending;
 	int actions = 0;
 
 	hub->release_pending = 0U;
@@ -330,6 +350,9 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 	if ((owed & REMAPPR_HUB_ACT_MOUSE_REPORT) != 0U) {
 		out->mouse = (struct remappr_radio_mouse){0};
 		actions |= REMAPPR_HUB_ACT_MOUSE_REPORT;
+	}
+	if ((owed & REMAPPR_HUB_ACT_GAMEPAD) != 0U) {
+		actions |= gamepad_release(out);
 	}
 
 	uint8_t expired = remappr_failsafe_tick(&hub->failsafe, now_us);
@@ -350,8 +373,8 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 		struct remappr_hub_pipe *pp = &hub->pipe[p];
 
 		/* All-keys-up for the dead link (§15): drop its keyboard
-		 * contribution and release a held consumer/system usage and
-		 * mouse buttons. */
+		 * contribution, release a held consumer/system usage and mouse
+		 * buttons, and put a gamepad it held off neutral back. */
 		memset(pp->kbd, 0, sizeof(pp->kbd));
 		pp->kbd_any = false;
 		if (hub->consumer_pipe == p) {
@@ -368,6 +391,10 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 			hub->mouse_pipe = 0U;
 			out->mouse = (struct remappr_radio_mouse){0};
 			actions |= REMAPPR_HUB_ACT_MOUSE_REPORT;
+		}
+		if (hub->gamepad_pipe == p) {
+			hub->gamepad_pipe = 0U;
+			actions |= gamepad_release(out);
 		}
 	}
 	actions |= kbd_emit_if_changed(hub, out);
@@ -458,6 +485,10 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe)
 	if (hub->mouse_pipe == pipe) {
 		hub->mouse_pipe = 0U;
 		hub->release_pending |= REMAPPR_HUB_ACT_MOUSE_REPORT;
+	}
+	if (hub->gamepad_pipe == pipe) {
+		hub->gamepad_pipe = 0U;
+		hub->release_pending |= REMAPPR_HUB_ACT_GAMEPAD;
 	}
 
 	teardown_pipe_session(hub, pipe);

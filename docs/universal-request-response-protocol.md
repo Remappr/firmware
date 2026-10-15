@@ -502,6 +502,12 @@ handler is wired, so a board without the hardware simply doesn't list it.
 | 0x09   | GET_PIPE_TABLE   | no arg → raw radio pipe table, every pipe 1..7 bonded or not: header `u8 version(=1) | u8 count(=7) | u8 pair_window | u8 pair_pipe(0=none)`, then count × `u8 pipe | u8 flags(bit0 bonded, bit1 session_up, bit2 online, bit3 has_device_id, bit4 ctrl_leased §6.4) | u16 short_id(0=unassigned) | u8 device_type | u8 node_role | u8 ctrl_owner(0xFF=unleased) | u8 hop_count`. The diagnosis view LIST_NODES hides: incomplete bonds (short_id 0, unforgettable via FORGET_NODE), stuck pairing reservations and control leases |
 | 0x0A   | ENTER_BOOTLOADER | arg = the 4 ASCII bytes `DFU!` (anything else → ERR_ARG). Replies OK, then ~200 ms later reboots into the board's own bootloader so a host can load new firmware (`control_cli.py update-dongle`). Only on a board whose devicetree declares a `remappr,bootloader-entry` node (listed in the DONGLE verb mask only then); elsewhere ERR_CMD. Same local-USB possession gate as the other DONGLE mutations. The dongle relays nothing until it is reflashed or replugged |
 
+A node record's `personality` is `enum remappr_personality` (keyboard 1,
+mouse 2, joystick 5), mapped from the pipe's radio device type; a config tool
+reads 0. GET_PIPE_TABLE carries the raw device type instead. Dongles from
+before the joystick radio leg wrote the device type, which agrees for keyboard
+and mouse.
+
 The §5.9 space is append-only; the next new verb takes 0x0A.
 
 ### 5.10 RADIO namespace (0x08) — served by ROLE_RADIO_COPROCESSOR
