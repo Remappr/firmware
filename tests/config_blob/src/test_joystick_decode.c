@@ -84,7 +84,8 @@ ZTEST(joystick_decode, test_zero_hat_is_8way_and_tail_skipped)
 	zassert_equal(decode(p, sizeof(p), &cfg), REMAPPR_CONFIG_OK);
 	zassert_equal(cfg.hat_ways, REMAPPR_JOY_HAT_8WAY);
 	zassert_equal(cfg.axis[3].out_axis, REMAPPR_JOY_AXIS_OFF);
-	zassert_equal(cfg.axis[3].flags, 0, "unknown flag bits dropped");
+	zassert_equal(cfg.axis[3].flags, REMAPPR_JOY_AXIS_FLAG_RADIAL,
+		      "radial kept, unknown flag bits dropped");
 	zassert_equal(cfg.axis[3].curve, REMAPPR_JOY_CURVE_PRECISE);
 }
 

@@ -7,10 +7,13 @@
  *   u32 buttons (bit i = button i + 1) | u8 hat (low nibble; 8 = centred) |
  *   i16 X | i16 Y | i16 Z | i16 Rx | i16 Ry | i16 Rz        (little-endian)
  *
- * An analog input goes raw ADC count -> calibrated (min, centre, max) ->
- * -32767..32767 -> inner/outer deadzone -> response curve -> invert, and lands
- * on the report axis its config maps it to. Buttons, hat directions and axis
- * holds count their holders, so two inputs bound to the same button keep it
+ * An analog input goes raw ADC count -> noise filter -> calibrated (min,
+ * centre, max) -> -32767..32767 -> inner/outer deadzone -> response curve ->
+ * invert, and lands on the report axis its config maps it to. The two inputs
+ * of a radial stick (both flagged REMAPPR_JOY_AXIS_FLAG_RADIAL) take their
+ * deadzones and curve on the stick's distance from centre instead, so the
+ * dead area is round and full comes at the same push in every direction.
+ * Buttons, hat directions and axis holds count their holders, so two inputs bound to the same button keep it
  * down until both let go. The d-pad's four directions combine into the hat
  * (opposite directions cancel); a 4-way hat reports a diagonal as its vertical
  * direction.
@@ -49,7 +52,11 @@ extern "C" {
 #define REMAPPR_JOY_AXIS_OFF 0xFFU
 /** Axis flags (TBL_JOYSTICK, SET_AXIS_MAP). */
 #define REMAPPR_JOY_AXIS_FLAG_INVERT (1U << 0)
-#define REMAPPR_JOY_AXIS_FLAGS_KNOWN 0x01U
+/** This input and its partner (input ^ 1: the n-th stick reads inputs 2n and
+ *  2n + 1) are one stick. When both carry the flag, each takes its deadzones
+ *  and curve on the stick's distance from centre. */
+#define REMAPPR_JOY_AXIS_FLAG_RADIAL (1U << 1)
+#define REMAPPR_JOY_AXIS_FLAGS_KNOWN 0x03U
 
 /** Response curves (TBL_JOYSTICK curve). */
 enum remappr_joy_curve {
@@ -80,11 +87,13 @@ void remappr_joy_report_encode(const struct remappr_joy_report *r,
 
 /* ---- one analog input ---------------------------------------------------- */
 
-/** Where an input's raw counts sit: both ends and the rest position. */
+/** Where an input's raw counts sit: both ends and the rest position, and how
+ *  much they jitter at rest (the noise filter, raw counts; 0 = off). */
 struct remappr_joy_cal {
-	int16_t min;
-	int16_t centre;
-	int16_t max;
+	int16_t  min;
+	int16_t  centre;
+	int16_t  max;
+	uint16_t fuzz;
 };
 
 /** What a config makes of an input (TBL_JOYSTICK entry, SET_AXIS_MAP,
@@ -117,6 +126,21 @@ int16_t remappr_joy_shape(int16_t n, const struct remappr_joy_axis_cfg *cfg);
 /** remappr_joy_shape(remappr_joy_normalize(raw, cal), cfg). */
 int16_t remappr_joy_axis_value(int16_t raw, const struct remappr_joy_cal *cal,
 			       const struct remappr_joy_axis_cfg *cfg);
+
+/** A radial stick's two normalized values @p n (X, Y) through their configs
+ *  @p cfg: each takes its deadzones and curve on the stick's distance from
+ *  centre, then its own invert. The distance reads full from 32767 on, so a
+ *  stick pushed past it (a square gate's corner) still reports a full circle,
+ *  not more. */
+void remappr_joy_shape_stick(const int16_t n[2],
+			     const struct remappr_joy_axis_cfg *const cfg[2],
+			     int16_t out[2]);
+
+/** The noise filter (the Linux input core's): a raw reading @p raw against
+ *  the last filtered one @p held. Within @p fuzz / 2 it stays put, within
+ *  @p fuzz it moves a quarter of the way, within 2 * @p fuzz half way; past
+ *  that it follows. @p fuzz 0 passes @p raw through. */
+int16_t remappr_joy_defuzz(int16_t held, int16_t raw, uint16_t fuzz);
 
 /* ---- the report state ---------------------------------------------------- */
 
@@ -172,11 +196,19 @@ struct remappr_action remappr_joy_default_action(uint16_t position, int dpad_dir
  * REMAPPR_JOY_SETTLE_MS. It is timed, not counted: an ADC driver that reports
  * only changes sends a still stick no samples at all and a slow sweep many
  * small ones, so the caller passes the time with each sample and ticks the
- * capture between them (remappr_joy_calib_tick). Holds near the centre are
- * where the stick comes to rest, so the furthest one sizes the inner
- * deadzone; holds at an end are how far it is pushed, so the weakest sizes
- * the outer one (remappr_joy_calib_suggest). Anything between (a slow pass,
- * a diagonal) counts for neither.
+ * capture between them (remappr_joy_calib_tick).
+ *
+ * A hold is where the stick settled: the readings from the moment it counts
+ * as still, not the creep back before it. Holds near the centre are where
+ * the stick comes to rest. Let go from different sides, a stick stops a
+ * little short of its centre on each, so a capture finishes on the midpoint
+ * of its rests, not on one reading; how far the rests lie from that, plus
+ * how much each jittered, sizes the inner deadzone, and the typical (median)
+ * jitter sizes the noise filter. Holds at an end are how
+ * far an input is pushed, so the weakest sizes its outer deadzone; a radial
+ * stick takes its outer from the rim instead (struct remappr_joy_rim): the
+ * weakest of the directions it was pushed round. Anything between (a slow
+ * pass, a deliberate half push) counts for neither.
  */
 #define REMAPPR_JOY_SETTLE_DELTA   40
 #define REMAPPR_JOY_SETTLE_MS      150U
@@ -186,6 +218,11 @@ struct remappr_action remappr_joy_default_action(uint16_t position, int dpad_dir
 #define REMAPPR_JOY_REST_BAND_PCT  12U
 /** A hold at least this % of a side from the centre is an end. */
 #define REMAPPR_JOY_EDGE_BAND_PCT  90U
+/** Directions (22.5 degrees each) a radial stick's rim is kept in. */
+#define REMAPPR_JOY_RIM_SECTORS    16U
+/** A rim direction pushed to at least this % of full counts for the outer
+ *  deadzone; one short of it was not swept. */
+#define REMAPPR_JOY_RIM_MIN_PCT    80U
 /** No suggestion: nothing was measured for it. */
 #define REMAPPR_JOY_SUGGEST_NONE   0xFFU
 
@@ -195,17 +232,37 @@ struct remappr_joy_calib {
 	bool    centred;
 	int16_t min;
 	int16_t max;
-	int16_t centre;
-	/* The current still window: its band, when it opened (ms), whether it
-	 * was taken as a hold. */
+	int16_t centre; /* the CENTRE reading; after finish, the rests' midpoint */
+	/* The current still window: its band, its last reading, when it opened
+	 * (ms), whether it was taken as a hold and, once it was, the band of the
+	 * readings since (where it settled). */
 	int16_t  win_lo;
 	int16_t  win_hi;
+	int16_t  win_last;
 	uint32_t win_start;
 	bool     held;
-	/* The latest holds (midpoints of their windows), oldest overwritten. */
+	int16_t  set_lo;
+	int16_t  set_hi;
+	uint32_t set_start;
+	/* The latest holds, oldest overwritten: the midpoint and the spread
+	 * (hi - lo) of where they settled, and their jitter: the spread over
+	 * the first REMAPPR_JOY_SETTLE_MS of it, so a long rest's rare spike or
+	 * slow drift does not count as noise. A held window keeps updating its
+	 * hold. */
 	uint8_t holds;
 	uint8_t next_hold;
 	int16_t hold[REMAPPR_JOY_CALIB_HOLDS];
+	uint8_t spread[REMAPPR_JOY_CALIB_HOLDS];
+	uint8_t jitter[REMAPPR_JOY_CALIB_HOLDS];
+};
+
+/** A radial stick's rim as a capture saw it: in each direction the furthest
+ *  reading (raw X and Y), ranked by its squared distance against the
+ *  calibration in force while it captured (0 = never reached). */
+struct remappr_joy_rim {
+	int16_t  x[REMAPPR_JOY_RIM_SECTORS];
+	int16_t  y[REMAPPR_JOY_RIM_SECTORS];
+	uint32_t dist2[REMAPPR_JOY_RIM_SECTORS];
 };
 
 /** Deadzones a finished capture suggests, % (REMAPPR_JOY_SUGGEST_NONE when it
@@ -237,21 +294,45 @@ void remappr_joy_calib_sample(struct remappr_joy_calib *c, int16_t raw,
  *  Call it between samples. */
 void remappr_joy_calib_tick(struct remappr_joy_calib *c, uint32_t now_ms);
 
-/** Take @p raw as the rest position. False unless active. */
+/** The stick rests now: the still window it rests in (or @p raw, when it has
+ *  not been still for REMAPPR_JOY_SETTLE_MS yet) is a rest and the first
+ *  guess at the centre. False unless active. */
 bool remappr_joy_calib_centre(struct remappr_joy_calib *c, int16_t raw);
 
-/** End the capture into @p out. Not ready or too narrow leaves it running. */
+/** End the capture into @p out. The centre is the midpoint of the rests (the
+ *  holds within REMAPPR_JOY_REST_BAND_PCT of the CENTRE reading, that reading
+ *  among them); the noise filter is the rests' median jitter (of those that
+ *  measured one). Not ready or too narrow leaves it running. */
 int remappr_joy_calib_finish(struct remappr_joy_calib *c, struct remappr_joy_cal *out);
 
 /** Drop the capture. */
 void remappr_joy_calib_cancel(struct remappr_joy_calib *c);
 
-/** The deadzones @p c's holds suggest, against @p cal (the calibration it
- *  finished into): inner = the furthest rest + 1 %, outer = 100 - the weakest
- *  end + 1 %. The bands keep inner <= 13 % and outer <= 11 %. */
+/** The deadzones @p c's holds suggest for an input on its own, against @p cal
+ *  (the calibration it finished into): inner = the furthest rest from the
+ *  centre, plus its jitter, + 1 %; outer = 100 - the weakest end + 1 %. The
+ *  bands keep inner <= 14 % and outer <= 11 %. */
 void remappr_joy_calib_suggest(const struct remappr_joy_calib *c,
 			       const struct remappr_joy_cal *cal,
 			       struct remappr_joy_suggest *out);
+
+/** Forget every rim direction. */
+void remappr_joy_rim_reset(struct remappr_joy_rim *rim);
+
+/** A reading of a radial stick's two inputs, @p raw (X, Y): kept when it is
+ *  the furthest yet in its direction, against @p ref (the calibrations in
+ *  force while capturing). */
+void remappr_joy_rim_sample(struct remappr_joy_rim *rim, const int16_t raw[2],
+			    const struct remappr_joy_cal *const ref[2]);
+
+/** The deadzones a radial stick's finished captures @p c suggest, against
+ *  @p cal (what they finished into) and @p rim: inner = the furthest rest
+ *  from the centre, the two axes' rests taken as one distance, + 1 %; outer =
+ *  100 - the weakest rim direction + 1 %. */
+void remappr_joy_calib_suggest_stick(const struct remappr_joy_calib *const c[2],
+				     const struct remappr_joy_cal *const cal[2],
+				     const struct remappr_joy_rim *rim,
+				     struct remappr_joy_suggest *out);
 
 #ifdef __cplusplus
 }

@@ -168,8 +168,12 @@ JOY_SET_AXIS_MAP = 0x02     # arg: u8 axis|u8 out_axis|u8 flags (sealed, live)
 JOY_SET_DEADZONE = 0x03     # arg: u8 axis|u8 inner|u8 outer (sealed, live)
 JOY_CALIBRATE = 0x04        # arg: u8 axis (0xFF = all)|u8 step (sealed);
                             # FINISH -> ver|n|n x {u8 inner, u8 outer} (0xFF none)
-JOY_GET_AXIS_CONFIG = 0x05  # -> ver|hat_ways|n|n x 11-B axis config
-JOY_CAL_STEPS = {"begin": 0, "centre": 1, "finish": 2, "cancel": 3, "reset": 4}
+JOY_GET_AXIS_CONFIG = 0x05  # -> ver|hat_ways|n|n x 11-B axis config|n x {fuzz, cal_flags}
+JOY_CAL_STEPS = {"begin": 0, "centre": 1, "finish": 2, "cancel": 3, "reset": 4,
+                 "undo": 5}
+JOY_FLAG_INVERT = 0x01
+JOY_FLAG_RADIAL = 0x02
+JOY_CAL_FLAG_UNDO = 0x01
 JOY_CAL_ALL = 0xFF
 JOY_AXIS_NAMES = ("X", "Y", "Z", "Rx", "Ry", "Rz")
 JOY_AXIS_IDS = {"x": 0, "y": 1, "z": 2, "rx": 3, "ry": 4, "rz": 5, "off": 0xFF}
@@ -987,6 +991,11 @@ def parse_joy_config(data: bytes) -> dict:
     keys = ("out", "flags", "curve", "inner", "outer", "min", "centre", "max")
     axes = [dict(zip(keys, struct.unpack_from("<BBBBBhhh", data, 3 + 11 * i)))
             for i in range(n)]
+    # Firmware with the noise filter appends n x {u8 fuzz, u8 cal_flags}.
+    tail = 3 + 11 * n
+    if len(data) >= tail + 2 * n:
+        for i, a in enumerate(axes):
+            a["fuzz"], a["cal_flags"] = data[tail + 2 * i], data[tail + 2 * i + 1]
     return {"hat_ways": data[1], "axes": axes}
 
 
@@ -1041,11 +1050,14 @@ def cmd_joy_config(ctrl: Control) -> None:
     cfg = parse_joy_config(ctrl.universal_ok(NS_JOYSTICK, JOY_GET_AXIS_CONFIG))
     print(f"  hat: {cfg['hat_ways']}-way")
     for i, a in enumerate(cfg["axes"]):
-        inv = " inverted" if a["flags"] & 1 else ""
-        print(f"  input {i}: -> {_joy_axis_name(a['out'])}{inv}, "
+        inv = " inverted" if a["flags"] & JOY_FLAG_INVERT else ""
+        radial = " radial" if a["flags"] & JOY_FLAG_RADIAL else ""
+        noise = f", noise filter {a['fuzz']}" if "fuzz" in a else ""
+        undo = " (undo available)" if a.get("cal_flags", 0) & JOY_CAL_FLAG_UNDO else ""
+        print(f"  input {i}: -> {_joy_axis_name(a['out'])}{inv}{radial}, "
               f"{_enum_name(JOY_CURVE_NAMES, a['curve'])}, deadzone "
               f"{a['inner']}%/{a['outer']}%, cal {a['min']}..{a['centre']}.."
-              f"{a['max']}")
+              f"{a['max']}{noise}{undo}")
 
 
 def cmd_joy_set(ctrl: Control, verb: int, arg: bytes, label: str) -> None:
@@ -1603,6 +1615,9 @@ def main() -> int:
     jm.add_argument("input", type=int)
     jm.add_argument("axis", choices=tuple(JOY_AXIS_IDS))
     jm.add_argument("--invert", action="store_true")
+    jm.add_argument("--radial", action="store_true",
+                    help="deadzones on the stick's distance (set it on both "
+                         "inputs of the stick)")
     jd = sub.add_parser("joy-deadzone",
                         help="JOYSTICK.SET_DEADZONE <input> <inner%%> <outer%%> (live)")
     jd.add_argument("input", type=int)
@@ -1610,7 +1625,7 @@ def main() -> int:
     jd.add_argument("outer", type=int)
     jc = sub.add_parser("joy-cal",
                         help="JOYSTICK.CALIBRATE <input|all> "
-                             "<begin|centre|finish|cancel|reset>")
+                             "<begin|centre|finish|cancel|reset|undo>")
     jc.add_argument("input")
     jc.add_argument("step", choices=tuple(JOY_CAL_STEPS))
     dp = sub.add_parser("display",
@@ -1755,7 +1770,8 @@ def main() -> int:
             elif args.cmd == "joy-map":
                 cmd_joy_set(ctrl, JOY_SET_AXIS_MAP,
                             bytes([args.input, JOY_AXIS_IDS[args.axis],
-                                   1 if args.invert else 0]),
+                                   (JOY_FLAG_INVERT if args.invert else 0) |
+                                   (JOY_FLAG_RADIAL if args.radial else 0)]),
                             f"input {args.input} -> {args.axis} (live)")
             elif args.cmd == "joy-deadzone":
                 cmd_joy_set(ctrl, JOY_SET_DEADZONE,

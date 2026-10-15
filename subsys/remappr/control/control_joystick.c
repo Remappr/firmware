@@ -90,6 +90,12 @@ static void put_axis_config(uint8_t *p, const struct remappr_control_joy_axis_co
 	wr_u16(&p[9], (uint16_t)a->max);
 }
 
+static void put_axis_cal(uint8_t *p, const struct remappr_control_joy_axis_config *a)
+{
+	p[0] = (a->fuzz > UINT8_MAX) ? UINT8_MAX : (uint8_t)a->fuzz;
+	p[1] = a->cal_flags;
+}
+
 static uint8_t h_axis_config(struct remappr_control *c, const uint8_t *arg,
 			     uint16_t arg_len, uint8_t *data, size_t dcap,
 			     uint16_t *dlen)
@@ -106,8 +112,9 @@ static uint8_t h_axis_config(struct remappr_control *c, const uint8_t *arg,
 	}
 
 	uint8_t n = clamp_count(cfg.count);
-	size_t need = REMAPPR_CONTROL_JOY_CONFIG_HDR_LEN +
-		      n * REMAPPR_CONTROL_JOY_CONFIG_AXIS_LEN;
+	size_t entries = REMAPPR_CONTROL_JOY_CONFIG_HDR_LEN +
+			 n * REMAPPR_CONTROL_JOY_CONFIG_AXIS_LEN;
+	size_t need = entries + n * REMAPPR_CONTROL_JOY_CONFIG_CAL_LEN;
 
 	if (dcap < need) {
 		return REMAPPR_CTRL_ERR_ARG;
@@ -119,6 +126,10 @@ static uint8_t h_axis_config(struct remappr_control *c, const uint8_t *arg,
 		put_axis_config(&data[REMAPPR_CONTROL_JOY_CONFIG_HDR_LEN +
 				      i * REMAPPR_CONTROL_JOY_CONFIG_AXIS_LEN],
 				&cfg.axis[i]);
+		/* Appended past the entries, so a v1 reader that stops there is
+		 * unaffected. */
+		put_axis_cal(&data[entries + i * REMAPPR_CONTROL_JOY_CONFIG_CAL_LEN],
+			     &cfg.axis[i]);
 	}
 	*dlen = (uint16_t)need;
 	return REMAPPR_CTRL_OK;

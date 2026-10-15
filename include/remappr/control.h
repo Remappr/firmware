@@ -686,11 +686,12 @@ struct remappr_control_mouse_ops {
  * not the report axis it maps to. */
 enum remappr_joystick_verb {
 	/** data: u8 version(=1) | u8 n | n x {i16 raw, i16 value} | u32 buttons |
-	 *  u8 hat. raw = the input's ADC count, value = what it puts on its report
-	 *  axis. Plaintext-open read. */
+	 *  u8 hat. raw = the input's ADC count (before the noise filter), value =
+	 *  what it puts on its report axis. Plaintext-open read. */
 	REMAPPR_JOYSTICK_GET_AXIS_STATE  = 0x01,
-	/** arg: u8 axis | u8 out_axis (0..5, 0xFF off) | u8 flags. Sealed,
-	 *  mutating; live until the next COMMIT, not stored. */
+	/** arg: u8 axis | u8 out_axis (0..5, 0xFF off) | u8 flags (bit0 invert,
+	 *  bit1 radial). Sealed, mutating; live until the next COMMIT, not
+	 *  stored. */
 	REMAPPR_JOYSTICK_SET_AXIS_MAP    = 0x02,
 	/** arg: u8 axis | u8 inner_pct | u8 outer_pct. Sealed, mutating; live
 	 *  until the next COMMIT, not stored. */
@@ -699,12 +700,15 @@ enum remappr_joystick_verb {
 	 *  remappr_joy_calibrate_step). Sealed, mutating. FINISH stores the
 	 *  calibration (the unit's, never the config's) and, when the device
 	 *  measures them, replies the deadzones its holds suggest: u8 version(=1)
-	 *  | u8 n | n x {u8 inner_pct | u8 outer_pct} (0xFF = none measured).
-	 *  The other steps reply nothing. */
+	 *  | u8 n | n x {u8 inner_pct | u8 outer_pct} (0xFF = none measured; a
+	 *  radial stick's two inputs carry the stick's). The other steps reply
+	 *  nothing. */
 	REMAPPR_JOYSTICK_CALIBRATE       = 0x04,
 	/** data: u8 version(=1) | u8 hat_ways | u8 n | n x {u8 out_axis | u8 flags
 	 *  | u8 curve | u8 inner_pct | u8 outer_pct | i16 min | i16 centre |
-	 *  i16 max}. Plaintext-open read. */
+	 *  i16 max}, then n x {u8 fuzz | u8 cal_flags} (the noise filter, raw
+	 *  counts capped at 255; REMAPPR_JOY_CAL_FLAG_*), which a reader that
+	 *  stops after the first n entries never sees. Plaintext-open read. */
 	REMAPPR_JOYSTICK_GET_AXIS_CONFIG = 0x05,
 	/* 0x06..0x7F reserved. */
 };
@@ -719,7 +723,13 @@ enum remappr_joy_calibrate_step {
 	REMAPPR_JOY_CAL_FINISH = 2, /* end the capture, apply and store it    */
 	REMAPPR_JOY_CAL_CANCEL = 3, /* drop the capture                       */
 	REMAPPR_JOY_CAL_RESET  = 4, /* back to the board's default, stored    */
+	REMAPPR_JOY_CAL_UNDO   = 5, /* back to the calibration before the last
+				     * FINISH, RESET or UNDO, stored          */
 };
+
+/** GET_AXIS_CONFIG cal_flags: an UNDO would restore an earlier calibration
+ *  (kept until the unit restarts). */
+#define REMAPPR_JOY_CAL_FLAG_UNDO (1U << 0)
 
 /** CALIBRATE axis byte: every input at once. */
 #define REMAPPR_JOY_CAL_ALL_AXES 0xFFU
@@ -733,6 +743,7 @@ enum remappr_joy_calibrate_step {
 #define REMAPPR_CONTROL_JOY_STATE_TAIL_LEN  5U /* u32 buttons + u8 hat    */
 #define REMAPPR_CONTROL_JOY_CONFIG_HDR_LEN  3U /* version + hat_ways + n  */
 #define REMAPPR_CONTROL_JOY_CONFIG_AXIS_LEN 11U
+#define REMAPPR_CONTROL_JOY_CONFIG_CAL_LEN  2U /* fuzz + cal_flags, after */
 #define REMAPPR_CONTROL_SET_AXIS_MAP_ARGLEN 3U
 #define REMAPPR_CONTROL_SET_DEADZONE_ARGLEN 3U
 #define REMAPPR_CONTROL_CALIBRATE_ARGLEN    2U
@@ -763,6 +774,8 @@ struct remappr_control_joy_axis_config {
 	int16_t min;
 	int16_t centre;
 	int16_t max;
+	uint16_t fuzz;     /* the noise filter, raw counts */
+	uint8_t cal_flags; /* REMAPPR_JOY_CAL_FLAG_*       */
 };
 
 /** The deadzones a finished calibration suggests (CALIBRATE FINISH reply),
