@@ -25,6 +25,8 @@ enum remappr_personality remappr_personality_from_device_type(uint8_t device_typ
 		return REMAPPR_PERSONALITY_KEYBOARD_NODE;
 	case REMAPPR_RADIO_DEV_MOUSE:
 		return REMAPPR_PERSONALITY_MOUSE_NODE;
+	case REMAPPR_RADIO_DEV_JOYSTICK:
+		return REMAPPR_PERSONALITY_JOYSTICK_NODE;
 	default: /* NONE, CONFIG_TOOL, or anything unknown */
 		return REMAPPR_PERSONALITY_UNKNOWN;
 	}
@@ -37,6 +39,8 @@ uint8_t remappr_personality_to_device_type(enum remappr_personality p)
 		return REMAPPR_RADIO_DEV_KEYBOARD;
 	case REMAPPR_PERSONALITY_MOUSE_NODE:
 		return REMAPPR_RADIO_DEV_MOUSE;
+	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
+		return REMAPPR_RADIO_DEV_JOYSTICK;
 	default:
 		return REMAPPR_RADIO_DEV_NONE;
 	}
@@ -92,6 +96,32 @@ static uint32_t personality_required_caps(enum remappr_personality p)
 	}
 }
 
+/*
+ * Caps of which a personality needs AT LEAST ONE (0 = no such gate). A joystick
+ * is buttons, axes or both (input-layout plan §4): a board with neither cannot
+ * be one.
+ */
+static uint32_t personality_required_any(enum remappr_personality p)
+{
+	if (p == REMAPPR_PERSONALITY_JOYSTICK_NODE) {
+		return REMAPPR_CAP_BUTTONS | REMAPPR_CAP_ANALOG_AXES;
+	}
+	return 0U;
+}
+
+/* True iff @p board honors @p p's hard requirements: every cap of the all-of
+ * set and, when there is one, a cap of the any-of set. */
+static bool board_honors(enum remappr_personality p, uint32_t board)
+{
+	uint32_t all = personality_required_caps(p);
+	uint32_t any = personality_required_any(p);
+
+	if ((all & ~board) != 0U) {
+		return false;
+	}
+	return any == 0U || (any & board) != 0U;
+}
+
 uint32_t remappr_personality_default_modules(enum remappr_personality p)
 {
 	switch (p) {
@@ -99,6 +129,7 @@ uint32_t remappr_personality_default_modules(enum remappr_personality p)
 		return REMAPPR_CAP_RGB | REMAPPR_CAP_LEDS | REMAPPR_CAP_DISPLAY |
 		       REMAPPR_CAP_HAPTIC;
 	case REMAPPR_PERSONALITY_MOUSE_NODE:
+	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
 		return REMAPPR_CAP_RGB | REMAPPR_CAP_LEDS;
 	case REMAPPR_PERSONALITY_RECOVERY: /* only always-on core modules (§G) */
 	default:
@@ -151,9 +182,7 @@ int remappr_role_resolve(const struct remappr_role_input *in,
 		return REMAPPR_ROLE_OK;
 	}
 
-	uint32_t required = personality_required_caps(in->declared);
-
-	if ((required & ~in->board.bits) != 0U) {
+	if (!board_honors(in->declared, in->board.bits)) {
 		/* Board cannot honor this personality's hard requirements. */
 		fill_safe_default(out);
 		return REMAPPR_ROLE_ERR_CAPABILITY;

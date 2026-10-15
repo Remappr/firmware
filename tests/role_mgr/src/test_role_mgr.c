@@ -128,6 +128,32 @@ ZTEST(role_mgr, test_mouse_with_pointer_resolves)
 	zassert_equal(out.enabled_modules, (uint32_t)REMAPPR_CAP_LEDS);
 }
 
+/* A joystick is buttons, axes or both (input-layout plan §4): either cap
+ * alone is enough, neither falls back. */
+ZTEST(role_mgr, test_joystick_needs_buttons_or_axes)
+{
+	struct remappr_role_input in = {
+		.board = {.bits = REMAPPR_CAP_USB_HID | REMAPPR_CAP_LEDS},
+		.declared = REMAPPR_PERSONALITY_JOYSTICK_NODE,
+	};
+	struct remappr_role_output out;
+
+	zassert_equal(remappr_role_resolve(&in, &out), REMAPPR_ROLE_ERR_CAPABILITY);
+	zassert_true(out.fallback);
+	zassert_equal(out.personality, REMAPPR_PERSONALITY_UNKNOWN);
+
+	in.board.bits = REMAPPR_CAP_USB_HID | REMAPPR_CAP_ANALOG_AXES | REMAPPR_CAP_LEDS;
+	zassert_equal(remappr_role_resolve(&in, &out), REMAPPR_ROLE_OK);
+	zassert_false(out.fallback);
+	zassert_equal(out.role, REMAPPR_ROLE_NODE);
+	zassert_equal(out.personality, REMAPPR_PERSONALITY_JOYSTICK_NODE);
+	zassert_equal(out.enabled_modules, (uint32_t)REMAPPR_CAP_LEDS);
+
+	in.board.bits = REMAPPR_CAP_BUTTONS;
+	zassert_equal(remappr_role_resolve(&in, &out), REMAPPR_ROLE_OK);
+	zassert_equal(out.personality, REMAPPR_PERSONALITY_JOYSTICK_NODE);
+}
+
 ZTEST(role_mgr, test_recovery_resolves_node_with_no_modules)
 {
 	/* RECOVERY (§G) is a deliberate personality, not a degraded fallback: it
@@ -204,6 +230,8 @@ ZTEST(role_mgr, test_device_type_personality_roundtrip)
 		      REMAPPR_PERSONALITY_KEYBOARD_NODE);
 	zassert_equal(remappr_personality_from_device_type(REMAPPR_RADIO_DEV_MOUSE),
 		      REMAPPR_PERSONALITY_MOUSE_NODE);
+	zassert_equal(remappr_personality_from_device_type(REMAPPR_RADIO_DEV_JOYSTICK),
+		      REMAPPR_PERSONALITY_JOYSTICK_NODE);
 	zassert_equal(remappr_personality_from_device_type(REMAPPR_RADIO_DEV_NONE),
 		      REMAPPR_PERSONALITY_UNKNOWN);
 	zassert_equal(remappr_personality_from_device_type(REMAPPR_RADIO_DEV_CONFIG_TOOL),
@@ -213,6 +241,8 @@ ZTEST(role_mgr, test_device_type_personality_roundtrip)
 		      REMAPPR_RADIO_DEV_KEYBOARD);
 	zassert_equal(remappr_personality_to_device_type(REMAPPR_PERSONALITY_MOUSE_NODE),
 		      REMAPPR_RADIO_DEV_MOUSE);
+	zassert_equal(remappr_personality_to_device_type(REMAPPR_PERSONALITY_JOYSTICK_NODE),
+		      REMAPPR_RADIO_DEV_JOYSTICK);
 	zassert_equal(remappr_personality_to_device_type(REMAPPR_PERSONALITY_UNKNOWN),
 		      REMAPPR_RADIO_DEV_NONE);
 }
@@ -239,7 +269,9 @@ ZTEST(role_mgr, test_role_for_personality_and_known)
 	zassert_true(remappr_personality_is_known(REMAPPR_PERSONALITY_KEYBOARD_NODE));
 	zassert_true(remappr_personality_is_known(REMAPPR_PERSONALITY_MOUSE_NODE));
 	zassert_true(remappr_personality_is_known(REMAPPR_PERSONALITY_RECOVERY));
+	zassert_true(remappr_personality_is_known(REMAPPR_PERSONALITY_JOYSTICK_NODE));
 	zassert_false(remappr_personality_is_known(REMAPPR_PERSONALITY_UNKNOWN));
+	zassert_false(remappr_personality_is_known(REMAPPR_PERSONALITY_DONGLE));
 }
 
 ZTEST_SUITE(role_mgr, NULL, NULL, NULL, NULL, NULL);

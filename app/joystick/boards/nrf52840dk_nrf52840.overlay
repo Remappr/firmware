@@ -1,0 +1,212 @@
+/*
+ * joystick_node on the nRF52840 DK — the §4 gamepad bring-up target
+ * (docs/input-layout-joystick-plan.md). A borrowed devkit, not product
+ * silicon: stock flash map, no MCUboot; `west flash` enumerates a gamepad.
+ *
+ * Wiring (Arduino header), for a 2-axis thumbstick with a push switch and an
+ * optional d-pad. Every switch goes to GND; the pins are pulled up, so
+ * anything left unwired reads released.
+ *
+ *   A0  (P0.03, AIN1)  stick X wiper   (pot ends to VDD and GND)
+ *   A1  (P0.04, AIN2)  stick Y wiper
+ *   D2  (P1.03)        stick click     -> button 5
+ *   D3  (P1.04)        d-pad up        -> hat
+ *   D4  (P1.05)        d-pad down      -> hat
+ *   D5  (P1.06)        d-pad left      -> hat
+ *   D6  (P1.07)        d-pad right     -> hat
+ *   Buttons 1-4 on the DK              -> A, B, X, Y (buttons 1-4)
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <dt-bindings/remappr/input_layout.h>
+
+/ {
+	/*
+	 * Gamepad HID interface (input-layout plan §4): 32 buttons, an 8-way
+	 * hat, six 16-bit axes — a 17-byte report, no report id. 1 ms IN
+	 * polling; no OUTPUT report.
+	 */
+	hid_gamepad: hid_gamepad {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick";
+		protocol-code = "none";
+		in-report-size = <17>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* Control interface (vendor 0xFF00, 64-byte in/out): config push and the
+	 * JOYSTICK verbs from the app (subsys/remappr/control_usb). */
+	hid_ctrl: hid_ctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Joystick Control";
+		in-report-size = <64>;
+		in-polling-period-us = <1000>;
+		out-report-size = <64>;
+		out-polling-period-us = <1000>;
+	};
+
+	/*
+	 * The stick's two pots. The driver passes the raw 12-bit count through
+	 * (in = out = 0..4095, no deadzone): calibration with a centre, the
+	 * deadzones and the curve are the joystick's own (lib/joystick). Analog
+	 * input i = child i; the channels ascend so the sample order matches.
+	 */
+	analog_axis {
+		compatible = "analog-axis";
+		poll-period-ms = <5>;
+
+		axis_x {
+			io-channels = <&adc 1>;
+			in-min = <0>;
+			in-max = <4095>;
+			out-min = <0>;
+			out-max = <4095>;
+			zephyr,axis = <INPUT_ABS_X>;
+		};
+
+		axis_y {
+			io-channels = <&adc 2>;
+			in-min = <0>;
+			in-max = <4095>;
+			out-min = <0>;
+			out-max = <4095>;
+			zephyr,axis = <INPUT_ABS_Y>;
+		};
+	};
+
+	/*
+	 * Where the inputs sit, for the app to draw this gamepad
+	 * (GET_INPUT_LAYOUT; input-layout plan §2), in 1/100 key-unit on the
+	 * stock gamepad's seats. position = the binding position (the gpio-keys
+	 * order below). A stick's position is its click; a hat's is its up
+	 * direction, with down, left and right on the next three.
+	 */
+	input_layout {
+		compatible = "remappr,input-layout";
+		form = <INPUT_FORM_GAMEPAD>;
+
+		stick {
+			class = <INPUT_CLASS_STICK>;
+			shape = <INPUT_SHAPE_STICK>;
+			rect = <115 233 170 170>;
+			position = <4>;
+			label = "Left stick";
+		};
+
+		dpad {
+			class = <INPUT_CLASS_HAT>;
+			shape = <INPUT_SHAPE_DPAD>;
+			rect = <273 415 180 180>;
+			position = <5>;
+			label = "D-pad";
+		};
+
+		y {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_ROUND>;
+			rect = <813 198 75 75>;
+			position = <3>;
+			label = "Y";
+		};
+
+		x {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_ROUND>;
+			rect = <733 278 75 75>;
+			position = <2>;
+			label = "X";
+		};
+
+		b {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_ROUND>;
+			rect = <893 278 75 75>;
+			position = <1>;
+			label = "B";
+		};
+
+		a {
+			class = <INPUT_CLASS_BUTTON>;
+			shape = <INPUT_SHAPE_ROUND>;
+			rect = <813 358 75 75>;
+			position = <0>;
+			label = "A";
+		};
+	};
+};
+
+/* Two analog channels, full scale = VDD (gain 1/4 of the VDD/4 reference). */
+&adc {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+
+	channel@1 {
+		reg = <1>;
+		zephyr,gain = "ADC_GAIN_1_4";
+		zephyr,reference = "ADC_REF_VDD_1_4";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,input-positive = <NRF_SAADC_AIN1>; /* P0.03, A0 */
+		zephyr,resolution = <12>;
+	};
+
+	channel@2 {
+		reg = <2>;
+		zephyr,gain = "ADC_GAIN_1_4";
+		zephyr,reference = "ADC_REF_VDD_1_4";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,input-positive = <NRF_SAADC_AIN2>; /* P0.04, A1 */
+		zephyr,resolution = <12>;
+	};
+};
+
+/* The DK's four buttons are the face buttons: positions 0-3. */
+&button0 {
+	zephyr,code = <INPUT_BTN_SOUTH>; /* A */
+};
+
+&button1 {
+	zephyr,code = <INPUT_BTN_EAST>; /* B */
+};
+
+&button2 {
+	zephyr,code = <INPUT_BTN_NORTH>; /* X */
+};
+
+&button3 {
+	zephyr,code = <INPUT_BTN_WEST>; /* Y */
+};
+
+/* Positions 4-8, after the DK's own four (children keep their order). */
+&{/buttons} {
+	stick_click {
+		gpios = <&gpio1 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		label = "Stick click";
+		zephyr,code = <INPUT_BTN_THUMBL>;
+	};
+
+	dpad_up {
+		gpios = <&gpio1 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		label = "D-pad up";
+		zephyr,code = <INPUT_BTN_DPAD_UP>;
+	};
+
+	dpad_down {
+		gpios = <&gpio1 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		label = "D-pad down";
+		zephyr,code = <INPUT_BTN_DPAD_DOWN>;
+	};
+
+	dpad_left {
+		gpios = <&gpio1 6 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		label = "D-pad left";
+		zephyr,code = <INPUT_BTN_DPAD_LEFT>;
+	};
+
+	dpad_right {
+		gpios = <&gpio1 7 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		label = "D-pad right";
+		zephyr,code = <INPUT_BTN_DPAD_RIGHT>;
+	};
+};

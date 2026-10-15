@@ -103,6 +103,11 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_STATUS_LED ui/feedback/status_led)
 # report per tick (pure C, native_sim-tested) — §15/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
 
+# Joystick report model: the 17-byte gamepad report, the analog-axis pipeline
+# (calibration, deadzone, curve), counted holds and calibration capture (pure
+# C, native_sim-tested) — input-layout plan §4.
+add_subdirectory_ifdef(CONFIG_REMAPPR_JOYSTICK joystick)
+
 # On-device autocorrect: reversed-trie dictionary + matcher behind
 # REMAPPR_BH_AUTOCORRECT (pure C, native_sim-tested) — §5.2-E.
 add_subdirectory_ifdef(CONFIG_REMAPPR_AUTOCORRECT autocorrect)

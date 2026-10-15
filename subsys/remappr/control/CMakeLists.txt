@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 zephyr_library()
-zephyr_library_sources(control.c)
+zephyr_library_sources(control.c control_joystick.c)
 # Under CONFIG_REMAPPR_CONTROL_AUTH, control.c includes control_auth.h which
 # pulls in <psa/crypto.h>; take the include path from the mbedTLS interface lib
 # (no-op when CONFIG_MBEDTLS is off, so non-auth builds are unaffected).

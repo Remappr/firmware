@@ -1533,6 +1533,68 @@ ZTEST(control_auth_dispatch, test_plaintext_universal_mutating_is_err_auth)
 	teardown_host(&h);
 }
 
+/* JOYSTICK (input-layout plan §4): the reads stay open in plaintext, the live
+ * tweaks and CALIBRATE need the sealed envelope. */
+static uint8_t joy_inner;
+
+static int joy_state(void *u, struct remappr_control_joy_state *out)
+{
+	ARG_UNUSED(u);
+	out->count = 0;
+	return 0;
+}
+
+static int joy_deadzone(void *u, uint8_t axis, uint8_t inner, uint8_t outer)
+{
+	ARG_UNUSED(u);
+	ARG_UNUSED(axis);
+	ARG_UNUSED(outer);
+	joy_inner = inner;
+	return 0;
+}
+
+static const struct remappr_control_joystick_ops joy_ops = {
+	.get_axis_state = joy_state,
+	.set_deadzone = joy_deadzone,
+};
+
+static uint8_t joy_plain_status(uint8_t cmd, const uint8_t *arg, uint8_t arg_len)
+{
+	uint8_t buf[24] = {
+		REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, REMAPPR_NS_JOYSTICK,
+		0, 0x07, 0, 0, 0, 0, cmd, 0x42, arg_len, 0,
+	};
+	uint8_t resp[64];
+
+	memcpy(&buf[13], arg, arg_len);
+	zassert_true(remappr_control_dispatch_universal(&ctrl, buf, 13U + arg_len,
+							resp, sizeof(resp)) > 0);
+	return resp[1 + REMAPPR_UCH_LEN + 2];
+}
+
+ZTEST(control_auth_dispatch, test_joystick_mutating_needs_seal)
+{
+	static const uint8_t dz[3] = {0, 12, 4};
+
+	setup_all();
+	remappr_control_set_joystick_ops(&ctrl, &joy_ops, NULL);
+	do_handshake();
+	joy_inner = 0;
+
+	zassert_equal(joy_plain_status(REMAPPR_JOYSTICK_GET_AXIS_STATE, NULL, 0),
+		      REMAPPR_CTRL_OK, "the read stays open");
+	zassert_equal(joy_plain_status(REMAPPR_JOYSTICK_SET_DEADZONE, dz, 3),
+		      REMAPPR_CTRL_ERR_AUTH, "plaintext tweak refused");
+	zassert_equal(joy_inner, 0, "no mutation");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_JOYSTICK, 0x08,
+					REMAPPR_JOYSTICK_SET_DEADZONE, dz, 3),
+		      REMAPPR_CTRL_OK, "sealed tweak served");
+	zassert_equal(joy_inner, 12);
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
 /* ---- §6.3 RELAY sealed form (outer cleartext UCH + sealed inner UCH) -------- */
 
 /* Build [0xE2][UCH_outer:8][0xE1][ctr]AEAD(UCH_inner||inner)[tag]. outer and

@@ -38,6 +38,7 @@ except ImportError:
 REMAPPR_VID = 0x1209
 KEYBOARD_PID = 0x0001
 DONGLE_PID = 0x0002
+JOYSTICK_PID = 0x0004
 CONTROL_USAGE_PAGE = 0xFF00
 
 REPORT_LEN = 64
@@ -133,6 +134,7 @@ RELAY_READ_TIMEOUT_MS = 500
 NS_COMMON = 0x00
 NS_KEYBOARD = 0x01
 NS_MOUSE = 0x02
+NS_JOYSTICK = 0x03
 NS_LIGHTING = 0x05
 NS_DONGLE = 0x07
 NS_INPUT = 0x09  # personality-neutral input verbs (input-layout plan §2)
@@ -158,6 +160,21 @@ MOUSE_GET_MOTION_CONFIG = 0x01  # -> ver|rsvd|u16 min|max|step|dpi|u8 accel|scro
 MOUSE_SET_DPI = 0x02            # arg: u16 dpi LE (sealed/mutating)
 MOUSE_SET_ACCEL_PROFILE = 0x03  # arg: u8 profile (sealed/mutating)
 MOUSE_SET_SCROLL_MODE = 0x04    # arg: u8 mode (sealed/mutating)
+
+# JOYSTICK-namespace verbs (input-layout plan §4) — 0xE2-only, provisional
+# (manifest ns_version 0). "axis" in an argument is the analog input index.
+JOY_GET_AXIS_STATE = 0x01   # -> ver|n|n x {i16 raw, i16 value}|u32 buttons|u8 hat
+JOY_SET_AXIS_MAP = 0x02     # arg: u8 axis|u8 out_axis|u8 flags (sealed, live)
+JOY_SET_DEADZONE = 0x03     # arg: u8 axis|u8 inner|u8 outer (sealed, live)
+JOY_CALIBRATE = 0x04        # arg: u8 axis (0xFF = all)|u8 step (sealed)
+JOY_GET_AXIS_CONFIG = 0x05  # -> ver|hat_ways|n|n x 11-B axis config
+JOY_CAL_STEPS = {"begin": 0, "centre": 1, "finish": 2, "cancel": 3, "reset": 4}
+JOY_CAL_ALL = 0xFF
+JOY_AXIS_NAMES = ("X", "Y", "Z", "Rx", "Ry", "Rz")
+JOY_AXIS_IDS = {"x": 0, "y": 1, "z": 2, "rx": 3, "ry": 4, "rz": 5, "off": 0xFF}
+JOY_CURVE_NAMES = ("linear", "aggressive", "relaxed", "precise")
+JOY_HAT_NAMES = ("up", "up-right", "right", "down-right", "down", "down-left",
+                 "left", "up-left", "centred")
 
 # INPUT-namespace verbs (input-layout plan §2) — 0xE2-only.
 INPUT_GET_INPUT_LAYOUT = 0x01   # arg: u16 start -> 7-B header + 20-B entries
@@ -947,6 +964,65 @@ def cmd_mouse_set(ctrl: Control, verb: int, arg: bytes, label: str,
     print(f"  {label} set")
 
 
+def parse_joy_state(data: bytes) -> dict:
+    """JOYSTICK.GET_AXIS_STATE reply -> {inputs: [(raw, value)], buttons, hat}."""
+    if len(data) < 2 or data[0] != 1:
+        raise ControlError("unknown axis-state reply")
+    n = data[1]
+    if len(data) < 2 + 4 * n + 5:
+        raise ControlError(f"axis-state payload too short ({len(data)} B)")
+    inputs = [struct.unpack_from("<hh", data, 2 + 4 * i) for i in range(n)]
+    buttons, hat = struct.unpack_from("<IB", data, 2 + 4 * n)
+    return {"inputs": inputs, "buttons": buttons, "hat": hat}
+
+
+def parse_joy_config(data: bytes) -> dict:
+    """JOYSTICK.GET_AXIS_CONFIG reply -> {hat_ways, axes: [dict]}."""
+    if len(data) < 3 or data[0] != 1:
+        raise ControlError("unknown axis-config reply")
+    n = data[2]
+    if len(data) < 3 + 11 * n:
+        raise ControlError(f"axis-config payload too short ({len(data)} B)")
+    keys = ("out", "flags", "curve", "inner", "outer", "min", "centre", "max")
+    axes = [dict(zip(keys, struct.unpack_from("<BBBBBhhh", data, 3 + 11 * i)))
+            for i in range(n)]
+    return {"hat_ways": data[1], "axes": axes}
+
+
+def _joy_axis_name(out: int) -> str:
+    return JOY_AXIS_NAMES[out] if out < len(JOY_AXIS_NAMES) else "off"
+
+
+def cmd_joy_state(ctrl: Control) -> None:
+    """JOYSTICK.GET_AXIS_STATE — each analog input's raw count and the value
+    it puts on its axis, the buttons and the hat."""
+    st = parse_joy_state(ctrl.universal_ok(NS_JOYSTICK, JOY_GET_AXIS_STATE))
+    for i, (raw, value) in enumerate(st["inputs"]):
+        print(f"  input {i}: raw {raw:5d}  value {value:6d}")
+    pressed = [str(b + 1) for b in range(32) if st["buttons"] >> b & 1]
+    print(f"  buttons: {' '.join(pressed) or '-'}")
+    print(f"  hat    : {_enum_name(JOY_HAT_NAMES, st['hat'])}")
+
+
+def cmd_joy_config(ctrl: Control) -> None:
+    """JOYSTICK.GET_AXIS_CONFIG — each analog input's axis, curve, deadzones
+    and calibration."""
+    cfg = parse_joy_config(ctrl.universal_ok(NS_JOYSTICK, JOY_GET_AXIS_CONFIG))
+    print(f"  hat: {cfg['hat_ways']}-way")
+    for i, a in enumerate(cfg["axes"]):
+        inv = " inverted" if a["flags"] & 1 else ""
+        print(f"  input {i}: -> {_joy_axis_name(a['out'])}{inv}, "
+              f"{_enum_name(JOY_CURVE_NAMES, a['curve'])}, deadzone "
+              f"{a['inner']}%/{a['outer']}%, cal {a['min']}..{a['centre']}.."
+              f"{a['max']}")
+
+
+def cmd_joy_set(ctrl: Control, verb: int, arg: bytes, label: str) -> None:
+    """One JOYSTICK setter (SET_AXIS_MAP / SET_DEADZONE / CALIBRATE)."""
+    ctrl.universal_ok(NS_JOYSTICK, verb, 0, arg)
+    print(f"  {label}")
+
+
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
@@ -1487,6 +1563,25 @@ def main() -> int:
     ss = sub.add_parser("set-scroll", help="MOUSE.SET_SCROLL_MODE <mode>")
     ss.add_argument("mode", type=lambda x: int(x, 0))
     ss.add_argument("--short-id", type=lambda x: int(x, 0), default=0)
+    sub.add_parser("joy-state",
+                   help="JOYSTICK.GET_AXIS_STATE (raw/value per input, buttons, hat)")
+    sub.add_parser("joy-config",
+                   help="JOYSTICK.GET_AXIS_CONFIG (axis, curve, deadzones, calibration)")
+    jm = sub.add_parser("joy-map",
+                        help="JOYSTICK.SET_AXIS_MAP <input> <x|y|z|rx|ry|rz|off> (live)")
+    jm.add_argument("input", type=int)
+    jm.add_argument("axis", choices=tuple(JOY_AXIS_IDS))
+    jm.add_argument("--invert", action="store_true")
+    jd = sub.add_parser("joy-deadzone",
+                        help="JOYSTICK.SET_DEADZONE <input> <inner%%> <outer%%> (live)")
+    jd.add_argument("input", type=int)
+    jd.add_argument("inner", type=int)
+    jd.add_argument("outer", type=int)
+    jc = sub.add_parser("joy-cal",
+                        help="JOYSTICK.CALIBRATE <input|all> "
+                             "<begin|centre|finish|cancel|reset>")
+    jc.add_argument("input")
+    jc.add_argument("step", choices=tuple(JOY_CAL_STEPS))
     dp = sub.add_parser("display",
                         help="LIGHTING.SET_DISPLAY (push one OLED slot)")
     dp.add_argument("slot", type=lambda x: int(x, 0), help="slot/line 0-3")
@@ -1562,7 +1657,8 @@ def main() -> int:
                          "rate-limits", "set-rate", "mouse-config", "set-dpi",
                          "set-accel", "set-scroll")
             and args.short_id)
-        pid = DONGLE_PID if relayed else KEYBOARD_PID
+        joystick = args.cmd.startswith("joy-")
+        pid = DONGLE_PID if relayed else JOYSTICK_PID if joystick else KEYBOARD_PID
 
     if args.cmd == "update-dongle":
         # The dongle leaves and returns as another USB device: no one session.
@@ -1621,6 +1717,25 @@ def main() -> int:
                 cmd_mouse_set(ctrl, MOUSE_SET_SCROLL_MODE,
                               bytes([args.mode]),
                               f"scroll mode {args.mode}", args.short_id)
+            elif args.cmd == "joy-state":
+                cmd_joy_state(ctrl)
+            elif args.cmd == "joy-config":
+                cmd_joy_config(ctrl)
+            elif args.cmd == "joy-map":
+                cmd_joy_set(ctrl, JOY_SET_AXIS_MAP,
+                            bytes([args.input, JOY_AXIS_IDS[args.axis],
+                                   1 if args.invert else 0]),
+                            f"input {args.input} -> {args.axis} (live)")
+            elif args.cmd == "joy-deadzone":
+                cmd_joy_set(ctrl, JOY_SET_DEADZONE,
+                            bytes([args.input, args.inner, args.outer]),
+                            f"input {args.input} deadzone {args.inner}%/"
+                            f"{args.outer}% (live)")
+            elif args.cmd == "joy-cal":
+                which = JOY_CAL_ALL if args.input == "all" else int(args.input)
+                cmd_joy_set(ctrl, JOY_CALIBRATE,
+                            bytes([which, JOY_CAL_STEPS[args.step]]),
+                            f"calibrate {args.input}: {args.step}")
             elif args.cmd == "haptic":
                 cmd_haptic(ctrl, args.effect, args.intensity, args.duration,
                            args.short_id)

@@ -2300,3 +2300,234 @@ ZTEST(control, test_mouse_setters_validate_and_forward)
 	zassert_true(cn > URESP_DATA, "schema-version reply, not mouse");
 	zassert_equal(mouse_dpi_set, 0, "mouse op untouched");
 }
+
+/* ---- JOYSTICK namespace (input-layout plan §4) ----------------------------- */
+
+static struct remappr_control_joy_state joy_state_snapshot;
+static struct remappr_control_joy_config joy_config_snapshot;
+static uint8_t joy_last[3];
+static int joy_ret;
+
+static int fake_joy_state(void *user, struct remappr_control_joy_state *out)
+{
+	ARG_UNUSED(user);
+	*out = joy_state_snapshot;
+	return joy_ret;
+}
+
+static int fake_joy_config(void *user, struct remappr_control_joy_config *out)
+{
+	ARG_UNUSED(user);
+	*out = joy_config_snapshot;
+	return joy_ret;
+}
+
+static int fake_joy_three(uint8_t a, uint8_t b, uint8_t c)
+{
+	joy_last[0] = a;
+	joy_last[1] = b;
+	joy_last[2] = c;
+	return joy_ret;
+}
+
+static int fake_joy_map(void *user, uint8_t axis, uint8_t out_axis, uint8_t flags)
+{
+	ARG_UNUSED(user);
+	return fake_joy_three(axis, out_axis, flags);
+}
+
+static int fake_joy_deadzone(void *user, uint8_t axis, uint8_t inner, uint8_t outer)
+{
+	ARG_UNUSED(user);
+	return fake_joy_three(axis, inner, outer);
+}
+
+static int fake_joy_calibrate(void *user, uint8_t axis, uint8_t step)
+{
+	ARG_UNUSED(user);
+	return fake_joy_three(axis, step, 0);
+}
+
+static const struct remappr_control_joystick_ops fake_joy_ops = {
+	.get_axis_state = fake_joy_state,
+	.set_axis_map = fake_joy_map,
+	.set_deadzone = fake_joy_deadzone,
+	.calibrate = fake_joy_calibrate,
+	.get_axis_config = fake_joy_config,
+};
+
+static void setup_joystick(void)
+{
+	setup_all();
+	joy_ret = 0;
+	memset(joy_last, 0, sizeof(joy_last));
+	remappr_control_set_joystick_ops(&ctrl, &fake_joy_ops, NULL);
+}
+
+ZTEST(control, test_joystick_ns_err_cmd_when_unwired)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_JOYSTICK, 0x50, REMAPPR_JOYSTICK_GET_AXIS_STATE, NULL,
+		0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	req_uch(REMAPPR_NS_COMMON, 0x51, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0,
+		resp, sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+
+	for (uint8_t i = 0; i < d[3]; i++) {
+		zassert_not_equal(d[4 + i * 3], REMAPPR_NS_JOYSTICK,
+				  "unwired JOYSTICK ns leaked into the map");
+	}
+}
+
+/* The byte-locked GET_AXIS_STATE golden the app mirrors: two inputs (rest,
+ * full right), buttons 1 and 5, hat right. */
+ZTEST(control, test_joystick_axis_state_golden)
+{
+	static const uint8_t golden[] = {
+		0x01, 0x02,
+		0x00, 0x08, 0x00, 0x00,
+		0xA0, 0x0F, 0xFF, 0x7F,
+		0x11, 0x00, 0x00, 0x00,
+		0x02,
+	};
+	uint8_t resp[64];
+
+	setup_joystick();
+	joy_state_snapshot = (struct remappr_control_joy_state){
+		.count = 2,
+		.axis = {{2048, 0}, {4000, 32767}},
+		.buttons = 0x11,
+		.hat = 2,
+	};
+	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x52,
+			   REMAPPR_JOYSTICK_GET_AXIS_STATE, NULL, 0, resp,
+			   sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(golden));
+	zassert_mem_equal(uni_data(resp), golden, sizeof(golden));
+
+	joy_ret = -1;
+	req_uch(REMAPPR_NS_JOYSTICK, 0x53, REMAPPR_JOYSTICK_GET_AXIS_STATE, NULL,
+		0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "source failed");
+}
+
+/* The byte-locked GET_AXIS_CONFIG golden the app mirrors. */
+ZTEST(control, test_joystick_axis_config_golden)
+{
+	static const uint8_t golden[] = {
+		0x01, 0x08, 0x02,
+		0x00, 0x00, 0x01, 0x08, 0x05, 0x64, 0x00, 0x00, 0x08, 0xA0, 0x0F,
+		0x01, 0x01, 0x00, 0x08, 0x05, 0x00, 0x00, 0xD0, 0x07, 0xFF, 0x0F,
+	};
+	uint8_t resp[64];
+
+	setup_joystick();
+	joy_config_snapshot = (struct remappr_control_joy_config){
+		.hat_ways = 8,
+		.count = 2,
+		.axis = {
+			{0, 0, 1, 8, 5, 100, 2048, 4000},
+			{1, 1, 0, 8, 5, 0, 2000, 4095},
+		},
+	};
+	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x54,
+			   REMAPPR_JOYSTICK_GET_AXIS_CONFIG, NULL, 0, resp,
+			   sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(golden));
+	zassert_mem_equal(uni_data(resp), golden, sizeof(golden));
+}
+
+ZTEST(control, test_joystick_setters_forward)
+{
+	uint8_t resp[64];
+	uint8_t map[3] = {1, 4, 1};
+	uint8_t dz[3] = {0, 10, 5};
+
+	setup_joystick();
+	req_uch(REMAPPR_NS_JOYSTICK, 0x55, REMAPPR_JOYSTICK_SET_AXIS_MAP, map, 3,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_mem_equal(joy_last, map, 3);
+
+	req_uch(REMAPPR_NS_JOYSTICK, 0x56, REMAPPR_JOYSTICK_SET_DEADZONE, dz, 3,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_mem_equal(joy_last, dz, 3);
+
+	memset(joy_last, 0, sizeof(joy_last));
+	req_uch(REMAPPR_NS_JOYSTICK, 0x57, REMAPPR_JOYSTICK_SET_DEADZONE, dz, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
+	zassert_equal(joy_last[1], 0, "op not called on a short arg");
+
+	joy_ret = -1;
+	req_uch(REMAPPR_NS_JOYSTICK, 0x58, REMAPPR_JOYSTICK_SET_AXIS_MAP, map, 3,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "op reject");
+
+	req_uch(REMAPPR_NS_JOYSTICK, 0x59, 0x60, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD, "unknown opcode");
+}
+
+ZTEST(control, test_joystick_calibrate_statuses)
+{
+	uint8_t resp[64];
+	uint8_t arg[2] = {REMAPPR_JOY_CAL_ALL_AXES, REMAPPR_JOY_CAL_FINISH};
+
+	setup_joystick();
+	req_uch(REMAPPR_NS_JOYSTICK, 0x5A, REMAPPR_JOYSTICK_CALIBRATE, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(joy_last[0], REMAPPR_JOY_CAL_ALL_AXES);
+	zassert_equal(joy_last[1], REMAPPR_JOY_CAL_FINISH);
+
+	joy_ret = -EINVAL;
+	req_uch(REMAPPR_NS_JOYSTICK, 0x5B, REMAPPR_JOYSTICK_CALIBRATE, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "bad input or step");
+
+	joy_ret = -EALREADY;
+	req_uch(REMAPPR_NS_JOYSTICK, 0x5C, REMAPPR_JOYSTICK_CALIBRATE, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "step out of turn");
+}
+
+ZTEST(control, test_joystick_manifest_map_and_cap)
+{
+	uint8_t resp[400];
+
+	setup_joystick();
+	size_t len = manifest(resp, sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+
+	zassert_true(manifest_has(d, len, REMAPPR_NS_JOYSTICK,
+				  REMAPPR_JOYSTICK_GET_AXIS_STATE));
+	zassert_true(manifest_has(d, len, REMAPPR_NS_JOYSTICK,
+				  REMAPPR_JOYSTICK_CALIBRATE));
+	zassert_true(manifest_has(d, len, REMAPPR_NS_JOYSTICK,
+				  REMAPPR_JOYSTICK_GET_AXIS_CONFIG));
+
+	/* Provisional: the JOYSTICK NS_DESC carries ns_version 0. */
+	bool seen = false;
+
+	for (size_t o = 0; o + 4U <= len; o += 4U + rd16(&d[o + 2])) {
+		if (rd16(&d[o]) == 1U && d[o + 4] == REMAPPR_NS_JOYSTICK) {
+			zassert_equal(d[o + 5], REMAPPR_JOYSTICK_NS_VERSION);
+			zassert_equal(rd16(&d[o + 6]), 5, "five verbs");
+			seen = true;
+		}
+	}
+	zassert_true(seen, "JOYSTICK described");
+
+	req_uch(REMAPPR_NS_COMMON, 0x5D, REMAPPR_CMD_GET_CAPABILITIES, NULL, 0,
+		resp, sizeof(resp));
+	zassert_true(rd32(&uni_data(resp)[0]) & REMAPPR_CTRL_VERB_CAP_JOYSTICK);
+}

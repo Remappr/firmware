@@ -272,7 +272,7 @@ transport-tag space if ever flattened).
 | 0x00 | COMMON         | every personality (lifecycle/config/auth/diag/discovery) |
 | 0x01 | KEYBOARD       | KEYBOARD_NODE                     |
 | 0x02 | MOUSE          | MOUSE_NODE                        |
-| 0x03 | JOYSTICK       | JOYSTICK_NODE (reserved, §29)     |
+| 0x03 | JOYSTICK       | JOYSTICK_NODE (provisional, §5.5) |
 | 0x04 | AUDIO          | AUDIO_* (reserved, §29)           |
 | 0x05 | LIGHTING       | any node with RGB/LEDs            |
 | 0x06 | PROFILES       | BLE/dongle multi-host roles       |
@@ -424,9 +424,31 @@ the personality map.
 On the mouse image these are live tweaks: one stands until a different config
 becomes active, and survives a reboot (device-config plan, step 3).
 
-### 5.5 JOYSTICK namespace (0x03) — reserved (§29, ACT_GAMEPAD)
-`GET_AXIS_STATE`, `SET_AXIS_MAP`, `SET_DEADZONE`, `CALIBRATE`. **PROVISIONAL** until
-first HW bring-up; gated behind a future `proto_minor` so early shapes can change.
+### 5.5 JOYSTICK namespace (0x03) — provisional
+
+Landed ([input-layout plan](input-layout-joystick-plan.md) §4; control core hook:
+`remappr_control_set_joystick_ops`). **PROVISIONAL**: the manifest describes the
+namespace with `ns_version` 0 until first hardware bring-up freezes these shapes
+(instead of the never-defined `proto_minor`); a host treats ns_version 0 as
+"may change". Opcodes are namespace-scoped and served only via the 0xE2/UCH
+router. Each verb is manifest-listed only when its op is wired; wiring any op
+raises `CAP_JOYSTICK` (1<<15) and adds the namespace to the personality map.
+`axis` in an argument is the **analog input** index (0..5, the order of the
+board's analog-axis children), not the report axis it maps to.
+
+| opcode | verb            | arg / data |
+|--------|-----------------|------------|
+| 0x01   | GET_AXIS_STATE  | no arg → `u8 version(=1) \| u8 n \| n × {i16 raw, i16 value} \| u32 buttons \| u8 hat` (LE). raw = the input's ADC count, value = what it puts on its report axis (-32767..32767); hat 0..7 from up clockwise, 8 centred. Plaintext-open read |
+| 0x02   | SET_AXIS_MAP    | arg: `u8 axis \| u8 out_axis (0..5 = X Y Z Rx Ry Rz, 0xFF off) \| u8 flags (bit0 invert)` (sealed, mutating). Live until the next COMMIT, never stored |
+| 0x03   | SET_DEADZONE    | arg: `u8 axis \| u8 inner_pct \| u8 outer_pct`, inner + outer < 100 (sealed, mutating). Live until the next COMMIT |
+| 0x04   | CALIBRATE       | arg: `u8 axis (0xFF = every input) \| u8 step` (sealed, mutating): 0 begin (sweep the stick to its ends), 1 centre (it rests), 2 finish (apply and store), 3 cancel, 4 reset (the board default, stored). ERR_ARG for an input or step out of range; ERR_STATE for a step out of turn or a sweep under 64 counts a side |
+| 0x05   | GET_AXIS_CONFIG | no arg → `u8 version(=1) \| u8 hat_ways \| u8 n \| n × {u8 out_axis \| u8 flags \| u8 curve \| u8 inner_pct \| u8 outer_pct \| i16 min \| i16 centre \| i16 max}` (LE, 11 B each). Plaintext-open read |
+| 0x06-0x7F | reserved     |            |
+
+`curve`: 0 linear, 1 aggressive, 2 relaxed, 3 precise. The calibration (raw
+min, centre, max) belongs to the unit: it is stored in its own settings key, so
+a COMMIT never resets it, and it is never in a config (`TBL_JOYSTICK` carries
+the mapping, curve and deadzones).
 
 ### 5.6 AUDIO namespace (0x04) — reserved (§29, ACT_AUDIO)
 `GET_GAIN`, `SET_GAIN`, `SET_MUTE`, `SET_PHANTOM`, `SET_SAMPLE_RATE`,
@@ -512,7 +534,10 @@ otherwise.
 5 flightstick. `class`: KEY 0, BUTTON 1, ENCODER 2, WHEEL 3, SENSOR 4, STICK 5,
 TRIGGER 6, HAT 7, AXIS 8, SLIDER 9. `input_id` = (class << 8) | ordinal within
 the class (0xFFFF past 255). `position` = binding position (a keymap position, a
-mouse button's HID index; 0xFFFF = none). A keyboard serves its keymap
+mouse button's HID index, a joystick button's place among the gpio-keys
+children; 0xFFFF = none). A joystick STICK's position is its click; a HAT's is
+its up direction, with down, left and right on the next three; the n-th STICK
+reads analog inputs 2n and 2n + 1. A keyboard serves its keymap
 positions first, then any `remappr,input-layout` inputs.
 
 ---

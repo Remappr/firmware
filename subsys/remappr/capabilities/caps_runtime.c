@@ -1,7 +1,7 @@
 /*
  * The capabilities an image reports to the host (GET_PERSONALITY_MAP hw_caps):
  * the board's devicetree caps plus the hardware the image's build turns on.
- * One source for every image — keyboard, mouse, dongle — so a host can tell a
+ * One source for every image — keyboard, mouse, joystick, dongle — so a host can tell a
  * pointer, encoders or a radio from the bits alone
  * (docs/input-layout-joystick-plan.md §1).
  *
@@ -20,6 +20,8 @@
 	(CAP_IF(CONFIG_REMAPPR_USBD, REMAPPR_CAP_USB) |                                             \
 	 CAP_IF(CONFIG_REMAPPR_HID, REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID) |                        \
 	 CAP_IF(CONFIG_REMAPPR_HID_MOUSE, REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID) |                  \
+	 CAP_IF(CONFIG_REMAPPR_HID_GAMEPAD,                                                         \
+		REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID | REMAPPR_CAP_HID_GAMEPAD) |                  \
 	 CAP_IF(CONFIG_REMAPPR_BLE, REMAPPR_CAP_BLE) |                                              \
 	 CAP_IF(CONFIG_REMAPPR_RADIO_LINK_SVC, REMAPPR_CAP_RADIO_2G4) |                             \
 	 CAP_IF(CONFIG_REMAPPR_RADIO_LOCAL, REMAPPR_CAP_RADIO_2G4) |                                \

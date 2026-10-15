@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Input layout, hardware capabilities, mouse actions and the joystick — plan v0.1
 
-Status: **approved 2026-10-14. §1, §2 and §3 built; §4 next (needs hardware).** Rulings: the layout
+Status: **approved 2026-10-14. §1, §2, §3 and §4 built (§4 on USB, not yet
+on hardware: no stick wired); step 5 later.** Rulings: the layout
 verb lives in a new INPUT namespace (0x09); `hw_caps` gains ANALOG_AXES (bit 17)
 and HID_GAMEPAD (bit 24); DPI and sniper are a new action kind 7 `DEVICE`; on
 the mouse an action binding wins and `button_map` covers the rest; the
@@ -182,6 +183,39 @@ request through §9.2 fragmentation.
 | 0x04 | CALIBRATE | sealed | `u8 axis \| u8 step`: 0 begin, 1 centre, 2 finish and save, 3 cancel, 4 reset |
 | 0x05 | GET_AXIS_CONFIG | plaintext | — → per axis `{out, flags, curve, inner, outer, i16 min, centre, max}` |
 
+- As built (2026-10-15):
+  - Zephyr's compatible is `analog-axis` (not `zephyr,input-analog-axis`), and
+    its calibration has no centre (it centres on (min + max) / 2) and an
+    absolute raw deadzone. So the board sets the driver to pass raw counts
+    through (`in = out = 0..4095`, no deadzone) and `lib/joystick` does the
+    rest: calibration {min, centre, max} with each side scaled on its own
+    span, inner/outer deadzone, curve (aggressive 1 - (1 - t)², relaxed t²,
+    precise t³), invert. The calibration is the app's own settings key
+    `remappr/joy/cal`, not the driver's `aa-cal`.
+  - `TBL_JOYSTICK` v1 carries an explicit count: `u8 hat_ways (0 = 8) |
+    u8 axis_count | count × 8 B`, so a later version can append. `input` is the
+    analog input (analog-axis child order), each listed once; an input with no
+    entry keeps the default (same axis, linear, no deadzone).
+  - `GET_AXIS_STATE` sends `{i16 raw, i16 value}` per input (raw for the
+    calibration screen); `GET_AXIS_CONFIG` starts `u8 version | u8 hat_ways |
+    u8 n`. CALIBRATE's axis 0xFF means every input; finish needs a centre and
+    64 counts each side, and takes all the selected inputs or none.
+    CAP_JOYSTICK is bit 15.
+  - A button's binding position is its place among the gpio-keys children.
+    Default: a d-pad code (BTN_DPAD_*) holds its hat direction, any other
+    button reports position + 1. Holds are counted, so two inputs on one
+    button keep it down until both let go; opposite d-pad directions cancel; a
+    4-way hat reports a diagonal as its vertical direction. A binding the
+    joystick cannot emit falls back to the default. Bindings past position 40
+    are refused. A COMMIT releases every hold.
+  - Input layout: a STICK's position is its click; a HAT's is its up
+    direction, with down, left and right next; the n-th STICK reads analog
+    inputs 2n and 2n + 1.
+  - USB PID 0x0004, "Remappr Joystick". The nRF52840 DK overlay: X / Y on
+    Arduino A0 / A1, click D2, d-pad D3–D6, the DK buttons as A / B / X / Y.
+  - Radio device type JOYSTICK = 4 is defined and bridged, but pairing still
+    refuses device types past CONFIG_TOOL (3): the radio leg is step 5.
+
 ## §5 Steps
 
 Each step: all twister suites green on `native_sim`, the touched apps build,
@@ -207,3 +241,8 @@ the app mirrors the wire change.
 - Table 27 is promised to `TBL_UPDATE` but is not in `config_blob.h`.
 - "Phase G/H" names GAMEPAD/AUDIO in `action.h` and keymap-dsl but safe mode
   and diagnostics in `docs/standards`.
+- `hub_relay.c` writes a pipe's radio `device_type` where LIST_NODES and
+  GET_NODE_INFO say "personality". They agree for keyboard (1) and mouse (2);
+  a radio joystick (device type 4) would read as personality 4, DONGLE. Map it
+  through `remappr_personality_from_device_type()` when the joystick's radio
+  leg lands.
