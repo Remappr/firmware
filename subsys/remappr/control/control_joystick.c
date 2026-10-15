@@ -160,13 +160,39 @@ static uint8_t h_deadzone(struct remappr_control *c, const uint8_t *arg,
 	return REMAPPR_CTRL_OK;
 }
 
+/* The FINISH reply: the deadzones the capture suggests, when the app reports
+ * them. No data otherwise (a FINISH reply was empty before it carried these). */
+static uint8_t put_suggest(struct remappr_control *c, uint8_t *data,
+			   size_t dcap, uint16_t *dlen)
+{
+	struct remappr_control_joy_suggest s = {0};
+
+	if (c->joystick_ops->cal_suggest == NULL ||
+	    c->joystick_ops->cal_suggest(c->joystick_user, &s) != 0) {
+		return REMAPPR_CTRL_OK;
+	}
+
+	uint8_t n = clamp_count(s.count);
+	size_t need = REMAPPR_CONTROL_JOY_SUGGEST_HDR_LEN +
+		      n * REMAPPR_CONTROL_JOY_SUGGEST_AXIS_LEN;
+
+	if (dcap < need) {
+		return REMAPPR_CTRL_OK;
+	}
+	data[0] = 1U; /* reply format version */
+	data[1] = n;
+	for (uint8_t i = 0; i < n; i++) {
+		data[REMAPPR_CONTROL_JOY_SUGGEST_HDR_LEN + 2U * i] = s.inner_pct[i];
+		data[REMAPPR_CONTROL_JOY_SUGGEST_HDR_LEN + 2U * i + 1U] = s.outer_pct[i];
+	}
+	*dlen = (uint16_t)need;
+	return REMAPPR_CTRL_OK;
+}
+
 static uint8_t h_calibrate(struct remappr_control *c, const uint8_t *arg,
 			   uint16_t arg_len, uint8_t *data, size_t dcap,
 			   uint16_t *dlen)
 {
-	(void)data;
-	(void)dcap;
-	(void)dlen;
 	if (c->joystick_ops->calibrate == NULL) {
 		return REMAPPR_CTRL_ERR_CMD;
 	}
@@ -176,10 +202,13 @@ static uint8_t h_calibrate(struct remappr_control *c, const uint8_t *arg,
 
 	int rc = c->joystick_ops->calibrate(c->joystick_user, arg[0], arg[1]);
 
-	if (rc == 0) {
+	if (rc != 0) {
+		return (rc == -EINVAL) ? REMAPPR_CTRL_ERR_ARG : REMAPPR_CTRL_ERR_STATE;
+	}
+	if (arg[1] != REMAPPR_JOY_CAL_FINISH) {
 		return REMAPPR_CTRL_OK;
 	}
-	return (rc == -EINVAL) ? REMAPPR_CTRL_ERR_ARG : REMAPPR_CTRL_ERR_STATE;
+	return put_suggest(c, data, dcap, dlen);
 }
 
 static const struct joy_verb verbs[] = {

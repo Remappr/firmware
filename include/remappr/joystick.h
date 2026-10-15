@@ -166,6 +166,26 @@ struct remappr_action remappr_joy_default_action(uint16_t position, int dpad_dir
 
 /* ---- calibration capture ------------------------------------------------- */
 
+/*
+ * While it captures, a calibration also notes where the stick is held still:
+ * a hold is REMAPPR_JOY_SETTLE_SAMPLES readings in a row that stay within
+ * REMAPPR_JOY_SETTLE_DELTA counts (100 ms at the 5 ms poll). Holds near the
+ * centre are where the stick comes to rest, so the furthest one sizes the
+ * inner deadzone; holds near an end are how far it is pushed, so the weakest
+ * sizes the outer one (remappr_joy_calib_suggest). A diagonal, which reaches
+ * neither band on either axis, counts for neither.
+ */
+#define REMAPPR_JOY_SETTLE_DELTA   40
+#define REMAPPR_JOY_SETTLE_SAMPLES 20U
+/** Holds a capture keeps (the latest). */
+#define REMAPPR_JOY_CALIB_HOLDS    16U
+/** A hold within this % of a side from the centre is a rest. */
+#define REMAPPR_JOY_REST_BAND_PCT  25U
+/** A hold at least this % of a side from the centre is an end. */
+#define REMAPPR_JOY_EDGE_BAND_PCT  75U
+/** No suggestion: nothing was measured for it. */
+#define REMAPPR_JOY_SUGGEST_NONE   0xFFU
+
 /** One input's capture in progress (CALIBRATE: begin, centre, finish). */
 struct remappr_joy_calib {
 	bool    active;
@@ -173,6 +193,23 @@ struct remappr_joy_calib {
 	int16_t min;
 	int16_t max;
 	int16_t centre;
+	/* The current still window and whether it was taken as a hold. */
+	int16_t win_lo;
+	int16_t win_hi;
+	uint8_t still;
+	bool    held;
+	/* The latest holds (midpoints of their windows), oldest overwritten. */
+	uint8_t holds;
+	uint8_t next_hold;
+	int16_t hold[REMAPPR_JOY_CALIB_HOLDS];
+};
+
+/** Deadzones a finished capture suggests, % (REMAPPR_JOY_SUGGEST_NONE when it
+ *  saw no hold for one). inner is the centre deadzone, outer the edge band
+ *  that reads as full, as in struct remappr_joy_axis_cfg. */
+struct remappr_joy_suggest {
+	uint8_t inner_pct;
+	uint8_t outer_pct;
 };
 
 /** remappr_joy_calib_finish() results. */
@@ -196,6 +233,13 @@ int remappr_joy_calib_finish(struct remappr_joy_calib *c, struct remappr_joy_cal
 
 /** Drop the capture. */
 void remappr_joy_calib_cancel(struct remappr_joy_calib *c);
+
+/** The deadzones @p c's holds suggest, against @p cal (the calibration it
+ *  finished into): inner = the furthest rest + 1 %, outer = 100 - the weakest
+ *  end + 1 %. Both stay under 30 %, so inner + outer < 100. */
+void remappr_joy_calib_suggest(const struct remappr_joy_calib *c,
+			       const struct remappr_joy_cal *cal,
+			       struct remappr_joy_suggest *out);
 
 #ifdef __cplusplus
 }

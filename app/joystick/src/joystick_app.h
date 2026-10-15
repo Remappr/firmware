@@ -91,6 +91,10 @@ void joystick_cal_sample(uint8_t input, int16_t raw);
  *  the capture), or a store error. */
 int joystick_cal_step(uint8_t axis, uint8_t step);
 
+/** The deadzones each input's finished capture suggests (0xFF where it has
+ *  none: never finished, or begun again since). For the FINISH reply. */
+void joystick_cal_suggest(struct remappr_control_joy_suggest *out);
+
 /* ---- main.c: the live state ---------------------------------------------- */
 
 /** The last raw count of analog input @p input. */

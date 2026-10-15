@@ -2500,6 +2500,59 @@ ZTEST(control, test_joystick_calibrate_statuses)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "step out of turn");
 }
 
+static int fake_joy_suggest(void *user, struct remappr_control_joy_suggest *out)
+{
+	ARG_UNUSED(user);
+	*out = (struct remappr_control_joy_suggest){
+		.count = 2,
+		.inner_pct = {4, 0xFF},
+		.outer_pct = {6, 0xFF},
+	};
+	return joy_ret;
+}
+
+static const struct remappr_control_joystick_ops fake_joy_suggest_ops = {
+	.get_axis_state = fake_joy_state,
+	.calibrate = fake_joy_calibrate,
+	.cal_suggest = fake_joy_suggest,
+};
+
+ZTEST(control, test_joystick_finish_replies_the_suggestion)
+{
+	static const uint8_t golden[] = {0x01, 0x02, 0x04, 0x06, 0xFF, 0xFF};
+	uint8_t resp[64];
+	uint8_t arg[2] = {REMAPPR_JOY_CAL_ALL_AXES, REMAPPR_JOY_CAL_FINISH};
+
+	setup_joystick();
+	remappr_control_set_joystick_ops(&ctrl, &fake_joy_suggest_ops, NULL);
+	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x5D, REMAPPR_JOYSTICK_CALIBRATE,
+			   arg, 2, resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(golden));
+	zassert_mem_equal(uni_data(resp), golden, sizeof(golden));
+
+	/* Only FINISH carries it. */
+	arg[1] = REMAPPR_JOY_CAL_CENTRE;
+	n = req_uch(REMAPPR_NS_JOYSTICK, 0x5E, REMAPPR_JOYSTICK_CALIBRATE, arg, 2,
+		    resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA, "no data on CENTRE");
+}
+
+ZTEST(control, test_joystick_finish_without_suggest_op_is_empty)
+{
+	uint8_t resp[64];
+	uint8_t arg[2] = {REMAPPR_JOY_CAL_ALL_AXES, REMAPPR_JOY_CAL_FINISH};
+
+	setup_joystick();
+	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x5F, REMAPPR_JOYSTICK_CALIBRATE,
+			   arg, 2, resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA, "an app without the op replies as before");
+}
+
 ZTEST(control, test_joystick_manifest_map_and_cap)
 {
 	uint8_t resp[400];

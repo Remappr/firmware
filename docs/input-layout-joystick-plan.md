@@ -213,6 +213,16 @@ request through §9.2 fragmentation.
     inputs 2n and 2n + 1.
   - USB PID 0x0004, "Remappr Joystick". The nRF52840 DK overlay: X / Y on
     Arduino A0 / A1, click D2, d-pad D3–D6, the DK buttons as A / B / X / Y.
+    The wired pins (P1.03–P1.07) detect edges by SENSE (`sense-edge-mask`):
+    gpio-keys takes a GPIOTE channel per pin and the nine keys outnumber the
+    eight channels. The main stack is 4 KB: VALIDATE_CONFIG overflowed 1 KB.
+  - Deadzone suggestion (2026-10-15, first hardware bring-up): a capture
+    also notes holds — 20 readings in a row within 40 counts (100 ms) — and
+    keeps the latest 16. At finish, holds within 25 % of a side from the
+    centre are rests (inner = furthest + 1 %), holds past 75 % are ends
+    (outer = 100 − weakest + 1 %); a diagonal is neither. FINISH replies them
+    (`u8 version | u8 n | n × {inner, outer}`, 0xFF = none). The app shows
+    them per stick with Apply, which stages them like any edit.
   - Radio device type JOYSTICK = 4 is defined and bridged, but pairing still
     refuses device types past CONFIG_TOOL (3): the radio leg is step 5.
 

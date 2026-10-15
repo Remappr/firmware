@@ -697,7 +697,10 @@ enum remappr_joystick_verb {
 	REMAPPR_JOYSTICK_SET_DEADZONE    = 0x03,
 	/** arg: u8 axis (0xFF = every input) | u8 step (enum
 	 *  remappr_joy_calibrate_step). Sealed, mutating. FINISH stores the
-	 *  calibration (the unit's, never the config's). */
+	 *  calibration (the unit's, never the config's) and, when the device
+	 *  measures them, replies the deadzones its holds suggest: u8 version(=1)
+	 *  | u8 n | n x {u8 inner_pct | u8 outer_pct} (0xFF = none measured).
+	 *  The other steps reply nothing. */
 	REMAPPR_JOYSTICK_CALIBRATE       = 0x04,
 	/** data: u8 version(=1) | u8 hat_ways | u8 n | n x {u8 out_axis | u8 flags
 	 *  | u8 curve | u8 inner_pct | u8 outer_pct | i16 min | i16 centre |
@@ -733,6 +736,8 @@ enum remappr_joy_calibrate_step {
 #define REMAPPR_CONTROL_SET_AXIS_MAP_ARGLEN 3U
 #define REMAPPR_CONTROL_SET_DEADZONE_ARGLEN 3U
 #define REMAPPR_CONTROL_CALIBRATE_ARGLEN    2U
+#define REMAPPR_CONTROL_JOY_SUGGEST_HDR_LEN  2U /* version + n            */
+#define REMAPPR_CONTROL_JOY_SUGGEST_AXIS_LEN 2U /* inner_pct + outer_pct  */
 
 /** One analog input's live state (GET_AXIS_STATE). */
 struct remappr_control_joy_axis_state {
@@ -760,6 +765,14 @@ struct remappr_control_joy_axis_config {
 	int16_t max;
 };
 
+/** The deadzones a finished calibration suggests (CALIBRATE FINISH reply),
+ *  per input; 0xFF = none measured. */
+struct remappr_control_joy_suggest {
+	uint8_t count; /* analog inputs, <= REMAPPR_CONTROL_JOY_AXES_MAX */
+	uint8_t inner_pct[REMAPPR_CONTROL_JOY_AXES_MAX];
+	uint8_t outer_pct[REMAPPR_CONTROL_JOY_AXES_MAX];
+};
+
 /** The joystick's config (GET_AXIS_CONFIG). */
 struct remappr_control_joy_config {
 	uint8_t hat_ways;
@@ -783,6 +796,8 @@ struct remappr_control_joystick_ops {
 			    uint8_t outer_pct);
 	int (*calibrate)(void *user, uint8_t axis, uint8_t step);
 	int (*get_axis_config)(void *user, struct remappr_control_joy_config *out);
+	/* Optional: what the last FINISH measured. NULL = FINISH replies no data. */
+	int (*cal_suggest)(void *user, struct remappr_control_joy_suggest *out);
 };
 
 /* ---- INPUT namespace (0x09, input-layout plan §2) -------------------------
