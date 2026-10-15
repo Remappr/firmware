@@ -67,6 +67,17 @@
 		out-polling-period-us = <1000>;
 	};
 
+	/* Gamepad interface for a joystick paired over the radio (input-layout
+	 * plan §7): the joystick's 17-byte report, verbatim. After hid_ctrl so the
+	 * existing interface numbers stay put. Disable it to drop the interface
+	 * (REMAPPR_DONGLE_HID_GAMEPAD follows). */
+	hid_gamepad: hid_gamepad {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Dongle Gamepad";
+		in-report-size = <17>;
+		in-polling-period-us = <1000>;
+	};
+
 	/* Config-driven 2.4 GHz channel hop-map seed (16 channels spread across
 	 * the band, interleaved so the first 8 already span it). remappr_chanmap
 	 * swaps bad channels out at runtime; this is just the starting spread.

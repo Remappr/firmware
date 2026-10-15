@@ -6,12 +6,14 @@
  * (TBL_ACTION_BINDING) or its default: a d-pad direction moves the hat, any
  * other button reports position + 1. An analog sample goes through the unit's
  * noise filter and calibration and the config's deadzone, curve and invert
- * onto its report axis; a radial stick's two inputs are shaped together. Whenever the queue drains, the 17-byte report goes out over USB if it
- * changed.
+ * onto its report axis; a radial stick's two inputs are shaped together.
+ * Whenever the queue drains, the 17-byte report goes out if it changed: over
+ * USB, or with the host-link arbiter over the one active link — USB, else the
+ * 2.4 GHz dongle (input-layout plan §7).
  *
- * Between events the loop serves the control plane (USB control interface),
- * so a COMMIT, a live JOYSTICK verb or a calibration step changes the settings
- * on this same thread.
+ * Between events the loop serves the control plane (USB control interface,
+ * and frames the dongle relays), so a COMMIT, a live JOYSTICK verb or a
+ * calibration step changes the settings on this same thread.
  *
  * On boards without the HID path (e.g. native_sim, which has no USB
  * controller), this compiles down to the boot log only.
@@ -35,6 +37,12 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include <remappr/joystick.h>
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h>
+#endif
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+#include <remappr/host_link.h> /* single-active-transport arbiter */
+#endif
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#include <remappr/radio.h>
 #endif
 
 #include "joystick_app.h"
@@ -216,6 +224,17 @@ static void key_edge(uint16_t code, bool pressed)
 
 /* ---- the report ------------------------------------------------------------- */
 
+/* With the arbiter, the report rides the one active link (USB, else the
+ * dongle); without it, USB only. Non-zero = not taken, try again. */
+static int submit(const uint8_t *buf)
+{
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+	return remappr_host_link_gamepad(buf);
+#else
+	return remappr_hid_gamepad_submit(buf);
+#endif
+}
+
 /* Send the report if it changed; a busy or absent host keeps it pending. */
 static void flush(void)
 {
@@ -232,13 +251,13 @@ static void flush(void)
 		return;
 	}
 
-	int err = remappr_hid_gamepad_submit(buf);
+	int err = submit(buf);
 
 	if (err == 0) {
 		memcpy(last_sent, buf, sizeof(buf));
 		dirty = false;
 	} else if (err != -EAGAIN) {
-		LOG_WRN("HID gamepad submit failed (%d)", err);
+		LOG_WRN("Gamepad submit failed (%d)", err);
 	}
 }
 
@@ -327,6 +346,18 @@ int main(void)
 	if (err) {
 		LOG_WRN("Joystick config init (%d); running on defaults", err);
 	}
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	err = remappr_radio_init();
+	if (err) {
+		LOG_ERR("Radio link init failed (%d)", err);
+		/* Non-fatal: the wired (USB) path still reports. */
+	}
+#endif
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+	/* The USB (+ 2.4 GHz) gamepad sinks, now that their transports are up. */
+	remappr_host_link_register_builtins();
+#endif
 	for (uint8_t i = 0; i < joystick_input_count(); i++) {
 		raw[i] = joystick_cal(i)->centre;
 		held[i] = raw[i];

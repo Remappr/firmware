@@ -76,6 +76,9 @@ struct air {
 	 * -EIO. */
 	uint8_t drop_mouse;
 	bool lose_mouse_ack;
+	/* The same two knobs for gamepad uplinks (input-layout plan §7). */
+	uint8_t drop_gamepad;
+	bool lose_gamepad_ack;
 
 	uint8_t dev_listen;    /* channel the device receiver is tuned to */
 	bool dev_listening;
@@ -96,6 +99,8 @@ struct air {
 	uint32_t consumer_reports;
 	uint8_t  last_system;
 	uint32_t system_reports;
+	uint8_t  last_gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+	uint32_t gamepad_reports;
 
 	/* Captured bonds. */
 	struct remappr_hub_bond hub_bond;
@@ -139,6 +144,10 @@ static void capture_hub(struct air *a, int acts,
 	if (acts & REMAPPR_HUB_ACT_SYSTEM) {
 		a->last_system = out->system;
 		a->system_reports++;
+	}
+	if (acts & REMAPPR_HUB_ACT_GAMEPAD) {
+		memcpy(a->last_gamepad, out->gamepad, sizeof(a->last_gamepad));
+		a->gamepad_reports++;
 	}
 	if (acts & REMAPPR_HUB_ACT_CTRL_RX) {
 		if (a->ctrl_reports < CTRL_LOG_DEPTH) {
@@ -270,13 +279,20 @@ static void air_run(struct air *a, uint32_t periods)
 				/* The radio flipped to PTX -> deaf to the next beacon. */
 				a->tx_recent = true;
 				bool mouse = lout.tx[0] == REMAPPR_RADIO_REPORT_MOUSE;
+				bool pad = lout.tx[0] == REMAPPR_RADIO_REPORT_GAMEPAD;
+				uint8_t *drop = mouse ? &a->drop_mouse
+					      : pad  ? &a->drop_gamepad
+						     : NULL;
+				bool *lose = mouse ? &a->lose_mouse_ack
+					   : pad  ? &a->lose_gamepad_ack
+						  : NULL;
 
-				if (mouse && a->drop_mouse > 0U) {
-					a->drop_mouse--;
+				if (drop != NULL && *drop > 0U) {
+					(*drop)--;
 					remappr_link_note_tx_fail(&a->link,
 								  lout.tx_channel);
-				} else if (mouse && a->lose_mouse_ack) {
-					a->lose_mouse_ack = false;
+				} else if (lose != NULL && *lose) {
+					*lose = false;
 					a->uplink_frames++;
 					deliver_to_hub(a, lout.tx_pipe, lout.tx,
 						       lout.tx_len);
@@ -2138,5 +2154,150 @@ ZTEST(radio_link, test_battery_reported_over_air)
 	zassert_equal(a.link.battery_soc, REMAPPR_BATTERY_SOC_UNKNOWN,
 		      "the UNKNOWN sentinel is a legal report");
 
+	air_teardown(&a);
+}
+
+/* ---- gamepad (input-layout plan §7) ------------------------------------------- */
+
+/* A gamepad state @p x off neutral on the X axis (LE i16 at bytes 5-6). */
+static void pad_with_x(uint8_t out[REMAPPR_RADIO_GAMEPAD_PAYLOAD], int16_t x)
+{
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	memcpy(out, neutral, sizeof(neutral));
+	out[5] = (uint8_t)((uint16_t)x & 0xFFU);
+	out[6] = (uint8_t)((uint16_t)x >> 8);
+}
+
+/* An ACKed state is sent once; the same state again sends nothing. */
+ZTEST(radio_link, test_gamepad_state_sent_once_when_acked)
+{
+	struct air a;
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+
+	pad_with_x(pad, 1234);
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.gamepad_reports, 1U);
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad));
+
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.gamepad_reports, 1U, "an unchanged state is not re-sent");
+	air_teardown(&a);
+}
+
+/* A lost frame is re-sent with the NEWEST state: a state that changed while
+ * the first was on the air wins, and the hub accepts the fresh seal. */
+ZTEST(radio_link, test_gamepad_lost_frame_resends_newest)
+{
+	struct air a;
+	uint8_t first[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+	uint8_t newest[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+	a.drop_gamepad = UINT8_MAX; /* every try of `first` is lost */
+
+	pad_with_x(first, 1000);
+	pad_with_x(newest, -2000);
+	zassert_equal(remappr_link_input_gamepad(&a.link, first), REMAPPR_RP_OK);
+	air_run(&a, 1);
+	zassert_true(a.drop_gamepad < UINT8_MAX, "`first` went on the air");
+	zassert_equal(remappr_link_input_gamepad(&a.link, newest), REMAPPR_RP_OK);
+	a.drop_gamepad = 0U;
+	air_run(&a, 4);
+
+	zassert_equal(a.gamepad_reports, 1U, "only the newest state arrived");
+	zassert_mem_equal(a.last_gamepad, newest, sizeof(newest));
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	air_teardown(&a);
+}
+
+/* Only the ACK was lost: the state is sent again (full state, so the repeat
+ * is harmless) and stops once one is ACKed. */
+ZTEST(radio_link, test_gamepad_lost_ack_resent_until_acked)
+{
+	struct air a;
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+	a.lose_gamepad_ack = true;
+
+	pad_with_x(pad, 77);
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 4);
+
+	zassert_false(a.lose_gamepad_ack, "the first ACK was lost");
+	zassert_equal(a.gamepad_reports, 2U, "re-sent once, then ACKed");
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad));
+	air_teardown(&a);
+}
+
+/* Unlike the mouse, a gamepad state is never given up while linked: a stick
+ * let go must not stay deflected on the host. */
+ZTEST(radio_link, test_gamepad_never_gives_up)
+{
+	struct air a;
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+	a.drop_gamepad = REMAPPR_LINK_MOUSE_RETRY_MAX + 3U;
+
+	pad_with_x(pad, -1);
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 12);
+
+	zassert_equal(a.drop_gamepad, 0U);
+	zassert_equal(a.gamepad_reports, 1U, "it got through in the end");
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad));
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	air_teardown(&a);
+}
+
+/* After the link drops (the dongle put the pad back to neutral) and comes
+ * back, the node sends its state again without waiting for a change. */
+ZTEST(radio_link, test_gamepad_state_resent_after_relink)
+{
+	struct air a;
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+
+	pad_with_x(pad, 32767);
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad));
+
+	a.beacons_jammed = true;
+	air_run(&a, 40);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_SEARCHING);
+	zassert_mem_equal(a.last_gamepad, neutral, sizeof(neutral),
+			  "the hub failsafe put it back to neutral");
+
+	a.beacons_jammed = false;
+	run_until_linked(&a, SCAN_PERIODS);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad), "state restored");
+	air_teardown(&a);
+}
+
+/* A joystick that never moved does not send a state on relink (a zeroed
+ * buffer would read as hat UP). */
+ZTEST(radio_link, test_gamepad_quiet_until_first_input)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+	air_run(&a, 4);
+	zassert_equal(a.gamepad_reports, 0U);
 	air_teardown(&a);
 }

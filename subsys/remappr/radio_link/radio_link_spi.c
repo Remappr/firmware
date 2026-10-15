@@ -713,6 +713,14 @@ int remappr_radio_input_consumer(uint16_t usage)
 	return 0;
 }
 
+/* The coprocessor's link core takes no gamepad over the SPI link yet: no
+ * joystick image runs on the split tier (input-layout plan §7). */
+int remappr_radio_input_gamepad(const uint8_t *report)
+{
+	ARG_UNUSED(report);
+	return -ENOTSUP;
+}
+
 int remappr_radio_input_system(uint8_t usage)
 {
 	struct in_rep r = {.type = REMAPPR_RADIO_REPORT_SYSTEM, .system = usage};

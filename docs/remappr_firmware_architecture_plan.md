@@ -1268,6 +1268,7 @@ The dongle supports multiple paired device types:
 DEVICE_TYPE_KEYBOARD
 DEVICE_TYPE_MOUSE
 DEVICE_TYPE_CONFIG_TOOL
+DEVICE_TYPE_JOYSTICK     (gamepad / flight stick, input-layout plan §7)
 ```
 
 ### ESB Pipe Map
@@ -1345,16 +1346,18 @@ and resumes (see Session Resume).
 ### Dongle HID Failsafe
 
 If a device goes silent for **~100 ms**, the dongle sends an all-keys-up report for it to the
-host. A dead radio link must never leave a stuck key on screen.
+host, releases its mouse buttons and puts a gamepad it held back to neutral. A dead radio link
+must never leave a stuck key, button or deflected stick on screen.
 
 ### Dongle Output
 
 ```text
-USB Composite HID
-  ├─ keyboard HID (boot 6KRO interface + NKRO report)
+USB Composite HID (one interface per report, no report IDs)
+  ├─ keyboard HID (boot 6KRO interface + NKRO interface)
   ├─ mouse HID (16-bit X/Y)
-  ├─ consumer + system controls (report IDs)
-  └─ vendor/config HID (Remappr control bridge)
+  ├─ consumer control, system control
+  ├─ vendor/config HID (Remappr control bridge)
+  └─ gamepad HID (17-byte joystick report, input-layout plan §7)
 ```
 
 ---

@@ -403,7 +403,9 @@ static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p
 	bool master = remappr_node_role_is_coordinator(pp->node_role);
 
 	hub_wr16(&p[0], pp->short_id);
-	p[2] = pp->device_type; /* personality */
+	/* §5.9 says personality: map the radio device type (JOYSTICK 4 would
+	 * otherwise read as DONGLE 4, CONFIG_TOOL 3 as RECOVERY). */
+	p[2] = (uint8_t)remappr_personality_from_device_type(pp->device_type);
 	p[3] = pipe;
 	p[4] = (uint8_t)((online ? REMAPPR_DONGLE_NODE_F_ONLINE : 0U) |
 			 (pp->bonded ? REMAPPR_DONGLE_NODE_F_BONDED : 0U) |

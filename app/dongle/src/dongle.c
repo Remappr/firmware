@@ -303,6 +303,11 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 	if (actions & REMAPPR_HUB_ACT_SYSTEM) {
 		submit_warn("system", remappr_dongle_usb_system(out->system));
 	}
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+	if (actions & REMAPPR_HUB_ACT_GAMEPAD) {
+		submit_warn("gamepad", remappr_dongle_usb_gamepad(out->gamepad));
+	}
+#endif
 	if (actions & REMAPPR_HUB_ACT_TX) {
 		tx_queue_push(out->tx, out->tx_len);
 	}

@@ -98,6 +98,17 @@ void remappr_host_link_sysctrl(uint16_t usage);
  */
 void remappr_host_link_mouse(const struct remappr_radio_mouse *report);
 
+/**
+ * Route a gamepad report (the joystick's 17-byte USB report, verbatim) out the
+ * one active host link — the same USB -> 2.4 GHz -> BLE pick (input-layout
+ * plan §7). No-op on a sink with no gamepad transport (@ref
+ * remappr_hid_sink::gamepad NULL). On a link switch the outgoing link is sent
+ * the neutral report so a deflected stick cannot stay deflected there.
+ * @return the sink's result (0 = taken), or -EAGAIN when no ready link has a
+ *         gamepad transport — the caller keeps the state and tries again.
+ */
+int remappr_host_link_gamepad(const uint8_t *report);
+
 /** @return the currently active sink, or NULL if none is ready. */
 const struct remappr_hid_sink *remappr_host_link_active(void);
 

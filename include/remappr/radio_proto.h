@@ -89,8 +89,8 @@ enum remappr_radio_device_type {
 	REMAPPR_RADIO_DEV_KEYBOARD    = 0x01,
 	REMAPPR_RADIO_DEV_MOUSE       = 0x02,
 	REMAPPR_RADIO_DEV_CONFIG_TOOL = 0x03,
-	/* A gamepad or flight stick (input-layout plan §4). Paired over USB
-	 * only so far: the radio leg is a later step. */
+	/* A gamepad or flight stick (input-layout plan §4); over the radio it
+	 * sends REMAPPR_RADIO_REPORT_GAMEPAD (plan §7). */
 	REMAPPR_RADIO_DEV_JOYSTICK    = 0x04,
 };
 
@@ -181,10 +181,18 @@ enum remappr_radio_report {
 	 *  (append-only enum) — the directory just keeps reporting 0, i.e.
 	 *  today's behaviour. */
 	REMAPPR_RADIO_REPORT_BATTERY   = 0x0A,
+	/** Gamepad / flight-stick state (input-layout plan §7), node->dongle
+	 *  uplink: the joystick's USB gamepad report verbatim
+	 *  (REMAPPR_RADIO_GAMEPAD_PAYLOAD), which the dongle hands to its gamepad
+	 *  interface unchanged. Full-state like KBD_STATE: the node re-sends its
+	 *  newest state, freshly sealed, until one is ACKed, so a lost frame is
+	 *  repaired and a stick let go never stays deflected. Input-class 4 B
+	 *  MIC. An older dongle drops it as unknown (append-only enum). */
+	REMAPPR_RADIO_REPORT_GAMEPAD   = 0x0B,
 };
 
 #define REMAPPR_RADIO_HDR_LEN      2U
-#define REMAPPR_RADIO_MIC_INPUT    4U  /**< KBD/MOUSE/CONSUMER/SYSTEM (§17) */
+#define REMAPPR_RADIO_MIC_INPUT    4U  /**< KBD/MOUSE/CONSUMER/SYSTEM/GAMEPAD (§17) */
 #define REMAPPR_RADIO_MIC_CTRL     16U /**< CTRL (§17) */
 #define REMAPPR_RADIO_MIC_PAIR     0U  /**< PAIR — TOFU, authenticated later */
 
@@ -196,6 +204,16 @@ enum remappr_radio_report {
 #define REMAPPR_RADIO_CHAN_FAIL_PAYLOAD 1U /**< §16 failed RF channel byte */
 #define REMAPPR_RADIO_ROLE_PAYLOAD      1U /**< §5 election-role byte */
 #define REMAPPR_RADIO_BATTERY_PAYLOAD   1U /**< §5.9 state-of-charge byte */
+/** [buttons u32 LE][hat u8][6 x axis i16 LE: X Y Z Rx Ry Rz] — the USB
+ *  gamepad report (remappr_joy_report_encode()), carried verbatim. */
+#define REMAPPR_RADIO_GAMEPAD_PAYLOAD   17U
+#define REMAPPR_RADIO_GAMEPAD_HAT_CENTRED 8U /**< hat value for "no direction" */
+/** Initialiser for the neutral gamepad payload: no buttons, hat centred,
+ *  every axis at 0. What the dongle drives when the joystick's link drops.
+ *  Lists all 17 bytes, so an unsized array takes the full payload size. */
+#define REMAPPR_RADIO_GAMEPAD_NEUTRAL                                        \
+	{ 0U, 0U, 0U, 0U, REMAPPR_RADIO_GAMEPAD_HAT_CENTRED,                 \
+	  0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }
 /** Variable-payload caps (fit ESB DPL on every supported PHY). */
 #define REMAPPR_RADIO_CTRL_MAX         64U
 #define REMAPPR_RADIO_PAIR_MAX         48U

@@ -213,6 +213,12 @@ LIGHT_SET_DISPLAY = 0x34        # arg: DISPLAY_DATA body (slot, flags, len, text
 
 # Device role (enum remappr_role, include/remappr/role.h) — reported by
 # GET_PERSONALITY_MAP byte 0. A dongle (role 1) self-identifies here.
+# enum remappr_personality (role.h) — LIST_NODES / GET_NODE_INFO carry it.
+PERSONALITY_NAMES = {0: "unknown", 1: "keyboard", 2: "mouse", 3: "recovery",
+                     4: "dongle", 5: "joystick"}
+# enum remappr_radio_device_type (radio_proto.h) — GET_PIPE_TABLE carries it.
+RADIO_DEVICE_TYPE_NAMES = {0: "none", 1: "keyboard", 2: "mouse",
+                           3: "config-tool", 4: "joystick"}
 ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
               4: "devkit"}
 
@@ -688,7 +694,7 @@ def _print_node(n: dict) -> None:
     # that stays constant across an unpair -> re-pair confirms pipe reuse worked.
     dev_id = n["device_id_tail"]
     print(f"  short_id 0x{n['short_id']:04x}  pipe {n['pipe']}  "
-          f"personality 0x{n['personality']:02x}  "
+          f"personality {PERSONALITY_NAMES.get(n['personality'], hex(n['personality']))}  "
           f"{'online' if n['online'] else 'offline'}"
           f"{' bonded' if n['bonded'] else ''}"
           f"{' secured' if n['secured'] else ''}"
@@ -814,7 +820,7 @@ def cmd_pipe_table(ctrl: Control) -> None:
             f"pipe-table truncated: {len(data)} B for {count} pipes")
     reserved = f", pipe {pair_pipe} reserved" if pair_pipe else ""
     print(f"  pair window: {'OPEN' if pair_window else 'closed'}{reserved}")
-    print("    pipe  short_id  type  role  flags                       owner  hops")
+    print("    pipe  short_id  type         role  flags                       owner  hops")
     for i in range(count):
         pipe, flags, sid, dtype, role, owner, hops = struct.unpack(
             "<BBHBBBB", data[4 + i * 8:12 + i * 8])
@@ -822,7 +828,8 @@ def cmd_pipe_table(ctrl: Control) -> None:
             (0x01, "bonded"), (0x02, "session"), (0x04, "online"),
             (0x08, "id"), (0x10, "leased")) if flags & bit) or "-"
         own = {0: "USB", 1: "BLE"}.get(owner, "-" if owner == 0xFF else str(owner))
-        print(f"    {pipe:>4}  0x{sid:04x}    {dtype:>4}  {role:>4}  "
+        tname = RADIO_DEVICE_TYPE_NAMES.get(dtype, str(dtype))
+        print(f"    {pipe:>4}  0x{sid:04x}    {tname:<11}  {role:>4}  "
               f"{fl:<26}  {own:>5}  {hops:>4}")
 
 
@@ -1016,10 +1023,10 @@ def parse_joy_suggest(data: bytes) -> list:
     return [(pct(data[2 + 2 * i]), pct(data[3 + 2 * i])) for i in range(n)]
 
 
-def cmd_joy_cal(ctrl: Control, which: int, step: str) -> None:
+def cmd_joy_cal(ctrl: Control, which: int, step: str, short_id: int = 0) -> None:
     """JOYSTICK.CALIBRATE one step; FINISH prints the deadzones the capture
-    suggests (input-layout plan §4)."""
-    data = ctrl.universal_ok(NS_JOYSTICK, JOY_CALIBRATE, 0,
+    suggests (input-layout plan §4). @p short_id: a joystick behind the dongle."""
+    data = ctrl.universal_ok(NS_JOYSTICK, JOY_CALIBRATE, short_id,
                              bytes([which, JOY_CAL_STEPS[step]]))
     name = "all" if which == JOY_CAL_ALL else str(which)
     print(f"  calibrate {name}: {step}")
@@ -1033,10 +1040,12 @@ def _joy_axis_name(out: int) -> str:
     return JOY_AXIS_NAMES[out] if out < len(JOY_AXIS_NAMES) else "off"
 
 
-def cmd_joy_state(ctrl: Control) -> None:
+def cmd_joy_state(ctrl: Control, short_id: int = 0) -> None:
     """JOYSTICK.GET_AXIS_STATE — each analog input's raw count and the value
     it puts on its axis, the buttons and the hat."""
-    st = parse_joy_state(ctrl.universal_ok(NS_JOYSTICK, JOY_GET_AXIS_STATE))
+    st = parse_joy_state(ctrl.universal_ok(
+        NS_JOYSTICK, JOY_GET_AXIS_STATE, short_id,
+        retries=RELAY_READ_RETRIES if short_id else 0))
     for i, (raw, value) in enumerate(st["inputs"]):
         print(f"  input {i}: raw {raw:5d}  value {value:6d}")
     pressed = [str(b + 1) for b in range(32) if st["buttons"] >> b & 1]
@@ -1044,10 +1053,12 @@ def cmd_joy_state(ctrl: Control) -> None:
     print(f"  hat    : {_enum_name(JOY_HAT_NAMES, st['hat'])}")
 
 
-def cmd_joy_config(ctrl: Control) -> None:
+def cmd_joy_config(ctrl: Control, short_id: int = 0) -> None:
     """JOYSTICK.GET_AXIS_CONFIG — each analog input's axis, curve, deadzones
     and calibration."""
-    cfg = parse_joy_config(ctrl.universal_ok(NS_JOYSTICK, JOY_GET_AXIS_CONFIG))
+    cfg = parse_joy_config(ctrl.universal_ok(
+        NS_JOYSTICK, JOY_GET_AXIS_CONFIG, short_id,
+        retries=RELAY_READ_RETRIES if short_id else 0))
     print(f"  hat: {cfg['hat_ways']}-way")
     for i, a in enumerate(cfg["axes"]):
         inv = " inverted" if a["flags"] & JOY_FLAG_INVERT else ""
@@ -1060,9 +1071,10 @@ def cmd_joy_config(ctrl: Control) -> None:
               f"{a['max']}{noise}{undo}")
 
 
-def cmd_joy_set(ctrl: Control, verb: int, arg: bytes, label: str) -> None:
+def cmd_joy_set(ctrl: Control, verb: int, arg: bytes, label: str,
+                short_id: int = 0) -> None:
     """One JOYSTICK setter (SET_AXIS_MAP / SET_DEADZONE / CALIBRATE)."""
-    ctrl.universal_ok(NS_JOYSTICK, verb, 0, arg)
+    ctrl.universal_ok(NS_JOYSTICK, verb, short_id, arg)
     print(f"  {label}")
 
 
@@ -1606,10 +1618,10 @@ def main() -> int:
     ss = sub.add_parser("set-scroll", help="MOUSE.SET_SCROLL_MODE <mode>")
     ss.add_argument("mode", type=lambda x: int(x, 0))
     ss.add_argument("--short-id", type=lambda x: int(x, 0), default=0)
-    sub.add_parser("joy-state",
-                   help="JOYSTICK.GET_AXIS_STATE (raw/value per input, buttons, hat)")
-    sub.add_parser("joy-config",
-                   help="JOYSTICK.GET_AXIS_CONFIG (axis, curve, deadzones, calibration)")
+    js = sub.add_parser("joy-state",
+                        help="JOYSTICK.GET_AXIS_STATE (raw/value per input, buttons, hat)")
+    jg = sub.add_parser("joy-config",
+                        help="JOYSTICK.GET_AXIS_CONFIG (axis, curve, deadzones, calibration)")
     jm = sub.add_parser("joy-map",
                         help="JOYSTICK.SET_AXIS_MAP <input> <x|y|z|rx|ry|rz|off> (live)")
     jm.add_argument("input", type=int)
@@ -1628,6 +1640,9 @@ def main() -> int:
                              "<begin|centre|finish|cancel|reset|undo>")
     jc.add_argument("input")
     jc.add_argument("step", choices=tuple(JOY_CAL_STEPS))
+    for jp in (js, jg, jm, jd, jc):
+        jp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                        help="a joystick paired to the dongle (relayed)")
     dp = sub.add_parser("display",
                         help="LIGHTING.SET_DISPLAY (push one OLED slot)")
     dp.add_argument("slot", type=lambda x: int(x, 0), help="slot/line 0-3")
@@ -1701,7 +1716,8 @@ def main() -> int:
             args.cmd in ("push", "get-layout", "get-bounds", "diag", "unpair",
                          "haptic", "display", "err-counters", "cluster-diag",
                          "rate-limits", "set-rate", "mouse-config", "set-dpi",
-                         "set-accel", "set-scroll")
+                         "set-accel", "set-scroll", "joy-state", "joy-config",
+                         "joy-map", "joy-deadzone", "joy-cal")
             and args.short_id)
         joystick = args.cmd.startswith("joy-")
         pid = DONGLE_PID if relayed else JOYSTICK_PID if joystick else KEYBOARD_PID
@@ -1764,23 +1780,24 @@ def main() -> int:
                               bytes([args.mode]),
                               f"scroll mode {args.mode}", args.short_id)
             elif args.cmd == "joy-state":
-                cmd_joy_state(ctrl)
+                cmd_joy_state(ctrl, args.short_id)
             elif args.cmd == "joy-config":
-                cmd_joy_config(ctrl)
+                cmd_joy_config(ctrl, args.short_id)
             elif args.cmd == "joy-map":
                 cmd_joy_set(ctrl, JOY_SET_AXIS_MAP,
                             bytes([args.input, JOY_AXIS_IDS[args.axis],
                                    (JOY_FLAG_INVERT if args.invert else 0) |
                                    (JOY_FLAG_RADIAL if args.radial else 0)]),
-                            f"input {args.input} -> {args.axis} (live)")
+                            f"input {args.input} -> {args.axis} (live)",
+                            args.short_id)
             elif args.cmd == "joy-deadzone":
                 cmd_joy_set(ctrl, JOY_SET_DEADZONE,
                             bytes([args.input, args.inner, args.outer]),
                             f"input {args.input} deadzone {args.inner}%/"
-                            f"{args.outer}% (live)")
+                            f"{args.outer}% (live)", args.short_id)
             elif args.cmd == "joy-cal":
                 which = JOY_CAL_ALL if args.input == "all" else int(args.input)
-                cmd_joy_cal(ctrl, which, args.step)
+                cmd_joy_cal(ctrl, which, args.step, args.short_id)
             elif args.cmd == "haptic":
                 cmd_haptic(ctrl, args.effect, args.intensity, args.duration,
                            args.short_id)

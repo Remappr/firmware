@@ -31,6 +31,14 @@
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 #include <remappr/hid_mouse.h> /* pointer node's USB output (N7) */
 #endif
+#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+#include <remappr/hid_gamepad.h> /* joystick node's USB output (plan §7) */
+#include <remappr/radio_proto.h>
+
+/* The gamepad op carries the USB report verbatim on every sink. */
+BUILD_ASSERT(REMAPPR_JOY_REPORT_LEN == REMAPPR_RADIO_GAMEPAD_PAYLOAD,
+	     "the radio gamepad payload is the USB gamepad report");
+#endif
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h>
 #endif
@@ -43,7 +51,9 @@ BUILD_ASSERT(REMAPPR_XPORT_USB > REMAPPR_XPORT_DONGLE &&
 	     REMAPPR_XPORT_DONGLE > REMAPPR_XPORT_BLE,
 	     "host-link pick order must match the election transport class ranking");
 
-#if defined(CONFIG_REMAPPR_HID) || defined(CONFIG_REMAPPR_HID_MOUSE)
+#if defined(CONFIG_REMAPPR_HID) || defined(CONFIG_REMAPPR_HID_MOUSE) || \
+	defined(CONFIG_REMAPPR_HID_GAMEPAD)
+#define HAS_USB_SINK 1
 static const struct remappr_hid_sink usb_sink = {
 	.name = "USB",
 	.priority = REMAPPR_XPORT_USB,
@@ -55,14 +65,20 @@ static const struct remappr_hid_sink usb_sink = {
 	.submit = remappr_hid_submit,
 	.consumer = remappr_hid_consumer,
 	.sysctrl = remappr_hid_sysctrl,
-#else
+#elif defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* Pointer-only USB node: readiness tracks the mouse interface and the
 	 * keyboard triplet stays NULL — the arbiter registers this as a mouse
 	 * sink (host_link.c admits a sink with no keyboard ops). */
 	.ready = remappr_hid_mouse_ready,
+#else
+	/* Joystick-only USB node: the same, over the gamepad interface. */
+	.ready = remappr_hid_gamepad_ready,
 #endif
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	.mouse = remappr_hid_mouse_submit,
+#endif
+#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+	.gamepad = remappr_hid_gamepad_submit,
 #endif
 };
 #endif
@@ -101,6 +117,11 @@ static const struct remappr_hid_sink radio_sink = {
 	 * dongle's mouse interface — same 7-byte layout, no re-encode. */
 	.mouse = remappr_radio_input_mouse,
 #endif
+#if defined(CONFIG_REMAPPR_HID_GAMEPAD)
+	/* Likewise a joystick through the dongle's gamepad interface: the
+	 * 17-byte report travels verbatim (input-layout plan §7). */
+	.gamepad = remappr_radio_input_gamepad,
+#endif
 };
 #endif
 
@@ -131,7 +152,7 @@ static const struct remappr_hid_sink ble_sink = {
 
 void remappr_host_link_register_builtins(void)
 {
-#if defined(CONFIG_REMAPPR_HID) || defined(CONFIG_REMAPPR_HID_MOUSE)
+#if defined(HAS_USB_SINK)
 	(void)remappr_host_link_register(&usb_sink);
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)

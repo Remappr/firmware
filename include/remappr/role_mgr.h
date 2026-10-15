@@ -80,17 +80,8 @@ int remappr_role_resolve(const struct remappr_role_input *in,
 
 /* ---- pure bridges to the FROZEN enums (map, never replace) --------------- */
 
-/**
- * Map a frozen enum remappr_radio_device_type value (radio_proto.h) to the
- * personality it represents. Unknown/NONE → REMAPPR_PERSONALITY_UNKNOWN.
- */
-enum remappr_personality remappr_personality_from_device_type(uint8_t device_type);
-
-/**
- * Map a personality to its frozen enum remappr_radio_device_type value
- * (radio_proto.h). Unknown → REMAPPR_RADIO_DEV_NONE (0).
- */
-uint8_t remappr_personality_to_device_type(enum remappr_personality p);
+/* remappr_personality_from_device_type() / _to_device_type() live in role.h
+ * (header-inline, so the dongle maps device types without the role manager). */
 
 /** The device role a personality runs as (KEYBOARD/MOUSE node → ROLE_NODE). */
 enum remappr_role remappr_role_for_personality(enum remappr_personality p);

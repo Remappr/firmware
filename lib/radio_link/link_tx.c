@@ -157,6 +157,11 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	}
 	/* Likewise a mouse frame: delivered, its kept copy is done with. */
 	link->mouse_in_flight = false;
+	/* A gamepad frame with the newest state: delivered, nothing more owed. */
+	if (link->gamepad_in_flight) {
+		link->gamepad_in_flight = false;
+		link->gamepad_unacked = false;
+	}
 	/* Input is gated while a §6 relay reply is in flight, so a HW-ACKed uplink
 	 * here is the in-flight fragment reaching the dongle: retire it and promote
 	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
@@ -181,6 +186,8 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 		link->mouse_resend = link->mouse_retries < REMAPPR_LINK_MOUSE_RETRY_MAX;
 	}
 	link->mouse_in_flight = false;
+	/* An unACKed gamepad state stays owed: the next slot sends the newest. */
+	link->gamepad_in_flight = false;
 	/* Only a healthy bonded link yields a meaningful channel verdict; an
 	 * off-link miss is the ordinary own-TX deaf window, not RF loss. channel 0
 	 * doubles as the "nothing pending" sentinel (the hop-map seeds never use
@@ -327,6 +334,39 @@ int remappr_link_input_mouse(struct remappr_link *link,
 	return REMAPPR_RP_OK;
 }
 
+static const uint8_t gamepad_neutral[REMAPPR_RADIO_GAMEPAD_PAYLOAD] =
+	REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+void rl_gamepad_reset(struct remappr_link *link)
+{
+	memcpy(link->gamepad, gamepad_neutral, sizeof(link->gamepad));
+	link->gamepad_unacked = false;
+	link->gamepad_in_flight = false;
+}
+
+void rl_gamepad_link_lost(struct remappr_link *link)
+{
+	link->gamepad_in_flight = false;
+	link->gamepad_unacked =
+		memcmp(link->gamepad, gamepad_neutral, sizeof(link->gamepad)) != 0;
+}
+
+int remappr_link_input_gamepad(struct remappr_link *link,
+			       const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD])
+{
+	if (link == NULL || report == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (memcmp(link->gamepad, report, sizeof(link->gamepad)) == 0) {
+		return REMAPPR_RP_OK; /* the newest state already: nothing new */
+	}
+	memcpy(link->gamepad, report, sizeof(link->gamepad));
+	link->gamepad_unacked = true;
+	/* A frame on the air now carries a stale state: its ACK retires nothing. */
+	link->gamepad_in_flight = false;
+	return REMAPPR_RP_OK;
+}
+
 int remappr_link_input_consumer(struct remappr_link *link, uint16_t usage)
 {
 	if (link == NULL) {
@@ -353,7 +393,7 @@ static bool input_due(const struct remappr_link *link, uint32_t now_us)
 {
 	return remappr_kbd_tx_due(&link->kbd_tx, now_us) || link->kbd_q_count > 0U ||
 	       link->consumer_reps > 0U || link->system_reps > 0U ||
-	       link->mouse_pending || link->mouse_resend;
+	       link->mouse_pending || link->mouse_resend || link->gamepad_unacked;
 }
 
 /* Put the kept mouse frame on the air again, unchanged: same counter, so the
@@ -385,7 +425,7 @@ static void mouse_keep(struct remappr_link *link, const uint8_t *frame,
 }
 
 /* Build + seal + emit one input frame (priority: kbd > consumer > system >
- * mouse) and advance its repeat bookkeeping. */
+ * gamepad > mouse) and advance its repeat bookkeeping. */
 static int tx_input(struct remappr_link *link, uint32_t now_us,
 		    struct remappr_link_out *out)
 {
@@ -415,6 +455,10 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 		payload[0] = link->system;
 		p = payload;
 		plen = REMAPPR_RADIO_SYSTEM_PAYLOAD;
+	} else if (link->gamepad_unacked) {
+		report = REMAPPR_RADIO_REPORT_GAMEPAD;
+		p = link->gamepad;
+		plen = REMAPPR_RADIO_GAMEPAD_PAYLOAD;
 	} else {
 		report = REMAPPR_RADIO_REPORT_MOUSE;
 		if (remappr_radio_mouse_encode(&link->mouse_acc, payload) !=
@@ -449,6 +493,10 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 		break;
 	case REMAPPR_RADIO_REPORT_SYSTEM:
 		link->system_reps--;
+		break;
+	case REMAPPR_RADIO_REPORT_GAMEPAD:
+		/* Stays owed until the ACK verdict for this frame retires it. */
+		link->gamepad_in_flight = true;
 		break;
 	default: /* mouse: deltas move into the kept frame */
 		memset(&link->mouse_acc, 0, sizeof(link->mouse_acc));
@@ -539,6 +587,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	 * whatever this pass sends is attributed afresh. */
 	link->kbd_in_flight = false;
 	link->mouse_in_flight = false;
+	link->gamepad_in_flight = false;
 
 	int acts = 0;
 

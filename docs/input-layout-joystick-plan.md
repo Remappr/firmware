@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Input layout, hardware capabilities, mouse actions and the joystick — plan v0.1
 
-Status: **approved 2026-10-14. §1, §2, §3 and §4 built (§4 on USB, not yet
-on hardware: no stick wired); step 5 later.** Rulings: the layout
+Status: **approved 2026-10-14. §1, §2, §3 and §4 built and on hardware (the
+DK joystick, 2026-10-15). §7, the joystick over the radio, approved and built
+2026-10-15; the rest of step 5 later.** Rulings: the layout
 verb lives in a new INPUT namespace (0x09); `hw_caps` gains ANALOG_AXES (bit 17)
 and HID_GAMEPAD (bit 24); DPI and sniper are a new action kind 7 `DEVICE`; on
 the mouse an action binding wins and `button_map` covers the rest; the
@@ -265,8 +266,8 @@ request through §9.2 fragmentation.
       axes `flat` = range/16 (12.5 % of a half-range) and `fuzz` = range/256;
       apps that honour `flat` stack it on the joystick's own deadzone. The
       app ships a hwdb rule that sets `flat` to 0 for 1209:0004.
-  - Radio device type JOYSTICK = 4 is defined and bridged, but pairing still
-    refuses device types past CONFIG_TOOL (3): the radio leg is step 5.
+  - Radio device type JOYSTICK = 4 pairs with the dongle and sends its
+    report over the radio: §7.
 
 ## §5 Steps
 
@@ -279,8 +280,8 @@ the app mirrors the wire change.
 3. §3 — action kind `DEVICE`, mouse action bindings, `TBL_MOUSE` v3.
 4. §4 — the joystick personality, image, report, action kinds, `TBL_JOYSTICK`
    and verbs. Needs bring-up hardware.
-5. Later — composite keyboard and consumer reports on the mouse and joystick,
-   the gamepad over the radio, live input events, `GET_INPUT_LABEL`,
+5. §7 — the gamepad over the radio. Later — composite keyboard and consumer
+   reports on the mouse and joystick, live input events, `GET_INPUT_LABEL`,
    `TBL_LAYOUT` (geometry drawn in the app's builder), hold actions.
 
 ## §6 Found while mapping
@@ -293,8 +294,67 @@ the app mirrors the wire change.
 - Table 27 is promised to `TBL_UPDATE` but is not in `config_blob.h`.
 - "Phase G/H" names GAMEPAD/AUDIO in `action.h` and keymap-dsl but safe mode
   and diagnostics in `docs/standards`.
-- `hub_relay.c` writes a pipe's radio `device_type` where LIST_NODES and
+- `hub_relay.c` wrote a pipe's radio `device_type` where LIST_NODES and
   GET_NODE_INFO say "personality". They agree for keyboard (1) and mouse (2);
-  a radio joystick (device type 4) would read as personality 4, DONGLE. Map it
-  through `remappr_personality_from_device_type()` when the joystick's radio
-  leg lands.
+  a radio joystick (device type 4) would have read as personality 4, DONGLE.
+  Fixed in §7: the record maps it through
+  `remappr_personality_from_device_type()`.
+
+## §7 The joystick over the radio
+
+Approved 2026-10-15. A joystick pairs with the dongle like a mouse and its
+gamepad report reaches the host through a gamepad interface on the dongle.
+
+- **Wire** (append-only).
+  - Uplink report `REMAPPR_RADIO_REPORT_GAMEPAD = 0x0B`, a fixed 17-byte
+    payload: the USB gamepad report verbatim (`u32 buttons | u8 hat |
+    6 x i16 axes`, `remappr_joy_report_encode()`), input-class 4-byte MIC.
+    2 + 17 + 4 = 23 bytes on the air. `REMAPPR_RADIO_GAMEPAD_NEUTRAL` is the
+    neutral payload (no buttons, hat 8, axes 0).
+  - Pairing accepts `JOYSTICK = 4` on both ends (KEYBOARD, MOUSE, CONFIG_TOOL
+    and JOYSTICK; NONE and anything newer are refused).
+  - DONGLE LIST_NODES, GET_NODE_INFO and GET_MASTER carry the node's
+    personality, as RUCP §5.9 says: the dongle maps the device type (joystick
+    5; a config tool 0, not 3). GET_PIPE_TABLE keeps the raw device type.
+    The mapping is header-inline in `role.h`, so the dongle needs no role
+    manager.
+- **Delivery.** A gamepad report is full state, so nothing is kept sealed:
+  the link holds the newest state and, until a HW ACK proves the dongle has
+  it, seals and sends it again in every owner slot. A newer state replaces it
+  in flight. It is never given up while linked, so a stick let go cannot stay
+  deflected. After a link loss a state off neutral is sent again once linked.
+  A joystick takes the dense (mouse-class) TDMA slots.
+- **Node.** `REMAPPR_RADIO_DEVICE_JOYSTICK` in the device-type choice
+  (`app/joystick` defaults to it). `remappr_hid_sink` gains a `gamepad` op and
+  `remappr_host_link_gamepad()` routes the report over the one active link:
+  USB while it is configured, else the dongle. A switch sends the neutral
+  report to the link left behind. The control plane also serves frames the
+  dongle relays (`joystick_control.c`, as on the mouse), so the app's joystick
+  node view and `control_cli joy-* --short-id` work through the dongle.
+  Radio build: `-DEXTRA_CONF_FILE=radio_local.conf` (preset
+  `joystick-52840-radio`). The SPI coprocessor tier has no gamepad yet
+  (`remappr_radio_input_gamepad()` returns `-ENOTSUP`).
+- **Dongle.** A sixth input interface, `hid_gamepad` (17 bytes, Gamepad
+  usage, after `hid_ctrl` so the existing interface numbers stay), is always
+  present: a joystick works with no rebuild, and the host lists an idle
+  gamepad while none is paired. Disabling the node drops it
+  (`REMAPPR_DONGLE_HID_GAMEPAD` follows the devicetree). It takes the last
+  free IN endpoint on the nRF52840. One gamepad at a time: the pipe that last
+  moved it off neutral owns it, and the failsafe, an unbond or the owner's
+  link loss put it back to neutral. Two joysticks at once, and a flight stick
+  enumerating as a Joystick through the dongle, are later.
+- **Hardware** (2026-10-15, DK joystick + nRF52840 Dongle). The DK re-paired
+  as JOYSTICK on its old pipe (device_id reuse); LIST_NODES reads personality
+  joystick; `joy-config` / `joy-state --short-id 2` answer through the relay.
+  With the joystick's USB pulled, 1350–2300 reports in 12 s reach the dongle's
+  gamepad (~190/s): full deflection in 32 of 32 directions, radial circle;
+  DK buttons 1–4 arrive with clean press and release edges. Found on the way:
+  an nRF52840 that sees VBUS go kept its HID interfaces "ready", so a joystick
+  pulled from USB kept submitting there; the shared usbd latch now counts
+  VBUS_REMOVED as no host (`subsys/remappr/hid/usbd.c`).
+- **Tests.** `radio_proto` (golden 0x0B packet, neutral payload, fixed size,
+  MIC), `radio_crypto` (joystick pairs, type 5 refused on both ends),
+  `radio_link` (sent once when ACKed, lost frame resends the newest, lost ACK,
+  never gives up, resent after relink, quiet until the first input),
+  `dongle_hub` (routing, failsafe and unbond neutral, LIST_NODES personality),
+  `host_link` (follows the active link, neutral on switch, gamepad-only sink).

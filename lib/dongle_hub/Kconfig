@@ -52,6 +52,20 @@ config REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS
 	  The node retries CONFIRM every ~80 ms, so 2 s covers ~25 retries.
 	  0 = wipe immediately (no replay).
 
+config REMAPPR_DONGLE_HID_GAMEPAD
+	bool "Gamepad interface for joysticks paired over the radio"
+	depends on REMAPPR_DONGLE_HUB
+	depends on $(dt_nodelabel_enabled,hid_gamepad)
+	default y
+	help
+	  A sixth HID input interface (Gamepad usage, the joystick's 17-byte
+	  report) that a joystick paired over the radio reports through
+	  (docs/input-layout-joystick-plan.md §7). Always present when the board
+	  has the hid_gamepad node, so a joystick works with no rebuild; the host
+	  then lists an idle gamepad while none is paired. To drop it, disable
+	  the node in an overlay (&hid_gamepad { status = "disabled"; };). It
+	  takes the last free IN endpoint on the nRF52840.
+
 config REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS
 	int "USB HID submit wait for a busy report buffer (ms)"
 	depends on REMAPPR_DONGLE_HUB

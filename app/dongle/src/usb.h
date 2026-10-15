@@ -54,4 +54,8 @@ int remappr_dongle_usb_consumer(uint16_t usage);
 /** Submit a system-control usage (0 = release). */
 int remappr_dongle_usb_system(uint8_t usage);
 
+/** Submit a joystick's gamepad report (17 bytes, verbatim; input-layout plan
+ *  §7). Only with CONFIG_REMAPPR_DONGLE_HID_GAMEPAD. */
+int remappr_dongle_usb_gamepad(const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD]);
+
 #endif /* REMAPPR_APP_DONGLE_USB_H_ */
