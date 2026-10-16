@@ -1,0 +1,40 @@
+/*
+ * native_sim DT for the PAW3395 driver test: a spi-emul bus carrying one
+ * pixart,paw3395 node. MOTION, NRESET and chip select are gpio-emul pins; the
+ * suite binds its fake sensor to the node as an emulator.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+	test {
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		test_spi: spi@33334444 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			compatible = "zephyr,spi-emul-controller";
+			reg = <0x33334444 0x1000>;
+			status = "okay";
+			cs-gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+
+			paw: paw3395@0 {
+				compatible = "pixart,paw3395";
+				reg = <0>;
+				spi-max-frequency = <8000000>;
+				motion-gpios = <&gpio0 0 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+				reset-gpios = <&gpio0 1 GPIO_ACTIVE_LOW>;
+				zephyr,axis-x = <INPUT_REL_X>;
+				zephyr,axis-y = <INPUT_REL_Y>;
+				res-cpi = <1600>;
+				lift-height-2mm;
+				invert-y;
+				angle-tune = <(-10)>;
+				rest3-period-ms = <8>;
+			};
+		};
+	};
+};
