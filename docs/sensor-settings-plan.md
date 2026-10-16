@@ -126,7 +126,7 @@ index, so a two-sensor device works. Reads are plaintext-open and fit the
 | 0x03 | SET_SETTING | u8 sensor, u8 id, i32 value | i32 applied (snapped) |
 | 0x04 | GET_PROCEDURE | u8 sensor, u8 i | u8 ver, u8 id, u8 phases, u8 flags (HAS_RESULT), u8 name_len, name ≤ 12 |
 | 0x05 | RUN_PROCEDURE | u8 sensor, u8 id, u8 step | the status below |
-| 0x06 | GET_PROCEDURE_STATUS | u8 sensor, u8 id | u8 ver, u8 state, u8 phase, u16 progress, u16 total, u8 result |
+| 0x06 | GET_PROCEDURE_STATUS | u8 sensor, u8 id | u8 ver, u8 state, u8 phase, u16 progress, u16 total, u8 result, u8 flags (bit0 HAS_RESULT) |
 | 0x07 | GET_METRICS | u8 sensor | u8 ver, u8 n, n × {u8 id, i32 value, i32 max} |
 
 SET_SETTING is **live until the next COMMIT, not stored** (the joystick
@@ -134,6 +134,13 @@ model): the app previews a change at once, and Save pushes the config, whose
 TBL_SENSOR then holds it. Errors: ERR_ARG for an unknown sensor, id or option,
 or a value the adapter refuses; ERR_STATE for "calibrated" before a passed
 calibration, or a procedure step out of order.
+
+The status's `flags` byte (added 2026-10-16, after the first 8 bytes, so the
+version stays 1) says whether the procedure's result is stored now: bit0
+HAS_RESULT is the adapter's `has_result`, the same check that gates the
+procedure's options. A result restored at boot reads IDLE with HAS_RESULT
+set; RESET clears it, CANCEL keeps it. The subsystem fills it; an adapter
+leaves it 0. A reader that gets 8 bytes (older firmware) does not know.
 
 ## §4 Config: TBL_SENSOR (29)
 

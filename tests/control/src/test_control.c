@@ -2814,7 +2814,8 @@ ZTEST(control, test_sensor_procedure_and_metrics_golden)
 {
 	static const uint8_t proc[] = {0x01, 0x01, 0x02, 0x01,
 				       0x08, 'L', 'i', 'f', 't', ' ', 'c', 'a', 'l'};
-	static const uint8_t status[] = {0x01, 0x01, 0x02, 0xB0, 0x04, 0xB8, 0x0B, 0x00};
+	static const uint8_t status[] = {0x01, 0x01, 0x02, 0xB0, 0x04, 0xB8, 0x0B, 0x00, 0x00};
+	static const uint8_t stored[] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
 	static const uint8_t metrics[] = {0x01, 0x01,
 					  0x01, 0x96, 0x00, 0x00, 0x00, 0xB6, 0x00, 0x00, 0x00};
 	const uint8_t pos0[] = {0, 0};
@@ -2845,6 +2846,13 @@ ZTEST(control, test_sensor_procedure_and_metrics_golden)
 		    resp, sizeof(resp));
 	zassert_equal(n, URESP_DATA + sizeof(status));
 	zassert_mem_equal(uni_data(resp), status, sizeof(status));
+
+	/* Idle with a stored result (restored at boot): the flag says so. */
+	sens_status = (struct remappr_sensor_status){.flags = REMAPPR_SENSOR_STATUS_HAS_RESULT};
+	n = req_uch(REMAPPR_NS_SENSOR, 0x6F, REMAPPR_SENSOR_GET_PROCEDURE_STATUS, which, 2,
+		    resp, sizeof(resp));
+	zassert_equal(n, URESP_DATA + sizeof(stored));
+	zassert_mem_equal(uni_data(resp), stored, sizeof(stored));
 
 	n = req_uch(REMAPPR_NS_SENSOR, 0x6E, REMAPPR_SENSOR_GET_METRICS, sensor0, 1, resp,
 		    sizeof(resp));
