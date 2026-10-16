@@ -16,6 +16,9 @@
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
 #include <remappr/device_config.h>
+#if defined(CONFIG_REMAPPR_SENSOR)
+#include <remappr/sensor_registry.h>
+#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h>
 #endif
@@ -41,6 +44,31 @@ static void apply_defaults(void)
 {
 	config_applied = false;
 	(void)desc->apply(NULL, 0);
+#if defined(CONFIG_REMAPPR_SENSOR)
+	(void)remappr_sensor_config_apply(NULL, 0);
+#endif
+}
+
+/* A config's tables: the image's own, then the ones every image shares (the
+ * sensors' TBL_SENSOR, sensor-settings plan §4). */
+static int check_all(const uint8_t *blob, size_t len)
+{
+	int rc = (desc->check != NULL) ? desc->check(blob, len) : 0;
+
+#if defined(CONFIG_REMAPPR_SENSOR)
+	rc = (rc != 0) ? rc : remappr_sensor_config_check(blob, len);
+#endif
+	return rc;
+}
+
+static int apply_all(const uint8_t *blob, size_t len)
+{
+	int rc = desc->apply(blob, len);
+
+#if defined(CONFIG_REMAPPR_SENSOR)
+	rc = (rc != 0) ? rc : remappr_sensor_config_apply(blob, len);
+#endif
+	return rc;
 }
 
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
@@ -100,7 +128,7 @@ static int accept_for_this_device(void *user, const uint8_t *blob, size_t len)
 			rd_u32(&blob[8]), rc);
 		return rc;
 	}
-	rc = (desc->check != NULL) ? desc->check(blob, len) : 0;
+	rc = check_all(blob, len);
 	if (rc != 0) {
 		LOG_WRN("Config v%u refused: bad table (%d)", rd_u32(&blob[8]), rc);
 	}
@@ -114,7 +142,7 @@ static int activate(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
 
-	int rc = desc->apply(blob, len);
+	int rc = apply_all(blob, len);
 
 	if (rc != 0) {
 		LOG_WRN("Config v%u not applied (%d); using defaults",
@@ -133,12 +161,20 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 	size_t len;
 
 	desc = d;
+#if defined(CONFIG_REMAPPR_SENSOR)
+	/* Before the stored config is applied, so the sensors' defaults are the
+	 * hardware's and the board's, not a config's. */
+	(void)remappr_sensor_start();
+#endif
 	int rc = remappr_config_store_init_ex(&store,
 					      remappr_config_store_flash_backend(),
 					      scratch, sizeof(scratch),
 					      accept_for_this_device, NULL);
 
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
+#if defined(CONFIG_REMAPPR_SENSOR)
+	remappr_sensor_control_wire(&control);
+#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, diag_fill, NULL);
 #endif
@@ -157,7 +193,7 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 		apply_defaults();
 		return -EIO;
 	}
-	if (d->apply(buf, len) != 0) {
+	if (apply_all(buf, len) != 0) {
 		LOG_WRN("Stored config v%u not applied; using defaults",
 			rd_u32(&buf[8]));
 		apply_defaults();

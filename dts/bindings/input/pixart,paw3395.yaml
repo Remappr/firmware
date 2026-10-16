@@ -10,6 +10,10 @@ description: |
   needs a 2 us gap between the address and the data inside one select), so
   the bus's cs-gpios entry for this device is required.
 
+  The generic remappr,setting-defaults (remappr,sensor-settings.yaml) sets the
+  product's defaults over the properties below, by registry id; a board built
+  from a JSON config uses that.
+
   Board notes from the datasheet (PAW3395DM-T6QU v0.8): VDD 1.8-2.1 V (1.9 V
   typical, 2.1 V absolute maximum) and VDDIO 1.8-3.3 V, at least VDD;
   SCLK at most 10 MHz, SPI mode 3; MISO wants a pull-up for the 4 uA
@@ -31,7 +35,7 @@ description: |
 
 compatible: "pixart,paw3395"
 
-include: spi-device.yaml
+include: [spi-device.yaml, "remappr,sensor-settings.yaml"]
 
 properties:
   motion-gpios:

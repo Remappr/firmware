@@ -34,6 +34,7 @@
 #include <remappr/radio_settings.h>
 #include <remappr/mouse.h> /* accel point, motion flags, button-map size */
 #include <remappr/joystick.h> /* axis config, curves, input count */
+#include <remappr/sensor.h> /* TBL_SENSOR entries */
 
 #ifdef __cplusplus
 extern "C" {
@@ -79,6 +80,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_RADIO = 26, /* a node's 2.4 GHz link settings (device-config plan) */
 	/* 27 is promised to TBL_UPDATE. */
 	REMAPPR_TBL_JOYSTICK = 28, /* joystick axes + hat (input-layout plan §4) */
+	REMAPPR_TBL_SENSOR = 29, /* sensor settings by registry id (sensor-settings plan §4) */
 };
 
 /*
@@ -974,6 +976,40 @@ struct remappr_joystick_config {
  */
 int remappr_config_decode_joystick(const uint8_t *buf, size_t len,
 				   struct remappr_joystick_config *out);
+
+/* ---- sensor settings decode (sensor-settings plan §4) ------------------------- */
+
+/*
+ * TBL_SENSOR v1 wire layout (little-endian): settings for the device's sensors,
+ * by registry id (<dt-bindings/remappr/sensor.h>).
+ *
+ *   u8  count           ; entries that follow
+ *   u8  reserved        ; 0
+ *   repeat count (REMAPPR_SENSOR_TBL_ENTRY_LEN bytes each):
+ *     u8  sensor        ; index among the device's sensors
+ *     u8  id            ; REMAPPR_SENSOR_<setting>
+ *     u16 reserved      ; 0
+ *     i32 value
+ *
+ * A setting with no entry keeps its default (the adapter's, or the board's
+ * remappr,setting-defaults). Whether a sensor exists and lists the setting is
+ * the sensor subsystem's check (remappr_sensor_entries_check), not this
+ * decoder's. Bytes past the entries are skipped so a later version may append.
+ */
+#define REMAPPR_SENSOR_TBL_HDR_LEN   2U
+#define REMAPPR_SENSOR_TBL_ENTRY_LEN 8U
+
+/**
+ * Decode the optional TBL_SENSOR of a validated blob into @p out (up to @p cap
+ * entries), their number into *@p count. An absent table yields 0 entries.
+ * More entries than @p cap, or a table shorter than its count, is rejected.
+ *
+ * @return REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_TABLE_VER,
+ *         REMAPPR_CONFIG_ERR_TABLE_FRAME or REMAPPR_CONFIG_ERR_BOUNDS.
+ */
+int remappr_config_decode_sensor(const uint8_t *buf, size_t len,
+				 struct remappr_sensor_entry *out, uint16_t cap,
+				 uint16_t *count);
 
 /* ---- action bindings decode (§F, Phase F) ------------------------------- */
 
