@@ -43,6 +43,13 @@ python3 control_cli.py joy-config      # JOYSTICK.GET_AXIS_CONFIG
 python3 control_cli.py joy-cal all begin   # CALIBRATE: begin, centre, finish, cancel, reset
 python3 control_cli.py joy-map 0 x --invert   # SET_AXIS_MAP, live until the next COMMIT
 python3 control_cli.py joy-deadzone 0 8 5     # SET_DEADZONE, live until the next COMMIT
+python3 control_cli.py sensors         # SENSOR: every sensor, setting, procedure, reading (PID 0x0003)
+python3 control_cli.py sensor-get 0 lift-cutoff     # one setting, by registry name or id
+python3 control_cli.py sensor-set 0 angle-tune -5   # SET_SETTING, live until the next COMMIT
+python3 control_cli.py sensor-cal 0 begin           # lift calibration: begin, next, cancel, reset, status
+python3 control_cli.py sensor-cal 0 status --watch 10
+python3 control_cli.py sensor-metrics 0             # live readings (surface quality, lifted, ...)
+python3 make_mouse_blob.py cfg.bin --version 15 --sensor 0:lift-cutoff:20   # TBL_SENSOR
 ```
 
 `push` sends the config verbs as plain frames to a node and as universal
