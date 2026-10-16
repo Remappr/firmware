@@ -320,13 +320,30 @@ static int64_t paw_now_us(void)
 	return k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
-/* Time left of the report period since the last read. */
+BUILD_ASSERT(IS_ENABLED(CONFIG_TIMEOUT_64BIT),
+	     "PAW3395 motion reads keep absolute deadlines: CONFIG_TIMEOUT_64BIT=y");
+
+/* When the next read is due: one period after the last read's slot, as an
+ * absolute deadline. Reads run start to start, so the read's own time, tick
+ * rounding and the extra tick of a relative timeout never add to the period
+ * (paced from the end of a read, 1000 us came out near 1200 us: 833 Hz). */
 static k_timeout_t paw_until_due(struct paw_data *data)
 {
-	const int64_t since = paw_now_us() - data->last_burst_us;
-	const int64_t period = (int64_t)atomic_get(&data->period_us);
+	const int64_t due = data->last_burst_us + (int64_t)atomic_get(&data->period_us);
 
-	return since >= period ? K_NO_WAIT : K_USEC(period - since);
+	return due <= paw_now_us() ? K_NO_WAIT : K_TIMEOUT_ABS_US(due);
+}
+
+/* The slot a read fills: the one it was due in while it runs within a period
+ * of it; else (a line that was quiet, a read off the timeline) a fresh
+ * timeline from now, so motion after a pause never catches up missed slots. */
+static int64_t paw_slot_us(const struct paw_data *data)
+{
+	const int64_t now = paw_now_us();
+	const int64_t period = (int64_t)atomic_get(&data->period_us);
+	const int64_t due = data->last_burst_us + period;
+
+	return (now >= due && now - due < period) ? due : now;
 }
 
 static void paw_arm(const struct device *dev)
@@ -417,11 +434,12 @@ static int paw_read_motion(const struct device *dev,
 	uint8_t buf[REMAPPR_PAW3395_BURST_LEN_SQUAL2] = {0};
 	const bool aid = data->aid_state == PAW_AID_COUNTING;
 	const size_t len = aid ? REMAPPR_PAW3395_BURST_LEN_SQUAL2 : REMAPPR_PAW3395_BURST_LEN;
+
+	data->last_burst_us = paw_slot_us(data);
 	int err = (IS_ENABLED(CONFIG_REMAPPR_PAW3395_MOTION_REGISTERS) && !aid)
 			  ? paw_read_registers(dev, buf)
 			  : paw_burst(dev, buf, len);
 
-	data->last_burst_us = paw_now_us();
 	if (err != 0) {
 		data->stats.errors++;
 		return err;
