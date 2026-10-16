@@ -1,0 +1,399 @@
+/*
+ * Sensor subsystem suite (sensor-settings plan §4, §4b, §6): a fake adapter
+ * registered with REMAPPR_SENSOR_DEFINE, driven through the real SENSOR verbs
+ * of a control core and the subsystem's own calls. Covers settling (not ready,
+ * then the hardware's values with the board defaults over them), a live value
+ * until the next COMMIT, TBL_SENSOR validation and apply (a setting left out
+ * goes back to its default), a gated option across a calibration and its
+ * reset, the personality's own settings, metrics and lookup.
+ *
+ * The cases run in name order (test_1_ .. test_9_) over one settled sensor.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+// pattern-check: skip ztest cases plus a fake sensor adapter, no abstraction
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/ztest.h>
+
+#include <remappr/config_blob.h>
+#include <remappr/config_store.h>
+#include <remappr/control.h>
+#include <remappr/sensor_registry.h>
+
+#include "blob_builder.h"
+
+/* ---- the fake adapter ------------------------------------------------------- */
+
+static struct {
+	bool ready;
+	bool result;
+	int32_t v[0x30];
+	int sets;
+	uint8_t state;
+} fd;
+
+static bool f_ready(const struct device *dev)
+{
+	ARG_UNUSED(dev);
+	return fd.ready;
+}
+
+static int f_get(const struct device *dev, uint8_t id, int32_t *value)
+{
+	ARG_UNUSED(dev);
+	*value = fd.v[id];
+	return 0;
+}
+
+static int f_set(const struct device *dev, uint8_t id, int32_t value, int32_t *applied)
+{
+	ARG_UNUSED(dev);
+	fd.v[id] = value;
+	fd.sets++;
+	*applied = value;
+	return 0;
+}
+
+static int f_status(const struct device *dev, uint8_t proc, struct remappr_sensor_status *st)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(proc);
+	*st = (struct remappr_sensor_status){
+		.state = fd.state,
+		.phase = (fd.state == REMAPPR_SENSOR_STATE_RUNNING) ? 1U : 0U,
+	};
+	return 0;
+}
+
+/* One phase: BEGIN runs it, NEXT finishes it with a result, RESET forgets it. */
+static int f_run(const struct device *dev, uint8_t proc, uint8_t step,
+		 struct remappr_sensor_status *st)
+{
+	if (step == REMAPPR_SENSOR_STEP_BEGIN) {
+		fd.state = REMAPPR_SENSOR_STATE_RUNNING;
+	} else if (step == REMAPPR_SENSOR_STEP_NEXT && fd.state == REMAPPR_SENSOR_STATE_RUNNING) {
+		fd.state = REMAPPR_SENSOR_STATE_DONE;
+		fd.result = true;
+	} else if (step == REMAPPR_SENSOR_STEP_RESET) {
+		fd.state = REMAPPR_SENSOR_STATE_IDLE;
+		fd.result = false;
+	} else {
+		return -EINVAL;
+	}
+	return f_status(dev, proc, st);
+}
+
+static int f_metrics(const struct device *dev, int32_t *values)
+{
+	ARG_UNUSED(dev);
+	values[0] = 99;
+	return 0;
+}
+
+static bool f_has_result(const struct device *dev, uint8_t proc)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(proc);
+	return fd.result;
+}
+
+static const struct remappr_sensor_api fake_api = {
+	.ready = f_ready,
+	.get = f_get,
+	.set = f_set,
+	.run = f_run,
+	.status = f_status,
+	.metrics = f_metrics,
+	.has_result = f_has_result,
+};
+
+static const struct remappr_sensor_setting fake_settings[] = {
+	{.id = REMAPPR_SENSOR_LIFT_CUTOFF, .type = REMAPPR_SENSOR_TYPE_ENUM,
+	 .flags = REMAPPR_SENSOR_FLAG_NEEDS_PROCEDURE, .option_count = 3,
+	 .options = {REMAPPR_SENSOR_LIFT_1MM, REMAPPR_SENSOR_LIFT_2MM,
+		     REMAPPR_SENSOR_LIFT_CALIBRATED},
+	 .gated_mask = 1U << 2, .procedure = REMAPPR_SENSOR_PROC_LIFT_CALIBRATION,
+	 .name = "Lift"},
+	{.id = REMAPPR_SENSOR_ANGLE_SNAP, .type = REMAPPR_SENSOR_TYPE_BOOL, .name = "Snap"},
+	{.id = REMAPPR_SENSOR_ANGLE_TUNE, .type = REMAPPR_SENSOR_TYPE_INT, .min = -30,
+	 .max = 30, .step = 1, .name = "Tune"},
+	{.id = REMAPPR_SENSOR_RESOLUTION, .type = REMAPPR_SENSOR_TYPE_INT,
+	 .flags = REMAPPR_SENSOR_FLAG_PERSONALITY, .min = 50, .max = 26000, .step = 50,
+	 .name = "Resolution"},
+};
+static const struct remappr_sensor_procedure fake_procs[] = {
+	{.id = REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, .phases = 1,
+	 .flags = REMAPPR_SENSOR_PROC_HAS_RESULT, .name = "Lift cal"},
+};
+static const struct remappr_sensor_metric fake_metrics[] = {
+	{.id = REMAPPR_SENSOR_METRIC_SURFACE_QUALITY, .max = 182},
+};
+static const struct remappr_sensor_desc fake_desc = {
+	.name = "FAKE", .cls = REMAPPR_SENSOR_CLASS_POINTER, .model_id = 0x3395,
+	.settings = fake_settings, .setting_count = ARRAY_SIZE(fake_settings),
+	.procedures = fake_procs, .procedure_count = 1,
+	.metrics = fake_metrics, .metric_count = 1,
+};
+
+/* The board's remappr,setting-defaults: snap on, plus an id the adapter does
+ * not list (logged and skipped). */
+static const int32_t board_defaults[] = {REMAPPR_SENSOR_ANGLE_SNAP, 1, 0x7E, 5};
+
+static const struct device fake_dev = {.name = "fake"};
+
+REMAPPR_SENSOR_DEFINE(fake_sensor_0, .desc = &fake_desc, .dev = &fake_dev,
+		      .api = &fake_api, .defaults = board_defaults,
+		      .default_count = ARRAY_SIZE(board_defaults));
+
+/* ---- a control core to drive the verbs -------------------------------------- */
+
+#define SLOT_SZ 1024
+static uint8_t ram[REMAPPR_CONFIG_SLOTS][SLOT_SZ];
+static uint8_t scratch[SLOT_SZ];
+static struct remappr_config_store store;
+static struct remappr_control ctrl;
+
+static int r_read(void *c, uint8_t s, uint32_t o, void *d, size_t n)
+{ ARG_UNUSED(c); memcpy(d, &ram[s][o], n); return 0; }
+static int r_erase(void *c, uint8_t s)
+{ ARG_UNUSED(c); memset(ram[s], 0xFF, SLOT_SZ); return 0; }
+static int r_write(void *c, uint8_t s, uint32_t o, const void *d, size_t n)
+{ ARG_UNUSED(c); memcpy(&ram[s][o], d, n); return 0; }
+
+static const struct remappr_flash_backend be = {
+	.slot_size = SLOT_SZ, .read = r_read, .erase = r_erase, .write = r_write,
+};
+
+#define URESP_INNER (1U + 8U)
+#define URESP_DATA  (URESP_INNER + REMAPPR_CONTROL_RESP_HDR_LEN)
+#define uni_status(resp) ((resp)[URESP_INNER + 2])
+#define uni_data(resp)   (&(resp)[URESP_DATA])
+
+static size_t req(uint8_t cmd, const uint8_t *arg, uint16_t arg_len, uint8_t *resp,
+		  size_t cap)
+{
+	uint8_t buf[64] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION,
+			   REMAPPR_NS_SENSOR, 0, 0x10, 0, 0, 0, 0, cmd, 0x42,
+			   (uint8_t)arg_len, 0};
+
+	memcpy(&buf[13], arg, arg_len);
+	return remappr_control_dispatch_universal(&ctrl, buf, 13U + arg_len, resp, cap);
+}
+
+static int32_t rd32(const uint8_t *p)
+{
+	return (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+			 ((uint32_t)p[3] << 24));
+}
+
+/* GET_SETTING at @p pos: status, and value / default from the reply. */
+static uint8_t get_setting(uint8_t pos, int32_t *value, int32_t *dflt)
+{
+	const uint8_t arg[] = {0, pos};
+	uint8_t resp[64];
+
+	req(REMAPPR_SENSOR_GET_SETTING, arg, sizeof(arg), resp, sizeof(resp));
+	*value = rd32(&uni_data(resp)[5]);
+	*dflt = rd32(&uni_data(resp)[9]);
+	return uni_status(resp);
+}
+
+static uint8_t set_setting(uint8_t id, int32_t value)
+{
+	const uint8_t arg[] = {0, id, (uint8_t)value, (uint8_t)(value >> 8),
+			       (uint8_t)(value >> 16), (uint8_t)(value >> 24)};
+	uint8_t resp[64];
+
+	req(REMAPPR_SENSOR_SET_SETTING, arg, sizeof(arg), resp, sizeof(resp));
+	return uni_status(resp);
+}
+
+static uint8_t run(uint8_t step)
+{
+	const uint8_t arg[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, step};
+	uint8_t resp[64];
+
+	req(REMAPPR_SENSOR_RUN_PROCEDURE, arg, sizeof(arg), resp, sizeof(resp));
+	return uni_status(resp);
+}
+
+/* A blob whose TBL_SENSOR holds @p e. */
+static void sensor_blob(struct bb *b, const struct remappr_sensor_entry *e, uint8_t n)
+{
+	bb_init(b);
+	bb_table_begin(b, REMAPPR_TBL_SENSOR, 1);
+	bb_put8(b, n);
+	bb_put8(b, 0);
+	for (uint8_t i = 0; i < n; i++) {
+		bb_put8(b, e[i].sensor);
+		bb_put8(b, e[i].id);
+		bb_put16(b, 0);
+		bb_put32(b, (uint32_t)e[i].value);
+	}
+	bb_table_end(b);
+	bb_finalize(b, 2, 1, 1);
+}
+
+static void *suite_setup(void)
+{
+	const struct remappr_device_info info = {.schema_version = 2, .hw_rev = 1};
+
+	memset(&fd, 0, sizeof(fd));
+	fd.v[REMAPPR_SENSOR_LIFT_CUTOFF] = REMAPPR_SENSOR_LIFT_1MM;
+	fd.v[REMAPPR_SENSOR_RESOLUTION] = 800;
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	remappr_control_init(&ctrl, &info, &store, NULL, NULL);
+	remappr_sensor_control_wire(&ctrl);
+	zassert_ok(remappr_sensor_start());
+	return NULL;
+}
+
+ZTEST_SUITE(sensor_svc, NULL, suite_setup, NULL, NULL, NULL);
+
+/* ---- cases --------------------------------------------------------------------- */
+
+ZTEST(sensor_svc, test_1_not_ready_answers_state)
+{
+	int32_t v;
+	int32_t d;
+
+	zassert_equal(get_setting(1, &v, &d), REMAPPR_CTRL_ERR_STATE);
+	zassert_equal(set_setting(REMAPPR_SENSOR_ANGLE_TUNE, 3), REMAPPR_CTRL_ERR_STATE);
+}
+
+ZTEST(sensor_svc, test_2_settles_with_the_board_defaults)
+{
+	int32_t v;
+	int32_t d;
+
+	fd.ready = true;
+	zassert_equal(get_setting(1, &v, &d), REMAPPR_CTRL_OK);
+	zassert_equal(v, 1, "board default applied");
+	zassert_equal(d, 1, "and is the default");
+	zassert_equal(get_setting(0, &v, &d), REMAPPR_CTRL_OK);
+	zassert_equal(d, REMAPPR_SENSOR_LIFT_1MM, "the hardware's value");
+	zassert_equal(get_setting(2, &v, &d), REMAPPR_CTRL_OK);
+	zassert_equal(v, 0);
+	zassert_equal(d, 0);
+}
+
+ZTEST(sensor_svc, test_3_live_value_until_commit)
+{
+	zassert_equal(set_setting(REMAPPR_SENSOR_ANGLE_TUNE, 7), REMAPPR_CTRL_OK);
+	zassert_equal(fd.v[REMAPPR_SENSOR_ANGLE_TUNE], 7);
+	zassert_equal(set_setting(REMAPPR_SENSOR_ANGLE_TUNE, 31), REMAPPR_CTRL_ERR_ARG);
+	/* A commit with no TBL_SENSOR: every setting back to its default. */
+	zassert_equal(remappr_sensor_config_apply(NULL, 0), REMAPPR_CONFIG_OK);
+	zassert_equal(fd.v[REMAPPR_SENSOR_ANGLE_TUNE], 0);
+	zassert_equal(fd.v[REMAPPR_SENSOR_ANGLE_SNAP], 1, "board default stays");
+}
+
+ZTEST(sensor_svc, test_4_config_check)
+{
+	const struct remappr_sensor_entry ok[] = {{0, REMAPPR_SENSOR_ANGLE_TUNE, -4}};
+	const struct remappr_sensor_entry no_sensor[] = {{1, REMAPPR_SENSOR_ANGLE_TUNE, -4}};
+	const struct remappr_sensor_entry personality[] = {{0, REMAPPR_SENSOR_RESOLUTION, 800}};
+	struct bb b;
+
+	sensor_blob(&b, ok, 1);
+	zassert_equal(remappr_sensor_config_check(b.buf, b.len), REMAPPR_CONFIG_OK);
+	sensor_blob(&b, no_sensor, 1);
+	zassert_equal(remappr_sensor_config_check(b.buf, b.len), REMAPPR_CONFIG_ERR_REFERENCE);
+	sensor_blob(&b, personality, 1);
+	zassert_equal(remappr_sensor_config_check(b.buf, b.len), REMAPPR_CONFIG_ERR_BOUNDS);
+}
+
+ZTEST(sensor_svc, test_5_config_apply_and_left_out_back_to_default)
+{
+	const struct remappr_sensor_entry both[] = {
+		{0, REMAPPR_SENSOR_ANGLE_TUNE, -4},
+		{0, REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_2MM},
+	};
+	struct bb b;
+
+	sensor_blob(&b, both, 2);
+	zassert_equal(remappr_sensor_config_apply(b.buf, b.len), REMAPPR_CONFIG_OK);
+	zassert_equal(fd.v[REMAPPR_SENSOR_ANGLE_TUNE], -4);
+	zassert_equal(fd.v[REMAPPR_SENSOR_LIFT_CUTOFF], REMAPPR_SENSOR_LIFT_2MM);
+
+	sensor_blob(&b, &both[1], 1);
+	zassert_equal(remappr_sensor_config_apply(b.buf, b.len), REMAPPR_CONFIG_OK);
+	zassert_equal(fd.v[REMAPPR_SENSOR_ANGLE_TUNE], 0, "left out: default");
+	zassert_equal(fd.v[REMAPPR_SENSOR_LIFT_CUTOFF], REMAPPR_SENSOR_LIFT_2MM);
+}
+
+ZTEST(sensor_svc, test_6_gated_option_follows_the_procedure)
+{
+	const struct remappr_sensor_entry cal[] = {
+		{0, REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_CALIBRATED},
+	};
+	struct bb b;
+
+	zassert_equal(set_setting(REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_CALIBRATED),
+		      REMAPPR_CTRL_ERR_STATE, "no calibration yet");
+	sensor_blob(&b, cal, 1);
+	zassert_equal(remappr_sensor_config_check(b.buf, b.len), REMAPPR_CONFIG_OK,
+		      "a config stays portable between units");
+	zassert_equal(remappr_sensor_config_apply(b.buf, b.len), REMAPPR_CONFIG_OK);
+	zassert_equal(fd.v[REMAPPR_SENSOR_LIFT_CUTOFF], REMAPPR_SENSOR_LIFT_1MM,
+		      "falls back to the default");
+
+	zassert_equal(run(REMAPPR_SENSOR_STEP_BEGIN), REMAPPR_CTRL_OK);
+	zassert_equal(run(REMAPPR_SENSOR_STEP_NEXT), REMAPPR_CTRL_OK);
+	zassert_equal(set_setting(REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_CALIBRATED),
+		      REMAPPR_CTRL_OK, "calibrated now");
+	zassert_equal(fd.v[REMAPPR_SENSOR_LIFT_CUTOFF], REMAPPR_SENSOR_LIFT_CALIBRATED);
+
+	zassert_equal(run(REMAPPR_SENSOR_STEP_RESET), REMAPPR_CTRL_OK);
+	zassert_equal(fd.v[REMAPPR_SENSOR_LIFT_CUTOFF], REMAPPR_SENSOR_LIFT_1MM,
+		      "a forgotten result drops the gated option");
+	zassert_equal(run(REMAPPR_SENSOR_STEP_NEXT), REMAPPR_CTRL_ERR_ARG, "step out of order");
+}
+
+ZTEST(sensor_svc, test_7_personality_setting)
+{
+	int32_t applied = 0;
+	int32_t v;
+	int32_t d;
+
+	zassert_ok(remappr_sensor_set(0, REMAPPR_SENSOR_RESOLUTION, 1234, &applied));
+	zassert_equal(applied, 1250, "snapped to the 50 step");
+	zassert_equal(fd.v[REMAPPR_SENSOR_RESOLUTION], 1250);
+	zassert_equal(set_setting(REMAPPR_SENSOR_RESOLUTION, 1600), REMAPPR_CTRL_ERR_STATE,
+		      "the personality owns it");
+	zassert_equal(get_setting(3, &v, &d), REMAPPR_CTRL_OK);
+	zassert_equal(v, 1250);
+	zassert_equal(d, 1250, "no default of its own");
+	zassert_equal(remappr_sensor_set(0, 0x7E, 1, &applied), -ENOENT);
+	zassert_equal(remappr_sensor_set(1, REMAPPR_SENSOR_RESOLUTION, 800, &applied), -ENOENT);
+}
+
+ZTEST(sensor_svc, test_8_list_and_metrics)
+{
+	const uint8_t sensor0[] = {0};
+	uint8_t resp[64];
+
+	req(REMAPPR_SENSOR_GET_SENSORS, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(uni_data(resp)[1], 1, "one sensor");
+	zassert_equal(uni_data(resp)[4], REMAPPR_SENSOR_CLASS_POINTER);
+
+	req(REMAPPR_SENSOR_GET_METRICS, sensor0, 1, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd32(&uni_data(resp)[3]), 99);
+}
+
+ZTEST(sensor_svc, test_9_find)
+{
+	zassert_equal(remappr_sensor_count(), 1);
+	zassert_equal(remappr_sensor_find(REMAPPR_SENSOR_CLASS_POINTER, REMAPPR_SENSOR_RESOLUTION),
+		      0);
+	zassert_equal(remappr_sensor_find(REMAPPR_SENSOR_CLASS_IMU, REMAPPR_SENSOR_RESOLUTION),
+		      -ENOENT);
+	zassert_equal(remappr_sensor_find(REMAPPR_SENSOR_CLASS_POINTER, REMAPPR_SENSOR_STAY_AWAKE),
+		      -ENOENT);
+}

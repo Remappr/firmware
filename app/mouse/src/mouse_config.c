@@ -14,9 +14,11 @@
  * config's or a live SET_DPI) until the base changes. Nothing a button chooses
  * is persisted.
  *
- * The sensor's own resolution and the DPI range come from the board's
- * `remappr,mouse` node; without one the mouse does not scale and refuses
- * SET_DPI. Without CONFIG_REMAPPR_DEVICE_CONFIG the mouse runs on defaults.
+ * A sensor that takes the DPI in hardware (mouse_sensor.c, the generic sensor
+ * registry) gives the DPI range; otherwise the sensor's own resolution and the
+ * range come from the board's `remappr,mouse` node, and without one the mouse
+ * does not scale and refuses SET_DPI. Without CONFIG_REMAPPR_DEVICE_CONFIG the
+ * mouse runs on defaults.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -165,11 +167,23 @@ void mouse_config_device_action(uint8_t action, uint16_t value, bool pressed)
 static struct remappr_mouse_accel_point curve[ACCEL_POINTS_MAX];
 static uint32_t cfg_version; /* the active config's, 0 = none */
 
+/* The DPI range: the sensor's own when it takes the DPI in hardware, else the
+ * board's remappr,mouse node (software scaling; 0..0 = none). */
+static struct mouse_dpi_range dpi_range(void)
+{
+	struct mouse_dpi_range r = {.min = CPI_MIN, .max = CPI_MAX, .step = CPI_STEP};
+
+	(void)mouse_sensor_dpi_range(&r);
+	return r;
+}
+
 /* The DPI a config or SET_DPI may select: 0 (the sensor's own), or inside the
- * board's range. */
+ * range. */
 static bool cpi_ok(uint16_t cpi)
 {
-	return cpi == 0U || (NATIVE_CPI != 0 && cpi >= CPI_MIN && cpi <= CPI_MAX);
+	const struct mouse_dpi_range r = dpi_range();
+
+	return cpi == 0U || (r.max != 0U && cpi >= r.min && cpi <= r.max);
 }
 
 #if defined(CONFIG_SETTINGS)
@@ -356,10 +370,12 @@ static int apply(const uint8_t *blob, size_t len)
 
 static int get_motion_config(void *user, struct remappr_control_motion_config *out)
 {
+	const struct mouse_dpi_range r = dpi_range();
+
 	ARG_UNUSED(user);
-	out->dpi_min = CPI_MIN;
-	out->dpi_max = CPI_MAX;
-	out->dpi_step = CPI_STEP;
+	out->dpi_min = r.min;
+	out->dpi_max = r.max;
+	out->dpi_step = r.step;
 	out->dpi = (motion.cpi != 0U) ? motion.cpi : NATIVE_CPI;
 	out->accel_profile = (live.set & LIVE_ACCEL) ? live.accel_profile
 						     : REMAPPR_MOUSE_ACCEL_CURVE;

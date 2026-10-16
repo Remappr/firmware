@@ -14,6 +14,9 @@
 #include <string.h>
 
 #include "control_joystick.h"
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+#include "control_sensor.h"
+#endif
 
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 #include <remappr/control_auth.h>
@@ -563,6 +566,11 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	if (c->joystick_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_JOYSTICK;
 	}
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+	if (c->sensor_ops != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_SENSOR;
+	}
+#endif
 	if (c->unpair != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_PAIRING;
 	}
@@ -1097,6 +1105,9 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	case REMAPPR_NS_INPUT:    return c->input_ops != NULL;
 #endif
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+	case REMAPPR_NS_SENSOR:   return c->sensor_ops != NULL;
+#endif
 	default:                  return false;
 	}
 }
@@ -1123,6 +1134,9 @@ static const uint8_t uni_namespaces[] = {
 	REMAPPR_NS_JOYSTICK, REMAPPR_NS_LIGHTING, REMAPPR_NS_PROFILES,
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	REMAPPR_NS_INPUT,
+#endif
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+	REMAPPR_NS_SENSOR,
 #endif
 };
 
@@ -1218,6 +1232,47 @@ static void man_joystick_verbs(const struct remappr_control_joystick_ops *ops,
 		(*count)++;
 	}
 }
+
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+/* The SENSOR verb records (sensor-settings plan §3): the reads that need only
+ * the descriptors always, the rest per wired op; counted into *count,
+ * *count = UINT16_MAX on overflow. */
+static void man_sensor_verbs(const struct remappr_control_sensor_ops *ops,
+			     uint8_t *buf, size_t cap, size_t *off, uint16_t *count)
+{
+	const struct {
+		bool wired;
+		uint8_t verb;
+		uint8_t flags;
+		uint16_t min_arg;
+	} recs[] = {
+		{true, REMAPPR_SENSOR_GET_SENSORS, 0, 0},
+		{ops->get != NULL, REMAPPR_SENSOR_GET_SETTING, 0,
+		 REMAPPR_CONTROL_SENSOR_GET_ARGLEN},
+		{ops->set != NULL, REMAPPR_SENSOR_SET_SETTING,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, REMAPPR_CONTROL_SENSOR_SET_ARGLEN},
+		{true, REMAPPR_SENSOR_GET_PROCEDURE, 0, REMAPPR_CONTROL_SENSOR_GET_ARGLEN},
+		{ops->run != NULL, REMAPPR_SENSOR_RUN_PROCEDURE,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, REMAPPR_CONTROL_SENSOR_RUN_ARGLEN},
+		{ops->status != NULL, REMAPPR_SENSOR_GET_PROCEDURE_STATUS, 0,
+		 REMAPPR_CONTROL_SENSOR_GET_ARGLEN},
+		{ops->metrics != NULL, REMAPPR_SENSOR_GET_METRICS, 0,
+		 REMAPPR_CONTROL_SENSOR_METRIC_ARGLEN},
+	};
+
+	for (size_t i = 0; i < sizeof(recs) / sizeof(recs[0]); i++) {
+		if (!recs[i].wired) {
+			continue;
+		}
+		if (!man_verb(buf, cap, off, recs[i].verb, recs[i].flags,
+			      recs[i].min_arg)) {
+			*count = UINT16_MAX;
+			return;
+		}
+		(*count)++;
+	}
+}
+#endif
 
 /* Emit the verb records for a served namespace (§7.3) into buf, counting them in
  * *count. False on overflow. */
@@ -1363,6 +1418,15 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_INPUT_GET_INPUT_LAYOUT, 0, 0);
 		break;
 #endif
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+	case REMAPPR_NS_SENSOR:
+		/* Sensor-settings plan §3: each verb follows its own wired op. */
+		man_sensor_verbs(c->sensor_ops, buf, cap, off, &vc);
+		if (vc == UINT16_MAX) {
+			return false;
+		}
+		break;
+#endif
 	default:
 		break;
 	}
@@ -1390,8 +1454,11 @@ static bool man_ns_tlv(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 	size_t val_off = *off;
 
 	buf[(*off)++] = ns;
-	/* ns_version: JOYSTICK is provisional (0) until its layouts freeze. */
-	buf[(*off)++] = (ns == REMAPPR_NS_JOYSTICK) ? REMAPPR_JOYSTICK_NS_VERSION : 1U;
+	/* ns_version: JOYSTICK and SENSOR are provisional (0) until their layouts
+	 * freeze. */
+	buf[(*off)++] = (ns == REMAPPR_NS_JOYSTICK) ? REMAPPR_JOYSTICK_NS_VERSION
+		      : (ns == REMAPPR_NS_SENSOR) ? REMAPPR_SENSOR_NS_VERSION
+						 : 1U;
 	size_t vc_off = *off;
 
 	*off += 2; /* verb_count, backpatched */
@@ -2155,6 +2222,12 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 		return remappr_control_joystick_dispatch(c, body, body_len, iresp,
 							 icap, false);
 	}
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+	if (ns == REMAPPR_NS_SENSOR) {
+		return remappr_control_sensor_dispatch(c, body, body_len, iresp, icap,
+						       false);
+	}
+#endif
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	if (ns == REMAPPR_NS_INPUT) {
 		/* Plaintext: fragmentable, like GET_KEY_LAYOUT. */
@@ -2229,6 +2302,12 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 		return remappr_control_joystick_dispatch(c, body, body_len, iresp,
 							 icap, true);
 	}
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+	if (ns == REMAPPR_NS_SENSOR) {
+		return remappr_control_sensor_dispatch(c, body, body_len, iresp, icap,
+						       true);
+	}
+#endif
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	if (ns == REMAPPR_NS_INPUT) {
 		/* Sealed: one on-air frame per page. */

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Generic sensor settings (docs/sensor-settings-plan.md §4b), included by the
+  binding of every sensor that has a Remappr sensor adapter. The ids and option
+  codes are the registry in <dt-bindings/remappr/sensor.h>; the board compiler
+  writes them from the JSON config's node.sensor.defaults.
+
+  At power-up the sensor subsystem reads each setting the adapter lists as its
+  default, then applies these pairs over it; GET_SETTING reports the result as
+  the setting's default (what the app's Reset goes back to). A pair the adapter
+  does not list, or a value outside its range, is logged and skipped.
+
+  Example:
+
+    #include <dt-bindings/remappr/sensor.h>
+
+    remappr,setting-defaults = <
+        REMAPPR_SENSOR_LIFT_CUTOFF REMAPPR_SENSOR_LIFT_2MM
+        REMAPPR_SENSOR_ANGLE_SNAP  0
+        REMAPPR_SENSOR_STAY_AWAKE  1
+    >;
+
+properties:
+  remappr,setting-defaults:
+    type: array
+    description: |
+      Pairs of <setting id, value>: the product's default for each setting.

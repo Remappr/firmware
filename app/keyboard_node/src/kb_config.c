@@ -66,6 +66,9 @@ void kb_apply_matrix_poll(const struct remappr_keymap *km)
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#if defined(CONFIG_REMAPPR_SENSOR)
+#include <remappr/sensor_registry.h> /* TBL_SENSOR: sensor-settings plan §4 */
+#endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* TBL_RADIO -> remappr_radio_apply_settings */
 #endif
@@ -563,6 +566,27 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
+#if defined(CONFIG_REMAPPR_SENSOR)
+/* Store gate: a config whose TBL_SENSOR does not fit the sensors present is
+ * refused at VALIDATE and never becomes active (sensor-settings plan §0). */
+static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
+{
+	ARG_UNUSED(user);
+	return remappr_sensor_config_check(blob, len);
+}
+#define KB_STORE_ACCEPT kb_store_accept
+#else
+#define KB_STORE_ACCEPT NULL
+#endif
+
+/* The config store over the flash slots, gated by what the image validates. */
+static int kb_store_init(void)
+{
+	return remappr_config_store_init_ex(&cfg_store, remappr_config_store_flash_backend(),
+					    cfg_scratch, sizeof(cfg_scratch),
+					    KB_STORE_ACCEPT, NULL);
+}
+
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
  * to use the built-in fallback. */
 const struct remappr_keymap *load_stored_config(void)
@@ -574,10 +598,10 @@ const struct remappr_keymap *load_stored_config(void)
 	 * core needs the backend wired so a host can re-flash (the whole point of
 	 * recovery). An absent/invalid slot (ERR_NO_ACTIVE) still leaves the store
 	 * usable for staging. */
-	if (remappr_config_store_init(&cfg_store,
-				      remappr_config_store_flash_backend(),
-				      cfg_scratch, sizeof(cfg_scratch)) !=
-	    REMAPPR_STORE_OK) {
+#if defined(CONFIG_REMAPPR_SENSOR)
+	(void)remappr_sensor_start(); /* defaults before any config applies */
+#endif
+	if (kb_store_init() != REMAPPR_STORE_OK) {
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 		/* In recovery a missing slot is expected and irrelevant — the engine
 		 * runs the safe blob below — so don't bail; keep the wired store for
@@ -622,6 +646,9 @@ const struct remappr_keymap *load_stored_config(void)
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	kb_apply_radio(buf, len); /* kept until remappr_radio_init() picks it up */
 #endif
+#if defined(CONFIG_REMAPPR_SENSOR)
+	(void)remappr_sensor_config_apply(buf, len); /* checked by the store gate */
+#endif
 	/* NOTE: the autocorrect dictionary is deliberately NOT bound here — it is
 	 * engine state, and remappr_engine_init() (which runs after this returns)
 	 * would zero it. kb_bind_active_autocorrect() does it once the engine
@@ -650,8 +677,7 @@ const struct remappr_keymap *load_stored_config(void)
  * path borrowed the buffer and then gave up (re-scans the slots; erases nothing). */
 static void seed_restore_scratch(void)
 {
-	(void)remappr_config_store_init(&cfg_store, remappr_config_store_flash_backend(),
-					cfg_scratch, sizeof(cfg_scratch));
+	(void)kb_store_init();
 }
 
 void kb_seed_builtin_config(const struct remappr_keymap *km)

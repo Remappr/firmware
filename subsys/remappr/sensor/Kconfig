@@ -1,0 +1,49 @@
+# Remappr sensor subsystem: the registry of sensor adapters, settling, the
+# config's TBL_SENSOR, the SENSOR control verbs (docs/sensor-settings-plan.md).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_SENSOR_ADAPTERS
+	bool
+	help
+	  Selected by every sensor driver that has a Remappr sensor adapter, so
+	  the subsystem comes into an image with the sensor and no list of parts
+	  is kept anywhere.
+
+config REMAPPR_SENSOR
+	bool "Remappr sensor subsystem (registry, settings, SENSOR verbs)"
+	default y if REMAPPR_SENSOR_ADAPTERS
+	depends on REMAPPR && REMAPPR_CONTROL && REMAPPR_CONFIG_BLOB
+	select REMAPPR_SENSOR_SETTINGS
+	help
+	  The generic home of every sensor's settings: adapters register with
+	  REMAPPR_SENSOR_DEFINE (<remappr/sensor_registry.h>); the subsystem
+	  settles each sensor once it is up (its values as defaults, the
+	  board's remappr,setting-defaults over them), validates and applies a
+	  config's TBL_SENSOR, serves the SENSOR namespace, keeps procedure
+	  results per unit and lets the personality drive the settings it owns.
+	  On by default wherever a sensor with an adapter and the control plane
+	  are; tests turn it on directly.
+
+if REMAPPR_SENSOR
+
+config REMAPPR_SENSOR_MAX
+	int "Most sensors a device has"
+	default 2
+	range 1 8
+
+config REMAPPR_SENSOR_SETTINGS_MAX
+	int "Most settings one sensor lists"
+	default 24
+	range 1 32
+
+config REMAPPR_SENSOR_ENTRIES_MAX
+	int "Most TBL_SENSOR entries a config may hold"
+	default 48
+	range 1 255
+
+config REMAPPR_SENSOR_RESULT_MAX
+	int "Largest stored procedure result (bytes)"
+	default 16
+	range 1 64
+
+endif # REMAPPR_SENSOR

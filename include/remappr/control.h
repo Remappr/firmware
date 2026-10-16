@@ -222,6 +222,7 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_VERB_CAP_CLUSTER_DIAG = 1u << 12, /* GET_CLUSTER_DIAG source wired */
 	REMAPPR_CTRL_VERB_CAP_UNICODE  = 1u << 14, /* unicode input-method ops wired  */
 	REMAPPR_CTRL_VERB_CAP_JOYSTICK = 1u << 15, /* JOYSTICK-namespace ops wired    */
+	REMAPPR_CTRL_VERB_CAP_SENSOR   = 1u << 16, /* SENSOR-namespace ops wired      */
 	/* SUBSCRIBE_EVENTS/UNSUBSCRIBE (§7.5) are discovered via the manifest, not a
 	 * capability bit — 1u << 13 is reserved for a future per-event-class cap. */
 };
@@ -434,7 +435,10 @@ enum remappr_control_namespace {
 	/* Personality-neutral input verbs: the input layout of any device
 	 * (docs/input-layout-joystick-plan.md §2). */
 	REMAPPR_NS_INPUT    = 0x09,
-	/* 0x0A-0x7F reserved (append-only); 0x80-0xFF never valid */
+	/* Personality-neutral sensor settings, procedures and readings of any
+	 * sensor class (docs/sensor-settings-plan.md §3). */
+	REMAPPR_NS_SENSOR   = 0x0A,
+	/* 0x0B-0x7F reserved (append-only); 0x80-0xFF never valid */
 };
 
 /* Universal Control Header (§4.2): 8 bytes, little-endian. The member is named
@@ -813,6 +817,78 @@ struct remappr_control_joystick_ops {
 	int (*cal_suggest)(void *user, struct remappr_control_joy_suggest *out);
 };
 
+// pattern-check: skip Strategy extended — sensor_ops mirrors the joystick_ops wired-handler idiom above; consts + one struct
+/* ---- SENSOR namespace (0x0A, sensor-settings plan §3) ------------------------
+ * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
+ * REMAPPR_NS_SENSOR. PROVISIONAL: the manifest lists the namespace with
+ * ns_version 0 until the layouts freeze. Wired via
+ * remappr_control_set_sensor_ops() (subsys/remappr/sensor does it); every verb
+ * names the sensor by index. Reply bodies are built by lib/sensors/settings
+ * (<remappr/sensor.h>, remappr_sensor_enc_*). Built only with
+ * CONFIG_REMAPPR_SENSOR_SETTINGS. */
+enum remappr_sensor_verb {
+	/** arg: u8 first (absent = 0). data: remappr_sensor_enc_sensors(); the host
+	 *  re-issues from first + n until it has total. Plaintext-open read. */
+	REMAPPR_SENSOR_GET_SENSORS          = 0x01,
+	/** arg: u8 sensor | u8 position. data: remappr_sensor_enc_setting().
+	 *  Plaintext-open read. */
+	REMAPPR_SENSOR_GET_SETTING          = 0x02,
+	/** arg: u8 sensor | u8 id | i32 value. data: i32 applied. Sealed,
+	 *  mutating; live until the next COMMIT, not stored. */
+	REMAPPR_SENSOR_SET_SETTING          = 0x03,
+	/** arg: u8 sensor | u8 position. data: remappr_sensor_enc_procedure().
+	 *  Plaintext-open read. */
+	REMAPPR_SENSOR_GET_PROCEDURE        = 0x04,
+	/** arg: u8 sensor | u8 id | u8 step (enum remappr_sensor_step). data: the
+	 *  status. Sealed, mutating. */
+	REMAPPR_SENSOR_RUN_PROCEDURE        = 0x05,
+	/** arg: u8 sensor | u8 id. data: remappr_sensor_enc_status(). Plaintext-
+	 *  open read. */
+	REMAPPR_SENSOR_GET_PROCEDURE_STATUS = 0x06,
+	/** arg: u8 sensor. data: remappr_sensor_enc_metrics(). Plaintext-open
+	 *  read. */
+	REMAPPR_SENSOR_GET_METRICS          = 0x07,
+	/* 0x08..0x7F reserved. */
+};
+
+/** The SENSOR namespace's manifest ns_version while provisional. */
+#define REMAPPR_SENSOR_NS_VERSION 0U
+
+/** Most sensors a device reports. */
+#define REMAPPR_CONTROL_SENSORS_MAX 8U
+/** Most metrics a sensor reports (GET_METRICS fits the 48-byte unsealed chunk). */
+#define REMAPPR_CONTROL_SENSOR_METRICS_MAX 5U
+
+/** SENSOR argument lengths. */
+#define REMAPPR_CONTROL_SENSOR_GET_ARGLEN    2U /* sensor | position or id */
+#define REMAPPR_CONTROL_SENSOR_SET_ARGLEN    6U /* sensor | id | i32 value */
+#define REMAPPR_CONTROL_SENSOR_RUN_ARGLEN    3U /* sensor | id | step      */
+#define REMAPPR_CONTROL_SENSOR_METRIC_ARGLEN 1U /* sensor                  */
+
+struct remappr_sensor_desc;
+struct remappr_sensor_status;
+
+/**
+ * SENSOR-namespace ops (§3). @ref count and @ref desc are required; any other
+ * member may be NULL — that verb then reports ERR_CMD and is absent from the
+ * manifest. Each returns 0, -EINVAL / -ENOENT for an unknown sensor, setting,
+ * procedure or a value out of range (ERR_ARG), or another negative value when
+ * the request does not fit the sensor's state: not ready, a gated option
+ * before its procedure, a step out of order (ERR_STATE). All run on the
+ * dispatch thread.
+ */
+struct remappr_control_sensor_ops {
+	uint8_t (*count)(void *user);
+	const struct remappr_sensor_desc *(*desc)(void *user, uint8_t sensor);
+	int (*get)(void *user, uint8_t sensor, uint8_t id, int32_t *value, int32_t *dflt);
+	int (*set)(void *user, uint8_t sensor, uint8_t id, int32_t value, int32_t *applied);
+	int (*run)(void *user, uint8_t sensor, uint8_t proc, uint8_t step,
+		   struct remappr_sensor_status *st);
+	int (*status)(void *user, uint8_t sensor, uint8_t proc,
+		      struct remappr_sensor_status *st);
+	int (*metrics)(void *user, uint8_t sensor, int32_t *values);
+};
+
 /* ---- INPUT namespace (0x09, input-layout plan §2) -------------------------
  * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
  * REMAPPR_NS_INPUT. Wired via remappr_control_set_input_ops(); the namespace is
@@ -964,6 +1040,14 @@ struct remappr_control {
 	 * reports ERR_CMD and the namespace is absent from the manifest. */
 	const struct remappr_input_layout_ops *input_ops;
 	void                                  *input_user;
+#endif
+
+#ifdef CONFIG_REMAPPR_SENSOR_SETTINGS
+	/* Optional SENSOR-namespace ops (sensor-settings plan §3). NULL until
+	 * wired via remappr_control_set_sensor_ops(); the SENSOR verbs then
+	 * report ERR_CMD and the namespace is absent from the manifest. */
+	const struct remappr_control_sensor_ops *sensor_ops;
+	void                                    *sensor_user;
 #endif
 
 	/* Optional COMMON report-rate ops (§7.4). NULL until wired via
@@ -1132,6 +1216,17 @@ void remappr_control_set_joystick_ops(struct remappr_control *c,
 void remappr_control_set_rate_ops(struct remappr_control *c,
 				  const struct remappr_control_rate_ops *ops,
 				  void *user);
+
+/**
+ * Wire the SENSOR-namespace ops (sensor-settings plan §3) into the control
+ * core: the wired verbs appear in the manifest (ns_version 0, provisional),
+ * SENSOR joins the personality map and the CAP_SENSOR bit is set. @p ops must
+ * outlive the control core. Pass @p ops = NULL to disable again. Built only
+ * when CONFIG_REMAPPR_SENSOR_SETTINGS is set.
+ */
+void remappr_control_set_sensor_ops(struct remappr_control *c,
+				    const struct remappr_control_sensor_ops *ops,
+				    void *user);
 
 /**
  * Wire the INPUT-namespace layout source (input-layout plan §2) into the

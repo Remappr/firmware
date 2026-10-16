@@ -1,28 +1,46 @@
-// Pattern check: Facade (Tier 1) — applied — the board's motion-sensor driver behind two calls for mouse_config and mouse_rate.
+// Pattern check: Facade (Tier 1) — extended — the mouse's three calls over its motion sensor, now through the generic sensor registry instead of one part's driver.
 /*
- * Remappr mouse — the board's motion sensor: hands the DPI in force and the
- * report period to a sensor driver that applies them in hardware. Today that
- * is the PAW3395 (pixart,paw3395); a board without one keeps software scaling.
+ * Remappr mouse — the board's motion sensor, through the generic sensor
+ * registry (docs/sensor-settings-plan.md §0, §6): the pointer sensor that
+ * lists RESOLUTION takes the DPI in hardware, and its range is the DPI range;
+ * the one that lists READ_PERIOD reads at the report pace. No part is named:
+ * a board without such a sensor keeps software scaling and the
+ * remappr,mouse node's range.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <zephyr/device.h>
-#include <zephyr/devicetree.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
 
 #include "mouse_sensor.h"
 
 LOG_MODULE_DECLARE(remappr_mouse_cfg, LOG_LEVEL_INF);
 
-#if DT_HAS_COMPAT_STATUS_OKAY(pixart_paw3395)
-#include <remappr/paw3395.h>
+#if defined(CONFIG_REMAPPR_SENSOR)
+#include <remappr/sensor_registry.h>
 
-static const struct device *const sensor = DEVICE_DT_GET_ONE(pixart_paw3395);
+/* The pointer sensor that has setting @p id, and the setting; NULL when none. */
+static const struct remappr_sensor_setting *pointer(uint8_t id, int *index)
+{
+	*index = remappr_sensor_find(REMAPPR_SENSOR_CLASS_POINTER, id);
+	if (*index < 0) {
+		return NULL;
+	}
+	return remappr_sensor_setting_find(remappr_sensor_at((uint8_t)*index)->desc, id);
+}
 
 bool mouse_sensor_set_cpi(uint32_t cpi)
 {
-	int err = remappr_paw3395_set_cpi(sensor, cpi);
+	int index;
+	int32_t applied = 0;
+
+	if (pointer(REMAPPR_SENSOR_RESOLUTION, &index) == NULL) {
+		return false;
+	}
+
+	const int err = remappr_sensor_set((uint8_t)index, REMAPPR_SENSOR_RESOLUTION,
+					   (int32_t)cpi, &applied);
 
 	if (err != 0) {
 		LOG_WRN("Sensor DPI %u not set (%d)", cpi, err);
@@ -32,10 +50,38 @@ bool mouse_sensor_set_cpi(uint32_t cpi)
 
 void mouse_sensor_set_period_us(uint32_t period_us)
 {
-	(void)remappr_paw3395_set_period_us(sensor, period_us);
+	int index;
+	int32_t applied = 0;
+
+	if (pointer(REMAPPR_SENSOR_READ_PERIOD, &index) == NULL) {
+		return;
+	}
+
+	const int err = remappr_sensor_set((uint8_t)index, REMAPPR_SENSOR_READ_PERIOD,
+					   (int32_t)period_us, &applied);
+
+	if (err != 0) {
+		LOG_WRN("Sensor read period %u us not set (%d)", period_us, err);
+	}
 }
 
-#else
+bool mouse_sensor_dpi_range(struct mouse_dpi_range *out)
+{
+	int index;
+	const struct remappr_sensor_setting *s = pointer(REMAPPR_SENSOR_RESOLUTION, &index);
+
+	if (s == NULL) {
+		return false;
+	}
+	*out = (struct mouse_dpi_range){
+		.min = (uint16_t)MIN(s->min, UINT16_MAX),
+		.max = (uint16_t)MIN(s->max, UINT16_MAX),
+		.step = (uint16_t)MIN(s->step, UINT16_MAX),
+	};
+	return true;
+}
+
+#else /* !CONFIG_REMAPPR_SENSOR */
 
 bool mouse_sensor_set_cpi(uint32_t cpi)
 {
@@ -48,4 +94,10 @@ void mouse_sensor_set_period_us(uint32_t period_us)
 	ARG_UNUSED(period_us);
 }
 
-#endif
+bool mouse_sensor_dpi_range(struct mouse_dpi_range *out)
+{
+	ARG_UNUSED(out);
+	return false;
+}
+
+#endif /* CONFIG_REMAPPR_SENSOR */

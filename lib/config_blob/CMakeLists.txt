@@ -28,3 +28,5 @@ zephyr_library_sources_ifdef(CONFIG_REMAPPR_RGB_LED rgb_decode.c)
 # TBL_JOYSTICK reads through the joystick model (axis config range checks), so
 # it builds only where that model does: the joystick image and the tests.
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_JOYSTICK decode_joystick.c)
+# TBL_SENSOR decode: only where the sensor-settings library is (sensor-settings plan §4).
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_SENSOR_SETTINGS decode_sensor.c)
