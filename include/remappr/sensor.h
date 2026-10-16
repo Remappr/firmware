@@ -126,6 +126,9 @@ enum remappr_sensor_state {
 #define REMAPPR_SENSOR_RESULT_OK      0U
 #define REMAPPR_SENSOR_RESULT_FAILED  1U /* the procedure could not complete (e.g. the surface) */
 
+/** Status flags (struct remappr_sensor_status.flags). */
+#define REMAPPR_SENSOR_STATUS_HAS_RESULT (1U << 0) /* a result is stored: gated options take */
+
 /** A procedure's progress (GET_PROCEDURE_STATUS / RUN_PROCEDURE reply). */
 struct remappr_sensor_status {
 	uint8_t state;     /* enum remappr_sensor_state */
@@ -133,6 +136,8 @@ struct remappr_sensor_status {
 	uint16_t progress; /* counted so far in this phase (0 when it does not count) */
 	uint16_t total;    /* what the phase counts to (0 when it does not count)     */
 	uint8_t result;    /* REMAPPR_SENSOR_RESULT_* once DONE or FAILED            */
+	uint8_t flags;     /* REMAPPR_SENSOR_STATUS_*; the subsystem sets them from the
+			    * adapter's has_result, the adapter leaves them 0          */
 };
 
 /** One TBL_SENSOR entry: a setting's value for one sensor. */
@@ -204,7 +209,7 @@ int remappr_sensor_enc_procedure(const struct remappr_sensor_procedure *p,
 				 uint8_t *buf, size_t cap, uint16_t *len);
 
 /** RUN_PROCEDURE / GET_PROCEDURE_STATUS: u8 ver | u8 state | u8 phase |
- *  u16 progress | u16 total | u8 result. */
+ *  u16 progress | u16 total | u8 result | u8 flags. */
 int remappr_sensor_enc_status(const struct remappr_sensor_status *st, uint8_t *buf,
 			      size_t cap, uint16_t *len);
 

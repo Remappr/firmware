@@ -1144,8 +1144,10 @@ def parse_sensor_status(data: bytes) -> dict:
     if len(data) < 8 or data[0] != 1:
         raise ControlError(f"bad procedure status ({data.hex()})")
     progress, total = struct.unpack_from("<HH", data, 3)
+    # u8 flags (bit0 HAS_RESULT) follows on newer firmware; None when absent.
+    stored = bool(data[8] & 0x01) if len(data) > 8 else None
     return {"state": data[1], "phase": data[2], "progress": progress,
-            "total": total, "result": data[7]}
+            "total": total, "result": data[7], "stored": stored}
 
 
 def _sensor_setting_id(name: str) -> int:
@@ -1231,7 +1233,8 @@ def _show_status(st: dict) -> str:
     count = f" {st['progress']}/{st['total']}" if st["total"] else ""
     phase = f" phase {st['phase']}" if st["phase"] else ""
     result = " (move over more surface, retry)" if st["state"] == 3 else ""
-    return f"{state}{phase}{count}{result}"
+    stored = {True: ", result stored", False: ", no result stored"}.get(st["stored"], "")
+    return f"{state}{phase}{count}{result}{stored}"
 
 
 def cmd_sensor_cal(ctrl: Control, sensor: int, step: str, proc: int,

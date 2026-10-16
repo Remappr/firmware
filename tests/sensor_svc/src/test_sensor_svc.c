@@ -5,7 +5,8 @@
  * then the hardware's values with the board defaults over them), a live value
  * until the next COMMIT, TBL_SENSOR validation and apply (a setting left out
  * goes back to its default), a gated option across a calibration and its
- * reset, the personality's own settings, metrics and lookup.
+ * reset (and the status flag that says a result is stored), the personality's
+ * own settings, metrics and lookup.
  *
  * The cases run in name order (test_1_ .. test_9_) over one settled sensor.
  *
@@ -212,13 +213,31 @@ static uint8_t set_setting(uint8_t id, int32_t value)
 	return uni_status(resp);
 }
 
+/* The flags byte of the last procedure status reply. */
+static uint8_t last_flags;
+
 static uint8_t run(uint8_t step)
 {
 	const uint8_t arg[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, step};
 	uint8_t resp[64];
 
 	req(REMAPPR_SENSOR_RUN_PROCEDURE, arg, sizeof(arg), resp, sizeof(resp));
+	last_flags = uni_data(resp)[8];
 	return uni_status(resp);
+}
+
+/* GET_PROCEDURE_STATUS: its state; the flags go to last_flags. */
+static uint8_t proc_state(void)
+{
+	const uint8_t arg[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION};
+	uint8_t resp[64];
+	size_t n = req(REMAPPR_SENSOR_GET_PROCEDURE_STATUS, arg, sizeof(arg), resp,
+		       sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + 9U, "status carries its flags");
+	last_flags = uni_data(resp)[8];
+	return uni_data(resp)[1];
 }
 
 /* A blob whose TBL_SENSOR holds @p e. */
@@ -333,6 +352,8 @@ ZTEST(sensor_svc, test_6_gated_option_follows_the_procedure)
 	};
 	struct bb b;
 
+	zassert_equal(proc_state(), REMAPPR_SENSOR_STATE_IDLE);
+	zassert_equal(last_flags, 0, "nothing stored");
 	zassert_equal(set_setting(REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_CALIBRATED),
 		      REMAPPR_CTRL_ERR_STATE, "no calibration yet");
 	sensor_blob(&b, cal, 1);
@@ -343,15 +364,24 @@ ZTEST(sensor_svc, test_6_gated_option_follows_the_procedure)
 		      "falls back to the default");
 
 	zassert_equal(run(REMAPPR_SENSOR_STEP_BEGIN), REMAPPR_CTRL_OK);
+	zassert_equal(last_flags, 0, "running, nothing stored yet");
 	zassert_equal(run(REMAPPR_SENSOR_STEP_NEXT), REMAPPR_CTRL_OK);
+	zassert_equal(last_flags, REMAPPR_SENSOR_STATUS_HAS_RESULT, "the run left a result");
 	zassert_equal(set_setting(REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_CALIBRATED),
 		      REMAPPR_CTRL_OK, "calibrated now");
 	zassert_equal(fd.v[REMAPPR_SENSOR_LIFT_CUTOFF], REMAPPR_SENSOR_LIFT_CALIBRATED);
 
 	zassert_equal(run(REMAPPR_SENSOR_STEP_RESET), REMAPPR_CTRL_OK);
+	zassert_equal(last_flags, 0, "forgotten");
 	zassert_equal(fd.v[REMAPPR_SENSOR_LIFT_CUTOFF], REMAPPR_SENSOR_LIFT_1MM,
 		      "a forgotten result drops the gated option");
 	zassert_equal(run(REMAPPR_SENSOR_STEP_NEXT), REMAPPR_CTRL_ERR_ARG, "step out of order");
+
+	/* A result restored at boot: idle, and the status says one is stored. */
+	fd.result = true;
+	zassert_equal(proc_state(), REMAPPR_SENSOR_STATE_IDLE);
+	zassert_equal(last_flags, REMAPPR_SENSOR_STATUS_HAS_RESULT, "restored result");
+	fd.result = false;
 }
 
 ZTEST(sensor_svc, test_7_personality_setting)

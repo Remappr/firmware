@@ -2,8 +2,9 @@
 /*
  * Remappr sensor subsystem — the SENSOR-namespace ops (sensor-settings plan
  * §3): read a setting with its default, set one live until the next COMMIT,
- * run a procedure and store its result, read the metrics. Every op settles the
- * sensor first if it can; one that is not up yet answers -EAGAIN (ERR_STATE).
+ * run a procedure and store its result (its status says when one is stored),
+ * read the metrics. Every op settles the sensor first if it can; one that is
+ * not up yet answers -EAGAIN (ERR_STATE).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -72,6 +73,12 @@ static int op_get(void *user, uint8_t i, uint8_t id, int32_t *value, int32_t *df
 	return err;
 }
 
+/* Does @p sensor hold a result of procedure @p proc? */
+static bool stored(const struct remappr_sensor *sensor, uint8_t proc)
+{
+	return sensor->api->has_result != NULL && sensor->api->has_result(sensor->dev, proc);
+}
+
 /* May @p value go on setting @p s of @p sensor live? */
 static int live_ok(const struct remappr_sensor *sensor, const struct remappr_sensor_setting *s,
 		   int32_t value)
@@ -82,9 +89,7 @@ static int live_ok(const struct remappr_sensor *sensor, const struct remappr_sen
 	if (remappr_sensor_value_check(s, value) != 0) {
 		return -EINVAL;
 	}
-	if (remappr_sensor_value_gated(s, value) &&
-	    (sensor->api->has_result == NULL ||
-	     !sensor->api->has_result(sensor->dev, s->procedure))) {
+	if (remappr_sensor_value_gated(s, value) && !stored(sensor, s->procedure)) {
 		return -EPERM;
 	}
 	return 0;
@@ -150,6 +155,13 @@ static void keep_result(uint8_t i, uint8_t proc, int pos,
 	}
 }
 
+/* The status flags the adapter leaves 0: is a result stored now? One restored
+ * at boot reads IDLE with HAS_RESULT set. */
+static void status_flags(uint8_t i, uint8_t proc, struct remappr_sensor_status *st)
+{
+	st->flags = stored(remappr_sensor_at(i), proc) ? REMAPPR_SENSOR_STATUS_HAS_RESULT : 0U;
+}
+
 static int op_run(void *user, uint8_t i, uint8_t proc, uint8_t step,
 		  struct remappr_sensor_status *st)
 {
@@ -173,6 +185,7 @@ static int op_run(void *user, uint8_t i, uint8_t proc, uint8_t step,
 	}
 	if (err == 0) {
 		keep_result(i, proc, pos, st);
+		status_flags(i, proc, st);
 	}
 	k_mutex_unlock(&sensor_lock);
 	return err;
@@ -193,6 +206,7 @@ static int op_status(void *user, uint8_t i, uint8_t proc, struct remappr_sensor_
 	err = sensor->api->status(sensor->dev, proc, st);
 	if (err == 0) {
 		keep_result(i, proc, pos, st);
+		status_flags(i, proc, st);
 	}
 	k_mutex_unlock(&sensor_lock);
 	return err;

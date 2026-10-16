@@ -21,7 +21,7 @@
 #define SETTING_INT_LEN  12U /* min | max | step                                */
 #define SETTING_ENUM_LEN 3U  /* n | gated_mask | procedure, plus n codes        */
 #define PROC_HDR_LEN     4U  /* ver | id | phases | flags                       */
-#define STATUS_LEN       8U
+#define STATUS_LEN       9U /* ver | state | phase | u16 progress | u16 total | result | flags */
 #define METRICS_HDR_LEN  2U
 #define METRIC_REC_LEN   9U
 
@@ -173,6 +173,7 @@ int remappr_sensor_enc_status(const struct remappr_sensor_status *st, uint8_t *b
 	wr_u16(&buf[3], st->progress);
 	wr_u16(&buf[5], st->total);
 	buf[7] = st->result;
+	buf[8] = st->flags;
 	*len = STATUS_LEN;
 	return 0;
 }

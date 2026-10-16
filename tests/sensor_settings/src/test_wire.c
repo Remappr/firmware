@@ -141,7 +141,7 @@ ZTEST(sensor_wire, test_procedure_status_metrics_applied)
 {
 	static const uint8_t proc[] = {0x01, 0x01, 0x02, 0x01,
 				       0x08, 'L', 'i', 'f', 't', ' ', 'c', 'a', 'l'};
-	static const uint8_t status[] = {0x01, 0x01, 0x02, 0xB0, 0x04, 0xB8, 0x0B, 0x00};
+	static const uint8_t status[] = {0x01, 0x01, 0x02, 0xB0, 0x04, 0xB8, 0x0B, 0x00, 0x01};
 	static const uint8_t metrics[] = {
 		0x01, 0x02,
 		0x01, 0x96, 0x00, 0x00, 0x00, 0xB6, 0x00, 0x00, 0x00,
@@ -150,7 +150,7 @@ ZTEST(sensor_wire, test_procedure_status_metrics_applied)
 	static const uint8_t applied[] = {0x20, 0x03, 0x00, 0x00};
 	const struct remappr_sensor_status st = {
 		.state = REMAPPR_SENSOR_STATE_RUNNING, .phase = 2, .progress = 1200,
-		.total = 3000,
+		.total = 3000, .flags = REMAPPR_SENSOR_STATUS_HAS_RESULT,
 	};
 	const int32_t values[] = {150, 0};
 	uint8_t buf[64];
@@ -164,5 +164,5 @@ ZTEST(sensor_wire, test_procedure_status_metrics_applied)
 	ZASSERT_BYTES(buf, len, metrics);
 	zassert_ok(remappr_sensor_enc_applied(800, buf, sizeof(buf), &len));
 	ZASSERT_BYTES(buf, len, applied);
-	zassert_equal(remappr_sensor_enc_status(&st, buf, 7, &len), -ENOSPC);
+	zassert_equal(remappr_sensor_enc_status(&st, buf, 8, &len), -ENOSPC);
 }
