@@ -314,6 +314,32 @@ ZTEST(paw3395_driver, test_held_line_reads_once_per_period)
 	zassert_ok(remappr_paw3395_set_period_us(paw, 0U));
 }
 
+ZTEST(paw3395_driver, test_held_line_keeps_a_1khz_pace)
+{
+	struct remappr_paw3395_stats before;
+	struct remappr_paw3395_stats after;
+
+	zassert_ok(remappr_paw3395_get_stats(paw, &before));
+	zassert_ok(remappr_paw3395_set_period_us(paw, 1000U));
+	reset_events();
+	stage_burst(REMAPPR_PAW3395_MOTION_MOT, 1, 0);
+	fk.release_on_burst = false; /* MOTION stays low */
+	gpio_emul_input_set(motion.port, motion.pin, 0);
+	k_msleep(200);
+	gpio_emul_input_set(motion.port, motion.pin, 1);
+	k_msleep(5);
+	zassert_ok(remappr_paw3395_get_stats(paw, &after));
+
+	const unsigned int reads = after.samples - before.samples;
+
+	/* Start to start on a fixed timeline: 200 ms is 200 reads (one at the
+	 * edge, then one a period). Paced from the end of each read, with the
+	 * tick a relative timeout adds, it came to about 180. */
+	zassert_true(reads >= 199U && reads <= 202U, "%u reads", reads);
+	zassert_equal(atomic_get(&ev.n), (atomic_val_t)(2U * reads));
+	zassert_ok(remappr_paw3395_set_period_us(paw, 0U));
+}
+
 ZTEST(paw3395_driver, test_sample_reports_the_frame_readings)
 {
 	struct remappr_paw3395_motion m;
