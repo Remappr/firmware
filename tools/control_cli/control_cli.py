@@ -39,6 +39,7 @@ REMAPPR_VID = 0x1209
 KEYBOARD_PID = 0x0001
 DONGLE_PID = 0x0002
 JOYSTICK_PID = 0x0004
+MOUSE_PID = 0x0003  # the device with a sensor today; --pid picks another
 CONTROL_USAGE_PAGE = 0xFF00
 
 REPORT_LEN = 64
@@ -138,6 +139,7 @@ NS_JOYSTICK = 0x03
 NS_LIGHTING = 0x05
 NS_DONGLE = 0x07
 NS_INPUT = 0x09  # personality-neutral input verbs (input-layout plan §2)
+NS_SENSOR = 0x0A  # sensor settings of any sensor class (sensor-settings plan §3)
 
 # DONGLE-namespace verbs (RUCP §5.9).
 DONGLE_LIST_NODES = 0x01
@@ -180,6 +182,34 @@ JOY_AXIS_IDS = {"x": 0, "y": 1, "z": 2, "rx": 3, "ry": 4, "rz": 5, "off": 0xFF}
 JOY_CURVE_NAMES = ("linear", "aggressive", "relaxed", "precise")
 JOY_HAT_NAMES = ("up", "up-right", "right", "down-right", "down", "down-left",
                  "left", "up-left", "centred")
+
+# SENSOR-namespace verbs (sensor-settings plan §3) — 0xE2-only, provisional
+# (manifest ns_version 0). Every verb names the sensor by index.
+SENSOR_GET_SENSORS = 0x01           # arg: u8 first -> ver|total|n|n x sensor rec
+SENSOR_GET_SETTING = 0x02           # arg: u8 sensor|u8 position -> descriptor + value
+SENSOR_SET_SETTING = 0x03           # arg: u8 sensor|u8 id|i32 value -> i32 applied (live)
+SENSOR_GET_PROCEDURE = 0x04         # arg: u8 sensor|u8 position
+SENSOR_RUN_PROCEDURE = 0x05         # arg: u8 sensor|u8 id|u8 step -> status
+SENSOR_GET_PROCEDURE_STATUS = 0x06  # arg: u8 sensor|u8 id -> status
+SENSOR_GET_METRICS = 0x07           # arg: u8 sensor -> ver|n|n x {u8 id, i32 v, i32 max}
+SENSOR_CLASS_NAMES = {1: "pointer", 2: "touch", 3: "imu", 4: "analog"}
+SENSOR_TYPE_NAMES = {1: "bool", 2: "int", 3: "enum"}
+SENSOR_UNIT_NAMES = {0: "", 1: " ms", 2: " us", 3: " deg", 4: " cpi", 5: " %"}
+SENSOR_FLAG_ADVANCED, SENSOR_FLAG_NEEDS_PROC, SENSOR_FLAG_PERSONALITY = 1, 2, 4
+SENSOR_STEPS = {"begin": 0, "next": 1, "cancel": 2, "reset": 3}
+SENSOR_STATE_NAMES = ("idle", "running", "done", "failed")
+# Registry names (include/dt-bindings/remappr/sensor.h): labels only, never a
+# list of what a sensor supports — the device says that.
+SENSOR_SETTING_IDS = {
+    "resolution": 0x01, "read-period": 0x02, "lift-cutoff": 0x10,
+    "angle-snap": 0x11, "angle-tune": 0x12, "performance-mode": 0x13,
+    "stay-awake": 0x14, "motion-sync": 0x15, "run-downshift-ms": 0x20,
+    "rest1-period-ms": 0x21, "rest1-downshift-ms": 0x22, "rest2-period-ms": 0x23,
+    "rest2-downshift-ms": 0x24, "rest3-period-ms": 0x25,
+}
+SENSOR_SETTING_NAMES = {v: k for k, v in SENSOR_SETTING_IDS.items()}
+SENSOR_PROC_IDS = {"lift-calibration": 0x01}
+SENSOR_METRIC_NAMES = {1: "surface quality", 2: "lifted", 3: "shutter", 4: "brightness"}
 
 # INPUT-namespace verbs (input-layout plan §2) — 0xE2-only.
 INPUT_GET_INPUT_LAYOUT = 0x01   # arg: u16 start -> 7-B header + 20-B entries
@@ -1071,6 +1101,169 @@ def cmd_joy_config(ctrl: Control, short_id: int = 0) -> None:
               f"{a['max']}{noise}{undo}")
 
 
+def _sensor_name(raw: bytes, off: int) -> tuple[str, int]:
+    n = raw[off]
+    return raw[off + 1:off + 1 + n].decode("ascii", "replace"), off + 1 + n
+
+
+def parse_sensors(data: bytes) -> tuple[int, list[dict]]:
+    """GET_SENSORS: (total, the records of this page)."""
+    if len(data) < 3 or data[0] != 1:
+        raise ControlError(f"bad GET_SENSORS reply ({data.hex()})")
+    recs, off = [], 3
+    for _ in range(data[2]):
+        name, nxt = _sensor_name(data, off + 7)
+        recs.append({"index": data[off], "class": data[off + 1],
+                     "model": struct.unpack_from("<H", data, off + 2)[0],
+                     "settings": data[off + 4], "procedures": data[off + 5],
+                     "metrics": data[off + 6], "name": name})
+        off = nxt
+    return data[1], recs
+
+
+def parse_setting(data: bytes) -> dict:
+    """GET_SETTING: the descriptor and the value."""
+    if len(data) < 14 or data[0] != 1:
+        raise ControlError(f"bad GET_SETTING reply ({data.hex()})")
+    s = {"id": data[1], "type": data[2], "flags": data[3], "unit": data[4]}
+    s["value"], s["default"] = struct.unpack_from("<ii", data, 5)
+    off = 13
+    if s["type"] == 2:
+        s["min"], s["max"], s["step"] = struct.unpack_from("<iii", data, off)
+        off += 12
+    elif s["type"] == 3:
+        n = data[off]
+        s["options"] = list(data[off + 1:off + 1 + n])
+        s["gated"], s["procedure"] = data[off + 1 + n], data[off + 2 + n]
+        off += 3 + n
+    s["name"], _ = _sensor_name(data, off)
+    return s
+
+
+def parse_sensor_status(data: bytes) -> dict:
+    if len(data) < 8 or data[0] != 1:
+        raise ControlError(f"bad procedure status ({data.hex()})")
+    progress, total = struct.unpack_from("<HH", data, 3)
+    return {"state": data[1], "phase": data[2], "progress": progress,
+            "total": total, "result": data[7]}
+
+
+def _sensor_setting_id(name: str) -> int:
+    return SENSOR_SETTING_IDS[name] if name in SENSOR_SETTING_IDS else int(name, 0)
+
+
+def _sensor_settings(ctrl: Control, sensor: int, count: int, short_id: int) -> list[dict]:
+    retries = RELAY_READ_RETRIES if short_id else 0
+    return [parse_setting(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SETTING, short_id,
+                                            bytes([sensor, pos]), retries=retries))
+            for pos in range(count)]
+
+
+def _show_setting(s: dict) -> str:
+    label = SENSOR_SETTING_NAMES.get(s["id"], f"0x{s['id']:02x}")
+    unit = SENSOR_UNIT_NAMES.get(s["unit"], "")
+    tags = [t for t, bit in (("advanced", SENSOR_FLAG_ADVANCED),
+                             ("personality", SENSOR_FLAG_PERSONALITY))
+            if s["flags"] & bit]
+    if s["type"] == 2:
+        rng = f"{s['min']}..{s['max']} step {s['step']}{unit}"
+    elif s["type"] == 3:
+        rng = "options " + ", ".join(
+            f"{o}{'*' if s['gated'] >> i & 1 else ''}" for i, o in enumerate(s["options"]))
+    else:
+        rng = "on/off"
+    extra = f"  ({', '.join(tags)})" if tags else ""
+    return (f"{label:<20} {s['value']:>9}{unit}  default {s['default']}  "
+            f"{SENSOR_TYPE_NAMES.get(s['type'], s['type'])} {rng}  \"{s['name']}\"{extra}")
+
+
+def cmd_sensors(ctrl: Control, short_id: int = 0) -> None:
+    """SENSOR.GET_SENSORS, then each sensor's settings, procedures and metrics
+    (* = an option that needs its procedure's result first)."""
+    retries = RELAY_READ_RETRIES if short_id else 0
+    total, recs = 1, []
+    while len(recs) < total:
+        total, page = parse_sensors(ctrl.universal_ok(
+            NS_SENSOR, SENSOR_GET_SENSORS, short_id, bytes([len(recs)]), retries=retries))
+        if not page:
+            break
+        recs += page
+    for r in recs:
+        print(f"  sensor {r['index']}: {r['name']} ({SENSOR_CLASS_NAMES.get(r['class'], r['class'])}, "
+              f"model 0x{r['model']:04x})")
+        for s in _sensor_settings(ctrl, r["index"], r["settings"], short_id):
+            print(f"    {_show_setting(s)}")
+        for pos in range(r["procedures"]):
+            p = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE, short_id,
+                                  bytes([r["index"], pos]), retries=retries)
+            name, _ = _sensor_name(p, 4)
+            print(f"    procedure 0x{p[1]:02x} \"{name}\": {p[2]} phase(s)"
+                  f"{', keeps a result' if p[3] & 1 else ''}")
+        if r["metrics"]:
+            cmd_sensor_metrics(ctrl, r["index"], short_id, indent="    ")
+
+
+def cmd_sensor_get(ctrl: Control, sensor: int, setting: str, short_id: int = 0) -> None:
+    """One setting by registry name or id."""
+    want = _sensor_setting_id(setting)
+    _, recs = parse_sensors(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SENSORS, short_id,
+                                              bytes([sensor])))
+    if not recs or recs[0]["index"] != sensor:
+        raise ControlError(f"no sensor {sensor}")
+    for s in _sensor_settings(ctrl, sensor, recs[0]["settings"], short_id):
+        if s["id"] == want:
+            print(f"  {_show_setting(s)}")
+            return
+    raise ControlError(f"sensor {sensor} has no setting {setting}")
+
+
+def cmd_sensor_set(ctrl: Control, sensor: int, setting: str, value: int,
+                   short_id: int = 0) -> None:
+    """SENSOR.SET_SETTING (live until the next COMMIT)."""
+    data = ctrl.universal_ok(NS_SENSOR, SENSOR_SET_SETTING, short_id,
+                             struct.pack("<BBi", sensor, _sensor_setting_id(setting), value))
+    applied = struct.unpack_from("<i", data)[0]
+    print(f"  {setting} = {applied} (live until the next commit)")
+
+
+def _show_status(st: dict) -> str:
+    state = SENSOR_STATE_NAMES[st["state"]] if st["state"] < 4 else st["state"]
+    count = f" {st['progress']}/{st['total']}" if st["total"] else ""
+    phase = f" phase {st['phase']}" if st["phase"] else ""
+    result = " (move over more surface, retry)" if st["state"] == 3 else ""
+    return f"{state}{phase}{count}{result}"
+
+
+def cmd_sensor_cal(ctrl: Control, sensor: int, step: str, proc: int,
+                   watch: float, short_id: int = 0) -> None:
+    """SENSOR.RUN_PROCEDURE one step, or (status) GET_PROCEDURE_STATUS; --watch
+    polls the status until the procedure stops running."""
+    if step == "status":
+        data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id,
+                                 bytes([sensor, proc]))
+    else:
+        data = ctrl.universal_ok(NS_SENSOR, SENSOR_RUN_PROCEDURE, short_id,
+                                 bytes([sensor, proc, SENSOR_STEPS[step]]))
+    st = parse_sensor_status(data)
+    print(f"  {step}: {_show_status(st)}")
+    end = time.monotonic() + watch
+    while watch and st["state"] == 1 and time.monotonic() < end:
+        time.sleep(0.25)
+        st = parse_sensor_status(ctrl.universal_ok(
+            NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id, bytes([sensor, proc])))
+        print(f"  status: {_show_status(st)}")
+
+
+def cmd_sensor_metrics(ctrl: Control, sensor: int, short_id: int = 0,
+                       indent: str = "  ") -> None:
+    """SENSOR.GET_METRICS — the sensor's live readings."""
+    data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_METRICS, short_id, bytes([sensor]),
+                             retries=RELAY_READ_RETRIES if short_id else 0)
+    for i in range(data[1]):
+        mid, value, mx = struct.unpack_from("<Bii", data, 2 + 9 * i)
+        print(f"{indent}{SENSOR_METRIC_NAMES.get(mid, f'0x{mid:02x}'):<16} {value} / {mx}")
+
+
 def cmd_joy_set(ctrl: Control, verb: int, arg: bytes, label: str,
                 short_id: int = 0) -> None:
     """One JOYSTICK setter (SET_AXIS_MAP / SET_DEADZONE / CALIBRATE)."""
@@ -1640,6 +1833,30 @@ def main() -> int:
                              "<begin|centre|finish|cancel|reset|undo>")
     jc.add_argument("input")
     jc.add_argument("step", choices=tuple(JOY_CAL_STEPS))
+    sn = sub.add_parser("sensors",
+                        help="SENSOR: every sensor, its settings, procedures, readings")
+    sg = sub.add_parser("sensor-get", help="SENSOR.GET_SETTING <sensor> <name|id>")
+    sg.add_argument("sensor", type=int)
+    sg.add_argument("setting")
+    ss = sub.add_parser("sensor-set",
+                        help="SENSOR.SET_SETTING <sensor> <name|id> <value> (live)")
+    ss.add_argument("sensor", type=int)
+    ss.add_argument("setting")
+    ss.add_argument("value", type=lambda x: int(x, 0))
+    sc = sub.add_parser("sensor-cal",
+                        help="SENSOR procedure <sensor> <begin|next|cancel|reset|status>")
+    sc.add_argument("sensor", type=int)
+    sc.add_argument("step", choices=(*SENSOR_STEPS, "status"))
+    sc.add_argument("--proc", type=lambda x: SENSOR_PROC_IDS.get(x) or int(x, 0),
+                    default=SENSOR_PROC_IDS["lift-calibration"],
+                    help="procedure name or id (default lift-calibration)")
+    sc.add_argument("--watch", type=float, default=0.0,
+                    help="poll the status for up to this many seconds")
+    sm = sub.add_parser("sensor-metrics", help="SENSOR.GET_METRICS <sensor>")
+    sm.add_argument("sensor", type=int)
+    for sp in (sn, sg, ss, sc, sm):
+        sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                        help="a node paired to the dongle (relayed)")
     for jp in (js, jg, jm, jd, jc):
         jp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                         help="a joystick paired to the dongle (relayed)")
@@ -1717,10 +1934,13 @@ def main() -> int:
                          "haptic", "display", "err-counters", "cluster-diag",
                          "rate-limits", "set-rate", "mouse-config", "set-dpi",
                          "set-accel", "set-scroll", "joy-state", "joy-config",
-                         "joy-map", "joy-deadzone", "joy-cal")
+                         "joy-map", "joy-deadzone", "joy-cal", "sensors",
+                         "sensor-get", "sensor-set", "sensor-cal", "sensor-metrics")
             and args.short_id)
         joystick = args.cmd.startswith("joy-")
-        pid = DONGLE_PID if relayed else JOYSTICK_PID if joystick else KEYBOARD_PID
+        sensor = args.cmd.startswith("sensor")
+        pid = (DONGLE_PID if relayed else JOYSTICK_PID if joystick
+               else MOUSE_PID if sensor else KEYBOARD_PID)
 
     if args.cmd == "update-dongle":
         # The dongle leaves and returns as another USB device: no one session.
@@ -1798,6 +2018,17 @@ def main() -> int:
             elif args.cmd == "joy-cal":
                 which = JOY_CAL_ALL if args.input == "all" else int(args.input)
                 cmd_joy_cal(ctrl, which, args.step, args.short_id)
+            elif args.cmd == "sensors":
+                cmd_sensors(ctrl, args.short_id)
+            elif args.cmd == "sensor-get":
+                cmd_sensor_get(ctrl, args.sensor, args.setting, args.short_id)
+            elif args.cmd == "sensor-set":
+                cmd_sensor_set(ctrl, args.sensor, args.setting, args.value, args.short_id)
+            elif args.cmd == "sensor-cal":
+                cmd_sensor_cal(ctrl, args.sensor, args.step, args.proc, args.watch,
+                               args.short_id)
+            elif args.cmd == "sensor-metrics":
+                cmd_sensor_metrics(ctrl, args.sensor, args.short_id)
             elif args.cmd == "haptic":
                 cmd_haptic(ctrl, args.effect, args.intensity, args.duration,
                            args.short_id)

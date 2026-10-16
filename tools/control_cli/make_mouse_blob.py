@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build a mouse config blob (RMBC): TBL_PERSONALITY (mouse) + TBL_MOUSE.
 
+Sensor settings (TBL_SENSOR) are added with --sensor SENSOR:SETTING:VALUE.
+
 Optional radio settings (TBL_RADIO) are added with the --radio-* options, and
 button actions (TBL_ACTION_BINDING) with --button-action. Only the settings you
 pass are set; the rest keep the mouse's defaults. TBL_MOUSE is written at the
@@ -29,6 +31,7 @@ from make_radio_blob import radio_table
 
 TBL_MOUSE = 8
 TBL_ACTION_BINDING = 17
+TBL_SENSOR = 29  # sensor settings by registry id (sensor-settings plan §4)
 PERSONALITY_MOUSE = 2
 BUTTONS = 8
 DPI_STAGES_MAX = 5
@@ -136,6 +139,33 @@ def action_table(b: BlobBuilder, a: argparse.Namespace) -> None:
     b.table_end()
 
 
+def parse_sensor(text: str) -> tuple:
+    """SENSOR:SETTING:VALUE, SETTING a registry name (control_cli
+    SENSOR_SETTING_IDS) or an id."""
+    from control_cli import SENSOR_SETTING_IDS
+
+    sensor, setting, value = text.split(":")
+    sid = SENSOR_SETTING_IDS[setting] if setting in SENSOR_SETTING_IDS else int(setting, 0)
+    return int(sensor), sid, int(value, 0)
+
+
+def sensor_table(b: BlobBuilder, a: argparse.Namespace) -> None:
+    """TBL_SENSOR: u8 count | u8 rsvd | count x {u8 sensor, u8 id, u16 rsvd,
+    i32 value}."""
+    entries = [parse_sensor(t) for t in a.sensor or []]
+    if not entries:
+        return
+    b.table_begin(TBL_SENSOR, 1)
+    b.u8(len(entries))
+    b.u8(0)
+    for sensor, sid, value in entries:
+        b.u8(sensor)
+        b.u8(sid)
+        b.u16(0)
+        b.u32(value & 0xFFFFFFFF)
+    b.table_end()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("out")
@@ -161,6 +191,8 @@ def main() -> None:
     ap.add_argument("--radio-keepalive-ms", dest="keepalive_ms", type=int)
     ap.add_argument("--radio-input-repeats", dest="input_repeats", type=int)
     ap.add_argument("--radio-beacon-loss-ms", dest="beacon_loss_ms", type=int)
+    ap.add_argument("--sensor", action="append",
+                    help="SENSOR:SETTING:VALUE, e.g. 0:lift-cutoff:20 (repeatable)")
     a = ap.parse_args()
 
     b = BlobBuilder()
@@ -171,6 +203,7 @@ def main() -> None:
     mouse_table(b, a)
     action_table(b, a)
     radio_table(b, a)
+    sensor_table(b, a)
     blob = b.finalize(config_ver=a.version)
     with open(a.out, "wb") as f:
         f.write(blob)
