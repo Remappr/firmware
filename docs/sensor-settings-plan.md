@@ -354,3 +354,25 @@ On the DK (mouse image + `tests/hil/mouse/sensor_defaults.overlay`):
   ~4 s, done; "calibrated" set (cal 14 0c 30 in the driver); after a reset the
   result was restored from settings; RESET forgot it and dropped the lift
   back to 1 mm. With no movement, phase 1 fails as it should.
+
+## §11 Built (steps 2–4, client, app and spec, 2026-10-16)
+
+| repo / commit | what |
+|---|---|
+| client f3cba21 | step 2: NS SENSOR codec (a parser per reply), `sensorRegistry.ts` (names and labels only), `buildSensorApi` / `servesSensor` and `service.sensor` on the mouse and its node view; `SensorBinding.settings` and `SensorSpec` {settings, procedures, metrics}; the mouse catalog offers what the pointer sensor describes, previews with SET_SETTING and stages the document's `sensor` section; TBL_SENSOR in device blobs; `node.sensor.defaults` and `board.sensor` (`emitSensor` → `remappr,setting-defaults`) |
+| client 872ef93, aae0c99 | the demo mouse's sensor (`DemoSensor`: settings, two-phase calibration, readings); a refused gated option names the procedure to run |
+| app 1a15df5, 15d77c9 | step 3: the sensor inspector draws what the sensor describes (BOOL / INT / ENUM, advanced folded); the mouse settings page keeps the sensor section |
+| app 0e319aa, d4c1bf4 | Device settings → Sensor: live readings and the procedure runner; the Mice & controllers guide |
+| client 5c53ee6 | step 4: SENSOR and TBL_SENSOR in the client spec |
+| fw 0f9e7bf, client cb49ce7, app 60af0b2 | the status's `flags` byte (bit0 HAS_RESULT, §3): a result restored at boot reads IDLE with it set; the runner says a result is stored and offers Forget only then |
+| client 7287e0e, app 3f8686e, remappr-ui 2571a3e | `SensorSpec.index`; the inspector greys out an option whose procedure has no stored result, kept current by a shared results store |
+
+Checked on the DK mouse through the client stack: 23/23 (catalog, live
+preview, discard, save with TBL_SENSOR, reset survival, gated refusal,
+calibration, readings), then 13/13 for the status flag (no result → refused;
+calibration → stored; reboot → restored; cancel keeps it; forget clears it,
+across a reboot).
+
+Not built, by design: motion sync (the PAW3395 adapter does not list
+MOTION_SYNC; off-SOF sync is deferred), a captured descriptor in the builder
+for offline editing (§7), and a frozen SENSOR layout (`ns_version` stays 0).
