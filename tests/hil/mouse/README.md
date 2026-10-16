@@ -50,3 +50,8 @@ paw3395 reg 0x0c4e [0x0a]       a register; 0xBBRR for bank BB
 SQUAL and RawData mean most in run mode: `paw3395 awake on` first, with the
 sensor resting flat on the surface. For a periodic log of the same readings,
 add `-DCONFIG_REMAPPR_PAW3395_DIAG_MS=500` to the build.
+
+If the DK's console drops characters (a `frame` dump with short rows), turn
+off the J-Link's mass-storage drive ([plan §6](../../../docs/paw3395-driver-plan.md)).
+Measure lift-off while sliding, not resting: the lift bit holds its state
+near the cut-off.

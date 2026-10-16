@@ -19,6 +19,18 @@ mouse app last ([CONTRIBUTING](../CONTRIBUTING.md)). No wire or table change.
   read back matches the datasheet (§7). An early 12-second capture looked like
   noise; it was taken hand-held, off the surface (hand tremor and lift), not a
   driver fault.
+- **On a printed base (2026-10-16).** SQUAL 154-159 resting on the pad
+  (103-109 hand-held), a clean 36 × 36 frame of the pad's weave. Lift
+  calibration passed on the first run (VarA 0x0D, VarB 0x0C, VarC 0x30); the
+  aided pass counted its 3000 bursts in about 3.5 s and kept them (no unique
+  surface); `lift cal` read back every §7.5.2 register. Lift-off measured on
+  card rails (about 0.78 mm a card, sliding): `lift 1` and `lift cal` stop
+  tracking between 0.8 and 1.6 mm, `lift 2` between 1.6 and 2.3 mm, and
+  nothing tracks from 2.3 mm. DPI over 100 mm along a ruler: X 807 at 800 and
+  1592 at 1600 (within 1 %); Y read about 4 % low at both, likely the slide,
+  to redo over a longer run. Reports run at 1000 per second with no errors
+  (samples and reports equal) once reads were paced start to start (§2);
+  before, 833.
 - **Before:** a bring-up probe read Product_ID 0x51 and Inverse_Product_ID
   (0x5F) 0xAE over SPIM3 mode 3 at 2, 4 and 8 MHz, 32/32 clean, but nothing
   loaded the power-up register setting.
@@ -107,7 +119,11 @@ swap / invert flags without disturbing its other bits.
   buttons already use four). The ISR masks it and queues a work item; the work
   does one burst read and, when moving and not lifted, reports
   `INPUT_REL_X` (sync false) and `INPUT_REL_Y` (sync true), then re-arms the
-  interrupt **no sooner than one report period later**. The sensor keeps
+  interrupt **no sooner than one report period later**, counted start to
+  start on a fixed timeline (an absolute deadline one period after the last
+  read's slot; a quiet line starts a fresh one). Counted from the end of the
+  read, the read time, tick rounding and a relative timeout's extra tick made
+  1000 us about 1200 us (833 Hz on the DK). The sensor keeps
   summing deltas meanwhile, so nothing is lost and the app's 16-deep queue
   sees at most one sample per report. (Zephyr's paw32xx re-submits while the
   pin is held, which would overrun that queue behind the blocking USB submit.)
@@ -199,6 +215,16 @@ config push can evict the joystick's. Restore the joystick with
 `make_joystick_blob.py` + `push` afterwards (its calibration lives apart and
 survives).
 
+The DK's J-Link OB dropped about one byte in twenty of the shell's output
+(no `frame` dump came through whole) until its mass-storage drive was turned
+off: `MSDDisable` in `JLinkExe -SelectEmuBySN <serial>`, then a replug of the
+debug USB (`MSDEnable` undoes it).
+
+The Motion register's lift bit has hysteresis: held still near the cut-off it
+keeps the state it had (set down from the air, it stays lifted), and a lift
+setting change starts it on the surface. Lift-off is therefore measured while
+sliding, on spacer rails either side of the lens, not resting on stacks.
+
 ## §7 Datasheet coverage
 
 Every section of the PAW3395DM-T6QU datasheet v0.8 that firmware can act on,
@@ -223,7 +249,7 @@ where it lives, and what checks it. "lib" is `lib/paw3395` (pure, tested in
 | §7.4 | Universal lift 1 / 2 mm (Lift_Config 0x0C4E) | API `set_lift`, DT `lift-height-2mm` | lib, driver, DK |
 | §7.5.1 | Manual lift calibration: start, stop, status poll, pass / fail tables, VarA-C | lib tables, API `lift_cal_start` / `_stop`, shell `liftcal` | lib (as printed), driver, DK |
 | §7.5.1.1 | Firmware-aided calibration: 3000 moving bursts, SQUAL2 ratio, unique surface | lib `liftcal.c`, API `lift_cal_aid` | lib, driver, DK |
-| §7.5.2 / §7.5.3 | Enable / disable the calibrated setting | lib tables, API `set_lift(CALIBRATED)`, DT `lift-calibration` | lib (as printed), driver |
+| §7.5.2 / §7.5.3 | Enable / disable the calibrated setting | lib tables, API `set_lift(CALIBRATED)`, DT `lift-calibration` | lib (as printed), driver, DK (registers read back; lift-off on rails, §0) |
 | §7.6, §8.2 0x77-0x7E | Rest timings and multipliers, ms ↔ registers | lib `rest.c`, API `set_rest` / `get_rest`, DT `*-ms` | lib (datasheet defaults decode exactly), driver, DK |
 | §8.2 Performance | AWAKE (rest modes off) | API `set_awake`, DT `force-awake` | lib, driver, DK |
 | §8.2 Resolution | X and Y, 50-26000 in 50s, RES_MOD separate, SET_RESOLUTION; ripple from 9000 | lib, API `set_cpi` / `set_cpi_xy`, DT `res-cpi` / `res-cpi-y` | lib, driver, DK |
