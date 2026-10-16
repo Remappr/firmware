@@ -22,6 +22,7 @@
 #include <remappr/report_rate.h>
 
 #include "mouse_config.h"
+#include "mouse_sensor.h"
 
 LOG_MODULE_DECLARE(remappr_mouse_cfg, LOG_LEVEL_INF);
 
@@ -118,12 +119,21 @@ static void get_caps(void *user, uint16_t *usb_cap_hz, uint16_t *radio_cap_hz,
 	*current_hz = rate_hz != 0U ? rate_hz : ceiling_hz();
 }
 
+/* Read the sensor once per report: the set rate, else the unpaced ceiling. */
+static void pace_sensor(void)
+{
+	const uint16_t hz = (rate_hz != 0U) ? rate_hz : ceiling_hz();
+
+	mouse_sensor_set_period_us(hz != 0U ? 1000000U / hz : 0U);
+}
+
 /* @p applied_hz is already clamped to a supported step by the control core. */
 static int apply_rate(void *user, uint16_t applied_hz)
 {
 	ARG_UNUSED(user);
 	rate_hz = effective(applied_hz);
 	rate_store();
+	pace_sensor();
 	return 0;
 }
 
@@ -135,5 +145,6 @@ static const struct remappr_control_rate_ops rate_ops = {
 void mouse_rate_init(struct remappr_control *control)
 {
 	rate_load();
+	pace_sensor();
 	remappr_control_set_rate_ops(control, &rate_ops, NULL);
 }

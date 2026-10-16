@@ -34,6 +34,7 @@
 #include <remappr/mouse.h>
 
 #include "mouse_config.h"
+#include "mouse_sensor.h"
 
 LOG_MODULE_REGISTER(remappr_mouse_cfg, LOG_LEVEL_INF);
 
@@ -129,6 +130,13 @@ static void rebuild(void)
 	motion.native_cpi = NATIVE_CPI;
 	motion.cpi = remappr_mouse_dpi_in_force(
 		&dpi, (live.set & LIVE_DPI) ? live.dpi : config_dpi());
+	/* A sensor that takes the DPI in hardware is read 1:1. */
+	const uint16_t want = (motion.cpi != 0U) ? motion.cpi : NATIVE_CPI;
+
+	if (want != 0U && mouse_sensor_set_cpi(want)) {
+		motion.native_cpi = want;
+		motion.cpi = want;
+	}
 	motion.flags = cfg.flags;
 	motion.scroll_divisor = cfg.scroll_divisor;
 	motion.accel = curve_on ? cfg.accel : NULL;
@@ -339,7 +347,7 @@ static int apply(const uint8_t *blob, size_t len)
 	rebuild();
 	LOG_INF("Motion: %u cpi (sensor %u), flags 0x%02x, %u curve points, "
 		"wheel /%u, %u DPI stages, %u button actions", motion.cpi,
-		NATIVE_CPI, motion.flags, motion.accel_point_count,
+		motion.native_cpi, motion.flags, motion.accel_point_count,
 		MAX(motion.scroll_divisor, 1U), cfg.dpi_stage_count, bind_count);
 	return 0;
 }

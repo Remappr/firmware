@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  remappr.paw3395_driver:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    tags: remappr paw3395 mouse spi
+  remappr.paw3395_driver.registers:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_PAW3395_MOTION_REGISTERS=y
+    tags: remappr paw3395 mouse spi

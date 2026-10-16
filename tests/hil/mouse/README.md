@@ -21,3 +21,32 @@ relative axis):
 input report 2 0 40 0
 input report 2 1 -10 1
 ```
+
+## PAW3395 sensor
+
+With a `pixart,paw3395` node in the board overlay (the DK's, on the Arduino
+header), `shell.conf` also brings the `paw3395` commands
+(`CONFIG_REMAPPR_PAW3395_SHELL`) over every setting and procedure of the
+datasheet ([plan §7](../../../docs/paw3395-driver-plan.md)):
+
+```
+paw3395 info                    IDs, state, settings in force
+paw3395 stats                   a fresh read: SQUAL, RawData, shutter; counters
+paw3395 observe                 Chip_Observation health check (0xB7 / 0xBF)
+paw3395 frame                   36x36 RawData frame as hex rows (hold still)
+paw3395 cpi 1600 [3200]         resolution, X [and Y]
+paw3395 mode hp|lp|office|corded
+paw3395 lift 1|2|cal            lift cut-off; cal after a passed liftcal
+paw3395 liftcal start|stop|aid|status
+paw3395 snap on|off             angle snap
+paw3395 tune -10                angle tune, degrees
+paw3395 axis off off on         swap, invert-x, invert-y
+paw3395 awake on|off            rest modes off / on
+paw3395 rest [6 x ms]           rest timings; none prints them
+paw3395 shutdown | wake
+paw3395 reg 0x0c4e [0x0a]       a register; 0xBBRR for bank BB
+```
+
+SQUAL and RawData mean most in run mode: `paw3395 awake on` first, with the
+sensor resting flat on the surface. For a periodic log of the same readings,
+add `-DCONFIG_REMAPPR_PAW3395_DIAG_MS=500` to the build.

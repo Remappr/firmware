@@ -34,15 +34,17 @@
 		out-polling-period-us = <1000>;
 	};
 
-	/* No sensor on the DK: motion comes from the input shell on a bench build.
-	 * The numbers set the DPI range the config and SET_DPI may pick; the counts
-	 * are scaled from native-cpi in software. */
+	/* The DPI range the config and SET_DPI may pick. The PAW3395 below runs
+	 * at the DPI in force (50..26000 in 50s), so the report loop reads it
+	 * 1:1; native-cpi is its boot resolution, the paw3395 res-cpi. Without
+	 * the sensor (a bench build feeding the input shell) counts are scaled
+	 * from native-cpi in software. */
 	mouse_sensor: mouse_sensor {
 		compatible = "remappr,mouse";
-		native-cpi = <800>;
-		cpi-min = <100>;
-		cpi-max = <3200>;
-		cpi-step = <100>;
+		native-cpi = <1600>;
+		cpi-min = <50>;
+		cpi-max = <26000>;
+		cpi-step = <50>;
 	};
 
 	/*
@@ -111,4 +113,26 @@
 
 &button3 {
 	zephyr,code = <INPUT_BTN_BACK>;
+};
+
+/*
+ * PAW3395 module on the Arduino header (docs/paw3395-driver-plan.md):
+ * SCLK D13/P1.15, MISO D12/P1.14, MOSI D11/P1.13 and NCS D10/P1.12 are the
+ * board's arduino_spi (SPIM3) pins and chip select; MOTION D8/P1.10,
+ * NRESET D9/P1.11; VDD and VDDIO on the DK's 3.0 V VDD. None of these is
+ * used by the joystick image, so both can stay wired.
+ */
+&arduino_spi {
+	status = "okay";
+
+	paw3395: paw3395@0 {
+		compatible = "pixart,paw3395";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+		motion-gpios = <&gpio1 10 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		reset-gpios = <&gpio1 11 GPIO_ACTIVE_LOW>;
+		zephyr,axis-x = <INPUT_REL_X>;
+		zephyr,axis-y = <INPUT_REL_Y>;
+		res-cpi = <1600>;
+	};
 };
