@@ -55,3 +55,15 @@ If the DK's console drops characters (a `frame` dump with short rows), turn
 off the J-Link's mass-storage drive ([plan §6](../../../docs/paw3395-driver-plan.md)).
 Measure lift-off while sliding, not resting: the lift bit holds its state
 near the cut-off.
+
+The same settings, procedures and readings through the generic SENSOR verbs
+(docs/sensor-settings-plan.md) are `control_cli.py sensors`, `sensor-set`,
+`sensor-cal` and `sensor-metrics`. `sensor_defaults.overlay` adds product
+defaults through `remappr,setting-defaults`, as a board built from a JSON
+config gets them:
+
+```sh
+west build -b nrf52840dk/nrf52840 remappr-firmware/app/mouse -- \
+	-Dmouse_EXTRA_CONF_FILE="$HIL/shell.conf" \
+	-Dmouse_EXTRA_DTC_OVERLAY_FILE="$HIL/sensor_defaults.overlay"
+```
