@@ -183,20 +183,28 @@ JOY_CURVE_NAMES = ("linear", "aggressive", "relaxed", "precise")
 JOY_HAT_NAMES = ("up", "up-right", "right", "down-right", "down", "down-left",
                  "left", "up-left", "centred")
 
-# SENSOR-namespace verbs (sensor-settings plan §3) — 0xE2-only, provisional
-# (manifest ns_version 0). Every verb names the sensor by index.
-SENSOR_GET_SENSORS = 0x01           # arg: u8 first -> ver|total|n|n x sensor rec
-SENSOR_GET_SETTING = 0x02           # arg: u8 sensor|u8 position -> descriptor + value
-SENSOR_SET_SETTING = 0x03           # arg: u8 sensor|u8 id|i32 value -> i32 applied (live)
-SENSOR_GET_PROCEDURE = 0x04         # arg: u8 sensor|u8 position
-SENSOR_RUN_PROCEDURE = 0x05         # arg: u8 sensor|u8 id|u8 step -> status
-SENSOR_GET_PROCEDURE_STATUS = 0x06  # arg: u8 sensor|u8 id -> status
-SENSOR_GET_METRICS = 0x07           # arg: u8 sensor -> ver|n|n x {u8 id, i32 v, i32 max}
-SENSOR_CLASS_NAMES = {1: "pointer", 2: "touch", 3: "imu", 4: "analog"}
+# PART-namespace verbs (0x0A, was SENSOR; docs/part-wire-v1.md) — 0xE2-only,
+# frozen at ns_version 1. Every verb names the part by index and, where it
+# matters, the channel. A device at ns_version 0 (GET_SENSORS reply version 1)
+# takes SET / RUN without the channel byte.
+SENSOR_GET_SENSORS = 0x01           # arg: u8 first -> ver|total|n|n x part rec
+SENSOR_GET_SETTING = 0x02           # arg: u8 part|u8 position[|u8 ch] -> descriptor + value
+SENSOR_SET_SETTING = 0x03           # arg: u8 part|u8 id|u8 ch|i32 value -> i32 applied (live)
+SENSOR_GET_PROCEDURE = 0x04         # arg: u8 part|u8 position
+SENSOR_RUN_PROCEDURE = 0x05         # arg: u8 part|u8 id|u8 step|u8 ch -> status
+SENSOR_GET_PROCEDURE_STATUS = 0x06  # arg: u8 part|u8 id[|u8 ch] -> status
+SENSOR_GET_METRICS = 0x07           # arg: u8 part[|u8 ch] -> ver|n|n x {u8 id, i32 v, i32 max}
+SENSOR_GET_IO = 0x08                # arg: u8 part[|u8 first]
+SENSOR_GET_PROCEDURE_RESULT = 0x09  # arg: u8 part|u8 id|u8 ch -> ver|n|n x {u8 id, i32 v}
+SENSOR_CH_ALL = 0xFF
+SENSOR_CLASS_NAMES = {1: "pointer", 2: "touch", 3: "imu", 4: "analog", 5: "matrix",
+                      6: "encoder", 7: "buttons", 8: "led-strip", 9: "led",
+                      10: "haptic", 11: "display", 12: "slider", 13: "battery"}
 SENSOR_TYPE_NAMES = {1: "bool", 2: "int", 3: "enum"}
 SENSOR_UNIT_NAMES = {0: "", 1: " ms", 2: " us", 3: " deg", 4: " cpi", 5: " %"}
 SENSOR_FLAG_ADVANCED, SENSOR_FLAG_NEEDS_PROC, SENSOR_FLAG_PERSONALITY = 1, 2, 4
-SENSOR_STEPS = {"begin": 0, "next": 1, "cancel": 2, "reset": 3}
+SENSOR_FLAG_PER_CHANNEL = 8
+SENSOR_STEPS = {"begin": 0, "next": 1, "cancel": 2, "reset": 3, "undo": 4}
 SENSOR_STATE_NAMES = ("idle", "running", "done", "failed")
 # Registry names (include/dt-bindings/remappr/sensor.h): labels only, never a
 # list of what a sensor supports — the device says that.
@@ -205,11 +213,15 @@ SENSOR_SETTING_IDS = {
     "angle-snap": 0x11, "angle-tune": 0x12, "performance-mode": 0x13,
     "stay-awake": 0x14, "motion-sync": 0x15, "run-downshift-ms": 0x20,
     "rest1-period-ms": 0x21, "rest1-downshift-ms": 0x22, "rest2-period-ms": 0x23,
-    "rest2-downshift-ms": 0x24, "rest3-period-ms": 0x25,
+    "rest2-downshift-ms": 0x24, "rest3-period-ms": 0x25, "scan-period-ms": 0x30,
+    "debounce-press-ms": 0x31, "debounce-release-ms": 0x32, "axis-invert": 0x40,
+    "axis-radial": 0x41, "axis-curve": 0x42, "deadzone-inner": 0x43, "deadzone-outer": 0x44,
 }
 SENSOR_SETTING_NAMES = {v: k for k, v in SENSOR_SETTING_IDS.items()}
-SENSOR_PROC_IDS = {"lift-calibration": 0x01}
-SENSOR_METRIC_NAMES = {1: "surface quality", 2: "lifted", 3: "shutter", 4: "brightness"}
+SENSOR_PROC_IDS = {"lift-calibration": 0x01, "axis-calibration": 0x02}
+SENSOR_METRIC_NAMES = {1: "surface quality", 2: "lifted", 3: "shutter", 4: "brightness",
+                       0x10: "raw", 0x11: "cal min", 0x12: "cal centre", 0x13: "cal max",
+                       0x14: "fuzz"}
 
 # INPUT-namespace verbs (input-layout plan §2) — 0xE2-only.
 INPUT_GET_INPUT_LAYOUT = 0x01   # arg: u16 start -> 7-B header + 20-B entries
@@ -1107,27 +1119,35 @@ def _sensor_name(raw: bytes, off: int) -> tuple[str, int]:
 
 
 def parse_sensors(data: bytes) -> tuple[int, list[dict]]:
-    """GET_SENSORS: (total, the records of this page)."""
-    if len(data) < 3 or data[0] != 1:
+    """GET_PARTS: (total, the records of this page). Reply version 1 (ns 0) or
+    2 (channels and an IO count)."""
+    if len(data) < 3 or data[0] not in (1, 2):
         raise ControlError(f"bad GET_SENSORS reply ({data.hex()})")
+    v2 = data[0] == 2
+    c = 1 if v2 else 0
     recs, off = [], 3
     for _ in range(data[2]):
-        name, nxt = _sensor_name(data, off + 7)
+        name, nxt = _sensor_name(data, off + 7 + 2 * c)
         recs.append({"index": data[off], "class": data[off + 1],
                      "model": struct.unpack_from("<H", data, off + 2)[0],
-                     "settings": data[off + 4], "procedures": data[off + 5],
-                     "metrics": data[off + 6], "name": name})
+                     "channels": max(1, data[off + 4]) if v2 else 1,
+                     "settings": data[off + 4 + c], "procedures": data[off + 5 + c],
+                     "metrics": data[off + 6 + c], "io": data[off + 8] if v2 else 0,
+                     "name": name, "ns1": v2})
         off = nxt
     return data[1], recs
 
 
 def parse_setting(data: bytes) -> dict:
-    """GET_SETTING: the descriptor and the value."""
-    if len(data) < 14 or data[0] != 1:
+    """GET_SETTING: the descriptor and the value (reply version 1, or 2 with
+    the channel after the unit)."""
+    if len(data) < 14 or data[0] not in (1, 2):
         raise ControlError(f"bad GET_SETTING reply ({data.hex()})")
-    s = {"id": data[1], "type": data[2], "flags": data[3], "unit": data[4]}
-    s["value"], s["default"] = struct.unpack_from("<ii", data, 5)
-    off = 13
+    c = 1 if data[0] == 2 else 0
+    s = {"id": data[1], "type": data[2], "flags": data[3], "unit": data[4],
+         "ch": data[5] if c else 0}
+    s["value"], s["default"] = struct.unpack_from("<ii", data, 5 + c)
+    off = 13 + c
     if s["type"] == 2:
         s["min"], s["max"], s["step"] = struct.unpack_from("<iii", data, off)
         off += 12
@@ -1154,18 +1174,28 @@ def _sensor_setting_id(name: str) -> int:
     return SENSOR_SETTING_IDS[name] if name in SENSOR_SETTING_IDS else int(name, 0)
 
 
-def _sensor_settings(ctrl: Control, sensor: int, count: int, short_id: int) -> list[dict]:
+def _sensor_settings(ctrl: Control, sensor: int, count: int, short_id: int,
+                     ch: int = 0) -> list[dict]:
     retries = RELAY_READ_RETRIES if short_id else 0
+    arg = (lambda pos: bytes([sensor, pos, ch])) if ch else (lambda pos: bytes([sensor, pos]))
     return [parse_setting(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SETTING, short_id,
-                                            bytes([sensor, pos]), retries=retries))
+                                            arg(pos), retries=retries))
             for pos in range(count)]
+
+
+def _part_ns1(ctrl: Control, short_id: int) -> bool:
+    """Does the device speak PART ns_version 1 (channel bytes)?"""
+    _, recs = parse_sensors(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SENSORS, short_id,
+                                              bytes([0])))
+    return bool(recs) and recs[0]["ns1"]
 
 
 def _show_setting(s: dict) -> str:
     label = SENSOR_SETTING_NAMES.get(s["id"], f"0x{s['id']:02x}")
     unit = SENSOR_UNIT_NAMES.get(s["unit"], "")
     tags = [t for t, bit in (("advanced", SENSOR_FLAG_ADVANCED),
-                             ("personality", SENSOR_FLAG_PERSONALITY))
+                             ("personality", SENSOR_FLAG_PERSONALITY),
+                             ("per channel", SENSOR_FLAG_PER_CHANNEL))
             if s["flags"] & bit]
     if s["type"] == 2:
         rng = f"{s['min']}..{s['max']} step {s['step']}{unit}"
@@ -1191,10 +1221,13 @@ def cmd_sensors(ctrl: Control, short_id: int = 0) -> None:
             break
         recs += page
     for r in recs:
-        print(f"  sensor {r['index']}: {r['name']} ({SENSOR_CLASS_NAMES.get(r['class'], r['class'])}, "
-              f"model 0x{r['model']:04x})")
-        for s in _sensor_settings(ctrl, r["index"], r["settings"], short_id):
-            print(f"    {_show_setting(s)}")
+        print(f"  part {r['index']}: {r['name']} ({SENSOR_CLASS_NAMES.get(r['class'], r['class'])}, "
+              f"model 0x{r['model']:04x}, {r['channels']} channel(s))")
+        for ch in range(r["channels"]):
+            for s in _sensor_settings(ctrl, r["index"], r["settings"], short_id, ch):
+                if ch == 0 or s["flags"] & SENSOR_FLAG_PER_CHANNEL:
+                    print(f"    {'ch' + str(ch) + ' ' if r['channels'] > 1 else ''}"
+                          f"{_show_setting(s)}")
         for pos in range(r["procedures"]):
             p = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE, short_id,
                                   bytes([r["index"], pos]), retries=retries)
@@ -1220,10 +1253,12 @@ def cmd_sensor_get(ctrl: Control, sensor: int, setting: str, short_id: int = 0) 
 
 
 def cmd_sensor_set(ctrl: Control, sensor: int, setting: str, value: int,
-                   short_id: int = 0) -> None:
-    """SENSOR.SET_SETTING (live until the next COMMIT)."""
-    data = ctrl.universal_ok(NS_SENSOR, SENSOR_SET_SETTING, short_id,
-                             struct.pack("<BBi", sensor, _sensor_setting_id(setting), value))
+                   short_id: int = 0, ch: int = 0) -> None:
+    """PART.SET_SETTING (live until the next COMMIT)."""
+    sid = _sensor_setting_id(setting)
+    arg = (struct.pack("<BBBi", sensor, sid, ch, value) if _part_ns1(ctrl, short_id)
+           else struct.pack("<BBi", sensor, sid, value))
+    data = ctrl.universal_ok(NS_SENSOR, SENSOR_SET_SETTING, short_id, arg)
     applied = struct.unpack_from("<i", data)[0]
     print(f"  {setting} = {applied} (live until the next commit)")
 
@@ -1238,15 +1273,23 @@ def _show_status(st: dict) -> str:
 
 
 def cmd_sensor_cal(ctrl: Control, sensor: int, step: str, proc: int,
-                   watch: float, short_id: int = 0) -> None:
-    """SENSOR.RUN_PROCEDURE one step, or (status) GET_PROCEDURE_STATUS; --watch
-    polls the status until the procedure stops running."""
+                   watch: float, short_id: int = 0, ch: int = 0) -> None:
+    """PART.RUN_PROCEDURE one step, or (status) GET_PROCEDURE_STATUS, or (result)
+    GET_PROCEDURE_RESULT; --watch polls the status until the procedure stops."""
+    if step == "result":
+        data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE_RESULT, short_id,
+                                 bytes([sensor, proc, ch]))
+        sugg = [struct.unpack_from("<Bi", data, 2 + 5 * i) for i in range(data[1])]
+        print("  suggests: " + (", ".join(
+            f"{SENSOR_SETTING_NAMES.get(i, hex(i))} {v}" for i, v in sugg) or "nothing"))
+        return
     if step == "status":
         data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id,
-                                 bytes([sensor, proc]))
+                                 bytes([sensor, proc, ch]) if ch else bytes([sensor, proc]))
     else:
-        data = ctrl.universal_ok(NS_SENSOR, SENSOR_RUN_PROCEDURE, short_id,
-                                 bytes([sensor, proc, SENSOR_STEPS[step]]))
+        arg = (bytes([sensor, proc, SENSOR_STEPS[step], ch]) if _part_ns1(ctrl, short_id)
+               else bytes([sensor, proc, SENSOR_STEPS[step]]))
+        data = ctrl.universal_ok(NS_SENSOR, SENSOR_RUN_PROCEDURE, short_id, arg)
     st = parse_sensor_status(data)
     print(f"  {step}: {_show_status(st)}")
     end = time.monotonic() + watch
@@ -1258,9 +1301,10 @@ def cmd_sensor_cal(ctrl: Control, sensor: int, step: str, proc: int,
 
 
 def cmd_sensor_metrics(ctrl: Control, sensor: int, short_id: int = 0,
-                       indent: str = "  ") -> None:
-    """SENSOR.GET_METRICS — the sensor's live readings."""
-    data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_METRICS, short_id, bytes([sensor]),
+                       indent: str = "  ", ch: int = 0) -> None:
+    """PART.GET_METRICS — the part's live readings (of channel @p ch)."""
+    data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_METRICS, short_id,
+                             bytes([sensor, ch]) if ch else bytes([sensor]),
                              retries=RELAY_READ_RETRIES if short_id else 0)
     for i in range(data[1]):
         mid, value, mx = struct.unpack_from("<Bii", data, 2 + 9 * i)
@@ -1849,7 +1893,7 @@ def main() -> int:
     sc = sub.add_parser("sensor-cal",
                         help="SENSOR procedure <sensor> <begin|next|cancel|reset|status>")
     sc.add_argument("sensor", type=int)
-    sc.add_argument("step", choices=(*SENSOR_STEPS, "status"))
+    sc.add_argument("step", choices=(*SENSOR_STEPS, "status", "result"))
     sc.add_argument("--proc", type=lambda x: SENSOR_PROC_IDS.get(x) or int(x, 0),
                     default=SENSOR_PROC_IDS["lift-calibration"],
                     help="procedure name or id (default lift-calibration)")
@@ -1860,6 +1904,9 @@ def main() -> int:
     for sp in (sn, sg, ss, sc, sm):
         sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                         help="a node paired to the dongle (relayed)")
+    for sp in (ss, sc, sm):
+        sp.add_argument("--ch", type=lambda x: SENSOR_CH_ALL if x == "all" else int(x, 0),
+                        default=0, help="channel of a part that carries several (all)")
     for jp in (js, jg, jm, jd, jc):
         jp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                         help="a joystick paired to the dongle (relayed)")
@@ -2026,12 +2073,13 @@ def main() -> int:
             elif args.cmd == "sensor-get":
                 cmd_sensor_get(ctrl, args.sensor, args.setting, args.short_id)
             elif args.cmd == "sensor-set":
-                cmd_sensor_set(ctrl, args.sensor, args.setting, args.value, args.short_id)
+                cmd_sensor_set(ctrl, args.sensor, args.setting, args.value, args.short_id,
+                               args.ch)
             elif args.cmd == "sensor-cal":
                 cmd_sensor_cal(ctrl, args.sensor, args.step, args.proc, args.watch,
-                               args.short_id)
+                               args.short_id, args.ch)
             elif args.cmd == "sensor-metrics":
-                cmd_sensor_metrics(ctrl, args.sensor, args.short_id)
+                cmd_sensor_metrics(ctrl, args.sensor, args.short_id, ch=args.ch)
             elif args.cmd == "haptic":
                 cmd_haptic(ctrl, args.effect, args.intensity, args.duration,
                            args.short_id)
