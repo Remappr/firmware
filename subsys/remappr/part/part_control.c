@@ -21,18 +21,18 @@
 /* Sensor @p i settled, with setting @p id at *@p pos; lock held on success. */
 static int hold(uint8_t i, uint8_t id, int *pos)
 {
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 
-	if (sensor == NULL) {
+	if (part == NULL) {
 		return -ENOENT;
 	}
-	*pos = remappr_part_setting_index(sensor->desc, id);
+	*pos = remappr_part_setting_index(part->desc, id);
 	if (*pos < 0) {
 		return -ENOENT;
 	}
-	k_mutex_lock(&sensor_lock, K_FOREVER);
-	if (sensor_settle(i) != 0) {
-		k_mutex_unlock(&sensor_lock);
+	k_mutex_lock(&part_lock, K_FOREVER);
+	if (part_settle(i) != 0) {
+		k_mutex_unlock(&part_lock);
 		return -EAGAIN;
 	}
 	return 0;
@@ -46,10 +46,10 @@ static uint8_t op_count(void *user)
 
 static const struct remappr_part_desc *op_desc(void *user, uint8_t i)
 {
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 
 	ARG_UNUSED(user);
-	return (sensor == NULL) ? NULL : sensor->desc;
+	return (part == NULL) ? NULL : part->desc;
 }
 
 static int op_get(void *user, uint8_t i, uint8_t id, int32_t *value, int32_t *dflt)
@@ -62,25 +62,25 @@ static int op_get(void *user, uint8_t i, uint8_t id, int32_t *value, int32_t *df
 		return err;
 	}
 
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 	const bool personality =
-		(sensor->desc->settings[pos].flags & REMAPPR_PART_FLAG_PERSONALITY) != 0U;
+		(part->desc->settings[pos].flags & REMAPPR_PART_FLAG_PERSONALITY) != 0U;
 
-	err = sensor->api->get(sensor->dev, id, value);
+	err = part->api->get(part->dev, id, value);
 	/* A personality setting has no default of its own: it is what it is. */
-	*dflt = personality ? *value : sensor_states[i].dflt[pos];
-	k_mutex_unlock(&sensor_lock);
+	*dflt = personality ? *value : part_states[i].dflt[pos];
+	k_mutex_unlock(&part_lock);
 	return err;
 }
 
 /* Does @p sensor hold a result of procedure @p proc? */
-static bool stored(const struct remappr_part *sensor, uint8_t proc)
+static bool stored(const struct remappr_part *part, uint8_t proc)
 {
-	return sensor->api->has_result != NULL && sensor->api->has_result(sensor->dev, proc);
+	return part->api->has_result != NULL && part->api->has_result(part->dev, proc);
 }
 
 /* May @p value go on setting @p s of @p sensor live? */
-static int live_ok(const struct remappr_part *sensor, const struct remappr_part_setting *s,
+static int live_ok(const struct remappr_part *part, const struct remappr_part_setting *s,
 		   int32_t value)
 {
 	if (s->flags & REMAPPR_PART_FLAG_PERSONALITY) {
@@ -89,7 +89,7 @@ static int live_ok(const struct remappr_part *sensor, const struct remappr_part_
 	if (remappr_part_value_check(s, value) != 0) {
 		return -EINVAL;
 	}
-	if (remappr_part_value_gated(s, value) && !stored(sensor, s->procedure)) {
+	if (remappr_part_value_gated(s, value) && !stored(part, s->procedure)) {
 		return -EPERM;
 	}
 	return 0;
@@ -105,35 +105,35 @@ static int op_set(void *user, uint8_t i, uint8_t id, int32_t value, int32_t *app
 		return err;
 	}
 
-	const struct remappr_part *sensor = remappr_part_at(i);
-	const struct remappr_part_setting *s = &sensor->desc->settings[pos];
+	const struct remappr_part *part = remappr_part_at(i);
+	const struct remappr_part_setting *s = &part->desc->settings[pos];
 
-	err = live_ok(sensor, s, value);
+	err = live_ok(part, s, value);
 	if (err == 0) {
-		err = sensor->api->set(sensor->dev, id, remappr_part_value_snap(s, value),
+		err = part->api->set(part->dev, id, remappr_part_value_snap(s, value),
 				       applied);
 	}
 	if (err == 0) {
-		sensor_states[i].live |= 1U << pos;
+		part_states[i].live |= 1U << pos;
 	}
-	k_mutex_unlock(&sensor_lock);
+	k_mutex_unlock(&part_lock);
 	return err;
 }
 
 /* Sensor @p i's procedure @p proc and its position; lock held on success. */
 static int hold_proc(uint8_t i, uint8_t proc, int *pos)
 {
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 	const struct remappr_part_procedure *p =
-		(sensor == NULL) ? NULL : remappr_part_procedure_find(sensor->desc, proc);
+		(part == NULL) ? NULL : remappr_part_procedure_find(part->desc, proc);
 
-	if (p == NULL || sensor->api->run == NULL || sensor->api->status == NULL) {
+	if (p == NULL || part->api->run == NULL || part->api->status == NULL) {
 		return -ENOENT;
 	}
-	*pos = (int)(p - sensor->desc->procedures);
-	k_mutex_lock(&sensor_lock, K_FOREVER);
-	if (sensor_settle(i) != 0) {
-		k_mutex_unlock(&sensor_lock);
+	*pos = (int)(p - part->desc->procedures);
+	k_mutex_lock(&part_lock, K_FOREVER);
+	if (part_settle(i) != 0) {
+		k_mutex_unlock(&part_lock);
 		return -EAGAIN;
 	}
 	return 0;
@@ -143,15 +143,15 @@ static int hold_proc(uint8_t i, uint8_t proc, int *pos)
 static void keep_result(uint8_t i, uint8_t proc, int pos,
 			const struct remappr_part_status *st)
 {
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 	const uint8_t bit = (uint8_t)(1U << pos);
 
-	if (st->state != REMAPPR_PART_STATE_DONE || !(sensor_states[i].store_due & bit)) {
+	if (st->state != REMAPPR_PART_STATE_DONE || !(part_states[i].store_due & bit)) {
 		return;
 	}
-	sensor_states[i].store_due &= (uint8_t)~bit;
-	if (sensor->desc->procedures[pos].flags & REMAPPR_PART_PROC_HAS_RESULT) {
-		sensor_store_save(i, proc);
+	part_states[i].store_due &= (uint8_t)~bit;
+	if (part->desc->procedures[pos].flags & REMAPPR_PART_PROC_HAS_RESULT) {
+		part_store_save(i, proc);
 	}
 }
 
@@ -173,21 +173,21 @@ static int op_run(void *user, uint8_t i, uint8_t proc, uint8_t step,
 		return err;
 	}
 
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 
-	err = sensor->api->run(sensor->dev, proc, step, st);
+	err = part->api->run(part->dev, proc, step, st);
 	if (err == 0 && step == REMAPPR_PART_STEP_BEGIN) {
-		sensor_states[i].store_due |= (uint8_t)(1U << pos);
+		part_states[i].store_due |= (uint8_t)(1U << pos);
 	}
 	if (err == 0 && step == REMAPPR_PART_STEP_RESET) {
-		sensor_store_forget(i, proc);
-		sensor_drop_ungated(i);
+		part_store_forget(i, proc);
+		part_drop_ungated(i);
 	}
 	if (err == 0) {
 		keep_result(i, proc, pos, st);
 		status_flags(i, proc, st);
 	}
-	k_mutex_unlock(&sensor_lock);
+	k_mutex_unlock(&part_lock);
 	return err;
 }
 
@@ -201,30 +201,30 @@ static int op_status(void *user, uint8_t i, uint8_t proc, struct remappr_part_st
 		return err;
 	}
 
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 
-	err = sensor->api->status(sensor->dev, proc, st);
+	err = part->api->status(part->dev, proc, st);
 	if (err == 0) {
 		keep_result(i, proc, pos, st);
 		status_flags(i, proc, st);
 	}
-	k_mutex_unlock(&sensor_lock);
+	k_mutex_unlock(&part_lock);
 	return err;
 }
 
 static int op_metrics(void *user, uint8_t i, int32_t *values)
 {
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 
 	ARG_UNUSED(user);
-	if (sensor == NULL || sensor->api->metrics == NULL) {
+	if (part == NULL || part->api->metrics == NULL) {
 		return -ENOENT;
 	}
-	k_mutex_lock(&sensor_lock, K_FOREVER);
+	k_mutex_lock(&part_lock, K_FOREVER);
 
-	const int err = sensor->api->metrics(sensor->dev, values);
+	const int err = part->api->metrics(part->dev, values);
 
-	k_mutex_unlock(&sensor_lock);
+	k_mutex_unlock(&part_lock);
 	return err;
 }
 

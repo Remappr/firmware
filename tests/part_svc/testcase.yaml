@@ -4,4 +4,4 @@ tests:
       - native_sim
     integration_platforms:
       - native_sim
-    tags: remappr sensor control
+    tags: remappr part control

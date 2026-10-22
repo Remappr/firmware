@@ -64,19 +64,19 @@ static int load_cb(const char *key, size_t len, settings_read_cb read_cb, void *
 		return 0;
 	}
 
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 	const ssize_t n = read_cb(cb_arg, buf, len);
 
-	if (sensor == NULL || sensor->api->result_import == NULL || n != (ssize_t)len) {
+	if (part == NULL || part->api->result_import == NULL || n != (ssize_t)len) {
 		return 0;
 	}
-	if (sensor->api->result_import(sensor->dev, proc, buf, len) != 0) {
-		LOG_WRN("%s: stored result of procedure %u refused", sensor->desc->name, proc);
+	if (part->api->result_import(part->dev, proc, buf, len) != 0) {
+		LOG_WRN("%s: stored result of procedure %u refused", part->desc->name, proc);
 	}
 	return 0;
 }
 
-void sensor_store_load(void)
+void part_store_load(void)
 {
 	int err = settings_subsys_init();
 
@@ -88,20 +88,20 @@ void sensor_store_load(void)
 	}
 }
 
-void sensor_store_save(uint8_t i, uint8_t proc)
+void part_store_save(uint8_t i, uint8_t proc)
 {
-	const struct remappr_part *sensor = remappr_part_at(i);
+	const struct remappr_part *part = remappr_part_at(i);
 	uint8_t buf[CONFIG_REMAPPR_PART_RESULT_MAX];
 	char key[KEY_LEN];
 
-	if (sensor->api->result_export == NULL) {
+	if (part->api->result_export == NULL) {
 		return;
 	}
 
-	const int n = sensor->api->result_export(sensor->dev, proc, buf, sizeof(buf));
+	const int n = part->api->result_export(part->dev, proc, buf, sizeof(buf));
 
 	if (n < 0) {
-		LOG_WRN("%s: result of procedure %u not exported (%d)", sensor->desc->name,
+		LOG_WRN("%s: result of procedure %u not exported (%d)", part->desc->name,
 			proc, n);
 		return;
 	}
@@ -110,12 +110,12 @@ void sensor_store_save(uint8_t i, uint8_t proc)
 	const int err = settings_save_one(key, buf, (size_t)n);
 
 	if (err != 0) {
-		LOG_WRN("%s: result of procedure %u not stored (%d)", sensor->desc->name, proc,
+		LOG_WRN("%s: result of procedure %u not stored (%d)", part->desc->name, proc,
 			err);
 	}
 }
 
-void sensor_store_forget(uint8_t i, uint8_t proc)
+void part_store_forget(uint8_t i, uint8_t proc)
 {
 	char key[KEY_LEN];
 
@@ -130,17 +130,17 @@ void sensor_store_forget(uint8_t i, uint8_t proc)
 
 #else /* !CONFIG_SETTINGS */
 
-void sensor_store_load(void)
+void part_store_load(void)
 {
 }
 
-void sensor_store_save(uint8_t i, uint8_t proc)
+void part_store_save(uint8_t i, uint8_t proc)
 {
 	ARG_UNUSED(i);
 	ARG_UNUSED(proc);
 }
 
-void sensor_store_forget(uint8_t i, uint8_t proc)
+void part_store_forget(uint8_t i, uint8_t proc)
 {
 	ARG_UNUSED(i);
 	ARG_UNUSED(proc);

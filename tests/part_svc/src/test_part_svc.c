@@ -427,3 +427,33 @@ ZTEST(part_svc, test_9_find)
 	zassert_equal(remappr_part_find(REMAPPR_SENSOR_CLASS_POINTER, REMAPPR_SENSOR_STAY_AWAKE),
 		      -ENOENT);
 }
+
+ZTEST(part_svc, test_9_find_next)
+{
+	const int first = remappr_part_find(REMAPPR_SENSOR_CLASS_POINTER,
+					    REMAPPR_SENSOR_RESOLUTION);
+
+	zassert_equal(first, 0);
+	zassert_equal(remappr_part_find_next((uint8_t)(first + 1), REMAPPR_SENSOR_CLASS_POINTER,
+					     REMAPPR_SENSOR_RESOLUTION),
+		      -ENOENT, "one part of the class");
+}
+
+ZTEST(part_svc, test_a_reset_to_the_settled_default)
+{
+	int32_t applied = 0;
+
+	/* test_7 left RESOLUTION at 1250; at settle it held 800. */
+	zassert_ok(remappr_part_set(0, REMAPPR_SENSOR_RESOLUTION, 2000, &applied));
+	zassert_ok(remappr_part_reset(0, REMAPPR_SENSOR_RESOLUTION, &applied));
+	zassert_equal(applied, 800, "the personality setting's value at settle");
+	zassert_equal(fd.v[REMAPPR_SENSOR_RESOLUTION], 800);
+
+	/* A plain setting goes back to its board default. */
+	zassert_ok(remappr_part_set(0, REMAPPR_SENSOR_ANGLE_SNAP, 0, &applied));
+	zassert_ok(remappr_part_reset(0, REMAPPR_SENSOR_ANGLE_SNAP, &applied));
+	zassert_equal(applied, 1, "remappr,setting-defaults over the hardware");
+
+	zassert_equal(remappr_part_reset(0, 0x7E, &applied), -ENOENT);
+	zassert_equal(remappr_part_reset(1, REMAPPR_SENSOR_RESOLUTION, &applied), -ENOENT);
+}
