@@ -2593,20 +2593,20 @@ ZTEST(control, test_joystick_manifest_map_and_cap)
 
 #include <errno.h>
 
-#include <remappr/sensor.h>
+#include <remappr/part.h>
 
-static const struct remappr_sensor_setting fake_sensor_settings[] = {
-	{.id = REMAPPR_SENSOR_ANGLE_TUNE, .type = REMAPPR_SENSOR_TYPE_INT,
-	 .unit = REMAPPR_SENSOR_UNIT_DEG, .min = -30, .max = 30, .step = 1, .name = "Tune"},
+static const struct remappr_part_setting fake_sensor_settings[] = {
+	{.id = REMAPPR_SENSOR_ANGLE_TUNE, .type = REMAPPR_PART_TYPE_INT,
+	 .unit = REMAPPR_PART_UNIT_DEG, .min = -30, .max = 30, .step = 1, .name = "Tune"},
 };
-static const struct remappr_sensor_procedure fake_sensor_procs[] = {
+static const struct remappr_part_procedure fake_sensor_procs[] = {
 	{.id = REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, .phases = 2,
-	 .flags = REMAPPR_SENSOR_PROC_HAS_RESULT, .name = "Lift cal"},
+	 .flags = REMAPPR_PART_PROC_HAS_RESULT, .name = "Lift cal"},
 };
-static const struct remappr_sensor_metric fake_sensor_metrics[] = {
+static const struct remappr_part_metric fake_sensor_metrics[] = {
 	{.id = REMAPPR_SENSOR_METRIC_SURFACE_QUALITY, .max = 182},
 };
-static const struct remappr_sensor_desc fake_sensor = {
+static const struct remappr_part_desc fake_sensor = {
 	.name = "FAKE", .cls = REMAPPR_SENSOR_CLASS_POINTER, .model_id = 0x3395,
 	.settings = fake_sensor_settings, .setting_count = 1,
 	.procedures = fake_sensor_procs, .procedure_count = 1,
@@ -2615,7 +2615,7 @@ static const struct remappr_sensor_desc fake_sensor = {
 
 static int sens_ret;
 static int32_t sens_last[3];
-static struct remappr_sensor_status sens_status;
+static struct remappr_part_status sens_status;
 
 static uint8_t fake_sensor_count(void *user)
 {
@@ -2623,7 +2623,7 @@ static uint8_t fake_sensor_count(void *user)
 	return 1U;
 }
 
-static const struct remappr_sensor_desc *fake_sensor_desc(void *user, uint8_t sensor)
+static const struct remappr_part_desc *fake_sensor_desc(void *user, uint8_t sensor)
 {
 	ARG_UNUSED(user);
 	return (sensor == 0U) ? &fake_sensor : NULL;
@@ -2652,7 +2652,7 @@ static int fake_sensor_set(void *user, uint8_t sensor, uint8_t id, int32_t value
 }
 
 static int fake_sensor_run(void *user, uint8_t sensor, uint8_t proc, uint8_t step,
-			   struct remappr_sensor_status *st)
+			   struct remappr_part_status *st)
 {
 	ARG_UNUSED(user);
 	sens_last[0] = sensor;
@@ -2663,7 +2663,7 @@ static int fake_sensor_run(void *user, uint8_t sensor, uint8_t proc, uint8_t ste
 }
 
 static int fake_sensor_status(void *user, uint8_t sensor, uint8_t proc,
-			      struct remappr_sensor_status *st)
+			      struct remappr_part_status *st)
 {
 	ARG_UNUSED(user);
 	ARG_UNUSED(sensor);
@@ -2695,7 +2695,7 @@ static void setup_sensor(void)
 	setup_all();
 	sens_ret = 0;
 	memset(sens_last, 0, sizeof(sens_last));
-	sens_status = (struct remappr_sensor_status){0};
+	sens_status = (struct remappr_part_status){0};
 	remappr_control_set_sensor_ops(&ctrl, &fake_sensor_ops, NULL);
 }
 
@@ -2820,7 +2820,7 @@ ZTEST(control, test_sensor_procedure_and_metrics_golden)
 					  0x01, 0x96, 0x00, 0x00, 0x00, 0xB6, 0x00, 0x00, 0x00};
 	const uint8_t pos0[] = {0, 0};
 	const uint8_t run[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION,
-			       REMAPPR_SENSOR_STEP_NEXT};
+			       REMAPPR_PART_STEP_NEXT};
 	const uint8_t which[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION};
 	const uint8_t sensor0[] = {0};
 	uint8_t resp[64];
@@ -2832,15 +2832,15 @@ ZTEST(control, test_sensor_procedure_and_metrics_golden)
 	zassert_equal(n, URESP_DATA + sizeof(proc));
 	zassert_mem_equal(uni_data(resp), proc, sizeof(proc));
 
-	sens_status = (struct remappr_sensor_status){
-		.state = REMAPPR_SENSOR_STATE_RUNNING, .phase = 2, .progress = 1200,
+	sens_status = (struct remappr_part_status){
+		.state = REMAPPR_PART_STATE_RUNNING, .phase = 2, .progress = 1200,
 		.total = 3000,
 	};
 	n = req_uch(REMAPPR_NS_SENSOR, 0x6C, REMAPPR_SENSOR_RUN_PROCEDURE, run, 3, resp,
 		    sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
 	zassert_mem_equal(uni_data(resp), status, sizeof(status));
-	zassert_equal(sens_last[2], REMAPPR_SENSOR_STEP_NEXT);
+	zassert_equal(sens_last[2], REMAPPR_PART_STEP_NEXT);
 
 	n = req_uch(REMAPPR_NS_SENSOR, 0x6D, REMAPPR_SENSOR_GET_PROCEDURE_STATUS, which, 2,
 		    resp, sizeof(resp));
@@ -2848,7 +2848,7 @@ ZTEST(control, test_sensor_procedure_and_metrics_golden)
 	zassert_mem_equal(uni_data(resp), status, sizeof(status));
 
 	/* Idle with a stored result (restored at boot): the flag says so. */
-	sens_status = (struct remappr_sensor_status){.flags = REMAPPR_SENSOR_STATUS_HAS_RESULT};
+	sens_status = (struct remappr_part_status){.flags = REMAPPR_PART_STATUS_HAS_RESULT};
 	n = req_uch(REMAPPR_NS_SENSOR, 0x6F, REMAPPR_SENSOR_GET_PROCEDURE_STATUS, which, 2,
 		    resp, sizeof(resp));
 	zassert_equal(n, URESP_DATA + sizeof(stored));

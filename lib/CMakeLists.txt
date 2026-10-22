@@ -83,10 +83,10 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
 # pointer REL/BTN, key code->position (pure C, native_sim-tested) — §12/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT ui/input)
 
-# Sensor settings: descriptors, value rules, TBL_SENSOR checks, SENSOR-namespace
+# Part settings: descriptors, value rules, TBL_SENSOR checks, SENSOR-namespace
 # replies (pure C, native_sim-tested; docs/sensor-settings-plan.md). Grouped under
-# sensors/ with the other device-neutral sensor models.
-add_subdirectory_ifdef(CONFIG_REMAPPR_SENSOR_SETTINGS sensors/settings)
+# parts/ with the other device-neutral part models.
+add_subdirectory_ifdef(CONFIG_REMAPPR_PART_SETTINGS parts/settings)
 
 # UI feedback cluster, grouped under ui/feedback (paths only — §29 regroup;
 # Kconfig symbols + flat include/remappr/*.h headers unchanged).

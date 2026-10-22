@@ -3,7 +3,7 @@
  * (sensor, registry id, value) entries; an absent table is none; the final gate
  * rejects an unknown version, a short or overrunning frame and more entries
  * than the caller holds (§21). Fitting the entries to the sensors present is
- * the sensor subsystem's check (tests/sensor_settings).
+ * the sensor subsystem's check (tests/part_settings).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -35,7 +35,7 @@ static void blob(struct bb *b, uint16_t ver, const uint8_t *p, size_t n)
 }
 
 static int decode_ver(uint16_t ver, const uint8_t *p, size_t n,
-		      struct remappr_sensor_entry *out, uint16_t cap, uint16_t *count)
+		      struct remappr_part_entry *out, uint16_t cap, uint16_t *count)
 {
 	struct bb b;
 
@@ -45,7 +45,7 @@ static int decode_ver(uint16_t ver, const uint8_t *p, size_t n,
 
 ZTEST(sensor_decode, test_golden)
 {
-	struct remappr_sensor_entry e[4];
+	struct remappr_part_entry e[4];
 	uint16_t n = 0;
 
 	zassert_equal(decode_ver(1, golden, sizeof(golden), e, 4, &n), REMAPPR_CONFIG_OK);
@@ -61,7 +61,7 @@ ZTEST(sensor_decode, test_golden)
 
 ZTEST(sensor_decode, test_absent_table_is_no_entries)
 {
-	struct remappr_sensor_entry e[1];
+	struct remappr_part_entry e[1];
 	uint16_t n = 7;
 	struct bb b;
 
@@ -73,7 +73,7 @@ ZTEST(sensor_decode, test_absent_table_is_no_entries)
 
 ZTEST(sensor_decode, test_unknown_version)
 {
-	struct remappr_sensor_entry e[4];
+	struct remappr_part_entry e[4];
 	uint16_t n;
 
 	zassert_equal(decode_ver(2, golden, sizeof(golden), e, 4, &n),
@@ -85,7 +85,7 @@ ZTEST(sensor_decode, test_short_and_overrunning_frames)
 	static const uint8_t header_only[] = {0x01};
 	static const uint8_t overrun[] = {0x02, 0x00, 0x00, 0x10, 0x00, 0x00,
 					  0x14, 0x00, 0x00, 0x00};
-	struct remappr_sensor_entry e[4];
+	struct remappr_part_entry e[4];
 	uint16_t n;
 
 	zassert_equal(decode_ver(1, header_only, sizeof(header_only), e, 4, &n),
@@ -96,7 +96,7 @@ ZTEST(sensor_decode, test_short_and_overrunning_frames)
 
 ZTEST(sensor_decode, test_more_entries_than_held)
 {
-	struct remappr_sensor_entry e[2];
+	struct remappr_part_entry e[2];
 	uint16_t n;
 
 	zassert_equal(decode_ver(1, golden, sizeof(golden), e, 2, &n),
@@ -106,7 +106,7 @@ ZTEST(sensor_decode, test_more_entries_than_held)
 ZTEST(sensor_decode, test_bytes_past_the_entries_are_skipped)
 {
 	uint8_t longer[sizeof(golden) + 3];
-	struct remappr_sensor_entry e[4];
+	struct remappr_part_entry e[4];
 	uint16_t n;
 
 	memcpy(longer, golden, sizeof(golden));

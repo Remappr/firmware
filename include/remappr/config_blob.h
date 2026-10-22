@@ -34,7 +34,7 @@
 #include <remappr/radio_settings.h>
 #include <remappr/mouse.h> /* accel point, motion flags, button-map size */
 #include <remappr/joystick.h> /* axis config, curves, input count */
-#include <remappr/sensor.h> /* TBL_SENSOR entries */
+#include <remappr/part.h> /* TBL_SENSOR entries */
 
 #ifdef __cplusplus
 extern "C" {
@@ -993,7 +993,7 @@ int remappr_config_decode_joystick(const uint8_t *buf, size_t len,
  *
  * A setting with no entry keeps its default (the adapter's, or the board's
  * remappr,setting-defaults). Whether a sensor exists and lists the setting is
- * the sensor subsystem's check (remappr_sensor_entries_check), not this
+ * the sensor subsystem's check (remappr_part_entries_check), not this
  * decoder's. Bytes past the entries are skipped so a later version may append.
  */
 #define REMAPPR_SENSOR_TBL_HDR_LEN   2U
@@ -1008,7 +1008,7 @@ int remappr_config_decode_joystick(const uint8_t *buf, size_t len,
  *         REMAPPR_CONFIG_ERR_TABLE_FRAME or REMAPPR_CONFIG_ERR_BOUNDS.
  */
 int remappr_config_decode_sensor(const uint8_t *buf, size_t len,
-				 struct remappr_sensor_entry *out, uint16_t cap,
+				 struct remappr_part_entry *out, uint16_t cap,
 				 uint16_t *count);
 
 /* ---- action bindings decode (§F, Phase F) ------------------------------- */

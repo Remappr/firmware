@@ -16,7 +16,7 @@
 #define TBL_VERSION_SUPPORTED 1U
 
 int remappr_config_decode_sensor(const uint8_t *buf, size_t len,
-				 struct remappr_sensor_entry *out, uint16_t cap,
+				 struct remappr_part_entry *out, uint16_t cap,
 				 uint16_t *count)
 {
 	const uint8_t *data;
@@ -45,7 +45,7 @@ int remappr_config_decode_sensor(const uint8_t *buf, size_t len,
 	for (uint8_t i = 0; i < n; i++) {
 		const uint8_t *e = &data[REMAPPR_SENSOR_TBL_HDR_LEN + i * REMAPPR_SENSOR_TBL_ENTRY_LEN];
 
-		out[i] = (struct remappr_sensor_entry){
+		out[i] = (struct remappr_part_entry){
 			.sensor = e[0],
 			.id = e[1],
 			.value = (int32_t)rd_u32(&e[4]),
