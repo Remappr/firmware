@@ -2,7 +2,7 @@
  * Remappr control core — the SENSOR namespace (0x0A, sensor-settings plan §3):
  * the sensors present, each setting's descriptor and value, a live setting
  * change, procedures and their status, and live readings, each through the ops
- * subsys/remappr/sensor wires. Reply bodies come from lib/sensors/settings; the
+ * subsys/remappr/part wires. Reply bodies come from lib/parts/settings; the
  * namespace is provisional (manifest ns_version 0).
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -15,7 +15,7 @@
 
 #include <remappr/byte_order.h>
 #include <remappr/control.h>
-#include <remappr/sensor.h>
+#include <remappr/part.h>
 
 #include "control_sensor.h"
 
@@ -48,7 +48,7 @@ static uint8_t op_status(int err)
 }
 
 /* The descriptor of the sensor named by arg[0], or NULL. */
-static const struct remappr_sensor_desc *sensor_desc(struct remappr_control *c,
+static const struct remappr_part_desc *sensor_desc(struct remappr_control *c,
 						     const uint8_t *arg)
 {
 	const struct remappr_control_sensor_ops *ops = c->sensor_ops;
@@ -66,7 +66,7 @@ static uint8_t encoded(int err)
 static uint8_t h_sensors(struct remappr_control *c, const uint8_t *arg,
 			 uint16_t arg_len, uint8_t *data, size_t dcap, uint16_t *dlen)
 {
-	const struct remappr_sensor_desc *list[REMAPPR_CONTROL_SENSORS_MAX];
+	const struct remappr_part_desc *list[REMAPPR_CONTROL_SENSORS_MAX];
 	const uint8_t total = MIN(c->sensor_ops->count(c->sensor_user),
 				  (uint8_t)REMAPPR_CONTROL_SENSORS_MAX);
 	const uint8_t first = (arg_len >= 1U) ? arg[0] : 0U;
@@ -74,7 +74,7 @@ static uint8_t h_sensors(struct remappr_control *c, const uint8_t *arg,
 	for (uint8_t i = 0; i < total; i++) {
 		list[i] = c->sensor_ops->desc(c->sensor_user, i);
 	}
-	return encoded(remappr_sensor_enc_sensors(list, total, first, data, dcap, dlen));
+	return encoded(remappr_part_enc_sensors(list, total, first, data, dcap, dlen));
 }
 
 static uint8_t h_setting(struct remappr_control *c, const uint8_t *arg,
@@ -88,13 +88,13 @@ static uint8_t h_setting(struct remappr_control *c, const uint8_t *arg,
 		return REMAPPR_CTRL_ERR_CMD;
 	}
 
-	const struct remappr_sensor_desc *d = sensor_desc(c, arg);
+	const struct remappr_part_desc *d = sensor_desc(c, arg);
 
 	if (d == NULL || arg[1] >= d->setting_count) {
 		return REMAPPR_CTRL_ERR_ARG;
 	}
 
-	const struct remappr_sensor_setting *s = &d->settings[arg[1]];
+	const struct remappr_part_setting *s = &d->settings[arg[1]];
 	int32_t value = 0;
 	int32_t dflt = 0;
 	const uint8_t st = op_status(c->sensor_ops->get(c->sensor_user, arg[0], s->id,
@@ -103,7 +103,7 @@ static uint8_t h_setting(struct remappr_control *c, const uint8_t *arg,
 	if (st != REMAPPR_CTRL_OK) {
 		return st;
 	}
-	return encoded(remappr_sensor_enc_setting(s, value, dflt, data, dcap, dlen));
+	return encoded(remappr_part_enc_setting(s, value, dflt, data, dcap, dlen));
 }
 
 static uint8_t h_set(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
@@ -123,7 +123,7 @@ static uint8_t h_set(struct remappr_control *c, const uint8_t *arg, uint16_t arg
 	if (st != REMAPPR_CTRL_OK) {
 		return st;
 	}
-	return encoded(remappr_sensor_enc_applied(applied, data, dcap, dlen));
+	return encoded(remappr_part_enc_applied(applied, data, dcap, dlen));
 }
 
 static uint8_t h_procedure(struct remappr_control *c, const uint8_t *arg,
@@ -133,12 +133,12 @@ static uint8_t h_procedure(struct remappr_control *c, const uint8_t *arg,
 		return REMAPPR_CTRL_ERR_ARG;
 	}
 
-	const struct remappr_sensor_desc *d = sensor_desc(c, arg);
+	const struct remappr_part_desc *d = sensor_desc(c, arg);
 
 	if (d == NULL || arg[1] >= d->procedure_count) {
 		return REMAPPR_CTRL_ERR_ARG;
 	}
-	return encoded(remappr_sensor_enc_procedure(&d->procedures[arg[1]], data, dcap,
+	return encoded(remappr_part_enc_procedure(&d->procedures[arg[1]], data, dcap,
 						       dlen));
 }
 
@@ -152,14 +152,14 @@ static uint8_t h_run(struct remappr_control *c, const uint8_t *arg, uint16_t arg
 		return REMAPPR_CTRL_ERR_ARG;
 	}
 
-	struct remappr_sensor_status st = {0};
+	struct remappr_part_status st = {0};
 	const uint8_t rc = op_status(c->sensor_ops->run(c->sensor_user, arg[0], arg[1],
 							arg[2], &st));
 
 	if (rc != REMAPPR_CTRL_OK) {
 		return rc;
 	}
-	return encoded(remappr_sensor_enc_status(&st, data, dcap, dlen));
+	return encoded(remappr_part_enc_status(&st, data, dcap, dlen));
 }
 
 static uint8_t h_status(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
@@ -172,14 +172,14 @@ static uint8_t h_status(struct remappr_control *c, const uint8_t *arg, uint16_t 
 		return REMAPPR_CTRL_ERR_ARG;
 	}
 
-	struct remappr_sensor_status st = {0};
+	struct remappr_part_status st = {0};
 	const uint8_t rc = op_status(c->sensor_ops->status(c->sensor_user, arg[0], arg[1],
 							   &st));
 
 	if (rc != REMAPPR_CTRL_OK) {
 		return rc;
 	}
-	return encoded(remappr_sensor_enc_status(&st, data, dcap, dlen));
+	return encoded(remappr_part_enc_status(&st, data, dcap, dlen));
 }
 
 static uint8_t h_metrics(struct remappr_control *c, const uint8_t *arg,
@@ -192,7 +192,7 @@ static uint8_t h_metrics(struct remappr_control *c, const uint8_t *arg,
 		return REMAPPR_CTRL_ERR_ARG;
 	}
 
-	const struct remappr_sensor_desc *d = sensor_desc(c, arg);
+	const struct remappr_part_desc *d = sensor_desc(c, arg);
 	int32_t values[REMAPPR_CONTROL_SENSOR_METRICS_MAX] = {0};
 
 	if (d == NULL) {
@@ -207,7 +207,7 @@ static uint8_t h_metrics(struct remappr_control *c, const uint8_t *arg,
 	if (rc != REMAPPR_CTRL_OK) {
 		return rc;
 	}
-	return encoded(remappr_sensor_enc_metrics(d, values, data, dcap, dlen));
+	return encoded(remappr_part_enc_metrics(d, values, data, dcap, dlen));
 }
 
 static const struct sensor_verb verbs[] = {

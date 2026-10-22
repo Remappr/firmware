@@ -17,17 +17,17 @@
 
 LOG_MODULE_DECLARE(remappr_mouse_cfg, LOG_LEVEL_INF);
 
-#if defined(CONFIG_REMAPPR_SENSOR)
-#include <remappr/sensor_registry.h>
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h>
 
 /* The pointer sensor that has setting @p id, and the setting; NULL when none. */
-static const struct remappr_sensor_setting *pointer(uint8_t id, int *index)
+static const struct remappr_part_setting *pointer(uint8_t id, int *index)
 {
-	*index = remappr_sensor_find(REMAPPR_SENSOR_CLASS_POINTER, id);
+	*index = remappr_part_find(REMAPPR_SENSOR_CLASS_POINTER, id);
 	if (*index < 0) {
 		return NULL;
 	}
-	return remappr_sensor_setting_find(remappr_sensor_at((uint8_t)*index)->desc, id);
+	return remappr_part_setting_find(remappr_part_at((uint8_t)*index)->desc, id);
 }
 
 bool mouse_sensor_set_cpi(uint32_t cpi)
@@ -39,7 +39,7 @@ bool mouse_sensor_set_cpi(uint32_t cpi)
 		return false;
 	}
 
-	const int err = remappr_sensor_set((uint8_t)index, REMAPPR_SENSOR_RESOLUTION,
+	const int err = remappr_part_set((uint8_t)index, REMAPPR_SENSOR_RESOLUTION,
 					   (int32_t)cpi, &applied);
 
 	if (err != 0) {
@@ -57,7 +57,7 @@ void mouse_sensor_set_period_us(uint32_t period_us)
 		return;
 	}
 
-	const int err = remappr_sensor_set((uint8_t)index, REMAPPR_SENSOR_READ_PERIOD,
+	const int err = remappr_part_set((uint8_t)index, REMAPPR_SENSOR_READ_PERIOD,
 					   (int32_t)period_us, &applied);
 
 	if (err != 0) {
@@ -68,7 +68,7 @@ void mouse_sensor_set_period_us(uint32_t period_us)
 bool mouse_sensor_dpi_range(struct mouse_dpi_range *out)
 {
 	int index;
-	const struct remappr_sensor_setting *s = pointer(REMAPPR_SENSOR_RESOLUTION, &index);
+	const struct remappr_part_setting *s = pointer(REMAPPR_SENSOR_RESOLUTION, &index);
 
 	if (s == NULL) {
 		return false;
@@ -81,7 +81,7 @@ bool mouse_sensor_dpi_range(struct mouse_dpi_range *out)
 	return true;
 }
 
-#else /* !CONFIG_REMAPPR_SENSOR */
+#else /* !CONFIG_REMAPPR_PART */
 
 bool mouse_sensor_set_cpi(uint32_t cpi)
 {
@@ -100,4 +100,4 @@ bool mouse_sensor_dpi_range(struct mouse_dpi_range *out)
 	return false;
 }
 
-#endif /* CONFIG_REMAPPR_SENSOR */
+#endif /* CONFIG_REMAPPR_PART */

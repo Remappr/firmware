@@ -10,7 +10,7 @@ description: |
   needs a 2 us gap between the address and the data inside one select), so
   the bus's cs-gpios entry for this device is required.
 
-  The generic remappr,setting-defaults (remappr,sensor-settings.yaml) sets the
+  The generic remappr,setting-defaults (remappr,part-settings.yaml) sets the
   product's defaults over the properties below, by registry id; a board built
   from a JSON config uses that.
 
@@ -35,7 +35,7 @@ description: |
 
 compatible: "pixart,paw3395"
 
-include: [spi-device.yaml, "remappr,sensor-settings.yaml"]
+include: [spi-device.yaml, "remappr,part-settings.yaml"]
 
 properties:
   motion-gpios:

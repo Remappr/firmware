@@ -21,7 +21,7 @@ config REMAPPR_PAW3395_INPUT
 	depends on INPUT
 	select SPI
 	select REMAPPR_PAW3395
-	select REMAPPR_SENSOR_ADAPTERS
+	select REMAPPR_PART_ADAPTERS
 	help
 	  SPI driver for the PixArt PAW3395 (docs/paw3395-driver-plan.md):
 	  loads the datasheet power-up setting in the background, then reports
@@ -72,12 +72,12 @@ config REMAPPR_PAW3395_HEALTH_S
 	  0xBF - the datasheet's sign of an ESD or EFT/B upset - reloads the
 	  sensor from its power-up sequence with the settings in force.
 
-config REMAPPR_PAW3395_SENSOR
-	def_bool REMAPPR_PAW3395_INPUT && REMAPPR_SENSOR
+config REMAPPR_PAW3395_ADAPTER
+	def_bool REMAPPR_PAW3395_INPUT && REMAPPR_PART
 	help
-	  The PAW3395's sensor adapter (drivers/input/remappr_paw3395_sensor.c):
-	  its settings, lift calibration and readings under the generic sensor
-	  registry (docs/sensor-settings-plan.md), so the app and the JSON
+	  The PAW3395's part adapter (drivers/input/remappr_paw3395_adapter.c):
+	  its settings, lift calibration and readings under the generic
+	  part registry (docs/sensor-settings-plan.md), so the app and the JSON
 	  config reach them by registry id.
 
 config REMAPPR_PAW3395_SHELL

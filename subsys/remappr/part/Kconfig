@@ -1,0 +1,49 @@
+# Remappr part subsystem: the registry of part adapters (every hardware addon), settling, the
+# config's TBL_SENSOR, the SENSOR control verbs (docs/sensor-settings-plan.md).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_PART_ADAPTERS
+	bool
+	help
+	  Selected by every driver that has a Remappr part adapter, so
+	  the subsystem comes into an image with the part and no list of parts
+	  is kept anywhere.
+
+config REMAPPR_PART
+	bool "Remappr part subsystem (registry, settings, SENSOR verbs)"
+	default y if REMAPPR_PART_ADAPTERS
+	depends on REMAPPR && REMAPPR_CONTROL && REMAPPR_CONFIG_BLOB
+	select REMAPPR_PART_SETTINGS
+	help
+	  The generic home of every part's settings: adapters register with
+	  REMAPPR_PART_DEFINE (<remappr/part_registry.h>); the subsystem
+	  settles each part once it is up (its values as defaults, the
+	  board's remappr,setting-defaults over them), validates and applies a
+	  config's TBL_SENSOR, serves the SENSOR namespace, keeps procedure
+	  results per unit and lets the personality drive the settings it owns.
+	  On by default wherever a part with an adapter and the control plane
+	  are; tests turn it on directly.
+
+if REMAPPR_PART
+
+config REMAPPR_PART_MAX
+	int "Most parts a device has"
+	default 2
+	range 1 8
+
+config REMAPPR_PART_SETTINGS_MAX
+	int "Most settings one part lists"
+	default 24
+	range 1 32
+
+config REMAPPR_PART_ENTRIES_MAX
+	int "Most TBL_SENSOR entries a config may hold"
+	default 48
+	range 1 255
+
+config REMAPPR_PART_RESULT_MAX
+	int "Largest stored procedure result (bytes)"
+	default 16
+	range 1 64
+
+endif # REMAPPR_PART

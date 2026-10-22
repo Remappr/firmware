@@ -1,0 +1,7 @@
+tests:
+  remappr.part_svc:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr sensor control

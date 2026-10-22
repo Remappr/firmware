@@ -63,8 +63,8 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #if defined(REMAPPR_HAVE_CONTROL)
 
 #include <remappr/control.h>
-#if defined(CONFIG_REMAPPR_SENSOR)
-#include <remappr/sensor_registry.h>
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h>
 #endif
 #include <remappr/capabilities.h> /* board hw-caps for the universal GET_PERSONALITY_MAP */
 #include <remappr/control_usb.h> /* event-frame constants, shared by all transports */
@@ -251,8 +251,8 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	 * them to the personality adapter (additive overlay on the keymap). */
 	kb_apply_action_bindings(blob, len);
 #endif
-#if defined(CONFIG_REMAPPR_SENSOR)
-	(void)remappr_sensor_config_apply(blob, len);
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_config_apply(blob, len);
 #endif
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* §15: re-decode the pointer settings from the same freshly-committed blob.
@@ -688,8 +688,8 @@ void control_setup(void)
 	remappr_control_set_input_ops(&control, &remappr_input_table_ops, &kb_inputs);
 #endif
 	remappr_control_set_unicode_ops(&control, &control_unicode_ops, &engine);
-#if defined(CONFIG_REMAPPR_SENSOR)
-	remappr_sensor_control_wire(&control); /* a trackball, a touchpad, ... */
+#if defined(CONFIG_REMAPPR_PART)
+	remappr_part_control_wire(&control); /* a trackball, a touchpad, ... */
 #endif
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
 	remappr_control_set_haptic_handler(&control, kb_control_haptic, NULL);

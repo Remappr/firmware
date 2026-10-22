@@ -66,8 +66,8 @@ void kb_apply_matrix_poll(const struct remappr_keymap *km)
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
-#if defined(CONFIG_REMAPPR_SENSOR)
-#include <remappr/sensor_registry.h> /* TBL_SENSOR: sensor-settings plan §4 */
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h> /* TBL_SENSOR: sensor-settings plan §4 */
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* TBL_RADIO -> remappr_radio_apply_settings */
@@ -566,13 +566,13 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
-#if defined(CONFIG_REMAPPR_SENSOR)
+#if defined(CONFIG_REMAPPR_PART)
 /* Store gate: a config whose TBL_SENSOR does not fit the sensors present is
  * refused at VALIDATE and never becomes active (sensor-settings plan §0). */
 static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
-	return remappr_sensor_config_check(blob, len);
+	return remappr_part_config_check(blob, len);
 }
 #define KB_STORE_ACCEPT kb_store_accept
 #else
@@ -598,8 +598,8 @@ const struct remappr_keymap *load_stored_config(void)
 	 * core needs the backend wired so a host can re-flash (the whole point of
 	 * recovery). An absent/invalid slot (ERR_NO_ACTIVE) still leaves the store
 	 * usable for staging. */
-#if defined(CONFIG_REMAPPR_SENSOR)
-	(void)remappr_sensor_start(); /* defaults before any config applies */
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_start(); /* defaults before any config applies */
 #endif
 	if (kb_store_init() != REMAPPR_STORE_OK) {
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
@@ -646,8 +646,8 @@ const struct remappr_keymap *load_stored_config(void)
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	kb_apply_radio(buf, len); /* kept until remappr_radio_init() picks it up */
 #endif
-#if defined(CONFIG_REMAPPR_SENSOR)
-	(void)remappr_sensor_config_apply(buf, len); /* checked by the store gate */
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_config_apply(buf, len); /* checked by the store gate */
 #endif
 	/* NOTE: the autocorrect dictionary is deliberately NOT bound here — it is
 	 * engine state, and remappr_engine_init() (which runs after this returns)

@@ -16,8 +16,8 @@
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
 #include <remappr/device_config.h>
-#if defined(CONFIG_REMAPPR_SENSOR)
-#include <remappr/sensor_registry.h>
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h>
 #endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h>
@@ -44,8 +44,8 @@ static void apply_defaults(void)
 {
 	config_applied = false;
 	(void)desc->apply(NULL, 0);
-#if defined(CONFIG_REMAPPR_SENSOR)
-	(void)remappr_sensor_config_apply(NULL, 0);
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_config_apply(NULL, 0);
 #endif
 }
 
@@ -55,8 +55,8 @@ static int check_all(const uint8_t *blob, size_t len)
 {
 	int rc = (desc->check != NULL) ? desc->check(blob, len) : 0;
 
-#if defined(CONFIG_REMAPPR_SENSOR)
-	rc = (rc != 0) ? rc : remappr_sensor_config_check(blob, len);
+#if defined(CONFIG_REMAPPR_PART)
+	rc = (rc != 0) ? rc : remappr_part_config_check(blob, len);
 #endif
 	return rc;
 }
@@ -65,8 +65,8 @@ static int apply_all(const uint8_t *blob, size_t len)
 {
 	int rc = desc->apply(blob, len);
 
-#if defined(CONFIG_REMAPPR_SENSOR)
-	rc = (rc != 0) ? rc : remappr_sensor_config_apply(blob, len);
+#if defined(CONFIG_REMAPPR_PART)
+	rc = (rc != 0) ? rc : remappr_part_config_apply(blob, len);
 #endif
 	return rc;
 }
@@ -161,10 +161,10 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 	size_t len;
 
 	desc = d;
-#if defined(CONFIG_REMAPPR_SENSOR)
+#if defined(CONFIG_REMAPPR_PART)
 	/* Before the stored config is applied, so the sensors' defaults are the
 	 * hardware's and the board's, not a config's. */
-	(void)remappr_sensor_start();
+	(void)remappr_part_start();
 #endif
 	int rc = remappr_config_store_init_ex(&store,
 					      remappr_config_store_flash_backend(),
@@ -172,8 +172,8 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 					      accept_for_this_device, NULL);
 
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
-#if defined(CONFIG_REMAPPR_SENSOR)
-	remappr_sensor_control_wire(&control);
+#if defined(CONFIG_REMAPPR_PART)
+	remappr_part_control_wire(&control);
 #endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, diag_fill, NULL);
