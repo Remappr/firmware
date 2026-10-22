@@ -40,44 +40,43 @@ BUILD_ASSERT(!(IS_ENABLED(CONFIG_REMAPPR_CONFIG_STORE_FLASH) &&
 	       IS_ENABLED(CONFIG_REMAPPR_KBD_MATRIX) && !IS_ENABLED(CONFIG_REMAPPR_PART)),
 	     "a keyboard with a stored config and a remappr matrix needs CONFIG_REMAPPR_PART");
 
-/* §20: one scan-timing setting of a config, @p ms on every matrix part the
- * board has. 0 = the board's value (the part's default), so a config without
- * an override undoes an earlier config's tuning rather than inheriting it. No
- * matrix part = no-op. */
-static void apply_matrix_timing(uint8_t id, uint16_t ms)
+/* §20: a config's matrix scan timing (TBL_LAYER's tail) for every matrix part
+ * the board has. Matrix timing is the MATRIX part's own setting now
+ * (TBL_PART); a non-zero tail value is handed to the parts as their lowest
+ * config layer (remappr_part_legacy_set), so a config written before the PART
+ * namespace still tunes the matrix, and TBL_PART wins where it names the same
+ * setting. 0 = the board's value. The parts apply it with the config
+ * (remappr_part_config_apply). Kept for one release. No matrix part = no-op. */
+void kb_apply_matrix_timing(const struct remappr_keymap *km)
 {
 #if defined(CONFIG_REMAPPR_PART)
-	for (int i = remappr_part_find(REMAPPR_SENSOR_CLASS_MATRIX, id); i >= 0;
-	     i = remappr_part_find_next((uint8_t)(i + 1), REMAPPR_SENSOR_CLASS_MATRIX, id)) {
-		int32_t applied = 0;
-		const int err = (ms == 0U) ? remappr_part_reset((uint8_t)i, id, &applied)
-					   : remappr_part_set((uint8_t)i, id, ms, &applied);
+	const struct {
+		uint8_t id;
+		uint16_t ms;
+	} tail[] = {
+		{REMAPPR_SENSOR_SCAN_PERIOD_MS, km->matrix_poll_period_ms},
+		{REMAPPR_SENSOR_DEBOUNCE_PRESS_MS, km->matrix_press_debounce_ms},
+		{REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS, km->matrix_release_debounce_ms},
+	};
+	struct remappr_part_entry e[CONFIG_REMAPPR_PART_MAX * ARRAY_SIZE(tail)];
+	uint16_t n = 0U;
 
-		/* -EAGAIN: not settled yet, so it still holds the board's value. */
-		if (err != 0 && err != -EAGAIN) {
-			LOG_WRN("matrix part %d: setting 0x%02x = %u ms failed (%d)", i, id, ms,
-				err);
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		if (remappr_part_at(i)->desc->cls != REMAPPR_SENSOR_CLASS_MATRIX) {
+			continue;
+		}
+		for (size_t k = 0; k < ARRAY_SIZE(tail); k++) {
+			if (tail[k].ms != 0U) {
+				e[n++] = (struct remappr_part_entry){
+					.sensor = i, .id = tail[k].id, .value = tail[k].ms,
+				};
+			}
 		}
 	}
+	remappr_part_legacy_set(e, n);
 #else
-	ARG_UNUSED(id);
-	ARG_UNUSED(ms);
+	ARG_UNUSED(km);
 #endif
-}
-
-/* §20: push a config's matrix scan debounce into every matrix. Called on boot
- * load and on every COMMIT activation. */
-void kb_apply_matrix_debounce(const struct remappr_keymap *km)
-{
-	apply_matrix_timing(REMAPPR_SENSOR_DEBOUNCE_PRESS_MS, km->matrix_press_debounce_ms);
-	apply_matrix_timing(REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS, km->matrix_release_debounce_ms);
-}
-
-/* §20: push a config's matrix scan poll period into every matrix (see
- * kb_apply_matrix_debounce). Called beside it on boot load and every COMMIT. */
-void kb_apply_matrix_poll(const struct remappr_keymap *km)
-{
-	apply_matrix_timing(REMAPPR_SENSOR_SCAN_PERIOD_MS, km->matrix_poll_period_ms);
 }
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
@@ -652,8 +651,7 @@ const struct remappr_keymap *load_stored_config(void)
 		LOG_WRN("Stored config failed to decode; using built-in keymap");
 		return NULL;
 	}
-	kb_apply_matrix_debounce(&cfg_keymap);
-	kb_apply_matrix_poll(&cfg_keymap);
+	kb_apply_matrix_timing(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* §15: pointer ramp for key-driven motion. Outside the node-bus block —
 	 * the pointer path has nothing to do with clustering, and nesting it there

@@ -348,3 +348,21 @@ void remappr_part_control_wire(struct remappr_control *c)
 	}
 	remappr_control_set_sensor_ops(c, &sensor_ops, NULL);
 }
+
+int remappr_part_live_set(uint8_t index, uint8_t ch, uint8_t id, int32_t value,
+			  int32_t *applied)
+{
+	return op_set(NULL, index, ch, id, value, applied);
+}
+
+int remappr_part_run(uint8_t index, uint8_t ch, uint8_t proc, uint8_t step,
+		     struct remappr_part_status *st)
+{
+	return op_run(NULL, index, ch, proc, step, st);
+}
+
+int remappr_part_suggest(uint8_t index, uint8_t ch, uint8_t proc,
+			 struct remappr_part_suggestion *out, uint8_t max)
+{
+	return op_suggest(NULL, index, ch, proc, out, max);
+}

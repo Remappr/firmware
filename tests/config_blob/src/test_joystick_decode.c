@@ -134,7 +134,33 @@ ZTEST(joystick_decode, test_frame_and_version)
 		      REMAPPR_CONFIG_ERR_TABLE_FRAME, "second entry cut short");
 	zassert_equal(decode(golden, 1, &cfg), REMAPPR_CONFIG_ERR_TABLE_FRAME);
 
-	blob(&b, 2, golden, sizeof(golden));
+	blob(&b, 3, golden, sizeof(golden));
 	zassert_equal(remappr_config_decode_joystick(b.buf, b.len, &cfg),
 		      REMAPPR_CONFIG_ERR_TABLE_VER);
+	blob(&b, 0, golden, sizeof(golden));
+	zassert_equal(remappr_config_decode_joystick(b.buf, b.len, &cfg),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
+/* v2: the report axes only; the shaping is the AXES part's (TBL_PART). */
+ZTEST(joystick_decode, test_v2_meaning_only)
+{
+	static const uint8_t v2[] = {0x08, 0x02, 0x00, 0x01, 0x01, 0xFF};
+	struct remappr_joystick_config cfg;
+	struct bb b;
+
+	blob(&b, 2, v2, sizeof(v2));
+	zassert_equal(remappr_config_decode_joystick(b.buf, b.len, &cfg), REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.version, 2);
+	zassert_equal(cfg.hat_ways, 8);
+	zassert_equal(cfg.axis_set, 0x03);
+	zassert_equal(cfg.axis[0].out_axis, 1, "input 0 on Y");
+	zassert_equal(cfg.axis[1].out_axis, REMAPPR_JOY_AXIS_OFF, "input 1 off");
+	zassert_equal(cfg.axis[0].flags, 0, "no shaping in v2");
+	zassert_equal(cfg.axis[0].inner_pct, 0);
+
+	zassert_equal(decode(golden, sizeof(golden), &cfg), REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.version, 1, "v1 says so, for its legacy shaping");
+	zassert_equal(remappr_config_decode_joystick(NULL, 0, &cfg), REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.version, 0, "absent");
 }

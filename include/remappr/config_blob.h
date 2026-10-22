@@ -954,12 +954,26 @@ int remappr_config_decode_radio(const uint8_t *buf, size_t len,
  *
  * An input with no entry keeps the default (same axis, linear, no deadzone).
  * Bytes past the entries are skipped so a later version may append.
+ *
+ * v2 (docs/part-wire-v1.md §4): what an input MEANS only; its shaping (invert,
+ * radial, curve, deadzones) is the AXES part's, in TBL_PART:
+ *
+ *   u8  hat_ways
+ *   u8  axis_count
+ *   repeat axis_count (REMAPPR_JOYSTICK_TBL_AXIS_LEN_V2 bytes each):
+ *     u8  input
+ *     u8  out_axis
+ *
+ * A v1 table is still read for one release; its shaping then counts as the
+ * AXES part's lowest config layer (remappr_part_legacy_set).
  */
-#define REMAPPR_JOYSTICK_TBL_HDR_LEN  2U
-#define REMAPPR_JOYSTICK_TBL_AXIS_LEN 8U
+#define REMAPPR_JOYSTICK_TBL_HDR_LEN     2U
+#define REMAPPR_JOYSTICK_TBL_AXIS_LEN    8U
+#define REMAPPR_JOYSTICK_TBL_AXIS_LEN_V2 2U
 
 /** Decoded TBL_JOYSTICK: one config per analog input (by input index). */
 struct remappr_joystick_config {
+	uint8_t version;    /* the table's version, 0 when absent         */
 	uint8_t hat_ways;   /* REMAPPR_JOY_HAT_4WAY or _8WAY             */
 	uint8_t axis_set;   /* bit i: the table configured input i        */
 	struct remappr_joy_axis_cfg axis[REMAPPR_JOY_INPUTS_MAX];

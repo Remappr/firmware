@@ -197,7 +197,39 @@ int remappr_part_config_check(const uint8_t *blob, size_t len);
  */
 int remappr_part_config_apply(const uint8_t *blob, size_t len);
 
-/** Wire the SENSOR namespace into @p c (no-op without parts). Built with
+/**
+ * Settings an older personality table still names (TBL_JOYSTICK v1's
+ * deadzones, say), as TBL_PART entries: the lowest config layer, used for a
+ * (part, setting, channel) the active config's TBL_PART leaves out. A
+ * personality hands them over from its apply, which runs before the parts'
+ * (NULL / 0 clears them); an entry naming no part or setting present is
+ * ignored. Kept for one release while the old tables are still read.
+ */
+void remappr_part_legacy_set(const struct remappr_part_entry *entries, uint16_t count);
+
+/** The part on device @p dev (any class), or -ENOENT. */
+int remappr_part_index_of(const void *dev);
+
+/** A live SET_SETTING on channel @p ch, as the PART namespace does (for an
+ *  older verb that still drives the same setting). */
+int remappr_part_live_set(uint8_t index, uint8_t ch, uint8_t id, int32_t value,
+			  int32_t *applied);
+
+/** A RUN_PROCEDURE step on channel @p ch (or REMAPPR_PART_CH_ALL), as the PART
+ *  namespace does, results stored. */
+int remappr_part_run(uint8_t index, uint8_t ch, uint8_t proc, uint8_t step,
+		     struct remappr_part_status *st);
+
+/** What procedure @p proc's last result on channel @p ch suggests, as
+ *  GET_PROCEDURE_RESULT does. @return how many, or a negative errno. */
+int remappr_part_suggest(uint8_t index, uint8_t ch, uint8_t proc,
+			 struct remappr_part_suggestion *out, uint8_t max);
+
+/** Store the result procedure @p proc of part @p index now holds on channel
+ *  @p ch (a result an adapter took over from an older store). */
+void remappr_part_result_save(uint8_t index, uint8_t ch, uint8_t proc);
+
+/** Wire the PART namespace into @p c (no-op without parts). Built with
  *  CONFIG_REMAPPR_CONTROL. */
 void remappr_part_control_wire(struct remappr_control *c);
 

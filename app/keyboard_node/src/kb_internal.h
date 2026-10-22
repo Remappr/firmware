@@ -256,10 +256,9 @@ extern struct k_msgq kb_msgq;
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 const struct remappr_keymap *load_stored_config(void);
 
-/* §20: push @p km's matrix scan debounce into the matrix driver. No-op when
- * both values are 0 or the board has no remappr,kbd-matrix node. */
-void kb_apply_matrix_debounce(const struct remappr_keymap *km);
-void kb_apply_matrix_poll(const struct remappr_keymap *km);
+/* §20: hand @p km's matrix scan timing (TBL_LAYER's tail) to the matrix parts
+ * as their lowest config layer; the parts apply it with the config. */
+void kb_apply_matrix_timing(const struct remappr_keymap *km);
 
 /* §24: when the store holds no config yet, materialize the built-in (DT-derived)
  * keymap @p km as config v1 so the app can READ + round-trip a factory-fresh

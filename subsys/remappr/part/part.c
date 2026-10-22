@@ -46,9 +46,12 @@ extern const struct remappr_part _remappr_part_list_end[];
 struct part_state part_states[CONFIG_REMAPPR_PART_MAX];
 K_MUTEX_DEFINE(part_lock);
 
-/* The active config's entries (none = every setting on its default). */
+/* The active config's entries (none = every setting on its default), and the
+ * entries an older personality table still names, under them. */
 static struct remappr_part_entry active[CONFIG_REMAPPR_PART_ENTRIES_MAX];
 static uint16_t active_count;
+static struct remappr_part_entry legacy[CONFIG_REMAPPR_PART_ENTRIES_MAX];
+static uint16_t legacy_count;
 
 static struct k_work_delayable settle_work;
 static uint16_t settle_tries;
@@ -77,6 +80,16 @@ int remappr_part_find_next(uint8_t from, uint8_t cls, uint8_t id)
 		const struct remappr_part_desc *d = _remappr_part_list_start[i].desc;
 
 		if (d->cls == cls && remappr_part_setting_find(d, id) != NULL) {
+			return i;
+		}
+	}
+	return -ENOENT;
+}
+
+int remappr_part_index_of(const void *dev)
+{
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		if (_remappr_part_list_start[i].dev == dev) {
 			return i;
 		}
 	}
@@ -220,19 +233,35 @@ static bool has_result(uint8_t i, uint8_t ch, uint8_t proc)
 	return part->api->has_result != NULL && part->api->has_result(part->dev, ch, proc);
 }
 
+/* The entry of @p list for setting @p id of part @p i on channel @p ch. */
+static const struct remappr_part_entry *entry_of(const struct remappr_part_entry *list,
+						 uint16_t n, uint8_t i, uint8_t ch, uint8_t id)
+{
+	const struct remappr_part_entry *found = NULL;
+
+	for (uint16_t k = 0; k < n; k++) {
+		if (list[k].sensor == i && list[k].id == id && list[k].ch == ch) {
+			found = &list[k];
+		}
+	}
+	return found;
+}
+
 /* The active config's value for the setting at @p pos of part @p i on channel
- * @p ch, else its default; a gated option without its procedure's result is
- * the default too. */
+ * @p ch, else an older table's, else its default; a gated option without its
+ * procedure's result is the default too. */
 static int32_t wanted(uint8_t i, uint8_t ch, uint8_t pos)
 {
 	const struct remappr_part *part = remappr_part_at(i);
 	const struct remappr_part_setting *s = &part->desc->settings[pos];
+	const struct remappr_part_entry *e = entry_of(active, active_count, i, ch, s->id);
 	int32_t value = part_states[i].dflt[ch][pos];
 
-	for (uint16_t k = 0; k < active_count; k++) {
-		if (active[k].sensor == i && active[k].id == s->id && active[k].ch == ch) {
-			value = active[k].value;
-		}
+	if (e == NULL) {
+		e = entry_of(legacy, legacy_count, i, ch, s->id);
+	}
+	if (e != NULL && remappr_part_value_check(s, e->value) == 0) {
+		value = e->value;
 	}
 	if (remappr_part_value_gated(s, value) && !has_result(i, ch, s->procedure)) {
 		LOG_WRN("%s: 0x%02x = %d needs a procedure first; default kept",
@@ -391,6 +420,26 @@ int remappr_part_reset(uint8_t index, uint8_t id, int32_t *applied)
 	}
 	k_mutex_unlock(&part_lock);
 	return err;
+}
+
+void remappr_part_legacy_set(const struct remappr_part_entry *entries, uint16_t count)
+{
+	k_mutex_lock(&part_lock, K_FOREVER);
+	legacy_count = (entries == NULL) ? 0U : MIN(count, (uint16_t)ARRAY_SIZE(legacy));
+	if (legacy_count > 0U) {
+		memcpy(legacy, entries, legacy_count * sizeof(legacy[0]));
+	}
+	k_mutex_unlock(&part_lock);
+}
+
+void remappr_part_result_save(uint8_t index, uint8_t ch, uint8_t proc)
+{
+	if (remappr_part_at(index) == NULL) {
+		return;
+	}
+	k_mutex_lock(&part_lock, K_FOREVER);
+	part_store_save(index, ch, proc);
+	k_mutex_unlock(&part_lock);
 }
 
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB)
