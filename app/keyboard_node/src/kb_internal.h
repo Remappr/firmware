@@ -97,11 +97,10 @@ struct keymap_entry {
 #define KB_NUM_LAYER_NODES 0
 #endif
 
-/* Rotary encoders this board scans (gpio-qdec nodes). Used to declare our own
+/* Rotary encoders this node owns: its ENCODER parts. Used to declare our own
  * geometry at join and as the floor of the cluster encoder space — a follower's
  * encoders are placed above the ones we own. */
-#define KB_QDEC_ADD_ONE(node) +1
-#define KB_NUM_ENCODERS (0 DT_FOREACH_STATUS_OKAY(gpio_qdec, KB_QDEC_ADD_ONE))
+uint8_t kb_num_encoders(void);
 
 /* An encoder detent reaches the run loop through kb_msgq like a key, in a code
  * space of its own: code = REMAPPR_KB_ENCODER_BASE + cluster encoder index, with

@@ -124,6 +124,11 @@ int remappr_part_find_next(uint8_t from, uint8_t cls, uint8_t id);
  */
 int remappr_part_class_rank(const void *dev, uint8_t cls);
 
+/** How many parts of class @p cls the image has: a personality sizes what it
+ *  owns per part (an encoder's detent count, say) from this, never from a
+ *  devicetree compatible. */
+uint8_t remappr_part_class_count(uint8_t cls);
+
 /**
  * Put @p id on part @p index back to its default: the value it had when the
  * part settled, with the board's remappr,setting-defaults over it. For the

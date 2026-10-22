@@ -97,6 +97,18 @@ int remappr_part_class_rank(const void *dev, uint8_t cls)
 	return -ENOENT;
 }
 
+uint8_t remappr_part_class_count(uint8_t cls)
+{
+	uint8_t n = 0U;
+
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		if (_remappr_part_list_start[i].desc->cls == cls) {
+			n++;
+		}
+	}
+	return n;
+}
+
 static bool is_personality(const struct remappr_part_setting *s)
 {
 	return (s->flags & REMAPPR_PART_FLAG_PERSONALITY) != 0U;
