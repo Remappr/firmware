@@ -37,6 +37,7 @@ being found; wrap that fixture in a snippet instead, as
 | `tier0.conf` + `tier0_nucleo_u5a5zj_q.overlay` | A breadboard rig: a 4-way switch, a push button and an encoder |
 | `tier05.conf` + `tier05_ws2812_nucleo_u5a5zj_q.overlay` | A WS2812 strip, so lighting is visible (layer on tier 0) |
 | `tier1.conf` + `tier1_adc_fader_nucleo_u5a5zj_q.overlay` | An analog fader driving RGB brightness (layer on tier 0.5) |
+| `oled_enc.conf` + `oled_enc_nucleo_u5a5zj_q.overlay` | An SH1106 OLED + EC11 module (encoder part, three buttons) beside the bench14 matrix, strip, coprocessor and node bus |
 | `unicode_shell.conf` + `unicode_nucleo_u5a5zj_q.overlay` | The `&unicode` emitter, driven through the input shell |
 
 Before injecting key presses from a shell on a bench machine, make sure the
