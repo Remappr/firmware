@@ -131,8 +131,12 @@ enum remappr_ui_ev_type {
  * output element type of remappr_ui_encoder_expand().
  */
 struct remappr_ui_raw {
-	/* Widest first: 8 bytes, not 12, per queued sample (host-only struct,
-	 * never serialized, initialized by field name everywhere). */
+	/* Widest first (host-only struct, never serialized, initialized by field
+	 * name everywhere). */
+	/** The device that reported it, opaque here (a Zephyr struct device * in
+	 *  the glue), so a personality can name its source (which encoder, which
+	 *  part) without decoding the event code. NULL when not known. */
+	const void *src;
 	int32_t  value; /**< rel delta, abs raw sample, or key value (0/1)        */
 	uint16_t code;  /**< INPUT_REL_x / INPUT_BTN_x / INPUT_KEY_x / INPUT_ABS_x */
 	uint8_t  type;  /**< enum remappr_ui_ev_type */

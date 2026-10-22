@@ -36,6 +36,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	}
 
 	struct remappr_ui_raw raw = {
+		.src = evt->dev,
 		.type = (uint8_t)evt->type,
 		.code = evt->code,
 		.value = evt->value,

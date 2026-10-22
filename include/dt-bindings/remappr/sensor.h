@@ -24,6 +24,7 @@
 #define REMAPPR_SENSOR_CLASS_IMU     3 /* inertial measurement unit  */
 #define REMAPPR_SENSOR_CLASS_ANALOG  4 /* analog axes                */
 #define REMAPPR_SENSOR_CLASS_MATRIX  5 /* scanned key matrix         */
+#define REMAPPR_SENSOR_CLASS_ENCODER 6 /* rotary encoder (detents)   */
 
 /* ---- settings ----------------------------------------------------------------
  * 0x01-0x0F: driven by the personality (flag PERSONALITY), not set directly.

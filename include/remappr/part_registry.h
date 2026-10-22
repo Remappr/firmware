@@ -116,6 +116,15 @@ int remappr_part_find(uint8_t cls, uint8_t id);
 int remappr_part_find_next(uint8_t from, uint8_t cls, uint8_t id);
 
 /**
+ * Which of its class the part on device @p dev is: 0 for the first part of
+ * class @p cls (in part index order, which follows devicetree order for one
+ * adapter), 1 for the second, ... So a personality names "encoder 1" by the
+ * device an input event came from, never by a driver or an event code.
+ * @return the rank, or -ENOENT when no part of that class sits on @p dev.
+ */
+int remappr_part_class_rank(const void *dev, uint8_t cls);
+
+/**
  * Put @p id on part @p index back to its default: the value it had when the
  * part settled, with the board's remappr,setting-defaults over it. For the
  * personality's "no override" (a config field of 0 meaning the board's value).
@@ -149,7 +158,8 @@ int remappr_part_config_check(const uint8_t *blob, size_t len);
  */
 int remappr_part_config_apply(const uint8_t *blob, size_t len);
 
-/** Wire the SENSOR namespace into @p c (no-op without sensors). */
+/** Wire the SENSOR namespace into @p c (no-op without parts). Built with
+ *  CONFIG_REMAPPR_CONTROL. */
 void remappr_part_control_wire(struct remappr_control *c);
 
 #ifdef __cplusplus

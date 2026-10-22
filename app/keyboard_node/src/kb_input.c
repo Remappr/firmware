@@ -19,8 +19,16 @@
 #if defined(CONFIG_REMAPPR_HID)
 
 #include <zephyr/input/input.h>
+#include <zephyr/sys/util.h>
+
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h> /* each encoder is an ENCODER part */
+#endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
+
+/* Detent accumulators: one per encoder the board has (at least one slot). */
+#define KB_ENCODER_SLOTS MAX(KB_NUM_ENCODERS, 1)
 
 /* Sized by Kconfig: a producer that finds it full drops the event, and a dropped
  * release is a stuck key (the run loop drains it whole each iteration). */
@@ -44,21 +52,16 @@ static uint32_t kb_capture_us(void)
 #endif
 }
 
-int kb_encoder_index_for_code(uint16_t code)
+int kb_encoder_index(const void *src)
 {
-	/* gpio-qdec reports one relative axis per node, so the axis identifies the
-	 * encoder: WHEEL is the first, HWHEEL the second, MISC the third. An axis
-	 * this board does not use is not an encoder we can name. */
-	switch (code) {
-	case INPUT_REL_WHEEL:
-		return 0;
-	case INPUT_REL_HWHEEL:
-		return 1;
-	case INPUT_REL_MISC:
-		return 2;
-	default:
-		return -1;
-	}
+#if defined(CONFIG_REMAPPR_PART)
+	const int rank = remappr_part_class_rank(src, REMAPPR_SENSOR_CLASS_ENCODER);
+
+	return (rank >= 0) ? rank : -1;
+#else
+	ARG_UNUSED(src);
+	return -1; /* no part registry: no encoder adapter, so no encoder */
+#endif
 }
 
 /* Queue one detent for the run loop, which fires the keymap's encoder binding
@@ -100,7 +103,9 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
-	struct remappr_ui_encoder enc = {0};
+	/* One detent accumulator per encoder: a part-turn on one must not
+	 * complete a detent on another. */
+	static struct remappr_ui_encoder enc[KB_ENCODER_SLOTS];
 
 	while (true) {
 		struct remappr_ui_raw raw;
@@ -110,14 +115,17 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 		}
 
 		if (raw.type == REMAPPR_UI_EV_REL) {
+			const int index = kb_encoder_index(raw.src);
 			struct remappr_ui_detents det;
 
-			remappr_ui_encoder_feed(&enc, raw.value, 1, &det);
+			if (index < 0 || index >= KB_ENCODER_SLOTS) {
+				continue; /* a relative axis that is no encoder of ours */
+			}
+			remappr_ui_encoder_feed(&enc[index], raw.value, 1, &det);
 			/* §4a: a detent fires the keymap's encoder binding (TBL_ENCODER)
 			 * through the run loop — the live caller the engine's encoder
 			 * entry point never had. */
-			kb_encoder_post(kb_encoder_index_for_code(raw.code),
-					det.dir == REMAPPR_UI_CW, det.steps);
+			kb_encoder_post(index, det.dir == REMAPPR_UI_CW, det.steps);
 			continue;
 		}
 
@@ -150,8 +158,7 @@ static void input_cb(struct input_event *evt, void *user_data)
 		int32_t steps = (evt->value >= 0) ? evt->value : -evt->value;
 		/* §4a: fire the keymap's encoder binding for this detent. The driver
 		 * already reports whole steps here, so no residual to carry. */
-		kb_encoder_post(kb_encoder_index_for_code((uint16_t)evt->code),
-				evt->value >= 0, (uint32_t)steps);
+		kb_encoder_post(kb_encoder_index(evt->dev), evt->value >= 0, (uint32_t)steps);
 		return;
 	}
 

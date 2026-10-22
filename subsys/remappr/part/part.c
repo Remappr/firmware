@@ -79,6 +79,24 @@ int remappr_part_find_next(uint8_t from, uint8_t cls, uint8_t id)
 	return -ENOENT;
 }
 
+int remappr_part_class_rank(const void *dev, uint8_t cls)
+{
+	int rank = 0;
+
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		const struct remappr_part *part = &_remappr_part_list_start[i];
+
+		if (part->desc->cls != cls) {
+			continue;
+		}
+		if (part->dev == dev) {
+			return rank;
+		}
+		rank++;
+	}
+	return -ENOENT;
+}
+
 static bool is_personality(const struct remappr_part_setting *s)
 {
 	return (s->flags & REMAPPR_PART_FLAG_PERSONALITY) != 0U;
@@ -309,7 +327,8 @@ int remappr_part_reset(uint8_t index, uint8_t id, int32_t *applied)
 	return err;
 }
 
-/* The descriptors of the sensors present, in index order. */
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB)
+/* The descriptors of the parts present, in index order. */
 static uint8_t descs(const struct remappr_part_desc **out)
 {
 	const uint8_t n = remappr_part_count();
@@ -356,6 +375,7 @@ int remappr_part_config_apply(const uint8_t *blob, size_t len)
 	k_mutex_unlock(&part_lock);
 	return rc;
 }
+#endif /* CONFIG_REMAPPR_CONFIG_BLOB */
 
 #if defined(CONFIG_REMAPPR_MODULE_MGR)
 /* On the unified boot path the module manager starts the subsystem; an image
