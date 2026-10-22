@@ -55,9 +55,14 @@ enum remappr_part_unit {
 #define REMAPPR_PART_FLAG_ADVANCED        (1U << 0) /* folded away in the UI       */
 #define REMAPPR_PART_FLAG_NEEDS_PROCEDURE (1U << 1) /* some options need a result  */
 #define REMAPPR_PART_FLAG_PERSONALITY     (1U << 2) /* set by the personality only */
+#define REMAPPR_PART_FLAG_PER_CHANNEL     (1U << 3) /* one value per channel       */
 
 /** Procedure flags. */
-#define REMAPPR_PART_PROC_HAS_RESULT (1U << 0) /* a finished run leaves a stored result */
+#define REMAPPR_PART_PROC_HAS_RESULT  (1U << 0) /* a finished run leaves a stored result */
+#define REMAPPR_PART_PROC_PER_CHANNEL (1U << 1) /* runs on one channel (or every one)    */
+
+/** Channel argument meaning "every channel" (RUN_PROCEDURE). */
+#define REMAPPR_PART_CH_ALL 0xFFU
 
 /** Most options an ENUM setting lists. */
 #define REMAPPR_PART_OPTIONS_MAX 8U
@@ -98,11 +103,24 @@ struct remappr_part_metric {
 	int32_t max; /* the most it reads, for a meter */
 };
 
-/** What a sensor is and what it can do. Constant: the adapter's tables. */
+/** One run of channels a part emits or accepts (GET_IO). */
+struct remappr_part_io {
+	uint8_t kind;     /* REMAPPR_PART_IO_*            */
+	uint8_t first_ch;
+	uint8_t count;
+	uint8_t flags;    /* kind-specific                */
+	uint16_t a;       /* kind-specific (registry)     */
+	uint16_t b;
+};
+
+/** What a part is and what it can do. Constant: the adapter's tables. */
 struct remappr_part_desc {
 	const char *name; /* the part, e.g. "PAW3395" */
 	uint8_t cls;      /* REMAPPR_SENSOR_CLASS_*   */
 	uint16_t model_id;
+	uint8_t channels; /* same units it carries; 0 reads as 1 */
+	const struct remappr_part_io *io;
+	uint8_t io_count;
 	const struct remappr_part_setting *settings;
 	uint8_t setting_count;
 	const struct remappr_part_procedure *procedures;
@@ -117,6 +135,8 @@ enum remappr_part_step {
 	REMAPPR_PART_STEP_NEXT   = 1, /* end the current phase, go to the next */
 	REMAPPR_PART_STEP_CANCEL = 2, /* stop, keep the stored result          */
 	REMAPPR_PART_STEP_RESET  = 3, /* forget the stored result              */
+	REMAPPR_PART_STEP_UNDO   = 4, /* back to the result before the last
+				       * finish, RESET or UNDO                 */
 };
 
 /** Procedure states. */
@@ -145,12 +165,34 @@ struct remappr_part_status {
 			    * adapter's has_result, the adapter leaves them 0          */
 };
 
-/** One TBL_SENSOR entry: a setting's value for one sensor. */
+/** One TBL_PART entry: a setting's value for one part (and channel). */
 struct remappr_part_entry {
-	uint8_t sensor; /* index among the device's sensors */
-	uint8_t id;     /* REMAPPR_SENSOR_<setting>         */
+	uint8_t sensor; /* index among the device's parts      */
+	uint8_t id;     /* REMAPPR_SENSOR_<setting>            */
+	uint8_t ch;     /* channel; 0 unless PER_CHANNEL       */
 	int32_t value;
 };
+
+/** Most suggestions a finished procedure returns (GET_PROCEDURE_RESULT). */
+#define REMAPPR_PART_SUGGEST_MAX 8U
+
+/** One suggested setting value (GET_PROCEDURE_RESULT). */
+struct remappr_part_suggestion {
+	uint8_t id;
+	int32_t value;
+};
+
+/** @p desc's channel count (at least 1). */
+static inline uint8_t remappr_part_channels(const struct remappr_part_desc *desc)
+{
+	return (desc->channels == 0U) ? 1U : desc->channels;
+}
+
+/** Does setting @p s take a value per channel? */
+static inline bool remappr_part_per_channel(const struct remappr_part_setting *s)
+{
+	return (s->flags & REMAPPR_PART_FLAG_PER_CHANNEL) != 0U;
+}
 
 /* ---- values -------------------------------------------------------------------- */
 
@@ -179,10 +221,11 @@ int32_t remappr_part_value_snap(const struct remappr_part_setting *s, int32_t va
 bool remappr_part_value_gated(const struct remappr_part_setting *s, int32_t value);
 
 /**
- * Check a config's TBL_SENSOR entries against the sensors present (@p sensors,
- * @p sensor_count, in index order): each names a sensor that exists and a
- * setting its adapter lists, not one the personality owns, with a value the
- * setting takes, and no (sensor, setting) twice.
+ * Check a config's TBL_PART entries against the parts present (@p sensors,
+ * @p sensor_count, in index order): each names a part that exists and a
+ * setting its adapter lists, not one the personality owns, a channel the part
+ * has (and 0 unless the setting is PER_CHANNEL), with a value the setting
+ * takes, and no (part, setting, channel) twice.
  * @return REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_REFERENCE (no such sensor) or
  *         REMAPPR_CONFIG_ERR_BOUNDS (the rest).
  */
@@ -191,23 +234,34 @@ int remappr_part_entries_check(const struct remappr_part_entry *entries,
 				 const struct remappr_part_desc *const *sensors,
 				 uint8_t sensor_count);
 
-/* ---- SENSOR-namespace replies (plan §3; little-endian) ------------------------------
+/* ---- PART-namespace replies (ns_version 1; little-endian) ---------------------------
  * Each writes one reply body into @p buf and its length into *@p len.
  * @return 0, or -ENOSPC when @p cap cannot hold it.
  */
 
-/** GET_SENSORS from @p first: u8 ver | u8 total | u8 n | n x {u8 index | u8 class
- *  | u16 model_id | u8 settings | u8 procedures | u8 metrics | u8 name_len |
- *  name}. As many as fit @p cap (at least one when @p first < total). */
+/** GET_PARTS from @p first: u8 ver(=2) | u8 total | u8 n | n x {u8 index |
+ *  u8 class | u16 model_id | u8 channels | u8 settings | u8 procedures |
+ *  u8 metrics | u8 io | u8 name_len | name}. As many as fit @p cap (at least
+ *  one when @p first < total). */
 int remappr_part_enc_sensors(const struct remappr_part_desc *const *sensors,
 			       uint8_t count, uint8_t first, uint8_t *buf, size_t cap,
 			       uint16_t *len);
 
-/** GET_SETTING: u8 ver | u8 id | u8 type | u8 flags | u8 unit | i32 value |
- *  i32 default, then INT: i32 min | i32 max | i32 step; ENUM: u8 n | n x u8 code
- *  | u8 gated_mask | u8 procedure; then u8 name_len | name. */
-int remappr_part_enc_setting(const struct remappr_part_setting *s, int32_t value,
-			       int32_t dflt, uint8_t *buf, size_t cap, uint16_t *len);
+/** GET_SETTING: u8 ver(=2) | u8 id | u8 type | u8 flags | u8 unit | u8 ch |
+ *  i32 value | i32 default, then INT: i32 min | i32 max | i32 step; ENUM: u8 n
+ *  | n x u8 code | u8 gated_mask | u8 procedure; then u8 name_len | name. */
+int remappr_part_enc_setting(const struct remappr_part_setting *s, uint8_t ch,
+			       int32_t value, int32_t dflt, uint8_t *buf, size_t cap,
+			       uint16_t *len);
+
+/** GET_IO from @p first: u8 ver | u8 total | u8 n | n x {u8 kind | u8 first_ch |
+ *  u8 count | u8 flags | u16 a | u16 b}. As many as fit @p cap. */
+int remappr_part_enc_io(const struct remappr_part_desc *desc, uint8_t first,
+			  uint8_t *buf, size_t cap, uint16_t *len);
+
+/** GET_PROCEDURE_RESULT: u8 ver | u8 n | n x {u8 setting_id | i32 value}. */
+int remappr_part_enc_suggestions(const struct remappr_part_suggestion *sg, uint8_t n,
+				   uint8_t *buf, size_t cap, uint16_t *len);
 
 /** GET_PROCEDURE: u8 ver | u8 id | u8 phases | u8 flags | u8 name_len | name. */
 int remappr_part_enc_procedure(const struct remappr_part_procedure *p,

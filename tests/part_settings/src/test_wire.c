@@ -32,10 +32,10 @@ static const struct remappr_part_desc *const two[] = {&fx_desc, &fx_bare};
 ZTEST(part_wire, test_sensors_golden)
 {
 	static const uint8_t golden[] = {
-		0x01, 0x02, 0x02,
-		0x00, 0x01, 0x95, 0x33, 0x05, 0x01, 0x02,
+		0x02, 0x02, 0x02,
+		0x00, 0x01, 0x95, 0x33, 0x01, 0x05, 0x01, 0x02, 0x00,
 		0x08, 'F', 'A', 'K', 'E', '3', '3', '9', '5',
-		0x01, 0x03, 0x01, 0x00, 0x00, 0x00, 0x00,
+		0x01, 0x03, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
 		0x04, 'B', 'A', 'R', 'E',
 	};
 	uint8_t buf[64];
@@ -51,8 +51,8 @@ ZTEST(part_wire, test_sensors_page)
 	uint16_t len = 0;
 
 	/* Room for one: the reply says total 2, n 1; ask again from 1. */
-	zassert_ok(remappr_part_enc_sensors(two, 2, 0, buf, 19, &len));
-	zassert_equal(len, 19);
+	zassert_ok(remappr_part_enc_sensors(two, 2, 0, buf, 21, &len));
+	zassert_equal(len, 21);
 	zassert_equal(buf[1], 2);
 	zassert_equal(buf[2], 1);
 	zassert_ok(remappr_part_enc_sensors(two, 2, 1, buf, sizeof(buf), &len));
@@ -69,7 +69,7 @@ ZTEST(part_wire, test_sensors_page)
 ZTEST(part_wire, test_setting_int_golden)
 {
 	static const uint8_t golden[] = {
-		0x01, 0x12, 0x02, 0x00, 0x03,
+		0x02, 0x12, 0x02, 0x00, 0x03, 0x00,
 		0xF4, 0xFF, 0xFF, 0xFF, /* value -12   */
 		0x00, 0x00, 0x00, 0x00, /* default 0   */
 		0xE2, 0xFF, 0xFF, 0xFF, /* min -30     */
@@ -80,14 +80,14 @@ ZTEST(part_wire, test_setting_int_golden)
 	uint8_t buf[64];
 	uint16_t len = 0;
 
-	zassert_ok(remappr_part_enc_setting(&fx_settings[2], -12, 0, buf, sizeof(buf), &len));
+	zassert_ok(remappr_part_enc_setting(&fx_settings[2], 0, -12, 0, buf, sizeof(buf), &len));
 	ZASSERT_BYTES(buf, len, golden);
 }
 
 ZTEST(part_wire, test_setting_enum_golden)
 {
 	static const uint8_t golden[] = {
-		0x01, 0x10, 0x03, 0x02, 0x00,
+		0x02, 0x10, 0x03, 0x02, 0x00, 0x00,
 		0x14, 0x00, 0x00, 0x00, /* value 2 mm   */
 		0x0A, 0x00, 0x00, 0x00, /* default 1 mm */
 		0x03, 0x0A, 0x14, 0x00, /* 1 mm, 2 mm, calibrated */
@@ -97,7 +97,7 @@ ZTEST(part_wire, test_setting_enum_golden)
 	uint8_t buf[64];
 	uint16_t len = 0;
 
-	zassert_ok(remappr_part_enc_setting(&fx_settings[0], REMAPPR_SENSOR_LIFT_2MM,
+	zassert_ok(remappr_part_enc_setting(&fx_settings[0], 0, REMAPPR_SENSOR_LIFT_2MM,
 					      REMAPPR_SENSOR_LIFT_1MM, buf, sizeof(buf), &len));
 	ZASSERT_BYTES(buf, len, golden);
 }
@@ -105,7 +105,7 @@ ZTEST(part_wire, test_setting_enum_golden)
 ZTEST(part_wire, test_setting_bool_golden)
 {
 	static const uint8_t golden[] = {
-		0x01, 0x11, 0x01, 0x00, 0x00,
+		0x02, 0x11, 0x01, 0x00, 0x00, 0x00,
 		0x01, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00,
 		0x04, 'S', 'n', 'a', 'p',
@@ -113,9 +113,9 @@ ZTEST(part_wire, test_setting_bool_golden)
 	uint8_t buf[64];
 	uint16_t len = 0;
 
-	zassert_ok(remappr_part_enc_setting(&fx_settings[1], 1, 0, buf, sizeof(buf), &len));
+	zassert_ok(remappr_part_enc_setting(&fx_settings[1], 0, 1, 0, buf, sizeof(buf), &len));
 	ZASSERT_BYTES(buf, len, golden);
-	zassert_equal(remappr_part_enc_setting(&fx_settings[1], 1, 0, buf, 17, &len), -ENOSPC);
+	zassert_equal(remappr_part_enc_setting(&fx_settings[1], 0, 1, 0, buf, 17, &len), -ENOSPC);
 }
 
 ZTEST(part_wire, test_longest_setting_fits_the_unsealed_chunk)
@@ -130,10 +130,10 @@ ZTEST(part_wire, test_longest_setting_fits_the_unsealed_chunk)
 	uint8_t buf[64];
 	uint16_t len = 0;
 
-	zassert_ok(remappr_part_enc_setting(&widest_int, 0, 0, buf, sizeof(buf), &len));
+	zassert_ok(remappr_part_enc_setting(&widest_int, 0, 0, 0, buf, sizeof(buf), &len));
 	zassert_true(len <= UNSEALED_CHUNK, "INT %u", len);
 	zassert_equal(buf[len - 13U], REMAPPR_PART_NAME_MAX, "name cut to 12");
-	zassert_ok(remappr_part_enc_setting(&widest_enum, 0, 0, buf, sizeof(buf), &len));
+	zassert_ok(remappr_part_enc_setting(&widest_enum, 0, 0, 0, buf, sizeof(buf), &len));
 	zassert_true(len <= UNSEALED_CHUNK, "ENUM %u", len);
 }
 
@@ -165,4 +165,79 @@ ZTEST(part_wire, test_procedure_status_metrics_applied)
 	zassert_ok(remappr_part_enc_applied(800, buf, sizeof(buf), &len));
 	ZASSERT_BYTES(buf, len, applied);
 	zassert_equal(remappr_part_enc_status(&st, buf, 8, &len), -ENOSPC);
+}
+
+ZTEST(part_wire, test_setting_carries_its_channel)
+{
+	const struct remappr_part_setting dz = {
+		.id = REMAPPR_SENSOR_DEADZONE_INNER, .type = REMAPPR_PART_TYPE_INT,
+		.flags = REMAPPR_PART_FLAG_PER_CHANNEL, .unit = REMAPPR_PART_UNIT_PERCENT,
+		.min = 0, .max = 99, .step = 1, .name = "Inner",
+	};
+	uint8_t buf[64];
+	uint16_t len = 0;
+
+	zassert_ok(remappr_part_enc_setting(&dz, 4, 12, 5, buf, sizeof(buf), &len));
+	zassert_equal(buf[0], 2);
+	zassert_equal(buf[3], REMAPPR_PART_FLAG_PER_CHANNEL);
+	zassert_equal(buf[5], 4, "channel");
+	zassert_equal(buf[6], 12, "value");
+	zassert_equal(buf[10], 5, "default");
+}
+
+ZTEST(part_wire, test_io_golden_and_page)
+{
+	static const struct remappr_part_io io[] = {
+		{.kind = REMAPPR_PART_IO_ABS, .first_ch = 0, .count = 6, .a = 12},
+		{.kind = REMAPPR_PART_IO_DISPLAY, .first_ch = 0, .count = 1, .a = 128, .b = 64},
+	};
+	const struct remappr_part_desc d = {.name = "IO", .io = io, .io_count = 2};
+	static const uint8_t golden[] = {
+		0x01, 0x02, 0x02,
+		0x02, 0x00, 0x06, 0x00, 0x0C, 0x00, 0x00, 0x00,
+		0x84, 0x00, 0x01, 0x00, 0x80, 0x00, 0x40, 0x00,
+	};
+	uint8_t buf[64];
+	uint16_t len = 0;
+
+	zassert_ok(remappr_part_enc_io(&d, 0, buf, sizeof(buf), &len));
+	ZASSERT_BYTES(buf, len, golden);
+	zassert_ok(remappr_part_enc_io(&d, 1, buf, sizeof(buf), &len));
+	zassert_equal(buf[2], 1);
+	zassert_equal(buf[3], REMAPPR_PART_IO_DISPLAY);
+	zassert_ok(remappr_part_enc_io(&d, 0, buf, 11, &len));
+	zassert_equal(buf[2], 1, "room for one");
+}
+
+ZTEST(part_wire, test_suggestions_golden)
+{
+	static const struct remappr_part_suggestion sg[] = {
+		{REMAPPR_SENSOR_DEADZONE_INNER, 7},
+		{REMAPPR_SENSOR_DEADZONE_OUTER, 3},
+	};
+	static const uint8_t golden[] = {
+		0x01, 0x02,
+		0x43, 0x07, 0x00, 0x00, 0x00,
+		0x44, 0x03, 0x00, 0x00, 0x00,
+	};
+	uint8_t buf[64];
+	uint16_t len = 0;
+
+	zassert_ok(remappr_part_enc_suggestions(sg, 2, buf, sizeof(buf), &len));
+	ZASSERT_BYTES(buf, len, golden);
+	zassert_ok(remappr_part_enc_suggestions(sg, 0, buf, sizeof(buf), &len));
+	zassert_equal(len, 2);
+	zassert_equal(remappr_part_enc_suggestions(sg, 2, buf, 11, &len), -ENOSPC);
+}
+
+ZTEST(part_wire, test_two_parts_fit_the_unsealed_chunk)
+{
+	const struct remappr_part_desc a = {.name = "123456789012extra"};
+	const struct remappr_part_desc *const both[] = {&a, &a};
+	uint8_t buf[64];
+	uint16_t len = 0;
+
+	zassert_ok(remappr_part_enc_sensors(both, 2, 0, buf, UNSEALED_CHUNK, &len));
+	zassert_equal(buf[2], 2, "two longest-named parts in one reply");
+	zassert_true(len <= UNSEALED_CHUNK, "%u", len);
 }

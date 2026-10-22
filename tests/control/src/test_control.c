@@ -2614,7 +2614,7 @@ static const struct remappr_part_desc fake_sensor = {
 };
 
 static int sens_ret;
-static int32_t sens_last[3];
+static int32_t sens_last[4];
 static struct remappr_part_status sens_status;
 
 static uint8_t fake_sensor_count(void *user)
@@ -2629,55 +2629,72 @@ static const struct remappr_part_desc *fake_sensor_desc(void *user, uint8_t sens
 	return (sensor == 0U) ? &fake_sensor : NULL;
 }
 
-static int fake_sensor_get(void *user, uint8_t sensor, uint8_t id, int32_t *value,
-			   int32_t *dflt)
+static int fake_sensor_get(void *user, uint8_t sensor, uint8_t ch, uint8_t id,
+			   int32_t *value, int32_t *dflt)
 {
 	ARG_UNUSED(user);
 	sens_last[0] = sensor;
 	sens_last[1] = id;
+	sens_last[3] = ch;
 	*value = -5;
 	*dflt = 0;
 	return sens_ret;
 }
 
-static int fake_sensor_set(void *user, uint8_t sensor, uint8_t id, int32_t value,
-			   int32_t *applied)
+static int fake_sensor_set(void *user, uint8_t sensor, uint8_t ch, uint8_t id,
+			   int32_t value, int32_t *applied)
 {
 	ARG_UNUSED(user);
 	sens_last[0] = sensor;
 	sens_last[1] = id;
 	sens_last[2] = value;
+	sens_last[3] = ch;
 	*applied = value;
 	return sens_ret;
 }
 
-static int fake_sensor_run(void *user, uint8_t sensor, uint8_t proc, uint8_t step,
-			   struct remappr_part_status *st)
+static int fake_sensor_run(void *user, uint8_t sensor, uint8_t ch, uint8_t proc,
+			   uint8_t step, struct remappr_part_status *st)
 {
 	ARG_UNUSED(user);
 	sens_last[0] = sensor;
 	sens_last[1] = proc;
 	sens_last[2] = step;
+	sens_last[3] = ch;
 	*st = sens_status;
 	return sens_ret;
 }
 
-static int fake_sensor_status(void *user, uint8_t sensor, uint8_t proc,
+static int fake_sensor_status(void *user, uint8_t sensor, uint8_t ch, uint8_t proc,
 			      struct remappr_part_status *st)
 {
 	ARG_UNUSED(user);
 	ARG_UNUSED(sensor);
+	sens_last[3] = ch;
 	ARG_UNUSED(proc);
 	*st = sens_status;
 	return sens_ret;
 }
 
-static int fake_sensor_metrics_fn(void *user, uint8_t sensor, int32_t *values)
+static int fake_sensor_metrics_fn(void *user, uint8_t sensor, uint8_t ch, int32_t *values)
 {
 	ARG_UNUSED(user);
 	ARG_UNUSED(sensor);
+	sens_last[3] = ch;
 	values[0] = 150;
 	return sens_ret;
+}
+
+static int fake_sensor_suggest(void *user, uint8_t sensor, uint8_t ch, uint8_t proc,
+			       struct remappr_part_suggestion *out, uint8_t max)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(sensor);
+	ARG_UNUSED(max);
+	sens_last[1] = proc;
+	sens_last[3] = ch;
+	out[0] = (struct remappr_part_suggestion){REMAPPR_SENSOR_DEADZONE_INNER, 7};
+	return (sens_ret != 0) ? sens_ret : 1;
 }
 
 static const struct remappr_control_sensor_ops fake_sensor_ops = {
@@ -2688,6 +2705,7 @@ static const struct remappr_control_sensor_ops fake_sensor_ops = {
 	.run = fake_sensor_run,
 	.status = fake_sensor_status,
 	.metrics = fake_sensor_metrics_fn,
+	.suggest = fake_sensor_suggest,
 };
 
 static void setup_sensor(void)
@@ -2727,8 +2745,8 @@ ZTEST(control, test_sensor_manifest_map_and_cap)
 	zassert_true(manifest_has(d, len, REMAPPR_NS_SENSOR, REMAPPR_SENSOR_GET_METRICS));
 	for (size_t o = 0; o + 4U <= len; o += 4U + rd16(&d[o + 2])) {
 		if (rd16(&d[o]) == 1U && d[o + 4] == REMAPPR_NS_SENSOR) {
-			zassert_equal(d[o + 5], REMAPPR_SENSOR_NS_VERSION, "provisional");
-			zassert_equal(rd16(&d[o + 6]), 7, "seven verbs");
+			zassert_equal(d[o + 5], 1, "frozen at ns_version 1");
+			zassert_equal(rd16(&d[o + 6]), 9, "nine verbs");
 			seen = true;
 		}
 	}
@@ -2742,11 +2760,11 @@ ZTEST(control, test_sensor_manifest_map_and_cap)
 ZTEST(control, test_sensor_list_and_setting_golden)
 {
 	static const uint8_t sensors[] = {
-		0x01, 0x01, 0x01,
-		0x00, 0x01, 0x95, 0x33, 0x01, 0x01, 0x01, 0x04, 'F', 'A', 'K', 'E',
+		0x02, 0x01, 0x01,
+		0x00, 0x01, 0x95, 0x33, 0x01, 0x01, 0x01, 0x01, 0x00, 0x04, 'F', 'A', 'K', 'E',
 	};
 	static const uint8_t setting[] = {
-		0x01, 0x12, 0x02, 0x00, 0x03,
+		0x02, 0x12, 0x02, 0x00, 0x03, 0x00,
 		0xFB, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
 		0xE2, 0xFF, 0xFF, 0xFF, 0x1E, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
 		0x04, 'T', 'u', 'n', 'e',
@@ -2785,7 +2803,7 @@ ZTEST(control, test_sensor_list_and_setting_golden)
 
 ZTEST(control, test_sensor_set_setting)
 {
-	const uint8_t arg[] = {0, REMAPPR_SENSOR_ANGLE_TUNE, 0xF6, 0xFF, 0xFF, 0xFF};
+	const uint8_t arg[] = {0, REMAPPR_SENSOR_ANGLE_TUNE, 2, 0xF6, 0xFF, 0xFF, 0xFF};
 	uint8_t resp[64];
 
 	setup_sensor();
@@ -2796,8 +2814,9 @@ ZTEST(control, test_sensor_set_setting)
 	zassert_equal(n, URESP_DATA + 4U);
 	zassert_equal((int32_t)rd32(uni_data(resp)), -10, "applied");
 	zassert_equal(sens_last[2], -10);
+	zassert_equal(sens_last[3], 2, "the channel");
 
-	req_uch(REMAPPR_NS_SENSOR, 0x68, REMAPPR_SENSOR_SET_SETTING, arg, 5, resp,
+	req_uch(REMAPPR_NS_SENSOR, 0x68, REMAPPR_SENSOR_SET_SETTING, arg, 6, resp,
 		sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
 	sens_ret = -EINVAL;
@@ -2820,7 +2839,7 @@ ZTEST(control, test_sensor_procedure_and_metrics_golden)
 					  0x01, 0x96, 0x00, 0x00, 0x00, 0xB6, 0x00, 0x00, 0x00};
 	const uint8_t pos0[] = {0, 0};
 	const uint8_t run[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION,
-			       REMAPPR_PART_STEP_NEXT};
+			       REMAPPR_PART_STEP_NEXT, REMAPPR_PART_CH_ALL};
 	const uint8_t which[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION};
 	const uint8_t sensor0[] = {0};
 	uint8_t resp[64];
@@ -2838,9 +2857,13 @@ ZTEST(control, test_sensor_procedure_and_metrics_golden)
 	};
 	n = req_uch(REMAPPR_NS_SENSOR, 0x6C, REMAPPR_SENSOR_RUN_PROCEDURE, run, 3, resp,
 		    sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "the channel is required");
+	n = req_uch(REMAPPR_NS_SENSOR, 0x6C, REMAPPR_SENSOR_RUN_PROCEDURE, run, 4, resp,
+		    sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
 	zassert_mem_equal(uni_data(resp), status, sizeof(status));
 	zassert_equal(sens_last[2], REMAPPR_PART_STEP_NEXT);
+	zassert_equal(sens_last[3], REMAPPR_PART_CH_ALL);
 
 	n = req_uch(REMAPPR_NS_SENSOR, 0x6D, REMAPPR_SENSOR_GET_PROCEDURE_STATUS, which, 2,
 		    resp, sizeof(resp));
@@ -2858,4 +2881,41 @@ ZTEST(control, test_sensor_procedure_and_metrics_golden)
 		    sizeof(resp));
 	zassert_equal(n, URESP_DATA + sizeof(metrics));
 	zassert_mem_equal(uni_data(resp), metrics, sizeof(metrics));
+}
+
+ZTEST(control, test_part_channel_io_and_result)
+{
+	static const uint8_t suggestion[] = {0x01, 0x01, 0x43, 0x07, 0x00, 0x00, 0x00};
+	const uint8_t get_ch[] = {0, 0, 3};
+	const uint8_t metrics_ch[] = {0, 5};
+	const uint8_t io[] = {0};
+	const uint8_t result[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, 1};
+	uint8_t resp[64];
+
+	setup_sensor();
+	req_uch(REMAPPR_NS_SENSOR, 0x70, REMAPPR_SENSOR_GET_SETTING, get_ch, sizeof(get_ch),
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(sens_last[3], 3, "asked for channel 3");
+	zassert_equal(uni_data(resp)[5], 0, "not PER_CHANNEL: answers for channel 0");
+
+	req_uch(REMAPPR_NS_SENSOR, 0x71, REMAPPR_SENSOR_GET_METRICS, metrics_ch,
+		sizeof(metrics_ch), resp, sizeof(resp));
+	zassert_equal(sens_last[3], 5);
+
+	size_t n = req_uch(REMAPPR_NS_SENSOR, 0x72, REMAPPR_SENSOR_GET_IO, io, sizeof(io), resp,
+			   sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + 3U, "no IO listed: empty page");
+
+	n = req_uch(REMAPPR_NS_SENSOR, 0x73, REMAPPR_SENSOR_GET_PROCEDURE_RESULT, result,
+		    sizeof(result), resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(suggestion));
+	zassert_mem_equal(uni_data(resp), suggestion, sizeof(suggestion));
+	zassert_equal(sens_last[3], 1);
+	req_uch(REMAPPR_NS_SENSOR, 0x74, REMAPPR_SENSOR_GET_PROCEDURE_RESULT, result, 2, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
 }

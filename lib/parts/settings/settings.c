@@ -101,11 +101,11 @@ bool remappr_part_value_gated(const struct remappr_part_setting *s, int32_t valu
 	return i >= 0 && (s->gated_mask & (1U << i)) != 0U;
 }
 
-/* Does an entry before @p i name the same sensor and setting? */
+/* Does an entry before @p i name the same part, setting and channel? */
 static bool seen_before(const struct remappr_part_entry *e, uint16_t i)
 {
 	for (uint16_t j = 0; j < i; j++) {
-		if (e[j].sensor == e[i].sensor && e[j].id == e[i].id) {
+		if (e[j].sensor == e[i].sensor && e[j].id == e[i].id && e[j].ch == e[i].ch) {
 			return true;
 		}
 	}
@@ -124,6 +124,10 @@ static int entry_check(const struct remappr_part_entry *e,
 		remappr_part_setting_find(sensors[e->sensor], e->id);
 
 	if (s == NULL || (s->flags & REMAPPR_PART_FLAG_PERSONALITY)) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	if (e->ch >= remappr_part_channels(sensors[e->sensor]) ||
+	    (e->ch != 0U && !remappr_part_per_channel(s))) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	return (remappr_part_value_check(s, e->value) == 0) ? REMAPPR_CONFIG_OK

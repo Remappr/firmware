@@ -281,15 +281,17 @@ static bool paw_ready(const struct device *dev)
 	return remappr_paw3395_is_running(dev);
 }
 
-static int paw_get(const struct device *dev, uint8_t id, int32_t *value)
+static int paw_get(const struct device *dev, uint8_t ch, uint8_t id, int32_t *value)
 {
+	ARG_UNUSED(ch);
 	const struct paw_field *f = field_of(id);
 
 	return (f == NULL) ? -EINVAL : f->get(dev, f, value);
 }
 
-static int paw_set(const struct device *dev, uint8_t id, int32_t value, int32_t *applied)
+static int paw_set(const struct device *dev, uint8_t ch, uint8_t id, int32_t value, int32_t *applied)
 {
+	ARG_UNUSED(ch);
 	const struct paw_field *f = field_of(id);
 	const int err = (f == NULL) ? -EINVAL : f->set(dev, f, value);
 
@@ -396,8 +398,9 @@ static const cal_step_fn cal_steps[] = {
 	[REMAPPR_PART_STEP_RESET] = cal_reset,
 };
 
-static int paw_status(const struct device *dev, uint8_t proc, struct remappr_part_status *st)
+static int paw_status(const struct device *dev, uint8_t ch, uint8_t proc, struct remappr_part_status *st)
 {
+	ARG_UNUSED(ch);
 	struct paw_sensor *s = state_of(dev);
 	struct remappr_paw3395_lift_cal cal;
 	uint32_t n = 0;
@@ -419,20 +422,22 @@ static int paw_status(const struct device *dev, uint8_t proc, struct remappr_par
 	return 0;
 }
 
-static int paw_run(const struct device *dev, uint8_t proc, uint8_t step,
+static int paw_run(const struct device *dev, uint8_t ch, uint8_t proc, uint8_t step,
 		   struct remappr_part_status *st)
 {
+	ARG_UNUSED(ch);
 	if (proc != REMAPPR_SENSOR_PROC_LIFT_CALIBRATION || step >= ARRAY_SIZE(cal_steps)) {
 		return -EINVAL;
 	}
 
 	const int err = cal_steps[step](dev, state_of(dev));
 
-	return (err != 0) ? err : paw_status(dev, proc, st);
+	return (err != 0) ? err : paw_status(dev, 0U, proc, st);
 }
 
-static int paw_read_metrics(const struct device *dev, int32_t *values)
+static int paw_read_metrics(const struct device *dev, uint8_t ch, int32_t *values)
 {
+	ARG_UNUSED(ch);
 	struct remappr_paw3395_motion m;
 	const int err = remappr_paw3395_sample(dev, &m);
 
@@ -446,8 +451,9 @@ static int paw_read_metrics(const struct device *dev, int32_t *values)
 	return 0;
 }
 
-static int paw_export(const struct device *dev, uint8_t proc, uint8_t *buf, size_t cap)
+static int paw_export(const struct device *dev, uint8_t ch, uint8_t proc, uint8_t *buf, size_t cap)
 {
+	ARG_UNUSED(ch);
 	const struct paw_sensor *s = state_of(dev);
 
 	if (proc != REMAPPR_SENSOR_PROC_LIFT_CALIBRATION || !s->has_cal) {
@@ -462,8 +468,9 @@ static int paw_export(const struct device *dev, uint8_t proc, uint8_t *buf, size
 	return 3;
 }
 
-static int paw_import(const struct device *dev, uint8_t proc, const uint8_t *buf, size_t len)
+static int paw_import(const struct device *dev, uint8_t ch, uint8_t proc, const uint8_t *buf, size_t len)
 {
+	ARG_UNUSED(ch);
 	struct paw_sensor *s = state_of(dev);
 
 	if (proc != REMAPPR_SENSOR_PROC_LIFT_CALIBRATION) {
@@ -476,8 +483,9 @@ static int paw_import(const struct device *dev, uint8_t proc, const uint8_t *buf
 	return (len == 0U || s->has_cal) ? 0 : -EINVAL;
 }
 
-static bool paw_has_result(const struct device *dev, uint8_t proc)
+static bool paw_has_result(const struct device *dev, uint8_t ch, uint8_t proc)
 {
+	ARG_UNUSED(ch);
 	return proc == REMAPPR_SENSOR_PROC_LIFT_CALIBRATION && state_of(dev)->has_cal;
 }
 
@@ -495,18 +503,9 @@ static const struct remappr_part_api paw_api = {
 
 /* ---- one registry entry per sensor on the board ---------------------------------------- */
 
-#define PAW_DEFAULTS(n)                                                                            \
-	IF_ENABLED(DT_INST_NODE_HAS_PROP(n, remappr_setting_defaults),                             \
-		   (static const int32_t paw_defaults_##n[] =                                       \
-			    DT_INST_PROP(n, remappr_setting_defaults);))
-
 #define PAW_SENSOR(n)                                                                              \
-	PAW_DEFAULTS(n)                                                                            \
-	REMAPPR_PART_DEFINE(                                                                       \
-		paw3395_part_##n, .desc = &paw_desc, .dev = DEVICE_DT_INST_GET(n),                 \
-		.api = &paw_api,                                                                   \
-		.defaults = COND_CODE_1(DT_INST_NODE_HAS_PROP(n, remappr_setting_defaults),        \
-					(paw_defaults_##n), (NULL)),                               \
-		.default_count = DT_INST_PROP_LEN_OR(n, remappr_setting_defaults, 0));
+	REMAPPR_PART_DT_INST_DEFAULTS_DEFINE(n)                                                    \
+	REMAPPR_PART_DEFINE(paw3395_part_##n, .desc = &paw_desc, .dev = DEVICE_DT_INST_GET(n),     \
+			    .api = &paw_api, REMAPPR_PART_DT_INST_DEFAULTS(n));
 
 DT_INST_FOREACH_STATUS_OKAY(PAW_SENSOR)

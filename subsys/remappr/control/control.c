@@ -1234,7 +1234,7 @@ static void man_joystick_verbs(const struct remappr_control_joystick_ops *ops,
 }
 
 #ifdef CONFIG_REMAPPR_PART_SETTINGS
-/* The SENSOR verb records (sensor-settings plan §3): the reads that need only
+/* The PART verb records (docs/part-wire-v1.md): the reads that need only
  * the descriptors always, the rest per wired op; counted into *count,
  * *count = UINT16_MAX on overflow. */
 static void man_sensor_verbs(const struct remappr_control_sensor_ops *ops,
@@ -1258,6 +1258,9 @@ static void man_sensor_verbs(const struct remappr_control_sensor_ops *ops,
 		 REMAPPR_CONTROL_SENSOR_GET_ARGLEN},
 		{ops->metrics != NULL, REMAPPR_SENSOR_GET_METRICS, 0,
 		 REMAPPR_CONTROL_SENSOR_METRIC_ARGLEN},
+		{true, REMAPPR_SENSOR_GET_IO, 0, REMAPPR_CONTROL_SENSOR_IO_ARGLEN},
+		{ops->suggest != NULL, REMAPPR_SENSOR_GET_PROCEDURE_RESULT, 0,
+		 REMAPPR_CONTROL_SENSOR_RESULT_ARGLEN},
 	};
 
 	for (size_t i = 0; i < sizeof(recs) / sizeof(recs[0]); i++) {
@@ -1454,8 +1457,7 @@ static bool man_ns_tlv(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 	size_t val_off = *off;
 
 	buf[(*off)++] = ns;
-	/* ns_version: JOYSTICK and SENSOR are provisional (0) until their layouts
-	 * freeze. */
+	/* ns_version: each namespace's own (JOYSTICK and PART name theirs). */
 	buf[(*off)++] = (ns == REMAPPR_NS_JOYSTICK) ? REMAPPR_JOYSTICK_NS_VERSION
 		      : (ns == REMAPPR_NS_SENSOR) ? REMAPPR_SENSOR_NS_VERSION
 						 : 1U;

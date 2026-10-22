@@ -43,25 +43,30 @@ static bool f_ready(const struct device *dev)
 	return fd.ready;
 }
 
-static int f_get(const struct device *dev, uint8_t id, int32_t *value)
+static int f_get(const struct device *dev, uint8_t ch, uint8_t id, int32_t *value)
 {
 	ARG_UNUSED(dev);
+	ARG_UNUSED(ch);
 	*value = fd.v[id];
 	return 0;
 }
 
-static int f_set(const struct device *dev, uint8_t id, int32_t value, int32_t *applied)
+static int f_set(const struct device *dev, uint8_t ch, uint8_t id, int32_t value,
+		 int32_t *applied)
 {
 	ARG_UNUSED(dev);
+	ARG_UNUSED(ch);
 	fd.v[id] = value;
 	fd.sets++;
 	*applied = value;
 	return 0;
 }
 
-static int f_status(const struct device *dev, uint8_t proc, struct remappr_part_status *st)
+static int f_status(const struct device *dev, uint8_t ch, uint8_t proc,
+		    struct remappr_part_status *st)
 {
 	ARG_UNUSED(dev);
+	ARG_UNUSED(ch);
 	ARG_UNUSED(proc);
 	*st = (struct remappr_part_status){
 		.state = fd.state,
@@ -71,7 +76,7 @@ static int f_status(const struct device *dev, uint8_t proc, struct remappr_part_
 }
 
 /* One phase: BEGIN runs it, NEXT finishes it with a result, RESET forgets it. */
-static int f_run(const struct device *dev, uint8_t proc, uint8_t step,
+static int f_run(const struct device *dev, uint8_t ch, uint8_t proc, uint8_t step,
 		 struct remappr_part_status *st)
 {
 	if (step == REMAPPR_PART_STEP_BEGIN) {
@@ -85,19 +90,21 @@ static int f_run(const struct device *dev, uint8_t proc, uint8_t step,
 	} else {
 		return -EINVAL;
 	}
-	return f_status(dev, proc, st);
+	return f_status(dev, ch, proc, st);
 }
 
-static int f_metrics(const struct device *dev, int32_t *values)
+static int f_metrics(const struct device *dev, uint8_t ch, int32_t *values)
 {
 	ARG_UNUSED(dev);
+	ARG_UNUSED(ch);
 	values[0] = 99;
 	return 0;
 }
 
-static bool f_has_result(const struct device *dev, uint8_t proc)
+static bool f_has_result(const struct device *dev, uint8_t ch, uint8_t proc)
 {
 	ARG_UNUSED(dev);
+	ARG_UNUSED(ch);
 	ARG_UNUSED(proc);
 	return fd.result;
 }
@@ -198,14 +205,14 @@ static uint8_t get_setting(uint8_t pos, int32_t *value, int32_t *dflt)
 	uint8_t resp[64];
 
 	req(REMAPPR_SENSOR_GET_SETTING, arg, sizeof(arg), resp, sizeof(resp));
-	*value = rd32(&uni_data(resp)[5]);
-	*dflt = rd32(&uni_data(resp)[9]);
+	*value = rd32(&uni_data(resp)[6]);
+	*dflt = rd32(&uni_data(resp)[10]);
 	return uni_status(resp);
 }
 
 static uint8_t set_setting(uint8_t id, int32_t value)
 {
-	const uint8_t arg[] = {0, id, (uint8_t)value, (uint8_t)(value >> 8),
+	const uint8_t arg[] = {0, id, 0, (uint8_t)value, (uint8_t)(value >> 8),
 			       (uint8_t)(value >> 16), (uint8_t)(value >> 24)};
 	uint8_t resp[64];
 
@@ -218,7 +225,7 @@ static uint8_t last_flags;
 
 static uint8_t run(uint8_t step)
 {
-	const uint8_t arg[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, step};
+	const uint8_t arg[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, step, 0};
 	uint8_t resp[64];
 
 	req(REMAPPR_SENSOR_RUN_PROCEDURE, arg, sizeof(arg), resp, sizeof(resp));
@@ -245,12 +252,12 @@ static void sensor_blob(struct bb *b, const struct remappr_part_entry *e, uint8_
 {
 	bb_init(b);
 	bb_table_begin(b, REMAPPR_TBL_SENSOR, 1);
-	bb_put8(b, n);
-	bb_put8(b, 0);
+	bb_put16(b, n);
 	for (uint8_t i = 0; i < n; i++) {
 		bb_put8(b, e[i].sensor);
 		bb_put8(b, e[i].id);
-		bb_put16(b, 0);
+		bb_put8(b, e[i].ch);
+		bb_put8(b, 0);
 		bb_put32(b, (uint32_t)e[i].value);
 	}
 	bb_table_end(b);
@@ -313,9 +320,9 @@ ZTEST(part_svc, test_3_live_value_until_commit)
 
 ZTEST(part_svc, test_4_config_check)
 {
-	const struct remappr_part_entry ok[] = {{0, REMAPPR_SENSOR_ANGLE_TUNE, -4}};
-	const struct remappr_part_entry no_sensor[] = {{1, REMAPPR_SENSOR_ANGLE_TUNE, -4}};
-	const struct remappr_part_entry personality[] = {{0, REMAPPR_SENSOR_RESOLUTION, 800}};
+	const struct remappr_part_entry ok[] = {{0, REMAPPR_SENSOR_ANGLE_TUNE, 0, -4}};
+	const struct remappr_part_entry no_sensor[] = {{1, REMAPPR_SENSOR_ANGLE_TUNE, 0, -4}};
+	const struct remappr_part_entry personality[] = {{0, REMAPPR_SENSOR_RESOLUTION, 0, 800}};
 	struct bb b;
 
 	sensor_blob(&b, ok, 1);
@@ -329,8 +336,8 @@ ZTEST(part_svc, test_4_config_check)
 ZTEST(part_svc, test_5_config_apply_and_left_out_back_to_default)
 {
 	const struct remappr_part_entry both[] = {
-		{0, REMAPPR_SENSOR_ANGLE_TUNE, -4},
-		{0, REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_2MM},
+		{0, REMAPPR_SENSOR_ANGLE_TUNE, 0, -4},
+		{0, REMAPPR_SENSOR_LIFT_CUTOFF, 0, REMAPPR_SENSOR_LIFT_2MM},
 	};
 	struct bb b;
 
@@ -348,7 +355,7 @@ ZTEST(part_svc, test_5_config_apply_and_left_out_back_to_default)
 ZTEST(part_svc, test_6_gated_option_follows_the_procedure)
 {
 	const struct remappr_part_entry cal[] = {
-		{0, REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_CALIBRATED},
+		{0, REMAPPR_SENSOR_LIFT_CUTOFF, 0, REMAPPR_SENSOR_LIFT_CALIBRATED},
 	};
 	struct bb b;
 

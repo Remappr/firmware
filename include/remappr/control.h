@@ -818,75 +818,93 @@ struct remappr_control_joystick_ops {
 };
 
 // pattern-check: skip Strategy extended — sensor_ops mirrors the joystick_ops wired-handler idiom above; consts + one struct
-/* ---- SENSOR namespace (0x0A, sensor-settings plan §3) ------------------------
+/* ---- PART namespace (0x0A, was SENSOR; docs/part-wire-v1.md) -----------------
  * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
- * REMAPPR_NS_SENSOR. PROVISIONAL: the manifest lists the namespace with
- * ns_version 0 until the layouts freeze. Wired via
- * remappr_control_set_sensor_ops() (subsys/remappr/part does it); every verb
- * names the sensor by index. Reply bodies are built by lib/parts/settings
+ * REMAPPR_NS_SENSOR (the PART namespace keeps the id). FROZEN at ns_version 1:
+ * the layouts below; new verbs, registry ids and appended reply bytes only.
+ * Wired via remappr_control_set_sensor_ops() (subsys/remappr/part does it);
+ * every verb names the part by index and, where it matters, the channel
+ * (0 for a single-unit part). Reply bodies are built by lib/parts/settings
  * (<remappr/part.h>, remappr_part_enc_*). Built only with
  * CONFIG_REMAPPR_PART_SETTINGS. */
 enum remappr_part_verb {
 	/** arg: u8 first (absent = 0). data: remappr_part_enc_sensors(); the host
 	 *  re-issues from first + n until it has total. Plaintext-open read. */
 	REMAPPR_SENSOR_GET_SENSORS          = 0x01,
-	/** arg: u8 sensor | u8 position. data: remappr_part_enc_setting().
-	 *  Plaintext-open read. */
+	/** arg: u8 part | u8 position | [u8 ch]. data: remappr_part_enc_setting();
+	 *  a setting that is not PER_CHANNEL answers for channel 0. Plaintext-open
+	 *  read. */
 	REMAPPR_SENSOR_GET_SETTING          = 0x02,
-	/** arg: u8 sensor | u8 id | i32 value. data: i32 applied. Sealed,
+	/** arg: u8 part | u8 id | u8 ch | i32 value. data: i32 applied. Sealed,
 	 *  mutating; live until the next COMMIT, not stored. */
 	REMAPPR_SENSOR_SET_SETTING          = 0x03,
-	/** arg: u8 sensor | u8 position. data: remappr_part_enc_procedure().
+	/** arg: u8 part | u8 position. data: remappr_part_enc_procedure().
 	 *  Plaintext-open read. */
 	REMAPPR_SENSOR_GET_PROCEDURE        = 0x04,
-	/** arg: u8 sensor | u8 id | u8 step (enum remappr_part_step). data: the
-	 *  status. Sealed, mutating. */
+	/** arg: u8 part | u8 id | u8 step (enum remappr_part_step) | u8 ch
+	 *  (REMAPPR_PART_CH_ALL = every channel). data: the status. Sealed,
+	 *  mutating. */
 	REMAPPR_SENSOR_RUN_PROCEDURE        = 0x05,
-	/** arg: u8 sensor | u8 id. data: remappr_part_enc_status(). Plaintext-
-	 *  open read. */
+	/** arg: u8 part | u8 id | [u8 ch]. data: remappr_part_enc_status().
+	 *  Plaintext-open read. */
 	REMAPPR_SENSOR_GET_PROCEDURE_STATUS = 0x06,
-	/** arg: u8 sensor. data: remappr_part_enc_metrics(). Plaintext-open
-	 *  read. */
+	/** arg: u8 part | [u8 ch]. data: remappr_part_enc_metrics(). Plaintext-
+	 *  open read. */
 	REMAPPR_SENSOR_GET_METRICS          = 0x07,
-	/* 0x08..0x7F reserved. */
+	/** arg: u8 part | [u8 first]. data: remappr_part_enc_io(). Plaintext-open
+	 *  read. */
+	REMAPPR_SENSOR_GET_IO               = 0x08,
+	/** arg: u8 part | u8 id | u8 ch. data: remappr_part_enc_suggestions().
+	 *  Plaintext-open read. */
+	REMAPPR_SENSOR_GET_PROCEDURE_RESULT = 0x09,
+	/* 0x0A..0x7F reserved. */
 };
 
-/** The SENSOR namespace's manifest ns_version while provisional. */
-#define REMAPPR_SENSOR_NS_VERSION 0U
+/** The PART namespace's manifest ns_version: frozen. */
+#define REMAPPR_SENSOR_NS_VERSION 1U
 
-/** Most sensors a device reports. */
+/** Most parts a device reports. */
 #define REMAPPR_CONTROL_SENSORS_MAX 8U
-/** Most metrics a sensor reports (GET_METRICS fits the 48-byte unsealed chunk). */
+/** Most metrics a part reports (GET_METRICS fits the 48-byte unsealed chunk). */
 #define REMAPPR_CONTROL_SENSOR_METRICS_MAX 5U
 
-/** SENSOR argument lengths. */
-#define REMAPPR_CONTROL_SENSOR_GET_ARGLEN    2U /* sensor | position or id */
-#define REMAPPR_CONTROL_SENSOR_SET_ARGLEN    6U /* sensor | id | i32 value */
-#define REMAPPR_CONTROL_SENSOR_RUN_ARGLEN    3U /* sensor | id | step      */
-#define REMAPPR_CONTROL_SENSOR_METRIC_ARGLEN 1U /* sensor                  */
+/** PART argument lengths (the least each verb takes). */
+#define REMAPPR_CONTROL_SENSOR_GET_ARGLEN    2U /* part | position or id [| ch]  */
+#define REMAPPR_CONTROL_SENSOR_SET_ARGLEN    7U /* part | id | ch | i32 value    */
+#define REMAPPR_CONTROL_SENSOR_RUN_ARGLEN    4U /* part | id | step | ch         */
+#define REMAPPR_CONTROL_SENSOR_METRIC_ARGLEN 1U /* part [| ch]                   */
+#define REMAPPR_CONTROL_SENSOR_IO_ARGLEN     1U /* part [| first]                */
+#define REMAPPR_CONTROL_SENSOR_RESULT_ARGLEN 3U /* part | id | ch                */
 
 struct remappr_part_desc;
 struct remappr_part_status;
+struct remappr_part_suggestion;
 
 /**
- * SENSOR-namespace ops (§3). @ref count and @ref desc are required; any other
- * member may be NULL — that verb then reports ERR_CMD and is absent from the
- * manifest. Each returns 0, -EINVAL / -ENOENT for an unknown sensor, setting,
- * procedure or a value out of range (ERR_ARG), or another negative value when
- * the request does not fit the sensor's state: not ready, a gated option
- * before its procedure, a step out of order (ERR_STATE). All run on the
- * dispatch thread.
+ * PART-namespace ops. @ref count and @ref desc are required; any other member
+ * may be NULL — that verb then reports ERR_CMD and is absent from the
+ * manifest. Each returns 0, -EINVAL / -ENOENT for an unknown part, setting,
+ * procedure, channel or a value out of range (ERR_ARG), or another negative
+ * value when the request does not fit the part's state: not ready, a gated
+ * option before its procedure, a step out of order (ERR_STATE). All run on
+ * the dispatch thread.
  */
 struct remappr_control_sensor_ops {
 	uint8_t (*count)(void *user);
-	const struct remappr_part_desc *(*desc)(void *user, uint8_t sensor);
-	int (*get)(void *user, uint8_t sensor, uint8_t id, int32_t *value, int32_t *dflt);
-	int (*set)(void *user, uint8_t sensor, uint8_t id, int32_t value, int32_t *applied);
-	int (*run)(void *user, uint8_t sensor, uint8_t proc, uint8_t step,
+	const struct remappr_part_desc *(*desc)(void *user, uint8_t part);
+	int (*get)(void *user, uint8_t part, uint8_t ch, uint8_t id, int32_t *value,
+		   int32_t *dflt);
+	int (*set)(void *user, uint8_t part, uint8_t ch, uint8_t id, int32_t value,
+		   int32_t *applied);
+	int (*run)(void *user, uint8_t part, uint8_t ch, uint8_t proc, uint8_t step,
 		   struct remappr_part_status *st);
-	int (*status)(void *user, uint8_t sensor, uint8_t proc,
+	int (*status)(void *user, uint8_t part, uint8_t ch, uint8_t proc,
 		      struct remappr_part_status *st);
-	int (*metrics)(void *user, uint8_t sensor, int32_t *values);
+	int (*metrics)(void *user, uint8_t part, uint8_t ch, int32_t *values);
+	/** @return suggestions written into @p out (up to @p max), or a negative
+	 *  errno. */
+	int (*suggest)(void *user, uint8_t part, uint8_t ch, uint8_t proc,
+		       struct remappr_part_suggestion *out, uint8_t max);
 };
 
 /* ---- INPUT namespace (0x09, input-layout plan §2) -------------------------

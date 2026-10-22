@@ -977,30 +977,35 @@ struct remappr_joystick_config {
 int remappr_config_decode_joystick(const uint8_t *buf, size_t len,
 				   struct remappr_joystick_config *out);
 
-/* ---- sensor settings decode (sensor-settings plan §4) ------------------------- */
+/* ---- part settings decode (docs/part-wire-v1.md §2) ---------------------------- */
 
 /*
- * TBL_SENSOR v1 wire layout (little-endian): settings for the device's sensors,
- * by registry id (<dt-bindings/remappr/sensor.h>).
+ * TBL_PART (id 29, was TBL_SENSOR) wire layout (little-endian): settings for
+ * the device's parts, by registry id (<dt-bindings/remappr/sensor.h>).
  *
- *   u8  count           ; entries that follow
- *   u8  reserved        ; 0
+ *   u16 count           ; entries that follow (v1: u8 count + u8 reserved 0,
+ *                       ; the same bytes for count < 256)
  *   repeat count (REMAPPR_SENSOR_TBL_ENTRY_LEN bytes each):
- *     u8  sensor        ; index among the device's sensors
+ *     u8  part          ; index among the device's parts
  *     u8  id            ; REMAPPR_SENSOR_<setting>
- *     u16 reserved      ; 0
+ *     u8  ch            ; channel (v1: reserved 0, so channel 0)
+ *     u8  reserved      ; 0
  *     i32 value
  *
+ * Table version 1 or 2: a v1 table is a v2 table whose every channel is 0, so a
+ * compiler writes 1 unless an entry names another channel (firmware older than
+ * the PART namespace then refuses the table and keeps its defaults).
  * A setting with no entry keeps its default (the adapter's, or the board's
- * remappr,setting-defaults). Whether a sensor exists and lists the setting is
- * the sensor subsystem's check (remappr_part_entries_check), not this
- * decoder's. Bytes past the entries are skipped so a later version may append.
+ * remappr,setting-defaults). Whether a part exists, lists the setting and has
+ * the channel is the part subsystem's check (remappr_part_entries_check), not
+ * this decoder's. Bytes past the entries are skipped so a later version may
+ * append.
  */
 #define REMAPPR_SENSOR_TBL_HDR_LEN   2U
 #define REMAPPR_SENSOR_TBL_ENTRY_LEN 8U
 
 /**
- * Decode the optional TBL_SENSOR of a validated blob into @p out (up to @p cap
+ * Decode the optional TBL_PART of a validated blob into @p out (up to @p cap
  * entries), their number into *@p count. An absent table yields 0 entries.
  * More entries than @p cap, or a table shorter than its count, is rejected.
  *
