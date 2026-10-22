@@ -536,7 +536,7 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 		if (!remappr_cluster_place_encoders(
 			    &cfg_cluster,
 			    &cfg_cluster_nodes[cfg_cluster.node_count - 1U],
-			    encoder_count, UINT8_MAX + 1, KB_NUM_ENCODERS)) {
+			    encoder_count, UINT8_MAX + 1, kb_num_encoders())) {
 			LOG_WRN("Cannot place follower's %u encoder(s); dropping it",
 				encoder_count);
 			(void)remappr_cluster_unplace(&cfg_cluster, uid, uid_len);

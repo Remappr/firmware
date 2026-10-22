@@ -581,7 +581,7 @@ int kb_node_bus_start(void)
 		const uint8_t rows = (uint8_t)DIV_ROUND_UP(KB_NUM_POSITIONS,
 							   cols > 0 ? cols : 1);
 
-		(void)remappr_node_bus_set_geometry(rows, cols, KB_NUM_ENCODERS, 0);
+		(void)remappr_node_bus_set_geometry(rows, cols, kb_num_encoders(), 0);
 	}
 
 	/* §N4c: hand a departed follower's cluster range back to the pool, so a

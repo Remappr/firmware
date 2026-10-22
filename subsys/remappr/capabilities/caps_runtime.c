@@ -1,6 +1,7 @@
 /*
  * The capabilities an image reports to the host (GET_PERSONALITY_MAP hw_caps):
- * the board's devicetree caps plus the hardware the image's build turns on.
+ * the board's devicetree caps, the hardware the image's build turns on and
+ * the parts it registered.
  * One source for every image — keyboard, mouse, joystick, dongle — so a host can tell a
  * pointer, encoders or a radio from the bits alone
  * (docs/input-layout-joystick-plan.md §1).
@@ -12,6 +13,10 @@
 #include <zephyr/sys/util.h>
 
 #include <remappr/board_caps.h>
+
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h>
+#endif
 
 #define CAP_IF(cfg, bit) (IS_ENABLED(cfg) ? (uint32_t)(bit) : 0u)
 
@@ -32,7 +37,39 @@
 	 CAP_IF(CONFIG_REMAPPR_OLED, REMAPPR_CAP_DISPLAY) |                                         \
 	 CAP_IF(CONFIG_REMAPPR_CONFIG_STORE_FLASH, REMAPPR_CAP_FLASH_STORAGE))
 
+#if defined(CONFIG_REMAPPR_PART)
+/* What a part of each class is to a host: a part being registered is the fact,
+ * so a new part needs its adapter, not a line in caps_dt.c. */
+static const uint32_t class_caps[] = {
+	[REMAPPR_SENSOR_CLASS_POINTER] = REMAPPR_CAP_POINTER,
+	[REMAPPR_SENSOR_CLASS_TOUCH] = REMAPPR_CAP_TOUCH,
+	[REMAPPR_SENSOR_CLASS_IMU] = REMAPPR_CAP_IMU,
+	[REMAPPR_SENSOR_CLASS_ANALOG] = REMAPPR_CAP_ANALOG_AXES,
+	[REMAPPR_SENSOR_CLASS_MATRIX] = REMAPPR_CAP_MATRIX,
+	[REMAPPR_SENSOR_CLASS_ENCODER] = REMAPPR_CAP_ENCODERS,
+};
+
+static uint32_t caps_from_parts(void)
+{
+	uint32_t bits = 0U;
+
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		const uint8_t cls = remappr_part_at(i)->desc->cls;
+
+		if (cls < ARRAY_SIZE(class_caps)) {
+			bits |= class_caps[cls];
+		}
+	}
+	return bits;
+}
+#else
+static uint32_t caps_from_parts(void)
+{
+	return 0U;
+}
+#endif
+
 uint32_t remappr_caps_runtime(void)
 {
-	return remappr_board_caps()->bits | CAPS_FROM_BUILD;
+	return remappr_board_caps()->bits | CAPS_FROM_BUILD | caps_from_parts();
 }

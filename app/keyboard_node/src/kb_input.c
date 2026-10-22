@@ -27,8 +27,12 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-/* Detent accumulators: one per encoder the board has (at least one slot). */
-#define KB_ENCODER_SLOTS MAX(KB_NUM_ENCODERS, 1)
+/* Detent accumulators: one per encoder part the image can hold. */
+#if defined(CONFIG_REMAPPR_PART)
+#define KB_ENCODER_SLOTS CONFIG_REMAPPR_PART_MAX
+#else
+#define KB_ENCODER_SLOTS 1
+#endif
 
 /* Sized by Kconfig: a producer that finds it full drops the event, and a dropped
  * release is a stuck key (the run loop drains it whole each iteration). */
@@ -49,6 +53,15 @@ static uint32_t kb_capture_us(void)
 	return (t != 0U) ? t : 1U;
 #else
 	return 0U; /* no engine: nothing consumes the stamp */
+#endif
+}
+
+uint8_t kb_num_encoders(void)
+{
+#if defined(CONFIG_REMAPPR_PART)
+	return remappr_part_class_count(REMAPPR_SENSOR_CLASS_ENCODER);
+#else
+	return 0U; /* no part registry: no encoder adapter, so no encoder */
 #endif
 }
 

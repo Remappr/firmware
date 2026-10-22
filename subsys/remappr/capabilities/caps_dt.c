@@ -62,7 +62,6 @@
 #define CAPS_INFER_NODES                                                                            \
 	(CAP_IF_COMPAT(zephyr_hid_device, REMAPPR_CAP_USB_HID) |                                    \
 	 CAP_IF_COMPAT(gpio_keys, REMAPPR_CAP_BUTTONS) |                                            \
-	 CAP_IF_COMPAT(gpio_qdec, REMAPPR_CAP_ENCODERS) |                                           \
 	 CAP_IF_COMPAT(nordic_nrf_qdec, REMAPPR_CAP_ENCODERS) |                                     \
 	 CAP_IF_COMPAT(remappr_mouse, REMAPPR_CAP_POINTER) |                                        \
 	 CAP_IF_COMPAT(remappr_slider, REMAPPR_CAP_SLIDERS) |                                       \
