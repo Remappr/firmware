@@ -27,6 +27,9 @@
 
 #include <remappr/paw3395.h>
 #include <remappr/paw3395_proto.h>
+#if defined(CONFIG_REMAPPR_PAW3395_ADAPTER)
+#include <remappr/part_registry.h>
+#endif
 
 #define PAW_NODE DT_NODELABEL(paw)
 
@@ -605,6 +608,23 @@ ZTEST(paw3395_driver, test_shutdown_and_wake)
 	zassert_equal(st.resets, 1U);
 	zassert_ok(remappr_paw3395_set_cpi(paw, 1600U));
 }
+
+#if defined(CONFIG_REMAPPR_PAW3395_ADAPTER)
+/* The adapter registered the sensor as a part, under its registry class. */
+ZTEST(paw3395_driver, test_registered_as_a_part)
+{
+	zassert_equal(remappr_part_count(), 1, "one PAW3395 node, one part");
+	zassert_equal(remappr_part_at(0)->dev, paw);
+	zassert_equal(remappr_part_at(0)->desc->cls, REMAPPR_SENSOR_CLASS_POINTER);
+	zassert_equal(remappr_part_find(REMAPPR_SENSOR_CLASS_POINTER, REMAPPR_SENSOR_RESOLUTION),
+		      0);
+}
+#else
+ZTEST(paw3395_driver, test_registered_as_a_part)
+{
+	ztest_test_skip(); /* the .part scenario builds the adapter */
+}
+#endif
 
 static void *suite_setup(void)
 {
