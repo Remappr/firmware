@@ -1,0 +1,104 @@
+/*
+ * OLED + EC11 module on the Nucleo-U5A5ZJ-Q rig (layer on the bench14 build).
+ *
+ * The module (1.3" SH1106 128x64 on I2C, EC11 with push, BACK and CONFIRM
+ * buttons; header CON SDA SCL PSH TRA TRB BAK GND VCC) sits on pins the
+ * matrix, strip, radio coprocessor, node bus and fader leave free:
+ *
+ *   SDA  D14 PB9    SCL  D15 PB8    (i2c1, arduino_i2c)
+ *   TRA  A3  PB0    TRB  A4  PC1    (gpio-qdec: an ENCODER part)
+ *   PSH  A6  PB1    BAK  A7  PC2    CON  A8  PA1    (gpio-keys)
+ *   VCC  3V3 (not 5 V: the module pulls its lines up to VCC)
+ *
+ * Every line idles high through the module's (and the STM32's) pull-up and is
+ * shorted to GND when active. Inputs are polled, not on GPIO interrupts: STM32
+ * EXTI has one line per pin NUMBER across ports, and PB0/PC0 (fader) or
+ * PC1/PB1/PA1 would collide.
+ *
+ *   west build -b nucleo_u5a5zj_q --sysbuild app/keyboard_node \
+ *     -S "remappr-node-bus-main;remappr-radio-spi;remappr-onboard-btn" -- \
+ *     -Dkeyboard_node_SHIELD=remappr_bench14 \
+ *     -Dkeyboard_node_EXTRA_CONF_FILE=$HIL/oled_enc.conf \
+ *     -Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE=$HIL/oled_enc_nucleo_u5a5zj_q.overlay
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/* PB0 is the board's ADC4 input; the rig reads no ADC4 pin, so leave the pin
+ * to the encoder (the ADC keeps its internal channels). */
+&adc4 {
+	/delete-property/ pinctrl-0;
+	/delete-property/ pinctrl-names;
+};
+
+&arduino_i2c {
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_FAST>;
+
+	module_oled: sh1106@3c {
+		compatible = "sinowealth,sh1106";
+		reg = <0x3c>;
+		width = <128>;
+		height = <64>;
+		segment-offset = <2>; /* 132-column RAM, 128 visible */
+		page-offset = <0>;
+		display-offset = <0>;
+		multiplex-ratio = <63>;
+		prechargep = <0x22>;
+		segment-remap;
+		com-invdir;
+		ready-time-ms = <100>;
+	};
+};
+
+/ {
+	chosen {
+		zephyr,display = &module_oled;
+	};
+
+	module_qdec: module_qdec {
+		compatible = "gpio-qdec";
+		gpios = <&gpiob 0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			<&gpioc 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
+		idle-poll-time-us = <5000>;
+	};
+
+	module_keys: module_keys {
+		compatible = "gpio-keys";
+		polling-mode;
+		debounce-interval-ms = <10>;
+
+		module_psh {
+			gpios = <&gpiob 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_KEY_F13>;
+		};
+		module_bak {
+			gpios = <&gpioc 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_KEY_ESC>;
+		};
+		module_con {
+			gpios = <&gpioa 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_KEY_ENTER>;
+		};
+	};
+
+	/* One engine position per module button, after the keymap's positions. */
+	module_psh_key {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_F13>;
+	};
+	module_bak_key {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_ESC>;
+	};
+	module_con_key {
+		compatible = "remappr,extra-input";
+		input-code = <INPUT_KEY_ENTER>;
+	};
+};
