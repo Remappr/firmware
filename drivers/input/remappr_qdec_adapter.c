@@ -31,16 +31,18 @@ static bool qdec_ready(const struct device *dev)
 }
 
 /* No settings: the subsystem never asks for one (the descriptor lists none). */
-static int qdec_get(const struct device *dev, uint8_t id, int32_t *value)
+static int qdec_get(const struct device *dev, uint8_t ch, uint8_t id, int32_t *value)
 {
+	ARG_UNUSED(ch);
 	ARG_UNUSED(dev);
 	ARG_UNUSED(id);
 	ARG_UNUSED(value);
 	return -EINVAL;
 }
 
-static int qdec_set(const struct device *dev, uint8_t id, int32_t value, int32_t *applied)
+static int qdec_set(const struct device *dev, uint8_t ch, uint8_t id, int32_t value, int32_t *applied)
 {
+	ARG_UNUSED(ch);
 	ARG_UNUSED(dev);
 	ARG_UNUSED(id);
 	ARG_UNUSED(value);

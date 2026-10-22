@@ -25,6 +25,13 @@
 #define REMAPPR_SENSOR_CLASS_ANALOG  4 /* analog axes                */
 #define REMAPPR_SENSOR_CLASS_MATRIX  5 /* scanned key matrix         */
 #define REMAPPR_SENSOR_CLASS_ENCODER 6 /* rotary encoder (detents)   */
+#define REMAPPR_SENSOR_CLASS_BUTTONS   7  /* discrete buttons           */
+#define REMAPPR_SENSOR_CLASS_LED_STRIP 8  /* addressable LEDs           */
+#define REMAPPR_SENSOR_CLASS_LED       9  /* simple status LED          */
+#define REMAPPR_SENSOR_CLASS_HAPTIC    10 /* haptic actuator            */
+#define REMAPPR_SENSOR_CLASS_DISPLAY   11 /* OLED / display             */
+#define REMAPPR_SENSOR_CLASS_SLIDER    12 /* analog slider / fader      */
+#define REMAPPR_SENSOR_CLASS_BATTERY   13 /* battery / fuel gauge       */
 
 /* ---- settings ----------------------------------------------------------------
  * 0x01-0x0F: driven by the personality (flag PERSONALITY), not set directly.
@@ -53,6 +60,13 @@
 #define REMAPPR_SENSOR_DEBOUNCE_PRESS_MS   0x31 /* INT, ms a press must hold     */
 #define REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS 0x32 /* INT, ms a release must hold   */
 
+/* 0x40-0x4F: analog axes (each per channel). */
+#define REMAPPR_SENSOR_AXIS_INVERT     0x40 /* BOOL                                  */
+#define REMAPPR_SENSOR_AXIS_RADIAL     0x41 /* BOOL, pairs with the next channel     */
+#define REMAPPR_SENSOR_AXIS_CURVE      0x42 /* ENUM, REMAPPR_SENSOR_CURVE_*          */
+#define REMAPPR_SENSOR_DEADZONE_INNER  0x43 /* INT, % of a half-range at the centre */
+#define REMAPPR_SENSOR_DEADZONE_OUTER  0x44 /* INT, % at the edge read as full       */
+
 /* ---- option codes ------------------------------------------------------------ */
 /* LIFT_CUTOFF: the height in tenths of a millimetre, or the calibrated one. */
 #define REMAPPR_SENSOR_LIFT_CALIBRATED 0
@@ -65,15 +79,42 @@
 #define REMAPPR_SENSOR_PERF_OFFICE    2
 #define REMAPPR_SENSOR_PERF_CORDED    3 /* corded gaming    */
 
+/* AXIS_CURVE (= enum remappr_joy_curve). */
+#define REMAPPR_SENSOR_CURVE_LINEAR     0
+#define REMAPPR_SENSOR_CURVE_AGGRESSIVE 1
+#define REMAPPR_SENSOR_CURVE_RELAXED    2
+#define REMAPPR_SENSOR_CURVE_PRECISE    3
+
 /* ---- procedures -------------------------------------------------------------- */
 /* Lift calibration: phase 1 move over the whole surface (NEXT ends it), phase 2
  * keep moving while the device counts. */
 #define REMAPPR_SENSOR_PROC_LIFT_CALIBRATION 0x01
+/* Axis calibration (per channel): phase 1 sweep to every edge (NEXT ends it),
+ * phase 2 let it rest while the device counts. */
+#define REMAPPR_SENSOR_PROC_AXIS_CALIBRATION 0x02
 
 /* ---- metrics ------------------------------------------------------------------ */
 #define REMAPPR_SENSOR_METRIC_SURFACE_QUALITY 0x01
 #define REMAPPR_SENSOR_METRIC_LIFTED          0x02 /* 0 / 1         */
 #define REMAPPR_SENSOR_METRIC_SHUTTER         0x03
 #define REMAPPR_SENSOR_METRIC_BRIGHTNESS      0x04 /* average pixel */
+
+/* 0x10-0x1F: an analog channel (read per channel). */
+#define REMAPPR_SENSOR_METRIC_RAW        0x10 /* ADC count before the filter  */
+#define REMAPPR_SENSOR_METRIC_CAL_MIN    0x11 /* calibrated raw low edge      */
+#define REMAPPR_SENSOR_METRIC_CAL_CENTRE 0x12 /* calibrated raw centre        */
+#define REMAPPR_SENSOR_METRIC_CAL_MAX    0x13 /* calibrated raw high edge     */
+#define REMAPPR_SENSOR_METRIC_FUZZ       0x14 /* noise filter, raw counts     */
+
+/* ---- IO kinds (GET_IO): what a part emits (bit7 clear) or accepts (set) ------- */
+#define REMAPPR_PART_IO_OUTPUT  0x80
+#define REMAPPR_PART_IO_KEY     0x01 /* press / release                    */
+#define REMAPPR_PART_IO_ABS     0x02 /* absolute value; a = resolution bits */
+#define REMAPPR_PART_IO_REL     0x03 /* relative steps                      */
+#define REMAPPR_PART_IO_SWITCH  0x04 /* held position                       */
+#define REMAPPR_PART_IO_PIXELS  0x81 /* colour pixels; a = colour order     */
+#define REMAPPR_PART_IO_LEVEL   0x82 /* brightness                          */
+#define REMAPPR_PART_IO_PULSE   0x83 /* pulse / envelope                    */
+#define REMAPPR_PART_IO_DISPLAY 0x84 /* a = width px, b = height px         */
 
 #endif /* DT_BINDINGS_REMAPPR_SENSOR_H_ */

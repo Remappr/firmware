@@ -1,11 +1,14 @@
 // Pattern check: no GoF pattern (-) — rejected — a registry walk plus settle/apply steps over the adapters' tables; the Adapter is the api struct in part_registry.h.
 /*
- * Remappr part subsystem — the registry, settling, the config's TBL_SENSOR
- * and the personality's settings (docs/sensor-settings-plan.md §4, §4b, §6).
+ * Remappr part subsystem — the registry, settling, the config's TBL_PART and
+ * the personality's settings (docs/sensor-settings-plan.md §4, §4b, §6;
+ * docs/part-wire-v1.md).
  *
- * What a setting holds, lowest first: the hardware's value at settle, the
- * board's remappr,setting-defaults (together: its default), the active
- * config's TBL_SENSOR entry, a live SET_SETTING until the next COMMIT.
+ * What a setting holds on each channel, lowest first: the hardware's value at
+ * settle, the board's remappr,setting-defaults and remappr,channel-defaults
+ * (together: its default), the active config's TBL_PART entry, a live
+ * SET_SETTING until the next COMMIT. A setting that is not PER_CHANNEL lives
+ * on channel 0 only.
  * PERSONALITY settings (a mouse's RESOLUTION, a matrix's scan timing) belong
  * to the personality alone: no entry and no live value. Their value at settle
  * is still kept as their default, so the personality can go back to it
@@ -15,6 +18,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -114,106 +118,149 @@ static bool is_personality(const struct remappr_part_setting *s)
 	return (s->flags & REMAPPR_PART_FLAG_PERSONALITY) != 0U;
 }
 
-/* Set @p s on @p sensor: snapped, and skipped when it already holds it. */
-static int put(const struct remappr_part *part, const struct remappr_part_setting *s,
-	       int32_t value, int32_t *applied)
+uint8_t part_setting_channels(const struct remappr_part_desc *desc,
+			      const struct remappr_part_setting *s)
+{
+	if (!remappr_part_per_channel(s)) {
+		return 1U;
+	}
+	return MIN(remappr_part_channels(desc), (uint8_t)CONFIG_REMAPPR_PART_CHANNELS_MAX);
+}
+
+/* Set @p s on channel @p ch of @p part: snapped, and skipped when it already
+ * holds it. */
+static int put(const struct remappr_part *part, uint8_t ch,
+	       const struct remappr_part_setting *s, int32_t value, int32_t *applied)
 {
 	int32_t now = 0;
 	const int32_t want = remappr_part_value_snap(s, value);
 
-	if (part->api->get(part->dev, s->id, &now) == 0 && now == want) {
+	if (part->api->get(part->dev, ch, s->id, &now) == 0 && now == want) {
 		*applied = now;
 		return 0;
 	}
-	return part->api->set(part->dev, s->id, want, applied);
+	return part->api->set(part->dev, ch, s->id, want, applied);
 }
 
-/* Read every setting's value as its default, but a personality setting the
- * personality already set: what it holds now is not the board's. */
+/* Read every setting's value on every channel as its default, but a
+ * personality setting the personality already set: what it holds now is not
+ * the board's. */
 static int capture_defaults(uint8_t i)
 {
 	const struct remappr_part *part = remappr_part_at(i);
 	const struct remappr_part_desc *d = part->desc;
 	struct part_state *st = &part_states[i];
 
-	st->known = 0U;
+	memset(st->known, 0, sizeof(st->known));
 	for (uint8_t pos = 0; pos < d->setting_count; pos++) {
+		const struct remappr_part_setting *s = &d->settings[pos];
+
 		if ((st->early & BIT(pos)) != 0U) {
 			continue;
 		}
+		for (uint8_t ch = 0; ch < part_setting_channels(d, s); ch++) {
+			const int err = part->api->get(part->dev, ch, s->id, &st->dflt[ch][pos]);
 
-		const int err = part->api->get(part->dev, d->settings[pos].id, &st->dflt[pos]);
-
-		if (err != 0) {
-			return err;
+			if (err != 0) {
+				return err;
+			}
+			st->known[ch] |= BIT(pos);
 		}
-		st->known |= BIT(pos);
 	}
 	return 0;
 }
 
-/* The board's remappr,setting-defaults over the hardware's values. A pair the
- * adapter does not list, or out of range, is a board-build mistake: logged. */
-static void apply_board_defaults(uint8_t i)
+/* One board default: setting @p id to @p value on channel @p ch, or on every
+ * channel when @p ch is REMAPPR_PART_CH_ALL. A setting the adapter does not
+ * list, a value out of range or a channel it does not have is a board-build
+ * mistake: logged. */
+static void board_default(uint8_t i, uint8_t ch, uint8_t id, int32_t value)
 {
 	const struct remappr_part *part = remappr_part_at(i);
+	const int pos = remappr_part_setting_index(part->desc, id);
+	const struct remappr_part_setting *s = (pos < 0) ? NULL : &part->desc->settings[pos];
+	const uint8_t n = (s == NULL) ? 0U : part_setting_channels(part->desc, s);
 
-	for (uint8_t k = 0; k + 1U < part->default_count; k += 2U) {
-		const uint8_t id = (uint8_t)part->defaults[k];
-		const int32_t value = part->defaults[k + 1U];
-		const int pos = remappr_part_setting_index(part->desc, id);
-		const struct remappr_part_setting *s =
-			(pos < 0) ? NULL : &part->desc->settings[pos];
-
-		if (s == NULL || is_personality(s) || remappr_part_value_check(s, value) != 0) {
-			LOG_WRN("%s: board default 0x%02x = %d refused", part->desc->name, id,
-				value);
+	if (s == NULL || is_personality(s) || remappr_part_value_check(s, value) != 0 ||
+	    (ch != REMAPPR_PART_CH_ALL && ch >= n)) {
+		LOG_WRN("%s: board default 0x%02x = %d refused", part->desc->name, id, value);
+		return;
+	}
+	for (uint8_t c = 0; c < n; c++) {
+		if (ch != REMAPPR_PART_CH_ALL && c != ch) {
 			continue;
 		}
-		if (put(part, s, value, &part_states[i].dflt[pos]) != 0) {
+		if (put(part, c, s, value, &part_states[i].dflt[c][pos]) != 0) {
 			LOG_WRN("%s: board default 0x%02x not set", part->desc->name, id);
 		}
 	}
 }
 
-/* The active config's value for setting @p s of sensor @p i, else its default;
- * a gated option without its procedure's result is the default too. */
-static int32_t wanted(uint8_t i, uint8_t pos)
+/* The board's remappr,setting-defaults (every channel), then its
+ * remappr,channel-defaults (one channel each), over the hardware's values. */
+static void apply_board_defaults(uint8_t i)
+{
+	const struct remappr_part *part = remappr_part_at(i);
+
+	for (uint8_t k = 0; k + 1U < part->default_count; k += 2U) {
+		board_default(i, REMAPPR_PART_CH_ALL, (uint8_t)part->defaults[k],
+			      part->defaults[k + 1U]);
+	}
+	for (uint8_t k = 0; k + 2U < part->ch_default_count; k += 3U) {
+		board_default(i, (uint8_t)part->ch_defaults[k], (uint8_t)part->ch_defaults[k + 1U],
+			      part->ch_defaults[k + 2U]);
+	}
+}
+
+/* Does part @p i hold a result of procedure @p proc on channel @p ch? */
+static bool has_result(uint8_t i, uint8_t ch, uint8_t proc)
+{
+	const struct remappr_part *part = remappr_part_at(i);
+
+	return part->api->has_result != NULL && part->api->has_result(part->dev, ch, proc);
+}
+
+/* The active config's value for the setting at @p pos of part @p i on channel
+ * @p ch, else its default; a gated option without its procedure's result is
+ * the default too. */
+static int32_t wanted(uint8_t i, uint8_t ch, uint8_t pos)
 {
 	const struct remappr_part *part = remappr_part_at(i);
 	const struct remappr_part_setting *s = &part->desc->settings[pos];
-	int32_t value = part_states[i].dflt[pos];
+	int32_t value = part_states[i].dflt[ch][pos];
 
 	for (uint16_t k = 0; k < active_count; k++) {
-		if (active[k].sensor == i && active[k].id == s->id) {
+		if (active[k].sensor == i && active[k].id == s->id && active[k].ch == ch) {
 			value = active[k].value;
 		}
 	}
-	if (remappr_part_value_gated(s, value) &&
-	    (part->api->has_result == NULL ||
-	     !part->api->has_result(part->dev, s->procedure))) {
+	if (remappr_part_value_gated(s, value) && !has_result(i, ch, s->procedure)) {
 		LOG_WRN("%s: 0x%02x = %d needs a procedure first; default kept",
 			part->desc->name, s->id, value);
-		return part_states[i].dflt[pos];
+		return part_states[i].dflt[ch][pos];
 	}
 	return value;
 }
 
-/* Every setting of sensor @p i to what the active config says. Lock held. */
+/* Every setting of part @p i to what the active config says. Lock held. */
 static void apply_active(uint8_t i)
 {
 	const struct remappr_part *part = remappr_part_at(i);
 	const struct remappr_part_desc *d = part->desc;
 
-	part_states[i].live = 0U;
+	memset(part_states[i].live, 0, sizeof(part_states[i].live));
 	for (uint8_t pos = 0; pos < d->setting_count; pos++) {
-		int32_t applied = 0;
+		const struct remappr_part_setting *s = &d->settings[pos];
 
-		if (is_personality(&d->settings[pos])) {
+		if (is_personality(s)) {
 			continue;
 		}
-		if (put(part, &d->settings[pos], wanted(i, pos), &applied) != 0) {
-			LOG_WRN("%s: 0x%02x not applied", d->name, d->settings[pos].id);
+		for (uint8_t ch = 0; ch < part_setting_channels(d, s); ch++) {
+			int32_t applied = 0;
+
+			if (put(part, ch, s, wanted(i, ch, pos), &applied) != 0) {
+				LOG_WRN("%s: 0x%02x ch %u not applied", d->name, s->id, ch);
+			}
 		}
 	}
 }
@@ -236,24 +283,31 @@ int part_settle(uint8_t i)
 	return 0;
 }
 
-void part_drop_ungated(uint8_t i)
+/* Setting @p s on channel @p ch back to its default when it holds a gated
+ * option whose result is gone. */
+static void drop_if_ungated(uint8_t i, uint8_t ch, uint8_t pos)
 {
 	const struct remappr_part *part = remappr_part_at(i);
-	const struct remappr_part_desc *d = part->desc;
+	const struct remappr_part_setting *s = &part->desc->settings[pos];
+	int32_t now = 0;
+	int32_t applied = 0;
+
+	if (part->api->get(part->dev, ch, s->id, &now) != 0 ||
+	    !remappr_part_value_gated(s, now) || has_result(i, ch, s->procedure)) {
+		return;
+	}
+	(void)put(part, ch, s, part_states[i].dflt[ch][pos], &applied);
+	part_states[i].live[ch] &= ~BIT(pos);
+}
+
+void part_drop_ungated(uint8_t i)
+{
+	const struct remappr_part_desc *d = remappr_part_at(i)->desc;
 
 	for (uint8_t pos = 0; pos < d->setting_count; pos++) {
-		const struct remappr_part_setting *s = &d->settings[pos];
-		int32_t now = 0;
-		int32_t applied = 0;
-
-		if (part->api->get(part->dev, s->id, &now) != 0 ||
-		    !remappr_part_value_gated(s, now) ||
-		    (part->api->has_result != NULL &&
-		     part->api->has_result(part->dev, s->procedure))) {
-			continue;
+		for (uint8_t ch = 0; ch < part_setting_channels(d, &d->settings[pos]); ch++) {
+			drop_if_ungated(i, ch, pos);
 		}
-		(void)put(part, s, part_states[i].dflt[pos], &applied);
-		part_states[i].live &= ~(1U << pos);
 	}
 }
 
@@ -311,7 +365,7 @@ int remappr_part_set(uint8_t index, uint8_t id, int32_t value, int32_t *applied)
 			BIT(remappr_part_setting_index(part->desc, id));
 	}
 
-	const int err = put(part, s, value, applied);
+	const int err = put(part, 0U, s, value, applied);
 
 	k_mutex_unlock(&part_lock);
 	return err;
@@ -329,10 +383,10 @@ int remappr_part_reset(uint8_t index, uint8_t id, int32_t *applied)
 	k_mutex_lock(&part_lock, K_FOREVER);
 	if (part_settle(index) != 0) {
 		err = -EAGAIN;
-	} else if ((part_states[index].known & BIT(pos)) == 0U) {
+	} else if ((part_states[index].known[0] & BIT(pos)) == 0U) {
 		err = -ENODATA;
 	} else {
-		err = put(part, &part->desc->settings[pos], part_states[index].dflt[pos],
+		err = put(part, 0U, &part->desc->settings[pos], part_states[index].dflt[0][pos],
 			  applied);
 	}
 	k_mutex_unlock(&part_lock);
@@ -379,7 +433,7 @@ int remappr_part_config_apply(const uint8_t *blob, size_t len)
 	}
 	active_count = (rc == REMAPPR_CONFIG_OK) ? n : 0U;
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		part_states[i].live = 0U;
+		memset(part_states[i].live, 0, sizeof(part_states[i].live));
 		if (part_states[i].settled) {
 			apply_active(i);
 		}

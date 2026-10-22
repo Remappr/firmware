@@ -32,13 +32,22 @@ config REMAPPR_PART_MAX
 	default 6
 	range 1 16
 
+config REMAPPR_PART_CHANNELS_MAX
+	int "Most channels one part carries"
+	default 1
+	range 1 16
+	help
+	  State is kept per channel for PER_CHANNEL settings and procedures
+	  (an analog-axes part's deadzones per axis). An adapter whose parts
+	  carry channels raises the default; 1 costs nothing extra.
+
 config REMAPPR_PART_SETTINGS_MAX
 	int "Most settings one part lists"
 	default 24
 	range 1 32
 
 config REMAPPR_PART_ENTRIES_MAX
-	int "Most TBL_SENSOR entries a config may hold"
+	int "Most TBL_PART entries a config may hold"
 	default 48
 	range 1 255
 

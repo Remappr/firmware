@@ -26,3 +26,11 @@ properties:
     type: array
     description: |
       Pairs of <setting id, value>: the product's default for each setting.
+
+  remappr,channel-defaults:
+    type: array
+    description: |
+      Triples of <channel, setting id, value>: the default of a PER_CHANNEL
+      setting on one channel (an analog axis's deadzone, say). Applied after
+      remappr,setting-defaults; a triple on a channel the part does not have,
+      or on a setting that is not PER_CHANNEL, is logged and skipped.

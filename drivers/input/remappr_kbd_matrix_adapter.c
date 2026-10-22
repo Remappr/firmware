@@ -74,8 +74,9 @@ static uint16_t *timing_field(struct remappr_kbd_matrix_timing *t, uint8_t id)
 	return NULL;
 }
 
-static int rkm_get(const struct device *dev, uint8_t id, int32_t *value)
+static int rkm_get(const struct device *dev, uint8_t ch, uint8_t id, int32_t *value)
 {
+	ARG_UNUSED(ch);
 	struct remappr_kbd_matrix_timing t;
 	const int err = remappr_kbd_matrix_get_timing(dev, &t);
 	const uint16_t *field = timing_field(&t, id);
@@ -92,8 +93,9 @@ static int rkm_get(const struct device *dev, uint8_t id, int32_t *value)
 
 /* Values arrive checked against the descriptor (1..65535), so none is the
  * driver's 0 = devicetree default; remappr_part_reset puts the default back. */
-static int rkm_set(const struct device *dev, uint8_t id, int32_t value, int32_t *applied)
+static int rkm_set(const struct device *dev, uint8_t ch, uint8_t id, int32_t value, int32_t *applied)
 {
+	ARG_UNUSED(ch);
 	struct remappr_kbd_matrix_timing t;
 	int err = remappr_kbd_matrix_get_timing(dev, &t);
 	uint16_t *field = timing_field(&t, id);

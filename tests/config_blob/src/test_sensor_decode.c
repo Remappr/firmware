@@ -76,8 +76,33 @@ ZTEST(sensor_decode, test_unknown_version)
 	struct remappr_part_entry e[4];
 	uint16_t n;
 
-	zassert_equal(decode_ver(2, golden, sizeof(golden), e, 4, &n),
+	zassert_equal(decode_ver(0, golden, sizeof(golden), e, 4, &n),
 		      REMAPPR_CONFIG_ERR_TABLE_VER);
+	zassert_equal(decode_ver(3, golden, sizeof(golden), e, 4, &n),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
+/* TBL_PART v2: the reserved byte names a channel; a v1 table reads the same. */
+ZTEST(sensor_decode, test_v2_channels)
+{
+	static const uint8_t v2[] = {
+		0x02, 0x00,
+		0x01, 0x43, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00,
+		0x01, 0x43, 0x03, 0x00, 0x09, 0x00, 0x00, 0x00,
+	};
+	struct remappr_part_entry e[4];
+	uint16_t n = 0;
+
+	zassert_equal(decode_ver(2, v2, sizeof(v2), e, 4, &n), REMAPPR_CONFIG_OK);
+	zassert_equal(n, 2);
+	zassert_equal(e[0].sensor, 1);
+	zassert_equal(e[0].ch, 0);
+	zassert_equal(e[1].ch, 3);
+	zassert_equal(e[1].value, 9);
+	zassert_equal(decode_ver(2, golden, sizeof(golden), e, 4, &n), REMAPPR_CONFIG_OK,
+		      "a v1 body is a valid v2 body");
+	zassert_equal(decode_ver(1, v2, sizeof(v2), e, 4, &n), REMAPPR_CONFIG_ERR_TABLE_FRAME,
+		      "v1 has no channels");
 }
 
 ZTEST(sensor_decode, test_short_and_overrunning_frames)

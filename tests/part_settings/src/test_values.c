@@ -88,9 +88,9 @@ static int check(const struct remappr_part_entry *e, uint16_t n)
 ZTEST(part_values, test_entries_that_fit)
 {
 	const struct remappr_part_entry ok[] = {
-		{0, REMAPPR_SENSOR_LIFT_CUTOFF, REMAPPR_SENSOR_LIFT_CALIBRATED},
-		{0, REMAPPR_SENSOR_ANGLE_TUNE, -12},
-		{0, REMAPPR_SENSOR_REST2_PERIOD_MS, 6}, /* off-step is snapped at apply */
+		{0, REMAPPR_SENSOR_LIFT_CUTOFF, 0, REMAPPR_SENSOR_LIFT_CALIBRATED},
+		{0, REMAPPR_SENSOR_ANGLE_TUNE, 0, -12},
+		{0, REMAPPR_SENSOR_REST2_PERIOD_MS, 0, 6}, /* off-step is snapped at apply */
 	};
 
 	zassert_equal(check(ok, 3), REMAPPR_CONFIG_OK);
@@ -99,13 +99,13 @@ ZTEST(part_values, test_entries_that_fit)
 
 ZTEST(part_values, test_entries_refused)
 {
-	const struct remappr_part_entry no_sensor[] = {{2, REMAPPR_SENSOR_ANGLE_SNAP, 1}};
-	const struct remappr_part_entry not_listed[] = {{1, REMAPPR_SENSOR_ANGLE_SNAP, 1}};
-	const struct remappr_part_entry personality[] = {{0, REMAPPR_SENSOR_RESOLUTION, 800}};
-	const struct remappr_part_entry out_of_range[] = {{0, REMAPPR_SENSOR_ANGLE_TUNE, 40}};
+	const struct remappr_part_entry no_sensor[] = {{2, REMAPPR_SENSOR_ANGLE_SNAP, 0, 1}};
+	const struct remappr_part_entry not_listed[] = {{1, REMAPPR_SENSOR_ANGLE_SNAP, 0, 1}};
+	const struct remappr_part_entry personality[] = {{0, REMAPPR_SENSOR_RESOLUTION, 0, 800}};
+	const struct remappr_part_entry out_of_range[] = {{0, REMAPPR_SENSOR_ANGLE_TUNE, 0, 40}};
 	const struct remappr_part_entry twice[] = {
-		{0, REMAPPR_SENSOR_ANGLE_SNAP, 1},
-		{0, REMAPPR_SENSOR_ANGLE_SNAP, 0},
+		{0, REMAPPR_SENSOR_ANGLE_SNAP, 0, 1},
+		{0, REMAPPR_SENSOR_ANGLE_SNAP, 0, 0},
 	};
 
 	zassert_equal(check(no_sensor, 1), REMAPPR_CONFIG_ERR_REFERENCE);
@@ -113,4 +113,35 @@ ZTEST(part_values, test_entries_refused)
 	zassert_equal(check(personality, 1), REMAPPR_CONFIG_ERR_BOUNDS);
 	zassert_equal(check(out_of_range, 1), REMAPPR_CONFIG_ERR_BOUNDS);
 	zassert_equal(check(twice, 2), REMAPPR_CONFIG_ERR_BOUNDS);
+}
+
+ZTEST(part_values, test_entries_and_channels)
+{
+	static const struct remappr_part_setting axes_settings[] = {
+		{.id = REMAPPR_SENSOR_DEADZONE_INNER, .type = REMAPPR_PART_TYPE_INT,
+		 .flags = REMAPPR_PART_FLAG_PER_CHANNEL, .min = 0, .max = 99, .step = 1},
+		{.id = REMAPPR_SENSOR_ANGLE_SNAP, .type = REMAPPR_PART_TYPE_BOOL},
+	};
+	static const struct remappr_part_desc axes = {
+		.name = "AXES", .cls = REMAPPR_SENSOR_CLASS_ANALOG, .channels = 4,
+		.settings = axes_settings, .setting_count = 2,
+	};
+	const struct remappr_part_desc *const one[] = {&axes};
+	const struct remappr_part_entry ok[] = {
+		{0, REMAPPR_SENSOR_DEADZONE_INNER, 0, 5},
+		{0, REMAPPR_SENSOR_DEADZONE_INNER, 3, 9}, /* same setting, another channel */
+		{0, REMAPPR_SENSOR_ANGLE_SNAP, 0, 1},
+	};
+	const struct remappr_part_entry no_channel[] = {{0, REMAPPR_SENSOR_DEADZONE_INNER, 4, 5}};
+	const struct remappr_part_entry not_per_channel[] = {{0, REMAPPR_SENSOR_ANGLE_SNAP, 1, 1}};
+	const struct remappr_part_entry twice[] = {
+		{0, REMAPPR_SENSOR_DEADZONE_INNER, 2, 5},
+		{0, REMAPPR_SENSOR_DEADZONE_INNER, 2, 6},
+	};
+
+	zassert_equal(remappr_part_entries_check(ok, 3, one, 1), REMAPPR_CONFIG_OK);
+	zassert_equal(remappr_part_entries_check(no_channel, 1, one, 1), REMAPPR_CONFIG_ERR_BOUNDS);
+	zassert_equal(remappr_part_entries_check(not_per_channel, 1, one, 1),
+		      REMAPPR_CONFIG_ERR_BOUNDS);
+	zassert_equal(remappr_part_entries_check(twice, 2, one, 1), REMAPPR_CONFIG_ERR_BOUNDS);
 }

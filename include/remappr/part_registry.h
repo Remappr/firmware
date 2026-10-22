@@ -48,32 +48,43 @@ struct remappr_control;
  * What an adapter does for the subsystem. @ref ready, @ref get and @ref set are
  * required; the rest may be NULL when the descriptor lists no procedure or no
  * metric. Each returns 0 or a negative errno: -EINVAL for an id, value or step
- * the adapter refuses, -EAGAIN while the sensor cannot do it yet, another
+ * the adapter refuses, -EAGAIN while the part cannot do it yet, another
  * negative value for a bus or state failure.
+ *
+ * @p ch is the channel (< the descriptor's channels). A single-unit part only
+ * ever sees 0; a setting not flagged PER_CHANNEL is asked for on channel 0;
+ * a PER_CHANNEL procedure may be run with REMAPPR_PART_CH_ALL.
  */
 struct remappr_part_api {
-	/** True once @ref get answers for every setting (the sensor is up). */
+	/** True once @ref get answers for every setting (the part is up). */
 	bool (*ready)(const struct device *dev);
 	/** The value setting @p id has now. */
-	int (*get)(const struct device *dev, uint8_t id, int32_t *value);
+	int (*get)(const struct device *dev, uint8_t ch, uint8_t id, int32_t *value);
 	/** Set @p id (checked and snapped to the descriptor already); *@p applied
 	 *  is what the hardware took. May be called before @ref ready: the
-	 *  adapter keeps the value and the sensor takes it as it comes up. */
-	int (*set)(const struct device *dev, uint8_t id, int32_t value, int32_t *applied);
+	 *  adapter keeps the value and the part takes it as it comes up. */
+	int (*set)(const struct device *dev, uint8_t ch, uint8_t id, int32_t value,
+		   int32_t *applied);
 	/** Take step @p step of procedure @p proc; *@p st is its status after. */
-	int (*run)(const struct device *dev, uint8_t proc, uint8_t step,
+	int (*run)(const struct device *dev, uint8_t ch, uint8_t proc, uint8_t step,
 		   struct remappr_part_status *st);
 	/** Procedure @p proc's status now. */
-	int (*status)(const struct device *dev, uint8_t proc, struct remappr_part_status *st);
+	int (*status)(const struct device *dev, uint8_t ch, uint8_t proc,
+		      struct remappr_part_status *st);
 	/** One reading per descriptor metric, in its order. */
-	int (*metrics)(const struct device *dev, int32_t *values);
+	int (*metrics)(const struct device *dev, uint8_t ch, int32_t *values);
 	/** Procedure @p proc's stored result, or -ENOENT: @return its length. */
-	int (*result_export)(const struct device *dev, uint8_t proc, uint8_t *buf, size_t cap);
+	int (*result_export)(const struct device *dev, uint8_t ch, uint8_t proc, uint8_t *buf,
+			     size_t cap);
 	/** Restore a result exported earlier (NULL / 0 forgets it). */
-	int (*result_import)(const struct device *dev, uint8_t proc, const uint8_t *buf,
-			     size_t len);
+	int (*result_import)(const struct device *dev, uint8_t ch, uint8_t proc,
+			     const uint8_t *buf, size_t len);
 	/** Does procedure @p proc have a result (so its gated options are valid)? */
-	bool (*has_result)(const struct device *dev, uint8_t proc);
+	bool (*has_result)(const struct device *dev, uint8_t ch, uint8_t proc);
+	/** What procedure @p proc's last result suggests for the part's own
+	 *  settings, up to @p max into @p out. @return how many (0 = none). */
+	int (*suggest)(const struct device *dev, uint8_t ch, uint8_t proc,
+		       struct remappr_part_suggestion *out, uint8_t max);
 };
 
 /** One registered sensor. Constant: lives in flash. */
@@ -81,10 +92,33 @@ struct remappr_part {
 	const struct remappr_part_desc *desc;
 	const struct device *dev;
 	const struct remappr_part_api *api;
-	/** The board's remappr,setting-defaults: id, value pairs. */
+	/** The board's remappr,setting-defaults: id, value pairs (channel 0). */
 	const int32_t *defaults;
 	uint8_t default_count; /* cells (2 per pair) */
+	/** The board's remappr,channel-defaults: ch, id, value triples. */
+	const int32_t *ch_defaults;
+	uint8_t ch_default_count; /* cells (3 per triple) */
 };
+
+/** The board defaults of devicetree instance @p n of the calling adapter's
+ *  compatible, as initialisers for struct remappr_part: put
+ *  REMAPPR_PART_DT_INST_DEFAULTS_DEFINE(n) at file scope, then
+ *  REMAPPR_PART_DT_INST_DEFAULTS(n) inside REMAPPR_PART_DEFINE. */
+#define REMAPPR_PART_DT_INST_DEFAULTS_DEFINE(n)                                                     \
+	IF_ENABLED(DT_INST_NODE_HAS_PROP(n, remappr_setting_defaults),                              \
+		   (static const int32_t remappr_part_dflt_##n[] =                                  \
+			    DT_INST_PROP(n, remappr_setting_defaults);))                            \
+	IF_ENABLED(DT_INST_NODE_HAS_PROP(n, remappr_channel_defaults),                              \
+		   (static const int32_t remappr_part_chdflt_##n[] =                                \
+			    DT_INST_PROP(n, remappr_channel_defaults);))
+
+#define REMAPPR_PART_DT_INST_DEFAULTS(n)                                                            \
+	.defaults = COND_CODE_1(DT_INST_NODE_HAS_PROP(n, remappr_setting_defaults),                 \
+				(remappr_part_dflt_##n), (NULL)),                                   \
+	.default_count = DT_INST_PROP_LEN_OR(n, remappr_setting_defaults, 0),                       \
+	.ch_defaults = COND_CODE_1(DT_INST_NODE_HAS_PROP(n, remappr_channel_defaults),              \
+				   (remappr_part_chdflt_##n), (NULL)),                              \
+	.ch_default_count = DT_INST_PROP_LEN_OR(n, remappr_channel_defaults, 0)
 
 /**
  * Register a sensor. Place at file scope in an adapter, once per instance:
