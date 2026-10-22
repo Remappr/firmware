@@ -27,39 +27,57 @@
 #if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
 #include <remappr/battery.h> /* §8.1 power-tier COMMIT enforcement (N6) */
 #endif
-#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
-#include <remappr/kbd_matrix.h>
+#include <dt-bindings/remappr/sensor.h> /* part registry ids */
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h> /* every matrix is a part (MATRIX class) */
 #endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-/* §20: push a config's matrix scan debounce into the matrix driver. A 0 side
- * restores the devicetree default (so a config without an override undoes an
- * earlier config's tuning rather than inheriting it); a board without the
- * remappr matrix is a no-op. Called on boot load and on every COMMIT activation. */
-void kb_apply_matrix_debounce(const struct remappr_keymap *km)
+/* A config that can tune the matrix needs the matrices as parts: without the
+ * part subsystem its tuning would be dropped without a word. */
+BUILD_ASSERT(!(IS_ENABLED(CONFIG_REMAPPR_CONFIG_STORE_FLASH) &&
+	       IS_ENABLED(CONFIG_REMAPPR_KBD_MATRIX) && !IS_ENABLED(CONFIG_REMAPPR_PART)),
+	     "a keyboard with a stored config and a remappr matrix needs CONFIG_REMAPPR_PART");
+
+/* §20: one scan-timing setting of a config, @p ms on every matrix part the
+ * board has. 0 = the board's value (the part's default), so a config without
+ * an override undoes an earlier config's tuning rather than inheriting it. No
+ * matrix part = no-op. */
+static void apply_matrix_timing(uint8_t id, uint16_t ms)
 {
-#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
-	(void)remappr_kbd_matrix_set_debounce(
-		DEVICE_DT_GET_ONE(remappr_kbd_matrix),
-		km->matrix_press_debounce_ms, km->matrix_release_debounce_ms);
+#if defined(CONFIG_REMAPPR_PART)
+	for (int i = remappr_part_find(REMAPPR_SENSOR_CLASS_MATRIX, id); i >= 0;
+	     i = remappr_part_find_next((uint8_t)(i + 1), REMAPPR_SENSOR_CLASS_MATRIX, id)) {
+		int32_t applied = 0;
+		const int err = (ms == 0U) ? remappr_part_reset((uint8_t)i, id, &applied)
+					   : remappr_part_set((uint8_t)i, id, ms, &applied);
+
+		/* -EAGAIN: not settled yet, so it still holds the board's value. */
+		if (err != 0 && err != -EAGAIN) {
+			LOG_WRN("matrix part %d: setting 0x%02x = %u ms failed (%d)", i, id, ms,
+				err);
+		}
+	}
 #else
-	ARG_UNUSED(km);
+	ARG_UNUSED(id);
+	ARG_UNUSED(ms);
 #endif
 }
 
-/* §20: push a config's matrix scan poll period into the matrix driver (0 =
- * devicetree default, see kb_apply_matrix_debounce; no remappr matrix = no-op).
- * Called beside kb_apply_matrix_debounce on boot load and on every COMMIT. */
+/* §20: push a config's matrix scan debounce into every matrix. Called on boot
+ * load and on every COMMIT activation. */
+void kb_apply_matrix_debounce(const struct remappr_keymap *km)
+{
+	apply_matrix_timing(REMAPPR_SENSOR_DEBOUNCE_PRESS_MS, km->matrix_press_debounce_ms);
+	apply_matrix_timing(REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS, km->matrix_release_debounce_ms);
+}
+
+/* §20: push a config's matrix scan poll period into every matrix (see
+ * kb_apply_matrix_debounce). Called beside it on boot load and every COMMIT. */
 void kb_apply_matrix_poll(const struct remappr_keymap *km)
 {
-#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
-	(void)remappr_kbd_matrix_set_poll_period(
-		DEVICE_DT_GET_ONE(remappr_kbd_matrix),
-		km->matrix_poll_period_ms);
-#else
-	ARG_UNUSED(km);
-#endif
+	apply_matrix_timing(REMAPPR_SENSOR_SCAN_PERIOD_MS, km->matrix_poll_period_ms);
 }
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)

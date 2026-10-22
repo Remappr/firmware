@@ -7,11 +7,19 @@ config REMAPPR_KBD_MATRIX
 	depends on DT_HAS_REMAPPR_KBD_MATRIX_ENABLED
 	depends on GPIO
 	depends on INPUT
+	select REMAPPR_PART_ADAPTERS
 	help
 	  Polled GPIO keyboard matrix driver that reads `diode-direction` at runtime
 	  (col2row | row2col) and reports logical (row, col) events into a child
 	  input-keymap, so the keymap is authored once regardless of scan direction.
 	  Auto-enabled when a node with compatible "remappr,kbd-matrix" is present.
+
+config REMAPPR_KBD_MATRIX_ADAPTER
+	def_bool REMAPPR_KBD_MATRIX && REMAPPR_PART
+	help
+	  The matrix's part adapter (drivers/input/remappr_kbd_matrix_adapter.c):
+	  its scan period and debounce under the generic part registry, so the
+	  keyboard personality drives every matrix through the part API.
 
 config REMAPPR_PAW3395_INPUT
 	bool "PixArt PAW3395 optical motion sensor"
