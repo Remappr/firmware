@@ -31,6 +31,20 @@ config REMAPPR_QDEC_ADAPTER
 	  (drivers/input/remappr_qdec_adapter.c), so a personality names an
 	  encoder by the device its input comes from.
 
+config REMAPPR_ANALOG_AXIS_ADAPTER
+	bool
+	default y if INPUT_ANALOG_AXIS && REMAPPR
+	select REMAPPR_PART_ADAPTERS
+	select REMAPPR_PART
+	select REMAPPR_JOYSTICK
+	help
+	  Every analog-axis node as an AXES part
+	  (drivers/input/remappr_analog_axis_adapter.c): its children are the
+	  part's channels, each with its own calibration (a part procedure,
+	  kept per unit), invert, radial pairing, curve and deadzones (part
+	  settings). Any personality reads the shaped values through
+	  <remappr/part_axes.h>.
+
 config REMAPPR_PAW3395_INPUT
 	bool "PixArt PAW3395 optical motion sensor"
 	default y

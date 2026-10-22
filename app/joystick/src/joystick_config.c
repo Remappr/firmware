@@ -2,12 +2,16 @@
  * Remappr joystick — settings from a pushed config (TBL_JOYSTICK,
  * TBL_ACTION_BINDING) and the JOYSTICK verbs (input-layout plan §4).
  *
- * What an analog input does is the config's entry, with any live tweak of the
- * app on top (SET_AXIS_MAP, SET_DEADZONE). A live tweak is for trying a
+ * Which report axis an analog input drives is the config's entry, with any
+ * live SET_AXIS_MAP on top; how the input is read (calibration, invert,
+ * radial, curve, deadzones) is the AXES part's. A live tweak is for trying a
  * setting out: it is not stored and the next COMMIT drops it. A button bound
  * to an action (TBL_ACTION_BINDING, position = its gpio-keys place) does that
- * instead of its default (remappr_joy_default_action). The calibration is the
- * unit's own (joystick_cal.c).
+ * instead of its default (remappr_joy_default_action).
+ *
+ * A v1 TBL_JOYSTICK still carries shaping: it is handed to the part as its
+ * lowest config layer (remappr_part_legacy_set), and SET_AXIS_MAP's flags and
+ * SET_DEADZONE set the part's settings live. Kept for one release.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,35 +24,22 @@
 #include <zephyr/logging/log.h>
 
 #include <remappr/config_blob.h>
+#include <remappr/part_registry.h>
 
 #include "joystick_app.h"
 
 LOG_MODULE_REGISTER(remappr_joystick_cfg, LOG_LEVEL_INF);
 
 static struct remappr_joystick_config cfg;
-/* What each input does now: the config's entry with the live tweaks. */
-static struct remappr_joy_axis_cfg axis[REMAPPR_JOY_INPUTS_MAX];
+/* The report axis each input drives now: the config's, with a live tweak. */
+static uint8_t out_axis[REMAPPR_JOY_INPUTS_MAX];
 static struct remappr_action_binding binds[JOYSTICK_POSITIONS_MAX];
 static uint16_t bind_count;
 static uint32_t generation;
 static uint32_t applied;
-/* Inputs the board's sticks read (the n-th stick: inputs 2n and 2n + 1). With
- * no config entry they are radial. */
-static uint8_t stick_inputs;
-
-const struct remappr_joy_axis_cfg *joystick_axis_cfg(uint8_t input)
+uint8_t joystick_out_axis(uint8_t input)
 {
-	return &axis[input < REMAPPR_JOY_INPUTS_MAX ? input : 0];
-}
-
-bool joystick_radial_pair(uint8_t input)
-{
-	uint8_t x = (uint8_t)(input & ~1U);
-
-	if (x + 1U >= joystick_input_count()) {
-		return false;
-	}
-	return (axis[x].flags & axis[x + 1U].flags & REMAPPR_JOY_AXIS_FLAG_RADIAL) != 0U;
+	return (input < REMAPPR_JOY_INPUTS_MAX) ? out_axis[input] : REMAPPR_JOY_AXIS_OFF;
 }
 
 uint8_t joystick_hat_ways(void)
@@ -68,7 +59,7 @@ const struct remappr_action *joystick_binding(uint16_t position)
 
 uint32_t joystick_config_generation(void)
 {
-	return generation;
+	return generation + remappr_axes_generation();
 }
 
 uint32_t joystick_config_applied(void)
@@ -76,22 +67,59 @@ uint32_t joystick_config_applied(void)
 	return applied;
 }
 
-void joystick_config_touch(void)
+/* The shaping of input @p input a v1 entry @p a names, as part entries at
+ * @p out. @return how many. */
+static uint16_t legacy_of(uint8_t input, const struct remappr_joy_axis_cfg *a,
+			  struct remappr_part_entry *out)
 {
-	generation++;
+	uint8_t part = 0U;
+	uint8_t ch = 0U;
+
+	if (remappr_axes_locate(input, &part, &ch) != 0) {
+		return 0U;
+	}
+
+	const struct {
+		uint8_t id;
+		int32_t value;
+	} fields[] = {
+		{REMAPPR_SENSOR_AXIS_INVERT, (a->flags & REMAPPR_JOY_AXIS_FLAG_INVERT) ? 1 : 0},
+		{REMAPPR_SENSOR_AXIS_RADIAL, (a->flags & REMAPPR_JOY_AXIS_FLAG_RADIAL) ? 1 : 0},
+		{REMAPPR_SENSOR_AXIS_CURVE, a->curve},
+		{REMAPPR_SENSOR_DEADZONE_INNER, a->inner_pct},
+		{REMAPPR_SENSOR_DEADZONE_OUTER, a->outer_pct},
+	};
+
+	for (size_t k = 0; k < ARRAY_SIZE(fields); k++) {
+		out[k] = (struct remappr_part_entry){
+			.sensor = part, .id = fields[k].id, .ch = ch, .value = fields[k].value,
+		};
+	}
+	return ARRAY_SIZE(fields);
 }
 
-/* The config in force, live tweaks dropped. A stick input the config leaves
- * out is radial: its default. */
+/* A v1 table's shaping to the AXES part, under its TBL_PART; none for v2. */
+static void hand_legacy(const struct remappr_joystick_config *c)
+{
+	struct remappr_part_entry e[REMAPPR_JOY_INPUTS_MAX * 5U];
+	uint16_t n = 0U;
+
+	for (uint8_t i = 0; c->version == 1U && i < REMAPPR_JOY_INPUTS_MAX; i++) {
+		if (c->axis_set & BIT(i)) {
+			n += legacy_of(i, &c->axis[i], &e[n]);
+		}
+	}
+	remappr_part_legacy_set(e, n);
+}
+
+/* The config in force, live tweaks dropped. */
 static void take(const struct remappr_joystick_config *c)
 {
 	cfg = *c;
-	for (uint8_t i = 0; i < stick_inputs && i < REMAPPR_JOY_INPUTS_MAX; i++) {
-		if (!(cfg.axis_set & BIT(i))) {
-			cfg.axis[i].flags |= REMAPPR_JOY_AXIS_FLAG_RADIAL;
-		}
+	for (uint8_t i = 0; i < REMAPPR_JOY_INPUTS_MAX; i++) {
+		out_axis[i] = cfg.axis[i].out_axis;
 	}
-	memcpy(axis, cfg.axis, sizeof(axis));
+	hand_legacy(c);
 	applied++;
 	generation++;
 }
@@ -168,35 +196,57 @@ static int get_axis_state(void *user, struct remappr_control_joy_state *out)
 	return 0;
 }
 
-/* Try @p next as input @p input's config: refused out of range. */
-static int live_set(uint8_t input, const struct remappr_joy_axis_cfg *next)
+/* A live value of the AXES part's setting @p id on input @p input. */
+static int part_live(uint8_t input, uint8_t id, int32_t value)
 {
-	if (input >= joystick_input_count() || !remappr_joy_axis_cfg_ok(next)) {
+	int32_t applied_value = 0;
+	uint8_t part = 0U;
+	uint8_t ch = 0U;
+
+	if (remappr_axes_locate(input, &part, &ch) != 0) {
 		return -EINVAL;
 	}
-	axis[input] = *next;
-	generation++;
-	return 0;
+	return remappr_part_live_set(part, ch, id, value, &applied_value);
 }
 
-static int set_axis_map(void *user, uint8_t input, uint8_t out_axis, uint8_t flags)
+static int set_axis_map(void *user, uint8_t input, uint8_t axis, uint8_t flags)
 {
-	struct remappr_joy_axis_cfg next = *joystick_axis_cfg(input);
-
 	ARG_UNUSED(user);
-	next.out_axis = out_axis;
-	next.flags = flags & REMAPPR_JOY_AXIS_FLAGS_KNOWN;
-	return live_set(input, &next);
+	if (input >= joystick_input_count() ||
+	    (axis >= REMAPPR_GAMEPAD_AXES && axis != REMAPPR_JOY_AXIS_OFF)) {
+		return -EINVAL;
+	}
+
+	int err = part_live(input, REMAPPR_SENSOR_AXIS_INVERT,
+			    (flags & REMAPPR_JOY_AXIS_FLAG_INVERT) ? 1 : 0);
+
+	err = (err != 0) ? err
+			 : part_live(input, REMAPPR_SENSOR_AXIS_RADIAL,
+				     (flags & REMAPPR_JOY_AXIS_FLAG_RADIAL) ? 1 : 0);
+	if (err == 0) {
+		out_axis[input] = axis;
+		generation++;
+	}
+	return err;
 }
 
+/* Both deadzones, the shrinking one first, so the pair never sums to 100. */
 static int set_deadzone(void *user, uint8_t input, uint8_t inner, uint8_t outer)
 {
-	struct remappr_joy_axis_cfg next = *joystick_axis_cfg(input);
+	const bool inner_first = inner + remappr_axes_shape(input)->outer_pct < 100U;
+	const uint8_t first_id = inner_first ? REMAPPR_SENSOR_DEADZONE_INNER
+					     : REMAPPR_SENSOR_DEADZONE_OUTER;
+	const uint8_t second_id = inner_first ? REMAPPR_SENSOR_DEADZONE_OUTER
+					      : REMAPPR_SENSOR_DEADZONE_INNER;
 
 	ARG_UNUSED(user);
-	next.inner_pct = inner;
-	next.outer_pct = outer;
-	return live_set(input, &next);
+	if (input >= joystick_input_count() || inner + outer >= 100U) {
+		return -EINVAL;
+	}
+
+	const int err = part_live(input, first_id, inner_first ? inner : outer);
+
+	return (err != 0) ? err : part_live(input, second_id, inner_first ? outer : inner);
 }
 
 static int calibrate(void *user, uint8_t input, uint8_t step)
@@ -218,19 +268,20 @@ static int get_axis_config(void *user, struct remappr_control_joy_config *out)
 	out->hat_ways = cfg.hat_ways;
 	out->count = joystick_input_count();
 	for (uint8_t i = 0; i < out->count; i++) {
-		const struct remappr_joy_cal *c = joystick_cal(i);
+		const struct remappr_joy_cal *c = remappr_axes_cal(i);
+		const struct remappr_joy_axis_cfg *a = remappr_axes_shape(i);
 
 		out->axis[i] = (struct remappr_control_joy_axis_config){
-			.out_axis = axis[i].out_axis,
-			.flags = axis[i].flags,
-			.curve = axis[i].curve,
-			.inner_pct = axis[i].inner_pct,
-			.outer_pct = axis[i].outer_pct,
+			.out_axis = out_axis[i],
+			.flags = a->flags,
+			.curve = a->curve,
+			.inner_pct = a->inner_pct,
+			.outer_pct = a->outer_pct,
 			.min = c->min,
 			.centre = c->centre,
 			.max = c->max,
 			.fuzz = c->fuzz,
-			.cal_flags = joystick_cal_flags(i),
+			.cal_flags = remappr_axes_can_undo(i) ? REMAPPR_JOY_CAL_FLAG_UNDO : 0U,
 		};
 	}
 	return 0;
@@ -246,15 +297,18 @@ static const struct remappr_control_joystick_ops joystick_ops = {
 };
 
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
-/* Two analog inputs per stick the board declares. */
-static uint8_t count_stick_inputs(const struct remappr_input_table *t)
+/* Two analog inputs per stick the board declares: they start radial, so that
+ * is their default (before the parts settle). */
+static void sticks_radial(const struct remappr_input_table *t)
 {
 	uint8_t n = 0U;
 
 	for (uint16_t i = 0; i < t->def_count; i++) {
 		n += (t->defs[i].cls == REMAPPR_INPUT_CLASS_STICK) ? 2U : 0U;
 	}
-	return n;
+	for (uint8_t i = 0; i < n && i < joystick_input_count(); i++) {
+		(void)remappr_axes_preset(i, REMAPPR_SENSOR_AXIS_RADIAL, 1);
+	}
 }
 #endif
 
@@ -277,16 +331,19 @@ int joystick_config_init(void)
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 	/* Where the stick, the d-pad and the buttons sit, when the board says;
 	 * its sticks' inputs are radial by default, so this comes before the
-	 * stored config is applied. */
+	 * parts settle. */
 	static struct remappr_input_table inputs;
 	bool has_layout = remappr_input_layout_dt(&inputs);
 
-	stick_inputs = has_layout ? count_stick_inputs(&inputs) : 0U;
+	if (has_layout) {
+		sticks_radial(&inputs);
+	}
 #endif
 	/* The hardware this joystick reports to the host (input-layout plan §1). */
 	desc.info.hw_caps = remappr_caps_runtime();
-	joystick_cal_init();
 	int rc = remappr_device_config_init(&desc);
+
+	joystick_cal_migrate();
 
 	remappr_control_set_joystick_ops(remappr_device_config_control(),
 					 &joystick_ops, NULL);
@@ -305,7 +362,6 @@ int joystick_config_init(void)
 {
 	struct remappr_joystick_config c;
 
-	joystick_cal_init();
 	(void)remappr_config_decode_joystick(NULL, 0, &c);
 	take(&c);
 	return 0;

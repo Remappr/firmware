@@ -5,11 +5,12 @@
  * debounce windows. Each id maps onto the driver calls that already exist; the
  * driver itself only gained a read-back (remappr_kbd_matrix_get_timing).
  *
- * The keyboard personality owns all three (flag PERSONALITY): it drives them
- * from its config (TBL_LAYER's matrix tail) through remappr_part_set /
- * remappr_part_reset for every matrix the board has, so no app code names the
- * matrix driver. The devicetree poll-period-ms / debounce-*-ms are the values
- * the part settles with (its defaults).
+ * They are the part's own settings (flag ADVANCED: folded away in the UI), set
+ * by a config's TBL_PART like any part's; a TBL_LAYER matrix tail from an
+ * older config is the lowest config layer (the keyboard hands it over with
+ * remappr_part_legacy_set). No app code names the matrix driver. The
+ * devicetree poll-period-ms / debounce-*-ms are the values the part settles
+ * with (its defaults).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -30,7 +31,7 @@
 /* ---- what the matrix can do --------------------------------------------------------- */
 
 #define TIMING(_id, _name)                                                                         \
-	{.id = (_id), .type = REMAPPR_PART_TYPE_INT, .flags = REMAPPR_PART_FLAG_PERSONALITY,        \
+	{.id = (_id), .type = REMAPPR_PART_TYPE_INT, .flags = REMAPPR_PART_FLAG_ADVANCED,           \
 	 .unit = REMAPPR_PART_UNIT_MS, .min = 1, .max = UINT16_MAX, .step = 1, .name = (_name)}
 
 static const struct remappr_part_setting rkm_settings[] = {

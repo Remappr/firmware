@@ -205,8 +205,10 @@ static void control_activate_fallback(struct remappr_engine *e)
 
 	LOG_ERR("Committed config failed to decode; running the built-in keymap");
 	remappr_engine_set_keymap(e, km);
-	kb_apply_matrix_debounce(km); /* built-in carries no override: DT defaults */
-	kb_apply_matrix_poll(km);
+	kb_apply_matrix_timing(km); /* built-in carries no override: DT defaults */
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_config_apply(NULL, 0);
+#endif
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 	remappr_engine_set_autocorrect_dict(e, NULL, 0U);
 	remappr_engine_set_autocorrect(e, false);
@@ -240,8 +242,7 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	 * &setbasesaved choice exactly as boot does (the engine refuses a layer
 	 * the new keymap no longer has). */
 	kb_base_layer_restore(e);
-	kb_apply_matrix_debounce(&cfg_keymap);
-	kb_apply_matrix_poll(&cfg_keymap);
+	kb_apply_matrix_timing(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	/* Re-decode the per-key RGB map from the same freshly-committed blob. */
 	rgb_apply_blob(blob, len);

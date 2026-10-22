@@ -161,3 +161,16 @@ JOYSTICK ns freezes at ns_version 1 together with PART.
   whose parts carry channels raises it), so single-unit images pay nothing.
 - A GET with no channel byte reads channel 0, so ns_version 0 hosts keep working on reads; SET_SETTING and
   RUN_PROCEDURE require the channel byte (7 and 4 bytes).
+- The AXES part is `drivers/input/remappr_analog_axis_adapter.c` (one part per analog-axis node, its children
+  the channels); any personality reads shaped values through `<remappr/part_axes.h>`. Its calibration
+  procedure: BEGIN (sweep), NEXT (rest: centre taken), NEXT (finish). A board's own default the binding cannot
+  carry (analog-axis is Zephyr's) is set before the parts settle with `remappr_axes_preset()` (a stick's inputs
+  radial).
+- Older tables become the parts' lowest config layer (`remappr_part_legacy_set`): TBL_JOYSTICK v1 shaping and
+  TBL_LAYER's matrix tail. TBL_PART wins where it names the same (part, setting, channel).
+- Deviation from §4, for the legacy window: GET_AXIS_CONFIG keeps its ver 1 layout (its shaping and calibration
+  fields now read from the AXES part) and SET_AXIS_MAP still honours its flags, so a host that predates the
+  PART namespace keeps working; JOYSTICK stays at ns_version 0 until those are dropped, when GET_AXIS_CONFIG
+  becomes ver 2 and JOYSTICK freezes at 1. The joystick's calibration record (remappr/joy/cal) moves to the
+  part once at boot.
+- Matrix timing settings lost the PERSONALITY flag (now ADVANCED part settings a config sets in TBL_PART).

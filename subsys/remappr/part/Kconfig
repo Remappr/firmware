@@ -34,6 +34,7 @@ config REMAPPR_PART_MAX
 
 config REMAPPR_PART_CHANNELS_MAX
 	int "Most channels one part carries"
+	default 6 if REMAPPR_ANALOG_AXIS_ADAPTER
 	default 1
 	range 1 16
 	help
