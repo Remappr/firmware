@@ -1,15 +1,10 @@
 /*
  * Remappr RGB LED — runtime module adoption (§5/§7/§29, Phase D).
  *
- * Wraps the existing remappr_rgb_led_init() in the uniform module contract so the
- * role/personality + module manager can bring the LED service up only when the
- * board has addressable RGB and the active personality requests it, instead of
- * an app hand-calling the init. The legacy direct-init path (app main.c) is
- * unchanged; remappr_rgb_led_init() is idempotent, so a board that runs both the
- * module manager and a legacy init double-calls harmlessly.
- *
- * Compiled only when the module manager is present (it provides the iterable
- * section + REMAPPR_MODULE_DEFINE); otherwise rgb_led builds exactly as before.
+ * Wraps remappr_rgb_led_init() in the uniform module contract so the module
+ * manager brings the LED service up only when the build has addressable RGB and
+ * the active personality requests it; apps never start it by hand
+ * (remappr_modules_start()).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

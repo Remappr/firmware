@@ -7,6 +7,7 @@
 
 #include <remappr/role_mgr_svc.h>
 #include <remappr/module_mgr.h>
+#include <remappr/board_caps.h>
 
 int remappr_role_mgr_apply(const struct remappr_capabilities *board,
 			   enum remappr_personality declared,
@@ -25,4 +26,12 @@ int remappr_role_mgr_apply(const struct remappr_capabilities *board,
 	(void)remappr_role_resolve(&in, out);
 
 	return remappr_module_mgr_run(board, out->enabled_modules);
+}
+
+int remappr_modules_start(enum remappr_personality personality)
+{
+	const struct remappr_capabilities board = {.bits = remappr_caps_runtime()};
+	struct remappr_role_output out;
+
+	return remappr_role_mgr_apply(&board, personality, 0U, &out);
 }

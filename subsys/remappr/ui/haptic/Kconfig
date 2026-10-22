@@ -6,6 +6,7 @@ config REMAPPR_HAPTIC_SVC
 	depends on REMAPPR
 	depends on REMAPPR_NODE_BUS
 	select REMAPPR_HAPTIC
+	select REMAPPR_MODULE_MGR
 	select PWM
 	help
 	  Node-bus glue that drives the pure lib/haptic envelope onto a PWM

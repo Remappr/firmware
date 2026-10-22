@@ -5,6 +5,7 @@ config REMAPPR_RGB_LED
 	bool "Remappr RGB LED service"
 	depends on REMAPPR
 	select REMAPPR_RGB
+	select REMAPPR_MODULE_MGR
 	help
 	  Drives the pure lib/rgb renderer onto real LEDs: a periodic render loop
 	  paints either the cluster-synced effect (§7) or a per-key static color

@@ -17,6 +17,7 @@
 #include <zephyr/logging/log.h>
 
 #include <remappr/haptic_svc.h>
+#include <remappr/module_mgr.h>
 #include <remappr/haptic.h>
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
@@ -168,3 +169,11 @@ int remappr_haptic_init(void)
 	hap_inited = true;
 	return 0;
 }
+
+/* Started by the module manager when the build has the service (REMAPPR_CAP_HAPTIC)
+ * and the personality asks for haptics; never by hand from an app. */
+REMAPPR_MODULE_DEFINE(haptic_module,
+		      .name = "haptic",
+		      .required_caps = REMAPPR_CAP_HAPTIC,
+		      .request_bits = REMAPPR_CAP_HAPTIC,
+		      .init = remappr_haptic_init);
