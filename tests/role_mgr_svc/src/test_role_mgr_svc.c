@@ -95,4 +95,17 @@ ZTEST(role_mgr_svc, test_unknown_personality_runs_only_always_on)
 	zassert_equal(rgb_stop, 1);
 }
 
+/* The app entry point: the board is what this image has (devicetree + build +
+ * parts). This native_sim build has no RGB service, so the RGB module stays off
+ * even though the keyboard asks for it, and the core still runs. */
+ZTEST(role_mgr_svc, test_modules_start_uses_runtime_caps)
+{
+	reset();
+	zassert_equal(remappr_modules_start(REMAPPR_PERSONALITY_KEYBOARD_NODE), 0);
+	zassert_equal(core_init, 1);
+	zassert_equal(core_start, 1);
+	zassert_equal(rgb_init, 0);
+	zassert_equal(rgb_stop, 1);
+}
+
 ZTEST_SUITE(role_mgr_svc, NULL, NULL, NULL, NULL, NULL);

@@ -6,6 +6,7 @@ config REMAPPR_OLED
 	depends on REMAPPR
 	depends on REMAPPR_NODE_BUS
 	select REMAPPR_DISPLAY
+	select REMAPPR_MODULE_MGR
 	select DISPLAY
 	select CHARACTER_FRAMEBUFFER
 	help

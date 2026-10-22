@@ -37,6 +37,16 @@ int remappr_role_mgr_apply(const struct remappr_capabilities *board,
 			   uint32_t requested_modules,
 			   struct remappr_role_output *out);
 
+/**
+ * Start the runtime modules @p personality asks for on this image: resolve it
+ * against remappr_caps_runtime() (devicetree + build + registered parts) and run
+ * the module manager. Apps call this once, instead of starting UI services by
+ * hand; a module whose hardware or service is absent simply stays off.
+ *
+ * @return 0, or the first negative result from a module init/start.
+ */
+int remappr_modules_start(enum remappr_personality personality);
+
 #ifdef __cplusplus
 }
 #endif

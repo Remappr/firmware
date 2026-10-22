@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include <remappr/oled.h>
+#include <remappr/module_mgr.h>
 #include <remappr/display.h>
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
@@ -183,3 +184,11 @@ int remappr_oled_init(void)
 	oled_inited = true;
 	return 0;
 }
+
+/* Started by the module manager when the build has the service (REMAPPR_CAP_DISPLAY)
+ * and the personality asks for a display; never by hand from an app. */
+REMAPPR_MODULE_DEFINE(oled_module,
+		      .name = "oled",
+		      .required_caps = REMAPPR_CAP_DISPLAY,
+		      .request_bits = REMAPPR_CAP_DISPLAY,
+		      .init = remappr_oled_init);

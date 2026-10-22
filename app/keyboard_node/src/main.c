@@ -71,12 +71,7 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 
 #include <remappr/behavior.h>
 #include <remappr/board_caps.h> /* kb_caps_bits(): boot caps + control map */
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-#include <remappr/haptic_svc.h> /* self-apply sink for HAPTIC_PULSE / §7 floods */
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-#include <remappr/oled.h> /* self-apply sink for SET_DISPLAY / §7 floods */
-#endif
+#include <remappr/role_mgr_svc.h> /* remappr_modules_start(): UI services */
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h> /* run-loop active-layer follow + kb_rgb_boot_seed effect */
 #endif
@@ -483,30 +478,19 @@ static int kb_start_transports(void)
 	 * forwarding (follower forwards upstream; master merges followers in). Here,
 	 * not in one boot path, so the legacy entry point gets a bus too. */
 	(void)kb_node_bus_start();
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-	/* Register the HAPTIC_TRIGGER self-apply sink: HAPTIC_PULSE (and any §7
-	 * flood) is otherwise sent to the cluster but never felt on this node. A
-	 * board with no `remappr,haptic` actuator runs envelope-only. */
-	(void)remappr_haptic_init();
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-	/* Same for DISPLAY_DATA; state-only without a chosen zephyr,display. */
-	(void)remappr_oled_init();
-#endif
 #endif
 
 	return 0;
 }
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
-/* Start the LED render loop, apply the per-key map from the stored config, and
- * seed a visible boot effect. Must run after the engine is up (reads the active
- * layer) and after cfg_store is initialized (read by rgb_apply_from_store).
- * remappr_rgb_led_init() is idempotent, so a prior module-manager init is fine.
- * Shared by both entry points. */
+/* Apply the per-key map from the stored config and seed a visible boot effect.
+ * The module manager started the LED service (the render loop); without it
+ * (a personality that does not ask for RGB) this only latches state. Must run
+ * after the engine is up (reads the active layer) and after cfg_store is
+ * initialized (read by rgb_apply_from_store). Shared by both entry points. */
 static void kb_rgb_boot_seed(void)
 {
-	(void)remappr_rgb_led_init();
 	rgb_apply_from_store();
 	rgb_last_layer = remappr_engine_active_layer(&engine);
 	remappr_rgb_led_set_layer(rgb_last_layer);
@@ -604,8 +588,8 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 		return err;
 	}
 #if defined(CONFIG_REMAPPR_RGB_LED)
-	/* The module manager already brought rgb_led's core up in the modules
-	 * phase; this adds the app-specific per-key map + boot effect. */
+	/* The boot path already started the modules (rgb_led's core among them);
+	 * this adds the app-specific per-key map + boot effect. */
 	kb_rgb_boot_seed();
 #endif
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
@@ -657,6 +641,10 @@ int main(void)
 	if (err) {
 		return err;
 	}
+
+	/* UI services (RGB, haptic, OLED, ...) start as modules, after the node
+	 * bus is up so their cluster sinks see its traffic from the first frame. */
+	(void)remappr_modules_start(REMAPPR_PERSONALITY_KEYBOARD_NODE);
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	kb_rgb_boot_seed();
