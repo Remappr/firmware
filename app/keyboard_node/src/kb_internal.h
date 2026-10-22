@@ -122,9 +122,11 @@ struct keymap_entry {
 #define KB_POINTER_EVT_CODE(v)    ((uint8_t)(((uint32_t)(v) >> 8) & 0xFFU))
 #define KB_POINTER_EVT_PRESSED(v) (((uint32_t)(v) & 1U) != 0U)
 
-/* Which encoder a relative-axis input code belongs to. gpio-qdec emits one
- * axis per node (WHEEL, then HWHEEL, …), so the axis is the local index. */
-int kb_encoder_index_for_code(uint16_t code);
+/* Which encoder the input device @p src is: its rank among the board's
+ * ENCODER parts (devicetree order), or -1 when @p src is not an encoder. The
+ * device names the encoder, not the axis code it reports, so two encoders on
+ * the same axis stay two encoders. */
+int kb_encoder_index(const void *src);
 
 /* §15 TBL_MOUSE pointer settings from the active blob (owned by kb_config.c).
  * An absent table reads as all-zero = keep the built-in ramp; NULL on a board
