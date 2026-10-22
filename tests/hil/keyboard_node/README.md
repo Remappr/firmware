@@ -22,6 +22,11 @@ west build -b <board> remappr-firmware/app/keyboard_node -- \
 	-Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE="$HIL/<overlay>.overlay"
 ```
 
+The whole Nucleo-U5A5ZJ-Q rig (bench14 matrix and strip, node-bus main, radio
+coprocessor, onboard button, fader, OLED + EC11 module) builds and flashes with one
+command, [`../rig_nucleo_u5a5zj_q.sh`](../rig_nucleo_u5a5zj_q.sh) (`all --coproc`
+also flashes the nRF52840 DK coprocessor).
+
 An overlay's file name ends in the board it is written for. On a build that
 also uses a shield, an extra overlay passed this way can stop the shield from
 being found; wrap that fixture in a snippet instead, as
