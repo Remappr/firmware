@@ -63,6 +63,24 @@ int remappr_kbd_matrix_set_debounce(const struct device *dev,
 int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 				       uint16_t period_ms);
 
+/** The scan timing in force, in ms (the windows as set, before rounding to
+ *  whole poll periods). */
+struct remappr_kbd_matrix_timing {
+	uint16_t poll_period_ms;
+	uint16_t press_ms;
+	uint16_t release_ms;
+};
+
+/**
+ * Read the scan timing in force (§20): the devicetree defaults until a
+ * set_*() retunes them.
+ *
+ * @retval 0        on success
+ * @retval -ENODEV  when @p dev is not ready
+ */
+int remappr_kbd_matrix_get_timing(const struct device *dev,
+				  struct remappr_kbd_matrix_timing *out);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1,12 +1,15 @@
 /*
- * Remappr sensor registry (docs/sensor-settings-plan.md §5): the well-known ids
- * a sensor adapter uses for its settings, their option codes, procedures and
- * metrics. Shared by devicetree (`remappr,setting-defaults = <ID VALUE ...>`),
- * the firmware, the wire and the app, so a value means the same everywhere.
+ * Remappr part registry (docs/sensor-settings-plan.md §5): the well-known ids a
+ * part adapter uses for its class, its settings, their option codes,
+ * procedures and metrics. Shared by devicetree (`remappr,setting-defaults =
+ * <ID VALUE ...>`), the firmware, the wire and the app, so a value means the
+ * same everywhere. (Named after sensors, the first parts; the ids are every
+ * part's.)
  *
  * Append-only and wire-frozen once shipped, like the namespace registry. A
- * sensor lists the ids it supports in its adapter; nothing here says which
- * sensor supports what.
+ * part lists the ids it supports in its adapter, and its adapter says which
+ * of them the personality drives (flag PERSONALITY); nothing here says which
+ * part supports what.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,6 +23,7 @@
 #define REMAPPR_SENSOR_CLASS_TOUCH   2 /* touch surface              */
 #define REMAPPR_SENSOR_CLASS_IMU     3 /* inertial measurement unit  */
 #define REMAPPR_SENSOR_CLASS_ANALOG  4 /* analog axes                */
+#define REMAPPR_SENSOR_CLASS_MATRIX  5 /* scanned key matrix         */
 
 /* ---- settings ----------------------------------------------------------------
  * 0x01-0x0F: driven by the personality (flag PERSONALITY), not set directly.
@@ -42,6 +46,11 @@
 #define REMAPPR_SENSOR_REST2_PERIOD_MS    0x23 /* INT, ms */
 #define REMAPPR_SENSOR_REST2_DOWNSHIFT_MS 0x24 /* INT, ms */
 #define REMAPPR_SENSOR_REST3_PERIOD_MS    0x25 /* INT, ms */
+
+/* 0x30-0x3F: scanning (a key matrix). */
+#define REMAPPR_SENSOR_SCAN_PERIOD_MS      0x30 /* INT, ms between full scans    */
+#define REMAPPR_SENSOR_DEBOUNCE_PRESS_MS   0x31 /* INT, ms a press must hold     */
+#define REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS 0x32 /* INT, ms a release must hold   */
 
 /* ---- option codes ------------------------------------------------------------ */
 /* LIFT_CUTOFF: the height in tenths of a millimetre, or the calibrated one. */

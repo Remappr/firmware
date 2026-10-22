@@ -217,6 +217,22 @@ int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 	return 0;
 }
 
+int remappr_kbd_matrix_get_timing(const struct device *dev,
+				  struct remappr_kbd_matrix_timing *out)
+{
+	const struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	*out = (struct remappr_kbd_matrix_timing){
+		.poll_period_ms = data->poll_period_ms,
+		.press_ms = data->press_ms,
+		.release_ms = data->release_ms,
+	};
+	return 0;
+}
+
 static void rkm_work_handler(struct k_work *work)
 {
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
