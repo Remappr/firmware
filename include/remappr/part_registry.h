@@ -107,9 +107,24 @@ uint8_t remappr_part_count(void);
 /** The sensor at @p index, or NULL. */
 const struct remappr_part *remappr_part_at(uint8_t index);
 
-/** The index of the first sensor of class @p cls that lists setting @p id, or
+/** The index of the first part of class @p cls that lists setting @p id, or
  *  -ENOENT. */
 int remappr_part_find(uint8_t cls, uint8_t id);
+
+/** Like remappr_part_find, from index @p from on: walk every part of a class
+ *  with `for (int i = find(cls, id); i >= 0; i = find_next(i + 1, cls, id))`. */
+int remappr_part_find_next(uint8_t from, uint8_t cls, uint8_t id);
+
+/**
+ * Put @p id on part @p index back to its default: the value it had when the
+ * part settled, with the board's remappr,setting-defaults over it. For the
+ * personality's "no override" (a config field of 0 meaning the board's value).
+ * @return 0, -ENOENT (no such part or setting), -EAGAIN (the part has not
+ *         settled yet, so it still holds its default), -ENODATA (the
+ *         personality set it before it settled, so no default was captured),
+ *         or the adapter's error.
+ */
+int remappr_part_reset(uint8_t index, uint8_t id, int32_t *applied);
 
 /**
  * Set @p id on sensor @p index for the personality or the image itself (a
