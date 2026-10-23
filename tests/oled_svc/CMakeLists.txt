@@ -4,4 +4,4 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(remappr_oled_svc_test)
 
-target_sources(app PRIVATE src/test_oled_svc.c)
+target_sources(app PRIVATE src/test_oled_svc.c src/test_oled_part.c)

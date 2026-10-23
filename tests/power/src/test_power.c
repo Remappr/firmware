@@ -8,6 +8,7 @@
 
 #include <zephyr/ztest.h>
 
+#include <dt-bindings/remappr/sensor.h>
 #include <remappr/power.h>
 
 ZTEST_SUITE(power, NULL, NULL, NULL, NULL, NULL);
@@ -103,4 +104,42 @@ ZTEST(power, test_clock_wraps)
 	remappr_power_init(&p, &t3, UINT32_MAX - 1000U);
 	zassert_equal(remappr_power_tick(&p, 3999U), REMAPPR_POWER_IDLE,
 		      "u32 ms wrap: 5000 ms after the start");
+}
+
+ZTEST(power, test_output_pct)
+{
+	const uint8_t off = REMAPPR_SENSOR_SLEEP_OFF;
+	const uint8_t dim = REMAPPR_SENSOR_SLEEP_DIM;
+	const uint8_t on = REMAPPR_SENSOR_SLEEP_ON;
+
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_ACTIVE, off, 20U), 100U);
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_IDLE, off, 20U), 100U,
+		      "idle leaves outputs as they are");
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_SLEEP, off, 20U), 0U);
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_SLEEP, dim, 20U), 20U);
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_SLEEP, dim, 250U), 100U, "clamped");
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_SLEEP, on, 20U), 100U);
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_SLEEP, 7U, 20U), 0U,
+		      "unknown mode is dark");
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_OFF, on, 20U), 0U, "off is dark");
+}
+
+ZTEST(power, test_output_settings)
+{
+	struct remappr_power_output o;
+	int32_t v;
+
+	remappr_power_output_init(&o);
+	zassert_ok(remappr_power_output_get(&o, REMAPPR_SENSOR_SLEEP_MODE, &v));
+	zassert_equal(v, REMAPPR_SENSOR_SLEEP_OFF, "dark in sleep by default");
+	zassert_ok(remappr_power_output_get(&o, REMAPPR_SENSOR_SLEEP_DIM_PCT, &v));
+	zassert_equal(v, 20);
+
+	zassert_ok(remappr_power_output_set(&o, REMAPPR_SENSOR_SLEEP_MODE, REMAPPR_SENSOR_SLEEP_DIM));
+	zassert_ok(remappr_power_output_set(&o, REMAPPR_SENSOR_SLEEP_DIM_PCT, 35));
+	zassert_equal(remappr_power_output_pct(REMAPPR_POWER_SLEEP, o.mode, o.dim_pct), 35U);
+
+	zassert_equal(remappr_power_output_set(&o, REMAPPR_SENSOR_SLEEP_DIM_PCT, 0), -EINVAL);
+	zassert_equal(remappr_power_output_set(&o, REMAPPR_SENSOR_SLEEP_MODE, 3), -EINVAL);
+	zassert_equal(remappr_power_output_get(&o, REMAPPR_SENSOR_RESOLUTION, &v), -EINVAL);
 }

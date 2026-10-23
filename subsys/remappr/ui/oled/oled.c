@@ -17,6 +17,7 @@
 #include <zephyr/drivers/display.h>
 #include <zephyr/logging/log.h>
 #include <string.h>
+#include <zephyr/sys/atomic.h>
 
 #include <remappr/oled.h>
 #include <remappr/module_mgr.h>
@@ -34,6 +35,12 @@ static uint8_t  oled_flags[REMAPPR_DISPLAY_SLOTS];
 static bool     oled_inited;
 
 static struct k_work_delayable oled_dwork;
+
+/* Output level the power level allows (remappr_oled_set_output_pct), applied
+ * by oled_output_work on the same queue as the render. */
+static atomic_t oled_output_pct = ATOMIC_INIT(100);
+static uint8_t oled_output_shown = 100U;
+static struct k_work oled_output_work;
 
 /* Optional display, NULL when absent / not ready (native_sim, stripped node). */
 #if DT_HAS_CHOSEN(zephyr_display)
@@ -117,6 +124,37 @@ static void oled_render_work(struct k_work *w)
 	cfb_framebuffer_finalize(oled_disp);
 }
 
+/* ---- output level (sleep) ------------------------------------------------ */
+
+static void oled_output_apply(struct k_work *w)
+{
+	const uint8_t pct = (uint8_t)atomic_get(&oled_output_pct);
+
+	ARG_UNUSED(w);
+
+	if (oled_disp == NULL || pct == oled_output_shown) {
+		return;
+	}
+	if (pct == 0U) {
+		(void)display_blanking_on(oled_disp);
+	} else {
+		(void)display_set_contrast(oled_disp,
+					   (uint8_t)((CONFIG_REMAPPR_OLED_CONTRAST * pct) / 100U));
+		if (oled_output_shown == 0U) {
+			(void)display_blanking_off(oled_disp);
+		}
+	}
+	oled_output_shown = pct;
+}
+
+void remappr_oled_set_output_pct(uint8_t pct)
+{
+	atomic_set(&oled_output_pct, MIN(pct, 100U));
+	if (oled_inited) {
+		(void)k_work_submit(&oled_output_work);
+	}
+}
+
 /* ---- public API ---------------------------------------------------------- */
 
 int remappr_oled_show(const struct remappr_display_data *d)
@@ -181,7 +219,10 @@ int remappr_oled_init(void)
 #endif
 
 	k_work_init_delayable(&oled_dwork, oled_render_work);
+	k_work_init(&oled_output_work, oled_output_apply);
 	oled_inited = true;
+	/* A level set before the service came up. */
+	(void)k_work_submit(&oled_output_work);
 	return 0;
 }
 

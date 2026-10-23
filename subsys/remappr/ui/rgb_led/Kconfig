@@ -6,6 +6,7 @@ config REMAPPR_RGB_LED
 	depends on REMAPPR
 	select REMAPPR_RGB
 	select REMAPPR_MODULE_MGR
+	select REMAPPR_PART_ADAPTERS if REMAPPR_POWER
 	help
 	  Drives the pure lib/rgb renderer onto real LEDs: a periodic render loop
 	  paints either the cluster-synced effect (§7) or a per-key static color
@@ -18,6 +19,13 @@ config REMAPPR_RGB_LED
 	  native_sim-testable.
 
 if REMAPPR_RGB_LED
+
+config REMAPPR_RGB_LED_PART
+	def_bool REMAPPR_PART && REMAPPR_POWER
+	help
+	  The LEDs as a part (LED_STRIP class) with the "In sleep" settings
+	  (off / dim / on, dim percent): the device power level dims or darkens
+	  them. Built where the image has the power service.
 
 config REMAPPR_RGB_LED_SYNC
 	bool "Cluster RGB sync over the node bus"

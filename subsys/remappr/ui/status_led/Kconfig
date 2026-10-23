@@ -7,6 +7,7 @@ config REMAPPR_STATUS_LED_SVC
 	depends on DT_HAS_REMAPPR_STATUS_LED_ENABLED
 	depends on GPIO
 	select REMAPPR_STATUS_LED
+	select REMAPPR_PART_ADAPTERS if REMAPPR_POWER
 	help
 	  Drives the status LEDs the devicetree declares (`remappr,status-led`
 	  nodes: which LED, which function, its timing) from the facts the image
@@ -15,6 +16,13 @@ config REMAPPR_STATUS_LED_SVC
 	  nothing.
 
 if REMAPPR_STATUS_LED_SVC
+
+config REMAPPR_STATUS_LED_PART
+	def_bool REMAPPR_PART && REMAPPR_POWER
+	help
+	  The status LEDs as one part (LED class, a channel per LED) with an
+	  "In sleep" setting per LED (off / on): asleep, the ones set to off
+	  are dark. Built where the image has the power service.
 
 config REMAPPR_STATUS_LED_TICK_MS
 	int "Status LED update period (ms)"

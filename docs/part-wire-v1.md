@@ -113,6 +113,17 @@ Settings, 0x40–0x4F analog axes (all PER_CHANNEL):
 | 0x43 | DEADZONE_INNER | INT % 0..99 |
 | 0x44 | DEADZONE_OUTER | INT % 0..99 (inner + outer < 100, checked at VALIDATE) |
 
+Settings, 0x50–0x5F an output while the device sleeps (added 2026-10-23, sleep-wake design phase 2; new
+registry ids, no version bump):
+| id | name | type |
+|---|---|---|
+| 0x50 | SLEEP_MODE | ENUM: 0 OFF (default), 1 DIM, 2 ON. A part lists only the options its output can do (a GPIO LED: OFF, ON) |
+| 0x51 | SLEEP_DIM_PCT | INT % 1..100, default 20: brightness in sleep when SLEEP_MODE = DIM |
+
+Output parts: RGB (class 8 LED_STRIP) and Display (class 11) list both; Status LEDs (class 9 LED, a channel per
+`remappr,status-led` node) list SLEEP_MODE PER_CHANNEL with OFF / ON. Also 0x33 SLEEP_SCAN_MS (MATRIX, INT ms,
+phase 1): scan period while asleep.
+
 Procedures: **0x02 AXIS_CALIBRATION** (PER_CHANNEL, HAS_RESULT). Phase 1 "sweep the stick to every edge"
 (manual, NEXT ends), phase 2 "let it rest" (counts samples, ends itself = today's CENTRE + FINISH).
 GET_PROCEDURE_RESULT → {0x43 inner, 0x44 outer}.

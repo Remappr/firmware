@@ -78,6 +78,39 @@ enum remappr_power_level remappr_power_tick(struct remappr_power *p, uint32_t no
  *  never will (deepest reachable level already, or external power). */
 uint32_t remappr_power_next_ms(const struct remappr_power *p, uint32_t now_ms);
 
+/** Full output brightness, in percent. */
+#define REMAPPR_POWER_OUTPUT_FULL 100U
+/** Default dim level of an output in sleep, percent. */
+#define REMAPPR_POWER_OUTPUT_DIM_DEFAULT 20U
+
+/**
+ * How bright an output (LEDs, a display) is at @p level, in percent of what it
+ * shows awake: ACTIVE and IDLE full; SLEEP by @p sleep_mode
+ * (REMAPPR_SENSOR_SLEEP_OFF / _DIM at @p dim_pct / _ON); OFF dark. An unknown
+ * mode is dark; @p dim_pct is clamped to 100.
+ */
+uint8_t remappr_power_output_pct(enum remappr_power_level level, uint8_t sleep_mode,
+				 uint8_t dim_pct);
+
+/** An output part's "In sleep" settings (SLEEP_MODE, SLEEP_DIM_PCT), one per
+ *  output (or channel). Adapters keep these and answer get / set with them. */
+struct remappr_power_output {
+	uint8_t mode;    /* REMAPPR_SENSOR_SLEEP_* */
+	uint8_t dim_pct; /* 1..100                 */
+};
+
+/** Off in sleep, 20 % when dimmed: an output stays dark unless the user picks
+ *  otherwise. */
+void remappr_power_output_init(struct remappr_power_output *o);
+
+/** @p id's value (SLEEP_MODE or SLEEP_DIM_PCT). @return 0, or -EINVAL for
+ *  another id. */
+int remappr_power_output_get(const struct remappr_power_output *o, uint8_t id, int32_t *value);
+
+/** Set @p id (the subsystem has checked @p value against the descriptor).
+ *  @return 0, or -EINVAL for another id or a value out of range. */
+int remappr_power_output_set(struct remappr_power_output *o, uint8_t id, int32_t value);
+
 /* ---- settings: the config's TBL_POWER ----------------------------------------- */
 
 /*

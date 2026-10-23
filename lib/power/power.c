@@ -6,7 +6,10 @@
 
 #include <remappr/power.h>
 
+#include <errno.h>
 #include <stddef.h>
+
+#include <dt-bindings/remappr/sensor.h>
 
 static const struct remappr_power_timeouts defaults = {
 	.idle_ms = REMAPPR_POWER_IDLE_MS_DEFAULT,
@@ -110,4 +113,56 @@ uint32_t remappr_power_next_ms(const struct remappr_power *p, uint32_t now_ms)
 		}
 	}
 	return next;
+}
+
+uint8_t remappr_power_output_pct(enum remappr_power_level level, uint8_t sleep_mode,
+				 uint8_t dim_pct)
+{
+	if (level == REMAPPR_POWER_ACTIVE || level == REMAPPR_POWER_IDLE) {
+		return REMAPPR_POWER_OUTPUT_FULL;
+	}
+	if (level != REMAPPR_POWER_SLEEP) {
+		return 0U;
+	}
+	if (sleep_mode == REMAPPR_SENSOR_SLEEP_ON) {
+		return REMAPPR_POWER_OUTPUT_FULL;
+	}
+	if (sleep_mode == REMAPPR_SENSOR_SLEEP_DIM) {
+		return (dim_pct > REMAPPR_POWER_OUTPUT_FULL) ? REMAPPR_POWER_OUTPUT_FULL : dim_pct;
+	}
+	return 0U;
+}
+
+void remappr_power_output_init(struct remappr_power_output *o)
+{
+	o->mode = REMAPPR_SENSOR_SLEEP_OFF;
+	o->dim_pct = REMAPPR_POWER_OUTPUT_DIM_DEFAULT;
+}
+
+int remappr_power_output_get(const struct remappr_power_output *o, uint8_t id, int32_t *value)
+{
+	if (id == REMAPPR_SENSOR_SLEEP_MODE) {
+		*value = o->mode;
+		return 0;
+	}
+	if (id == REMAPPR_SENSOR_SLEEP_DIM_PCT) {
+		*value = o->dim_pct;
+		return 0;
+	}
+	return -EINVAL;
+}
+
+int remappr_power_output_set(struct remappr_power_output *o, uint8_t id, int32_t value)
+{
+	if (id == REMAPPR_SENSOR_SLEEP_MODE && value >= REMAPPR_SENSOR_SLEEP_OFF &&
+	    value <= REMAPPR_SENSOR_SLEEP_ON) {
+		o->mode = (uint8_t)value;
+		return 0;
+	}
+	if (id == REMAPPR_SENSOR_SLEEP_DIM_PCT && value >= 1 &&
+	    value <= (int32_t)REMAPPR_POWER_OUTPUT_FULL) {
+		o->dim_pct = (uint8_t)value;
+		return 0;
+	}
+	return -EINVAL;
 }

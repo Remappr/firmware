@@ -89,6 +89,31 @@ struct remappr_part_setting {
 	const char *name;
 };
 
+/** The "In sleep" setting of an output that can only be on or off (a GPIO LED):
+ *  REMAPPR_SENSOR_SLEEP_OFF (the default) or _ON. @p _flags: e.g. PER_CHANNEL. */
+#define REMAPPR_PART_SETTING_SLEEP_ON_OFF(_flags)                                                  \
+	{                                                                                          \
+		.id = REMAPPR_SENSOR_SLEEP_MODE, .type = REMAPPR_PART_TYPE_ENUM, .flags = (_flags), \
+		.option_count = 2U, .options = {REMAPPR_SENSOR_SLEEP_OFF, REMAPPR_SENSOR_SLEEP_ON}, \
+		.name = "In sleep",                                                                \
+	}
+
+/** The "In sleep" settings of an output that can dim (strips, displays): the
+ *  mode (off, the default / dim / on) and the dim level in percent. */
+#define REMAPPR_PART_SETTINGS_SLEEP_DIM(_flags)                                                    \
+	{                                                                                          \
+		.id = REMAPPR_SENSOR_SLEEP_MODE, .type = REMAPPR_PART_TYPE_ENUM, .flags = (_flags), \
+		.option_count = 3U,                                                                \
+		.options = {REMAPPR_SENSOR_SLEEP_OFF, REMAPPR_SENSOR_SLEEP_DIM,                    \
+			    REMAPPR_SENSOR_SLEEP_ON},                                              \
+		.name = "In sleep",                                                                \
+	},                                                                                         \
+	{                                                                                          \
+		.id = REMAPPR_SENSOR_SLEEP_DIM_PCT, .type = REMAPPR_PART_TYPE_INT,                 \
+		.flags = (_flags), .unit = REMAPPR_PART_UNIT_PERCENT, .min = 1, .max = 100,        \
+		.step = 1, .name = "Sleep dim",                                                    \
+	}
+
 /** One procedure a sensor offers. */
 struct remappr_part_procedure {
 	uint8_t id;     /* REMAPPR_SENSOR_PROC_* */
