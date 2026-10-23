@@ -502,6 +502,26 @@ static inline void bb_radio(struct bb *b, const struct bb_radio *r)
 	bb_table_end(b);
 }
 
+struct bb_power {
+	uint16_t set;
+	uint32_t idle_ms;
+	uint32_t sleep_ms;
+	uint32_t off_ms;
+};
+
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_power(struct bb *b, const struct bb_power *p)
+{
+	bb_table_begin(b, REMAPPR_TBL_POWER, 1);
+	bb_put16(b, p->set);
+	bb_put8(b, 0);
+	bb_put8(b, 0);
+	bb_put32(b, p->idle_ms);
+	bb_put32(b, p->sleep_ms);
+	bb_put32(b, p->off_ms);
+	bb_table_end(b);
+}
+
 /* PERSONALITY table with just the required first byte. */
 // pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
 static inline void bb_personality(struct bb *b, uint8_t personality)

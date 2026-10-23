@@ -103,14 +103,19 @@ struct remappr_part_metric {
 	int32_t max; /* the most it reads, for a meter */
 };
 
+/** GET_IO flags bit common to every input kind: these channels can wake the
+ *  device from sleep; @ref remappr_part_io.b then holds the worst wake latency
+ *  in ms (0 = immediate). The kind-specific flags use bits 0..6. */
+#define REMAPPR_PART_IO_F_WAKE 0x80U
+
 /** One run of channels a part emits or accepts (GET_IO). */
 struct remappr_part_io {
 	uint8_t kind;     /* REMAPPR_PART_IO_*            */
 	uint8_t first_ch;
 	uint8_t count;
-	uint8_t flags;    /* kind-specific                */
+	uint8_t flags;    /* kind-specific, + IO_F_WAKE   */
 	uint16_t a;       /* kind-specific (registry)     */
-	uint16_t b;
+	uint16_t b;       /* kind-specific; input + IO_F_WAKE: wake latency ms */
 };
 
 /** What a part is and what it can do. Constant: the adapter's tables. */

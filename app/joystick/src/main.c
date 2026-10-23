@@ -44,6 +44,9 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #endif
 
 #include "joystick_app.h"
@@ -325,6 +328,11 @@ int main(void)
 		LOG_ERR("Radio link init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still reports. */
 	}
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
+	 * radio sleep (never on external power). */
+	(void)remappr_power_svc_start();
 #endif
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 	/* The USB (+ 2.4 GHz) gamepad sinks, now that their transports are up. */

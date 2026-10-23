@@ -22,6 +22,9 @@
 #endif
 
 #include <remappr/radio_phy.h>
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #include <remappr/crypto_core.h> /* remappr_crypto_zeroize: LTK copies */
 
 #include "bond_codec.h" /* BOND_BLOB_LEN[_V1] + bond_encode/bond_decode */
@@ -67,6 +70,8 @@ enum evt_type {
 	EVT_SET_ROLE,
 	EVT_SETTINGS, /* wake only: the loop applies settings_dirty */
 	EVT_GAMEPAD,
+	EVT_SLEEP, /* power listener: SLEEP */
+	EVT_WAKE,  /* power listener: back above SLEEP */
 };
 
 /* What this image pairs as (Kconfig choice REMAPPR_RADIO_DEVICE_TYPE). */
@@ -240,6 +245,9 @@ static int bond_store(const struct remappr_link_bond *b)
 static uint32_t now_us(void);
 static void auto_pair_sync(void);
 
+/* Wake-to-first-ACKed-uplink time, logged once per wake (0 = not measuring). */
+static uint32_t wake_at_us;
+
 static void execute_actions(int acts, const struct remappr_link_out *out)
 {
 	int err;
@@ -258,6 +266,11 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 			 * keeps this correct even if a backend ever ACKs pipe 0. */
 			if (out->tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
 				remappr_link_tx_acked(&link, now_us());
+			}
+			if (wake_at_us != 0U) {
+				LOG_INF("Awake: first uplink ACKed %u us after the wake",
+					now_us() - wake_at_us);
+				wake_at_us = 0U;
 			}
 		} else if (err == -EIO) {
 			/* Sent, no ACK after retransmits: expected/benign on loss.
@@ -346,12 +359,41 @@ static uint32_t now_us(void)
 	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
+/* Wake the link for @p type if it sleeps: input wakes it at once (the power
+ * service catches up on its own work item), then the input goes out in the next
+ * owner slot on the predicted channel. */
+static void wake_for(uint8_t type)
+{
+	static const bool wakes[] = {
+		[EVT_KBD] = true, [EVT_MOUSE] = true, [EVT_CONSUMER] = true,
+		[EVT_SYSTEM] = true, [EVT_GAMEPAD] = true, [EVT_WAKE] = true,
+		[EVT_CTRL_TX] = true,
+	};
+	struct remappr_link_out out;
+
+	if (type >= ARRAY_SIZE(wakes) || !wakes[type] || !remappr_link_asleep(&link)) {
+		return;
+	}
+	wake_at_us = now_us();
+	execute_actions(remappr_link_wake(&link, now_us(), &out), &out);
+}
+
 static void handle_event(const struct evt *e)
 {
 	struct remappr_link_out out;
 	int acts = 0;
 
+	wake_for(e->type);
 	switch (e->type) {
+	case EVT_SLEEP:
+		remappr_link_sleep(&link);
+		if (remappr_phy_dev.sleep != NULL) {
+			(void)remappr_phy_dev.sleep();
+		}
+		LOG_DBG("Radio asleep");
+		return;
+	case EVT_WAKE:
+		return; /* wake_for did it */
 	case EVT_RX:
 		acts = remappr_link_rx(&link, e->u.data, e->len, now_us(),
 				       &out);
@@ -556,6 +598,20 @@ static void link_thread_fn(void *a, void *b, void *c)
 
 K_THREAD_STACK_DEFINE(link_stack, 4096);
 static struct k_thread link_thread;
+
+#if defined(CONFIG_REMAPPR_POWER)
+/* SLEEP turns the radio off (the session stays); any lighter level wakes it. */
+static void power_changed(enum remappr_power_level level)
+{
+	struct evt e = {.type = (level >= REMAPPR_POWER_SLEEP) ? EVT_SLEEP : EVT_WAKE};
+
+	if (k_msgq_put(&evt_q, &e, K_NO_WAIT) != 0) {
+		LOG_WRN("Event queue full, power level %d not applied", level);
+	}
+}
+
+REMAPPR_POWER_LISTENER_DEFINE(radio_power, power_changed);
+#endif
 
 /* ---- public API ------------------------------------------------------------------------ */
 

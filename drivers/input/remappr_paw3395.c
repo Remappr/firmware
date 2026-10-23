@@ -874,6 +874,18 @@ int remappr_paw3395_set_awake(const struct device *dev, bool awake)
 	return paw_unlock(dev, paw_apply(dev, remappr_paw3395_awake_steps));
 }
 
+int remappr_paw3395_set_rest_hold(const struct device *dev, bool hold)
+{
+	struct paw_data *data = dev->data;
+	int err = paw_lock(dev);
+
+	if (err != 0) {
+		return err;
+	}
+	data->cfg.rest_hold = hold;
+	return paw_unlock(dev, paw_apply(dev, remappr_paw3395_awake_steps));
+}
+
 static void paw_patch(uint32_t *field, uint32_t val)
 {
 	*field = val != 0U ? val : *field;

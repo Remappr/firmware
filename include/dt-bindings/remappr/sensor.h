@@ -59,6 +59,7 @@
 #define REMAPPR_SENSOR_SCAN_PERIOD_MS      0x30 /* INT, ms between full scans    */
 #define REMAPPR_SENSOR_DEBOUNCE_PRESS_MS   0x31 /* INT, ms a press must hold     */
 #define REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS 0x32 /* INT, ms a release must hold   */
+#define REMAPPR_SENSOR_SLEEP_SCAN_MS       0x33 /* INT, ms between scans asleep  */
 
 /* 0x40-0x4F: analog axes (each per channel). */
 #define REMAPPR_SENSOR_AXIS_INVERT     0x40 /* BOOL                                  */

@@ -18,6 +18,10 @@
 #include <zephyr/usb/usbd.h>
 
 #include <zephyr/logging/log.h>
+
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 LOG_MODULE_REGISTER(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
 /*
@@ -187,6 +191,12 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 			LOG_ERR("Failed to disable device on VBUS removed");
 		}
 	}
+#if defined(CONFIG_REMAPPR_POWER)
+	/* VBUS = external power: a device on USB power never sleeps. */
+	if (msg->type == USBD_MSG_VBUS_READY || msg->type == USBD_MSG_VBUS_REMOVED) {
+		remappr_power_svc_set_external(msg->type == USBD_MSG_VBUS_READY);
+	}
+#endif
 }
 
 int remappr_usbd_start(void)

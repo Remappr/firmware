@@ -205,13 +205,22 @@ struct remappr_link_out {
  *  ERR_STATE hunted across M12: the erase, not RF, was the killer). 1.5 s covers
  *  a 32 KB erase with margin; commit is an A/B pointer swap, so it stays fast. */
 #define REMAPPR_LINK_CTRL_GRACE_US_DEFAULT  1500000U
-/** Resume-failure re-arm default: after this many consecutive session-resume
- *  re-sends go unanswered WHILE synced (beacons heard but the dongle never
- *  completes our resume — it forgot us, or it is a replacement dongle), the node
- *  forgets its bond and re-arms pairing. At the default 10-period retry cadence
- *  (~80 ms) this is ~2.6 s of "dongle present but won't resume me" — long enough
- *  not to trip on a transient flap, short enough for hands-off recovery. */
-#define REMAPPR_LINK_RESUME_REARM_DEFAULT   32U
+/** Resume back-off: after this many consecutive session-resume re-sends go
+ *  unanswered WHILE synced (beacons heard but the dongle never completes our
+ *  resume — it forgot us while we were away, or it is another dongle), the node
+ *  keeps its bond and retries only every REMAPPR_LINK_RESUME_SLOW_US. A bond
+ *  changes only when the user pairs by hand (or a sealed dongle REVOKE); the
+ *  node never forgets its dongle on its own. */
+#define REMAPPR_LINK_RESUME_BACKOFF_DEFAULT 32U
+/** Resume retry period once backed off (saves the battery, still recovers). */
+#define REMAPPR_LINK_RESUME_SLOW_US         1000000U
+/** Drift learning window: beacon arrival jitter over it stays ~ppm-small. */
+#define REMAPPR_LINK_DRIFT_WINDOW_US        10000000U
+/** A measured drift past this is a clock jump (dongle reboot / epoch re-zero),
+ *  not drift: the window starts over. */
+#define REMAPPR_LINK_DRIFT_MAX_PPB          200000
+/** next_wakeup while asleep: nothing is due; an input event wakes the link. */
+#define REMAPPR_LINK_ASLEEP_POLL_US         0x40000000U
 /*
  * §15 cold-scan dwell while unsynced: hold each candidate channel for at least
  * one full §16 hop cycle (REMAPPR_RADIO_HOP_MAX channels x
@@ -255,8 +264,8 @@ struct remappr_link_config {
 	uint8_t  retry_periods;        /**< 0 = default */
 	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
 	/** Consecutive unanswered session-resumes (while synced) before the node
-	 *  forgets its bond and re-arms pairing (§17 re-pair). 0 = default. */
-	uint16_t resume_rearm_limit;
+	 *  slows its resume retries (REMAPPR_LINK_RESUME_SLOW_US). 0 = default. */
+	uint16_t resume_backoff_after;
 	/** Channels to scan after the remembered ones (a board's
 	 *  `remappr,radio-config` channel-seed). NULL = REMAPPR_RADIO_CHANNEL_SEED_DEFAULT.
 	 *  At most REMAPPR_LINK_SEED_MAX are used. */
@@ -341,9 +350,23 @@ struct remappr_link {
 	 * across the node's own-TX-deaf reply burst (0 = no CTRL seen yet). */
 	uint32_t last_ctrl_us;
 
-	/* §17 re-pair: consecutive unanswered session-resumes while synced. Reset
-	 * on LINKED; trips remappr_link re-arm at cfg.resume_rearm_limit. */
+	/* Consecutive unanswered session-resumes while synced. Reset on LINKED;
+	 * past cfg.resume_backoff_after the resume retries slow down. */
 	uint16_t resume_fail;
+	/* Power SLEEP (remappr_link_sleep): radio off, nothing scheduled; the
+	 * session, hop map and epoch offset stay for an instant wake. */
+	bool asleep;
+	/* Clock drift vs the dongle, learnt from beacons over windows of
+	 * REMAPPR_LINK_DRIFT_WINDOW_US, so a wake predicts the dwell channel after
+	 * minutes asleep. drift_ppb = epoch-offset change per local second, ppb. */
+	uint32_t drift_anchor_off;
+	uint32_t drift_anchor_us;
+	int32_t  drift_ppb;
+	bool     drift_anchor_set;
+	bool     drift_valid;
+	/* After a wake: 1..3 while the first uplinks go unACKed, trying the
+	 * neighbouring dwells (+1, -1) before giving up; 0 = not probing. */
+	uint8_t  wake_probe;
 	/* §17 session liveness (REMAPPR_LINK_SESSION_MISS_MAX): dongle-epoch time
 	 * of the last HW-ACKed uplink (valid while uplink_acked), and beacons in a
 	 * row whose window held one but whose ACK bit for us was clear. */
@@ -482,6 +505,26 @@ int remappr_link_pair_start(struct remappr_link *link, bool arm);
  * UNPAIRED. @return REMAPPR_RP_OK or a negative err.
  */
 int remappr_link_unpair(struct remappr_link *link);
+
+/**
+ * Power SLEEP: stop everything (no beacon listening, keepalive or retries) but
+ * keep the session, hop map, epoch offset and bond in RAM, so a wake needs no
+ * search and no handshake. The glue turns the PHY off. Idempotent.
+ */
+void remappr_link_sleep(struct remappr_link *link);
+
+/**
+ * Wake from remappr_link_sleep at @p now_us: supervision restarts from now (the
+ * dongle's beacons were not heard while asleep, by design), and the receiver
+ * is retuned to the dwell channel the kept epoch predicts. Input queued right
+ * after goes out in the next owner slot on that channel. No-op when awake.
+ * @return action bits (LISTEN) for the glue.
+ */
+int remappr_link_wake(struct remappr_link *link, uint32_t now_us,
+		      struct remappr_link_out *out);
+
+/** True between remappr_link_sleep and remappr_link_wake. */
+bool remappr_link_asleep(const struct remappr_link *link);
 
 /**
  * Restore the channels a bonded node remembered (call after remappr_link_init

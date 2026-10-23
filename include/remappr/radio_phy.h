@@ -148,6 +148,9 @@ struct remappr_phy_dev_api {
 	int (*listen)(uint8_t channel);
 	int (*tx)(uint8_t pipe, uint8_t channel, const uint8_t *buf, size_t len);
 	int (*set_bond)(const struct remappr_pair_link *link);
+	/** Power SLEEP: radio fully off (NULL = the backend cannot). The next
+	 *  listen() or tx() brings it back. */
+	int (*sleep)(void);
 };
 
 /** The active device backend (defined by the selected .c). NULL on hub-only. */

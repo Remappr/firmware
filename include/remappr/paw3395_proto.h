@@ -427,6 +427,8 @@ struct remappr_paw3395_cfg {
 	bool invert_x;
 	bool invert_y;
 	bool force_awake;      /* rest modes off (Performance AWAKE)        */
+	bool rest_hold;        /* power SLEEP: rest modes on, whatever force_awake
+				* and the mode say (MOTION still wakes us)  */
 	bool motion_active_high; /* MOTION_CTRL MOT_Set                     */
 	struct remappr_paw3395_rest rest;
 };

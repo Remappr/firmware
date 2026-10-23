@@ -1,0 +1,196 @@
+/*
+ * Remappr power service: the idle clock on the system work queue.
+ *
+ * Every Zephyr input event (any device: matrix, sensor, encoder, buttons) is
+ * activity, so no personality has to report it. A level change is applied to
+ * every part (their power op) and to the registered listeners (the radio).
+ * Waking does not wait for this work item: the radio wakes on the input it has
+ * to send, and an input part wakes itself; this only brings the rest back.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/input/input.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
+
+#include <remappr/config_blob.h>
+#include <remappr/part_registry.h>
+#include <remappr/power_svc.h>
+
+LOG_MODULE_REGISTER(remappr_power, CONFIG_REMAPPR_POWER_LOG_LEVEL);
+
+static struct remappr_power clock;
+/* The timeouts in force: a config may apply them before the clock starts. */
+static const struct remappr_power_timeouts build_defaults = {
+	.idle_ms = CONFIG_REMAPPR_POWER_IDLE_MS,
+	.sleep_ms = CONFIG_REMAPPR_POWER_SLEEP_MS,
+	.off_ms = CONFIG_REMAPPR_POWER_OFF_MS,
+};
+static struct remappr_power_timeouts timeouts = build_defaults;
+static struct k_spinlock lock;
+static atomic_t last_activity_ms;
+static atomic_t applied = REMAPPR_POWER_ACTIVE;
+static struct k_work_delayable tick_work;
+static bool started;
+
+static const char *const level_names[] = {"active", "idle", "sleep", "off"};
+
+static uint32_t now_ms(void)
+{
+	return k_uptime_get_32();
+}
+
+static void apply(enum remappr_power_level level)
+{
+	/* System off is the last phase of the sleep design; until it lands the
+	 * deepest level a device reaches is SLEEP. */
+	const enum remappr_power_level eff =
+		(level == REMAPPR_POWER_OFF) ? REMAPPR_POWER_SLEEP : level;
+
+	if ((enum remappr_power_level)atomic_get(&applied) == eff) {
+		return;
+	}
+	atomic_set(&applied, eff);
+	LOG_INF("Power level: %s", level_names[eff]);
+	if (IS_ENABLED(CONFIG_REMAPPR_PART)) {
+		(void)remappr_part_power(eff);
+	}
+	STRUCT_SECTION_FOREACH(remappr_power_listener, l) {
+		l->changed(eff);
+	}
+}
+
+static void tick_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	const uint32_t now = now_ms();
+	const uint32_t last = (uint32_t)atomic_get(&last_activity_ms);
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	if (last != clock.last_activity_ms) {
+		(void)remappr_power_activity(&clock, last);
+	}
+
+	const enum remappr_power_level level = remappr_power_tick(&clock, now);
+	const uint32_t next = remappr_power_next_ms(&clock, now);
+
+	k_spin_unlock(&lock, key);
+
+	apply(level);
+	if (next != UINT32_MAX) {
+		(void)k_work_reschedule(&tick_work, K_MSEC(next));
+	}
+}
+
+void remappr_power_svc_activity(void)
+{
+	atomic_set(&last_activity_ms, (atomic_val_t)now_ms());
+	if (started && atomic_get(&applied) != REMAPPR_POWER_ACTIVE) {
+		(void)k_work_reschedule(&tick_work, K_NO_WAIT);
+	}
+}
+
+void remappr_power_svc_set_external(bool present)
+{
+	if (IS_ENABLED(CONFIG_REMAPPR_POWER_BATTERY_ONLY)) {
+		return;
+	}
+
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	(void)remappr_power_set_external(&clock, present, now_ms());
+	atomic_set(&last_activity_ms, (atomic_val_t)clock.last_activity_ms);
+	k_spin_unlock(&lock, key);
+	LOG_INF("External power %s", present ? "present: no sleep" : "gone");
+	if (started) {
+		(void)k_work_reschedule(&tick_work, K_NO_WAIT);
+	}
+}
+
+void remappr_power_svc_apply(const struct remappr_power_settings *s)
+{
+	struct remappr_power_timeouts t = build_defaults;
+
+	/* The config's set fields over the build defaults. */
+	if (s != NULL && (s->set & REMAPPR_POWER_SET_IDLE)) {
+		t.idle_ms = s->t.idle_ms;
+	}
+	if (s != NULL && (s->set & REMAPPR_POWER_SET_SLEEP)) {
+		t.sleep_ms = s->t.sleep_ms;
+	}
+	if (s != NULL && (s->set & REMAPPR_POWER_SET_OFF)) {
+		t.off_ms = s->t.off_ms;
+	}
+
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	timeouts = t;
+	remappr_power_set_timeouts(&clock, &t);
+	k_spin_unlock(&lock, key);
+	LOG_INF("Timeouts: idle %u ms, sleep %u ms, off %u ms (0 = never)", t.idle_ms,
+		t.sleep_ms, t.off_ms);
+	if (started) {
+		(void)k_work_reschedule(&tick_work, K_NO_WAIT);
+	}
+}
+
+int remappr_power_svc_config_check(const uint8_t *blob, size_t len)
+{
+	struct remappr_power_settings s;
+
+	return (blob != NULL) ? remappr_config_decode_power(blob, len, &s) : 0;
+}
+
+void remappr_power_svc_config_apply(const uint8_t *blob, size_t len)
+{
+	struct remappr_power_settings s = {0};
+	int rc = (blob != NULL) ? remappr_config_decode_power(blob, len, &s) : 0;
+
+	if (rc != 0) {
+		LOG_WRN("Power settings unreadable (%d); defaults", rc);
+		s = (struct remappr_power_settings){0};
+	}
+	remappr_power_svc_apply(&s);
+}
+
+enum remappr_power_level remappr_power_svc_level(void)
+{
+	return (enum remappr_power_level)atomic_get(&applied);
+}
+
+int remappr_power_svc_start(void)
+{
+	if (started) {
+		return 0;
+	}
+
+	const uint32_t now = now_ms();
+
+	remappr_power_init(&clock, &timeouts, now);
+	atomic_set(&last_activity_ms, (atomic_val_t)now);
+	/* A device that measures no battery runs on external power: it never
+	 * sleeps, unless the bench says to treat it as a battery device. */
+	if (!IS_ENABLED(CONFIG_REMAPPR_POWER_BATTERY_ONLY) &&
+	    !IS_ENABLED(CONFIG_REMAPPR_BATTERY_SOURCE_FUEL_GAUGE) &&
+	    !IS_ENABLED(CONFIG_REMAPPR_BATTERY_SOURCE_ADC)) {
+		(void)remappr_power_set_external(&clock, true, now);
+	}
+	k_work_init_delayable(&tick_work, tick_handler);
+	started = true;
+	(void)k_work_reschedule(&tick_work, K_NO_WAIT);
+	return 0;
+}
+
+#if defined(CONFIG_INPUT)
+static void input_cb(struct input_event *evt, void *user_data)
+{
+	ARG_UNUSED(evt);
+	ARG_UNUSED(user_data);
+	remappr_power_svc_activity();
+}
+
+INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
+#endif

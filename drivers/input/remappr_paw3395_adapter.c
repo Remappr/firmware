@@ -80,10 +80,18 @@ static const struct remappr_part_metric paw_metrics[] = {
 	{.id = REMAPPR_SENSOR_METRIC_BRIGHTNESS, .max = 127},
 };
 
+/* X and Y motion; MOTION is a level interrupt kept armed in sleep, so motion
+ * wakes the device at once. */
+static const struct remappr_part_io paw_io[] = {
+	{.kind = REMAPPR_PART_IO_REL, .count = 2, .flags = REMAPPR_PART_IO_F_WAKE, .b = 0},
+};
+
 static const struct remappr_part_desc paw_desc = {
 	.name = "PAW3395",
 	.cls = REMAPPR_SENSOR_CLASS_POINTER,
 	.model_id = 0x3395,
+	.io = paw_io,
+	.io_count = ARRAY_SIZE(paw_io),
 	.settings = paw_settings,
 	.setting_count = ARRAY_SIZE(paw_settings),
 	.procedures = paw_procedures,
@@ -489,6 +497,13 @@ static bool paw_has_result(const struct device *dev, uint8_t ch, uint8_t proc)
 	return proc == REMAPPR_SENSOR_PROC_LIFT_CALIBRATION && state_of(dev)->has_cal;
 }
 
+/* Sleep: rest modes on (the chip's own low power), MOTION armed to wake us.
+ * Off would be its shutdown, which the system-off phase brings. */
+static int paw_power(const struct device *dev, enum remappr_power_level level)
+{
+	return remappr_paw3395_set_rest_hold(dev, level >= REMAPPR_POWER_SLEEP);
+}
+
 static const struct remappr_part_api paw_api = {
 	.ready = paw_ready,
 	.get = paw_get,
@@ -499,6 +514,7 @@ static const struct remappr_part_api paw_api = {
 	.result_export = paw_export,
 	.result_import = paw_import,
 	.has_result = paw_has_result,
+	.power = paw_power,
 };
 
 /* ---- one registry entry per sensor on the board ---------------------------------------- */

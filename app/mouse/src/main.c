@@ -37,6 +37,9 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #endif
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h>
@@ -420,6 +423,11 @@ int main(void)
 		LOG_ERR("Radio link init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still moves. */
 	}
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
+	 * radio sleep (never on external power). */
+	(void)remappr_power_svc_start();
 #endif
 
 	ingress_init();

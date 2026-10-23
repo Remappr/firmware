@@ -26,6 +26,7 @@ target_sources(app PRIVATE
 	src/test_link_profile_decode.c
 	src/test_dongle_decode.c
 	src/test_radio_decode.c
+	src/test_power_decode.c
 	src/test_joystick_decode.c
 	src/test_sensor_decode.c
 )

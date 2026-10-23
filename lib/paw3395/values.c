@@ -164,8 +164,8 @@ static size_t mode_part(const struct remappr_paw3395_cfg *cfg,
 size_t remappr_paw3395_awake_steps(const struct remappr_paw3395_cfg *cfg,
 				   struct remappr_paw3395_step *buf, size_t cap)
 {
-	const bool awake = cfg->force_awake ||
-			   cfg->mode == REMAPPR_PAW3395_MODE_CORDED_GAMING;
+	const bool awake = !cfg->rest_hold &&
+			   (cfg->force_awake || cfg->mode == REMAPPR_PAW3395_MODE_CORDED_GAMING);
 
 	return one_step(SET(REMAPPR_PAW3395_REG_PERFORMANCE, REMAPPR_PAW3395_PERF_AWAKE,
 			    awake ? REMAPPR_PAW3395_PERF_AWAKE : 0U),

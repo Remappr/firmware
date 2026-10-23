@@ -160,8 +160,8 @@ int remappr_link_init(struct remappr_link *link,
 	if (link->cfg.retry_periods == 0U) {
 		link->cfg.retry_periods = REMAPPR_LINK_RETRY_PERIODS_DEFAULT;
 	}
-	if (link->cfg.resume_rearm_limit == 0U) {
-		link->cfg.resume_rearm_limit = REMAPPR_LINK_RESUME_REARM_DEFAULT;
+	if (link->cfg.resume_backoff_after == 0U) {
+		link->cfg.resume_backoff_after = REMAPPR_LINK_RESUME_BACKOFF_DEFAULT;
 	}
 	if (link->cfg.input_repeats == 0U) {
 		link->cfg.input_repeats = REMAPPR_LINK_INPUT_REPEATS_DEFAULT;
@@ -222,6 +222,94 @@ int remappr_link_pair_start(struct remappr_link *link, bool arm)
 		rl_clear_handshake(link);
 	}
 	return REMAPPR_RP_OK;
+}
+
+void remappr_link_sleep(struct remappr_link *link)
+{
+	if (link == NULL) {
+		return;
+	}
+	link->asleep = true;
+	link->scan_active = false;
+}
+
+void rl_drift_learn(struct remappr_link *link, uint32_t offset, uint32_t now_us)
+{
+	const uint32_t span = now_us - link->drift_anchor_us;
+
+	if (!link->drift_anchor_set) {
+		link->drift_anchor_off = offset;
+		link->drift_anchor_us = now_us;
+		link->drift_anchor_set = true;
+		return;
+	}
+	if (span < REMAPPR_LINK_DRIFT_WINDOW_US) {
+		return;
+	}
+
+	const int64_t moved = (int32_t)(offset - link->drift_anchor_off);
+	const int64_t ppb = moved * 1000000000LL / (int64_t)span;
+
+	link->drift_anchor_off = offset;
+	link->drift_anchor_us = now_us;
+	if (ppb > REMAPPR_LINK_DRIFT_MAX_PPB || ppb < -REMAPPR_LINK_DRIFT_MAX_PPB) {
+		return; /* a jump (dongle restart / epoch re-zero), not drift */
+	}
+	link->drift_ppb = link->drift_valid ? (int32_t)((3 * (int64_t)link->drift_ppb + ppb) / 4)
+					    : (int32_t)ppb;
+	link->drift_valid = true;
+}
+
+/* Shift the epoch by whole dwells: +1, then -1 (two back), then home. */
+void rl_wake_probe_step(struct remappr_link *link)
+{
+	static const int8_t shift[] = {[1] = 1, [2] = -2, [3] = 1};
+	const uint32_t dwell = rl_period_of(link) * REMAPPR_RADIO_HOP_PERIODS;
+
+	if (link->wake_probe == 0U || link->wake_probe >= sizeof(shift)) {
+		link->wake_probe = 0U;
+		return;
+	}
+	link->epoch_offset += (uint32_t)((int32_t)shift[link->wake_probe] * (int32_t)dwell);
+	link->wake_probe = (link->wake_probe + 1U < sizeof(shift)) ? link->wake_probe + 1U : 0U;
+}
+
+int remappr_link_wake(struct remappr_link *link, uint32_t now_us,
+		      struct remappr_link_out *out)
+{
+	if (link == NULL || out == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+	if (!link->asleep) {
+		return 0;
+	}
+	link->asleep = false;
+	/* The PHY was off: whatever it was tuned to is gone. */
+	link->listen_any = false;
+	if (!link->synced) {
+		return 0; /* the next service pass hunts, from the remembered map */
+	}
+	/* Predict the dongle's clock across the sleep with the learnt drift. */
+	const uint32_t slept = now_us - link->last_beacon_us;
+
+	if (link->drift_valid && slept < 0x80000000U) {
+		link->epoch_offset += (uint32_t)(int32_t)((int64_t)link->drift_ppb * slept /
+							   1000000000LL);
+	}
+	/* Beacons went unheard on purpose: supervision starts over now, and the
+	 * session watch must not read the sleep as a dropped session. If the first
+	 * uplinks go unACKed the neighbouring dwells are tried (wake probe). */
+	link->last_beacon_us = now_us;
+	link->wake_probe = 1U;
+	link->uplink_acked = false;
+	link->session_miss = 0U;
+	return rl_emit_listen(link, out, rl_window_channel(link, rl_epoch_at(link, now_us)));
+}
+
+bool remappr_link_asleep(const struct remappr_link *link)
+{
+	return link != NULL && link->asleep;
 }
 
 int remappr_link_unpair(struct remappr_link *link)

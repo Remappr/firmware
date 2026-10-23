@@ -38,6 +38,14 @@ static const struct remappr_part_setting rkm_settings[] = {
 	TIMING(REMAPPR_SENSOR_SCAN_PERIOD_MS, "Scan period"),
 	TIMING(REMAPPR_SENSOR_DEBOUNCE_PRESS_MS, "Press debounce"),
 	TIMING(REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS, "Release debounce"),
+	TIMING(REMAPPR_SENSOR_SLEEP_SCAN_MS, "Sleep scan period"),
+};
+
+/* Keys wake the device: asleep the matrix scans at its sleep period, so the
+ * worst extra latency is that period; the descriptor states the devicetree
+ * default (10 ms), the live value is the "Sleep scan period" setting. */
+static const struct remappr_part_io rkm_io[] = {
+	{.kind = REMAPPR_PART_IO_KEY, .count = 1, .flags = REMAPPR_PART_IO_F_WAKE, .b = 10},
 };
 
 static const struct remappr_part_desc rkm_desc = {
@@ -45,6 +53,8 @@ static const struct remappr_part_desc rkm_desc = {
 	.cls = REMAPPR_SENSOR_CLASS_MATRIX,
 	.settings = rkm_settings,
 	.setting_count = ARRAY_SIZE(rkm_settings),
+	.io = rkm_io,
+	.io_count = ARRAY_SIZE(rkm_io),
 };
 
 /* ---- the hooks ------------------------------------------------------------------------ */
@@ -62,6 +72,7 @@ static const struct {
 	{REMAPPR_SENSOR_SCAN_PERIOD_MS, offsetof(struct remappr_kbd_matrix_timing, poll_period_ms)},
 	{REMAPPR_SENSOR_DEBOUNCE_PRESS_MS, offsetof(struct remappr_kbd_matrix_timing, press_ms)},
 	{REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS, offsetof(struct remappr_kbd_matrix_timing, release_ms)},
+	{REMAPPR_SENSOR_SLEEP_SCAN_MS, offsetof(struct remappr_kbd_matrix_timing, sleep_poll_ms)},
 };
 
 /* The field of @p t that setting @p id is, or NULL. */
@@ -108,9 +119,13 @@ static int rkm_set(const struct device *dev, uint8_t ch, uint8_t id, int32_t val
 		return -EINVAL;
 	}
 	*field = (uint16_t)value;
-	err = (id == REMAPPR_SENSOR_SCAN_PERIOD_MS)
-		      ? remappr_kbd_matrix_set_poll_period(dev, t.poll_period_ms)
-		      : remappr_kbd_matrix_set_debounce(dev, t.press_ms, t.release_ms);
+	if (id == REMAPPR_SENSOR_SCAN_PERIOD_MS) {
+		err = remappr_kbd_matrix_set_poll_period(dev, t.poll_period_ms);
+	} else if (id == REMAPPR_SENSOR_SLEEP_SCAN_MS) {
+		err = remappr_kbd_matrix_set_sleep_poll(dev, t.sleep_poll_ms);
+	} else {
+		err = remappr_kbd_matrix_set_debounce(dev, t.press_ms, t.release_ms);
+	}
 	if (err != 0) {
 		return err;
 	}
@@ -118,10 +133,16 @@ static int rkm_set(const struct device *dev, uint8_t ch, uint8_t id, int32_t val
 	return 0;
 }
 
+static int rkm_power(const struct device *dev, enum remappr_power_level level)
+{
+	return remappr_kbd_matrix_set_sleep(dev, level >= REMAPPR_POWER_SLEEP);
+}
+
 static const struct remappr_part_api rkm_api = {
 	.ready = rkm_ready,
 	.get = rkm_get,
 	.set = rkm_set,
+	.power = rkm_power,
 };
 
 /* ---- one registry entry per matrix on the board ---------------------------------------- */

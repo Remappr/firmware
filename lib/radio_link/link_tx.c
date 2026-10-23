@@ -144,6 +144,7 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	if (link->state == REMAPPR_LINK_LINKED && link->synced) {
 		link->last_beacon_us = now_us;
 	}
+	link->wake_probe = 0U; /* heard: the prediction (or a probe) was right */
 	/* Evidence for the session check on the next beacon (link_rx.c). */
 	if (link->state == REMAPPR_LINK_LINKED) {
 		link->uplink_acked_epoch = rl_epoch_at(link, now_us);
@@ -188,6 +189,12 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 	link->mouse_in_flight = false;
 	/* An unACKed gamepad state stays owed: the next slot sends the newest. */
 	link->gamepad_in_flight = false;
+	/* Just woken and not heard: our dwell guess may be one off — try the
+	 * neighbours; that miss says nothing about the channel's quality. */
+	if (link->wake_probe != 0U) {
+		rl_wake_probe_step(link);
+		return;
+	}
 	/* Only a healthy bonded link yields a meaningful channel verdict; an
 	 * off-link miss is the ordinary own-TX deaf window, not RF loss. channel 0
 	 * doubles as the "nothing pending" sentinel (the hop-map seeds never use
@@ -573,6 +580,9 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		return REMAPPR_RP_EINVAL;
 	}
 	memset(out, 0, sizeof(*out));
+	if (link->asleep) {
+		return 0; /* power SLEEP: nothing runs until remappr_link_wake */
+	}
 	/* The previous pass's uplink has had its ACK verdict (or none came):
 	 * whatever this pass sends is attributed afresh. */
 	link->kbd_in_flight = false;
@@ -633,9 +643,17 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	 * the dongle mid-exchange and an already-sent CONFIRM never matches its
 	 * transcript — the bond never completes. Only a genuinely failed
 	 * exchange starts fresh. */
+	/* An unanswered resume past cfg.resume_backoff_after slows to one try per
+	 * REMAPPR_LINK_RESUME_SLOW_US: the bond is kept (only a hand pairing or a
+	 * sealed REVOKE changes it), the battery is spared, and the node still
+	 * comes back once the dongle answers. */
+	const bool backed_off = link->state == REMAPPR_LINK_SESSION &&
+				link->resume_fail >= link->cfg.resume_backoff_after;
+	const uint32_t retry_us = backed_off ? REMAPPR_LINK_RESUME_SLOW_US
+					     : link->cfg.retry_periods * rl_period_of(link);
+
 	if (link->pend_len > 0U && link->pend_sent &&
-	    (uint32_t)(now_us - link->pend_sent_us) >=
-		    link->cfg.retry_periods * rl_period_of(link)) {
+	    (uint32_t)(now_us - link->pend_sent_us) >= retry_us) {
 		if (link->state == REMAPPR_LINK_UNPAIRED &&
 		    link->pair.state == REMAPPR_PAIR_DEV_WAIT_DONE) {
 			/* CONFIRM already sent — just re-transmit it. Re-keying
@@ -648,16 +666,8 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			 * The dongle replay-drops an identical REQ, so resending
 			 * the same bytes yields no RSP. */
 			if (link->state == REMAPPR_LINK_SESSION &&
-			    ++link->resume_fail >= link->cfg.resume_rearm_limit) {
-				/* Bonded and synced (we only reach here while hearing
-				 * beacons) but the dongle never completes our resume:
-				 * it forgot our bond (host CLEAR/FORGET) or this is a
-				 * replacement dongle. Forget the bond and re-arm so we
-				 * pair fresh on the next open window (§17 re-pair). The
-				 * glue deletes the persisted bond on ACT_BOND_CLEAR;
-				 * unpair() also zeroes resume_fail. */
-				remappr_link_unpair(link);
-				return acts | REMAPPR_LINK_ACT_BOND_CLEAR;
+			    link->resume_fail < UINT16_MAX) {
+				link->resume_fail++;
 			}
 			int err = rl_issue_handshake(link);
 
@@ -828,6 +838,10 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 {
 	if (link == NULL || at_us == NULL) {
 		return REMAPPR_RP_EINVAL;
+	}
+	if (link->asleep) {
+		*at_us = now_us + REMAPPR_LINK_ASLEEP_POLL_US; /* an input event wakes it */
+		return REMAPPR_RP_OK;
 	}
 
 	if (!link->synced) {

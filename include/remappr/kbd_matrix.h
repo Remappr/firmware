@@ -69,6 +69,7 @@ struct remappr_kbd_matrix_timing {
 	uint16_t poll_period_ms;
 	uint16_t press_ms;
 	uint16_t release_ms;
+	uint16_t sleep_poll_ms; /* scan period while the device sleeps */
 };
 
 /**
@@ -80,6 +81,21 @@ struct remappr_kbd_matrix_timing {
  */
 int remappr_kbd_matrix_get_timing(const struct device *dev,
 				  struct remappr_kbd_matrix_timing *out);
+
+/**
+ * Scan period while the device sleeps (0 = the devicetree default).
+ * @retval 0 on success, -ENODEV when @p dev is not ready
+ */
+int remappr_kbd_matrix_set_sleep_poll(const struct device *dev, uint16_t period_ms);
+
+/**
+ * Power SLEEP on (true) or off. Asleep the matrix scans at its sleep period;
+ * the first change it sees brings the normal period back by itself, so the
+ * waking key is debounced at full speed (it also reaches the input subsystem,
+ * which wakes the rest of the device).
+ * @retval 0 on success, -ENODEV when @p dev is not ready
+ */
+int remappr_kbd_matrix_set_sleep(const struct device *dev, bool sleep);
 
 #ifdef __cplusplus
 }

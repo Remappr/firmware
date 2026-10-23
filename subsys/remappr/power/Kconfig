@@ -1,0 +1,45 @@
+# Remappr power service (sleep / wake design).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_POWER
+	bool "Remappr power service (idle / sleep / off)"
+	depends on REMAPPR
+	select REMAPPR_POWER_LEVELS
+	select REMAPPR_CONFIG_BLOB
+	help
+	  Runs the device idle clock: every input event (any Zephyr input
+	  device) is activity; after the configured timeouts the parts and the
+	  radio go to idle, sleep or off. On external power nothing sleeps.
+
+if REMAPPR_POWER
+
+config REMAPPR_POWER_IDLE_MS
+	int "Idle after this many ms without input (0 = never)"
+	default 5000
+	help
+	  Build default; a config's TBL_POWER overrides it.
+
+config REMAPPR_POWER_SLEEP_MS
+	int "Sleep after this many ms without input (0 = never)"
+	default 300000
+	help
+	  Build default; a config's TBL_POWER overrides it.
+
+config REMAPPR_POWER_OFF_MS
+	int "Power off after this many ms without input (0 = never)"
+	default 0
+	help
+	  Build default; a config's TBL_POWER overrides it.
+
+config REMAPPR_POWER_BATTERY_ONLY
+	bool "Treat the device as battery-powered (bench)"
+	help
+	  Ignore external power, so a USB-powered dev board sleeps like a
+	  battery device. For bench tests of the sleep path; a product sets it
+	  only when it has no external power to sense.
+
+module = REMAPPR_POWER
+module-str = remappr_power
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_POWER
