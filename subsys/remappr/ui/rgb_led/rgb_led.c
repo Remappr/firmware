@@ -20,6 +20,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <string.h>
 
 #include <remappr/rgb_led.h>
 #include <remappr/rgb.h>
@@ -99,6 +100,8 @@ K_MUTEX_DEFINE(rgb_km_mutex);
 static const struct remappr_rgb_keymap *rgb_keymap;
 static uint8_t                          rgb_layer;
 static uint8_t                          rgb_master = 255U;
+/* Output level the power level allows, percent (remappr_rgb_led_set_output_pct). */
+static uint8_t                          rgb_output_pct = 100U;
 
 static bool rgb_inited;
 
@@ -267,12 +270,45 @@ static bool rgb_render_frame(bool *animates)
 	return true;
 }
 
+/* Scale the rendered frame to @p pct of its brightness (100 = as rendered). */
+static void rgb_scale_frame(uint8_t pct)
+{
+	if (pct >= 100U) {
+		return;
+	}
+	for (uint16_t i = 0; i < rgb_count; i++) {
+		rgb_pixels[i].r = (uint8_t)((rgb_pixels[i].r * pct) / 100U);
+		rgb_pixels[i].g = (uint8_t)((rgb_pixels[i].g * pct) / 100U);
+		rgb_pixels[i].b = (uint8_t)((rgb_pixels[i].b * pct) / 100U);
+	}
+}
+
+/* Output held dark: push one black frame (when there is a device) and park the
+ * loop; remappr_rgb_led_set_output_pct() restarts it. */
+static void rgb_push_dark(void)
+{
+	if (rgb_count > 0U) {
+		memset(rgb_pixels, 0, sizeof(rgb_pixels[0]) * rgb_count);
+		(void)rgb_be->update(rgb_pixels, rgb_count);
+	}
+	rgb_pushed_valid = false;
+}
+
 static void rgb_render_work(struct k_work *w)
 {
 	uint32_t gen;
+	uint8_t pct;
 	bool animates;
 
 	ARG_UNUSED(w);
+
+	K_SPINLOCK(&rgb_lock) {
+		pct = rgb_output_pct;
+	}
+	if (pct == 0U) {
+		rgb_push_dark();
+		return;
+	}
 
 	/* The led-strip device can finish init AFTER the first probe (e.g. the
 	 * module manager runs remappr_rgb_led_init() before the POST_KERNEL strip
@@ -315,6 +351,7 @@ static void rgb_render_work(struct k_work *w)
 	}
 
 	if (rgb_render_frame(&animates)) {
+		rgb_scale_frame(pct);
 		(void)rgb_be->update(rgb_pixels, rgb_count);
 		rgb_pushed_ms = now_ms;
 		rgb_pushed_gen = gen;
@@ -544,6 +581,25 @@ void remappr_rgb_led_set_brightness(uint8_t val)
 			rgb_master = val;
 			rgb_gen++;
 		}
+	}
+}
+
+void remappr_rgb_led_set_output_pct(uint8_t pct)
+{
+	bool changed = false;
+
+	pct = MIN(pct, 100U);
+	K_SPINLOCK(&rgb_lock) {
+		if (rgb_output_pct != pct) {
+			rgb_output_pct = pct;
+			rgb_gen++;
+			changed = true;
+		}
+	}
+	/* Dark: push the black frame now. Lit again: the loop was parked, so
+	 * restart it. Before init there is no loop yet; init starts it. */
+	if (changed && rgb_inited) {
+		k_work_reschedule(&rgb_dwork, K_NO_WAIT);
 	}
 }
 

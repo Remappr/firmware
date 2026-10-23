@@ -2,6 +2,8 @@
 
 zephyr_library()
 zephyr_library_sources(part.c part_store.c)
+# The shared adapter of dimmable outputs (LED strips, displays): with power levels.
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_POWER_LEVELS part_output.c)
 # The SENSOR namespace: only where there is a control plane.
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_CONTROL part_control.c)
 

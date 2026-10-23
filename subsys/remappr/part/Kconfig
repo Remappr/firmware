@@ -29,12 +29,13 @@ if REMAPPR_PART
 
 config REMAPPR_PART_MAX
 	int "Most parts a device has"
-	default 6
+	default 8
 	range 1 16
 
 config REMAPPR_PART_CHANNELS_MAX
 	int "Most channels one part carries"
 	default 6 if REMAPPR_ANALOG_AXIS_ADAPTER
+	default 4 if REMAPPR_STATUS_LED_SVC && REMAPPR_POWER
 	default 1
 	range 1 16
 	help

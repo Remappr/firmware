@@ -88,6 +88,17 @@ void remappr_status_led_bonded(void);
 /** Report activity, e.g. a frame received (the ACTIVITY function flashes). */
 void remappr_status_led_activity(void);
 
+/** How many status LEDs the devicetree declares (index i = the i-th
+ *  `remappr,status-led` node). */
+uint8_t remappr_status_led_count(void);
+
+/**
+ * Hold the LEDs in @p mask (bit i = LED i) dark whatever their function says;
+ * 0 releases them all (the status LED part's "In sleep" setting). While every
+ * LED is held the tick stops, so a sleeping device has no LED wakeups.
+ */
+void remappr_status_led_hold_dark(uint32_t mask);
+
 #else
 
 static inline void remappr_status_led_link(bool up)

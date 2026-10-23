@@ -7,6 +7,7 @@ config REMAPPR_OLED
 	depends on REMAPPR_NODE_BUS
 	select REMAPPR_DISPLAY
 	select REMAPPR_MODULE_MGR
+	select REMAPPR_PART_ADAPTERS if REMAPPR_POWER
 	select DISPLAY
 	select CHARACTER_FRAMEBUFFER
 	help
@@ -32,6 +33,23 @@ config REMAPPR_OLED_WIDTH_PX
 	int "Display width (pixels) for inverted-row fills"
 	default 128
 	range 8 512
+
+config REMAPPR_OLED_CONTRAST
+	int "Contrast when awake (0-255)"
+	default SSD1306_DEFAULT_CONTRAST if SSD1306
+	default 255
+	range 0 255
+	help
+	  The contrast the panel is restored to on wake; a dimmed display in
+	  sleep runs at its "Sleep dim" percent of it. Defaults to the
+	  panel driver's own start-up contrast, so awake looks unchanged.
+
+config REMAPPR_OLED_PART
+	def_bool REMAPPR_PART && REMAPPR_POWER
+	help
+	  The display as a part (DISPLAY class) with the "In sleep" settings
+	  (off / dim / on, dim percent): the device power level blanks or dims
+	  it. Built where the image has the power service.
 
 module = REMAPPR_OLED
 module-str = Remappr OLED

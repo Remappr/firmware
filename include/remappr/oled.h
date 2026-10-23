@@ -46,6 +46,14 @@ int remappr_oled_show(const struct remappr_display_data *d);
  */
 int remappr_oled_slot_text(uint8_t slot, char *buf, size_t cap);
 
+/**
+ * How bright the display may be, 0..100 % (the device power level through the
+ * display part's "In sleep" setting; default 100). 0 blanks the panel; below
+ * 100 its contrast drops to that share of CONFIG_REMAPPR_OLED_CONTRAST. Applied
+ * on the system work queue, so any thread may call it.
+ */
+void remappr_oled_set_output_pct(uint8_t pct);
+
 #ifdef __cplusplus
 }
 #endif

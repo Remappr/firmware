@@ -217,6 +217,7 @@ SENSOR_SETTING_IDS = {
     "rest2-downshift-ms": 0x24, "rest3-period-ms": 0x25, "scan-period-ms": 0x30,
     "debounce-press-ms": 0x31, "debounce-release-ms": 0x32, "axis-invert": 0x40,
     "axis-radial": 0x41, "axis-curve": 0x42, "deadzone-inner": 0x43, "deadzone-outer": 0x44,
+    "sleep-scan-ms": 0x33, "sleep-mode": 0x50, "sleep-dim-pct": 0x51,
 }
 SENSOR_SETTING_NAMES = {v: k for k, v in SENSOR_SETTING_IDS.items()}
 SENSOR_PROC_IDS = {"lift-calibration": 0x01, "axis-calibration": 0x02}

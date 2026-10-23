@@ -68,6 +68,10 @@
 #define REMAPPR_SENSOR_DEADZONE_INNER  0x43 /* INT, % of a half-range at the centre */
 #define REMAPPR_SENSOR_DEADZONE_OUTER  0x44 /* INT, % at the edge read as full       */
 
+/* 0x50-0x5F: an output (LEDs, a display) while the device sleeps. */
+#define REMAPPR_SENSOR_SLEEP_MODE    0x50 /* ENUM, REMAPPR_SENSOR_SLEEP_*        */
+#define REMAPPR_SENSOR_SLEEP_DIM_PCT 0x51 /* INT, % of full brightness when DIM */
+
 /* ---- option codes ------------------------------------------------------------ */
 /* LIFT_CUTOFF: the height in tenths of a millimetre, or the calibrated one. */
 #define REMAPPR_SENSOR_LIFT_CALIBRATED 0
@@ -85,6 +89,11 @@
 #define REMAPPR_SENSOR_CURVE_AGGRESSIVE 1
 #define REMAPPR_SENSOR_CURVE_RELAXED    2
 #define REMAPPR_SENSOR_CURVE_PRECISE    3
+
+/* SLEEP_MODE: what an output shows while the device sleeps. */
+#define REMAPPR_SENSOR_SLEEP_OFF 0
+#define REMAPPR_SENSOR_SLEEP_DIM 1 /* at SLEEP_DIM_PCT */
+#define REMAPPR_SENSOR_SLEEP_ON  2 /* as when awake    */
 
 /* ---- procedures -------------------------------------------------------------- */
 /* Lift calibration: phase 1 move over the whole surface (NEXT ends it), phase 2
