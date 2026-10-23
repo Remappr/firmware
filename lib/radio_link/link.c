@@ -39,6 +39,9 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 		rl_gamepad_link_lost(link);
 		if (s == REMAPPR_LINK_SEARCHING) {
 			link->stat_resync++; /* §20 observability counter */
+			/* Hunt from the top: the map just lost is the best guess. */
+			link->scan_pos = 0U;
+			link->scan_active = false;
 		}
 	}
 	link->state = s;
@@ -172,6 +175,7 @@ int remappr_link_init(struct remappr_link *link,
 		link->bonded = true;
 		link->state = REMAPPR_LINK_SEARCHING;
 	}
+	rl_scan_rebuild(link);
 	return REMAPPR_RP_OK;
 }
 

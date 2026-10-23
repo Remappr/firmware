@@ -37,6 +37,21 @@
 LOG_MODULE_REGISTER(remappr_radio_link, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL);
 
 #define BOND_KEY      "remappr/dev/bond" /* blob schema: see bond_codec.h */
+/* The channels this node remembers about its dongle (remappr_link_chanmem);
+ * kept with the bond and deleted with it. */
+#define CHMEM_KEY     "remappr/dev/chmem"
+
+/* Channels to hunt after the remembered ones: the board's channel seed, or the
+ * shared default (REMAPPR_RADIO_CHANNEL_SEED_DEFAULT) the dongles start from. */
+#define RADIO_CFG_NODE DT_NODELABEL(remappr_radio)
+#if DT_NODE_HAS_PROP(RADIO_CFG_NODE, channel_seed)
+static const uint8_t chan_seed[] = DT_PROP(RADIO_CFG_NODE, channel_seed);
+#define CHAN_SEED       chan_seed
+#define CHAN_SEED_COUNT ARRAY_SIZE(chan_seed)
+#else
+#define CHAN_SEED       NULL
+#define CHAN_SEED_COUNT 0U
+#endif
 
 /* ---- event plumbing (IRQ + app threads -> service thread) ------------------- */
 
@@ -168,6 +183,46 @@ static int bond_load_cb(const char *key, size_t len,
 	return 0;
 }
 
+/* ---- remembered channels --------------------------------------------------------- */
+
+static int chmem_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			 void *cb_arg, void *param)
+{
+	struct remappr_link_chanmem *mem = param;
+	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
+
+	if (key == NULL || strcmp(key, "chmem") != 0 || len != sizeof(blob) ||
+	    read_cb(cb_arg, blob, len) != (ssize_t)len) {
+		return 0;
+	}
+	if (remappr_link_chanmem_decode(blob, len, mem) != REMAPPR_RP_OK) {
+		LOG_WRN("Stored channels unreadable — hunting from the seed");
+		memset(mem, 0, sizeof(*mem));
+	}
+	return 0;
+}
+
+static void chmem_store(void)
+{
+	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
+	int n = remappr_link_chanmem_encode(remappr_link_chanmem(&link), blob, sizeof(blob));
+	int err = (n < 0) ? n : settings_save_one(CHMEM_KEY, blob, (size_t)n);
+
+	if (err) {
+		LOG_WRN("Channel memory store failed (%d)", err);
+	}
+}
+
+/* The bond is gone: what we remembered about its dongle goes too. */
+static void chmem_forget(void)
+{
+	int err = settings_delete(CHMEM_KEY);
+
+	if (err) {
+		LOG_WRN("Channel memory delete failed (%d)", err);
+	}
+}
+
 static int bond_store(const struct remappr_link_bond *b)
 {
 	uint8_t blob[BOND_BLOB_LEN];
@@ -241,6 +296,7 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		if (err) {
 			LOG_WRN("Bond delete failed (%d)", err);
 		}
+		chmem_forget();
 		atomic_set(&self_short_id, 0);
 		atomic_set(&link_ready, 0);
 		LOG_INF("Bond cleared — re-armed for a fresh pair");
@@ -248,6 +304,9 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		 * decides, as for a factory-new node. */
 		pair_user_set = false;
 		auto_pair_sync();
+	}
+	if (acts & REMAPPR_LINK_ACT_CHMEM_STORE) {
+		chmem_store();
 	}
 	if (acts & REMAPPR_LINK_ACT_STATE) {
 		enum remappr_link_state s = remappr_link_state_get(&link);
@@ -342,6 +401,7 @@ static void handle_event(const struct evt *e)
 		if (err) {
 			LOG_WRN("Bond delete failed (%d)", err);
 		}
+		chmem_forget();
 		atomic_set(&self_short_id, 0);
 		atomic_set(&link_ready, 0);
 		LOG_INF("Unpaired — armed for a fresh pair");
@@ -503,6 +563,7 @@ int remappr_radio_init(void)
 {
 	struct remappr_link_bond bond;
 	struct bond_load_ctx ctx = { .bond = &bond };
+	struct remappr_link_chanmem chmem = {0};
 	int err;
 
 	err = settings_subsys_init();
@@ -516,6 +577,7 @@ int remappr_radio_init(void)
 		remappr_crypto_zeroize(&bond, sizeof(bond));
 		return err;
 	}
+	(void)settings_load_subtree_direct("remappr/dev", chmem_load_cb, &chmem);
 
 	struct remappr_link_config cfg = {
 		.device_type = NODE_DEVICE_TYPE,
@@ -539,6 +601,8 @@ int remappr_radio_init(void)
 			.kbd_every = CONFIG_REMAPPR_RADIO_TDMA_KBD_EVERY,
 			.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
 		},
+		.chan_seed = CHAN_SEED,
+		.chan_seed_count = CHAN_SEED_COUNT,
 	};
 
 	/* Stable identity for re-pair pipe reuse (§5.9 device_id_tail): the last 6
@@ -561,6 +625,9 @@ int remappr_radio_init(void)
 	if (err != REMAPPR_RP_OK) {
 		LOG_ERR("Link core init failed (%d)", err);
 		return -EIO;
+	}
+	if (ctx.found && chmem.map_count > 0U) {
+		remappr_link_set_chanmem(&link, &chmem);
 	}
 	/* Seed the cross-thread snapshot from the persisted bond (0 if unpaired)
 	 * before the service thread starts. */

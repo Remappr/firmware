@@ -544,8 +544,8 @@ static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
 
 /* The §15 scan policy while unsynced: dwell on each candidate channel for
  * REMAPPR_LINK_SCAN_DWELL_PERIODS beacon periods (one full §16 hop cycle plus
- * margin). A stale hop map is the best guess; a factory-new device sweeps the
- * whole band. */
+ * margin), in rl_scan_next() order: the remembered map, every channel heard
+ * from this dongle, the seed, then the rest of the band. */
 static int service_unsynced(struct remappr_link *link, uint32_t now_us,
 			    struct remappr_link_out *out)
 {
@@ -558,17 +558,7 @@ static int service_unsynced(struct remappr_link *link, uint32_t now_us,
 		return 0; /* still dwelling (until is in the future) */
 	}
 
-	uint8_t channel;
-
-	if (link->map_count > 0U) {
-		link->scan_index = (uint8_t)((link->scan_index + 1U) %
-					     link->map_count);
-		channel = link->map[link->scan_index];
-	} else {
-		link->scan_index = (uint8_t)((link->scan_index + 1U) %
-					     (REMAPPR_RADIO_CHANNEL_MAX + 1U));
-		channel = link->scan_index;
-	}
+	uint8_t channel = rl_scan_next(link);
 
 	link->scan_active = true;
 	link->scan_until_us = now_us + REMAPPR_LINK_SCAN_DWELL_PERIODS *

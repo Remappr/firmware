@@ -38,6 +38,11 @@ int rl_emit_listen(struct remappr_link *link, struct remappr_link_out *out,
 int rl_queue_handshake(struct remappr_link *link, uint8_t pipe,
 		       const uint8_t *payload, int payload_len);
 void rl_clear_handshake(struct remappr_link *link);
+
+/* link_scan.c — remembered channels + the unsynced hunt order. */
+void rl_scan_rebuild(struct remappr_link *link);
+uint8_t rl_scan_next(struct remappr_link *link);
+int rl_chanmem_adopt(struct remappr_link *link);
 int rl_issue_handshake(struct remappr_link *link);
 /* Drop the whole staged §6 reply — the in-flight ctrl_pend head AND the ctrl_q
  * FRAG tail behind it. A LINKED exit (the reply is sealed under the ending

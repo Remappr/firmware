@@ -436,6 +436,42 @@ bool remappr_hub_channel_result(struct remappr_hub *hub, uint8_t channel,
 	return remappr_chanmap_record(&hub->chanmap, channel, ok);
 }
 
+#define CHANMAP_BLOB_VERSION 1U
+
+int remappr_hub_chanmap_save(const struct remappr_hub *hub, uint8_t *out, size_t cap)
+{
+	if (hub == NULL || out == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	const struct remappr_chanmap *m = &hub->chanmap;
+	const size_t need = 4U + (size_t)m->count + m->pool_count;
+
+	if (cap < need) {
+		return REMAPPR_RP_ENOSPC;
+	}
+	out[0] = CHANMAP_BLOB_VERSION;
+	out[1] = m->map_gen;
+	out[2] = m->count;
+	out[3] = m->pool_count;
+	memcpy(&out[4], m->map, m->count);
+	memcpy(&out[4 + m->count], m->pool, m->pool_count);
+	return (int)need;
+}
+
+int remappr_hub_chanmap_load(struct remappr_hub *hub, const uint8_t *in, size_t len)
+{
+	if (hub == NULL || in == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (len < 4U || in[0] != CHANMAP_BLOB_VERSION ||
+	    len != 4U + (size_t)in[2] + in[3]) {
+		return REMAPPR_RP_EINVAL;
+	}
+	return remappr_chanmap_restore(&hub->chanmap, &in[4], in[2], in[1],
+				       &in[4 + in[2]], in[3]);
+}
+
 int remappr_hub_pair_window(struct remappr_hub *hub, bool open)
 {
 	if (hub == NULL) {

@@ -56,6 +56,9 @@ LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
 #define DONGLE_VERB_GET_PIPE_TABLE   0x09 /* no arg — raw pipe table (§5.9)     */
 #define DONGLE_VERB_ENTER_BOOTLOADER 0x0A /* arg "DFU!" — reboot into the board's
 					   * bootloader for an update            */
+#define DONGLE_VERB_CHANGE_CHANNELS  0x0B /* arg: u8 mode [, u8 n, n channels] —
+					   * plan a hop-map change, rolled out a
+					   * slot at a time (§16)                */
 
 #if defined(CONFIG_REMAPPR_BOOTLOADER)
 /* ENTER_BOOTLOADER's confirmation argument: the dongle stops relaying until it
@@ -311,6 +314,17 @@ static void serve_dongle_ns(const uint8_t *req, int n,
 		 * the current per-channel PER window — lets a host watch adaptive
 		 * channel churn without a debugger on the dongle. */
 		dn = remappr_dongle_ns_link_stats(&hub, data, sizeof(data));
+		break;
+	case DONGLE_VERB_CHANGE_CHANNELS:
+		/* The map changes only when asked (nodes remember it). Same trust
+		 * boundary as the pair window: local USB access. One roll-out at a
+		 * time: a second request while one runs is ERR_STATE. */
+		if (hub.chanmap.plan_active) {
+			host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+					REMAPPR_CTRL_ERR_STATE, NULL, 0);
+			return;
+		}
+		dn = remappr_dongle_ns_change_channels(&hub, arg, arg_len, data, sizeof(data));
 		break;
 	case DONGLE_VERB_GET_PIPE_TABLE:
 		/* Raw pipe table (every pipe, bonded or not, + pair-window state):
