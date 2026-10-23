@@ -376,6 +376,22 @@ int remappr_part_start(void)
 	return 0;
 }
 
+int remappr_part_power(enum remappr_power_level level)
+{
+	int first = 0;
+
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		const struct remappr_part *p = remappr_part_at(i);
+		int err = (p->api->power != NULL) ? p->api->power(p->dev, level) : 0;
+
+		if (err != 0) {
+			LOG_WRN("%s: power level %d refused (%d)", p->desc->name, level, err);
+			first = (first != 0) ? first : err;
+		}
+	}
+	return first;
+}
+
 int remappr_part_set(uint8_t index, uint8_t id, int32_t value, int32_t *applied)
 {
 	const struct remappr_part *part = remappr_part_at(index);

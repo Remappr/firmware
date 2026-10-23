@@ -94,6 +94,10 @@ int remappr_paw3395_set_axis(const struct device *dev, bool swap_xy,
  *  Corded gaming keeps it on whatever this says. */
 int remappr_paw3395_set_awake(const struct device *dev, bool awake);
 
+/** Power SLEEP: true lets the rest modes run whatever "awake" or the mode say,
+ *  with MOTION still armed so a move wakes the device; false restores them. */
+int remappr_paw3395_set_rest_hold(const struct device *dev, bool hold);
+
 /** §7.6 rest timings; a 0 field leaves that timing as it is. */
 int remappr_paw3395_set_rest(const struct device *dev,
 			     const struct remappr_paw3395_rest *rest);

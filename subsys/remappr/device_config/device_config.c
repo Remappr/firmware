@@ -19,6 +19,9 @@
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h>
 #endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h>
 #endif
@@ -47,16 +50,22 @@ static void apply_defaults(void)
 #if defined(CONFIG_REMAPPR_PART)
 	(void)remappr_part_config_apply(NULL, 0);
 #endif
+#if defined(CONFIG_REMAPPR_POWER)
+	remappr_power_svc_config_apply(NULL, 0);
+#endif
 }
 
 /* A config's tables: the image's own, then the ones every image shares (the
- * sensors' TBL_SENSOR, sensor-settings plan §4). */
+ * sensors' TBL_SENSOR, sensor-settings plan §4; TBL_POWER). */
 static int check_all(const uint8_t *blob, size_t len)
 {
 	int rc = (desc->check != NULL) ? desc->check(blob, len) : 0;
 
 #if defined(CONFIG_REMAPPR_PART)
 	rc = (rc != 0) ? rc : remappr_part_config_check(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	rc = (rc != 0) ? rc : remappr_power_svc_config_check(blob, len);
 #endif
 	return rc;
 }
@@ -67,6 +76,11 @@ static int apply_all(const uint8_t *blob, size_t len)
 
 #if defined(CONFIG_REMAPPR_PART)
 	rc = (rc != 0) ? rc : remappr_part_config_apply(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	if (rc == 0) {
+		remappr_power_svc_config_apply(blob, len);
+	}
 #endif
 	return rc;
 }

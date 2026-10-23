@@ -39,6 +39,9 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #endif
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -462,6 +465,11 @@ static int kb_start_transports(void)
 		LOG_ERR("Radio link init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still types. */
 	}
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
+	 * radio sleep (never on external power). */
+	(void)remappr_power_svc_start();
 #endif
 
 #if defined(CONFIG_REMAPPR_HID_STATE)

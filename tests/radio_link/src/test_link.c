@@ -68,6 +68,10 @@ struct air {
 	 * to the dongle's beacons. Modeled at period granularity: if the device
 	 * transmitted during a period it is deaf to the NEXT period's beacon. */
 	bool tx_deaf_model;    /* enable the deafness model (default off) */
+	/* Channel model: an uplink on another channel than the dwell's is not
+	 * heard (no ACK) instead of failing the test (default off: asserted). */
+	bool chan_model;
+	uint32_t wrong_channel_tx; /* uplinks the channel model dropped */
 	bool tx_recent;        /* device transmitted in the period just elapsed */
 	bool ack_uplink;       /* a delivered bonded uplink HW-ACKs (liveness feed) */
 	/* Mouse-frame loss (§15 delivery): eat the next N mouse uplinks, or deliver
@@ -279,6 +283,13 @@ static void air_run(struct air *a, uint32_t periods)
 
 			capture_link(a, lacts, &lout);
 
+			if ((lacts & REMAPPR_LINK_ACT_TX) && a->chan_model &&
+			    lout.tx_channel != ch) {
+				a->wrong_channel_tx++;
+				a->tx_recent = true;
+				remappr_link_note_tx_fail(&a->link, lout.tx_channel);
+				lacts &= ~REMAPPR_LINK_ACT_TX;
+			}
 			if (lacts & REMAPPR_LINK_ACT_TX) {
 				zassert_equal(lout.tx_channel, ch,
 					      "TX on channel %u, period uses %u",
@@ -565,7 +576,7 @@ ZTEST(radio_link, test_repair_to_new_dongle)
  * beacon, tries to resume, and after a bounded run of UNANSWERED resumes forgets
  * its bond and re-arms pairing on its own — no reboot/chip-erase. The glue is
  * told to drop the persisted bond (ACT_BOND_CLEAR). */
-ZTEST(radio_link, test_resume_failure_rearms_pairing)
+ZTEST(radio_link, test_resume_failure_keeps_bond)
 {
 	struct air a;
 
@@ -575,29 +586,28 @@ ZTEST(radio_link, test_resume_failure_rearms_pairing)
 
 	air_teardown(&a);
 
-	/* ...but now the dongle has NO bond for it (cleared / replacement). The
-	 * node boots bonded and its resumes will go unanswered. */
+	/* ...but now the dongle has NO bond for it (forgot it while the node was
+	 * away). The node keeps its bond — only a hand pairing changes it — and
+	 * backs its resumes off instead of re-arming pairing on its own. */
 	air_init(&a, 0, &dev_bond, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
-	a.link.cfg.resume_rearm_limit = 4U; /* shrink for a fast, deterministic test */
+	a.link.cfg.resume_backoff_after = 4U; /* shrink for a fast, deterministic test */
 	a.hub_may_drop = true; /* the hub has no bond for our pipe -> it drops resumes */
-
-	bool rearmed = false;
 
 	for (uint32_t i = 0; i < 2U * SCAN_PERIODS; i++) {
 		air_run(&a, 1);
-		if (remappr_link_state_get(&a.link) == REMAPPR_LINK_UNPAIRED) {
-			rearmed = true;
-			break;
-		}
+		zassert_not_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED,
+				  "re-armed pairing on its own at period %u", i);
 	}
+	zassert_false(a.dev_bond_cleared, "the persisted bond must stay");
+	zassert_true(a.link.bonded);
+	zassert_true(a.link.resume_fail >= 4U, "resumes were tried and went unanswered");
 
-	zassert_true(rearmed, "node never re-armed after sustained resume failure");
-	zassert_true(a.dev_bond_cleared,
-		     "glue must be told to drop the persisted bond");
-	zassert_true(a.link.want_pair, "re-armed for a fresh pair");
-	zassert_false(a.link.bonded, "stale bond cleared");
-	zassert_equal(remappr_link_self_short_id(&a.link), 0,
-		      "cached short-id cleared on re-arm");
+	/* Backed off: over 1 s of air (125 periods) at most a couple of resumes. */
+	uint32_t before = a.link.resume_fail;
+
+	air_run(&a, 125U);
+	zassert_true(a.link.resume_fail - before <= 2U, "resumes slowed (%u in 1 s)",
+		     a.link.resume_fail - before);
 	air_teardown(&a);
 }
 
@@ -2465,5 +2475,135 @@ ZTEST(radio_link, test_reboot_relinks_from_memory)
 			zassert_true(n < 2000U, "never linked");
 		}
 	}
+	air_teardown(&a);
+}
+
+/* ---- power sleep / instant wake ------------------------------------------------ */
+
+/* Asleep the node sends nothing and hears nothing, but keeps the session: after
+ * a wake its first input lands without a search or a handshake. */
+ZTEST(radio_link, test_sleep_then_instant_wake)
+{
+	struct air a;
+	struct remappr_link_out out;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	air_run(&a, 20);
+
+	remappr_link_sleep(&a.link);
+	zassert_true(remappr_link_asleep(&a.link));
+
+	uint32_t sent = a.uplink_frames;
+
+	air_run(&a, 600); /* ~5 s asleep, well past beacon loss */
+	zassert_equal(a.uplink_frames, sent, "asleep: no uplink (no keepalive)");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "asleep: the link state (and session) stays");
+
+	int acts = remappr_link_wake(&a.link, a.now, &out);
+
+	zassert_true(acts >= 0);
+	zassert_false(remappr_link_asleep(&a.link));
+	zassert_true((acts & REMAPPR_LINK_ACT_LISTEN) != 0, "receiver retuned on wake");
+	a.dev_listen = out.listen_channel;
+
+	struct remappr_radio_mouse m = {.dx = 7};
+	uint32_t reports = a.mouse_reports;
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &m), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_true(a.mouse_reports > reports, "first motion after wake lands at once");
+	zassert_equal(a.last_mouse.dx, 7);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "no search, no resume handshake");
+	air_run(&a, 200);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "beacons pick the link up again");
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_wake_when_awake_is_noop)
+{
+	struct air a;
+	struct remappr_link_out out;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_wake(&a.link, a.now, &out), 0);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	air_teardown(&a);
+}
+
+/* Minutes asleep with the clocks drifting apart (125 ppm here, worse than two
+ * 50 ppm crystals): the drift learnt from beacons keeps the wake prediction on
+ * the right dwell, so the first motion still lands without a search. */
+ZTEST(radio_link, test_wake_after_drifting_sleep)
+{
+	struct air a;
+	struct remappr_link_out out;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	a.chan_model = true;
+	a.ack_uplink = true;
+	for (uint32_t i = 0; i < 3000U; i++) { /* 24 s awake: learn the drift */
+		a.skew += 1U;
+		air_run(&a, 1);
+	}
+	zassert_true(a.link.drift_valid, "drift learnt");
+	zassert_within(a.link.drift_ppb, 125000, 25000, "drift %d ppb", a.link.drift_ppb);
+
+	remappr_link_sleep(&a.link);
+	for (uint32_t i = 0; i < 75000U; i++) { /* 10 min asleep: 75 ms of drift */
+		a.skew += 1U;
+		air_run(&a, 1);
+	}
+
+	int acts = remappr_link_wake(&a.link, a.now, &out);
+
+	zassert_true((acts & REMAPPR_LINK_ACT_LISTEN) != 0);
+	a.dev_listen = out.listen_channel;
+
+	struct remappr_radio_mouse m = {.dx = 3};
+	uint32_t reports = a.mouse_reports;
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &m), REMAPPR_RP_OK);
+	air_run(&a, 3);
+	zassert_true(a.mouse_reports > reports, "landed on the predicted dwell");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED, "no search");
+	air_teardown(&a);
+}
+
+/* A wake prediction one dwell off: the unheard first frames make the node try
+ * the neighbouring dwells, and the motion lands without a search. */
+ZTEST(radio_link, test_wake_probe_finds_neighbour_dwell)
+{
+	struct air a;
+	struct remappr_link_out out;
+	const uint32_t dwell = PERIOD_US * REMAPPR_RADIO_HOP_PERIODS;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	a.chan_model = true;
+	a.ack_uplink = true;
+	remappr_link_sleep(&a.link);
+	air_run(&a, 100);
+
+	a.link.epoch_offset -= dwell; /* the clock guess is one dwell behind */
+
+	int acts = remappr_link_wake(&a.link, a.now, &out);
+
+	zassert_true(acts >= 0);
+	a.dev_listen = out.listen_channel; /* deaf to the beacons: wrong dwell */
+
+	struct remappr_radio_mouse m = {.dx = 5};
+	uint32_t reports = a.mouse_reports;
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &m), REMAPPR_RP_OK);
+	for (int i = 0; i < 20 && a.mouse_reports == reports; i++) {
+		air_run(&a, 1);
+	}
+	zassert_true(a.wrong_channel_tx > 0U, "the first guess missed");
+	zassert_true(a.mouse_reports > reports, "a neighbouring dwell was heard");
+	zassert_equal(a.last_mouse.dx, 5);
+	zassert_equal(a.link.wake_probe, 0U, "probe done once heard");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED, "no search");
 	air_teardown(&a);
 }

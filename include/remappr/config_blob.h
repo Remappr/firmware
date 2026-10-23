@@ -81,6 +81,7 @@ enum remappr_table_id {
 	/* 27 is promised to TBL_UPDATE. */
 	REMAPPR_TBL_JOYSTICK = 28, /* joystick axes + hat (input-layout plan §4) */
 	REMAPPR_TBL_SENSOR = 29, /* sensor settings by registry id (sensor-settings plan §4) */
+	REMAPPR_TBL_POWER = 30, /* idle / sleep / off timeouts (sleep-wake design) */
 };
 
 /*
@@ -933,6 +934,26 @@ int remappr_config_decode_dongle(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_radio(const uint8_t *buf, size_t len,
 				struct remappr_radio_settings *out);
+
+/* ---- power settings decode (sleep-wake design) --------------------------- */
+
+struct remappr_power_settings;
+
+/*
+ * TBL_POWER v1 wire layout: the 16-byte form in include/remappr/power.h (set
+ * mask, idle / sleep / off timeouts in ms, 0 = never). Any personality reads
+ * it; on external power nothing sleeps whatever it says.
+ */
+
+/**
+ * Decode the optional TBL_POWER of a validated blob into @p out. An absent
+ * table zeroes @p out (set == 0, all build defaults) and returns OK. A set
+ * field outside its range is rejected with REMAPPR_CONFIG_ERR_BOUNDS.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_power(const uint8_t *buf, size_t len,
+				struct remappr_power_settings *out);
 
 /* ---- joystick decode (input-layout plan §4) ----------------------------- */
 

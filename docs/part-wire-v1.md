@@ -62,10 +62,12 @@ part input, not REL/BTN code (P4 ingress).
 u8  kind           ; bit7 = output; registry §3
 u8  first_ch
 u8  count          ; channels this entry covers
-u8  flags          ; kind-specific
+u8  flags          ; kind-specific bits 0..6; bit7 WAKE (any input kind): these channels wake the device
 u16 a              ; kind-specific: ABS → bits of resolution, DISPLAY → width px, PIXELS → colour order
-u16 b              ;                 DISPLAY → height px, others 0
+u16 b              ;                 DISPLAY → height px; an input with WAKE → worst wake latency ms; others 0
 ```
+WAKE (added 2026-10-23, sleep-wake design) uses a bit and a field v1 already sent as 0, so a v1 reader that
+ignores them is unaffected; no version bump.
 
 ### 0x09 GET_PROCEDURE_RESULT
 What a finished procedure suggests for the part's own settings: the joystick FINISH reply (suggested

@@ -61,6 +61,15 @@ properties:
       Events are reported in logical (row, col) regardless, so the keymap is the
       same for both.
 
+  sleep-poll-period-ms:
+    type: int
+    default: 10
+    description: |
+      Period between matrix scans while the device sleeps (power SLEEP), in
+      milliseconds: the worst extra wake latency of a key press. The first
+      change seen switches straight back to poll-period-ms, so the waking key
+      is debounced at full speed.
+
   poll-period-ms:
     type: int
     default: 2

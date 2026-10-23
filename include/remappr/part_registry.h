@@ -37,6 +37,7 @@
 #include <zephyr/sys/iterable_sections.h>
 
 #include <remappr/part.h>
+#include <remappr/power.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,6 +86,11 @@ struct remappr_part_api {
 	 *  settings, up to @p max into @p out. @return how many (0 = none). */
 	int (*suggest)(const struct device *dev, uint8_t ch, uint8_t proc,
 		       struct remappr_part_suggestion *out, uint8_t max);
+	/** Follow the device power level: what each level means is the part's
+	 *  own (rest modes, wake interrupts, outputs off / dim per its settings).
+	 *  An input that declares REMAPPR_PART_IO_F_WAKE must still wake the
+	 *  device at SLEEP. NULL = the part ignores power levels. */
+	int (*power)(const struct device *dev, enum remappr_power_level level);
 };
 
 /** One registered sensor. Constant: lives in flash. */
@@ -130,6 +136,11 @@ struct remappr_part {
  */
 #define REMAPPR_PART_DEFINE(_name, ...)                                                            \
 	static const STRUCT_SECTION_ITERABLE(remappr_part, _name) = {__VA_ARGS__}
+
+/** Take every part to power level @p level (parts without a power op are
+ *  left as they are). @return 0, or the first error a part gave (the rest are
+ *  still told). */
+int remappr_part_power(enum remappr_power_level level);
 
 /** Start the subsystem: restore stored procedure results and settle every
  *  sensor that is ready (the rest settle as they come up). Idempotent. */

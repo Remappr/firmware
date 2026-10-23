@@ -159,3 +159,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DIAGNOSTICS diagnostics)
 # native_sim-tested) — P2. The devicetree-selected measurement backend (fuel
 # gauge / ADC divider) is bench-gated; the curve + codec feed LIST_NODES + BAS.
 add_subdirectory_ifdef(CONFIG_REMAPPR_BATTERY battery)
+
+# Power levels: idle clock -> active / idle / sleep / off (pure C, native_sim-
+# tested). The service that applies levels is subsys/remappr/power.
+add_subdirectory_ifdef(CONFIG_REMAPPR_POWER_LEVELS power)

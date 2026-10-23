@@ -88,6 +88,9 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* TBL_RADIO -> remappr_radio_apply_settings */
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h> /* TBL_POWER */
+#endif
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_blob.h>
@@ -589,7 +592,12 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
-	return remappr_part_config_check(blob, len);
+	int rc = remappr_part_config_check(blob, len);
+
+#if defined(CONFIG_REMAPPR_POWER)
+	rc = (rc != 0) ? rc : remappr_power_svc_config_check(blob, len);
+#endif
+	return rc;
 }
 #define KB_STORE_ACCEPT kb_store_accept
 #else
@@ -664,6 +672,9 @@ const struct remappr_keymap *load_stored_config(void)
 #endif
 #if defined(CONFIG_REMAPPR_PART)
 	(void)remappr_part_config_apply(buf, len); /* checked by the store gate */
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	remappr_power_svc_config_apply(buf, len);
 #endif
 	/* NOTE: the autocorrect dictionary is deliberately NOT bound here — it is
 	 * engine state, and remappr_engine_init() (which runs after this returns)

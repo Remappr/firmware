@@ -43,6 +43,10 @@ void rl_clear_handshake(struct remappr_link *link);
 void rl_scan_rebuild(struct remappr_link *link);
 uint8_t rl_scan_next(struct remappr_link *link);
 int rl_chanmem_adopt(struct remappr_link *link);
+
+/* link.c — clock drift (for the wake prediction) and the wake probe. */
+void rl_drift_learn(struct remappr_link *link, uint32_t offset, uint32_t now_us);
+void rl_wake_probe_step(struct remappr_link *link);
 int rl_issue_handshake(struct remappr_link *link);
 /* Drop the whole staged §6 reply — the in-flight ctrl_pend head AND the ctrl_q
  * FRAG tail behind it. A LINKED exit (the reply is sealed under the ending
