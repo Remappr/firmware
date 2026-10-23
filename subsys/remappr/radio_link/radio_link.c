@@ -17,8 +17,8 @@
 #include <remappr/radio_link.h>
 #include <remappr/hid_report.h>
 #include <remappr/node_election.h> /* enum remappr_node_role — PAIR_REQ role seed */
-#if defined(CONFIG_REMAPPR_BATTERY)
-#include <remappr/battery.h>       /* §5.9 charge source for REPORT_BATTERY */
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+#include <remappr/battery_svc.h>   /* §5.9 charge source for REPORT_BATTERY */
 #endif
 
 #include <remappr/radio_phy.h>
@@ -532,27 +532,31 @@ static void settings_apply(void)
 		link.cfg.input_repeats, auto_pair_wanted(&s) ? "on" : "off");
 }
 
-#if defined(CONFIG_REMAPPR_BATTERY)
-/* §5.9 battery: sample the gauge and hand the charge to the link, which queues a
- * REPORT_BATTERY uplink for the dongle's node directory — the only source it
- * has. Slow on purpose: charge moves over minutes, the report is full-state, and
- * re-sending an unchanged value is what repairs a dongle that restarted, so the
- * cost is one frame per period. A board with no gauge gets -ENOTSUP forever and
- * never reports, leaving the wire exactly as it was. */
-static void battery_service(uint32_t now)
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+/* §5.9 battery: the battery service hands each reading over (its listener runs
+ * on the system work queue); the link thread queues it as a REPORT_BATTERY
+ * uplink for the dongle's node directory, the only source it has. Every
+ * reading is sent, unchanged ones too, which repairs a dongle that restarted.
+ * Packed as bit16 = new | flags << 8 | soc. */
+#define BATT_NEW BIT(16)
+static atomic_t battery_word;
+
+static void battery_reading(const struct remappr_battery_reading *r)
 {
-	static uint32_t next_us;
-	static bool seeded;
-	struct remappr_battery_reading br;
+	atomic_set(&battery_word,
+		   (atomic_val_t)(BATT_NEW |
+				  ((r->charging ? REMAPPR_BATTERY_FLAG_CHARGING : 0U) << 8) |
+				  r->soc_percent));
+}
 
-	if (seeded && (int32_t)(now - next_us) < 0) {
-		return;
-	}
-	seeded = true;
-	next_us = now + (uint32_t)CONFIG_REMAPPR_RADIO_BATTERY_REPORT_S * 1000000U;
+REMAPPR_BATTERY_LISTENER_DEFINE(radio_link_battery, .reading = battery_reading);
 
-	if (remappr_battery_read(&br) == 0) {
-		remappr_link_set_battery(&link, br.soc_percent);
+static void battery_service(void)
+{
+	const uint32_t w = (uint32_t)atomic_and(&battery_word, ~(atomic_val_t)BATT_NEW);
+
+	if ((w & BATT_NEW) != 0U) {
+		remappr_link_set_battery(&link, (uint8_t)w, (uint8_t)(w >> 8));
 	}
 }
 #endif
@@ -580,9 +584,9 @@ static void link_thread_fn(void *a, void *b, void *c)
 			settings_apply();
 		}
 
-#if defined(CONFIG_REMAPPR_BATTERY)
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
 		/* Before service(), so a fresh reading can drain in this pass. */
-		battery_service(now_us());
+		battery_service();
 #endif
 
 		struct remappr_link_out out;

@@ -242,3 +242,32 @@ ZTEST(radio_packet, test_role_roundtrip)
 					  2, pkt, sizeof(pkt), NULL),
 		      REMAPPR_RP_EINVAL);
 }
+
+/* §5.9 battery: {charge, flags} since 2026-10-23; the older one-byte form
+ * (charge only) still parses, anything longer does not. */
+ZTEST(radio_packet, test_battery_one_or_two_bytes)
+{
+	const uint8_t batt[REMAPPR_RADIO_BATTERY_PAYLOAD] = {64, 0x01};
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_radio_view v;
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_BATTERY, 0, batt, sizeof(batt), pkt,
+				      sizeof(pkt), &v);
+
+	zassert_equal(len, 2 + 2 + 4);
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &v), REMAPPR_RP_OK);
+	zassert_equal(v.payload_len, 2);
+	zassert_equal(pkt[v.payload_off + 1], 0x01, "flags byte carried");
+
+	/* The older node's one-byte report: same header, one payload byte. */
+	uint8_t old[2 + 1 + 4] = {REMAPPR_RADIO_REPORT_BATTERY, 0, 55};
+
+	zassert_equal(remappr_radio_parse(old, sizeof(old), &v), REMAPPR_RP_OK);
+	zassert_equal(v.payload_len, 1);
+
+	uint8_t longer[2 + 3 + 4] = {REMAPPR_RADIO_REPORT_BATTERY, 0, 55, 1, 0};
+
+	zassert_equal(remappr_radio_parse(longer, sizeof(longer), &v), REMAPPR_RP_ETOOLONG);
+	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_BATTERY, 0, batt, 1U, pkt,
+					  sizeof(pkt), &v),
+		      REMAPPR_RP_EINVAL, "a new node always sends both bytes");
+}

@@ -22,6 +22,7 @@
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
+#include <remappr/battery_svc.h>
 #include <remappr/behavior.h>
 #include <remappr/hid.h>
 #if defined(CONFIG_REMAPPR_BLE)
@@ -182,6 +183,10 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 	}
 	case REMAPPR_SYS_DEBUG_TOGGLE:
 		engine_debug_toggle();
+		break;
+	case REMAPPR_SYS_BATTERY_SHOW:
+		/* No battery service (no source): nothing to show. */
+		remappr_battery_svc_show();
 		break;
 	case REMAPPR_SYS_NKRO_TOGGLE:
 		remappr_hid_set_nkro(!remappr_hid_nkro_enabled());

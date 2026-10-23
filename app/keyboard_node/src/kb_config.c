@@ -25,7 +25,7 @@
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6) */
 #if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
-#include <remappr/battery.h> /* §8.1 power-tier COMMIT enforcement (N6) */
+#include <remappr/battery_svc.h> /* §8.1 power-tier COMMIT enforcement (N6) */
 #endif
 #include <dt-bindings/remappr/sensor.h> /* part registry ids */
 #if defined(CONFIG_REMAPPR_PART)
@@ -369,7 +369,7 @@ static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 
 	/* §8.1 (N6) power-tier enforcement: a WIRED-tier profile (gaming) requires
 	 * external/charging power. Fail OPEN — a node with no battery source
-	 * (remappr_battery_read -> -ENOTSUP, or no battery lib) is assumed wired, so
+	 * (no battery service, or no reading yet) is assumed wired, so
 	 * a plain USB node is never blocked; only a node positively on battery and
 	 * NOT charging keeps the built-in cadence. */
 	bool powered = true;
@@ -377,7 +377,7 @@ static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 	{
 		struct remappr_battery_reading br;
 
-		if (remappr_battery_read(&br) == 0) {
+		if (remappr_battery_svc_get(&br) == 0) {
 			powered = br.charging;
 		}
 	}

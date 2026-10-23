@@ -155,6 +155,7 @@ struct remappr_hub_pipe {
 	uint8_t  hop_count;   /**< relay depth, 0 = directly behind the dongle */
 	int8_t   rssi;        /**< last-seen RSSI in dBm, 0 = unknown */
 	uint8_t  battery_soc; /**< 0..100, or 0xFF = unknown */
+	uint8_t  battery_flags; /**< REMAPPR_BATTERY_FLAG_* from the last report */
 };
 
 /* ---- RUCP relay (§6) ------------------------------------------------------- */
@@ -362,7 +363,8 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 /** DONGLE-namespace node record (§5.9): u16 short_id | u8 personality | u8 pipe
  *  | u8 flags | u8 hop_count | i8 rssi | 6B device_id_tail | u8 battery_soc
  *  (0..100, 0xFF = unknown) | u8 node_role (§5 election-role low byte, 0 =
- *  unknown). flags bit0 online, bit1 bonded, bit2 secured, bit3 master. */
+ *  unknown). flags bit0 online, bit1 bonded, bit2 secured, bit3 master, bit4
+ *  charging. */
 #define REMAPPR_DONGLE_NS_NODE_REC   15U
 
 /** §5.9 node-record flag bits (record byte 4). */
@@ -370,6 +372,7 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 #define REMAPPR_DONGLE_NODE_F_BONDED  0x02U
 #define REMAPPR_DONGLE_NODE_F_SECURED 0x04U
 #define REMAPPR_DONGLE_NODE_F_MASTER  0x08U /**< holds a MAIN election bit (master) */
+#define REMAPPR_DONGLE_NODE_F_CHARGING 0x10U /**< its last battery report said charging */
 
 /** The MAIN bits of a node_role byte: STANDALONE_MAIN (0x01) | CLUSTER_MAIN
  *  (0x02) from enum remappr_node_role (node_election.h). Kept as a literal so
@@ -394,11 +397,12 @@ int remappr_hub_short_id_to_pipe(const struct remappr_hub *hub,
 				 uint16_t short_id);
 
 /** Record @p pipe's last-reported battery state-of-charge (0..100, or 0xFF =
- *  unknown) for the §5.9 node directory. Called by the radio glue when a node's
- *  battery telemetry arrives. @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a
+ *  unknown) and its REMAPPR_BATTERY_FLAG_* @p flags (0 from a one-byte report)
+ *  for the §5.9 node directory. Called by the radio glue when a node's battery
+ *  telemetry arrives. @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a
  *  bad/unbonded pipe. */
 int remappr_hub_node_set_battery(struct remappr_hub *hub, uint8_t pipe,
-				 uint8_t soc_percent);
+				 uint8_t soc_percent, uint8_t flags);
 
 /** Record @p pipe's link telemetry (relay @p hop_count, @p rssi in dBm) for the
  *  §5.9 node directory. Called by the radio glue per received packet.

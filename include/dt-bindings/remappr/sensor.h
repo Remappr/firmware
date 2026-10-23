@@ -72,6 +72,11 @@
 #define REMAPPR_SENSOR_SLEEP_MODE    0x50 /* ENUM, REMAPPR_SENSOR_SLEEP_*        */
 #define REMAPPR_SENSOR_SLEEP_DIM_PCT 0x51 /* INT, % of full brightness when DIM */
 
+/* 0x60-0x6F: a battery. */
+#define REMAPPR_SENSOR_BATTERY_LOW_PCT   0x60 /* INT, % at or below which it is low  */
+#define REMAPPR_SENSOR_BATTERY_REPORT_MS 0x61 /* INT, ms between readings            */
+#define REMAPPR_SENSOR_BATTERY_SHOW      0x62 /* ENUM, REMAPPR_SENSOR_BATTERY_SHOW_* */
+
 /* ---- option codes ------------------------------------------------------------ */
 /* LIFT_CUTOFF: the height in tenths of a millimetre, or the calibrated one. */
 #define REMAPPR_SENSOR_LIFT_CALIBRATED 0
@@ -95,6 +100,11 @@
 #define REMAPPR_SENSOR_SLEEP_DIM 1 /* at SLEEP_DIM_PCT */
 #define REMAPPR_SENSOR_SLEEP_ON  2 /* as when awake    */
 
+/* BATTERY_SHOW: when the device shows its charge on its own LEDs / display. */
+#define REMAPPR_SENSOR_BATTERY_SHOW_NEVER     0
+#define REMAPPR_SENSOR_BATTERY_SHOW_ON_DEMAND 1 /* only from the show-battery key */
+#define REMAPPR_SENSOR_BATTERY_SHOW_LOW       2 /* on demand, and when it gets low  */
+
 /* ---- procedures -------------------------------------------------------------- */
 /* Lift calibration: phase 1 move over the whole surface (NEXT ends it), phase 2
  * keep moving while the device counts. */
@@ -115,6 +125,11 @@
 #define REMAPPR_SENSOR_METRIC_CAL_CENTRE 0x12 /* calibrated raw centre        */
 #define REMAPPR_SENSOR_METRIC_CAL_MAX    0x13 /* calibrated raw high edge     */
 #define REMAPPR_SENSOR_METRIC_FUZZ       0x14 /* noise filter, raw counts     */
+
+/* 0x20-0x2F: a battery. */
+#define REMAPPR_SENSOR_METRIC_BATTERY_LEVEL    0x20 /* %, 0..100       */
+#define REMAPPR_SENSOR_METRIC_BATTERY_MV       0x21 /* cell millivolts */
+#define REMAPPR_SENSOR_METRIC_BATTERY_CHARGING 0x22 /* 0 / 1           */
 
 /* ---- IO kinds (GET_IO): what a part emits (bit7 clear) or accepts (set) ------- */
 #define REMAPPR_PART_IO_OUTPUT  0x80

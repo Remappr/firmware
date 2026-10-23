@@ -223,7 +223,8 @@ void remappr_link_set_role(struct remappr_link *link, uint8_t role)
 	link->role_pending = role;
 }
 
-void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent)
+void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent,
+			      uint8_t flags)
 {
 	if (link == NULL) {
 		return;
@@ -231,10 +232,12 @@ void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent)
 	if (soc_percent > 100U && soc_percent != REMAPPR_BATTERY_SOC_UNKNOWN) {
 		return; /* a bad sensor read never reaches the wire */
 	}
-	if (link->battery_pending && link->battery_soc == soc_percent) {
+	if (link->battery_pending && link->battery_soc == soc_percent &&
+	    link->battery_flags == flags) {
 		return; /* this exact value is already queued — do not re-arm */
 	}
 	link->battery_soc = soc_percent;
+	link->battery_flags = flags;
 	link->battery_pending = true;
 }
 
@@ -522,14 +525,13 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 
 /* One-byte input-class report (CHAN_FAIL / ROLE): same build/seal/address
  * dance as tx_input, one byte of payload, 4 B MIC on the live session. */
-static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
-			  struct remappr_link_out *out, uint8_t report,
-			  uint8_t payload_byte)
+static int tx_report(struct remappr_link *link, uint32_t now_us,
+		     struct remappr_link_out *out, uint8_t report,
+		     const uint8_t *payload, size_t payload_len)
 {
-	uint8_t payload = payload_byte;
 	struct remappr_radio_view v;
-	int len = remappr_radio_build(report, 0, &payload,
-				      1U, out->tx,
+	int len = remappr_radio_build(report, 0, payload,
+				      payload_len, out->tx,
 				      sizeof(out->tx), &v);
 
 	if (len < 0) {
@@ -547,6 +549,13 @@ static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
 	out->tx_pipe = link->bond.link.pipe;
 	out->tx_channel = rl_window_channel(link, rl_epoch_at(link, now_us));
 	return REMAPPR_LINK_ACT_TX;
+}
+
+static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
+			  struct remappr_link_out *out, uint8_t report,
+			  uint8_t payload_byte)
+{
+	return tx_report(link, now_us, out, report, &payload_byte, 1U);
 }
 
 /* The §15 scan policy while unsynced: dwell on each candidate channel for
@@ -789,9 +798,10 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		 * stale at worst, never wrong). Cleared on emit, re-armed by
 		 * remappr_link_set_battery when the level changes. */
 		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
-			int r = tx_byte_report(link, now_us, out,
-					       REMAPPR_RADIO_REPORT_BATTERY,
-					       link->battery_soc);
+			const uint8_t batt[REMAPPR_RADIO_BATTERY_PAYLOAD] = {
+				link->battery_soc, link->battery_flags};
+			int r = tx_report(link, now_us, out, REMAPPR_RADIO_REPORT_BATTERY,
+					  batt, sizeof(batt));
 
 			if (r < 0) {
 				return r;

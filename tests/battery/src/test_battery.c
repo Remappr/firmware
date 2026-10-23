@@ -7,11 +7,59 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <dt-bindings/remappr/sensor.h>
 #include <remappr/battery.h>
 #include <errno.h>
 #include <zephyr/ztest.h>
 
 /* ---- state-of-charge curve ----------------------------------------------- */
+
+static struct remappr_battery_reading at(uint8_t soc, bool charging)
+{
+	return (struct remappr_battery_reading){.millivolts = 3700U, .soc_percent = soc,
+						.charging = charging};
+}
+
+ZTEST(battery, test_watch_low_hysteresis_and_remind)
+{
+	struct remappr_battery_watch w = {0};
+	const uint8_t show = REMAPPR_SENSOR_BATTERY_SHOW_LOW;
+	struct remappr_battery_reading r;
+
+	r = at(40, false);
+	zassert_false(remappr_battery_watch_update(&w, &r, 15, show, 0U));
+	r = at(15, false);
+	zassert_true(remappr_battery_watch_update(&w, &r, 15, show, 1000U), "went low: show");
+	zassert_true(w.low);
+	r = at(16, false);
+	zassert_false(remappr_battery_watch_update(&w, &r, 15, show, 2000U), "no repeat yet");
+	zassert_true(w.low, "inside the hysteresis: still low");
+	zassert_true(remappr_battery_watch_update(&w, &r, 15, show,
+						  1000U + REMAPPR_BATTERY_LOW_REMIND_MS),
+		     "reminder after the period");
+	r = at(18, false);
+	zassert_false(remappr_battery_watch_update(&w, &r, 15, show, 0U));
+	zassert_false(w.low, "3 % above the line: no longer low");
+}
+
+ZTEST(battery, test_watch_charging_unknown_and_modes)
+{
+	struct remappr_battery_watch w = {0};
+	struct remappr_battery_reading r = at(5, true);
+
+	zassert_false(remappr_battery_watch_update(&w, &r, 15, REMAPPR_SENSOR_BATTERY_SHOW_LOW, 0U));
+	zassert_false(w.low, "charging is never low");
+
+	r = at(5, false);
+	zassert_false(remappr_battery_watch_update(&w, &r, 15,
+						   REMAPPR_SENSOR_BATTERY_SHOW_ON_DEMAND, 0U),
+		      "on demand only: no warning by itself");
+	zassert_true(w.low, "still tracked as low");
+
+	r = at(REMAPPR_BATTERY_SOC_UNKNOWN, false);
+	zassert_false(remappr_battery_watch_update(&w, &r, 15, REMAPPR_SENSOR_BATTERY_SHOW_LOW, 0U));
+	zassert_true(w.low, "unknown changes nothing");
+}
 
 ZTEST(battery, test_soc_clamps_full)
 {

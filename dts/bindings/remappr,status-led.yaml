@@ -43,6 +43,7 @@ properties:
       - "bonded"
       - "heartbeat"
       - "activity"
+      - "battery"
     description: |
       What the LED shows. The order matches enum remappr_status_led_fn
       (include/remappr/status_led.h).
@@ -54,6 +55,9 @@ properties:
         activity  - lit for flash-ms after each reported activity (for
                     example a frame from the main MCU), so steady traffic
                     reads as a flicker
+        battery   - lit while the device shows its battery charge (the
+                    show-battery key, or the low warning); blinks when
+                    the battery is low
 
   blink-ms:
     type: int

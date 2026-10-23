@@ -2137,7 +2137,7 @@ ZTEST(radio_link, test_battery_reported_over_air)
 	zassert_equal(a.hub.pipe[pipe].battery_soc, REMAPPR_BATTERY_SOC_UNKNOWN,
 		      "a fresh bond seeds UNKNOWN (0xFF), which is NOT 0 = 0%%");
 
-	remappr_link_set_battery(&a.link, 76U);
+	remappr_link_set_battery(&a.link, 76U, 0U);
 	zassert_true(a.link.battery_pending, "a charge must queue an uplink");
 
 	for (int i = 0; i < 16 && a.link.battery_pending; i++) {
@@ -2151,7 +2151,7 @@ ZTEST(radio_link, test_battery_reported_over_air)
 	/* 0% is a real charge level, not "nothing pending" — it must reach the
 	 * dongle like any other value (the reason the pending flag is separate
 	 * from the value, unlike role/chan_fail). */
-	remappr_link_set_battery(&a.link, 0U);
+	remappr_link_set_battery(&a.link, 0U, 0U);
 	zassert_true(a.link.battery_pending, "0%% is a legitimate charge to report");
 	for (int i = 0; i < 16 && a.link.battery_pending; i++) {
 		air_run(&a, 1);
@@ -2160,20 +2160,30 @@ ZTEST(radio_link, test_battery_reported_over_air)
 
 	/* Full-state refresh: re-reporting an unchanged charge RE-ARMS, so a
 	 * periodic caller repairs a dongle that restarted and forgot. */
-	remappr_link_set_battery(&a.link, 0U);
+	remappr_link_set_battery(&a.link, 0U, 0U);
 	zassert_true(a.link.battery_pending,
 		     "an unchanged charge must still re-arm (dongle-restart repair)");
 	/* ...but the same value already queued is not queued twice. */
 	a.link.battery_soc = 55U;
-	remappr_link_set_battery(&a.link, 55U);
+	remappr_link_set_battery(&a.link, 55U, 0U);
 	zassert_true(a.link.battery_pending);
 
 	/* A bad sensor read never reaches the wire; UNKNOWN is allowed through. */
-	remappr_link_set_battery(&a.link, 101U);
+	remappr_link_set_battery(&a.link, 101U, 0U);
 	zassert_equal(a.link.battery_soc, 55U, "an out-of-range charge must be rejected");
-	remappr_link_set_battery(&a.link, REMAPPR_BATTERY_SOC_UNKNOWN);
+	remappr_link_set_battery(&a.link, REMAPPR_BATTERY_SOC_UNKNOWN, 0U);
 	zassert_equal(a.link.battery_soc, REMAPPR_BATTERY_SOC_UNKNOWN,
 		      "the UNKNOWN sentinel is a legal report");
+
+	/* Charging travels in the flags byte and lands in the directory. */
+	remappr_link_set_battery(&a.link, 64U, REMAPPR_BATTERY_FLAG_CHARGING);
+	for (int i = 0; i < 16 && a.link.battery_pending; i++) {
+		air_run(&a, 1);
+	}
+	zassert_false(a.link.battery_pending);
+	zassert_equal(a.hub.pipe[pipe].battery_soc, 64U);
+	zassert_equal(a.hub.pipe[pipe].battery_flags, REMAPPR_BATTERY_FLAG_CHARGING,
+		      "the charging flag must reach the dongle");
 
 	air_teardown(&a);
 }

@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/battery.h> /* REMAPPR_BATTERY_FLAG_CHARGING */
 #include <remappr/dongle_hub.h>
 #include <remappr/role.h>
 #include <remappr/node_election.h> /* enum remappr_node_role — master-bit assert */
@@ -120,12 +121,13 @@ int remappr_hub_set_short_id(struct remappr_hub *hub, uint8_t pipe,
 }
 
 int remappr_hub_node_set_battery(struct remappr_hub *hub, uint8_t pipe,
-				 uint8_t soc_percent)
+				 uint8_t soc_percent, uint8_t flags)
 {
 	if (hub == NULL || !hub_pipe_valid(pipe) || !hub->pipe[pipe].bonded) {
 		return REMAPPR_RP_EINVAL;
 	}
 	hub->pipe[pipe].battery_soc = soc_percent;
+	hub->pipe[pipe].battery_flags = flags;
 	return REMAPPR_RP_OK;
 }
 
@@ -410,7 +412,10 @@ static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p
 	p[4] = (uint8_t)((online ? REMAPPR_DONGLE_NODE_F_ONLINE : 0U) |
 			 (pp->bonded ? REMAPPR_DONGLE_NODE_F_BONDED : 0U) |
 			 (secured ? REMAPPR_DONGLE_NODE_F_SECURED : 0U) |
-			 (master ? REMAPPR_DONGLE_NODE_F_MASTER : 0U));
+			 (master ? REMAPPR_DONGLE_NODE_F_MASTER : 0U) |
+			 ((pp->battery_flags & REMAPPR_BATTERY_FLAG_CHARGING) != 0U
+				  ? REMAPPR_DONGLE_NODE_F_CHARGING
+				  : 0U));
 	p[5] = pp->hop_count;       /* 0 = directly behind the dongle */
 	p[6] = (uint8_t)pp->rssi;   /* i8 dBm, 0 = unknown */
 	/* §5.9 device_id_tail: the node's stable identity from the v2 PAIR_REQ
