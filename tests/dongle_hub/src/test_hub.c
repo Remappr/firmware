@@ -394,14 +394,18 @@ ZTEST(dongle_hub, test_beacon_acks_and_pair_flag)
 	(void)remappr_radio_beacon_decode(buf, (size_t)len, &b);
 	zassert_equal(b.ack_bitmap, 0U, "ACK bit clears after the hold");
 
-	/* Hop-on-failure bumps map_gen in the next beacon. */
+	/* A failing window marks the channel bad but changes nothing; a planned
+	 * change step bumps map_gen in the next beacon. */
 	uint8_t ch = remappr_hub_channel(&hub, 0U);
-	bool changed = false;
+	bool bad = false;
 
 	for (int i = 0; i < 64; i++) {
-		changed = remappr_hub_channel_result(&hub, ch, false);
+		bad = remappr_hub_channel_result(&hub, ch, false);
 	}
-	zassert_true(changed);
+	zassert_true(bad);
+	zassert_equal(hub.chanmap.map_gen, 0U, "no change on its own");
+	zassert_equal(remappr_chanmap_plan_bad(&hub.chanmap), 1);
+	zassert_true(remappr_chanmap_plan_step(&hub.chanmap));
 	len = remappr_hub_beacon(&hub, 20000U, buf, sizeof(buf));
 	(void)remappr_radio_beacon_decode(buf, (size_t)len, &b);
 	zassert_equal(b.map_gen, 1U);
@@ -596,15 +600,25 @@ ZTEST(dongle_hub, test_link_stats_encoding_tracks_chanmap)
 		      (resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR + 3] << 8),
 		      5, "ok counter live");
 
-	/* Fail ch0 through a full window -> adaptive swap: gen bumps and the
-	 * first slot now carries a pool channel, all visible in the reply. */
-	for (uint16_t i = 0; i < REMAPPR_CHANMAP_WINDOW_DEFAULT + 1U; i++) {
-		if (remappr_chanmap_record(&hub.chanmap, ch0, false)) {
-			break;
-		}
+	/* Fail ch0 through a full window (5 OKs already in it -> 59/64 = 92 %%):
+	 * its record shows the verdict,
+	 * the map stays; a planned change shows in the flags, then in the map. */
+	for (uint16_t i = 0; i < REMAPPR_CHANMAP_WINDOW_DEFAULT; i++) {
+		(void)remappr_chanmap_record(&hub.chanmap, ch0, false);
 	}
 	(void)remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
-	zassert_equal(resp[2], 1, "map_gen bumped by the swap");
+	zassert_equal(resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR + 1], 92, "last verdict");
+	zassert_equal(resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR + REMAPPR_DONGLE_NS_CHAN_REC + 1],
+		      REMAPPR_CHANMAP_NO_VERDICT, "not judged yet");
+	zassert_equal(resp[2], 0, "no change on its own");
+	zassert_equal(resp[7], 0, "no plan");
+
+	zassert_equal(remappr_chanmap_plan_bad(&hub.chanmap), 1);
+	(void)remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
+	zassert_equal(resp[7], REMAPPR_DONGLE_NS_LINK_F_PLAN, "plan rolling out");
+	zassert_true(remappr_chanmap_plan_step(&hub.chanmap));
+	(void)remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
+	zassert_equal(resp[2], 1, "map_gen bumped by the step");
 	zassert_not_equal(resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR],
 			  ch0, "bad channel swapped out of slot 0");
 
@@ -612,6 +626,95 @@ ZTEST(dongle_hub, test_link_stats_encoding_tracks_chanmap)
 	zassert_equal(remappr_dongle_ns_link_stats(&hub, resp,
 						   REMAPPR_DONGLE_NS_LINK_STATS_HDR),
 		      REMAPPR_RP_EINVAL);
+
+	remappr_hub_reset(&hub);
+}
+
+/* CHANGE_CHANNELS (§5.9 verb 0x0B): plans on the chanmap and replies with the
+ * map being rolled out; nothing changes until the glue steps the plan. */
+ZTEST(dongle_hub, test_change_channels)
+{
+	static struct remappr_hub hub;
+	uint8_t resp[REMAPPR_DONGLE_NS_CHCH_HDR + REMAPPR_RADIO_HOP_MAX];
+	const uint8_t bad_mode[] = {REMAPPR_DONGLE_CHCH_MODE_BAD};
+	/* Slot 1 (8) and slot 5 (32) out, 62 and 50 in. */
+	const uint8_t list[] = {REMAPPR_DONGLE_CHCH_MODE_LIST, 8,
+				62, 2, 14, 20, 26, 38, 44, 50};
+	const uint8_t want[] = {2, 62, 14, 20, 26, 50, 38, 44};
+
+	hub_init(&hub);
+
+	/* Nothing judged bad yet: planned 0, the current map, no plan. */
+	int n = remappr_dongle_ns_change_channels(&hub, bad_mode, 1U, resp, sizeof(resp));
+
+	zassert_equal(n, (int)(REMAPPR_DONGLE_NS_CHCH_HDR + 8U));
+	zassert_equal(resp[0], 1, "reply format version");
+	zassert_equal(resp[1], 0, "nothing to change");
+	zassert_mem_equal(&resp[REMAPPR_DONGLE_NS_CHCH_HDR], allowed_channels, 8U);
+	zassert_false(hub.chanmap.plan_active);
+
+	n = remappr_dongle_ns_change_channels(&hub, list, sizeof(list), resp, sizeof(resp));
+	zassert_equal(n, (int)(REMAPPR_DONGLE_NS_CHCH_HDR + 8U));
+	zassert_equal(resp[1], 2, "two slots planned");
+	zassert_equal(resp[2], 2, "map_gen once applied");
+	zassert_equal(resp[3], 8, "map_count");
+	zassert_mem_equal(&resp[REMAPPR_DONGLE_NS_CHCH_HDR], want, sizeof(want));
+	zassert_equal(hub.chanmap.map[1], 8U, "not applied yet");
+
+	while (remappr_chanmap_plan_step(&hub.chanmap)) {
+	}
+	zassert_mem_equal(hub.chanmap.map, want, sizeof(want));
+
+	/* Malformed: no mode, unknown mode, a length that disagrees with n. */
+	const uint8_t unknown[] = {7};
+	const uint8_t short_list[] = {REMAPPR_DONGLE_CHCH_MODE_LIST, 8, 2, 14};
+
+	zassert_equal(remappr_dongle_ns_change_channels(&hub, list, 0U, resp, sizeof(resp)),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_dongle_ns_change_channels(&hub, unknown, 1U, resp, sizeof(resp)),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_dongle_ns_change_channels(&hub, short_list, sizeof(short_list),
+							resp, sizeof(resp)),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_dongle_ns_change_channels(&hub, bad_mode, 1U, resp, 4U),
+		      REMAPPR_RP_EINVAL, "undersized buffer");
+
+	remappr_hub_reset(&hub);
+}
+
+/* The hop map survives a dongle reboot: save, re-init from the seed, load. */
+ZTEST(dongle_hub, test_chanmap_save_load)
+{
+	static struct remappr_hub hub;
+	uint8_t blob[REMAPPR_HUB_CHANMAP_BLOB_MAX];
+	const uint8_t list[] = {62, 2, 14, 20, 26, 38, 44, 50};
+
+	hub_init(&hub);
+	zassert_equal(remappr_chanmap_plan_list(&hub.chanmap, list, 8U), 2);
+	while (remappr_chanmap_plan_step(&hub.chanmap)) {
+	}
+
+	struct remappr_chanmap before = hub.chanmap;
+	int n = remappr_hub_chanmap_save(&hub, blob, sizeof(blob));
+
+	zassert_equal(n, (int)(4U + ARRAY_SIZE(allowed_channels)));
+	zassert_equal(remappr_hub_chanmap_save(&hub, blob, 4U), REMAPPR_RP_ENOSPC);
+
+	remappr_hub_reset(&hub);
+	hub_init(&hub);
+	zassert_equal(remappr_hub_chanmap_load(&hub, blob, (size_t)n), REMAPPR_RP_OK);
+	zassert_mem_equal(hub.chanmap.map, before.map, before.count);
+	zassert_mem_equal(hub.chanmap.pool, before.pool, before.pool_count);
+	zassert_equal(hub.chanmap.map_gen, before.map_gen);
+
+	/* Wrong length / version, or a blob from a dongle with other channels. */
+	zassert_equal(remappr_hub_chanmap_load(&hub, blob, (size_t)n - 1U), REMAPPR_RP_EINVAL);
+	blob[0] = 9U;
+	zassert_equal(remappr_hub_chanmap_load(&hub, blob, (size_t)n), REMAPPR_RP_EINVAL);
+	blob[0] = 1U;
+	blob[4] = 3U; /* not one of this dongle's channels */
+	zassert_equal(remappr_hub_chanmap_load(&hub, blob, (size_t)n), REMAPPR_RP_EINVAL);
+	zassert_mem_equal(hub.chanmap.map, before.map, before.count, "refused load keeps the map");
 
 	remappr_hub_reset(&hub);
 }
@@ -1491,8 +1594,8 @@ ZTEST(dongle_hub, test_self_identification)
 	zassert_equal(buf[8] | (buf[9] << 8),
 		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
 			      (1 << 0x05) | (1 << 0x06) | (1 << 0x07) | (1 << 0x08) |
-			      (1 << 0x09),
-		      "DONGLE mask: every served verb 0x01..0x09");
+			      (1 << 0x09) | (1 << 0x0B),
+		      "DONGLE mask: every served verb 0x01..0x09 + 0x0B");
 	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
 				 (buf[13] << 24)),
 		      0U, "hw_caps 0");
@@ -1513,7 +1616,7 @@ ZTEST(dongle_hub, test_self_identification)
 	zassert_equal(buf[8] | (buf[9] << 8),
 		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
 			      (1 << 0x05) | (1 << 0x06) | (1 << 0x07) | (1 << 0x08) |
-			      (1 << 0x09) | (1 << 0x0A),
+			      (1 << 0x09) | (1 << 0x0A) | (1 << 0x0B),
 		      "DONGLE mask + enter-bootloader 0x0A");
 	self.can_enter_bootloader = false;
 

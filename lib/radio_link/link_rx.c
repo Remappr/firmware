@@ -75,6 +75,7 @@ static int rx_beacon(struct remappr_link *link, const uint8_t *data,
 	if (acts < 0) {
 		return acts;
 	}
+	acts |= rl_chanmem_adopt(link);
 
 	/* Coming out of the channel hunt: a bonded device owes a session
 	 * resume before any input may flow (§17). */

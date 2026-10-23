@@ -108,6 +108,9 @@ struct air {
 	struct remappr_link_bond dev_bond;
 	bool dev_bond_seen;
 	bool dev_bond_cleared;  /* device emitted ACT_BOND_CLEAR (§17 re-arm) */
+	/* Remembered channels the device asked to persist (ACT_CHMEM_STORE). */
+	struct remappr_link_chanmem chmem;
+	uint32_t chmem_stores;
 
 	uint32_t uplink_frames; /* every device TX that reached the hub */
 
@@ -185,6 +188,10 @@ static void capture_link(struct air *a, int acts,
 	}
 	if (acts & REMAPPR_LINK_ACT_BOND_CLEAR) {
 		a->dev_bond_cleared = true;
+	}
+	if (acts & REMAPPR_LINK_ACT_CHMEM_STORE) {
+		a->chmem = *remappr_link_chanmem(&a->link);
+		a->chmem_stores++;
 	}
 }
 
@@ -499,6 +506,8 @@ ZTEST(radio_link, test_unpair_returns_to_armed_unpaired)
 		      "unpair must return to UNPAIRED");
 	zassert_false(a.link.bonded, "bond must be cleared");
 	zassert_true(a.link.want_pair, "must be re-armed for a fresh pair");
+	zassert_equal(remappr_link_chanmem(&a.link)->map_count, 0,
+		      "remembered channels go with the bond");
 	zassert_equal(remappr_link_self_short_id(&a.link), 0,
 		      "short-id must be cleared");
 	zassert_equal(a.link.bond.link.pipe, 0, "stale bond pipe must be zeroed");
@@ -944,17 +953,19 @@ ZTEST(radio_link, test_hop_follow)
 
 	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
 
-	/* Sustained failure on one map channel -> the hub swaps it out and
-	 * map_gen bumps; the device must keep hearing beacons (it follows
-	 * the map from the beacon) and typing must keep landing. */
+	/* A failing map channel, then a planned change (CHANGE_CHANNELS) swaps
+	 * it out and map_gen bumps; the device must keep hearing beacons (it
+	 * follows the map from the beacon) and typing must keep landing. */
 	uint8_t victim = a.hub.chanmap.map[0];
 	uint8_t gen_before = a.hub.chanmap.map_gen;
 
 	for (int i = 0; i < 64; i++) {
 		(void)remappr_hub_channel_result(&a.hub, victim, false);
 	}
-	zassert_true(a.hub.chanmap.map_gen != gen_before,
-		     "hop-on-failure did not trigger");
+	zassert_equal(a.hub.chanmap.map_gen, gen_before, "no change on its own");
+	zassert_equal(remappr_chanmap_plan_bad(&a.hub.chanmap), 1);
+	zassert_true(remappr_chanmap_plan_step(&a.hub.chanmap));
+	zassert_true(a.hub.chanmap.map_gen != gen_before);
 
 	air_run(&a, 16); /* let the new map propagate via beacons */
 	zassert_equal(a.link.map_gen, a.hub.chanmap.map_gen);
@@ -2299,5 +2310,160 @@ ZTEST(radio_link, test_gamepad_quiet_until_first_input)
 	a.ack_uplink = true;
 	air_run(&a, 4);
 	zassert_equal(a.gamepad_reports, 0U);
+	air_teardown(&a);
+}
+
+/* ---- remembered channels ------------------------------------------------------ */
+
+ZTEST(radio_link, test_chanmem_codec)
+{
+	struct remappr_link_chanmem mem = {
+		.map_gen = 9, .map_count = 8,
+		.map = {2, 8, 14, 20, 26, 32, 38, 44},
+		.known_count = 3, .known = {2, 50, 100},
+	};
+	struct remappr_link_chanmem back;
+	uint8_t buf[REMAPPR_LINK_CHANMEM_LEN];
+
+	zassert_equal(remappr_link_chanmem_encode(&mem, buf, sizeof(buf)),
+		      (int)REMAPPR_LINK_CHANMEM_LEN);
+	zassert_equal(remappr_link_chanmem_decode(buf, sizeof(buf), &back), REMAPPR_RP_OK);
+	zassert_mem_equal(&back, &mem, sizeof(mem));
+
+	zassert_equal(remappr_link_chanmem_encode(&mem, buf, sizeof(buf) - 1U),
+		      REMAPPR_RP_ENOSPC);
+	zassert_equal(remappr_link_chanmem_decode(buf, sizeof(buf) - 1U, &back),
+		      REMAPPR_RP_ETOOSHORT);
+
+	uint8_t bad[REMAPPR_LINK_CHANMEM_LEN];
+
+	memcpy(bad, buf, sizeof(bad));
+	bad[0] = 2U; /* unknown version */
+	zassert_equal(remappr_link_chanmem_decode(bad, sizeof(bad), &back), REMAPPR_RP_EINVAL);
+	memcpy(bad, buf, sizeof(bad));
+	bad[2] = REMAPPR_RADIO_HOP_MAX + 1U; /* map count */
+	zassert_equal(remappr_link_chanmem_decode(bad, sizeof(bad), &back), REMAPPR_RP_EINVAL);
+	memcpy(bad, buf, sizeof(bad));
+	bad[3] = REMAPPR_RADIO_CHANNEL_MAX + 1U; /* channel off the band */
+	zassert_equal(remappr_link_chanmem_decode(bad, sizeof(bad), &back), REMAPPR_RP_EINVAL);
+}
+
+/* The hunt order: remembered map, known channels, the seed, then the band
+ * without repeats — each held one full scan dwell. */
+ZTEST(radio_link, test_scan_order_remembered_first)
+{
+	static struct remappr_link link;
+	static const uint8_t seed[] = {44, 3, 90};
+	const struct remappr_link_config cfg = {
+		.device_type = REMAPPR_RADIO_DEV_MOUSE,
+		.proto_min = 1, .proto_max = 1, .tdma = grid,
+		.chan_seed = seed, .chan_seed_count = ARRAY_SIZE(seed),
+	};
+	const struct remappr_link_bond bond = {.version = 1, .link = {.pipe = 1}};
+	const struct remappr_link_chanmem mem = {
+		.map_count = 8, .map = {60, 61, 62, 63, 64, 65, 66, 44},
+		.known_count = 2, .known = {61, 7},
+	};
+	const uint8_t want[] = {60, 61, 62, 63, 64, 65, 66, 44, 7, 3, 90, 0, 1, 2, 4};
+	const uint32_t dwell = REMAPPR_LINK_SCAN_DWELL_PERIODS * PERIOD_US;
+	struct remappr_link_out out;
+	uint32_t now = 1000U;
+
+	memset(&link, 0, sizeof(link));
+	zassert_equal(remappr_link_init(&link, &cfg, &bond), REMAPPR_RP_OK);
+	remappr_link_set_chanmem(&link, &mem);
+
+	for (size_t i = 0; i < ARRAY_SIZE(want); i++) {
+		int acts = remappr_link_service(&link, now, &out);
+
+		zassert_true((acts & REMAPPR_LINK_ACT_LISTEN) != 0, "listen #%u", (unsigned)i);
+		zassert_equal(out.listen_channel, want[i], "candidate #%u", (unsigned)i);
+		zassert_equal(remappr_link_service(&link, now + dwell / 2U, &out) &
+				      REMAPPR_LINK_ACT_LISTEN,
+			      0, "held for the dwell");
+		now += dwell + 1U;
+	}
+	remappr_link_reset(&link);
+}
+
+/* A linked node remembers the map once, again only when it changes, and keeps
+ * every channel it heard. */
+ZTEST(radio_link, test_chanmem_learned_and_followed)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	air_run(&a, 40);
+	zassert_equal(a.chmem_stores, 1U, "stored once");
+	zassert_equal(a.chmem.map_count, a.hub.chanmap.count);
+	zassert_mem_equal(a.chmem.map, a.hub.chanmap.map, a.hub.chanmap.count);
+	zassert_equal(a.chmem.known_count, a.hub.chanmap.count);
+
+	uint8_t old0 = a.hub.chanmap.map[0];
+	const uint8_t list[] = {50, 8, 14, 20, 26, 32, 38, 44};
+
+	zassert_equal(remappr_chanmap_plan_list(&a.hub.chanmap, list, 8U), 1);
+	zassert_true(remappr_chanmap_plan_step(&a.hub.chanmap));
+	air_run(&a, 40);
+	zassert_equal(a.chmem_stores, 2U, "stored again on the change");
+	zassert_equal(a.chmem.map[0], 50U);
+	zassert_equal(a.chmem.known_count, a.hub.chanmap.count + 1U, "old + new channel");
+	zassert_equal(a.chmem.known[0], old0, "the dropped channel stays known");
+	air_teardown(&a);
+}
+
+/* Periods from a reboot to LINKED, for the hunt-time comparison below. */
+static uint32_t periods_to_link(struct air *a)
+{
+	uint32_t n = 0U;
+
+	while (remappr_link_state_get(&a->link) != REMAPPR_LINK_LINKED && n < 2000U) {
+		air_run(a, 1);
+		n++;
+	}
+	return n;
+}
+
+/* After a reboot, a node that remembers the map finds the dongle within one
+ * scan dwell; without it, the dongle's moved map is only found further down
+ * the seed. The dongle keeps its map across its own reboot (restore). */
+ZTEST(radio_link, test_reboot_relinks_from_memory)
+{
+	struct air a;
+	/* Move the map off channel 2 (the seed's first) to 50. */
+	const uint8_t list[] = {50, 8, 14, 20, 26, 32, 38, 44};
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	zassert_equal(remappr_chanmap_plan_list(&a.hub.chanmap, list, 8U), 1);
+	zassert_true(remappr_chanmap_plan_step(&a.hub.chanmap));
+	air_run(&a, 40);
+
+	struct remappr_link_bond dev_bond = a.dev_bond;
+	struct remappr_hub_bond hub_bond = a.hub_bond;
+	struct remappr_link_chanmem mem = a.chmem;
+	struct remappr_chanmap saved = a.hub.chanmap;
+
+	for (int remember = 1; remember >= 0; remember--) {
+		air_teardown(&a);
+		air_init(&a, 0, &dev_bond, &hub_bond, 1, REMAPPR_RADIO_DEV_MOUSE);
+		zassert_equal(remappr_chanmap_restore(&a.hub.chanmap, saved.map, saved.count,
+						      saved.map_gen, saved.pool,
+						      saved.pool_count),
+			      REMAPPR_RP_OK);
+		if (remember) {
+			remappr_link_set_chanmem(&a.link, &mem);
+		}
+
+		uint32_t n = periods_to_link(&a);
+
+		if (remember) {
+			zassert_true(n <= REMAPPR_LINK_SCAN_DWELL_PERIODS + 8U,
+				     "remembered map: linked after %u periods", n);
+		} else {
+			zassert_true(n > REMAPPR_LINK_SCAN_DWELL_PERIODS,
+				     "seed only: linked after %u periods", n);
+			zassert_true(n < 2000U, "never linked");
+		}
+	}
 	air_teardown(&a);
 }

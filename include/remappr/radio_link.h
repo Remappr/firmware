@@ -74,7 +74,44 @@ enum remappr_link_action {
 	 *  persisted bond and clear the cached short-id; the core is already UNPAIRED
 	 *  + want_pair and will pair fresh on the next open window. */
 	REMAPPR_LINK_ACT_BOND_CLEAR = 1u << 5,
+	/** The channels this node remembers changed (a beacon brought a new hop
+	 *  map): persist remappr_link_chanmem() next to the bond. */
+	REMAPPR_LINK_ACT_CHMEM_STORE = 1u << 6,
 };
+
+/* ---- remembered channels ------------------------------------------------------ */
+
+/** Channels kept besides the current map: every map channel ever heard from
+ *  this dongle (its changes only pull from its pool, so this converges on it). */
+#define REMAPPR_LINK_KNOWN_MAX 32U
+/** Longest channel seed a config may give (the dongle's seed is map + pool). */
+#define REMAPPR_LINK_SEED_MAX  32U
+
+/**
+ * What a bonded node remembers about its dongle's channels, so a reboot finds
+ * the dongle in one hop cycle instead of sweeping the band. Kept per bond:
+ * forgetting the bond forgets it.
+ */
+struct remappr_link_chanmem {
+	uint8_t map_gen;                         /**< generation of @ref map */
+	uint8_t map_count;                       /**< 0 = nothing remembered */
+	uint8_t map[REMAPPR_RADIO_HOP_MAX];      /**< last hop map heard */
+	uint8_t known_count;
+	uint8_t known[REMAPPR_LINK_KNOWN_MAX];   /**< every map channel heard */
+};
+
+/** Stored form: {u8 version(=1), u8 map_gen, u8 map_count, u8 map[HOP_MAX],
+ *  u8 known_count, u8 known[KNOWN_MAX]} (unused tail bytes zero). */
+#define REMAPPR_LINK_CHANMEM_LEN (4U + REMAPPR_RADIO_HOP_MAX + REMAPPR_LINK_KNOWN_MAX)
+
+/** Encode @p mem into @p out. @return REMAPPR_LINK_CHANMEM_LEN or a negative err. */
+int remappr_link_chanmem_encode(const struct remappr_link_chanmem *mem,
+				uint8_t *out, size_t cap);
+
+/** Decode a stored record; refuses an unknown version, bad counts or a channel
+ *  over REMAPPR_RADIO_CHANNEL_MAX. @return REMAPPR_RP_OK or a negative err. */
+int remappr_link_chanmem_decode(const uint8_t *in, size_t len,
+				struct remappr_link_chanmem *mem);
 
 /** A stored bond: everything needed to come back after a reboot. */
 struct remappr_link_bond {
@@ -220,6 +257,11 @@ struct remappr_link_config {
 	/** Consecutive unanswered session-resumes (while synced) before the node
 	 *  forgets its bond and re-arms pairing (§17 re-pair). 0 = default. */
 	uint16_t resume_rearm_limit;
+	/** Channels to scan after the remembered ones (a board's
+	 *  `remappr,radio-config` channel-seed). NULL = REMAPPR_RADIO_CHANNEL_SEED_DEFAULT.
+	 *  At most REMAPPR_LINK_SEED_MAX are used. */
+	const uint8_t *chan_seed;
+	uint8_t  chan_seed_count;
 };
 
 /* ---- link state --------------------------------------------------------------- */
@@ -248,8 +290,15 @@ struct remappr_link {
 	uint8_t  listen_last;          /**< last listen channel emitted */
 	bool     listen_any;
 
-	/* Unsynced channel scan. */
-	uint8_t  scan_index;
+	/* Unsynced channel scan: scan_list first (remembered map, known channels,
+	 * seed — no repeats), then the rest of the band. scan_pos runs over
+	 * [0, scan_list_count + REMAPPR_RADIO_CHANNEL_MAX + 1). */
+	struct remappr_link_chanmem mem;
+	uint8_t  scan_list[REMAPPR_RADIO_HOP_MAX + REMAPPR_LINK_KNOWN_MAX +
+			   REMAPPR_LINK_SEED_MAX];
+	uint8_t  scan_list_count;
+	uint32_t scan_listed[(REMAPPR_RADIO_CHANNEL_MAX / 32U) + 1U];
+	uint8_t  scan_pos;
 	uint32_t scan_until_us;
 	bool     scan_active;
 
@@ -433,6 +482,16 @@ int remappr_link_pair_start(struct remappr_link *link, bool arm);
  * UNPAIRED. @return REMAPPR_RP_OK or a negative err.
  */
 int remappr_link_unpair(struct remappr_link *link);
+
+/**
+ * Restore the channels a bonded node remembered (call after remappr_link_init
+ * with the bond). The next channel hunt tries them first.
+ */
+void remappr_link_set_chanmem(struct remappr_link *link,
+			      const struct remappr_link_chanmem *mem);
+
+/** The channels this node remembers now (persist on ACT_CHMEM_STORE). */
+const struct remappr_link_chanmem *remappr_link_chanmem(const struct remappr_link *link);
 
 /**
  * Change the link's user-tunable timing at runtime (device-config plan, step 2;

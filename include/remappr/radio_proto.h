@@ -11,7 +11,7 @@
  *   - TDMA slot math        the 125 µs tick grid: who may transmit when (§15)
  *   - keyboard TX policy    k-repeats on change + keepalive when idle (§15)
  *   - dongle HID failsafe   silent device => all-keys-up after ~100 ms (§15)
- *   - channel management    per-channel PER stats + hop-on-failure (§16)
+ *   - channel management    per-channel PER stats + user-triggered map change (§16)
  *
  * Crypto is NOT here: the §17 pairing/session layer (M7.2) encrypts payloads
  * and fills the MIC in place. This codec only lays out the bytes and reserves
@@ -152,9 +152,9 @@ enum remappr_radio_report {
 	 *  is one RF channel byte the node's PTX repeatedly failed to get ACKed on
 	 *  (Wi-Fi interference). Only the node can observe an uplink loss — the
 	 *  dongle's PRX simply receives nothing — so the node forwards the failed
-	 *  channel; the dongle records it as a fail sample (remappr_chanmap_record)
-	 *  and, once the channel's window crosses the fail threshold, swaps it out
-	 *  and re-broadcasts the map. Input-class 4 B MIC (rides the live session,
+	 *  channel; the dongle records it as a fail sample (remappr_chanmap_record);
+	 *  a channel whose window crosses the fail threshold reads as bad, and a
+	 *  user CHANGE_CHANNELS replaces it. Input-class 4 B MIC (rides the live session,
 	 *  so a spoofed report can't poison the map). An older dongle that predates
 	 *  this type drops it as unknown (append-only enum) — the map just stays
 	 *  static, i.e. today's behaviour. */
@@ -547,13 +547,16 @@ void remappr_failsafe_clear(struct remappr_failsafe *f, uint8_t pipe);
 uint8_t remappr_failsafe_tick(struct remappr_failsafe *f, uint32_t now_us);
 
 /* ==========================================================================
- * Channel map + hop-on-failure (dongle side), §16
+ * Channel map (dongle side), §16
  * ==========================================================================
- * The dongle keeps per-channel PER statistics continuously and swaps a
- * sustained-failure channel out of the hop map; the next beacon carries the
- * updated map (map_gen bumps). Devices never negotiate — they follow the
- * beacon. Algorithm modelled on Nordic Gazell's channel model, reimplemented
- * for the ESB link layer (§16).
+ * The dongle keeps per-channel PER statistics continuously and judges each
+ * channel once per window, but never changes the map on its own: every node
+ * remembers the map it last heard (fast re-link after a reboot), so the map
+ * moves only when the user asks (DONGLE CHANGE_CHANNELS). A change is planned
+ * whole, then applied ONE slot at a time (remappr_chanmap_plan_step), each
+ * step bumping map_gen; a node that misses one beacon still shares every
+ * other channel, hears the next beacon and follows. Devices never negotiate
+ * — they follow the beacon.
  *
  * The hop cadence is one channel per REMAPPR_RADIO_HOP_PERIODS-period dwell:
  *   channel = map[ (epoch_us / (period_us * HOP_PERIODS)) % ch_count ]
@@ -567,8 +570,18 @@ uint8_t remappr_failsafe_tick(struct remappr_failsafe *f, uint32_t now_us);
 
 /** PER window: a channel is judged once it has this many results … */
 #define REMAPPR_CHANMAP_WINDOW_DEFAULT    64U
-/** … and is swapped out when failures exceed this percentage. */
+/** … and counts as bad (a CHANGE_CHANNELS "bad" plan replaces it) when
+ *  failures exceed this percentage. */
 #define REMAPPR_CHANMAP_FAIL_PCT_DEFAULT  25U
+/** last_fail_pct value of a channel not judged yet (window never filled). */
+#define REMAPPR_CHANMAP_NO_VERDICT        0xFFU
+
+/** Default channel seed: the dongle's starting hop map (first
+ *  REMAPPR_RADIO_HOP_MIN) then its replacement pool. A board overrides it with
+ *  a `remappr,radio-config` channel-seed; nodes scan it after the channels they
+ *  remember, so dongle and node builds should agree on it. */
+#define REMAPPR_RADIO_CHANNEL_SEED_DEFAULT \
+	{ 2, 15, 24, 40, 50, 62, 74, 79, 25, 49, 76, 80, 34, 58, 12, 68 }
 
 struct remappr_chanmap_config {
 	uint16_t window;    /**< samples before a verdict (0 = default) */
@@ -587,6 +600,12 @@ struct remappr_chanmap {
 	uint8_t  count;                      /**< REMAPPR_RADIO_HOP_MIN..MAX */
 	uint8_t  map_gen;                    /**< mirrors the beacon field */
 	struct remappr_chan_stats stats[REMAPPR_RADIO_HOP_MAX];
+	/** Failure %% of each slot's last full window, or
+	 *  REMAPPR_CHANMAP_NO_VERDICT. */
+	uint8_t  last_fail_pct[REMAPPR_RADIO_HOP_MAX];
+	/** Planned map (valid while plan_active); plan_step moves map toward it. */
+	uint8_t  target[REMAPPR_RADIO_HOP_MAX];
+	bool     plan_active;
 	/** Candidate pool: allowed channels not currently in the map, best
 	 *  first — seeded by the link-up blacklist scan (energy detect, §16). */
 	uint8_t  pool[REMAPPR_RADIO_CHANNEL_MAX + 1];
@@ -613,12 +632,46 @@ uint8_t remappr_chanmap_channel_for(const struct remappr_chanmap *m,
 
 /**
  * Record one RX/ACK result on @p channel (@p ok = frame received clean).
- * When the channel's window fills with failures past the threshold it is
- * swapped for the best pool candidate, map_gen bumps, and the swapped-out
- * channel goes to the BACK of the pool (it may recover — Wi-Fi moves).
- * @return true if the map changed (glue re-encodes the beacon).
+ * When the channel's window fills, its failure %% is kept in last_fail_pct and
+ * the window restarts. The map itself never changes here.
+ * @return true when this result closed a window over the failure threshold.
  */
 bool remappr_chanmap_record(struct remappr_chanmap *m, uint8_t channel, bool ok);
+
+/**
+ * Plan replacing every slot whose last verdict is over the threshold with the
+ * next pool channels, best first. Nothing changes until plan_step().
+ * @return slots planned (0 = nothing to change, no plan), or
+ *         REMAPPR_RP_EINVAL (NULL / a plan already in progress).
+ */
+int remappr_chanmap_plan_bad(struct remappr_chanmap *m);
+
+/**
+ * Plan an explicit map: @p n must equal the current count, every channel must
+ * be in the map or the pool, no duplicates. Channels already in the map keep
+ * their slot; the new ones fill the slots of the dropped ones, in list order.
+ * @return slots planned (0 = same channels, no plan), or REMAPPR_RP_EINVAL.
+ */
+int remappr_chanmap_plan_list(struct remappr_chanmap *m, const uint8_t *list,
+			      size_t n);
+
+/**
+ * Apply ONE planned slot: the new channel leaves the pool, the old one goes to
+ * the pool's back, the slot's statistics restart and map_gen bumps.
+ * @return true if a slot changed; false once the plan is done (plan_active
+ *         clears).
+ */
+bool remappr_chanmap_plan_step(struct remappr_chanmap *m);
+
+/**
+ * Restore a saved map + pool (a dongle reboot keeps the map its nodes
+ * remember). Accepted only when it holds exactly the channels the map holds now
+ * (map + pool as a set) and the same map count.
+ * @return REMAPPR_RP_OK or REMAPPR_RP_EINVAL (left unchanged).
+ */
+int remappr_chanmap_restore(struct remappr_chanmap *m, const uint8_t *map,
+			    uint8_t count, uint8_t map_gen,
+			    const uint8_t *pool, uint8_t pool_count);
 
 /** Copy the live map into a beacon struct (channels/ch_count/map_gen). */
 void remappr_chanmap_fill_beacon(const struct remappr_chanmap *m,

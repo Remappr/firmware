@@ -1372,8 +1372,10 @@ mice).*
 - hop table: 8–16 channels, distributed to devices inside the sync beacon — devices never
   need to negotiate channels; they follow the beacon's map
 - at link-up: blacklist scan (energy detect across the band) seeds the initial map
-- on sustained per-channel failure: dongle swaps the bad channel out of the map and the
-  next beacon carries the update (hop-on-failure)
+- per-channel failure is judged per window, but the map changes only when the user asks
+  (DONGLE CHANGE_CHANNELS): every node remembers the map it last heard so it re-links in
+  one hop cycle after a reboot; a change rolls out one slot at a time so nodes follow it
+  (changed 2026-10-23; it used to swap a failing channel on its own)
 - algorithm reference: Nordic Gazell's channel model — the algorithm is ported/reimplemented
   for the ESB link layer, not linked in
 ```

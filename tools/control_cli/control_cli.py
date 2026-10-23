@@ -153,6 +153,7 @@ DONGLE_GET_LINK_STATS = 0x08    # no arg — §16 hop map + live PER window
 DONGLE_GET_PIPE_TABLE = 0x09    # no arg — raw pipe table (every pipe 1..7)
 DONGLE_ENTER_BOOTLOADER = 0x0A  # arg "DFU!" — reboot into the board's bootloader
 DONGLE_ENTER_BOOTLOADER_ARG = b"DFU!"
+DONGLE_CHANGE_CHANNELS = 0x0B   # arg u8 mode (0 bad, 1 list + u8 n + channels)
 
 # One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
 NODE_REC_LEN = 15
@@ -821,28 +822,51 @@ def cmd_nkro(ctrl: Control, mode: str | None) -> None:
 # every other subcommand in this tool; no abstraction warranted.
 def cmd_link_stats(ctrl: Control) -> None:
     """DONGLE.GET_LINK_STATS — the §16 hop map with its live per-channel PER
-    window: header {version, map_count, map_gen, pool_count, window, fail_pct}
-    then one {channel, ok, fail} record per active map slot. map_gen bumps on
-    every adaptive swap; ok/fail reset each verdict window."""
+    window: header {version, map_count, map_gen, pool_count, window, fail_pct,
+    flags} then one {channel, last_fail_pct, ok, fail} record per active map
+    slot. The map changes only through change-channels; flags bit0 = such a
+    change is still rolling out; last_fail_pct 0xFF = no full window yet."""
     data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_LINK_STATS)
     if len(data) < 8:
         raise ControlError(f"link-stats header too short ({len(data)} B)")
-    version, count, gen, pool, window, fail_pct = struct.unpack(
-        "<BBBBHB", data[:7])
+    version, count, gen, pool, window, fail_pct, flags = struct.unpack(
+        "<BBBBHBB", data[:8])
     if version != 1:
         raise ControlError(f"unknown link-stats version {version}")
     if len(data) < 8 + count * 6:
         raise ControlError(
             f"link-stats truncated: {len(data)} B for {count} channels")
+    rolling = ", change rolling out" if flags & 0x01 else ""
     print(f"  channel map: {count} active, generation {gen}, "
-          f"{pool} pool candidate(s)")
-    print(f"  PER window : {window} samples, swap at >{fail_pct}% fail")
-    print("    slot  channel      ok    fail")
+          f"{pool} pool candidate(s){rolling}")
+    print(f"  PER window : {window} samples, bad at >{fail_pct}% fail")
+    print("    slot  channel           ok    fail    now   last")
     for i in range(count):
-        ch, _r, ok, fail = struct.unpack("<BBHH", data[8 + i * 6:14 + i * 6])
+        ch, last, ok, fail = struct.unpack("<BBHH", data[8 + i * 6:14 + i * 6])
         total = ok + fail
         pct = f"{100 * fail / total:5.1f}%" if total else "    —"
-        print(f"    {i:>4}  {ch:>4} ({2400 + ch} MHz)  {ok:>5}  {fail:>5}  {pct}")
+        verdict = "    —" if last == 0xFF else f"{last:>4}%"
+        bad = "  BAD" if last != 0xFF and last > fail_pct else ""
+        print(f"    {i:>4}  {ch:>4} ({2400 + ch} MHz)  {ok:>5}  {fail:>5}  {pct}  {verdict}{bad}")
+
+
+# pattern-check: skip — flat cmd_* CLI handler (encode + print), same idiom as
+# every other subcommand in this tool; no abstraction warranted.
+def cmd_change_channels(ctrl: Control, channels: list[int]) -> None:
+    """DONGLE.CHANGE_CHANNELS — no channels: replace the ones whose last PER
+    window failed; else the explicit map (as many channels as the map holds,
+    each a map or pool channel). Rolled out one slot every few hop cycles."""
+    arg = bytes([0]) if not channels else bytes([1, len(channels), *channels])
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_CHANGE_CHANNELS, 0, arg)
+    if len(data) < 4 or data[0] != 1:
+        raise ControlError(f"unexpected change-channels reply {data.hex()}")
+    planned, gen, count = data[1], data[2], data[3]
+    new_map = list(data[4:4 + count])
+    if planned == 0:
+        print(f"  nothing to change; map stays {new_map}")
+        return
+    print(f"  {planned} slot(s) changing, one at a time; map -> {new_map} "
+          f"(generation {gen} when done)")
 
 
 # pattern-check: skip — flat cmd_* CLI handler (decode + print), same idiom as
@@ -1822,6 +1846,10 @@ def main() -> int:
                     help="on = NKRO interface, off = boot 6KRO (omit to query)")
     sub.add_parser("link-stats",
                    help="DONGLE.GET_LINK_STATS (hop map + per-channel PER)")
+    cc = sub.add_parser("change-channels",
+                        help="DONGLE.CHANGE_CHANNELS (move every node to new channels)")
+    cc.add_argument("channels", nargs="*", type=int,
+                    help="explicit map (map-count channels); omit to replace the bad ones")
     sub.add_parser("pipe-table",
                    help="DONGLE.GET_PIPE_TABLE (raw pipe table, all pipes)")
     sub.add_parser("clear-bonds",
@@ -2031,6 +2059,8 @@ def main() -> int:
                 cmd_nkro(ctrl, args.mode)
             elif args.cmd == "link-stats":
                 cmd_link_stats(ctrl)
+            elif args.cmd == "change-channels":
+                cmd_change_channels(ctrl, args.channels)
             elif args.cmd == "pipe-table":
                 cmd_pipe_table(ctrl)
             elif args.cmd == "relay-info":
