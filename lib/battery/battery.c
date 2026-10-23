@@ -10,6 +10,8 @@
 
 #include <errno.h>
 
+#include <dt-bindings/remappr/sensor.h>
+
 /*
  * Default open-circuit voltage -> state-of-charge breakpoints for a single
  * Li-ion / Li-Po cell, as flat {mv, pct} pairs descending by voltage (the
@@ -110,4 +112,29 @@ int remappr_battery_frame_decode(const uint8_t *buf, size_t len,
 	out->millivolts =
 		(uint16_t)((uint16_t)buf[2] | ((uint16_t)buf[3] << 8));
 	return (int)REMAPPR_BATTERY_FRAME_LEN;
+}
+
+bool remappr_battery_watch_update(struct remappr_battery_watch *w,
+				  const struct remappr_battery_reading *r, uint8_t low_pct,
+				  uint8_t show_mode, uint32_t now_ms)
+{
+	if (r->soc_percent > 100U) {
+		return false; /* unknown: keep what we had */
+	}
+
+	const bool was_low = w->low;
+
+	if (r->charging || r->soc_percent >= (uint32_t)low_pct + REMAPPR_BATTERY_LOW_HYST_PCT) {
+		w->low = false;
+	} else if (r->soc_percent <= low_pct) {
+		w->low = true;
+	}
+	if (!w->low || show_mode != REMAPPR_SENSOR_BATTERY_SHOW_LOW) {
+		return false;
+	}
+	if (was_low && (uint32_t)(now_ms - w->shown_ms) < REMAPPR_BATTERY_LOW_REMIND_MS) {
+		return false;
+	}
+	w->shown_ms = now_ms;
+	return true;
 }

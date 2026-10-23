@@ -27,7 +27,7 @@ _Static_assert(REMAPPR_ACT_RESERVED_AUDIO_LAST == REMAPPR_ACT_KIND_MAX,
 /* The code bounds below come from the *_LAST macros beside each verb enum. Pin
  * the verbs the engine emits today so a stale bound cannot silently reject one
  * of them again (the §F adapter routes every engine verb through here). */
-_Static_assert(REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_EXT_POWER_OFF &&
+_Static_assert(REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_BATTERY_SHOW &&
 		       REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_UNPAIR,
 	       "system bound must admit every shipped system verb");
 _Static_assert(REMAPPR_LIGHT_TARGET_LAST >= REMAPPR_LIGHT_INDICATOR,

@@ -31,3 +31,11 @@ properties:
       <millivolts percent> pairs, sorted by strictly DESCENDING voltage.
       Voltages between breakpoints interpolate linearly; outside the table
       they clamp to the first/last percentage. At least two pairs.
+
+  charging-gpios:
+    type: phandle-array
+    description: |
+      Optional charger status pin, active while the cell is charging (e.g.
+      a charger IC's CHG output, flags GPIO_ACTIVE_LOW for an open-drain
+      one). The battery service reads it with every sample and takes a new
+      sample when it changes, so plugging in shows at once.

@@ -55,7 +55,7 @@
 #include <remappr/personality_adapter.h> /* COMMIT-failure: drop the old §F bindings */
 #endif
 #if defined(CONFIG_REMAPPR_BATTERY)
-#include <remappr/battery.h> /* GET_DIAGNOSTICS v2 battery_soc */
+#include <remappr/battery_svc.h> /* GET_DIAGNOSTICS v2 battery_soc */
 #endif
 #include <remappr/keymap_parse.h> /* struct remappr_key_geom for GET_KEY_LAYOUT */
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
@@ -469,7 +469,7 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 #if defined(CONFIG_REMAPPR_BATTERY)
 	struct remappr_battery_reading br;
 
-	if (remappr_battery_read(&br) == 0) {
+	if (remappr_battery_svc_get(&br) == 0) {
 		src.battery_soc = &br.soc_percent;
 	}
 #endif

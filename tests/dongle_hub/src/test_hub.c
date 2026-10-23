@@ -10,6 +10,7 @@
 
 #include <zephyr/ztest.h>
 
+#include <remappr/battery.h>
 #include <remappr/dongle_hub.h>
 #include <remappr/role.h>
 
@@ -1492,7 +1493,8 @@ ZTEST(dongle_hub, test_node_telemetry_setters)
 	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
 
 	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0011), REMAPPR_RP_OK);
-	zassert_equal(remappr_hub_node_set_battery(&hub, p1, 76), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_node_set_battery(&hub, p1, 76, REMAPPR_BATTERY_FLAG_CHARGING),
+		      REMAPPR_RP_OK);
 	zassert_equal(remappr_hub_node_set_link(&hub, p1, 2, -55), REMAPPR_RP_OK);
 
 	uint8_t resp[REMAPPR_DONGLE_NS_NODE_REC];
@@ -1502,9 +1504,10 @@ ZTEST(dongle_hub, test_node_telemetry_setters)
 	zassert_equal(resp[5], 2, "hop_count surfaced");
 	zassert_equal((int8_t)resp[6], -55, "rssi surfaced");
 	zassert_equal(resp[13], 76, "battery surfaced");
+	zassert_true(resp[4] & REMAPPR_DONGLE_NODE_F_CHARGING, "charging surfaced");
 
 	/* Bad pipe / NULL hub rejected, leaving the directory untouched. */
-	zassert_equal(remappr_hub_node_set_battery(&hub, 0, 50),
+	zassert_equal(remappr_hub_node_set_battery(&hub, 0, 50, 0U),
 		      REMAPPR_RP_EINVAL, "pipe 0 invalid");
 	zassert_equal(remappr_hub_node_set_link(NULL, p1, 0, 0),
 		      REMAPPR_RP_EINVAL, "null hub");

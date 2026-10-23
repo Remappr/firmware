@@ -179,7 +179,11 @@ enum remappr_radio_report {
 	 *  priority uplink (below ROLE): a deferred report is never wrong, only
 	 *  stale. Input-class 4 B MIC. An older dongle drops it as unknown
 	 *  (append-only enum) — the directory just keeps reporting 0, i.e.
-	 *  today's behaviour. */
+	 *  today's behaviour.
+	 *  Since 2026-10-23 the payload is {u8 soc, u8 flags} (flags bit0 =
+	 *  REMAPPR_BATTERY_FLAG_CHARGING); a dongle takes 1 or 2 bytes, but one
+	 *  from before that refuses the 2-byte form, so update the dongle with
+	 *  its nodes. */
 	REMAPPR_RADIO_REPORT_BATTERY   = 0x0A,
 	/** Gamepad / flight-stick state (input-layout plan §7), node->dongle
 	 *  uplink: the joystick's USB gamepad report verbatim
@@ -203,7 +207,8 @@ enum remappr_radio_report {
 #define REMAPPR_RADIO_SYSTEM_PAYLOAD   1U
 #define REMAPPR_RADIO_CHAN_FAIL_PAYLOAD 1U /**< §16 failed RF channel byte */
 #define REMAPPR_RADIO_ROLE_PAYLOAD      1U /**< §5 election-role byte */
-#define REMAPPR_RADIO_BATTERY_PAYLOAD   1U /**< §5.9 state-of-charge byte */
+#define REMAPPR_RADIO_BATTERY_PAYLOAD   2U /**< §5.9 {state-of-charge, flags} */
+#define REMAPPR_RADIO_BATTERY_PAYLOAD_MIN 1U /**< the older form: charge only */
 /** [buttons u32 LE][hat u8][6 x axis i16 LE: X Y Z Rx Ry Rz] — the USB
  *  gamepad report (remappr_joy_report_encode()), carried verbatim. */
 #define REMAPPR_RADIO_GAMEPAD_PAYLOAD   17U

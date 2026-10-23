@@ -218,12 +218,14 @@ SENSOR_SETTING_IDS = {
     "debounce-press-ms": 0x31, "debounce-release-ms": 0x32, "axis-invert": 0x40,
     "axis-radial": 0x41, "axis-curve": 0x42, "deadzone-inner": 0x43, "deadzone-outer": 0x44,
     "sleep-scan-ms": 0x33, "sleep-mode": 0x50, "sleep-dim-pct": 0x51,
+    "battery-low-pct": 0x60, "battery-report-ms": 0x61, "battery-show": 0x62,
 }
 SENSOR_SETTING_NAMES = {v: k for k, v in SENSOR_SETTING_IDS.items()}
 SENSOR_PROC_IDS = {"lift-calibration": 0x01, "axis-calibration": 0x02}
 SENSOR_METRIC_NAMES = {1: "surface quality", 2: "lifted", 3: "shutter", 4: "brightness",
                        0x10: "raw", 0x11: "cal min", 0x12: "cal centre", 0x13: "cal max",
-                       0x14: "fuzz"}
+                       0x14: "fuzz", 0x20: "battery level", 0x21: "battery mV",
+                       0x22: "charging"}
 
 # INPUT-namespace verbs (input-layout plan §2) — 0xE2-only.
 INPUT_GET_INPUT_LAYOUT = 0x01   # arg: u16 start -> 7-B header + 20-B entries

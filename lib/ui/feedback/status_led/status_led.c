@@ -47,6 +47,10 @@ bool remappr_status_led_level(enum remappr_status_led_fn fn,
 	case REMAPPR_STATUS_LED_ACTIVITY:
 		return status_led_flash(timing->flash_ms, facts->activity_seen,
 					facts->activity_at_ms, now_ms);
+	case REMAPPR_STATUS_LED_BATTERY:
+		return facts->battery_shown &&
+		       (uint32_t)(now_ms - facts->battery_at_ms) < facts->battery_ms &&
+		       (!facts->battery_low || status_led_blink(timing->blink_ms, now_ms));
 	default:
 		return false;
 	}

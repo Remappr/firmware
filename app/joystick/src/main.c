@@ -44,9 +44,9 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h>
-#endif
 #endif
 
 #include "joystick_app.h"

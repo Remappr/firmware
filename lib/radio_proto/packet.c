@@ -92,7 +92,10 @@ int remappr_radio_parse(const uint8_t *pkt, size_t len,
 	size_t payload_len = len - REMAPPR_RADIO_HDR_LEN - (size_t)mic;
 	int fixed = fixed_payload_len(report);
 
-	if (fixed >= 0) {
+	if (report == REMAPPR_RADIO_REPORT_BATTERY &&
+	    payload_len == REMAPPR_RADIO_BATTERY_PAYLOAD_MIN) {
+		/* The older one-byte battery report (charge, no flags). */
+	} else if (fixed >= 0) {
 		if (payload_len < (size_t)fixed) {
 			return REMAPPR_RP_ETOOSHORT;
 		}

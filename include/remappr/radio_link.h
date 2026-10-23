@@ -438,6 +438,7 @@ struct remappr_link {
 	 * uplink in the next free owner slot. Full-state — a lost report is
 	 * repaired by the next change. */
 	uint8_t  battery_soc;
+	uint8_t  battery_flags; /* REMAPPR_BATTERY_FLAG_*, sent after the charge */
 	bool     battery_pending;
 
 	/* §20 error counters (GET_ERROR_COUNTERS observability): lifetime since
@@ -619,7 +620,8 @@ void remappr_link_set_role(struct remappr_link *link, uint8_t role);
 
 /**
  * Report this node's battery state-of-charge (@p soc_percent 0..100, or
- * REMAPPR_BATTERY_SOC_UNKNOWN) to the dongle: queues a
+ * REMAPPR_BATTERY_SOC_UNKNOWN) and its REMAPPR_BATTERY_FLAG_* @p flags
+ * (charging) to the dongle: queues a
  * REMAPPR_RADIO_REPORT_BATTERY uplink for the next free owner slot, which fills
  * the §5.9 node directory (remappr_hub_node_set_battery) that LIST_NODES /
  * GET_NODE_INFO already carry. Values above 100 other than the UNKNOWN sentinel
@@ -630,7 +632,8 @@ void remappr_link_set_role(struct remappr_link *link, uint8_t role);
  * that restarted and forgot. Only a value already QUEUED is skipped, so a
  * caller in a tight loop cannot queue the same byte twice.
  */
-void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent);
+void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent,
+			      uint8_t flags);
 
 /**
  * Advance time and emit due work: at most ONE transmission (the §15 slot

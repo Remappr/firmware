@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  remappr.battery_svc:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    tags: remappr battery power

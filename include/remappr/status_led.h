@@ -41,6 +41,9 @@ enum remappr_status_led_fn {
 	/** Lit for flash-ms after each reported activity (e.g. a frame from the
 	 *  main MCU), so steady traffic reads as a flicker. */
 	REMAPPR_STATUS_LED_ACTIVITY = 4,
+	/** While the device shows its battery (the show-battery key, or the low
+	 *  warning): solid, or blinking when the battery is low. Dark otherwise. */
+	REMAPPR_STATUS_LED_BATTERY = 5,
 	REMAPPR_STATUS_LED_FN_COUNT,
 };
 
@@ -58,6 +61,10 @@ struct remappr_status_led_facts {
 	uint32_t bonded_at_ms;   /**< when the last one did (valid if bonded_seen) */
 	bool activity_seen;      /**< activity has been reported since boot */
 	uint32_t activity_at_ms; /**< when it last was (valid if activity_seen) */
+	bool battery_shown;      /**< the battery has been shown since boot */
+	uint32_t battery_at_ms;  /**< when it last was (valid if battery_shown) */
+	uint32_t battery_ms;     /**< for how long */
+	bool battery_low;        /**< it was low then */
 };
 
 /**
@@ -88,6 +95,9 @@ void remappr_status_led_bonded(void);
 /** Report activity, e.g. a frame received (the ACTIVITY function flashes). */
 void remappr_status_led_activity(void);
 
+/** Show the battery for @p ms (the BATTERY function; blinks when @p low). */
+void remappr_status_led_battery(bool low, uint32_t ms);
+
 /** How many status LEDs the devicetree declares (index i = the i-th
  *  `remappr,status-led` node). */
 uint8_t remappr_status_led_count(void);
@@ -117,6 +127,12 @@ static inline void remappr_status_led_bonded(void)
 
 static inline void remappr_status_led_activity(void)
 {
+}
+
+static inline void remappr_status_led_battery(bool low, uint32_t ms)
+{
+	(void)low;
+	(void)ms;
 }
 
 #endif /* CONFIG_REMAPPR_STATUS_LED_SVC */
