@@ -408,6 +408,10 @@ ZTEST(action, test_can_emit_table)
 	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_KEYBOARD));
 	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_CONSUMER));
 	zassert_false(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_LIGHTING));
+	/* SYSTEM on a node: admitted, then narrowed per verb by can_system. */
+	zassert_true(remappr_personality_can_emit(MOUSE, REMAPPR_ACT_SYSTEM));
+	zassert_true(remappr_personality_can_emit(REMAPPR_PERSONALITY_JOYSTICK_NODE,
+						  REMAPPR_ACT_SYSTEM));
 
 	/* The transparent no-op is always emittable. */
 	zassert_true(remappr_personality_can_emit(KBD, REMAPPR_ACT_NONE));
@@ -439,6 +443,36 @@ ZTEST(action, test_recovery_emits_keyboard_and_system)
 		      REMAPPR_ACTION_OK);
 	zassert_equal(out.kind, REMAPPR_ACT_SYSTEM);
 	zassert_equal(out.u.system.action, REMAPPR_SYS_BOOTLOADER);
+}
+
+/* A mouse / joystick node shows its battery; every other system verb (reset,
+ * bootloader, unpair...) is UNSUPPORTED there, so the button keeps its default. */
+ZTEST(action, test_node_system_only_battery_show)
+{
+	static const enum remappr_personality nodes[] = {
+		REMAPPR_PERSONALITY_MOUSE_NODE, REMAPPR_PERSONALITY_JOYSTICK_NODE};
+	struct remappr_output_descriptor out;
+
+	for (size_t i = 0; i < ARRAY_SIZE(nodes); i++) {
+		struct remappr_action show =
+			remappr_action_system(REMAPPR_SYS_BATTERY_SHOW);
+		struct remappr_action boot =
+			remappr_action_system(REMAPPR_SYS_BOOTLOADER);
+
+		zassert_equal(remappr_action_resolve(nodes[i], &show, true, &out),
+			      REMAPPR_ACTION_OK);
+		zassert_equal(out.kind, REMAPPR_ACT_SYSTEM);
+		zassert_equal(out.u.system.action, REMAPPR_SYS_BATTERY_SHOW);
+		zassert_equal(out.targets, REMAPPR_OUT_TGT_LOCAL);
+
+		zassert_equal(remappr_action_resolve(nodes[i], &boot, true, &out),
+			      REMAPPR_ACTION_UNSUPPORTED);
+		zassert_equal(out.kind, REMAPPR_ACT_NONE);
+	}
+	zassert_true(remappr_personality_can_system(KBD, REMAPPR_SYS_BOOTLOADER));
+	zassert_true(remappr_personality_can_system(KBD, REMAPPR_SYS_BATTERY_SHOW));
+	zassert_false(remappr_personality_can_system(REMAPPR_PERSONALITY_UNKNOWN,
+						     REMAPPR_SYS_BATTERY_SHOW));
 }
 
 ZTEST(action, test_mouse_node_rejects_keyboard_unsupported)
