@@ -239,13 +239,23 @@ int remappr_action_resolve(enum remappr_personality pers,
  * Pure predicate: can @p pers emit action kind @p kind? Lets a caller reject up
  * front, and is the single source of truth the resolver uses for its UNSUPPORTED
  * decision. KEYBOARD_NODE emits keyboard/consumer/system/output/lighting AND
- * pointer (mouse-keys are common on keyboards); MOUSE_NODE emits pointer, output
- * and device (DPI); JOYSTICK_NODE emits the gamepad kinds, output and device;
- * UNKNOWN emits nothing but the transparent NONE. Reserved kinds are never
- * emittable.
+ * pointer (mouse-keys are common on keyboards); MOUSE_NODE emits pointer, output,
+ * device (DPI) and system; JOYSTICK_NODE emits the gamepad kinds, output, device
+ * and system; UNKNOWN emits nothing but the transparent NONE. Reserved kinds are
+ * never emittable. Which system verbs: remappr_personality_can_system().
  */
 bool remappr_personality_can_emit(enum remappr_personality pers,
 				  enum remappr_action_kind kind);
+
+/**
+ * Pure predicate: can @p pers do system verb @p verb (enum
+ * remappr_system_action)? A keyboard (and recovery) has the whole device
+ * surface; a mouse or joystick node only shows its battery. The resolver
+ * returns UNSUPPORTED for any other verb, so the button falls back to its
+ * default instead of going dead.
+ */
+bool remappr_personality_can_system(enum remappr_personality pers,
+				    uint16_t verb);
 
 /**
  * Trim a resolved descriptor's target set to those the caller permits. Pure

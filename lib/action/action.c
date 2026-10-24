@@ -75,17 +75,35 @@ bool remappr_personality_can_emit(enum remappr_personality pers,
 		       kind == REMAPPR_ACT_LIGHTING ||
 		       kind == REMAPPR_ACT_POINTER;
 	case REMAPPR_PERSONALITY_MOUSE_NODE:
-		/* DEVICE: the DPI stage and sniper buttons (input-layout plan §3). */
+		/* DEVICE: the DPI stage and sniper buttons (input-layout plan §3).
+		 * SYSTEM: only the verbs can_system() admits. */
 		return kind == REMAPPR_ACT_POINTER ||
 		       kind == REMAPPR_ACT_OUTPUT ||
-		       kind == REMAPPR_ACT_DEVICE;
+		       kind == REMAPPR_ACT_DEVICE ||
+		       kind == REMAPPR_ACT_SYSTEM;
 	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
 		/* The gamepad report (input-layout plan §4). */
 		return is_gamepad(kind) ||
 		       kind == REMAPPR_ACT_OUTPUT ||
-		       kind == REMAPPR_ACT_DEVICE;
+		       kind == REMAPPR_ACT_DEVICE ||
+		       kind == REMAPPR_ACT_SYSTEM;
 	default:
 		/* UNKNOWN / unsupported personality: only the no-op above. */
+		return false;
+	}
+}
+
+bool remappr_personality_can_system(enum remappr_personality pers,
+				    uint16_t verb)
+{
+	switch (pers) {
+	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
+	case REMAPPR_PERSONALITY_RECOVERY:
+		return verb <= REMAPPR_SYS_ACTION_LAST;
+	case REMAPPR_PERSONALITY_MOUSE_NODE:
+	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
+		return verb == REMAPPR_SYS_BATTERY_SHOW;
+	default:
 		return false;
 	}
 }
@@ -266,6 +284,9 @@ int remappr_action_resolve(enum remappr_personality pers,
 	case REMAPPR_ACT_SYSTEM:
 		if (act->code > REMAPPR_SYS_ACTION_LAST) {
 			return REMAPPR_ACTION_INVALID;
+		}
+		if (!remappr_personality_can_system(pers, act->code)) {
+			return REMAPPR_ACTION_UNSUPPORTED;
 		}
 		out->u.system.action = (uint8_t)act->code;
 		out->kind            = REMAPPR_ACT_SYSTEM;

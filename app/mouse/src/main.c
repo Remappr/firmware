@@ -29,6 +29,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <string.h>
 
 #include <remappr/action.h>
+#include <remappr/battery_svc.h>
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
 #include <remappr/report_rate.h>
@@ -163,12 +164,22 @@ static void route_device(const struct remappr_output_descriptor *d)
 				   d->pressed);
 }
 
+/* The one system verb a mouse does (remappr_personality_can_system): show the
+ * charge on its LEDs / display, on press. No battery service = nothing shown. */
+static void route_system(const struct remappr_output_descriptor *d)
+{
+	if (d->pressed && d->u.system.action == REMAPPR_SYS_BATTERY_SHOW) {
+		remappr_battery_svc_show();
+	}
+}
+
 typedef void (*route_fn)(const struct remappr_output_descriptor *d);
 
 /* Where a resolved action goes, by kind. NONE (a disabled button) and OUTPUT
  * (no transport switch on the mouse yet) go nowhere. */
 static const route_fn routes[] = {
 	[REMAPPR_ACT_POINTER] = route_pointer,
+	[REMAPPR_ACT_SYSTEM] = route_system,
 	[REMAPPR_ACT_DEVICE] = route_device,
 };
 

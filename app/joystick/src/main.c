@@ -34,6 +34,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include <zephyr/input/input.h>
 
+#include <remappr/battery_svc.h>
 #include <remappr/hid_gamepad.h>
 #include <remappr/joystick.h>
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
@@ -151,10 +152,19 @@ static void route_axis(const struct remappr_output_descriptor *d)
 	remappr_joy_axis_hold(&st, d->u.gamepad.index, d->u.gamepad.value, d->pressed);
 }
 
+/* The one system verb a joystick does (remappr_personality_can_system): show
+ * the charge on its LEDs / display, on press. No battery service = nothing. */
+static void route_system(const struct remappr_output_descriptor *d)
+{
+	if (d->pressed && d->u.system.action == REMAPPR_SYS_BATTERY_SHOW) {
+		remappr_battery_svc_show();
+	}
+}
+
 typedef void (*route_fn)(const struct remappr_output_descriptor *d);
 
-/* Where a resolved gamepad action goes. NONE, OUTPUT and DEVICE (nothing a
- * joystick switches yet) go nowhere. */
+/* Where a resolved gamepad action goes. SYSTEM goes to route_system; NONE,
+ * OUTPUT and DEVICE (nothing a joystick switches yet) go nowhere. */
 static const route_fn routes[] = {
 	[REMAPPR_ACT_GAMEPAD_BUTTON - REMAPPR_ACT_GAMEPAD_BUTTON] = route_button,
 	[REMAPPR_ACT_GAMEPAD_HAT - REMAPPR_ACT_GAMEPAD_BUTTON] = route_hat,
@@ -169,6 +179,10 @@ static bool emit(const struct remappr_action *a, bool pressed)
 	if (remappr_action_resolve(REMAPPR_PERSONALITY_JOYSTICK_NODE, a, pressed,
 				   &d) != REMAPPR_ACTION_OK) {
 		return false;
+	}
+	if (d.kind == REMAPPR_ACT_SYSTEM) {
+		route_system(&d);
+		return true;
 	}
 	slot = (unsigned int)d.kind - REMAPPR_ACT_GAMEPAD_BUTTON;
 	if (slot < ARRAY_SIZE(routes)) {
