@@ -16,19 +16,11 @@
 /delete-node/ &{/fader};
 
 / {
-	chosen {
-		remappr,battery-adc = &bench_vbatt;
-	};
-
-	bench_vbatt: bench_vbatt {
-		compatible = "voltage-divider";
+	bench_battery {
+		compatible = "remappr,battery";
 		io-channels = <&adc1 1>;
 		output-ohms = <10000>;
 		full-ohms = <13000>;
-	};
-
-	bench_battery {
-		compatible = "remappr,battery";
 		charging-gpios = <&gpioc 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 	};
 

@@ -3,7 +3,7 @@
 
 config REMAPPR_BATTERY_SVC
 	bool "Remappr battery service (sampler, listeners, battery part)"
-	default y if REMAPPR_BATTERY && !REMAPPR_BATTERY_SOURCE_NONE
+	default y if REMAPPR_BATTERY_SOURCE_ADC || REMAPPR_BATTERY_SOURCE_FUEL_GAUGE
 	depends on REMAPPR_BATTERY
 	select REMAPPR_PART_ADAPTERS
 	help
