@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include <zephyr/device.h>
+#include <zephyr/drivers/gpio.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -96,6 +97,25 @@ int remappr_kbd_matrix_set_sleep_poll(const struct device *dev, uint16_t period_
  * @retval 0 on success, -ENODEV when @p dev is not ready
  */
 int remappr_kbd_matrix_set_sleep(const struct device *dev, bool sleep);
+
+/** A matrix's pins for power off: its sense lines wake the device (a key
+ *  joins a sense line to a drive line), its drive lines are held active. */
+struct remappr_kbd_matrix_off_pins {
+	const struct gpio_dt_spec *sense;
+	uint8_t num_sense;
+	const struct gpio_dt_spec *drive;
+	uint8_t num_drive;
+};
+
+/** The matrix's power-off pins (no side effects). */
+int remappr_kbd_matrix_off_pins(const struct device *dev, struct remappr_kbd_matrix_off_pins *out);
+
+/** Power off is next: stop scanning. @return -EBUSY (scanning again) while a
+ *  key is down or mid-debounce. */
+int remappr_kbd_matrix_prepare_off(const struct device *dev);
+
+/** The power off after prepare_off did not happen: scan again. */
+void remappr_kbd_matrix_cancel_off(const struct device *dev);
 
 #ifdef __cplusplus
 }

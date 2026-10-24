@@ -181,15 +181,18 @@ static void oled_output_apply(struct k_work *w)
 	if (oled_disp == NULL || pct == oled_output_shown) {
 		return;
 	}
+	int rc;
+
 	if (pct == 0U) {
-		(void)display_blanking_on(oled_disp);
+		rc = display_blanking_on(oled_disp);
 	} else {
-		(void)display_set_contrast(oled_disp,
-					   (uint8_t)((CONFIG_REMAPPR_OLED_CONTRAST * pct) / 100U));
+		rc = display_set_contrast(oled_disp,
+					  (uint8_t)((CONFIG_REMAPPR_OLED_CONTRAST * pct) / 100U));
 		if (oled_output_shown == 0U) {
-			(void)display_blanking_off(oled_disp);
+			rc = (rc != 0) ? rc : display_blanking_off(oled_disp);
 		}
 	}
+	LOG_INF("Display output %u%% -> %u%% (%d)", oled_output_shown, pct, rc);
 	oled_output_shown = pct;
 }
 

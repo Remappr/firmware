@@ -31,16 +31,41 @@ config REMAPPR_POWER_OFF_MS
 	help
 	  Build default; a config's TBL_POWER overrides it.
 
+# The chip's wake backend (remappr/wake_backend.h): one per chip family,
+# chosen from devicetree. A chip with none never powers off.
+config REMAPPR_WAKE_BACKEND_ANY_PIN
+	def_bool DT_HAS_NORDIC_NRF_GPIO_ENABLED
+	help
+	  A GPIO level interrupt wakes the chip from system off on any pin and
+	  pin levels survive it (nRF SENSE).
+
+config REMAPPR_WAKE_BACKEND_STM32
+	def_bool DT_HAS_ST_STM32_PWR_ENABLED && !REMAPPR_WAKE_BACKEND_ANY_PIN
+	help
+	  STM32 shutdown wakes on the PWR wake-up lines only; the board turns
+	  them on with &pwr { status = "okay"; }.
+
 config REMAPPR_POWER_OFF
 	bool "Power off (system off) at the off timeout"
 	default y
-	depends on HAS_POWEROFF && DT_HAS_NORDIC_NRF_GPIO_ENABLED
+	depends on HAS_POWEROFF
+	depends on REMAPPR_WAKE_BACKEND_ANY_PIN || REMAPPR_WAKE_BACKEND_STM32
 	select POWEROFF
+	select STM32_WKUP_PINS if REMAPPR_WAKE_BACKEND_STM32
 	help
-	  At the off timeout the SoC enters system off; a button or a part's
-	  wake input (a mouse sensor's MOTION) reboots it. Needs a GPIO whose
-	  level interrupt wakes the SoC from system off (nRF SENSE). Without it,
-	  or with no wake input on the board, the deepest level stays sleep.
+	  At the off timeout the SoC enters system off; an input on a pin that
+	  can wake the chip reboots it (subsys/remappr/power/power_off.c). With
+	  no input that wakes it, the deepest level stays sleep.
+
+config REMAPPR_POWER_OFF_INPUTS_MAX
+	int "Most inputs (buttons, parts) power off considers"
+	default 32
+	depends on REMAPPR_POWER_OFF
+
+config REMAPPR_POWER_OFF_PINS_MAX
+	int "Most wake pins power off considers"
+	default 64
+	depends on REMAPPR_POWER_OFF
 
 config REMAPPR_POWER_OFF_RETRY_MS
 	int "Retry power off this long after an input held it back"

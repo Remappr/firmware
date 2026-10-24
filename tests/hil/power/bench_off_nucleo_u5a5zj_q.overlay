@@ -1,0 +1,28 @@
+/*
+ * Bench: power off on the nucleo rig (STM32U5, dedicated wake-up lines). Use
+ * with bench_off.conf through the rig script:
+ *   KB_EXTRA_CONF=<fw>/tests/hil/power/bench_off.conf \
+ *   KB_EXTRA_DTC=<fw>/tests/hil/power/bench_off_nucleo_u5a5zj_q.overlay \
+ *   OUT=<ws>/build_rig_off tests/hil/rig_nucleo_u5a5zj_q.sh all
+ *
+ * The PWR wake-up lines (the chip's map in stm32u5.dtsi) are CONFIRM PA1
+ * (WKUP3) and PSH PB1 (WKUP4). B1 PC13 (WKUP2) is the board's safe-boot button,
+ * so it never wakes the device (its press would start safe mode). The matrix
+ * column PA2 also feeds
+ * WKUP4, but a matrix cannot wake from shutdown here (its drive lines float),
+ * so PSH takes the line. BACK PC2 and the other columns are on no line: the
+ * rig only powers off because this board allows partial wake.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&pwr {
+	status = "okay";
+};
+
+/ {
+	power_off: power-off {
+		compatible = "remappr,power-off";
+		partial-wake;
+	};
+};
