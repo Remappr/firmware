@@ -497,11 +497,16 @@ static bool paw_has_result(const struct device *dev, uint8_t ch, uint8_t proc)
 	return proc == REMAPPR_SENSOR_PROC_LIFT_CALIBRATION && state_of(dev)->has_cal;
 }
 
-/* Sleep: rest modes on (the chip's own low power), MOTION armed to wake us.
- * Off would be its shutdown, which the system-off phase brings. */
+/* Sleep and off: rest modes on (the chip's own low power), MOTION armed to
+ * wake us; before power off, arm_off_wake leaves MOTION as the wake pin. */
 static int paw_power(const struct device *dev, enum remappr_power_level level)
 {
 	return remappr_paw3395_set_rest_hold(dev, level >= REMAPPR_POWER_SLEEP);
+}
+
+static int paw_arm_off_wake(const struct device *dev)
+{
+	return remappr_paw3395_arm_off_wake(dev);
 }
 
 static const struct remappr_part_api paw_api = {
@@ -515,6 +520,7 @@ static const struct remappr_part_api paw_api = {
 	.result_import = paw_import,
 	.has_result = paw_has_result,
 	.power = paw_power,
+	.arm_off_wake = paw_arm_off_wake,
 };
 
 /* ---- one registry entry per sensor on the board ---------------------------------------- */

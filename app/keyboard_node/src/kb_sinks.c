@@ -64,6 +64,9 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #if defined(CONFIG_POWEROFF)
 #include <zephyr/sys/poweroff.h>
 #endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #if defined(CONFIG_RETENTION_BOOT_MODE)
 #include <zephyr/retention/bootmode.h>
 #endif
@@ -135,6 +138,12 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		break;
 	case REMAPPR_SYS_SOFT_OFF:
 		LOG_INF("System behavior: soft-off");
+#if defined(CONFIG_REMAPPR_POWER)
+		/* With its wake inputs armed, where the device can wake from off. */
+		if (remappr_power_svc_off_now() == 0) {
+			break;
+		}
+#endif
 #if defined(CONFIG_POWEROFF)
 		sys_poweroff(); /* does not return */
 #else
