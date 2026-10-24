@@ -726,6 +726,7 @@ def _decode_node_record(rec: bytes) -> dict:
         "bonded": bool(flags & 0x02),
         "secured": bool(flags & 0x04),  # crypto session up + online (controllable)
         "master": bool(flags & 0x08),  # holds a MAIN election bit (§5 topology master)
+        "charging": bool(flags & 0x10),  # its last battery report said charging
         "hop_count": hop,
         "rssi": rssi,
         "device_id_tail": rec[7:13].hex(),
@@ -736,6 +737,8 @@ def _decode_node_record(rec: bytes) -> dict:
 
 def _print_node(n: dict) -> None:
     batt = "?" if n["battery"] == 0xFF else f"{n['battery']}%"
+    if n["charging"]:
+        batt += "+chg"
     # device_id_tail is all-zero for a legacy bond (pre-device-id node); a real id
     # that stays constant across an unpair -> re-pair confirms pipe reuse worked.
     dev_id = n["device_id_tail"]
