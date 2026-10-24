@@ -796,7 +796,8 @@ namespace_count × {
 u32 hw_caps_bitmask  (enum remappr_capability, include/remappr/capabilities.h:
                       bits 0..16 USB/USB_HID/RADIO_2G4/BLE/BUTTONS/MATRIX/
                       ENCODERS/SLIDERS/TOUCH/POINTER/IMU/RGB/LEDS/DISPLAY/HAPTIC/
-                      BATTERY/FLASH_STORAGE, 17 ANALOG_AXES, 24 HID_GAMEPAD.
+                      BATTERY/FLASH_STORAGE, 17 ANALOG_AXES, 18 POWER_OFF
+                      (powers off and an input wakes it), 24 HID_GAMEPAD.
                       Every image fills it from remappr_caps_runtime(): the
                       board's devicetree plus the build — keyboard, mouse and
                       dongle alike; docs/input-layout-joystick-plan.md §1)

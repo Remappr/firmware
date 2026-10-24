@@ -13,6 +13,7 @@
 #include <zephyr/sys/util.h>
 
 #include <remappr/board_caps.h>
+#include <remappr/power_svc.h>
 
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h>
@@ -69,7 +70,14 @@ static uint32_t caps_from_parts(void)
 }
 #endif
 
+/* The device powers off and an input wakes it (power_off.c decides). */
+static uint32_t caps_from_power(void)
+{
+	return remappr_power_off_capable() ? REMAPPR_CAP_POWER_OFF : 0U;
+}
+
 uint32_t remappr_caps_runtime(void)
 {
-	return remappr_board_caps()->bits | CAPS_FROM_BUILD | caps_from_parts();
+	return remappr_board_caps()->bits | CAPS_FROM_BUILD | caps_from_parts() |
+	       caps_from_power();
 }

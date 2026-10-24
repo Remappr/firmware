@@ -31,6 +31,22 @@ config REMAPPR_POWER_OFF_MS
 	help
 	  Build default; a config's TBL_POWER overrides it.
 
+config REMAPPR_POWER_OFF
+	bool "Power off (system off) at the off timeout"
+	default y
+	depends on HAS_POWEROFF && DT_HAS_NORDIC_NRF_GPIO_ENABLED
+	select POWEROFF
+	help
+	  At the off timeout the SoC enters system off; a button or a part's
+	  wake input (a mouse sensor's MOTION) reboots it. Needs a GPIO whose
+	  level interrupt wakes the SoC from system off (nRF SENSE). Without it,
+	  or with no wake input on the board, the deepest level stays sleep.
+
+config REMAPPR_POWER_OFF_RETRY_MS
+	int "Retry power off this long after an input held it back"
+	default 1000
+	depends on REMAPPR_POWER_OFF
+
 config REMAPPR_POWER_BATTERY_ONLY
 	bool "Treat the device as battery-powered (bench)"
 	help

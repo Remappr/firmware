@@ -53,6 +53,7 @@ enum remappr_capability {
 	REMAPPR_CAP_BATTERY       = 1u << 15, /* battery / fuel gauge           */
 	REMAPPR_CAP_FLASH_STORAGE = 1u << 16, /* non-volatile config storage    */
 	REMAPPR_CAP_ANALOG_AXES   = 1u << 17, /* sticks / triggers / throttle   */
+	REMAPPR_CAP_POWER_OFF     = 1u << 18, /* powers off, an input wakes it  */
 	REMAPPR_CAP_HID_GAMEPAD   = 1u << 24, /* gamepad / joystick HID iface   */
 };
 

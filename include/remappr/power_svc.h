@@ -54,6 +54,27 @@ void remappr_power_svc_set_external(bool present);
 /** The level the device is at now. */
 enum remappr_power_level remappr_power_svc_level(void);
 
+#if defined(CONFIG_REMAPPR_POWER_OFF)
+/** Something can wake the device from power off (a button, a part's wake
+ *  input), so it may enter it. */
+bool remappr_power_off_capable(void);
+
+/** Arm every wake input and enter system off now; does not return on
+ *  success. @return -ENOTSUP (nothing would wake it), -EBUSY (an input is
+ *  active now), or a driver error. */
+int remappr_power_off(void);
+#else
+static inline bool remappr_power_off_capable(void)
+{
+	return false;
+}
+#endif
+
+/** Power off now (a soft-off key) when the device can wake from it, retrying
+ *  while an input is held. @return 0 when it will power off, -ENOTSUP when
+ *  it cannot. */
+int remappr_power_svc_off_now(void);
+
 #ifdef __cplusplus
 }
 #endif

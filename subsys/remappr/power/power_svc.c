@@ -6,6 +6,8 @@
  * every part (their power op) and to the registered listeners (the radio).
  * Waking does not wait for this work item: the radio wakes on the input it has
  * to send, and an input part wakes itself; this only brings the rest back.
+ * OFF is system off (power_off.c), entered only when something can wake the
+ * device from it; otherwise the deepest level is SLEEP.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -33,6 +35,9 @@ static struct k_spinlock lock;
 static atomic_t last_activity_ms;
 static atomic_t applied = REMAPPR_POWER_ACTIVE;
 static struct k_work_delayable tick_work;
+#if defined(CONFIG_REMAPPR_POWER_OFF)
+static struct k_work_delayable off_work;
+#endif
 static bool started;
 
 static const char *const level_names[] = {"active", "idle", "sleep", "off"};
@@ -42,12 +47,31 @@ static uint32_t now_ms(void)
 	return k_uptime_get_32();
 }
 
+#if defined(CONFIG_REMAPPR_POWER_OFF)
+/* Power off now; an input held right now puts it off for a moment (the
+ * input's own activity usually wakes the clock first). */
+static void off_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	if (atomic_get(&applied) != REMAPPR_POWER_OFF) {
+		return;
+	}
+
+	int err = remappr_power_off(); /* returns only when it could not */
+
+	LOG_INF("Power off held back (%d); again in %d ms", err,
+		CONFIG_REMAPPR_POWER_OFF_RETRY_MS);
+	(void)k_work_reschedule(&off_work, K_MSEC(CONFIG_REMAPPR_POWER_OFF_RETRY_MS));
+}
+#endif
+
 static void apply(enum remappr_power_level level)
 {
-	/* System off is the last phase of the sleep design; until it lands the
-	 * deepest level a device reaches is SLEEP. */
+	/* OFF only where something wakes the device from it; else SLEEP. */
 	const enum remappr_power_level eff =
-		(level == REMAPPR_POWER_OFF) ? REMAPPR_POWER_SLEEP : level;
+		(level == REMAPPR_POWER_OFF && !remappr_power_off_capable()) ? REMAPPR_POWER_SLEEP
+									      : level;
 
 	if ((enum remappr_power_level)atomic_get(&applied) == eff) {
 		return;
@@ -60,6 +84,11 @@ static void apply(enum remappr_power_level level)
 	STRUCT_SECTION_FOREACH(remappr_power_listener, l) {
 		l->changed(eff);
 	}
+#if defined(CONFIG_REMAPPR_POWER_OFF)
+	if (eff == REMAPPR_POWER_OFF) {
+		(void)k_work_reschedule(&off_work, K_NO_WAIT);
+	}
+#endif
 }
 
 static void tick_handler(struct k_work *work)
@@ -156,6 +185,15 @@ void remappr_power_svc_config_apply(const uint8_t *blob, size_t len)
 	remappr_power_svc_apply(&s);
 }
 
+int remappr_power_svc_off_now(void)
+{
+	if (!remappr_power_off_capable() || !started) {
+		return -ENOTSUP;
+	}
+	apply(REMAPPR_POWER_OFF);
+	return 0;
+}
+
 enum remappr_power_level remappr_power_svc_level(void)
 {
 	return (enum remappr_power_level)atomic_get(&applied);
@@ -179,6 +217,9 @@ int remappr_power_svc_start(void)
 		(void)remappr_power_set_external(&clock, true, now);
 	}
 	k_work_init_delayable(&tick_work, tick_handler);
+#if defined(CONFIG_REMAPPR_POWER_OFF)
+	k_work_init_delayable(&off_work, off_handler);
+#endif
 	started = true;
 	(void)k_work_reschedule(&tick_work, K_NO_WAIT);
 	return 0;

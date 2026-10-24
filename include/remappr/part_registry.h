@@ -91,6 +91,11 @@ struct remappr_part_api {
 	 *  An input that declares REMAPPR_PART_IO_F_WAKE must still wake the
 	 *  device at SLEEP. NULL = the part ignores power levels. */
 	int (*power)(const struct device *dev, enum remappr_power_level level);
+	/** The device is about to power off (system off: RAM is lost, a wake is a
+	 *  reboot). Arm the part's inputs so one of them wakes the SoC from
+	 *  there. @return 0, or -EBUSY when an input is active right now (the
+	 *  device stays on). NULL = the part cannot wake the device from off. */
+	int (*arm_off_wake)(const struct device *dev);
 };
 
 /** One registered sensor. Constant: lives in flash. */
@@ -141,6 +146,15 @@ struct remappr_part {
  *  left as they are). @return 0, or the first error a part gave (the rest are
  *  still told). */
 int remappr_part_power(enum remappr_power_level level);
+
+/** How many parts can wake the device from power off (an arm_off_wake op),
+ *  or -1 when a part has a wake input (REMAPPR_PART_IO_F_WAKE) that cannot:
+ *  powering off would leave that input dead, so the device must not. */
+int remappr_part_off_wake_count(void);
+
+/** Arm every part that can wake the device from power off. @return 0, or
+ *  the first error (-EBUSY: an input is active now; do not power off). */
+int remappr_part_arm_off_wake(void);
 
 /** Start the subsystem: restore stored procedure results and settle every
  *  sensor that is ready (the rest settle as they come up). Idempotent. */
