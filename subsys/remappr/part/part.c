@@ -392,46 +392,14 @@ int remappr_part_power(enum remappr_power_level level)
 	return first;
 }
 
-static bool has_wake_input(const struct remappr_part_desc *d)
+bool remappr_part_has_wake_input(const struct remappr_part *p)
 {
-	for (uint8_t i = 0; i < d->io_count; i++) {
-		if ((d->io[i].flags & REMAPPR_PART_IO_F_WAKE) != 0U) {
+	for (uint8_t i = 0; i < p->desc->io_count; i++) {
+		if ((p->desc->io[i].flags & REMAPPR_PART_IO_F_WAKE) != 0U) {
 			return true;
 		}
 	}
 	return false;
-}
-
-int remappr_part_off_wake_count(void)
-{
-	int n = 0;
-
-	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		const struct remappr_part *p = remappr_part_at(i);
-
-		if (p->api->arm_off_wake != NULL) {
-			n++;
-			continue;
-		}
-		if (has_wake_input(p->desc)) {
-			return -1;
-		}
-	}
-	return n;
-}
-
-int remappr_part_arm_off_wake(void)
-{
-	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		const struct remappr_part *p = remappr_part_at(i);
-		int err = (p->api->arm_off_wake != NULL) ? p->api->arm_off_wake(p->dev) : 0;
-
-		if (err != 0) {
-			LOG_INF("%s: cannot arm the power-off wake (%d)", p->desc->name, err);
-			return err;
-		}
-	}
-	return 0;
 }
 
 int remappr_part_set(uint8_t index, uint8_t id, int32_t value, int32_t *applied)

@@ -131,10 +131,16 @@ int remappr_paw3395_sample(const struct device *dev,
  */
 int remappr_paw3395_observe(const struct device *dev, uint8_t *val);
 
-/** The device powers off next: read what is pending, then leave MOTION armed
- *  as a level interrupt (the SoC's wake from off) in the rest modes in force.
- *  @return 0, -EBUSY when the mouse is moving now, -EAGAIN when not running. */
-int remappr_paw3395_arm_off_wake(const struct device *dev);
+/** The device powers off next: read what is pending so MOTION lets go and
+ *  stop reading; the rest modes stay. @return 0, -EBUSY when the mouse is
+ *  moving now, -EAGAIN when not running. */
+int remappr_paw3395_prepare_off(const struct device *dev);
+
+/** The power off after prepare_off did not happen: read motion again. */
+void remappr_paw3395_cancel_off(const struct device *dev);
+
+/** The MOTION line (active = motion), the sensor's wake from power off. */
+const struct gpio_dt_spec *remappr_paw3395_motion_pin(const struct device *dev);
 
 /** §7.2: enter shutdown (about 4 uA). Motion stops; only wake may follow. */
 int remappr_paw3395_shutdown(const struct device *dev);

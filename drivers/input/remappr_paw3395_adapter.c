@@ -498,15 +498,28 @@ static bool paw_has_result(const struct device *dev, uint8_t ch, uint8_t proc)
 }
 
 /* Sleep and off: rest modes on (the chip's own low power), MOTION armed to
- * wake us; before power off, arm_off_wake leaves MOTION as the wake pin. */
+ * wake us; for power off, MOTION is the wake pin (paw_off_wake). */
 static int paw_power(const struct device *dev, enum remappr_power_level level)
 {
 	return remappr_paw3395_set_rest_hold(dev, level >= REMAPPR_POWER_SLEEP);
 }
 
-static int paw_arm_off_wake(const struct device *dev)
+/* Power off: MOTION wakes the device, armed by the chip's wake backend. */
+static int paw_off_wake(const struct device *dev, struct remappr_part_off_wake *w)
 {
-	return remappr_paw3395_arm_off_wake(dev);
+	*w = (struct remappr_part_off_wake){.wake = remappr_paw3395_motion_pin(dev),
+					     .wake_count = 1U};
+	return 0;
+}
+
+static int paw_prepare_off(const struct device *dev)
+{
+	return remappr_paw3395_prepare_off(dev);
+}
+
+static void paw_cancel_off(const struct device *dev)
+{
+	remappr_paw3395_cancel_off(dev);
 }
 
 static const struct remappr_part_api paw_api = {
@@ -520,7 +533,9 @@ static const struct remappr_part_api paw_api = {
 	.result_import = paw_import,
 	.has_result = paw_has_result,
 	.power = paw_power,
-	.arm_off_wake = paw_arm_off_wake,
+	.off_wake = paw_off_wake,
+	.prepare_off = paw_prepare_off,
+	.cancel_off = paw_cancel_off,
 };
 
 /* ---- one registry entry per sensor on the board ---------------------------------------- */

@@ -138,11 +138,40 @@ static int rkm_power(const struct device *dev, enum remappr_power_level level)
 	return remappr_kbd_matrix_set_sleep(dev, level >= REMAPPR_POWER_SLEEP);
 }
 
+/* Power off: the sense lines wake the device, the drive lines are held
+ * active so a key pulls its sense line (the chip's wake backend decides
+ * whether it can: some chips cannot hold outputs through off). */
+static int rkm_off_wake(const struct device *dev, struct remappr_part_off_wake *w)
+{
+	struct remappr_kbd_matrix_off_pins p;
+	int err = remappr_kbd_matrix_off_pins(dev, &p);
+
+	if (err != 0) {
+		return err;
+	}
+	*w = (struct remappr_part_off_wake){.wake = p.sense, .wake_count = p.num_sense,
+					     .hold = p.drive, .hold_count = p.num_drive};
+	return 0;
+}
+
+static int rkm_prepare_off(const struct device *dev)
+{
+	return remappr_kbd_matrix_prepare_off(dev);
+}
+
+static void rkm_cancel_off(const struct device *dev)
+{
+	remappr_kbd_matrix_cancel_off(dev);
+}
+
 static const struct remappr_part_api rkm_api = {
 	.ready = rkm_ready,
 	.get = rkm_get,
 	.set = rkm_set,
 	.power = rkm_power,
+	.off_wake = rkm_off_wake,
+	.prepare_off = rkm_prepare_off,
+	.cancel_off = rkm_cancel_off,
 };
 
 /* ---- one registry entry per matrix on the board ---------------------------------------- */

@@ -988,7 +988,7 @@ int remappr_paw3395_observe(const struct device *dev, uint8_t *val)
 	return remappr_paw3395_observation_ok(obs) ? 0 : -EIO;
 }
 
-int remappr_paw3395_arm_off_wake(const struct device *dev)
+int remappr_paw3395_prepare_off(const struct device *dev)
 {
 	const struct paw_config *cfg = dev->config;
 	struct paw_data *data = dev->data;
@@ -1008,12 +1008,26 @@ int remappr_paw3395_arm_off_wake(const struct device *dev)
 		paw_rearm(dev);
 		return paw_unlock(dev, err);
 	}
-	/* A level interrupt: on nRF it is the pin's SENSE, which wakes from off.
-	 * The caller powers off right after; motion in that gap of microseconds
-	 * would disarm it again (the device's other wake inputs still wake). */
-	paw_arm(dev);
-	LOG_INF("%s: motion armed to wake from power off", dev->name);
+	/* Stays in the rest modes in force; the power service arms MOTION with
+	 * the chip's wake backend right before the off. */
+	paw_disarm(dev);
 	return paw_unlock(dev, 0);
+}
+
+void remappr_paw3395_cancel_off(const struct device *dev)
+{
+	if (paw_lock_running(dev) != 0) {
+		return;
+	}
+	paw_rearm(dev);
+	(void)paw_unlock(dev, 0);
+}
+
+const struct gpio_dt_spec *remappr_paw3395_motion_pin(const struct device *dev)
+{
+	const struct paw_config *cfg = dev->config;
+
+	return &cfg->motion;
 }
 
 int remappr_paw3395_shutdown(const struct device *dev)

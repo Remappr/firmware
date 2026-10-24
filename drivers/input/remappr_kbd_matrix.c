@@ -290,6 +290,42 @@ int remappr_kbd_matrix_set_sleep(const struct device *dev, bool sleep)
 	return 0;
 }
 
+int remappr_kbd_matrix_off_pins(const struct device *dev, struct remappr_kbd_matrix_off_pins *out)
+{
+	const struct rkm_config *cfg = dev->config;
+
+	*out = (struct remappr_kbd_matrix_off_pins){
+		.sense = rkm_sense(cfg),
+		.num_sense = rkm_num_sense(cfg),
+		.drive = rkm_drive(cfg),
+		.num_drive = rkm_num_drive(cfg),
+	};
+	return 0;
+}
+
+int remappr_kbd_matrix_prepare_off(const struct device *dev)
+{
+	struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	(void)k_work_cancel_delayable(&data->work);
+	if (rkm_busy(dev)) {
+		k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms));
+		return -EBUSY;
+	}
+	return 0;
+}
+
+void remappr_kbd_matrix_cancel_off(const struct device *dev)
+{
+	struct rkm_data *data = dev->data;
+
+	k_work_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
+							   : data->poll_period_ms));
+}
+
 static int rkm_init(const struct device *dev)
 {
 	const struct rkm_config *cfg = dev->config;

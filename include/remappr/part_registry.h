@@ -34,6 +34,7 @@
 #include <stdint.h>
 
 #include <zephyr/device.h>
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/iterable_sections.h>
 
 #include <remappr/part.h>
@@ -42,6 +43,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+struct remappr_part_off_wake;
 
 struct remappr_control;
 
@@ -91,11 +94,26 @@ struct remappr_part_api {
 	 *  An input that declares REMAPPR_PART_IO_F_WAKE must still wake the
 	 *  device at SLEEP. NULL = the part ignores power levels. */
 	int (*power)(const struct device *dev, enum remappr_power_level level);
-	/** The device is about to power off (system off: RAM is lost, a wake is a
-	 *  reboot). Arm the part's inputs so one of them wakes the SoC from
-	 *  there. @return 0, or -EBUSY when an input is active right now (the
-	 *  device stays on). NULL = the part cannot wake the device from off. */
-	int (*arm_off_wake)(const struct device *dev);
+	/** Power off (system off: RAM is lost, a wake is a reboot): the pins
+	 *  that wake the device from there (sense lines, an IRQ) and the outputs
+	 *  held active through it (a matrix's drive lines). No side effects; the
+	 *  power service asks the chip's wake backend about each pin. NULL = the
+	 *  part cannot say, so a part with a wake input cannot wake from off. */
+	int (*off_wake)(const struct device *dev, struct remappr_part_off_wake *w);
+	/** Power off is next: stop, and refuse with -EBUSY while an input is
+	 *  active (pressed, moving). The service then holds and arms the pins. */
+	int (*prepare_off)(const struct device *dev);
+	/** The power off after a successful prepare_off did not happen (another
+	 *  input was active): carry on as before. */
+	void (*cancel_off)(const struct device *dev);
+};
+
+/** A part's pins for power off (remappr_part_api.off_wake). */
+struct remappr_part_off_wake {
+	const struct gpio_dt_spec *wake; /* active = wake */
+	uint8_t wake_count;
+	const struct gpio_dt_spec *hold; /* held at their active level */
+	uint8_t hold_count;
 };
 
 /** One registered sensor. Constant: lives in flash. */
@@ -147,14 +165,8 @@ struct remappr_part {
  *  still told). */
 int remappr_part_power(enum remappr_power_level level);
 
-/** How many parts can wake the device from power off (an arm_off_wake op),
- *  or -1 when a part has a wake input (REMAPPR_PART_IO_F_WAKE) that cannot:
- *  powering off would leave that input dead, so the device must not. */
-int remappr_part_off_wake_count(void);
-
-/** Arm every part that can wake the device from power off. @return 0, or
- *  the first error (-EBUSY: an input is active now; do not power off). */
-int remappr_part_arm_off_wake(void);
+/** The part declares an input that wakes the device (REMAPPR_PART_IO_F_WAKE). */
+bool remappr_part_has_wake_input(const struct remappr_part *p);
 
 /** Start the subsystem: restore stored procedure results and settle every
  *  sensor that is ready (the rest settle as they come up). Idempotent. */

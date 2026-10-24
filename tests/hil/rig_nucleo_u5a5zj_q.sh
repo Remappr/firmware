@@ -11,7 +11,9 @@
 #
 # Run from the west workspace with its Python venv active and ZEPHYR_BASE set.
 # Environment: OUT (build root, default <workspace>/build_rig), COPROC_SN (the
-# coprocessor DK's J-Link serial, default 1050222954).
+# coprocessor DK's J-Link serial, default 1050222954), KB_EXTRA_CONF and
+# KB_EXTRA_DTC (more ;-separated .conf / overlay files for the keyboard image,
+# e.g. tests/hil/power/bench_off*).
 #
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
@@ -31,8 +33,8 @@ build_keyboard() {
 	west build -p auto -b nucleo_u5a5zj_q --sysbuild -d "$OUT/keyboard" "$FW/app/keyboard_node" \
 		-S remappr-node-bus-main -S remappr-radio-spi -S remappr-onboard-btn -- \
 		-Dkeyboard_node_SHIELD=remappr_bench14 \
-		"-Dkeyboard_node_EXTRA_CONF_FILE=$KB_HIL/tier1.conf;$KB_HIL/oled_enc.conf;$KB_HIL/autocorrect.conf" \
-		"-Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE=$KB_HIL/tier1_adc_fader_nucleo_u5a5zj_q.overlay;$KB_HIL/oled_enc_nucleo_u5a5zj_q.overlay"
+		"-Dkeyboard_node_EXTRA_CONF_FILE=$KB_HIL/tier1.conf;$KB_HIL/oled_enc.conf;$KB_HIL/autocorrect.conf${KB_EXTRA_CONF:+;$KB_EXTRA_CONF}" \
+		"-Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE=$KB_HIL/tier1_adc_fader_nucleo_u5a5zj_q.overlay;$KB_HIL/oled_enc_nucleo_u5a5zj_q.overlay${KB_EXTRA_DTC:+;$KB_EXTRA_DTC}"
 }
 
 build_coproc() {
