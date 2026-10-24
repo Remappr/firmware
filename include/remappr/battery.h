@@ -114,8 +114,8 @@ bool remappr_battery_watch_update(struct remappr_battery_watch *w,
 
 /**
  * Sample the devicetree-selected battery source (fuel gauge or ADC divider)
- * into @p out. With no source configured (CONFIG_REMAPPR_BATTERY_SOURCE_NONE)
- * @p out is set to unknown and -ENOTSUP is returned. The state-of-charge is
+ * into @p out. With no source (no remappr,battery node, or one with neither
+ * io-channels nor fuel-gauge) @p out is set to unknown and -ENOTSUP is returned. The state-of-charge is
  * filled from remappr_battery_soc_from_mv() when the backend yields only a
  * voltage.
  *

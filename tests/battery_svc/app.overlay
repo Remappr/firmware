@@ -1,6 +1,6 @@
 /*
  * Battery service fixture: the cell on an emulated ADC channel behind a 2:1
- * divider (the remappr,battery-adc chosen node), and a charger status pin.
+ * divider (the remappr,battery node's io-channels), and a charger status pin.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -9,10 +9,6 @@
 #include <zephyr/dt-bindings/gpio/gpio.h>
 
 / {
-	chosen {
-		remappr,battery-adc = &vbatt;
-	};
-
 	adc_emul: adc {
 		compatible = "zephyr,adc-emul";
 		nchannels = <1>;
@@ -31,15 +27,11 @@
 		};
 	};
 
-	vbatt: vbatt {
-		compatible = "voltage-divider";
+	battery {
+		compatible = "remappr,battery";
 		io-channels = <&adc_emul 0>;
 		output-ohms = <100000>;
 		full-ohms = <200000>;
-	};
-
-	battery {
-		compatible = "remappr,battery";
 		charging-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>;
 	};
 };
