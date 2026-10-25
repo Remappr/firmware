@@ -25,6 +25,7 @@
  */
 
 #include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/remappr/input_layout.h>
 
 /* PB0 is the board's ADC4 input; the rig reads no ADC4 pin, so leave the pin
  * to the encoder (the ADC keeps its internal channels). */
@@ -88,17 +89,46 @@
 		};
 	};
 
-	/* One engine position per module button, after the keymap's positions. */
-	module_psh_key {
+	/* One engine position per module button, after the keymap's positions,
+	 * drawn as a column right of the 4u bench14 matrix (1/100 key-unit):
+	 * screen on top, the knob (its push = PSH) under it, BACK and CONFIRM at
+	 * the bottom. */
+	module_psh_key: module_psh_key {
 		compatible = "remappr,extra-input";
 		input-code = <INPUT_KEY_F13>;
+		rect = <478 115 100 100>;
 	};
 	module_bak_key {
 		compatible = "remappr,extra-input";
 		input-code = <INPUT_KEY_ESC>;
+		rect = <450 250 75 75>;
 	};
 	module_con_key {
 		compatible = "remappr,extra-input";
 		input-code = <INPUT_KEY_ENTER>;
+		rect = <530 250 75 75>;
+	};
+
+	/* What the keymap's keys do not cover. The screen's rect is its visible
+	 * area: a 1.3" diagonal at the panel's 128:64 pixel ratio is
+	 * 1.3 * 2/sqrt(5) = 1.163" x 0.581" = 29.5 x 14.8 mm, and
+	 * 1u = 19.05 mm, so 1.55u x 0.78u. */
+	input_layout {
+		compatible = "remappr,input-layout";
+
+		module_screen {
+			class = <INPUT_CLASS_DISPLAY>;
+			shape = <INPUT_SHAPE_SCREEN>;
+			rect = <450 0 155 78>;
+			label = "Screen";
+		};
+
+		module_knob {
+			class = <INPUT_CLASS_ENCODER>;
+			shape = <INPUT_SHAPE_KNOB>;
+			rect = <478 115 100 100>;
+			press = <&module_psh_key>;
+			label = "Knob";
+		};
 	};
 };
