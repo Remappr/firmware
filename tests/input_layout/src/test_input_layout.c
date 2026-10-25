@@ -136,6 +136,39 @@ ZTEST(input_layout, test_table_keys_come_first)
 	zassert_equal(e.input_id, 0x0003, "declared key follows the keymap's");
 }
 
+/* Key 2 reports code 0x42; nothing else does. */
+static int code_pos(void *user, uint16_t code)
+{
+	ARG_UNUSED(user);
+	return (code == 0x42U) ? 2 : -1;
+}
+
+ZTEST(input_layout, test_table_press_takes_the_key_position)
+{
+	static uint16_t nkeys = 3;
+	static const struct remappr_input_def defs[] = {
+		{ .cls = REMAPPR_INPUT_CLASS_ENCODER, .position = 7,
+		  .press_code = 0x42 },
+		{ .cls = REMAPPR_INPUT_CLASS_ENCODER,
+		  .position = REMAPPR_INPUT_POSITION_NONE, .press_code = 0x99 },
+	};
+	const struct remappr_input_table t = {
+		.key_count = 3,
+		.key_geom = grid_geom,
+		.key_user = &nkeys,
+		.code_position = code_pos,
+		.defs = defs,
+		.def_count = ARRAY_SIZE(defs),
+	};
+	struct remappr_input_entry e;
+
+	zassert_ok(remappr_input_table_ops.get((void *)&t, 3, &e));
+	zassert_equal(e.position, 2, "press overrides position");
+	zassert_ok(remappr_input_table_ops.get((void *)&t, 4, &e));
+	zassert_equal(e.position, REMAPPR_INPUT_POSITION_NONE,
+		      "an unknown code keeps the declared position");
+}
+
 ZTEST(input_layout, test_table_without_key_geom_refuses_keys)
 {
 	const struct remappr_input_table t = { .key_count = 2 };

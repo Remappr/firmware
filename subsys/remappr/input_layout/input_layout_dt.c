@@ -15,8 +15,8 @@
 #include <remappr/input_layout_dt.h>
 
 /* The devicetree constants are the wire enums. */
-BUILD_ASSERT(INPUT_CLASS_SLIDER == REMAPPR_INPUT_CLASS_SLIDER &&
-	     INPUT_SHAPE_MOUSE_RIGHT == REMAPPR_INPUT_SHAPE_MOUSE_RIGHT &&
+BUILD_ASSERT(INPUT_CLASS_DISPLAY == REMAPPR_INPUT_CLASS_DISPLAY &&
+	     INPUT_SHAPE_SCREEN == REMAPPR_INPUT_SHAPE_SCREEN &&
 	     INPUT_FORM_FLIGHTSTICK == REMAPPR_INPUT_FORM_FLIGHTSTICK &&
 	     INPUT_POSITION_NONE == REMAPPR_INPUT_POSITION_NONE,
 	     "dt-bindings/remappr/input_layout.h drifted from the wire enums");
@@ -35,6 +35,14 @@ BUILD_ASSERT(INPUT_CLASS_SLIDER == REMAPPR_INPUT_CLASS_SLIDER &&
 	COND_CODE_1(DT_NODE_HAS_PROP(n, pivot), (DT_PROP_BY_IDX(n, pivot, i)), \
 		    (IL_RECT(n, o) + IL_RECT(n, s) / 2))
 
+/* Input code of the key node `press` points at: a remappr,extra-input's
+ * input-code, or an input driver child's zephyr,code; 0 without `press`. */
+#define IL_PRESS_CODE(n)                                                       \
+	COND_CODE_1(DT_NODE_HAS_PROP(n, press),                                \
+		    (DT_PROP_OR(DT_PHANDLE(n, press), input_code,              \
+				DT_PROP_OR(DT_PHANDLE(n, press), zephyr_code, 0))), \
+		    (0))
+
 #define IL_DEF(n)                                                              \
 	{                                                                      \
 		.cls = (uint8_t)DT_PROP(n, class),                             \
@@ -47,6 +55,7 @@ BUILD_ASSERT(INPUT_CLASS_SLIDER == REMAPPR_INPUT_CLASS_SLIDER &&
 		.rot = (int16_t)(uint16_t)DT_PROP(n, rot),                     \
 		.rotx = (uint16_t)IL_PIVOT(n, 0, 0, 2),                        \
 		.roty = (uint16_t)IL_PIVOT(n, 1, 1, 3),                        \
+		.press_code = (uint16_t)IL_PRESS_CODE(n),                      \
 	},
 
 #define IL_RECT_LEN_OK(n) && (DT_PROP_LEN(n, rect) == 4)

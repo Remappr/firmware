@@ -5,6 +5,11 @@
 #include <dt-bindings/remappr/input_layout.h>
 
 / {
+	push_key: push_key {
+		compatible = "remappr,extra-input";
+		input-code = <0x42>;
+	};
+
 	input_layout {
 		compatible = "remappr,input-layout";
 		form = <INPUT_FORM_MOUSE>;
@@ -29,6 +34,19 @@
 		wheel {
 			class = <INPUT_CLASS_WHEEL>;
 			rect = <165 60 70 110>;
+		};
+
+		knob {
+			class = <INPUT_CLASS_ENCODER>;
+			shape = <INPUT_SHAPE_KNOB>;
+			rect = <400 0 100 100>;
+			press = <&push_key>;
+		};
+
+		screen {
+			class = <INPUT_CLASS_DISPLAY>;
+			shape = <INPUT_SHAPE_SCREEN>;
+			rect = <0 400 155 77>;
 		};
 
 		spare {

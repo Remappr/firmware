@@ -32,6 +32,7 @@
 #define INPUT_CLASS_HAT     7
 #define INPUT_CLASS_AXIS    8
 #define INPUT_CLASS_SLIDER  9
+#define INPUT_CLASS_DISPLAY 10
 
 #define INPUT_SHAPE_AUTO         0
 #define INPUT_SHAPE_KEY          1
@@ -48,6 +49,7 @@
 #define INPUT_SHAPE_SENSOR       12
 #define INPUT_SHAPE_MOUSE_LEFT   13
 #define INPUT_SHAPE_MOUSE_RIGHT  14
+#define INPUT_SHAPE_SCREEN       15
 
 #define INPUT_FORM_PERSONALITY 0
 #define INPUT_FORM_KEYBOARD    1
