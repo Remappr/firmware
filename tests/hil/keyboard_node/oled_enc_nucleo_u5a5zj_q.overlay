@@ -110,16 +110,15 @@
 	};
 
 	/* What the keymap's keys do not cover. The screen's rect is its visible
-	 * area: a 1.3" diagonal at the panel's 128:64 pixel ratio is
-	 * 1.3 * 2/sqrt(5) = 1.163" x 0.581" = 29.5 x 14.8 mm, and
-	 * 1u = 19.05 mm, so 1.55u x 0.78u. */
+	 * area: 29.42 x 14.7 mm for a 1.3" 128x64 SH1106 panel (Pololu 3760
+	 * spec), at 1u = 19.05 mm = 1.54u x 0.77u. */
 	input_layout {
 		compatible = "remappr,input-layout";
 
 		module_screen {
 			class = <INPUT_CLASS_DISPLAY>;
 			shape = <INPUT_SHAPE_SCREEN>;
-			rect = <450 0 155 78>;
+			rect = <450 0 154 77>;
 			label = "Screen";
 		};
 
