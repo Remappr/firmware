@@ -17,7 +17,7 @@ ZTEST(input_layout_dt, test_node_becomes_the_table)
 	zassert_true(remappr_input_layout_dt(&t), "node declared");
 	zassert_equal(t.form, REMAPPR_INPUT_FORM_MOUSE);
 	zassert_equal(t.key_count, 0, "keymap part untouched");
-	zassert_equal(t.def_count, 3, "disabled child dropped");
+	zassert_equal(t.def_count, 5, "disabled child dropped");
 }
 
 ZTEST(input_layout_dt, test_child_fields_and_defaults)
@@ -49,6 +49,18 @@ ZTEST(input_layout_dt, test_child_fields_and_defaults)
 	zassert_equal(wheel->shape, REMAPPR_INPUT_SHAPE_AUTO, "shape defaults to 0");
 	zassert_equal(wheel->position, REMAPPR_INPUT_POSITION_NONE,
 		      "position defaults to none");
+	zassert_equal(wheel->press_code, 0, "no press");
+
+	const struct remappr_input_def *knob = &t.defs[3];
+
+	zassert_equal(knob->cls, REMAPPR_INPUT_CLASS_ENCODER);
+	zassert_equal(knob->press_code, 0x42, "press = the key node's input-code");
+
+	const struct remappr_input_def *screen = &t.defs[4];
+
+	zassert_equal(screen->cls, REMAPPR_INPUT_CLASS_DISPLAY);
+	zassert_equal(screen->shape, REMAPPR_INPUT_SHAPE_SCREEN);
+	zassert_equal(screen->w, 155);
 }
 
 ZTEST(input_layout_dt, test_table_pages_through_the_lib)

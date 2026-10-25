@@ -28,6 +28,10 @@ description: |
           };
       };
 
+  A screen is declared here too (class INPUT_CLASS_DISPLAY, shape
+  INPUT_SHAPE_SCREEN), so the app draws it where it sits; its rect is the
+  visible area.
+
   Geometry is in 1/100 key-unit (100 = 1.0u), top-left corner; fractional
   sizes are fine. A keyboard needs no node: its keys come from the
   remappr,keymap placement. Its children, if any (an encoder, a knob), follow
@@ -77,6 +81,14 @@ child-binding:
       description: |
         Binding position of the input (a mouse button's HID index, a keymap
         position). INPUT_POSITION_NONE (the default) = not bound by position.
+
+    press:
+      type: phandle
+      description: |
+        The key that is this input's push (an encoder's button): a
+        remappr,extra-input node or an input driver child with zephyr,code.
+        The input takes that key's position, so its press is that key's
+        binding. Overrides `position`.
 
     label:
       type: string

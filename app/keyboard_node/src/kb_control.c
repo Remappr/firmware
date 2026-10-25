@@ -440,10 +440,19 @@ static int input_key_geom(void *user, uint16_t pos, struct remappr_input_def *ou
 	return 0;
 }
 
+/* A declared input's `press` (an encoder's push) is the key reporting that
+ * code: its engine position. */
+static int input_code_position(void *user, uint16_t code)
+{
+	ARG_UNUSED(user);
+	return code_to_position(code);
+}
+
 static struct remappr_input_table kb_inputs = {
 	.form = REMAPPR_INPUT_FORM_PERSONALITY,
 	.key_count = (uint16_t)KB_NUM_POSITIONS,
 	.key_geom = input_key_geom,
+	.code_position = input_code_position,
 };
 #endif
 

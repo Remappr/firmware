@@ -165,6 +165,13 @@ static int table_get(void *user, uint16_t idx, struct remappr_input_entry *out)
 	}
 	entry_from_def(&t->defs[d], out);
 	out->input_id = remappr_input_id(t->defs[d].cls, def_ordinal(t, d));
+	if (t->defs[d].press_code != 0U && t->code_position != NULL) {
+		const int pos = t->code_position(t->key_user, t->defs[d].press_code);
+
+		if (pos >= 0) {
+			out->position = (uint16_t)pos; /* its push is that key */
+		}
+	}
 	return 0;
 }
 

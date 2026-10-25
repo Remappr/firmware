@@ -35,7 +35,9 @@ enum remappr_input_class {
 	REMAPPR_INPUT_CLASS_HAT     = 7,
 	REMAPPR_INPUT_CLASS_AXIS    = 8,
 	REMAPPR_INPUT_CLASS_SLIDER  = 9,
-	/* 10..255 reserved (append-only). */
+	/* An output with a place on the device (a screen): drawn, not bound. */
+	REMAPPR_INPUT_CLASS_DISPLAY = 10,
+	/* 11..255 reserved (append-only). */
 };
 
 /** Draw hint for the app (wire enum, append-only); 0 = the class default. The
@@ -56,6 +58,7 @@ enum remappr_input_shape {
 	REMAPPR_INPUT_SHAPE_SENSOR       = 12,
 	REMAPPR_INPUT_SHAPE_MOUSE_LEFT   = 13,
 	REMAPPR_INPUT_SHAPE_MOUSE_RIGHT  = 14,
+	REMAPPR_INPUT_SHAPE_SCREEN       = 15,
 };
 
 /** The device's physical form (wire enum, append-only); 0 = derive it from the
@@ -151,6 +154,9 @@ struct remappr_input_def {
 	int16_t  rot;
 	uint16_t rotx;
 	uint16_t roty;
+	/* Input code of the key whose position this input takes (an encoder's
+	 * push), resolved by the table's code_position; 0 = none. */
+	uint16_t press_code;
 };
 
 /**
@@ -166,6 +172,9 @@ struct remappr_input_table {
 	 * when out of range. Unused when key_count is 0. */
 	int    (*key_geom)(void *user, uint16_t pos, struct remappr_input_def *out);
 	void    *key_user;
+	/* Position of the key that reports input code @p code, or < 0 when no
+	 * key does; resolves a declared input's press_code. NULL = none. */
+	int    (*code_position)(void *user, uint16_t code);
 	const struct remappr_input_def *defs;
 	uint16_t def_count;
 };
