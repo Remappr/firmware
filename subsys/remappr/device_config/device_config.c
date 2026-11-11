@@ -127,6 +127,14 @@ static int err_counters_fill(void *user,
 	out->relay_valid = remappr_radio_relay_stats(out->relay) == 0;
 	return 0;
 }
+
+/* UNPAIR_RADIO (P1 node re-pair), as the keyboard serves it: forget the bonded
+ * dongle and re-arm for a fresh pair. Owner-sealed at the control layer. */
+static int unpair(void *user)
+{
+	ARG_UNUSED(user);
+	return remappr_radio_unpair();
+}
 #endif
 
 /* Store gate: keep only a config that declares this image's personality and
@@ -194,6 +202,7 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	remappr_control_set_err_counters_source(&control, err_counters_fill, NULL);
+	remappr_control_set_unpair(&control, unpair, NULL);
 #endif
 
 	if (rc == REMAPPR_STORE_ERR_NO_ACTIVE) {

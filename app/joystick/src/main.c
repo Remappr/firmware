@@ -152,12 +152,39 @@ static void route_axis(const struct remappr_output_descriptor *d)
 	remappr_joy_axis_hold(&st, d->u.gamepad.index, d->u.gamepad.value, d->pressed);
 }
 
-/* The one system verb a joystick does (remappr_personality_can_system): show
- * the charge on its LEDs / display, on press. No battery service = nothing. */
+/* Forget the bonded dongle and re-arm for a fresh pair (&unpair). */
+static void unpair(void)
+{
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	const int err = remappr_radio_unpair();
+
+	if (err != 0) {
+		LOG_WRN("Unpair not queued (%d)", err);
+		return;
+	}
+	LOG_INF("Unpair: forgetting the dongle, pairing afresh");
+#else
+	LOG_INF("Unpair: no radio link; nothing to forget");
+#endif
+}
+
+/* The system verbs a joystick does (remappr_personality_can_system), on press:
+ * show the charge on its LEDs / display (no battery service = nothing shown),
+ * and forget its dongle to pair afresh. */
 static void route_system(const struct remappr_output_descriptor *d)
 {
-	if (d->pressed && d->u.system.action == REMAPPR_SYS_BATTERY_SHOW) {
+	if (!d->pressed) {
+		return;
+	}
+	switch (d->u.system.action) {
+	case REMAPPR_SYS_BATTERY_SHOW:
 		remappr_battery_svc_show();
+		return;
+	case REMAPPR_SYS_UNPAIR:
+		unpair();
+		return;
+	default:
+		return;
 	}
 }
 

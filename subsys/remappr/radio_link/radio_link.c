@@ -107,6 +107,14 @@ K_MSGQ_DEFINE(evt_q, sizeof(struct evt), 16, 4);
  * behind the radio. Its arrival time is used either way. */
 #define RX_LAG_LOG_US 1000U
 
+/* A requested unpair waits for the control reply that answers it: at least
+ * UNPAIR_MIN_US, at most UNPAIR_MAX_US, looking every UNPAIR_POLL_US. */
+#define UNPAIR_MIN_US  20000U
+#define UNPAIR_MAX_US  500000U
+#define UNPAIR_POLL_US 5000U
+static bool unpair_wanted;
+static uint32_t unpair_asked_us;
+
 /* Inbound control frames (RUCP §6 relay), service thread -> dispatch loop. One
  * decrypted 0xE2 frame per slot; the dispatch loop drains via poll_ctrl(). */
 struct ctrl_frame {
@@ -442,28 +450,13 @@ static void handle_event(const struct evt *e)
 		pair_user_set = true;
 		(void)remappr_link_pair_start(&link, e->u.arm);
 		return;
-	case EVT_UNPAIR: {
-		/* Forget this dongle (P1): drop the bond in RAM, at rest, and the
-		 * cross-thread snapshots, then re-arm for a fresh pair. The core is
-		 * back to UNPAIRED+want_pair and the service loop below resumes
-		 * scanning; the next PAIR_OPEN beacon bonds us to the new dongle. */
-		int err = remappr_link_unpair(&link);
-
-		if (err != REMAPPR_RP_OK) {
-			LOG_WRN("Unpair failed (%d)", err);
-			return;
-		}
-		pair_user_set = true;
-		err = settings_delete(BOND_KEY);
-		if (err) {
-			LOG_WRN("Bond delete failed (%d)", err);
-		}
-		chmem_forget();
-		atomic_set(&self_short_id, 0);
-		atomic_set(&link_ready, 0);
-		LOG_INF("Unpaired — armed for a fresh pair");
+	case EVT_UNPAIR:
+		/* Held until the control reply is out (unpair_service): asked
+		 * over the relay, the reply queues right behind this event and
+		 * needs the session the unpair ends. */
+		unpair_wanted = true;
+		unpair_asked_us = now_us();
 		return;
-	}
 	case EVT_CTRL_TX: {
 		/* Seal + STAGE the dispatch loop's 0xE2 reply (RUCP §6); the service
 		 * call below TXes it in our input-owner slot so the dongle is listening
@@ -576,6 +569,45 @@ static void battery_service(void)
 }
 #endif
 
+/* Forget this dongle (P1): drop the bond in RAM, at rest, and the cross-thread
+ * snapshots, then re-arm for a fresh pair. The core is back to
+ * UNPAIRED+want_pair and the service loop resumes scanning; the next PAIR_OPEN
+ * beacon bonds us to the new dongle. */
+static void unpair_now(void)
+{
+	int err = remappr_link_unpair(&link);
+
+	if (err != REMAPPR_RP_OK) {
+		LOG_WRN("Unpair failed (%d)", err);
+		return;
+	}
+	pair_user_set = true;
+	err = settings_delete(BOND_KEY);
+	if (err) {
+		LOG_WRN("Bond delete failed (%d)", err);
+	}
+	chmem_forget();
+	atomic_set(&self_short_id, 0);
+	atomic_set(&link_ready, 0);
+	LOG_INF("Unpaired — armed for a fresh pair");
+}
+
+/* A requested unpair, once the control reply staged after it has gone out
+ * (ACKed) or UNPAIR_MAX_US have passed; never before UNPAIR_MIN_US, so a reply
+ * still queued behind the request gets staged first. */
+static void unpair_service(uint32_t now)
+{
+	const uint32_t waited = now - unpair_asked_us;
+	const bool reply_out = link.ctrl_pend_len == 0U && link.ctrl_q_count == 0U;
+
+	if (!unpair_wanted || waited < UNPAIR_MIN_US ||
+	    (!reply_out && waited < UNPAIR_MAX_US)) {
+		return;
+	}
+	unpair_wanted = false;
+	unpair_now();
+}
+
 static void link_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -589,6 +621,10 @@ static void link_thread_fn(void *a, void *b, void *c)
 		(void)remappr_link_next_wakeup(&link, now, &at);
 
 		int32_t delta = (int32_t)(at - now);
+
+		if (unpair_wanted && delta > (int32_t)UNPAIR_POLL_US) {
+			delta = (int32_t)UNPAIR_POLL_US; /* look again for the reply */
+		}
 		k_timeout_t timeout = (delta <= 0) ? K_NO_WAIT : K_USEC(delta);
 		struct evt e;
 
@@ -612,6 +648,7 @@ static void link_thread_fn(void *a, void *b, void *c)
 			continue;
 		}
 		execute_actions(acts, &out);
+		unpair_service(now_us());
 	}
 }
 
