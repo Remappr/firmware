@@ -86,6 +86,10 @@ enum evt_type {
 struct evt {
 	uint8_t type;
 	uint8_t len;
+	/* EVT_RX: when the radio handed the frame over. The core anchors the
+	 * dongle's clock on a beacon's arrival, and this thread may reach a
+	 * queued frame milliseconds later (a TX in flight, a flash stall). */
+	uint32_t at_us;
 	union {
 		uint8_t data[REMAPPR_RADIO_PKT_MAX];
 		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
@@ -98,6 +102,10 @@ struct evt {
 };
 
 K_MSGQ_DEFINE(evt_q, sizeof(struct evt), 16, 4);
+
+/* A received frame this late off the queue is logged (debug): the thread fell
+ * behind the radio. Its arrival time is used either way. */
+#define RX_LAG_LOG_US 1000U
 
 /* Inbound control frames (RUCP §6 relay), service thread -> dispatch loop. One
  * decrypted 0xE2 frame per slot; the dispatch loop drains via poll_ctrl(). */
@@ -138,9 +146,11 @@ static bool pair_user_set;
 /* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
 static struct remappr_kbd_state kbd_state;
 
+static uint32_t now_us(void);
+
 static void backend_rx(const uint8_t *data, uint8_t len)
 {
-	struct evt e = { .type = EVT_RX, .len = len };
+	struct evt e = { .type = EVT_RX, .len = len, .at_us = now_us() };
 
 	if (len > sizeof(e.u.data)) {
 		return;
@@ -394,9 +404,13 @@ static void handle_event(const struct evt *e)
 		return;
 	case EVT_WAKE:
 		return; /* wake_for did it */
-	case EVT_RX:
-		acts = remappr_link_rx(&link, e->u.data, e->len, now_us(),
-				       &out);
+	case EVT_RX: {
+		const uint32_t lag_us = now_us() - e->at_us;
+
+		if (lag_us > RX_LAG_LOG_US) {
+			LOG_DBG("Frame %u us late", lag_us);
+		}
+		acts = remappr_link_rx(&link, e->u.data, e->len, e->at_us, &out);
 		if (acts < 0) {
 			LOG_DBG("Frame rejected (%d)", acts);
 			return;
@@ -408,6 +422,7 @@ static void handle_event(const struct evt *e)
 			remappr_crypto_zeroize(out.bond.ltk, sizeof(out.bond.ltk));
 		}
 		return;
+	}
 	case EVT_KBD:
 		(void)remappr_link_input_kbd(&link, e->u.nkro);
 		return;
