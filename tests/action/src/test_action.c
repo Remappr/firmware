@@ -445,25 +445,28 @@ ZTEST(action, test_recovery_emits_keyboard_and_system)
 	zassert_equal(out.u.system.action, REMAPPR_SYS_BOOTLOADER);
 }
 
-/* A mouse / joystick node shows its battery; every other system verb (reset,
- * bootloader, unpair...) is UNSUPPORTED there, so the button keeps its default. */
-ZTEST(action, test_node_system_only_battery_show)
+/* A mouse / joystick node shows its battery and forgets its dongle (unpair:
+ * its only way back once the dongle forgot it); every other system verb
+ * (reset, bootloader...) is UNSUPPORTED there, so the button keeps its default. */
+ZTEST(action, test_node_system_verbs)
 {
 	static const enum remappr_personality nodes[] = {
 		REMAPPR_PERSONALITY_MOUSE_NODE, REMAPPR_PERSONALITY_JOYSTICK_NODE};
+	static const uint16_t admitted[] = {REMAPPR_SYS_BATTERY_SHOW, REMAPPR_SYS_UNPAIR};
 	struct remappr_output_descriptor out;
 
 	for (size_t i = 0; i < ARRAY_SIZE(nodes); i++) {
-		struct remappr_action show =
-			remappr_action_system(REMAPPR_SYS_BATTERY_SHOW);
-		struct remappr_action boot =
-			remappr_action_system(REMAPPR_SYS_BOOTLOADER);
+		for (size_t v = 0; v < ARRAY_SIZE(admitted); v++) {
+			struct remappr_action a = remappr_action_system(admitted[v]);
 
-		zassert_equal(remappr_action_resolve(nodes[i], &show, true, &out),
-			      REMAPPR_ACTION_OK);
-		zassert_equal(out.kind, REMAPPR_ACT_SYSTEM);
-		zassert_equal(out.u.system.action, REMAPPR_SYS_BATTERY_SHOW);
-		zassert_equal(out.targets, REMAPPR_OUT_TGT_LOCAL);
+			zassert_equal(remappr_action_resolve(nodes[i], &a, true, &out),
+				      REMAPPR_ACTION_OK);
+			zassert_equal(out.kind, REMAPPR_ACT_SYSTEM);
+			zassert_equal(out.u.system.action, admitted[v]);
+			zassert_equal(out.targets, REMAPPR_OUT_TGT_LOCAL);
+		}
+
+		struct remappr_action boot = remappr_action_system(REMAPPR_SYS_BOOTLOADER);
 
 		zassert_equal(remappr_action_resolve(nodes[i], &boot, true, &out),
 			      REMAPPR_ACTION_UNSUPPORTED);

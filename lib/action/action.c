@@ -102,7 +102,9 @@ bool remappr_personality_can_system(enum remappr_personality pers,
 		return verb <= REMAPPR_SYS_ACTION_LAST;
 	case REMAPPR_PERSONALITY_MOUSE_NODE:
 	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
-		return verb == REMAPPR_SYS_BATTERY_SHOW;
+		/* Show the charge, and forget the bonded dongle to pair afresh: a
+		 * node whose dongle forgot it has no other way back by itself. */
+		return verb == REMAPPR_SYS_BATTERY_SHOW || verb == REMAPPR_SYS_UNPAIR;
 	default:
 		return false;
 	}
