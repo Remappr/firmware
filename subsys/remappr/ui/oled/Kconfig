@@ -7,57 +7,21 @@ config REMAPPR_OLED
 	depends on REMAPPR_NODE_BUS
 	select REMAPPR_DISPLAY
 	select REMAPPR_MODULE_MGR
-	select REMAPPR_PART_ADAPTERS if REMAPPR_POWER
 	select DISPLAY
-	select CHARACTER_FRAMEBUFFER
+	select REMAPPR_DISPLAY_PART
 	help
-	  Node-bus glue that renders the DISPLAY_DATA codec onto a small OLED via
-	  the Zephyr character framebuffer (CFB, no LVGL). The main floods one
-	  DISPLAY_DATA verb over the §7 downstream CONTROL plane; every addressed
-	  node latches the per-slot text and re-renders.
+	  Node-bus glue that renders the DISPLAY_DATA codec onto the device's
+	  displays (display parts, no LVGL). The main floods one DISPLAY_DATA
+	  verb over the §7 downstream CONTROL plane; every addressed node
+	  latches the per-slot text and draws it on each display.
 
-	  The chosen `zephyr,display` is optional: a node without one (or
-	  native_sim) latches the text but skips the CFB render (state-testable).
+	  A display is optional: a node without one (or native_sim) latches the
+	  text and draws nothing (state-testable).
 
 if REMAPPR_OLED
-
-config REMAPPR_OLED_ROW_PX
-	int "Vertical pitch between display slots (pixels)"
-	default 16
-	range 8 64
-	help
-	  Y offset per logical slot. Match the chosen CFB font height (a 128x64
-	  panel with a 16 px font fits REMAPPR_DISPLAY_SLOTS rows).
-
-config REMAPPR_OLED_WIDTH_PX
-	int "Display width (pixels) for inverted-row fills"
-	default 128
-	range 8 512
-
-config REMAPPR_OLED_CONTRAST
-	int "Contrast when awake (0-255)"
-	default SSD1306_DEFAULT_CONTRAST if SSD1306
-	default 255
-	range 0 255
-	help
-	  The contrast the panel is restored to on wake; a dimmed display in
-	  sleep runs at its "Sleep dim" percent of it. Defaults to the
-	  panel driver's own start-up contrast, so awake looks unchanged.
-
-config REMAPPR_OLED_PART
-	def_bool REMAPPR_PART && REMAPPR_POWER
-	help
-	  The display as a part (DISPLAY class) with the "In sleep" settings
-	  (off / dim / on, dim percent): the device power level blanks or dims
-	  it. Built where the image has the power service.
 
 module = REMAPPR_OLED
 module-str = Remappr OLED
 source "subsys/logging/Kconfig.template.log_config"
 
 endif # REMAPPR_OLED
-
-# CFB (CHARACTER_FRAMEBUFFER) allocates its framebuffer with k_malloc, so the
-# system heap must exist whenever the OLED service is built in.
-config HEAP_MEM_POOL_SIZE
-	default 2048 if REMAPPR_OLED

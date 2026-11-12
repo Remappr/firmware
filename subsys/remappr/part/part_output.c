@@ -20,7 +20,13 @@ void remappr_part_output_apply(struct remappr_part_output_state *st)
 {
 	const struct remappr_power_output *o = remappr_part_output_sleep(st);
 
-	st->apply(remappr_power_output_pct(st->level, o->mode, o->dim_pct));
+	const uint8_t pct = remappr_power_output_pct(st->level, o->mode, o->dim_pct);
+
+	if (st->apply_to != NULL) {
+		st->apply_to(st->user, pct);
+		return;
+	}
+	st->apply(pct);
 }
 
 int remappr_part_output_get(struct remappr_part_output_state *st, uint8_t id, int32_t *value)

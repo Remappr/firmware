@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A display as a Remappr part (display part design §2). One node per panel;
+  the panel itself is any Zephyr display driver node, named by `display`.
+  The part owns the panel's brightness, inversion and rotation (part
+  settings REMAPPR_SENSOR_BRIGHTNESS / INVERT / ROTATION) and draws through
+  its own frame buffer, so a board can have several panels.
+
+  A board without any remappr,display node but with a chosen
+  `zephyr,display` gets one display part over that panel.
+
+  Example (a panel mounted upside down):
+
+    #include <dt-bindings/remappr/sensor.h>
+
+    remappr_oled: remappr_oled {
+        compatible = "remappr,display";
+        display = <&oled>;
+        remappr,setting-defaults = <REMAPPR_SENSOR_ROTATION REMAPPR_SENSOR_ROTATION_180>;
+    };
+
+compatible: "remappr,display"
+
+include: ["remappr,part-settings.yaml"]
+
+properties:
+  display:
+    type: phandle
+    required: true
+    description: The panel (a node of any Zephyr display driver, with width and height).

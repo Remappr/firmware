@@ -120,6 +120,17 @@ registry ids, no version bump):
 | 0x50 | SLEEP_MODE | ENUM: 0 OFF (default), 1 DIM, 2 ON. A part lists only the options its output can do (a GPIO LED: OFF, ON) |
 | 0x51 | SLEEP_DIM_PCT | INT % 1..100, default 20: brightness in sleep when SLEEP_MODE = DIM |
 
+Settings, 0x70-0x7F a display (added 2026-11-12, display part design §2; new registry ids, no version bump):
+| id | name | type |
+|---|---|---|
+| 0x70 | BRIGHTNESS | INT % 1..100, default 100: the panel driver's brightness, else its contrast |
+| 0x71 | INVERT | BOOL (ADVANCED): every pixel flipped |
+| 0x72 | ROTATION | ENUM (ADVANCED): 0 = 0°, 1 = 90°, 2 = 180°, 3 = 270°, clockwise; drawn in software, so every driver |
+
+A Display part (one per `remappr,display` node, else the chosen `zephyr,display`) lists 0x70-0x72 and the
+"In sleep" settings, and one GET_IO entry `{0x84 DISPLAY, ch 0, count 1, a = width px, b = height px}` (the
+panel, before rotation).
+
 Output parts: RGB (class 8 LED_STRIP) and Display (class 11) list both; Status LEDs (class 9 LED, a channel per
 `remappr,status-led` node) list SLEEP_MODE PER_CHANNEL with OFF / ON. Also 0x33 SLEEP_SCAN_MS (MATRIX, INT ms,
 phase 1): scan period while asleep.

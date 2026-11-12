@@ -77,6 +77,11 @@
 #define REMAPPR_SENSOR_BATTERY_REPORT_MS 0x61 /* INT, ms between readings            */
 #define REMAPPR_SENSOR_BATTERY_SHOW      0x62 /* ENUM, REMAPPR_SENSOR_BATTERY_SHOW_* */
 
+/* 0x70-0x7F: a display (display part design §2). */
+#define REMAPPR_SENSOR_BRIGHTNESS 0x70 /* INT, % 1..100                         */
+#define REMAPPR_SENSOR_INVERT     0x71 /* BOOL, every pixel flipped              */
+#define REMAPPR_SENSOR_ROTATION   0x72 /* ENUM, REMAPPR_SENSOR_ROTATION_*        */
+
 /* ---- option codes ------------------------------------------------------------ */
 /* LIFT_CUTOFF: the height in tenths of a millimetre, or the calibrated one. */
 #define REMAPPR_SENSOR_LIFT_CALIBRATED 0
@@ -94,6 +99,12 @@
 #define REMAPPR_SENSOR_CURVE_AGGRESSIVE 1
 #define REMAPPR_SENSOR_CURVE_RELAXED    2
 #define REMAPPR_SENSOR_CURVE_PRECISE    3
+
+/* ROTATION: the content turned clockwise on the panel. */
+#define REMAPPR_SENSOR_ROTATION_0   0
+#define REMAPPR_SENSOR_ROTATION_90  1
+#define REMAPPR_SENSOR_ROTATION_180 2
+#define REMAPPR_SENSOR_ROTATION_270 3
 
 /* SLEEP_MODE: what an output shows while the device sleeps. */
 #define REMAPPR_SENSOR_SLEEP_OFF 0

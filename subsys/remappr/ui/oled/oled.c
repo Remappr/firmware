@@ -1,26 +1,25 @@
 /*
- * Remappr OLED service (§7, M10c) — renders the DISPLAY_DATA codec onto a small
- * OLED via the Zephyr character framebuffer (CFB) over the node-bus downstream
- * CONTROL plane.
+ * Remappr OLED service (§7, M10c) — renders the DISPLAY_DATA codec onto the
+ * device's displays (display parts, <remappr/display_part.h>) over the
+ * node-bus downstream CONTROL plane.
  *
  * A DISPLAY_DATA verb (flooded by the main) is decoded and its text latched into
- * the addressed slot's cache; a work item then re-renders every slot top-to-
- * bottom at a fixed row pitch. The chosen `zephyr,display` is optional: a node
- * without one (or native_sim) latches the text but skips the CFB render.
+ * the addressed slot's cache; a work item then draws every slot top-to-bottom,
+ * a quarter of the panel each, on every display. A node without a display (or
+ * native_sim) latches the text and draws nothing.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
-#include <zephyr/display/cfb.h>
-#include <zephyr/drivers/display.h>
 #include <zephyr/logging/log.h>
 #include <string.h>
 #include <zephyr/sys/printk.h>
-#include <zephyr/sys/atomic.h>
 
 #include <remappr/oled.h>
+#include <remappr/canvas.h>
+#include <remappr/display_part.h>
 #include <remappr/module_mgr.h>
 #include <remappr/display.h>
 #include <remappr/node_bus.h>
@@ -46,20 +45,6 @@ static char     oled_overlay[REMAPPR_DISPLAY_TEXT_MAX + 1];
 static uint32_t oled_overlay_until;
 static bool     oled_overlay_on;
 
-/* Output level the power level allows (remappr_oled_set_output_pct), applied
- * by oled_output_work on the same queue as the render. */
-static atomic_t oled_output_pct = ATOMIC_INIT(100);
-static uint8_t oled_output_shown = 100U;
-static struct k_work oled_output_work;
-
-/* Optional display, NULL when absent / not ready (native_sim, stripped node). */
-#if DT_HAS_CHOSEN(zephyr_display)
-#define OLED_HAVE_DISPLAY 1
-static const struct device *oled_disp = DEVICE_DT_GET(DT_CHOSEN(zephyr_display));
-#else
-#define OLED_HAVE_DISPLAY 0
-static const struct device *oled_disp;
-#endif
 
 /* ---- DISPLAY_DATA control-verb sink (§7) --------------------------------- */
 
@@ -100,6 +85,43 @@ static void oled_on_control(const struct remappr_ctrl_header *h,
 
 /* ---- render -------------------------------------------------------------- */
 
+/* Every slot a quarter of the canvas high; the large font when every
+ * non-empty slot fits it, else the small one. */
+static uint8_t oled_scale(const struct remappr_canvas *cv, const uint8_t *tlen, int pitch)
+{
+	if (pitch < REMAPPR_FONT_CELL_H * 2) {
+		return 1U;
+	}
+	for (int i = 0; i < REMAPPR_DISPLAY_SLOTS; i++) {
+		if (remappr_canvas_text_width(tlen[i], 2U) > cv->w) {
+			return 1U;
+		}
+	}
+	return 2U;
+}
+
+static void oled_draw(struct remappr_canvas *cv,
+		      const char text[][REMAPPR_DISPLAY_TEXT_MAX + 1],
+		      const uint8_t *flags, const uint8_t *tlen)
+{
+	const int pitch = cv->h / REMAPPR_DISPLAY_SLOTS;
+	const uint8_t scale = oled_scale(cv, tlen, pitch);
+	const int pad = (pitch - REMAPPR_FONT_CELL_H * scale) / 2;
+
+	remappr_canvas_clear(cv);
+	for (int i = 0; i < REMAPPR_DISPLAY_SLOTS; i++) {
+		const int y = i * pitch;
+
+		if (tlen[i] == 0) {
+			continue;
+		}
+		remappr_canvas_text(cv, 0, y + MAX(pad, 0), text[i], tlen[i], scale);
+		if (flags[i] & REMAPPR_DISPLAY_FLAG_INVERT) {
+			remappr_canvas_invert(cv, 0, y, cv->w, pitch);
+		}
+	}
+}
+
 static void oled_render_work(struct k_work *w)
 {
 	char text[REMAPPR_DISPLAY_SLOTS][REMAPPR_DISPLAY_TEXT_MAX + 1];
@@ -111,7 +133,7 @@ static void oled_render_work(struct k_work *w)
 
 	ARG_UNUSED(w);
 
-	if (oled_disp == NULL) {
+	if (remappr_display_count() == 0U) {
 		return; /* envelope/state-only node */
 	}
 
@@ -133,20 +155,28 @@ static void oled_render_work(struct k_work *w)
 		k_work_reschedule(&oled_dwork, K_MSEC(overlay_left));
 	}
 
-	cfb_framebuffer_clear(oled_disp, false);
-	for (int i = 0; i < REMAPPR_DISPLAY_SLOTS; i++) {
-		uint16_t y = (uint16_t)(i * CONFIG_REMAPPR_OLED_ROW_PX);
+	for (uint8_t d = 0; d < remappr_display_count(); d++) {
+		struct remappr_canvas *cv = remappr_display_begin(d);
 
-		if (tlen[i] == 0) {
+		if (cv == NULL) {
 			continue;
 		}
-		cfb_print(oled_disp, text[i], 0, y);
-		if (flags[i] & REMAPPR_DISPLAY_FLAG_INVERT) {
-			cfb_invert_area(oled_disp, 0, y, CONFIG_REMAPPR_OLED_WIDTH_PX,
-					CONFIG_REMAPPR_OLED_ROW_PX);
+		oled_draw(cv, text, flags, tlen);
+		const int err = remappr_display_end(d);
+
+		if (err != 0) {
+			LOG_WRN("display %u: write failed (%d)", d, err);
 		}
 	}
-	cfb_framebuffer_finalize(oled_disp);
+}
+
+/* A display's canvas was reset (its rotation changed): draw it again. */
+static void oled_redraw(uint8_t d)
+{
+	ARG_UNUSED(d);
+	if (oled_inited) {
+		k_work_reschedule(&oled_dwork, K_NO_WAIT);
+	}
 }
 
 /* ---- battery overlay ------------------------------------------------------ */
@@ -156,7 +186,7 @@ static void oled_battery_show(const struct remappr_battery_reading *r, bool low,
 {
 	K_SPINLOCK(&oled_lock) {
 		/* "Batt 100% +" / "Batt 15% LOW": 12 characters at most, what the
-		 * default 10 px font fits on a 128 px row. */
+		 * small font fits on a 72 px row. */
 		snprintk(oled_overlay, sizeof(oled_overlay), "Batt %u%%%s", r->soc_percent,
 			 r->charging ? " +" : (low ? " LOW" : ""));
 		oled_overlay_until = k_uptime_get_32() + ms;
@@ -169,40 +199,6 @@ static void oled_battery_show(const struct remappr_battery_reading *r, bool low,
 
 REMAPPR_BATTERY_LISTENER_DEFINE(oled_battery, .show = oled_battery_show);
 #endif
-
-/* ---- output level (sleep) ------------------------------------------------ */
-
-static void oled_output_apply(struct k_work *w)
-{
-	const uint8_t pct = (uint8_t)atomic_get(&oled_output_pct);
-
-	ARG_UNUSED(w);
-
-	if (oled_disp == NULL || pct == oled_output_shown) {
-		return;
-	}
-	int rc;
-
-	if (pct == 0U) {
-		rc = display_blanking_on(oled_disp);
-	} else {
-		rc = display_set_contrast(oled_disp,
-					  (uint8_t)((CONFIG_REMAPPR_OLED_CONTRAST * pct) / 100U));
-		if (oled_output_shown == 0U) {
-			rc = (rc != 0) ? rc : display_blanking_off(oled_disp);
-		}
-	}
-	LOG_INF("Display output %u%% -> %u%% (%d)", oled_output_shown, pct, rc);
-	oled_output_shown = pct;
-}
-
-void remappr_oled_set_output_pct(uint8_t pct)
-{
-	atomic_set(&oled_output_pct, MIN(pct, 100U));
-	if (oled_inited) {
-		(void)k_work_submit(&oled_output_work);
-	}
-}
 
 /* ---- public API ---------------------------------------------------------- */
 
@@ -250,28 +246,12 @@ int remappr_oled_init(void)
 	(void)remappr_node_bus_add_control_handler(REMAPPR_PKT_DISPLAY_DATA,
 						   oled_on_control, NULL);
 
-#if OLED_HAVE_DISPLAY
-	if (!device_is_ready(oled_disp)) {
-		LOG_WRN("chosen zephyr,display not ready — render disabled");
-		oled_disp = NULL;
-	} else if (cfb_framebuffer_init(oled_disp) != 0) {
-		LOG_WRN("CFB init failed — render disabled");
-		oled_disp = NULL;
-	} else {
-		display_blanking_off(oled_disp);
-		cfb_framebuffer_set_font(oled_disp, 0);
-		cfb_framebuffer_clear(oled_disp, true);
-		LOG_INF("OLED %s ready", oled_disp->name);
-	}
-#else
-	LOG_INF("no chosen zephyr,display — state-only (render disabled)");
-#endif
+	remappr_display_set_redraw(oled_redraw);
+	LOG_INF("OLED service: %u display(s)", remappr_display_count());
 
 	k_work_init_delayable(&oled_dwork, oled_render_work);
-	k_work_init(&oled_output_work, oled_output_apply);
 	oled_inited = true;
-	/* A level set before the service came up. */
-	(void)k_work_submit(&oled_output_work);
+	k_work_reschedule(&oled_dwork, K_NO_WAIT);
 	return 0;
 }
 
