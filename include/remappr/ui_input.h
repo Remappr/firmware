@@ -280,6 +280,52 @@ bool remappr_ui_slider_update(struct remappr_ui_slider *sl, uint16_t raw,
 			      int resolution_bits, int deadband,
 			      uint8_t *out_val);
 
+/**
+ * Publish @p val (0..255) through the deadband: the first value after a reset
+ * always goes out, later ones only once they move @p deadband or more from
+ * the last one published. The deadband half of remappr_ui_slider_update.
+ * @return true iff *@p out_val was written.
+ */
+bool remappr_ui_slider_gate(struct remappr_ui_slider *sl, uint8_t val, int deadband,
+			    uint8_t *out_val);
+
+/** A slider's travel: raw counts @ref lo .. @ref hi read as 0..255 (past
+ *  either end clamps), turned around when @ref invert is set. */
+struct remappr_ui_slider_map {
+	uint16_t lo;
+	uint16_t hi;
+	bool invert;
+};
+
+/** Raw count @p raw on travel @p m, as 0..255 (0 when @p m is NULL or its
+ *  ends are not lo < hi). Multiply first, as remappr_ui_slider_update. */
+uint8_t remappr_ui_slider_scale(uint16_t raw, const struct remappr_ui_slider_map *m);
+
+/** The ends a calibration sweep has seen. */
+struct remappr_ui_slider_capture {
+	uint16_t lo;
+	uint16_t hi;
+	bool active;
+	bool seen; /* at least one sample since begin */
+};
+
+/** Start a sweep (forgets what an earlier one saw). */
+void remappr_ui_slider_capture_begin(struct remappr_ui_slider_capture *c);
+
+/** One raw sample while the sweep runs (ignored when it does not). */
+void remappr_ui_slider_capture_feed(struct remappr_ui_slider_capture *c, uint16_t raw);
+
+/** Stop the sweep without a result. */
+void remappr_ui_slider_capture_cancel(struct remappr_ui_slider_capture *c);
+
+/**
+ * End the sweep: its ends become *@p lo / *@p hi when they lie at least
+ * @p min_span counts apart (a sweep that did not travel is refused and keeps
+ * running). @return true when taken.
+ */
+bool remappr_ui_slider_capture_finish(struct remappr_ui_slider_capture *c, uint16_t min_span,
+				      uint16_t *lo, uint16_t *hi);
+
 /* ==========================================================================
  * 3. POINTER — REL/BTN decode helpers (stateless; feed lib/mouse accumulator)
  * ========================================================================== */

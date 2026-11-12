@@ -67,6 +67,7 @@
 #define REMAPPR_SENSOR_AXIS_CURVE      0x42 /* ENUM, REMAPPR_SENSOR_CURVE_*          */
 #define REMAPPR_SENSOR_DEADZONE_INNER  0x43 /* INT, % of a half-range at the centre */
 #define REMAPPR_SENSOR_DEADZONE_OUTER  0x44 /* INT, % at the edge read as full       */
+#define REMAPPR_SENSOR_DEADBAND        0x45 /* INT, smallest change reported (0..255) */
 
 /* 0x50-0x5F: an output (LEDs, a display) while the device sleeps. */
 #define REMAPPR_SENSOR_SLEEP_MODE    0x50 /* ENUM, REMAPPR_SENSOR_SLEEP_*        */

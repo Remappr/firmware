@@ -336,6 +336,72 @@ ZTEST(ui_input, test_slider_null_state_and_null_out)
 	zassert_false(remappr_ui_slider_update(&sl, 101, 8, 4, &out));
 }
 
+ZTEST(ui_input, test_slider_scale_travel_clamp_invert)
+{
+	struct remappr_ui_slider_map m = {.lo = 1000, .hi = 3000};
+
+	zassert_equal(remappr_ui_slider_scale(1000, &m), 0);
+	zassert_equal(remappr_ui_slider_scale(500, &m), 0);    /* below the travel */
+	zassert_equal(remappr_ui_slider_scale(2000, &m), 127); /* 1000 * 255 / 2000 */
+	zassert_equal(remappr_ui_slider_scale(3000, &m), 255);
+	zassert_equal(remappr_ui_slider_scale(4095, &m), 255); /* past the top */
+
+	m.invert = true;
+	zassert_equal(remappr_ui_slider_scale(1000, &m), 255);
+	zassert_equal(remappr_ui_slider_scale(3000, &m), 0);
+
+	/* Ends that are not lo < hi, or no travel at all, read 0. */
+	m = (struct remappr_ui_slider_map){.lo = 3000, .hi = 3000};
+	zassert_equal(remappr_ui_slider_scale(3000, &m), 0);
+	zassert_equal(remappr_ui_slider_scale(3000, NULL), 0);
+}
+
+ZTEST(ui_input, test_slider_gate_matches_update)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0;
+
+	remappr_ui_slider_reset(&sl);
+	zassert_true(remappr_ui_slider_gate(&sl, 100, 4, &out));
+	zassert_equal(out, 100);
+	zassert_false(remappr_ui_slider_gate(&sl, 103, 4, &out)); /* inside the deadband */
+	zassert_true(remappr_ui_slider_gate(&sl, 96, 4, &out));
+	zassert_equal(out, 96);
+	zassert_false(remappr_ui_slider_gate(NULL, 1, 4, &out));
+}
+
+ZTEST(ui_input, test_slider_capture_sweep)
+{
+	struct remappr_ui_slider_capture c;
+	uint16_t lo = 0;
+	uint16_t hi = 0;
+
+	remappr_ui_slider_capture_begin(&c);
+	zassert_false(remappr_ui_slider_capture_finish(&c, 100, &lo, &hi)); /* nothing seen */
+
+	remappr_ui_slider_capture_feed(&c, 2000);
+	remappr_ui_slider_capture_feed(&c, 2050);
+	zassert_false(remappr_ui_slider_capture_finish(&c, 100, &lo, &hi)); /* no travel */
+	zassert_true(c.active, "a refused finish keeps the sweep running");
+
+	remappr_ui_slider_capture_feed(&c, 120);
+	remappr_ui_slider_capture_feed(&c, 3980);
+	zassert_true(remappr_ui_slider_capture_finish(&c, 100, &lo, &hi));
+	zassert_equal(lo, 120);
+	zassert_equal(hi, 3980);
+	zassert_false(c.active);
+
+	/* Done: further samples and a second finish change nothing. */
+	remappr_ui_slider_capture_feed(&c, 0);
+	zassert_false(remappr_ui_slider_capture_finish(&c, 100, &lo, &hi));
+
+	remappr_ui_slider_capture_begin(&c);
+	remappr_ui_slider_capture_feed(&c, 10);
+	remappr_ui_slider_capture_cancel(&c);
+	remappr_ui_slider_capture_feed(&c, 4000);
+	zassert_false(remappr_ui_slider_capture_finish(&c, 100, &lo, &hi));
+}
+
 /* ==========================================================================
  * 3. POINTER
  * ========================================================================== */

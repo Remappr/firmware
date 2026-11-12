@@ -2,17 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_SLIDER_SVC
-	bool "Remappr slider service"
-	default y if DT_HAS_REMAPPR_SLIDER_ENABLED
-	depends on DT_HAS_REMAPPR_SLIDER_ENABLED
-	select ADC
-	select REMAPPR_UI_INPUT
+	bool "Remappr slider service (devicetree fallback meaning)"
+	default y
+	depends on REMAPPR_SLIDER
 	help
-	  Reads the analog sliders the devicetree declares (`remappr,slider`
-	  nodes: ADC channel, function, deadband, poll period) and applies each
-	  to its function, for example the RGB brightness. Enabled by the first
-	  such node. The image calls remappr_slider_poll() from the thread that
-	  owns the state the functions change.
+	  Applies the position of each `remappr,slider` node that names a
+	  `function` (for example the RGB brightness) when the config gives it
+	  no meaning. The slider input driver (CONFIG_REMAPPR_SLIDER) reads the
+	  wiper; this service only latches its position, and the image calls
+	  remappr_slider_poll() from the thread that owns the state the
+	  functions change.
 
 if REMAPPR_SLIDER_SVC
 

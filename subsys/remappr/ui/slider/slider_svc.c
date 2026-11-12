@@ -1,10 +1,14 @@
+// Pattern check: Dispatch Map (Tier 0) — applied — the devicetree `function` enum index picks the apply hook from a table; reading the wiper moved to the slider input driver.
 /*
- * Remappr slider service (see remappr/slider.h).
+ * Remappr slider service (see remappr/slider.h) — the devicetree fallback
+ * meaning of a slider.
  *
- * One entry per `remappr,slider` devicetree node: its ADC channel, the function
- * it controls, its deadband and poll period. remappr_slider_poll() reads each
- * slider when its period has elapsed, normalizes the sample to 0..255 through
- * the pure remappr_ui_slider_update() and applies a change to the function.
+ * Each `remappr,slider` node is an input device (drivers/input/remappr_slider.c)
+ * that reports its position 0..255. A node that names a `function` has its
+ * position applied to it here: the input callback only latches the newest
+ * position, and remappr_slider_poll() applies it from the thread that owns
+ * the state the function changes (the keyboard run loop, for RGB brightness),
+ * so a slider never races that thread.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -12,119 +16,78 @@
 #define DT_DRV_COMPAT remappr_slider
 
 #include <zephyr/devicetree.h>
-#include <zephyr/drivers/adc.h>
-#include <zephyr/init.h>
+#include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 
 #include <remappr/slider.h>
-#include <remappr/ui_input.h>
+#include <remappr/slider_input.h>
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h>
 #endif
 
-LOG_MODULE_REGISTER(remappr_slider, CONFIG_REMAPPR_SLIDER_SVC_LOG_LEVEL);
+LOG_MODULE_REGISTER(remappr_slider_svc, CONFIG_REMAPPR_SLIDER_SVC_LOG_LEVEL);
 
-/* What a slider controls. Order matches the binding's `function` enum. */
-enum slider_fn {
-	SLIDER_FN_RGB_BRIGHTNESS = 0,
-};
+#define FN_NONE -1
 
-struct slider {
-	struct adc_dt_spec adc;
-	enum slider_fn fn;
-	uint8_t deadband;
-	uint16_t poll_ms;
-	bool ready;
-	uint32_t last_poll_ms;
-	struct remappr_ui_slider state;
-};
-
-#define SLIDER_ENTRY(inst)                                                     \
-	{                                                                      \
-		.adc = ADC_DT_SPEC_INST_GET(inst),                             \
-		.fn = (enum slider_fn)DT_INST_ENUM_IDX(inst, function),        \
-		.deadband = DT_INST_PROP(inst, deadband),                      \
-		.poll_ms = DT_INST_PROP(inst, poll_ms),                        \
-	},
-
-static struct slider sliders[] = {DT_INST_FOREACH_STATUS_OKAY(SLIDER_ENTRY)};
-
-static void slider_apply(enum slider_fn fn, uint8_t val)
+static void apply_rgb_brightness(uint8_t val)
 {
-	switch (fn) {
-	case SLIDER_FN_RGB_BRIGHTNESS: {
 #if defined(CONFIG_REMAPPR_RGB_LED)
-		struct remappr_rgb_sync s;
+	struct remappr_rgb_sync s;
 
-		if (remappr_rgb_led_current(&s)) {
-			s.val = val;
-			(void)remappr_rgb_led_set(&s);
-		}
+	if (remappr_rgb_led_current(&s)) {
+		s.val = val;
+		(void)remappr_rgb_led_set(&s);
+	}
 #endif
-		LOG_DBG("brightness -> %u", val);
-		return;
-	}
-	default:
-		return;
-	}
+	LOG_DBG("brightness -> %u", val);
 }
 
-/* Read one sample: 16x hardware oversampling plus per-read calibration smooth
- * the jitter a wiper picks up. @return 0 and the raw count, or a negative errno. */
-static int slider_read(const struct slider *sl, uint16_t *raw)
+/* What a slider controls, by the binding's `function` enum index. */
+static void (*const slider_fns[])(uint8_t val) = {
+	apply_rgb_brightness, /* "rgb-brightness" */
+};
+
+#define SLIDER_N DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT)
+
+/* By instance number (the callback's user data). */
+#define SLIDER_FN(n) [n] = DT_INST_ENUM_IDX_OR(n, function, FN_NONE),
+
+static const int8_t slider_fn_of[SLIDER_N] = {DT_INST_FOREACH_STATUS_OKAY(SLIDER_FN)};
+
+BUILD_ASSERT(SLIDER_N <= 32, "the pending mask is 32 bits");
+
+static atomic_t slider_pending;
+static atomic_t slider_pos[SLIDER_N];
+
+static void slider_input(struct input_event *evt, void *user)
 {
-	struct adc_sequence seq = {
-		.buffer = raw,
-		.buffer_size = sizeof(*raw),
-		.oversampling = 4U,
-		.calibrate = true,
-	};
-	int err = adc_sequence_init_dt(&sl->adc, &seq);
+	const uintptr_t i = (uintptr_t)user;
 
-	if (err) {
-		return err;
+	if (evt->type != INPUT_EV_ABS || evt->code != REMAPPR_SLIDER_ABS_CODE ||
+	    slider_fn_of[i] == FN_NONE) {
+		return;
 	}
-	return adc_read_dt(&sl->adc, &seq);
+	atomic_set(&slider_pos[i], evt->value);
+	atomic_set_bit(&slider_pending, i);
 }
+
+#define SLIDER_CB(n) INPUT_CALLBACK_DEFINE(DEVICE_DT_INST_GET(n), slider_input, (void *)(n));
+
+DT_INST_FOREACH_STATUS_OKAY(SLIDER_CB)
 
 void remappr_slider_poll(void)
 {
-	uint32_t now_ms = k_uptime_get_32();
+	const atomic_val_t due = atomic_clear(&slider_pending);
 
-	for (size_t i = 0; i < ARRAY_SIZE(sliders); i++) {
-		struct slider *sl = &sliders[i];
-		uint16_t raw = 0U;
-		uint8_t val;
+	for (size_t i = 0; i < SLIDER_N; i++) {
+		const int8_t fn = slider_fn_of[i];
 
-		if (!sl->ready || (uint32_t)(now_ms - sl->last_poll_ms) < sl->poll_ms) {
+		if (!(due & BIT(i)) || fn < 0 || fn >= (int8_t)ARRAY_SIZE(slider_fns)) {
 			continue;
 		}
-		sl->last_poll_ms = now_ms;
-		if (slider_read(sl, &raw) != 0) {
-			continue;
-		}
-		if (remappr_ui_slider_update(&sl->state, raw, sl->adc.resolution, sl->deadband,
-					     &val)) {
-			slider_apply(sl->fn, val);
-		}
+		slider_fns[fn]((uint8_t)atomic_get(&slider_pos[i]));
 	}
 }
-
-static int slider_init(void)
-{
-	for (size_t i = 0; i < ARRAY_SIZE(sliders); i++) {
-		struct slider *sl = &sliders[i];
-
-		if (!adc_is_ready_dt(&sl->adc) || adc_channel_setup_dt(&sl->adc) != 0) {
-			LOG_WRN("slider %u: ADC channel not ready", (unsigned int)i);
-			continue;
-		}
-		remappr_ui_slider_reset(&sl->state);
-		sl->ready = true;
-	}
-	return 0;
-}
-
-SYS_INIT(slider_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
