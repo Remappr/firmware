@@ -31,6 +31,9 @@ uint8_t remappr_display_count(void);
 /** Display @p d's panel device, or NULL. */
 const struct device *remappr_display_dev(uint8_t d);
 
+/** Display @p d's panel size in pixels, before rotation. @return 0 or -ENOENT. */
+int remappr_display_panel_size(uint8_t d, uint16_t *w, uint16_t *h);
+
 /** The display whose panel is @p dev, or -ENOENT. */
 int remappr_display_of(const struct device *dev);
 
@@ -42,8 +45,9 @@ int remappr_display_of(const struct device *dev);
  */
 struct remappr_canvas *remappr_display_begin(uint8_t d);
 
-/** Push the canvas drawn since begin to the panel and release it.
- *  @return 0 or the panel driver's error. */
+/** Push the canvas drawn since begin to the panel (skipped when it is what
+ *  the panel already shows) and release it. @return 0 or the panel driver's
+ *  error. */
 int remappr_display_end(uint8_t d);
 
 /**

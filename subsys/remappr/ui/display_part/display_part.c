@@ -23,6 +23,7 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/sys/util.h>
 
 #include <remappr/canvas.h>
@@ -45,6 +46,8 @@ struct disp {
 	struct remappr_canvas cv;
 	struct remappr_canvas_format fmt;
 	bool up; /* panel ready and its format known */
+	bool sent; /* the panel shows the canvas whose CRC is sent_crc */
+	uint32_t sent_crc;
 	uint8_t brightness;
 	uint8_t invert;
 	uint8_t rotation;
@@ -150,6 +153,11 @@ static int flush(struct disp *p)
 	if (!p->up) {
 		return -ENODEV;
 	}
+	const uint32_t crc = crc32_ieee(p->fb, REMAPPR_CANVAS_BYTES(p->cv.w, p->cv.h));
+
+	if (p->sent && crc == p->sent_crc) {
+		return 0; /* nothing changed since the last write */
+	}
 	const uint8_t unit = remappr_canvas_row_unit(&p->fmt);
 	const size_t unit_bytes = remappr_canvas_band_bytes(&p->fmt, p->pw, unit);
 
@@ -172,9 +180,12 @@ static int flush(struct disp *p)
 		const int err = display_write(p->dev, 0, y, &desc, band);
 
 		if (err != 0) {
+			p->sent = false;
 			return err;
 		}
 	}
+	p->sent = true;
+	p->sent_crc = crc;
 	return 0;
 }
 
@@ -228,6 +239,18 @@ const struct device *remappr_display_dev(uint8_t d)
 	const struct disp *p = at(d);
 
 	return (p == NULL) ? NULL : p->dev;
+}
+
+int remappr_display_panel_size(uint8_t d, uint16_t *w, uint16_t *h)
+{
+	const struct disp *p = at(d);
+
+	if (p == NULL) {
+		return -ENOENT;
+	}
+	*w = p->pw;
+	*h = p->ph;
+	return 0;
 }
 
 int remappr_display_of(const struct device *dev)
@@ -297,7 +320,7 @@ static int display_part_init(void)
 	return 0;
 }
 
-SYS_INIT(display_part_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+SYS_INIT(display_part_init, APPLICATION, 90);
 
 /* ---- the part ------------------------------------------------------------------ */
 
@@ -335,12 +358,14 @@ static bool on_brightness(struct disp *p)
 
 static bool on_invert(struct disp *p)
 {
+	p->sent = false;
 	(void)flush(p);
 	return false;
 }
 
 static bool on_rotation(struct disp *p)
 {
+	p->sent = false;
 	relayout(p);
 	(void)flush(p);
 	return true;

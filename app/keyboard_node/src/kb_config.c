@@ -22,6 +22,9 @@
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+#include <remappr/config_consumer.h>
+#endif
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6) */
 #if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
@@ -586,16 +589,23 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
-#if defined(CONFIG_REMAPPR_PART)
-/* Store gate: a config whose TBL_SENSOR does not fit the sensors present is
- * refused at VALIDATE and never becomes active (sensor-settings plan §0). */
+#if defined(CONFIG_REMAPPR_PART) || defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+/* Store gate: a config whose TBL_SENSOR does not fit the sensors present (or
+ * whose table a consumer refuses) is refused at VALIDATE and never becomes
+ * active (sensor-settings plan §0). */
 static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
-	int rc = remappr_part_config_check(blob, len);
+	int rc = 0;
 
+#if defined(CONFIG_REMAPPR_PART)
+	rc = remappr_part_config_check(blob, len);
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 	rc = (rc != 0) ? rc : remappr_power_svc_config_check(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	rc = (rc != 0) ? rc : remappr_config_consumers_check(blob, len);
 #endif
 	return rc;
 }
@@ -675,6 +685,9 @@ const struct remappr_keymap *load_stored_config(void)
 #endif
 #if defined(CONFIG_REMAPPR_POWER)
 	remappr_power_svc_config_apply(buf, len);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	remappr_config_consumers_apply(buf, len);
 #endif
 	/* NOTE: the autocorrect dictionary is deliberately NOT bound here — it is
 	 * engine state, and remappr_engine_init() (which runs after this returns)

@@ -290,6 +290,10 @@ static void kb_run_loop(void)
 		}
 #endif
 
+#if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
+		kb_screen_follow(); /* a page may show the active layer */
+#endif
+
 #if defined(CONFIG_REMAPPR_RGB_LED)
 		/* Follow the engine's active layer so per-key colors track layer
 		 * changes (momentary holds, app SET_BASE_LAYER, etc.). */

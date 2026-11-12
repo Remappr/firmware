@@ -18,6 +18,9 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+#include <remappr/config_consumer.h>
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h> /* TBL_POWER */
 #endif
@@ -216,6 +219,9 @@ static void control_activate_fallback(struct remappr_engine *e)
 #if defined(CONFIG_REMAPPR_POWER)
 	remappr_power_svc_config_apply(NULL, 0);
 #endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	remappr_config_consumers_apply(NULL, 0);
+#endif
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 	remappr_engine_set_autocorrect_dict(e, NULL, 0U);
 	remappr_engine_set_autocorrect(e, false);
@@ -264,6 +270,9 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 #endif
 #if defined(CONFIG_REMAPPR_POWER)
 	remappr_power_svc_config_apply(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	remappr_config_consumers_apply(blob, len);
 #endif
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* §15: re-decode the pointer settings from the same freshly-committed blob.
