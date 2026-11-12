@@ -1,0 +1,41 @@
+# Remappr display parts (display part design §2).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_DISPLAY_PART
+	bool "Remappr display parts"
+	depends on DISPLAY
+	select REMAPPR_CANVAS
+	select REMAPPR_PART_ADAPTERS
+	help
+	  Every panel as a DISPLAY part: each remappr,display node (any Zephyr
+	  display driver), or the chosen zephyr,display on a board without one.
+	  A part owns its panel's frame buffer (a canvas), brightness, inversion
+	  and rotation, and its "In sleep" dimming; consumers draw through
+	  <remappr/display_part.h>.
+
+if REMAPPR_DISPLAY_PART
+
+config REMAPPR_DISPLAY_PART_FULL
+	int "Panel brightness (or contrast) value at 100 %"
+	default SSD1306_DEFAULT_CONTRAST if SSD1306
+	default 255
+	range 1 255
+	help
+	  What the Brightness setting's 100 % sends to the panel driver (its
+	  brightness, else its contrast). Defaults to the SSD1306 / SH1106
+	  driver's own start-up contrast, so 100 % looks as before.
+
+config REMAPPR_DISPLAY_PART_BAND_BYTES
+	int "Bytes packed per panel write"
+	default 512
+	range 64 16384
+	help
+	  The panel is written in bands of rows packed into one shared buffer of
+	  this size. A mono 128-wide panel needs 128 bytes per 8-row page; a
+	  colour panel one row of width x bytes-per-pixel at least.
+
+module = REMAPPR_DISPLAY_PART
+module-str = Remappr display parts
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_DISPLAY_PART

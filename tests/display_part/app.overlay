@@ -1,0 +1,34 @@
+/*
+ * Two panels (Zephyr's dummy display driver), each a remappr,display part;
+ * the second is mounted turned 90 degrees.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <dt-bindings/remappr/sensor.h>
+
+/ {
+	panel_a: panel_a {
+		compatible = "zephyr,dummy-dc";
+		width = <128>;
+		height = <64>;
+	};
+
+	panel_b: panel_b {
+		compatible = "zephyr,dummy-dc";
+		width = <128>;
+		height = <32>;
+	};
+
+	disp_a {
+		compatible = "remappr,display";
+		display = <&panel_a>;
+	};
+
+	disp_b {
+		compatible = "remappr,display";
+		display = <&panel_b>;
+		remappr,setting-defaults = <REMAPPR_SENSOR_ROTATION REMAPPR_SENSOR_ROTATION_90
+					    REMAPPR_SENSOR_BRIGHTNESS 60>;
+	};
+};

@@ -38,6 +38,10 @@ struct remappr_part_output_state {
 	enum remappr_power_level level;
 	bool inited;
 	void (*apply)(uint8_t pct);
+	/** Instead of @ref apply, for an output with several instances: called
+	 *  with @ref user. */
+	void (*apply_to)(void *user, uint8_t pct);
+	void *user;
 };
 
 /** The output's settings, initialised on first use (off in sleep, 20 % dim). */
