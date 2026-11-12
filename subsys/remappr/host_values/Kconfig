@@ -1,0 +1,21 @@
+# Remappr host values service (display part design §4).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_HOST_VALUES
+	bool "Remappr host values (HOST namespace)"
+	default y if REMAPPR_SCREEN && REMAPPR_CONTROL
+	depends on REMAPPR_SCREEN && REMAPPR_CONTROL
+	select REMAPPR_HOST_STORE
+	help
+	  Serves the HOST namespace (0x0B): the values the host's app pushes
+	  (time, CPU, media, text) for the screens to show, each expiring when
+	  the host stops refreshing it.
+
+config REMAPPR_HOST_VALUES_TTL_MS
+	int "How long a host value lives without a refresh (ms)"
+	depends on REMAPPR_HOST_VALUES
+	default 5000
+	range 1000 600000
+	help
+	  A number or text the host stops pushing (its app closed) shows "--"
+	  after this. The time of day lives a day: the device keeps it ticking.

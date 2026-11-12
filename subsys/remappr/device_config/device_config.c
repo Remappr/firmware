@@ -15,6 +15,9 @@
 #if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
 #include <remappr/config_consumer.h>
 #endif
+#if defined(CONFIG_REMAPPR_HOST_VALUES)
+#include <remappr/host_values_svc.h>
+#endif
 #include <remappr/byte_order.h>
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
@@ -210,6 +213,9 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
 #if defined(CONFIG_REMAPPR_PART)
 	remappr_part_control_wire(&control);
+#endif
+#if defined(CONFIG_REMAPPR_HOST_VALUES)
+	remappr_host_values_control_wire(&control);
 #endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, diag_fill, NULL);

@@ -17,6 +17,10 @@
 #ifdef CONFIG_REMAPPR_PART_SETTINGS
 #include "control_sensor.h"
 #endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+#include <remappr/host_values.h>
+#include "control_host.h"
+#endif
 
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 #include <remappr/control_auth.h>
@@ -1108,6 +1112,9 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 #ifdef CONFIG_REMAPPR_PART_SETTINGS
 	case REMAPPR_NS_SENSOR:   return c->sensor_ops != NULL;
 #endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	case REMAPPR_NS_HOST:     return c->host_ops != NULL;
+#endif
 	default:                  return false;
 	}
 }
@@ -1137,6 +1144,9 @@ static const uint8_t uni_namespaces[] = {
 #endif
 #ifdef CONFIG_REMAPPR_PART_SETTINGS
 	REMAPPR_NS_SENSOR,
+#endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	REMAPPR_NS_HOST,
 #endif
 };
 
@@ -1430,6 +1440,14 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		}
 		break;
 #endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	case REMAPPR_NS_HOST:
+		MV(REMAPPR_HOST_GET_KEYS, 0, 0);
+		MV(REMAPPR_HOST_SET_VALUE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		   REMAPPR_HOST_SET_HDR_LEN);
+		MV(REMAPPR_HOST_CLEAR, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		break;
+#endif
 	default:
 		break;
 	}
@@ -1460,7 +1478,7 @@ static bool man_ns_tlv(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 	/* ns_version: each namespace's own (JOYSTICK and PART name theirs). */
 	buf[(*off)++] = (ns == REMAPPR_NS_JOYSTICK) ? REMAPPR_JOYSTICK_NS_VERSION
 		      : (ns == REMAPPR_NS_SENSOR) ? REMAPPR_SENSOR_NS_VERSION
-						 : 1U;
+						 : 1U; /* HOST: REMAPPR_HOST_NS_VERSION = 1 */
 	size_t vc_off = *off;
 
 	*off += 2; /* verb_count, backpatched */
@@ -2230,6 +2248,11 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 						       false);
 	}
 #endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	if (ns == REMAPPR_NS_HOST) {
+		return remappr_control_host_dispatch(c, body, body_len, iresp, icap, false);
+	}
+#endif
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	if (ns == REMAPPR_NS_INPUT) {
 		/* Plaintext: fragmentable, like GET_KEY_LAYOUT. */
@@ -2308,6 +2331,11 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 	if (ns == REMAPPR_NS_SENSOR) {
 		return remappr_control_sensor_dispatch(c, body, body_len, iresp, icap,
 						       true);
+	}
+#endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	if (ns == REMAPPR_NS_HOST) {
+		return remappr_control_host_dispatch(c, body, body_len, iresp, icap, true);
 	}
 #endif
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
