@@ -140,6 +140,13 @@ NS_LIGHTING = 0x05
 NS_DONGLE = 0x07
 NS_INPUT = 0x09  # personality-neutral input verbs (input-layout plan §2)
 NS_SENSOR = 0x0A  # sensor settings of any sensor class (sensor-settings plan §3)
+NS_HOST = 0x0B  # values the host pushes for the screens (display part design §4)
+HOST_GET_KEYS, HOST_SET_VALUE, HOST_CLEAR = 0x01, 0x02, 0x03
+HOST_INT, HOST_TEXT, HOST_TIME = 0, 1, 2
+HOST_KEYS = {"time": 0x01, "cpu": 0x02, "ram": 0x03, "media-title": 0x04,
+             "media-artist": 0x05, "volume": 0x06, "notification": 0x07,
+             **{f"user{i}": 0x10 + i for i in range(16)}}
+HOST_DATA_MAX = 20
 
 # DONGLE-namespace verbs (RUCP §5.9).
 DONGLE_LIST_NODES = 0x01
@@ -1294,6 +1301,47 @@ def cmd_sensor_set(ctrl: Control, sensor: int, setting: str, value: int,
     print(f"  {setting} = {applied} (live until the next commit)")
 
 
+def _host_key(key: str) -> int:
+    return HOST_KEYS[key] if key in HOST_KEYS else int(key, 0)
+
+
+def cmd_host_keys(ctrl: Control, short_id: int = 0) -> None:
+    """HOST.GET_HOST_KEYS: the keys the stored screens show."""
+    data = ctrl.universal_ok(NS_HOST, HOST_GET_KEYS, short_id)
+    names = {v: k for k, v in HOST_KEYS.items()}
+    keys = list(data[2:2 + data[1]])
+    print("  keys: " + (", ".join(names.get(k, hex(k)) for k in keys) or "none"))
+
+
+def cmd_host_set(ctrl: Control, key: str, kind: str, value: str, short_id: int = 0) -> None:
+    """HOST.SET_HOST_VALUE: a number, a text (sent in pieces) or the time
+    ("now" = this computer's local time)."""
+    k = _host_key(key)
+    if kind == "text":
+        raw = value.encode()[:64]
+        for off in range(0, max(len(raw), 1), HOST_DATA_MAX):
+            piece = raw[off:off + HOST_DATA_MAX]
+            arg = struct.pack("<BBBB", k, HOST_TEXT, off, len(raw)) + piece
+            ctrl.universal_ok(NS_HOST, HOST_SET_VALUE, short_id, arg)
+    else:
+        if kind == "time" and value == "now":
+            import time as _t
+            lt = _t.localtime()
+            num = int(_t.time()) + lt.tm_gmtoff
+        else:
+            num = int(value, 0)
+        t = HOST_TIME if kind == "time" else HOST_INT
+        arg = struct.pack("<BBBBi" if t == HOST_INT else "<BBBBI", k, t, 0, 4, num)
+        ctrl.universal_ok(NS_HOST, HOST_SET_VALUE, short_id, arg)
+    print(f"  {key} <- {value!r} ({kind})")
+
+
+def cmd_host_clear(ctrl: Control, short_id: int = 0) -> None:
+    """HOST.CLEAR_HOST_VALUES."""
+    ctrl.universal_ok(NS_HOST, HOST_CLEAR, short_id)
+    print("  host values cleared")
+
+
 def _show_status(st: dict) -> str:
     state = SENSOR_STATE_NAMES[st["state"]] if st["state"] < 4 else st["state"]
     count = f" {st['progress']}/{st['total']}" if st["total"] else ""
@@ -1925,6 +1973,16 @@ def main() -> int:
     ss.add_argument("sensor", type=int)
     ss.add_argument("setting")
     ss.add_argument("value", type=lambda x: int(x, 0))
+    hk = sub.add_parser("host-keys", help="HOST.GET_HOST_KEYS (keys the screens show)")
+    hs = sub.add_parser("host-set",
+                        help="HOST.SET_HOST_VALUE <key> <int|text|time> <value> (time: now)")
+    hs.add_argument("key", help="name (" + ", ".join(list(HOST_KEYS)[:7]) + ", user0..15) or id")
+    hs.add_argument("kind", choices=("int", "text", "time"))
+    hs.add_argument("value")
+    hc = sub.add_parser("host-clear", help="HOST.CLEAR_HOST_VALUES")
+    for sp in (hk, hs, hc):
+        sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                        help="a node behind the dongle (default: the attached device)")
     sc = sub.add_parser("sensor-cal",
                         help="SENSOR procedure <sensor> <begin|next|cancel|reset|status>")
     sc.add_argument("sensor", type=int)
@@ -2112,6 +2170,12 @@ def main() -> int:
             elif args.cmd == "sensor-set":
                 cmd_sensor_set(ctrl, args.sensor, args.setting, args.value, args.short_id,
                                args.ch)
+            elif args.cmd == "host-keys":
+                cmd_host_keys(ctrl, args.short_id)
+            elif args.cmd == "host-set":
+                cmd_host_set(ctrl, args.key, args.kind, args.value, args.short_id)
+            elif args.cmd == "host-clear":
+                cmd_host_clear(ctrl, args.short_id)
             elif args.cmd == "sensor-cal":
                 cmd_sensor_cal(ctrl, args.sensor, args.step, args.proc, args.watch,
                                args.short_id, args.ch)

@@ -21,6 +21,9 @@
 #if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
 #include <remappr/config_consumer.h>
 #endif
+#if defined(CONFIG_REMAPPR_HOST_VALUES)
+#include <remappr/host_values_svc.h>
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h> /* TBL_POWER */
 #endif
@@ -719,6 +722,9 @@ void control_setup(void)
 	remappr_control_set_unicode_ops(&control, &control_unicode_ops, &engine);
 #if defined(CONFIG_REMAPPR_PART)
 	remappr_part_control_wire(&control); /* a trackball, a touchpad, ... */
+#endif
+#if defined(CONFIG_REMAPPR_HOST_VALUES)
+	remappr_host_values_control_wire(&control); /* what the host shows on screens */
 #endif
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
 	remappr_control_set_haptic_handler(&control, kb_control_haptic, NULL);

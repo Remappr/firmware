@@ -1,0 +1,10 @@
+# Remappr host values store (display part design §4).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_HOST_STORE
+	bool "Remappr host values store"
+	depends on REMAPPR
+	help
+	  Pure-C store of the values a host pushes (time, CPU, media, text):
+	  fixed slots, TEXT values arriving in pieces, every value expiring when
+	  the host stops refreshing it. No kernel dependency, unit-tested.

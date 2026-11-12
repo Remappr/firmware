@@ -438,7 +438,10 @@ enum remappr_control_namespace {
 	/* Personality-neutral sensor settings, procedures and readings of any
 	 * sensor class (docs/sensor-settings-plan.md §3). */
 	REMAPPR_NS_SENSOR   = 0x0A,
-	/* 0x0B-0x7F reserved (append-only); 0x80-0xFF never valid */
+	/* Values the host pushes for the device's screens (display part design
+	 * §4, include/remappr/host_values.h). */
+	REMAPPR_NS_HOST     = 0x0B,
+	/* 0x0C-0x7F reserved (append-only); 0x80-0xFF never valid */
 };
 
 /* Universal Control Header (§4.2): 8 bytes, little-endian. The member is named
@@ -1060,6 +1063,14 @@ struct remappr_control {
 	void                                  *input_user;
 #endif
 
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	/* Optional HOST-namespace ops (display part design §4). NULL until wired
+	 * via remappr_control_set_host_ops(); the HOST verbs then report ERR_CMD
+	 * and the namespace is absent from the manifest. */
+	const struct remappr_control_host_ops *host_ops;
+	void                                  *host_user;
+#endif
+
 #ifdef CONFIG_REMAPPR_PART_SETTINGS
 	/* Optional SENSOR-namespace ops (sensor-settings plan §3). NULL until
 	 * wired via remappr_control_set_sensor_ops(); the SENSOR verbs then
@@ -1242,6 +1253,24 @@ void remappr_control_set_rate_ops(struct remappr_control *c,
  * outlive the control core. Pass @p ops = NULL to disable again. Built only
  * when CONFIG_REMAPPR_PART_SETTINGS is set.
  */
+// pattern-check: skip Strategy extended — host_ops mirrors sensor_ops; one struct + one setter
+/** HOST-namespace ops (display part design §4; verbs and layouts in
+ *  include/remappr/host_values.h). */
+struct remappr_control_host_ops {
+	/** The keys the stored screens show, up to @p cap into @p out.
+	 *  @return how many. */
+	int (*keys)(void *user, uint8_t *out, uint8_t cap);
+	/** One SET_HOST_VALUE. @return >= 0, or -EINVAL / -ENOSPC. */
+	int (*set)(void *user, uint8_t key, uint8_t type, uint8_t off, uint8_t total,
+		   const uint8_t *data, size_t len);
+	/** CLEAR_HOST_VALUES. */
+	void (*clear)(void *user);
+};
+
+/** Wire the HOST namespace (subsys/remappr/host_values does it). */
+void remappr_control_set_host_ops(struct remappr_control *c,
+				  const struct remappr_control_host_ops *ops, void *user);
+
 void remappr_control_set_sensor_ops(struct remappr_control *c,
 				    const struct remappr_control_sensor_ops *ops,
 				    void *user);

@@ -103,6 +103,9 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY ui/feedback/display)
 # 1-bit canvas + font + panel packing (pure C, native_sim-tested) — display part design §2.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CANVAS ui/canvas)
 
+# Host values store: slots, pieces, expiry (pure C, native_sim-tested) — display part design §4.
+add_subdirectory_ifdef(CONFIG_REMAPPR_HOST_STORE host_values)
+
 # Status LED level logic: which LED is lit for link / pairing / bonded /
 # heartbeat (pure C, native_sim-tested).
 add_subdirectory_ifdef(CONFIG_REMAPPR_STATUS_LED ui/feedback/status_led)

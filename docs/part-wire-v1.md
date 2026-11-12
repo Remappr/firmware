@@ -127,6 +127,10 @@ Settings, 0x70-0x7F a display (added 2026-11-12, display part design §2; new re
 | 0x71 | INVERT | BOOL (ADVANCED): every pixel flipped |
 | 0x72 | ROTATION | ENUM (ADVANCED): 0 = 0°, 1 = 90°, 2 = 180°, 3 = 270°, clockwise; drawn in software, so every driver |
 
+Values a host pushes for the screens travel in their own HOST namespace 0x0B (ns_version 1, added
+2026-11-12): GET_HOST_KEYS, sealed SET_HOST_VALUE / CLEAR_HOST_VALUES; layouts, types and the key registry in
+`include/remappr/host_values.h` (display part design §4).
+
 What a display shows is config (meaning), not a part setting: TBL_DISPLAY (config table 31, version 1, added
 2026-11-12) holds pages of widgets per DISPLAY part; layout and the value-source registry in
 `include/remappr/screen.h` (display part design §3).

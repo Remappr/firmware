@@ -73,6 +73,11 @@ void remappr_screen_changed(void);
  *  first). One drawer; NULL leaves such displays blank. */
 void remappr_screen_set_fallback(void (*draw)(uint8_t d, struct remappr_canvas *cv));
 
+/** The host value keys (REMAPPR_SCREEN_SRC_HOST + key) the stored pages
+ *  show, a clock counting as the TIME key, each once, up to @p cap into
+ *  @p out. @return how many. */
+int remappr_screen_host_keys(uint8_t *out, uint8_t cap);
+
 /** Is page content drawn on display @p d (a page names it)? */
 bool remappr_screen_has_page(uint8_t d);
 

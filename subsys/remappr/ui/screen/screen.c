@@ -270,6 +270,36 @@ void remappr_screen_set_fallback(void (*draw)(uint8_t d, struct remappr_canvas *
 	remappr_screen_changed();
 }
 
+/* The host key widget @p w shows, or 0. */
+static uint8_t host_key(const struct remappr_screen_widget *w)
+{
+	if (w->kind == REMAPPR_SCREEN_CLOCK) {
+		return REMAPPR_SCREEN_SRC_HOST_TIME - REMAPPR_SCREEN_SRC_HOST;
+	}
+	if ((w->kind == REMAPPR_SCREEN_VALUE || w->kind == REMAPPR_SCREEN_BAR) &&
+	    w->source > REMAPPR_SCREEN_SRC_HOST) {
+		return (uint8_t)(w->source - REMAPPR_SCREEN_SRC_HOST);
+	}
+	return 0U;
+}
+
+int remappr_screen_host_keys(uint8_t *out, uint8_t cap)
+{
+	uint8_t n = 0U;
+
+	k_mutex_lock(&cfg_lock, K_FOREVER);
+	for (uint8_t i = 0; i < scr.widget_count; i++) {
+		const uint8_t key = host_key(&scr.widgets[i]);
+
+		if (key == 0U || memchr(out, key, n) != NULL || n == cap) {
+			continue;
+		}
+		out[n++] = key;
+	}
+	k_mutex_unlock(&cfg_lock);
+	return n;
+}
+
 bool remappr_screen_has_page(uint8_t d)
 {
 	return d < CONFIG_REMAPPR_SCREEN_DISPLAYS_MAX && scr.shown[d] != NO_PAGE;
