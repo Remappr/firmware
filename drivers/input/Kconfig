@@ -45,6 +45,29 @@ config REMAPPR_ANALOG_AXIS_ADAPTER
 	  settings). Any personality reads the shaped values through
 	  <remappr/part_axes.h>.
 
+config REMAPPR_SLIDER
+	bool "Remappr analog slider (ADC wiper) input driver"
+	default y
+	depends on DT_HAS_REMAPPR_SLIDER_ENABLED
+	depends on INPUT
+	depends on REMAPPR
+	select ADC
+	select REMAPPR_UI_INPUT
+	select REMAPPR_PART_ADAPTERS
+	help
+	  One input device per `remappr,slider` node
+	  (drivers/input/remappr_slider.c): reads the wiper's ADC channel every
+	  read period and reports its position over the calibrated travel as
+	  0..255 (INPUT_ABS_THROTTLE), past a deadband.
+
+config REMAPPR_SLIDER_ADAPTER
+	def_bool REMAPPR_SLIDER
+	select REMAPPR_PART
+	help
+	  Every slider as a SLIDER part (drivers/input/remappr_slider_adapter.c):
+	  read period, invert and deadband as part settings, and its travel's
+	  ends as the calibration procedure's result, kept per unit.
+
 config REMAPPR_PAW3395_INPUT
 	bool "PixArt PAW3395 optical motion sensor"
 	default y

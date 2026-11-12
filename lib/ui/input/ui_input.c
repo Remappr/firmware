@@ -161,8 +161,19 @@ bool remappr_ui_slider_update(struct remappr_ui_slider *sl, uint16_t raw,
 	/* Map raw -> 0..255. MULTIPLY FIRST to preserve the exact integer
 	 * truncation of the original fader_poll. */
 	const int val = ((int)raw * 255) / denom;
-	const int delta = (val > sl->last_val) ? (val - sl->last_val)
-					       : (sl->last_val - val);
+
+	return remappr_ui_slider_gate(sl, (uint8_t)((val > 255) ? 255 : val), deadband, out_val);
+}
+
+bool remappr_ui_slider_gate(struct remappr_ui_slider *sl, uint8_t val, int deadband,
+			    uint8_t *out_val)
+{
+	if (sl == NULL) {
+		return false;
+	}
+
+	const int delta = ((int)val > sl->last_val) ? ((int)val - sl->last_val)
+						     : (sl->last_val - (int)val);
 
 	/* Deadband suppresses output but does NOT update last_val (drift is
 	 * measured against the last PUBLISHED value). The -1 sentinel forces
@@ -173,8 +184,68 @@ bool remappr_ui_slider_update(struct remappr_ui_slider *sl, uint16_t raw,
 
 	sl->last_val = (int16_t)val;
 	if (out_val != NULL) {
-		*out_val = (uint8_t)val;
+		*out_val = val;
 	}
+	return true;
+}
+
+uint8_t remappr_ui_slider_scale(uint16_t raw, const struct remappr_ui_slider_map *m)
+{
+	if (m == NULL || m->lo >= m->hi) {
+		return 0U;
+	}
+
+	uint32_t at = 0U;
+
+	if (raw >= m->hi) {
+		at = (uint32_t)(m->hi - m->lo);
+	} else if (raw > m->lo) {
+		at = (uint32_t)(raw - m->lo);
+	}
+
+	const uint32_t val = (at * 255U) / (uint32_t)(m->hi - m->lo);
+
+	return (uint8_t)(m->invert ? (255U - val) : val);
+}
+
+void remappr_ui_slider_capture_begin(struct remappr_ui_slider_capture *c)
+{
+	if (c == NULL) {
+		return;
+	}
+	*c = (struct remappr_ui_slider_capture){.lo = UINT16_MAX, .hi = 0U, .active = true};
+}
+
+void remappr_ui_slider_capture_feed(struct remappr_ui_slider_capture *c, uint16_t raw)
+{
+	if (c == NULL || !c->active) {
+		return;
+	}
+	c->lo = (raw < c->lo) ? raw : c->lo;
+	c->hi = (raw > c->hi) ? raw : c->hi;
+	c->seen = true;
+}
+
+void remappr_ui_slider_capture_cancel(struct remappr_ui_slider_capture *c)
+{
+	if (c == NULL) {
+		return;
+	}
+	c->active = false;
+}
+
+bool remappr_ui_slider_capture_finish(struct remappr_ui_slider_capture *c, uint16_t min_span,
+				      uint16_t *lo, uint16_t *hi)
+{
+	const uint16_t need = (min_span > 0U) ? min_span : 1U;
+
+	if (c == NULL || !c->active || !c->seen || c->hi < c->lo ||
+	    (uint32_t)(c->hi - c->lo) < need) {
+		return false;
+	}
+	*lo = c->lo;
+	*hi = c->hi;
+	c->active = false;
 	return true;
 }
 

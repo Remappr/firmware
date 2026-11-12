@@ -2,20 +2,26 @@
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  An analog slider (a potentiometer wiper on an ADC channel) and what it
-  controls. The firmware hardcodes no slider: a device has the sliders its
-  board or shield declares here, one node per slider (found by compatible).
+  An analog slider (a potentiometer wiper on an ADC channel). The firmware
+  hardcodes no slider: a device has the sliders its board or shield declares
+  here, one node per slider (found by compatible). Each is an input device
+  (drivers/input/remappr_slider.c) reporting its position 0..255, and a SLIDER
+  part (read period, invert, deadband, calibrated travel).
 
-      brightness_slider: brightness_slider {
+      fader: fader {
           compatible = "remappr,slider";
           io-channels = <&adc1 1>;
-          function = "rgb-brightness";
+          remappr,setting-defaults = <REMAPPR_SENSOR_AXIS_INVERT 1>;
       };
 
-  The ADC channel itself is configured on the ADC node as usual (gain,
-  reference, resolution).
+  What the slider does is the device's config (the keyboard's slider
+  bindings). `function` is a fallback for a device with no such binding. The
+  ADC channel itself is configured on the ADC node as usual (gain, reference,
+  resolution).
 
 compatible: "remappr,slider"
+
+include: ["remappr,part-settings.yaml"]
 
 properties:
   io-channels:
@@ -25,21 +31,24 @@ properties:
 
   function:
     type: string
-    required: true
     enum:
       - "rgb-brightness"
     description: |
-      What the slider controls; its position maps 0..full scale to 0..255.
+      What the slider controls when the config binds it to nothing; its
+      position 0..255 is applied as is.
         rgb-brightness - the RGB master brightness
 
   deadband:
     type: int
     default: 4
     description: |
-      Smallest change (on the 0..255 scale) that is applied, so a jittery
-      wiper does not keep re-applying the same value.
+      The Deadband setting's default: smallest change (on the 0..255 scale)
+      reported, so a jittery wiper does not keep re-reporting the same value.
+      remappr,setting-defaults (REMAPPR_SENSOR_DEADBAND) overrides it.
 
   poll-ms:
     type: int
     default: 50
-    description: How often the slider is read, in ms.
+    description: |
+      The Read period setting's default, in ms. remappr,setting-defaults
+      (REMAPPR_SENSOR_SCAN_PERIOD_MS) overrides it.

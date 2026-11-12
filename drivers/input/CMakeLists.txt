@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 if(CONFIG_REMAPPR_KBD_MATRIX OR CONFIG_REMAPPR_PAW3395_INPUT OR CONFIG_REMAPPR_QDEC_ADAPTER OR
-   CONFIG_REMAPPR_ANALOG_AXIS_ADAPTER)
+   CONFIG_REMAPPR_ANALOG_AXIS_ADAPTER OR CONFIG_REMAPPR_SLIDER)
 	zephyr_library()
 	zephyr_library_sources_ifdef(CONFIG_REMAPPR_KBD_MATRIX remappr_kbd_matrix.c)
 	zephyr_library_sources_ifdef(CONFIG_REMAPPR_KBD_MATRIX_ADAPTER remappr_kbd_matrix_adapter.c)
 	zephyr_library_sources_ifdef(CONFIG_REMAPPR_QDEC_ADAPTER remappr_qdec_adapter.c)
 	zephyr_library_sources_ifdef(CONFIG_REMAPPR_ANALOG_AXIS_ADAPTER remappr_analog_axis_adapter.c)
+	zephyr_library_sources_ifdef(CONFIG_REMAPPR_SLIDER remappr_slider.c)
+	zephyr_library_sources_ifdef(CONFIG_REMAPPR_SLIDER_ADAPTER remappr_slider_adapter.c)
 	zephyr_library_sources_ifdef(CONFIG_REMAPPR_PAW3395_INPUT remappr_paw3395.c)
 	zephyr_library_sources_ifdef(CONFIG_REMAPPR_PAW3395_SHELL remappr_paw3395_shell.c)
 	zephyr_library_sources_ifdef(CONFIG_REMAPPR_PAW3395_ADAPTER remappr_paw3395_adapter.c)

@@ -1,0 +1,237 @@
+/*
+ * The analog slider as a SLIDER part (drivers/input/remappr_slider.c +
+ * remappr_slider_adapter.c): one remappr,slider node on the emulated ADC is
+ * one input device reporting 0..255 and one part with its read period, invert
+ * and deadband, a one-phase calibration of the travel's ends (BEGIN, NEXT,
+ * UNDO, RESET) and its readings. Asleep it stops reading.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+// pattern-check: skip ztest cases over the slider driver and its part adapter, no abstraction
+
+#include <errno.h>
+
+#include <zephyr/device.h>
+#include <zephyr/drivers/adc/adc_emul.h>
+#include <zephyr/input/input.h>
+#include <zephyr/kernel.h>
+#include <zephyr/ztest.h>
+
+#include <remappr/part_registry.h>
+#include <remappr/slider_input.h>
+
+#define PROC   REMAPPR_SENSOR_PROC_AXIS_CALIBRATION
+#define PERIOD 10 /* the overlay's poll-ms */
+
+static const struct device *const adc = DEVICE_DT_GET(DT_NODELABEL(adc_emul));
+static const struct device *const fader = DEVICE_DT_GET(DT_NODELABEL(fader));
+
+static int32_t last_pos = -1;
+static uint32_t reports;
+
+static void on_input(struct input_event *evt, void *user)
+{
+	ARG_UNUSED(user);
+	if (evt->type == INPUT_EV_ABS && evt->code == REMAPPR_SLIDER_ABS_CODE) {
+		last_pos = evt->value;
+		reports++;
+	}
+}
+
+INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_NODELABEL(fader)), on_input, NULL);
+
+/* Put the wiper at @p mv and let a few reads pass. */
+static void wiper(uint32_t mv)
+{
+	zassert_ok(adc_emul_const_value_set(adc, 0, mv));
+	k_msleep(PERIOD * 4);
+}
+
+static int32_t setting(uint8_t id)
+{
+	int32_t v = -1;
+
+	zassert_ok(remappr_part_at(0)->api->get(fader, 0, id, &v));
+	return v;
+}
+
+static int run(uint8_t step, struct remappr_part_status *st)
+{
+	return remappr_part_run(0, 0, PROC, step, st);
+}
+
+static void *suite_setup(void)
+{
+	zassert_ok(remappr_part_start());
+	return NULL;
+}
+
+/* Every case starts on the full scale, not inverted, awake. */
+static void before(void *f)
+{
+	struct remappr_part_status st;
+	int32_t applied = 0;
+
+	ARG_UNUSED(f);
+	zassert_ok(run(REMAPPR_PART_STEP_RESET, &st));
+	zassert_ok(remappr_part_set(0, REMAPPR_SENSOR_AXIS_INVERT, 0, &applied));
+	zassert_ok(remappr_part_power(REMAPPR_POWER_ACTIVE));
+}
+
+ZTEST_SUITE(part_slider, NULL, suite_setup, before, NULL, NULL);
+
+ZTEST(part_slider, test_1_one_slider_part)
+{
+	const struct remappr_part_desc *d = remappr_part_at(0)->desc;
+
+	zassert_equal(remappr_part_count(), 1);
+	zassert_equal(d->cls, REMAPPR_SENSOR_CLASS_SLIDER);
+	zassert_equal(remappr_part_channels(d), 1);
+	zassert_equal(d->io_count, 1);
+	zassert_equal(d->io[0].kind, REMAPPR_PART_IO_ABS);
+	zassert_equal(d->io[0].a, 8, "position is 8 bits");
+	zassert_equal(d->setting_count, 3);
+	zassert_equal(d->procedure_count, 1);
+	zassert_equal(d->procedures[0].id, PROC);
+	zassert_equal(d->procedures[0].phases, 1);
+	zassert_equal(remappr_part_class_rank(fader, REMAPPR_SENSOR_CLASS_SLIDER), 0);
+}
+
+ZTEST(part_slider, test_2_defaults_from_the_board)
+{
+	zassert_equal(setting(REMAPPR_SENSOR_SCAN_PERIOD_MS), PERIOD, "poll-ms");
+	zassert_equal(setting(REMAPPR_SENSOR_DEADBAND), 2, "remappr,setting-defaults");
+	zassert_equal(setting(REMAPPR_SENSOR_AXIS_INVERT), 0);
+}
+
+ZTEST(part_slider, test_3_position_over_the_full_scale)
+{
+	wiper(0);
+	zassert_equal(last_pos, 0);
+	wiper(1650); /* raw 2047 */
+	zassert_equal(last_pos, 127);
+	wiper(3300);
+	zassert_equal(last_pos, 255);
+}
+
+ZTEST(part_slider, test_4_deadband_and_invert)
+{
+	int32_t applied = 0;
+
+	wiper(1650);
+	zassert_equal(last_pos, 127);
+
+	const uint32_t before_n = reports;
+
+	wiper(1660); /* +1 step: inside the deadband of 2 */
+	zassert_equal(reports, before_n, "a jitter is not reported");
+
+	/* Inverting reports the flipped position at once, without a move. */
+	zassert_ok(remappr_part_set(0, REMAPPR_SENSOR_AXIS_INVERT, 1, &applied));
+	k_msleep(PERIOD * 4);
+	zassert_equal(last_pos, 127, "1660 mV reads 128, inverted 255 - 128");
+	wiper(3300);
+	zassert_equal(last_pos, 0);
+}
+
+ZTEST(part_slider, test_5_calibration_takes_the_travel)
+{
+	struct remappr_part_status st;
+	uint8_t buf[8];
+
+	wiper(1650); /* the sweep starts mid-travel */
+	zassert_ok(run(REMAPPR_PART_STEP_BEGIN, &st));
+	zassert_equal(st.state, REMAPPR_PART_STATE_RUNNING);
+	zassert_equal(st.phase, 1);
+
+	/* A sweep that did not travel 1/8 of the scale is refused, and keeps running. */
+	wiper(1600);
+	wiper(1700);
+	zassert_equal(run(REMAPPR_PART_STEP_NEXT, &st), -EAGAIN);
+
+	wiper(825);  /* raw 1023 */
+	wiper(2475); /* raw 3071 */
+	zassert_ok(run(REMAPPR_PART_STEP_NEXT, &st));
+	zassert_equal(st.state, REMAPPR_PART_STATE_DONE);
+	zassert_true(remappr_part_at(0)->api->has_result(fader, 0, PROC));
+
+	uint16_t lo = 0;
+	uint16_t hi = 0;
+
+	remappr_slider_range(fader, &lo, &hi);
+	zassert_equal(lo, 1023);
+	zassert_equal(hi, 3071);
+
+	/* The worn travel now reads the whole 0..255. */
+	wiper(825);
+	zassert_equal(last_pos, 0);
+	wiper(1650);
+	zassert_equal(last_pos, 127);
+	wiper(3300);
+	zassert_equal(last_pos, 255, "past the calibrated top clamps");
+
+	/* The result is the two ends, little-endian. */
+	zassert_equal(remappr_part_at(0)->api->result_export(fader, 0, PROC, buf, sizeof(buf)), 4);
+	zassert_equal(buf[0] | (buf[1] << 8), 1023);
+	zassert_equal(buf[2] | (buf[3] << 8), 3071);
+
+	int32_t m[3];
+
+	zassert_ok(remappr_part_at(0)->api->metrics(fader, 0, m));
+	zassert_equal(m[0], 4095, "raw");
+	zassert_equal(m[1], 1023, "cal min");
+	zassert_equal(m[2], 3071, "cal max");
+}
+
+ZTEST(part_slider, test_6_undo_reset_import)
+{
+	struct remappr_part_status st;
+	const struct remappr_part_api *api = remappr_part_at(0)->api;
+	const uint8_t blob[4] = {0x00, 0x02, 0x00, 0x0E}; /* 512 .. 3584 */
+	uint16_t lo = 0;
+	uint16_t hi = 0;
+
+	zassert_ok(api->result_import(fader, 0, PROC, blob, sizeof(blob)));
+	remappr_slider_range(fader, &lo, &hi);
+	zassert_equal(lo, 512);
+	zassert_equal(hi, 3584);
+	zassert_true(api->has_result(fader, 0, PROC));
+
+	/* RESET goes back to the full scale; UNDO brings the travel back. */
+	zassert_ok(run(REMAPPR_PART_STEP_RESET, &st));
+	remappr_slider_range(fader, &lo, &hi);
+	zassert_equal(hi, 4095);
+	zassert_false(api->has_result(fader, 0, PROC));
+
+	zassert_ok(run(REMAPPR_PART_STEP_UNDO, &st));
+	remappr_slider_range(fader, &lo, &hi);
+	zassert_equal(lo, 512);
+	zassert_equal(hi, 3584);
+	zassert_true(api->has_result(fader, 0, PROC));
+
+	/* A bad result is refused; none forgets it. */
+	const uint8_t bad[4] = {0x00, 0x10, 0x00, 0x01}; /* lo > hi */
+
+	zassert_equal(api->result_import(fader, 0, PROC, bad, sizeof(bad)), -EINVAL);
+	zassert_ok(api->result_import(fader, 0, PROC, NULL, 0));
+	zassert_false(api->has_result(fader, 0, PROC));
+	zassert_equal(api->result_export(fader, 0, PROC, (uint8_t[4]){0}, 4), -ENOENT);
+}
+
+ZTEST(part_slider, test_7_asleep_it_stops_reading)
+{
+	wiper(1650);
+	zassert_equal(last_pos, 127);
+
+	zassert_ok(remappr_part_power(REMAPPR_POWER_SLEEP));
+
+	const uint32_t before_n = reports;
+
+	wiper(3300);
+	zassert_equal(reports, before_n, "no reads asleep");
+
+	/* Awake, it reports where it is, once. */
+	zassert_ok(remappr_part_power(REMAPPR_POWER_ACTIVE));
+	k_msleep(PERIOD * 4);
+	zassert_equal(last_pos, 255);
+}
