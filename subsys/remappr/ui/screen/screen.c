@@ -102,9 +102,15 @@ static size_t clock_text(uint8_t format, char *out, size_t cap)
 {
 	struct remappr_screen_value v;
 
+	/* No time yet: dashes in the format's own shape. */
+	static const char *const none[] = {
+		[REMAPPR_SCREEN_CLOCK_HM] = "--:--",
+		[REMAPPR_SCREEN_CLOCK_HMS] = "--:--:--",
+		[REMAPPR_SCREEN_CLOCK_DATE] = "----------",
+	};
+
 	if (remappr_screen_read(REMAPPR_SCREEN_SRC_HOST_TIME, &v) != 0) {
-		return (size_t)snprintk(out, cap, (format == REMAPPR_SCREEN_CLOCK_DATE) ? "----------"
-										   : "--:--");
+		return (size_t)snprintk(out, cap, "%s", none[MIN(format, REMAPPR_SCREEN_CLOCK_DATE)]);
 	}
 	const uint32_t t = (uint32_t)v.num; /* local seconds since 1970 */
 	const uint32_t s = t % 86400U;
