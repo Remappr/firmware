@@ -20,6 +20,7 @@
 #include <remappr/oled.h>
 #include <remappr/canvas.h>
 #include <remappr/display_part.h>
+#include <remappr/screen_svc.h>
 #include <remappr/module_mgr.h>
 #include <remappr/display.h>
 #include <remappr/node_bus.h>
@@ -37,7 +38,8 @@ static uint8_t  oled_tlen[REMAPPR_DISPLAY_SLOTS];
 static uint8_t  oled_flags[REMAPPR_DISPLAY_SLOTS];
 static bool     oled_inited;
 
-static struct k_work_delayable oled_dwork;
+/* Ends the battery overlay: the screen draws the slot again. */
+static struct k_work_delayable oled_overlay_end;
 
 /* A line the device shows on its own over the bottom slot (the battery), and
  * until when; the render puts the slot back after. */
@@ -80,7 +82,7 @@ static void oled_on_control(const struct remappr_ctrl_header *h,
 		return;
 	}
 	oled_latch(&d);
-	k_work_reschedule(&oled_dwork, K_NO_WAIT);
+	remappr_screen_changed();
 }
 
 /* ---- render -------------------------------------------------------------- */
@@ -122,7 +124,8 @@ static void oled_draw(struct remappr_canvas *cv,
 	}
 }
 
-static void oled_render_work(struct k_work *w)
+/* The screen service's fallback: a display no page names shows the slots. */
+static void oled_fallback(uint8_t d, struct remappr_canvas *cv)
 {
 	char text[REMAPPR_DISPLAY_SLOTS][REMAPPR_DISPLAY_TEXT_MAX + 1];
 	uint8_t flags[REMAPPR_DISPLAY_SLOTS];
@@ -131,11 +134,7 @@ static void oled_render_work(struct k_work *w)
 	bool overlay_on;
 	const int last = REMAPPR_DISPLAY_SLOTS - 1;
 
-	ARG_UNUSED(w);
-
-	if (remappr_display_count() == 0U) {
-		return; /* envelope/state-only node */
-	}
+	ARG_UNUSED(d);
 
 	K_SPINLOCK(&oled_lock) {
 		memcpy(text, oled_text, sizeof(text));
@@ -152,31 +151,15 @@ static void oled_render_work(struct k_work *w)
 	}
 	/* Put the slot back once the overlay is over. */
 	if (overlay_on) {
-		k_work_reschedule(&oled_dwork, K_MSEC(overlay_left));
+		k_work_reschedule(&oled_overlay_end, K_MSEC(overlay_left));
 	}
-
-	for (uint8_t d = 0; d < remappr_display_count(); d++) {
-		struct remappr_canvas *cv = remappr_display_begin(d);
-
-		if (cv == NULL) {
-			continue;
-		}
-		oled_draw(cv, text, flags, tlen);
-		const int err = remappr_display_end(d);
-
-		if (err != 0) {
-			LOG_WRN("display %u: write failed (%d)", d, err);
-		}
-	}
+	oled_draw(cv, text, flags, tlen);
 }
 
-/* A display's canvas was reset (its rotation changed): draw it again. */
-static void oled_redraw(uint8_t d)
+static void oled_overlay_done(struct k_work *w)
 {
-	ARG_UNUSED(d);
-	if (oled_inited) {
-		k_work_reschedule(&oled_dwork, K_NO_WAIT);
-	}
+	ARG_UNUSED(w);
+	remappr_screen_changed();
 }
 
 /* ---- battery overlay ------------------------------------------------------ */
@@ -192,9 +175,7 @@ static void oled_battery_show(const struct remappr_battery_reading *r, bool low,
 		oled_overlay_until = k_uptime_get_32() + ms;
 		oled_overlay_on = true;
 	}
-	if (oled_inited) {
-		k_work_reschedule(&oled_dwork, K_NO_WAIT);
-	}
+	remappr_screen_changed();
 }
 
 REMAPPR_BATTERY_LISTENER_DEFINE(oled_battery, .show = oled_battery_show);
@@ -246,12 +227,11 @@ int remappr_oled_init(void)
 	(void)remappr_node_bus_add_control_handler(REMAPPR_PKT_DISPLAY_DATA,
 						   oled_on_control, NULL);
 
-	remappr_display_set_redraw(oled_redraw);
 	LOG_INF("OLED service: %u display(s)", remappr_display_count());
 
-	k_work_init_delayable(&oled_dwork, oled_render_work);
+	k_work_init_delayable(&oled_overlay_end, oled_overlay_done);
 	oled_inited = true;
-	k_work_reschedule(&oled_dwork, K_NO_WAIT);
+	remappr_screen_set_fallback(oled_fallback);
 	return 0;
 }
 

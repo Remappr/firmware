@@ -12,6 +12,9 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+#include <remappr/config_consumer.h>
+#endif
 #include <remappr/byte_order.h>
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
@@ -53,6 +56,9 @@ static void apply_defaults(void)
 #if defined(CONFIG_REMAPPR_POWER)
 	remappr_power_svc_config_apply(NULL, 0);
 #endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	remappr_config_consumers_apply(NULL, 0);
+#endif
 }
 
 /* A config's tables: the image's own, then the ones every image shares (the
@@ -67,6 +73,9 @@ static int check_all(const uint8_t *blob, size_t len)
 #if defined(CONFIG_REMAPPR_POWER)
 	rc = (rc != 0) ? rc : remappr_power_svc_config_check(blob, len);
 #endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	rc = (rc != 0) ? rc : remappr_config_consumers_check(blob, len);
+#endif
 	return rc;
 }
 
@@ -80,6 +89,11 @@ static int apply_all(const uint8_t *blob, size_t len)
 #if defined(CONFIG_REMAPPR_POWER)
 	if (rc == 0) {
 		remappr_power_svc_config_apply(blob, len);
+	}
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	if (rc == 0) {
+		remappr_config_consumers_apply(blob, len);
 	}
 #endif
 	return rc;

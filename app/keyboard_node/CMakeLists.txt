@@ -8,7 +8,7 @@ project(remappr_keyboard_node)
 target_sources(app PRIVATE src/main.c src/kb_layout.c src/kb_input.c src/kb_config.c
 		       src/kb_rgb.c src/kb_sinks.c src/kb_control.c src/kb_engine.c
 		       src/kb_node_bus.c
-		       src/kb_pointer.c)
+		       src/kb_pointer.c src/kb_screen.c)
 
 # Under CONFIG_REMAPPR_CONTROL_AUTH, main.c includes control_auth.h which pulls
 # in <psa/crypto.h> — take the include paths from the mbedTLS interface lib on

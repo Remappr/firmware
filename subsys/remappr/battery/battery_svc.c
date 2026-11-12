@@ -24,6 +24,9 @@
 #endif
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h>
+#if defined(CONFIG_REMAPPR_SCREEN)
+#include <remappr/screen_svc.h>
+#endif
 #endif
 
 LOG_MODULE_REGISTER(remappr_battery, CONFIG_REMAPPR_BATTERY_SVC_LOG_LEVEL);
@@ -394,3 +397,28 @@ static const struct remappr_part_api batt_api = {
 REMAPPR_PART_DEFINE(battery_part, .desc = &batt_desc, .dev = NULL, .api = &batt_api);
 
 #endif /* CONFIG_REMAPPR_PART */
+
+#if defined(CONFIG_REMAPPR_SCREEN)
+/* What a screen can show of the battery (display part design §3.1). */
+static int screen_read(uint8_t id, struct remappr_screen_value *v)
+{
+	struct remappr_battery_reading r;
+
+	if (remappr_battery_svc_get(&r) != 0 || r.soc_percent == REMAPPR_BATTERY_SOC_UNKNOWN) {
+		return -ENODATA;
+	}
+	v->num = (id == REMAPPR_SCREEN_SRC_CHARGING) ? (int32_t)r.charging : r.soc_percent;
+	return 0;
+}
+
+REMAPPR_SCREEN_SOURCE_DEFINE(battery_screen, REMAPPR_SCREEN_SRC_BATTERY,
+			     REMAPPR_SCREEN_SRC_CHARGING, screen_read);
+
+static void screen_kick(const struct remappr_battery_reading *r)
+{
+	ARG_UNUSED(r);
+	remappr_screen_changed();
+}
+
+REMAPPR_BATTERY_LISTENER_DEFINE(battery_screen_kick, .reading = screen_kick);
+#endif

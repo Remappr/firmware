@@ -9,6 +9,7 @@ config REMAPPR_OLED
 	select REMAPPR_MODULE_MGR
 	select DISPLAY
 	select REMAPPR_DISPLAY_PART
+	select REMAPPR_SCREEN
 	help
 	  Node-bus glue that renders the DISPLAY_DATA codec onto the device's
 	  displays (display parts, no LVGL). The main floods one DISPLAY_DATA

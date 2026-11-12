@@ -260,6 +260,9 @@ const struct remappr_keymap *load_stored_config(void);
  * as their lowest config layer; the parts apply it with the config. */
 void kb_apply_matrix_timing(const struct remappr_keymap *km);
 
+/* kb_screen.c: redraw the screens when the active layer changed (run loop). */
+void kb_screen_follow(void);
+
 /* §24: when the store holds no config yet, materialize the built-in (DT-derived)
  * keymap @p km as config v1 so the app can READ + round-trip a factory-fresh
  * node's real multi-layer keymap (otherwise it looks empty and a save would

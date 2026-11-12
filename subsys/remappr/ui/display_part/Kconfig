@@ -5,6 +5,7 @@ config REMAPPR_DISPLAY_PART
 	bool "Remappr display parts"
 	depends on DISPLAY
 	select REMAPPR_CANVAS
+	select CRC
 	select REMAPPR_PART_ADAPTERS
 	help
 	  Every panel as a DISPLAY part: each remappr,display node (any Zephyr

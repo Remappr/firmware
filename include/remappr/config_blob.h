@@ -82,6 +82,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_JOYSTICK = 28, /* joystick axes + hat (input-layout plan §4) */
 	REMAPPR_TBL_SENSOR = 29, /* sensor settings by registry id (sensor-settings plan §4) */
 	REMAPPR_TBL_POWER = 30, /* idle / sleep / off timeouts (sleep-wake design) */
+	REMAPPR_TBL_DISPLAY = 31, /* what each display shows (display part design §3) */
 };
 
 /*
@@ -954,6 +955,32 @@ struct remappr_power_settings;
  */
 int remappr_config_decode_power(const uint8_t *buf, size_t len,
 				struct remappr_power_settings *out);
+
+/* ---- display screens decode (display part design §3) -------------------- */
+
+struct remappr_screen_view;
+struct remappr_screen_page;
+struct remappr_screen_widget;
+
+/**
+ * Find and check the optional TBL_DISPLAY (layout in include/remappr/screen.h)
+ * of a validated blob, and point @p v into it. Checked: the version, the
+ * framing, the counts against REMAPPR_SCREEN_*_MAX, every page's widget run,
+ * every widget's kind, font, size and pool range. Which part a page names is
+ * the screen service's to check (it knows the parts). An absent table gives
+ * page_count 0 and OK.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_display_view(const uint8_t *buf, size_t len, struct remappr_screen_view *v);
+
+/** Page @p i of a view (i < page_count). */
+void remappr_screen_view_page(const struct remappr_screen_view *v, uint8_t i,
+			      struct remappr_screen_page *out);
+
+/** Widget @p i of a view (i < widget_count). */
+void remappr_screen_view_widget(const struct remappr_screen_view *v, uint8_t i,
+				struct remappr_screen_widget *out);
 
 /* ---- joystick decode (input-layout plan §4) ----------------------------- */
 
