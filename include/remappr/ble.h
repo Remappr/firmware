@@ -103,6 +103,18 @@ int remappr_ble_consumer(uint16_t usage);
 int remappr_ble_sysctrl(uint16_t usage);
 #endif
 
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+struct remappr_radio_mouse;
+/**
+ * Send a mouse report (buttons, X/Y, wheel, pan) over HOGP — the same fields as
+ * the USB and 2.4 GHz mouse reports. Requires CONFIG_REMAPPR_BLE_MOUSE, which
+ * adds the report + HID report IDs to the map, so a host bonded before it was
+ * enabled must re-pair once. @return 0, -EAGAIN if no peer is ready, else
+ * negative errno.
+ */
+int remappr_ble_mouse(const struct remappr_radio_mouse *m);
+#endif
+
 /* ---- profile control ----------------------------------------------------- *
  * These drive the manager and queue the resulting action bitmask for the host
  * stack: the Bluetooth host calls run on one system-workqueue item, so these
