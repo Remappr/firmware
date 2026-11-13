@@ -7,6 +7,14 @@
  * power loss mid-write only ever corrupts the inactive slot, so the active
  * config is never lost; a corrupt slot simply loses to the valid one at boot.
  *
+ * COMMIT also writes a small commit marker at the end of the slot
+ * (REMAPPR_CONFIG_STORE_TRAILER_LEN bytes, never part of the blob). At boot a
+ * slot with a marker beats one without, so a blob that was staged but never
+ * committed (unplugged before COMMIT, or rolled back) never becomes active.
+ * Slots written by firmware older than the marker have none; when no slot has
+ * one, the highest valid version wins as before, and the winner gets its
+ * marker added if the end of its slot is still erased.
+ *
  * The slot-selection / staging logic is pure C over an injected flash backend
  * (read/erase/write), so it is unit-tested on native_sim with a RAM backend
  * (no real flash). subsys/remappr/config_store provides the Zephyr flash_map
@@ -37,6 +45,10 @@ enum remappr_store_result {
 	REMAPPR_STORE_ERR_INVALID   = -5, /* staged blob failed validation     */
 	REMAPPR_STORE_ERR_VERSION   = -6, /* staged config_version not newer   */
 };
+
+/** Bytes reserved at the end of each slot for the commit marker. A multiple of
+ *  every supported flash write block (16 B on STM32U5). */
+#define REMAPPR_CONFIG_STORE_TRAILER_LEN 16U
 
 /**
  * Flash backend: two slots of @p slot_size bytes each, addressed 0..slot_size.
@@ -74,6 +86,16 @@ struct remappr_config_store {
 	int8_t   active_slot;   /* -1 = none valid                         */
 	uint32_t active_version;
 	size_t   active_len;
+
+	/* The slot that was active before the last COMMIT, kept until the next
+	 * staging session so a COMMIT whose activation fails can be reverted. */
+	int8_t   prev_slot;     /* -1 = none                               */
+	bool     can_revert;    /* a COMMIT happened and no staging since  */
+
+	/* Slots holding a structurally valid blob (magic, framing, CRC), whether or
+	 * not the content gate accepts it, as seen at init. Bit n = slot n. */
+	uint8_t  stored_mask;
+	uint32_t stored_version[2];
 
 	int8_t   stage_slot;
 	size_t   stage_off;
@@ -117,12 +139,26 @@ remappr_config_store_active_index(const struct remappr_config_store *s)
 	return s->active_slot;
 }
 
-/** Largest blob the store accepts (the scratch buffer size). The host reads this
- *  via GET_LIMITS (§7.4) so it never has to assume a max config size. */
+/**
+ * True if any slot holds a structurally valid blob, even one this image's gate
+ * refused or cannot decode. A caller must not seed a default config over such a
+ * store: the blob may be the user's config from another firmware version.
+ */
+static inline bool
+remappr_config_store_has_stored_blob(const struct remappr_config_store *s)
+{
+	return s->stored_mask != 0U;
+}
+
+/** Largest blob the store accepts (the scratch buffer, less the slot's commit
+ *  marker). The host reads this via GET_LIMITS (§7.4) so it never has to assume
+ *  a max config size. */
 static inline size_t
 remappr_config_store_capacity(const struct remappr_config_store *s)
 {
-	return s->scratch_cap;
+	size_t slot_cap = s->be->slot_size - REMAPPR_CONFIG_STORE_TRAILER_LEN;
+
+	return s->scratch_cap < slot_cap ? s->scratch_cap : slot_cap;
 }
 
 /** True while a staging session is open (BEGIN issued, no COMMIT/ROLLBACK yet). */
@@ -148,7 +184,11 @@ remappr_config_store_stage_offset(const struct remappr_config_store *s)
 int remappr_config_store_active(const struct remappr_config_store *s,
 				const uint8_t **buf, size_t *len);
 
-/** Erase the inactive slot and begin staging a new blob into it. */
+/**
+ * Erase the inactive slot and begin staging a new blob into it. With no active
+ * config, stage into a slot that holds no valid blob, else into the one with
+ * the lower version, so a blob this image refused is kept as long as possible.
+ */
 int remappr_config_store_stage_begin(struct remappr_config_store *s);
 
 /** Append a chunk to the staging slot (ascending order). */
@@ -157,10 +197,20 @@ int remappr_config_store_stage_write(struct remappr_config_store *s,
 
 /**
  * Validate the staged slot and, if it is a valid blob with a config_version
- * newer than the active one, activate it (atomic flip). On success the new
- * blob is loaded into scratch and becomes the active config.
+ * newer than the active one, mark it committed and activate it (atomic flip).
+ * On success the new blob is loaded into scratch and becomes the active config.
+ * A config_version of 0xFFFFFFFF is refused (ERR_VERSION) so the version can
+ * never saturate.
  */
 int remappr_config_store_commit(struct remappr_config_store *s);
+
+/**
+ * Undo the last COMMIT after its activation failed: erase the slot it made
+ * active and make the previous active slot (still intact in flash) active again,
+ * reloading it into scratch. With no previous config the store drops to "no
+ * active". ERR_STATE if there is no COMMIT to revert.
+ */
+int remappr_config_store_revert_commit(struct remappr_config_store *s);
 
 /**
  * Validate the staged slot without committing: returns REMAPPR_STORE_OK if it
@@ -169,7 +219,7 @@ int remappr_config_store_commit(struct remappr_config_store *s);
  */
 int remappr_config_store_validate_staged(struct remappr_config_store *s);
 
-/** Abort staging; the active slot is unchanged. */
+/** Abort staging and erase the staged slot; the active slot is unchanged. */
 int remappr_config_store_rollback(struct remappr_config_store *s);
 
 /**
