@@ -175,10 +175,15 @@ bool remappr_ui_slider_gate(struct remappr_ui_slider *sl, uint8_t val, int deadb
 	const int delta = ((int)val > sl->last_val) ? ((int)val - sl->last_val)
 						     : (sl->last_val - (int)val);
 
+	/* An end of the travel always publishes once it is reached: a slow
+	 * slide closes on the end in steps smaller than the deadband, which
+	 * would otherwise leave the output a few counts short of 0 / 255. */
+	const bool new_end = (val == 0U || val == 255U) && (int)val != sl->last_val;
+
 	/* Deadband suppresses output but does NOT update last_val (drift is
 	 * measured against the last PUBLISHED value). The -1 sentinel forces
 	 * the first sample to publish. */
-	if (sl->last_val >= 0 && delta < deadband) {
+	if (sl->last_val >= 0 && delta < deadband && !new_end) {
 		return false;
 	}
 
