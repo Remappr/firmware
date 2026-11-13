@@ -51,8 +51,8 @@ struct remappr_kbd_state;
 
 /**
  * One HID output transport (a Strategy). ready() is required, plus the keyboard
- * triplet (set_key / set_modifiers / submit) and/or mouse; set_state, consumer
- * and sysctrl are optional. Instances are static (registered once at boot); the
+ * triplet (set_key / set_modifiers / submit) and/or mouse and/or gamepad;
+ * set_state, consumer and sysctrl are optional. Instances are static (registered once at boot); the
  * arbiter never mutates them.
  */
 struct remappr_hid_sink {
@@ -97,6 +97,13 @@ struct remappr_hid_sink {
 	 *  no-op fan-out). A pointer node's sink provides this and leaves the
 	 *  keyboard triplet NULL; remappr_host_link_mouse() routes here. */
 	int (*mouse)(const struct remappr_radio_mouse *report);
+
+	/** Full-state gamepad report: the joystick's 17-byte USB report
+	 *  (REMAPPR_RADIO_GAMEPAD_PAYLOAD, remappr_joy_report_encode()), passed
+	 *  verbatim. NULL on every sink without a gamepad transport. A joystick
+	 *  node's sink provides this and leaves the keyboard triplet NULL;
+	 *  remappr_host_link_gamepad() routes here. */
+	int (*gamepad)(const uint8_t *report);
 };
 
 #ifdef __cplusplus

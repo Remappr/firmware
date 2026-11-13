@@ -1,0 +1,27 @@
+/*
+ * native_sim DT for the matrix part suite: two remappr,kbd-matrix nodes on
+ * gpio-emul pins, the second with its own scan timing.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	matrix_a: kbd-matrix-a {
+		compatible = "remappr,kbd-matrix";
+		diode-direction = "col2row";
+		row-gpios = <&gpio0 0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>,
+			    <&gpio0 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		col-gpios = <&gpio0 2 GPIO_ACTIVE_LOW>, <&gpio0 3 GPIO_ACTIVE_LOW>;
+	};
+
+	matrix_b: kbd-matrix-b {
+		compatible = "remappr,kbd-matrix";
+		diode-direction = "col2row";
+		row-gpios = <&gpio0 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+		col-gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
+		poll-period-ms = <5>;
+		debounce-press-ms = <10>;
+		debounce-release-ms = <20>;
+	};
+};

@@ -22,6 +22,7 @@
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
+#include <remappr/battery_svc.h>
 #include <remappr/behavior.h>
 #include <remappr/hid.h>
 #if defined(CONFIG_REMAPPR_BLE)
@@ -62,6 +63,9 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #include <zephyr/logging/log_ctrl.h> /* runtime log level for the &debug verb */
 #if defined(CONFIG_POWEROFF)
 #include <zephyr/sys/poweroff.h>
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
 #endif
 #if defined(CONFIG_RETENTION_BOOT_MODE)
 #include <zephyr/retention/bootmode.h>
@@ -134,6 +138,12 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		break;
 	case REMAPPR_SYS_SOFT_OFF:
 		LOG_INF("System behavior: soft-off");
+#if defined(CONFIG_REMAPPR_POWER)
+		/* With its wake inputs armed, where the device can wake from off. */
+		if (remappr_power_svc_off_now() == 0) {
+			break;
+		}
+#endif
 #if defined(CONFIG_POWEROFF)
 		sys_poweroff(); /* does not return */
 #else
@@ -182,6 +192,10 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 	}
 	case REMAPPR_SYS_DEBUG_TOGGLE:
 		engine_debug_toggle();
+		break;
+	case REMAPPR_SYS_BATTERY_SHOW:
+		/* No battery service (no source): nothing to show. */
+		remappr_battery_svc_show();
 		break;
 	case REMAPPR_SYS_NKRO_TOGGLE:
 		remappr_hid_set_nkro(!remappr_hid_nkro_enabled());

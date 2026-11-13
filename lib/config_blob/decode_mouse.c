@@ -1,7 +1,8 @@
 /*
  * Remappr config blob — MOUSE table decoder (§4b): pointer/mouse-node settings
  * (sensor CPI + pointer acceleration curve; from table version 2 also the axis
- * inverts and swap, the scroll divisor and the button map) a config declares
+ * inverts and swap, the scroll divisor and the button map; from version 3 the
+ * DPI stages, input-layout plan §3) a config declares
  * for the pointing device. Decodes the optional TBL_MOUSE table (layout
  * documented in include/remappr/config_blob.h) into a remappr_mouse_config the
  * pointer driver applies locally. Pure C, fully bounds-checked — the §21 final
@@ -17,7 +18,7 @@
 #include <string.h>
 
 #define TBL_VERSION_MIN 1U
-#define TBL_VERSION_MAX 2U
+#define TBL_VERSION_MAX 3U
 
 /* What a version-1 (or absent) table means for the version-2 fields. */
 static void v2_identity(struct remappr_mouse_config *cfg)
@@ -46,6 +47,49 @@ static int decode_v2_tail(const uint8_t *tail, struct remappr_mouse_config *cfg)
 	}
 	cfg->scroll_divisor = tail[0];
 	return REMAPPR_CONFIG_OK;
+}
+
+/* The version-3 tail after the v2 one: the DPI stages. At most five, each one
+ * set, and the starting stage among them. */
+static int decode_v3_tail(const uint8_t *tail, struct remappr_mouse_config *cfg)
+{
+	uint8_t count = tail[0];
+	uint8_t stage = tail[1];
+
+	if (count > REMAPPR_MOUSE_DPI_STAGES_MAX ||
+	    (count > 0U && stage >= count)) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	for (uint8_t i = 0; i < count; i++) {
+		uint16_t dpi = rd_u16(&tail[2U + 2U * i]);
+
+		if (dpi == 0U) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+		cfg->dpi_stages[i] = dpi;
+	}
+	cfg->dpi_stage_count = count;
+	cfg->dpi_stage = (count > 0U) ? stage : 0U;
+	return REMAPPR_CONFIG_OK;
+}
+
+/* The tails of a version-2/3 table, which start at @p tail. On a refusal the
+ * tail fields go back to the identity. */
+static int decode_tails(const uint8_t *tail, uint16_t ver,
+			struct remappr_mouse_config *cfg)
+{
+	int rc = decode_v2_tail(tail, cfg);
+
+	if (rc == REMAPPR_CONFIG_OK && ver >= 3U) {
+		rc = decode_v3_tail(&tail[REMAPPR_MOUSE_TBL_V2_TAIL_LEN], cfg);
+	}
+	if (rc != REMAPPR_CONFIG_OK) {
+		v2_identity(cfg);
+		memset(cfg->dpi_stages, 0, sizeof(cfg->dpi_stages));
+		cfg->dpi_stage_count = 0U;
+		cfg->dpi_stage = 0U;
+	}
+	return rc;
 }
 
 int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
@@ -77,7 +121,8 @@ int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
 	uint8_t  count   = data[4];
 	uint8_t  flags   = data[5];
 	uint32_t pts_len = (uint32_t)count * 4U;
-	uint32_t tail_len = (ver >= 2U) ? REMAPPR_MOUSE_TBL_V2_TAIL_LEN : 0U;
+	uint32_t tail_len = ((ver >= 2U) ? REMAPPR_MOUSE_TBL_V2_TAIL_LEN : 0U) +
+			    ((ver >= 3U) ? REMAPPR_MOUSE_TBL_V3_TAIL_LEN : 0U);
 
 	/* Acceleration points (and the v2 tail) must fit the table frame, and the
 	 * points the caller pool. */
@@ -88,11 +133,10 @@ int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	if (ver >= 2U) {
-		int rc = decode_v2_tail(&data[REMAPPR_MOUSE_TBL_HDR_LEN + pts_len],
-					out_cfg);
+		int rc = decode_tails(&data[REMAPPR_MOUSE_TBL_HDR_LEN + pts_len], ver,
+				      out_cfg);
 
 		if (rc != REMAPPR_CONFIG_OK) {
-			v2_identity(out_cfg);
 			return rc;
 		}
 		/* Unknown flag bits are a newer firmware's; ignore them. */

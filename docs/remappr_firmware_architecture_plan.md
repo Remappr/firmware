@@ -1268,6 +1268,7 @@ The dongle supports multiple paired device types:
 DEVICE_TYPE_KEYBOARD
 DEVICE_TYPE_MOUSE
 DEVICE_TYPE_CONFIG_TOOL
+DEVICE_TYPE_JOYSTICK     (gamepad / flight stick, input-layout plan §7)
 ```
 
 ### ESB Pipe Map
@@ -1345,16 +1346,18 @@ and resumes (see Session Resume).
 ### Dongle HID Failsafe
 
 If a device goes silent for **~100 ms**, the dongle sends an all-keys-up report for it to the
-host. A dead radio link must never leave a stuck key on screen.
+host, releases its mouse buttons and puts a gamepad it held back to neutral. A dead radio link
+must never leave a stuck key, button or deflected stick on screen.
 
 ### Dongle Output
 
 ```text
-USB Composite HID
-  ├─ keyboard HID (boot 6KRO interface + NKRO report)
+USB Composite HID (one interface per report, no report IDs)
+  ├─ keyboard HID (boot 6KRO interface + NKRO interface)
   ├─ mouse HID (16-bit X/Y)
-  ├─ consumer + system controls (report IDs)
-  └─ vendor/config HID (Remappr control bridge)
+  ├─ consumer control, system control
+  ├─ vendor/config HID (Remappr control bridge)
+  └─ gamepad HID (17-byte joystick report, input-layout plan §7)
 ```
 
 ---
@@ -1369,8 +1372,10 @@ mice).*
 - hop table: 8–16 channels, distributed to devices inside the sync beacon — devices never
   need to negotiate channels; they follow the beacon's map
 - at link-up: blacklist scan (energy detect across the band) seeds the initial map
-- on sustained per-channel failure: dongle swaps the bad channel out of the map and the
-  next beacon carries the update (hop-on-failure)
+- per-channel failure is judged per window, but the map changes only when the user asks
+  (DONGLE CHANGE_CHANNELS): every node remembers the map it last heard so it re-links in
+  one hop cycle after a reboot; a change rolls out one slot at a time so nodes follow it
+  (changed 2026-10-23; it used to swap a failing channel on its own)
 - algorithm reference: Nordic Gazell's channel model — the algorithm is ported/reimplemented
   for the ESB link layer, not linked in
 ```

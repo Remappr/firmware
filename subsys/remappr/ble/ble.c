@@ -18,6 +18,9 @@
  */
 
 #include <remappr/ble.h>
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+#include <remappr/battery_svc.h>
+#endif
 #include <remappr/hid_report.h>
 #include <remappr/profile_slots.h>
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
@@ -907,3 +910,15 @@ int remappr_ble_set_battery(uint8_t soc_percent)
 	}
 	return bt_bas_set_battery_level(soc_percent);
 }
+
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+/* P2: keep the BLE Battery Service current from the battery service, a direct
+ * BLE host's only source of the charge. BAS notifies only on a change, so an
+ * unchanged reading costs nothing on air; an unknown one is refused above. */
+static void ble_battery_reading(const struct remappr_battery_reading *r)
+{
+	(void)remappr_ble_set_battery(r->soc_percent);
+}
+
+REMAPPR_BATTERY_LISTENER_DEFINE(ble_battery, .reading = ble_battery_reading);
+#endif

@@ -189,12 +189,9 @@ static const struct remappr_tdma_config tdma_grid = {
 #if DT_NODE_HAS_PROP(DONGLE_RADIO_NODE, channel_seed)
 static const uint8_t allowed_channels[] = DT_PROP(DONGLE_RADIO_NODE, channel_seed);
 #else
-static const uint8_t allowed_channels[] = {
-	/* active map (first 8, diverse spread); replacement pool (last 8,
-	 * clear Wi-Fi guard bands first). Mirrors the board overlays. */
-	2, 15, 24, 40, 50, 62, 74, 79,
-	25, 49, 76, 80, 34, 58, 12, 68,
-};
+/* active map (first 8, diverse spread); replacement pool (last 8, clear Wi-Fi
+ * guard bands first). Mirrors the board overlays; nodes hunt the same list. */
+static const uint8_t allowed_channels[] = REMAPPR_RADIO_CHANNEL_SEED_DEFAULT;
 #endif
 
 
@@ -303,6 +300,11 @@ static void execute_actions(int actions, const struct remappr_hub_out *out)
 	if (actions & REMAPPR_HUB_ACT_SYSTEM) {
 		submit_warn("system", remappr_dongle_usb_system(out->system));
 	}
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+	if (actions & REMAPPR_HUB_ACT_GAMEPAD) {
+		submit_warn("gamepad", remappr_dongle_usb_gamepad(out->gamepad));
+	}
+#endif
 	if (actions & REMAPPR_HUB_ACT_TX) {
 		tx_queue_push(out->tx, out->tx_len);
 	}
@@ -402,6 +404,10 @@ static void beacon_window(uint64_t now)
 	 * transmits its uplinks on the same dwell channel, so they are received
 	 * without any per-period re-tune. */
 	if ((period_num % REMAPPR_RADIO_HOP_PERIODS) == 0U) {
+		/* A planned channel change moves a slot now and then; this beacon
+		 * (still on this dwell's channel) carries the new map. */
+		dongle_channels_tick(period_num);
+
 		int len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
 
 		if (len < 0) {
@@ -611,6 +617,9 @@ int remappr_dongle_run(void)
 		LOG_ERR("Hub init failed (%d)", err);
 		return -EIO;
 	}
+
+	/* The hop map every node remembers, kept across our reboot. */
+	dongle_channels_load();
 
 	/* Pushed settings (TBL_DONGLE) over the Kconfig defaults; after the hub
 	 * init, which would otherwise reset the failsafe horizons it sets. */

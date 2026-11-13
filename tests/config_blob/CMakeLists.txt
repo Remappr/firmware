@@ -11,6 +11,7 @@ target_sources(app PRIVATE
 	src/test_key_override_decode.c
 	src/test_leader_decode.c
 	src/test_encoder_decode.c
+	src/test_slider_decode.c
 	src/test_decode.c
 	src/test_e2e.c
 	src/test_fuzz.c
@@ -26,4 +27,8 @@ target_sources(app PRIVATE
 	src/test_link_profile_decode.c
 	src/test_dongle_decode.c
 	src/test_radio_decode.c
+	src/test_power_decode.c
+	src/test_display_decode.c
+	src/test_joystick_decode.c
+	src/test_sensor_decode.c
 )

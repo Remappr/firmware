@@ -788,6 +788,50 @@ ZTEST(cluster_decode, test_unplace_unknown_is_noop)
  * Encoders are addressed by index, not by matrix cell, so they get their own
  * first-fit pass above the encoders the coordinator itself owns. */
 
+/* Slider cluster proposal A2: followers' sliders stack above the
+ * coordinator's own, ranges never overlap, and a rank resolves within its
+ * node's range only. */
+ZTEST(cluster_decode, test_place_and_resolve_sliders)
+{
+	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};
+	const struct remappr_cluster_node *a = NULL, *b = NULL;
+	uint8_t abs = 0U;
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_a, 4,
+					    2, 2, 100, 0, &a),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_equal(remappr_cluster_resolve_slider(a, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_OOB, "no sliders placed yet");
+	/* floor 1 = the coordinator's own fader. */
+	zassert_true(remappr_cluster_place_sliders(&cfg, (struct remappr_cluster_node *)a,
+						   2, 8, 1));
+	zassert_equal(a->slider_base, 1);
+
+	zassert_equal(remappr_cluster_place(&cfg, ARRAY_SIZE(node_pool), uid_b, 6,
+					    2, 2, 100, 0, &b),
+		      REMAPPR_CLUSTER_PLACE_OK);
+	zassert_true(remappr_cluster_place_sliders(&cfg, (struct remappr_cluster_node *)b,
+						   1, 8, 1));
+	zassert_equal(b->slider_base, 3, "above a's two");
+
+	zassert_equal(remappr_cluster_resolve_slider(a, 1, &abs), REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 2);
+	zassert_equal(remappr_cluster_resolve_slider(b, 0, &abs), REMAPPR_CLUSTER_RESOLVE_OK);
+	zassert_equal(abs, 3);
+	zassert_equal(remappr_cluster_resolve_slider(b, 1, &abs), REMAPPR_CLUSTER_RESOLVE_OOB);
+	zassert_equal(remappr_cluster_resolve_slider(NULL, 0, &abs),
+		      REMAPPR_CLUSTER_RESOLVE_NO_NODE);
+
+	/* None to place is fine; past the space is refused and leaves no range. */
+	zassert_true(remappr_cluster_place_sliders(&cfg, (struct remappr_cluster_node *)b,
+						   0, 8, 1));
+	struct remappr_cluster_node *bb = (struct remappr_cluster_node *)b;
+
+	bb->slider_count = 0U;
+	zassert_false(remappr_cluster_place_sliders(&cfg, bb, 6, 8, 1), "3 + 6 > 8");
+	zassert_equal(bb->slider_count, 0U);
+}
+
 ZTEST(cluster_decode, test_place_encoders_stack_above_floor)
 {
 	struct remappr_cluster_config cfg = {.node_count = 0, .nodes = node_pool};

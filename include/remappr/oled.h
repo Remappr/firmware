@@ -1,15 +1,15 @@
 /*
  * Remappr OLED service (architecture plan §7, M10c) — the node-bus glue that
- * renders the DISPLAY_DATA codec (include/remappr/display.h) onto a node's small
- * OLED via the Zephyr character framebuffer (CFB, no LVGL).
+ * renders the DISPLAY_DATA codec (include/remappr/display.h) onto a node's
+ * displays (display parts, <remappr/display_part.h>; no LVGL).
  *
  * The main floods a DISPLAY_DATA verb over the §7 downstream CONTROL plane; every
  * addressed node latches the per-slot text and re-renders its framebuffer. Each
  * slot is a logical line; text is laid out top-to-bottom at a fixed row pitch.
  *
- * The chosen `zephyr,display` is optional: a node without one (or native_sim)
- * still latches the per-slot text, only the CFB render is skipped — so the path
- * stays unit-testable (remappr_oled_slot_text reads the latched state back).
+ * A display is optional: a node without one (or native_sim) still latches the
+ * per-slot text and draws nothing — so the path stays unit-testable
+ * (remappr_oled_slot_text reads the latched state back).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -27,8 +27,8 @@ extern "C" {
 #endif
 
 /**
- * Register the DISPLAY_DATA control sink, bind the chosen display (if any),
- * init CFB and clear the screen. Requires remappr_node_bus_init() to have run.
+ * Register the DISPLAY_DATA control sink and draw the (empty) slots on every
+ * display. Requires remappr_node_bus_init() to have run.
  * Idempotent. @return 0 or a negative errno.
  */
 int remappr_oled_init(void);

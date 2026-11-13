@@ -141,6 +141,17 @@ jobs:
             -d build/mouse-52840-radio -- -Dmouse_EXTRA_CONF_FILE=radio_local.conf
           test -f build/mouse-52840-radio/mouse/zephyr/zephyr.hex
 
+      - name: Build joystick (native_sim)
+        run: west build -p always -b native_sim remappr-firmware/app/joystick -d build/joystick-native
+
+      - name: Build joystick (nrf52840dk, USB gamepad)
+        # Gamepad HID + the analog-axis driver over the SAADC + the JOYSTICK
+        # verbs (input-layout plan §4). USB only; the radio leg comes later.
+        run: |
+          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/joystick \
+            -d build/joystick-52840
+          test -f build/joystick-52840/joystick/zephyr/zephyr.hex
+
       - name: Build dongle (native_sim)
         run: west build -p always -b native_sim remappr-firmware/app/dongle -d build/dongle-native
 

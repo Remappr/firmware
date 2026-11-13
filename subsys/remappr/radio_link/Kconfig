@@ -35,15 +35,22 @@ choice REMAPPR_RADIO_DEVICE_TYPE
 	default REMAPPR_RADIO_DEVICE_KEYBOARD
 	help
 	  The device type sent in the pairing request. The dongle lists the node
-	  by it, and the link core picks the TDMA slot from it (keyboard or
-	  mouse slots). A mouse image picks MOUSE; everything else stays a
-	  keyboard.
+	  by it, and the link core picks the TDMA slot from it (keyboard slots,
+	  or the dense mouse slots for a mouse or joystick). A mouse image picks
+	  MOUSE, a joystick image JOYSTICK; everything else stays a keyboard.
 
 config REMAPPR_RADIO_DEVICE_KEYBOARD
 	bool "Keyboard"
 
 config REMAPPR_RADIO_DEVICE_MOUSE
 	bool "Mouse"
+
+config REMAPPR_RADIO_DEVICE_JOYSTICK
+	bool "Joystick"
+	help
+	  A gamepad or flight stick: it sends its gamepad report over the
+	  radio (REMAPPR_RADIO_REPORT_GAMEPAD) and the dongle hands it to its
+	  gamepad interface (docs/input-layout-joystick-plan.md §7).
 
 endchoice
 
@@ -55,20 +62,6 @@ config REMAPPR_RADIO_AUTOPAIR
 	  the pairing window open and pairs TOFU without any local user
 	  action — the dongle's pairing button still gates the exchange
 	  (§17). Disable to require an explicit remappr_radio_pair() call.
-
-config REMAPPR_RADIO_BATTERY_REPORT_S
-	int "Seconds between §5.9 battery reports"
-	depends on REMAPPR_BATTERY
-	default 60
-	range 1 3600
-	help
-	  How often the node samples its gauge and sends a REPORT_BATTERY
-	  uplink, which is the dongle node directory's only source of
-	  battery_soc (DONGLE.LIST_NODES / GET_NODE_INFO). The value is
-	  full-state, so an unchanged charge is re-sent to repair a dongle
-	  that restarted; one frame per period is negligible next to the
-	  input traffic. A board whose remappr_battery_read() returns
-	  -ENOTSUP never sends regardless of this setting.
 
 config REMAPPR_RADIO_SPI_NOP_RETRIES
 	int "SPI tier: re-reads when DATA_READY is up but a NOP was clocked"

@@ -1,13 +1,13 @@
 /*
- * Remappr battery measurement backend (P2). Devicetree-selected per the
- * universal config-driven mandate — no hardcoded pins. The state-of-charge
- * curve and telemetry codec are pure C in battery.c; this file only samples
- * hardware, so it is the bench-gated half (CI builds the SOURCE_NONE default).
+ * Remappr battery measurement backend (P2). The board's `remappr,battery` node
+ * says where the charge comes from (dts/bindings/remappr,battery.yaml) — no
+ * hardcoded pins. The state-of-charge curve and telemetry codec are pure C in
+ * battery.c; this file only samples hardware.
  *
- *   CONFIG_REMAPPR_BATTERY_SOURCE_FUEL_GAUGE  chosen `remappr,fuel-gauge` dev
- *   CONFIG_REMAPPR_BATTERY_SOURCE_ADC         chosen `remappr,battery-adc`
- *                                             io-channel + divider DT props
- *   CONFIG_REMAPPR_BATTERY_SOURCE_NONE        no source (returns -ENOTSUP)
+ *   CONFIG_REMAPPR_BATTERY_SOURCE_FUEL_GAUGE  the node's `fuel-gauge` device
+ *   CONFIG_REMAPPR_BATTERY_SOURCE_ADC         the node's `io-channels` + its
+ *                                             divider props
+ *   neither                                   no source (returns -ENOTSUP)
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -29,15 +29,18 @@ static void battery_set_unknown(struct remappr_battery_reading *out)
 #include <zephyr/devicetree.h>
 #include <zephyr/sys/util.h>
 
+#define BATT_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(remappr_battery)
+
+BUILD_ASSERT(!(DT_NODE_HAS_PROP(BATT_NODE, io_channels) &&
+	       DT_NODE_HAS_PROP(BATT_NODE, fuel_gauge)),
+	     "remappr,battery: set io-channels or fuel-gauge, not both");
+
 /* Cell chemistry from the optional `remappr,battery` node (`ocv-curve`, flat
  * <mv pct> pairs — dts/bindings/remappr,battery.yaml): a board that declares
  * its cell gets its own discharge curve; the built-in single-cell Li-Po table
  * is only the no-config fallback (universal config-driven mandate). */
-#if DT_HAS_COMPAT_STATUS_OKAY(remappr_battery) &&                             \
-	DT_NODE_HAS_PROP(DT_COMPAT_GET_ANY_STATUS_OKAY(remappr_battery),      \
-			 ocv_curve)
-static const uint16_t batt_ocv_curve[] =
-	DT_PROP(DT_COMPAT_GET_ANY_STATUS_OKAY(remappr_battery), ocv_curve);
+#if DT_NODE_HAS_PROP(BATT_NODE, ocv_curve)
+static const uint16_t batt_ocv_curve[] = DT_PROP(BATT_NODE, ocv_curve);
 BUILD_ASSERT(ARRAY_SIZE(batt_ocv_curve) >= 4U &&
 		     (ARRAY_SIZE(batt_ocv_curve) % 2U) == 0U,
 	     "ocv-curve must be at least two flat <mv pct> pairs");
@@ -63,7 +66,7 @@ static uint8_t battery_soc(uint16_t mv)
 #include <zephyr/sys/util.h>
 
 static const struct device *const fuel_gauge =
-	DEVICE_DT_GET(DT_CHOSEN(remappr_fuel_gauge));
+	DEVICE_DT_GET(DT_PHANDLE(BATT_NODE, fuel_gauge));
 
 int remappr_battery_read(struct remappr_battery_reading *out)
 {
@@ -100,10 +103,7 @@ int remappr_battery_read(struct remappr_battery_reading *out)
 #elif defined(CONFIG_REMAPPR_BATTERY_SOURCE_ADC)
 
 #include <zephyr/drivers/adc.h>
-#include <zephyr/devicetree.h>
 #include <zephyr/sys/atomic.h>
-
-#define BATT_NODE DT_CHOSEN(remappr_battery_adc)
 
 static const struct adc_dt_spec batt_adc = ADC_DT_SPEC_GET(BATT_NODE);
 
@@ -180,7 +180,7 @@ int remappr_battery_read(struct remappr_battery_reading *out)
 	return 0;
 }
 
-#else /* CONFIG_REMAPPR_BATTERY_SOURCE_NONE */
+#else /* no source */
 
 int remappr_battery_read(struct remappr_battery_reading *out)
 {

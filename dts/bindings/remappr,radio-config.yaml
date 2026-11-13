@@ -1,11 +1,12 @@
-# Remappr 2.4 GHz dongle radio configuration. RF parameters that are naturally
-# arrays live here in devicetree (Kconfig has no array type) per the
-# universal-config mandate. Currently the channel hop-map seed; the §16 link-up
-# energy scan + remappr_chanmap refine it at runtime.
+# Remappr 2.4 GHz radio configuration (dongle and nodes). RF parameters that are
+# naturally arrays live here in devicetree (Kconfig has no array type) per the
+# universal-config mandate. Currently the channel seed: the dongle's starting hop
+# map + pool, and the channels a node hunts after the ones it remembers. Both
+# default to REMAPPR_RADIO_CHANNEL_SEED_DEFAULT without this node.
 #
 # SPDX-License-Identifier: Apache-2.0
 
-description: Remappr 2.4 GHz dongle radio configuration
+description: Remappr 2.4 GHz radio configuration (dongle and nodes)
 
 compatible: "remappr,radio-config"
 
@@ -16,6 +17,8 @@ properties:
     description: |
       Initial 2.4 GHz channel hop-map seed: ESB RF channel numbers, each
       0..REMAPPR_RADIO_CHANNEL_MAX (100). The dongle seeds remappr_chanmap with
-      these and swaps bad channels out at runtime, so it is a starting spread
-      across the band rather than a fixed plan. Interleave the entries so the
-      first few already span the band.
+      these (first REMAPPR_RADIO_HOP_MIN = map, the rest = pool); the user can
+      swap channels in from the pool later (DONGLE CHANGE_CHANNELS), so it is a
+      starting spread across the band rather than a fixed plan. A node hunts
+      these after the channels it remembers, so dongle and node should agree.
+      Interleave the entries so the first few already span the band.

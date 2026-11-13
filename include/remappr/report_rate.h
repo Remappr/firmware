@@ -47,6 +47,16 @@ uint16_t remappr_report_rate_clamp(uint16_t desired_hz, uint16_t usb_cap_hz,
 uint8_t remappr_report_rate_supported_mask(uint16_t usb_cap_hz,
 					   uint16_t radio_cap_hz);
 
+/**
+ * Pace a report stream to @p hz: how long (µs) until the next report may go,
+ * given the last one went at @p last_us and the time is @p now_us. 0 = send now.
+ * @p hz 0 means unpaced (always 0). Times are a free-running u32 µs clock; the
+ * difference is modular, so a wrap between the two is fine (an idle longer than
+ * ~71 min may cost one wait of at most a period).
+ */
+uint32_t remappr_report_rate_wait_us(uint32_t now_us, uint32_t last_us,
+				     uint16_t hz);
+
 #ifdef __cplusplus
 }
 #endif

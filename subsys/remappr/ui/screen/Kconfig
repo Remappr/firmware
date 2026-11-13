@@ -1,0 +1,37 @@
+# Remappr screen service (display part design §3).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_SCREEN
+	bool "Remappr screens (what each display shows)"
+	depends on REMAPPR_DISPLAY_PART
+	select REMAPPR_CONFIG_CONSUMERS if REMAPPR_CONFIG_BLOB
+	help
+	  Draws the pages of the config's TBL_DISPLAY on the display parts:
+	  text, values the device's services provide (layer, battery, host
+	  values...), bars, images and a clock. A display no page names shows
+	  the fallback content (the OLED service's text slots).
+
+if REMAPPR_SCREEN
+
+config REMAPPR_SCREEN_DISPLAYS_MAX
+	int "Most displays one device drives"
+	default 4
+	range 1 8
+
+config REMAPPR_SCREEN_TICK_MS
+	int "Redraw period while a shown page has a value on it (ms)"
+	default 250
+	range 50 5000
+	help
+	  The panel is only written when the frame differs, so a short period
+	  costs drawing time, not bus traffic.
+
+config REMAPPR_SCREEN_INIT_PRIORITY
+	int "Init priority (APPLICATION level, after the display parts)"
+	default 91
+
+module = REMAPPR_SCREEN
+module-str = Remappr screens
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_SCREEN

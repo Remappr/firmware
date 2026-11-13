@@ -1,0 +1,7 @@
+tests:
+  remappr.off_wake_plan:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr power

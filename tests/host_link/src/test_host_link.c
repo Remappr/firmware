@@ -34,6 +34,8 @@ struct mock_rec {
 	int last_sysctrl;  /* -1 = never called */
 	int mouse_submits; /* count of mouse() calls */
 	uint8_t last_mouse_buttons; /* button byte of the last routed report */
+	int gamepad_submits; /* count of gamepad() calls */
+	uint8_t last_gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD]; /* last routed report */
 	int set_key_calls;   /* per-usage set_key() calls */
 	int set_state_calls; /* whole-state set_state() calls (fast path) */
 };
@@ -97,6 +99,21 @@ static int mock1_mouse(const struct remappr_radio_mouse *m)
 	return 0;
 }
 
+/* Gamepad op (input-layout plan §7) — on the USB(0) and dongle(1) sinks only,
+ * like the pointer op. */
+static int mock0_gamepad(const uint8_t *r)
+{
+	rec[0].gamepad_submits++;
+	memcpy(rec[0].last_gamepad, r, sizeof(rec[0].last_gamepad));
+	return 0;
+}
+static int mock1_gamepad(const uint8_t *r)
+{
+	rec[1].gamepad_submits++;
+	memcpy(rec[1].last_gamepad, r, sizeof(rec[1].last_gamepad));
+	return 0;
+}
+
 /* Whole-state fast path (optional set_state op) for the USB mock: copies the
  * state verbatim so a test can see exactly what the arbiter handed over. */
 static void mock0_set_state(const struct remappr_kbd_state *st)
@@ -113,14 +130,14 @@ static const struct remappr_hid_sink sink_usb = {
 	.ready = mock0_ready, .set_key = mock0_set_key,
 	.set_modifiers = mock0_set_modifiers, .submit = mock0_submit,
 	.consumer = mock0_consumer, .sysctrl = mock0_sysctrl,
-	.mouse = mock0_mouse,
+	.mouse = mock0_mouse, .gamepad = mock0_gamepad,
 };
 static const struct remappr_hid_sink sink_radio = {
 	.name = "2.4 GHz dongle", .priority = REMAPPR_XPORT_DONGLE,
 	.ready = mock1_ready, .set_key = mock1_set_key,
 	.set_modifiers = mock1_set_modifiers, .submit = mock1_submit,
 	.consumer = mock1_consumer, .sysctrl = NULL,
-	.mouse = mock1_mouse,
+	.mouse = mock1_mouse, .gamepad = mock1_gamepad,
 };
 static const struct remappr_hid_sink sink_ble = {
 	.name = "BLE", .priority = REMAPPR_XPORT_BLE,
@@ -815,3 +832,73 @@ ZTEST(host_link, test_health_owed_mouse_and_media_release)
 	zassert_equal(rec[0].last_consumer, 0, "media key left held on USB");
 }
 #endif /* CONFIG_REMAPPR_HOST_LINK_HEALTH */
+
+/* ---- gamepad (input-layout plan §7) ------------------------------------------- */
+
+static const uint8_t pad_neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+/* A gamepad report rides the highest-priority ready sink with a gamepad op;
+ * BLE has none, so it is skipped. */
+ZTEST(host_link, test_gamepad_follows_active_link)
+{
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	pad[0] = 0x01;
+	register_all();
+
+	zassert_equal(remappr_host_link_gamepad(pad), -EAGAIN, "no link at all");
+
+	rec[2].ready = true;
+	zassert_equal(remappr_host_link_gamepad(pad), -EAGAIN,
+		      "BLE has no gamepad transport");
+	zassert_equal(rec[2].gamepad_submits, 0);
+
+	rec[1].ready = true;
+	zassert_ok(remappr_host_link_gamepad(pad));
+	zassert_equal(rec[1].gamepad_submits, 1);
+	zassert_mem_equal(rec[1].last_gamepad, pad, sizeof(pad));
+
+	rec[0].ready = true;
+	remappr_host_link_gamepad(pad);
+	zassert_equal(rec[0].gamepad_submits, 1);
+	zassert_mem_equal(rec[0].last_gamepad, pad, sizeof(pad));
+}
+
+/* Switching links puts the gamepad back to neutral on the link left behind,
+ * so a deflected stick cannot stay deflected on a host no longer read. */
+ZTEST(host_link, test_gamepad_neutral_on_switch)
+{
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	pad[5] = 0xFF; /* X = 32767 */
+	pad[6] = 0x7F;
+	register_all();
+	rec[0].ready = true;
+	remappr_host_link_gamepad(pad);
+	zassert_equal(rec[0].gamepad_submits, 1);
+
+	rec[0].ready = false;
+	rec[1].ready = true;
+	remappr_host_link_gamepad(pad);
+	zassert_equal(rec[0].gamepad_submits, 2, "neutral sent to the old link");
+	zassert_mem_equal(rec[0].last_gamepad, pad_neutral, sizeof(pad_neutral));
+	zassert_equal(rec[1].gamepad_submits, 1);
+	zassert_mem_equal(rec[1].last_gamepad, pad, sizeof(pad));
+}
+
+/* A gamepad-only sink (the joystick's USB) registers like a pointer-only one. */
+ZTEST(host_link, test_register_gamepad_only_sink)
+{
+	static const struct remappr_hid_sink pad_only = {
+		.name = "USB gamepad", .priority = REMAPPR_XPORT_USB,
+		.ready = mock0_ready, .gamepad = mock0_gamepad,
+	};
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	zassert_ok(remappr_host_link_register(&pad_only));
+	rec[0].ready = true;
+	pad[4] = 0U; /* hat up */
+	remappr_host_link_gamepad(pad);
+	zassert_equal(rec[0].gamepad_submits, 1);
+	zassert_mem_equal(rec[0].last_gamepad, pad, sizeof(pad));
+}

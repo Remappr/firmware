@@ -1,0 +1,13 @@
+# Remappr joystick report model (docs/input-layout-joystick-plan.md §4).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_JOYSTICK
+	bool "Remappr joystick report model"
+	depends on REMAPPR
+	help
+	  Pure-C gamepad / flight-stick model: the fixed 17-byte HID report
+	  (32 buttons, an 8-way hat, six i16 axes), one analog input from raw
+	  counts through calibration, deadzone, response curve and invert, counted
+	  button / hat / axis holds, and the calibration capture behind the
+	  JOYSTICK CALIBRATE verb. No kernel dependency, so it is unit-tested on
+	  native_sim and shared by the joystick app.

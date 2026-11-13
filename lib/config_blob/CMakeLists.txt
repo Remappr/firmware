@@ -7,9 +7,9 @@ zephyr_library_sources(config_blob.c keymap_decode.c keymap_encode.c
 # the kmd_* declarations in keymap_decode_internal.h.
 zephyr_library_sources(decode_macros.c decode_combos.c decode_conditionals.c
 		       decode_key_overrides.c decode_leaders.c decode_poshold.c
-		       decode_encoders.c decode_mouse.c decode_cluster.c
+		       decode_encoders.c decode_sliders.c decode_mouse.c decode_cluster.c
 		       decode_autocorrect.c decode_dongle.c
-		       decode_radio.c)
+		       decode_radio.c decode_power.c decode_display.c)
 # Link/latency profile resolver + constraint table + its blob decoder (§8, N6).
 zephyr_library_sources(link_profile.c decode_link_profile.c)
 
@@ -24,3 +24,9 @@ zephyr_library_sources_ifdef(CONFIG_REMAPPR_SAFE_BLOB safe_blob.c)
 # regardless of the runtime personality-adapter feature, so it is NOT gateable
 # under CONFIG_REMAPPR_PERSONALITY_ADAPTER.
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_RGB_LED rgb_decode.c)
+
+# TBL_JOYSTICK reads through the joystick model (axis config range checks), so
+# it builds only where that model does: the joystick image and the tests.
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_JOYSTICK decode_joystick.c)
+# TBL_SENSOR decode: only where the sensor-settings library is (sensor-settings plan §4).
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_PART_SETTINGS decode_sensor.c)

@@ -83,6 +83,11 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_SPI_LINK spi_link)
 # pointer REL/BTN, key code->position (pure C, native_sim-tested) — §12/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT ui/input)
 
+# Part settings: descriptors, value rules, TBL_SENSOR checks, SENSOR-namespace
+# replies (pure C, native_sim-tested; docs/sensor-settings-plan.md). Grouped under
+# parts/ with the other device-neutral part models.
+add_subdirectory_ifdef(CONFIG_REMAPPR_PART_SETTINGS parts/settings)
+
 # UI feedback cluster, grouped under ui/feedback (paths only — §29 regroup;
 # Kconfig symbols + flat include/remappr/*.h headers unchanged).
 # RGB effect engine: HSV + time-synced effect render + RGB_SYNC codec
@@ -95,6 +100,12 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC ui/feedback/haptic)
 # DISPLAY_DATA codec for the OLED (pure C, native_sim-tested) — §7.
 add_subdirectory_ifdef(CONFIG_REMAPPR_DISPLAY ui/feedback/display)
 
+# 1-bit canvas + font + panel packing (pure C, native_sim-tested) — display part design §2.
+add_subdirectory_ifdef(CONFIG_REMAPPR_CANVAS ui/canvas)
+
+# Host values store: slots, pieces, expiry (pure C, native_sim-tested) — display part design §4.
+add_subdirectory_ifdef(CONFIG_REMAPPR_HOST_STORE host_values)
+
 # Status LED level logic: which LED is lit for link / pairing / bonded /
 # heartbeat (pure C, native_sim-tested).
 add_subdirectory_ifdef(CONFIG_REMAPPR_STATUS_LED ui/feedback/status_led)
@@ -102,6 +113,16 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_STATUS_LED ui/feedback/status_led)
 # Pointer accumulator: coalesces motion/wheel/button events into one mouse
 # report per tick (pure C, native_sim-tested) — §15/§29.
 add_subdirectory_ifdef(CONFIG_REMAPPR_MOUSE mouse)
+
+# PixArt PAW3395 sensor core: datasheet register sequences, the sequencer that
+# walks them, burst decode and resolution (pure C, native_sim-tested) —
+# docs/paw3395-driver-plan.md. The bus side is drivers/input/remappr_paw3395.c.
+add_subdirectory_ifdef(CONFIG_REMAPPR_PAW3395 paw3395)
+
+# Joystick report model: the 17-byte gamepad report, the analog-axis pipeline
+# (calibration, deadzone, curve), counted holds and calibration capture (pure
+# C, native_sim-tested) — input-layout plan §4.
+add_subdirectory_ifdef(CONFIG_REMAPPR_JOYSTICK joystick)
 
 # On-device autocorrect: reversed-trie dictionary + matcher behind
 # REMAPPR_BH_AUTOCORRECT (pure C, native_sim-tested) — §5.2-E.
@@ -118,6 +139,11 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_ACTION action)
 # §7.4. Feeds the GET_RATE_LIMITS / SET_REPORT_RATE control verbs; the per-board
 # transport retune wires remappr_control_set_rate_ops() separately.
 add_subdirectory_ifdef(CONFIG_REMAPPR_REPORT_RATE report_rate)
+
+# Input layout: the GET_INPUT_LAYOUT pager (INPUT namespace) + a table source
+# merging keymap positions with the board's declared inputs (pure C,
+# native_sim-tested) — input-layout plan §2.
+add_subdirectory_ifdef(CONFIG_REMAPPR_INPUT_LAYOUT input_layout)
 
 # OTA device-side model: BOOTLOADER_COMMAND codec + update-status state machine
 # (pure C, native_sim-tested) — §22.
@@ -139,3 +165,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DIAGNOSTICS diagnostics)
 # native_sim-tested) — P2. The devicetree-selected measurement backend (fuel
 # gauge / ADC divider) is bench-gated; the curve + codec feed LIST_NODES + BAS.
 add_subdirectory_ifdef(CONFIG_REMAPPR_BATTERY battery)
+
+# Power levels: idle clock -> active / idle / sleep / off (pure C, native_sim-
+# tested). The service that applies levels is subsys/remappr/power.
+add_subdirectory_ifdef(CONFIG_REMAPPR_POWER_LEVELS power)

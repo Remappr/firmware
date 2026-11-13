@@ -106,7 +106,12 @@ enum remappr_input_kind {
 	 * local host link, so its resolved power/sleep/wake key goes upstream and
 	 * the master routes it out the active link. Append-only wire value. */
 	REMAPPR_INPUT_SYSCTRL  = 0x4,
-	/* 0x5..0xF reserved (slider/touch/joystick, §12). */
+	/* A mode-A follower's slider moved (slider cluster proposal A1):
+	 * input_id = (u8 position 0..255 << 8) | u8 the follower's slider rank;
+	 * `pressed` reserved (0). The position is absolute, so a lost event heals
+	 * at the next move. Append-only wire value. */
+	REMAPPR_INPUT_SLIDER   = 0x5,
+	/* 0x6..0xF reserved (touch/joystick, §12). */
 };
 
 /* ---- return codes -------------------------------------------------------- */
@@ -300,9 +305,14 @@ int remappr_ctrl_parse_record(const uint8_t *rec, size_t len,
  *  when the sender advertises REMAPPR_NODE_CAP_GEOMETRY (see struct remappr_hello). */
 #define REMAPPR_HELLO_GEOM_WIRE 6U
 
-/** Largest HELLO payload: the fixed part, a full UID and the geometry tail. */
-#define REMAPPR_HELLO_WIRE_MAX \
-	(REMAPPR_HELLO_WIRE_MIN + REMAPPR_HELLO_UID_MAX + REMAPPR_HELLO_GEOM_WIRE)
+/** Slider tail (u8 slider_count) appended after the geometry tail (or the UID
+ *  without one) when the sender advertises REMAPPR_NODE_CAP_SLIDERS. */
+#define REMAPPR_HELLO_SLIDER_WIRE 1U
+
+/** Largest HELLO payload: the fixed part, a full UID and both tails. */
+#define REMAPPR_HELLO_WIRE_MAX                                                 \
+	(REMAPPR_HELLO_WIRE_MIN + REMAPPR_HELLO_UID_MAX + REMAPPR_HELLO_GEOM_WIRE + \
+	 REMAPPR_HELLO_SLIDER_WIRE)
 
 /*
  * Node capability bits (HELLO.caps). Append only — the integer VALUES are frozen
@@ -362,6 +372,12 @@ enum remappr_node_cap {
 	 * the wire stays byte-identical), so geometry is append-only and mixed-version
 	 * safe: an old coordinator ignores the tail and falls back to the static map. */
 	REMAPPR_NODE_CAP_GEOMETRY = 1u << 11,
+	/* Slider cluster proposal A2: the node appends a u8 slider count to its
+	 * HELLO (REMAPPR_HELLO_SLIDER_WIRE, after the geometry tail when that is
+	 * there), so a coordinator places its sliders in the cluster slider space
+	 * and resolves its SLIDER input events. Gated by the bit; a coordinator
+	 * without it ignores the byte and the follower's slider moves. */
+	REMAPPR_NODE_CAP_SLIDERS = 1u << 12,
 };
 
 /* §6 (N5b): the election/roster MAC is HMAC-SHA256 truncated to this many bytes,
@@ -404,6 +420,11 @@ struct remappr_hello {
 	uint8_t  cols;           /**< matrix columns this node scans */
 	uint16_t encoder_count;  /**< encoders this node reports */
 	uint16_t pointer_count;  /**< pointing devices this node reports */
+	/* Slider tail, present iff REMAPPR_NODE_CAP_SLIDERS: as for geometry, the
+	 * encoder writes it when @ref has_sliders is set (the caller sets the
+	 * bit), the decoder only when the bit AND the byte are there. */
+	bool     has_sliders;    /**< slider_count below is meaningful */
+	uint8_t  slider_count;   /**< sliders this node reports */
 };
 
 /**

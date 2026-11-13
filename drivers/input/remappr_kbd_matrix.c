@@ -43,6 +43,7 @@ struct rkm_config {
 	uint16_t debounce_press_ms;
 	uint16_t debounce_release_ms;
 	uint16_t poll_period_ms;
+	uint16_t sleep_poll_ms;
 };
 
 /* Per-slot scan state, one byte: the settled pressed state in the top bit and
@@ -59,6 +60,8 @@ struct rkm_data {
 	 * change requantizes exactly instead of compounding rounding. */
 	uint16_t press_ms;
 	uint16_t release_ms;
+	uint16_t sleep_poll_ms; /* scan cadence while asleep                   */
+	bool asleep;            /* power SLEEP: scan at sleep_poll_ms          */
 	uint8_t press_ticks;
 	uint8_t release_ticks;
 };
@@ -217,13 +220,110 @@ int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 	return 0;
 }
 
+int remappr_kbd_matrix_get_timing(const struct device *dev,
+				  struct remappr_kbd_matrix_timing *out)
+{
+	const struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	*out = (struct remappr_kbd_matrix_timing){
+		.poll_period_ms = data->poll_period_ms,
+		.press_ms = data->press_ms,
+		.release_ms = data->release_ms,
+		.sleep_poll_ms = data->sleep_poll_ms,
+	};
+	return 0;
+}
+
+/* Any key pressed or mid-debounce: the matrix is in use. */
+static bool rkm_busy(const struct device *dev)
+{
+	const struct rkm_config *cfg = dev->config;
+	const struct rkm_data *data = dev->data;
+
+	for (size_t i = 0; i < (size_t)cfg->num_rows * cfg->num_cols; i++) {
+		if (data->slot[i] != 0U) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void rkm_work_handler(struct k_work *work)
 {
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
 	struct rkm_data *data = CONTAINER_OF(dwork, struct rkm_data, work);
 
 	rkm_scan(data->dev);
-	k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms));
+	if (data->asleep && rkm_busy(data->dev)) {
+		data->asleep = false; /* a key woke us: debounce it at full speed */
+	}
+	k_work_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
+							   : data->poll_period_ms));
+}
+
+int remappr_kbd_matrix_set_sleep_poll(const struct device *dev, uint16_t period_ms)
+{
+	const struct rkm_config *cfg = dev->config;
+	struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	data->sleep_poll_ms = (period_ms != 0U) ? period_ms : cfg->sleep_poll_ms;
+	return 0;
+}
+
+int remappr_kbd_matrix_set_sleep(const struct device *dev, bool sleep)
+{
+	struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	data->asleep = sleep;
+	if (!sleep) {
+		k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms));
+	}
+	return 0;
+}
+
+int remappr_kbd_matrix_off_pins(const struct device *dev, struct remappr_kbd_matrix_off_pins *out)
+{
+	const struct rkm_config *cfg = dev->config;
+
+	*out = (struct remappr_kbd_matrix_off_pins){
+		.sense = rkm_sense(cfg),
+		.num_sense = rkm_num_sense(cfg),
+		.drive = rkm_drive(cfg),
+		.num_drive = rkm_num_drive(cfg),
+	};
+	return 0;
+}
+
+int remappr_kbd_matrix_prepare_off(const struct device *dev)
+{
+	struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	(void)k_work_cancel_delayable(&data->work);
+	if (rkm_busy(dev)) {
+		k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms));
+		return -EBUSY;
+	}
+	return 0;
+}
+
+void remappr_kbd_matrix_cancel_off(const struct device *dev)
+{
+	struct rkm_data *data = dev->data;
+
+	k_work_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
+							   : data->poll_period_ms));
 }
 
 static int rkm_init(const struct device *dev)
@@ -236,6 +336,7 @@ static int rkm_init(const struct device *dev)
 
 	data->dev = dev;
 	data->poll_period_ms = cfg->poll_period_ms;
+	data->sleep_poll_ms = cfg->sleep_poll_ms;
 	data->press_ms = cfg->debounce_press_ms;
 	data->release_ms = cfg->debounce_release_ms;
 	rkm_requantize(data);
@@ -291,6 +392,7 @@ static int rkm_init(const struct device *dev)
 		.debounce_press_ms = DT_INST_PROP(n, debounce_press_ms),      \
 		.debounce_release_ms = DT_INST_PROP(n, debounce_release_ms),  \
 		.poll_period_ms = DT_INST_PROP(n, poll_period_ms),            \
+		.sleep_poll_ms = DT_INST_PROP(n, sleep_poll_period_ms),        \
 	};                                                                    \
 	DEVICE_DT_INST_DEFINE(n, rkm_init, NULL, &rkm_data_##n,               \
 			      &rkm_config_##n, POST_KERNEL,                   \

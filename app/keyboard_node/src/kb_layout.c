@@ -96,7 +96,7 @@ static const uint16_t kb_rows[] = DT_PROP(KB_KEYMAP_NODE, rows);
 
 /* Resolve the `placement` token stream into kb_geom[] via the pure parser
  * (lib/keymap_parse). Runs once at boot, before any GET_KEY_LAYOUT request. */
-void layout_build(void)
+static void layout_build_keymap(void)
 {
 	const struct remappr_layout_grid grid = {
 		.columns = KB_COLUMNS,
@@ -110,9 +110,51 @@ void layout_build(void)
 			     kb_geom, KB_NUM_POSITIONS);
 }
 
-#else /* no keymap node (bench / headless): geometry stays zero */
-void layout_build(void) { }
 #endif /* DT_NODE_EXISTS(KB_KEYMAP_NODE) */
+
+/* Extra-input nodes with a `rect` (and `rot`) draw where the board says; the
+ * rest stay zero here and remappr_layout_place_loose() lines them up under the
+ * board. Rotation is stored 0..35999 like a placement key's. */
+#define KB_EXTRA_NODE(inst) DT_INST(inst, remappr_extra_input)
+#define KB_EXTRA_RECT(inst, i) DT_PROP_BY_IDX(KB_EXTRA_NODE(inst), rect, i)
+#define KB_EXTRA_ROT(inst) \
+	((uint16_t)((DT_PROP(KB_EXTRA_NODE(inst), rot) % 36000 + 36000) % 36000))
+#define KB_EXTRA_GEOM(inst, _) \
+	COND_CODE_1(DT_NODE_HAS_PROP(KB_EXTRA_NODE(inst), rect), \
+		({ .x = KB_EXTRA_RECT(inst, 0), .y = KB_EXTRA_RECT(inst, 1), \
+		   .w = KB_EXTRA_RECT(inst, 2), .h = KB_EXTRA_RECT(inst, 3), \
+		   .rotation = KB_EXTRA_ROT(inst), \
+		   .rotx = KB_EXTRA_RECT(inst, 0) + KB_EXTRA_RECT(inst, 2) / 2, \
+		   .roty = KB_EXTRA_RECT(inst, 1) + KB_EXTRA_RECT(inst, 3) / 2 }), \
+		({ 0 }))
+
+#if KB_NUM_EXTRA_NODES > 0
+#define KB_EXTRA_RECT_OK(inst, _) \
+	&& (!DT_NODE_HAS_PROP(KB_EXTRA_NODE(inst), rect) || \
+	    DT_PROP_LEN_OR(KB_EXTRA_NODE(inst), rect, 0) == 4)
+BUILD_ASSERT(1 LISTIFY(KB_NUM_EXTRA_NODES, KB_EXTRA_RECT_OK, ()),
+	     "remappr,extra-input: rect is <x y w h>");
+
+static const struct remappr_key_geom kb_extra_geom[] = {
+	LISTIFY(KB_NUM_EXTRA_NODES, KB_EXTRA_GEOM, (,))
+};
+#endif
+
+void layout_build(void)
+{
+#if DT_NODE_EXISTS(KB_KEYMAP_NODE)
+	layout_build_keymap();
+#endif
+#if KB_NUM_EXTRA_NODES > 0
+	for (size_t i = 0; i < ARRAY_SIZE(kb_extra_geom); i++) {
+		kb_geom[KB_DT_POSITIONS + i] = kb_extra_geom[i];
+	}
+#endif
+	/* Anything still without a size (an extra input with no rect, a headless
+	 * build's inert position) goes in a row under the board, never at 0,0 on
+	 * top of a key. */
+	remappr_layout_place_loose(kb_geom, KB_NUM_POSITIONS);
+}
 
 int code_to_position(uint16_t code)
 {

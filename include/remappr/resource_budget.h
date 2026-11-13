@@ -53,6 +53,7 @@ struct remappr_resource_budget {
 	struct remappr_resource_item leaders;
 	// pattern-check: skip one budget item appended to an existing POD struct
 	struct remappr_resource_item encoders;      /* §4a encoder bindings */
+	struct remappr_resource_item sliders;       /* TBL_SLIDER bindings */
 };
 
 /**

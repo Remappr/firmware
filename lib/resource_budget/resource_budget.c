@@ -33,6 +33,9 @@ void remappr_budget_from_keymap(const struct remappr_keymap *km,
 
 	out->encoders.used = km->num_encoders;
 	out->encoders.capacity = pools->encoders_cap;
+
+	out->sliders.used = km->num_sliders;
+	out->sliders.capacity = pools->sliders_cap;
 }
 
 /* Iteration order matches struct layout so "first overflow" is deterministic. */
@@ -48,6 +51,7 @@ static const struct {
 	{ "key_overrides", offsetof(struct remappr_resource_budget, key_overrides) },
 	{ "leaders",       offsetof(struct remappr_resource_budget, leaders) },
 	{ "encoders",      offsetof(struct remappr_resource_budget, encoders) },
+	{ "sliders",       offsetof(struct remappr_resource_budget, sliders) },
 };
 
 const char *remappr_budget_overflow(const struct remappr_resource_budget *b)

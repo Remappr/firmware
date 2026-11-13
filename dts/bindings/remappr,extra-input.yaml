@@ -17,8 +17,15 @@ description: |
           input-code = <INPUT_KEY_SPACE>;
       };
 
-  Keys that belong to the device's own layout should stay in the keymap node
-  (placement + extra-input-codes) instead, so they get a place in the layout.
+  `rect` (and `rot`) place the key in the drawn layout, like a placement
+  KEY(): 1/100 key-unit, top-left corner. Without a rect the key is lined up
+  in a row under the board, so it never covers another key.
+
+      module_psh_key {
+          compatible = "remappr,extra-input";
+          input-code = <INPUT_KEY_F13>;
+          rect = <450 200 100 100>;
+      };
 
 compatible: "remappr,extra-input"
 
@@ -27,3 +34,14 @@ properties:
     type: int
     required: true
     description: The INPUT_KEY_* code the input driver reports for this key.
+
+  rect:
+    type: array
+    description: |
+      x, y, w, h in 1/100 key-unit (100 = 1.0u); x/y is the top-left corner.
+      Absent: the key goes in a row under the board.
+
+  rot:
+    type: int
+    default: 0
+    description: Rotation in 1/100 degree, clockwise, about the rect's centre.

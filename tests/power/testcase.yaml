@@ -1,0 +1,7 @@
+tests:
+  remappr.power:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr power

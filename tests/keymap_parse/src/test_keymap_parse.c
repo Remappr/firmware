@@ -46,6 +46,46 @@ ZTEST(keymap_parse, test_layout_autogrid)
 	zassert_equal(g[1].rotx, 150);
 }
 
+ZTEST(keymap_parse, test_layout_place_loose)
+{
+	/* Two placed keys (row 0) and two loose ones: the loose keys go in one
+	 * row a quarter unit under the board, left to right, 1.0u each. */
+	struct remappr_key_geom g[4] = {
+		{.x = 0, .y = 0, .w = 100, .h = 100, .rotx = 50, .roty = 50},
+		{.x = 100, .y = 0, .w = 200, .h = 150, .rotx = 200, .roty = 75},
+	};
+
+	remappr_layout_place_loose(g, ARRAY_SIZE(g));
+
+	zassert_equal(g[1].w, 200, "placed keys untouched");
+	zassert_equal(g[2].x, 0);
+	zassert_equal(g[2].y, 175);
+	zassert_equal(g[3].x, 100);
+	zassert_equal(g[3].y, 175);
+	zassert_equal(g[3].w, 100);
+	zassert_equal(g[3].rotx, 150);
+	zassert_equal(g[3].roty, 225);
+}
+
+ZTEST(keymap_parse, test_layout_place_loose_rotated_and_empty)
+{
+	/* A key turned 45 degrees about its centre reaches below its rect: the
+	 * loose row clears it. With nothing placed the row starts at 0,0. */
+	struct remappr_key_geom g[2] = {
+		{.x = 0, .y = 0, .w = 100, .h = 100, .rotation = 4500,
+		 .rotx = 50, .roty = 50},
+	};
+
+	remappr_layout_place_loose(g, ARRAY_SIZE(g));
+	zassert_true(g[1].y >= 100 + 25 + 20, "under the turned corner");
+
+	struct remappr_key_geom none[2] = {0};
+
+	remappr_layout_place_loose(none, ARRAY_SIZE(none));
+	zassert_equal(none[0].y, 0);
+	zassert_equal(none[1].x, 100);
+}
+
 ZTEST(keymap_parse, test_layout_column_wrap)
 {
 	/* columns = 2, three keys: the third wraps to row 1. */

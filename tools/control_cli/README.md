@@ -36,7 +36,20 @@ python3 control_cli.py monitor         # stream live input events (Ctrl-C to sto
 python3 control_cli.py push cfg.blob   # WRITE_BEGIN -> CHUNK* -> VALIDATE -> COMMIT
 python3 control_cli.py get-layout      # KEYBOARD.GET_KEY_LAYOUT (physical board layout)
 python3 control_cli.py get-layout --short-id 0x0007   # relayed via the dongle
+python3 control_cli.py get-inputs      # INPUT.GET_INPUT_LAYOUT (every input of any device)
 python3 control_cli.py --pid 0x0001 info
+python3 control_cli.py joy-state       # JOYSTICK.GET_AXIS_STATE (PID 0x0004 by default)
+python3 control_cli.py joy-config      # JOYSTICK.GET_AXIS_CONFIG
+python3 control_cli.py joy-cal all begin   # CALIBRATE: begin, centre, finish, cancel, reset
+python3 control_cli.py joy-map 0 x --invert   # SET_AXIS_MAP, live until the next COMMIT
+python3 control_cli.py joy-deadzone 0 8 5     # SET_DEADZONE, live until the next COMMIT
+python3 control_cli.py sensors         # SENSOR: every sensor, setting, procedure, reading (PID 0x0003)
+python3 control_cli.py sensor-get 0 lift-cutoff     # one setting, by registry name or id
+python3 control_cli.py sensor-set 0 angle-tune -5   # SET_SETTING, live until the next COMMIT
+python3 control_cli.py sensor-cal 0 begin           # lift calibration: begin, next, cancel, reset, status
+python3 control_cli.py sensor-cal 0 status --watch 10
+python3 control_cli.py sensor-metrics 0             # live readings (surface quality, lifted, ...)
+python3 make_mouse_blob.py cfg.bin --version 15 --sensor 0:lift-cutoff:20   # TBL_SENSOR
 ```
 
 `push` sends the config verbs as plain frames to a node and as universal
@@ -129,3 +142,14 @@ event : u8 0xE0 | u8 event_id | u16 len | payload[len]
 the same wire format the 2.4 GHz dongle relay will forward, so the host decodes
 one layout on every transport. `request()` skips event frames while awaiting a
 response, so events never corrupt a command round-trip.
+
+`make_joystick_blob.py` builds a joystick config (`TBL_PERSONALITY` joystick +
+`TBL_JOYSTICK`, plus optional `TBL_ACTION_BINDING` gamepad actions).
+Calibration is never in a config; use `joy-cal`:
+
+```sh
+python3 make_joystick_blob.py j.rmbc --version 1 --hat-ways 4 \
+	--axis 0:x:aggressive:8:5 --axis 1:y:linear:8:5:invert \
+	--button-action 4:button=10
+python3 control_cli.py --pid 0x0004 push j.rmbc
+```

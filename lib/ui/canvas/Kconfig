@@ -1,0 +1,12 @@
+# Remappr canvas: 1-bit drawing + packing to any panel (display part design §2).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CANVAS
+	bool "Remappr canvas (1-bit drawing for displays)"
+	depends on REMAPPR
+	help
+	  Pure-C 1-bit drawing surface with its own 5x7 font (text, rectangles,
+	  bitmaps) and the packing of its rows into any panel's pixel format
+	  (mono vertical / horizontal tiling, colour bytes per pixel), with the
+	  panel's rotation and inversion applied there. No kernel dependency,
+	  unit-tested on native_sim; the display parts draw through it.

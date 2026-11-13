@@ -1,0 +1,32 @@
+/*
+ * Bench: a "battery" on the nucleo rig. The A5 fader (adc1 channel 1, 0..3.3 V,
+ * tier1_adc_fader overlay) is the cell behind a 13:10 divider, so the fader
+ * reads 0..4.29 V: the top fifth of its travel spans empty (3.3 V) to full
+ * (4.2 V). The BACK button (PC2, oled_enc overlay) is the charger pin:
+ * charging while held. The red LED shows the battery (status LED function
+ * "battery"). Needs tier1_adc_fader + oled_enc overlays first. The fader's
+ * RGB-brightness slider is removed, so A5 is only the battery here (with it, A5
+ * at GND also turned the strip off).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/delete-node/ &{/fader};
+
+/ {
+	bench_battery {
+		compatible = "remappr,battery";
+		io-channels = <&adc1 1>;
+		output-ohms = <10000>;
+		full-ohms = <13000>;
+		charging-gpios = <&gpioc 2 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+	};
+
+	battery_status {
+		compatible = "remappr,status-led";
+		led = <&red_led_1>;
+		function = "battery";
+	};
+};

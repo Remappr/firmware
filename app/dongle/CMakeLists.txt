@@ -9,7 +9,7 @@ target_sources(app PRIVATE src/main.c)
 # relay (cross-TU helpers in dongle_internal.h, active under CONTROL_USB);
 # dongle_config.c = settings from a pushed config (TBL_DONGLE).
 target_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB app PRIVATE src/dongle.c src/dongle_relay.c src/bonds.c
-		     src/dongle_config.c)
+		     src/dongle_config.c src/channels.c)
 target_sources_ifdef(CONFIG_REMAPPR_USBD app PRIVATE src/usb.c)
 # PHY-HAL hub backend (radio_phy.h) now builds in the wireless family library
 # (subsys/remappr/wireless/nordic/phy_esb_hub.c), linked here via

@@ -7,8 +7,141 @@ config REMAPPR_KBD_MATRIX
 	depends on DT_HAS_REMAPPR_KBD_MATRIX_ENABLED
 	depends on GPIO
 	depends on INPUT
+	select REMAPPR_PART_ADAPTERS
 	help
 	  Polled GPIO keyboard matrix driver that reads `diode-direction` at runtime
 	  (col2row | row2col) and reports logical (row, col) events into a child
 	  input-keymap, so the keymap is authored once regardless of scan direction.
 	  Auto-enabled when a node with compatible "remappr,kbd-matrix" is present.
+
+config REMAPPR_KBD_MATRIX_ADAPTER
+	def_bool REMAPPR_KBD_MATRIX && REMAPPR_PART
+	help
+	  The matrix's part adapter (drivers/input/remappr_kbd_matrix_adapter.c):
+	  its scan period and debounce under the generic part registry, so the
+	  keyboard personality drives every matrix through the part API.
+
+config REMAPPR_QDEC_ADAPTER
+	bool
+	default y if INPUT_GPIO_QDEC && REMAPPR
+	select REMAPPR_PART_ADAPTERS
+	select REMAPPR_PART
+	help
+	  Every gpio-qdec rotary encoder as an ENCODER part
+	  (drivers/input/remappr_qdec_adapter.c), so a personality names an
+	  encoder by the device its input comes from.
+
+config REMAPPR_ANALOG_AXIS_ADAPTER
+	bool
+	default y if INPUT_ANALOG_AXIS && REMAPPR
+	select REMAPPR_PART_ADAPTERS
+	select REMAPPR_PART
+	select REMAPPR_JOYSTICK
+	help
+	  Every analog-axis node as an AXES part
+	  (drivers/input/remappr_analog_axis_adapter.c): its children are the
+	  part's channels, each with its own calibration (a part procedure,
+	  kept per unit), invert, radial pairing, curve and deadzones (part
+	  settings). Any personality reads the shaped values through
+	  <remappr/part_axes.h>.
+
+config REMAPPR_SLIDER
+	bool "Remappr analog slider (ADC wiper) input driver"
+	default y
+	depends on DT_HAS_REMAPPR_SLIDER_ENABLED
+	depends on INPUT
+	depends on REMAPPR
+	select ADC
+	select REMAPPR_UI_INPUT
+	select REMAPPR_PART_ADAPTERS
+	help
+	  One input device per `remappr,slider` node
+	  (drivers/input/remappr_slider.c): reads the wiper's ADC channel every
+	  read period and reports its position over the calibrated travel as
+	  0..255 (INPUT_ABS_THROTTLE), past a deadband.
+
+config REMAPPR_SLIDER_ADAPTER
+	def_bool REMAPPR_SLIDER
+	select REMAPPR_PART
+	help
+	  Every slider as a SLIDER part (drivers/input/remappr_slider_adapter.c):
+	  read period, invert and deadband as part settings, and its travel's
+	  ends as the calibration procedure's result, kept per unit.
+
+config REMAPPR_PAW3395_INPUT
+	bool "PixArt PAW3395 optical motion sensor"
+	default y
+	depends on DT_HAS_PIXART_PAW3395_ENABLED
+	depends on REMAPPR
+	depends on INPUT
+	select SPI
+	select REMAPPR_PAW3395
+	select REMAPPR_PART_ADAPTERS
+	help
+	  SPI driver for the PixArt PAW3395 (docs/paw3395-driver-plan.md):
+	  loads the datasheet power-up setting in the background, then reports
+	  relative motion from MOTION-pin level interrupts, at most once per
+	  report period. Auto-enabled when a node with compatible
+	  "pixart,paw3395" is present.
+
+config REMAPPR_PAW3395_INPUT_PERIOD_US
+	int "PAW3395 motion read period at boot (us)"
+	default 1000
+	range 125 1000000
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Motion is read at most once per this period until the app sets its
+	  report period with remappr_paw3395_set_period_us(). 1000 us matches
+	  a 1 kHz report rate.
+
+config REMAPPR_PAW3395_MOTION_REGISTERS
+	bool "PAW3395: read motion register by register"
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Read motion with the datasheet's register procedure (§8.2 Motion:
+	  Motion, then Delta_X_L/H and Delta_Y_L/H, then the frame readings)
+	  instead of the motion burst (§5.7). Slower; for bring-up and for
+	  buses that cannot hold the burst. The aided lift calibration still
+	  takes bursts (it needs SQUAL2).
+
+config REMAPPR_PAW3395_DIAG_MS
+	int "PAW3395: log a motion read this often (ms, 0 = off)"
+	default 0
+	range 0 60000
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Bench diagnostic: every this many milliseconds take a motion read
+	  and log it at info level: run/rest mode, motion and lift bits,
+	  Observation, SQUAL (and the feature count), RawData_Sum (and the
+	  average pixel), the maximum and minimum pixel and the shutter. Its
+	  motion is reported like any other.
+
+config REMAPPR_PAW3395_HEALTH_S
+	int "PAW3395: Chip_Observation health check period (s, 0 = off)"
+	default 0
+	range 0 3600
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Every this many seconds clear Chip_Observation, wait Tdly_obs (the
+	  Rest3 period plus 10 %) and read it (§8.2). Anything but 0xB7 or
+	  0xBF - the datasheet's sign of an ESD or EFT/B upset - reloads the
+	  sensor from its power-up sequence with the settings in force.
+
+config REMAPPR_PAW3395_ADAPTER
+	def_bool REMAPPR_PAW3395_INPUT && REMAPPR_PART
+	help
+	  The PAW3395's part adapter (drivers/input/remappr_paw3395_adapter.c):
+	  its settings, lift calibration and readings under the generic
+	  part registry (docs/sensor-settings-plan.md), so the app and the JSON
+	  config reach them by registry id.
+
+config REMAPPR_PAW3395_SHELL
+	bool "PAW3395: bench shell commands"
+	default y
+	depends on REMAPPR_PAW3395_INPUT && SHELL
+	help
+	  "paw3395 ..." shell commands over every setting and procedure of
+	  <remappr/paw3395.h>: IDs and counters, a fresh sample, the health
+	  check, resolution, mode, lift, angle snap and tune, mounting, AWAKE,
+	  rest timings, shutdown and wake, a RawData frame, the lift cut-off
+	  calibration and raw register access.

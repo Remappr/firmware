@@ -1895,6 +1895,180 @@ ZTEST(control, test_set_report_rate_glue_error_is_state)
 	zassert_equal(rate_apply_calls, 1);
 }
 
+/* ---- INPUT namespace: GET_INPUT_LAYOUT (input-layout plan §2) ---------- */
+
+/* Walk the GET_MANIFEST NS_DESC TLVs: true iff namespace @p ns is described
+ * and lists @p verb. */
+static bool manifest_has(const uint8_t *d, size_t len, uint8_t ns, uint8_t verb)
+{
+	size_t o = 0;
+
+	while (o + 4U <= len) {
+		uint16_t type = rd16(&d[o]);
+		uint16_t vlen = rd16(&d[o + 2]);
+		const uint8_t *v = &d[o + 4];
+
+		o += 4U + vlen;
+		if (type != 1U || v[0] != ns) {
+			continue;
+		}
+		for (uint16_t i = 0; i < rd16(&v[2]); i++) {
+			if (v[4 + i * 4] == verb) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+static size_t manifest(uint8_t *resp, size_t cap)
+{
+	size_t n = req_uch(REMAPPR_NS_COMMON, 0x30, REMAPPR_CMD_GET_MANIFEST, NULL,
+			   0, resp, cap);
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK, "manifest ok");
+	return n - URESP_DATA;
+}
+
+static const struct remappr_input_def test_inputs[] = {
+	{ .cls = REMAPPR_INPUT_CLASS_BUTTON, .shape = REMAPPR_INPUT_SHAPE_MOUSE_LEFT,
+	  .position = 0, .w = 150, .h = 300, .rotx = 75, .roty = 150 },
+	{ .cls = REMAPPR_INPUT_CLASS_BUTTON, .shape = REMAPPR_INPUT_SHAPE_MOUSE_RIGHT,
+	  .position = 1, .x = 250, .w = 150, .h = 300, .rotx = 325, .roty = 150 },
+	{ .cls = REMAPPR_INPUT_CLASS_WHEEL, .shape = REMAPPR_INPUT_SHAPE_WHEEL,
+	  .position = REMAPPR_INPUT_POSITION_NONE, .x = 175, .y = 50, .w = 50,
+	  .h = 100, .rotx = 200, .roty = 100 },
+};
+
+static const struct remappr_input_table test_input_table = {
+	.form = REMAPPR_INPUT_FORM_MOUSE,
+	.defs = test_inputs,
+	.def_count = ARRAY_SIZE(test_inputs),
+};
+
+static void setup_inputs(void)
+{
+	setup_all();
+	remappr_control_set_input_ops(&ctrl, &remappr_input_table_ops,
+				      (void *)&test_input_table);
+}
+
+ZTEST(control, test_get_input_layout_returns_every_input)
+{
+	setup_inputs();
+	uint8_t resp[160];
+	uint8_t arg[2] = {0, 0};
+
+	req_uch(REMAPPR_NS_INPUT, 0x31, REMAPPR_INPUT_GET_INPUT_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[0], REMAPPR_INPUT_LAYOUT_VERSION, "version");
+	zassert_equal(d[1], REMAPPR_INPUT_FORM_MOUSE, "form");
+	zassert_equal(rd16(&d[2]), 3, "total");
+	zassert_equal(rd16(&d[4]), 0, "start");
+	zassert_equal(d[6], 3, "plaintext packs all three");
+
+	const uint8_t *wheel = &d[REMAPPR_INPUT_LAYOUT_HDR_LEN +
+				  2 * REMAPPR_INPUT_LAYOUT_ENTRY_LEN];
+
+	zassert_equal(wheel[0], REMAPPR_INPUT_CLASS_WHEEL, "class");
+	zassert_equal(rd16(&wheel[2]), 0x0300, "input_id");
+	zassert_equal(rd16(&wheel[4]), REMAPPR_INPUT_POSITION_NONE, "position");
+	zassert_equal(rd16(&wheel[6]), 175, "x");
+}
+
+ZTEST(control, test_get_input_layout_without_arg_starts_at_zero)
+{
+	setup_inputs();
+	uint8_t resp[160];
+
+	req_uch(REMAPPR_NS_INPUT, 0x32, REMAPPR_INPUT_GET_INPUT_LAYOUT, NULL, 0,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&uni_data(resp)[4]), 0, "start 0");
+}
+
+ZTEST(control, test_get_input_layout_pages_when_buffer_bound)
+{
+	setup_inputs();
+	uint8_t resp[URESP_DATA + REMAPPR_INPUT_LAYOUT_HDR_LEN +
+		     2 * REMAPPR_INPUT_LAYOUT_ENTRY_LEN];
+	uint8_t arg[2] = {1, 0};
+
+	req_uch(REMAPPR_NS_INPUT, 0x33, REMAPPR_INPUT_GET_INPUT_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(rd16(&d[4]), 1, "start echoed");
+	zassert_equal(d[6], 2, "two fit");
+	zassert_equal(d[REMAPPR_INPUT_LAYOUT_HDR_LEN + 1],
+		      REMAPPR_INPUT_SHAPE_MOUSE_RIGHT, "resumes at entry 1");
+}
+
+ZTEST(control, test_input_ns_absent_until_wired)
+{
+	setup_all();
+	uint8_t resp[320];
+	uint8_t arg[2] = {0, 0};
+
+	req_uch(REMAPPR_NS_INPUT, 0x34, REMAPPR_INPUT_GET_INPUT_LAYOUT, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD, "unwired -> ERR_CMD");
+
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_false(manifest_has(uni_data(resp), n, REMAPPR_NS_INPUT,
+				   REMAPPR_INPUT_GET_INPUT_LAYOUT),
+		      "no INPUT in the manifest");
+}
+
+ZTEST(control, test_input_ns_in_manifest_and_personality_map)
+{
+	setup_inputs();
+	uint8_t resp[320];
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_INPUT,
+				  REMAPPR_INPUT_GET_INPUT_LAYOUT),
+		     "INPUT lists GET_INPUT_LAYOUT");
+
+	req_uch(REMAPPR_NS_COMMON, 0x35, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0,
+		resp, sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+	bool found = false;
+
+	for (uint8_t i = 0; i < d[3]; i++) {
+		found = found || d[4 + i * 3] == REMAPPR_NS_INPUT;
+	}
+	zassert_true(found, "INPUT in the personality map");
+}
+
+ZTEST(control, test_input_ns_unknown_verb_is_err_cmd)
+{
+	setup_inputs();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_INPUT, 0x36, 0x02, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+}
+
+ZTEST(control, test_manifest_lists_keymap_bounds)
+{
+	setup_keymap(2);
+	uint8_t resp[320];
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_KEYBOARD,
+				  REMAPPR_CMD_GET_KEYMAP_BOUNDS),
+		     "GET_KEYMAP_BOUNDS is in the manifest");
+	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_KEYBOARD,
+				  REMAPPR_CMD_GET_KEY_LAYOUT),
+		     "GET_KEY_LAYOUT still is");
+}
+
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
 
 /* ---- universal routing of the 2026-07-12 verb batch (regression) ----------
@@ -2125,4 +2299,623 @@ ZTEST(control, test_mouse_setters_validate_and_forward)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
 	zassert_true(cn > URESP_DATA, "schema-version reply, not mouse");
 	zassert_equal(mouse_dpi_set, 0, "mouse op untouched");
+}
+
+/* ---- JOYSTICK namespace (input-layout plan §4) ----------------------------- */
+
+static struct remappr_control_joy_state joy_state_snapshot;
+static struct remappr_control_joy_config joy_config_snapshot;
+static uint8_t joy_last[3];
+static int joy_ret;
+
+static int fake_joy_state(void *user, struct remappr_control_joy_state *out)
+{
+	ARG_UNUSED(user);
+	*out = joy_state_snapshot;
+	return joy_ret;
+}
+
+static int fake_joy_config(void *user, struct remappr_control_joy_config *out)
+{
+	ARG_UNUSED(user);
+	*out = joy_config_snapshot;
+	return joy_ret;
+}
+
+static int fake_joy_three(uint8_t a, uint8_t b, uint8_t c)
+{
+	joy_last[0] = a;
+	joy_last[1] = b;
+	joy_last[2] = c;
+	return joy_ret;
+}
+
+static int fake_joy_map(void *user, uint8_t axis, uint8_t out_axis, uint8_t flags)
+{
+	ARG_UNUSED(user);
+	return fake_joy_three(axis, out_axis, flags);
+}
+
+static int fake_joy_deadzone(void *user, uint8_t axis, uint8_t inner, uint8_t outer)
+{
+	ARG_UNUSED(user);
+	return fake_joy_three(axis, inner, outer);
+}
+
+static int fake_joy_calibrate(void *user, uint8_t axis, uint8_t step)
+{
+	ARG_UNUSED(user);
+	return fake_joy_three(axis, step, 0);
+}
+
+static const struct remappr_control_joystick_ops fake_joy_ops = {
+	.get_axis_state = fake_joy_state,
+	.set_axis_map = fake_joy_map,
+	.set_deadzone = fake_joy_deadzone,
+	.calibrate = fake_joy_calibrate,
+	.get_axis_config = fake_joy_config,
+};
+
+static void setup_joystick(void)
+{
+	setup_all();
+	joy_ret = 0;
+	memset(joy_last, 0, sizeof(joy_last));
+	remappr_control_set_joystick_ops(&ctrl, &fake_joy_ops, NULL);
+}
+
+ZTEST(control, test_joystick_ns_err_cmd_when_unwired)
+{
+	setup_all();
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_JOYSTICK, 0x50, REMAPPR_JOYSTICK_GET_AXIS_STATE, NULL,
+		0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	req_uch(REMAPPR_NS_COMMON, 0x51, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0,
+		resp, sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+
+	for (uint8_t i = 0; i < d[3]; i++) {
+		zassert_not_equal(d[4 + i * 3], REMAPPR_NS_JOYSTICK,
+				  "unwired JOYSTICK ns leaked into the map");
+	}
+}
+
+/* The byte-locked GET_AXIS_STATE golden the app mirrors: two inputs (rest,
+ * full right), buttons 1 and 5, hat right. */
+ZTEST(control, test_joystick_axis_state_golden)
+{
+	static const uint8_t golden[] = {
+		0x01, 0x02,
+		0x00, 0x08, 0x00, 0x00,
+		0xA0, 0x0F, 0xFF, 0x7F,
+		0x11, 0x00, 0x00, 0x00,
+		0x02,
+	};
+	uint8_t resp[64];
+
+	setup_joystick();
+	joy_state_snapshot = (struct remappr_control_joy_state){
+		.count = 2,
+		.axis = {{2048, 0}, {4000, 32767}},
+		.buttons = 0x11,
+		.hat = 2,
+	};
+	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x52,
+			   REMAPPR_JOYSTICK_GET_AXIS_STATE, NULL, 0, resp,
+			   sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(golden));
+	zassert_mem_equal(uni_data(resp), golden, sizeof(golden));
+
+	joy_ret = -1;
+	req_uch(REMAPPR_NS_JOYSTICK, 0x53, REMAPPR_JOYSTICK_GET_AXIS_STATE, NULL,
+		0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "source failed");
+}
+
+/* The byte-locked GET_AXIS_CONFIG golden the app mirrors: the entries, then
+ * each input's noise filter (capped at 255) and calibration flags. */
+ZTEST(control, test_joystick_axis_config_golden)
+{
+	static const uint8_t golden[] = {
+		0x01, 0x08, 0x02,
+		0x00, 0x00, 0x01, 0x08, 0x05, 0x64, 0x00, 0x00, 0x08, 0xA0, 0x0F,
+		0x01, 0x03, 0x00, 0x08, 0x05, 0x00, 0x00, 0xD0, 0x07, 0xFF, 0x0F,
+		0x0C, 0x01,
+		0xFF, 0x00,
+	};
+	uint8_t resp[64];
+
+	setup_joystick();
+	joy_config_snapshot = (struct remappr_control_joy_config){
+		.hat_ways = 8,
+		.count = 2,
+		.axis = {
+			{0, 0, 1, 8, 5, 100, 2048, 4000, 12, REMAPPR_JOY_CAL_FLAG_UNDO},
+			{1, REMAPPR_JOY_AXIS_FLAG_INVERT | REMAPPR_JOY_AXIS_FLAG_RADIAL,
+			 0, 8, 5, 0, 2000, 4095, 300, 0},
+		},
+	};
+	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x54,
+			   REMAPPR_JOYSTICK_GET_AXIS_CONFIG, NULL, 0, resp,
+			   sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(golden));
+	zassert_mem_equal(uni_data(resp), golden, sizeof(golden));
+}
+
+ZTEST(control, test_joystick_setters_forward)
+{
+	uint8_t resp[64];
+	uint8_t map[3] = {1, 4, 1};
+	uint8_t dz[3] = {0, 10, 5};
+
+	setup_joystick();
+	req_uch(REMAPPR_NS_JOYSTICK, 0x55, REMAPPR_JOYSTICK_SET_AXIS_MAP, map, 3,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_mem_equal(joy_last, map, 3);
+
+	req_uch(REMAPPR_NS_JOYSTICK, 0x56, REMAPPR_JOYSTICK_SET_DEADZONE, dz, 3,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_mem_equal(joy_last, dz, 3);
+
+	memset(joy_last, 0, sizeof(joy_last));
+	req_uch(REMAPPR_NS_JOYSTICK, 0x57, REMAPPR_JOYSTICK_SET_DEADZONE, dz, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
+	zassert_equal(joy_last[1], 0, "op not called on a short arg");
+
+	joy_ret = -1;
+	req_uch(REMAPPR_NS_JOYSTICK, 0x58, REMAPPR_JOYSTICK_SET_AXIS_MAP, map, 3,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "op reject");
+
+	req_uch(REMAPPR_NS_JOYSTICK, 0x59, 0x60, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD, "unknown opcode");
+}
+
+ZTEST(control, test_joystick_calibrate_statuses)
+{
+	uint8_t resp[64];
+	uint8_t arg[2] = {REMAPPR_JOY_CAL_ALL_AXES, REMAPPR_JOY_CAL_FINISH};
+
+	setup_joystick();
+	req_uch(REMAPPR_NS_JOYSTICK, 0x5A, REMAPPR_JOYSTICK_CALIBRATE, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(joy_last[0], REMAPPR_JOY_CAL_ALL_AXES);
+	zassert_equal(joy_last[1], REMAPPR_JOY_CAL_FINISH);
+
+	joy_ret = -EINVAL;
+	req_uch(REMAPPR_NS_JOYSTICK, 0x5B, REMAPPR_JOYSTICK_CALIBRATE, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "bad input or step");
+
+	joy_ret = -EALREADY;
+	req_uch(REMAPPR_NS_JOYSTICK, 0x5C, REMAPPR_JOYSTICK_CALIBRATE, arg, 2,
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "step out of turn");
+}
+
+static int fake_joy_suggest(void *user, struct remappr_control_joy_suggest *out)
+{
+	ARG_UNUSED(user);
+	*out = (struct remappr_control_joy_suggest){
+		.count = 2,
+		.inner_pct = {4, 0xFF},
+		.outer_pct = {6, 0xFF},
+	};
+	return joy_ret;
+}
+
+static const struct remappr_control_joystick_ops fake_joy_suggest_ops = {
+	.get_axis_state = fake_joy_state,
+	.calibrate = fake_joy_calibrate,
+	.cal_suggest = fake_joy_suggest,
+};
+
+ZTEST(control, test_joystick_finish_replies_the_suggestion)
+{
+	static const uint8_t golden[] = {0x01, 0x02, 0x04, 0x06, 0xFF, 0xFF};
+	uint8_t resp[64];
+	uint8_t arg[2] = {REMAPPR_JOY_CAL_ALL_AXES, REMAPPR_JOY_CAL_FINISH};
+
+	setup_joystick();
+	remappr_control_set_joystick_ops(&ctrl, &fake_joy_suggest_ops, NULL);
+	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x5D, REMAPPR_JOYSTICK_CALIBRATE,
+			   arg, 2, resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(golden));
+	zassert_mem_equal(uni_data(resp), golden, sizeof(golden));
+
+	/* Only FINISH carries it. */
+	arg[1] = REMAPPR_JOY_CAL_CENTRE;
+	n = req_uch(REMAPPR_NS_JOYSTICK, 0x5E, REMAPPR_JOYSTICK_CALIBRATE, arg, 2,
+		    resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA, "no data on CENTRE");
+}
+
+ZTEST(control, test_joystick_finish_without_suggest_op_is_empty)
+{
+	uint8_t resp[64];
+	uint8_t arg[2] = {REMAPPR_JOY_CAL_ALL_AXES, REMAPPR_JOY_CAL_FINISH};
+
+	setup_joystick();
+	size_t n = req_uch(REMAPPR_NS_JOYSTICK, 0x5F, REMAPPR_JOYSTICK_CALIBRATE,
+			   arg, 2, resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA, "an app without the op replies as before");
+}
+
+ZTEST(control, test_joystick_manifest_map_and_cap)
+{
+	uint8_t resp[400];
+
+	setup_joystick();
+	size_t len = manifest(resp, sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+
+	zassert_true(manifest_has(d, len, REMAPPR_NS_JOYSTICK,
+				  REMAPPR_JOYSTICK_GET_AXIS_STATE));
+	zassert_true(manifest_has(d, len, REMAPPR_NS_JOYSTICK,
+				  REMAPPR_JOYSTICK_CALIBRATE));
+	zassert_true(manifest_has(d, len, REMAPPR_NS_JOYSTICK,
+				  REMAPPR_JOYSTICK_GET_AXIS_CONFIG));
+
+	/* Provisional: the JOYSTICK NS_DESC carries ns_version 0. */
+	bool seen = false;
+
+	for (size_t o = 0; o + 4U <= len; o += 4U + rd16(&d[o + 2])) {
+		if (rd16(&d[o]) == 1U && d[o + 4] == REMAPPR_NS_JOYSTICK) {
+			zassert_equal(d[o + 5], REMAPPR_JOYSTICK_NS_VERSION);
+			zassert_equal(rd16(&d[o + 6]), 5, "five verbs");
+			seen = true;
+		}
+	}
+	zassert_true(seen, "JOYSTICK described");
+
+	req_uch(REMAPPR_NS_COMMON, 0x5D, REMAPPR_CMD_GET_CAPABILITIES, NULL, 0,
+		resp, sizeof(resp));
+	zassert_true(rd32(&uni_data(resp)[0]) & REMAPPR_CTRL_VERB_CAP_JOYSTICK);
+}
+
+/* ---- SENSOR namespace (sensor-settings plan §3) ----------------------------- */
+
+#include <errno.h>
+
+#include <remappr/part.h>
+
+static const struct remappr_part_setting fake_sensor_settings[] = {
+	{.id = REMAPPR_SENSOR_ANGLE_TUNE, .type = REMAPPR_PART_TYPE_INT,
+	 .unit = REMAPPR_PART_UNIT_DEG, .min = -30, .max = 30, .step = 1, .name = "Tune"},
+};
+static const struct remappr_part_procedure fake_sensor_procs[] = {
+	{.id = REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, .phases = 2,
+	 .flags = REMAPPR_PART_PROC_HAS_RESULT, .name = "Lift cal"},
+};
+static const struct remappr_part_metric fake_sensor_metrics[] = {
+	{.id = REMAPPR_SENSOR_METRIC_SURFACE_QUALITY, .max = 182},
+};
+static const struct remappr_part_desc fake_sensor = {
+	.name = "FAKE", .cls = REMAPPR_SENSOR_CLASS_POINTER, .model_id = 0x3395,
+	.settings = fake_sensor_settings, .setting_count = 1,
+	.procedures = fake_sensor_procs, .procedure_count = 1,
+	.metrics = fake_sensor_metrics, .metric_count = 1,
+};
+
+static int sens_ret;
+static int32_t sens_last[4];
+static struct remappr_part_status sens_status;
+
+static uint8_t fake_sensor_count(void *user)
+{
+	ARG_UNUSED(user);
+	return 1U;
+}
+
+static const struct remappr_part_desc *fake_sensor_desc(void *user, uint8_t sensor)
+{
+	ARG_UNUSED(user);
+	return (sensor == 0U) ? &fake_sensor : NULL;
+}
+
+static int fake_sensor_get(void *user, uint8_t sensor, uint8_t ch, uint8_t id,
+			   int32_t *value, int32_t *dflt)
+{
+	ARG_UNUSED(user);
+	sens_last[0] = sensor;
+	sens_last[1] = id;
+	sens_last[3] = ch;
+	*value = -5;
+	*dflt = 0;
+	return sens_ret;
+}
+
+static int fake_sensor_set(void *user, uint8_t sensor, uint8_t ch, uint8_t id,
+			   int32_t value, int32_t *applied)
+{
+	ARG_UNUSED(user);
+	sens_last[0] = sensor;
+	sens_last[1] = id;
+	sens_last[2] = value;
+	sens_last[3] = ch;
+	*applied = value;
+	return sens_ret;
+}
+
+static int fake_sensor_run(void *user, uint8_t sensor, uint8_t ch, uint8_t proc,
+			   uint8_t step, struct remappr_part_status *st)
+{
+	ARG_UNUSED(user);
+	sens_last[0] = sensor;
+	sens_last[1] = proc;
+	sens_last[2] = step;
+	sens_last[3] = ch;
+	*st = sens_status;
+	return sens_ret;
+}
+
+static int fake_sensor_status(void *user, uint8_t sensor, uint8_t ch, uint8_t proc,
+			      struct remappr_part_status *st)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(sensor);
+	sens_last[3] = ch;
+	ARG_UNUSED(proc);
+	*st = sens_status;
+	return sens_ret;
+}
+
+static int fake_sensor_metrics_fn(void *user, uint8_t sensor, uint8_t ch, int32_t *values)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(sensor);
+	sens_last[3] = ch;
+	values[0] = 150;
+	return sens_ret;
+}
+
+static int fake_sensor_suggest(void *user, uint8_t sensor, uint8_t ch, uint8_t proc,
+			       struct remappr_part_suggestion *out, uint8_t max)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(sensor);
+	ARG_UNUSED(max);
+	sens_last[1] = proc;
+	sens_last[3] = ch;
+	out[0] = (struct remappr_part_suggestion){REMAPPR_SENSOR_DEADZONE_INNER, 7};
+	return (sens_ret != 0) ? sens_ret : 1;
+}
+
+static const struct remappr_control_sensor_ops fake_sensor_ops = {
+	.count = fake_sensor_count,
+	.desc = fake_sensor_desc,
+	.get = fake_sensor_get,
+	.set = fake_sensor_set,
+	.run = fake_sensor_run,
+	.status = fake_sensor_status,
+	.metrics = fake_sensor_metrics_fn,
+	.suggest = fake_sensor_suggest,
+};
+
+static void setup_sensor(void)
+{
+	setup_all();
+	sens_ret = 0;
+	memset(sens_last, 0, sizeof(sens_last));
+	sens_status = (struct remappr_part_status){0};
+	remappr_control_set_sensor_ops(&ctrl, &fake_sensor_ops, NULL);
+}
+
+ZTEST(control, test_sensor_ns_err_cmd_when_unwired)
+{
+	uint8_t resp[400];
+
+	setup_all();
+	req_uch(REMAPPR_NS_SENSOR, 0x60, REMAPPR_SENSOR_GET_SENSORS, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	size_t len = manifest(resp, sizeof(resp));
+
+	zassert_false(manifest_has(uni_data(resp), len, REMAPPR_NS_SENSOR,
+				   REMAPPR_SENSOR_GET_SENSORS));
+}
+
+ZTEST(control, test_sensor_manifest_map_and_cap)
+{
+	uint8_t resp[400];
+
+	setup_sensor();
+	size_t len = manifest(resp, sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+	bool seen = false;
+
+	zassert_true(manifest_has(d, len, REMAPPR_NS_SENSOR, REMAPPR_SENSOR_SET_SETTING));
+	zassert_true(manifest_has(d, len, REMAPPR_NS_SENSOR, REMAPPR_SENSOR_GET_METRICS));
+	for (size_t o = 0; o + 4U <= len; o += 4U + rd16(&d[o + 2])) {
+		if (rd16(&d[o]) == 1U && d[o + 4] == REMAPPR_NS_SENSOR) {
+			zassert_equal(d[o + 5], 1, "frozen at ns_version 1");
+			zassert_equal(rd16(&d[o + 6]), 9, "nine verbs");
+			seen = true;
+		}
+	}
+	zassert_true(seen, "SENSOR described");
+
+	req_uch(REMAPPR_NS_COMMON, 0x61, REMAPPR_CMD_GET_CAPABILITIES, NULL, 0, resp,
+		sizeof(resp));
+	zassert_true(rd32(&uni_data(resp)[0]) & REMAPPR_CTRL_VERB_CAP_SENSOR);
+}
+
+ZTEST(control, test_sensor_list_and_setting_golden)
+{
+	static const uint8_t sensors[] = {
+		0x02, 0x01, 0x01,
+		0x00, 0x01, 0x95, 0x33, 0x01, 0x01, 0x01, 0x01, 0x00, 0x04, 'F', 'A', 'K', 'E',
+	};
+	static const uint8_t setting[] = {
+		0x02, 0x12, 0x02, 0x00, 0x03, 0x00,
+		0xFB, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
+		0xE2, 0xFF, 0xFF, 0xFF, 0x1E, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+		0x04, 'T', 'u', 'n', 'e',
+	};
+	const uint8_t pos0[] = {0, 0};
+	const uint8_t pos1[] = {0, 1};
+	const uint8_t sensor1[] = {1, 0};
+	uint8_t resp[64];
+
+	setup_sensor();
+	size_t n = req_uch(REMAPPR_NS_SENSOR, 0x62, REMAPPR_SENSOR_GET_SENSORS, NULL, 0,
+			   resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(sensors));
+	zassert_mem_equal(uni_data(resp), sensors, sizeof(sensors));
+
+	n = req_uch(REMAPPR_NS_SENSOR, 0x63, REMAPPR_SENSOR_GET_SETTING, pos0, 2, resp,
+		    sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(setting));
+	zassert_mem_equal(uni_data(resp), setting, sizeof(setting));
+	zassert_equal(sens_last[1], REMAPPR_SENSOR_ANGLE_TUNE, "read by its id");
+
+	req_uch(REMAPPR_NS_SENSOR, 0x64, REMAPPR_SENSOR_GET_SETTING, pos1, 2, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "no second setting");
+	req_uch(REMAPPR_NS_SENSOR, 0x65, REMAPPR_SENSOR_GET_SETTING, sensor1, 2, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "no second sensor");
+	sens_ret = -EAGAIN;
+	req_uch(REMAPPR_NS_SENSOR, 0x66, REMAPPR_SENSOR_GET_SETTING, pos0, 2, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "not ready");
+}
+
+ZTEST(control, test_sensor_set_setting)
+{
+	const uint8_t arg[] = {0, REMAPPR_SENSOR_ANGLE_TUNE, 2, 0xF6, 0xFF, 0xFF, 0xFF};
+	uint8_t resp[64];
+
+	setup_sensor();
+	size_t n = req_uch(REMAPPR_NS_SENSOR, 0x67, REMAPPR_SENSOR_SET_SETTING, arg,
+			   sizeof(arg), resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + 4U);
+	zassert_equal((int32_t)rd32(uni_data(resp)), -10, "applied");
+	zassert_equal(sens_last[2], -10);
+	zassert_equal(sens_last[3], 2, "the channel");
+
+	req_uch(REMAPPR_NS_SENSOR, 0x68, REMAPPR_SENSOR_SET_SETTING, arg, 6, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
+	sens_ret = -EINVAL;
+	req_uch(REMAPPR_NS_SENSOR, 0x69, REMAPPR_SENSOR_SET_SETTING, arg, sizeof(arg),
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "out of range");
+	sens_ret = -EPERM;
+	req_uch(REMAPPR_NS_SENSOR, 0x6A, REMAPPR_SENSOR_SET_SETTING, arg, sizeof(arg),
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE, "gated option");
+}
+
+ZTEST(control, test_sensor_procedure_and_metrics_golden)
+{
+	static const uint8_t proc[] = {0x01, 0x01, 0x02, 0x01,
+				       0x08, 'L', 'i', 'f', 't', ' ', 'c', 'a', 'l'};
+	static const uint8_t status[] = {0x01, 0x01, 0x02, 0xB0, 0x04, 0xB8, 0x0B, 0x00, 0x00};
+	static const uint8_t stored[] = {0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
+	static const uint8_t metrics[] = {0x01, 0x01,
+					  0x01, 0x96, 0x00, 0x00, 0x00, 0xB6, 0x00, 0x00, 0x00};
+	const uint8_t pos0[] = {0, 0};
+	const uint8_t run[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION,
+			       REMAPPR_PART_STEP_NEXT, REMAPPR_PART_CH_ALL};
+	const uint8_t which[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION};
+	const uint8_t sensor0[] = {0};
+	uint8_t resp[64];
+
+	setup_sensor();
+	size_t n = req_uch(REMAPPR_NS_SENSOR, 0x6B, REMAPPR_SENSOR_GET_PROCEDURE, pos0, 2,
+			   resp, sizeof(resp));
+
+	zassert_equal(n, URESP_DATA + sizeof(proc));
+	zassert_mem_equal(uni_data(resp), proc, sizeof(proc));
+
+	sens_status = (struct remappr_part_status){
+		.state = REMAPPR_PART_STATE_RUNNING, .phase = 2, .progress = 1200,
+		.total = 3000,
+	};
+	n = req_uch(REMAPPR_NS_SENSOR, 0x6C, REMAPPR_SENSOR_RUN_PROCEDURE, run, 3, resp,
+		    sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "the channel is required");
+	n = req_uch(REMAPPR_NS_SENSOR, 0x6C, REMAPPR_SENSOR_RUN_PROCEDURE, run, 4, resp,
+		    sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_mem_equal(uni_data(resp), status, sizeof(status));
+	zassert_equal(sens_last[2], REMAPPR_PART_STEP_NEXT);
+	zassert_equal(sens_last[3], REMAPPR_PART_CH_ALL);
+
+	n = req_uch(REMAPPR_NS_SENSOR, 0x6D, REMAPPR_SENSOR_GET_PROCEDURE_STATUS, which, 2,
+		    resp, sizeof(resp));
+	zassert_equal(n, URESP_DATA + sizeof(status));
+	zassert_mem_equal(uni_data(resp), status, sizeof(status));
+
+	/* Idle with a stored result (restored at boot): the flag says so. */
+	sens_status = (struct remappr_part_status){.flags = REMAPPR_PART_STATUS_HAS_RESULT};
+	n = req_uch(REMAPPR_NS_SENSOR, 0x6F, REMAPPR_SENSOR_GET_PROCEDURE_STATUS, which, 2,
+		    resp, sizeof(resp));
+	zassert_equal(n, URESP_DATA + sizeof(stored));
+	zassert_mem_equal(uni_data(resp), stored, sizeof(stored));
+
+	n = req_uch(REMAPPR_NS_SENSOR, 0x6E, REMAPPR_SENSOR_GET_METRICS, sensor0, 1, resp,
+		    sizeof(resp));
+	zassert_equal(n, URESP_DATA + sizeof(metrics));
+	zassert_mem_equal(uni_data(resp), metrics, sizeof(metrics));
+}
+
+ZTEST(control, test_part_channel_io_and_result)
+{
+	static const uint8_t suggestion[] = {0x01, 0x01, 0x43, 0x07, 0x00, 0x00, 0x00};
+	const uint8_t get_ch[] = {0, 0, 3};
+	const uint8_t metrics_ch[] = {0, 5};
+	const uint8_t io[] = {0};
+	const uint8_t result[] = {0, REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, 1};
+	uint8_t resp[64];
+
+	setup_sensor();
+	req_uch(REMAPPR_NS_SENSOR, 0x70, REMAPPR_SENSOR_GET_SETTING, get_ch, sizeof(get_ch),
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(sens_last[3], 3, "asked for channel 3");
+	zassert_equal(uni_data(resp)[5], 0, "not PER_CHANNEL: answers for channel 0");
+
+	req_uch(REMAPPR_NS_SENSOR, 0x71, REMAPPR_SENSOR_GET_METRICS, metrics_ch,
+		sizeof(metrics_ch), resp, sizeof(resp));
+	zassert_equal(sens_last[3], 5);
+
+	size_t n = req_uch(REMAPPR_NS_SENSOR, 0x72, REMAPPR_SENSOR_GET_IO, io, sizeof(io), resp,
+			   sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + 3U, "no IO listed: empty page");
+
+	n = req_uch(REMAPPR_NS_SENSOR, 0x73, REMAPPR_SENSOR_GET_PROCEDURE_RESULT, result,
+		    sizeof(result), resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + sizeof(suggestion));
+	zassert_mem_equal(uni_data(resp), suggestion, sizeof(suggestion));
+	zassert_equal(sens_last[3], 1);
+	req_uch(REMAPPR_NS_SENSOR, 0x74, REMAPPR_SENSOR_GET_PROCEDURE_RESULT, result, 2, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
 }

@@ -1,0 +1,13 @@
+# PixArt PAW3395 sensor core: register sequences, sequencer, burst decode
+# (docs/paw3395-driver-plan.md).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_PAW3395
+	bool "PixArt PAW3395 sensor core (sequences, decode, resolution)"
+	depends on REMAPPR
+	help
+	  Pure-C core of the PAW3395 driver: the datasheet's power-up and
+	  operating-mode register sequences as step tables, a sequencer that
+	  hands the driver one bus action at a time, the motion burst decode
+	  and the resolution code. No bus and no kernel (native_sim
+	  unit-tested); drivers/input/remappr_paw3395.c performs the actions.

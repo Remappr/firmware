@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/battery.h> /* REMAPPR_BATTERY_FLAG_CHARGING */
 #include <remappr/dongle_hub.h>
 #include <remappr/role.h>
 #include <remappr/node_election.h> /* enum remappr_node_role — master-bit assert */
@@ -120,12 +121,13 @@ int remappr_hub_set_short_id(struct remappr_hub *hub, uint8_t pipe,
 }
 
 int remappr_hub_node_set_battery(struct remappr_hub *hub, uint8_t pipe,
-				 uint8_t soc_percent)
+				 uint8_t soc_percent, uint8_t flags)
 {
 	if (hub == NULL || !hub_pipe_valid(pipe) || !hub->pipe[pipe].bonded) {
 		return REMAPPR_RP_EINVAL;
 	}
 	hub->pipe[pipe].battery_soc = soc_percent;
+	hub->pipe[pipe].battery_flags = flags;
 	return REMAPPR_RP_OK;
 }
 
@@ -403,12 +405,17 @@ static int ns_write_node(const struct remappr_hub *hub, uint8_t pipe, uint8_t *p
 	bool master = remappr_node_role_is_coordinator(pp->node_role);
 
 	hub_wr16(&p[0], pp->short_id);
-	p[2] = pp->device_type; /* personality */
+	/* §5.9 says personality: map the radio device type (JOYSTICK 4 would
+	 * otherwise read as DONGLE 4, CONFIG_TOOL 3 as RECOVERY). */
+	p[2] = (uint8_t)remappr_personality_from_device_type(pp->device_type);
 	p[3] = pipe;
 	p[4] = (uint8_t)((online ? REMAPPR_DONGLE_NODE_F_ONLINE : 0U) |
 			 (pp->bonded ? REMAPPR_DONGLE_NODE_F_BONDED : 0U) |
 			 (secured ? REMAPPR_DONGLE_NODE_F_SECURED : 0U) |
-			 (master ? REMAPPR_DONGLE_NODE_F_MASTER : 0U));
+			 (master ? REMAPPR_DONGLE_NODE_F_MASTER : 0U) |
+			 ((pp->battery_flags & REMAPPR_BATTERY_FLAG_CHARGING) != 0U
+				  ? REMAPPR_DONGLE_NODE_F_CHARGING
+				  : 0U));
 	p[5] = pp->hop_count;       /* 0 = directly behind the dongle */
 	p[6] = (uint8_t)pp->rssi;   /* i8 dBm, 0 = unknown */
 	/* §5.9 device_id_tail: the node's stable identity from the v2 PAIR_REQ
@@ -490,17 +497,60 @@ int remappr_dongle_ns_link_stats(const struct remappr_hub *hub, uint8_t *resp,
 	resp[3] = m->pool_count;
 	hub_wr16(&resp[4], m->cfg.window);
 	resp[6] = m->cfg.fail_pct;
-	resp[7] = 0U;
+	resp[7] = m->plan_active ? REMAPPR_DONGLE_NS_LINK_F_PLAN : 0U;
 
 	uint8_t *p = &resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR];
 
 	for (uint8_t i = 0; i < m->count; i++) {
 		p[0] = m->map[i];
-		p[1] = 0U;
+		p[1] = m->last_fail_pct[i];
 		hub_wr16(&p[2], m->stats[i].ok);
 		hub_wr16(&p[4], m->stats[i].fail);
 		p += REMAPPR_DONGLE_NS_CHAN_REC;
 	}
+	return (int)need;
+}
+
+/* Plan per the CHANGE_CHANNELS arg; planned slots or REMAPPR_RP_EINVAL. */
+static int chch_plan(struct remappr_chanmap *m, const uint8_t *arg, size_t arg_len)
+{
+	if (arg == NULL || arg_len < 1U) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (arg[0] == REMAPPR_DONGLE_CHCH_MODE_BAD) {
+		return remappr_chanmap_plan_bad(m);
+	}
+	if (arg[0] != REMAPPR_DONGLE_CHCH_MODE_LIST || arg_len < 2U ||
+	    arg_len != 2U + (size_t)arg[1]) {
+		return REMAPPR_RP_EINVAL;
+	}
+	return remappr_chanmap_plan_list(m, &arg[2], arg[1]);
+}
+
+int remappr_dongle_ns_change_channels(struct remappr_hub *hub, const uint8_t *arg,
+				      size_t arg_len, uint8_t *resp, size_t resp_cap)
+{
+	if (hub == NULL || resp == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	struct remappr_chanmap *m = &hub->chanmap;
+	size_t need = REMAPPR_DONGLE_NS_CHCH_HDR + m->count;
+
+	if (resp_cap < need) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	int planned = chch_plan(m, arg, arg_len);
+
+	if (planned < 0) {
+		return planned;
+	}
+	resp[0] = 1U; /* reply format version */
+	resp[1] = (uint8_t)planned;
+	resp[2] = (uint8_t)(m->map_gen + planned);
+	resp[3] = m->count;
+	memcpy(&resp[REMAPPR_DONGLE_NS_CHCH_HDR], planned > 0 ? m->target : m->map, m->count);
 	return (int)need;
 }
 
@@ -576,12 +626,13 @@ int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
 #define HUB_SELF_COMMON_MASK ((1U << 0x01) | (1U << 0x04) | (1U << 0x06))
 /* list-nodes(0x01) | get-node-info(0x02) | open-pair-window(0x03) | forget(0x04)
  * | clear-all-bonds(0x05) | get-master(0x06) | set-nkro(0x07) |
- * get-link-stats(0x08) | get-pipe-table(0x09) — every verb app/dongle's relay
- * serves (dongle_relay.c serve_dongle_ns); keep the two in step. Plus
- * enter-bootloader(0x0A) on a board that declares a bootloader entry. */
+ * get-link-stats(0x08) | get-pipe-table(0x09) | change-channels(0x0B) — every
+ * verb app/dongle's relay serves (dongle_relay.c serve_dongle_ns); keep the two
+ * in step. Plus enter-bootloader(0x0A) on a board that declares a bootloader
+ * entry. */
 #define HUB_SELF_DONGLE_MASK                                                    \
 	((1U << 0x01) | (1U << 0x02) | (1U << 0x03) | (1U << 0x04) | (1U << 0x05) | \
-	 (1U << 0x06) | (1U << 0x07) | (1U << 0x08) | (1U << 0x09))
+	 (1U << 0x06) | (1U << 0x07) | (1U << 0x08) | (1U << 0x09) | (1U << 0x0B))
 #define HUB_SELF_DONGLE_BOOTLOADER (1U << 0x0A)
 
 int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
@@ -624,9 +675,9 @@ int remappr_dongle_self_personality(const struct remappr_dongle_self *self,
 				   (self->can_enter_bootloader ? HUB_SELF_DONGLE_BOOTLOADER
 							       : 0U));
 	o += 2;
-	hub_wr16(&resp[o], 0U); /* hw_caps low  */
+	hub_wr16(&resp[o], (uint16_t)(self->hw_caps & 0xFFFFU)); /* hw_caps low  */
 	o += 2;
-	hub_wr16(&resp[o], 0U); /* hw_caps high */
+	hub_wr16(&resp[o], (uint16_t)(self->hw_caps >> 16));     /* hw_caps high */
 	o += 2;
 	return (int)o;
 }

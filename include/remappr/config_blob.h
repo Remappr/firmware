@@ -33,6 +33,8 @@
 #include <remappr/action.h>
 #include <remappr/radio_settings.h>
 #include <remappr/mouse.h> /* accel point, motion flags, button-map size */
+#include <remappr/joystick.h> /* axis config, curves, input count */
+#include <remappr/part.h> /* TBL_SENSOR entries */
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,6 +78,12 @@ enum remappr_table_id {
 	REMAPPR_TBL_AUTOCORRECT = 24, /* on-device autocorrect dictionary (§5.2-E) */
 	REMAPPR_TBL_DONGLE = 25, /* 2.4 GHz dongle settings (device-config plan) */
 	REMAPPR_TBL_RADIO = 26, /* a node's 2.4 GHz link settings (device-config plan) */
+	/* 27 is promised to TBL_UPDATE. */
+	REMAPPR_TBL_JOYSTICK = 28, /* joystick axes + hat (input-layout plan §4) */
+	REMAPPR_TBL_SENSOR = 29, /* sensor settings by registry id (sensor-settings plan §4) */
+	REMAPPR_TBL_POWER = 30, /* idle / sleep / off timeouts (sleep-wake design) */
+	REMAPPR_TBL_DISPLAY = 31, /* what each display shows (display part design §3) */
+	REMAPPR_TBL_SLIDER = 32, /* what each slider does, per layer (slider part design §4b) */
 };
 
 /*
@@ -234,11 +242,16 @@ struct remappr_config_pools {
 	 * three resolved output behaviors), so no separate backing-list pool. */
 	struct remappr_encoder    *encoders;
 	uint8_t                    encoders_cap;
+
+	/* Slider bindings (slider part design §4b; TBL_SLIDER). Optional: leave
+	 * NULL / 0 when the blob has no slider table. */
+	struct remappr_slider_binding *sliders;
+	uint8_t                        sliders_cap;
 };
 
 /**
  * Decode the keymap-producing tables (LAYER, BEHAVIOR, BINDING and the optional
- * SUBS, MACRO, POSHOLD, COMBO, CONDITIONAL, KEY_OVERRIDE, LEADER, ENCODER) of a
+ * SUBS, MACRO, POSHOLD, COMBO, CONDITIONAL, KEY_OVERRIDE, LEADER, ENCODER, SLIDER) of a
  * blob into engine-ready structs, writing into @p pools and filling @p out_km.
  * Validates the container first, then re-validates all bounds and references
  * (the §21 final gate) — including num_layers <= 255 and num_positions <=
@@ -350,23 +363,31 @@ int remappr_config_decode_rgb(const uint8_t *buf, size_t len,
  *   repeat accel_point_count:
  *     u16 speed_in             ; input speed threshold (counts per sample)
  *     u16 mult_x100            ; output multiplier ×100 (100 = 1.0×)
- *   v2 only, after the points (REMAPPR_MOUSE_TBL_V2_TAIL_LEN bytes):
+ *   v2 and up, after the points (REMAPPR_MOUSE_TBL_V2_TAIL_LEN bytes):
  *     u8  scroll_divisor       ; wheel counts per reported step, 0..16 (0 = 1)
  *     u8  reserved             ; 0
  *     u8  button_map[8]        ; physical button i reports as button_map[i]
  *                              ; (0..7), or 0xFF to drop it
+ *   v3, after the v2 tail (REMAPPR_MOUSE_TBL_V3_TAIL_LEN bytes; input-layout
+ *   plan §3):
+ *     u8  dpi_stage_count      ; 0..REMAPPR_MOUSE_DPI_STAGES_MAX (0 = none)
+ *     u8  dpi_stage            ; the stage the mouse starts on (< count)
+ *     u16 dpi_stages[5]        ; non-zero for each listed stage, rest 0
  *
- * Table version 2 carries the tail; a compiler writes version 1 when no v2
- * field differs from the identity, so a config stays readable by firmware that
- * only knows version 1 (it refuses a version-2 table and keeps its defaults).
+ * Table version 2 carries the v2 tail, version 3 both tails; a compiler writes
+ * the lowest version its fields need, so a config stays readable by firmware
+ * that only knows the older one (it refuses a newer table and keeps its
+ * defaults). With stages listed the mouse starts on dpi_stages[dpi_stage]; a
+ * compiler also writes that value as cpi.
  */
 #define REMAPPR_MOUSE_TBL_HDR_LEN     6U
 #define REMAPPR_MOUSE_TBL_V2_TAIL_LEN 10U
+#define REMAPPR_MOUSE_TBL_V3_TAIL_LEN 12U
 
 /** Decoded TBL_MOUSE pointer settings. @ref accel points into a caller-provided
  *  pool and is NULL when @ref accel_point_count is 0. A version-1 table (or an
  *  absent one) decodes the v2 fields to the identity: flags 0, divisor 0,
- *  button_map[i] = i. */
+ *  button_map[i] = i; below version 3 there are no DPI stages. */
 struct remappr_mouse_config {
 	uint16_t cpi;                   /* sensor resolution; 0 = keep default    */
 	uint16_t auto_layer_timeout_ms; /* auto-layer-on-motion hold; 0 = off     */
@@ -375,6 +396,9 @@ struct remappr_mouse_config {
 	struct remappr_mouse_accel_point *accel;
 	uint8_t  scroll_divisor;        /* 0/1 = 1:1 (v2)                         */
 	uint8_t  button_map[REMAPPR_MOUSE_BUTTONS]; /* (v2)                       */
+	uint8_t  dpi_stage_count;       /* 0 = no stages (v3)                     */
+	uint8_t  dpi_stage;             /* the starting stage (v3)                */
+	uint16_t dpi_stages[REMAPPR_MOUSE_DPI_STAGES_MAX]; /* (v3)                */
 };
 
 /**
@@ -433,6 +457,11 @@ struct remappr_cluster_node {
 	uint8_t  cols;
 	uint16_t encoder_base;  /* absolute encoder-index base */
 	uint16_t pointer_base;  /* absolute pointer-index base */
+	/* Sliders placed for this node by remappr_cluster_place_sliders() from
+	 * its HELLO slider count (slider cluster proposal A2). Host-side only:
+	 * not on the TBL_CLUSTER wire, 0 / 0 = none. */
+	uint8_t  slider_base;   /* cluster slider index of its slider 0 */
+	uint8_t  slider_count;
 };
 
 /** Decoded TBL_CLUSTER. @ref nodes points into a caller pool, NULL when empty. */
@@ -741,6 +770,28 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve_encoder(
 	const struct remappr_cluster_node *node,
 	uint16_t local_index, uint16_t *abs_index_out);
 
+/**
+ * Give an already-placed @p node a range in the cluster SLIDER space (the
+ * index TBL_SLIDER's `slider` byte names), sized by the @p slider_count it
+ * declared in its HELLO: first fit from @p floor (the coordinator's own SLIDER
+ * parts, which take the bottom), bounded by @p num_sliders. Like encoders, a
+ * count of 0 is a successful no-op.
+ *
+ * @return true when @p node holds a slider range afterwards (including the
+ * empty case), false when it does not fit or on a bad argument.
+ */
+bool remappr_cluster_place_sliders(struct remappr_cluster_config *cfg,
+				   struct remappr_cluster_node *node,
+				   uint8_t slider_count, uint16_t num_sliders, uint8_t floor);
+
+/**
+ * A mode-A follower's slider @p local_rank as its cluster slider index: its
+ * node's slider_base plus the rank. OOB past the node's placed count (a node
+ * that placed none has none), NO_NODE for a NULL @p node.
+ */
+enum remappr_cluster_resolve_status remappr_cluster_resolve_slider(
+	const struct remappr_cluster_node *node, uint8_t local_rank, uint8_t *abs_out);
+
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 
 /*
@@ -917,6 +968,182 @@ int remappr_config_decode_dongle(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_radio(const uint8_t *buf, size_t len,
 				struct remappr_radio_settings *out);
+
+/* ---- power settings decode (sleep-wake design) --------------------------- */
+
+struct remappr_power_settings;
+
+/*
+ * TBL_POWER v1 wire layout: the 16-byte form in include/remappr/power.h (set
+ * mask, idle / sleep / off timeouts in ms, 0 = never). Any personality reads
+ * it; on external power nothing sleeps whatever it says.
+ */
+
+/**
+ * Decode the optional TBL_POWER of a validated blob into @p out. An absent
+ * table zeroes @p out (set == 0, all build defaults) and returns OK. A set
+ * field outside its range is rejected with REMAPPR_CONFIG_ERR_BOUNDS.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_power(const uint8_t *buf, size_t len,
+				struct remappr_power_settings *out);
+
+/* ---- display screens decode (display part design §3) -------------------- */
+
+struct remappr_screen_view;
+struct remappr_screen_page;
+struct remappr_screen_widget;
+
+/**
+ * Find and check the optional TBL_DISPLAY (layout in include/remappr/screen.h)
+ * of a validated blob, and point @p v into it. Checked: the version, the
+ * framing, the counts against REMAPPR_SCREEN_*_MAX, every page's widget run,
+ * every widget's kind, font, size and pool range. Which part a page names is
+ * the screen service's to check (it knows the parts). An absent table gives
+ * page_count 0 and OK.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_display_view(const uint8_t *buf, size_t len, struct remappr_screen_view *v);
+
+/** Page @p i of a view (i < page_count). */
+void remappr_screen_view_page(const struct remappr_screen_view *v, uint8_t i,
+			      struct remappr_screen_page *out);
+
+/** Widget @p i of a view (i < widget_count). */
+void remappr_screen_view_widget(const struct remappr_screen_view *v, uint8_t i,
+				struct remappr_screen_widget *out);
+
+/* ---- slider bindings (slider part design §4b) ---------------------------- */
+
+/*
+ * TBL_SLIDER v1 wire layout (little-endian): what each slider does, per layer.
+ * Decoded with the keymap (remappr_config_decode_keymap -> keymap.sliders),
+ * since STEPS name BEHAVIOR-table indices like TBL_ENCODER.
+ *
+ *   u16 count
+ *   repeat count (REMAPPR_SLIDER_TBL_ENTRY_LEN = 10 bytes each):
+ *     u8  slider    ; rank among the SLIDER parts (0 = first)
+ *     u8  layer     ; 0xFF = any layer without its own entry
+ *     u8  kind      ; 1 LEVEL, 2 STEPS (enum remappr_slider_kind)
+ *     u8  arg       ; LEVEL: target (enum remappr_slider_target);
+ *                   ; STEPS: steps across the travel, 1..100
+ *     u8  min       ; LEVEL: output at the bottom; STEPS: 0
+ *     u8  max       ; LEVEL: output at the top (min > max = reversed); STEPS: 0
+ *     u16 up_bh     ; STEPS: BEHAVIOR index per step up (0xFFFF none); LEVEL: 0xFFFF
+ *     u16 down_bh   ; STEPS: BEHAVIOR index per step down (0xFFFF none); LEVEL: 0xFFFF
+ *
+ * The decoder refuses an unknown kind or target, a step count outside 1..100,
+ * a non-zero reserved field and a behavior index out of range. Whether a
+ * `slider` names a part that exists is the slider service's check
+ * (remappr_config_sliders_check, with the image's SLIDER part count).
+ */
+
+/**
+ * Is every TBL_SLIDER entry's slider below @p slider_count (the image's SLIDER
+ * parts)? An absent table passes. Framing is the keymap decoder's to refuse;
+ * here a short table is ERR_TABLE_FRAME too.
+ *
+ * @return REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_REFERENCE or a framing error.
+ */
+int remappr_config_sliders_check(const uint8_t *buf, size_t len, uint8_t slider_count);
+
+/* ---- joystick decode (input-layout plan §4) ----------------------------- */
+
+/*
+ * TBL_JOYSTICK v1 wire layout (little-endian): what a config makes of the
+ * joystick's analog inputs and its hat. Calibration (raw min, centre, max)
+ * belongs to the unit and is never in a config.
+ *
+ *   u8  hat_ways        ; 4 or 8 (0 = 8)
+ *   u8  axis_count      ; entries that follow, 0..REMAPPR_JOY_INPUTS_MAX
+ *   repeat axis_count (REMAPPR_JOYSTICK_TBL_AXIS_LEN bytes each):
+ *     u8  input         ; analog input 0..5, each listed at most once
+ *     u8  out_axis      ; report axis 0..5 (X Y Z Rx Ry Rz), 0xFF = off
+ *     u8  flags         ; REMAPPR_JOY_AXIS_FLAG_*; unknown bits ignored
+ *     u8  curve         ; enum remappr_joy_curve
+ *     u8  inner_pct     ; centre deadzone
+ *     u8  outer_pct     ; edge band read as full; inner + outer < 100
+ *     u16 reserved      ; 0
+ *
+ * An input with no entry keeps the default (same axis, linear, no deadzone).
+ * Bytes past the entries are skipped so a later version may append.
+ *
+ * v2 (docs/part-wire-v1.md §4): what an input MEANS only; its shaping (invert,
+ * radial, curve, deadzones) is the AXES part's, in TBL_PART:
+ *
+ *   u8  hat_ways
+ *   u8  axis_count
+ *   repeat axis_count (REMAPPR_JOYSTICK_TBL_AXIS_LEN_V2 bytes each):
+ *     u8  input
+ *     u8  out_axis
+ *
+ * A v1 table is still read for one release; its shaping then counts as the
+ * AXES part's lowest config layer (remappr_part_legacy_set).
+ */
+#define REMAPPR_JOYSTICK_TBL_HDR_LEN     2U
+#define REMAPPR_JOYSTICK_TBL_AXIS_LEN    8U
+#define REMAPPR_JOYSTICK_TBL_AXIS_LEN_V2 2U
+
+/** Decoded TBL_JOYSTICK: one config per analog input (by input index). */
+struct remappr_joystick_config {
+	uint8_t version;    /* the table's version, 0 when absent         */
+	uint8_t hat_ways;   /* REMAPPR_JOY_HAT_4WAY or _8WAY             */
+	uint8_t axis_set;   /* bit i: the table configured input i        */
+	struct remappr_joy_axis_cfg axis[REMAPPR_JOY_INPUTS_MAX];
+};
+
+/**
+ * Decode the optional TBL_JOYSTICK of a validated blob into @p out. An absent
+ * table yields an 8-way hat and every input on its default. A hat_ways other
+ * than 0/4/8, more than six entries, an input past the sixth or listed twice,
+ * or an entry outside its range (remappr_joy_axis_cfg_ok) is rejected with
+ * REMAPPR_CONFIG_ERR_BOUNDS.
+ *
+ * @return REMAPPR_CONFIG_OK or a negative remappr_config_result.
+ */
+int remappr_config_decode_joystick(const uint8_t *buf, size_t len,
+				   struct remappr_joystick_config *out);
+
+/* ---- part settings decode (docs/part-wire-v1.md §2) ---------------------------- */
+
+/*
+ * TBL_PART (id 29, was TBL_SENSOR) wire layout (little-endian): settings for
+ * the device's parts, by registry id (<dt-bindings/remappr/sensor.h>).
+ *
+ *   u16 count           ; entries that follow (v1: u8 count + u8 reserved 0,
+ *                       ; the same bytes for count < 256)
+ *   repeat count (REMAPPR_SENSOR_TBL_ENTRY_LEN bytes each):
+ *     u8  part          ; index among the device's parts
+ *     u8  id            ; REMAPPR_SENSOR_<setting>
+ *     u8  ch            ; channel (v1: reserved 0, so channel 0)
+ *     u8  reserved      ; 0
+ *     i32 value
+ *
+ * Table version 1 or 2: a v1 table is a v2 table whose every channel is 0, so a
+ * compiler writes 1 unless an entry names another channel (firmware older than
+ * the PART namespace then refuses the table and keeps its defaults).
+ * A setting with no entry keeps its default (the adapter's, or the board's
+ * remappr,setting-defaults). Whether a part exists, lists the setting and has
+ * the channel is the part subsystem's check (remappr_part_entries_check), not
+ * this decoder's. Bytes past the entries are skipped so a later version may
+ * append.
+ */
+#define REMAPPR_SENSOR_TBL_HDR_LEN   2U
+#define REMAPPR_SENSOR_TBL_ENTRY_LEN 8U
+
+/**
+ * Decode the optional TBL_PART of a validated blob into @p out (up to @p cap
+ * entries), their number into *@p count. An absent table yields 0 entries.
+ * More entries than @p cap, or a table shorter than its count, is rejected.
+ *
+ * @return REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_TABLE_VER,
+ *         REMAPPR_CONFIG_ERR_TABLE_FRAME or REMAPPR_CONFIG_ERR_BOUNDS.
+ */
+int remappr_config_decode_sensor(const uint8_t *buf, size_t len,
+				 struct remappr_part_entry *out, uint16_t cap,
+				 uint16_t *count);
 
 /* ---- action bindings decode (§F, Phase F) ------------------------------- */
 

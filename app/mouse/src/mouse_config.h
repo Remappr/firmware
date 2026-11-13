@@ -12,6 +12,7 @@
 #ifndef REMAPPR_MOUSE_CONFIG_H_
 #define REMAPPR_MOUSE_CONFIG_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <remappr/mouse.h>
@@ -26,8 +27,37 @@ const struct remappr_mouse_motion *mouse_config_motion(void);
 /** Changes whenever mouse_config_motion() does (a COMMIT or a live verb). */
 uint32_t mouse_config_generation(void);
 
+/** Changes with each config applied (a COMMIT), so a button held under the old
+ *  button map or actions can be released. */
+uint32_t mouse_config_applied(void);
+
+struct remappr_action;
+
+/** The action the config binds to physical @p button (TBL_ACTION_BINDING), or
+ *  NULL: the button map applies. */
+const struct remappr_action *mouse_config_binding(uint8_t button);
+
+/** One edge of a DEVICE action (DPI stages, sniper; input-layout plan §3). */
+void mouse_config_device_action(uint8_t action, uint16_t value, bool pressed);
+
 /** Serve at most one pending control request per transport (USB, and the
  *  dongle relay on a radio build). Non-blocking. */
 void mouse_control_poll(void);
+
+#if defined(CONFIG_REMAPPR_REPORT_RATE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG)
+struct remappr_control;
+
+/** Load the stored report rate and wire GET_RATE_LIMITS / SET_REPORT_RATE into
+ *  @p control (mouse_rate.c). */
+void mouse_rate_init(struct remappr_control *control);
+
+/** The report rate the loop paces to, Hz; 0 = unpaced (every report at once). */
+uint16_t mouse_rate_hz(void);
+#else
+static inline uint16_t mouse_rate_hz(void)
+{
+	return 0U;
+}
+#endif
 
 #endif /* REMAPPR_MOUSE_CONFIG_H_ */

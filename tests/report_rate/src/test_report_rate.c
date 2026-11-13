@@ -104,4 +104,24 @@ ZTEST(report_rate, test_mask_empty_when_ceiling_below_lowest)
 	zassert_equal(remappr_report_rate_supported_mask(100U, 0U), 0x00U);
 }
 
+ZTEST(report_rate, test_wait_unpaced_is_always_now)
+{
+	zassert_equal(remappr_report_rate_wait_us(100U, 99U, 0U), 0U);
+}
+
+ZTEST(report_rate, test_wait_until_the_period_is_up)
+{
+	/* 500 Hz = one report per 2000 µs. */
+	zassert_equal(remappr_report_rate_wait_us(10500U, 10000U, 500U), 1500U);
+	zassert_equal(remappr_report_rate_wait_us(12000U, 10000U, 500U), 0U);
+	zassert_equal(remappr_report_rate_wait_us(15000U, 10000U, 500U), 0U);
+}
+
+ZTEST(report_rate, test_wait_across_clock_wrap)
+{
+	/* The last report 300 µs before the u32 wrap, now 200 µs after it. */
+	zassert_equal(remappr_report_rate_wait_us(200U, UINT32_MAX - 299U, 1000U),
+		      500U);
+}
+
 ZTEST_SUITE(report_rate, NULL, NULL, NULL, NULL, NULL);

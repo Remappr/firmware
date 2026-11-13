@@ -47,6 +47,13 @@ static const uint8_t nkro_report_desc[] = {REMAPPR_HID_NKRO_REPORT_DESC};
 static const uint8_t mouse_report_desc[] = {REMAPPR_HID_MOUSE_REPORT_DESC};
 static const uint8_t consumer_report_desc[] = {REMAPPR_HID_CONSUMER_REPORT_DESC};
 static const uint8_t system_report_desc[] = {REMAPPR_HID_SYSTEM_REPORT_DESC};
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+/* The joystick node's descriptor with the Gamepad usage: a flight stick behind
+ * the dongle enumerates as a gamepad too (one interface for every joystick). */
+static const uint8_t gamepad_report_desc[] = {
+	REMAPPR_HID_GAMEPAD_REPORT_DESC(HID_USAGE_GEN_DESKTOP_GAMEPAD)
+};
+#endif
 
 /* ---- per-interface state ----------------------------------------------------- */
 
@@ -56,6 +63,9 @@ enum dongle_iface {
 	IFACE_MOUSE,
 	IFACE_CONSUMER,
 	IFACE_SYSTEM,
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+	IFACE_GAMEPAD,
+#endif
 	IFACE_COUNT,
 };
 
@@ -64,6 +74,9 @@ UDC_STATIC_BUF_DEFINE(nkro_buf, REMAPPR_KBD_NKRO_LEN);
 UDC_STATIC_BUF_DEFINE(mouse_buf, REMAPPR_RADIO_MOUSE_PAYLOAD);
 UDC_STATIC_BUF_DEFINE(consumer_buf, 2);
 UDC_STATIC_BUF_DEFINE(system_buf, 2);
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+UDC_STATIC_BUF_DEFINE(gamepad_buf, REMAPPR_RADIO_GAMEPAD_PAYLOAD);
+#endif
 
 static const struct device *iface_dev[IFACE_COUNT];
 static atomic_t iface_ready_bits;
@@ -98,11 +111,15 @@ static uint8_t *const iface_buf[IFACE_COUNT] = {
 	[IFACE_MOUSE] = mouse_buf,
 	[IFACE_CONSUMER] = consumer_buf,
 	[IFACE_SYSTEM] = system_buf,
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+	[IFACE_GAMEPAD] = gamepad_buf,
+#endif
 };
 static struct {
 	bool pending;
 	uint8_t len;
-	uint8_t data[REMAPPR_KBD_NKRO_LEN]; /* the largest report */
+	/* The largest report: the 16-byte NKRO one, or the 17-byte gamepad. */
+	uint8_t data[MAX(REMAPPR_KBD_NKRO_LEN, REMAPPR_RADIO_GAMEPAD_PAYLOAD)];
 } iface_pend[IFACE_COUNT];
 
 static enum dongle_iface iface_of(const struct device *dev)
@@ -405,6 +422,12 @@ int remappr_dongle_usb_init(void)
 			DEVICE_DT_GET(DT_NODELABEL(hid_system)),
 			system_report_desc, sizeof(system_report_desc),
 		},
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+		[IFACE_GAMEPAD] = {
+			DEVICE_DT_GET(DT_NODELABEL(hid_gamepad)),
+			gamepad_report_desc, sizeof(gamepad_report_desc),
+		},
+#endif
 	};
 	int err;
 
@@ -442,7 +465,8 @@ int remappr_dongle_usb_init(void)
 		return err;
 	}
 
-	LOG_INF("Composite HID up (kbd + nkro + mouse + consumer + system)");
+	LOG_INF("Composite HID up (kbd + nkro + mouse + consumer + system%s)",
+		IS_ENABLED(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD) ? " + gamepad" : "");
 	return 0;
 }
 
@@ -544,3 +568,14 @@ int remappr_dongle_usb_system(uint8_t usage)
 	sys_put_le16(usage, report);
 	return iface_send(IFACE_SYSTEM, report, sizeof(report));
 }
+
+#if defined(CONFIG_REMAPPR_DONGLE_HID_GAMEPAD)
+int remappr_dongle_usb_gamepad(const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD])
+{
+	if (!iface_ready(IFACE_GAMEPAD)) {
+		return -EAGAIN;
+	}
+	/* Full state: the radio payload is the report, the latest one wins. */
+	return iface_send(IFACE_GAMEPAD, report, REMAPPR_RADIO_GAMEPAD_PAYLOAD);
+}
+#endif

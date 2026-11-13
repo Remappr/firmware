@@ -1,0 +1,13 @@
+# Remappr input layout (docs/input-layout-joystick-plan.md §2).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_INPUT_LAYOUT
+	bool "Remappr input layout pager + table source"
+	depends on REMAPPR
+	help
+	  Pure-C GET_INPUT_LAYOUT pager (INPUT namespace 0x09) plus a table
+	  source that merges a keyboard's keymap positions with the inputs a
+	  board declares in its remappr,input-layout devicetree node. Lets the
+	  app draw any device (keyboard, mouse, gamepad …) from the device.
+	  Zero kernel dependency (native_sim unit-tested). The control core
+	  serves the verb once a node wires remappr_control_set_input_ops().

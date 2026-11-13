@@ -57,9 +57,13 @@ static void (*link_observer)(const struct remappr_hid_sink *active);
 #define HOST_LINK_REL_MOUSE    BIT(1)
 #define HOST_LINK_REL_CONSUMER BIT(2)
 #define HOST_LINK_REL_SYSCTRL  BIT(3)
+#define HOST_LINK_REL_GAMEPAD  BIT(4)
 
 static const struct remappr_kbd_state kbd_released;     /* every key up */
 static const struct remappr_radio_mouse mouse_released; /* no button, no motion */
+/* No buttons, hat centred, every axis at 0. */
+static const uint8_t gamepad_released[REMAPPR_RADIO_GAMEPAD_PAYLOAD] =
+	REMAPPR_RADIO_GAMEPAD_NEUTRAL;
 
 #if CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0
 /* Ceiling for the doubling replay backoff: a link that keeps refusing is
@@ -214,12 +218,14 @@ int remappr_host_link_register(const struct remappr_hid_sink *sink)
 	}
 	/* A sink must carry at least one output kind. The keyboard report needs the
 	 * full set_key/set_modifiers/submit triplet (a partial triplet is malformed);
-	 * a pointer node registers a sink with that triplet NULL and mouse set. */
+	 * a pointer or joystick node registers a sink with that triplet NULL and
+	 * mouse or gamepad set. */
 	has_kbd = sink->set_key != NULL && sink->set_modifiers != NULL &&
 		  sink->submit != NULL;
 	any_kbd = sink->set_key != NULL || sink->set_modifiers != NULL ||
 		  sink->submit != NULL;
-	if ((any_kbd && !has_kbd) || (!has_kbd && sink->mouse == NULL)) {
+	if ((any_kbd && !has_kbd) ||
+	    (!has_kbd && sink->mouse == NULL && sink->gamepad == NULL)) {
 		return -EINVAL;
 	}
 	for (uint8_t i = 0; i < sink_count; i++) {
@@ -360,6 +366,17 @@ static void host_link_release_mouse(const struct remappr_hid_sink *s)
 	(void)s->mouse(&mouse_released);
 }
 
+/* Put the gamepad back to neutral on the link we are leaving so a deflected
+ * stick or held button cannot stick there. No-op on a sink without one. */
+static void host_link_release_gamepad(const struct remappr_hid_sink *s)
+{
+	if (s == NULL || s->gamepad == NULL ||
+	    host_link_defer_release(s, HOST_LINK_REL_GAMEPAD)) {
+		return;
+	}
+	(void)s->gamepad(gamepad_released);
+}
+
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 /* Pay the releases each cooled-down, ready sink still owes its host. The
  * keyboard release doubles as the re-probe: a failure re-arms the cooldown and
@@ -389,6 +406,9 @@ static void host_link_flush_owed(void)
 		if ((owed & HOST_LINK_REL_MOUSE) != 0U) {
 			(void)s->mouse(&mouse_released);
 		}
+		if ((owed & HOST_LINK_REL_GAMEPAD) != 0U) {
+			(void)s->gamepad(gamepad_released);
+		}
 		host_link_send_aux_release(s, owed);
 	}
 }
@@ -399,14 +419,16 @@ static inline void host_link_flush_owed(void)
 #endif /* CONFIG_REMAPPR_HOST_LINK_HEALTH */
 
 /* Switch the active link, releasing every report kind on the outgoing sink
- * first — keyboard keys, a held pointer button, and a held media/system key —
- * so no state is stranded on a transport the host is no longer reading. Shared
- * by the keyboard and pointer submit paths, which both own active_sink. Each
- * release is a no-op on a sink that lacks that report kind. */
+ * first — keyboard keys, a held pointer button, a deflected gamepad and a held
+ * media/system key — so no state is stranded on a transport the host is no
+ * longer reading. Shared by the keyboard, pointer and gamepad submit paths,
+ * which all own active_sink. Each release is a no-op on a sink that lacks that
+ * report kind. */
 static void host_link_switch_to(const struct remappr_hid_sink *link)
 {
 	host_link_release(active_sink);
 	host_link_release_mouse(active_sink);
+	host_link_release_gamepad(active_sink);
 	host_link_release_aux(link);
 	if (link != NULL) {
 		LOG_INF("Host link -> %s", link->name);
@@ -546,6 +568,25 @@ void remappr_host_link_mouse(const struct remappr_radio_mouse *report)
 		return; /* no ready link, or the active link has no pointer transport */
 	}
 	(void)link->mouse(report);
+}
+
+int remappr_host_link_gamepad(const uint8_t *report)
+{
+	if (report == NULL) {
+		return -EINVAL;
+	}
+
+	const struct remappr_hid_sink *link = host_link_pick();
+
+	/* A joystick node runs no keyboard submit either, so like the pointer
+	 * path this one owns the active-link switch on such a node. */
+	if (link != active_sink) {
+		host_link_switch_to(link);
+	}
+	if (link == NULL || link->gamepad == NULL) {
+		return -EAGAIN; /* no ready link with a gamepad transport, yet */
+	}
+	return link->gamepad(report);
 }
 
 const struct remappr_hid_sink *remappr_host_link_active(void)

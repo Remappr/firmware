@@ -12,10 +12,22 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+#include <remappr/config_consumer.h>
+#endif
+#if defined(CONFIG_REMAPPR_HOST_VALUES)
+#include <remappr/host_values_svc.h>
+#endif
 #include <remappr/byte_order.h>
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
 #include <remappr/device_config.h>
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h>
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h>
 #endif
@@ -41,6 +53,53 @@ static void apply_defaults(void)
 {
 	config_applied = false;
 	(void)desc->apply(NULL, 0);
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_config_apply(NULL, 0);
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	remappr_power_svc_config_apply(NULL, 0);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	remappr_config_consumers_apply(NULL, 0);
+#endif
+}
+
+/* A config's tables: the image's own, then the ones every image shares (the
+ * sensors' TBL_SENSOR, sensor-settings plan §4; TBL_POWER). */
+static int check_all(const uint8_t *blob, size_t len)
+{
+	int rc = (desc->check != NULL) ? desc->check(blob, len) : 0;
+
+#if defined(CONFIG_REMAPPR_PART)
+	rc = (rc != 0) ? rc : remappr_part_config_check(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	rc = (rc != 0) ? rc : remappr_power_svc_config_check(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	rc = (rc != 0) ? rc : remappr_config_consumers_check(blob, len);
+#endif
+	return rc;
+}
+
+static int apply_all(const uint8_t *blob, size_t len)
+{
+	int rc = desc->apply(blob, len);
+
+#if defined(CONFIG_REMAPPR_PART)
+	rc = (rc != 0) ? rc : remappr_part_config_apply(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	if (rc == 0) {
+		remappr_power_svc_config_apply(blob, len);
+	}
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	if (rc == 0) {
+		remappr_config_consumers_apply(blob, len);
+	}
+#endif
+	return rc;
 }
 
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
@@ -85,6 +144,14 @@ static int err_counters_fill(void *user,
 	out->relay_valid = remappr_radio_relay_stats(out->relay) == 0;
 	return 0;
 }
+
+/* UNPAIR_RADIO (P1 node re-pair), as the keyboard serves it: forget the bonded
+ * dongle and re-arm for a fresh pair. Owner-sealed at the control layer. */
+static int unpair(void *user)
+{
+	ARG_UNUSED(user);
+	return remappr_radio_unpair();
+}
 #endif
 
 /* Store gate: keep only a config that declares this image's personality and
@@ -100,7 +167,7 @@ static int accept_for_this_device(void *user, const uint8_t *blob, size_t len)
 			rd_u32(&blob[8]), rc);
 		return rc;
 	}
-	rc = (desc->check != NULL) ? desc->check(blob, len) : 0;
+	rc = check_all(blob, len);
 	if (rc != 0) {
 		LOG_WRN("Config v%u refused: bad table (%d)", rd_u32(&blob[8]), rc);
 	}
@@ -114,7 +181,7 @@ static int activate(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
 
-	int rc = desc->apply(blob, len);
+	int rc = apply_all(blob, len);
 
 	if (rc != 0) {
 		LOG_WRN("Config v%u not applied (%d); using defaults",
@@ -133,17 +200,29 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 	size_t len;
 
 	desc = d;
+#if defined(CONFIG_REMAPPR_PART)
+	/* Before the stored config is applied, so the sensors' defaults are the
+	 * hardware's and the board's, not a config's. */
+	(void)remappr_part_start();
+#endif
 	int rc = remappr_config_store_init_ex(&store,
 					      remappr_config_store_flash_backend(),
 					      scratch, sizeof(scratch),
 					      accept_for_this_device, NULL);
 
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
+#if defined(CONFIG_REMAPPR_PART)
+	remappr_part_control_wire(&control);
+#endif
+#if defined(CONFIG_REMAPPR_HOST_VALUES)
+	remappr_host_values_control_wire(&control);
+#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, diag_fill, NULL);
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	remappr_control_set_err_counters_source(&control, err_counters_fill, NULL);
+	remappr_control_set_unpair(&control, unpair, NULL);
 #endif
 
 	if (rc == REMAPPR_STORE_ERR_NO_ACTIVE) {
@@ -157,7 +236,7 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 		apply_defaults();
 		return -EIO;
 	}
-	if (d->apply(buf, len) != 0) {
+	if (apply_all(buf, len) != 0) {
 		LOG_WRN("Stored config v%u not applied; using defaults",
 			rd_u32(&buf[8]));
 		apply_defaults();

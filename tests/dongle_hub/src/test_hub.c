@@ -10,6 +10,7 @@
 
 #include <zephyr/ztest.h>
 
+#include <remappr/battery.h>
 #include <remappr/dongle_hub.h>
 #include <remappr/role.h>
 
@@ -394,14 +395,18 @@ ZTEST(dongle_hub, test_beacon_acks_and_pair_flag)
 	(void)remappr_radio_beacon_decode(buf, (size_t)len, &b);
 	zassert_equal(b.ack_bitmap, 0U, "ACK bit clears after the hold");
 
-	/* Hop-on-failure bumps map_gen in the next beacon. */
+	/* A failing window marks the channel bad but changes nothing; a planned
+	 * change step bumps map_gen in the next beacon. */
 	uint8_t ch = remappr_hub_channel(&hub, 0U);
-	bool changed = false;
+	bool bad = false;
 
 	for (int i = 0; i < 64; i++) {
-		changed = remappr_hub_channel_result(&hub, ch, false);
+		bad = remappr_hub_channel_result(&hub, ch, false);
 	}
-	zassert_true(changed);
+	zassert_true(bad);
+	zassert_equal(hub.chanmap.map_gen, 0U, "no change on its own");
+	zassert_equal(remappr_chanmap_plan_bad(&hub.chanmap), 1);
+	zassert_true(remappr_chanmap_plan_step(&hub.chanmap));
 	len = remappr_hub_beacon(&hub, 20000U, buf, sizeof(buf));
 	(void)remappr_radio_beacon_decode(buf, (size_t)len, &b);
 	zassert_equal(b.map_gen, 1U);
@@ -596,15 +601,25 @@ ZTEST(dongle_hub, test_link_stats_encoding_tracks_chanmap)
 		      (resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR + 3] << 8),
 		      5, "ok counter live");
 
-	/* Fail ch0 through a full window -> adaptive swap: gen bumps and the
-	 * first slot now carries a pool channel, all visible in the reply. */
-	for (uint16_t i = 0; i < REMAPPR_CHANMAP_WINDOW_DEFAULT + 1U; i++) {
-		if (remappr_chanmap_record(&hub.chanmap, ch0, false)) {
-			break;
-		}
+	/* Fail ch0 through a full window (5 OKs already in it -> 59/64 = 92 %%):
+	 * its record shows the verdict,
+	 * the map stays; a planned change shows in the flags, then in the map. */
+	for (uint16_t i = 0; i < REMAPPR_CHANMAP_WINDOW_DEFAULT; i++) {
+		(void)remappr_chanmap_record(&hub.chanmap, ch0, false);
 	}
 	(void)remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
-	zassert_equal(resp[2], 1, "map_gen bumped by the swap");
+	zassert_equal(resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR + 1], 92, "last verdict");
+	zassert_equal(resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR + REMAPPR_DONGLE_NS_CHAN_REC + 1],
+		      REMAPPR_CHANMAP_NO_VERDICT, "not judged yet");
+	zassert_equal(resp[2], 0, "no change on its own");
+	zassert_equal(resp[7], 0, "no plan");
+
+	zassert_equal(remappr_chanmap_plan_bad(&hub.chanmap), 1);
+	(void)remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
+	zassert_equal(resp[7], REMAPPR_DONGLE_NS_LINK_F_PLAN, "plan rolling out");
+	zassert_true(remappr_chanmap_plan_step(&hub.chanmap));
+	(void)remappr_dongle_ns_link_stats(&hub, resp, sizeof(resp));
+	zassert_equal(resp[2], 1, "map_gen bumped by the step");
 	zassert_not_equal(resp[REMAPPR_DONGLE_NS_LINK_STATS_HDR],
 			  ch0, "bad channel swapped out of slot 0");
 
@@ -616,9 +631,135 @@ ZTEST(dongle_hub, test_link_stats_encoding_tracks_chanmap)
 	remappr_hub_reset(&hub);
 }
 
+/* CHANGE_CHANNELS (§5.9 verb 0x0B): plans on the chanmap and replies with the
+ * map being rolled out; nothing changes until the glue steps the plan. */
+ZTEST(dongle_hub, test_change_channels)
+{
+	static struct remappr_hub hub;
+	uint8_t resp[REMAPPR_DONGLE_NS_CHCH_HDR + REMAPPR_RADIO_HOP_MAX];
+	const uint8_t bad_mode[] = {REMAPPR_DONGLE_CHCH_MODE_BAD};
+	/* Slot 1 (8) and slot 5 (32) out, 62 and 50 in. */
+	const uint8_t list[] = {REMAPPR_DONGLE_CHCH_MODE_LIST, 8,
+				62, 2, 14, 20, 26, 38, 44, 50};
+	const uint8_t want[] = {2, 62, 14, 20, 26, 50, 38, 44};
+
+	hub_init(&hub);
+
+	/* Nothing judged bad yet: planned 0, the current map, no plan. */
+	int n = remappr_dongle_ns_change_channels(&hub, bad_mode, 1U, resp, sizeof(resp));
+
+	zassert_equal(n, (int)(REMAPPR_DONGLE_NS_CHCH_HDR + 8U));
+	zassert_equal(resp[0], 1, "reply format version");
+	zassert_equal(resp[1], 0, "nothing to change");
+	zassert_mem_equal(&resp[REMAPPR_DONGLE_NS_CHCH_HDR], allowed_channels, 8U);
+	zassert_false(hub.chanmap.plan_active);
+
+	n = remappr_dongle_ns_change_channels(&hub, list, sizeof(list), resp, sizeof(resp));
+	zassert_equal(n, (int)(REMAPPR_DONGLE_NS_CHCH_HDR + 8U));
+	zassert_equal(resp[1], 2, "two slots planned");
+	zassert_equal(resp[2], 2, "map_gen once applied");
+	zassert_equal(resp[3], 8, "map_count");
+	zassert_mem_equal(&resp[REMAPPR_DONGLE_NS_CHCH_HDR], want, sizeof(want));
+	zassert_equal(hub.chanmap.map[1], 8U, "not applied yet");
+
+	while (remappr_chanmap_plan_step(&hub.chanmap)) {
+	}
+	zassert_mem_equal(hub.chanmap.map, want, sizeof(want));
+
+	/* Malformed: no mode, unknown mode, a length that disagrees with n. */
+	const uint8_t unknown[] = {7};
+	const uint8_t short_list[] = {REMAPPR_DONGLE_CHCH_MODE_LIST, 8, 2, 14};
+
+	zassert_equal(remappr_dongle_ns_change_channels(&hub, list, 0U, resp, sizeof(resp)),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_dongle_ns_change_channels(&hub, unknown, 1U, resp, sizeof(resp)),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_dongle_ns_change_channels(&hub, short_list, sizeof(short_list),
+							resp, sizeof(resp)),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_dongle_ns_change_channels(&hub, bad_mode, 1U, resp, 4U),
+		      REMAPPR_RP_EINVAL, "undersized buffer");
+
+	remappr_hub_reset(&hub);
+}
+
+/* The hop map survives a dongle reboot: save, re-init from the seed, load. */
+ZTEST(dongle_hub, test_chanmap_save_load)
+{
+	static struct remappr_hub hub;
+	uint8_t blob[REMAPPR_HUB_CHANMAP_BLOB_MAX];
+	const uint8_t list[] = {62, 2, 14, 20, 26, 38, 44, 50};
+
+	hub_init(&hub);
+	zassert_equal(remappr_chanmap_plan_list(&hub.chanmap, list, 8U), 2);
+	while (remappr_chanmap_plan_step(&hub.chanmap)) {
+	}
+
+	struct remappr_chanmap before = hub.chanmap;
+	int n = remappr_hub_chanmap_save(&hub, blob, sizeof(blob));
+
+	zassert_equal(n, (int)(4U + ARRAY_SIZE(allowed_channels)));
+	zassert_equal(remappr_hub_chanmap_save(&hub, blob, 4U), REMAPPR_RP_ENOSPC);
+
+	remappr_hub_reset(&hub);
+	hub_init(&hub);
+	zassert_equal(remappr_hub_chanmap_load(&hub, blob, (size_t)n), REMAPPR_RP_OK);
+	zassert_mem_equal(hub.chanmap.map, before.map, before.count);
+	zassert_mem_equal(hub.chanmap.pool, before.pool, before.pool_count);
+	zassert_equal(hub.chanmap.map_gen, before.map_gen);
+
+	/* Wrong length / version, or a blob from a dongle with other channels. */
+	zassert_equal(remappr_hub_chanmap_load(&hub, blob, (size_t)n - 1U), REMAPPR_RP_EINVAL);
+	blob[0] = 9U;
+	zassert_equal(remappr_hub_chanmap_load(&hub, blob, (size_t)n), REMAPPR_RP_EINVAL);
+	blob[0] = 1U;
+	blob[4] = 3U; /* not one of this dongle's channels */
+	zassert_equal(remappr_hub_chanmap_load(&hub, blob, (size_t)n), REMAPPR_RP_EINVAL);
+	zassert_mem_equal(hub.chanmap.map, before.map, before.count, "refused load keeps the map");
+
+	remappr_hub_reset(&hub);
+}
+
 /* GET_PIPE_TABLE (§5.9 verb 0x09): the raw pipe table — a fixed record per pipe
  * 1..7 (bonded or not) + the pair-window header — so a host can diagnose an
  * incomplete bond / stuck reservation / control lease that LIST_NODES hides. */
+/* §5.9 LIST_NODES / GET_NODE_INFO carry the node's PERSONALITY: a joystick
+ * (radio device type 4) reads JOYSTICK_NODE (5), never DONGLE (4). The pipe
+ * table keeps the raw device type its record documents. */
+ZTEST(dongle_hub, test_relay_joystick_reads_as_joystick)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	uint8_t rec[REMAPPR_DONGLE_NS_NODE_REC];
+	uint8_t table[REMAPPR_DONGLE_NS_PIPE_TABLE_HDR +
+		      7U * REMAPPR_DONGLE_NS_PIPE_REC];
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_JOYSTICK);
+
+	zassert_equal(remappr_hub_set_short_id(&hub, pipe, 0x0042),
+		      REMAPPR_RP_OK);
+	zassert_equal(remappr_dongle_ns_list_nodes(&hub, rec, sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[2], REMAPPR_PERSONALITY_JOYSTICK_NODE, "list personality");
+	zassert_equal(remappr_dongle_ns_get_node_info(&hub, 0x0042, rec,
+						      sizeof(rec)),
+		      (int)REMAPPR_DONGLE_NS_NODE_REC);
+	zassert_equal(rec[2], REMAPPR_PERSONALITY_JOYSTICK_NODE, "info personality");
+
+	zassert_equal(remappr_dongle_ns_pipe_table(&hub, table, sizeof(table)),
+		      (int)sizeof(table));
+
+	const uint8_t *p = &table[REMAPPR_DONGLE_NS_PIPE_TABLE_HDR +
+				  (pipe - REMAPPR_RADIO_PIPE_FIRST) *
+					  REMAPPR_DONGLE_NS_PIPE_REC];
+
+	zassert_equal(p[4], REMAPPR_RADIO_DEV_JOYSTICK, "pipe table device_type");
+
+	remappr_hub_reset(&hub);
+}
+
 ZTEST(dongle_hub, test_pipe_table_encoding)
 {
 	static struct remappr_hub hub;
@@ -1235,7 +1376,7 @@ ZTEST(dongle_hub, test_relay_dongle_ns_list)
 	const uint8_t *r = resp;
 
 	zassert_equal(r[0] | (r[1] << 8), 0x0007, "short_id");
-	zassert_equal(r[2], REMAPPR_RADIO_DEV_KEYBOARD, "personality");
+	zassert_equal(r[2], REMAPPR_PERSONALITY_KEYBOARD_NODE, "personality");
 	zassert_equal(r[3], p1, "pipe");
 	zassert_equal(r[4], 0x7, "flags online+bonded+secured (p1 live & resumed)");
 	zassert_equal(r[5], 0x00, "hop_count defaults 0");
@@ -1246,6 +1387,7 @@ ZTEST(dongle_hub, test_relay_dongle_ns_list)
 	 * bonded pipe, so failsafe is unarmed -> bonded bit only (offline). */
 	r = &resp[REMAPPR_DONGLE_NS_NODE_REC];
 	zassert_equal(r[0] | (r[1] << 8), 0x0009, "short_id");
+	zassert_equal(r[2], REMAPPR_PERSONALITY_MOUSE_NODE, "personality");
 	zassert_equal(r[4] & 0x2, 0x2, "bonded bit set");
 	zassert_equal(r[4] & 0x1, 0x0, "p2 never heard -> offline");
 	zassert_equal(r[4] & 0x4, 0x0, "p2 no session -> not secured");
@@ -1351,7 +1493,8 @@ ZTEST(dongle_hub, test_node_telemetry_setters)
 	uint8_t p1 = pair_device(&hub, &d1, REMAPPR_RADIO_DEV_KEYBOARD);
 
 	zassert_equal(remappr_hub_set_short_id(&hub, p1, 0x0011), REMAPPR_RP_OK);
-	zassert_equal(remappr_hub_node_set_battery(&hub, p1, 76), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_node_set_battery(&hub, p1, 76, REMAPPR_BATTERY_FLAG_CHARGING),
+		      REMAPPR_RP_OK);
 	zassert_equal(remappr_hub_node_set_link(&hub, p1, 2, -55), REMAPPR_RP_OK);
 
 	uint8_t resp[REMAPPR_DONGLE_NS_NODE_REC];
@@ -1361,9 +1504,10 @@ ZTEST(dongle_hub, test_node_telemetry_setters)
 	zassert_equal(resp[5], 2, "hop_count surfaced");
 	zassert_equal((int8_t)resp[6], -55, "rssi surfaced");
 	zassert_equal(resp[13], 76, "battery surfaced");
+	zassert_true(resp[4] & REMAPPR_DONGLE_NODE_F_CHARGING, "charging surfaced");
 
 	/* Bad pipe / NULL hub rejected, leaving the directory untouched. */
-	zassert_equal(remappr_hub_node_set_battery(&hub, 0, 50),
+	zassert_equal(remappr_hub_node_set_battery(&hub, 0, 50, 0U),
 		      REMAPPR_RP_EINVAL, "pipe 0 invalid");
 	zassert_equal(remappr_hub_node_set_link(NULL, p1, 0, 0),
 		      REMAPPR_RP_EINVAL, "null hub");
@@ -1453,11 +1597,20 @@ ZTEST(dongle_hub, test_self_identification)
 	zassert_equal(buf[8] | (buf[9] << 8),
 		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
 			      (1 << 0x05) | (1 << 0x06) | (1 << 0x07) | (1 << 0x08) |
-			      (1 << 0x09),
-		      "DONGLE mask: every served verb 0x01..0x09");
+			      (1 << 0x09) | (1 << 0x0B),
+		      "DONGLE mask: every served verb 0x01..0x09 + 0x0B");
 	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
 				 (buf[13] << 24)),
 		      0U, "hw_caps 0");
+
+	/* The dongle's hardware rides the same u32 (input-layout plan §1). */
+	self.hw_caps = 0x01000207U;
+	zassert_equal(remappr_dongle_self_personality(&self, buf, sizeof(buf)),
+		      4 + 2 * 3 + 4);
+	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
+				 ((uint32_t)buf[13] << 24)),
+		      0x01000207U, "hw_caps echoed");
+	self.hw_caps = 0U;
 
 	/* A board that declares a bootloader entry also lists ENTER_BOOTLOADER. */
 	self.can_enter_bootloader = true;
@@ -1466,7 +1619,7 @@ ZTEST(dongle_hub, test_self_identification)
 	zassert_equal(buf[8] | (buf[9] << 8),
 		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
 			      (1 << 0x05) | (1 << 0x06) | (1 << 0x07) | (1 << 0x08) |
-			      (1 << 0x09) | (1 << 0x0A),
+			      (1 << 0x09) | (1 << 0x0A) | (1 << 0x0B),
 		      "DONGLE mask + enter-bootloader 0x0A");
 	self.can_enter_bootloader = false;
 
@@ -1936,4 +2089,74 @@ ZTEST(dongle_hub, test_pipe_struct_is_packed)
 	zassert_true(sizeof(struct remappr_hub_pipe) <= 128U,
 		     "struct remappr_hub_pipe grew to %u B",
 		     (unsigned int)sizeof(struct remappr_hub_pipe));
+}
+
+/* A joystick's gamepad report (input-layout plan §7) reaches the gamepad
+ * interface byte for byte; a joystick that goes silent off-centre is put back
+ * to neutral, and one already neutral is left alone. */
+ZTEST(dongle_hub, test_gamepad_routing_and_failsafe)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+	uint8_t gp[REMAPPR_RADIO_GAMEPAD_PAYLOAD] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_JOYSTICK);
+
+	resume_session(&hub, &dev, pipe);
+	gp[0] = 0x01;              /* button 1 */
+	gp[4] = 2U;                /* hat right */
+	gp[5] = 0x01;              /* X = -32767 (0x8001 LE) */
+	gp[6] = 0x80;
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_GAMEPAD,
+				 gp, sizeof(gp), 0U, 1000U, &out),
+		      REMAPPR_HUB_ACT_GAMEPAD);
+	zassert_mem_equal(out.gamepad, gp, sizeof(gp));
+
+	int act = remappr_hub_tick(&hub, 1000U + 100000U, &out);
+
+	zassert_equal(act, REMAPPR_HUB_ACT_GAMEPAD, "neutral on expiry");
+	zassert_mem_equal(out.gamepad, neutral, sizeof(neutral));
+
+	/* Back at neutral before going silent: nothing to put back. */
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_GAMEPAD,
+				 neutral, sizeof(neutral), 1U, 200000U, &out),
+		      REMAPPR_HUB_ACT_GAMEPAD);
+	zassert_equal(remappr_hub_tick(&hub, 200000U + 100000U, &out), 0);
+
+	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
+}
+
+/* Forgetting a joystick held off-centre owes a neutral report to the next
+ * tick, once. */
+ZTEST(dongle_hub, test_unbond_neutralises_gamepad)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev dev;
+	struct remappr_hub_out out;
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+	uint8_t gp[REMAPPR_RADIO_GAMEPAD_PAYLOAD] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	hub_init(&hub);
+
+	uint8_t pipe = pair_device(&hub, &dev, REMAPPR_RADIO_DEV_JOYSTICK);
+
+	resume_session(&hub, &dev, pipe);
+	gp[7] = 0xE8; /* Y = 1000 (0x03E8 LE) */
+	gp[8] = 0x03;
+	zassert_equal(send_input(&hub, &dev, pipe, REMAPPR_RADIO_REPORT_GAMEPAD,
+				 gp, sizeof(gp), 0U, 1000U, &out),
+		      REMAPPR_HUB_ACT_GAMEPAD);
+
+	zassert_equal(remappr_hub_unbond(&hub, pipe), REMAPPR_RP_OK);
+	zassert_equal(remappr_hub_tick(&hub, 1100U, &out), REMAPPR_HUB_ACT_GAMEPAD);
+	zassert_mem_equal(out.gamepad, neutral, sizeof(neutral));
+	zassert_equal(remappr_hub_tick(&hub, 1200U, &out), 0, "owed once");
+
+	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
 }

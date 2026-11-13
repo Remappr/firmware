@@ -144,6 +144,7 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	if (link->state == REMAPPR_LINK_LINKED && link->synced) {
 		link->last_beacon_us = now_us;
 	}
+	link->wake_probe = 0U; /* heard: the prediction (or a probe) was right */
 	/* Evidence for the session check on the next beacon (link_rx.c). */
 	if (link->state == REMAPPR_LINK_LINKED) {
 		link->uplink_acked_epoch = rl_epoch_at(link, now_us);
@@ -157,6 +158,11 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	}
 	/* Likewise a mouse frame: delivered, its kept copy is done with. */
 	link->mouse_in_flight = false;
+	/* A gamepad frame with the newest state: delivered, nothing more owed. */
+	if (link->gamepad_in_flight) {
+		link->gamepad_in_flight = false;
+		link->gamepad_unacked = false;
+	}
 	/* Input is gated while a §6 relay reply is in flight, so a HW-ACKed uplink
 	 * here is the in-flight fragment reaching the dongle: retire it and promote
 	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
@@ -181,6 +187,14 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 		link->mouse_resend = link->mouse_retries < REMAPPR_LINK_MOUSE_RETRY_MAX;
 	}
 	link->mouse_in_flight = false;
+	/* An unACKed gamepad state stays owed: the next slot sends the newest. */
+	link->gamepad_in_flight = false;
+	/* Just woken and not heard: our dwell guess may be one off — try the
+	 * neighbours; that miss says nothing about the channel's quality. */
+	if (link->wake_probe != 0U) {
+		rl_wake_probe_step(link);
+		return;
+	}
 	/* Only a healthy bonded link yields a meaningful channel verdict; an
 	 * off-link miss is the ordinary own-TX deaf window, not RF loss. channel 0
 	 * doubles as the "nothing pending" sentinel (the hop-map seeds never use
@@ -209,7 +223,8 @@ void remappr_link_set_role(struct remappr_link *link, uint8_t role)
 	link->role_pending = role;
 }
 
-void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent)
+void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent,
+			      uint8_t flags)
 {
 	if (link == NULL) {
 		return;
@@ -217,10 +232,12 @@ void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent)
 	if (soc_percent > 100U && soc_percent != REMAPPR_BATTERY_SOC_UNKNOWN) {
 		return; /* a bad sensor read never reaches the wire */
 	}
-	if (link->battery_pending && link->battery_soc == soc_percent) {
+	if (link->battery_pending && link->battery_soc == soc_percent &&
+	    link->battery_flags == flags) {
 		return; /* this exact value is already queued — do not re-arm */
 	}
 	link->battery_soc = soc_percent;
+	link->battery_flags = flags;
 	link->battery_pending = true;
 }
 
@@ -327,6 +344,39 @@ int remappr_link_input_mouse(struct remappr_link *link,
 	return REMAPPR_RP_OK;
 }
 
+static const uint8_t gamepad_neutral[REMAPPR_RADIO_GAMEPAD_PAYLOAD] =
+	REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+void rl_gamepad_reset(struct remappr_link *link)
+{
+	memcpy(link->gamepad, gamepad_neutral, sizeof(link->gamepad));
+	link->gamepad_unacked = false;
+	link->gamepad_in_flight = false;
+}
+
+void rl_gamepad_link_lost(struct remappr_link *link)
+{
+	link->gamepad_in_flight = false;
+	link->gamepad_unacked =
+		memcmp(link->gamepad, gamepad_neutral, sizeof(link->gamepad)) != 0;
+}
+
+int remappr_link_input_gamepad(struct remappr_link *link,
+			       const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD])
+{
+	if (link == NULL || report == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (memcmp(link->gamepad, report, sizeof(link->gamepad)) == 0) {
+		return REMAPPR_RP_OK; /* the newest state already: nothing new */
+	}
+	memcpy(link->gamepad, report, sizeof(link->gamepad));
+	link->gamepad_unacked = true;
+	/* A frame on the air now carries a stale state: its ACK retires nothing. */
+	link->gamepad_in_flight = false;
+	return REMAPPR_RP_OK;
+}
+
 int remappr_link_input_consumer(struct remappr_link *link, uint16_t usage)
 {
 	if (link == NULL) {
@@ -353,7 +403,7 @@ static bool input_due(const struct remappr_link *link, uint32_t now_us)
 {
 	return remappr_kbd_tx_due(&link->kbd_tx, now_us) || link->kbd_q_count > 0U ||
 	       link->consumer_reps > 0U || link->system_reps > 0U ||
-	       link->mouse_pending || link->mouse_resend;
+	       link->mouse_pending || link->mouse_resend || link->gamepad_unacked;
 }
 
 /* Put the kept mouse frame on the air again, unchanged: same counter, so the
@@ -385,7 +435,7 @@ static void mouse_keep(struct remappr_link *link, const uint8_t *frame,
 }
 
 /* Build + seal + emit one input frame (priority: kbd > consumer > system >
- * mouse) and advance its repeat bookkeeping. */
+ * gamepad > mouse) and advance its repeat bookkeeping. */
 static int tx_input(struct remappr_link *link, uint32_t now_us,
 		    struct remappr_link_out *out)
 {
@@ -415,6 +465,10 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 		payload[0] = link->system;
 		p = payload;
 		plen = REMAPPR_RADIO_SYSTEM_PAYLOAD;
+	} else if (link->gamepad_unacked) {
+		report = REMAPPR_RADIO_REPORT_GAMEPAD;
+		p = link->gamepad;
+		plen = REMAPPR_RADIO_GAMEPAD_PAYLOAD;
 	} else {
 		report = REMAPPR_RADIO_REPORT_MOUSE;
 		if (remappr_radio_mouse_encode(&link->mouse_acc, payload) !=
@@ -450,6 +504,10 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	case REMAPPR_RADIO_REPORT_SYSTEM:
 		link->system_reps--;
 		break;
+	case REMAPPR_RADIO_REPORT_GAMEPAD:
+		/* Stays owed until the ACK verdict for this frame retires it. */
+		link->gamepad_in_flight = true;
+		break;
 	default: /* mouse: deltas move into the kept frame */
 		memset(&link->mouse_acc, 0, sizeof(link->mouse_acc));
 		link->mouse_pending = false;
@@ -467,14 +525,13 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 
 /* One-byte input-class report (CHAN_FAIL / ROLE): same build/seal/address
  * dance as tx_input, one byte of payload, 4 B MIC on the live session. */
-static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
-			  struct remappr_link_out *out, uint8_t report,
-			  uint8_t payload_byte)
+static int tx_report(struct remappr_link *link, uint32_t now_us,
+		     struct remappr_link_out *out, uint8_t report,
+		     const uint8_t *payload, size_t payload_len)
 {
-	uint8_t payload = payload_byte;
 	struct remappr_radio_view v;
-	int len = remappr_radio_build(report, 0, &payload,
-				      1U, out->tx,
+	int len = remappr_radio_build(report, 0, payload,
+				      payload_len, out->tx,
 				      sizeof(out->tx), &v);
 
 	if (len < 0) {
@@ -494,10 +551,17 @@ static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
 	return REMAPPR_LINK_ACT_TX;
 }
 
+static int tx_byte_report(struct remappr_link *link, uint32_t now_us,
+			  struct remappr_link_out *out, uint8_t report,
+			  uint8_t payload_byte)
+{
+	return tx_report(link, now_us, out, report, &payload_byte, 1U);
+}
+
 /* The §15 scan policy while unsynced: dwell on each candidate channel for
  * REMAPPR_LINK_SCAN_DWELL_PERIODS beacon periods (one full §16 hop cycle plus
- * margin). A stale hop map is the best guess; a factory-new device sweeps the
- * whole band. */
+ * margin), in rl_scan_next() order: the remembered map, every channel heard
+ * from this dongle, the seed, then the rest of the band. */
 static int service_unsynced(struct remappr_link *link, uint32_t now_us,
 			    struct remappr_link_out *out)
 {
@@ -510,17 +574,7 @@ static int service_unsynced(struct remappr_link *link, uint32_t now_us,
 		return 0; /* still dwelling (until is in the future) */
 	}
 
-	uint8_t channel;
-
-	if (link->map_count > 0U) {
-		link->scan_index = (uint8_t)((link->scan_index + 1U) %
-					     link->map_count);
-		channel = link->map[link->scan_index];
-	} else {
-		link->scan_index = (uint8_t)((link->scan_index + 1U) %
-					     (REMAPPR_RADIO_CHANNEL_MAX + 1U));
-		channel = link->scan_index;
-	}
+	uint8_t channel = rl_scan_next(link);
 
 	link->scan_active = true;
 	link->scan_until_us = now_us + REMAPPR_LINK_SCAN_DWELL_PERIODS *
@@ -535,10 +589,14 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		return REMAPPR_RP_EINVAL;
 	}
 	memset(out, 0, sizeof(*out));
+	if (link->asleep) {
+		return 0; /* power SLEEP: nothing runs until remappr_link_wake */
+	}
 	/* The previous pass's uplink has had its ACK verdict (or none came):
 	 * whatever this pass sends is attributed afresh. */
 	link->kbd_in_flight = false;
 	link->mouse_in_flight = false;
+	link->gamepad_in_flight = false;
 
 	int acts = 0;
 
@@ -594,9 +652,17 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	 * the dongle mid-exchange and an already-sent CONFIRM never matches its
 	 * transcript — the bond never completes. Only a genuinely failed
 	 * exchange starts fresh. */
+	/* An unanswered resume past cfg.resume_backoff_after slows to one try per
+	 * REMAPPR_LINK_RESUME_SLOW_US: the bond is kept (only a hand pairing or a
+	 * sealed REVOKE changes it), the battery is spared, and the node still
+	 * comes back once the dongle answers. */
+	const bool backed_off = link->state == REMAPPR_LINK_SESSION &&
+				link->resume_fail >= link->cfg.resume_backoff_after;
+	const uint32_t retry_us = backed_off ? REMAPPR_LINK_RESUME_SLOW_US
+					     : link->cfg.retry_periods * rl_period_of(link);
+
 	if (link->pend_len > 0U && link->pend_sent &&
-	    (uint32_t)(now_us - link->pend_sent_us) >=
-		    link->cfg.retry_periods * rl_period_of(link)) {
+	    (uint32_t)(now_us - link->pend_sent_us) >= retry_us) {
 		if (link->state == REMAPPR_LINK_UNPAIRED &&
 		    link->pair.state == REMAPPR_PAIR_DEV_WAIT_DONE) {
 			/* CONFIRM already sent — just re-transmit it. Re-keying
@@ -609,16 +675,8 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			 * The dongle replay-drops an identical REQ, so resending
 			 * the same bytes yields no RSP. */
 			if (link->state == REMAPPR_LINK_SESSION &&
-			    ++link->resume_fail >= link->cfg.resume_rearm_limit) {
-				/* Bonded and synced (we only reach here while hearing
-				 * beacons) but the dongle never completes our resume:
-				 * it forgot our bond (host CLEAR/FORGET) or this is a
-				 * replacement dongle. Forget the bond and re-arm so we
-				 * pair fresh on the next open window (§17 re-pair). The
-				 * glue deletes the persisted bond on ACT_BOND_CLEAR;
-				 * unpair() also zeroes resume_fail. */
-				remappr_link_unpair(link);
-				return acts | REMAPPR_LINK_ACT_BOND_CLEAR;
+			    link->resume_fail < UINT16_MAX) {
+				link->resume_fail++;
 			}
 			int err = rl_issue_handshake(link);
 
@@ -740,9 +798,10 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		 * stale at worst, never wrong). Cleared on emit, re-armed by
 		 * remappr_link_set_battery when the level changes. */
 		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
-			int r = tx_byte_report(link, now_us, out,
-					       REMAPPR_RADIO_REPORT_BATTERY,
-					       link->battery_soc);
+			const uint8_t batt[REMAPPR_RADIO_BATTERY_PAYLOAD] = {
+				link->battery_soc, link->battery_flags};
+			int r = tx_report(link, now_us, out, REMAPPR_RADIO_REPORT_BATTERY,
+					  batt, sizeof(batt));
 
 			if (r < 0) {
 				return r;
@@ -789,6 +848,10 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 {
 	if (link == NULL || at_us == NULL) {
 		return REMAPPR_RP_EINVAL;
+	}
+	if (link->asleep) {
+		*at_us = now_us + REMAPPR_LINK_ASLEEP_POLL_US; /* an input event wakes it */
+		return REMAPPR_RP_OK;
 	}
 
 	if (!link->synced) {

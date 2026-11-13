@@ -17,11 +17,14 @@
 #include <remappr/radio_link.h>
 #include <remappr/hid_report.h>
 #include <remappr/node_election.h> /* enum remappr_node_role — PAIR_REQ role seed */
-#if defined(CONFIG_REMAPPR_BATTERY)
-#include <remappr/battery.h>       /* §5.9 charge source for REPORT_BATTERY */
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+#include <remappr/battery_svc.h>   /* §5.9 charge source for REPORT_BATTERY */
 #endif
 
 #include <remappr/radio_phy.h>
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #include <remappr/crypto_core.h> /* remappr_crypto_zeroize: LTK copies */
 
 #include "bond_codec.h" /* BOND_BLOB_LEN[_V1] + bond_encode/bond_decode */
@@ -37,6 +40,21 @@
 LOG_MODULE_REGISTER(remappr_radio_link, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL);
 
 #define BOND_KEY      "remappr/dev/bond" /* blob schema: see bond_codec.h */
+/* The channels this node remembers about its dongle (remappr_link_chanmem);
+ * kept with the bond and deleted with it. */
+#define CHMEM_KEY     "remappr/dev/chmem"
+
+/* Channels to hunt after the remembered ones: the board's channel seed, or the
+ * shared default (REMAPPR_RADIO_CHANNEL_SEED_DEFAULT) the dongles start from. */
+#define RADIO_CFG_NODE DT_NODELABEL(remappr_radio)
+#if DT_NODE_HAS_PROP(RADIO_CFG_NODE, channel_seed)
+static const uint8_t chan_seed[] = DT_PROP(RADIO_CFG_NODE, channel_seed);
+#define CHAN_SEED       chan_seed
+#define CHAN_SEED_COUNT ARRAY_SIZE(chan_seed)
+#else
+#define CHAN_SEED       NULL
+#define CHAN_SEED_COUNT 0U
+#endif
 
 /* ---- event plumbing (IRQ + app threads -> service thread) ------------------- */
 
@@ -51,15 +69,32 @@ enum evt_type {
 	EVT_CTRL_TX,
 	EVT_SET_ROLE,
 	EVT_SETTINGS, /* wake only: the loop applies settings_dirty */
+	EVT_GAMEPAD,
+	EVT_SLEEP, /* power listener: SLEEP */
+	EVT_WAKE,  /* power listener: back above SLEEP */
 };
+
+/* What this image pairs as (Kconfig choice REMAPPR_RADIO_DEVICE_TYPE). */
+#if defined(CONFIG_REMAPPR_RADIO_DEVICE_MOUSE)
+#define NODE_DEVICE_TYPE REMAPPR_RADIO_DEV_MOUSE
+#elif defined(CONFIG_REMAPPR_RADIO_DEVICE_JOYSTICK)
+#define NODE_DEVICE_TYPE REMAPPR_RADIO_DEV_JOYSTICK
+#else
+#define NODE_DEVICE_TYPE REMAPPR_RADIO_DEV_KEYBOARD
+#endif
 
 struct evt {
 	uint8_t type;
 	uint8_t len;
+	/* EVT_RX: when the radio handed the frame over. The core anchors the
+	 * dongle's clock on a beacon's arrival, and this thread may reach a
+	 * queued frame milliseconds later (a TX in flight, a flash stall). */
+	uint32_t at_us;
 	union {
 		uint8_t data[REMAPPR_RADIO_PKT_MAX];
 		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
 		struct remappr_radio_mouse mouse;
+		uint8_t gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 		uint16_t consumer;
 		uint8_t system;
 		bool arm;
@@ -67,6 +102,18 @@ struct evt {
 };
 
 K_MSGQ_DEFINE(evt_q, sizeof(struct evt), 16, 4);
+
+/* A received frame this late off the queue is logged (debug): the thread fell
+ * behind the radio. Its arrival time is used either way. */
+#define RX_LAG_LOG_US 1000U
+
+/* A requested unpair waits for the control reply that answers it: at least
+ * UNPAIR_MIN_US, at most UNPAIR_MAX_US, looking every UNPAIR_POLL_US. */
+#define UNPAIR_MIN_US  20000U
+#define UNPAIR_MAX_US  500000U
+#define UNPAIR_POLL_US 5000U
+static bool unpair_wanted;
+static uint32_t unpair_asked_us;
 
 /* Inbound control frames (RUCP §6 relay), service thread -> dispatch loop. One
  * decrypted 0xE2 frame per slot; the dispatch loop drains via poll_ctrl(). */
@@ -107,9 +154,11 @@ static bool pair_user_set;
 /* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
 static struct remappr_kbd_state kbd_state;
 
+static uint32_t now_us(void);
+
 static void backend_rx(const uint8_t *data, uint8_t len)
 {
-	struct evt e = { .type = EVT_RX, .len = len };
+	struct evt e = { .type = EVT_RX, .len = len, .at_us = now_us() };
 
 	if (len > sizeof(e.u.data)) {
 		return;
@@ -157,6 +206,46 @@ static int bond_load_cb(const char *key, size_t len,
 	return 0;
 }
 
+/* ---- remembered channels --------------------------------------------------------- */
+
+static int chmem_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			 void *cb_arg, void *param)
+{
+	struct remappr_link_chanmem *mem = param;
+	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
+
+	if (key == NULL || strcmp(key, "chmem") != 0 || len != sizeof(blob) ||
+	    read_cb(cb_arg, blob, len) != (ssize_t)len) {
+		return 0;
+	}
+	if (remappr_link_chanmem_decode(blob, len, mem) != REMAPPR_RP_OK) {
+		LOG_WRN("Stored channels unreadable — hunting from the seed");
+		memset(mem, 0, sizeof(*mem));
+	}
+	return 0;
+}
+
+static void chmem_store(void)
+{
+	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
+	int n = remappr_link_chanmem_encode(remappr_link_chanmem(&link), blob, sizeof(blob));
+	int err = (n < 0) ? n : settings_save_one(CHMEM_KEY, blob, (size_t)n);
+
+	if (err) {
+		LOG_WRN("Channel memory store failed (%d)", err);
+	}
+}
+
+/* The bond is gone: what we remembered about its dongle goes too. */
+static void chmem_forget(void)
+{
+	int err = settings_delete(CHMEM_KEY);
+
+	if (err) {
+		LOG_WRN("Channel memory delete failed (%d)", err);
+	}
+}
+
 static int bond_store(const struct remappr_link_bond *b)
 {
 	uint8_t blob[BOND_BLOB_LEN];
@@ -173,6 +262,9 @@ static int bond_store(const struct remappr_link_bond *b)
 
 static uint32_t now_us(void);
 static void auto_pair_sync(void);
+
+/* Wake-to-first-ACKed-uplink time, logged once per wake (0 = not measuring). */
+static uint32_t wake_at_us;
 
 static void execute_actions(int acts, const struct remappr_link_out *out)
 {
@@ -192,6 +284,11 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 			 * keeps this correct even if a backend ever ACKs pipe 0. */
 			if (out->tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
 				remappr_link_tx_acked(&link, now_us());
+			}
+			if (wake_at_us != 0U) {
+				LOG_INF("Awake: first uplink ACKed %u us after the wake",
+					now_us() - wake_at_us);
+				wake_at_us = 0U;
 			}
 		} else if (err == -EIO) {
 			/* Sent, no ACK after retransmits: expected/benign on loss.
@@ -230,6 +327,7 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		if (err) {
 			LOG_WRN("Bond delete failed (%d)", err);
 		}
+		chmem_forget();
 		atomic_set(&self_short_id, 0);
 		atomic_set(&link_ready, 0);
 		LOG_INF("Bond cleared — re-armed for a fresh pair");
@@ -237,6 +335,9 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 		 * decides, as for a factory-new node. */
 		pair_user_set = false;
 		auto_pair_sync();
+	}
+	if (acts & REMAPPR_LINK_ACT_CHMEM_STORE) {
+		chmem_store();
 	}
 	if (acts & REMAPPR_LINK_ACT_STATE) {
 		enum remappr_link_state s = remappr_link_state_get(&link);
@@ -276,15 +377,48 @@ static uint32_t now_us(void)
 	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
+/* Wake the link for @p type if it sleeps: input wakes it at once (the power
+ * service catches up on its own work item), then the input goes out in the next
+ * owner slot on the predicted channel. */
+static void wake_for(uint8_t type)
+{
+	static const bool wakes[] = {
+		[EVT_KBD] = true, [EVT_MOUSE] = true, [EVT_CONSUMER] = true,
+		[EVT_SYSTEM] = true, [EVT_GAMEPAD] = true, [EVT_WAKE] = true,
+		[EVT_CTRL_TX] = true,
+	};
+	struct remappr_link_out out;
+
+	if (type >= ARRAY_SIZE(wakes) || !wakes[type] || !remappr_link_asleep(&link)) {
+		return;
+	}
+	wake_at_us = now_us();
+	execute_actions(remappr_link_wake(&link, now_us(), &out), &out);
+}
+
 static void handle_event(const struct evt *e)
 {
 	struct remappr_link_out out;
 	int acts = 0;
 
+	wake_for(e->type);
 	switch (e->type) {
-	case EVT_RX:
-		acts = remappr_link_rx(&link, e->u.data, e->len, now_us(),
-				       &out);
+	case EVT_SLEEP:
+		remappr_link_sleep(&link);
+		if (remappr_phy_dev.sleep != NULL) {
+			(void)remappr_phy_dev.sleep();
+		}
+		LOG_DBG("Radio asleep");
+		return;
+	case EVT_WAKE:
+		return; /* wake_for did it */
+	case EVT_RX: {
+		const uint32_t lag_us = now_us() - e->at_us;
+
+		if (lag_us > RX_LAG_LOG_US) {
+			LOG_DBG("Frame %u us late", lag_us);
+		}
+		acts = remappr_link_rx(&link, e->u.data, e->len, e->at_us, &out);
 		if (acts < 0) {
 			LOG_DBG("Frame rejected (%d)", acts);
 			return;
@@ -296,11 +430,15 @@ static void handle_event(const struct evt *e)
 			remappr_crypto_zeroize(out.bond.ltk, sizeof(out.bond.ltk));
 		}
 		return;
+	}
 	case EVT_KBD:
 		(void)remappr_link_input_kbd(&link, e->u.nkro);
 		return;
 	case EVT_MOUSE:
 		(void)remappr_link_input_mouse(&link, &e->u.mouse);
+		return;
+	case EVT_GAMEPAD:
+		(void)remappr_link_input_gamepad(&link, e->u.gamepad);
 		return;
 	case EVT_CONSUMER:
 		(void)remappr_link_input_consumer(&link, e->u.consumer);
@@ -312,27 +450,13 @@ static void handle_event(const struct evt *e)
 		pair_user_set = true;
 		(void)remappr_link_pair_start(&link, e->u.arm);
 		return;
-	case EVT_UNPAIR: {
-		/* Forget this dongle (P1): drop the bond in RAM, at rest, and the
-		 * cross-thread snapshots, then re-arm for a fresh pair. The core is
-		 * back to UNPAIRED+want_pair and the service loop below resumes
-		 * scanning; the next PAIR_OPEN beacon bonds us to the new dongle. */
-		int err = remappr_link_unpair(&link);
-
-		if (err != REMAPPR_RP_OK) {
-			LOG_WRN("Unpair failed (%d)", err);
-			return;
-		}
-		pair_user_set = true;
-		err = settings_delete(BOND_KEY);
-		if (err) {
-			LOG_WRN("Bond delete failed (%d)", err);
-		}
-		atomic_set(&self_short_id, 0);
-		atomic_set(&link_ready, 0);
-		LOG_INF("Unpaired — armed for a fresh pair");
+	case EVT_UNPAIR:
+		/* Held until the control reply is out (unpair_service): asked
+		 * over the relay, the reply queues right behind this event and
+		 * needs the session the unpair ends. */
+		unpair_wanted = true;
+		unpair_asked_us = now_us();
 		return;
-	}
 	case EVT_CTRL_TX: {
 		/* Seal + STAGE the dispatch loop's 0xE2 reply (RUCP §6); the service
 		 * call below TXes it in our input-owner slot so the dongle is listening
@@ -416,30 +540,73 @@ static void settings_apply(void)
 		link.cfg.input_repeats, auto_pair_wanted(&s) ? "on" : "off");
 }
 
-#if defined(CONFIG_REMAPPR_BATTERY)
-/* §5.9 battery: sample the gauge and hand the charge to the link, which queues a
- * REPORT_BATTERY uplink for the dongle's node directory — the only source it
- * has. Slow on purpose: charge moves over minutes, the report is full-state, and
- * re-sending an unchanged value is what repairs a dongle that restarted, so the
- * cost is one frame per period. A board with no gauge gets -ENOTSUP forever and
- * never reports, leaving the wire exactly as it was. */
-static void battery_service(uint32_t now)
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+/* §5.9 battery: the battery service hands each reading over (its listener runs
+ * on the system work queue); the link thread queues it as a REPORT_BATTERY
+ * uplink for the dongle's node directory, the only source it has. Every
+ * reading is sent, unchanged ones too, which repairs a dongle that restarted.
+ * Packed as bit16 = new | flags << 8 | soc. */
+#define BATT_NEW BIT(16)
+static atomic_t battery_word;
+
+static void battery_reading(const struct remappr_battery_reading *r)
 {
-	static uint32_t next_us;
-	static bool seeded;
-	struct remappr_battery_reading br;
+	atomic_set(&battery_word,
+		   (atomic_val_t)(BATT_NEW |
+				  ((r->charging ? REMAPPR_BATTERY_FLAG_CHARGING : 0U) << 8) |
+				  r->soc_percent));
+}
 
-	if (seeded && (int32_t)(now - next_us) < 0) {
-		return;
-	}
-	seeded = true;
-	next_us = now + (uint32_t)CONFIG_REMAPPR_RADIO_BATTERY_REPORT_S * 1000000U;
+REMAPPR_BATTERY_LISTENER_DEFINE(radio_link_battery, .reading = battery_reading);
 
-	if (remappr_battery_read(&br) == 0) {
-		remappr_link_set_battery(&link, br.soc_percent);
+static void battery_service(void)
+{
+	const uint32_t w = (uint32_t)atomic_and(&battery_word, ~(atomic_val_t)BATT_NEW);
+
+	if ((w & BATT_NEW) != 0U) {
+		remappr_link_set_battery(&link, (uint8_t)w, (uint8_t)(w >> 8));
 	}
 }
 #endif
+
+/* Forget this dongle (P1): drop the bond in RAM, at rest, and the cross-thread
+ * snapshots, then re-arm for a fresh pair. The core is back to
+ * UNPAIRED+want_pair and the service loop resumes scanning; the next PAIR_OPEN
+ * beacon bonds us to the new dongle. */
+static void unpair_now(void)
+{
+	int err = remappr_link_unpair(&link);
+
+	if (err != REMAPPR_RP_OK) {
+		LOG_WRN("Unpair failed (%d)", err);
+		return;
+	}
+	pair_user_set = true;
+	err = settings_delete(BOND_KEY);
+	if (err) {
+		LOG_WRN("Bond delete failed (%d)", err);
+	}
+	chmem_forget();
+	atomic_set(&self_short_id, 0);
+	atomic_set(&link_ready, 0);
+	LOG_INF("Unpaired — armed for a fresh pair");
+}
+
+/* A requested unpair, once the control reply staged after it has gone out
+ * (ACKed) or UNPAIR_MAX_US have passed; never before UNPAIR_MIN_US, so a reply
+ * still queued behind the request gets staged first. */
+static void unpair_service(uint32_t now)
+{
+	const uint32_t waited = now - unpair_asked_us;
+	const bool reply_out = link.ctrl_pend_len == 0U && link.ctrl_q_count == 0U;
+
+	if (!unpair_wanted || waited < UNPAIR_MIN_US ||
+	    (!reply_out && waited < UNPAIR_MAX_US)) {
+		return;
+	}
+	unpair_wanted = false;
+	unpair_now();
+}
 
 static void link_thread_fn(void *a, void *b, void *c)
 {
@@ -454,6 +621,10 @@ static void link_thread_fn(void *a, void *b, void *c)
 		(void)remappr_link_next_wakeup(&link, now, &at);
 
 		int32_t delta = (int32_t)(at - now);
+
+		if (unpair_wanted && delta > (int32_t)UNPAIR_POLL_US) {
+			delta = (int32_t)UNPAIR_POLL_US; /* look again for the reply */
+		}
 		k_timeout_t timeout = (delta <= 0) ? K_NO_WAIT : K_USEC(delta);
 		struct evt e;
 
@@ -464,9 +635,9 @@ static void link_thread_fn(void *a, void *b, void *c)
 			settings_apply();
 		}
 
-#if defined(CONFIG_REMAPPR_BATTERY)
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
 		/* Before service(), so a fresh reading can drain in this pass. */
-		battery_service(now_us());
+		battery_service();
 #endif
 
 		struct remappr_link_out out;
@@ -477,11 +648,26 @@ static void link_thread_fn(void *a, void *b, void *c)
 			continue;
 		}
 		execute_actions(acts, &out);
+		unpair_service(now_us());
 	}
 }
 
 K_THREAD_STACK_DEFINE(link_stack, 4096);
 static struct k_thread link_thread;
+
+#if defined(CONFIG_REMAPPR_POWER)
+/* SLEEP turns the radio off (the session stays); any lighter level wakes it. */
+static void power_changed(enum remappr_power_level level)
+{
+	struct evt e = {.type = (level >= REMAPPR_POWER_SLEEP) ? EVT_SLEEP : EVT_WAKE};
+
+	if (k_msgq_put(&evt_q, &e, K_NO_WAIT) != 0) {
+		LOG_WRN("Event queue full, power level %d not applied", level);
+	}
+}
+
+REMAPPR_POWER_LISTENER_DEFINE(radio_power, power_changed);
+#endif
 
 /* ---- public API ------------------------------------------------------------------------ */
 
@@ -489,6 +675,7 @@ int remappr_radio_init(void)
 {
 	struct remappr_link_bond bond;
 	struct bond_load_ctx ctx = { .bond = &bond };
+	struct remappr_link_chanmem chmem = {0};
 	int err;
 
 	err = settings_subsys_init();
@@ -502,11 +689,10 @@ int remappr_radio_init(void)
 		remappr_crypto_zeroize(&bond, sizeof(bond));
 		return err;
 	}
+	(void)settings_load_subtree_direct("remappr/dev", chmem_load_cb, &chmem);
 
 	struct remappr_link_config cfg = {
-		.device_type = IS_ENABLED(CONFIG_REMAPPR_RADIO_DEVICE_MOUSE)
-				       ? REMAPPR_RADIO_DEV_MOUSE
-				       : REMAPPR_RADIO_DEV_KEYBOARD,
+		.device_type = NODE_DEVICE_TYPE,
 		/* §5 role seed reported to the dongle in the v3 PAIR_REQ: a fresh node
 		 * is its own STANDALONE_MAIN (+ USB_OUTPUT), matching role_mgr's
 		 * REMAPPR_ROLE_NODE seed — so the dongle sees this node as the master
@@ -527,6 +713,8 @@ int remappr_radio_init(void)
 			.kbd_every = CONFIG_REMAPPR_RADIO_TDMA_KBD_EVERY,
 			.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
 		},
+		.chan_seed = CHAN_SEED,
+		.chan_seed_count = CHAN_SEED_COUNT,
 	};
 
 	/* Stable identity for re-pair pipe reuse (§5.9 device_id_tail): the last 6
@@ -549,6 +737,9 @@ int remappr_radio_init(void)
 	if (err != REMAPPR_RP_OK) {
 		LOG_ERR("Link core init failed (%d)", err);
 		return -EIO;
+	}
+	if (ctx.found && chmem.map_count > 0U) {
+		remappr_link_set_chanmem(&link, &chmem);
 	}
 	/* Seed the cross-thread snapshot from the persisted bond (0 if unpaired)
 	 * before the service thread starts. */
@@ -712,6 +903,18 @@ int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
 {
 	struct evt e = { .type = EVT_MOUSE, .u.mouse = *m };
 
+	return queue_evt(&e);
+}
+
+int remappr_radio_input_gamepad(const uint8_t *report)
+{
+	if (report == NULL) {
+		return -EINVAL;
+	}
+
+	struct evt e = { .type = EVT_GAMEPAD };
+
+	memcpy(e.u.gamepad, report, sizeof(e.u.gamepad));
 	return queue_evt(&e);
 }
 

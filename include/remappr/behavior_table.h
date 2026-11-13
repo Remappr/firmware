@@ -122,13 +122,14 @@ enum remappr_system_action {
 	REMAPPR_SYS_UNPAIR,           /* &unpair: forget the dongle, re-pair afresh (P1) */
 	REMAPPR_SYS_EXT_POWER_ON,     /* &extpower_on:  drive the VCC rail on  (absolute) */
 	REMAPPR_SYS_EXT_POWER_OFF,    /* &extpower_off: drive the VCC rail off (absolute) */
+	REMAPPR_SYS_BATTERY_SHOW,     /* &battery: show the charge on the device's LEDs / display */
 };
 
 /* Each verb enum in this header has a *_LAST macro right after it naming its
  * last value. Validators (lib/action) bound codes with these, so APPENDING A
  * VERB MEANS MOVING ITS _LAST — otherwise the new verb is silently rejected on
  * the §F personality-adapter path. */
-#define REMAPPR_SYS_ACTION_LAST REMAPPR_SYS_EXT_POWER_OFF
+#define REMAPPR_SYS_ACTION_LAST REMAPPR_SYS_BATTERY_SHOW
 
 /** REMAPPR_BH_MOUSE operation (the behavior's `tap`). The engine reports
  *  press/release edges through its mouse callback; the app drives the actual
@@ -409,6 +410,41 @@ struct remappr_encoder {
 #define REMAPPR_ENCODER_ANY_LAYER 0xFFU
 #define REMAPPR_ENCODER_BH_NONE   0xFFFFU /* wire sentinel: direction unbound */
 
+/** A slider binding (slider part design §4b; TBL_SLIDER): what slider `slider`
+ *  (its rank among the SLIDER parts) does on layer `layer` (or 0xFF = any
+ *  layer without its own entry). Two kinds, every meaning compiles to one:
+ *  LEVEL sets one of the device's own values (`arg` = REMAPPR_SLIDER_TARGET_*)
+ *  to the position mapped onto min..max (min > max = reversed); STEPS splits
+ *  the travel into `arg` steps and fires `up` / `down` as one complete tap per
+ *  step the position crosses. An unbound direction is a REMAPPR_BH_NONE no-op. */
+struct remappr_slider_binding {
+	uint8_t slider;               /* rank among the SLIDER parts           */
+	uint8_t layer;                /* required active layer, or 0xFF = any  */
+	uint8_t kind;                 /* REMAPPR_SLIDER_KIND_*                 */
+	uint8_t arg;                  /* LEVEL: target; STEPS: step count      */
+	uint8_t min;                  /* LEVEL: output at the bottom (0)       */
+	uint8_t max;                  /* LEVEL: output at the top (255)        */
+	struct remappr_behavior up;   /* STEPS: fired per step up              */
+	struct remappr_behavior down; /* STEPS: fired per step down            */
+};
+
+#define REMAPPR_SLIDER_ANY_LAYER 0xFFU
+#define REMAPPR_SLIDER_BH_NONE   0xFFFFU /* wire sentinel: direction unbound */
+#define REMAPPR_SLIDER_STEPS_MAX 100U
+#define REMAPPR_SLIDER_TBL_ENTRY_LEN 10U
+
+enum remappr_slider_kind {
+	REMAPPR_SLIDER_KIND_LEVEL = 1, /* the device's own value follows it */
+	REMAPPR_SLIDER_KIND_STEPS = 2, /* behaviors fire as it crosses steps */
+};
+
+/** What a LEVEL slider sets (TBL_SLIDER `arg`). */
+enum remappr_slider_target {
+	REMAPPR_SLIDER_TARGET_RGB_BRIGHTNESS = 1,
+	REMAPPR_SLIDER_TARGET_RGB_HUE = 2,
+	REMAPPR_SLIDER_TARGET_COUNT, /* first unknown target */
+};
+
 /** A conditional layer (external-firmware tri-layer): while every layer in `if_layers` is
  *  active, `then_layer` is auto-activated; removed once the set no longer holds.
  *  `then_layer` may itself satisfy another conditional (chaining). */
@@ -502,6 +538,11 @@ struct remappr_keymap {
 	 * encoder table. Consumed by remappr_engine_encoder(), not the key path. */
 	const struct remappr_encoder *encoders;
 	uint8_t                       num_encoders;
+
+	/* Slider bindings (slider part design §4b; TBL_SLIDER). NULL when the
+	 * blob has no slider table. Consumed by remappr_engine_slider(). */
+	const struct remappr_slider_binding *sliders;
+	uint8_t                              num_sliders;
 
 	/* Display names for macros + composites (§24 app round-trip). NULL when
 	 * the keymap has no named composites; advisory, engine-ignored. */

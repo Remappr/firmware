@@ -74,7 +74,44 @@ enum remappr_link_action {
 	 *  persisted bond and clear the cached short-id; the core is already UNPAIRED
 	 *  + want_pair and will pair fresh on the next open window. */
 	REMAPPR_LINK_ACT_BOND_CLEAR = 1u << 5,
+	/** The channels this node remembers changed (a beacon brought a new hop
+	 *  map): persist remappr_link_chanmem() next to the bond. */
+	REMAPPR_LINK_ACT_CHMEM_STORE = 1u << 6,
 };
+
+/* ---- remembered channels ------------------------------------------------------ */
+
+/** Channels kept besides the current map: every map channel ever heard from
+ *  this dongle (its changes only pull from its pool, so this converges on it). */
+#define REMAPPR_LINK_KNOWN_MAX 32U
+/** Longest channel seed a config may give (the dongle's seed is map + pool). */
+#define REMAPPR_LINK_SEED_MAX  32U
+
+/**
+ * What a bonded node remembers about its dongle's channels, so a reboot finds
+ * the dongle in one hop cycle instead of sweeping the band. Kept per bond:
+ * forgetting the bond forgets it.
+ */
+struct remappr_link_chanmem {
+	uint8_t map_gen;                         /**< generation of @ref map */
+	uint8_t map_count;                       /**< 0 = nothing remembered */
+	uint8_t map[REMAPPR_RADIO_HOP_MAX];      /**< last hop map heard */
+	uint8_t known_count;
+	uint8_t known[REMAPPR_LINK_KNOWN_MAX];   /**< every map channel heard */
+};
+
+/** Stored form: {u8 version(=1), u8 map_gen, u8 map_count, u8 map[HOP_MAX],
+ *  u8 known_count, u8 known[KNOWN_MAX]} (unused tail bytes zero). */
+#define REMAPPR_LINK_CHANMEM_LEN (4U + REMAPPR_RADIO_HOP_MAX + REMAPPR_LINK_KNOWN_MAX)
+
+/** Encode @p mem into @p out. @return REMAPPR_LINK_CHANMEM_LEN or a negative err. */
+int remappr_link_chanmem_encode(const struct remappr_link_chanmem *mem,
+				uint8_t *out, size_t cap);
+
+/** Decode a stored record; refuses an unknown version, bad counts or a channel
+ *  over REMAPPR_RADIO_CHANNEL_MAX. @return REMAPPR_RP_OK or a negative err. */
+int remappr_link_chanmem_decode(const uint8_t *in, size_t len,
+				struct remappr_link_chanmem *mem);
 
 /** A stored bond: everything needed to come back after a reboot. */
 struct remappr_link_bond {
@@ -168,13 +205,22 @@ struct remappr_link_out {
  *  ERR_STATE hunted across M12: the erase, not RF, was the killer). 1.5 s covers
  *  a 32 KB erase with margin; commit is an A/B pointer swap, so it stays fast. */
 #define REMAPPR_LINK_CTRL_GRACE_US_DEFAULT  1500000U
-/** Resume-failure re-arm default: after this many consecutive session-resume
- *  re-sends go unanswered WHILE synced (beacons heard but the dongle never
- *  completes our resume — it forgot us, or it is a replacement dongle), the node
- *  forgets its bond and re-arms pairing. At the default 10-period retry cadence
- *  (~80 ms) this is ~2.6 s of "dongle present but won't resume me" — long enough
- *  not to trip on a transient flap, short enough for hands-off recovery. */
-#define REMAPPR_LINK_RESUME_REARM_DEFAULT   32U
+/** Resume back-off: after this many consecutive session-resume re-sends go
+ *  unanswered WHILE synced (beacons heard but the dongle never completes our
+ *  resume — it forgot us while we were away, or it is another dongle), the node
+ *  keeps its bond and retries only every REMAPPR_LINK_RESUME_SLOW_US. A bond
+ *  changes only when the user pairs by hand (or a sealed dongle REVOKE); the
+ *  node never forgets its dongle on its own. */
+#define REMAPPR_LINK_RESUME_BACKOFF_DEFAULT 32U
+/** Resume retry period once backed off (saves the battery, still recovers). */
+#define REMAPPR_LINK_RESUME_SLOW_US         1000000U
+/** Drift learning window: beacon arrival jitter over it stays ~ppm-small. */
+#define REMAPPR_LINK_DRIFT_WINDOW_US        10000000U
+/** A measured drift past this is a clock jump (dongle reboot / epoch re-zero),
+ *  not drift: the window starts over. */
+#define REMAPPR_LINK_DRIFT_MAX_PPB          200000
+/** next_wakeup while asleep: nothing is due; an input event wakes the link. */
+#define REMAPPR_LINK_ASLEEP_POLL_US         0x40000000U
 /*
  * §15 cold-scan dwell while unsynced: hold each candidate channel for at least
  * one full §16 hop cycle (REMAPPR_RADIO_HOP_MAX channels x
@@ -218,8 +264,13 @@ struct remappr_link_config {
 	uint8_t  retry_periods;        /**< 0 = default */
 	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
 	/** Consecutive unanswered session-resumes (while synced) before the node
-	 *  forgets its bond and re-arms pairing (§17 re-pair). 0 = default. */
-	uint16_t resume_rearm_limit;
+	 *  slows its resume retries (REMAPPR_LINK_RESUME_SLOW_US). 0 = default. */
+	uint16_t resume_backoff_after;
+	/** Channels to scan after the remembered ones (a board's
+	 *  `remappr,radio-config` channel-seed). NULL = REMAPPR_RADIO_CHANNEL_SEED_DEFAULT.
+	 *  At most REMAPPR_LINK_SEED_MAX are used. */
+	const uint8_t *chan_seed;
+	uint8_t  chan_seed_count;
 };
 
 /* ---- link state --------------------------------------------------------------- */
@@ -248,8 +299,15 @@ struct remappr_link {
 	uint8_t  listen_last;          /**< last listen channel emitted */
 	bool     listen_any;
 
-	/* Unsynced channel scan. */
-	uint8_t  scan_index;
+	/* Unsynced channel scan: scan_list first (remembered map, known channels,
+	 * seed — no repeats), then the rest of the band. scan_pos runs over
+	 * [0, scan_list_count + REMAPPR_RADIO_CHANNEL_MAX + 1). */
+	struct remappr_link_chanmem mem;
+	uint8_t  scan_list[REMAPPR_RADIO_HOP_MAX + REMAPPR_LINK_KNOWN_MAX +
+			   REMAPPR_LINK_SEED_MAX];
+	uint8_t  scan_list_count;
+	uint32_t scan_listed[(REMAPPR_RADIO_CHANNEL_MAX / 32U) + 1U];
+	uint8_t  scan_pos;
 	uint32_t scan_until_us;
 	bool     scan_active;
 
@@ -292,9 +350,23 @@ struct remappr_link {
 	 * across the node's own-TX-deaf reply burst (0 = no CTRL seen yet). */
 	uint32_t last_ctrl_us;
 
-	/* §17 re-pair: consecutive unanswered session-resumes while synced. Reset
-	 * on LINKED; trips remappr_link re-arm at cfg.resume_rearm_limit. */
+	/* Consecutive unanswered session-resumes while synced. Reset on LINKED;
+	 * past cfg.resume_backoff_after the resume retries slow down. */
 	uint16_t resume_fail;
+	/* Power SLEEP (remappr_link_sleep): radio off, nothing scheduled; the
+	 * session, hop map and epoch offset stay for an instant wake. */
+	bool asleep;
+	/* Clock drift vs the dongle, learnt from beacons over windows of
+	 * REMAPPR_LINK_DRIFT_WINDOW_US, so a wake predicts the dwell channel after
+	 * minutes asleep. drift_ppb = epoch-offset change per local second, ppb. */
+	uint32_t drift_anchor_off;
+	uint32_t drift_anchor_us;
+	int32_t  drift_ppb;
+	bool     drift_anchor_set;
+	bool     drift_valid;
+	/* After a wake: 1..3 while the first uplinks go unACKed, trying the
+	 * neighbouring dwells (+1, -1) before giving up; 0 = not probing. */
+	uint8_t  wake_probe;
 	/* §17 session liveness (REMAPPR_LINK_SESSION_MISS_MAX): dongle-epoch time
 	 * of the last HW-ACKed uplink (valid while uplink_acked), and beacons in a
 	 * row whose window held one but whose ACK bit for us was clear. */
@@ -330,6 +402,16 @@ struct remappr_link {
 	uint8_t  mouse_retries;
 	bool     mouse_in_flight;
 	bool     mouse_resend;
+	/* Gamepad state (input-layout plan §7). Full state like kbd, so nothing
+	 * is kept sealed: gamepad is the newest state (neutral from init), and
+	 * while gamepad_unacked every owner slot seals and sends it afresh until
+	 * a HW ACK proves it reached the dongle. Never given up while LINKED: a
+	 * stick let go must not stay deflected on the host. gamepad_in_flight:
+	 * this pass's uplink carried the newest state, so the ACK verdict that
+	 * follows retires it; a newer input clears it. */
+	uint8_t  gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+	bool     gamepad_unacked;
+	bool     gamepad_in_flight;
 	uint16_t consumer;
 	uint8_t  consumer_reps;
 	uint8_t  system;
@@ -356,6 +438,7 @@ struct remappr_link {
 	 * uplink in the next free owner slot. Full-state — a lost report is
 	 * repaired by the next change. */
 	uint8_t  battery_soc;
+	uint8_t  battery_flags; /* REMAPPR_BATTERY_FLAG_*, sent after the charge */
 	bool     battery_pending;
 
 	/* §20 error counters (GET_ERROR_COUNTERS observability): lifetime since
@@ -423,6 +506,36 @@ int remappr_link_pair_start(struct remappr_link *link, bool arm);
  * UNPAIRED. @return REMAPPR_RP_OK or a negative err.
  */
 int remappr_link_unpair(struct remappr_link *link);
+
+/**
+ * Power SLEEP: stop everything (no beacon listening, keepalive or retries) but
+ * keep the session, hop map, epoch offset and bond in RAM, so a wake needs no
+ * search and no handshake. The glue turns the PHY off. Idempotent.
+ */
+void remappr_link_sleep(struct remappr_link *link);
+
+/**
+ * Wake from remappr_link_sleep at @p now_us: supervision restarts from now (the
+ * dongle's beacons were not heard while asleep, by design), and the receiver
+ * is retuned to the dwell channel the kept epoch predicts. Input queued right
+ * after goes out in the next owner slot on that channel. No-op when awake.
+ * @return action bits (LISTEN) for the glue.
+ */
+int remappr_link_wake(struct remappr_link *link, uint32_t now_us,
+		      struct remappr_link_out *out);
+
+/** True between remappr_link_sleep and remappr_link_wake. */
+bool remappr_link_asleep(const struct remappr_link *link);
+
+/**
+ * Restore the channels a bonded node remembered (call after remappr_link_init
+ * with the bond). The next channel hunt tries them first.
+ */
+void remappr_link_set_chanmem(struct remappr_link *link,
+			      const struct remappr_link_chanmem *mem);
+
+/** The channels this node remembers now (persist on ACT_CHMEM_STORE). */
+const struct remappr_link_chanmem *remappr_link_chanmem(const struct remappr_link *link);
 
 /**
  * Change the link's user-tunable timing at runtime (device-config plan, step 2;
@@ -507,7 +620,8 @@ void remappr_link_set_role(struct remappr_link *link, uint8_t role);
 
 /**
  * Report this node's battery state-of-charge (@p soc_percent 0..100, or
- * REMAPPR_BATTERY_SOC_UNKNOWN) to the dongle: queues a
+ * REMAPPR_BATTERY_SOC_UNKNOWN) and its REMAPPR_BATTERY_FLAG_* @p flags
+ * (charging) to the dongle: queues a
  * REMAPPR_RADIO_REPORT_BATTERY uplink for the next free owner slot, which fills
  * the §5.9 node directory (remappr_hub_node_set_battery) that LIST_NODES /
  * GET_NODE_INFO already carry. Values above 100 other than the UNKNOWN sentinel
@@ -518,7 +632,8 @@ void remappr_link_set_role(struct remappr_link *link, uint8_t role);
  * that restarted and forgot. Only a value already QUEUED is skipped, so a
  * caller in a tight loop cannot queue the same byte twice.
  */
-void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent);
+void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent,
+			      uint8_t flags);
 
 /**
  * Advance time and emit due work: at most ONE transmission (the §15 slot
@@ -555,6 +670,13 @@ int remappr_link_input_kbd(struct remappr_link *link,
  *  is kept until ACKed and re-sent unchanged on a miss (see mouse_frame). */
 int remappr_link_input_mouse(struct remappr_link *link,
 			     const struct remappr_radio_mouse *m);
+
+/** Gamepad state (the joystick's 17-byte USB report, verbatim): sent in the
+ *  next owned slot and re-sent, newest first, until the dongle ACKs it. No-op
+ *  when identical to the newest state held. After a link loss a state off
+ *  neutral is sent again once linked (the dongle put it back to neutral). */
+int remappr_link_input_gamepad(struct remappr_link *link,
+			       const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD]);
 
 /** Consumer-control usage (full-state, 0 = release): sent k times. */
 int remappr_link_input_consumer(struct remappr_link *link, uint16_t usage);

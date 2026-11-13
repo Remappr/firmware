@@ -80,3 +80,11 @@ properties:
   has-flash-storage:
     type: boolean
     description: Non-volatile config storage is present.
+  has-analog-axes:
+    type: boolean
+    description: |
+      Analog axes (sticks, triggers, a throttle) read from an ADC or a sensor.
+      Inferred from an analog-axis node; declare it for any other source.
+  has-hid-gamepad:
+    type: boolean
+    description: A gamepad / joystick HID interface is present.

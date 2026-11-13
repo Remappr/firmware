@@ -168,6 +168,7 @@ int hub_rx_pairing_pipe(struct remappr_hub *hub, const uint8_t *payload,
 
 		pp->bonded = true;
 		pp->battery_soc = 0xFFU; /* unknown until the node reports (§5.9) */
+		pp->battery_flags = 0U;
 		pp->device_type = hub->pairing.device_type;
 		/* §5 topology role from the v3 PAIR_REQ (0 = unknown for a v2/legacy
 		 * node). Marks whether this node is the master; refreshed live by a

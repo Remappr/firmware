@@ -1,0 +1,48 @@
+# Remappr battery service (sleep / wake design, phase 3).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_BATTERY_SVC
+	bool "Remappr battery service (sampler, listeners, battery part)"
+	default y if REMAPPR_BATTERY_SOURCE_ADC || REMAPPR_BATTERY_SOURCE_FUEL_GAUGE
+	depends on REMAPPR_BATTERY
+	select REMAPPR_PART_ADAPTERS
+	help
+	  The one battery sampler: reads the battery source (and the optional
+	  charging-gpios of the remappr,battery node) every report period and
+	  hands the reading to every listener (radio REPORT_BATTERY, BLE BAS,
+	  the OLED / LED displays). Tracks the low threshold and shows the
+	  charge on the device when it gets low and on the show-battery key.
+	  The battery part carries its settings and live metrics. On wherever
+	  the image has a battery source.
+
+if REMAPPR_BATTERY_SVC
+
+config REMAPPR_BATTERY_REPORT_MS
+	int "Default time between readings (ms)"
+	default 60000
+	range 10000 600000
+	help
+	  Each reading also goes to the dongle and BLE, so a dongle that
+	  restarted learns the charge again within one period. The battery
+	  part's "Read every" setting overrides it.
+
+config REMAPPR_BATTERY_FIRST_MS
+	int "First reading after boot (ms)"
+	default 1000
+	range 0 60000
+
+config REMAPPR_BATTERY_LOW_PCT
+	int "Default low threshold (%)"
+	default 15
+	range 5 50
+
+config REMAPPR_BATTERY_SHOW_MS
+	int "How long the device shows its charge (ms)"
+	default 3000
+	range 500 30000
+
+module = REMAPPR_BATTERY_SVC
+module-str = Remappr battery service
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_BATTERY_SVC

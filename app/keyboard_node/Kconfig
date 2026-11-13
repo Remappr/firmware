@@ -38,4 +38,19 @@ config REMAPPR_KB_CFG_CELLS
 	  (max-layers * positions) when that is larger. Each cell costs a
 	  behavior record in RAM, plus 3 bytes with per-key RGB.
 
+# Report the board's hardware to the host (GET_PERSONALITY_MAP hw_caps) from
+# its devicetree plus the build (docs/input-layout-joystick-plan.md §1).
+config REMAPPR_CAPABILITIES_DT
+	default y
+
+# UI services (RGB, haptic, OLED) start as runtime modules the personality asks
+# for (remappr_modules_start), not by hand.
+config REMAPPR_ROLE_MGR_SVC
+	default y
+
+# Serve GET_INPUT_LAYOUT (INPUT namespace): the keymap positions as keys, then
+# any inputs a board declares in remappr,input-layout (input-layout plan §2).
+config REMAPPR_INPUT_LAYOUT_DT
+	default y
+
 source "Kconfig.zephyr"

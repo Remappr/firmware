@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A board's choices for power off (system off; an input reboots the device).
+  Which pins can wake the device comes from the chip (any pin on nRF; the
+  PWR wake-up lines on STM32, enabled with &pwr { status = "okay"; }); these
+  only settle what the chip leaves open. Optional: without this node a device
+  powers off only when every wake input can wake it.
+
+compatible: "remappr,power-off"
+
+properties:
+  partial-wake:
+    type: boolean
+    description: |
+      Power off even when only some wake inputs can wake the device (the rest
+      do nothing until it is on again). Default: every wake input must.
+
+  wake-first-gpios:
+    type: phandle-array
+    description: |
+      Pins that get their wake-up line before any other pin on the same line
+      (chips with dedicated lines, where each line takes one pin). Default:
+      the first input in devicetree order.

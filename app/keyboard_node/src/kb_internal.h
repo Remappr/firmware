@@ -97,11 +97,10 @@ struct keymap_entry {
 #define KB_NUM_LAYER_NODES 0
 #endif
 
-/* Rotary encoders this board scans (gpio-qdec nodes). Used to declare our own
+/* Rotary encoders this node owns: its ENCODER parts. Used to declare our own
  * geometry at join and as the floor of the cluster encoder space — a follower's
  * encoders are placed above the ones we own. */
-#define KB_QDEC_ADD_ONE(node) +1
-#define KB_NUM_ENCODERS (0 DT_FOREACH_STATUS_OKAY(gpio_qdec, KB_QDEC_ADD_ONE))
+uint8_t kb_num_encoders(void);
 
 /* An encoder detent reaches the run loop through kb_msgq like a key, in a code
  * space of its own: code = REMAPPR_KB_ENCODER_BASE + cluster encoder index, with
@@ -109,6 +108,12 @@ struct keymap_entry {
  * §N4c cluster-position space so the three ranges cannot alias. The index is a
  * u8, so only REMAPPR_KB_ENCODER_BASE + 0..255 is ever used. */
 #define REMAPPR_KB_ENCODER_BASE 0xC000U
+
+/* A mode-A follower's slider move (slider cluster proposal A1) reaches the run
+ * loop the same way: code = REMAPPR_KB_SLIDER_BASE + cluster slider index, the
+ * position 0..255 in kb_event.value. Above the encoder range (a u8 index there
+ * ends at 0xC0FF), below the pointer code. */
+#define REMAPPR_KB_SLIDER_BASE 0xD000U
 
 /* A follower-forwarded §F pointer edge (node-bus RX thread) reaches the pointer
  * state on the run-loop thread through kb_msgq too, so that state has exactly one
@@ -122,9 +127,11 @@ struct keymap_entry {
 #define KB_POINTER_EVT_CODE(v)    ((uint8_t)(((uint32_t)(v) >> 8) & 0xFFU))
 #define KB_POINTER_EVT_PRESSED(v) (((uint32_t)(v) & 1U) != 0U)
 
-/* Which encoder a relative-axis input code belongs to. gpio-qdec emits one
- * axis per node (WHEEL, then HWHEEL, …), so the axis is the local index. */
-int kb_encoder_index_for_code(uint16_t code);
+/* Which encoder the input device @p src is: its rank among the board's
+ * ENCODER parts (devicetree order), or -1 when @p src is not an encoder. The
+ * device names the encoder, not the axis code it reports, so two encoders on
+ * the same axis stay two encoders. */
+int kb_encoder_index(const void *src);
 
 /* §15 TBL_MOUSE pointer settings from the active blob (owned by kb_config.c).
  * An absent table reads as all-zero = keep the built-in ramp; NULL on a board
@@ -211,7 +218,15 @@ const struct remappr_cluster_config *kb_cluster_config(void);
  * follower self-resolves to HID rather than forwarding positions that cannot land.
  */
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count);
+		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count);
+
+struct remappr_cluster_node; /* <remappr/config_blob.h> */
+
+/* Slider cluster proposal A2: give a placed (or statically mapped) follower a
+ * range of the cluster slider space for the @p slider_count sliders its HELLO
+ * declared, above this node's own. @return true when it holds one afterwards
+ * (or declared none). */
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count);
 
 /* §N4c: release the range a departed follower was PLACED in (node-bus departure
  * observer), so swapping modules does not slowly exhaust the cluster address
@@ -255,10 +270,12 @@ extern struct k_msgq kb_msgq;
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 const struct remappr_keymap *load_stored_config(void);
 
-/* §20: push @p km's matrix scan debounce into the matrix driver. No-op when
- * both values are 0 or the board has no remappr,kbd-matrix node. */
-void kb_apply_matrix_debounce(const struct remappr_keymap *km);
-void kb_apply_matrix_poll(const struct remappr_keymap *km);
+/* §20: hand @p km's matrix scan timing (TBL_LAYER's tail) to the matrix parts
+ * as their lowest config layer; the parts apply it with the config. */
+void kb_apply_matrix_timing(const struct remappr_keymap *km);
+
+/* kb_screen.c: redraw the screens when the active layer changed (run loop). */
+void kb_screen_follow(void);
 
 /* §24: when the store holds no config yet, materialize the built-in (DT-derived)
  * keymap @p km as config v1 so the app can READ + round-trip a factory-fresh

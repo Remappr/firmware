@@ -18,19 +18,37 @@ _Static_assert(sizeof(struct remappr_action) == 8,
  * the namespace ceiling, or can_emit()'s range checks below are wrong. */
 _Static_assert(REMAPPR_ACT_MAX_KNOWN < REMAPPR_ACT_RESERVED_GAMEPAD_BASE,
 	       "shipped action kinds must not overlap the reserved blocks");
+_Static_assert(REMAPPR_ACT_GAMEPAD_BUTTON == REMAPPR_ACT_RESERVED_GAMEPAD_BASE &&
+		       REMAPPR_ACT_GAMEPAD_LAST_KNOWN <= REMAPPR_ACT_RESERVED_GAMEPAD_LAST,
+	       "gamepad kinds must sit inside the gamepad block");
 _Static_assert(REMAPPR_ACT_RESERVED_AUDIO_LAST == REMAPPR_ACT_KIND_MAX,
 	       "reserved audio block must end at the namespace ceiling");
 
 /* The code bounds below come from the *_LAST macros beside each verb enum. Pin
  * the verbs the engine emits today so a stale bound cannot silently reject one
  * of them again (the §F adapter routes every engine verb through here). */
-_Static_assert(REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_EXT_POWER_OFF &&
+_Static_assert(REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_BATTERY_SHOW &&
 		       REMAPPR_SYS_ACTION_LAST >= REMAPPR_SYS_UNPAIR,
 	       "system bound must admit every shipped system verb");
 _Static_assert(REMAPPR_LIGHT_TARGET_LAST >= REMAPPR_LIGHT_INDICATOR,
 	       "lighting target bound must admit &indicator");
 _Static_assert(REMAPPR_MOUSE_OP_LAST >= REMAPPR_MOUSE_DRAGSCROLL,
 	       "pointer op bound must admit &dragscroll");
+
+/* A kind this firmware realizes: the shipped classes and the shipped part of
+ * the gamepad block. */
+static bool kind_known(unsigned int kind)
+{
+	return kind <= REMAPPR_ACT_MAX_KNOWN ||
+	       (kind >= REMAPPR_ACT_GAMEPAD_BUTTON &&
+		kind <= REMAPPR_ACT_GAMEPAD_LAST_KNOWN);
+}
+
+static bool is_gamepad(enum remappr_action_kind kind)
+{
+	return kind >= REMAPPR_ACT_GAMEPAD_BUTTON &&
+	       kind <= REMAPPR_ACT_GAMEPAD_LAST_KNOWN;
+}
 
 bool remappr_personality_can_emit(enum remappr_personality pers,
 				  enum remappr_action_kind kind)
@@ -39,8 +57,8 @@ bool remappr_personality_can_emit(enum remappr_personality pers,
 	if (kind == REMAPPR_ACT_NONE) {
 		return true;
 	}
-	/* Reserved / unknown kinds are never emittable (filled in Phase G/H). */
-	if ((unsigned int)kind > REMAPPR_ACT_MAX_KNOWN) {
+	/* Reserved / unknown kinds are never emittable. */
+	if (!kind_known((unsigned int)kind)) {
 		return false;
 	}
 
@@ -57,10 +75,37 @@ bool remappr_personality_can_emit(enum remappr_personality pers,
 		       kind == REMAPPR_ACT_LIGHTING ||
 		       kind == REMAPPR_ACT_POINTER;
 	case REMAPPR_PERSONALITY_MOUSE_NODE:
+		/* DEVICE: the DPI stage and sniper buttons (input-layout plan §3).
+		 * SYSTEM: only the verbs can_system() admits. */
 		return kind == REMAPPR_ACT_POINTER ||
-		       kind == REMAPPR_ACT_OUTPUT;
+		       kind == REMAPPR_ACT_OUTPUT ||
+		       kind == REMAPPR_ACT_DEVICE ||
+		       kind == REMAPPR_ACT_SYSTEM;
+	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
+		/* The gamepad report (input-layout plan §4). */
+		return is_gamepad(kind) ||
+		       kind == REMAPPR_ACT_OUTPUT ||
+		       kind == REMAPPR_ACT_DEVICE ||
+		       kind == REMAPPR_ACT_SYSTEM;
 	default:
 		/* UNKNOWN / unsupported personality: only the no-op above. */
+		return false;
+	}
+}
+
+bool remappr_personality_can_system(enum remappr_personality pers,
+				    uint16_t verb)
+{
+	switch (pers) {
+	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
+	case REMAPPR_PERSONALITY_RECOVERY:
+		return verb <= REMAPPR_SYS_ACTION_LAST;
+	case REMAPPR_PERSONALITY_MOUSE_NODE:
+	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
+		/* Show the charge, and forget the bonded dongle to pair afresh: a
+		 * node whose dongle forgot it has no other way back by itself. */
+		return verb == REMAPPR_SYS_BATTERY_SHOW || verb == REMAPPR_SYS_UNPAIR;
+	default:
 		return false;
 	}
 }
@@ -151,6 +196,59 @@ static int resolve_lighting(const struct remappr_action *act,
 	return REMAPPR_ACTION_OK;
 }
 
+/* DEVICE (input-layout plan §3): a known code; DPI_SET and SNIPER need their
+ * DPI, the stage steps take none. Routed on the device itself. */
+static int resolve_device(const struct remappr_action *act,
+			  struct remappr_output_descriptor *out)
+{
+	uint16_t code = act->code;
+	bool takes_dpi = code == REMAPPR_DEV_DPI_SET || code == REMAPPR_DEV_SNIPER;
+
+	if (code == 0U || code > REMAPPR_DEV_ACTION_LAST) {
+		return REMAPPR_ACTION_INVALID;
+	}
+	if (takes_dpi && act->arg0 == 0U) {
+		return REMAPPR_ACTION_INVALID;
+	}
+
+	out->u.device.action = (uint8_t)code;
+	out->u.device.value  = takes_dpi ? act->arg0 : 0U;
+	out->kind            = REMAPPR_ACT_DEVICE;
+	out->targets         = REMAPPR_OUT_TGT_LOCAL;
+	return REMAPPR_ACTION_OK;
+}
+
+/* Highest code of each gamepad kind: button 1..32 (0 is not one), hat 0..7,
+ * axis 0..5. */
+static const uint16_t gamepad_code_max[] = {
+	[REMAPPR_ACT_GAMEPAD_BUTTON - REMAPPR_ACT_GAMEPAD_BUTTON] = REMAPPR_GAMEPAD_BUTTONS,
+	[REMAPPR_ACT_GAMEPAD_HAT - REMAPPR_ACT_GAMEPAD_BUTTON] = REMAPPR_GAMEPAD_HAT_DIRS - 1U,
+	[REMAPPR_ACT_GAMEPAD_AXIS - REMAPPR_ACT_GAMEPAD_BUTTON] = REMAPPR_GAMEPAD_AXES - 1U,
+};
+
+/* GAMEPAD_* (input-layout plan §4): a button as its 0-based index, a hat
+ * direction, or an axis and the value it holds. To the HID report. */
+static int resolve_gamepad(const struct remappr_action *act,
+			   struct remappr_output_descriptor *out)
+{
+	bool button = act->kind == REMAPPR_ACT_GAMEPAD_BUTTON;
+	int16_t value = (int16_t)act->arg0;
+
+	if (act->code > gamepad_code_max[act->kind - REMAPPR_ACT_GAMEPAD_BUTTON] ||
+	    (button && act->code == 0U)) {
+		return REMAPPR_ACTION_INVALID;
+	}
+
+	out->u.gamepad.index = (uint8_t)(button ? act->code - 1U : act->code);
+	out->u.gamepad.value = 0;
+	if (act->kind == REMAPPR_ACT_GAMEPAD_AXIS) {
+		out->u.gamepad.value = (value == INT16_MIN) ? -INT16_MAX : value;
+	}
+	out->kind    = act->kind;
+	out->targets = REMAPPR_OUT_TGT_HID;
+	return REMAPPR_ACTION_OK;
+}
+
 int remappr_action_resolve(enum remappr_personality pers,
 			   const struct remappr_action *act, bool pressed,
 			   struct remappr_output_descriptor *out)
@@ -189,6 +287,9 @@ int remappr_action_resolve(enum remappr_personality pers,
 		if (act->code > REMAPPR_SYS_ACTION_LAST) {
 			return REMAPPR_ACTION_INVALID;
 		}
+		if (!remappr_personality_can_system(pers, act->code)) {
+			return REMAPPR_ACTION_UNSUPPORTED;
+		}
 		out->u.system.action = (uint8_t)act->code;
 		out->kind            = REMAPPR_ACT_SYSTEM;
 		out->targets         = REMAPPR_OUT_TGT_LOCAL;
@@ -204,6 +305,12 @@ int remappr_action_resolve(enum remappr_personality pers,
 		return REMAPPR_ACTION_OK;
 	case REMAPPR_ACT_LIGHTING:
 		return resolve_lighting(act, out);
+	case REMAPPR_ACT_DEVICE:
+		return resolve_device(act, out);
+	case REMAPPR_ACT_GAMEPAD_BUTTON:
+	case REMAPPR_ACT_GAMEPAD_HAT:
+	case REMAPPR_ACT_GAMEPAD_AXIS:
+		return resolve_gamepad(act, out);
 	default:
 		/* Unreachable: can_emit() already rejected reserved kinds. */
 		return REMAPPR_ACTION_UNSUPPORTED;

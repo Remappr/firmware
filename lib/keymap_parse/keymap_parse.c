@@ -8,6 +8,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdbool.h>
+#include <stdlib.h> /* abs */
+
 #include <remappr/keymap_parse.h>
 #include <dt-bindings/remappr/layout.h>   /* REMAPPR_PLACE_* token kinds */
 #include <dt-bindings/remappr/behavior.h> /* RBH_* (== enum remappr_behavior_type) */
@@ -117,6 +120,61 @@ void remappr_layout_build(const struct remappr_place_tok *toks, size_t ntoks,
 		if (out[k].roty == UINT16_MAX) {
 			out[k].roty = (uint16_t)(out[k].y + out[k].h / 2U);
 		}
+	}
+}
+
+/* Lowest edge a placed key can reach: its rect bottom, or for a rotated key a
+ * bound no turn about its pivot can pass (the pivot plus the farthest corner's
+ * |dx| + |dy|). Integer only; a loose row may sit a little lower than needed
+ * under a rotated key, never on it. */
+static uint32_t key_bottom(const struct remappr_key_geom *k)
+{
+	if (k->rotation == 0U) {
+		return (uint32_t)k->y + k->h;
+	}
+	const int32_t xs[2] = {k->x, (int32_t)k->x + k->w};
+	const int32_t ys[2] = {k->y, (int32_t)k->y + k->h};
+	uint32_t reach = 0;
+
+	for (int i = 0; i < 4; i++) {
+		const int32_t dx = xs[i & 1] - (int32_t)k->rotx;
+		const int32_t dy = ys[i >> 1] - (int32_t)k->roty;
+		const uint32_t d = (uint32_t)(abs(dx) + abs(dy));
+
+		reach = (d > reach) ? d : reach;
+	}
+	return (uint32_t)k->roty + reach;
+}
+
+void remappr_layout_place_loose(struct remappr_key_geom *g, size_t npos)
+{
+	uint32_t bottom = 0;
+	bool placed = false;
+
+	for (size_t k = 0; k < npos; k++) {
+		if (g[k].w == 0U) {
+			continue;
+		}
+		const uint32_t b = key_bottom(&g[k]);
+
+		bottom = (b > bottom) ? b : bottom;
+		placed = true;
+	}
+
+	/* A quarter unit of air under the board, none when nothing is placed. */
+	const uint16_t y = (uint16_t)(placed ? bottom + KMP_CENTI / 4U : 0U);
+	uint16_t x = 0;
+
+	for (size_t k = 0; k < npos; k++) {
+		if (g[k].w != 0U) {
+			continue;
+		}
+		g[k] = (struct remappr_key_geom){
+			.x = x, .y = y, .w = KMP_CENTI, .h = KMP_CENTI,
+			.rotx = (uint16_t)(x + KMP_CENTI / 2U),
+			.roty = (uint16_t)(y + KMP_CENTI / 2U),
+		};
+		x = (uint16_t)(x + KMP_CENTI);
 	}
 }
 

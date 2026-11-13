@@ -28,13 +28,19 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <string.h>
 
+#include <remappr/action.h>
+#include <remappr/battery_svc.h>
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
+#include <remappr/report_rate.h>
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 #include <remappr/host_link.h> /* single-active-transport arbiter (N7) */
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
 #endif
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h>
@@ -45,9 +51,11 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 /* With a control plane the loop wakes this often to serve it; without one it
  * sleeps until the next input event. */
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
-#define LOOP_WAIT K_MSEC(CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS)
+#define LOOP_WAIT    K_MSEC(CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS)
+#define LOOP_WAIT_US (CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS * 1000U)
 #else
-#define LOOP_WAIT K_FOREVER
+#define LOOP_WAIT    K_FOREVER
+#define LOOP_WAIT_US UINT32_MAX
 #endif
 
 /* Raw deltas of the current input report, transformed together at its sync so
@@ -61,8 +69,14 @@ struct raw_sample {
 
 static struct remappr_mouse_acc acc;
 static struct remappr_mouse_xform xform;
+/* Report pacing (mouse_rate_hz(); input-layout plan §1): when the last report
+ * went, and whether one is waiting for its slot while the accumulator keeps
+ * coalescing. Unpaced (rate 0) nothing ever waits. */
+static uint32_t last_sent_us;
+static bool held_back;
 static struct raw_sample raw;
 static uint32_t seen_generation;
+static uint32_t seen_applied;
 static uint8_t seen_map[REMAPPR_MOUSE_BUTTONS];
 
 /* Coalesced report sink. With the host-link arbiter compiled in, the report
@@ -89,21 +103,139 @@ static void submit_report(const struct remappr_radio_mouse *m)
 #endif /* CONFIG_REMAPPR_HOST_LINK */
 }
 
+/* Free-running µs clock (wraps every ~71.6 min; the pacer takes modular
+ * differences). Tick resolution, not the ms uptime: 1 kHz pacing needs it. */
+static uint32_t now_us(void)
+{
+	return k_ticks_to_us_floor32(k_uptime_ticks());
+}
+
+/* µs until the next report may go at the set rate (0 = now). */
+static uint32_t pace_wait_us(uint32_t now)
+{
+#if defined(CONFIG_REMAPPR_REPORT_RATE)
+	return remappr_report_rate_wait_us(now, last_sent_us, mouse_rate_hz());
+#else
+	ARG_UNUSED(now);
+	return 0U;
+#endif
+}
+
 static void flush(void)
 {
 	struct remappr_radio_mouse report;
+	uint32_t now = now_us();
 
+	if (pace_wait_us(now) != 0U) {
+		held_back = true;
+		return;
+	}
+	held_back = false;
 	if (remappr_mouse_snapshot(&acc, &report)) {
+		last_sent_us = now;
 		submit_report(&report);
 	}
 }
 
-/* A physical button edge, reported as the button the config maps it to. */
+/* How long the loop may wait for input: until a held-back report's slot, but
+ * never past the control poll. */
+static k_timeout_t loop_wait(void)
+{
+	if (!held_back) {
+		return LOOP_WAIT;
+	}
+	return K_USEC(MIN(pace_wait_us(now_us()), LOOP_WAIT_US));
+}
+
+/* ---- button actions (TBL_ACTION_BINDING; input-layout plan §3) ---- */
+
+/* A mouse button reported as a button (POINTER KEY). Other pointer ops (move,
+ * scroll) are not a mouse button's to make yet. */
+static void route_pointer(const struct remappr_output_descriptor *d)
+{
+	if (d->u.pointer.op == REMAPPR_MOUSE_KEY) {
+		remappr_mouse_button(&acc, d->u.pointer.code, d->pressed);
+	}
+}
+
+static void route_device(const struct remappr_output_descriptor *d)
+{
+	mouse_config_device_action(d->u.device.action, d->u.device.value,
+				   d->pressed);
+}
+
+/* Forget the bonded dongle and re-arm for a fresh pair (&unpair). */
+static void unpair(void)
+{
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	const int err = remappr_radio_unpair();
+
+	if (err != 0) {
+		LOG_WRN("Unpair not queued (%d)", err);
+		return;
+	}
+	LOG_INF("Unpair: forgetting the dongle, pairing afresh");
+#else
+	LOG_INF("Unpair: no radio link; nothing to forget");
+#endif
+}
+
+/* The system verbs a mouse does (remappr_personality_can_system), on press:
+ * show the charge on its LEDs / display (no battery service = nothing shown),
+ * and forget its dongle to pair afresh. */
+static void route_system(const struct remappr_output_descriptor *d)
+{
+	if (!d->pressed) {
+		return;
+	}
+	switch (d->u.system.action) {
+	case REMAPPR_SYS_BATTERY_SHOW:
+		remappr_battery_svc_show();
+		return;
+	case REMAPPR_SYS_UNPAIR:
+		unpair();
+		return;
+	default:
+		return;
+	}
+}
+
+typedef void (*route_fn)(const struct remappr_output_descriptor *d);
+
+/* Where a resolved action goes, by kind. NONE (a disabled button) and OUTPUT
+ * (no transport switch on the mouse yet) go nowhere. */
+static const route_fn routes[] = {
+	[REMAPPR_ACT_POINTER] = route_pointer,
+	[REMAPPR_ACT_SYSTEM] = route_system,
+	[REMAPPR_ACT_DEVICE] = route_device,
+};
+
+/* Run @p physical's bound action. False when it has none, or one this mouse
+ * cannot do: then the button map applies. */
+static bool bound_edge(uint8_t physical, bool pressed)
+{
+	const struct remappr_action *a = mouse_config_binding(physical);
+	struct remappr_output_descriptor d;
+
+	if (a == NULL ||
+	    remappr_action_resolve(REMAPPR_PERSONALITY_MOUSE_NODE, a, pressed,
+				   &d) != REMAPPR_ACTION_OK) {
+		return false;
+	}
+	if (d.kind < ARRAY_SIZE(routes) && routes[d.kind] != NULL) {
+		routes[d.kind](&d);
+	}
+	return true;
+}
+
+/* A physical button edge: its bound action, else the button the config maps
+ * it to. */
 static void button_edge(int physical, bool pressed)
 {
-	int to = (physical < 0) ? -1
-				: remappr_mouse_map_button(mouse_config_motion(),
-							   (uint8_t)physical);
+	if (physical < 0 || bound_edge((uint8_t)physical, pressed)) {
+		return;
+	}
+	int to = remappr_mouse_map_button(mouse_config_motion(), (uint8_t)physical);
 
 	if (to >= 0) {
 		remappr_mouse_button(&acc, (uint8_t)to, pressed);
@@ -128,9 +260,10 @@ static void sample_done(void)
 	flush();
 }
 
-/* The settings changed (a COMMIT or a live verb): drop the carried remainders,
- * and release every button if the map changed, since a button held under the
- * old map would never see its release under the new one. */
+/* The settings changed (a COMMIT, a live verb or a DPI button): drop the
+ * carried remainders, and release every button if the map or the button
+ * actions may have changed, since a button held under the old ones would never
+ * see its release under the new ones. */
 static void follow_settings(void)
 {
 	const struct remappr_mouse_motion *m = mouse_config_motion();
@@ -140,10 +273,12 @@ static void follow_settings(void)
 	}
 	seen_generation = mouse_config_generation();
 	remappr_mouse_xform_reset(&xform);
-	if (memcmp(seen_map, m->button_map, sizeof(seen_map)) == 0) {
+	if (memcmp(seen_map, m->button_map, sizeof(seen_map)) == 0 &&
+	    mouse_config_applied() == seen_applied) {
 		return;
 	}
 	memcpy(seen_map, m->button_map, sizeof(seen_map));
+	seen_applied = mouse_config_applied();
 	remappr_mouse_set_buttons(&acc, 0U);
 	flush();
 }
@@ -318,6 +453,7 @@ int main(void)
 	}
 	memcpy(seen_map, mouse_config_motion()->button_map, sizeof(seen_map));
 	seen_generation = mouse_config_generation();
+	seen_applied = mouse_config_applied();
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	err = remappr_radio_init();
@@ -325,6 +461,11 @@ int main(void)
 		LOG_ERR("Radio link init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still moves. */
 	}
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
+	 * radio sleep (never on external power). */
+	(void)remappr_power_svc_start();
 #endif
 
 	ingress_init();
@@ -339,7 +480,10 @@ int main(void)
 	remappr_mouse_xform_reset(&xform);
 
 	while (true) {
-		wait_event(LOOP_WAIT);
+		wait_event(loop_wait());
+		if (held_back) {
+			flush();
+		}
 		mouse_control_poll();
 		follow_settings();
 	}

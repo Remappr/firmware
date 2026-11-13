@@ -22,9 +22,11 @@
  * motion rate kept app-side), the device system verbs (every enum
  * remappr_system_action value up to REMAPPR_SYS_ACTION_LAST), the connectivity
  * verbs (enum remappr_output_action) and the lighting verbs (struct
- * remappr_lighting_event, lossless). Gamepad and
- * audio action kinds are RESERVED up front so a future config can declare one
- * without renumbering; the resolver returns UNSUPPORTED for them until Phase G/H.
+ * remappr_lighting_event, lossless) and the gamepad report (a button, a hat
+ * direction or an axis value; docs/input-layout-joystick-plan.md §4). The rest
+ * of the gamepad block and the audio kinds are RESERVED up front so a future
+ * config can declare one without renumbering; the resolver returns UNSUPPORTED
+ * for them.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -47,12 +49,13 @@ extern "C" {
 #endif
 
 /**
- * Semantic action kind. The low values (1..6) are the shipped output classes;
- * 7..15 are RESERVED for further shipped classes, and the 16..31 blocks are
- * RESERVED for gamepad (§G) and audio (§H) so a future config can declare one
- * without renumbering (mirrors the personality 3..15 reserve in role.h). This is
- * also the action_type byte of the TBL_ACTION_BINDING blob record (§F) — once
- * shipped these values are wire-frozen; append only.
+ * Semantic action kind. The low values (1..7) are the shipped output classes;
+ * 8..15 are RESERVED for further shipped classes. 16..23 is the gamepad block
+ * (16..18 shipped, 19..23 reserved) and 24..31 is RESERVED for audio (§H), so
+ * a future config can declare one without renumbering (mirrors the personality
+ * reserve in role.h). This is also the action_type byte of the
+ * TBL_ACTION_BINDING blob record (§F) — once shipped these values are
+ * wire-frozen; append only.
  */
 enum remappr_action_kind {
 	REMAPPR_ACT_NONE     = 0, /* transparent no-op (resolves OK, emits nothing) */
@@ -62,14 +65,43 @@ enum remappr_action_kind {
 	REMAPPR_ACT_SYSTEM   = 4, /* device system verb (enum remappr_system_action)  */
 	REMAPPR_ACT_OUTPUT   = 5, /* connectivity route (enum remappr_output_action)  */
 	REMAPPR_ACT_LIGHTING = 6, /* lighting verb (struct remappr_lighting_event)    */
-	/* 7..15 reserved (shipped-class growth); 16..23 gamepad, 24..31 audio. */
+	REMAPPR_ACT_DEVICE   = 7, /* the device's own setting (enum remappr_device_action) */
+	/* 8..15 reserved (shipped-class growth). */
+	REMAPPR_ACT_GAMEPAD_BUTTON = 16, /* gamepad button 1..32               */
+	REMAPPR_ACT_GAMEPAD_HAT    = 17, /* hat direction 0..7 (N, NE, .., NW) */
+	REMAPPR_ACT_GAMEPAD_AXIS   = 18, /* axis 0..5 held at an i16 value     */
+	/* 19..23 reserved (gamepad); 24..31 audio. */
 };
 
-/** Highest action kind this firmware knows how to realize. */
-#define REMAPPR_ACT_MAX_KNOWN            REMAPPR_ACT_LIGHTING
-/** Reserved gamepad action-kind block (§G) — resolves UNSUPPORTED today. */
+/** Gamepad report limits (input-layout plan §4): 32 buttons, an 8-way hat and
+ *  six axes (X, Y, Z, Rx, Ry, Rz). */
+#define REMAPPR_GAMEPAD_BUTTONS  32U
+#define REMAPPR_GAMEPAD_HAT_DIRS 8U
+#define REMAPPR_GAMEPAD_AXES     6U
+
+/**
+ * DEVICE action codes (docs/input-layout-joystick-plan.md §3): settings of the
+ * device itself, not tied to a personality. Wire-frozen once shipped; append
+ * only. 0 is not an action.
+ */
+enum remappr_device_action {
+	REMAPPR_DEV_DPI_CYCLE = 1, /* next DPI stage, wrapping                  */
+	REMAPPR_DEV_DPI_UP    = 2, /* next DPI stage, stopping at the last       */
+	REMAPPR_DEV_DPI_DOWN  = 3, /* previous DPI stage, stopping at the first  */
+	REMAPPR_DEV_DPI_SET   = 4, /* arg0 = the DPI                             */
+	REMAPPR_DEV_SNIPER    = 5, /* arg0 = the DPI while held                  */
+};
+
+/** Highest DEVICE action code this firmware knows. */
+#define REMAPPR_DEV_ACTION_LAST REMAPPR_DEV_SNIPER
+
+/** Highest kind of the shipped-class block (1..15) this firmware realizes. */
+#define REMAPPR_ACT_MAX_KNOWN            REMAPPR_ACT_DEVICE
+/** The gamepad action-kind block; kinds past GAMEPAD_LAST_KNOWN resolve
+ *  UNSUPPORTED today. */
 #define REMAPPR_ACT_RESERVED_GAMEPAD_BASE 16U
 #define REMAPPR_ACT_RESERVED_GAMEPAD_LAST 23U
+#define REMAPPR_ACT_GAMEPAD_LAST_KNOWN    REMAPPR_ACT_GAMEPAD_AXIS
 /** Reserved audio action-kind block (§H) — resolves UNSUPPORTED today. */
 #define REMAPPR_ACT_RESERVED_AUDIO_BASE   24U
 #define REMAPPR_ACT_RESERVED_AUDIO_LAST   31U
@@ -97,6 +129,14 @@ enum remappr_action_kind {
  *   LIGHTING : the packed lossless mirror of struct remappr_lighting_event —
  *              code = lo8 action | hi8 target; arg0 = hue; arg1 = lo8 sat | hi8 val
  *              (use remappr_action_lighting() to encode it).
+ *   DEVICE   : code = enum remappr_device_action; arg0 = the DPI for DPI_SET and
+ *              SNIPER (non-zero), 0 otherwise.
+ *   GAMEPAD_BUTTON : code = button 1..32.
+ *   GAMEPAD_HAT    : code = direction 0..7 (0 = up, clockwise in 45° steps);
+ *                    held directions of every source combine.
+ *   GAMEPAD_AXIS   : code = axis 0..5 (X, Y, Z, Rx, Ry, Rz); arg0 = the i16
+ *                    value the axis holds while the input is held (-32768
+ *                    reads as -32767).
  *   reserved : opaque; the resolver returns REMAPPR_ACTION_UNSUPPORTED.
  */
 struct remappr_action {
@@ -161,6 +201,17 @@ struct remappr_output_descriptor {
 		} output;
 		/* LIGHTING: lossless mirror of the decoded lighting verb. */
 		struct remappr_lighting_event lighting;
+		/* DEVICE: a setting of the device itself (DPI stages, sniper). */
+		struct {
+			uint8_t  action; /* enum remappr_device_action      */
+			uint16_t value;  /* DPI for DPI_SET / SNIPER, else 0 */
+		} device;
+		/* GAMEPAD_*: a button (index 0..31), a hat direction (0..7) or an
+		 * axis (0..5) with the value it holds. */
+		struct {
+			uint8_t index;
+			int16_t value; /* GAMEPAD_AXIS only, -32767..32767 */
+		} gamepad;
 	} u;
 };
 
@@ -188,12 +239,23 @@ int remappr_action_resolve(enum remappr_personality pers,
  * Pure predicate: can @p pers emit action kind @p kind? Lets a caller reject up
  * front, and is the single source of truth the resolver uses for its UNSUPPORTED
  * decision. KEYBOARD_NODE emits keyboard/consumer/system/output/lighting AND
- * pointer (mouse-keys are common on keyboards); MOUSE_NODE emits pointer/output
- * only; UNKNOWN emits nothing but the transparent NONE. Reserved kinds are never
- * emittable.
+ * pointer (mouse-keys are common on keyboards); MOUSE_NODE emits pointer, output,
+ * device (DPI) and system; JOYSTICK_NODE emits the gamepad kinds, output, device
+ * and system; UNKNOWN emits nothing but the transparent NONE. Reserved kinds are
+ * never emittable. Which system verbs: remappr_personality_can_system().
  */
 bool remappr_personality_can_emit(enum remappr_personality pers,
 				  enum remappr_action_kind kind);
+
+/**
+ * Pure predicate: can @p pers do system verb @p verb (enum
+ * remappr_system_action)? A keyboard (and recovery) has the whole device
+ * surface; a mouse or joystick node only shows its battery. The resolver
+ * returns UNSUPPORTED for any other verb, so the button falls back to its
+ * default instead of going dead.
+ */
+bool remappr_personality_can_system(enum remappr_personality pers,
+				    uint16_t verb);
 
 /**
  * Trim a resolved descriptor's target set to those the caller permits. Pure
@@ -275,6 +337,50 @@ remappr_action_lighting(const struct remappr_lighting_event *ev)
 	a.code = (uint16_t)(ev->action | ((uint16_t)ev->target << 8));
 	a.arg0 = ev->hue;
 	a.arg1 = (uint16_t)(ev->sat | ((uint16_t)ev->val << 8));
+	return a;
+}
+
+/** Build a DEVICE action: @p action plus its DPI @p value (DPI_SET / SNIPER). */
+static inline struct remappr_action
+remappr_action_device(enum remappr_device_action action, uint16_t value)
+{
+	struct remappr_action a = {0};
+
+	a.kind = REMAPPR_ACT_DEVICE;
+	a.code = (uint16_t)action;
+	a.arg0 = value;
+	return a;
+}
+
+/** Build a GAMEPAD_BUTTON action for button @p button (1..32). */
+static inline struct remappr_action remappr_action_gamepad_button(uint8_t button)
+{
+	struct remappr_action a = {0};
+
+	a.kind = REMAPPR_ACT_GAMEPAD_BUTTON;
+	a.code = button;
+	return a;
+}
+
+/** Build a GAMEPAD_HAT action for direction @p dir (0 = up, clockwise). */
+static inline struct remappr_action remappr_action_gamepad_hat(uint8_t dir)
+{
+	struct remappr_action a = {0};
+
+	a.kind = REMAPPR_ACT_GAMEPAD_HAT;
+	a.code = dir;
+	return a;
+}
+
+/** Build a GAMEPAD_AXIS action: axis @p axis (0..5) held at @p value. */
+static inline struct remappr_action remappr_action_gamepad_axis(uint8_t axis,
+								int16_t value)
+{
+	struct remappr_action a = {0};
+
+	a.kind = REMAPPR_ACT_GAMEPAD_AXIS;
+	a.code = axis;
+	a.arg0 = (uint16_t)value;
 	return a;
 }
 

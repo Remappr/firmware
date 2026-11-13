@@ -1,0 +1,17 @@
+/*
+ * Bench fixture for app/mouse on the nRF52840 DK: product defaults through the
+ * generic remappr,setting-defaults (docs/sensor-settings-plan.md §4b), as a
+ * board built from a JSON config gets them. After boot, "control_cli sensors"
+ * reports stay-awake 1 and angle-tune 3 as both value and default.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <dt-bindings/remappr/sensor.h>
+
+&paw3395 {
+	remappr,setting-defaults = <
+		REMAPPR_SENSOR_STAY_AWAKE 1
+		REMAPPR_SENSOR_ANGLE_TUNE 3
+	>;
+};

@@ -81,6 +81,28 @@ ZTEST(status_led, test_heartbeat_and_solid)
 		     "blink-ms 0 is solid on");
 }
 
+ZTEST(status_led, test_battery_shown_solid_or_blinking_when_low)
+{
+	const struct remappr_status_led_timing t = {.blink_ms = 100, .flash_ms = 0};
+	struct remappr_status_led_facts f = {0};
+
+	zassert_false(remappr_status_led_level(REMAPPR_STATUS_LED_BATTERY, &t, &f, 50U),
+		      "dark until the battery is shown");
+
+	f.battery_shown = true;
+	f.battery_at_ms = 1000U;
+	f.battery_ms = 3000U;
+	zassert_true(remappr_status_led_level(REMAPPR_STATUS_LED_BATTERY, &t, &f, 1150U), "solid");
+	zassert_true(remappr_status_led_level(REMAPPR_STATUS_LED_BATTERY, &t, &f, 3999U));
+	zassert_false(remappr_status_led_level(REMAPPR_STATUS_LED_BATTERY, &t, &f, 4000U),
+		      "dark after the show time");
+
+	f.battery_low = true;
+	zassert_true(remappr_status_led_level(REMAPPR_STATUS_LED_BATTERY, &t, &f, 1200U));
+	zassert_false(remappr_status_led_level(REMAPPR_STATUS_LED_BATTERY, &t, &f, 1100U),
+		      "low: blinks");
+}
+
 ZTEST(status_led, test_unknown_function_and_null_are_off)
 {
 	struct remappr_status_led_facts f = {.link_up = true, .pairing_open = true};
