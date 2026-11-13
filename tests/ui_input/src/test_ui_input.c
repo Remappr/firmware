@@ -370,6 +370,26 @@ ZTEST(ui_input, test_slider_gate_matches_update)
 	zassert_false(remappr_ui_slider_gate(NULL, 1, 4, &out));
 }
 
+/* A slow slide closes on an end in steps under the deadband: the end still
+ * publishes once, and noise next to it does not flicker. */
+ZTEST(ui_input, test_slider_gate_ends_always_publish)
+{
+	struct remappr_ui_slider sl;
+	uint8_t out = 0xAA;
+
+	remappr_ui_slider_reset(&sl);
+	zassert_true(remappr_ui_slider_gate(&sl, 3, 4, &out));
+	zassert_true(remappr_ui_slider_gate(&sl, 0, 4, &out)); /* 3 short of the end */
+	zassert_equal(out, 0);
+	zassert_false(remappr_ui_slider_gate(&sl, 0, 4, &out)); /* already published */
+	zassert_false(remappr_ui_slider_gate(&sl, 1, 4, &out)); /* noise at the end */
+
+	zassert_true(remappr_ui_slider_gate(&sl, 253, 4, &out));
+	zassert_true(remappr_ui_slider_gate(&sl, 255, 4, &out));
+	zassert_equal(out, 255);
+	zassert_false(remappr_ui_slider_gate(&sl, 254, 4, &out));
+}
+
 ZTEST(ui_input, test_slider_capture_sweep)
 {
 	struct remappr_ui_slider_capture c;

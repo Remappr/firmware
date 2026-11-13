@@ -283,7 +283,8 @@ bool remappr_ui_slider_update(struct remappr_ui_slider *sl, uint16_t raw,
 /**
  * Publish @p val (0..255) through the deadband: the first value after a reset
  * always goes out, later ones only once they move @p deadband or more from
- * the last one published. The deadband half of remappr_ui_slider_update.
+ * the last one published, or reach an end (0 / 255) not yet published. The
+ * deadband half of remappr_ui_slider_update.
  * @return true iff *@p out_val was written.
  */
 bool remappr_ui_slider_gate(struct remappr_ui_slider *sl, uint8_t val, int deadband,
