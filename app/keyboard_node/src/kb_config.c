@@ -92,9 +92,9 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* TBL_RADIO -> remappr_radio_apply_settings */
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h> /* TBL_POWER */
-#endif
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_blob.h>
