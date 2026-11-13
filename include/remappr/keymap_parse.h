@@ -64,6 +64,12 @@ void remappr_layout_build(const struct remappr_place_tok *toks, size_t ntoks,
 			  const struct remappr_layout_grid *grid,
 			  struct remappr_key_geom *out, size_t npos);
 
+/* Give every key that has no geometry (w == 0: an off-matrix input declared
+ * without a rect) a 1.0u slot in one row a quarter unit under the placed keys'
+ * bounding box, left to right in position order, so none is drawn on top of
+ * another at 0,0. Placed keys (w != 0) are left as they are. */
+void remappr_layout_place_loose(struct remappr_key_geom *g, size_t npos);
+
 /* ---- Actions (§5.2) ------------------------------------------------------ */
 
 /* One parsed action token: behavior type (RBH_* == REMAPPR_BH_*) plus up to two

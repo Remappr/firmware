@@ -19,12 +19,28 @@
  */
 
 #include <zephyr/dt-bindings/adc/adc.h>
+#include <dt-bindings/remappr/input_layout.h>
 
 / {
-	fader {
+	fader: fader {
 		compatible = "remappr,slider";
 		io-channels = <&adc1 1>;
 		function = "rgb-brightness";
+	};
+
+	/* Drawn as a strip the bench14 matrix's height, right of it (and of the
+	 * OLED module column when that overlay is layered on): a drawing size,
+	 * not the fader's measured travel. */
+	input_layout {
+		compatible = "remappr,input-layout";
+
+		fader_strip {
+			class = <INPUT_CLASS_SLIDER>;
+			shape = <INPUT_SHAPE_PILL>;
+			rect = <650 0 50 400>;
+			label = "Fader";
+			part = <&fader>; /* its slot is this slider part's rank */
+		};
 	};
 };
 

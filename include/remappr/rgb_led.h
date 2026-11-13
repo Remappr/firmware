@@ -94,6 +94,21 @@ void remappr_rgb_led_set_layer(uint8_t layer);
 /** Master brightness 0..255 for per-key colors (255 = as authored, default). */
 void remappr_rgb_led_set_brightness(uint8_t val);
 
+/**
+ * How bright the LEDs may be, 0..100 % of what they would show (the device
+ * power level through the RGB part's "In sleep" setting; default 100). 0
+ * pushes one dark frame and parks the render loop until it is raised again,
+ * so a sleeping device has no render wakeups.
+ */
+void remappr_rgb_led_set_output_pct(uint8_t pct);
+
+/**
+ * Show a level gauge over whatever the LEDs show, for @p ms: the first
+ * @p pct % of the LEDs lit, green above 50 %, amber above 20 %, red below
+ * (the battery charge). The LEDs go back to their effect after.
+ */
+void remappr_rgb_led_show_level(uint8_t pct, uint32_t ms);
+
 /* ---- lighting zones (§5.2-G lighting targets) ----------------------------
  *
  * A board may split the bound strip into zones, one per lighting TARGET

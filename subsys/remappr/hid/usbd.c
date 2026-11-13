@@ -18,6 +18,10 @@
 #include <zephyr/usb/usbd.h>
 
 #include <zephyr/logging/log.h>
+
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 LOG_MODULE_REGISTER(remappr_usbd, CONFIG_REMAPPR_HID_LOG_LEVEL);
 
 /*
@@ -146,11 +150,14 @@ struct usbd_context *remappr_usbd_init_device(usbd_msg_cb_t msg_cb)
 	return &remappr_usbd;
 }
 
-/* Bus-suspend latch. A controller with no VBUS sensing (STM32 OTG on the
- * Nucleo) never reports a cable pull as VBUS_REMOVED — the bus just goes idle
- * and the only signal is SUSPEND, while every interface stays "configured". A
- * submit then never completes (a blocking one never returns), so each HID
- * interface's ready() consults this and reads false until RESUME / RESET. */
+/* No-host latch. A controller with no VBUS sensing (STM32 OTG on the Nucleo)
+ * never reports a cable pull as VBUS_REMOVED — the bus just goes idle and the
+ * only signal is SUSPEND, while every interface stays "configured". One that
+ * does sense VBUS (nRF52840) reports VBUS_REMOVED, but its interfaces stay
+ * "ready" too: a joystick pulled from USB kept submitting there and never fell
+ * back to the dongle. A submit then never completes (a blocking one never
+ * returns), so each HID interface's ready() consults this and reads false
+ * until RESUME / RESET. */
 static atomic_t bus_suspended;
 
 static void usbd_msg_cb(struct usbd_context *const ctx,
@@ -160,6 +167,7 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 
 	switch (msg->type) {
 	case USBD_MSG_SUSPEND:
+	case USBD_MSG_VBUS_REMOVED:
 		atomic_set(&bus_suspended, 1);
 		break;
 	case USBD_MSG_RESUME:
@@ -183,6 +191,12 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 			LOG_ERR("Failed to disable device on VBUS removed");
 		}
 	}
+#if defined(CONFIG_REMAPPR_POWER)
+	/* VBUS = external power: a device on USB power never sleeps. */
+	if (msg->type == USBD_MSG_VBUS_READY || msg->type == USBD_MSG_VBUS_REMOVED) {
+		remappr_power_svc_set_external(msg->type == USBD_MSG_VBUS_READY);
+	}
+#endif
 }
 
 int remappr_usbd_start(void)

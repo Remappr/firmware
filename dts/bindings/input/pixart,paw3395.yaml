@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  PixArt PAW3395 optical motion sensor on SPI (Remappr driver,
+  drivers/input/remappr_paw3395.c). Reports relative motion as two input
+  events, the X axis then the Y axis with sync set. Everything below sets the
+  sensor at power-up; <remappr/paw3395.h> changes it at run time.
+
+  The driver holds chip select across a register access itself (the sensor
+  needs a 2 us gap between the address and the data inside one select), so
+  the bus's cs-gpios entry for this device is required.
+
+  The generic remappr,setting-defaults (remappr,part-settings.yaml) sets the
+  product's defaults over the properties below, by registry id; a board built
+  from a JSON config uses that.
+
+  Board notes from the datasheet (PAW3395DM-T6QU v0.8): VDD 1.8-2.1 V (1.9 V
+  typical, 2.1 V absolute maximum) and VDDIO 1.8-3.3 V, at least VDD;
+  SCLK at most 10 MHz, SPI mode 3; MISO wants a pull-up for the 4 uA
+  shutdown current; the LED anode (LED_P) is fed from VLED through R_LED.
+
+  Example:
+
+    &arduino_spi {
+        paw3395@0 {
+            compatible = "pixart,paw3395";
+            reg = <0>;
+            spi-max-frequency = <8000000>;
+            motion-gpios = <&gpio1 10 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+            reset-gpios = <&gpio1 11 GPIO_ACTIVE_LOW>;
+            zephyr,axis-x = <INPUT_REL_X>;
+            zephyr,axis-y = <INPUT_REL_Y>;
+        };
+    };
+
+compatible: "pixart,paw3395"
+
+include: [spi-device.yaml, "remappr,part-settings.yaml"]
+
+properties:
+  motion-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The sensor's MOTION output, held while motion is pending; used as a
+      level interrupt. Its polarity sets the sensor's: GPIO_ACTIVE_LOW is the
+      datasheet default, GPIO_ACTIVE_HIGH sets MOTION_CTRL MOT_Set.
+
+  reset-gpios:
+    type: phandle-array
+    description: |
+      NRESET, active low. Without it the driver resets through the
+      Power_Up_Reset register.
+
+  zephyr,axis-x:
+    type: int
+    required: true
+    description: Input code for X motion, usually INPUT_REL_X.
+
+  zephyr,axis-y:
+    type: int
+    required: true
+    description: Input code for Y motion, usually INPUT_REL_Y.
+
+  res-cpi:
+    type: int
+    default: 1600
+    description: |
+      Resolution at boot, 50 to 26000 in steps of 50. The app may change it
+      at run time. Ripple control turns on from 9000.
+
+  res-cpi-y:
+    type: int
+    default: 0
+    description: |
+      Y resolution, when it differs from X (RES_MOD separate axes); 0 uses
+      res-cpi for both.
+
+  performance-mode:
+    type: string
+    default: "high-performance"
+    enum:
+      - "high-performance"
+      - "low-power"
+      - "office"
+      - "corded-gaming"
+    description: |
+      Datasheet operating mode (§7.3). High performance is what the power-up
+      setting leaves; corded gaming turns rest modes off.
+
+  lift-height-2mm:
+    type: boolean
+    description: Universal lift cut-off at 2 mm instead of the default 1 mm.
+
+  lift-calibration:
+    type: uint8-array
+    description: |
+      A manual lift cut-off calibration's result, [VarA VarB VarC] (§7.5.1,
+      as remappr_paw3395_lift_cal_stop returns it), applied at boot (§7.5.2).
+      Wins over lift-height-2mm.
+
+  angle-snap:
+    type: boolean
+    description: Turn the sensor's angle snapping on.
+
+  angle-tune:
+    type: int
+    default: 0
+    description: |
+      Angle tune in degrees, -30 to 30 (write negatives as <(-10)>); 0 is
+      off.
+
+  swap-xy:
+    type: boolean
+    description: |
+      Mounting: swap X and Y, relative to the orientation the power-up
+      setting leaves (X right, Y toward the user).
+
+  invert-x:
+    type: boolean
+    description: "Mounting: flip X, relative to that orientation."
+
+  invert-y:
+    type: boolean
+    description: "Mounting: flip Y, relative to that orientation."
+
+  force-awake:
+    type: boolean
+    description: |
+      Keep the sensor in run mode: rest modes off (Performance AWAKE). For a
+      wired mouse that should never take a rest-mode response delay.
+
+  run-downshift-ms:
+    type: int
+    default: 0
+    description: Run to Rest1 after this long without motion; 0 keeps ~1 s.
+
+  rest1-period-ms:
+    type: int
+    default: 0
+    description: Rest1 frame period, 1 to 255 ms; 0 keeps the mode's.
+
+  rest1-downshift-ms:
+    type: int
+    default: 0
+    description: Rest1 to Rest2 after this long; 0 keeps ~10 s.
+
+  rest2-period-ms:
+    type: int
+    default: 0
+    description: Rest2 frame period, 4 to 1020 ms in 4s; 0 keeps 100 ms.
+
+  rest2-downshift-ms:
+    type: int
+    default: 0
+    description: Rest2 to Rest3 after this long; 0 keeps ~10 min.
+
+  rest3-period-ms:
+    type: int
+    default: 0
+    description: Rest3 frame period, 8 to 2040 ms in 8s; 0 keeps 504 ms.

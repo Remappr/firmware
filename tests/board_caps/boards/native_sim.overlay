@@ -2,11 +2,30 @@
 // Declares a remappr,capabilities node so the DT-backed caps glue can be
 // exercised on native_sim.
 
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
 / {
 	remappr_caps: remappr-capabilities {
 		compatible = "remappr,capabilities";
 		has-usb-hid;
 		has-matrix;
 		has-rgb;
+		has-hid-gamepad;
+	};
+
+	/* Hardware with a node of its own is inferred, not declared. */
+	pointer_sensor: pointer-sensor {
+		compatible = "remappr,mouse";
+		native-cpi = <800>;
+	};
+
+	buttons {
+		compatible = "gpio-keys";
+
+		button_0: button_0 {
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_BTN_LEFT>;
+		};
 	};
 };

@@ -73,6 +73,24 @@ ZTEST(resource_budget, test_encoders_reported_and_budgeted)
 	zassert_mem_equal(remappr_budget_overflow(&b), "encoders", 9);
 }
 
+/* Slider bindings (TBL_SLIDER) are budgeted like encoder bindings. */
+ZTEST(resource_budget, test_sliders_reported_and_budgeted)
+{
+	struct remappr_keymap km = make_keymap(2, 10, 3);
+	struct remappr_config_pools pools = make_pools();
+	struct remappr_resource_budget b;
+
+	km.num_sliders = 2;
+	pools.sliders_cap = 2;
+	zassert_equal(remappr_budget_check(&km, &pools, &b), REMAPPR_CONFIG_OK);
+	zassert_equal(b.sliders.used, 2U);
+	zassert_equal(b.sliders.capacity, 2U);
+
+	km.num_sliders = 3;
+	zassert_equal(remappr_budget_check(&km, &pools, &b), REMAPPR_CONFIG_ERR_BUDGET);
+	zassert_mem_equal(remappr_budget_overflow(&b), "sliders", 8);
+}
+
 ZTEST(resource_budget, test_combos_over_budget)
 {
 	struct remappr_keymap km = make_keymap(2, 10, 20); /* 20 > combos_cap 8 */

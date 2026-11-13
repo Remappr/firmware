@@ -4,7 +4,7 @@
  * A board's *role* is its place in the system (a single keyboard/mouse node, a
  * receiving dongle, a radio coprocessor, a wired bridge, a bench devkit). A
  * board's *personality* is the input/USB identity it presents (a keyboard, a
- * mouse, …). Both are resolved at runtime from the board's capabilities and the
+ * mouse, a joystick, …). Both are resolved at runtime from the board's capabilities and the
  * active config, replacing the old compile-time-implicit personality.
  *
  * This header is the PURE enum vocabulary only — zero dependencies, so it can be
@@ -38,6 +38,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/radio_proto.h> /* enum remappr_radio_device_type (wire) */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -58,7 +60,7 @@ enum remappr_role {
 /**
  * Personality — the input/USB identity a node presents. The low values are the
  * shipped personalities; the gap up to 15 is RESERVED for future input classes
- * (JOYSTICK_NODE, AUDIO_*, …) called out in the §29 roadmap, so a future config
+ * (AUDIO_*, …) called out in the §29 roadmap, so a future config
  * can declare one without renumbering. UNKNOWN (0) is the safe default the role
  * manager falls back to when a declared personality cannot be honored.
  */
@@ -71,8 +73,52 @@ enum remappr_personality {
 	 * dongle (and the reverse). Not a node personality: the role manager never
 	 * realizes it, so remappr_personality_is_known() leaves it out. */
 	REMAPPR_PERSONALITY_DONGLE        = 4,
-	/* 5..15 reserved: JOYSTICK_NODE, AUDIO_IN, AUDIO_OUT, … (§29). */
+	/* Gamepad / flight stick: analog axes, buttons and a hat → one HID
+	 * gamepad or joystick report (docs/input-layout-joystick-plan.md §4). */
+	REMAPPR_PERSONALITY_JOYSTICK_NODE = 5,
+	/* 6..15 reserved: AUDIO_IN, AUDIO_OUT, … (§29). */
 };
+
+/* ---- pure bridges to the FROZEN radio device types (map, never replace) -- */
+
+/**
+ * Map a frozen enum remappr_radio_device_type value (radio_proto.h) to the
+ * personality it represents. Unknown/NONE/CONFIG_TOOL →
+ * REMAPPR_PERSONALITY_UNKNOWN. The dongle's LIST_NODES / GET_NODE_INFO write
+ * this, never the raw device type: JOYSTICK (4) is not DONGLE (4).
+ */
+static inline enum remappr_personality
+remappr_personality_from_device_type(uint8_t device_type)
+{
+	switch (device_type) {
+	case REMAPPR_RADIO_DEV_KEYBOARD:
+		return REMAPPR_PERSONALITY_KEYBOARD_NODE;
+	case REMAPPR_RADIO_DEV_MOUSE:
+		return REMAPPR_PERSONALITY_MOUSE_NODE;
+	case REMAPPR_RADIO_DEV_JOYSTICK:
+		return REMAPPR_PERSONALITY_JOYSTICK_NODE;
+	default: /* NONE, CONFIG_TOOL, or anything unknown */
+		return REMAPPR_PERSONALITY_UNKNOWN;
+	}
+}
+
+/**
+ * Map a personality to its frozen enum remappr_radio_device_type value
+ * (radio_proto.h). Unknown → REMAPPR_RADIO_DEV_NONE (0).
+ */
+static inline uint8_t remappr_personality_to_device_type(enum remappr_personality p)
+{
+	switch (p) {
+	case REMAPPR_PERSONALITY_KEYBOARD_NODE:
+		return REMAPPR_RADIO_DEV_KEYBOARD;
+	case REMAPPR_PERSONALITY_MOUSE_NODE:
+		return REMAPPR_RADIO_DEV_MOUSE;
+	case REMAPPR_PERSONALITY_JOYSTICK_NODE:
+		return REMAPPR_RADIO_DEV_JOYSTICK;
+	default:
+		return REMAPPR_RADIO_DEV_NONE;
+	}
+}
 
 /**
  * RECOVERY (§G, Phase G) is the boot-resilience personality the safe-mode path
@@ -85,14 +131,15 @@ enum remappr_personality {
  */
 
 /** Highest personality value defined so far (for bounds-aware diagnostics). */
-#define REMAPPR_PERSONALITY_MAX_KNOWN REMAPPR_PERSONALITY_RECOVERY
+#define REMAPPR_PERSONALITY_MAX_KNOWN REMAPPR_PERSONALITY_JOYSTICK_NODE
 
 /** True iff @p p names a personality this firmware knows how to realize. */
 static inline bool remappr_personality_is_known(enum remappr_personality p)
 {
 	return p == REMAPPR_PERSONALITY_KEYBOARD_NODE ||
 	       p == REMAPPR_PERSONALITY_MOUSE_NODE ||
-	       p == REMAPPR_PERSONALITY_RECOVERY;
+	       p == REMAPPR_PERSONALITY_RECOVERY ||
+	       p == REMAPPR_PERSONALITY_JOYSTICK_NODE;
 }
 
 #ifdef __cplusplus

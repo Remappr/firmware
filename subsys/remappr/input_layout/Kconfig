@@ -1,0 +1,13 @@
+# Remappr input layout from the devicetree (docs/input-layout-joystick-plan.md §2).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_INPUT_LAYOUT_DT
+	bool "Input layout from the remappr,input-layout devicetree node"
+	depends on REMAPPR
+	select REMAPPR_INPUT_LAYOUT
+	help
+	  Build the board's remappr,input-layout node (one child per input:
+	  class, shape, rect, rotation, binding position) into a const table
+	  that remappr_input_layout_dt() hands to the GET_INPUT_LAYOUT table
+	  source. Keyboards merge it after their keymap positions; a mouse or a
+	  joystick is drawn from it alone.

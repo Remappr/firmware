@@ -6,6 +6,7 @@ config REMAPPR_ROLE_MGR_SVC
 	depends on REMAPPR
 	select REMAPPR_ROLE_MGR
 	select REMAPPR_MODULE_MGR
+	select REMAPPR_CAPABILITIES_DT
 	help
 	  Zephyr glue over the pure lib/role_mgr: resolves a declared personality
 	  against the board's capabilities, then drives the link-time module

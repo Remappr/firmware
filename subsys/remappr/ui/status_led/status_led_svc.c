@@ -19,8 +19,12 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
 
 #include <remappr/status_led.h>
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+#include <remappr/battery_svc.h>
+#endif
 
 LOG_MODULE_REGISTER(remappr_status_led, CONFIG_REMAPPR_STATUS_LED_SVC_LOG_LEVEL);
 
@@ -50,6 +54,12 @@ static atomic_t fact_bonded_seen;
 static atomic_t fact_bonded_at_ms;
 static atomic_t fact_activity_seen;
 static atomic_t fact_activity_at_ms;
+static atomic_t fact_battery_shown;
+static atomic_t fact_battery_at_ms;
+static atomic_t fact_battery_ms;
+static atomic_t fact_battery_low;
+/* LEDs held dark (remappr_status_led_hold_dark), bit i = leds[i]. */
+static atomic_t hold_dark;
 
 static void status_led_tick(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(status_led_work, status_led_tick);
@@ -76,6 +86,26 @@ void remappr_status_led_activity(void)
 	atomic_set(&fact_activity_seen, 1);
 }
 
+void remappr_status_led_battery(bool low, uint32_t ms)
+{
+	atomic_set(&fact_battery_low, low ? 1 : 0);
+	atomic_set(&fact_battery_ms, (atomic_val_t)ms);
+	atomic_set(&fact_battery_at_ms, (atomic_val_t)k_uptime_get_32());
+	atomic_set(&fact_battery_shown, 1);
+}
+
+uint8_t remappr_status_led_count(void)
+{
+	return (uint8_t)ARRAY_SIZE(leds);
+}
+
+void remappr_status_led_hold_dark(uint32_t mask)
+{
+	if ((uint32_t)atomic_set(&hold_dark, (atomic_val_t)mask) != mask) {
+		(void)k_work_reschedule(&status_led_work, K_NO_WAIT);
+	}
+}
+
 static void status_led_tick(struct k_work *work)
 {
 	const struct remappr_status_led_facts facts = {
@@ -85,19 +115,31 @@ static void status_led_tick(struct k_work *work)
 		.bonded_at_ms = (uint32_t)atomic_get(&fact_bonded_at_ms),
 		.activity_seen = atomic_get(&fact_activity_seen) != 0,
 		.activity_at_ms = (uint32_t)atomic_get(&fact_activity_at_ms),
+		.battery_shown = atomic_get(&fact_battery_shown) != 0,
+		.battery_at_ms = (uint32_t)atomic_get(&fact_battery_at_ms),
+		.battery_ms = (uint32_t)atomic_get(&fact_battery_ms),
+		.battery_low = atomic_get(&fact_battery_low) != 0,
 	};
+	const uint32_t held = (uint32_t)atomic_get(&hold_dark);
 	uint32_t now_ms = k_uptime_get_32();
+	bool any_free = false;
 
 	for (size_t i = 0; i < ARRAY_SIZE(leds); i++) {
 		struct status_led *led = &leds[i];
-		bool lit = remappr_status_led_level(led->fn, &led->timing, &facts, now_ms);
+		const bool dark = (held & BIT(i)) != 0U;
+		bool lit = !dark && remappr_status_led_level(led->fn, &led->timing, &facts, now_ms);
 
+		any_free = any_free || (led->ready && !dark);
 		if (!led->ready || lit == led->lit) {
 			continue;
 		}
 		if (gpio_pin_set_dt(&led->gpio, lit ? 1 : 0) == 0) {
 			led->lit = lit;
 		}
+	}
+	/* Every LED held dark: nothing to animate, stop until one is released. */
+	if (!any_free) {
+		return;
 	}
 	(void)k_work_schedule(k_work_delayable_from_work(work),
 			      K_MSEC(CONFIG_REMAPPR_STATUS_LED_TICK_MS));
@@ -125,3 +167,15 @@ static int status_led_init(void)
 }
 
 SYS_INIT(status_led_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+/* The BATTERY function shows the charge when the battery service asks. */
+static void status_led_battery_show(const struct remappr_battery_reading *r, bool low,
+				    uint32_t ms)
+{
+	ARG_UNUSED(r);
+	remappr_status_led_battery(low, ms);
+}
+
+REMAPPR_BATTERY_LISTENER_DEFINE(status_led_battery, .show = status_led_battery_show);
+#endif

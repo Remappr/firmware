@@ -2,7 +2,8 @@
  * Remappr dongle hub (architecture plan §15/§16/§17, M7). Pure C orchestration
  * core for the 2.4 GHz receiver: per-pipe bonds and sessions, the RX pipeline
  * (parse -> open -> route), pairing-window handling, the sync beacon (hop map
- * + ACK bitmap + epoch), the HID failsafe and channel hop-on-failure.
+ * + ACK bitmap + epoch), the HID failsafe and the channel map (PER verdicts,
+ * user-triggered changes rolled out a slot at a time).
  *
  * Like the join/election/profile-slot cores, this layer never touches a
  * radio or USB: the glue (app/dongle) feeds it received ESB payloads, the
@@ -61,6 +62,9 @@ enum remappr_hub_action {
 	/** Drop the link with out.drop_pipe: too many MIC failures (§17).
 	 *  The hub already tore the session down; the glue should log it. */
 	REMAPPR_HUB_ACT_LINK_DROP    = 1u << 7,
+	/** Send out.gamepad (the joystick's 17-byte report, verbatim) on the
+	 *  gamepad HID interface (input-layout plan §7). */
+	REMAPPR_HUB_ACT_GAMEPAD      = 1u << 8,
 };
 
 /** A stored bond: everything needed to re-establish a device's session. */
@@ -82,6 +86,7 @@ struct remappr_hub_out {
 	struct remappr_radio_mouse mouse;
 	uint16_t consumer;
 	uint8_t  system;
+	uint8_t  gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 	uint8_t  tx_pipe;
 	/* Sized for the largest report (a sealed CTRL frame is HDR + CTRL_MAX +
 	 * MIC_CTRL = REMAPPR_RADIO_PKT_MAX); PAIR frames are smaller and unaffected. */
@@ -150,6 +155,7 @@ struct remappr_hub_pipe {
 	uint8_t  hop_count;   /**< relay depth, 0 = directly behind the dongle */
 	int8_t   rssi;        /**< last-seen RSSI in dBm, 0 = unknown */
 	uint8_t  battery_soc; /**< 0..100, or 0xFF = unknown */
+	uint8_t  battery_flags; /**< REMAPPR_BATTERY_FLAG_* from the last report */
 };
 
 /* ---- RUCP relay (§6) ------------------------------------------------------- */
@@ -203,11 +209,12 @@ struct remappr_hub {
 	uint8_t  consumer_pipe; /**< pipe holding a nonzero consumer usage (0 = none) */
 	uint8_t  system_pipe;   /**< pipe holding a nonzero system usage (0 = none) */
 	uint8_t  mouse_pipe;    /**< pipe holding mouse buttons down (0 = none) */
+	uint8_t  gamepad_pipe;  /**< pipe holding the gamepad off neutral (0 = none) */
 	/** HID releases owed by an unbond (REMAPPR_HUB_ACT_KBD_REPORT / _MOUSE_REPORT
-	 *  / _CONSUMER / _SYSTEM bits): remappr_hub_unbond has no out-param and
-	 *  clears the pipe's failsafe, so the next remappr_hub_tick emits them
-	 *  instead. */
-	uint8_t  release_pending;
+	 *  / _CONSUMER / _SYSTEM / _GAMEPAD bits): remappr_hub_unbond has no
+	 *  out-param and clears the pipe's failsafe, so the next remappr_hub_tick
+	 *  emits them instead. */
+	uint16_t release_pending;
 };
 
 /* ==========================================================================
@@ -280,10 +287,25 @@ int remappr_hub_beacon(struct remappr_hub *hub, uint32_t epoch_us,
 uint8_t remappr_hub_channel(const struct remappr_hub *hub,
 			    uint32_t period_index);
 
-/** Record an RX/CRC result on @p channel (feeds §16 hop-on-failure).
- *  @return true if the hop map changed — the NEXT beacon carries it. */
+/** Record an RX/CRC result on @p channel (feeds the §16 PER verdicts; the map
+ *  itself changes only through CHANGE_CHANNELS).
+ *  @return true when this result closed a window over the failure threshold. */
 bool remappr_hub_channel_result(struct remappr_hub *hub, uint8_t channel,
 				bool ok);
+
+/** Stored hop map: {u8 version(=1), u8 map_gen, u8 map_count, u8 pool_count,
+ *  map_count x u8 map, pool_count x u8 pool}. */
+#define REMAPPR_HUB_CHANMAP_BLOB_MAX \
+	(4U + REMAPPR_RADIO_HOP_MAX + REMAPPR_RADIO_CHANNEL_MAX + 1U)
+
+/** Encode the hub's hop map + pool for storage (every node remembers the map,
+ *  so a dongle reboot must keep it). @return bytes written or a negative err. */
+int remappr_hub_chanmap_save(const struct remappr_hub *hub, uint8_t *out, size_t cap);
+
+/** Restore a stored hop map (remappr_chanmap_restore rules: same channels as
+ *  the seed gave, same map count). @return REMAPPR_RP_OK or a negative err;
+ *  on error the seed map stays. */
+int remappr_hub_chanmap_load(struct remappr_hub *hub, const uint8_t *in, size_t len);
 
 /* ==========================================================================
  * Pairing window (§17 — button-press TOFU; RSSI gate is glue policy)
@@ -341,7 +363,8 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 /** DONGLE-namespace node record (§5.9): u16 short_id | u8 personality | u8 pipe
  *  | u8 flags | u8 hop_count | i8 rssi | 6B device_id_tail | u8 battery_soc
  *  (0..100, 0xFF = unknown) | u8 node_role (§5 election-role low byte, 0 =
- *  unknown). flags bit0 online, bit1 bonded, bit2 secured, bit3 master. */
+ *  unknown). flags bit0 online, bit1 bonded, bit2 secured, bit3 master, bit4
+ *  charging. */
 #define REMAPPR_DONGLE_NS_NODE_REC   15U
 
 /** §5.9 node-record flag bits (record byte 4). */
@@ -349,6 +372,7 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe);
 #define REMAPPR_DONGLE_NODE_F_BONDED  0x02U
 #define REMAPPR_DONGLE_NODE_F_SECURED 0x04U
 #define REMAPPR_DONGLE_NODE_F_MASTER  0x08U /**< holds a MAIN election bit (master) */
+#define REMAPPR_DONGLE_NODE_F_CHARGING 0x10U /**< its last battery report said charging */
 
 /** The MAIN bits of a node_role byte: STANDALONE_MAIN (0x01) | CLUSTER_MAIN
  *  (0x02) from enum remappr_node_role (node_election.h). Kept as a literal so
@@ -373,11 +397,12 @@ int remappr_hub_short_id_to_pipe(const struct remappr_hub *hub,
 				 uint16_t short_id);
 
 /** Record @p pipe's last-reported battery state-of-charge (0..100, or 0xFF =
- *  unknown) for the §5.9 node directory. Called by the radio glue when a node's
- *  battery telemetry arrives. @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a
+ *  unknown) and its REMAPPR_BATTERY_FLAG_* @p flags (0 from a one-byte report)
+ *  for the §5.9 node directory. Called by the radio glue when a node's battery
+ *  telemetry arrives. @return REMAPPR_RP_OK, or REMAPPR_RP_EINVAL for a
  *  bad/unbonded pipe. */
 int remappr_hub_node_set_battery(struct remappr_hub *hub, uint8_t pipe,
-				 uint8_t soc_percent);
+				 uint8_t soc_percent, uint8_t flags);
 
 /** Record @p pipe's link telemetry (relay @p hop_count, @p rssi in dBm) for the
  *  §5.9 node directory. Called by the radio glue per received packet.
@@ -523,23 +548,47 @@ int remappr_dongle_ns_get_coordinator(const struct remappr_hub *hub, uint8_t *re
 				 size_t resp_cap);
 
 /** §5.9 GET_LINK_STATS (verb 0x08) reply header: {u8 version(=1), u8 map_count,
- *  u8 map_gen, u8 pool_count, u16 window LE, u8 fail_pct, u8 rsvd(=0)}. */
+ *  u8 map_gen, u8 pool_count, u16 window LE, u8 fail_pct, u8 flags}. flags bit0
+ *  = a CHANGE_CHANNELS plan is still rolling out (was rsvd 0). */
 #define REMAPPR_DONGLE_NS_LINK_STATS_HDR 8U
-/** … followed by map_count per-channel records: {u8 channel, u8 rsvd(=0),
- *  u16 ok LE, u16 fail LE} — the live §16 PER window (resets each verdict). */
+/** … followed by map_count per-channel records: {u8 channel, u8 last_fail_pct,
+ *  u16 ok LE, u16 fail LE} — the live §16 PER window (resets each verdict) and
+ *  the failure %% of the last full window (0xFF = none yet; was rsvd 0). */
 #define REMAPPR_DONGLE_NS_CHAN_REC       6U
+#define REMAPPR_DONGLE_NS_LINK_F_PLAN    0x01U
 
 /**
  * Encode a DONGLE-namespace GET_LINK_STATS reply (§5.9 verb 0x08) into @p resp:
  * the §16 hop map with its live per-channel PER window — header (layout above)
  * then one REMAPPR_DONGLE_NS_CHAN_REC record per active map slot. map_gen is
- * the beacon-mirrored change counter (bumps every adaptive swap, wraps at 256),
- * so a host polling it observes channel-map churn; ok/fail are the CURRENT
- * window counters (reset after each verdict, so they read < window).
+ * the beacon-mirrored change counter (bumps once per changed slot, wraps at
+ * 256); ok/fail are the CURRENT window counters (reset after each verdict, so
+ * they read < window).
  * @return bytes written, or REMAPPR_RP_EINVAL if @p resp_cap is too small.
  */
 int remappr_dongle_ns_link_stats(const struct remappr_hub *hub, uint8_t *resp,
 				 size_t resp_cap);
+
+/** §5.9 CHANGE_CHANNELS (verb 0x0B) arg: {u8 mode} — mode 0 = replace the
+ *  channels whose last window failed (the dongle picks from its pool); mode 1 =
+ *  {u8 mode, u8 n, n x u8 channel}: an explicit map (n = map_count, every channel
+ *  a map or pool channel, no repeats). */
+#define REMAPPR_DONGLE_CHCH_MODE_BAD  0U
+#define REMAPPR_DONGLE_CHCH_MODE_LIST 1U
+/** CHANGE_CHANNELS reply header: {u8 version(=1), u8 planned slots,
+ *  u8 map_gen once applied, u8 map_count}, then map_count x u8: the map being
+ *  rolled out. planned 0 = nothing to change (no plan started). */
+#define REMAPPR_DONGLE_NS_CHCH_HDR    4U
+
+/**
+ * Serve a DONGLE-namespace CHANGE_CHANNELS (§5.9 verb 0x0B): plan the change on
+ * the hub's chanmap (not applied yet: the glue steps it one slot at a time) and
+ * encode the reply. The caller answers ERR_STATE itself while a plan is active.
+ * @return bytes written, or REMAPPR_RP_EINVAL for a malformed / refused arg or
+ *         a too-small @p resp_cap.
+ */
+int remappr_dongle_ns_change_channels(struct remappr_hub *hub, const uint8_t *arg,
+				      size_t arg_len, uint8_t *resp, size_t resp_cap);
 
 /** §5.9 GET_PIPE_TABLE (verb 0x09) reply header: {u8 version(=1), u8 count(=7),
  *  u8 pair_window(0/1), u8 pair_pipe (pipe reserved by an in-flight pairing,
@@ -589,6 +638,7 @@ struct remappr_dongle_self {
 	uint32_t config_version;   /* its header config_version                */
 	uint16_t max_config_bytes; /* largest config accepted; 0 = no store    */
 	bool     can_enter_bootloader; /* serves DONGLE.ENTER_BOOTLOADER (0x0A) */
+	uint32_t hw_caps;          /* enum remappr_capability bits it reports */
 };
 
 /** Encode the §7.2 GET_DEVICE_INFO 16-byte record: proto_min | proto_max(>=2) |

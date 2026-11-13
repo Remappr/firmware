@@ -68,6 +68,10 @@ struct air {
 	 * to the dongle's beacons. Modeled at period granularity: if the device
 	 * transmitted during a period it is deaf to the NEXT period's beacon. */
 	bool tx_deaf_model;    /* enable the deafness model (default off) */
+	/* Channel model: an uplink on another channel than the dwell's is not
+	 * heard (no ACK) instead of failing the test (default off: asserted). */
+	bool chan_model;
+	uint32_t wrong_channel_tx; /* uplinks the channel model dropped */
 	bool tx_recent;        /* device transmitted in the period just elapsed */
 	bool ack_uplink;       /* a delivered bonded uplink HW-ACKs (liveness feed) */
 	/* Mouse-frame loss (§15 delivery): eat the next N mouse uplinks, or deliver
@@ -76,6 +80,9 @@ struct air {
 	 * -EIO. */
 	uint8_t drop_mouse;
 	bool lose_mouse_ack;
+	/* The same two knobs for gamepad uplinks (input-layout plan §7). */
+	uint8_t drop_gamepad;
+	bool lose_gamepad_ack;
 
 	uint8_t dev_listen;    /* channel the device receiver is tuned to */
 	bool dev_listening;
@@ -96,6 +103,8 @@ struct air {
 	uint32_t consumer_reports;
 	uint8_t  last_system;
 	uint32_t system_reports;
+	uint8_t  last_gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+	uint32_t gamepad_reports;
 
 	/* Captured bonds. */
 	struct remappr_hub_bond hub_bond;
@@ -103,6 +112,9 @@ struct air {
 	struct remappr_link_bond dev_bond;
 	bool dev_bond_seen;
 	bool dev_bond_cleared;  /* device emitted ACT_BOND_CLEAR (§17 re-arm) */
+	/* Remembered channels the device asked to persist (ACT_CHMEM_STORE). */
+	struct remappr_link_chanmem chmem;
+	uint32_t chmem_stores;
 
 	uint32_t uplink_frames; /* every device TX that reached the hub */
 
@@ -140,6 +152,10 @@ static void capture_hub(struct air *a, int acts,
 		a->last_system = out->system;
 		a->system_reports++;
 	}
+	if (acts & REMAPPR_HUB_ACT_GAMEPAD) {
+		memcpy(a->last_gamepad, out->gamepad, sizeof(a->last_gamepad));
+		a->gamepad_reports++;
+	}
 	if (acts & REMAPPR_HUB_ACT_CTRL_RX) {
 		if (a->ctrl_reports < CTRL_LOG_DEPTH) {
 			memcpy(a->ctrl_log[a->ctrl_reports], out->ctrl,
@@ -176,6 +192,10 @@ static void capture_link(struct air *a, int acts,
 	}
 	if (acts & REMAPPR_LINK_ACT_BOND_CLEAR) {
 		a->dev_bond_cleared = true;
+	}
+	if (acts & REMAPPR_LINK_ACT_CHMEM_STORE) {
+		a->chmem = *remappr_link_chanmem(&a->link);
+		a->chmem_stores++;
 	}
 }
 
@@ -263,6 +283,13 @@ static void air_run(struct air *a, uint32_t periods)
 
 			capture_link(a, lacts, &lout);
 
+			if ((lacts & REMAPPR_LINK_ACT_TX) && a->chan_model &&
+			    lout.tx_channel != ch) {
+				a->wrong_channel_tx++;
+				a->tx_recent = true;
+				remappr_link_note_tx_fail(&a->link, lout.tx_channel);
+				lacts &= ~REMAPPR_LINK_ACT_TX;
+			}
 			if (lacts & REMAPPR_LINK_ACT_TX) {
 				zassert_equal(lout.tx_channel, ch,
 					      "TX on channel %u, period uses %u",
@@ -270,13 +297,20 @@ static void air_run(struct air *a, uint32_t periods)
 				/* The radio flipped to PTX -> deaf to the next beacon. */
 				a->tx_recent = true;
 				bool mouse = lout.tx[0] == REMAPPR_RADIO_REPORT_MOUSE;
+				bool pad = lout.tx[0] == REMAPPR_RADIO_REPORT_GAMEPAD;
+				uint8_t *drop = mouse ? &a->drop_mouse
+					      : pad  ? &a->drop_gamepad
+						     : NULL;
+				bool *lose = mouse ? &a->lose_mouse_ack
+					   : pad  ? &a->lose_gamepad_ack
+						  : NULL;
 
-				if (mouse && a->drop_mouse > 0U) {
-					a->drop_mouse--;
+				if (drop != NULL && *drop > 0U) {
+					(*drop)--;
 					remappr_link_note_tx_fail(&a->link,
 								  lout.tx_channel);
-				} else if (mouse && a->lose_mouse_ack) {
-					a->lose_mouse_ack = false;
+				} else if (lose != NULL && *lose) {
+					*lose = false;
 					a->uplink_frames++;
 					deliver_to_hub(a, lout.tx_pipe, lout.tx,
 						       lout.tx_len);
@@ -483,6 +517,8 @@ ZTEST(radio_link, test_unpair_returns_to_armed_unpaired)
 		      "unpair must return to UNPAIRED");
 	zassert_false(a.link.bonded, "bond must be cleared");
 	zassert_true(a.link.want_pair, "must be re-armed for a fresh pair");
+	zassert_equal(remappr_link_chanmem(&a.link)->map_count, 0,
+		      "remembered channels go with the bond");
 	zassert_equal(remappr_link_self_short_id(&a.link), 0,
 		      "short-id must be cleared");
 	zassert_equal(a.link.bond.link.pipe, 0, "stale bond pipe must be zeroed");
@@ -540,7 +576,7 @@ ZTEST(radio_link, test_repair_to_new_dongle)
  * beacon, tries to resume, and after a bounded run of UNANSWERED resumes forgets
  * its bond and re-arms pairing on its own — no reboot/chip-erase. The glue is
  * told to drop the persisted bond (ACT_BOND_CLEAR). */
-ZTEST(radio_link, test_resume_failure_rearms_pairing)
+ZTEST(radio_link, test_resume_failure_keeps_bond)
 {
 	struct air a;
 
@@ -550,29 +586,28 @@ ZTEST(radio_link, test_resume_failure_rearms_pairing)
 
 	air_teardown(&a);
 
-	/* ...but now the dongle has NO bond for it (cleared / replacement). The
-	 * node boots bonded and its resumes will go unanswered. */
+	/* ...but now the dongle has NO bond for it (forgot it while the node was
+	 * away). The node keeps its bond — only a hand pairing changes it — and
+	 * backs its resumes off instead of re-arming pairing on its own. */
 	air_init(&a, 0, &dev_bond, NULL, 0, REMAPPR_RADIO_DEV_KEYBOARD);
-	a.link.cfg.resume_rearm_limit = 4U; /* shrink for a fast, deterministic test */
+	a.link.cfg.resume_backoff_after = 4U; /* shrink for a fast, deterministic test */
 	a.hub_may_drop = true; /* the hub has no bond for our pipe -> it drops resumes */
-
-	bool rearmed = false;
 
 	for (uint32_t i = 0; i < 2U * SCAN_PERIODS; i++) {
 		air_run(&a, 1);
-		if (remappr_link_state_get(&a.link) == REMAPPR_LINK_UNPAIRED) {
-			rearmed = true;
-			break;
-		}
+		zassert_not_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_UNPAIRED,
+				  "re-armed pairing on its own at period %u", i);
 	}
+	zassert_false(a.dev_bond_cleared, "the persisted bond must stay");
+	zassert_true(a.link.bonded);
+	zassert_true(a.link.resume_fail >= 4U, "resumes were tried and went unanswered");
 
-	zassert_true(rearmed, "node never re-armed after sustained resume failure");
-	zassert_true(a.dev_bond_cleared,
-		     "glue must be told to drop the persisted bond");
-	zassert_true(a.link.want_pair, "re-armed for a fresh pair");
-	zassert_false(a.link.bonded, "stale bond cleared");
-	zassert_equal(remappr_link_self_short_id(&a.link), 0,
-		      "cached short-id cleared on re-arm");
+	/* Backed off: over 1 s of air (125 periods) at most a couple of resumes. */
+	uint32_t before = a.link.resume_fail;
+
+	air_run(&a, 125U);
+	zassert_true(a.link.resume_fail - before <= 2U, "resumes slowed (%u in 1 s)",
+		     a.link.resume_fail - before);
 	air_teardown(&a);
 }
 
@@ -928,17 +963,19 @@ ZTEST(radio_link, test_hop_follow)
 
 	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
 
-	/* Sustained failure on one map channel -> the hub swaps it out and
-	 * map_gen bumps; the device must keep hearing beacons (it follows
-	 * the map from the beacon) and typing must keep landing. */
+	/* A failing map channel, then a planned change (CHANGE_CHANNELS) swaps
+	 * it out and map_gen bumps; the device must keep hearing beacons (it
+	 * follows the map from the beacon) and typing must keep landing. */
 	uint8_t victim = a.hub.chanmap.map[0];
 	uint8_t gen_before = a.hub.chanmap.map_gen;
 
 	for (int i = 0; i < 64; i++) {
 		(void)remappr_hub_channel_result(&a.hub, victim, false);
 	}
-	zassert_true(a.hub.chanmap.map_gen != gen_before,
-		     "hop-on-failure did not trigger");
+	zassert_equal(a.hub.chanmap.map_gen, gen_before, "no change on its own");
+	zassert_equal(remappr_chanmap_plan_bad(&a.hub.chanmap), 1);
+	zassert_true(remappr_chanmap_plan_step(&a.hub.chanmap));
+	zassert_true(a.hub.chanmap.map_gen != gen_before);
 
 	air_run(&a, 16); /* let the new map propagate via beacons */
 	zassert_equal(a.link.map_gen, a.hub.chanmap.map_gen);
@@ -2100,7 +2137,7 @@ ZTEST(radio_link, test_battery_reported_over_air)
 	zassert_equal(a.hub.pipe[pipe].battery_soc, REMAPPR_BATTERY_SOC_UNKNOWN,
 		      "a fresh bond seeds UNKNOWN (0xFF), which is NOT 0 = 0%%");
 
-	remappr_link_set_battery(&a.link, 76U);
+	remappr_link_set_battery(&a.link, 76U, 0U);
 	zassert_true(a.link.battery_pending, "a charge must queue an uplink");
 
 	for (int i = 0; i < 16 && a.link.battery_pending; i++) {
@@ -2114,7 +2151,7 @@ ZTEST(radio_link, test_battery_reported_over_air)
 	/* 0% is a real charge level, not "nothing pending" — it must reach the
 	 * dongle like any other value (the reason the pending flag is separate
 	 * from the value, unlike role/chan_fail). */
-	remappr_link_set_battery(&a.link, 0U);
+	remappr_link_set_battery(&a.link, 0U, 0U);
 	zassert_true(a.link.battery_pending, "0%% is a legitimate charge to report");
 	for (int i = 0; i < 16 && a.link.battery_pending; i++) {
 		air_run(&a, 1);
@@ -2123,20 +2160,460 @@ ZTEST(radio_link, test_battery_reported_over_air)
 
 	/* Full-state refresh: re-reporting an unchanged charge RE-ARMS, so a
 	 * periodic caller repairs a dongle that restarted and forgot. */
-	remappr_link_set_battery(&a.link, 0U);
+	remappr_link_set_battery(&a.link, 0U, 0U);
 	zassert_true(a.link.battery_pending,
 		     "an unchanged charge must still re-arm (dongle-restart repair)");
 	/* ...but the same value already queued is not queued twice. */
 	a.link.battery_soc = 55U;
-	remappr_link_set_battery(&a.link, 55U);
+	remappr_link_set_battery(&a.link, 55U, 0U);
 	zassert_true(a.link.battery_pending);
 
 	/* A bad sensor read never reaches the wire; UNKNOWN is allowed through. */
-	remappr_link_set_battery(&a.link, 101U);
+	remappr_link_set_battery(&a.link, 101U, 0U);
 	zassert_equal(a.link.battery_soc, 55U, "an out-of-range charge must be rejected");
-	remappr_link_set_battery(&a.link, REMAPPR_BATTERY_SOC_UNKNOWN);
+	remappr_link_set_battery(&a.link, REMAPPR_BATTERY_SOC_UNKNOWN, 0U);
 	zassert_equal(a.link.battery_soc, REMAPPR_BATTERY_SOC_UNKNOWN,
 		      "the UNKNOWN sentinel is a legal report");
 
+	/* Charging travels in the flags byte and lands in the directory. */
+	remappr_link_set_battery(&a.link, 64U, REMAPPR_BATTERY_FLAG_CHARGING);
+	for (int i = 0; i < 16 && a.link.battery_pending; i++) {
+		air_run(&a, 1);
+	}
+	zassert_false(a.link.battery_pending);
+	zassert_equal(a.hub.pipe[pipe].battery_soc, 64U);
+	zassert_equal(a.hub.pipe[pipe].battery_flags, REMAPPR_BATTERY_FLAG_CHARGING,
+		      "the charging flag must reach the dongle");
+
+	air_teardown(&a);
+}
+
+/* ---- gamepad (input-layout plan §7) ------------------------------------------- */
+
+/* A gamepad state @p x off neutral on the X axis (LE i16 at bytes 5-6). */
+static void pad_with_x(uint8_t out[REMAPPR_RADIO_GAMEPAD_PAYLOAD], int16_t x)
+{
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+
+	memcpy(out, neutral, sizeof(neutral));
+	out[5] = (uint8_t)((uint16_t)x & 0xFFU);
+	out[6] = (uint8_t)((uint16_t)x >> 8);
+}
+
+/* An ACKed state is sent once; the same state again sends nothing. */
+ZTEST(radio_link, test_gamepad_state_sent_once_when_acked)
+{
+	struct air a;
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+
+	pad_with_x(pad, 1234);
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.gamepad_reports, 1U);
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad));
+
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.gamepad_reports, 1U, "an unchanged state is not re-sent");
+	air_teardown(&a);
+}
+
+/* A lost frame is re-sent with the NEWEST state: a state that changed while
+ * the first was on the air wins, and the hub accepts the fresh seal. */
+ZTEST(radio_link, test_gamepad_lost_frame_resends_newest)
+{
+	struct air a;
+	uint8_t first[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+	uint8_t newest[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+	a.drop_gamepad = UINT8_MAX; /* every try of `first` is lost */
+
+	pad_with_x(first, 1000);
+	pad_with_x(newest, -2000);
+	zassert_equal(remappr_link_input_gamepad(&a.link, first), REMAPPR_RP_OK);
+	air_run(&a, 1);
+	zassert_true(a.drop_gamepad < UINT8_MAX, "`first` went on the air");
+	zassert_equal(remappr_link_input_gamepad(&a.link, newest), REMAPPR_RP_OK);
+	a.drop_gamepad = 0U;
+	air_run(&a, 4);
+
+	zassert_equal(a.gamepad_reports, 1U, "only the newest state arrived");
+	zassert_mem_equal(a.last_gamepad, newest, sizeof(newest));
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	air_teardown(&a);
+}
+
+/* Only the ACK was lost: the state is sent again (full state, so the repeat
+ * is harmless) and stops once one is ACKed. */
+ZTEST(radio_link, test_gamepad_lost_ack_resent_until_acked)
+{
+	struct air a;
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+	a.lose_gamepad_ack = true;
+
+	pad_with_x(pad, 77);
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 4);
+
+	zassert_false(a.lose_gamepad_ack, "the first ACK was lost");
+	zassert_equal(a.gamepad_reports, 2U, "re-sent once, then ACKed");
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad));
+	air_teardown(&a);
+}
+
+/* Unlike the mouse, a gamepad state is never given up while linked: a stick
+ * let go must not stay deflected on the host. */
+ZTEST(radio_link, test_gamepad_never_gives_up)
+{
+	struct air a;
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+	a.drop_gamepad = REMAPPR_LINK_MOUSE_RETRY_MAX + 3U;
+
+	pad_with_x(pad, -1);
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 12);
+
+	zassert_equal(a.drop_gamepad, 0U);
+	zassert_equal(a.gamepad_reports, 1U, "it got through in the end");
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad));
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	air_teardown(&a);
+}
+
+/* After the link drops (the dongle put the pad back to neutral) and comes
+ * back, the node sends its state again without waiting for a change. */
+ZTEST(radio_link, test_gamepad_state_resent_after_relink)
+{
+	struct air a;
+	static const uint8_t neutral[] = REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+	uint8_t pad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+
+	pad_with_x(pad, 32767);
+	zassert_equal(remappr_link_input_gamepad(&a.link, pad), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad));
+
+	a.beacons_jammed = true;
+	air_run(&a, 40);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_SEARCHING);
+	zassert_mem_equal(a.last_gamepad, neutral, sizeof(neutral),
+			  "the hub failsafe put it back to neutral");
+
+	a.beacons_jammed = false;
+	run_until_linked(&a, SCAN_PERIODS);
+	air_run(&a, 2);
+	zassert_mem_equal(a.last_gamepad, pad, sizeof(pad), "state restored");
+	air_teardown(&a);
+}
+
+/* A joystick that never moved does not send a state on relink (a zeroed
+ * buffer would read as hat UP). */
+ZTEST(radio_link, test_gamepad_quiet_until_first_input)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_JOYSTICK);
+	a.ack_uplink = true;
+	air_run(&a, 4);
+	zassert_equal(a.gamepad_reports, 0U);
+	air_teardown(&a);
+}
+
+/* ---- remembered channels ------------------------------------------------------ */
+
+ZTEST(radio_link, test_chanmem_codec)
+{
+	struct remappr_link_chanmem mem = {
+		.map_gen = 9, .map_count = 8,
+		.map = {2, 8, 14, 20, 26, 32, 38, 44},
+		.known_count = 3, .known = {2, 50, 100},
+	};
+	struct remappr_link_chanmem back;
+	uint8_t buf[REMAPPR_LINK_CHANMEM_LEN];
+
+	zassert_equal(remappr_link_chanmem_encode(&mem, buf, sizeof(buf)),
+		      (int)REMAPPR_LINK_CHANMEM_LEN);
+	zassert_equal(remappr_link_chanmem_decode(buf, sizeof(buf), &back), REMAPPR_RP_OK);
+	zassert_mem_equal(&back, &mem, sizeof(mem));
+
+	zassert_equal(remappr_link_chanmem_encode(&mem, buf, sizeof(buf) - 1U),
+		      REMAPPR_RP_ENOSPC);
+	zassert_equal(remappr_link_chanmem_decode(buf, sizeof(buf) - 1U, &back),
+		      REMAPPR_RP_ETOOSHORT);
+
+	uint8_t bad[REMAPPR_LINK_CHANMEM_LEN];
+
+	memcpy(bad, buf, sizeof(bad));
+	bad[0] = 2U; /* unknown version */
+	zassert_equal(remappr_link_chanmem_decode(bad, sizeof(bad), &back), REMAPPR_RP_EINVAL);
+	memcpy(bad, buf, sizeof(bad));
+	bad[2] = REMAPPR_RADIO_HOP_MAX + 1U; /* map count */
+	zassert_equal(remappr_link_chanmem_decode(bad, sizeof(bad), &back), REMAPPR_RP_EINVAL);
+	memcpy(bad, buf, sizeof(bad));
+	bad[3] = REMAPPR_RADIO_CHANNEL_MAX + 1U; /* channel off the band */
+	zassert_equal(remappr_link_chanmem_decode(bad, sizeof(bad), &back), REMAPPR_RP_EINVAL);
+}
+
+/* The hunt order: remembered map, known channels, the seed, then the band
+ * without repeats — each held one full scan dwell. */
+ZTEST(radio_link, test_scan_order_remembered_first)
+{
+	static struct remappr_link link;
+	static const uint8_t seed[] = {44, 3, 90};
+	const struct remappr_link_config cfg = {
+		.device_type = REMAPPR_RADIO_DEV_MOUSE,
+		.proto_min = 1, .proto_max = 1, .tdma = grid,
+		.chan_seed = seed, .chan_seed_count = ARRAY_SIZE(seed),
+	};
+	const struct remappr_link_bond bond = {.version = 1, .link = {.pipe = 1}};
+	const struct remappr_link_chanmem mem = {
+		.map_count = 8, .map = {60, 61, 62, 63, 64, 65, 66, 44},
+		.known_count = 2, .known = {61, 7},
+	};
+	const uint8_t want[] = {60, 61, 62, 63, 64, 65, 66, 44, 7, 3, 90, 0, 1, 2, 4};
+	const uint32_t dwell = REMAPPR_LINK_SCAN_DWELL_PERIODS * PERIOD_US;
+	struct remappr_link_out out;
+	uint32_t now = 1000U;
+
+	memset(&link, 0, sizeof(link));
+	zassert_equal(remappr_link_init(&link, &cfg, &bond), REMAPPR_RP_OK);
+	remappr_link_set_chanmem(&link, &mem);
+
+	for (size_t i = 0; i < ARRAY_SIZE(want); i++) {
+		int acts = remappr_link_service(&link, now, &out);
+
+		zassert_true((acts & REMAPPR_LINK_ACT_LISTEN) != 0, "listen #%u", (unsigned)i);
+		zassert_equal(out.listen_channel, want[i], "candidate #%u", (unsigned)i);
+		zassert_equal(remappr_link_service(&link, now + dwell / 2U, &out) &
+				      REMAPPR_LINK_ACT_LISTEN,
+			      0, "held for the dwell");
+		now += dwell + 1U;
+	}
+	remappr_link_reset(&link);
+}
+
+/* A linked node remembers the map once, again only when it changes, and keeps
+ * every channel it heard. */
+ZTEST(radio_link, test_chanmem_learned_and_followed)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	air_run(&a, 40);
+	zassert_equal(a.chmem_stores, 1U, "stored once");
+	zassert_equal(a.chmem.map_count, a.hub.chanmap.count);
+	zassert_mem_equal(a.chmem.map, a.hub.chanmap.map, a.hub.chanmap.count);
+	zassert_equal(a.chmem.known_count, a.hub.chanmap.count);
+
+	uint8_t old0 = a.hub.chanmap.map[0];
+	const uint8_t list[] = {50, 8, 14, 20, 26, 32, 38, 44};
+
+	zassert_equal(remappr_chanmap_plan_list(&a.hub.chanmap, list, 8U), 1);
+	zassert_true(remappr_chanmap_plan_step(&a.hub.chanmap));
+	air_run(&a, 40);
+	zassert_equal(a.chmem_stores, 2U, "stored again on the change");
+	zassert_equal(a.chmem.map[0], 50U);
+	zassert_equal(a.chmem.known_count, a.hub.chanmap.count + 1U, "old + new channel");
+	zassert_equal(a.chmem.known[0], old0, "the dropped channel stays known");
+	air_teardown(&a);
+}
+
+/* Periods from a reboot to LINKED, for the hunt-time comparison below. */
+static uint32_t periods_to_link(struct air *a)
+{
+	uint32_t n = 0U;
+
+	while (remappr_link_state_get(&a->link) != REMAPPR_LINK_LINKED && n < 2000U) {
+		air_run(a, 1);
+		n++;
+	}
+	return n;
+}
+
+/* After a reboot, a node that remembers the map finds the dongle within one
+ * scan dwell; without it, the dongle's moved map is only found further down
+ * the seed. The dongle keeps its map across its own reboot (restore). */
+ZTEST(radio_link, test_reboot_relinks_from_memory)
+{
+	struct air a;
+	/* Move the map off channel 2 (the seed's first) to 50. */
+	const uint8_t list[] = {50, 8, 14, 20, 26, 32, 38, 44};
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	zassert_equal(remappr_chanmap_plan_list(&a.hub.chanmap, list, 8U), 1);
+	zassert_true(remappr_chanmap_plan_step(&a.hub.chanmap));
+	air_run(&a, 40);
+
+	struct remappr_link_bond dev_bond = a.dev_bond;
+	struct remappr_hub_bond hub_bond = a.hub_bond;
+	struct remappr_link_chanmem mem = a.chmem;
+	struct remappr_chanmap saved = a.hub.chanmap;
+
+	for (int remember = 1; remember >= 0; remember--) {
+		air_teardown(&a);
+		air_init(&a, 0, &dev_bond, &hub_bond, 1, REMAPPR_RADIO_DEV_MOUSE);
+		zassert_equal(remappr_chanmap_restore(&a.hub.chanmap, saved.map, saved.count,
+						      saved.map_gen, saved.pool,
+						      saved.pool_count),
+			      REMAPPR_RP_OK);
+		if (remember) {
+			remappr_link_set_chanmem(&a.link, &mem);
+		}
+
+		uint32_t n = periods_to_link(&a);
+
+		if (remember) {
+			zassert_true(n <= REMAPPR_LINK_SCAN_DWELL_PERIODS + 8U,
+				     "remembered map: linked after %u periods", n);
+		} else {
+			zassert_true(n > REMAPPR_LINK_SCAN_DWELL_PERIODS,
+				     "seed only: linked after %u periods", n);
+			zassert_true(n < 2000U, "never linked");
+		}
+	}
+	air_teardown(&a);
+}
+
+/* ---- power sleep / instant wake ------------------------------------------------ */
+
+/* Asleep the node sends nothing and hears nothing, but keeps the session: after
+ * a wake its first input lands without a search or a handshake. */
+ZTEST(radio_link, test_sleep_then_instant_wake)
+{
+	struct air a;
+	struct remappr_link_out out;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	air_run(&a, 20);
+
+	remappr_link_sleep(&a.link);
+	zassert_true(remappr_link_asleep(&a.link));
+
+	uint32_t sent = a.uplink_frames;
+
+	air_run(&a, 600); /* ~5 s asleep, well past beacon loss */
+	zassert_equal(a.uplink_frames, sent, "asleep: no uplink (no keepalive)");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "asleep: the link state (and session) stays");
+
+	int acts = remappr_link_wake(&a.link, a.now, &out);
+
+	zassert_true(acts >= 0);
+	zassert_false(remappr_link_asleep(&a.link));
+	zassert_true((acts & REMAPPR_LINK_ACT_LISTEN) != 0, "receiver retuned on wake");
+	a.dev_listen = out.listen_channel;
+
+	struct remappr_radio_mouse m = {.dx = 7};
+	uint32_t reports = a.mouse_reports;
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &m), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	zassert_true(a.mouse_reports > reports, "first motion after wake lands at once");
+	zassert_equal(a.last_mouse.dx, 7);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "no search, no resume handshake");
+	air_run(&a, 200);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED,
+		      "beacons pick the link up again");
+	air_teardown(&a);
+}
+
+ZTEST(radio_link, test_wake_when_awake_is_noop)
+{
+	struct air a;
+	struct remappr_link_out out;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	zassert_equal(remappr_link_wake(&a.link, a.now, &out), 0);
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	air_teardown(&a);
+}
+
+/* Minutes asleep with the clocks drifting apart (125 ppm here, worse than two
+ * 50 ppm crystals): the drift learnt from beacons keeps the wake prediction on
+ * the right dwell, so the first motion still lands without a search. */
+ZTEST(radio_link, test_wake_after_drifting_sleep)
+{
+	struct air a;
+	struct remappr_link_out out;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	a.chan_model = true;
+	a.ack_uplink = true;
+	for (uint32_t i = 0; i < 3000U; i++) { /* 24 s awake: learn the drift */
+		a.skew += 1U;
+		air_run(&a, 1);
+	}
+	zassert_true(a.link.drift_valid, "drift learnt");
+	zassert_within(a.link.drift_ppb, 125000, 25000, "drift %d ppb", a.link.drift_ppb);
+
+	remappr_link_sleep(&a.link);
+	for (uint32_t i = 0; i < 75000U; i++) { /* 10 min asleep: 75 ms of drift */
+		a.skew += 1U;
+		air_run(&a, 1);
+	}
+
+	int acts = remappr_link_wake(&a.link, a.now, &out);
+
+	zassert_true((acts & REMAPPR_LINK_ACT_LISTEN) != 0);
+	a.dev_listen = out.listen_channel;
+
+	struct remappr_radio_mouse m = {.dx = 3};
+	uint32_t reports = a.mouse_reports;
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &m), REMAPPR_RP_OK);
+	air_run(&a, 3);
+	zassert_true(a.mouse_reports > reports, "landed on the predicted dwell");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED, "no search");
+	air_teardown(&a);
+}
+
+/* A wake prediction one dwell off: the unheard first frames make the node try
+ * the neighbouring dwells, and the motion lands without a search. */
+ZTEST(radio_link, test_wake_probe_finds_neighbour_dwell)
+{
+	struct air a;
+	struct remappr_link_out out;
+	const uint32_t dwell = PERIOD_US * REMAPPR_RADIO_HOP_PERIODS;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_MOUSE);
+	a.chan_model = true;
+	a.ack_uplink = true;
+	remappr_link_sleep(&a.link);
+	air_run(&a, 100);
+
+	a.link.epoch_offset -= dwell; /* the clock guess is one dwell behind */
+
+	int acts = remappr_link_wake(&a.link, a.now, &out);
+
+	zassert_true(acts >= 0);
+	a.dev_listen = out.listen_channel; /* deaf to the beacons: wrong dwell */
+
+	struct remappr_radio_mouse m = {.dx = 5};
+	uint32_t reports = a.mouse_reports;
+
+	zassert_equal(remappr_link_input_mouse(&a.link, &m), REMAPPR_RP_OK);
+	for (int i = 0; i < 20 && a.mouse_reports == reports; i++) {
+		air_run(&a, 1);
+	}
+	zassert_true(a.wrong_channel_tx > 0U, "the first guess missed");
+	zassert_true(a.mouse_reports > reports, "a neighbouring dwell was heard");
+	zassert_equal(a.last_mouse.dx, 5);
+	zassert_equal(a.link.wake_probe, 0U, "probe done once heard");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED, "no search");
 	air_teardown(&a);
 }

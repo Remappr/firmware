@@ -35,6 +35,11 @@ void ctrl_dl_push(uint8_t pipe, const uint8_t *data, uint8_t len);
  * pipe (>=0) / REMAPPR_RP_OK on close / negative when all pipes are bonded. */
 int dongle_pair_window_set(bool open);
 
+/* The hop map at rest + the roll-out of a CHANGE_CHANNELS plan (channels.c):
+ * load after the hub init; tick once per beacon dwell. */
+void dongle_channels_load(void);
+void dongle_channels_tick(uint32_t period_num);
+
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 /* RUCP §6 relay entry points (dongle_relay.c), pumped by the dongle.c loop. */
 void host_control_poll(void);

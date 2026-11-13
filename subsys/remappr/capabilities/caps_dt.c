@@ -28,7 +28,9 @@
 	 CAP_DT(has_imu, REMAPPR_CAP_IMU) | CAP_DT(has_rgb, REMAPPR_CAP_RGB) |                      \
 	 CAP_DT(has_leds, REMAPPR_CAP_LEDS) | CAP_DT(has_display, REMAPPR_CAP_DISPLAY) |            \
 	 CAP_DT(has_haptic, REMAPPR_CAP_HAPTIC) | CAP_DT(has_battery, REMAPPR_CAP_BATTERY) |        \
-	 CAP_DT(has_flash_storage, REMAPPR_CAP_FLASH_STORAGE))
+	 CAP_DT(has_flash_storage, REMAPPR_CAP_FLASH_STORAGE) |                                     \
+	 CAP_DT(has_analog_axes, REMAPPR_CAP_ANALOG_AXES) |                                         \
+	 CAP_DT(has_hid_gamepad, REMAPPR_CAP_HID_GAMEPAD))
 
 #else
 #define CAPS_FROM_NODE 0u
@@ -53,8 +55,22 @@
 #define CAPS_INFER_MATRIX 0u
 #endif
 
+/* Hardware that has its own devicetree node: the node being enabled is the
+ * fact (docs/input-layout-joystick-plan.md §1). */
+#define CAP_IF_COMPAT(compat, bit) (DT_HAS_COMPAT_STATUS_OKAY(compat) ? (uint32_t)(bit) : 0u)
+
+#define CAPS_INFER_NODES                                                                            \
+	(CAP_IF_COMPAT(zephyr_hid_device, REMAPPR_CAP_USB_HID) |                                    \
+	 CAP_IF_COMPAT(gpio_keys, REMAPPR_CAP_BUTTONS) |                                            \
+	 CAP_IF_COMPAT(nordic_nrf_qdec, REMAPPR_CAP_ENCODERS) |                                     \
+	 CAP_IF_COMPAT(remappr_mouse, REMAPPR_CAP_POINTER) |                                        \
+	 CAP_IF_COMPAT(remappr_slider, REMAPPR_CAP_SLIDERS) |                                       \
+	 CAP_IF_COMPAT(remappr_battery, REMAPPR_CAP_BATTERY) |                                      \
+	 CAP_IF_COMPAT(remappr_haptic, REMAPPR_CAP_HAPTIC) |                                        \
+	 CAP_IF_COMPAT(analog_axis, REMAPPR_CAP_ANALOG_AXES))
+
 static const struct remappr_capabilities board_caps = {
-	.bits = CAPS_FROM_NODE | CAPS_INFER_USB | CAPS_INFER_MATRIX,
+	.bits = CAPS_FROM_NODE | CAPS_INFER_USB | CAPS_INFER_MATRIX | CAPS_INFER_NODES,
 };
 
 const struct remappr_capabilities *remappr_board_caps(void)

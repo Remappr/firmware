@@ -20,9 +20,13 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <string.h>
 
 #include <remappr/rgb_led.h>
 #include <remappr/rgb.h>
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+#include <remappr/battery_svc.h>
+#endif
 
 #if defined(CONFIG_REMAPPR_RGB_LED_SYNC)
 #include <remappr/node_bus.h>
@@ -99,6 +103,12 @@ K_MUTEX_DEFINE(rgb_km_mutex);
 static const struct remappr_rgb_keymap *rgb_keymap;
 static uint8_t                          rgb_layer;
 static uint8_t                          rgb_master = 255U;
+/* Level gauge over the effect (remappr_rgb_led_show_level), until gauge_until. */
+static uint8_t                          rgb_gauge_pct;
+static uint32_t                         rgb_gauge_until;
+static bool                             rgb_gauge_on;
+/* Output level the power level allows, percent (remappr_rgb_led_set_output_pct). */
+static uint8_t                          rgb_output_pct = 100U;
 
 static bool rgb_inited;
 
@@ -181,6 +191,44 @@ static void rgb_on_control(const struct remappr_ctrl_header *h,
 
 /* ---- periodic render ----------------------------------------------------- */
 
+/* Green above 50 %, amber above 20 %, red below. */
+static struct remappr_rgb rgb_gauge_color(uint8_t pct)
+{
+	if (pct > 50U) {
+		return (struct remappr_rgb){.r = 0, .g = 160, .b = 0};
+	}
+	if (pct > 20U) {
+		return (struct remappr_rgb){.r = 160, .g = 90, .b = 0};
+	}
+	return (struct remappr_rgb){.r = 160, .g = 0, .b = 0};
+}
+
+/* The gauge, while one is shown: @return true when it filled rgb_pixels. */
+static bool rgb_render_gauge(void)
+{
+	uint8_t pct = 0U;
+	bool on;
+
+	K_SPINLOCK(&rgb_lock) {
+		rgb_gauge_on = rgb_gauge_on &&
+			       (int32_t)(rgb_gauge_until - k_uptime_get_32()) > 0;
+		on = rgb_gauge_on;
+		pct = rgb_gauge_pct;
+	}
+	if (!on) {
+		return false;
+	}
+
+	const struct remappr_rgb color = rgb_gauge_color(pct);
+	/* At least one LED: an empty battery still shows as one red LED. */
+	uint16_t lit = (uint16_t)MAX(((uint32_t)rgb_count * pct + 99U) / 100U, 1U);
+
+	for (uint16_t i = 0; i < rgb_count; i++) {
+		rgb_pixels[i] = (i < lit) ? color : (struct remappr_rgb){0, 0, 0};
+	}
+	return true;
+}
+
 /* Render one frame into rgb_pixels. @return true if there is something to push;
  * *animates reports whether the frame changes with time alone. */
 static bool rgb_render_frame(bool *animates)
@@ -190,6 +238,11 @@ static bool rgb_render_frame(bool *animates)
 	bool have;
 
 	*animates = false;
+
+	if (rgb_render_gauge()) {
+		*animates = true; /* so the frame after it ends is pushed */
+		return true;
+	}
 
 	/* Per-key: each LED renders its authored color (1:1 LED index = key
 	 * position) for the active layer. The mutex keeps the map's owner from
@@ -267,12 +320,45 @@ static bool rgb_render_frame(bool *animates)
 	return true;
 }
 
+/* Scale the rendered frame to @p pct of its brightness (100 = as rendered). */
+static void rgb_scale_frame(uint8_t pct)
+{
+	if (pct >= 100U) {
+		return;
+	}
+	for (uint16_t i = 0; i < rgb_count; i++) {
+		rgb_pixels[i].r = (uint8_t)((rgb_pixels[i].r * pct) / 100U);
+		rgb_pixels[i].g = (uint8_t)((rgb_pixels[i].g * pct) / 100U);
+		rgb_pixels[i].b = (uint8_t)((rgb_pixels[i].b * pct) / 100U);
+	}
+}
+
+/* Output held dark: push one black frame (when there is a device) and park the
+ * loop; remappr_rgb_led_set_output_pct() restarts it. */
+static void rgb_push_dark(void)
+{
+	if (rgb_count > 0U) {
+		memset(rgb_pixels, 0, sizeof(rgb_pixels[0]) * rgb_count);
+		(void)rgb_be->update(rgb_pixels, rgb_count);
+	}
+	rgb_pushed_valid = false;
+}
+
 static void rgb_render_work(struct k_work *w)
 {
 	uint32_t gen;
+	uint8_t pct;
 	bool animates;
 
 	ARG_UNUSED(w);
+
+	K_SPINLOCK(&rgb_lock) {
+		pct = rgb_output_pct;
+	}
+	if (pct == 0U) {
+		rgb_push_dark();
+		return;
+	}
 
 	/* The led-strip device can finish init AFTER the first probe (e.g. the
 	 * module manager runs remappr_rgb_led_init() before the POST_KERNEL strip
@@ -315,6 +401,7 @@ static void rgb_render_work(struct k_work *w)
 	}
 
 	if (rgb_render_frame(&animates)) {
+		rgb_scale_frame(pct);
 		(void)rgb_be->update(rgb_pixels, rgb_count);
 		rgb_pushed_ms = now_ms;
 		rgb_pushed_gen = gen;
@@ -547,6 +634,38 @@ void remappr_rgb_led_set_brightness(uint8_t val)
 	}
 }
 
+void remappr_rgb_led_show_level(uint8_t pct, uint32_t ms)
+{
+	K_SPINLOCK(&rgb_lock) {
+		rgb_gauge_pct = MIN(pct, 100U);
+		rgb_gauge_until = k_uptime_get_32() + ms;
+		rgb_gauge_on = true;
+		rgb_gen++;
+	}
+	if (rgb_inited) {
+		k_work_reschedule(&rgb_dwork, K_NO_WAIT);
+	}
+}
+
+void remappr_rgb_led_set_output_pct(uint8_t pct)
+{
+	bool changed = false;
+
+	pct = MIN(pct, 100U);
+	K_SPINLOCK(&rgb_lock) {
+		if (rgb_output_pct != pct) {
+			rgb_output_pct = pct;
+			rgb_gen++;
+			changed = true;
+		}
+	}
+	/* Dark: push the black frame now. Lit again: the loop was parked, so
+	 * restart it. Before init there is no loop yet; init starts it. */
+	if (changed && rgb_inited) {
+		k_work_reschedule(&rgb_dwork, K_NO_WAIT);
+	}
+}
+
 int remappr_rgb_led_init(void)
 {
 	if (rgb_inited) {
@@ -586,3 +705,16 @@ int remappr_rgb_led_init(void)
 	k_work_reschedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));
 	return 0;
 }
+
+#if defined(CONFIG_REMAPPR_BATTERY_SVC)
+/* The battery shown as a gauge on the LEDs. */
+static void rgb_led_battery_show(const struct remappr_battery_reading *r, bool low, uint32_t ms)
+{
+	ARG_UNUSED(low);
+	if (r->soc_percent <= 100U) {
+		remappr_rgb_led_show_level(r->soc_percent, ms);
+	}
+}
+
+REMAPPR_BATTERY_LISTENER_DEFINE(rgb_led_battery, .show = rgb_led_battery_show);
+#endif

@@ -57,9 +57,13 @@ exists in-tree:
   KEYBOARD, CONSUMER, POINTER, SYSTEM, OUTPUT, LIGHTING`, with **reserved `GAMEPAD`
   (16–23) and `AUDIO` (24–31)** blocks for joystick/audio nodes. `struct
   remappr_action` is the 8-byte blob record — one wire format for every kind.
+  Kind 7 `DEVICE` (the device's own settings: DPI stages, sniper) followed
+  ([input-layout plan](input-layout-joystick-plan.md) §3), then the first
+  gamepad kinds: 16 `GAMEPAD_BUTTON`, 17 `GAMEPAD_HAT`, 18 `GAMEPAD_AXIS`
+  (§4; 19–23 stay reserved).
 - **Per-personality gate** (`remappr_personality_can_emit(personality, kind)`) — a
   node advertises which kinds it can emit (today: keyboard → keyboard/consumer/
-  pointer/system/output/lighting; mouse → pointer/output).
+  pointer/system/output/lighting; mouse → pointer/output/device).
 - **Personality adapter** (`subsys/remappr/personality`) — routes resolved actions to
   the node's output sink; one per image, personality-agnostic.
 
@@ -76,7 +80,8 @@ input-bearing personality**, not only KEYBOARD.
    apps must instantiate the same shared input layer for their buttons.
 2. Widen `can_emit` + add composite HID per node so a node's buttons emit every kind
    it has an interface for (e.g. a mouse that also sends keyboard/consumer).
-3. Implement the reserved `GAMEPAD`/`AUDIO` kinds (Phase G/H) for joystick/audio.
+3. Implement the reserved `AUDIO` kinds (Phase H) for audio nodes (the
+   `GAMEPAD` button/hat/axis kinds landed with the joystick, input-layout plan §4).
 4. Make the layout/keymap/layer control verbs personality-neutral — reconsider the
    KEYBOARD-namespace home of `GET_KEY_LAYOUT` (0x43); a device-class-agnostic layout
    verb fits COMMON or a shared INPUT namespace.

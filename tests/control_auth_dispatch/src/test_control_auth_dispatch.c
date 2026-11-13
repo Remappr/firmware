@@ -1363,6 +1363,56 @@ ZTEST(control_auth_dispatch, test_sealed_uch_key_layout_one_entry_per_frame)
 	teardown_host(&h);
 }
 
+/* Sealed GET_INPUT_LAYOUT (input-layout plan §2) shares the layout budget: one
+ * 20-B entry per sealed round-trip, each reply within one frame. */
+static const struct remappr_input_def il_defs[] = {
+	{ .cls = REMAPPR_INPUT_CLASS_BUTTON, .position = 0, .w = 100, .h = 100 },
+	{ .cls = REMAPPR_INPUT_CLASS_BUTTON, .position = 1, .x = 100, .w = 100,
+	  .h = 100 },
+};
+
+static const struct remappr_input_table il_table = {
+	.form = REMAPPR_INPUT_FORM_MOUSE,
+	.defs = il_defs,
+	.def_count = ARRAY_SIZE(il_defs),
+};
+
+ZTEST(control_auth_dispatch, test_sealed_uch_input_layout_one_entry_per_frame)
+{
+	uint8_t got[128];
+	size_t wire = 0;
+	uint16_t start = 0;
+	int trips = 0;
+
+	setup_all();
+	remappr_control_set_input_ops(&ctrl, &remappr_input_table_ops,
+				      (void *)&il_table);
+	do_handshake();
+
+	while (start < ARRAY_SIZE(il_defs)) {
+		uint8_t arg[2] = {(uint8_t)start, (uint8_t)(start >> 8)};
+
+		uni_sealed_xfer(REMAPPR_NS_INPUT, (uint8_t)(0x20 + trips),
+				REMAPPR_INPUT_GET_INPUT_LAYOUT, arg, sizeof(arg),
+				got, sizeof(got), &wire);
+		const uint8_t *d = &got[UREPLY_DATA];
+
+		zassert_true(wire <= REMAPPR_CONTROL_FRAME_CAP,
+			     "sealed input-layout reply fits one frame (%zu)", wire);
+		zassert_equal(got[UREPLY_STATUS], REMAPPR_CTRL_OK);
+		zassert_equal(rd16(&d[4]), start, "start echoed");
+		zassert_equal(d[6], 1, "one entry per sealed round-trip");
+		zassert_equal(rd16(&d[REMAPPR_INPUT_LAYOUT_HDR_LEN + 4]), start,
+			      "position of entry start");
+		start += d[6];
+		trips++;
+	}
+	zassert_equal(trips, (int)ARRAY_SIZE(il_defs));
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
 /* The pure owner-guard peek (remappr_ctrl_frame_is_handshake): it must see a
  * handshake in BOTH the legacy byte-0 framing and the universal-wrapped framing,
  * and must NOT mistake either sealed universal form for a handshake. */
@@ -1478,6 +1528,68 @@ ZTEST(control_auth_dispatch, test_plaintext_universal_mutating_is_err_auth)
 	zassert_equal(resp[1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_ERR_AUTH,
 		      "plaintext universal mutating verb -> ERR_AUTH");
 	zassert_false(remappr_config_store_has_active(&store), "no mutation");
+
+	remappr_control_auth_reset(&dev);
+	teardown_host(&h);
+}
+
+/* JOYSTICK (input-layout plan §4): the reads stay open in plaintext, the live
+ * tweaks and CALIBRATE need the sealed envelope. */
+static uint8_t joy_inner;
+
+static int joy_state(void *u, struct remappr_control_joy_state *out)
+{
+	ARG_UNUSED(u);
+	out->count = 0;
+	return 0;
+}
+
+static int joy_deadzone(void *u, uint8_t axis, uint8_t inner, uint8_t outer)
+{
+	ARG_UNUSED(u);
+	ARG_UNUSED(axis);
+	ARG_UNUSED(outer);
+	joy_inner = inner;
+	return 0;
+}
+
+static const struct remappr_control_joystick_ops joy_ops = {
+	.get_axis_state = joy_state,
+	.set_deadzone = joy_deadzone,
+};
+
+static uint8_t joy_plain_status(uint8_t cmd, const uint8_t *arg, uint8_t arg_len)
+{
+	uint8_t buf[24] = {
+		REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, REMAPPR_NS_JOYSTICK,
+		0, 0x07, 0, 0, 0, 0, cmd, 0x42, arg_len, 0,
+	};
+	uint8_t resp[64];
+
+	memcpy(&buf[13], arg, arg_len);
+	zassert_true(remappr_control_dispatch_universal(&ctrl, buf, 13U + arg_len,
+							resp, sizeof(resp)) > 0);
+	return resp[1 + REMAPPR_UCH_LEN + 2];
+}
+
+ZTEST(control_auth_dispatch, test_joystick_mutating_needs_seal)
+{
+	static const uint8_t dz[3] = {0, 12, 4};
+
+	setup_all();
+	remappr_control_set_joystick_ops(&ctrl, &joy_ops, NULL);
+	do_handshake();
+	joy_inner = 0;
+
+	zassert_equal(joy_plain_status(REMAPPR_JOYSTICK_GET_AXIS_STATE, NULL, 0),
+		      REMAPPR_CTRL_OK, "the read stays open");
+	zassert_equal(joy_plain_status(REMAPPR_JOYSTICK_SET_DEADZONE, dz, 3),
+		      REMAPPR_CTRL_ERR_AUTH, "plaintext tweak refused");
+	zassert_equal(joy_inner, 0, "no mutation");
+	zassert_equal(uni_sealed_status(REMAPPR_NS_JOYSTICK, 0x08,
+					REMAPPR_JOYSTICK_SET_DEADZONE, dz, 3),
+		      REMAPPR_CTRL_OK, "sealed tweak served");
+	zassert_equal(joy_inner, 12);
 
 	remappr_control_auth_reset(&dev);
 	teardown_host(&h);

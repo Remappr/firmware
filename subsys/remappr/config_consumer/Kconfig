@@ -1,0 +1,9 @@
+# Remappr config consumers (display part design §3).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CONFIG_CONSUMERS
+	bool
+	help
+	  Selected by every service that reads its own table from the config
+	  (REMAPPR_CONFIG_CONSUMER_DEFINE): the config paths then check and
+	  apply it without naming the service.

@@ -1,15 +1,24 @@
 /*
- * Remappr mouse — settings from a pushed config (TBL_MOUSE, TBL_RADIO) and the
- * MOUSE verbs (device-config plan, step 3).
+ * Remappr mouse — settings from a pushed config (TBL_MOUSE, TBL_ACTION_BINDING,
+ * TBL_RADIO) and the MOUSE verbs (device-config plan, step 3).
  *
  * The motion settings in force are the config's values with the live overrides
  * on top. A live verb (SET_DPI, SET_ACCEL_PROFILE, SET_SCROLL_MODE) is a quick
  * tweak: it is remembered together with the config_version it was made under,
  * survives a reboot, and is dropped when a different config becomes active.
  *
- * The sensor's own resolution and the DPI range come from the board's
- * `remappr,mouse` node; without one the mouse does not scale and refuses
- * SET_DPI. Without CONFIG_REMAPPR_DEVICE_CONFIG the mouse runs on defaults.
+ * A button bound to an action (TBL_ACTION_BINDING, position = HID button
+ * index; input-layout plan §3) does that instead of what the button map says.
+ * DEVICE actions step through the config's DPI stages (TBL_MOUSE v3), set a
+ * DPI or hold a sniper DPI; a button's choice stands over the base DPI (the
+ * config's or a live SET_DPI) until the base changes. Nothing a button chooses
+ * is persisted.
+ *
+ * A sensor that takes the DPI in hardware (mouse_sensor.c, the generic sensor
+ * registry) gives the DPI range; otherwise the sensor's own resolution and the
+ * range come from the board's `remappr,mouse` node, and without one the mouse
+ * does not scale and refuses SET_DPI. Without CONFIG_REMAPPR_DEVICE_CONFIG the
+ * mouse runs on defaults.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -21,11 +30,13 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <remappr/action.h>
 #include <remappr/config_blob.h>
 #include <remappr/control.h> /* REMAPPR_MOUSE_ACCEL_* / _SCROLL_* ids */
 #include <remappr/mouse.h>
 
 #include "mouse_config.h"
+#include "mouse_sensor.h"
 
 LOG_MODULE_REGISTER(remappr_mouse_cfg, LOG_LEVEL_INF);
 
@@ -61,7 +72,14 @@ struct live_overrides {
 static struct remappr_mouse_config cfg;
 static struct live_overrides live;
 static struct remappr_mouse_motion motion;
+static struct remappr_mouse_dpi dpi;
 static uint32_t generation;
+
+/* The active config's button actions (TBL_ACTION_BINDING), and a count of the
+ * configs applied so the loop can release buttons held under the old ones. */
+static struct remappr_action_binding binds[REMAPPR_MOUSE_BUTTONS];
+static uint16_t bind_count;
+static uint32_t applied;
 
 const struct remappr_mouse_motion *mouse_config_motion(void)
 {
@@ -73,6 +91,21 @@ uint32_t mouse_config_generation(void)
 	return generation;
 }
 
+uint32_t mouse_config_applied(void)
+{
+	return applied;
+}
+
+const struct remappr_action *mouse_config_binding(uint8_t button)
+{
+	for (uint16_t i = 0; i < bind_count; i++) {
+		if (binds[i].position == button) {
+			return &binds[i].action;
+		}
+	}
+	return NULL;
+}
+
 /* What no config means: no scaling request, flat, 1:1, buttons unchanged. */
 static void cfg_identity(struct remappr_mouse_config *c)
 {
@@ -82,7 +115,14 @@ static void cfg_identity(struct remappr_mouse_config *c)
 	}
 }
 
-/* The config's values, then the live overrides on top. */
+/* The DPI the config starts on: its starting stage, else its cpi. */
+static uint16_t config_dpi(void)
+{
+	return (cfg.dpi_stage_count > 0U) ? cfg.dpi_stages[cfg.dpi_stage] : cfg.cpi;
+}
+
+/* The config's values, then the live overrides on top, then what a button
+ * chose. */
 static void rebuild(void)
 {
 	bool curve_on = !(live.set & LIVE_ACCEL) ||
@@ -90,7 +130,15 @@ static void rebuild(void)
 
 	remappr_mouse_motion_defaults(&motion);
 	motion.native_cpi = NATIVE_CPI;
-	motion.cpi = (live.set & LIVE_DPI) ? live.dpi : cfg.cpi;
+	motion.cpi = remappr_mouse_dpi_in_force(
+		&dpi, (live.set & LIVE_DPI) ? live.dpi : config_dpi());
+	/* A sensor that takes the DPI in hardware is read 1:1. */
+	const uint16_t want = (motion.cpi != 0U) ? motion.cpi : NATIVE_CPI;
+
+	if (want != 0U && mouse_sensor_set_cpi(want)) {
+		motion.native_cpi = want;
+		motion.cpi = want;
+	}
 	motion.flags = cfg.flags;
 	motion.scroll_divisor = cfg.scroll_divisor;
 	motion.accel = curve_on ? cfg.accel : NULL;
@@ -105,17 +153,37 @@ static void rebuild(void)
 	generation++;
 }
 
+void mouse_config_device_action(uint8_t action, uint16_t value, bool pressed)
+{
+	if (remappr_mouse_dpi_action(&dpi, action, value, pressed)) {
+		rebuild();
+		LOG_INF("DPI %u (button)", motion.cpi);
+	}
+}
+
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
 
 /* Backing for the active config's curve (cfg.accel points here). */
 static struct remappr_mouse_accel_point curve[ACCEL_POINTS_MAX];
 static uint32_t cfg_version; /* the active config's, 0 = none */
 
+/* The DPI range: the sensor's own when it takes the DPI in hardware, else the
+ * board's remappr,mouse node (software scaling; 0..0 = none). */
+static struct mouse_dpi_range dpi_range(void)
+{
+	struct mouse_dpi_range r = {.min = CPI_MIN, .max = CPI_MAX, .step = CPI_STEP};
+
+	(void)mouse_sensor_dpi_range(&r);
+	return r;
+}
+
 /* The DPI a config or SET_DPI may select: 0 (the sensor's own), or inside the
- * board's range. */
+ * range. */
 static bool cpi_ok(uint16_t cpi)
 {
-	return cpi == 0U || (NATIVE_CPI != 0 && cpi >= CPI_MIN && cpi <= CPI_MAX);
+	const struct mouse_dpi_range r = dpi_range();
+
+	return cpi == 0U || (r.max != 0U && cpi >= r.min && cpi <= r.max);
 }
 
 #if defined(CONFIG_SETTINGS)
@@ -171,8 +239,12 @@ static void live_store(void)
 
 #include <app_version.h>
 
+#include <remappr/board_caps.h>
 #include <remappr/byte_order.h>
 #include <remappr/device_config.h>
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+#include <remappr/input_layout_dt.h> /* GET_INPUT_LAYOUT (input-layout plan §2) */
+#endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
 #endif
@@ -185,7 +257,47 @@ static int decode(const uint8_t *blob, size_t len, struct remappr_mouse_config *
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
+	for (uint8_t i = 0; i < out->dpi_stage_count; i++) {
+		if (!cpi_ok(out->dpi_stages[i])) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+	}
 	return cpi_ok(out->cpi) ? REMAPPR_CONFIG_OK : REMAPPR_CONFIG_ERR_BOUNDS;
+}
+
+/* A binding this mouse refuses: past its eight buttons, or a DEVICE DPI out of
+ * its range. Kinds and codes it does not know pass (a config for newer
+ * firmware); the button map then covers that button. */
+static bool binding_bad(const struct remappr_action_binding *b)
+{
+	const struct remappr_action *a = &b->action;
+	bool takes_dpi = a->code == REMAPPR_DEV_DPI_SET ||
+			 a->code == REMAPPR_DEV_SNIPER;
+
+	if (b->position >= REMAPPR_MOUSE_BUTTONS) {
+		return true;
+	}
+	return a->kind == REMAPPR_ACT_DEVICE && takes_dpi &&
+	       (a->arg0 == 0U || !cpi_ok(a->arg0));
+}
+
+/* TBL_ACTION_BINDING: at most one action per button. */
+static int binds_decode(const uint8_t *blob, size_t len,
+			struct remappr_action_binding *out, uint16_t *count)
+{
+	uint16_t positions = 0;
+	int rc = remappr_config_decode_actions(blob, len, out, REMAPPR_MOUSE_BUTTONS,
+					       count, &positions);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	for (uint16_t i = 0; i < *count; i++) {
+		if (binding_bad(&out[i])) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+	}
+	return REMAPPR_CONFIG_OK;
 }
 
 static int radio_decode(const uint8_t *blob, size_t len,
@@ -204,28 +316,39 @@ static int radio_decode(const uint8_t *blob, size_t len,
 static int check(const uint8_t *blob, size_t len)
 {
 	struct remappr_mouse_accel_point pts[ACCEL_POINTS_MAX];
+	struct remappr_action_binding b[REMAPPR_MOUSE_BUTTONS];
 	struct remappr_mouse_config c;
 	struct remappr_radio_settings rs;
+	uint16_t n = 0;
 	int rc = decode(blob, len, &c, pts);
 
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
 	return (rc != REMAPPR_CONFIG_OK) ? rc : radio_decode(blob, len, &rs);
 }
 
 static int apply(const uint8_t *blob, size_t len)
 {
 	struct remappr_radio_settings rs = {0};
+	struct remappr_action_binding b[REMAPPR_MOUSE_BUTTONS];
 	struct remappr_mouse_config c;
+	uint16_t n = 0;
 
 	cfg_identity(&c);
 	if (blob != NULL) {
 		int rc = decode(blob, len, &c, curve);
 
+		rc = (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
 		rc = (rc != REMAPPR_CONFIG_OK) ? rc : radio_decode(blob, len, &rs);
 		if (rc != REMAPPR_CONFIG_OK) {
 			return rc;
 		}
 	}
 	cfg = c;
+	memcpy(binds, b, n * sizeof(b[0]));
+	bind_count = n;
+	applied++;
+	remappr_mouse_dpi_init(&dpi, cfg.dpi_stages, cfg.dpi_stage_count,
+			       cfg.dpi_stage);
 	cfg_version = (blob != NULL) ? rd_u32(&blob[8]) : 0U;
 	/* Live tweaks belong to the config they were made under. */
 	if (live.set != 0U && live.config_version != cfg_version) {
@@ -237,8 +360,9 @@ static int apply(const uint8_t *blob, size_t len)
 #endif
 	rebuild();
 	LOG_INF("Motion: %u cpi (sensor %u), flags 0x%02x, %u curve points, "
-		"wheel /%u", motion.cpi, NATIVE_CPI, motion.flags,
-		motion.accel_point_count, MAX(motion.scroll_divisor, 1U));
+		"wheel /%u, %u DPI stages, %u button actions", motion.cpi,
+		motion.native_cpi, motion.flags, motion.accel_point_count,
+		MAX(motion.scroll_divisor, 1U), cfg.dpi_stage_count, bind_count);
 	return 0;
 }
 
@@ -246,10 +370,12 @@ static int apply(const uint8_t *blob, size_t len)
 
 static int get_motion_config(void *user, struct remappr_control_motion_config *out)
 {
+	const struct mouse_dpi_range r = dpi_range();
+
 	ARG_UNUSED(user);
-	out->dpi_min = CPI_MIN;
-	out->dpi_max = CPI_MAX;
-	out->dpi_step = CPI_STEP;
+	out->dpi_min = r.min;
+	out->dpi_max = r.max;
+	out->dpi_step = r.step;
 	out->dpi = (motion.cpi != 0U) ? motion.cpi : NATIVE_CPI;
 	out->accel_profile = (live.set & LIVE_ACCEL) ? live.accel_profile
 						     : REMAPPR_MOUSE_ACCEL_CURVE;
@@ -268,15 +394,16 @@ static void live_set(uint8_t bit)
 	rebuild();
 }
 
-static int set_dpi(void *user, uint16_t dpi)
+static int set_dpi(void *user, uint16_t value)
 {
 	ARG_UNUSED(user);
-	if (dpi == 0U || !cpi_ok(dpi)) {
+	if (value == 0U || !cpi_ok(value)) {
 		return -EINVAL;
 	}
-	live.dpi = dpi;
+	live.dpi = value;
+	remappr_mouse_dpi_forget(&dpi); /* the app's DPI stands over a button's */
 	live_set(LIVE_DPI);
-	LOG_INF("Live DPI %u", dpi);
+	LOG_INF("Live DPI %u", value);
 	return 0;
 }
 
@@ -311,7 +438,7 @@ static const struct remappr_control_mouse_ops mouse_ops = {
 
 int mouse_config_init(void)
 {
-	static const struct remappr_device_config_desc desc = {
+	static struct remappr_device_config_desc desc = {
 		.info = {
 			.schema_version = REMAPPR_BLOB_READER_VERSION,
 			.fw_major = APP_VERSION_MAJOR,
@@ -328,6 +455,8 @@ int mouse_config_init(void)
 #endif
 	};
 
+	/* The hardware this mouse reports to the host (input-layout plan §1). */
+	desc.info.hw_caps = remappr_caps_runtime();
 	/* The overrides must be in place before the stored config is applied, so
 	 * apply() can tell whether they still belong to it. */
 	live_load();
@@ -335,6 +464,19 @@ int mouse_config_init(void)
 
 	remappr_control_set_mouse_ops(remappr_device_config_control(), &mouse_ops,
 				      NULL);
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+	/* Where the buttons, wheel and sensor sit, when the board says (§2);
+	 * without the node the app draws its generic mouse. */
+	static struct remappr_input_table inputs;
+
+	if (remappr_input_layout_dt(&inputs)) {
+		remappr_control_set_input_ops(remappr_device_config_control(),
+					      &remappr_input_table_ops, &inputs);
+	}
+#endif
+#if defined(CONFIG_REMAPPR_REPORT_RATE)
+	mouse_rate_init(remappr_device_config_control());
+#endif
 	return rc;
 }
 

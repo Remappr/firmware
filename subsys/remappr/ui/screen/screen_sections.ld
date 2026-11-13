@@ -1,0 +1,6 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Link-time list of screen value sources (REMAPPR_SCREEN_SOURCE_DEFINE). */
+
+#include <zephyr/linker/iterable_sections.h>
+
+ITERABLE_SECTION_ROM(remappr_screen_source, Z_LINK_ITERABLE_SUBALIGN)

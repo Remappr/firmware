@@ -34,6 +34,8 @@ static uint8_t bond_base[4];
 static uint8_t prefixes[2] = {REMAPPR_RADIO_PAIR_ADDR_PREFIX, 0};
 static bool bond_set;
 static uint8_t cur_channel;
+/* Power SLEEP: ESB is disabled; the next listen()/tx() brings it back up. */
+static bool radio_off;
 static remappr_phy_rx_cb rx_cb;
 
 static K_SEM_DEFINE(tx_done, 0, 1);
@@ -93,10 +95,33 @@ static int esb_dev_init(remappr_phy_rx_cb cb)
 	return esb_start_rx();
 }
 
+/* Back from radio_off: the full bring-up, on @p channel, receiving. */
+static int radio_back_on(uint8_t channel)
+{
+	cur_channel = channel;
+	int err = radio_configure(ESB_MODE_PRX);
+
+	if (err) {
+		return err;
+	}
+	radio_off = false;
+	return esb_start_rx();
+}
+
+static int esb_dev_sleep(void)
+{
+	esb_disable();
+	radio_off = true;
+	return 0;
+}
+
 static int esb_dev_listen(uint8_t channel)
 {
 	int err;
 
+	if (radio_off) {
+		return radio_back_on(channel);
+	}
 	if (channel == cur_channel) {
 		return 0;
 	}
@@ -117,6 +142,13 @@ static int esb_dev_listen(uint8_t channel)
 static int esb_dev_tx(uint8_t pipe, uint8_t channel,
 		      const uint8_t *buf, size_t len)
 {
+	if (radio_off) {
+		int err = radio_back_on(channel);
+
+		if (err) {
+			return err;
+		}
+	}
 	struct esb_payload payload = {
 		/* Dongle pipes 1..7 all live on our local pipe 1. */
 		.pipe = (pipe == REMAPPR_RADIO_PIPE_PAIRING) ? 0U : 1U,
@@ -205,4 +237,5 @@ const struct remappr_phy_dev_api remappr_phy_dev = {
 	.listen = esb_dev_listen,
 	.tx = esb_dev_tx,
 	.set_bond = esb_dev_set_bond,
+	.sleep = esb_dev_sleep,
 };

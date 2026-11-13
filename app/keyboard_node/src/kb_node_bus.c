@@ -33,6 +33,7 @@
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
 #include <remappr/hid.h>
+#include <remappr/slider.h> /* cluster slider space */
 #include <remappr/hid_report.h>
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 #include <remappr/config_blob.h> /* §N4c mode-A: cluster find/resolve + UID_MAX */
@@ -112,6 +113,15 @@ static void kb_cluster_on_departed(const uint8_t *uid, uint8_t uid_len, void *us
 	kb_cluster_release(uid, uid_len);
 }
 
+/* The slider count source @p src declared in its HELLO, 0 when none. */
+static uint8_t kb_src_sliders(uint8_t src)
+{
+	uint8_t n = 0U;
+
+	(void)remappr_node_bus_src_sliders(src, &n);
+	return n;
+}
+
 static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 {
 	const struct remappr_cluster_config *cc = kb_cluster_config();
@@ -137,7 +147,8 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 		uint16_t enc = 0, ptr = 0;
 
 		if (remappr_node_bus_src_geometry(ev->src, &rows, &cols, &enc, &ptr) &&
-		    kb_cluster_place(uid, uid_len, rows, cols, enc, ptr)) {
+		    kb_cluster_place(uid, uid_len, rows, cols, enc, ptr,
+				     kb_src_sliders(ev->src))) {
 			st = remappr_cluster_resolve_node(
 				remappr_cluster_find(kb_cluster_config(), uid, uid_len),
 				ev->input_id, &abs_pos);
@@ -233,6 +244,53 @@ static bool kb_coordinator_apply_mode_a_encoder(const struct remappr_input_event
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* §N4c mode-A slider (slider cluster proposal A1): the follower's slider rank
+ * (input_id low byte) to its cluster slider index, the position (high byte)
+ * queued for the run loop, which applies it through the config like a local
+ * move. A node mapped statically, or whose first event is a slider, gets its
+ * slider range from its HELLO count here.
+ *
+ * @return true when the event was handled as mode A (including a drop). */
+static bool kb_coordinator_apply_mode_a_slider(const struct remappr_input_event *ev)
+{
+	const struct remappr_cluster_config *cc = kb_cluster_config();
+	uint8_t uid[REMAPPR_CLUSTER_UID_MAX];
+	uint8_t uid_len = 0U;
+
+	if (cc == NULL || !remappr_node_bus_src_uid(ev->src, uid, &uid_len)) {
+		return false; /* no cluster map, or a mode-B / unknown source */
+	}
+
+	struct remappr_cluster_node *node =
+		(struct remappr_cluster_node *)remappr_cluster_find(cc, uid, uid_len);
+
+	if (node != NULL && node->slider_count == 0U) {
+		(void)kb_cluster_place_sliders(node, kb_src_sliders(ev->src));
+	}
+
+	uint8_t abs = 0U;
+
+	if (remappr_cluster_resolve_slider(node, (uint8_t)(ev->input_id & 0xFFU), &abs) !=
+	    REMAPPR_CLUSTER_RESOLVE_OK) {
+		kb_modea_drop_no_node++;
+		LOG_DBG("mode-A slider drop: src %u slider %u", ev->src, ev->input_id & 0xFFU);
+		return true;
+	}
+
+	struct kb_event kev = {
+		.code = (uint16_t)(REMAPPR_KB_SLIDER_BASE + abs),
+		.value = (int32_t)(ev->input_id >> 8),
+		.time_us = kb_modea_capture_us(ev->timestamp),
+	};
+
+	if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {
+		LOG_WRN("mode-A: input queue full, dropping slider %u", abs);
+	}
+	return true;
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+
 static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 {
 	ARG_UNUSED(user);
@@ -274,6 +332,15 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 #endif
 		/* mode B resolves a detent to key/consumer usages on the follower, so
 		 * a raw encoder event from a mode-B link is not something to apply. */
+		return;
+	case REMAPPR_INPUT_SLIDER:
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* A mode-A follower's slider: through the cluster slider space. */
+		if (kb_coordinator_apply_mode_a_slider(ev)) {
+			break;
+		}
+#endif
+		/* A mode-B follower applies its sliders itself. */
 		return;
 	case REMAPPR_INPUT_POINTER: {
 		/* §F pointer action from a follower: input_id packs the op and its
@@ -581,7 +648,9 @@ int kb_node_bus_start(void)
 		const uint8_t rows = (uint8_t)DIV_ROUND_UP(KB_NUM_POSITIONS,
 							   cols > 0 ? cols : 1);
 
-		(void)remappr_node_bus_set_geometry(rows, cols, KB_NUM_ENCODERS, 0);
+		(void)remappr_node_bus_set_geometry(rows, cols, kb_num_encoders(), 0);
+		/* Slider cluster proposal A2: our sliders, for a coordinator to place. */
+		(void)remappr_node_bus_set_sliders(remappr_slider_local_count());
 	}
 
 	/* §N4c: hand a departed follower's cluster range back to the pool, so a

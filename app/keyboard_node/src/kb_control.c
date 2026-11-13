@@ -17,6 +17,16 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+#include <remappr/config_consumer.h>
+#endif
+#if defined(CONFIG_REMAPPR_HOST_VALUES)
+#include <remappr/host_values_svc.h>
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h> /* TBL_POWER */
+#endif
 #include <zephyr/sys/byteorder.h> /* sys_get_le32: read a committed blob's config_version */
 
 #include "kb_internal.h"
@@ -51,15 +61,21 @@
 #include <remappr/personality_adapter.h> /* COMMIT-failure: drop the old §F bindings */
 #endif
 #if defined(CONFIG_REMAPPR_BATTERY)
-#include <remappr/battery.h> /* GET_DIAGNOSTICS v2 battery_soc */
+#include <remappr/battery_svc.h> /* GET_DIAGNOSTICS v2 battery_soc */
 #endif
 #include <remappr/keymap_parse.h> /* struct remappr_key_geom for GET_KEY_LAYOUT */
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+#include <remappr/input_layout_dt.h> /* GET_INPUT_LAYOUT (input-layout plan §2) */
+#endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
 #if defined(REMAPPR_HAVE_CONTROL)
 
 #include <remappr/control.h>
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h>
+#endif
 #include <remappr/capabilities.h> /* board hw-caps for the universal GET_PERSONALITY_MAP */
 #include <remappr/control_usb.h> /* event-frame constants, shared by all transports */
 #include <remappr/control_frag.h> /* §9.2 FRAG: fragment an oversized universal reply */
@@ -199,8 +215,16 @@ static void control_activate_fallback(struct remappr_engine *e)
 
 	LOG_ERR("Committed config failed to decode; running the built-in keymap");
 	remappr_engine_set_keymap(e, km);
-	kb_apply_matrix_debounce(km); /* built-in carries no override: DT defaults */
-	kb_apply_matrix_poll(km);
+	kb_apply_matrix_timing(km); /* built-in carries no override: DT defaults */
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_config_apply(NULL, 0);
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	remappr_power_svc_config_apply(NULL, 0);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	remappr_config_consumers_apply(NULL, 0);
+#endif
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 	remappr_engine_set_autocorrect_dict(e, NULL, 0U);
 	remappr_engine_set_autocorrect(e, false);
@@ -234,8 +258,7 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	 * &setbasesaved choice exactly as boot does (the engine refuses a layer
 	 * the new keymap no longer has). */
 	kb_base_layer_restore(e);
-	kb_apply_matrix_debounce(&cfg_keymap);
-	kb_apply_matrix_poll(&cfg_keymap);
+	kb_apply_matrix_timing(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	/* Re-decode the per-key RGB map from the same freshly-committed blob. */
 	rgb_apply_blob(blob, len);
@@ -244,6 +267,15 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	/* §F: re-decode the semantic action bindings from the same blob and hand
 	 * them to the personality adapter (additive overlay on the keymap). */
 	kb_apply_action_bindings(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_config_apply(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	remappr_power_svc_config_apply(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	remappr_config_consumers_apply(blob, len);
 #endif
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* §15: re-decode the pointer settings from the same freshly-committed blob.
@@ -395,6 +427,47 @@ static const struct remappr_control_keymap_ops control_keymap_ops = {
 	.bounds = control_keymap_bounds,
 };
 
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+/* GET_INPUT_LAYOUT (input-layout plan §2): every keymap position as a KEY input
+ * (the same geometry GET_KEY_LAYOUT serves), then whatever the board declares
+ * in remappr,input-layout. The wire rotation is signed, so a key turned past
+ * 180° goes the other way round. */
+static int input_key_geom(void *user, uint16_t pos, struct remappr_input_def *out)
+{
+	ARG_UNUSED(user);
+
+	const struct remappr_key_geom *g = kb_key_geom(pos);
+
+	if (g == NULL) {
+		return -1;
+	}
+	out->x = g->x;
+	out->y = g->y;
+	out->w = g->w;
+	out->h = g->h;
+	out->rot = (int16_t)(g->rotation > 18000U ? (int32_t)g->rotation - 36000
+						 : (int32_t)g->rotation);
+	out->rotx = g->rotx;
+	out->roty = g->roty;
+	return 0;
+}
+
+/* A declared input's `press` (an encoder's push) is the key reporting that
+ * code: its engine position. */
+static int input_code_position(void *user, uint16_t code)
+{
+	ARG_UNUSED(user);
+	return code_to_position(code);
+}
+
+static struct remappr_input_table kb_inputs = {
+	.form = REMAPPR_INPUT_FORM_PERSONALITY,
+	.key_count = (uint16_t)KB_NUM_POSITIONS,
+	.key_geom = input_key_geom,
+	.code_position = input_code_position,
+};
+#endif
+
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 /* GET_DIAGNOSTICS source (§20): gather the live values into a snapshot. Runs on
  * the dispatch thread, so it reports that thread's stack high-water. */
@@ -417,7 +490,7 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 #if defined(CONFIG_REMAPPR_BATTERY)
 	struct remappr_battery_reading br;
 
-	if (remappr_battery_read(&br) == 0) {
+	if (remappr_battery_svc_get(&br) == 0) {
 		src.battery_soc = &br.soc_percent;
 	}
 #endif
@@ -642,7 +715,17 @@ void control_setup(void)
 			     &engine);
 	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
 	remappr_control_set_keymap_ops(&control, &control_keymap_ops, NULL);
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+	(void)remappr_input_layout_dt(&kb_inputs); /* extra inputs, if declared */
+	remappr_control_set_input_ops(&control, &remappr_input_table_ops, &kb_inputs);
+#endif
 	remappr_control_set_unicode_ops(&control, &control_unicode_ops, &engine);
+#if defined(CONFIG_REMAPPR_PART)
+	remappr_part_control_wire(&control); /* a trackball, a touchpad, ... */
+#endif
+#if defined(CONFIG_REMAPPR_HOST_VALUES)
+	remappr_host_values_control_wire(&control); /* what the host shows on screens */
+#endif
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
 	remappr_control_set_haptic_handler(&control, kb_control_haptic, NULL);
 #endif

@@ -47,6 +47,14 @@ void remappr_pair_dev_reset(struct remappr_pair_dev *p)
 	p->state = REMAPPR_PAIR_DEV_IDLE;
 }
 
+/* The device types a node may pair as: keyboard, mouse, config tool and
+ * joystick (input-layout plan §7). NONE and anything newer are refused. */
+static bool pairable_type(uint8_t device_type)
+{
+	return device_type >= REMAPPR_RADIO_DEV_KEYBOARD &&
+	       device_type <= REMAPPR_RADIO_DEV_JOYSTICK;
+}
+
 int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 			   uint16_t proto_min, uint16_t proto_max,
 			   const uint8_t *device_id, uint8_t node_role,
@@ -55,9 +63,8 @@ int remappr_pair_dev_start(struct remappr_pair_dev *p, uint8_t device_type,
 	if (p == NULL || out == NULL) {
 		return REMAPPR_RC_EINVAL;
 	}
-	if (device_type < REMAPPR_RADIO_DEV_KEYBOARD ||
-	    device_type > REMAPPR_RADIO_DEV_CONFIG_TOOL ||
-	    proto_min > proto_max || proto_min == 0U) {
+	if (!pairable_type(device_type) || proto_min > proto_max ||
+	    proto_min == 0U) {
 		return REMAPPR_RC_EINVAL;
 	}
 	if (out_cap < REMAPPR_PAIR_REQ_LEN) {
@@ -250,8 +257,7 @@ int remappr_pair_dgl_handle_req(struct remappr_pair_dgl *p,
 
 	uint8_t device_type = req[5];
 
-	if (device_type < REMAPPR_RADIO_DEV_KEYBOARD ||
-	    device_type > REMAPPR_RADIO_DEV_CONFIG_TOOL) {
+	if (!pairable_type(device_type)) {
 		return REMAPPR_RC_EINVAL;
 	}
 

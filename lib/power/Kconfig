@@ -1,0 +1,11 @@
+# Remappr device power levels (sleep / wake).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_POWER_LEVELS
+	bool "Remappr power-level clock"
+	depends on REMAPPR
+	help
+	  Pure-C idle clock: time since the last input picks the device power
+	  level (active, idle, sleep, off), each after its own timeout; external
+	  power keeps the device active. No kernel dependency; native_sim-tested.
+	  The service that applies levels is REMAPPR_POWER (subsys).

@@ -1,29 +1,66 @@
-# Remappr battery chemistry description (P2 power/battery).
+# Remappr battery (P2 power/battery): the one place a board says it has a
+# battery and where the charge comes from. The node existing turns the battery
+# on (CONFIG_REMAPPR_BATTERY defaults from it); which source property is set
+# picks the measurement backend. No Kconfig lines, no chosen entries.
 #
-# Optional board-level node describing the cell so nothing about the battery
-# is hardcoded in source (universal config-driven mandate): the open-circuit
-# voltage -> state-of-charge curve used when the measurement backend yields
-# only a voltage (ADC divider, or a fuel gauge without a SoC register).
-# Without this node the firmware falls back to a built-in single-cell
-# Li-ion / Li-Po curve.
+# A cell on an ADC pin behind a resistor divider:
 #
-#     remappr_battery: remappr-battery {
+#     battery {
 #         compatible = "remappr,battery";
-#         ocv-curve = <4200 100  4100 90  4000 80  3920 70  3870 60
-#                      3820 50   3790 40  3770 30  3730 20  3680 10
-#                      3500 5    3300 0>;
+#         io-channels = <&adc 4>;
+#         output-ohms = <10000>;    /* divider: Vadc = Vcell * output / full */
+#         full-ohms = <14000>;
+#         charging-gpios = <&gpio0 29 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 #     };
+#
+# A fuel gauge / PMIC with a Zephyr fuel-gauge driver (MAX17048, BQ27xxx,
+# nPM1300, ...):
+#
+#     battery {
+#         compatible = "remappr,battery";
+#         fuel-gauge = <&max17048>;
+#     };
+#
+# Optional on either: charging-gpios, ocv-curve (the cell's discharge curve,
+# used whenever only a voltage is known; without it a single-cell Li-ion /
+# Li-Po curve applies).
 #
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  Battery cell chemistry for the Remappr battery telemetry engine
-  (lib/battery). Declares the discharge curve so a board with a non-Li-Po
-  cell (or a differently-behaved pack) reports a correct state of charge.
+  A battery on the device and where its charge is measured: an ADC channel
+  behind a divider (io-channels + output-ohms / full-ohms), or a fuel gauge
+  (fuel-gauge). Set exactly one of the two. Optional charger status pin and
+  discharge curve.
 
 compatible: "remappr,battery"
 
 properties:
+  io-channels:
+    type: phandle-array
+    description: |
+      The ADC channel the cell is read on (through output-ohms / full-ohms).
+      Set this or fuel-gauge, not both.
+
+  output-ohms:
+    type: int
+    description: |
+      Divider resistance across the ADC input (Vadc = Vcell * output-ohms /
+      full-ohms). With io-channels; default 1 with full-ohms 2 (a 2:1
+      halving divider).
+
+  full-ohms:
+    type: int
+    description: |
+      Total divider resistance (see output-ohms). With io-channels; default 2.
+
+  fuel-gauge:
+    type: phandle
+    description: |
+      A fuel gauge or PMIC with a Zephyr fuel-gauge driver; its state of
+      charge is used, else its voltage through the curve. Set this or
+      io-channels, not both.
+
   ocv-curve:
     type: array
     description: |
@@ -31,3 +68,11 @@ properties:
       <millivolts percent> pairs, sorted by strictly DESCENDING voltage.
       Voltages between breakpoints interpolate linearly; outside the table
       they clamp to the first/last percentage. At least two pairs.
+
+  charging-gpios:
+    type: phandle-array
+    description: |
+      Optional charger status pin, active while the cell is charging (e.g.
+      a charger IC's CHG output, flags GPIO_ACTIVE_LOW for an open-drain
+      one). The battery service reads it with every sample and takes a new
+      sample when it changes, so plugging in shows at once.

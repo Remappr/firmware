@@ -32,13 +32,13 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h>
-#if defined(CONFIG_REMAPPR_BATTERY)
-#include <remappr/battery.h> /* gauge source for the BLE Battery Service (P2) */
-#endif
 #endif
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
 #endif
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -70,13 +70,8 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 
 #include <remappr/behavior.h>
-#include <remappr/capabilities.h> /* kb_caps_bits(): boot caps + control map */
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-#include <remappr/haptic_svc.h> /* self-apply sink for HAPTIC_PULSE / §7 floods */
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-#include <remappr/oled.h> /* self-apply sink for SET_DISPLAY / §7 floods */
-#endif
+#include <remappr/board_caps.h> /* kb_caps_bits(): boot caps + control map */
+#include <remappr/role_mgr_svc.h> /* remappr_modules_start(): UI services */
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h> /* run-loop active-layer follow + kb_rgb_boot_seed effect */
 #endif
@@ -125,35 +120,14 @@ uint32_t now_us(void) /* shared: kb_control control_emit_input timestamps */
 	return (uint32_t)k_uptime_get_32() * 1000U;
 }
 
-/* Hardware-capability bitmask from the compiled feature set — the one source
- * for the boot path's caps (module gating) and the control plane's universal
- * GET_PERSONALITY_MAP (RUCP §7.2), so the two cannot drift. */
+/* Hardware-capability bitmask — the one source for the boot path's caps
+ * (module gating) and the control plane's universal GET_PERSONALITY_MAP
+ * (RUCP §7.2), so the two cannot drift. A keyboard always has its key matrix;
+ * everything else (encoders, a pointer, USB HID, radio, RGB …) comes from the
+ * board's devicetree and the build (input-layout plan §1). */
 uint32_t kb_caps_bits(void)
 {
-	uint32_t bits = REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX;
-
-#if defined(CONFIG_REMAPPR_HID)
-	bits |= REMAPPR_CAP_USB | REMAPPR_CAP_USB_HID;
-#endif
-#if defined(CONFIG_REMAPPR_BLE)
-	bits |= REMAPPR_CAP_BLE;
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	bits |= REMAPPR_CAP_RADIO_2G4;
-#endif
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	bits |= REMAPPR_CAP_RGB;
-#endif
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-	bits |= REMAPPR_CAP_HAPTIC;
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-	bits |= REMAPPR_CAP_DISPLAY;
-#endif
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-	bits |= REMAPPR_CAP_FLASH_STORAGE;
-#endif
-	return bits;
+	return REMAPPR_CAP_BUTTONS | REMAPPR_CAP_MATRIX | remappr_caps_runtime();
 }
 
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
@@ -161,6 +135,38 @@ uint32_t kb_caps_bits(void)
  * (kb_input_start) calls the shared UI input service directly. */
 #include <remappr/ui_input_svc.h>
 #endif
+
+/* The slider service's binding hook (slider part design §4b): a slider move
+ * resolved by the config's TBL_SLIDER for the layer active NOW, so the engine
+ * first settles every key queued ahead of it (as for an encoder detent). A
+ * follower's slider moves come through here too (remappr_slider_remote). */
+static enum remappr_slider_result kb_slider_bind_engine(const struct remappr_slider_move *mv,
+							struct remappr_slider_level *level)
+{
+	remappr_engine_pump(&engine, now_us());
+	return remappr_engine_slider(&engine, mv, level);
+}
+
+/* One of THIS node's sliders moved: applied here, and on a mode-A link ALSO
+ * forwarded upstream (slider cluster proposal A1) so the coordinator applies
+ * it through the whole-cluster config. The local copy keeps this node right on
+ * parent loss, as for keys; a move the bus refuses is dropped (the next one
+ * carries the absolute position). */
+static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_move *mv,
+						 struct remappr_slider_level *level)
+{
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	if (remappr_node_bus_position_mode_active()) {
+		const struct remappr_input_event sev = {
+			.kind = REMAPPR_INPUT_SLIDER,
+			.input_id = (uint16_t)(((uint16_t)mv->to << 8) | mv->slider),
+		};
+
+		(void)remappr_node_bus_submit_input(&sev);
+	}
+#endif
+	return kb_slider_bind_engine(mv, level);
+}
 
 /* Route one queued raw event into the engine and its additive sinks: a key
  * position, a §4a encoder detent, or a follower's forwarded §F pointer edge. */
@@ -173,6 +179,16 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 		kb_pointer_action(KB_POINTER_EVT_OP(kb_evt->value),
 				  KB_POINTER_EVT_CODE(kb_evt->value),
 				  KB_POINTER_EVT_PRESSED(kb_evt->value), 0U);
+		return;
+	}
+
+	/* A mode-A follower's slider move (slider cluster proposal A1), queued by
+	 * the node-bus RX: its cluster slider index and position. Checked before
+	 * the encoder range, which its codes sit above. */
+	if (kb_evt->code >= REMAPPR_KB_SLIDER_BASE &&
+	    kb_evt->code <= REMAPPR_KB_SLIDER_BASE + UINT8_MAX) {
+		remappr_slider_remote((uint8_t)(kb_evt->code - REMAPPR_KB_SLIDER_BASE),
+				      (uint8_t)kb_evt->value, kb_slider_bind_engine);
 		return;
 	}
 
@@ -316,6 +332,10 @@ static void kb_run_loop(void)
 		}
 #endif
 
+#if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
+		kb_screen_follow(); /* a page may show the active layer */
+#endif
+
 #if defined(CONFIG_REMAPPR_RGB_LED)
 		/* Follow the engine's active layer so per-key colors track layer
 		 * changes (momentary holds, app SET_BASE_LAYER, etc.). */
@@ -353,10 +373,10 @@ static void kb_run_loop(void)
 		}
 #endif
 
-		/* Read the sliders the board declares (`remappr,slider`) on THIS
-		 * (engine) thread, so a brightness change stays serialized with
-		 * engine lighting. No-op without sliders. */
-		remappr_slider_poll();
+		/* Apply the sliders the board declares (`remappr,slider`) on THIS
+		 * (engine) thread: TBL_SLIDER through the engine, a brightness
+		 * change serialized with engine lighting. No-op without sliders. */
+		remappr_slider_poll(kb_slider_bind);
 
 #if defined(REMAPPR_HAVE_CONTROL)
 		/* Service any app control request between events (same thread as
@@ -364,31 +384,6 @@ static void kb_run_loop(void)
 		control_poll();
 #endif
 
-#if defined(CONFIG_REMAPPR_BLE) && defined(CONFIG_REMAPPR_BATTERY)
-		/* P2: keep the BLE Battery Service current. The glue seeds a
-		 * placeholder level when it comes up and has no gauge of its own, so
-		 * without this a direct-BLE host reads that placeholder forever — the
-		 * 2.4 GHz path reports the same charge on its own timer (§5.9), but a
-		 * BLE-only node has no dongle to report to. Slow on purpose: charge
-		 * moves over minutes and BAS notifies only on a change. An unknown
-		 * reading (0xFF) is rejected by the setter rather than reported as a
-		 * bogus charge, and a board with no gauge never gets past the read. */
-		{
-			static uint32_t bas_next_ms;
-			uint32_t ms = k_uptime_get_32();
-
-			/* Wrap-safe (uptime ms wraps at ~49.7 days). */
-			if ((int32_t)(ms - bas_next_ms) >= 0) {
-				struct remappr_battery_reading br;
-
-				bas_next_ms = ms + (uint32_t)
-					CONFIG_REMAPPR_BLE_BATTERY_REPORT_S * 1000U;
-				if (remappr_battery_read(&br) == 0) {
-					(void)remappr_ble_set_battery(br.soc_percent);
-				}
-			}
-		}
-#endif
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR_PROFILE)
 		/* §G3: every ~2 s, report the engine hot-path cost so a real
@@ -489,6 +484,11 @@ static int kb_start_transports(void)
 		/* Non-fatal: the wired (USB) path still types. */
 	}
 #endif
+#if defined(CONFIG_REMAPPR_POWER)
+	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
+	 * radio sleep (never on external power). */
+	(void)remappr_power_svc_start();
+#endif
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
 	/* §5.4 downstream host-state plane: register the LED/LAYER sinks (idempotent)
@@ -504,30 +504,19 @@ static int kb_start_transports(void)
 	 * forwarding (follower forwards upstream; master merges followers in). Here,
 	 * not in one boot path, so the legacy entry point gets a bus too. */
 	(void)kb_node_bus_start();
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-	/* Register the HAPTIC_TRIGGER self-apply sink: HAPTIC_PULSE (and any §7
-	 * flood) is otherwise sent to the cluster but never felt on this node. A
-	 * board with no `remappr,haptic` actuator runs envelope-only. */
-	(void)remappr_haptic_init();
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-	/* Same for DISPLAY_DATA; state-only without a chosen zephyr,display. */
-	(void)remappr_oled_init();
-#endif
 #endif
 
 	return 0;
 }
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
-/* Start the LED render loop, apply the per-key map from the stored config, and
- * seed a visible boot effect. Must run after the engine is up (reads the active
- * layer) and after cfg_store is initialized (read by rgb_apply_from_store).
- * remappr_rgb_led_init() is idempotent, so a prior module-manager init is fine.
- * Shared by both entry points. */
+/* Apply the per-key map from the stored config and seed a visible boot effect.
+ * The module manager started the LED service (the render loop); without it
+ * (a personality that does not ask for RGB) this only latches state. Must run
+ * after the engine is up (reads the active layer) and after cfg_store is
+ * initialized (read by rgb_apply_from_store). Shared by both entry points. */
 static void kb_rgb_boot_seed(void)
 {
-	(void)remappr_rgb_led_init();
 	rgb_apply_from_store();
 	rgb_last_layer = remappr_engine_active_layer(&engine);
 	remappr_rgb_led_set_layer(rgb_last_layer);
@@ -586,9 +575,7 @@ static int kb_boot_hal(void)
 	return 0;
 }
 
-/* Capabilities derived from the compiled feature set (kb_caps_bits(), shared
- * with the control plane), until a board declares a remappr,capabilities
- * devicetree node (CONFIG_REMAPPR_CAPABILITIES_DT). */
+/* The board's capabilities (kb_caps_bits(), shared with the control plane). */
 static const struct remappr_capabilities *kb_boot_caps(void)
 {
 	static struct remappr_capabilities caps;
@@ -627,8 +614,8 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 		return err;
 	}
 #if defined(CONFIG_REMAPPR_RGB_LED)
-	/* The module manager already brought rgb_led's core up in the modules
-	 * phase; this adds the app-specific per-key map + boot effect. */
+	/* The boot path already started the modules (rgb_led's core among them);
+	 * this adds the app-specific per-key map + boot effect. */
 	kb_rgb_boot_seed();
 #endif
 #if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
@@ -680,6 +667,10 @@ int main(void)
 	if (err) {
 		return err;
 	}
+
+	/* UI services (RGB, haptic, OLED, ...) start as modules, after the node
+	 * bus is up so their cluster sinks see its traffic from the first frame. */
+	(void)remappr_modules_start(REMAPPR_PERSONALITY_KEYBOARD_NODE);
 
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	kb_rgb_boot_seed();

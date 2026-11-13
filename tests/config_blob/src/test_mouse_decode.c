@@ -199,8 +199,8 @@ ZTEST(mouse_decode, test_v2_short_tail_and_version)
 		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
 
 	bb_init(&b);
-	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 3);
-	for (int i = 0; i < 16; i++) {
+	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 4);
+	for (int i = 0; i < 28; i++) {
 		bb_put8(&b, 0);
 	}
 	bb_table_end(&b);
@@ -237,4 +237,111 @@ ZTEST(mouse_decode, test_v2_golden)
 	zassert_equal(cfg.flags, REMAPPR_MOUSE_FLAG_INVERT_Y);
 	zassert_equal(cfg.scroll_divisor, 2);
 	zassert_mem_equal(cfg.button_map, want_map, sizeof(want_map));
+}
+
+/* ---- TBL_MOUSE version 3: DPI stages (input-layout plan §3) --------------- */
+
+/* A v3 table: no curve, flags 0, identity button map, then @p tail (12 B). */
+static void v3_blob(struct bb *b, uint16_t cpi, const uint8_t tail[12])
+{
+	bb_init(b);
+	bb_table_begin(b, REMAPPR_TBL_MOUSE, 3);
+	bb_put16(b, cpi);
+	bb_put16(b, 0);
+	bb_put8(b, 0);
+	bb_put8(b, 0);
+	bb_put8(b, 0); /* scroll divisor */
+	bb_put8(b, 0);
+	for (uint8_t i = 0; i < 8; i++) {
+		bb_put8(b, i);
+	}
+	for (int i = 0; i < 12; i++) {
+		bb_put8(b, tail[i]);
+	}
+	bb_table_end(b);
+	bb_finalize(b, 2, 1, 1);
+}
+
+static int decode_v3(const uint8_t tail[12], struct remappr_mouse_config *cfg)
+{
+	struct bb b;
+
+	v3_blob(&b, 800, tail);
+	return remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+					   ARRAY_SIZE(accel_pool), cfg);
+}
+
+/* The TBL_MOUSE v3 payload the client compiler writes for
+ * { dpiStages: [400, 800, 1600], dpiStage: 1 } (cpi = the starting stage;
+ * remapprClientFirmware src/config/__tests__/remappr.device.test.ts). */
+ZTEST(mouse_decode, test_v3_golden)
+{
+	static const uint8_t payload[] = {
+		0x20, 0x03, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+		0x03, 0x01, 0x90, 0x01, 0x20, 0x03, 0x40, 0x06, 0x00, 0x00, 0x00, 0x00,
+	};
+	struct bb b;
+	struct remappr_mouse_config cfg;
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 3);
+	for (size_t i = 0; i < sizeof(payload); i++) {
+		bb_put8(&b, payload[i]);
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.cpi, 800);
+	zassert_equal(cfg.dpi_stage_count, 3);
+	zassert_equal(cfg.dpi_stage, 1);
+	zassert_equal(cfg.dpi_stages[0], 400);
+	zassert_equal(cfg.dpi_stages[2], 1600);
+	zassert_equal(cfg.button_map[7], 7, "the v2 tail still reads");
+}
+
+ZTEST(mouse_decode, test_v3_no_stages)
+{
+	static const uint8_t tail[12] = {0};
+	struct remappr_mouse_config cfg;
+
+	zassert_equal(decode_v3(tail, &cfg), REMAPPR_CONFIG_OK);
+	zassert_equal(cfg.dpi_stage_count, 0);
+	zassert_equal(cfg.dpi_stage, 0);
+}
+
+ZTEST(mouse_decode, test_v3_bounds)
+{
+	static const uint8_t six[12] = {6, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0};
+	static const uint8_t past[12] = {2, 2, 0x90, 0x01, 0x20, 0x03};
+	static const uint8_t unset[12] = {2, 0, 0x90, 0x01, 0x00, 0x00};
+	struct remappr_mouse_config cfg;
+
+	zassert_equal(decode_v3(six, &cfg), REMAPPR_CONFIG_ERR_BOUNDS,
+		      "more than five stages");
+	zassert_equal(decode_v3(past, &cfg), REMAPPR_CONFIG_ERR_BOUNDS,
+		      "starting stage past the list");
+	zassert_equal(decode_v3(unset, &cfg), REMAPPR_CONFIG_ERR_BOUNDS,
+		      "a listed stage of 0");
+	zassert_equal(cfg.dpi_stage_count, 0, "a refusal leaves no stages");
+	zassert_equal(cfg.button_map[1], 1, "and the identity map");
+}
+
+ZTEST(mouse_decode, test_v3_short_tail)
+{
+	struct bb b;
+	struct remappr_mouse_config cfg;
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_MOUSE, 3);
+	for (int i = 0; i < 6 + 10 + 11; i++) { /* one byte short */
+		bb_put8(&b, 0);
+	}
+	bb_table_end(&b);
+	bb_finalize(&b, 2, 1, 1);
+	zassert_equal(remappr_config_decode_mouse(b.buf, b.len, accel_pool,
+						  ARRAY_SIZE(accel_pool), &cfg),
+		      REMAPPR_CONFIG_ERR_TABLE_FRAME);
 }

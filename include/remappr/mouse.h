@@ -48,6 +48,9 @@ extern "C" {
 /** Largest scroll divisor (wheel counts per reported step). */
 #define REMAPPR_MOUSE_SCROLL_DIV_MAX 16U
 
+/** Most DPI stages a config may list (TBL_MOUSE v3; input-layout plan §3). */
+#define REMAPPR_MOUSE_DPI_STAGES_MAX 5U
+
 /** One point on the pointer acceleration curve (input speed -> output gain). */
 struct remappr_mouse_accel_point {
 	uint16_t speed_in;   /* input speed threshold (counts per sample)   */
@@ -170,6 +173,44 @@ void remappr_mouse_xform_wheel(struct remappr_mouse_xform *x,
  *  or out of range. */
 int remappr_mouse_map_button(const struct remappr_mouse_motion *m,
 			     uint8_t button);
+
+/* ---- DPI stages and sniper (input-layout plan §3) ---------------------------
+ *
+ * What the DEVICE actions on a mouse button do to the DPI: step through the
+ * config's stages, set a DPI, or hold a sniper DPI. A button's choice stands
+ * over the base DPI (the config's, or the app's live SET_DPI) until the base
+ * changes; a held sniper stands over both. Pure; the image owns one state.
+ */
+
+/** DPI-button state. Drive it through the helpers below. */
+struct remappr_mouse_dpi {
+	uint16_t stages[REMAPPR_MOUSE_DPI_STAGES_MAX];
+	uint8_t  count;  /**< stages listed; 0 = the stage steps do nothing */
+	uint8_t  stage;  /**< the stage last stepped to                     */
+	uint16_t chosen; /**< DPI a button chose; 0 = none, the base applies */
+	uint16_t sniper; /**< DPI while a sniper button is held; 0 = none    */
+};
+
+/** Start on @p stage of @p count @p stages (count clamped to the maximum, stage
+ *  to the list), with no button choice and no sniper held. */
+void remappr_mouse_dpi_init(struct remappr_mouse_dpi *d, const uint16_t *stages,
+			    uint8_t count, uint8_t stage);
+
+/** The DPI in force: a held sniper, else a button's choice, else @p base. */
+uint16_t remappr_mouse_dpi_in_force(const struct remappr_mouse_dpi *d,
+				    uint16_t base);
+
+/**
+ * Apply one edge of a DEVICE action (enum remappr_device_action, <remappr/
+ * action.h>) with its DPI @p value. The stage steps and DPI_SET act on the
+ * press; SNIPER holds its DPI from press to release. Unknown actions do nothing.
+ * @return true when the DPI in force may have changed.
+ */
+bool remappr_mouse_dpi_action(struct remappr_mouse_dpi *d, uint8_t action,
+			      uint16_t value, bool pressed);
+
+/** Drop a button's choice, so the base applies again (the app set the DPI). */
+void remappr_mouse_dpi_forget(struct remappr_mouse_dpi *d);
 
 #ifdef __cplusplus
 }

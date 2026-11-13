@@ -29,6 +29,7 @@
 #include <remappr/config_store.h>
 #include <remappr/profile_slots.h>
 #include <remappr/relay_stats.h>
+#include <remappr/input_layout.h>
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 #include <remappr/diagnostics.h>
 #endif
@@ -220,6 +221,8 @@ enum remappr_control_cap {
 	REMAPPR_CTRL_VERB_CAP_MOUSE    = 1u << 11, /* MOUSE-namespace ops wired (§5.4) */
 	REMAPPR_CTRL_VERB_CAP_CLUSTER_DIAG = 1u << 12, /* GET_CLUSTER_DIAG source wired */
 	REMAPPR_CTRL_VERB_CAP_UNICODE  = 1u << 14, /* unicode input-method ops wired  */
+	REMAPPR_CTRL_VERB_CAP_JOYSTICK = 1u << 15, /* JOYSTICK-namespace ops wired    */
+	REMAPPR_CTRL_VERB_CAP_SENSOR   = 1u << 16, /* SENSOR-namespace ops wired      */
 	/* SUBSCRIBE_EVENTS/UNSUBSCRIBE (§7.5) are discovered via the manifest, not a
 	 * capability bit — 1u << 13 is reserved for a future per-event-class cap. */
 };
@@ -429,7 +432,16 @@ enum remappr_control_namespace {
 	REMAPPR_NS_PROFILES = 0x06,
 	REMAPPR_NS_DONGLE   = 0x07,
 	REMAPPR_NS_RADIO    = 0x08,
-	/* 0x09-0x7F reserved (append-only); 0x80-0xFF never valid */
+	/* Personality-neutral input verbs: the input layout of any device
+	 * (docs/input-layout-joystick-plan.md §2). */
+	REMAPPR_NS_INPUT    = 0x09,
+	/* Personality-neutral sensor settings, procedures and readings of any
+	 * sensor class (docs/sensor-settings-plan.md §3). */
+	REMAPPR_NS_SENSOR   = 0x0A,
+	/* Values the host pushes for the device's screens (display part design
+	 * §4, include/remappr/host_values.h). */
+	REMAPPR_NS_HOST     = 0x0B,
+	/* 0x0C-0x7F reserved (append-only); 0x80-0xFF never valid */
 };
 
 /* Universal Control Header (§4.2): 8 bytes, little-endian. The member is named
@@ -671,6 +683,246 @@ struct remappr_control_mouse_ops {
 	int (*set_scroll_mode)(void *user, uint8_t mode);
 };
 
+// pattern-check: skip Strategy extended — joystick_ops mirrors the mouse_ops wired-handler idiom above; consts + structs
+/* ---- JOYSTICK namespace (0x03, input-layout plan §4) ----------------------
+ * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
+ * REMAPPR_NS_JOYSTICK. PROVISIONAL: the manifest lists the namespace with
+ * ns_version 0 until the layouts below are frozen. Wired via
+ * remappr_control_set_joystick_ops(); each verb is manifest-listed only when
+ * its op is non-NULL. "axis" in an argument is the ANALOG INPUT index (0..5),
+ * not the report axis it maps to. */
+enum remappr_joystick_verb {
+	/** data: u8 version(=1) | u8 n | n x {i16 raw, i16 value} | u32 buttons |
+	 *  u8 hat. raw = the input's ADC count (before the noise filter), value =
+	 *  what it puts on its report axis. Plaintext-open read. */
+	REMAPPR_JOYSTICK_GET_AXIS_STATE  = 0x01,
+	/** arg: u8 axis | u8 out_axis (0..5, 0xFF off) | u8 flags (bit0 invert,
+	 *  bit1 radial). Sealed, mutating; live until the next COMMIT, not
+	 *  stored. */
+	REMAPPR_JOYSTICK_SET_AXIS_MAP    = 0x02,
+	/** arg: u8 axis | u8 inner_pct | u8 outer_pct. Sealed, mutating; live
+	 *  until the next COMMIT, not stored. */
+	REMAPPR_JOYSTICK_SET_DEADZONE    = 0x03,
+	/** arg: u8 axis (0xFF = every input) | u8 step (enum
+	 *  remappr_joy_calibrate_step). Sealed, mutating. FINISH stores the
+	 *  calibration (the unit's, never the config's) and, when the device
+	 *  measures them, replies the deadzones its holds suggest: u8 version(=1)
+	 *  | u8 n | n x {u8 inner_pct | u8 outer_pct} (0xFF = none measured; a
+	 *  radial stick's two inputs carry the stick's). The other steps reply
+	 *  nothing. */
+	REMAPPR_JOYSTICK_CALIBRATE       = 0x04,
+	/** data: u8 version(=1) | u8 hat_ways | u8 n | n x {u8 out_axis | u8 flags
+	 *  | u8 curve | u8 inner_pct | u8 outer_pct | i16 min | i16 centre |
+	 *  i16 max}, then n x {u8 fuzz | u8 cal_flags} (the noise filter, raw
+	 *  counts capped at 255; REMAPPR_JOY_CAL_FLAG_*), which a reader that
+	 *  stops after the first n entries never sees. Plaintext-open read. */
+	REMAPPR_JOYSTICK_GET_AXIS_CONFIG = 0x05,
+	/* 0x06..0x7F reserved. */
+};
+
+/** The JOYSTICK namespace's manifest ns_version while provisional. */
+#define REMAPPR_JOYSTICK_NS_VERSION 0U
+
+/** CALIBRATE steps. */
+enum remappr_joy_calibrate_step {
+	REMAPPR_JOY_CAL_BEGIN  = 0, /* start capturing: sweep the stick       */
+	REMAPPR_JOY_CAL_CENTRE = 1, /* the stick rests: take it as the centre */
+	REMAPPR_JOY_CAL_FINISH = 2, /* end the capture, apply and store it    */
+	REMAPPR_JOY_CAL_CANCEL = 3, /* drop the capture                       */
+	REMAPPR_JOY_CAL_RESET  = 4, /* back to the board's default, stored    */
+	REMAPPR_JOY_CAL_UNDO   = 5, /* back to the calibration before the last
+				     * FINISH, RESET or UNDO, stored          */
+};
+
+/** GET_AXIS_CONFIG cal_flags: an UNDO would restore an earlier calibration
+ *  (kept until the unit restarts). */
+#define REMAPPR_JOY_CAL_FLAG_UNDO (1U << 0)
+
+/** CALIBRATE axis byte: every input at once. */
+#define REMAPPR_JOY_CAL_ALL_AXES 0xFFU
+
+/** Analog inputs a joystick reply may carry (= the report's axes). */
+#define REMAPPR_CONTROL_JOY_AXES_MAX 6U
+
+/** JOYSTICK wire sizes. */
+#define REMAPPR_CONTROL_JOY_STATE_HDR_LEN   2U /* version + n            */
+#define REMAPPR_CONTROL_JOY_STATE_AXIS_LEN  4U /* i16 raw + i16 value     */
+#define REMAPPR_CONTROL_JOY_STATE_TAIL_LEN  5U /* u32 buttons + u8 hat    */
+#define REMAPPR_CONTROL_JOY_CONFIG_HDR_LEN  3U /* version + hat_ways + n  */
+#define REMAPPR_CONTROL_JOY_CONFIG_AXIS_LEN 11U
+#define REMAPPR_CONTROL_JOY_CONFIG_CAL_LEN  2U /* fuzz + cal_flags, after */
+#define REMAPPR_CONTROL_SET_AXIS_MAP_ARGLEN 3U
+#define REMAPPR_CONTROL_SET_DEADZONE_ARGLEN 3U
+#define REMAPPR_CONTROL_CALIBRATE_ARGLEN    2U
+#define REMAPPR_CONTROL_JOY_SUGGEST_HDR_LEN  2U /* version + n            */
+#define REMAPPR_CONTROL_JOY_SUGGEST_AXIS_LEN 2U /* inner_pct + outer_pct  */
+
+/** One analog input's live state (GET_AXIS_STATE). */
+struct remappr_control_joy_axis_state {
+	int16_t raw;
+	int16_t value;
+};
+
+/** The joystick's live state (GET_AXIS_STATE). */
+struct remappr_control_joy_state {
+	uint8_t  count; /* analog inputs, <= REMAPPR_CONTROL_JOY_AXES_MAX */
+	struct remappr_control_joy_axis_state axis[REMAPPR_CONTROL_JOY_AXES_MAX];
+	uint32_t buttons;
+	uint8_t  hat;
+};
+
+/** One analog input's config and calibration (GET_AXIS_CONFIG). */
+struct remappr_control_joy_axis_config {
+	uint8_t out_axis;
+	uint8_t flags;
+	uint8_t curve;
+	uint8_t inner_pct;
+	uint8_t outer_pct;
+	int16_t min;
+	int16_t centre;
+	int16_t max;
+	uint16_t fuzz;     /* the noise filter, raw counts */
+	uint8_t cal_flags; /* REMAPPR_JOY_CAL_FLAG_*       */
+};
+
+/** The deadzones a finished calibration suggests (CALIBRATE FINISH reply),
+ *  per input; 0xFF = none measured. */
+struct remappr_control_joy_suggest {
+	uint8_t count; /* analog inputs, <= REMAPPR_CONTROL_JOY_AXES_MAX */
+	uint8_t inner_pct[REMAPPR_CONTROL_JOY_AXES_MAX];
+	uint8_t outer_pct[REMAPPR_CONTROL_JOY_AXES_MAX];
+};
+
+/** The joystick's config (GET_AXIS_CONFIG). */
+struct remappr_control_joy_config {
+	uint8_t hat_ways;
+	uint8_t count; /* analog inputs, <= REMAPPR_CONTROL_JOY_AXES_MAX */
+	struct remappr_control_joy_axis_config axis[REMAPPR_CONTROL_JOY_AXES_MAX];
+};
+
+/**
+ * JOYSTICK-namespace ops (§4), wired by the joystick app. Any member may be
+ * NULL — that verb then reports ERR_CMD and is absent from the manifest. The
+ * getters return 0, or non-zero for ERR_STATE. The setters return 0, or
+ * non-zero for an input or value out of range (ERR_ARG). calibrate returns 0,
+ * -EINVAL for an input or step out of range (ERR_ARG), or another negative
+ * value when the step does not fit the capture (finish before a centre, too
+ * narrow a sweep, a store failure: ERR_STATE). All run on the dispatch thread.
+ */
+struct remappr_control_joystick_ops {
+	int (*get_axis_state)(void *user, struct remappr_control_joy_state *out);
+	int (*set_axis_map)(void *user, uint8_t axis, uint8_t out_axis, uint8_t flags);
+	int (*set_deadzone)(void *user, uint8_t axis, uint8_t inner_pct,
+			    uint8_t outer_pct);
+	int (*calibrate)(void *user, uint8_t axis, uint8_t step);
+	int (*get_axis_config)(void *user, struct remappr_control_joy_config *out);
+	/* Optional: what the last FINISH measured. NULL = FINISH replies no data. */
+	int (*cal_suggest)(void *user, struct remappr_control_joy_suggest *out);
+};
+
+// pattern-check: skip Strategy extended — sensor_ops mirrors the joystick_ops wired-handler idiom above; consts + one struct
+/* ---- PART namespace (0x0A, was SENSOR; docs/part-wire-v1.md) -----------------
+ * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
+ * REMAPPR_NS_SENSOR (the PART namespace keeps the id). FROZEN at ns_version 1:
+ * the layouts below; new verbs, registry ids and appended reply bytes only.
+ * Wired via remappr_control_set_sensor_ops() (subsys/remappr/part does it);
+ * every verb names the part by index and, where it matters, the channel
+ * (0 for a single-unit part). Reply bodies are built by lib/parts/settings
+ * (<remappr/part.h>, remappr_part_enc_*). Built only with
+ * CONFIG_REMAPPR_PART_SETTINGS. */
+enum remappr_part_verb {
+	/** arg: u8 first (absent = 0). data: remappr_part_enc_sensors(); the host
+	 *  re-issues from first + n until it has total. Plaintext-open read. */
+	REMAPPR_SENSOR_GET_SENSORS          = 0x01,
+	/** arg: u8 part | u8 position | [u8 ch]. data: remappr_part_enc_setting();
+	 *  a setting that is not PER_CHANNEL answers for channel 0. Plaintext-open
+	 *  read. */
+	REMAPPR_SENSOR_GET_SETTING          = 0x02,
+	/** arg: u8 part | u8 id | u8 ch | i32 value. data: i32 applied. Sealed,
+	 *  mutating; live until the next COMMIT, not stored. */
+	REMAPPR_SENSOR_SET_SETTING          = 0x03,
+	/** arg: u8 part | u8 position. data: remappr_part_enc_procedure().
+	 *  Plaintext-open read. */
+	REMAPPR_SENSOR_GET_PROCEDURE        = 0x04,
+	/** arg: u8 part | u8 id | u8 step (enum remappr_part_step) | u8 ch
+	 *  (REMAPPR_PART_CH_ALL = every channel). data: the status. Sealed,
+	 *  mutating. */
+	REMAPPR_SENSOR_RUN_PROCEDURE        = 0x05,
+	/** arg: u8 part | u8 id | [u8 ch]. data: remappr_part_enc_status().
+	 *  Plaintext-open read. */
+	REMAPPR_SENSOR_GET_PROCEDURE_STATUS = 0x06,
+	/** arg: u8 part | [u8 ch]. data: remappr_part_enc_metrics(). Plaintext-
+	 *  open read. */
+	REMAPPR_SENSOR_GET_METRICS          = 0x07,
+	/** arg: u8 part | [u8 first]. data: remappr_part_enc_io(). Plaintext-open
+	 *  read. */
+	REMAPPR_SENSOR_GET_IO               = 0x08,
+	/** arg: u8 part | u8 id | u8 ch. data: remappr_part_enc_suggestions().
+	 *  Plaintext-open read. */
+	REMAPPR_SENSOR_GET_PROCEDURE_RESULT = 0x09,
+	/* 0x0A..0x7F reserved. */
+};
+
+/** The PART namespace's manifest ns_version: frozen. */
+#define REMAPPR_SENSOR_NS_VERSION 1U
+
+/** Most parts a device reports. */
+#define REMAPPR_CONTROL_SENSORS_MAX 8U
+/** Most metrics a part reports (GET_METRICS fits the 48-byte unsealed chunk). */
+#define REMAPPR_CONTROL_SENSOR_METRICS_MAX 5U
+
+/** PART argument lengths (the least each verb takes). */
+#define REMAPPR_CONTROL_SENSOR_GET_ARGLEN    2U /* part | position or id [| ch]  */
+#define REMAPPR_CONTROL_SENSOR_SET_ARGLEN    7U /* part | id | ch | i32 value    */
+#define REMAPPR_CONTROL_SENSOR_RUN_ARGLEN    4U /* part | id | step | ch         */
+#define REMAPPR_CONTROL_SENSOR_METRIC_ARGLEN 1U /* part [| ch]                   */
+#define REMAPPR_CONTROL_SENSOR_IO_ARGLEN     1U /* part [| first]                */
+#define REMAPPR_CONTROL_SENSOR_RESULT_ARGLEN 3U /* part | id | ch                */
+
+struct remappr_part_desc;
+struct remappr_part_status;
+struct remappr_part_suggestion;
+
+/**
+ * PART-namespace ops. @ref count and @ref desc are required; any other member
+ * may be NULL — that verb then reports ERR_CMD and is absent from the
+ * manifest. Each returns 0, -EINVAL / -ENOENT for an unknown part, setting,
+ * procedure, channel or a value out of range (ERR_ARG), or another negative
+ * value when the request does not fit the part's state: not ready, a gated
+ * option before its procedure, a step out of order (ERR_STATE). All run on
+ * the dispatch thread.
+ */
+struct remappr_control_sensor_ops {
+	uint8_t (*count)(void *user);
+	const struct remappr_part_desc *(*desc)(void *user, uint8_t part);
+	int (*get)(void *user, uint8_t part, uint8_t ch, uint8_t id, int32_t *value,
+		   int32_t *dflt);
+	int (*set)(void *user, uint8_t part, uint8_t ch, uint8_t id, int32_t value,
+		   int32_t *applied);
+	int (*run)(void *user, uint8_t part, uint8_t ch, uint8_t proc, uint8_t step,
+		   struct remappr_part_status *st);
+	int (*status)(void *user, uint8_t part, uint8_t ch, uint8_t proc,
+		      struct remappr_part_status *st);
+	int (*metrics)(void *user, uint8_t part, uint8_t ch, int32_t *values);
+	/** @return suggestions written into @p out (up to @p max), or a negative
+	 *  errno. */
+	int (*suggest)(void *user, uint8_t part, uint8_t ch, uint8_t proc,
+		       struct remappr_part_suggestion *out, uint8_t max);
+};
+
+/* ---- INPUT namespace (0x09, input-layout plan §2) -------------------------
+ * Namespace-scoped opcodes, served ONLY via the 0xE2/UCH router under
+ * REMAPPR_NS_INPUT. Wired via remappr_control_set_input_ops(); the namespace is
+ * absent from the manifest/personality map until then. */
+enum remappr_input_verb {
+	/** arg: u16 start (absent = 0). data: u8 version | u8 form | u16 total |
+	 *  u16 start | u8 count | count x 20-B entry (<remappr/input_layout.h>).
+	 *  Plaintext-open read, paged like GET_KEY_LAYOUT: the host re-issues with
+	 *  start += count until start >= total. */
+	REMAPPR_INPUT_GET_INPUT_LAYOUT = 0x01,
+	/* 0x02..0x7F reserved. */
+};
+
 /* GET_RATE_LIMITS reply (§7.4): u8 version(=1) | u8 supported_mask | u16
  * usb_cap_hz | u16 radio_cap_hz | u16 current_hz (LE). supported_mask indexes
  * remappr_report_rate_steps[]; a cap of 0 means that transport leg is absent. */
@@ -796,6 +1048,36 @@ struct remappr_control {
 	 * and the namespace is absent from the manifest/personality map. */
 	const struct remappr_control_mouse_ops *mouse_ops;
 	void                                   *mouse_user;
+
+	/* Optional JOYSTICK-namespace ops (input-layout plan §4). NULL until
+	 * wired via remappr_control_set_joystick_ops(); the JOYSTICK verbs then
+	 * report ERR_CMD and the namespace is absent from the manifest. */
+	const struct remappr_control_joystick_ops *joystick_ops;
+	void                                      *joystick_user;
+
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	/* Optional INPUT-namespace layout source (input-layout plan §2). NULL
+	 * until wired via remappr_control_set_input_ops(); GET_INPUT_LAYOUT then
+	 * reports ERR_CMD and the namespace is absent from the manifest. */
+	const struct remappr_input_layout_ops *input_ops;
+	void                                  *input_user;
+#endif
+
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	/* Optional HOST-namespace ops (display part design §4). NULL until wired
+	 * via remappr_control_set_host_ops(); the HOST verbs then report ERR_CMD
+	 * and the namespace is absent from the manifest. */
+	const struct remappr_control_host_ops *host_ops;
+	void                                  *host_user;
+#endif
+
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+	/* Optional SENSOR-namespace ops (sensor-settings plan §3). NULL until
+	 * wired via remappr_control_set_sensor_ops(); the SENSOR verbs then
+	 * report ERR_CMD and the namespace is absent from the manifest. */
+	const struct remappr_control_sensor_ops *sensor_ops;
+	void                                    *sensor_user;
+#endif
 
 	/* Optional COMMON report-rate ops (§7.4). NULL until wired via
 	 * remappr_control_set_rate_ops(); GET_RATE_LIMITS / SET_REPORT_RATE then
@@ -944,6 +1226,16 @@ void remappr_control_set_mouse_ops(struct remappr_control *c,
 				   void *user);
 
 /**
+ * Wire the JOYSTICK-namespace ops (input-layout plan §4) into the control
+ * core: the wired verbs appear in the manifest (ns_version 0, provisional),
+ * the JOYSTICK namespace joins the personality map and the CAP_JOYSTICK bit is
+ * set. Pass @p ops = NULL to disable again.
+ */
+void remappr_control_set_joystick_ops(struct remappr_control *c,
+				      const struct remappr_control_joystick_ops *ops,
+				      void *user);
+
+/**
  * Wire the COMMON report-rate ops (§7.4) into the control core, enabling the
  * GET_RATE_LIMITS / SET_REPORT_RATE verbs. @p ops reports the transport rate
  * ceilings + current rate and applies a core-clamped rate. Pass @p ops = NULL to
@@ -953,6 +1245,46 @@ void remappr_control_set_mouse_ops(struct remappr_control *c,
 void remappr_control_set_rate_ops(struct remappr_control *c,
 				  const struct remappr_control_rate_ops *ops,
 				  void *user);
+
+/**
+ * Wire the SENSOR-namespace ops (sensor-settings plan §3) into the control
+ * core: the wired verbs appear in the manifest (ns_version 0, provisional),
+ * SENSOR joins the personality map and the CAP_SENSOR bit is set. @p ops must
+ * outlive the control core. Pass @p ops = NULL to disable again. Built only
+ * when CONFIG_REMAPPR_PART_SETTINGS is set.
+ */
+// pattern-check: skip Strategy extended — host_ops mirrors sensor_ops; one struct + one setter
+/** HOST-namespace ops (display part design §4; verbs and layouts in
+ *  include/remappr/host_values.h). */
+struct remappr_control_host_ops {
+	/** The keys the stored screens show, up to @p cap into @p out.
+	 *  @return how many. */
+	int (*keys)(void *user, uint8_t *out, uint8_t cap);
+	/** One SET_HOST_VALUE. @return >= 0, or -EINVAL / -ENOSPC. */
+	int (*set)(void *user, uint8_t key, uint8_t type, uint8_t off, uint8_t total,
+		   const uint8_t *data, size_t len);
+	/** CLEAR_HOST_VALUES. */
+	void (*clear)(void *user);
+};
+
+/** Wire the HOST namespace (subsys/remappr/host_values does it). */
+void remappr_control_set_host_ops(struct remappr_control *c,
+				  const struct remappr_control_host_ops *ops, void *user);
+
+void remappr_control_set_sensor_ops(struct remappr_control *c,
+				    const struct remappr_control_sensor_ops *ops,
+				    void *user);
+
+/**
+ * Wire the INPUT-namespace layout source (input-layout plan §2) into the
+ * control core: GET_INPUT_LAYOUT answers from @p ops and INPUT joins the
+ * manifest and the personality map. @p ops must outlive the control core.
+ * Pass @p ops = NULL to disable again. Built only when
+ * CONFIG_REMAPPR_INPUT_LAYOUT is set.
+ */
+void remappr_control_set_input_ops(struct remappr_control *c,
+				   const struct remappr_input_layout_ops *ops,
+				   void *user);
 
 /**
  * Wire a radio-unpair hook (P1 node re-pair) into the control core, enabling the

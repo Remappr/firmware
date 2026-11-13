@@ -42,6 +42,29 @@ ZTEST(node_proto_input_event, test_byte_layout)
 	zassert_equal(out[5], 0x12); /* ts LE high */
 }
 
+/* A slider move (slider cluster proposal A1): kind 0x5, the position in
+ * input_id's high byte and the follower's slider rank in its low byte. */
+ZTEST(node_proto_input_event, test_slider_layout)
+{
+	struct remappr_input_event ev = {
+		.kind = REMAPPR_INPUT_SLIDER,
+		.seq = 0x2,
+		.src = 0x07,
+		.input_id = (0xC8 << 8) | 0x01, /* position 200, slider 1 */
+		.timestamp = 0x0010,
+	};
+	struct remappr_input_event back;
+	uint8_t out[REMAPPR_INPUT_EVENT_LEN];
+
+	zassert_equal(REMAPPR_INPUT_SLIDER, 0x5, "frozen wire value");
+	zassert_equal(remappr_input_event_encode(&ev, out), REMAPPR_NP_OK);
+	zassert_equal(out[0], 0x52, "kind 5, not pressed, seq 2");
+	zassert_equal(out[2], 0x01, "slider rank");
+	zassert_equal(out[3], 0xC8, "position");
+	zassert_equal(remappr_input_event_decode(out, &back), REMAPPR_NP_OK);
+	expect_eq(&ev, &back);
+}
+
 ZTEST(node_proto_input_event, test_encode_decode_roundtrip)
 {
 	for (uint8_t kind = 0; kind <= 0x0F; kind++) {

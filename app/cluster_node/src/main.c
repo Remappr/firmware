@@ -16,6 +16,7 @@
 #include <zephyr/logging/log.h>
 
 #include <remappr/node_bus.h>
+#include <remappr/role_mgr_svc.h>
 
 #if IS_ENABLED(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h>
@@ -140,26 +141,11 @@ int main(void)
 		return err;
 	}
 
-#if IS_ENABLED(CONFIG_REMAPPR_RGB_LED)
-	/* Every node renders RGB locally; the main floods the synced state (§7). */
-	if (remappr_rgb_led_init() == 0) {
-		LOG_INF("rgb_led up");
+	/* Every node renders RGB, actuates haptics and shows DISPLAY_DATA from the
+	 * §7 floods: the UI services the build has start as modules. */
+	if (remappr_modules_start(REMAPPR_PERSONALITY_KEYBOARD_NODE) == 0) {
+		LOG_INF("modules up");
 	}
-#endif
-
-#if IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC)
-	/* Every node can actuate haptics from a flooded HAPTIC_TRIGGER (§7). */
-	if (remappr_haptic_init() == 0) {
-		LOG_INF("haptic up");
-	}
-#endif
-
-#if IS_ENABLED(CONFIG_REMAPPR_OLED)
-	/* Every node renders flooded DISPLAY_DATA on its OLED (§7). */
-	if (remappr_oled_init() == 0) {
-		LOG_INF("oled up");
-	}
-#endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_OTA_SVC)
 	/* Every node acts on a flooded BOOTLOADER_COMMAND (§7/§22): enter DFU in a

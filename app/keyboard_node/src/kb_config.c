@@ -19,44 +19,65 @@
 #include <string.h>
 
 #include "kb_internal.h"
+#include <remappr/slider.h> /* cluster slider space */
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+#include <remappr/config_consumer.h>
+#endif
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6) */
 #if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
-#include <remappr/battery.h> /* §8.1 power-tier COMMIT enforcement (N6) */
+#include <remappr/battery_svc.h> /* §8.1 power-tier COMMIT enforcement (N6) */
 #endif
-#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
-#include <remappr/kbd_matrix.h>
+#include <dt-bindings/remappr/sensor.h> /* part registry ids */
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h> /* every matrix is a part (MATRIX class) */
 #endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-/* §20: push a config's matrix scan debounce into the matrix driver. A 0 side
- * restores the devicetree default (so a config without an override undoes an
- * earlier config's tuning rather than inheriting it); a board without the
- * remappr matrix is a no-op. Called on boot load and on every COMMIT activation. */
-void kb_apply_matrix_debounce(const struct remappr_keymap *km)
-{
-#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
-	(void)remappr_kbd_matrix_set_debounce(
-		DEVICE_DT_GET_ONE(remappr_kbd_matrix),
-		km->matrix_press_debounce_ms, km->matrix_release_debounce_ms);
-#else
-	ARG_UNUSED(km);
-#endif
-}
+/* A config that can tune the matrix needs the matrices as parts: without the
+ * part subsystem its tuning would be dropped without a word. */
+BUILD_ASSERT(!(IS_ENABLED(CONFIG_REMAPPR_CONFIG_STORE_FLASH) &&
+	       IS_ENABLED(CONFIG_REMAPPR_KBD_MATRIX) && !IS_ENABLED(CONFIG_REMAPPR_PART)),
+	     "a keyboard with a stored config and a remappr matrix needs CONFIG_REMAPPR_PART");
 
-/* §20: push a config's matrix scan poll period into the matrix driver (0 =
- * devicetree default, see kb_apply_matrix_debounce; no remappr matrix = no-op).
- * Called beside kb_apply_matrix_debounce on boot load and on every COMMIT. */
-void kb_apply_matrix_poll(const struct remappr_keymap *km)
+/* §20: a config's matrix scan timing (TBL_LAYER's tail) for every matrix part
+ * the board has. Matrix timing is the MATRIX part's own setting now
+ * (TBL_PART); a non-zero tail value is handed to the parts as their lowest
+ * config layer (remappr_part_legacy_set), so a config written before the PART
+ * namespace still tunes the matrix, and TBL_PART wins where it names the same
+ * setting. 0 = the board's value. The parts apply it with the config
+ * (remappr_part_config_apply). Kept for one release. No matrix part = no-op. */
+void kb_apply_matrix_timing(const struct remappr_keymap *km)
 {
-#if DT_HAS_COMPAT_STATUS_OKAY(remappr_kbd_matrix)
-	(void)remappr_kbd_matrix_set_poll_period(
-		DEVICE_DT_GET_ONE(remappr_kbd_matrix),
-		km->matrix_poll_period_ms);
+#if defined(CONFIG_REMAPPR_PART)
+	const struct {
+		uint8_t id;
+		uint16_t ms;
+	} tail[] = {
+		{REMAPPR_SENSOR_SCAN_PERIOD_MS, km->matrix_poll_period_ms},
+		{REMAPPR_SENSOR_DEBOUNCE_PRESS_MS, km->matrix_press_debounce_ms},
+		{REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS, km->matrix_release_debounce_ms},
+	};
+	struct remappr_part_entry e[CONFIG_REMAPPR_PART_MAX * ARRAY_SIZE(tail)];
+	uint16_t n = 0U;
+
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		if (remappr_part_at(i)->desc->cls != REMAPPR_SENSOR_CLASS_MATRIX) {
+			continue;
+		}
+		for (size_t k = 0; k < ARRAY_SIZE(tail); k++) {
+			if (tail[k].ms != 0U) {
+				e[n++] = (struct remappr_part_entry){
+					.sensor = i, .id = tail[k].id, .value = tail[k].ms,
+				};
+			}
+		}
+	}
+	remappr_part_legacy_set(e, n);
 #else
 	ARG_UNUSED(km);
 #endif
@@ -66,8 +87,14 @@ void kb_apply_matrix_poll(const struct remappr_keymap *km)
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h> /* TBL_SENSOR: sensor-settings plan §4 */
+#endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* TBL_RADIO -> remappr_radio_apply_settings */
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h> /* TBL_POWER */
+#endif
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_blob.h>
@@ -101,6 +128,7 @@ static struct remappr_key_override cfg_key_overrides[32];
 static struct remappr_leader_seq cfg_leaders[16];
 static uint8_t cfg_leader_usages[80];
 static struct remappr_encoder cfg_encoders[8];
+static struct remappr_slider_binding cfg_sliders[8];
 struct remappr_keymap cfg_keymap;
 const struct remappr_config_pools cfg_pools = {
 	.behaviors = cfg_behaviors, .behaviors_cap = ARRAY_SIZE(cfg_behaviors),
@@ -124,6 +152,7 @@ const struct remappr_config_pools cfg_pools = {
 	.leader_usages = cfg_leader_usages,
 	.leader_usages_cap = ARRAY_SIZE(cfg_leader_usages),
 	.encoders = cfg_encoders, .encoders_cap = ARRAY_SIZE(cfg_encoders),
+	.sliders = cfg_sliders, .sliders_cap = ARRAY_SIZE(cfg_sliders),
 };
 
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
@@ -346,7 +375,7 @@ static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 
 	/* §8.1 (N6) power-tier enforcement: a WIRED-tier profile (gaming) requires
 	 * external/charging power. Fail OPEN — a node with no battery source
-	 * (remappr_battery_read -> -ENOTSUP, or no battery lib) is assumed wired, so
+	 * (no battery service, or no reading yet) is assumed wired, so
 	 * a plain USB node is never blocked; only a node positively on battery and
 	 * NOT charging keeps the built-in cadence. */
 	bool powered = true;
@@ -354,7 +383,7 @@ static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 	{
 		struct remappr_battery_reading br;
 
-		if (remappr_battery_read(&br) == 0) {
+		if (remappr_battery_svc_get(&br) == 0) {
 			powered = br.charging;
 		}
 	}
@@ -490,8 +519,15 @@ const struct remappr_cluster_config *kb_cluster_config(void)
 	return cfg_cluster_active ? &cfg_cluster : NULL;
 }
 
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count)
+{
+	return remappr_cluster_place_sliders(&cfg_cluster, node, slider_count,
+					     remappr_slider_cluster_max(),
+					     remappr_slider_local_count());
+}
+
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count)
+		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count)
 {
 	const struct remappr_cluster_node *placed = NULL;
 	/* The address arithmetic lives in the pure cluster toolkit beside
@@ -515,11 +551,17 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 		if (!remappr_cluster_place_encoders(
 			    &cfg_cluster,
 			    &cfg_cluster_nodes[cfg_cluster.node_count - 1U],
-			    encoder_count, UINT8_MAX + 1, KB_NUM_ENCODERS)) {
+			    encoder_count, UINT8_MAX + 1, kb_num_encoders())) {
 			LOG_WRN("Cannot place follower's %u encoder(s); dropping it",
 				encoder_count);
 			(void)remappr_cluster_unplace(&cfg_cluster, uid, uid_len);
 			return false;
+		}
+		/* Its sliders too: one that does not fit only loses its sliders
+		 * (their moves drop), the keys still land. */
+		if (!kb_cluster_place_sliders(&cfg_cluster_nodes[cfg_cluster.node_count - 1U],
+					      slider_count)) {
+			LOG_WRN("Cannot place follower's %u slider(s)", slider_count);
 		}
 		LOG_INF("Placed follower (%ux%u) at cluster position base %u (%u node(s))",
 			rows, cols, placed->position_base, cfg_cluster.node_count);
@@ -563,6 +605,39 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
+#if defined(CONFIG_REMAPPR_PART) || defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+/* Store gate: a config whose TBL_SENSOR does not fit the sensors present (or
+ * whose table a consumer refuses) is refused at VALIDATE and never becomes
+ * active (sensor-settings plan §0). */
+static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
+{
+	ARG_UNUSED(user);
+	int rc = 0;
+
+#if defined(CONFIG_REMAPPR_PART)
+	rc = remappr_part_config_check(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	rc = (rc != 0) ? rc : remappr_power_svc_config_check(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	rc = (rc != 0) ? rc : remappr_config_consumers_check(blob, len);
+#endif
+	return rc;
+}
+#define KB_STORE_ACCEPT kb_store_accept
+#else
+#define KB_STORE_ACCEPT NULL
+#endif
+
+/* The config store over the flash slots, gated by what the image validates. */
+static int kb_store_init(void)
+{
+	return remappr_config_store_init_ex(&cfg_store, remappr_config_store_flash_backend(),
+					    cfg_scratch, sizeof(cfg_scratch),
+					    KB_STORE_ACCEPT, NULL);
+}
+
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
  * to use the built-in fallback. */
 const struct remappr_keymap *load_stored_config(void)
@@ -574,10 +649,10 @@ const struct remappr_keymap *load_stored_config(void)
 	 * core needs the backend wired so a host can re-flash (the whole point of
 	 * recovery). An absent/invalid slot (ERR_NO_ACTIVE) still leaves the store
 	 * usable for staging. */
-	if (remappr_config_store_init(&cfg_store,
-				      remappr_config_store_flash_backend(),
-				      cfg_scratch, sizeof(cfg_scratch)) !=
-	    REMAPPR_STORE_OK) {
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_start(); /* defaults before any config applies */
+#endif
+	if (kb_store_init() != REMAPPR_STORE_OK) {
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 		/* In recovery a missing slot is expected and irrelevant — the engine
 		 * runs the safe blob below — so don't bail; keep the wired store for
@@ -610,8 +685,7 @@ const struct remappr_keymap *load_stored_config(void)
 		LOG_WRN("Stored config failed to decode; using built-in keymap");
 		return NULL;
 	}
-	kb_apply_matrix_debounce(&cfg_keymap);
-	kb_apply_matrix_poll(&cfg_keymap);
+	kb_apply_matrix_timing(&cfg_keymap);
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	/* §15: pointer ramp for key-driven motion. Outside the node-bus block —
 	 * the pointer path has nothing to do with clustering, and nesting it there
@@ -621,6 +695,15 @@ const struct remappr_keymap *load_stored_config(void)
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	kb_apply_radio(buf, len); /* kept until remappr_radio_init() picks it up */
+#endif
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_config_apply(buf, len); /* checked by the store gate */
+#endif
+#if defined(CONFIG_REMAPPR_POWER)
+	remappr_power_svc_config_apply(buf, len);
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	remappr_config_consumers_apply(buf, len);
 #endif
 	/* NOTE: the autocorrect dictionary is deliberately NOT bound here — it is
 	 * engine state, and remappr_engine_init() (which runs after this returns)
@@ -650,8 +733,7 @@ const struct remappr_keymap *load_stored_config(void)
  * path borrowed the buffer and then gave up (re-scans the slots; erases nothing). */
 static void seed_restore_scratch(void)
 {
-	(void)remappr_config_store_init(&cfg_store, remappr_config_store_flash_backend(),
-					cfg_scratch, sizeof(cfg_scratch));
+	(void)kb_store_init();
 }
 
 void kb_seed_builtin_config(const struct remappr_keymap *km)
@@ -753,9 +835,17 @@ const struct remappr_cluster_config *kb_cluster_config(void)
 	return NULL;
 }
 
-bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count)
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count)
 {
+	ARG_UNUSED(node);
+	ARG_UNUSED(slider_count);
+	return false;
+}
+
+bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
+		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count)
+{
+	ARG_UNUSED(slider_count);
 	ARG_UNUSED(uid);
 	ARG_UNUSED(uid_len);
 	ARG_UNUSED(rows);

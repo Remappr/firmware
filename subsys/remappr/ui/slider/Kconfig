@@ -2,19 +2,29 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_SLIDER_SVC
-	bool "Remappr slider service"
-	default y if DT_HAS_REMAPPR_SLIDER_ENABLED
-	depends on DT_HAS_REMAPPR_SLIDER_ENABLED
-	select ADC
-	select REMAPPR_UI_INPUT
+	bool "Remappr slider service (what a slider's position does)"
+	default y
+	depends on REMAPPR_SLIDER || REMAPPR_NODE_BUS_POSITION_FWD
+	select REMAPPR_CONFIG_CONSUMERS if REMAPPR_CONFIG_BLOB
 	help
-	  Reads the analog sliders the devicetree declares (`remappr,slider`
-	  nodes: ADC channel, function, deadband, poll period) and applies each
-	  to its function, for example the RGB brightness. Enabled by the first
-	  such node. The image calls remappr_slider_poll() from the thread that
-	  owns the state the functions change.
+	  Applies each `remappr,slider` position: through the config's
+	  TBL_SLIDER (the image's binding hook), else the node's devicetree
+	  `function` (for example the RGB brightness). The slider input driver
+	  (CONFIG_REMAPPR_SLIDER) reads the wiper; this service only latches
+	  its position, and the image calls remappr_slider_poll() from the
+	  thread that owns the state a slider changes.
 
 if REMAPPR_SLIDER_SVC
+
+config REMAPPR_SLIDER_REMOTE_MAX
+	int "Followers' sliders a cluster coordinator takes"
+	default 4 if REMAPPR_NODE_BUS_POSITION_FWD
+	default 0
+	range 0 32
+	help
+	  Sliders on mode-A followers this image takes over the node bus
+	  (REMAPPR_INPUT_SLIDER), placed above its own in the slider space
+	  TBL_SLIDER names. 0 = followers' sliders are ignored here.
 
 module = REMAPPR_SLIDER_SVC
 module-str = Remappr slider service

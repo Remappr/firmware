@@ -1,0 +1,98 @@
+/*
+ * Remappr joystick — the pieces of the joystick image (input-layout plan §4):
+ * which devicetree button is which (joystick_inputs.c), what the config and
+ * the app set (joystick_config.c), the older CALIBRATE verb and calibration
+ * store over the AXES part (joystick_cal.c), the control transports
+ * (joystick_control.c) and the report loop that owns the live state (main.c).
+ *
+ * The analog inputs are the AXES part's (<remappr/part_axes.h>): it owns each
+ * input's calibration, noise filter and shaping; the joystick decides only
+ * which report axis an input drives.
+ *
+ * Everything runs on the report loop: init, the control poll and the COMMIT it
+ * may carry, so nothing here needs locking.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+// Pattern check: no GoF pattern (-) — rejected — module-function header for the joystick image, mirroring app/mouse/src/mouse_config.h
+
+#ifndef REMAPPR_JOYSTICK_APP_H_
+#define REMAPPR_JOYSTICK_APP_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <zephyr/device.h>
+
+#include <remappr/action.h>
+#include <remappr/control.h>
+#include <remappr/joystick.h>
+#include <remappr/part_axes.h>
+
+/** Binding positions a config may bind (TBL_ACTION_BINDING): every gamepad
+ *  button plus a d-pad and some spare. */
+#define JOYSTICK_POSITIONS_MAX 40U
+
+/* ---- joystick_inputs.c: the board's inputs ------------------------------- */
+
+/** Analog inputs the board declares (every AXES part's channels, in order). */
+static inline uint8_t joystick_input_count(void)
+{
+	return remappr_axes_count();
+}
+
+/** The binding position of button code @p code (gpio-keys order), or -1. */
+int joystick_key_position(uint16_t code);
+
+/** The hat direction of d-pad code @p code (0 up, 2 right, 4 down, 6 left),
+ *  or -1 for any other code. */
+int joystick_dpad_dir(uint16_t code);
+
+
+/* ---- joystick_config.c: what the config and the app set ------------------ */
+
+/** Load the stored config (or the defaults), the calibration and wire the
+ *  JOYSTICK verbs. Call after the control interface is registered. */
+int joystick_config_init(void);
+
+/** The report axis analog input @p input drives (REMAPPR_JOY_AXIS_OFF for
+ *  none): the config's, with any live SET_AXIS_MAP. */
+uint8_t joystick_out_axis(uint8_t input);
+
+/** The config's hat ways (4 or 8). */
+uint8_t joystick_hat_ways(void);
+
+/** The action the config binds to position @p position, or NULL: the default
+ *  (remappr_joy_default_action) applies. */
+const struct remappr_action *joystick_binding(uint16_t position);
+
+/** Changes whenever an axis config or a calibration does. */
+uint32_t joystick_config_generation(void);
+
+/** Changes with each config applied (a COMMIT), so held inputs are released. */
+uint32_t joystick_config_applied(void);
+
+/** Serve at most one pending control request. Non-blocking. */
+void joystick_control_poll(void);
+
+/* ---- joystick_cal.c: the older calibration verb and store ---------------- */
+
+/** Move a calibration the joystick stored itself (remappr/joy/cal) to the
+ *  AXES part, once. Call after the parts settled. */
+void joystick_cal_migrate(void);
+
+/** One CALIBRATE step on @p axis (an input, or REMAPPR_JOY_CAL_ALL_AXES), as
+ *  the AXES part's calibration procedure. 0, -EINVAL (input or step out of
+ *  range), or the procedure's error (a step out of turn, nothing to undo). */
+int joystick_cal_step(uint8_t axis, uint8_t step);
+
+/** The deadzones each input's finished calibration suggests (0xFF where it
+ *  has none). For the FINISH reply. */
+void joystick_cal_suggest(struct remappr_control_joy_suggest *out);
+
+/* ---- main.c: the live state ---------------------------------------------- */
+
+/** The live state for GET_AXIS_STATE. */
+void joystick_state(struct remappr_control_joy_state *out);
+
+#endif /* REMAPPR_JOYSTICK_APP_H_ */

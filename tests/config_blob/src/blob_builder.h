@@ -352,6 +352,31 @@ static inline void bb_encoders_end(struct bb *b)
 	bb_table_end(b);
 }
 
+/* SLIDER table (slider part design §4b): bb_sliders_begin(count), then
+ * bb_slider per entry, then bb_sliders_end. Per entry (10 bytes): u8 slider,
+ * u8 layer, u8 kind, u8 arg, u8 min, u8 max, u16 up_bh, u16 down_bh. */
+static inline void bb_sliders_begin(struct bb *b, uint16_t count)
+{
+	bb_table_begin(b, REMAPPR_TBL_SLIDER, 1);
+	bb_put16(b, count);
+}
+
+/* pattern-check: skip test-only emitter; fields stay in wire order */
+static inline void bb_slider(struct bb *b, const uint8_t head[6], uint16_t up_bh,
+			     uint16_t down_bh)
+{
+	for (int i = 0; i < 6; i++) {
+		bb_put8(b, head[i]);
+	}
+	bb_put16(b, up_bh);
+	bb_put16(b, down_bh);
+}
+
+static inline void bb_sliders_end(struct bb *b)
+{
+	bb_table_end(b);
+}
+
 /* MOUSE table (§4b): pointer settings. Header (6 bytes): u16 cpi,
  * u16 auto_layer_timeout_ms, u8 accel_point_count, u8 flags; then
  * accel_point_count × { u16 speed_in, u16 mult_x100 } as a flat u16 array
@@ -499,6 +524,26 @@ static inline void bb_radio(struct bb *b, const struct bb_radio *r)
 	bb_put8(b, r->input_repeats);
 	bb_put16(b, r->keepalive_ms);
 	bb_put16(b, r->beacon_loss_ms);
+	bb_table_end(b);
+}
+
+struct bb_power {
+	uint16_t set;
+	uint32_t idle_ms;
+	uint32_t sleep_ms;
+	uint32_t off_ms;
+};
+
+// pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
+static inline void bb_power(struct bb *b, const struct bb_power *p)
+{
+	bb_table_begin(b, REMAPPR_TBL_POWER, 1);
+	bb_put16(b, p->set);
+	bb_put8(b, 0);
+	bb_put8(b, 0);
+	bb_put32(b, p->idle_ms);
+	bb_put32(b, p->sleep_ms);
+	bb_put32(b, p->off_ms);
 	bb_table_end(b);
 }
 

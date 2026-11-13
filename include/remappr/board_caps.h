@@ -21,6 +21,13 @@ extern "C" {
 /** This board's capability set, resolved once from devicetree at link time. */
 const struct remappr_capabilities *remappr_board_caps(void);
 
+/**
+ * The capability bits this image reports to the host (GET_PERSONALITY_MAP
+ * hw_caps): remappr_board_caps() plus the hardware the build turns on (USB HID,
+ * BLE, the 2.4 GHz radio, RGB, haptics, a display, flash config storage).
+ */
+uint32_t remappr_caps_runtime(void);
+
 #ifdef __cplusplus
 }
 #endif

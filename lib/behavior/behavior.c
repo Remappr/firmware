@@ -1580,6 +1580,87 @@ void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
 	eng_encoder_fire(e, out);
 }
 
+/* The binding for @p slider on layer @p active: the exact layer wins, else
+ * the first any-layer entry. *named = some entry names the slider at all. */
+static const struct remappr_slider_binding *
+slider_match(const struct remappr_keymap *km, uint8_t slider, uint8_t active, bool *named)
+{
+	const struct remappr_slider_binding *match = NULL;
+
+	*named = false;
+	for (uint8_t i = 0U; i < km->num_sliders; i++) {
+		const struct remappr_slider_binding *b = &km->sliders[i];
+
+		if (b->slider != slider) {
+			continue;
+		}
+		*named = true;
+		if (b->layer == active) {
+			return b;
+		}
+		if (b->layer == REMAPPR_SLIDER_ANY_LAYER && match == NULL) {
+			match = b;
+		}
+	}
+	return match;
+}
+
+/* Which of @p steps steps position @p pos (0..255) sits on: 0..steps, the
+ * boundaries evenly over the travel. */
+static int32_t slider_step(uint8_t pos, uint8_t steps)
+{
+	return (int32_t)(((uint32_t)pos * steps + 127U) / 255U);
+}
+
+/* @p pos mapped onto the binding's min..max (min > max runs reversed). */
+static uint8_t slider_level(const struct remappr_slider_binding *b, uint8_t pos)
+{
+	const int32_t span = (int32_t)b->max - (int32_t)b->min;
+	const int32_t half = (span >= 0) ? 127 : -127;
+
+	return (uint8_t)((int32_t)b->min + (span * pos + half) / 255);
+}
+
+static void slider_fire_steps(struct remappr_engine *e, const struct remappr_slider_binding *b,
+			      const struct remappr_slider_move *mv)
+{
+	const int32_t d = slider_step(mv->to, b->arg) - slider_step(mv->from, b->arg);
+	const struct remappr_behavior *out = (d > 0) ? &b->up : &b->down;
+
+	/* The taps borrow the encoder's slot (POSITIONS_MAX-1). */
+	if (d == 0 || out->type == REMAPPR_BH_NONE ||
+	    e->km->num_positions >= REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+		return;
+	}
+	for (int32_t n = (d > 0) ? d : -d; n > 0; n--) {
+		eng_encoder_fire(e, out);
+	}
+}
+
+enum remappr_slider_result remappr_engine_slider(struct remappr_engine *e,
+						 const struct remappr_slider_move *mv,
+						 struct remappr_slider_level *level)
+{
+	bool named;
+
+	if (e == NULL || e->km == NULL || e->km->sliders == NULL) {
+		return REMAPPR_SLIDER_UNBOUND;
+	}
+	const struct remappr_slider_binding *b =
+		slider_match(e->km, mv->slider, active_layer_now(e), &named);
+
+	if (b == NULL) {
+		return named ? REMAPPR_SLIDER_DONE : REMAPPR_SLIDER_UNBOUND;
+	}
+	if (b->kind == REMAPPR_SLIDER_KIND_LEVEL) {
+		*level = (struct remappr_slider_level){.target = b->arg,
+						       .value = slider_level(b, mv->to)};
+		return REMAPPR_SLIDER_LEVEL;
+	}
+	slider_fire_steps(e, b, mv);
+	return REMAPPR_SLIDER_DONE;
+}
+
 void remappr_engine_set_keymap(struct remappr_engine *e,
 			       const struct remappr_keymap *km)
 {

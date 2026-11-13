@@ -74,10 +74,17 @@ uint8_t rl_window_channel(const struct remappr_link *link,
 	return rl_channel_for_epoch(link, rl_cur_window_epoch(link, epoch_now));
 }
 
+/* Pointer-class devices stream state at hundreds of reports a second, so a
+ * mouse and a joystick (input-layout plan §7) take the dense slots; every
+ * other type takes the keyboard cadence. */
 enum remappr_tdma_owner rl_input_owner(const struct remappr_link *link)
 {
-	return (link->cfg.device_type == REMAPPR_RADIO_DEV_MOUSE)
-		       ? REMAPPR_TDMA_MOUSE
-		       : REMAPPR_TDMA_KEYBOARD;
+	switch (link->cfg.device_type) {
+	case REMAPPR_RADIO_DEV_MOUSE:
+	case REMAPPR_RADIO_DEV_JOYSTICK:
+		return REMAPPR_TDMA_MOUSE;
+	default:
+		return REMAPPR_TDMA_KEYBOARD;
+	}
 }
 

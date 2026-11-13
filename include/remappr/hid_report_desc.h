@@ -142,6 +142,55 @@
 		HID_END_COLLECTION,                                           \
 	HID_END_COLLECTION
 
+/* Gamepad / joystick (input-layout plan §4): [buttons u32 | hat u4 + pad u4 |
+ * X Y Z Rx Ry Rz i16] = 17 bytes, no report id (lib/joystick encodes it).
+ * @p usage is the Generic Desktop application usage: Gamepad (0x05) or
+ * Joystick (0x04), from the board's input-layout form. The hat reads 0..7 in
+ * 45-degree steps; 8 is outside the logical range, the null state (centred). */
+#define REMAPPR_HID_PHYSICAL_MIN8(a) \
+	HID_ITEM(HID_ITEM_TAG_PHYSICAL_MIN, HID_ITEM_TYPE_GLOBAL, 1), a
+#define REMAPPR_HID_PHYSICAL_MAX16(lo, hi) \
+	HID_ITEM(HID_ITEM_TAG_PHYSICAL_MAX, HID_ITEM_TYPE_GLOBAL, 2), lo, hi
+#define REMAPPR_HID_UNIT8(a) HID_ITEM(HID_ITEM_TAG_UNIT, HID_ITEM_TYPE_GLOBAL, 1), a
+
+#define REMAPPR_HID_GAMEPAD_REPORT_DESC(usage)                                 \
+	HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),                                 \
+	HID_USAGE(usage),                                                      \
+	HID_COLLECTION(HID_COLLECTION_APPLICATION),                            \
+		HID_USAGE_PAGE(HID_USAGE_GEN_BUTTON),                          \
+		HID_USAGE_MIN8(0x01),                                         \
+		HID_USAGE_MAX8(0x20),                                         \
+		HID_LOGICAL_MIN8(0),                                          \
+		HID_LOGICAL_MAX8(1),                                          \
+		HID_REPORT_SIZE(1),                                          \
+		HID_REPORT_COUNT(32),                                        \
+		HID_INPUT(0x02), /* Data,Var,Abs */                          \
+		HID_USAGE_PAGE(HID_USAGE_GEN_DESKTOP),                        \
+		HID_USAGE(0x39), /* Hat switch */                             \
+		HID_LOGICAL_MIN8(0),                                          \
+		HID_LOGICAL_MAX8(7),                                          \
+		REMAPPR_HID_PHYSICAL_MIN8(0),                                 \
+		REMAPPR_HID_PHYSICAL_MAX16(0x3B, 0x01), /* 315 */             \
+		REMAPPR_HID_UNIT8(0x14), /* degrees */                        \
+		HID_REPORT_SIZE(4),                                          \
+		HID_REPORT_COUNT(1),                                         \
+		HID_INPUT(0x42), /* Data,Var,Abs,Null */                     \
+		REMAPPR_HID_UNIT8(0x00),                                      \
+		REMAPPR_HID_PHYSICAL_MAX16(0x00, 0x00),                       \
+		HID_INPUT(0x01), /* 4-bit pad: Const */                      \
+		HID_USAGE(HID_USAGE_GEN_DESKTOP_X),                           \
+		HID_USAGE(0x31), /* Y  */                                     \
+		HID_USAGE(0x32), /* Z  */                                     \
+		HID_USAGE(0x33), /* Rx */                                     \
+		HID_USAGE(0x34), /* Ry */                                     \
+		HID_USAGE(0x35), /* Rz */                                     \
+		HID_LOGICAL_MIN16(0x01, 0x80), /* -32767 */                   \
+		HID_LOGICAL_MAX16(0xFF, 0x7F), /*  32767 */                   \
+		HID_REPORT_SIZE(16),                                         \
+		HID_REPORT_COUNT(6),                                         \
+		HID_INPUT(0x02), /* Data,Var,Abs */                          \
+	HID_END_COLLECTION
+
 /* Consumer control (media keys): one 16-bit array slot carrying the active
  * Consumer-page usage (0 = released). Input-only; no boot protocol. */
 #define REMAPPR_HID_CONSUMER_REPORT_DESC                                       \

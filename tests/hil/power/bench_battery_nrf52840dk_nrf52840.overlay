@@ -1,0 +1,37 @@
+/*
+ * Bench: a "battery" on the nRF52840 DK (the radio mouse). A jumper on Arduino
+ * A2 (P0.28, AIN4) is the cell behind a 14:10 divider: A2 -> VDD (~3.0 V)
+ * reads ~4.2 V = full, A2 -> GND reads empty. Arduino A3 (P0.29) is the charger
+ * pin: A3 -> GND = charging. A0/A1 (P0.03/P0.04) stay free for the joystick
+ * wiring. Use with bench_battery.conf.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/nrf-saadc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	bench_battery {
+		compatible = "remappr,battery";
+		io-channels = <&adc 4>;
+		output-ohms = <10000>;
+		full-ohms = <14000>;
+		charging-gpios = <&gpio0 29 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+	};
+};
+
+&adc {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@4 {
+		reg = <4>;
+		zephyr,gain = "ADC_GAIN_1_6";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,input-positive = <NRF_SAADC_AIN4>;
+		zephyr,resolution = <12>;
+	};
+};

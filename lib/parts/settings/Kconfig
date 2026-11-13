@@ -1,0 +1,14 @@
+# Remappr part settings: descriptors, value rules, TBL_SENSOR checks and the
+# SENSOR-namespace reply encoding (docs/sensor-settings-plan.md).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_PART_SETTINGS
+	bool "Remappr part settings (descriptors, validation, wire)"
+	depends on REMAPPR
+	help
+	  Pure-C core of the generic part settings: what a part adapter's
+	  descriptor means (BOOL, INT and ENUM settings under registry ids,
+	  procedures, metrics), the checks a value or a config's TBL_SENSOR
+	  entries must pass, and the byte layout of every SENSOR-namespace
+	  reply. No kernel dependency; unit-tested on native_sim. The adapters,
+	  the registry and the control verbs are in subsys/remappr/part.

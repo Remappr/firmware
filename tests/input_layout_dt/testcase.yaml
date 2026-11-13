@@ -1,0 +1,7 @@
+tests:
+  remappr.input_layout_dt:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr input_layout

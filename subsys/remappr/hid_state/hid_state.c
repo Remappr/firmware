@@ -20,6 +20,9 @@
 #include <remappr/hid_state.h>
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
+#if defined(CONFIG_REMAPPR_SCREEN)
+#include <remappr/screen_svc.h>
+#endif
 
 LOG_MODULE_REGISTER(remappr_hid_state, CONFIG_REMAPPR_HID_STATE_LOG_LEVEL);
 
@@ -53,6 +56,11 @@ static bool hs_latch_leds(uint8_t leds)
 		changed = (hs_leds != leds);
 		hs_leds = leds;
 	}
+#if defined(CONFIG_REMAPPR_SCREEN)
+	if (changed) {
+		remappr_screen_changed();
+	}
+#endif
 	return changed;
 }
 
@@ -191,3 +199,18 @@ void remappr_hid_state_set_cb(remappr_hid_state_cb cb, void *user)
 		hs_cb_user = user;
 	}
 }
+
+#if defined(CONFIG_REMAPPR_SCREEN)
+/* Caps / Num Lock as a screen shows them (display part design §3.1). */
+static int screen_read(uint8_t id, struct remappr_screen_value *v)
+{
+	const uint8_t bit = (id == REMAPPR_SCREEN_SRC_CAPS_LOCK) ? REMAPPR_HID_LED_CAPS_LOCK
+								  : REMAPPR_HID_LED_NUM_LOCK;
+
+	v->num = (remappr_hid_state_leds() & bit) ? 1 : 0;
+	return 0;
+}
+
+REMAPPR_SCREEN_SOURCE_DEFINE(hid_state_screen, REMAPPR_SCREEN_SRC_CAPS_LOCK,
+			     REMAPPR_SCREEN_SRC_NUM_LOCK, screen_read);
+#endif

@@ -23,6 +23,7 @@ ZTEST(radio_packet, test_mic_len_per_class)
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_CTRL), 16);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_PAIR), 0);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_CHAN_FAIL), 4);
+	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_GAMEPAD), 4);
 	zassert_equal(remappr_radio_mic_len(0x7F), REMAPPR_RP_EBADTYPE);
 	zassert_equal(remappr_radio_mic_len(REMAPPR_RADIO_REPORT_NONE),
 		      REMAPPR_RP_EBADTYPE);
@@ -117,6 +118,21 @@ ZTEST(radio_packet, test_fixed_payload_enforced)
 
 	zassert_equal(remappr_radio_parse(longwire, sizeof(longwire), &v),
 		      REMAPPR_RP_ETOOLONG);
+
+	/* A gamepad packet is exactly 2 + 17 + 4, at build and at parse. */
+	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_GAMEPAD, 0, buf,
+					  16, pkt, sizeof(pkt), NULL),
+		      REMAPPR_RP_EINVAL);
+	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_GAMEPAD, 0, buf,
+					  18, pkt, sizeof(pkt), NULL),
+		      REMAPPR_RP_EINVAL);
+
+	uint8_t pad[2 + 17 + 4] = {REMAPPR_RADIO_REPORT_GAMEPAD, 0};
+
+	zassert_equal(remappr_radio_parse(pad, sizeof(pad), &v), REMAPPR_RP_OK);
+	zassert_equal(v.payload_len, REMAPPR_RADIO_GAMEPAD_PAYLOAD);
+	zassert_equal(remappr_radio_parse(pad, sizeof(pad) - 1, &v),
+		      REMAPPR_RP_ETOOSHORT);
 }
 
 ZTEST(radio_packet, test_variable_caps)
@@ -225,4 +241,33 @@ ZTEST(radio_packet, test_role_roundtrip)
 	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_ROLE, 0, &role,
 					  2, pkt, sizeof(pkt), NULL),
 		      REMAPPR_RP_EINVAL);
+}
+
+/* §5.9 battery: {charge, flags} since 2026-10-23; the older one-byte form
+ * (charge only) still parses, anything longer does not. */
+ZTEST(radio_packet, test_battery_one_or_two_bytes)
+{
+	const uint8_t batt[REMAPPR_RADIO_BATTERY_PAYLOAD] = {64, 0x01};
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_radio_view v;
+	int len = remappr_radio_build(REMAPPR_RADIO_REPORT_BATTERY, 0, batt, sizeof(batt), pkt,
+				      sizeof(pkt), &v);
+
+	zassert_equal(len, 2 + 2 + 4);
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &v), REMAPPR_RP_OK);
+	zassert_equal(v.payload_len, 2);
+	zassert_equal(pkt[v.payload_off + 1], 0x01, "flags byte carried");
+
+	/* The older node's one-byte report: same header, one payload byte. */
+	uint8_t old[2 + 1 + 4] = {REMAPPR_RADIO_REPORT_BATTERY, 0, 55};
+
+	zassert_equal(remappr_radio_parse(old, sizeof(old), &v), REMAPPR_RP_OK);
+	zassert_equal(v.payload_len, 1);
+
+	uint8_t longer[2 + 3 + 4] = {REMAPPR_RADIO_REPORT_BATTERY, 0, 55, 1, 0};
+
+	zassert_equal(remappr_radio_parse(longer, sizeof(longer), &v), REMAPPR_RP_ETOOLONG);
+	zassert_equal(remappr_radio_build(REMAPPR_RADIO_REPORT_BATTERY, 0, batt, 1U, pkt,
+					  sizeof(pkt), &v),
+		      REMAPPR_RP_EINVAL, "a new node always sends both bytes");
 }

@@ -13,6 +13,15 @@
 
 #include <string.h>
 
+#include "control_joystick.h"
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+#include "control_sensor.h"
+#endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+#include <remappr/host_values.h>
+#include "control_host.h"
+#endif
+
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 #include <remappr/control_auth.h>
 #include <remappr/crypto_core.h> /* remappr_crypto_ct_equal: timing-safe §6.3 UCH compare */
@@ -139,6 +148,17 @@ void remappr_control_set_rate_ops(struct remappr_control *c,
 {
 	c->rate_ops = ops;
 	c->rate_user = user;
+}
+#endif
+
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+// pattern-check: skip trivial wired-ops setter mirroring set_mouse_ops, no abstraction
+void remappr_control_set_input_ops(struct remappr_control *c,
+				   const struct remappr_input_layout_ops *ops,
+				   void *user)
+{
+	c->input_ops = ops;
+	c->input_user = user;
 }
 #endif
 
@@ -547,6 +567,14 @@ static uint8_t h_capabilities(struct remappr_control *c, uint8_t *data,
 	if (c->mouse_ops != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_MOUSE;
 	}
+	if (c->joystick_ops != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_JOYSTICK;
+	}
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+	if (c->sensor_ops != NULL) {
+		caps |= REMAPPR_CTRL_VERB_CAP_SENSOR;
+	}
+#endif
 	if (c->unpair != NULL) {
 		caps |= REMAPPR_CTRL_VERB_CAP_PAIRING;
 	}
@@ -637,6 +665,31 @@ static uint8_t h_layer_state(struct remappr_control *c, uint8_t *data,
 	return REMAPPR_CTRL_OK;
 }
 
+/* How many reply-data bytes a paged layout read may fill. @p frag_ok picks the
+ * packing budget: on a FRAGMENTABLE transport (the plaintext universal path,
+ * incl. the dongle relay §9.2) the whole caller buffer, which the transport
+ * §9.2-splits; on the SEALED path the AEAD reply cannot span frames, so one
+ * on-air frame: the frame minus the [0xE2][0xE1] tags, the AEAD envelope
+ * (counter + tag), the sealed response UCH and the inner response header — 28 B,
+ * i.e. one 16-B key entry per round-trip. (Budgeting only the plaintext overhead
+ * let two entries through: a 73 B sealed frame that the transport then
+ * fragmented, stamping FRAG flags into the counter and ciphertext.) */
+static size_t layout_read_budget(size_t dcap, bool frag_ok)
+{
+#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
+	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 2U -
+			      REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD - REMAPPR_UCH_LEN -
+			      REMAPPR_CONTROL_RESP_HDR_LEN;
+#else
+	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 1U - REMAPPR_UCH_LEN -
+			      REMAPPR_CONTROL_RESP_HDR_LEN; /* no sealed path built */
+#endif
+	if (frag_ok) {
+		return dcap;
+	}
+	return dcap < frame_budget ? dcap : frame_budget;
+}
+
 /* GET_KEY_LAYOUT (§5.3): the physical layout from position `start` (arg u16 LE,
  * default 0). Data: u16 total | u16 start | u8 count | count x keymap_pos.
  *
@@ -659,24 +712,7 @@ static uint8_t h_key_layout(struct remappr_control *c, const uint8_t *arg,
 
 	uint16_t total = c->keymap_ops->count(c->keymap_user);
 	uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
-
-	/* Single-frame budget for the sealed path, where the reply cannot fragment:
-	 * the frame minus the [0xE2][0xE1] tags, the AEAD envelope (counter + tag),
-	 * the sealed response UCH and the inner response header — 28 B, i.e. one
-	 * entry per round-trip. (Budgeting only the plaintext overhead let two
-	 * entries through: a 73 B sealed frame that the transport then fragmented,
-	 * stamping FRAG flags into the counter and ciphertext.) The fragmentable path
-	 * takes the caller's whole buffer (dcap) and lets the transport §9.2-split it. */
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
-	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 2U -
-			      REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD - REMAPPR_UCH_LEN -
-			      REMAPPR_CONTROL_RESP_HDR_LEN;
-#else
-	size_t frame_budget = REMAPPR_CONTROL_FRAME_CAP - 1U - REMAPPR_UCH_LEN -
-			      REMAPPR_CONTROL_RESP_HDR_LEN; /* no sealed path built */
-#endif
-	size_t budget = frag_ok ? dcap
-				: (dcap < frame_budget ? dcap : frame_budget);
+	size_t budget = layout_read_budget(dcap, frag_ok);
 
 	if (budget < REMAPPR_CONTROL_KEY_LAYOUT_HDR_LEN) {
 		return REMAPPR_CTRL_ERR_ARG;
@@ -749,6 +785,33 @@ static uint8_t h_keymap_bounds(struct remappr_control *c, uint8_t *data,
 	*dlen = REMAPPR_CONTROL_KEYMAP_BOUNDS_LEN;
 	return REMAPPR_CTRL_OK;
 }
+
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+/* GET_INPUT_LAYOUT (input-layout plan §2): every input of the device from
+ * `start` (arg u16 LE, default 0), packed by the lib pager under the same
+ * budget rule as GET_KEY_LAYOUT. ERR_ARG when not even one entry fits or the
+ * source over-reports its count. */
+static uint8_t h_input_layout(struct remappr_control *c, const uint8_t *arg,
+			      uint16_t arg_len, uint8_t *data, size_t dcap,
+			      uint16_t *dlen, bool frag_ok)
+{
+	if (c->input_ops == NULL || c->input_ops->count == NULL ||
+	    c->input_ops->get == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	uint16_t start = (arg_len >= 2U) ? rd_u16(arg) : 0U;
+	size_t len = 0;
+
+	if (remappr_input_layout_page(c->input_ops, c->input_user, start, data,
+				      layout_read_budget(dcap, frag_ok),
+				      &len) != 0) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	*dlen = (uint16_t)len;
+	return REMAPPR_CTRL_OK;
+}
+#endif
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 /* GET_DIAGNOSTICS: ask the wired source for a snapshot and serialize it. */
@@ -1038,10 +1101,20 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 					 c->keymap_ops != NULL ||
 					 c->unicode_ops != NULL;
 	case REMAPPR_NS_MOUSE:    return c->mouse_ops != NULL;
+	case REMAPPR_NS_JOYSTICK: return c->joystick_ops != NULL;
 	case REMAPPR_NS_LIGHTING: return c->rgb != NULL ||
 					 c->haptic != NULL ||
 					 c->display != NULL;
 	case REMAPPR_NS_PROFILES: return c->profiles != NULL;
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	case REMAPPR_NS_INPUT:    return c->input_ops != NULL;
+#endif
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+	case REMAPPR_NS_SENSOR:   return c->sensor_ops != NULL;
+#endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	case REMAPPR_NS_HOST:     return c->host_ops != NULL;
+#endif
 	default:                  return false;
 	}
 }
@@ -1065,7 +1138,16 @@ static uint16_t ns_verb_mask(uint8_t ns)
 /* The namespaces this firmware can serve, in manifest/personality-map order. */
 static const uint8_t uni_namespaces[] = {
 	REMAPPR_NS_COMMON, REMAPPR_NS_KEYBOARD, REMAPPR_NS_MOUSE,
-	REMAPPR_NS_LIGHTING, REMAPPR_NS_PROFILES,
+	REMAPPR_NS_JOYSTICK, REMAPPR_NS_LIGHTING, REMAPPR_NS_PROFILES,
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	REMAPPR_NS_INPUT,
+#endif
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+	REMAPPR_NS_SENSOR,
+#endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	REMAPPR_NS_HOST,
+#endif
 };
 
 /* GET_PERSONALITY_MAP (§7.2): role | personality | proto_major | ns_count |
@@ -1122,6 +1204,88 @@ static bool man_verb(uint8_t *buf, size_t cap, size_t *off, uint8_t verb,
 	*off += 2;
 	return true;
 }
+
+/* The JOYSTICK verb records (input-layout plan §4): one per wired op, counted
+ * into *count; *count = UINT16_MAX on overflow. */
+static void man_joystick_verbs(const struct remappr_control_joystick_ops *ops,
+			       uint8_t *buf, size_t cap, size_t *off,
+			       uint16_t *count)
+{
+	const struct {
+		bool wired;
+		uint8_t verb;
+		uint8_t flags;
+		uint16_t min_arg;
+	} recs[] = {
+		{ops->get_axis_state != NULL, REMAPPR_JOYSTICK_GET_AXIS_STATE, 0, 0},
+		{ops->set_axis_map != NULL, REMAPPR_JOYSTICK_SET_AXIS_MAP,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		 REMAPPR_CONTROL_SET_AXIS_MAP_ARGLEN},
+		{ops->set_deadzone != NULL, REMAPPR_JOYSTICK_SET_DEADZONE,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		 REMAPPR_CONTROL_SET_DEADZONE_ARGLEN},
+		{ops->calibrate != NULL, REMAPPR_JOYSTICK_CALIBRATE,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		 REMAPPR_CONTROL_CALIBRATE_ARGLEN},
+		{ops->get_axis_config != NULL, REMAPPR_JOYSTICK_GET_AXIS_CONFIG, 0, 0},
+	};
+
+	for (size_t i = 0; i < sizeof(recs) / sizeof(recs[0]); i++) {
+		if (!recs[i].wired) {
+			continue;
+		}
+		if (!man_verb(buf, cap, off, recs[i].verb, recs[i].flags,
+			      recs[i].min_arg)) {
+			*count = UINT16_MAX;
+			return;
+		}
+		(*count)++;
+	}
+}
+
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+/* The PART verb records (docs/part-wire-v1.md): the reads that need only
+ * the descriptors always, the rest per wired op; counted into *count,
+ * *count = UINT16_MAX on overflow. */
+static void man_sensor_verbs(const struct remappr_control_sensor_ops *ops,
+			     uint8_t *buf, size_t cap, size_t *off, uint16_t *count)
+{
+	const struct {
+		bool wired;
+		uint8_t verb;
+		uint8_t flags;
+		uint16_t min_arg;
+	} recs[] = {
+		{true, REMAPPR_SENSOR_GET_SENSORS, 0, 0},
+		{ops->get != NULL, REMAPPR_SENSOR_GET_SETTING, 0,
+		 REMAPPR_CONTROL_SENSOR_GET_ARGLEN},
+		{ops->set != NULL, REMAPPR_SENSOR_SET_SETTING,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, REMAPPR_CONTROL_SENSOR_SET_ARGLEN},
+		{true, REMAPPR_SENSOR_GET_PROCEDURE, 0, REMAPPR_CONTROL_SENSOR_GET_ARGLEN},
+		{ops->run != NULL, REMAPPR_SENSOR_RUN_PROCEDURE,
+		 REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, REMAPPR_CONTROL_SENSOR_RUN_ARGLEN},
+		{ops->status != NULL, REMAPPR_SENSOR_GET_PROCEDURE_STATUS, 0,
+		 REMAPPR_CONTROL_SENSOR_GET_ARGLEN},
+		{ops->metrics != NULL, REMAPPR_SENSOR_GET_METRICS, 0,
+		 REMAPPR_CONTROL_SENSOR_METRIC_ARGLEN},
+		{true, REMAPPR_SENSOR_GET_IO, 0, REMAPPR_CONTROL_SENSOR_IO_ARGLEN},
+		{ops->suggest != NULL, REMAPPR_SENSOR_GET_PROCEDURE_RESULT, 0,
+		 REMAPPR_CONTROL_SENSOR_RESULT_ARGLEN},
+	};
+
+	for (size_t i = 0; i < sizeof(recs) / sizeof(recs[0]); i++) {
+		if (!recs[i].wired) {
+			continue;
+		}
+		if (!man_verb(buf, cap, off, recs[i].verb, recs[i].flags,
+			      recs[i].min_arg)) {
+			*count = UINT16_MAX;
+			return;
+		}
+		(*count)++;
+	}
+}
+#endif
 
 /* Emit the verb records for a served namespace (§7.3) into buf, counting them in
  * *count. False on overflow. */
@@ -1199,6 +1363,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		if (c->keymap_ops != NULL) {
 			MV(REMAPPR_CMD_GET_KEY_LAYOUT, 0, 0);
 		}
+		if (c->keymap_ops != NULL && c->keymap_ops->bounds != NULL) {
+			MV(REMAPPR_CMD_GET_KEYMAP_BOUNDS, 0, 0);
+		}
 		if (c->unicode_ops != NULL) {
 			MV(REMAPPR_CMD_GET_UNICODE_MODE, 0, 0);
 			MV(REMAPPR_CMD_SET_UNICODE_MODE,
@@ -1227,6 +1394,13 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 			   REMAPPR_CONTROL_SET_SCROLL_ARGLEN);
 		}
 		break;
+	case REMAPPR_NS_JOYSTICK:
+		/* Input-layout plan §4: each verb follows its own wired op. */
+		man_joystick_verbs(c->joystick_ops, buf, cap, off, &vc);
+		if (vc == UINT16_MAX) {
+			return false;
+		}
+		break;
 	case REMAPPR_NS_LIGHTING:
 		/* The output-feedback family (§5.7): each verb follows its own
 		 * wired handler now that serving LIGHTING no longer implies RGB. */
@@ -1251,6 +1425,29 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_SELECT_PROFILE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
 		MV(REMAPPR_CMD_CLEAR_PROFILE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
 		break;
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	case REMAPPR_NS_INPUT:
+		/* Served only while a layout source is wired. */
+		MV(REMAPPR_INPUT_GET_INPUT_LAYOUT, 0, 0);
+		break;
+#endif
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+	case REMAPPR_NS_SENSOR:
+		/* Sensor-settings plan §3: each verb follows its own wired op. */
+		man_sensor_verbs(c->sensor_ops, buf, cap, off, &vc);
+		if (vc == UINT16_MAX) {
+			return false;
+		}
+		break;
+#endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	case REMAPPR_NS_HOST:
+		MV(REMAPPR_HOST_GET_KEYS, 0, 0);
+		MV(REMAPPR_HOST_SET_VALUE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		   REMAPPR_HOST_SET_HDR_LEN);
+		MV(REMAPPR_HOST_CLEAR, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
+		break;
+#endif
 	default:
 		break;
 	}
@@ -1278,7 +1475,10 @@ static bool man_ns_tlv(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 	size_t val_off = *off;
 
 	buf[(*off)++] = ns;
-	buf[(*off)++] = 1U; /* ns_version */
+	/* ns_version: each namespace's own (JOYSTICK and PART name theirs). */
+	buf[(*off)++] = (ns == REMAPPR_NS_JOYSTICK) ? REMAPPR_JOYSTICK_NS_VERSION
+		      : (ns == REMAPPR_NS_SENSOR) ? REMAPPR_SENSOR_NS_VERSION
+						 : 1U; /* HOST: REMAPPR_HOST_NS_VERSION = 1 */
 	size_t vc_off = *off;
 
 	*off += 2; /* verb_count, backpatched */
@@ -1894,6 +2094,32 @@ static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 	return put_resp_hdr(resp, cmd, r.seq, status, dlen);
 }
 
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+/* Dispatch an INPUT-namespace verb (input-layout plan §2). Reads only, so it is
+ * reached on both universal paths; @p frag_ok as for uni_dispatch_kbd_new. */
+static size_t uni_dispatch_input(struct remappr_control *c,
+				 const uint8_t *req, size_t req_len,
+				 uint8_t *resp, size_t resp_cap, bool frag_ok)
+{
+	struct inner_req r;
+
+	if (!inner_parse(req, req_len, resp_cap, &r)) {
+		return 0;
+	}
+
+	uint8_t *data = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+	size_t dcap = resp_cap - REMAPPR_CONTROL_RESP_HDR_LEN;
+	uint16_t dlen = 0;
+	uint8_t status = REMAPPR_CTRL_ERR_CMD;
+
+	if (r.cmd == REMAPPR_INPUT_GET_INPUT_LAYOUT) {
+		status = h_input_layout(c, r.arg, r.arg_len, data, dcap, &dlen,
+					frag_ok);
+	}
+	return put_resp_hdr(resp, r.cmd, r.seq, status, dlen);
+}
+#endif
+
 /* Dispatch a MOUSE-namespace verb (§5.4). MOUSE opcodes are namespace-scoped
  * (they share numbers with COMMON), so this is reached ONLY under
  * REMAPPR_NS_MOUSE from the universal router — never the legacy flat switch.
@@ -2012,6 +2238,27 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 	if (ns == REMAPPR_NS_MOUSE) {
 		return uni_dispatch_mouse(c, body, body_len, iresp, icap, false);
 	}
+	if (ns == REMAPPR_NS_JOYSTICK) {
+		return remappr_control_joystick_dispatch(c, body, body_len, iresp,
+							 icap, false);
+	}
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+	if (ns == REMAPPR_NS_SENSOR) {
+		return remappr_control_sensor_dispatch(c, body, body_len, iresp, icap,
+						       false);
+	}
+#endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	if (ns == REMAPPR_NS_HOST) {
+		return remappr_control_host_dispatch(c, body, body_len, iresp, icap, false);
+	}
+#endif
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	if (ns == REMAPPR_NS_INPUT) {
+		/* Plaintext: fragmentable, like GET_KEY_LAYOUT. */
+		return uni_dispatch_input(c, body, body_len, iresp, icap, true);
+	}
+#endif
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* §19 handshake over the universal/relay path (§6 handshake-over-relay):
 	 * AUTH_BEGIN/FINISH ride as a PLAINTEXT inner COMMON verb — a handshake
@@ -2076,6 +2323,27 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 	if (ns == REMAPPR_NS_MOUSE) {
 		return uni_dispatch_mouse(c, body, body_len, iresp, icap, true);
 	}
+	if (ns == REMAPPR_NS_JOYSTICK) {
+		return remappr_control_joystick_dispatch(c, body, body_len, iresp,
+							 icap, true);
+	}
+#ifdef CONFIG_REMAPPR_PART_SETTINGS
+	if (ns == REMAPPR_NS_SENSOR) {
+		return remappr_control_sensor_dispatch(c, body, body_len, iresp, icap,
+						       true);
+	}
+#endif
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+	if (ns == REMAPPR_NS_HOST) {
+		return remappr_control_host_dispatch(c, body, body_len, iresp, icap, true);
+	}
+#endif
+#ifdef CONFIG_REMAPPR_INPUT_LAYOUT
+	if (ns == REMAPPR_NS_INPUT) {
+		/* Sealed: one on-air frame per page. */
+		return uni_dispatch_input(c, body, body_len, iresp, icap, false);
+	}
+#endif
 	if (uni_legacy_pair(ns, cmd)) {
 		return remappr_control_dispatch(c, body, body_len, iresp, icap);
 	}

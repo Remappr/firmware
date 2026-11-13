@@ -59,6 +59,7 @@ static int rx_beacon(struct remappr_link *link, const uint8_t *data,
 	}
 
 	/* Anchor + hop-map adoption (§16: devices never negotiate). */
+	rl_drift_learn(link, b.epoch_us - now_us, now_us);
 	link->epoch_offset = b.epoch_us - now_us;
 	link->last_beacon_us = now_us;
 	link->beacon_epoch = b.epoch_us;
@@ -75,6 +76,7 @@ static int rx_beacon(struct remappr_link *link, const uint8_t *data,
 	if (acts < 0) {
 		return acts;
 	}
+	acts |= rl_chanmem_adopt(link);
 
 	/* Coming out of the channel hunt: a bonded device owes a session
 	 * resume before any input may flow (§17). */
@@ -334,6 +336,9 @@ int remappr_link_rx(struct remappr_link *link, const uint8_t *data, size_t len,
 		return REMAPPR_RP_EINVAL;
 	}
 	memset(out, 0, sizeof(*out));
+	if (link->asleep) {
+		return 0; /* a frame that raced the PHY going off */
+	}
 
 	if (data[0] == REMAPPR_RADIO_BEACON_TYPE) {
 		return rx_beacon(link, data, len, now_us, out);

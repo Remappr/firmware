@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  remappr.paw3395_driver:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    tags: remappr paw3395 mouse spi
+  remappr.paw3395_driver.registers:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_PAW3395_MOTION_REGISTERS=y
+    tags: remappr paw3395 mouse spi
+  # With the part subsystem: the PAW3395 adapter must compile and register,
+  # as it does in a mouse image (an image whose registry came out empty once
+  # passed every other suite).
+  remappr.paw3395_driver.part:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_CONTROL=y
+      - CONFIG_REMAPPR_CONFIG_BLOB=y
+      - CONFIG_REMAPPR_PART=y
+    tags: remappr paw3395 mouse spi part

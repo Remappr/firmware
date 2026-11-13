@@ -675,6 +675,18 @@ the cluster by describing itself at join.**
   byte-identical, and a truncated tail reads as *no geometry* rather than a
   phantom 0×0 matrix. A node with no key space (headless / buttons-only) declares
   nothing.
+- **Sliders (`REMAPPR_NODE_CAP_SLIDERS`, 1<<12; INPUT kind `SLIDER` 0x5; added
+  2026-11-13, slider cluster proposal).** A node with sliders appends `u8
+  slider_count` to its HELLO, after the geometry tail (or the UID without one),
+  gated on the bit like geometry. A mode-A follower sends each slider move as
+  `{kind=SLIDER, input_id = position 0..255 << 8 | its slider rank}` (absolute,
+  so a lost event heals at the next move) and still applies it locally. The
+  coordinator places the follower's sliders first-fit above its own SLIDER parts
+  (`remappr_cluster_place_sliders`, host-side `slider_base`/`slider_count`, not
+  on the TBL_CLUSTER wire), resolves a rank to its cluster slider index and
+  applies the move through its TBL_SLIDER, whose `slider` byte counts in that
+  cluster space (`CONFIG_REMAPPR_SLIDER_REMOTE_MAX` followers' sliders past its
+  own). A coordinator without the kind drops it.
 - **Placement.** A coordinator that cannot find a forwarded event's source in the
   map (the `NO_NODE` resolve) now *places* it instead of dropping the cluster:
   assign a position range after the coordinator's own key space and after every

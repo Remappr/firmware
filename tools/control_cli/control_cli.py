@@ -38,6 +38,8 @@ except ImportError:
 REMAPPR_VID = 0x1209
 KEYBOARD_PID = 0x0001
 DONGLE_PID = 0x0002
+JOYSTICK_PID = 0x0004
+MOUSE_PID = 0x0003  # the device with a sensor today; --pid picks another
 CONTROL_USAGE_PAGE = 0xFF00
 
 REPORT_LEN = 64
@@ -133,8 +135,18 @@ RELAY_READ_TIMEOUT_MS = 500
 NS_COMMON = 0x00
 NS_KEYBOARD = 0x01
 NS_MOUSE = 0x02
+NS_JOYSTICK = 0x03
 NS_LIGHTING = 0x05
 NS_DONGLE = 0x07
+NS_INPUT = 0x09  # personality-neutral input verbs (input-layout plan §2)
+NS_SENSOR = 0x0A  # sensor settings of any sensor class (sensor-settings plan §3)
+NS_HOST = 0x0B  # values the host pushes for the screens (display part design §4)
+HOST_GET_KEYS, HOST_SET_VALUE, HOST_CLEAR = 0x01, 0x02, 0x03
+HOST_INT, HOST_TEXT, HOST_TIME = 0, 1, 2
+HOST_KEYS = {"time": 0x01, "cpu": 0x02, "ram": 0x03, "media-title": 0x04,
+             "media-artist": 0x05, "volume": 0x06, "notification": 0x07,
+             **{f"user{i}": 0x10 + i for i in range(16)}}
+HOST_DATA_MAX = 20
 
 # DONGLE-namespace verbs (RUCP §5.9).
 DONGLE_LIST_NODES = 0x01
@@ -148,6 +160,7 @@ DONGLE_GET_LINK_STATS = 0x08    # no arg — §16 hop map + live PER window
 DONGLE_GET_PIPE_TABLE = 0x09    # no arg — raw pipe table (every pipe 1..7)
 DONGLE_ENTER_BOOTLOADER = 0x0A  # arg "DFU!" — reboot into the board's bootloader
 DONGLE_ENTER_BOOTLOADER_ARG = b"DFU!"
+DONGLE_CHANGE_CHANNELS = 0x0B   # arg u8 mode (0 bad, 1 list + u8 n + channels)
 
 # One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
 NODE_REC_LEN = 15
@@ -157,6 +170,84 @@ MOUSE_GET_MOTION_CONFIG = 0x01  # -> ver|rsvd|u16 min|max|step|dpi|u8 accel|scro
 MOUSE_SET_DPI = 0x02            # arg: u16 dpi LE (sealed/mutating)
 MOUSE_SET_ACCEL_PROFILE = 0x03  # arg: u8 profile (sealed/mutating)
 MOUSE_SET_SCROLL_MODE = 0x04    # arg: u8 mode (sealed/mutating)
+
+# JOYSTICK-namespace verbs (input-layout plan §4) — 0xE2-only, provisional
+# (manifest ns_version 0). "axis" in an argument is the analog input index.
+JOY_GET_AXIS_STATE = 0x01   # -> ver|n|n x {i16 raw, i16 value}|u32 buttons|u8 hat
+JOY_SET_AXIS_MAP = 0x02     # arg: u8 axis|u8 out_axis|u8 flags (sealed, live)
+JOY_SET_DEADZONE = 0x03     # arg: u8 axis|u8 inner|u8 outer (sealed, live)
+JOY_CALIBRATE = 0x04        # arg: u8 axis (0xFF = all)|u8 step (sealed);
+                            # FINISH -> ver|n|n x {u8 inner, u8 outer} (0xFF none)
+JOY_GET_AXIS_CONFIG = 0x05  # -> ver|hat_ways|n|n x 11-B axis config|n x {fuzz, cal_flags}
+JOY_CAL_STEPS = {"begin": 0, "centre": 1, "finish": 2, "cancel": 3, "reset": 4,
+                 "undo": 5}
+JOY_FLAG_INVERT = 0x01
+JOY_FLAG_RADIAL = 0x02
+JOY_CAL_FLAG_UNDO = 0x01
+JOY_CAL_ALL = 0xFF
+JOY_AXIS_NAMES = ("X", "Y", "Z", "Rx", "Ry", "Rz")
+JOY_AXIS_IDS = {"x": 0, "y": 1, "z": 2, "rx": 3, "ry": 4, "rz": 5, "off": 0xFF}
+JOY_CURVE_NAMES = ("linear", "aggressive", "relaxed", "precise")
+JOY_HAT_NAMES = ("up", "up-right", "right", "down-right", "down", "down-left",
+                 "left", "up-left", "centred")
+
+# PART-namespace verbs (0x0A, was SENSOR; docs/part-wire-v1.md) — 0xE2-only,
+# frozen at ns_version 1. Every verb names the part by index and, where it
+# matters, the channel. A device at ns_version 0 (GET_SENSORS reply version 1)
+# takes SET / RUN without the channel byte.
+SENSOR_GET_SENSORS = 0x01           # arg: u8 first -> ver|total|n|n x part rec
+SENSOR_GET_SETTING = 0x02           # arg: u8 part|u8 position[|u8 ch] -> descriptor + value
+SENSOR_SET_SETTING = 0x03           # arg: u8 part|u8 id|u8 ch|i32 value -> i32 applied (live)
+SENSOR_GET_PROCEDURE = 0x04         # arg: u8 part|u8 position
+SENSOR_RUN_PROCEDURE = 0x05         # arg: u8 part|u8 id|u8 step|u8 ch -> status
+SENSOR_GET_PROCEDURE_STATUS = 0x06  # arg: u8 part|u8 id[|u8 ch] -> status
+SENSOR_GET_METRICS = 0x07           # arg: u8 part[|u8 ch] -> ver|n|n x {u8 id, i32 v, i32 max}
+SENSOR_GET_IO = 0x08                # arg: u8 part[|u8 first]
+SENSOR_GET_PROCEDURE_RESULT = 0x09  # arg: u8 part|u8 id|u8 ch -> ver|n|n x {u8 id, i32 v}
+SENSOR_CH_ALL = 0xFF
+SENSOR_CLASS_NAMES = {1: "pointer", 2: "touch", 3: "imu", 4: "analog", 5: "matrix",
+                      6: "encoder", 7: "buttons", 8: "led-strip", 9: "led",
+                      10: "haptic", 11: "display", 12: "slider", 13: "battery"}
+SENSOR_TYPE_NAMES = {1: "bool", 2: "int", 3: "enum"}
+SENSOR_UNIT_NAMES = {0: "", 1: " ms", 2: " us", 3: " deg", 4: " cpi", 5: " %"}
+SENSOR_FLAG_ADVANCED, SENSOR_FLAG_NEEDS_PROC, SENSOR_FLAG_PERSONALITY = 1, 2, 4
+SENSOR_FLAG_PER_CHANNEL = 8
+SENSOR_STEPS = {"begin": 0, "next": 1, "cancel": 2, "reset": 3, "undo": 4}
+SENSOR_STATE_NAMES = ("idle", "running", "done", "failed")
+# Registry names (include/dt-bindings/remappr/sensor.h): labels only, never a
+# list of what a sensor supports — the device says that.
+SENSOR_SETTING_IDS = {
+    "resolution": 0x01, "read-period": 0x02, "lift-cutoff": 0x10,
+    "angle-snap": 0x11, "angle-tune": 0x12, "performance-mode": 0x13,
+    "stay-awake": 0x14, "motion-sync": 0x15, "run-downshift-ms": 0x20,
+    "rest1-period-ms": 0x21, "rest1-downshift-ms": 0x22, "rest2-period-ms": 0x23,
+    "rest2-downshift-ms": 0x24, "rest3-period-ms": 0x25, "scan-period-ms": 0x30,
+    "debounce-press-ms": 0x31, "debounce-release-ms": 0x32, "axis-invert": 0x40,
+    "axis-radial": 0x41, "axis-curve": 0x42, "deadzone-inner": 0x43, "deadzone-outer": 0x44,
+    "sleep-scan-ms": 0x33, "sleep-mode": 0x50, "sleep-dim-pct": 0x51,
+    "battery-low-pct": 0x60, "battery-report-ms": 0x61, "battery-show": 0x62,
+    "brightness": 0x70, "invert": 0x71, "rotation": 0x72,
+}
+SENSOR_SETTING_NAMES = {v: k for k, v in SENSOR_SETTING_IDS.items()}
+SENSOR_PROC_IDS = {"lift-calibration": 0x01, "axis-calibration": 0x02}
+SENSOR_METRIC_NAMES = {1: "surface quality", 2: "lifted", 3: "shutter", 4: "brightness",
+                       0x10: "raw", 0x11: "cal min", 0x12: "cal centre", 0x13: "cal max",
+                       0x14: "fuzz", 0x20: "battery level", 0x21: "battery mV",
+                       0x22: "charging"}
+
+# INPUT-namespace verbs (input-layout plan §2) — 0xE2-only.
+INPUT_GET_INPUT_LAYOUT = 0x01   # arg: u16 start -> 7-B header + 20-B entries
+INPUT_LAYOUT_HDR_LEN = 7        # u8 version | u8 form | u16 total | u16 start | u8 count
+INPUT_LAYOUT_ENTRY_LEN = 20
+INPUT_POSITION_NONE = 0xFFFF
+# Wire enums (include/remappr/input_layout.h); index = value, append-only.
+INPUT_CLASS_NAMES = ("key", "button", "encoder", "wheel", "sensor", "stick",
+                     "trigger", "hat", "axis", "slider")
+INPUT_SHAPE_NAMES = ("auto", "key", "round", "pill", "stick", "dpad", "hat",
+                     "trigger", "trigger-side", "wheel", "ring", "knob",
+                     "sensor", "mouse-left", "mouse-right")
+INPUT_FORM_NAMES = ("from personality", "keyboard", "macropad", "mouse",
+                    "gamepad", "flightstick")
 
 # KEYBOARD-namespace verbs (RUCP §5.3).
 KBD_GET_KEYMAP_BOUNDS = 0x42
@@ -176,8 +267,38 @@ LIGHT_SET_DISPLAY = 0x34        # arg: DISPLAY_DATA body (slot, flags, len, text
 
 # Device role (enum remappr_role, include/remappr/role.h) — reported by
 # GET_PERSONALITY_MAP byte 0. A dongle (role 1) self-identifies here.
+# enum remappr_personality (role.h) — LIST_NODES / GET_NODE_INFO carry it.
+PERSONALITY_NAMES = {0: "unknown", 1: "keyboard", 2: "mouse", 3: "recovery",
+                     4: "dongle", 5: "joystick"}
+# enum remappr_radio_device_type (radio_proto.h) — GET_PIPE_TABLE carries it.
+RADIO_DEVICE_TYPE_NAMES = {0: "none", 1: "keyboard", 2: "mouse",
+                           3: "config-tool", 4: "joystick"}
 ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
               4: "devkit"}
+
+# Hardware capability bits (enum remappr_capability, include/remappr/
+# capabilities.h) — GET_PERSONALITY_MAP's trailing u32 hw_caps.
+HW_CAP_NAMES = {
+    0: "usb", 1: "usb-hid", 2: "radio-2g4", 3: "ble", 4: "buttons",
+    5: "matrix", 6: "encoders", 7: "sliders", 8: "touch", 9: "pointer",
+    10: "imu", 11: "rgb", 12: "leds", 13: "display", 14: "haptic",
+    15: "battery", 16: "flash-storage", 17: "analog-axes", 24: "hid-gamepad",
+}
+
+
+def hw_caps_of(personality_map: bytes) -> int | None:
+    """The u32 hw_caps after the namespace records, or None if absent."""
+    if len(personality_map) < 4:
+        return None
+    off = 4 + 3 * personality_map[3]
+    if len(personality_map) < off + 4:
+        return None
+    return struct.unpack_from("<I", personality_map, off)[0]
+
+
+def hw_cap_names(bits: int) -> str:
+    names = [HW_CAP_NAMES.get(i, f"bit{i}") for i in range(32) if bits >> i & 1]
+    return ", ".join(names) or "none"
 
 # Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
 # control responses (which lead with the echoed command id, 0x01..0x7F).
@@ -540,6 +661,9 @@ def cmd_info(ctrl: Control) -> None:
         if len(pm) >= 2:
             print(f"  role          : {ROLE_NAMES.get(pm[0], pm[0])}")
             print(f"  personality   : {pm[1]}")
+        caps = hw_caps_of(pm)
+        if caps is not None:
+            print(f"  hardware      : {hw_cap_names(caps)} (0x{caps:08x})")
 
 
 def cmd_schema(ctrl: Control) -> None:
@@ -610,6 +734,7 @@ def _decode_node_record(rec: bytes) -> dict:
         "bonded": bool(flags & 0x02),
         "secured": bool(flags & 0x04),  # crypto session up + online (controllable)
         "master": bool(flags & 0x08),  # holds a MAIN election bit (§5 topology master)
+        "charging": bool(flags & 0x10),  # its last battery report said charging
         "hop_count": hop,
         "rssi": rssi,
         "device_id_tail": rec[7:13].hex(),
@@ -620,11 +745,13 @@ def _decode_node_record(rec: bytes) -> dict:
 
 def _print_node(n: dict) -> None:
     batt = "?" if n["battery"] == 0xFF else f"{n['battery']}%"
+    if n["charging"]:
+        batt += "+chg"
     # device_id_tail is all-zero for a legacy bond (pre-device-id node); a real id
     # that stays constant across an unpair -> re-pair confirms pipe reuse worked.
     dev_id = n["device_id_tail"]
     print(f"  short_id 0x{n['short_id']:04x}  pipe {n['pipe']}  "
-          f"personality 0x{n['personality']:02x}  "
+          f"personality {PERSONALITY_NAMES.get(n['personality'], hex(n['personality']))}  "
           f"{'online' if n['online'] else 'offline'}"
           f"{' bonded' if n['bonded'] else ''}"
           f"{' secured' if n['secured'] else ''}"
@@ -709,28 +836,51 @@ def cmd_nkro(ctrl: Control, mode: str | None) -> None:
 # every other subcommand in this tool; no abstraction warranted.
 def cmd_link_stats(ctrl: Control) -> None:
     """DONGLE.GET_LINK_STATS — the §16 hop map with its live per-channel PER
-    window: header {version, map_count, map_gen, pool_count, window, fail_pct}
-    then one {channel, ok, fail} record per active map slot. map_gen bumps on
-    every adaptive swap; ok/fail reset each verdict window."""
+    window: header {version, map_count, map_gen, pool_count, window, fail_pct,
+    flags} then one {channel, last_fail_pct, ok, fail} record per active map
+    slot. The map changes only through change-channels; flags bit0 = such a
+    change is still rolling out; last_fail_pct 0xFF = no full window yet."""
     data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_LINK_STATS)
     if len(data) < 8:
         raise ControlError(f"link-stats header too short ({len(data)} B)")
-    version, count, gen, pool, window, fail_pct = struct.unpack(
-        "<BBBBHB", data[:7])
+    version, count, gen, pool, window, fail_pct, flags = struct.unpack(
+        "<BBBBHBB", data[:8])
     if version != 1:
         raise ControlError(f"unknown link-stats version {version}")
     if len(data) < 8 + count * 6:
         raise ControlError(
             f"link-stats truncated: {len(data)} B for {count} channels")
+    rolling = ", change rolling out" if flags & 0x01 else ""
     print(f"  channel map: {count} active, generation {gen}, "
-          f"{pool} pool candidate(s)")
-    print(f"  PER window : {window} samples, swap at >{fail_pct}% fail")
-    print("    slot  channel      ok    fail")
+          f"{pool} pool candidate(s){rolling}")
+    print(f"  PER window : {window} samples, bad at >{fail_pct}% fail")
+    print("    slot  channel           ok    fail    now   last")
     for i in range(count):
-        ch, _r, ok, fail = struct.unpack("<BBHH", data[8 + i * 6:14 + i * 6])
+        ch, last, ok, fail = struct.unpack("<BBHH", data[8 + i * 6:14 + i * 6])
         total = ok + fail
         pct = f"{100 * fail / total:5.1f}%" if total else "    —"
-        print(f"    {i:>4}  {ch:>4} ({2400 + ch} MHz)  {ok:>5}  {fail:>5}  {pct}")
+        verdict = "    —" if last == 0xFF else f"{last:>4}%"
+        bad = "  BAD" if last != 0xFF and last > fail_pct else ""
+        print(f"    {i:>4}  {ch:>4} ({2400 + ch} MHz)  {ok:>5}  {fail:>5}  {pct}  {verdict}{bad}")
+
+
+# pattern-check: skip — flat cmd_* CLI handler (encode + print), same idiom as
+# every other subcommand in this tool; no abstraction warranted.
+def cmd_change_channels(ctrl: Control, channels: list[int]) -> None:
+    """DONGLE.CHANGE_CHANNELS — no channels: replace the ones whose last PER
+    window failed; else the explicit map (as many channels as the map holds,
+    each a map or pool channel). Rolled out one slot every few hop cycles."""
+    arg = bytes([0]) if not channels else bytes([1, len(channels), *channels])
+    data = ctrl.universal_ok(NS_DONGLE, DONGLE_CHANGE_CHANNELS, 0, arg)
+    if len(data) < 4 or data[0] != 1:
+        raise ControlError(f"unexpected change-channels reply {data.hex()}")
+    planned, gen, count = data[1], data[2], data[3]
+    new_map = list(data[4:4 + count])
+    if planned == 0:
+        print(f"  nothing to change; map stays {new_map}")
+        return
+    print(f"  {planned} slot(s) changing, one at a time; map -> {new_map} "
+          f"(generation {gen} when done)")
 
 
 # pattern-check: skip — flat cmd_* CLI handler (decode + print), same idiom as
@@ -750,7 +900,7 @@ def cmd_pipe_table(ctrl: Control) -> None:
             f"pipe-table truncated: {len(data)} B for {count} pipes")
     reserved = f", pipe {pair_pipe} reserved" if pair_pipe else ""
     print(f"  pair window: {'OPEN' if pair_window else 'closed'}{reserved}")
-    print("    pipe  short_id  type  role  flags                       owner  hops")
+    print("    pipe  short_id  type         role  flags                       owner  hops")
     for i in range(count):
         pipe, flags, sid, dtype, role, owner, hops = struct.unpack(
             "<BBHBBBB", data[4 + i * 8:12 + i * 8])
@@ -758,7 +908,8 @@ def cmd_pipe_table(ctrl: Control) -> None:
             (0x01, "bonded"), (0x02, "session"), (0x04, "online"),
             (0x08, "id"), (0x10, "leased")) if flags & bit) or "-"
         own = {0: "USB", 1: "BLE"}.get(owner, "-" if owner == 0xFF else str(owner))
-        print(f"    {pipe:>4}  0x{sid:04x}    {dtype:>4}  {role:>4}  "
+        tname = RADIO_DEVICE_TYPE_NAMES.get(dtype, str(dtype))
+        print(f"    {pipe:>4}  0x{sid:04x}    {tname:<11}  {role:>4}  "
               f"{fl:<26}  {own:>5}  {hops:>4}")
 
 
@@ -905,6 +1056,347 @@ def cmd_mouse_set(ctrl: Control, verb: int, arg: bytes, label: str,
     print(f"  {label} set")
 
 
+def parse_joy_state(data: bytes) -> dict:
+    """JOYSTICK.GET_AXIS_STATE reply -> {inputs: [(raw, value)], buttons, hat}."""
+    if len(data) < 2 or data[0] != 1:
+        raise ControlError("unknown axis-state reply")
+    n = data[1]
+    if len(data) < 2 + 4 * n + 5:
+        raise ControlError(f"axis-state payload too short ({len(data)} B)")
+    inputs = [struct.unpack_from("<hh", data, 2 + 4 * i) for i in range(n)]
+    buttons, hat = struct.unpack_from("<IB", data, 2 + 4 * n)
+    return {"inputs": inputs, "buttons": buttons, "hat": hat}
+
+
+def parse_joy_config(data: bytes) -> dict:
+    """JOYSTICK.GET_AXIS_CONFIG reply -> {hat_ways, axes: [dict]}."""
+    if len(data) < 3 or data[0] != 1:
+        raise ControlError("unknown axis-config reply")
+    n = data[2]
+    if len(data) < 3 + 11 * n:
+        raise ControlError(f"axis-config payload too short ({len(data)} B)")
+    keys = ("out", "flags", "curve", "inner", "outer", "min", "centre", "max")
+    axes = [dict(zip(keys, struct.unpack_from("<BBBBBhhh", data, 3 + 11 * i)))
+            for i in range(n)]
+    # Firmware with the noise filter appends n x {u8 fuzz, u8 cal_flags}.
+    tail = 3 + 11 * n
+    if len(data) >= tail + 2 * n:
+        for i, a in enumerate(axes):
+            a["fuzz"], a["cal_flags"] = data[tail + 2 * i], data[tail + 2 * i + 1]
+    return {"hat_ways": data[1], "axes": axes}
+
+
+JOY_SUGGEST_NONE = 0xFF
+
+
+def parse_joy_suggest(data: bytes) -> list:
+    """CALIBRATE FINISH reply -> [(inner_pct, outer_pct)] per input, None where
+    nothing was measured. An empty reply (older firmware) -> []."""
+    if not data:
+        return []
+    if len(data) < 2 or data[0] != 1:
+        raise ControlError("unknown calibrate reply")
+    n = data[1]
+    if len(data) < 2 + 2 * n:
+        raise ControlError(f"calibrate payload too short ({len(data)} B)")
+    pct = lambda v: None if v == JOY_SUGGEST_NONE else v  # noqa: E731
+    return [(pct(data[2 + 2 * i]), pct(data[3 + 2 * i])) for i in range(n)]
+
+
+def cmd_joy_cal(ctrl: Control, which: int, step: str, short_id: int = 0) -> None:
+    """JOYSTICK.CALIBRATE one step; FINISH prints the deadzones the capture
+    suggests (input-layout plan §4). @p short_id: a joystick behind the dongle."""
+    data = ctrl.universal_ok(NS_JOYSTICK, JOY_CALIBRATE, short_id,
+                             bytes([which, JOY_CAL_STEPS[step]]))
+    name = "all" if which == JOY_CAL_ALL else str(which)
+    print(f"  calibrate {name}: {step}")
+    for i, (inner, outer) in enumerate(parse_joy_suggest(data)):
+        show = lambda v: "-" if v is None else f"{v}%"  # noqa: E731
+        print(f"  input {i}: suggested deadzone inner {show(inner)}, "
+              f"outer {show(outer)}")
+
+
+def _joy_axis_name(out: int) -> str:
+    return JOY_AXIS_NAMES[out] if out < len(JOY_AXIS_NAMES) else "off"
+
+
+def cmd_joy_state(ctrl: Control, short_id: int = 0) -> None:
+    """JOYSTICK.GET_AXIS_STATE — each analog input's raw count and the value
+    it puts on its axis, the buttons and the hat."""
+    st = parse_joy_state(ctrl.universal_ok(
+        NS_JOYSTICK, JOY_GET_AXIS_STATE, short_id,
+        retries=RELAY_READ_RETRIES if short_id else 0))
+    for i, (raw, value) in enumerate(st["inputs"]):
+        print(f"  input {i}: raw {raw:5d}  value {value:6d}")
+    pressed = [str(b + 1) for b in range(32) if st["buttons"] >> b & 1]
+    print(f"  buttons: {' '.join(pressed) or '-'}")
+    print(f"  hat    : {_enum_name(JOY_HAT_NAMES, st['hat'])}")
+
+
+def cmd_joy_config(ctrl: Control, short_id: int = 0) -> None:
+    """JOYSTICK.GET_AXIS_CONFIG — each analog input's axis, curve, deadzones
+    and calibration."""
+    cfg = parse_joy_config(ctrl.universal_ok(
+        NS_JOYSTICK, JOY_GET_AXIS_CONFIG, short_id,
+        retries=RELAY_READ_RETRIES if short_id else 0))
+    print(f"  hat: {cfg['hat_ways']}-way")
+    for i, a in enumerate(cfg["axes"]):
+        inv = " inverted" if a["flags"] & JOY_FLAG_INVERT else ""
+        radial = " radial" if a["flags"] & JOY_FLAG_RADIAL else ""
+        noise = f", noise filter {a['fuzz']}" if "fuzz" in a else ""
+        undo = " (undo available)" if a.get("cal_flags", 0) & JOY_CAL_FLAG_UNDO else ""
+        print(f"  input {i}: -> {_joy_axis_name(a['out'])}{inv}{radial}, "
+              f"{_enum_name(JOY_CURVE_NAMES, a['curve'])}, deadzone "
+              f"{a['inner']}%/{a['outer']}%, cal {a['min']}..{a['centre']}.."
+              f"{a['max']}{noise}{undo}")
+
+
+def _sensor_name(raw: bytes, off: int) -> tuple[str, int]:
+    n = raw[off]
+    return raw[off + 1:off + 1 + n].decode("ascii", "replace"), off + 1 + n
+
+
+def parse_sensors(data: bytes) -> tuple[int, list[dict]]:
+    """GET_PARTS: (total, the records of this page). Reply version 1 (ns 0) or
+    2 (channels and an IO count)."""
+    if len(data) < 3 or data[0] not in (1, 2):
+        raise ControlError(f"bad GET_SENSORS reply ({data.hex()})")
+    v2 = data[0] == 2
+    c = 1 if v2 else 0
+    recs, off = [], 3
+    for _ in range(data[2]):
+        name, nxt = _sensor_name(data, off + 7 + 2 * c)
+        recs.append({"index": data[off], "class": data[off + 1],
+                     "model": struct.unpack_from("<H", data, off + 2)[0],
+                     "channels": max(1, data[off + 4]) if v2 else 1,
+                     "settings": data[off + 4 + c], "procedures": data[off + 5 + c],
+                     "metrics": data[off + 6 + c], "io": data[off + 8] if v2 else 0,
+                     "name": name, "ns1": v2})
+        off = nxt
+    return data[1], recs
+
+
+def parse_setting(data: bytes) -> dict:
+    """GET_SETTING: the descriptor and the value (reply version 1, or 2 with
+    the channel after the unit)."""
+    if len(data) < 14 or data[0] not in (1, 2):
+        raise ControlError(f"bad GET_SETTING reply ({data.hex()})")
+    c = 1 if data[0] == 2 else 0
+    s = {"id": data[1], "type": data[2], "flags": data[3], "unit": data[4],
+         "ch": data[5] if c else 0}
+    s["value"], s["default"] = struct.unpack_from("<ii", data, 5 + c)
+    off = 13 + c
+    if s["type"] == 2:
+        s["min"], s["max"], s["step"] = struct.unpack_from("<iii", data, off)
+        off += 12
+    elif s["type"] == 3:
+        n = data[off]
+        s["options"] = list(data[off + 1:off + 1 + n])
+        s["gated"], s["procedure"] = data[off + 1 + n], data[off + 2 + n]
+        off += 3 + n
+    s["name"], _ = _sensor_name(data, off)
+    return s
+
+
+def parse_sensor_status(data: bytes) -> dict:
+    if len(data) < 8 or data[0] != 1:
+        raise ControlError(f"bad procedure status ({data.hex()})")
+    progress, total = struct.unpack_from("<HH", data, 3)
+    # u8 flags (bit0 HAS_RESULT) follows on newer firmware; None when absent.
+    stored = bool(data[8] & 0x01) if len(data) > 8 else None
+    return {"state": data[1], "phase": data[2], "progress": progress,
+            "total": total, "result": data[7], "stored": stored}
+
+
+def _sensor_setting_id(name: str) -> int:
+    return SENSOR_SETTING_IDS[name] if name in SENSOR_SETTING_IDS else int(name, 0)
+
+
+def _sensor_settings(ctrl: Control, sensor: int, count: int, short_id: int,
+                     ch: int = 0) -> list[dict]:
+    retries = RELAY_READ_RETRIES if short_id else 0
+    arg = (lambda pos: bytes([sensor, pos, ch])) if ch else (lambda pos: bytes([sensor, pos]))
+    return [parse_setting(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SETTING, short_id,
+                                            arg(pos), retries=retries))
+            for pos in range(count)]
+
+
+def _part_ns1(ctrl: Control, short_id: int) -> bool:
+    """Does the device speak PART ns_version 1 (channel bytes)?"""
+    _, recs = parse_sensors(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SENSORS, short_id,
+                                              bytes([0])))
+    return bool(recs) and recs[0]["ns1"]
+
+
+def _show_setting(s: dict) -> str:
+    label = SENSOR_SETTING_NAMES.get(s["id"], f"0x{s['id']:02x}")
+    unit = SENSOR_UNIT_NAMES.get(s["unit"], "")
+    tags = [t for t, bit in (("advanced", SENSOR_FLAG_ADVANCED),
+                             ("personality", SENSOR_FLAG_PERSONALITY),
+                             ("per channel", SENSOR_FLAG_PER_CHANNEL))
+            if s["flags"] & bit]
+    if s["type"] == 2:
+        rng = f"{s['min']}..{s['max']} step {s['step']}{unit}"
+    elif s["type"] == 3:
+        rng = "options " + ", ".join(
+            f"{o}{'*' if s['gated'] >> i & 1 else ''}" for i, o in enumerate(s["options"]))
+    else:
+        rng = "on/off"
+    extra = f"  ({', '.join(tags)})" if tags else ""
+    return (f"{label:<20} {s['value']:>9}{unit}  default {s['default']}  "
+            f"{SENSOR_TYPE_NAMES.get(s['type'], s['type'])} {rng}  \"{s['name']}\"{extra}")
+
+
+def cmd_sensors(ctrl: Control, short_id: int = 0) -> None:
+    """SENSOR.GET_SENSORS, then each sensor's settings, procedures and metrics
+    (* = an option that needs its procedure's result first)."""
+    retries = RELAY_READ_RETRIES if short_id else 0
+    total, recs = 1, []
+    while len(recs) < total:
+        total, page = parse_sensors(ctrl.universal_ok(
+            NS_SENSOR, SENSOR_GET_SENSORS, short_id, bytes([len(recs)]), retries=retries))
+        if not page:
+            break
+        recs += page
+    for r in recs:
+        print(f"  part {r['index']}: {r['name']} ({SENSOR_CLASS_NAMES.get(r['class'], r['class'])}, "
+              f"model 0x{r['model']:04x}, {r['channels']} channel(s))")
+        for ch in range(r["channels"]):
+            for s in _sensor_settings(ctrl, r["index"], r["settings"], short_id, ch):
+                if ch == 0 or s["flags"] & SENSOR_FLAG_PER_CHANNEL:
+                    print(f"    {'ch' + str(ch) + ' ' if r['channels'] > 1 else ''}"
+                          f"{_show_setting(s)}")
+        for pos in range(r["procedures"]):
+            p = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE, short_id,
+                                  bytes([r["index"], pos]), retries=retries)
+            name, _ = _sensor_name(p, 4)
+            print(f"    procedure 0x{p[1]:02x} \"{name}\": {p[2]} phase(s)"
+                  f"{', keeps a result' if p[3] & 1 else ''}")
+        if r["metrics"]:
+            cmd_sensor_metrics(ctrl, r["index"], short_id, indent="    ")
+
+
+def cmd_sensor_get(ctrl: Control, sensor: int, setting: str, short_id: int = 0) -> None:
+    """One setting by registry name or id."""
+    want = _sensor_setting_id(setting)
+    _, recs = parse_sensors(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SENSORS, short_id,
+                                              bytes([sensor])))
+    if not recs or recs[0]["index"] != sensor:
+        raise ControlError(f"no sensor {sensor}")
+    for s in _sensor_settings(ctrl, sensor, recs[0]["settings"], short_id):
+        if s["id"] == want:
+            print(f"  {_show_setting(s)}")
+            return
+    raise ControlError(f"sensor {sensor} has no setting {setting}")
+
+
+def cmd_sensor_set(ctrl: Control, sensor: int, setting: str, value: int,
+                   short_id: int = 0, ch: int = 0) -> None:
+    """PART.SET_SETTING (live until the next COMMIT)."""
+    sid = _sensor_setting_id(setting)
+    arg = (struct.pack("<BBBi", sensor, sid, ch, value) if _part_ns1(ctrl, short_id)
+           else struct.pack("<BBi", sensor, sid, value))
+    data = ctrl.universal_ok(NS_SENSOR, SENSOR_SET_SETTING, short_id, arg)
+    applied = struct.unpack_from("<i", data)[0]
+    print(f"  {setting} = {applied} (live until the next commit)")
+
+
+def _host_key(key: str) -> int:
+    return HOST_KEYS[key] if key in HOST_KEYS else int(key, 0)
+
+
+def cmd_host_keys(ctrl: Control, short_id: int = 0) -> None:
+    """HOST.GET_HOST_KEYS: the keys the stored screens show."""
+    data = ctrl.universal_ok(NS_HOST, HOST_GET_KEYS, short_id)
+    names = {v: k for k, v in HOST_KEYS.items()}
+    keys = list(data[2:2 + data[1]])
+    print("  keys: " + (", ".join(names.get(k, hex(k)) for k in keys) or "none"))
+
+
+def cmd_host_set(ctrl: Control, key: str, kind: str, value: str, short_id: int = 0) -> None:
+    """HOST.SET_HOST_VALUE: a number, a text (sent in pieces) or the time
+    ("now" = this computer's local time)."""
+    k = _host_key(key)
+    if kind == "text":
+        raw = value.encode()[:64]
+        for off in range(0, max(len(raw), 1), HOST_DATA_MAX):
+            piece = raw[off:off + HOST_DATA_MAX]
+            arg = struct.pack("<BBBB", k, HOST_TEXT, off, len(raw)) + piece
+            ctrl.universal_ok(NS_HOST, HOST_SET_VALUE, short_id, arg)
+    else:
+        if kind == "time" and value == "now":
+            import time as _t
+            lt = _t.localtime()
+            num = int(_t.time()) + lt.tm_gmtoff
+        else:
+            num = int(value, 0)
+        t = HOST_TIME if kind == "time" else HOST_INT
+        arg = struct.pack("<BBBBi" if t == HOST_INT else "<BBBBI", k, t, 0, 4, num)
+        ctrl.universal_ok(NS_HOST, HOST_SET_VALUE, short_id, arg)
+    print(f"  {key} <- {value!r} ({kind})")
+
+
+def cmd_host_clear(ctrl: Control, short_id: int = 0) -> None:
+    """HOST.CLEAR_HOST_VALUES."""
+    ctrl.universal_ok(NS_HOST, HOST_CLEAR, short_id)
+    print("  host values cleared")
+
+
+def _show_status(st: dict) -> str:
+    state = SENSOR_STATE_NAMES[st["state"]] if st["state"] < 4 else st["state"]
+    count = f" {st['progress']}/{st['total']}" if st["total"] else ""
+    phase = f" phase {st['phase']}" if st["phase"] else ""
+    result = " (move over more surface, retry)" if st["state"] == 3 else ""
+    stored = {True: ", result stored", False: ", no result stored"}.get(st["stored"], "")
+    return f"{state}{phase}{count}{result}{stored}"
+
+
+def cmd_sensor_cal(ctrl: Control, sensor: int, step: str, proc: int,
+                   watch: float, short_id: int = 0, ch: int = 0) -> None:
+    """PART.RUN_PROCEDURE one step, or (status) GET_PROCEDURE_STATUS, or (result)
+    GET_PROCEDURE_RESULT; --watch polls the status until the procedure stops."""
+    if step == "result":
+        data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE_RESULT, short_id,
+                                 bytes([sensor, proc, ch]))
+        sugg = [struct.unpack_from("<Bi", data, 2 + 5 * i) for i in range(data[1])]
+        print("  suggests: " + (", ".join(
+            f"{SENSOR_SETTING_NAMES.get(i, hex(i))} {v}" for i, v in sugg) or "nothing"))
+        return
+    if step == "status":
+        data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id,
+                                 bytes([sensor, proc, ch]) if ch else bytes([sensor, proc]))
+    else:
+        arg = (bytes([sensor, proc, SENSOR_STEPS[step], ch]) if _part_ns1(ctrl, short_id)
+               else bytes([sensor, proc, SENSOR_STEPS[step]]))
+        data = ctrl.universal_ok(NS_SENSOR, SENSOR_RUN_PROCEDURE, short_id, arg)
+    st = parse_sensor_status(data)
+    print(f"  {step}: {_show_status(st)}")
+    end = time.monotonic() + watch
+    while watch and st["state"] == 1 and time.monotonic() < end:
+        time.sleep(0.25)
+        st = parse_sensor_status(ctrl.universal_ok(
+            NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id, bytes([sensor, proc])))
+        print(f"  status: {_show_status(st)}")
+
+
+def cmd_sensor_metrics(ctrl: Control, sensor: int, short_id: int = 0,
+                       indent: str = "  ", ch: int = 0) -> None:
+    """PART.GET_METRICS — the part's live readings (of channel @p ch)."""
+    data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_METRICS, short_id,
+                             bytes([sensor, ch]) if ch else bytes([sensor]),
+                             retries=RELAY_READ_RETRIES if short_id else 0)
+    for i in range(data[1]):
+        mid, value, mx = struct.unpack_from("<Bii", data, 2 + 9 * i)
+        print(f"{indent}{SENSOR_METRIC_NAMES.get(mid, f'0x{mid:02x}'):<16} {value} / {mx}")
+
+
+def cmd_joy_set(ctrl: Control, verb: int, arg: bytes, label: str,
+                short_id: int = 0) -> None:
+    """One JOYSTICK setter (SET_AXIS_MAP / SET_DEADZONE / CALIBRATE)."""
+    ctrl.universal_ok(NS_JOYSTICK, verb, short_id, arg)
+    print(f"  {label}")
+
+
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
     data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
@@ -935,6 +1427,72 @@ def cmd_get_bounds(ctrl: Control, short_id: int = 0) -> None:
     print(f"    max layers    : {max_layers}")
     print(f"    active layers : {active_layers}")
     print(f"    positions     : {num_positions}")
+
+
+def _enum_name(names: tuple, value: int) -> str:
+    return names[value] if value < len(names) else str(value)
+
+
+def parse_input_layout_page(data: bytes) -> tuple:
+    """Decode one GET_INPUT_LAYOUT reply page (input-layout plan §2):
+    (version, form, total, start, entries). Each entry is a dict with class,
+    shape, input_id, position, x, y, w, h (1/100 key-unit), rot (signed 1/100
+    deg), rotx, roty. Raises ControlError on a short or truncated page."""
+    if len(data) < INPUT_LAYOUT_HDR_LEN:
+        raise ControlError(f"input layout page too short ({len(data)} B)")
+    version, form, total, start, count = struct.unpack(
+        "<BBHHB", data[:INPUT_LAYOUT_HDR_LEN])
+    body = data[INPUT_LAYOUT_HDR_LEN:]
+    if len(body) < count * INPUT_LAYOUT_ENTRY_LEN:
+        raise ControlError(
+            f"input layout page truncated: {len(body)} B for {count} entries")
+    entries = []
+    for i in range(count):
+        off = i * INPUT_LAYOUT_ENTRY_LEN
+        (cls, shape, input_id, position, x, y, w, h, rot, rotx,
+         roty) = struct.unpack("<BBHHHHHHhHH",
+                               body[off:off + INPUT_LAYOUT_ENTRY_LEN])
+        entries.append({"class": cls, "shape": shape, "input_id": input_id,
+                        "position": position, "x": x, "y": y, "w": w, "h": h,
+                        "rot": rot, "rotx": rotx, "roty": roty})
+    return version, form, total, start, entries
+
+
+def cmd_get_inputs(ctrl: Control, short_id: int = 0) -> None:
+    """Fetch every input of the device (INPUT.GET_INPUT_LAYOUT, input-layout
+    plan §2) and print one row per input. Paged like get-layout: re-issue with
+    start += count until all `total` inputs are read. short_id 0 = directly
+    attached; >0 = a node behind the dongle (relayed)."""
+    start = 0
+    total = 0
+    form = 0
+    entries = []
+    while True:
+        data = ctrl.universal_ok(NS_INPUT, INPUT_GET_INPUT_LAYOUT, short_id,
+                                 struct.pack("<H", start),
+                                 retries=RELAY_READ_RETRIES if short_id else 0)
+        _, form, total, page_start, page = parse_input_layout_page(data)
+        entries.extend(page)
+        start = page_start + len(page)
+        if not page or start >= total:
+            break
+
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  {total} inputs, form {_enum_name(INPUT_FORM_NAMES, form)}{where}:")
+    if not entries:
+        return
+    print("    class    shape         id      pos       x       y       w       h"
+          "      rot   pivot")
+    for e in entries:
+        pos = ("-" if e["position"] == INPUT_POSITION_NONE
+               else str(e["position"]))
+        print(f"    {_enum_name(INPUT_CLASS_NAMES, e['class']):<8} "
+              f"{_enum_name(INPUT_SHAPE_NAMES, e['shape']):<12} "
+              f"0x{e['input_id']:04x} {pos:>5} "
+              f"{e['x'] / 100:6.2f}u {e['y'] / 100:6.2f}u "
+              f"{e['w'] / 100:6.2f}u {e['h'] / 100:6.2f}u "
+              f"{e['rot'] / 100:7.2f}deg "
+              f"({e['rotx'] / 100:.2f}, {e['roty'] / 100:.2f})")
 
 
 def cmd_diag(ctrl: Control, short_id: int = 0) -> None:
@@ -1343,6 +1901,10 @@ def main() -> int:
                     help="on = NKRO interface, off = boot 6KRO (omit to query)")
     sub.add_parser("link-stats",
                    help="DONGLE.GET_LINK_STATS (hop map + per-channel PER)")
+    cc = sub.add_parser("change-channels",
+                        help="DONGLE.CHANGE_CHANNELS (move every node to new channels)")
+    cc.add_argument("channels", nargs="*", type=int,
+                    help="explicit map (map-count channels); omit to replace the bad ones")
     sub.add_parser("pipe-table",
                    help="DONGLE.GET_PIPE_TABLE (raw pipe table, all pipes)")
     sub.add_parser("clear-bonds",
@@ -1379,6 +1941,68 @@ def main() -> int:
     ss = sub.add_parser("set-scroll", help="MOUSE.SET_SCROLL_MODE <mode>")
     ss.add_argument("mode", type=lambda x: int(x, 0))
     ss.add_argument("--short-id", type=lambda x: int(x, 0), default=0)
+    js = sub.add_parser("joy-state",
+                        help="JOYSTICK.GET_AXIS_STATE (raw/value per input, buttons, hat)")
+    jg = sub.add_parser("joy-config",
+                        help="JOYSTICK.GET_AXIS_CONFIG (axis, curve, deadzones, calibration)")
+    jm = sub.add_parser("joy-map",
+                        help="JOYSTICK.SET_AXIS_MAP <input> <x|y|z|rx|ry|rz|off> (live)")
+    jm.add_argument("input", type=int)
+    jm.add_argument("axis", choices=tuple(JOY_AXIS_IDS))
+    jm.add_argument("--invert", action="store_true")
+    jm.add_argument("--radial", action="store_true",
+                    help="deadzones on the stick's distance (set it on both "
+                         "inputs of the stick)")
+    jd = sub.add_parser("joy-deadzone",
+                        help="JOYSTICK.SET_DEADZONE <input> <inner%%> <outer%%> (live)")
+    jd.add_argument("input", type=int)
+    jd.add_argument("inner", type=int)
+    jd.add_argument("outer", type=int)
+    jc = sub.add_parser("joy-cal",
+                        help="JOYSTICK.CALIBRATE <input|all> "
+                             "<begin|centre|finish|cancel|reset|undo>")
+    jc.add_argument("input")
+    jc.add_argument("step", choices=tuple(JOY_CAL_STEPS))
+    sn = sub.add_parser("sensors",
+                        help="SENSOR: every sensor, its settings, procedures, readings")
+    sg = sub.add_parser("sensor-get", help="SENSOR.GET_SETTING <sensor> <name|id>")
+    sg.add_argument("sensor", type=int)
+    sg.add_argument("setting")
+    ss = sub.add_parser("sensor-set",
+                        help="SENSOR.SET_SETTING <sensor> <name|id> <value> (live)")
+    ss.add_argument("sensor", type=int)
+    ss.add_argument("setting")
+    ss.add_argument("value", type=lambda x: int(x, 0))
+    hk = sub.add_parser("host-keys", help="HOST.GET_HOST_KEYS (keys the screens show)")
+    hs = sub.add_parser("host-set",
+                        help="HOST.SET_HOST_VALUE <key> <int|text|time> <value> (time: now)")
+    hs.add_argument("key", help="name (" + ", ".join(list(HOST_KEYS)[:7]) + ", user0..15) or id")
+    hs.add_argument("kind", choices=("int", "text", "time"))
+    hs.add_argument("value")
+    hc = sub.add_parser("host-clear", help="HOST.CLEAR_HOST_VALUES")
+    for sp in (hk, hs, hc):
+        sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                        help="a node behind the dongle (default: the attached device)")
+    sc = sub.add_parser("sensor-cal",
+                        help="SENSOR procedure <sensor> <begin|next|cancel|reset|status>")
+    sc.add_argument("sensor", type=int)
+    sc.add_argument("step", choices=(*SENSOR_STEPS, "status", "result"))
+    sc.add_argument("--proc", type=lambda x: SENSOR_PROC_IDS.get(x) or int(x, 0),
+                    default=SENSOR_PROC_IDS["lift-calibration"],
+                    help="procedure name or id (default lift-calibration)")
+    sc.add_argument("--watch", type=float, default=0.0,
+                    help="poll the status for up to this many seconds")
+    sm = sub.add_parser("sensor-metrics", help="SENSOR.GET_METRICS <sensor>")
+    sm.add_argument("sensor", type=int)
+    for sp in (sn, sg, ss, sc, sm):
+        sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                        help="a node paired to the dongle (relayed)")
+    for sp in (ss, sc, sm):
+        sp.add_argument("--ch", type=lambda x: SENSOR_CH_ALL if x == "all" else int(x, 0),
+                        default=0, help="channel of a part that carries several (all)")
+    for jp in (js, jg, jm, jd, jc):
+        jp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                        help="a joystick paired to the dongle (relayed)")
     dp = sub.add_parser("display",
                         help="LIGHTING.SET_DISPLAY (push one OLED slot)")
     dp.add_argument("slot", type=lambda x: int(x, 0), help="slot/line 0-3")
@@ -1392,6 +2016,10 @@ def main() -> int:
     gl = sub.add_parser("get-layout",
                         help="KEYBOARD.GET_KEY_LAYOUT (physical board layout)")
     gl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    gi = sub.add_parser("get-inputs",
+                        help="INPUT.GET_INPUT_LAYOUT (every input of any device)")
+    gi.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
     um = sub.add_parser("unicode-mode",
                         help="KEYBOARD.GET_UNICODE_MODE (&unicode input method)")
@@ -1448,9 +2076,14 @@ def main() -> int:
             args.cmd in ("push", "get-layout", "get-bounds", "diag", "unpair",
                          "haptic", "display", "err-counters", "cluster-diag",
                          "rate-limits", "set-rate", "mouse-config", "set-dpi",
-                         "set-accel", "set-scroll")
+                         "set-accel", "set-scroll", "joy-state", "joy-config",
+                         "joy-map", "joy-deadzone", "joy-cal", "sensors",
+                         "sensor-get", "sensor-set", "sensor-cal", "sensor-metrics")
             and args.short_id)
-        pid = DONGLE_PID if relayed else KEYBOARD_PID
+        joystick = args.cmd.startswith("joy-")
+        sensor = args.cmd.startswith("sensor")
+        pid = (DONGLE_PID if relayed else JOYSTICK_PID if joystick
+               else MOUSE_PID if sensor else KEYBOARD_PID)
 
     if args.cmd == "update-dongle":
         # The dongle leaves and returns as another USB device: no one session.
@@ -1491,6 +2124,8 @@ def main() -> int:
                 cmd_nkro(ctrl, args.mode)
             elif args.cmd == "link-stats":
                 cmd_link_stats(ctrl)
+            elif args.cmd == "change-channels":
+                cmd_change_channels(ctrl, args.channels)
             elif args.cmd == "pipe-table":
                 cmd_pipe_table(ctrl)
             elif args.cmd == "relay-info":
@@ -1509,6 +2144,43 @@ def main() -> int:
                 cmd_mouse_set(ctrl, MOUSE_SET_SCROLL_MODE,
                               bytes([args.mode]),
                               f"scroll mode {args.mode}", args.short_id)
+            elif args.cmd == "joy-state":
+                cmd_joy_state(ctrl, args.short_id)
+            elif args.cmd == "joy-config":
+                cmd_joy_config(ctrl, args.short_id)
+            elif args.cmd == "joy-map":
+                cmd_joy_set(ctrl, JOY_SET_AXIS_MAP,
+                            bytes([args.input, JOY_AXIS_IDS[args.axis],
+                                   (JOY_FLAG_INVERT if args.invert else 0) |
+                                   (JOY_FLAG_RADIAL if args.radial else 0)]),
+                            f"input {args.input} -> {args.axis} (live)",
+                            args.short_id)
+            elif args.cmd == "joy-deadzone":
+                cmd_joy_set(ctrl, JOY_SET_DEADZONE,
+                            bytes([args.input, args.inner, args.outer]),
+                            f"input {args.input} deadzone {args.inner}%/"
+                            f"{args.outer}% (live)", args.short_id)
+            elif args.cmd == "joy-cal":
+                which = JOY_CAL_ALL if args.input == "all" else int(args.input)
+                cmd_joy_cal(ctrl, which, args.step, args.short_id)
+            elif args.cmd == "sensors":
+                cmd_sensors(ctrl, args.short_id)
+            elif args.cmd == "sensor-get":
+                cmd_sensor_get(ctrl, args.sensor, args.setting, args.short_id)
+            elif args.cmd == "sensor-set":
+                cmd_sensor_set(ctrl, args.sensor, args.setting, args.value, args.short_id,
+                               args.ch)
+            elif args.cmd == "host-keys":
+                cmd_host_keys(ctrl, args.short_id)
+            elif args.cmd == "host-set":
+                cmd_host_set(ctrl, args.key, args.kind, args.value, args.short_id)
+            elif args.cmd == "host-clear":
+                cmd_host_clear(ctrl, args.short_id)
+            elif args.cmd == "sensor-cal":
+                cmd_sensor_cal(ctrl, args.sensor, args.step, args.proc, args.watch,
+                               args.short_id, args.ch)
+            elif args.cmd == "sensor-metrics":
+                cmd_sensor_metrics(ctrl, args.sensor, args.short_id, ch=args.ch)
             elif args.cmd == "haptic":
                 cmd_haptic(ctrl, args.effect, args.intensity, args.duration,
                            args.short_id)
@@ -1517,6 +2189,8 @@ def main() -> int:
                             args.invert, args.short_id)
             elif args.cmd == "get-layout":
                 cmd_get_layout(ctrl, args.short_id)
+            elif args.cmd == "get-inputs":
+                cmd_get_inputs(ctrl, args.short_id)
             elif args.cmd == "get-bounds":
                 cmd_get_bounds(ctrl, args.short_id)
             elif args.cmd == "unicode-mode":

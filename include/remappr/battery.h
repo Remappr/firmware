@@ -85,10 +85,37 @@ int remappr_battery_frame_encode(const struct remappr_battery_reading *r,
 int remappr_battery_frame_decode(const uint8_t *buf, size_t len,
 				 struct remappr_battery_reading *out);
 
+/* ---- low battery and when to show it (pure) -------------------------------- */
+
+/** A battery that went low counts as low until it is this many percent above
+ *  the threshold (or charging), so a level hovering at the line does not
+ *  flap. */
+#define REMAPPR_BATTERY_LOW_HYST_PCT 3U
+/** While low (and allowed to), the device shows its charge again this often. */
+#define REMAPPR_BATTERY_LOW_REMIND_MS (10U * 60U * 1000U)
+
+/** Low-battery tracking between readings. Zero-initialise. */
+struct remappr_battery_watch {
+	bool low;
+	uint32_t shown_ms; /**< when the low warning was last shown */
+};
+
+/**
+ * Feed reading @p r at @p now_ms. Low: the charge is at or below @p low_pct
+ * and the cell is not charging; it stays low until REMAPPR_BATTERY_LOW_HYST_PCT
+ * above. An unknown charge changes nothing.
+ * @param show_mode REMAPPR_SENSOR_BATTERY_SHOW_* (only _LOW warns by itself).
+ * @return true when the device should show its charge now: it just went low,
+ *         or is still low and REMAPPR_BATTERY_LOW_REMIND_MS have passed.
+ */
+bool remappr_battery_watch_update(struct remappr_battery_watch *w,
+				  const struct remappr_battery_reading *r, uint8_t low_pct,
+				  uint8_t show_mode, uint32_t now_ms);
+
 /**
  * Sample the devicetree-selected battery source (fuel gauge or ADC divider)
- * into @p out. With no source configured (CONFIG_REMAPPR_BATTERY_SOURCE_NONE)
- * @p out is set to unknown and -ENOTSUP is returned. The state-of-charge is
+ * into @p out. With no source (no remappr,battery node, or one with neither
+ * io-channels nor fuel-gauge) @p out is set to unknown and -ENOTSUP is returned. The state-of-charge is
  * filled from remappr_battery_soc_from_mv() when the backend yields only a
  * voltage.
  *

@@ -69,15 +69,18 @@
 		reg = <0>;
 		/* SPI1 kernel clock is 160 MHz and only divides by powers of two,
 		 * so 5 MHz (/32) is the achievable rate that lands a WS2812 bit in
-		 * spec: byte = 1.6 us, 0xF0 => 0.8 us T1H, 0xC0 => 0.4 us T0H.
+		 * spec: byte = 1.6 us, 0x78 => 0.8 us T1H, 0x60 => 0.4 us T0H.
 		 * (A 4 MHz request rounds down to 2.5 MHz = 3.2 us/byte; it still
 		 * lit this tolerant strip on the bench, but 5 MHz is in-spec.) */
 		spi-max-frequency = <5000000>;
 		chain-length = <14>;    /* set to your strip's LED count */
-		/* At 5 MHz each SPI bit = 0.2 us: one=0xF0 -> 0.8 us T1H,
-		 * zero=0xC0 -> 0.4 us T0H. In spec with DMA's gapless stream. */
-		spi-one-frame = <0xF0>;
-		spi-zero-frame = <0xC0>;
+		/* At 5 MHz each SPI bit = 0.2 us: one=0x78 -> 0.8 us T1H,
+		 * zero=0x60 -> 0.4 us T0H. In spec with DMA's gapless stream. Each
+		 * symbol starts with one low bit: the STM32 SPI drives the first bit
+		 * before the clock starts, and a symbol starting high stretched that
+		 * pulse into a '1' (LED 1 stuck green; see remappr_bench14). */
+		spi-one-frame = <0x78>;
+		spi-zero-frame = <0x60>;
 		color-mapping = <LED_COLOR_ID_GREEN
 				 LED_COLOR_ID_RED
 				 LED_COLOR_ID_BLUE>;
