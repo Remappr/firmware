@@ -146,7 +146,8 @@ jobs:
 
       - name: Build joystick (nrf52840dk, USB gamepad)
         # Gamepad HID + the analog-axis driver over the SAADC + the JOYSTICK
-        # verbs (input-layout plan §4). USB only; the radio leg comes later.
+        # verbs (input-layout plan §4). USB only here; radio_local.conf adds the
+        # dongle leg.
         run: |
           west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/joystick \
             -d build/joystick-52840
@@ -182,9 +183,10 @@ jobs:
       - name: Build cluster_node (nrf52840dk + RGB + haptics + OLED, M10b/c/d)
         # §7 downstream-verb driver bring-up: node_bus over a real USART (uart1)
         # plus all three verb drivers — RGB on a WS2812 strip (spi2), haptics on a
-        # PWM channel (remappr,haptic), and the OLED rendering DISPLAY_DATA via CFB
-        # onto an SSD1306 (i2c1). Proves the downstream CONTROL plane + ws2812-spi
-        # + PWM + ssd1306/CFB drivers link on hardware. nRF52840-DK is the compile
+        # PWM channel (remappr,haptic), and the OLED rendering DISPLAY_DATA through
+        # the display part and screen service onto an SSD1306 (i2c1). Proves the
+        # downstream CONTROL plane + ws2812-spi + PWM + ssd1306 drivers link on
+        # hardware. nRF52840-DK is the compile
         # board; production node is an STM32U5A5.
         run: |
           west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/cluster_node \
