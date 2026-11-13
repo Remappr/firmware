@@ -39,6 +39,10 @@ static const struct remappr_part_setting rkm_settings[] = {
 	TIMING(REMAPPR_SENSOR_DEBOUNCE_PRESS_MS, "Press debounce"),
 	TIMING(REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS, "Release debounce"),
 	TIMING(REMAPPR_SENSOR_SLEEP_SCAN_MS, "Sleep scan period"),
+	/* On: a press goes out on the first scan that sees it, and "Press
+	 * debounce" is not used. Off: a press waits "Press debounce". */
+	{.id = REMAPPR_SENSOR_EAGER_PRESS, .type = REMAPPR_PART_TYPE_BOOL,
+	 .flags = REMAPPR_PART_FLAG_ADVANCED, .name = "Eager press"},
 };
 
 /* Keys wake the device: asleep the matrix scans at its sleep period, so the
@@ -96,6 +100,10 @@ static int rkm_get(const struct device *dev, uint8_t ch, uint8_t id, int32_t *va
 	if (err != 0) {
 		return err;
 	}
+	if (id == REMAPPR_SENSOR_EAGER_PRESS) {
+		*value = t.eager_press ? 1 : 0;
+		return 0;
+	}
 	if (field == NULL) {
 		return -EINVAL;
 	}
@@ -108,6 +116,18 @@ static int rkm_get(const struct device *dev, uint8_t ch, uint8_t id, int32_t *va
 static int rkm_set(const struct device *dev, uint8_t ch, uint8_t id, int32_t value, int32_t *applied)
 {
 	ARG_UNUSED(ch);
+
+	if (id == REMAPPR_SENSOR_EAGER_PRESS) {
+		const int err = remappr_kbd_matrix_set_press_mode(
+			dev, value != 0 ? REMAPPR_KBD_PRESS_EAGER : REMAPPR_KBD_PRESS_DEFER);
+
+		if (err != 0) {
+			return err;
+		}
+		*applied = (value != 0) ? 1 : 0;
+		return 0;
+	}
+
 	struct remappr_kbd_matrix_timing t;
 	int err = remappr_kbd_matrix_get_timing(dev, &t);
 	uint16_t *field = timing_field(&t, id);

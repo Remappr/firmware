@@ -528,7 +528,11 @@ void engine_setup(void)
 	eng_keymap.num_layers = KB_MAX_LAYERS;
 	eng_keymap.num_positions = KB_NUM_POSITIONS;
 	eng_keymap.default_tapping_term_ms = 200;
-	eng_keymap.release_debounce_ms = 5; /* §28 defer-release default */
+	/* §28 defer-release. A remappr,kbd-matrix already debounces each release
+	 * itself; the engine's own window on top only added latency to every key.
+	 * Other inputs (gpio-keys debounce in their driver too, but not all of
+	 * them) keep the 5 ms default. A pushed config sets its own value. */
+	eng_keymap.release_debounce_ms = IS_ENABLED(CONFIG_REMAPPR_KBD_MATRIX) ? 0U : 5U;
 #if KB_NUM_LAYER_NODES > 0 && KB_NUM_COMPOSITES > 0
 	/* Composite (§5.5) sub-behavior + macro pools, built above. */
 	eng_keymap.subs = eng_subs;
