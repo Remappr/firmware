@@ -90,6 +90,15 @@ child-binding:
         The input takes that key's position, so its press is that key's
         binding. Overrides `position`.
 
+    part:
+      type: phandle
+      description: |
+        The part this input is (a remappr,slider node). Its id's ordinal is
+        then that part's rank in its class, so the app's slot and the part a
+        config addresses (TBL_SLIDER's slider) are the same one. Without it,
+        inputs of a class count in declaration order; name every input of a
+        class or none.
+
     label:
       type: string
       description: Display name for the app (served by a later verb).
