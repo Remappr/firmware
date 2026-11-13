@@ -22,6 +22,7 @@
 #include <remappr/battery_svc.h>
 #endif
 #include <remappr/hid_report.h>
+#include <remappr/radio_proto.h> /* struct remappr_radio_mouse + its codec (mouse report) */
 #include <remappr/profile_slots.h>
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
 #include <remappr/ble_control.h>
@@ -58,11 +59,13 @@ LOG_MODULE_REGISTER(remappr_ble, CONFIG_REMAPPR_BLE_LOG_LEVEL);
  * either forces HID report IDs onto the report-protocol map — mandatory once a
  * second report shares it — so the map is assembled from fragments rather than
  * spelled out once per combination. */
-#if defined(CONFIG_REMAPPR_BLE_CONSUMER) || defined(CONFIG_REMAPPR_BLE_SYSCTRL)
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER) || defined(CONFIG_REMAPPR_BLE_SYSCTRL) ||           \
+	defined(CONFIG_REMAPPR_BLE_MOUSE)
 #define REMAPPR_BLE_REPORT_IDS 1
 #define HID_REPORT_ID_KEYS            0x01U
 #define HID_REPORT_ID_CONSUMER        0x02U
 #define HID_REPORT_ID_SYSCTRL         0x03U
+#define HID_REPORT_ID_MOUSE           0x04U
 #endif
 
 #if defined(CONFIG_REMAPPR_BLE_CONSUMER)
@@ -81,18 +84,36 @@ LOG_MODULE_REGISTER(remappr_ble, CONFIG_REMAPPR_BLE_LOG_LEVEL);
 #endif
 #endif
 
-#if defined(CONFIG_REMAPPR_BLE_CONSUMER) && defined(CONFIG_REMAPPR_BLE_SYSCTRL)
-BT_HIDS_DEF(hids_obj, OUTPUT_REPORT_MAX_LEN, INPUT_REPORT_KEYS_MAX_LEN,
-	    INPUT_REPORT_CONSUMER_MAX_LEN, INPUT_REPORT_SYSCTRL_MAX_LEN);
-#elif defined(CONFIG_REMAPPR_BLE_CONSUMER)
-BT_HIDS_DEF(hids_obj, OUTPUT_REPORT_MAX_LEN, INPUT_REPORT_KEYS_MAX_LEN,
-	    INPUT_REPORT_CONSUMER_MAX_LEN);
-#elif defined(CONFIG_REMAPPR_BLE_SYSCTRL)
-BT_HIDS_DEF(hids_obj, OUTPUT_REPORT_MAX_LEN, INPUT_REPORT_KEYS_MAX_LEN,
-	    INPUT_REPORT_SYSCTRL_MAX_LEN);
-#else
-BT_HIDS_DEF(hids_obj, OUTPUT_REPORT_MAX_LEN, INPUT_REPORT_KEYS_MAX_LEN);
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+/* buttons u8 | X i16 | Y i16 | wheel i8 | AC Pan i8: the 2.4 GHz mouse payload,
+ * which doubles as the USB mouse report, so all three transports carry the same
+ * bytes. Last in the group, after whichever of consumer / system control. */
+#define INPUT_REPORT_MOUSE_MAX_LEN    REMAPPR_RADIO_MOUSE_PAYLOAD
+#define INPUT_REP_MOUSE_IDX                                                                        \
+	(1 + IS_ENABLED(CONFIG_REMAPPR_BLE_CONSUMER) + IS_ENABLED(CONFIG_REMAPPR_BLE_SYSCTRL))
 #endif
+
+/* The report sizes, keyboard first, each optional one with its leading comma,
+ * expanded through REMAPPR_BLE_HIDS_DEF so BT_HIDS_DEF sees one argument per
+ * enabled report (one definition instead of one per combination). */
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+#define BLE_REP_SZ_CONSUMER , INPUT_REPORT_CONSUMER_MAX_LEN
+#else
+#define BLE_REP_SZ_CONSUMER
+#endif
+#if defined(CONFIG_REMAPPR_BLE_SYSCTRL)
+#define BLE_REP_SZ_SYSCTRL , INPUT_REPORT_SYSCTRL_MAX_LEN
+#else
+#define BLE_REP_SZ_SYSCTRL
+#endif
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+#define BLE_REP_SZ_MOUSE , INPUT_REPORT_MOUSE_MAX_LEN
+#else
+#define BLE_REP_SZ_MOUSE
+#endif
+#define REMAPPR_BLE_HIDS_DEF(...) BT_HIDS_DEF(hids_obj, OUTPUT_REPORT_MAX_LEN, __VA_ARGS__)
+REMAPPR_BLE_HIDS_DEF(INPUT_REPORT_KEYS_MAX_LEN BLE_REP_SZ_CONSUMER BLE_REP_SZ_SYSCTRL
+		     BLE_REP_SZ_MOUSE);
 
 /* ---- report map fragments ------------------------------------------------
  *
@@ -180,6 +201,46 @@ BT_HIDS_DEF(hids_obj, OUTPUT_REPORT_MAX_LEN, INPUT_REPORT_KEYS_MAX_LEN);
 	0x81, 0x00,       /* Input (Data, Array, Abs) */                       \
 	0xC0              /* End Collection (system control) */
 
+/* Mouse: 8 buttons, X/Y 16-bit relative, wheel and AC Pan 8-bit relative, the
+ * same fields as the USB mouse interface (REMAPPR_HID_MOUSE_REPORT_DESC), plus
+ * the report ID BLE needs to share the map. */
+#define REMAPPR_BLE_MOUSE_COLLECTION                                           \
+	0x05, 0x01,       /* Usage Page (Generic Desktop) */                   \
+	0x09, 0x02,       /* Usage (Mouse) */                                  \
+	0xA1, 0x01,       /* Collection (Application) */                       \
+	0x85, HID_REPORT_ID_MOUSE,                                             \
+	0x09, 0x01,       /* Usage (Pointer) */                                \
+	0xA1, 0x00,       /* Collection (Physical) */                          \
+	0x05, 0x09,       /* Usage Page (Button) */                            \
+	0x19, 0x01,       /* Usage Minimum (1) */                              \
+	0x29, 0x08,       /* Usage Maximum (8) */                              \
+	0x15, 0x00,       /* Logical Minimum (0) */                            \
+	0x25, 0x01,       /* Logical Maximum (1) */                            \
+	0x75, 0x01,       /* Report Size (1) */                                \
+	0x95, 0x08,       /* Report Count (8) */                               \
+	0x81, 0x02,       /* Input (Data, Var, Abs) */                         \
+	0x05, 0x01,       /* Usage Page (Generic Desktop) */                   \
+	0x09, 0x30,       /* Usage (X) */                                      \
+	0x09, 0x31,       /* Usage (Y) */                                      \
+	0x16, 0x01, 0x80, /* Logical Minimum (-32767) */                       \
+	0x26, 0xFF, 0x7F, /* Logical Maximum (32767) */                        \
+	0x75, 0x10,       /* Report Size (16) */                               \
+	0x95, 0x02,       /* Report Count (2) */                               \
+	0x81, 0x06,       /* Input (Data, Var, Rel) */                         \
+	0x09, 0x38,       /* Usage (Wheel) */                                  \
+	0x15, 0x81,       /* Logical Minimum (-127) */                         \
+	0x25, 0x7F,       /* Logical Maximum (127) */                          \
+	0x75, 0x08,       /* Report Size (8) */                                \
+	0x95, 0x01,       /* Report Count (1) */                               \
+	0x81, 0x06,       /* Input (Data, Var, Rel) */                         \
+	0x05, 0x0C,       /* Usage Page (Consumer) */                          \
+	0x0A, 0x38, 0x02, /* Usage (AC Pan) */                                 \
+	0x75, 0x08,       /* Report Size (8) */                                \
+	0x95, 0x01,       /* Report Count (1) */                               \
+	0x81, 0x06,       /* Input (Data, Var, Rel) */                         \
+	0xC0,             /* End Collection (physical) */                      \
+	0xC0              /* End Collection (mouse) */
+
 static const uint8_t kbd_report_map[] = {
 	REMAPPR_BLE_KBD_COLLECTION,
 #if defined(CONFIG_REMAPPR_BLE_CONSUMER)
@@ -187,6 +248,9 @@ static const uint8_t kbd_report_map[] = {
 #endif
 #if defined(CONFIG_REMAPPR_BLE_SYSCTRL)
 	REMAPPR_BLE_SYSCTRL_COLLECTION,
+#endif
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+	REMAPPR_BLE_MOUSE_COLLECTION,
 #endif
 };
 
@@ -660,6 +724,14 @@ static int hids_init(void)
 	init.inp_rep_group_init.cnt++;
 #endif
 
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+	inp = &init.inp_rep_group_init.reports[INPUT_REP_MOUSE_IDX];
+	inp->size = INPUT_REPORT_MOUSE_MAX_LEN;
+	inp->id = HID_REPORT_ID_MOUSE;
+	inp->handler = inp_rep_notif_handler;
+	init.inp_rep_group_init.cnt++;
+#endif
+
 	outp = &init.outp_rep_group_init.reports[OUTPUT_REP_KEYS_IDX];
 	outp->size = OUTPUT_REPORT_MAX_LEN;
 #if defined(REMAPPR_BLE_REPORT_IDS)
@@ -758,6 +830,24 @@ int remappr_ble_sysctrl(uint16_t usage)
 	return send_input_report(INPUT_REP_SYSCTRL_IDX, report, sizeof(report));
 }
 #endif /* CONFIG_REMAPPR_BLE_SYSCTRL */
+
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+int remappr_ble_mouse(const struct remappr_radio_mouse *m)
+{
+	uint8_t report[INPUT_REPORT_MOUSE_MAX_LEN];
+
+	if (m == NULL) {
+		return -EINVAL;
+	}
+	if (!remappr_ble_ready()) {
+		return -EAGAIN;
+	}
+	if (remappr_radio_mouse_encode(m, report) != REMAPPR_RP_OK) {
+		return -EINVAL;
+	}
+	return send_input_report(INPUT_REP_MOUSE_IDX, report, sizeof(report));
+}
+#endif /* CONFIG_REMAPPR_BLE_MOUSE */
 
 /* ---- profile control ----------------------------------------------------- */
 
