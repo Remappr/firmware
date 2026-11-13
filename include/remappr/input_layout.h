@@ -157,6 +157,11 @@ struct remappr_input_def {
 	/* Input code of the key whose position this input takes (an encoder's
 	 * push), resolved by the table's code_position; 0 = none. */
 	uint16_t press_code;
+	/* The part this input is (a slider's device), or NULL. Its ordinal is
+	 * then the part's rank in its class (the table's part_ordinal), so the
+	 * app's slot and the part the config addresses are one; otherwise it
+	 * counts in declaration order. Name every input of a class or none. */
+	const void *part;
 };
 
 /**
@@ -175,6 +180,9 @@ struct remappr_input_table {
 	/* Position of the key that reports input code @p code, or < 0 when no
 	 * key does; resolves a declared input's press_code. NULL = none. */
 	int    (*code_position)(void *user, uint16_t code);
+	/* Rank of @p part among the parts of its class, or < 0 when it is not a
+	 * part; gives a declared input with `part` its ordinal. NULL = none. */
+	int    (*part_ordinal)(const void *part);
 	const struct remappr_input_def *defs;
 	uint16_t def_count;
 };

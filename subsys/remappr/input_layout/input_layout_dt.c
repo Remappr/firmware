@@ -8,11 +8,17 @@
  */
 // pattern-check: skip devicetree-to-const-table glue plus one accessor, no abstraction
 
+#include <errno.h>
+
+#include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/sys/util.h>
 
 #include <dt-bindings/remappr/input_layout.h>
 #include <remappr/input_layout_dt.h>
+#if defined(CONFIG_REMAPPR_PART)
+#include <remappr/part_registry.h>
+#endif
 
 /* The devicetree constants are the wire enums. */
 BUILD_ASSERT(INPUT_CLASS_DISPLAY == REMAPPR_INPUT_CLASS_DISPLAY &&
@@ -43,6 +49,11 @@ BUILD_ASSERT(INPUT_CLASS_DISPLAY == REMAPPR_INPUT_CLASS_DISPLAY &&
 				DT_PROP_OR(DT_PHANDLE(n, press), zephyr_code, 0))), \
 		    (0))
 
+/* The device `part` points at (the input's part), or NULL. */
+#define IL_PART(n)                                                             \
+	COND_CODE_1(DT_NODE_HAS_PROP(n, part),                                 \
+		    ((const void *)DEVICE_DT_GET(DT_PHANDLE(n, part))), (NULL))
+
 #define IL_DEF(n)                                                              \
 	{                                                                      \
 		.cls = (uint8_t)DT_PROP(n, class),                             \
@@ -56,6 +67,7 @@ BUILD_ASSERT(INPUT_CLASS_DISPLAY == REMAPPR_INPUT_CLASS_DISPLAY &&
 		.rotx = (uint16_t)IL_PIVOT(n, 0, 0, 2),                        \
 		.roty = (uint16_t)IL_PIVOT(n, 1, 1, 3),                        \
 		.press_code = (uint16_t)IL_PRESS_CODE(n),                      \
+		.part = IL_PART(n),                                            \
 	},
 
 #define IL_RECT_LEN_OK(n) && (DT_PROP_LEN(n, rect) == 4)
@@ -77,6 +89,24 @@ static const struct remappr_input_def il_defs[] = {
 #define IL_DEF_COUNT 0U
 #endif
 
+#if defined(CONFIG_REMAPPR_PART)
+/* @p part's rank among the parts of its own class. */
+static int il_part_ordinal(const void *part)
+{
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		const struct remappr_part *p = remappr_part_at(i);
+
+		if (p->dev == part) {
+			return remappr_part_class_rank(part, p->desc->cls);
+		}
+	}
+	return -ENOENT;
+}
+#define IL_PART_ORDINAL il_part_ordinal
+#else
+#define IL_PART_ORDINAL NULL
+#endif
+
 bool remappr_input_layout_dt(struct remappr_input_table *t)
 {
 	if (!DT_NODE_EXISTS(IL_NODE)) {
@@ -85,5 +115,6 @@ bool remappr_input_layout_dt(struct remappr_input_table *t)
 	t->form = (uint8_t)DT_PROP_OR(IL_NODE, form, REMAPPR_INPUT_FORM_PERSONALITY);
 	t->defs = IL_DEFS;
 	t->def_count = (uint16_t)IL_DEF_COUNT;
+	t->part_ordinal = IL_PART_ORDINAL;
 	return true;
 }

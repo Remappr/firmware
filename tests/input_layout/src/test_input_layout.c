@@ -101,6 +101,47 @@ ZTEST(input_layout, test_table_ordinals_count_per_class)
 	zassert_not_equal(remappr_input_table_ops.get(user, 4, &e), 0);
 }
 
+/* Two sliders declared in the other order than their parts rank: each takes
+ * its part's rank as its ordinal; one without a part counts by order. */
+static const char slider_a; /* stand-ins for the parts' devices */
+static const char slider_b;
+
+static int rank_of(const void *part)
+{
+	return (part == &slider_a) ? 0 : (part == &slider_b) ? 1 : -ENOENT;
+}
+
+static const struct remappr_input_def slider_defs[] = {
+	{ .cls = REMAPPR_INPUT_CLASS_SLIDER, .position = REMAPPR_INPUT_POSITION_NONE,
+	  .part = &slider_b },
+	{ .cls = REMAPPR_INPUT_CLASS_SLIDER, .position = REMAPPR_INPUT_POSITION_NONE,
+	  .part = &slider_a },
+	{ .cls = REMAPPR_INPUT_CLASS_SLIDER, .position = REMAPPR_INPUT_POSITION_NONE },
+};
+
+ZTEST(input_layout, test_table_part_rank_is_the_ordinal)
+{
+	struct remappr_input_entry e;
+	struct remappr_input_table t = {
+		.defs = slider_defs,
+		.def_count = ARRAY_SIZE(slider_defs),
+		.part_ordinal = rank_of,
+	};
+	const uint16_t s = (uint16_t)REMAPPR_INPUT_CLASS_SLIDER << 8;
+
+	zassert_ok(remappr_input_table_ops.get(&t, 0, &e));
+	zassert_equal(e.input_id, s | 1U, "declared first, ranked second");
+	zassert_ok(remappr_input_table_ops.get(&t, 1, &e));
+	zassert_equal(e.input_id, s | 0U);
+	zassert_ok(remappr_input_table_ops.get(&t, 2, &e));
+	zassert_equal(e.input_id, s | 2U, "no part: declaration order");
+
+	/* Without the hook every input counts in declaration order. */
+	t.part_ordinal = NULL;
+	zassert_ok(remappr_input_table_ops.get(&t, 0, &e));
+	zassert_equal(e.input_id, s | 0U);
+}
+
 ZTEST(input_layout, test_table_keys_come_first)
 {
 	static uint16_t nkeys = 3;
