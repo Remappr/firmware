@@ -20,6 +20,7 @@
 #include <remappr/battery.h> /* REMAPPR_BATTERY_SOC_UNKNOWN */
 #include <remappr/dongle_hub.h>
 #include <remappr/radio_link.h>
+#include <remappr/hid_report.h> /* REMAPPR_KBD_BASE_BITMAP_BYTES */
 
 #include <string.h>
 
@@ -94,6 +95,7 @@ struct air {
 
 	/* Captured hub-side outputs. */
 	uint8_t  last_kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t  last_kbd_full[REMAPPR_HUB_KBD_LEN]; /* + KBD_EXT bytes */
 	uint32_t kbd_reports;
 	uint8_t  kbd_log[KBD_LOG_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD];
 	struct remappr_radio_mouse last_mouse;
@@ -134,6 +136,7 @@ static void capture_hub(struct air *a, int acts,
 	zassert_true(acts >= 0, "hub action err %d", acts);
 	if (acts & REMAPPR_HUB_ACT_KBD_REPORT) {
 		memcpy(a->last_kbd, out->kbd, sizeof(a->last_kbd));
+		memcpy(a->last_kbd_full, out->kbd, sizeof(a->last_kbd_full));
 		if (a->kbd_reports < KBD_LOG_DEPTH) {
 			memcpy(a->kbd_log[a->kbd_reports], out->kbd, sizeof(a->last_kbd));
 		}
@@ -2615,5 +2618,31 @@ ZTEST(radio_link, test_wake_probe_finds_neighbour_dwell)
 	zassert_equal(a.last_mouse.dx, 5);
 	zassert_equal(a.link.wake_probe, 0U, "probe done once heard");
 	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED, "no search");
+	air_teardown(&a);
+}
+
+/* ---- KBD_EXT (audit 2026-11 #50) ----------------------------------------------- */
+
+/* Usages 0x78..0xA7 ride KBD_EXT and land in the hub's merged NKRO report, and
+ * the release goes through too. */
+ZTEST(radio_link, test_kbd_ext_reaches_the_hub)
+{
+	struct air a;
+	uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD] = {0};
+	const uint8_t ro = 0x87U; /* International1 (Ro) */
+	const size_t byte = 1U + (ro >> 3); /* in the merged report */
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+
+	ext[(ro >> 3) - REMAPPR_KBD_BASE_BITMAP_BYTES] = (uint8_t)(1U << (ro & 7U));
+	zassert_equal(remappr_link_input_kbd_ext(&a.link, ext), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_kbd_full[byte], 1U << (ro & 7U), "Ro held on the host");
+
+	memset(ext, 0, sizeof(ext));
+	zassert_equal(remappr_link_input_kbd_ext(&a.link, ext), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_kbd_full[byte], 0U, "and released");
 	air_teardown(&a);
 }

@@ -418,6 +418,11 @@ struct remappr_link {
 	uint8_t  gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 	bool     gamepad_unacked;
 	bool     gamepad_in_flight;
+	/* KBD_EXT (usages 0x78..0xA7), delivered like the gamepad: the newest
+	 * state is owed until an ACKed frame carries it. */
+	uint8_t  kbd_ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+	bool     kbd_ext_unacked;
+	bool     kbd_ext_in_flight;
 	uint16_t consumer;
 	uint8_t  consumer_reps;
 	uint8_t  system;
@@ -681,6 +686,11 @@ int remappr_link_input_mouse(struct remappr_link *link,
  *  next owned slot and re-sent, newest first, until the dongle ACKs it. No-op
  *  when identical to the newest state held. After a link loss a state off
  *  neutral is sent again once linked (the dongle put it back to neutral). */
+/** Queue the newest KBD_EXT state (usages 0x78..0xA7, NKRO bitmap bytes
+ *  15..20). Sent until ACKed; an unchanged state is a no-op. */
+int remappr_link_input_kbd_ext(struct remappr_link *link,
+			       const uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD]);
+
 int remappr_link_input_gamepad(struct remappr_link *link,
 			       const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD]);
 

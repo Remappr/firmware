@@ -152,10 +152,10 @@ REMAPPR_BLE_HIDS_DEF(INPUT_REPORT_KEYS_MAX_LEN BLE_REP_SZ_CONSUMER BLE_REP_SZ_SY
 	0x95, 0x06,       /* Report Count (6) */                               \
 	0x75, 0x08,       /* Report Size (8) */                                \
 	0x15, 0x00,       /* Logical Minimum (0) */                            \
-	0x25, 0x65,       /* Logical Maximum (101) */                          \
+	0x26, 0xA7, 0x00, /* Logical Maximum (0xA7, 16-bit: 8-bit is signed) */ \
 	0x05, 0x07,       /* Usage Page (Key Codes) */                         \
 	0x19, 0x00,       /* Usage Minimum (0) */                              \
-	0x29, 0x65,       /* Usage Maximum (101) */                            \
+	0x29, 0xA7,       /* Usage Maximum (0xA7: International, LANG keys) */ \
 	0x81, 0x00,       /* Input (Data, Array) */                            \
 	/* LED output */                                                       \
 	0x95, 0x05,       /* Report Count (5) */                               \

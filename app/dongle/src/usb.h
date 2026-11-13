@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include <remappr/radio_proto.h>
+#include <remappr/dongle_hub.h> /* REMAPPR_HUB_KBD_LEN */
 
 /** Register the four HID interfaces and bring up the USB device. */
 int remappr_dongle_usb_init(void);
@@ -43,7 +44,7 @@ void remappr_dongle_usb_flush(void);
 
 /** Submit the 16-byte NKRO merge (or its boot 6KRO projection when the host
  *  selected boot protocol). @return 0, -EAGAIN when no host listens. */
-int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD]);
+int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_HUB_KBD_LEN]);
 
 /** Submit a mouse report. */
 int remappr_dongle_usb_mouse(const struct remappr_radio_mouse *m);

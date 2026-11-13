@@ -16,7 +16,7 @@
  * pure.
  *
  * The action kinds MAP onto the existing frozen output models, never collapsing
- * them (the §29 invariant): keyboard usages 0x04..0x77 + modifier byte
+ * them (the §29 invariant): keyboard usages 0x04..0xA7 + modifier byte
  * (hid_report.h), consumer/media (HID page 0x0C, 16-bit usage), pointer
  * (enum remappr_mouse_op + button/dir, fed to the lib/mouse accumulator with the
  * motion rate kept app-side), the device system verbs (every enum
@@ -59,7 +59,7 @@ extern "C" {
  */
 enum remappr_action_kind {
 	REMAPPR_ACT_NONE     = 0, /* transparent no-op (resolves OK, emits nothing) */
-	REMAPPR_ACT_KEYBOARD = 1, /* HID keyboard usage 0x04..0x77 or mod 0xE0..0xE7 */
+	REMAPPR_ACT_KEYBOARD = 1, /* HID keyboard usage 0x04..0xA7 or mod 0xE0..0xE7 */
 	REMAPPR_ACT_CONSUMER = 2, /* HID consumer/media, page 0x0C, 16-bit usage     */
 	REMAPPR_ACT_POINTER  = 3, /* pointer: enum remappr_mouse_op + button/dir      */
 	REMAPPR_ACT_SYSTEM   = 4, /* device system verb (enum remappr_system_action)  */
@@ -113,7 +113,7 @@ enum remappr_device_action {
  * body (§F) so the blob decoder is a straight read. The meaning of code/arg0/arg1
  * is kind-dependent:
  *
- *   KEYBOARD : code = HID usage (0 or 0x04..0x77, or a modifier 0xE0..0xE7);
+ *   KEYBOARD : code = HID usage (0 or 0x04..0xA7, or a modifier 0xE0..0xE7);
  *              arg0 = extra REMAPPR_MOD_* mask asserted with it (low 8 bits)
  *   CONSUMER : code = 16-bit consumer usage (page 0x0C); 0 = release. arg0/arg1=0
  *   POINTER  : code = enum remappr_mouse_op (KEY/MOVE/SCROLL/DRAGSCROLL);
@@ -176,7 +176,7 @@ struct remappr_output_descriptor {
 	union {
 		/* KEYBOARD: usage 0 => modifier-only; mods asserted with it. */
 		struct {
-			uint8_t usage; /* HID usage 0 or 0x04..0x77        */
+			uint8_t usage; /* HID usage 0 or 0x04..0xA7        */
 			uint8_t mods;  /* REMAPPR_MOD_* asserted with usage */
 		} kbd;
 		/* CONSUMER: one 16-bit usage (page 0x0C); 0 = release. */
