@@ -46,6 +46,22 @@ int remappr_usbd_start(void);
  */
 bool remappr_usbd_suspended(void);
 
+/**
+ * @return true when a report can reach the host over USB: the bus is not
+ * suspended, or it is and the host armed remote wakeup and a wakeup requested
+ * during this suspend has not yet timed out (REMAPPR_USBD_WAKEUP_WAIT_MS). HID
+ * interfaces read ready from this, so a keystroke on a sleeping PC waits for
+ * USB instead of typing on a dongle or BLE host.
+ */
+bool remappr_usbd_reachable(void);
+
+/**
+ * Ask a suspended host to wake (once per suspend). @return 0 when the bus is
+ * not suspended, -EINPROGRESS when a wakeup is (or was already) requested, or
+ * the error that refused it (the host did not arm it, the controller can't).
+ */
+int remappr_usbd_wakeup(void);
+
 /* No-op HID callbacks shared by the Remappr interfaces that have nothing to
  * report on a GET_REPORT and keep no idle rate (hid_device_ops members). */
 int remappr_usbd_hid_get_report_nop(const struct device *dev, uint8_t type,
