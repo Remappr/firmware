@@ -92,6 +92,25 @@ ZTEST(part_matrix, test_3_reset_goes_back_to_the_devicetree)
 	zassert_equal(applied, 20, "its own devicetree value");
 }
 
+/* Eager press is the devicetree default; a board can choose defer, and the app
+ * can switch either way at runtime through the "Eager press" setting. */
+ZTEST(part_matrix, test_5_eager_press_setting)
+{
+	const int a = index_of(mat_a);
+	const int b = index_of(mat_b);
+	int32_t applied;
+
+	zassert_true(timing(mat_a).eager_press, "eager by default");
+	zassert_false(timing(mat_b).eager_press, "debounce-press-mode = defer");
+
+	zassert_ok(remappr_part_set(a, REMAPPR_SENSOR_EAGER_PRESS, 0, &applied));
+	zassert_false(timing(mat_a).eager_press);
+	zassert_ok(remappr_part_reset(a, REMAPPR_SENSOR_EAGER_PRESS, &applied));
+	zassert_true(timing(mat_a).eager_press, "reset: back to the devicetree mode");
+	zassert_ok(remappr_part_set(b, REMAPPR_SENSOR_EAGER_PRESS, 1, &applied));
+	zassert_true(timing(mat_b).eager_press);
+}
+
 ZTEST(part_matrix, test_4_range_and_unknown_ids)
 {
 	const uint8_t a = (uint8_t)index_of(mat_a);
