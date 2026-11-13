@@ -2,18 +2,25 @@
 /*
  * Remappr analog slider — part adapter. Each `remappr,slider` node is one
  * SLIDER part: its read period, invert and deadband are part settings, and
- * the AXIS_CALIBRATION procedure takes the travel's two ends (one phase:
- * slide end to end, NEXT ends it):
+ * the AXIS_CALIBRATION procedure takes the travel's two ends and how much the
+ * reading wanders at rest:
  *
- *   BEGIN  start the sweep                                    (phase 1)
- *   NEXT   end it, take its ends as the travel                (DONE)
- *          -EAGAIN while it has not travelled 1/8 of the scale
- *   CANCEL drop the sweep; RESET back to the full scale;
+ *   BEGIN  start the sweep: slide end to end                  (phase 1)
+ *          -EAGAIN at NEXT while it has not travelled 1/8 of the scale
+ *   NEXT   end it; let go now: measure the rest               (phase 2)
+ *   NEXT   take the travel                                    (DONE)
+ *          -EAGAIN before REST_MS, or when the rest moved more than the
+ *          widest deadband (it starts again)
+ *   CANCEL drop the run; RESET back to the full scale;
  *   UNDO   back to the travel the last finish, RESET or UNDO replaced.
  *
- * A finished travel is the part's result (u16 lo | u16 hi, little-endian),
- * kept per unit by the part subsystem, so a worn pot that never reaches its
- * rails still reads 0..255. Asleep the slider stops reading.
+ * The rest's jitter, in 0..255 steps of the new travel, plus one is the noise
+ * floor: the slider gates with the larger of it and the deadband setting, so a
+ * noisy pot's jitter never gets through (the joystick's fuzz, for a slider).
+ * A finished run is the part's result (u16 lo | u16 hi | u8 floor,
+ * little-endian), kept per unit by the part subsystem, so a worn pot that never
+ * reaches its rails still reads 0..255; a 4-byte result from before the rest
+ * phase loads with no floor. Asleep the slider stops reading.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -24,14 +31,20 @@
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
 #include <remappr/part_registry.h>
 #include <remappr/slider_input.h>
+#include <remappr/ui_input.h>
 
 #define PROC    REMAPPR_SENSOR_PROC_AXIS_CALIBRATION
-#define CAL_LEN 4U /* u16 lo | u16 hi */
+#define CAL_LEN    5U /* u16 lo | u16 hi | u8 floor */
+#define CAL_LEN_V1 4U /* u16 lo | u16 hi, before the rest phase */
+#define REST_MS 1000U
+#define DEADBAND_MIN 1
+#define DEADBAND_MAX 32
 
 /* ---- what a slider can do ------------------------------------------------------------ */
 
@@ -41,17 +54,18 @@ static const struct remappr_part_setting sl_settings[] = {
 	 .step = 5, .name = "Read period"},
 	{.id = REMAPPR_SENSOR_AXIS_INVERT, .type = REMAPPR_PART_TYPE_BOOL, .name = "Invert"},
 	{.id = REMAPPR_SENSOR_DEADBAND, .type = REMAPPR_PART_TYPE_INT,
-	 .flags = REMAPPR_PART_FLAG_ADVANCED, .min = 1, .max = 32, .step = 1, .name = "Deadband"},
+	 .flags = REMAPPR_PART_FLAG_ADVANCED, .min = DEADBAND_MIN, .max = DEADBAND_MAX, .step = 1, .name = "Deadband"},
 };
 
 static const struct remappr_part_procedure sl_procedures[] = {
-	{.id = PROC, .phases = 1, .flags = REMAPPR_PART_PROC_HAS_RESULT, .name = "Calibration"},
+	{.id = PROC, .phases = 2, .flags = REMAPPR_PART_PROC_HAS_RESULT, .name = "Calibration"},
 };
 
 static const struct remappr_part_metric sl_metrics[] = {
 	{.id = REMAPPR_SENSOR_METRIC_RAW, .max = UINT16_MAX},
 	{.id = REMAPPR_SENSOR_METRIC_CAL_MIN, .max = UINT16_MAX},
 	{.id = REMAPPR_SENSOR_METRIC_CAL_MAX, .max = UINT16_MAX},
+	{.id = REMAPPR_SENSOR_METRIC_FUZZ, .max = DEADBAND_MAX},
 };
 
 /* The position, 0..255. */
@@ -82,6 +96,10 @@ struct sl_state {
 	struct remappr_part_status status;
 	uint16_t prev_lo;
 	uint16_t prev_hi;
+	uint8_t prev_floor;
+	uint16_t pend_lo;     /* the sweep's travel, taken at the end of the rest */
+	uint16_t pend_hi;
+	uint32_t rest_ms;     /* when the rest began                            */
 	bool calibrated;      /* the travel is a result, not the full scale */
 	bool prev_set;        /* there is a travel to UNDO to                */
 	bool prev_calibrated; /* ... and it was a result                     */
@@ -196,45 +214,83 @@ static void set_status(struct sl_state *s, uint8_t state, uint8_t phase)
 	s->status = (struct remappr_part_status){.state = state, .phase = phase};
 }
 
-/* Keep the travel read with now, for UNDO. */
+/* Keep the travel and floor read with now, for UNDO. */
 static void keep(const struct device *dev, struct sl_state *s)
 {
 	remappr_slider_range(dev, &s->prev_lo, &s->prev_hi);
+	s->prev_floor = remappr_slider_floor(dev);
 	s->prev_calibrated = s->calibrated;
 	s->prev_set = true;
 }
 
+/* Drop whatever a run was capturing. */
+static void drop_run(const struct device *dev)
+{
+	remappr_slider_sweep_cancel(dev);
+	remappr_slider_rest_cancel(dev);
+}
+
 static int step_begin(const struct device *dev, struct sl_state *s)
 {
+	remappr_slider_rest_cancel(dev);
 	(void)remappr_slider_sweep_begin(dev);
 	set_status(s, REMAPPR_PART_STATE_RUNNING, 1U);
 	return 0;
 }
 
-static int step_next(const struct device *dev, struct sl_state *s)
+/* Phase 1 -> 2: the sweep's ends wait for the rest. */
+static int next_sweep(const struct device *dev, struct sl_state *s)
 {
-	uint16_t lo = 0U;
-	uint16_t hi = 0U;
-
-	if (s->status.state != REMAPPR_PART_STATE_RUNNING) {
-		return -EINVAL;
-	}
-
-	const int err = remappr_slider_sweep_finish(dev, &lo, &hi);
+	const int err = remappr_slider_sweep_finish(dev, &s->pend_lo, &s->pend_hi);
 
 	if (err != 0) {
 		return err;
 	}
+	(void)remappr_slider_rest_begin(dev);
+	s->rest_ms = k_uptime_get_32();
+	set_status(s, REMAPPR_PART_STATE_RUNNING, 2U);
+	return 0;
+}
+
+/* Phase 2 -> DONE: the travel, and the rest's jitter as its noise floor. A
+ * rest that moved more than the widest deadband was not a rest: it starts
+ * again. */
+static int next_rest(const struct device *dev, struct sl_state *s)
+{
+	uint16_t spread = 0U;
+
+	if (k_uptime_get_32() - s->rest_ms < REST_MS ||
+	    remappr_slider_rest_spread(dev, &spread) != 0) {
+		return -EAGAIN;
+	}
+
+	const uint8_t noise = remappr_ui_slider_noise(spread, s->pend_lo, s->pend_hi);
+
+	if (noise >= DEADBAND_MAX) {
+		(void)remappr_slider_rest_begin(dev);
+		s->rest_ms = k_uptime_get_32();
+		return -EAGAIN;
+	}
+	remappr_slider_rest_cancel(dev);
 	keep(dev, s);
-	(void)remappr_slider_set_range(dev, lo, hi);
+	(void)remappr_slider_set_range(dev, s->pend_lo, s->pend_hi);
+	(void)remappr_slider_set_floor(dev, noise + 1U);
 	s->calibrated = true;
 	set_status(s, REMAPPR_PART_STATE_DONE, 0U);
 	return 0;
 }
 
+static int step_next(const struct device *dev, struct sl_state *s)
+{
+	if (s->status.state != REMAPPR_PART_STATE_RUNNING) {
+		return -EINVAL;
+	}
+	return (s->status.phase == 1U) ? next_sweep(dev, s) : next_rest(dev, s);
+}
+
 static int step_cancel(const struct device *dev, struct sl_state *s)
 {
-	remappr_slider_sweep_cancel(dev);
+	drop_run(dev);
 	set_status(s, REMAPPR_PART_STATE_IDLE, 0U);
 	return 0;
 }
@@ -242,8 +298,9 @@ static int step_cancel(const struct device *dev, struct sl_state *s)
 static int step_reset(const struct device *dev, struct sl_state *s)
 {
 	keep(dev, s);
-	remappr_slider_sweep_cancel(dev);
+	drop_run(dev);
 	(void)remappr_slider_set_range(dev, 0U, remappr_slider_full_scale(dev));
+	(void)remappr_slider_set_floor(dev, 0U);
 	s->calibrated = false;
 	set_status(s, REMAPPR_PART_STATE_IDLE, 0U);
 	return 0;
@@ -260,13 +317,16 @@ static int step_undo(const struct device *dev, struct sl_state *s)
 	}
 
 	const bool was_own = s->calibrated;
+	const uint8_t floor = remappr_slider_floor(dev);
 
 	remappr_slider_range(dev, &lo, &hi);
-	remappr_slider_sweep_cancel(dev);
+	drop_run(dev);
 	(void)remappr_slider_set_range(dev, s->prev_lo, s->prev_hi);
+	(void)remappr_slider_set_floor(dev, s->prev_floor);
 	s->calibrated = s->prev_calibrated;
 	s->prev_lo = lo;
 	s->prev_hi = hi;
+	s->prev_floor = floor;
 	s->prev_calibrated = was_own;
 	set_status(s, REMAPPR_PART_STATE_IDLE, 0U);
 	return 0;
@@ -331,6 +391,7 @@ static int sl_export(const struct device *dev, uint8_t ch, uint8_t proc, uint8_t
 	remappr_slider_range(dev, &lo, &hi);
 	sys_put_le16(lo, &buf[0]);
 	sys_put_le16(hi, &buf[2]);
+	buf[4] = remappr_slider_floor(dev);
 	return CAL_LEN;
 }
 
@@ -346,18 +407,21 @@ static int sl_import(const struct device *dev, uint8_t ch, uint8_t proc, const u
 	}
 	if (buf == NULL || len == 0U) {
 		s->calibrated = false;
+		(void)remappr_slider_set_floor(dev, 0U);
 		return remappr_slider_set_range(dev, 0U, remappr_slider_full_scale(dev));
 	}
-	if (len != CAL_LEN) {
+	if ((len != CAL_LEN && len != CAL_LEN_V1) || (len == CAL_LEN && buf[4] > DEADBAND_MAX)) {
 		return -EINVAL;
 	}
 
 	const int err = remappr_slider_set_range(dev, sys_get_le16(&buf[0]), sys_get_le16(&buf[2]));
 
-	if (err == 0) {
-		s->calibrated = true;
+	if (err != 0) {
+		return err;
 	}
-	return err;
+	(void)remappr_slider_set_floor(dev, (len == CAL_LEN) ? buf[4] : 0U);
+	s->calibrated = true;
+	return 0;
 }
 
 /* ---- readings and power ------------------------------------------------------------------ */
@@ -372,6 +436,7 @@ static int sl_readings(const struct device *dev, uint8_t ch, int32_t *values)
 	values[0] = remappr_slider_raw(dev);
 	values[1] = lo;
 	values[2] = hi;
+	values[3] = remappr_slider_floor(dev);
 	return 0;
 }
 

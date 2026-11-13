@@ -7,7 +7,8 @@
  * calibration smooth what a breadboarded wiper picks up), maps the raw count
  * over the travel with remappr_ui_slider_scale() and reports a change past the
  * deadband (remappr_ui_slider_gate) as REMAPPR_SLIDER_ABS_CODE. A calibration
- * sweep, while it runs, records the ends the wiper reaches.
+ * sweep, while it runs, records the ends the wiper reaches; a rest capture
+ * records how far the reading wanders while nobody touches it.
  *
  * The settings are changed from the control thread while the work item reads:
  * one spinlock per slider guards the state; the ADC read itself runs outside it.
@@ -46,10 +47,12 @@ struct slider_data {
 	struct remappr_ui_slider gate;
 	struct remappr_ui_slider_map map;
 	struct remappr_ui_slider_capture sweep;
+	struct remappr_ui_slider_capture rest;
 	uint16_t full;
 	uint16_t raw;
 	uint16_t period_ms;
 	uint8_t deadband;
+	uint8_t floor; /* the calibration's noise floor: the deadband is never below it */
 	bool paused;
 };
 
@@ -74,9 +77,10 @@ static bool slider_take(struct slider_data *data, uint16_t raw, uint8_t *val)
 	K_SPINLOCK(&data->lock) {
 		data->raw = raw;
 		remappr_ui_slider_capture_feed(&data->sweep, raw);
+		remappr_ui_slider_capture_feed(&data->rest, raw);
 		report = remappr_ui_slider_gate(&data->gate,
 						remappr_ui_slider_scale(raw, &data->map),
-						data->deadband, val);
+						MAX(data->deadband, data->floor), val);
 	}
 	return report;
 }
@@ -141,6 +145,23 @@ int remappr_slider_set_deadband(const struct device *dev, uint8_t deadband)
 		data->deadband = deadband;
 	}
 	return 0;
+}
+
+int remappr_slider_set_floor(const struct device *dev, uint8_t floor)
+{
+	struct slider_data *data = dev->data;
+
+	K_SPINLOCK(&data->lock) {
+		data->floor = floor;
+	}
+	return 0;
+}
+
+uint8_t remappr_slider_floor(const struct device *dev)
+{
+	const struct slider_data *data = dev->data;
+
+	return data->floor;
 }
 
 uint8_t remappr_slider_deadband(const struct device *dev)
@@ -235,6 +256,36 @@ void remappr_slider_sweep_cancel(const struct device *dev)
 
 	K_SPINLOCK(&data->lock) {
 		remappr_ui_slider_capture_cancel(&data->sweep);
+	}
+}
+
+int remappr_slider_rest_begin(const struct device *dev)
+{
+	struct slider_data *data = dev->data;
+
+	K_SPINLOCK(&data->lock) {
+		remappr_ui_slider_capture_begin(&data->rest);
+	}
+	return 0;
+}
+
+int remappr_slider_rest_spread(const struct device *dev, uint16_t *spread)
+{
+	struct slider_data *data = dev->data;
+	bool seen = false;
+
+	K_SPINLOCK(&data->lock) {
+		seen = remappr_ui_slider_capture_spread(&data->rest, spread);
+	}
+	return seen ? 0 : -EAGAIN;
+}
+
+void remappr_slider_rest_cancel(const struct device *dev)
+{
+	struct slider_data *data = dev->data;
+
+	K_SPINLOCK(&data->lock) {
+		remappr_ui_slider_capture_cancel(&data->rest);
 	}
 }
 
