@@ -169,6 +169,8 @@ static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_mov
 	return kb_slider_bind_engine(mv, level);
 }
 
+static void kb_handle_position(uint16_t pos, bool pressed, uint32_t time_us);
+
 /* Route one queued raw event into the engine and its additive sinks: a key
  * position, a §4a encoder detent, or a follower's forwarded §F pointer edge. */
 static void kb_handle_event(const struct kb_event *kb_evt)
@@ -230,13 +232,19 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 		LOG_DBG("Unmapped input code %u", kb_evt->code);
 		return;
 	}
+	kb_handle_position((uint16_t)pos, kb_evt->value != 0, kb_evt->time_us);
+}
 
+/* One key position edge into the engine and its additive sinks. @p time_us is
+ * the capture time, 0 when the edge carries none. */
+static void kb_handle_position(uint16_t pos, bool pressed, uint32_t time_us)
+{
 	struct remappr_key_event ev = {
-		.position = (uint16_t)pos,
-		.pressed = kb_evt->value != 0,
+		.position = pos,
+		.pressed = pressed,
 		/* Local and forwarded mode-A events carry their capture time (see
 		 * struct kb_event); only an unstamped one uses the arrival time. */
-		.time_us = kb_evt->time_us != 0U ? kb_evt->time_us : now_us(),
+		.time_us = time_us != 0U ? time_us : now_us(),
 	};
 	(void)remappr_engine_post(&engine, &ev);
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -245,8 +253,7 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 	 * Additive: the engine_post above keeps this node ready to fall back to its
 	 * own keymap on parent-loss (§5.2). No-op for a coordinator / mode-B link. */
 	if (remappr_node_bus_position_mode_active()) {
-		kb_node_bus_forward_position((uint16_t)pos, kb_evt->value != 0,
-					     kb_evt->time_us);
+		kb_node_bus_forward_position(pos, pressed, time_us);
 	}
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -254,13 +261,29 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 	 * bindings. Fires ALONGSIDE the engine (spec row 17 "ln additive path") — a
 	 * position with a §F binding emits its pointer/consumer/system action on
 	 * top of any keymap behavior; unbound positions no-op. */
-	bool bound = remappr_personality_adapter_key((uint16_t)pos, kb_evt->value != 0);
+	bool bound = remappr_personality_adapter_key(pos, pressed);
 	(void)bound;
 #endif
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)
 	/* Mirror the physical press to the app's live view. */
-	control_emit_input((uint16_t)pos, kb_evt->value != 0);
+	control_emit_input(pos, pressed);
 #endif
+}
+
+/* Release the positions whose release found the input queue full. */
+static void kb_release_lost(void)
+{
+	for (uint16_t pos = 0; pos < REMAPPR_BEHAVIOR_POSITIONS_MAX; pos++) {
+		if ((pos % ATOMIC_BITS) == 0U &&
+		    atomic_get(&kb_lost_release[pos / ATOMIC_BITS]) == 0) {
+			pos += ATOMIC_BITS - 1U; /* nothing lost in this word (the usual) */
+			continue;
+		}
+		if (atomic_test_and_clear_bit(kb_lost_release, pos)) {
+			LOG_WRN("Position %u: release recovered from a full queue", pos);
+			kb_handle_position(pos, false, 0U);
+		}
+	}
 }
 
 /* The settled-event loop: pull queued key events into the engine, fire due
@@ -288,6 +311,7 @@ static void kb_run_loop(void)
 			ret = k_msgq_get(&kb_msgq, &kb_evt, K_NO_WAIT);
 		}
 
+		kb_release_lost();
 		/* Drain the engine queue and fire any due deadlines. */
 		remappr_engine_pump(&engine, now_us());
 

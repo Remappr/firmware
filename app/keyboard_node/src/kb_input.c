@@ -38,6 +38,8 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
  * release is a stuck key (the run loop drains it whole each iteration). */
 K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH, 4);
 
+ATOMIC_DEFINE(kb_lost_release, REMAPPR_BEHAVIOR_POSITIONS_MAX);
+
 /* Stamp a local key event when it is captured, not when the run loop dequeues
  * it. The loop can sit blocked for several ms in a host-link submit (the split
  * tier's SPI bus, under relayed control traffic); every event queued meanwhile
@@ -54,6 +56,35 @@ static uint32_t kb_capture_us(void)
 #else
 	return 0U; /* no engine: nothing consumes the stamp */
 #endif
+}
+
+/* Queue one key edge from an input device. Codes the keymap does not map (the
+ * matrix's own BTN_TOUCH next to the key code the input-keymap derives from it)
+ * are not queued: they took a slot each and halved the queue. A release that
+ * finds the queue full is not lost: its position is marked for the run loop,
+ * which releases it on its next pass (a dropped release is a stuck key). */
+static __maybe_unused void kb_queue_key(uint16_t code, int32_t value)
+{
+	const int pos = code_to_position(code);
+
+	if (pos < 0) {
+		return;
+	}
+
+	struct kb_event kb_evt = {
+		.code = code,
+		.value = value,
+		.time_us = kb_capture_us(),
+	};
+
+	if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) == 0) {
+		return;
+	}
+	if (value == 0 && pos < REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+		atomic_set_bit(kb_lost_release, pos);
+		return;
+	}
+	LOG_WRN("Input queue full, dropping a press");
 }
 
 uint8_t kb_num_encoders(void)
@@ -146,15 +177,7 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 			continue;
 		}
 
-		struct kb_event kb_evt = {
-			.code = raw.code,
-			.value = raw.value,
-			.time_us = kb_capture_us(),
-		};
-
-		if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) != 0) {
-			LOG_WRN("Input queue full, dropping event");
-		}
+		kb_queue_key(raw.code, raw.value);
 	}
 }
 
@@ -179,15 +202,7 @@ static void input_cb(struct input_event *evt, void *user_data)
 		return;
 	}
 
-	struct kb_event kb_evt = {
-		.code = evt->code,
-		.value = evt->value,
-		.time_us = kb_capture_us(),
-	};
-
-	if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) != 0) {
-		LOG_WRN("Input queue full, dropping event");
-	}
+	kb_queue_key(evt->code, evt->value);
 }
 
 INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
