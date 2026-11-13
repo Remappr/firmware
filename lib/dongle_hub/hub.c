@@ -52,6 +52,19 @@ static int kbd_emit_if_changed(struct remappr_hub *hub,
 	return REMAPPR_HUB_ACT_KBD_REPORT;
 }
 
+/* OR of every pipe's held mouse buttons: two pointers (or a keyboard's mouse
+ * keys and a mouse) share the one host pointer, so one releasing must not drop
+ * a button the other still holds. */
+static uint8_t mouse_buttons_merged(const struct remappr_hub *hub)
+{
+	uint8_t b = 0U;
+
+	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST; p <= REMAPPR_RADIO_PIPE_LAST; p++) {
+		b |= hub->pipe[p].mouse_buttons;
+	}
+	return b;
+}
+
 static void teardown_pipe_session(struct remappr_hub *hub, uint8_t pipe)
 {
 	struct remappr_hub_pipe *pp = &hub->pipe[pipe];
@@ -180,18 +193,33 @@ static int route_input(struct remappr_hub *hub, uint8_t pipe,
 		    REMAPPR_RP_OK) {
 			return REMAPPR_RP_EINVAL;
 		}
-		/* Buttons are state (the latest report wins on the host), so the
-		 * pipe that last pressed one owns the release. */
-		hub->mouse_pipe = (out->mouse.buttons != 0U) ? pipe : 0U;
+		/* Buttons are state: keep each pipe's and send their union, so
+		 * one pipe's release can't drop a button another still holds. */
+		pp->mouse_buttons = out->mouse.buttons;
+		out->mouse.buttons = mouse_buttons_merged(hub);
+		hub->mouse_pipe = (pp->mouse_buttons != 0U) ? pipe : hub->mouse_pipe;
+		if (hub->mouse_pipe == pipe && pp->mouse_buttons == 0U) {
+			hub->mouse_pipe = 0U;
+		}
 		return REMAPPR_HUB_ACT_MOUSE_REPORT;
 
-	case REMAPPR_RADIO_REPORT_CONSUMER:
-		out->consumer = (uint16_t)payload[0] |
-				((uint16_t)payload[1] << 8);
-		hub->consumer_pipe = (out->consumer != 0U) ? pipe : 0U;
+	case REMAPPR_RADIO_REPORT_CONSUMER: {
+		const uint16_t usage = (uint16_t)payload[0] | ((uint16_t)payload[1] << 8);
+
+		/* One usage at a time on the host: the latest press wins, and only
+		 * the pipe holding it may release it. */
+		if (usage == 0U && hub->consumer_pipe != 0U && hub->consumer_pipe != pipe) {
+			return 0;
+		}
+		out->consumer = usage;
+		hub->consumer_pipe = (usage != 0U) ? pipe : 0U;
 		return REMAPPR_HUB_ACT_CONSUMER;
+	}
 
 	case REMAPPR_RADIO_REPORT_SYSTEM:
+		if (payload[0] == 0U && hub->system_pipe != 0U && hub->system_pipe != pipe) {
+			return 0; /* another pipe holds the usage: not ours to release */
+		}
 		out->system = payload[0];
 		hub->system_pipe = (out->system != 0U) ? pipe : 0U;
 		return REMAPPR_HUB_ACT_SYSTEM;
@@ -351,6 +379,7 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 	}
 	if ((owed & REMAPPR_HUB_ACT_MOUSE_REPORT) != 0U) {
 		out->mouse = (struct remappr_radio_mouse){0};
+		out->mouse.buttons = mouse_buttons_merged(hub); /* other pipes' held */
 		actions |= REMAPPR_HUB_ACT_MOUSE_REPORT;
 	}
 	if ((owed & REMAPPR_HUB_ACT_GAMEPAD) != 0U) {
@@ -389,9 +418,13 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 			out->system = 0U;
 			actions |= REMAPPR_HUB_ACT_SYSTEM;
 		}
-		if (hub->mouse_pipe == p) {
-			hub->mouse_pipe = 0U;
+		if (pp->mouse_buttons != 0U) {
+			pp->mouse_buttons = 0U;
+			if (hub->mouse_pipe == p) {
+				hub->mouse_pipe = 0U;
+			}
 			out->mouse = (struct remappr_radio_mouse){0};
+			out->mouse.buttons = mouse_buttons_merged(hub); /* the others' */
 			actions |= REMAPPR_HUB_ACT_MOUSE_REPORT;
 		}
 		if (hub->gamepad_pipe == p) {
@@ -520,8 +553,10 @@ int remappr_hub_unbond(struct remappr_hub *hub, uint8_t pipe)
 		hub->system_pipe = 0U;
 		hub->release_pending |= REMAPPR_HUB_ACT_SYSTEM;
 	}
-	if (hub->mouse_pipe == pipe) {
-		hub->mouse_pipe = 0U;
+	if (pp->mouse_buttons != 0U || hub->mouse_pipe == pipe) {
+		if (hub->mouse_pipe == pipe) {
+			hub->mouse_pipe = 0U;
+		}
 		hub->release_pending |= REMAPPR_HUB_ACT_MOUSE_REPORT;
 	}
 	if (hub->gamepad_pipe == pipe) {

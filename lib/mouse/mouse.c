@@ -119,11 +119,13 @@ bool remappr_mouse_snapshot(struct remappr_mouse_acc *acc,
 	out->wheel = sat8(acc->wheel);
 	out->hwheel = sat8(acc->hwheel);
 
-	/* Deltas are relative — consume them; buttons latch until released. */
-	acc->dx = 0;
-	acc->dy = 0;
-	acc->wheel = 0;
-	acc->hwheel = 0;
-	acc->dirty = false;
+	/* Deltas are relative — consume what this report carries and keep the
+	 * rest for the next one (a fast flick past the report range is delayed,
+	 * not cut off); buttons latch until released. */
+	acc->dx -= out->dx;
+	acc->dy -= out->dy;
+	acc->wheel -= out->wheel;
+	acc->hwheel -= out->hwheel;
+	acc->dirty = acc->dx != 0 || acc->dy != 0 || acc->wheel != 0 || acc->hwheel != 0;
 	return true;
 }
