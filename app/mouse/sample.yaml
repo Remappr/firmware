@@ -1,0 +1,30 @@
+# mouse build matrix (twister): native_sim runs on every pull request (boot-log
+# check); hardware scenarios are build_only for the manual / nightly CI job.
+# Hardware builds go through sysbuild like `west build` (the nRF52840 DK image
+# carries a pm_static flash map); app-only args take the `mouse_` image prefix.
+sample:
+  name: mouse
+  description: Remappr mouse (PAW3395 sensor, USB + 2.4 GHz)
+common:
+  tags: remappr mouse
+tests:
+  app.mouse.native_sim:
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr mouse(_node)? boot"
+  app.mouse.nrf52840dk:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # Preset mouse-52840-radio: USB HID + in-process ESB link to the dongle.
+  app.mouse.nrf52840dk.radio:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    extra_args: mouse_EXTRA_CONF_FILE=radio_local.conf
