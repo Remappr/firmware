@@ -135,6 +135,16 @@ What a display shows is config (meaning), not a part setting: TBL_DISPLAY (confi
 2026-11-12) holds pages of widgets per DISPLAY part; layout and the value-source registry in
 `include/remappr/screen.h` (display part design §3).
 
+A Slider part (class 12, one per `remappr,slider` node) lists 0x30 Read period, 0x40 Invert and 0x45 DEADBAND
+(INT steps 1..32 of 0..255), procedure 0x02 AXIS_CALIBRATION with one phase (slide end to end, NEXT ends it;
+result u16 lo | u16 hi), metrics RAW / CAL_MIN / CAL_MAX, and one GET_IO entry `{0x02 ABS, count 1, a = 8}`.
+What a slider does is config: TBL_SLIDER (config table 32, version 1, added 2026-11-13; slider part design §4b),
+`u16 count` then 10-byte entries `{u8 slider (rank among SLIDER parts), u8 layer (0xFF any), u8 kind (1 LEVEL,
+2 STEPS), u8 arg (LEVEL target 1 rgb_brightness / 2 rgb_hue; STEPS count 1..100), u8 min, u8 max (LEVEL range,
+min > max reversed; STEPS 0), u16 up_bh, u16 down_bh (STEPS BEHAVIOR indices, 0xFFFF none; LEVEL 0xFFFF)}`;
+layout in `include/remappr/config_blob.h`. An exact-layer entry wins over an any-layer one; a slider with no
+entry falls back to its devicetree `function`.
+
 A Display part (one per `remappr,display` node, else the chosen `zephyr,display`) lists 0x70-0x72 and the
 "In sleep" settings, and one GET_IO entry `{0x84 DISPLAY, ch 0, count 1, a = width px, b = height px}` (the
 panel, before rotation).

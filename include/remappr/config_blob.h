@@ -83,6 +83,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_SENSOR = 29, /* sensor settings by registry id (sensor-settings plan §4) */
 	REMAPPR_TBL_POWER = 30, /* idle / sleep / off timeouts (sleep-wake design) */
 	REMAPPR_TBL_DISPLAY = 31, /* what each display shows (display part design §3) */
+	REMAPPR_TBL_SLIDER = 32, /* what each slider does, per layer (slider part design §4b) */
 };
 
 /*
@@ -241,11 +242,16 @@ struct remappr_config_pools {
 	 * three resolved output behaviors), so no separate backing-list pool. */
 	struct remappr_encoder    *encoders;
 	uint8_t                    encoders_cap;
+
+	/* Slider bindings (slider part design §4b; TBL_SLIDER). Optional: leave
+	 * NULL / 0 when the blob has no slider table. */
+	struct remappr_slider_binding *sliders;
+	uint8_t                        sliders_cap;
 };
 
 /**
  * Decode the keymap-producing tables (LAYER, BEHAVIOR, BINDING and the optional
- * SUBS, MACRO, POSHOLD, COMBO, CONDITIONAL, KEY_OVERRIDE, LEADER, ENCODER) of a
+ * SUBS, MACRO, POSHOLD, COMBO, CONDITIONAL, KEY_OVERRIDE, LEADER, ENCODER, SLIDER) of a
  * blob into engine-ready structs, writing into @p pools and filling @p out_km.
  * Validates the container first, then re-validates all bounds and references
  * (the §21 final gate) — including num_layers <= 255 and num_positions <=
@@ -981,6 +987,40 @@ void remappr_screen_view_page(const struct remappr_screen_view *v, uint8_t i,
 /** Widget @p i of a view (i < widget_count). */
 void remappr_screen_view_widget(const struct remappr_screen_view *v, uint8_t i,
 				struct remappr_screen_widget *out);
+
+/* ---- slider bindings (slider part design §4b) ---------------------------- */
+
+/*
+ * TBL_SLIDER v1 wire layout (little-endian): what each slider does, per layer.
+ * Decoded with the keymap (remappr_config_decode_keymap -> keymap.sliders),
+ * since STEPS name BEHAVIOR-table indices like TBL_ENCODER.
+ *
+ *   u16 count
+ *   repeat count (REMAPPR_SLIDER_TBL_ENTRY_LEN = 10 bytes each):
+ *     u8  slider    ; rank among the SLIDER parts (0 = first)
+ *     u8  layer     ; 0xFF = any layer without its own entry
+ *     u8  kind      ; 1 LEVEL, 2 STEPS (enum remappr_slider_kind)
+ *     u8  arg       ; LEVEL: target (enum remappr_slider_target);
+ *                   ; STEPS: steps across the travel, 1..100
+ *     u8  min       ; LEVEL: output at the bottom; STEPS: 0
+ *     u8  max       ; LEVEL: output at the top (min > max = reversed); STEPS: 0
+ *     u16 up_bh     ; STEPS: BEHAVIOR index per step up (0xFFFF none); LEVEL: 0xFFFF
+ *     u16 down_bh   ; STEPS: BEHAVIOR index per step down (0xFFFF none); LEVEL: 0xFFFF
+ *
+ * The decoder refuses an unknown kind or target, a step count outside 1..100,
+ * a non-zero reserved field and a behavior index out of range. Whether a
+ * `slider` names a part that exists is the slider service's check
+ * (remappr_config_sliders_check, with the image's SLIDER part count).
+ */
+
+/**
+ * Is every TBL_SLIDER entry's slider below @p slider_count (the image's SLIDER
+ * parts)? An absent table passes. Framing is the keymap decoder's to refuse;
+ * here a short table is ERR_TABLE_FRAME too.
+ *
+ * @return REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_REFERENCE or a framing error.
+ */
+int remappr_config_sliders_check(const uint8_t *buf, size_t len, uint8_t slider_count);
 
 /* ---- joystick decode (input-layout plan §4) ----------------------------- */
 

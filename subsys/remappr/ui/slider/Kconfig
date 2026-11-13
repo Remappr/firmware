@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_SLIDER_SVC
-	bool "Remappr slider service (devicetree fallback meaning)"
+	bool "Remappr slider service (what a slider's position does)"
 	default y
 	depends on REMAPPR_SLIDER
+	select REMAPPR_CONFIG_CONSUMERS if REMAPPR_CONFIG_BLOB
 	help
-	  Applies the position of each `remappr,slider` node that names a
-	  `function` (for example the RGB brightness) when the config gives it
-	  no meaning. The slider input driver (CONFIG_REMAPPR_SLIDER) reads the
-	  wiper; this service only latches its position, and the image calls
-	  remappr_slider_poll() from the thread that owns the state the
-	  functions change.
+	  Applies each `remappr,slider` position: through the config's
+	  TBL_SLIDER (the image's binding hook), else the node's devicetree
+	  `function` (for example the RGB brightness). The slider input driver
+	  (CONFIG_REMAPPR_SLIDER) reads the wiper; this service only latches
+	  its position, and the image calls remappr_slider_poll() from the
+	  thread that owns the state a slider changes.
 
 if REMAPPR_SLIDER_SVC
 

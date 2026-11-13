@@ -1,14 +1,16 @@
+// Pattern check: no GoF pattern (-) — rejected — service API header; the binding hook is a plain function pointer the image supplies.
 /*
- * Remappr sliders — analog inputs declared in devicetree.
+ * Remappr sliders — what a slider's position does.
  *
- * A device's sliders are `remappr,slider` nodes (dts/bindings/remappr,slider.yaml):
- * the ADC channel and the FUNCTION the slider controls. No image hardcodes an
- * ADC channel or what it drives. Each slider is normalized to 0..255 by the pure
- * remappr_ui_slider_update() (lib/ui/input) and applied to its function.
+ * Each `remappr,slider` node is an input device (drivers/input/remappr_slider.c)
+ * and a SLIDER part; this service applies its 0..255 position. The meaning is
+ * the config's TBL_SLIDER (slider part design §4b), resolved by the image's
+ * binding hook (the keyboard hands it to its engine). A slider no TBL_SLIDER
+ * entry names falls back to its devicetree `function`, if it has one.
  *
  * Caller-driven: the image calls remappr_slider_poll() from the thread that owns
- * the state the functions change (the keyboard run loop, for RGB brightness),
- * so a slider never races that thread. Each slider is read at its own poll-ms.
+ * the state a slider changes (the keyboard run loop: the engine and RGB), so a
+ * slider never races that thread.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -16,20 +18,28 @@
 #ifndef REMAPPR_SLIDER_H_
 #define REMAPPR_SLIDER_H_
 
+#include <remappr/behavior.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/** The image's binding hook: apply @p mv through the config, or return
+ *  REMAPPR_SLIDER_UNBOUND (the devicetree fallback then applies). */
+typedef enum remappr_slider_result (*remappr_slider_bind_fn)(const struct remappr_slider_move *mv,
+							      struct remappr_slider_level *level);
+
 #if defined(CONFIG_REMAPPR_SLIDER_SVC)
 
-/** Read every slider whose poll-ms has elapsed and apply any change past its
- *  deadband to its function. Cheap when nothing is due. */
-void remappr_slider_poll(void);
+/** Apply every slider that moved since the last call: through @p bind (NULL =
+ *  no config meaning), else its devicetree `function`. Cheap when none moved. */
+void remappr_slider_poll(remappr_slider_bind_fn bind);
 
 #else
 
-static inline void remappr_slider_poll(void)
+static inline void remappr_slider_poll(remappr_slider_bind_fn bind)
 {
+	(void)bind;
 }
 
 #endif /* CONFIG_REMAPPR_SLIDER_SVC */
