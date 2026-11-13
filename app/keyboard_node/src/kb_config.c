@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "kb_internal.h"
+#include <remappr/slider.h> /* cluster slider space */
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
@@ -518,8 +519,15 @@ const struct remappr_cluster_config *kb_cluster_config(void)
 	return cfg_cluster_active ? &cfg_cluster : NULL;
 }
 
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count)
+{
+	return remappr_cluster_place_sliders(&cfg_cluster, node, slider_count,
+					     remappr_slider_cluster_max(),
+					     remappr_slider_local_count());
+}
+
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count)
+		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count)
 {
 	const struct remappr_cluster_node *placed = NULL;
 	/* The address arithmetic lives in the pure cluster toolkit beside
@@ -548,6 +556,12 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 				encoder_count);
 			(void)remappr_cluster_unplace(&cfg_cluster, uid, uid_len);
 			return false;
+		}
+		/* Its sliders too: one that does not fit only loses its sliders
+		 * (their moves drop), the keys still land. */
+		if (!kb_cluster_place_sliders(&cfg_cluster_nodes[cfg_cluster.node_count - 1U],
+					      slider_count)) {
+			LOG_WRN("Cannot place follower's %u slider(s)", slider_count);
 		}
 		LOG_INF("Placed follower (%ux%u) at cluster position base %u (%u node(s))",
 			rows, cols, placed->position_base, cfg_cluster.node_count);
@@ -821,9 +835,17 @@ const struct remappr_cluster_config *kb_cluster_config(void)
 	return NULL;
 }
 
-bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count)
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count)
 {
+	ARG_UNUSED(node);
+	ARG_UNUSED(slider_count);
+	return false;
+}
+
+bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
+		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count)
+{
+	ARG_UNUSED(slider_count);
 	ARG_UNUSED(uid);
 	ARG_UNUSED(uid_len);
 	ARG_UNUSED(rows);

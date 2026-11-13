@@ -28,7 +28,21 @@
  *   15+uid_len u8  cols
  *   16+uid_len u16 encoder_count
  *   18+uid_len u16 pointer_count
+ *
+ * Slider tail (slider cluster proposal A2), present iff the sender set
+ * REMAPPR_NODE_CAP_SLIDERS, right after the geometry tail (or the UID when the
+ * sender has no geometry bit):
+ *
+ *   +0 u8 slider_count
  */
+
+/* Where the slider tail starts: after the UID, and after the geometry tail
+ * when the caps say one is there (whether or not its bytes made it). */
+static size_t slider_tail_at(uint32_t caps, uint8_t uid_len)
+{
+	return (size_t)REMAPPR_HELLO_WIRE_MIN + uid_len +
+	       (((caps & REMAPPR_NODE_CAP_GEOMETRY) != 0U) ? REMAPPR_HELLO_GEOM_WIRE : 0U);
+}
 
 
 int remappr_hello_encode(const struct remappr_hello *hello,
@@ -50,6 +64,9 @@ int remappr_hello_encode(const struct remappr_hello *hello,
 	if (hello->has_geometry) {
 		len += REMAPPR_HELLO_GEOM_WIRE;
 	}
+	if (hello->has_sliders) {
+		len += REMAPPR_HELLO_SLIDER_WIRE;
+	}
 	if (out_cap < len) {
 		return REMAPPR_NP_ENOSPC;
 	}
@@ -70,6 +87,9 @@ int remappr_hello_encode(const struct remappr_hello *hello,
 		tail[1] = hello->cols;
 		wr_u16(&tail[2], hello->encoder_count);
 		wr_u16(&tail[4], hello->pointer_count);
+	}
+	if (hello->has_sliders) {
+		out[len - REMAPPR_HELLO_SLIDER_WIRE] = hello->slider_count;
 	}
 
 	return (int)len;
@@ -127,6 +147,17 @@ int remappr_hello_decode(const uint8_t *in, size_t len,
 		hello->cols          = tail[1];
 		hello->encoder_count = rd_u16(&tail[2]);
 		hello->pointer_count = rd_u16(&tail[4]);
+	}
+
+	/* Slider tail: the same rule — the bit AND the byte, else none. */
+	const size_t st = slider_tail_at(hello->caps, uid_len);
+
+	hello->has_sliders  = false;
+	hello->slider_count = 0;
+	if ((hello->caps & REMAPPR_NODE_CAP_SLIDERS) != 0U &&
+	    len >= st + REMAPPR_HELLO_SLIDER_WIRE) {
+		hello->has_sliders  = true;
+		hello->slider_count = in[st];
 	}
 
 	if (hello->proto_min > hello->proto_max) {

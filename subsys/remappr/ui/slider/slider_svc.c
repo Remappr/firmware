@@ -8,7 +8,9 @@
  * position; remappr_slider_poll() applies it from the thread that owns the
  * state a slider changes (the keyboard run loop), so a slider never races that
  * thread. The meaning is the config's TBL_SLIDER through the image's binding
- * hook; a slider no entry names falls back to its devicetree `function`.
+ * hook; a slider no entry names falls back to its devicetree `function`. A
+ * cluster coordinator also takes its mode-A followers' slider moves
+ * (remappr_slider_remote), placed above its own sliders.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -22,7 +24,9 @@
 #include <zephyr/sys/atomic.h>
 
 #include <dt-bindings/remappr/sensor.h>
+#if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h>
+#endif
 #include <remappr/slider.h>
 #include <remappr/slider_input.h>
 
@@ -93,6 +97,7 @@ static void apply_level(const struct remappr_slider_level *l)
 
 /* The devicetree `function` as a LEVEL target: its enum index 0
  * ("rgb-brightness") is target 1; 0 = no function. */
+#if SLIDER_N > 0
 #define SLIDER_FALLBACK(n) [n] = DT_INST_ENUM_IDX_OR(n, function, -1) + 1,
 
 static const uint8_t fallback_of[SLIDER_N] = {DT_INST_FOREACH_STATUS_OKAY(SLIDER_FALLBACK)};
@@ -153,13 +158,80 @@ void remappr_slider_poll(remappr_slider_bind_fn bind)
 		}
 	}
 }
+#else
+void remappr_slider_poll(remappr_slider_bind_fn bind)
+{
+	ARG_UNUSED(bind); /* this image has no slider of its own */
+}
+#endif /* SLIDER_N */
+
+/* Sliders this image has: its SLIDER parts (their ranks are the bottom of the
+ * slider space; a cluster's followers' sliders come after). */
+static uint8_t local_sliders(void)
+{
+#if defined(CONFIG_REMAPPR_PART)
+	return remappr_part_class_count(REMAPPR_SENSOR_CLASS_SLIDER);
+#else
+	return 0U;
+#endif
+}
+
+uint8_t remappr_slider_local_count(void)
+{
+	return local_sliders();
+}
+
+uint8_t remappr_slider_cluster_max(void)
+{
+	return (uint8_t)MIN(local_sliders() + CONFIG_REMAPPR_SLIDER_REMOTE_MAX, UINT8_MAX);
+}
+
+#if CONFIG_REMAPPR_SLIDER_REMOTE_MAX > 0
+/* The last position of each follower slider this coordinator took, by its
+ * place above our own (slider cluster proposal A1: the wire carries only the
+ * position, the move's `from` is ours to keep). */
+static int16_t remote_last[CONFIG_REMAPPR_SLIDER_REMOTE_MAX] = {
+	[0 ... CONFIG_REMAPPR_SLIDER_REMOTE_MAX - 1] = NO_POS};
+
+void remappr_slider_remote(uint8_t slider, uint8_t pos, remappr_slider_bind_fn bind)
+{
+	const uint8_t local = local_sliders();
+
+	if (bind == NULL || slider < local ||
+	    slider - local >= CONFIG_REMAPPR_SLIDER_REMOTE_MAX) {
+		return;
+	}
+
+	int16_t *last = &remote_last[slider - local];
+	const struct remappr_slider_move mv = {
+		.slider = slider,
+		.from = (*last == NO_POS) ? pos : (uint8_t)*last,
+		.to = pos,
+	};
+	/* No devicetree fallback here: that is the follower's own, applied
+	 * there. Only a LEVEL the config names applies on this side. */
+	struct remappr_slider_level level = {.target = 0U, .value = pos};
+
+	*last = pos;
+	if (bind(&mv, &level) == REMAPPR_SLIDER_LEVEL) {
+		apply_level(&level);
+	}
+}
+#else
+void remappr_slider_remote(uint8_t slider, uint8_t pos, remappr_slider_bind_fn bind)
+{
+	ARG_UNUSED(slider);
+	ARG_UNUSED(pos);
+	ARG_UNUSED(bind);
+}
+#endif
 
 #if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
-/* TBL_SLIDER names sliders by rank: each must be a SLIDER part this image has. */
+/* TBL_SLIDER names sliders by rank: each must be a SLIDER part this image has,
+ * or one of the followers' sliders it can take. */
 static int slider_check(const uint8_t *blob, size_t len)
 {
-	return remappr_config_sliders_check(blob, len,
-					    remappr_part_class_count(REMAPPR_SENSOR_CLASS_SLIDER));
+	return remappr_config_sliders_check(blob, len, remappr_slider_cluster_max());
 }
 
 static void slider_apply_cfg(const uint8_t *blob, size_t len)

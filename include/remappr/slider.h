@@ -35,11 +35,44 @@ typedef enum remappr_slider_result (*remappr_slider_bind_fn)(const struct remapp
  *  no config meaning), else its devicetree `function`. Cheap when none moved. */
 void remappr_slider_poll(remappr_slider_bind_fn bind);
 
+/** A mode-A follower's slider moved (slider cluster proposal A1): cluster
+ *  slider @p slider (above this image's own) is now at @p pos. Applied through
+ *  @p bind like a local move, its `from` kept here; a LEVEL applies, nothing
+ *  else (the follower applies its own devicetree fallback). A slider past
+ *  what this image takes is dropped. Call from the same thread as the poll. */
+void remappr_slider_remote(uint8_t slider, uint8_t pos, remappr_slider_bind_fn bind);
+
+/** How many sliders the config may name: this image's own plus the followers'
+ *  it can take (CONFIG_REMAPPR_SLIDER_REMOTE_MAX). */
+uint8_t remappr_slider_cluster_max(void);
+
+/** This image's own sliders (its SLIDER parts): the bottom of the slider
+ *  space, below any follower's. */
+uint8_t remappr_slider_local_count(void);
+
 #else
 
 static inline void remappr_slider_poll(remappr_slider_bind_fn bind)
 {
 	(void)bind;
+}
+
+static inline void remappr_slider_remote(uint8_t slider, uint8_t pos,
+					 remappr_slider_bind_fn bind)
+{
+	(void)slider;
+	(void)pos;
+	(void)bind;
+}
+
+static inline uint8_t remappr_slider_cluster_max(void)
+{
+	return 0U;
+}
+
+static inline uint8_t remappr_slider_local_count(void)
+{
+	return 0U;
 }
 
 #endif /* CONFIG_REMAPPR_SLIDER_SVC */

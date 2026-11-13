@@ -138,12 +138,34 @@ uint32_t kb_caps_bits(void)
 
 /* The slider service's binding hook (slider part design §4b): a slider move
  * resolved by the config's TBL_SLIDER for the layer active NOW, so the engine
- * first settles every key queued ahead of it (as for an encoder detent). */
-static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_move *mv,
-						 struct remappr_slider_level *level)
+ * first settles every key queued ahead of it (as for an encoder detent). A
+ * follower's slider moves come through here too (remappr_slider_remote). */
+static enum remappr_slider_result kb_slider_bind_engine(const struct remappr_slider_move *mv,
+							struct remappr_slider_level *level)
 {
 	remappr_engine_pump(&engine, now_us());
 	return remappr_engine_slider(&engine, mv, level);
+}
+
+/* One of THIS node's sliders moved: applied here, and on a mode-A link ALSO
+ * forwarded upstream (slider cluster proposal A1) so the coordinator applies
+ * it through the whole-cluster config. The local copy keeps this node right on
+ * parent loss, as for keys; a move the bus refuses is dropped (the next one
+ * carries the absolute position). */
+static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_move *mv,
+						 struct remappr_slider_level *level)
+{
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	if (remappr_node_bus_position_mode_active()) {
+		const struct remappr_input_event sev = {
+			.kind = REMAPPR_INPUT_SLIDER,
+			.input_id = (uint16_t)(((uint16_t)mv->to << 8) | mv->slider),
+		};
+
+		(void)remappr_node_bus_submit_input(&sev);
+	}
+#endif
+	return kb_slider_bind_engine(mv, level);
 }
 
 /* Route one queued raw event into the engine and its additive sinks: a key
@@ -157,6 +179,16 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 		kb_pointer_action(KB_POINTER_EVT_OP(kb_evt->value),
 				  KB_POINTER_EVT_CODE(kb_evt->value),
 				  KB_POINTER_EVT_PRESSED(kb_evt->value), 0U);
+		return;
+	}
+
+	/* A mode-A follower's slider move (slider cluster proposal A1), queued by
+	 * the node-bus RX: its cluster slider index and position. Checked before
+	 * the encoder range, which its codes sit above. */
+	if (kb_evt->code >= REMAPPR_KB_SLIDER_BASE &&
+	    kb_evt->code <= REMAPPR_KB_SLIDER_BASE + UINT8_MAX) {
+		remappr_slider_remote((uint8_t)(kb_evt->code - REMAPPR_KB_SLIDER_BASE),
+				      (uint8_t)kb_evt->value, kb_slider_bind_engine);
 		return;
 	}
 
