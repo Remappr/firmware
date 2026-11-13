@@ -146,6 +146,11 @@ static void iface_ready_cb(const struct device *dev, const bool ready)
 		k_sem_reset(&iface_free[i]);
 		k_sem_give(&iface_free[i]);
 		atomic_or(&iface_ready_bits, BIT(i));
+		if (i == IFACE_KBD) {
+			/* HID 1.11 §7.2.6: REPORT protocol after reset/configuration,
+			 * whatever a BIOS last set (else NKRO stays 6KRO). */
+			atomic_set(&kbd_protocol, HID_PROTOCOL_REPORT);
+		}
 	} else {
 		atomic_and(&iface_ready_bits, ~BIT(i));
 	}
