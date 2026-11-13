@@ -130,6 +130,7 @@ struct remappr_hub_pipe {
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
 	/* Per-pipe input state for the merged HID outputs. */
 	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t  mouse_buttons; /**< this pipe's held mouse buttons (merged by OR) */
 	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN]; /**< stable node identity (re-pair reuse); all-0 = unknown */
 	bool     bonded;
 	uint8_t  device_type;

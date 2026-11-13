@@ -388,6 +388,12 @@ struct remappr_link {
 	struct remappr_kbd_tx kbd_tx;
 	struct remappr_radio_mouse mouse_acc;
 	bool     mouse_pending;
+	/* Buttons in the last mouse frame sent, and a button state owed after the
+	 * pending frame: a press and its release between two sends must both reach
+	 * the host, so the frame keeps the unsent press and the release follows. */
+	uint8_t  mouse_sent_buttons;
+	uint8_t  mouse_next_buttons;
+	bool     mouse_next_owed;
 	/* §15 mouse delivery. Deltas are relative: a frame lost on air loses its
 	 * motion, and adding its deltas back would double them whenever only the
 	 * ACK was lost. So the sealed frame is kept until its ACK verdict, and an

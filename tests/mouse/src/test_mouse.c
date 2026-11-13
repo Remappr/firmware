@@ -206,3 +206,22 @@ ZTEST(mouse_acc, test_null_safety)
 	zassert_false(remappr_mouse_pending(NULL));
 	zassert_false(remappr_mouse_snapshot(NULL, &out));
 }
+
+/* Audit 2026-11 #66: motion past the report range is carried to the next
+ * report, not cut off. */
+ZTEST(mouse_acc, test_excess_motion_carried)
+{
+	struct remappr_mouse_acc acc;
+	struct remappr_radio_mouse out;
+
+	remappr_mouse_reset(&acc);
+	remappr_mouse_move(&acc, 40000, -40000);
+	zassert_true(remappr_mouse_snapshot(&acc, &out));
+	zassert_equal(out.dx, INT16_MAX);
+	zassert_equal(out.dy, INT16_MIN);
+	zassert_true(remappr_mouse_pending(&acc), "the rest is still owed");
+	zassert_true(remappr_mouse_snapshot(&acc, &out));
+	zassert_equal(out.dx, 40000 - INT16_MAX);
+	zassert_equal(out.dy, -40000 - INT16_MIN);
+	zassert_false(remappr_mouse_pending(&acc));
+}

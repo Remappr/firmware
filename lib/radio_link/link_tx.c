@@ -334,8 +334,21 @@ int remappr_link_input_mouse(struct remappr_link *link,
 	}
 
 	struct remappr_radio_mouse *acc = &link->mouse_acc;
+	/* Presses not yet sent that this report releases: keep them in the
+	 * pending frame (a click shorter than the send interval would vanish) and
+	 * owe the release to the frame after it. */
+	const uint8_t unsent_press = (uint8_t)(acc->buttons & ~link->mouse_sent_buttons);
+	const uint8_t lost = (uint8_t)(unsent_press & ~m->buttons);
 
-	acc->buttons = m->buttons;
+	if (link->mouse_pending && lost != 0U) {
+		acc->buttons = (uint8_t)(m->buttons | lost);
+		link->mouse_next_buttons = m->buttons;
+		link->mouse_next_owed = true;
+	} else if (link->mouse_next_owed) {
+		link->mouse_next_buttons = m->buttons; /* newest state follows */
+	} else {
+		acc->buttons = m->buttons;
+	}
 	acc->dx = sat16((int32_t)acc->dx + m->dx);
 	acc->dy = sat16((int32_t)acc->dy + m->dy);
 	acc->wheel = sat8((int32_t)acc->wheel + m->wheel);
@@ -509,8 +522,15 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 		link->gamepad_in_flight = true;
 		break;
 	default: /* mouse: deltas move into the kept frame */
+		link->mouse_sent_buttons = link->mouse_acc.buttons;
 		memset(&link->mouse_acc, 0, sizeof(link->mouse_acc));
 		link->mouse_pending = false;
+		if (link->mouse_next_owed) {
+			/* The release a short click owed: the next frame carries it. */
+			link->mouse_acc.buttons = link->mouse_next_buttons;
+			link->mouse_next_owed = false;
+			link->mouse_pending = true;
+		}
 		break;
 	}
 
