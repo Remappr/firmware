@@ -60,7 +60,7 @@ int remappr_ble_set_battery(uint8_t soc_percent);
 /**
  * Set or clear a key in the keyboard state.
  *
- * @param usage   HID keyboard/keypad usage ID (0x04..0x77). 0 and out-of-range
+ * @param usage   HID keyboard/keypad usage ID (0x04..0xA7). 0 and out-of-range
  *                usages are ignored.
  * @param pressed true on make, false on break.
  */

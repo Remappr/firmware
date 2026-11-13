@@ -163,6 +163,10 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 		link->gamepad_in_flight = false;
 		link->gamepad_unacked = false;
 	}
+	if (link->kbd_ext_in_flight) {
+		link->kbd_ext_in_flight = false;
+		link->kbd_ext_unacked = false;
+	}
 	/* Input is gated while a §6 relay reply is in flight, so a HW-ACKed uplink
 	 * here is the in-flight fragment reaching the dongle: retire it and promote
 	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
@@ -189,6 +193,7 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 	link->mouse_in_flight = false;
 	/* An unACKed gamepad state stays owed: the next slot sends the newest. */
 	link->gamepad_in_flight = false;
+	link->kbd_ext_in_flight = false;
 	/* Just woken and not heard: our dwell guess may be one off — try the
 	 * neighbours; that miss says nothing about the channel's quality. */
 	if (link->wake_probe != 0U) {
@@ -390,6 +395,31 @@ int remappr_link_input_gamepad(struct remappr_link *link,
 	return REMAPPR_RP_OK;
 }
 
+void rl_kbd_ext_link_lost(struct remappr_link *link)
+{
+	static const uint8_t none[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+
+	link->kbd_ext_in_flight = false;
+	/* The dongle's failsafe released these with the link: re-send only a
+	 * state that still holds a key. */
+	link->kbd_ext_unacked = memcmp(link->kbd_ext, none, sizeof(none)) != 0;
+}
+
+int remappr_link_input_kbd_ext(struct remappr_link *link,
+			       const uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD])
+{
+	if (link == NULL || ext == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+	if (memcmp(link->kbd_ext, ext, sizeof(link->kbd_ext)) == 0) {
+		return REMAPPR_RP_OK;
+	}
+	memcpy(link->kbd_ext, ext, sizeof(link->kbd_ext));
+	link->kbd_ext_unacked = true;
+	link->kbd_ext_in_flight = false; /* a frame on the air is stale now */
+	return REMAPPR_RP_OK;
+}
+
 int remappr_link_input_consumer(struct remappr_link *link, uint16_t usage)
 {
 	if (link == NULL) {
@@ -416,7 +446,8 @@ static bool input_due(const struct remappr_link *link, uint32_t now_us)
 {
 	return remappr_kbd_tx_due(&link->kbd_tx, now_us) || link->kbd_q_count > 0U ||
 	       link->consumer_reps > 0U || link->system_reps > 0U ||
-	       link->mouse_pending || link->mouse_resend || link->gamepad_unacked;
+	       link->mouse_pending || link->mouse_resend || link->gamepad_unacked ||
+	       link->kbd_ext_unacked;
 }
 
 /* Put the kept mouse frame on the air again, unchanged: same counter, so the
@@ -447,8 +478,8 @@ static void mouse_keep(struct remappr_link *link, const uint8_t *frame,
 	link->mouse_in_flight = true;
 }
 
-/* Build + seal + emit one input frame (priority: kbd > consumer > system >
- * gamepad > mouse) and advance its repeat bookkeeping. */
+/* Build + seal + emit one input frame (priority: kbd > kbd_ext > consumer >
+ * system > gamepad > mouse) and advance its repeat bookkeeping. */
 static int tx_input(struct remappr_link *link, uint32_t now_us,
 		    struct remappr_link_out *out)
 {
@@ -467,6 +498,10 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 		report = REMAPPR_RADIO_REPORT_KBD_STATE;
 		p = link->kbd;
 		plen = REMAPPR_RADIO_KBD_PAYLOAD;
+	} else if (link->kbd_ext_unacked) {
+		report = REMAPPR_RADIO_REPORT_KBD_EXT;
+		p = link->kbd_ext;
+		plen = REMAPPR_RADIO_KBD_EXT_PAYLOAD;
 	} else if (link->consumer_reps > 0U) {
 		report = REMAPPR_RADIO_REPORT_CONSUMER;
 		payload[0] = (uint8_t)(link->consumer & 0xFFU);
@@ -520,6 +555,9 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	case REMAPPR_RADIO_REPORT_GAMEPAD:
 		/* Stays owed until the ACK verdict for this frame retires it. */
 		link->gamepad_in_flight = true;
+		break;
+	case REMAPPR_RADIO_REPORT_KBD_EXT:
+		link->kbd_ext_in_flight = true;
 		break;
 	default: /* mouse: deltas move into the kept frame */
 		link->mouse_sent_buttons = link->mouse_acc.buttons;
@@ -617,6 +655,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	link->kbd_in_flight = false;
 	link->mouse_in_flight = false;
 	link->gamepad_in_flight = false;
+	link->kbd_ext_in_flight = false;
 
 	int acts = 0;
 

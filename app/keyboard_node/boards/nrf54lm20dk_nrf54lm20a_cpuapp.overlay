@@ -32,7 +32,7 @@
 	hid_nkro: hid_nkro {
 		compatible = "zephyr,hid-device";
 		label = "Remappr Keyboard NKRO";
-		in-report-size = <16>;
+		in-report-size = <22>; /* REMAPPR_KBD_NKRO_LEN: modifiers + usages 0..0xA7 */
 		in-polling-period-us = <1000>;
 	};
 

@@ -72,6 +72,7 @@ enum evt_type {
 	EVT_GAMEPAD,
 	EVT_SLEEP, /* power listener: SLEEP */
 	EVT_WAKE,  /* power listener: back above SLEEP */
+	EVT_KBD_EXT, /* usages 0x78..0xA7 (KBD_EXT) */
 };
 
 /* What this image pairs as (Kconfig choice REMAPPR_RADIO_DEVICE_TYPE). */
@@ -93,6 +94,7 @@ struct evt {
 	union {
 		uint8_t data[REMAPPR_RADIO_PKT_MAX];
 		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+		uint8_t kbd_ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
 		struct remappr_radio_mouse mouse;
 		uint8_t gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 		uint16_t consumer;
@@ -440,7 +442,7 @@ static uint32_t now_us(void)
 static void wake_for(uint8_t type)
 {
 	static const bool wakes[] = {
-		[EVT_KBD] = true, [EVT_MOUSE] = true, [EVT_CONSUMER] = true,
+		[EVT_KBD] = true, [EVT_KBD_EXT] = true, [EVT_MOUSE] = true, [EVT_CONSUMER] = true,
 		[EVT_SYSTEM] = true, [EVT_GAMEPAD] = true, [EVT_WAKE] = true,
 		[EVT_CTRL_TX] = true,
 	};
@@ -490,6 +492,9 @@ static void handle_event(const struct evt *e)
 	}
 	case EVT_KBD:
 		(void)remappr_link_input_kbd(&link, e->u.nkro);
+		return;
+	case EVT_KBD_EXT:
+		(void)remappr_link_input_kbd_ext(&link, e->u.kbd_ext);
 		return;
 	case EVT_MOUSE:
 		(void)remappr_link_input_mouse(&link, &e->u.mouse);
@@ -928,18 +933,46 @@ void remappr_radio_set_modifiers(uint8_t modifiers)
 
 int remappr_radio_submit(void)
 {
+	uint8_t full[REMAPPR_KBD_NKRO_LEN];
 	struct evt e = { .type = EVT_KBD };
 
-	(void)remappr_kbd_build_nkro(&kbd_state, e.u.nkro);
+	(void)remappr_kbd_build_nkro(&kbd_state, full);
+	/* The frozen KBD_STATE report carries usages 0..0x77; the rest go as
+	 * KBD_EXT, queued only when it changes. */
+	memcpy(e.u.nkro, full, sizeof(e.u.nkro));
 
 	int err = queue_evt(&e);
 
 	if (err) {
 		return err;
 	}
+	err = remappr_radio_submit_kbd_ext(&full[REMAPPR_RADIO_KBD_PAYLOAD]);
+	if (err) {
+		return err;
+	}
 	/* State is queued either way — the core pushes the latest state when
 	 * the link comes up. -EAGAIN only says "no host right now". */
 	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
+int remappr_radio_submit_kbd_ext(const uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD])
+{
+	static uint8_t last[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+	struct evt e = { .type = EVT_KBD_EXT };
+
+	/* Callers submit on every keyboard report; only a change is news (the
+	 * core re-sends an unACKed state on its own). One caller thread. */
+	if (memcmp(last, ext, sizeof(last)) == 0) {
+		return 0;
+	}
+	memcpy(e.u.kbd_ext, ext, sizeof(e.u.kbd_ext));
+
+	int err = queue_evt(&e);
+
+	if (err == 0) {
+		memcpy(last, ext, sizeof(last));
+	}
+	return err;
 }
 
 int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])

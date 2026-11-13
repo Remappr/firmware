@@ -30,6 +30,7 @@ enum remappr_tdma_owner rl_input_owner(const struct remappr_link *link);
  * state off neutral is owed again (the dongle failsafe neutralised it). */
 void rl_gamepad_reset(struct remappr_link *link);
 void rl_gamepad_link_lost(struct remappr_link *link);
+void rl_kbd_ext_link_lost(struct remappr_link *link);
 
 /* ---- state + handshake (link.c core) ------------------------------------- */
 int rl_set_state(struct remappr_link *link, enum remappr_link_state s);
