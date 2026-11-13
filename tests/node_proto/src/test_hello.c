@@ -221,6 +221,52 @@ ZTEST(node_proto_hello, test_truncated_geometry_tail_ignored)
 	zassert_equal(out.rows, 0);
 }
 
+/* Slider tail (slider cluster proposal A2): after the geometry tail, or right
+ * after the UID without one; read only with the bit and the byte. */
+ZTEST(node_proto_hello, test_slider_tail)
+{
+	struct remappr_hello in = {
+		.proto_min = 1, .proto_max = 1,
+		.caps = REMAPPR_NODE_CAP_GEOMETRY | REMAPPR_NODE_CAP_SLIDERS,
+		.uid_len = 4, .uid = {1, 2, 3, 4},
+		.has_geometry = true, .rows = 4, .cols = 5, .encoder_count = 1,
+		.has_sliders = true, .slider_count = 2,
+	};
+	uint8_t buf[REMAPPR_HELLO_WIRE_MAX];
+	struct remappr_hello out;
+	int n = remappr_hello_encode(&in, buf, sizeof(buf));
+
+	zassert_equal(n, REMAPPR_HELLO_WIRE_MIN + 4 + REMAPPR_HELLO_GEOM_WIRE + 1);
+	zassert_equal(buf[n - 1], 2, "the count is the last byte");
+	zassert_ok(remappr_hello_decode(buf, n, &out));
+	zassert_true(out.has_geometry);
+	zassert_equal(out.rows, 4);
+	zassert_true(out.has_sliders);
+	zassert_equal(out.slider_count, 2);
+
+	/* Truncated by the slider byte: geometry still reads, sliders do not. */
+	zassert_ok(remappr_hello_decode(buf, n - 1, &out));
+	zassert_true(out.has_geometry);
+	zassert_false(out.has_sliders);
+
+	/* Without geometry the byte follows the UID. */
+	in.caps = REMAPPR_NODE_CAP_SLIDERS;
+	in.has_geometry = false;
+	n = remappr_hello_encode(&in, buf, sizeof(buf));
+	zassert_equal(n, REMAPPR_HELLO_WIRE_MIN + 4 + 1);
+	zassert_ok(remappr_hello_decode(buf, n, &out));
+	zassert_false(out.has_geometry);
+	zassert_true(out.has_sliders);
+	zassert_equal(out.slider_count, 2);
+
+	/* A peer without the bit: the byte is not a slider count. */
+	in.caps = 0U;
+	n = remappr_hello_encode(&in, buf, sizeof(buf));
+	zassert_ok(remappr_hello_decode(buf, n, &out));
+	zassert_false(out.has_sliders);
+	zassert_equal(out.slider_count, 0);
+}
+
 ZTEST(node_proto_hello, test_negotiate)
 {
 	/* Overlapping ranges -> highest common. */

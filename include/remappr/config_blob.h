@@ -457,6 +457,11 @@ struct remappr_cluster_node {
 	uint8_t  cols;
 	uint16_t encoder_base;  /* absolute encoder-index base */
 	uint16_t pointer_base;  /* absolute pointer-index base */
+	/* Sliders placed for this node by remappr_cluster_place_sliders() from
+	 * its HELLO slider count (slider cluster proposal A2). Host-side only:
+	 * not on the TBL_CLUSTER wire, 0 / 0 = none. */
+	uint8_t  slider_base;   /* cluster slider index of its slider 0 */
+	uint8_t  slider_count;
 };
 
 /** Decoded TBL_CLUSTER. @ref nodes points into a caller pool, NULL when empty. */
@@ -764,6 +769,28 @@ bool remappr_cluster_place_encoders(struct remappr_cluster_config *cfg,
 enum remappr_cluster_resolve_status remappr_cluster_resolve_encoder(
 	const struct remappr_cluster_node *node,
 	uint16_t local_index, uint16_t *abs_index_out);
+
+/**
+ * Give an already-placed @p node a range in the cluster SLIDER space (the
+ * index TBL_SLIDER's `slider` byte names), sized by the @p slider_count it
+ * declared in its HELLO: first fit from @p floor (the coordinator's own SLIDER
+ * parts, which take the bottom), bounded by @p num_sliders. Like encoders, a
+ * count of 0 is a successful no-op.
+ *
+ * @return true when @p node holds a slider range afterwards (including the
+ * empty case), false when it does not fit or on a bad argument.
+ */
+bool remappr_cluster_place_sliders(struct remappr_cluster_config *cfg,
+				   struct remappr_cluster_node *node,
+				   uint8_t slider_count, uint16_t num_sliders, uint8_t floor);
+
+/**
+ * A mode-A follower's slider @p local_rank as its cluster slider index: its
+ * node's slider_base plus the rank. OOB past the node's placed count (a node
+ * that placed none has none), NO_NODE for a NULL @p node.
+ */
+enum remappr_cluster_resolve_status remappr_cluster_resolve_slider(
+	const struct remappr_cluster_node *node, uint8_t local_rank, uint8_t *abs_out);
 
 /* ---- personality decode (§29, Phase D) ---------------------------------- */
 

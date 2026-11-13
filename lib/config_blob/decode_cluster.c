@@ -19,8 +19,10 @@
 
 #define TBL_VERSION_SUPPORTED 1U
 
-_Static_assert(sizeof(struct remappr_cluster_node) == 26U,
-	       "encoder_count must stay in the old padding byte (pool sizing)");
+/* 26 bytes of wire-shaped fields (encoder_count sits in the old padding byte)
+ * plus the host-side slider range: the pool grows by 2 bytes a node. */
+_Static_assert(sizeof(struct remappr_cluster_node) == 28U,
+	       "cluster node pool sizing: wire fields + slider range");
 
 int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 				  struct remappr_cluster_node *nodes,
@@ -381,6 +383,59 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve_encoder(
 		return REMAPPR_CLUSTER_RESOLVE_OOB;
 	}
 	*abs_index_out = (uint16_t)abs;
+	return REMAPPR_CLUSTER_RESOLVE_OK;
+}
+
+bool remappr_cluster_place_sliders(struct remappr_cluster_config *cfg,
+				   struct remappr_cluster_node *node,
+				   uint8_t slider_count, uint16_t num_sliders, uint8_t floor)
+{
+	if (cfg == NULL || cfg->nodes == NULL || node == NULL) {
+		return false;
+	}
+	if (slider_count == 0U) {
+		return true; /* nothing to place */
+	}
+
+	/* First fit, as for encoders; only placed nodes hold a slider range (the
+	 * TBL_CLUSTER wire carries none), so every range here is fully known. */
+	uint32_t cursor = floor;
+	bool moved;
+
+	do {
+		moved = false;
+		for (uint8_t i = 0; i < cfg->node_count; i++) {
+			const struct remappr_cluster_node *n = &cfg->nodes[i];
+			const uint32_t end = (uint32_t)n->slider_base + n->slider_count;
+
+			if (n == node || n->slider_count == 0U) {
+				continue;
+			}
+			if (n->slider_base < cursor + slider_count && cursor < end) {
+				cursor = end;
+				moved = true;
+			}
+		}
+	} while (moved);
+
+	if (cursor + slider_count > num_sliders || cursor + slider_count > UINT8_MAX + 1U) {
+		return false;
+	}
+	node->slider_base = (uint8_t)cursor;
+	node->slider_count = slider_count;
+	return true;
+}
+
+enum remappr_cluster_resolve_status remappr_cluster_resolve_slider(
+	const struct remappr_cluster_node *node, uint8_t local_rank, uint8_t *abs_out)
+{
+	if (node == NULL) {
+		return REMAPPR_CLUSTER_RESOLVE_NO_NODE;
+	}
+	if (local_rank >= node->slider_count) {
+		return REMAPPR_CLUSTER_RESOLVE_OOB;
+	}
+	*abs_out = (uint8_t)(node->slider_base + local_rank);
 	return REMAPPR_CLUSTER_RESOLVE_OK;
 }
 

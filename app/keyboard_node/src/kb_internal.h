@@ -109,6 +109,12 @@ uint8_t kb_num_encoders(void);
  * u8, so only REMAPPR_KB_ENCODER_BASE + 0..255 is ever used. */
 #define REMAPPR_KB_ENCODER_BASE 0xC000U
 
+/* A mode-A follower's slider move (slider cluster proposal A1) reaches the run
+ * loop the same way: code = REMAPPR_KB_SLIDER_BASE + cluster slider index, the
+ * position 0..255 in kb_event.value. Above the encoder range (a u8 index there
+ * ends at 0xC0FF), below the pointer code. */
+#define REMAPPR_KB_SLIDER_BASE 0xD000U
+
 /* A follower-forwarded §F pointer edge (node-bus RX thread) reaches the pointer
  * state on the run-loop thread through kb_msgq too, so that state has exactly one
  * owner. One reserved code, far above every encoder index; kb_event.value packs
@@ -212,7 +218,15 @@ const struct remappr_cluster_config *kb_cluster_config(void);
  * follower self-resolves to HID rather than forwarding positions that cannot land.
  */
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count);
+		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count);
+
+struct remappr_cluster_node; /* <remappr/config_blob.h> */
+
+/* Slider cluster proposal A2: give a placed (or statically mapped) follower a
+ * range of the cluster slider space for the @p slider_count sliders its HELLO
+ * declared, above this node's own. @return true when it holds one afterwards
+ * (or declared none). */
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count);
 
 /* §N4c: release the range a departed follower was PLACED in (node-bus departure
  * observer), so swapping modules does not slowly exhaust the cluster address

@@ -288,7 +288,7 @@ the app mirrors the wire change.
 
 - `GET_KEYMAP_BOUNDS` is served but missing from the manifest (fixed in §2).
 - `ui_input.h` SLIDER = 3 / TOUCH = 4 clash with the wire `remappr_input_kind`
-  CONSUMER = 3 / SYSCTRL = 4, and its "0x5..0xF reserved" comment is stale.
+  CONSUMER = 3 / SYSCTRL = 4 (the wire now also has SLIDER = 5, 2026-11-13).
 - RUCP §5.9 says the next DONGLE opcode is 0x0A; that is `ENTER_BOOTLOADER`.
   The next free one is 0x0B.
 - Table 27 is promised to `TBL_UPDATE` but is not in `config_blob.h`.

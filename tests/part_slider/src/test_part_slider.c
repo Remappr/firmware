@@ -365,16 +365,28 @@ ZTEST(part_slider, test_8_service_hands_moves_to_the_hook)
 	zassert_equal(seen[1].to, 127);
 }
 
+/* TBL_SLIDER may name this image's sliders and the followers' it takes
+ * (REMOTE_MAX 2 here: ranks 0..2), nothing past them. */
 ZTEST(part_slider, test_9_config_names_existing_sliders_only)
 {
 	static const uint16_t binds[1] = {0};
-	static const uint8_t ok[6] = {0, REMAPPR_SLIDER_ANY_LAYER, REMAPPR_SLIDER_KIND_LEVEL,
-				      REMAPPR_SLIDER_TARGET_RGB_BRIGHTNESS, 0, 255};
-	static const uint8_t second[6] = {1, REMAPPR_SLIDER_ANY_LAYER, REMAPPR_SLIDER_KIND_LEVEL,
-					  REMAPPR_SLIDER_TARGET_RGB_BRIGHTNESS, 0, 255};
+	static const struct {
+		uint8_t rank;
+		int want;
+	} cases[] = {
+		{0, REMAPPR_CONFIG_OK},           /* our own fader */
+		{2, REMAPPR_CONFIG_OK},           /* a follower's, the last we take */
+		{3, REMAPPR_CONFIG_ERR_REFERENCE}, /* past them */
+	};
 	static struct bb b;
 
-	for (int i = 0; i < 2; i++) {
+	zassert_equal(remappr_slider_local_count(), 1);
+	zassert_equal(remappr_slider_cluster_max(), 3);
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		const uint8_t e[6] = {cases[i].rank, REMAPPR_SLIDER_ANY_LAYER,
+				      REMAPPR_SLIDER_KIND_LEVEL,
+				      REMAPPR_SLIDER_TARGET_RGB_BRIGHTNESS, 0, 255};
+
 		bb_init(&b);
 		bb_layer(&b, 1, 1, 200, 0);
 		bb_behaviors_begin(&b, 1);
@@ -382,12 +394,39 @@ ZTEST(part_slider, test_9_config_names_existing_sliders_only)
 		bb_behaviors_end(&b);
 		bb_bindings(&b, binds, 1);
 		bb_sliders_begin(&b, 1);
-		bb_slider(&b, (i == 0) ? ok : second, REMAPPR_SLIDER_BH_NONE,
-			  REMAPPR_SLIDER_BH_NONE);
+		bb_slider(&b, e, REMAPPR_SLIDER_BH_NONE, REMAPPR_SLIDER_BH_NONE);
 		bb_sliders_end(&b);
 		bb_finalize(&b, 2, 1, 1);
-		zassert_equal(remappr_config_consumers_check(b.buf, b.len),
-			      (i == 0) ? REMAPPR_CONFIG_OK : REMAPPR_CONFIG_ERR_REFERENCE,
-			      "slider %d of 1", i);
+		zassert_equal(remappr_config_consumers_check(b.buf, b.len), cases[i].want,
+			      "slider rank %u", cases[i].rank);
 	}
+}
+
+/* A follower's slider (slider cluster proposal A1): handed to the hook with
+ * its cluster index and a `from` the service keeps; one past what this image
+ * takes, or one of our own index, is dropped. */
+ZTEST(part_slider, test_10_followers_sliders_go_through_the_hook)
+{
+	seen_n = 0;
+	bind_says = REMAPPR_SLIDER_DONE;
+
+	remappr_slider_remote(1, 40, bind);
+	zassert_equal(seen_n, 1);
+	zassert_equal(seen[0].slider, 1);
+	zassert_equal(seen[0].from, 40, "first move: from = where it is");
+	zassert_equal(seen[0].to, 40);
+
+	remappr_slider_remote(1, 200, bind);
+	zassert_equal(seen_n, 2);
+	zassert_equal(seen[1].from, 40);
+	zassert_equal(seen[1].to, 200);
+
+	remappr_slider_remote(2, 10, bind);
+	zassert_equal(seen_n, 3);
+	zassert_equal(seen[2].slider, 2);
+	zassert_equal(seen[2].from, 10, "each follower slider keeps its own last");
+
+	remappr_slider_remote(3, 10, bind); /* past REMOTE_MAX */
+	remappr_slider_remote(0, 10, bind); /* ours: not a remote index */
+	zassert_equal(seen_n, 3, "dropped");
 }

@@ -315,6 +315,8 @@ struct nb_cluster_src {
 	uint8_t  cols;
 	uint16_t encoder_count;
 	uint16_t pointer_count;
+	/* Slider cluster proposal A2: its HELLO slider tail (0 without one). */
+	uint8_t  slider_count;
 };
 
 #define NB_CLUSTER_SRC_MAX 16 /* a cluster is a handful of boards (roster-bounded) */
@@ -330,6 +332,7 @@ static struct {
 	uint8_t  cols;
 	uint16_t encoder_count;
 	uint16_t pointer_count;
+	uint8_t  slider_count; /* advertised (CAP_SLIDERS) when non-zero */
 } nb_own_geom;
 
 static void nb_cluster_src_reset(void)
@@ -407,6 +410,7 @@ void nb_cluster_src_learn(uint8_t src, const struct remappr_hello *hello)
 	slot->cols          = hello->cols;
 	slot->encoder_count = hello->encoder_count;
 	slot->pointer_count = hello->pointer_count;
+	slot->slider_count  = hello->has_sliders ? hello->slider_count : 0U;
 }
 #endif
 
@@ -1090,6 +1094,9 @@ void nb_send_hello(struct nb_port *p)
 			/* §N4c self-describing join: advertise our own geometry so a
 			 * coordinator can place us without a static map entry. */
 			| (nb_own_geom.declared ? REMAPPR_NODE_CAP_GEOMETRY : 0U)
+			/* Slider cluster proposal A2: our sliders, so a coordinator
+			 * can place them and take our slider moves. */
+			| ((nb_own_geom.slider_count != 0U) ? REMAPPR_NODE_CAP_SLIDERS : 0U)
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
 			/* §6 N5b: advertise the election-MAC capability when a cluster
@@ -1115,6 +1122,8 @@ void nb_send_hello(struct nb_port *p)
 	hello.cols          = nb_own_geom.cols;
 	hello.encoder_count = nb_own_geom.encoder_count;
 	hello.pointer_count = nb_own_geom.pointer_count;
+	hello.has_sliders   = nb_own_geom.slider_count != 0U;
+	hello.slider_count  = nb_own_geom.slider_count;
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
 	/* Advertise the negotiable ceiling (the firmware-owned USART_BAUD knob max),
@@ -1826,6 +1835,37 @@ bool remappr_node_bus_src_geometry(uint8_t src, uint8_t *rows_out, uint8_t *cols
 	ARG_UNUSED(encoder_out);
 	ARG_UNUSED(pointer_out);
 	return false;
+#endif
+}
+
+int remappr_node_bus_src_sliders(uint8_t src, uint8_t *count_out)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	if (src == 0U || count_out == NULL) {
+		return -EINVAL;
+	}
+	for (int i = 0; i < NB_CLUSTER_SRC_MAX; i++) {
+		if (nb_cluster_srcs[i].src == src) {
+			*count_out = nb_cluster_srcs[i].slider_count;
+			return 0;
+		}
+	}
+	return -ENOENT;
+#else
+	ARG_UNUSED(src);
+	ARG_UNUSED(count_out);
+	return -ENOTSUP;
+#endif
+}
+
+int remappr_node_bus_set_sliders(uint8_t count)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	nb_own_geom.slider_count = count;
+	return 0;
+#else
+	ARG_UNUSED(count);
+	return -ENOTSUP;
 #endif
 }
 

@@ -4,7 +4,7 @@
 config REMAPPR_SLIDER_SVC
 	bool "Remappr slider service (what a slider's position does)"
 	default y
-	depends on REMAPPR_SLIDER
+	depends on REMAPPR_SLIDER || REMAPPR_NODE_BUS_POSITION_FWD
 	select REMAPPR_CONFIG_CONSUMERS if REMAPPR_CONFIG_BLOB
 	help
 	  Applies each `remappr,slider` position: through the config's
@@ -15,6 +15,16 @@ config REMAPPR_SLIDER_SVC
 	  thread that owns the state a slider changes.
 
 if REMAPPR_SLIDER_SVC
+
+config REMAPPR_SLIDER_REMOTE_MAX
+	int "Followers' sliders a cluster coordinator takes"
+	default 4 if REMAPPR_NODE_BUS_POSITION_FWD
+	default 0
+	range 0 32
+	help
+	  Sliders on mode-A followers this image takes over the node bus
+	  (REMAPPR_INPUT_SLIDER), placed above its own in the slider space
+	  TBL_SLIDER names. 0 = followers' sliders are ignored here.
 
 module = REMAPPR_SLIDER_SVC
 module-str = Remappr slider service

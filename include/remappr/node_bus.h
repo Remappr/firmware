@@ -153,6 +153,22 @@ typedef void (*remappr_node_bus_departed_cb)(const uint8_t *uid, uint8_t uid_len
 /** Register (or replace) the departure observer. Pass NULL to clear. */
 void remappr_node_bus_set_departed_cb(remappr_node_bus_departed_cb cb, void *user);
 
+/* pattern-check: skip slider count setter/getter beside the geometry pair */
+/**
+ * Declare how many sliders this node reports (slider cluster proposal A2). Non
+ * zero advertises REMAPPR_NODE_CAP_SLIDERS and the HELLO slider tail, so a
+ * coordinator places them and takes this node's REMAPPR_INPUT_SLIDER events.
+ * @return 0, or -ENOTSUP without CONFIG_REMAPPR_NODE_BUS_POSITION_FWD.
+ */
+int remappr_node_bus_set_sliders(uint8_t count);
+
+/**
+ * The slider count mode-A source @p src declared in its HELLO (0 when it sent
+ * no slider tail). @return 0, -ENOENT for an unknown source, -EINVAL, or
+ * -ENOTSUP without CONFIG_REMAPPR_NODE_BUS_POSITION_FWD.
+ */
+int remappr_node_bus_src_sliders(uint8_t src, uint8_t *count_out);
+
 /**
  * Bring up every devicetree node-bus port and start the node_bus thread.
  * Idempotent: a second call is a no-op. @return 0 or a negative errno.
