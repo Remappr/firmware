@@ -136,8 +136,11 @@ What a display shows is config (meaning), not a part setting: TBL_DISPLAY (confi
 `include/remappr/screen.h` (display part design §3).
 
 A Slider part (class 12, one per `remappr,slider` node) lists 0x30 Read period, 0x40 Invert and 0x45 DEADBAND
-(INT steps 1..32 of 0..255), procedure 0x02 AXIS_CALIBRATION with one phase (slide end to end, NEXT ends it;
-result u16 lo | u16 hi), metrics RAW / CAL_MIN / CAL_MAX, and one GET_IO entry `{0x02 ABS, count 1, a = 8}`.
+(INT steps 1..32 of 0..255), procedure 0x02 AXIS_CALIBRATION with two phases (1: slide end to end, NEXT; 2: let
+go, NEXT after a second ends it; result u16 lo | u16 hi | u8 floor), metrics RAW / CAL_MIN / CAL_MAX / FUZZ, and
+one GET_IO entry `{0x02 ABS, count 1, a = 8}`. The floor is the rest's jitter in 0..255 steps plus one (FUZZ
+reads it): the slider gates with the larger of it and DEADBAND, which the calibration leaves alone. (Rest phase
++ floor added 2026-11-13; a 4-byte result from before loads with no floor.)
 What a slider does is config: TBL_SLIDER (config table 32, version 1, added 2026-11-13; slider part design §4b),
 `u16 count` then 10-byte entries `{u8 slider (rank among SLIDER parts), u8 layer (0xFF any), u8 kind (1 LEVEL,
 2 STEPS), u8 arg (LEVEL target 1 rgb_brightness / 2 rgb_hue; STEPS count 1..100), u8 min, u8 max (LEVEL range,

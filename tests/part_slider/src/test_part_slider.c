@@ -2,8 +2,9 @@
  * The analog slider as a SLIDER part (drivers/input/remappr_slider.c +
  * remappr_slider_adapter.c): one remappr,slider node on the emulated ADC is
  * one input device reporting 0..255 and one part with its read period, invert
- * and deadband, a one-phase calibration of the travel's ends (BEGIN, NEXT,
- * UNDO, RESET) and its readings. Asleep it stops reading. The slider service
+ * and deadband, a two-phase calibration (the travel's ends, then the rest's
+ * jitter as a noise floor under the deadband; BEGIN, NEXT, UNDO, RESET) and
+ * its readings. Asleep it stops reading. The slider service
  * hands every move to the image's binding hook by rank, and refuses a
  * TBL_SLIDER naming a slider the image does not have.
  *
@@ -23,6 +24,7 @@
 #include <remappr/part_registry.h>
 #include <remappr/slider.h>
 #include <remappr/slider_input.h>
+#include <remappr/ui_input.h>
 
 #include "blob_builder.h"
 
@@ -99,7 +101,7 @@ ZTEST(part_slider, test_1_one_slider_part)
 	zassert_equal(d->setting_count, 3);
 	zassert_equal(d->procedure_count, 1);
 	zassert_equal(d->procedures[0].id, PROC);
-	zassert_equal(d->procedures[0].phases, 1);
+	zassert_equal(d->procedures[0].phases, 2);
 	zassert_equal(remappr_part_class_rank(fader, REMAPPR_SENSOR_CLASS_SLIDER), 0);
 }
 
@@ -158,6 +160,13 @@ ZTEST(part_slider, test_5_calibration_takes_the_travel)
 	wiper(825);  /* raw 1023 */
 	wiper(2475); /* raw 3071 */
 	zassert_ok(run(REMAPPR_PART_STEP_NEXT, &st));
+	zassert_equal(st.state, REMAPPR_PART_STATE_RUNNING);
+	zassert_equal(st.phase, 2, "let go: the rest");
+
+	/* The rest takes a second; the travel waits for it. */
+	zassert_equal(run(REMAPPR_PART_STEP_NEXT, &st), -EAGAIN);
+	k_msleep(1000);
+	zassert_ok(run(REMAPPR_PART_STEP_NEXT, &st));
 	zassert_equal(st.state, REMAPPR_PART_STATE_DONE);
 	zassert_true(remappr_part_at(0)->api->has_result(fader, 0, PROC));
 
@@ -176,17 +185,91 @@ ZTEST(part_slider, test_5_calibration_takes_the_travel)
 	wiper(3300);
 	zassert_equal(last_pos, 255, "past the calibrated top clamps");
 
-	/* The result is the two ends, little-endian. */
-	zassert_equal(remappr_part_at(0)->api->result_export(fader, 0, PROC, buf, sizeof(buf)), 4);
+	/* The result is the two ends, little-endian, and the floor (a still
+	 * emulated wiper: no jitter, one step). */
+	zassert_equal(remappr_part_at(0)->api->result_export(fader, 0, PROC, buf, sizeof(buf)), 5);
 	zassert_equal(buf[0] | (buf[1] << 8), 1023);
 	zassert_equal(buf[2] | (buf[3] << 8), 3071);
+	zassert_equal(buf[4], 1);
 
-	int32_t m[3];
+	int32_t m[4];
 
 	zassert_ok(remappr_part_at(0)->api->metrics(fader, 0, m));
 	zassert_equal(m[0], 4095, "raw");
 	zassert_equal(m[1], 1023, "cal min");
 	zassert_equal(m[2], 3071, "cal max");
+	zassert_equal(m[3], 1, "noise floor");
+}
+
+/* The rest's jitter, in 0..255 steps of the new travel, plus one is the
+ * noise floor: the slider gates with it when the deadband is smaller. A rest
+ * that moved is measured again; RESET and UNDO carry the floor along. */
+ZTEST(part_slider, test_5b_rest_sets_the_noise_floor)
+{
+	struct remappr_part_status st;
+	int32_t applied = 0;
+
+	zassert_equal(remappr_slider_floor(fader), 0, "full scale: no floor");
+	zassert_ok(remappr_part_set(0, REMAPPR_SENSOR_DEADBAND, 1, &applied));
+
+	zassert_ok(run(REMAPPR_PART_STEP_BEGIN, &st));
+	wiper(825);  /* raw 1023 */
+	wiper(2475); /* raw 3071 */
+	zassert_ok(run(REMAPPR_PART_STEP_NEXT, &st));
+
+	/* Moved during the rest: refused, the rest starts again. */
+	wiper(1000);
+	wiper(2000);
+	k_msleep(1000);
+	zassert_equal(run(REMAPPR_PART_STEP_NEXT, &st), -EAGAIN);
+	zassert_equal(st.phase, 2);
+
+	/* A still rest that wanders a little. */
+	wiper(1650);
+	const uint16_t a = remappr_slider_raw(fader);
+
+	zassert_ok(remappr_slider_rest_begin(fader)); /* from here only */
+	wiper(1666);
+	const uint16_t b = remappr_slider_raw(fader);
+
+	wiper(1650);
+	k_msleep(1000);
+	zassert_ok(run(REMAPPR_PART_STEP_NEXT, &st));
+	zassert_equal(st.state, REMAPPR_PART_STATE_DONE);
+
+	const uint8_t floor = remappr_ui_slider_noise(b - a, 1023, 3071) + 1U;
+
+	zassert_true(floor >= 2, "the fixture wanders at least a step");
+	zassert_equal(remappr_slider_floor(fader), floor);
+	zassert_equal(setting(REMAPPR_SENSOR_DEADBAND), 1, "the setting is left alone");
+
+	/* The floor gates: wandering by the rest's jitter reports nothing (the
+	 * new travel publishes once first). */
+	wiper(1650);
+	const int32_t at = last_pos;
+
+	wiper(1666);
+	zassert_equal(last_pos, at, "jitter stays inside the floor");
+
+	/* RESET drops the floor; UNDO brings it back. */
+	zassert_ok(run(REMAPPR_PART_STEP_RESET, &st));
+	zassert_equal(remappr_slider_floor(fader), 0);
+	zassert_ok(run(REMAPPR_PART_STEP_UNDO, &st));
+	zassert_equal(remappr_slider_floor(fader), floor);
+
+	/* A result from before the rest phase loads with no floor; a floor past
+	 * the widest deadband is refused. */
+	const struct remappr_part_api *api = remappr_part_at(0)->api;
+
+	zassert_ok(api->result_import(fader, 0, PROC, (const uint8_t[4]){0x00, 0x02, 0x00, 0x0E}, 4));
+	zassert_equal(remappr_slider_floor(fader), 0);
+	zassert_ok(api->result_import(fader, 0, PROC,
+				      (const uint8_t[5]){0x00, 0x02, 0x00, 0x0E, 3}, 5));
+	zassert_equal(remappr_slider_floor(fader), 3);
+	zassert_equal(api->result_import(fader, 0, PROC,
+					 (const uint8_t[5]){0x00, 0x02, 0x00, 0x0E, 33}, 5),
+		      -EINVAL);
+	zassert_ok(remappr_part_set(0, REMAPPR_SENSOR_DEADBAND, 4, &applied));
 }
 
 ZTEST(part_slider, test_6_undo_reset_import)

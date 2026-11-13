@@ -390,6 +390,32 @@ ZTEST(ui_input, test_slider_gate_ends_always_publish)
 	zassert_false(remappr_ui_slider_gate(&sl, 254, 4, &out));
 }
 
+/* A rest's spread without ending the capture, and in 0..255 steps. */
+ZTEST(ui_input, test_slider_rest_spread_and_noise)
+{
+	struct remappr_ui_slider_capture c;
+	uint16_t spread = 0xFFFF;
+
+	remappr_ui_slider_capture_begin(&c);
+	zassert_false(remappr_ui_slider_capture_spread(&c, &spread)); /* nothing seen */
+	remappr_ui_slider_capture_feed(&c, 2000);
+	zassert_true(remappr_ui_slider_capture_spread(&c, &spread));
+	zassert_equal(spread, 0);
+	remappr_ui_slider_capture_feed(&c, 2012);
+	remappr_ui_slider_capture_feed(&c, 2004);
+	zassert_true(remappr_ui_slider_capture_spread(&c, &spread));
+	zassert_equal(spread, 12);
+	remappr_ui_slider_capture_cancel(&c);
+	zassert_false(remappr_ui_slider_capture_spread(&c, &spread));
+
+	zassert_equal(remappr_ui_slider_noise(0, 0, 4095), 0);
+	zassert_equal(remappr_ui_slider_noise(12, 0, 4095), 1);  /* 0.75 rounds up */
+	zassert_equal(remappr_ui_slider_noise(17, 0, 4095), 2);  /* 1.06 */
+	zassert_equal(remappr_ui_slider_noise(32, 1023, 3071), 4); /* 3.98, a narrower travel */
+	zassert_equal(remappr_ui_slider_noise(5000, 0, 4095), 255);
+	zassert_equal(remappr_ui_slider_noise(1, 100, 100), 255, "empty travel");
+}
+
 ZTEST(ui_input, test_slider_capture_sweep)
 {
 	struct remappr_ui_slider_capture c;

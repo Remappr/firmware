@@ -41,6 +41,11 @@ uint16_t remappr_slider_period(const struct device *dev);
 int remappr_slider_set_deadband(const struct device *dev, uint8_t deadband);
 uint8_t remappr_slider_deadband(const struct device *dev);
 
+/** The calibration's noise floor (0..255 steps, 0 = none): the slider gates
+ *  with the larger of it and the deadband setting, which it leaves alone. */
+int remappr_slider_set_floor(const struct device *dev, uint8_t floor);
+uint8_t remappr_slider_floor(const struct device *dev);
+
 /** Top of the travel reads 0 instead of 255. */
 int remappr_slider_set_invert(const struct device *dev, bool invert);
 bool remappr_slider_inverted(const struct device *dev);
@@ -62,6 +67,12 @@ int remappr_slider_sweep_begin(const struct device *dev);
 int remappr_slider_sweep_finish(const struct device *dev, uint16_t *lo, uint16_t *hi);
 void remappr_slider_sweep_cancel(const struct device *dev);
 bool remappr_slider_sweeping(const struct device *dev);
+
+/** Rest capture: begin it, read how far the raw count has wandered since
+ *  (-EAGAIN before the first read; it keeps running), or drop it. */
+int remappr_slider_rest_begin(const struct device *dev);
+int remappr_slider_rest_spread(const struct device *dev, uint16_t *spread);
+void remappr_slider_rest_cancel(const struct device *dev);
 
 /** Stop reading (asleep) / read again; a resumed slider reports its position
  *  once even when it did not move. */

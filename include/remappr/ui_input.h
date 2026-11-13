@@ -327,6 +327,16 @@ void remappr_ui_slider_capture_cancel(struct remappr_ui_slider_capture *c);
 bool remappr_ui_slider_capture_finish(struct remappr_ui_slider_capture *c, uint16_t min_span,
 				      uint16_t *lo, uint16_t *hi);
 
+/** How far the readings a running capture has seen lie apart (raw counts),
+ *  without ending it: a rest's jitter. @return false before its first sample
+ *  or when it is not running. */
+bool remappr_ui_slider_capture_spread(const struct remappr_ui_slider_capture *c,
+				      uint16_t *spread);
+
+/** A raw-count @p spread on travel @p lo .. @p hi in 0..255 steps, rounded up
+ *  (255 when the travel is empty). */
+uint8_t remappr_ui_slider_noise(uint16_t spread, uint16_t lo, uint16_t hi);
+
 /* ==========================================================================
  * 3. POINTER — REL/BTN decode helpers (stateless; feed lib/mouse accumulator)
  * ========================================================================== */

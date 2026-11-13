@@ -254,6 +254,28 @@ bool remappr_ui_slider_capture_finish(struct remappr_ui_slider_capture *c, uint1
 	return true;
 }
 
+bool remappr_ui_slider_capture_spread(const struct remappr_ui_slider_capture *c,
+				      uint16_t *spread)
+{
+	if (c == NULL || !c->active || !c->seen || c->hi < c->lo) {
+		return false;
+	}
+	*spread = (uint16_t)(c->hi - c->lo);
+	return true;
+}
+
+uint8_t remappr_ui_slider_noise(uint16_t spread, uint16_t lo, uint16_t hi)
+{
+	if (lo >= hi) {
+		return 255U;
+	}
+
+	const uint32_t span = (uint32_t)(hi - lo);
+	const uint32_t steps = ((uint32_t)spread * 255U + span - 1U) / span;
+
+	return (uint8_t)((steps > 255U) ? 255U : steps);
+}
+
 /* ==========================================================================
  * 3. POINTER
  * ========================================================================== */
