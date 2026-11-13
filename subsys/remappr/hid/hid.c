@@ -220,6 +220,13 @@ static void kbd_iface_ready(const struct device *dev, const bool ready)
 	ARG_UNUSED(dev);
 	LOG_INF("HID interface %s", ready ? "ready" : "not ready");
 	atomic_set(&iface_ready, ready ? 1 : 0);
+	if (ready) {
+		/* HID 1.11 §7.2.6: a device comes up in REPORT protocol after reset /
+		 * configuration. Without this a host that left us in BOOT (a BIOS)
+		 * kept us there across re-enumeration, so NKRO ran as 6KRO until a
+		 * power cycle. */
+		atomic_set(&protocol, HID_PROTOCOL_REPORT);
+	}
 #if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
 	if (ready) {
 		hid_credit_reset(&kbd_tx);
