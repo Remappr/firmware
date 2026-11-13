@@ -1,0 +1,41 @@
+# Remappr watchdog + reset-on-fatal (audit 2026-11 #17b).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_WATCHDOG
+	bool "Watchdog over the main loops, and reset on a fatal error"
+	depends on REMAPPR
+	depends on $(dt_alias_enabled,watchdog0)
+	select WATCHDOG
+	select TASK_WDT
+	select REBOOT
+	help
+	  Each main loop registers a task-watchdog channel and feeds it every
+	  pass; a loop that stops for REMAPPR_WATCHDOG_TIMEOUT_MS resets the
+	  device. A fatal error (fault, assert, stack overflow) reboots instead
+	  of halting, so a crash-looping device reaches the safe-mode boot
+	  counter rather than staying dead until it is replugged.
+
+	  Off by default: a watchdog resets a core halted by a debugger, which
+	  breaks SWD bench work. The release profile turns it on.
+
+if REMAPPR_WATCHDOG
+
+config REMAPPR_WATCHDOG_TIMEOUT_MS
+	int "Loop stall that resets the device (ms)"
+	default 2000
+	range 100 60000
+
+config REMAPPR_WATCHDOG_RESET_ON_FATAL
+	bool "Reboot on a fatal error"
+	default y
+	depends on !RESET_ON_FATAL_ERROR
+	help
+	  Overrides k_sys_fatal_error_handler() to reboot. Not available when
+	  the nRF Connect SDK's own RESET_ON_FATAL_ERROR handler is in use (it
+	  does the same).
+
+module = REMAPPR_WATCHDOG
+module-str = Remappr watchdog
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_WATCHDOG
