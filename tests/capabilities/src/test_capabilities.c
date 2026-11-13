@@ -132,6 +132,34 @@ ZTEST(capabilities, test_validate_mouse_requires_pointer_cap)
 		      REMAPPR_CONFIG_OK);
 }
 
+ZTEST(capabilities, test_validate_slider_table_requires_sliders_cap)
+{
+	static const uint8_t level[6] = {0, REMAPPR_SLIDER_ANY_LAYER, REMAPPR_SLIDER_KIND_LEVEL,
+					 REMAPPR_SLIDER_TARGET_RGB_BRIGHTNESS, 0, 255};
+	struct bb b;
+	struct remappr_capabilities none = {0};
+	struct remappr_capabilities with_sliders = {.bits = REMAPPR_CAP_SLIDERS};
+
+	build_min(&b);
+	bb_sliders_begin(&b, 1);
+	bb_slider(&b, level, REMAPPR_SLIDER_BH_NONE, REMAPPR_SLIDER_BH_NONE);
+	bb_sliders_end(&b);
+	bb_finalize(&b, 2, 1, 9);
+
+	/* A slider binding needs a slider: board without one -> rejected. */
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &none, NULL),
+		      REMAPPR_CONFIG_ERR_CAPABILITY);
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &with_sliders, NULL),
+		      REMAPPR_CONFIG_OK);
+
+	/* An empty slider table demands nothing. */
+	build_min(&b);
+	bb_sliders_begin(&b, 0);
+	bb_sliders_end(&b);
+	bb_finalize(&b, 2, 1, 9);
+	zassert_equal(remappr_caps_validate_blob(b.buf, b.len, &none, NULL), REMAPPR_CONFIG_OK);
+}
+
 ZTEST(capabilities, test_validate_mouse_header_only_needs_nothing)
 {
 	struct bb b;

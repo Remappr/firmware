@@ -13,10 +13,10 @@
 #include "keymap_decode_internal.h"
 
 /* Resolve one wire behavior index against the decoded BEHAVIOR pool. The wire
- * sentinel REMAPPR_ENCODER_BH_NONE (0xFFFF) leaves the output a zero-initialized
+ * sentinel REMAPPR_ENCODER_BH_NONE (0xFFFF, = REMAPPR_SLIDER_BH_NONE) leaves the output a zero-initialized
  * REMAPPR_BH_NONE no-op (that direction/press is unbound); any other index is
  * bounds-checked and its resolved behavior copied in (like combos/leaders). */
-static int enc_resolve(const struct remappr_config_pools *pools,
+int kmd_resolve_output(const struct remappr_config_pools *pools,
 		       uint16_t num_behaviors, uint16_t idx,
 		       struct remappr_behavior *out)
 {
@@ -72,17 +72,17 @@ int kmd_decode_encoders(const uint8_t *buf, size_t len,
 		enc->encoder_index = data[off];
 		enc->layer         = data[off + 1];
 
-		rc = enc_resolve(pools, num_behaviors, rd_u16(&data[off + 2]),
+		rc = kmd_resolve_output(pools, num_behaviors, rd_u16(&data[off + 2]),
 				 &enc->cw);
 		if (rc != REMAPPR_CONFIG_OK) {
 			return rc;
 		}
-		rc = enc_resolve(pools, num_behaviors, rd_u16(&data[off + 4]),
+		rc = kmd_resolve_output(pools, num_behaviors, rd_u16(&data[off + 4]),
 				 &enc->ccw);
 		if (rc != REMAPPR_CONFIG_OK) {
 			return rc;
 		}
-		rc = enc_resolve(pools, num_behaviors, rd_u16(&data[off + 6]),
+		rc = kmd_resolve_output(pools, num_behaviors, rd_u16(&data[off + 6]),
 				 &enc->press);
 		if (rc != REMAPPR_CONFIG_OK) {
 			return rc;

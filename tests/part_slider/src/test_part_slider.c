@@ -3,7 +3,9 @@
  * remappr_slider_adapter.c): one remappr,slider node on the emulated ADC is
  * one input device reporting 0..255 and one part with its read period, invert
  * and deadband, a one-phase calibration of the travel's ends (BEGIN, NEXT,
- * UNDO, RESET) and its readings. Asleep it stops reading.
+ * UNDO, RESET) and its readings. Asleep it stops reading. The slider service
+ * hands every move to the image's binding hook by rank, and refuses a
+ * TBL_SLIDER naming a slider the image does not have.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,8 +19,12 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
+#include <remappr/config_consumer.h>
 #include <remappr/part_registry.h>
+#include <remappr/slider.h>
 #include <remappr/slider_input.h>
+
+#include "blob_builder.h"
 
 #define PROC   REMAPPR_SENSOR_PROC_AXIS_CALIBRATION
 #define PERIOD 10 /* the overlay's poll-ms */
@@ -234,4 +240,71 @@ ZTEST(part_slider, test_7_asleep_it_stops_reading)
 	zassert_ok(remappr_part_power(REMAPPR_POWER_ACTIVE));
 	k_msleep(PERIOD * 4);
 	zassert_equal(last_pos, 255);
+}
+
+/* ---- the slider service: TBL_SLIDER through the image's hook (§4b) ------------ */
+
+static struct remappr_slider_move seen[8];
+static size_t seen_n;
+static enum remappr_slider_result bind_says;
+
+static enum remappr_slider_result bind(const struct remappr_slider_move *mv,
+				       struct remappr_slider_level *level)
+{
+	ARG_UNUSED(level);
+	if (seen_n < ARRAY_SIZE(seen)) {
+		seen[seen_n++] = *mv;
+	}
+	return bind_says;
+}
+
+ZTEST(part_slider, test_8_service_hands_moves_to_the_hook)
+{
+	wiper(0);
+	remappr_slider_poll(NULL); /* settle: the service's last position = 0 */
+	seen_n = 0;
+	bind_says = REMAPPR_SLIDER_DONE;
+
+	remappr_slider_poll(bind);
+	zassert_equal(seen_n, 0, "nothing moved");
+
+	wiper(3300);
+	remappr_slider_poll(bind);
+	zassert_equal(seen_n, 1);
+	zassert_equal(seen[0].slider, 0, "rank among SLIDER parts");
+	zassert_equal(seen[0].from, 0);
+	zassert_equal(seen[0].to, 255);
+
+	wiper(1650);
+	remappr_slider_poll(bind);
+	zassert_equal(seen_n, 2);
+	zassert_equal(seen[1].from, 255, "from = the last position handed");
+	zassert_equal(seen[1].to, 127);
+}
+
+ZTEST(part_slider, test_9_config_names_existing_sliders_only)
+{
+	static const uint16_t binds[1] = {0};
+	static const uint8_t ok[6] = {0, REMAPPR_SLIDER_ANY_LAYER, REMAPPR_SLIDER_KIND_LEVEL,
+				      REMAPPR_SLIDER_TARGET_RGB_BRIGHTNESS, 0, 255};
+	static const uint8_t second[6] = {1, REMAPPR_SLIDER_ANY_LAYER, REMAPPR_SLIDER_KIND_LEVEL,
+					  REMAPPR_SLIDER_TARGET_RGB_BRIGHTNESS, 0, 255};
+	static struct bb b;
+
+	for (int i = 0; i < 2; i++) {
+		bb_init(&b);
+		bb_layer(&b, 1, 1, 200, 0);
+		bb_behaviors_begin(&b, 1);
+		bb_behavior(&b, REMAPPR_BH_KEY, 0, 0, 0x04, 0, 0, 0, 0);
+		bb_behaviors_end(&b);
+		bb_bindings(&b, binds, 1);
+		bb_sliders_begin(&b, 1);
+		bb_slider(&b, (i == 0) ? ok : second, REMAPPR_SLIDER_BH_NONE,
+			  REMAPPR_SLIDER_BH_NONE);
+		bb_sliders_end(&b);
+		bb_finalize(&b, 2, 1, 1);
+		zassert_equal(remappr_config_consumers_check(b.buf, b.len),
+			      (i == 0) ? REMAPPR_CONFIG_OK : REMAPPR_CONFIG_ERR_REFERENCE,
+			      "slider %d of 1", i);
+	}
 }

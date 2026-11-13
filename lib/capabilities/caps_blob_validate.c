@@ -38,6 +38,13 @@ static uint32_t table_required_caps(uint16_t table_id, const uint8_t *data, uint
 			return REMAPPR_CAP_ENCODERS;
 		}
 		return 0U;
+	case REMAPPR_TBL_SLIDER:
+		/* A non-empty slider table binds physical sliders (slider part
+		 * design §4b). Record count is at data[0..1]. */
+		if (data_len >= 2U && (data[0] != 0U || data[1] != 0U)) {
+			return REMAPPR_CAP_SLIDERS;
+		}
+		return 0U;
 	case REMAPPR_TBL_MOUSE:
 		/* A mouse table that sets a sensor resolution or an accel curve
 		 * binds a physical pointing device (§15, §4b), so a board without

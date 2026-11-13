@@ -513,6 +513,40 @@ enum remappr_encoder_dir {
 void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
 			    enum remappr_encoder_dir dir);
 
+/** One slider move (slider part design §4b): which slider (its rank among the
+ *  SLIDER parts) went from the position it was last handed at to a new one,
+ *  both 0..255. The first report of a slider passes from == to. */
+struct remappr_slider_move {
+	uint8_t slider;
+	uint8_t from;
+	uint8_t to;
+};
+
+/** A LEVEL slider's output: set `target` (enum remappr_slider_target) to `value`. */
+struct remappr_slider_level {
+	uint8_t target;
+	uint8_t value;
+};
+
+enum remappr_slider_result {
+	REMAPPR_SLIDER_UNBOUND = 0, /* no TBL_SLIDER entry names this slider */
+	REMAPPR_SLIDER_DONE = 1,    /* handled: steps fired, or nothing on this layer */
+	REMAPPR_SLIDER_LEVEL = 2,   /* *level is the value to set (caller's thread) */
+};
+
+/**
+ * Apply a slider move through the TBL_SLIDER binding for the current active
+ * layer (an exact-layer entry wins over an any-layer one, as for encoders).
+ * STEPS fires up / down as one complete tap per step boundary crossed between
+ * `from` and `to`; LEVEL hands back the value for the caller to set, since the
+ * device's own values (RGB) are not the engine's. UNBOUND when no entry names
+ * the slider at all, so the caller may apply a fallback meaning. Call from the
+ * engine thread like remappr_engine_key.
+ */
+enum remappr_slider_result remappr_engine_slider(struct remappr_engine *e,
+						 const struct remappr_slider_move *mv,
+						 struct remappr_slider_level *level);
+
 /**
  * Atomically activate a new keymap (§19 config activation). Performs the
  * config-flush first — force-resolve any pending tap-hold/combo decision and

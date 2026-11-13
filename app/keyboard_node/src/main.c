@@ -136,6 +136,16 @@ uint32_t kb_caps_bits(void)
 #include <remappr/ui_input_svc.h>
 #endif
 
+/* The slider service's binding hook (slider part design §4b): a slider move
+ * resolved by the config's TBL_SLIDER for the layer active NOW, so the engine
+ * first settles every key queued ahead of it (as for an encoder detent). */
+static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_move *mv,
+						 struct remappr_slider_level *level)
+{
+	remappr_engine_pump(&engine, now_us());
+	return remappr_engine_slider(&engine, mv, level);
+}
+
 /* Route one queued raw event into the engine and its additive sinks: a key
  * position, a §4a encoder detent, or a follower's forwarded §F pointer edge. */
 static void kb_handle_event(const struct kb_event *kb_evt)
@@ -331,10 +341,10 @@ static void kb_run_loop(void)
 		}
 #endif
 
-		/* Read the sliders the board declares (`remappr,slider`) on THIS
-		 * (engine) thread, so a brightness change stays serialized with
-		 * engine lighting. No-op without sliders. */
-		remappr_slider_poll();
+		/* Apply the sliders the board declares (`remappr,slider`) on THIS
+		 * (engine) thread: TBL_SLIDER through the engine, a brightness
+		 * change serialized with engine lighting. No-op without sliders. */
+		remappr_slider_poll(kb_slider_bind);
 
 #if defined(REMAPPR_HAVE_CONTROL)
 		/* Service any app control request between events (same thread as
