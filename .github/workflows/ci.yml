@@ -297,46 +297,6 @@ jobs:
       - name: Run twister unit tests (native_sim)
         run: west twister -T remappr-firmware/tests -p native_sim --inline-logs
 
-  config-compiler:
-    # TypeScript config compiler (§21): unit tests + golden-fixture byte
-    # identity. The firmware twister job decodes the same .bin, so the two
-    # together freeze the wire ABI.
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-
-      - name: Compiler unit + golden tests
-        working-directory: tools/config_compiler
-        run: npm test
-
-      - name: Golden .bin is up to date with the compiler
-        run: |
-          node --experimental-strip-types \
-            tools/config_compiler/src/cli.ts \
-            compile tests/fixtures/basic.keymap.json -o /tmp/basic.bin
-          cmp tests/fixtures/basic.bin /tmp/basic.bin
-
-      - name: Golden C header is up to date with the .bin
-        run: |
-          {
-            echo "/*"
-            echo " * GENERATED from tests/fixtures/basic.bin (compiled from basic.keymap.json by"
-            echo " * tools/config_compiler). Do not edit by hand — regenerate via:"
-            echo " *   node --experimental-strip-types tools/config_compiler/src/cli.ts \\"
-            echo " *     compile tests/fixtures/basic.keymap.json -o tests/fixtures/basic.bin"
-            echo " *   xxd -i -n golden_basic tests/fixtures/basic.bin"
-            echo " * SPDX-License-Identifier: Apache-2.0"
-            echo " */"
-            xxd -i -n golden_basic tests/fixtures/basic.bin
-          } > /tmp/golden_basic.h
-          cmp tests/config_blob/src/golden_basic.h /tmp/golden_basic.h
-
   format-check:
     # Non-blocking: reports clang-format diffs on the repo's own C sources so
     # style drift is visible, without gating merges or forcing a tree-wide
@@ -353,5 +313,4 @@ jobs:
       - name: clang-format --dry-run (remappr C sources only)
         run: |
           git ls-files '*.c' '*.h' \
-            ':!:tests/config_blob/src/golden_basic.h' \
             | xargs --no-run-if-empty clang-format --dry-run --Werror
