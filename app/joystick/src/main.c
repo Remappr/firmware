@@ -94,26 +94,28 @@ void joystick_state(struct remappr_control_joy_state *out)
 
 /* ---- analog inputs ---------------------------------------------------------- */
 
-static void axis_put(uint8_t input)
+static void axis_put(uint8_t input, int16_t v)
 {
 	const uint8_t out = joystick_out_axis(input);
 
-	value[input] = remappr_axes_value(input);
+	value[input] = v;
 	if (out != REMAPPR_JOY_AXIS_OFF) {
-		remappr_joy_set_axis(&st, out, value[input]);
+		remappr_joy_set_axis(&st, out, v);
 	}
 	dirty = true;
 }
 
-/* Input @p input onto its report axis; a radial stick's partner moves too. */
+/* Input @p input onto its report axis; a radial stick's partner moves too,
+ * both from one shaping pass. */
 static void axis_update(uint8_t input)
 {
-	if (remappr_axes_radial(input)) {
-		axis_put((uint8_t)(input & ~1U));
-		axis_put((uint8_t)(input | 1U));
-		return;
+	int16_t v[2];
+	uint8_t first;
+	const uint8_t n = remappr_axes_values(input, v, &first);
+
+	for (uint8_t k = 0; k < n; k++) {
+		axis_put(first + k, v[k]);
 	}
-	axis_put(input);
 }
 
 /* Every input again: a mapping may have moved, so the axes start centred. */
