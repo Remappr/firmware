@@ -205,8 +205,9 @@ static const struct remappr_control_auth_hooks kb_auth_hooks = {
  * cap, a bad reference), so the pools the engine is running are now a mix of the
  * old and the rejected config, and the commit already replaced the blob the
  * autocorrect dictionary points into. Move the engine onto the built-in
- * (devicetree) keymap — what the next boot runs anyway, since the same blob will
- * not decode there either — and drop every table bound from the old blob.
+ * (devicetree) keymap and drop every table bound from the old blob. The control
+ * core then reverts the store to the previous config and activates it again
+ * (h_commit), so this is only the state between the two.
  * (Decoding into a second pool set first would avoid the swap, at the cost of
  * doubling the ~17 KB of decode pools.) */
 static void control_activate_fallback(struct remappr_engine *e)
@@ -248,6 +249,9 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 {
 	struct remappr_engine *e = user;
 
+	/* Flush in-flight tap-holds and macros while the pools still hold the
+	 * behaviors and steps they point into; the decode below rewrites them. */
+	remappr_engine_quiesce(e);
 	if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) !=
 	    REMAPPR_CONFIG_OK) {
 		control_activate_fallback(e);
@@ -782,6 +786,11 @@ void control_setup(void)
 }
 
 #if defined(CONFIG_REMAPPR_BLE)
+static int kb_profile_cmd(bool select, uint8_t idx)
+{
+	return select ? remappr_ble_select_profile(idx) : remappr_ble_clear_profile(idx);
+}
+
 void control_wire_profiles(void)
 {
 	struct remappr_profile_mgr *mgr = remappr_ble_profiles();
@@ -794,6 +803,9 @@ void control_wire_profiles(void)
 	 * the same one the local profile-switch bindings already drive, so a host
 	 * switch over the control plane and one from a key take the identical path. */
 	remappr_control_set_profiles(&control, mgr, remappr_ble_apply_action, NULL);
+	/* The manager races the BT RX callbacks; the glue's own select/clear take
+	 * its lock, so the control verbs go through them. */
+	remappr_control_set_profile_cmd(&control, kb_profile_cmd);
 }
 #endif
 

@@ -69,6 +69,12 @@ void remappr_control_set_profiles(struct remappr_control *c,
 	c->profile_action_user = action_user;
 }
 
+void remappr_control_set_profile_cmd(struct remappr_control *c,
+				     remappr_control_profile_cmd_fn cmd)
+{
+	c->profile_cmd = cmd;
+}
+
 void remappr_control_set_rgb_handler(struct remappr_control *c,
 				     remappr_control_rgb_fn fn, void *user)
 {
@@ -361,6 +367,12 @@ static uint8_t h_profile_op(struct remappr_control *c, uint8_t cmd,
 	 * silent no-op (remappr_profile_* would return ACT_NONE). */
 	if (remappr_profile_slot(c->profiles, idx) == NULL) {
 		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	if (c->profile_cmd != NULL) {
+		return c->profile_cmd(cmd == REMAPPR_CMD_SELECT_PROFILE, idx) == 0
+			       ? REMAPPR_CTRL_OK
+			       : REMAPPR_CTRL_ERR_STATE;
 	}
 
 	uint32_t action = cmd == REMAPPR_CMD_SELECT_PROFILE

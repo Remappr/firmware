@@ -208,6 +208,13 @@ static int bond_load_cb(const char *key, size_t len,
 
 /* ---- remembered channels --------------------------------------------------------- */
 
+/* Channel memory as last saved / waiting to be saved (see chmem_store()). */
+static struct k_spinlock chmem_lock;
+static uint8_t chmem_pending[REMAPPR_LINK_CHANMEM_LEN];
+static int chmem_pending_len;
+static uint8_t chmem_saved[REMAPPR_LINK_CHANMEM_LEN];
+static int chmem_saved_len;
+
 static int chmem_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 			 void *cb_arg, void *param)
 {
@@ -221,24 +228,83 @@ static int chmem_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 	if (remappr_link_chanmem_decode(blob, len, mem) != REMAPPR_RP_OK) {
 		LOG_WRN("Stored channels unreadable — hunting from the seed");
 		memset(mem, 0, sizeof(*mem));
+		return 0;
 	}
+	memcpy(chmem_saved, blob, len); /* what flash holds: no rewrite of it */
+	chmem_saved_len = (int)len;
 	return 0;
 }
+
+/* The hop map comes from beacons, which are not authenticated, so a map that
+ * keeps changing must not turn into a flash write each time, and a flash write
+ * must not stall the link thread (it times the radio). The link thread only
+ * encodes the memory; a work item saves the newest one once the map has been
+ * stable for a while, and only when it differs from what flash holds. */
+
+static void chmem_save_work_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
+	k_spinlock_key_t key = k_spin_lock(&chmem_lock);
+	int n = chmem_pending_len;
+	const bool same = n > 0 && n == chmem_saved_len &&
+			  memcmp(chmem_pending, chmem_saved, (size_t)n) == 0;
+
+	memcpy(blob, chmem_pending, sizeof(blob));
+	k_spin_unlock(&chmem_lock, key);
+	if (n <= 0 || same) {
+		return;
+	}
+
+	int err = settings_save_one(CHMEM_KEY, blob, (size_t)n);
+
+	if (err) {
+		LOG_WRN("Channel memory store failed (%d)", err);
+		return;
+	}
+	key = k_spin_lock(&chmem_lock);
+	memcpy(chmem_saved, blob, (size_t)n);
+	chmem_saved_len = n;
+	k_spin_unlock(&chmem_lock, key);
+}
+
+static K_WORK_DELAYABLE_DEFINE(chmem_save_work, chmem_save_work_fn);
 
 static void chmem_store(void)
 {
 	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
 	int n = remappr_link_chanmem_encode(remappr_link_chanmem(&link), blob, sizeof(blob));
-	int err = (n < 0) ? n : settings_save_one(CHMEM_KEY, blob, (size_t)n);
 
-	if (err) {
-		LOG_WRN("Channel memory store failed (%d)", err);
+	if (n < 0) {
+		LOG_WRN("Channel memory encode failed (%d)", n);
+		return;
 	}
+
+	k_spinlock_key_t key = k_spin_lock(&chmem_lock);
+
+	memcpy(chmem_pending, blob, (size_t)n);
+	chmem_pending_len = n;
+	k_spin_unlock(&chmem_lock, key);
+	(void)k_work_reschedule(&chmem_save_work,
+				K_MSEC(CONFIG_REMAPPR_RADIO_CHMEM_SAVE_DELAY_MS));
 }
 
 /* The bond is gone: what we remembered about its dongle goes too. */
 static void chmem_forget(void)
 {
+	/* _sync: a save already running would write the old memory back after
+	 * the delete below, so a forgotten bond would keep its channels. Rare
+	 * (an unpair), so waiting out one flash write here is fine. */
+	struct k_work_sync sync;
+
+	(void)k_work_cancel_delayable_sync(&chmem_save_work, &sync);
+
+	k_spinlock_key_t key = k_spin_lock(&chmem_lock);
+
+	chmem_pending_len = 0;
+	chmem_saved_len = 0;
+	k_spin_unlock(&chmem_lock, key);
+
 	int err = settings_delete(CHMEM_KEY);
 
 	if (err) {
