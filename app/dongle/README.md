@@ -43,7 +43,7 @@ python3 tools/control_cli/make_dongle_blob.py dongle.rmbc --version 2 \
 python3 tools/control_cli/control_cli.py --pid 0x0002 push dongle.rmbc
 ```
 
-The config lives in two 8 KiB slots (`config_a_partition` / `config_b_partition`
+The config lives in two 4 KiB slots (`config_a_partition` / `config_b_partition`
 in the board's `pm_static_*.yml`) and survives a firmware update.
 
 ## Hardware

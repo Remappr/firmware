@@ -1,0 +1,12 @@
+# Remappr keyboard HID report codec.
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_HID_REPORT
+	bool "Remappr keyboard HID report codec"
+	depends on REMAPPR
+	help
+	  Pure-C keyboard report state (modifiers + usage bitmap) and its boot,
+	  NKRO and limited-NKRO encodings (include/remappr/hid_report.h), unit-
+	  tested on native_sim. Selected by whatever builds a keyboard report:
+	  the behavior engine, the USB and BLE HID outputs, the radio link
+	  service; the dongle app turns it on for its boot-protocol reports.

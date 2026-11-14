@@ -510,9 +510,11 @@ static void handle_event(const struct evt *e)
 	case EVT_MOUSE:
 		(void)remappr_link_input_mouse(&link, &e->u.mouse);
 		return;
+#if defined(CONFIG_REMAPPR_RADIO_DEVICE_JOYSTICK)
 	case EVT_GAMEPAD:
 		(void)remappr_link_input_gamepad(&link, e->u.gamepad);
 		return;
+#endif
 	case EVT_CONSUMER:
 		(void)remappr_link_input_consumer(&link, e->u.consumer);
 		return;
@@ -1007,6 +1009,7 @@ int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)
 	return queue_evt(&e);
 }
 
+#if defined(CONFIG_REMAPPR_RADIO_DEVICE_JOYSTICK)
 int remappr_radio_input_gamepad(const uint8_t *report)
 {
 	if (report == NULL) {
@@ -1018,6 +1021,15 @@ int remappr_radio_input_gamepad(const uint8_t *report)
 	memcpy(e.u.gamepad, report, sizeof(e.u.gamepad));
 	return queue_evt(&e);
 }
+#else
+/* Only a joystick image sends gamepad state (input-layout plan §7); a keyboard
+ * or mouse links none of that path. */
+int remappr_radio_input_gamepad(const uint8_t *report)
+{
+	ARG_UNUSED(report);
+	return -ENOTSUP;
+}
+#endif
 
 int remappr_radio_input_consumer(uint16_t usage)
 {
