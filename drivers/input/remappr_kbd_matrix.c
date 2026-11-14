@@ -69,6 +69,7 @@ struct rkm_config {
 	uint16_t debounce_release_ms;
 	uint16_t poll_period_ms;
 	uint16_t sleep_poll_ms;
+	bool eager_press; /* debounce-press-mode = "eager" */
 };
 
 /* Per-slot scan state, one byte: the settled pressed state in the top bit and
@@ -89,6 +90,12 @@ struct rkm_data {
 	bool asleep;            /* power SLEEP: scan at sleep_poll_ms          */
 	uint8_t press_ticks;
 	uint8_t release_ticks;
+	/* Eager press: a press is reported on the first active read, and only a
+	 * release is debounced (a bounce right after the press is a run of short
+	 * inactive reads, which the release window already ignores). Deferred:
+	 * a press waits press_ms of active reads, filtering a noise spike at the
+	 * cost of that much latency on every key. */
+	bool eager_press;
 };
 
 /* Drive group = the strobed outputs; sense group = the read inputs. */
@@ -186,7 +193,9 @@ static uint8_t rkm_debounce_ticks(uint16_t poll_period_ms, uint32_t ms)
 
 static void rkm_requantize(struct rkm_data *data)
 {
-	data->press_ticks = rkm_debounce_ticks(data->poll_period_ms, data->press_ms);
+	data->press_ticks = data->eager_press
+				    ? 1U
+				    : rkm_debounce_ticks(data->poll_period_ms, data->press_ms);
 	data->release_ticks = rkm_debounce_ticks(data->poll_period_ms, data->release_ms);
 }
 
@@ -245,6 +254,31 @@ int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 	return 0;
 }
 
+int remappr_kbd_matrix_set_press_mode(const struct device *dev,
+				      enum remappr_kbd_press_mode mode)
+{
+	const struct rkm_config *cfg = dev->config;
+	struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	if (mode > REMAPPR_KBD_PRESS_DEFER) {
+		return -EINVAL;
+	}
+
+	const bool eager = (mode == REMAPPR_KBD_PRESS_DEFAULT) ? cfg->eager_press
+							       : (mode == REMAPPR_KBD_PRESS_EAGER);
+
+	if (eager == data->eager_press) {
+		return 0;
+	}
+	data->eager_press = eager;
+	rkm_requantize(data);
+	LOG_INF("press debounce: %s", eager ? "eager" : "deferred");
+	return 0;
+}
+
 int remappr_kbd_matrix_get_timing(const struct device *dev,
 				  struct remappr_kbd_matrix_timing *out)
 {
@@ -258,6 +292,7 @@ int remappr_kbd_matrix_get_timing(const struct device *dev,
 		.press_ms = data->press_ms,
 		.release_ms = data->release_ms,
 		.sleep_poll_ms = data->sleep_poll_ms,
+		.eager_press = data->eager_press,
 	};
 	return 0;
 }
@@ -364,6 +399,7 @@ static int rkm_init(const struct device *dev)
 	data->sleep_poll_ms = cfg->sleep_poll_ms;
 	data->press_ms = cfg->debounce_press_ms;
 	data->release_ms = cfg->debounce_release_ms;
+	data->eager_press = cfg->eager_press;
 	rkm_requantize(data);
 
 	for (uint8_t i = 0; i < rkm_num_drive(cfg); i++) {
@@ -419,6 +455,7 @@ static int rkm_init(const struct device *dev)
 		.debounce_release_ms = DT_INST_PROP(n, debounce_release_ms),  \
 		.poll_period_ms = DT_INST_PROP(n, poll_period_ms),            \
 		.sleep_poll_ms = DT_INST_PROP(n, sleep_poll_period_ms),        \
+		.eager_press = DT_INST_ENUM_IDX(n, debounce_press_mode) == 0, \
 	};                                                                    \
 	DEVICE_DT_INST_DEFINE(n, rkm_init, NULL, &rkm_data_##n,               \
 			      &rkm_config_##n, POST_KERNEL,                   \

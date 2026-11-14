@@ -224,7 +224,7 @@ SENSOR_SETTING_IDS = {
     "rest2-downshift-ms": 0x24, "rest3-period-ms": 0x25, "scan-period-ms": 0x30,
     "debounce-press-ms": 0x31, "debounce-release-ms": 0x32, "axis-invert": 0x40,
     "axis-radial": 0x41, "axis-curve": 0x42, "deadzone-inner": 0x43, "deadzone-outer": 0x44,
-    "sleep-scan-ms": 0x33, "sleep-mode": 0x50, "sleep-dim-pct": 0x51,
+    "sleep-scan-ms": 0x33, "eager-press": 0x34, "sleep-mode": 0x50, "sleep-dim-pct": 0x51,
     "battery-low-pct": 0x60, "battery-report-ms": 0x61, "battery-show": 0x62,
     "brightness": 0x70, "invert": 0x71, "rotation": 0x72,
 }
