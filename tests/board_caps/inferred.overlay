@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+// With the base overlay: a stock gpio-qdec encoder, a status LED and a display
+// part, the nodes a generated shield carries. Each is inferred: a shield
+// declares no remappr,capabilities bit for them.
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+	qdec_0: qdec_0 {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 1 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>,
+			<&gpio0 2 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
+	};
+
+	test_leds {
+		compatible = "gpio-leds";
+
+		test_led: test_led {
+			gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	link_status {
+		compatible = "remappr,status-led";
+		led = <&test_led>;
+		function = "link";
+	};
+
+	test_panel: test_panel {
+		compatible = "zephyr,dummy-dc";
+		width = <128>;
+		height = <64>;
+	};
+
+	test_display {
+		compatible = "remappr,display";
+		display = <&test_panel>;
+	};
+};

@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/devicetree.h>
 #include <remappr/board_caps.h>
 #include <zephyr/ztest.h>
 
@@ -25,7 +26,9 @@ ZTEST(board_caps, test_undeclared_caps_absent)
 
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_BLE));
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_HAPTIC));
+#if !DT_HAS_COMPAT_STATUS_OKAY(remappr_display)
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_DISPLAY));
+#endif
 }
 
 ZTEST(board_caps, test_new_declared_bits)
@@ -45,9 +48,26 @@ ZTEST(board_caps, test_caps_inferred_from_nodes)
 
 	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_POINTER));
 	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_BUTTONS));
+#if !DT_HAS_COMPAT_STATUS_OKAY(gpio_qdec)
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_ENCODERS),
 		      "no quadrature decoder node");
+	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_LEDS), "no status LED node");
+#endif
 }
+
+#if DT_HAS_COMPAT_STATUS_OKAY(gpio_qdec)
+/* inferred.overlay: the nodes a generated shield carries. A stock gpio-qdec is
+ * an encoder (before, only nordic,nrf-qdec was, so a generated encoder board
+ * reported none), a status LED is an LED and a display part is a display. */
+ZTEST(board_caps, test_shield_nodes_inferred)
+{
+	const struct remappr_capabilities *caps = remappr_board_caps();
+
+	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_ENCODERS));
+	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_LEDS));
+	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_DISPLAY));
+}
+#endif
 
 /* This test image turns on no hardware feature, so what it reports is exactly
  * the board's caps. */
