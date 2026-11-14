@@ -20,7 +20,7 @@ import argparse
 import struct
 
 from make_cluster_blob import (HEADER_LEN, TABLE_HDR_LEN, TBL_PERSONALITY,
-                               BlobBuilder, verify)
+                               BlobBuilder, int_in, verify)
 
 TBL_RADIO = 26
 
@@ -76,31 +76,35 @@ def main() -> None:
     ap.add_argument("--personality", type=int,
                     help="add TBL_PERSONALITY with this value (no --base only)")
     ap.add_argument("--auto-pair", choices=("on", "off"))
-    ap.add_argument("--keepalive-ms", type=int, help="20..1000")
-    ap.add_argument("--input-repeats", type=int, help="1..8")
-    ap.add_argument("--beacon-loss-ms", type=int, help="200..10000")
+    # The ranges the firmware accepts (include/remappr/radio_settings.h).
+    ap.add_argument("--keepalive-ms", type=int_in(20, 1000), help="20..1000")
+    ap.add_argument("--input-repeats", type=int_in(1, 8), help="1..8")
+    ap.add_argument("--beacon-loss-ms", type=int_in(200, 10000), help="200..10000")
     a = ap.parse_args()
 
-    b = BlobBuilder()
-    hdr = {"schema_ver": 1, "min_reader": 1}
-    if a.base:
-        with open(a.base, "rb") as f:
-            base = f.read()
-        info = verify(base)
-        hdr = {"schema_ver": info["schema"], "min_reader": info["min_reader"]}
-        for tid, tver, payload in base_tables(base):
-            if tid == TBL_RADIO:
-                continue
-            b.table_begin(tid, tver)
-            b.buf += payload
+    try:
+        b = BlobBuilder()
+        hdr = {"schema_ver": 1, "min_reader": 1}
+        if a.base:
+            with open(a.base, "rb") as f:
+                base = f.read()
+            info = verify(base)
+            hdr = {"schema_ver": info["schema"], "min_reader": info["min_reader"]}
+            for tid, tver, payload in base_tables(base):
+                if tid == TBL_RADIO:
+                    continue
+                b.table_begin(tid, tver)
+                b.buf += payload
+                b.table_end()
+        elif a.personality is not None:
+            b.table_begin(TBL_PERSONALITY, 1)
+            b.u8(a.personality)
             b.table_end()
-    elif a.personality is not None:
-        b.table_begin(TBL_PERSONALITY, 1)
-        b.u8(a.personality)
-        b.table_end()
-    radio_table(b, a)
-    blob = b.finalize(config_ver=a.version, **hdr)
-    verify(blob)
+        radio_table(b, a)
+        blob = b.finalize(config_ver=a.version, **hdr)
+        verify(blob)
+    except ValueError as e:  # a value the table cannot hold
+        raise SystemExit(f"{a.out}: {e}") from e
     with open(a.out, "wb") as f:
         f.write(blob)
     print(f"{a.out}: {len(blob)} B, config_version {a.version}")

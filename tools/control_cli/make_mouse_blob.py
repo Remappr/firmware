@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build a mouse config blob (RMBC): TBL_PERSONALITY (mouse) + TBL_MOUSE.
 
-Sensor settings (TBL_SENSOR) are added with --sensor SENSOR:SETTING:VALUE.
+Part settings (TBL_PART, was TBL_SENSOR) are added with
+--sensor PART:SETTING:VALUE[:CH]; the table is written at version 2 when an
+entry names a channel other than 0, else 1.
 
 Optional radio settings (TBL_RADIO) are added with the --radio-* options, and
 button actions (TBL_ACTION_BINDING) with --button-action. Only the settings you
@@ -26,12 +28,12 @@ from __future__ import annotations
 
 import argparse
 
-from make_cluster_blob import TBL_PERSONALITY, BlobBuilder
+from make_cluster_blob import TBL_PERSONALITY, BlobBuilder, int_in
 from make_radio_blob import radio_table
+from remappr_proto import SENSOR_SETTING_IDS
 
 TBL_MOUSE = 8
 TBL_ACTION_BINDING = 17
-TBL_SENSOR = 29  # sensor settings by registry id (sensor-settings plan §4)
 PERSONALITY_MOUSE = 2
 BUTTONS = 8
 DPI_STAGES_MAX = 5
@@ -60,8 +62,8 @@ def parse_map(text: str | None) -> list | None:
     if not text:
         return None
     out = [BUTTON_OFF if v == "off" else int(v) for v in text.split(",")]
-    if len(out) != 8:
-        raise SystemExit("--button-map needs 8 entries")
+    if len(out) != 8 or any(v != BUTTON_OFF and not 0 <= v < BUTTONS for v in out):
+        raise SystemExit("--button-map needs 8 entries, each 0..7 or off")
     return out
 
 
@@ -97,6 +99,8 @@ def mouse_table(b: BlobBuilder, a: argparse.Namespace) -> None:
     stages = parse_stages(a.dpi_stages)
     v3 = bool(stages)
     v2 = v3 or flags != 0 or a.scroll_div is not None or bmap is not None
+    if stages and not 0 <= a.dpi_stage < len(stages):
+        raise SystemExit(f"--dpi-stage {a.dpi_stage}: want 0..{len(stages) - 1}")
     cpi = stages[a.dpi_stage] if stages else (a.cpi or 0)
 
     b.table_begin(TBL_MOUSE, 3 if v3 else 2 if v2 else 1)
@@ -140,30 +144,20 @@ def action_table(b: BlobBuilder, a: argparse.Namespace) -> None:
 
 
 def parse_sensor(text: str) -> tuple:
-    """SENSOR:SETTING:VALUE, SETTING a registry name (control_cli
-    SENSOR_SETTING_IDS) or an id."""
-    from control_cli import SENSOR_SETTING_IDS
-
-    sensor, setting, value = text.split(":")
+    """PART:SETTING:VALUE[:CH] -> (part, id, ch, value); SETTING a registry
+    name (remappr_proto SENSOR_SETTING_IDS) or an id."""
+    fields = text.split(":")
+    if len(fields) not in (3, 4):
+        raise SystemExit(f"--sensor {text!r}: want PART:SETTING:VALUE[:CH]")
+    part, setting, value = fields[:3]
     sid = SENSOR_SETTING_IDS[setting] if setting in SENSOR_SETTING_IDS else int(setting, 0)
-    return int(sensor), sid, int(value, 0)
+    ch = int(fields[3], 0) if len(fields) == 4 else 0
+    return int(part, 0), sid, ch, int(value, 0)
 
 
 def sensor_table(b: BlobBuilder, a: argparse.Namespace) -> None:
-    """TBL_SENSOR: u8 count | u8 rsvd | count x {u8 sensor, u8 id, u16 rsvd,
-    i32 value}."""
-    entries = [parse_sensor(t) for t in a.sensor or []]
-    if not entries:
-        return
-    b.table_begin(TBL_SENSOR, 1)
-    b.u8(len(entries))
-    b.u8(0)
-    for sensor, sid, value in entries:
-        b.u8(sensor)
-        b.u8(sid)
-        b.u16(0)
-        b.u32(value & 0xFFFFFFFF)
-    b.table_end()
+    """TBL_PART: settings by part index, registry id and channel."""
+    b.part([parse_sensor(t) for t in a.sensor or []])
 
 
 def main() -> None:
@@ -180,7 +174,7 @@ def main() -> None:
     ap.add_argument("--invert-wheel", action="store_true")
     ap.add_argument("--invert-hwheel", action="store_true")
     ap.add_argument("--swap-xy", action="store_true")
-    ap.add_argument("--scroll-div", type=int, help="wheel counts per step, 1..16")
+    ap.add_argument("--scroll-div", type=int_in(0, 16), help="wheel counts per step, 1..16")
     ap.add_argument("--button-map", help="8 entries: index 0..7 or 'off'")
     ap.add_argument("--dpi-stages", help="1..5 DPIs the DPI buttons step through")
     ap.add_argument("--dpi-stage", type=int, default=0,
@@ -188,23 +182,26 @@ def main() -> None:
     ap.add_argument("--button-action", action="append",
                     help="BUTTON:cycle|up|down|set=DPI|sniper=DPI (repeatable)")
     ap.add_argument("--radio-auto-pair", dest="auto_pair", choices=("on", "off"))
-    ap.add_argument("--radio-keepalive-ms", dest="keepalive_ms", type=int)
-    ap.add_argument("--radio-input-repeats", dest="input_repeats", type=int)
-    ap.add_argument("--radio-beacon-loss-ms", dest="beacon_loss_ms", type=int)
+    ap.add_argument("--radio-keepalive-ms", dest="keepalive_ms", type=int_in(20, 1000))
+    ap.add_argument("--radio-input-repeats", dest="input_repeats", type=int_in(1, 8))
+    ap.add_argument("--radio-beacon-loss-ms", dest="beacon_loss_ms", type=int_in(200, 10000))
     ap.add_argument("--sensor", action="append",
-                    help="SENSOR:SETTING:VALUE, e.g. 0:lift-cutoff:20 (repeatable)")
+                    help="PART:SETTING:VALUE[:CH], e.g. 0:lift-cutoff:20 (repeatable)")
     a = ap.parse_args()
 
-    b = BlobBuilder()
-    if a.personality >= 0:
-        b.table_begin(TBL_PERSONALITY, 1)
-        b.u8(a.personality)
-        b.table_end()
-    mouse_table(b, a)
-    action_table(b, a)
-    radio_table(b, a)
-    sensor_table(b, a)
-    blob = b.finalize(config_ver=a.version)
+    try:
+        b = BlobBuilder()
+        if a.personality >= 0:
+            b.table_begin(TBL_PERSONALITY, 1)
+            b.u8(a.personality)
+            b.table_end()
+        mouse_table(b, a)
+        action_table(b, a)
+        radio_table(b, a)
+        sensor_table(b, a)
+        blob = b.finalize(config_ver=a.version)
+    except ValueError as e:  # a value the table cannot hold
+        raise SystemExit(f"{a.out}: {e}") from e
     with open(a.out, "wb") as f:
         f.write(blob)
     print(f"{a.out}: {len(blob)} B, config_version {a.version}")

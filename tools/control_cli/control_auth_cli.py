@@ -1,251 +1,152 @@
 #!/usr/bin/env python3
 """Remappr §19 control-auth HOST (HIL bring-up).
 
-Fills the gap control_cli.py leaves: the authenticated, sealed control path.
-Mirrors the firmware (lib/control_auth, lib/crypto_core) byte-for-byte:
+Drives the authenticated, sealed control path over the legacy frames
+([0xE1][envelope]) of a USB-attached node. The session and its crypto are the
+shared remappr_link.py, byte for byte the firmware's (lib/control_auth,
+lib/crypto_core):
   - X25519 ephemeral-static ECDH, HKDF-SHA256 over salt=dev_pub||host_pub,
     info="remappr-ctrl-auth session v1" -> 16-byte AES-128-CCM session key
   - envelope = ctr_le32 | ciphertext | tag16 ; nonce = dir | ctr_le32 | 0*8 ;
     AAD = ctr_le32 ; dir 0 host->device, 1 device->host
-  - sealed control frame on the wire = [SEALED_TAG=0xE1][envelope]
 
 Also builds minimal RMBC blobs (incl. a TBL_MACRO v2 with a PRIVATE macro) so
 the §17 read-back redaction can be proven end-to-end on real hardware.
 
-Host identity key is persisted (so re-runs match the device's TOFU bond).
+The host identity key is persisted (--key, default
+$XDG_CONFIG_HOME/remappr/host_id.key, mode 0600) so re-runs match the device's
+TOFU bond.
 """
 import argparse
-import glob
-import os
-import select
 import struct
 import sys
-import zlib
 
-from cryptography.hazmat.primitives.asymmetric.x25519 import (
-    X25519PrivateKey, X25519PublicKey)
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from cryptography.hazmat.primitives.hashes import SHA256
-from cryptography.hazmat.primitives.ciphers.aead import AESCCM
+from make_cluster_blob import BH_KEY, HEADER_LEN, TABLE_HDR_LEN, BlobBuilder
+from remappr_link import (
+    CMD_CONTROL_AUTH_BEGIN,
+    AUTH_PUB_LEN,
+    WANT_NODE,
+    Link,
+    Session,
+    load_host_key,
+    open_link,
+    status_name,
+)
+from remappr_proto import (
+    CMD_COMMIT_CONFIG,
+    CMD_GET_DEVICE_INFO,
+    CMD_READ_CONFIG_CHUNK,
+    CMD_VALIDATE_CONFIG,
+    CMD_WRITE_CONFIG_BEGIN,
+    CMD_WRITE_CONFIG_CHUNK,
+    REMAPPR_VID,
+    ControlError,
+    parse_device_info,
+)
 
-VID, PID = 0x1209, 0x0001
-USAGE_PAGE = 0xFF00
-REPORT = 64
-SEALED_TAG = 0xE1
-EVENT_TAG = 0xE0
-RESP_HDR = 6
+ST_OK, ST_ERR_AUTH = 0, 8
 
-CMD_INFO, CMD_SCHEMA, CMD_CAPS = 0x01, 0x02, 0x03
-CMD_READ = 0x15
-CMD_WBEGIN, CMD_WCHUNK, CMD_VALIDATE, CMD_COMMIT = 0x10, 0x11, 0x12, 0x13
-CMD_ABEGIN, CMD_AFINISH = 0x60, 0x61
-ST_OK, ST_ERR_ARG, ST_ERR_AUTH = 0, 2, 8
-ST_NAMES = {0: "OK", 1: "ERR_CMD", 2: "ERR_ARG", 3: "ERR_STATE", 4: "ERR_STORAGE",
-            5: "ERR_INVALID", 6: "ERR_VERSION", 7: "ERR_ACTIVATE", 8: "ERR_AUTH"}
-
-INFO_STR = b"remappr-ctrl-auth session v1"
-PUB, TAG, CTR = 32, 16, 4
-DIR_H2D, DIR_D2H = 0, 1
-# Sealed request plaintext is padded so its ciphertext fills the fixed HID
-# report (the device derives cipher length from the zero-padded report).
-SEAL_PLAIN = REPORT - 1 - CTR - TAG  # 64 - SEALED_TAG - ctr - tag = 43
-
-MAGIC = 0x43424D52
-HDR = 20
 TBL_LAYER, TBL_BINDING, TBL_BEHAVIOR, TBL_MACRO = 1, 3, 4, 6
-BH_KEY = 2
 MAC_TAP = 0
-FLAG_PRIVATE = 1
+MACRO_FLAG_PRIVATE = 1
+MACRO_STEP_LEN = 4
 
-KEYFILE = "/tmp/remappr_hil/host_id.key"
-
-
-# ---- HID transport (raw /dev/hidraw — hidapi's libusb backend can't see the
-#      0xFF00 usage page, so select by the report descriptor + VID:PID ourselves.
-#      Match the FULL VID:PID, not VID alone: the node (PID 0x0001) and the dongle
-#      (PID 0x0002) BOTH advertise VID 0x1209 + a 0xFF00 control interface, so a
-#      VID-only match grabs whichever hidraw sorts first — talking §19 auth to the
-#      dongle instead of the node. The uevent HID_ID is "BUS:VVVVVVVV:PPPPPPPP". --
-def find_hidraw() -> str:
-    want = f"{VID:08X}:{PID:08X}"  # e.g. 00001209:00000001
-    for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
-        name = os.path.basename(node)
-        try:
-            uevent = open(node + "/device/uevent").read().upper()
-            rd = open(node + "/device/report_descriptor", "rb").read()
-        except OSError:
-            continue
-        if want in uevent and rd[:3] == b"\x06\x00\xff":  # this VID:PID, 0xFF00
-            return "/dev/" + name
-    sys.exit("error: no 0xFF00 hidraw node for VID:PID 0x%04x:0x%04x (perms? "
-             "plugged in? CONFIG_REMAPPR_CONTROL_USB?)" % (VID, PID))
+# §18: chunks are sized to the flash write-block (16 B on an STM32 U5). A
+# sealed legacy request carries 43 B of plaintext: 4 B header + 32 B chunk.
+SEALED_CHUNK = 32
+READ_CHUNK = 32
 
 
-class Dev:
-    def __init__(self):
-        self.fd = os.open(find_hidraw(), os.O_RDWR)
-        self.seq = 0
-
-    def xfer(self, frame: bytes) -> bytes:
-        assert len(frame) <= REPORT, f"frame {len(frame)} > {REPORT}"
-        os.write(self.fd, b"\x00" + frame.ljust(REPORT, b"\x00"))  # report-id 0
-        for _ in range(64):
-            r, _, _ = select.select([self.fd], [], [], 2.0)
-            if not r:
-                sys.exit("error: timeout waiting for device reply")
-            data = os.read(self.fd, REPORT)
-            if not data:
-                continue
-            if data[0] == EVENT_TAG:        # skip interleaved input telemetry
-                continue
-            return data
-        sys.exit("error: only event frames received")
-
-    def req(self, cmd: int, arg: bytes = b"") -> tuple[int, bytes]:
-        """Plaintext request -> (status, data)."""
-        self.seq = (self.seq + 1) & 0xFF
-        r = self.xfer(struct.pack("<BBH", cmd, self.seq, len(arg)) + arg)
-        _c, _s, st, _p, dl = struct.unpack("<BBBBH", r[:RESP_HDR])
-        return st, r[RESP_HDR:RESP_HDR + dl]
-
-
-# ---- §19 session ---------------------------------------------------------
-class Session:
-    def __init__(self, dev: Dev):
-        self.dev = dev
-        if os.path.exists(KEYFILE):
-            self.priv = X25519PrivateKey.from_private_bytes(open(KEYFILE, "rb").read())
-        else:
-            self.priv = X25519PrivateKey.generate()
-            os.makedirs(os.path.dirname(KEYFILE), exist_ok=True)
-            open(KEYFILE, "wb").write(self.priv.private_bytes_raw())
-        self.host_pub = self.priv.public_key().public_bytes_raw()
-        self.key = None
-        self.tx = 0
-
-    def handshake(self):
-        st, data = self.dev.req(CMD_ABEGIN)
-        if st != ST_OK or len(data) < PUB:
-            sys.exit(f"BEGIN failed: {ST_NAMES.get(st, st)}")
-        dev_pub = data[:PUB]
-        shared = self.priv.exchange(X25519PublicKey.from_public_bytes(dev_pub))
-        salt = dev_pub + self.host_pub
-        self.key = HKDF(algorithm=SHA256(), length=16, salt=salt,
-                        info=INFO_STR).derive(shared)
-        st, _ = self.dev.req(CMD_AFINISH, self.host_pub)
-        if st != ST_OK:
-            sys.exit(f"FINISH failed: {ST_NAMES.get(st, st)} — a DIFFERENT host is "
-                     "bonded. Power-cycle holding the safe-boot button (opens the "
-                     "rebind window) or erase the settings partition.")
-        self.tx = 0
-        print(f"  handshake OK (session key established; host id "
-              f"{self.host_pub[:4].hex()}..)")
-
-    def _seal(self, plain: bytes) -> bytes:
-        ctr = self.tx
-        self.tx += 1
-        nonce = bytes([DIR_H2D]) + struct.pack("<I", ctr) + b"\x00" * 8
-        aad = struct.pack("<I", ctr)
-        # HID reports are fixed REPORT bytes; the device derives the sealed
-        # cipher length from the (zero-padded) report, so the ciphertext must
-        # fill the report. Pad the PLAINTEXT to SEAL_PLAIN (= REPORT - SEALED_TAG
-        # - ctr - tag); the inner frame's own length field ignores the padding.
-        plain = plain.ljust(SEAL_PLAIN, b"\x00")
-        ct = AESCCM(self.key, tag_length=TAG).encrypt(nonce, plain, aad)
-        return aad + ct
-
-    def _open(self, env: bytes, inner_len: int) -> bytes:
-        ctr = struct.unpack("<I", env[:4])[0]
-        nonce = bytes([DIR_D2H]) + struct.pack("<I", ctr) + b"\x00" * 8
-        return AESCCM(self.key, tag_length=TAG).decrypt(
-            nonce, env[4:4 + inner_len + TAG], env[:4])
-
-    def verb(self, cmd: int, arg: bytes = b"", reply_data_len: int = 0):
-        """Sealed mutating/read verb -> (status, data). reply_data_len is the
-        expected inner reply DATA length (acks=0; READ=want)."""
-        self.dev.seq = (self.dev.seq + 1) & 0xFF
-        inner = struct.pack("<BBH", cmd, self.dev.seq, len(arg)) + arg
-        r = self.dev.xfer(bytes([SEALED_TAG]) + self._seal(inner))
-        if r[0] != SEALED_TAG:                       # un-sealable plaintext error
-            return r[2], b""
-        pt = self._open(r[1:], RESP_HDR + reply_data_len)
-        _c, _s, st, _p, dl = struct.unpack("<BBBBH", pt[:RESP_HDR])
-        return st, pt[RESP_HDR:RESP_HDR + dl]
-
-
-# ---- RMBC blob builder ---------------------------------------------------
-def _table(tid: int, ver: int, payload: bytes) -> bytes:
-    return struct.pack("<HHI", tid, ver, len(payload)) + payload
-
-
+# ---- RMBC blob ---------------------------------------------------------------
 def build_blob(config_version: int, with_private_macro: bool) -> bytes:
-    layer = _table(TBL_LAYER, 1, struct.pack("<HHHH", 1, 1, 200, 0))
-    beh = _table(TBL_BEHAVIOR, 1, struct.pack("<H", 1) +
-                 struct.pack("<BBBBHHHHHH", BH_KEY, 0, 0, 0, 0x04, 0, 0, 0, 0, 0))
-    binding = _table(TBL_BINDING, 1, struct.pack("<H", 0))
-    body = layer + beh + binding
+    b = BlobBuilder()
+    b.layer(1, 1)
+    b.behaviors([(BH_KEY, 0, 0, 0x04, 0, 0, 0, 0)])  # one key behaviour: A
+    b.bindings([0])
     if with_private_macro:
-        m = struct.pack("<H", 2)                              # count = 2
-        m += struct.pack("<HBB", 2, 0, 0)                     # macro0 public, 2 steps
-        m += struct.pack("<BBH", MAC_TAP, 0, 0x04)
-        m += struct.pack("<BBH", MAC_TAP, 0, 0x05)
-        m += struct.pack("<HBB", 3, FLAG_PRIVATE, 0)          # macro1 PRIVATE, 3 steps
-        m += struct.pack("<BBH", MAC_TAP, 0, 0x07)            # "secret" keystrokes
-        m += struct.pack("<BBH", MAC_TAP, 0, 0x08)
-        m += struct.pack("<BBH", MAC_TAP, 0, 0x09)
-        body += _table(TBL_MACRO, 2, m)
-    header = struct.pack("<IHHIII", MAGIC, 1, 1, config_version, len(body),
-                         zlib.crc32(body) & 0xFFFFFFFF)
-    return header + body
+        b.table_begin(TBL_MACRO, 2)
+        b.u16(2)                                         # count
+        for flags, steps in ((0, (0x04, 0x05)),                  # public
+                             (MACRO_FLAG_PRIVATE, (0x07, 0x08, 0x09))):  # "secret"
+            b.u16(len(steps))
+            b.u8(flags)
+            b.u8(0)
+            for usage in steps:
+                b.u8(MAC_TAP)
+                b.u8(0)
+                b.u16(usage)
+        b.table_end()
+    return b.finalize(config_ver=config_version)
 
 
-def parse_macros(blob: bytes):
-    """Walk a blob, return list of (flags, [step_arg,...]) for each macro, or
-    None if no v2 macro table. Mirrors the firmware decoder."""
-    off = HDR
-    body_end = HDR + struct.unpack("<I", blob[12:16])[0]
-    while off + 8 <= body_end:
-        tid, ver, ln = struct.unpack("<HHI", blob[off:off + 8])
-        data = blob[off + 8:off + 8 + ln]
-        off += 8 + ln
-        if tid != TBL_MACRO:
-            continue
-        if ver < 2:
-            return None
-        count = struct.unpack("<H", data[:2])[0]
-        p = 2
-        macros = []
-        for _ in range(count):
-            ns = struct.unpack("<H", data[p:p + 2])[0]
-            flags = data[p + 2]
-            p += 4
-            args = [struct.unpack("<H", data[p + k * 4 + 2:p + k * 4 + 4])[0]
-                    for k in range(ns)]
-            p += ns * 4
-            macros.append((flags, args))
-        return macros
+def _macro_table(blob: bytes):
+    """(payload offset, payload) of the v2 TBL_MACRO, or None."""
+    off = HEADER_LEN
+    body_end = HEADER_LEN + struct.unpack_from("<I", blob, 12)[0]
+    while off + TABLE_HDR_LEN <= body_end:
+        tid, ver, ln = struct.unpack_from("<HHI", blob, off)
+        off += TABLE_HDR_LEN
+        if tid == TBL_MACRO and ver >= 2:
+            return off, blob[off:off + ln]
+        off += ln
     return None
 
 
+def parse_macros(blob: bytes):
+    """[(flags, [step_arg, ...]), ...] of the v2 macro table, or None.
+    Mirrors the firmware decoder."""
+    found = _macro_table(blob)
+    if found is None:
+        return None
+    _, data = found
+    count, p, macros = struct.unpack_from("<H", data)[0], 2, []
+    for _ in range(count):
+        ns, flags = struct.unpack_from("<HB", data, p)
+        p += 4
+        macros.append((flags, [struct.unpack_from("<H", data, p + k * 4 + 2)[0]
+                               for k in range(ns)]))
+        p += ns * MACRO_STEP_LEN
+    return macros
+
+
+def redact_private_macros(blob: bytes) -> bytes:
+    """@p blob as a READ_CONFIG_CHUNK read-back returns it: every PRIVATE
+    macro's step bytes zeroed, all else unchanged (lib/config_blob
+    remappr_config_redact_private_macros)."""
+    found = _macro_table(blob)
+    if found is None:
+        return blob
+    base, data = found
+    out = bytearray(blob)
+    count, p = struct.unpack_from("<H", data)[0], 2
+    for _ in range(count):
+        ns, flags = struct.unpack_from("<HB", data, p)
+        p += 4
+        if flags & MACRO_FLAG_PRIVATE:
+            out[base + p:base + p + ns * MACRO_STEP_LEN] = bytes(ns * MACRO_STEP_LEN)
+        p += ns * MACRO_STEP_LEN
+    return bytes(out)
+
+
 # ---- high-level flows ----------------------------------------------------
-def do_info(dev):
-    st, d = dev.req(CMD_INFO)
-    if st != ST_OK or len(d) < 16:
-        sys.exit(f"info failed: {ST_NAMES.get(st, st)}")
-    (pmin, pmax, schema, fmaj, fmin, fpat, hw, has, cfgv) = struct.unpack(
-        "<HHHBBBHBI", d[:16])
-    print(f"  proto {pmin}..{pmax}  schema {schema}  fw {fmaj}.{fmin}.{fpat}  "
-          f"hw {hw}  active={'yes' if has else 'no'} cfgver={cfgv}")
-    return cfgv
+def do_info(link: Link) -> int:
+    st, d = link.request(CMD_GET_DEVICE_INFO)
+    if st != ST_OK:
+        sys.exit(f"info failed: {status_name(st)}")
+    i = parse_device_info(d)
+    print(f"  proto {i['proto_min']}..{i['proto_max']}  schema {i['schema']}  "
+          f"fw {i['fw']}  hw {i['hw_rev']}  active={'yes' if i['has_active'] else 'no'} "
+          f"cfgver={i['cfg_version']}")
+    return i["cfg_version"]
 
 
-def do_diag(dev):
+def do_diag(link: Link) -> int:
     """HIL probe: trigger CONTROL_AUTH_BEGIN and decode the diagnostic payload a
     DIAG firmware build packs onto the error path — the raw psa_status codes the
     crypto core otherwise swallows (init / generate_random / generate_key)."""
-    st, d = dev.req(CMD_ABEGIN)
-    name = ST_NAMES.get(st, st)
-    if st == ST_OK and len(d) >= PUB:
+    st, d = link.request(CMD_CONTROL_AUTH_BEGIN)
+    name = status_name(st)
+    if st == ST_OK and len(d) >= AUTH_PUB_LEN:
         print(f"  CONTROL_AUTH_BEGIN -> OK  dev_pub={d[:8].hex()}..  "
               f"(crypto healthy — no fault to diagnose)")
         return 0
@@ -260,93 +161,97 @@ def do_diag(dev):
     return 1
 
 
-def do_gate(dev):
+def do_gate(link: Link) -> bool:
     """Plaintext mutating verb must be refused (ERR_AUTH) — the §19 gate."""
-    st, _ = dev.req(CMD_WBEGIN)
-    name = ST_NAMES.get(st, st)
-    ok = (st == ST_ERR_AUTH)
-    print(f"  plaintext WRITE_CONFIG_BEGIN -> {name}  "
+    st, _ = link.request(CMD_WRITE_CONFIG_BEGIN)
+    ok = st == ST_ERR_AUTH
+    print(f"  plaintext WRITE_CONFIG_BEGIN -> {status_name(st)}  "
           f"[{'PASS: gated' if ok else 'FAIL: expected ERR_AUTH'}]")
     return ok
 
 
-def sealed_push(sess, blob):
-    # §18 contract: chunks must be sized to the flash write-block so the
-    # device's flash_area writes stay aligned (STM32U5 = 16-byte quadword).
-    # Pad the blob to a 16-byte multiple; the blob's header length makes the
-    # firmware ignore the trailing padding. chunk is a multiple of 16 too.
+def sealed_ok(link: Link, cmd: int, arg: bytes = b"") -> bytes:
+    st, data = link.sealed_legacy(cmd, arg)
+    if st != ST_OK:
+        raise ControlError(f"sealed cmd 0x{cmd:02x} -> {status_name(st)}")
+    return data
+
+
+def sealed_push(link: Link, blob: bytes) -> None:
+    # Pad to the write-block multiple; the header length makes the firmware
+    # ignore the trailing padding.
     blob = blob.ljust((len(blob) + 15) // 16 * 16, b"\x00")
-    chunk = 32
-    assert sess.verb(CMD_WBEGIN)[0] == ST_OK, "sealed WRITE_BEGIN"
-    for o in range(0, len(blob), chunk):
-        st, _ = sess.verb(CMD_WCHUNK, blob[o:o + chunk])
-        assert st == ST_OK, f"sealed CHUNK @{o} -> {ST_NAMES.get(st, st)}"
-    st, _ = sess.verb(CMD_VALIDATE)
-    assert st == ST_OK, f"sealed VALIDATE -> {ST_NAMES.get(st, st)}"
-    st, _ = sess.verb(CMD_COMMIT)
-    assert st == ST_OK, f"sealed COMMIT -> {ST_NAMES.get(st, st)}"
+    sealed_ok(link, CMD_WRITE_CONFIG_BEGIN)
+    for o in range(0, len(blob), SEALED_CHUNK):
+        sealed_ok(link, CMD_WRITE_CONFIG_CHUNK, blob[o:o + SEALED_CHUNK])
+    sealed_ok(link, CMD_VALIDATE_CONFIG)
+    sealed_ok(link, CMD_COMMIT_CONFIG)
     print(f"  sealed push OK ({len(blob)} B): BEGIN/CHUNK*/VALIDATE/COMMIT")
 
 
-def sealed_read_all(sess, total):
+def sealed_read_all(link: Link, total: int) -> bytes:
     out = b""
-    want = 32
     while len(out) < total:
-        n = min(want, total - len(out))
-        st, d = sess.verb(CMD_READ, struct.pack("<IH", len(out), n),
-                          reply_data_len=n)
-        assert st == ST_OK, f"sealed READ @{len(out)} -> {ST_NAMES.get(st, st)}"
+        n = min(READ_CHUNK, total - len(out))
+        d = sealed_ok(link, CMD_READ_CONFIG_CHUNK, struct.pack("<IH", len(out), n))
+        if not d:
+            raise ControlError(f"sealed READ @{len(out)} returned no data")
         out += d
     return out
+
+
+def redaction_ok(blob: bytes, back: bytes) -> bool:
+    """The read-back must equal the pushed blob with exactly the private
+    macro steps zeroed: header, macro flags, public steps and every other
+    table byte unchanged."""
+    return back == redact_private_macros(blob) and parse_macros(back) is not None
+
+
+def handshake(link: Link, key: bytes) -> None:
+    s = Session(key)
+    link.handshake_legacy(s)
+    print(f"  handshake OK (session key established; host id {s.host_pub[:4].hex()}..)")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["info", "diag", "gate", "push", "redact"])
+    ap.add_argument("--key", help="host identity key file (default "
+                                  "$XDG_CONFIG_HOME/remappr/host_id.key, mode 0600)")
+    ap.add_argument("--pid", type=lambda x: int(x, 0), default=None,
+                    help="the node's USB PID (default: find it by its role)")
+    ap.add_argument("--hidraw", help="force a /dev/hidrawN control interface")
     args = ap.parse_args()
-    dev = Dev()
+    try:
+        with open_link(WANT_NODE, REMAPPR_VID, args.pid, args.hidraw) as link:
+            run(link, args)
+    except (ControlError, OSError) as e:
+        sys.exit(f"error: {e}")
 
+
+def run(link: Link, args) -> None:
     if args.cmd == "info":
-        do_info(dev)
-    elif args.cmd == "diag":
-        sys.exit(do_diag(dev))
-    elif args.cmd == "gate":
-        sys.exit(0 if do_gate(dev) else 1)
-    elif args.cmd == "push":
-        cfgv = do_info(dev)
-        s = Session(dev)
-        s.handshake()
-        sealed_push(s, build_blob(cfgv + 1, with_private_macro=False))
-        do_info(dev)
-    elif args.cmd == "redact":
-        cfgv = do_info(dev)
-        s = Session(dev)
-        s.handshake()
-        blob = build_blob(cfgv + 1, with_private_macro=True)
-        orig = parse_macros(blob)
-        print(f"  pushed macros (plaintext source): {orig}")
-        sealed_push(s, blob)
-        back = sealed_read_all(s, len(blob))
-        got = parse_macros(back)
-        print(f"  read-back macros (over control):  {got}")
-        # verify
-        ok = True
-        if got is None or len(got) != len(orig):
-            ok = False
-        else:
-            for (of, oa), (gf, ga) in zip(orig, got):
-                if of & FLAG_PRIVATE:
-                    if any(ga):            # private steps must be zeroed
-                        ok = False
-                else:
-                    if ga != oa:           # public steps must round-trip
-                        ok = False
-        # also: non-macro bytes must be identical
-        same_prefix = back[:HDR] == blob[:HDR]
-        print(f"  §17 redaction on HW: "
-              f"[{'PASS' if ok else 'FAIL'}] "
-              f"(private steps zeroed, public intact)")
-        sys.exit(0 if ok else 1)
+        do_info(link)
+        return
+    if args.cmd == "diag":
+        sys.exit(do_diag(link))
+    if args.cmd == "gate":
+        sys.exit(0 if do_gate(link) else 1)
+    cfgv = do_info(link)
+    handshake(link, load_host_key(args.key))
+    if args.cmd == "push":
+        sealed_push(link, build_blob(cfgv + 1, with_private_macro=False))
+        do_info(link)
+        return
+    blob = build_blob(cfgv + 1, with_private_macro=True)
+    print(f"  pushed macros (plaintext source): {parse_macros(blob)}")
+    sealed_push(link, blob)
+    back = sealed_read_all(link, len(blob))
+    print(f"  read-back macros (over control):  {parse_macros(back)}")
+    ok = redaction_ok(blob, back)
+    print(f"  §17 redaction on HW: [{'PASS' if ok else 'FAIL'}] "
+          f"(private steps zeroed, header + flags + public steps intact)")
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":
