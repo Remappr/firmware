@@ -1,0 +1,1091 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Universal Device Model — one app, any device, clusters shown as one device
+
+Status: **DRAFT v0.2 for review** (2026-11-14). Design only: no code lands for
+phases D1–D7 until this document is approved. Line anchors were re-checked
+against `main` after the November audit merges (PRs #167–#188); they drift, so
+re-check before relying on one.
+
+**v0.2 changes.** Brought in line with the merged audit (release profile, KBD_EXT
+usages, GET_LIMITS feature bits, the client's stable node identity, board-gen
+reach). Added the areas v0.1 left out: cluster power (§5.8), version skew
+(§5.9), event timing across members (§5.10), uplink failover safety (§5.4),
+relay security (§7.3), blob gating (§7.8), migration of shipped devices (§3.5),
+the board-gen contract for a split (§3.6) and latency measurement (§11.1). The
+open questions of v0.1 are ruled (§13).
+
+This document extends [universal-node-system-plan.md](universal-node-system-plan.md)
+(v1.3, "the node plan" below). Where the two conflict, this one wins. It:
+
+- **supersedes node plan §1.6** ("Scope: wired-bus clusters") and **Appendix A.6**
+  ("Mode A / election over 2.4 GHz"): wireless cluster members are in scope (§5,
+  §6, §8);
+- **implements the node plan's reserved §7 "node-bus relay leg"**: an app attached
+  to one member reaches every other member's control plane (§7.3);
+- builds on RUCP ([universal-request-response-protocol.md](universal-request-response-protocol.md)),
+  in particular the §6.2 step 3 node-bus hop, which this document makes real and
+  extends through the dongle without changing the dongle (§7.4).
+
+---
+
+## 0. Status, scope and the wire rule
+
+**What this covers.** Three user goals, ruled on 2026-11-13:
+
+1. **One app.** `app/` collapses into a single `app/remappr` that builds every
+   image: keyboard, mouse, joystick, split half, dongle, radio coprocessor. An
+   image is a set of devicetree parts, a set of host functions and a role. The
+   old app directories become presets and are deleted once each preset is
+   proven on hardware.
+2. **Any device can be a cluster member.** A keyboard, mouse, joystick, numpad or
+   trackball can join a cluster. Members link over UART, SPI, I2C, a 2.4 GHz
+   peer link, a BLE peer link, or both through the dongle.
+3. **A split keyboard is a cluster that the host app shows as ONE device.** Both
+   halves run the same image. The app shows one row with the halves inside it,
+   even when the halves connect to the PC separately.
+
+**What it does not cover.** Audio, MIDI, stream-deck, sim gear and pen/touch are
+in the Later roadmap (§12) only. Fix work from the November audit
+(`docs/audit-2026-11.md`, PR #167, and the later audit, PR #178) has landed:
+firmware #167–#188 on `main`, client #124–#135 and app #215–#220 on the host
+branches. Two audit items stay bench-gated and are not part of this plan:
+#49 (split-tier SPI pacing) and #76 (workqueue and main stack sizes).
+
+**The wire rule** (unchanged from node plan §1.3, restated because every section
+below leans on it):
+
+- Every wire change is **append-only**: new packet types, new verbs, new tails,
+  new namespaces. No existing value is renumbered or reinterpreted.
+- Every optional feature is **gated by a capability bit** (node-bus HELLO `caps`,
+  RUCP manifest), never by a version bump.
+- **Absent means today.** A peer that does not set the bit, or a blob that does
+  not carry the table, gets exactly today's behavior and today's bytes.
+
+---
+
+## 1. Invariants
+
+These hold across every phase. A design choice that breaks one is wrong.
+
+1. **One app; an image carries only what its configuration uses.**
+   `app/remappr` builds every image, and generality costs nothing on an image
+   that does not use it, in flash, RAM or storage:
+   - **Code and includes.** Every feature, part, function, transport, table
+     handler and control namespace is behind a Kconfig symbol or a devicetree
+     node. Its sources build only when enabled (`zephyr_library_sources_ifdef`,
+     `add_subdirectory_ifdef`), and its headers are pulled in only under the same
+     guard (`IS_ENABLED()`, `DT_HAS_COMPAT_STATUS_OKAY()`), so a disabled feature
+     adds no code, no rodata and no include.
+   - **RAM.** Buffers, queues, pools and tables are sized from the build's
+     configuration (devicetree counts, Kconfig maxima such as the roster cap,
+     layer count, key count), never from one worst case shared by every device.
+   - **Storage.** A settings subtree, config slot or flash partition exists only
+     when its feature is on, and partition sizes are set per preset and board.
+   - **Enforced in CI:** a per-preset size report with a budget
+     (`tools/ci/size_report.py`) fails a PR that grows an image, and a
+     symbol-absence check fails one whose disabled features still leave symbols
+     in the ELF.
+
+   Presets pick the symbols.
+2. **Hardware is build-time; the blob is behavior.** Ruling D15
+   (`docs/firmware-update-plan.md`, "Hardware stays in the build"): pins, matrix,
+   buses, driver chips, LED and key counts and layout come from the product JSON
+   through board-gen into the devicetree. The RMBC blob carries keymap,
+   behaviors, timings and settings only. This document adds no hardware fact to
+   the blob. Cluster identity and side live in settings, not in the blob (§5.1).
+3. **Any node can be a cluster member.** Membership is not a keyboard feature.
+   Any image with a cluster link port and the cluster runtime can join.
+4. **The dongle stays dumb.** The dongle has no cluster concept: no cluster id,
+   no member table, no grouping. It keeps doing what it does today — per-pipe
+   bonds, OR-merge of keyboard reports (`lib/dongle_hub/hub.c:21-22`), RUCP relay
+   by pipe short-id. Grouping comes from the nodes (§7.5).
+5. **Latency budgets are unchanged** (node plan §1.2): wired member → coordinator
+   → USB adds **< 2 ms**; the radio path adds **< 5 ms p99**. A new transport
+   ships only after it is measured against its budget (§8, §10 D6).
+6. **Hardware-proven paths keep their bytes.** Radio pairing, RUCP, SPI link v2,
+   node-bus framing and the dongle relay are unchanged on the wire unless a
+   section below says otherwise, and every such change is append-only.
+7. **A shipped device keeps its state.** Moving code into `app/remappr` and
+   `subsys/remappr/device_runtime` changes no settings key, no config-store
+   slot layout and no MCUboot image identity, or it migrates them (§3.5).
+8. **Release builds are never weaker.** Every image built from `app/remappr`
+   with the `remappr-release` snippet gets the same build-stopping checks the
+   keyboard has today (§4.3).
+
+---
+
+## 2. The model
+
+Eight concepts. Each names what exists today and what changes.
+
+### 2.1 Node
+
+A node is one MCU running one Remappr image. Its identity:
+
+| Field | Source | Today |
+| --- | --- | --- |
+| **UID** | a 64-bit hash of the full `hwinfo_get_device_id()` (the source the radio pairing already uses, `subsys/remappr/radio_link/radio_link.c:798`); the STM32 id is 12 bytes, so truncating to 8 could collide (§9.4) | Node-bus HELLO sends a synthetic `{id_lo, id_hi, 0xAA, 0x55}` (`subsys/remappr/node_bus/node_bus.c:1078-1083`). Replaced by the real UID (§9.4). The same 64-bit value is the client's `NodeView.deviceId` and the app's stable device key (§7.5). |
+| **Cluster id** | settings (§5.1) | none |
+| **Side** | strap > config/app > inferred (§5.2) | none |
+| **Function set** | build (presets) | implied by the personality enum |
+| **Role** | device role + cluster role (§2.5) | `role_mgr` + node-bus election |
+
+### 2.2 Part
+
+A part is one piece of hardware: a matrix, encoder, motion sensor, analog axes,
+slider, display, LEDs. The part subsystem (`subsys/remappr/part`,
+`include/remappr/part.h`) already describes parts as data (settings, procedures,
+metrics). This document adds one thing: **side-gated parts**. A reversible PCB or
+a same-image split declares parts per side in devicetree; a part whose side does
+not match is not initialized. Because side can be known late (§5.2), side-gated
+parts use deferred init: the part registry holds them unsettled until side is
+known, the same way `part_settle()` (`subsys/remappr/part/part.c:303`) already
+holds a part until its defaults are applied.
+
+### 2.3 Function
+
+A function is one host interface the image exposes, with a build-time HID
+descriptor and two channels: **up** (reports to the host) and **down** (output
+reports, feature reports, LED state from the host).
+
+| Bit | Function | Today |
+| --- | --- | --- |
+| 0 | KBD (boot + NKRO, usages 0..0xA7) | keyboard_node; usages 0x78..0xA7 ride KBD_EXT on the radio (report 0x0C) and the SPI link (`CAP_KBD_EXT`), advertised by GET_LIMITS bit 12 |
+| 1 | CONSUMER | keyboard_node |
+| 2 | SYSCTRL | keyboard_node |
+| 3 | POINTER | mouse; keyboard with `CONFIG_REMAPPR_HID_MOUSE`; a keyboard sends it over BLE by default (`CONFIG_REMAPPR_BLE_MOUSE`, report id 4) |
+| 4 | GAMEPAD | joystick |
+| later | DIGITIZER, MIDI, UAC_IN, UAC_OUT, PID_FFB, VENDOR | §12 |
+
+The function set is a build-time bitmask, and it stays build-time: the app cannot
+switch a built function off at run time (ruling Q5). It replaces the personality
+enum as the source of truth for what an image can send. The personality enum stays on the
+wire unchanged (§3.4).
+
+### 2.4 Pipeline
+
+```
+ingress (parts) ──► resolver (keymap, behaviors, actions) ──► function sinks ──► host link
+        │                                                         │
+        └── tap A: input events (mode A forward)                  └── tap B: resolved reports (mode B forward)
+```
+
+- **Tap A** is today's mode-A position forward: a follower forwards raw input
+  events and the coordinator resolves them through the whole-cluster keymap
+  (`REMAPPR_NODE_CAP_POSITION`, `include/remappr/node_proto_msg.h:352`).
+- **Tap B** is today's mode B: a follower resolves locally and forwards resolved
+  usages (`REMAPPR_INPUT_CONSUMER`, `REMAPPR_INPUT_SYSCTRL`,
+  `node_proto_msg.h:99-108`).
+- Both taps exist on every image that has the cluster runtime. `fwd_mode`
+  (TBL_PERSONALITY) picks one per hop, negotiated by caps, as today.
+
+### 2.5 Role
+
+Two roles, kept apart:
+
+- **Device role**: node, dongle, radio coprocessor, recovery (`role_mgr`).
+- **Cluster role**: standalone, coordinator, follower (node-bus election,
+  `subsys/remappr/node_bus/node_bus_election.c`).
+
+Today one module learns of a cluster-role change through
+`remappr_node_bus_set_role_cb()`, a **single slot**
+(`subsys/remappr/node_bus/node_bus_roster.c:207-211`): a second subscriber
+silently replaces the first. Role changes become an **observer list** (a static
+array of callbacks, registered at boot, called in order), because the host link,
+the uplink sink, the RGB/status UI and the cluster control service all need it.
+
+### 2.6 Cluster
+
+```
+struct cluster {
+    u64  id;              // §5.1
+    u8   id_source;       // APP | BUILD | MINTED
+    u8   mode;            // COORDINATED | ALONE
+    u8   fwd_mode;        // PHYSICAL (mode A) | RESOLVED (mode B)
+    u16  coordinator;     // short-id
+    member members[];     // roster: short-id, uid, side, functions, link, battery
+    side_map;             // side -> position base, encoder base, slider base
+};
+```
+
+The roster already exists (`include/remappr/node_roster.h`, up to
+`REMAPPR_ROSTER_MAX = 16` entries, `node_roster.h:52-53`). It gains uid, side and
+function set as an appended record tail (§9.3).
+
+### 2.7 Cluster link
+
+One link between two members, over any transport, behind one vtable (§8.1). The
+node-bus framing (COBS + CRC, CONTROL headers, HELLO/HEARTBEAT, election,
+ROUTE_UPDATE) is unchanged; only the byte pipe under it is swappable.
+
+### 2.8 Host link
+
+The host-link arbiter (`include/remappr/host_link.h`) picks exactly one transport
+for output, by priority USB > 2.4 GHz > BLE (`host_link.h:4-10`; election uses the
+same ranking, `include/remappr/node_election.h:45-48`). It gains one pseudo-sink,
+**CLUSTER_UPLINK**: on a follower in coordinated mode, the uplink sink is
+registered with the highest priority, so the follower's own USB/BLE/radio sinks
+stay registered (and control-reachable) but carry no typing (§5.5).
+
+---
+
+## 3. The single app: `app/remappr`
+
+### 3.1 Layout
+
+```
+app/remappr/
+  CMakeLists.txt          one app; sources gated by Kconfig
+  Kconfig                 image-level symbols (functions, roles, cluster runtime)
+  prj.conf                the always-on core
+  src/node/               every input device: keyboard, mouse, joystick, split half
+  src/dongle/             moved verbatim from app/dongle/src (v1)
+  src/coproc/             moved verbatim from app/radio_coprocessor/src (v1)
+  presets/                one .conf per image (see 3.2)
+  boards/                 per-board overlays and confs, merged from the old apps
+  pm_static/              partition maps (dongle, coproc)
+  sysbuild/               per-preset sysbuild (MCUboot, coproc sub-image)
+  CMakePresets.json       merged; one preset per (image, board)
+```
+
+`src/dongle/` and `src/coproc/` move verbatim in v1: they have their own main
+loops and share little with the node code, and moving them is pure churn risk.
+`src/node/` is where the merge happens: keyboard_node, mouse and joystick become
+one node runtime with function sinks selected by Kconfig.
+
+### 3.2 Presets
+
+| Preset | Replaces | Functions | Notes |
+| --- | --- | --- | --- |
+| `keyboard` | `app/keyboard_node` | KBD, CONSUMER, SYSCTRL (+POINTER) | |
+| `keyboard-split` | — | as keyboard + cluster runtime | same image on both halves |
+| `mouse` | `app/mouse` | POINTER | |
+| `joystick` | `app/joystick` | GAMEPAD | |
+| `dongle` | `app/dongle` | (host side of the radio) | `src/dongle/` |
+| `coproc` | `app/radio_coprocessor` | — | `src/coproc/` |
+| `sim-*` | `app/cluster_node` | per scenario | native_sim; used by `tools/cluster_sim` |
+
+`app/cluster_node` is a simulator harness, and `tools/cluster_sim` is its only
+user (`tools/cluster_sim/README.md:3-4`, `tools/cluster_sim/run.sh`). It becomes
+the `sim-*` presets and `tools/cluster_sim` points at them.
+
+Old app directories are deleted only after the matching preset passes its HIL
+gate (§10 D2). Until then both build in CI.
+
+### 3.3 Boot
+
+Every image boots through `remappr_boot_run()` (`subsys/remappr/boot`) with a
+generic ops table. Today the unified boot runs only where safe mode selects it:
+`CONFIG_REMAPPR_SAFE_MODE_SVC` selects `CONFIG_REMAPPR_BOOT_SEQUENCE`
+(`subsys/remappr/safe_mode/Kconfig:9`), and only the U5 keyboard boards enable
+safe mode (`app/keyboard_node/boards/nucleo_u5a5zj_q.conf:55`,
+`nucleo_u575zi_q.conf:47`). There, `kb_boot_ops` has **no `.config_load`**
+(`app/keyboard_node/src/main.c:747-752`), so `remappr_boot_run()` never sees the
+stored blob (`subsys/remappr/boot/remappr_boot.c:83`) and the declared
+personality from TBL_PERSONALITY never takes part in boot
+(`remappr_boot.c:109-114` falls back to `default_personality`). D1 fixes this by
+giving every image a `.config_load` backed by the config store.
+
+The module manager's `priority_class` is a reserved field today
+(`include/remappr/module.h:47`: "scheduler deferred"). The single app has more
+modules per image, so D2 makes `priority_class` actually order module start.
+
+### 3.4 Personality stays on the wire
+
+`GET_PERSONALITY_MAP` (`subsys/remappr/control/control.c:1227`) returns
+`role | personality | proto_major | ns_count | ns records | hw_caps`. That stays
+byte-identical. Two append-only tails follow `hw_caps`:
+
+```
+u32 function_bits     §2.3 bitmask
+u64 cluster_id        0 = not in a cluster
+u8  uid_len           8
+u8  uid[uid_len]      64-bit hash of the node's hwinfo device id (§9.4)
+```
+
+A v1 client reads up to `hw_caps` and ignores the rest. The personality value an
+image reports is derived from its function set (KBD → KEYBOARD_NODE, POINTER only
+→ MOUSE_NODE, GAMEPAD → JOYSTICK_NODE), so existing clients see the same value
+they see today. `GET_DEVICE_INFO` stays frozen at 16 bytes (RUCP §7.1).
+
+### 3.5 Migration of shipped devices
+
+The move is invisible to a device in the field (invariant 7):
+
+- **Settings keys stay.** The config store slots, radio bonds, channel memory
+  (`remappr/dgl/chmap`, the node's channel memory), the part store
+  (`remappr/part/...`), BLE bonds and the boot counter keep their settings paths.
+  Code that moves keeps the key strings; a key that must change gets a one-shot
+  migration with a test, the way `part_store` migrates its old keys (audit D,
+  #185), and never drops a key it cannot read.
+- **Image identity stays.** MCUboot image header, version scheme and the
+  partition map of each preset match the old app's, so an update from an old
+  image to a preset image is a normal update.
+- **The `<app>_` prefix changes**, because sysbuild names the image after the
+  app directory. Everything that uses it moves in D2, per preset:
+  - board-gen's build line `-D<app>_SHIELD` (client #133) and its generated
+    instructions;
+  - `-D<app>_EXTRA_CONF_FILE` / `_CONFIG_*` args in `app/*/sample.yaml` (incl.
+    the release scenarios from #180), `tests/hil/`, `tools/cluster_sim`;
+  - the snippets that name an app, the CLion `CMakePresets.json`, the bench
+    scripts in `bench-tools/`, and `control_cli update-dongle` / the firmware
+    update tooling.
+
+### 3.6 Board-gen contract for clusters
+
+Hardware facts stay build-time (invariant 2), so everything a cluster member
+needs in devicetree comes from the product JSON through board-gen
+(`remapprClientFirmware` `board.ts`, which since #124–#133 already emits node-bus
+ports, the radio chip on SPI, LED zones, displays and pin maps):
+
+- **One JSON per product, both sides.** A split keyboard is one product JSON with
+  `sides` (left/right, or N members): each side lists its controller, matrix
+  pins, parts and its cluster port. Board-gen emits one shield per side and one
+  shared keymap layout (the whole board), so both halves serve the same
+  `GET_KEY_LAYOUT` (§7.6).
+- **Cluster port and strap.** `remappr,cluster-port` (§8.2), `side-gpios` and
+  `detect-gpios` are JSON fields with polarity (`activeLow`), like the status
+  LED and the node-bus detect pin today.
+- **Side-gated parts.** A part that exists on one side only carries
+  `side: left|right` in JSON and becomes a side-gated part (§2.2).
+- **Same-image split.** When both halves run one image, board-gen emits one
+  shield with both sides' parts side-gated, and the strap or stored side picks
+  one at boot.
+
+---
+
+## 4. Shared device runtime
+
+### 4.1 `subsys/remappr/device_runtime`
+
+Mouse and joystick each carry a copy of the same control polling, unpair,
+system-action routing and input callback (`app/mouse/src/mouse_control.c` and
+`app/joystick/src/joystick_control.c` differ by about 40 diff lines), and
+keyboard_node has its own version of each. They move into one subsystem:
+
+- control poll (USB/BLE/radio control RX into the dispatcher);
+- unpair / forget-dongle;
+- system actions (power, sleep, bootloader) routed to the host link;
+- a non-blocking input callback (input queue put with `K_NO_WAIT`).
+
+### 4.2 Keyboard onto `device_config`
+
+The mouse, joystick and dongle already apply their config through
+`subsys/remappr/device_config`. keyboard_node has its own parallel load/apply
+path (`app/keyboard_node/src/kb_config.c`). D1 moves the keyboard onto
+`device_config`, byte-identical in behavior, with three changes to
+`device_config`:
+
+1. **Accept-missing-personality flag.** The `device_config` store gate refuses a
+   blob without TBL_PERSONALITY: `accept_for_this_device()`
+   (`subsys/remappr/device_config/device_config.c:159-175`) calls
+   `remappr_config_check_personality()`, which returns `ERR_MISSING` when the
+   table is absent (`lib/config_blob/personality_decode.c:104-107`). The keyboard
+   accepts such blobs today: its path decodes personality as optional, absent =
+   unknown (`personality_decode.c:28-32`). Shipped keyboards hold blobs without
+   the table, so the keyboard preset sets a flag that treats a missing table as
+   "this image's own personality". Other images keep refusing.
+2. **Config consumers for every keyboard table.** TBL_MOUSE, TBL_RADIO,
+   TBL_AUTOCORRECT, TBL_ACTION_BINDING, role flags, the cluster PSK
+   (TBL_CLUSTER_SEC), the link profile (TBL_LINK_PROFILE), `fwd_mode` and
+   TBL_CLUSTER become registered config consumers (`subsys/remappr/config_consumer`)
+   instead of keyboard-only code.
+3. **Control contributor registry.** Each function and subsystem contributes its
+   namespace handlers through one registry instead of `kb_control.c` wiring them
+   by hand.
+
+D1's gate is a byte-identical manifest: `GET_MANIFEST` and `GET_PERSONALITY_MAP`
+snapshots of every image before and after must match.
+
+### 4.3 Auth on every node image
+
+§19 control auth runs on keyboard_node only today. The release profile (#180)
+makes keyboard_node select `REMAPPR_CONTROL_AUTH_WIRED`, turns auth on in every
+release build that has the control protocol, and stops the build
+(`subsys/remappr/release`, FATAL_ERROR) when a fragment turns it off. The mouse,
+joystick and dongle have no auth wiring, so their release builds only warn.
+
+The shared runtime carries auth, so every node image gets it: `device_runtime`
+selects `REMAPPR_CONTROL_AUTH_WIRED`, and the release checks then apply to every
+node preset unchanged. Dev boards keep auth off per the standing dev ruling. The
+dongle keeps its disclosed warning until it gets auth of its own. The cluster
+verbs that change identity (SET_CLUSTER_ID, SET_SIDE, SPLIT, MERGE) are sealed
+(§7.1), and so is every state-changing verb that arrives over the relay (§7.3).
+
+---
+
+## 5. Cluster
+
+### 5.1 Cluster id
+
+- **64-bit id + source tag** `{APP, BUILD, MINTED}`, stored in settings (not the
+  blob: a pushed blob must not change which cluster a node belongs to).
+- **Precedence: app > build > minted.** An app-set id beats a build-fixed id
+  (`CONFIG_REMAPPR_CLUSTER_ID`), which beats a minted one.
+- **Optional build lock** (ruling Q1). `CONFIG_REMAPPR_CLUSTER_ID_LOCK` (default
+  n): when y, a BUILD id refuses SET_CLUSTER_ID, SPLIT and MERGE with
+  `ERR_STATE`, so a vendor can lock halves together. GET_CLUSTER_INFO reports the
+  lock so the app can grey the controls out.
+- **Minted on first link.** A node with no id that forms a cluster link mints
+  one (random 64-bit) if it wins the election; the coordinator floods its id in
+  ROSTER_SYNC and members adopt it with source MINTED.
+- Two clusters with different minted ids that are wired together: the elected
+  coordinator's id wins and the loser re-adopts. A physical wire is enough
+  (ruling Q2), unless a cluster PSK (TBL_CLUSTER_SEC) is set: then the existing
+  roster MAC must match, as election and ROSTER_SYNC already require. An
+  app-set or locked BUILD id never re-adopts by itself.
+
+### 5.2 Side
+
+Side sources, highest first:
+
+1. **Strap pin** (`side-gpios` in devicetree): fixed by the PCB.
+2. **Stored config / app**: `SET_SIDE` or the product JSON.
+3. **Inferred**: the USB-half rule (the half with USB attached takes the
+   product's configured USB side, left by default), or the complement of the
+   peer's known side.
+
+A reversible PCB uses one shared matrix description for both sides; side only
+picks the position base.
+
+Side is used twice:
+
+- **Early side** (strap, stored) picks the hardware description at boot:
+  side-gated parts (§2.2) init immediately.
+- **Late side** (inferred) only sets the position base; side-gated parts wait in
+  deferred init until it is known.
+
+### 5.3 Side-stable numbering
+
+Today, mode-A self-placement numbers followers **after the coordinator's own
+keys**: `kb_cluster_place()` passes the coordinator's `KB_NUM_POSITIONS` as the
+floor (`app/keyboard_node/src/kb_config.c:527-583`). If the other half wins a
+later election, every position renumbers and the keymap applies to the wrong
+keys.
+
+Fix: positions are **side-fixed**. The keymap is the whole board; a side → range
+map gives each side a fixed position base, encoder base and slider base. The
+coordinator's own keys are offset by its side's base too. A coordinator change
+moves no key.
+
+The side map is derived from the layout (each side's rows × cols in side order)
+and carried in TBL_CLUSTER (table 21) for heterogeneous clusters, where the app
+composes it (§7.6).
+
+### 5.4 Modes
+
+- **Coordinated.** One coordinator resolves (mode A) or merges (mode B) and sends
+  to the host. Followers register the CLUSTER_UPLINK pseudo-sink (§2.8): their
+  own host links stay up for control but carry no typing.
+- **Alone.** Each member resolves its own keys and sends on its own host link.
+  Used when configured, and **automatically** when the uplink is not ready (no
+  cluster link, link down, coordinator lost): the follower's uplink sink reports
+  not-ready and the arbiter falls through to its own USB/radio/BLE sink, exactly
+  as it falls from USB to the dongle today.
+
+Mode is a cluster setting (TBL_PERSONALITY gains a `cluster_mode` byte after
+`fwd_mode`, append-only, gated by a GET_LIMITS feature bit, §7.8).
+
+**Failover safety** (ruling Q15). A flapping wire must not type a key twice or
+leave one held:
+
+- **Hysteresis.** A follower drops to alone only after its uplink has been
+  not-ready for `CONFIG_REMAPPR_CLUSTER_FALLBACK_MS` (default 200 ms), and goes
+  back to coordinated only after the uplink has been ready that long again.
+- **Release on every switch.** At each switch the follower releases every held
+  key on the link it leaves, and the coordinator releases that member's keys,
+  the same way node-bus rule 21 releases a departed subtree today
+  (`subsys/remappr/node_bus/node_bus.c:588`).
+- **Arbiter semantics.** CLUSTER_UPLINK is a normal sink to the host-link
+  arbiter: `ready()` is the hysteresis output, a refused report is owed or a
+  stall exactly like USB's (`-EAGAIN` / `-ENOMEM` busy, #179), and it reports
+  `waking()` while the coordinator's host is waking (#174), so a key typed on
+  the follower wakes the PC instead of falling through.
+
+### 5.5 Config in a linked cluster
+
+Both paths, as ruled:
+
+- **Coordinator CONFIG_SYNC.** The node-bus already replicates the config:
+  HEARTBEAT carries the config identity and a node holding an older blob pulls it
+  (`CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC`, `subsys/remappr/node_bus/Kconfig:58-69`).
+  It is off by default and enabled only in `app/cluster_node/config_sync.conf`
+  and `tests/node_bus`. D3 makes it work on real images: the replicated blob
+  goes through the same store gate and COMMIT path as a pushed blob, and
+  persists. The coordinator sends a member only tables its GET_LIMITS feature
+  bits accept (§5.9); a member that cannot take the blob keeps its own and the
+  app is told.
+- **App push per member.** The app can push a blob to any member, through
+  CLUSTER.RELAY (§7.3) when the member is not directly attached. A member that
+  receives a push from the app keeps it; the coordinator's next heartbeat then
+  sees a different identity and the app decides which wins (the app pushes the
+  same blob to all members in the normal flow).
+
+### 5.6 Join
+
+- **Wired: automatic.** Plug the halves together; they elect and adopt one id.
+- **Wireless: a pair action.** A wireless member joins only after a pair action
+  on both sides and the cluster key (TBL_CLUSTER_SEC PSK) matches. The pair
+  action is both (ruling Q7): the existing radio pair binding on each half, and a
+  "Pair halves" button in the app that starts it on both through the relay.
+- **Factory reset of one member** (ruling Q11) clears its cluster id and side
+  with its other settings. A wired member rejoins on the next link (automatic
+  join); a wireless member needs the pair action again.
+- **App split / merge.** `CLUSTER.SPLIT` makes a member leave and mint its own id;
+  `CLUSTER.MERGE` gives a set of members one id (§7.1).
+
+### 5.7 Dongle-only
+
+When both halves bond to the dongle directly and have no link between them:
+
+- each half runs **alone** and sends its own reports;
+- the dongle OR-merges keyboard reports per pipe as it does today
+  (`lib/dongle_hub/hub.c:21-22`), so typing across halves works;
+- the app reads `cluster_id` from each node through the dongle relay and groups
+  them (§7.5). The dongle learns nothing new.
+
+Mode-A features that need one resolver (a layer key on the left half affecting
+the right) do not work in this topology unless the halves are also linked (§6
+row 5).
+
+The roster cap is `REMAPPR_ROSTER_MAX` (Kconfig, default 16, ruling Q6). In this
+topology the dongle's free pipes (7) are the limit; members beyond that need a
+wired or peer link to a bonded member.
+
+### 5.8 Power
+
+Ruling Q8: configurable per cluster (`cluster_power` in TBL_PERSONALITY,
+append-only), with these defaults:
+
+- **Wired cluster: the coordinator decides.** The coordinator runs the only idle
+  clock and sends its level (ACTIVE / IDLE / SLEEP / OFF) in HEARTBEAT; members
+  follow it. Any member's input counts as activity, and a key held on any member
+  keeps the cluster awake (audit #63's held count, summed over the roster). A
+  follower keypress while the cluster sleeps wakes the coordinator over the link.
+- **Wireless members: each its own clock.** Each member keeps its own power
+  clock (battery budgets differ); HEARTBEAT carries an `activity | held` flag, and
+  a coordinator never sleeps while a member reports held.
+- **Battery.** Each member reports its own SOC in the roster tail (§9.3) and in
+  GET_MEMBERS; the app shows it per member.
+- **Host suspend.** A key typed on a follower while the PC is suspended goes to
+  the coordinator, whose USB sink asks for remote wakeup (`waking()`, §5.4).
+
+### 5.9 Version skew
+
+Ruling Q9:
+
+- **Wire:** caps-gated as today (§0 wire rule); a feature runs only between
+  members that both set its bit.
+- **Coordinated mode needs the same firmware major** on every member. A member
+  with another major runs alone; GET_MEMBERS shows each member's version and the
+  app warns and offers "update all members".
+- **Config:** CONFIG_SYNC and the app send a member only tables its GET_LIMITS
+  feature bits accept (§7.8).
+- **Updating a cluster:** the app updates followers first, then the coordinator,
+  each through the relay when not attached (firmware-update plan D3, §12b), and
+  re-reads GET_MEMBERS after each.
+
+### 5.10 Event timing across members
+
+Ruling Q14. Tap-hold, combos and mod-tap that span members depend on the order in
+which keys were pressed, not the order in which they arrived (audit #58 fixed
+the order within one engine drain only).
+
+- Followers stamp every forwarded input event in **coordinator time**, using the
+  offset the node-bus TIME_SYNC step already measures at join
+  (`REMAPPR_PKT_TIME_SYNC`, `include/remappr/node_proto_msg.h:54`), refreshed
+  while the link is up. The stamp is an append-only field behind a caps bit.
+- The engine orders queued events by capture time across drains.
+- A combo or tap-hold window that spans members gets the link's measured p99
+  added to its decision deadline, so a late follower edge is not missed.
+
+---
+
+## 6. Topology matrix
+
+| # | Topology | Coordinator | Mode | Host links carrying input | Fallback | Latency path |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Wired halves (UART/SPI/I2C), one on USB | the USB half (election) | coordinated, A or B | coordinator's USB | follower alone if wire drops (it has no host link unless on USB/radio/BLE) | member → wire → coordinator → USB, < 2 ms added |
+| 2 | Wired halves, **both** on USB | election (transport class tie → UID) | coordinated | coordinator's USB only; follower USB control-only | either half alone on its own USB | as row 1 |
+| 3 | ESB or BLE peer link, one half on a host link | the host-linked half | coordinated | coordinator's link | follower alone via its own host link if it has one | member → peer radio → coordinator → host; ESB < 5 ms p99; BLE peer ≥ 7.5 ms, off by default (§8.3) |
+| 4 | Both halves on the dongle, no peer link | none (each alone) | alone | each half's pipe; dongle OR-merges | — | each half → dongle → USB, < 5 ms p99 |
+| 5 | Both on the dongle **and** a peer link | the elected half | **configurable**: alone via dongle, or coordinated over the dongle | alone: both pipes; coordinated: coordinator's pipe | coordinated → alone when the link drops | coordinated adds a peer hop; ships after measurement (§10 D6) |
+| 6 | Heterogeneous: keyboard + trackball / numpad / joystick | the keyboard (higher election score) or configured | coordinated; each function merged by the coordinator | coordinator's link, all functions | each member alone | as rows 1–3 by transport |
+
+Row 5 reuses the dongle's shared keyboard ticks (TDMA slots are per device
+class, not per node: `include/remappr/radio_proto.h:363-392`), so two keyboard
+halves on one dongle compete for the same keyboard sub-slots. That is fine for
+alone mode (each sends only its own changes) and is the reason coordinated-over-
+dongle ships only after it is measured.
+
+---
+
+## 7. Control plane and the app/client spec
+
+This section is the exact contract the app and client track implements
+(`feat/remappr-firmware-improvements` in the client and app repos). Every
+firmware wire change below is mirrored in `tools/control_cli` in the same
+firmware PR; the TS changes are listed in that PR's body for the app track.
+
+### 7.1 `NS_CLUSTER` (0x0C)
+
+New RUCP namespace. 0x00–0x0B are taken (`include/remappr/control.h:444-461`,
+SENSOR = 0x0A, HOST = 0x0B), so CLUSTER is **0x0C**. Served by any image with the
+cluster runtime; others answer `ERR_CMD` (RUCP §5.1 forward-compat law). It has
+a GET_MANIFEST entry with `ns_version = 1`; the client gates on it the way it
+gates every namespace since client #132 (`KNOWN_NS_VERSION`).
+
+| Op | Verb | Sealed | Request | Response |
+| --- | --- | --- | --- | --- |
+| 0x01 | GET_CLUSTER_INFO | no | — | `u64 id, u8 id_source, u8 mode, u8 fwd_mode, u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side`, then append-only `u8 flags` (bit0 id locked, §5.1; bit1 skew: a member runs alone because of its version, §5.9) |
+| 0x02 | GET_MEMBERS | no | `u8 start` | paged: `u8 total, u8 count, count × {u16 short_id, u8 uid[8], u8 side, u32 function_bits, u8 link (transport), u8 role, u8 battery_soc, u8 fw_major, u8 fw_minor, u8 fw_patch, u16 position_base}` |
+| 0x03 | SET_CLUSTER_ID | **yes** | `u64 id` (0 = clear to minted) | status |
+| 0x04 | SET_SIDE | **yes** | `u16 short_id, u8 side` (0xFF = clear to inferred) | status |
+| 0x05 | SPLIT | **yes** | `u16 short_id` | status |
+| 0x06 | MERGE | **yes** | `u64 id, u8 count, count × u16 short_id` | status |
+| 0x07 | RELAY | per inner frame | `0xE2` frame for a member (§7.3) | the member's `0xE2` reply |
+| EVENT | MEMBER_JOINED / MEMBER_LEFT / COORDINATOR_CHANGED | — | — | `u16 short_id, u8 uid_len, uid[]` via SUBSCRIBE_EVENTS (RUCP §7.5) |
+
+Member records are fixed-size (23 bytes; `uid` is the 64-bit node UID, §9.4) so
+a page fits the smallest transport chunk; the host pages with `start` until
+`start + count == total`.
+
+### 7.2 Stable node UID on the wire
+
+`GET_DEVICE_INFO` stays frozen. The UID and cluster id ride as the
+GET_PERSONALITY_MAP tail (§3.4), so the app learns both in the discovery
+round-trip it already makes, for direct and relayed nodes alike.
+
+### 7.3 Reaching members: node-bus MEMBER_INFO and `PKT_RUCP_RELAY`
+
+The node plan reserved a "node-bus relay leg" (node plan §7): an app attached to
+the coordinator cannot reach a follower's control plane. RUCP §6.2 step 3 already
+specifies the bytes: a relay re-injects the `0xE2` frame verbatim as the payload
+of a node-bus CONTROL packet, `dst = target_node`, opaque to every hop. This
+document implements it:
+
+- **`REMAPPR_PKT_RUCP_RELAY = 0x23`**, the next free node-bus packet type
+  (`include/remappr/node_proto_msg.h:44-91`, last is `NODE_DESCRIPTOR = 0x22`).
+  Payload = the `0xE2` frame verbatim (≤ `REMAPPR_CTRL_MAX_PAYLOAD = 128`,
+  `node_proto_msg.h:229`). The
+  member hands it to the same dispatcher USB uses; the reply returns the same way
+  with `dst` = the original `src`. Gated by caps bit `RUCP_RELAY` (§9.3).
+- **`MEMBER_INFO`**: each member's uid, side, function bits, fw version and
+  battery ride the roster tail (§9.3), so GET_MEMBERS answers from the
+  coordinator's roster with no extra round-trip.
+- **Directly attached app → member:** the app sends `CLUSTER.RELAY` to the
+  attached node with the member's `0xE2` frame (its UCH `target_node` = the
+  member's cluster short-id). The attached node forwards it as `PKT_RUCP_RELAY`.
+- Auth: the member's session is with the app (RUCP §6.2 step 4). A sealed inner
+  frame is opened only by the member; the relay never sees plaintext.
+- **What a member accepts over the relay** (ruling Q13): read verbs in
+  plaintext; every state-changing verb only sealed, whatever the image's dev
+  auth setting. A wired peer can therefore read a member but cannot change it
+  without the app's session. The client already sends relayed sealed calls at
+  their real length and re-handshakes on `ERR_AUTH` (client #127).
+
+### 7.4 Through the dongle: nested `0xE2` frames, dongle unchanged
+
+The dongle assigns RUCP short-ids by **pipe**: `pp->short_id = hub->pair_pipe`
+(`lib/dongle_hub/hub_pairing.c:183`, pipes 1..7, `include/remappr/dongle_hub.h:194`).
+Node-bus short-ids are allocated **per cluster** by ROUTE_UPDATE. Both spaces
+start at 1, so a single `target_node` cannot address "the follower behind the
+half bonded on pipe 3": RUCP §6.2 step 3 assumed one shared address space, and
+with a dumb dongle that does not hold.
+
+Fix without touching the dongle:
+
+```
+outer:  [0xE2][UCH target_node = pipe short-id of the bonded member, ns = CLUSTER]
+        [req: cmd = RELAY | seq | arg_len]
+        arg = inner: [0xE2][UCH target_node = cluster short-id of the far member]...
+```
+
+The dongle routes the outer frame by pipe exactly as today. The bonded member
+peels CLUSTER.RELAY and forwards the inner frame over the cluster link as
+`PKT_RUCP_RELAY`. Cost: the outer wrapper takes 13 bytes of the 64-byte radio
+CTRL payload (1 tag + 8 UCH + 4 request header), 15 on the reply. A node reports
+the reduced chunk size for relayed members in its `GET_LIMITS` reply; the app
+sizes chunks from it (RUCP §7.4).
+
+When members bond to the dongle directly (§5.7), each has its own pipe short-id
+and no nesting is needed.
+
+### 7.5 App grouping rules
+
+1. Discover every endpoint the host sees (USB, BLE, and each dongle's
+   `LIST_NODES`).
+2. For each, read `GET_PERSONALITY_MAP` (direct or relayed); take `cluster_id`
+   and `uid` from the tail. No tail → a standalone device (today's behavior).
+3. **One row per non-zero cluster id.** Members appear inside the row with
+   battery, link, side and firmware version, from `GET_MEMBERS` when a
+   coordinator is reachable, else from each member's own replies.
+4. A member reachable by two routes (USB and dongle) is one member, keyed by
+   uid; the app uses the best route (USB > dongle > BLE). The uid is the app's
+   one stable device key (ruling Q10): it replaces the serial-based key of app
+   #218 for snapshots, recents and auto-connect, and it is the client's
+   `NodeView.deviceId` (client #134) for relayed nodes.
+5. This works when the halves connect separately (row 4 of §6): two dongle pipes
+   reporting the same cluster id form one row.
+6. Cluster id 0 (not in a cluster) → one row per device, as today.
+
+### 7.6 Combined layout
+
+- **Same-image split.** Each half serves the **whole-board** layout from
+  `GET_KEY_LAYOUT` (both halves are built from the same JSON). The app reads
+  it from any reachable member.
+- **Heterogeneous cluster.** Each member serves its own layout; the app composes
+  them with each member's `position_base` (from GET_MEMBERS) and writes the
+  result as TBL_CLUSTER (table 21, ruling Q3), so the device remembers the
+  offsets with no app running. TBL_CLUSTER v2 adds the side map (§5.3) and is
+  gated by a feature bit (§7.8).
+
+### 7.7 Client mirror checklist (for the app track)
+
+- `NS_CLUSTER = 0x0C` and the op table above.
+- GET_PERSONALITY_MAP tail parse (§3.4), length-gated.
+- Nested-frame builder for dongle-relayed members (§7.4).
+- Grouping rules (§7.5) and a cluster row UI with members inside.
+- `control_cli`: `cluster-info`, `cluster-members`, `cluster-set-id`,
+  `cluster-set-side`, `cluster-split`, `cluster-merge`, `--via-member`.
+- NS_CLUSTER manifest / `ns_version` gating; the sealed verbs go through the
+  client's mutation path (`callMutation`, client #127).
+- The uid as `NodeView.deviceId` and as the app's stable key (§7.5).
+- The new GET_LIMITS feature bits (§7.8) before writing `cluster_mode`,
+  `cluster_power` or TBL_CLUSTER v2.
+- The per-member version and the skew flag (§5.9); "update all members".
+- The latency histograms in GET_DIAGNOSTICS (§11.1).
+- "Pair halves" (§5.6) and the BLE-peer opt-in with its latency label (§8.3).
+
+### 7.8 Blob gating
+
+Every blob change in this plan follows the audit's rule (#181): a host writes a
+table or a table version only to a device that sets its GET_LIMITS feature bit
+(`include/remappr/control.h`, bits 0–12 taken; KBD_EXT is bit 12). New bits:
+
+| Bit | Name | Gates |
+| --- | --- | --- |
+| 13 | CLUSTER_MODE | `cluster_mode` byte in TBL_PERSONALITY (§5.4) |
+| 14 | CLUSTER_POWER | `cluster_power` byte in TBL_PERSONALITY (§5.8) |
+| 15 | TBL_CLUSTER_V2 | TBL_CLUSTER v2 with the side map (§5.3, §7.6) |
+
+Each bit is set only by an image that applies the field, as for bits 6–11.
+
+---
+
+## 8. Cluster link transports
+
+### 8.1 `remappr_clink_ops`
+
+The node-bus already isolates its byte pipe: the UART backends are four
+functions behind one section (`subsys/remappr/node_bus/node_bus.c:778-951`):
+`tx_start`, `rx_start`, `rx_stop`, `reconfigure`, in an async and an IRQ
+variant, feeding `rx_rb` and clearing `tx_busy`. Nothing outside that section
+knows which one is compiled in. That seam becomes a vtable:
+
+```c
+struct remappr_clink_ops {
+    int  (*tx_start)(struct nb_port *p, size_t len);
+    int  (*rx_start)(struct nb_port *p);
+    void (*rx_stop)(struct nb_port *p);
+    int  (*reconfigure)(struct nb_port *p, const struct remappr_clink_cfg *cfg);
+};
+```
+
+`struct nb_port.uart` becomes a `const struct remappr_clink_ops *` plus a device
+pointer. COBS/CRC framing, the join FSM, election, ROUTE_UPDATE and CONFIG_SYNC
+are unchanged above it.
+
+### 8.2 `remappr,cluster-port` binding
+
+`remappr,node-bus-port` fixes `direction` in devicetree
+(`dts/bindings/remappr,node-bus-port.yaml:36-45`: `downstream` default or
+`upstream`). Two halves running the same image cannot both be downstream. The new
+binding:
+
+```yaml
+compatible: "remappr,cluster-port"
+properties:
+  transport: { type: string, enum: [uart, spi, i2c, esb-peer, ble-peer] }
+  bus:       { type: phandle }        # the UART/SPI/I2C device; absent for radio
+  direction: { type: string, enum: [auto, downstream, upstream], default: auto }
+  detect-gpios: { type: phandle-array }
+  attention-gpios: { type: phandle-array }   # SPI/I2C: target raises it to be polled
+  side-gpios: { type: phandle-array }        # the strap (§5.2), optional
+```
+
+`direction: auto` lets election decide; the port reconfigures after the election
+result (the observer list, §2.5). `remappr,node-bus-port` stays as an alias that
+maps to `transport = uart` with a fixed direction, so existing boards build
+unchanged.
+
+### 8.3 Transports, in build order
+
+| # | Transport | Notes |
+| --- | --- | --- |
+| 1 | UART/USART | Today's node-bus, behind the vtable. HW-proven. |
+| 2 | SPI | Controller role from side or strap (the left half drives by default); target raises `attention-gpios` when it has a frame. |
+| 3 | I2C | As SPI; controller polls on attention; lower rate, suits numpads and small members. |
+| 4 | ESB peer | Half ↔ half 2.4 GHz. **No dongle:** the host-linked half acts as a mini-hub for the other (it runs the hub pairing and a keyboard slot). **With a dongle:** both halves share the dongle's keyboard ticks (§6 row 5). Encrypted and bonded like a dongle link: the same `lib/radio_crypto` session, including the counter resync across lost frames (#179). |
+| 5 | BLE peer | nRF: multi-role (peripheral to the host, central or peripheral to the other half). STM32 + coprocessor: only via `hci_spi`, which excludes ESB on that coprocessor (`snippets/remappr-radio-spi/snippet.yml:8-9`: the coprocessor runs one personality at a time). Ruling Q4: built after the ESB peer, **off by default** (`CONFIG_REMAPPR_CLUSTER_BLE_PEER`), and the app enables it per cluster with a "≥ 7.5 ms, not for gaming" label. It has its own budget (§11.1) instead of the < 5 ms radio one. |
+
+The radio PHY seam stays chip-agnostic (§12b): ESB peer goes through
+`include/remappr/radio_phy.h`, not nrfx directly.
+
+---
+
+## 9. Any-device clusters
+
+### 9.1 Move the cluster code out of the keyboard
+
+`app/keyboard_node/src/kb_node_bus.c` (688 lines) holds the coordinator's
+resolve/place logic and the follower's forward path. It moves to
+`subsys/remappr/cluster/` and works on function reports instead of keyboard
+state, so a mouse or joystick member uses the same code.
+
+### 9.2 New input kinds
+
+The node-bus input record has a 4-bit kind (`node_proto_msg.h:96-113`). Taken:
+KEY 0x0, ENCODER 0x1, POINTER 0x2, CONSUMER 0x3, SYSCTRL 0x4, SLIDER 0x5.
+0x6–0xF are free.
+
+`REMAPPR_INPUT_POINTER` carries **pointer action edges**, not motion: a key bound
+to a mouse button or a move key is forwarded as an edge and the coordinator runs
+the accumulator (`app/keyboard_node/src/kb_pointer.c:17-19`,
+`kb_node_bus.c:585`). A trackball member needs real motion, so:
+
+| Kind | Name | Record |
+| --- | --- | --- |
+| 0x6 | MOTION | `i16 dx, i16 dy` (accumulated since last send, saturating) |
+| 0x7 | SCROLL | `i16 v, i16 h` |
+| 0x8 | AXIS | `u8 axis_rank, i16 value` (absolute; a lost event heals at the next move) |
+
+MOTION and SCROLL coalesce: the follower sends at most one record per cluster
+tick, so a 1 kHz sensor does not flood a UART.
+
+Resolved keyboard usages (tap B) ride the record's 16-bit `input_id`, so the
+international and LANG usages 0x78..0xA7 already fit. The coordinator sends them
+on its own host link through the KBD_EXT path (§2.3), and CLUSTER_UPLINK carries
+every function's reports, KBD_EXT included.
+
+### 9.3 New caps bits and roster tail
+
+Caps bits are taken through bit 12 (`REMAPPR_NODE_CAP_SLIDERS = 1u << 12`,
+`node_proto_msg.h:380`). Appended:
+
+| Bit | Name | Meaning |
+| --- | --- | --- |
+| 13 | MOTION | sends/accepts MOTION and SCROLL |
+| 14 | AXES | sends/accepts AXIS |
+| 15 | CLUSTER_ID | HELLO and ROSTER_SYNC carry `u64 cluster_id, u8 id_source` |
+| 16 | SIDE | HELLO and ROSTER_SYNC carry `u8 side, u8 side_source` |
+| 17 | RUCP_RELAY | accepts `PKT_RUCP_RELAY` (§7.3) |
+| 18 | EVENT_STAMP | INPUT_EVENT records carry a coordinator-time capture stamp (§5.10) |
+| 19 | POWER_LEVEL | HEARTBEAT carries the power level or the `activity | held` flag (§5.8) |
+
+The roster entry tail (behind CLUSTER_ID): uid, side, function bits, fw version
+(major, minor, patch), battery SOC. A peer without the bits gets today's roster
+bytes.
+
+### 9.4 Real per-node UID
+
+Replace the synthetic HELLO UID (`node_bus.c:1078-1083`) with a 64-bit hash of
+the full hwinfo device id the radio link already reads (`radio_link.c:798`). The
+STM32 id is 12 bytes and nRF ids are 8; hashing the whole id keeps every chip's
+UID unique at a fixed 8 bytes, so one value serves HELLO, the roster tail,
+GET_MEMBERS, the personality-map tail and the app's device key (ruling Q10). The
+UID length on the wire is already variable (`uid_len`, `REMAPPR_HELLO_UID_MAX`),
+so this is a value change, not a format change. Static TBL_CLUSTER entries keyed by the old
+synthetic UID stop matching; the self-describing join (node plan §8.1) places
+the member instead, and the app rewrites TBL_CLUSTER with real UIDs (§7.6).
+
+---
+
+## 10. Phases
+
+Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
+
+### D1 — Shared runtime, keyboard on `device_config`
+
+- **Goal:** one device runtime; the keyboard applies config through
+  `device_config`; every image boots through `remappr_boot_run()` with
+  `.config_load`; role observer list.
+- **Files:** `subsys/remappr/device_runtime/` (new), `subsys/remappr/device_config/`,
+  `app/keyboard_node/src/{kb_config,kb_control,main}.c`, `app/mouse/src/`,
+  `app/joystick/src/`, `subsys/remappr/node_bus/node_bus_roster.c`.
+- **Wire:** none.
+- **Also:** `device_runtime` selects `REMAPPR_CONTROL_AUTH_WIRED`, so release
+  builds of the mouse and joystick get the keyboard's checks (§4.3); every
+  settings key keeps its path (§3.5).
+- **Tests:** manifest and personality-map snapshots per image, byte-identical
+  before/after; device_config accept-missing test; boot test with `.config_load`;
+  a settings-key snapshot per image (same keys before/after); negative release
+  builds for mouse and joystick with auth off.
+- **HIL:** U5A5 keyboard boots, types, takes a push; mouse and joystick on the
+  nRF52840 DK unchanged.
+
+### D2 — `app/remappr`, presets, CI matrix, delete old apps
+
+- **Goal:** one app dir; presets build every image; `priority_class` orders
+  module start; old dirs deleted per preset after its gate.
+- **Files:** `app/remappr/` (new), `.github/workflows/ci.yml`,
+  `tools/cluster_sim/`, `tests/hil/`, snippets that name `app/keyboard_node`,
+  every `<app>_` user in §3.5 (board-gen's `-D<app>_SHIELD` in the client,
+  `app/*/sample.yaml`, CLion presets, `bench-tools/`, the update tooling).
+- **Wire:** GET_PERSONALITY_MAP `function_bits` tail.
+- **Tests:** CI builds every preset × board; size gate per preset (§11); the
+  symbol-absence check (invariant 1) for every feature a preset turns off.
+- **HIL:** each preset on its bench board before its old dir is deleted.
+
+### D3 — Cluster identity, side, uplink, alone, NS_CLUSTER, relay
+
+- **Goal:** cluster id and side in settings (with the optional lock); side-stable
+  numbering; CLUSTER_UPLINK sink with failover hysteresis and release on switch
+  (§5.4); alone mode + automatic fallback; CONFIG_SYNC on real images, filtered
+  by feature bits; cluster power (§5.8); version skew (§5.9); capture stamps
+  (§5.10); NS_CLUSTER; `PKT_RUCP_RELAY` with reads-plain / writes-sealed (§7.3);
+  nested frames through the dongle; the board-gen `sides` contract (§3.6);
+  latency histograms (§11.1).
+- **Files:** `subsys/remappr/cluster/` (new), `subsys/remappr/node_bus/`,
+  `subsys/remappr/host_link/`, `subsys/remappr/control/`, `tools/control_cli`.
+- **Wire:** NS_CLUSTER 0x0C, PKT 0x23, caps 15–19, GET_LIMITS bits 13–15,
+  personality-map `cluster_id`/uid tail, roster tail.
+- **Tests:** `tools/cluster_sim` scenarios (its per-direction delay queue from
+  #188 makes link flaps scriptable): coordinator swap keeps numbering; follower
+  falls back to alone after the hysteresis and back, with no double or stuck
+  key; relay reaches a follower; an unsealed write over the relay is refused;
+  nested relay; a held follower key keeps the coordinator awake; cross-member
+  tap-hold resolves by capture time under injected jitter; a member with another
+  major runs alone.
+- **HIL:** U5A5 + U575 wired split over USART: one device in `control_cli`,
+  coordinator swap, unplug fallback.
+
+### D4 — Transport vtable, SPI, I2C (can run in parallel after D1)
+
+- **Goal:** `remappr_clink_ops`, `remappr,cluster-port`, `direction: auto`, SPI
+  and I2C backends.
+- **Wire:** none (framing unchanged).
+- **Tests:** UART regression under the vtable; SPI/I2C emulator tests.
+- **HIL:** U5A5 ↔ U575 over SPI and I2C, < 2 ms added p99.
+
+### D5 — Any-device clusters
+
+- **Goal:** cluster code on function reports; MOTION/SCROLL/AXIS; real UID.
+- **Wire:** kinds 0x6–0x8, caps 13–14, real UID value.
+- **HIL:** keyboard + mouse DK wired as one device; trackball motion through the
+  coordinator.
+
+### D6 — ESB peer, then BLE peer; coordinated-over-dongle measured
+
+- **Goal:** wireless members (supersedes node plan §1.6 / A.6).
+- **HIL:** two free nRF52840 DKs as ESB-peer halves; latency p99 < 5 ms; then the
+  BLE peer (off by default, measured against its own budget, §11.1);
+  coordinated-over-dongle measured before it is offered.
+
+### D7 — Inferred sides, conflicts, deferred-init matrices
+
+- **Goal:** USB-half and complement inference; conflict rules (two strapped
+  lefts, two app-set sides); side-gated part deferred init.
+- **HIL:** reversible-PCB build on both bench Nucleos.
+
+---
+
+## 11. Risks
+
+- **Per-image flash, RAM and storage.** The single app must not grow any image.
+  A size gate per preset in CI fails a PR that grows an image beyond its budget,
+  and every buffer and partition is sized from that image's configuration
+  (invariant 1).
+- **ESB and BLE are exclusive on the coprocessor tier.** An STM32 + coprocessor
+  half cannot run an ESB peer link and BLE at once (§8.3).
+- **Shared TDMA keyboard ticks.** Two keyboard halves on one dongle share the
+  keyboard sub-slots (`radio_proto.h:363-392`); coordinated-over-dongle may add
+  a slot of latency.
+- **BLE connection interval.** The shortest BLE interval is 7.5 ms, already over
+  the < 5 ms radio budget; BLE peer gets its own budget and is off by default
+  (§8.3, §11.1).
+- **Wireless peer encryption.** A half-to-half radio link must be encrypted and
+  bonded like a dongle link; the pairing action (§5.6) covers it.
+- **Failover is mode B unless the keymap is replicated.** If the coordinator dies
+  and the follower takes over without the whole-board keymap, it can only run
+  mode B. CONFIG_SYNC on real images (§5.5) closes this.
+- **Migration churn.** CI, the HIL rig script, `control_cli`, snippets and docs
+  name the old app dirs; D2 updates them per preset (§3.5).
+- **Lost state on update.** A settings key or slot layout that changes in the
+  move would reset a user's keymap or bonds on the first update; the
+  settings-key snapshot (D1) and the migration rule (§3.5) guard it.
+- **Uplink flaps.** A marginal wire would type keys twice or leave them held
+  without the hysteresis and release rules (§5.4).
+
+### 11.1 Measuring latency
+
+Ruling Q12: both, for different jobs.
+
+- **Firmware histograms (every run).** Each event carries its capture stamp in
+  coordinator time (§5.10); the coordinator records capture → host-submit
+  latency per member and per transport in log2 buckets, served by
+  GET_DIAGNOSTICS (append-only tail) and printed by `control_cli diagnostics`.
+  CI's `cluster_sim` checks them against the budget; the HIL gates read them.
+- **GPIO + logic analyzer (calibration).** A test build toggles a pin at capture
+  and at USB submit on the coordinator; a logic analyzer measures the true
+  latency once per transport and checks the histogram against it.
+- **Budgets:** wired < 2 ms added p99, ESB peer < 5 ms p99, BLE peer its own
+  budget (≥ 7.5 ms, reported, not gated).
+
+---
+
+## 12. Later roadmap (not in D1–D7)
+
+Each becomes a new function bit (§2.3) when it is built. Streams stay
+member-local: a cluster forwards control and input, never audio or image data.
+
+- **Audio.** USB Audio Class sound card; mixer controller (knobs and sliders
+  as host volume controls); wireless audio; sound on the device (clicks, alerts).
+- **MIDI.** USB MIDI function; keys, knobs and sliders as MIDI controls.
+- **Stream deck.** Keys with displays; a bulk vendor function for key images.
+- **Sim gear.** AXIS16 (16-bit axes); PID force feedback (PID_FFB).
+- **Pen / touch.** Digitizer function.
+
+## 12b. Cross-plan alignment
+
+- **`docs/firmware-update-plan.md`** (v0.7, D1–D15 ruled; on `main` since PR #167). One image per preset per board, which matches D14/D15
+  (every keyboard has its own build; hardware stays in the build). USB updates
+  both chips (`remappr-forward`): the coprocessor sub-image is a preset's
+  sysbuild child, so the forward path is unchanged. Updates through the dongle
+  (D3) use the same relay this document nests (§7.4); a relayed cluster member
+  is just one more `target_node`.
+- **`docs/vendor-device-k5v2-port-plan.md`** (untracked draft). WB32F3G71 + TLSR8253:
+  a non-Nordic radio. `app/remappr` and the coprocessor tier must stay
+  chip-agnostic: the radio PHY seam (`include/remappr/radio_phy.h`) and the SPI
+  link v2 verbs are the only contract between host and radio chip, and
+  `src/coproc/` is one implementation of it, not the definition.
+- **Bench reality for the HIL gates.** U5A5 and U575 Nucleos (wired split over
+  USART, later SPI/I2C), nRF52840 DKs (mouse, coprocessor), a dongle DK and the
+  dongle stick, a J-Link. No nRF54 DK. The ESB-peer split (D6) needs two free
+  nRF52840 DKs.
+
+---
+
+## 13. Rulings (2026-11-14)
+
+The v0.1 open questions and the v0.2 additions, ruled by the user:
+
+| # | Question | Ruling | Where |
+| --- | --- | --- | --- |
+| Q1 | Build-id lock | Both, configurable: `CONFIG_REMAPPR_CLUSTER_ID_LOCK` (default n) | §5.1 |
+| Q2 | Merge of two minted ids | A wire is enough, unless a cluster PSK is set | §5.1 |
+| Q3 | Member layout offsets | TBL_CLUSTER (table 21), v2 adds the side map | §7.6 |
+| Q4 | BLE peer latency | Built after ESB, off by default, app opt-in labelled ≥ 7.5 ms | §8.3 |
+| Q5 | Runtime function disable | No: the function set is build-time only | §2.3 |
+| Q6 | Cluster size | Kconfig, default 16; dongle pipes limit dongle-only | §5.7 |
+| Q7 | Half-pairing UX | Both: the radio pair binding and an app button | §5.6 |
+| Q8 | Cluster power | Configurable; wired → the coordinator decides, wireless → own clock + held flag | §5.8 |
+| Q9 | Version skew | Caps-gated wire; coordinated needs the same major; feature-bit-filtered config | §5.9 |
+| Q10 | Identity | One 64-bit hash of the hwinfo id everywhere | §9.4, §7.5 |
+| Q11 | Factory reset of one member | Leaves the cluster; wired rejoins, wireless re-pairs | §5.6 |
+| Q12 | Latency measurement | Firmware histograms and a logic-analyzer calibration | §11.1 |
+| Q13 | Relay security | Reads plaintext, every write sealed | §7.3 |
+| Q14 | Cross-member event order | TIME_SYNC capture stamps | §5.10 |
+| Q15 | Uplink failover | Hysteresis (default 200 ms) and release on every switch | §5.4 |
+
+No question is open. The plan still needs the user's approval before D1 starts.
