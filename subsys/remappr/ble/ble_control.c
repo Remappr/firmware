@@ -233,6 +233,7 @@ void remappr_ble_control_on_disconnect(struct bt_conn *conn)
 		/* Tear down the auth session, but on the dispatch thread: resetting
 		 * the PSA session here (Bluetooth RX context) would race dispatch. */
 		atomic_set(&pending_reset, 1);
+		remappr_app_loop_wake();
 	}
 }
 

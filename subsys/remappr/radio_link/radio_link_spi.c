@@ -26,6 +26,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/app_loop.h> /* wake the run loop for a control frame */
 #include <remappr/radio.h>
 #include <remappr/radio_proto.h>
 #include <remappr/hid_report.h>
@@ -1100,6 +1101,7 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		if (k_msgq_put(&ctrl_rx_q, &c, K_NO_WAIT) != 0) {
 			LOG_WRN("Control RX queue full, relayed frame dropped");
 		}
+		remappr_app_loop_wake(); /* served by the run loop */
 		break;
 	}
 	case REMAPPR_SPI_LINK_RSSI_UPDATE:

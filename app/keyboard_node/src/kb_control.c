@@ -671,6 +671,7 @@ static void kb_role_event_cb(uint8_t role, void *user)
 	kb_node_bus_reset_forward();
 	kb_coordinator_reset_remote();
 	atomic_set(&kb_role_event_pending, 1);
+	remappr_app_loop_wake(); /* control_poll() emits it on the run loop */
 }
 
 /* Push a RUCP UCH(EVENT) role event to any host subscribed via SUBSCRIBE_EVENTS;
