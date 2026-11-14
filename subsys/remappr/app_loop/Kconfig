@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_APP_LOOP
-	bool "Event-driven app run loop (wake on work, no fixed tick)"
+	bool
 	depends on REMAPPR
 	select POLL
 	help
@@ -10,4 +10,7 @@ config REMAPPR_APP_LOOP
 	  queue and one wake semaphore until it has work: an input event, a
 	  control request, a slider move, or its own next deadline. Producers
 	  that hand the loop work outside its queue call remappr_app_loop_wake().
-	  An app selects this by default; without it the wake is a no-op.
+	  No prompt: a device app whose loop waits with remappr_app_loop_wait()
+	  turns it on in its own Kconfig (a default no .conf can override).
+	  Without it remappr_app_loop_wake() is a no-op, so producers in apps
+	  without such a loop build unchanged.
