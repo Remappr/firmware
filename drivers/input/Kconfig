@@ -188,7 +188,6 @@ config REMAPPR_PAW3395_ADAPTER
 
 config REMAPPR_PAW3395_SHELL
 	bool "PAW3395: bench shell commands"
-	default y
 	depends on REMAPPR_PAW3395_INPUT && SHELL
 	help
 	  "paw3395 ..." shell commands over every setting and procedure of
@@ -196,3 +195,7 @@ config REMAPPR_PAW3395_SHELL
 	  check, resolution, mode, lift, angle snap and tune, mounting, AWAKE,
 	  rest timings, shutdown and wake, a RawData frame, the lift cut-off
 	  calibration and raw register access.
+
+	  Off unless asked for (tests/hil/mouse/shell.conf turns it on): an
+	  image that has a shell for something else does not get raw register
+	  access to the sensor with it.
