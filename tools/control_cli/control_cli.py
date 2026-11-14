@@ -32,8 +32,11 @@ import tempfile
 import time
 
 from remappr_link import (  # noqa: F401 — bench scripts use cc.find_control_hidraw
-    WANT_DONGLE, WANT_NODE, Link, Want, find_control_hidraw, open_link)
+    SEAL_PLAIN_DIRECT, SEAL_PLAIN_RELAY, STATUS_ERR_AUTH, WANT_DONGLE, WANT_NODE, Link,
+    Session, Want, find_control_hidraw, load_host_key, open_link)
 from remappr_proto import (
+    LIMITS_CAPACITY_SATURATED,
+    STATUS_ERR_STATE,
     CMD_COMMIT_CONFIG,
     CMD_GET_CLUSTER_DIAG,
     CMD_GET_DEVICE_INFO,
@@ -165,7 +168,9 @@ from remappr_proto import (
     hw_cap_names,
     hw_caps_of,
     parse_input_layout_page,
+    StatusError,
     parse_joy_config,
+    parse_limits,
     parse_joy_state,
     parse_joy_suggest,
     parse_sensor_status,
@@ -221,24 +226,20 @@ def cmd_schema(ctrl: Control) -> None:
     print(f"  schema version: {schema}")
 
 
-def cmd_limits(ctrl: Control) -> None:
-    # COMMON GET_LIMITS (§7.4) addressed to the device itself (target 0). Works on
-    # a node and on the dongle's own identity (the dongle reports feature_bitmask 0).
-    data = ctrl.universal_ok(NS_COMMON, CMD_GET_LIMITS, 0)
-    if len(data) < 12:
-        raise ControlError(f"limits payload too short ({len(data)} B)")
-    unsealed, sealed, frame_cap, blob_align, max_cfg = struct.unpack(
-        "<HHHHH", data[:10])
-    print(f"  max_unsealed_chunk : {unsealed} B")
-    print(f"  max_sealed_chunk   : {sealed} B")
-    print(f"  transport_frame_cap: {frame_cap} B")
-    print(f"  blob_align         : {blob_align} B")
-    print(f"  max_config_bytes   : {max_cfg}")
-    print(f"  max_outstanding    : {data[10]}")
-    print(f"  supports_frag      : {'yes' if data[11] else 'no'}")
+def cmd_limits(ctrl: Control, short_id: int = 0) -> None:
+    # COMMON GET_LIMITS (§7.4). Works on a node, relayed, and on the dongle's own
+    # identity (the dongle reports feature_bitmask 0).
+    lim = parse_limits(ctrl.read(NS_COMMON, CMD_GET_LIMITS, short_id))
+    print(f"  max_unsealed_chunk : {lim['max_unsealed_chunk']} B")
+    print(f"  max_sealed_chunk   : {lim['max_sealed_chunk']} B")
+    print(f"  transport_frame_cap: {lim['frame_cap']} B")
+    print(f"  blob_align         : {lim['blob_align']} B")
+    print(f"  max_config_bytes   : {lim['max_config_bytes']}")
+    print(f"  max_outstanding    : {lim['max_outstanding']}")
+    print(f"  supports_frag      : {'yes' if lim['supports_frag'] else 'no'}")
     # feature_bitmask is Phase-2+; a 12-byte payload (older firmware) means 0.
-    if len(data) >= 16:
-        (features,) = struct.unpack("<I", data[12:16])
+    features = lim["features"]
+    if features is not None:
         names = [name for bit, name in LIMITS_FEATURE_BITS if features & bit]
         known = 0
         for bit, _ in LIMITS_FEATURE_BITS:
@@ -309,8 +310,13 @@ def cmd_node_info(ctrl: Control, short_id: int) -> None:
 def cmd_get_master(ctrl: Control) -> None:
     """DONGLE.GET_MASTER — print the record of the topology master node (§5), or
     a notice when none is known (only v2/legacy nodes, which carry no role)."""
-    data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_MASTER)
-    if not data:
+    try:
+        data = ctrl.universal_ok(NS_DONGLE, DONGLE_GET_MASTER)
+    except StatusError as e:
+        # The dongle answers ERR_STATE when no bonded node reported a MAIN
+        # election bit (none yet, or only v2/legacy nodes); never an empty reply.
+        if e.status != STATUS_ERR_STATE:
+            raise
         print("  no master node")
         return
     _print_node(decode_node_record(data[:NODE_REC_LEN]))
@@ -337,7 +343,7 @@ def cmd_unpair(ctrl: Control, short_id: int = 0) -> None:
     for a fresh pair (P1 node re-pair). The verb is mutating + owner-sealed, so
     this plaintext bring-up tool can only drive it on a no-auth node; an auth
     node answers ERR_AUTH (drive it from the app's sealed §19 session instead)."""
-    ctrl.universal_ok(NS_COMMON, CMD_UNPAIR_RADIO, short_id)
+    ctrl.mutate(NS_COMMON, CMD_UNPAIR_RADIO, short_id)
     where = f"node 0x{short_id:04x}" if short_id else "attached node"
     print(f"  {where}: unpaired — bond forgotten, re-armed for a fresh pair")
 
@@ -541,8 +547,7 @@ def cmd_haptic(ctrl: Control, effect: int, intensity: int, duration: int,
                short_id: int = 0) -> None:
     """LIGHTING.HAPTIC_PULSE — fire a haptic effect cluster-wide (§7/§18)."""
     arg = struct.pack("<BBH", effect, intensity, duration)
-    ctrl.universal_ok(NS_LIGHTING, LIGHT_HAPTIC_PULSE, short_id, arg,
-                      retries=RELAY_READ_RETRIES if short_id else 0)
+    ctrl.mutate(NS_LIGHTING, LIGHT_HAPTIC_PULSE, short_id, arg)
     print(f"  haptic effect {effect} fired "
           f"(intensity {intensity}, duration {duration} ms)")
 
@@ -555,8 +560,7 @@ def cmd_display(ctrl: Control, slot: int, text: str, clear: bool, invert: bool,
         raise ControlError(f"text too long ({len(raw)} B, max 30)")
     flags = (1 if clear else 0) | (2 if invert else 0)
     arg = struct.pack("<BBB", slot, flags, len(raw)) + raw
-    ctrl.universal_ok(NS_LIGHTING, LIGHT_SET_DISPLAY, short_id, arg,
-                      retries=RELAY_READ_RETRIES if short_id else 0)
+    ctrl.mutate(NS_LIGHTING, LIGHT_SET_DISPLAY, short_id, arg)
     print(f"  display slot {slot} <- {text!r}"
           f"{' (clear)' if clear else ''}{' (invert)' if invert else ''}")
 
@@ -566,8 +570,7 @@ def cmd_display(ctrl: Control, slot: int, text: str, clear: bool, invert: bool,
 def cmd_mouse_config(ctrl: Control, short_id: int = 0) -> None:
     """MOUSE.GET_MOTION_CONFIG — the pointer device's DPI range + current
     DPI / acceleration profile / scroll mode (§5.4)."""
-    data = ctrl.universal_ok(NS_MOUSE, MOUSE_GET_MOTION_CONFIG, short_id,
-                             retries=RELAY_READ_RETRIES if short_id else 0)
+    data = ctrl.read(NS_MOUSE, MOUSE_GET_MOTION_CONFIG, short_id)
     if len(data) < 12:
         raise ControlError(f"motion-config payload too short ({len(data)} B)")
     version, _r, dmin, dmax, step, dpi, accel, scroll = struct.unpack(
@@ -582,7 +585,7 @@ def cmd_mouse_config(ctrl: Control, short_id: int = 0) -> None:
 def cmd_mouse_set(ctrl: Control, verb: int, arg: bytes, label: str,
                   short_id: int = 0) -> None:
     """One MOUSE setter (SET_DPI / SET_ACCEL_PROFILE / SET_SCROLL_MODE)."""
-    ctrl.universal_ok(NS_MOUSE, verb, short_id, arg)
+    ctrl.mutate(NS_MOUSE, verb, short_id, arg)
     print(f"  {label} set")
 
 
@@ -597,8 +600,8 @@ def cmd_mouse_set(ctrl: Control, verb: int, arg: bytes, label: str,
 def cmd_joy_cal(ctrl: Control, which: int, step: str, short_id: int = 0) -> None:
     """JOYSTICK.CALIBRATE one step; FINISH prints the deadzones the capture
     suggests (input-layout plan §4). @p short_id: a joystick behind the dongle."""
-    data = ctrl.universal_ok(NS_JOYSTICK, JOY_CALIBRATE, short_id,
-                             bytes([which, JOY_CAL_STEPS[step]]))
+    data = ctrl.mutate(NS_JOYSTICK, JOY_CALIBRATE, short_id,
+                       bytes([which, JOY_CAL_STEPS[step]]))
     name = "all" if which == JOY_CAL_ALL else str(which)
     print(f"  calibrate {name}: {step}")
     for i, (inner, outer) in enumerate(parse_joy_suggest(data)):
@@ -614,9 +617,8 @@ def _joy_axis_name(out: int) -> str:
 def cmd_joy_state(ctrl: Control, short_id: int = 0) -> None:
     """JOYSTICK.GET_AXIS_STATE — each analog input's raw count and the value
     it puts on its axis, the buttons and the hat."""
-    st = parse_joy_state(ctrl.universal_ok(
-        NS_JOYSTICK, JOY_GET_AXIS_STATE, short_id,
-        retries=RELAY_READ_RETRIES if short_id else 0))
+    st = parse_joy_state(ctrl.read(
+        NS_JOYSTICK, JOY_GET_AXIS_STATE, short_id))
     for i, (raw, value) in enumerate(st["inputs"]):
         print(f"  input {i}: raw {raw:5d}  value {value:6d}")
     pressed = [str(b + 1) for b in range(32) if st["buttons"] >> b & 1]
@@ -627,9 +629,8 @@ def cmd_joy_state(ctrl: Control, short_id: int = 0) -> None:
 def cmd_joy_config(ctrl: Control, short_id: int = 0) -> None:
     """JOYSTICK.GET_AXIS_CONFIG — each analog input's axis, curve, deadzones
     and calibration."""
-    cfg = parse_joy_config(ctrl.universal_ok(
-        NS_JOYSTICK, JOY_GET_AXIS_CONFIG, short_id,
-        retries=RELAY_READ_RETRIES if short_id else 0))
+    cfg = parse_joy_config(ctrl.read(
+        NS_JOYSTICK, JOY_GET_AXIS_CONFIG, short_id))
     print(f"  hat: {cfg['hat_ways']}-way")
     for i, a in enumerate(cfg["axes"]):
         inv = " inverted" if a["flags"] & JOY_FLAG_INVERT else ""
@@ -656,17 +657,16 @@ def _sensor_setting_id(name: str) -> int:
 
 def _sensor_settings(ctrl: Control, sensor: int, count: int, short_id: int,
                      ch: int = 0) -> list[dict]:
-    retries = RELAY_READ_RETRIES if short_id else 0
     arg = (lambda pos: bytes([sensor, pos, ch])) if ch else (lambda pos: bytes([sensor, pos]))
-    return [parse_setting(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SETTING, short_id,
-                                            arg(pos), retries=retries))
+    return [parse_setting(ctrl.read(NS_SENSOR, SENSOR_GET_SETTING, short_id,
+                                    arg(pos)))
             for pos in range(count)]
 
 
 def _part_ns1(ctrl: Control, short_id: int) -> bool:
     """Does the device speak PART ns_version 1 (channel bytes)?"""
-    _, recs = parse_sensors(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SENSORS, short_id,
-                                              bytes([0])))
+    _, recs = parse_sensors(ctrl.read(NS_SENSOR, SENSOR_GET_SENSORS, short_id,
+                                      bytes([0])))
     return bool(recs) and recs[0]["ns1"]
 
 
@@ -692,11 +692,10 @@ def _show_setting(s: dict) -> str:
 def cmd_sensors(ctrl: Control, short_id: int = 0) -> None:
     """SENSOR.GET_SENSORS, then each sensor's settings, procedures and metrics
     (* = an option that needs its procedure's result first)."""
-    retries = RELAY_READ_RETRIES if short_id else 0
     total, recs = 1, []
     while len(recs) < total:
-        total, page = parse_sensors(ctrl.universal_ok(
-            NS_SENSOR, SENSOR_GET_SENSORS, short_id, bytes([len(recs)]), retries=retries))
+        total, page = parse_sensors(ctrl.read(
+            NS_SENSOR, SENSOR_GET_SENSORS, short_id, bytes([len(recs)])))
         if not page:
             break
         recs += page
@@ -709,8 +708,8 @@ def cmd_sensors(ctrl: Control, short_id: int = 0) -> None:
                     print(f"    {'ch' + str(ch) + ' ' if r['channels'] > 1 else ''}"
                           f"{_show_setting(s)}")
         for pos in range(r["procedures"]):
-            p = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE, short_id,
-                                  bytes([r["index"], pos]), retries=retries)
+            p = ctrl.read(NS_SENSOR, SENSOR_GET_PROCEDURE, short_id,
+                          bytes([r["index"], pos]))
             name, _ = sensor_name(p, 4)
             print(f"    procedure 0x{p[1]:02x} \"{name}\": {p[2]} phase(s)"
                   f"{', keeps a result' if p[3] & 1 else ''}")
@@ -718,14 +717,15 @@ def cmd_sensors(ctrl: Control, short_id: int = 0) -> None:
             cmd_sensor_metrics(ctrl, r["index"], short_id, indent="    ")
 
 
-def cmd_sensor_get(ctrl: Control, sensor: int, setting: str, short_id: int = 0) -> None:
-    """One setting by registry name or id."""
+def cmd_sensor_get(ctrl: Control, sensor: int, setting: str, short_id: int = 0,
+                   ch: int = 0) -> None:
+    """One setting by registry name or id (of channel @p ch)."""
     want = _sensor_setting_id(setting)
-    _, recs = parse_sensors(ctrl.universal_ok(NS_SENSOR, SENSOR_GET_SENSORS, short_id,
-                                              bytes([sensor])))
+    _, recs = parse_sensors(ctrl.read(NS_SENSOR, SENSOR_GET_SENSORS, short_id,
+                                      bytes([sensor])))
     if not recs or recs[0]["index"] != sensor:
         raise ControlError(f"no sensor {sensor}")
-    for s in _sensor_settings(ctrl, sensor, recs[0]["settings"], short_id):
+    for s in _sensor_settings(ctrl, sensor, recs[0]["settings"], short_id, ch):
         if s["id"] == want:
             print(f"  {_show_setting(s)}")
             return
@@ -738,7 +738,7 @@ def cmd_sensor_set(ctrl: Control, sensor: int, setting: str, value: int,
     sid = _sensor_setting_id(setting)
     arg = (struct.pack("<BBBi", sensor, sid, ch, value) if _part_ns1(ctrl, short_id)
            else struct.pack("<BBi", sensor, sid, value))
-    data = ctrl.universal_ok(NS_SENSOR, SENSOR_SET_SETTING, short_id, arg)
+    data = ctrl.mutate(NS_SENSOR, SENSOR_SET_SETTING, short_id, arg)
     applied = struct.unpack_from("<i", data)[0]
     print(f"  {setting} = {applied} (live until the next commit)")
 
@@ -749,7 +749,7 @@ def _host_key(key: str) -> int:
 
 def cmd_host_keys(ctrl: Control, short_id: int = 0) -> None:
     """HOST.GET_HOST_KEYS: the keys the stored screens show."""
-    data = ctrl.universal_ok(NS_HOST, HOST_GET_KEYS, short_id)
+    data = ctrl.read(NS_HOST, HOST_GET_KEYS, short_id)
     names = {v: k for k, v in HOST_KEYS.items()}
     keys = list(data[2:2 + data[1]])
     print("  keys: " + (", ".join(names.get(k, hex(k)) for k in keys) or "none"))
@@ -764,7 +764,7 @@ def cmd_host_set(ctrl: Control, key: str, kind: str, value: str, short_id: int =
         for off in range(0, max(len(raw), 1), HOST_DATA_MAX):
             piece = raw[off:off + HOST_DATA_MAX]
             arg = struct.pack("<BBBB", k, HOST_TEXT, off, len(raw)) + piece
-            ctrl.universal_ok(NS_HOST, HOST_SET_VALUE, short_id, arg)
+            ctrl.mutate(NS_HOST, HOST_SET_VALUE, short_id, arg)
     else:
         if kind == "time" and value == "now":
             import time as _t
@@ -774,13 +774,13 @@ def cmd_host_set(ctrl: Control, key: str, kind: str, value: str, short_id: int =
             num = int(value, 0)
         t = HOST_TIME if kind == "time" else HOST_INT
         arg = struct.pack("<BBBBi" if t == HOST_INT else "<BBBBI", k, t, 0, 4, num)
-        ctrl.universal_ok(NS_HOST, HOST_SET_VALUE, short_id, arg)
+        ctrl.mutate(NS_HOST, HOST_SET_VALUE, short_id, arg)
     print(f"  {key} <- {value!r} ({kind})")
 
 
 def cmd_host_clear(ctrl: Control, short_id: int = 0) -> None:
     """HOST.CLEAR_HOST_VALUES."""
-    ctrl.universal_ok(NS_HOST, HOST_CLEAR, short_id)
+    ctrl.mutate(NS_HOST, HOST_CLEAR, short_id)
     print("  host values cleared")
 
 
@@ -798,35 +798,34 @@ def cmd_sensor_cal(ctrl: Control, sensor: int, step: str, proc: int,
     """PART.RUN_PROCEDURE one step, or (status) GET_PROCEDURE_STATUS, or (result)
     GET_PROCEDURE_RESULT; --watch polls the status until the procedure stops."""
     if step == "result":
-        data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE_RESULT, short_id,
-                                 bytes([sensor, proc, ch]))
+        data = ctrl.read(NS_SENSOR, SENSOR_GET_PROCEDURE_RESULT, short_id,
+                         bytes([sensor, proc, ch]))
         sugg = [struct.unpack_from("<Bi", data, 2 + 5 * i) for i in range(data[1])]
         print("  suggests: " + (", ".join(
             f"{SENSOR_SETTING_NAMES.get(i, hex(i))} {v}" for i, v in sugg) or "nothing"))
         return
+    status_arg = bytes([sensor, proc, ch]) if ch else bytes([sensor, proc])
     if step == "status":
-        data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id,
-                                 bytes([sensor, proc, ch]) if ch else bytes([sensor, proc]))
+        data = ctrl.read(NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id, status_arg)
     else:
         arg = (bytes([sensor, proc, SENSOR_STEPS[step], ch]) if _part_ns1(ctrl, short_id)
                else bytes([sensor, proc, SENSOR_STEPS[step]]))
-        data = ctrl.universal_ok(NS_SENSOR, SENSOR_RUN_PROCEDURE, short_id, arg)
+        data = ctrl.mutate(NS_SENSOR, SENSOR_RUN_PROCEDURE, short_id, arg)
     st = parse_sensor_status(data)
     print(f"  {step}: {_show_status(st)}")
     end = time.monotonic() + watch
     while watch and st["state"] == 1 and time.monotonic() < end:
         time.sleep(0.25)
-        st = parse_sensor_status(ctrl.universal_ok(
-            NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id, bytes([sensor, proc])))
+        st = parse_sensor_status(ctrl.read(
+            NS_SENSOR, SENSOR_GET_PROCEDURE_STATUS, short_id, status_arg))
         print(f"  status: {_show_status(st)}")
 
 
 def cmd_sensor_metrics(ctrl: Control, sensor: int, short_id: int = 0,
                        indent: str = "  ", ch: int = 0) -> None:
     """PART.GET_METRICS — the part's live readings (of channel @p ch)."""
-    data = ctrl.universal_ok(NS_SENSOR, SENSOR_GET_METRICS, short_id,
-                             bytes([sensor, ch]) if ch else bytes([sensor]),
-                             retries=RELAY_READ_RETRIES if short_id else 0)
+    data = ctrl.read(NS_SENSOR, SENSOR_GET_METRICS, short_id,
+                     bytes([sensor, ch]) if ch else bytes([sensor]))
     for i in range(data[1]):
         mid, value, mx = struct.unpack_from("<Bii", data, 2 + 9 * i)
         print(f"{indent}{SENSOR_METRIC_NAMES.get(mid, f'0x{mid:02x}'):<16} {value} / {mx}")
@@ -835,14 +834,13 @@ def cmd_sensor_metrics(ctrl: Control, sensor: int, short_id: int = 0,
 def cmd_joy_set(ctrl: Control, verb: int, arg: bytes, label: str,
                 short_id: int = 0) -> None:
     """One JOYSTICK setter (SET_AXIS_MAP / SET_DEADZONE / CALIBRATE)."""
-    ctrl.universal_ok(NS_JOYSTICK, verb, short_id, arg)
+    ctrl.mutate(NS_JOYSTICK, verb, short_id, arg)
     print(f"  {label}")
 
 
 def cmd_relay_info(ctrl: Control, short_id: int) -> None:
     """Relayed plaintext GET_DEVICE_INFO to a node behind the dongle (§6.2)."""
-    data = ctrl.universal_ok(NS_COMMON, CMD_GET_DEVICE_INFO, short_id,
-                             retries=RELAY_READ_RETRIES if short_id else 0)
+    data = ctrl.read(NS_COMMON, CMD_GET_DEVICE_INFO, short_id)
     if len(data) < 16:
         raise ControlError(f"device-info payload too short ({len(data)} B)")
     (proto_min, proto_max, schema, fw_major, fw_minor, fw_patch, hw_rev,
@@ -859,8 +857,7 @@ def cmd_get_bounds(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the keymap bounds (RUCP KEYBOARD GET_KEYMAP_BOUNDS, §5.4): the
     layer capacity the app may fill, how many layers the board defines, and the
     position count. short_id 0 = directly attached; >0 = via the dongle."""
-    data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEYMAP_BOUNDS, short_id, b"",
-                             retries=RELAY_READ_RETRIES if short_id else 0)
+    data = ctrl.read(NS_KEYBOARD, KBD_GET_KEYMAP_BOUNDS, short_id, b"")
     if len(data) < 4:
         raise ControlError(f"bounds reply too short ({len(data)} B)")
     max_layers, active_layers, num_positions = struct.unpack("<BBH", data[:4])
@@ -885,9 +882,8 @@ def cmd_get_inputs(ctrl: Control, short_id: int = 0) -> None:
     form = 0
     entries = []
     while True:
-        data = ctrl.universal_ok(NS_INPUT, INPUT_GET_INPUT_LAYOUT, short_id,
-                                 struct.pack("<H", start),
-                                 retries=RELAY_READ_RETRIES if short_id else 0)
+        data = ctrl.read(NS_INPUT, INPUT_GET_INPUT_LAYOUT, short_id,
+                         struct.pack("<H", start))
         _, form, total, page_start, page = parse_input_layout_page(data)
         entries.extend(page)
         start = page_start + len(page)
@@ -916,7 +912,7 @@ def cmd_diag(ctrl: Control, short_id: int = 0) -> None:
     """Fetch a diagnostics snapshot (GET_DIAGNOSTICS, §20): role/personality,
     boot + reset state, config version, per-pool headroom, and (v2) link state,
     battery, and uptime. short_id 0 = directly attached; >0 = via the dongle."""
-    data = ctrl.universal_ok(NS_COMMON, CMD_GET_DIAGNOSTICS, short_id)
+    data = ctrl.read(NS_COMMON, CMD_GET_DIAGNOSTICS, short_id)
     if len(data) < 49:
         raise ControlError(f"diagnostics frame too short ({len(data)} B)")
     version = data[0]
@@ -955,8 +951,7 @@ def cmd_err_counters(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the §20 error counters (GET_ERROR_COUNTERS): radio MIC failures,
     unACKed-uplink channel fails, and link resyncs, plus the relay outcome
     counters when the node sends them. Free-running since boot."""
-    data = ctrl.universal_ok(NS_COMMON, CMD_GET_ERROR_COUNTERS, short_id,
-                             retries=RELAY_READ_RETRIES if short_id else 0)
+    data = ctrl.read(NS_COMMON, CMD_GET_ERROR_COUNTERS, short_id)
     if len(data) < 10:
         raise ControlError(f"error-counters payload too short ({len(data)} B)")
     version, flags, mic, chan, resync = struct.unpack("<BBIHH", data[:10])
@@ -985,8 +980,7 @@ def cmd_cluster_diag(ctrl: Control, short_id: int = 0) -> None:
     """Fetch cluster diagnostics (COMMON.GET_CLUSTER_DIAG, §N4b-3): this node's
     cluster role plus each node-bus peer's advertised role status (from the N4b-2
     HELLO caps + HEARTBEAT ROLE_STATUS tail)."""
-    data = ctrl.universal_ok(NS_COMMON, CMD_GET_CLUSTER_DIAG, short_id,
-                             retries=RELAY_READ_RETRIES if short_id else 0)
+    data = ctrl.read(NS_COMMON, CMD_GET_CLUSTER_DIAG, short_id)
     if len(data) < 6:
         raise ControlError(f"cluster-diag payload too short ({len(data)} B)")
     version, local_role, local_flags, local_term, peers = struct.unpack(
@@ -1023,8 +1017,7 @@ def cmd_cluster_diag(ctrl: Control, short_id: int = 0) -> None:
 def cmd_rate_limits(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the report-rate limits (COMMON.GET_RATE_LIMITS, §7.4): the USB +
     2.4GHz radio ceilings, the offerable rates, and the current applied rate."""
-    data = ctrl.universal_ok(NS_COMMON, CMD_GET_RATE_LIMITS, short_id,
-                             retries=RELAY_READ_RETRIES if short_id else 0)
+    data = ctrl.read(NS_COMMON, CMD_GET_RATE_LIMITS, short_id)
     if len(data) < 8:
         raise ControlError(f"rate-limits payload too short ({len(data)} B)")
     version, mask, usb, radio, current = struct.unpack("<BBHHH", data[:8])
@@ -1042,8 +1035,8 @@ def cmd_set_rate(ctrl: Control, hz: int, short_id: int = 0) -> None:
     """Set the report rate (COMMON.SET_REPORT_RATE, §7.4). The device clamps to
     the highest supported step within min(USB, radio) and echoes the applied
     rate; a rate below the lowest step is rejected (ERR_ARG)."""
-    data = ctrl.universal_ok(NS_COMMON, CMD_SET_REPORT_RATE, short_id,
-                             struct.pack("<H", hz))
+    data = ctrl.mutate(NS_COMMON, CMD_SET_REPORT_RATE, short_id,
+                       struct.pack("<H", hz))
     applied = struct.unpack("<H", data[:2])[0] if len(data) >= 2 else hz
     print(f"  report rate set: {applied} Hz (requested {hz})")
 
@@ -1053,8 +1046,7 @@ def cmd_unicode_mode(ctrl: Control, short_id: int = 0) -> None:
     (KEYBOARD.GET_UNICODE_MODE, §5.2-E): the selected mode plus the bitmask of
     the ones this node can type. Open read; ERR_CMD where no unicode ops are
     wired (a node without a keyboard engine)."""
-    data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_UNICODE_MODE, short_id,
-                             retries=RELAY_READ_RETRIES if short_id else 0)
+    data = ctrl.read(NS_KEYBOARD, KBD_GET_UNICODE_MODE, short_id)
     if len(data) < 2:
         raise ControlError(f"unicode-mode payload too short ({len(data)} B)")
     mode, supported = data[0], data[1]
@@ -1071,8 +1063,8 @@ def cmd_set_unicode(ctrl: Control, mode: str, short_id: int = 0) -> None:
     cannot type is rejected (ERR_ARG) rather than guessed at."""
     value = (UNICODE_MODE_NAMES.index(mode) if mode in UNICODE_MODE_NAMES
              else int(mode, 0))
-    ctrl.universal_ok(NS_KEYBOARD, KBD_SET_UNICODE_MODE, short_id,
-                      bytes([value]))
+    ctrl.mutate(NS_KEYBOARD, KBD_SET_UNICODE_MODE, short_id,
+                bytes([value]))
     name = (UNICODE_MODE_NAMES[value] if value < len(UNICODE_MODE_NAMES)
             else str(value))
     print(f"  unicode mode set: {name} ({value})")
@@ -1097,9 +1089,8 @@ def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
         trunc_retries = RELAY_READ_RETRIES if short_id else 0
         for attempt in range(trunc_retries + 1):
             try:
-                data = ctrl.universal_ok(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
-                                         struct.pack("<H", start),
-                                         retries=RELAY_READ_RETRIES if short_id else 0)
+                data = ctrl.read(NS_KEYBOARD, KBD_GET_KEY_LAYOUT, short_id,
+                                 struct.pack("<H", start))
             except FragmentLost:
                 if attempt == trunc_retries:
                     raise
@@ -1232,38 +1223,66 @@ def _uses_universal(ctrl: Control) -> bool:
         return True
 
 
+# Room for a WRITE_CONFIG_CHUNK arg in one report, per framing.
+PUSH_ROOM_LEGACY = REPORT_LEN - REQ_HDR_LEN                         # 60
+PUSH_ROOM_UNIVERSAL = REPORT_LEN - 1 - UCH_LEN - REQ_HDR_LEN        # 51
+PUSH_ROOM_SEALED = {False: SEAL_PLAIN_DIRECT - UCH_LEN - REQ_HDR_LEN,  # 30
+                    True: SEAL_PLAIN_RELAY - UCH_LEN - REQ_HDR_LEN}    # 22, relayed
+# A device older than GET_LIMITS: the largest flash write block shipped (U5).
+PUSH_ALIGN_FALLBACK = 16
+
+
+def push_limits(ctrl: Control, short_id: int, room: int, sealed: bool
+                ) -> tuple[int, int, int | None]:
+    """(blob_align, chunk, capacity) for a push, from GET_LIMITS: the chunk is
+    the device's maximum for this framing, within @p room and aligned;
+    capacity is None when unknown or saturated (>= 64 KiB)."""
+    try:
+        lim = parse_limits(ctrl.read(NS_COMMON, CMD_GET_LIMITS, short_id))
+    except StatusError:
+        print(f"  (no GET_LIMITS: {PUSH_ALIGN_FALLBACK}-byte alignment, "
+              "capacity unchecked)")
+        return PUSH_ALIGN_FALLBACK, room // 16 * 16, None
+    align = lim["blob_align"] or PUSH_ALIGN_FALLBACK
+    dev_max = lim["max_sealed_chunk" if sealed else "max_unsealed_chunk"] or room
+    chunk = min(dev_max, room) // align * align
+    if chunk == 0:
+        raise ControlError(f"no chunk fits: room {room} B, align {align} B")
+    cap = lim["max_config_bytes"]
+    return align, chunk, None if cap == LIMITS_CAPACITY_SATURATED else cap
+
+
 def cmd_push(ctrl: Control, blob_path: str, short_id: int = 0) -> None:
     """Write + validate + commit a config blob. short_id 0 = the attached
     device; >0 = a node behind the dongle (the dongle relays each 0xE2 frame
-    verbatim, so the same chunking applies)."""
+    verbatim, so the same chunking applies). Sealed with --seal."""
     with open(blob_path, "rb") as f:
         blob = f.read()
     where = f" to node 0x{short_id:04x} via dongle" if short_id else ""
     print(f"  pushing {len(blob)} B from {blob_path}{where}")
 
-    # The store writes each CHUNK straight to flash, so chunks (and the total)
-    # must be multiples of the largest flash write-block (16 B on an STM32 U5;
-    # §18 / GET_LIMITS blob_align — mirrors the TS client's padTo/sealedChunk).
-    # An unaligned 60-byte chunk is rejected by the flash driver -> ERR_STORAGE.
-    align = 16
-    if len(blob) % align:
-        blob = blob + b"\x00" * (align - len(blob) % align)
-
-    if short_id or _uses_universal(ctrl):
-        # Universal frame: [0xE2][UCH:8][inner hdr:4][arg] -> 51 B of arg.
+    sealed = ctrl.session is not None
+    if sealed or short_id or _uses_universal(ctrl):
         def send(cmd: int, arg: bytes = b"") -> bytes:
-            return ctrl.universal_ok(NS_COMMON, cmd, short_id, arg)
-        room = REPORT_LEN - 1 - UCH_LEN - REQ_HDR_LEN
-        print("  (universal frames)")
+            return ctrl.mutate(NS_COMMON, cmd, short_id, arg)
+        room = PUSH_ROOM_SEALED[bool(short_id)] if sealed else PUSH_ROOM_UNIVERSAL
+        print("  (sealed frames)" if sealed else "  (universal frames)")
     else:
         send = ctrl.expect_ok
-        room = REPORT_LEN - REQ_HDR_LEN
+        room = PUSH_ROOM_LEGACY
+
+    # The store writes each CHUNK straight to flash, so chunks (and the total)
+    # must be multiples of the device's write block (GET_LIMITS blob_align);
+    # an unaligned chunk is rejected by the flash driver -> ERR_STORAGE.
+    align, chunk, cap = push_limits(ctrl, short_id, room, sealed)
+    if len(blob) % align:
+        blob += b"\x00" * (align - len(blob) % align)
+    if cap is not None and len(blob) > cap:
+        raise ControlError(f"blob is {len(blob)} B, the device stores at most {cap} B")
 
     send(CMD_WRITE_CONFIG_BEGIN)
-    # Each CHUNK arg rides one report, rounded down to the write-block alignment.
-    chunk_max = room // align * align
-    for off in range(0, len(blob), chunk_max):
-        send(CMD_WRITE_CONFIG_CHUNK, blob[off:off + chunk_max])
+    for off in range(0, len(blob), chunk):
+        send(CMD_WRITE_CONFIG_CHUNK, blob[off:off + chunk])
     send(CMD_VALIDATE_CONFIG)
     send(CMD_COMMIT_CONFIG)
     print("  committed + activated")
@@ -1288,6 +1307,14 @@ FAMILY_OF = {
 }
 
 
+def seal_session(ctrl: Control, key_path: str | None, short_id: int) -> None:
+    """§19 handshake with the node (direct, or relayed to @p short_id); the
+    command's mutations are then sealed."""
+    ctrl.handshake(Session(load_host_key(key_path)), short_id,
+                   retries=RELAY_READ_RETRIES if short_id else 0)
+    print("  §19 session open; mutations are sealed")
+
+
 def want_for(args: argparse.Namespace) -> Want:
     """The dongle for its own verbs and for any command relayed to a node
     (a nonzero --short-id), else the personality the command belongs to, else
@@ -1305,10 +1332,18 @@ def build_parser() -> argparse.ArgumentParser:
                         "and personality)")
     p.add_argument("--hidraw", default=None,
                    help="force a /dev/hidrawN control interface (skip auto-detect)")
+    p.add_argument("--seal", action="store_true",
+                   help="open a §19 session first and seal the mutations (needed "
+                        "when the device's control auth is on)")
+    p.add_argument("--key", default=None,
+                   help="host identity key for --seal (default "
+                        "$XDG_CONFIG_HOME/remappr/host_id.key, mode 0600)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("info", help="GET_DEVICE_INFO")
     sub.add_parser("schema", help="GET_SCHEMA_VERSION")
-    sub.add_parser("limits", help="GET_LIMITS (chunk/frame limits + feature bitmask)")
+    lm = sub.add_parser("limits", help="GET_LIMITS (chunk/frame limits + feature bitmask)")
+    lm.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached device)")
     sub.add_parser("link-limits",
                    help="GET_LINK_LIMITS (§8 link-profile knob min/max ranges)")
     sub.add_parser("monitor", help="stream live input events (Ctrl-C to stop)")
@@ -1430,7 +1465,7 @@ def build_parser() -> argparse.ArgumentParser:
     for sp in (sn, sg, ss, sc, sm):
         sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                         help="a node paired to the dongle (relayed)")
-    for sp in (ss, sc, sm):
+    for sp in (sg, ss, sc, sm):
         sp.add_argument("--ch", type=lambda x: SENSOR_CH_ALL if x == "all" else int(x, 0),
                         default=0, help="channel of a part that carries several (all)")
     for jp in (js, jg, jm, jd, jc):
@@ -1512,12 +1547,14 @@ def main() -> int:
 
     try:
         with open_link(want_for(args), args.vid, args.pid, args.hidraw) as ctrl:
+            if args.seal and args.cmd not in DONGLE_CMDS:
+                seal_session(ctrl, args.key, getattr(args, "short_id", 0))
             if args.cmd == "info":
                 cmd_info(ctrl)
             elif args.cmd == "schema":
                 cmd_schema(ctrl)
             elif args.cmd == "limits":
-                cmd_limits(ctrl)
+                cmd_limits(ctrl, args.short_id)
             elif args.cmd == "link-limits":
                 cmd_link_limits(ctrl)
             elif args.cmd == "monitor":
@@ -1582,7 +1619,7 @@ def main() -> int:
             elif args.cmd == "sensors":
                 cmd_sensors(ctrl, args.short_id)
             elif args.cmd == "sensor-get":
-                cmd_sensor_get(ctrl, args.sensor, args.setting, args.short_id)
+                cmd_sensor_get(ctrl, args.sensor, args.setting, args.short_id, args.ch)
             elif args.cmd == "sensor-set":
                 cmd_sensor_set(ctrl, args.sensor, args.setting, args.value, args.short_id,
                                args.ch)
@@ -1629,6 +1666,9 @@ def main() -> int:
                 cmd_set_rate(ctrl, args.hz, args.short_id)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
+        if isinstance(e, StatusError) and e.status == STATUS_ERR_AUTH and not args.seal:
+            print("hint: the device's control auth is on; rerun with --seal",
+                  file=sys.stderr)
         return 1
     return 0
 

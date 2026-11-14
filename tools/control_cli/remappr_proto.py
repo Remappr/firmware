@@ -324,7 +324,9 @@ EVT_INPUT = 0x01
 EVT_CLASS_ROLE = 1 << 0     # cluster role transitions (§N4b-3)
 EVT_ROLE = 0x01             # event id: payload u8 role | u8 flags | u16 term LE
 
-INPUT_KIND_NAMES = {0x0: "key", 0x1: "encoder", 0x2: "pointer"}
+# enum remappr_input_kind (include/remappr/node_proto_msg.h), append-only.
+INPUT_KIND_NAMES = {0x0: "key", 0x1: "encoder", 0x2: "pointer", 0x3: "consumer",
+                    0x4: "sysctrl", 0x5: "slider"}
 
 STATUS_NAMES = {
     0: "OK",
@@ -337,6 +339,23 @@ STATUS_NAMES = {
     7: "ERR_ACTIVATE",
     8: "ERR_AUTH",
 }
+
+
+LIMITS_LEN = 12          # + u32 feature_bitmask on Phase-2+ firmware
+LIMITS_CAPACITY_SATURATED = 0xFFFF
+
+
+def parse_limits(data: bytes) -> dict:
+    """GET_LIMITS (put_limits, §7.4): chunk maxima already floored to the
+    flash write block, the frame cap, blob_align, max_config_bytes (saturated
+    at 0xFFFF), max_outstanding, supports_frag and the feature bitmask."""
+    if len(data) < LIMITS_LEN:
+        raise ControlError(f"limits payload too short ({len(data)} B)")
+    unsealed, sealed, frame_cap, align, max_cfg = struct.unpack_from("<HHHHH", data)
+    return {"max_unsealed_chunk": unsealed, "max_sealed_chunk": sealed,
+            "frame_cap": frame_cap, "blob_align": align, "max_config_bytes": max_cfg,
+            "max_outstanding": data[10], "supports_frag": bool(data[11]),
+            "features": struct.unpack_from("<I", data, 12)[0] if len(data) >= 16 else None}
 
 
 DEVICE_INFO_LEN = 16
