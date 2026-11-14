@@ -346,11 +346,11 @@ static int64_t paw_slot_us(const struct paw_data *data)
 	return (now >= due && now - due < period) ? due : now;
 }
 
-static void paw_arm(const struct device *dev)
+static int paw_arm(const struct device *dev)
 {
 	const struct paw_config *cfg = dev->config;
 
-	gpio_pin_interrupt_configure_dt(&cfg->motion, GPIO_INT_LEVEL_ACTIVE);
+	return gpio_pin_interrupt_configure_dt(&cfg->motion, GPIO_INT_LEVEL_ACTIVE);
 }
 
 static void paw_disarm(const struct device *dev)
@@ -371,7 +371,13 @@ static void paw_rearm(const struct device *dev)
 		k_work_reschedule(&data->motion_work, paw_until_due(data));
 		return;
 	}
-	paw_arm(dev);
+	int r = paw_arm(dev);
+
+	if (r < 0) {
+		/* No interrupt: poll at the report period rather than go deaf. */
+		LOG_WRN("%s: motion IRQ re-arm failed (%d); polling", dev->name, r);
+		k_work_reschedule(&data->motion_work, paw_until_due(data));
+	}
 }
 
 /* §8.2 Motion register procedure, shaped as a burst: Motion (which freezes
@@ -626,7 +632,11 @@ static void st_setup(const struct device *dev)
 	data->booted = true;
 	LOG_INF("%s: tracking (product 0x%02x, revision 0x%02x)", dev->name,
 		data->product_id, data->revision_id);
-	paw_arm(dev);
+	r = paw_arm(dev);
+	if (r < 0) {
+		paw_fail(dev, "motion IRQ", r);
+		return;
+	}
 	paw_start_periodic(data);
 }
 

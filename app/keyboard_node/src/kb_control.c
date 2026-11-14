@@ -654,8 +654,16 @@ static atomic_t kb_role_event_pending;
  * boot-only; live flips arrive with the §6 election, N5). */
 static void kb_role_event_cb(uint8_t role, void *user)
 {
-	ARG_UNUSED(role);
 	ARG_UNUSED(user);
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	/* §5: tell the dongle too, or its roster keeps the role this node paired
+	 * with (STANDALONE_MAIN) and GET_MASTER can name a follower or a mouse.
+	 * The radio keeps its own output bits (USB/RADIO). */
+	(void)remappr_radio_set_role(role);
+#else
+	ARG_UNUSED(role);
+#endif
 
 	/* §N5a: a runtime role change (degrade/rejoin) invalidates the follower
 	 * forward edge-cache and the coordinator merge buffer — reset both so the
