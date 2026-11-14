@@ -31,7 +31,8 @@ import sys
 import tempfile
 import time
 
-from remappr_link import Link, find_control_hidraw  # noqa: F401 — bench scripts use cc.find_control_hidraw
+from remappr_link import (  # noqa: F401 — bench scripts use cc.find_control_hidraw
+    WANT_DONGLE, WANT_NODE, Link, Want, find_control_hidraw, open_link)
 from remappr_proto import (
     CMD_COMMIT_CONFIG,
     CMD_GET_CLUSTER_DIAG,
@@ -63,7 +64,6 @@ from remappr_proto import (
     DONGLE_GET_PIPE_TABLE,
     DONGLE_LIST_NODES,
     DONGLE_OPEN_PAIR_WINDOW,
-    DONGLE_PID,
     DONGLE_SET_NKRO,
     ERR_F_RELAY_VALID,
     EVENT_HDR_LEN,
@@ -85,7 +85,6 @@ from remappr_proto import (
     INPUT_KIND_NAMES,
     INPUT_POSITION_NONE,
     INPUT_SHAPE_NAMES,
-    JOYSTICK_PID,
     JOY_AXIS_IDS,
     JOY_AXIS_NAMES,
     JOY_CALIBRATE,
@@ -104,13 +103,11 @@ from remappr_proto import (
     KBD_GET_KEY_LAYOUT,
     KBD_GET_UNICODE_MODE,
     KBD_SET_UNICODE_MODE,
-    KEYBOARD_PID,
     LIGHT_HAPTIC_PULSE,
     LIGHT_SET_DISPLAY,
     LIMITS_FEATURE_BITS,
     LINK_PROFILE_KNOBS,
     MOUSE_GET_MOTION_CONFIG,
-    MOUSE_PID,
     MOUSE_SET_ACCEL_PROFILE,
     MOUSE_SET_DPI,
     MOUSE_SET_SCROLL_MODE,
@@ -124,6 +121,9 @@ from remappr_proto import (
     NS_LIGHTING,
     NS_MOUSE,
     NS_SENSOR,
+    PERSONALITY_JOYSTICK,
+    PERSONALITY_KEYBOARD,
+    PERSONALITY_MOUSE,
     PERSONALITY_NAMES,
     RADIO_DEVICE_TYPE_NAMES,
     RELAY_READ_RETRIES,
@@ -505,7 +505,7 @@ def _wait_dongle_back(vid: int) -> None:
     deadline = time.monotonic() + DONGLE_RETURN_TIMEOUT_S
     while time.monotonic() < deadline:
         try:
-            with Control(vid, DONGLE_PID) as ctrl:
+            with open_link(WANT_DONGLE, vid) as ctrl:
                 cmd_info(ctrl)
                 return
         except (ControlError, OSError):
@@ -515,14 +515,14 @@ def _wait_dongle_back(vid: int) -> None:
 
 # pattern-check: skip — flat cmd_* CLI handler: one linear flow over the helpers
 # above, same idiom as every other subcommand in this tool.
-def cmd_update_dongle(vid: int, hidraw: str | None, firmware: str,
-                      serial: str | None) -> None:
+def cmd_update_dongle(vid: int, pid: int | None, hidraw: str | None,
+                      firmware: str, serial: str | None) -> None:
     """Load @p firmware (.zip DFU package or application .hex) into the dongle:
     DONGLE.ENTER_BOOTLOADER, then nrfutil over the bootloader's USB DFU, then wait
     for the dongle to come back and print its device info."""
     with tempfile.TemporaryDirectory() as workdir:
         pkg = _dfu_package(firmware, workdir)
-        with Control(vid, DONGLE_PID, hidraw) as ctrl:
+        with open_link(WANT_DONGLE, vid, pid, hidraw) as ctrl:
             ctrl.universal_ok(NS_DONGLE, DONGLE_ENTER_BOOTLOADER, 0,
                               DONGLE_ENTER_BOOTLOADER_ARG)
         print("  dongle rebooting into its bootloader")
@@ -1269,11 +1269,40 @@ def cmd_push(ctrl: Control, blob_path: str, short_id: int = 0) -> None:
     print("  committed + activated")
 
 
-def main() -> int:
+# Which device a command talks to when no --pid / --hidraw pins one. The PID is
+# a per-board setting, so the device is found by its role and personality.
+DONGLE_CMDS = {"list-nodes", "get-master", "node-info", "relay-info", "pair-window",
+               "forget", "clear-bonds", "nkro", "link-stats", "pipe-table",
+               "change-channels", "update-dongle"}
+WANT_BY_FAMILY = {
+    "keyboard": Want("keyboard", personality=PERSONALITY_KEYBOARD),
+    "mouse": Want("mouse", personality=PERSONALITY_MOUSE),
+    "joystick": Want("joystick", personality=PERSONALITY_JOYSTICK),
+}
+FAMILY_OF = {
+    **dict.fromkeys(("get-layout", "get-bounds", "unicode-mode", "set-unicode"),
+                    "keyboard"),
+    **dict.fromkeys(("mouse-config", "set-dpi", "set-accel", "set-scroll"), "mouse"),
+    **dict.fromkeys(("joy-state", "joy-config", "joy-map", "joy-deadzone", "joy-cal"),
+                    "joystick"),
+}
+
+
+def want_for(args: argparse.Namespace) -> Want:
+    """The dongle for its own verbs and for any command relayed to a node
+    (a nonzero --short-id), else the personality the command belongs to, else
+    any node (the PART, HOST, config and diagnostics verbs)."""
+    if args.cmd in DONGLE_CMDS or getattr(args, "short_id", 0):
+        return WANT_DONGLE
+    return WANT_BY_FAMILY.get(FAMILY_OF.get(args.cmd), WANT_NODE)
+
+
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Remappr control protocol host CLI")
     p.add_argument("--vid", type=lambda x: int(x, 0), default=REMAPPR_VID)
     p.add_argument("--pid", type=lambda x: int(x, 0), default=None,
-                   help="USB PID (default: 0x0001 node, 0x0002 dongle for relay verbs)")
+                   help="USB PID to open (default: find the device by its role "
+                        "and personality)")
     p.add_argument("--hidraw", default=None,
                    help="force a /dev/hidrawN control interface (skip auto-detect)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1287,7 +1316,7 @@ def main() -> int:
     push.add_argument("blob", help="path to a binary config blob")
     push.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                       help="node short_id behind the dongle (0 = attached device)")
-    # RUCP relay verbs (talk to the dongle's hid_ctrl, PID 0x0002 by default).
+    # RUCP relay verbs (talk to the dongle's own control interface).
     sub.add_parser("list-nodes", help="DONGLE.LIST_NODES (nodes behind the dongle)")
     sub.add_parser("get-master", help="DONGLE.GET_MASTER (which node is the master)")
     ni = sub.add_parser("node-info", help="DONGLE.GET_NODE_INFO <short_id>")
@@ -1466,40 +1495,23 @@ def main() -> int:
     sr.add_argument("hz", type=lambda x: int(x, 0), help="desired report rate (Hz)")
     sr.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
-    args = p.parse_args()
+    return p
 
-    # Relay verbs target the dongle; node verbs target a node — pick the PID
-    # default per command unless the user pinned one with --pid. get-layout is
-    # direct by default but relayed when a --short-id is given.
-    relay_cmds = {"list-nodes", "get-master", "node-info", "relay-info",
-                  "pair-window", "forget", "clear-bonds", "nkro", "link-stats",
-                  "pipe-table"}
-    pid = args.pid
-    if pid is None:
-        relayed = args.cmd in relay_cmds or (
-            args.cmd in ("push", "get-layout", "get-bounds", "diag", "unpair",
-                         "haptic", "display", "err-counters", "cluster-diag",
-                         "rate-limits", "set-rate", "mouse-config", "set-dpi",
-                         "set-accel", "set-scroll", "joy-state", "joy-config",
-                         "joy-map", "joy-deadzone", "joy-cal", "sensors",
-                         "sensor-get", "sensor-set", "sensor-cal", "sensor-metrics")
-            and args.short_id)
-        joystick = args.cmd.startswith("joy-")
-        sensor = args.cmd.startswith("sensor")
-        pid = (DONGLE_PID if relayed else JOYSTICK_PID if joystick
-               else MOUSE_PID if sensor else KEYBOARD_PID)
+
+def main() -> int:
+    args = build_parser().parse_args()
 
     if args.cmd == "update-dongle":
         # The dongle leaves and returns as another USB device: no one session.
         try:
-            cmd_update_dongle(args.vid, args.hidraw, args.firmware, args.serial)
+            cmd_update_dongle(args.vid, args.pid, args.hidraw, args.firmware, args.serial)
         except (ControlError, OSError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
         return 0
 
     try:
-        with Control(args.vid, pid, args.hidraw) as ctrl:
+        with open_link(want_for(args), args.vid, args.pid, args.hidraw) as ctrl:
             if args.cmd == "info":
                 cmd_info(ctrl)
             elif args.cmd == "schema":
