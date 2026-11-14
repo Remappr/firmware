@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // With the base overlay: a stock gpio-qdec encoder, a status LED and a display
-// part, the nodes a generated shield carries. Each is inferred: a shield
-// declares no remappr,capabilities bit for them.
+// part, the nodes a generated shield carries. The LED and the display are
+// inferred from their nodes; the encoder is not (its cap comes from its
+// registered part, tests/part_encoder), and the test checks it stays out of
+// the devicetree caps. A shield declares no remappr,capabilities bit for any.
 
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>

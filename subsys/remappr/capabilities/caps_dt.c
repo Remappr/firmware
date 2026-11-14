@@ -56,14 +56,17 @@
 #endif
 
 /* Hardware that has its own devicetree node: the node being enabled is the
- * fact (docs/input-layout-joystick-plan.md §1). */
+ * fact (docs/input-layout-joystick-plan.md §1). A stock gpio-qdec is not
+ * listed: it is always an ENCODER part (drivers/input/remappr_qdec_adapter.c),
+ * and remappr_caps_runtime(), which every consumer reads, takes
+ * CAP_ENCODERS from the registered parts. Status LEDs and displays are parts
+ * of classes that map to no capability there, so their nodes are the fact. */
 #define CAP_IF_COMPAT(compat, bit) (DT_HAS_COMPAT_STATUS_OKAY(compat) ? (uint32_t)(bit) : 0u)
 
 #define CAPS_INFER_NODES                                                                            \
 	(CAP_IF_COMPAT(zephyr_hid_device, REMAPPR_CAP_USB_HID) |                                    \
 	 CAP_IF_COMPAT(gpio_keys, REMAPPR_CAP_BUTTONS) |                                            \
 	 CAP_IF_COMPAT(nordic_nrf_qdec, REMAPPR_CAP_ENCODERS) |                                     \
-	 CAP_IF_COMPAT(gpio_qdec, REMAPPR_CAP_ENCODERS) |                                           \
 	 CAP_IF_COMPAT(remappr_status_led, REMAPPR_CAP_LEDS) |                                      \
 	 CAP_IF_COMPAT(remappr_display, REMAPPR_CAP_DISPLAY) |                                      \
 	 CAP_IF_COMPAT(remappr_mouse, REMAPPR_CAP_POINTER) |                                        \
