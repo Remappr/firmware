@@ -49,8 +49,8 @@ pins are pulled up, so whatever is not wired reads released.
 west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/joystick
 ```
 
-App options: `REMAPPR_JOYSTICK_RELEASE_WAIT_MS`,
-`REMAPPR_JOYSTICK_CONTROL_POLL_MS` (see `Kconfig`).
+App options: `REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH`,
+`REMAPPR_JOYSTICK_BUSY_TICK_MS` (see `Kconfig`).
 
 Push a config and calibrate without the app:
 

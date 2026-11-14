@@ -1,0 +1,13 @@
+# Remappr app loop wake (audit 2026-11 #1).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_APP_LOOP
+	bool "Event-driven app run loop (wake on work, no fixed tick)"
+	depends on REMAPPR
+	select POLL
+	help
+	  The device run loop (keyboard, mouse, joystick) sleeps on its input
+	  queue and one wake semaphore until it has work: an input event, a
+	  control request, a slider move, or its own next deadline. Producers
+	  that hand the loop work outside its queue call remappr_app_loop_wake().
+	  An app selects this by default; without it the wake is a no-op.

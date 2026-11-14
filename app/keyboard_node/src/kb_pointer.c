@@ -139,6 +139,11 @@ void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitud
 	}
 }
 
+bool kb_pointer_busy(void)
+{
+	return kb_ptr_move_held != 0U || kb_ptr_scroll_held != 0U;
+}
+
 void kb_pointer_tick(void)
 {
 	int32_t dx, dy;
