@@ -209,12 +209,16 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 	if (kb_evt->code >= REMAPPR_KB_ENCODER_BASE) {
 		uint8_t idx = (uint8_t)(kb_evt->code - REMAPPR_KB_ENCODER_BASE);
 
+		ARG_UNUSED(idx); /* an image may neither bind nor forward a detent */
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
 		/* The binding is chosen by the active layer NOW, so let the engine
 		 * settle every key queued ahead of this detent first (a held layer
-		 * key earlier in the same burst must already be in effect). */
+		 * key earlier in the same burst must already be in effect). An
+		 * image that decodes no encoder bindings has none to fire. */
 		remappr_engine_pump(&engine, now_us());
 		remappr_engine_encoder(&engine, idx,
 				       (enum remappr_encoder_dir)kb_evt->value);
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 		/* Mode A: a follower ALSO forwards the raw detent upstream — the
 		 * coordinator fires the whole-cluster encoder table. Direction rides
@@ -282,7 +286,7 @@ static void kb_handle_position(uint16_t pos, bool pressed, uint32_t time_us)
 /* Release the positions whose release found the input queue full. */
 static void kb_release_lost(void)
 {
-	for (uint16_t pos = 0; pos < REMAPPR_BEHAVIOR_POSITIONS_MAX; pos++) {
+	for (uint16_t pos = 0; pos < KB_NUM_POSITIONS; pos++) {
 		if ((pos % ATOMIC_BITS) == 0U &&
 		    atomic_get(&kb_lost_release[pos / ATOMIC_BITS]) == 0) {
 			pos += ATOMIC_BITS - 1U; /* nothing lost in this word (the usual) */

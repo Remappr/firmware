@@ -447,6 +447,11 @@ static struct remappr_name_entry eng_names[KB_NUM_COMPOSITES];
 
 #endif /* KB_NUM_LAYER_NODES > 0 */
 
+/* Per-position engine state for the positions this image can see. */
+static struct remappr_pos_state eng_pos[KB_ENGINE_POSITIONS];
+BUILD_ASSERT(KB_ENGINE_POSITIONS <= REMAPPR_BEHAVIOR_POSITIONS_MAX,
+	     "the board has more positions than CONFIG_REMAPPR_BEHAVIOR_POSITIONS_MAX");
+
 void engine_setup(void)
 {
 	/* Resolve the physical layout (keymap-dsl §6) from the `placement` token
@@ -546,6 +551,8 @@ void engine_setup(void)
 	/* Prefer the app-pushed config in flash; fall back to the built-in
 	 * keymap so the keyboard always types (§24). */
 	const struct remappr_keymap *stored = load_stored_config();
+
+	remappr_engine_set_positions(&engine, eng_pos, ARRAY_SIZE(eng_pos));
 
 	if (stored != NULL) {
 		LOG_INF("Loaded stored config (keymap from flash)");

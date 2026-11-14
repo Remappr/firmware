@@ -86,6 +86,18 @@ struct keymap_entry {
 #define KB_NUM_POSITIONS 1
 #endif
 
+/* Engine positions: the per-position state remappr_engine is given (main.c).
+ * A node's engine only ever sees its own positions (code_to_position), plus
+ * the slot an encoder tap borrows past the keymap. A mode-A build can be the
+ * coordinator, whose engine runs the whole cluster's keymap with positions
+ * forwarded by its followers, so it keeps room for the widest keymap the
+ * decoder accepts. */
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#define KB_ENGINE_POSITIONS REMAPPR_BEHAVIOR_POSITIONS_MAX
+#else
+#define KB_ENGINE_POSITIONS (KB_NUM_POSITIONS + 1)
+#endif
+
 /* Engine layer capacity (keymap-dsl §5.4) and the count of layer_* child nodes
  * actually defined on the keymap node. A board with a keymap node sizes the
  * layer store from its max-layers; headless builds have one layer. */
@@ -98,6 +110,12 @@ struct keymap_entry {
 #define KB_MAX_LAYERS 1
 #define KB_NUM_LAYER_NODES 0
 #endif
+
+/* Encoders and sliders the devicetree declares: each gpio-qdec node is an
+ * ENCODER part (drivers/input/remappr_qdec_adapter.c), each remappr,slider node
+ * a SLIDER part. They size the config's encoder and slider binding pools. */
+#define KB_DT_ENCODERS DT_NUM_INST_STATUS_OKAY(gpio_qdec)
+#define KB_DT_SLIDERS  DT_NUM_INST_STATUS_OKAY(remappr_slider)
 
 /* Rotary encoders this node owns: its ENCODER parts. Used to declare our own
  * geometry at join and as the floor of the cluster encoder space — a follower's
@@ -269,8 +287,8 @@ struct kb_event {
 };
 
 extern struct k_msgq kb_msgq;
-/* Positions whose release found kb_msgq full (kb_input.c); the run loop
- * releases them on its next pass. */
+/* Positions whose release found kb_msgq full (kb_input.c), one bit per local
+ * position (KB_NUM_POSITIONS); the run loop releases them on its next pass. */
 extern atomic_t kb_lost_release[];
 
 /* ---- Stored config (owned by kb_config.c) --------------------------------

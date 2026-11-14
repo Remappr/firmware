@@ -35,6 +35,7 @@ struct cap_ctx {
 };
 
 static struct cap_ctx g_cap;
+static struct remappr_pos_state g_eng_pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 static struct remappr_engine g_eng;
 
 static void cap_cb(void *user, const struct remappr_kbd_state *state)
@@ -57,6 +58,7 @@ static void cap_cb(void *user, const struct remappr_kbd_state *state)
 static inline void eng_start(const struct remappr_keymap *km)
 {
 	memset(&g_cap, 0, sizeof(g_cap));
+	remappr_engine_set_positions(&g_eng, g_eng_pos, REMAPPR_BEHAVIOR_POSITIONS_MAX);
 	remappr_engine_init(&g_eng, km, cap_cb, NULL);
 }
 

@@ -1,0 +1,7 @@
+tests:
+  remappr.config_blob.no_inputs:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr config_blob
