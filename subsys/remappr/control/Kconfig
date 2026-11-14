@@ -18,6 +18,83 @@ if REMAPPR_CONTROL
 # native_sim. The frames ride the vendor-HID interface (REMAPPR_CONTROL_USB), the
 # BLE GATT service (REMAPPR_BLE_CONTROL) and the dongle relay (RUCP §6).
 
+# Per-namespace / per-verb-family gates (universal device model invariant 1: an
+# image carries only what its configuration uses). Each defaults from the
+# feature that wires it, so an image without that feature drops the handlers,
+# the routes, the manifest entries and the setter (which becomes an inline
+# no-op, so the wiring call needs no guard of its own). A verb of a family that
+# is built out answers ERR_CMD and is absent from the manifest and the
+# capability bits: exactly what the same verb answered with nothing wired.
+
+config REMAPPR_CONTROL_NS_MOUSE
+	bool "MOUSE namespace (motion config, DPI, accel, scroll)"
+	help
+	  The MOUSE-namespace verbs (§5.4) and remappr_control_set_mouse_ops().
+	  The mouse application turns this on.
+
+config REMAPPR_CONTROL_NS_JOYSTICK
+	bool "JOYSTICK namespace (axis state, axis map, deadzone, calibration)"
+	default REMAPPR_JOYSTICK
+	help
+	  The JOYSTICK-namespace verbs (input-layout plan §4), control_joystick.c
+	  and remappr_control_set_joystick_ops(). On with the joystick model.
+
+config REMAPPR_CONTROL_NS_RGB
+	bool "SET_RGB verb"
+	default REMAPPR_RGB_LED
+	help
+	  SET_RGB in the LIGHTING namespace and
+	  remappr_control_set_rgb_handler(). On with the RGB LED service.
+
+config REMAPPR_CONTROL_NS_HAPTIC
+	bool "HAPTIC_PULSE verb"
+	default REMAPPR_HAPTIC_SVC
+	help
+	  HAPTIC_PULSE in the LIGHTING namespace and
+	  remappr_control_set_haptic_handler(). On with the haptic service.
+
+config REMAPPR_CONTROL_NS_DISPLAY
+	bool "SET_DISPLAY verb"
+	default REMAPPR_OLED
+	help
+	  SET_DISPLAY in the LIGHTING namespace and
+	  remappr_control_set_display_handler(). On with the OLED service.
+
+config REMAPPR_CONTROL_NS_LAYER
+	bool "SET_BASE_LAYER / GET_LAYER_STATE verbs"
+	default REMAPPR_BEHAVIOR
+	help
+	  The KEYBOARD-namespace layer verbs and remappr_control_set_layer_ops().
+	  On with the behavior engine.
+
+config REMAPPR_CONTROL_NS_KEYMAP
+	bool "GET_KEY_LAYOUT / GET_KEYMAP_BOUNDS verbs"
+	default REMAPPR_BEHAVIOR
+	help
+	  The KEYBOARD-namespace layout verbs and
+	  remappr_control_set_keymap_ops(). On with the behavior engine.
+
+config REMAPPR_CONTROL_NS_UNICODE
+	bool "GET/SET_UNICODE_MODE verbs"
+	default REMAPPR_BEHAVIOR
+	help
+	  The KEYBOARD-namespace unicode input-method verbs and
+	  remappr_control_set_unicode_ops(). On with the behavior engine.
+
+config REMAPPR_CONTROL_NS_UNPAIR
+	bool "UNPAIR_RADIO verb"
+	default REMAPPR_RADIO_LINK_SVC
+	help
+	  UNPAIR_RADIO, the PAIRING capability bit, the unpair-action feature
+	  bit and remappr_control_set_unpair(). On with the radio link service.
+
+config REMAPPR_CONTROL_NS_CLUSTER_DIAG
+	bool "GET_CLUSTER_DIAG verb"
+	default REMAPPR_NODE_BUS
+	help
+	  GET_CLUSTER_DIAG and remappr_control_set_cluster_diag_source(). On
+	  with the node bus.
+
 module = REMAPPR_CONTROL
 module-str = Remappr control
 source "subsys/logging/Kconfig.template.log_config"

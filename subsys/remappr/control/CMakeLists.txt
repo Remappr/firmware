@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 zephyr_library()
-zephyr_library_sources(control.c control_joystick.c)
+zephyr_library_sources(control.c)
+# JOYSTICK namespace: only where the joystick model wires it.
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_CONTROL_NS_JOYSTICK control_joystick.c)
 # SENSOR namespace: replies come from lib/parts/settings (sensor-settings plan §3).
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_PART_SETTINGS control_sensor.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_HOST_VALUES control_host.c)
