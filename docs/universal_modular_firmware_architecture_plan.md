@@ -594,6 +594,9 @@ firmware/
    └─ config/
 ```
 
+> **2026-11:** `config/schema/` and `tools/config_compiler/` are not part of the
+> firmware tree. The config schema and compiler live in `remapprClientFirmware`.
+
 ---
 
 ## 7. Module Contract

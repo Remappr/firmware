@@ -124,8 +124,8 @@ response : u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len | data[]
 
 Each frame rides one 64-byte HID report (host pads/zero-fills). Config blobs are
 chunked by the protocol's `WRITE_CONFIG_CHUNK`, so larger-than-report payloads
-ride many reports. The blob itself is the binary TLV container produced by
-`tools/config_compiler` (the app encodes JSON → blob; the firmware decodes it).
+ride many reports. The blob itself is the binary TLV container the client
+compiler (`remapprClientFirmware`) produces from JSON; the firmware decodes it.
 
 ### Event stream (node → host)
 

@@ -96,7 +96,6 @@ Key pipeline facts:
 | Mouse data path | `lib/mouse/`, `subsys/remappr/hid/mouse.c`, `lib/radio_proto/packet.c` |
 | Profiles + OTA | `lib/profile_slots/`, `lib/ota/`, `subsys/remappr/ota/` |
 | **Working reference host (Python)** | `tools/control_cli/control_auth_cli.py`, `tools/control_cli/control_cli.py` |
-| **Old prototype blob writer (do NOT trust)** | `tools/config_compiler/src/blob.ts` |
 | Plan docs | `docs/remappr_firmware_architecture_plan.md` (§22 OTA, §43 feature roadmap, §44 JSON↔blob contract) |
 
 ### Sibling TS repos
@@ -224,7 +223,7 @@ Reads + the handshake are **plaintext**; **every mutating verb** (and any unknow
 | [12..13] | require_prior_idle_ms (u16) | per-behavior only |
 | [14..15] | sub_index (u16) | index into SUBS pool |
 
-> **WARNING:** the old `tools/config_compiler/src/blob.ts` prototype writes pad+reserved at `[3]` and `[14..15]` instead of `sub_count`/`sub_index`, so it **cannot emit composite behaviors**. Do not reuse it.
+> **Note:** the old `tools/config_compiler` prototype (removed 2026-11) wrote pad+reserved at `[3]` and `[14..15]` instead of `sub_count`/`sub_index`, so it could not emit composite behaviors.
 >
 > **LIGHTING overloads timing fields as HSV:** for a LIGHTING cell the encoder must pack `hue → tapping_term_ms`, `sat → quick_tap_ms`, `val → require_prior_idle_ms` (`behavior.c:1119-1131`).
 
@@ -482,7 +481,7 @@ config push/commit/rollback/read, device info / schema / capabilities / diagnost
 ### Concrete starting steps
 1. **Read the contract from both sides at once:** `include/remappr/config_blob.h` (header + table ids + error codes) next to `remapprClientFirmware/src/config/compilers/remappr/blobWriter.ts`. Confirm the TS `TableId`/`BehaviorType` enums still match the firmware enums; note that blobWriter does **not** define ids 14-17 (KeyOverride/Leader/Personality/ActionBinding).
 2. **Generate a golden cross-check loop:** emit a tiny blob from the TS compiler, run it through the firmware decoder fixtures in `tests/config_blob`, and diff against a known-good fixture. This is the safety net for every subsequent table.
-3. **Fix the 16-byte BEHAVIOR record in any TS path that touches it** — ensure `sub_count` at [3] and `sub_index` at [14..15] are written (the old `tools/config_compiler/src/blob.ts` gets these wrong).
+3. **Fix the 16-byte BEHAVIOR record in any TS path that touches it** — ensure `sub_count` at [3] and `sub_index` at [14..15] are written.
 4. **Port the host control client from the Python reference** (`tools/control_cli/control_auth_cli.py`): framing, 64B chunking, X25519/HKDF(`info="remappr-ctrl-auth session v1"`)/AES-128-CCM, the USB `SEAL_PLAIN=43` pad, the strict-increasing counter starting at 0, and 16B blob alignment.
 5. **Wire the missing composite emitters** in `compilers/remappr/index.ts`: tap_hold/mod_tap/layer_tap, tapDances (build SUBS), modMorphs, custom holdTaps, key_overrides, leaders — all of which the firmware already decodes.
 6. **Add the TBL_RGB encoder** (firmware decode is done): mode/flags/num_layers/num_positions + RGB888 cells; remember `num_positions = keys.length`.

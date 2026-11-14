@@ -87,8 +87,9 @@ board / shield devicetree ──(west build)──► firmware image ───�
 - **The control protocol** that carries the blob (and diagnostics) is the
   [universal request/response protocol](docs/universal-request-response-protocol.md).
 
-`tools/config_compiler` and `schema/` in this repo are an older, partial
-compiler kept for the CI golden test; the real one is the package above.
+The config schema and the compiler live only in the package above. The
+firmware's golden test decodes a blob that compiler wrote
+(`tests/config_blob/golden/`).
 
 ## Repository layout
 
