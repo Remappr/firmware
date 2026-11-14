@@ -61,6 +61,12 @@ void remappr_power_svc_config_apply(const uint8_t *blob, size_t len);
 /** Something the user did (any input). Cheap, any context. */
 void remappr_power_svc_activity(void);
 
+/** An input is held off its rest (true) or back at it (false): a stick or
+ *  trigger held steady sends nothing, so while any hold stands the level goes
+ *  no deeper than IDLE. Each hold is released once; the release does not count
+ *  as activity by itself (the move back to rest does). Any context. */
+void remappr_power_svc_hold(bool on);
+
 /** External power came (true) or went: on external power nothing sleeps. */
 void remappr_power_svc_set_external(bool present);
 

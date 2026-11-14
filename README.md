@@ -33,8 +33,8 @@ and shield devicetree supply them.
 | Device type | Image | Needs | Runtime JSON config | Status |
 | --- | --- | --- | --- | --- |
 | Keyboard node — standalone, or the coordinator / follower of a cluster | [`app/keyboard_node`](app/keyboard_node) | Key inputs (matrix, direct pins, encoders); a USB device controller; optionally a 2.4 GHz radio (on-chip or a coprocessor over SPI), BLE, UARTs for the node bus, LEDs | Yes: the full blob | Proven on hardware |
-| Mouse | [`app/mouse`](app/mouse) | A pointer sensor or input device; USB; optionally a 2.4 GHz radio | Yes: DPI, acceleration curve, inverts, scroll, button map, radio settings | Proven on hardware (motion injected; no real sensor yet) |
-| Joystick — gamepad or flight stick | [`app/joystick`](app/joystick) | Analog axes (ADC), buttons, optionally a d-pad; USB | Yes: per-axis mapping, invert, curve and deadzones, hat ways, button actions; calibration stays on the unit | Builds; not yet on hardware |
+| Mouse | [`app/mouse`](app/mouse) | A pointer sensor or input device; USB; optionally a 2.4 GHz radio | Yes: DPI, acceleration curve, inverts, scroll, button map, radio settings | Proven on hardware, with the PAW3395 sensor (our own driver) |
+| Joystick — gamepad or flight stick | [`app/joystick`](app/joystick) | Analog axes (ADC), buttons, optionally a d-pad; USB; optionally a 2.4 GHz radio | Yes: per-axis mapping, invert, curve and deadzones, hat ways, button actions; calibration stays on the unit | Builds; not yet on hardware |
 | 2.4 GHz USB dongle | [`app/dongle`](app/dongle) | A 2.4 GHz radio and a USB device controller | Yes: its own settings (pairing window, failsafe, NKRO, …) | Proven on hardware |
 | Radio coprocessor — the radio half of a split device | [`app/radio_coprocessor`](app/radio_coprocessor) | A 2.4 GHz radio and an SPI slave | Its radio settings, from the main MCU's config | Proven on hardware |
 | Cluster simulator — a test harness, not a product | [`app/cluster_node`](app/cluster_node) | — | — | `native_sim` |
@@ -99,7 +99,7 @@ compiler kept for the CI golden test; the real one is the package above.
 | [`app/`](app) | One thin image per device type ([table above](#device-types)) |
 | [`include/remappr/`](include/remappr) | Public headers for `lib/` and `subsys/` |
 | [`boards/shields/`](boards/shields) | Shields: the keys, LEDs and other parts of a device, in devicetree, on top of any board |
-| [`snippets/`](snippets) | Build add-ons: radio over SPI, BLE, node-bus roles, failover |
+| [`snippets/`](snippets) | Build add-ons: radio over SPI, BLE, node-bus roles, failover, the release profile |
 | [`drivers/`](drivers), [`dts/`](dts) | Out-of-tree drivers and devicetree bindings (e.g. `remappr,kbd-matrix`) |
 | [`tests/`](tests) | One `native_sim` twister suite per module |
 | [`tools/`](tools) | Host tools: `control_cli` (talk to a device), dev scripts, the legacy compiler |
@@ -126,6 +126,10 @@ west build -p always -b <board> remappr-firmware/app/<image> \
 ```
 
 Each `app/*/README.md` has a concrete example.
+
+For a device you ship, add `-S remappr-release` and your own MCUboot signing
+key. That turns on control auth and the watchdog and turns off the dev
+conveniences. See [docs/dev/release-builds.md](docs/dev/release-builds.md).
 
 Run the unit tests on `native_sim` (about 90 s, about 60 % of the CPU):
 
