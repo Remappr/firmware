@@ -4,21 +4,31 @@
 config REMAPPR_RELEASE
 	bool "Release build profile"
 	depends on REMAPPR
-	# Release builds pair over LE Secure Connections only. Zephyr already
-	# defaults BT_SMP_SC_PAIR_ONLY to y; this dependency turns a fragment that
-	# re-enables legacy pairing into a Kconfig error ("REMAPPR_RELEASE was
-	# assigned y but got n") instead of a quietly weaker release image.
-	depends on !BT_SMP || BT_SMP_SC_PAIR_ONLY
+	# No "depends on" for the profile's own rules (Secure Connections pairing,
+	# watchdog, no shell, control auth). kconfig.py only warns when an
+	# assigned y turns into n, so a dependency would switch the profile, and
+	# every check in subsys/remappr/release/CMakeLists.txt with it, quietly
+	# off. The checks there stop the build instead.
 	help
 	  Set by the remappr-release snippet (snippets/remappr-release), which
 	  also carries the rest of the profile: control auth, the watchdog, no
 	  shell, deferred logging and no debug-level logs.
 
-	  This symbol adds no code. It makes the build check its own inputs:
-	  the MCUboot signing key must be one the builder supplied (not
-	  MCUboot's published development key and not a file inside this
-	  repository), and a control plane with no authentication is reported
-	  at configure time. See subsys/remappr/release/CMakeLists.txt.
+	  This symbol adds no code. It makes the build check its own result at
+	  configure time and stop if the image would ship weaker than the
+	  profile: legacy BLE pairing, no watchdog, a shell, control auth off in
+	  an app that wires it, or an MCUboot signing key that is not the
+	  builder's own (MCUboot's published development key, or a file inside
+	  this repository). See subsys/remappr/release/CMakeLists.txt.
+
+config REMAPPR_CONTROL_AUTH_WIRED
+	bool
+	help
+	  Set by an application whose control path wires control auth (§19)
+	  into its transports (today keyboard_node, in its Kconfig). A release
+	  build of such an app stops if it has the control protocol but
+	  REMAPPR_CONTROL_AUTH or REMAPPR_CONTROL_AUTH_SVC is off. Apps without
+	  it (mouse, dongle) get a warning instead.
 
 if REMAPPR_RELEASE
 

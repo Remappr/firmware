@@ -3,8 +3,9 @@
 #
 # Runs in the application image when CONFIG_REMAPPR_RELEASE=y (the
 # remappr-release snippet). It adds no sources. It stops a release build that
-# would be signed with a key anyone holds, and it says when the image ships a
-# control plane that any host can write to.
+# allows legacy BLE pairing, has no watchdog, has a shell, has control auth off
+# in an app that wires it, or would be signed with a key anyone holds. It warns
+# when the image ships a control plane its app has no auth for.
 #
 # The key checks read the image's CONFIG_MCUBOOT_SIGNATURE_KEY_FILE. Under
 # sysbuild that value comes from SB_CONFIG_BOOT_SIGNATURE_KEY_FILE, the same
@@ -15,12 +16,51 @@ set(_rel_tag "remappr-release")
 # This file is <module>/subsys/remappr/release/CMakeLists.txt.
 get_filename_component(_rel_module_dir "${CMAKE_CURRENT_LIST_DIR}/../../.." REALPATH)
 
+# Each rule below is an error, not a Kconfig dependency: kconfig.py only warns
+# when an assignment does not take, so a dependency would let a fragment turn
+# the profile off without stopping the build.
+
+# --- BLE pairing ------------------------------------------------------------
+if(CONFIG_BT_SMP AND NOT CONFIG_BT_SMP_SC_PAIR_ONLY)
+  message(FATAL_ERROR
+    "${_rel_tag}: CONFIG_BT_SMP_SC_PAIR_ONLY is off, so the device accepts BLE "
+    "legacy pairing. A release build pairs over LE Secure Connections only. "
+    "Remove the fragment that sets CONFIG_BT_SMP_SC_PAIR_ONLY=n.")
+endif()
+
+# --- watchdog ---------------------------------------------------------------
+# CONFIG_REMAPPR_WATCHDOG depends on an enabled watchdog0 devicetree alias, so
+# on a board without one it resolves to n with only a warning.
+if(NOT CONFIG_REMAPPR_WATCHDOG)
+  message(FATAL_ERROR
+    "${_rel_tag}: CONFIG_REMAPPR_WATCHDOG is off. It needs the devicetree alias "
+    "watchdog0 pointing at an enabled watchdog node. Enable that node for "
+    "${BOARD} in snippets/remappr-release (see boards/stm32_iwdg.overlay), or "
+    "remove the fragment that sets CONFIG_REMAPPR_WATCHDOG=n.")
+endif()
+
+# --- shell ------------------------------------------------------------------
+if(CONFIG_SHELL)
+  message(FATAL_ERROR
+    "${_rel_tag}: CONFIG_SHELL is on. A shell on a release image can inject "
+    "keys and poke registers. Remove the fragment that enables it (the HIL "
+    "fragments under tests/hil/ do).")
+endif()
+
 # --- control plane ----------------------------------------------------------
-if(CONFIG_REMAPPR_CONTROL AND NOT CONFIG_REMAPPR_CONTROL_AUTH)
+if(CONFIG_REMAPPR_CONTROL AND CONFIG_REMAPPR_CONTROL_AUTH_WIRED AND
+   (NOT CONFIG_REMAPPR_CONTROL_AUTH OR NOT CONFIG_REMAPPR_CONTROL_AUTH_SVC))
+  message(FATAL_ERROR
+    "${_rel_tag}: this app wires control auth (CONFIG_REMAPPR_CONTROL_AUTH_WIRED) "
+    "but CONFIG_REMAPPR_CONTROL_AUTH or CONFIG_REMAPPR_CONTROL_AUTH_SVC is off, "
+    "so any host can rewrite the config. _SVC also needs CONFIG_SETTINGS. "
+    "Remove the fragment that turns them off.")
+endif()
+if(CONFIG_REMAPPR_CONTROL AND NOT CONFIG_REMAPPR_CONTROL_AUTH_WIRED)
   message(WARNING
     "${_rel_tag}: this image has the control protocol (CONFIG_REMAPPR_CONTROL) "
-    "but no control auth (CONFIG_REMAPPR_CONTROL_AUTH). Any host can rewrite "
-    "its config. Only keyboard_node wires auth today.")
+    "but its app does not wire control auth, so any host can rewrite its "
+    "config. Only keyboard_node wires auth today.")
 endif()
 
 # --- MCUboot signing key ----------------------------------------------------

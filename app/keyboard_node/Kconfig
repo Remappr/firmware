@@ -53,4 +53,17 @@ config REMAPPR_ROLE_MGR_SVC
 config REMAPPR_INPUT_LAYOUT_DT
 	default y
 
+# Control auth (§19). kb_control.c wires it into the USB and BLE control
+# transports, so a release build (the remappr-release snippet) turns it on
+# wherever this app has the control protocol, and stops if a fragment turns it
+# off (subsys/remappr/release). Dev builds keep it off: no default applies.
+config REMAPPR_CONTROL_AUTH_WIRED
+	default y
+
+config REMAPPR_CONTROL_AUTH
+	default y if REMAPPR_RELEASE && REMAPPR_CONTROL
+
+config REMAPPR_CONTROL_AUTH_SVC
+	default y if REMAPPR_RELEASE && REMAPPR_CONTROL
+
 source "Kconfig.zephyr"

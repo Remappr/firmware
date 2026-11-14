@@ -52,10 +52,10 @@ for `SB_CONFIG_BOOT_SIGNATURE_TYPE_*` in `<build>/zephyr/.config`.
 
 | Setting | Dev build | Release build |
 | --- | --- | --- |
-| Control auth (§19): `CONFIG_REMAPPR_CONTROL_AUTH`, `_SVC` | off in keyboard_node's board confs | on for U5A5, U575, nRF54LM20 and promicro (the boards where keyboard_node has auth) |
-| BLE pairing | `BT_SMP_SC_PAIR_ONLY=y` is Zephyr's default | `CONFIG_REMAPPR_RELEASE` depends on it, so a fragment that turns legacy pairing back on stops the build |
-| `CONFIG_REMAPPR_WATCHDOG` | off | on. STM32 Nucleo boards also get `&iwdg` enabled. |
-| Shell (`CONFIG_SHELL`) | off unless a HIL fragment adds it | forced off. A fragment that still needs a shell command set fails Kconfig. |
+| Control auth (§19): `CONFIG_REMAPPR_CONTROL_AUTH`, `_SVC` | off (no default) | on in keyboard_node wherever it has the control protocol: `app/keyboard_node/Kconfig` defaults both to y from `CONFIG_REMAPPR_RELEASE`. Mouse and dongle have no auth yet. |
+| BLE pairing | `BT_SMP_SC_PAIR_ONLY=y` is Zephyr's default | must stay on: a fragment that turns legacy pairing back on stops the build |
+| `CONFIG_REMAPPR_WATCHDOG` | off | on. The snippet enables the node behind `watchdog0` where the board leaves it off: `&iwdg` on the STM32 Nucleo boards, `&wdt31` on the nRF54LM20 DK. |
+| Shell (`CONFIG_SHELL`) | off unless a HIL fragment adds it | forced off. A fragment or a `select` that turns it back on stops the build. |
 | Log mode | deferred. Immediate on the dongle DK and cluster_node. | deferred on the nRF52840 DK (the dongle). cluster_node is not covered. |
 | Debug logs | per module | compiled out (`CONFIG_LOG_MAX_LEVEL=3`). Info, warning and error logs stay. |
 
@@ -67,16 +67,29 @@ for an encrypted link (security level 2), as dev builds do.
 ## What the build checks
 
 `CONFIG_REMAPPR_RELEASE=y` adds no code. It adds configure-time checks
-(`subsys/remappr/release/CMakeLists.txt`):
+(`subsys/remappr/release/CMakeLists.txt`). They are CMake errors, not Kconfig
+dependencies: Kconfig only warns when an assigned value does not take, so a
+dependency would let one fragment turn the whole profile off and the build
+would still pass.
 
+- **No legacy pairing.** The build stops if `CONFIG_BT_SMP` is on and
+  `CONFIG_BT_SMP_SC_PAIR_ONLY` is off.
+- **Watchdog on.** The build stops if `CONFIG_REMAPPR_WATCHDOG` is off. It
+  resolves to n on its own when the board's `watchdog0` node is disabled, so a
+  new board needs a fragment in the snippet that enables it.
+- **No shell.** The build stops if `CONFIG_SHELL` is on.
+- **Control auth on where the app wires it.** An app that wires auth turns on
+  `CONFIG_REMAPPR_CONTROL_AUTH_WIRED` (keyboard_node). If it has the control
+  protocol, the build stops when `CONFIG_REMAPPR_CONTROL_AUTH` or `_SVC` is off.
+  `_SVC` needs `CONFIG_SETTINGS`.
 - **The signing key must be yours.** The build stops if the key is empty or
   missing, if it is one of MCUboot's published `root-*.pem` / `enc-*.pem` files,
   or if it is inside this repository. It also stops if
   `CONFIG_MCUBOOT_GENERATE_UNSIGNED_IMAGE=y`. The same rules apply to an
   encryption key if one is set.
 - **No MCUboot on this board:** a warning that the image is unsigned.
-- **A control plane without auth:** a warning. Today that is the mouse and the
-  dongle. They take config over USB but have no auth yet.
+- **A control plane in an app with no auth:** a warning. Today that is the
+  mouse and the dongle. They take config over USB but have no auth yet.
 
 ## Compile checks without a real key
 
@@ -90,6 +103,23 @@ that bootloader.
 twister -T remappr-firmware/app --all --build-only --disable-warnings-as-errors \
 	-s app.keyboard_node.nucleo_u5a5.release
 ```
+
+## Negative checks
+
+`tests/release_profile/check_guards.sh` configures (`--cmake-only`) one release
+build per rule, each with that rule broken, and passes only if each stops with
+its own message. It first configures an unbroken release build, so a case
+cannot pass by failing for some other reason.
+
+```sh
+tests/release_profile/check_guards.sh            # build dirs in <west topdir>/build_release_guards
+```
+
+In a git worktree, pass the module list too:
+`RELEASE_GUARDS_CMAKE_ARGS="-DZEPHYR_MODULES=..."`.
+
+Setting `CONFIG_REMAPPR_RELEASE=n` after the snippet turns every check off.
+That is an explicit opt-out, not something the build can catch.
 
 ## Not covered yet
 
