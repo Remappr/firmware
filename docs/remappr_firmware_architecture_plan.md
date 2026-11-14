@@ -2656,8 +2656,8 @@ and another doesn't.*
 > **As built (2026-10-12):** CI (`.github/workflows/ci.yml`) is started by hand
 > (`workflow_dispatch`); running it on every push was too costly. It uses a plain
 > runner with an arm-only Zephyr SDK, not the CI container. Jobs: the board build
-> matrix plus `native_sim` smoke and cluster-sim runs, the config-compiler golden
-> test, and a non-blocking format check. Local gate: `tools/dev/twister.sh`.
+> matrix plus `native_sim` smoke and cluster-sim runs, the client-compiled golden
+> decode (twister), and a non-blocking format check. Local gate: `tools/dev/twister.sh`.
 
 GitHub Actions, container `ghcr.io/zephyrproject-rtos/ci`:
 
