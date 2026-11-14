@@ -1023,6 +1023,33 @@ ZTEST(node_bus_main, test_baud_switch_initiates_on_profile)
 	zassert_equal(reqlen, 4, "REQ carries the u32 baud");
 	zassert_equal(rd_le32(reqbuf), 1500000U, "REQ proposes the profile baud");
 }
+
+/* A COMMIT re-applies the link profile from the main loop: the same baud again
+ * must not restart a handshake in flight (it would drop a pending switch's
+ * revert); the node_bus thread applies it, and only a new baud re-arms. */
+ZTEST(node_bus_main, test_baud_switch_reapply_same_baud_keeps_handshake)
+{
+	struct remappr_link_profile prof;
+	uint8_t reqbuf[16];
+	uint16_t reqlen = 0;
+
+	remappr_link_profile_default(&prof);
+	prof.usart_baud = 1250000U; /* a new target: re-arms, REQ goes out */
+	zassert_ok(remappr_node_bus_apply_link_profile(&prof), "apply link profile");
+	inject_hello_caps(10, REMAPPR_NODE_CAP_BAUD_SWITCH);
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	k_sleep(K_MSEC(80));
+	zassert_true(tx_get_control(REMAPPR_PKT_BAUD_SWITCH_REQ, reqbuf, &reqlen),
+		     "node did not initiate a REQ for the new baud");
+	zassert_equal(rd_le32(reqbuf), 1250000U, "REQ proposes the new baud");
+
+	/* Same profile again, well inside the 300 ms ACK window: no new REQ. */
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	zassert_ok(remappr_node_bus_apply_link_profile(&prof), "re-apply");
+	k_sleep(K_MSEC(80));
+	zassert_false(tx_has_control(REMAPPR_PKT_BAUD_SWITCH_REQ),
+		      "re-applying the same baud restarted the handshake");
+}
 #endif /* CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH */
 
 ZTEST_SUITE(node_bus_main, NULL, nb_setup, NULL, NULL, NULL);

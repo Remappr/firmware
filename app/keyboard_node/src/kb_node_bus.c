@@ -291,6 +291,20 @@ static bool kb_coordinator_apply_mode_a_slider(const struct remappr_input_event 
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* Run a mode-A resolve under the cluster lock: a COMMIT on the main loop may be
+ * re-decoding the map this thread reads. */
+static bool kb_mode_a_locked(bool (*resolve)(const struct remappr_input_event *ev),
+			     const struct remappr_input_event *ev)
+{
+	kb_cluster_lock();
+	const bool handled = resolve(ev);
+
+	kb_cluster_unlock();
+	return handled;
+}
+#endif
+
 static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 {
 	ARG_UNUSED(user);
@@ -300,7 +314,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 		/* mode-A source: input_id is a raw position resolved through the cluster
 		 * keymap on this node's engine. mode-B falls through to the HID merge. */
-		if (kb_coordinator_apply_mode_a(ev)) {
+		if (kb_mode_a_locked(kb_coordinator_apply_mode_a, ev)) {
 			break;
 		}
 #endif
@@ -326,7 +340,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 		/* mode-A source: input_id is the follower's LOCAL encoder index,
 		 * resolved through the cluster encoder space so it fires this node's
 		 * whole-cluster encoder table (§4a). */
-		if (kb_coordinator_apply_mode_a_encoder(ev)) {
+		if (kb_mode_a_locked(kb_coordinator_apply_mode_a_encoder, ev)) {
 			break;
 		}
 #endif
@@ -336,7 +350,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 	case REMAPPR_INPUT_SLIDER:
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 		/* A mode-A follower's slider: through the cluster slider space. */
-		if (kb_coordinator_apply_mode_a_slider(ev)) {
+		if (kb_mode_a_locked(kb_coordinator_apply_mode_a_slider, ev)) {
 			break;
 		}
 #endif

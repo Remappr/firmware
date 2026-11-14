@@ -38,6 +38,22 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* Guards the cluster map across the main loop (COMMIT) and the node_bus thread
+ * (RX resolve, placement, release). A k_mutex is recursive for its owner. */
+static K_MUTEX_DEFINE(kb_cluster_mtx);
+
+void kb_cluster_lock(void)
+{
+	(void)k_mutex_lock(&kb_cluster_mtx, K_FOREVER);
+}
+
+void kb_cluster_unlock(void)
+{
+	(void)k_mutex_unlock(&kb_cluster_mtx);
+}
+#endif
+
 /* A config that can tune the matrix needs the matrices as parts: without the
  * part subsystem its tuning would be dropped without a word. */
 BUILD_ASSERT(!(IS_ENABLED(CONFIG_REMAPPR_CONFIG_STORE_FLASH) &&
@@ -84,6 +100,8 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 }
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+
+#include <zephyr/sys/byteorder.h>
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
@@ -355,6 +373,26 @@ static void kb_apply_cluster_psk(const uint8_t *buf, size_t len)
  * default (= today's build); an invalid combo is logged and rejected, keeping
  * defaults. Independent of mode-A forwarding, so it sits outside the POSITION_FWD
  * gate beside kb_apply_cluster_psk. */
+/* A config's profile is on the node bus now (an earlier boot load or COMMIT
+ * applied one), so a config without one has to put the default back. */
+static bool kb_link_profile_live;
+
+/* Back to the default cadence after a config whose profile was live. The
+ * balanced profile is the documented Kconfig default (asserted in the link
+ * profile tests), so this is the built-in cadence again. */
+static void kb_link_profile_restore(void)
+{
+	struct remappr_link_profile def;
+
+	if (!kb_link_profile_live) {
+		return; /* never left the built-in cadence: touch nothing */
+	}
+	remappr_link_profile_default(&def);
+	(void)remappr_node_bus_apply_link_profile(&def);
+	kb_link_profile_live = false;
+	LOG_INF("Link profile: back to the built-in cadence");
+}
+
 static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 {
 	struct remappr_link_profile profile;
@@ -364,12 +402,15 @@ static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 	/* Default-equivalence: apply the profile ONLY when the blob actually carries
 	 * TBL_LINK_PROFILE. An absent table (present == false) or a rejected one
 	 * leaves the node bus on its Kconfig-seeded cadence, so a pre-N6 blob is
-	 * bit-identical to today's build for any Kconfig timing. */
+	 * bit-identical to today's build for any Kconfig timing — and a COMMIT that
+	 * drops the table puts that cadence back. */
 	if (rc != REMAPPR_CONFIG_OK) {
 		LOG_WRN("Link profile rejected (%d): keeping the built-in cadence", rc);
+		kb_link_profile_restore();
 		return;
 	}
 	if (!present) {
+		kb_link_profile_restore();
 		return;
 	}
 
@@ -391,12 +432,14 @@ static void kb_apply_link_profile(const uint8_t *buf, size_t len)
 	if (!remappr_link_profile_power_ok(&profile, powered)) {
 		LOG_WRN("Link profile id=%u needs wired power (on battery) — keeping the "
 			"built-in cadence", profile.profile_id);
+		kb_link_profile_restore();
 		return;
 	}
 
 	LOG_INF("Link profile id=%u (baud=%u, heartbeat=%ums)", profile.profile_id,
 		profile.usart_baud, profile.elect_heartbeat_ms);
 	(void)remappr_node_bus_apply_link_profile(&profile);
+	kb_link_profile_live = true;
 }
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -591,31 +634,79 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 	 * The blob's entries occupy the front of the pool (the decode fills it) and
 	 * placements only ever append, so an index below the static count is the
 	 * config's; releases never disturb that prefix. */
+	kb_cluster_lock();
+
 	const struct remappr_cluster_node *n =
 		remappr_cluster_find(&cfg_cluster, uid, uid_len);
 
-	if (n == NULL || (size_t)(n - cfg_cluster_nodes) < cfg_cluster_static_count) {
-		return;
-	}
-	if (remappr_cluster_unplace(&cfg_cluster, uid, uid_len)) {
+	if (n != NULL && (size_t)(n - cfg_cluster_nodes) >= cfg_cluster_static_count &&
+	    remappr_cluster_unplace(&cfg_cluster, uid, uid_len)) {
 		LOG_INF("Released departed follower's cluster range (%u node(s) left)",
 			cfg_cluster.node_count);
 	}
+	kb_cluster_unlock();
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+
+void kb_apply_cluster_tables(const uint8_t *buf, size_t len, uint16_t num_positions)
+{
+	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
+	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	kb_cluster_lock();
+	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
+	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
+	 * a bad map degrades to mode B (retracts the capability). Followers placed
+	 * under the previous map are placed again on their next event. */
+	kb_apply_cluster(buf, len, num_positions);
+	/* §6 N5b: publish whether we hold a resolvable cluster map so a mode-A main
+	 * that lacks one retracts CAP_POSITION (promote->mode-B). */
+	(void)remappr_node_bus_set_cluster_resolvable(kb_cluster_config() != NULL);
+	kb_cluster_unlock();
+	/* A COMMIT may change what this node advertises: peers re-negotiate. */
+	(void)remappr_node_bus_request_rehello();
+#else
+	ARG_UNUSED(num_positions);
+#endif
+}
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
-#if defined(CONFIG_REMAPPR_PART) || defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
-/* Store gate: a config whose TBL_SENSOR does not fit the sensors present (or
- * whose table a consumer refuses) is refused at VALIDATE and never becomes
- * active (sensor-settings plan §0). */
+/* The shared tables this image reads, checked by the same rules the mouse and
+ * the joystick use (audit 2026-11 E #30), at the pool sizes it decodes into. */
+static const struct remappr_config_shared_rules kb_shared_rules = {
+	.tables = (IS_ENABLED(CONFIG_REMAPPR_RADIO_LINK_SVC) ? REMAPPR_SHARED_TBL_RADIO : 0U) |
+		  (IS_ENABLED(CONFIG_REMAPPR_HID_MOUSE) ? REMAPPR_SHARED_TBL_MOUSE : 0U) |
+		  (IS_ENABLED(CONFIG_REMAPPR_PERSONALITY_ADAPTER) ? REMAPPR_SHARED_TBL_ACTIONS
+								   : 0U),
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+	.accel_points = ARRAY_SIZE(cfg_mouse_accel),
+#endif
+#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+	.action_cap = KB_CFG_ACTION_BINDINGS_CAP,
+#endif
+};
+
+/* Store gate: only a keyboard config with a keymap (audit 2026-11 E #27), whose
+ * shared tables pass the shared check, whose &peripheral keys name a driven
+ * peripheral, whose TBL_SENSOR fits the sensors
+ * present and whose tables no consumer refuses, is accepted at VALIDATE and
+ * may become active (sensor-settings plan §0). A refused stored slot is kept,
+ * not erased (kb_seed_builtin_config). */
 static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
-	int rc = 0;
+	int rc = remappr_config_check_keyboard(blob, len);
 
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Config v%u refused: not a keyboard config (%d)",
+			sys_get_le32(&blob[8]), rc);
+		return rc;
+	}
+	rc = remappr_config_check_shared(blob, len, &kb_shared_rules);
+	/* §5.2-J: only the &peripheral kinds this build drives (E #34). */
+	rc = (rc != 0) ? rc : remappr_config_check_peripherals(blob, len, kb_peripheral_kinds());
 #if defined(CONFIG_REMAPPR_PART)
-	rc = remappr_part_config_check(blob, len);
+	rc = (rc != 0) ? rc : remappr_part_config_check(blob, len);
 #endif
 #if defined(CONFIG_REMAPPR_POWER)
 	rc = (rc != 0) ? rc : remappr_power_svc_config_check(blob, len);
@@ -625,17 +716,13 @@ static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
 #endif
 	return rc;
 }
-#define KB_STORE_ACCEPT kb_store_accept
-#else
-#define KB_STORE_ACCEPT NULL
-#endif
 
 /* The config store over the flash slots, gated by what the image validates. */
 static int kb_store_init(void)
 {
 	return remappr_config_store_init_ex(&cfg_store, remappr_config_store_flash_backend(),
 					    cfg_scratch, sizeof(cfg_scratch),
-					    KB_STORE_ACCEPT, NULL);
+					    kb_store_accept, NULL);
 }
 
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
@@ -711,17 +798,7 @@ const struct remappr_keymap *load_stored_config(void)
 	 * exists. */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
-	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
-	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
-	/* §N4c: decode + §21-gate the cluster map against the keymap just decoded;
-	 * a bad map degrades to mode B (retracts the capability). */
-	kb_apply_cluster(buf, len, cfg_keymap.num_positions);
-	/* §6 N5b: publish whether we hold a resolvable cluster map so a mode-A main
-	 * that lacks one retracts CAP_POSITION (promote->mode-B). */
-	(void)remappr_node_bus_set_cluster_resolvable(kb_cluster_config() != NULL);
-#endif
+	kb_apply_cluster_tables(buf, len, cfg_keymap.num_positions);
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	kb_apply_action_bindings(buf, len); /* §F: overlay semantic bindings */
