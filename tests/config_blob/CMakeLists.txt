@@ -17,6 +17,7 @@ target_sources(app PRIVATE
 	src/test_fuzz.c
 	src/test_golden.c
 	src/test_golden_canonical.c
+	src/test_golden_encode.c
 	src/test_macro_decode.c
 	src/test_rgb_decode.c
 	src/test_mouse_decode.c
@@ -32,3 +33,12 @@ target_sources(app PRIVATE
 	src/test_joystick_decode.c
 	src/test_sensor_decode.c
 )
+
+# Firmware-produced golden blobs (test_golden_encode.c), embedded as byte
+# arrays. The same files are the fixtures the TS client decodes.
+set(golden_gen_dir ${ZEPHYR_BINARY_DIR}/include/generated)
+foreach(golden fw_keymap_rich fw_keymap_plain)
+	generate_inc_file_for_target(app
+		${CMAKE_CURRENT_SOURCE_DIR}/golden/${golden}.bin
+		${golden_gen_dir}/${golden}.bin.inc)
+endforeach()
