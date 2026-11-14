@@ -4,8 +4,9 @@
 # source of truth used by node_proto and spi_link.
 add_subdirectory_ifdef(CONFIG_REMAPPR_CRC crc)
 
-# HID report codec (pure, native_sim-testable) — used by subsys/remappr/hid.
-add_subdirectory(hid_report)
+# HID report codec (pure, native_sim-testable) — used by the behavior engine,
+# the HID/BLE outputs, the radio link and the dongle.
+add_subdirectory_ifdef(CONFIG_REMAPPR_HID_REPORT hid_report)
 
 # Behavior engine (pure C, injected time, native_sim-tested) — §28.
 add_subdirectory_ifdef(CONFIG_REMAPPR_BEHAVIOR behavior)

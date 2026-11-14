@@ -1,0 +1,36 @@
+/*
+ * keyboard_node on the nRF52840 DK with radio_local.conf — the config slots.
+ *
+ * radio_local.conf turns the flash config store on (CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+ * so the radio build can serve a relayed control read (app->dongle->node->host,
+ * RUCP §6). The store needs the dual config slots (config_a/config_b, §19/§22),
+ * so they are carved here, applied only with that fragment (radio_local.cmake):
+ * a DK build with the store off reserves none (invariant 1 of
+ * docs/universal-device-model.md). The product MCUs (nRF54LM20 / STM32U5A5)
+ * own the frozen map; this is a bench carve on a borrowed DK.
+ *
+ * Stock nrf52840dk map: boot@0 (48K) / slot0@c000 (472K, code-partition) /
+ * slot1@82000 (472K) / storage@f8000 (32K). With no MCUboot the app links from
+ * 0x0 and slot1 is dead space — reclaim its top for the two 32 KiB config
+ * slots, placed immediately below the stock storage partition (bonds/NVS, kept
+ * as-is). config_a ends exactly where config_b begins, config_b ends exactly at
+ * storage: no gap, no overlap. The app is far smaller than 0xe8000.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/delete-node/ &slot1_partition;
+
+&flash0 {
+	partitions {
+		config_a_partition: partition@e8000 {
+			label = "config-a";
+			reg = <0x000e8000 0x00008000>;
+		};
+
+		config_b_partition: partition@f0000 {
+			label = "config-b";
+			reg = <0x000f0000 0x00008000>;
+		};
+	};
+};

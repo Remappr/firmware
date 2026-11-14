@@ -25,7 +25,8 @@ config REMAPPR_DEVICE_CONFIG_MAX_BYTES
 	help
 	  Size of the RAM buffer the store loads a config into, so the largest
 	  config the image accepts; reported to the host as max_config_bytes.
-	  Must not exceed one config partition.
+	  With the store's 16-byte trailer it must fit one config partition
+	  (a build-time assert in device_config.c).
 
 module = REMAPPR_DEVICE_CONFIG
 module-str = Remappr device config
