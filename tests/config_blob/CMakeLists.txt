@@ -15,6 +15,7 @@ target_sources(app PRIVATE
 	src/test_decode.c
 	src/test_e2e.c
 	src/test_fuzz.c
+	src/test_fuzz_wire.c
 	src/test_golden.c
 	src/test_golden_canonical.c
 	src/test_macro_decode.c
