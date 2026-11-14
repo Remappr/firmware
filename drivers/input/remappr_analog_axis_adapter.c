@@ -220,7 +220,7 @@ bool remappr_axes_radial(uint8_t input)
 	return input < AXIS_COUNT && pair_radial((uint8_t)(input & ~1U));
 }
 
-int16_t remappr_axes_value(uint8_t input)
+uint8_t remappr_axes_values(uint8_t input, int16_t out[2], uint8_t *first)
 {
 	const uint8_t x = (uint8_t)(input & ~1U);
 	const uint8_t n_in = (x + 1U < AXIS_COUNT) ? 2U : 1U;
@@ -229,8 +229,10 @@ int16_t remappr_axes_value(uint8_t input)
 	struct remappr_joy_axis_cfg a[2];
 	bool radial;
 
+	*first = input;
 	if (input >= AXIS_COUNT) {
-		return 0;
+		out[0] = 0;
+		return 1U;
 	}
 	K_SPINLOCK(&axes_lock) {
 		radial = pair_radial(x);
@@ -243,16 +245,26 @@ int16_t remappr_axes_value(uint8_t input)
 	if (!radial) {
 		const uint8_t i = input - x;
 
-		return remappr_joy_axis_value(h[i], &k[i], &a[i]);
+		out[0] = remappr_joy_axis_value(h[i], &k[i], &a[i]);
+		return 1U;
 	}
 
 	const int16_t n[2] = {remappr_joy_normalize(h[0], &k[0]),
 			      remappr_joy_normalize(h[1], &k[1])};
 	const struct remappr_joy_axis_cfg *c[2] = {&a[0], &a[1]};
-	int16_t out[2];
 
 	remappr_joy_shape_stick(n, c, out);
-	return out[input - x];
+	*first = x;
+	return 2U;
+}
+
+int16_t remappr_axes_value(uint8_t input)
+{
+	int16_t out[2];
+	uint8_t first;
+
+	(void)remappr_axes_values(input, out, &first);
+	return out[input - first];
 }
 
 /* ---- samples and captures --------------------------------------------------- */
