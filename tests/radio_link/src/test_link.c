@@ -1414,9 +1414,47 @@ ZTEST(radio_link, test_ctrl_relay_drop_counters)
  * queues it, so requests the node never hears (dropped by a full downlink
  * queue, or given up after their retries) still use up counter values. Once
  * the node has missed 255 or more in a row it rebuilds the wrong counter from
- * the 8-bit seq, and every later request fails its MIC while input keeps
- * flowing. A request a second never fills the 10 s abuse window; the run limit
- * drops the session instead, the node resumes, and the relay works again. */
+ * the 8-bit seq. Up to CONFIG_REMAPPR_RADIO_SESSION_RESYNC_BLOCKS extra blocks
+ * the next request heals it at once (test_ctrl_relay_resyncs_across_gap); past
+ * that every later request fails its MIC while input keeps flowing. A request a
+ * second never fills the 10 s abuse window; the run limit drops the session
+ * instead, the node resumes, and the relay works again. */
+#define RELAY_GAP_BEYOND_RESYNC (256U * (CONFIG_REMAPPR_RADIO_SESSION_RESYNC_BLOCKS + 1U) + 44U)
+
+ZTEST(radio_link, test_ctrl_relay_resyncs_across_gap)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, pipe, 0x00, 0x00, 0x00,
+		0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_hub_out hout;
+	struct remappr_link_out lout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX, "relay works");
+
+	/* 300 requests sealed for the node that it never hears. */
+	for (uint32_t i = 0; i < 300U; i++) {
+		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+						     &hout),
+			      REMAPPR_HUB_ACT_TX);
+	}
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX, "the first request after the gap opens");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_RX_AUTH], 0U);
+	air_teardown(&a);
+}
+
 ZTEST(radio_link, test_ctrl_relay_heals_after_counter_gap)
 {
 	struct air a;
@@ -1437,8 +1475,8 @@ ZTEST(radio_link, test_ctrl_relay_heals_after_counter_gap)
 	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
 		     REMAPPR_LINK_ACT_CTRL_RX, "relay works");
 
-	/* 300 requests sealed for the node that it never hears. */
-	for (uint32_t i = 0; i < 300U; i++) {
+	/* More requests sealed for the node than the resync reaches. */
+	for (uint32_t i = 0; i < RELAY_GAP_BEYOND_RESYNC; i++) {
 		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
 						     &hout),
 			      REMAPPR_HUB_ACT_TX);
