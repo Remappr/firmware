@@ -1,0 +1,20 @@
+/*
+ * The control interface (vendor usage page 0xFF00, 64-byte in/out reports):
+ * the app's config push and every control verb over USB, driverless on every
+ * host (hidraw / WebHID). subsys/remappr/control_usb binds it by the hid_ctrl
+ * label; keyboard_node turns CONFIG_REMAPPR_CONTROL_USB on when it is there.
+ * Include it after keyboard-hid.dtsi, so it is the last interface.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	hid_ctrl: hid_ctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Control";
+		in-report-size = <64>;
+		in-polling-period-us = <1000>;
+		out-report-size = <64>;
+		out-polling-period-us = <1000>;
+	};
+};
