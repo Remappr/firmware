@@ -6,4 +6,5 @@ project(remappr_dongle_hub_test)
 
 target_sources(app PRIVATE
 	src/test_hub.c
+	src/test_report_fifo.c
 )

@@ -1,0 +1,31 @@
+# joystick build matrix (twister): native_sim runs on every pull request
+# (boot-log check); hardware scenarios are build_only for the manual / nightly
+# CI job. Hardware builds go through sysbuild like `west build` (pm_static flash
+# map); app-only args take the `joystick_` image prefix.
+sample:
+  name: joystick
+  description: Remappr joystick (analog axes + hat, USB gamepad + 2.4 GHz)
+common:
+  tags: remappr joystick
+tests:
+  app.joystick.native_sim:
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr joystick(_node)? boot"
+  # Preset joystick-52840: gamepad HID + SAADC axes + JOYSTICK verbs.
+  app.joystick.nrf52840dk:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # Preset joystick-52840-radio: the same over the in-process ESB link.
+  app.joystick.nrf52840dk.radio:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    extra_args: joystick_EXTRA_CONF_FILE=radio_local.conf

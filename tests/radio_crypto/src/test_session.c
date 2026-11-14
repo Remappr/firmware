@@ -164,6 +164,76 @@ ZTEST(radio_session, test_counter_advances_and_resyncs_after_loss)
 	remappr_session_reset(&dgl);
 }
 
+/* Audit #57: more than 255 frames lost in a row. The receiver rebuilds the
+ * counter from its 8-bit low byte, so a gap of 256+ frames lands on the wrong
+ * 256-block; before the resync every later frame failed its MIC (0 of 4
+ * opened here) until the MIC-run limit dropped the link. */
+ZTEST(radio_session, test_resyncs_after_256_plus_lost)
+{
+	struct remappr_session dev, dgl;
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_radio_view v, rv;
+	bool drop;
+
+	establish(&dev, &dgl);
+
+	int len = sealed_kbd(&dev, 0x11, pkt, sizeof(pkt), &v);
+
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_ok(remappr_session_open(&dgl, REMAPPR_SESSION_INPUT, pkt, (size_t)len, &rv,
+					0U, &drop));
+
+	for (int i = 0; i < 300; i++) {
+		(void)sealed_kbd(&dev, 0x22, pkt, sizeof(pkt), &v); /* lost */
+	}
+
+	int opened = 0;
+
+	for (int i = 0; i < 4; i++) {
+		len = sealed_kbd(&dev, 0x33, pkt, sizeof(pkt), &v);
+		zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+		if (remappr_session_open(&dgl, REMAPPR_SESSION_INPUT, pkt, (size_t)len, &rv,
+					 0U, &drop) == REMAPPR_RC_OK) {
+			opened++;
+		}
+	}
+	zassert_equal(opened, 4, "frames after a 300-frame gap: %d of 4 opened", opened);
+	zassert_equal(dgl.dir[REMAPPR_SESSION_INPUT].rx_last, 304U);
+
+	remappr_session_reset(&dev);
+	remappr_session_reset(&dgl);
+}
+
+/* A gap beyond the resync reach still fails (and the MIC-run limit then
+ * drops the link, as before). */
+ZTEST(radio_session, test_gap_beyond_resync_fails)
+{
+	struct remappr_session dev, dgl;
+	uint8_t pkt[REMAPPR_RADIO_PKT_MAX];
+	struct remappr_radio_view v, rv;
+	bool drop;
+
+	establish(&dev, &dgl);
+
+	int len = sealed_kbd(&dev, 0x11, pkt, sizeof(pkt), &v);
+
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_ok(remappr_session_open(&dgl, REMAPPR_SESSION_INPUT, pkt, (size_t)len, &rv,
+					0U, &drop));
+
+	for (int i = 0; i < 256 * (CONFIG_REMAPPR_RADIO_SESSION_RESYNC_BLOCKS + 1) + 10; i++) {
+		(void)sealed_kbd(&dev, 0x22, pkt, sizeof(pkt), &v); /* lost */
+	}
+	len = sealed_kbd(&dev, 0x33, pkt, sizeof(pkt), &v);
+	zassert_equal(remappr_radio_parse(pkt, (size_t)len, &rv), REMAPPR_RP_OK);
+	zassert_equal(remappr_session_open(&dgl, REMAPPR_SESSION_INPUT, pkt, (size_t)len, &rv,
+					   0U, &drop),
+		      REMAPPR_RC_EAUTH);
+
+	remappr_session_reset(&dev);
+	remappr_session_reset(&dgl);
+}
+
 ZTEST(radio_session, test_duplicate_is_replay_not_attack)
 {
 	struct remappr_session dev, dgl;

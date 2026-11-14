@@ -25,6 +25,10 @@
 
 #include <remappr/config_blob.h>
 #include <remappr/part_registry.h>
+#include <remappr/radio_settings.h>
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#include <remappr/radio.h> /* TBL_RADIO -> remappr_radio_apply_settings */
+#endif
 
 #include "joystick_app.h"
 
@@ -156,31 +160,74 @@ static int binds_decode(const uint8_t *blob, size_t len,
 	return REMAPPR_CONFIG_OK;
 }
 
+/* The shared tables this joystick reads, checked by the same rules the
+ * keyboard and the mouse use (audit 2026-11 E #30). */
+static const struct remappr_config_shared_rules shared_rules = {
+	.tables = REMAPPR_SHARED_TBL_ACTIONS |
+		  (IS_ENABLED(CONFIG_REMAPPR_RADIO_LINK_SVC) ? REMAPPR_SHARED_TBL_RADIO : 0U),
+	.action_cap = JOYSTICK_POSITIONS_MAX,
+	.action_positions = JOYSTICK_POSITIONS_MAX,
+};
+
 static int check(const uint8_t *blob, size_t len)
 {
 	struct remappr_joystick_config c;
 	struct remappr_action_binding b[JOYSTICK_POSITIONS_MAX];
 	uint16_t n = 0;
-	int rc = remappr_config_decode_joystick(blob, len, &c);
+	int rc = remappr_config_check_shared(blob, len, &shared_rules);
 
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : remappr_config_decode_joystick(blob, len, &c);
 	return (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
+}
+
+/* TBL_RADIO, the link settings of this joystick's own 2.4 GHz link (audit
+ * 2026-11 E #29): an absent table, or a NULL blob, is the build defaults. The
+ * radio service keeps them, so this may run before remappr_radio_init(). */
+static int radio_decode(const uint8_t *blob, size_t len,
+			struct remappr_radio_settings *rs)
+{
+	*rs = (struct remappr_radio_settings){0};
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	return (blob != NULL) ? remappr_config_decode_radio(blob, len, rs)
+			      : REMAPPR_CONFIG_OK;
+#else
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	return REMAPPR_CONFIG_OK; /* no radio: the table is not ours to read */
+#endif
+}
+
+static void radio_apply(const struct remappr_radio_settings *rs)
+{
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	int err = remappr_radio_apply_settings(rs);
+
+	if (err != 0) {
+		LOG_WRN("Radio settings not applied (%d)", err);
+	}
+#else
+	ARG_UNUSED(rs);
+#endif
 }
 
 static int apply(const uint8_t *blob, size_t len)
 {
 	struct remappr_joystick_config c;
 	struct remappr_action_binding b[JOYSTICK_POSITIONS_MAX];
+	struct remappr_radio_settings rs;
 	uint16_t n = 0;
 	/* NULL decodes as an empty blob: every table absent, the defaults. */
 	int rc = remappr_config_decode_joystick(blob, len, &c);
 
 	rc = (rc != REMAPPR_CONFIG_OK || blob == NULL) ? rc
 						       : binds_decode(blob, len, b, &n);
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : radio_decode(blob, len, &rs);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
 	memcpy(binds, b, n * sizeof(b[0]));
 	bind_count = n;
+	radio_apply(&rs);
 	take(&c);
 	LOG_INF("Joystick: %u-way hat, %u axes configured, %u button actions",
 		cfg.hat_ways, (unsigned int)__builtin_popcount(cfg.axis_set), bind_count);

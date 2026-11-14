@@ -13,6 +13,7 @@
 #include <zephyr/input/input.h>
 #include <zephyr/logging/log.h>
 
+#include <remappr/app_loop.h>
 #include <remappr/ui_input_svc.h>
 
 LOG_MODULE_REGISTER(remappr_ui_input_svc, CONFIG_REMAPPR_UI_INPUT_SVC_LOG_LEVEL);
@@ -53,7 +54,9 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	}
 	if (k_msgq_put(&ui_input_msgq, &raw, wait) != 0) {
 		LOG_WRN("UI input queue full, dropping event");
+		return;
 	}
+	remappr_app_loop_wake(); /* the app's loop drains this queue */
 }
 
 INPUT_CALLBACK_DEFINE(NULL, ui_input_cb, NULL);

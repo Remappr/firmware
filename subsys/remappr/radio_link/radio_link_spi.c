@@ -26,6 +26,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/app_loop.h> /* wake the run loop for a control frame */
 #include <remappr/radio.h>
 #include <remappr/radio_proto.h>
 #include <remappr/hid_report.h>
@@ -1100,6 +1101,7 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		if (k_msgq_put(&ctrl_rx_q, &c, K_NO_WAIT) != 0) {
 			LOG_WRN("Control RX queue full, relayed frame dropped");
 		}
+		remappr_app_loop_wake(); /* served by the run loop */
 		break;
 	}
 	case REMAPPR_SPI_LINK_RSSI_UPDATE:
@@ -1246,7 +1248,7 @@ static void rx_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(rx_stack, 2048);
+K_THREAD_STACK_DEFINE(rx_stack, CONFIG_REMAPPR_RADIO_SPI_RX_STACK_SIZE);
 static struct k_thread rx_thread;
 
 /* Drains the input queue onto the bus (see in_pend). Cooperative and one step
@@ -1267,7 +1269,7 @@ static void tx_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(tx_stack, 1024);
+K_THREAD_STACK_DEFINE(tx_stack, CONFIG_REMAPPR_RADIO_SPI_TX_STACK_SIZE);
 static struct k_thread tx_thread;
 
 /* ---- bring-up ---------------------------------------------------------------- */

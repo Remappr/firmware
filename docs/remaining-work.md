@@ -156,7 +156,7 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 | Item | Plan § | Status | Effort | Blocking | Note / path |
 |---|---|---|---|---|---|
 | ~~Top-level LICENSE file (+ NOTICE)~~ | §39 | **DONE 2026-06-24 (commit 5898eb5)** | small | feature | Root `LICENSE` (full Apache-2.0) + `NOTICE` (Zephyr / NCS-Nordic / STM32 HAL attributions + QMK/ZMK provenance) added |
-| CI auto-run on push/PR (currently workflow_dispatch only) | §37 | partial (manual only) | medium | feature | "CI green on every merge" guarantee not enforced |
+| CI auto-run on push/PR | §37 | partial: native_sim + sanitizers + cluster-sim + compiler on every PR (2026-11-13); hardware matrix manual | medium | feature | Hardware presets (`app/*/sample.yaml`) build only on `workflow_dispatch`; no nightly yet |
 | Nordic ESB/MPSL redistribution license audit | §39 | gap | small | optional | Relevant now radio binaries are built |
 | QMK clean-room paragraph in CONTRIBUTING.md | §39 | partial (Rule 23 present) | small | polish | Confirm exact wording |
 | Markdown/docs lint in CI | §37 | gap | small | polish | |

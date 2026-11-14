@@ -54,6 +54,7 @@ struct remappr_power {
 	enum remappr_power_level level;
 	uint32_t last_activity_ms;
 	bool external; /**< external (USB) power present: stay ACTIVE */
+	bool held;     /**< an input is held down: no deeper than IDLE */
 };
 
 /** Start ACTIVE at @p now_ms. @p t NULL = the defaults. */
@@ -70,6 +71,12 @@ enum remappr_power_level remappr_power_activity(struct remappr_power *p, uint32_
  *  @return the level now. */
 enum remappr_power_level remappr_power_set_external(struct remappr_power *p, bool present,
 						    uint32_t now_ms);
+
+/** An input is held down (true) or every input is up again. A held key sends
+ *  no events while it stays down, so the clock alone would sleep under it;
+ *  while held the level goes no deeper than IDLE. The release is activity of
+ *  its own (remappr_power_activity), so the clock restarts from it. */
+void remappr_power_set_held(struct remappr_power *p, bool held);
 
 /** Time passed: @return the level for @p now_ms (it only deepens here). */
 enum remappr_power_level remappr_power_tick(struct remappr_power *p, uint32_t now_ms);

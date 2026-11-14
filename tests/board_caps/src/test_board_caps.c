@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/devicetree.h>
 #include <remappr/board_caps.h>
 #include <zephyr/ztest.h>
 
@@ -25,7 +26,9 @@ ZTEST(board_caps, test_undeclared_caps_absent)
 
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_BLE));
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_HAPTIC));
+#if !DT_HAS_COMPAT_STATUS_OKAY(remappr_display)
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_DISPLAY));
+#endif
 }
 
 ZTEST(board_caps, test_new_declared_bits)
@@ -45,9 +48,27 @@ ZTEST(board_caps, test_caps_inferred_from_nodes)
 
 	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_POINTER));
 	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_BUTTONS));
+	/* Even with a gpio-qdec (inferred.overlay): an encoder's cap comes from
+	 * its registered part (tests/part_encoder), not from devicetree. */
 	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_ENCODERS),
-		      "no quadrature decoder node");
+		      "encoders are part-derived");
+#if !DT_HAS_COMPAT_STATUS_OKAY(remappr_status_led)
+	zassert_false(remappr_caps_has(caps, REMAPPR_CAP_LEDS), "no status LED node");
+#endif
 }
+
+#if DT_HAS_COMPAT_STATUS_OKAY(remappr_status_led)
+/* inferred.overlay: the nodes a generated shield carries. A status LED is an
+ * LED and a display part is a display; their part classes map to no
+ * capability, so the nodes are the fact. */
+ZTEST(board_caps, test_shield_nodes_inferred)
+{
+	const struct remappr_capabilities *caps = remappr_board_caps();
+
+	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_LEDS));
+	zassert_true(remappr_caps_has(caps, REMAPPR_CAP_DISPLAY));
+}
+#endif
 
 /* This test image turns on no hardware feature, so what it reports is exactly
  * the board's caps. */

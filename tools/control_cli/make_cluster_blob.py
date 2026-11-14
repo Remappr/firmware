@@ -38,6 +38,7 @@ TBL_COMBO = 5
 TBL_PERSONALITY = 16
 TBL_ENCODER = 20
 TBL_CLUSTER = 21
+TBL_PART = 29                    # was TBL_SENSOR (docs/part-wire-v1.md)
 
 # §4a encoder table sentinels (behavior_table.h).
 ENC_ANY_LAYER = 0xFF
@@ -93,15 +94,26 @@ class BlobBuilder:
         self.buf = bytearray(HEADER_LEN)   # header reserved, patched last
         self._tlen_off = 0
 
-    # -- primitives --
+    # -- primitives: range-checked, so a bad value fails here, not after a push --
+    def _put(self, fmt: str, v: int, lo: int, hi: int) -> None:
+        if not lo <= v <= hi:
+            raise ValueError(f"{v} does not fit {fmt[-1]} ({lo}..{hi})")
+        self.buf += struct.pack(fmt, v)
+
     def u8(self, v: int) -> None:
-        self.buf.append(v & 0xFF)
+        self._put("<B", v, 0, 0xFF)
 
     def u16(self, v: int) -> None:
-        self.buf += struct.pack("<H", v & 0xFFFF)
+        self._put("<H", v, 0, 0xFFFF)
 
     def u32(self, v: int) -> None:
-        self.buf += struct.pack("<I", v & 0xFFFFFFFF)
+        self._put("<I", v, 0, 0xFFFFFFFF)
+
+    def i16(self, v: int) -> None:
+        self._put("<h", v, -0x8000, 0x7FFF)
+
+    def i32(self, v: int) -> None:
+        self._put("<i", v, -0x80000000, 0x7FFFFFFF)
 
     def table_begin(self, table_id: int, ver: int) -> None:
         self.u16(table_id)
@@ -203,6 +215,23 @@ class BlobBuilder:
                 self.u16(p)
         self.table_end()
 
+    def part(self, entries: list) -> None:
+        """TBL_PART (id 29, was TBL_SENSOR): entries of (part, setting id,
+        channel, i32 value). Version 1 unless an entry names a channel other
+        than 0 (include/remappr/config_blob.h), so older firmware still reads
+        a single-channel table."""
+        if not entries:
+            return
+        self.table_begin(TBL_PART, 2 if any(ch for _p, _i, ch, _v in entries) else 1)
+        self.u16(len(entries))
+        for part, sid, ch, value in entries:
+            self.u8(part)
+            self.u8(sid)
+            self.u8(ch)
+            self.u8(0)
+            self.i32(value)
+        self.table_end()
+
     def finalize(self, schema_ver: int = 1, min_reader: int = 1,
                  config_ver: int = 1) -> bytes:
         body = self.buf[HEADER_LEN:]
@@ -213,6 +242,22 @@ class BlobBuilder:
         struct.pack_into("<I", self.buf, 12, len(body))
         struct.pack_into("<I", self.buf, 16, zlib.crc32(bytes(body)) & 0xFFFFFFFF)
         return bytes(self.buf)
+
+
+def int_in(lo: int, hi: int):
+    """argparse type: an int (0x.. allowed) within lo..hi — the range the
+    firmware's decoder accepts, so a bad value fails before the push."""
+    def parse(text: str) -> int:
+        v = int(text, 0)
+        if not lo <= v <= hi:
+            raise argparse.ArgumentTypeError(f"{v} not in {lo}..{hi}")
+        return v
+    return parse
+
+
+def follower_uid(node_id: int) -> bytes:
+    """The 4-byte HELLO UID a follower advertises — node_bus.c nb_send_hello()."""
+    return bytes([node_id & 0xFF, (node_id >> 8) & 0xFF, 0xAA, 0x55])
 
 
 def build_key_behaviors(usages: list):
