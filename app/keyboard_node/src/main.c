@@ -88,6 +88,14 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
  * pulled above). */
 #include <remappr/node_bus.h>
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* The boot role push to the radio (end of kb_services_start): asks the node bus
+ * whether this node is the main, in the election's role bits. Needed whatever
+ * HID_STATE and POSITION_FWD are; before, a board with a node bus and a radio
+ * link but neither of those did not compile. */
+#include <remappr/node_bus.h>
+#include <remappr/node_election.h>
+#endif
 
 /* Built-in fallback keymap: position -> plain KEY behavior. Used when no valid
  * stored config is present — the keyboard always types (§24). */
