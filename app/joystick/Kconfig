@@ -6,16 +6,6 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-config REMAPPR_JOYSTICK_RELEASE_WAIT_MS
-	int "Max wait to queue a button release (ms)"
-	default 20
-	range 0 1000
-	help
-	  When the input event queue is full an axis sample is dropped, but a
-	  button release blocks the reporting thread up to this long for the
-	  report loop to drain the queue — a dropped release is a button stuck
-	  down on the host. 0 restores drop-on-full. Never waits in an ISR.
-
 config REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH
 	int "Input events queued for the report loop"
 	default 32
@@ -23,14 +13,19 @@ config REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH
 	help
 	  Axis and button events waiting for the report loop.
 
-config REMAPPR_JOYSTICK_CONTROL_POLL_MS
-	int "Control-plane poll period while idle (ms)"
+config REMAPPR_JOYSTICK_BUSY_TICK_MS
+	int "Report loop tick while work is pending (ms)"
 	default 10
 	range 1 100
 	help
-	  With the device-config service (REMAPPR_DEVICE_CONFIG) the report loop
-	  wakes at least this often to serve the control plane between input
-	  events. Input itself is never delayed by it.
+	  The report loop sleeps until an input event or a control request,
+	  except while something is pending: a report the host did not take
+	  yet (retried this often) or a calibration capture (ticked this often
+	  so a stick held still is seen as a hold).
+
+# Sleep until there is work instead of waking every tick (audit 2026-11 #1).
+config REMAPPR_APP_LOOP
+	default y
 
 # The joystick reports its hardware from its devicetree, resolves its button
 # bindings through the shared action resolver and serves GET_INPUT_LAYOUT from

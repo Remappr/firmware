@@ -80,7 +80,8 @@ config REMAPPR_RGB_LED_FRAME_MS
 	  Interval of the periodic render loop. 33 ms is ~30 fps; lower it for
 	  smoother motion at the cost of CPU/bus-idle wakeups. A frame that does
 	  not change with time (per-key map, solid, gradient, off) is pushed to
-	  the device only when its state changes.
+	  the device only when its state changes, and the loop does not run
+	  between changes (except for the static re-push below).
 
 config REMAPPR_RGB_LED_STATIC_REFRESH_MS
 	int "Re-push interval for an unchanged static frame (ms)"

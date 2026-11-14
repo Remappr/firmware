@@ -1,0 +1,7 @@
+tests:
+  remappr.ble_notify:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr ble

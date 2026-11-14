@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zephyr/device.h>
 #include <zephyr/sys/iterable_sections.h>
 
 #include <remappr/power.h>
@@ -32,6 +33,18 @@ struct remappr_power_listener {
 #define REMAPPR_POWER_LISTENER_DEFINE(_name, _fn)                                                  \
 	static const STRUCT_SECTION_ITERABLE(remappr_power_listener, _name) = {.changed = (_fn)}
 
+/** An input device that judges its own activity: its ABS events are not
+ *  counted as activity (an analog axis reports ADC noise while untouched), and
+ *  its driver calls remappr_power_svc_activity() when the user really moved
+ *  it. Its key and relative events still count. */
+struct remappr_power_quiet_input {
+	const struct device *dev;
+};
+
+/** Register @p _dev as a quiet input (file scope). */
+#define REMAPPR_POWER_QUIET_INPUT_DEFINE(_name, _dev)                                              \
+	static const STRUCT_SECTION_ITERABLE(remappr_power_quiet_input, _name) = {.dev = (_dev)}
+
 /** Start the clock with the build defaults. Idempotent. */
 int remappr_power_svc_start(void);
 
@@ -47,6 +60,12 @@ void remappr_power_svc_config_apply(const uint8_t *blob, size_t len);
 
 /** Something the user did (any input). Cheap, any context. */
 void remappr_power_svc_activity(void);
+
+/** An input is held off its rest (true) or back at it (false): a stick or
+ *  trigger held steady sends nothing, so while any hold stands the level goes
+ *  no deeper than IDLE. Each hold is released once; the release does not count
+ *  as activity by itself (the move back to rest does). Any context. */
+void remappr_power_svc_hold(bool on);
 
 /** External power came (true) or went: on external power nothing sleeps. */
 void remappr_power_svc_set_external(bool present);

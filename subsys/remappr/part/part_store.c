@@ -17,7 +17,15 @@
  * one part that has it. A result no part here can take stays where it is: one
  * flash store may serve several images (a DK that is a mouse or a joystick),
  * and the other image's part takes it. A result already stored under the
- * part id wins over an older key.
+ * part id wins over an older key; the older one is then dropped when its index
+ * is that part's, else kept (it may be another image's). An older key whose
+ * value cannot be read stays too.
+ *
+ * Once a start finds no older key left, it stores remappr/part/moved and
+ * later starts skip the two passes over the older keys. That is the first
+ * start after the last one moved, or the first start of all on a unit that
+ * never had any. A unit taken back to firmware from before the part id
+ * keys writes index keys again, and this firmware does not look for them.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -43,6 +51,9 @@ LOG_MODULE_DECLARE(remappr_part);
 #define KEY_LEN     sizeof(SUBTREE "/255-ffff-255/255/255")
 #define IDX_KEY_LEN sizeof(SUBTREE "/255/255/255")
 #define OLD_KEY_LEN sizeof(OLD_SUBTREE "/255/255")
+/* No older key is left (written once, read in pass 1). */
+#define MOVED_NAME  "moved"
+#define MOVED_KEY   SUBTREE "/" MOVED_NAME
 /* Results restored this boot, so an older key never overwrites a newer one. */
 #define LOADED_MAX  32U
 
@@ -53,6 +64,9 @@ struct loaded_result {
 };
 static struct loaded_result loaded[LOADED_MAX];
 static uint8_t loaded_count;
+/* This start's passes: the marker was read; older keys still stored. */
+static bool moved_marked;
+static bool old_kept;
 
 /* Part @p i's stable id: class, model and its ordinal among earlier parts of
  * the same class and model. */
@@ -162,29 +176,62 @@ static int owner_of(uint8_t i, uint8_t proc)
 	return found;
 }
 
-/* Move a result stored under @p old (index @p i) to its owner's id key. */
+/* Drop the older key @p old; counted as left when that fails. */
+static void drop_old(const char *old)
+{
+	if (settings_delete(old) != 0) {
+		old_kept = true;
+	}
+}
+
+/* Move a result stored under @p old (index @p i) to its owner's id key. One
+ * that stays (another image's, refused, not stored) sets old_kept. */
 static void migrate(const char *old, uint8_t i, uint8_t ch, uint8_t proc, const uint8_t *buf,
 		    size_t len)
 {
 	const int owner = owner_of(i, proc);
 	char now[KEY_LEN];
 
-	if (owner < 0 || was_loaded((uint8_t)owner, ch, proc) ||
-	    !import((uint8_t)owner, ch, proc, buf, len)) {
-		return; /* not this image's, or already restored from a newer key */
+	if (owner >= 0 && was_loaded((uint8_t)owner, ch, proc)) {
+		/* Restored from a newer key already. Dropped only when the index
+		 * names that part: another image on this flash may have its own
+		 * part with this procedure at that index. */
+		if (owner == i) {
+			drop_old(old);
+		} else {
+			old_kept = true;
+		}
+		return;
+	}
+	if (owner < 0 || !import((uint8_t)owner, ch, proc, buf, len)) {
+		old_kept = true; /* not this image's, or refused */
+		return;
 	}
 	key_of(now, (uint8_t)owner, ch, proc);
-	if (settings_save_one(now, buf, len) == 0) {
-		(void)settings_delete(old);
-		LOG_INF("%s: result of procedure %u moved to %s", remappr_part_at(owner)->desc->name,
-			proc, now);
+	if (settings_save_one(now, buf, len) != 0) {
+		old_kept = true;
+		return;
 	}
+	drop_old(old);
+	LOG_INF("%s: result of procedure %u moved to %s", remappr_part_at(owner)->desc->name, proc,
+		now);
 }
 
 /* Read the value a callback offers into @p buf; false when it does not fit. */
 static bool read_value(size_t len, settings_read_cb read_cb, void *cb_arg, uint8_t *buf)
 {
 	return len <= CONFIG_REMAPPR_PART_RESULT_MAX && read_cb(cb_arg, buf, len) == (ssize_t)len;
+}
+
+/* An older key's value, read; one that cannot be read counts as left, so the
+ * marker is not written over a result no start has moved. */
+static bool read_old_value(size_t len, settings_read_cb read_cb, void *cb_arg, uint8_t *buf)
+{
+	if (read_value(len, read_cb, cb_arg, buf)) {
+		return true;
+	}
+	old_kept = true;
+	return false;
 }
 
 /* Pass 1: remappr/part/<part id>/<channel>/<procedure>. */
@@ -196,6 +243,10 @@ static int load_id_cb(const char *key, size_t len, settings_read_cb read_cb, voi
 	uint8_t at[2];
 
 	ARG_UNUSED(param);
+	if (strcmp(key, MOVED_NAME) == 0) {
+		moved_marked = true;
+		return 0;
+	}
 	if (slash == NULL || memchr(key, '-', (size_t)(slash - key)) == NULL ||
 	    !parse_nums(slash + 1, at, 2U) || !read_value(len, read_cb, cb_arg, buf)) {
 		return 0;
@@ -218,7 +269,7 @@ static int load_index_cb(const char *key, size_t len, settings_read_cb read_cb, 
 	uint8_t at[3];
 
 	ARG_UNUSED(param);
-	if (!parse_nums(key, at, 3U) || !read_value(len, read_cb, cb_arg, buf)) {
+	if (!parse_nums(key, at, 3U) || !read_old_value(len, read_cb, cb_arg, buf)) {
 		return 0;
 	}
 	snprintf(old, IDX_KEY_LEN, SUBTREE "/%u/%u/%u", at[0], at[1], at[2]);
@@ -235,11 +286,30 @@ static int load_old_cb(const char *key, size_t len, settings_read_cb read_cb, vo
 	uint8_t at[2];
 
 	ARG_UNUSED(param);
-	if (!parse_nums(key, at, 2U) || !read_value(len, read_cb, cb_arg, buf)) {
+	if (!parse_nums(key, at, 2U) || !read_old_value(len, read_cb, cb_arg, buf)) {
 		return 0;
 	}
 	snprintf(old, OLD_KEY_LEN, OLD_SUBTREE "/%u/%u", at[0], at[1]);
 	migrate(old, at[0], 0U, at[1], buf, len);
+	return 0;
+}
+
+/* Passes 2 and 3, then the marker once nothing older is left. */
+static int move_old_keys(void)
+{
+	static const uint8_t one = 1U;
+	int err = settings_load_subtree_direct(SUBTREE, load_index_cb, NULL);
+
+	if (err == 0) {
+		err = settings_load_subtree_direct(OLD_SUBTREE, load_old_cb, NULL);
+	}
+	if (err != 0 || old_kept) {
+		return err;
+	}
+	err = settings_save_one(MOVED_KEY, &one, sizeof(one));
+	if (err != 0) {
+		LOG_WRN("Part results: moved marker not stored (%d)", err);
+	}
 	return 0;
 }
 
@@ -248,14 +318,13 @@ void part_store_load(void)
 	int err = settings_subsys_init();
 
 	loaded_count = 0U;
+	moved_marked = false;
+	old_kept = false;
 	if (err == 0) {
 		err = settings_load_subtree_direct(SUBTREE, load_id_cb, NULL);
 	}
-	if (err == 0) {
-		err = settings_load_subtree_direct(SUBTREE, load_index_cb, NULL);
-	}
-	if (err == 0) {
-		err = settings_load_subtree_direct(OLD_SUBTREE, load_old_cb, NULL);
+	if (err == 0 && !moved_marked) {
+		err = move_old_keys();
 	}
 	if (err != 0) {
 		LOG_WRN("Part results not loaded (%d)", err);

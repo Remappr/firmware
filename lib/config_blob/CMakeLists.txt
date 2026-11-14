@@ -2,7 +2,7 @@
 
 zephyr_library()
 zephyr_library_sources(config_blob.c keymap_decode.c keymap_encode.c
-		       personality_decode.c action_decode.c)
+		       personality_decode.c action_decode.c config_check.c)
 # keymap_decode is split per blob table for navigability; cross-TU decoders are
 # the kmd_* declarations in keymap_decode_internal.h.
 zephyr_library_sources(decode_macros.c decode_combos.c decode_conditionals.c

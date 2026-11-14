@@ -1,0 +1,20 @@
+/*
+ * Render variant of the rgb_led fixture: the same emulated node-bus port, plus
+ * a test LED strip that counts the frames pushed to it, chosen as the
+ * remappr,led-strip, so the render loop itself runs.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "app.overlay"
+
+/ {
+	chosen {
+		remappr,led-strip = &count_strip;
+	};
+
+	count_strip: count-strip {
+		compatible = "vnd,counting-strip";
+		chain-length = <4>;
+	};
+};

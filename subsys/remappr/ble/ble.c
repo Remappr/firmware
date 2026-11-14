@@ -292,7 +292,11 @@ static struct remappr_kbd_state kbd_state;
  * a NULL conn notifies EVERY subscribed peer. */
 static struct bt_conn *active_conn;
 static struct k_spinlock ble_lock;
-static atomic_t notif_enabled;
+/* Bit i: the host on the active link subscribed to input report index i. Each
+ * report has its own CCCD and a host may enable some only, so one flag that
+ * followed the last CCCD write sent reports nobody subscribed to and stopped
+ * them all when the host turned one off (audit 2026-11 #64). */
+static atomic_t notif_mask;
 static bool initialised;
 
 /* A fresh reference to the active link, or NULL. Caller must bt_conn_unref(). */
@@ -568,7 +572,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		bt_conn_unref(replaced);
 	}
 	if (adopted) {
-		atomic_set(&notif_enabled, 0);
+		atomic_set(&notif_mask, 0);
 	}
 	if (stray) {
 		remappr_ble_apply_action(NULL, BLE_ACT_DROP_STRAY);
@@ -619,7 +623,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 
 	if (was_active) {
 		bt_conn_unref(conn);
-		atomic_set(&notif_enabled, 0);
+		atomic_set(&notif_mask, 0);
 	}
 	remappr_ble_apply_action(NULL, a);
 	LOG_INF("disconnected (slot %u, reason %u)", slot, reason);
@@ -667,11 +671,34 @@ static struct bt_conn_auth_info_cb auth_info_callbacks = {
 
 /* ---- HID-over-GATT report path ------------------------------------------- */
 
-static void inp_rep_notif_handler(enum bt_hids_notify_evt evt)
+/* The host wrote the CCCD of input report @p rep_idx. */
+static void inp_rep_notif(uint8_t rep_idx, enum bt_hids_notify_evt evt)
 {
-	atomic_set(&notif_enabled,
-		   evt == BT_HIDS_CCCD_EVT_NOTIFY_ENABLED ? 1 : 0);
+	if (evt == BT_HIDS_CCCD_EVT_NOTIFY_ENABLED) {
+		atomic_set_bit(&notif_mask, rep_idx);
+	} else {
+		atomic_clear_bit(&notif_mask, rep_idx);
+	}
 }
+
+/* One CCCD handler per input report: HIDS does not say which report a plain
+ * handler's event is for. */
+#define INP_REP_NOTIF_HANDLER(_name, _idx)                                                         \
+	static void _name(enum bt_hids_notify_evt evt)                                             \
+	{                                                                                          \
+		inp_rep_notif(_idx, evt);                                                          \
+	}
+
+INP_REP_NOTIF_HANDLER(keys_notif_handler, INPUT_REP_KEYS_IDX)
+#if defined(CONFIG_REMAPPR_BLE_CONSUMER)
+INP_REP_NOTIF_HANDLER(consumer_notif_handler, INPUT_REP_CONSUMER_IDX)
+#endif
+#if defined(CONFIG_REMAPPR_BLE_SYSCTRL)
+INP_REP_NOTIF_HANDLER(sysctrl_notif_handler, INPUT_REP_SYSCTRL_IDX)
+#endif
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+INP_REP_NOTIF_HANDLER(mouse_notif_handler, INPUT_REP_MOUSE_IDX)
+#endif
 
 static void led_outp_rep_handler(struct bt_hids_rep *rep, struct bt_conn *conn,
 				 bool write)
@@ -705,14 +732,14 @@ static int hids_init(void)
 #else
 	inp->id = 0;
 #endif
-	inp->handler = inp_rep_notif_handler;
+	inp->handler = keys_notif_handler;
 	init.inp_rep_group_init.cnt++;
 
 #if defined(CONFIG_REMAPPR_BLE_CONSUMER)
 	inp = &init.inp_rep_group_init.reports[INPUT_REP_CONSUMER_IDX];
 	inp->size = INPUT_REPORT_CONSUMER_MAX_LEN;
 	inp->id = HID_REPORT_ID_CONSUMER;
-	inp->handler = inp_rep_notif_handler; /* same subscribe-tracking handler */
+	inp->handler = consumer_notif_handler;
 	init.inp_rep_group_init.cnt++;
 #endif
 
@@ -720,7 +747,7 @@ static int hids_init(void)
 	inp = &init.inp_rep_group_init.reports[INPUT_REP_SYSCTRL_IDX];
 	inp->size = INPUT_REPORT_SYSCTRL_MAX_LEN;
 	inp->id = HID_REPORT_ID_SYSCTRL;
-	inp->handler = inp_rep_notif_handler;
+	inp->handler = sysctrl_notif_handler;
 	init.inp_rep_group_init.cnt++;
 #endif
 
@@ -728,7 +755,7 @@ static int hids_init(void)
 	inp = &init.inp_rep_group_init.reports[INPUT_REP_MOUSE_IDX];
 	inp->size = INPUT_REPORT_MOUSE_MAX_LEN;
 	inp->id = HID_REPORT_ID_MOUSE;
-	inp->handler = inp_rep_notif_handler;
+	inp->handler = mouse_notif_handler;
 	init.inp_rep_group_init.cnt++;
 #endif
 
@@ -747,16 +774,19 @@ static int hids_init(void)
 	return bt_hids_init(&hids_obj, &init);
 }
 
+/* The link is up when the host subscribed to any input report; each report
+ * then goes out only if the host subscribed to that one (send_input_report). */
 bool remappr_ble_ready(void)
 {
-	return active_conn != NULL && atomic_get(&notif_enabled) != 0;
+	return active_conn != NULL && atomic_get(&notif_mask) != 0;
 }
 
-/* Send one input report on the active link only. Re-checks readiness on a reffed
- * snapshot: the link can drop between a caller's ready() check and the send. */
+/* Send one input report on the active link only, if the host subscribed to it.
+ * Re-checks readiness on a reffed snapshot: the link can drop between a caller's
+ * ready() check and the send. */
 static int send_input_report(uint8_t rep_idx, const uint8_t *report, size_t len)
 {
-	if (atomic_get(&notif_enabled) == 0) {
+	if (!atomic_test_bit(&notif_mask, rep_idx)) {
 		return -EAGAIN;
 	}
 

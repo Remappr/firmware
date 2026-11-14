@@ -44,6 +44,7 @@ static const struct remappr_part_setting rkm_settings[] = {
 	{.id = REMAPPR_SENSOR_EAGER_PRESS, .type = REMAPPR_PART_TYPE_BOOL,
 	 .flags = REMAPPR_PART_FLAG_ADVANCED, .name = "Eager press"},
 };
+REMAPPR_PART_SETTINGS_FIT(rkm_settings);
 
 /* Keys wake the device: asleep the matrix scans at its sleep period, so the
  * worst extra latency is that period; the descriptor states the devicetree

@@ -88,6 +88,7 @@ config REMAPPR_BLE_MOUSE
 	bool "BLE HOGP mouse report"
 	default y
 	select BT_GATT_SERVICE_CHANGED
+	select REMAPPR_RADIO_PROTO # remappr_radio_mouse_encode() builds the report
 	help
 	  Add a mouse input report (8 buttons, 16-bit X/Y, wheel, AC Pan) to the
 	  HOGP service, so mouse keys (and any pointer the node drives) reach a

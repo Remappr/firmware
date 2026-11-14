@@ -45,8 +45,7 @@ west build -p always -b <board> remappr-firmware/app/mouse \
 ```
 
 `radio_local.conf` adds the in-process 2.4 GHz radio (ESB) and its crypto. App
-options: `REMAPPR_MOUSE_RELEASE_WAIT_MS`, `REMAPPR_MOUSE_CONTROL_POLL_MS` (see
-`Kconfig`). Bench fixtures (a shell to inject motion on a board with no
+options: `REMAPPR_MOUSE_EVENT_QUEUE_DEPTH` (see `Kconfig`). Bench fixtures (a shell to inject motion on a board with no
 sensor): [`tests/hil/mouse`](../../tests/hil/mouse).
 
 Push a config without the app:
@@ -63,4 +62,6 @@ python3 remappr-firmware/tools/control_cli/control_cli.py push --short-id N m.rm
 Proven on an nRF52840 DK (2026-10-13), over USB and over the 2.4 GHz radio:
 configs pushed directly and through the dongle, the motion settings and button
 map checked with motion injected from the input shell, live DPI kept across a
-reboot. Not yet run with a real pointer sensor.
+reboot. Since then it runs a real PAW3395 sensor through our own driver
+(`drivers/input/remappr_paw3395.c`, measured on a printed base), with its
+settings in the PART namespace and battery reporting.

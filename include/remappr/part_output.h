@@ -68,6 +68,7 @@ int remappr_part_output_power(struct remappr_part_output_state *st,
 	static const struct remappr_part_setting _name##_settings[] = {                            \
 		REMAPPR_PART_SETTINGS_SLEEP_DIM(0U),                                               \
 	};                                                                                         \
+	REMAPPR_PART_SETTINGS_FIT(_name##_settings);                                               \
 	static const struct remappr_part_desc _name##_desc = {                                     \
 		.name = (_label),                                                                  \
 		.cls = (_cls),                                                                     \
