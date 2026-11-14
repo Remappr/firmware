@@ -57,16 +57,6 @@ config REMAPPR_POWER_OFF
 	  can wake the chip reboots it (subsys/remappr/power/power_off.c). With
 	  no input that wakes it, the deepest level stays sleep.
 
-config REMAPPR_POWER_OFF_INPUTS_MAX
-	int "Most inputs (buttons, parts) power off considers"
-	default 32
-	depends on REMAPPR_POWER_OFF
-
-config REMAPPR_POWER_OFF_PINS_MAX
-	int "Most wake pins power off considers"
-	default 64
-	depends on REMAPPR_POWER_OFF
-
 config REMAPPR_POWER_OFF_RETRY_MS
 	int "Retry power off this long after an input held it back"
 	default 1000
