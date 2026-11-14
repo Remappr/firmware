@@ -53,4 +53,29 @@ config REMAPPR_ROLE_MGR_SVC
 config REMAPPR_INPUT_LAYOUT_DT
 	default y
 
+# USB interfaces from devicetree (remappr/keyboard-hid.dtsi and
+# remappr/control-hid.dtsi). A board's .conf may still set these; a custom
+# board with no .conf (app.overlay plus a generated shield) gets each
+# interface its devicetree declares and has a USB device controller for
+# (native_sim has none), and the control path the app needs.
+DT_UDC := $(dt_nodelabel_enabled,zephyr_udc0)
+DT_COMPAT_KBD_MATRIX := remappr,kbd-matrix
+DT_COMPAT_GPIO_KEYS := gpio-keys
+
+config REMAPPR_HID
+	default y if $(dt_nodelabel_enabled,hid_kbd) && $(DT_UDC)
+
+config REMAPPR_HID_MOUSE
+	default y if $(dt_nodelabel_enabled,hid_mouse) && $(DT_UDC)
+
+config REMAPPR_CONTROL
+	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
+
+config REMAPPR_CONTROL_USB
+	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
+
+# A key matrix or GPIO buttons read their pins through the GPIO driver.
+config GPIO
+	default y if $(dt_compat_enabled,$(DT_COMPAT_KBD_MATRIX)) || $(dt_compat_enabled,$(DT_COMPAT_GPIO_KEYS))
+
 source "Kconfig.zephyr"
