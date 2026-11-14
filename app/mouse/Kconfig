@@ -45,6 +45,10 @@ config REMAPPR_MOUSE_RADIO_RATE_CAP_HZ
 config REMAPPR_REPORT_RATE
 	default y
 
+# The mouse serves the MOUSE control namespace (DPI, accel, scroll; §5.4).
+config REMAPPR_CONTROL_NS_MOUSE
+	default y
+
 config REMAPPR_CAPABILITIES_DT
 	default y
 

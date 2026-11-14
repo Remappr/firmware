@@ -1013,6 +1013,17 @@ typedef int (*remappr_control_diag_fn)(void *user,
 struct remappr_control_auth;
 #endif
 
+/* The setter of a verb family that is built out (CONFIG_REMAPPR_CONTROL_NS_*
+ * off): an inline no-op, so the wiring call needs no guard of its own and the
+ * handler it would wire is dropped with it (universal device model invariant 1). */
+#define REMAPPR_CONTROL_SETTER_STUB(name, type)                                \
+	static inline void name(struct remappr_control *c, type fn, void *user) \
+	{                                                                       \
+		(void)c;                                                        \
+		(void)fn;                                                       \
+		(void)user;                                                     \
+	}
+
 struct remappr_control {
 	struct remappr_device_info  info;
 	struct remappr_config_store *store;
@@ -1026,20 +1037,26 @@ struct remappr_control {
 	void                              *profile_action_user;
 	remappr_control_profile_cmd_fn     profile_cmd; /* NULL: run on the manager */
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_RGB
 	/* Optional RGB handler (§7/§18). NULL until wired via
 	 * remappr_control_set_rgb_handler(); SET_RGB then reports ERR_CMD. */
 	remappr_control_rgb_fn  rgb;
 	void                   *rgb_user;
+#endif
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_HAPTIC
 	/* Optional haptic handler (§7/§18). NULL until wired via
 	 * remappr_control_set_haptic_handler(); HAPTIC_PULSE then reports ERR_CMD. */
 	remappr_control_haptic_fn  haptic;
 	void                      *haptic_user;
+#endif
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_DISPLAY
 	/* Optional display handler (§7/§18). NULL until wired via
 	 * remappr_control_set_display_handler(); SET_DISPLAY then reports ERR_CMD. */
 	remappr_control_display_fn  display;
 	void                       *display_user;
+#endif
 
 	/* Optional error-counter source (§20). NULL until wired via
 	 * remappr_control_set_err_counters_source(); GET_ERROR_COUNTERS then
@@ -1047,11 +1064,13 @@ struct remappr_control {
 	remappr_control_err_counters_fn  err_counters;
 	void                            *err_counters_user;
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER_DIAG
 	/* Optional cluster-diagnostics source (§N4b-3). NULL until wired via
 	 * remappr_control_set_cluster_diag_source(); GET_CLUSTER_DIAG then reports
 	 * ERR_CMD. */
 	remappr_control_cluster_diag_fn  cluster_diag;
 	void                            *cluster_diag_user;
+#endif
 
 	/* RUCP §7.5 event subscription (§N4b-3): bitmask of subscribed event classes
 	 * (enum remappr_control_event_class), 0 = none. SUBSCRIBE_EVENTS/UNSUBSCRIBE
@@ -1065,33 +1084,43 @@ struct remappr_control {
 	 * derived from what is wired and built (audit 2026-11 E #31). */
 	uint32_t features_extra;
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_LAYER
 	/* Optional runtime layer ops (§28). NULL until wired via
 	 * remappr_control_set_layer_ops(); the layer verbs then report ERR_CMD. */
 	const struct remappr_control_layer_ops *layer_ops;
 	void                                   *layer_user;
+#endif
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_KEYMAP
 	/* Optional keymap/layout ops (§5.3). NULL until wired via
 	 * remappr_control_set_keymap_ops(); GET_KEY_LAYOUT then reports ERR_CMD. */
 	const struct remappr_control_keymap_ops *keymap_ops;
 	void                                    *keymap_user;
+#endif
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_UNICODE
 	/* Optional unicode input-method ops (§5.2-E). NULL until wired via
 	 * remappr_control_set_unicode_ops(); GET/SET_UNICODE_MODE then report
 	 * ERR_CMD and the verbs are absent from the manifest. */
 	const struct remappr_control_unicode_ops *unicode_ops;
 	void                                     *unicode_user;
+#endif
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_MOUSE
 	/* Optional MOUSE-namespace ops (§5.4). NULL until wired via
 	 * remappr_control_set_mouse_ops(); the MOUSE verbs then report ERR_CMD
 	 * and the namespace is absent from the manifest/personality map. */
 	const struct remappr_control_mouse_ops *mouse_ops;
 	void                                   *mouse_user;
+#endif
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_JOYSTICK
 	/* Optional JOYSTICK-namespace ops (input-layout plan §4). NULL until
 	 * wired via remappr_control_set_joystick_ops(); the JOYSTICK verbs then
 	 * report ERR_CMD and the namespace is absent from the manifest. */
 	const struct remappr_control_joystick_ops *joystick_ops;
 	void                                      *joystick_user;
+#endif
 
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	/* Optional INPUT-namespace layout source (input-layout plan §2). NULL
@@ -1123,10 +1152,12 @@ struct remappr_control {
 	const struct remappr_control_rate_ops *rate_ops;
 	void                                  *rate_user;
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_UNPAIR
 	/* Optional radio-unpair hook (P1 node re-pair). NULL until wired via
 	 * remappr_control_set_unpair(); UNPAIR_RADIO then reports ERR_CMD. */
 	remappr_control_unpair_fn  unpair;
 	void                      *unpair_user;
+#endif
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	/* Optional diagnostics source (§20). NULL until wired via
@@ -1180,8 +1211,12 @@ void remappr_control_set_profile_cmd(struct remappr_control *c,
  * command. @p fn receives the decoded effect state to apply. Pass @p fn = NULL
  * to disable the command again (SET_RGB then reports ERR_CMD).
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_RGB
 void remappr_control_set_rgb_handler(struct remappr_control *c,
 				     remappr_control_rgb_fn fn, void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_rgb_handler, remappr_control_rgb_fn)
+#endif
 
 /**
  * Wire a haptic handler (§7/§18) into the control core, enabling the
@@ -1189,9 +1224,13 @@ void remappr_control_set_rgb_handler(struct remappr_control *c,
  * decoded trigger to fire cluster-wide. Pass @p fn = NULL to disable the
  * command again (HAPTIC_PULSE then reports ERR_CMD).
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_HAPTIC
 void remappr_control_set_haptic_handler(struct remappr_control *c,
 					remappr_control_haptic_fn fn,
 					void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_haptic_handler, remappr_control_haptic_fn)
+#endif
 
 /**
  * Wire a display handler (§7/§18) into the control core, enabling the
@@ -1199,9 +1238,13 @@ void remappr_control_set_haptic_handler(struct remappr_control *c,
  * DISPLAY_DATA body to decode + push cluster-wide. Pass @p fn = NULL to
  * disable the command again (SET_DISPLAY then reports ERR_CMD).
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_DISPLAY
 void remappr_control_set_display_handler(struct remappr_control *c,
 					 remappr_control_display_fn fn,
 					 void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_display_handler, remappr_control_display_fn)
+#endif
 
 /**
  * Wire an error-counter source (§20) into the control core, enabling the
@@ -1217,9 +1260,13 @@ void remappr_control_set_err_counters_source(struct remappr_control *c,
  * GET_CLUSTER_DIAG verb and the CLUSTER_DIAG capability bit. Pass @p fn = NULL to
  * disable the verb again (it then reports ERR_CMD).
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER_DIAG
 void remappr_control_set_cluster_diag_source(struct remappr_control *c,
 					     remappr_control_cluster_diag_fn fn,
 					     void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_cluster_diag_source, remappr_control_cluster_diag_fn)
+#endif
 
 /**
  * Build an unsolicited RUCP event frame — [0xE2][UCH flags=EVENT][event_id | seq |
@@ -1240,9 +1287,13 @@ size_t remappr_control_encode_event(struct remappr_control *c, uint8_t ns,
  * @p ops must outlive the control core. Pass @p ops = NULL to disable the
  * commands again (they then report ERR_CMD).
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_LAYER
 void remappr_control_set_layer_ops(struct remappr_control *c,
 				   const struct remappr_control_layer_ops *ops,
 				   void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_layer_ops, const struct remappr_control_layer_ops *)
+#endif
 
 /**
  * Wire keymap/layout ops (§5.3) into the control core, enabling the
@@ -1250,27 +1301,39 @@ void remappr_control_set_layer_ops(struct remappr_control *c,
  * control core. Pass @p ops = NULL to disable the verb again (it then reports
  * ERR_CMD).
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_KEYMAP
 void remappr_control_set_keymap_ops(struct remappr_control *c,
 				    const struct remappr_control_keymap_ops *ops,
 				    void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_keymap_ops, const struct remappr_control_keymap_ops *)
+#endif
 
 /**
  * Wire the unicode input-method ops (§5.2-E) into the control core, enabling
  * GET/SET_UNICODE_MODE and the UNICODE capability bit. @p ops must outlive the
  * control core. Pass @p ops = NULL to disable the verbs again.
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_UNICODE
 void remappr_control_set_unicode_ops(struct remappr_control *c,
 				     const struct remappr_control_unicode_ops *ops,
 				     void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_unicode_ops, const struct remappr_control_unicode_ops *)
+#endif
 
 /**
  * Wire the MOUSE-namespace ops (§5.4) into the control core: the wired verbs
  * appear in the manifest, the MOUSE namespace joins the personality map and
  * the CAP_MOUSE capability bit is set. Pass @p ops = NULL to disable again.
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_MOUSE
 void remappr_control_set_mouse_ops(struct remappr_control *c,
 				   const struct remappr_control_mouse_ops *ops,
 				   void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_mouse_ops, const struct remappr_control_mouse_ops *)
+#endif
 
 /**
  * Wire the JOYSTICK-namespace ops (input-layout plan §4) into the control
@@ -1278,9 +1341,13 @@ void remappr_control_set_mouse_ops(struct remappr_control *c,
  * the JOYSTICK namespace joins the personality map and the CAP_JOYSTICK bit is
  * set. Pass @p ops = NULL to disable again.
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_JOYSTICK
 void remappr_control_set_joystick_ops(struct remappr_control *c,
 				      const struct remappr_control_joystick_ops *ops,
 				      void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_joystick_ops, const struct remappr_control_joystick_ops *)
+#endif
 
 /**
  * Wire the COMMON report-rate ops (§7.4) into the control core, enabling the
@@ -1339,8 +1406,12 @@ void remappr_control_set_input_ops(struct remappr_control *c,
  * the bonded dongle and re-arms for a fresh pair. Pass @p fn = NULL to disable
  * the verb again (it then reports ERR_CMD).
  */
+#ifdef CONFIG_REMAPPR_CONTROL_NS_UNPAIR
 void remappr_control_set_unpair(struct remappr_control *c,
 				remappr_control_unpair_fn fn, void *user);
+#else
+REMAPPR_CONTROL_SETTER_STUB(remappr_control_set_unpair, remappr_control_unpair_fn)
+#endif
 
 /**
  * Add GET_LIMITS feature bits (REMAPPR_FEAT_*) this image honors that the
