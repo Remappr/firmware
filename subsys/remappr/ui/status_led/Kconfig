@@ -29,8 +29,10 @@ config REMAPPR_STATUS_LED_TICK_MS
 	default 50
 	range 10 1000
 	help
-	  How often the LEDs are re-evaluated. Blink and flash times are rounded
-	  up to this period.
+	  How often the LEDs are re-evaluated while one blinks or flashes.
+	  Blink and flash times are rounded up to this period. When every LED
+	  holds its level (solid or dark) the service does not tick at all; a
+	  reported fact wakes it.
 
 module = REMAPPR_STATUS_LED_SVC
 module-str = Remappr status LED service

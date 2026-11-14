@@ -160,6 +160,17 @@ struct remappr_part {
 #define REMAPPR_PART_DEFINE(_name, ...)                                                            \
 	static const STRUCT_SECTION_ITERABLE(remappr_part, _name) = {__VA_ARGS__}
 
+/** A build-time check that the settings table @p _settings (an array) fits
+ *  the subsystem's per-part state, CONFIG_REMAPPR_PART_SETTINGS_MAX. Put it
+ *  at file scope next to the table. */
+#if defined(CONFIG_REMAPPR_PART_SETTINGS_MAX)
+#define REMAPPR_PART_SETTINGS_FIT(_settings)                                                       \
+	BUILD_ASSERT(ARRAY_SIZE(_settings) <= CONFIG_REMAPPR_PART_SETTINGS_MAX,                    \
+		     #_settings " lists more settings than CONFIG_REMAPPR_PART_SETTINGS_MAX")
+#else
+#define REMAPPR_PART_SETTINGS_FIT(_settings) BUILD_ASSERT(1, "no part subsystem")
+#endif
+
 /** Take every part to power level @p level (parts without a power op are
  *  left as they are). @return 0, or the first error a part gave (the rest are
  *  still told). */

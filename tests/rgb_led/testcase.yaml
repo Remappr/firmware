@@ -13,3 +13,8 @@ tests:
   # regression guard that a board declaring none behaves as it always did.
   remappr.rgb_led.zones:
     extra_args: "DTC_OVERLAY_FILE=zones.overlay"
+  # A counting LED strip chosen, so the render loop runs: a static frame is
+  # pushed once and the loop parks; every setter wakes it; an animated effect
+  # keeps its frame cadence.
+  remappr.rgb_led.render:
+    extra_args: "DTC_OVERLAY_FILE=render.overlay"

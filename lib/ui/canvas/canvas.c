@@ -1,4 +1,4 @@
-// Pattern check: no GoF pattern (-) — rejected — pure drawing + packing functions over one struct; rotation is a coefficient table (Dispatch Map, Tier 0), the per-layout pack a three-entry function table.
+// Pattern check: no GoF pattern (-) — rejected — pure drawing + packing functions over one struct; rotation is a coefficient table (Dispatch Map, Tier 0), the per-layout pack a three-entry function table; rotation 0 takes a guard-clause fast path in each mono packer.
 /*
  * Remappr canvas: 1-bit drawing + packing to any panel format.
  *
@@ -225,8 +225,64 @@ static uint8_t mono_bit(const struct band *b, int px, int py, unsigned int pos)
 	return on ? (uint8_t)(1U << shift) : 0U;
 }
 
+/* Rotation 0 on a canvas of the panel's own size: a panel row is a canvas
+ * row, so the packers read the buffer a byte at a time instead of mapping
+ * every pixel through the rotation. */
+static bool straight(const struct band *b)
+{
+	return b->rot == REMAPPR_CANVAS_ROT_0 && b->c->w == b->pw && b->c->h == b->ph;
+}
+
+/* XOR from a canvas byte (1 = lit) to the panel's bits, after invert. */
+static uint8_t flip_of(const struct band *b)
+{
+	return (b->invert == b->f->lit_is_one) ? 0xFFU : 0x00U;
+}
+
+static uint8_t rev8(uint8_t v)
+{
+	v = (uint8_t)(((v & 0xF0U) >> 4) | ((v & 0x0FU) << 4));
+	v = (uint8_t)(((v & 0xCCU) >> 2) | ((v & 0x33U) << 2));
+	return (uint8_t)(((v & 0xAAU) >> 1) | ((v & 0x55U) << 1));
+}
+
+/* Bit @p m into @p o[x] for every lit pixel x of canvas row @p row. */
+static void or_row(uint8_t *o, const uint8_t *row, uint16_t pw, uint8_t m)
+{
+	for (uint16_t x = 0; x < pw; x++) {
+		if (row[x / 8U] & (0x80U >> (x % 8U))) {
+			o[x] |= m;
+		}
+	}
+}
+
+static void pack_vtiled_straight(const struct band *b)
+{
+	const size_t rs = stride(b->c);
+	const uint8_t flip = flip_of(b);
+
+	for (uint16_t page = 0; page < b->rows / 8U; page++) {
+		uint8_t *o = &b->out[(size_t)page * b->pw];
+		const uint8_t *top = &b->c->buf[((size_t)b->y0 + page * 8U) * rs];
+
+		memset(o, 0, b->pw);
+		for (unsigned int bit = 0; bit < 8U; bit++) {
+			const uint8_t m = (uint8_t)(b->f->msb_first ? 0x80U >> bit : 1U << bit);
+
+			or_row(o, top + bit * rs, b->pw, m);
+		}
+		for (uint16_t x = 0; flip != 0U && x < b->pw; x++) {
+			o[x] ^= flip;
+		}
+	}
+}
+
 static void pack_vtiled(const struct band *b)
 {
+	if (straight(b)) {
+		pack_vtiled_straight(b);
+		return;
+	}
 	for (uint16_t page = 0; page < b->rows / 8U; page++) {
 		for (uint16_t x = 0; x < b->pw; x++) {
 			uint8_t v = 0U;
@@ -239,10 +295,35 @@ static void pack_vtiled(const struct band *b)
 	}
 }
 
+/* A panel row is the canvas row's bytes, flipped, bit-reversed when the
+ * panel's first pixel is bit 0; the bits past the last pixel stay 0. */
+static void pack_htiled_straight(const struct band *b)
+{
+	const size_t rs = stride(b->c);
+	const uint8_t flip = flip_of(b);
+	const unsigned int tail = b->pw % 8U;
+	const uint8_t last = (tail == 0U) ? 0xFFU : (uint8_t)(0xFFU << (8U - tail));
+
+	for (uint16_t r = 0; r < b->rows; r++) {
+		const uint8_t *src = &b->c->buf[((size_t)b->y0 + r) * rs];
+		uint8_t *dst = &b->out[(size_t)r * rs];
+
+		for (size_t i = 0; i < rs; i++) {
+			const uint8_t v = (uint8_t)((src[i] ^ flip) & ((i + 1U == rs) ? last : 0xFFU));
+
+			dst[i] = b->f->msb_first ? v : rev8(v);
+		}
+	}
+}
+
 static void pack_htiled(const struct band *b)
 {
 	const size_t rs = ((size_t)b->pw + 7U) / 8U;
 
+	if (straight(b)) {
+		pack_htiled_straight(b);
+		return;
+	}
 	memset(b->out, 0, rs * b->rows);
 	for (uint16_t r = 0; r < b->rows; r++) {
 		for (uint16_t x = 0; x < b->pw; x++) {

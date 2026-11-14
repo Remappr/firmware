@@ -76,6 +76,26 @@ ZTEST(haptic_codec, test_null_args)
 
 /* ---- envelope ------------------------------------------------------------ */
 
+/* &haptic (audit 2026-11 E #34): the key's code is the effect. */
+ZTEST(haptic_codec, test_from_key_maps_code_to_effect)
+{
+	struct remappr_haptic_trigger t = {0};
+
+	zassert_equal(remappr_haptic_from_key(REMAPPR_HAPTIC_DOUBLE_CLICK, &t), 0);
+	zassert_equal(t.effect, REMAPPR_HAPTIC_DOUBLE_CLICK);
+	zassert_equal(t.intensity, 255, "full intensity");
+	zassert_equal(t.duration_ms, 0, "the effect's own length");
+}
+
+ZTEST(haptic_codec, test_from_key_rejects_unknown_effect)
+{
+	struct remappr_haptic_trigger t;
+
+	zassert_equal(remappr_haptic_from_key(REMAPPR_HAPTIC_EFFECT_COUNT, &t), -EINVAL);
+	zassert_equal(remappr_haptic_from_key(0x0101, &t), -EINVAL, "high byte set");
+	zassert_equal(remappr_haptic_from_key(REMAPPR_HAPTIC_CLICK, NULL), -EINVAL);
+}
+
 ZTEST_SUITE(haptic_envelope, NULL, NULL, NULL, NULL, NULL);
 
 ZTEST(haptic_envelope, test_none_is_silent)

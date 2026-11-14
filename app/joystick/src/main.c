@@ -35,6 +35,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 #include <zephyr/input/input.h>
 
 #include <remappr/watchdog.h>
+#include <remappr/app_loop.h>
 #include <remappr/battery_svc.h>
 #include <remappr/hid_gamepad.h>
 #include <remappr/joystick.h>
@@ -53,14 +54,6 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include "joystick_app.h"
 
-/* With a control plane the loop wakes this often to serve it; without one it
- * sleeps until the next input event. */
-#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
-#define LOOP_WAIT K_MSEC(CONFIG_REMAPPR_JOYSTICK_CONTROL_POLL_MS)
-#else
-#define LOOP_WAIT K_FOREVER
-#endif
-
 /* One input event handed from the input callback to the report loop. */
 struct joy_evt {
 	const struct device *dev;
@@ -73,6 +66,10 @@ K_MSGQ_DEFINE(joy_msgq, sizeof(struct joy_evt), CONFIG_REMAPPR_JOYSTICK_EVENT_QU
 
 /* Button events the full queue dropped; logged at 1, 2, 4, 8, ... */
 static atomic_t joy_drops;
+/* Buttons (by binding position) whose release found the queue full: the loop
+ * releases them once it has drained what was queued before. A later press
+ * that queues clears the debt. */
+ATOMIC_DEFINE(joy_lost_release, MAX(JOYSTICK_KEY_COUNT, 1));
 
 static struct remappr_joy_state st;
 static int16_t value[REMAPPR_JOY_INPUTS_MAX];
@@ -97,26 +94,28 @@ void joystick_state(struct remappr_control_joy_state *out)
 
 /* ---- analog inputs ---------------------------------------------------------- */
 
-static void axis_put(uint8_t input)
+static void axis_put(uint8_t input, int16_t v)
 {
 	const uint8_t out = joystick_out_axis(input);
 
-	value[input] = remappr_axes_value(input);
+	value[input] = v;
 	if (out != REMAPPR_JOY_AXIS_OFF) {
-		remappr_joy_set_axis(&st, out, value[input]);
+		remappr_joy_set_axis(&st, out, v);
 	}
 	dirty = true;
 }
 
-/* Input @p input onto its report axis; a radial stick's partner moves too. */
+/* Input @p input onto its report axis; a radial stick's partner moves too,
+ * both from one shaping pass. */
 static void axis_update(uint8_t input)
 {
-	if (remappr_axes_radial(input)) {
-		axis_put((uint8_t)(input & ~1U));
-		axis_put((uint8_t)(input | 1U));
-		return;
+	int16_t v[2];
+	uint8_t first;
+	const uint8_t n = remappr_axes_values(input, v, &first);
+
+	for (uint8_t k = 0; k < n; k++) {
+		axis_put(first + k, v[k]);
 	}
-	axis_put(input);
 }
 
 /* Every input again: a mapping may have moved, so the axes start centred. */
@@ -317,20 +316,30 @@ static void input_cb(struct input_event *evt, void *user_data)
 		.code = evt->code,
 		.type = evt->type,
 	};
-	/* A dropped axis sample is replaced by the next one, but a dropped button
-	 * RELEASE is a button stuck down on the host: a release that finds the
-	 * queue full waits (bounded), unless reported from an ISR. */
-	k_timeout_t wait = K_NO_WAIT;
+	/* Never blocks the reporting driver (audit 2026-11 #10). A dropped axis
+	 * sample is replaced by the next one; a button release that finds the
+	 * queue full is owed instead, and paid by the loop after it drains. */
+	const int pos = (evt->type == INPUT_EV_KEY) ? joystick_key_position(evt->code) : -1;
 
-	if (evt->type == INPUT_EV_KEY && evt->value == 0 && !k_is_in_isr()) {
-		wait = K_MSEC(CONFIG_REMAPPR_JOYSTICK_RELEASE_WAIT_MS);
-	}
-	if (k_msgq_put(&joy_msgq, &je, wait) != 0 && evt->type == INPUT_EV_KEY) {
-		const atomic_val_t n = atomic_inc(&joy_drops) + 1;
-
-		if ((n & (n - 1)) == 0) {
-			LOG_WRN("Input queue full: %ld button event(s) dropped so far", (long)n);
+	if (k_msgq_put(&joy_msgq, &je, K_NO_WAIT) == 0) {
+		if (pos >= 0 && evt->value != 0) {
+			atomic_clear_bit(joy_lost_release, pos);
 		}
+		return;
+	}
+	if (pos >= 0 && evt->value == 0) {
+		atomic_set_bit(joy_lost_release, pos);
+		remappr_app_loop_wake();
+		return;
+	}
+	if (evt->type != INPUT_EV_KEY) {
+		return;
+	}
+
+	const atomic_val_t n = atomic_inc(&joy_drops) + 1;
+
+	if ((n & (n - 1)) == 0) {
+		LOG_WRN("Input queue full: %ld button event(s) dropped so far", (long)n);
 	}
 }
 
@@ -343,6 +352,45 @@ static void apply_event(const struct joy_evt *je)
 		return;
 	}
 	key_edge(je->code, je->value != 0);
+}
+
+/* Release the buttons whose release the full queue could not take. */
+static void release_lost(void)
+{
+	for (uint16_t pos = 0; pos < JOYSTICK_KEY_COUNT; pos++) {
+		if (atomic_test_and_clear_bit(joy_lost_release, pos)) {
+			LOG_WRN("Button %u: release recovered from a full queue", pos);
+			key_edge(joystick_key_code(pos), false);
+		}
+	}
+}
+
+/* Not asleep: a report the host has not taken is still worth retrying. */
+static bool awake(void)
+{
+#if defined(CONFIG_REMAPPR_POWER)
+	return remappr_power_svc_level() < REMAPPR_POWER_SLEEP;
+#else
+	return true;
+#endif
+}
+
+/* Sleep until an event, a wake (control request) or, while something is
+ * pending (a report the host has not taken, while awake; a calibration
+ * capture), the next busy tick; then apply everything queued (bounded) and any
+ * owed release. Asleep with nothing captured it waits for an event only. */
+static void wait_events(void)
+{
+	const bool busy = (dirty && awake()) || remappr_axes_calibrating();
+	struct joy_evt je;
+
+	remappr_app_loop_wait(&joy_msgq, busy ? CONFIG_REMAPPR_JOYSTICK_BUSY_TICK_MS * 1000U
+					      : REMAPPR_APP_LOOP_FOREVER_US);
+	for (uint32_t i = 0; i < CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH &&
+			     k_msgq_get(&joy_msgq, &je, K_NO_WAIT) == 0; i++) {
+		apply_event(&je);
+	}
+	release_lost();
 }
 
 int main(void)
@@ -396,11 +444,7 @@ int main(void)
 
 	while (true) {
 		remappr_watchdog_feed(wdt);
-		struct joy_evt je;
-
-		if (k_msgq_get(&joy_msgq, &je, LOOP_WAIT) == 0) {
-			apply_event(&je);
-		}
+		wait_events();
 		remappr_axes_tick();
 		joystick_control_poll();
 		follow_settings();

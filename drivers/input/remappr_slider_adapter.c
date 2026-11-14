@@ -42,7 +42,7 @@
 #define PROC    REMAPPR_SENSOR_PROC_AXIS_CALIBRATION
 #define CAL_LEN    5U /* u16 lo | u16 hi | u8 floor */
 #define CAL_LEN_V1 4U /* u16 lo | u16 hi, before the rest phase */
-#define REST_MS 1000U
+#define REST_MS ((uint32_t)CONFIG_REMAPPR_SLIDER_CAL_REST_MS)
 #define DEADBAND_MIN 1
 #define DEADBAND_MAX 32
 
@@ -56,6 +56,7 @@ static const struct remappr_part_setting sl_settings[] = {
 	{.id = REMAPPR_SENSOR_DEADBAND, .type = REMAPPR_PART_TYPE_INT,
 	 .flags = REMAPPR_PART_FLAG_ADVANCED, .min = DEADBAND_MIN, .max = DEADBAND_MAX, .step = 1, .name = "Deadband"},
 };
+REMAPPR_PART_SETTINGS_FIT(sl_settings);
 
 static const struct remappr_part_procedure sl_procedures[] = {
 	{.id = PROC, .phases = 2, .flags = REMAPPR_PART_PROC_HAS_RESULT, .name = "Calibration"},
