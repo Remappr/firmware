@@ -55,6 +55,7 @@ config REMAPPR_ANALOG_AXIS_ADAPTER
 	default y if INPUT_ANALOG_AXIS && REMAPPR
 	select REMAPPR_PART_ADAPTERS
 	select REMAPPR_PART
+	select REMAPPR_PART_RESULTS
 	select REMAPPR_JOYSTICK
 	help
 	  Every analog-axis node as an AXES part
@@ -94,6 +95,7 @@ config REMAPPR_SLIDER
 config REMAPPR_SLIDER_ADAPTER
 	def_bool REMAPPR_SLIDER
 	select REMAPPR_PART
+	select REMAPPR_PART_RESULTS
 	help
 	  Every slider as a SLIDER part (drivers/input/remappr_slider_adapter.c):
 	  read period, invert and deadband as part settings, and its travel's
@@ -190,6 +192,7 @@ config REMAPPR_PAW3395_HEALTH_S
 
 config REMAPPR_PAW3395_ADAPTER
 	def_bool REMAPPR_PAW3395_INPUT && REMAPPR_PART
+	select REMAPPR_PART_RESULTS
 	help
 	  The PAW3395's part adapter (drivers/input/remappr_paw3395_adapter.c):
 	  its settings, lift calibration and readings under the generic

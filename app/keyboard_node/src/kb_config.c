@@ -78,11 +78,14 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 		{REMAPPR_SENSOR_DEBOUNCE_PRESS_MS, km->matrix_press_debounce_ms},
 		{REMAPPR_SENSOR_DEBOUNCE_RELEASE_MS, km->matrix_release_debounce_ms},
 	};
-	struct remappr_part_entry e[CONFIG_REMAPPR_PART_MAX * ARRAY_SIZE(tail)];
+	/* Room for 8 matrix parts, CONFIG_REMAPPR_PART_MAX's old default; the
+	 * part count is no longer capped at build time, so the loop stops at it. */
+	struct remappr_part_entry e[8U * ARRAY_SIZE(tail)];
 	uint16_t n = 0U;
 
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		if (remappr_part_at(i)->desc->cls != REMAPPR_SENSOR_CLASS_MATRIX) {
+		if (remappr_part_at(i)->desc->cls != REMAPPR_SENSOR_CLASS_MATRIX ||
+		    n + ARRAY_SIZE(tail) > ARRAY_SIZE(e)) {
 			continue;
 		}
 		for (size_t k = 0; k < ARRAY_SIZE(tail); k++) {

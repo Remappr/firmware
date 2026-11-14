@@ -38,7 +38,6 @@ LOG_MODULE_REGISTER(remappr_part, CONFIG_REMAPPR_PART_LOG_LEVEL);
 extern const struct remappr_part _remappr_part_list_start[];
 extern const struct remappr_part _remappr_part_list_end[];
 
-struct part_state part_states[CONFIG_REMAPPR_PART_MAX];
 K_MUTEX_DEFINE(part_lock);
 
 /* The active config's entries (none = every setting on its default), and the
@@ -57,9 +56,10 @@ static bool started;
 
 uint8_t remappr_part_count(void)
 {
+	/* A part index is one byte on the wire. */
 	const size_t n = (size_t)(_remappr_part_list_end - _remappr_part_list_start);
 
-	return (uint8_t)MIN(n, (size_t)CONFIG_REMAPPR_PART_MAX);
+	return (uint8_t)MIN(n, (size_t)UINT8_MAX);
 }
 
 const struct remappr_part *remappr_part_at(uint8_t index)
@@ -168,7 +168,7 @@ static int capture_defaults(uint8_t i)
 {
 	const struct remappr_part *part = remappr_part_at(i);
 	const struct remappr_part_desc *d = part->desc;
-	struct part_state *st = &part_states[i];
+	struct remappr_part_slot *st = part_state(i);
 
 	memset(st->known, 0, sizeof(st->known));
 	for (uint8_t pos = 0; pos < part_settings_used(d); pos++) {
@@ -209,7 +209,7 @@ static void board_default(uint8_t i, uint8_t ch, uint8_t id, int32_t value)
 		if (ch != REMAPPR_PART_CH_ALL && c != ch) {
 			continue;
 		}
-		if (put(part, c, s, value, &part_states[i].dflt[c][pos]) != 0) {
+		if (put(part, c, s, value, &part_state(i)->dflt[c][pos]) != 0) {
 			LOG_WRN("%s: board default 0x%02x not set", part->desc->name, id);
 		}
 	}
@@ -261,7 +261,7 @@ static int32_t wanted(uint8_t i, uint8_t ch, uint8_t pos)
 	const struct remappr_part *part = remappr_part_at(i);
 	const struct remappr_part_setting *s = &part->desc->settings[pos];
 	const struct remappr_part_entry *e = entry_of(active, active_count, i, ch, s->id);
-	int32_t value = part_states[i].dflt[ch][pos];
+	int32_t value = part_state(i)->dflt[ch][pos];
 
 	if (e == NULL) {
 		e = entry_of(legacy, legacy_count, i, ch, s->id);
@@ -272,7 +272,7 @@ static int32_t wanted(uint8_t i, uint8_t ch, uint8_t pos)
 	if (remappr_part_value_gated(s, value) && !has_result(i, ch, s->procedure)) {
 		LOG_WRN("%s: 0x%02x = %d needs a procedure first; default kept",
 			part->desc->name, s->id, value);
-		return part_states[i].dflt[ch][pos];
+		return part_state(i)->dflt[ch][pos];
 	}
 	return value;
 }
@@ -283,7 +283,7 @@ static void apply_active(uint8_t i)
 	const struct remappr_part *part = remappr_part_at(i);
 	const struct remappr_part_desc *d = part->desc;
 
-	memset(part_states[i].live, 0, sizeof(part_states[i].live));
+	memset(part_state(i)->live, 0, sizeof(part_state(i)->live));
 	for (uint8_t pos = 0; pos < part_settings_used(d); pos++) {
 		const struct remappr_part_setting *s = &d->settings[pos];
 
@@ -303,7 +303,7 @@ static void apply_active(uint8_t i)
 int part_settle(uint8_t i)
 {
 	const struct remappr_part *part = remappr_part_at(i);
-	struct part_state *st = &part_states[i];
+	struct remappr_part_slot *st = part_state(i);
 
 	if (st->settled) {
 		return 0;
@@ -331,8 +331,8 @@ static void drop_if_ungated(uint8_t i, uint8_t ch, uint8_t pos)
 	    !remappr_part_value_gated(s, now) || has_result(i, ch, s->procedure)) {
 		return;
 	}
-	(void)put(part, ch, s, part_states[i].dflt[ch][pos], &applied);
-	part_states[i].live[ch] &= ~BIT(pos);
+	(void)put(part, ch, s, part_state(i)->dflt[ch][pos], &applied);
+	part_state(i)->live[ch] &= ~BIT(pos);
 }
 
 void part_drop_ungated(uint8_t i)
@@ -376,7 +376,7 @@ static uint32_t settle_delay_ms(uint16_t tries)
 static void settle_give_up(void)
 {
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		if (!part_states[i].settled) {
+		if (!part_state(i)->settled) {
 			LOG_WRN("%s: not ready after %u tries; tried again on the next config",
 				remappr_part_at(i)->desc->name, settle_tries);
 		}
@@ -417,8 +417,8 @@ int remappr_part_start(void)
 		return 0;
 	}
 	started = true;
-	if (_remappr_part_list_end - _remappr_part_list_start > CONFIG_REMAPPR_PART_MAX) {
-		LOG_WRN("more sensors than CONFIG_REMAPPR_PART_MAX; the rest are unused");
+	if (_remappr_part_list_end - _remappr_part_list_start > UINT8_MAX) {
+		LOG_WRN("more than %u parts; the rest are unused", UINT8_MAX);
 	}
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
 		const struct remappr_part_desc *d = remappr_part_at(i)->desc;
@@ -475,8 +475,8 @@ int remappr_part_set(uint8_t index, uint8_t id, int32_t value, int32_t *applied)
 		return -EINVAL;
 	}
 	k_mutex_lock(&part_lock, K_FOREVER);
-	if (!part_states[index].settled) {
-		part_states[index].early |=
+	if (!part_state(index)->settled) {
+		part_state(index)->early |=
 			BIT(remappr_part_setting_index(part->desc, id));
 	}
 
@@ -498,10 +498,10 @@ int remappr_part_reset(uint8_t index, uint8_t id, int32_t *applied)
 	k_mutex_lock(&part_lock, K_FOREVER);
 	if (part_settle(index) != 0) {
 		err = -EAGAIN;
-	} else if ((part_states[index].known[0] & BIT(pos)) == 0U) {
+	} else if ((part_state(index)->known[0] & BIT(pos)) == 0U) {
 		err = -ENODATA;
 	} else {
-		err = put(part, 0U, &part->desc->settings[pos], part_states[index].dflt[0][pos],
+		err = put(part, 0U, &part->desc->settings[pos], part_state(index)->dflt[0][pos],
 			  applied);
 	}
 	k_mutex_unlock(&part_lock);
@@ -529,21 +529,16 @@ void remappr_part_result_save(uint8_t index, uint8_t ch, uint8_t proc)
 }
 
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB)
-/* The descriptors of the parts present, in index order. */
-static uint8_t descs(const struct remappr_part_desc **out)
+/* The descriptor of the part at @p index (< remappr_part_count()). */
+static const struct remappr_part_desc *desc_at(const void *ctx, uint8_t index)
 {
-	const uint8_t n = remappr_part_count();
-
-	for (uint8_t i = 0; i < n; i++) {
-		out[i] = _remappr_part_list_start[i].desc;
-	}
-	return n;
+	ARG_UNUSED(ctx);
+	return _remappr_part_list_start[index].desc;
 }
 
 int remappr_part_config_check(const uint8_t *blob, size_t len)
 {
 	static struct remappr_part_entry scratch[CONFIG_REMAPPR_PART_ENTRIES_MAX];
-	const struct remappr_part_desc *list[CONFIG_REMAPPR_PART_MAX];
 	uint16_t n = 0;
 
 	k_mutex_lock(&part_lock, K_FOREVER);
@@ -551,7 +546,7 @@ int remappr_part_config_check(const uint8_t *blob, size_t len)
 	int rc = remappr_config_decode_sensor(blob, len, scratch, ARRAY_SIZE(scratch), &n);
 
 	if (rc == REMAPPR_CONFIG_OK) {
-		rc = remappr_part_entries_check(scratch, n, list, descs(list));
+		rc = remappr_part_entries_check_at(scratch, n, desc_at, NULL, remappr_part_count());
 	}
 	k_mutex_unlock(&part_lock);
 	return rc;
@@ -580,9 +575,9 @@ int remappr_part_config_apply(const uint8_t *blob, size_t len)
 	}
 	active_count = (rc == REMAPPR_CONFIG_OK) ? n : 0U;
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		memset(part_states[i].live, 0, sizeof(part_states[i].live));
-		unsettled = unsettled || !part_states[i].settled;
-		if (part_states[i].settled) {
+		memset(part_state(i)->live, 0, sizeof(part_state(i)->live));
+		unsettled = unsettled || !part_state(i)->settled;
+		if (part_state(i)->settled) {
 			apply_active(i);
 		}
 	}
