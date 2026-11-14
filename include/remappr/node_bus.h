@@ -268,9 +268,11 @@ struct remappr_link_profile;
  * (campaign / heartbeat / candidacy / demotion / handover) with the profile's
  * knobs, and (CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH) negotiate the profile's
  * node-bus baud with each capable peer. Latched when called before
- * remappr_node_bus_init (the config-load path runs first), applied live
- * otherwise. A no-op when neither consumer is compiled in. @return 0 or -EINVAL
- * on a NULL profile.
+ * remappr_node_bus_init (the config-load path runs first); after it, any thread
+ * may call it: the profile is staged and the node_bus thread applies it on its
+ * next tick. A port whose baud target does not change keeps its handshake. A
+ * no-op when neither consumer is compiled in. @return 0 or -EINVAL on a NULL
+ * profile.
  */
 int remappr_node_bus_apply_link_profile(const struct remappr_link_profile *p);
 

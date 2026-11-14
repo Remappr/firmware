@@ -1190,10 +1190,14 @@ ZTEST(control, test_cluster_diag_verb)
 	remappr_control_set_cluster_diag_source(&ctrl, cd_source, NULL);
 
 	size_t n = req(REMAPPR_CMD_GET_CLUSTER_DIAG, NULL, 0, resp, sizeof(resp));
+	/* A mode-A build appends the drop-counter tail after the peers. */
+	size_t tail = IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) ?
+			      REMAPPR_CONTROL_CLUSTER_DIAG_TAIL_LEN : 0U;
 
 	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
 			      REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN +
-			      2 * REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN, "reply length");
+			      2 * REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN + tail,
+		      "reply length");
 	zassert_equal(resp[2], REMAPPR_CTRL_OK);
 
 	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
@@ -1367,11 +1371,26 @@ ZTEST(control, test_get_limits_engine_features_follow_keyboard_ns)
 		      "feature bitmask (§7.4) advertises the behavior features");
 	zassert_true(f & REMAPPR_FEAT_HOLD_ON_RELEASE, "hold-trigger-on-release");
 	zassert_true(f & REMAPPR_FEAT_MATRIX_POLL, "matrix poll period");
-	/* Neither the slider, screen, power nor part services are in this build. */
-	zassert_equal(f & (REMAPPR_FEAT_TBL_SLIDER | REMAPPR_FEAT_TBL_DISPLAY |
-			   REMAPPR_FEAT_TBL_POWER | REMAPPR_FEAT_TBL_SENSOR_V2), 0U,
+	/* Neither the screen, power nor part services are in this build. */
+	zassert_equal(f & (REMAPPR_FEAT_TBL_DISPLAY | REMAPPR_FEAT_TBL_POWER |
+			   REMAPPR_FEAT_TBL_SENSOR_V2), 0U,
 		      "a table bit only where its consumer is built");
+	/* TBL_SLIDER follows the slider service, not the local slider driver: a
+	 * mode-A coordinator with no slider of its own still applies it to its
+	 * followers' sliders (the coordinator_sliders variant). */
+	zassert_equal((f & REMAPPR_FEAT_TBL_SLIDER) != 0U,
+		      IS_ENABLED(CONFIG_REMAPPR_SLIDER_SVC),
+		      "TBL_SLIDER bit iff the slider service is built");
 }
+
+#if defined(CONFIG_REMAPPR_SLIDER_SVC) && !defined(CONFIG_REMAPPR_SLIDER)
+ZTEST(control, test_get_limits_slider_bit_on_coordinator_without_slider)
+{
+	setup_all();
+	zassert_true(limits_features() & REMAPPR_FEAT_TBL_SLIDER,
+		     "a coordinator binds followers' sliders: TBL_SLIDER reported");
+}
+#endif
 
 static int feat_unpair(void *u)
 {
