@@ -80,6 +80,19 @@ config REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS
 	  millisecond the loop is not draining radio frames: 0 (never wait) is
 	  the default. A pushed config can still set it.
 
+config REMAPPR_DONGLE_CHMAP_SAVE_DELAY_MS
+	int "Delay before storing a changed hop map (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 3000
+	range 0 60000
+	help
+	  A channel change moves one slot of the hop map every few hop cycles
+	  (about a second apart). The map is stored once it has stayed the
+	  same this long, on the system workqueue — never inside the beacon
+	  window, where a flash write would stall the beacon timing for every
+	  node. A reboot inside the delay restores the previous map; nodes
+	  then re-learn the map from the beacons.
+
 config REMAPPR_DONGLE_HID_REPORT_QUEUE
 	int "Unsent HID reports kept per interface"
 	depends on REMAPPR_DONGLE_HUB
