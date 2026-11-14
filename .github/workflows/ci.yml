@@ -160,6 +160,30 @@ jobs:
           } > /tmp/golden_basic.h
           cmp tests/config_blob/src/golden_basic.h /tmp/golden_basic.h
 
+  python-tools:
+    # The host tools (tools/control_cli): lint, then the pytest suite against
+    # its fake device (no hardware). The builder tests also decode their blobs
+    # with lib/config_blob, built by the runner's gcc.
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install ruff pytest cryptography
+
+      - name: Lint
+        run: ruff check tools/control_cli
+
+      - name: Tests
+        working-directory: tools/control_cli
+        run: python -m pytest -q tests
+
   format-check:
     # Non-blocking: reports clang-format diffs on the repo's own C sources so
     # style drift is visible, without gating merges or forcing a tree-wide

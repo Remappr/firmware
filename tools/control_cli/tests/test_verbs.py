@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The verbs control_cli covers since the later audit (L2.5)."""
+
+from __future__ import annotations
+
+import struct
+import zlib
+
+from conftest import ERR_CMD, OK
+
+import control_cli as cc
+from remappr_proto import NS_COMMON, NS_KEYBOARD, NS_LIGHTING, NS_PROFILES, NS_SENSOR
+
+
+def rmbc(body: bytes, version=7) -> bytes:
+    return struct.pack("<IHHIII", 0x43424D52, 1, 1, version, len(body),
+                       zlib.crc32(body)) + body
+
+
+def test_every_subcommand_has_a_handler():
+    sub = next(a for a in cc.build_parser()._actions if a.dest == "cmd")
+    assert set(sub.choices) - {"update-dongle"} == set(cc.COMMANDS)
+
+
+def test_global_key_does_not_clash_with_host_set_key():
+    a = cc.build_parser().parse_args(["--seal", "--key", "/k", "host-set", "time", "int", "5"])
+    assert (a.key_file, a.key) == ("/k", "time")
+
+
+def test_caps(node, link, capsys):
+    node.handlers[(NS_COMMON, 0x03)] = lambda a, t: (OK, struct.pack("<I", 0b101101))
+    cc.cmd_caps(link)
+    assert "config, rgb, layers, auth" in capsys.readouterr().out
+
+
+def test_manifest(node, link, capsys):
+    ns_desc = bytes([0x01, 1]) + struct.pack("<H", 2) + bytes([0x40, 3, 1, 0, 0x41, 0, 0, 0])
+    lim = struct.pack("<HHHHHBBI", 48, 16, 64, 16, 4096, 1, 1, 0)
+    body = (struct.pack("<HH", 1, len(ns_desc)) + ns_desc +
+            struct.pack("<HH", 9, 2) + b"zz" +                  # unknown TLV skipped
+            struct.pack("<HH", 2, len(lim)) + lim)
+    node.handlers[(NS_COMMON, 0x05)] = lambda a, t: (OK, body)
+    cc.cmd_manifest(link)
+    out = capsys.readouterr().out
+    assert "keyboard (ns 0x01) v1: 2 verb(s)" in out
+    assert "0x40  min arg  1 B  seal mut" in out and "config <= 4096 B" in out
+
+
+def test_config_meta_and_pull(node, link, tmp_path, capsys):
+    blob = rmbc(bytes(range(100)))
+    node.handlers[(NS_COMMON, 0x17)] = lambda a, t: (OK, blob[:20]) if a == b"\x00" else (ERR_CMD, b"")
+    node.handlers[(NS_COMMON, 0x06)] = lambda a, t: (OK, struct.pack("<HHHHHBBI", 48, 16, 64, 16, 4096, 1, 1, 0))
+    reads = []
+
+    def read(a, _t):
+        off, n = struct.unpack("<IH", a)
+        reads.append(n)
+        return OK, blob[off:off + n]
+    node.handlers[(NS_COMMON, 0x15)] = read
+    cc.cmd_config_meta(link, staged=False)
+    assert "version 7, 100 B body" in capsys.readouterr().out
+    out = tmp_path / "pulled.rmbc"
+    cc.cmd_pull(link, str(out), short_id=2)
+    assert out.read_bytes() == blob and reads == [48, 48, 24]
+    assert "crc differs" not in capsys.readouterr().out
+
+
+def test_pull_reports_redaction(node, link, tmp_path, capsys):
+    blob = rmbc(b"\x07" * 30)
+    node.handlers[(NS_COMMON, 0x17)] = lambda a, t: (OK, blob[:20])
+    node.handlers[(NS_COMMON, 0x15)] = lambda a, t: (OK, (blob[:20] + bytes(30))[
+        struct.unpack("<IH", a)[0]:sum(struct.unpack("<IH", a))])
+    cc.cmd_pull(link, str(tmp_path / "p"))
+    assert "redacted" in capsys.readouterr().out
+
+
+def test_stage_offset_and_rollback(node, link, capsys):
+    node.handlers[(NS_COMMON, 0x16)] = lambda a, t: (OK, struct.pack("<I", 96))
+    node.handlers[(NS_COMMON, 0x14)] = lambda a, t: (OK, b"")
+    cc.cmd_stage_offset(link)
+    cc.cmd_rollback(link)
+    out = capsys.readouterr().out
+    assert "96 B" in out and "rolled back" in out
+
+
+def test_layers(node, link, capsys):
+    got = []
+    node.handlers[(NS_KEYBOARD, 0x41)] = lambda a, t: (OK, bytes([1, 2, 4]))
+    node.handlers[(NS_KEYBOARD, 0x40)] = lambda a, t: (got.append(a), (OK, b""))[1]
+    cc.cmd_layer_state(link)
+    cc.cmd_set_layer(link, 3)
+    assert "base layer 1, active layer 2, 4 layer(s)" in capsys.readouterr().out
+    assert got == [b"\x03"]
+
+
+def test_rgb_arg(node, link):
+    got = []
+    node.handlers[(NS_LIGHTING, 0x30)] = lambda a, t: (got.append(a), (OK, b""))[1]
+    cc.cmd_rgb(link, 2, 10, 20, 30, 4)
+    assert got == [bytes([2, 10, 20, 30, 4])]
+
+
+def test_profiles(node, link, capsys):
+    got = []
+    node.handlers[(NS_PROFILES, 0x20)] = lambda a, t: (OK, bytes([3, 1, 1, 3, 0]))
+    node.handlers[(NS_PROFILES, 0x21)] = lambda a, t: (got.append(("sel", a)), (OK, b""))[1]
+    node.handlers[(NS_PROFILES, 0x22)] = lambda a, t: (got.append(("clr", a)), (OK, b""))[1]
+    cc.cmd_profiles(link)
+    cc.cmd_profile_op(link, cc.PROFILE_SELECT, 2)
+    cc.cmd_profile_op(link, cc.PROFILE_CLEAR, 0)
+    out = capsys.readouterr().out
+    assert "slot 1 * bonded, connected" in out and "slot 2   empty" in out
+    assert got == [("sel", b"\x02"), ("clr", b"\x00")]
+
+
+def test_part_io_paged(node, link, capsys):
+    entries = [struct.pack("<BBBBHH", 0x02, i, 1, 0x80, 8, 30) for i in range(7)]
+
+    def io(a, _t):
+        first = a[1]
+        page = entries[first:first + 5]
+        return OK, bytes([1, len(entries), len(page)]) + b"".join(page)
+    node.handlers[(NS_SENSOR, 0x08)] = io
+    cc.cmd_part_io(link, 0)
+    out = capsys.readouterr().out
+    assert "7 io entries" in out and out.count("abs") == 7 and "wake" in out
