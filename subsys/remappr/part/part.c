@@ -155,6 +155,14 @@ static int put(const struct remappr_part *part, uint8_t ch,
 	return part->api->set(part->dev, ch, s->id, want, applied);
 }
 
+/* Settings this image tracks for a part: the per-part state holds
+ * CONFIG_REMAPPR_PART_SETTINGS_MAX of them. A descriptor listing more would
+ * index past it; the extra settings are left untracked (logged at start). */
+static uint8_t part_settings_used(const struct remappr_part_desc *d)
+{
+	return MIN(d->setting_count, (uint8_t)CONFIG_REMAPPR_PART_SETTINGS_MAX);
+}
+
 /* Read every setting's value on every channel as its default, but a
  * personality setting the personality already set: what it holds now is not
  * the board's. */
@@ -165,7 +173,7 @@ static int capture_defaults(uint8_t i)
 	struct part_state *st = &part_states[i];
 
 	memset(st->known, 0, sizeof(st->known));
-	for (uint8_t pos = 0; pos < d->setting_count; pos++) {
+	for (uint8_t pos = 0; pos < part_settings_used(d); pos++) {
 		const struct remappr_part_setting *s = &d->settings[pos];
 
 		if ((st->early & BIT(pos)) != 0U) {
@@ -278,7 +286,7 @@ static void apply_active(uint8_t i)
 	const struct remappr_part_desc *d = part->desc;
 
 	memset(part_states[i].live, 0, sizeof(part_states[i].live));
-	for (uint8_t pos = 0; pos < d->setting_count; pos++) {
+	for (uint8_t pos = 0; pos < part_settings_used(d); pos++) {
 		const struct remappr_part_setting *s = &d->settings[pos];
 
 		if (is_personality(s)) {
@@ -333,7 +341,7 @@ void part_drop_ungated(uint8_t i)
 {
 	const struct remappr_part_desc *d = remappr_part_at(i)->desc;
 
-	for (uint8_t pos = 0; pos < d->setting_count; pos++) {
+	for (uint8_t pos = 0; pos < part_settings_used(d); pos++) {
 		for (uint8_t ch = 0; ch < part_setting_channels(d, &d->settings[pos]); ch++) {
 			drop_if_ungated(i, ch, pos);
 		}
@@ -367,6 +375,15 @@ int remappr_part_start(void)
 	started = true;
 	if (_remappr_part_list_end - _remappr_part_list_start > CONFIG_REMAPPR_PART_MAX) {
 		LOG_WRN("more sensors than CONFIG_REMAPPR_PART_MAX; the rest are unused");
+	}
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		const struct remappr_part_desc *d = remappr_part_at(i)->desc;
+
+		if (d->setting_count > CONFIG_REMAPPR_PART_SETTINGS_MAX) {
+			LOG_ERR("%s: %u settings, only %d tracked; raise "
+				"CONFIG_REMAPPR_PART_SETTINGS_MAX", d->name, d->setting_count,
+				CONFIG_REMAPPR_PART_SETTINGS_MAX);
+		}
 	}
 	part_store_load();
 	k_work_init_delayable(&settle_work, settle_handler);

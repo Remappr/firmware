@@ -1087,6 +1087,9 @@ int remappr_config_sliders_check(const uint8_t *buf, size_t len, uint8_t slider_
 #define REMAPPR_JOYSTICK_TBL_AXIS_LEN_V2 2U
 
 /** Decoded TBL_JOYSTICK: one config per analog input (by input index). */
+/* axis_set below is one bit per input. */
+_Static_assert(REMAPPR_JOY_INPUTS_MAX <= 8U, "axis_set holds one bit per joystick input");
+
 struct remappr_joystick_config {
 	uint8_t version;    /* the table's version, 0 when absent         */
 	uint8_t hat_ways;   /* REMAPPR_JOY_HAT_4WAY or _8WAY             */

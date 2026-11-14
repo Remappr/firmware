@@ -60,7 +60,7 @@ int remappr_ble_set_battery(uint8_t soc_percent);
 /**
  * Set or clear a key in the keyboard state.
  *
- * @param usage   HID keyboard/keypad usage ID (0x04..0x77). 0 and out-of-range
+ * @param usage   HID keyboard/keypad usage ID (0x04..0xA7). 0 and out-of-range
  *                usages are ignored.
  * @param pressed true on make, false on break.
  */
@@ -101,6 +101,18 @@ int remappr_ble_consumer(uint16_t usage);
  * the host stack.
  */
 int remappr_ble_sysctrl(uint16_t usage);
+#endif
+
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+struct remappr_radio_mouse;
+/**
+ * Send a mouse report (buttons, X/Y, wheel, pan) over HOGP — the same fields as
+ * the USB and 2.4 GHz mouse reports. Requires CONFIG_REMAPPR_BLE_MOUSE, which
+ * adds the report + HID report IDs to the map, so a host bonded before it was
+ * enabled must re-pair once. @return 0, -EAGAIN if no peer is ready, else
+ * negative errno.
+ */
+int remappr_ble_mouse(const struct remappr_radio_mouse *m);
 #endif
 
 /* ---- profile control ----------------------------------------------------- *

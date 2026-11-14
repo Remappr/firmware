@@ -14,6 +14,25 @@ config REMAPPR_KBD_MATRIX
 	  input-keymap, so the keymap is authored once regardless of scan direction.
 	  Auto-enabled when a node with compatible "remappr,kbd-matrix" is present.
 
+if REMAPPR_KBD_MATRIX
+
+config REMAPPR_KBD_MATRIX_WORKQ_STACK_SIZE
+	int "Matrix scan work queue stack size"
+	default 1280
+	help
+	  The scan runs on its own work queue. With synchronous input the
+	  application's input callbacks run on it too, so size it for them.
+
+config REMAPPR_KBD_MATRIX_WORKQ_PRIORITY
+	int "Matrix scan work queue thread priority"
+	default -1
+	help
+	  Cooperative, like the system workqueue the scan used to share, so the
+	  application threads never delay a scan; the radio and BLE stacks run
+	  above it.
+
+endif # REMAPPR_KBD_MATRIX
+
 config REMAPPR_KBD_MATRIX_ADAPTER
 	def_bool REMAPPR_KBD_MATRIX && REMAPPR_PART
 	help

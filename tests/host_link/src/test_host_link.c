@@ -17,6 +17,7 @@
 #include <remappr/radio_proto.h> /* struct remappr_radio_mouse (pointer report) */
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
+#include <errno.h>
 
 /* Test-only seam in host_link.c: clears the registry + active/observer state. */
 extern void remappr_host_link_reset_for_test(void);
@@ -31,6 +32,9 @@ struct mock_rec {
 	int submit_ret;    /* value submit() returns (0 = delivered); default 0 */
 	uint8_t sent_bitmap[REMAPPR_KBD_BITMAP_BYTES]; /* last bitmap the host took */
 	int last_consumer; /* -1 = never called */
+	int consumer_calls;
+	int consumer_ret;  /* value consumer() returns; default 0 */
+	int mouse_ret;     /* value mouse() returns; default 0 */
 	int last_sysctrl;  /* -1 = never called */
 	int mouse_submits; /* count of mouse() calls */
 	uint8_t last_mouse_buttons; /* button byte of the last routed report */
@@ -71,7 +75,8 @@ static struct mock_rec rec[3];
 	static __maybe_unused int mock##i##_consumer(uint16_t u)               \
 	{                                                                      \
 		rec[i].last_consumer = (int)u;                                 \
-		return 0;                                                      \
+		rec[i].consumer_calls++;                                       \
+		return rec[i].consumer_ret;                                    \
 	}                                                                      \
 	static __maybe_unused int mock##i##_sysctrl(uint16_t u)                \
 	{                                                                      \
@@ -90,7 +95,7 @@ static int mock0_mouse(const struct remappr_radio_mouse *m)
 {
 	rec[0].mouse_submits++;
 	rec[0].last_mouse_buttons = m ? m->buttons : 0xFFU;
-	return 0;
+	return rec[0].mouse_ret;
 }
 static int mock1_mouse(const struct remappr_radio_mouse *m)
 {
@@ -639,6 +644,48 @@ ZTEST(host_link, test_health_stalled_link_falls_through)
 	zassert_equal(rec[0].submit_count, 1, "no release submit on a stalled link");
 }
 
+/* A USB host asleep with remote wakeup pending refuses the report (-EAGAIN)
+ * while it wakes. That is owed to USB, not a stall: no fall-through to the
+ * dongle, no cooldown, and the replay delivers it on USB once the bus is up. */
+static bool usb_waking;
+static bool mock0_waking(void)
+{
+	return usb_waking;
+}
+static const struct remappr_hid_sink sink_usb_wake = {
+	.name = "USB", .priority = REMAPPR_XPORT_USB,
+	.ready = mock0_ready, .set_key = mock0_set_key,
+	.set_modifiers = mock0_set_modifiers, .submit = mock0_submit,
+	.waking = mock0_waking,
+};
+
+ZTEST(host_link, test_health_waking_usb_holds_report)
+{
+	struct remappr_kbd_state s = {0};
+
+	zassert_ok(remappr_host_link_register(&sink_usb_wake));
+	zassert_ok(remappr_host_link_register(&sink_radio));
+	rec[0].ready = true; /* reachable: a wakeup is pending */
+	rec[1].ready = true;
+	rec[0].submit_ret = -EAGAIN;
+	usb_waking = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	zassert_equal(remappr_host_link_submit(&s), -EAGAIN, "owed while the host wakes");
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb_wake, "no failover");
+	zassert_equal(rec[1].submit_count, 0, "nothing typed on the dongle host");
+	zassert_false(bit_set(rec[1].bitmap, 0x04));
+
+	/* The bus resumes: the next drive reaches USB at once (no 1 s cooldown). */
+	usb_waking = false;
+	rec[0].submit_ret = 0;
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb_wake);
+	zassert_true(bit_set(rec[0].sent_bitmap, 0x04), "key delivered on USB");
+	zassert_equal(rec[1].submit_count, 0);
+	usb_waking = false;
+}
+
 /* With no healthy fallback the report is dropped (not hung), and the cooling
  * link is not re-hammered on the next report. */
 ZTEST(host_link, test_health_all_stalled_drops)
@@ -901,4 +948,65 @@ ZTEST(host_link, test_register_gamepad_only_sink)
 	remappr_host_link_gamepad(pad);
 	zassert_equal(rec[0].gamepad_submits, 1);
 	zassert_mem_equal(rec[0].last_gamepad, pad, sizeof(pad));
+}
+
+/* Audit 2026-11 #47: a media-key release the active link failed to take is
+ * retried (and makes the keyboard loop re-submit), instead of leaving the
+ * usage held on the host. A newer press supersedes the owed release. */
+ZTEST(host_link, test_lost_consumer_release_retried)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	remappr_host_link_consumer(0xE9);
+	rec[0].consumer_ret = -EAGAIN;
+	remappr_host_link_consumer(0); /* release lost */
+	zassert_true(remappr_host_link_replay_due(), "a lost release must be retried");
+
+	rec[0].consumer_ret = 0;
+	rec[0].last_consumer = 999;
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal(rec[0].last_consumer, 0, "release re-sent on the next entry");
+	zassert_false(remappr_host_link_replay_due(), "nothing owed once delivered");
+
+	/* A press after a lost release clears the debt. */
+	remappr_host_link_consumer(0xE9);
+	rec[0].consumer_ret = -EAGAIN;
+	remappr_host_link_consumer(0);
+	rec[0].consumer_ret = 0;
+	remappr_host_link_consumer(0xEA);
+	zassert_false(remappr_host_link_replay_due(), "a newer press supersedes it");
+}
+
+/* A release the link refuses for good (no such interface on this board) is
+ * not owed: owing it would keep the replay due and re-send every tick. */
+ZTEST(host_link, test_permanent_release_error_not_owed)
+{
+	register_all();
+	rec[0].ready = true;
+	remappr_host_link_consumer(0xE9);
+	rec[0].consumer_ret = -ENODEV;
+	remappr_host_link_consumer(0);
+	zassert_false(remappr_host_link_replay_due(), "-ENODEV never clears: not owed");
+	rec[0].consumer_ret = -ENOTSUP;
+	remappr_host_link_consumer(0);
+	zassert_false(remappr_host_link_replay_due(), "-ENOTSUP neither");
+}
+
+ZTEST(host_link, test_lost_mouse_release_retried)
+{
+	struct remappr_radio_mouse held = {.buttons = 1U};
+	struct remappr_radio_mouse up = {0};
+
+	register_all();
+	rec[0].ready = true;
+	remappr_host_link_mouse(&held);
+	rec[0].mouse_ret = -EAGAIN;
+	remappr_host_link_mouse(&up);
+	zassert_true(remappr_host_link_replay_due());
+	rec[0].mouse_ret = 0;
+	rec[0].last_mouse_buttons = 0xAAU;
+	remappr_host_link_consumer(0); /* any entry retries */
+	zassert_equal(rec[0].last_mouse_buttons, 0U, "button release re-sent");
 }

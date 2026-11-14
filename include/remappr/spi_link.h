@@ -70,6 +70,12 @@ extern "C" {
  *  and simply keeps its build defaults. */
 #define REMAPPR_SPI_LINK_CAP_RADIO_CONFIG (1U << 1)
 
+/** The peer takes a 1 + 22-byte KBD_STATE input frame: the whole NKRO report
+ *  (usages 0x00..0xA7), which it splits into the radio's KBD_STATE and KBD_EXT
+ *  reports. Without it the main sends the old 1 + 16-byte frame, which an
+ *  older coprocessor requires (it drops any other length). */
+#define REMAPPR_SPI_LINK_CAP_KBD_EXT (1U << 2)
+
 /* ---- frame geometry ------------------------------------------------------- */
 
 /*

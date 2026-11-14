@@ -93,7 +93,7 @@ bool remappr_hid_gamepad_ready(void)
 {
 	/* The submit blocks until the host reads the report: a suspended bus
 	 * must read not-ready, as on the mouse and keyboard interfaces. */
-	return atomic_get(&iface_ready) != 0 && !remappr_usbd_suspended();
+	return atomic_get(&iface_ready) != 0 && remappr_usbd_reachable();
 }
 
 int remappr_hid_gamepad_submit(const uint8_t report[REMAPPR_JOY_REPORT_LEN])
@@ -102,6 +102,10 @@ int remappr_hid_gamepad_submit(const uint8_t report[REMAPPR_JOY_REPORT_LEN])
 		return -EINVAL;
 	}
 	if (!remappr_hid_gamepad_ready()) {
+		return -EAGAIN;
+	}
+	if (remappr_usbd_suspended()) {
+		(void)remappr_usbd_wakeup(); /* the submit below would block until resume */
 		return -EAGAIN;
 	}
 	memcpy(report_buf, report, REMAPPR_JOY_REPORT_LEN);

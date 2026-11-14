@@ -2083,10 +2083,11 @@ ZTEST(dongle_hub, test_ack_bit_needs_a_session)
 }
 
 /* Footprint guard for the per-pipe table (8 entries): field order is packed.
- * 128: + the session's salt_dgl (8 B per pipe). */
+ * 128: + the session's salt_dgl (8 B per pipe). 136: + KBD_EXT (6 B) and the
+ * per-pipe mouse buttons (1 B). */
 ZTEST(dongle_hub, test_pipe_struct_is_packed)
 {
-	zassert_true(sizeof(struct remappr_hub_pipe) <= 128U,
+	zassert_true(sizeof(struct remappr_hub_pipe) <= 136U,
 		     "struct remappr_hub_pipe grew to %u B",
 		     (unsigned int)sizeof(struct remappr_hub_pipe));
 }
@@ -2158,5 +2159,55 @@ ZTEST(dongle_hub, test_unbond_neutralises_gamepad)
 	zassert_equal(remappr_hub_tick(&hub, 1200U, &out), 0, "owed once");
 
 	remappr_session_reset(&dev.session);
+	remappr_hub_reset(&hub);
+}
+
+/* Audit 2026-11 #60: two pointers share the host pointer. One releasing must not
+ * drop a button the other holds, and only the pipe holding a media usage may
+ * release it. */
+ZTEST(dongle_hub, test_two_pipes_mouse_and_media_merge)
+{
+	static struct remappr_hub hub;
+	static struct sim_dev a, b;
+	struct remappr_hub_out out;
+	uint8_t mp[REMAPPR_RADIO_MOUSE_PAYLOAD];
+	struct remappr_radio_mouse m = {0};
+
+	hub_init(&hub);
+
+	uint8_t pa = pair_device(&hub, &a, REMAPPR_RADIO_DEV_MOUSE);
+	uint8_t pb = pair_device(&hub, &b, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	resume_session(&hub, &a, pa);
+	resume_session(&hub, &b, pb);
+
+	m.buttons = 0x01U; /* A holds left */
+	zassert_equal(remappr_radio_mouse_encode(&m, mp), REMAPPR_RP_OK);
+	(void)send_input(&hub, &a, pa, REMAPPR_RADIO_REPORT_MOUSE, mp, sizeof(mp), 0U,
+			 1000U, &out);
+	m.buttons = 0x00U; /* B moves with nothing held */
+	m.dx = 3;
+	zassert_equal(remappr_radio_mouse_encode(&m, mp), REMAPPR_RP_OK);
+	zassert_equal(send_input(&hub, &b, pb, REMAPPR_RADIO_REPORT_MOUSE, mp, sizeof(mp),
+				 1U, 2000U, &out),
+		      REMAPPR_HUB_ACT_MOUSE_REPORT);
+	zassert_equal(out.mouse.buttons, 0x01U, "A's held button survives B's report");
+	zassert_equal(out.mouse.dx, 3);
+
+	uint8_t cp[REMAPPR_RADIO_CONSUMER_PAYLOAD] = {0xE9, 0x00};
+
+	(void)send_input(&hub, &a, pa, REMAPPR_RADIO_REPORT_CONSUMER, cp, sizeof(cp), 2U,
+			 3000U, &out);
+	cp[0] = 0x00U;
+	zassert_equal(send_input(&hub, &b, pb, REMAPPR_RADIO_REPORT_CONSUMER, cp,
+				 sizeof(cp), 3U, 4000U, &out),
+		      0, "a release from a pipe not holding the usage is ignored");
+	zassert_equal(send_input(&hub, &a, pa, REMAPPR_RADIO_REPORT_CONSUMER, cp,
+				 sizeof(cp), 4U, 5000U, &out),
+		      REMAPPR_HUB_ACT_CONSUMER);
+	zassert_equal(out.consumer, 0U);
+
+	remappr_session_reset(&a.session);
+	remappr_session_reset(&b.session);
 	remappr_hub_reset(&hub);
 }
