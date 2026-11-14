@@ -99,7 +99,7 @@ compiler kept for the CI golden test; the real one is the package above.
 | [`app/`](app) | One thin image per device type ([table above](#device-types)) |
 | [`include/remappr/`](include/remappr) | Public headers for `lib/` and `subsys/` |
 | [`boards/shields/`](boards/shields) | Shields: the keys, LEDs and other parts of a device, in devicetree, on top of any board |
-| [`snippets/`](snippets) | Build add-ons: radio over SPI, BLE, node-bus roles, failover |
+| [`snippets/`](snippets) | Build add-ons: radio over SPI, BLE, node-bus roles, failover, the release profile |
 | [`drivers/`](drivers), [`dts/`](dts) | Out-of-tree drivers and devicetree bindings (e.g. `remappr,kbd-matrix`) |
 | [`tests/`](tests) | One `native_sim` twister suite per module |
 | [`tools/`](tools) | Host tools: `control_cli` (talk to a device), dev scripts, the legacy compiler |
@@ -126,6 +126,10 @@ west build -p always -b <board> remappr-firmware/app/<image> \
 ```
 
 Each `app/*/README.md` has a concrete example.
+
+For a device you ship, add `-S remappr-release` and your own MCUboot signing
+key. That turns on control auth and the watchdog and turns off the dev
+conveniences. See [docs/dev/release-builds.md](docs/dev/release-builds.md).
 
 Run the unit tests on `native_sim` (about 90 s, about 60 % of the CPU):
 
