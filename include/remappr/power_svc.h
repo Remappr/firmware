@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zephyr/device.h>
 #include <zephyr/sys/iterable_sections.h>
 
 #include <remappr/power.h>
@@ -31,6 +32,18 @@ struct remappr_power_listener {
 /** Register @p _fn as a power-level listener (file scope). */
 #define REMAPPR_POWER_LISTENER_DEFINE(_name, _fn)                                                  \
 	static const STRUCT_SECTION_ITERABLE(remappr_power_listener, _name) = {.changed = (_fn)}
+
+/** An input device that judges its own activity: its ABS events are not
+ *  counted as activity (an analog axis reports ADC noise while untouched), and
+ *  its driver calls remappr_power_svc_activity() when the user really moved
+ *  it. Its key and relative events still count. */
+struct remappr_power_quiet_input {
+	const struct device *dev;
+};
+
+/** Register @p _dev as a quiet input (file scope). */
+#define REMAPPR_POWER_QUIET_INPUT_DEFINE(_name, _dev)                                              \
+	static const STRUCT_SECTION_ITERABLE(remappr_power_quiet_input, _name) = {.dev = (_dev)}
 
 /** Start the clock with the build defaults. Idempotent. */
 int remappr_power_svc_start(void);

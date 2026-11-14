@@ -64,6 +64,18 @@ config REMAPPR_ANALOG_AXIS_ADAPTER
 	  settings). Any personality reads the shaped values through
 	  <remappr/part_axes.h>.
 
+config REMAPPR_ANALOG_AXIS_ACTIVITY_PCT
+	int "Stick movement that counts as activity (% of an input's range)"
+	default 3
+	range 1 50
+	depends on REMAPPR_ANALOG_AXIS_ADAPTER && REMAPPR_POWER
+	help
+	  An untouched stick reports ADC noise, which must not keep a battery
+	  device awake: the power service ignores the axes' own events, and
+	  the adapter reports activity only when an input moves more than
+	  this share of its calibrated range (or its noise filter, if wider)
+	  from where it last did.
+
 config REMAPPR_SLIDER
 	bool "Remappr analog slider (ADC wiper) input driver"
 	default y
