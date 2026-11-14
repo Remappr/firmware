@@ -5,13 +5,14 @@ config REMAPPR_RADIO_LINK_SVC
 	bool
 	default y if REMAPPR_RADIO_LOCAL || REMAPPR_RADIO_SPI
 	select REMAPPR_RADIO_PROTO
+	select REMAPPR_HID_REPORT
 	# LOCAL tier: the link core, §17 crypto and bonds all run on this SoC.
 	select REMAPPR_RADIO_CRYPTO if REMAPPR_RADIO_LOCAL
 	select REMAPPR_RADIO_LINK if REMAPPR_RADIO_LOCAL
 	select SETTINGS if REMAPPR_RADIO_LOCAL
 	select FLASH if REMAPPR_RADIO_LOCAL
 	select FLASH_MAP if REMAPPR_RADIO_LOCAL
-	select NVS if REMAPPR_RADIO_LOCAL
+	# The bonds' backend (NVS or ZMS) is REMAPPR_SETTINGS_BACKEND's choice.
 	# Stable per-node identity in PAIR_REQ (dongle re-pair pipe reuse): the
 	# glue reads hwinfo_get_device_id() on the bond-owning SoC.
 	select HWINFO if REMAPPR_RADIO_LOCAL

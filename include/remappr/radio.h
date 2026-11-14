@@ -128,7 +128,8 @@ int remappr_radio_input_mouse(const struct remappr_radio_mouse *m);
 
 /** Queue a gamepad state: the joystick's 17-byte USB report
  *  (REMAPPR_RADIO_GAMEPAD_PAYLOAD), verbatim (input-layout plan §7). Sent
- *  until the dongle ACKs it, newest first. -ENOTSUP on the SPI tier. */
+ *  until the dongle ACKs it, newest first. -ENOTSUP on the SPI tier and on
+ *  an image that does not pair as a joystick. */
 int remappr_radio_input_gamepad(const uint8_t *report);
 
 /** Queue a consumer-control usage (full-state, 0 = release). */

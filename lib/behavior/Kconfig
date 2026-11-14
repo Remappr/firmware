@@ -4,6 +4,7 @@
 config REMAPPR_BEHAVIOR
 	bool "Remappr behavior engine"
 	depends on REMAPPR
+	select REMAPPR_HID_REPORT
 	help
 	  Pure-C key behavior engine: debounce, combos, tap-hold (all flavors),
 	  sticky/one-shot, layers and keymap lookup, producing HID keyboard
