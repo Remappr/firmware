@@ -30,6 +30,14 @@ LOG_MODULE_REGISTER(remappr_host_link, CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL);
 /* USB + 2.4 GHz + BLE today, with headroom for a future transport. */
 #define HOST_LINK_MAX_SINKS 4
 
+/* One owner at a time. The keyboard report comes from the engine thread, but a
+ * coordinator also forwards followers' media/system usages from the node-bus
+ * thread and key-driven pointer motion from elsewhere; every entry point below
+ * runs under this lock so the active link, the held aux usages, the stall and
+ * replay state and the sinks' own buffers never see two threads. Recursive, so
+ * a sink callback that re-enters is fine. Never taken from an ISR. */
+static K_MUTEX_DEFINE(host_link_lock);
+
 static const struct remappr_hid_sink *sinks[HOST_LINK_MAX_SINKS];
 static uint8_t sink_count;
 
@@ -377,6 +385,57 @@ static void host_link_release_gamepad(const struct remappr_hid_sink *s)
 	(void)s->gamepad(gamepad_released);
 }
 
+/* A media / system-control / pointer RELEASE a ready link failed to take (a
+ * full radio queue, a USB credit timeout). Only the keyboard bitmap is replayed
+ * by state, so without this a lost release left Volume-Up or a mouse button held
+ * on the host until the next press of that kind. Retried on every entry until
+ * the link takes it, the link goes away, or a newer report of that kind
+ * replaces it. */
+static const struct remappr_hid_sink *aux_retry_link;
+static uint8_t aux_retry_kinds;
+
+static void host_link_note_failed_release(const struct remappr_hid_sink *link, uint8_t kind,
+					  int err)
+{
+	/* Owe only what a retry can fix. -ENODEV / -ENOTSUP (no such interface on
+	 * this board) never clear, and owing them would keep the replay due and
+	 * re-send the keyboard report every tick forever. */
+	const bool transient = err == -EAGAIN || err == -EBUSY || err == -ENOMEM;
+
+	if (!transient) {
+		aux_retry_kinds &= (uint8_t)~kind;
+		return;
+	}
+	if (aux_retry_link != link) {
+		aux_retry_kinds = 0U; /* releases owed to a link we left are moot */
+	}
+	aux_retry_link = link;
+	aux_retry_kinds |= kind;
+}
+
+static bool host_link_aux_retry_due(void)
+{
+	return aux_retry_kinds != 0U && aux_retry_link != NULL && aux_retry_link->ready();
+}
+
+static void host_link_retry_aux(void)
+{
+	if (!host_link_aux_retry_due()) {
+		return;
+	}
+	const struct remappr_hid_sink *s = aux_retry_link;
+
+	if ((aux_retry_kinds & HOST_LINK_REL_CONSUMER) != 0U && s->consumer != NULL) {
+		host_link_note_failed_release(s, HOST_LINK_REL_CONSUMER, s->consumer(0));
+	}
+	if ((aux_retry_kinds & HOST_LINK_REL_SYSCTRL) != 0U && s->sysctrl != NULL) {
+		host_link_note_failed_release(s, HOST_LINK_REL_SYSCTRL, s->sysctrl(0));
+	}
+	if ((aux_retry_kinds & HOST_LINK_REL_MOUSE) != 0U && s->mouse != NULL) {
+		host_link_note_failed_release(s, HOST_LINK_REL_MOUSE, s->mouse(&mouse_released));
+	}
+}
+
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 /* Pay the releases each cooled-down, ready sink still owes its host. The
  * keyboard release doubles as the re-probe: a failure re-arms the cooldown and
@@ -464,6 +523,12 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 		host_link_load(link, state);
 		err = link->submit();
 
+		if (host_link_delivery_failed(err) && link->waking != NULL && link->waking()) {
+			/* The host is waking (remote wakeup pending): the replay
+			 * re-drives this state on it once the bus resumes. Neither
+			 * a stall nor a reason to type on a fallback host. */
+			return -EAGAIN;
+		}
 		if (host_link_delivery_failed(err)) {
 			host_link_mark_stalled(link, k_uptime_get_32());
 			LOG_WRN("Host link %s cannot deliver (%d) — falling through",
@@ -506,14 +571,20 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 {
 	int err;
 
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
 	host_link_flush_owed();
+	host_link_retry_aux();
 	err = host_link_drive(state);
 	host_link_track(state, err);
+	(void)k_mutex_unlock(&host_link_lock);
 	return (err == HOST_LINK_DROPPED) ? 0 : err; /* a drop is not an error */
 }
 
 bool remappr_host_link_replay_due(void)
 {
+	if (host_link_aux_retry_due()) {
+		return true; /* the re-submit retries a lost media/pointer release */
+	}
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 	if (host_link_owed_due()) {
 		return true; /* the re-submit pays a cooled link's owed release */
@@ -526,15 +597,42 @@ bool remappr_host_link_replay_due(void)
 #endif
 }
 
-void remappr_host_link_consumer(uint16_t usage)
+static void host_link_consumer_locked(uint16_t usage)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
 	if (link == NULL || link->consumer == NULL) {
 		return;
 	}
-	(void)link->consumer(usage);
+	int err = link->consumer(usage);
+
+	/* A newer press replaces any owed release; a failed release is owed. */
+	host_link_note_failed_release(link, HOST_LINK_REL_CONSUMER, usage == 0U ? err : 0);
 	held_consumer = usage; /* 0 clears the held state on a release edge */
+	if (usage != 0U) {
+		aux_link = link;
+	}
+}
+
+void remappr_host_link_consumer(uint16_t usage)
+{
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
+	host_link_retry_aux();
+	host_link_consumer_locked(usage);
+	(void)k_mutex_unlock(&host_link_lock);
+}
+
+static void host_link_sysctrl_locked(uint16_t usage)
+{
+	const struct remappr_hid_sink *link = host_link_pick();
+
+	if (link == NULL || link->sysctrl == NULL) {
+		return;
+	}
+	int err = link->sysctrl(usage);
+
+	host_link_note_failed_release(link, HOST_LINK_REL_SYSCTRL, usage == 0U ? err : 0);
+	held_sysctrl = usage;
 	if (usage != 0U) {
 		aux_link = link;
 	}
@@ -542,19 +640,13 @@ void remappr_host_link_consumer(uint16_t usage)
 
 void remappr_host_link_sysctrl(uint16_t usage)
 {
-	const struct remappr_hid_sink *link = host_link_pick();
-
-	if (link == NULL || link->sysctrl == NULL) {
-		return;
-	}
-	(void)link->sysctrl(usage);
-	held_sysctrl = usage;
-	if (usage != 0U) {
-		aux_link = link;
-	}
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
+	host_link_retry_aux();
+	host_link_sysctrl_locked(usage);
+	(void)k_mutex_unlock(&host_link_lock);
 }
 
-void remappr_host_link_mouse(const struct remappr_radio_mouse *report)
+static void host_link_mouse_locked(const struct remappr_radio_mouse *report)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
@@ -567,15 +659,24 @@ void remappr_host_link_mouse(const struct remappr_radio_mouse *report)
 	if (link == NULL || link->mouse == NULL) {
 		return; /* no ready link, or the active link has no pointer transport */
 	}
-	(void)link->mouse(report);
+	int err = link->mouse(report);
+
+	/* A report with buttons held supersedes an owed release (the host gets
+	 * the current state); a failed all-released report is owed. */
+	host_link_note_failed_release(link, HOST_LINK_REL_MOUSE,
+				      report->buttons == 0U ? err : 0);
 }
 
-int remappr_host_link_gamepad(const uint8_t *report)
+void remappr_host_link_mouse(const struct remappr_radio_mouse *report)
 {
-	if (report == NULL) {
-		return -EINVAL;
-	}
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
+	host_link_retry_aux();
+	host_link_mouse_locked(report);
+	(void)k_mutex_unlock(&host_link_lock);
+}
 
+static int host_link_gamepad_locked(const uint8_t *report)
+{
 	const struct remappr_hid_sink *link = host_link_pick();
 
 	/* A joystick node runs no keyboard submit either, so like the pointer
@@ -587,6 +688,19 @@ int remappr_host_link_gamepad(const uint8_t *report)
 		return -EAGAIN; /* no ready link with a gamepad transport, yet */
 	}
 	return link->gamepad(report);
+}
+
+int remappr_host_link_gamepad(const uint8_t *report)
+{
+	if (report == NULL) {
+		return -EINVAL;
+	}
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
+
+	int err = host_link_gamepad_locked(report);
+
+	(void)k_mutex_unlock(&host_link_lock);
+	return err;
 }
 
 const struct remappr_hid_sink *remappr_host_link_active(void)
@@ -615,6 +729,8 @@ void remappr_host_link_reset_for_test(void)
 	aux_link = NULL;
 	held_consumer = 0U;
 	held_sysctrl = 0U;
+	aux_retry_link = NULL;
+	aux_retry_kinds = 0U;
 	link_observer = NULL;
 #if CONFIG_REMAPPR_HOST_LINK_REPLAY_MS > 0
 	replay_host = (struct remappr_kbd_state){0};

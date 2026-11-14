@@ -34,6 +34,9 @@ static struct remappr_power_timeouts timeouts = build_defaults;
 static struct k_spinlock lock;
 static atomic_t last_activity_ms;
 static atomic_t applied = REMAPPR_POWER_ACTIVE;
+/* An off request from another thread (the control verb). apply() runs only on
+ * tick_work, so two threads never run the level change side effects at once. */
+static atomic_t off_requested;
 static struct k_work_delayable tick_work;
 #if defined(CONFIG_REMAPPR_POWER_OFF)
 static struct k_work_delayable off_work;
@@ -94,6 +97,11 @@ static void apply(enum remappr_power_level level)
 static void tick_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
+
+	if (atomic_cas(&off_requested, 1, 0)) {
+		apply(REMAPPR_POWER_OFF);
+		return;
+	}
 
 	const uint32_t now = now_ms();
 	const uint32_t last = (uint32_t)atomic_get(&last_activity_ms);
@@ -190,7 +198,8 @@ int remappr_power_svc_off_now(void)
 	if (!remappr_power_off_capable() || !started) {
 		return -ENOTSUP;
 	}
-	apply(REMAPPR_POWER_OFF);
+	atomic_set(&off_requested, 1);
+	(void)k_work_reschedule(&tick_work, K_NO_WAIT);
 	return 0;
 }
 

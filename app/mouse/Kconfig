@@ -27,6 +27,25 @@ config REMAPPR_MOUSE_CONTROL_POLL_MS
 	  interface, dongle relay) between input events. Input itself is never
 	  delayed by it.
 
+config REMAPPR_MOUSE_EVENT_QUEUE_DEPTH
+	int "Input events queued for the report loop"
+	default 16
+	range 4 256
+	help
+	  Pointer events (motion, buttons) waiting for the report loop. The
+	  PAW3395 reports up to two events per millisecond, so this covers a
+	  stall of about depth/2 ms before motion is dropped.
+
+config REMAPPR_MOUSE_LIVE_SAVE_DELAY_MS
+	int "Delay before saving the app's live DPI/accel/scroll (ms)"
+	default 1000
+	range 0 10000
+	help
+	  The app's live overrides (SET_DPI, accel profile, scroll mode) apply at
+	  once, but are written to flash only after they stop changing for this
+	  long, and only when they differ from what is stored. A DPI slider would
+	  otherwise write flash on every step.
+
 config REMAPPR_MOUSE_RADIO_RATE_CAP_HZ
 	int "Highest report rate over the dongle (Hz)"
 	default 1000

@@ -23,6 +23,7 @@
 #include "bonds.h"
 #include "usb.h"
 
+#include <remappr/watchdog.h>
 #include <remappr/radio_phy.h>
 
 #include <string.h>
@@ -643,7 +644,10 @@ int remappr_dongle_run(void)
 
 	uint64_t next_beacon = now_us64();
 
+	const int wdt = remappr_watchdog_add("dongle loop");
+
 	while (true) {
+		remappr_watchdog_feed(wdt);
 		uint64_t now = now_us64();
 
 		if (now >= next_beacon) {

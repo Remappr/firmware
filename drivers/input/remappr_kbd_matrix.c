@@ -32,6 +32,31 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_kbd_matrix, CONFIG_INPUT_LOG_LEVEL);
 
+/* The scan runs on its own work queue: on the system workqueue it busy-waited
+ * the settle time per strobe in front of everything else there, and queued
+ * behind BLE work (bond erases), the LED publish and the power tick, which
+ * delayed and jittered every key. */
+K_THREAD_STACK_DEFINE(rkm_wq_stack, CONFIG_REMAPPR_KBD_MATRIX_WORKQ_STACK_SIZE);
+static struct k_work_q rkm_wq;
+static atomic_t rkm_wq_started;
+
+static void rkm_wq_start(void)
+{
+	if (!atomic_cas(&rkm_wq_started, 0, 1)) {
+		return;
+	}
+
+	const struct k_work_queue_config cfg = {.name = "kbd_matrix"};
+
+	k_work_queue_start(&rkm_wq, rkm_wq_stack, K_THREAD_STACK_SIZEOF(rkm_wq_stack),
+			   CONFIG_REMAPPR_KBD_MATRIX_WORKQ_PRIORITY, &cfg);
+}
+
+static int rkm_reschedule(struct k_work_delayable *dwork, k_timeout_t delay)
+{
+	return k_work_reschedule_for_queue(&rkm_wq, dwork, delay);
+}
+
 struct rkm_config {
 	const struct gpio_dt_spec *rows; /* logical row gpios */
 	const struct gpio_dt_spec *cols; /* logical col gpios */
@@ -44,6 +69,7 @@ struct rkm_config {
 	uint16_t debounce_release_ms;
 	uint16_t poll_period_ms;
 	uint16_t sleep_poll_ms;
+	bool eager_press; /* debounce-press-mode = "eager" */
 };
 
 /* Per-slot scan state, one byte: the settled pressed state in the top bit and
@@ -64,6 +90,12 @@ struct rkm_data {
 	bool asleep;            /* power SLEEP: scan at sleep_poll_ms          */
 	uint8_t press_ticks;
 	uint8_t release_ticks;
+	/* Eager press: a press is reported on the first active read, and only a
+	 * release is debounced (a bounce right after the press is a run of short
+	 * inactive reads, which the release window already ignores). Deferred:
+	 * a press waits press_ms of active reads, filtering a noise spike at the
+	 * cost of that much latency on every key. */
+	bool eager_press;
 };
 
 /* Drive group = the strobed outputs; sense group = the read inputs. */
@@ -161,7 +193,9 @@ static uint8_t rkm_debounce_ticks(uint16_t poll_period_ms, uint32_t ms)
 
 static void rkm_requantize(struct rkm_data *data)
 {
-	data->press_ticks = rkm_debounce_ticks(data->poll_period_ms, data->press_ms);
+	data->press_ticks = data->eager_press
+				    ? 1U
+				    : rkm_debounce_ticks(data->poll_period_ms, data->press_ms);
 	data->release_ticks = rkm_debounce_ticks(data->poll_period_ms, data->release_ms);
 }
 
@@ -214,9 +248,34 @@ int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 	data->poll_period_ms = period_ms;
 	rkm_requantize(data);
 
-	k_work_reschedule(&data->work, K_MSEC(period_ms));
+	rkm_reschedule(&data->work, K_MSEC(period_ms));
 	LOG_INF("poll period retuned: %u ms (press %u, release %u ticks)",
 		period_ms, data->press_ticks, data->release_ticks);
+	return 0;
+}
+
+int remappr_kbd_matrix_set_press_mode(const struct device *dev,
+				      enum remappr_kbd_press_mode mode)
+{
+	const struct rkm_config *cfg = dev->config;
+	struct rkm_data *data = dev->data;
+
+	if (!device_is_ready(dev)) {
+		return -ENODEV;
+	}
+	if (mode > REMAPPR_KBD_PRESS_DEFER) {
+		return -EINVAL;
+	}
+
+	const bool eager = (mode == REMAPPR_KBD_PRESS_DEFAULT) ? cfg->eager_press
+							       : (mode == REMAPPR_KBD_PRESS_EAGER);
+
+	if (eager == data->eager_press) {
+		return 0;
+	}
+	data->eager_press = eager;
+	rkm_requantize(data);
+	LOG_INF("press debounce: %s", eager ? "eager" : "deferred");
 	return 0;
 }
 
@@ -233,6 +292,7 @@ int remappr_kbd_matrix_get_timing(const struct device *dev,
 		.press_ms = data->press_ms,
 		.release_ms = data->release_ms,
 		.sleep_poll_ms = data->sleep_poll_ms,
+		.eager_press = data->eager_press,
 	};
 	return 0;
 }
@@ -260,7 +320,7 @@ static void rkm_work_handler(struct k_work *work)
 	if (data->asleep && rkm_busy(data->dev)) {
 		data->asleep = false; /* a key woke us: debounce it at full speed */
 	}
-	k_work_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
+	rkm_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
 							   : data->poll_period_ms));
 }
 
@@ -285,7 +345,7 @@ int remappr_kbd_matrix_set_sleep(const struct device *dev, bool sleep)
 	}
 	data->asleep = sleep;
 	if (!sleep) {
-		k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms));
+		rkm_reschedule(&data->work, K_MSEC(data->poll_period_ms));
 	}
 	return 0;
 }
@@ -312,7 +372,7 @@ int remappr_kbd_matrix_prepare_off(const struct device *dev)
 	}
 	(void)k_work_cancel_delayable(&data->work);
 	if (rkm_busy(dev)) {
-		k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms));
+		rkm_reschedule(&data->work, K_MSEC(data->poll_period_ms));
 		return -EBUSY;
 	}
 	return 0;
@@ -322,7 +382,7 @@ void remappr_kbd_matrix_cancel_off(const struct device *dev)
 {
 	struct rkm_data *data = dev->data;
 
-	k_work_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
+	rkm_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
 							   : data->poll_period_ms));
 }
 
@@ -339,6 +399,7 @@ static int rkm_init(const struct device *dev)
 	data->sleep_poll_ms = cfg->sleep_poll_ms;
 	data->press_ms = cfg->debounce_press_ms;
 	data->release_ms = cfg->debounce_release_ms;
+	data->eager_press = cfg->eager_press;
 	rkm_requantize(data);
 
 	for (uint8_t i = 0; i < rkm_num_drive(cfg); i++) {
@@ -364,8 +425,9 @@ static int rkm_init(const struct device *dev)
 		}
 	}
 
+	rkm_wq_start();
 	k_work_init_delayable(&data->work, rkm_work_handler);
-	return k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms)) < 0
+	return rkm_reschedule(&data->work, K_MSEC(data->poll_period_ms)) < 0
 		       ? -EIO
 		       : 0;
 }
@@ -393,6 +455,7 @@ static int rkm_init(const struct device *dev)
 		.debounce_release_ms = DT_INST_PROP(n, debounce_release_ms),  \
 		.poll_period_ms = DT_INST_PROP(n, poll_period_ms),            \
 		.sleep_poll_ms = DT_INST_PROP(n, sleep_poll_period_ms),        \
+		.eager_press = DT_INST_ENUM_IDX(n, debounce_press_mode) == 0, \
 	};                                                                    \
 	DEVICE_DT_INST_DEFINE(n, rkm_init, NULL, &rkm_data_##n,               \
 			      &rkm_config_##n, POST_KERNEL,                   \

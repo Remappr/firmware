@@ -73,6 +73,11 @@ int remappr_radio_beacon_decode(const uint8_t *in, size_t len,
 	b->epoch_us = (uint32_t)in[2] | ((uint32_t)in[3] << 8) |
 		      ((uint32_t)in[4] << 16) | ((uint32_t)in[5] << 24);
 	b->map_gen = in[6];
+	for (uint8_t i = 0; i < ch_count; i++) {
+		if (in[8 + i] > REMAPPR_RADIO_CHANNEL_MAX) {
+			return REMAPPR_RP_EINVAL; /* never adopt, hop to or store it */
+		}
+	}
 	b->ch_count = ch_count;
 	memset(b->channels, 0, sizeof(b->channels));
 	memcpy(b->channels, &in[8], ch_count);
