@@ -149,3 +149,32 @@ tests:
     platform_allow: nucleo_u575zi_q
     integration_platforms: [nucleo_u575zi_q]
     required_snippets: [remappr-failover-degrade]
+  # ---- release profile (snippet remappr-release, docs/dev/release-builds.md) --
+  # nRF52840 DK: no MCUboot on this board, so nothing to sign (the build warns).
+  app.keyboard_node.nrf52840dk.release:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]
+    extra_args: keyboard_node_SHIELD=remappr_proto_matrix
+  # STM32U5A5 + MCUboot: control auth on, IWDG on. No real signing key exists
+  # in CI, so this compile check alone allows MCUboot's development key
+  # (REMAPPR_RELEASE_ALLOW_DEV_KEY, a loud warning). Never ship its output.
+  app.keyboard_node.nucleo_u5a5.release:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-release]
+    extra_args:
+      - keyboard_node_SHIELD=remappr_proto_matrix
+      - keyboard_node_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+  # nRF54LM20 + BLE HOGP + MCUboot: Secure Connections pairing, auth over BLE.
+  app.keyboard_node.nrf54lm20dk.ble.release:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+    required_snippets: [remappr-ble, remappr-release]
+    extra_args: keyboard_node_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y

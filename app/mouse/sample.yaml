@@ -28,3 +28,12 @@ tests:
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     extra_args: mouse_EXTRA_CONF_FILE=radio_local.conf
+  # ---- release profile (snippet remappr-release, docs/dev/release-builds.md) --
+  # No MCUboot on the DK (unsigned, the build warns) and no control auth in the
+  # mouse yet (the build warns about that too).
+  app.mouse.nrf52840dk.release:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]
