@@ -541,3 +541,117 @@ def decode_input_event(rec: bytes) -> dict:
         "input_id": rec[2] | (rec[3] << 8),
         "timestamp": rec[4] | (rec[5] << 8),
     }
+
+
+# ---- verbs the CLI covers since the 2026-11 later audit (L2.5) ----------------
+# include/remappr/control.h; COMMON unless noted.
+CMD_GET_CAPABILITIES = 0x03     # data: u32 enum remappr_control_cap bitmask
+CMD_GET_MANIFEST = 0x05         # data: TLVs (NS_DESC per namespace, LIMITS)
+CMD_QUERY_STAGE_OFFSET = 0x16   # data: u32 bytes staged so far (resume)
+CMD_GET_CONFIG_METADATA = 0x17  # arg: u8 0 active / 1 staged -> 20-B RMBC header
+KBD_SET_BASE_LAYER = 0x40       # KEYBOARD, arg: u8 layer (sealed, mutating)
+KBD_GET_LAYER_STATE = 0x41      # KEYBOARD, data: u8 base | u8 active | u8 count
+LIGHT_SET_RGB = 0x30            # LIGHTING, arg: effect, hue, sat, val, speed
+NS_PROFILES = 0x06
+PROFILE_GET_STATUS = 0x20       # PROFILES, data: u8 count | u8 active | count x flags
+PROFILE_SELECT = 0x21           # PROFILES, arg: u8 slot (sealed, mutating)
+PROFILE_CLEAR = 0x22            # PROFILES, arg: u8 slot (sealed, mutating)
+
+# enum remappr_control_cap (GET_CAPABILITIES), append-only.
+CAPABILITY_NAMES = {
+    0: "config", 1: "profiles", 2: "rgb", 3: "layers", 4: "diagnostics", 5: "auth",
+    6: "keymap", 7: "pairing", 8: "haptic", 9: "display", 10: "err-counters",
+    11: "mouse", 12: "cluster-diag", 14: "unicode", 15: "joystick", 16: "part",
+}
+
+# enum remappr_control_namespace (§5.1).
+NS_NAMES = {0x00: "common", 0x01: "keyboard", 0x02: "mouse", 0x03: "joystick",
+            0x04: "audio", 0x05: "lighting", 0x06: "profiles", 0x07: "dongle",
+            0x08: "radio", 0x09: "input", 0x0A: "part", 0x0B: "host"}
+
+# GET_MANIFEST (§7.3): TLV {u16 type, u16 len, value}.
+TLV_NS_DESC = 1   # u8 ns | u8 ns_version | u16 verb_count | verbs x {u8 verb, u8 flags, u16 min_arg}
+TLV_LIMITS = 2    # the 16-byte GET_LIMITS payload
+VFLAG_SEAL = 0x01
+VFLAG_MUT = 0x02
+
+RMBC_MAGIC = 0x43424D52  # "RMBC"
+RMBC_HEADER_LEN = 20
+
+# PART GET_IO (docs/part-wire-v1.md): u8 ver | u8 total | u8 n | n x 8-B entry.
+PART_IO_HDR_LEN = 3
+PART_IO_ENTRY_LEN = 8
+PART_IO_OUTPUT = 0x80
+PART_IO_F_WAKE = 0x80
+PART_IO_KIND_NAMES = {0x01: "key", 0x02: "abs", 0x03: "rel", 0x04: "switch",
+                      0x81: "pixels", 0x82: "level", 0x83: "pulse", 0x84: "display"}
+
+
+def bit_names(bits: int, names: dict) -> str:
+    return ", ".join(names.get(i, f"bit{i}") for i in range(32) if bits >> i & 1) or "none"
+
+
+def parse_manifest(data: bytes) -> dict:
+    """GET_MANIFEST -> {"namespaces": [{ns, version, verbs: [(verb, flags,
+    min_arg)]}], "limits": dict | None}. Unknown TLV types are skipped."""
+    out = {"namespaces": [], "limits": None}
+    off = 0
+    while off + 4 <= len(data):
+        typ, ln = struct.unpack_from("<HH", data, off)
+        val = data[off + 4:off + 4 + ln]
+        off += 4 + ln
+        if len(val) < ln:
+            raise ControlError(f"manifest TLV {typ} truncated ({len(val)} of {ln} B)")
+        if typ == TLV_LIMITS:
+            out["limits"] = parse_limits(val)
+        elif typ == TLV_NS_DESC:
+            out["namespaces"].append(_parse_ns_desc(val))
+    return out
+
+
+def _parse_ns_desc(val: bytes) -> dict:
+    if len(val) < 4:
+        raise ControlError(f"manifest NS_DESC too short ({len(val)} B)")
+    ns, version, count = struct.unpack_from("<BBH", val)
+    if len(val) < 4 + 4 * count:
+        raise ControlError(f"manifest NS_DESC for ns 0x{ns:02x}: {count} verbs, "
+                           f"{len(val)} B")
+    verbs = [struct.unpack_from("<BBH", val, 4 + 4 * i) for i in range(count)]
+    return {"ns": ns, "version": version, "verbs": verbs}
+
+
+def parse_rmbc_header(data: bytes) -> dict:
+    """The 20-byte RMBC header: magic, schema, min_reader, config_version,
+    body_len, crc32 (include/remappr/config_blob.h)."""
+    if len(data) < RMBC_HEADER_LEN:
+        raise ControlError(f"config header too short ({len(data)} B)")
+    magic, schema, min_reader, cfg, body_len, crc = struct.unpack_from("<IHHIII", data)
+    return {"magic_ok": magic == RMBC_MAGIC, "schema": schema, "min_reader": min_reader,
+            "config_version": cfg, "body_len": body_len, "crc32": crc}
+
+
+def parse_layer_state(data: bytes) -> dict:
+    if len(data) < 3:
+        raise ControlError(f"layer-state payload too short ({len(data)} B)")
+    return {"base": data[0], "active": data[1], "count": data[2]}
+
+
+def parse_profile_status(data: bytes) -> dict:
+    """GET_PROFILE_STATUS: slots with bit0 bonded, bit1 connected."""
+    if len(data) < 2 or len(data) < 2 + data[0]:
+        raise ControlError(f"profile-status payload too short ({len(data)} B)")
+    return {"active": data[1],
+            "slots": [{"bonded": bool(f & 1), "connected": bool(f & 2)}
+                      for f in data[2:2 + data[0]]]}
+
+
+def parse_part_io_page(data: bytes) -> tuple[int, list[dict]]:
+    """GET_IO -> (total, this page's entries {kind, first_ch, count, flags, a, b})."""
+    if len(data) < PART_IO_HDR_LEN or data[0] != 1:
+        raise ControlError(f"bad GET_IO reply ({data.hex()})")
+    total, n = data[1], data[2]
+    if len(data) < PART_IO_HDR_LEN + n * PART_IO_ENTRY_LEN:
+        raise ControlError(f"GET_IO page truncated: {len(data)} B for {n} entries")
+    keys = ("kind", "first_ch", "count", "flags", "a", "b")
+    return total, [dict(zip(keys, struct.unpack_from(
+        "<BBBBHH", data, PART_IO_HDR_LEN + i * PART_IO_ENTRY_LEN))) for i in range(n)]
