@@ -3,8 +3,9 @@
  * Remappr analog slider — input driver (<remappr/slider_input.h>).
  *
  * Each `remappr,slider` node is one input device. A delayable work item reads
- * the wiper every read period (16x hardware oversampling and per-read
- * calibration smooth what a breadboarded wiper picks up), maps the raw count
+ * the wiper every read period (16x hardware oversampling smooths what a
+ * breadboarded wiper picks up; the ADC calibrates on the first read and after
+ * each resume, not on every sample), maps the raw count
  * over the travel with remappr_ui_slider_scale() and reports a change past the
  * deadband (remappr_ui_slider_gate) as REMAPPR_SLIDER_ABS_CODE. A calibration
  * sweep, while it runs, records the ends the wiper reaches; a rest capture
@@ -54,19 +55,43 @@ struct slider_data {
 	uint8_t deadband;
 	uint8_t floor; /* the calibration's noise floor: the deadband is never below it */
 	bool paused;
+	bool calibrate; /* the next ADC read calibrates (after init and each resume) */
 };
 
-static int slider_read(const struct slider_config *cfg, uint16_t *raw)
+static int slider_read(const struct slider_config *cfg, uint16_t *raw, bool calibrate)
 {
 	struct adc_sequence seq = {
 		.buffer = raw,
 		.buffer_size = sizeof(*raw),
 		.oversampling = 4U,
-		.calibrate = true,
+		.calibrate = calibrate,
 	};
 	const int err = adc_sequence_init_dt(&cfg->adc, &seq);
 
 	return (err != 0) ? err : adc_read_dt(&cfg->adc, &seq);
+}
+
+/* One read, calibrating the ADC only when it is due (the first read after init
+ * or after a resume from sleep): its offset does not move from one sample to
+ * the next, and a calibration costs a conversion's time and power on every
+ * read. A failed read leaves the calibration due. */
+static int slider_sample(struct slider_data *data, uint16_t *raw)
+{
+	bool calibrate = false;
+
+	K_SPINLOCK(&data->lock) {
+		calibrate = data->calibrate;
+		data->calibrate = false;
+	}
+
+	const int err = slider_read(data->dev->config, raw, calibrate);
+
+	if (err != 0 && calibrate) {
+		K_SPINLOCK(&data->lock) {
+			data->calibrate = true;
+		}
+	}
+	return err;
 }
 
 /* Take one sample: @return true and *@p val when it is to be reported. */
@@ -89,13 +114,12 @@ static void slider_work(struct k_work *work)
 {
 	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
 	struct slider_data *data = CONTAINER_OF(dwork, struct slider_data, work);
-	const struct slider_config *cfg = data->dev->config;
 	uint16_t raw = 0U;
 	uint8_t val = 0U;
 	bool paused = false;
 	uint16_t period = 0U;
 
-	if (slider_read(cfg, &raw) == 0 && slider_take(data, raw, &val)) {
+	if (slider_sample(data, &raw) == 0 && slider_take(data, raw, &val)) {
 		(void)input_report_abs(data->dev, REMAPPR_SLIDER_ABS_CODE, val, true, K_NO_WAIT);
 	}
 	K_SPINLOCK(&data->lock) {
@@ -314,6 +338,8 @@ void remappr_slider_resume(const struct device *dev)
 	K_SPINLOCK(&data->lock) {
 		was = data->paused;
 		data->paused = false;
+		/* The ADC may have been powered down while asleep. */
+		data->calibrate = data->calibrate || was;
 		republish(data);
 	}
 	if (was) {
@@ -332,6 +358,7 @@ static int slider_init(const struct device *dev)
 	data->map = (struct remappr_ui_slider_map){.lo = 0U, .hi = data->full};
 	data->period_ms = cfg->period_ms;
 	data->deadband = cfg->deadband;
+	data->calibrate = true;
 	remappr_ui_slider_reset(&data->gate);
 	k_work_init_delayable(&data->work, slider_work);
 

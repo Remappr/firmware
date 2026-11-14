@@ -15,6 +15,7 @@ target_sources(app PRIVATE
 	src/test_decode.c
 	src/test_e2e.c
 	src/test_fuzz.c
+	src/test_fuzz_wire.c
 	src/test_golden.c
 	src/test_golden_canonical.c
 	src/test_golden_encode.c
@@ -32,6 +33,7 @@ target_sources(app PRIVATE
 	src/test_display_decode.c
 	src/test_joystick_decode.c
 	src/test_sensor_decode.c
+	src/test_config_check.c
 )
 
 # Firmware-produced golden blobs (test_golden_encode.c), embedded as byte

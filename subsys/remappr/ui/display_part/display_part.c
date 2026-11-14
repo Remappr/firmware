@@ -357,6 +357,7 @@ static const struct remappr_part_setting disp_settings[] = {
 	REMAPPR_PART_SETTINGS_SLEEP_DIM(0U),
 #endif
 };
+REMAPPR_PART_SETTINGS_FIT(disp_settings);
 
 /* What a change of each own setting does (disp_lock held); true = the
  * canvas was reset and the consumer must draw again. */

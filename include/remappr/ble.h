@@ -43,7 +43,9 @@ struct remappr_profile_mgr;
 int remappr_ble_init(void);
 
 /** @return true once a peer is connected on the active slot and has enabled
- *  notifications on the keyboard input report (reports will be delivered). */
+ *  notifications on at least one input report. Each report is then sent only
+ *  if the peer enabled that one: a send on a report it did not subscribe to
+ *  returns -EAGAIN. */
 bool remappr_ble_ready(void);
 
 /**
