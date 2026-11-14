@@ -5,3 +5,13 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr part settings
+    extra_configs:
+      - CONFIG_REMAPPR_PART_RESULTS=y
+  # An image whose parts have no result (a keyboard): nothing selects the
+  # store, so it is not linked and start scans and writes nothing.
+  remappr.part_store.no_results:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr part settings

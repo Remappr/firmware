@@ -3,8 +3,9 @@
  * Remappr part subsystem — procedure results kept per unit (sensor-settings
  * plan §2): a finished lift calibration belongs to this sensor on this
  * surface, never to a config, so it lives in the settings store as the
- * adapter exported it and goes back to the adapter at start. Without
- * CONFIG_SETTINGS a result lasts until the unit restarts.
+ * adapter exported it and goes back to the adapter at start. Built only with
+ * CONFIG_REMAPPR_PART_RESULTS and CONFIG_SETTINGS; otherwise a result lasts
+ * until the unit restarts (part_internal.h's stubs).
  *
  * Key: remappr/part/<part id>/<channel>/<procedure id>. The part id is the
  * part's class, model and how many earlier parts share both ("1-3395-0"), not
@@ -42,7 +43,6 @@
 
 LOG_MODULE_DECLARE(remappr_part);
 
-#if defined(CONFIG_SETTINGS)
 #include <zephyr/settings/settings.h>
 
 #define SUBTREE     "remappr/part"
@@ -375,25 +375,3 @@ void part_store_forget(uint8_t i, uint8_t ch, uint8_t proc)
 			remappr_part_at(i)->desc->name, proc, err);
 	}
 }
-
-#else /* !CONFIG_SETTINGS */
-
-void part_store_load(void)
-{
-}
-
-void part_store_save(uint8_t i, uint8_t ch, uint8_t proc)
-{
-	ARG_UNUSED(i);
-	ARG_UNUSED(ch);
-	ARG_UNUSED(proc);
-}
-
-void part_store_forget(uint8_t i, uint8_t ch, uint8_t proc)
-{
-	ARG_UNUSED(i);
-	ARG_UNUSED(ch);
-	ARG_UNUSED(proc);
-}
-
-#endif /* CONFIG_SETTINGS */

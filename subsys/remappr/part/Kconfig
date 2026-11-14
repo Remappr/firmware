@@ -27,11 +27,6 @@ config REMAPPR_PART
 
 if REMAPPR_PART
 
-config REMAPPR_PART_MAX
-	int "Most parts a device has"
-	default 8
-	range 1 16
-
 config REMAPPR_PART_CHANNELS_MAX
 	int "Most channels one part carries"
 	default 6 if REMAPPR_ANALOG_AXIS_ADAPTER
@@ -50,8 +45,8 @@ config REMAPPR_PART_SETTINGS_MAX
 	range 1 32
 	help
 	  Every part's state keeps a default per setting and channel, so this
-	  times CONFIG_REMAPPR_PART_CHANNELS_MAX times CONFIG_REMAPPR_PART_MAX
-	  words are reserved. Sized by the adapters an image has: the PAW3395
+	  times CONFIG_REMAPPR_PART_CHANNELS_MAX words are reserved per part
+	  (each REMAPPR_PART_DEFINE allocates its own state). Sized by the adapters an image has: the PAW3395
 	  lists 13, every other adapter 5 or fewer. Each adapter checks its
 	  table against this at build time (REMAPPR_PART_SETTINGS_FIT), so one
 	  that grows past it fails to build instead of losing settings.
@@ -61,10 +56,20 @@ config REMAPPR_PART_ENTRIES_MAX
 	default 48
 	range 1 255
 
+config REMAPPR_PART_RESULTS
+	bool "Store procedure results per unit"
+	help
+	  Keep what a part's procedures found (a lift or axis calibration) in
+	  the settings store, restored at start (part_store.c). Selected by
+	  every adapter whose parts have a procedure with a result, so an image
+	  with none has no store, no settings scans at start and no result
+	  keys; tests with fake parts turn it on directly.
+
 config REMAPPR_PART_RESULT_MAX
 	int "Largest stored procedure result (bytes)"
 	default 16
 	range 1 64
+	depends on REMAPPR_PART_RESULTS
 
 config REMAPPR_PART_SETTLE_FAST_MS
 	int "Settle retry period while parts power up (ms)"

@@ -264,6 +264,16 @@ int remappr_part_entries_check(const struct remappr_part_entry *entries,
 				 const struct remappr_part_desc *const *sensors,
 				 uint8_t sensor_count);
 
+/** The descriptor of part @p index (< the sensor count given with it). */
+typedef const struct remappr_part_desc *(*remappr_part_desc_at_fn)(const void *ctx,
+								    uint8_t index);
+
+/** remappr_part_entries_check with the parts read through @p desc_at (given
+ *  @p ctx) instead of an array, for a caller that holds no such array. */
+int remappr_part_entries_check_at(const struct remappr_part_entry *entries, uint16_t count,
+				  remappr_part_desc_at_fn desc_at, const void *ctx,
+				  uint8_t sensor_count);
+
 /* ---- PART-namespace replies (ns_version 1; little-endian) ---------------------------
  * Each writes one reply body into @p buf and its length into *@p len.
  * @return 0, or -ENOSPC when @p cap cannot hold it.
