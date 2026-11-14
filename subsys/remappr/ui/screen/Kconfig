@@ -19,12 +19,15 @@ config REMAPPR_SCREEN_DISPLAYS_MAX
 	range 1 8
 
 config REMAPPR_SCREEN_TICK_MS
-	int "Redraw period while a shown page has a value on it (ms)"
-	default 250
+	int "Redraw period while a shown page has a clock or a host value (ms)"
+	default 1000
 	range 50 5000
 	help
-	  The panel is only written when the frame differs, so a short period
-	  costs drawing time, not bus traffic.
+	  Only what changes with no notice is redrawn on this period: a clock,
+	  and a host value that expires when the host stops pushing it. Every
+	  other value redraws when its source says it changed. 1000 keeps a
+	  seconds clock exact. There is no periodic redraw from SLEEP on. The
+	  panel is only written when the frame differs.
 
 config REMAPPR_SCREEN_INIT_PRIORITY
 	int "Init priority (APPLICATION level, after the display parts)"
