@@ -21,6 +21,7 @@
 		row-gpios = <&gpio0 4 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 		col-gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
 		poll-period-ms = <5>;
+		debounce-press-mode = "defer";
 		debounce-press-ms = <10>;
 		debounce-release-ms = <20>;
 	};

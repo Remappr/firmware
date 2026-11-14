@@ -87,13 +87,27 @@ properties:
       and diode. Too short reads stale levels from the previous strobe (phantom
       cross-row keys); raise it if presses bleed onto neighbouring rows.
 
+  debounce-press-mode:
+    type: string
+    default: "eager"
+    enum:
+      - "eager"
+      - "defer"
+    description: |
+      eager: a press is reported on the first scan that reads the switch
+      active (lowest latency); bounces right after it are filtered by the
+      release debounce. defer: a press waits debounce-press-ms of active
+      reads, which also filters a noise spike on an unshielded or long-wired
+      matrix, at that much latency per key. The app can switch it at runtime.
+
   debounce-press-ms:
     type: int
     default: 8
     description: |
-      A switch must read active for this long (rounded up to whole poll periods,
-      so >= a few scans) before a press is reported. Filters contact bounce and
-      transient cross-talk; with the default 2 ms period this is 4 scans.
+      With debounce-press-mode = "defer": a switch must read active for this
+      long (rounded up to whole poll periods, so >= a few scans) before a press
+      is reported. Filters contact bounce and transient cross-talk; with the
+      default 2 ms period this is 4 scans. Not used in eager mode.
 
   debounce-release-ms:
     type: int
