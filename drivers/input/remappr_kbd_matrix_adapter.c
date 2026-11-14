@@ -26,6 +26,7 @@
 #include <zephyr/sys/util.h>
 
 #include <remappr/kbd_matrix.h>
+#include <remappr/off_wake_room.h>
 #include <remappr/part_registry.h>
 
 /* ---- what the matrix can do --------------------------------------------------------- */
@@ -197,8 +198,15 @@ static const struct remappr_part_api rkm_api = {
 
 /* ---- one registry entry per matrix on the board ---------------------------------------- */
 
+/* Its power-off room: one input and its sense lines (rkm_off_wake), the
+ * columns when it drives rows (diode-direction row2col), else the rows. */
+#define RKM_SENSE_COUNT(n)                                                                         \
+	COND_CODE_1(DT_INST_ENUM_IDX(n, diode_direction), (DT_INST_PROP_LEN(n, col_gpios)),         \
+		    (DT_INST_PROP_LEN(n, row_gpios)))
+
 #define RKM_PART(n)                                                                                \
 	REMAPPR_PART_DEFINE(kbd_matrix_part_##n, .desc = &rkm_desc,                                \
-			    .dev = DEVICE_DT_INST_GET(n), .api = &rkm_api);
+			    .dev = DEVICE_DT_INST_GET(n), .api = &rkm_api);                        \
+	REMAPPR_OFF_WAKE_ROOM(kbd_matrix_part_##n, 1, RKM_SENSE_COUNT(n));
 
 DT_INST_FOREACH_STATUS_OKAY(RKM_PART)

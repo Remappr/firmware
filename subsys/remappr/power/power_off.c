@@ -14,6 +14,10 @@
  * wake-first-gpios (the pin that gets a contested wake line). Without a
  * backend, or with no input that wakes it, the deepest level stays sleep.
  *
+ * The plan holds exactly the inputs the image has: room for the keys is
+ * reserved here from the devicetree, room for each wake part by its adapter
+ * (remappr/off_wake_room.h), and the linker gathers both.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -27,6 +31,7 @@
 #include <zephyr/sys/util.h>
 
 #include <remappr/off_wake.h>
+#include <remappr/off_wake_room.h>
 #include <remappr/power_svc.h>
 #include <remappr/wake_backend.h>
 #if defined(CONFIG_REMAPPR_PART)
@@ -65,28 +70,37 @@ static const struct gpio_dt_spec wake_first[1];
 
 /* ---- the plan, made once (inputs are fixed at build time) -------------------------------- */
 
-#define INPUTS_MAX CONFIG_REMAPPR_POWER_OFF_INPUTS_MAX
-#define PINS_MAX   CONFIG_REMAPPR_POWER_OFF_PINS_MAX
+/* The keys' room: one input and one wake pin each (the safe-boot button's
+ * goes unused). The wake parts reserve theirs in their adapters. */
+BUILD_ASSERT(KEY_COUNT <= UINT8_MAX, "more gpio-keys buttons than a plan can name");
+REMAPPR_OFF_WAKE_ROOM(gpio_keys, KEY_COUNT, KEY_COUNT);
 
-struct input_ref {
-	const struct gpio_dt_spec *key; /* a button, or */
-#if defined(CONFIG_REMAPPR_PART)
-	const struct remappr_part *part; /* a part */
-#endif
-	struct remappr_part_off_wake pins_of; /* wake / hold pins */
-};
+/* The room every reservation adds up to (power_off_sections.ld): per input a
+ * ref, an input and its verdict; per wake pin the pin and its spec. */
+extern struct remappr_off_ref _remappr_off_ref_list_start[];
+extern struct remappr_off_ref _remappr_off_ref_list_end[];
+extern struct remappr_off_input _remappr_off_input_list_start[];
+extern bool _remappr_off_ok_list_start[];
+extern struct remappr_off_pin _remappr_off_pin_list_start[];
+extern struct remappr_off_pin _remappr_off_pin_list_end[];
+extern const struct gpio_dt_spec *_remappr_off_spec_list_start[];
+
+#define INPUTS_MAX ((size_t)(_remappr_off_ref_list_end - _remappr_off_ref_list_start))
+#define PINS_MAX   ((size_t)(_remappr_off_pin_list_end - _remappr_off_pin_list_start))
 
 static struct {
 	bool made;
 	bool capable;
+	bool left_out; /* a wake input with no room: it cannot wake the device */
 	size_t n_in;
 	size_t n_pins;
-	struct input_ref ref[INPUTS_MAX];
-	struct remappr_off_input in[INPUTS_MAX];
-	struct remappr_off_pin pins[PINS_MAX];
-	const struct gpio_dt_spec *pin_spec[PINS_MAX];
-	bool ok[INPUTS_MAX];
 } plan;
+
+#define REF      _remappr_off_ref_list_start
+#define IN       _remappr_off_input_list_start
+#define OK       _remappr_off_ok_list_start
+#define PINS     _remappr_off_pin_list_start
+#define PIN_SPEC _remappr_off_spec_list_start
 
 static bool same_pin(const struct gpio_dt_spec *a, const struct gpio_dt_spec *b)
 {
@@ -97,8 +111,8 @@ static bool same_pin(const struct gpio_dt_spec *a, const struct gpio_dt_spec *b)
 static uint16_t pin_key(const struct gpio_dt_spec *spec)
 {
 	for (size_t i = 0; i < plan.n_pins; i++) {
-		if (same_pin(plan.pin_spec[i], spec)) {
-			return plan.pins[i].pin_key;
+		if (same_pin(PIN_SPEC[i], spec)) {
+			return PINS[i].pin_key;
 		}
 	}
 	return (uint16_t)plan.n_pins;
@@ -128,15 +142,18 @@ static bool is_first(const struct gpio_dt_spec *spec)
 	return false;
 }
 
-/* Add input @p ref with its wake pins; false when the tables are full. */
-static bool add_input(const struct input_ref *ref, bool dead)
+/* Add input @p ref with its wake pins; false when the room is full (a part
+ * that reserved none, or names more pins than it reserved). */
+static bool add_input(const struct remappr_off_ref *ref, bool dead)
 {
 	const struct remappr_part_off_wake *w = &ref->pins_of;
 
-	if (plan.n_in >= INPUTS_MAX || plan.n_pins + w->wake_count > PINS_MAX) {
+	if (plan.n_in >= INPUTS_MAX || plan.n_pins + w->wake_count > PINS_MAX ||
+	    plan.n_pins + w->wake_count > UINT8_MAX) {
+		plan.left_out = true;
 		return false;
 	}
-	struct remappr_off_input *in = &plan.in[plan.n_in];
+	struct remappr_off_input *in = &IN[plan.n_in];
 
 	*in = (struct remappr_off_input){.first = (uint8_t)plan.n_pins,
 					 .count = w->wake_count,
@@ -144,14 +161,14 @@ static bool add_input(const struct input_ref *ref, bool dead)
 					 .dead = dead};
 	for (uint8_t i = 0; i < w->wake_count; i++) {
 		const struct gpio_dt_spec *spec = &w->wake[i];
-		struct remappr_off_pin *p = &plan.pins[plan.n_pins];
+		struct remappr_off_pin *p = &PINS[plan.n_pins];
 
 		remappr_wake_backend_pin(spec, p);
 		p->pin_key = pin_key(spec);
 		p->preferred = is_first(spec);
-		plan.pin_spec[plan.n_pins++] = spec;
+		PIN_SPEC[plan.n_pins++] = spec;
 	}
-	plan.ref[plan.n_in++] = *ref;
+	REF[plan.n_in++] = *ref;
 	return true;
 }
 
@@ -160,7 +177,7 @@ static void add_parts(void)
 #if defined(CONFIG_REMAPPR_PART)
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
 		const struct remappr_part *p = remappr_part_at(i);
-		struct input_ref ref = {.part = p};
+		struct remappr_off_ref ref = {.part = p};
 
 		if (!remappr_part_has_wake_input(p)) {
 			continue;
@@ -169,7 +186,8 @@ static void add_parts(void)
 				  p->api->off_wake(p->dev, &ref.pins_of) == 0;
 
 		if (!add_input(&ref, !says)) {
-			LOG_WRN("Power off: too many wake inputs; %s left out", p->desc->name);
+			LOG_WRN("Power off: no room for %s's wake input (REMAPPR_OFF_WAKE_ROOM); "
+				"left out", p->desc->name);
 		}
 	}
 #endif
@@ -181,7 +199,7 @@ static void plan_make(void)
 		return;
 	}
 	for (size_t i = 0; i < KEY_COUNT; i++) {
-		const struct input_ref ref = {.key = &keys[i],
+		const struct remappr_off_ref ref = {.key = &keys[i],
 					      .pins_of = {.wake = &keys[i], .wake_count = 1U}};
 
 		if (!is_safe_boot(&keys[i])) {
@@ -193,14 +211,16 @@ static void plan_make(void)
 	const struct remappr_off_policy policy = {.partial = PARTIAL_WAKE,
 						  .can_hold = remappr_wake_backend_can_hold()};
 
-	plan.capable = remappr_off_wake_plan(plan.in, plan.n_in, plan.pins, plan.n_pins,
-					     &policy, plan.ok);
+	/* A wake input left out cannot wake the device: like a dead one, it
+	 * allows power off only with partial wake. */
+	plan.capable = remappr_off_wake_plan(IN, plan.n_in, PINS, plan.n_pins, &policy, OK) &&
+		       (!plan.left_out || PARTIAL_WAKE);
 	plan.made = true;
 
 	size_t waking = 0U;
 
 	for (size_t i = 0; i < plan.n_in; i++) {
-		waking += plan.ok[i] ? 1U : 0U;
+		waking += OK[i] ? 1U : 0U;
 	}
 	LOG_INF("Power off: %s (%u of %u inputs wake it%s)",
 		plan.capable ? "available" : "not available", (unsigned int)waking,
@@ -224,7 +244,7 @@ bool remappr_power_off_capable(void)
 static bool part_input(size_t i)
 {
 #if defined(CONFIG_REMAPPR_PART)
-	return plan.ref[i].part != NULL;
+	return REF[i].part != NULL;
 #else
 	ARG_UNUSED(i);
 	return false;
@@ -235,9 +255,9 @@ static void cancel_parts(size_t upto)
 {
 #if defined(CONFIG_REMAPPR_PART)
 	for (size_t i = 0; i < upto; i++) {
-		const struct remappr_part *p = plan.ref[i].part;
+		const struct remappr_part *p = REF[i].part;
 
-		if (plan.ok[i] && p != NULL && p->api->cancel_off != NULL) {
+		if (OK[i] && p != NULL && p->api->cancel_off != NULL) {
 			p->api->cancel_off(p->dev);
 		}
 	}
@@ -250,17 +270,17 @@ static void cancel_parts(size_t upto)
 static int prepare_all(void)
 {
 	for (size_t i = 0; i < plan.n_in; i++) {
-		if (!plan.ok[i]) {
+		if (!OK[i]) {
 			continue;
 		}
 		int err = 0;
 
 		if (!part_input(i)) {
-			err = (gpio_pin_get_dt(plan.ref[i].key) > 0) ? -EBUSY : 0;
+			err = (gpio_pin_get_dt(REF[i].key) > 0) ? -EBUSY : 0;
 		}
 #if defined(CONFIG_REMAPPR_PART)
-		else if (plan.ref[i].part->api->prepare_off != NULL) {
-			err = plan.ref[i].part->api->prepare_off(plan.ref[i].part->dev);
+		else if (REF[i].part->api->prepare_off != NULL) {
+			err = REF[i].part->api->prepare_off(REF[i].part->dev);
 		}
 #endif
 		if (err != 0) {
@@ -277,9 +297,9 @@ static int prepare_all(void)
 static int arm_all(void)
 {
 	for (size_t i = 0; i < plan.n_in; i++) {
-		const struct remappr_part_off_wake *w = &plan.ref[i].pins_of;
+		const struct remappr_part_off_wake *w = &REF[i].pins_of;
 
-		if (!plan.ok[i]) {
+		if (!OK[i]) {
 			continue;
 		}
 		for (uint8_t h = 0; h < w->hold_count; h++) {
