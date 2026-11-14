@@ -47,9 +47,8 @@ if REMAPPR_BLE
 # or system-control report index PAST the array.
 config BT_HIDS_INPUT_REP_MAX
 	int
-	default 3 if REMAPPR_BLE_CONSUMER && REMAPPR_BLE_SYSCTRL
-	default 2 if REMAPPR_BLE_CONSUMER || REMAPPR_BLE_SYSCTRL
-	default 1 if REMAPPR_BLE
+	# Room for every optional report; an unused slot costs a few bytes.
+	default 4 if REMAPPR_BLE
 
 config REMAPPR_BLE_CONSUMER
 	bool "BLE HOGP consumer-control (media keys) report"
@@ -84,6 +83,24 @@ config REMAPPR_BLE_SYSCTRL
 	  fixed characteristic). Default off for the same reason — the map and
 	  existing bonds stay byte-identical until a bench proves power/sleep on a
 	  bonded host and re-verifies BIOS boot-protocol typing.
+
+config REMAPPR_BLE_MOUSE
+	bool "BLE HOGP mouse report"
+	default y
+	select BT_GATT_SERVICE_CHANGED
+	help
+	  Add a mouse input report (8 buttons, 16-bit X/Y, wheel, AC Pan) to the
+	  HOGP service, so mouse keys (and any pointer the node drives) reach a
+	  BLE-connected host through the same host-link arbiter as USB and the
+	  dongle. Without it the BLE sink has no pointer leg and mouse keys do
+	  nothing on BLE.
+
+	  On by default (audit 2026-11 #56). Like the consumer report this puts
+	  HID report IDs on the report-protocol map (keyboard = 1, mouse = 4), a
+	  change to the map a previously-bonded host cached: a host bonded with
+	  firmware built without it must forget the keyboard and pair it again,
+	  once. A GATT Service Changed indication prompts re-discovery on hosts
+	  that honour it. Boot-protocol keyboard input is unaffected.
 
 module = REMAPPR_BLE
 module-str = Remappr BLE

@@ -151,6 +151,9 @@ static const struct remappr_hid_sink ble_sink = {
 	 * the key is a no-op here rather than misdirected. */
 	.sysctrl = NULL,
 #endif
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+	.mouse = remappr_ble_mouse, /* mouse keys / pointer over HOGP */
+#endif
 };
 #endif
 
