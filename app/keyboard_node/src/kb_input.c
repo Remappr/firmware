@@ -27,20 +27,11 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-/* Detent accumulators, indexed by part index. CONFIG_REMAPPR_PART_MAX is gone
- * (each part allocates its own state); 8 keeps its old default until these
- * are sized from the devicetree's encoders. */
-#if defined(CONFIG_REMAPPR_PART)
-#define KB_ENCODER_SLOTS 8
-#else
-#define KB_ENCODER_SLOTS 1
-#endif
-
 /* Sized by Kconfig: a producer that finds it full drops the event, and a dropped
  * release is a stuck key (the run loop drains it whole each iteration). */
 K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH, 4);
 
-ATOMIC_DEFINE(kb_lost_release, REMAPPR_BEHAVIOR_POSITIONS_MAX);
+ATOMIC_DEFINE(kb_lost_release, KB_NUM_POSITIONS);
 
 /* Stamp a local key event when it is captured, not when the run loop dequeues
  * it. The loop can sit blocked for several ms in a host-link submit (the split
@@ -82,7 +73,7 @@ static __maybe_unused void kb_queue_key(uint16_t code, int32_t value)
 	if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) == 0) {
 		return;
 	}
-	if (value == 0 && pos < REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+	if (value == 0 && pos < KB_NUM_POSITIONS) {
 		atomic_set_bit(kb_lost_release, pos);
 		return;
 	}
@@ -112,7 +103,7 @@ int kb_encoder_index(const void *src)
 
 /* Queue one detent for the run loop, which fires the keymap's encoder binding
  * (and, on a mode-A follower, forwards it upstream). Direction rides value. */
-static void kb_encoder_post(int index, bool cw, uint32_t steps)
+static __maybe_unused void kb_encoder_post(int index, bool cw, uint32_t steps)
 {
 	if (index < 0) {
 		return;
@@ -143,15 +134,35 @@ static void kb_encoder_post(int index, bool cw, uint32_t steps)
 #include <remappr/ui_input.h>
 #include <remappr/ui_input_svc.h>
 
+/* One relative-axis report: a detent of one of the board's encoders (its
+ * devicetree gpio-qdec nodes), or a relative axis that is no encoder of ours. */
+static void kb_encoder_feed(const struct remappr_ui_raw *raw)
+{
+#if KB_DT_ENCODERS > 0
+	/* One detent accumulator per encoder: a part-turn on one must not
+	 * complete a detent on another. */
+	static struct remappr_ui_encoder enc[KB_DT_ENCODERS];
+	const int index = kb_encoder_index(raw->src);
+	struct remappr_ui_detents det;
+
+	if (index < 0 || index >= KB_DT_ENCODERS) {
+		return;
+	}
+	remappr_ui_encoder_feed(&enc[index], raw->value, 1, &det);
+	/* §4a: a detent fires the keymap's encoder binding (TBL_ENCODER)
+	 * through the run loop — the live caller the engine's encoder entry
+	 * point never had. */
+	kb_encoder_post(index, det.dir == REMAPPR_UI_CW, det.steps);
+#else
+	ARG_UNUSED(raw);
+#endif
+}
+
 static void kb_input_pump(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
-
-	/* One detent accumulator per encoder: a part-turn on one must not
-	 * complete a detent on another. */
-	static struct remappr_ui_encoder enc[KB_ENCODER_SLOTS];
 
 	while (true) {
 		struct remappr_ui_raw raw;
@@ -161,17 +172,7 @@ static void kb_input_pump(void *p1, void *p2, void *p3)
 		}
 
 		if (raw.type == REMAPPR_UI_EV_REL) {
-			const int index = kb_encoder_index(raw.src);
-			struct remappr_ui_detents det;
-
-			if (index < 0 || index >= KB_ENCODER_SLOTS) {
-				continue; /* a relative axis that is no encoder of ours */
-			}
-			remappr_ui_encoder_feed(&enc[index], raw.value, 1, &det);
-			/* §4a: a detent fires the keymap's encoder binding (TBL_ENCODER)
-			 * through the run loop — the live caller the engine's encoder
-			 * entry point never had. */
-			kb_encoder_post(index, det.dir == REMAPPR_UI_CW, det.steps);
+			kb_encoder_feed(&raw);
 			continue;
 		}
 

@@ -39,6 +39,7 @@ static void noop_report(void *user, const struct remappr_kbd_state *state)
 /* A 1-layer keymap, one discrete-action cell per position. */
 static struct remappr_behavior cells[NUM_POS];
 static struct remappr_keymap km;
+static struct remappr_pos_state engine_pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 static struct remappr_engine engine;
 
 static void setup_engine(enum remappr_personality pers, struct spy *s)
@@ -64,6 +65,7 @@ static void setup_engine(enum remappr_personality pers, struct spy *s)
 	};
 
 	*s = (struct spy){0};
+	remappr_engine_set_positions(&engine, engine_pos, REMAPPR_BEHAVIOR_POSITIONS_MAX);
 	remappr_engine_init(&engine, &km, noop_report, NULL);
 	remappr_personality_adapter_init(&engine, pers, spy_route, s);
 }

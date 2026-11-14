@@ -162,7 +162,7 @@ int code_to_position(uint16_t code)
 	/* §N4c mode-A: a coordinator-injected absolute whole-cluster position
 	 * (kb_node_bus.c resolved it from a follower's raw event and posted it into
 	 * kb_msgq) maps straight through — the engine refuses a position past
-	 * REMAPPR_BEHAVIOR_POSITIONS_MAX at post (the decoder refuses a cluster
+	 * its KB_ENGINE_POSITIONS at post (the decoder refuses a cluster
 	 * keymap wider than that), and one past the keymap's num_positions resolves
 	 * to no cell. Its code space sits above the matrix
 	 * range so a real matrix/off-matrix code can never alias a cluster position. */

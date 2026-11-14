@@ -12,6 +12,7 @@ target_sources(app PRIVATE
 	src/test_leader_decode.c
 	src/test_encoder_decode.c
 	src/test_slider_decode.c
+	src/test_input_refusal.c
 	src/test_decode.c
 	src/test_e2e.c
 	src/test_fuzz.c
