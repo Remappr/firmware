@@ -41,9 +41,7 @@
 #include <remappr/power_svc.h>
 #endif
 
-#define INPUTS_MAX REMAPPR_JOY_INPUTS_MAX
-#define PAIRS_MAX  (INPUTS_MAX / 2U)
-#define CAL_LEN    8U /* i16 min | i16 centre | i16 max | u16 fuzz */
+#define CAL_LEN 8U /* i16 min | i16 centre | i16 max | u16 fuzz */
 
 /* ---- the board's axes ------------------------------------------------------ */
 
@@ -62,7 +60,15 @@ struct axis_def {
 #define AXES_OF(n) DT_INST_FOREACH_CHILD_STATUS_OKAY(n, AXIS_DEF)
 
 static const struct axis_def axes[] = {DT_INST_FOREACH_STATUS_OKAY(AXES_OF)};
-#define AXIS_COUNT MIN(ARRAY_SIZE(axes), INPUTS_MAX)
+#define AXIS_COUNT ARRAY_SIZE(axes)
+BUILD_ASSERT(AXIS_COUNT <= REMAPPR_JOY_INPUTS_MAX,
+	     "more analog-axis channels than the joystick report has axes");
+
+/* The state below is sized from the board's channels (invariant 1 of
+ * docs/universal-device-model.md), at least one so an empty board still
+ * builds. */
+#define INPUTS_MAX MAX(AXIS_COUNT, 1U)
+#define PAIRS_MAX  MAX(AXIS_COUNT / 2U, 1U)
 
 /* ---- state, by input ------------------------------------------------------- */
 
