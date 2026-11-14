@@ -66,6 +66,8 @@ python3 remappr-firmware/tools/control_cli/control_cli.py --pid 0x0004 joy-state
 
 ## Status
 
-Builds for `native_sim` (boot log only) and the nRF52840 DK; the model, the
-table and the verbs are covered by the `joystick`, `config_blob` and
-`control` suites. Not yet run on hardware: no stick has been wired.
+Builds for `native_sim` (boot log only) and the nRF52840 DK, over USB or,
+with `radio_local.conf`, through the 2.4 GHz dongle; the model, the table and
+the verbs are covered by the `joystick`, `config_blob` and `control` suites.
+Not yet run on hardware: no stick has been wired. TBL_RADIO is not applied
+yet (audit #29).

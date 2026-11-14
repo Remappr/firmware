@@ -5,3 +5,19 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr control
+  remappr.control.coordinator_sliders:
+    # A mode-A coordinator with no slider of its own: the slider service
+    # applies TBL_SLIDER to its followers' sliders, so GET_LIMITS reports the
+    # TBL_SLIDER feature bit (audit 2026-11 E #31).
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr control
+    extra_args: "DTC_OVERLAY_FILE=node_bus.overlay"
+    extra_configs:
+      - CONFIG_EMUL=y
+      - CONFIG_UART_EMUL=y
+      - CONFIG_REMAPPR_NODE_BUS=y
+      - CONFIG_REMAPPR_NODE_BUS_POSITION_FWD=y
+      - CONFIG_REMAPPR_SLIDER_SVC=y

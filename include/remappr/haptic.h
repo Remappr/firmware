@@ -90,6 +90,14 @@ int remappr_haptic_encode(const struct remappr_haptic_trigger *t,
 int remappr_haptic_decode(const uint8_t in[REMAPPR_HAPTIC_TRIGGER_LEN],
 			  struct remappr_haptic_trigger *t);
 
+/**
+ * The trigger an &haptic key fires (REMAPPR_BH_PERIPHERAL kind HAPTIC, §5.2-J):
+ * the verb's @p code is the effect, at full intensity and the effect's own
+ * length. @return 0, or -EINVAL on a NULL @p t or an effect at or past
+ * REMAPPR_HAPTIC_EFFECT_COUNT.
+ */
+int remappr_haptic_from_key(uint16_t code, struct remappr_haptic_trigger *t);
+
 #ifdef __cplusplus
 }
 #endif
