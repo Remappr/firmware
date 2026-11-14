@@ -235,10 +235,27 @@ int remappr_power_svc_start(void)
 }
 
 #if defined(CONFIG_INPUT)
+/* An ABS event from a quiet input is its driver's to judge (ADC noise on an
+ * untouched stick would keep the device awake forever). */
+static bool quiet(const struct input_event *evt)
+{
+	if (evt->type != INPUT_EV_ABS) {
+		return false;
+	}
+	STRUCT_SECTION_FOREACH(remappr_power_quiet_input, q) {
+		if (q->dev == evt->dev) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void input_cb(struct input_event *evt, void *user_data)
 {
-	ARG_UNUSED(evt);
 	ARG_UNUSED(user_data);
+	if (quiet(evt)) {
+		return;
+	}
 	remappr_power_svc_activity();
 }
 
