@@ -644,6 +644,92 @@ ZTEST(host_link, test_health_stalled_link_falls_through)
 	zassert_equal(rec[0].submit_count, 1, "no release submit on a stalled link");
 }
 
+/* A USB host asleep with remote wakeup pending refuses the report (-EAGAIN)
+ * while it wakes. That is owed to USB, not a stall: no fall-through to the
+ * dongle, no cooldown, and the replay delivers it on USB once the bus is up. */
+static bool usb_waking;
+static bool mock0_waking(void)
+{
+	return usb_waking;
+}
+static const struct remappr_hid_sink sink_usb_wake = {
+	.name = "USB", .priority = REMAPPR_XPORT_USB,
+	.ready = mock0_ready, .set_key = mock0_set_key,
+	.set_modifiers = mock0_set_modifiers, .submit = mock0_submit,
+	.waking = mock0_waking,
+};
+
+ZTEST(host_link, test_health_waking_usb_holds_report)
+{
+	struct remappr_kbd_state s = {0};
+
+	zassert_ok(remappr_host_link_register(&sink_usb_wake));
+	zassert_ok(remappr_host_link_register(&sink_radio));
+	rec[0].ready = true; /* reachable: a wakeup is pending */
+	rec[1].ready = true;
+	rec[0].submit_ret = -EAGAIN;
+	usb_waking = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	zassert_equal(remappr_host_link_submit(&s), -EAGAIN, "owed while the host wakes");
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb_wake, "no failover");
+	zassert_equal(rec[1].submit_count, 0, "nothing typed on the dongle host");
+	zassert_false(bit_set(rec[1].bitmap, 0x04));
+
+	/* The bus resumes: the next drive reaches USB at once (no 1 s cooldown). */
+	usb_waking = false;
+	rec[0].submit_ret = 0;
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb_wake);
+	zassert_true(bit_set(rec[0].sent_bitmap, 0x04), "key delivered on USB");
+	zassert_equal(rec[1].submit_count, 0);
+	usb_waking = false;
+}
+
+/* Audit #59: a transient -ENOMEM (BLE TX buffers full for a connection event)
+ * keeps the link — the report is refused and replayed, typing is not blanked
+ * for a cooldown — and only a run of CONFIG_REMAPPR_HOST_LINK_BUSY_TRIES of
+ * them counts as a stall. */
+ZTEST(host_link, test_health_enomem_is_busy_not_stalled)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[2].ready = true;          /* only BLE */
+	rec[2].submit_ret = -ENOMEM;  /* one busy connection event */
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	zassert_equal(remappr_host_link_submit(&s), -EAGAIN, "busy is a refusal");
+	zassert_equal_ptr(remappr_host_link_active(), &sink_ble, "link kept");
+
+	rec[2].submit_ret = 0;        /* buffers free again */
+	k_msleep(CONFIG_REMAPPR_HOST_LINK_REPLAY_MS + 5);
+	zassert_true(remappr_host_link_replay_due(), "the refused press is owed");
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_true(bit_set(rec[2].bitmap, 0x04), "press delivered on the retry");
+	zassert_false(remappr_host_link_replay_due());
+}
+
+ZTEST(host_link, test_health_enomem_run_stalls)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[2].ready = true;          /* only BLE, and it keeps refusing */
+	rec[2].submit_ret = -ENOMEM;
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	for (int i = 0; i + 1 < CONFIG_REMAPPR_HOST_LINK_BUSY_TRIES; i++) {
+		zassert_equal(remappr_host_link_submit(&s), -EAGAIN);
+		zassert_equal_ptr(remappr_host_link_active(), &sink_ble);
+	}
+	rec[1].ready = true;          /* the dongle comes up as a fallback */
+	(void)remappr_host_link_submit(&s); /* the run ends: BLE cools down */
+	zassert_equal_ptr(remappr_host_link_active(), &sink_radio,
+			  "a run of -ENOMEM falls through like a stall");
+	zassert_true(bit_set(rec[1].bitmap, 0x04));
+}
+
 /* With no healthy fallback the report is dropped (not hung), and the cooling
  * link is not re-hammered on the next report. */
 ZTEST(host_link, test_health_all_stalled_drops)
@@ -935,6 +1021,21 @@ ZTEST(host_link, test_lost_consumer_release_retried)
 	rec[0].consumer_ret = 0;
 	remappr_host_link_consumer(0xEA);
 	zassert_false(remappr_host_link_replay_due(), "a newer press supersedes it");
+}
+
+/* A release the link refuses for good (no such interface on this board) is
+ * not owed: owing it would keep the replay due and re-send every tick. */
+ZTEST(host_link, test_permanent_release_error_not_owed)
+{
+	register_all();
+	rec[0].ready = true;
+	remappr_host_link_consumer(0xE9);
+	rec[0].consumer_ret = -ENODEV;
+	remappr_host_link_consumer(0);
+	zassert_false(remappr_host_link_replay_due(), "-ENODEV never clears: not owed");
+	rec[0].consumer_ret = -ENOTSUP;
+	remappr_host_link_consumer(0);
+	zassert_false(remappr_host_link_replay_due(), "-ENOTSUP neither");
 }
 
 ZTEST(host_link, test_lost_mouse_release_retried)

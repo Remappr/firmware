@@ -188,7 +188,9 @@ static size_t req(uint8_t cmd, const uint8_t *arg, uint16_t arg_len, uint8_t *re
 			   REMAPPR_NS_SENSOR, 0, 0x10, 0, 0, 0, 0, cmd, 0x42,
 			   (uint8_t)arg_len, 0};
 
-	memcpy(&buf[13], arg, arg_len);
+	if (arg_len > 0U) { /* memcpy from NULL is undefined even for 0 bytes (UBSan) */
+		memcpy(&buf[13], arg, arg_len);
+	}
 	return remappr_control_dispatch_universal(&ctrl, buf, 13U + arg_len, resp, cap);
 }
 
@@ -463,4 +465,48 @@ ZTEST(part_svc, test_a_reset_to_the_settled_default)
 
 	zassert_equal(remappr_part_reset(0, 0x7E, &applied), -ENOENT);
 	zassert_equal(remappr_part_reset(1, REMAPPR_SENSOR_RESOLUTION, &applied), -ENOENT);
+}
+
+/* TBL_PART is host-written: remappr_part_config_check (the store's COMMIT gate)
+ * on random entries against the real registry never crashes and answers only
+ * OK, REFERENCE or BOUNDS — or TABLE_FRAME exactly when an entry names a
+ * channel, which sensor_blob()'s version-1 table cannot carry. Read-only, so
+ * it leaves the parts as the tests before it set them. */
+ZTEST(part_svc, test_b_config_check_fuzz)
+{
+	static const uint8_t ids[] = {REMAPPR_SENSOR_RESOLUTION, REMAPPR_SENSOR_LIFT_CUTOFF,
+				      REMAPPR_SENSOR_ANGLE_SNAP, REMAPPR_SENSOR_ANGLE_TUNE};
+	static const int32_t edges[] = {INT32_MIN, -31, -1, 0, 1, 2, 30, 800, INT32_MAX};
+	struct remappr_part_entry e[6];
+	uint32_t rng = 0x9A27C4EU;
+	struct bb b;
+
+	for (int iter = 0; iter < 5000; iter++) {
+		rng = rng * 1664525U + 1013904223U;
+		const uint8_t n = (uint8_t)((rng >> 8) % (ARRAY_SIZE(e) + 1U));
+		bool channel = false;
+
+		for (uint8_t i = 0; i < n; i++) {
+			rng = rng * 1664525U + 1013904223U;
+			e[i] = (struct remappr_part_entry){
+				.sensor = (uint8_t)((rng >> 4) % 3U),
+				.id = ((rng >> 8) & 7U) ? ids[(rng >> 12) % ARRAY_SIZE(ids)]
+							: (uint8_t)(rng >> 16),
+				.ch = (uint8_t)(((rng >> 20) & 7U) ? 0U : (rng >> 24)),
+				.value = edges[(rng >> 9) % ARRAY_SIZE(edges)],
+			};
+			channel = channel || (e[i].ch != 0U);
+		}
+		sensor_blob(&b, e, n);
+
+		const int rc = remappr_part_config_check(b.buf, b.len);
+
+		if (channel) {
+			zassert_equal(rc, REMAPPR_CONFIG_ERR_TABLE_FRAME, "v1 channel: rc=%d", rc);
+			continue;
+		}
+		zassert_true(rc == REMAPPR_CONFIG_OK || rc == REMAPPR_CONFIG_ERR_REFERENCE ||
+				     rc == REMAPPR_CONFIG_ERR_BOUNDS,
+			     "rc=%d", rc);
+	}
 }
