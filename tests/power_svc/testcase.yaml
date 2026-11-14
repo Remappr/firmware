@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The power service (subsys/remappr/power): the idle clock on the system work
+# queue, the listeners, external power and the config's TBL_POWER. Two images:
+# a battery device (it sleeps) and the default no-battery build (external power,
+# it never sleeps until the power goes).
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr power
+tests:
+  remappr.power_svc.battery:
+    extra_configs:
+      - CONFIG_REMAPPR_POWER_BATTERY_ONLY=y
+  remappr.power_svc.external: {}
