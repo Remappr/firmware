@@ -746,6 +746,44 @@ ZTEST(radio_link, test_keepalive_holds_failsafe)
 	air_teardown(&a);
 }
 
+/* Audit #52: a held key keeps alive at REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX, so
+ * two lost keepalives cannot reach the 100 ms failsafe; all-up idles at the
+ * configured (slower) cadence. */
+ZTEST(radio_link, test_held_key_keepalive_faster)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	uint8_t up[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	const uint32_t window = 20U; /* periods = 160 ms */
+
+	nkro[1] = 0x10;
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 2);
+
+	uint32_t before = a.uplink_frames;
+
+	air_run(&a, window);
+	const uint32_t held = a.uplink_frames - before;
+
+	zassert_equal(remappr_link_input_kbd(&a.link, up), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	before = a.uplink_frames;
+	air_run(&a, window);
+	const uint32_t idle = a.uplink_frames - before;
+
+	const uint32_t span_us = window * PERIOD_US;
+
+	zassert_true(held >= span_us / REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX - 1U,
+		     "held: %u keepalives in %u us", held, span_us);
+	zassert_true(idle <= span_us / REMAPPR_RADIO_KEEPALIVE_US_DEFAULT + 1U,
+		     "idle: %u keepalives in %u us", idle, span_us);
+	zassert_true(held > idle);
+	air_teardown(&a);
+}
+
 /* Device-config plan, step 2 (TBL_RADIO): set_tuning changes the live config
  * the TX policy and supervision read, and 0 restores each default. */
 ZTEST(radio_link, test_set_tuning_live_and_defaults)
