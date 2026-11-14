@@ -42,7 +42,7 @@
 #include <zephyr/irq.h>
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(remappr_coproc_spis_nrfx, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_coproc_spis_nrfx, CONFIG_REMAPPR_COPROC_LOG_LEVEL);
 
 #include <nrfx_spis.h>
 

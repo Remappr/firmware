@@ -109,6 +109,30 @@ config REMAPPR_RADIO_SPI_INPUT_QUEUE
 	  that a newer one of the same type supersedes, so the latest state of
 	  every type always survives. About 20 bytes per entry.
 
+config REMAPPR_RADIO_LINK_SVC_STACK_SIZE
+	int "Single-chip radio link thread stack size (bytes)"
+	depends on REMAPPR_RADIO_LOCAL
+	default 4096
+	help
+	  Stack for the thread that runs the node's own radio: the link state
+	  machine, the session crypto and pairing. Compile-time only.
+
+config REMAPPR_RADIO_SPI_RX_STACK_SIZE
+	int "SPI tier: receive thread stack size (bytes)"
+	depends on REMAPPR_RADIO_SPI
+	default 2048
+	help
+	  Stack for the thread that reads the coprocessor's frames (control,
+	  link state, credits) and dispatches them. Compile-time only.
+
+config REMAPPR_RADIO_SPI_TX_STACK_SIZE
+	int "SPI tier: input send thread stack size (bytes)"
+	depends on REMAPPR_RADIO_SPI
+	default 1024
+	help
+	  Stack for the thread that drains the input queue onto the bus.
+	  Compile-time only.
+
 module = REMAPPR_RADIO_LINK_SVC
 module-str = Remappr radio link
 source "subsys/logging/Kconfig.template.log_config"
