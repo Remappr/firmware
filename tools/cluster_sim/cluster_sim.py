@@ -20,6 +20,9 @@ Topology JSON::
       "success": {"node": "main", "contains": "INPUT src="}
     }
 
+``success.after_cut: true`` counts the marker only when it is logged after
+``--cut-at`` fires, so a line a node prints at boot cannot pass a failover run.
+
 Binaries are supplied out-of-band (paths are environment-specific)::
 
     cluster_sim.py topo.json --bin main=/path/main.exe --bin kbd=/path/node.exe
@@ -30,6 +33,7 @@ SPDX-License-Identifier: Apache-2.0
 import argparse
 import json
 import os
+import queue
 import random
 import re
 import select
@@ -56,9 +60,14 @@ class Node:
         with self._lock:
             self.lines.append(line)
 
-    def log_contains(self, needle):
+    def mark(self):
+        """Index of the next log line, for log_contains(since=...)."""
         with self._lock:
-            return any(needle in ln for ln in self.lines)
+            return len(self.lines)
+
+    def log_contains(self, needle, since=0):
+        with self._lock:
+            return any(needle in ln for ln in self.lines[since:])
 
 
 def reader_thread(node, echo, stop):
@@ -84,7 +93,11 @@ def open_pty(path):
 
 
 class Link:
-    """A bidirectional relay between two PTY fds with fault injection."""
+    """A bidirectional relay between two PTY fds with fault injection.
+
+    Each direction has its own reader thread, and with --latency-ms its own
+    delay queue and writer thread, so a chunk is delayed by the latency alone:
+    traffic in one direction never waits behind the other."""
 
     def __init__(self, fd_a, fd_b, name, opts, rng):
         self.fds = {fd_a: fd_b, fd_b: fd_a}
@@ -92,29 +105,58 @@ class Link:
         self.opts = opts
         self.rng = rng
         self.cut = False
+        self._rng_lock = threading.Lock()
 
-    def pump(self, stop):
-        fds = list(self.fds.keys())
+    def start(self, stop):
+        """Start the relay threads; returns them."""
+        threads = []
+        for src, dst in self.fds.items():
+            delayed = queue.Queue() if self.opts.latency_ms else None
+            threads.append(threading.Thread(
+                target=self._read, args=(src, dst, delayed, stop), daemon=True))
+            if delayed is not None:
+                threads.append(threading.Thread(
+                    target=self._deliver, args=(dst, delayed, stop), daemon=True))
+        for t in threads:
+            t.start()
+        return threads
+
+    def _dropped(self):
+        if not self.opts.drop:
+            return False
+        with self._rng_lock:                 # one seeded stream, two readers
+            return self.rng.random() < self.opts.drop
+
+    def _read(self, src, dst, delayed, stop):
         while not stop.is_set():
             try:
-                readable, _, _ = select.select(fds, [], [], 0.1)
+                readable, _, _ = select.select([src], [], [], 0.1)
+                data = os.read(src, 4096) if readable else None
             except (OSError, ValueError):
-                break
-            for fd in readable:
-                try:
-                    data = os.read(fd, 4096)
-                except OSError:
-                    return
-                if not data or self.cut:
-                    continue
-                if self.opts.drop and self.rng.random() < self.opts.drop:
-                    continue
-                if self.opts.latency_ms:
-                    time.sleep(self.opts.latency_ms / 1000.0)
-                try:
-                    os.write(self.fds[fd], data)
-                except OSError:
-                    return
+                return
+            if not data or self.cut or self._dropped():
+                continue
+            if delayed is not None:
+                delayed.put((time.monotonic() + self.opts.latency_ms / 1000.0, data))
+                continue
+            try:
+                os.write(dst, data)
+            except OSError:
+                return
+
+    def _deliver(self, dst, delayed, stop):
+        while not stop.is_set():
+            try:
+                due, data = delayed.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            wait = due - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            try:
+                os.write(dst, data)
+            except OSError:
+                return
 
 
 def parse_endpoint(ep):
@@ -132,7 +174,7 @@ def main():
     ap.add_argument("--duration", type=float, default=10.0,
                     help="max run time in seconds (default 10)")
     ap.add_argument("--latency-ms", type=int, default=0,
-                    help="per-hop relay latency")
+                    help="per-hop relay latency, each direction on its own")
     ap.add_argument("--drop", type=float, default=0.0,
                     help="per-chunk drop probability [0,1]")
     ap.add_argument("--cut-at", type=float, default=0.0,
@@ -145,6 +187,9 @@ def main():
     opts = ap.parse_args()
 
     topo = json.load(open(opts.topology))
+    success = topo.get("success")
+    if success and success.get("after_cut") and not opts.cut_at:
+        sys.exit("error: success.after_cut needs --cut-at")
     bins = dict(b.split("=", 1) for b in opts.bin)
     rng = random.Random(opts.seed)
 
@@ -197,15 +242,15 @@ def main():
             open_fds += [fa, fb]
             lk = Link(fa, fb, f"{link['a']}<->{link['b']}", opts, rng)
             links.append(lk)
-            t = threading.Thread(target=lk.pump, args=(stop,), daemon=True)
-            t.start()
-            link_threads.append(t)
+            link_threads += lk.start(stop)
         print(f"cluster_sim: {len(nodes)} nodes, {len(links)} link(s) wired")
 
         # Run until the success marker appears or the duration elapses.
-        success = topo.get("success")
         ok = False
         cut_done = False
+        watch = nodes[success["node"]] if success else None
+        # With after_cut, only lines logged once the cut fired count.
+        since = None if success and success.get("after_cut") else 0
         start = time.time()
         while time.time() - start < opts.duration:
             if opts.cut_at and not cut_done and \
@@ -214,11 +259,13 @@ def main():
                 for lk in hit:
                     lk.cut = True
                 cut_done = True
+                if since is None:
+                    since = watch.mark()
                 which = opts.cut_link or "all"
                 print(f"cluster_sim: cut {len(hit)} link(s) [{which}] "
                       f"at {opts.cut_at:.1f}s")
-            if success and nodes[success["node"]].log_contains(
-                    success["contains"]):
+            if since is not None and watch and watch.log_contains(
+                    success["contains"], since):
                 ok = True
                 break
             if any(n.proc.poll() is not None for n in nodes.values()):
