@@ -40,6 +40,7 @@ from remappr_proto import (
     STATUS_ERR_STATE,
     ControlError,
     StatusError,
+    Timeout,
     decode_node_record,
     parse_device_info,
 )
@@ -111,8 +112,11 @@ def cmd_prove(link: Link, key: bytes, target: int) -> None:
     baseline(link, target)
     for attempt in range(1, SEALED_ATTEMPTS + 1):
         handshake(link, key, target)
-        st, _, completed = link.sealed_universal(NS_COMMON, CMD_WRITE_CONFIG_BEGIN,
-                                                 target)
+        try:
+            st, _, completed = link.sealed_universal(NS_COMMON, CMD_WRITE_CONFIG_BEGIN,
+                                                     target)
+        except Timeout:
+            st, completed = None, False  # no frame at all: a silent drop
         if completed:
             verdict = ("PASS: sealed mutating verb authorized end-to-end over the relay"
                        if st == ST_OK else
@@ -120,7 +124,8 @@ def cmd_prove(link: Link, key: bytes, target: int) -> None:
             print(f"  sealed §6.3 WRITE_CONFIG_BEGIN over relay -> {status_name(st)} "
                   f"(attempt {attempt})  [{verdict}]")
             sys.exit(0)
-        print(f"  sealed verb attempt {attempt} -> {status_name(st)} (relay dropped "
+        what = "timeout" if st is None else status_name(st)
+        print(f"  sealed verb attempt {attempt} -> {what} (relay dropped "
               "the round-trip); re-handshaking + retrying")
     sys.exit(f"  FAIL: {SEALED_ATTEMPTS}/{SEALED_ATTEMPTS} sealed attempts never "
              "round-tripped — the relay dropped every request/reply")

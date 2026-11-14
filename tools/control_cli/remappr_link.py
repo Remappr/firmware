@@ -583,18 +583,37 @@ class Link:
     # -- §19 auth --
     def handshake(self, session: Session, target: int = 0, retries: int = 0) -> None:
         """AUTH_BEGIN + AUTH_FINISH in plaintext universal frames (direct or
-        relayed); afterwards mutate() to @p target is sealed."""
-        dev_pub = self.universal_ok(NS_COMMON, CMD_CONTROL_AUTH_BEGIN, target,
-                                    retries=retries)
+        relayed); afterwards mutate() to @p target is sealed. @p retries
+        re-runs the whole BEGIN + FINISH pair on a timeout, a lost fragment or
+        the relay's ERR_STATE. FINISH is never re-sent alone: when its reply
+        is lost the node may already have committed it, and with no pending
+        key left a bare FINISH only earns ERR_STATE. A fresh BEGIN is a rekey
+        the node always takes."""
+        to_ms = RELAY_READ_TIMEOUT_MS if (target and retries > 0) else UNIVERSAL_TIMEOUT_MS
+        for attempt in range(retries + 1):
+            try:
+                self._handshake_pair(session, target, to_ms)
+                break
+            except (Timeout, StatusError) as e:
+                if attempt == retries or not _transient(e):
+                    raise
+                time.sleep(RELAY_RETRY_BACKOFF_S)
+        self.session, self.session_target = session, target
+
+    def _handshake_pair(self, session: Session, target: int, to_ms: int) -> None:
+        """One BEGIN and one FINISH, each sent once."""
+        st, dev_pub = self.universal_request(NS_COMMON, CMD_CONTROL_AUTH_BEGIN, target,
+                                             b"", to_ms)
+        _check_status(st, "AUTH_BEGIN", target)
         if len(dev_pub) < AUTH_PUB_LEN:
             raise AuthError(f"AUTH_BEGIN reply too short ({len(dev_pub)} B)")
         session.derive(dev_pub[:AUTH_PUB_LEN])
+        st, _ = self.universal_request(NS_COMMON, CMD_CONTROL_AUTH_FINISH, target,
+                                       session.host_pub, to_ms)
         try:
-            self.universal_ok(NS_COMMON, CMD_CONTROL_AUTH_FINISH, target,
-                              session.host_pub, retries=retries)
+            _check_status(st, "AUTH_FINISH", target)
         except StatusError as e:
             raise _finish_error(e) from e
-        self.session, self.session_target = session, target
 
     def handshake_legacy(self, session: Session) -> None:
         """The same handshake in legacy frames (direct attach only)."""
@@ -690,6 +709,17 @@ class Link:
             raise StatusError(f"sealed ns 0x{ns:02x} cmd 0x{cmd:02x} target {target} "
                               f"-> {status_name(status)}", status)
         return data
+
+
+def _check_status(status: int, verb: str, target: int) -> None:
+    if status != STATUS_OK:
+        raise StatusError(f"{verb} target {target} -> {status_name(status)}", status)
+
+
+def _transient(e: ControlError) -> bool:
+    """A failure a handshake retry can clear: no reply, or the relay's
+    ERR_STATE (node busy or the round-trip timed out in the dongle)."""
+    return isinstance(e, Timeout) or getattr(e, "status", None) == STATUS_ERR_STATE
 
 
 def _finish_error(e: StatusError) -> ControlError:

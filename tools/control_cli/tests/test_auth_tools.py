@@ -10,7 +10,7 @@ from conftest import OK
 
 import control_auth_cli as cac
 import relay_auth_cli as rac
-from remappr_proto import NODE_REC_LEN, NS_COMMON, NS_DONGLE
+from remappr_proto import NODE_REC_LEN, NS_COMMON, NS_DONGLE, Timeout
 
 
 def device_info(fw=(3, 4, 5), cfg=9) -> bytes:
@@ -49,6 +49,25 @@ def test_relay_prove_seals_over_relay(node, link, host_key):
         rac.cmd_prove(link, host_key, 2)
     assert e.value.code == 0
     assert node.sealed_requests == [(NS_COMMON, 0x10, b"")]
+
+
+def test_relay_prove_survives_a_silent_drop(node, link, host_key, monkeypatch, capsys):
+    """A sealed request that earns no frame at all is one failed attempt,
+    not the end of `prove`."""
+    node.handlers[(NS_COMMON, 0x01)] = lambda a, t: (OK, device_info())
+    node.handlers[(NS_COMMON, 0x10)] = lambda a, t: (OK, b"")
+    real, calls = link.sealed_universal, []
+
+    def flaky(*a):
+        calls.append(a)
+        if len(calls) == 1:
+            raise Timeout("no sealed reply (timeout)")
+        return real(*a)
+    monkeypatch.setattr(link, "sealed_universal", flaky)
+    with pytest.raises(SystemExit) as e:
+        rac.cmd_prove(link, host_key, 2)
+    assert e.value.code == 0 and len(calls) == 2
+    assert "attempt 1 -> timeout" in capsys.readouterr().out
 
 
 def test_redaction_check_needs_header_and_flags(node):

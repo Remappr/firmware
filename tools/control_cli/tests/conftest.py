@@ -48,6 +48,17 @@ def uch(ns: int, flags: int, rid: int, target: int = 0, rsvd: int = 0) -> bytes:
     return struct.pack("<BBBBHH", 2, ns, flags, rid, target, rsvd)
 
 
+def _request_cmd(frame: bytes) -> int | None:
+    """The cmd of a plaintext request (legacy or universal), else None."""
+    if frame[0] == SEALED_TAG:
+        return None
+    if frame[0] != UNIVERSAL_TAG:
+        return frame[0]
+    if frame[1] == SEALED_TAG or frame[1 + UCH_LEN] == SEALED_TAG:
+        return None
+    return frame[1 + UCH_LEN]
+
+
 class FakeNode:
     """A device behind one control interface. `handlers[(ns, cmd)]` is
     `fn(arg, target) -> (status, data)`; legacy frames use ns None. Tests poke
@@ -59,6 +70,7 @@ class FakeNode:
         self.handlers: dict = {}
         self.inject: list[bytes] = []
         self.drop = 0
+        self.lose_reply: set = set()  # cmds run, but their reply is lost (once each)
         self.out: list[bytes] = []
         self.requests: list[bytes] = []
         self.sealed_requests: list[tuple] = []
@@ -81,7 +93,12 @@ class FakeNode:
             return len(data)
         self.out += self.inject
         self.inject = []
-        self.out += self._dispatch(frame)
+        reply = self._dispatch(frame)
+        cmd = _request_cmd(frame)
+        if cmd in self.lose_reply:
+            self.lose_reply.discard(cmd)
+            return len(data)
+        self.out += reply
         return len(data)
 
     def read(self, size: int, timeout_ms: int = 1000) -> bytes:
@@ -155,8 +172,9 @@ class FakeNode:
         if self.bonded is not None and self.bonded != host_pub:
             return ERR_AUTH, b""
         self.bonded = host_pub
-        dev_pub = self._dev_priv.public_key().public_bytes_raw()
-        shared = self._dev_priv.exchange(X25519PublicKey.from_public_bytes(host_pub))
+        priv, self._dev_priv = self._dev_priv, None  # FINISH consumes the pending key
+        dev_pub = priv.public_key().public_bytes_raw()
+        shared = priv.exchange(X25519PublicKey.from_public_bytes(host_pub))
         self.key = HKDF(algorithm=SHA256(), length=16, salt=dev_pub + host_pub,
                         info=rl.AUTH_INFO).derive(shared)
         self.rx_last, self.tx = -1, 0
