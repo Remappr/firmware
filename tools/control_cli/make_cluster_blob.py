@@ -12,12 +12,19 @@ Push with:  control_cli.py push <blob>   (erase the node's stored config first �
 
 The blob is self-validated by round-tripping through the reader below before it
 is written, so a malformed table is caught here, not on the device.
+
+No board facts are built in. The coordinator's positions and their keys, the
+follower's keys and geometry, and the follower's UID are all arguments, e.g.:
+
+    make_cluster_blob.py --coord-keys a,b,c,d --follower-keys 9 \
+        --follower-uid 0100aa55
 """
 from __future__ import annotations
 
 import argparse
 import struct
 import zlib
+from dataclasses import dataclass, field
 
 # ── constants (mirror include/remappr/config_blob.h + behavior_table.h) ──────
 BLOB_MAGIC = 0x43424D52          # "RMBC"
@@ -51,17 +58,28 @@ FWD_PHYSICAL = 1                 # mode A (raw position)
 
 CLUSTER_UID_MAX = 16
 
-# HID usages for a legible bench keymap (bench14 shield labels 1 2 3 / Q W E /
-# A S D F / Z X C V), plus two off-matrix bench buttons.
-HID = {
-    "1": 0x1E, "2": 0x1F, "3": 0x20,
-    "q": 0x14, "w": 0x1A, "e": 0x08,
-    "a": 0x04, "s": 0x16, "d": 0x07, "f": 0x09,
-    "z": 0x1D, "x": 0x1B, "c": 0x06, "v": 0x19,
-    "0": 0x27, "4": 0x21, "5": 0x22, "9": 0x26, "enter": 0x28,
-}
-BENCH14_LABELS = ["1", "2", "3", "q", "w", "e", "a", "s", "d", "f",
-                  "z", "x", "c", "v"]
+# HID keyboard-page names (HID Usage Tables §10) for legible keymaps. No board
+# facts live here: how many positions a node has, and which key each one types,
+# come from the command line (the board's JSON keymap, or `control_cli.py
+# get-layout` on the device).
+HID = {chr(ord("a") + i): 0x04 + i for i in range(26)}
+HID.update({str(d): 0x1E + d - 1 for d in range(1, 10)})
+HID.update({"0": 0x27, "enter": 0x28, "esc": 0x29, "bspc": 0x2A, "tab": 0x2B,
+            "space": 0x2C})
+
+
+def usage(name: str) -> int:
+    """A key name from HID, or a raw usage (`0x87`)."""
+    if name.lower() in HID:
+        return HID[name.lower()]
+    try:
+        v = int(name, 0)
+    except ValueError:
+        raise ValueError(f"unknown key {name!r}: use one of {sorted(HID)} "
+                         "or a usage like 0x87") from None
+    if not 0x04 <= v <= 0xE7:
+        raise ValueError(f"usage {name} outside 0x04..0xE7")
+    return v
 
 
 class BlobBuilder:
@@ -197,11 +215,6 @@ class BlobBuilder:
         return bytes(self.buf)
 
 
-def follower_uid(node_id: int) -> bytes:
-    """The 4-byte HELLO UID a follower advertises — node_bus.c nb_send_hello()."""
-    return bytes([node_id & 0xFF, (node_id >> 8) & 0xFF, 0xAA, 0x55])
-
-
 def build_key_behaviors(usages: list):
     """One BH_TRANS (index 0) + one BH_KEY per distinct usage. Returns the record
     list and a usage->index map."""
@@ -214,30 +227,50 @@ def build_key_behaviors(usages: list):
     return records, idx_of
 
 
-def build_coordinator(master_bench_b1: bool, follower_id: int,
-                      follower_key: int, config_ver: int) -> bytes:
-    """Whole-cluster keymap: master matrix (0..13), the optional master USER
-    button (14, the remappr-onboard-btn snippet's extra-input node), then the
-    follower key at position_base = master_positions.
-    """
-    master_positions = 15 if master_bench_b1 else 14   # +1 onboard-button position
-    follower_base = master_positions
-    num_positions = follower_base + 1                   # 1x1 follower
+# pattern-check: skip bench blob builders, plain functions over a parameter dataclass
+@dataclass
+class Cluster:
+    """The cluster a coordinator blob describes. Positions and keys are inputs:
+    the coordinator's own positions are `coord` (one usage each, 0 =
+    transparent, in the board's position order), then the follower's block at
+    position_base = len(coord)."""
+    coord: list
+    follower: list = field(default_factory=list)   # usage per follower position
+    follower_uid: bytes = b""                      # as advertised in its HELLO
+    rows: int = 1                                  # follower matrix geometry
 
-    # position -> HID usage (0 = transparent/no key)
-    pos_usage = [0] * num_positions
-    for p, label in enumerate(BENCH14_LABELS):
-        pos_usage[p] = HID[label]
-    if master_bench_b1:
-        pos_usage[14] = HID["0"]                        # onboard USER button (B1)
-    pos_usage[follower_base] = follower_key             # cross-node key
+    @property
+    def base(self) -> int:
+        return len(self.coord)
 
-    used = [u for u in pos_usage if u]
-    records, idx_of = build_key_behaviors(used)
+    @property
+    def cols(self) -> int:
+        return len(self.follower) // self.rows
+
+    def check(self) -> None:
+        if not self.coord:
+            raise ValueError("the coordinator needs at least one position")
+        if not self.follower or len(self.follower) % self.rows:
+            raise ValueError(f"{len(self.follower)} follower keys do not fill "
+                             f"{self.rows} row(s)")
+        if not 1 <= len(self.follower_uid) <= CLUSTER_UID_MAX:
+            raise ValueError(f"follower UID must be 1..{CLUSTER_UID_MAX} bytes")
+
+    def entry(self) -> dict:
+        return {"uid": self.follower_uid, "position_base": self.base,
+                "rows": self.rows, "cols": self.cols,
+                "encoder_base": 0, "pointer_base": 0}
+
+
+def build_coordinator(c: Cluster, config_ver: int) -> bytes:
+    """One-layer whole-cluster keymap plus TBL_CLUSTER for the follower."""
+    c.check()
+    pos_usage = c.coord + c.follower
+    records, idx_of = build_key_behaviors([u for u in pos_usage if u])
     binding = [idx_of[u] if u else 0 for u in pos_usage]  # 0 = BH_TRANS
 
     b = BlobBuilder()
-    b.layer(num_layers=1, num_positions=num_positions)
+    b.layer(num_layers=1, num_positions=len(pos_usage))
     b.behaviors(records)
     b.bindings(binding)                                 # 1 layer -> num_positions
     # fwd_mode PHYSICAL on the coordinator: a MAIN never emits raw positions
@@ -245,99 +278,66 @@ def build_coordinator(master_bench_b1: bool, follower_id: int,
     # CAP_POSITION downstream only when this node's fwd_mode is PHYSICAL — that
     # advertisement is what lets each follower negotiate mode-A onto this link.
     b.personality(0, ROLE_VALID | ROLE_COORD, FWD_PHYSICAL)
-    b.cluster([{
-        "uid": follower_uid(follower_id),
-        "position_base": follower_base,
-        "rows": 1, "cols": 1,
-        "encoder_base": 0, "pointer_base": 0,
-    }])
+    b.cluster([c.entry()])
     return b.finalize(config_ver=config_ver)
 
 
-def build_layer_combo(follower_id: int, config_ver: int) -> bytes:
-    """Cross-node LAYER + COMBO proof (only the two B1 buttons).
+def build_layer_combo(c: Cluster, layer1_key: int, combo_key: int,
+                      config_ver: int) -> bytes:
+    """Cross-node LAYER + COMBO proof.
 
-    Layout (master B1 present -> 15 master positions, follower at 15):
-      * follower B1 (pos 15) = MO(layer 1): held, it raises layer 1 on the
-        coordinator's engine -> the coordinator's own keys resolve on layer 1.
-      * coord B1 (pos 14) = '0' on L0, '5' on L1 -> hold follower B1 + press
-        coord B1 types '5' (CROSS-NODE LAYER: the follower shifts the coord map).
-      * combo {follower B1 (15), coord matrix key 0 ('1')} -> 'x'. A combo needs
-        >=2 keys and the follower has one button, so the chord spans both nodes
-        (CROSS-NODE COMBO). Matched on raw positions before layers, so ANY_LAYER.
+      * the follower's first position (position_base) = MO(layer 1): held, it
+        raises layer 1 on the coordinator's engine.
+      * the coordinator's last position types its own key on L0 and
+        `layer1_key` on L1 -> hold the follower key + press it (CROSS-NODE LAYER).
+      * combo {follower's first position, coordinator position 0} ->
+        `combo_key`. It spans both nodes (CROSS-NODE COMBO), and is matched on
+        raw positions before layers, so ANY_LAYER.
     """
-    master_positions = 15                      # 14 matrix + onboard B1 at 14
-    follower_base = master_positions           # 15
-    num_positions = follower_base + 1          # 16
-    num_layers = 2
-
-    records = [(BH_TRANS, 0, 0, 0, 0, 0, 0, 0)]
-    idx = {}
-
-    def key(usage):
-        if usage not in idx:
-            idx[usage] = len(records)
-            records.append((BH_KEY, 0, 0, usage, 0, 0, 0, 0))
-        return idx[usage]
-
-    for label in BENCH14_LABELS:               # matrix letters (also combo pos 0)
-        key(HID[label])
-    key(HID["0"]); key(HID["5"]); key(HID["x"])
+    c.check()
+    probe = c.base - 1
+    num_positions = c.base + len(c.follower)
+    layer0 = c.coord + [0] + c.follower[1:]               # [base] becomes MO
+    records, idx_of = build_key_behaviors([u for u in layer0 if u] +
+                                          [layer1_key, combo_key])
     mo_idx = len(records)
     records.append((BH_MOMENTARY, 0, 0, 0, 1, 0, 0, 0))   # hold = layer 1
 
-    layer0 = [0] * num_positions               # 0 = BH_TRANS
-    for p, label in enumerate(BENCH14_LABELS):
-        layer0[p] = idx[HID[label]]
-    layer0[14] = idx[HID["0"]]                 # coord B1 -> '0'
-    layer0[15] = mo_idx                        # follower B1 -> MO(L1)
-
-    layer1 = [0] * num_positions               # all TRANS (fall through)...
-    layer1[14] = idx[HID["5"]]                 # ...except coord B1 -> '5'
+    bind0 = [idx_of[u] if u else 0 for u in layer0]       # 0 = BH_TRANS
+    bind0[c.base] = mo_idx
+    bind1 = [0] * num_positions                           # all TRANS...
+    bind1[probe] = idx_of[layer1_key]                     # ...but the probe
 
     b = BlobBuilder()
-    b.layer(num_layers=num_layers, num_positions=num_positions)
+    b.layer(num_layers=2, num_positions=num_positions)
     b.behaviors(records)
-    b.bindings(layer0 + layer1)                # layer-major
-    b.combos([{"positions": [follower_base, 0], "timeout": 500,
-               "layer": COMBO_ANY_LAYER, "out": idx[HID["x"]]}])
+    b.bindings(bind0 + bind1)                             # layer-major
+    b.combos([{"positions": [c.base, 0], "timeout": 500,
+               "layer": COMBO_ANY_LAYER, "out": idx_of[combo_key]}])
     b.personality(0, ROLE_VALID | ROLE_COORD, FWD_PHYSICAL)
-    b.cluster([{
-        "uid": follower_uid(follower_id),
-        "position_base": follower_base,
-        "rows": 1, "cols": 1,
-        "encoder_base": 0, "pointer_base": 0,
-    }])
+    b.cluster([c.entry()])
     return b.finalize(config_ver=config_ver)
 
 
-# pattern-check: skip bench blob variant, reuses existing BlobBuilder inline
-def build_hotplug(follower_key: int, config_ver: int,
-                  num_positions: int = 40, encoders: bool = False) -> bytes:
+def build_hotplug(c: Cluster, num_positions: int, config_ver: int,
+                  encoder_keys: tuple | None = None) -> bytes:
     """§N4c self-describing join: whole-cluster keymap with free headroom and
     NO TBL_CLUSTER. The coordinator activates the map EMPTY (kb_apply_cluster)
     and places a joining follower from its HELLO geometry, first-fit above the
-    coordinator's own 15 positions — so every headroom position (15..N-1) binds
-    the same key: wherever the follower lands, its B1 types it.
+    coordinator's own positions — so every headroom position binds the same key
+    (`c.follower[0]`): wherever the follower lands, its key types it.
 
-    With `encoders`, also carry a §4a TBL_ENCODER covering the whole cluster
-    encoder index space: the coordinator owns no encoder (no gpio-qdec in its
-    devicetree), so a follower's is placed from index 0 up — bind a span of
-    indices so a detent types regardless of where it lands. CW -> '4',
-    CCW -> '5', any layer."""
-    master_positions = 15                      # 14 matrix + onboard B1 at 14
-    assert num_positions > master_positions
-
-    pos_usage = [0] * num_positions
-    for p, label in enumerate(BENCH14_LABELS):
-        pos_usage[p] = HID[label]
-    pos_usage[14] = HID["0"]                   # coord B1
-    for p in range(master_positions, num_positions):
-        pos_usage[p] = follower_key            # anywhere a follower is placed
-
-    used = [u for u in pos_usage if u]
-    if encoders:
-        used += [HID["4"], HID["5"]]
+    With `encoder_keys` (CW, CCW usages), also carry a §4a TBL_ENCODER covering
+    cluster encoder indices 0..3: a follower's encoder is placed from index 0 up
+    when the coordinator owns none, so bind a span of indices so a detent types
+    wherever it lands. Any layer."""
+    if not c.coord or not c.follower:
+        raise ValueError("hotplug needs coordinator keys and a follower key")
+    if num_positions <= c.base:
+        raise ValueError(f"--positions {num_positions} leaves no headroom above "
+                         f"the coordinator's {c.base}")
+    pos_usage = c.coord + [c.follower[0]] * (num_positions - c.base)
+    used = [u for u in pos_usage if u] + list(encoder_keys or ())
     records, idx_of = build_key_behaviors(used)
     binding = [idx_of[u] if u else 0 for u in pos_usage]
 
@@ -345,10 +345,10 @@ def build_hotplug(follower_key: int, config_ver: int,
     b.layer(num_layers=1, num_positions=num_positions)
     b.behaviors(records)
     b.bindings(binding)
-    if encoders:
+    if encoder_keys:
+        cw, ccw = encoder_keys
         b.encoders([{"index": i, "layer": ENC_ANY_LAYER,
-                     "cw": idx_of[HID["4"]], "ccw": idx_of[HID["5"]]}
-                    for i in range(4)])
+                     "cw": idx_of[cw], "ccw": idx_of[ccw]} for i in range(4)])
     b.personality(0, ROLE_VALID | ROLE_COORD, FWD_PHYSICAL)
     # deliberately NO b.cluster(): the empty-map activation is the test
     return b.finalize(config_ver=config_ver)
@@ -385,63 +385,108 @@ def verify(blob: bytes) -> dict:
     return {"schema": schema, "min_reader": minr, "config_ver": cver, "tables": tables}
 
 
-def main() -> None:
+def key_list(text: str) -> list:
+    """argparse type: comma-separated key names or usages; `-` = transparent."""
+    try:
+        return [0 if k == "-" else usage(k) for k in text.split(",") if k]
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
+def key_arg(text: str) -> int:
+    """argparse type: one key name or usage."""
+    try:
+        return usage(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+
+
+def uid_arg(text: str) -> bytes:
+    """argparse type: a hex UID (`0100aa55`)."""
+    try:
+        return bytes.fromhex(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"bad hex UID {text!r}") from None
+
+
+def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out-coord", default="coord_modea.blob",
                     help="coordinator blob path")
     ap.add_argument("--out-follower", default=None,
                     help="also emit a follower mode-A blob at this path")
-    ap.add_argument("--master-b1", action="store_true",
-                    help="master carries the onboard B1 button (position 14, remappr-onboard-btn)")
-    ap.add_argument("--follower-id", type=int, default=1,
-                    help="follower CONFIG_REMAPPR_NODE_BUS_NODE_ID (default 1)")
-    ap.add_argument("--follower-key", default="9",
-                    help="key the follower's B1 resolves to on the coordinator")
+    ap.add_argument("--coord-keys", type=key_list, required=True,
+                    help="the key each coordinator position types, in position "
+                         "order, comma-separated (`-` = transparent). Take the "
+                         "positions from the board's JSON keymap or "
+                         "`control_cli.py get-layout`")
+    ap.add_argument("--follower-keys", type=key_list, default=[usage("9")],
+                    help="the key each follower position types (default: one "
+                         "position, '9'). hotplug binds the first to all headroom")
+    ap.add_argument("--follower-rows", type=int, default=1,
+                    help="follower matrix rows; columns = keys / rows (default 1)")
+    ap.add_argument("--follower-uid", type=uid_arg,
+                    help="hex UID the follower advertises in its node-bus HELLO "
+                         "(node_bus.c nb_send_hello). Needed except in hotplug")
     ap.add_argument("--config-ver", type=int, default=1,
                     help="§19 monotonic config_version (must exceed stored)")
     ap.add_argument("--mode", choices=["single", "layer-combo", "hotplug"],
                     default="single",
-                    help="single: one-layer cross-node key. layer-combo: 2-layer "
-                         "+ TBL_COMBO cross-node layer/combo proof (implies master "
-                         "B1). hotplug: NO TBL_CLUSTER, headroom keymap — §N4c "
-                         "self-describing join places the follower at runtime")
-    ap.add_argument("--encoder", action="store_true",
-                    help="hotplug mode: also carry a §4a TBL_ENCODER "
-                         "(cluster encoders 0..3 -> CW '4' / CCW '5')")
+                    help="single: one-layer cross-node keymap. layer-combo: 2-layer "
+                         "+ TBL_COMBO cross-node layer/combo proof. hotplug: NO "
+                         "TBL_CLUSTER, headroom keymap — §N4c self-describing join "
+                         "places the follower at runtime")
+    ap.add_argument("--layer1-key", type=key_arg, default=usage("5"),
+                    help="layer-combo: the coordinator's last position on layer 1")
+    ap.add_argument("--combo-key", type=key_arg, default=usage("x"),
+                    help="layer-combo: output of the cross-node combo")
+    ap.add_argument("--positions", type=int, default=40,
+                    help="hotplug: whole-cluster positions incl. headroom")
+    ap.add_argument("--encoder-keys", type=key_list, default=None,
+                    help="hotplug: also carry a §4a TBL_ENCODER, cluster encoders "
+                         "0..3 -> CW,CCW (e.g. 4,5)")
     args = ap.parse_args()
+    if args.mode != "hotplug" and args.follower_uid is None:
+        ap.error(f"--mode {args.mode} needs --follower-uid")
+    if args.encoder_keys is not None and len(args.encoder_keys) != 2:
+        ap.error("--encoder-keys takes two keys: CW,CCW")
+    return args
 
-    fkey = HID.get(args.follower_key)
-    if fkey is None:
-        ap.error(f"unknown --follower-key {args.follower_key!r}; "
-                 f"choose from {sorted(HID)}")
 
+def build(args: argparse.Namespace) -> bytes:
+    c = Cluster(coord=args.coord_keys, follower=args.follower_keys,
+                follower_uid=args.follower_uid or b"", rows=args.follower_rows)
     if args.mode == "layer-combo":
-        coord = build_layer_combo(args.follower_id, args.config_ver)
-    elif args.mode == "hotplug":
-        coord = build_hotplug(fkey, args.config_ver, encoders=args.encoder)
-    else:
-        coord = build_coordinator(args.master_b1, args.follower_id, fkey,
-                                  args.config_ver)
+        return build_layer_combo(c, args.layer1_key, args.combo_key,
+                                 args.config_ver)
+    if args.mode == "hotplug":
+        enc = tuple(args.encoder_keys) if args.encoder_keys else None
+        return build_hotplug(c, args.positions, args.config_ver, enc)
+    return build_coordinator(c, args.config_ver)
+
+
+def main() -> None:
+    args = parse_args()
+    try:
+        coord = build(args)
+    except ValueError as e:
+        raise SystemExit(f"make_cluster_blob: {e}") from None
     info = verify(coord)
     with open(args.out_coord, "wb") as f:
         f.write(coord)
-    fbase = 15 if (args.master_b1 or args.mode != "single") else 14
+    base = len(args.coord_keys)
     print(f"coordinator blob: {args.out_coord}  ({len(coord)} B)  mode={args.mode}")
     print(f"  tables: {sorted(info['tables'])}  config_ver={info['config_ver']}")
     if args.mode == "hotplug":
-        print(f"  NO TBL_CLUSTER; positions {fbase}.. free for runtime placement")
-        print(f"  KEY:   placed follower B1 -> {args.follower_key!r} (0x{fkey:02x})")
-        if args.encoder:
-            print("  ENC:   cluster encoders 0..3 -> CW '4' / CCW '5' (§4a)")
+        print(f"  NO TBL_CLUSTER; positions {base}..{args.positions - 1} free "
+              "for runtime placement")
     else:
-        print(f"  follower UID {follower_uid(args.follower_id).hex()} "
-              f"-> position {fbase}")
+        print(f"  follower UID {args.follower_uid.hex()} -> position {base}")
     if args.mode == "layer-combo":
-        print("  LAYER: hold follower B1 + press coord B1 -> '5' (vs '0' on L0)")
-        print("  COMBO: follower B1 + coord matrix key '1' (pos 0) -> 'x'")
-    elif args.mode == "single":
-        print(f"  KEY:   follower B1 -> {args.follower_key!r} (0x{fkey:02x})")
+        print(f"  LAYER: hold follower pos {base} + press coord pos {base - 1} "
+              f"-> 0x{args.layer1_key:02x} on L1")
+        print(f"  COMBO: follower pos {base} + coord pos 0 -> 0x{args.combo_key:02x}")
 
     if args.out_follower:
         fol = build_follower(args.config_ver)
