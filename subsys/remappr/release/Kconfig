@@ -1,0 +1,34 @@
+# Remappr release build profile (audit 2026-11 track F).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RELEASE
+	bool "Release build profile"
+	depends on REMAPPR
+	# Release builds pair over LE Secure Connections only. Zephyr already
+	# defaults BT_SMP_SC_PAIR_ONLY to y; this dependency turns a fragment that
+	# re-enables legacy pairing into a Kconfig error ("REMAPPR_RELEASE was
+	# assigned y but got n") instead of a quietly weaker release image.
+	depends on !BT_SMP || BT_SMP_SC_PAIR_ONLY
+	help
+	  Set by the remappr-release snippet (snippets/remappr-release), which
+	  also carries the rest of the profile: control auth, the watchdog, no
+	  shell, deferred logging and no debug-level logs.
+
+	  This symbol adds no code. It makes the build check its own inputs:
+	  the MCUboot signing key must be one the builder supplied (not
+	  MCUboot's published development key and not a file inside this
+	  repository), and a control plane with no authentication is reported
+	  at configure time. See subsys/remappr/release/CMakeLists.txt.
+
+if REMAPPR_RELEASE
+
+config REMAPPR_RELEASE_ALLOW_DEV_KEY
+	bool "Allow the MCUboot development key (compile checks only)"
+	help
+	  Lets a release-profile build sign with MCUboot's published
+	  development key, with a warning instead of an error. Only for
+	  compile-checking the release profile where no real key exists (the
+	  twister build scenarios). Anyone can sign an image with that key, so
+	  an image built this way must never be shipped.
+
+endif # REMAPPR_RELEASE

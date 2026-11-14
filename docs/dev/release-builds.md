@@ -1,0 +1,100 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Release builds
+
+A plain `west build` makes a **dev build**. Dev builds are easy to work with:
+any host can rewrite the config with no handshake, the watchdog is off so a
+debugger can halt the core, and a HIL fragment can add a shell. A device you
+ship must not work that way.
+
+The `remappr-release` snippet turns a dev build into a **release build**. Dev
+defaults do not change. The snippet is the only switch.
+
+## How to build one
+
+1. Make a signing key once. Keep it outside this repository and back it up.
+   The key type must match the board's MCUboot signature type (table below):
+
+   ```sh
+   python3 bootloader/mcuboot/scripts/imgtool.py keygen -t rsa-2048 \
+   	-k ~/keys/remappr-u5.pem
+   ```
+
+2. Build with the snippet and pass the key's absolute path. The `\"` quoting is
+   needed because the value is a Kconfig string:
+
+   ```sh
+   west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
+   	-S remappr-release -- -Dkeyboard_node_SHIELD=remappr_proto_matrix \
+   	-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$HOME/keys/remappr-u5.pem\"
+   ```
+
+   To avoid typing the key path each time, put the line
+   `SB_CONFIG_BOOT_SIGNATURE_KEY_FILE="/abs/path/key.pem"` in a sysbuild conf
+   file outside the repo and pass `-DSB_EXTRA_CONF_FILE=/abs/path/release.conf`.
+
+3. Combine it with feature snippets as usual. Put `remappr-release` last so its
+   settings win: `-S remappr-ble -S remappr-release`.
+
+MCUboot builds its public key from the same file, so a device flashed with
+this bootloader boots only images you signed. Dev-key images no longer boot on
+it, and release images do not boot on a dev-key bootloader.
+
+| Board | MCUboot | Signature type | `imgtool keygen -t` |
+| --- | --- | --- | --- |
+| `nucleo_u5a5zj_q`, `nucleo_u575zi_q` | yes | RSA-2048 | `rsa-2048` |
+| `nrf54lm20dk/nrf54lm20a/cpuapp` | yes | ED25519 | `ed25519` |
+| `nrf52840dk/nrf52840`, `nrf52840dongle/nrf52840`, `promicro_nrf52840/nrf52840/uf2` | no | none (image not signed) | none |
+
+The signature type comes from the board's sysbuild defaults. To check it, look
+for `SB_CONFIG_BOOT_SIGNATURE_TYPE_*` in `<build>/zephyr/.config`.
+
+## What the snippet changes
+
+| Setting | Dev build | Release build |
+| --- | --- | --- |
+| Control auth (§19): `CONFIG_REMAPPR_CONTROL_AUTH`, `_SVC` | off in keyboard_node's board confs | on for U5A5, U575, nRF54LM20 and promicro (the boards where keyboard_node has auth) |
+| BLE pairing | `BT_SMP_SC_PAIR_ONLY=y` is Zephyr's default | `CONFIG_REMAPPR_RELEASE` depends on it, so a fragment that turns legacy pairing back on stops the build |
+| `CONFIG_REMAPPR_WATCHDOG` | off | on. STM32 Nucleo boards also get `&iwdg` enabled. |
+| Shell (`CONFIG_SHELL`) | off unless a HIL fragment adds it | forced off. A fragment that still needs a shell command set fails Kconfig. |
+| Log mode | deferred. Immediate on the dongle DK and cluster_node. | deferred on the nRF52840 DK (the dongle). cluster_node is not covered. |
+| Debug logs | per module | compiled out (`CONFIG_LOG_MAX_LEVEL=3`). Info, warning and error logs stay. |
+
+LE Secure Connections pairing is required, not *Secure Connections Only* mode
+(`BT_SMP_SC_ONLY`). That mode asks for authenticated (MITM) pairing, and the
+firmware has no passkey or numeric-comparison input. The connection still asks
+for an encrypted link (security level 2), as dev builds do.
+
+## What the build checks
+
+`CONFIG_REMAPPR_RELEASE=y` adds no code. It adds configure-time checks
+(`subsys/remappr/release/CMakeLists.txt`):
+
+- **The signing key must be yours.** The build stops if the key is empty or
+  missing, if it is one of MCUboot's published `root-*.pem` / `enc-*.pem` files,
+  or if it is inside this repository. It also stops if
+  `CONFIG_MCUBOOT_GENERATE_UNSIGNED_IMAGE=y`. The same rules apply to an
+  encryption key if one is set.
+- **No MCUboot on this board:** a warning that the image is unsigned.
+- **A control plane without auth:** a warning. Today that is the mouse and the
+  dongle. They take config over USB but have no auth yet.
+
+## Compile checks without a real key
+
+The twister scenarios (`app/*/sample.yaml`, the `*.release` ones) have no real
+key. On MCUboot boards they set `CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y`. That
+option turns the dev-key error into a warning, and it exists only for these
+compile checks. Never ship an image built with it: anyone can sign images for
+that bootloader.
+
+```sh
+twister -T remappr-firmware/app --all --build-only --disable-warnings-as-errors \
+	-s app.keyboard_node.nucleo_u5a5.release
+```
+
+## Not covered yet
+
+- Control auth on the mouse and the dongle: it needs control-path code first.
+- Locking the debug port (STM32 RDP, nRF APPROTECT). This is a one-way
+  provisioning step, not a build setting.
+- MCUboot hardening, such as downgrade prevention, and BLE privacy (resolvable
+  private addresses).

@@ -48,6 +48,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [dev/adding-a-wireless-family.md](dev/adding-a-wireless-family.md) | Adding a wireless MCU family (`subsys/remappr/wireless/<vendor>`) |
 | [dev/adding-a-radio-backend.md](dev/adding-a-radio-backend.md) | Adding a 2.4 GHz radio PHY backend |
 | [dev/ide-clion.md](dev/ide-clion.md) | CLion / CMake presets |
+| [dev/release-builds.md](dev/release-builds.md) | Release builds: the `remappr-release` snippet, signing keys, what it changes |
 
 ## Bench (hardware-in-the-loop)
 
