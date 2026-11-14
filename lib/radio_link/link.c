@@ -37,6 +37,7 @@ int rl_set_state(struct remappr_link *link, enum remappr_link_state s)
 		link->mouse_resend = false;
 		link->mouse_in_flight = false;
 		rl_gamepad_link_lost(link);
+		rl_kbd_ext_link_lost(link);
 		if (s == REMAPPR_LINK_SEARCHING) {
 			link->stat_resync++; /* §20 observability counter */
 			/* Hunt from the top: the map just lost is the best guess. */

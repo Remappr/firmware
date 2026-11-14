@@ -63,6 +63,16 @@ config REMAPPR_RADIO_AUTOPAIR
 	  action — the dongle's pairing button still gates the exchange
 	  (§17). Disable to require an explicit remappr_radio_pair() call.
 
+config REMAPPR_RADIO_CHMEM_SAVE_DELAY_MS
+	int "Delay before saving the remembered channels (ms)"
+	default 2000
+	range 0 60000
+	help
+	  A node remembers the dongle's hop map so a reboot links fast. The map
+	  comes from (unauthenticated) beacons, so it is saved only after it has
+	  stayed the same for this long, and only when it differs from what flash
+	  holds. The save runs on the system workqueue, never the link thread.
+
 config REMAPPR_RADIO_SPI_NOP_RETRIES
 	int "SPI tier: re-reads when DATA_READY is up but a NOP was clocked"
 	depends on REMAPPR_RADIO_SPI

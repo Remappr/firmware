@@ -27,6 +27,7 @@
 
 #if defined(CONFIG_REMAPPR_HID)
 #include <remappr/hid.h>
+#include <remappr/usbd.h> /* remappr_usbd_suspended: the sink's waking() */
 #endif
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 #include <remappr/hid_mouse.h> /* pointer node's USB output (N7) */
@@ -63,6 +64,9 @@ static const struct remappr_hid_sink usb_sink = {
 	.set_modifiers = remappr_hid_set_modifiers,
 	.set_state = remappr_hid_set_state,
 	.submit = remappr_hid_submit,
+	/* ready() stays true while a remote wakeup is pending (usbd.c
+	 * remappr_usbd_reachable), so suspended = waking here. */
+	.waking = remappr_usbd_suspended,
 	.consumer = remappr_hid_consumer,
 	.sysctrl = remappr_hid_sysctrl,
 #elif defined(CONFIG_REMAPPR_HID_MOUSE)
@@ -146,6 +150,9 @@ static const struct remappr_hid_sink ble_sink = {
 	/* Without the report there is no system-control leg on this transport, so
 	 * the key is a no-op here rather than misdirected. */
 	.sysctrl = NULL,
+#endif
+#if defined(CONFIG_REMAPPR_BLE_MOUSE)
+	.mouse = remappr_ble_mouse, /* mouse keys / pointer over HOGP */
 #endif
 };
 #endif

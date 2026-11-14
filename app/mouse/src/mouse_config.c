@@ -191,6 +191,11 @@ static bool cpi_ok(uint16_t cpi)
 
 #define LIVE_KEY "remappr/mouse/live"
 
+/* What flash holds, and the latest overrides waiting for live_store(). */
+static struct k_spinlock live_lock;
+static struct live_overrides live_pending;
+static struct live_overrides live_saved;
+
 static int live_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 			void *cb_arg, void *param)
 {
@@ -202,6 +207,7 @@ static int live_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 	if (read_cb(cb_arg, &live, sizeof(live)) != (ssize_t)sizeof(live)) {
 		memset(&live, 0, sizeof(live));
 	}
+	live_saved = live;
 	return 0;
 }
 
@@ -217,15 +223,43 @@ static void live_load(void)
 	}
 }
 
-static void live_store(void)
+/* An app slider sends SET_DPI tens of times a second; writing each one would
+ * wear the flash and stall the control thread. The latest overrides are saved
+ * once the changes stop for a moment, and only when they differ from what flash
+ * holds. The control thread hands a snapshot to the work item under the lock. */
+
+static void live_save_work_fn(struct k_work *work)
 {
-	int err = (live.set != 0U)
-			  ? settings_save_one(LIVE_KEY, &live, sizeof(live))
-			  : settings_delete(LIVE_KEY);
+	ARG_UNUSED(work);
+	struct live_overrides snap;
+	k_spinlock_key_t key = k_spin_lock(&live_lock);
+
+	snap = live_pending;
+	k_spin_unlock(&live_lock, key);
+	if (memcmp(&snap, &live_saved, sizeof(snap)) == 0) {
+		return;
+	}
+
+	int err = (snap.set != 0U) ? settings_save_one(LIVE_KEY, &snap, sizeof(snap))
+				   : settings_delete(LIVE_KEY);
 
 	if (err) {
 		LOG_WRN("Live settings not saved (%d)", err);
+		return;
 	}
+	live_saved = snap;
+}
+
+static K_WORK_DELAYABLE_DEFINE(live_save_work, live_save_work_fn);
+
+static void live_store(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&live_lock);
+
+	live_pending = live;
+	k_spin_unlock(&live_lock, key);
+	(void)k_work_reschedule(&live_save_work,
+				K_MSEC(CONFIG_REMAPPR_MOUSE_LIVE_SAVE_DELAY_MS));
 }
 #else
 static void live_load(void)
@@ -385,6 +419,32 @@ static int get_motion_config(void *user, struct remappr_control_motion_config *o
 	return 0;
 }
 
+/* Drop stored overrides this build would not accept from the app: a record
+ * from another firmware version, or a DPI the sensor no longer supports, must
+ * not reach the sensor. */
+static void live_validate(void)
+{
+	uint8_t keep = live.set;
+
+	if ((keep & LIVE_DPI) && (live.dpi == 0U || !cpi_ok(live.dpi))) {
+		keep &= (uint8_t)~LIVE_DPI;
+	}
+	if ((keep & LIVE_ACCEL) && live.accel_profile > REMAPPR_MOUSE_ACCEL_CURVE) {
+		keep &= (uint8_t)~LIVE_ACCEL;
+	}
+	if ((keep & LIVE_SCROLL) && live.scroll_mode > REMAPPR_MOUSE_SCROLL_INVERTED) {
+		keep &= (uint8_t)~LIVE_SCROLL;
+	}
+	keep &= (uint8_t)(LIVE_DPI | LIVE_ACCEL | LIVE_SCROLL);
+	if (keep == live.set) {
+		return;
+	}
+	LOG_WRN("Stored live overrides 0x%02x not valid here; keeping 0x%02x",
+		live.set, keep);
+	live.set = keep;
+	live_store();
+}
+
 /* Record one live override under the active config and apply it. */
 static void live_set(uint8_t bit)
 {
@@ -460,6 +520,7 @@ int mouse_config_init(void)
 	/* The overrides must be in place before the stored config is applied, so
 	 * apply() can tell whether they still belong to it. */
 	live_load();
+	live_validate();
 	int rc = remappr_device_config_init(&desc);
 
 	remappr_control_set_mouse_ops(remappr_device_config_control(), &mouse_ops,

@@ -193,6 +193,14 @@ enum remappr_radio_report {
 	 *  repaired and a stick let go never stays deflected. Input-class 4 B
 	 *  MIC. An older dongle drops it as unknown (append-only enum). */
 	REMAPPR_RADIO_REPORT_GAMEPAD   = 0x0B,
+	/** Keyboard usages 0x78..0xA7 (International, LANG, keypad comma,
+	 *  keyboard-page Mute/Volume) that the frozen 16-byte KBD_STATE bitmap
+	 *  cannot hold: the remaining REMAPPR_RADIO_KBD_EXT_PAYLOAD bytes of the
+	 *  NKRO bitmap, full-state. Sent when it changes and re-sent, freshly
+	 *  sealed, until ACKed (like GAMEPAD). The dongle ORs it into its NKRO
+	 *  report. Input-class 4 B MIC. An older dongle drops it as unknown
+	 *  (append-only enum) — those keys stay silent there, as before. */
+	REMAPPR_RADIO_REPORT_KBD_EXT   = 0x0C,
 };
 
 #define REMAPPR_RADIO_HDR_LEN      2U
@@ -213,6 +221,8 @@ enum remappr_radio_report {
  *  gamepad report (remappr_joy_report_encode()), carried verbatim. */
 #define REMAPPR_RADIO_GAMEPAD_PAYLOAD   17U
 #define REMAPPR_RADIO_GAMEPAD_HAT_CENTRED 8U /**< hat value for "no direction" */
+/** KBD_EXT: NKRO bitmap bytes 15..20 (usages 0x78..0xA7). */
+#define REMAPPR_RADIO_KBD_EXT_PAYLOAD   6U
 /** Initialiser for the neutral gamepad payload: no buttons, hat centred,
  *  every axis at 0. What the dongle drives when the joystick's link drops.
  *  Lists all 17 bytes, so an unsized array takes the full payload size. */

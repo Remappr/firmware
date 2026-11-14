@@ -78,6 +78,13 @@ struct remappr_hid_sink {
 	/** Flush the pending report. @return 0, -EAGAIN if not ready, else errno. */
 	int (*submit)(void);
 
+	/** Optional: @return true while this transport's host sleeps and a wakeup
+	 *  it asked for is still pending (USB remote wakeup). A refused report is
+	 *  then owed here, not a stall: the arbiter neither cools the link nor
+	 *  falls through, so the key wakes the host and types on it, never on a
+	 *  fallback host. NULL = the transport never waits for a wakeup. */
+	bool (*waking)(void);
+
 	/** Optional fast path: replace the whole pending keyboard state (modifiers +
 	 *  bitmap) in one copy. When set, the arbiter calls it instead of
 	 *  set_modifiers + a set_key per usage; NULL keeps that loop. The state it

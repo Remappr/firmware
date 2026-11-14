@@ -69,6 +69,12 @@ void remappr_control_set_profiles(struct remappr_control *c,
 	c->profile_action_user = action_user;
 }
 
+void remappr_control_set_profile_cmd(struct remappr_control *c,
+				     remappr_control_profile_cmd_fn cmd)
+{
+	c->profile_cmd = cmd;
+}
+
 void remappr_control_set_rgb_handler(struct remappr_control *c,
 				     remappr_control_rgb_fn fn, void *user)
 {
@@ -227,6 +233,26 @@ static uint8_t h_device_info(struct remappr_control *c, uint8_t *data,
 	return REMAPPR_CTRL_OK;
 }
 
+/* A committed config the device could not activate must not stay active: put
+ * the previous config back in the store and run it again, so the device keeps
+ * what worked and the next boot does too (instead of booting a config that
+ * fails, or reseeding over the user's last good one). */
+static void revert_failed_commit(struct remappr_control *c)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	/* A failed revert (flash error) still leaves the store's RAM view on the
+	 * previous slot or on none; the reply to the host is ERR_ACTIVATE anyway. */
+	(void)remappr_config_store_revert_commit(c->store);
+	if (remappr_config_store_active(c->store, &buf, &len) != REMAPPR_STORE_OK) {
+		return; /* first-ever config: the device stays on its defaults */
+	}
+	/* The previous config activated before; if it no longer does, the
+	 * activate hook has already fallen back to the defaults. */
+	(void)c->activate(c->activate_user, buf, len);
+}
+
 static uint8_t h_commit(struct remappr_control *c)
 {
 	int rc = remappr_config_store_commit(c->store);
@@ -243,6 +269,7 @@ static uint8_t h_commit(struct remappr_control *c)
 			return REMAPPR_CTRL_ERR_STATE;
 		}
 		if (c->activate(c->activate_user, buf, len) != 0) {
+			revert_failed_commit(c);
 			return REMAPPR_CTRL_ERR_ACTIVATE;
 		}
 	}
@@ -340,6 +367,12 @@ static uint8_t h_profile_op(struct remappr_control *c, uint8_t cmd,
 	 * silent no-op (remappr_profile_* would return ACT_NONE). */
 	if (remappr_profile_slot(c->profiles, idx) == NULL) {
 		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	if (c->profile_cmd != NULL) {
+		return c->profile_cmd(cmd == REMAPPR_CMD_SELECT_PROFILE, idx) == 0
+			       ? REMAPPR_CTRL_OK
+			       : REMAPPR_CTRL_ERR_STATE;
 	}
 
 	uint32_t action = cmd == REMAPPR_CMD_SELECT_PROFILE

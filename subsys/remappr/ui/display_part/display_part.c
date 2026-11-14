@@ -223,7 +223,17 @@ static void level_apply(struct disp *p)
 			rc = display_blanking_off(p->dev);
 		}
 	}
-	LOG_DBG("%s brightness %u%% -> %u%% (%d)", p->dev->name, p->shown, eff, rc);
+	if (rc == -ENOSYS || rc == -ENOTSUP) {
+		rc = 0; /* the panel has no such control: nothing to retry */
+	}
+	if (rc != 0) {
+		/* Keep the old level as what is shown, so the next apply retries
+		 * instead of believing the panel already changed. */
+		LOG_WRN("%s brightness %u%% -> %u%% failed (%d)", p->dev->name, p->shown,
+			eff, rc);
+		return;
+	}
+	LOG_DBG("%s brightness %u%% -> %u%%", p->dev->name, p->shown, eff);
 	p->shown = eff;
 }
 

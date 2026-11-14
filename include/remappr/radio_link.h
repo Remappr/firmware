@@ -388,6 +388,12 @@ struct remappr_link {
 	struct remappr_kbd_tx kbd_tx;
 	struct remappr_radio_mouse mouse_acc;
 	bool     mouse_pending;
+	/* Buttons in the last mouse frame sent, and a button state owed after the
+	 * pending frame: a press and its release between two sends must both reach
+	 * the host, so the frame keeps the unsent press and the release follows. */
+	uint8_t  mouse_sent_buttons;
+	uint8_t  mouse_next_buttons;
+	bool     mouse_next_owed;
 	/* §15 mouse delivery. Deltas are relative: a frame lost on air loses its
 	 * motion, and adding its deltas back would double them whenever only the
 	 * ACK was lost. So the sealed frame is kept until its ACK verdict, and an
@@ -412,6 +418,16 @@ struct remappr_link {
 	uint8_t  gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 	bool     gamepad_unacked;
 	bool     gamepad_in_flight;
+	/* KBD_EXT (usages 0x78..0xA7): kbd_ext is the state on the air, owed
+	 * until an ACKed frame carries it; newer states wait in kbd_ext_q (ring,
+	 * REMAPPR_LINK_KBD_QUEUE_DEPTH) like kbd_q, so the press of an instant
+	 * tap is not overwritten by its release before it leaves. */
+	uint8_t  kbd_ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+	uint8_t  kbd_ext_q[REMAPPR_LINK_KBD_QUEUE_DEPTH][REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+	uint8_t  kbd_ext_q_head;
+	uint8_t  kbd_ext_q_count;
+	bool     kbd_ext_unacked;
+	bool     kbd_ext_in_flight;
 	uint16_t consumer;
 	uint8_t  consumer_reps;
 	uint8_t  system;
@@ -675,6 +691,11 @@ int remappr_link_input_mouse(struct remappr_link *link,
  *  next owned slot and re-sent, newest first, until the dongle ACKs it. No-op
  *  when identical to the newest state held. After a link loss a state off
  *  neutral is sent again once linked (the dongle put it back to neutral). */
+/** Queue the newest KBD_EXT state (usages 0x78..0xA7, NKRO bitmap bytes
+ *  15..20). Sent until ACKed; an unchanged state is a no-op. */
+int remappr_link_input_kbd_ext(struct remappr_link *link,
+			       const uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD]);
+
 int remappr_link_input_gamepad(struct remappr_link *link,
 			       const uint8_t report[REMAPPR_RADIO_GAMEPAD_PAYLOAD]);
 

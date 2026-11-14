@@ -92,9 +92,9 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* TBL_RADIO -> remappr_radio_apply_settings */
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h> /* TBL_POWER */
-#endif
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_blob.h>
@@ -746,14 +746,18 @@ void kb_seed_builtin_config(const struct remappr_keymap *km)
 		return; /* recovery: never overwrite the suspect stored config */
 	}
 #endif
-	/* Reached only when no decodable config loaded (kb_engine.c calls us in the
-	 * "no stored config" branch): either the store is empty, or its active blob
-	 * failed to decode — e.g. a half-committed bad push, since h_commit() flips a
-	 * blob active *before* activation, so a config the engine rejects still
-	 * lingers as the active slot. Seed the built-in keymap either way; pick a
-	 * config_version one past any lingering active so the §21 monotonic commit
-	 * accepts it (a valid stored config never reaches here — it loads instead). */
-	const uint32_t seed_ver = cfg_store.active_version + 1U;
+	/* Reached when no decodable config loaded (kb_engine.c calls us in the
+	 * "no stored config" branch). Seed only a store that holds no blob at all.
+	 * A blob this image refuses or cannot decode is most likely the user's
+	 * config from another firmware version: seeding would erase it, and with it
+	 * the way back by re-flashing the older firmware. The engine already runs
+	 * the built-in keymap from RAM, so the board types either way. */
+	if (remappr_config_store_has_stored_blob(&cfg_store)) {
+		LOG_WRN("Stored config not usable by this firmware; running the "
+			"built-in keymap and keeping the stored config");
+		return;
+	}
+	const uint32_t seed_ver = 1U;
 
 	/* Encode straight into the store's scratch buffer rather than a dedicated
 	 * one that would sit idle in RAM for the life of the image after this

@@ -110,3 +110,21 @@ ZTEST(radio_beacon, test_length_policing)
 	zassert_equal(remappr_radio_beacon_encode(&b, wire, 9U + 9U),
 		      REMAPPR_RP_ENOSPC);
 }
+
+/* Audit 2026-11 #73: a channel past the band is refused on the wire, so a
+ * beacon can never put it in the hop map or the stored channel memory. */
+ZTEST(radio_beacon, test_channel_out_of_band_refused)
+{
+	uint8_t wire[REMAPPR_RADIO_BEACON_WIRE_MAX];
+	struct remappr_radio_beacon b = sample(REMAPPR_RADIO_HOP_MIN);
+	struct remappr_radio_beacon out;
+	int len = remappr_radio_beacon_encode(&b, wire, sizeof(wire));
+
+	zassert_true(len > 0);
+	wire[8] = (uint8_t)(REMAPPR_RADIO_CHANNEL_MAX + 1U);
+	zassert_equal(remappr_radio_beacon_decode(wire, (size_t)len, &out),
+		      REMAPPR_RP_EINVAL);
+	wire[8] = (uint8_t)REMAPPR_RADIO_CHANNEL_MAX;
+	zassert_equal(remappr_radio_beacon_decode(wire, (size_t)len, &out),
+		      REMAPPR_RP_OK, "the top channel itself is in band");
+}
