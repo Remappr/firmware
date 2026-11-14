@@ -1332,6 +1332,33 @@ void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
 	e->sysctrl_user = user;
 }
 
+/* The ring slot @p n entries after the head. */
+static uint16_t inq_slot(const struct remappr_engine *e, uint16_t n)
+{
+	return (uint16_t)((e->inq_head + n) % REMAPPR_BEHAVIOR_EVENT_QUEUE);
+}
+
+/* Queue @p ev in capture order (the queue has room). Mode A posts a follower's
+ * edge with its capture time, which the bus delay can put before edges already
+ * queued; a drain must replay them as they happened (audit 2026-11 #58). Equal
+ * times keep their arrival order. */
+static void inq_insert(struct remappr_engine *e, const struct remappr_key_event *ev)
+{
+	uint16_t n = e->inq_count;
+
+	for (; n > 0U; n--) {
+		const struct remappr_key_event *prev = &e->inq[inq_slot(e, n - 1U)];
+
+		if (!eng_before(ev->time_us, prev->time_us)) {
+			break;
+		}
+		e->inq[inq_slot(e, n)] = *prev;
+	}
+	e->inq[inq_slot(e, n)] = *ev;
+	e->inq_count++;
+	e->inq_tail = inq_slot(e, e->inq_count);
+}
+
 int remappr_engine_post(struct remappr_engine *e,
 			const struct remappr_key_event *ev)
 {
@@ -1343,10 +1370,7 @@ int remappr_engine_post(struct remappr_engine *e,
 		return -1;
 	}
 	if (e->inq_count < REMAPPR_BEHAVIOR_EVENT_QUEUE) {
-		e->inq[e->inq_tail] = *ev;
-		e->inq_tail = (uint16_t)((e->inq_tail + 1U) %
-					 REMAPPR_BEHAVIOR_EVENT_QUEUE);
-		e->inq_count++;
+		inq_insert(e, ev);
 		return 0;
 	}
 
@@ -1380,10 +1404,7 @@ int remappr_engine_post(struct remappr_engine *e,
 			e->inq_count--;
 			e->stats.dropped_presses++;
 			/* Now enqueue the release. */
-			e->inq[e->inq_tail] = *ev;
-			e->inq_tail = (uint16_t)((e->inq_tail + 1U) %
-						 REMAPPR_BEHAVIOR_EVENT_QUEUE);
-			e->inq_count++;
+			inq_insert(e, ev);
 			return -1;
 		}
 	}
@@ -1394,10 +1415,7 @@ int remappr_engine_post(struct remappr_engine *e,
 				 REMAPPR_BEHAVIOR_EVENT_QUEUE);
 	e->inq_count--;
 	e->stats.dropped_releases++;
-	e->inq[e->inq_tail] = *ev;
-	e->inq_tail = (uint16_t)((e->inq_tail + 1U) %
-				 REMAPPR_BEHAVIOR_EVENT_QUEUE);
-	e->inq_count++;
+	inq_insert(e, ev);
 	return -1;
 }
 

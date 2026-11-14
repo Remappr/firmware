@@ -215,6 +215,10 @@ ZTEST(power_svc, test_input_event_is_activity)
 	zassert_ok(input_report_key(NULL, INPUT_KEY_A, 1, true, K_FOREVER));
 	settle();
 	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_ACTIVE, "any input wakes");
+	/* Let it go: a key still down keeps the device awake (#63), which would
+	 * hold every later test at ACTIVE. */
+	zassert_ok(input_report_key(NULL, INPUT_KEY_A, 0, true, K_FOREVER));
+	settle();
 }
 
 ZTEST(power_svc, test_settings_override_defaults)
