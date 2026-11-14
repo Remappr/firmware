@@ -25,6 +25,7 @@
 #include <zephyr/sys/util.h>
 
 #include <remappr/paw3395.h>
+#include <remappr/off_wake_room.h>
 #include <remappr/part_registry.h>
 
 /* ---- what the sensor can do --------------------------------------------------------- */
@@ -544,6 +545,7 @@ static const struct remappr_part_api paw_api = {
 #define PAW_SENSOR(n)                                                                              \
 	REMAPPR_PART_DT_INST_DEFAULTS_DEFINE(n)                                                    \
 	REMAPPR_PART_DEFINE(paw3395_part_##n, .desc = &paw_desc, .dev = DEVICE_DT_INST_GET(n),     \
-			    .api = &paw_api, REMAPPR_PART_DT_INST_DEFAULTS(n));
+			    .api = &paw_api, REMAPPR_PART_DT_INST_DEFAULTS(n));                    \
+	REMAPPR_OFF_WAKE_ROOM(paw3395_part_##n, 1, 1); /* MOTION wakes it */
 
 DT_INST_FOREACH_STATUS_OKAY(PAW_SENSOR)
