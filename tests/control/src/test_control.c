@@ -1347,6 +1347,10 @@ ZTEST(control, test_get_limits_common_0x06)
 		     "hold-trigger-on-release advertised");
 	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_MATRIX_POLL,
 		     "matrix poll period advertised");
+	/* Keys past 0x77 reach the host (intl-keys), so a host need not warn about
+	 * a binding up to 0xA7. */
+	zassert_equal(REMAPPR_FEAT_KBD_EXT, 1U << 12, "KBD_EXT is bit 12");
+	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_KBD_EXT, "KBD_EXT (usages to 0xA7) advertised");
 	(void)n;
 }
 

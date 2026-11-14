@@ -413,11 +413,18 @@ enum remappr_control_event_id {
 #define REMAPPR_FEAT_MACRO_DEFAULTS   (1U << 3) /* macro default wait/tap ms        */
 #define REMAPPR_FEAT_MATRIX_POLL      (1U << 4) /* runtime matrix poll period (§20) */
 #define REMAPPR_FEAT_LAYER_TAIL_V3    (1U << 5) /* LAYER dlen>=24 timing tail        */
+/* Bits 6..11 are taken by the table bits (TBL_SLIDER .. UNPAIR_ACTION). */
+/* Keyboard usages 0x78..0xA7 (international, LANG, keyboard-page volume) reach
+ * the host: REMAPPR_KBD_USAGE_MAX is 0xA7. Without the bit a build stops at
+ * 0x77 and drops a key bound past it. No build carries usages 0xA8..0xDD, so a
+ * host warns about those either way. */
+#define REMAPPR_FEAT_KBD_EXT          (1U << 12)
 
 #define REMAPPR_CONTROL_FEATURES                                              \
 	(REMAPPR_FEAT_HOLD_ON_RELEASE | REMAPPR_FEAT_CAPS_WORD_IDLE |         \
 	 REMAPPR_FEAT_STICKY_RELEASE | REMAPPR_FEAT_MACRO_DEFAULTS |          \
-	 REMAPPR_FEAT_MATRIX_POLL | REMAPPR_FEAT_LAYER_TAIL_V3)
+	 REMAPPR_FEAT_MATRIX_POLL | REMAPPR_FEAT_LAYER_TAIL_V3 |              \
+	 REMAPPR_FEAT_KBD_EXT)
 
 /* §5.1 namespace registry (wire-frozen once shipped). The 1-byte UCH namespace
  * gives each personality its own collision-free 0x00..0x7F opcode space, so the
