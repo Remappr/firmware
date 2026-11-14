@@ -397,7 +397,12 @@ static uint8_t aux_retry_kinds;
 static void host_link_note_failed_release(const struct remappr_hid_sink *link, uint8_t kind,
 					  int err)
 {
-	if (err == 0) {
+	/* Owe only what a retry can fix. -ENODEV / -ENOTSUP (no such interface on
+	 * this board) never clear, and owing them would keep the replay due and
+	 * re-send the keyboard report every tick forever. */
+	const bool transient = err == -EAGAIN || err == -EBUSY || err == -ENOMEM;
+
+	if (!transient) {
 		aux_retry_kinds &= (uint8_t)~kind;
 		return;
 	}
