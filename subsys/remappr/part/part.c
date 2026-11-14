@@ -38,11 +38,6 @@ LOG_MODULE_REGISTER(remappr_part, LOG_LEVEL_INF);
 extern const struct remappr_part _remappr_part_list_start[];
 extern const struct remappr_part _remappr_part_list_end[];
 
-/* Settle retries: quick while sensors power up, then slow. */
-#define SETTLE_FAST_MS    100
-#define SETTLE_FAST_TRIES 50
-#define SETTLE_SLOW_MS    1000
-
 struct part_state part_states[CONFIG_REMAPPR_PART_MAX];
 K_MUTEX_DEFINE(part_lock);
 
@@ -53,7 +48,10 @@ static uint16_t active_count;
 static struct remappr_part_entry legacy[CONFIG_REMAPPR_PART_ENTRIES_MAX];
 static uint16_t legacy_count;
 
-static struct k_work_delayable settle_work;
+/* Settle retries (part_lock): quick while sensors power up, then backing off
+ * (CONFIG_REMAPPR_PART_SETTLE_*), until they are spent or a new config comes. */
+static void settle_handler(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(settle_work, settle_handler);
 static uint16_t settle_tries;
 static bool started;
 
@@ -348,23 +346,69 @@ void part_drop_ungated(uint8_t i)
 	}
 }
 
-static void settle_handler(struct k_work *work)
+/* Try every part not settled yet (lock held). @return true while one waits. */
+static bool settle_pending(void)
 {
 	bool waiting = false;
 
-	ARG_UNUSED(work);
-	k_mutex_lock(&part_lock, K_FOREVER);
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
 		waiting |= (part_settle(i) != 0);
 	}
-	k_mutex_unlock(&part_lock);
-	if (!waiting) {
-		return;
+	return waiting;
+}
+
+/* The wait after @p tries settle tries: the quick period while sensors power
+ * up, then doubling from the slow period up to the longest. */
+static uint32_t settle_delay_ms(uint16_t tries)
+{
+	if (tries <= CONFIG_REMAPPR_PART_SETTLE_FAST_TRIES) {
+		return CONFIG_REMAPPR_PART_SETTLE_FAST_MS;
 	}
-	settle_tries++;
-	k_work_reschedule(&settle_work, K_MSEC((settle_tries < SETTLE_FAST_TRIES)
-						       ? SETTLE_FAST_MS
-						       : SETTLE_SLOW_MS));
+
+	const uint32_t doublings = MIN((uint32_t)tries - CONFIG_REMAPPR_PART_SETTLE_FAST_TRIES - 1U,
+				       16U);
+	const uint64_t ms = (uint64_t)CONFIG_REMAPPR_PART_SETTLE_SLOW_MS << doublings;
+
+	return (uint32_t)MIN(ms, (uint64_t)CONFIG_REMAPPR_PART_SETTLE_MAX_MS);
+}
+
+/* Say once which parts never came up, as the retries end (lock held). */
+static void settle_give_up(void)
+{
+	for (uint8_t i = 0; i < remappr_part_count(); i++) {
+		if (!part_states[i].settled) {
+			LOG_WRN("%s: not ready after %u tries; tried again on the next config",
+				remappr_part_at(i)->desc->name, settle_tries);
+		}
+	}
+}
+
+/* One settle pass (lock held). @return the wait before the next, 0 = none. */
+static uint32_t settle_pass(void)
+{
+	if (!settle_pending()) {
+		return 0U;
+	}
+	settle_tries = (settle_tries < UINT16_MAX) ? settle_tries + 1U : settle_tries;
+	if (CONFIG_REMAPPR_PART_SETTLE_TRIES_MAX != 0 &&
+	    settle_tries >= CONFIG_REMAPPR_PART_SETTLE_TRIES_MAX) {
+		settle_give_up();
+		return 0U;
+	}
+	return settle_delay_ms(settle_tries);
+}
+
+static void settle_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	k_mutex_lock(&part_lock, K_FOREVER);
+
+	const uint32_t delay_ms = settle_pass();
+
+	k_mutex_unlock(&part_lock);
+	if (delay_ms != 0U) {
+		(void)k_work_reschedule(&settle_work, K_MSEC(delay_ms));
+	}
 }
 
 int remappr_part_start(void)
@@ -386,7 +430,6 @@ int remappr_part_start(void)
 		}
 	}
 	part_store_load();
-	k_work_init_delayable(&settle_work, settle_handler);
 	/* Settle what is ready now, so the personality's first apply after start
 	 * finds its parts settled; the rest retry on the work queue. */
 	settle_handler(&settle_work.work);
@@ -514,10 +557,22 @@ int remappr_part_config_check(const uint8_t *blob, size_t len)
 	return rc;
 }
 
+/* A new config while a part is still not settled: the retries start over from
+ * the quick period, even after they were spent (lock held). */
+static void settle_restart(void)
+{
+	if (!started) {
+		return; /* remappr_part_start() runs the first pass */
+	}
+	settle_tries = 0U;
+	(void)k_work_reschedule(&settle_work, K_NO_WAIT);
+}
+
 int remappr_part_config_apply(const uint8_t *blob, size_t len)
 {
 	uint16_t n = 0;
 	int rc = REMAPPR_CONFIG_OK;
+	bool unsettled = false;
 
 	k_mutex_lock(&part_lock, K_FOREVER);
 	if (blob != NULL) {
@@ -526,9 +581,13 @@ int remappr_part_config_apply(const uint8_t *blob, size_t len)
 	active_count = (rc == REMAPPR_CONFIG_OK) ? n : 0U;
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
 		memset(part_states[i].live, 0, sizeof(part_states[i].live));
+		unsettled = unsettled || !part_states[i].settled;
 		if (part_states[i].settled) {
 			apply_active(i);
 		}
+	}
+	if (unsettled) {
+		settle_restart();
 	}
 	k_mutex_unlock(&part_lock);
 	return rc;
