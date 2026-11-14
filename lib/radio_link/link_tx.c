@@ -163,6 +163,10 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 		link->gamepad_in_flight = false;
 		link->gamepad_unacked = false;
 	}
+	if (link->kbd_ext_in_flight) {
+		link->kbd_ext_in_flight = false;
+		link->kbd_ext_unacked = false;
+	}
 	/* Input is gated while a §6 relay reply is in flight, so a HW-ACKed uplink
 	 * here is the in-flight fragment reaching the dongle: retire it and promote
 	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
@@ -189,6 +193,7 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 	link->mouse_in_flight = false;
 	/* An unACKed gamepad state stays owed: the next slot sends the newest. */
 	link->gamepad_in_flight = false;
+	link->kbd_ext_in_flight = false;
 	/* Just woken and not heard: our dwell guess may be one off — try the
 	 * neighbours; that miss says nothing about the channel's quality. */
 	if (link->wake_probe != 0U) {
@@ -390,6 +395,82 @@ int remappr_link_input_gamepad(struct remappr_link *link,
 	return REMAPPR_RP_OK;
 }
 
+/* Ring index of the newest queued KBD_EXT state (kbd_ext_q_count > 0). */
+static uint8_t rl_kbd_ext_tail(const struct remappr_link *link)
+{
+	return (uint8_t)((link->kbd_ext_q_head + link->kbd_ext_q_count - 1U) %
+			 REMAPPR_LINK_KBD_QUEUE_DEPTH);
+}
+
+/* Put @p ext on the air: owed until an ACKed frame carries it. */
+static void rl_kbd_ext_set_current(struct remappr_link *link, const uint8_t *ext)
+{
+	memcpy(link->kbd_ext, ext, REMAPPR_RADIO_KBD_EXT_PAYLOAD);
+	link->kbd_ext_unacked = true;
+	link->kbd_ext_in_flight = false; /* a frame on the air is stale now */
+}
+
+void rl_kbd_ext_link_lost(struct remappr_link *link)
+{
+	static const uint8_t none[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+
+	/* The dongle's failsafe released every key with the link, so the states
+	 * between are moot: only the newest one matters. */
+	if (link->kbd_ext_q_count > 0U) {
+		memcpy(link->kbd_ext, link->kbd_ext_q[rl_kbd_ext_tail(link)],
+		       sizeof(link->kbd_ext));
+		link->kbd_ext_q_head = 0U;
+		link->kbd_ext_q_count = 0U;
+	}
+	link->kbd_ext_in_flight = false;
+	/* Re-send only a state that still holds a key. */
+	link->kbd_ext_unacked = memcmp(link->kbd_ext, none, sizeof(none)) != 0;
+}
+
+/* Once the state on the air is delivered, the next queued one takes its place. */
+static void rl_kbd_ext_advance(struct remappr_link *link)
+{
+	if (link->kbd_ext_q_count == 0U || link->kbd_ext_unacked) {
+		return;
+	}
+	rl_kbd_ext_set_current(link, link->kbd_ext_q[link->kbd_ext_q_head]);
+	link->kbd_ext_q_head = (uint8_t)((link->kbd_ext_q_head + 1U) %
+					 REMAPPR_LINK_KBD_QUEUE_DEPTH);
+	link->kbd_ext_q_count--;
+}
+
+int remappr_link_input_kbd_ext(struct remappr_link *link,
+			       const uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD])
+{
+	if (link == NULL || ext == NULL) {
+		return REMAPPR_RP_EINVAL;
+	}
+
+	const uint8_t *newest = (link->kbd_ext_q_count > 0U)
+					? link->kbd_ext_q[rl_kbd_ext_tail(link)]
+					: link->kbd_ext;
+
+	if (memcmp(newest, ext, REMAPPR_RADIO_KBD_EXT_PAYLOAD) == 0) {
+		return REMAPPR_RP_OK;
+	}
+	/* Replace the state on the air only when it was delivered (or nothing is
+	 * sent at all, off the link). Else queue behind it: overwriting a state
+	 * that never left — the press of an instant tap — loses the key. */
+	if (link->kbd_ext_q_count == 0U &&
+	    (!link->kbd_ext_unacked || link->state != REMAPPR_LINK_LINKED)) {
+		rl_kbd_ext_set_current(link, ext);
+		return REMAPPR_RP_OK;
+	}
+	if (link->kbd_ext_q_count == REMAPPR_LINK_KBD_QUEUE_DEPTH) {
+		/* Full: fold into the newest entry; everything before it survives. */
+		memcpy(link->kbd_ext_q[rl_kbd_ext_tail(link)], ext, REMAPPR_RADIO_KBD_EXT_PAYLOAD);
+		return REMAPPR_RP_OK;
+	}
+	link->kbd_ext_q_count++;
+	memcpy(link->kbd_ext_q[rl_kbd_ext_tail(link)], ext, REMAPPR_RADIO_KBD_EXT_PAYLOAD);
+	return REMAPPR_RP_OK;
+}
+
 int remappr_link_input_consumer(struct remappr_link *link, uint16_t usage)
 {
 	if (link == NULL) {
@@ -416,7 +497,8 @@ static bool input_due(const struct remappr_link *link, uint32_t now_us)
 {
 	return remappr_kbd_tx_due(&link->kbd_tx, now_us) || link->kbd_q_count > 0U ||
 	       link->consumer_reps > 0U || link->system_reps > 0U ||
-	       link->mouse_pending || link->mouse_resend || link->gamepad_unacked;
+	       link->mouse_pending || link->mouse_resend || link->gamepad_unacked ||
+	       link->kbd_ext_unacked || link->kbd_ext_q_count > 0U;
 }
 
 /* Put the kept mouse frame on the air again, unchanged: same counter, so the
@@ -447,8 +529,8 @@ static void mouse_keep(struct remappr_link *link, const uint8_t *frame,
 	link->mouse_in_flight = true;
 }
 
-/* Build + seal + emit one input frame (priority: kbd > consumer > system >
- * gamepad > mouse) and advance its repeat bookkeeping. */
+/* Build + seal + emit one input frame (priority: kbd > kbd_ext > consumer >
+ * system > gamepad > mouse) and advance its repeat bookkeeping. */
 static int tx_input(struct remappr_link *link, uint32_t now_us,
 		    struct remappr_link_out *out)
 {
@@ -463,10 +545,15 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 		return tx_mouse_resend(link, now_us, out);
 	}
 	rl_kbd_advance(link);
+	rl_kbd_ext_advance(link);
 	if (remappr_kbd_tx_due(&link->kbd_tx, now_us)) {
 		report = REMAPPR_RADIO_REPORT_KBD_STATE;
 		p = link->kbd;
 		plen = REMAPPR_RADIO_KBD_PAYLOAD;
+	} else if (link->kbd_ext_unacked) {
+		report = REMAPPR_RADIO_REPORT_KBD_EXT;
+		p = link->kbd_ext;
+		plen = REMAPPR_RADIO_KBD_EXT_PAYLOAD;
 	} else if (link->consumer_reps > 0U) {
 		report = REMAPPR_RADIO_REPORT_CONSUMER;
 		payload[0] = (uint8_t)(link->consumer & 0xFFU);
@@ -520,6 +607,9 @@ static int tx_input(struct remappr_link *link, uint32_t now_us,
 	case REMAPPR_RADIO_REPORT_GAMEPAD:
 		/* Stays owed until the ACK verdict for this frame retires it. */
 		link->gamepad_in_flight = true;
+		break;
+	case REMAPPR_RADIO_REPORT_KBD_EXT:
+		link->kbd_ext_in_flight = true;
 		break;
 	default: /* mouse: deltas move into the kept frame */
 		link->mouse_sent_buttons = link->mouse_acc.buttons;
@@ -617,6 +707,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	link->kbd_in_flight = false;
 	link->mouse_in_flight = false;
 	link->gamepad_in_flight = false;
+	link->kbd_ext_in_flight = false;
 
 	int acts = 0;
 

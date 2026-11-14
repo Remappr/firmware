@@ -475,7 +475,12 @@ int remappr_dongle_usb_init(void)
 	return 0;
 }
 
-int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+BUILD_ASSERT(REMAPPR_HUB_KBD_LEN == REMAPPR_KBD_NKRO_LEN,
+	     "the hub's merged keyboard report is the NKRO report, byte for byte");
+BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_nkro), in_report_size) >= REMAPPR_KBD_NKRO_LEN,
+	     "hid_nkro in-report-size must hold the NKRO report (modifiers + usages 0..0xA7)");
+
+int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_HUB_KBD_LEN])
 {
 	size_t len;
 
