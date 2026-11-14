@@ -267,6 +267,36 @@ ZTEST(part_store, test_no_mark_while_a_result_waits_for_another_image)
 	zassert_true(stored("remappr/part/0/0/9").found, "the other image's stays");
 }
 
+ZTEST(part_store, test_an_index_key_of_another_part_is_kept_beside_a_newer_result)
+{
+	/* Index 0 is the battery here, so the pointer takes this only as the
+	 * one part with the procedure: on another image on this flash, part 0
+	 * may be a part of its own with it. */
+	put("remappr/part/1-3395-0/0/1", 0xAA, 0xBB);
+	put("remappr/part/0/0/1", 0x01, 0x02);
+	part_store_load();
+
+	zassert_equal(ptr_held[0].buf[0], 0xAA, "the newer result");
+	zassert_true(stored("remappr/part/0/0/1").found, "not this index's part: kept");
+	zassert_false(stored("remappr/part/moved").found, "and so not marked");
+}
+
+ZTEST(part_store, test_an_older_key_that_cannot_be_read_is_not_marked_moved)
+{
+	const uint8_t big[CONFIG_REMAPPR_PART_RESULT_MAX + 1] = {0x11};
+
+	zassert_ok(settings_save_one("remappr/part/1/0/1", big, sizeof(big)));
+	part_store_load();
+	zassert_true(stored("remappr/part/1/0/1").found, "an index key too long: kept");
+	zassert_false(stored("remappr/part/moved").found, "not marked over it");
+
+	zassert_ok(settings_delete("remappr/part/1/0/1"));
+	zassert_ok(settings_save_one("remappr/sensor/1/1", big, sizeof(big)));
+	part_store_load();
+	zassert_true(stored("remappr/sensor/1/1").found, "a key from before channels: kept");
+	zassert_false(stored("remappr/part/moved").found, "not marked over it either");
+}
+
 ZTEST(part_store, test_save_and_forget_use_the_part_id)
 {
 	ptr_held[0] = (struct held){.proc = REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, .len = 2,

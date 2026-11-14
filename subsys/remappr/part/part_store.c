@@ -17,7 +17,9 @@
  * one part that has it. A result no part here can take stays where it is: one
  * flash store may serve several images (a DK that is a mouse or a joystick),
  * and the other image's part takes it. A result already stored under the
- * part id wins over an older key (the older one is then dropped).
+ * part id wins over an older key; the older one is then dropped when its index
+ * is that part's, else kept (it may be another image's). An older key whose
+ * value cannot be read stays too.
  *
  * Once a start finds no older key left, it stores remappr/part/moved and
  * later starts skip the two passes over the older keys. That is the first
@@ -191,7 +193,14 @@ static void migrate(const char *old, uint8_t i, uint8_t ch, uint8_t proc, const 
 	char now[KEY_LEN];
 
 	if (owner >= 0 && was_loaded((uint8_t)owner, ch, proc)) {
-		drop_old(old); /* restored from a newer key already */
+		/* Restored from a newer key already. Dropped only when the index
+		 * names that part: another image on this flash may have its own
+		 * part with this procedure at that index. */
+		if (owner == i) {
+			drop_old(old);
+		} else {
+			old_kept = true;
+		}
 		return;
 	}
 	if (owner < 0 || !import((uint8_t)owner, ch, proc, buf, len)) {
@@ -212,6 +221,17 @@ static void migrate(const char *old, uint8_t i, uint8_t ch, uint8_t proc, const 
 static bool read_value(size_t len, settings_read_cb read_cb, void *cb_arg, uint8_t *buf)
 {
 	return len <= CONFIG_REMAPPR_PART_RESULT_MAX && read_cb(cb_arg, buf, len) == (ssize_t)len;
+}
+
+/* An older key's value, read; one that cannot be read counts as left, so the
+ * marker is not written over a result no start has moved. */
+static bool read_old_value(size_t len, settings_read_cb read_cb, void *cb_arg, uint8_t *buf)
+{
+	if (read_value(len, read_cb, cb_arg, buf)) {
+		return true;
+	}
+	old_kept = true;
+	return false;
 }
 
 /* Pass 1: remappr/part/<part id>/<channel>/<procedure>. */
@@ -249,7 +269,7 @@ static int load_index_cb(const char *key, size_t len, settings_read_cb read_cb, 
 	uint8_t at[3];
 
 	ARG_UNUSED(param);
-	if (!parse_nums(key, at, 3U) || !read_value(len, read_cb, cb_arg, buf)) {
+	if (!parse_nums(key, at, 3U) || !read_old_value(len, read_cb, cb_arg, buf)) {
 		return 0;
 	}
 	snprintf(old, IDX_KEY_LEN, SUBTREE "/%u/%u/%u", at[0], at[1], at[2]);
@@ -266,7 +286,7 @@ static int load_old_cb(const char *key, size_t len, settings_read_cb read_cb, vo
 	uint8_t at[2];
 
 	ARG_UNUSED(param);
-	if (!parse_nums(key, at, 2U) || !read_value(len, read_cb, cb_arg, buf)) {
+	if (!parse_nums(key, at, 2U) || !read_old_value(len, read_cb, cb_arg, buf)) {
 		return 0;
 	}
 	snprintf(old, OLD_KEY_LEN, OLD_SUBTREE "/%u/%u", at[0], at[1]);
