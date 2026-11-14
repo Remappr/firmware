@@ -136,7 +136,8 @@ static struct gpio_callback data_ready_cb;
 static const struct remappr_spi_link_version local_version = {
 	.min = REMAPPR_SPI_LINK_VERSION_MIN,
 	.max = REMAPPR_SPI_LINK_VERSION_MAX,
-	.caps = REMAPPR_SPI_LINK_CAP_READBACK | REMAPPR_SPI_LINK_CAP_RADIO_CONFIG,
+	.caps = REMAPPR_SPI_LINK_CAP_READBACK | REMAPPR_SPI_LINK_CAP_RADIO_CONFIG |
+		REMAPPR_SPI_LINK_CAP_KBD_EXT,
 };
 
 /* The radio settings of the active config (TBL_RADIO). The coprocessor has no
@@ -200,7 +201,7 @@ BUILD_ASSERT(IN_Q_DEPTH >= 6, "the input queue needs room for every type + 2");
 struct in_rep {
 	uint8_t type; /* REMAPPR_RADIO_REPORT_* */
 	union {
-		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+		uint8_t nkro[REMAPPR_KBD_NKRO_LEN]; /* usages 0..0xA7 */
 		uint16_t consumer;
 		uint8_t system;
 		struct remappr_radio_mouse mouse;
@@ -214,7 +215,7 @@ static struct {
 	uint8_t count;
 	bool sending; /* q[head] is on the wire: never merge into or drop it */
 	/* Latest state produced per type, for the refresh re-sends. */
-	uint8_t kbd_last[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t kbd_last[REMAPPR_KBD_NKRO_LEN];
 	uint16_t consumer_last;
 	uint8_t system_last;
 	uint8_t mouse_buttons_sent; /* buttons of the last mouse frame sent */
@@ -533,13 +534,20 @@ static void in_q_sent_head(void)
  *
  * The coprocessor feeds payload[1..] straight into remappr_link_input_*.
  */
-static size_t in_rep_encode(const struct in_rep *r, uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD])
+static size_t in_rep_encode(const struct in_rep *r, uint8_t pl[1 + REMAPPR_KBD_NKRO_LEN])
 {
 	pl[0] = r->type;
 	switch (r->type) {
-	case REMAPPR_RADIO_REPORT_KBD_STATE:
-		memcpy(&pl[1], r->nkro, REMAPPR_RADIO_KBD_PAYLOAD);
-		return 1U + REMAPPR_RADIO_KBD_PAYLOAD;
+	case REMAPPR_RADIO_REPORT_KBD_STATE: {
+		/* The whole report only to a coprocessor that takes it; an older
+		 * one requires exactly the 16-byte frame (usages 0..0x77). */
+		const size_t n = ((negotiated_caps & REMAPPR_SPI_LINK_CAP_KBD_EXT) != 0U)
+					 ? REMAPPR_KBD_NKRO_LEN
+					 : REMAPPR_RADIO_KBD_PAYLOAD;
+
+		memcpy(&pl[1], r->nkro, n);
+		return 1U + n;
+	}
 	case REMAPPR_RADIO_REPORT_CONSUMER:
 		pl[1] = (uint8_t)(r->consumer & 0xFFU);
 		pl[2] = (uint8_t)(r->consumer >> 8);
@@ -560,7 +568,7 @@ static size_t in_rep_encode(const struct in_rep *r, uint8_t pl[1 + REMAPPR_RADIO
  * (that report stays queued). */
 static int flush_input_locked(void)
 {
-	uint8_t pl[1 + REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t pl[1 + REMAPPR_KBD_NKRO_LEN];
 
 	for (;;) {
 		k_spinlock_key_t key = k_spin_lock(&in_lock);
@@ -676,7 +684,7 @@ void remappr_radio_set_modifiers(uint8_t modifiers)
 	remappr_kbd_set_modifiers(&kbd_state, modifiers);
 }
 
-int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+static int submit_kbd_full(const uint8_t nkro[REMAPPR_KBD_NKRO_LEN])
 {
 	struct in_rep r = {.type = REMAPPR_RADIO_REPORT_KBD_STATE};
 
@@ -685,12 +693,26 @@ int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
 	return remappr_radio_ready() ? 0 : -EAGAIN;
 }
 
+int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+{
+	uint8_t full[REMAPPR_KBD_NKRO_LEN] = {0};
+
+	memcpy(full, nkro, REMAPPR_RADIO_KBD_PAYLOAD);
+	return submit_kbd_full(full);
+}
+
+int remappr_radio_submit_kbd_ext(const uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD])
+{
+	ARG_UNUSED(ext);
+	return -ENOTSUP; /* this tier sends the whole report: remappr_radio_submit() */
+}
+
 int remappr_radio_submit(void)
 {
-	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t nkro[REMAPPR_KBD_NKRO_LEN];
 
 	(void)remappr_kbd_build_nkro(&kbd_state, nkro);
-	return remappr_radio_submit_nkro(nkro);
+	return submit_kbd_full(nkro);
 }
 
 int remappr_radio_input_mouse(const struct remappr_radio_mouse *m)

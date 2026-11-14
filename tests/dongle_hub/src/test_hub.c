@@ -2083,10 +2083,11 @@ ZTEST(dongle_hub, test_ack_bit_needs_a_session)
 }
 
 /* Footprint guard for the per-pipe table (8 entries): field order is packed.
- * 128: + the session's salt_dgl (8 B per pipe). */
+ * 128: + the session's salt_dgl (8 B per pipe). 136: + KBD_EXT (6 B) and the
+ * per-pipe mouse buttons (1 B). */
 ZTEST(dongle_hub, test_pipe_struct_is_packed)
 {
-	zassert_true(sizeof(struct remappr_hub_pipe) <= 128U,
+	zassert_true(sizeof(struct remappr_hub_pipe) <= 136U,
 		     "struct remappr_hub_pipe grew to %u B",
 		     (unsigned int)sizeof(struct remappr_hub_pipe));
 }

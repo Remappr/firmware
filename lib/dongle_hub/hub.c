@@ -18,11 +18,11 @@ bool hub_pipe_valid(uint8_t pipe)
 	       pipe <= REMAPPR_RADIO_PIPE_LAST;
 }
 
-/* OR-merge every keyboard pipe's NKRO state into out[16] (§15, rule 8). */
-static void kbd_merge(const struct remappr_hub *hub,
-		      uint8_t out[REMAPPR_RADIO_KBD_PAYLOAD])
+/* OR-merge every keyboard pipe's state into out (§15, rule 8): its KBD_STATE
+ * (modifiers + usages 0..0x77), then its KBD_EXT (usages 0x78..0xA7). */
+static void kbd_merge(const struct remappr_hub *hub, uint8_t out[REMAPPR_HUB_KBD_LEN])
 {
-	memset(out, 0, REMAPPR_RADIO_KBD_PAYLOAD);
+	memset(out, 0, REMAPPR_HUB_KBD_LEN);
 	for (uint8_t p = REMAPPR_RADIO_PIPE_FIRST;
 	     p <= REMAPPR_RADIO_PIPE_LAST; p++) {
 		const struct remappr_hub_pipe *pp = &hub->pipe[p];
@@ -33,6 +33,9 @@ static void kbd_merge(const struct remappr_hub *hub,
 		for (size_t i = 0; i < REMAPPR_RADIO_KBD_PAYLOAD; i++) {
 			out[i] |= pp->kbd[i];
 		}
+		for (size_t i = 0; i < REMAPPR_RADIO_KBD_EXT_PAYLOAD; i++) {
+			out[REMAPPR_RADIO_KBD_PAYLOAD + i] |= pp->kbd_ext[i];
+		}
 	}
 }
 
@@ -41,7 +44,7 @@ static void kbd_merge(const struct remappr_hub *hub,
 static int kbd_emit_if_changed(struct remappr_hub *hub,
 			       struct remappr_hub_out *out)
 {
-	uint8_t merged[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t merged[REMAPPR_HUB_KBD_LEN];
 
 	kbd_merge(hub, merged);
 	if (memcmp(merged, hub->kbd_last, sizeof(merged)) == 0) {
@@ -185,6 +188,11 @@ static int route_input(struct remappr_hub *hub, uint8_t pipe,
 	switch (v->report) {
 	case REMAPPR_RADIO_REPORT_KBD_STATE:
 		memcpy(pp->kbd, payload, REMAPPR_RADIO_KBD_PAYLOAD);
+		pp->kbd_any = true;
+		return kbd_emit_if_changed(hub, out);
+
+	case REMAPPR_RADIO_REPORT_KBD_EXT:
+		memcpy(pp->kbd_ext, payload, REMAPPR_RADIO_KBD_EXT_PAYLOAD);
 		pp->kbd_any = true;
 		return kbd_emit_if_changed(hub, out);
 
@@ -407,6 +415,7 @@ int remappr_hub_tick(struct remappr_hub *hub, uint32_t now_us,
 		 * contribution, release a held consumer/system usage and mouse
 		 * buttons, and put a gamepad it held off neutral back. */
 		memset(pp->kbd, 0, sizeof(pp->kbd));
+		memset(pp->kbd_ext, 0, sizeof(pp->kbd_ext));
 		pp->kbd_any = false;
 		if (hub->consumer_pipe == p) {
 			hub->consumer_pipe = 0U;

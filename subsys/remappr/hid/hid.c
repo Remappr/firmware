@@ -158,6 +158,8 @@ HID_TX_DEFINE(kbd_tx, DT_NODELABEL(hid_kbd), REMAPPR_KBD_BOOT_LEN);
 static const uint8_t nkro_report_desc[] = {REMAPPR_HID_NKRO_REPORT_DESC};
 
 HID_TX_DEFINE(nkro_tx, DT_NODELABEL(hid_nkro), REMAPPR_KBD_NKRO_LEN);
+BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_nkro), in_report_size) >= REMAPPR_KBD_NKRO_LEN,
+	     "hid_nkro in-report-size must hold the NKRO report (modifiers + usages 0..0xA7)");
 static atomic_t nkro_ready;
 #endif /* hid_nkro */
 

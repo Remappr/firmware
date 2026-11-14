@@ -47,6 +47,7 @@
 #include "spi_host_backend.h"
 
 #include <remappr/radio.h>
+#include <remappr/hid_report.h> /* REMAPPR_KBD_NKRO_LEN: the whole keyboard frame (CAP_KBD_EXT) */
 #include <remappr/radio_link.h> /* REMAPPR_LINK_CTRL_FIFO_DEPTH (credit sizing) */
 #include <remappr/radio_proto.h>
 #include <remappr/spi_link.h>
@@ -137,6 +138,11 @@ static void inject_input(const struct remappr_spi_link_frame *f)
 	case REMAPPR_RADIO_REPORT_KBD_STATE:
 		if (f->len == 1 + REMAPPR_RADIO_KBD_PAYLOAD) {
 			(void)remappr_radio_submit_nkro(&f->payload[1]);
+		} else if (f->len == 1 + REMAPPR_KBD_NKRO_LEN) {
+			/* CAP_KBD_EXT: the whole report; usages past 0x77 ride KBD_EXT. */
+			(void)remappr_radio_submit_nkro(&f->payload[1]);
+			(void)remappr_radio_submit_kbd_ext(
+				&f->payload[1 + REMAPPR_RADIO_KBD_PAYLOAD]);
 		}
 		break;
 	case REMAPPR_RADIO_REPORT_MOUSE:
@@ -188,7 +194,8 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 			.min = REMAPPR_SPI_LINK_VERSION_MIN,
 			.max = REMAPPR_SPI_LINK_VERSION_MAX,
 			.caps = REMAPPR_SPI_LINK_CAP_READBACK |
-				REMAPPR_SPI_LINK_CAP_RADIO_CONFIG,
+				REMAPPR_SPI_LINK_CAP_RADIO_CONFIG |
+				REMAPPR_SPI_LINK_CAP_KBD_EXT,
 		};
 		uint8_t vpl[REMAPPR_SPI_LINK_VERSION_PL_LEN];
 

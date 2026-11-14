@@ -80,9 +80,14 @@ struct remappr_hub_bond {
 	uint8_t device_id[REMAPPR_PAIR_DEVICE_ID_LEN];
 };
 
+/** The merged keyboard report the hub emits: [modifiers][21-byte bitmap],
+ *  usages 0..0x77 from KBD_STATE and 0x78..0xA7 from KBD_EXT — the NKRO
+ *  report layout (hid_report.h REMAPPR_KBD_NKRO_LEN). */
+#define REMAPPR_HUB_KBD_LEN (REMAPPR_RADIO_KBD_PAYLOAD + REMAPPR_RADIO_KBD_EXT_PAYLOAD)
+
 /** Out-parameters for one hub call. Valid per the returned action bits. */
 struct remappr_hub_out {
-	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t  kbd[REMAPPR_HUB_KBD_LEN];
 	struct remappr_radio_mouse mouse;
 	uint16_t consumer;
 	uint8_t  system;
@@ -123,13 +128,14 @@ struct remappr_hub_config {
 struct remappr_hub_pipe {
 	/* Field order is size-driven (the table is per pipe): the 8-byte-aligned
 	 * session leads, then wider fields, then arrays, with every byte-wide
-	 * field last — 120 B per pipe instead of 152 B. */
+	 * field last (136 B per pipe with KBD_EXT and the mouse buttons). */
 	struct remappr_session session;
 	uint32_t ctrl_owner_deadline_ms; /**< §6.4 lease expiry (see ctrl_owner) */
 	uint16_t short_id;          /**< node-bus short-id for the RUCP relay (§6); 0 = unassigned */
 	uint8_t  ltk[REMAPPR_RADIO_LTK_LEN];
 	/* Per-pipe input state for the merged HID outputs. */
 	uint8_t  kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t  kbd_ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD]; /**< usages 0x78..0xA7 */
 	uint8_t  mouse_buttons; /**< this pipe's held mouse buttons (merged by OR) */
 	uint8_t  device_id[REMAPPR_PAIR_DEVICE_ID_LEN]; /**< stable node identity (re-pair reuse); all-0 = unknown */
 	bool     bonded;
@@ -206,7 +212,7 @@ struct remappr_hub {
 	struct remappr_hub_bond bond_out;  /**< storage for ACT_BOND_STORE */
 	uint8_t  ctrl_buf[REMAPPR_RADIO_CTRL_MAX]; /**< storage for ACT_CTRL_RX */
 	/* Merged-output dedupe + held-usage bookkeeping for the failsafe. */
-	uint8_t  kbd_last[REMAPPR_RADIO_KBD_PAYLOAD]; /**< last emitted merge */
+	uint8_t  kbd_last[REMAPPR_HUB_KBD_LEN]; /**< last emitted merge */
 	uint8_t  consumer_pipe; /**< pipe holding a nonzero consumer usage (0 = none) */
 	uint8_t  system_pipe;   /**< pipe holding a nonzero system usage (0 = none) */
 	uint8_t  mouse_pipe;    /**< pipe holding mouse buttons down (0 = none) */
