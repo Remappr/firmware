@@ -30,11 +30,40 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 from remappr_link import (  # noqa: F401 — bench scripts use cc.find_control_hidraw
     SEAL_PLAIN_DIRECT, SEAL_PLAIN_RELAY, STATUS_ERR_AUTH, WANT_DONGLE, WANT_NODE, Link,
     Session, Want, find_control_hidraw, load_host_key, open_link)
 from remappr_proto import (
+    CAPABILITY_NAMES,
+    CMD_GET_CAPABILITIES,
+    CMD_GET_CONFIG_METADATA,
+    CMD_GET_MANIFEST,
+    CMD_QUERY_STAGE_OFFSET,
+    CMD_READ_CONFIG_CHUNK,
+    CMD_ROLLBACK_CONFIG,
+    KBD_GET_LAYER_STATE,
+    KBD_SET_BASE_LAYER,
+    LIGHT_SET_RGB,
+    NS_NAMES,
+    NS_PROFILES,
+    PART_IO_F_WAKE,
+    PART_IO_KIND_NAMES,
+    PART_IO_OUTPUT,
+    PROFILE_CLEAR,
+    PROFILE_GET_STATUS,
+    PROFILE_SELECT,
+    RMBC_HEADER_LEN,
+    SENSOR_GET_IO,
+    VFLAG_MUT,
+    VFLAG_SEAL,
+    bit_names,
+    parse_layer_state,
+    parse_manifest,
+    parse_part_io_page,
+    parse_profile_status,
+    parse_rmbc_header,
     LIMITS_CAPACITY_SATURATED,
     STATUS_ERR_STATE,
     CMD_COMMIT_CONFIG,
@@ -1288,6 +1317,149 @@ def cmd_push(ctrl: Control, blob_path: str, short_id: int = 0) -> None:
     print("  committed + activated")
 
 
+# ---- verbs added by the 2026-11 later audit (L2.5) ---------------------------
+
+def _where(short_id: int) -> str:
+    return f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+
+
+def cmd_caps(ctrl: Control, short_id: int = 0) -> None:
+    """COMMON.GET_CAPABILITIES — the optional verb families this node serves."""
+    data = ctrl.read(NS_COMMON, CMD_GET_CAPABILITIES, short_id)
+    if len(data) < 4:
+        raise ControlError(f"capabilities payload too short ({len(data)} B)")
+    caps = struct.unpack_from("<I", data)[0]
+    print(f"  capabilities{_where(short_id)}: {bit_names(caps, CAPABILITY_NAMES)} "
+          f"(0x{caps:08x})")
+
+
+def cmd_manifest(ctrl: Control, short_id: int = 0) -> None:
+    """COMMON.GET_MANIFEST — every served namespace, its version and verbs
+    (seal = sealed under auth, mut = mutating), then the limits."""
+    man = parse_manifest(ctrl.read(NS_COMMON, CMD_GET_MANIFEST, short_id))
+    for d in man["namespaces"]:
+        name = NS_NAMES.get(d["ns"], f"0x{d['ns']:02x}")
+        print(f"  {name} (ns 0x{d['ns']:02x}) v{d['version']}: {len(d['verbs'])} verb(s)")
+        for verb, flags, min_arg in d["verbs"]:
+            tags = [t for t, bit in (("seal", VFLAG_SEAL), ("mut", VFLAG_MUT)) if flags & bit]
+            print(f"    0x{verb:02x}  min arg {min_arg:>2} B  {' '.join(tags)}")
+    if man["limits"] is not None:
+        lim = man["limits"]
+        print(f"  limits: chunk {lim['max_unsealed_chunk']}/{lim['max_sealed_chunk']} B "
+              f"(plain/sealed), align {lim['blob_align']} B, config <= "
+              f"{lim['max_config_bytes']} B")
+
+
+def _config_header(ctrl: Control, staged: bool, short_id: int) -> dict:
+    return parse_rmbc_header(ctrl.read(NS_COMMON, CMD_GET_CONFIG_METADATA, short_id,
+                                       bytes([1 if staged else 0])))
+
+
+def cmd_config_meta(ctrl: Control, staged: bool, short_id: int = 0) -> None:
+    """COMMON.GET_CONFIG_METADATA — the RMBC header of the active (or staged)
+    config. ERR_STATE: no such config."""
+    h = _config_header(ctrl, staged, short_id)
+    print(f"  {'staged' if staged else 'active'} config{_where(short_id)}: "
+          f"version {h['config_version']}, {h['body_len']} B body, crc32 "
+          f"0x{h['crc32']:08x}, schema {h['schema']} (reader >= {h['min_reader']})"
+          f"{'' if h['magic_ok'] else ', BAD MAGIC'}")
+
+
+def cmd_stage_offset(ctrl: Control, short_id: int = 0) -> None:
+    """COMMON.QUERY_STAGE_OFFSET — bytes staged by an open WRITE_CONFIG (for a
+    resume). ERR_STATE: no write in progress."""
+    data = ctrl.read(NS_COMMON, CMD_QUERY_STAGE_OFFSET, short_id)
+    print(f"  staged so far: {struct.unpack_from('<I', data)[0]} B")
+
+
+PULL_CHUNK_FALLBACK = 48
+
+
+def cmd_pull(ctrl: Control, out_path: str, short_id: int = 0) -> None:
+    """READ_CONFIG_CHUNK the whole active config into @p out_path. Private
+    macro steps and the cluster PSK read back as zeros (§17 / §6 N5b), so
+    the CRC then differs; that is reported, not an error."""
+    h = _config_header(ctrl, False, short_id)
+    total = RMBC_HEADER_LEN + h["body_len"]
+    try:
+        chunk = parse_limits(ctrl.read(NS_COMMON, CMD_GET_LIMITS, short_id))["max_unsealed_chunk"]
+    except StatusError:
+        chunk = PULL_CHUNK_FALLBACK
+    blob = bytearray()
+    while len(blob) < total:
+        n = min(chunk, total - len(blob))
+        part = ctrl.read(NS_COMMON, CMD_READ_CONFIG_CHUNK, short_id,
+                         struct.pack("<IH", len(blob), n))
+        if not part:
+            raise ControlError(f"READ_CONFIG_CHUNK @{len(blob)} returned no data")
+        blob += part
+    with open(out_path, "wb") as f:
+        f.write(blob)
+    crc_ok = zlib.crc32(bytes(blob[RMBC_HEADER_LEN:])) & 0xFFFFFFFF == h["crc32"]
+    print(f"  {out_path}: {len(blob)} B, config version {h['config_version']}"
+          f"{'' if crc_ok else ' (crc differs: private macros / cluster PSK are redacted on read)'}")
+
+
+def cmd_rollback(ctrl: Control, short_id: int = 0) -> None:
+    """COMMON.ROLLBACK_CONFIG — back to the config before the last commit."""
+    ctrl.mutate(NS_COMMON, CMD_ROLLBACK_CONFIG, short_id)
+    print(f"  rolled back{_where(short_id)}")
+
+
+def cmd_layer_state(ctrl: Control, short_id: int = 0) -> None:
+    """KEYBOARD.GET_LAYER_STATE — base layer, effective active layer, count."""
+    st = parse_layer_state(ctrl.read(NS_KEYBOARD, KBD_GET_LAYER_STATE, short_id))
+    print(f"  base layer {st['base']}, active layer {st['active']}, "
+          f"{st['count']} layer(s){_where(short_id)}")
+
+
+def cmd_set_layer(ctrl: Control, layer: int, short_id: int = 0) -> None:
+    """KEYBOARD.SET_BASE_LAYER — switch the base layer (live)."""
+    ctrl.mutate(NS_KEYBOARD, KBD_SET_BASE_LAYER, short_id, bytes([layer]))
+    print(f"  base layer -> {layer}")
+
+
+def cmd_rgb(ctrl: Control, effect: int, hue: int, sat: int, val: int, speed: int,
+            short_id: int = 0) -> None:
+    """LIGHTING.SET_RGB — effect + colour; the firmware owns the epoch clock.
+    ERR_INVALID: an effect the node does not know."""
+    ctrl.mutate(NS_LIGHTING, LIGHT_SET_RGB, short_id, bytes([effect, hue, sat, val, speed]))
+    print(f"  rgb effect {effect} hue {hue} sat {sat} val {val} speed {speed}")
+
+
+def cmd_profiles(ctrl: Control, short_id: int = 0) -> None:
+    """PROFILES.GET_PROFILE_STATUS — the BLE host slots."""
+    st = parse_profile_status(ctrl.read(NS_PROFILES, PROFILE_GET_STATUS, short_id))
+    print(f"  {len(st['slots'])} profile slot(s), active {st['active']}{_where(short_id)}")
+    for i, slot in enumerate(st["slots"]):
+        flags = [t for t in ("bonded", "connected") if slot[t]] or ["empty"]
+        print(f"    slot {i}{' *' if i == st['active'] else '  '} {', '.join(flags)}")
+
+
+def cmd_profile_op(ctrl: Control, verb: int, slot: int, short_id: int = 0) -> None:
+    """PROFILES.SELECT_PROFILE / CLEAR_PROFILE one slot."""
+    ctrl.mutate(NS_PROFILES, verb, short_id, bytes([slot]))
+    print(f"  slot {slot} {'selected' if verb == PROFILE_SELECT else 'cleared'}")
+
+
+def cmd_part_io(ctrl: Control, part: int, short_id: int = 0) -> None:
+    """PART.GET_IO — what the part emits and accepts, paged by first entry."""
+    entries, total = [], 1
+    while len(entries) < total:
+        total, page = parse_part_io_page(ctrl.read(NS_SENSOR, SENSOR_GET_IO, short_id,
+                                                   bytes([part, len(entries)])))
+        if not page:
+            break
+        entries += page
+    print(f"  part {part}: {len(entries)} io entr{'y' if len(entries) == 1 else 'ies'}")
+    for e in entries:
+        kind = PART_IO_KIND_NAMES.get(e["kind"], f"0x{e['kind']:02x}")
+        way = "out" if e["kind"] & PART_IO_OUTPUT else "in "
+        wake = " wake" if not e["kind"] & PART_IO_OUTPUT and e["flags"] & PART_IO_F_WAKE else ""
+        print(f"    {way} {kind:<8} ch {e['first_ch']}..{e['first_ch'] + e['count'] - 1}  "
+              f"flags 0x{e['flags']:02x}{wake}  a {e['a']}  b {e['b']}")
+
+
 # Which device a command talks to when no --pid / --hidraw pins one. The PID is
 # a per-board setting, so the device is found by its role and personality.
 DONGLE_CMDS = {"list-nodes", "get-master", "node-info", "relay-info", "pair-window",
@@ -1299,8 +1471,8 @@ WANT_BY_FAMILY = {
     "joystick": Want("joystick", personality=PERSONALITY_JOYSTICK),
 }
 FAMILY_OF = {
-    **dict.fromkeys(("get-layout", "get-bounds", "unicode-mode", "set-unicode"),
-                    "keyboard"),
+    **dict.fromkeys(("get-layout", "get-bounds", "unicode-mode", "set-unicode",
+                     "layer-state", "set-layer"), "keyboard"),
     **dict.fromkeys(("mouse-config", "set-dpi", "set-accel", "set-scroll"), "mouse"),
     **dict.fromkeys(("joy-state", "joy-config", "joy-map", "joy-deadzone", "joy-cal"),
                     "joystick"),
@@ -1335,7 +1507,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seal", action="store_true",
                    help="open a §19 session first and seal the mutations (needed "
                         "when the device's control auth is on)")
-    p.add_argument("--key", default=None,
+    p.add_argument("--key", dest="key_file", default=None,
                    help="host identity key for --seal (default "
                         "$XDG_CONFIG_HOME/remappr/host_id.key, mode 0600)")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1530,7 +1702,115 @@ def build_parser() -> argparse.ArgumentParser:
     sr.add_argument("hz", type=lambda x: int(x, 0), help="desired report rate (Hz)")
     sr.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    # Verbs added by the 2026-11 later audit (L2.5).
+    num = lambda x: int(x, 0)  # noqa: E731
+    new = [sub.add_parser("caps", help="COMMON.GET_CAPABILITIES (verb families served)"),
+           sub.add_parser("manifest", help="COMMON.GET_MANIFEST (namespaces, verbs, limits)")]
+    cm = sub.add_parser("config-meta", help="COMMON.GET_CONFIG_METADATA (config header)")
+    cm.add_argument("--staged", action="store_true", help="the staged config, not the active")
+    pl = sub.add_parser("pull", help="READ_CONFIG_CHUNK the active config into a file")
+    pl.add_argument("out", help="file to write the blob to")
+    new += [cm, pl, sub.add_parser("stage-offset", help="COMMON.QUERY_STAGE_OFFSET"),
+            sub.add_parser("rollback", help="COMMON.ROLLBACK_CONFIG (previous config)"),
+            sub.add_parser("layer-state", help="KEYBOARD.GET_LAYER_STATE")]
+    sl = sub.add_parser("set-layer", help="KEYBOARD.SET_BASE_LAYER <layer> (live)")
+    sl.add_argument("layer", type=num)
+    rg = sub.add_parser("rgb", help="LIGHTING.SET_RGB <effect> <hue> <sat> <val> <speed>")
+    for name in ("effect", "hue", "sat", "val", "speed"):
+        rg.add_argument(name, type=num)
+    new += [sl, rg, sub.add_parser("profiles", help="PROFILES.GET_PROFILE_STATUS (BLE slots)")]
+    for name, verb in (("profile-select", "SELECT_PROFILE"), ("profile-clear", "CLEAR_PROFILE")):
+        sp = sub.add_parser(name, help=f"PROFILES.{verb} <slot>")
+        sp.add_argument("slot", type=num)
+        new.append(sp)
+    pio = sub.add_parser("part-io", help="PART.GET_IO <part> (what a part emits/accepts)")
+    pio.add_argument("sensor", type=int, metavar="part")
+    new.append(pio)
+    for sp in new:
+        sp.add_argument("--short-id", type=num, default=0,
+                        help="node short_id behind the dongle (0 = attached device)")
     return p
+
+
+def _joy_map_arg(a: argparse.Namespace) -> bytes:
+    flags = (JOY_FLAG_INVERT if a.invert else 0) | (JOY_FLAG_RADIAL if a.radial else 0)
+    return bytes([a.input, JOY_AXIS_IDS[a.axis], flags])
+
+
+# subcommand -> handler(ctrl, args).
+COMMANDS = {
+    "info": lambda c, a: cmd_info(c),
+    "schema": lambda c, a: cmd_schema(c),
+    "limits": lambda c, a: cmd_limits(c, a.short_id),
+    "link-limits": lambda c, a: cmd_link_limits(c),
+    "monitor": lambda c, a: cmd_monitor(c),
+    "push": lambda c, a: cmd_push(c, a.blob, a.short_id),
+    "list-nodes": lambda c, a: cmd_list_nodes(c),
+    "get-master": lambda c, a: cmd_get_master(c),
+    "node-info": lambda c, a: cmd_node_info(c, a.short_id),
+    "pair-window": lambda c, a: cmd_pair_window(c, a.close),
+    "forget": lambda c, a: cmd_forget(c, a.short_id),
+    "clear-bonds": lambda c, a: cmd_clear_bonds(c),
+    "nkro": lambda c, a: cmd_nkro(c, a.mode),
+    "link-stats": lambda c, a: cmd_link_stats(c),
+    "change-channels": lambda c, a: cmd_change_channels(c, a.channels),
+    "pipe-table": lambda c, a: cmd_pipe_table(c),
+    "relay-info": lambda c, a: cmd_relay_info(c, a.short_id),
+    "mouse-config": lambda c, a: cmd_mouse_config(c, a.short_id),
+    "set-dpi": lambda c, a: cmd_mouse_set(c, MOUSE_SET_DPI, struct.pack("<H", a.dpi),
+                                          f"dpi {a.dpi}", a.short_id),
+    "set-accel": lambda c, a: cmd_mouse_set(c, MOUSE_SET_ACCEL_PROFILE, bytes([a.profile]),
+                                            f"accel profile {a.profile}", a.short_id),
+    "set-scroll": lambda c, a: cmd_mouse_set(c, MOUSE_SET_SCROLL_MODE, bytes([a.mode]),
+                                             f"scroll mode {a.mode}", a.short_id),
+    "joy-state": lambda c, a: cmd_joy_state(c, a.short_id),
+    "joy-config": lambda c, a: cmd_joy_config(c, a.short_id),
+    "joy-map": lambda c, a: cmd_joy_set(c, JOY_SET_AXIS_MAP, _joy_map_arg(a),
+                                        f"input {a.input} -> {a.axis} (live)", a.short_id),
+    "joy-deadzone": lambda c, a: cmd_joy_set(
+        c, JOY_SET_DEADZONE, bytes([a.input, a.inner, a.outer]),
+        f"input {a.input} deadzone {a.inner}%/{a.outer}% (live)", a.short_id),
+    "joy-cal": lambda c, a: cmd_joy_cal(
+        c, JOY_CAL_ALL if a.input == "all" else int(a.input), a.step, a.short_id),
+    "sensors": lambda c, a: cmd_sensors(c, a.short_id),
+    "sensor-get": lambda c, a: cmd_sensor_get(c, a.sensor, a.setting, a.short_id, a.ch),
+    "sensor-set": lambda c, a: cmd_sensor_set(c, a.sensor, a.setting, a.value, a.short_id,
+                                              a.ch),
+    "host-keys": lambda c, a: cmd_host_keys(c, a.short_id),
+    "host-set": lambda c, a: cmd_host_set(c, a.key, a.kind, a.value, a.short_id),
+    "host-clear": lambda c, a: cmd_host_clear(c, a.short_id),
+    "sensor-cal": lambda c, a: cmd_sensor_cal(c, a.sensor, a.step, a.proc, a.watch,
+                                              a.short_id, a.ch),
+    "sensor-metrics": lambda c, a: cmd_sensor_metrics(c, a.sensor, a.short_id, ch=a.ch),
+    "haptic": lambda c, a: cmd_haptic(c, a.effect, a.intensity, a.duration, a.short_id),
+    "display": lambda c, a: cmd_display(c, a.slot, a.text, a.clear, a.invert, a.short_id),
+    "get-layout": lambda c, a: cmd_get_layout(c, a.short_id),
+    "get-inputs": lambda c, a: cmd_get_inputs(c, a.short_id),
+    "get-bounds": lambda c, a: cmd_get_bounds(c, a.short_id),
+    "unicode-mode": lambda c, a: cmd_unicode_mode(c, a.short_id),
+    "set-unicode": lambda c, a: cmd_set_unicode(c, a.mode, a.short_id),
+    "diag": lambda c, a: cmd_diag(c, a.short_id),
+    "err-counters": lambda c, a: cmd_err_counters(c, a.short_id),
+    "cluster-diag": lambda c, a: cmd_cluster_diag(c, a.short_id),
+    "watch-role": lambda c, a: cmd_watch_role(c),
+    "unpair": lambda c, a: cmd_unpair(c, a.short_id),
+    "rate-limits": lambda c, a: cmd_rate_limits(c, a.short_id),
+    "set-rate": lambda c, a: cmd_set_rate(c, a.hz, a.short_id),
+    # Verbs the CLI lacked until the 2026-11 later audit (L2.5).
+    "caps": lambda c, a: cmd_caps(c, a.short_id),
+    "manifest": lambda c, a: cmd_manifest(c, a.short_id),
+    "config-meta": lambda c, a: cmd_config_meta(c, a.staged, a.short_id),
+    "stage-offset": lambda c, a: cmd_stage_offset(c, a.short_id),
+    "pull": lambda c, a: cmd_pull(c, a.out, a.short_id),
+    "rollback": lambda c, a: cmd_rollback(c, a.short_id),
+    "layer-state": lambda c, a: cmd_layer_state(c, a.short_id),
+    "set-layer": lambda c, a: cmd_set_layer(c, a.layer, a.short_id),
+    "rgb": lambda c, a: cmd_rgb(c, a.effect, a.hue, a.sat, a.val, a.speed, a.short_id),
+    "profiles": lambda c, a: cmd_profiles(c, a.short_id),
+    "profile-select": lambda c, a: cmd_profile_op(c, PROFILE_SELECT, a.slot, a.short_id),
+    "profile-clear": lambda c, a: cmd_profile_op(c, PROFILE_CLEAR, a.slot, a.short_id),
+    "part-io": lambda c, a: cmd_part_io(c, a.sensor, a.short_id),
+}
 
 
 def main() -> int:
@@ -1548,122 +1828,8 @@ def main() -> int:
     try:
         with open_link(want_for(args), args.vid, args.pid, args.hidraw) as ctrl:
             if args.seal and args.cmd not in DONGLE_CMDS:
-                seal_session(ctrl, args.key, getattr(args, "short_id", 0))
-            if args.cmd == "info":
-                cmd_info(ctrl)
-            elif args.cmd == "schema":
-                cmd_schema(ctrl)
-            elif args.cmd == "limits":
-                cmd_limits(ctrl, args.short_id)
-            elif args.cmd == "link-limits":
-                cmd_link_limits(ctrl)
-            elif args.cmd == "monitor":
-                cmd_monitor(ctrl)
-            elif args.cmd == "push":
-                cmd_push(ctrl, args.blob, args.short_id)
-            elif args.cmd == "list-nodes":
-                cmd_list_nodes(ctrl)
-            elif args.cmd == "get-master":
-                cmd_get_master(ctrl)
-            elif args.cmd == "node-info":
-                cmd_node_info(ctrl, args.short_id)
-            elif args.cmd == "pair-window":
-                cmd_pair_window(ctrl, args.close)
-            elif args.cmd == "forget":
-                cmd_forget(ctrl, args.short_id)
-            elif args.cmd == "clear-bonds":
-                cmd_clear_bonds(ctrl)
-            elif args.cmd == "nkro":
-                cmd_nkro(ctrl, args.mode)
-            elif args.cmd == "link-stats":
-                cmd_link_stats(ctrl)
-            elif args.cmd == "change-channels":
-                cmd_change_channels(ctrl, args.channels)
-            elif args.cmd == "pipe-table":
-                cmd_pipe_table(ctrl)
-            elif args.cmd == "relay-info":
-                cmd_relay_info(ctrl, args.short_id)
-            elif args.cmd == "mouse-config":
-                cmd_mouse_config(ctrl, args.short_id)
-            elif args.cmd == "set-dpi":
-                cmd_mouse_set(ctrl, MOUSE_SET_DPI,
-                              struct.pack("<H", args.dpi),
-                              f"dpi {args.dpi}", args.short_id)
-            elif args.cmd == "set-accel":
-                cmd_mouse_set(ctrl, MOUSE_SET_ACCEL_PROFILE,
-                              bytes([args.profile]),
-                              f"accel profile {args.profile}", args.short_id)
-            elif args.cmd == "set-scroll":
-                cmd_mouse_set(ctrl, MOUSE_SET_SCROLL_MODE,
-                              bytes([args.mode]),
-                              f"scroll mode {args.mode}", args.short_id)
-            elif args.cmd == "joy-state":
-                cmd_joy_state(ctrl, args.short_id)
-            elif args.cmd == "joy-config":
-                cmd_joy_config(ctrl, args.short_id)
-            elif args.cmd == "joy-map":
-                cmd_joy_set(ctrl, JOY_SET_AXIS_MAP,
-                            bytes([args.input, JOY_AXIS_IDS[args.axis],
-                                   (JOY_FLAG_INVERT if args.invert else 0) |
-                                   (JOY_FLAG_RADIAL if args.radial else 0)]),
-                            f"input {args.input} -> {args.axis} (live)",
-                            args.short_id)
-            elif args.cmd == "joy-deadzone":
-                cmd_joy_set(ctrl, JOY_SET_DEADZONE,
-                            bytes([args.input, args.inner, args.outer]),
-                            f"input {args.input} deadzone {args.inner}%/"
-                            f"{args.outer}% (live)", args.short_id)
-            elif args.cmd == "joy-cal":
-                which = JOY_CAL_ALL if args.input == "all" else int(args.input)
-                cmd_joy_cal(ctrl, which, args.step, args.short_id)
-            elif args.cmd == "sensors":
-                cmd_sensors(ctrl, args.short_id)
-            elif args.cmd == "sensor-get":
-                cmd_sensor_get(ctrl, args.sensor, args.setting, args.short_id, args.ch)
-            elif args.cmd == "sensor-set":
-                cmd_sensor_set(ctrl, args.sensor, args.setting, args.value, args.short_id,
-                               args.ch)
-            elif args.cmd == "host-keys":
-                cmd_host_keys(ctrl, args.short_id)
-            elif args.cmd == "host-set":
-                cmd_host_set(ctrl, args.key, args.kind, args.value, args.short_id)
-            elif args.cmd == "host-clear":
-                cmd_host_clear(ctrl, args.short_id)
-            elif args.cmd == "sensor-cal":
-                cmd_sensor_cal(ctrl, args.sensor, args.step, args.proc, args.watch,
-                               args.short_id, args.ch)
-            elif args.cmd == "sensor-metrics":
-                cmd_sensor_metrics(ctrl, args.sensor, args.short_id, ch=args.ch)
-            elif args.cmd == "haptic":
-                cmd_haptic(ctrl, args.effect, args.intensity, args.duration,
-                           args.short_id)
-            elif args.cmd == "display":
-                cmd_display(ctrl, args.slot, args.text, args.clear,
-                            args.invert, args.short_id)
-            elif args.cmd == "get-layout":
-                cmd_get_layout(ctrl, args.short_id)
-            elif args.cmd == "get-inputs":
-                cmd_get_inputs(ctrl, args.short_id)
-            elif args.cmd == "get-bounds":
-                cmd_get_bounds(ctrl, args.short_id)
-            elif args.cmd == "unicode-mode":
-                cmd_unicode_mode(ctrl, args.short_id)
-            elif args.cmd == "set-unicode":
-                cmd_set_unicode(ctrl, args.mode, args.short_id)
-            elif args.cmd == "diag":
-                cmd_diag(ctrl, args.short_id)
-            elif args.cmd == "err-counters":
-                cmd_err_counters(ctrl, args.short_id)
-            elif args.cmd == "cluster-diag":
-                cmd_cluster_diag(ctrl, args.short_id)
-            elif args.cmd == "watch-role":
-                cmd_watch_role(ctrl)
-            elif args.cmd == "unpair":
-                cmd_unpair(ctrl, args.short_id)
-            elif args.cmd == "rate-limits":
-                cmd_rate_limits(ctrl, args.short_id)
-            elif args.cmd == "set-rate":
-                cmd_set_rate(ctrl, args.hz, args.short_id)
+                seal_session(ctrl, args.key_file, getattr(args, "short_id", 0))
+            COMMANDS[args.cmd](ctrl, args)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         if isinstance(e, StatusError) and e.status == STATUS_ERR_AUTH and not args.seal:
