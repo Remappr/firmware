@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  remappr.part_settle:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr part

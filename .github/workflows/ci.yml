@@ -1,301 +1,124 @@
 name: ci
 
-# Manual-only for now: auto-runs on push/PR were too costly. Build locally
-# (.venv/bin/west / twister); trigger this from the Actions tab when needed.
+# Pull requests run the cheap half: everything on native_sim (unit suites, the
+# same suites under ASan/UBSan, the apps' boot logs, the cluster simulator) and
+# the config compiler. The hardware build matrix — every app preset, board,
+# shield and snippet, each a twister scenario in app/*/sample.yaml — is
+# manual: trigger it from the Actions tab (it is the expensive part).
+#
+# Locally (tools/dev/twister.sh = twister -p native_sim with the workspace venv):
+#   tools/dev/twister.sh tests app                         # native job
+#   tools/dev/twister.sh -- --enable-asan --enable-ubsan --disable-warnings-as-errors
+#   twister -T remappr-firmware/app --all --build-only --disable-warnings-as-errors
 on:
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
+# A newer push to the same PR supersedes the run in flight.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build:
+  native:
+    # Unit suites (tests/) + native_sim app scenarios (app/): keyboard, mouse,
+    # joystick and dongle boot and print their banner (console harness); the
+    # cluster_node simulator images build. Then cluster_sim wires those images
+    # together end to end. No Zephyr SDK: native_sim builds with the host gcc.
     runs-on: ubuntu-24.04
-    # No zephyrproject-rtos/ci container: its image (all-arch toolchains) blows
-    # the free runner's disk. Plain runner + arm-only Zephyr SDK instead.
+    env:
+      ZEPHYR_TOOLCHAIN_VARIANT: host
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           path: remappr-firmware
 
-      - name: Host dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gperf ccache device-tree-compiler gcc-multilib
-          python3 -m venv .venv
-          .venv/bin/pip install west
-          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - uses: ./remappr-firmware/.github/actions/west-setup
 
-      - name: Cache west modules
-        uses: actions/cache@v4
+      - name: Twister — unit suites + native_sim apps
+        run: |
+          west twister -p native_sim --inline-logs -O twister-out \
+            -T remappr-firmware/tests -T remappr-firmware/app
+
+      - name: cluster_sim end-to-end (§35 / §12 / §6 / §19)
+        run: remappr-firmware/tools/ci/cluster_sim.sh twister-out
+
+      - name: Upload twister report
+        if: failure()
+        uses: actions/upload-artifact@v4
         with:
+          name: twister-native
           path: |
-            nrf
-            zephyr
-            nrfxlib
-            bootloader
-            modules
-          key: west-${{ hashFiles('remappr-firmware/west.yml') }}
+            twister-out/twister.json
+            twister-out/**/build.log
+            twister-out/**/handler.log
+          retention-days: 7
 
-      - name: West init/update
-        run: |
-          west init -l remappr-firmware || true
-          west update --narrow -o=--depth=1
-          west packages pip --install
-
-      - name: Cache Zephyr SDK
-        id: sdk-cache
-        uses: actions/cache@v4
+  sanitizers:
+    # The unit suites again under AddressSanitizer + UndefinedBehaviorSanitizer:
+    # an out-of-bounds read in a decoder or a signed overflow in the engine
+    # fails here even when the assertion it feeds still passes. Warnings are the
+    # native job's to catch: under -fsanitize GCC raises -Wmaybe-uninitialized
+    # false positives in Zephyr's own drivers (uart_emul.c), so not as errors.
+    runs-on: ubuntu-24.04
+    env:
+      ZEPHYR_TOOLCHAIN_VARIANT: host
+    steps:
+      - uses: actions/checkout@v4
         with:
-          path: ~/zephyr-sdk
-          key: sdk-arm-${{ hashFiles('zephyr/SDK_VERSION') }}
+          path: remappr-firmware
 
-      - name: Install Zephyr SDK (arm only)
-        if: steps.sdk-cache.outputs.cache-hit != 'true'
-        run: west sdk install -t arm-zephyr-eabi -b ~/zephyr-sdk
+      - uses: ./remappr-firmware/.github/actions/west-setup
 
-      - name: Register SDK cmake package
-        if: steps.sdk-cache.outputs.cache-hit == 'true'
-        # Offline on purpose: `west sdk install` re-fetches the SDK release
-        # list first and dies on the runner's unauthenticated GitHub API rate
-        # limit (the old `|| true` then swallowed it and every build failed
-        # on FindZephyr-sdk). The cached SDK registers itself without network.
-        run: ~/zephyr-sdk/zephyr-sdk-*/setup.sh -c
-
-      - name: Build keyboard_node (native_sim)
-        run: west build -p always -b native_sim remappr-firmware/app/keyboard_node -d build/kbd-native
-
-      - name: Run native_sim smoke test
+      - name: Twister — unit suites, ASan + UBSan
         run: |
-          ./build/kbd-native/keyboard_node/zephyr/zephyr.exe -stop_at=1 | tee smoke.log
-          grep -q "Remappr keyboard_node boot" smoke.log
+          west twister -p native_sim --inline-logs -O twister-san \
+            -T remappr-firmware/tests --enable-asan --enable-ubsan \
+            --disable-warnings-as-errors
 
-      - name: Build keyboard_node (nrf54lm20dk, MCUboot)
+  hardware:
+    # Every hardware scenario in app/*/sample.yaml, build only, through sysbuild
+    # (MCUboot + flash map). Manual: run it from the Actions tab before a
+    # release or after touching a board, a shield, a snippet or Kconfig.
+    #
+    # --disable-warnings-as-errors only stops twister forcing -Werror onto the
+    # MCUboot image (SB_CONFIG_COMPILER_WARNINGS_AS_ERRORS), which `west build`
+    # does not do either; every app sets CONFIG_COMPILER_WARNINGS_AS_ERRORS in
+    # its own prj.conf, so the apps still build under -Werror.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: remappr-firmware
+
+      - uses: ./remappr-firmware/.github/actions/west-setup
+        with:
+          sdk: "true"
+
+      - name: Twister — every hardware preset (build only)
         run: |
-          west build -p always -b nrf54lm20dk/nrf54lm20a/cpuapp remappr-firmware/app/keyboard_node -d build/kbd-lm20
-          test -f build/kbd-lm20/mcuboot/zephyr/zephyr.hex
-          test -f build/kbd-lm20/keyboard_node/zephyr/zephyr.signed.bin
+          west twister -T remappr-firmware/app --all --build-only --inline-logs \
+            --disable-warnings-as-errors --enable-size-report -O twister-hw
 
-      - name: Build keyboard_node (nrf54lm20dk + proto matrix shield, M1)
-        # Shield scoped to the app image (-D<image>_SHIELD); a global -DSHIELD
-        # leaks the matrix into the MCUboot image, which has no INPUT subsystem.
+      - name: ROM / RAM per preset
+        if: always()
         run: |
-          west build -p always -b nrf54lm20dk/nrf54lm20a/cpuapp remappr-firmware/app/keyboard_node \
-            -d build/kbd-lm20-matrix -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
-          test -f build/kbd-lm20-matrix/keyboard_node/zephyr/zephyr.signed.bin
+          python3 remappr-firmware/tools/ci/size_report.py twister-hw/twister.json \
+            | tee size-report.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build keyboard_node (nrf54lm20dk + remappr-ble HOGP, M6)
-        # BLE HID-over-GATT keyboard + multi-host profile slots + GATT control
-        # (snippet remappr-ble). HW-proven (M6) but never compile-checked in CI —
-        # guards the BLE path from rot under WARNINGS_AS_ERRORS.
-        run: |
-          west build -p always -b nrf54lm20dk/nrf54lm20a/cpuapp remappr-firmware/app/keyboard_node \
-            -d build/kbd-lm20-ble -S remappr-ble
-          test -f build/kbd-lm20-ble/keyboard_node/zephyr/zephyr.signed.bin
-
-      - name: Build keyboard_node (nrf52840dk + matrix + 2.4 GHz radio, M7.4b)
-        # The radio personality: in-process ESB link to the dongle next to
-        # USB HID (CONFIG_REMAPPR_RADIO_LOCAL via app-scoped EXTRA_CONF_FILE).
-        run: |
-          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/keyboard_node \
-            -d build/kbd-52840-radio -- -Dkeyboard_node_SHIELD=remappr_proto_matrix \
-            -Dkeyboard_node_EXTRA_CONF_FILE=radio_local.conf
-          test -f build/kbd-52840-radio/keyboard_node/zephyr/zephyr.hex
-
-      - name: Build keyboard_node (nrf52840dk + proto matrix shield, M1 test board)
-        # Available-hardware M1 target: FS USB, Tier A, plain build (no MCUboot).
-        run: |
-          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/keyboard_node \
-            -d build/kbd-52840 -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
-          test -f build/kbd-52840/keyboard_node/zephyr/zephyr.hex
-
-      - name: Build keyboard_node (nucleo_u5a5zj_q, MCUboot)
-        # STM32U5A5 = split-architecture main MCU; HS USB, 4 MiB &flash0. Carries
-        # the frozen flash map (MCUboot dual slot + config_a/b + coredump +
-        # storage), so this is the STM32 bring-up board, not a plain test build.
-        # Shield app-scoped (-D<image>_SHIELD) so the matrix stays out of MCUboot.
-        run: |
-          west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
-            -d build/kbd-u5a5 -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
-          test -f build/kbd-u5a5/mcuboot/zephyr/zephyr.hex
-          test -f build/kbd-u5a5/keyboard_node/zephyr/zephyr.signed.bin
-
-      - name: Build keyboard_node (nucleo_u5a5zj_q + 2.4 GHz radio over SPI, M7.5b)
-        # Split-tier 2.4 GHz personality: the STM32 main MCU drives an external
-        # radio coprocessor over the framed SPI link v2 (CONFIG_REMAPPR_RADIO_SPI
-        # via the remappr-radio-spi snippet — conf + remappr,spi-link overlay).
-        # The link core/crypto/bonds live on the coprocessor (§14), not here.
-        run: |
-          west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
-            -d build/kbd-u5a5-spi -S remappr-radio-spi \
-            -- -Dkeyboard_node_SHIELD=remappr_proto_matrix
-          test -f build/kbd-u5a5-spi/keyboard_node/zephyr/zephyr.signed.bin
-
-      - name: Build mouse (native_sim)
-        run: west build -p always -b native_sim remappr-firmware/app/mouse -d build/mouse-native
-
-      - name: Build mouse (nrf52840dk + 2.4 GHz radio, M9c)
-        # USB HID mouse + in-process ESB link to the dongle (CONFIG_REMAPPR_RADIO_LOCAL
-        # via app-scoped EXTRA_CONF_FILE). Guards the radio personality from rot — its
-        # ESB-clock + Oberon/heap crypto block mirrors keyboard_node's HW-proven conf.
-        run: |
-          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/mouse \
-            -d build/mouse-52840-radio -- -Dmouse_EXTRA_CONF_FILE=radio_local.conf
-          test -f build/mouse-52840-radio/mouse/zephyr/zephyr.hex
-
-      - name: Build joystick (native_sim)
-        run: west build -p always -b native_sim remappr-firmware/app/joystick -d build/joystick-native
-
-      - name: Build joystick (nrf52840dk, USB gamepad)
-        # Gamepad HID + the analog-axis driver over the SAADC + the JOYSTICK
-        # verbs (input-layout plan §4). USB only; the radio leg comes later.
-        run: |
-          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/joystick \
-            -d build/joystick-52840
-          test -f build/joystick-52840/joystick/zephyr/zephyr.hex
-
-      - name: Build dongle (native_sim)
-        run: west build -p always -b native_sim remappr-firmware/app/dongle -d build/dongle-native
-
-      - name: Build dongle (nrf52840dongle, M7.3b receiver)
-        # Full 2.4 GHz receiver glue: ESB PRX + TDMA beacon loop + composite
-        # USB HID. Nordic Open Bootloader board — unsigned hex, flashed over USB.
-        run: |
-          west build -p always -b nrf52840dongle/nrf52840 remappr-firmware/app/dongle \
-            -d build/dongle-52840
-          test -f build/dongle-52840/dongle/zephyr/zephyr.hex
-
-      - name: Build radio_coprocessor (nrf52840dk, 2.4G personality, M7.5c)
-        # Split-tier radio MCU: device-side ESB link stack + SPI link v2 host
-        # (SPIS peripheral + DATA_READY). nrf52840dk is the compile/bring-up
-        # board; the production coprocessor is an nRF54L15.
-        run: |
-          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/radio_coprocessor \
-            -d build/coproc-52840
-          test -f build/coproc-52840/radio_coprocessor/zephyr/zephyr.hex
-
-      - name: Build cluster_node images (native_sim, main + node)
-        # The node_bus cluster simulator host (§35): one image per static M4 role.
-        run: |
-          west build -p always -b native_sim remappr-firmware/app/cluster_node \
-            -d build/cn-main -- -DEXTRA_CONF_FILE=main.conf
-          west build -p always -b native_sim remappr-firmware/app/cluster_node -d build/cn-node
-
-      - name: Build cluster_node (nrf52840dk + RGB + haptics + OLED, M10b/c/d)
-        # §7 downstream-verb driver bring-up: node_bus over a real USART (uart1)
-        # plus all three verb drivers — RGB on a WS2812 strip (spi2), haptics on a
-        # PWM channel (remappr,haptic), and the OLED rendering DISPLAY_DATA via CFB
-        # onto an SSD1306 (i2c1). Proves the downstream CONTROL plane + ws2812-spi
-        # + PWM + ssd1306/CFB drivers link on hardware. nRF52840-DK is the compile
-        # board; production node is an STM32U5A5.
-        run: |
-          west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/cluster_node \
-            -d build/cn-rgb -- -DEXTRA_CONF_FILE="rgb.conf;haptic.conf;oled.conf"
-          test -f build/cn-rgb/cluster_node/zephyr/zephyr.hex
-
-      - name: cluster_sim two-node end-to-end (§35)
-        # Wire two node_bus processes over host PTYs and assert the child's input
-        # reaches the main's sink. Exits non-zero on failure.
-        run: |
-          python3 remappr-firmware/tools/cluster_sim/cluster_sim.py \
-            remappr-firmware/tools/cluster_sim/scenarios/two_node.json \
-            --bin main=build/cn-main/cluster_node/zephyr/zephyr.exe \
-            --bin kbd=build/cn-node/cluster_node/zephyr/zephyr.exe \
-            --duration 20
-
-      - name: Build cluster_node multi-hop input images (native_sim, distinct ids)
-        # §12 multi-hop join + short-ID allocation: a relay (mid) parents a
-        # grandchild (leaf); the main mints globally-unique short-IDs so the
-        # leaf's input forwards two hops up distinguishably.
-        run: |
-          A=remappr-firmware/app/cluster_node
-          west build -p always -b native_sim $A -d build/cn-imid \
-            -- -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
-          west build -p always -b native_sim $A -d build/cn-ileaf \
-            -- -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
-
-      - name: cluster_sim three-node multi-hop input (§12)
-        # The leaf's events (id=0x0003) reaching the main prove a relay forwards a
-        # grandchild's input two hops upstream with a unique src.
-        run: |
-          S=remappr-firmware/tools/cluster_sim
-          python3 $S/cluster_sim.py $S/scenarios/three_node_input.json \
-            --bin main=build/cn-main/cluster_node/zephyr/zephyr.exe \
-            --bin mid=build/cn-imid/cluster_node/zephyr/zephyr.exe \
-            --bin leaf=build/cn-ileaf/cluster_node/zephyr/zephyr.exe \
-            --duration 20
-
-      - name: Build cluster_node election images (native_sim, 3 distinct node-ids)
-        # §6 election (M5.5): a USB main + two leaves with distinct node-ids so
-        # the inverted-UID tiebreak is deterministic on failover.
-        run: |
-          A=remappr-firmware/app/cluster_node
-          west build -p always -b native_sim $A -d build/cn-emain \
-            -- -DEXTRA_CONF_FILE="main.conf;election.conf"
-          west build -p always -b native_sim $A -d build/cn-emid \
-            -- -DEXTRA_CONF_FILE=election.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
-          west build -p always -b native_sim $A -d build/cn-eleaf \
-            -- -DEXTRA_CONF_FILE=election.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
-
-      - name: cluster_sim three-node election (§6)
-        # The USB main wins; beacons reach the leaf through mid.
-        run: |
-          S=remappr-firmware/tools/cluster_sim
-          python3 $S/cluster_sim.py $S/scenarios/three_node_election.json \
-            --bin main=build/cn-emain/cluster_node/zephyr/zephyr.exe \
-            --bin mid=build/cn-emid/cluster_node/zephyr/zephyr.exe \
-            --bin leaf=build/cn-eleaf/cluster_node/zephyr/zephyr.exe \
-            --duration 15
-
-      - name: cluster_sim three-node failover (§6)
-        # Cut the main's link mid-run; the surviving mid-leaf subtree re-elects
-        # mid (lower node-id) as the new main.
-        run: |
-          S=remappr-firmware/tools/cluster_sim
-          python3 $S/cluster_sim.py $S/scenarios/three_node_failover.json \
-            --bin main=build/cn-emain/cluster_node/zephyr/zephyr.exe \
-            --bin mid=build/cn-emid/cluster_node/zephyr/zephyr.exe \
-            --bin leaf=build/cn-eleaf/cluster_node/zephyr/zephyr.exe \
-            --cut-at 4 --cut-link main:port_dn --duration 20
-
-      - name: Build cluster_node config-sync images (native_sim, main + 2 followers)
-        # §19 config replication: the main seeds the authoritative blob; a child
-        # pulls it over real PTY-framed CONFIG_SYNC during join, and a relay (mid)
-        # serves it onward to a grandchild (leaf) over multi-hop join (§12).
-        # Distinct node-ids so control addressing is unambiguous.
-        run: |
-          A=remappr-firmware/app/cluster_node
-          west build -p always -b native_sim $A -d build/cn-cmain \
-            -- -DEXTRA_CONF_FILE="main.conf;config_sync.conf"
-          west build -p always -b native_sim $A -d build/cn-cmid \
-            -- -DEXTRA_CONF_FILE=config_sync.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=1
-          west build -p always -b native_sim $A -d build/cn-cleaf \
-            -- -DEXTRA_CONF_FILE=config_sync.conf -DCONFIG_REMAPPR_NODE_BUS_NODE_ID=2
-
-      - name: cluster_sim two-node config replication (§19)
-        # The child adopting the main's seeded v1 proves end-to-end replication
-        # over the wire (not the emul FIFO the unit tests use).
-        run: |
-          S=remappr-firmware/tools/cluster_sim
-          python3 $S/cluster_sim.py $S/scenarios/two_node_config.json \
-            --bin main=build/cn-cmain/cluster_node/zephyr/zephyr.exe \
-            --bin kbd=build/cn-cmid/cluster_node/zephyr/zephyr.exe \
-            --duration 15
-
-      - name: cluster_sim three-node config replication — multi-hop (§19/§12)
-        # The leaf adopting v1 proves a relay (mid) parents a grandchild and
-        # replicates the blob two hops down the line.
-        run: |
-          S=remappr-firmware/tools/cluster_sim
-          python3 $S/cluster_sim.py $S/scenarios/three_node_config.json \
-            --bin main=build/cn-cmain/cluster_node/zephyr/zephyr.exe \
-            --bin mid=build/cn-cmid/cluster_node/zephyr/zephyr.exe \
-            --bin leaf=build/cn-cleaf/cluster_node/zephyr/zephyr.exe \
-            --duration 20
-
-      - name: Build radio_coprocessor (nrf54l15dk)
-        run: west build -p always -b nrf54l15dk/nrf54l15/cpuapp remappr-firmware/app/radio_coprocessor -d build/radio-l15
-
-      - name: Run twister unit tests (native_sim)
-        run: west twister -T remappr-firmware/tests -p native_sim --inline-logs
+      - name: Upload size report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twister-hardware
+          path: |
+            size-report.md
+            twister-hw/twister.json
+          retention-days: 30
 
   config-compiler:
     # TypeScript config compiler (§21): unit tests + golden-fixture byte
@@ -365,6 +188,8 @@ jobs:
     # Non-blocking: reports clang-format diffs on the repo's own C sources so
     # style drift is visible, without gating merges or forcing a tree-wide
     # reformat. Style is described in .clang-format (Zephyr/Linux kernel).
+    # Manual only: it never fails the run, so it would only spend minutes on a PR.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:

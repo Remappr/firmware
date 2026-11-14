@@ -112,4 +112,50 @@ ZTEST(status_led, test_unknown_function_and_null_are_off)
 	zassert_false(remappr_status_led_level(REMAPPR_STATUS_LED_LINK, &t500, NULL, 0));
 }
 
+/* What the service may stop sampling: a level that holds until a fact changes. */
+ZTEST(status_led, test_animating_only_while_time_matters)
+{
+	const struct remappr_status_led_timing solid = {.blink_ms = 0, .flash_ms = 40};
+	struct remappr_status_led_facts f = {0};
+
+	zassert_true(remappr_status_led_animating(REMAPPR_STATUS_LED_LINK, &t500, &f, 0),
+		     "link down blinks");
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_LINK, &solid, &f, 0),
+		      "link down with blink-ms 0 is solid");
+	f.link_up = true;
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_LINK, &t500, &f, 0),
+		      "link up is solid");
+
+	zassert_true(remappr_status_led_animating(REMAPPR_STATUS_LED_HEARTBEAT, &t500, &f, 0));
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_HEARTBEAT, &solid, &f, 0));
+
+	f.pairing_open = true;
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_PAIRING, &t500, &f, 0),
+		      "pairing follows its fact alone");
+
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_ACTIVITY, &solid, &f, 0),
+		      "no activity yet");
+	f.activity_seen = true;
+	f.activity_at_ms = 100;
+	zassert_true(remappr_status_led_animating(REMAPPR_STATUS_LED_ACTIVITY, &solid, &f, 139),
+		     "a flash still on ends by itself");
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_ACTIVITY, &solid, &f, 140));
+
+	f.bonded_seen = true;
+	f.bonded_at_ms = 0xFFFFFFF0U;
+	zassert_true(remappr_status_led_animating(REMAPPR_STATUS_LED_BONDED, &solid, &f, 0x10U),
+		     "across the wrap");
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_BONDED, &solid, &f, 0x40U));
+
+	f.battery_shown = true;
+	f.battery_at_ms = 1000U;
+	f.battery_ms = 3000U;
+	zassert_true(remappr_status_led_animating(REMAPPR_STATUS_LED_BATTERY, &t500, &f, 3999U),
+		     "a battery show ends by itself");
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_BATTERY, &t500, &f, 4000U));
+
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_FN_COUNT, &t500, &f, 0));
+	zassert_false(remappr_status_led_animating(REMAPPR_STATUS_LED_LINK, NULL, &f, 0));
+}
+
 ZTEST_SUITE(status_led, NULL, NULL, NULL, NULL, NULL);

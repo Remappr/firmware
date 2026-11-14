@@ -69,14 +69,49 @@ config REMAPPR_DONGLE_HID_GAMEPAD
 config REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS
 	int "USB HID submit wait for a busy report buffer (ms)"
 	depends on REMAPPR_DONGLE_HUB
-	default 2
+	default 0
 	range 0 50
 	help
-	  How long the receiver loop waits for the host to read an
-	  interface's previous report before latching the new one for a later
-	  re-submit (remappr_dongle_usb_flush, once per beacon period). The
-	  dongle's interfaces poll at 1 ms, so a polling host never hits it; a
-	  host that does NOT read an interface (BIOS with NKRO on, a suspended
-	  host) costs at most this per report instead of blocking the loop —
-	  and every node's beacon — forever. Keep it well under the beacon
-	  period.
+	  How long the receiver loop may wait for the host to read an
+	  interface's previous report before queueing the new one
+	  (REMAPPR_DONGLE_HID_REPORT_QUEUE). The queue is drained the moment
+	  the host reads the interface (the USB completion wakes the loop), so
+	  waiting buys nothing and every millisecond spent here is a
+	  millisecond the loop is not draining radio frames: 0 (never wait) is
+	  the default. A pushed config can still set it.
+
+config REMAPPR_DONGLE_CHMAP_SAVE_DELAY_MS
+	int "Delay before storing a changed hop map (ms)"
+	depends on REMAPPR_DONGLE_HUB
+	default 3000
+	range 0 60000
+	help
+	  A channel change moves one slot of the hop map every few hop cycles
+	  (about a second apart). The map is stored once it has stayed the
+	  same this long, on the system workqueue — never inside the beacon
+	  window, where a flash write would stall the beacon timing for every
+	  node. A reboot inside the delay restores the previous map; nodes
+	  then re-learn the map from the beacons.
+
+config REMAPPR_DONGLE_HID_REPORT_QUEUE
+	int "Unsent HID reports kept per interface"
+	depends on REMAPPR_DONGLE_HUB
+	default 4
+	range 1 16
+	help
+	  Reports that wait, in order, for the host to read an interface. A
+	  press and its release that land inside one host poll gap both reach
+	  the host, so a quick tap is never lost. Only a full queue folds a new
+	  report into its newest entry (mouse motion always merges while the
+	  buttons are unchanged). 1 = the old single "latest state" latch.
+
+config REMAPPR_DONGLE_EVT_QUEUE_DEPTH
+	int "Radio frames queued for the receiver loop"
+	depends on REMAPPR_DONGLE_HUB
+	default 32
+	range 8 128
+	help
+	  Frames the radio ISR hands to the receiver loop. The radio has
+	  already acknowledged a frame when it lands here, so a frame dropped
+	  for a full queue is not retransmitted by the node; size it for a
+	  burst from every bonded node during one host stall.

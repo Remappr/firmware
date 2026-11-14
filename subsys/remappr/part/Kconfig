@@ -58,4 +58,41 @@ config REMAPPR_PART_RESULT_MAX
 	default 16
 	range 1 64
 
+config REMAPPR_PART_SETTLE_FAST_MS
+	int "Settle retry period while parts power up (ms)"
+	default 100
+	range 10 10000
+	help
+	  A part that is not ready at start is tried again this often for the
+	  first CONFIG_REMAPPR_PART_SETTLE_FAST_TRIES tries (a sensor still
+	  powering up), then less and less often.
+
+config REMAPPR_PART_SETTLE_FAST_TRIES
+	int "Settle retries at the quick period"
+	default 50
+	range 0 1000
+
+config REMAPPR_PART_SETTLE_SLOW_MS
+	int "First settle retry period after the quick ones (ms)"
+	default 1000
+	range 10 60000
+	help
+	  After the quick retries the period starts here and doubles on every
+	  try, up to CONFIG_REMAPPR_PART_SETTLE_MAX_MS.
+
+config REMAPPR_PART_SETTLE_MAX_MS
+	int "Longest settle retry period (ms)"
+	default 60000
+	range 10 3600000
+
+config REMAPPR_PART_SETTLE_TRIES_MAX
+	int "Settle tries before giving up (0 = never give up)"
+	default 80
+	range 0 65535
+	help
+	  After this many tries in all a part still not ready is logged once and
+	  no longer retried in the background, so a part that never comes up
+	  costs no wakeups. A new config, or a control verb that needs the part,
+	  tries it again. With the defaults that is about 25 minutes.
+
 endif # REMAPPR_PART

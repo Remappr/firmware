@@ -15,7 +15,6 @@
 #include "spi_host.h"
 
 #include <remappr/radio.h>
-#include <remappr/status_led.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -40,15 +39,8 @@ int main(void)
 		return err;
 	}
 
-#if defined(CONFIG_REMAPPR_STATUS_LED_SVC)
 	/* The status LEDs the board declares (heartbeat, link, SPI activity) run
-	 * on their own; only the radio link state is polled here, since the main
-	 * thread is otherwise idle once the radio and SPI threads are up. */
-	for (;;) {
-		remappr_status_led_link(remappr_radio_ready());
-		k_msleep(CONFIG_REMAPPR_STATUS_LED_TICK_MS);
-	}
-#endif
-
+	 * on their own: the SPI host's status thread reports the radio link edges
+	 * it already tracks, so the main thread has nothing left to do. */
 	return 0;
 }
