@@ -27,9 +27,11 @@
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
-/* Detent accumulators: one per encoder part the image can hold. */
+/* Detent accumulators, indexed by part index. CONFIG_REMAPPR_PART_MAX is gone
+ * (each part allocates its own state); 8 keeps its old default until these
+ * are sized from the devicetree's encoders. */
 #if defined(CONFIG_REMAPPR_PART)
-#define KB_ENCODER_SLOTS CONFIG_REMAPPR_PART_MAX
+#define KB_ENCODER_SLOTS 8
 #else
 #define KB_ENCODER_SLOTS 1
 #endif
