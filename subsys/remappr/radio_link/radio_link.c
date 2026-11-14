@@ -247,10 +247,12 @@ static void chmem_save_work_fn(struct k_work *work)
 	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
 	k_spinlock_key_t key = k_spin_lock(&chmem_lock);
 	int n = chmem_pending_len;
+	const bool same = n > 0 && n == chmem_saved_len &&
+			  memcmp(chmem_pending, chmem_saved, (size_t)n) == 0;
 
 	memcpy(blob, chmem_pending, sizeof(blob));
 	k_spin_unlock(&chmem_lock, key);
-	if (n <= 0 || (n == chmem_saved_len && memcmp(blob, chmem_saved, (size_t)n) == 0)) {
+	if (n <= 0 || same) {
 		return;
 	}
 
@@ -260,8 +262,10 @@ static void chmem_save_work_fn(struct k_work *work)
 		LOG_WRN("Channel memory store failed (%d)", err);
 		return;
 	}
+	key = k_spin_lock(&chmem_lock);
 	memcpy(chmem_saved, blob, (size_t)n);
 	chmem_saved_len = n;
+	k_spin_unlock(&chmem_lock, key);
 }
 
 static K_WORK_DELAYABLE_DEFINE(chmem_save_work, chmem_save_work_fn);
@@ -288,7 +292,12 @@ static void chmem_store(void)
 /* The bond is gone: what we remembered about its dongle goes too. */
 static void chmem_forget(void)
 {
-	(void)k_work_cancel_delayable(&chmem_save_work);
+	/* _sync: a save already running would write the old memory back after
+	 * the delete below, so a forgotten bond would keep its channels. Rare
+	 * (an unpair), so waiting out one flash write here is fine. */
+	struct k_work_sync sync;
+
+	(void)k_work_cancel_delayable_sync(&chmem_save_work, &sync);
 
 	k_spinlock_key_t key = k_spin_lock(&chmem_lock);
 
