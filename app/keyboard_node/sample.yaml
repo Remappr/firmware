@@ -1,17 +1,154 @@
-# keyboard_node build matrix (twister). Hardware scenarios are build_only and go
-# through sysbuild like `west build`, so MCUboot and the flash map are part of
-# the check:
+# keyboard_node build matrix (twister). One scenario per supported preset, so a
+# board/shield/snippet combination nobody built since its PR cannot rot unseen.
 #
-#   twister -T app --all --build-only --disable-warnings-as-errors
+#   native_sim  -> runs on every pull request (boot-log check, cheap)
+#   hardware    -> build_only, manual / nightly CI job (`twister -T app --all
+#                  --build-only`); see .github/workflows/ci.yml
 #
-# App-only args take the `keyboard_node_` image prefix; snippets are global, the
-# same as `west build -S`.
+# Hardware scenarios build through sysbuild like `west build` does, so MCUboot
+# and the frozen flash map are part of the check. Anything app-only (shield,
+# extra conf, Kconfig) is image-scoped with the `keyboard_node_` prefix: a global
+# SHIELD would leak the matrix into the MCUboot image, which has no INPUT.
+# Snippets are global by design (same as `west build -S`).
 sample:
   name: keyboard_node
   description: Remappr keyboard node (keys, layers, host links, cluster)
 common:
   tags: remappr keyboard_node
 tests:
+  # ---- native_sim: built and run on every PR ------------------------------
+  app.keyboard_node.native_sim:
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr keyboard_node boot"
+
+  # ---- nRF54LM20 (single-chip, MCUboot) ------------------------------------
+  app.keyboard_node.nrf54lm20dk:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+  app.keyboard_node.nrf54lm20dk.matrix:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+    extra_args: keyboard_node_SHIELD=remappr_proto_matrix
+  # BLE HID-over-GATT + multi-host profile slots + GATT control (M6).
+  app.keyboard_node.nrf54lm20dk.ble:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+    required_snippets: [remappr-ble]
+  # BLE control + §19 control auth: the BLE-control auth branch of kb_control.c.
+  app.keyboard_node.nrf54lm20dk.ble.control_auth:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+    required_snippets: [remappr-ble]
+    extra_args: keyboard_node_CONFIG_REMAPPR_CONTROL_AUTH_SVC=y
+
+  # ---- nRF52840 DK (plain build, no MCUboot) --------------------------------
+  app.keyboard_node.nrf52840dk.matrix:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    extra_args: keyboard_node_SHIELD=remappr_proto_matrix
+  # Preset kbd-52840-radio: in-process ESB link to the dongle next to USB HID.
+  app.keyboard_node.nrf52840dk.radio:
+    build_only: true
+    sysbuild: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    extra_args:
+      - keyboard_node_SHIELD=remappr_proto_matrix
+      - keyboard_node_EXTRA_CONF_FILE=radio_local.conf
+
+  # ---- promicro nRF52840 (nice!nano-class, UF2) ----------------------------
+  app.keyboard_node.promicro_nrf52840:
+    build_only: true
+    sysbuild: true
+    platform_allow: promicro_nrf52840/nrf52840/uf2
+    integration_platforms: [promicro_nrf52840/nrf52840/uf2]
+    extra_args: keyboard_node_SHIELD=nrf52840_test
+
+  # ---- STM32U5A5 (split-tier main MCU, MCUboot) ----------------------------
+  app.keyboard_node.nucleo_u5a5.matrix:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    extra_args: keyboard_node_SHIELD=remappr_proto_matrix
+  # Preset kbd-u5a5-radio-spi: STM32 drives the radio coprocessor over SPI v2.
+  app.keyboard_node.nucleo_u5a5.radio_spi:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-radio-spi]
+    extra_args: keyboard_node_SHIELD=remappr_proto_matrix
+  # Preset kbd-u5a5-bench14: the 14-key bench matrix + RGB.
+  app.keyboard_node.nucleo_u5a5.bench14:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    extra_args: keyboard_node_SHIELD=remappr_bench14
+  # The documented cluster-main bench build: node-bus MAIN + SPI radio + the
+  # onboard USER button over the bench14 shield.
+  app.keyboard_node.nucleo_u5a5.bench14.node_bus_main:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-node-bus-main, remappr-radio-spi, remappr-onboard-btn]
+    extra_args: keyboard_node_SHIELD=remappr_bench14
+  # §F pointer output: second USB HID interface on a keyboard.
+  app.keyboard_node.nucleo_u5a5.bench14.hid_mouse:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-hid-mouse]
+    extra_args: keyboard_node_SHIELD=remappr_bench14
+  # §6 / N5b scored election + promote.
+  app.keyboard_node.nucleo_u5a5.failover_election:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-failover-election]
+    extra_args: keyboard_node_SHIELD=remappr_bench14
+  # §19 control auth: kb_control.c's handshake + bond-store glue.
+  app.keyboard_node.nucleo_u5a5.control_auth:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    extra_args:
+      - keyboard_node_SHIELD=remappr_bench14
+      - keyboard_node_CONFIG_REMAPPR_CONTROL_AUTH_SVC=y
+
+  # ---- STM32U575 (node-bus follower, MCUboot) ------------------------------
+  app.keyboard_node.nucleo_u575:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u575zi_q
+    integration_platforms: [nucleo_u575zi_q]
+  # §N5a degrade-only failover.
+  app.keyboard_node.nucleo_u575.failover_degrade:
+    build_only: true
+    sysbuild: true
+    platform_allow: nucleo_u575zi_q
+    integration_platforms: [nucleo_u575zi_q]
+    required_snippets: [remappr-failover-degrade]
   # ---- release profile (snippet remappr-release, docs/dev/release-builds.md) --
   # nRF52840 DK: no MCUboot on this board, so nothing to sign (the build warns).
   app.keyboard_node.nrf52840dk.release:
