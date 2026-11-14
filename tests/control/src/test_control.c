@@ -13,6 +13,7 @@
 #include <remappr/behavior.h>
 #include "blob_builder.h" /* from tests/config_blob/src (see CMakeLists) */
 #include <zephyr/ztest.h>
+#include <zephyr/sys/byteorder.h>
 
 #define U_A 0x04
 #define U_Z 0x1d
@@ -49,6 +50,7 @@ static struct remappr_keymap active_km;
 static struct remappr_engine eng;
 static uint8_t last_report[REMAPPR_KBD_NKRO_LEN];
 static int activate_calls;
+static uint32_t activate_fail_version; /* 0 = never fail */
 
 static void report_cb(void *u, const struct remappr_kbd_state *st)
 { ARG_UNUSED(u); remappr_kbd_build_nkro(st, last_report); }
@@ -56,6 +58,10 @@ static void report_cb(void *u, const struct remappr_kbd_state *st)
 static int activate(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
+	if (activate_fail_version != 0U && len >= 12U &&
+	    sys_get_le32(&blob[8]) == activate_fail_version) {
+		return -1;
+	}
 	if (remappr_config_decode_keymap(blob, len, &pools, &active_km) !=
 	    REMAPPR_CONFIG_OK) {
 		return -1;
@@ -76,6 +82,7 @@ static void setup_all(void)
 	memset(ram[1], 0xFF, SLOT_SZ);
 	memset(last_report, 0, sizeof(last_report));
 	activate_calls = 0;
+	activate_fail_version = 0U;
 	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
 
 	struct remappr_device_info info = {
@@ -1183,10 +1190,14 @@ ZTEST(control, test_cluster_diag_verb)
 	remappr_control_set_cluster_diag_source(&ctrl, cd_source, NULL);
 
 	size_t n = req(REMAPPR_CMD_GET_CLUSTER_DIAG, NULL, 0, resp, sizeof(resp));
+	/* A mode-A build appends the drop-counter tail after the peers. */
+	size_t tail = IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) ?
+			      REMAPPR_CONTROL_CLUSTER_DIAG_TAIL_LEN : 0U;
 
 	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN +
 			      REMAPPR_CONTROL_CLUSTER_DIAG_HDR_LEN +
-			      2 * REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN, "reply length");
+			      2 * REMAPPR_CONTROL_CLUSTER_DIAG_PEER_LEN + tail,
+		      "reply length");
 	zassert_equal(resp[2], REMAPPR_CTRL_OK);
 
 	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
@@ -1334,13 +1345,78 @@ ZTEST(control, test_get_limits_common_0x06)
 		      "max_outstanding_requests == the inbound queue depth");
 	zassert_equal(d[10], 4, "max_outstanding_requests == 4");
 	zassert_equal(d[11], 1, "supports_fragmentation == 1 (§9.2 FRAG emit)");
-	zassert_equal(rd32(&d[12]), REMAPPR_CONTROL_FEATURES,
-		      "feature bitmask (§7.4) advertises Phase 2 behavior features");
-	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_HOLD_ON_RELEASE,
-		     "hold-trigger-on-release advertised");
-	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_MATRIX_POLL,
-		     "matrix poll period advertised");
+	/* No KEYBOARD namespace wired: no behavior engine, so none of its
+	 * features (a mouse, joystick or dongle; audit 2026-11 E #32). */
+	zassert_equal(rd32(&d[12]) & REMAPPR_CONTROL_FEATURES, 0U,
+		      "no engine features without the KEYBOARD namespace");
+	/* Keys past 0x77 reach the host (intl-keys): an engine feature, so set
+	 * only beside the KEYBOARD namespace. */
+	zassert_equal(REMAPPR_FEAT_KBD_EXT, 1U << 12, "KBD_EXT is bit 12");
+	zassert_true(REMAPPR_CONTROL_FEATURES & REMAPPR_FEAT_KBD_EXT,
+		     "KBD_EXT is one of the engine features");
 	(void)n;
+}
+
+static uint32_t limits_features(void)
+{
+	uint8_t resp[64];
+
+	(void)req_uch(REMAPPR_NS_COMMON, 0x07, REMAPPR_CMD_GET_LIMITS, NULL, 0, resp,
+		      sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	return rd32(&uni_data(resp)[12]);
+}
+
+ZTEST(control, test_get_limits_engine_features_follow_keyboard_ns)
+{
+	setup_layers(); /* the KEYBOARD namespace: the engine runs here */
+	uint32_t f = limits_features();
+
+	zassert_equal(f & REMAPPR_CONTROL_FEATURES, REMAPPR_CONTROL_FEATURES,
+		      "feature bitmask (§7.4) advertises the behavior features");
+	zassert_true(f & REMAPPR_FEAT_HOLD_ON_RELEASE, "hold-trigger-on-release");
+	zassert_true(f & REMAPPR_FEAT_MATRIX_POLL, "matrix poll period");
+	/* Neither the screen, power nor part services are in this build. */
+	zassert_equal(f & (REMAPPR_FEAT_TBL_DISPLAY | REMAPPR_FEAT_TBL_POWER |
+			   REMAPPR_FEAT_TBL_SENSOR_V2), 0U,
+		      "a table bit only where its consumer is built");
+	/* TBL_SLIDER follows the slider service, not the local slider driver: a
+	 * mode-A coordinator with no slider of its own still applies it to its
+	 * followers' sliders (the coordinator_sliders variant). */
+	zassert_equal((f & REMAPPR_FEAT_TBL_SLIDER) != 0U,
+		      IS_ENABLED(CONFIG_REMAPPR_SLIDER_SVC),
+		      "TBL_SLIDER bit iff the slider service is built");
+}
+
+#if defined(CONFIG_REMAPPR_SLIDER_SVC) && !defined(CONFIG_REMAPPR_SLIDER)
+ZTEST(control, test_get_limits_slider_bit_on_coordinator_without_slider)
+{
+	setup_all();
+	zassert_true(limits_features() & REMAPPR_FEAT_TBL_SLIDER,
+		     "a coordinator binds followers' sliders: TBL_SLIDER reported");
+}
+#endif
+
+static int feat_unpair(void *u)
+{
+	ARG_UNUSED(u);
+	return 0;
+}
+
+ZTEST(control, test_get_limits_image_and_unpair_features)
+{
+	setup_all();
+	zassert_equal(limits_features() &
+			      (REMAPPR_FEAT_TBL_MOUSE_V3 | REMAPPR_FEAT_UNPAIR_ACTION),
+		      0U, "neither before it is wired");
+
+	remappr_control_add_features(&ctrl, REMAPPR_FEAT_TBL_MOUSE_V3);
+	remappr_control_set_unpair(&ctrl, feat_unpair, NULL);
+	uint32_t f = limits_features();
+
+	zassert_true(f & REMAPPR_FEAT_TBL_MOUSE_V3, "the image's own bit");
+	zassert_true(f & REMAPPR_FEAT_UNPAIR_ACTION, "unpair rides the unpair hook");
+	zassert_equal(f & REMAPPR_CONTROL_FEATURES, 0U, "still no engine");
 }
 
 /* GET_LINK_LIMITS (§8, N6): the exported knob ranges must byte-match the
@@ -2067,6 +2143,36 @@ ZTEST(control, test_manifest_lists_keymap_bounds)
 	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_KEYBOARD,
 				  REMAPPR_CMD_GET_KEY_LAYOUT),
 		     "GET_KEY_LAYOUT still is");
+}
+
+/* Audit 2026-11 #70: a COMMIT whose activation fails must not stay active.
+ * The store reverts to the previous config, the device runs it again, and the
+ * next boot loads it too (not the config that failed, and no reseed). */
+ZTEST(control, test_failed_activation_reverts_commit)
+{
+	struct remappr_config_store s2;
+
+	setup_all();
+	zassert_equal(push_config(5), REMAPPR_CTRL_OK);
+	zassert_equal(activate_calls, 1);
+
+	activate_fail_version = 6U;
+	zassert_equal(push_config(6), REMAPPR_CTRL_ERR_ACTIVATE);
+	zassert_equal(store.active_version, 5, "store back on the previous config");
+	zassert_equal(activate_calls, 2, "the previous config is activated again");
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(s2.active_version, 5, "next boot loads the previous config");
+}
+
+ZTEST(control, test_failed_first_activation_leaves_store_empty)
+{
+	setup_all();
+	activate_fail_version = 5U;
+	zassert_equal(push_config(5), REMAPPR_CTRL_ERR_ACTIVATE);
+	zassert_false(remappr_config_store_has_active(&store));
+	zassert_false(remappr_config_store_has_stored_blob(&store));
 }
 
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
@@ -2918,4 +3024,67 @@ ZTEST(control, test_part_channel_io_and_result)
 	req_uch(REMAPPR_NS_SENSOR, 0x74, REMAPPR_SENSOR_GET_PROCEDURE_RESULT, result, 2, resp,
 		sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
+}
+
+/* ---- manifest: COMMON lists GET_LINK_LIMITS, ns_version per namespace ---- */
+
+/* The ns_version of namespace @p ns in a manifest, or -1 when absent. */
+static int manifest_ns_version(const uint8_t *d, size_t len, uint8_t ns)
+{
+	size_t o = 0;
+
+	while (o + 4U <= len) {
+		uint16_t type = rd16(&d[o]);
+		uint16_t vlen = rd16(&d[o + 2]);
+		const uint8_t *v = &d[o + 4];
+
+		o += 4U + vlen;
+		if (type == 1U && v[0] == ns) {
+			return v[1];
+		}
+	}
+	return -1;
+}
+
+ZTEST(control, test_manifest_common_lists_link_limits)
+{
+	uint8_t resp[512];
+
+	setup_all();
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_COMMON,
+				  REMAPPR_CMD_GET_LINK_LIMITS),
+		     "GET_LINK_LIMITS is served, so the manifest lists it");
+}
+
+ZTEST(control, test_manifest_ns_versions_come_from_each_namespace)
+{
+	uint8_t resp[512];
+
+	setup_layers();
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_equal(manifest_ns_version(uni_data(resp), n, REMAPPR_NS_COMMON),
+		      REMAPPR_COMMON_NS_VERSION);
+	zassert_equal(manifest_ns_version(uni_data(resp), n, REMAPPR_NS_KEYBOARD),
+		      REMAPPR_KEYBOARD_NS_VERSION);
+}
+
+ZTEST(control, test_personality_map_mask_covers_served_low_verbs)
+{
+	uint8_t resp[128];
+
+	setup_all();
+	(void)req_uch(REMAPPR_NS_COMMON, 0x05, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0,
+		      resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+
+	const uint8_t *d = uni_data(resp);
+	uint16_t mask = rd16(&d[5]); /* first record: COMMON */
+
+	zassert_equal(d[4], REMAPPR_NS_COMMON);
+	zassert_true(mask & BIT(REMAPPR_CMD_SUBSCRIBE_EVENTS));
+	zassert_true(mask & BIT(REMAPPR_CMD_UNSUBSCRIBE));
+	zassert_true(mask & BIT(REMAPPR_CMD_GET_LINK_LIMITS));
 }

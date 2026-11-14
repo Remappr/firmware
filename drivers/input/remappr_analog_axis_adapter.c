@@ -25,16 +25,21 @@
 #define DT_DRV_COMPAT analog_axis
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
+#include <zephyr/pm/device.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
 #include <remappr/part_axes.h>
 #include <remappr/part_registry.h>
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 
 #define INPUTS_MAX REMAPPR_JOY_INPUTS_MAX
 #define PAIRS_MAX  (INPUTS_MAX / 2U)
@@ -74,13 +79,25 @@ static int16_t raw[INPUTS_MAX];
 static int16_t held[INPUTS_MAX]; /* raw through the noise filter */
 static uint8_t sampled;          /* inputs the driver has reported   */
 static uint32_t generation;
+#if defined(CONFIG_REMAPPR_POWER)
+static int16_t moved_from[INPUTS_MAX]; /* held where activity last counted */
+static uint8_t off_rest;               /* inputs held away from their rest */
+#endif
+
+/* held[], cal[] and shape[] are written by the driver's input callback and by
+ * procedures and config on other threads, and read by the joystick thread
+ * through remappr_axes_value(). Writers update them under this lock; the reader
+ * copies what it needs under it, so a sample never mixes two calibrations. */
+static struct k_spinlock axes_lock;
 
 /* Until the driver reports an input, it rests at its calibrated centre. */
 static void rest_unsampled(uint8_t input)
 {
 	if (!(sampled & BIT(input))) {
 		raw[input] = cal[input].centre;
-		held[input] = raw[input];
+		K_SPINLOCK(&axes_lock) {
+			held[input] = raw[input];
+		}
 	}
 }
 
@@ -149,8 +166,10 @@ static struct remappr_joy_cal board_cal(uint8_t input)
 static int init_axes(void)
 {
 	for (uint8_t i = 0; i < AXIS_COUNT; i++) {
-		remappr_joy_axis_defaults(&shape[i], i);
-		cal[i] = board_cal(i);
+		K_SPINLOCK(&axes_lock) {
+			remappr_joy_axis_defaults(&shape[i], i);
+			cal[i] = board_cal(i);
+		}
 		rest_unsampled(i);
 	}
 	return 0;
@@ -202,24 +221,51 @@ bool remappr_axes_radial(uint8_t input)
 	return input < AXIS_COUNT && pair_radial((uint8_t)(input & ~1U));
 }
 
-int16_t remappr_axes_value(uint8_t input)
+uint8_t remappr_axes_values(uint8_t input, int16_t out[2], uint8_t *first)
 {
 	const uint8_t x = (uint8_t)(input & ~1U);
+	const uint8_t n_in = (x + 1U < AXIS_COUNT) ? 2U : 1U;
+	int16_t h[2] = {0};
+	struct remappr_joy_cal k[2];
+	struct remappr_joy_axis_cfg a[2];
+	bool radial;
 
+	*first = input;
 	if (input >= AXIS_COUNT) {
-		return 0;
+		out[0] = 0;
+		return 1U;
 	}
-	if (!pair_radial(x)) {
-		return remappr_joy_axis_value(held[input], &cal[input], &shape[input]);
+	K_SPINLOCK(&axes_lock) {
+		radial = pair_radial(x);
+		for (uint8_t i = 0; i < n_in; i++) {
+			h[i] = held[x + i];
+			k[i] = cal[x + i];
+			a[i] = shape[x + i];
+		}
+	}
+	if (!radial) {
+		const uint8_t i = input - x;
+
+		out[0] = remappr_joy_axis_value(h[i], &k[i], &a[i]);
+		return 1U;
 	}
 
-	const int16_t n[2] = {remappr_joy_normalize(held[x], &cal[x]),
-			      remappr_joy_normalize(held[x + 1U], &cal[x + 1U])};
-	const struct remappr_joy_axis_cfg *c[2] = {&shape[x], &shape[x + 1U]};
-	int16_t out[2];
+	const int16_t n[2] = {remappr_joy_normalize(h[0], &k[0]),
+			      remappr_joy_normalize(h[1], &k[1])};
+	const struct remappr_joy_axis_cfg *c[2] = {&a[0], &a[1]};
 
 	remappr_joy_shape_stick(n, c, out);
-	return out[input - x];
+	*first = x;
+	return 2U;
+}
+
+int16_t remappr_axes_value(uint8_t input)
+{
+	int16_t out[2];
+	uint8_t first;
+
+	(void)remappr_axes_values(input, out, &first);
+	return out[input - first];
 }
 
 /* ---- samples and captures --------------------------------------------------- */
@@ -248,20 +294,97 @@ static void rim_track(uint8_t input)
 	remappr_joy_rim_sample(&rim[pair], r, ref);
 }
 
+#if defined(CONFIG_REMAPPR_POWER)
+/* The axes are a quiet input: the power service ignores their events (ADC
+ * noise on an untouched stick), and a real move counts here instead — one past
+ * the activity band (a share of the calibrated range, or the noise filter if
+ * wider) from where activity last counted. The first sample only sets the
+ * mark. */
+/* An input held away from its rest (a stick off centre, a trigger pulled) and
+ * held steady sends nothing more, so the device would sleep under it and stop
+ * sampling: the host keeps the deflection, and letting go reports nothing. So
+ * while any input is off rest the axes hold the power level at IDLE or above.
+ * Off rest: past the activity band from the calibrated centre (the rest a
+ * calibration takes) and outside the deadzone (the host sees it deflected).
+ * Letting go of the last one is activity: the clock runs from it. */
+static void rest_track(uint8_t i, int16_t h, const struct remappr_joy_cal *k, int32_t band)
+{
+	const bool was = off_rest != 0U;
+	const bool off = abs((int32_t)h - (int32_t)k->centre) > band && remappr_axes_value(i) != 0;
+
+	WRITE_BIT(off_rest, i, off);
+	if (was == (off_rest != 0U)) {
+		return;
+	}
+	remappr_power_svc_hold(!was);
+	if (was) {
+		remappr_power_svc_activity();
+	}
+}
+
+static void activity_track(uint8_t i, bool first, int16_t h, const struct remappr_joy_cal *k)
+{
+	const int32_t span = (int32_t)k->max - (int32_t)k->min;
+	const int32_t band = MAX((int32_t)k->fuzz,
+				 span * CONFIG_REMAPPR_ANALOG_AXIS_ACTIVITY_PCT / 100);
+
+	rest_track(i, h, k, band);
+	if (!first && abs((int32_t)h - (int32_t)moved_from[i]) <= band) {
+		return;
+	}
+	moved_from[i] = h;
+	if (!first) {
+		remappr_power_svc_activity();
+	}
+}
+
+#define AA_QUIET(n) REMAPPR_POWER_QUIET_INPUT_DEFINE(analog_axis_quiet_##n, DEVICE_DT_INST_GET(n));
+DT_INST_FOREACH_STATUS_OKAY(AA_QUIET)
+#else
+static inline void activity_track(uint8_t i, bool first, int16_t h,
+				  const struct remappr_joy_cal *k)
+{
+	ARG_UNUSED(i);
+	ARG_UNUSED(first);
+	ARG_UNUSED(h);
+	ARG_UNUSED(k);
+}
+#endif /* CONFIG_REMAPPR_POWER */
+
 int remappr_axes_feed(const struct device *dev, uint16_t abs_code, int32_t value)
 {
 	for (uint8_t i = 0; i < AXIS_COUNT; i++) {
 		if (axes[i].dev != dev || axes[i].code != abs_code) {
 			continue;
 		}
+
+		const bool first = !(sampled & BIT(i));
+		struct remappr_joy_cal k;
+		int16_t h;
+
 		sampled |= (uint8_t)BIT(i);
 		raw[i] = (int16_t)CLAMP(value, INT16_MIN, INT16_MAX);
-		held[i] = remappr_joy_defuzz(held[i], raw[i], cal[i].fuzz);
+		K_SPINLOCK(&axes_lock) {
+			held[i] = remappr_joy_defuzz(held[i], raw[i], cal[i].fuzz);
+			h = held[i];
+			k = cal[i];
+		}
+		activity_track(i, first, h, &k);
 		remappr_joy_calib_sample(&capture[i], raw[i], k_uptime_get_32());
 		rim_track(i);
 		return i;
 	}
 	return -1;
+}
+
+bool remappr_axes_calibrating(void)
+{
+	for (uint8_t i = 0; i < AXIS_COUNT; i++) {
+		if (capture[i].active) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void remappr_axes_tick(void)
@@ -292,6 +415,7 @@ static const struct remappr_part_setting settings[] = {
 	 .flags = REMAPPR_PART_FLAG_PER_CHANNEL, .unit = REMAPPR_PART_UNIT_PERCENT,
 	 .min = 0, .max = 99, .step = 1, .name = "Outer"},
 };
+REMAPPR_PART_SETTINGS_FIT(settings);
 
 /* @p next in place of input @p input's shaping, refused out of range (the
  * deadzones together under 100). */
@@ -300,7 +424,9 @@ static int axis_take(uint8_t input, const struct remappr_joy_axis_cfg *next)
 	if (!remappr_joy_axis_cfg_ok(next)) {
 		return -EINVAL;
 	}
-	shape[input] = *next;
+	K_SPINLOCK(&axes_lock) {
+		shape[input] = *next;
+	}
 	generation++;
 	return 0;
 }
@@ -526,7 +652,9 @@ static int finish(uint8_t first, uint8_t last)
 	memcpy(capture, trial, sizeof(capture));
 	keep(first, last);
 	for (uint8_t i = first; i < last; i++) {
-		cal[i] = out[i];
+		K_SPINLOCK(&axes_lock) {
+			cal[i] = out[i];
+		}
 		calibrated |= (uint8_t)BIT(i);
 	}
 	set_status(first, last, REMAPPR_PART_STATE_DONE, 0U);
@@ -556,7 +684,9 @@ static int step_reset(uint8_t first, uint8_t last)
 	keep(first, last);
 	for (uint8_t i = first; i < last; i++) {
 		remappr_joy_calib_cancel(&capture[i]);
-		cal[i] = board_cal(i);
+		K_SPINLOCK(&axes_lock) {
+			cal[i] = board_cal(i);
+		}
 		calibrated &= (uint8_t)~BIT(i);
 	}
 	set_status(first, last, REMAPPR_PART_STATE_IDLE, 0U);
@@ -578,7 +708,9 @@ static int step_undo(uint8_t first, uint8_t last)
 		const bool was_own = (calibrated & BIT(i)) != 0U;
 
 		remappr_joy_calib_cancel(&capture[i]);
-		cal[i] = prev[i];
+		K_SPINLOCK(&axes_lock) {
+			cal[i] = prev[i];
+		}
 		WRITE_BIT(calibrated, i, (prev_calibrated & BIT(i)) != 0U);
 		prev[i] = was;
 		WRITE_BIT(prev_calibrated, i, was_own);
@@ -656,7 +788,9 @@ void remappr_axes_take_cal(uint8_t input, const struct remappr_joy_cal *c)
 	if (input >= AXIS_COUNT || !remappr_joy_cal_ok(c)) {
 		return;
 	}
-	cal[input] = *c;
+	K_SPINLOCK(&axes_lock) {
+		cal[input] = *c;
+	}
 	calibrated |= (uint8_t)BIT(input);
 	rest_unsampled(input);
 	generation++;
@@ -671,7 +805,9 @@ static int aa_import(const struct device *dev, uint8_t ch, uint8_t proc, const u
 		return -EINVAL;
 	}
 	if (buf == NULL || len == 0U) {
-		cal[input] = board_cal((uint8_t)input);
+		K_SPINLOCK(&axes_lock) {
+			cal[input] = board_cal((uint8_t)input);
+		}
 		calibrated &= (uint8_t)~BIT(input);
 		rest_unsampled((uint8_t)input);
 		return 0;
@@ -763,6 +899,26 @@ static int aa_metrics(const struct device *dev, uint8_t ch, int32_t *values)
 	return 0;
 }
 
+/* A stick wakes nothing: asleep or off its driver stops sampling (the device's
+ * buttons wake it). Active and idle it keeps sampling, so moving it counts. An
+ * input held off rest keeps the level at IDLE (rest_track), so a deflected
+ * stick is never suspended. */
+static int aa_power(const struct device *dev, enum remappr_power_level level)
+{
+#if defined(CONFIG_PM_DEVICE)
+	const enum pm_device_action act = (level >= REMAPPR_POWER_SLEEP)
+						  ? PM_DEVICE_ACTION_SUSPEND
+						  : PM_DEVICE_ACTION_RESUME;
+	const int err = pm_device_action_run(dev, act);
+
+	return (err == -EALREADY) ? 0 : err;
+#else
+	ARG_UNUSED(dev);
+	ARG_UNUSED(level);
+	return 0; /* no device PM in this build: it keeps sampling */
+#endif
+}
+
 static const struct remappr_part_api aa_api = {
 	.ready = aa_ready,
 	.get = aa_get,
@@ -774,6 +930,7 @@ static const struct remappr_part_api aa_api = {
 	.result_import = aa_import,
 	.has_result = aa_has_result,
 	.suggest = aa_suggest,
+	.power = aa_power,
 };
 
 /* ---- one registry entry per analog-axis node --------------------------------- */

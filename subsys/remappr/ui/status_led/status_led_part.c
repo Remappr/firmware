@@ -27,6 +27,7 @@ BUILD_ASSERT(STATUS_LED_N <= 32, "the hold mask is 32 bits");
 static const struct remappr_part_setting status_led_settings[] = {
 	REMAPPR_PART_SETTING_SLEEP_ON_OFF(REMAPPR_PART_FLAG_PER_CHANNEL),
 };
+REMAPPR_PART_SETTINGS_FIT(status_led_settings);
 
 static const struct remappr_part_desc status_led_desc = {
 	.name = "Status LEDs",

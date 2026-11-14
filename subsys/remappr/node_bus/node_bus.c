@@ -534,6 +534,10 @@ void nb_cfg_refresh_ident(void)
 #endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC */
 
 static K_SEM_DEFINE(nb_wake, 0, 1);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* Set by remappr_node_bus_request_rehello() on any thread, consumed here. */
+static atomic_t nb_rehello_req;
+#endif
 static K_THREAD_STACK_DEFINE(nb_stack, CONFIG_REMAPPR_NODE_BUS_THREAD_STACK_SIZE);
 static struct k_thread nb_thread;
 
@@ -1695,12 +1699,62 @@ static void nb_baud_set_target(uint32_t baud)
 	uint32_t clamped = nb_baud_clamp(baud);
 
 	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		/* The same baud again (every COMMIT re-applies the profile) keeps
+		 * the port's handshake: a switch awaiting its confirm frame keeps
+		 * its revert. */
+		if (nb_ports[i].baud_target == clamped) {
+			continue;
+		}
 		nb_ports[i].baud_target = clamped;
 		nb_ports[i].baud_phase = NB_BAUD_IDLE;
 		nb_ports[i].baud_retries = 0U;
 	}
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH */
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH) || IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+#define NB_LINK_PROFILE_CONSUMER 1
+/* A link profile applied once the bus is up (a config COMMIT, on the main loop)
+ * is staged here and applied by the node_bus thread, which owns the per-port
+ * baud handshake and the election FSM. */
+static struct k_spinlock            nb_lp_lock;
+static struct remappr_link_profile nb_lp_req;
+static bool                        nb_lp_req_pending;
+
+/* Apply a profile on the thread that owns its consumers (or before init). */
+static void nb_link_profile_apply_now(const struct remappr_link_profile *p)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+	nb_baud_set_target(p->usart_baud);
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	nb_link_profile = *p;
+	if (nb_inited) {
+		nb_elect_apply_profile();
+	} else {
+		nb_link_profile_pending = true;
+	}
+#endif
+}
+
+/* node_bus thread: take a staged profile, if one is waiting. */
+static void nb_service_link_profile(void)
+{
+	struct remappr_link_profile p;
+	bool have = false;
+
+	K_SPINLOCK(&nb_lp_lock) {
+		if (nb_lp_req_pending) {
+			p = nb_lp_req;
+			nb_lp_req_pending = false;
+			have = true;
+		}
+	}
+	if (have) {
+		nb_link_profile_apply_now(&p);
+	}
+}
+#endif
 
 /* Advance the port's join FSM — except while a relay holds its child's join in
  * HELLO_WAIT for the main's short-id grant (§12): the grant crosses every hop to
@@ -1728,6 +1782,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 	while (true) {
 		uint32_t now = nb_now();
 
+#if defined(NB_LINK_PROFILE_CONSUMER)
+		nb_service_link_profile(); /* a COMMIT's profile, before the ports run */
+#endif
 		for (int i = 0; i < NB_PORT_COUNT; i++) {
 			struct nb_port *p = &nb_ports[i];
 
@@ -1754,6 +1811,13 @@ static void nb_thread_fn(void *a, void *b, void *c)
 		nb_service_election(now);
 		for (int i = 0; i < NB_PORT_COUNT; i++) {
 			nb_kick_tx(&nb_ports[i]); /* drain election sends queued above */
+		}
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* A config COMMIT asked for it (remappr_node_bus_request_rehello):
+		 * sent from here, the only thread that writes the ports. */
+		if (atomic_cas(&nb_rehello_req, 1, 0)) {
+			nb_rehello_all();
 		}
 #endif
 
@@ -2155,22 +2219,21 @@ int remappr_node_bus_apply_link_profile(const struct remappr_link_profile *p)
 	if (p == NULL) {
 		return -EINVAL;
 	}
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
-	/* §8 (N6): consume the profile's node-bus baud — negotiated per peer by
-	 * nb_service_baud once the link is up; independent of election. */
-	nb_baud_set_target(p->usart_baud);
-#endif
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
-	/* Override the §6 election cadence with the profile's knobs (N6). Latched
-	 * if we are not up yet (the config-load path runs before init), applied to
-	 * the live FSM config otherwise. */
-	nb_link_profile = *p;
-	if (nb_inited) {
-		nb_elect_apply_profile();
-	} else {
-		nb_link_profile_pending = true;
+#if defined(NB_LINK_PROFILE_CONSUMER)
+	/* §8 (N6): the profile's node-bus baud (negotiated per peer by
+	 * nb_service_baud) and §6 election cadence. Before init (the boot
+	 * config-load path) nothing else runs: apply here. After it the
+	 * node_bus thread owns both, so stage the profile for it. */
+	if (!nb_inited) {
+		nb_link_profile_apply_now(p);
+		return 0;
 	}
-#elif !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
+	K_SPINLOCK(&nb_lp_lock) {
+		nb_lp_req = *p;
+		nb_lp_req_pending = true;
+	}
+	k_sem_give(&nb_wake);
+#else
 	ARG_UNUSED(p); /* no profile consumer in this build */
 #endif
 	return 0;
@@ -2238,6 +2301,17 @@ int remappr_node_bus_retract_position(void)
 #endif
 }
 
+int remappr_node_bus_request_rehello(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	atomic_set(&nb_rehello_req, 1);
+	k_sem_give(&nb_wake);
+	return 0;
+#else
+	return -ENOTSUP;
+#endif
+}
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* Re-send HELLO on every port so peers re-negotiate this node's caps after a
  * role/mode change — §6 N5b: a freshly-promoted main re-advertises here and, with
@@ -2289,7 +2363,8 @@ int remappr_node_bus_load_config(const uint8_t *blob, size_t len)
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	int rc;
 
-	if (!nb_inited || blob == NULL || len == 0 || len > NB_CFG_MAX) {
+	if (!nb_inited || blob == NULL || len == 0 ||
+	    len > remappr_config_store_capacity(&nb_store)) {
 		return -EINVAL;
 	}
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)

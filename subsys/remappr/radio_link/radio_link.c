@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/app_loop.h> /* wake the run loop for a control frame */
 #include <remappr/radio.h>
 #include <remappr/radio_link.h>
 #include <remappr/hid_report.h>
@@ -72,6 +73,7 @@ enum evt_type {
 	EVT_GAMEPAD,
 	EVT_SLEEP, /* power listener: SLEEP */
 	EVT_WAKE,  /* power listener: back above SLEEP */
+	EVT_KBD_EXT, /* usages 0x78..0xA7 (KBD_EXT) */
 };
 
 /* What this image pairs as (Kconfig choice REMAPPR_RADIO_DEVICE_TYPE). */
@@ -93,6 +95,7 @@ struct evt {
 	union {
 		uint8_t data[REMAPPR_RADIO_PKT_MAX];
 		uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD];
+		uint8_t kbd_ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
 		struct remappr_radio_mouse mouse;
 		uint8_t gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 		uint16_t consumer;
@@ -208,6 +211,13 @@ static int bond_load_cb(const char *key, size_t len,
 
 /* ---- remembered channels --------------------------------------------------------- */
 
+/* Channel memory as last saved / waiting to be saved (see chmem_store()). */
+static struct k_spinlock chmem_lock;
+static uint8_t chmem_pending[REMAPPR_LINK_CHANMEM_LEN];
+static int chmem_pending_len;
+static uint8_t chmem_saved[REMAPPR_LINK_CHANMEM_LEN];
+static int chmem_saved_len;
+
 static int chmem_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 			 void *cb_arg, void *param)
 {
@@ -221,24 +231,83 @@ static int chmem_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 	if (remappr_link_chanmem_decode(blob, len, mem) != REMAPPR_RP_OK) {
 		LOG_WRN("Stored channels unreadable — hunting from the seed");
 		memset(mem, 0, sizeof(*mem));
+		return 0;
 	}
+	memcpy(chmem_saved, blob, len); /* what flash holds: no rewrite of it */
+	chmem_saved_len = (int)len;
 	return 0;
 }
+
+/* The hop map comes from beacons, which are not authenticated, so a map that
+ * keeps changing must not turn into a flash write each time, and a flash write
+ * must not stall the link thread (it times the radio). The link thread only
+ * encodes the memory; a work item saves the newest one once the map has been
+ * stable for a while, and only when it differs from what flash holds. */
+
+static void chmem_save_work_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
+	k_spinlock_key_t key = k_spin_lock(&chmem_lock);
+	int n = chmem_pending_len;
+	const bool same = n > 0 && n == chmem_saved_len &&
+			  memcmp(chmem_pending, chmem_saved, (size_t)n) == 0;
+
+	memcpy(blob, chmem_pending, sizeof(blob));
+	k_spin_unlock(&chmem_lock, key);
+	if (n <= 0 || same) {
+		return;
+	}
+
+	int err = settings_save_one(CHMEM_KEY, blob, (size_t)n);
+
+	if (err) {
+		LOG_WRN("Channel memory store failed (%d)", err);
+		return;
+	}
+	key = k_spin_lock(&chmem_lock);
+	memcpy(chmem_saved, blob, (size_t)n);
+	chmem_saved_len = n;
+	k_spin_unlock(&chmem_lock, key);
+}
+
+static K_WORK_DELAYABLE_DEFINE(chmem_save_work, chmem_save_work_fn);
 
 static void chmem_store(void)
 {
 	uint8_t blob[REMAPPR_LINK_CHANMEM_LEN];
 	int n = remappr_link_chanmem_encode(remappr_link_chanmem(&link), blob, sizeof(blob));
-	int err = (n < 0) ? n : settings_save_one(CHMEM_KEY, blob, (size_t)n);
 
-	if (err) {
-		LOG_WRN("Channel memory store failed (%d)", err);
+	if (n < 0) {
+		LOG_WRN("Channel memory encode failed (%d)", n);
+		return;
 	}
+
+	k_spinlock_key_t key = k_spin_lock(&chmem_lock);
+
+	memcpy(chmem_pending, blob, (size_t)n);
+	chmem_pending_len = n;
+	k_spin_unlock(&chmem_lock, key);
+	(void)k_work_reschedule(&chmem_save_work,
+				K_MSEC(CONFIG_REMAPPR_RADIO_CHMEM_SAVE_DELAY_MS));
 }
 
 /* The bond is gone: what we remembered about its dongle goes too. */
 static void chmem_forget(void)
 {
+	/* _sync: a save already running would write the old memory back after
+	 * the delete below, so a forgotten bond would keep its channels. Rare
+	 * (an unpair), so waiting out one flash write here is fine. */
+	struct k_work_sync sync;
+
+	(void)k_work_cancel_delayable_sync(&chmem_save_work, &sync);
+
+	k_spinlock_key_t key = k_spin_lock(&chmem_lock);
+
+	chmem_pending_len = 0;
+	chmem_saved_len = 0;
+	k_spin_unlock(&chmem_lock, key);
+
 	int err = settings_delete(CHMEM_KEY);
 
 	if (err) {
@@ -366,6 +435,7 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 				atomic_inc(&stat_rx_q_full);
 				LOG_WRN("Control RX queue full, frame dropped");
 			}
+			remappr_app_loop_wake(); /* served by the run loop */
 		}
 	}
 }
@@ -383,7 +453,7 @@ static uint32_t now_us(void)
 static void wake_for(uint8_t type)
 {
 	static const bool wakes[] = {
-		[EVT_KBD] = true, [EVT_MOUSE] = true, [EVT_CONSUMER] = true,
+		[EVT_KBD] = true, [EVT_KBD_EXT] = true, [EVT_MOUSE] = true, [EVT_CONSUMER] = true,
 		[EVT_SYSTEM] = true, [EVT_GAMEPAD] = true, [EVT_WAKE] = true,
 		[EVT_CTRL_TX] = true,
 	};
@@ -433,6 +503,9 @@ static void handle_event(const struct evt *e)
 	}
 	case EVT_KBD:
 		(void)remappr_link_input_kbd(&link, e->u.nkro);
+		return;
+	case EVT_KBD_EXT:
+		(void)remappr_link_input_kbd_ext(&link, e->u.kbd_ext);
 		return;
 	case EVT_MOUSE:
 		(void)remappr_link_input_mouse(&link, &e->u.mouse);
@@ -652,7 +725,7 @@ static void link_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(link_stack, 4096);
+K_THREAD_STACK_DEFINE(link_stack, CONFIG_REMAPPR_RADIO_LINK_SVC_STACK_SIZE);
 static struct k_thread link_thread;
 
 #if defined(CONFIG_REMAPPR_POWER)
@@ -871,18 +944,46 @@ void remappr_radio_set_modifiers(uint8_t modifiers)
 
 int remappr_radio_submit(void)
 {
+	uint8_t full[REMAPPR_KBD_NKRO_LEN];
 	struct evt e = { .type = EVT_KBD };
 
-	(void)remappr_kbd_build_nkro(&kbd_state, e.u.nkro);
+	(void)remappr_kbd_build_nkro(&kbd_state, full);
+	/* The frozen KBD_STATE report carries usages 0..0x77; the rest go as
+	 * KBD_EXT, queued only when it changes. */
+	memcpy(e.u.nkro, full, sizeof(e.u.nkro));
 
 	int err = queue_evt(&e);
 
 	if (err) {
 		return err;
 	}
+	err = remappr_radio_submit_kbd_ext(&full[REMAPPR_RADIO_KBD_PAYLOAD]);
+	if (err) {
+		return err;
+	}
 	/* State is queued either way — the core pushes the latest state when
 	 * the link comes up. -EAGAIN only says "no host right now". */
 	return remappr_radio_ready() ? 0 : -EAGAIN;
+}
+
+int remappr_radio_submit_kbd_ext(const uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD])
+{
+	static uint8_t last[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+	struct evt e = { .type = EVT_KBD_EXT };
+
+	/* Callers submit on every keyboard report; only a change is news (the
+	 * core re-sends an unACKed state on its own). One caller thread. */
+	if (memcmp(last, ext, sizeof(last)) == 0) {
+		return 0;
+	}
+	memcpy(e.u.kbd_ext, ext, sizeof(e.u.kbd_ext));
+
+	int err = queue_evt(&e);
+
+	if (err == 0) {
+		memcpy(last, ext, sizeof(last));
+	}
+	return err;
 }
 
 int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])

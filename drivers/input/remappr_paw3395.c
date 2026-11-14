@@ -5,8 +5,9 @@
  * The bus side of lib/paw3395: that core says what to write, read and wait;
  * this driver does it. Power-up runs on a delayable work item (supplies, reset,
  * ID check, the §6.2 setting with its poll, the board's setup) so boot never
- * waits on it. Motion is a level interrupt on the MOTION pin: the handler
- * masks it and queues one read, at most once per report period; the sensor
+ * waits on it; every work item runs on the driver's own work queue. Motion is
+ * a level interrupt on the MOTION pin: the handler masks it and queues one
+ * read, at most once per report period; the sensor
  * sums deltas in between, so a held line yields one sample per report. Each
  * sample is reported as the X axis, then the Y axis with sync set.
  *
@@ -51,6 +52,36 @@ LOG_MODULE_REGISTER(remappr_paw3395, CONFIG_INPUT_LOG_LEVEL);
 #define PAW_PERIOD_MIN_US 125U
 /* The motion work's retry while a procedure holds the bus. */
 #define PAW_BUSY_RETRY_US 500U
+
+/* Every work item of the driver runs on its own queue: motion reads come up to
+ * once a report period (1 kHz by default) and the power-up sequence polls, so
+ * on the system workqueue they ran in front of everything else there and
+ * queued behind BLE work, the LED publish and the power tick. */
+K_THREAD_STACK_DEFINE(paw_wq_stack, CONFIG_REMAPPR_PAW3395_WORKQ_STACK_SIZE);
+static struct k_work_q paw_wq;
+static atomic_t paw_wq_started;
+
+static void paw_wq_start(void)
+{
+	if (!atomic_cas(&paw_wq_started, 0, 1)) {
+		return;
+	}
+
+	const struct k_work_queue_config cfg = {.name = "paw3395"};
+
+	k_work_queue_start(&paw_wq, paw_wq_stack, K_THREAD_STACK_SIZEOF(paw_wq_stack),
+			   CONFIG_REMAPPR_PAW3395_WORKQ_PRIORITY, &cfg);
+}
+
+static int paw_reschedule(struct k_work_delayable *dwork, k_timeout_t delay)
+{
+	return k_work_reschedule_for_queue(&paw_wq, dwork, delay);
+}
+
+static int paw_schedule(struct k_work_delayable *dwork, k_timeout_t delay)
+{
+	return k_work_schedule_for_queue(&paw_wq, dwork, delay);
+}
 
 enum paw_stage {
 	PAW_RESET = 0,
@@ -97,6 +128,8 @@ struct paw_data {
 	uint8_t id_tries;
 	uint8_t product_id;
 	uint8_t revision_id;
+	bool wait_due;     /* a precise wait sleeps; due_cyc is when it ends */
+	uint32_t due_cyc;
 	bool calibrating;  /* §7.5.1 between start and stop: bank 4, no motion */
 	bool health_armed; /* Chip_Observation cleared, waiting Tdly_obs     */
 	bool booted;
@@ -183,18 +216,63 @@ static void paw_load(struct paw_data *data, const struct remappr_paw3395_step *s
 		     size_t len)
 {
 	data->last_read = 0U;
+	data->wait_due = false;
 	remappr_paw3395_seq_start(&data->seq, s, len);
 	remappr_paw3395_seq_vars(&data->seq, data->vars);
 }
 
+/* How early a precise wait wakes: a relative timeout ends up to two ticks
+ * past what it asked for. */
+static uint32_t paw_wake_margin_us(void)
+{
+	return 2U * k_ticks_to_us_ceil32(1);
+}
+
+/* A wait the sequence asked for: 0 when it was spun here (short ones), else
+ * the microseconds the caller sleeps before running on. A precise wait (the
+ * §6.2 poll, 1 ms ±1 %) sleeps all but its last two ticks and spins the rest
+ * to its deadline (paw_wait_end), so the poll keeps its pace without spinning
+ * a millisecond a read, and the bus lock is free while it sleeps. A tick too
+ * coarse to leave anything to sleep spins the whole wait. */
+static int paw_wait(struct paw_data *data, const struct remappr_paw3395_act *act)
+{
+	const uint32_t margin = paw_wake_margin_us();
+
+	if (act->wait_us <= PAW_SPIN_MAX_US || (act->precise && act->wait_us <= margin)) {
+		k_busy_wait(act->wait_us);
+		return 0;
+	}
+	if (!act->precise) {
+		return (int)act->wait_us;
+	}
+	data->due_cyc = k_cycle_get_32() + k_us_to_cyc_ceil32(act->wait_us);
+	data->wait_due = true;
+	return (int)(act->wait_us - margin);
+}
+
+/* The spun end of a precise wait, right before the action after it. */
+static void paw_wait_end(struct paw_data *data)
+{
+	if (!data->wait_due) {
+		return;
+	}
+	data->wait_due = false;
+
+	const int32_t left = (int32_t)(data->due_cyc - k_cycle_get_32());
+
+	if (left > 0) {
+		k_busy_wait(k_cyc_to_us_ceil32((uint32_t)left));
+	}
+}
+
 /* Run the loaded sequence: 0 when it is through, > 0 the microseconds to wait
- * before calling again, < 0 a bus error. Precise waits (the §6.2 poll, ±1 %)
- * are always spun. */
+ * before calling again, < 0 a bus error. */
 static int paw_run(const struct device *dev)
 {
 	struct paw_data *data = dev->data;
 	struct remappr_paw3395_act act;
 
+	paw_wait_end(data);
 	for (;;) {
 		int err = 0;
 
@@ -202,13 +280,13 @@ static int paw_run(const struct device *dev)
 		if (act.kind == REMAPPR_PAW3395_ACT_DONE) {
 			return 0;
 		}
-		if (act.kind == REMAPPR_PAW3395_ACT_WAIT &&
-		    (act.precise || act.wait_us <= PAW_SPIN_MAX_US)) {
-			k_busy_wait(act.wait_us);
-			continue;
-		}
 		if (act.kind == REMAPPR_PAW3395_ACT_WAIT) {
-			return (int)act.wait_us;
+			int r = paw_wait(data, &act);
+
+			if (r > 0) {
+				return r;
+			}
+			continue;
 		}
 		if (act.kind == REMAPPR_PAW3395_ACT_READ) {
 			err = paw_read(dev, act.reg, &data->last_read);
@@ -346,11 +424,11 @@ static int64_t paw_slot_us(const struct paw_data *data)
 	return (now >= due && now - due < period) ? due : now;
 }
 
-static void paw_arm(const struct device *dev)
+static int paw_arm(const struct device *dev)
 {
 	const struct paw_config *cfg = dev->config;
 
-	gpio_pin_interrupt_configure_dt(&cfg->motion, GPIO_INT_LEVEL_ACTIVE);
+	return gpio_pin_interrupt_configure_dt(&cfg->motion, GPIO_INT_LEVEL_ACTIVE);
 }
 
 static void paw_disarm(const struct device *dev)
@@ -368,10 +446,16 @@ static void paw_rearm(const struct device *dev)
 	struct paw_data *data = dev->data;
 
 	if (gpio_pin_get_dt(&cfg->motion) > 0) {
-		k_work_reschedule(&data->motion_work, paw_until_due(data));
+		paw_reschedule(&data->motion_work, paw_until_due(data));
 		return;
 	}
-	paw_arm(dev);
+	int r = paw_arm(dev);
+
+	if (r < 0) {
+		/* No interrupt: poll at the report period rather than go deaf. */
+		LOG_WRN("%s: motion IRQ re-arm failed (%d); polling", dev->name, r);
+		paw_reschedule(&data->motion_work, paw_until_due(data));
+	}
 }
 
 /* §8.2 Motion register procedure, shaped as a burst: Motion (which freezes
@@ -472,7 +556,7 @@ static void paw_motion_isr(const struct device *port, struct gpio_callback *cb,
 	ARG_UNUSED(port);
 	ARG_UNUSED(pins);
 	paw_disarm(data->dev);
-	k_work_reschedule(&data->motion_work, paw_until_due(data));
+	paw_reschedule(&data->motion_work, paw_until_due(data));
 }
 
 static void paw_motion_work(struct k_work *work)
@@ -483,7 +567,7 @@ static void paw_motion_work(struct k_work *work)
 	struct remappr_paw3395_motion m;
 
 	if (k_mutex_lock(&data->lock, K_NO_WAIT) != 0) {
-		k_work_reschedule(&data->motion_work, K_USEC(PAW_BUSY_RETRY_US));
+		paw_reschedule(&data->motion_work, K_USEC(PAW_BUSY_RETRY_US));
 		return;
 	}
 	/* Shut down or calibrating: the line stays masked until that ends. */
@@ -507,7 +591,7 @@ static void paw_motion_work(struct k_work *work)
 static void paw_stage(struct paw_data *data, enum paw_stage next, k_timeout_t in)
 {
 	atomic_set(&data->stage, next);
-	k_work_reschedule(&data->init_work, in);
+	paw_reschedule(&data->init_work, in);
 }
 
 static void paw_fail(const struct device *dev, const char *what, int err)
@@ -575,7 +659,7 @@ static void st_power_up(const struct device *dev)
 	int r = paw_run(dev);
 
 	if (r > 0) {
-		k_work_reschedule(&data->init_work, K_USEC(r));
+		paw_reschedule(&data->init_work, K_USEC(r));
 		return;
 	}
 	if (r < 0) {
@@ -601,10 +685,10 @@ static void paw_start_periodic(struct paw_data *data)
 {
 	if (CONFIG_REMAPPR_PAW3395_HEALTH_S > 0) {
 		data->health_armed = false;
-		k_work_schedule(&data->health_work, K_SECONDS(CONFIG_REMAPPR_PAW3395_HEALTH_S));
+		paw_schedule(&data->health_work, K_SECONDS(CONFIG_REMAPPR_PAW3395_HEALTH_S));
 	}
 	if (CONFIG_REMAPPR_PAW3395_DIAG_MS > 0) {
-		k_work_schedule(&data->diag_work, K_MSEC(CONFIG_REMAPPR_PAW3395_DIAG_MS));
+		paw_schedule(&data->diag_work, K_MSEC(CONFIG_REMAPPR_PAW3395_DIAG_MS));
 	}
 }
 
@@ -614,7 +698,7 @@ static void st_setup(const struct device *dev)
 	int r = paw_run(dev);
 
 	if (r > 0) {
-		k_work_reschedule(&data->init_work, K_USEC(r));
+		paw_reschedule(&data->init_work, K_USEC(r));
 		return;
 	}
 	if (r < 0) {
@@ -626,7 +710,11 @@ static void st_setup(const struct device *dev)
 	data->booted = true;
 	LOG_INF("%s: tracking (product 0x%02x, revision 0x%02x)", dev->name,
 		data->product_id, data->revision_id);
-	paw_arm(dev);
+	r = paw_arm(dev);
+	if (r < 0) {
+		paw_fail(dev, "motion IRQ", r);
+		return;
+	}
 	paw_start_periodic(data);
 }
 
@@ -679,7 +767,7 @@ static void paw_health_work(struct k_work *work)
 	k_mutex_lock(&data->lock, K_FOREVER);
 	if (atomic_get(&data->stage) != PAW_RUNNING || data->calibrating) {
 		k_mutex_unlock(&data->lock);
-		k_work_reschedule(dwork, K_SECONDS(CONFIG_REMAPPR_PAW3395_HEALTH_S));
+		paw_reschedule(dwork, K_SECONDS(CONFIG_REMAPPR_PAW3395_HEALTH_S));
 		return;
 	}
 	if (!data->health_armed) {
@@ -687,7 +775,7 @@ static void paw_health_work(struct k_work *work)
 		err = err != 0 ? err : paw_read(dev, REMAPPR_PAW3395_REG_REST3_PERIOD, &val);
 		data->health_armed = err == 0;
 		k_mutex_unlock(&data->lock);
-		k_work_reschedule(dwork, K_MSEC(remappr_paw3395_obs_delay_ms(val)));
+		paw_reschedule(dwork, K_MSEC(remappr_paw3395_obs_delay_ms(val)));
 		return;
 	}
 	data->health_armed = false;
@@ -697,7 +785,7 @@ static void paw_health_work(struct k_work *work)
 		paw_recover(dev);
 	}
 	k_mutex_unlock(&data->lock);
-	k_work_reschedule(dwork, K_SECONDS(CONFIG_REMAPPR_PAW3395_HEALTH_S));
+	paw_reschedule(dwork, K_SECONDS(CONFIG_REMAPPR_PAW3395_HEALTH_S));
 }
 
 static const char *const paw_op_modes[] = {"run", "rest1", "rest2", "rest3"};
@@ -717,7 +805,7 @@ static void paw_diag_work(struct k_work *work)
 			remappr_paw3395_avg_rawdata(m.rawdata_sum), m.rawdata_max,
 			m.rawdata_min, m.shutter, m.dx, m.dy);
 	}
-	k_work_reschedule(dwork, K_MSEC(CONFIG_REMAPPR_PAW3395_DIAG_MS));
+	paw_reschedule(dwork, K_MSEC(CONFIG_REMAPPR_PAW3395_DIAG_MS));
 }
 
 /* ---- API: state ------------------------------------------------------------ */
@@ -874,6 +962,10 @@ int remappr_paw3395_set_awake(const struct device *dev, bool awake)
 	return paw_unlock(dev, paw_apply(dev, remappr_paw3395_awake_steps));
 }
 
+/* The power service calls this on every level change, and active and idle
+ * both mean "no hold": only a real change (into or out of sleep) touches the
+ * sensor. cfg.rest_hold is what the sensor runs with, or gets at power-up; a
+ * write that fails puts the old value back so the next call tries again. */
 int remappr_paw3395_set_rest_hold(const struct device *dev, bool hold)
 {
 	struct paw_data *data = dev->data;
@@ -882,8 +974,15 @@ int remappr_paw3395_set_rest_hold(const struct device *dev, bool hold)
 	if (err != 0) {
 		return err;
 	}
+	if (data->cfg.rest_hold == hold) {
+		return paw_unlock(dev, 0);
+	}
 	data->cfg.rest_hold = hold;
-	return paw_unlock(dev, paw_apply(dev, remappr_paw3395_awake_steps));
+	err = paw_apply(dev, remappr_paw3395_awake_steps);
+	if (err != 0) {
+		data->cfg.rest_hold = !hold;
+	}
+	return paw_unlock(dev, err);
 }
 
 static void paw_patch(uint32_t *field, uint32_t val)
@@ -1284,6 +1383,7 @@ static int paw_init(const struct device *dev)
 	data->cfg.cpi_x = remappr_paw3395_cpi_clamp(data->cfg.cpi_x);
 	data->cfg.cpi_y = remappr_paw3395_cpi_clamp(data->cfg.cpi_y);
 	k_mutex_init(&data->lock);
+	paw_wq_start();
 	atomic_set(&data->period_us, CONFIG_REMAPPR_PAW3395_INPUT_PERIOD_US);
 	k_work_init_delayable(&data->init_work, paw_init_work);
 	k_work_init_delayable(&data->motion_work, paw_motion_work);

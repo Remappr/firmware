@@ -271,8 +271,10 @@ static int prepare_all(void)
 	return 0;
 }
 
-/* Hold and arm the waking inputs' pins; past this point the device goes off. */
-static void arm_all(void)
+/* Hold and arm the waking inputs' pins. A pin that does not arm fails the
+ * whole power-off: off with a dead wake source, the device could only be woken
+ * by a power cycle or a reset. */
+static int arm_all(void)
 {
 	for (size_t i = 0; i < plan.n_in; i++) {
 		const struct remappr_part_off_wake *w = &plan.ref[i].pins_of;
@@ -287,10 +289,12 @@ static void arm_all(void)
 			int err = remappr_wake_backend_arm(&w->wake[a]);
 
 			if (err != 0) {
-				LOG_WRN("Power off: a wake pin did not arm (%d)", err);
+				LOG_ERR("Power off cancelled: a wake pin did not arm (%d)", err);
+				return err;
 			}
 		}
 	}
+	return 0;
 }
 
 int remappr_power_off(void)
@@ -304,7 +308,11 @@ int remappr_power_off(void)
 	if (err != 0) {
 		return err;
 	}
-	arm_all();
+	err = arm_all();
+	if (err != 0) {
+		cancel_parts(plan.n_in); /* the inputs run again; the device stays on */
+		return err;
+	}
 	LOG_INF("Powering off");
 	LOG_PANIC();
 	sys_poweroff();

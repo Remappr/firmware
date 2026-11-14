@@ -1,0 +1,8 @@
+/*
+ * keyboard_node on native_sim: the CI boot smoke test, headless. No USB
+ * interfaces. native_sim does have a USB/IP device controller, so without this
+ * file it would take app.overlay, declare the HID interfaces and turn the USB
+ * keyboard on. This file exists so that it does not; it is empty on purpose.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 
-from make_cluster_blob import TBL_PERSONALITY, BlobBuilder
+from make_cluster_blob import TBL_PERSONALITY, BlobBuilder, int_in
 
 TBL_DONGLE = 25
 PERSONALITY_DONGLE = 4
@@ -65,20 +65,24 @@ def main() -> None:
                     help="declared personality (default 4 = dongle; -1 = omit "
                          "the table, to test the wrong-device refusal)")
     ap.add_argument("--nkro", choices=("on", "off"))
-    ap.add_argument("--pair-window-ms", type=int)
-    ap.add_argument("--pair-done-replay-ms", type=int)
-    ap.add_argument("--failsafe-ms", type=int)
-    ap.add_argument("--roster-live-ms", type=int)
-    ap.add_argument("--hid-submit-ms", type=int)
+    # The ranges the firmware's TBL_DONGLE decoder accepts (REMAPPR_DONGLE_*_MS).
+    ap.add_argument("--pair-window-ms", type=int_in(5000, 600000))
+    ap.add_argument("--pair-done-replay-ms", type=int_in(0, 30000))
+    ap.add_argument("--failsafe-ms", type=int_in(50, 2000))
+    ap.add_argument("--roster-live-ms", type=int_in(100, 60000))
+    ap.add_argument("--hid-submit-ms", type=int_in(0, 50))
     a = ap.parse_args()
 
-    b = BlobBuilder()
-    if a.personality >= 0:
-        b.table_begin(TBL_PERSONALITY, 1)
-        b.u8(a.personality)
-        b.table_end()
-    dongle_table(b, a)
-    blob = b.finalize(config_ver=a.version)
+    try:
+        b = BlobBuilder()
+        if a.personality >= 0:
+            b.table_begin(TBL_PERSONALITY, 1)
+            b.u8(a.personality)
+            b.table_end()
+        dongle_table(b, a)
+        blob = b.finalize(config_ver=a.version)
+    except ValueError as e:  # a value the table cannot hold
+        raise SystemExit(f"{a.out}: {e}") from e
     with open(a.out, "wb") as f:
         f.write(blob)
     print(f"{a.out}: {len(blob)} B, config_version {a.version}")

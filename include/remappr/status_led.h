@@ -11,7 +11,8 @@
  * The level of an LED is a pure function of its function, its timing, the
  * reported facts and the time (remappr_status_led_level, lib/ui/feedback/
  * status_led, native_sim-tested). The service (subsys/remappr/ui/status_led)
- * samples it on a work-queue tick and writes the GPIO.
+ * samples it on a work-queue tick and writes the GPIO; the tick runs only
+ * while some LED blinks or flashes, and a reported fact restarts it.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -75,9 +76,19 @@ bool remappr_status_led_level(enum remappr_status_led_fn fn,
 			      const struct remappr_status_led_timing *timing,
 			      const struct remappr_status_led_facts *facts, uint32_t now_ms);
 
+/**
+ * Pure: whether the level of an LED showing @p fn can still change at
+ * @p now_ms with time alone (a blink, or a flash or battery show not over
+ * yet). When false the level holds until a fact changes, so the service need
+ * not sample it.
+ */
+bool remappr_status_led_animating(enum remappr_status_led_fn fn,
+				  const struct remappr_status_led_timing *timing,
+				  const struct remappr_status_led_facts *facts, uint32_t now_ms);
+
 /* ---- Service (CONFIG_REMAPPR_STATUS_LED_SVC) ------------------------------ *
- * Callable from any thread; each only records the fact, the next service tick
- * shows it. The service is enabled by any `remappr,status-led` node in the
+ * Callable from any thread; each records the fact and wakes the service tick,
+ * which shows it. The service is enabled by any `remappr,status-led` node in the
  * devicetree; without one these are empty inlines, so an image reports its facts
  * unconditionally and a board without status LEDs costs nothing. */
 

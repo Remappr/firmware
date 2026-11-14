@@ -281,3 +281,24 @@ ZTEST(hid_report, test_modifier_key_rejects_non_modifier)
 }
 
 ZTEST_SUITE(hid_report, NULL, NULL, NULL, NULL, NULL);
+
+/* Audit 2026-11 #50: international and LANG keys (Ro 0x87, Yen 0x89, Hangul
+ * 0x90, keypad comma 0x85) are in the bitmap and the boot report; 0xA8 is not. */
+ZTEST(hid_report, test_international_keys)
+{
+	struct remappr_kbd_state st;
+	uint8_t nkro[REMAPPR_KBD_NKRO_LEN];
+	uint8_t boot[REMAPPR_KBD_BOOT_LEN];
+
+	remappr_kbd_reset(&st);
+	remappr_kbd_set_key(&st, 0x87, true);
+	remappr_kbd_set_key(&st, 0x90, true);
+	remappr_kbd_set_key(&st, 0xA8, true); /* past the range: ignored */
+	zassert_equal(remappr_kbd_build_nkro(&st, nkro), 22U);
+	zassert_equal(nkro[1 + (0x87 >> 3)], 1U << (0x87 & 7));
+	zassert_equal(nkro[1 + (0x90 >> 3)], 1U << (0x90 & 7));
+	(void)remappr_kbd_build_boot(&st, boot);
+	zassert_equal(boot[2], 0x87);
+	zassert_equal(boot[3], 0x90);
+	zassert_equal(boot[4], 0x00);
+}

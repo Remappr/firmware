@@ -10,6 +10,7 @@
 #include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
 #include <remappr/link_profile.h> /* §8 N6: firmware-owned knob-range limits export */
 #include <remappr/byte_order.h>
+#include <remappr/hid_report.h> /* REMAPPR_KBD_USAGE_MAX behind REMAPPR_FEAT_KBD_EXT */
 
 #include <string.h>
 
@@ -46,6 +47,11 @@ static uint8_t store_status(int rc)
 	}
 }
 
+void remappr_control_add_features(struct remappr_control *c, uint32_t bits)
+{
+	c->features_extra |= bits;
+}
+
 void remappr_control_init(struct remappr_control *c,
 			  const struct remappr_device_info *info,
 			  struct remappr_config_store *store,
@@ -67,6 +73,12 @@ void remappr_control_set_profiles(struct remappr_control *c,
 	c->profiles = profiles;
 	c->profile_action = action;
 	c->profile_action_user = action_user;
+}
+
+void remappr_control_set_profile_cmd(struct remappr_control *c,
+				     remappr_control_profile_cmd_fn cmd)
+{
+	c->profile_cmd = cmd;
 }
 
 void remappr_control_set_rgb_handler(struct remappr_control *c,
@@ -227,6 +239,26 @@ static uint8_t h_device_info(struct remappr_control *c, uint8_t *data,
 	return REMAPPR_CTRL_OK;
 }
 
+/* A committed config the device could not activate must not stay active: put
+ * the previous config back in the store and run it again, so the device keeps
+ * what worked and the next boot does too (instead of booting a config that
+ * fails, or reseeding over the user's last good one). */
+static void revert_failed_commit(struct remappr_control *c)
+{
+	const uint8_t *buf;
+	size_t len;
+
+	/* A failed revert (flash error) still leaves the store's RAM view on the
+	 * previous slot or on none; the reply to the host is ERR_ACTIVATE anyway. */
+	(void)remappr_config_store_revert_commit(c->store);
+	if (remappr_config_store_active(c->store, &buf, &len) != REMAPPR_STORE_OK) {
+		return; /* first-ever config: the device stays on its defaults */
+	}
+	/* The previous config activated before; if it no longer does, the
+	 * activate hook has already fallen back to the defaults. */
+	(void)c->activate(c->activate_user, buf, len);
+}
+
 static uint8_t h_commit(struct remappr_control *c)
 {
 	int rc = remappr_config_store_commit(c->store);
@@ -243,6 +275,7 @@ static uint8_t h_commit(struct remappr_control *c)
 			return REMAPPR_CTRL_ERR_STATE;
 		}
 		if (c->activate(c->activate_user, buf, len) != 0) {
+			revert_failed_commit(c);
 			return REMAPPR_CTRL_ERR_ACTIVATE;
 		}
 	}
@@ -340,6 +373,12 @@ static uint8_t h_profile_op(struct remappr_control *c, uint8_t cmd,
 	 * silent no-op (remappr_profile_* would return ACT_NONE). */
 	if (remappr_profile_slot(c->profiles, idx) == NULL) {
 		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	if (c->profile_cmd != NULL) {
+		return c->profile_cmd(cmd == REMAPPR_CMD_SELECT_PROFILE, idx) == 0
+			       ? REMAPPR_CTRL_OK
+			       : REMAPPR_CTRL_ERR_STATE;
 	}
 
 	uint32_t action = cmd == REMAPPR_CMD_SELECT_PROFILE
@@ -953,11 +992,43 @@ static bool cmd_open_plaintext(uint8_t cmd)
 #define REMAPPR_VFLAG_SEAL    0x01U /* verb requires a sealed envelope          */
 #define REMAPPR_VFLAG_MUT     0x02U /* verb mutates device state                */
 
+static bool is_namespace_served(const struct remappr_control *c, uint8_t ns);
+
+/* The §7.4 feature bitmask of THIS device (audit 2026-11 E #31/#32): the
+ * behavior-engine bits only where the engine runs (the KEYBOARD namespace is
+ * served), each table bit only where the service that applies the table is
+ * built (not the local driver: a mode-A coordinator applies TBL_SLIDER to its
+ * followers' sliders), and the bits the image added itself. */
+static uint32_t control_features(const struct remappr_control *c)
+{
+	uint32_t f = c->features_extra;
+
+	f |= is_namespace_served(c, REMAPPR_NS_KEYBOARD) ? REMAPPR_CONTROL_FEATURES : 0U;
+#ifdef CONFIG_REMAPPR_SLIDER_SVC /* what applies TBL_SLIDER: own or followers' sliders */
+	f |= REMAPPR_FEAT_TBL_SLIDER;
+#endif
+#ifdef CONFIG_REMAPPR_SCREEN
+	f |= REMAPPR_FEAT_TBL_DISPLAY;
+#endif
+#ifdef CONFIG_REMAPPR_POWER
+	f |= REMAPPR_FEAT_TBL_POWER;
+#endif
+#ifdef CONFIG_REMAPPR_PART
+	f |= REMAPPR_FEAT_TBL_SENSOR_V2;
+#endif
+	/* The unpair key / button rides the same hook as UNPAIR_RADIO. */
+	f |= (c->unpair != NULL) ? REMAPPR_FEAT_UNPAIR_ACTION : 0U;
+	return f;
+}
+
 /* GET_LIMITS payload (§7.4): 16 bytes. The blob-bytes-per-chunk maxima are
  * already floored to the 16-byte flash quadword, so a host sizes
  * WRITE_CONFIG_CHUNK to them directly (never to the inner-plaintext budget). The
  * trailing u32 is the §7.4 feature bitmask; a pre-Phase-2 host that only reads
  * the first 12 bytes ignores it, and an old firmware that omits it reads as 0. */
+/* REMAPPR_FEAT_KBD_EXT tells a host keys up to 0xA7 reach it. */
+_Static_assert(REMAPPR_KBD_USAGE_MAX >= 0xA7U, "REMAPPR_FEAT_KBD_EXT needs usages up to 0xA7");
+
 static uint16_t put_limits(struct remappr_control *c, uint8_t *d)
 {
 	size_t maxcfg = remappr_config_store_capacity(c->store);
@@ -970,7 +1041,7 @@ static uint16_t put_limits(struct remappr_control *c, uint8_t *d)
 	d[10] = REMAPPR_CONTROL_MAX_OUTSTANDING;
 	d[11] = 1U; /* supports_fragmentation: device emits FRAG chains (§9.2) for an
 		     * oversized universal reply; the host reassembles per request_id. */
-	wr_u32(&d[12], REMAPPR_CONTROL_FEATURES); /* §7.4 feature bitmask */
+	wr_u32(&d[12], control_features(c)); /* §7.4 feature bitmask */
 	return 16U;
 }
 
@@ -1130,7 +1201,10 @@ static uint16_t ns_verb_mask(uint8_t ns)
 				  (1u << REMAPPR_CMD_GET_CAPABILITIES) |
 				  (1u << REMAPPR_CMD_GET_PERSONALITY_MAP) |
 				  (1u << REMAPPR_CMD_GET_MANIFEST) |
-				  (1u << REMAPPR_CMD_GET_LIMITS));
+				  (1u << REMAPPR_CMD_GET_LIMITS) |
+				  (1u << REMAPPR_CMD_SUBSCRIBE_EVENTS) |
+				  (1u << REMAPPR_CMD_UNSUBSCRIBE) |
+				  (1u << REMAPPR_CMD_GET_LINK_LIMITS));
 	}
 	return 0U;
 }
@@ -1313,6 +1387,7 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_GET_PERSONALITY_MAP, 0, 0);
 		MV(REMAPPR_CMD_GET_MANIFEST, 0, 0);
 		MV(REMAPPR_CMD_GET_LIMITS, 0, 0);
+		MV(REMAPPR_CMD_GET_LINK_LIMITS, 0, 0);
 		MV(REMAPPR_CMD_WRITE_CONFIG_BEGIN, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
 		MV(REMAPPR_CMD_WRITE_CONFIG_CHUNK, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
 		MV(REMAPPR_CMD_VALIDATE_CONFIG, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
@@ -1456,6 +1531,27 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 	return true;
 }
 
+/* Each namespace's own manifest ns_version (audit 2026-11 E #32), from the
+ * constant beside its verbs. */
+static uint8_t ns_version(uint8_t ns)
+{
+	static const uint8_t versions[] = {
+		[REMAPPR_NS_COMMON] = REMAPPR_COMMON_NS_VERSION,
+		[REMAPPR_NS_KEYBOARD] = REMAPPR_KEYBOARD_NS_VERSION,
+		[REMAPPR_NS_MOUSE] = REMAPPR_MOUSE_NS_VERSION,
+		[REMAPPR_NS_JOYSTICK] = REMAPPR_JOYSTICK_NS_VERSION,
+		[REMAPPR_NS_LIGHTING] = REMAPPR_LIGHTING_NS_VERSION,
+		[REMAPPR_NS_PROFILES] = REMAPPR_PROFILES_NS_VERSION,
+		[REMAPPR_NS_INPUT] = REMAPPR_INPUT_NS_VERSION,
+		[REMAPPR_NS_SENSOR] = REMAPPR_SENSOR_NS_VERSION,
+#ifdef CONFIG_REMAPPR_HOST_VALUES
+		[REMAPPR_NS_HOST] = REMAPPR_HOST_NS_VERSION,
+#endif
+	};
+
+	return (ns < sizeof(versions)) ? versions[ns] : 0U;
+}
+
 /* Emit one NS_DESC TLV for a served namespace (§7.3); a no-op if not served. */
 static bool man_ns_tlv(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		       size_t cap, size_t *off)
@@ -1475,10 +1571,7 @@ static bool man_ns_tlv(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 	size_t val_off = *off;
 
 	buf[(*off)++] = ns;
-	/* ns_version: each namespace's own (JOYSTICK and PART name theirs). */
-	buf[(*off)++] = (ns == REMAPPR_NS_JOYSTICK) ? REMAPPR_JOYSTICK_NS_VERSION
-		      : (ns == REMAPPR_NS_SENSOR) ? REMAPPR_SENSOR_NS_VERSION
-						 : 1U; /* HOST: REMAPPR_HOST_NS_VERSION = 1 */
+	buf[(*off)++] = ns_version(ns);
 	size_t vc_off = *off;
 
 	*off += 2; /* verb_count, backpatched */

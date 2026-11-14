@@ -6,26 +6,29 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-config REMAPPR_MOUSE_RELEASE_WAIT_MS
-	int "Max wait to queue a button release (ms)"
-	default 20
-	range 0 1000
-	help
-	  Legacy input path: when the pointer event queue is full a motion
-	  sample is dropped, but a button release blocks the reporting thread up
-	  to this long for the report thread to drain the queue — a dropped
-	  release is a button stuck down on the host. 0 restores drop-on-full.
-	  Never waits when the event is reported from an ISR.
+# The report loop sleeps until an input event, a control request or a
+# held-back report's slot, never on a fixed tick (audit 2026-11 #1).
+config REMAPPR_APP_LOOP
+	default y
 
-config REMAPPR_MOUSE_CONTROL_POLL_MS
-	int "Control-plane poll period while idle (ms)"
-	default 10
-	range 1 100
+config REMAPPR_MOUSE_EVENT_QUEUE_DEPTH
+	int "Input events queued for the report loop"
+	default 16
+	range 4 256
 	help
-	  With the device-config service (REMAPPR_DEVICE_CONFIG) the report loop
-	  wakes at least this often to serve the control plane (USB control
-	  interface, dongle relay) between input events. Input itself is never
-	  delayed by it.
+	  Pointer events (motion, buttons) waiting for the report loop. The
+	  PAW3395 reports up to two events per millisecond, so this covers a
+	  stall of about depth/2 ms before motion is dropped.
+
+config REMAPPR_MOUSE_LIVE_SAVE_DELAY_MS
+	int "Delay before saving the app's live DPI/accel/scroll (ms)"
+	default 1000
+	range 0 10000
+	help
+	  The app's live overrides (SET_DPI, accel profile, scroll mode) apply at
+	  once, but are written to flash only after they stop changing for this
+	  long, and only when they differ from what is stored. A DPI slider would
+	  otherwise write flash on every step.
 
 config REMAPPR_MOUSE_RADIO_RATE_CAP_HZ
 	int "Highest report rate over the dongle (Hz)"

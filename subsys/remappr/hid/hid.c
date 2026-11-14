@@ -158,6 +158,8 @@ HID_TX_DEFINE(kbd_tx, DT_NODELABEL(hid_kbd), REMAPPR_KBD_BOOT_LEN);
 static const uint8_t nkro_report_desc[] = {REMAPPR_HID_NKRO_REPORT_DESC};
 
 HID_TX_DEFINE(nkro_tx, DT_NODELABEL(hid_nkro), REMAPPR_KBD_NKRO_LEN);
+BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_nkro), in_report_size) >= REMAPPR_KBD_NKRO_LEN,
+	     "hid_nkro in-report-size must hold the NKRO report (modifiers + usages 0..0xA7)");
 static atomic_t nkro_ready;
 #endif /* hid_nkro */
 
@@ -220,6 +222,13 @@ static void kbd_iface_ready(const struct device *dev, const bool ready)
 	ARG_UNUSED(dev);
 	LOG_INF("HID interface %s", ready ? "ready" : "not ready");
 	atomic_set(&iface_ready, ready ? 1 : 0);
+	if (ready) {
+		/* HID 1.11 §7.2.6: a device comes up in REPORT protocol after reset /
+		 * configuration. Without this a host that left us in BOOT (a BIOS)
+		 * kept us there across re-enumeration, so NKRO ran as 6KRO until a
+		 * power cycle. */
+		atomic_set(&protocol, HID_PROTOCOL_REPORT);
+	}
 #if defined(CONFIG_REMAPPR_HID_SUBMIT_NONBLOCKING)
 	if (ready) {
 		hid_credit_reset(&kbd_tx);
@@ -401,7 +410,7 @@ bool remappr_hid_ready(void)
 	/* remappr_usbd_suspended(): a no-VBUS controller reports a cable pull only
 	 * as SUSPEND, so the node's host-link arbitration can fall through to the
 	 * 2.4 GHz dongle / BLE. */
-	return atomic_get(&iface_ready) != 0 && !remappr_usbd_suspended();
+	return atomic_get(&iface_ready) != 0 && remappr_usbd_reachable();
 }
 
 void remappr_hid_set_key(uint8_t usage, bool pressed)
@@ -433,6 +442,12 @@ bool remappr_hid_nkro_enabled(void)
 int remappr_hid_submit(void)
 {
 	if (!remappr_hid_ready()) {
+		return -EAGAIN;
+	}
+	if (remappr_usbd_suspended()) {
+		/* The host sleeps with remote wakeup armed: wake it; the arbiter
+		 * re-drives this state once the bus resumes. */
+		(void)remappr_usbd_wakeup();
 		return -EAGAIN;
 	}
 
@@ -487,6 +502,10 @@ int remappr_hid_consumer(uint16_t usage)
 	if (atomic_get(&consumer_ready) == 0) {
 		return -EAGAIN;
 	}
+	if (remappr_usbd_suspended()) {
+		(void)remappr_usbd_wakeup();
+		return -EAGAIN; /* owed and retried by the arbiter after resume */
+	}
 
 	/* Full-state: `usage` on press, 0 on release (one usage at a time). */
 	sys_put_le16(usage, rep);
@@ -503,6 +522,10 @@ int remappr_hid_sysctrl(uint16_t usage)
 	uint8_t rep[2];
 
 	if (atomic_get(&sysctrl_ready) == 0) {
+		return -EAGAIN;
+	}
+	if (remappr_usbd_suspended()) {
+		(void)remappr_usbd_wakeup();
 		return -EAGAIN;
 	}
 
