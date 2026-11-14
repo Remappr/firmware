@@ -2,8 +2,11 @@
  * Remappr RGB LED service (§7, M10b; per-key RGB §7/M12.5) — drives the pure
  * lib/rgb renderer onto real LEDs through a pluggable output backend.
  *
- * A periodic work item renders each pixel and pushes it to the bound backend
- * (addressable strip or RGB controller IC — see rgb_be_*.c). Two render modes:
+ * A work item renders each pixel and pushes it to the bound backend
+ * (addressable strip or RGB controller IC — see rgb_be_*.c). It runs every
+ * frame only while the frame animates; a static frame is pushed once, then
+ * the loop sleeps until a setter changes the frame (or the static re-push is
+ * due). Two render modes:
  *
  *   - per-key static map: when a map is installed (decoded from the config
  *     blob's TBL_RGB), each LED takes its authored color for the active layer,
@@ -111,6 +114,8 @@ static bool                             rgb_gauge_on;
 static uint8_t                          rgb_output_pct = 100U;
 
 static bool rgb_inited;
+/* No LED device declared at all: the service is state-only for good. */
+static bool rgb_no_device;
 
 /* Bound output backend + its reported LED count, and the render scratch. */
 static const struct remappr_rgb_backend *rgb_be;
@@ -138,6 +143,15 @@ static bool rgb_effect_animates(uint8_t effect)
 {
 	return effect == REMAPPR_RGB_BREATHING || effect == REMAPPR_RGB_RAINBOW ||
 	       effect == REMAPPR_RGB_CYCLE;
+}
+
+/* Something that can alter the frame changed: render now. The loop parks on a
+ * static frame, so every setter that bumps rgb_gen calls this. Any context. */
+static void rgb_kick(void)
+{
+	if (rgb_inited && !rgb_no_device) {
+		(void)k_work_reschedule(&rgb_dwork, K_NO_WAIT);
+	}
 }
 
 /* Shared clock: cluster time when synced, local uptime standalone. */
@@ -169,6 +183,7 @@ static void rgb_latch(const struct remappr_rgb_sync *s)
 			rgb_zone_have[i] = true;
 		}
 	}
+	rgb_kick();
 }
 
 static void rgb_on_control(const struct remappr_ctrl_header *h,
@@ -344,6 +359,30 @@ static void rgb_push_dark(void)
 	rgb_pushed_valid = false;
 }
 
+/* When the loop runs next: every frame while the frame animates; for a static
+ * frame only to re-push it at CONFIG_REMAPPR_RGB_LED_STATIC_REFRESH_MS (or
+ * never), since the setters kick the loop on a change. Nothing shown: parked.
+ * k_work_schedule, so a kick queued meanwhile is not pushed back. */
+static void rgb_schedule_next(uint32_t now_ms)
+{
+	const uint32_t refresh = CONFIG_REMAPPR_RGB_LED_STATIC_REFRESH_MS;
+
+	if (!rgb_pushed_valid) {
+		return;
+	}
+	if (rgb_pushed_animates) {
+		(void)k_work_schedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));
+		return;
+	}
+	if (refresh == 0U) {
+		return;
+	}
+
+	const uint32_t age = now_ms - rgb_pushed_ms;
+
+	(void)k_work_schedule(&rgb_dwork, K_MSEC((age < refresh) ? refresh - age : 0U));
+}
+
 static void rgb_render_work(struct k_work *w)
 {
 	uint32_t gen;
@@ -369,7 +408,8 @@ static void rgb_render_work(struct k_work *w)
 		int n = rgb_be->probe();
 
 		if (n == -ENOTSUP) {
-			return; /* nothing declared after all: state-only, stop here */
+			rgb_no_device = true; /* nothing declared after all: state-only */
+			return;
 		}
 		if (n <= 0) {
 			rgb_reprobe_ms = MIN(rgb_reprobe_ms * 2U,
@@ -396,10 +436,12 @@ static void rgb_render_work(struct k_work *w)
 	    rgb_count == rgb_pushed_count &&
 	    (CONFIG_REMAPPR_RGB_LED_STATIC_REFRESH_MS == 0 ||
 	     (uint32_t)(now_ms - rgb_pushed_ms) < CONFIG_REMAPPR_RGB_LED_STATIC_REFRESH_MS)) {
-		k_work_reschedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));
+		rgb_schedule_next(now_ms);
 		return;
 	}
 
+	/* Nothing to show (no state yet): park until a setter gives some. */
+	rgb_pushed_valid = false;
 	if (rgb_render_frame(&animates)) {
 		rgb_scale_frame(pct);
 		(void)rgb_be->update(rgb_pixels, rgb_count);
@@ -409,8 +451,7 @@ static void rgb_render_work(struct k_work *w)
 		rgb_pushed_animates = animates;
 		rgb_pushed_valid = true;
 	}
-
-	k_work_reschedule(&rgb_dwork, K_MSEC(CONFIG_REMAPPR_RGB_LED_FRAME_MS));
+	rgb_schedule_next(now_ms);
 }
 
 /* ---- public API ---------------------------------------------------------- */
@@ -486,6 +527,7 @@ int remappr_rgb_led_set(const struct remappr_rgb_sync *s)
 				rgb_zone_have[i] = true;
 			}
 		}
+		rgb_kick();
 		return 0;
 	}
 #endif
@@ -527,6 +569,7 @@ int remappr_rgb_led_set_target(uint8_t target, const struct remappr_rgb_sync *s)
 			rgb_gen++;
 		}
 	}
+	rgb_kick();
 	return 0;
 }
 
@@ -612,25 +655,34 @@ void remappr_rgb_led_set_keymap(const struct remappr_rgb_keymap *km)
 		rgb_gen++;
 	}
 	k_mutex_unlock(&rgb_km_mutex);
+	rgb_kick();
 }
 
 void remappr_rgb_led_set_layer(uint8_t layer)
 {
+	bool changed = false;
+
 	K_SPINLOCK(&rgb_lock) {
-		if (rgb_layer != layer) {
-			rgb_layer = layer;
-			rgb_gen++;
-		}
+		changed = (rgb_layer != layer);
+		rgb_layer = layer;
+		rgb_gen += changed ? 1U : 0U;
+	}
+	if (changed) {
+		rgb_kick();
 	}
 }
 
 void remappr_rgb_led_set_brightness(uint8_t val)
 {
+	bool changed = false;
+
 	K_SPINLOCK(&rgb_lock) {
-		if (rgb_master != val) {
-			rgb_master = val;
-			rgb_gen++;
-		}
+		changed = (rgb_master != val);
+		rgb_master = val;
+		rgb_gen += changed ? 1U : 0U;
+	}
+	if (changed) {
+		rgb_kick();
 	}
 }
 
@@ -642,9 +694,7 @@ void remappr_rgb_led_show_level(uint8_t pct, uint32_t ms)
 		rgb_gauge_on = true;
 		rgb_gen++;
 	}
-	if (rgb_inited) {
-		k_work_reschedule(&rgb_dwork, K_NO_WAIT);
-	}
+	rgb_kick();
 }
 
 void remappr_rgb_led_set_output_pct(uint8_t pct)
@@ -661,8 +711,8 @@ void remappr_rgb_led_set_output_pct(uint8_t pct)
 	}
 	/* Dark: push the black frame now. Lit again: the loop was parked, so
 	 * restart it. Before init there is no loop yet; init starts it. */
-	if (changed && rgb_inited) {
-		k_work_reschedule(&rgb_dwork, K_NO_WAIT);
+	if (changed) {
+		rgb_kick();
 	}
 }
 
@@ -693,6 +743,7 @@ int remappr_rgb_led_init(void)
 		/* No LED device declared at all: the service is state-only for good,
 		 * so do not keep a render work waking the system every frame. */
 		rgb_count = 0U;
+		rgb_no_device = true;
 		LOG_INF("RGB backend %s: no device declared — state-only",
 			rgb_be->name);
 		return 0;
