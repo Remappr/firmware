@@ -478,10 +478,53 @@ static void mouse_keep(struct remappr_link *link, const uint8_t *frame,
 	link->mouse_in_flight = true;
 }
 
-/* Build + seal + emit one input frame (priority: kbd > kbd_ext > consumer >
- * system > gamepad > mouse) and advance its repeat bookkeeping. */
+static bool any_nonzero(const uint8_t *p, size_t len)
+{
+	for (size_t i = 0; i < len; i++) {
+		if (p[i] != 0U) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Is any input down right now? Held input gets the shorter keepalive
+ * (REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX) so the dongle failsafe cannot release
+ * it over a couple of lost frames. */
+static void rl_refresh_held(struct remappr_link *link)
+{
+	static const uint8_t gamepad_rest[REMAPPR_RADIO_GAMEPAD_PAYLOAD] =
+		REMAPPR_RADIO_GAMEPAD_NEUTRAL;
+	const bool held =
+		any_nonzero(link->kbd, sizeof(link->kbd)) ||
+		any_nonzero(link->kbd_ext, sizeof(link->kbd_ext)) ||
+		link->consumer != 0U || link->system != 0U ||
+		(link->mouse_sent_buttons | link->mouse_acc.buttons) != 0U ||
+		memcmp(link->gamepad, gamepad_rest, sizeof(gamepad_rest)) != 0;
+
+	remappr_kbd_tx_set_held(&link->kbd_tx, held);
+}
+
+static int tx_input_frame(struct remappr_link *link, uint32_t now_us,
+			  struct remappr_link_out *out);
+
+/* Emit one input frame, refreshing the held state on both sides of it (a
+ * frame can carry a press or a release). */
 static int tx_input(struct remappr_link *link, uint32_t now_us,
 		    struct remappr_link_out *out)
+{
+	rl_refresh_held(link);
+
+	int ret = tx_input_frame(link, now_us, out);
+
+	rl_refresh_held(link);
+	return ret;
+}
+
+/* Build + seal + emit one input frame (priority: kbd > kbd_ext > consumer >
+ * system > gamepad > mouse) and advance its repeat bookkeeping. */
+static int tx_input_frame(struct remappr_link *link, uint32_t now_us,
+			  struct remappr_link_out *out)
 {
 	uint8_t payload[REMAPPR_RADIO_KBD_PAYLOAD];
 	struct remappr_radio_view v;
@@ -971,7 +1014,7 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 						     now_us, false));
 		} else if (keepalive_later) {
 			uint32_t ka = kt->last_tx_us +
-				      link->cfg.kbd_tx.keepalive_us;
+				      remappr_kbd_tx_keepalive_us(kt);
 			uint32_t slot = next_slot_local(link,
 							rl_input_owner(link), ka,
 							true);
