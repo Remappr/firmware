@@ -317,6 +317,16 @@ int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len);
  */
 int remappr_node_bus_set_cluster_resolvable(bool resolvable);
 
+/* pattern-check: skip one public runtime request beside set_cluster_resolvable */
+/**
+ * Ask the node bus to re-send HELLO on every port, so peers re-negotiate what
+ * this node advertises after a config COMMIT changed its forwarding mode or
+ * cluster map. Safe from any thread: the node_bus thread sends it on its next
+ * pass. @return 0, or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is
+ * disabled (nothing a HELLO carries can change then).
+ */
+int remappr_node_bus_request_rehello(void);
+
 /* pattern-check: skip one public runtime setter beside set_cluster_resolvable */
 /**
  * Retract this node's mode-A position capability at RUNTIME: a coordinator that

@@ -534,6 +534,10 @@ void nb_cfg_refresh_ident(void)
 #endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC */
 
 static K_SEM_DEFINE(nb_wake, 0, 1);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+/* Set by remappr_node_bus_request_rehello() on any thread, consumed here. */
+static atomic_t nb_rehello_req;
+#endif
 static K_THREAD_STACK_DEFINE(nb_stack, CONFIG_REMAPPR_NODE_BUS_THREAD_STACK_SIZE);
 static struct k_thread nb_thread;
 
@@ -1756,6 +1760,13 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_kick_tx(&nb_ports[i]); /* drain election sends queued above */
 		}
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* A config COMMIT asked for it (remappr_node_bus_request_rehello):
+		 * sent from here, the only thread that writes the ports. */
+		if (atomic_cas(&nb_rehello_req, 1, 0)) {
+			nb_rehello_all();
+		}
+#endif
 
 		k_sem_take(&nb_wake, K_MSEC(NB_TICK_MS));
 	}
@@ -2232,6 +2243,17 @@ int remappr_node_bus_retract_position(void)
 	 * (every follower falls back to self-resolved HID) and re-advertise. */
 	nb_cluster_resolvable = false;
 	nb_rehello_all();
+	return 0;
+#else
+	return -ENOTSUP;
+#endif
+}
+
+int remappr_node_bus_request_rehello(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	atomic_set(&nb_rehello_req, 1);
+	k_sem_give(&nb_wake);
 	return 0;
 #else
 	return -ENOTSUP;

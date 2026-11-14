@@ -1341,13 +1341,58 @@ ZTEST(control, test_get_limits_common_0x06)
 		      "max_outstanding_requests == the inbound queue depth");
 	zassert_equal(d[10], 4, "max_outstanding_requests == 4");
 	zassert_equal(d[11], 1, "supports_fragmentation == 1 (§9.2 FRAG emit)");
-	zassert_equal(rd32(&d[12]), REMAPPR_CONTROL_FEATURES,
-		      "feature bitmask (§7.4) advertises Phase 2 behavior features");
-	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_HOLD_ON_RELEASE,
-		     "hold-trigger-on-release advertised");
-	zassert_true(rd32(&d[12]) & REMAPPR_FEAT_MATRIX_POLL,
-		     "matrix poll period advertised");
+	/* No KEYBOARD namespace wired: no behavior engine, so none of its
+	 * features (a mouse, joystick or dongle; audit 2026-11 E #32). */
+	zassert_equal(rd32(&d[12]) & REMAPPR_CONTROL_FEATURES, 0U,
+		      "no engine features without the KEYBOARD namespace");
 	(void)n;
+}
+
+static uint32_t limits_features(void)
+{
+	uint8_t resp[64];
+
+	(void)req_uch(REMAPPR_NS_COMMON, 0x07, REMAPPR_CMD_GET_LIMITS, NULL, 0, resp,
+		      sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	return rd32(&uni_data(resp)[12]);
+}
+
+ZTEST(control, test_get_limits_engine_features_follow_keyboard_ns)
+{
+	setup_layers(); /* the KEYBOARD namespace: the engine runs here */
+	uint32_t f = limits_features();
+
+	zassert_equal(f & REMAPPR_CONTROL_FEATURES, REMAPPR_CONTROL_FEATURES,
+		      "feature bitmask (§7.4) advertises the behavior features");
+	zassert_true(f & REMAPPR_FEAT_HOLD_ON_RELEASE, "hold-trigger-on-release");
+	zassert_true(f & REMAPPR_FEAT_MATRIX_POLL, "matrix poll period");
+	/* Neither the slider, screen, power nor part services are in this build. */
+	zassert_equal(f & (REMAPPR_FEAT_TBL_SLIDER | REMAPPR_FEAT_TBL_DISPLAY |
+			   REMAPPR_FEAT_TBL_POWER | REMAPPR_FEAT_TBL_SENSOR_V2), 0U,
+		      "a table bit only where its consumer is built");
+}
+
+static int feat_unpair(void *u)
+{
+	ARG_UNUSED(u);
+	return 0;
+}
+
+ZTEST(control, test_get_limits_image_and_unpair_features)
+{
+	setup_all();
+	zassert_equal(limits_features() &
+			      (REMAPPR_FEAT_TBL_MOUSE_V3 | REMAPPR_FEAT_UNPAIR_ACTION),
+		      0U, "neither before it is wired");
+
+	remappr_control_add_features(&ctrl, REMAPPR_FEAT_TBL_MOUSE_V3);
+	remappr_control_set_unpair(&ctrl, feat_unpair, NULL);
+	uint32_t f = limits_features();
+
+	zassert_true(f & REMAPPR_FEAT_TBL_MOUSE_V3, "the image's own bit");
+	zassert_true(f & REMAPPR_FEAT_UNPAIR_ACTION, "unpair rides the unpair hook");
+	zassert_equal(f & REMAPPR_CONTROL_FEATURES, 0U, "still no engine");
 }
 
 /* GET_LINK_LIMITS (§8, N6): the exported knob ranges must byte-match the
@@ -2955,4 +3000,67 @@ ZTEST(control, test_part_channel_io_and_result)
 	req_uch(REMAPPR_NS_SENSOR, 0x74, REMAPPR_SENSOR_GET_PROCEDURE_RESULT, result, 2, resp,
 		sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
+}
+
+/* ---- manifest: COMMON lists GET_LINK_LIMITS, ns_version per namespace ---- */
+
+/* The ns_version of namespace @p ns in a manifest, or -1 when absent. */
+static int manifest_ns_version(const uint8_t *d, size_t len, uint8_t ns)
+{
+	size_t o = 0;
+
+	while (o + 4U <= len) {
+		uint16_t type = rd16(&d[o]);
+		uint16_t vlen = rd16(&d[o + 2]);
+		const uint8_t *v = &d[o + 4];
+
+		o += 4U + vlen;
+		if (type == 1U && v[0] == ns) {
+			return v[1];
+		}
+	}
+	return -1;
+}
+
+ZTEST(control, test_manifest_common_lists_link_limits)
+{
+	uint8_t resp[512];
+
+	setup_all();
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_COMMON,
+				  REMAPPR_CMD_GET_LINK_LIMITS),
+		     "GET_LINK_LIMITS is served, so the manifest lists it");
+}
+
+ZTEST(control, test_manifest_ns_versions_come_from_each_namespace)
+{
+	uint8_t resp[512];
+
+	setup_layers();
+	size_t n = manifest(resp, sizeof(resp));
+
+	zassert_equal(manifest_ns_version(uni_data(resp), n, REMAPPR_NS_COMMON),
+		      REMAPPR_COMMON_NS_VERSION);
+	zassert_equal(manifest_ns_version(uni_data(resp), n, REMAPPR_NS_KEYBOARD),
+		      REMAPPR_KEYBOARD_NS_VERSION);
+}
+
+ZTEST(control, test_personality_map_mask_covers_served_low_verbs)
+{
+	uint8_t resp[128];
+
+	setup_all();
+	(void)req_uch(REMAPPR_NS_COMMON, 0x05, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0,
+		      resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+
+	const uint8_t *d = uni_data(resp);
+	uint16_t mask = rd16(&d[5]); /* first record: COMMON */
+
+	zassert_equal(d[4], REMAPPR_NS_COMMON);
+	zassert_true(mask & BIT(REMAPPR_CMD_SUBSCRIBE_EVENTS));
+	zassert_true(mask & BIT(REMAPPR_CMD_UNSUBSCRIBE));
+	zassert_true(mask & BIT(REMAPPR_CMD_GET_LINK_LIMITS));
 }

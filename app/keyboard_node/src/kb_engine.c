@@ -582,6 +582,7 @@ void engine_setup(void)
 	 * replaces (there is no system-control action kind), so without this a
 	 * &syscontrol key is silently inert on an adapter build. */
 	kb_register_sysctrl_sink();
+	kb_register_peripheral_sink(); /* &haptic; same reason as the sysctrl sink */
 
 	/* §5.2-B base-layer persistence. Registered on BOTH paths: the personality
 	 * adapter replaces the discrete ACTION sinks, and this is not one of them —
