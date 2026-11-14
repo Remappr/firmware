@@ -22,7 +22,7 @@
 #include <zephyr/sys/byteorder.h>
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(remappr_dongle_bonds, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_dongle_bonds, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 
 #define BOND_KEY_PREFIX "remappr/bond"
 /* [device_type u8 | LTK 16 B | short_id u16 LE | device_id 6 B | node_role u8] —

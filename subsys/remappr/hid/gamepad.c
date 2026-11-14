@@ -7,6 +7,11 @@
  * application usage follows the board's remappr,input-layout form. See
  * include/remappr/hid_gamepad.h.
  *
+ * The submit never blocks: one report is in flight until the host reads it
+ * and a few wait behind it (include/remappr/hid_report_queue.h). A report is
+ * a state, so a waiting one takes newer axes into itself; a button or hat
+ * change waits as its own, so a short press still reaches the host.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 // Pattern check: no GoF pattern (-) — rejected — USB HID interface mirroring subsys/remappr/hid/mouse.c; ops table is Zephyr's
@@ -17,6 +22,7 @@
 
 #include <remappr/hid_gamepad.h>
 #include <remappr/hid_report_desc.h>
+#include <remappr/hid_report_queue.h>
 
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
@@ -45,6 +51,22 @@ static const uint8_t gamepad_report_desc[] = {
 
 UDC_STATIC_BUF_DEFINE(report_buf, REMAPPR_JOY_REPORT_LEN);
 
+/* The report leads with its buttons (u32) and hat (one byte); the axes follow
+ * (lib/joystick remappr_joy_report_encode). */
+#define GAMEPAD_DIGITAL_LEN 5U
+
+static bool gamepad_merge(uint8_t *into, const uint8_t *next)
+{
+	if (memcmp(into, next, GAMEPAD_DIGITAL_LEN) != 0) {
+		return false;
+	}
+	memcpy(into, next, REMAPPR_JOY_REPORT_LEN);
+	return true;
+}
+
+REMAPPR_HID_RQ_DEFINE(gamepad_q, report_buf, REMAPPR_JOY_REPORT_LEN,
+		      CONFIG_REMAPPR_HID_REPORT_QUEUE_DEPTH, gamepad_merge);
+
 static const struct device *hid_dev;
 static atomic_t iface_ready;
 
@@ -52,7 +74,32 @@ static void gamepad_iface_ready(const struct device *dev, const bool ready)
 {
 	ARG_UNUSED(dev);
 	LOG_INF("HID gamepad interface %s", ready ? "ready" : "not ready");
+	/* The configuration took its transfers with it, either way. */
+	remappr_hid_rq_reset(&gamepad_q);
 	atomic_set(&iface_ready, ready ? 1 : 0);
+}
+
+/* Submit what is in report_buf; a refusal leaves nothing in flight. */
+static int gamepad_send(void)
+{
+	int err = hid_device_submit_report(hid_dev, REMAPPR_JOY_REPORT_LEN, report_buf);
+
+	if (err != 0) {
+		remappr_hid_rq_reset(&gamepad_q);
+	}
+	return err;
+}
+
+/* The host read the report in flight: the next waiting one goes. Wiring this
+ * also makes usbd_hid's submit return at once instead of waiting K_FOREVER
+ * for the host. */
+static void gamepad_report_done(const struct device *dev, const uint8_t *buf)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(buf);
+	if (remappr_hid_rq_done(&gamepad_q, k_uptime_get()) && gamepad_send() != 0) {
+		LOG_WRN("HID gamepad: a waiting report was refused");
+	}
 }
 
 static int gamepad_set_report(const struct device *dev, const uint8_t type,
@@ -87,12 +134,13 @@ static const struct hid_device_ops gamepad_ops = {
 	.get_idle = remappr_usbd_hid_get_idle_nop,
 	.set_protocol = gamepad_set_protocol,
 	.output_report = gamepad_output_report,
+	.input_report_done = gamepad_report_done,
 };
 
 bool remappr_hid_gamepad_ready(void)
 {
-	/* The submit blocks until the host reads the report: a suspended bus
-	 * must read not-ready, as on the mouse and keyboard interfaces. */
+	/* A suspended bus never reads the report in flight: it must read
+	 * not-ready, as on the mouse and keyboard interfaces. */
 	return atomic_get(&iface_ready) != 0 && remappr_usbd_reachable();
 }
 
@@ -105,11 +153,13 @@ int remappr_hid_gamepad_submit(const uint8_t report[REMAPPR_JOY_REPORT_LEN])
 		return -EAGAIN;
 	}
 	if (remappr_usbd_suspended()) {
-		(void)remappr_usbd_wakeup(); /* the submit below would block until resume */
+		(void)remappr_usbd_wakeup(); /* nothing is read until it resumes */
 		return -EAGAIN;
 	}
-	memcpy(report_buf, report, REMAPPR_JOY_REPORT_LEN);
-	return hid_device_submit_report(hid_dev, REMAPPR_JOY_REPORT_LEN, report_buf);
+	int r = remappr_hid_rq_offer(&gamepad_q, report, k_uptime_get(),
+				     CONFIG_REMAPPR_HID_REPORT_STALL_MS);
+
+	return r == REMAPPR_HID_RQ_SEND ? gamepad_send() : r;
 }
 
 int remappr_hid_gamepad_init(void)

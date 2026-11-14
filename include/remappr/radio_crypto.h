@@ -286,8 +286,9 @@ enum remappr_session_role {
 #define REMAPPR_SESSION_MIC_WINDOW_MS 10000U
 /** This many MIC failures in a row on one class, with no frame of that class
  *  opening in between, also drops the link — however slowly they come. A peer
- *  whose counter got >= 255 frames ahead of ours (frames it sealed that we never
- *  heard) fails every frame from then on; a sparse sender, such as a relay
+ *  whose counter got further ahead of ours than the resync reaches (frames it
+ *  sealed that we never heard, CONFIG_REMAPPR_RADIO_SESSION_RESYNC_BLOCKS) fails
+ *  every frame from then on; a sparse sender, such as a relay
  *  request every few seconds, never fills the window above. Each frame counts
  *  once (a retransmitted copy of a failed frame does not). Above 4 so the
  *  frames still queued for us under the session a resume just replaced (the

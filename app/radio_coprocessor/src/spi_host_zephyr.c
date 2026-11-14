@@ -32,7 +32,7 @@
 #include <zephyr/drivers/spi.h>
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(remappr_coproc_spis_zephyr, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_coproc_spis_zephyr, CONFIG_REMAPPR_COPROC_LOG_LEVEL);
 
 #define SPIS_NODE DT_NODELABEL(coproc_spis)
 
@@ -80,7 +80,7 @@ static void spis_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(spis_stack, 1024);
+K_THREAD_STACK_DEFINE(spis_stack, CONFIG_REMAPPR_COPROC_SPIS_ARM_STACK_SIZE);
 static struct k_thread spis_thread;
 
 static int zephyr_start(const struct coproc_spis_core *core)

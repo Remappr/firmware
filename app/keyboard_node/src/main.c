@@ -88,6 +88,14 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
  * pulled above). */
 #include <remappr/node_bus.h>
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* The boot role push to the radio (end of kb_services_start): asks the node bus
+ * whether this node is the main, in the election's role bits. Needed whatever
+ * HID_STATE and POSITION_FWD are; before, a board with a node bus and a radio
+ * link but neither of those did not compile. */
+#include <remappr/node_bus.h>
+#include <remappr/node_election.h>
+#endif
 
 /* Built-in fallback keymap: position -> plain KEY behavior. Used when no valid
  * stored config is present — the keyboard always types (§24). */
@@ -111,7 +119,8 @@ struct remappr_boot_state kb_boot_state; /* shared: kb_control kb_diag_fill read
 
 #endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
 
-/* Poll cadence so tap-hold / debounce deadlines fire without a new key. */
+/* Step cadence while something steps per tick (a held pointer key, a forward
+ * edge the bus refused). Engine deadlines are slept to exactly instead. */
 #define KB_TICK_MS CONFIG_REMAPPR_KB_TICK_MS
 
 /* Free-running u32 µs: wraps every ~71.6 min (like the node-bus cluster clock),
@@ -286,6 +295,96 @@ static void kb_release_lost(void)
 	}
 }
 
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+static bool kb_marked_good;
+
+/* Mark this boot good once it has run stably for a while — but NEVER in
+ * recovery (recovery stays sticky until a host commits a new config or the
+ * device is power-cycled), so a persistently bad config cannot auto-clear its
+ * own trip. "Stable" is a delayed uptime milestone, not "transports came up",
+ * so a config that faults seconds after boot is still caught by the counter on
+ * the next reboot. */
+static void kb_mark_good_poll(void)
+{
+	if (kb_safe_mode || kb_marked_good ||
+	    k_uptime_get_32() < CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS) {
+		return;
+	}
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	uint32_t good_ver = cfg_store.active_version;
+#else
+	uint32_t good_ver = 0U;
+#endif
+	(void)remappr_safe_mode_mark_good(remappr_safe_mode_retained_backend(),
+					  good_ver);
+	kb_marked_good = true;
+}
+
+/* µs until the boot is due to be marked good (FOREVER once done or never). */
+static uint32_t kb_mark_good_wait_us(void)
+{
+	if (kb_safe_mode || kb_marked_good) {
+		return REMAPPR_APP_LOOP_FOREVER_US;
+	}
+	return remappr_app_loop_until(now_us(),
+				      CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS * 1000U);
+}
+#else
+static inline void kb_mark_good_poll(void)
+{
+}
+
+static inline uint32_t kb_mark_good_wait_us(void)
+{
+	return REMAPPR_APP_LOOP_FOREVER_US;
+}
+#endif /* CONFIG_REMAPPR_SAFE_MODE_SVC */
+
+/* Something steps once per KB tick until it is done: a held move/scroll key,
+ * a forward edge the bus refused, the bench profile report. */
+static bool kb_loop_stepping(void)
+{
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	if (kb_node_bus_forward_pending()) {
+		return true;
+	}
+#endif
+	return kb_pointer_busy() || IS_ENABLED(CONFIG_REMAPPR_BEHAVIOR_PROFILE);
+}
+
+/* Awake (not asleep): the loop also polls what has no wake of its own — the
+ * host-link replay of a report no host took, and the link LED. */
+static bool kb_loop_awake(void)
+{
+#if defined(CONFIG_REMAPPR_POWER)
+	return remappr_power_svc_level() < REMAPPR_POWER_SLEEP;
+#else
+	return true;
+#endif
+}
+
+/* How long the run loop may sleep (audit 2026-11 #1): to the engine's next
+ * deadline exactly, a KB tick while something steps, the housekeeping poll
+ * while awake, and otherwise until an input event or a remappr_app_loop_wake()
+ * (control request, slider move, role change). Asleep it does not wake at all. */
+static uint32_t kb_loop_wait_us(void)
+{
+	const uint32_t now = now_us();
+	uint32_t wait = kb_mark_good_wait_us();
+	uint32_t dl;
+
+	if (remappr_engine_next_deadline(&engine, now, &dl)) {
+		wait = MIN(wait, remappr_app_loop_until(now, dl));
+	}
+	if (kb_loop_stepping()) {
+		wait = MIN(wait, KB_TICK_MS * 1000U);
+	}
+	if (kb_loop_awake()) {
+		wait = MIN(wait, CONFIG_REMAPPR_KB_IDLE_POLL_MS * 1000U);
+	}
+	return wait;
+}
+
 /* The settled-event loop: pull queued key events into the engine, fire due
  * deadlines, follow the active layer for per-key RGB, and service control +
  * bench inputs. Shared verbatim by the legacy and unified-boot entry points. */
@@ -295,8 +394,10 @@ static void kb_run_loop(void)
 
 	while (true) {
 		remappr_watchdog_feed(wdt);
+		remappr_app_loop_wait(&kb_msgq, kb_loop_wait_us());
+
 		struct kb_event kb_evt;
-		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
+		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_NO_WAIT);
 
 		/* Drain every event already queued before pumping: a chord settling in
 		 * one scan pass (or a forwarded cluster burst) arrives together, and
@@ -335,38 +436,18 @@ static void kb_run_loop(void)
 		 * not per press. No-op while nothing pointer-ish is held. */
 		kb_pointer_tick();
 
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-		/* Mark this boot good once it has run stably for a while — but NEVER in
-		 * recovery (recovery stays sticky until a host commits a new config or
-		 * the device is power-cycled), so a persistently bad config cannot
-		 * auto-clear its own trip. "Stable" is a delayed uptime milestone, not
-		 * "transports came up", so a config that faults seconds after boot is
-		 * still caught by the counter on the next reboot. */
-		{
-			static bool kb_marked_good;
-
-			if (!kb_safe_mode && !kb_marked_good &&
-			    k_uptime_get_32() >= CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS) {
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-				uint32_t good_ver = cfg_store.active_version;
-#else
-				uint32_t good_ver = 0U;
-#endif
-				(void)remappr_safe_mode_mark_good(
-					remappr_safe_mode_retained_backend(),
-					good_ver);
-				kb_marked_good = true;
-			}
-		}
-#endif
+		kb_mark_good_poll();
 
 #if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
 		kb_screen_follow(); /* a page may show the active layer */
 #endif
 
-#if defined(CONFIG_REMAPPR_RGB_LED)
+#if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && \
+	defined(CONFIG_REMAPPR_RGB_LED)
 		/* Follow the engine's active layer so per-key colors track layer
-		 * changes (momentary holds, app SET_BASE_LAYER, etc.). */
+		 * changes (momentary holds, app SET_BASE_LAYER, etc.). The per-key
+		 * map lives in the stored config, so only with the flash store
+		 * (kb_rgb.c, kb_internal.h). */
 		{
 			uint8_t al = remappr_engine_active_layer(&engine);
 
@@ -552,9 +633,13 @@ static int kb_start_transports(void)
  * initialized (read by rgb_apply_from_store). Shared by both entry points. */
 static void kb_rgb_boot_seed(void)
 {
+#if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	/* The per-key map comes from the stored config; without the flash store
+	 * there is none and the strip runs effects only. */
 	rgb_apply_from_store();
 	rgb_last_layer = remappr_engine_active_layer(&engine);
 	remappr_rgb_led_set_layer(rgb_last_layer);
+#endif
 
 	/* Seed a default effect so the strip is visibly alive on boot even with
 	 * no pushed config. A per-key map (when present) takes render priority,

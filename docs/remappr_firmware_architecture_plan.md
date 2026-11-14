@@ -2653,11 +2653,15 @@ and another doesn't.*
 
 *v2 change: new section. CI exists from M0 — the first commit is already tested.*
 
-> **As built (2026-10-12):** CI (`.github/workflows/ci.yml`) is started by hand
-> (`workflow_dispatch`); running it on every push was too costly. It uses a plain
-> runner with an arm-only Zephyr SDK, not the CI container. Jobs: the board build
-> matrix plus `native_sim` smoke and cluster-sim runs, the client-compiled golden
-> decode (twister), and a non-blocking format check. Local gate: `tools/dev/twister.sh`.
+> **As built (2026-11-13):** CI (`.github/workflows/ci.yml`) runs its cheap half on
+> every pull request: all `native_sim` suites, the same suites under ASan + UBSan,
+> the apps' native_sim boot logs, the cluster-sim scenarios and the client-compiled
+> golden decode (twister) (no Zephyr SDK — native_sim builds with the host gcc). The hardware
+> build matrix stays manual (`workflow_dispatch`, too costly per push): every app
+> preset, board, shield and snippet is a twister `build_only` scenario in
+> `app/*/sample.yaml`, built through sysbuild, with a per-preset ROM/RAM table
+> (`tools/ci/size_report.py`). Plain runner with an arm-only SDK, not the CI
+> container. Local gate: `tools/dev/twister.sh tests app`.
 
 GitHub Actions, container `ghcr.io/zephyrproject-rtos/ci`:
 

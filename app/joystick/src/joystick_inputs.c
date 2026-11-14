@@ -47,6 +47,11 @@ int joystick_key_position(uint16_t code)
 	return -1;
 }
 
+uint16_t joystick_key_code(uint16_t pos)
+{
+	return (pos < KEY_COUNT) ? key_codes[pos] : 0U;
+}
+
 int joystick_dpad_dir(uint16_t code)
 {
 	for (size_t i = 0; i < ARRAY_SIZE(dpad); i++) {

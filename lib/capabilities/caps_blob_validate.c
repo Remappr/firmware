@@ -11,6 +11,34 @@
 #include <remappr/config_blob.h>
 
 /*
+ * A config for a mode-A coordinator: it carries a cluster map (TBL_CLUSTER, even
+ * an empty one a self-describing cluster fills at join), or declares this node
+ * the coordinator (TBL_PERSONALITY role_flags). Its encoder and slider tables
+ * span the whole cluster, so a binding may name a follower's encoder or slider
+ * this board does not have (audit 2026-11 E #35).
+ */
+static bool is_cluster_coordinator(const uint8_t *buf, size_t len)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+	uint8_t role = 0U;
+
+	if (remappr_blob_find_table(buf, len, REMAPPR_TBL_CLUSTER, &ver, &data, &dlen)) {
+		return true;
+	}
+	if (remappr_config_decode_role(buf, len, &role) != REMAPPR_CONFIG_OK) {
+		return false;
+	}
+	return (role & (REMAPPR_CFG_ROLE_VALID | REMAPPR_CFG_ROLE_COORD)) ==
+	       (REMAPPR_CFG_ROLE_VALID | REMAPPR_CFG_ROLE_COORD);
+}
+
+/* Caps a cluster coordinator may bind on its followers instead of itself. A
+ * follower's pointer is not placed in the cluster yet, so POINTER stays local. */
+#define CLUSTER_SPANNED_CAPS (REMAPPR_CAP_ENCODERS | REMAPPR_CAP_SLIDERS)
+
+/*
  * Map a present table to the capability it demands. Most tables are pure logic
  * (LAYER/BINDING/BEHAVIOR/COMBO/MACRO/…) and demand nothing. Only tables that
  * drive physical hardware are gated here; extend this as new hardware tables
@@ -84,6 +112,9 @@ int remappr_caps_validate_blob(const uint8_t *buf, size_t len,
 		needed |= table_required_caps(id, data, data_len);
 	}
 
+	if (is_cluster_coordinator(buf, len)) {
+		needed &= ~(uint32_t)CLUSTER_SPANNED_CAPS;
+	}
 	if (!remappr_caps_has(board, needed)) {
 		return REMAPPR_CONFIG_ERR_CAPABILITY;
 	}

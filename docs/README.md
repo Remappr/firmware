@@ -20,6 +20,8 @@ how configuration flows, and the repo layout. Then pick from below.
 | [universal_modular_firmware_architecture_plan.md](universal_modular_firmware_architecture_plan.md) | The "one platform, many runtime personalities" vision and its phases A–H (built; see Known gaps for the boot path). |
 | [universal-node-system-plan.md](universal-node-system-plan.md) | The node system: host-link arbiter, coordinator/follower clusters, mode A/B forwarding, failover, link profiles. Overrides the architecture plan's node-system sections. Phases N0–N6 shipped. |
 | [input-layout-joystick-plan.md](input-layout-joystick-plan.md) | **Active plan:** hardware capabilities on every image, a layout verb for every device type (INPUT namespace), mouse buttons to actions, and the joystick personality. |
+| [audit-2026-11.md](audit-2026-11.md) | **The November 2026 audit**: 82 findings grouped by fix PR, with confidence and status, plus the areas left for a later audit. |
+| [firmware-update-plan.md](firmware-update-plan.md) | Plan (no code yet) for user firmware updates on every device, including D15: hardware facts come from the JSON through the build, not the blob. |
 | [device-config-plan.md](device-config-plan.md) | **Active plan:** a pushed config for the mouse, the dongle and the radio coprocessor. Firmware and compiler done and proven on hardware (steps 1–3); the app pages for the dongle and the mouse remain. |
 
 ## Protocols and formats
@@ -29,6 +31,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [universal-request-response-protocol.md](universal-request-response-protocol.md) | RUCP: the control protocol over USB, BLE and the dongle relay (framing, namespaces, verbs, fragmentation, auth). |
 | [keymap-dsl.md](keymap-dsl.md) | The devicetree keymap and physical-layout DSL (default keymaps in boards and shields). |
 | [remappr-app-client-firmware-spec.md](remappr-app-client-firmware-spec.md) | What the app must produce: blob tables, behavior encodings, runtime vs build-time settings. An inventory from 2026-06-21 with a list of changes since at the top. |
+| [part-wire-v1.md](part-wire-v1.md) | The PART control namespace v1: parts, settings, channels, procedures. |
 | [`include/remappr/config_blob.h`](../include/remappr/config_blob.h) | The RMBC blob format itself (header, table ids, per-table layouts in the decoders). |
 
 ## Standards
@@ -48,6 +51,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [dev/adding-a-wireless-family.md](dev/adding-a-wireless-family.md) | Adding a wireless MCU family (`subsys/remappr/wireless/<vendor>`) |
 | [dev/adding-a-radio-backend.md](dev/adding-a-radio-backend.md) | Adding a 2.4 GHz radio PHY backend |
 | [dev/ide-clion.md](dev/ide-clion.md) | CLion / CMake presets |
+| [dev/release-builds.md](dev/release-builds.md) | Release builds: the `remappr-release` snippet, signing keys, what it changes |
 
 ## Bench (hardware-in-the-loop)
 
@@ -64,6 +68,18 @@ how configuration flows, and the repo layout. Then pick from below.
 | --- | --- |
 | [node-repair-design.md](node-repair-design.md) | Forget the dongle and re-pair to a new one |
 | [dongle-connect-design.md](dongle-connect-design.md) | Dongle self-identification and the node roster in the app |
+
+## Design records (parts, power, radio)
+
+| Doc | What it covers |
+| --- | --- |
+| [design/part-interface-design.md](design/part-interface-design.md) | One part interface for every hardware addon |
+| [design/display-part-design.md](design/display-part-design.md) | Display parts, the canvas, the screen service and host values (TBL_DISPLAY) |
+| [design/slider-part-design.md](design/slider-part-design.md) | Haptic and slider parts (TBL_SLIDER) |
+| [design/sleep-wake-design.md](design/sleep-wake-design.md) | Device sleep, instant wake and battery display (TBL_POWER) |
+| [design/radio-channel-memory-design.md](design/radio-channel-memory-design.md) | Remembered radio channels and manual-only channel change |
+| [sensor-settings-plan.md](sensor-settings-plan.md) | Generic sensor settings (now the part subsystem) |
+| [paw3395-driver-plan.md](paw3395-driver-plan.md) | The PAW3395 driver |
 
 ## Plans and history
 
@@ -82,11 +98,13 @@ been committed yet.
 ## Known gaps
 
 Where the tree does not yet match the vision (universal, modular, fully
-configured by JSON). Checked against the code on 2026-10-12.
+configured by JSON). Checked against the code on 2026-11-13. Code defects are
+listed in [audit-2026-11.md](audit-2026-11.md).
 
 **Configuration**
 
-- `keyboard_node`, the dongle and the mouse read a runtime config blob. The
+- `keyboard_node`, the dongle, the mouse and the joystick read a runtime config
+  blob (the joystick ignores TBL_RADIO today, audit #29). The
   radio coprocessor takes its radio settings (`TBL_RADIO`) from the main MCU's
   config over SPI. Plan and progress:
   [device-config-plan.md](device-config-plan.md).
@@ -105,14 +123,30 @@ configured by JSON). Checked against the code on 2026-10-12.
 **Organization**
 
 - `app/cluster_node` is a simulator harness among the product apps.
-- `radio_local.conf` is duplicated between `keyboard_node` and `mouse`.
-- `subsys/remappr/wireless/{esp32,nxp,realtek,stm32wb}` and `lib/sensors` are
-  placeholders (README only).
-- The personality enum covers keyboard, mouse, recovery and the dongle; the
-  radio coprocessor is not a personality (it takes its settings from the main
-  MCU).
-- The unified boot path (`CONFIG_REMAPPR_BOOT_SEQUENCE`) is built and tested but
-  no shipped image enables it yet.
+- `radio_local.conf` is copied in `keyboard_node`, `mouse` and `joystick`, and
+  `mouse`/`joystick` share copied control and system-action code. The
+  single-app redesign removes both.
+- `subsys/remappr/wireless/{esp32,nxp,realtek,stm32wb}` are placeholders
+  (README only).
+- The personality enum covers keyboard, mouse, recovery, the dongle and the
+  joystick; the radio coprocessor is not a personality (it takes its settings
+  from the main MCU).
+- The unified boot path (`CONFIG_REMAPPR_BOOT_SEQUENCE`) runs only where safe
+  mode selects it (the U5 keyboard boards), and there the keyboard's boot ops
+  have no config-load step, so TBL_PERSONALITY does not take part in boot.
+
+**Security**
+
+- Control-plane authentication is forced off on every keyboard board and is not
+  wired on the mouse, joystick or dongle; BLE accepts any central into an empty
+  slot ("Just Works"); MCUboot signs with the default development key. A
+  release profile is planned (audit #37).
+
+**Updates**
+
+- No product image confirms an MCUboot image or serves SMP, and a main MCU
+  updated past the coprocessor's SPI-link version keeps wireless down (audit
+  #82, [firmware-update-plan.md](firmware-update-plan.md)).
 
 **Hardware proof still owed**
 

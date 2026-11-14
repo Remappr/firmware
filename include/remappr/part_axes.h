@@ -52,12 +52,21 @@ int16_t remappr_axes_raw(uint8_t input);
  *  (-32767..32767); a radial stick's two inputs are shaped together. */
 int16_t remappr_axes_value(uint8_t input);
 
+/** remappr_axes_value() of input @p input and, for a radial stick, of its
+ *  partner too from the same shaping pass. Writes from input @p *first on.
+ *  @return how many values are in @p out: 2 for a radial stick, else 1. */
+uint8_t remappr_axes_values(uint8_t input, int16_t out[2], uint8_t *first);
+
 /** Input @p input and its partner (input ^ 1) are one radial stick. */
 bool remappr_axes_radial(uint8_t input);
 
 /** Let a calibration capture see time pass (the ADC driver reports changes
  *  only, so a stick held still sends nothing). Call it every loop. */
 void remappr_axes_tick(void);
+
+/** A calibration capture runs on some input: the loop must keep ticking
+ *  remappr_axes_tick() instead of sleeping until the next sample. */
+bool remappr_axes_calibrating(void);
 
 /** Changes whenever a setting or a calibration of any input does. */
 uint32_t remappr_axes_generation(void);

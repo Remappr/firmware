@@ -51,6 +51,7 @@ void remappr_power_init(struct remappr_power *p, const struct remappr_power_time
 	p->level = REMAPPR_POWER_ACTIVE;
 	p->last_activity_ms = now_ms;
 	p->external = false;
+	p->held = false;
 }
 
 void remappr_power_set_timeouts(struct remappr_power *p, const struct remappr_power_timeouts *t)
@@ -76,6 +77,17 @@ enum remappr_power_level remappr_power_set_external(struct remappr_power *p, boo
 	return p->level;
 }
 
+void remappr_power_set_held(struct remappr_power *p, bool held)
+{
+	p->held = held;
+}
+
+/* The deepest level the clock may reach now: IDLE while an input is held. */
+static enum remappr_power_level deepest(const struct remappr_power *p)
+{
+	return p->held ? REMAPPR_POWER_IDLE : REMAPPR_POWER_OFF;
+}
+
 enum remappr_power_level remappr_power_tick(struct remappr_power *p, uint32_t now_ms)
 {
 	if (p->external) {
@@ -85,6 +97,9 @@ enum remappr_power_level remappr_power_tick(struct remappr_power *p, uint32_t no
 
 	enum remappr_power_level due = level_for(p, now_ms - p->last_activity_ms);
 
+	if (due > deepest(p)) {
+		due = deepest(p);
+	}
 	if (due > p->level) {
 		p->level = due;
 	}
@@ -100,7 +115,7 @@ uint32_t remappr_power_next_ms(const struct remappr_power *p, uint32_t now_ms)
 	const uint32_t idle = now_ms - p->last_activity_ms;
 	uint32_t next = UINT32_MAX;
 
-	for (int l = p->level + 1; l <= REMAPPR_POWER_OFF; l++) {
+	for (int l = p->level + 1; l <= (int)deepest(p); l++) {
 		uint32_t t = timeout_of(p, (enum remappr_power_level)l);
 
 		if (t == 0U) {
