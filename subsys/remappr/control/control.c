@@ -10,6 +10,7 @@
 #include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
 #include <remappr/link_profile.h> /* §8 N6: firmware-owned knob-range limits export */
 #include <remappr/byte_order.h>
+#include <remappr/hid_report.h> /* REMAPPR_KBD_USAGE_MAX behind REMAPPR_FEAT_KBD_EXT */
 
 #include <string.h>
 
@@ -991,6 +992,9 @@ static bool cmd_open_plaintext(uint8_t cmd)
  * WRITE_CONFIG_CHUNK to them directly (never to the inner-plaintext budget). The
  * trailing u32 is the §7.4 feature bitmask; a pre-Phase-2 host that only reads
  * the first 12 bytes ignores it, and an old firmware that omits it reads as 0. */
+/* REMAPPR_FEAT_KBD_EXT tells a host keys up to 0xA7 reach it. */
+_Static_assert(REMAPPR_KBD_USAGE_MAX >= 0xA7U, "REMAPPR_FEAT_KBD_EXT needs usages up to 0xA7");
+
 static uint16_t put_limits(struct remappr_control *c, uint8_t *d)
 {
 	size_t maxcfg = remappr_config_store_capacity(c->store);
