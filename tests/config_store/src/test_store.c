@@ -362,4 +362,170 @@ ZTEST(config_store, test_accept_gate_skips_slot_at_init)
 	zassert_equal(buf[8], 4);
 }
 
+/* ---- commit marker, revert, no-active staging (audit 2026-11 #68-#71) ---- */
+
+/* Stage a blob without committing it (the host unplugs before COMMIT). */
+static void stage_only(uint32_t ver)
+{
+	struct bb b;
+
+	build_blob(&b, ver);
+	zassert_equal(remappr_config_store_stage_begin(&store), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_stage_write(&store, b.buf, b.len),
+		      REMAPPR_STORE_OK);
+}
+
+/* Write a valid blob straight into a slot with no commit marker, as firmware
+ * older than the marker left it. */
+static void legacy_slot(uint8_t slot, uint32_t ver)
+{
+	struct bb b;
+
+	build_blob(&b, ver);
+	memset(ram[slot], 0xFF, SLOT_SZ);
+	memcpy(ram[slot], b.buf, b.len);
+}
+
+ZTEST(config_store, test_uncommitted_stage_never_activates)
+{
+	struct remappr_config_store s2;
+
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	stage_only(6); /* valid blob, newer, but never committed */
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(s2.active_version, 5, "the committed config wins at boot");
+}
+
+ZTEST(config_store, test_rollback_erases_stage)
+{
+	struct remappr_config_store s2;
+	uint8_t staged;
+
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	stage_only(6);
+	staged = (uint8_t)store.stage_slot;
+	zassert_equal(remappr_config_store_rollback(&store), REMAPPR_STORE_OK);
+	zassert_equal(ram[staged][0], 0xFF, "rolled-back slot is erased");
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(s2.active_version, 5);
+}
+
+ZTEST(config_store, test_legacy_store_picks_highest_and_migrates)
+{
+	struct remappr_config_store s2;
+
+	wipe();
+	legacy_slot(0, 7);
+	legacy_slot(1, 8);
+	zassert_equal(remappr_config_store_init(&store, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(store.active_version, 8, "no markers: highest version wins");
+	zassert_equal(remappr_config_store_active_index(&store), 1);
+
+	/* The winner now carries a marker, so an uncommitted newer stage into the
+	 * other slot can no longer beat it. */
+	stage_only(9);
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(s2.active_version, 8);
+}
+
+ZTEST(config_store, test_revert_restores_previous)
+{
+	struct remappr_config_store s2;
+	const uint8_t *buf;
+	size_t len;
+
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	zassert_equal(push(6), REMAPPR_STORE_OK);
+	int bad = remappr_config_store_active_index(&store);
+
+	zassert_equal(remappr_config_store_revert_commit(&store), REMAPPR_STORE_OK);
+	zassert_equal(store.active_version, 5);
+	zassert_equal(remappr_config_store_active(&store, &buf, &len),
+		      REMAPPR_STORE_OK);
+	zassert_equal(buf[8], 5, "scratch holds the previous blob");
+	zassert_equal(ram[bad][0], 0xFF, "the reverted slot is erased");
+	zassert_equal(remappr_config_store_revert_commit(&store),
+		      REMAPPR_STORE_ERR_STATE, "only one revert per commit");
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(s2.active_version, 5, "the next boot runs the previous config");
+}
+
+ZTEST(config_store, test_revert_first_commit_leaves_none)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_revert_commit(&store), REMAPPR_STORE_OK);
+	zassert_false(remappr_config_store_has_active(&store));
+	zassert_false(remappr_config_store_has_stored_blob(&store));
+}
+
+ZTEST(config_store, test_revert_needs_a_commit)
+{
+	struct remappr_config_store s2;
+
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_revert_commit(&s2), REMAPPR_STORE_ERR_STATE,
+		      "a boot-loaded config is not revertable");
+}
+
+ZTEST(config_store, test_top_version_refused)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(UINT32_MAX), REMAPPR_STORE_ERR_VERSION);
+	zassert_false(remappr_config_store_has_active(&store));
+	zassert_equal(push(UINT32_MAX - 1U), REMAPPR_STORE_OK);
+}
+
+ZTEST(config_store, test_refused_slots_kept_and_older_one_staged)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(3), REMAPPR_STORE_OK); /* slot 1 */
+	zassert_equal(push(5), REMAPPR_STORE_OK); /* slot 0 */
+
+	/* A firmware whose gate refuses both: nothing active, blobs still there. */
+	zassert_equal(remappr_config_store_init_ex(&store, &be, scratch, SLOT_SZ,
+						   reject_odd, NULL),
+		      REMAPPR_STORE_ERR_NO_ACTIVE);
+	zassert_true(remappr_config_store_has_stored_blob(&store));
+
+	/* A new push overwrites the older refused blob, not the newer one. */
+	zassert_equal(remappr_config_store_stage_begin(&store), REMAPPR_STORE_OK);
+	zassert_equal(store.stage_slot, 1, "older slot (v3) is staged over");
+	zassert_not_equal(ram[0][0], 0xFF, "v5 is kept");
+}
+
+ZTEST(config_store, test_trailer_reserved)
+{
+	static uint8_t big[SLOT_SZ];
+
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(remappr_config_store_capacity(&store),
+		      SLOT_SZ - REMAPPR_CONFIG_STORE_TRAILER_LEN);
+	zassert_equal(remappr_config_store_stage_begin(&store), REMAPPR_STORE_OK);
+	zassert_equal(remappr_config_store_stage_write(&store, big, SLOT_SZ),
+		      REMAPPR_STORE_ERR_SIZE, "the marker's bytes are not blob space");
+}
+
 ZTEST_SUITE(config_store, NULL, NULL, NULL, NULL, NULL);

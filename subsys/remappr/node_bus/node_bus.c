@@ -2289,7 +2289,8 @@ int remappr_node_bus_load_config(const uint8_t *blob, size_t len)
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	int rc;
 
-	if (!nb_inited || blob == NULL || len == 0 || len > NB_CFG_MAX) {
+	if (!nb_inited || blob == NULL || len == 0 ||
+	    len > remappr_config_store_capacity(&nb_store)) {
 		return -EINVAL;
 	}
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)

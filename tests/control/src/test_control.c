@@ -13,6 +13,7 @@
 #include <remappr/behavior.h>
 #include "blob_builder.h" /* from tests/config_blob/src (see CMakeLists) */
 #include <zephyr/ztest.h>
+#include <zephyr/sys/byteorder.h>
 
 #define U_A 0x04
 #define U_Z 0x1d
@@ -49,6 +50,7 @@ static struct remappr_keymap active_km;
 static struct remappr_engine eng;
 static uint8_t last_report[REMAPPR_KBD_NKRO_LEN];
 static int activate_calls;
+static uint32_t activate_fail_version; /* 0 = never fail */
 
 static void report_cb(void *u, const struct remappr_kbd_state *st)
 { ARG_UNUSED(u); remappr_kbd_build_nkro(st, last_report); }
@@ -56,6 +58,10 @@ static void report_cb(void *u, const struct remappr_kbd_state *st)
 static int activate(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
+	if (activate_fail_version != 0U && len >= 12U &&
+	    sys_get_le32(&blob[8]) == activate_fail_version) {
+		return -1;
+	}
 	if (remappr_config_decode_keymap(blob, len, &pools, &active_km) !=
 	    REMAPPR_CONFIG_OK) {
 		return -1;
@@ -76,6 +82,7 @@ static void setup_all(void)
 	memset(ram[1], 0xFF, SLOT_SZ);
 	memset(last_report, 0, sizeof(last_report));
 	activate_calls = 0;
+	activate_fail_version = 0U;
 	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
 
 	struct remappr_device_info info = {
@@ -2067,6 +2074,36 @@ ZTEST(control, test_manifest_lists_keymap_bounds)
 	zassert_true(manifest_has(uni_data(resp), n, REMAPPR_NS_KEYBOARD,
 				  REMAPPR_CMD_GET_KEY_LAYOUT),
 		     "GET_KEY_LAYOUT still is");
+}
+
+/* Audit 2026-11 #70: a COMMIT whose activation fails must not stay active.
+ * The store reverts to the previous config, the device runs it again, and the
+ * next boot loads it too (not the config that failed, and no reseed). */
+ZTEST(control, test_failed_activation_reverts_commit)
+{
+	struct remappr_config_store s2;
+
+	setup_all();
+	zassert_equal(push_config(5), REMAPPR_CTRL_OK);
+	zassert_equal(activate_calls, 1);
+
+	activate_fail_version = 6U;
+	zassert_equal(push_config(6), REMAPPR_CTRL_ERR_ACTIVATE);
+	zassert_equal(store.active_version, 5, "store back on the previous config");
+	zassert_equal(activate_calls, 2, "the previous config is activated again");
+
+	zassert_equal(remappr_config_store_init(&s2, &be, scratch, SLOT_SZ),
+		      REMAPPR_STORE_OK);
+	zassert_equal(s2.active_version, 5, "next boot loads the previous config");
+}
+
+ZTEST(control, test_failed_first_activation_leaves_store_empty)
+{
+	setup_all();
+	activate_fail_version = 5U;
+	zassert_equal(push_config(5), REMAPPR_CTRL_ERR_ACTIVATE);
+	zassert_false(remappr_config_store_has_active(&store));
+	zassert_false(remappr_config_store_has_stored_blob(&store));
 }
 
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);
