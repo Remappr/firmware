@@ -258,6 +258,9 @@ struct kb_event {
 };
 
 extern struct k_msgq kb_msgq;
+/* Positions whose release found kb_msgq full (kb_input.c); the run loop
+ * releases them on its next pass. */
+extern atomic_t kb_lost_release[];
 
 /* ---- Stored config (owned by kb_config.c) --------------------------------
  *
@@ -388,7 +391,7 @@ int kb_node_bus_start(void);
  *
  * Coordinator side (owned by kb_sinks.c; called from the node_bus RX thread):
  * merge a follower-forwarded key into the report + re-drive the active host link, */
-void kb_coordinator_apply_remote(uint8_t usage, bool pressed);
+void kb_coordinator_apply_remote(uint8_t src, uint8_t usage, bool pressed);
 /* and route a follower-forwarded Consumer-page usage (0 = release) out that link. */
 void kb_coordinator_apply_remote_consumer(uint16_t usage);
 /* and likewise a follower-forwarded GD System Control usage (0 = release). */
