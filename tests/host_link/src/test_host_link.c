@@ -979,6 +979,21 @@ ZTEST(host_link, test_lost_consumer_release_retried)
 	zassert_false(remappr_host_link_replay_due(), "a newer press supersedes it");
 }
 
+/* A release the link refuses for good (no such interface on this board) is
+ * not owed: owing it would keep the replay due and re-send every tick. */
+ZTEST(host_link, test_permanent_release_error_not_owed)
+{
+	register_all();
+	rec[0].ready = true;
+	remappr_host_link_consumer(0xE9);
+	rec[0].consumer_ret = -ENODEV;
+	remappr_host_link_consumer(0);
+	zassert_false(remappr_host_link_replay_due(), "-ENODEV never clears: not owed");
+	rec[0].consumer_ret = -ENOTSUP;
+	remappr_host_link_consumer(0);
+	zassert_false(remappr_host_link_replay_due(), "-ENOTSUP neither");
+}
+
 ZTEST(host_link, test_lost_mouse_release_retried)
 {
 	struct remappr_radio_mouse held = {.buttons = 1U};
