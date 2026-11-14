@@ -23,15 +23,13 @@
 #include <stdint.h>
 
 #include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/sys/util.h>
 
 #include <remappr/action.h>
 #include <remappr/control.h>
 #include <remappr/joystick.h>
 #include <remappr/part_axes.h>
-
-/** Binding positions a config may bind (TBL_ACTION_BINDING): every gamepad
- *  button plus a d-pad and some spare. */
-#define JOYSTICK_POSITIONS_MAX 40U
 
 /* ---- joystick_inputs.c: the board's inputs ------------------------------- */
 
@@ -51,6 +49,12 @@ uint16_t joystick_key_code(uint16_t pos);
 #define JOYSTICK_KEY_OF(child) +1
 #define JOYSTICK_KEYS_OF(node) DT_FOREACH_CHILD_STATUS_OKAY(node, JOYSTICK_KEY_OF)
 #define JOYSTICK_KEY_COUNT     (0 DT_FOREACH_STATUS_OKAY(gpio_keys, JOYSTICK_KEYS_OF))
+
+/** Binding positions a config may bind (TBL_ACTION_BINDING): one per button
+ *  the board declares, sized from the devicetree (invariant 1 of
+ *  docs/universal-device-model.md); at least one, since 0 would mean "any
+ *  position" to the shared table check. */
+#define JOYSTICK_POSITIONS_MAX MAX(JOYSTICK_KEY_COUNT, 1U)
 
 /** The hat direction of d-pad code @p code (0 up, 2 right, 4 down, 6 left),
  *  or -1 for any other code. */
