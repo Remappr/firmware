@@ -39,10 +39,8 @@ class AuthError(ControlError):
 
 
 REMAPPR_VID = 0x1209
-KEYBOARD_PID = 0x0001
-DONGLE_PID = 0x0002
-JOYSTICK_PID = 0x0004
-MOUSE_PID = 0x0003  # the device with a sensor today; --pid picks another
+# No PID here: it is a per-board CONFIG_REMAPPR_USBD_PID. A tool finds its
+# device by role and personality (GET_PERSONALITY_MAP), see remappr_link.
 CONTROL_USAGE_PAGE = 0xFF00
 
 REPORT_LEN = 64
@@ -285,6 +283,8 @@ PERSONALITY_NAMES = {0: "unknown", 1: "keyboard", 2: "mouse", 3: "recovery",
 # enum remappr_radio_device_type (radio_proto.h) — GET_PIPE_TABLE carries it.
 RADIO_DEVICE_TYPE_NAMES = {0: "none", 1: "keyboard", 2: "mouse",
                            3: "config-tool", 4: "joystick"}
+PERSONALITY_KEYBOARD, PERSONALITY_MOUSE, PERSONALITY_JOYSTICK = 1, 2, 5
+ROLE_NODE, ROLE_DONGLE = 0, 1
 ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
               4: "devkit"}
 

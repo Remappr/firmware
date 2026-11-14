@@ -25,17 +25,21 @@ import time
 from dataclasses import dataclass
 
 from remappr_proto import (
+    CMD_GET_PERSONALITY_MAP,
     CONTROL_USAGE_PAGE,
     EVENT_TAG,
     FRAG_INTER_TIMEOUT_MS,
     FRAG_REASSEMBLY_CAP,
     NS_COMMON,
+    PERSONALITY_NAMES,
     RELAY_READ_RETRIES,
     RELAY_READ_TIMEOUT_MS,
     RELAY_RETRY_BACKOFF_S,
     REMAPPR_VID,
     REPORT_LEN,
     RESP_HDR_LEN,
+    ROLE_DONGLE,
+    ROLE_NAMES,
     SEALED_TAG,
     STATUS_ERR_STATE,
     STATUS_NAMES,
@@ -204,6 +208,91 @@ def open_backend(vid: int, pid: int, hidraw: str | None = None):
         f"no control interface (usage page 0x{CONTROL_USAGE_PAGE:04x}) on "
         f"{vid:04x}:{pid:04x} — is it plugged in and running "
         "CONFIG_REMAPPR_CONTROL_USB? (try --hidraw /dev/hidrawN)")
+
+
+@dataclass(frozen=True)
+class Want:
+    """Which device a command talks to: a role (the dongle) or a personality
+    (keyboard, mouse, joystick); neither = any node."""
+    label: str
+    role: int | None = None
+    personality: int | None = None
+
+    def matches(self, role: int, personality: int) -> bool:
+        if self.role is not None:
+            return role == self.role
+        if self.personality is not None:
+            return role != ROLE_DONGLE and personality == self.personality
+        return role != ROLE_DONGLE
+
+
+WANT_DONGLE = Want("dongle", role=ROLE_DONGLE)
+WANT_NODE = Want("node")
+
+
+@dataclass(frozen=True)
+class Found:
+    ci: ControlInterface
+    role: int | None
+    personality: int | None
+
+    def describe(self) -> str:
+        if self.role is None:
+            what = "no personality map"
+        else:
+            what = (f"{ROLE_NAMES.get(self.role, self.role)}/"
+                    f"{PERSONALITY_NAMES.get(self.personality, self.personality)}")
+        return f"{self.ci.path} (pid 0x{self.ci.pid:04x}, {what})"
+
+
+PROBE_TIMEOUT_MS = 500
+
+
+def probe_interface(ci: ControlInterface) -> Found:
+    """Open @p ci and read its role + personality (COMMON.GET_PERSONALITY_MAP,
+    target 0). A device that does not answer is listed with neither."""
+    try:
+        with Link(backend=open_interface(ci)) as link:
+            status, pm = link.universal_request(NS_COMMON, CMD_GET_PERSONALITY_MAP,
+                                                0, b"", PROBE_TIMEOUT_MS)
+    except (ControlError, OSError):
+        return Found(ci, None, None)
+    if status != STATUS_OK or len(pm) < 2:
+        return Found(ci, None, None)
+    return Found(ci, pm[0], pm[1])
+
+
+def pick_device(want: Want, vid: int = REMAPPR_VID, probe=probe_interface
+                ) -> ControlInterface:
+    """The one attached control interface that is @p want. The PID is a
+    per-board setting, so every interface of @p vid is asked who it is. With
+    no match for "any node" and a single device attached, that device is
+    used (info on a lone dongle). Several matches are an error: pick one with
+    --pid or --hidraw."""
+    found = [probe(ci) for ci in list_control_interfaces(vid)]
+    if not found:
+        raise ControlError(f"no Remappr control interface (VID 0x{vid:04x}, usage "
+                           f"page 0x{CONTROL_USAGE_PAGE:04x}) attached — plugged in? "
+                           "udev permissions? CONFIG_REMAPPR_CONTROL_USB?")
+    match = [f for f in found if f.role is not None and want.matches(f.role, f.personality)]
+    if not match and want == WANT_NODE and len(found) == 1:
+        match = found
+    if len(match) == 1:
+        return match[0].ci
+    seen = "; ".join(f.describe() for f in found)
+    if not match:
+        raise ControlError(f"no {want.label} attached (found: {seen})")
+    raise ControlError(f"several {want.label}s attached ({seen}): pick one with "
+                       "--pid or --hidraw")
+
+
+def open_link(want: Want, vid: int = REMAPPR_VID, pid: int | None = None,
+              hidraw: str | None = None) -> "Link":
+    """A Link to the forced --hidraw / --pid interface, else to the device
+    pick_device() finds for @p want."""
+    if hidraw or pid is not None:
+        return Link(vid, pid, hidraw)
+    return Link(backend=open_interface(pick_device(want, vid)))
 
 
 # ---- host identity (the §19 owner key) ---------------------------------------

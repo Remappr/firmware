@@ -27,13 +27,12 @@ Usage:
 import argparse
 import sys
 
-from remappr_link import Link, Session, load_host_key, status_name
+from remappr_link import WANT_DONGLE, Link, Session, load_host_key, open_link, status_name
 from remappr_proto import (
     CMD_GET_DEVICE_INFO,
     CMD_UNPAIR_RADIO,
     CMD_WRITE_CONFIG_BEGIN,
     DONGLE_LIST_NODES,
-    DONGLE_PID,
     NODE_REC_LEN,
     NS_COMMON,
     NS_DONGLE,
@@ -171,13 +170,13 @@ def main() -> None:
                     help="node short_id behind the dongle (default 1)")
     ap.add_argument("--key", help="host identity key file (default "
                                   "$XDG_CONFIG_HOME/remappr/host_id.key, mode 0600)")
-    ap.add_argument("--pid", type=lambda x: int(x, 0), default=DONGLE_PID,
-                    help="the dongle's USB PID")
+    ap.add_argument("--pid", type=lambda x: int(x, 0), default=None,
+                    help="the dongle's USB PID (default: find it by its role)")
     ap.add_argument("--hidraw", help="force a /dev/hidrawN control interface")
     args = ap.parse_args()
     try:
         key = b"" if args.cmd == "list" else load_host_key(args.key)
-        with Link(REMAPPR_VID, args.pid, args.hidraw) as link:
+        with open_link(WANT_DONGLE, REMAPPR_VID, args.pid, args.hidraw) as link:
             COMMANDS[args.cmd](link, key, args.target)
     except (ControlError, OSError) as e:
         sys.exit(f"error: {e}")

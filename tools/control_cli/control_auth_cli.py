@@ -25,9 +25,11 @@ from make_cluster_blob import BH_KEY, HEADER_LEN, TABLE_HDR_LEN, BlobBuilder
 from remappr_link import (
     CMD_CONTROL_AUTH_BEGIN,
     AUTH_PUB_LEN,
+    WANT_NODE,
     Link,
     Session,
     load_host_key,
+    open_link,
     status_name,
 )
 from remappr_proto import (
@@ -37,7 +39,6 @@ from remappr_proto import (
     CMD_VALIDATE_CONFIG,
     CMD_WRITE_CONFIG_BEGIN,
     CMD_WRITE_CONFIG_CHUNK,
-    KEYBOARD_PID,
     REMAPPR_VID,
     ControlError,
     parse_device_info,
@@ -217,12 +218,12 @@ def main():
     ap.add_argument("cmd", choices=["info", "diag", "gate", "push", "redact"])
     ap.add_argument("--key", help="host identity key file (default "
                                   "$XDG_CONFIG_HOME/remappr/host_id.key, mode 0600)")
-    ap.add_argument("--pid", type=lambda x: int(x, 0), default=KEYBOARD_PID,
-                    help="the node's USB PID")
+    ap.add_argument("--pid", type=lambda x: int(x, 0), default=None,
+                    help="the node's USB PID (default: find it by its role)")
     ap.add_argument("--hidraw", help="force a /dev/hidrawN control interface")
     args = ap.parse_args()
     try:
-        with Link(REMAPPR_VID, args.pid, args.hidraw) as link:
+        with open_link(WANT_NODE, REMAPPR_VID, args.pid, args.hidraw) as link:
             run(link, args)
     except (ControlError, OSError) as e:
         sys.exit(f"error: {e}")
