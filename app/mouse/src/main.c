@@ -30,6 +30,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <remappr/watchdog.h>
 #include <remappr/action.h>
+#include <remappr/app_loop.h>
 #include <remappr/battery_svc.h>
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
@@ -48,16 +49,6 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #endif
 
 #include "mouse_config.h"
-
-/* With a control plane the loop wakes this often to serve it; without one it
- * sleeps until the next input event. */
-#if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
-#define LOOP_WAIT    K_MSEC(CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS)
-#define LOOP_WAIT_US (CONFIG_REMAPPR_MOUSE_CONTROL_POLL_MS * 1000U)
-#else
-#define LOOP_WAIT    K_FOREVER
-#define LOOP_WAIT_US UINT32_MAX
-#endif
 
 /* Raw deltas of the current input report, transformed together at its sync so
  * the acceleration curve sees the sample's real speed. */
@@ -138,14 +129,11 @@ static void flush(void)
 	}
 }
 
-/* How long the loop may wait for input: until a held-back report's slot, but
- * never past the control poll. */
-static k_timeout_t loop_wait(void)
+/* How long the loop may sleep: until a held-back report's slot, else until an
+ * input event or a control request wakes it (audit 2026-11 #1). */
+static uint32_t loop_wait_us(void)
 {
-	if (!held_back) {
-		return LOOP_WAIT;
-	}
-	return K_USEC(MIN(pace_wait_us(now_us()), LOOP_WAIT_US));
+	return held_back ? pace_wait_us(now_us()) : REMAPPR_APP_LOOP_FOREVER_US;
 }
 
 /* ---- button actions (TBL_ACTION_BINDING; input-layout plan §3) ---- */
@@ -315,11 +303,15 @@ static void apply_event(const struct remappr_ui_raw *ev)
 	}
 }
 
-static void wait_event(k_timeout_t wait)
+/* Sleep until the shared ingress wakes the loop (it has no queue of ours to
+ * wait on), then apply what it queued. */
+static void wait_events(uint32_t wait_us)
 {
 	struct remappr_ui_raw ev;
 
-	if (remappr_ui_input_get(&ev, wait) == 0) {
+	remappr_app_loop_wait(NULL, wait_us);
+	for (uint32_t i = 0; i < CONFIG_REMAPPR_UI_INPUT_SVC_QUEUE_DEPTH &&
+			     remappr_ui_input_get(&ev, K_NO_WAIT) == 0; i++) {
 		apply_event(&ev);
 	}
 }
@@ -348,6 +340,12 @@ K_MSGQ_DEFINE(mouse_msgq, sizeof(struct mouse_evt), CONFIG_REMAPPR_MOUSE_EVENT_Q
 /* Events the full queue dropped. The sensor can report 2 events/ms, so one log
  * per drop would flood the log during a short stall; log at 1, 2, 4, 8, ... */
 static atomic_t mouse_drops;
+/* Buttons whose release found the queue full: the loop releases them once it
+ * has drained what was queued before (a dropped release is a button stuck
+ * down on the host). A later press that queues clears the debt. */
+static atomic_t mouse_lost_release;
+
+static int button_index(uint16_t code);
 
 static void input_cb(struct input_event *evt, void *user_data)
 {
@@ -363,21 +361,27 @@ static void input_cb(struct input_event *evt, void *user_data)
 		.value = evt->value,
 		.sync = evt->sync,
 	};
-	/* A dropped motion sample is merely lost, but a dropped button RELEASE is
-	 * a button stuck down on the host: a release that finds the queue full
-	 * waits (bounded) for the report loop to drain it, unless reported from
-	 * an ISR, which cannot block. */
-	k_timeout_t wait = K_NO_WAIT;
+	/* Never blocks the reporting driver (audit 2026-11 #10). A dropped
+	 * motion sample is merely lost; a button release that finds the queue
+	 * full is owed instead, and paid by the loop after it drains. */
+	const int b = (evt->type == INPUT_EV_KEY) ? button_index(evt->code) : -1;
 
-	if (evt->type == INPUT_EV_KEY && evt->value == 0 && !k_is_in_isr()) {
-		wait = K_MSEC(CONFIG_REMAPPR_MOUSE_RELEASE_WAIT_MS);
-	}
-	if (k_msgq_put(&mouse_msgq, &me, wait) != 0) {
-		const atomic_val_t n = atomic_inc(&mouse_drops) + 1;
-
-		if ((n & (n - 1)) == 0) {
-			LOG_WRN("Input queue full: %ld event(s) dropped so far", (long)n);
+	if (k_msgq_put(&mouse_msgq, &me, K_NO_WAIT) == 0) {
+		if (b >= 0 && evt->value != 0) {
+			atomic_clear_bit(&mouse_lost_release, b);
 		}
+		return;
+	}
+	if (b >= 0 && evt->value == 0) {
+		atomic_set_bit(&mouse_lost_release, b);
+		remappr_app_loop_wake();
+		return;
+	}
+
+	const atomic_val_t n = atomic_inc(&mouse_drops) + 1;
+
+	if ((n & (n - 1)) == 0) {
+		LOG_WRN("Input queue full: %ld event(s) dropped so far", (long)n);
 	}
 }
 
@@ -419,13 +423,34 @@ static void apply_event(const struct mouse_evt *me)
 	}
 }
 
-static void wait_event(k_timeout_t wait)
+/* Release the buttons whose release the full queue could not take. */
+static void release_lost(void)
+{
+	const atomic_val_t lost = atomic_clear(&mouse_lost_release);
+
+	for (int b = 0; lost != 0 && b < REMAPPR_MOUSE_BUTTONS; b++) {
+		if (lost & BIT(b)) {
+			LOG_WRN("Button %d: release recovered from a full queue", b);
+			button_edge(b, false);
+		}
+	}
+	if (lost != 0) {
+		flush();
+	}
+}
+
+/* Sleep until an event, a wake or @p wait_us, then apply everything queued
+ * (bounded, so control is served between bursts) and any owed release. */
+static void wait_events(uint32_t wait_us)
 {
 	struct mouse_evt me;
 
-	if (k_msgq_get(&mouse_msgq, &me, wait) == 0) {
+	remappr_app_loop_wait(&mouse_msgq, wait_us);
+	for (uint32_t i = 0; i < CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH &&
+			     k_msgq_get(&mouse_msgq, &me, K_NO_WAIT) == 0; i++) {
 		apply_event(&me);
 	}
+	release_lost();
 }
 
 static void ingress_init(void)
@@ -492,7 +517,7 @@ int main(void)
 
 	while (true) {
 		remappr_watchdog_feed(wdt);
-		wait_event(loop_wait());
+		wait_events(loop_wait_us());
 		if (held_back) {
 			flush();
 		}

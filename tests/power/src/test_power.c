@@ -97,6 +97,24 @@ ZTEST(power, test_external_power_holds_active)
 	zassert_equal(remappr_power_tick(&p, 20005000U), REMAPPR_POWER_IDLE);
 }
 
+ZTEST(power, test_held_input_stops_at_idle)
+{
+	struct remappr_power p;
+
+	remappr_power_init(&p, &t3, 0U);
+	remappr_power_set_held(&p, true);
+	zassert_equal(remappr_power_tick(&p, 5000U), REMAPPR_POWER_IDLE, "idle still follows");
+	zassert_equal(remappr_power_next_ms(&p, 5000U), UINT32_MAX, "nothing deeper is due");
+	zassert_equal(remappr_power_tick(&p, 7200000U), REMAPPR_POWER_IDLE,
+		      "no sleep or off while held");
+
+	/* The release is activity: the clock runs from it. */
+	remappr_power_set_held(&p, false);
+	zassert_equal(remappr_power_activity(&p, 7200000U), REMAPPR_POWER_ACTIVE);
+	zassert_equal(remappr_power_next_ms(&p, 7200000U), 5000U);
+	zassert_equal(remappr_power_tick(&p, 7500000U), REMAPPR_POWER_SLEEP);
+}
+
 ZTEST(power, test_clock_wraps)
 {
 	struct remappr_power p;

@@ -45,8 +45,7 @@ west build -p always -b <board> remappr-firmware/app/mouse \
 ```
 
 `radio_local.conf` adds the in-process 2.4 GHz radio (ESB) and its crypto. App
-options: `REMAPPR_MOUSE_RELEASE_WAIT_MS`, `REMAPPR_MOUSE_CONTROL_POLL_MS` (see
-`Kconfig`). Bench fixtures (a shell to inject motion on a board with no
+options: `REMAPPR_MOUSE_EVENT_QUEUE_DEPTH` (see `Kconfig`). Bench fixtures (a shell to inject motion on a board with no
 sensor): [`tests/hil/mouse`](../../tests/hil/mouse).
 
 Push a config without the app:

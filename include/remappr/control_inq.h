@@ -22,6 +22,7 @@
 
 #include <zephyr/kernel.h>
 
+#include <remappr/app_loop.h>
 #include <remappr/control.h> /* REMAPPR_CONTROL_MAX_OUTSTANDING (queue depth) */
 
 /* Largest inbound control frame: a USB vendor-HID report and a BLE control
@@ -60,6 +61,7 @@ static inline bool remappr_ctrl_inq_put(struct k_msgq *q, const void *buf,
 		(void)k_msgq_put(q, &msg, K_NO_WAIT);
 		dropped = true;
 	}
+	remappr_app_loop_wake(); /* the run loop serves control between events */
 	return dropped;
 }
 

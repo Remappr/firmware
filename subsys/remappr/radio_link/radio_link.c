@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/app_loop.h> /* wake the run loop for a control frame */
 #include <remappr/radio.h>
 #include <remappr/radio_link.h>
 #include <remappr/hid_report.h>
@@ -434,6 +435,7 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 				atomic_inc(&stat_rx_q_full);
 				LOG_WRN("Control RX queue full, frame dropped");
 			}
+			remappr_app_loop_wake(); /* served by the run loop */
 		}
 	}
 }

@@ -145,6 +145,30 @@ ZTEST(screen, test_values_and_bars)
 	zassert_true(pixel(0, 1 + 79, 42), "a change redraws");
 }
 
+ZTEST(screen, test_notified_values_are_not_polled)
+{
+	uint8_t page[1][4] = {{part_of_panel_a(), 0, 1, 0}};
+	const struct tw w[] = {
+		{.kind = REMAPPR_SCREEN_BAR, .x = 0, .y = 40, .w = 102, .h = 6,
+		 .source = REMAPPR_SCREEN_SRC_BATTERY, .arg2 = 100},
+	};
+	const struct tdisplay d = {.ver = 1, .pages = page, .page_count = 1, .widgets = w,
+				   .widget_count = 1};
+
+	battery = 42;
+	apply(&d);
+	zassert_true(pixel(0, 1 + 41, 42));
+
+	/* The battery source says when it changes, so nothing redraws without
+	 * that: no periodic wakeup for a page of notified values. */
+	battery = 80;
+	k_msleep(2 * CONFIG_REMAPPR_SCREEN_TICK_MS + 100);
+	zassert_false(pixel(0, 1 + 79, 42), "no periodic redraw");
+
+	remappr_screen_changed();
+	zassert_true(pixel(0, 1 + 79, 42), "the notice redraws");
+}
+
 ZTEST(screen, test_check_refuses)
 {
 	uint8_t page[1][4] = {{9, 0, 1, 0}};

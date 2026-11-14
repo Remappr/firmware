@@ -489,6 +489,17 @@ void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us);
 void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us);
 
 /**
+ * The earliest time the engine next needs a remappr_engine_pump(): its nearest
+ * armed deadline (combo, tap-hold, tap-dance, leader, macro wait, auto mouse
+ * layer, caps-word, sticky, deferred release), or @p now_us when events are
+ * still queued. False when nothing is armed: the engine has no work until the
+ * next event, so its thread may sleep. A deadline already passed is returned
+ * as is (it is due now).
+ */
+bool remappr_engine_next_deadline(const struct remappr_engine *e,
+				  uint32_t now_us, uint32_t *deadline_us);
+
+/**
  * Convenience for tests / simple callers: post one event and immediately pump
  * at its timestamp.
  */

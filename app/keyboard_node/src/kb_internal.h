@@ -24,6 +24,8 @@
 
 #include <zephyr/devicetree.h>
 
+#include <remappr/app_loop.h> /* wake the run loop from another thread */
+
 /* ---- Physical layout + position mapping (owned by kb_layout.c) -----------
  *
  * Each board's `remappr,keymap` devicetree node is the single source for where
@@ -151,6 +153,8 @@ const struct remappr_mouse_config *kb_mouse_config(void);
  * releases, so no separate release-all path is needed. */
 void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitude);
 void kb_pointer_tick(void);
+/* True while a move/scroll direction is held: the run loop then ticks. */
+bool kb_pointer_busy(void);
 #else
 static inline void kb_pointer_action(uint8_t op, uint8_t code, bool pressed,
 				     uint16_t magnitude)
@@ -161,6 +165,7 @@ static inline void kb_pointer_action(uint8_t op, uint8_t code, bool pressed,
 	(void)magnitude;
 }
 static inline void kb_pointer_tick(void) { }
+static inline bool kb_pointer_busy(void) { return false; }
 #endif
 
 /* §5.2-B base-layer persistence (owned by kb_engine.c). &setbasesaved switches
@@ -427,6 +432,9 @@ void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed);
  * accepted; the run loop calls this every iteration (cheap when nothing is
  * pending). Run-loop thread. */
 void kb_node_bus_forward_retry(void);
+/* True while kb_node_bus_forward_retry() has something to re-send: the run loop
+ * then keeps ticking instead of sleeping until the next event. */
+bool kb_node_bus_forward_pending(void);
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode A: forward one raw local position edge upstream (the run loop calls
  * it while remappr_node_bus_position_mode_active()), stamped with its capture

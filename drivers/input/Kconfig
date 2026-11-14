@@ -64,6 +64,18 @@ config REMAPPR_ANALOG_AXIS_ADAPTER
 	  settings). Any personality reads the shaped values through
 	  <remappr/part_axes.h>.
 
+config REMAPPR_ANALOG_AXIS_ACTIVITY_PCT
+	int "Stick movement that counts as activity (% of an input's range)"
+	default 3
+	range 1 50
+	depends on REMAPPR_ANALOG_AXIS_ADAPTER && REMAPPR_POWER
+	help
+	  An untouched stick reports ADC noise, which must not keep a battery
+	  device awake: the power service ignores the axes' own events, and
+	  the adapter reports activity only when an input moves more than
+	  this share of its calibrated range (or its noise filter, if wider)
+	  from where it last did.
+
 config REMAPPR_SLIDER
 	bool "Remappr analog slider (ADC wiper) input driver"
 	default y
@@ -112,6 +124,26 @@ config REMAPPR_PAW3395_INPUT_PERIOD_US
 	  Motion is read at most once per this period until the app sets its
 	  report period with remappr_paw3395_set_period_us(). 1000 us matches
 	  a 1 kHz report rate.
+
+config REMAPPR_PAW3395_WORKQ_STACK_SIZE
+	int "PAW3395 work queue stack size"
+	default 1536
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Motion reads (up to one a report period, 1 kHz by default), the
+	  power-up sequence and the periodic checks run on the driver's own
+	  work queue, so they never sit behind (or hold up) the system
+	  workqueue. With synchronous input the application's input callbacks
+	  run on it too, so size it for them.
+
+config REMAPPR_PAW3395_WORKQ_PRIORITY
+	int "PAW3395 work queue thread priority"
+	default -1
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Cooperative, like the system workqueue the reads used to share, so
+	  the application threads never delay a motion read; the radio and BLE
+	  stacks run above it.
 
 config REMAPPR_PAW3395_MOTION_REGISTERS
 	bool "PAW3395: read motion register by register"

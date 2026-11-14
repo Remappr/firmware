@@ -1489,6 +1489,48 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 	e->now_us = now_us;
 }
 
+/* Fold @p deadline into the nearest one so far, if @p armed. */
+static void nearest(bool armed, uint32_t deadline, bool *any, uint32_t *best)
+{
+	if (!armed) {
+		return;
+	}
+	if (!*any || eng_before(deadline, *best)) {
+		*best = deadline;
+	}
+	*any = true;
+}
+
+bool remappr_engine_next_deadline(const struct remappr_engine *e,
+				  uint32_t now_us, uint32_t *deadline_us)
+{
+	bool any = false;
+	uint32_t best = 0U;
+
+	nearest(e->inq_count > 0U, now_us, &any, &best);
+	/* The categories remappr_engine_tick() fires, with the same armed tests. */
+	nearest(e->combo_capturing, e->combo_deadline_us, &any, &best);
+	nearest(e->pending.active, e->pending.deadline_us, &any, &best);
+	nearest(e->td.active, e->td.deadline_us, &any, &best);
+	nearest(e->leader.active, e->leader.deadline_us, &any, &best);
+	nearest(e->mac.active && e->mac.waiting, e->mac.resume_us, &any, &best);
+	nearest(e->auto_layer_on && e->auto_layer_pushed,
+		e->auto_layer_deadline_us, &any, &best);
+	nearest(e->caps_word_active && e->caps_word_timed,
+		e->caps_word_deadline_us, &any, &best);
+	nearest(e->sticky_armed && e->sticky_owner_pos < 0 && e->sticky_timed,
+		e->sticky_deadline_us, &any, &best);
+	for (uint16_t pos = 0; e->release_pending_count != 0U &&
+			       pos < REMAPPR_BEHAVIOR_POSITIONS_MAX; pos++) {
+		nearest(e->pos[pos].release_pending, e->deb_deadline_us[pos],
+			&any, &best);
+	}
+	if (any && deadline_us != NULL) {
+		*deadline_us = best;
+	}
+	return any;
+}
+
 void remappr_engine_key(struct remappr_engine *e, uint16_t position,
 			bool pressed, uint32_t time_us)
 {
