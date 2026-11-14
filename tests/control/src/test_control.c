@@ -1349,6 +1349,11 @@ ZTEST(control, test_get_limits_common_0x06)
 	 * features (a mouse, joystick or dongle; audit 2026-11 E #32). */
 	zassert_equal(rd32(&d[12]) & REMAPPR_CONTROL_FEATURES, 0U,
 		      "no engine features without the KEYBOARD namespace");
+	/* Keys past 0x77 reach the host (intl-keys): an engine feature, so set
+	 * only beside the KEYBOARD namespace. */
+	zassert_equal(REMAPPR_FEAT_KBD_EXT, 1U << 12, "KBD_EXT is bit 12");
+	zassert_true(REMAPPR_CONTROL_FEATURES & REMAPPR_FEAT_KBD_EXT,
+		     "KBD_EXT is one of the engine features");
 	(void)n;
 }
 

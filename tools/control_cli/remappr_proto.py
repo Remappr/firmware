@@ -77,6 +77,7 @@ LIMITS_FEATURE_BITS = (
     (1 << 9, "tbl-sensor-v2"),
     (1 << 10, "tbl-mouse-v3"),
     (1 << 11, "unpair-action"),
+    (1 << 12, "kbd-ext"),  # keyboard usages 0x78..0xA7 reach the host
 )
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
