@@ -30,28 +30,29 @@ settings_storage:
   region: flash_primary
   size: 0x2000
 
-# Config store (device-config service, TBL_DONGLE): two 8 KiB slots right
-# above settings, still far below the factory bootloader. The names are the
+# Config store (device-config service, TBL_DONGLE): two 4 KiB slots (one flash
+# page each; device_config.c asserts a config fits) right above settings, still
+# far below the factory bootloader. The names are the
 # fixed-partition labels the flash backend opens (FIXED_PARTITION_ID maps them
 # to these PM partitions). An app DFU rewrites only the app region, so a stored
 # config survives a firmware update like the bonds do.
 config_a_partition:
   address: 0x82000
-  end_address: 0x84000
+  end_address: 0x83000
   region: flash_primary
-  size: 0x2000
+  size: 0x1000
 
 config_b_partition:
-  address: 0x84000
-  end_address: 0x86000
+  address: 0x83000
+  end_address: 0x84000
   region: flash_primary
-  size: 0x2000
+  size: 0x1000
 
 # Reserve everything above the config slots, including the factory bootloader
 # region (~0xe0000-0x100000) and its protected MBR-param / settings pages, so
 # PM keeps clear of it.
 bootloader_reserved:
-  address: 0x86000
+  address: 0x84000
   end_address: 0x100000
   region: flash_primary
-  size: 0x7a000
+  size: 0x7c000

@@ -10,6 +10,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/util.h>
 
 #if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
@@ -43,6 +44,12 @@ LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
 /* The store reads a whole blob into this buffer, so it caps the config size and
  * is what GET_LIMITS reports as max_config_bytes. */
 static uint8_t scratch[CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES] __aligned(4);
+
+/* The largest config, with the store's trailer, fits one config slot: the
+ * slots are sized to it, not to the chip (memory sweep 2026-11 #10). */
+BUILD_ASSERT(CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES + REMAPPR_CONFIG_STORE_TRAILER_LEN <=
+		     FIXED_PARTITION_SIZE(config_a_partition),
+	     "CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES does not fit a config slot");
 static struct remappr_config_store store;
 static struct remappr_control control;
 static const struct remappr_device_config_desc *desc;
