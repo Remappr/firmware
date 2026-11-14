@@ -76,11 +76,19 @@ static void apply(enum remappr_power_level level)
 		(level == REMAPPR_POWER_OFF && !remappr_power_off_capable()) ? REMAPPR_POWER_SLEEP
 									      : level;
 
-	if ((enum remappr_power_level)atomic_get(&applied) == eff) {
+	const enum remappr_power_level was = (enum remappr_power_level)atomic_get(&applied);
+
+	if (was == eff) {
 		return;
 	}
 	atomic_set(&applied, eff);
-	LOG_INF("Power level: %s", level_names[eff]);
+	/* Active <-> idle follows every pause in typing: debug only. Sleep and
+	 * off (and coming back from them) are rare enough to log. */
+	if (MAX(was, eff) >= REMAPPR_POWER_SLEEP) {
+		LOG_INF("Power level: %s", level_names[eff]);
+	} else {
+		LOG_DBG("Power level: %s", level_names[eff]);
+	}
 	if (IS_ENABLED(CONFIG_REMAPPR_PART)) {
 		(void)remappr_part_power(eff);
 	}
