@@ -55,3 +55,32 @@ bool remappr_status_led_level(enum remappr_status_led_fn fn,
 		return false;
 	}
 }
+
+bool remappr_status_led_animating(enum remappr_status_led_fn fn,
+				  const struct remappr_status_led_timing *timing,
+				  const struct remappr_status_led_facts *facts, uint32_t now_ms)
+{
+	if (timing == NULL || facts == NULL) {
+		return false;
+	}
+
+	switch (fn) {
+	case REMAPPR_STATUS_LED_LINK:
+		return !facts->link_up && timing->blink_ms != 0U;
+	case REMAPPR_STATUS_LED_BONDED:
+		/* Still lit: it goes dark when the flash ends. */
+		return status_led_flash(timing->flash_ms, facts->bonded_seen, facts->bonded_at_ms,
+					now_ms);
+	case REMAPPR_STATUS_LED_HEARTBEAT:
+		return timing->blink_ms != 0U;
+	case REMAPPR_STATUS_LED_ACTIVITY:
+		return status_led_flash(timing->flash_ms, facts->activity_seen,
+					facts->activity_at_ms, now_ms);
+	case REMAPPR_STATUS_LED_BATTERY:
+		/* Shown: it ends (and blinks while it lasts, when low). */
+		return facts->battery_shown &&
+		       (uint32_t)(now_ms - facts->battery_at_ms) < facts->battery_ms;
+	default:
+		return false; /* PAIRING follows its fact alone; unknown is off */
+	}
+}

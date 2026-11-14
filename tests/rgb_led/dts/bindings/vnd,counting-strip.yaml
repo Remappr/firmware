@@ -1,0 +1,14 @@
+# A led-strip test driver that counts the frames pushed to it (rgb_led render
+# test).
+# SPDX-License-Identifier: Apache-2.0
+
+description: Test LED strip that counts updates
+
+compatible: "vnd,counting-strip"
+
+include: base.yaml
+
+properties:
+  chain-length:
+    type: int
+    required: true
