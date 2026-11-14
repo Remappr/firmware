@@ -11,3 +11,33 @@ config REMAPPR_CONFIG_BLOB
 	  firmware-side "final gate" that re-validates bounds and references
 	  before a config can drive keys. Zero kernel dependency (no allocation,
 	  injected storage) so it is unit-tested and fuzzed on native_sim.
+
+if REMAPPR_CONFIG_BLOB
+
+# remappr_config_check_shared() checks a shared table only where something in
+# the image reads it (universal device model invariant 1): each check, and the
+# decoder it runs, is built from the feature that reads the table. An image
+# that asks for a check it built out is refused every config (fail closed).
+
+config REMAPPR_CONFIG_CHECK_RADIO
+	bool "Check TBL_RADIO in remappr_config_check_shared()"
+	default REMAPPR_RADIO_LINK_SVC
+	help
+	  The TBL_RADIO check (REMAPPR_SHARED_TBL_RADIO). On with the radio
+	  link service, the table's reader.
+
+config REMAPPR_CONFIG_CHECK_MOUSE
+	bool "Check TBL_MOUSE in remappr_config_check_shared()"
+	default REMAPPR_MOUSE
+	help
+	  The TBL_MOUSE check (REMAPPR_SHARED_TBL_MOUSE). On with the pointer
+	  model, which every image that reads the table builds.
+
+config REMAPPR_CONFIG_CHECK_ACTIONS
+	bool "Check TBL_ACTION_BINDING in remappr_config_check_shared()"
+	default REMAPPR_ACTION
+	help
+	  The TBL_ACTION_BINDING check (REMAPPR_SHARED_TBL_ACTIONS). On with
+	  the action resolver, the table's reader.
+
+endif # REMAPPR_CONFIG_BLOB

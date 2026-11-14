@@ -5,3 +5,15 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr config_blob
+  remappr.config_blob.shared_built_out:
+    # An image without the readers: the shared-table checks are built out and
+    # an image asking for one is refused (fail closed).
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr config_blob
+    extra_configs:
+      - CONFIG_REMAPPR_CONFIG_CHECK_RADIO=n
+      - CONFIG_REMAPPR_CONFIG_CHECK_MOUSE=n
+      - CONFIG_REMAPPR_CONFIG_CHECK_ACTIONS=n
