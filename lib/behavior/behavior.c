@@ -1661,8 +1661,7 @@ enum remappr_slider_result remappr_engine_slider(struct remappr_engine *e,
 	return REMAPPR_SLIDER_DONE;
 }
 
-void remappr_engine_set_keymap(struct remappr_engine *e,
-			       const struct remappr_keymap *km)
+void remappr_engine_quiesce(struct remappr_engine *e)
 {
 	/* Config-flush (§19): resolve anything in flight so no decision strands
 	 * across the swap. */
@@ -1734,7 +1733,12 @@ void remappr_engine_set_keymap(struct remappr_engine *e,
 		e->combo[i] = (struct remappr_combo_state){.pushed_layer = -1};
 	}
 	emit_report(e, true); /* settled all-keys-up report, always sent */
+}
 
+void remappr_engine_set_keymap(struct remappr_engine *e,
+			       const struct remappr_keymap *km)
+{
+	remappr_engine_quiesce(e);
 	e->km = km;
 	e->generation++;
 }

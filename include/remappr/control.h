@@ -507,6 +507,10 @@ typedef int (*remappr_control_activate_fn)(void *user, const uint8_t *blob,
  */
 typedef void (*remappr_control_profile_action_fn)(void *user, uint32_t action);
 
+/** Runs SELECT_PROFILE (@p select true) or CLEAR_PROFILE on slot @p idx in the
+ *  owner's context (its lock, its action path). 0 or a negative errno. */
+typedef int (*remappr_control_profile_cmd_fn)(bool select, uint8_t idx);
+
 /**
  * Called on a SET_RGB command with the decoded effect state (the firmware stamps
  * the epoch clock itself, so it is not on the wire). The glue applies it — e.g.
@@ -992,6 +996,7 @@ struct remappr_control {
 	struct remappr_profile_mgr        *profiles;
 	remappr_control_profile_action_fn  profile_action;
 	void                              *profile_action_user;
+	remappr_control_profile_cmd_fn     profile_cmd; /* NULL: run on the manager */
 
 	/* Optional RGB handler (§7/§18). NULL until wired via
 	 * remappr_control_set_rgb_handler(); SET_RGB then reports ERR_CMD. */
@@ -1127,6 +1132,15 @@ void remappr_control_set_profiles(struct remappr_control *c,
 				  struct remappr_profile_mgr *profiles,
 				  remappr_control_profile_action_fn action,
 				  void *action_user);
+
+/**
+ * Route SELECT_PROFILE / CLEAR_PROFILE through @p cmd instead of calling the
+ * manager directly. The BLE glue's manager races the BT RX callbacks and is
+ * guarded by its own lock, which only its own entry points take. NULL restores
+ * the direct call.
+ */
+void remappr_control_set_profile_cmd(struct remappr_control *c,
+				     remappr_control_profile_cmd_fn cmd);
 
 /**
  * Wire an RGB handler (§7/§18) into the control core, enabling the SET_RGB

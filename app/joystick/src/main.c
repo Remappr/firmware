@@ -34,6 +34,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include <zephyr/input/input.h>
 
+#include <remappr/watchdog.h>
 #include <remappr/battery_svc.h>
 #include <remappr/hid_gamepad.h>
 #include <remappr/joystick.h>
@@ -68,7 +69,10 @@ struct joy_evt {
 	uint8_t type;
 };
 
-K_MSGQ_DEFINE(joy_msgq, sizeof(struct joy_evt), 32, 4);
+K_MSGQ_DEFINE(joy_msgq, sizeof(struct joy_evt), CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH, 4);
+
+/* Button events the full queue dropped; logged at 1, 2, 4, 8, ... */
+static atomic_t joy_drops;
 
 static struct remappr_joy_state st;
 static int16_t value[REMAPPR_JOY_INPUTS_MAX];
@@ -322,7 +326,11 @@ static void input_cb(struct input_event *evt, void *user_data)
 		wait = K_MSEC(CONFIG_REMAPPR_JOYSTICK_RELEASE_WAIT_MS);
 	}
 	if (k_msgq_put(&joy_msgq, &je, wait) != 0 && evt->type == INPUT_EV_KEY) {
-		LOG_WRN("Input queue full, dropping a button event");
+		const atomic_val_t n = atomic_inc(&joy_drops) + 1;
+
+		if ((n & (n - 1)) == 0) {
+			LOG_WRN("Input queue full: %ld button event(s) dropped so far", (long)n);
+		}
 	}
 }
 
@@ -384,7 +392,10 @@ int main(void)
 	remappr_joy_reset(&st, joystick_hat_ways());
 	axes_rebuild();
 
+	const int wdt = remappr_watchdog_add("joystick loop");
+
 	while (true) {
+		remappr_watchdog_feed(wdt);
 		struct joy_evt je;
 
 		if (k_msgq_get(&joy_msgq, &je, LOOP_WAIT) == 0) {

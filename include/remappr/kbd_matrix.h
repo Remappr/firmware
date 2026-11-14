@@ -71,7 +71,25 @@ struct remappr_kbd_matrix_timing {
 	uint16_t press_ms;
 	uint16_t release_ms;
 	uint16_t sleep_poll_ms; /* scan period while the device sleeps */
+	bool eager_press;       /* press on the first active read          */
 };
+
+/** How a press is debounced. */
+enum remappr_kbd_press_mode {
+	REMAPPR_KBD_PRESS_DEFAULT = 0, /* the devicetree debounce-press-mode */
+	REMAPPR_KBD_PRESS_EAGER = 1,   /* report on the first active read  */
+	REMAPPR_KBD_PRESS_DEFER = 2,   /* report after press_ms of active  */
+};
+
+/**
+ * Choose eager or deferred press debounce at runtime (DEFAULT restores the
+ * devicetree mode). In eager mode press_ms is not used; release_ms still is.
+ *
+ * @retval 0 on success, -EINVAL for an unknown mode, -ENODEV when @p dev is
+ *         not ready
+ */
+int remappr_kbd_matrix_set_press_mode(const struct device *dev,
+				      enum remappr_kbd_press_mode mode);
 
 /**
  * Read the scan timing in force (§20): the devicetree defaults until a

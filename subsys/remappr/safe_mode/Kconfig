@@ -7,6 +7,7 @@ config REMAPPR_SAFE_MODE_SVC
 	select REMAPPR_SAFE_MODE
 	select REMAPPR_SAFE_BLOB
 	select REMAPPR_BOOT_SEQUENCE
+	select CRC
 	help
 	  Device-side glue for safe mode: a retained-RAM backend for the boot-attempt
 	  counter (survives warm/watchdog reset, clears on a true power cycle), the

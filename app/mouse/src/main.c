@@ -28,6 +28,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
 #include <string.h>
 
+#include <remappr/watchdog.h>
 #include <remappr/action.h>
 #include <remappr/battery_svc.h>
 #include <remappr/hid_mouse.h>
@@ -342,7 +343,11 @@ struct mouse_evt {
 	uint8_t  sync;
 };
 
-K_MSGQ_DEFINE(mouse_msgq, sizeof(struct mouse_evt), 16, 4);
+K_MSGQ_DEFINE(mouse_msgq, sizeof(struct mouse_evt), CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH, 4);
+
+/* Events the full queue dropped. The sensor can report 2 events/ms, so one log
+ * per drop would flood the log during a short stall; log at 1, 2, 4, 8, ... */
+static atomic_t mouse_drops;
 
 static void input_cb(struct input_event *evt, void *user_data)
 {
@@ -368,7 +373,11 @@ static void input_cb(struct input_event *evt, void *user_data)
 		wait = K_MSEC(CONFIG_REMAPPR_MOUSE_RELEASE_WAIT_MS);
 	}
 	if (k_msgq_put(&mouse_msgq, &me, wait) != 0) {
-		LOG_WRN("Input queue full, dropping event");
+		const atomic_val_t n = atomic_inc(&mouse_drops) + 1;
+
+		if ((n & (n - 1)) == 0) {
+			LOG_WRN("Input queue full: %ld event(s) dropped so far", (long)n);
+		}
 	}
 }
 
@@ -479,7 +488,10 @@ int main(void)
 	remappr_mouse_reset(&acc);
 	remappr_mouse_xform_reset(&xform);
 
+	const int wdt = remappr_watchdog_add("mouse loop");
+
 	while (true) {
+		remappr_watchdog_feed(wdt);
 		wait_event(loop_wait());
 		if (held_back) {
 			flush();

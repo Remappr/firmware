@@ -100,7 +100,7 @@ ZTEST(action, test_keyboard_reserved_usage_is_invalid)
 ZTEST(action, test_keyboard_out_of_range_usage_is_invalid)
 {
 	struct remappr_output_descriptor out;
-	struct remappr_action a = remappr_action_keyboard(0x78, 0); /* > MAX (non-mod) */
+	struct remappr_action a = remappr_action_keyboard(0xA8, 0); /* > MAX (non-mod) */
 
 	zassert_equal(remappr_action_resolve(KBD, &a, true, &out),
 		      REMAPPR_ACTION_INVALID);

@@ -131,8 +131,12 @@ static void pace_sensor(void)
 static int apply_rate(void *user, uint16_t applied_hz)
 {
 	ARG_UNUSED(user);
+	const uint16_t was = rate_hz;
+
 	rate_hz = effective(applied_hz);
-	rate_store();
+	if (rate_hz != was) {
+		rate_store(); /* only a change reaches flash */
+	}
 	pace_sensor();
 	return 0;
 }

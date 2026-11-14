@@ -39,6 +39,18 @@ config REMAPPR_USBD_PID
 	  0x0002 dongle, 0x0003 mouse, 0x0004 joystick. Replace with a project allocation before any public
 	  release.
 
+config REMAPPR_USBD_WAKEUP_WAIT_MS
+	int "Wait for the host to resume after a remote wakeup (ms)"
+	default 200
+	range 20 5000
+	help
+	  While the host is asleep with remote wakeup armed, a key press asks it
+	  to wake (USB remote wakeup) and the keystroke waits for USB instead of
+	  going out the dongle or BLE. If the bus has not resumed this long after
+	  the request (a cable pulled on a controller that cannot sense VBUS
+	  looks like a suspend), USB counts as gone and input falls through to
+	  the next link.
+
 config REMAPPR_USBD_MAX_POWER
 	int "USB configuration bMaxPower (2 mA units)"
 	range 0 250

@@ -408,14 +408,39 @@ static void engine_peripheral_action(void *user, enum remappr_peripheral_kind ki
 		(unsigned int)kind, (unsigned int)code);
 }
 
-/* REMAPPR_BH_CONSUMER: forward the Consumer-page usage (0 on release) to the USB
- * consumer-control interface. Returns -ENODEV on a board with no such interface,
- * where the media key is simply a no-op. */
+/* REMAPPR_BH_CONSUMER: the Consumer-page usage (0 on release) goes out the one
+ * active host link, as the personality adapter routes it. Calling the USB
+ * interface directly meant a media key never reached the dongle or BLE, never
+ * left a follower, and could fire on a host the node is not typing to. */
 static void engine_consumer_action(void *user, uint16_t usage)
 {
 	ARG_UNUSED(user);
-	(void)remappr_hid_consumer(usage);
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	if (!remappr_node_bus_is_main()) {
+		kb_node_bus_forward_consumer(usage); /* follower: no local host */
+		return;
+	}
+#endif
+	remappr_host_link_consumer(usage);
 }
+
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+/* REMAPPR_BH_MOUSE: a mouse button / move / scroll bound to a key, applied as
+ * the personality adapter applies REMAPPR_ACT_POINTER. Without this sink the
+ * engine dropped every mouse-key behavior. */
+static void engine_mouse_action(void *user, enum remappr_mouse_op op, uint8_t code,
+				bool pressed)
+{
+	ARG_UNUSED(user);
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	if (!remappr_node_bus_is_main()) {
+		kb_node_bus_forward_pointer((uint8_t)op, code, pressed);
+		return;
+	}
+#endif
+	kb_pointer_action((uint8_t)op, code, pressed, 0U);
+}
+#endif
 
 void engine_register_sinks(void)
 {
@@ -424,6 +449,9 @@ void engine_register_sinks(void)
 	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
 	remappr_engine_set_peripheral_cb(&engine, engine_peripheral_action, NULL);
 	remappr_engine_set_consumer_cb(&engine, engine_consumer_action, NULL);
+#if defined(CONFIG_REMAPPR_HID_MOUSE)
+	remappr_engine_set_mouse_cb(&engine, engine_mouse_action, NULL);
+#endif
 #if defined(CONFIG_REMAPPR_BLE)
 	remappr_engine_set_output_cb(&engine, engine_output_action, NULL);
 #endif
@@ -486,25 +514,62 @@ void kb_register_sysctrl_sink(void)
  * this node's own last report so a remote-only change can re-drive the active
  * link. The recursive mutex serializes engine_report (engine thread) against
  * kb_coordinator_apply_remote (node_bus RX thread). */
-static struct remappr_kbd_state kb_remote_state;
+/* Each follower's forwarded keys, kept apart and OR-merged into the report: with
+ * one shared state, two followers holding the same usage lost it when either
+ * released. A source past the table shares the last slot (the old behavior). */
+#define KB_REMOTE_SOURCES 8U
+
+static struct {
+	uint8_t src;  /* short-ID; meaningful while used */
+	bool used;
+	struct remappr_kbd_state st;
+} kb_remote[KB_REMOTE_SOURCES];
 static struct remappr_kbd_state kb_local_state;
 K_MUTEX_DEFINE(kb_report_lock);
 
 static void kb_sinks_remote_merge(struct remappr_kbd_state *dst)
 {
-	dst->modifiers |= kb_remote_state.modifiers;
-	for (size_t i = 0; i < sizeof(dst->bitmap); i++) {
-		dst->bitmap[i] |= kb_remote_state.bitmap[i];
+	for (size_t s = 0; s < KB_REMOTE_SOURCES; s++) {
+		if (!kb_remote[s].used) {
+			continue;
+		}
+		dst->modifiers |= kb_remote[s].st.modifiers;
+		for (size_t i = 0; i < sizeof(dst->bitmap); i++) {
+			dst->bitmap[i] |= kb_remote[s].st.bitmap[i];
+		}
 	}
 }
 
-void kb_coordinator_apply_remote(uint8_t usage, bool pressed)
+static struct remappr_kbd_state *kb_remote_slot(uint8_t src)
+{
+	size_t free_slot = KB_REMOTE_SOURCES;
+
+	for (size_t s = 0; s < KB_REMOTE_SOURCES; s++) {
+		if (kb_remote[s].used && kb_remote[s].src == src) {
+			return &kb_remote[s].st;
+		}
+		if (!kb_remote[s].used && free_slot == KB_REMOTE_SOURCES) {
+			free_slot = s;
+		}
+	}
+	if (free_slot == KB_REMOTE_SOURCES) {
+		free_slot = KB_REMOTE_SOURCES - 1U; /* full: share the last slot */
+	}
+	kb_remote[free_slot].used = true;
+	kb_remote[free_slot].src = src;
+	return &kb_remote[free_slot].st;
+}
+
+void kb_coordinator_apply_remote(uint8_t src, uint8_t usage, bool pressed)
 {
 	k_mutex_lock(&kb_report_lock, K_FOREVER);
+
+	struct remappr_kbd_state *st = kb_remote_slot(src);
+
 	/* A forwarded 0xE0..0xE7 usage is a modifier — fold it into the modifier
 	 * byte; every other usage is an ordinary key. */
-	if (!remappr_kbd_set_modifier_key(&kb_remote_state, usage, pressed)) {
-		remappr_kbd_set_key(&kb_remote_state, usage, pressed);
+	if (!remappr_kbd_set_modifier_key(st, usage, pressed)) {
+		remappr_kbd_set_key(st, usage, pressed);
 	}
 	engine_report(NULL, &kb_local_state);
 	k_mutex_unlock(&kb_report_lock);
@@ -532,7 +597,7 @@ void kb_coordinator_apply_remote_sysctrl(uint16_t usage)
 void kb_coordinator_reset_remote(void)
 {
 	k_mutex_lock(&kb_report_lock, K_FOREVER);
-	kb_remote_state = (struct remappr_kbd_state){0};
+	memset(kb_remote, 0, sizeof(kb_remote));
 	k_mutex_unlock(&kb_report_lock);
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS */

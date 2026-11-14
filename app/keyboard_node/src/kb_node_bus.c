@@ -304,7 +304,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 			break;
 		}
 #endif
-		kb_coordinator_apply_remote((uint8_t)ev->input_id, ev->pressed);
+		kb_coordinator_apply_remote(ev->src, (uint8_t)ev->input_id, ev->pressed);
 		LOG_DBG("remote HID usage 0x%02x %s (node %u)",
 			(uint8_t)ev->input_id, ev->pressed ? "down" : "up",
 			ev->src);

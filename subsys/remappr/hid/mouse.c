@@ -82,7 +82,7 @@ bool remappr_hid_mouse_ready(void)
 	 * sensing — must read not-ready, exactly as the keyboard interface does;
 	 * else the pointer node's thread would hang on its next report and the
 	 * host-link arbiter would never fall through to the dongle / BLE. */
-	return atomic_get(&iface_ready) != 0 && !remappr_usbd_suspended();
+	return atomic_get(&iface_ready) != 0 && remappr_usbd_reachable();
 }
 
 int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
@@ -91,6 +91,10 @@ int remappr_hid_mouse_submit(const struct remappr_radio_mouse *m)
 		return -EINVAL;
 	}
 	if (!remappr_hid_mouse_ready()) {
+		return -EAGAIN;
+	}
+	if (remappr_usbd_suspended()) {
+		(void)remappr_usbd_wakeup(); /* a click wakes a sleeping host */
 		return -EAGAIN;
 	}
 
