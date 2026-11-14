@@ -49,15 +49,54 @@ void dongle_channels_load(void)
 	(void)settings_load_subtree_direct(CHMAP_SUBTREE, chmap_load_cb, NULL);
 }
 
-static void save(void)
+/* The roll-out runs inside the beacon window, so it must not write flash
+ * there: an NVS write (or the page erase its GC may need) stalls the CPU
+ * while the dongle is timing beacons for every node. The window only encodes
+ * the map; a work item on the system workqueue stores the newest one once
+ * the map has stopped changing for CONFIG_REMAPPR_DONGLE_CHMAP_SAVE_DELAY_MS
+ * (one write per roll-out instead of one per slot). */
+static struct k_spinlock pend_lock;
+static uint8_t pend_blob[REMAPPR_HUB_CHANMAP_BLOB_MAX];
+static int pend_len;
+
+static void save_work_fn(struct k_work *work)
 {
+	ARG_UNUSED(work);
 	uint8_t blob[REMAPPR_HUB_CHANMAP_BLOB_MAX];
-	int n = remappr_hub_chanmap_save(&hub, blob, sizeof(blob));
-	int err = (n < 0) ? n : settings_save_one(CHMAP_KEY, blob, (size_t)n);
+	k_spinlock_key_t key = k_spin_lock(&pend_lock);
+	int n = pend_len;
+
+	memcpy(blob, pend_blob, sizeof(blob));
+	k_spin_unlock(&pend_lock, key);
+	if (n <= 0) {
+		return;
+	}
+
+	int err = settings_save_one(CHMAP_KEY, blob, (size_t)n);
 
 	if (err) {
 		LOG_WRN("Hop map store failed (%d)", err);
 	}
+}
+
+static K_WORK_DELAYABLE_DEFINE(save_work, save_work_fn);
+
+static void save(void)
+{
+	uint8_t blob[REMAPPR_HUB_CHANMAP_BLOB_MAX];
+	int n = remappr_hub_chanmap_save(&hub, blob, sizeof(blob));
+
+	if (n < 0) {
+		LOG_WRN("Hop map encode failed (%d)", n);
+		return;
+	}
+
+	k_spinlock_key_t key = k_spin_lock(&pend_lock);
+
+	memcpy(pend_blob, blob, (size_t)n);
+	pend_len = n;
+	k_spin_unlock(&pend_lock, key);
+	(void)k_work_reschedule(&save_work, K_MSEC(CONFIG_REMAPPR_DONGLE_CHMAP_SAVE_DELAY_MS));
 }
 
 void dongle_channels_tick(uint32_t period_num)
