@@ -24,6 +24,7 @@
 #include <zephyr/sys/atomic.h>
 
 #include <dt-bindings/remappr/sensor.h>
+#include <remappr/app_loop.h>
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h>
 #endif
@@ -117,6 +118,7 @@ static void slider_input(struct input_event *evt, void *user)
 	}
 	atomic_set(&slider_pos[i], evt->value);
 	atomic_set_bit(&slider_pending, i);
+	remappr_app_loop_wake(); /* remappr_slider_poll() runs on the run loop */
 }
 
 #define SLIDER_CB(n) INPUT_CALLBACK_DEFINE(DEVICE_DT_INST_GET(n), slider_input, (void *)(n));

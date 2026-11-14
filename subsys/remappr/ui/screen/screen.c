@@ -6,9 +6,11 @@
  * page must name a DISPLAY part, its widgets inside the panel) and copied
  * here. Each display shows its default page; a display no page names shows
  * the fallback drawer's content. A redraw runs on the system work queue when
- * something changed, and every CONFIG_REMAPPR_SCREEN_TICK_MS while a shown
- * page has a value on it; the display part writes the panel only when the
- * frame differs.
+ * something changed (each value source calls remappr_screen_changed()), and
+ * every CONFIG_REMAPPR_SCREEN_TICK_MS only while a shown page has something
+ * that changes with no notice: a clock, or a host value that expires. From
+ * SLEEP on there is no periodic redraw; it starts again on waking. The display
+ * part writes the panel only when the frame differs.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -19,6 +21,7 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/printk.h>
 #include <zephyr/sys/util.h>
 
@@ -26,6 +29,9 @@
 #include <remappr/display_part.h>
 #include <remappr/screen.h>
 #include <remappr/screen_svc.h>
+#if defined(CONFIG_REMAPPR_POWER)
+#include <remappr/power_svc.h>
+#endif
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB)
 #include <remappr/config_blob.h>
 #include <remappr/config_consumer.h>
@@ -51,6 +57,11 @@ static K_MUTEX_DEFINE(cfg_lock);
 static struct k_work_delayable redraw_work;
 static void (*fallback)(uint8_t d, struct remappr_canvas *cv);
 static bool inited;
+/* The device is at SLEEP or deeper: no periodic redraw. */
+static atomic_t asleep;
+/* Uptime of the next periodic redraw (redraw work only), kept on a fixed beat
+ * so a seconds clock does not drift and skip a second. */
+static int64_t tick_at_ms;
 
 /* ---- values ---------------------------------------------------------------- */
 
@@ -209,11 +220,25 @@ static void draw_widget(struct remappr_canvas *cv, const struct remappr_screen_w
 	}
 }
 
-/* Does a widget show something that changes on its own? */
+/* The host key widget @p w shows, or 0. */
+static uint8_t host_key(const struct remappr_screen_widget *w)
+{
+	if (w->kind == REMAPPR_SCREEN_CLOCK) {
+		return REMAPPR_SCREEN_SRC_HOST_TIME - REMAPPR_SCREEN_SRC_HOST;
+	}
+	if ((w->kind == REMAPPR_SCREEN_VALUE || w->kind == REMAPPR_SCREEN_BAR) &&
+	    w->source > REMAPPR_SCREEN_SRC_HOST) {
+		return (uint8_t)(w->source - REMAPPR_SCREEN_SRC_HOST);
+	}
+	return 0U;
+}
+
+/* Does a widget show something that changes with no notice? A clock ticks on
+ * and a host value expires when the host stops pushing it; every other value's
+ * source calls remappr_screen_changed() itself. */
 static bool live(const struct remappr_screen_widget *w)
 {
-	return w->kind == REMAPPR_SCREEN_VALUE || w->kind == REMAPPR_SCREEN_BAR ||
-	       w->kind == REMAPPR_SCREEN_CLOCK;
+	return host_key(w) != 0U;
 }
 
 /* ---- render ------------------------------------------------------------------ */
@@ -248,6 +273,22 @@ static bool render(uint8_t d)
 	return is_live;
 }
 
+/* The next periodic redraw, one period after the last beat. A redraw for a
+ * change in between keeps the beat; one after a pause (asleep, no live page)
+ * starts a new beat from now. */
+static void schedule_tick(void)
+{
+	const int64_t now = k_uptime_get();
+
+	if (tick_at_ms <= now) {
+		tick_at_ms += CONFIG_REMAPPR_SCREEN_TICK_MS;
+	}
+	if (tick_at_ms <= now) {
+		tick_at_ms = now + CONFIG_REMAPPR_SCREEN_TICK_MS;
+	}
+	(void)k_work_reschedule(&redraw_work, K_MSEC(tick_at_ms - now));
+}
+
 static void redraw_handler(struct k_work *work)
 {
 	bool any_live = false;
@@ -258,8 +299,8 @@ static void redraw_handler(struct k_work *work)
 		any_live = render(d) || any_live;
 	}
 	k_mutex_unlock(&cfg_lock);
-	if (any_live) {
-		(void)k_work_reschedule(&redraw_work, K_MSEC(CONFIG_REMAPPR_SCREEN_TICK_MS));
+	if (any_live && !atomic_get(&asleep)) {
+		schedule_tick();
 	}
 }
 
@@ -276,18 +317,21 @@ void remappr_screen_set_fallback(void (*draw)(uint8_t d, struct remappr_canvas *
 	remappr_screen_changed();
 }
 
-/* The host key widget @p w shows, or 0. */
-static uint8_t host_key(const struct remappr_screen_widget *w)
+#if defined(CONFIG_REMAPPR_POWER)
+/* Asleep the panel is dark or dimmed and nobody reads a clock: stop the
+ * periodic redraw (a notified change still draws). Waking draws at once and
+ * starts it again. */
+static void screen_power_changed(enum remappr_power_level level)
 {
-	if (w->kind == REMAPPR_SCREEN_CLOCK) {
-		return REMAPPR_SCREEN_SRC_HOST_TIME - REMAPPR_SCREEN_SRC_HOST;
+	const atomic_val_t deep = (level >= REMAPPR_POWER_SLEEP) ? 1 : 0;
+
+	if (atomic_set(&asleep, deep) != deep && deep == 0) {
+		remappr_screen_changed();
 	}
-	if ((w->kind == REMAPPR_SCREEN_VALUE || w->kind == REMAPPR_SCREEN_BAR) &&
-	    w->source > REMAPPR_SCREEN_SRC_HOST) {
-		return (uint8_t)(w->source - REMAPPR_SCREEN_SRC_HOST);
-	}
-	return 0U;
 }
+
+REMAPPR_POWER_LISTENER_DEFINE(screen_power, screen_power_changed);
+#endif
 
 int remappr_screen_host_keys(uint8_t *out, uint8_t cap)
 {

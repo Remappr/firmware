@@ -148,3 +148,29 @@ config REMAPPR_HID_GAMEPAD
 	  board's remappr,input-layout form is INPUT_FORM_FLIGHTSTICK. Requires
 	  a zephyr,hid-device node labelled hid_gamepad (in-report-size 17) and
 	  a usb-device controller (zephyr_udc0), so enable it per board.
+
+config REMAPPR_HID_REPORT_QUEUE_DEPTH
+	int "Mouse and gamepad: reports that may wait for the host"
+	default 4
+	range 1 16
+	depends on REMAPPR_HID_MOUSE || REMAPPR_HID_GAMEPAD
+	help
+	  The mouse and gamepad submits never block. One report is in flight
+	  until the host reads it and up to this many wait behind it, sent in
+	  order as each one is read. Mouse motion that waits adds up into the
+	  newest waiting report, and a gamepad report hands it its newer axes,
+	  so only a button change takes a slot of its own. With every slot
+	  taken the submit returns -EAGAIN.
+
+config REMAPPR_HID_REPORT_STALL_MS
+	int "Mouse and gamepad: host stall timeout (ms)"
+	default 20
+	range 1 1000
+	depends on REMAPPR_HID_MOUSE || REMAPPR_HID_GAMEPAD
+	help
+	  A mouse or gamepad report the host has left unread this long means
+	  it stopped polling the interface (a passive port, a host gone
+	  without a suspend): further submits return -EAGAIN instead of
+	  queueing, so the host-link arbiter can fall through to another
+	  transport. The keyboard's REMAPPR_HID_SUBMIT_TIMEOUT_MS, for these
+	  two interfaces.

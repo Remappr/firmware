@@ -6,7 +6,9 @@
  * pure lib computes from its function, its timing and the facts the image last
  * reported. The facts are atomics, so any thread may report them; GPIO writes
  * happen only on the work queue (thread context, so an LED on an I2C/SPI
- * expander works too).
+ * expander works too). The tick runs only while an LED blinks or flashes; when
+ * every level holds (solid, dark) it stops, and reporting a fact starts it
+ * again.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -61,29 +63,48 @@ static atomic_t fact_battery_low;
 /* LEDs held dark (remappr_status_led_hold_dark), bit i = leds[i]. */
 static atomic_t hold_dark;
 
+/* Set once an LED is ready: before that there is nothing to wake. */
+static atomic_t started;
+
 static void status_led_tick(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(status_led_work, status_led_tick);
 
+/* A fact changed: tick now if the tick is parked. k_work_schedule, so a tick
+ * already due is not moved and a burst of activity costs one tick, not one per
+ * report. */
+static void status_led_wake(void)
+{
+	if (atomic_get(&started) != 0) {
+		(void)k_work_schedule(&status_led_work, K_NO_WAIT);
+	}
+}
+
 void remappr_status_led_link(bool up)
 {
-	atomic_set(&fact_link_up, up ? 1 : 0);
+	if (atomic_set(&fact_link_up, up ? 1 : 0) != (up ? 1 : 0)) {
+		status_led_wake();
+	}
 }
 
 void remappr_status_led_pairing(bool open)
 {
-	atomic_set(&fact_pairing_open, open ? 1 : 0);
+	if (atomic_set(&fact_pairing_open, open ? 1 : 0) != (open ? 1 : 0)) {
+		status_led_wake();
+	}
 }
 
 void remappr_status_led_bonded(void)
 {
 	atomic_set(&fact_bonded_at_ms, (atomic_val_t)k_uptime_get_32());
 	atomic_set(&fact_bonded_seen, 1);
+	status_led_wake();
 }
 
 void remappr_status_led_activity(void)
 {
 	atomic_set(&fact_activity_at_ms, (atomic_val_t)k_uptime_get_32());
 	atomic_set(&fact_activity_seen, 1);
+	status_led_wake();
 }
 
 void remappr_status_led_battery(bool low, uint32_t ms)
@@ -92,6 +113,7 @@ void remappr_status_led_battery(bool low, uint32_t ms)
 	atomic_set(&fact_battery_ms, (atomic_val_t)ms);
 	atomic_set(&fact_battery_at_ms, (atomic_val_t)k_uptime_get_32());
 	atomic_set(&fact_battery_shown, 1);
+	status_led_wake();
 }
 
 uint8_t remappr_status_led_count(void)
@@ -104,6 +126,38 @@ void remappr_status_led_hold_dark(uint32_t mask)
 	if ((uint32_t)atomic_set(&hold_dark, (atomic_val_t)mask) != mask) {
 		(void)k_work_reschedule(&status_led_work, K_NO_WAIT);
 	}
+}
+
+/* Drive @p led to @p lit if it is not there yet. @return false when the write
+ * failed (the next tick tries again). */
+static bool status_led_write(struct status_led *led, bool lit)
+{
+	if (lit == led->lit) {
+		return true;
+	}
+	if (gpio_pin_set_dt(&led->gpio, lit ? 1 : 0) != 0) {
+		return false;
+	}
+	led->lit = lit;
+	return true;
+}
+
+/* Set @p led to its level now. @return true while it needs the next tick: its
+ * level can still change with time, or the write failed. */
+static bool status_led_show(struct status_led *led, bool dark,
+			    const struct remappr_status_led_facts *facts, uint32_t now_ms)
+{
+	if (!led->ready) {
+		return false;
+	}
+	if (dark) {
+		return !status_led_write(led, false);
+	}
+
+	const bool lit = remappr_status_led_level(led->fn, &led->timing, facts, now_ms);
+
+	return !status_led_write(led, lit) ||
+	       remappr_status_led_animating(led->fn, &led->timing, facts, now_ms);
 }
 
 static void status_led_tick(struct k_work *work)
@@ -122,23 +176,15 @@ static void status_led_tick(struct k_work *work)
 	};
 	const uint32_t held = (uint32_t)atomic_get(&hold_dark);
 	uint32_t now_ms = k_uptime_get_32();
-	bool any_free = false;
+	bool animating = false;
 
 	for (size_t i = 0; i < ARRAY_SIZE(leds); i++) {
-		struct status_led *led = &leds[i];
-		const bool dark = (held & BIT(i)) != 0U;
-		bool lit = !dark && remappr_status_led_level(led->fn, &led->timing, &facts, now_ms);
-
-		any_free = any_free || (led->ready && !dark);
-		if (!led->ready || lit == led->lit) {
-			continue;
-		}
-		if (gpio_pin_set_dt(&led->gpio, lit ? 1 : 0) == 0) {
-			led->lit = lit;
-		}
+		animating = status_led_show(&leds[i], (held & BIT(i)) != 0U, &facts, now_ms) ||
+			    animating;
 	}
-	/* Every LED held dark: nothing to animate, stop until one is released. */
-	if (!any_free) {
+	/* Every level holds (solid, dark, held dark): stop until a fact changes
+	 * or an LED is released. */
+	if (!animating) {
 		return;
 	}
 	(void)k_work_schedule(k_work_delayable_from_work(work),
@@ -161,6 +207,7 @@ static int status_led_init(void)
 		ready++;
 	}
 	if (ready > 0) {
+		atomic_set(&started, 1);
 		(void)k_work_schedule(&status_led_work, K_NO_WAIT);
 	}
 	return 0;

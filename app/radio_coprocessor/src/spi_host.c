@@ -438,6 +438,9 @@ static void status_thread_fn(void *a, void *b, void *c)
 			enqueue(ready ? REMAPPR_SPI_LINK_LINK_CONNECTED
 				      : REMAPPR_SPI_LINK_LINK_LOST,
 				0, NULL, 0);
+			/* The LINK status LED follows the same edge, so nothing
+			 * else has to poll the radio for it. */
+			remappr_status_led_link(ready);
 			last_ready = ready;
 		}
 
