@@ -41,7 +41,7 @@
 #include <remappr/device_config.h> /* the dongle's own config store (TBL_DONGLE) */
 #endif
 
-LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
+LOG_MODULE_DECLARE(remappr_dongle_hub, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 
 /* DONGLE-namespace verbs served locally (RUCP §5.9, target_node == 0). */
 #define DONGLE_VERB_LIST_NODES       0x01

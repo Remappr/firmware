@@ -103,4 +103,8 @@ config REMAPPR_PART_SETTLE_TRIES_MAX
 	  costs no wakeups. A new config, or a control verb that needs the part,
 	  tries it again. With the defaults that is about 25 minutes.
 
+module = REMAPPR_PART
+module-str = Remappr parts
+source "subsys/logging/Kconfig.template.log_config"
+
 endif # REMAPPR_PART
