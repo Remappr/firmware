@@ -67,10 +67,26 @@ below leans on it):
 
 These hold across every phase. A design choice that breaks one is wrong.
 
-1. **One app, generality gated by Kconfig.** `app/remappr` builds every image.
-   Every general mechanism (cluster link transports, function sinks, cluster
-   control) is behind a Kconfig symbol; an image that does not use it pays zero
-   flash and RAM for it. Presets pick the symbols.
+1. **One app; an image carries only what its configuration uses.**
+   `app/remappr` builds every image, and generality costs nothing on an image
+   that does not use it, in flash, RAM or storage:
+   - **Code and includes.** Every feature, part, function, transport, table
+     handler and control namespace is behind a Kconfig symbol or a devicetree
+     node. Its sources build only when enabled (`zephyr_library_sources_ifdef`,
+     `add_subdirectory_ifdef`), and its headers are pulled in only under the same
+     guard (`IS_ENABLED()`, `DT_HAS_COMPAT_STATUS_OKAY()`), so a disabled feature
+     adds no code, no rodata and no include.
+   - **RAM.** Buffers, queues, pools and tables are sized from the build's
+     configuration (devicetree counts, Kconfig maxima such as the roster cap,
+     layer count, key count), never from one worst case shared by every device.
+   - **Storage.** A settings subtree, config slot or flash partition exists only
+     when its feature is on, and partition sizes are set per preset and board.
+   - **Enforced in CI:** a per-preset size report with a budget
+     (`tools/ci/size_report.py`) fails a PR that grows an image, and a
+     symbol-absence check fails one whose disabled features still leave symbols
+     in the ELF.
+
+   Presets pick the symbols.
 2. **Hardware is build-time; the blob is behavior.** Ruling D15
    (`docs/firmware-update-plan.md`, "Hardware stays in the build"): pins, matrix,
    buses, driver chips, LED and key counts and layout come from the product JSON
@@ -917,7 +933,8 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   every `<app>_` user in §3.5 (board-gen's `-D<app>_SHIELD` in the client,
   `app/*/sample.yaml`, CLion presets, `bench-tools/`, the update tooling).
 - **Wire:** GET_PERSONALITY_MAP `function_bits` tail.
-- **Tests:** CI builds every preset × board; size gate per preset (§11).
+- **Tests:** CI builds every preset × board; size gate per preset (§11); the
+  symbol-absence check (invariant 1) for every feature a preset turns off.
 - **HIL:** each preset on its bench board before its old dir is deleted.
 
 ### D3 — Cluster identity, side, uplink, alone, NS_CLUSTER, relay
@@ -975,8 +992,10 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 
 ## 11. Risks
 
-- **Per-image flash and RAM.** The single app must not grow any image. A size
-  gate per preset in CI fails a PR that grows an image beyond its budget.
+- **Per-image flash, RAM and storage.** The single app must not grow any image.
+  A size gate per preset in CI fails a PR that grows an image beyond its budget,
+  and every buffer and partition is sized from that image's configuration
+  (invariant 1).
 - **ESB and BLE are exclusive on the coprocessor tier.** An STM32 + coprocessor
   half cannot run an ESB peer link and BLE at once (§8.3).
 - **Shared TDMA keyboard ticks.** Two keyboard halves on one dongle share the
