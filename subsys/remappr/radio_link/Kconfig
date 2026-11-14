@@ -63,6 +63,16 @@ config REMAPPR_RADIO_AUTOPAIR
 	  action — the dongle's pairing button still gates the exchange
 	  (§17). Disable to require an explicit remappr_radio_pair() call.
 
+config REMAPPR_RADIO_CHMEM_SAVE_DELAY_MS
+	int "Delay before saving the remembered channels (ms)"
+	default 2000
+	range 0 60000
+	help
+	  A node remembers the dongle's hop map so a reboot links fast. The map
+	  comes from (unauthenticated) beacons, so it is saved only after it has
+	  stayed the same for this long, and only when it differs from what flash
+	  holds. The save runs on the system workqueue, never the link thread.
+
 config REMAPPR_RADIO_SPI_NOP_RETRIES
 	int "SPI tier: re-reads when DATA_READY is up but a NOP was clocked"
 	depends on REMAPPR_RADIO_SPI
@@ -98,6 +108,30 @@ config REMAPPR_RADIO_SPI_INPUT_QUEUE
 	  (a tap, a macro) all reach it. A full queue drops its oldest report
 	  that a newer one of the same type supersedes, so the latest state of
 	  every type always survives. About 20 bytes per entry.
+
+config REMAPPR_RADIO_LINK_SVC_STACK_SIZE
+	int "Single-chip radio link thread stack size (bytes)"
+	depends on REMAPPR_RADIO_LOCAL
+	default 4096
+	help
+	  Stack for the thread that runs the node's own radio: the link state
+	  machine, the session crypto and pairing. Compile-time only.
+
+config REMAPPR_RADIO_SPI_RX_STACK_SIZE
+	int "SPI tier: receive thread stack size (bytes)"
+	depends on REMAPPR_RADIO_SPI
+	default 2048
+	help
+	  Stack for the thread that reads the coprocessor's frames (control,
+	  link state, credits) and dispatches them. Compile-time only.
+
+config REMAPPR_RADIO_SPI_TX_STACK_SIZE
+	int "SPI tier: input send thread stack size (bytes)"
+	depends on REMAPPR_RADIO_SPI
+	default 1024
+	help
+	  Stack for the thread that drains the input queue onto the bus.
+	  Compile-time only.
 
 module = REMAPPR_RADIO_LINK_SVC
 module-str = Remappr radio link

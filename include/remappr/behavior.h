@@ -466,7 +466,11 @@ void remappr_engine_init(struct remappr_engine *e,
 			 remappr_report_cb cb, void *user);
 
 /**
- * Enqueue a raw key event. Normally does not process; but on overflow it applies
+ * Enqueue a raw key event. The queue is kept in capture order (ev->time_us,
+ * wrap-safe; equal times in arrival order), so one remappr_engine_pump() replays
+ * a late-arriving earlier edge (a mode-A follower's) before the later ones
+ * already queued. An edge that arrives after a later one was already pumped is
+ * processed late, as before. Normally does not process; but on overflow it applies
  * the never-drop-release queue policy (§24) — it first force-resolves any
  * pending decision (which runs the pipeline and may emit reports), then an
  * incoming press is dropped newest-first and an incoming release evicts the
@@ -487,6 +491,17 @@ void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us);
 
 /** Advance time and fire due tap-hold / debounce deadlines. */
 void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us);
+
+/**
+ * The earliest time the engine next needs a remappr_engine_pump(): its nearest
+ * armed deadline (combo, tap-hold, tap-dance, leader, macro wait, auto mouse
+ * layer, caps-word, sticky, deferred release), or @p now_us when events are
+ * still queued. False when nothing is armed: the engine has no work until the
+ * next event, so its thread may sleep. A deadline already passed is returned
+ * as is (it is due now).
+ */
+bool remappr_engine_next_deadline(const struct remappr_engine *e,
+				  uint32_t now_us, uint32_t *deadline_us);
 
 /**
  * Convenience for tests / simple callers: post one event and immediately pump
@@ -546,6 +561,16 @@ enum remappr_slider_result {
 enum remappr_slider_result remappr_engine_slider(struct remappr_engine *e,
 						 const struct remappr_slider_move *mv,
 						 struct remappr_slider_level *level);
+
+/**
+ * Resolve everything in flight (tap-holds, combos, macros, leaders, held
+ * outputs) against the CURRENT keymap and send an all-keys-up report, without
+ * swapping the keymap. Call it before decoding a new config into the pools the
+ * current keymap points into: the flush reads the old behaviors and macro
+ * steps, so it must run while they are still intact. remappr_engine_set_keymap()
+ * runs it too; after a quiesce that second run finds nothing in flight.
+ */
+void remappr_engine_quiesce(struct remappr_engine *e);
 
 /**
  * Atomically activate a new keymap (§19 config activation). Performs the

@@ -37,3 +37,16 @@ int remappr_haptic_decode(const uint8_t in[REMAPPR_HAPTIC_TRIGGER_LEN],
 	t->duration_ms = (uint16_t)((uint16_t)in[2] | ((uint16_t)in[3] << 8));
 	return 0;
 }
+
+int remappr_haptic_from_key(uint16_t code, struct remappr_haptic_trigger *t)
+{
+	if (t == NULL || code >= REMAPPR_HAPTIC_EFFECT_COUNT) {
+		return -EINVAL; /* unknown effect — no silent misbehavior (§36) */
+	}
+	*t = (struct remappr_haptic_trigger){
+		.effect = (uint8_t)code,
+		.intensity = UINT8_MAX,
+		.duration_ms = 0U, /* the effect's own length */
+	};
+	return 0;
+}

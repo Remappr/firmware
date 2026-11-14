@@ -115,6 +115,14 @@ int remappr_radio_submit(void);
  */
 int remappr_radio_submit_nkro(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD]);
 
+/**
+ * Queue the keyboard usages 0x78..0xA7 (NKRO bitmap bytes 15..20) as the
+ * KBD_EXT report. remappr_radio_submit() does this itself; the split-tier
+ * coprocessor calls it with what the main MCU sent over SPI. Only a change is
+ * queued. @return 0, or a negative errno if the event queue is full.
+ */
+int remappr_radio_submit_kbd_ext(const uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD]);
+
 /** Queue a mouse delta frame (mouse personalities). */
 int remappr_radio_input_mouse(const struct remappr_radio_mouse *m);
 

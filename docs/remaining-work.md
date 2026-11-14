@@ -5,8 +5,8 @@
 >
 > - The app-side `remappr` JSON→RMBC compiler (item 1 below) exists and emits
 >   every table the firmware decodes. It lives in `remapprClientFirmware`
->   (`src/config/compilers/remappr/`); `tools/config_compiler` here is the old
->   prototype.
+>   (`src/config/compilers/remappr/`). The old `tools/config_compiler`
+>   prototype was removed in November 2026.
 > - Phase D role/personality (`1033537` and follow-ups).
 > - `TBL_MOUSE` (`a609b10`) and `TBL_ENCODER` (`5f49aa8`, `0f9734e`).
 > - Runtime matrix debounce and poll period from the blob (`e4bfb1b`,
@@ -40,7 +40,7 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 
 | Item | Plan § | Status | Effort | Blocking | Note / path |
 |---|---|---|---|---|---|
-| `remappr` TS compiler emits full behavior surface | §44.1, §21, §38 | partial (sibling repo absent; emits key/transparent/none/macros only) | large | **blocker** | `remapprClientFirmware` not checked out. Firmware decode side complete; this is the gate to user-visible delivery of all M13 behaviors. `tools/config_compiler` here emits ~7 types only |
+| `remappr` TS compiler emits full behavior surface | §44.1, §21, §38 | partial (sibling repo absent; emits key/transparent/none/macros only) | large | **blocker** | `remapprClientFirmware` not checked out. Firmware decode side complete; this is the gate to user-visible delivery of all M13 behaviors. (The old `tools/config_compiler` prototype emitted ~7 types; removed 2026-11.) |
 | Golden-lock breadth beyond the bare-keys fixture | §44.6, §35 | partial (only `golden_canonical.h` Tiny fixture locked) | medium | feature | Mechanism proven (`test_golden_canonical.c`); add fixtures per behavior so both sides freeze |
 | name→HID usage table (keycodes.ts) for full keyset | §44.4 | partial (basic letters/mods proven) | medium | feature | App-side, in absent repo |
 | Real-export invariants (bindings.length==keys.length, optional arrays absent) | §44.7 | partial (firmware enforces structure; TS encoder side pending) | small | feature | `keymap_decode.c:655` enforces frame size; encoder reject is app-side |
@@ -156,7 +156,7 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 | Item | Plan § | Status | Effort | Blocking | Note / path |
 |---|---|---|---|---|---|
 | ~~Top-level LICENSE file (+ NOTICE)~~ | §39 | **DONE 2026-06-24 (commit 5898eb5)** | small | feature | Root `LICENSE` (full Apache-2.0) + `NOTICE` (Zephyr / NCS-Nordic / STM32 HAL attributions + QMK/ZMK provenance) added |
-| CI auto-run on push/PR (currently workflow_dispatch only) | §37 | partial (manual only) | medium | feature | "CI green on every merge" guarantee not enforced |
+| CI auto-run on push/PR | §37 | partial: native_sim + sanitizers + cluster-sim + compiler on every PR (2026-11-13); hardware matrix manual | medium | feature | Hardware presets (`app/*/sample.yaml`) build only on `workflow_dispatch`; no nightly yet |
 | Nordic ESB/MPSL redistribution license audit | §39 | gap | small | optional | Relevant now radio binaries are built |
 | QMK clean-room paragraph in CONTRIBUTING.md | §39 | partial (Rule 23 present) | small | polish | Confirm exact wording |
 | Markdown/docs lint in CI | §37 | gap | small | polish | |

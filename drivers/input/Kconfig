@@ -14,6 +14,25 @@ config REMAPPR_KBD_MATRIX
 	  input-keymap, so the keymap is authored once regardless of scan direction.
 	  Auto-enabled when a node with compatible "remappr,kbd-matrix" is present.
 
+if REMAPPR_KBD_MATRIX
+
+config REMAPPR_KBD_MATRIX_WORKQ_STACK_SIZE
+	int "Matrix scan work queue stack size"
+	default 1280
+	help
+	  The scan runs on its own work queue. With synchronous input the
+	  application's input callbacks run on it too, so size it for them.
+
+config REMAPPR_KBD_MATRIX_WORKQ_PRIORITY
+	int "Matrix scan work queue thread priority"
+	default -1
+	help
+	  Cooperative, like the system workqueue the scan used to share, so the
+	  application threads never delay a scan; the radio and BLE stacks run
+	  above it.
+
+endif # REMAPPR_KBD_MATRIX
+
 config REMAPPR_KBD_MATRIX_ADAPTER
 	def_bool REMAPPR_KBD_MATRIX && REMAPPR_PART
 	help
@@ -45,6 +64,18 @@ config REMAPPR_ANALOG_AXIS_ADAPTER
 	  settings). Any personality reads the shaped values through
 	  <remappr/part_axes.h>.
 
+config REMAPPR_ANALOG_AXIS_ACTIVITY_PCT
+	int "Stick movement that counts as activity (% of an input's range)"
+	default 3
+	range 1 50
+	depends on REMAPPR_ANALOG_AXIS_ADAPTER && REMAPPR_POWER
+	help
+	  An untouched stick reports ADC noise, which must not keep a battery
+	  device awake: the power service ignores the axes' own events, and
+	  the adapter reports activity only when an input moves more than
+	  this share of its calibrated range (or its noise filter, if wider)
+	  from where it last did.
+
 config REMAPPR_SLIDER
 	bool "Remappr analog slider (ADC wiper) input driver"
 	default y
@@ -67,6 +98,16 @@ config REMAPPR_SLIDER_ADAPTER
 	  Every slider as a SLIDER part (drivers/input/remappr_slider_adapter.c):
 	  read period, invert and deadband as part settings, and its travel's
 	  ends as the calibration procedure's result, kept per unit.
+
+config REMAPPR_SLIDER_CAL_REST_MS
+	int "Slider calibration: how long the rest phase lasts (ms)"
+	default 1000
+	range 100 10000
+	depends on REMAPPR_SLIDER_ADAPTER
+	help
+	  The calibration's second phase: the slider is left still this long
+	  and its jitter becomes the noise floor. NEXT before it is up answers
+	  -EAGAIN. Longer catches slower drift.
 
 config REMAPPR_PAW3395_INPUT
 	bool "PixArt PAW3395 optical motion sensor"
@@ -93,6 +134,26 @@ config REMAPPR_PAW3395_INPUT_PERIOD_US
 	  Motion is read at most once per this period until the app sets its
 	  report period with remappr_paw3395_set_period_us(). 1000 us matches
 	  a 1 kHz report rate.
+
+config REMAPPR_PAW3395_WORKQ_STACK_SIZE
+	int "PAW3395 work queue stack size"
+	default 1536
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Motion reads (up to one a report period, 1 kHz by default), the
+	  power-up sequence and the periodic checks run on the driver's own
+	  work queue, so they never sit behind (or hold up) the system
+	  workqueue. With synchronous input the application's input callbacks
+	  run on it too, so size it for them.
+
+config REMAPPR_PAW3395_WORKQ_PRIORITY
+	int "PAW3395 work queue thread priority"
+	default -1
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Cooperative, like the system workqueue the reads used to share, so
+	  the application threads never delay a motion read; the radio and BLE
+	  stacks run above it.
 
 config REMAPPR_PAW3395_MOTION_REGISTERS
 	bool "PAW3395: read motion register by register"
@@ -137,7 +198,6 @@ config REMAPPR_PAW3395_ADAPTER
 
 config REMAPPR_PAW3395_SHELL
 	bool "PAW3395: bench shell commands"
-	default y
 	depends on REMAPPR_PAW3395_INPUT && SHELL
 	help
 	  "paw3395 ..." shell commands over every setting and procedure of
@@ -145,3 +205,7 @@ config REMAPPR_PAW3395_SHELL
 	  check, resolution, mode, lift, angle snap and tune, mounting, AWAKE,
 	  rest timings, shutdown and wake, a RawData frame, the lift cut-off
 	  calibration and raw register access.
+
+	  Off unless asked for (tests/hil/mouse/shell.conf turns it on): an
+	  image that has a shell for something else does not get raw register
+	  access to the sensor with it.

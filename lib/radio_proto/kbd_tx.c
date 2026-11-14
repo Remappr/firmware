@@ -8,6 +8,8 @@
 
 #include <remappr/radio_proto.h>
 
+#include <zephyr/sys/util.h> /* MIN */
+
 static const struct remappr_kbd_tx_config kbd_tx_default = {
 	.repeats = REMAPPR_RADIO_KBD_REPEATS_DEFAULT,
 	.keepalive_us = REMAPPR_RADIO_KEEPALIVE_US_DEFAULT,
@@ -20,6 +22,7 @@ void remappr_kbd_tx_init(struct remappr_kbd_tx *t,
 	t->pending = 0U;
 	t->last_tx_us = 0U;
 	t->ever_sent = false;
+	t->held = false;
 }
 
 void remappr_kbd_tx_change(struct remappr_kbd_tx *t)
@@ -36,7 +39,20 @@ bool remappr_kbd_tx_due(const struct remappr_kbd_tx *t, uint32_t now_us)
 		/* Nothing to keep alive before the first state frame. */
 		return false;
 	}
-	return (uint32_t)(now_us - t->last_tx_us) >= t->cfg->keepalive_us;
+	return (uint32_t)(now_us - t->last_tx_us) >= remappr_kbd_tx_keepalive_us(t);
+}
+
+void remappr_kbd_tx_set_held(struct remappr_kbd_tx *t, bool held)
+{
+	t->held = held;
+}
+
+uint32_t remappr_kbd_tx_keepalive_us(const struct remappr_kbd_tx *t)
+{
+	if (!t->held) {
+		return t->cfg->keepalive_us;
+	}
+	return MIN(t->cfg->keepalive_us, REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX);
 }
 
 void remappr_kbd_tx_sent(struct remappr_kbd_tx *t, uint32_t now_us)

@@ -71,7 +71,9 @@
 		HID_USAGE_MIN8(0x00), \
 		HID_USAGE_MAX8(REMAPPR_KBD_USAGE_MAX), \
 		HID_LOGICAL_MIN8(0), \
-		HID_LOGICAL_MAX8(REMAPPR_KBD_USAGE_MAX), \
+		/* 16-bit: a 1-byte Logical Maximum is signed, so 0xA7 would \
+		 * read as negative. */ \
+		HID_LOGICAL_MAX16(REMAPPR_KBD_USAGE_MAX, 0x00), \
 		HID_REPORT_SIZE(8), \
 		HID_REPORT_COUNT(REMAPPR_KBD_BOOT_SLOTS), \
 		HID_INPUT(0x00), /* Data,Array,Abs */ \

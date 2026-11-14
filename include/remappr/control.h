@@ -413,11 +413,29 @@ enum remappr_control_event_id {
 #define REMAPPR_FEAT_MACRO_DEFAULTS   (1U << 3) /* macro default wait/tap ms        */
 #define REMAPPR_FEAT_MATRIX_POLL      (1U << 4) /* runtime matrix poll period (§20) */
 #define REMAPPR_FEAT_LAYER_TAIL_V3    (1U << 5) /* LAYER dlen>=24 timing tail        */
+/* Tables and table versions added after the bits above (audit 2026-11 E #31): a
+ * host writes one only to a device that sets its bit, so older firmware never
+ * gets a table it would drop or refuse. Each bit is set only by an image that
+ * applies the table. */
+#define REMAPPR_FEAT_TBL_SLIDER       (1U << 6)  /* TBL_SLIDER (32) bindings          */
+#define REMAPPR_FEAT_TBL_DISPLAY      (1U << 7)  /* TBL_DISPLAY (31) screens          */
+#define REMAPPR_FEAT_TBL_POWER        (1U << 8)  /* TBL_POWER (30) timeouts           */
+#define REMAPPR_FEAT_TBL_SENSOR_V2    (1U << 9)  /* TBL_SENSOR v2 (per-channel)       */
+#define REMAPPR_FEAT_TBL_MOUSE_V3     (1U << 10) /* TBL_MOUSE v3 DPI stages           */
+#define REMAPPR_FEAT_UNPAIR_ACTION    (1U << 11) /* a key / button may bind unpair   */
+/* Keyboard usages 0x78..0xA7 (international, LANG, keyboard-page volume) reach
+ * the host: REMAPPR_KBD_USAGE_MAX is 0xA7. Without the bit a build stops at
+ * 0x77 and drops a key bound past it. No build carries usages 0xA8..0xDD, so a
+ * host warns about those either way. */
+#define REMAPPR_FEAT_KBD_EXT          (1U << 12)
 
+/* The behavior-engine features: a device with the KEYBOARD namespace (the
+ * engine) honors all of them; a mouse, joystick or dongle none. */
 #define REMAPPR_CONTROL_FEATURES                                              \
 	(REMAPPR_FEAT_HOLD_ON_RELEASE | REMAPPR_FEAT_CAPS_WORD_IDLE |         \
 	 REMAPPR_FEAT_STICKY_RELEASE | REMAPPR_FEAT_MACRO_DEFAULTS |          \
-	 REMAPPR_FEAT_MATRIX_POLL | REMAPPR_FEAT_LAYER_TAIL_V3)
+	 REMAPPR_FEAT_MATRIX_POLL | REMAPPR_FEAT_LAYER_TAIL_V3 |              \
+	 REMAPPR_FEAT_KBD_EXT)
 
 /* §5.1 namespace registry (wire-frozen once shipped). The 1-byte UCH namespace
  * gives each personality its own collision-free 0x00..0x7F opcode space, so the
@@ -506,6 +524,10 @@ typedef int (*remappr_control_activate_fn)(void *user, const uint8_t *blob,
  * be NULL — the command still updates manager state and replies OK.
  */
 typedef void (*remappr_control_profile_action_fn)(void *user, uint32_t action);
+
+/** Runs SELECT_PROFILE (@p select true) or CLEAR_PROFILE on slot @p idx in the
+ *  owner's context (its lock, its action path). 0 or a negative errno. */
+typedef int (*remappr_control_profile_cmd_fn)(bool select, uint8_t idx);
 
 /**
  * Called on a SET_RGB command with the decoded effect state (the firmware stamps
@@ -722,6 +744,16 @@ enum remappr_joystick_verb {
 
 /** The JOYSTICK namespace's manifest ns_version while provisional. */
 #define REMAPPR_JOYSTICK_NS_VERSION 0U
+
+/** Manifest ns_version of the namespaces that have not versioned their wire:
+ *  each starts at 1 and is bumped when its layouts change (JOYSTICK, PART and
+ *  HOST name theirs beside their verbs). */
+#define REMAPPR_COMMON_NS_VERSION   1U
+#define REMAPPR_KEYBOARD_NS_VERSION 1U
+#define REMAPPR_MOUSE_NS_VERSION    1U
+#define REMAPPR_LIGHTING_NS_VERSION 1U
+#define REMAPPR_PROFILES_NS_VERSION 1U
+#define REMAPPR_INPUT_NS_VERSION    1U
 
 /** CALIBRATE steps. */
 enum remappr_joy_calibrate_step {
@@ -992,6 +1024,7 @@ struct remappr_control {
 	struct remappr_profile_mgr        *profiles;
 	remappr_control_profile_action_fn  profile_action;
 	void                              *profile_action_user;
+	remappr_control_profile_cmd_fn     profile_cmd; /* NULL: run on the manager */
 
 	/* Optional RGB handler (§7/§18). NULL until wired via
 	 * remappr_control_set_rgb_handler(); SET_RGB then reports ERR_CMD. */
@@ -1026,6 +1059,11 @@ struct remappr_control {
 	 * (one host session at a time). event_seq stamps emitted event frames. */
 	uint32_t event_subs;
 	uint8_t  event_seq;
+
+	/* GET_LIMITS feature bits only the image knows it honors (e.g. the mouse's
+	 * TBL_MOUSE v3), added by remappr_control_add_features(); the rest are
+	 * derived from what is wired and built (audit 2026-11 E #31). */
+	uint32_t features_extra;
 
 	/* Optional runtime layer ops (§28). NULL until wired via
 	 * remappr_control_set_layer_ops(); the layer verbs then report ERR_CMD. */
@@ -1127,6 +1165,15 @@ void remappr_control_set_profiles(struct remappr_control *c,
 				  struct remappr_profile_mgr *profiles,
 				  remappr_control_profile_action_fn action,
 				  void *action_user);
+
+/**
+ * Route SELECT_PROFILE / CLEAR_PROFILE through @p cmd instead of calling the
+ * manager directly. The BLE glue's manager races the BT RX callbacks and is
+ * guarded by its own lock, which only its own entry points take. NULL restores
+ * the direct call.
+ */
+void remappr_control_set_profile_cmd(struct remappr_control *c,
+				     remappr_control_profile_cmd_fn cmd);
 
 /**
  * Wire an RGB handler (§7/§18) into the control core, enabling the SET_RGB
@@ -1294,6 +1341,13 @@ void remappr_control_set_input_ops(struct remappr_control *c,
  */
 void remappr_control_set_unpair(struct remappr_control *c,
 				remappr_control_unpair_fn fn, void *user);
+
+/**
+ * Add GET_LIMITS feature bits (REMAPPR_FEAT_*) this image honors that the
+ * control core cannot see from its wiring or build, such as the mouse applying
+ * TBL_MOUSE v3 DPI stages. Bits accumulate; call after remappr_control_init().
+ */
+void remappr_control_add_features(struct remappr_control *c, uint32_t bits);
 
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 /**

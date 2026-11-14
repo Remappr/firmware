@@ -20,6 +20,7 @@
 #include <remappr/battery.h> /* REMAPPR_BATTERY_SOC_UNKNOWN */
 #include <remappr/dongle_hub.h>
 #include <remappr/radio_link.h>
+#include <remappr/hid_report.h> /* REMAPPR_KBD_BASE_BITMAP_BYTES */
 
 #include <string.h>
 
@@ -94,6 +95,8 @@ struct air {
 
 	/* Captured hub-side outputs. */
 	uint8_t  last_kbd[REMAPPR_RADIO_KBD_PAYLOAD];
+	uint8_t  last_kbd_full[REMAPPR_HUB_KBD_LEN]; /* + KBD_EXT bytes */
+	uint8_t  kbd_full_seen[REMAPPR_HUB_KBD_LEN]; /* OR of every report */
 	uint32_t kbd_reports;
 	uint8_t  kbd_log[KBD_LOG_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD];
 	struct remappr_radio_mouse last_mouse;
@@ -134,6 +137,10 @@ static void capture_hub(struct air *a, int acts,
 	zassert_true(acts >= 0, "hub action err %d", acts);
 	if (acts & REMAPPR_HUB_ACT_KBD_REPORT) {
 		memcpy(a->last_kbd, out->kbd, sizeof(a->last_kbd));
+		memcpy(a->last_kbd_full, out->kbd, sizeof(a->last_kbd_full));
+		for (size_t i = 0; i < sizeof(a->kbd_full_seen); i++) {
+			a->kbd_full_seen[i] |= out->kbd[i];
+		}
 		if (a->kbd_reports < KBD_LOG_DEPTH) {
 			memcpy(a->kbd_log[a->kbd_reports], out->kbd, sizeof(a->last_kbd));
 		}
@@ -740,6 +747,44 @@ ZTEST(radio_link, test_keepalive_holds_failsafe)
 
 	zassert_mem_equal(a.last_kbd, up, sizeof(up),
 			  "failsafe did not release the stuck key");
+	air_teardown(&a);
+}
+
+/* Audit #52: a held key keeps alive at REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX, so
+ * two lost keepalives cannot reach the 100 ms failsafe; all-up idles at the
+ * configured (slower) cadence. */
+ZTEST(radio_link, test_held_key_keepalive_faster)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	uint8_t up[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	const uint32_t window = 20U; /* periods = 160 ms */
+
+	nkro[1] = 0x10;
+	zassert_equal(remappr_link_input_kbd(&a.link, nkro), REMAPPR_RP_OK);
+	air_run(&a, 2);
+
+	uint32_t before = a.uplink_frames;
+
+	air_run(&a, window);
+	const uint32_t held = a.uplink_frames - before;
+
+	zassert_equal(remappr_link_input_kbd(&a.link, up), REMAPPR_RP_OK);
+	air_run(&a, 2);
+	before = a.uplink_frames;
+	air_run(&a, window);
+	const uint32_t idle = a.uplink_frames - before;
+
+	const uint32_t span_us = window * PERIOD_US;
+
+	zassert_true(held >= span_us / REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX - 1U,
+		     "held: %u keepalives in %u us", held, span_us);
+	zassert_true(idle <= span_us / REMAPPR_RADIO_KEEPALIVE_US_DEFAULT + 1U,
+		     "idle: %u keepalives in %u us", idle, span_us);
+	zassert_true(held > idle);
 	air_teardown(&a);
 }
 
@@ -1373,9 +1418,47 @@ ZTEST(radio_link, test_ctrl_relay_drop_counters)
  * queues it, so requests the node never hears (dropped by a full downlink
  * queue, or given up after their retries) still use up counter values. Once
  * the node has missed 255 or more in a row it rebuilds the wrong counter from
- * the 8-bit seq, and every later request fails its MIC while input keeps
- * flowing. A request a second never fills the 10 s abuse window; the run limit
- * drops the session instead, the node resumes, and the relay works again. */
+ * the 8-bit seq. Up to CONFIG_REMAPPR_RADIO_SESSION_RESYNC_BLOCKS extra blocks
+ * the next request heals it at once (test_ctrl_relay_resyncs_across_gap); past
+ * that every later request fails its MIC while input keeps flowing. A request a
+ * second never fills the 10 s abuse window; the run limit drops the session
+ * instead, the node resumes, and the relay works again. */
+#define RELAY_GAP_BEYOND_RESYNC (256U * (CONFIG_REMAPPR_RADIO_SESSION_RESYNC_BLOCKS + 1U) + 44U)
+
+ZTEST(radio_link, test_ctrl_relay_resyncs_across_gap)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x11, pipe, 0x00, 0x00, 0x00,
+		0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_hub_out hout;
+	struct remappr_link_out lout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX, "relay works");
+
+	/* 300 requests sealed for the node that it never hears. */
+	for (uint32_t i = 0; i < 300U; i++) {
+		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
+						     &hout),
+			      REMAPPR_HUB_ACT_TX);
+	}
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX, "the first request after the gap opens");
+	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED);
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_RX_AUTH], 0U);
+	air_teardown(&a);
+}
+
 ZTEST(radio_link, test_ctrl_relay_heals_after_counter_gap)
 {
 	struct air a;
@@ -1396,8 +1479,8 @@ ZTEST(radio_link, test_ctrl_relay_heals_after_counter_gap)
 	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
 		     REMAPPR_LINK_ACT_CTRL_RX, "relay works");
 
-	/* 300 requests sealed for the node that it never hears. */
-	for (uint32_t i = 0; i < 300U; i++) {
+	/* More requests sealed for the node than the resync reaches. */
+	for (uint32_t i = 0; i < RELAY_GAP_BEYOND_RESYNC; i++) {
 		zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req),
 						     &hout),
 			      REMAPPR_HUB_ACT_TX);
@@ -2616,4 +2699,77 @@ ZTEST(radio_link, test_wake_probe_finds_neighbour_dwell)
 	zassert_equal(a.link.wake_probe, 0U, "probe done once heard");
 	zassert_equal(remappr_link_state_get(&a.link), REMAPPR_LINK_LINKED, "no search");
 	air_teardown(&a);
+}
+
+/* ---- KBD_EXT (audit 2026-11 #50) ----------------------------------------------- */
+
+/* Usages 0x78..0xA7 ride KBD_EXT and land in the hub's merged NKRO report, and
+ * the release goes through too. */
+ZTEST(radio_link, test_kbd_ext_reaches_the_hub)
+{
+	struct air a;
+	uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD] = {0};
+	const uint8_t ro = 0x87U; /* International1 (Ro) */
+	const size_t byte = 1U + (ro >> 3); /* in the merged report */
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+
+	ext[(ro >> 3) - REMAPPR_KBD_BASE_BITMAP_BYTES] = (uint8_t)(1U << (ro & 7U));
+	zassert_equal(remappr_link_input_kbd_ext(&a.link, ext), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_kbd_full[byte], 1U << (ro & 7U), "Ro held on the host");
+
+	memset(ext, 0, sizeof(ext));
+	zassert_equal(remappr_link_input_kbd_ext(&a.link, ext), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_kbd_full[byte], 0U, "and released");
+	air_teardown(&a);
+}
+
+/* An instant tap — press and release before the next slot (a hold-tap
+ * resolved as tap, a macro, a tap-dance) — still reaches the host: the
+ * release queues behind the press instead of overwriting it unsent. */
+ZTEST(radio_link, test_kbd_ext_instant_tap_not_lost)
+{
+	struct air a;
+	uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD] = {0};
+	const uint8_t lang1 = 0x90U; /* LANG1 (Hangul / Kana on) */
+	const size_t byte = 1U + (lang1 >> 3);
+	const uint8_t bit = (uint8_t)(1U << (lang1 & 7U));
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	air_run(&a, 2);
+	memset(a.kbd_full_seen, 0, sizeof(a.kbd_full_seen));
+
+	ext[(lang1 >> 3) - REMAPPR_KBD_BASE_BITMAP_BYTES] = bit;
+	zassert_equal(remappr_link_input_kbd_ext(&a.link, ext), REMAPPR_RP_OK);
+	memset(ext, 0, sizeof(ext));
+	zassert_equal(remappr_link_input_kbd_ext(&a.link, ext), REMAPPR_RP_OK);
+	air_run(&a, 6);
+
+	zassert_equal(a.kbd_full_seen[byte] & bit, bit, "the press reached the host");
+	zassert_equal(a.last_kbd_full[byte], 0U, "and the release after it");
+	air_teardown(&a);
+}
+
+/* A burst longer than the queue folds into its newest state; the first state
+ * stays on the air until it is delivered. */
+ZTEST(radio_link, test_kbd_ext_queue_folds)
+{
+	struct remappr_link link;
+	uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD] = {0};
+
+	memset(&link, 0, sizeof(link));
+	link.state = REMAPPR_LINK_LINKED;
+	for (uint8_t i = 0; i < REMAPPR_LINK_KBD_QUEUE_DEPTH + 3U; i++) {
+		ext[0] = (uint8_t)(i + 1U);
+		zassert_equal(remappr_link_input_kbd_ext(&link, ext), REMAPPR_RP_OK);
+	}
+	zassert_equal(link.kbd_ext[0], 1U, "the first state is still on the air");
+	zassert_equal(link.kbd_ext_q_count, REMAPPR_LINK_KBD_QUEUE_DEPTH);
+	zassert_equal(link.kbd_ext_q[(link.kbd_ext_q_head + link.kbd_ext_q_count - 1U) %
+				     REMAPPR_LINK_KBD_QUEUE_DEPTH][0],
+		      REMAPPR_LINK_KBD_QUEUE_DEPTH + 3U, "the burst folded into the newest");
 }

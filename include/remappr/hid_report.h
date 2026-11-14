@@ -20,20 +20,32 @@
 extern "C" {
 #endif
 
-/** Highest HID keyboard/keypad usage carried in the NKRO bitmap (0x00..0x77). */
-#define REMAPPR_KBD_USAGE_MAX    0x77U
+/** Highest HID keyboard/keypad usage carried in the NKRO bitmap (0x00..0xA7):
+ *  through keypad comma (0x85), International1-9 (0x87..0x8F: Ro, Kana, Yen,
+ *  Henkan, Muhenkan, ...), LANG1-9 (0x90..0x98: Hangul/Hanja, ...) and the
+ *  keyboard-page Mute/Volume (0x7F..0x81). 0xA5..0xA7 are reserved usages,
+ *  kept so the bitmap is whole bytes. */
+#define REMAPPR_KBD_USAGE_MAX    0xA7U
+/** The usages the 2.4 GHz KBD_STATE report has always carried (0x00..0x77);
+ *  the rest ride the KBD_EXT report (radio_proto.h). */
+#define REMAPPR_KBD_BASE_USAGE_MAX 0x77U
 /** HID modifier keys occupy usages 0xE0..0xE7; usage 0xE0+n is modifier-byte
  *  bit n (LeftCtrl..RightGUI) per the HID Usage Tables. They live above the
  *  bitmap range, so they ride the wire as ordinary usages and fold into the
  *  modifier byte via remappr_kbd_set_modifier_key. */
 #define REMAPPR_KBD_MODIFIER_USAGE_MIN 0xE0U
 #define REMAPPR_KBD_MODIFIER_USAGE_MAX 0xE7U
-/** NKRO bitmap size: usages 0..0x77 = 120 bits = 15 bytes. */
-#define REMAPPR_KBD_BITMAP_BYTES 15U
+/** NKRO bitmap size: usages 0..0xA7 = 168 bits = 21 bytes. */
+#define REMAPPR_KBD_BITMAP_BYTES 21U
+/** The first REMAPPR_KBD_BASE_BITMAP_BYTES (usages 0..0x77) are the 2.4 GHz
+ *  KBD_STATE bitmap; the remaining REMAPPR_KBD_EXT_BITMAP_BYTES (0x78..0xA7)
+ *  are the KBD_EXT payload. */
+#define REMAPPR_KBD_BASE_BITMAP_BYTES 15U
+#define REMAPPR_KBD_EXT_BITMAP_BYTES  (REMAPPR_KBD_BITMAP_BYTES - REMAPPR_KBD_BASE_BITMAP_BYTES)
 /** Boot keyboard report: [modifiers][reserved][6 usages]. */
 #define REMAPPR_KBD_BOOT_LEN     8U
 #define REMAPPR_KBD_BOOT_SLOTS   6U
-/** NKRO report: [modifiers][15-byte bitmap]. */
+/** NKRO report: [modifiers][21-byte bitmap]. */
 #define REMAPPR_KBD_NKRO_LEN     (1U + REMAPPR_KBD_BITMAP_BYTES)
 
 /** Keyboard state. Treat as opaque; mutate via the helpers below. */
@@ -48,7 +60,7 @@ void remappr_kbd_reset(struct remappr_kbd_state *state);
 /**
  * Set or clear one key.
  *
- * @param usage   HID keyboard/keypad usage (0x04..0x77). 0 and out-of-range
+ * @param usage   HID keyboard/keypad usage (0x04..0xA7). 0 and out-of-range
  *                usages are ignored.
  * @param pressed true on make, false on break.
  */

@@ -17,6 +17,7 @@
 
 #include <string.h>
 
+#include <remappr/dongle_report_fifo.h>
 #include <remappr/hid_report.h>
 #include <remappr/hid_report_desc.h>
 #include <remappr/usbd.h>
@@ -35,7 +36,7 @@
 #include <zephyr/usb/class/hid.h>
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(remappr_dongle_usb, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_dongle_usb, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 
 /* ---- report descriptors ----------------------------------------------------- */
 
@@ -97,10 +98,11 @@ static atomic_t kbd_nkro_enabled = ATOMIC_INIT(0);
  * buffer itself when the host polls, so a buffer must not be rewritten until
  * its completion. iface_free[] is that per-buffer in-flight flag (count 1 =
  * free) and the bounded wait. A report that cannot get its buffer within
- * submit_timeout_ms is LATCHED in iface_pend[] (the
- * latest full state wins; mouse motion accumulates) and re-submitted by
- * remappr_dongle_usb_flush() from the loop — never blocking, never dropped.
- * iface_pend[] is touched only by the receiver loop. */
+ * submit_timeout_ms (default 0) waits IN ORDER in iface_q[] — so a press and
+ * its release inside one host poll gap both reach the host — and goes out as
+ * soon as the completion wakes the loop (remappr_dongle_usb_flush()); only a
+ * full queue folds into its newest entry. iface_q[] is touched only by the
+ * receiver loop. */
 static struct k_sem iface_free[IFACE_COUNT];
 /* Wait for a busy report buffer (CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS,
  * or a pushed config's value). Written and read on the receiver loop. */
@@ -115,12 +117,10 @@ static uint8_t *const iface_buf[IFACE_COUNT] = {
 	[IFACE_GAMEPAD] = gamepad_buf,
 #endif
 };
-static struct {
-	bool pending;
-	uint8_t len;
-	/* The largest report: the 16-byte NKRO one, or the 17-byte gamepad. */
-	uint8_t data[MAX(REMAPPR_KBD_NKRO_LEN, REMAPPR_RADIO_GAMEPAD_PAYLOAD)];
-} iface_pend[IFACE_COUNT];
+static struct remappr_rfifo iface_q[IFACE_COUNT];
+/* Raised by every IN completion so the receiver loop drains iface_q[] right
+ * away instead of at the next beacon period. */
+static struct k_poll_signal *hid_done_signal;
 
 static enum dongle_iface iface_of(const struct device *dev)
 {
@@ -146,6 +146,11 @@ static void iface_ready_cb(const struct device *dev, const bool ready)
 		k_sem_reset(&iface_free[i]);
 		k_sem_give(&iface_free[i]);
 		atomic_or(&iface_ready_bits, BIT(i));
+		if (i == IFACE_KBD) {
+			/* HID 1.11 §7.2.6: REPORT protocol after reset/configuration,
+			 * whatever a BIOS last set (else NKRO stays 6KRO). */
+			atomic_set(&kbd_protocol, HID_PROTOCOL_REPORT);
+		}
 	} else {
 		atomic_and(&iface_ready_bits, ~BIT(i));
 	}
@@ -158,6 +163,9 @@ static void dongle_input_report_done(const struct device *dev,
 {
 	ARG_UNUSED(report);
 	k_sem_give(&iface_free[iface_of(dev)]);
+	if (hid_done_signal != NULL) {
+		k_poll_signal_raise(hid_done_signal, 0);
+	}
 }
 
 static bool iface_ready(enum dongle_iface i)
@@ -325,62 +333,60 @@ static const struct hid_device_ops dongle_hid_ops = {
 	.input_report_done = dongle_input_report_done,
 };
 
-/* Try to put interface @p i's latched report on the wire, waiting up to @p wait
- * for its buffer. @return 0 (sent or nothing latched), -EAGAIN (still latched /
- * interface down), or a submit error (the report stays latched). */
+/* Try to put interface @p i's oldest queued report on the wire, waiting up to
+ * @p wait for its buffer. @return 0 (sent or nothing queued), -EAGAIN (still
+ * queued / interface down), or a submit error (the report stays queued). */
 static int iface_flush_one(enum dongle_iface i, k_timeout_t wait)
 {
-	if (!iface_pend[i].pending) {
+	const struct remappr_rfifo_entry *next = remappr_rfifo_peek(&iface_q[i]);
+
+	if (next == NULL) {
 		return 0;
 	}
 	if (!iface_ready(i)) {
 		/* Deconfigured: the host state is gone, a replay would be stale. */
-		iface_pend[i].pending = false;
+		remappr_rfifo_clear(&iface_q[i]);
 		return -EAGAIN;
 	}
 	if (remappr_usbd_suspended()) {
-		/* Host asleep: nothing would read it. Keep the latest state latched
-		 * (no wait) and flush it once the bus RESUMEs. */
+		/* Host asleep: nothing would read it. Keep the queue (no wait)
+		 * and flush it once the bus RESUMEs. */
 		return -EAGAIN;
 	}
 	if (k_sem_take(&iface_free[i], wait) != 0) {
 		return -EAGAIN; /* the host has not read the previous report yet */
 	}
 
-	memcpy(iface_buf[i], iface_pend[i].data, iface_pend[i].len);
+	memcpy(iface_buf[i], next->data, next->len);
 
-	int err = hid_device_submit_report(iface_dev[i], iface_pend[i].len,
-					   iface_buf[i]);
+	int err = hid_device_submit_report(iface_dev[i], next->len, iface_buf[i]);
 
 	if (err != 0) {
 		k_sem_give(&iface_free[i]); /* nothing went in flight */
 		return err;
 	}
-	iface_pend[i].pending = false;
+	remappr_rfifo_pop(&iface_q[i]);
 	return 0;
 }
 
-/* Latch @p report as interface @p i's latest state (superseding an unsent one)
- * and try to send it within the configured submit timeout. */
+/* Queue @p report behind interface @p i's unsent ones and try to send the
+ * oldest within the configured submit timeout. */
 static int iface_send(enum dongle_iface i, const uint8_t *report, size_t len)
 {
-	memcpy(iface_pend[i].data, report, len);
-	iface_pend[i].len = (uint8_t)len;
-	iface_pend[i].pending = true;
+	int err = remappr_rfifo_push(&iface_q[i], report, len);
+
+	if (err != 0) {
+		return err;
+	}
 	return iface_flush_one(i, K_MSEC(submit_timeout_ms));
 }
 
-static int16_t sat_add16(int16_t a, int16_t b)
-{
-	return (int16_t)CLAMP((int32_t)a + b, INT16_MIN, INT16_MAX);
-}
-
-static int8_t sat_add8(int8_t a, int8_t b)
-{
-	return (int8_t)CLAMP((int32_t)a + b, INT8_MIN, INT8_MAX);
-}
-
 /* ---- public API --------------------------------------------------------------- */
+
+void remappr_dongle_usb_set_done_signal(struct k_poll_signal *sig)
+{
+	hid_done_signal = sig;
+}
 
 void remappr_dongle_usb_flush(void)
 {
@@ -470,7 +476,12 @@ int remappr_dongle_usb_init(void)
 	return 0;
 }
 
-int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD])
+BUILD_ASSERT(REMAPPR_HUB_KBD_LEN == REMAPPR_KBD_NKRO_LEN,
+	     "the hub's merged keyboard report is the NKRO report, byte for byte");
+BUILD_ASSERT(DT_PROP(DT_NODELABEL(hid_nkro), in_report_size) >= REMAPPR_KBD_NKRO_LEN,
+	     "hid_nkro in-report-size must hold the NKRO report (modifiers + usages 0..0xA7)");
+
+int remappr_dongle_usb_kbd(const uint8_t nkro[REMAPPR_HUB_KBD_LEN])
 {
 	size_t len;
 
@@ -523,26 +534,15 @@ int remappr_dongle_usb_mouse(const struct remappr_radio_mouse *m)
 		return -EAGAIN;
 	}
 
-	struct remappr_radio_mouse acc = *m;
-	uint8_t report[REMAPPR_RADIO_MOUSE_PAYLOAD];
+	/* Motion is relative: deltas fold into an unsent report with the same
+	 * buttons; a button change queues behind it so a click is not lost. The
+	 * radio payload layout doubles as the report layout. */
+	int err = remappr_rfifo_push_mouse(&iface_q[IFACE_MOUSE], m);
 
-	/* Motion is relative: fold a still-latched report's deltas in rather than
-	 * overwrite them. Buttons are state: the latest wins. */
-	if (iface_pend[IFACE_MOUSE].pending) {
-		struct remappr_radio_mouse prev;
-
-		(void)remappr_radio_mouse_decode(iface_pend[IFACE_MOUSE].data, &prev);
-		acc.dx = sat_add16(prev.dx, m->dx);
-		acc.dy = sat_add16(prev.dy, m->dy);
-		acc.wheel = sat_add8(prev.wheel, m->wheel);
-		acc.hwheel = sat_add8(prev.hwheel, m->hwheel);
+	if (err != 0) {
+		return err;
 	}
-
-	/* The radio payload layout doubles as the report layout. */
-	if (remappr_radio_mouse_encode(&acc, report) != REMAPPR_RP_OK) {
-		return -EINVAL;
-	}
-	return iface_send(IFACE_MOUSE, report, sizeof(report));
+	return iface_flush_one(IFACE_MOUSE, K_MSEC(submit_timeout_ms));
 }
 
 int remappr_dongle_usb_consumer(uint16_t usage)

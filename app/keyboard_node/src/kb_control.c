@@ -205,8 +205,9 @@ static const struct remappr_control_auth_hooks kb_auth_hooks = {
  * cap, a bad reference), so the pools the engine is running are now a mix of the
  * old and the rejected config, and the commit already replaced the blob the
  * autocorrect dictionary points into. Move the engine onto the built-in
- * (devicetree) keymap — what the next boot runs anyway, since the same blob will
- * not decode there either — and drop every table bound from the old blob.
+ * (devicetree) keymap and drop every table bound from the old blob. The control
+ * core then reverts the store to the previous config and activates it again
+ * (h_commit), so this is only the state between the two.
  * (Decoding into a second pool set first would avoid the swap, at the cost of
  * doubling the ~17 KB of decode pools.) */
 static void control_activate_fallback(struct remappr_engine *e)
@@ -248,6 +249,9 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 {
 	struct remappr_engine *e = user;
 
+	/* Flush in-flight tap-holds and macros while the pools still hold the
+	 * behaviors and steps they point into; the decode below rewrites them. */
+	remappr_engine_quiesce(e);
 	if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) !=
 	    REMAPPR_CONFIG_OK) {
 		control_activate_fallback(e);
@@ -288,6 +292,12 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	/* Device-config plan, step 2: the radio link settings (TBL_RADIO), live;
 	 * a split build forwards them to the coprocessor right away. */
 	kb_apply_radio(blob, len);
+#endif
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	/* The cluster tables (PSK, link profile, forwarding mode, cluster map)
+	 * take effect now too, as they do at boot; only the node role still waits
+	 * for a reboot (it needs the roster handover). */
+	kb_apply_cluster_tables(blob, len, cfg_keymap.num_positions);
 #endif
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 	/* §5.2-E: re-bind the dictionary from the same freshly-committed blob.
@@ -650,8 +660,16 @@ static atomic_t kb_role_event_pending;
  * boot-only; live flips arrive with the §6 election, N5). */
 static void kb_role_event_cb(uint8_t role, void *user)
 {
-	ARG_UNUSED(role);
 	ARG_UNUSED(user);
+
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	/* §5: tell the dongle too, or its roster keeps the role this node paired
+	 * with (STANDALONE_MAIN) and GET_MASTER can name a follower or a mouse.
+	 * The radio keeps its own output bits (USB/RADIO). */
+	(void)remappr_radio_set_role(role);
+#else
+	ARG_UNUSED(role);
+#endif
 
 	/* §N5a: a runtime role change (degrade/rejoin) invalidates the follower
 	 * forward edge-cache and the coordinator merge buffer — reset both so the
@@ -659,6 +677,7 @@ static void kb_role_event_cb(uint8_t role, void *user)
 	kb_node_bus_reset_forward();
 	kb_coordinator_reset_remote();
 	atomic_set(&kb_role_event_pending, 1);
+	remappr_app_loop_wake(); /* control_poll() emits it on the run loop */
 }
 
 /* Push a RUCP UCH(EVENT) role event to any host subscribed via SUBSCRIBE_EVENTS;
@@ -710,6 +729,14 @@ void control_setup(void)
 	};
 
 	info.hw_caps = kb_caps_bits();
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* In recovery the keyboard runs the compiled-in safe blob, not the user's
+	 * config: say so, so the app offers a re-flash instead of a keymap editor
+	 * over a config that is not running (audit 2026-11 E #33). */
+	if (kb_safe_mode) {
+		info.personality = REMAPPR_PERSONALITY_RECOVERY;
+	}
+#endif
 
 	remappr_control_init(&control, &info, &cfg_store, control_activate,
 			     &engine);
@@ -782,6 +809,11 @@ void control_setup(void)
 }
 
 #if defined(CONFIG_REMAPPR_BLE)
+static int kb_profile_cmd(bool select, uint8_t idx)
+{
+	return select ? remappr_ble_select_profile(idx) : remappr_ble_clear_profile(idx);
+}
+
 void control_wire_profiles(void)
 {
 	struct remappr_profile_mgr *mgr = remappr_ble_profiles();
@@ -794,6 +826,9 @@ void control_wire_profiles(void)
 	 * the same one the local profile-switch bindings already drive, so a host
 	 * switch over the control plane and one from a key take the identical path. */
 	remappr_control_set_profiles(&control, mgr, remappr_ble_apply_action, NULL);
+	/* The manager races the BT RX callbacks; the glue's own select/clear take
+	 * its lock, so the control verbs go through them. */
+	remappr_control_set_profile_cmd(&control, kb_profile_cmd);
 }
 #endif
 
@@ -976,15 +1011,15 @@ void control_poll(void)
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
-	n = remappr_control_usb_poll(req, sizeof(req));
-	if (n > 0) {
+	/* Every queued request, not one per pass: the loop sleeps until the
+	 * next wake, and one wake may stand for several requests. */
+	while ((n = remappr_control_usb_poll(req, sizeof(req))) > 0) {
 		control_dispatch_one(req, n, remappr_control_usb_send,
 				     CTRL_OWNER_USB, false);
 	}
 #endif
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
-	n = remappr_ble_control_poll(req, sizeof(req));
-	if (n > 0) {
+	while ((n = remappr_ble_control_poll(req, sizeof(req))) > 0) {
 		control_dispatch_one(req, n, remappr_ble_control_send,
 				     CTRL_OWNER_BLE, false);
 	}
@@ -992,8 +1027,7 @@ void control_poll(void)
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* App->dongle->node relayed control (RUCP §6): the link core decrypted a
 	 * CTRL frame off the radio session; dispatch it and seal the reply uplink. */
-	n = remappr_radio_poll_ctrl(req, sizeof(req));
-	if (n > 0) {
+	while ((n = remappr_radio_poll_ctrl(req, sizeof(req))) > 0) {
 		/* N2b: no outer-target rewrite — control_dispatch_one routes a
 		 * CTRL_OWNER_RADIO frame through the relayed universal entry, which
 		 * accepts the dongle-routed target_node (authenticated by the relay). */

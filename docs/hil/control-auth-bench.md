@@ -1,8 +1,10 @@
 # §19 Control-plane auth — HIL bench procedure
 
 On-device test plan for the §19 control-plane authentication that is currently
-**software-complete but HIL-unproven** (native_sim suites pass; ARM boards link;
-zero on-device runs). Run this once hardware is on the bench. Each step lists the
+**software-complete but HIL-unproven** (native_sim suites pass; zero on-device
+runs). The keyboard board confs force `CONFIG_REMAPPR_CONTROL_AUTH=n` for
+development, so every build below needs
+`-DCONFIG_REMAPPR_CONTROL_AUTH=y -DCONFIG_REMAPPR_CONTROL_AUTH_SVC=y` added. Run this once hardware is on the bench. Each step lists the
 expected result and the failure signal to watch for.
 
 Covers: BLE security elevation/bonding, GATT MTU exchange, single-active-control

@@ -1844,6 +1844,15 @@ Table layouts are defined once; codegen emits:
 
 Wire/blob ABI cannot drift silently.
 
+> **As built (2026-11-14):** the schema (zod, with a JSON Schema derived from
+> it) and the compiler are in
+> [`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware)
+> (`src/config/`). This repo has neither: the June prototypes (`schema/`,
+> `tools/config_compiler/`) were removed once nothing consumed them. The golden
+> pairs are in `tests/config_blob/golden/`: blobs the firmware encoder writes and
+> a blob the client compiler wrote from a JSON source. The firmware suite decodes
+> both; the client keeps copies of the same files.
+
 ### Firmware Validator = Final Gate
 
 The firmware-side validator (`lib/config_blob/`) is the last word: whatever the compiler
@@ -2174,7 +2183,7 @@ Release builds compile the shell out.
 ```text
 - cluster simulator (tools/cluster_sim, §35)
 - HID report inspector (host-side script)
-- config compiler + validator (tools/config_compiler, §21)
+- config compiler + validator (§21; in remapprClientFirmware)
 - packet sniffer (tools/packet_sniffer: UART tap → Wireshark dissector)
 - latency rig (Pico key-forcer + evdev host capture, §10)
 ```
@@ -2351,17 +2360,14 @@ remappr-firmware/            # west T2 workspace app + Zephyr module
 │   ├── hs-usb-8k/
 │   ├── debug-rtt/
 │   └── release/
-├── schema/                  # remappr.keymap.schema.json — single source of truth,
-│                            #   consumed by app + config compiler + codegen
 ├── docs/
 │   ├── adr/                 # architecture decision records
 │   └── protocols/           # node-bus / radio / control wire specs
 │                            #   (this plan migrates here over time)
 ├── keys/                    # dev MCUboot signing keys (prod keys gitignored, documented)
 ├── tests/                   # ztest + testcase.yaml per area; twister -p native_sim
-│   └── fixtures/            # golden JSON→binary config pairs (firmware + app CI both test)
+│   └── config_blob/golden/  # golden config blobs (firmware + client tests both decode)
 ├── tools/
-│   ├── config_compiler/     # TypeScript npm package (§21)
 │   ├── cluster_sim/         # Python wiring harness (§35)
 │   └── packet_sniffer/
 ├── scripts/                 # west extension commands (remappr-flash-cluster, …)
@@ -2459,7 +2465,7 @@ Zephyr subsystem, and the custom-code list is closed.*
 2. node bus protocol + election           (lib/node_proto + subsys/remappr/node_bus)
 3. Remappr control protocol               (subsys/remappr/control)
 4. 2.4 GHz link layer (ESB-based)         (subsys/remappr/radio_link + radio_coprocessor)
-5. config blob codec + compiler           (lib/config_blob + tools/config_compiler)
+5. config blob codec + compiler           (lib/config_blob + remapprClientFirmware)
 6. PAW3395 / PMW3360 sensor drivers       (drivers/input)
 7. 8 kHz scanner driver                   (drivers/input/fast_kbd_scan)
 ```
@@ -2647,11 +2653,15 @@ and another doesn't.*
 
 *v2 change: new section. CI exists from M0 — the first commit is already tested.*
 
-> **As built (2026-10-12):** CI (`.github/workflows/ci.yml`) is started by hand
-> (`workflow_dispatch`); running it on every push was too costly. It uses a plain
-> runner with an arm-only Zephyr SDK, not the CI container. Jobs: the board build
-> matrix plus `native_sim` smoke and cluster-sim runs, the config-compiler golden
-> test, and a non-blocking format check. Local gate: `tools/dev/twister.sh`.
+> **As built (2026-11-13):** CI (`.github/workflows/ci.yml`) runs its cheap half on
+> every pull request: all `native_sim` suites, the same suites under ASan + UBSan,
+> the apps' native_sim boot logs, the cluster-sim scenarios and the client-compiled
+> golden decode (twister) (no Zephyr SDK — native_sim builds with the host gcc). The hardware
+> build matrix stays manual (`workflow_dispatch`, too costly per push): every app
+> preset, board, shield and snippet is a twister `build_only` scenario in
+> `app/*/sample.yaml`, built through sysbuild, with a per-preset ROM/RAM table
+> (`tools/ci/size_report.py`). Plain runner with an arm-only SDK, not the CI
+> container. Local gate: `tools/dev/twister.sh tests app`.
 
 GitHub Actions, container `ghcr.io/zephyrproject-rtos/ci`:
 
@@ -2660,7 +2670,7 @@ jobs:
   1. twister: all native_sim test suites (unit + cluster-sim integration)
   2. build matrix: 4 apps × target boards, sysbuild (MCUboot included) — every merge
      proves every image still links and fits flash
-  3. config-compiler golden tests (Node.js job, tools/config_compiler)
+  3. config golden tests (client-compiled blob decoded in twister, §21)
   4. lint: clang-format (Zephyr style), markdown/docs checks
 caching: west modules keyed on west.yml hash
 target: full pipeline <10 min
@@ -2683,7 +2693,7 @@ The existing Remappr app (`zmk-studio-original` fork) already has the right seam
 - RpcConnection pattern: request/response with async event frames — the control protocol
   (§18) is shaped to mirror it (responses + unsolicited event stream for live view)
 - Zod JSON schema: the app's schema becomes the surface format; it is derived from / kept
-  in lockstep with schema/remappr.keymap.schema.json (§21), and the config compiler npm
+  in lockstep with the config schema (§21), and the config compiler npm
   package is consumed by the app directly
 - live-view stream: GET_KEY_EVENT_STREAM frames map onto the app's existing live-view
   event plumbing
@@ -2695,8 +2705,8 @@ owns UI, transports, and adapter glue. The compiler package is the only shared a
 > **As built (2026-10-12):** the schema (Zod) and the `remappr` compiler live in
 > their own package, [`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware)
 > (`src/config/`), which the app consumes. This repo owns the blob format
-> (`include/remappr/config_blob.h`) and the decoder; `tools/config_compiler` and
-> `schema/` here are the early prototype kept for the golden test.
+> (`include/remappr/config_blob.h`) and the decoder. The early prototypes
+> (`tools/config_compiler`, `schema/`) were removed in November 2026.
 
 ---
 

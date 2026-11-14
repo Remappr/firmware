@@ -8,81 +8,8 @@
  * computes slot addresses from its own devicetree.
  */
 
-/ {
-	/*
-	 * Boot keyboard HID interface (architecture plan §29, IF0): the fixed
-	 * 8-byte 6KRO report, so a BIOS/UEFI reads it even without
-	 * SET_PROTOCOL(Boot). IN-only — the LED OUTPUT report rides the control
-	 * endpoint (SET_REPORT); a stray interrupt OUT endpoint makes ASUS/AMI
-	 * UEFI refuse to bind the interface. Full N-key rollover is the separate
-	 * hid_nkro interface below. 1 ms IN polling (1 kHz tier — M1 baseline).
-	 */
-	hid_kbd: hid_kbd {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Keyboard";
-		protocol-code = "keyboard";
-		in-report-size = <8>;
-		in-polling-period-us = <1000>;
-	};
-
-	/* NKRO keyboard interface (boot-menu fix): the 16-byte modifier +
-	 * bitmap report on a SEPARATE non-boot interface. The boot keyboard
-	 * above stays a plain 8-byte 6KRO report so a BIOS/UEFI can parse it
-	 * without SET_PROTOCOL(Boot). */
-	hid_nkro: hid_nkro {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Keyboard NKRO";
-		in-report-size = <16>;
-		in-polling-period-us = <1000>;
-	};
-
-	/* Consumer-control HID interface (§5.2 media keys): 16-bit usage slot,
-	 * input-only, no boot protocol. Backs the &consumer behavior. */
-	hid_consumer: hid_consumer {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Consumer";
-		in-report-size = <2>;
-		in-polling-period-us = <1000>;
-	};
-
-	/* System-control HID interface (§5.2 power/sleep/wake): 16-bit usage
-	 * slot, input-only, no boot protocol. Backs the &syscontrol behavior. */
-	hid_sysctrl: hid_sysctrl {
-		compatible = "zephyr,hid-device";
-		label = "Remappr System Control";
-		in-report-size = <2>;
-		in-polling-period-us = <1000>;
-	};
-
-	/* Pointer HID interface (§F mouse bindings): 7-byte report
-	 * [buttons u8 | dx i16 | dy i16 | wheel i8 | pan i8] — byte-identical to
-	 * the §15 radio mouse payload and to the dongle's mouse interface, so a
-	 * report fans to USB or the 2.4 GHz link unchanged. Input-only, no boot
-	 * protocol. Backs &mousekey / &mousemove / &scroll on a wired host. */
-	hid_mouse: hid_mouse {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Pointer";
-		protocol-code = "mouse";
-		in-report-size = <7>;
-		in-polling-period-us = <1000>;
-	};
-
-	/*
-	 * Control transport (architecture plan §18/§29): a vendor-defined HID
-	 * interface (usage page 0xFF00) carrying app<->firmware control frames.
-	 * 64 B OUT (request) / 64 B IN (response); driverless on the host
-	 * (hidraw / WebHID). Not latency-critical, but 1 ms polling keeps config
-	 * pushes snappy.
-	 */
-	hid_ctrl: hid_ctrl {
-		compatible = "zephyr,hid-device";
-		label = "Remappr Control";
-		in-report-size = <64>;
-		in-polling-period-us = <1000>;
-		out-report-size = <64>;
-		out-polling-period-us = <1000>;
-	};
-};
+#include <remappr/keyboard-hid.dtsi>
+#include <remappr/control-hid.dtsi>
 
 /delete-node/ &slot0_partition;
 /delete-node/ &slot1_partition;

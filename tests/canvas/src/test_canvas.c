@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <string.h>
+
 #include <zephyr/ztest.h>
 
 #include <remappr/canvas.h>
@@ -153,6 +155,66 @@ ZTEST(canvas, test_pack_bytes_per_pixel)
 	zassert_equal(out[2], 0xFF);
 	zassert_equal(out[3], 0xFF);
 	zassert_equal(remappr_canvas_band_bytes(&rgb565, 16, 3), 96);
+}
+
+/* What rotation 0 must pack, pixel by pixel from the canvas: the slow way
+ * the byte-wise path replaces. */
+static uint8_t want_bit(const struct remappr_canvas *c, const struct remappr_canvas_format *f,
+			bool invert, int x, int y, unsigned int pos)
+{
+	const bool on = (remappr_canvas_get(c, x, y) != invert) == f->lit_is_one;
+
+	return on ? (uint8_t)(1U << (f->msb_first ? 7U - pos : pos)) : 0U;
+}
+
+static void want_pack(const struct remappr_canvas *c, const struct remappr_canvas_format *f,
+		      bool invert, uint16_t y0, uint16_t rows, uint8_t *out)
+{
+	const size_t rs = ((size_t)c->w + 7U) / 8U;
+
+	memset(out, 0, remappr_canvas_band_bytes(f, c->w, rows));
+	for (uint16_t r = 0; r < rows; r++) {
+		for (uint16_t x = 0; x < c->w; x++) {
+			if (f->layout == REMAPPR_CANVAS_MONO_VTILED) {
+				out[(r / 8U) * c->w + x] |= want_bit(c, f, invert, x, y0 + r, r % 8U);
+			} else {
+				out[r * rs + x / 8U] |= want_bit(c, f, invert, x, y0 + r, x % 8U);
+			}
+		}
+	}
+}
+
+ZTEST(canvas, test_rotation_0_packs_as_the_pixel_map_does)
+{
+	static uint8_t ob[REMAPPR_CANVAS_BYTES(21, 16)];
+	struct remappr_canvas odd;
+	uint8_t got[21 * 2];
+	uint8_t want[21 * 2];
+	uint32_t seed = 0x1234567U;
+
+	/* 21 wide: the last byte of a row is part padding. */
+	remappr_canvas_init(&odd, ob, 21, 16);
+	for (int y = 0; y < 16; y++) {
+		for (int x = 0; x < 21; x++) {
+			seed = seed * 1103515245U + 12345U;
+			remappr_canvas_set(&odd, x, y, (seed >> 16) & 1U);
+		}
+	}
+	for (unsigned int k = 0; k < 16U; k++) {
+		const struct remappr_canvas_format f = {
+			.layout = (k & 1U) ? REMAPPR_CANVAS_MONO_HTILED : REMAPPR_CANVAS_MONO_VTILED,
+			.msb_first = (k & 2U) != 0U,
+			.lit_is_one = (k & 4U) != 0U,
+		};
+		const bool invert = (k & 8U) != 0U;
+		const size_t n = remappr_canvas_band_bytes(&f, 21, 8);
+
+		zassert_equal(remappr_canvas_pack(&odd, 21, 16, REMAPPR_CANVAS_ROT_0, invert, &f, 8,
+						  8, got, sizeof(got)),
+			      n);
+		want_pack(&odd, &f, invert, 8, 8, want);
+		zassert_mem_equal(got, want, n, "format %u", k);
+	}
 }
 
 ZTEST_SUITE(canvas, NULL, NULL, before, NULL, NULL);

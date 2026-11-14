@@ -47,6 +47,7 @@
 #include "spi_host_backend.h"
 
 #include <remappr/radio.h>
+#include <remappr/hid_report.h> /* REMAPPR_KBD_NKRO_LEN: the whole keyboard frame (CAP_KBD_EXT) */
 #include <remappr/radio_link.h> /* REMAPPR_LINK_CTRL_FIFO_DEPTH (credit sizing) */
 #include <remappr/radio_proto.h>
 #include <remappr/spi_link.h>
@@ -59,7 +60,7 @@
 #include <zephyr/sys/util.h>
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(remappr_coproc_spi, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_coproc_spi, CONFIG_REMAPPR_COPROC_LOG_LEVEL);
 
 #define COPROC_NODE DT_NODELABEL(remappr_coproc)
 
@@ -137,6 +138,11 @@ static void inject_input(const struct remappr_spi_link_frame *f)
 	case REMAPPR_RADIO_REPORT_KBD_STATE:
 		if (f->len == 1 + REMAPPR_RADIO_KBD_PAYLOAD) {
 			(void)remappr_radio_submit_nkro(&f->payload[1]);
+		} else if (f->len == 1 + REMAPPR_KBD_NKRO_LEN) {
+			/* CAP_KBD_EXT: the whole report; usages past 0x77 ride KBD_EXT. */
+			(void)remappr_radio_submit_nkro(&f->payload[1]);
+			(void)remappr_radio_submit_kbd_ext(
+				&f->payload[1 + REMAPPR_RADIO_KBD_PAYLOAD]);
 		}
 		break;
 	case REMAPPR_RADIO_REPORT_MOUSE:
@@ -188,7 +194,8 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 			.min = REMAPPR_SPI_LINK_VERSION_MIN,
 			.max = REMAPPR_SPI_LINK_VERSION_MAX,
 			.caps = REMAPPR_SPI_LINK_CAP_READBACK |
-				REMAPPR_SPI_LINK_CAP_RADIO_CONFIG,
+				REMAPPR_SPI_LINK_CAP_RADIO_CONFIG |
+				REMAPPR_SPI_LINK_CAP_KBD_EXT,
 		};
 		uint8_t vpl[REMAPPR_SPI_LINK_VERSION_PL_LEN];
 
@@ -431,6 +438,9 @@ static void status_thread_fn(void *a, void *b, void *c)
 			enqueue(ready ? REMAPPR_SPI_LINK_LINK_CONNECTED
 				      : REMAPPR_SPI_LINK_LINK_LOST,
 				0, NULL, 0);
+			/* The LINK status LED follows the same edge, so nothing
+			 * else has to poll the radio for it. */
+			remappr_status_led_link(ready);
 			last_ready = ready;
 		}
 
@@ -450,7 +460,7 @@ static void status_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(status_stack, 1536);
+K_THREAD_STACK_DEFINE(status_stack, CONFIG_REMAPPR_COPROC_STATUS_STACK_SIZE);
 static struct k_thread status_thread;
 
 /* ---- inbound control relay (radio -> main, RUCP §6 split tier) ------------------

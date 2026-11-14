@@ -300,6 +300,7 @@ static const struct remappr_part_setting batt_settings[] = {
 		.max = 600000, .step = 1000, .name = "Read every",
 	},
 };
+REMAPPR_PART_SETTINGS_FIT(batt_settings);
 
 static const struct remappr_part_metric batt_metrics[] = {
 	{.id = REMAPPR_SENSOR_METRIC_BATTERY_LEVEL, .max = 100},
