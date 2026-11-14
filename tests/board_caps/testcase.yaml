@@ -5,3 +5,11 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr capabilities
+  remappr.board_caps.inferred:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr capabilities
+    extra_args:
+      - EXTRA_DTC_OVERLAY_FILE=inferred.overlay

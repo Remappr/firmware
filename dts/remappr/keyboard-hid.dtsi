@@ -1,0 +1,69 @@
+/*
+ * The keyboard's USB HID interfaces, shared by every keyboard_node board.
+ * keyboard_node's app.overlay includes it for a board with no overlay of its
+ * own (a custom board with a generated shield), and each board overlay in
+ * app/keyboard_node/boards/ includes it, so the interfaces are written once.
+ * A board drops one with `&hid_mouse { status = "disabled"; };`.
+ *
+ * The order is the USB interface order: the boot keyboard is IF0.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	/*
+	 * Keyboard HID interface (architecture plan §29, IF0): the boot 6KRO
+	 * 8-byte report [mods][reserved][6 keys]. IN-only: the LED OUTPUT report
+	 * is carried over the control endpoint (SET_REPORT), so there is no
+	 * interrupt OUT endpoint (a stray OUT endpoint with no backing Output
+	 * report made ASUS/AMI UEFI refuse to bind IF0). Full NKRO lives on the
+	 * separate hid_nkro interface below. 1 ms IN polling (1 kHz tier).
+	 */
+	hid_kbd: hid_kbd {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard";
+		protocol-code = "keyboard";
+		in-report-size = <8>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* NKRO keyboard interface: the modifier + bitmap report on a separate
+	 * non-boot interface, so the boot keyboard above stays a plain 8-byte
+	 * 6KRO report a BIOS/UEFI can parse without SET_PROTOCOL(Boot). */
+	hid_nkro: hid_nkro {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Keyboard NKRO";
+		in-report-size = <22>; /* REMAPPR_KBD_NKRO_LEN: modifiers + usages 0..0xA7 */
+		in-polling-period-us = <1000>;
+	};
+
+	/* Consumer-control HID interface (§5.2 media keys): one 16-bit usage
+	 * slot (0 = released), input-only, no boot protocol. Backs &consumer. */
+	hid_consumer: hid_consumer {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Consumer";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* System-control HID interface (§5.2 power/sleep/wake): 16-bit usage
+	 * slot, input-only, no boot protocol. Backs &syscontrol. */
+	hid_sysctrl: hid_sysctrl {
+		compatible = "zephyr,hid-device";
+		label = "Remappr System Control";
+		in-report-size = <2>;
+		in-polling-period-us = <1000>;
+	};
+
+	/* Pointer HID interface (§F mouse bindings): 7-byte report
+	 * [buttons u8 | dx i16 | dy i16 | wheel i8 | pan i8], byte-identical to
+	 * the §15 radio mouse payload and the dongle's mouse interface.
+	 * Input-only, no boot protocol. Backs &mousekey / &mousemove / &scroll. */
+	hid_mouse: hid_mouse {
+		compatible = "zephyr,hid-device";
+		label = "Remappr Pointer";
+		protocol-code = "mouse";
+		in-report-size = <7>;
+		in-polling-period-us = <1000>;
+	};
+};

@@ -88,6 +88,14 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
  * pulled above). */
 #include <remappr/node_bus.h>
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* The boot role push to the radio (end of kb_services_start): asks the node bus
+ * whether this node is the main, in the election's role bits. Needed whatever
+ * HID_STATE and POSITION_FWD are; before, a board with a node bus and a radio
+ * link but neither of those did not compile. */
+#include <remappr/node_bus.h>
+#include <remappr/node_election.h>
+#endif
 
 /* Built-in fallback keymap: position -> plain KEY behavior. Used when no valid
  * stored config is present — the keyboard always types (§24). */
@@ -434,9 +442,12 @@ static void kb_run_loop(void)
 		kb_screen_follow(); /* a page may show the active layer */
 #endif
 
-#if defined(CONFIG_REMAPPR_RGB_LED)
+#if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && \
+	defined(CONFIG_REMAPPR_RGB_LED)
 		/* Follow the engine's active layer so per-key colors track layer
-		 * changes (momentary holds, app SET_BASE_LAYER, etc.). */
+		 * changes (momentary holds, app SET_BASE_LAYER, etc.). The per-key
+		 * map lives in the stored config, so only with the flash store
+		 * (kb_rgb.c, kb_internal.h). */
 		{
 			uint8_t al = remappr_engine_active_layer(&engine);
 
@@ -622,9 +633,13 @@ static int kb_start_transports(void)
  * initialized (read by rgb_apply_from_store). Shared by both entry points. */
 static void kb_rgb_boot_seed(void)
 {
+#if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	/* The per-key map comes from the stored config; without the flash store
+	 * there is none and the strip runs effects only. */
 	rgb_apply_from_store();
 	rgb_last_layer = remappr_engine_active_layer(&engine);
 	remappr_rgb_led_set_layer(rgb_last_layer);
+#endif
 
 	/* Seed a default effect so the strip is visibly alive on boot even with
 	 * no pushed config. A per-key map (when present) takes render priority,

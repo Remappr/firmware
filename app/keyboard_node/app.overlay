@@ -1,0 +1,14 @@
+/*
+ * keyboard_node on a board with no overlay of its own in boards/: a custom
+ * board, with the shield the client board generator made from its JSON
+ * (-Dkeyboard_node_SHIELD=<id>). Zephyr reads this file only when
+ * boards/<board>.overlay does not exist. It carries what every keyboard
+ * needs and no board carries: the USB HID interfaces, and the control
+ * interface the app configures the keyboard through. Everything else is
+ * hardware, and comes from the shield.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/keyboard-hid.dtsi>
+#include <remappr/control-hid.dtsi>
