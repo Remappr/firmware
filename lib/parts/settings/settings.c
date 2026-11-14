@@ -112,35 +112,32 @@ static bool seen_before(const struct remappr_part_entry *e, uint16_t i)
 	return false;
 }
 
-static int entry_check(const struct remappr_part_entry *e,
-		       const struct remappr_part_desc *const *sensors,
-		       uint8_t sensor_count)
+static int entry_check(const struct remappr_part_entry *e, remappr_part_desc_at_fn desc_at,
+		       const void *ctx, uint8_t sensor_count)
 {
 	if (e->sensor >= sensor_count) {
 		return REMAPPR_CONFIG_ERR_REFERENCE;
 	}
 
-	const struct remappr_part_setting *s =
-		remappr_part_setting_find(sensors[e->sensor], e->id);
+	const struct remappr_part_desc *d = desc_at(ctx, e->sensor);
+	const struct remappr_part_setting *s = remappr_part_setting_find(d, e->id);
 
 	if (s == NULL || (s->flags & REMAPPR_PART_FLAG_PERSONALITY)) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
-	if (e->ch >= remappr_part_channels(sensors[e->sensor]) ||
-	    (e->ch != 0U && !remappr_part_per_channel(s))) {
+	if (e->ch >= remappr_part_channels(d) || (e->ch != 0U && !remappr_part_per_channel(s))) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 	return (remappr_part_value_check(s, e->value) == 0) ? REMAPPR_CONFIG_OK
 								: REMAPPR_CONFIG_ERR_BOUNDS;
 }
 
-int remappr_part_entries_check(const struct remappr_part_entry *entries,
-				 uint16_t count,
-				 const struct remappr_part_desc *const *sensors,
-				 uint8_t sensor_count)
+int remappr_part_entries_check_at(const struct remappr_part_entry *entries, uint16_t count,
+				  remappr_part_desc_at_fn desc_at, const void *ctx,
+				  uint8_t sensor_count)
 {
 	for (uint16_t i = 0; i < count; i++) {
-		const int rc = entry_check(&entries[i], sensors, sensor_count);
+		const int rc = entry_check(&entries[i], desc_at, ctx, sensor_count);
 
 		if (rc != REMAPPR_CONFIG_OK) {
 			return rc;
@@ -150,4 +147,20 @@ int remappr_part_entries_check(const struct remappr_part_entry *entries,
 		}
 	}
 	return REMAPPR_CONFIG_OK;
+}
+
+/* remappr_part_entries_check's array, read by index. */
+static const struct remappr_part_desc *array_at(const void *ctx, uint8_t index)
+{
+	const struct remappr_part_desc *const *sensors = ctx;
+
+	return sensors[index];
+}
+
+int remappr_part_entries_check(const struct remappr_part_entry *entries,
+				 uint16_t count,
+				 const struct remappr_part_desc *const *sensors,
+				 uint8_t sensor_count)
+{
+	return remappr_part_entries_check_at(entries, count, array_at, sensors, sensor_count);
 }

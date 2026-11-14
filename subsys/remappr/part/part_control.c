@@ -81,7 +81,7 @@ static int op_get(void *user, uint8_t i, uint8_t ch, uint8_t id, int32_t *value,
 
 	err = part->api->get(part->dev, c, id, value);
 	/* A personality setting has no default of its own: it is what it is. */
-	*dflt = (s->flags & REMAPPR_PART_FLAG_PERSONALITY) ? *value : part_states[i].dflt[c][pos];
+	*dflt = (s->flags & REMAPPR_PART_FLAG_PERSONALITY) ? *value : part_state(i)->dflt[c][pos];
 	k_mutex_unlock(&part_lock);
 	return err;
 }
@@ -136,7 +136,7 @@ static int op_set(void *user, uint8_t i, uint8_t ch, uint8_t id, int32_t value,
 				     applied);
 	}
 	if (err == 0) {
-		part_states[i].live[ch] |= BIT(pos);
+		part_state(i)->live[ch] |= BIT(pos);
 	}
 	k_mutex_unlock(&part_lock);
 	return err;
@@ -203,10 +203,10 @@ static void keep_result(uint8_t i, uint8_t proc, int pos, uint8_t first, uint8_t
 		return;
 	}
 	for (uint8_t c = first; c <= last; c++) {
-		if (!(part_states[i].store_due[c] & bit)) {
+		if (!(part_state(i)->store_due[c] & bit)) {
 			continue;
 		}
-		part_states[i].store_due[c] &= (uint8_t)~bit;
+		part_state(i)->store_due[c] &= (uint8_t)~bit;
 		if (part->desc->procedures[pos].flags & REMAPPR_PART_PROC_HAS_RESULT) {
 			part_store_save(i, c, proc);
 		}
@@ -227,7 +227,7 @@ static void after_step(uint8_t i, uint8_t proc, int pos, uint8_t step, uint8_t f
 {
 	for (uint8_t c = first; c <= last; c++) {
 		if (step == REMAPPR_PART_STEP_BEGIN) {
-			part_states[i].store_due[c] |= (uint8_t)BIT(pos);
+			part_state(i)->store_due[c] |= (uint8_t)BIT(pos);
 		} else if (step == REMAPPR_PART_STEP_RESET) {
 			part_store_forget(i, c, proc);
 		} else if (step == REMAPPR_PART_STEP_UNDO) {

@@ -116,8 +116,28 @@ struct remappr_part_off_wake {
 	uint8_t hold_count;
 };
 
+#if defined(CONFIG_REMAPPR_PART)
+/** The subsystem's own state for one part (subsys/remappr/part): each
+ *  REMAPPR_PART_DEFINE allocates one, so an image holds exactly as many as
+ *  it has parts. Every field is under the subsystem's lock; adapters never
+ *  touch it. Indexed by channel where a setting or procedure is PER_CHANNEL;
+ *  everything else lives on channel 0. */
+struct remappr_part_slot {
+	/* Each setting's default, by channel and descriptor position: the
+	 * hardware's value at settle with the board's defaults over it. */
+	int32_t dflt[CONFIG_REMAPPR_PART_CHANNELS_MAX][CONFIG_REMAPPR_PART_SETTINGS_MAX];
+	uint32_t known[CONFIG_REMAPPR_PART_CHANNELS_MAX]; /* positions whose dflt was captured */
+	uint32_t live[CONFIG_REMAPPR_PART_CHANNELS_MAX];  /* positions holding a live SET      */
+	uint32_t early;       /* positions the personality set before settle (ch 0) */
+	uint8_t store_due[CONFIG_REMAPPR_PART_CHANNELS_MAX]; /* procedure positions to store once DONE */
+	bool settled;
+};
+#endif
+
 /** One registered sensor. Constant: lives in flash. */
 struct remappr_part {
+	/** The subsystem's state for this part (REMAPPR_PART_DEFINE sets it). */
+	struct remappr_part_slot *state;
 	const struct remappr_part_desc *desc;
 	const struct device *dev;
 	const struct remappr_part_api *api;
@@ -156,9 +176,14 @@ struct remappr_part {
  *             .desc = &paw3395_desc,
  *             .dev = DEVICE_DT_INST_GET(0),
  *             .api = &paw3395_part_api);
+ *
+ * It also allocates the part's state in RAM, so the subsystem keeps no table
+ * sized for the most parts a device could have.
  */
 #define REMAPPR_PART_DEFINE(_name, ...)                                                            \
-	static const STRUCT_SECTION_ITERABLE(remappr_part, _name) = {__VA_ARGS__}
+	static struct remappr_part_slot _name##_slot;                                             \
+	static const STRUCT_SECTION_ITERABLE(remappr_part, _name) = {.state = &_name##_slot,       \
+								     __VA_ARGS__}
 
 /** A build-time check that the settings table @p _settings (an array) fits
  *  the subsystem's per-part state, CONFIG_REMAPPR_PART_SETTINGS_MAX. Put it
