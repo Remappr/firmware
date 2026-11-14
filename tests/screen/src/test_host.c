@@ -15,9 +15,11 @@
 #include <remappr/config_consumer.h>
 #include <remappr/config_store.h>
 #include <remappr/control.h>
+#include <remappr/display_part.h>
 #include <remappr/host_values.h>
 #include <remappr/host_values_svc.h>
 #include <remappr/part_registry.h>
+#include <remappr/power_svc.h>
 #include <remappr/screen_svc.h>
 
 #include "display_builder.h"
@@ -146,6 +148,78 @@ ZTEST(host, test_values_reach_the_screen)
 	zassert_equal(host(REMAPPR_HOST_CLEAR, NULL, 0, resp), REMAPPR_CTRL_OK);
 	zassert_equal(remappr_screen_read(REMAPPR_SCREEN_SRC_HOST + REMAPPR_HOST_KEY_CPU, &v),
 		      -ENODATA);
+}
+
+/* ---- periodic redraw: only for what changes with no notice, never asleep ---- */
+
+/* Pixel of the CPU bar 30 % along: lit while CPU = 37, dark once it expired. */
+#define BAR_X (1 + 30)
+#define BAR_Y 22
+/* Long enough for a value to expire and the next periodic redraw to show it. */
+#define EXPIRE_MS (CONFIG_REMAPPR_HOST_VALUES_TTL_MS + 2 * CONFIG_REMAPPR_SCREEN_TICK_MS)
+
+static bool bar_lit(void)
+{
+	k_msleep(20);
+	struct remappr_canvas *cv = remappr_display_begin(0);
+	const bool on = remappr_canvas_get(cv, BAR_X, BAR_Y);
+
+	(void)remappr_display_end(0);
+	return on;
+}
+
+/* A page with one bar of the host's CPU value, and CPU = 37 pushed. */
+static void cpu_bar_page(void)
+{
+	static uint8_t page[1][4];
+	static const struct tw w[] = {
+		{.kind = REMAPPR_SCREEN_BAR, .x = 0, .y = 20, .w = 102, .h = 6, .arg2 = 100,
+		 .source = REMAPPR_SCREEN_SRC_HOST + REMAPPR_HOST_KEY_CPU},
+	};
+	const struct tdisplay d = {.ver = 1, .pages = page, .page_count = 1, .widgets = w,
+				   .widget_count = 1};
+	const uint8_t cpu[4] = {37, 0, 0, 0};
+
+	zassert_ok(remappr_part_start());
+	page[0][0] = part_a();
+	page[0][2] = 1;
+	bb_init(&hb);
+	bb_display(&hb, &d);
+	bb_finalize(&hb, 1, 1, 1);
+	remappr_config_consumers_apply(hb.buf, hb.len);
+	zassert_equal(set(REMAPPR_HOST_KEY_CPU, REMAPPR_HOST_INT, 0, 4, cpu, 4), REMAPPR_CTRL_OK);
+	zassert_true(bar_lit(), "a pushed value draws at once");
+}
+
+ZTEST(host, test_expired_value_redraws_on_its_own)
+{
+	cpu_bar_page();
+	k_msleep(EXPIRE_MS);
+	zassert_false(bar_lit(), "the periodic redraw shows the value gone");
+}
+
+ZTEST(host, test_no_periodic_redraw_asleep)
+{
+	const struct remappr_power_settings quick = {
+		.set = REMAPPR_POWER_SET_IDLE | REMAPPR_POWER_SET_SLEEP,
+		.t = {.idle_ms = 50, .sleep_ms = 100},
+	};
+
+	remappr_power_svc_apply(&quick);
+	zassert_ok(remappr_power_svc_start());
+	k_msleep(300);
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_SLEEP);
+
+	cpu_bar_page();
+	k_msleep(EXPIRE_MS);
+	zassert_true(bar_lit(), "asleep: no periodic redraw, the old frame stays");
+
+	remappr_power_svc_activity();
+	k_msleep(50);
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_ACTIVE);
+	zassert_false(bar_lit(), "waking redraws at once");
+
+	remappr_power_svc_apply(NULL);
 }
 
 ZTEST_SUITE(host, NULL, setup, NULL, after, NULL);
