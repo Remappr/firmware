@@ -9,5 +9,5 @@
     {"a": "main:port_dn", "b": "mid:port_up"},
     {"a": "mid:port_dn",  "b": "leaf:port_up"}
   ],
-  "success": {"node": "mid", "contains": "ELECTED MAIN"}
+  "success": {"node": "mid", "contains": "ELECTED MAIN", "after_cut": true}
 }
