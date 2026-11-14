@@ -1,0 +1,524 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Remappr control protocol: wire constants, names and reply parsers.
+
+Shared by control_cli.py, the §19 auth tools and the blob builders. It needs
+no HID library, so a builder that only wants a table (make_mouse_blob
+--sensor) and the unit tests run without hidapi. The transport lives in
+remappr_link.py. Every value mirrors a firmware header, named beside it.
+"""
+
+from __future__ import annotations
+
+import struct
+
+class ControlError(Exception):
+    """A control round-trip failed: transport, framing or device status."""
+
+
+class Timeout(ControlError):
+    """No reply (or no next fragment) arrived in time. Retryable for an
+    idempotent read; never for a mutation, which may already have run."""
+
+
+class FragmentLost(Timeout):
+    """A §9.2 FRAG chain arrived with a hole the per-fragment sequence (§4.2)
+    exposed — a fragment was dropped in transit. Retryable like a timeout."""
+
+
+class StatusError(ControlError):
+    """The device answered with a non-OK status (``.status``)."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
+class AuthError(ControlError):
+    """A §19 sealed exchange failed: no session, a reply that does not
+    authenticate, or a replayed reply."""
+
+
+REMAPPR_VID = 0x1209
+KEYBOARD_PID = 0x0001
+DONGLE_PID = 0x0002
+JOYSTICK_PID = 0x0004
+MOUSE_PID = 0x0003  # the device with a sensor today; --pid picks another
+CONTROL_USAGE_PAGE = 0xFF00
+
+REPORT_LEN = 64
+REQ_HDR_LEN = 4
+RESP_HDR_LEN = 6
+
+# Commands (include/remappr/control.h).
+CMD_GET_DEVICE_INFO = 0x01
+CMD_GET_SCHEMA_VERSION = 0x02
+CMD_GET_PERSONALITY_MAP = 0x04
+CMD_GET_LIMITS = 0x06  # COMMON: chunk/frame limits + §7.4.1 feature bitmask
+CMD_GET_LINK_LIMITS = 0x09  # COMMON §8 (N6): link-profile knob min/max ranges
+
+# enum remappr_link_profile_knob order (include/remappr/link_profile.h), for the
+# GET_LINK_LIMITS pretty-print.
+LINK_PROFILE_KNOBS = [
+    "usart_baud", "t_elect_ms", "elect_heartbeat_ms", "elect_miss_limit",
+    "candidacy_stable_ms", "demotion_delay_ms", "handover_min_interval_ms",
+    "power_tier",
+]
+CMD_UNPAIR_RADIO = 0x18  # COMMON: forget the bonded dongle, re-arm (owner-sealed)
+
+# GET_LIMITS feature_bitmask (§7.4.1; include/remappr/control.h REMAPPR_FEAT_*).
+LIMITS_FEATURE_BITS = (
+    (1 << 0, "hold-trigger-on-release"),
+    (1 << 1, "caps-word-idle"),
+    (1 << 2, "sticky-release-after"),
+    (1 << 3, "macro-defaults"),
+    (1 << 4, "matrix-poll-period"),
+    (1 << 5, "layer-tail-v3"),
+    (1 << 6, "tbl-slider"),
+    (1 << 7, "tbl-display"),
+    (1 << 8, "tbl-power"),
+    (1 << 9, "tbl-sensor-v2"),
+    (1 << 10, "tbl-mouse-v3"),
+    (1 << 11, "unpair-action"),
+)
+CMD_GET_DIAGNOSTICS = 0x50
+CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
+# GET_ERROR_COUNTERS relay tail (flags bit1): one u16 per outcome, in the
+# include/remappr/relay_stats.h enum order.
+ERR_F_RELAY_VALID = 0x02
+RELAY_STAT_NAMES = (
+    "rx ok", "rx not linked", "rx replay", "rx MIC fail", "rx malformed",
+    "rx abuse trip", "rx event q full", "rx request q full",
+    "tx reply q full", "tx stage fail", "tx staged", "tx ACKed", "tx retry",
+    "tx gave up", "tx superseded", "tx link lost",
+)
+CMD_GET_RATE_LIMITS = 0x52      # §7.4: ver|mask|u16 usb_cap|u16 radio_cap|u16 current
+CMD_SET_REPORT_RATE = 0x53      # §7.4: arg u16 desired_hz; reply u16 applied_hz
+CMD_GET_CLUSTER_DIAG = 0x54     # §N4b-3: ver|local_role|flags|u16 term|peer_count|peers
+                                # §N4c tail (POSITION_FWD coord): u32 no_node|u32 oob
+CMD_SUBSCRIBE_EVENTS = 0x07     # RUCP §7.5: arg u32 class mask; reply active mask
+CMD_UNSUBSCRIBE = 0x08          # RUCP §7.5: arg u32 class mask (absent = all)
+
+# Diagnostics frame (§20, include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
+# (adds ext_flags/link_state/battery/uptime). Decoder accepts both.
+DIAG_LINK_NAMES = {0: "unknown", 1: "down", 2: "up"}
+DIAG_POOL_NAMES = ["cells", "combos", "subs", "macros", "conditionals",
+                   "key_overrides", "leaders"]
+CMD_WRITE_CONFIG_BEGIN = 0x10
+CMD_WRITE_CONFIG_CHUNK = 0x11
+CMD_VALIDATE_CONFIG = 0x12
+CMD_COMMIT_CONFIG = 0x13
+CMD_ROLLBACK_CONFIG = 0x14     # back to the config before the last COMMIT
+CMD_READ_CONFIG_CHUNK = 0x15   # arg: u32 offset | u16 want -> blob bytes (redacted)
+
+# Universal (RUCP) framing: [0xE2][UCH:8][inner]. UCH = version|ns|flags|
+# request_id|target_node(u16 LE)|reserved(u16). See docs/universal-request-
+# response-protocol.md §4.2 + include/remappr/control.h.
+UNIVERSAL_TAG = 0xE2
+SEALED_TAG = 0xE1
+UCH_LEN = 8
+UCH_VERSION = 2
+UCH_FLAG_RESP = 0x01
+UCH_FLAG_EVENT = 0x02        # bit1: unsolicited subscription event (§7.5)
+UCH_FLAG_FRAG_MORE = 0x04   # bit2: more fragments follow for this request_id
+UCH_FLAG_FRAG_FIRST = 0x08  # bit3: first fragment of a multi-frame reply
+UCH_REQUEST_ID_NONE = 0xFF
+
+# §9.2 reassembly bound: cap one in-flight chain's reassembled inner response and
+# bound the inter-fragment wait, so a stuck/hostile chain cannot grow unboundedly.
+FRAG_REASSEMBLY_CAP = 4096
+FRAG_INTER_TIMEOUT_MS = 2000
+
+# A relayed read (target > 0) can hit the transient §10 ERR_STATE (3) when the
+# 2.4 GHz link flaps mid round-trip. Retry the read a few times (the link
+# re-links in ~0.5 s) so a multi-chunk read (layout/config) doesn't abort on one
+# dropped hop. Reads are idempotent; mutations must not opt in. Mirrors the TS
+# client's RELAY_READ_RETRIES (src/remappr/rpc.ts).
+STATUS_ERR_STATE = 3
+RELAY_READ_RETRIES = 4
+RELAY_RETRY_BACKOFF_S = 0.1
+# A valid relayed node reply lands in ~100 ms; don't wait the dongle's full 1 s
+# §10 ERR_STATE on a dropped packet — fast-fail the read at 500 ms and retry. The
+# late reply/ERR_STATE for the abandoned request_id is filtered out by rid, so a
+# fresh attempt is safe. (Mirrors the TS client's RELAY_READ_TIMEOUT_MS.)
+RELAY_READ_TIMEOUT_MS = 500
+
+# Namespaces (RUCP §5.1).
+NS_COMMON = 0x00
+NS_KEYBOARD = 0x01
+NS_MOUSE = 0x02
+NS_JOYSTICK = 0x03
+NS_LIGHTING = 0x05
+NS_DONGLE = 0x07
+NS_INPUT = 0x09  # personality-neutral input verbs (input-layout plan §2)
+NS_SENSOR = 0x0A  # sensor settings of any sensor class (sensor-settings plan §3)
+NS_HOST = 0x0B  # values the host pushes for the screens (display part design §4)
+HOST_GET_KEYS, HOST_SET_VALUE, HOST_CLEAR = 0x01, 0x02, 0x03
+HOST_INT, HOST_TEXT, HOST_TIME = 0, 1, 2
+HOST_KEYS = {"time": 0x01, "cpu": 0x02, "ram": 0x03, "media-title": 0x04,
+             "media-artist": 0x05, "volume": 0x06, "notification": 0x07,
+             **{f"user{i}": 0x10 + i for i in range(16)}}
+HOST_DATA_MAX = 20
+
+# DONGLE-namespace verbs (RUCP §5.9).
+DONGLE_LIST_NODES = 0x01
+DONGLE_GET_NODE_INFO = 0x02
+DONGLE_OPEN_PAIR_WINDOW = 0x03  # arg[0]: 1 open (default) / 0 close
+DONGLE_FORGET_NODE = 0x04       # arg: u16 short_id — unbond a node
+DONGLE_CLEAR_ALL_BONDS = 0x05   # no arg — wipe the whole bond table
+DONGLE_GET_MASTER = 0x06        # no arg — node record of the topology master (§5)
+DONGLE_SET_NKRO = 0x07          # arg[0]: 1 NKRO / 0 boot 6KRO; no arg = query
+DONGLE_GET_LINK_STATS = 0x08    # no arg — §16 hop map + live PER window
+DONGLE_GET_PIPE_TABLE = 0x09    # no arg — raw pipe table (every pipe 1..7)
+DONGLE_ENTER_BOOTLOADER = 0x0A  # arg "DFU!" — reboot into the board's bootloader
+DONGLE_ENTER_BOOTLOADER_ARG = b"DFU!"
+DONGLE_CHANGE_CHANNELS = 0x0B   # arg u8 mode (0 bad, 1 list + u8 n + channels)
+
+# One DONGLE LIST_NODES / GET_NODE_INFO / GET_MASTER record (§5.9). v3: +node_role.
+NODE_REC_LEN = 15
+
+# MOUSE-namespace verbs (RUCP §5.4) — namespace-scoped opcodes (0xE2-only).
+MOUSE_GET_MOTION_CONFIG = 0x01  # -> ver|rsvd|u16 min|max|step|dpi|u8 accel|scroll
+MOUSE_SET_DPI = 0x02            # arg: u16 dpi LE (sealed/mutating)
+MOUSE_SET_ACCEL_PROFILE = 0x03  # arg: u8 profile (sealed/mutating)
+MOUSE_SET_SCROLL_MODE = 0x04    # arg: u8 mode (sealed/mutating)
+
+# JOYSTICK-namespace verbs (input-layout plan §4) — 0xE2-only, provisional
+# (manifest ns_version 0). "axis" in an argument is the analog input index.
+JOY_GET_AXIS_STATE = 0x01   # -> ver|n|n x {i16 raw, i16 value}|u32 buttons|u8 hat
+JOY_SET_AXIS_MAP = 0x02     # arg: u8 axis|u8 out_axis|u8 flags (sealed, live)
+JOY_SET_DEADZONE = 0x03     # arg: u8 axis|u8 inner|u8 outer (sealed, live)
+JOY_CALIBRATE = 0x04        # arg: u8 axis (0xFF = all)|u8 step (sealed);
+                            # FINISH -> ver|n|n x {u8 inner, u8 outer} (0xFF none)
+JOY_GET_AXIS_CONFIG = 0x05  # -> ver|hat_ways|n|n x 11-B axis config|n x {fuzz, cal_flags}
+JOY_CAL_STEPS = {"begin": 0, "centre": 1, "finish": 2, "cancel": 3, "reset": 4,
+                 "undo": 5}
+JOY_FLAG_INVERT = 0x01
+JOY_FLAG_RADIAL = 0x02
+JOY_CAL_FLAG_UNDO = 0x01
+JOY_CAL_ALL = 0xFF
+JOY_AXIS_NAMES = ("X", "Y", "Z", "Rx", "Ry", "Rz")
+JOY_AXIS_IDS = {"x": 0, "y": 1, "z": 2, "rx": 3, "ry": 4, "rz": 5, "off": 0xFF}
+JOY_CURVE_NAMES = ("linear", "aggressive", "relaxed", "precise")
+JOY_HAT_NAMES = ("up", "up-right", "right", "down-right", "down", "down-left",
+                 "left", "up-left", "centred")
+
+# PART-namespace verbs (0x0A, was SENSOR; docs/part-wire-v1.md) — 0xE2-only,
+# frozen at ns_version 1. Every verb names the part by index and, where it
+# matters, the channel. A device at ns_version 0 (GET_SENSORS reply version 1)
+# takes SET / RUN without the channel byte.
+SENSOR_GET_SENSORS = 0x01           # arg: u8 first -> ver|total|n|n x part rec
+SENSOR_GET_SETTING = 0x02           # arg: u8 part|u8 position[|u8 ch] -> descriptor + value
+SENSOR_SET_SETTING = 0x03           # arg: u8 part|u8 id|u8 ch|i32 value -> i32 applied (live)
+SENSOR_GET_PROCEDURE = 0x04         # arg: u8 part|u8 position
+SENSOR_RUN_PROCEDURE = 0x05         # arg: u8 part|u8 id|u8 step|u8 ch -> status
+SENSOR_GET_PROCEDURE_STATUS = 0x06  # arg: u8 part|u8 id[|u8 ch] -> status
+SENSOR_GET_METRICS = 0x07           # arg: u8 part[|u8 ch] -> ver|n|n x {u8 id, i32 v, i32 max}
+SENSOR_GET_IO = 0x08                # arg: u8 part[|u8 first]
+SENSOR_GET_PROCEDURE_RESULT = 0x09  # arg: u8 part|u8 id|u8 ch -> ver|n|n x {u8 id, i32 v}
+SENSOR_CH_ALL = 0xFF
+SENSOR_CLASS_NAMES = {1: "pointer", 2: "touch", 3: "imu", 4: "analog", 5: "matrix",
+                      6: "encoder", 7: "buttons", 8: "led-strip", 9: "led",
+                      10: "haptic", 11: "display", 12: "slider", 13: "battery"}
+SENSOR_TYPE_NAMES = {1: "bool", 2: "int", 3: "enum"}
+SENSOR_UNIT_NAMES = {0: "", 1: " ms", 2: " us", 3: " deg", 4: " cpi", 5: " %"}
+SENSOR_FLAG_ADVANCED, SENSOR_FLAG_NEEDS_PROC, SENSOR_FLAG_PERSONALITY = 1, 2, 4
+SENSOR_FLAG_PER_CHANNEL = 8
+SENSOR_STEPS = {"begin": 0, "next": 1, "cancel": 2, "reset": 3, "undo": 4}
+SENSOR_STATE_NAMES = ("idle", "running", "done", "failed")
+# Registry names (include/dt-bindings/remappr/sensor.h): labels only, never a
+# list of what a sensor supports — the device says that.
+SENSOR_SETTING_IDS = {
+    "resolution": 0x01, "read-period": 0x02, "lift-cutoff": 0x10,
+    "angle-snap": 0x11, "angle-tune": 0x12, "performance-mode": 0x13,
+    "stay-awake": 0x14, "motion-sync": 0x15, "run-downshift-ms": 0x20,
+    "rest1-period-ms": 0x21, "rest1-downshift-ms": 0x22, "rest2-period-ms": 0x23,
+    "rest2-downshift-ms": 0x24, "rest3-period-ms": 0x25, "scan-period-ms": 0x30,
+    "debounce-press-ms": 0x31, "debounce-release-ms": 0x32, "axis-invert": 0x40,
+    "axis-radial": 0x41, "axis-curve": 0x42, "deadzone-inner": 0x43, "deadzone-outer": 0x44,
+    "deadband": 0x45,
+    "sleep-scan-ms": 0x33, "eager-press": 0x34, "sleep-mode": 0x50, "sleep-dim-pct": 0x51,
+    "battery-low-pct": 0x60, "battery-report-ms": 0x61, "battery-show": 0x62,
+    "brightness": 0x70, "invert": 0x71, "rotation": 0x72,
+}
+SENSOR_SETTING_NAMES = {v: k for k, v in SENSOR_SETTING_IDS.items()}
+SENSOR_PROC_IDS = {"lift-calibration": 0x01, "axis-calibration": 0x02}
+SENSOR_METRIC_NAMES = {1: "surface quality", 2: "lifted", 3: "shutter", 4: "brightness",
+                       0x10: "raw", 0x11: "cal min", 0x12: "cal centre", 0x13: "cal max",
+                       0x14: "fuzz", 0x20: "battery level", 0x21: "battery mV",
+                       0x22: "charging"}
+
+# INPUT-namespace verbs (input-layout plan §2) — 0xE2-only.
+INPUT_GET_INPUT_LAYOUT = 0x01   # arg: u16 start -> 7-B header + 20-B entries
+INPUT_LAYOUT_HDR_LEN = 7        # u8 version | u8 form | u16 total | u16 start | u8 count
+INPUT_LAYOUT_ENTRY_LEN = 20
+INPUT_POSITION_NONE = 0xFFFF
+# Wire enums (include/remappr/input_layout.h); index = value, append-only.
+INPUT_CLASS_NAMES = ("key", "button", "encoder", "wheel", "sensor", "stick",
+                     "trigger", "hat", "axis", "slider", "display")
+INPUT_SHAPE_NAMES = ("auto", "key", "round", "pill", "stick", "dpad", "hat",
+                     "trigger", "trigger-side", "wheel", "ring", "knob",
+                     "sensor", "mouse-left", "mouse-right", "screen")
+INPUT_FORM_NAMES = ("from personality", "keyboard", "macropad", "mouse",
+                    "gamepad", "flightstick")
+
+# KEYBOARD-namespace verbs (RUCP §5.3).
+KBD_GET_KEYMAP_BOUNDS = 0x42
+KBD_GET_KEY_LAYOUT = 0x43
+KBD_GET_UNICODE_MODE = 0x44     # §5.2-E: -> u8 mode | u8 supported bitmask
+KBD_SET_UNICODE_MODE = 0x45     # §5.2-E: arg u8 mode (sealed/mutating, persisted)
+
+# Host input methods a &unicode codepoint can be typed with (§5.2-E;
+# enum remappr_unicode_mode in include/remappr/behavior.h). Index = mode value,
+# and bit i of the GET reply's `supported` mask = mode i.
+UNICODE_MODE_NAMES = ("off", "linux", "macos", "windows", "wincompose")
+
+# LIGHTING-namespace output-feedback verbs (RUCP §5.7, sealed/mutating —
+# served plaintext while the node's §19 auth is dev-disabled).
+LIGHT_HAPTIC_PULSE = 0x33       # arg: effect, intensity, u16 duration_ms LE
+LIGHT_SET_DISPLAY = 0x34        # arg: DISPLAY_DATA body (slot, flags, len, text)
+
+# Device role (enum remappr_role, include/remappr/role.h) — reported by
+# GET_PERSONALITY_MAP byte 0. A dongle (role 1) self-identifies here.
+# enum remappr_personality (role.h) — LIST_NODES / GET_NODE_INFO carry it.
+PERSONALITY_NAMES = {0: "unknown", 1: "keyboard", 2: "mouse", 3: "recovery",
+                     4: "dongle", 5: "joystick"}
+# enum remappr_radio_device_type (radio_proto.h) — GET_PIPE_TABLE carries it.
+RADIO_DEVICE_TYPE_NAMES = {0: "none", 1: "keyboard", 2: "mouse",
+                           3: "config-tool", 4: "joystick"}
+ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
+              4: "devkit"}
+
+# Hardware capability bits (enum remappr_capability, include/remappr/
+# capabilities.h) — GET_PERSONALITY_MAP's trailing u32 hw_caps.
+HW_CAP_NAMES = {
+    0: "usb", 1: "usb-hid", 2: "radio-2g4", 3: "ble", 4: "buttons",
+    5: "matrix", 6: "encoders", 7: "sliders", 8: "touch", 9: "pointer",
+    10: "imu", 11: "rgb", 12: "leds", 13: "display", 14: "haptic",
+    15: "battery", 16: "flash-storage", 17: "analog-axes", 18: "power-off",
+    24: "hid-gamepad",
+}
+
+
+def hw_caps_of(personality_map: bytes) -> int | None:
+    """The u32 hw_caps after the namespace records, or None if absent."""
+    if len(personality_map) < 4:
+        return None
+    off = 4 + 3 * personality_map[3]
+    if len(personality_map) < off + 4:
+        return None
+    return struct.unpack_from("<I", personality_map, off)[0]
+
+
+def hw_cap_names(bits: int) -> str:
+    names = [HW_CAP_NAMES.get(i, f"bit{i}") for i in range(32) if bits >> i & 1]
+    return ", ".join(names) or "none"
+
+# Unsolicited event frames share the IN endpoint; byte 0 distinguishes them from
+# control responses (which lead with the echoed command id, 0x01..0x7F).
+EVENT_TAG = 0xE0
+EVENT_HDR_LEN = 4
+EVT_INPUT = 0x01
+
+# RUCP §7.5 events ride a UCH(EVENT) frame ([0xE2][UCH flag EVENT][event_id|seq|
+# u16 len|payload]) rather than the 0xE0 stream. Event classes = the SUBSCRIBE mask.
+EVT_CLASS_ROLE = 1 << 0     # cluster role transitions (§N4b-3)
+EVT_ROLE = 0x01             # event id: payload u8 role | u8 flags | u16 term LE
+
+INPUT_KIND_NAMES = {0x0: "key", 0x1: "encoder", 0x2: "pointer"}
+
+STATUS_NAMES = {
+    0: "OK",
+    1: "ERR_CMD",
+    2: "ERR_ARG",
+    3: "ERR_STATE",
+    4: "ERR_STORAGE",
+    5: "ERR_INVALID",
+    6: "ERR_VERSION",
+    7: "ERR_ACTIVATE",
+    8: "ERR_AUTH",
+}
+
+
+DEVICE_INFO_LEN = 16
+
+
+def parse_device_info(data: bytes) -> dict:
+    """GET_DEVICE_INFO (h_device_info): u16 proto_min, u16 proto_max, u16
+    schema, u8 fw major/minor/patch, u16 hw_rev, u8 has_active, u32
+    cfg_version. No padding: the firmware version is bytes 6..8."""
+    if len(data) < DEVICE_INFO_LEN:
+        raise ControlError(f"device-info payload too short ({len(data)} B)")
+    (pmin, pmax, schema, fmaj, fmin, fpat, hw, has, cfgv) = struct.unpack(
+        "<HHHBBBHBI", data[:DEVICE_INFO_LEN])
+    return {"proto_min": pmin, "proto_max": pmax, "schema": schema,
+            "fw": f"{fmaj}.{fmin}.{fpat}", "hw_rev": hw, "has_active": bool(has),
+            "cfg_version": cfgv}
+
+
+def decode_node_record(rec: bytes) -> dict:
+    """Decode one NODE_REC_LEN-byte DONGLE node record (RUCP §5.9)."""
+    short_id, personality, pipe, flags, hop, rssi = struct.unpack(
+        "<HBBBBb", rec[:7])
+    return {
+        "short_id": short_id,
+        "personality": personality,
+        "pipe": pipe,
+        "online": bool(flags & 0x01),  # radio liveness (§15 failsafe), not session
+        "bonded": bool(flags & 0x02),
+        "secured": bool(flags & 0x04),  # crypto session up + online (controllable)
+        "master": bool(flags & 0x08),  # holds a MAIN election bit (§5 topology master)
+        "charging": bool(flags & 0x10),  # its last battery report said charging
+        "hop_count": hop,
+        "rssi": rssi,
+        "device_id_tail": rec[7:13].hex(),
+        "battery": rec[13],  # 0..100, 0xFF = unknown
+        "node_role": rec[14],  # §5 election-role low byte, 0 = unknown (v2/legacy node)
+    }
+
+
+def parse_joy_state(data: bytes) -> dict:
+    """JOYSTICK.GET_AXIS_STATE reply -> {inputs: [(raw, value)], buttons, hat}."""
+    if len(data) < 2 or data[0] != 1:
+        raise ControlError("unknown axis-state reply")
+    n = data[1]
+    if len(data) < 2 + 4 * n + 5:
+        raise ControlError(f"axis-state payload too short ({len(data)} B)")
+    inputs = [struct.unpack_from("<hh", data, 2 + 4 * i) for i in range(n)]
+    buttons, hat = struct.unpack_from("<IB", data, 2 + 4 * n)
+    return {"inputs": inputs, "buttons": buttons, "hat": hat}
+
+
+def parse_joy_config(data: bytes) -> dict:
+    """JOYSTICK.GET_AXIS_CONFIG reply -> {hat_ways, axes: [dict]}."""
+    if len(data) < 3 or data[0] != 1:
+        raise ControlError("unknown axis-config reply")
+    n = data[2]
+    if len(data) < 3 + 11 * n:
+        raise ControlError(f"axis-config payload too short ({len(data)} B)")
+    keys = ("out", "flags", "curve", "inner", "outer", "min", "centre", "max")
+    axes = [dict(zip(keys, struct.unpack_from("<BBBBBhhh", data, 3 + 11 * i)))
+            for i in range(n)]
+    # Firmware with the noise filter appends n x {u8 fuzz, u8 cal_flags}.
+    tail = 3 + 11 * n
+    if len(data) >= tail + 2 * n:
+        for i, a in enumerate(axes):
+            a["fuzz"], a["cal_flags"] = data[tail + 2 * i], data[tail + 2 * i + 1]
+    return {"hat_ways": data[1], "axes": axes}
+
+
+JOY_SUGGEST_NONE = 0xFF
+
+
+def parse_joy_suggest(data: bytes) -> list:
+    """CALIBRATE FINISH reply -> [(inner_pct, outer_pct)] per input, None where
+    nothing was measured. An empty reply (older firmware) -> []."""
+    if not data:
+        return []
+    if len(data) < 2 or data[0] != 1:
+        raise ControlError("unknown calibrate reply")
+    n = data[1]
+    if len(data) < 2 + 2 * n:
+        raise ControlError(f"calibrate payload too short ({len(data)} B)")
+    pct = lambda v: None if v == JOY_SUGGEST_NONE else v  # noqa: E731
+    return [(pct(data[2 + 2 * i]), pct(data[3 + 2 * i])) for i in range(n)]
+
+
+def sensor_name(raw: bytes, off: int) -> tuple[str, int]:
+    n = raw[off]
+    return raw[off + 1:off + 1 + n].decode("ascii", "replace"), off + 1 + n
+
+
+def parse_sensors(data: bytes) -> tuple[int, list[dict]]:
+    """GET_PARTS: (total, the records of this page). Reply version 1 (ns 0) or
+    2 (channels and an IO count)."""
+    if len(data) < 3 or data[0] not in (1, 2):
+        raise ControlError(f"bad GET_SENSORS reply ({data.hex()})")
+    v2 = data[0] == 2
+    c = 1 if v2 else 0
+    recs, off = [], 3
+    for _ in range(data[2]):
+        name, nxt = sensor_name(data, off + 7 + 2 * c)
+        recs.append({"index": data[off], "class": data[off + 1],
+                     "model": struct.unpack_from("<H", data, off + 2)[0],
+                     "channels": max(1, data[off + 4]) if v2 else 1,
+                     "settings": data[off + 4 + c], "procedures": data[off + 5 + c],
+                     "metrics": data[off + 6 + c], "io": data[off + 8] if v2 else 0,
+                     "name": name, "ns1": v2})
+        off = nxt
+    return data[1], recs
+
+
+def parse_setting(data: bytes) -> dict:
+    """GET_SETTING: the descriptor and the value (reply version 1, or 2 with
+    the channel after the unit)."""
+    if len(data) < 14 or data[0] not in (1, 2):
+        raise ControlError(f"bad GET_SETTING reply ({data.hex()})")
+    c = 1 if data[0] == 2 else 0
+    s = {"id": data[1], "type": data[2], "flags": data[3], "unit": data[4],
+         "ch": data[5] if c else 0}
+    s["value"], s["default"] = struct.unpack_from("<ii", data, 5 + c)
+    off = 13 + c
+    if s["type"] == 2:
+        s["min"], s["max"], s["step"] = struct.unpack_from("<iii", data, off)
+        off += 12
+    elif s["type"] == 3:
+        n = data[off]
+        s["options"] = list(data[off + 1:off + 1 + n])
+        s["gated"], s["procedure"] = data[off + 1 + n], data[off + 2 + n]
+        off += 3 + n
+    s["name"], _ = sensor_name(data, off)
+    return s
+
+
+def parse_sensor_status(data: bytes) -> dict:
+    if len(data) < 8 or data[0] != 1:
+        raise ControlError(f"bad procedure status ({data.hex()})")
+    progress, total = struct.unpack_from("<HH", data, 3)
+    # u8 flags (bit0 HAS_RESULT) follows on newer firmware; None when absent.
+    stored = bool(data[8] & 0x01) if len(data) > 8 else None
+    return {"state": data[1], "phase": data[2], "progress": progress,
+            "total": total, "result": data[7], "stored": stored}
+
+
+def enum_name(names: tuple, value: int) -> str:
+    return names[value] if value < len(names) else str(value)
+
+
+def parse_input_layout_page(data: bytes) -> tuple:
+    """Decode one GET_INPUT_LAYOUT reply page (input-layout plan §2):
+    (version, form, total, start, entries). Each entry is a dict with class,
+    shape, input_id, position, x, y, w, h (1/100 key-unit), rot (signed 1/100
+    deg), rotx, roty. Raises ControlError on a short or truncated page."""
+    if len(data) < INPUT_LAYOUT_HDR_LEN:
+        raise ControlError(f"input layout page too short ({len(data)} B)")
+    version, form, total, start, count = struct.unpack(
+        "<BBHHB", data[:INPUT_LAYOUT_HDR_LEN])
+    body = data[INPUT_LAYOUT_HDR_LEN:]
+    if len(body) < count * INPUT_LAYOUT_ENTRY_LEN:
+        raise ControlError(
+            f"input layout page truncated: {len(body)} B for {count} entries")
+    entries = []
+    for i in range(count):
+        off = i * INPUT_LAYOUT_ENTRY_LEN
+        (cls, shape, input_id, position, x, y, w, h, rot, rotx,
+         roty) = struct.unpack("<BBHHHHHHhHH",
+                               body[off:off + INPUT_LAYOUT_ENTRY_LEN])
+        entries.append({"class": cls, "shape": shape, "input_id": input_id,
+                        "position": position, "x": x, "y": y, "w": w, "h": h,
+                        "rot": rot, "rotx": rotx, "roty": roty})
+    return version, form, total, start, entries
+
+
+def decode_input_event(rec: bytes) -> dict:
+    """Decode a 6-byte node_proto INPUT_EVENT record (see lib/node_proto)."""
+    if len(rec) < 6:
+        raise ControlError(f"input event record too short ({len(rec)} B)")
+    b0 = rec[0]
+    return {
+        "kind": b0 >> 4,
+        "pressed": bool(b0 & 0x08),
+        "seq": b0 & 0x07,
+        "src": rec[1],
+        "input_id": rec[2] | (rec[3] << 8),
+        "timestamp": rec[4] | (rec[5] << 8),
+    }
