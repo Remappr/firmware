@@ -206,6 +206,34 @@ def test_wrong_key_reply_does_not_authenticate(node, link, host_key):
         link.mutate(NS_COMMON, 0x10)
 
 
+def test_lost_finish_reply_reruns_the_pair(node, link, host_key):
+    """The node commits FINISH but its reply is lost: a bare FINISH retry
+    would only earn ERR_STATE (no pending key), so the pair re-runs and the
+    node takes the fresh BEGIN as a rekey."""
+    sealed_node(node)
+    node.lose_reply = {rl.CMD_CONTROL_AUTH_FINISH}
+    link.handshake(rl.Session(host_key), target=3, retries=3)
+    cmds = [f[1 + rl.UCH_LEN] for f in node.requests]
+    assert cmds == [rl.CMD_CONTROL_AUTH_BEGIN, rl.CMD_CONTROL_AUTH_FINISH] * 2
+    assert link.mutate(NS_COMMON, 0x10, 3) == b""
+
+
+def test_handshake_err_state_reruns_the_pair(node, link, host_key):
+    sealed_node(node)
+    real_begin, calls = node._begin, []
+    node._begin = lambda: (calls.append(1), (ERR_STATE, b"") if len(calls) == 1
+                           else real_begin())[1]
+    link.handshake(rl.Session(host_key), target=3, retries=3)
+    assert len(calls) == 2 and link.mutate(NS_COMMON, 0x10, 3) == b""
+
+
+def test_handshake_auth_refusal_not_retried(node, link, host_key):
+    node.bonded = b"\x55" * 32
+    with pytest.raises(AuthError, match="bonded to another host key"):
+        link.handshake(rl.Session(host_key), target=3, retries=5)
+    assert len(node.requests) == 2
+
+
 def test_finish_refused_when_bonded_to_another_host(node, link, host_key):
     node.bonded = b"\x55" * 32
     with pytest.raises(AuthError, match="bonded to another host key"):
