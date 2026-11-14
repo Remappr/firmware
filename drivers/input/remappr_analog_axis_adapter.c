@@ -81,6 +81,7 @@ static uint8_t sampled;          /* inputs the driver has reported   */
 static uint32_t generation;
 #if defined(CONFIG_REMAPPR_POWER)
 static int16_t moved_from[INPUTS_MAX]; /* held where activity last counted */
+static uint8_t off_rest;               /* inputs held away from their rest */
 #endif
 
 /* held[], cal[] and shape[] are written by the driver's input callback and by
@@ -299,12 +300,35 @@ static void rim_track(uint8_t input)
  * the activity band (a share of the calibrated range, or the noise filter if
  * wider) from where activity last counted. The first sample only sets the
  * mark. */
+/* An input held away from its rest (a stick off centre, a trigger pulled) and
+ * held steady sends nothing more, so the device would sleep under it and stop
+ * sampling: the host keeps the deflection, and letting go reports nothing. So
+ * while any input is off rest the axes hold the power level at IDLE or above.
+ * Off rest: past the activity band from the calibrated centre (the rest a
+ * calibration takes) and outside the deadzone (the host sees it deflected).
+ * Letting go of the last one is activity: the clock runs from it. */
+static void rest_track(uint8_t i, int16_t h, const struct remappr_joy_cal *k, int32_t band)
+{
+	const bool was = off_rest != 0U;
+	const bool off = abs((int32_t)h - (int32_t)k->centre) > band && remappr_axes_value(i) != 0;
+
+	WRITE_BIT(off_rest, i, off);
+	if (was == (off_rest != 0U)) {
+		return;
+	}
+	remappr_power_svc_hold(!was);
+	if (was) {
+		remappr_power_svc_activity();
+	}
+}
+
 static void activity_track(uint8_t i, bool first, int16_t h, const struct remappr_joy_cal *k)
 {
 	const int32_t span = (int32_t)k->max - (int32_t)k->min;
 	const int32_t band = MAX((int32_t)k->fuzz,
 				 span * CONFIG_REMAPPR_ANALOG_AXIS_ACTIVITY_PCT / 100);
 
+	rest_track(i, h, k, band);
 	if (!first && abs((int32_t)h - (int32_t)moved_from[i]) <= band) {
 		return;
 	}
@@ -876,7 +900,9 @@ static int aa_metrics(const struct device *dev, uint8_t ch, int32_t *values)
 }
 
 /* A stick wakes nothing: asleep or off its driver stops sampling (the device's
- * buttons wake it). Active and idle it keeps sampling, so moving it counts. */
+ * buttons wake it). Active and idle it keeps sampling, so moving it counts. An
+ * input held off rest keeps the level at IDLE (rest_track), so a deflected
+ * stick is never suspended. */
 static int aa_power(const struct device *dev, enum remappr_power_level level)
 {
 #if defined(CONFIG_PM_DEVICE)

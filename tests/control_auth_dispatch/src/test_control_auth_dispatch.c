@@ -1566,7 +1566,9 @@ static uint8_t joy_plain_status(uint8_t cmd, const uint8_t *arg, uint8_t arg_len
 	};
 	uint8_t resp[64];
 
-	memcpy(&buf[13], arg, arg_len);
+	if (arg_len > 0U) { /* memcpy from NULL is undefined even for 0 bytes (UBSan) */
+		memcpy(&buf[13], arg, arg_len);
+	}
 	zassert_true(remappr_control_dispatch_universal(&ctrl, buf, 13U + arg_len,
 							resp, sizeof(resp)) > 0);
 	return resp[1 + REMAPPR_UCH_LEN + 2];

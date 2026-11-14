@@ -1196,6 +1196,70 @@ int remappr_config_decode_actions(const uint8_t *buf, size_t len,
 				  uint16_t out_cap, uint16_t *out_count,
 				  uint16_t *out_num_positions);
 
+/* ---- store gates (audit 2026-11 E #27, #30) ------------------------------ */
+// Pattern check: no GoF pattern (-) — rejected — two pure validators over the existing decoders, a plain rules struct
+
+/**
+ * The keyboard store gate's kind check: a config a keyboard can run. It must
+ * declare the keyboard personality, or none (a config written before
+ * TBL_PERSONALITY, or the seeded built-in keymap), and carry a keymap
+ * (TBL_LAYER and TBL_BINDING). A mouse, joystick or dongle config, or one with
+ * no keymap, is refused instead of becoming active and failing to decode on
+ * every boot.
+ *
+ * @return REMAPPR_CONFIG_OK; REMAPPR_CONFIG_ERR_DEVICE for another declared
+ *         personality; REMAPPR_CONFIG_ERR_MISSING with no keymap;
+ *         REMAPPR_CONFIG_ERR_TABLE_VER / _TABLE_FRAME on a malformed
+ *         TBL_PERSONALITY.
+ */
+int remappr_config_check_keyboard(const uint8_t *buf, size_t len);
+
+/**
+ * The &peripheral gate (audit 2026-11 E #34): every REMAPPR_BH_PERIPHERAL record
+ * in TBL_BEHAVIOR and TBL_SUBS must name a kind (its `tap`, enum
+ * remappr_peripheral_kind) in @p kinds, a bitmask with bit k set for each kind
+ * the image drives. A config that binds a key to a peripheral with no driver is
+ * refused, instead of the key silently doing nothing.
+ *
+ * @return REMAPPR_CONFIG_OK; REMAPPR_CONFIG_ERR_CAPABILITY for a kind outside
+ *         @p kinds; REMAPPR_CONFIG_ERR_TABLE_FRAME for a table whose records
+ *         run past its frame.
+ */
+int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t kinds);
+
+/** Shared tables an image reads (struct remappr_config_shared_rules::tables). */
+#define REMAPPR_SHARED_TBL_RADIO   (1U << 0) /* TBL_RADIO                */
+#define REMAPPR_SHARED_TBL_MOUSE   (1U << 1) /* TBL_MOUSE                */
+#define REMAPPR_SHARED_TBL_ACTIONS (1U << 2) /* TBL_ACTION_BINDING       */
+
+/** Largest accel curve remappr_config_check_shared() holds while it checks. */
+#define REMAPPR_SHARED_ACCEL_POINTS_MAX 16U
+
+/**
+ * What one image reads of the tables more than one image reads. Every image
+ * that reads a shared table runs the same check on it (the decoder's own
+ * framing and range rules, then the image's pool sizes below), so a table one
+ * image refuses is not silently dropped by another. A table the image does not
+ * read (its bit clear) is not checked: it is not that image's to refuse.
+ */
+struct remappr_config_shared_rules {
+	uint8_t  tables;           /**< REMAPPR_SHARED_TBL_* the image reads     */
+	uint8_t  accel_points;     /**< TBL_MOUSE accel points it holds          */
+	uint16_t action_cap;       /**< TBL_ACTION_BINDING records it holds      */
+	uint16_t action_positions; /**< positions a binding may name (0 = any)   */
+};
+
+/**
+ * Check the shared tables of a validated blob against @p rules.
+ *
+ * @return REMAPPR_CONFIG_OK (an absent table passes), or the first failing
+ *         table's negative remappr_config_result; REMAPPR_CONFIG_ERR_BOUNDS
+ *         for more accel points or bindings than the image holds, or a binding
+ *         past @p rules->action_positions.
+ */
+int remappr_config_check_shared(const uint8_t *buf, size_t len,
+				const struct remappr_config_shared_rules *rules);
+
 #ifdef __cplusplus
 }
 #endif

@@ -23,7 +23,7 @@ carries a `TBL_DONGLE` table (`include/remappr/config_blob.h`):
 | PAIR_DONE replay grace | `REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS` (2 s) | 0 – 30 s |
 | HID failsafe (silent node → all keys up) | 100 ms | 50 ms – 2 s |
 | Roster horizon (silent node → listed offline) | 1.5 s | 100 ms – 60 s, not below the failsafe |
-| USB report-buffer wait | `REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS` (2 ms) | 0 – 50 ms |
+| USB report-buffer wait | `REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS` (0 ms) | 0 – 50 ms |
 | Keyboard routing | boot 6KRO | NKRO or boot 6KRO |
 
 A setting the config leaves out keeps its default. A config for another device,

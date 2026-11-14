@@ -25,6 +25,9 @@
 #include <remappr/battery_svc.h>
 #include <remappr/behavior.h>
 #include <remappr/hid.h>
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+#include <remappr/haptic_svc.h> /* &haptic -> the haptic service (§5.2-J) */
+#endif
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h>
 #endif
@@ -398,16 +401,6 @@ static void engine_autocorrect_action(void *user, bool enabled)
 	LOG_INF("Autocorrect behavior: %s", enabled ? "on" : "off");
 }
 
-/* REMAPPR_BH_PERIPHERAL (§5.2-J): forward to the device driver. Most peripherals
- * are HW-gated / app-side; this logs the dispatch so the path is observable. */
-static void engine_peripheral_action(void *user, enum remappr_peripheral_kind kind,
-				     uint16_t code)
-{
-	ARG_UNUSED(user);
-	LOG_INF("Peripheral behavior: kind=%u code=%u (TODO: drive the device)",
-		(unsigned int)kind, (unsigned int)code);
-}
-
 /* REMAPPR_BH_CONSUMER: the Consumer-page usage (0 on release) goes out the one
  * active host link, as the personality adapter routes it. Calling the USB
  * interface directly meant a media key never reached the dongle or BLE, never
@@ -447,7 +440,6 @@ void engine_register_sinks(void)
 	remappr_engine_set_system_cb(&engine, engine_system_action, NULL);
 	remappr_engine_set_unicode_cb(&engine, engine_unicode_action, NULL);
 	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
-	remappr_engine_set_peripheral_cb(&engine, engine_peripheral_action, NULL);
 	remappr_engine_set_consumer_cb(&engine, engine_consumer_action, NULL);
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
 	remappr_engine_set_mouse_cb(&engine, engine_mouse_action, NULL);
@@ -488,6 +480,46 @@ static void engine_sysctrl_action(void *user, uint16_t usage)
 void kb_register_sysctrl_sink(void)
 {
 	remappr_engine_set_sysctrl_cb(&engine, engine_sysctrl_action, NULL);
+}
+
+/* REMAPPR_BH_PERIPHERAL (§5.2-J; audit 2026-11 E #34): HAPTIC fires the haptic
+ * service, the verb's code is the effect (enum remappr_haptic_effect) at full
+ * intensity and the effect's own length, cluster-wide like HAPTIC_PULSE. Every
+ * other kind has no driver, and the store gate refuses a config that binds one
+ * (remappr_config_check_peripherals), so none reaches here from a stored config.
+ *
+ * Registered on BOTH sink paths, like the system-control sink: the personality
+ * adapter has no peripheral action kind, so on an adapter build the behavior
+ * had no sink at all. */
+static void engine_peripheral_action(void *user, enum remappr_peripheral_kind kind,
+				     uint16_t code)
+{
+	ARG_UNUSED(user);
+#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
+	if (kind == REMAPPR_PERIPH_HAPTIC) {
+		struct remappr_haptic_trigger t;
+		int err = remappr_haptic_from_key(code, &t);
+
+		err = (err != 0) ? err : remappr_haptic_fire(&t);
+
+		if (err != 0) {
+			LOG_WRN("Haptic effect %u not fired (%d)", (unsigned int)code, err);
+		}
+		return;
+	}
+#endif
+	LOG_WRN("Peripheral kind %u has no driver on this build; ignored",
+		(unsigned int)kind);
+}
+
+void kb_register_peripheral_sink(void)
+{
+	remappr_engine_set_peripheral_cb(&engine, engine_peripheral_action, NULL);
+}
+
+uint32_t kb_peripheral_kinds(void)
+{
+	return IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC) ? BIT(REMAPPR_PERIPH_HAPTIC) : 0U;
 }
 
 /*

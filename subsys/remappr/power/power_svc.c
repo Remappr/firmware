@@ -33,10 +33,18 @@ static const struct remappr_power_timeouts build_defaults = {
 static struct remappr_power_timeouts timeouts = build_defaults;
 static struct k_spinlock lock;
 static atomic_t last_activity_ms;
+/* Keys (and buttons) down now. A held key sends no events, so the idle clock
+ * would sleep under it (audit 2026-11 #63). A count, not a set: a key matrix
+ * reports every key with one code (INPUT_BTN_TOUCH) and its row and column. */
+static atomic_t held_keys;
 static atomic_t applied = REMAPPR_POWER_ACTIVE;
 /* An off request from another thread (the control verb). apply() runs only on
  * tick_work, so two threads never run the level change side effects at once. */
 static atomic_t off_requested;
+/* Hold sources other than keys: an input that stays off its rest sends no
+ * events while it stays there (a stick or trigger held steady), so the idle
+ * clock would sleep under it. A count: each source holds and releases once. */
+static atomic_t held_inputs;
 static struct k_work_delayable tick_work;
 #if defined(CONFIG_REMAPPR_POWER_OFF)
 static struct k_work_delayable off_work;
@@ -118,6 +126,7 @@ static void tick_handler(struct k_work *work)
 	if (last != clock.last_activity_ms) {
 		(void)remappr_power_activity(&clock, last);
 	}
+	remappr_power_set_held(&clock, atomic_get(&held_keys) > 0 || atomic_get(&held_inputs) > 0);
 
 	const enum remappr_power_level level = remappr_power_tick(&clock, now);
 	const uint32_t next = remappr_power_next_ms(&clock, now);
@@ -134,6 +143,23 @@ void remappr_power_svc_activity(void)
 {
 	atomic_set(&last_activity_ms, (atomic_val_t)now_ms());
 	if (started && atomic_get(&applied) != REMAPPR_POWER_ACTIVE) {
+		(void)k_work_reschedule(&tick_work, K_NO_WAIT);
+	}
+}
+
+void remappr_power_svc_hold(bool on)
+{
+	if (on) {
+		(void)atomic_inc(&held_inputs);
+		return;
+	}
+	atomic_val_t n = atomic_get(&held_inputs);
+
+	while (n > 0 && !atomic_cas(&held_inputs, n, n - 1)) { /* none held: ignored */
+		n = atomic_get(&held_inputs);
+	}
+	/* The clock stopped at IDLE under the hold: let it run on from now. */
+	if (started) {
 		(void)k_work_reschedule(&tick_work, K_NO_WAIT);
 	}
 }
@@ -258,12 +284,31 @@ static bool quiet(const struct input_event *evt)
 	return false;
 }
 
+/* Follow how many keys are down; a release with none counted (pressed before
+ * the clock started) is ignored. */
+static void track_held(const struct input_event *evt)
+{
+	if (evt->type != INPUT_EV_KEY) {
+		return;
+	}
+	if (evt->value != 0) {
+		(void)atomic_inc(&held_keys);
+		return;
+	}
+	atomic_val_t n = atomic_get(&held_keys);
+
+	while (n > 0 && !atomic_cas(&held_keys, n, n - 1)) {
+		n = atomic_get(&held_keys);
+	}
+}
+
 static void input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
 	if (quiet(evt)) {
 		return;
 	}
+	track_held(evt);
 	remappr_power_svc_activity();
 }
 

@@ -446,8 +446,14 @@ static void take(const struct remappr_screen_view *v)
 	scr.page_count = v->page_count;
 	scr.widget_count = v->widget_count;
 	scr.bitmaps_at = v->strings_len;
-	memcpy(scr.data, v->strings, v->strings_len);
-	memcpy(&scr.data[scr.bitmaps_at], v->bitmaps, v->bitmaps_len);
+	/* An absent table leaves the pools NULL: memcpy from NULL is undefined
+	 * even for 0 bytes. */
+	if (v->strings_len > 0U) {
+		memcpy(scr.data, v->strings, v->strings_len);
+	}
+	if (v->bitmaps_len > 0U) {
+		memcpy(&scr.data[scr.bitmaps_at], v->bitmaps, v->bitmaps_len);
+	}
 	for (uint8_t i = 0; i < v->widget_count; i++) {
 		remappr_screen_view_widget(v, i, &scr.widgets[i]);
 	}

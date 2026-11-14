@@ -143,6 +143,13 @@ static uint32_t sink_stall_until[HOST_LINK_MAX_SINKS];
  * carries the keyboard triplet. */
 static uint8_t sink_owed[HOST_LINK_MAX_SINKS];
 
+/* Consecutive -ENOMEM refusals per sink (parallel to sinks[]). A BLE notify
+ * that finds the controller's TX buffers full for one connection event is
+ * busy, not dead: cooling it down for REMAPPR_HOST_LINK_STALL_MS blanked typing
+ * for a second when BLE was the only link. Only a run of
+ * REMAPPR_HOST_LINK_BUSY_TRIES refusals counts as a stall. */
+static uint8_t sink_busy[HOST_LINK_MAX_SINKS];
+
 static bool host_link_stalled(uint8_t i, uint32_t now)
 {
 	return sink_stall_until[i] != 0U &&
@@ -169,9 +176,29 @@ static void host_link_clear_stall(const struct remappr_hid_sink *link)
 	for (uint8_t i = 0; i < sink_count; i++) {
 		if (sinks[i] == link) {
 			sink_stall_until[i] = 0U;
+			sink_busy[i] = 0U;
 			return;
 		}
 	}
+}
+
+/* @p link refused with -ENOMEM: true while that is still a short busy spell
+ * (retry the same link later), false once it has gone on long enough to be a
+ * stall. */
+static bool host_link_note_busy(const struct remappr_hid_sink *link)
+{
+	for (uint8_t i = 0; i < sink_count; i++) {
+		if (sinks[i] != link) {
+			continue;
+		}
+		if (sink_busy[i] + 1U >= CONFIG_REMAPPR_HOST_LINK_BUSY_TRIES) {
+			sink_busy[i] = 0U;
+			return false;
+		}
+		sink_busy[i]++;
+		return true;
+	}
+	return false;
 }
 
 /* While @p link is cooling down after failing to deliver, record the release
@@ -209,8 +236,9 @@ static bool host_link_owed_due(void)
 
 /* A delivery failure from a link pick() thought was ready: the non-blocking HID
  * submit could not hand the report to a draining host. -EAGAIN is the credit
- * stall signal; -ENOMEM is a raw pool exhaustion (defensive — the credit meter
- * should preclude it, but a mock or a future transport may return it). */
+ * stall signal; -ENOMEM is a transient buffer exhaustion (a BLE notify with the
+ * controller's TX buffers full), which only stalls after a run of them
+ * (host_link_note_busy). */
 static inline bool host_link_delivery_failed(int err)
 {
 	return err == -EAGAIN || err == -ENOMEM;
@@ -397,7 +425,12 @@ static uint8_t aux_retry_kinds;
 static void host_link_note_failed_release(const struct remappr_hid_sink *link, uint8_t kind,
 					  int err)
 {
-	if (err == 0) {
+	/* Owe only what a retry can fix. -ENODEV / -ENOTSUP (no such interface on
+	 * this board) never clear, and owing them would keep the replay due and
+	 * re-send the keyboard report every tick forever. */
+	const bool transient = err == -EAGAIN || err == -EBUSY || err == -ENOMEM;
+
+	if (!transient) {
 		aux_retry_kinds &= (uint8_t)~kind;
 		return;
 	}
@@ -518,6 +551,17 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 		host_link_load(link, state);
 		err = link->submit();
 
+		if (host_link_delivery_failed(err) && link->waking != NULL && link->waking()) {
+			/* The host is waking (remote wakeup pending): the replay
+			 * re-drives this state on it once the bus resumes. Neither
+			 * a stall nor a reason to type on a fallback host. */
+			return -EAGAIN;
+		}
+		if (err == -ENOMEM && host_link_note_busy(link)) {
+			/* Busy, not dead: stay on this link. The report is not
+			 * taken, so the replay re-drives it shortly. */
+			return -EAGAIN;
+		}
 		if (host_link_delivery_failed(err)) {
 			host_link_mark_stalled(link, k_uptime_get_32());
 			LOG_WRN("Host link %s cannot deliver (%d) — falling through",
@@ -711,6 +755,7 @@ void remappr_host_link_reset_for_test(void)
 #if defined(CONFIG_REMAPPR_HOST_LINK_HEALTH)
 		sink_stall_until[i] = 0U;
 		sink_owed[i] = 0U;
+		sink_busy[i] = 0U;
 #endif
 	}
 	sink_count = 0;
