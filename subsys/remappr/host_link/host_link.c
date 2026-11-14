@@ -397,7 +397,12 @@ static uint8_t aux_retry_kinds;
 static void host_link_note_failed_release(const struct remappr_hid_sink *link, uint8_t kind,
 					  int err)
 {
-	if (err == 0) {
+	/* Owe only what a retry can fix. -ENODEV / -ENOTSUP (no such interface on
+	 * this board) never clear, and owing them would keep the replay due and
+	 * re-send the keyboard report every tick forever. */
+	const bool transient = err == -EAGAIN || err == -EBUSY || err == -ENOMEM;
+
+	if (!transient) {
 		aux_retry_kinds &= (uint8_t)~kind;
 		return;
 	}
@@ -518,6 +523,12 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 		host_link_load(link, state);
 		err = link->submit();
 
+		if (host_link_delivery_failed(err) && link->waking != NULL && link->waking()) {
+			/* The host is waking (remote wakeup pending): the replay
+			 * re-drives this state on it once the bus resumes. Neither
+			 * a stall nor a reason to type on a fallback host. */
+			return -EAGAIN;
+		}
 		if (host_link_delivery_failed(err)) {
 			host_link_mark_stalled(link, k_uptime_get_32());
 			LOG_WRN("Host link %s cannot deliver (%d) — falling through",
