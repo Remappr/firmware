@@ -45,8 +45,16 @@ config REMAPPR_PART_CHANNELS_MAX
 
 config REMAPPR_PART_SETTINGS_MAX
 	int "Most settings one part lists"
-	default 24
+	default 13 if REMAPPR_PAW3395_INPUT
+	default 8
 	range 1 32
+	help
+	  Every part's state keeps a default per setting and channel, so this
+	  times CONFIG_REMAPPR_PART_CHANNELS_MAX times CONFIG_REMAPPR_PART_MAX
+	  words are reserved. Sized by the adapters an image has: the PAW3395
+	  lists 13, every other adapter 5 or fewer. Each adapter checks its
+	  table against this at build time (REMAPPR_PART_SETTINGS_FIT), so one
+	  that grows past it fails to build instead of losing settings.
 
 config REMAPPR_PART_ENTRIES_MAX
 	int "Most TBL_PART entries a config may hold"
@@ -94,5 +102,9 @@ config REMAPPR_PART_SETTLE_TRIES_MAX
 	  no longer retried in the background, so a part that never comes up
 	  costs no wakeups. A new config, or a control verb that needs the part,
 	  tries it again. With the defaults that is about 25 minutes.
+
+module = REMAPPR_PART
+module-str = Remappr parts
+source "subsys/logging/Kconfig.template.log_config"
 
 endif # REMAPPR_PART

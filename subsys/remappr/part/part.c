@@ -32,7 +32,7 @@
 
 #include "part_internal.h"
 
-LOG_MODULE_REGISTER(remappr_part, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_part, CONFIG_REMAPPR_PART_LOG_LEVEL);
 
 /* The section the linker builds from every REMAPPR_PART_DEFINE. */
 extern const struct remappr_part _remappr_part_list_start[];

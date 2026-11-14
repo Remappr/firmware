@@ -60,7 +60,7 @@
 #include <zephyr/sys/util.h>
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(remappr_coproc_spi, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_coproc_spi, CONFIG_REMAPPR_COPROC_LOG_LEVEL);
 
 #define COPROC_NODE DT_NODELABEL(remappr_coproc)
 
@@ -460,7 +460,7 @@ static void status_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(status_stack, 1536);
+K_THREAD_STACK_DEFINE(status_stack, CONFIG_REMAPPR_COPROC_STATUS_STACK_SIZE);
 static struct k_thread status_thread;
 
 /* ---- inbound control relay (radio -> main, RUCP §6 split tier) ------------------

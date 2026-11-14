@@ -45,7 +45,7 @@
 #include <zephyr/kernel.h>
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(remappr_dongle_hub, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_dongle_hub, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 
 /* ---- event plumbing (IRQ -> main loop) -------------------------------------- */
 

@@ -725,7 +725,7 @@ static void link_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(link_stack, 4096);
+K_THREAD_STACK_DEFINE(link_stack, CONFIG_REMAPPR_RADIO_LINK_SVC_STACK_SIZE);
 static struct k_thread link_thread;
 
 #if defined(CONFIG_REMAPPR_POWER)

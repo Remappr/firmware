@@ -99,6 +99,16 @@ config REMAPPR_SLIDER_ADAPTER
 	  read period, invert and deadband as part settings, and its travel's
 	  ends as the calibration procedure's result, kept per unit.
 
+config REMAPPR_SLIDER_CAL_REST_MS
+	int "Slider calibration: how long the rest phase lasts (ms)"
+	default 1000
+	range 100 10000
+	depends on REMAPPR_SLIDER_ADAPTER
+	help
+	  The calibration's second phase: the slider is left still this long
+	  and its jitter becomes the noise floor. NEXT before it is up answers
+	  -EAGAIN. Longer catches slower drift.
+
 config REMAPPR_PAW3395_INPUT
 	bool "PixArt PAW3395 optical motion sensor"
 	default y
@@ -188,7 +198,6 @@ config REMAPPR_PAW3395_ADAPTER
 
 config REMAPPR_PAW3395_SHELL
 	bool "PAW3395: bench shell commands"
-	default y
 	depends on REMAPPR_PAW3395_INPUT && SHELL
 	help
 	  "paw3395 ..." shell commands over every setting and procedure of
@@ -196,3 +205,7 @@ config REMAPPR_PAW3395_SHELL
 	  check, resolution, mode, lift, angle snap and tune, mounting, AWAKE,
 	  rest timings, shutdown and wake, a RawData frame, the lift cut-off
 	  calibration and raw register access.
+
+	  Off unless asked for (tests/hil/mouse/shell.conf turns it on): an
+	  image that has a shell for something else does not get raw register
+	  access to the sensor with it.

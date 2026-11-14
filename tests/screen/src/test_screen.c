@@ -9,6 +9,8 @@
 
 // pattern-check: skip ztest cases, one assertion group per behavior
 
+#include <string.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
@@ -119,6 +121,34 @@ ZTEST(screen, test_page_and_fallback)
 	remappr_config_consumers_apply(NULL, 0);
 	zassert_false(remappr_screen_has_page(0));
 	zassert_true(pixel(0, 0, 0), "no table: fallback again");
+}
+
+ZTEST(screen, test_strings_and_bitmaps_share_the_device_budget)
+{
+	static const char strings[8] = {0}; /* dark bytes before the bitmap */
+	static const uint8_t bitmap[1] = {0xFF};
+	static uint8_t big[256];
+	uint8_t page[1][4] = {{part_of_panel_a(), 0, 1, 0}};
+	const struct tw w[] = {
+		{.kind = REMAPPR_SCREEN_IMAGE, .x = 40, .y = 40, .w = 8, .h = 1, .arg = 0,
+		 .arg2 = 8U | (1U << 8)},
+	};
+	struct tdisplay d = {.ver = 1, .pages = page, .page_count = 1, .widgets = w,
+			     .widget_count = 1, .strings = strings, .strings_len = sizeof(strings),
+			     .bitmaps = bitmap, .bitmaps_len = sizeof(bitmap)};
+
+	zassert_ok(check(&d));
+	apply(&d);
+	zassert_true(pixel(0, 40, 40), "the bitmap, after the strings");
+	zassert_true(pixel(0, 47, 40));
+
+	/* Over CONFIG_REMAPPR_SCREEN_DATA_MAX together: refused. */
+	memset(big, 0xFF, sizeof(big));
+	d.bitmaps = big;
+	d.bitmaps_len = sizeof(big) - sizeof(strings) + 1U;
+	zassert_equal(check(&d), REMAPPR_CONFIG_ERR_BUDGET);
+	d.bitmaps_len = sizeof(big) - sizeof(strings);
+	zassert_ok(check(&d), "exactly the budget fits");
 }
 
 ZTEST(screen, test_values_and_bars)

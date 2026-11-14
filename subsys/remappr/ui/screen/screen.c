@@ -3,8 +3,11 @@
  * Remappr screen service (display part design §3).
  *
  * The active config's TBL_DISPLAY is checked against the parts present (each
- * page must name a DISPLAY part, its widgets inside the panel) and copied
- * here. Each display shows its default page; a display no page names shows
+ * page must name a DISPLAY part, its widgets inside the panel, its strings
+ * and bitmaps together within CONFIG_REMAPPR_SCREEN_DATA_MAX) and copied
+ * here. A copy, not the blob in place: the config store reuses the active
+ * blob's buffer while it checks a new one, and the redraw runs on another
+ * thread. Each display shows its default page; a display no page names shows
  * the fallback drawer's content. A redraw runs on the system work queue when
  * something changed (each value source calls remappr_screen_changed()), and
  * every CONFIG_REMAPPR_SCREEN_TICK_MS only while a shown page has something
@@ -42,14 +45,15 @@ LOG_MODULE_REGISTER(remappr_screen, CONFIG_REMAPPR_SCREEN_LOG_LEVEL);
 
 #define NO_PAGE 0xFFU
 
-/* The active screens, copied from the config (cfg_lock). */
+/* The active screens, copied from the config (cfg_lock). The strings, then
+ * the bitmaps from bitmaps_at, share one buffer sized for this device. */
 static struct {
 	uint8_t page_count;
 	uint8_t widget_count;
+	uint16_t bitmaps_at;
 	struct remappr_screen_page pages[REMAPPR_SCREEN_PAGES_MAX];
 	struct remappr_screen_widget widgets[REMAPPR_SCREEN_WIDGETS_MAX];
-	uint8_t strings[REMAPPR_SCREEN_STRINGS_MAX];
-	uint8_t bitmaps[REMAPPR_SCREEN_BITMAPS_MAX];
+	uint8_t data[CONFIG_REMAPPR_SCREEN_DATA_MAX];
 	uint8_t shown[CONFIG_REMAPPR_SCREEN_DISPLAYS_MAX]; /* page per display */
 } scr;
 
@@ -162,7 +166,7 @@ static void boxed_text(struct remappr_canvas *cv, const struct remappr_screen_wi
 
 static void draw_text(struct remappr_canvas *cv, const struct remappr_screen_widget *w)
 {
-	boxed_text(cv, w, (const char *)&scr.strings[w->arg], w->arg2);
+	boxed_text(cv, w, (const char *)&scr.data[w->arg], w->arg2);
 }
 
 static void draw_value(struct remappr_canvas *cv, const struct remappr_screen_widget *w)
@@ -185,7 +189,8 @@ static void draw_bar(struct remappr_canvas *cv, const struct remappr_screen_widg
 
 static void draw_image(struct remappr_canvas *cv, const struct remappr_screen_widget *w)
 {
-	remappr_canvas_bitmap(cv, w->x, w->y, w->arg2 & 0xFFU, w->arg2 >> 8, &scr.bitmaps[w->arg]);
+	remappr_canvas_bitmap(cv, w->x, w->y, w->arg2 & 0xFFU, w->arg2 >> 8,
+			      &scr.data[scr.bitmaps_at + w->arg]);
 }
 
 static void draw_clock(struct remappr_canvas *cv, const struct remappr_screen_widget *w)
@@ -416,6 +421,9 @@ static int screen_check(const uint8_t *blob, size_t len)
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
+	if ((size_t)v.strings_len + v.bitmaps_len > sizeof(scr.data)) {
+		return REMAPPR_CONFIG_ERR_BUDGET; /* more than this device keeps */
+	}
 	for (uint8_t i = 0; i < v.page_count; i++) {
 		struct remappr_screen_page p;
 
@@ -437,13 +445,14 @@ static void take(const struct remappr_screen_view *v)
 {
 	scr.page_count = v->page_count;
 	scr.widget_count = v->widget_count;
+	scr.bitmaps_at = v->strings_len;
 	/* An absent table leaves the pools NULL: memcpy from NULL is undefined
 	 * even for 0 bytes. */
 	if (v->strings_len > 0U) {
-		memcpy(scr.strings, v->strings, v->strings_len);
+		memcpy(scr.data, v->strings, v->strings_len);
 	}
 	if (v->bitmaps_len > 0U) {
-		memcpy(scr.bitmaps, v->bitmaps, v->bitmaps_len);
+		memcpy(&scr.data[scr.bitmaps_at], v->bitmaps, v->bitmaps_len);
 	}
 	for (uint8_t i = 0; i < v->widget_count; i++) {
 		remappr_screen_view_widget(v, i, &scr.widgets[i]);
