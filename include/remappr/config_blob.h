@@ -1255,7 +1255,9 @@ struct remappr_config_shared_rules {
  * @return REMAPPR_CONFIG_OK (an absent table passes), or the first failing
  *         table's negative remappr_config_result; REMAPPR_CONFIG_ERR_BOUNDS
  *         for more accel points or bindings than the image holds, or a binding
- *         past @p rules->action_positions.
+ *         past @p rules->action_positions; REMAPPR_CONFIG_ERR_CAPABILITY when
+ *         @p rules asks for a check this build has not
+ *         (CONFIG_REMAPPR_CONFIG_CHECK_* off), whatever the blob holds.
  */
 int remappr_config_check_shared(const uint8_t *buf, size_t len,
 				const struct remappr_config_shared_rules *rules);

@@ -144,18 +144,37 @@ static int check_actions(const uint8_t *buf, size_t len,
 	return REMAPPR_CONFIG_OK;
 }
 
+/* The checks this build has: each one, and the decoder it runs, only where the
+ * image has the table's reader (CONFIG_REMAPPR_CONFIG_CHECK_*). */
+#define SHARED_TBL_KNOWN                                                       \
+	(REMAPPR_SHARED_TBL_RADIO | REMAPPR_SHARED_TBL_MOUSE |                 \
+	 REMAPPR_SHARED_TBL_ACTIONS)
+#define SHARED_TBL_BUILT                                                       \
+	((IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_RADIO) ? REMAPPR_SHARED_TBL_RADIO : 0U) | \
+	 (IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_MOUSE) ? REMAPPR_SHARED_TBL_MOUSE : 0U) | \
+	 (IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_ACTIONS) ? REMAPPR_SHARED_TBL_ACTIONS : 0U))
+
 int remappr_config_check_shared(const uint8_t *buf, size_t len,
 				const struct remappr_config_shared_rules *rules)
 {
+	const uint8_t tables = rules->tables;
 	int rc = REMAPPR_CONFIG_OK;
 
-	if (rules->tables & REMAPPR_SHARED_TBL_RADIO) {
+	/* An image that reads a table whose check it built out is a build error:
+	 * refuse every config rather than apply one unchecked (fail closed). */
+	if ((tables & SHARED_TBL_KNOWN & ~SHARED_TBL_BUILT) != 0U) {
+		return REMAPPR_CONFIG_ERR_CAPABILITY;
+	}
+	if (IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_RADIO) &&
+	    (tables & REMAPPR_SHARED_TBL_RADIO)) {
 		rc = check_radio(buf, len);
 	}
-	if (rc == REMAPPR_CONFIG_OK && (rules->tables & REMAPPR_SHARED_TBL_MOUSE)) {
+	if (IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_MOUSE) && rc == REMAPPR_CONFIG_OK &&
+	    (tables & REMAPPR_SHARED_TBL_MOUSE)) {
 		rc = check_mouse(buf, len, rules->accel_points);
 	}
-	if (rc == REMAPPR_CONFIG_OK && (rules->tables & REMAPPR_SHARED_TBL_ACTIONS)) {
+	if (IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_ACTIONS) && rc == REMAPPR_CONFIG_OK &&
+	    (tables & REMAPPR_SHARED_TBL_ACTIONS)) {
 		rc = check_actions(buf, len, rules);
 	}
 	return rc;
