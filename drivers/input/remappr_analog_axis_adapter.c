@@ -379,6 +379,7 @@ static const struct remappr_part_setting settings[] = {
 	 .flags = REMAPPR_PART_FLAG_PER_CHANNEL, .unit = REMAPPR_PART_UNIT_PERCENT,
 	 .min = 0, .max = 99, .step = 1, .name = "Outer"},
 };
+REMAPPR_PART_SETTINGS_FIT(settings);
 
 /* @p next in place of input @p input's shaping, refused out of range (the
  * deadzones together under 100). */
