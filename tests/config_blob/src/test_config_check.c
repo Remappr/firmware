@@ -108,14 +108,48 @@ static int shared_check(const struct remappr_config_shared_rules *r)
 	return remappr_config_check_shared(b.buf, b.len, r);
 }
 
+/* The shared checks this build has (CONFIG_REMAPPR_CONFIG_CHECK_*). */
+#define BUILT_TABLES                                                            \
+	((IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_RADIO) ? REMAPPR_SHARED_TBL_RADIO : 0U) | \
+	 (IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_MOUSE) ? REMAPPR_SHARED_TBL_MOUSE : 0U) | \
+	 (IS_ENABLED(CONFIG_REMAPPR_CONFIG_CHECK_ACTIONS) ? REMAPPR_SHARED_TBL_ACTIONS : 0U))
+
+/* The table checks below need every check built in. */
+static void need_all_checks(void)
+{
+	if (BUILT_TABLES != all_rules.tables) {
+		ztest_test_skip();
+	}
+}
+
+/* A build without a check refuses an image that asks for it, whatever the
+ * blob holds (fail closed), and still runs the checks it has. */
+ZTEST(config_check, test_shared_built_out_check_fails_closed)
+{
+	const struct remappr_config_shared_rules built = {
+		.tables = BUILT_TABLES, .accel_points = 2, .action_cap = 2,
+	};
+
+	if (BUILT_TABLES == all_rules.tables) {
+		ztest_test_skip();
+	}
+	keymap_blob(-1);
+	zassert_equal(shared_check(&all_rules), REMAPPR_CONFIG_ERR_CAPABILITY,
+		      "asks for a check this build has not");
+	zassert_equal(shared_check(&built), REMAPPR_CONFIG_OK,
+		      "the checks it has still pass an absent table");
+}
+
 ZTEST(config_check, test_shared_absent_tables_pass)
 {
+	need_all_checks();
 	keymap_blob(-1);
 	zassert_equal(shared_check(&all_rules), REMAPPR_CONFIG_OK);
 }
 
 ZTEST(config_check, test_shared_good_tables_pass)
 {
+	need_all_checks();
 	static const uint16_t accel[] = {10, 150, 40, 300};
 	const struct bb_radio r = {.set = REMAPPR_RADIO_SET_KEEPALIVE, .keepalive_ms = 30};
 
@@ -131,6 +165,7 @@ ZTEST(config_check, test_shared_good_tables_pass)
 
 ZTEST(config_check, test_shared_bad_radio_refused_where_read)
 {
+	need_all_checks();
 	/* A keepalive out of range: the radio decoder refuses it. */
 	const struct bb_radio r = {.set = REMAPPR_RADIO_SET_KEEPALIVE, .keepalive_ms = 0xFFFF};
 	const struct remappr_config_shared_rules no_radio = {
@@ -147,6 +182,7 @@ ZTEST(config_check, test_shared_bad_radio_refused_where_read)
 
 ZTEST(config_check, test_shared_accel_over_pool_refused)
 {
+	need_all_checks();
 	static const uint16_t accel[] = {10, 150, 40, 300, 80, 400};
 
 	bb_init(&b);
@@ -157,6 +193,7 @@ ZTEST(config_check, test_shared_accel_over_pool_refused)
 
 ZTEST(config_check, test_shared_actions_over_pool_refused)
 {
+	need_all_checks();
 	bb_init(&b);
 	bb_actions_begin(&b, 3, 8);
 	bb_action(&b, 0, REMAPPR_ACT_POINTER, 0, 0, 0);
@@ -168,6 +205,7 @@ ZTEST(config_check, test_shared_actions_over_pool_refused)
 
 ZTEST(config_check, test_shared_action_past_image_positions_refused)
 {
+	need_all_checks();
 	/* Inside the table's own space (16) but past the image's eight. */
 	bb_init(&b);
 	bb_actions_begin(&b, 1, 16);
@@ -184,6 +222,7 @@ ZTEST(config_check, test_shared_action_past_image_positions_refused)
 
 ZTEST(config_check, test_shared_action_past_table_space_refused)
 {
+	need_all_checks();
 	bb_init(&b);
 	bb_actions_begin(&b, 1, 4);
 	bb_action(&b, 5, REMAPPR_ACT_POINTER, 0, 0, 0);
@@ -193,6 +232,7 @@ ZTEST(config_check, test_shared_action_past_table_space_refused)
 
 ZTEST(config_check, test_shared_action_bad_frame_refused)
 {
+	need_all_checks();
 	/* Two records declared, one written. */
 	bb_init(&b);
 	bb_actions_begin(&b, 2, 8);
