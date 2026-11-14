@@ -152,9 +152,7 @@ differs from its header, which `pull` reports.
 ## Config blobs
 
 A product config is compiled from the device's JSON by the client compiler
-(`remapprClientFirmware`, used by the app). `tools/config_compiler` in this
-tree is an older subset kept only for the CI golden blob; do not build
-configs with it.
+(`remapprClientFirmware`, used by the app); the firmware decodes it.
 
 The `make_*_blob.py` builders write a few tables for bench work. Each one
 refuses a value outside the range the firmware's decoder accepts, before

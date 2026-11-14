@@ -119,6 +119,10 @@ remappr-firmware/            # west T2 workspace app + Zephyr module
 └── .github/workflows/ci.yml
 ```
 
+> **2026-11:** `schema/`, `tests/fixtures/` and `tools/config_compiler/` were
+> removed. The config schema and compiler live in `remapprClientFirmware`; the
+> golden blobs are in `tests/config_blob/golden/`.
+
 Per-app `VERSION` file (Zephyr-native versioning: sysbuild/imgtool reads it, generates
 `app_version.h`, feeds semver into GET_DEVICE_INFO).
 

@@ -32,8 +32,14 @@ emits a synthetic key stream upstream once it has joined.
 ```sh
 # In an activated west environment (ZEPHYR_BASE set):
 tools/cluster_sim/run.sh                       # build + run the two_node scenario
-tools/cluster_sim/run.sh scenarios/two_node.json --latency-ms 5 --drop 0.02
+tools/cluster_sim/run.sh tools/cluster_sim/scenarios/three_node_failover.json
+tools/cluster_sim/run.sh tools/cluster_sim/scenarios/two_node.json --latency-ms 5 --drop 0.02
 ```
+
+`run.sh` knows every scenario in `scenarios/`: it builds the images that
+scenario's nodes need (the recipes below) into `$OUT` (default
+`build/cluster_sim`) and passes the scenario's usual `--duration` and cut
+flags. Extra arguments override them.
 
 Or against pre-built images:
 
@@ -44,7 +50,8 @@ python3 tools/cluster_sim/cluster_sim.py scenarios/two_node.json \
 ```
 
 The harness exits 0 when the scenario's `success` marker appears, 1 otherwise —
-so it doubles as a CI integration test.
+so it doubles as a CI integration test. Its own tests run against fake PTY
+nodes, with no Zephyr build: `python3 -m pytest tools/cluster_sim/tests`.
 
 ## Topology file
 
@@ -59,13 +66,16 @@ so it doubles as a CI integration test.
 
 - `nodes` — logical name + role (binary supplied via `--bin name=path`).
 - `links` — `node:port` ↔ `node:port` PTY bridges (`port_up` / `port_dn`).
-- `success` — substring the harness watches for on a node's log.
+- `success` — substring the harness watches for on a node's log. With
+  `"after_cut": true` only lines logged after `--cut-at` fires count, so a
+  marker a node prints at boot cannot pass a failover run (the failover
+  scenario sets it).
 
 ## Fault injection
 
 | flag | effect |
 |------|--------|
-| `--latency-ms N` | delay each relayed chunk by N ms |
+| `--latency-ms N` | delay each relayed chunk by N ms; each direction has its own queue, so one direction never waits on the other |
 | `--drop P`       | drop each relayed chunk with probability P |
 | `--cut-at T`     | sever links T seconds in (tests heartbeat-loss / failover) |
 | `--cut-link S`   | with `--cut-at`, cut only links whose name (`a<->b`) contains S |

@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "kind": "remappr.keymap",
+  "meta": { "name": "Client Basic Golden", "target": "zmk" },
+  "keyboard": {
+    "id": "client_basic",
+    "name": "Client Basic Golden",
+    "keys": [
+      { "x": 0, "y": 0 }, { "x": 1, "y": 0 }, { "x": 2, "y": 0 },
+      { "x": 0, "y": 1 }, { "x": 1, "y": 1 }, { "x": 2, "y": 1 }
+    ]
+  },
+  "defaults": { "tappingTermMs": 200, "quickTapMs": 120, "releaseDebounceMs": 5 },
+  "layers": [
+    {
+      "name": "base",
+      "bindings": [
+        { "type": "mod_tap", "tap": "A", "mod": "LEFT_SHIFT", "flavor": "balanced",
+          "tappingTermMs": 200, "requirePriorIdleMs": 100 },
+        "Q",
+        "W",
+        { "type": "layer_tap", "tap": "SPACE", "layer": "nav",
+          "flavor": "hold-preferred", "tappingTermMs": 180 },
+        { "type": "sticky_key", "key": "LEFT_SHIFT" },
+        "INTERNATIONAL_1"
+      ]
+    },
+    {
+      "name": "nav",
+      "bindings": [
+        { "type": "transparent" }, "LEFT", "DOWN", { "type": "transparent" }, "UP", "RIGHT"
+      ]
+    }
+  ],
+  "combos": [
+    { "name": "esc", "keys": [1, 2], "action": "ESC", "timeoutMs": 40, "layers": ["base"] }
+  ]
+}

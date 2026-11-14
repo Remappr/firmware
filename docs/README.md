@@ -117,9 +117,8 @@ listed in [audit-2026-11.md](audit-2026-11.md).
   break the link.
 - The blob tables `LAYOUT`, `PROFILE`, `ALIAS` and `SECURITY` are reserved but
   not decoded, so key geometry comes only from devicetree.
-- `tools/config_compiler` and `schema/` are the early prototype (tables 1–11)
-  that CI still uses for its golden test. The real schema and compiler are in
-  `remapprClientFirmware`.
+- The config schema and compiler are in `remapprClientFirmware` only. CI's
+  golden test decodes a blob that compiler wrote (`tests/config_blob/golden/`).
 
 **Organization**
 

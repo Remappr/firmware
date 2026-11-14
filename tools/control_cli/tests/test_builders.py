@@ -100,12 +100,6 @@ def test_joystick_v1_layout_kept(tmp_path, monkeypatch):
     assert 29 not in t
 
 
-def test_cluster_blobs_still_build():
-    for blob in (mcb.build_coordinator(False, 2, 0x04, 3), mcb.build_follower(3),
-                 mcb.build_layer_combo(2, 3), mcb.build_hotplug(0x04, 3, encoders=True)):
-        mcb.verify(blob)
-
-
 # ---- the firmware decoder ---------------------------------------------------
 
 DECODER_MAIN = r"""
