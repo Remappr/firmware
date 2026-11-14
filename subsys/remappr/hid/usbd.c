@@ -159,6 +159,9 @@ struct usbd_context *remappr_usbd_init_device(usbd_msg_cb_t msg_cb)
  * returns), so each HID interface's ready() consults this and reads false
  * until RESUME / RESET. */
 static atomic_t bus_suspended;
+/* Uptime (ms, never 0) of the remote-wakeup request made during this suspend;
+ * 0 = none yet. */
+static atomic_t wake_at_ms;
 
 static void usbd_msg_cb(struct usbd_context *const ctx,
 			const struct usbd_msg *const msg)
@@ -173,6 +176,7 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 	case USBD_MSG_RESUME:
 	case USBD_MSG_RESET:
 		atomic_set(&bus_suspended, 0);
+		atomic_set(&wake_at_ms, 0);
 		break;
 	default:
 		break;
@@ -222,6 +226,49 @@ int remappr_usbd_start(void)
 bool remappr_usbd_suspended(void)
 {
 	return atomic_get(&bus_suspended) != 0;
+}
+
+static uint32_t wake_now_ms(void)
+{
+	uint32_t t = k_uptime_get_32();
+
+	return (t != 0U) ? t : 1U;
+}
+
+bool remappr_usbd_reachable(void)
+{
+	if (atomic_get(&bus_suspended) == 0) {
+		return true;
+	}
+	if (!remappr_usbd.status.rwup) {
+		return false; /* host did not arm remote wakeup: it can't be woken */
+	}
+
+	const uint32_t t = (uint32_t)atomic_get(&wake_at_ms);
+
+	return t == 0U || (k_uptime_get_32() - t) < CONFIG_REMAPPR_USBD_WAKEUP_WAIT_MS;
+}
+
+int remappr_usbd_wakeup(void)
+{
+	if (atomic_get(&bus_suspended) == 0) {
+		return 0;
+	}
+	if (!atomic_cas(&wake_at_ms, 0, (atomic_val_t)wake_now_ms())) {
+		return -EINPROGRESS; /* already asked during this suspend */
+	}
+
+	int err = usbd_wakeup_request(&remappr_usbd);
+
+	if (err != 0) {
+		/* Not wakeable after all: expire the wait so input falls through. */
+		atomic_set(&wake_at_ms, (atomic_val_t)(wake_now_ms() -
+						       CONFIG_REMAPPR_USBD_WAKEUP_WAIT_MS));
+		LOG_INF("Remote wakeup refused (%d)", err);
+		return err;
+	}
+	LOG_INF("Remote wakeup requested");
+	return -EINPROGRESS;
 }
 
 int remappr_usbd_hid_get_report_nop(const struct device *dev, uint8_t type,

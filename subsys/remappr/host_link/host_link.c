@@ -523,6 +523,12 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 		host_link_load(link, state);
 		err = link->submit();
 
+		if (host_link_delivery_failed(err) && link->waking != NULL && link->waking()) {
+			/* The host is waking (remote wakeup pending): the replay
+			 * re-drives this state on it once the bus resumes. Neither
+			 * a stall nor a reason to type on a fallback host. */
+			return -EAGAIN;
+		}
 		if (host_link_delivery_failed(err)) {
 			host_link_mark_stalled(link, k_uptime_get_32());
 			LOG_WRN("Host link %s cannot deliver (%d) — falling through",

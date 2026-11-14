@@ -32,6 +32,31 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_kbd_matrix, CONFIG_INPUT_LOG_LEVEL);
 
+/* The scan runs on its own work queue: on the system workqueue it busy-waited
+ * the settle time per strobe in front of everything else there, and queued
+ * behind BLE work (bond erases), the LED publish and the power tick, which
+ * delayed and jittered every key. */
+K_THREAD_STACK_DEFINE(rkm_wq_stack, CONFIG_REMAPPR_KBD_MATRIX_WORKQ_STACK_SIZE);
+static struct k_work_q rkm_wq;
+static atomic_t rkm_wq_started;
+
+static void rkm_wq_start(void)
+{
+	if (!atomic_cas(&rkm_wq_started, 0, 1)) {
+		return;
+	}
+
+	const struct k_work_queue_config cfg = {.name = "kbd_matrix"};
+
+	k_work_queue_start(&rkm_wq, rkm_wq_stack, K_THREAD_STACK_SIZEOF(rkm_wq_stack),
+			   CONFIG_REMAPPR_KBD_MATRIX_WORKQ_PRIORITY, &cfg);
+}
+
+static int rkm_reschedule(struct k_work_delayable *dwork, k_timeout_t delay)
+{
+	return k_work_reschedule_for_queue(&rkm_wq, dwork, delay);
+}
+
 struct rkm_config {
 	const struct gpio_dt_spec *rows; /* logical row gpios */
 	const struct gpio_dt_spec *cols; /* logical col gpios */
@@ -214,7 +239,7 @@ int remappr_kbd_matrix_set_poll_period(const struct device *dev,
 	data->poll_period_ms = period_ms;
 	rkm_requantize(data);
 
-	k_work_reschedule(&data->work, K_MSEC(period_ms));
+	rkm_reschedule(&data->work, K_MSEC(period_ms));
 	LOG_INF("poll period retuned: %u ms (press %u, release %u ticks)",
 		period_ms, data->press_ticks, data->release_ticks);
 	return 0;
@@ -260,7 +285,7 @@ static void rkm_work_handler(struct k_work *work)
 	if (data->asleep && rkm_busy(data->dev)) {
 		data->asleep = false; /* a key woke us: debounce it at full speed */
 	}
-	k_work_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
+	rkm_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
 							   : data->poll_period_ms));
 }
 
@@ -285,7 +310,7 @@ int remappr_kbd_matrix_set_sleep(const struct device *dev, bool sleep)
 	}
 	data->asleep = sleep;
 	if (!sleep) {
-		k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms));
+		rkm_reschedule(&data->work, K_MSEC(data->poll_period_ms));
 	}
 	return 0;
 }
@@ -312,7 +337,7 @@ int remappr_kbd_matrix_prepare_off(const struct device *dev)
 	}
 	(void)k_work_cancel_delayable(&data->work);
 	if (rkm_busy(dev)) {
-		k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms));
+		rkm_reschedule(&data->work, K_MSEC(data->poll_period_ms));
 		return -EBUSY;
 	}
 	return 0;
@@ -322,7 +347,7 @@ void remappr_kbd_matrix_cancel_off(const struct device *dev)
 {
 	struct rkm_data *data = dev->data;
 
-	k_work_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
+	rkm_reschedule(&data->work, K_MSEC(data->asleep ? data->sleep_poll_ms
 							   : data->poll_period_ms));
 }
 
@@ -364,8 +389,9 @@ static int rkm_init(const struct device *dev)
 		}
 	}
 
+	rkm_wq_start();
 	k_work_init_delayable(&data->work, rkm_work_handler);
-	return k_work_reschedule(&data->work, K_MSEC(data->poll_period_ms)) < 0
+	return rkm_reschedule(&data->work, K_MSEC(data->poll_period_ms)) < 0
 		       ? -EIO
 		       : 0;
 }

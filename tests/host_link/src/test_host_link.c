@@ -644,6 +644,48 @@ ZTEST(host_link, test_health_stalled_link_falls_through)
 	zassert_equal(rec[0].submit_count, 1, "no release submit on a stalled link");
 }
 
+/* A USB host asleep with remote wakeup pending refuses the report (-EAGAIN)
+ * while it wakes. That is owed to USB, not a stall: no fall-through to the
+ * dongle, no cooldown, and the replay delivers it on USB once the bus is up. */
+static bool usb_waking;
+static bool mock0_waking(void)
+{
+	return usb_waking;
+}
+static const struct remappr_hid_sink sink_usb_wake = {
+	.name = "USB", .priority = REMAPPR_XPORT_USB,
+	.ready = mock0_ready, .set_key = mock0_set_key,
+	.set_modifiers = mock0_set_modifiers, .submit = mock0_submit,
+	.waking = mock0_waking,
+};
+
+ZTEST(host_link, test_health_waking_usb_holds_report)
+{
+	struct remappr_kbd_state s = {0};
+
+	zassert_ok(remappr_host_link_register(&sink_usb_wake));
+	zassert_ok(remappr_host_link_register(&sink_radio));
+	rec[0].ready = true; /* reachable: a wakeup is pending */
+	rec[1].ready = true;
+	rec[0].submit_ret = -EAGAIN;
+	usb_waking = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+
+	zassert_equal(remappr_host_link_submit(&s), -EAGAIN, "owed while the host wakes");
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb_wake, "no failover");
+	zassert_equal(rec[1].submit_count, 0, "nothing typed on the dongle host");
+	zassert_false(bit_set(rec[1].bitmap, 0x04));
+
+	/* The bus resumes: the next drive reaches USB at once (no 1 s cooldown). */
+	usb_waking = false;
+	rec[0].submit_ret = 0;
+	zassert_ok(remappr_host_link_submit(&s));
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb_wake);
+	zassert_true(bit_set(rec[0].sent_bitmap, 0x04), "key delivered on USB");
+	zassert_equal(rec[1].submit_count, 0);
+	usb_waking = false;
+}
+
 /* With no healthy fallback the report is dropped (not hung), and the cooling
  * link is not re-hammered on the next report. */
 ZTEST(host_link, test_health_all_stalled_drops)
