@@ -87,4 +87,47 @@ ZTEST(queue, test_overflow_force_resolves_pending)
 	zassert_true(cap_key_ever(U_A), "fail-open-as-tap emitted A");
 }
 
+/* Audit 2026-11 #58: one drain must replay events in CAPTURE order, not arrival
+ * order. Mode A posts a follower's edge with its capture time, which can be
+ * earlier than a local edge already queued (the bus adds latency). Here the
+ * local mod-tap is released at 30 ms, but a follower key pressed at 10 ms only
+ * arrives after that release. In capture order the follower press interrupts the
+ * pending hold-preferred decision, so the result is Shift+B; in arrival order
+ * the mod-tap's own release resolves it as a tap first (A, then a bare B). */
+ZTEST(queue, test_drain_replays_in_capture_order)
+{
+	build();
+	(void)post(0, true, MS(0));   /* local mod-tap down */
+	(void)post(0, false, MS(30)); /* local mod-tap up */
+	(void)post(1, true, MS(10));  /* follower B down, arrives late */
+	(void)post(1, false, MS(40)); /* follower B up */
+	remappr_engine_pump(&g_eng, MS(50));
+
+	bool shifted_b = false;
+
+	for (uint16_t i = 0; i < cap_count(); i++) {
+		if (cap_has_key(i, U_B) && (cap_mods(i) & REMAPPR_MOD_LSHIFT) != 0U) {
+			shifted_b = true;
+		}
+	}
+	zassert_true(shifted_b, "B was pressed inside the hold: Shift+B");
+	zassert_false(cap_key_ever(U_A), "the mod-tap resolved as a hold, not a tap");
+	zassert_equal(cap_last()[0], 0U, "everything released at the end");
+}
+
+/* The same contract for plain keys: a late-arriving earlier press reaches the
+ * host first. */
+ZTEST(queue, test_drain_orders_plain_presses)
+{
+	build();
+	cells[0] = (struct remappr_behavior){.type = REMAPPR_BH_KEY, .tap = U_A};
+	(void)post(1, true, MS(20)); /* B, captured second, queued first */
+	(void)post(0, true, MS(10)); /* A, captured first, arrives late */
+	remappr_engine_pump(&g_eng, MS(30));
+
+	zassert_true(cap_count() >= 2U, "two reports");
+	zassert_true(cap_has_key(0, U_A), "A reached the host first");
+	zassert_false(cap_has_key(0, U_B), "B was not yet down in the first report");
+}
+
 ZTEST_SUITE(queue, NULL, NULL, NULL, NULL, NULL);

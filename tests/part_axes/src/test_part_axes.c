@@ -91,6 +91,17 @@ ZTEST(part_axes, test_2_preset_is_the_default)
 	zassert_equal(setting(0, REMAPPR_SENSOR_AXIS_RADIAL), 1);
 	zassert_true(remappr_axes_radial(0));
 	zassert_true(remappr_axes_radial(1), "a pair");
+
+	/* A radial stick's two values come from one shaping pass. */
+	int16_t v[2] = {0};
+	uint8_t first = 9U;
+
+	(void)remappr_axes_feed(stick, INPUT_ABS_X, 900);
+	(void)remappr_axes_feed(stick, INPUT_ABS_Y, 300);
+	zassert_equal(remappr_axes_values(1, v, &first), 2, "both inputs");
+	zassert_equal(first, 0, "from the stick's first input");
+	zassert_equal(v[0], remappr_axes_value(0));
+	zassert_equal(v[1], remappr_axes_value(1));
 }
 
 ZTEST(part_axes, test_3_live_set_is_per_channel)

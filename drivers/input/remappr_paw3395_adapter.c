@@ -67,6 +67,7 @@ static const struct remappr_part_setting paw_settings[] = {
 	REST(REMAPPR_SENSOR_REST2_DOWNSHIFT_MS, 4, 66585600, 1, "Rest2 to 3"),
 	REST(REMAPPR_SENSOR_REST3_PERIOD_MS, 8, 2040, 8, "Rest3 period"),
 };
+REMAPPR_PART_SETTINGS_FIT(paw_settings);
 
 static const struct remappr_part_procedure paw_procedures[] = {
 	{.id = REMAPPR_SENSOR_PROC_LIFT_CALIBRATION, .phases = 2,

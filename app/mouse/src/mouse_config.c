@@ -347,17 +347,27 @@ static int radio_decode(const uint8_t *blob, size_t len,
 #endif
 }
 
+/* The shared tables this mouse reads, checked by the same rules the keyboard
+ * and the joystick use (audit 2026-11 E #30); the sensor's CPI range and the
+ * DPI bindings are this mouse's own checks, on top. */
+static const struct remappr_config_shared_rules shared_rules = {
+	.tables = REMAPPR_SHARED_TBL_MOUSE | REMAPPR_SHARED_TBL_ACTIONS |
+		  (IS_ENABLED(CONFIG_REMAPPR_RADIO_LINK_SVC) ? REMAPPR_SHARED_TBL_RADIO : 0U),
+	.accel_points = ACCEL_POINTS_MAX,
+	.action_cap = REMAPPR_MOUSE_BUTTONS,
+	.action_positions = REMAPPR_MOUSE_BUTTONS,
+};
+
 static int check(const uint8_t *blob, size_t len)
 {
 	struct remappr_mouse_accel_point pts[ACCEL_POINTS_MAX];
 	struct remappr_action_binding b[REMAPPR_MOUSE_BUTTONS];
 	struct remappr_mouse_config c;
-	struct remappr_radio_settings rs;
 	uint16_t n = 0;
-	int rc = decode(blob, len, &c, pts);
+	int rc = remappr_config_check_shared(blob, len, &shared_rules);
 
-	rc = (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
-	return (rc != REMAPPR_CONFIG_OK) ? rc : radio_decode(blob, len, &rs);
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : decode(blob, len, &c, pts);
+	return (rc != REMAPPR_CONFIG_OK) ? rc : binds_decode(blob, len, b, &n);
 }
 
 static int apply(const uint8_t *blob, size_t len)
@@ -525,6 +535,9 @@ int mouse_config_init(void)
 
 	remappr_control_set_mouse_ops(remappr_device_config_control(), &mouse_ops,
 				      NULL);
+	/* This mouse runs TBL_MOUSE v3's DPI stages (cycle / set / sniper). */
+	remappr_control_add_features(remappr_device_config_control(),
+				     REMAPPR_FEAT_TBL_MOUSE_V3);
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 	/* Where the buttons, wheel and sensor sit, when the board says (§2);
 	 * without the node the app draws its generic mouse. */

@@ -18,7 +18,7 @@
 #include "dongle_internal.h"
 #include "usb.h"
 
-LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
+LOG_MODULE_DECLARE(remappr_dongle_hub, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 
 static uint32_t pair_window_ms = CONFIG_REMAPPR_DONGLE_PAIR_WINDOW_MS;
 static uint32_t pair_done_replay_ms = CONFIG_REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS;

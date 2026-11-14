@@ -209,9 +209,27 @@ static void move_one(uint8_t input)
 	remappr_part_result_save(part, ch, REMAPPR_SENSOR_PROC_AXIS_CALIBRATION);
 }
 
+/* Every input has its own calibration: an old record would move nothing. */
+static bool all_calibrated(void)
+{
+	const uint8_t n = joystick_input_count();
+
+	for (uint8_t i = 0; i < n; i++) {
+		if (!remappr_axes_calibrated(i)) {
+			return false;
+		}
+	}
+	return n > 0U;
+}
+
 void joystick_cal_migrate(void)
 {
 	found_count = 0U;
+	/* Once every input is calibrated (the move done, or a calibration since),
+	 * the start skips the walk over the settings store for the old key. */
+	if (all_calibrated()) {
+		return;
+	}
 	if (settings_load_subtree_direct(OLD_SUBTREE, load_cb, NULL) != 0 ||
 	    found_count == 0U) {
 		return;

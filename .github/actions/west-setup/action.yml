@@ -1,0 +1,61 @@
+name: west-setup
+description: >
+  West workspace for remappr-firmware on a plain runner: host packages, west,
+  the manifest's modules (cached), their Python requirements, and optionally
+  the arm-only Zephyr SDK. Expects the repo checked out at ./remappr-firmware.
+
+inputs:
+  sdk:
+    description: Install the arm-zephyr-eabi SDK (hardware builds). native_sim needs only the host gcc.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Host dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends gperf ccache device-tree-compiler gcc-multilib
+        python3 -m venv .venv
+        .venv/bin/pip install west
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+    - name: Cache west modules
+      uses: actions/cache@v4
+      with:
+        path: |
+          nrf
+          zephyr
+          nrfxlib
+          bootloader
+          modules
+        key: west-${{ hashFiles('remappr-firmware/west.yml') }}
+
+    - name: West init/update
+      shell: bash
+      run: |
+        west init -l remappr-firmware || true
+        west update --narrow -o=--depth=1
+        west packages pip --install
+
+    - name: Cache Zephyr SDK
+      if: inputs.sdk == 'true'
+      id: sdk-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/zephyr-sdk
+        key: sdk-arm-${{ hashFiles('zephyr/SDK_VERSION') }}
+
+    - name: Install Zephyr SDK (arm only)
+      if: inputs.sdk == 'true' && steps.sdk-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: west sdk install -t arm-zephyr-eabi -b ~/zephyr-sdk
+
+    - name: Register SDK cmake package
+      if: inputs.sdk == 'true' && steps.sdk-cache.outputs.cache-hit == 'true'
+      # Offline on purpose: `west sdk install` re-fetches the SDK release list
+      # first and dies on the runner's unauthenticated GitHub API rate limit.
+      # The cached SDK registers itself without network.
+      shell: bash
+      run: ~/zephyr-sdk/zephyr-sdk-*/setup.sh -c
