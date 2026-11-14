@@ -96,6 +96,7 @@ struct air {
 	/* Captured hub-side outputs. */
 	uint8_t  last_kbd[REMAPPR_RADIO_KBD_PAYLOAD];
 	uint8_t  last_kbd_full[REMAPPR_HUB_KBD_LEN]; /* + KBD_EXT bytes */
+	uint8_t  kbd_full_seen[REMAPPR_HUB_KBD_LEN]; /* OR of every report */
 	uint32_t kbd_reports;
 	uint8_t  kbd_log[KBD_LOG_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD];
 	struct remappr_radio_mouse last_mouse;
@@ -137,6 +138,9 @@ static void capture_hub(struct air *a, int acts,
 	if (acts & REMAPPR_HUB_ACT_KBD_REPORT) {
 		memcpy(a->last_kbd, out->kbd, sizeof(a->last_kbd));
 		memcpy(a->last_kbd_full, out->kbd, sizeof(a->last_kbd_full));
+		for (size_t i = 0; i < sizeof(a->kbd_full_seen); i++) {
+			a->kbd_full_seen[i] |= out->kbd[i];
+		}
 		if (a->kbd_reports < KBD_LOG_DEPTH) {
 			memcpy(a->kbd_log[a->kbd_reports], out->kbd, sizeof(a->last_kbd));
 		}
@@ -2645,4 +2649,51 @@ ZTEST(radio_link, test_kbd_ext_reaches_the_hub)
 	air_run(&a, 4);
 	zassert_equal(a.last_kbd_full[byte], 0U, "and released");
 	air_teardown(&a);
+}
+
+/* An instant tap — press and release before the next slot (a hold-tap
+ * resolved as tap, a macro, a tap-dance) — still reaches the host: the
+ * release queues behind the press instead of overwriting it unsent. */
+ZTEST(radio_link, test_kbd_ext_instant_tap_not_lost)
+{
+	struct air a;
+	uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD] = {0};
+	const uint8_t lang1 = 0x90U; /* LANG1 (Hangul / Kana on) */
+	const size_t byte = 1U + (lang1 >> 3);
+	const uint8_t bit = (uint8_t)(1U << (lang1 & 7U));
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	air_run(&a, 2);
+	memset(a.kbd_full_seen, 0, sizeof(a.kbd_full_seen));
+
+	ext[(lang1 >> 3) - REMAPPR_KBD_BASE_BITMAP_BYTES] = bit;
+	zassert_equal(remappr_link_input_kbd_ext(&a.link, ext), REMAPPR_RP_OK);
+	memset(ext, 0, sizeof(ext));
+	zassert_equal(remappr_link_input_kbd_ext(&a.link, ext), REMAPPR_RP_OK);
+	air_run(&a, 6);
+
+	zassert_equal(a.kbd_full_seen[byte] & bit, bit, "the press reached the host");
+	zassert_equal(a.last_kbd_full[byte], 0U, "and the release after it");
+	air_teardown(&a);
+}
+
+/* A burst longer than the queue folds into its newest state; the first state
+ * stays on the air until it is delivered. */
+ZTEST(radio_link, test_kbd_ext_queue_folds)
+{
+	struct remappr_link link;
+	uint8_t ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD] = {0};
+
+	memset(&link, 0, sizeof(link));
+	link.state = REMAPPR_LINK_LINKED;
+	for (uint8_t i = 0; i < REMAPPR_LINK_KBD_QUEUE_DEPTH + 3U; i++) {
+		ext[0] = (uint8_t)(i + 1U);
+		zassert_equal(remappr_link_input_kbd_ext(&link, ext), REMAPPR_RP_OK);
+	}
+	zassert_equal(link.kbd_ext[0], 1U, "the first state is still on the air");
+	zassert_equal(link.kbd_ext_q_count, REMAPPR_LINK_KBD_QUEUE_DEPTH);
+	zassert_equal(link.kbd_ext_q[(link.kbd_ext_q_head + link.kbd_ext_q_count - 1U) %
+				     REMAPPR_LINK_KBD_QUEUE_DEPTH][0],
+		      REMAPPR_LINK_KBD_QUEUE_DEPTH + 3U, "the burst folded into the newest");
 }
