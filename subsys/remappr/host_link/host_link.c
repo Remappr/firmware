@@ -30,6 +30,14 @@ LOG_MODULE_REGISTER(remappr_host_link, CONFIG_REMAPPR_HOST_LINK_LOG_LEVEL);
 /* USB + 2.4 GHz + BLE today, with headroom for a future transport. */
 #define HOST_LINK_MAX_SINKS 4
 
+/* One owner at a time. The keyboard report comes from the engine thread, but a
+ * coordinator also forwards followers' media/system usages from the node-bus
+ * thread and key-driven pointer motion from elsewhere; every entry point below
+ * runs under this lock so the active link, the held aux usages, the stall and
+ * replay state and the sinks' own buffers never see two threads. Recursive, so
+ * a sink callback that re-enters is fine. Never taken from an ISR. */
+static K_MUTEX_DEFINE(host_link_lock);
+
 static const struct remappr_hid_sink *sinks[HOST_LINK_MAX_SINKS];
 static uint8_t sink_count;
 
@@ -506,9 +514,11 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 {
 	int err;
 
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
 	host_link_flush_owed();
 	err = host_link_drive(state);
 	host_link_track(state, err);
+	(void)k_mutex_unlock(&host_link_lock);
 	return (err == HOST_LINK_DROPPED) ? 0 : err; /* a drop is not an error */
 }
 
@@ -526,7 +536,7 @@ bool remappr_host_link_replay_due(void)
 #endif
 }
 
-void remappr_host_link_consumer(uint16_t usage)
+static void host_link_consumer_locked(uint16_t usage)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
@@ -540,7 +550,14 @@ void remappr_host_link_consumer(uint16_t usage)
 	}
 }
 
-void remappr_host_link_sysctrl(uint16_t usage)
+void remappr_host_link_consumer(uint16_t usage)
+{
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
+	host_link_consumer_locked(usage);
+	(void)k_mutex_unlock(&host_link_lock);
+}
+
+static void host_link_sysctrl_locked(uint16_t usage)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
@@ -554,7 +571,14 @@ void remappr_host_link_sysctrl(uint16_t usage)
 	}
 }
 
-void remappr_host_link_mouse(const struct remappr_radio_mouse *report)
+void remappr_host_link_sysctrl(uint16_t usage)
+{
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
+	host_link_sysctrl_locked(usage);
+	(void)k_mutex_unlock(&host_link_lock);
+}
+
+static void host_link_mouse_locked(const struct remappr_radio_mouse *report)
 {
 	const struct remappr_hid_sink *link = host_link_pick();
 
@@ -570,12 +594,15 @@ void remappr_host_link_mouse(const struct remappr_radio_mouse *report)
 	(void)link->mouse(report);
 }
 
-int remappr_host_link_gamepad(const uint8_t *report)
+void remappr_host_link_mouse(const struct remappr_radio_mouse *report)
 {
-	if (report == NULL) {
-		return -EINVAL;
-	}
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
+	host_link_mouse_locked(report);
+	(void)k_mutex_unlock(&host_link_lock);
+}
 
+static int host_link_gamepad_locked(const uint8_t *report)
+{
 	const struct remappr_hid_sink *link = host_link_pick();
 
 	/* A joystick node runs no keyboard submit either, so like the pointer
@@ -587,6 +614,19 @@ int remappr_host_link_gamepad(const uint8_t *report)
 		return -EAGAIN; /* no ready link with a gamepad transport, yet */
 	}
 	return link->gamepad(report);
+}
+
+int remappr_host_link_gamepad(const uint8_t *report)
+{
+	if (report == NULL) {
+		return -EINVAL;
+	}
+	(void)k_mutex_lock(&host_link_lock, K_FOREVER);
+
+	int err = host_link_gamepad_locked(report);
+
+	(void)k_mutex_unlock(&host_link_lock);
+	return err;
 }
 
 const struct remappr_hid_sink *remappr_host_link_active(void)

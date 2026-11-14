@@ -75,12 +75,20 @@ static int16_t held[INPUTS_MAX]; /* raw through the noise filter */
 static uint8_t sampled;          /* inputs the driver has reported   */
 static uint32_t generation;
 
+/* held[], cal[] and shape[] are written by the driver's input callback and by
+ * procedures and config on other threads, and read by the joystick thread
+ * through remappr_axes_value(). Writers update them under this lock; the reader
+ * copies what it needs under it, so a sample never mixes two calibrations. */
+static struct k_spinlock axes_lock;
+
 /* Until the driver reports an input, it rests at its calibrated centre. */
 static void rest_unsampled(uint8_t input)
 {
 	if (!(sampled & BIT(input))) {
 		raw[input] = cal[input].centre;
-		held[input] = raw[input];
+		K_SPINLOCK(&axes_lock) {
+			held[input] = raw[input];
+		}
 	}
 }
 
@@ -149,8 +157,10 @@ static struct remappr_joy_cal board_cal(uint8_t input)
 static int init_axes(void)
 {
 	for (uint8_t i = 0; i < AXIS_COUNT; i++) {
-		remappr_joy_axis_defaults(&shape[i], i);
-		cal[i] = board_cal(i);
+		K_SPINLOCK(&axes_lock) {
+			remappr_joy_axis_defaults(&shape[i], i);
+			cal[i] = board_cal(i);
+		}
 		rest_unsampled(i);
 	}
 	return 0;
@@ -205,17 +215,32 @@ bool remappr_axes_radial(uint8_t input)
 int16_t remappr_axes_value(uint8_t input)
 {
 	const uint8_t x = (uint8_t)(input & ~1U);
+	const uint8_t n_in = (x + 1U < AXIS_COUNT) ? 2U : 1U;
+	int16_t h[2] = {0};
+	struct remappr_joy_cal k[2];
+	struct remappr_joy_axis_cfg a[2];
+	bool radial;
 
 	if (input >= AXIS_COUNT) {
 		return 0;
 	}
-	if (!pair_radial(x)) {
-		return remappr_joy_axis_value(held[input], &cal[input], &shape[input]);
+	K_SPINLOCK(&axes_lock) {
+		radial = pair_radial(x);
+		for (uint8_t i = 0; i < n_in; i++) {
+			h[i] = held[x + i];
+			k[i] = cal[x + i];
+			a[i] = shape[x + i];
+		}
+	}
+	if (!radial) {
+		const uint8_t i = input - x;
+
+		return remappr_joy_axis_value(h[i], &k[i], &a[i]);
 	}
 
-	const int16_t n[2] = {remappr_joy_normalize(held[x], &cal[x]),
-			      remappr_joy_normalize(held[x + 1U], &cal[x + 1U])};
-	const struct remappr_joy_axis_cfg *c[2] = {&shape[x], &shape[x + 1U]};
+	const int16_t n[2] = {remappr_joy_normalize(h[0], &k[0]),
+			      remappr_joy_normalize(h[1], &k[1])};
+	const struct remappr_joy_axis_cfg *c[2] = {&a[0], &a[1]};
 	int16_t out[2];
 
 	remappr_joy_shape_stick(n, c, out);
@@ -256,7 +281,9 @@ int remappr_axes_feed(const struct device *dev, uint16_t abs_code, int32_t value
 		}
 		sampled |= (uint8_t)BIT(i);
 		raw[i] = (int16_t)CLAMP(value, INT16_MIN, INT16_MAX);
-		held[i] = remappr_joy_defuzz(held[i], raw[i], cal[i].fuzz);
+		K_SPINLOCK(&axes_lock) {
+			held[i] = remappr_joy_defuzz(held[i], raw[i], cal[i].fuzz);
+		}
 		remappr_joy_calib_sample(&capture[i], raw[i], k_uptime_get_32());
 		rim_track(i);
 		return i;
@@ -300,7 +327,9 @@ static int axis_take(uint8_t input, const struct remappr_joy_axis_cfg *next)
 	if (!remappr_joy_axis_cfg_ok(next)) {
 		return -EINVAL;
 	}
-	shape[input] = *next;
+	K_SPINLOCK(&axes_lock) {
+		shape[input] = *next;
+	}
 	generation++;
 	return 0;
 }
@@ -526,7 +555,9 @@ static int finish(uint8_t first, uint8_t last)
 	memcpy(capture, trial, sizeof(capture));
 	keep(first, last);
 	for (uint8_t i = first; i < last; i++) {
-		cal[i] = out[i];
+		K_SPINLOCK(&axes_lock) {
+			cal[i] = out[i];
+		}
 		calibrated |= (uint8_t)BIT(i);
 	}
 	set_status(first, last, REMAPPR_PART_STATE_DONE, 0U);
@@ -556,7 +587,9 @@ static int step_reset(uint8_t first, uint8_t last)
 	keep(first, last);
 	for (uint8_t i = first; i < last; i++) {
 		remappr_joy_calib_cancel(&capture[i]);
-		cal[i] = board_cal(i);
+		K_SPINLOCK(&axes_lock) {
+			cal[i] = board_cal(i);
+		}
 		calibrated &= (uint8_t)~BIT(i);
 	}
 	set_status(first, last, REMAPPR_PART_STATE_IDLE, 0U);
@@ -578,7 +611,9 @@ static int step_undo(uint8_t first, uint8_t last)
 		const bool was_own = (calibrated & BIT(i)) != 0U;
 
 		remappr_joy_calib_cancel(&capture[i]);
-		cal[i] = prev[i];
+		K_SPINLOCK(&axes_lock) {
+			cal[i] = prev[i];
+		}
 		WRITE_BIT(calibrated, i, (prev_calibrated & BIT(i)) != 0U);
 		prev[i] = was;
 		WRITE_BIT(prev_calibrated, i, was_own);
@@ -656,7 +691,9 @@ void remappr_axes_take_cal(uint8_t input, const struct remappr_joy_cal *c)
 	if (input >= AXIS_COUNT || !remappr_joy_cal_ok(c)) {
 		return;
 	}
-	cal[input] = *c;
+	K_SPINLOCK(&axes_lock) {
+		cal[input] = *c;
+	}
 	calibrated |= (uint8_t)BIT(input);
 	rest_unsampled(input);
 	generation++;
@@ -671,7 +708,9 @@ static int aa_import(const struct device *dev, uint8_t ch, uint8_t proc, const u
 		return -EINVAL;
 	}
 	if (buf == NULL || len == 0U) {
-		cal[input] = board_cal((uint8_t)input);
+		K_SPINLOCK(&axes_lock) {
+			cal[input] = board_cal((uint8_t)input);
+		}
 		calibrated &= (uint8_t)~BIT(input);
 		rest_unsampled((uint8_t)input);
 		return 0;

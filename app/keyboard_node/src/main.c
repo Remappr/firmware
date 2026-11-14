@@ -26,6 +26,7 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 
 #if defined(CONFIG_REMAPPR_HID)
 
+#include <remappr/watchdog.h>
 #include <remappr/hid.h>
 #include <remappr/status_led.h> /* LINK LED follows the radio link (devicetree-declared) */
 #include <remappr/slider.h> /* devicetree-declared analog sliders */
@@ -267,7 +268,10 @@ static void kb_handle_event(const struct kb_event *kb_evt)
  * bench inputs. Shared verbatim by the legacy and unified-boot entry points. */
 static void kb_run_loop(void)
 {
+	const int wdt = remappr_watchdog_add("keyboard loop");
+
 	while (true) {
+		remappr_watchdog_feed(wdt);
 		struct kb_event kb_evt;
 		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_MSEC(KB_TICK_MS));
 
@@ -504,6 +508,13 @@ static int kb_start_transports(void)
 	 * forwarding (follower forwards upstream; master merges followers in). Here,
 	 * not in one boot path, so the legacy entry point gets a bus too. */
 	(void)kb_node_bus_start();
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	/* The boot role (Kconfig or the config's role_flags) never fires the role
+	 * observer, so push it once: the radio paired as STANDALONE_MAIN. */
+	(void)remappr_radio_set_role(remappr_node_bus_is_main()
+					     ? (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN
+					     : (uint8_t)REMAPPR_ROLE_FOLLOWER);
+#endif
 #endif
 
 	return 0;
