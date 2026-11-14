@@ -7,3 +7,14 @@ tests:
       - native_sim
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
     tags: remappr part axes joystick
+  remappr.part_axes.power:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_POWER=y
+      - CONFIG_REMAPPR_POWER_BATTERY_ONLY=y
+      - CONFIG_PM_DEVICE=y
+    tags: remappr part axes joystick power

@@ -677,6 +677,7 @@ static void kb_role_event_cb(uint8_t role, void *user)
 	kb_node_bus_reset_forward();
 	kb_coordinator_reset_remote();
 	atomic_set(&kb_role_event_pending, 1);
+	remappr_app_loop_wake(); /* control_poll() emits it on the run loop */
 }
 
 /* Push a RUCP UCH(EVENT) role event to any host subscribed via SUBSCRIBE_EVENTS;
@@ -1010,15 +1011,15 @@ void control_poll(void)
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
-	n = remappr_control_usb_poll(req, sizeof(req));
-	if (n > 0) {
+	/* Every queued request, not one per pass: the loop sleeps until the
+	 * next wake, and one wake may stand for several requests. */
+	while ((n = remappr_control_usb_poll(req, sizeof(req))) > 0) {
 		control_dispatch_one(req, n, remappr_control_usb_send,
 				     CTRL_OWNER_USB, false);
 	}
 #endif
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
-	n = remappr_ble_control_poll(req, sizeof(req));
-	if (n > 0) {
+	while ((n = remappr_ble_control_poll(req, sizeof(req))) > 0) {
 		control_dispatch_one(req, n, remappr_ble_control_send,
 				     CTRL_OWNER_BLE, false);
 	}
@@ -1026,8 +1027,7 @@ void control_poll(void)
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* App->dongle->node relayed control (RUCP §6): the link core decrypted a
 	 * CTRL frame off the radio session; dispatch it and seal the reply uplink. */
-	n = remappr_radio_poll_ctrl(req, sizeof(req));
-	if (n > 0) {
+	while ((n = remappr_radio_poll_ctrl(req, sizeof(req))) > 0) {
 		/* N2b: no outer-target rewrite — control_dispatch_one routes a
 		 * CTRL_OWNER_RADIO frame through the relayed universal entry, which
 		 * accepts the dongle-routed target_node (authenticated by the relay). */

@@ -277,4 +277,59 @@ ZTEST(tap_hold, test_hold_while_undecided_sends_then_converts)
 	zassert_equal(cap_last()[0], 0, "shift retracted on tap");
 }
 
+/* ---- next deadline (the run loop sleeps until it) ------------------------ */
+
+ZTEST(tap_hold, test_next_deadline_follows_the_tapping_term)
+{
+	uint32_t dl = 0U;
+
+	build(REMAPPR_TH_HOLD_PREFERRED, 0, 0, 0);
+	zassert_false(remappr_engine_next_deadline(&g_eng, MS(0), &dl),
+		      "an idle engine has nothing armed");
+
+	press(0, MS(10));
+	zassert_true(remappr_engine_next_deadline(&g_eng, MS(20), &dl),
+		     "an undecided tap-hold is armed");
+	zassert_equal(dl, MS(210), "due at press + tapping term");
+
+	tick(MS(250)); /* resolves as hold */
+	zassert_false(remappr_engine_next_deadline(&g_eng, MS(250), &dl),
+		      "a decided hold needs no wake");
+	release(0, MS(300));
+	zassert_false(remappr_engine_next_deadline(&g_eng, MS(300), &dl),
+		      "released: idle again");
+}
+
+ZTEST(tap_hold, test_next_deadline_queued_event_is_due_now)
+{
+	uint32_t dl = 0U;
+	struct remappr_key_event ev = {.position = 1, .pressed = true,
+				       .time_us = MS(5)};
+
+	build(REMAPPR_TH_HOLD_PREFERRED, 0, 0, 0);
+	(void)remappr_engine_post(&g_eng, &ev);
+	zassert_true(remappr_engine_next_deadline(&g_eng, MS(7), &dl),
+		     "a queued event needs a pump");
+	zassert_equal(dl, MS(7), "due now");
+	remappr_engine_pump(&g_eng, MS(7));
+	zassert_false(remappr_engine_next_deadline(&g_eng, MS(7), &dl),
+		      "drained and nothing armed");
+}
+
+ZTEST(tap_hold, test_next_deadline_picks_the_nearest)
+{
+	uint32_t dl = 0U;
+
+	build(REMAPPR_TH_HOLD_PREFERRED, 0, 0, 0);
+	/* The tap-hold's term (due at 200 ms) and an event queued at 40 ms: the
+	 * nearer one wins. */
+	press(0, MS(0));
+	struct remappr_key_event ev = {.position = 2, .pressed = true,
+				       .time_us = MS(40)};
+
+	(void)remappr_engine_post(&g_eng, &ev);
+	zassert_true(remappr_engine_next_deadline(&g_eng, MS(40), &dl), NULL);
+	zassert_equal(dl, MS(40), "the queued event comes before the term");
+}
+
 ZTEST_SUITE(tap_hold, NULL, NULL, NULL, NULL, NULL);

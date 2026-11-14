@@ -59,6 +59,10 @@ bool remappr_axes_radial(uint8_t input);
  *  only, so a stick held still sends nothing). Call it every loop. */
 void remappr_axes_tick(void);
 
+/** A calibration capture runs on some input: the loop must keep ticking
+ *  remappr_axes_tick() instead of sleeping until the next sample. */
+bool remappr_axes_calibrating(void);
+
 /** Changes whenever a setting or a calibration of any input does. */
 uint32_t remappr_axes_generation(void);
 

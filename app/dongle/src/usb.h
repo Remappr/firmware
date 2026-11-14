@@ -13,6 +13,8 @@
 #include <remappr/radio_proto.h>
 #include <remappr/dongle_hub.h> /* REMAPPR_HUB_KBD_LEN */
 
+struct k_poll_signal;
+
 /** Register the four HID interfaces and bring up the USB device. */
 int remappr_dongle_usb_init(void);
 
@@ -28,19 +30,23 @@ bool remappr_dongle_usb_nkro_get(void);
  *  next config. */
 void remappr_dongle_usb_nkro_from_config(bool enabled, uint32_t cfg_ver);
 
-/** How long a report may wait for its busy buffer before it is latched
+/** How long a report may wait for its busy buffer before it is queued
  *  (default CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS). */
 void remappr_dongle_usb_set_submit_timeout_ms(uint32_t ms);
 
-/** Re-submit any report that could not get its interface buffer in time (the
- *  host had not read the previous one). Never blocks; call once per receiver
- *  loop pass (the beacon period). */
+/** Signal raised (from USB context) each time the host reads an interface, so
+ *  the receiver loop can call remappr_dongle_usb_flush() at once. */
+void remappr_dongle_usb_set_done_signal(struct k_poll_signal *sig);
+
+/** Send the oldest queued report of every interface whose buffer is free.
+ *  Never blocks; call when the done signal fires and once per beacon period. */
 void remappr_dongle_usb_flush(void);
 
-/* The submit calls below never block: a report whose interface is still busy
- * after the submit timeout is latched (latest state
- * wins; mouse motion accumulates), they return -EAGAIN, and
- * remappr_dongle_usb_flush() sends it once the host reads the interface. */
+/* The submit calls below never block past the submit timeout: a report whose
+ * interface is still busy waits in order in a per-interface queue
+ * (CONFIG_REMAPPR_DONGLE_HID_REPORT_QUEUE; mouse motion merges), they return
+ * -EAGAIN, and remappr_dongle_usb_flush() sends it once the host reads the
+ * interface. */
 
 /** Submit the 16-byte NKRO merge (or its boot 6KRO projection when the host
  *  selected boot protocol). @return 0, -EAGAIN when no host listens. */

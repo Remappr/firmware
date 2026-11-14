@@ -54,6 +54,9 @@ struct fake {
 	uint8_t cal_status;       /* bank 4 0x4C, the calibration's     */
 	unsigned int grab_reads;  /* 0x59 reads since the grab started  */
 	unsigned int pixels;
+	unsigned int xfers;       /* bus transactions, every kind        */
+	uint32_t poll_cyc[8];     /* when the first 0x6C reads came      */
+	unsigned int poll_stamps;
 };
 
 static struct fake fk;
@@ -80,6 +83,9 @@ static uint8_t fake_read_bank0(struct fake *f, uint8_t reg)
 		f->id_reads++;
 		return f->id_reads <= f->bad_id_reads ? 0x00U : REMAPPR_PAW3395_PRODUCT_ID;
 	case 0x6CU:
+		if (f->poll_stamps < ARRAY_SIZE(f->poll_cyc)) {
+			f->poll_cyc[f->poll_stamps++] = k_cycle_get_32();
+		}
 		f->poll_reads++;
 		return f->poll_reads >= f->poll_hit ? 0x80U : 0x00U;
 	case REMAPPR_PAW3395_REG_RAWDATA_GRAB_STATUS:
@@ -149,6 +155,7 @@ static int fake_io(const struct emul *target, const struct spi_config *config,
 	ARG_UNUSED(target);
 	ARG_UNUSED(config);
 
+	fk.xfers++;
 	if (tx != NULL && tx->count >= 1 && tx->buffers[0].buf != NULL) {
 		const uint8_t *b = tx->buffers[0].buf;
 
@@ -193,6 +200,7 @@ static struct {
 	int32_t value[EV_MAX];
 	bool sync[EV_MAX];
 	atomic_t n;
+	k_tid_t thread; /* who reported the last one */
 } ev;
 
 static void on_input(struct input_event *e, void *user)
@@ -200,6 +208,7 @@ static void on_input(struct input_event *e, void *user)
 	ARG_UNUSED(user);
 	atomic_val_t i = atomic_inc(&ev.n);
 
+	ev.thread = k_current_get();
 	if (i < EV_MAX) {
 		ev.code[i] = e->code;
 		ev.value[i] = e->value;
@@ -264,6 +273,23 @@ ZTEST(paw3395_driver, test_boot_retries_id_then_sets_up)
 	zassert_equal(boot_regs[0][REMAPPR_PAW3395_REG_REST3_PERIOD], 1U);
 }
 
+/* §6.2: the 0x6C reads 1 ms apart, ±1 %, from the first poll to the last. */
+static void assert_poll_pace(unsigned int from, unsigned int to)
+{
+	for (unsigned int i = from + 1U; i < to; i++) {
+		const uint32_t us = k_cyc_to_us_floor32(fk.poll_cyc[i] - fk.poll_cyc[i - 1U]);
+
+		zassert_within(us, 1000U, 10U, "poll %u came %u us after the last", i, us);
+	}
+}
+
+ZTEST(paw3395_driver, test_boot_poll_keeps_its_pace)
+{
+	/* Third read hits: three reads, two waits. */
+	zassert_true(fk.poll_stamps >= 3U);
+	assert_poll_pace(0U, 3U);
+}
+
 /* ---- motion ------------------------------------------------------------------ */
 
 ZTEST(paw3395_driver, test_motion_is_x_then_y_with_sync)
@@ -281,6 +307,8 @@ ZTEST(paw3395_driver, test_motion_is_x_then_y_with_sync)
 	zassert_equal(ev.code[1], INPUT_REL_Y);
 	zassert_equal(ev.value[1], -3);
 	zassert_true(ev.sync[1]);
+	/* Read (and, synchronous input, reported) on the driver's own queue. */
+	zassert_not_equal(ev.thread, k_work_queue_thread_get(&k_sys_work_q));
 }
 
 ZTEST(paw3395_driver, test_lifted_motion_is_dropped)
@@ -443,6 +471,32 @@ ZTEST(paw3395_driver, test_angle_snap_tune_axis_awake)
 	zassert_false(fk.regs[0][REMAPPR_PAW3395_REG_PERFORMANCE] & REMAPPR_PAW3395_PERF_AWAKE);
 }
 
+ZTEST(paw3395_driver, test_rest_hold_writes_only_on_a_change)
+{
+	uint8_t *perf = &fk.regs[0][REMAPPR_PAW3395_REG_PERFORMANCE];
+
+	zassert_ok(remappr_paw3395_set_awake(paw, true));
+
+	/* Active and idle both hold nothing: the sensor is not touched. */
+	unsigned int start = fk.xfers;
+
+	zassert_ok(remappr_paw3395_set_rest_hold(paw, false));
+	zassert_equal(fk.xfers, start, "no change, no bus traffic");
+
+	/* Into sleep: the rest modes run whatever AWAKE says. */
+	zassert_ok(remappr_paw3395_set_rest_hold(paw, true));
+	zassert_true(fk.xfers > start);
+	zassert_false(*perf & REMAPPR_PAW3395_PERF_AWAKE);
+	start = fk.xfers;
+	zassert_ok(remappr_paw3395_set_rest_hold(paw, true));
+	zassert_equal(fk.xfers, start, "still asleep: no bus traffic");
+
+	/* Out of it: AWAKE in force again. */
+	zassert_ok(remappr_paw3395_set_rest_hold(paw, false));
+	zassert_true(*perf & REMAPPR_PAW3395_PERF_AWAKE);
+	zassert_ok(remappr_paw3395_set_awake(paw, false));
+}
+
 ZTEST(paw3395_driver, test_rest_timings)
 {
 	const struct remappr_paw3395_rest want = {.run_downshift_ms = 1000U,
@@ -585,12 +639,15 @@ ZTEST(paw3395_driver, test_register_access)
 ZTEST(paw3395_driver, test_shutdown_and_wake)
 {
 	struct remappr_paw3395_motion m;
+	struct remappr_paw3395_stats before;
 	struct remappr_paw3395_stats st;
+	const unsigned int shutdowns = fk.shutdowns;
 
 	zassert_equal(remappr_paw3395_wake(paw), -EALREADY);
+	zassert_ok(remappr_paw3395_get_stats(paw, &before));
 	zassert_ok(remappr_paw3395_set_cpi(paw, 3200U));
 	zassert_ok(remappr_paw3395_shutdown(paw));
-	zassert_equal(fk.shutdowns, 1U);
+	zassert_equal(fk.shutdowns, shutdowns + 1U);
 	zassert_false(remappr_paw3395_is_running(paw));
 	zassert_equal(remappr_paw3395_sample(paw, &m), -EAGAIN);
 	/* Settings still take, for the next power-up. */
@@ -605,8 +662,35 @@ ZTEST(paw3395_driver, test_shutdown_and_wake)
 	zassert_true(remappr_paw3395_is_running(paw));
 	zassert_equal(fk.regs[0][REMAPPR_PAW3395_REG_RES_X_L], 127U, "6400 after wake");
 	zassert_ok(remappr_paw3395_get_stats(paw, &st));
-	zassert_equal(st.resets, 1U);
+	zassert_equal(st.resets, before.resets + 1U);
 	zassert_ok(remappr_paw3395_set_cpi(paw, 1600U));
+}
+
+/* A power-up whose 0x6C poll takes a while sleeps between its reads: the bus
+ * lock is free in between (it used to be held, spinning, the whole poll), and
+ * the reads still come 1 ms apart. */
+ZTEST(paw3395_driver, test_power_up_poll_frees_the_bus_between_reads)
+{
+	struct remappr_paw3395_stats st;
+	const unsigned int misses = 6U;
+	unsigned int between = 0U;
+
+	zassert_ok(remappr_paw3395_shutdown(paw));
+	fk.poll_hit = fk.poll_reads + misses + 1U;
+	fk.poll_stamps = 0U;
+	zassert_ok(remappr_paw3395_wake(paw));
+	for (int i = 0; i < 2000 && !remappr_paw3395_is_running(paw); i++) {
+		const unsigned int before = fk.poll_reads;
+
+		zassert_ok(remappr_paw3395_get_stats(paw, &st));
+		/* Taken mid-poll, with at most the one read it waited out. */
+		between += before < fk.poll_hit - 1U && fk.poll_reads - before <= 1U &&
+			   fk.poll_stamps > 0U;
+		k_usleep(100);
+	}
+	zassert_true(remappr_paw3395_is_running(paw));
+	zassert_true(between >= misses, "the lock was free mid-poll %u times", between);
+	assert_poll_pace(0U, misses + 1U);
 }
 
 #if defined(CONFIG_REMAPPR_PAW3395_ADAPTER)

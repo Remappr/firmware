@@ -995,14 +995,15 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns);
 
 /* The §7.4 feature bitmask of THIS device (audit 2026-11 E #31/#32): the
  * behavior-engine bits only where the engine runs (the KEYBOARD namespace is
- * served), each table bit only where its consumer is built, and the bits the
- * image added itself. */
+ * served), each table bit only where the service that applies the table is
+ * built (not the local driver: a mode-A coordinator applies TBL_SLIDER to its
+ * followers' sliders), and the bits the image added itself. */
 static uint32_t control_features(const struct remappr_control *c)
 {
 	uint32_t f = c->features_extra;
 
 	f |= is_namespace_served(c, REMAPPR_NS_KEYBOARD) ? REMAPPR_CONTROL_FEATURES : 0U;
-#ifdef CONFIG_REMAPPR_SLIDER
+#ifdef CONFIG_REMAPPR_SLIDER_SVC /* what applies TBL_SLIDER: own or followers' sliders */
 	f |= REMAPPR_FEAT_TBL_SLIDER;
 #endif
 #ifdef CONFIG_REMAPPR_SCREEN

@@ -589,6 +589,12 @@ void kb_node_bus_forward_retry(void)
 	}
 }
 
+bool kb_node_bus_forward_pending(void)
+{
+	return !remappr_node_bus_is_main() &&
+	       (kb_fwd_dirty || atomic_get(&kb_fwd_reset) != 0);
+}
+
 void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed)
 {
 	/* (logical_id << 8) | local_index, the documented input_id shape: the
@@ -605,6 +611,7 @@ void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed)
 void kb_node_bus_reset_forward(void)
 {
 	atomic_set(&kb_fwd_reset, 1);
+	remappr_app_loop_wake(); /* the run loop re-syncs the forward caches */
 }
 
 void kb_node_bus_forward(const struct remappr_kbd_state *state)

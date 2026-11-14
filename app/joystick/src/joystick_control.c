@@ -70,16 +70,16 @@ void joystick_control_poll(void)
 	int n = 0;
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
-	n = remappr_control_usb_poll(req, sizeof(req));
-	if (n > 0) {
+	/* Every queued request, not one per pass: the loop sleeps until the
+	 * next wake, and one wake may stand for several requests. */
+	while ((n = remappr_control_usb_poll(req, sizeof(req))) > 0) {
 		serve(req, n, remappr_device_config_dispatch, remappr_control_usb_send);
 	}
 #endif
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 	/* Relayed by the dongle: the target is our short-id, vouched for by the
 	 * radio session, so only this leg uses the relayed entry. */
-	n = remappr_radio_poll_ctrl(req, sizeof(req));
-	if (n > 0) {
+	while ((n = remappr_radio_poll_ctrl(req, sizeof(req))) > 0) {
 		serve(req, n, remappr_device_config_dispatch_relayed, radio_reply);
 	}
 #endif
