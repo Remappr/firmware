@@ -466,7 +466,11 @@ void remappr_engine_init(struct remappr_engine *e,
 			 remappr_report_cb cb, void *user);
 
 /**
- * Enqueue a raw key event. Normally does not process; but on overflow it applies
+ * Enqueue a raw key event. The queue is kept in capture order (ev->time_us,
+ * wrap-safe; equal times in arrival order), so one remappr_engine_pump() replays
+ * a late-arriving earlier edge (a mode-A follower's) before the later ones
+ * already queued. An edge that arrives after a later one was already pumped is
+ * processed late, as before. Normally does not process; but on overflow it applies
  * the never-drop-release queue policy (§24) — it first force-resolves any
  * pending decision (which runs the pipeline and may emit reports), then an
  * incoming press is dropped newest-first and an incoming release evicts the
