@@ -285,6 +285,44 @@ static bool mic_fail(struct remappr_session *s, enum remappr_session_class cls,
 	return window || run;
 }
 
+/* Try @p *candidate, then the same low byte in each of the next
+ * CONFIG_REMAPPR_RADIO_SESSION_RESYNC_BLOCKS 256-blocks: a peer that sealed
+ * 256+ frames we never heard (an asymmetric link: we hear nothing it sends,
+ * it still hears our beacons) is ahead by whole blocks, and without this every
+ * frame it sends from then on fails until the MIC-run limit drops the link.
+ * Only frames already past the replay check get here, so a candidate is always
+ * above rx_last. On success *candidate is the counter that opened. */
+static bool open_candidates(struct remappr_session *s, enum remappr_session_class cls,
+			    const uint8_t *pkt, const struct remappr_radio_view *view,
+			    uint64_t *candidate, uint8_t *buf, size_t *out_len)
+{
+	const uint8_t tag = class_tag_len(cls);
+	const size_t ct_len = (size_t)view->payload_len + tag;
+	const uint8_t peer = (s->role == REMAPPR_SESSION_DEVICE)
+				     ? (uint8_t)REMAPPR_SESSION_DONGLE
+				     : (uint8_t)REMAPPR_SESSION_DEVICE;
+	/* The first frame of a session has no block to be ahead of. */
+	const uint32_t blocks = s->rx_any[cls] ? CONFIG_REMAPPR_RADIO_SESSION_RESYNC_BLOCKS : 0U;
+	uint8_t nonce[RC_NONCE_LEN];
+
+	for (uint32_t b = 0; b <= blocks; b++) {
+		uint64_t c = *candidate + ((uint64_t)b << 8);
+
+		if (c > RC_COUNTER_MASK) {
+			return false; /* past the 40-bit space: a rekey is long overdue */
+		}
+		make_nonce(nonce, peer, c);
+		if (remappr_crypto_aead_ccm_open(s->key[cls], tag, nonce, RC_NONCE_LEN, pkt,
+						 REMAPPR_RADIO_HDR_LEN, &pkt[view->payload_off],
+						 ct_len, buf, REMAPPR_RADIO_PKT_MAX,
+						 out_len) == REMAPPR_CRYPTO_OK) {
+			*candidate = c;
+			return true;
+		}
+	}
+	return false;
+}
+
 int remappr_session_open(struct remappr_session *s,
 			 enum remappr_session_class cls,
 			 uint8_t *pkt, size_t pkt_len,
@@ -331,22 +369,10 @@ int remappr_session_open(struct remappr_session *s,
 		candidate = seq;
 	}
 
-	uint8_t nonce[RC_NONCE_LEN];
 	uint8_t buf[REMAPPR_RADIO_PKT_MAX];
 	size_t out_len = 0;
-	uint8_t peer = (s->role == REMAPPR_SESSION_DEVICE)
-			       ? (uint8_t)REMAPPR_SESSION_DONGLE
-			       : (uint8_t)REMAPPR_SESSION_DEVICE;
 
-	make_nonce(nonce, peer, candidate & RC_COUNTER_MASK);
-
-	size_t ct_len = (size_t)view->payload_len + tag;
-
-	if (remappr_crypto_aead_ccm_open(s->key[cls], tag, nonce, RC_NONCE_LEN,
-					 pkt, REMAPPR_RADIO_HDR_LEN,
-					 &pkt[view->payload_off], ct_len, buf,
-					 sizeof(buf), &out_len) !=
-	    REMAPPR_CRYPTO_OK) {
+	if (!open_candidates(s, cls, pkt, view, &candidate, buf, &out_len)) {
 		bool drop = mic_fail(s, cls, seq, now_ms);
 
 		if (drop_link != NULL) {

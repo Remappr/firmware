@@ -476,6 +476,16 @@ int remappr_tdma_next_slot_prevalidated(const struct remappr_tdma_config *cfg,
  * immediately and are not gated by this — it only bounds the idle liveness TX.
  */
 #define REMAPPR_RADIO_KEEPALIVE_US_DEFAULT  40000U /* 25 Hz */
+/*
+ * Keepalive ceiling while any input is HELD (a key, a mouse button, a media
+ * key, a gamepad button). One idle keepalive per 40 ms against the dongle's
+ * 100 ms failsafe means two lost frames in a row release a held key — and the
+ * idle link loses that many about once a second. Released input makes the
+ * failsafe harmless (it releases nothing), so only held input pays for the
+ * faster cadence: four keepalives must then be lost in a row. The configured
+ * keepalive still applies when it is shorter.
+ */
+#define REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX 20000U /* 50 Hz */
 
 struct remappr_kbd_tx_config {
 	uint8_t  repeats;      /**< sends per state change (k, >= 1) */
@@ -487,6 +497,7 @@ struct remappr_kbd_tx {
 	uint8_t  pending;      /**< sends still owed for the current state */
 	uint32_t last_tx_us;
 	bool     ever_sent;
+	bool     held;         /**< some input is down: the shorter keepalive */
 };
 
 /** Initialize the policy; the first state change starts the traffic. */
@@ -502,6 +513,14 @@ bool remappr_kbd_tx_due(const struct remappr_kbd_tx *t, uint32_t now_us);
 
 /** Record an actual transmission at @p now_us. */
 void remappr_kbd_tx_sent(struct remappr_kbd_tx *t, uint32_t now_us);
+
+/** Tell the policy whether any input is currently held (see
+ *  REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX). */
+void remappr_kbd_tx_set_held(struct remappr_kbd_tx *t, bool held);
+
+/** The keepalive period in force: the configured one, capped at
+ *  REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX while input is held. */
+uint32_t remappr_kbd_tx_keepalive_us(const struct remappr_kbd_tx *t);
 
 /* ==========================================================================
  * Dongle HID failsafe, §15

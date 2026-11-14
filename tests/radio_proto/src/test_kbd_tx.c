@@ -82,3 +82,41 @@ ZTEST(radio_kbd_tx, test_custom_config_and_wrap)
 	zassert_false(remappr_kbd_tx_due(&t, 0xFFFFFFF0U + 99U)); /* wraps */
 	zassert_true(remappr_kbd_tx_due(&t, (uint32_t)(0xFFFFFFF0U + 100U)));
 }
+
+/* §52: a held key gets the shorter keepalive, so two lost keepalives cannot
+ * trip the dongle's 100 ms failsafe and release it. Released input keeps the
+ * idle cadence (the failsafe has nothing to release then). */
+ZTEST(radio_kbd_tx, test_held_input_shortens_keepalive)
+{
+	struct remappr_kbd_tx t;
+
+	remappr_kbd_tx_init(&t, NULL);
+	remappr_kbd_tx_change(&t);
+	for (uint8_t i = 0; i < REMAPPR_RADIO_KBD_REPEATS_DEFAULT; i++) {
+		remappr_kbd_tx_sent(&t, 0U);
+	}
+	zassert_equal(remappr_kbd_tx_keepalive_us(&t), REMAPPR_RADIO_KEEPALIVE_US_DEFAULT);
+
+	remappr_kbd_tx_set_held(&t, true);
+	zassert_equal(remappr_kbd_tx_keepalive_us(&t), REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX);
+	zassert_false(remappr_kbd_tx_due(&t, REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX - 1U));
+	zassert_true(remappr_kbd_tx_due(&t, REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX));
+	BUILD_ASSERT(4U * REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX < REMAPPR_RADIO_FAILSAFE_US_DEFAULT,
+		     "a held key must survive three lost keepalives in a row");
+
+	remappr_kbd_tx_set_held(&t, false);
+	zassert_false(remappr_kbd_tx_due(&t, REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX));
+}
+
+ZTEST(radio_kbd_tx, test_held_keeps_a_shorter_configured_keepalive)
+{
+	const struct remappr_kbd_tx_config cfg = {
+		.repeats = 1U,
+		.keepalive_us = REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX / 2U,
+	};
+	struct remappr_kbd_tx t;
+
+	remappr_kbd_tx_init(&t, &cfg);
+	remappr_kbd_tx_set_held(&t, true);
+	zassert_equal(remappr_kbd_tx_keepalive_us(&t), cfg.keepalive_us);
+}
