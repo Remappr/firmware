@@ -268,9 +268,11 @@ struct remappr_link_profile;
  * (campaign / heartbeat / candidacy / demotion / handover) with the profile's
  * knobs, and (CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH) negotiate the profile's
  * node-bus baud with each capable peer. Latched when called before
- * remappr_node_bus_init (the config-load path runs first), applied live
- * otherwise. A no-op when neither consumer is compiled in. @return 0 or -EINVAL
- * on a NULL profile.
+ * remappr_node_bus_init (the config-load path runs first); after it, any thread
+ * may call it: the profile is staged and the node_bus thread applies it on its
+ * next tick. A port whose baud target does not change keeps its handshake. A
+ * no-op when neither consumer is compiled in. @return 0 or -EINVAL on a NULL
+ * profile.
  */
 int remappr_node_bus_apply_link_profile(const struct remappr_link_profile *p);
 
@@ -316,6 +318,16 @@ int remappr_node_bus_set_cluster_psk(const uint8_t *psk, size_t len);
  * @return 0, or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is disabled.
  */
 int remappr_node_bus_set_cluster_resolvable(bool resolvable);
+
+/* pattern-check: skip one public runtime request beside set_cluster_resolvable */
+/**
+ * Ask the node bus to re-send HELLO on every port, so peers re-negotiate what
+ * this node advertises after a config COMMIT changed its forwarding mode or
+ * cluster map. Safe from any thread: the node_bus thread sends it on its next
+ * pass. @return 0, or -ENOTSUP when CONFIG_REMAPPR_NODE_BUS_POSITION_FWD is
+ * disabled (nothing a HELLO carries can change then).
+ */
+int remappr_node_bus_request_rehello(void);
 
 /* pattern-check: skip one public runtime setter beside set_cluster_resolvable */
 /**

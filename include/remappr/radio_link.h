@@ -418,9 +418,14 @@ struct remappr_link {
 	uint8_t  gamepad[REMAPPR_RADIO_GAMEPAD_PAYLOAD];
 	bool     gamepad_unacked;
 	bool     gamepad_in_flight;
-	/* KBD_EXT (usages 0x78..0xA7), delivered like the gamepad: the newest
-	 * state is owed until an ACKed frame carries it. */
+	/* KBD_EXT (usages 0x78..0xA7): kbd_ext is the state on the air, owed
+	 * until an ACKed frame carries it; newer states wait in kbd_ext_q (ring,
+	 * REMAPPR_LINK_KBD_QUEUE_DEPTH) like kbd_q, so the press of an instant
+	 * tap is not overwritten by its release before it leaves. */
 	uint8_t  kbd_ext[REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+	uint8_t  kbd_ext_q[REMAPPR_LINK_KBD_QUEUE_DEPTH][REMAPPR_RADIO_KBD_EXT_PAYLOAD];
+	uint8_t  kbd_ext_q_head;
+	uint8_t  kbd_ext_q_count;
 	bool     kbd_ext_unacked;
 	bool     kbd_ext_in_flight;
 	uint16_t consumer;

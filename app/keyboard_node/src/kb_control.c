@@ -293,6 +293,12 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	 * a split build forwards them to the coprocessor right away. */
 	kb_apply_radio(blob, len);
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	/* The cluster tables (PSK, link profile, forwarding mode, cluster map)
+	 * take effect now too, as they do at boot; only the node role still waits
+	 * for a reboot (it needs the roster handover). */
+	kb_apply_cluster_tables(blob, len, cfg_keymap.num_positions);
+#endif
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 	/* §5.2-E: re-bind the dictionary from the same freshly-committed blob.
 	 * Without this a pushed dictionary did not take effect until the next
@@ -723,6 +729,14 @@ void control_setup(void)
 	};
 
 	info.hw_caps = kb_caps_bits();
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* In recovery the keyboard runs the compiled-in safe blob, not the user's
+	 * config: say so, so the app offers a re-flash instead of a keymap editor
+	 * over a config that is not running (audit 2026-11 E #33). */
+	if (kb_safe_mode) {
+		info.personality = REMAPPR_PERSONALITY_RECOVERY;
+	}
+#endif
 
 	remappr_control_init(&control, &info, &cfg_store, control_activate,
 			     &engine);

@@ -16,3 +16,20 @@ config REMAPPR_RADIO_CRYPTO
 	  SoCs (CRACEN-accelerated on nRF54L), mbedTLS elsewhere — including
 	  native_sim, where this library is unit-tested. Key storage at rest
 	  (settings/ZMS, KMU/SAES wrapping) is target glue, not this library.
+
+config REMAPPR_RADIO_SESSION_RESYNC_BLOCKS
+	int "Extra 256-frame counter blocks a received frame is tried in"
+	depends on REMAPPR_RADIO_CRYPTO
+	default 3
+	range 0 15
+	help
+	  A frame carries only the low byte of its 40-bit counter. When the
+	  peer sealed 256 or more frames that never arrived, the rebuilt
+	  counter is a whole block short and every frame fails its MIC until
+	  the MIC-run limit drops the link. A frame that fails is also tried
+	  this many blocks further ahead, so a gap of up to
+	  256 * (this + 1) - 1 lost frames heals on the next frame. Each extra
+	  try is one more AES-CCM open, only on a frame that already failed;
+	  the MIC-failure limits still count that frame once. It widens a
+	  forger's odds per frame by the same factor (with the 4-byte input
+	  MIC, 2^-30 instead of 2^-32 at the default). 0 = no resync.
