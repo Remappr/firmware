@@ -153,7 +153,7 @@ static struct probe stored(const char *key)
 static const char *const KEYS[] = {
 	"remappr/part/0/0/1",      "remappr/part/1/0/1",       "remappr/part/2/1/2",
 	"remappr/part/0/0/9",      "remappr/sensor/1/1",       "remappr/part/1-3395-0/0/1",
-	"remappr/part/4-0-0/1/2", "remappr/part/4-0-0/0/2",
+	"remappr/part/4-0-0/1/2", "remappr/part/4-0-0/0/2",  "remappr/part/moved",
 };
 
 static void before(void *f)
@@ -225,6 +225,7 @@ ZTEST(part_store, test_the_part_id_key_wins_over_an_index_key)
 
 	zassert_true(p.found);
 	zassert_equal(p.buf[0], 0xAA, "not overwritten by the older key");
+	zassert_false(stored("remappr/part/1/0/1").found, "the older key is dropped");
 }
 
 ZTEST(part_store, test_a_result_from_before_channels_moves_too)
@@ -235,6 +236,35 @@ ZTEST(part_store, test_a_result_from_before_channels_moves_too)
 	zassert_equal(ptr_held[0].buf[0], 0x77);
 	zassert_true(stored("remappr/part/1-3395-0/0/1").found);
 	zassert_false(stored("remappr/sensor/1/1").found);
+}
+
+ZTEST(part_store, test_once_nothing_older_is_left_later_starts_skip_the_move)
+{
+	put("remappr/sensor/1/1", 0x77, 0x88);
+	part_store_load();
+	zassert_true(stored("remappr/part/moved").found, "marked once all moved");
+
+	/* An older key that turns up after the mark is not looked for. */
+	put("remappr/part/2/1/2", 0x33, 0x44);
+	memset(ptr_held, 0, sizeof(ptr_held));
+	memset(axes_held, 0, sizeof(axes_held));
+	part_store_load();
+	zassert_equal(axes_held[1].len, 0, "not moved");
+	zassert_true(stored("remappr/part/2/1/2").found, "left as it was");
+	zassert_equal(ptr_held[0].buf[0], 0x77, "the moved result still loads");
+}
+
+ZTEST(part_store, test_no_mark_while_a_result_waits_for_another_image)
+{
+	put("remappr/part/0/0/9", 0x55, 0x66);
+	part_store_load();
+	zassert_false(stored("remappr/part/moved").found, "another image may still take it");
+
+	/* The next start still moves a key it can take. */
+	put("remappr/part/2/1/2", 0x33, 0x44);
+	part_store_load();
+	zassert_equal(axes_held[1].len, 2, "moved on the next start");
+	zassert_true(stored("remappr/part/0/0/9").found, "the other image's stays");
 }
 
 ZTEST(part_store, test_save_and_forget_use_the_part_id)
