@@ -305,10 +305,14 @@ Physical pointing-device drivers (trackball/trackpad) are a separate hardware tr
 
 #### J. Hardware peripherals (mostly device-wide, some have keys)
 All bound as DSL sugar that lowers to **`BH_PERIPHERAL`** (kind + code → the
-peripheral callback); the firmware dispatch is **have**, the actual driver wiring
-is app-side / HW-gated: `&encoder GO`, `&dipswitch CODE`, `&haptic ACT`,
+peripheral callback): `&encoder GO`, `&dipswitch CODE`, `&haptic ACT`,
 `&audio ACT`, `&joystick BTN`, `&midi CODE`, `&steno CODE`, `&sequencer CODE`,
-`&wpm`, `&rawhid CODE`. A joystick / audio *personality* node instead emits the
+`&wpm`, `&rawhid CODE`. Only **`&haptic`** has a driver: on a keyboard built
+with the haptic service it fires effect `ACT` (`enum remappr_haptic_effect`) at
+full intensity, cluster-wide. The keyboard refuses at VALIDATE a config that
+binds any other kind, or `&haptic` on a build without the haptic service
+(audit 2026-11 E #34), so no key silently does nothing; the tokens stay for the
+day each gets a driver (audio and MIDI are on the Later roadmap). A joystick / audio *personality* node instead emits the
 reserved GAMEPAD / AUDIO action kinds (§0.7). Displays (OLED/LCD) and OS-detection
 are device features with no key.
 

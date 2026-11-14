@@ -32,4 +32,5 @@ target_sources(app PRIVATE
 	src/test_display_decode.c
 	src/test_joystick_decode.c
 	src/test_sensor_decode.c
+	src/test_config_check.c
 )

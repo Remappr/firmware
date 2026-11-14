@@ -70,6 +70,12 @@ LIMITS_FEATURE_BITS = (
     (1 << 3, "macro-defaults"),
     (1 << 4, "matrix-poll-period"),
     (1 << 5, "layer-tail-v3"),
+    (1 << 6, "tbl-slider"),
+    (1 << 7, "tbl-display"),
+    (1 << 8, "tbl-power"),
+    (1 << 9, "tbl-sensor-v2"),
+    (1 << 10, "tbl-mouse-v3"),
+    (1 << 11, "unpair-action"),
 )
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync
@@ -224,6 +230,7 @@ SENSOR_SETTING_IDS = {
     "rest2-downshift-ms": 0x24, "rest3-period-ms": 0x25, "scan-period-ms": 0x30,
     "debounce-press-ms": 0x31, "debounce-release-ms": 0x32, "axis-invert": 0x40,
     "axis-radial": 0x41, "axis-curve": 0x42, "deadzone-inner": 0x43, "deadzone-outer": 0x44,
+    "deadband": 0x45,
     "sleep-scan-ms": 0x33, "eager-press": 0x34, "sleep-mode": 0x50, "sleep-dim-pct": 0x51,
     "battery-low-pct": 0x60, "battery-report-ms": 0x61, "battery-show": 0x62,
     "brightness": 0x70, "invert": 0x71, "rotation": 0x72,
@@ -242,10 +249,10 @@ INPUT_LAYOUT_ENTRY_LEN = 20
 INPUT_POSITION_NONE = 0xFFFF
 # Wire enums (include/remappr/input_layout.h); index = value, append-only.
 INPUT_CLASS_NAMES = ("key", "button", "encoder", "wheel", "sensor", "stick",
-                     "trigger", "hat", "axis", "slider")
+                     "trigger", "hat", "axis", "slider", "display")
 INPUT_SHAPE_NAMES = ("auto", "key", "round", "pill", "stick", "dpad", "hat",
                      "trigger", "trigger-side", "wheel", "ring", "knob",
-                     "sensor", "mouse-left", "mouse-right")
+                     "sensor", "mouse-left", "mouse-right", "screen")
 INPUT_FORM_NAMES = ("from personality", "keyboard", "macropad", "mouse",
                     "gamepad", "flightstick")
 
@@ -282,7 +289,8 @@ HW_CAP_NAMES = {
     0: "usb", 1: "usb-hid", 2: "radio-2g4", 3: "ble", 4: "buttons",
     5: "matrix", 6: "encoders", 7: "sliders", 8: "touch", 9: "pointer",
     10: "imu", 11: "rgb", 12: "leds", 13: "display", 14: "haptic",
-    15: "battery", 16: "flash-storage", 17: "analog-axes", 24: "hid-gamepad",
+    15: "battery", 16: "flash-storage", 17: "analog-axes", 18: "power-off",
+    24: "hid-gamepad",
 }
 
 
@@ -660,7 +668,8 @@ def cmd_info(ctrl: Control) -> None:
             return
         if len(pm) >= 2:
             print(f"  role          : {ROLE_NAMES.get(pm[0], pm[0])}")
-            print(f"  personality   : {pm[1]}")
+            print(f"  personality   : "
+                  f"{PERSONALITY_NAMES.get(pm[1], pm[1])}")
         caps = hw_caps_of(pm)
         if caps is not None:
             print(f"  hardware      : {hw_cap_names(caps)} (0x{caps:08x})")

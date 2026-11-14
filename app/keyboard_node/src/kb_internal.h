@@ -238,6 +238,12 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len);
  * rows*cols). Read by the GET_CLUSTER_DIAG source so a bench sees why a mode-A key
  * did not resolve. Either out pointer may be NULL. */
 void kb_cluster_modea_drops(uint32_t *no_node, uint32_t *oob);
+
+/* The cluster map is written on the main loop (a COMMIT re-decodes it) and read
+ * on the node_bus thread (the mode-A RX resolve, placement, release). Hold this
+ * lock around either; it is recursive, so a resolve may place under it. */
+void kb_cluster_lock(void);
+void kb_cluster_unlock(void);
 #endif
 
 /* ---- Raw input ingress (owned by kb_input.c) -----------------------------
@@ -318,6 +324,15 @@ void kb_apply_mouse(const uint8_t *buf, size_t len);
 /* Device-config plan, step 2: (re)apply TBL_RADIO from `buf` (boot load + every
  * COMMIT); `buf` NULL restores the build defaults (fallback keymap). */
 void kb_apply_radio(const uint8_t *buf, size_t len);
+#endif
+
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+/* (Re)apply the cluster tables of `buf` (boot load + every COMMIT): the cluster
+ * PSK (TBL_CLUSTER_SEC), the link profile (TBL_LINK_PROFILE), and on a mode-A
+ * build the forwarding mode and the cluster map (TBL_CLUSTER) gated against a
+ * keymap of @p num_positions; peers then get a fresh HELLO. The node role is
+ * not here: it is applied at boot only (kb_config.c). */
+void kb_apply_cluster_tables(const uint8_t *buf, size_t len, uint16_t num_positions);
 #endif
 
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
@@ -430,6 +445,14 @@ void kb_coordinator_reset_remote(void);
  * model has no system-control kind, so the personality adapter does not cover
  * this behavior and would otherwise leave power/sleep/wake keys inert. */
 void kb_register_sysctrl_sink(void);
+
+/* Register the &peripheral sink (§5.2-J). Called on BOTH sink paths, like the
+ * system-control sink: the adapter has no peripheral action kind. */
+void kb_register_peripheral_sink(void);
+
+/* The enum remappr_peripheral_kind values this build drives, as a bitmask
+ * (bit = kind): what the store gate lets a config bind (audit 2026-11 E #34). */
+uint32_t kb_peripheral_kinds(void);
 #if !defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 void engine_register_sinks(void);
 #endif

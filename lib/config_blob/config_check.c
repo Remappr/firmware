@@ -1,0 +1,162 @@
+/*
+ * Remappr config blob — store gates shared by the images (audit 2026-11 E #27,
+ * #30). The keyboard's kind check, and one check of the tables more than one
+ * image reads, so every image refuses the same malformed table at VALIDATE
+ * instead of one refusing it and another applying its defaults in silence.
+ * Pure C over the decoders, unit-tested on native_sim.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+// Pattern check: no GoF pattern (-) — rejected — a guard-clause chain over the existing per-table decoders
+
+#include <zephyr/sys/util.h>
+
+#include <remappr/byte_order.h>
+#include <remappr/config_blob.h>
+#include <remappr/radio_settings.h>
+
+int remappr_config_check_keyboard(const uint8_t *buf, size_t len)
+{
+	enum remappr_personality p = REMAPPR_PERSONALITY_UNKNOWN;
+	int rc = remappr_config_decode_personality(buf, len, &p);
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	/* UNKNOWN (absent or 0) is a keyboard config from before TBL_PERSONALITY,
+	 * or the built-in keymap the keyboard seeds itself. */
+	if (p != REMAPPR_PERSONALITY_UNKNOWN && p != REMAPPR_PERSONALITY_KEYBOARD_NODE) {
+		return REMAPPR_CONFIG_ERR_DEVICE;
+	}
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_LAYER, &ver, &data, &dlen) ||
+	    !remappr_blob_find_table(buf, len, REMAPPR_TBL_BINDING, &ver, &data, &dlen)) {
+		return REMAPPR_CONFIG_ERR_MISSING;
+	}
+	return REMAPPR_CONFIG_OK;
+}
+
+/* TBL_BEHAVIOR / TBL_SUBS records: u16 count, then 16-byte records with the
+ * type at byte 0 and `tap` at bytes 4..5 (keymap_decode.c). */
+#define BEHAVIOR_REC_LEN 16U
+
+static int check_peripheral_table(const uint8_t *buf, size_t len, uint16_t id,
+				  uint32_t kinds)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	if (!remappr_blob_find_table(buf, len, id, &ver, &data, &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (dlen < 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	const uint16_t count = rd_u16(&data[0]);
+
+	if ((uint32_t)count * BEHAVIOR_REC_LEN > dlen - 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+	for (uint16_t i = 0; i < count; i++) {
+		const uint8_t *r = &data[2U + (uint32_t)i * BEHAVIOR_REC_LEN];
+		const uint16_t kind = rd_u16(&r[4]);
+
+		if (r[0] != REMAPPR_BH_PERIPHERAL) {
+			continue;
+		}
+		if (kind >= 32U || (kinds & (1UL << kind)) == 0U) {
+			return REMAPPR_CONFIG_ERR_CAPABILITY;
+		}
+	}
+	return REMAPPR_CONFIG_OK;
+}
+
+int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t kinds)
+{
+	int rc = check_peripheral_table(buf, len, REMAPPR_TBL_BEHAVIOR, kinds);
+
+	return (rc != REMAPPR_CONFIG_OK) ? rc
+					 : check_peripheral_table(buf, len, REMAPPR_TBL_SUBS, kinds);
+}
+
+static int check_radio(const uint8_t *buf, size_t len)
+{
+	struct remappr_radio_settings rs;
+
+	return remappr_config_decode_radio(buf, len, &rs);
+}
+
+static int check_mouse(const uint8_t *buf, size_t len, uint8_t accel_points)
+{
+	struct remappr_mouse_accel_point pts[REMAPPR_SHARED_ACCEL_POINTS_MAX];
+	struct remappr_mouse_config c;
+	uint32_t cap = MIN(accel_points, REMAPPR_SHARED_ACCEL_POINTS_MAX);
+
+	return remappr_config_decode_mouse(buf, len, pts, cap, &c);
+}
+
+/* Framing, the record count against the image's pool, each position inside
+ * the table's declared space (the decoder's rules), and inside the positions
+ * the image has. Records are walked in place: no pool is needed to check. */
+static int check_actions(const uint8_t *buf, size_t len,
+			 const struct remappr_config_shared_rules *r)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_ACTION_BINDING, &ver, &data,
+				     &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+
+	uint16_t count = 0U;
+	uint16_t space = 0U;
+	/* The decoder's version and framing rules, with no pool: it stops at the
+	 * pool check (ERR_BOUNDS) before it writes a record. */
+	int rc = remappr_config_decode_actions(buf, len, NULL, 0U, &count, &space);
+
+	if (rc != REMAPPR_CONFIG_OK && rc != REMAPPR_CONFIG_ERR_BOUNDS) {
+		return rc;
+	}
+
+	const uint16_t declared = rd_u16(&data[0]);
+	const uint16_t table_space = rd_u16(&data[2]);
+
+	if (declared > r->action_cap) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	for (uint16_t i = 0; i < declared; i++) {
+		const uint16_t pos = rd_u16(&data[REMAPPR_ACTION_TBL_HDR_LEN +
+						  (uint32_t)i * REMAPPR_ACTION_TBL_REC_LEN]);
+
+		if (pos >= table_space) {
+			return REMAPPR_CONFIG_ERR_REFERENCE;
+		}
+		if (r->action_positions != 0U && pos >= r->action_positions) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+	}
+	return REMAPPR_CONFIG_OK;
+}
+
+int remappr_config_check_shared(const uint8_t *buf, size_t len,
+				const struct remappr_config_shared_rules *rules)
+{
+	int rc = REMAPPR_CONFIG_OK;
+
+	if (rules->tables & REMAPPR_SHARED_TBL_RADIO) {
+		rc = check_radio(buf, len);
+	}
+	if (rc == REMAPPR_CONFIG_OK && (rules->tables & REMAPPR_SHARED_TBL_MOUSE)) {
+		rc = check_mouse(buf, len, rules->accel_points);
+	}
+	if (rc == REMAPPR_CONFIG_OK && (rules->tables & REMAPPR_SHARED_TBL_ACTIONS)) {
+		rc = check_actions(buf, len, rules);
+	}
+	return rc;
+}
