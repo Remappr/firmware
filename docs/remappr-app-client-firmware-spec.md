@@ -14,6 +14,15 @@
 >   firmware decodes, not a thin slice.
 > - TBL_MOUSE, TBL_ENCODER, TBL_CLUSTER, TBL_LINK_PROFILE and TBL_AUTOCORRECT
 >   were added after this inventory (`include/remappr/config_blob.h`).
+>
+> **Changed since (2026-11-13):**
+> - New tables: TBL_JOYSTICK (28), TBL_SENSOR/TBL_PART (29), TBL_POWER (30),
+>   TBL_DISPLAY (31) and TBL_SLIDER (32); see `include/remappr/config_blob.h`
+>   and the design records in [design/](design/). TBL_SLIDER closes the
+>   "encoder/slider INPUT tables" gap for sliders.
+> - The PART control namespace is frozen at v1: [part-wire-v1.md](part-wire-v1.md).
+> - None of these is behind a capability bit yet; an older firmware skips
+>   unknown tables silently ([audit-2026-11.md](audit-2026-11.md) #31).
 
 ---
 
