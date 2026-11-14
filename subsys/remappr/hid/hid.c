@@ -408,7 +408,7 @@ bool remappr_hid_ready(void)
 	/* remappr_usbd_suspended(): a no-VBUS controller reports a cable pull only
 	 * as SUSPEND, so the node's host-link arbitration can fall through to the
 	 * 2.4 GHz dongle / BLE. */
-	return atomic_get(&iface_ready) != 0 && !remappr_usbd_suspended();
+	return atomic_get(&iface_ready) != 0 && remappr_usbd_reachable();
 }
 
 void remappr_hid_set_key(uint8_t usage, bool pressed)
@@ -440,6 +440,12 @@ bool remappr_hid_nkro_enabled(void)
 int remappr_hid_submit(void)
 {
 	if (!remappr_hid_ready()) {
+		return -EAGAIN;
+	}
+	if (remappr_usbd_suspended()) {
+		/* The host sleeps with remote wakeup armed: wake it; the arbiter
+		 * re-drives this state once the bus resumes. */
+		(void)remappr_usbd_wakeup();
 		return -EAGAIN;
 	}
 
@@ -494,6 +500,10 @@ int remappr_hid_consumer(uint16_t usage)
 	if (atomic_get(&consumer_ready) == 0) {
 		return -EAGAIN;
 	}
+	if (remappr_usbd_suspended()) {
+		(void)remappr_usbd_wakeup();
+		return -EAGAIN; /* owed and retried by the arbiter after resume */
+	}
 
 	/* Full-state: `usage` on press, 0 on release (one usage at a time). */
 	sys_put_le16(usage, rep);
@@ -510,6 +520,10 @@ int remappr_hid_sysctrl(uint16_t usage)
 	uint8_t rep[2];
 
 	if (atomic_get(&sysctrl_ready) == 0) {
+		return -EAGAIN;
+	}
+	if (remappr_usbd_suspended()) {
+		(void)remappr_usbd_wakeup();
 		return -EAGAIN;
 	}
 
