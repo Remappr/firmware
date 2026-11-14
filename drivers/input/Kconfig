@@ -125,6 +125,26 @@ config REMAPPR_PAW3395_INPUT_PERIOD_US
 	  report period with remappr_paw3395_set_period_us(). 1000 us matches
 	  a 1 kHz report rate.
 
+config REMAPPR_PAW3395_WORKQ_STACK_SIZE
+	int "PAW3395 work queue stack size"
+	default 1536
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Motion reads (up to one a report period, 1 kHz by default), the
+	  power-up sequence and the periodic checks run on the driver's own
+	  work queue, so they never sit behind (or hold up) the system
+	  workqueue. With synchronous input the application's input callbacks
+	  run on it too, so size it for them.
+
+config REMAPPR_PAW3395_WORKQ_PRIORITY
+	int "PAW3395 work queue thread priority"
+	default -1
+	depends on REMAPPR_PAW3395_INPUT
+	help
+	  Cooperative, like the system workqueue the reads used to share, so
+	  the application threads never delay a motion read; the radio and BLE
+	  stacks run above it.
+
 config REMAPPR_PAW3395_MOTION_REGISTERS
 	bool "PAW3395: read motion register by register"
 	depends on REMAPPR_PAW3395_INPUT
