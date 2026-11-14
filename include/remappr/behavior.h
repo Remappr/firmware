@@ -548,6 +548,16 @@ enum remappr_slider_result remappr_engine_slider(struct remappr_engine *e,
 						 struct remappr_slider_level *level);
 
 /**
+ * Resolve everything in flight (tap-holds, combos, macros, leaders, held
+ * outputs) against the CURRENT keymap and send an all-keys-up report, without
+ * swapping the keymap. Call it before decoding a new config into the pools the
+ * current keymap points into: the flush reads the old behaviors and macro
+ * steps, so it must run while they are still intact. remappr_engine_set_keymap()
+ * runs it too; after a quiesce that second run finds nothing in flight.
+ */
+void remappr_engine_quiesce(struct remappr_engine *e);
+
+/**
  * Atomically activate a new keymap (§19 config activation). Performs the
  * config-flush first — force-resolve any pending tap-hold/combo decision and
  * emit an all-keys-up report — so no behavior state straddles two configs,

@@ -103,6 +103,10 @@ void kb_base_layer_persist(void *user, uint8_t base_layer)
 {
 	ARG_UNUSED(user);
 
+	if (base_layer == kb_saved_base_layer) {
+		return; /* every &to_saved press lands here; flash only on a change */
+	}
+
 	int rc = settings_save_one(KB_BASE_LAYER_KEY, &base_layer,
 				   sizeof(base_layer));
 
