@@ -5,6 +5,7 @@ config REMAPPR_BLE
 	bool "Remappr BLE HOGP keyboard output (multi-host profile slots)"
 	depends on REMAPPR
 	select REMAPPR_PROFILE_SLOTS
+	select REMAPPR_HID_REPORT
 	select BT
 	select BT_PERIPHERAL
 	select BT_SMP
@@ -16,7 +17,8 @@ config REMAPPR_BLE
 	select SETTINGS
 	select FLASH
 	select FLASH_MAP
-	select NVS
+	# The bond store's backend (NVS or ZMS) is REMAPPR_SETTINGS_BACKEND's
+	# choice, made from the flash's write-block-size: no NVS of its own here.
 	help
 	  HID-over-GATT keyboard built on the NCS BT_HIDS service, with the pure
 	  profile-slot manager (lib/profile_slots, §13) mapping each host "profile"

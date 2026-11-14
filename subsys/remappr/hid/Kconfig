@@ -71,6 +71,7 @@ config REMAPPR_HID
 	bool "Remappr USB HID keyboard interface"
 	depends on REMAPPR
 	select REMAPPR_USBD
+	select REMAPPR_HID_REPORT
 	help
 	  Boot-protocol (6KRO) USB keyboard built on the usbd (device_next)
 	  stack. Requires a zephyr,hid-device node and a usb-device controller

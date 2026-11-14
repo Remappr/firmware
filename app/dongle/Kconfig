@@ -1,0 +1,14 @@
+# dongle application configuration.
+#
+# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
+# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
+# module symbols exactly as the default root would.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The USB side (src/usb.c) turns a node's NKRO state into a boot-protocol
+# report for a host that has not switched to NKRO.
+config REMAPPR_HID_REPORT
+	default y if REMAPPR_USBD
+
+source "Kconfig.zephyr"
