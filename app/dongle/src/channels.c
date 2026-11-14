@@ -18,13 +18,13 @@
 
 #include "dongle_internal.h"
 
-LOG_MODULE_DECLARE(remappr_dongle_hub, LOG_LEVEL_INF);
+LOG_MODULE_DECLARE(remappr_dongle_hub, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 
 #define CHMAP_SUBTREE "remappr/dgl"
 #define CHMAP_KEY     CHMAP_SUBTREE "/chmap"
 
 /* Hop cycles between two slot changes of a roll-out. */
-#define STEP_HOP_CYCLES 3U
+#define STEP_HOP_CYCLES ((uint32_t)CONFIG_REMAPPR_DONGLE_CHMAP_STEP_HOP_CYCLES)
 
 static int chmap_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 			 void *cb_arg, void *param)

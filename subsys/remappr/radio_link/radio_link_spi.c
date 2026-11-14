@@ -1248,7 +1248,7 @@ static void rx_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(rx_stack, 2048);
+K_THREAD_STACK_DEFINE(rx_stack, CONFIG_REMAPPR_RADIO_SPI_RX_STACK_SIZE);
 static struct k_thread rx_thread;
 
 /* Drains the input queue onto the bus (see in_pend). Cooperative and one step
@@ -1269,7 +1269,7 @@ static void tx_thread_fn(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_STACK_DEFINE(tx_stack, 1024);
+K_THREAD_STACK_DEFINE(tx_stack, CONFIG_REMAPPR_RADIO_SPI_TX_STACK_SIZE);
 static struct k_thread tx_thread;
 
 /* ---- bring-up ---------------------------------------------------------------- */

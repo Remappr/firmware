@@ -36,7 +36,7 @@
 #include <zephyr/usb/class/hid.h>
 
 #include <zephyr/logging/log.h>
-LOG_MODULE_REGISTER(remappr_dongle_usb, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(remappr_dongle_usb, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 
 /* ---- report descriptors ----------------------------------------------------- */
 
