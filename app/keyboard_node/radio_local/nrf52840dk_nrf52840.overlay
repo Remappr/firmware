@@ -23,14 +23,17 @@
 
 &flash0 {
 	partitions {
+		/* Sized to a single keyboard's config cap
+		 * (CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES 8 KiB, asserted in
+		 * kb_config.c). 0xec000-0xf8000 is unallocated. */
 		config_a_partition: partition@e8000 {
 			label = "config-a";
-			reg = <0x000e8000 0x00008000>;
+			reg = <0x000e8000 0x00002000>;
 		};
 
-		config_b_partition: partition@f0000 {
+		config_b_partition: partition@ea000 {
 			label = "config-b";
-			reg = <0x000f0000 0x00008000>;
+			reg = <0x000ea000 0x00002000>;
 		};
 	};
 };

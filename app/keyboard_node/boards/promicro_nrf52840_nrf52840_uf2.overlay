@@ -47,14 +47,17 @@
 			reg = <0x00026000 0x000b6000>;
 		};
 
+		/* Sized to a single keyboard's config cap
+		 * (CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES 8 KiB, asserted in
+		 * kb_config.c). 0xe0000-0xec000 is unallocated. */
 		config_a_partition: partition@dc000 {
 			label = "config-a";
-			reg = <0x000dc000 0x00008000>;
+			reg = <0x000dc000 0x00002000>;
 		};
 
-		config_b_partition: partition@e4000 {
+		config_b_partition: partition@de000 {
 			label = "config-b";
-			reg = <0x000e4000 0x00008000>;
+			reg = <0x000de000 0x00002000>;
 		};
 
 		storage_partition: partition@ec000 {

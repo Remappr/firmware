@@ -63,11 +63,16 @@ if REMAPPR_CONFIG_STORE_FLASH
 
 config REMAPPR_KB_CFG_SCRATCH_BYTES
 	int "Largest config blob the keyboard holds (bytes)"
+	default 16384 if REMAPPR_NODE_BUS
 	default 8192
 	range 1024 65536
 	help
 	  RAM that holds the active config blob, so also the largest blob
-	  the store accepts. It must fit a config slot (asserted at build).
+	  the store accepts. It must fit a config slot (asserted at build);
+	  each board sizes its config slots to the largest value it builds.
+	  A cluster member (node bus) carries the followers' tables too, so
+	  it defaults to 16 KiB; a single keyboard to 8 KiB. The store
+	  reports the slot less its commit marker when that is smaller.
 
 config REMAPPR_KB_CFG_BEHAVIORS
 	int "Config BEHAVIOR records"
