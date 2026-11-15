@@ -72,7 +72,7 @@ uint32_t remappr_engine_profile_hz(void)
  * settled change calls the report callback.
  */
 
-_Static_assert(sizeof(struct remappr_pos_state) == 28U,
+_Static_assert(sizeof(struct remappr_pos_state) == (REMAPPR_BEHAVIOR_HAS_TAP_HOLD ? 28U : 24U),
 	       "remappr_pos_state is one record per position: keep it padding-free");
 _Static_assert(sizeof(struct remappr_behavior) == (sizeof(void *) == 4U ? 24U : 32U),
 	       "remappr_behavior is one record per cell: keep it widest-first");
@@ -175,18 +175,7 @@ void eng_output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 
 		/* §5.2-D dynamic macro: capture emitted key usages as TAP steps
 		 * while a slot is recording (mods / timing are not captured). */
-		if (e->rec_active &&
-		    e->rec_slot < REMAPPR_BEHAVIOR_DYNMACRO_SLOTS) {
-			uint8_t *len = &e->dyn_len[e->rec_slot];
-
-			if (*len < REMAPPR_BEHAVIOR_DYNMACRO_STEPS) {
-				e->dyn_steps[e->rec_slot][*len] =
-					(struct remappr_macro_step){
-						.op = REMAPPR_MACRO_TAP,
-						.arg = (uint8_t)usage};
-				(*len)++;
-			}
-		}
+		eng_dynmacro_capture(e, (uint8_t)usage);
 
 		/* This real key press consumes an armed one-shot modifier. */
 		if (e->sticky_armed && e->sticky_owner_pos < 0) {
@@ -292,7 +281,7 @@ void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 
 void eng_one_shot_release(struct remappr_engine *e, uint16_t pos)
 {
-	if (e->pending.active && e->pending.position == pos) {
+	if (eng_pending_at(e, pos)) {
 		/* Emits the tap + its release and marks the position up. */
 		eng_resolve_as_tap(e, true);
 	}
@@ -460,7 +449,9 @@ static bool apply_key_override(struct remappr_engine *e, uint16_t pos,
 	uint8_t mods = (uint8_t)(e->held_mods | e->sticky_mods);
 	uint8_t layer = active_layer_now(e);
 
-	if (km->key_overrides == NULL || usage == 0U) {
+	/* Built without the key-override family: no rule ever fires. */
+	if (!REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES || km->key_overrides == NULL ||
+	    usage == 0U) {
 		return false;
 	}
 
@@ -575,6 +566,11 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	/* &secure (§5.2-I): while locked, swallow every behavior except a SECURE
 	 * key (so it can unlock). */
 	if (e->secure_locked && bh->type != REMAPPR_BH_SECURE) {
+		return;
+	}
+	/* A type whose family the image built out does nothing, like an unknown
+	 * one (the store gate already refuses a config that binds it). */
+	if (!remappr_behavior_type_present(bh->type)) {
 		return;
 	}
 
@@ -703,7 +699,7 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		break;
 	case REMAPPR_BH_TUNE_TERM:
 		/* Runtime override of the tap/hold term (0 = back to keymap default). */
-		e->tap_term_override_ms = bh->tap;
+		eng_set_tap_term_override(e, bh->tap);
 		break;
 	case REMAPPR_BH_UNICODE:
 		/* Type a Unicode codepoint (§5.2-E). The sink callback fires first
@@ -741,36 +737,14 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 			e->auto_layer_on = true;
 		}
 		break;
-	case REMAPPR_BH_MACRO_RECORD: {
+	case REMAPPR_BH_MACRO_RECORD:
 		/* Toggle recording into a dynamic-macro slot (§5.2-D). */
-		uint8_t slot = (uint8_t)bh->tap;
-
-		if (slot >= REMAPPR_BEHAVIOR_DYNMACRO_SLOTS) {
-			break;
-		}
-		if (e->rec_active && e->rec_slot == slot) {
-			e->rec_active = false; /* stop this slot */
-		} else {
-			e->rec_slot = slot;
-			e->dyn_len[slot] = 0U; /* record fresh */
-			e->rec_active = true;
-		}
+		eng_dynmacro_record(e, (uint8_t)bh->tap);
 		break;
-	}
-	case REMAPPR_BH_MACRO_PLAY: {
+	case REMAPPR_BH_MACRO_PLAY:
 		/* Replay a recorded dynamic-macro slot (§5.2-D). */
-		uint8_t slot = (uint8_t)bh->tap;
-
-		if (slot >= REMAPPR_BEHAVIOR_DYNMACRO_SLOTS) {
-			break;
-		}
-		eng_consume_sticky_layer(e);
-		e->dyn_macro[slot].steps = e->dyn_steps[slot];
-		e->dyn_macro[slot].num_steps = e->dyn_len[slot];
-		e->dyn_macro[slot].flags = 0U;
-		eng_start_macro_direct(e, pos, &e->dyn_macro[slot]);
+		eng_dynmacro_play(e, pos, (uint8_t)bh->tap);
 		break;
-	}
 	case REMAPPR_BH_PERIPHERAL:
 		/* Forward a peripheral verb to the app's driver sink (§5.2-J). */
 		eng_consume_sticky_layer(e);
@@ -975,10 +949,7 @@ void eng_on_release(struct remappr_engine *e,
 		return; /* spurious release / already handled */
 	}
 
-	do_retro = ps->retro_pending &&
-		   (ps->retro_seq == e->press_seq);
-	retro_usage = ps->retro_usage;
-	ps->retro_pending = false;
+	do_retro = eng_retro_take(e, ps, &retro_usage);
 
 	eng_release_pos_output(e, ev->position);
 	eng_macro_pos_released(e, ev->position);
@@ -992,6 +963,7 @@ void eng_on_release(struct remappr_engine *e,
 	}
 }
 
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 /* Handle an event while a tap-hold decision is pending (capture/resolve). */
 static void handle_pending(struct remappr_engine *e,
 			   const struct remappr_key_event *ev)
@@ -1057,23 +1029,32 @@ static void handle_pending(struct remappr_engine *e,
 	}
 	eng_capture_event(e, ev);
 }
+#else
+/* Built without tap-hold: no decision is ever pending. */
+static inline void handle_pending(struct remappr_engine *e,
+				  const struct remappr_key_event *ev)
+{
+	(void)e;
+	(void)ev;
+}
+#endif /* REMAPPR_BEHAVIOR_HAS_TAP_HOLD */
 
 void eng_process_event(struct remappr_engine *e,
 			  const struct remappr_key_event *ev)
 {
 	e->now_us = ev->time_us;
 
-	if (e->pending.active) {
+	if (eng_pending_active(e)) {
 		handle_pending(e, ev);
 		return;
 	}
 
-	if (e->td.active) {
+	if (eng_tapdance_active(e)) {
 		eng_handle_tapdance(e, ev);
 		return;
 	}
 
-	if (e->leader.active) {
+	if (eng_leader_active(e)) {
 		eng_handle_leader(e, ev);
 		return;
 	}
@@ -1160,27 +1141,16 @@ static bool timers_tick(struct remappr_engine *e, uint32_t now)
 {
 	bool fired = false;
 
-	if (e->combo_capturing && eng_due(now, e->combo_deadline_us)) {
-		eng_combo_flush_all(e);
+	if (eng_combo_tick(e, now)) {
 		fired = true;
 	}
-	if (e->pending.active && eng_due(now, e->pending.deadline_us)) {
-		e->now_us = e->pending.deadline_us;
-		if (e->pending.bh.flavor == REMAPPR_TH_TAP_UNLESS_INTR) {
-			eng_resolve_as_tap(e, false);
-		} else {
-			eng_resolve_as_hold(e);
-		}
+	if (eng_pending_tick(e, now)) {
 		fired = true;
 	}
-	if (e->td.active && eng_due(now, e->td.deadline_us)) {
-		e->now_us = e->td.deadline_us;
-		eng_resolve_tapdance(e);
+	if (eng_tapdance_tick(e, now)) {
 		fired = true;
 	}
-	if (e->leader.active && eng_due(now, e->leader.deadline_us)) {
-		e->now_us = e->leader.deadline_us;
-		eng_leader_cancel(e); /* window lapsed before a sequence completed */
+	if (eng_leader_tick(e, now)) {
 		fired = true;
 	}
 	if (eng_macro_tick(e, now)) {
@@ -1268,13 +1238,13 @@ void remappr_engine_set_unicode_mode(struct remappr_engine *e,
 	if (e == NULL || mode > REMAPPR_UNICODE_WINCOMPOSE) {
 		return; /* an unknown method would type garbage into the host */
 	}
-	e->unicode_mode = (uint8_t)mode;
+	eng_unicode_set_mode(e, (uint8_t)mode);
 }
 
 enum remappr_unicode_mode remappr_engine_unicode_mode(const struct remappr_engine *e)
 {
 	return (e == NULL) ? REMAPPR_UNICODE_NONE
-			   : (enum remappr_unicode_mode)e->unicode_mode;
+			   : (enum remappr_unicode_mode)eng_unicode_get_mode(e);
 }
 
 void remappr_engine_set_autocorrect_cb(struct remappr_engine *e,
@@ -1535,11 +1505,11 @@ bool remappr_engine_next_deadline(const struct remappr_engine *e,
 
 	nearest(e->inq_count > 0U, now_us, &any, &best);
 	/* The categories remappr_engine_tick() fires, with the same armed tests. */
-	nearest(e->combo_capturing, e->combo_deadline_us, &any, &best);
-	nearest(e->pending.active, e->pending.deadline_us, &any, &best);
-	nearest(e->td.active, e->td.deadline_us, &any, &best);
-	nearest(e->leader.active, e->leader.deadline_us, &any, &best);
-	nearest(e->mac.active && e->mac.waiting, e->mac.resume_us, &any, &best);
+	nearest(eng_combo_capturing(e), eng_combo_deadline(e), &any, &best);
+	nearest(eng_pending_active(e), eng_pending_deadline(e), &any, &best);
+	nearest(eng_tapdance_active(e), eng_tapdance_deadline(e), &any, &best);
+	nearest(eng_leader_active(e), eng_leader_deadline(e), &any, &best);
+	nearest(eng_macro_waiting(e), eng_macro_resume(e), &any, &best);
 	nearest(e->auto_layer_on && e->auto_layer_pushed,
 		e->auto_layer_deadline_us, &any, &best);
 	nearest(e->caps_word_active && e->caps_word_timed,
@@ -1734,18 +1704,11 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	/* Config-flush (§19): resolve anything in flight so no decision strands
 	 * across the swap. */
 	eng_force_resolve(e);
-	if (e->combo_capturing) {
+	if (eng_combo_capturing(e)) {
 		eng_combo_flush_all(e);
 	}
-	e->td.active = false;
-	e->leader.active = false;
-	e->leader.len = 0U;
-	if (e->mac.active) {
-		eng_macro_release_all(e);
-		e->mac.active = false;
-		e->mac.waiting = false;
-		e->mac.macro = NULL;
-	}
+	eng_sequences_forget(e);
+	eng_macro_quiesce(e);
 
 	/* Release every held position output through the normal path first, so
 	 * the side channels see their release edge: a held mouse button / motion
@@ -1773,7 +1736,7 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	e->caps_word_timed = false;
 	e->last_usage = 0U;
 	e->last_mods = 0U;
-	e->cond_active = 0U;
+	eng_cond_forget(e);
 	e->layer_depth = 0U;
 	e->auto_layer_pushed = false; /* its layer went with the stack */
 	e->base_layer = 0U;
@@ -1783,7 +1746,7 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 		e->pos[i].out_usage = 0U;
 		e->pos[i].out_mods = 0U;
 		e->pos[i].pushed_layer = -1;
-		e->pos[i].retro_pending = false;
+		eng_retro_clear(&e->pos[i]);
 		e->pos[i].morph_suppress = 0U;
 		e->pos[i].out_mouse = false;
 		e->pos[i].out_consumer = false;
@@ -1797,9 +1760,7 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	 * dispatched output with its owner position); forget which combos were
 	 * held, or a member's later release would retract state it no longer
 	 * owns under the new keymap. */
-	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_COMBO_MAX; i++) {
-		e->combo[i] = (struct remappr_combo_state){.pushed_layer = -1};
-	}
+	eng_combos_forget(e);
 	emit_report(e, true); /* settled all-keys-up report, always sent */
 }
 

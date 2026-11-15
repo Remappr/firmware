@@ -86,6 +86,7 @@ ZTEST(layer_verbs, test_layermod_pushes_layer_and_mods)
 
 ZTEST(layer_verbs, test_taptoggle_tap_toggles_layer)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build_layer_verbs();
 
 	press(POS_TAPTOGGLE, MS(0));
@@ -103,6 +104,7 @@ ZTEST(layer_verbs, test_taptoggle_tap_toggles_layer)
 
 ZTEST(layer_verbs, test_taptoggle_hold_is_momentary)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build_layer_verbs();
 
 	press(POS_TAPTOGGLE, MS(0));

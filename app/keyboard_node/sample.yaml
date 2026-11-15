@@ -25,6 +25,24 @@ tests:
       type: one_line
       regex:
         - "Remappr keyboard_node boot"
+  # Every optional behavior family built out (lib/behavior/Kconfig): the
+  # engine, its store gate and the decode pools build and boot without them.
+  app.keyboard_node.native_sim.no_families:
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr keyboard_node boot"
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD=n
+      - CONFIG_REMAPPR_BEHAVIOR_COMBOS=n
+      - CONFIG_REMAPPR_BEHAVIOR_MACROS=n
+      - CONFIG_REMAPPR_BEHAVIOR_SEQUENCES=n
+      - CONFIG_REMAPPR_BEHAVIOR_UNICODE=n
+      - CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS=n
+      - CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES=n
 
   # ---- nRF54LM20 (single-chip, MCUboot) ------------------------------------
   app.keyboard_node.nrf54lm20dk:

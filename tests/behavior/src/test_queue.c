@@ -70,10 +70,13 @@ ZTEST(queue, test_release_evicts_newest_press)
 
 ZTEST(queue, test_overflow_force_resolves_pending)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build();
 	/* Start a tap-hold decision pending. */
 	press(0, MS(0));
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	zassert_true(g_eng.pending.active, "decision pending");
+#endif
 
 	/* Overflow the queue without pumping. */
 	for (int i = 0; i < REMAPPR_BEHAVIOR_EVENT_QUEUE; i++) {
@@ -81,7 +84,9 @@ ZTEST(queue, test_overflow_force_resolves_pending)
 	}
 	(void)post(1, true, MS(9999)); /* triggers force-resolve */
 
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	zassert_false(g_eng.pending.active, "pending force-resolved");
+#endif
 	zassert_true(remappr_engine_get_stats(&g_eng).forced_resolves >= 1,
 		     "force-resolve counted");
 	zassert_true(cap_key_ever(U_A), "fail-open-as-tap emitted A");
@@ -96,6 +101,7 @@ ZTEST(queue, test_overflow_force_resolves_pending)
  * the mod-tap's own release resolves it as a tap first (A, then a bare B). */
 ZTEST(queue, test_drain_replays_in_capture_order)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build();
 	(void)post(0, true, MS(0));   /* local mod-tap down */
 	(void)post(0, false, MS(30)); /* local mod-tap up */

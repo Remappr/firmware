@@ -140,17 +140,31 @@ BUILD_ASSERT(CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES <= FIXED_PARTITION_SIZE(config_
 static struct remappr_behavior
 	cfg_behaviors[MAX(KB_BUILTIN_CELLS, CONFIG_REMAPPR_KB_CFG_BEHAVIORS)];
 static struct remappr_behavior cfg_cells[KB_CFG_CELLS_CAP];
+/* A behavior family built out (lib/behavior/Kconfig) has no pool here: its
+ * table is refused before it decodes (remappr_config_check_families). */
+#if defined(CONFIG_REMAPPR_BEHAVIOR_COMBOS)
 static struct remappr_combo cfg_combos[CONFIG_REMAPPR_KB_CFG_COMBOS];
 static uint16_t cfg_combo_pos[CONFIG_REMAPPR_KB_CFG_COMBO_POSITIONS];
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD)
 static uint16_t cfg_trigger_pos[CONFIG_REMAPPR_KB_CFG_TRIGGER_POSITIONS];
+#endif
 static struct remappr_behavior cfg_subs[CONFIG_REMAPPR_KB_CFG_SUBS];
+#if defined(CONFIG_REMAPPR_BEHAVIOR_MACROS)
 static struct remappr_macro cfg_macros[CONFIG_REMAPPR_KB_CFG_MACROS];
 static struct remappr_macro_step cfg_macro_steps[CONFIG_REMAPPR_KB_CFG_MACRO_STEPS];
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS)
 static struct remappr_conditional cfg_conditionals[CONFIG_REMAPPR_KB_CFG_CONDITIONALS];
 static uint8_t cfg_cond_if[CONFIG_REMAPPR_KB_CFG_CONDITIONAL_IFS];
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES)
 static struct remappr_key_override cfg_key_overrides[CONFIG_REMAPPR_KB_CFG_KEY_OVERRIDES];
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_SEQUENCES)
 static struct remappr_leader_seq cfg_leaders[CONFIG_REMAPPR_KB_CFG_LEADERS];
 static uint8_t cfg_leader_usages[CONFIG_REMAPPR_KB_CFG_LEADER_USAGES];
+#endif
 
 /* Encoder and slider bindings: one per input per layer plus an any-layer
  * entry, for the encoders and sliders a config can name here — the board's own
@@ -184,24 +198,36 @@ struct remappr_keymap cfg_keymap;
 const struct remappr_config_pools cfg_pools = {
 	.behaviors = cfg_behaviors, .behaviors_cap = ARRAY_SIZE(cfg_behaviors),
 	.cells = cfg_cells, .cells_cap = ARRAY_SIZE(cfg_cells),
+#if defined(CONFIG_REMAPPR_BEHAVIOR_COMBOS)
 	.combos = cfg_combos, .combos_cap = ARRAY_SIZE(cfg_combos),
 	.combo_positions = cfg_combo_pos,
 	.combo_positions_cap = ARRAY_SIZE(cfg_combo_pos),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD)
 	.trigger_positions = cfg_trigger_pos,
 	.trigger_positions_cap = ARRAY_SIZE(cfg_trigger_pos),
+#endif
 	.subs = cfg_subs, .subs_cap = ARRAY_SIZE(cfg_subs),
+#if defined(CONFIG_REMAPPR_BEHAVIOR_MACROS)
 	.macros = cfg_macros, .macros_cap = ARRAY_SIZE(cfg_macros),
 	.macro_steps = cfg_macro_steps,
 	.macro_steps_cap = ARRAY_SIZE(cfg_macro_steps),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS)
 	.conditionals = cfg_conditionals,
 	.conditionals_cap = ARRAY_SIZE(cfg_conditionals),
 	.conditional_if = cfg_cond_if,
 	.conditional_if_cap = ARRAY_SIZE(cfg_cond_if),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES)
 	.key_overrides = cfg_key_overrides,
 	.key_overrides_cap = ARRAY_SIZE(cfg_key_overrides),
+#endif
+#if defined(CONFIG_REMAPPR_BEHAVIOR_SEQUENCES)
 	.leaders = cfg_leaders, .leaders_cap = ARRAY_SIZE(cfg_leaders),
 	.leader_usages = cfg_leader_usages,
 	.leader_usages_cap = ARRAY_SIZE(cfg_leader_usages),
+#endif
 #if KB_CFG_ENCODERS_CAP > 0
 	.encoders = cfg_encoders, .encoders_cap = ARRAY_SIZE(cfg_encoders),
 #endif
@@ -725,7 +751,7 @@ static const struct remappr_config_shared_rules kb_shared_rules = {
 
 /* Store gate: only a keyboard config with a keymap (audit 2026-11 E #27), whose
  * shared tables pass the shared check, whose &peripheral keys name a driven
- * peripheral, whose TBL_SENSOR fits the sensors
+ * peripheral, whose behaviors are all built in, whose TBL_SENSOR fits the sensors
  * present and whose tables no consumer refuses, is accepted at VALIDATE and
  * may become active (sensor-settings plan §0). A refused stored slot is kept,
  * not erased (kb_seed_builtin_config). */
@@ -742,6 +768,10 @@ static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
 	rc = remappr_config_check_shared(blob, len, &kb_shared_rules);
 	/* §5.2-J: only the &peripheral kinds this build drives (E #34). */
 	rc = (rc != 0) ? rc : remappr_config_check_peripherals(blob, len, kb_peripheral_kinds());
+	/* Only the behavior families this build has (lib/behavior/Kconfig); with
+	 * every family built there is nothing to refuse. */
+	rc = (rc != 0 || REMAPPR_BEHAVIOR_ALL_FAMILIES) ? rc
+						       : remappr_config_check_families(blob, len);
 	/* §4a: bindings only for the encoders this image can bind; the slider
 	 * service checks TBL_SLIDER the same way, so without it none may bind. */
 	rc = (rc != 0) ? rc : remappr_config_encoders_check(blob, len, KB_ENCODER_SPACE);

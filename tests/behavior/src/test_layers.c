@@ -87,6 +87,7 @@ ZTEST(layers, test_to_switches_base)
 
 ZTEST(layers, test_layer_tap_tap)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build();
 	press(5, MS(0));
 	release(5, MS(50));    /* before term => tap C */
@@ -96,6 +97,7 @@ ZTEST(layers, test_layer_tap_tap)
 
 ZTEST(layers, test_layer_tap_hold)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build();
 	press(5, MS(0));
 	press(1, MS(50));      /* interrupt => hold => layer1 => X */

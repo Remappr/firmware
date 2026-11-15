@@ -10,7 +10,8 @@
  * table is just cells[] dumped verbatim and the BINDING table is 0,1,2,…  No
  * de-duplication — simpler, and decode_keymap accepts it (idx < num_behaviors
  * holds, num_behaviors == num_cells). SUBS / MACRO / POSHOLD are emitted only
- * when the keymap uses them; the sub_index / macro-index / trigger lists already
+ * when the keymap uses them (and MACRO / POSHOLD only with their behavior
+ * family built, lib/behavior/Kconfig); the sub_index / macro-index / trigger lists already
  * carried in the records stay valid because every referenced pool is dumped too.
  *
  * Byte layout MUST stay in lockstep with keymap_decode.c + config_blob.c; the
@@ -84,9 +85,16 @@ static void table_end(struct enc *e, size_t len_off)
 	e_patch32(e, len_off, (uint32_t)(e->off - (len_off + 4U)));
 }
 
-/* One 16-byte BEHAVIOR/SUBS record — mirrors the decode field order exactly. */
+/* One 16-byte BEHAVIOR/SUBS record — mirrors the decode field order exactly. A
+ * behavior whose family the image built out does nothing here, so it is
+ * stored as what it does (REMAPPR_BH_NONE): the store gate refuses its type. */
 static void e_behavior(struct enc *e, const struct remappr_behavior *b)
 {
+	static const struct remappr_behavior none;
+
+	if (!remappr_behavior_type_present(b->type)) {
+		b = &none;
+	}
 	e_u8(e, b->type);
 	e_u8(e, b->flavor);
 	e_u8(e, b->flags);
@@ -176,8 +184,9 @@ int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 	}
 
 	/* MACRO: step lists BH_MACRO cells index. v2 framing only if a record
-	 * carries a flag (§17 private); otherwise v1 (no per-macro header flags). */
-	if (km->num_macros > 0U && km->macros != NULL) {
+	 * carries a flag (§17 private); otherwise v1 (no per-macro header flags).
+	 * Not emitted without the macros family, whose cells went out as NONE. */
+	if (REMAPPR_BEHAVIOR_HAS_MACROS && km->num_macros > 0U && km->macros != NULL) {
 		bool v2 = false;
 
 		for (uint16_t i = 0; i < km->num_macros; i++) {
@@ -214,7 +223,8 @@ int remappr_config_encode_keymap(const struct remappr_keymap *km, uint8_t *buf,
 			ph_count++;
 		}
 	}
-	if (ph_count > 0U) {
+	/* Only tap-hold cells carry a trigger list. */
+	if (REMAPPR_BEHAVIOR_HAS_TAP_HOLD && ph_count > 0U) {
 		lo = table_begin(&e, REMAPPR_TBL_POSHOLD, 1U);
 		e_u16(&e, ph_count);
 		for (uint32_t i = 0; i < num_cells; i++) {

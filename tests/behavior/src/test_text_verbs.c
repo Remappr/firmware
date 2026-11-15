@@ -55,6 +55,7 @@ static void build_text_verbs(void)
 
 ZTEST(text_verbs, test_unicode_fires_codepoint)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_UNICODE);
 	build_text_verbs();
 
 	press(0, MS(0));

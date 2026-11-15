@@ -81,6 +81,91 @@ enum remappr_behavior_type {
 	REMAPPR_BH_STICKY_KEY,  /* one-shot key: usage `tap` held until the next key releases */
 };
 
+/* ---- behavior families (lib/behavior/Kconfig) ----------------------------
+ *
+ * A keyboard image may build a family of behaviors out
+ * (CONFIG_REMAPPR_BEHAVIOR_<FAMILY>=n): its engine code and state are not
+ * built, its behavior types do nothing, and the store gate refuses a config
+ * that uses them (remappr_config_check_families). An image without the engine
+ * (a mouse, a dongle, a host build) has no family to build out, so every
+ * family reads as present there. Each is 0 or 1, usable in #if and in C. */
+// pattern-check: skip compile-time family flags and one type-to-flag switch
+#if !defined(CONFIG_REMAPPR_BEHAVIOR) || defined(CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD)
+#define REMAPPR_BEHAVIOR_HAS_TAP_HOLD 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_TAP_HOLD 0
+#endif
+#if !defined(CONFIG_REMAPPR_BEHAVIOR) || defined(CONFIG_REMAPPR_BEHAVIOR_COMBOS)
+#define REMAPPR_BEHAVIOR_HAS_COMBOS 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_COMBOS 0
+#endif
+#if !defined(CONFIG_REMAPPR_BEHAVIOR) || defined(CONFIG_REMAPPR_BEHAVIOR_MACROS)
+#define REMAPPR_BEHAVIOR_HAS_MACROS 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_MACROS 0
+#endif
+#if !defined(CONFIG_REMAPPR_BEHAVIOR) || defined(CONFIG_REMAPPR_BEHAVIOR_SEQUENCES)
+#define REMAPPR_BEHAVIOR_HAS_SEQUENCES 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_SEQUENCES 0
+#endif
+#if !defined(CONFIG_REMAPPR_BEHAVIOR) || defined(CONFIG_REMAPPR_BEHAVIOR_UNICODE)
+#define REMAPPR_BEHAVIOR_HAS_UNICODE 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_UNICODE 0
+#endif
+#if !defined(CONFIG_REMAPPR_BEHAVIOR) || defined(CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS)
+#define REMAPPR_BEHAVIOR_HAS_CONDITIONALS 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_CONDITIONALS 0
+#endif
+#if !defined(CONFIG_REMAPPR_BEHAVIOR) || defined(CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES)
+#define REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES 0
+#endif
+/* The step player macros, Unicode sequences and autocorrect corrections play
+ * through (hidden; selected by each of them). */
+#if !defined(CONFIG_REMAPPR_BEHAVIOR) || defined(CONFIG_REMAPPR_BEHAVIOR_MACRO_PLAYER)
+#define REMAPPR_BEHAVIOR_HAS_MACRO_PLAYER 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_MACRO_PLAYER 0
+#endif
+
+/** Every family is built (the default): nothing for the store gate to refuse. */
+#define REMAPPR_BEHAVIOR_ALL_FAMILIES                                          \
+	(REMAPPR_BEHAVIOR_HAS_TAP_HOLD && REMAPPR_BEHAVIOR_HAS_COMBOS &&       \
+	 REMAPPR_BEHAVIOR_HAS_MACROS && REMAPPR_BEHAVIOR_HAS_SEQUENCES &&      \
+	 REMAPPR_BEHAVIOR_HAS_UNICODE && REMAPPR_BEHAVIOR_HAS_CONDITIONALS &&  \
+	 REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES)
+
+/** Is behavior @p type built into this image? False only for a type whose
+ *  family the image built out; a core or unknown type is "present" (the engine
+ *  treats an unknown type as a no-op, as it always has). */
+static inline bool remappr_behavior_type_present(uint8_t type)
+{
+	switch (type) {
+	case REMAPPR_BH_MOD_TAP:
+	case REMAPPR_BH_LAYER_TAP:
+	case REMAPPR_BH_AUTO_SHIFT:
+	case REMAPPR_BH_LAYER_TAP_TOGGLE:
+	case REMAPPR_BH_TUNE_TERM:
+		return REMAPPR_BEHAVIOR_HAS_TAP_HOLD;
+	case REMAPPR_BH_MACRO:
+	case REMAPPR_BH_MACRO_RECORD:
+	case REMAPPR_BH_MACRO_PLAY:
+		return REMAPPR_BEHAVIOR_HAS_MACROS;
+	case REMAPPR_BH_TAP_DANCE:
+	case REMAPPR_BH_LEADER:
+		return REMAPPR_BEHAVIOR_HAS_SEQUENCES;
+	case REMAPPR_BH_UNICODE:
+		return REMAPPR_BEHAVIOR_HAS_UNICODE;
+	default:
+		return true;
+	}
+}
+
 /** Peripheral verb kind for REMAPPR_BH_PERIPHERAL (the behavior's `tap`); the
  *  verb's argument rides in `hold`. The engine only forwards (kind, code) to the
  *  peripheral callback — the app owns the driver (§5.2-J; mostly HW-gated). The

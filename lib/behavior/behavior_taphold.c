@@ -1,6 +1,7 @@
 /*
  * Remappr behavior engine — tap-hold resolution + captured-event replay (split out of behavior.c for navigability;
- * see behavior_internal.h). Pure C; all engine state lives in the caller-owned
+ * see behavior_internal.h). Built with the tap-hold family
+ * (CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD). Pure C; all engine state lives in the caller-owned
  * struct remappr_engine. Functions crossing the core boundary use the eng_
  * prefix and are declared in behavior_internal.h.
  *
@@ -26,12 +27,6 @@ static uint32_t tapping_term_us(struct remappr_engine *e,
 						   : e->km->default_tapping_term_ms;
 	}
 	return MS_US(ms);
-}
-
-/* Consume any armed one-shot layer now that a key has produced output. */
-void eng_consume_sticky_layer(struct remappr_engine *e)
-{
-	e->sticky_layer = -1;
 }
 
 static void apply_hold_output(struct remappr_engine *e,
@@ -160,23 +155,6 @@ void eng_resolve_as_tap(struct remappr_engine *e, bool from_release)
 	replay_captured(e);
 }
 
-/* Force the pending decision (if any) to a tap — used on pool exhaustion and
- * queue overflow so a dropped event can never strand a tap-hold wait (§24). */
-void eng_force_resolve(struct remappr_engine *e)
-{
-	if (e->pending.active) {
-		e->stats.forced_resolves++;
-		eng_resolve_as_tap(e, false);
-	}
-	if (e->td.active) {
-		e->stats.forced_resolves++;
-		eng_resolve_tapdance(e);
-	}
-	if (e->leader.active) {
-		eng_leader_cancel(e);
-	}
-}
-
 void eng_start_pending(struct remappr_engine *e, uint16_t pos,
 			  const struct remappr_behavior *bh, uint32_t now)
 {
@@ -192,16 +170,6 @@ void eng_start_pending(struct remappr_engine *e, uint16_t pos,
 		apply_hold_output(e, &e->pending);
 		e->pending.hold_sent = true;
 	}
-}
-
-bool eng_position_in_list(const uint16_t *list, uint8_t n, uint16_t pos)
-{
-	for (uint8_t i = 0; i < n; i++) {
-		if (list[i] == pos) {
-			return true;
-		}
-	}
-	return false;
 }
 
 /* Does interrupting position `pos` count toward a hold for the pending key?
