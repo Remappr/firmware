@@ -209,6 +209,15 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 		link->mouse_resend = link->mouse_retries < REMAPPR_LINK_MOUSE_RETRY_MAX;
 	}
 	link->mouse_in_flight = false;
+	/* A keyboard state the radio reports lost owes another send, however many
+	 * of its k sends are used: the state queued behind it (a tap's release)
+	 * only takes over once this one is delivered. Taking over after k sends,
+	 * ACKed or not, lost the press of a tap on a lossy link. */
+	if (link->kbd_in_flight && link->state == REMAPPR_LINK_LINKED &&
+	    link->kbd_tx.pending == 0U) {
+		link->kbd_tx.pending = 1U;
+	}
+	link->kbd_in_flight = false;
 	/* An unACKed gamepad state stays owed: the next slot sends the newest. */
 	link->gamepad_in_flight = false;
 	link->kbd_ext_in_flight = false;
@@ -300,7 +309,9 @@ void rl_kbd_collapse(struct remappr_link *link)
 }
 
 /* Once the state on the air is delivered (ACKed) or has used its k sends, the
- * next queued one takes its place. */
+ * next queued one takes its place. A send the radio reports lost re-arms one
+ * more (remappr_link_note_tx_fail), so a state is only passed over unACKed when
+ * no verdict came back at all. */
 static void rl_kbd_advance(struct remappr_link *link)
 {
 	if (link->kbd_q_count == 0U ||
