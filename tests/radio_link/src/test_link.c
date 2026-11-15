@@ -61,6 +61,9 @@ struct air {
 
 	bool beacons_jammed;   /* simulate total RF loss */
 	bool drop_uplink;      /* eat the next device->hub frame */
+	uint8_t drop_ctrl;     /* eat this many §6 reply TXs, reported failed as
+				* the ESB glue does (REMAPPR_PHY_TX_FAILED) */
+	uint8_t kbd_all_up;    /* hub keyboard reports with every key up */
 	bool hub_may_drop;     /* tolerate a negative hub rx (unbonded-pipe frame the
 				* real glue drops) instead of asserting acts >= 0 */
 
@@ -136,6 +139,9 @@ static void capture_hub(struct air *a, int acts,
 {
 	zassert_true(acts >= 0, "hub action err %d", acts);
 	if (acts & REMAPPR_HUB_ACT_KBD_REPORT) {
+		static const uint8_t none[REMAPPR_HUB_KBD_LEN];
+
+		a->kbd_all_up += memcmp(out->kbd, none, sizeof(none)) == 0 ? 1U : 0U;
 		memcpy(a->last_kbd, out->kbd, sizeof(a->last_kbd));
 		memcpy(a->last_kbd_full, out->kbd, sizeof(a->last_kbd_full));
 		for (size_t i = 0; i < sizeof(a->kbd_full_seen); i++) {
@@ -303,6 +309,13 @@ static void air_run(struct air *a, uint32_t periods)
 					      lout.tx_channel, ch);
 				/* The radio flipped to PTX -> deaf to the next beacon. */
 				a->tx_recent = true;
+				if (lout.tx[0] == REMAPPR_RADIO_REPORT_CTRL &&
+				    a->drop_ctrl > 0U) {
+					a->drop_ctrl--;
+					remappr_link_note_tx_fail(&a->link,
+								  lout.tx_channel);
+					continue;
+				}
 				bool mouse = lout.tx[0] == REMAPPR_RADIO_REPORT_MOUSE;
 				bool pad = lout.tx[0] == REMAPPR_RADIO_REPORT_GAMEPAD;
 				uint8_t *drop = mouse ? &a->drop_mouse
@@ -1779,6 +1792,51 @@ ZTEST(radio_link, test_ctrl_reply_retries_when_dropped)
 		     "the re-send counted");
 	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_ACKED], 1U,
 		      "the retried reply's ACK counted");
+	air_teardown(&a);
+}
+
+/* A held key must not drop on the host while a §6 relay reply is retried on a
+ * lossy link. The reply gates input until it ACKs, and a failed reply TX used to
+ * wait RETRY_PERIODS before its re-send, so a few lost reply TXs left the node
+ * silent past the dongle failsafe (100 ms): the host saw the key released
+ * mid-hold, and a press + release in that window collapsed into the release.
+ * Bench: a sticky Shift released for 8-83 ms under relay load (2026-11-15). */
+ZTEST(radio_link, test_held_key_survives_lost_ctrl_reply)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+
+	zassert_equal(remappr_hub_set_short_id(&a.hub, pipe, 7), REMAPPR_RP_OK);
+
+	const uint8_t held[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0x10}; /* 0x04 down */
+
+	zassert_equal(remappr_link_input_kbd(&a.link, held), REMAPPR_RP_OK);
+	air_run(&a, 4);
+	zassert_equal(a.last_kbd[1], 0x10, "key held on the host");
+	a.kbd_all_up = 0U;
+
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x66, 7, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out lreply;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now,
+					     &lreply),
+		      REMAPPR_RP_OK, "reply staged");
+	a.drop_ctrl = 3U; /* three reply TXs lost on the air */
+
+	for (uint32_t p = 0; p < 60U; p++) {
+		air_run(&a, 1);
+		zassert_equal(a.kbd_all_up, 0U,
+			      "host saw the held key released (period %u)", p);
+	}
+	zassert_equal(a.last_kbd[1], 0x10, "key still held on the host");
+	zassert_true(a.ctrl_reports > 0U, "the reply still got through");
+	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp), "reply bytes");
 	air_teardown(&a);
 }
 
