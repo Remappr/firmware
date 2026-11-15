@@ -109,6 +109,23 @@ static int ctrl_stage(struct remappr_link *link, const uint8_t *frame,
 	return REMAPPR_RP_OK;
 }
 
+/* Re-arm the in-flight §6 reply for the next owner slot, or give up once the
+ * retry budget is spent. Giving up drops the ctrl_q tail too: a lost fragment
+ * breaks the whole reply, and orphaned FRAG_MORE frames are useless to the
+ * host, whose relay round-trip times out and re-issues the read. Either way
+ * input is no longer held behind a reply that is not on the air. */
+static void ctrl_retry(struct remappr_link *link)
+{
+	if (link->ctrl_pend_retries < REMAPPR_LINK_CTRL_RETRY_MAX) {
+		link->ctrl_pend_retries++;
+		link->ctrl_pend_sent = false; /* re-send next owner slot */
+		link->stat_relay[REMAPPR_RELAY_TX_RETRY]++;
+		return;
+	}
+	link->stat_relay[REMAPPR_RELAY_TX_GAVE_UP]++;
+	rl_ctrl_clear(link);
+}
+
 int remappr_link_send_ctrl(struct remappr_link *link, const uint8_t *frame,
 			   size_t len, uint32_t now_us,
 			   struct remappr_link_out *out)
@@ -172,6 +189,7 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
 	 * frame per owner slot. An empty tail leaves the head cleared and un-gates
 	 * input, so the ACK of the LAST fragment ends the burst. */
+	link->ctrl_in_flight = false;
 	if (link->ctrl_pend_len > 0U && link->ctrl_pend_sent) {
 		link->stat_relay[REMAPPR_RELAY_TX_ACKED]++;
 		link->ctrl_pend_len = 0U;
@@ -194,6 +212,14 @@ void remappr_link_note_tx_fail(struct remappr_link *link, uint8_t channel)
 	/* An unACKed gamepad state stays owed: the next slot sends the newest. */
 	link->gamepad_in_flight = false;
 	link->kbd_ext_in_flight = false;
+	/* A relay reply whose TX the radio reports failed is re-sent in the next
+	 * owner slot, not after the RETRY_PERIODS timeout: input waits behind it,
+	 * so idling there left the node silent past the dongle failsafe — the host
+	 * saw a held key released mid-hold, and a tap in that window was lost. */
+	if (link->ctrl_in_flight) {
+		link->ctrl_in_flight = false;
+		ctrl_retry(link);
+	}
 	/* Just woken and not heard: our dwell guess may be one off — try the
 	 * neighbours; that miss says nothing about the channel's quality. */
 	if (link->wake_probe != 0U) {
@@ -751,6 +777,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	link->mouse_in_flight = false;
 	link->gamepad_in_flight = false;
 	link->kbd_ext_in_flight = false;
+	link->ctrl_in_flight = false;
 
 	int acts = 0;
 
@@ -860,18 +887,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	if (link->ctrl_pend_len > 0U && link->ctrl_pend_sent &&
 	    (uint32_t)(now_us - link->ctrl_pend_sent_us) >=
 		    link->cfg.retry_periods * rl_period_of(link)) {
-		if (link->ctrl_pend_retries < REMAPPR_LINK_CTRL_RETRY_MAX) {
-			link->ctrl_pend_retries++;
-			link->ctrl_pend_sent = false; /* re-send next owner slot */
-			link->stat_relay[REMAPPR_RELAY_TX_RETRY]++;
-		} else {
-			/* Give up: a lost fragment breaks the whole reply, so drop
-			 * the ctrl_q tail too rather than TX orphaned FRAG_MORE
-			 * frames the host can't reassemble. The host's relay
-			 * round-trip times out and re-issues the read; input un-gated. */
-			link->stat_relay[REMAPPR_RELAY_TX_GAVE_UP]++;
-			rl_ctrl_clear(link);
-		}
+		ctrl_retry(link);
 	}
 
 	/* At most one transmission per call (§15 slot discipline). The owner of
@@ -898,6 +914,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			out->tx_channel = rl_window_channel(link, epoch_now);
 			link->ctrl_pend_sent = true;
 			link->ctrl_pend_sent_us = now_us;
+			link->ctrl_in_flight = true;
 			acts |= REMAPPR_LINK_ACT_TX;
 		}
 	} else if (link->state == REMAPPR_LINK_LINKED &&

@@ -331,6 +331,8 @@ struct remappr_link {
 	uint8_t  ctrl_pend_pipe;
 	uint32_t ctrl_pend_sent_us;
 	bool     ctrl_pend_sent;
+	/* ctrl_pend was this pass's uplink: a TX failure the radio reports is its. */
+	bool     ctrl_in_flight;
 	uint8_t  ctrl_pend_retries;
 	/* §9.2 FRAG tail: sealed reply frames waiting to be promoted into ctrl_pend
 	 * as each in-flight frame ACKs (ring; ctrl_pend is the head/frame-in-flight,
