@@ -98,7 +98,7 @@ static void combo_dispatch(struct remappr_engine *e, int idx,
 		.time_us = ev->time_us,
 	};
 
-	if (owner >= REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+	if (owner >= e->pos_cap) {
 		return;
 	}
 	cs->dispatched = true;

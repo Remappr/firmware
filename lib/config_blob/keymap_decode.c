@@ -330,18 +330,27 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		return rc;
 	}
 
-	/* ENCODER: optional (§4a). */
-	uint8_t num_encoders;
+	/* ENCODER: optional (§4a). An image built without encoder bindings
+	 * refuses a blob that binds one rather than carry the decoder. */
+	uint8_t num_encoders = 0U;
 
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
 	rc = kmd_decode_encoders(buf, len, pools, num_behaviors, &num_encoders);
+#else
+	rc = remappr_config_encoders_check(buf, len, 0U);
+#endif
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
 
-	/* SLIDER: optional (slider part design §4b). */
-	uint8_t num_sliders;
+	/* SLIDER: optional (slider part design §4b), refused the same way. */
+	uint8_t num_sliders = 0U;
 
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
 	rc = kmd_decode_sliders(buf, len, pools, num_behaviors, &num_sliders);
+#else
+	rc = remappr_config_sliders_check(buf, len, 0U);
+#endif
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}

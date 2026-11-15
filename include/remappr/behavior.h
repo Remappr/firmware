@@ -163,7 +163,7 @@ struct remappr_engine_stats {
 	uint32_t dropped_presses;   /* queue full, a press was discarded     */
 	uint32_t dropped_releases;  /* queue full AND no press to evict       */
 	uint32_t forced_resolves;   /* pool exhaustion fail-open-as-tap (§28) */
-	uint32_t dropped_positions; /* event position >= POSITIONS_MAX        */
+	uint32_t dropped_positions; /* event position >= pos_cap              */
 	uint32_t combo_overflows;   /* combo capture full: flushed early      */
 	uint32_t composite_cutoffs; /* composite nesting hit COMPOSITE_DEPTH  */
 };
@@ -182,14 +182,17 @@ struct remappr_engine_profile {
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did.
- *  Instantiated REMAPPR_BEHAVIOR_POSITIONS_MAX times, so the fields are ordered
- *  widest-first to keep it at 24 bytes (no interior padding). */
+ *  One per position the image can see (remappr_engine_set_positions), so the
+ *  fields are ordered widest-first to keep it at 28 bytes (no interior
+ *  padding). */
 // pattern-check: skip reordering an existing POD state struct to drop padding
 struct remappr_pos_state {
 	uint32_t last_release_us; /* for quick_tap re-press detection          */
 	/* retro_tap: a hold resolved while held alone; emit a tap on release
 	 * iff no other key intervened (press_seq unchanged). */
 	uint32_t retro_seq;
+	/* §28 defer-release deadline, valid while release_pending is set. */
+	uint32_t release_deadline_us;
 	int16_t  pushed_layer;  /* momentary layer pushed (-1 = none)          */
 	bool     down;          /* post-debounce physically down              */
 	bool     has_output;    /* contributed something to undo on release   */
@@ -215,7 +218,7 @@ struct remappr_pos_state {
 	bool     out_sysctrl;
 
 	/* §28 defer-release debounce: a release is held back until
-	 * remappr_engine::deb_deadline_us[pos] (kept in a parallel array). */
+	 * release_deadline_us. */
 	bool     release_pending;
 };
 
@@ -343,12 +346,15 @@ struct remappr_engine {
 	struct remappr_tapdance     td;
 	struct remappr_macro_player mac;
 	struct remappr_leader       leader;
-	struct remappr_pos_state    pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
-	/* §28 defer-release deadline per position, valid while
-	 * pos[i].release_pending is set. */
-	uint32_t                    deb_deadline_us[REMAPPR_BEHAVIOR_POSITIONS_MAX];
+	/* Per-position state, sized by the caller for the positions its image
+	 * can see (remappr_engine_set_positions) rather than for the largest
+	 * keymap any image accepts. Kept across remappr_engine_init(). An event
+	 * at or past pos_cap is refused, and the last slot doubles as the
+	 * encoder-tap position when the keymap leaves it free. */
+	struct remappr_pos_state   *pos;
+	uint16_t                    pos_cap;
 	/* Count of positions with release_pending set, so the periodic tick
-	 * can skip the full POSITIONS_MAX deadline scan while idle (P2). */
+	 * can skip the full pos_cap deadline scan while idle (P2). */
 	uint16_t                    release_pending_count;
 	struct remappr_combo_state  combo[REMAPPR_BEHAVIOR_COMBO_MAX];
 
@@ -460,7 +466,23 @@ struct remappr_engine {
 
 /* ---- API ---------------------------------------------------------------- */
 
-/** Initialize the engine against a keymap and report sink. */
+/**
+ * Give an engine its per-position storage, @p cap records sized for the
+ * positions the image can see (at most REMAPPR_BEHAVIOR_POSITIONS_MAX, the
+ * widest keymap the decoder accepts). Call it once, before the first
+ * remappr_engine_init(), which keeps the storage and clears it. Set at run
+ * time rather than by a static initializer so the engine stays in .bss. An
+ * engine left without storage refuses every event.
+ */
+static inline void remappr_engine_set_positions(struct remappr_engine *e,
+						struct remappr_pos_state *pos, uint16_t cap)
+{
+	e->pos = pos;
+	e->pos_cap = (pos != NULL) ? cap : 0U;
+}
+
+/** Initialize the engine against a keymap and report sink. Keeps the
+ *  per-position storage set by remappr_engine_set_positions and clears it. */
 void remappr_engine_init(struct remappr_engine *e,
 			 const struct remappr_keymap *km,
 			 remappr_report_cb cb, void *user);
@@ -476,7 +498,7 @@ void remappr_engine_init(struct remappr_engine *e,
  * incoming press is dropped newest-first and an incoming release evicts the
  * newest queued press so a release is never lost. NOT ISR- or thread-safe
  * against remappr_engine_pump(): call both from the engine thread. An event
- * whose position is >= REMAPPR_BEHAVIOR_POSITIONS_MAX is refused (counted in
+ * whose position is >= the engine's pos_cap is refused (counted in
  * stats.dropped_positions). Returns 0, or -1 if an event was dropped (see
  * stats).
  */

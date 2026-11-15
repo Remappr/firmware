@@ -1049,6 +1049,18 @@ void remappr_screen_view_widget(const struct remappr_screen_view *v, uint8_t i,
  */
 int remappr_config_sliders_check(const uint8_t *buf, size_t len, uint8_t slider_count);
 
+/**
+ * Is every TBL_ENCODER entry's encoder_index below @p encoder_count (the
+ * encoders the image can bind)? An absent table passes; 0 refuses any entry.
+ * A table shorter than its count is ERR_TABLE_FRAME. The keymap decoder of an
+ * image built without encoder bindings (CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS=n)
+ * refuses through this with 0, and so does the one without slider bindings
+ * through remappr_config_sliders_check().
+ *
+ * @return REMAPPR_CONFIG_OK, REMAPPR_CONFIG_ERR_REFERENCE or a framing error.
+ */
+int remappr_config_encoders_check(const uint8_t *buf, size_t len, uint16_t encoder_count);
+
 /* ---- joystick decode (input-layout plan §4) ----------------------------- */
 
 /*

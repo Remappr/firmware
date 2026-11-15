@@ -47,6 +47,7 @@ static const struct remappr_config_pools pools = {
 	.combo_positions = dec_combo_pos, .combo_positions_cap = 16,
 };
 static struct remappr_keymap active_km;
+static struct remappr_pos_state eng_pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 static struct remappr_engine eng;
 static uint8_t last_report[REMAPPR_KBD_NKRO_LEN];
 static int activate_calls;
@@ -100,6 +101,7 @@ static void setup_all(void)
 		.cells = &boot_cell, .num_layers = 1, .num_positions = 1,
 		.default_tapping_term_ms = 200,
 	};
+	remappr_engine_set_positions(&eng, eng_pos, REMAPPR_BEHAVIOR_POSITIONS_MAX);
 	remappr_engine_init(&eng, &boot_km, report_cb, NULL);
 }
 

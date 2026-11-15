@@ -94,3 +94,29 @@ int kmd_decode_encoders(const uint8_t *buf, size_t len,
 	*out_count = (uint8_t)count;
 	return REMAPPR_CONFIG_OK;
 }
+
+int remappr_config_encoders_check(const uint8_t *buf, size_t len, uint16_t encoder_count)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_ENCODER, &ver, &data, &dlen)) {
+		return REMAPPR_CONFIG_OK; /* encoders are optional */
+	}
+	if (dlen < 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	const uint16_t count = rd_u16(&data[0]);
+
+	if ((uint32_t)count * 8U > dlen - 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+	for (uint16_t i = 0; i < count; i++) {
+		if (data[2U + (uint32_t)i * 8U] >= encoder_count) {
+			return REMAPPR_CONFIG_ERR_REFERENCE;
+		}
+	}
+	return REMAPPR_CONFIG_OK;
+}

@@ -37,14 +37,16 @@ config REMAPPR_BEHAVIOR_LAYER_STACK
 	range 1 255
 
 config REMAPPR_BEHAVIOR_POSITIONS_MAX
-	int "Max tracked physical key positions"
+	int "Widest keymap the config decoder accepts (positions)"
 	default 128
 	range 2 32767
 	help
-	  Events at or past this position are refused (counted in the engine
-	  stats); the config decoder refuses keymaps wider than this. The last
-	  slot doubles as the encoder-tap position when the keymap leaves it
-	  free.
+	  The config decoder refuses keymaps wider than this, and no engine
+	  is given more positions. Each engine's own per-position state is
+	  sized by its caller (remappr_engine_set_positions) for the positions
+	  its image can see; events at or past that are refused (counted in
+	  the engine stats), and its last slot doubles as the encoder-tap
+	  position when the keymap leaves it free.
 
 config REMAPPR_BEHAVIOR_COMBO_MAX
 	int "Max combos the keymap may define"
