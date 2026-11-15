@@ -61,6 +61,7 @@ struct air {
 
 	bool beacons_jammed;   /* simulate total RF loss */
 	bool drop_uplink;      /* eat the next device->hub frame */
+	uint8_t drop_kbd;      /* eat this many KBD_STATE TXs, reported failed */
 	uint8_t drop_ctrl;     /* eat this many §6 reply TXs, reported failed as
 				* the ESB glue does (REMAPPR_PHY_TX_FAILED) */
 	uint8_t kbd_all_up;    /* hub keyboard reports with every key up */
@@ -309,6 +310,13 @@ static void air_run(struct air *a, uint32_t periods)
 					      lout.tx_channel, ch);
 				/* The radio flipped to PTX -> deaf to the next beacon. */
 				a->tx_recent = true;
+				if (lout.tx[0] == REMAPPR_RADIO_REPORT_KBD_STATE &&
+				    a->drop_kbd > 0U) {
+					a->drop_kbd--;
+					remappr_link_note_tx_fail(&a->link,
+								  lout.tx_channel);
+					continue;
+				}
 				if (lout.tx[0] == REMAPPR_RADIO_REPORT_CTRL &&
 				    a->drop_ctrl > 0U) {
 					a->drop_ctrl--;
@@ -1837,6 +1845,72 @@ ZTEST(radio_link, test_held_key_survives_lost_ctrl_reply)
 	zassert_equal(a.last_kbd[1], 0x10, "key still held on the host");
 	zassert_true(a.ctrl_reports > 0U, "the reply still got through");
 	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp), "reply bytes");
+	air_teardown(&a);
+}
+
+/* A tap that lands while a §6 relay reply is being retried still reaches the
+ * host as a press then a release (bench, 2026-11-15: short taps lost under
+ * relay load on a poor link). */
+ZTEST(radio_link, test_tap_survives_ctrl_reply_retries)
+{
+	static const uint8_t press[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0x10};
+	static const uint8_t up[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	zassert_equal(remappr_hub_set_short_id(&a.hub, a.dev_bond.link.pipe, 7),
+		      REMAPPR_RP_OK);
+
+	uint32_t base = kbd_settle(&a);
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x67, 7, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out lreply;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now,
+					     &lreply),
+		      REMAPPR_RP_OK, "reply staged");
+	a.drop_ctrl = 6U;
+	zassert_equal(remappr_link_input_kbd(&a.link, press), REMAPPR_RP_OK);
+	air_run(&a, 7); /* a 56 ms tap */
+	zassert_equal(remappr_link_input_kbd(&a.link, up), REMAPPR_RP_OK);
+	air_run(&a, 24);
+
+	zassert_true(a.kbd_reports >= base + 2U, "press and release reported (%u)",
+		     a.kbd_reports - base);
+	zassert_equal(a.kbd_log[base][1], 0x10, "the press reached the host");
+	zassert_equal(a.kbd_log[base + 1U][1], 0x00, "then the release");
+	zassert_true(a.ctrl_reports > 0U, "the reply got through");
+	air_teardown(&a);
+}
+
+/* A tap whose press loses every one of its k sends on the air still reaches
+ * the host: the release queued behind it must wait until the press is
+ * delivered. It used to take over once the press had used its k sends, ACKed
+ * or not, so the tap vanished (bench, 2026-11-15: lost taps under relay load on
+ * a poor link, one per never-ACKed state replaced). */
+ZTEST(radio_link, test_tap_survives_lost_press_sends)
+{
+	static const uint8_t press[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0x10};
+	static const uint8_t up[REMAPPR_RADIO_KBD_PAYLOAD] = {0};
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+
+	uint32_t base = kbd_settle(&a);
+
+	a.drop_kbd = REMAPPR_RADIO_KBD_REPEATS_DEFAULT + 1U; /* every press send */
+	zassert_equal(remappr_link_input_kbd(&a.link, press), REMAPPR_RP_OK);
+	air_run(&a, 1);
+	zassert_equal(remappr_link_input_kbd(&a.link, up), REMAPPR_RP_OK);
+	air_run(&a, 16);
+
+	zassert_true(a.kbd_reports >= base + 2U, "press and release reported (%u)",
+		     a.kbd_reports - base);
+	zassert_equal(a.kbd_log[base][1], 0x10, "the press reached the host");
+	zassert_equal(a.kbd_log[base + 1U][1], 0x00, "then the release");
 	air_teardown(&a);
 }
 
