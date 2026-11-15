@@ -1,6 +1,7 @@
 /*
  * Remappr behavior engine — combos (split out of behavior.c for navigability;
- * see behavior_internal.h). Pure C; all engine state lives in the caller-owned
+ * see behavior_internal.h). Built with the combos family
+ * (CONFIG_REMAPPR_BEHAVIOR_COMBOS). Pure C; all engine state lives in the caller-owned
  * struct remappr_engine. Functions crossing the core boundary use the eng_
  * prefix and are declared in behavior_internal.h.
  *
@@ -109,13 +110,13 @@ static void combo_dispatch(struct remappr_engine *e, int idx,
 	 * the combo releases), a tap-dance as its first tap. A leader keeps
 	 * capturing and swallows the members' releases, so the combo has nothing
 	 * left to hold. */
-	if (e->pending.active && e->pending.position == owner) {
+	if (eng_pending_at(e, owner)) {
 		eng_resolve_as_tap(e, false);
 	}
-	if (e->td.active && e->td.position == owner) {
+	if (eng_tapdance_at(e, owner)) {
 		eng_resolve_tapdance(e);
 	}
-	if (e->leader.active && e->leader.position == owner) {
+	if (eng_leader_at(e, owner)) {
 		cs->active = false;
 		cs->dispatched = false;
 	}

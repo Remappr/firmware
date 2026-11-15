@@ -4,6 +4,8 @@
 config REMAPPR_AUTOCORRECT
 	bool "Remappr on-device autocorrect matcher"
 	depends on REMAPPR
+	# Corrections play through the engine's macro player.
+	select REMAPPR_BEHAVIOR_MACRO_PLAYER if REMAPPR_BEHAVIOR
 	help
 	  Pure-C corrector behind REMAPPR_BH_AUTOCORRECT: a reversed trie over typo
 	  spellings plus a matcher that walks it against the characters typed so

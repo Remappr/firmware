@@ -25,6 +25,7 @@ config REMAPPR_BEHAVIOR_EVENT_QUEUE
 
 config REMAPPR_BEHAVIOR_CAPTURED_MAX
 	int "Max events captured behind a pending decision"
+	depends on REMAPPR_BEHAVIOR_TAP_HOLD
 	default 64
 	range 1 255
 	help
@@ -50,11 +51,13 @@ config REMAPPR_BEHAVIOR_POSITIONS_MAX
 
 config REMAPPR_BEHAVIOR_COMBO_MAX
 	int "Max combos the keymap may define"
+	depends on REMAPPR_BEHAVIOR_COMBOS
 	default 32
 	range 1 255
 
 config REMAPPR_BEHAVIOR_COMBO_KEYS
 	int "Max keys captured while a combo is forming"
+	depends on REMAPPR_BEHAVIOR_COMBOS
 	default 8
 	range 1 255
 
@@ -67,6 +70,74 @@ config REMAPPR_BEHAVIOR_COMPOSITE_DEPTH
 	  links but cannot rule out a cycle, so nesting deeper than this is cut
 	  off (counted in the engine stats) instead of recursing until the
 	  stack overflows.
+
+# Behavior families. Each is a group of behaviors with its own engine code,
+# state and config tables; a keyboard that has no use for one turns it off.
+# Off, the family's code is not built and its state not allocated, its
+# behavior types do nothing, the store gate refuses a config that uses them
+# (REMAPPR_CONFIG_ERR_CAPABILITY for a behavior record, _ERR_REFERENCE for a
+# table with entries), and GET_LIMITS reports it absent. Sticky keys, caps
+# word, key repeat, the locks, layers and mod-morph are always built.
+
+config REMAPPR_BEHAVIOR_TAP_HOLD
+	bool "Tap-hold behaviors"
+	default y
+	help
+	  Mod-tap, layer-tap, auto-shift, layer-tap-toggle and the runtime
+	  tapping-term override, with positional hold triggers (TBL_POSHOLD).
+	  Off, the pending decision, the events captured behind it and the
+	  per-position retro-tap record are not allocated.
+
+config REMAPPR_BEHAVIOR_COMBOS
+	bool "Combos"
+	default y
+	help
+	  Keys pressed together that act as another key (TBL_COMBO). Off, the
+	  combo match state is not allocated.
+
+config REMAPPR_BEHAVIOR_MACROS
+	bool "Macros"
+	default y
+	select REMAPPR_BEHAVIOR_MACRO_PLAYER
+	help
+	  Keymap macros (TBL_MACRO) and the dynamic record / play slots. Off,
+	  the slots are not allocated; the macro player stays while Unicode or
+	  autocorrect plays through it.
+
+config REMAPPR_BEHAVIOR_SEQUENCES
+	bool "Tap-dance and leader sequences"
+	default y
+	help
+	  Tap-dance and leader keys, with the leader sequences (TBL_LEADER).
+	  Mod-morph and its sub-behaviors (TBL_SUBS) are core and stay.
+
+config REMAPPR_BEHAVIOR_UNICODE
+	bool "Unicode input"
+	default y
+	select REMAPPR_BEHAVIOR_MACRO_PLAYER
+	help
+	  Unicode keys, typed as a per-OS keystroke sequence through the
+	  macro player.
+
+config REMAPPR_BEHAVIOR_CONDITIONALS
+	bool "Conditional layers"
+	default y
+	help
+	  Layers switched on while a set of other layers is active
+	  (TBL_CONDITIONAL).
+
+config REMAPPR_BEHAVIOR_KEY_OVERRIDES
+	bool "Key overrides"
+	default y
+	help
+	  A key with given modifiers held sends another key
+	  (TBL_KEY_OVERRIDE).
+
+config REMAPPR_BEHAVIOR_MACRO_PLAYER
+	bool
+	help
+	  The step player macros, Unicode sequences and autocorrect
+	  corrections play through. Selected by each of them.
 
 config REMAPPR_BEHAVIOR_PROFILE
 	bool "Profile the engine hot path (cycle counter)"

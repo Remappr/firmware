@@ -1,0 +1,7 @@
+tests:
+  remappr.behavior.families_off:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior config_blob

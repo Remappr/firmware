@@ -199,6 +199,7 @@ ZTEST(control_ns_off, test_limits_carry_no_engine_or_unpair_feature)
 
 	zassert_equal(f & REMAPPR_FEAT_UNPAIR_ACTION, 0U, "no unpair action");
 	zassert_equal(f & REMAPPR_CONTROL_FEATURES, 0U, "no engine features");
+	zassert_equal(f & REMAPPR_FEAT_FAMILY_MASK, 0U, "no behavior-family bits");
 }
 
 ZTEST(control_ns_off, test_personality_map_serves_common_only)
