@@ -72,8 +72,8 @@ uint32_t remappr_engine_profile_hz(void)
  * settled change calls the report callback.
  */
 
-_Static_assert(sizeof(struct remappr_pos_state) == 24U,
-	       "remappr_pos_state is instantiated POSITIONS_MAX times: keep it padding-free");
+_Static_assert(sizeof(struct remappr_pos_state) == 28U,
+	       "remappr_pos_state is one record per position: keep it padding-free");
 _Static_assert(sizeof(struct remappr_behavior) == (sizeof(void *) == 4U ? 24U : 32U),
 	       "remappr_behavior is one record per cell: keep it widest-first");
 
@@ -1123,7 +1123,7 @@ static void debounce_feed(struct remappr_engine *e,
 				e->release_pending_count++;
 			}
 			ps->release_pending = true;
-			e->deb_deadline_us[ev->position] = ev->time_us + rw;
+			ps->release_deadline_us = ev->time_us + rw;
 		}
 	}
 }
@@ -1134,14 +1134,14 @@ static bool debounce_tick(struct remappr_engine *e, uint32_t now)
 	bool fired = false;
 
 	for (uint16_t pos = 0; e->release_pending_count != 0U &&
-			       pos < REMAPPR_BEHAVIOR_POSITIONS_MAX; pos++) {
+			       pos < e->pos_cap; pos++) {
 		/* The count lets an idle tick skip the full scan (P2). */
 		if (e->pos[pos].release_pending &&
-		    eng_due(now, e->deb_deadline_us[pos])) {
+		    eng_due(now, e->pos[pos].release_deadline_us)) {
 			struct remappr_key_event rel = {
 				.position = pos,
 				.pressed = false,
-				.time_us = e->deb_deadline_us[pos],
+				.time_us = e->pos[pos].release_deadline_us,
 			};
 			e->pos[pos].release_pending = false;
 			e->release_pending_count--;
@@ -1195,7 +1195,15 @@ void remappr_engine_init(struct remappr_engine *e,
 			 const struct remappr_keymap *km,
 			 remappr_report_cb cb, void *user)
 {
+	struct remappr_pos_state *pos = e->pos;
+	const uint16_t pos_cap = (pos != NULL) ? e->pos_cap : 0U;
+
 	memset(e, 0, sizeof(*e));
+	e->pos = pos;
+	e->pos_cap = pos_cap;
+	if (pos != NULL) {
+		memset(pos, 0, (size_t)pos_cap * sizeof(*pos));
+	}
 	e->km = km;
 	e->report_cb = cb;
 	e->user = user;
@@ -1203,7 +1211,7 @@ void remappr_engine_init(struct remappr_engine *e,
 	e->sticky_layer = -1;
 	e->sticky_owner_pos = -1;
 	remappr_kbd_reset(&e->out);
-	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
+	for (uint16_t i = 0; i < e->pos_cap; i++) {
 		e->pos[i].pushed_layer = -1;
 	}
 #ifdef CONFIG_REMAPPR_BEHAVIOR_PROFILE
@@ -1362,10 +1370,10 @@ static void inq_insert(struct remappr_engine *e, const struct remappr_key_event 
 int remappr_engine_post(struct remappr_engine *e,
 			const struct remappr_key_event *ev)
 {
-	/* Every per-position array is POSITIONS_MAX long; a position past it
-	 * (a keymap or cluster map wider than the engine) would index out of
-	 * bounds all the way down the pipeline, so it stops here. */
-	if (ev->position >= REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+	/* The per-position state is pos_cap long; a position past it (a keymap
+	 * or cluster map wider than the engine) would index out of bounds all
+	 * the way down the pipeline, so it stops here. */
+	if (ev->position >= e->pos_cap) {
 		e->stats.dropped_positions++;
 		return -1;
 	}
@@ -1539,8 +1547,8 @@ bool remappr_engine_next_deadline(const struct remappr_engine *e,
 	nearest(e->sticky_armed && e->sticky_owner_pos < 0 && e->sticky_timed,
 		e->sticky_deadline_us, &any, &best);
 	for (uint16_t pos = 0; e->release_pending_count != 0U &&
-			       pos < REMAPPR_BEHAVIOR_POSITIONS_MAX; pos++) {
-		nearest(e->pos[pos].release_pending, e->deb_deadline_us[pos],
+			       pos < e->pos_cap; pos++) {
+		nearest(e->pos[pos].release_pending, e->pos[pos].release_deadline_us,
 			&any, &best);
 	}
 	if (any && deadline_us != NULL) {
@@ -1563,16 +1571,16 @@ void remappr_engine_key(struct remappr_engine *e, uint16_t position,
 }
 
 /* Fire an encoder binding's output as one complete tap (apply + immediate
- * release), mirroring leader_fire. Slot POSITIONS_MAX-1 is borrowed as the
+ * release), mirroring leader_fire. Slot pos_cap-1 is borrowed as the
  * transient owner position: the tap is synchronous and — guarded by the caller
- * (num_positions < POSITIONS_MAX) — that slot is never a real matrix key, so it
+ * (num_positions < pos_cap) — that slot is never a real matrix key, so it
  * never sees a physical release; eng_one_shot_release() finishes anything the
  * output would otherwise wait on one for (a tap-hold, a paused macro). */
 static void eng_encoder_fire(struct remappr_engine *e,
 			     const struct remappr_behavior *out)
 {
 	struct remappr_behavior bh = *out; /* copy: apply may re-enter */
-	uint16_t pos = REMAPPR_BEHAVIOR_POSITIONS_MAX - 1U;
+	uint16_t pos = e->pos_cap - 1U; /* callers checked num_positions < pos_cap */
 	struct remappr_key_event ev = {
 		.position = pos,
 		.pressed = true,
@@ -1589,9 +1597,9 @@ void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
 	if (e == NULL || e->km == NULL || e->km->encoders == NULL) {
 		return;
 	}
-	/* Borrow slot POSITIONS_MAX-1 as the encoder-tap position; unavailable
-	 * only if the matrix already claims every tracked slot. */
-	if (e->km->num_positions >= REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+	/* Borrow slot pos_cap-1 as the encoder-tap position; unavailable only
+	 * if the matrix already claims every tracked slot. */
+	if (e->km->num_positions >= e->pos_cap) {
 		return;
 	}
 
@@ -1687,9 +1695,9 @@ static void slider_fire_steps(struct remappr_engine *e, const struct remappr_sli
 	const int32_t d = slider_step(mv->to, b->arg) - slider_step(mv->from, b->arg);
 	const struct remappr_behavior *out = (d > 0) ? &b->up : &b->down;
 
-	/* The taps borrow the encoder's slot (POSITIONS_MAX-1). */
+	/* The taps borrow the encoder's slot (pos_cap-1). */
 	if (d == 0 || out->type == REMAPPR_BH_NONE ||
-	    e->km->num_positions >= REMAPPR_BEHAVIOR_POSITIONS_MAX) {
+	    e->km->num_positions >= e->pos_cap) {
 		return;
 	}
 	for (int32_t n = (d > 0) ? d : -d; n > 0; n--) {
@@ -1744,7 +1752,7 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	 * key, media key or system-control usage would otherwise stay asserted on
 	 * the host (the key's later physical release is ignored once down is
 	 * cleared below). */
-	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
+	for (uint16_t i = 0; i < e->pos_cap; i++) {
 		if (e->pos[i].has_output) {
 			eng_release_pos_output(e, i);
 		}
@@ -1769,7 +1777,7 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	e->layer_depth = 0U;
 	e->auto_layer_pushed = false; /* its layer went with the stack */
 	e->base_layer = 0U;
-	for (uint16_t i = 0; i < REMAPPR_BEHAVIOR_POSITIONS_MAX; i++) {
+	for (uint16_t i = 0; i < e->pos_cap; i++) {
 		e->pos[i].down = false;
 		e->pos[i].has_output = false;
 		e->pos[i].out_usage = 0U;

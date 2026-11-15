@@ -54,6 +54,110 @@ config REMAPPR_KB_CFG_CELLS
 	  (max-layers * positions) when that is larger. Each cell costs a
 	  behavior record in RAM, plus 3 bytes with per-key RGB.
 
+# Decode pools for an app-pushed config blob (kb_config.c). Each pool holds
+# what one table of the blob may carry; a blob that needs more is refused at
+# decode, so the defaults cover a single keyboard's config. Raise them for a
+# bigger config, lower them to trim RAM. The positions, the encoder and slider
+# bindings and the action bindings are sized from the devicetree instead.
+if REMAPPR_CONFIG_STORE_FLASH
+
+config REMAPPR_KB_CFG_SCRATCH_BYTES
+	int "Largest config blob the keyboard holds (bytes)"
+	default 8192
+	range 1024 65536
+	help
+	  RAM that holds the active config blob, so also the largest blob
+	  the store accepts. It must fit a config slot (asserted at build).
+
+config REMAPPR_KB_CFG_BEHAVIORS
+	int "Config BEHAVIOR records"
+	default 128
+	range 1 65535
+	help
+	  Never below the board's built-in grid (max-layers x positions):
+	  the stored copy of the built-in keymap has one record per cell.
+
+config REMAPPR_KB_CFG_COMBOS
+	int "Config combos"
+	default 32
+	range 1 255
+	help
+	  The engine runs at most CONFIG_REMAPPR_BEHAVIOR_COMBO_MAX of them.
+
+config REMAPPR_KB_CFG_COMBO_POSITIONS
+	int "Config combo key positions (all combos together)"
+	default 128
+	range 1 65535
+
+config REMAPPR_KB_CFG_TRIGGER_POSITIONS
+	int "Config positional hold-trigger positions (all keys together)"
+	default 128
+	range 1 65535
+
+config REMAPPR_KB_CFG_SUBS
+	int "Config sub-behaviors (mod-morph, tap-dance and similar parts)"
+	default 64
+	range 1 65535
+
+config REMAPPR_KB_CFG_MACROS
+	int "Config macros"
+	default 32
+	range 1 65535
+
+config REMAPPR_KB_CFG_MACRO_STEPS
+	int "Config macro steps (all macros together)"
+	default 256
+	range 1 65535
+
+config REMAPPR_KB_CFG_CONDITIONALS
+	int "Config conditional layers"
+	default 16
+	range 1 255
+
+config REMAPPR_KB_CFG_CONDITIONAL_IFS
+	int "Config conditional-layer conditions (all together)"
+	default 64
+	range 1 65535
+
+config REMAPPR_KB_CFG_KEY_OVERRIDES
+	int "Config key overrides"
+	default 32
+	range 1 255
+
+config REMAPPR_KB_CFG_LEADERS
+	int "Config leader sequences"
+	default 16
+	range 1 255
+
+config REMAPPR_KB_CFG_LEADER_USAGES
+	int "Config leader sequence keys (all sequences together)"
+	default 80
+	range 1 65535
+
+config REMAPPR_KB_CFG_CLUSTER_ENCODERS
+	int "Followers' encoders a cluster coordinator's config may bind"
+	default 4 if REMAPPR_NODE_BUS_POSITION_FWD
+	default 0
+	range 0 255
+	help
+	  Encoders on mode-A followers, placed above this node's own in the
+	  encoder space TBL_ENCODER names. The binding pool holds one entry
+	  per encoder per layer plus an any-layer entry, for the board's own
+	  encoders (devicetree) and these. 0 = only this node's encoders.
+
+endif # REMAPPR_CONFIG_STORE_FLASH
+
+# Encoder and slider bindings only where the image has an encoder or a
+# slider (its devicetree), or takes a follower's as a cluster coordinator.
+# Off, the decoder is not linked and a blob that binds one is refused.
+config REMAPPR_CONFIG_BLOB_ENCODERS
+	default y if DT_HAS_GPIO_QDEC_ENABLED || REMAPPR_NODE_BUS_POSITION_FWD
+	default n
+
+config REMAPPR_CONFIG_BLOB_SLIDERS
+	default y if REMAPPR_SLIDER_SVC
+	default n
+
 # Report the board's hardware to the host (GET_PERSONALITY_MAP hw_caps) from
 # its devicetree plus the build (docs/input-layout-joystick-plan.md §1).
 config REMAPPR_CAPABILITIES_DT

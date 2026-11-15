@@ -26,6 +26,7 @@ static const struct remappr_config_pools pools = {
 	.combo_positions = g_combo_pos, .combo_positions_cap = 16,
 };
 
+static struct remappr_pos_state eng_pos[REMAPPR_BEHAVIOR_POSITIONS_MAX];
 static struct remappr_engine eng;
 static uint8_t last_report[REMAPPR_KBD_NKRO_LEN];
 
@@ -67,6 +68,7 @@ ZTEST(blob_e2e, test_decoded_blob_drives_engine)
 		      REMAPPR_CONFIG_OK);
 
 	memset(last_report, 0, sizeof(last_report));
+	remappr_engine_set_positions(&eng, eng_pos, REMAPPR_BEHAVIOR_POSITIONS_MAX);
 	remappr_engine_init(&eng, &km, report_cb, NULL);
 
 	/* Plain key from the decoded keymap. */

@@ -27,6 +27,7 @@ target_sources(app PRIVATE
 	src/test_key_overrides.c
 	src/test_leader.c
 	src/test_encoder.c
+	src/test_engine_positions.c
 	src/test_slider.c
 	src/test_conditional_layers.c
 	src/test_system.c

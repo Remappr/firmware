@@ -104,6 +104,7 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 
+#include <zephyr/storage/flash_map.h> /* config slot size */
 #include <zephyr/sys/byteorder.h>
 
 #include <remappr/config_store.h>
@@ -127,29 +128,58 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #include <remappr/node_bus.h> /* §N4b: config-blob role_flags -> runtime role */
 #endif
 
-/* Decode storage for an app-pushed config blob (§19). Sized for a
- * single-keyboard config; the active blob is held in cfg_scratch. */
-#define CFG_SCRATCH_BYTES 8192
+/* Decode storage for an app-pushed config blob (§19), sized by Kconfig
+ * (CONFIG_REMAPPR_KB_CFG_*) and, for the bindings that name the board's own
+ * inputs, by the devicetree. The active blob is held in cfg_scratch. */
 struct remappr_config_store cfg_store;
-static uint8_t cfg_scratch[CFG_SCRATCH_BYTES];
+static uint8_t cfg_scratch[CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES];
+BUILD_ASSERT(CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES <= FIXED_PARTITION_SIZE(config_a_partition),
+	     "CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES is larger than a config slot");
 /* At least one record per built-in cell: the §24 seed encodes the built-in grid
  * one BEHAVIOR record per cell, and it must decode back on the next boot. */
 static struct remappr_behavior
-	cfg_behaviors[(KB_BUILTIN_CELLS > 128) ? KB_BUILTIN_CELLS : 128];
+	cfg_behaviors[MAX(KB_BUILTIN_CELLS, CONFIG_REMAPPR_KB_CFG_BEHAVIORS)];
 static struct remappr_behavior cfg_cells[KB_CFG_CELLS_CAP];
-static struct remappr_combo cfg_combos[32];
-static uint16_t cfg_combo_pos[128];
-static uint16_t cfg_trigger_pos[128];
-static struct remappr_behavior cfg_subs[64];
-static struct remappr_macro cfg_macros[32];
-static struct remappr_macro_step cfg_macro_steps[256];
-static struct remappr_conditional cfg_conditionals[16];
-static uint8_t cfg_cond_if[64];
-static struct remappr_key_override cfg_key_overrides[32];
-static struct remappr_leader_seq cfg_leaders[16];
-static uint8_t cfg_leader_usages[80];
-static struct remappr_encoder cfg_encoders[8];
-static struct remappr_slider_binding cfg_sliders[8];
+static struct remappr_combo cfg_combos[CONFIG_REMAPPR_KB_CFG_COMBOS];
+static uint16_t cfg_combo_pos[CONFIG_REMAPPR_KB_CFG_COMBO_POSITIONS];
+static uint16_t cfg_trigger_pos[CONFIG_REMAPPR_KB_CFG_TRIGGER_POSITIONS];
+static struct remappr_behavior cfg_subs[CONFIG_REMAPPR_KB_CFG_SUBS];
+static struct remappr_macro cfg_macros[CONFIG_REMAPPR_KB_CFG_MACROS];
+static struct remappr_macro_step cfg_macro_steps[CONFIG_REMAPPR_KB_CFG_MACRO_STEPS];
+static struct remappr_conditional cfg_conditionals[CONFIG_REMAPPR_KB_CFG_CONDITIONALS];
+static uint8_t cfg_cond_if[CONFIG_REMAPPR_KB_CFG_CONDITIONAL_IFS];
+static struct remappr_key_override cfg_key_overrides[CONFIG_REMAPPR_KB_CFG_KEY_OVERRIDES];
+static struct remappr_leader_seq cfg_leaders[CONFIG_REMAPPR_KB_CFG_LEADERS];
+static uint8_t cfg_leader_usages[CONFIG_REMAPPR_KB_CFG_LEADER_USAGES];
+
+/* Encoder and slider bindings: one per input per layer plus an any-layer
+ * entry, for the encoders and sliders a config can name here — the board's own
+ * (devicetree) and, on a cluster coordinator, its followers'. None, and the
+ * decoder refuses a blob that binds one (the store gate already has). */
+#define KB_ENCODER_SPACE (KB_DT_ENCODERS + CONFIG_REMAPPR_KB_CFG_CLUSTER_ENCODERS)
+#if defined(CONFIG_REMAPPR_SLIDER_SVC)
+#define KB_SLIDER_SPACE (KB_DT_SLIDERS + CONFIG_REMAPPR_SLIDER_REMOTE_MAX)
+#else
+#define KB_SLIDER_SPACE 0
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
+#define KB_CFG_ENCODERS_CAP (KB_ENCODER_SPACE * (KB_MAX_LAYERS + 1))
+#else
+#define KB_CFG_ENCODERS_CAP 0
+#endif
+#if defined(CONFIG_REMAPPR_CONFIG_BLOB_SLIDERS)
+#define KB_CFG_SLIDERS_CAP (KB_SLIDER_SPACE * (KB_MAX_LAYERS + 1))
+#else
+#define KB_CFG_SLIDERS_CAP 0
+#endif
+BUILD_ASSERT(KB_CFG_ENCODERS_CAP <= UINT8_MAX && KB_CFG_SLIDERS_CAP <= UINT8_MAX,
+	     "encoder/slider binding pools are counted in a u8");
+#if KB_CFG_ENCODERS_CAP > 0
+static struct remappr_encoder cfg_encoders[KB_CFG_ENCODERS_CAP];
+#endif
+#if KB_CFG_SLIDERS_CAP > 0
+static struct remappr_slider_binding cfg_sliders[KB_CFG_SLIDERS_CAP];
+#endif
 struct remappr_keymap cfg_keymap;
 const struct remappr_config_pools cfg_pools = {
 	.behaviors = cfg_behaviors, .behaviors_cap = ARRAY_SIZE(cfg_behaviors),
@@ -172,8 +202,12 @@ const struct remappr_config_pools cfg_pools = {
 	.leaders = cfg_leaders, .leaders_cap = ARRAY_SIZE(cfg_leaders),
 	.leader_usages = cfg_leader_usages,
 	.leader_usages_cap = ARRAY_SIZE(cfg_leader_usages),
+#if KB_CFG_ENCODERS_CAP > 0
 	.encoders = cfg_encoders, .encoders_cap = ARRAY_SIZE(cfg_encoders),
+#endif
+#if KB_CFG_SLIDERS_CAP > 0
 	.sliders = cfg_sliders, .sliders_cap = ARRAY_SIZE(cfg_sliders),
+#endif
 };
 
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
@@ -298,8 +332,8 @@ void kb_bind_active_autocorrect(void)
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 /* §F (Phase F): decode pool for the optional TBL_ACTION_BINDING table. Borrowed
  * by the personality adapter (must outlive it — file-static, like cfg_keymap).
- * Sized for a comfortable superset of a single keyboard's semantic bindings. */
-#define KB_CFG_ACTION_BINDINGS_CAP 64
+ * A binding is one position's action, so one per position the engine sees. */
+#define KB_CFG_ACTION_BINDINGS_CAP KB_ENGINE_POSITIONS
 static struct remappr_action_binding cfg_action_bindings[KB_CFG_ACTION_BINDINGS_CAP];
 
 /* §F: (re)load the semantic action bindings from a freshly activated blob and
@@ -708,6 +742,12 @@ static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
 	rc = remappr_config_check_shared(blob, len, &kb_shared_rules);
 	/* §5.2-J: only the &peripheral kinds this build drives (E #34). */
 	rc = (rc != 0) ? rc : remappr_config_check_peripherals(blob, len, kb_peripheral_kinds());
+	/* §4a: bindings only for the encoders this image can bind; the slider
+	 * service checks TBL_SLIDER the same way, so without it none may bind. */
+	rc = (rc != 0) ? rc : remappr_config_encoders_check(blob, len, KB_ENCODER_SPACE);
+#if !defined(CONFIG_REMAPPR_SLIDER_SVC)
+	rc = (rc != 0) ? rc : remappr_config_sliders_check(blob, len, 0U);
+#endif
 #if defined(CONFIG_REMAPPR_PART)
 	rc = (rc != 0) ? rc : remappr_part_config_check(blob, len);
 #endif

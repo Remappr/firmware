@@ -40,4 +40,22 @@ config REMAPPR_CONFIG_CHECK_ACTIONS
 	  The TBL_ACTION_BINDING check (REMAPPR_SHARED_TBL_ACTIONS). On with
 	  the action resolver, the table's reader.
 
+config REMAPPR_CONFIG_BLOB_ENCODERS
+	bool "Decode encoder bindings (TBL_ENCODER)"
+	default y
+	help
+	  Decode the keymap's rotary-encoder bindings. Off, the keymap decoder
+	  refuses a blob that binds an encoder (REMAPPR_CONFIG_ERR_REFERENCE)
+	  and the encoder decoder is not linked. An image with no encoder
+	  turns it off.
+
+config REMAPPR_CONFIG_BLOB_SLIDERS
+	bool "Decode slider bindings (TBL_SLIDER)"
+	default y
+	help
+	  Decode the keymap's slider bindings. Off, the keymap decoder
+	  refuses a blob that binds a slider (REMAPPR_CONFIG_ERR_REFERENCE)
+	  and the slider decoder is not linked. An image with no slider
+	  turns it off.
+
 endif # REMAPPR_CONFIG_BLOB
