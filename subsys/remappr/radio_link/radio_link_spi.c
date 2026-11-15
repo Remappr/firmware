@@ -765,11 +765,28 @@ int remappr_radio_unpair(void)
 	return send_locked(REMAPPR_SPI_LINK_UNPAIR, 0, NULL, 0);
 }
 
+/* The §5 role this node last reported (0 = none yet). The coprocessor keeps it
+ * only in RAM, so like the radio settings it goes out again on every link
+ * negotiation: a coprocessor reboot left the dongle's roster at the paired
+ * default (STANDALONE_MAIN) for a cluster main. */
+static atomic_t link_role;
+
+static int role_send(void)
+{
+	uint8_t role = (uint8_t)atomic_get(&link_role);
+
+	if (role == 0U || atomic_get(&link_negotiated) == 0) {
+		return 0; /* nothing to say yet, or sent on the next negotiation */
+	}
+	return send_locked(REMAPPR_SPI_LINK_SET_ROLE, 0, &role, 1);
+}
+
 int remappr_radio_set_role(uint8_t role)
 {
 	/* The link session lives on the coprocessor (§14); relay the §5 role
 	 * byte over SPI link v2 and it queues the REPORT_ROLE uplink there. */
-	return send_locked(REMAPPR_SPI_LINK_SET_ROLE, 0, &role, 1);
+	atomic_set(&link_role, role);
+	return role_send();
 }
 
 /* ---- control relay bridge (RUCP §6, split tier) -----------------------------
@@ -1005,6 +1022,7 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		 * replies can arrive; push the settings once per negotiation. */
 		if (!was_negotiated) {
 			(void)radio_cfg_send();
+			(void)role_send();
 		}
 		break;
 	}
@@ -1374,6 +1392,7 @@ void remappr_radio_spi_test_reset(void)
 	tx_seq = 0;
 	any_xfer = false;
 	memset(&radio_cfg, 0, sizeof(radio_cfg));
+	atomic_set(&link_role, 0);
 }
 
 /* Drain the input queue the way the tx thread does (no tx thread here: the test
