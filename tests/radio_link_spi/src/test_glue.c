@@ -893,6 +893,68 @@ ZTEST(radio_link_spi_glue, test_radio_cfg_resent_after_coproc_reset)
 	expect_radio_cfg(0, &rs_sample);
 }
 
+/* ---- §5 role replay ------------------------------------------------------- */
+
+#define ROLE_CLUSTER_MAIN 0x12U /* an opaque byte for this glue (node_election.h) */
+
+/* @return how many captured frames are SET_ROLE carrying @p role. */
+static size_t count_set_role(uint8_t role)
+{
+	size_t n = 0U;
+
+	for (size_t i = 0; i < cap_n; i++) {
+		struct remappr_spi_link_frame f;
+
+		cap_get(i, &f);
+		n += (f.type == REMAPPR_SPI_LINK_SET_ROLE && f.len == 1U &&
+		      f.payload[0] == role) ? 1U : 0U;
+	}
+	return n;
+}
+
+/* The coprocessor keeps the role only in RAM: after it reboots, the dongle's
+ * roster fell back to the paired default (STANDALONE_MAIN) for a cluster main,
+ * until the next role change (bench, 2026-11-15: 0x12 -> 0x11). The role goes
+ * out again with every negotiation, like the radio settings. */
+ZTEST(radio_link_spi_glue, test_role_resent_after_coproc_reset)
+{
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_ok(remappr_radio_set_role(ROLE_CLUSTER_MAIN));
+	zassert_equal(count_set_role(ROLE_CLUSTER_MAIN), 1U, "sent at once");
+
+	dispatch(REMAPPR_SPI_LINK_RESET_NOTIFY, NULL, 0);
+	cap_n = 0;
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_equal(count_set_role(ROLE_CLUSTER_MAIN), 1U,
+		      "the rebooted coprocessor gets the role again");
+
+	/* A repeated VERSION reply in the same negotiation sends nothing more. */
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_equal(count_set_role(ROLE_CLUSTER_MAIN), 1U);
+}
+
+/* A role pushed while the coprocessor is still booting (the main's boot push)
+ * can land before it listens; the negotiation that follows carries it. */
+ZTEST(radio_link_spi_glue, test_role_set_before_negotiation_goes_out)
+{
+	(void)remappr_radio_set_role(ROLE_CLUSTER_MAIN);
+	cap_n = 0;
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	zassert_equal(count_set_role(ROLE_CLUSTER_MAIN), 1U);
+}
+
+/* No role set: a negotiation sends none (the coprocessor keeps its default). */
+ZTEST(radio_link_spi_glue, test_no_role_no_set_role)
+{
+	negotiate_caps(REMAPPR_SPI_LINK_CAP_RADIO_CONFIG);
+	for (size_t i = 0; i < cap_n; i++) {
+		struct remappr_spi_link_frame f;
+
+		cap_get(i, &f);
+		zassert_not_equal(f.type, REMAPPR_SPI_LINK_SET_ROLE);
+	}
+}
+
 ZTEST(radio_link_spi_glue, test_radio_cfg_out_of_range_refused)
 {
 	const struct remappr_radio_settings bad = {
