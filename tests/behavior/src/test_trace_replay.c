@@ -72,6 +72,7 @@ ZTEST(trace, test_type_ab)
 /* Ctrl chord via mod-tap hold: hold pos0 past term, tap A, release. */
 ZTEST(trace, test_ctrl_chord)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build();
 	press(0, MS(0));
 	tick(MS(250));       /* hold resolves => LCTRL */

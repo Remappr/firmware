@@ -3,18 +3,35 @@
 
 from __future__ import annotations
 
+import pathlib
+import re
 import struct
 import zlib
 
 from conftest import ERR_CMD, OK
 
 import control_cli as cc
-from remappr_proto import NS_COMMON, NS_KEYBOARD, NS_LIGHTING, NS_PROFILES, NS_SENSOR
+from remappr_proto import (LIMITS_FEATURE_BITS, NS_COMMON, NS_KEYBOARD, NS_LIGHTING,
+                           NS_PROFILES, NS_SENSOR)
 
 
 def rmbc(body: bytes, version=7) -> bytes:
     return struct.pack("<IHHIII", 0x43424D52, 1, 1, version, len(body),
                        zlib.crc32(body)) + body
+
+
+def test_feature_bits_mirror_control_h():
+    """GET_LIMITS names every REMAPPR_FEAT_* bit include/remappr/control.h defines."""
+    hdr = pathlib.Path(__file__).resolve().parents[3] / "include" / "remappr" / "control.h"
+    fw = {1 << int(n) for n in
+          re.findall(r"#define REMAPPR_FEAT_\w+\s+\(1U << (\d+)\)", hdr.read_text())}
+    names = dict(LIMITS_FEATURE_BITS)
+    assert set(names) == fw
+    assert len(set(names.values())) == len(names)
+    # Bit 13 validates the behavior families in bits 14-20.
+    assert [names[1 << b] for b in range(13, 21)] == [
+        "behavior-families", "tap-hold", "combos", "macros", "sequences",
+        "unicode", "conditionals", "key-overrides"]
 
 
 def test_every_subcommand_has_a_handler():

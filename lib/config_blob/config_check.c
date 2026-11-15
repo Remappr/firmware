@@ -83,6 +83,77 @@ int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t ki
 					 : check_peripheral_table(buf, len, REMAPPR_TBL_SUBS, kinds);
 }
 
+/* A TBL_BEHAVIOR-format table holds no record of a type whose family this
+ * image built out (the same walk as check_peripheral_table). */
+static int check_family_records(const uint8_t *buf, size_t len, uint16_t id)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	if (!remappr_blob_find_table(buf, len, id, &ver, &data, &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (dlen < 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	const uint16_t count = rd_u16(&data[0]);
+
+	if ((uint32_t)count * BEHAVIOR_REC_LEN > dlen - 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+	for (uint16_t i = 0; i < count; i++) {
+		if (!remappr_behavior_type_present(data[2U + (uint32_t)i * BEHAVIOR_REC_LEN])) {
+			return REMAPPR_CONFIG_ERR_CAPABILITY;
+		}
+	}
+	return REMAPPR_CONFIG_OK;
+}
+
+/* A table only a built-out family reads may be absent or empty (u16 count 0,
+ * as every one of them starts), never carry an entry. */
+static int check_family_table(const uint8_t *buf, size_t len, uint16_t id)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	if (!remappr_blob_find_table(buf, len, id, &ver, &data, &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (dlen < 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+	return (rd_u16(&data[0]) == 0U) ? REMAPPR_CONFIG_OK : REMAPPR_CONFIG_ERR_REFERENCE;
+}
+
+/* The keymap tables each family reads (TBL_SUBS and TBL_NAMES are core). */
+static const struct {
+	uint16_t id;
+	bool built;
+} family_tables[] = {
+	{REMAPPR_TBL_POSHOLD, REMAPPR_BEHAVIOR_HAS_TAP_HOLD},
+	{REMAPPR_TBL_COMBO, REMAPPR_BEHAVIOR_HAS_COMBOS},
+	{REMAPPR_TBL_MACRO, REMAPPR_BEHAVIOR_HAS_MACROS},
+	{REMAPPR_TBL_LEADER, REMAPPR_BEHAVIOR_HAS_SEQUENCES},
+	{REMAPPR_TBL_CONDITIONAL, REMAPPR_BEHAVIOR_HAS_CONDITIONALS},
+	{REMAPPR_TBL_KEY_OVERRIDE, REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES},
+};
+
+int remappr_config_check_families(const uint8_t *buf, size_t len)
+{
+	int rc = check_family_records(buf, len, REMAPPR_TBL_BEHAVIOR);
+
+	rc = (rc != REMAPPR_CONFIG_OK) ? rc : check_family_records(buf, len, REMAPPR_TBL_SUBS);
+	for (size_t i = 0; rc == REMAPPR_CONFIG_OK && i < ARRAY_SIZE(family_tables); i++) {
+		if (!family_tables[i].built) {
+			rc = check_family_table(buf, len, family_tables[i].id);
+		}
+	}
+	return rc;
+}
+
 static int check_radio(const uint8_t *buf, size_t len)
 {
 	struct remappr_radio_settings rs;

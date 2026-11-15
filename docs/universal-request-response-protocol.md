@@ -895,7 +895,20 @@ renumbered.
 | 5   | `LAYER_TAIL_V3`       | LAYER record `dlen>=24` timing tail decode |
 | 6-11| (table bits)          | TBL_SLIDER, TBL_DISPLAY, TBL_POWER, TBL_SENSOR v2, TBL_MOUSE v3, unpair action |
 | 12  | `KBD_EXT`             | keyboard usages 0x78..0xA7 reach the host (`REMAPPR_KBD_USAGE_MAX` = 0xA7); clear = a build that stops at 0x77. No build carries 0xA8..0xDD |
-| 13-31| reserved             | must be 0 |
+| 13  | `BEHAVIOR_FAMILIES`   | bits 14-20 are valid. Clear = firmware from before the behavior-family knobs, which has every family |
+| 14  | `TAP_HOLD`            | tap-hold family built: mod-tap, layer-tap, auto-shift, layer-tap-toggle, tune-term, TBL_POSHOLD |
+| 15  | `COMBOS`              | combos family built: TBL_COMBO |
+| 16  | `MACROS`              | macros family built: macro, record / play macro, TBL_MACRO |
+| 17  | `SEQUENCES`           | sequences family built: tap-dance, leader, TBL_LEADER |
+| 18  | `UNICODE`             | Unicode family built: the Unicode behavior |
+| 19  | `CONDITIONALS`        | conditional-layers family built: TBL_CONDITIONAL |
+| 20  | `KEY_OVERRIDES`       | key-overrides family built: TBL_KEY_OVERRIDE |
+| 21-31| reserved             | must be 0 |
+
+With bit 13 set, a clear family bit means the keyboard was built without that
+family (lib/behavior/Kconfig): its store gate refuses a config that uses one of
+the family's behaviors (`ERR_CAPABILITY`) or carries the family's table with
+entries (`ERR_REFERENCE`), so a host greys the family out instead of pushing it.
 
 A dongle answering `GET_LIMITS` for its own identity reports `feature_bitmask = 0`
 (it relays rather than running the behavior engine); a keyboard node reports the

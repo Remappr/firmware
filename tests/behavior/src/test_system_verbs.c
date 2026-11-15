@@ -89,6 +89,7 @@ ZTEST(system_verbs, test_secure_swallows_input)
 
 ZTEST(system_verbs, test_tunetapterm_overrides_term)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build_system_verbs();
 
 	/* Default term 200 ms: a ~60 ms hold stays a tap. */

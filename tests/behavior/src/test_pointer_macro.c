@@ -91,6 +91,7 @@ static void build_dynmacro(void)
 
 ZTEST(pointer_macro, test_dynamic_macro_record_replay)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_MACROS);
 	build_dynmacro();
 
 	press(0, MS(0)); /* start recording slot 0 */
@@ -101,7 +102,9 @@ ZTEST(pointer_macro, test_dynamic_macro_record_replay)
 	release(2, MS(25));
 	press(0, MS(30)); /* stop recording */
 	release(0, MS(35));
+#if REMAPPR_BEHAVIOR_HAS_MACROS
 	zassert_equal(g_eng.dyn_len[0], 2, "recorded two keystrokes");
+#endif
 
 	uint16_t before = cap_count();
 

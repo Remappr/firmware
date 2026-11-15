@@ -78,12 +78,17 @@ ZTEST(activation, test_flush_clears_held_keys)
 
 ZTEST(activation, test_flush_force_resolves_pending)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	build();
 	press(0, MS(0)); /* mod-tap undecided -> pending */
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	zassert_true(g_eng.pending.active, "decision pending");
+#endif
 
 	remappr_engine_set_keymap(&g_eng, &km_b);
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	zassert_false(g_eng.pending.active, "pending force-resolved on flush");
+#endif
 	/* Output is fully cleared after the all-keys-up flush. */
 	zassert_equal(cap_last()[0], 0, "no stuck modifier");
 }

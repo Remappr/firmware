@@ -184,13 +184,15 @@ struct remappr_engine_profile {
 /** Per-position record so a release undoes exactly what its press did.
  *  One per position the image can see (remappr_engine_set_positions), so the
  *  fields are ordered widest-first to keep it at 28 bytes (no interior
- *  padding). */
+ *  padding); 24 without the tap-hold family's retro-tap record. */
 // pattern-check: skip reordering an existing POD state struct to drop padding
 struct remappr_pos_state {
 	uint32_t last_release_us; /* for quick_tap re-press detection          */
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	/* retro_tap: a hold resolved while held alone; emit a tap on release
 	 * iff no other key intervened (press_seq unchanged). */
 	uint32_t retro_seq;
+#endif
 	/* §28 defer-release deadline, valid while release_pending is set. */
 	uint32_t release_deadline_us;
 	int16_t  pushed_layer;  /* momentary layer pushed (-1 = none)          */
@@ -198,8 +200,10 @@ struct remappr_pos_state {
 	bool     has_output;    /* contributed something to undo on release   */
 	uint8_t  out_usage;     /* HID usage emitted by this position (0=none) */
 	uint8_t  out_mods;      /* modifier bits this position contributes     */
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	bool     retro_pending;
 	uint8_t  retro_usage;
+#endif
 
 	/* mod-morph: trigger mods this position is masking out of the report
 	 * (REMAPPR_BHF_MORPH_SUPPRESS_MODS); cleared on its release. */
@@ -338,14 +342,24 @@ struct remappr_engine {
 	uint16_t inq_tail;
 	uint16_t inq_count;
 
+	/* Each family's state exists only where the family is built
+	 * (REMAPPR_BEHAVIOR_HAS_*, lib/behavior/Kconfig). */
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	/* Events captured behind the active decision (FIFO). */
 	struct remappr_key_event captured[REMAPPR_BEHAVIOR_CAPTURED_MAX];
 	uint16_t cap_count;
 
 	struct remappr_pending      pending;
+#endif
+#if REMAPPR_BEHAVIOR_HAS_SEQUENCES
 	struct remappr_tapdance     td;
+#endif
+#if REMAPPR_BEHAVIOR_HAS_MACRO_PLAYER
 	struct remappr_macro_player mac;
+#endif
+#if REMAPPR_BEHAVIOR_HAS_SEQUENCES
 	struct remappr_leader       leader;
+#endif
 	/* Per-position state, sized by the caller for the positions its image
 	 * can see (remappr_engine_set_positions) rather than for the largest
 	 * keymap any image accepts. Kept across remappr_engine_init(). An event
@@ -356,6 +370,7 @@ struct remappr_engine {
 	/* Count of positions with release_pending set, so the periodic tick
 	 * can skip the full pos_cap deadline scan while idle (P2). */
 	uint16_t                    release_pending_count;
+#if REMAPPR_BEHAVIOR_HAS_COMBOS
 	struct remappr_combo_state  combo[REMAPPR_BEHAVIOR_COMBO_MAX];
 
 	/* Combo formation capture (front of the pipeline). */
@@ -364,6 +379,7 @@ struct remappr_engine {
 	bool     combo_capturing;
 	bool     combo_flushing;   /* re-entrancy guard during flush          */
 	uint32_t combo_deadline_us;
+#endif
 
 	/* Layer stack: pushed momentary layers above the base. */
 	uint8_t  layer_stack[REMAPPR_BEHAVIOR_LAYER_STACK];
@@ -401,7 +417,9 @@ struct remappr_engine {
 	bool     gui_locked;            /* &guilock: mask LGUI|RGUI from reports  */
 	bool     secure_locked;         /* &secure: swallow key input until unlock */
 	bool     autocorrect_enabled;   /* &autocorrect: on-device correction on   */
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	uint16_t tap_term_override_ms;  /* &tunetapterm: 0 => keymap default       */
+#endif
 
 	/* §5.2-B auto mouse-layer (&autolayer): the app reports pointer activity. */
 	uint8_t  auto_layer;            /* configured layer index                  */
@@ -409,6 +427,7 @@ struct remappr_engine {
 	bool     auto_layer_pushed;     /* layer currently pushed by activity      */
 	uint32_t auto_layer_deadline_us;/* pops on tick once idle past this        */
 
+#if REMAPPR_BEHAVIOR_HAS_MACROS
 	/* §5.2-D dynamic macros (&recordmacro / &playmacro). */
 	bool     rec_active;            /* a slot is being recorded                */
 	uint8_t  rec_slot;              /* the slot currently recording            */
@@ -417,7 +436,9 @@ struct remappr_engine {
 		 dyn_steps[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS]
 			  [REMAPPR_BEHAVIOR_DYNMACRO_STEPS];
 	struct remappr_macro dyn_macro[REMAPPR_BEHAVIOR_DYNMACRO_SLOTS];
+#endif
 
+#if REMAPPR_BEHAVIOR_HAS_UNICODE
 	// pattern-check: skip — three state fields on the existing engine struct
 	/* §5.2-E Unicode: the per-OS sequence is built here and played through
 	 * the macro player, so it must outlive the dispatch call (the player
@@ -425,6 +446,7 @@ struct remappr_engine {
 	uint8_t  unicode_mode;          /* enum remappr_unicode_mode           */
 	struct remappr_macro_step uni_steps[REMAPPR_BEHAVIOR_UNICODE_STEPS];
 	struct remappr_macro uni_macro;
+#endif
 
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 	// pattern-check: skip — three state fields on the existing engine struct
@@ -436,9 +458,11 @@ struct remappr_engine {
 	struct remappr_macro ac_macro;
 #endif
 
+#if REMAPPR_BEHAVIOR_HAS_CONDITIONALS
 	/* Conditional layers (§44.3): bit i set => conditionals[i]'s then_layer
 	 * is currently auto-pushed. Reconciled before each press resolves. */
 	uint32_t cond_active;
+#endif
 
 	/* Toggle behaviors (persist across the toggling key's release). */
 	uint32_t toggled_layers;   /* BH_TOGGLE_LAYER: layers currently on     */
@@ -638,7 +662,8 @@ void remappr_engine_set_unicode_cb(struct remappr_engine *e,
 				   remappr_unicode_cb cb, void *user);
 
 /** Select the host input method the engine types a REMAPPR_BH_UNICODE codepoint
- *  with. REMAPPR_UNICODE_NONE (the default) types nothing — the behavior then
+ *  with (a no-op in an image built without the Unicode family, where the mode
+ *  reads REMAPPR_UNICODE_NONE). REMAPPR_UNICODE_NONE (the default) types nothing — the behavior then
  *  only reaches the sink callback, which is the pre-emitter behavior. The
  *  sequence plays through the ordinary macro player, so it occupies the single
  *  macro slot for its duration and follows the same inter-step timing. */

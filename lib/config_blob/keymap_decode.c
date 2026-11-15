@@ -136,6 +136,7 @@ static int validate_composite_refs(const struct remappr_behavior *recs,
 	return REMAPPR_CONFIG_OK;
 }
 
+#if REMAPPR_BEHAVIOR_HAS_MACROS
 /* Every REMAPPR_BH_MACRO record's `tap` must index a decoded macro (§21). */
 static int validate_macro_refs(const struct remappr_behavior *recs,
 			       uint16_t n, uint16_t num_macros)
@@ -148,6 +149,7 @@ static int validate_macro_refs(const struct remappr_behavior *recs,
 	}
 	return REMAPPR_CONFIG_OK;
 }
+#endif
 
 int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 				 const struct remappr_config_pools *pools,
@@ -159,6 +161,15 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	int rc;
 
 	rc = remappr_blob_validate(buf, len, NULL);
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	/* A behavior family the image built out (lib/behavior/Kconfig) leaves
+	 * its decoder out too: a blob that uses one is refused here, before any
+	 * table decodes, and the decoders below are run only for the families
+	 * built. */
+	rc = REMAPPR_BEHAVIOR_ALL_FAMILIES ? REMAPPR_CONFIG_OK
+					   : remappr_config_check_families(buf, len);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
@@ -255,6 +266,7 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	/* MACRO: optional pool of step lists; BH_MACRO cells index it (§43.5). */
 	uint16_t num_macros;
 
+#if REMAPPR_BEHAVIOR_HAS_MACROS
 	rc = kmd_decode_macros(buf, len, pools, &num_macros);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
@@ -267,11 +279,16 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
+#else
+	num_macros = 0U; /* refused above: no BH_MACRO record names one */
+#endif
 
 	/* POSHOLD: optional positional hold-trigger lists. Patches the BEHAVIOR
 	 * records IN PLACE, so it must run before the binding copy below carries
 	 * them into the cells. */
-	rc = kmd_decode_poshold(buf, len, pools, num_behaviors, num_positions);
+	rc = REMAPPR_BEHAVIOR_HAS_TAP_HOLD
+		     ? kmd_decode_poshold(buf, len, pools, num_behaviors, num_positions)
+		     : REMAPPR_CONFIG_OK;
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
@@ -296,39 +313,56 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		pools->cells[i] = pools->behaviors[idx];
 	}
 
-	/* COMBO: optional. */
+	/* COMBO: optional. A built-out family's table is absent or empty (the
+	 * family check above), so it decodes as none. */
 	uint8_t num_combos;
 
+#if REMAPPR_BEHAVIOR_HAS_COMBOS
 	rc = kmd_decode_combos(buf, len, pools, num_behaviors, num_positions,
 			   &num_combos);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
+#else
+	num_combos = 0U;
+#endif
 
 	/* CONDITIONAL: optional tri-layers (§44.3). */
 	uint8_t num_conditionals;
 
+#if REMAPPR_BEHAVIOR_HAS_CONDITIONALS
 	rc = kmd_decode_conditionals(buf, len, pools, num_layers, &num_conditionals);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
+#else
+	num_conditionals = 0U;
+#endif
 
 	/* KEY_OVERRIDE: optional (§43.5). */
 	uint8_t num_key_overrides;
 
+#if REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES
 	rc = kmd_decode_key_overrides(buf, len, pools, num_layers,
 				  &num_key_overrides);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
+#else
+	num_key_overrides = 0U;
+#endif
 
 	/* LEADER: optional (§43.5). */
 	uint8_t num_leaders;
 
+#if REMAPPR_BEHAVIOR_HAS_SEQUENCES
 	rc = kmd_decode_leaders(buf, len, pools, num_behaviors, &num_leaders);
 	if (rc != REMAPPR_CONFIG_OK) {
 		return rc;
 	}
+#else
+	num_leaders = 0U;
+#endif
 
 	/* ENCODER: optional (§4a). An image built without encoder bindings
 	 * refuses a blob that binds one rather than carry the decoder. */

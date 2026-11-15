@@ -5,3 +5,63 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr behavior
+  # Each behavior family built out on its own (lib/behavior/Kconfig): the
+  # engine still builds and its core suites pass; the family's own suites are
+  # left out of the build (CMakeLists.txt) and the shared ones skip what
+  # needs it.
+  remappr.behavior.no_tap_hold:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD=n
+  remappr.behavior.no_combos:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_COMBOS=n
+  remappr.behavior.no_macros:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_MACROS=n
+  remappr.behavior.no_sequences:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_SEQUENCES=n
+  remappr.behavior.no_unicode:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_UNICODE=n
+  remappr.behavior.no_conditionals:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS=n
+  remappr.behavior.no_key_overrides:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES=n

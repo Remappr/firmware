@@ -428,6 +428,25 @@ enum remappr_control_event_id {
  * 0x77 and drops a key bound past it. No build carries usages 0xA8..0xDD, so a
  * host warns about those either way. */
 #define REMAPPR_FEAT_KBD_EXT          (1U << 12)
+/* Behavior families (lib/behavior/Kconfig): bit 13 says bits 14-20 are valid,
+ * and each of those is set when the family is built in. A keyboard built
+ * without one refuses a config that uses it, so a host greys it out. Firmware
+ * without bit 13 has every family. Set only beside the KEYBOARD namespace, like
+ * the engine features below. */
+#define REMAPPR_FEAT_BEHAVIOR_FAMILIES (1U << 13)
+#define REMAPPR_FEAT_TAP_HOLD          (1U << 14) /* mod-tap, layer-tap, auto-shift, TBL_POSHOLD */
+#define REMAPPR_FEAT_COMBOS            (1U << 15) /* TBL_COMBO                          */
+#define REMAPPR_FEAT_MACROS            (1U << 16) /* TBL_MACRO, dynamic record / play   */
+#define REMAPPR_FEAT_SEQUENCES         (1U << 17) /* tap-dance, leader, TBL_LEADER      */
+#define REMAPPR_FEAT_UNICODE           (1U << 18) /* Unicode keys                       */
+#define REMAPPR_FEAT_CONDITIONALS      (1U << 19) /* TBL_CONDITIONAL                    */
+#define REMAPPR_FEAT_KEY_OVERRIDES     (1U << 20) /* TBL_KEY_OVERRIDE                   */
+/* Every bit of the behavior-family group (13-20). */
+#define REMAPPR_FEAT_FAMILY_MASK                                              \
+	(REMAPPR_FEAT_BEHAVIOR_FAMILIES | REMAPPR_FEAT_TAP_HOLD |             \
+	 REMAPPR_FEAT_COMBOS | REMAPPR_FEAT_MACROS | REMAPPR_FEAT_SEQUENCES | \
+	 REMAPPR_FEAT_UNICODE | REMAPPR_FEAT_CONDITIONALS |                   \
+	 REMAPPR_FEAT_KEY_OVERRIDES)
 
 /* The behavior-engine features: a device with the KEYBOARD namespace (the
  * engine) honors all of them; a mouse, joystick or dongle none. */
