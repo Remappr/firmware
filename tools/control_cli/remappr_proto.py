@@ -78,6 +78,16 @@ LIMITS_FEATURE_BITS = (
     (1 << 10, "tbl-mouse-v3"),
     (1 << 11, "unpair-action"),
     (1 << 12, "kbd-ext"),  # keyboard usages 0x78..0xA7 reach the host
+    # Behavior families: bit 13 says bits 14-20 are valid (a bit set = the
+    # family is built in); firmware without bit 13 has every family.
+    (1 << 13, "behavior-families"),
+    (1 << 14, "tap-hold"),
+    (1 << 15, "combos"),
+    (1 << 16, "macros"),
+    (1 << 17, "sequences"),
+    (1 << 18, "unicode"),
+    (1 << 19, "conditionals"),
+    (1 << 20, "key-overrides"),
 )
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync

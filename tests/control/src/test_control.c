@@ -1351,6 +1351,8 @@ ZTEST(control, test_get_limits_common_0x06)
 	 * features (a mouse, joystick or dongle; audit 2026-11 E #32). */
 	zassert_equal(rd32(&d[12]) & REMAPPR_CONTROL_FEATURES, 0U,
 		      "no engine features without the KEYBOARD namespace");
+	zassert_equal(rd32(&d[12]) & REMAPPR_FEAT_FAMILY_MASK, 0U,
+		      "no behavior-family bits without the KEYBOARD namespace");
 	/* Keys past 0x77 reach the host (intl-keys): an engine feature, so set
 	 * only beside the KEYBOARD namespace. */
 	zassert_equal(REMAPPR_FEAT_KBD_EXT, 1U << 12, "KBD_EXT is bit 12");
@@ -1390,6 +1392,37 @@ ZTEST(control, test_get_limits_engine_features_follow_keyboard_ns)
 		      "TBL_SLIDER bit iff the slider service is built");
 }
 
+/* Bits 13-20: the behavior families this build has (lib/behavior/Kconfig),
+ * behind the bit that makes them valid (all on by default; the families_off
+ * scenario builds every one out). */
+ZTEST(control, test_get_limits_behavior_families_follow_the_build)
+{
+	static const struct {
+		uint32_t bit;
+		bool built;
+	} fam[] = {
+		{REMAPPR_FEAT_TAP_HOLD, IS_ENABLED(CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD)},
+		{REMAPPR_FEAT_COMBOS, IS_ENABLED(CONFIG_REMAPPR_BEHAVIOR_COMBOS)},
+		{REMAPPR_FEAT_MACROS, IS_ENABLED(CONFIG_REMAPPR_BEHAVIOR_MACROS)},
+		{REMAPPR_FEAT_SEQUENCES, IS_ENABLED(CONFIG_REMAPPR_BEHAVIOR_SEQUENCES)},
+		{REMAPPR_FEAT_UNICODE, IS_ENABLED(CONFIG_REMAPPR_BEHAVIOR_UNICODE)},
+		{REMAPPR_FEAT_CONDITIONALS, IS_ENABLED(CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS)},
+		{REMAPPR_FEAT_KEY_OVERRIDES, IS_ENABLED(CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES)},
+	};
+
+	zassert_equal(REMAPPR_FEAT_BEHAVIOR_FAMILIES, 1U << 13, "the group bit is bit 13");
+	zassert_equal(REMAPPR_FEAT_FAMILY_MASK, 0xFFU << 13, "the group is bits 13-20");
+	setup_layers(); /* the KEYBOARD namespace: the engine runs here */
+	const uint32_t f = limits_features();
+
+	zassert_true(f & REMAPPR_FEAT_BEHAVIOR_FAMILIES, "the family bits are valid");
+	for (size_t i = 0; i < ARRAY_SIZE(fam); i++) {
+		zassert_equal(fam[i].bit, 1U << (14U + i), "family %u is bit %u", i, 14U + i);
+		zassert_equal((f & fam[i].bit) != 0U, fam[i].built,
+			      "family bit %u iff the family is built", 14U + i);
+	}
+}
+
 #if defined(CONFIG_REMAPPR_SLIDER_SVC) && !defined(CONFIG_REMAPPR_SLIDER)
 ZTEST(control, test_get_limits_slider_bit_on_coordinator_without_slider)
 {
@@ -1419,6 +1452,7 @@ ZTEST(control, test_get_limits_image_and_unpair_features)
 	zassert_true(f & REMAPPR_FEAT_TBL_MOUSE_V3, "the image's own bit");
 	zassert_true(f & REMAPPR_FEAT_UNPAIR_ACTION, "unpair rides the unpair hook");
 	zassert_equal(f & REMAPPR_CONTROL_FEATURES, 0U, "still no engine");
+	zassert_equal(f & REMAPPR_FEAT_FAMILY_MASK, 0U, "nor its families");
 }
 
 /* GET_LINK_LIMITS (§8, N6): the exported knob ranges must byte-match the

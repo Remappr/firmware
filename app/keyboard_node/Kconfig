@@ -58,7 +58,8 @@ config REMAPPR_KB_CFG_CELLS
 # what one table of the blob may carry; a blob that needs more is refused at
 # decode, so the defaults cover a single keyboard's config. Raise them for a
 # bigger config, lower them to trim RAM. The positions, the encoder and slider
-# bindings and the action bindings are sized from the devicetree instead.
+# bindings and the action bindings are sized from the devicetree instead. A
+# behavior family built out (lib/behavior/Kconfig) takes its pools with it.
 if REMAPPR_CONFIG_STORE_FLASH
 
 config REMAPPR_KB_CFG_SCRATCH_BYTES
@@ -84,6 +85,7 @@ config REMAPPR_KB_CFG_BEHAVIORS
 
 config REMAPPR_KB_CFG_COMBOS
 	int "Config combos"
+	depends on REMAPPR_BEHAVIOR_COMBOS
 	default 32
 	range 1 255
 	help
@@ -91,11 +93,13 @@ config REMAPPR_KB_CFG_COMBOS
 
 config REMAPPR_KB_CFG_COMBO_POSITIONS
 	int "Config combo key positions (all combos together)"
+	depends on REMAPPR_BEHAVIOR_COMBOS
 	default 128
 	range 1 65535
 
 config REMAPPR_KB_CFG_TRIGGER_POSITIONS
 	int "Config positional hold-trigger positions (all keys together)"
+	depends on REMAPPR_BEHAVIOR_TAP_HOLD
 	default 128
 	range 1 65535
 
@@ -106,36 +110,43 @@ config REMAPPR_KB_CFG_SUBS
 
 config REMAPPR_KB_CFG_MACROS
 	int "Config macros"
+	depends on REMAPPR_BEHAVIOR_MACROS
 	default 32
 	range 1 65535
 
 config REMAPPR_KB_CFG_MACRO_STEPS
 	int "Config macro steps (all macros together)"
+	depends on REMAPPR_BEHAVIOR_MACROS
 	default 256
 	range 1 65535
 
 config REMAPPR_KB_CFG_CONDITIONALS
 	int "Config conditional layers"
+	depends on REMAPPR_BEHAVIOR_CONDITIONALS
 	default 16
 	range 1 255
 
 config REMAPPR_KB_CFG_CONDITIONAL_IFS
 	int "Config conditional-layer conditions (all together)"
+	depends on REMAPPR_BEHAVIOR_CONDITIONALS
 	default 64
 	range 1 65535
 
 config REMAPPR_KB_CFG_KEY_OVERRIDES
 	int "Config key overrides"
+	depends on REMAPPR_BEHAVIOR_KEY_OVERRIDES
 	default 32
 	range 1 255
 
 config REMAPPR_KB_CFG_LEADERS
 	int "Config leader sequences"
+	depends on REMAPPR_BEHAVIOR_SEQUENCES
 	default 16
 	range 1 255
 
 config REMAPPR_KB_CFG_LEADER_USAGES
 	int "Config leader sequence keys (all sequences together)"
+	depends on REMAPPR_BEHAVIOR_SEQUENCES
 	default 80
 	range 1 65535
 

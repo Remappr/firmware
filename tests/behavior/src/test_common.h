@@ -27,6 +27,16 @@
 
 #define MS(ms) ((uint32_t)(ms) * 1000U)
 
+/* Skip a test of a behavior family (REMAPPR_BEHAVIOR_HAS_*) in a build that
+ * left the family out (the remappr.behavior.no_* scenarios). */
+#define SKIP_WITHOUT(has)                                                      \
+	do {                                                                   \
+		if (!(has)) {                                                  \
+			ztest_test_skip();                                     \
+			return;                                                \
+		}                                                              \
+	} while (0)
+
 #define CAP_MAX 256
 
 struct cap_ctx {

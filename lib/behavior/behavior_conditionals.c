@@ -1,6 +1,7 @@
 /*
  * Remappr behavior engine — conditional layers (§44.3 tri-layer) (split out of behavior.c for navigability;
- * see behavior_internal.h). Pure C; all engine state lives in the caller-owned
+ * see behavior_internal.h). Built with the conditionals family
+ * (CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS). Pure C; all engine state lives in the caller-owned
  * struct remappr_engine. Functions crossing the core boundary use the eng_
  * prefix and are declared in behavior_internal.h.
  *

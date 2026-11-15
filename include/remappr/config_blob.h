@@ -1239,6 +1239,22 @@ int remappr_config_check_keyboard(const uint8_t *buf, size_t len);
  */
 int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t kinds);
 
+/**
+ * The behavior-family gate (lib/behavior/Kconfig): a config may use only the
+ * behavior families this image built (REMAPPR_BEHAVIOR_HAS_*). Run by the
+ * keyboard store gate and by remappr_config_decode_keymap(), so a built-out
+ * family's decoder is never run. Every family is built in an image without
+ * the behavior engine, where this accepts any config.
+ *
+ * @return REMAPPR_CONFIG_OK; REMAPPR_CONFIG_ERR_CAPABILITY for a TBL_BEHAVIOR
+ *         or TBL_SUBS record of a built-out family's type;
+ *         REMAPPR_CONFIG_ERR_REFERENCE for a built-out family's table
+ *         (TBL_POSHOLD, _COMBO, _MACRO, _LEADER, _CONDITIONAL, _KEY_OVERRIDE)
+ *         with entries (absent or empty is accepted);
+ *         REMAPPR_CONFIG_ERR_TABLE_FRAME for a table shorter than its count.
+ */
+int remappr_config_check_families(const uint8_t *buf, size_t len);
+
 /** Shared tables an image reads (struct remappr_config_shared_rules::tables). */
 #define REMAPPR_SHARED_TBL_RADIO   (1U << 0) /* TBL_RADIO                */
 #define REMAPPR_SHARED_TBL_MOUSE   (1U << 1) /* TBL_MOUSE                */

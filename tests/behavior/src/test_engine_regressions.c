@@ -94,6 +94,7 @@ ZTEST(engine_regressions, test_deferred_release_fires_across_clock_wrap)
 
 ZTEST(engine_regressions, test_tap_hold_term_spanning_wrap_is_not_premature)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	km_reset(1);
 	rg_cells[0] = (struct remappr_behavior){.type = REMAPPR_BH_MOD_TAP,
 						.flavor = REMAPPR_TH_TAP_PREFERRED,
@@ -168,6 +169,7 @@ ZTEST(engine_regressions, test_set_keymap_releases_media_and_mouse_keys)
 
 ZTEST(engine_regressions, test_encoder_mod_tap_does_not_strand_the_mod)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	km_reset(1);
 	rg_encoders[0] = (struct remappr_encoder){
 		.encoder_index = 0,
@@ -183,7 +185,9 @@ ZTEST(engine_regressions, test_encoder_mod_tap_does_not_strand_the_mod)
 	tick(MS(1000)); /* far past the term */
 	zassert_true(cap_key_ever(U_A), "the detent taps");
 	zassert_false(cap_mods_ever(REMAPPR_MOD_LCTRL), "never resolves as hold");
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	zassert_false(g_eng.pending.active, "no decision left pending");
+#endif
 	zassert_equal(cap_last()[0], 0, "no mod left held");
 }
 
@@ -195,6 +199,7 @@ ZTEST(engine_regressions, test_encoder_macro_pause_for_release_runs_through)
 		{.op = REMAPPR_MACRO_TAP, .arg = U_B},
 	};
 
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_MACROS);
 	km_reset(1);
 	rg_macros[0] = (struct remappr_macro){.steps = steps, .num_steps = 3};
 	rg_km.macros = rg_macros;
@@ -210,13 +215,16 @@ ZTEST(engine_regressions, test_encoder_macro_pause_for_release_runs_through)
 
 	remappr_engine_encoder(&g_eng, 0, REMAPPR_ENCODER_DIR_CW);
 	zassert_true(cap_key_ever(U_B), "the pause ran through (detent = release)");
+#if REMAPPR_BEHAVIOR_HAS_MACRO_PLAYER
 	zassert_false(g_eng.mac.active, "the player is free for the next macro");
+#endif
 }
 
 /* ---- 1.4: capture overflow does not park an event --------------------------- */
 
 ZTEST(engine_regressions, test_capture_overflow_runs_the_overflowing_event)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
 	km_reset(2);
 	rg_cells[0] = (struct remappr_behavior){.type = REMAPPR_BH_MOD_TAP,
 						.flavor = REMAPPR_TH_TAP_PREFERRED,
@@ -232,7 +240,9 @@ ZTEST(engine_regressions, test_capture_overflow_runs_the_overflowing_event)
 		press(1, MS(10 + 4 * i));
 		release(1, MS(12 + 4 * i));
 	}
+#if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	zassert_equal(g_eng.cap_count, 0, "no event parked behind no decision");
+#endif
 	zassert_false(cap_has_key(cap_count() - 1, U_B), "B ends up released");
 	release(0, MS(500));
 	zassert_equal(cap_last()[0], 0, "settles all-up");
@@ -243,6 +253,7 @@ ZTEST(engine_regressions, test_capture_overflow_runs_the_overflowing_event)
 
 ZTEST(engine_regressions, test_macro_refuses_a_press_it_cannot_track)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_MACROS);
 	static const struct remappr_macro_step steps[] = {
 		{.op = REMAPPR_MACRO_PRESS, .arg = U_A},
 		{.op = REMAPPR_MACRO_PRESS, .arg = U_B},
@@ -273,6 +284,7 @@ ZTEST(engine_regressions, test_macro_refuses_a_press_it_cannot_track)
 
 ZTEST(engine_regressions, test_full_combo_capture_flushes_instead_of_dropping)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_COMBOS);
 	static const uint16_t pos_pairs[9][2] = {
 		{0, 9}, {1, 9}, {2, 9}, {3, 9}, {4, 9}, {5, 9}, {6, 9}, {7, 9}, {8, 9},
 	};
@@ -306,6 +318,7 @@ ZTEST(engine_regressions, test_full_combo_capture_flushes_instead_of_dropping)
 
 ZTEST(engine_regressions, test_combo_outputs_a_chord_and_a_media_key)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_COMBOS);
 	static const uint16_t c01[] = {0, 1};
 	static const uint16_t c23[] = {2, 3};
 
@@ -394,6 +407,7 @@ ZTEST(engine_regressions, test_out_of_range_layer_target_is_ignored)
 
 ZTEST(engine_regressions, test_unicode_press_during_playback_is_dropped)
 {
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_UNICODE);
 	km_reset(2);
 	rg_cells[0] = (struct remappr_behavior){.type = REMAPPR_BH_UNICODE,
 						.tap = 0x00E9};
@@ -411,7 +425,9 @@ ZTEST(engine_regressions, test_unicode_press_during_playback_is_dropped)
 	for (uint32_t t = 5U; t <= 500U; t += 5U) {
 		tick(MS(t));
 	}
+#if REMAPPR_BEHAVIOR_HAS_MACRO_PLAYER
 	zassert_false(g_eng.mac.active, "playback finished");
+#endif
 
 	/* 0x00E9 types 0 0 e 9; none of 0x2603's 2 / 6 / 3 may leak in. */
 	zassert_true(cap_key_ever(0x08), "'e' typed");
