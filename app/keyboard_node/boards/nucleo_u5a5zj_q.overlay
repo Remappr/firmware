@@ -1,7 +1,7 @@
 /*
  * keyboard_node on the Nucleo-U5A5ZJ-Q — STM32U5A5 (split-architecture main MCU)
  * bring-up board. Carries the frozen Remappr flash map (plan §19/§22): MCUboot
- * dual image slots plus the dual config, coredump and storage partitions, so the
+ * dual image slots plus the dual config and storage partitions, so the
  * config_store flash backend and OTA path run on real hardware here.
  *
  * Flash: 4 MiB &flash0, 8 KiB sectors. boot_partition (64 KiB @0x0) is the
@@ -41,24 +41,24 @@
 			reg = <0x1ec000 DT_SIZE_K(1904)>;
 		};
 
+		/* Config slots fit the largest config this board builds: a cluster
+		 * coordinator (CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES 16 KiB, asserted
+		 * in kb_config.c). 0x3d0000-0x3e0000 is unallocated. */
 		config_a_partition: partition@3c8000 {
 			label = "config-a";
-			reg = <0x3c8000 DT_SIZE_K(32)>;
+			reg = <0x3c8000 DT_SIZE_K(16)>;
 		};
 
-		config_b_partition: partition@3d0000 {
+		config_b_partition: partition@3cc000 {
 			label = "config-b";
-			reg = <0x3d0000 DT_SIZE_K(32)>;
+			reg = <0x3cc000 DT_SIZE_K(16)>;
 		};
 
-		coredump_partition: partition@3d8000 {
-			label = "coredump";
-			reg = <0x3d8000 DT_SIZE_K(32)>;
-		};
-
+		/* Settings hold a few hundred bytes; 3 sectors leave the backend
+		 * room to garbage-collect. 0x3e6000-0x400000 is unallocated. */
 		storage_partition: partition@3e0000 {
 			label = "storage";
-			reg = <0x3e0000 DT_SIZE_K(128)>;
+			reg = <0x3e0000 DT_SIZE_K(24)>;
 		};
 	};
 };
