@@ -1,8 +1,8 @@
 /*
  * MCUboot's copy of the Remappr flash map — STM32U575ZI (2 MiB flash, &flash0,
  * 8 KiB sectors). boot_partition (64 KiB @0x0) holds MCUboot itself and is left
- * as the board defines it; two 896 KiB image slots plus the dual config,
- * coredump and storage partitions fill the rest to 0x200000.
+ * as the board defines it; two 896 KiB image slots plus the dual config and
+ * storage partitions follow (no coredump partition: no coredump feature).
  *
  * Half the U5A5's 4 MiB, so the slots shrink to 896 KiB (the signed image is
  * ~325 KiB, comfortably inside). KEEP IN SYNC with
@@ -34,24 +34,24 @@
 			reg = <0xf0000 DT_SIZE_K(896)>;
 		};
 
+		/* Config slots fit the largest config this board builds: a cluster
+		 * member (CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES 16 KiB, asserted in
+		 * kb_config.c). 0x1d8000-0x1e8000 is unallocated. */
 		config_a_partition: partition@1d0000 {
 			label = "config-a";
-			reg = <0x1d0000 DT_SIZE_K(32)>;
+			reg = <0x1d0000 DT_SIZE_K(16)>;
 		};
 
-		config_b_partition: partition@1d8000 {
+		config_b_partition: partition@1d4000 {
 			label = "config-b";
-			reg = <0x1d8000 DT_SIZE_K(32)>;
+			reg = <0x1d4000 DT_SIZE_K(16)>;
 		};
 
-		coredump_partition: partition@1e0000 {
-			label = "coredump";
-			reg = <0x1e0000 DT_SIZE_K(32)>;
-		};
-
+		/* Settings hold a few hundred bytes; 3 sectors leave the backend
+		 * room to garbage-collect. 0x1ee000-0x200000 is unallocated. */
 		storage_partition: partition@1e8000 {
 			label = "storage";
-			reg = <0x1e8000 DT_SIZE_K(96)>;
+			reg = <0x1e8000 DT_SIZE_K(24)>;
 		};
 	};
 };
