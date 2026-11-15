@@ -130,7 +130,7 @@ Generated 2026-06-21. Grounds every item to a plan § + code evidence. Status le
 | Item | Plan § | Status | Effort | Blocking | Note / path |
 |---|---|---|---|---|---|
 | Task watchdog (CONFIG_TASK_WDT) + brown-out | §26 | gap (no wdt_/POFWARN) | medium | feature | CONFIG_WATCHDOG not enabled |
-| Reset-cause ring + coredump-to-flash + READ_COREDUMP/GET_HEALTH_STATUS | §26, §18 | partial (reset cause captured; no ring/coredump verb) | medium | feature | `diagnostics_collect.c:97`; coredump_partition in DT but no read path |
+| Reset-cause ring + coredump-to-flash + READ_COREDUMP/GET_HEALTH_STATUS | §26, §18 | partial (reset cause captured; no ring/coredump verb) | medium | feature | `diagnostics_collect.c:97`; no coredump partition on the U5 boards until this feature adds one (nRF54LM20 overlay parked, still has it) |
 | Full firmware diagnostics (latency histograms, pkt/queue/RF stats) | §27 | partial (reset+stack only) | large | feature | Collector reports subset; no histograms |
 | Dev shell on 2nd CDC-ACM | §27 | gap (no SHELL_CMD_REGISTER) | medium | optional | |
 | Haptics driver (DRV2605/LRA) | §10, §34 | gap (subsys scaffold only; **no driver — confirmed**) | medium | feature | `subsys/remappr/ui/haptic/haptic.c` decodes/latches; no DRV2605 anywhere |
