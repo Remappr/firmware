@@ -19,9 +19,6 @@
 #include <zephyr/logging/log.h>
 
 #include <remappr/config_consumer.h>
-#if defined(CONFIG_REMAPPR_HOST_VALUES)
-#include <remappr/host_values_svc.h>
-#endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h> /* TBL_POWER */
 #endif
@@ -40,17 +37,11 @@
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_mode.h> /* §19 rebind presence + post-COMMIT mark-good */
 #endif
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-#include <remappr/haptic_svc.h> /* HAPTIC_PULSE (§18) -> §7 cluster-wide fire */
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-#include <remappr/oled.h> /* SET_DISPLAY (§18) -> §7 cluster-wide push */
-#endif
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h> /* §13 profile slots: the manager + its action sink */
 #endif
 #if defined(CONFIG_REMAPPR_RGB_LED)
-#include <remappr/rgb_led.h> /* SET_RGB (§18) -> §7 cluster-wide flood */
+#include <remappr/rgb_led.h> /* a failed COMMIT drops the per-key map */
 #endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #include <remappr/boot.h>
@@ -71,6 +62,7 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #if defined(REMAPPR_HAVE_CONTROL)
 
 #include <remappr/control.h>
+#include <remappr/control_contributor.h>
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h>
 #endif
@@ -381,93 +373,19 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 }
 #endif
 
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-/* UNPAIR_RADIO hook (P1 node re-pair): forget the bonded dongle and re-arm for a
- * fresh pair. Same core path as the &unpair system behavior (kb_sinks.c); on a
- * split tier the radio core relays it to the coprocessor over SPI. Owner-sealed
- * at the control layer, so this only runs after a §19 possession proof. */
-static int kb_control_unpair(void *user)
-{
-	ARG_UNUSED(user);
-	return remappr_radio_unpair();
-}
-#endif
-
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-/* HAPTIC_PULSE (§18): fire the decoded trigger cluster-wide — §7 flood +
- * self-apply. A bad effect id is the handler's -EINVAL -> ERR_INVALID. */
-static int kb_control_haptic(void *user, uint8_t effect, uint8_t intensity,
-			     uint16_t duration_ms)
-{
-	ARG_UNUSED(user);
-
-	struct remappr_haptic_trigger t = {
-		.effect = effect,
-		.intensity = intensity,
-		.duration_ms = duration_ms,
-	};
-
-	return remappr_haptic_fire(&t);
-}
-#endif
-
-#if defined(CONFIG_REMAPPR_RGB_LED)
-/* SET_RGB (§7/§18): the app sends only the effect state — the firmware owns the
- * epoch clock — so hand it straight to the §7 RGB service, which bounds-checks
- * the effect id, stamps (or preserves) the cluster epoch and floods the state
- * downstream. An unknown effect returns -EINVAL, which the core maps to
- * ERR_INVALID. */
-static int kb_control_rgb(void *user, uint8_t effect, uint8_t hue, uint8_t sat,
-			  uint8_t val, uint8_t speed)
-{
-	ARG_UNUSED(user);
-
-	const struct remappr_rgb_sync s = {
-		.effect = effect,
-		.hue = hue,
-		.sat = sat,
-		.val = val,
-		.speed = speed,
-	};
-
-	return remappr_rgb_led_set(&s);
-}
-#endif
-
-#if defined(CONFIG_REMAPPR_OLED)
-/* SET_DISPLAY (§18): decode the raw DISPLAY_DATA body and push it cluster-wide
- * (§7 flood + self-apply). A bad slot / oversized text -> ERR_INVALID. */
-static int kb_control_display(void *user, const uint8_t *body, uint16_t len)
-{
-	ARG_UNUSED(user);
-
-	struct remappr_display_data d;
-
-	if (remappr_display_decode(body, len, &d) != 0) {
-		return -1;
-	}
-	return remappr_oled_show(&d);
-}
-#endif
-
-/* GET_ERROR_COUNTERS (§20): snapshot the radio-link error counters. On a
- * build without a readable radio (wired-only, or the split-tier SPI backend
- * whose counters live on the coprocessor) the snapshot stays zeroed with
- * radio_valid false — the verb still answers, honestly empty. */
+#if !defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+/* GET_ERROR_COUNTERS (§20) on a wired-only keyboard: there is no radio to
+ * read, so the snapshot stays zeroed with radio_valid false — the verb still
+ * answers, honestly empty. A radio build's counters come from the radio
+ * link's own contributor (radio_link_control.c). */
 static int kb_err_counters_fill(void *user,
 				struct remappr_control_err_counters *out)
 {
 	ARG_UNUSED(user);
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	out->radio_valid = remappr_radio_error_counters(&out->mic_fail,
-							&out->tx_chan_fail,
-							&out->link_resync) == 0;
-	out->relay_valid = remappr_radio_relay_stats(out->relay) == 0;
-#else
 	ARG_UNUSED(out);
-#endif
 	return 0;
 }
+#endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 /* GET_CLUSTER_DIAG (§N4b-3): this node's cluster role + each node-bus peer's role
@@ -554,6 +472,31 @@ static void kb_role_event_emit(void)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
+/* The keyboard's own verbs, as a control contributor: layers, the key and
+ * input layouts, the unicode input method, and the cluster diagnostics. They
+ * all read the one engine, on the dispatch thread. */
+static void kb_control_wire(struct remappr_control *c)
+{
+	remappr_control_set_layer_ops(c, &control_layer_ops, &engine);
+	remappr_control_set_keymap_ops(c, &control_keymap_ops, NULL);
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+	(void)remappr_input_layout_dt(&kb_inputs); /* extra inputs, if declared */
+	remappr_control_set_input_ops(c, &remappr_input_table_ops, &kb_inputs);
+#endif
+	remappr_control_set_unicode_ops(c, &control_unicode_ops, &engine);
+#if !defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+	remappr_control_set_err_counters_source(c, kb_err_counters_fill, NULL);
+#endif
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	/* §N4b-3: the cluster-diagnostics read verb (dormant on a node with no
+	 * node-bus port). Role-transition events come from the kb_role_event
+	 * observer above. */
+	remappr_control_set_cluster_diag_source(c, kb_cluster_diag_fill, NULL);
+#endif
+}
+
+REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(kb_control, kb_control_wire);
+
 /* Wire the control dispatch core to every compiled transport. cfg_store is
  * already initialized by load_stored_config(); the USB interface must be
  * registered before remappr_hid_init() enables the shared usbd device (the BLE
@@ -586,45 +529,14 @@ void control_setup(void)
 
 	remappr_control_init(&control, &info, &cfg_store, control_activate,
 			     &engine);
-	remappr_control_set_layer_ops(&control, &control_layer_ops, &engine);
-	remappr_control_set_keymap_ops(&control, &control_keymap_ops, NULL);
-#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
-	(void)remappr_input_layout_dt(&kb_inputs); /* extra inputs, if declared */
-	remappr_control_set_input_ops(&control, &remappr_input_table_ops, &kb_inputs);
-#endif
-	remappr_control_set_unicode_ops(&control, &control_unicode_ops, &engine);
-#if defined(CONFIG_REMAPPR_PART)
-	remappr_part_control_wire(&control); /* a trackball, a touchpad, ... */
-#endif
-#if defined(CONFIG_REMAPPR_HOST_VALUES)
-	remappr_host_values_control_wire(&control); /* what the host shows on screens */
-#endif
-#if defined(CONFIG_REMAPPR_HAPTIC_SVC)
-	remappr_control_set_haptic_handler(&control, kb_control_haptic, NULL);
-#endif
-#if defined(CONFIG_REMAPPR_OLED)
-	remappr_control_set_display_handler(&control, kb_control_display, NULL);
-#endif
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	remappr_control_set_rgb_handler(&control, kb_control_rgb, NULL);
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	/* P1 node re-pair: let the owner forget the bonded dongle over the sealed
-	 * control session. Wireless nodes only — a wired-only node has no bond. */
-	remappr_control_set_unpair(&control, kb_control_unpair, NULL);
-#endif
+	/* Every service this image builds wires its own verbs (the parts, the
+	 * host values, the lights, the radio link's error counters and unpair),
+	 * and the keyboard its own (kb_control_wire above). */
+	remappr_control_contributors_wire(&control);
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, kb_diag_fill, NULL);
 #endif
-	remappr_control_set_err_counters_source(&control, kb_err_counters_fill,
-						NULL);
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* §N4b-3: expose the cluster-diagnostics read verb (dormant on a node with
-	 * no node-bus port). Role-transition events come from the kb_role_event
-	 * observer above. */
-	remappr_control_set_cluster_diag_source(&control, kb_cluster_diag_fill,
-						NULL);
-#endif
+
 	/* The runtime serves the control transports into this core and carries
 	 * control auth (§19) on them. The §19 rebind window opens if the safe-boot
 	 * button is held at power-on: read here (shared by both boot paths, before

@@ -8,6 +8,7 @@
  */
 
 #include <remappr/control.h>
+#include <remappr/control_contributor.h>
 #include <remappr/config_blob.h>
 #include <remappr/link_profile.h> /* N6: GET_LINK_LIMITS source-of-truth table */
 #include <remappr/behavior.h>
@@ -2209,6 +2210,46 @@ ZTEST(control, test_failed_first_activation_leaves_store_empty)
 	zassert_equal(push_config(5), REMAPPR_CTRL_ERR_ACTIVATE);
 	zassert_false(remappr_config_store_has_active(&store));
 	zassert_false(remappr_config_store_has_stored_blob(&store));
+}
+
+/* ---- control contributors -------------------------------------------- */
+
+/* Two services that serve verbs: whoever owns a core asks every contributor
+ * to wire it, without naming them. */
+static struct remappr_control *contrib_a_core, *contrib_b_core;
+static int contrib_a_calls, contrib_b_calls;
+
+static void contrib_a_wire(struct remappr_control *c)
+{
+	contrib_a_core = c;
+	contrib_a_calls++;
+}
+
+static void contrib_b_wire(struct remappr_control *c)
+{
+	contrib_b_core = c;
+	contrib_b_calls++;
+}
+
+REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(test_contrib_a, contrib_a_wire);
+REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(test_contrib_b, contrib_b_wire);
+
+ZTEST(control, test_every_contributor_wires_the_core)
+{
+	static struct remappr_control core;
+
+	contrib_a_calls = contrib_b_calls = 0;
+	remappr_control_contributors_wire(&core);
+
+	zassert_equal(contrib_a_calls, 1, "the first contributor ran once");
+	zassert_equal(contrib_b_calls, 1, "the second one too");
+	zassert_equal_ptr(contrib_a_core, &core, "with the core it was asked to wire");
+	zassert_equal_ptr(contrib_b_core, &core, "the same core");
+
+	/* A second core (another image, or the same one set up again). */
+	remappr_control_contributors_wire(&ctrl);
+	zassert_equal(contrib_a_calls, 2);
+	zassert_equal_ptr(contrib_b_core, &ctrl, "each walk wires the core it is given");
 }
 
 ZTEST_SUITE(control, NULL, NULL, NULL, NULL, NULL);

@@ -15,6 +15,7 @@
 #include <zephyr/kernel.h>
 
 #include <remappr/control.h>
+#include <remappr/control_contributor.h>
 #include <remappr/part_registry.h>
 
 #include "part_internal.h"
@@ -348,6 +349,10 @@ void remappr_part_control_wire(struct remappr_control *c)
 	}
 	remappr_control_set_sensor_ops(c, &sensor_ops, NULL);
 }
+
+/* Every image with parts serves the SENSOR namespace (a trackball, a matrix,
+ * a battery, ...), through whichever control core it has. */
+REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(remappr_part, remappr_part_control_wire);
 
 int remappr_part_live_set(uint8_t index, uint8_t ch, uint8_t id, int32_t value,
 			  int32_t *applied)
