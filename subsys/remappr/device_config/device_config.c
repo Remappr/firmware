@@ -55,6 +55,10 @@ static struct remappr_control control;
 static const struct remappr_device_config_desc *desc;
 /* The active config is the one the image runs on (false: on the defaults). */
 static bool config_applied;
+/* What opening the store returned (REMAPPR_STORE_*); valid once desc is set. */
+static int store_rc;
+/* The control core is initialized (remappr_device_config_init() ran). */
+static bool control_ready;
 
 static void apply_defaults(void)
 {
@@ -169,6 +173,9 @@ static int accept_for_this_device(void *user, const uint8_t *blob, size_t len)
 
 	int rc = remappr_config_check_personality(blob, len, desc->personality);
 
+	if (rc == REMAPPR_CONFIG_ERR_MISSING && desc->accept_missing_personality) {
+		rc = REMAPPR_CONFIG_OK; /* from before the table: this image's own */
+	}
 	if (rc != REMAPPR_CONFIG_OK) {
 		LOG_WRN("Config v%u refused: not for this device (%d)",
 			rd_u32(&blob[8]), rc);
@@ -201,23 +208,46 @@ static int activate(void *user, const uint8_t *blob, size_t len)
 	return 0;
 }
 
+int remappr_device_config_open(const struct remappr_device_config_desc *d)
+{
+	if (desc == d) {
+		return (store_rc == REMAPPR_STORE_OK || store_rc == REMAPPR_STORE_ERR_NO_ACTIVE)
+			       ? 0 : -EIO; /* already open */
+	}
+	desc = d;
+#if defined(CONFIG_REMAPPR_PART)
+	/* Before the store gate checks a config against the sensors, and before
+	 * one is applied, so the sensors' defaults are the hardware's and the
+	 * board's, not a config's. */
+	(void)remappr_part_start();
+#endif
+	store_rc = remappr_config_store_init_ex(&store, remappr_config_store_flash_backend(),
+						scratch, sizeof(scratch),
+						accept_for_this_device, NULL);
+	return (store_rc == REMAPPR_STORE_OK || store_rc == REMAPPR_STORE_ERR_NO_ACTIVE) ? 0
+											   : -EIO;
+}
+
+int remappr_device_config_load(const uint8_t **blob, size_t *len)
+{
+	if (desc == NULL || store_rc != REMAPPR_STORE_OK ||
+	    remappr_config_store_active(&store, blob, len) != REMAPPR_STORE_OK) {
+		return -ENOENT;
+	}
+	return 0;
+}
+
 int remappr_device_config_init(const struct remappr_device_config_desc *d)
 {
 	const uint8_t *buf;
 	size_t len;
 
-	desc = d;
-#if defined(CONFIG_REMAPPR_PART)
-	/* Before the stored config is applied, so the sensors' defaults are the
-	 * hardware's and the board's, not a config's. */
-	(void)remappr_part_start();
-#endif
-	int rc = remappr_config_store_init_ex(&store,
-					      remappr_config_store_flash_backend(),
-					      scratch, sizeof(scratch),
-					      accept_for_this_device, NULL);
+	(void)remappr_device_config_open(d);
+
+	int rc = store_rc;
 
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
+	control_ready = true;
 #if defined(CONFIG_REMAPPR_PART)
 	remappr_part_control_wire(&control);
 #endif
@@ -257,7 +287,7 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 size_t remappr_device_config_dispatch(const uint8_t *req, size_t len,
 				      uint8_t *resp, size_t resp_cap)
 {
-	if (desc == NULL || len == 0U) {
+	if (!control_ready || len == 0U) {
 		return 0; /* not initialized: the caller answers ERR_CMD itself */
 	}
 	if (req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
@@ -272,7 +302,7 @@ size_t remappr_device_config_dispatch(const uint8_t *req, size_t len,
 size_t remappr_device_config_dispatch_relayed(const uint8_t *req, size_t len,
 					      uint8_t *resp, size_t resp_cap)
 {
-	if (desc == NULL || len == 0U || req[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
+	if (!control_ready || len == 0U || req[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
 		return 0; /* the relay only carries universal frames */
 	}
 	return remappr_control_dispatch_universal_relayed(&control, req, len, resp,
@@ -281,7 +311,7 @@ size_t remappr_device_config_dispatch_relayed(const uint8_t *req, size_t len,
 
 struct remappr_control *remappr_device_config_control(void)
 {
-	return (desc != NULL) ? &control : NULL;
+	return control_ready ? &control : NULL;
 }
 
 bool remappr_device_config_active(uint32_t *version_out)

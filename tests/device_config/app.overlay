@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The two config slots, after native_sim's own partitions (which end at 1 MiB
+ * of the 2 MiB simulated flash). */
+&flash0 {
+	partitions {
+		config_a_partition: partition@100000 {
+			label = "config_a";
+			reg = <0x00100000 0x00002000>;
+		};
+		config_b_partition: partition@102000 {
+			label = "config_b";
+			reg = <0x00102000 0x00002000>;
+		};
+	};
+};
