@@ -64,12 +64,15 @@ struct joy_evt {
 
 K_MSGQ_DEFINE(joy_msgq, sizeof(struct joy_evt), CONFIG_REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH, 4);
 
-/* Button events the full queue dropped; logged at 1, 2, 4, 8, ... */
-static atomic_t joy_drops;
 /* Buttons (by binding position) whose release found the queue full: the loop
  * releases them once it has drained what was queued before. A later press
  * that queues clears the debt. */
-ATOMIC_DEFINE(joy_lost_release, MAX(JOYSTICK_KEY_COUNT, 1));
+static ATOMIC_DEFINE(joy_lost_release, MAX(JOYSTICK_KEY_COUNT, 1));
+
+static struct remappr_device_runtime_input joy_input = {
+	.msgq = &joy_msgq,
+	.lost = joy_lost_release,
+};
 
 static struct remappr_joy_state st;
 static int16_t value[REMAPPR_JOY_INPUTS_MAX];
@@ -295,26 +298,7 @@ static void input_cb(struct input_event *evt, void *user_data)
 	 * queue full is owed instead, and paid by the loop after it drains. */
 	const int pos = (evt->type == INPUT_EV_KEY) ? joystick_key_position(evt->code) : -1;
 
-	if (k_msgq_put(&joy_msgq, &je, K_NO_WAIT) == 0) {
-		if (pos >= 0 && evt->value != 0) {
-			atomic_clear_bit(joy_lost_release, pos);
-		}
-		return;
-	}
-	if (pos >= 0 && evt->value == 0) {
-		atomic_set_bit(joy_lost_release, pos);
-		remappr_app_loop_wake();
-		return;
-	}
-	if (evt->type != INPUT_EV_KEY) {
-		return;
-	}
-
-	const atomic_val_t n = atomic_inc(&joy_drops) + 1;
-
-	if ((n & (n - 1)) == 0) {
-		LOG_WRN("Input queue full: %ld button event(s) dropped so far", (long)n);
-	}
+	(void)remappr_device_runtime_input_put(&joy_input, &je, pos, evt->value != 0);
 }
 
 INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
@@ -331,11 +315,12 @@ static void apply_event(const struct joy_evt *je)
 /* Release the buttons whose release the full queue could not take. */
 static void release_lost(void)
 {
-	for (uint16_t pos = 0; pos < JOYSTICK_KEY_COUNT; pos++) {
-		if (atomic_test_and_clear_bit(joy_lost_release, pos)) {
-			LOG_WRN("Button %u: release recovered from a full queue", pos);
-			key_edge(joystick_key_code(pos), false);
-		}
+	int pos;
+
+	while ((pos = remappr_device_runtime_input_take_lost(&joy_input, JOYSTICK_KEY_COUNT)) >=
+	       0) {
+		LOG_WRN("Button %d: release recovered from a full queue", pos);
+		key_edge(joystick_key_code((uint16_t)pos), false);
 	}
 }
 

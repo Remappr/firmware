@@ -9,6 +9,8 @@ zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_LOCAL radio_link.c)
 # subsys/remappr/wireless/ (nordic/phy_esb_dev.c, mock/phy_mock.c). This library
 # keeps only the device link SERVICE glue.
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_SPI radio_link_spi.c)
+# A cluster member reports its live role to the dongle (radio_link_role.c).
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_ROSTER radio_link_role.c)
 # radio_crypto.h pulls in <psa/crypto.h> — take the include paths from the
 # mbedTLS interface lib on PSA-via-mbedTLS builds (LOCAL tier only).
 zephyr_library_link_libraries_ifdef(CONFIG_MBEDTLS mbedTLS)

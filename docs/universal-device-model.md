@@ -187,12 +187,15 @@ Two roles, kept apart:
 - **Cluster role**: standalone, coordinator, follower (node-bus election,
   `subsys/remappr/node_bus/node_bus_election.c`).
 
-Today one module learns of a cluster-role change through
-`remappr_node_bus_set_role_cb()`, a **single slot**
-(`subsys/remappr/node_bus/node_bus_roster.c:207-211`): a second subscriber
-silently replaces the first. Role changes become an **observer list** (a static
-array of callbacks, registered at boot, called in order), because the host link,
-the uplink sink, the RGB/status UI and the cluster control service all need it.
+Before D1 one module learned of a cluster-role change through
+`remappr_node_bus_set_role_cb()`, a **single slot**: a second subscriber
+silently replaced the first. Role changes are now an **observer list**, because
+the host link, the uplink sink, the RGB/status UI and the cluster control
+service all need it. It is a link-time list
+(`REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE`, `include/remappr/node_bus.h`), like the
+config consumers: an observer costs no RAM and exists only in an image that
+builds its service. Observers are called in no promised order, so one must not
+depend on another having run.
 
 ### 2.6 Cluster
 
@@ -924,11 +927,14 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 - **HIL:** U5A5 keyboard boots, types, takes a push; mouse and joystick on the
   nRF52840 DK unchanged.
 - **Landed so far:** `subsys/remappr/device_runtime` with the control
-  transports, control auth and the two shared system actions; keyboard_node,
-  mouse and joystick use it, and `REMAPPR_CONTROL_AUTH_WIRED` follows it.
-  Still to come in D1: the shared input callback, the role observer list,
-  the keyboard on `device_config` (accept-missing-personality flag, config
-  consumers, control contributor registry) and `.config_load` in the boot path.
+  transports, control auth, the two shared system actions and the input
+  callback's never-blocking queue put; keyboard_node, mouse and joystick use
+  it, and `REMAPPR_CONTROL_AUTH_WIRED` follows it. The node bus tells a
+  link-time list of role observers (`REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE`)
+  instead of one callback; the radio link is one of them.
+  Still to come in D1: the keyboard on `device_config`
+  (accept-missing-personality flag, config consumers, control contributor
+  registry) and `.config_load` in the boot path.
 
 ### D2 — `app/remappr`, presets, CI matrix, delete old apps
 

@@ -2576,7 +2576,7 @@ int remappr_node_bus_init(void)
 
 #if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ROSTER)
 /* Roster plane compiled out: the public API keeps its contract — an empty
- * roster and a role observer that never fires. */
+ * roster (and no role observer is kept, see remappr/node_bus.h). */
 int remappr_node_bus_roster_get(struct remappr_roster *out)
 {
 	if (out == NULL) {
@@ -2584,11 +2584,5 @@ int remappr_node_bus_roster_get(struct remappr_roster *out)
 	}
 	memset(out, 0, sizeof(*out));
 	return 0;
-}
-
-void remappr_node_bus_set_role_cb(remappr_node_bus_role_cb cb, void *user)
-{
-	ARG_UNUSED(cb);
-	ARG_UNUSED(user);
 }
 #endif /* !CONFIG_REMAPPR_NODE_BUS_ROSTER */

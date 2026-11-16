@@ -27,6 +27,7 @@ LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_HID)
 
 #include <remappr/watchdog.h>
+#include <remappr/device_runtime.h>
 #include <remappr/hid.h>
 #include <remappr/status_led.h> /* LINK LED follows the radio link (devicetree-declared) */
 #include <remappr/slider.h> /* devicetree-declared analog sliders */
@@ -286,16 +287,11 @@ static void kb_handle_position(uint16_t pos, bool pressed, uint32_t time_us)
 /* Release the positions whose release found the input queue full. */
 static void kb_release_lost(void)
 {
-	for (uint16_t pos = 0; pos < KB_NUM_POSITIONS; pos++) {
-		if ((pos % ATOMIC_BITS) == 0U &&
-		    atomic_get(&kb_lost_release[pos / ATOMIC_BITS]) == 0) {
-			pos += ATOMIC_BITS - 1U; /* nothing lost in this word (the usual) */
-			continue;
-		}
-		if (atomic_test_and_clear_bit(kb_lost_release, pos)) {
-			LOG_WRN("Position %u: release recovered from a full queue", pos);
-			kb_handle_position(pos, false, 0U);
-		}
+	int pos;
+
+	while ((pos = remappr_device_runtime_input_take_lost(&kb_input, KB_NUM_POSITIONS)) >= 0) {
+		LOG_WRN("Position %d: release recovered from a full queue", pos);
+		kb_handle_position((uint16_t)pos, false, 0U);
 	}
 }
 
