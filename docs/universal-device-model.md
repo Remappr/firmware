@@ -947,9 +947,14 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   TBL_LINK_PROFILE, `fwd_mode` and TBL_CLUSTER) are config consumers; they
   still live in `app/keyboard_node/src/kb_config.c` and move out of the
   keyboard in D5 (§9.1).
-  Still to come in D1: the control contributor registry, the keyboard on
-  `device_config`, and the mouse and the joystick booting through
-  `remappr_boot_run()`.
+  Control verbs are wired through a contributor list
+  (`REMAPPR_CONTROL_CONTRIBUTOR_DEFINE`, `include/remappr/control_contributor.h`):
+  the parts, the host values, the RGB, haptic and OLED services and the radio
+  link (error counters, unpair) each wire their own verbs into whichever
+  control core the image has, and the keyboard's own verbs are one more
+  contributor.
+  Still to come in D1: the keyboard on `device_config`, and the mouse and the
+  joystick booting through `remappr_boot_run()`.
 
 ### D2 — `app/remappr`, presets, CI matrix, delete old apps
 
