@@ -189,6 +189,12 @@ config REMAPPR_ROLE_MGR_SVC
 config REMAPPR_INPUT_LAYOUT_DT
 	default y
 
+# The keyboard reads its own tables (pointer and radio settings, the cluster
+# tables, ...) through the config consumer list, like the services do
+# (kb_config.c kb_tbl_*).
+config REMAPPR_CONFIG_CONSUMERS
+	default y if REMAPPR_CONFIG_STORE_FLASH
+
 # The shared device runtime serves the control transports and carries control
 # auth (§19) on them, so a release build (the remappr-release snippet) turns
 # auth on wherever this app has the control protocol, and stops if a fragment
