@@ -303,6 +303,9 @@ extern struct remappr_device_runtime_input kb_input;
  * consumer already pulls the matching <remappr/config_*.h>. */
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 const struct remappr_keymap *load_stored_config(void);
+/* The unified boot path's config_load hook: the active stored config (opens
+ * the store), or -ENOENT. Decodes and applies nothing. */
+int kb_boot_config_load(const uint8_t **blob, size_t *len);
 
 /* §20: hand @p km's matrix scan timing (TBL_LAYER's tail) to the matrix parts
  * as their lowest config layer; the parts apply it with the config. */

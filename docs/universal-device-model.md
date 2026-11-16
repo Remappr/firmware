@@ -282,12 +282,19 @@ generic ops table. Today the unified boot runs only where safe mode selects it:
 `CONFIG_REMAPPR_SAFE_MODE_SVC` selects `CONFIG_REMAPPR_BOOT_SEQUENCE`
 (`subsys/remappr/safe_mode/Kconfig:9`), and only the U5 keyboard boards enable
 safe mode (`app/keyboard_node/boards/nucleo_u5a5zj_q.conf:55`,
-`nucleo_u575zi_q.conf:47`). There, `kb_boot_ops` has **no `.config_load`**
-(`app/keyboard_node/src/main.c:747-752`), so `remappr_boot_run()` never sees the
-stored blob (`subsys/remappr/boot/remappr_boot.c:83`) and the declared
-personality from TBL_PERSONALITY never takes part in boot
-(`remappr_boot.c:109-114` falls back to `default_personality`). D1 fixes this by
-giving every image a `.config_load` backed by the config store.
+`nucleo_u575zi_q.conf:47`). Before D1, `kb_boot_ops` had **no `.config_load`**,
+so `remappr_boot_run()` never saw the stored blob and the declared personality
+from TBL_PERSONALITY never took part in boot (it fell back to
+`default_personality`). D1 gives every image a `.config_load` backed by the
+config store. The keyboard has one now (`kb_boot_config_load`), and
+`device_config` offers `remappr_device_config_open()` /
+`remappr_device_config_load()` for the images on it.
+
+Boot checks the loaded config against the board's capabilities. A cluster
+coordinator binds hardware its own board lacks (a follower's encoder or
+slider), so the boot ops carry `config_extra_caps`: capabilities a config may
+bind beyond the board's own. They widen the config check only; role and module
+gating still see the board's own capabilities.
 
 The module manager's `priority_class` is a reserved field today
 (`include/remappr/module.h:47`: "scheduler deferred"). The single app has more
@@ -932,9 +939,12 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   it, and `REMAPPR_CONTROL_AUTH_WIRED` follows it. The node bus tells a
   link-time list of role observers (`REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE`)
   instead of one callback; the radio link is one of them.
-  Still to come in D1: the keyboard on `device_config`
-  (accept-missing-personality flag, config consumers, control contributor
-  registry) and `.config_load` in the boot path.
+  `device_config` has the accept-missing-personality flag and a store
+  open/load split for the boot path; the keyboard's boot reads its stored
+  config (`.config_load`).
+  Still to come in D1: config consumers for the keyboard's tables, the
+  control contributor registry, the keyboard on `device_config`, and the
+  mouse and the joystick booting through `remappr_boot_run()`.
 
 ### D2 — `app/remappr`, presets, CI matrix, delete old apps
 

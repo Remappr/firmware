@@ -13,6 +13,7 @@
 #include <remappr/boot.h>
 #include <remappr/module_mgr.h>
 #include <remappr/safe_mode.h>
+#include <errno.h>
 #include <zephyr/ztest.h>
 #include <string.h>
 
@@ -171,6 +172,120 @@ ZTEST(boot, test_default_personality_when_no_config)
 	zassert_false(st.role.fallback);
 	zassert_true((st.role.enabled_modules & REMAPPR_CAP_RGB) != 0U);
 	zassert_equal(rgb_init, 1); /* default personality requests RGB */
+}
+
+/* A stored config from before TBL_PERSONALITY (what shipped keyboards hold):
+ * a valid config that declares no personality. */
+static struct bb cfg_plain;
+
+static int cfg_load_no_personality(const uint8_t **blob, size_t *len)
+{
+	bb_init(&cfg_plain);
+	bb_layer(&cfg_plain, 1, 1, 200, 5);
+	bb_finalize(&cfg_plain, 1, 1, 7);
+	*blob = cfg_plain.buf;
+	*len = cfg_plain.len;
+	return 0;
+}
+
+/* The image's store handed boot a config that names no device: it is present
+ * and valid, and the image's own personality stands in for the missing one. */
+ZTEST(boot, test_config_without_personality_takes_the_default)
+{
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		.config_load = cfg_load_no_personality,
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+		.default_personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	zassert_equal(remappr_boot_run(&ops, &st), 0);
+	zassert_true(st.config_present, "boot saw the stored config");
+	zassert_true(st.config_valid, "and it passed the board check");
+	zassert_equal(st.declared, REMAPPR_PERSONALITY_KEYBOARD_NODE, "the image's default");
+	zassert_equal(st.role.personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	zassert_false(st.role.fallback);
+}
+
+/* A keymap that binds an encoder, on a board with none (the fixture's board
+ * has USB HID and RGB only). */
+static struct bb cfg_enc;
+
+static int cfg_load_encoder(const uint8_t **blob, size_t *len)
+{
+	bb_init(&cfg_enc);
+	bb_layer(&cfg_enc, 1, 1, 200, 5);
+	bb_encoders_begin(&cfg_enc, 1);
+	bb_encoder(&cfg_enc, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF);
+	bb_encoders_end(&cfg_enc);
+	bb_finalize(&cfg_enc, 1, 1, 8);
+	*blob = cfg_enc.buf;
+	*len = cfg_enc.len;
+	return 0;
+}
+
+/* A board with no encoder cannot honor an encoder binding, unless the image
+ * binds encoders on other cluster members: then the config is valid, and the
+ * module gating still sees only the board's own hardware. */
+ZTEST(boot, test_config_may_bind_cluster_hardware)
+{
+	struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		.config_load = cfg_load_encoder,
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+		.default_personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	zassert_equal(remappr_boot_run(&ops, &st), 0);
+	zassert_true(st.config_present);
+	zassert_false(st.config_valid, "an encoder binding on a board with no encoder");
+
+	const uint32_t alone = st.role.enabled_modules;
+
+	ops.config_extra_caps = REMAPPR_CAP_ENCODERS;
+	reset();
+	zassert_equal(remappr_boot_run(&ops, &st), 0);
+	zassert_true(st.config_valid, "the image binds its followers' encoders");
+	zassert_equal(st.board.bits, board_caps.bits, "the board's caps are its own");
+	zassert_equal(st.role.enabled_modules, alone, "module gating is unchanged");
+}
+
+static int cfg_load_none(const uint8_t **blob, size_t *len)
+{
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	return -ENOENT; /* an empty store */
+}
+
+/* An image whose store is empty: no config, the default personality, and the
+ * boot still completes. */
+ZTEST(boot, test_empty_store_boots_on_the_default)
+{
+	const struct remappr_boot_ops ops = {
+		.hal_init = hal_fn,
+		.board_caps = caps_fn,
+		.config_load = cfg_load_none,
+		.pipelines_start = pipe_fn,
+		.transports_start = xport_fn,
+		.default_personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	};
+	struct remappr_boot_state st;
+
+	reset();
+	zassert_equal(remappr_boot_run(&ops, &st), 0);
+	zassert_false(st.config_present);
+	zassert_false(st.config_valid);
+	zassert_equal(st.reached, REMAPPR_BOOT_PHASE_DONE);
+	zassert_equal(st.role.personality, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	zassert_equal(pipe_calls, 1);
 }
 
 /* ---- safe mode (§G) ------------------------------------------------------ */

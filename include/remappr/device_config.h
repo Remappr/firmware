@@ -4,8 +4,9 @@
  * are not the keyboard (the dongle first, then the mouse).
  *
  * The image describes itself once: its identity, the personality every config
- * for it must declare (TBL_PERSONALITY), and one apply() that reads the tables
- * it understands. The service then:
+ * for it must declare (TBL_PERSONALITY; an image may take a config without the
+ * table as its own), and one apply() that reads the tables it understands. The
+ * service then:
  *   - at init, loads the newest stored config that names this device and
  *     applies it, or applies the image defaults (apply(NULL, 0)) when none;
  *   - answers the COMMON config verbs (WRITE/VALIDATE/COMMIT/ROLLBACK,
@@ -57,6 +58,11 @@ struct remappr_device_config_desc {
 	struct remappr_device_info info;
 	/** Every config for this image must declare this personality. */
 	enum remappr_personality personality;
+	/** Take a config with no TBL_PERSONALITY as this image's own. For an
+	 *  image whose shipped devices hold configs from before the table
+	 *  existed (the keyboard). A config that declares ANOTHER personality
+	 *  is still refused. Leave false and a config must name the image. */
+	bool accept_missing_personality;
 	/** Refuses a config whose tables are malformed or out of range (may be
 	 *  NULL: then only the personality is checked). */
 	remappr_device_config_check_fn check;
@@ -66,6 +72,24 @@ struct remappr_device_config_desc {
 	 *  without a link of its own (the dongle). */
 	bool (*link_up)(void);
 };
+
+/**
+ * Open the config store for @p desc without applying anything: scan the slots
+ * and pick the newest stored config the image accepts. For an image that boots
+ * through remappr_boot_run(), whose config-load phase comes before the phase
+ * that applies the config; remappr_device_config_init() opens the store itself
+ * when this was not called. @p desc must stay valid for the life of the image.
+ * @return 0 (also when no config is stored), or a negative errno when the
+ * store could not be read.
+ */
+int remappr_device_config_open(const struct remappr_device_config_desc *desc);
+
+/**
+ * The active stored config, as the boot path's `config_load` hook
+ * (remappr/boot.h): the store must be open. @return 0 with @p blob / @p len
+ * set, or -ENOENT when no config is active.
+ */
+int remappr_device_config_load(const uint8_t **blob, size_t *len);
 
 /**
  * Load and apply the stored config (or the defaults). @p desc must stay valid
