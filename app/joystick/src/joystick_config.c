@@ -135,6 +135,7 @@ static void take(const struct remappr_joystick_config *c)
 #include <remappr/board_caps.h>
 #include <remappr/byte_order.h>
 #include <remappr/device_config.h>
+#include <remappr/device_runtime.h>
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 #include <remappr/input_layout_dt.h> /* GET_INPUT_LAYOUT (input-layout plan §2) */
 #endif
@@ -390,6 +391,10 @@ int joystick_config_init(void)
 	desc.info.hw_caps = remappr_caps_runtime();
 	int rc = remappr_device_config_init(&desc);
 
+	/* The runtime serves the control transports (USB, the dongle relay) into
+	 * this core. A joystick has no presence button: only one with no bonded
+	 * host takes a new one. */
+	remappr_device_runtime_control_attach(remappr_device_config_control(), false);
 	joystick_cal_migrate();
 
 	remappr_control_set_joystick_ops(remappr_device_config_control(),

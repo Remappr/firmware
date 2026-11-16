@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Universal Device Model — one app, any device, clusters shown as one device
 
-Status: **DRAFT v0.2 for review** (2026-11-14). Design only: no code lands for
-phases D1–D7 until this document is approved. Line anchors were re-checked
-against `main` after the November audit merges (PRs #167–#188); they drift, so
-re-check before relying on one.
+Status: **APPROVED v0.2** (2026-11-14, PR #169). Phases D1–D7 build from this
+document. Line anchors were checked against `main` after the November audit
+merges (PRs #167–#188); they drift as the phases land, so re-check before
+relying on one.
 
 **v0.2 changes.** Brought in line with the merged audit (release profile, KBD_EXT
 usages, GET_LIMITS feature bits, the client's stable node identity, board-gen
@@ -923,6 +923,12 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   builds for mouse and joystick with auth off.
 - **HIL:** U5A5 keyboard boots, types, takes a push; mouse and joystick on the
   nRF52840 DK unchanged.
+- **Landed so far:** `subsys/remappr/device_runtime` with the control
+  transports, control auth and the two shared system actions; keyboard_node,
+  mouse and joystick use it, and `REMAPPR_CONTROL_AUTH_WIRED` follows it.
+  Still to come in D1: the shared input callback, the role observer list,
+  the keyboard on `device_config` (accept-missing-personality flag, config
+  consumers, control contributor registry) and `.config_load` in the boot path.
 
 ### D2 — `app/remappr`, presets, CI matrix, delete old apps
 

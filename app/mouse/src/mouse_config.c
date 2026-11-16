@@ -276,6 +276,7 @@ static void live_store(void)
 #include <remappr/board_caps.h>
 #include <remappr/byte_order.h>
 #include <remappr/device_config.h>
+#include <remappr/device_runtime.h>
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 #include <remappr/input_layout_dt.h> /* GET_INPUT_LAYOUT (input-layout plan §2) */
 #endif
@@ -533,6 +534,10 @@ int mouse_config_init(void)
 	live_validate();
 	int rc = remappr_device_config_init(&desc);
 
+	/* The runtime serves the control transports (USB, the dongle relay) into
+	 * this core. A mouse has no presence button: only a mouse with no bonded
+	 * host takes a new one. */
+	remappr_device_runtime_control_attach(remappr_device_config_control(), false);
 	remappr_control_set_mouse_ops(remappr_device_config_control(), &mouse_ops,
 				      NULL);
 	/* This mouse runs TBL_MOUSE v3's DPI stages (cycle / set / sniper). */

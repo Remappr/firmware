@@ -12,8 +12,8 @@
  * USB, or with the host-link arbiter over the one active link — USB, else the
  * 2.4 GHz dongle (input-layout plan §7).
  *
- * Between events the loop serves the control plane (USB control interface,
- * and frames the dongle relays), so a COMMIT, a live JOYSTICK verb or a
+ * Between events the loop serves the control plane (the device runtime: USB
+ * control interface, and frames the dongle relays), so a COMMIT, a live JOYSTICK verb or a
  * calibration step changes the settings on this same thread.
  *
  * On boards without the HID path (e.g. native_sim, which has no USB
@@ -36,7 +36,7 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include <remappr/watchdog.h>
 #include <remappr/app_loop.h>
-#include <remappr/battery_svc.h>
+#include <remappr/device_runtime.h>
 #include <remappr/hid_gamepad.h>
 #include <remappr/joystick.h>
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
@@ -155,39 +155,13 @@ static void route_axis(const struct remappr_output_descriptor *d)
 	remappr_joy_axis_hold(&st, d->u.gamepad.index, d->u.gamepad.value, d->pressed);
 }
 
-/* Forget the bonded dongle and re-arm for a fresh pair (&unpair). */
-static void unpair(void)
-{
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	const int err = remappr_radio_unpair();
-
-	if (err != 0) {
-		LOG_WRN("Unpair not queued (%d)", err);
-		return;
-	}
-	LOG_INF("Unpair: forgetting the dongle, pairing afresh");
-#else
-	LOG_INF("Unpair: no radio link; nothing to forget");
-#endif
-}
-
 /* The system verbs a joystick does (remappr_personality_can_system), on press:
  * show the charge on its LEDs / display (no battery service = nothing shown),
  * and forget its dongle to pair afresh. */
 static void route_system(const struct remappr_output_descriptor *d)
 {
-	if (!d->pressed) {
-		return;
-	}
-	switch (d->u.system.action) {
-	case REMAPPR_SYS_BATTERY_SHOW:
-		remappr_battery_svc_show();
-		return;
-	case REMAPPR_SYS_UNPAIR:
-		unpair();
-		return;
-	default:
-		return;
+	if (d->pressed) {
+		(void)remappr_device_runtime_system_action((uint8_t)d->u.system.action);
 	}
 }
 
@@ -446,7 +420,7 @@ int main(void)
 		remappr_watchdog_feed(wdt);
 		wait_events();
 		remappr_axes_tick();
-		joystick_control_poll();
+		remappr_device_runtime_control_poll();
 		follow_settings();
 		if (k_msgq_num_used_get(&joy_msgq) == 0U) {
 			flush();
