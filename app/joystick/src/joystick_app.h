@@ -2,8 +2,9 @@
  * Remappr joystick — the pieces of the joystick image (input-layout plan §4):
  * which devicetree button is which (joystick_inputs.c), what the config and
  * the app set (joystick_config.c), the older CALIBRATE verb and calibration
- * store over the AXES part (joystick_cal.c), the control transports
- * (joystick_control.c) and the report loop that owns the live state (main.c).
+ * store over the AXES part (joystick_cal.c) and the report loop that owns the
+ * live state (main.c). The control transports are the shared device runtime's
+ * (remappr/device_runtime.h).
  *
  * The analog inputs are the AXES part's (<remappr/part_axes.h>): it owns each
  * input's calibration, noise filter and shaping; the joystick decides only
@@ -83,9 +84,6 @@ uint32_t joystick_config_generation(void);
 
 /** Changes with each config applied (a COMMIT), so held inputs are released. */
 uint32_t joystick_config_applied(void);
-
-/** Serve at most one pending control request. Non-blocking. */
-void joystick_control_poll(void);
 
 /* ---- joystick_cal.c: the older calibration verb and store ---------------- */
 

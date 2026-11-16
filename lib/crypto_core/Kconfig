@@ -4,6 +4,24 @@
 config REMAPPR_CRYPTO_CORE
 	bool "Remappr shared crypto core (PSA primitives)"
 	depends on REMAPPR
+	# The PSA Crypto recipe every user needs (X25519, HKDF-SHA256, AES-CCM, a
+	# seeded CSPRNG), so a build that turns a session layer on gets it without
+	# a per-board fragment (a release build of the mouse turns control auth
+	# on). Implied, not selected: a board may still pick its own backend
+	# (nrf_security / Oberon on the radio builds).
+	imply MBEDTLS
+	imply MBEDTLS_PSA_CRYPTO_C
+	imply ENTROPY_GENERATOR
+	imply PSA_WANT_ALG_ECDH
+	imply PSA_WANT_ECC_MONTGOMERY_255
+	imply PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
+	imply PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_DERIVE
+	imply PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_EXPORT
+	imply PSA_WANT_ALG_HKDF
+	imply PSA_WANT_ALG_HMAC
+	imply PSA_WANT_ALG_SHA_256
+	imply PSA_WANT_ALG_CCM
+	imply PSA_WANT_KEY_TYPE_AES
 	help
 	  One PSA-Crypto implementation of the primitives both session layers
 	  share: X25519 keygen/export, ECDH+HKDF-SHA256 key agreement, raw-secret

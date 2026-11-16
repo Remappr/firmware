@@ -23,6 +23,7 @@
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
 #include <remappr/battery_svc.h>
+#include <remappr/device_runtime.h>
 #include <remappr/behavior.h>
 #include <remappr/hid.h>
 #if defined(CONFIG_REMAPPR_HAPTIC_SVC)
@@ -197,8 +198,12 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		engine_debug_toggle();
 		break;
 	case REMAPPR_SYS_BATTERY_SHOW:
-		/* No battery service (no source): nothing to show. */
-		remappr_battery_svc_show();
+	case REMAPPR_SYS_UNPAIR:
+		/* Shared with every node image (device runtime). &unpair (P1)
+		 * forgets the bonded dongle and re-arms for a fresh pair, so the
+		 * node can move to a replacement dongle with no debugger; a
+		 * wired-only node has no radio link. */
+		(void)remappr_device_runtime_system_action((uint8_t)action);
 		break;
 	case REMAPPR_SYS_NKRO_TOGGLE:
 		remappr_hid_set_nkro(!remappr_hid_nkro_enabled());
@@ -209,18 +214,6 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		 * not silently dropped. */
 		LOG_INF("System behavior: swap keys — no swap table in config; "
 			"no-op");
-		break;
-	case REMAPPR_SYS_UNPAIR:
-		/* &unpair (P1): forget the bonded dongle and re-arm for a fresh
-		 * pair, so the node can move to a replacement dongle with no
-		 * debugger. On a split tier the glue relays it to the radio
-		 * coprocessor over SPI; a wired-only node has no radio link. */
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-		LOG_INF("System behavior: unpair — forgetting dongle, re-pairing");
-		(void)remappr_radio_unpair();
-#else
-		LOG_INF("System behavior: unpair — no radio link; no-op");
-#endif
 		break;
 	default:
 		break;

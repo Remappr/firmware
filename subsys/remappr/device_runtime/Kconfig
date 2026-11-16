@@ -1,0 +1,34 @@
+# Remappr shared device runtime (docs/universal-device-model.md §4.1).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_DEVICE_RUNTIME
+	bool "Remappr device runtime (control transports, control auth, system actions)"
+	depends on REMAPPR
+	select REMAPPR_CONTROL_AUTH_WIRED if REMAPPR_CONTROL
+	help
+	  What every node image (keyboard, mouse, joystick) does the same way
+	  (include/remappr/device_runtime.h): it runs the system actions that
+	  need no host link and, with the control protocol (REMAPPR_CONTROL),
+	  serves the USB and BLE control interfaces and the dongle relay and
+	  carries control auth (§19) on them when REMAPPR_CONTROL_AUTH is on.
+
+	  An image with the runtime and the control protocol wires control
+	  auth, so it gets REMAPPR_CONTROL_AUTH_WIRED: a release build (the
+	  remappr-release snippet) turns auth on and stops if a fragment turns
+	  it off (subsys/remappr/release). Dev builds keep auth off.
+
+if REMAPPR_DEVICE_RUNTIME
+
+# Release builds of an image with the runtime carry control auth. No default
+# applies to a dev build.
+config REMAPPR_CONTROL_AUTH
+	default y if REMAPPR_RELEASE && REMAPPR_CONTROL
+
+config REMAPPR_CONTROL_AUTH_SVC
+	default y if REMAPPR_RELEASE && REMAPPR_CONTROL
+
+module = REMAPPR_DEVICE_RUNTIME
+module-str = Remappr device runtime
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # REMAPPR_DEVICE_RUNTIME
