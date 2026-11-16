@@ -336,39 +336,11 @@ void kb_seed_builtin_config(const struct remappr_keymap *km);
 extern struct remappr_config_store cfg_store;
 extern const struct remappr_config_pools cfg_pools;
 extern struct remappr_keymap cfg_keymap;
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-/* §F: re-decode the active blob's TBL_ACTION_BINDING into the adapter's borrowed
- * table (boot load + every COMMIT). Absent/invalid table clears the bindings. */
-void kb_apply_action_bindings(const uint8_t *buf, size_t len);
-#endif
-
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
-/* §15: (re)decode TBL_MOUSE (pointer CPI / accel curve) from `buf`. The pointer
- * path reads the result live, so a COMMIT re-decode takes effect immediately. */
-void kb_apply_mouse(const uint8_t *buf, size_t len);
-#endif
-
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-/* Device-config plan, step 2: (re)apply TBL_RADIO from `buf` (boot load + every
- * COMMIT); `buf` NULL restores the build defaults (fallback keymap). */
-void kb_apply_radio(const uint8_t *buf, size_t len);
-#endif
-
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-/* (Re)apply the cluster tables of `buf` (boot load + every COMMIT): the cluster
- * PSK (TBL_CLUSTER_SEC), the link profile (TBL_LINK_PROFILE), and on a mode-A
- * build the forwarding mode and the cluster map (TBL_CLUSTER) gated against a
- * keymap of @p num_positions; peers then get a fresh HELLO. The node role is
- * not here: it is applied at boot only (kb_config.c). */
-void kb_apply_cluster_tables(const uint8_t *buf, size_t len, uint16_t num_positions);
-#endif
-
+/* The keyboard's other tables (TBL_MOUSE, TBL_RADIO, TBL_ACTION_BINDING,
+ * TBL_AUTOCORRECT, the cluster tables) are config consumers in kb_config.c
+ * (kb_tbl_*): the boot load and every COMMIT reach them through
+ * remappr_config_consumers_apply(), and NULL returns each to its defaults. */
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
-/* §5.2-E: bind TBL_AUTOCORRECT from `buf` into the engine (by pointer — the
- * matcher walks the dictionary in place, so `buf` must be the LIVE blob), and
- * set the engine's autocorrect flag from whether that dictionary has entries.
- * Called on every COMMIT with the freshly activated blob. */
-void kb_apply_autocorrect(const uint8_t *buf, size_t len);
 /* The same bind against whatever blob is active now. Boot calls this AFTER
  * remappr_engine_init(), which would otherwise zero the binding. */
 void kb_bind_active_autocorrect(void);
