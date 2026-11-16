@@ -8,3 +8,9 @@ common:
 tests:
   remappr.haptic_svc:
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
+  # With the control protocol: the service's control contributor
+  # (HAPTIC_PULSE, haptic_control.c) is built and linked.
+  remappr.haptic_svc.control:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_CONTROL=y
