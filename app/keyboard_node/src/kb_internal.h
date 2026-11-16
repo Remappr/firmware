@@ -287,9 +287,11 @@ struct kb_event {
 };
 
 extern struct k_msgq kb_msgq;
-/* Positions whose release found kb_msgq full (kb_input.c), one bit per local
- * position (KB_NUM_POSITIONS); the run loop releases them on its next pass. */
-extern atomic_t kb_lost_release[];
+/* kb_msgq as this node's own input producers see it (kb_input.c): the put that
+ * never blocks, and the positions whose release found the queue full, which
+ * the run loop releases after it drains the queue. */
+struct remappr_device_runtime_input;
+extern struct remappr_device_runtime_input kb_input;
 
 /* ---- Stored config (owned by kb_config.c) --------------------------------
  *
