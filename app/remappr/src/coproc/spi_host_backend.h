@@ -8,7 +8,7 @@
  * vendor's SPIS hardware and its re-arm discipline.
  *
  * Two backends ship today, selected at build time by Kconfig
- * (REMAPPR_COPROC_SPIS_ALWAYS_ARMED, see app/radio_coprocessor/Kconfig):
+ * (REMAPPR_COPROC_SPIS_ALWAYS_ARMED, see app/remappr/src/coproc/Kconfig):
  *
  *   spi_host_zephyr.c    default. Zephyr `spi_transceive` in SPI_OP_MODE_SLAVE:
  *                        one blocking transceive per master transaction. Runs on

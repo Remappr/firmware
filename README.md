@@ -36,7 +36,7 @@ and shield devicetree supply them.
 | Mouse | [`app/mouse`](app/mouse) | A pointer sensor or input device; USB; optionally a 2.4 GHz radio | Yes: DPI, acceleration curve, inverts, scroll, button map, radio settings | Proven on hardware, with the PAW3395 sensor (our own driver) |
 | Joystick — gamepad or flight stick | [`app/joystick`](app/joystick) | Analog axes (ADC), buttons, optionally a d-pad; USB; optionally a 2.4 GHz radio | Yes: per-axis mapping, invert, curve and deadzones, hat ways, button actions; calibration stays on the unit | Builds; not yet on hardware |
 | 2.4 GHz USB dongle | [`app/dongle`](app/dongle) | A 2.4 GHz radio and a USB device controller | Yes: its own settings (pairing window, failsafe, NKRO, …) | Proven on hardware |
-| Radio coprocessor — the radio half of a split device | [`app/radio_coprocessor`](app/radio_coprocessor) | A 2.4 GHz radio and an SPI slave | Its radio settings, from the main MCU's config | Proven on hardware |
+| Radio coprocessor — the radio half of a split device | [`app/remappr`, preset `coproc`](app/remappr/src/coproc/README.md) | A 2.4 GHz radio and an SPI slave | Its radio settings, from the main MCU's config | Proven on hardware |
 | Cluster simulator — a test harness, not a product | [`app/cluster_node`](app/cluster_node) | — | — | `native_sim` |
 
 Known gaps against the vision (tracked in [docs/README.md](docs/README.md#known-gaps)):

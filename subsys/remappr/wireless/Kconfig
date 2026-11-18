@@ -39,7 +39,7 @@ config REMAPPR_WIRELESS_FAMILY_NORDIC
 	help
 	  Nordic nRF52/nRF53/nRF54: the ESB PHY backend
 	  (subsys/remappr/wireless/nordic/) plus the nRF coprocessor SPI transport
-	  (app/radio_coprocessor, gated on SOC_FAMILY_NORDIC_NRF). Selecting the
+	  (app/remappr/src/coproc, gated on SOC_FAMILY_NORDIC_NRF). Selecting the
 	  family pulls the ESB driver, the HFXO clock init and the on-air payload
 	  default, so a Nordic board's .conf only needs this one knob.
 

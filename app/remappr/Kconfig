@@ -1,0 +1,24 @@
+# Remappr firmware: one app, every image (docs/universal-device-model.md §3).
+#
+# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
+# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
+# module symbols exactly as the default root would.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+choice REMAPPR_IMAGE
+	prompt "Image this build makes"
+	help
+	  Set by the preset's conf (prj_<preset>.conf, picked with
+	  -DFILE_SUFFIX=<preset>); it selects the image's sources and options.
+
+config REMAPPR_IMAGE_COPROC
+	bool "Radio coprocessor: the radio half of a split device"
+
+endchoice
+
+if REMAPPR_IMAGE_COPROC
+rsource "src/coproc/Kconfig"
+endif
+
+source "Kconfig.zephyr"

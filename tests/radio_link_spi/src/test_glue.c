@@ -42,7 +42,7 @@ void remappr_radio_spi_test_flush(void);
  * emulator wakes it when the main sends GET_SHORT_ID / GET_ERR_COUNTERS, and it
  * injects the matching reply through the real downlink dispatch — so the
  * getter's send->block->reply round-trip completes on native_sim. Per-verb
- * replies mirror the coprocessor's handle_rx (app/radio_coprocessor/src/spi_host.c).
+ * replies mirror the coprocessor's handle_rx (app/remappr/src/coproc/spi_host.c).
  * The values it reports are test-set (sim_short_id / sim_errc). */
 static K_SEM_DEFINE(sim_req_sem, 0, 1);
 static uint8_t sim_req_type; /* last read-back opcode the main sent */

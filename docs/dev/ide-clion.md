@@ -54,7 +54,7 @@ checked in and verified.
 | | `kbd-u5a5-radio-spi` | `nucleo_u5a5zj_q` + matrix + `remappr-radio-spi` snippet |
 | | `kbd-52840-radio` | `nrf52840dk` + matrix + `radio_local.conf` |
 | dongle | `dongle-native_sim`, `dongle-52840dongle`, `dongle-52840dk` | |
-| radio_coprocessor | `coproc-52840dk` | |
+| remappr | `coproc-52840dk` | preset `coproc` (`FILE_SUFFIX`) |
 | mouse | `mouse-native_sim`, `mouse-52840-radio` | |
 | cluster_node | `cn-native_sim-main`, `cn-native_sim-node`, `cn-52840-ui` | |
 

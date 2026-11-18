@@ -1233,7 +1233,7 @@ static void rx_thread_fn(void *a, void *b, void *c)
 			 * dongle. The 2.4 GHz leg is then silently dead until
 			 * something happens to reset the coprocessor. GET_STATUS is
 			 * already answered with LINK_CONNECTED/LINK_LOST
-			 * (app/radio_coprocessor/src/spi_host.c); asking here rather
+			 * (app/remappr/src/coproc/spi_host.c); asking here rather
 			 * than from the VERSION handler keeps the reply on the next
 			 * drain instead of racing the transfer we are inside of.
 			 * Self-limiting: it stops as soon as the state comes back
