@@ -116,6 +116,7 @@ struct remappr_boot_state kb_boot_state; /* shared: kb_control kb_diag_fill read
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 
 #include <remappr/config_store.h>
+#include <remappr/device_config.h>
 #include <remappr/config_blob.h>
 
 #endif /* CONFIG_REMAPPR_CONFIG_STORE_FLASH */
@@ -310,10 +311,10 @@ static void kb_mark_good_poll(void)
 	    k_uptime_get_32() < CONFIG_REMAPPR_SAFE_MODE_MARK_GOOD_MS) {
 		return;
 	}
-#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-	uint32_t good_ver = cfg_store.active_version;
-#else
 	uint32_t good_ver = 0U;
+
+#if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+	(void)remappr_device_config_active(&good_ver); /* none active: 0 */
 #endif
 	(void)remappr_safe_mode_mark_good(remappr_safe_mode_retained_backend(),
 					  good_ver);
@@ -629,8 +630,8 @@ static int kb_start_transports(void)
 /* Apply the per-key map from the stored config and seed a visible boot effect.
  * The module manager started the LED service (the render loop); without it
  * (a personality that does not ask for RGB) this only latches state. Must run
- * after the engine is up (reads the active layer) and after cfg_store is
- * initialized (read by rgb_apply_from_store). Shared by both entry points. */
+ * after the engine is up (reads the active layer) and after the config store is
+ * open (read by rgb_apply_from_store). Shared by both entry points. */
 static void kb_rgb_boot_seed(void)
 {
 #if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
@@ -799,8 +800,8 @@ int main(void)
 
 	LOG_INF("Remappr keyboard_node boot");
 
-	/* Engine first: it initializes cfg_store (load_stored_config), which the
-	 * control core needs, and must precede the control transport. */
+	/* Engine first: it starts the device config service (load_stored_config),
+	 * whose control core the control transport serves. */
 	engine_setup();
 
 	err = kb_start_transports();

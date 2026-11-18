@@ -295,16 +295,18 @@ extern struct remappr_device_runtime_input kb_input;
 
 /* ---- Stored config (owned by kb_config.c) --------------------------------
  *
- * load_stored_config() returns the keymap decoded from the active app-pushed
- * blob (or the compiled-in safe blob in recovery), or NULL for the built-in
- * fallback. Under CONFIG_REMAPPR_CONFIG_STORE_FLASH the decode pools + store are
- * exposed so the RGB and control paths can re-decode / re-flash; without it the
- * function is a stub. The externs use incomplete struct types on purpose — every
- * consumer already pulls the matching <remappr/config_*.h>. */
+ * The config store and control core are the device config service's
+ * (remappr/device_config.h): load_stored_config() hands it the keyboard's
+ * descriptor and returns the keymap decoded from the active app-pushed blob (or
+ * the compiled-in safe blob in recovery), or NULL for the built-in fallback.
+ * Under CONFIG_REMAPPR_CONFIG_STORE_FLASH the decode pools are exposed so the
+ * RGB and diagnostics paths can read them; without it the function is a stub.
+ * The externs use incomplete struct types on purpose — every consumer already
+ * pulls the matching <remappr/config_*.h>. */
 #if defined(CONFIG_REMAPPR_BEHAVIOR)
 const struct remappr_keymap *load_stored_config(void);
 /* The unified boot path's config_load hook: the active stored config (opens
- * the store), or -ENOENT. Decodes and applies nothing. */
+ * the device config store), or -ENOENT. Decodes and applies nothing. */
 int kb_boot_config_load(const uint8_t **blob, size_t *len);
 
 /* §20: hand @p km's matrix scan timing (TBL_LAYER's tail) to the matrix parts
@@ -314,32 +316,22 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km);
 /* kb_screen.c: redraw the screens when the active layer changed (run loop). */
 void kb_screen_follow(void);
 
-/* §24: when the store holds no config yet, materialize the built-in (DT-derived)
- * keymap @p km as config v1 so the app can READ + round-trip a factory-fresh
- * node's real multi-layer keymap (otherwise it looks empty and a save would
- * clobber the real keys). Store-only — the running engine already uses the
- * identical built-in keymap, so it does not re-activate. No-op without a flash
- * store, in recovery, when a config already exists, or if the blob would not
- * fit (the board still types from the built-in keymap). */
-void kb_seed_builtin_config(const struct remappr_keymap *km);
-
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 /* cfg_cells[] capacity, shared so the per-key RGB map sizes its color array to
  * match without seeing the file-static cfg_cells array. Never below the board's
  * own built-in grid, so the §24 seed of the built-in keymap (one BEHAVIOR record
- * per cell) fits the decode pools; kb_seed_builtin_config() still trial-decodes
- * the seed before writing it, for the pools this does not scale. */
+ * per cell) fits the decode pools; the seed (kb_config.c) still trial-decodes
+ * itself before it is written, for the pools this does not scale. */
 #define KB_BUILTIN_CELLS (KB_MAX_LAYERS * KB_NUM_POSITIONS)
 #define KB_CFG_CELLS_CAP                                                       \
 	((CONFIG_REMAPPR_KB_CFG_CELLS > KB_BUILTIN_CELLS) ? CONFIG_REMAPPR_KB_CFG_CELLS \
 							   : KB_BUILTIN_CELLS)
-extern struct remappr_config_store cfg_store;
 extern const struct remappr_config_pools cfg_pools;
 extern struct remappr_keymap cfg_keymap;
 /* The keyboard's other tables (TBL_MOUSE, TBL_RADIO, TBL_ACTION_BINDING,
  * TBL_AUTOCORRECT, the cluster tables) are config consumers in kb_config.c
- * (kb_tbl_*): the boot load and every COMMIT reach them through
- * remappr_config_consumers_apply(), and NULL returns each to its defaults. */
+ * (kb_tbl_*): device_config applies them on the boot load and every COMMIT,
+ * and NULL returns each to its defaults. */
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
 /* The same bind against whatever blob is active now. Boot calls this AFTER
  * remappr_engine_init(), which would otherwise zero the binding. */

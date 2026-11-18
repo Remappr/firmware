@@ -1,7 +1,7 @@
 /*
  * Remappr device config — the config store + control core an image needs to be
- * configured by a pushed config (JSON compiled to an RMBC blob), for images that
- * are not the keyboard (the dongle first, then the mouse).
+ * configured by a pushed config (JSON compiled to an RMBC blob): the keyboard,
+ * the mouse, the joystick and the dongle.
  *
  * The image describes itself once: its identity, the personality every config
  * for it must declare (TBL_PERSONALITY; an image may take a config without the
@@ -58,11 +58,17 @@ struct remappr_device_config_desc {
 	struct remappr_device_info info;
 	/** Every config for this image must declare this personality. */
 	enum remappr_personality personality;
-	/** Take a config with no TBL_PERSONALITY as this image's own. For an
-	 *  image whose shipped devices hold configs from before the table
+	/** Take a config that names no device (no TBL_PERSONALITY, or one that
+	 *  declares UNKNOWN, as a role-only table does) as this image's own. For
+	 *  an image whose shipped devices hold configs from before the table
 	 *  existed (the keyboard). A config that declares ANOTHER personality
 	 *  is still refused. Leave false and a config must name the image. */
 	bool accept_missing_personality;
+	/** The image boots in recovery: remappr_device_config_init() applies the
+	 *  defaults (apply(NULL)), never the stored config, which is the suspect,
+	 *  and seeds nothing. The store stays open so a host can push a new
+	 *  config. Read by remappr_device_config_init() only. */
+	bool recovery;
 	/** Refuses a config whose tables are malformed or out of range (may be
 	 *  NULL: then only the personality is checked). */
 	remappr_device_config_check_fn check;
@@ -71,6 +77,13 @@ struct remappr_device_config_desc {
 	/** Radio link state for GET_DIAGNOSTICS: true while up. NULL for an image
 	 *  without a link of its own (the dongle). */
 	bool (*link_up)(void);
+	/** Encode a first config into @p buf (@p cap bytes) for a store that
+	 *  holds none at all, so the host can read the image's built-in settings
+	 *  back (the keyboard stores its built-in keymap). @return its length,
+	 *  or <= 0 to store nothing. Runs at init, after the defaults are
+	 *  applied; the service pads it and commits it without applying it.
+	 *  May be NULL. */
+	int (*seed)(uint8_t *buf, size_t cap);
 };
 
 /**
@@ -124,8 +137,15 @@ struct remappr_control *remappr_device_config_control(void);
  *  @p version_out (may be NULL). */
 bool remappr_device_config_active(uint32_t *version_out);
 
-/** Largest config the store accepts, in bytes. */
+/** Largest config the store accepts, in bytes (what GET_LIMITS reports). */
 size_t remappr_device_config_capacity(void);
+
+/**
+ * The config store, for an image that reads or wipes it beyond the config
+ * verbs (the keyboard's diagnostics and its clear-storage key). Only valid
+ * after remappr_device_config_open().
+ */
+struct remappr_config_store *remappr_device_config_store(void);
 
 #ifdef __cplusplus
 }

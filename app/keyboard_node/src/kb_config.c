@@ -1,13 +1,16 @@
 /*
  * Remappr keyboard_node — stored config load + decode pools.
  *
- * Split from main.c (see kb_internal.h). Owns the config store, the decode pools
- * an app-pushed RMBC blob lands in (§19), and load_stored_config(): at boot it
+ * Split from main.c (see kb_internal.h). The config store and the control core
+ * are the device config service's (remappr/device_config.h); this file is the
+ * keyboard's descriptor for it: the store gate, the keymap apply (decode pools an
+ * app-pushed RMBC blob lands in, §19), the §24 seed of the built-in keymap and
+ * the keyboard's config consumers. load_stored_config() starts the service and
  * returns the keymap decoded from the active stored blob — or, in recovery, the
  * compiled-in safe blob — leaving NULL to mean "use the built-in fallback so the
- * board always types (§24)". cfg_store / cfg_pools / cfg_keymap are shared with
- * the RGB and control paths (re-decode on COMMIT, re-flash over control). Without
- * CONFIG_REMAPPR_CONFIG_STORE_FLASH the load is a stub.
+ * board always types (§24)". cfg_pools / cfg_keymap are shared with the RGB and
+ * diagnostics paths. Without CONFIG_REMAPPR_CONFIG_STORE_FLASH the load is a
+ * stub.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -103,11 +106,15 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 
-#include <zephyr/storage/flash_map.h> /* config slot size */
 #include <zephyr/sys/byteorder.h>
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#include <remappr/device_config.h> /* the store, the gate and COMMIT (D1) */
+#include <app_version.h>
+#if defined(CONFIG_REMAPPR_RGB_LED)
+#include <remappr/rgb_led.h> /* a failed COMMIT drops the per-key map */
+#endif
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h> /* TBL_SENSOR: sensor-settings plan §4 */
 #endif
@@ -119,6 +126,7 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 #include <remappr/safe_blob.h>
+#include <remappr/safe_mode.h> /* a COMMIT marks the config good */
 #endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 #include <remappr/personality_adapter.h> /* §F: consume TBL_ACTION_BINDING */
@@ -129,7 +137,8 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 
 /* Decode storage for an app-pushed config blob (§19), sized by Kconfig
  * (CONFIG_REMAPPR_KB_CFG_*) and, for the bindings that name the board's own
- * inputs, by the devicetree. The active blob is held in cfg_scratch. */
+ * inputs, by the devicetree. The active blob is held by the device config
+ * service. */
 /* The engine has loaded its boot config (or found none): from here on a
  * config arrives by COMMIT. Set by load_stored_config(). */
 static bool kb_config_booted;
@@ -137,11 +146,8 @@ static bool kb_config_booted;
 /* The keyboard reads its tables through the consumer list (kb_tbl_* below). */
 BUILD_ASSERT(IS_ENABLED(CONFIG_REMAPPR_CONFIG_CONSUMERS),
 	     "a keyboard with a config store needs CONFIG_REMAPPR_CONFIG_CONSUMERS");
-
-struct remappr_config_store cfg_store;
-static uint8_t cfg_scratch[CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES];
-BUILD_ASSERT(CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES <= FIXED_PARTITION_SIZE(config_a_partition),
-	     "CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES is larger than a config slot");
+BUILD_ASSERT(IS_ENABLED(CONFIG_REMAPPR_DEVICE_CONFIG),
+	     "a keyboard with a config store needs CONFIG_REMAPPR_DEVICE_CONFIG");
 /* At least one record per built-in cell: the §24 seed encodes the built-in grid
  * one BEHAVIOR record per cell, and it must decode back on the next boot. */
 static struct remappr_behavior
@@ -371,7 +377,7 @@ void kb_bind_active_autocorrect(void)
 	}
 #endif
 
-	if (remappr_config_store_active(&cfg_store, &buf, &len) != REMAPPR_STORE_OK) {
+	if (remappr_device_config_load(&buf, &len) != 0) {
 		return; /* built-in keymap: no blob, nothing to bind */
 	}
 	kb_apply_autocorrect(buf, len);
@@ -819,15 +825,16 @@ static const struct remappr_config_shared_rules kb_shared_rules = {
 #endif
 };
 
-/* Store gate: only a keyboard config with a keymap (audit 2026-11 E #27), whose
- * shared tables pass the shared check, whose &peripheral keys name a driven
- * peripheral, whose behaviors are all built in, whose TBL_SENSOR fits the sensors
- * present and whose tables no consumer refuses, is accepted at VALIDATE and
- * may become active (sensor-settings plan §0). A refused stored slot is kept,
- * not erased (kb_seed_builtin_config). */
-static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
+/* Store gate, the keyboard's part: only a keyboard config with a keymap (audit
+ * 2026-11 E #27), whose shared tables pass the shared check, whose &peripheral
+ * keys name a driven peripheral, whose behaviors are all built in and whose
+ * encoder and slider bindings name inputs it can bind. device_config adds the
+ * rest (a config for this device, TBL_SENSOR fits the sensors present, TBL_POWER,
+ * no consumer refuses a table), so only such a config is accepted at VALIDATE
+ * and may become active (sensor-settings plan §0). A refused stored slot is
+ * kept, not erased (device_config's seed). */
+static int kb_config_check(const uint8_t *blob, size_t len)
 {
-	ARG_UNUSED(user);
 	int rc = remappr_config_check_keyboard(blob, len);
 
 	if (rc != REMAPPR_CONFIG_OK) {
@@ -848,44 +855,168 @@ static int kb_store_accept(void *user, const uint8_t *blob, size_t len)
 #if !defined(CONFIG_REMAPPR_SLIDER_SVC)
 	rc = (rc != 0) ? rc : remappr_config_sliders_check(blob, len, 0U);
 #endif
-#if defined(CONFIG_REMAPPR_PART)
-	rc = (rc != 0) ? rc : remappr_part_config_check(blob, len);
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-	rc = (rc != 0) ? rc : remappr_power_svc_config_check(blob, len);
-#endif
-#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
-	rc = (rc != 0) ? rc : remappr_config_consumers_check(blob, len);
-#endif
 	return rc;
 }
 
-/* The config store over the flash slots, gated by what the image validates. */
-static int kb_store_init(void)
-{
-	return remappr_config_store_init_ex(&cfg_store, remappr_config_store_flash_backend(),
-					    cfg_scratch, sizeof(cfg_scratch),
-					    kb_store_accept, NULL);
-}
+/* The keymap the engine boots on (load_stored_config()), decoded before the
+ * engine exists. NULL = the built-in one. */
+static const struct remappr_keymap *kb_boot_keymap;
 
-/* Open the store once per boot: the unified boot path opens it in its
- * config-load phase (kb_boot_config_load), the legacy path when the engine
- * loads its config; whichever comes first does the slot scan. */
-static bool kb_store_opened;
-static int kb_store_rc;
-
-static int kb_config_store_open(void)
+/* Boot: decode the stored config's keymap (device_config then applies its other
+ * tables: the parts, TBL_POWER, the consumers), or, on the defaults, pick the
+ * built-in keymap — the compiled-in safe blob in recovery, where the store's
+ * active blob is the suspect config and none of its tables run. */
+static int kb_boot_apply(const uint8_t *blob, size_t len)
 {
-	if (kb_store_opened) {
-		return kb_store_rc;
-	}
-	kb_store_opened = true;
-#if defined(CONFIG_REMAPPR_PART)
-	(void)remappr_part_start(); /* defaults before the gate checks or applies a config */
+	kb_boot_keymap = NULL;
+	if (blob == NULL) {
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+		if (kb_safe_mode) {
+			blob = remappr_safe_blob(&len);
+			if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) ==
+			    REMAPPR_CONFIG_OK) {
+				kb_boot_keymap = &cfg_keymap;
+			}
+		}
 #endif
-	kb_store_rc = kb_store_init();
-	return kb_store_rc;
+		return 0;
+	}
+	if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) !=
+	    REMAPPR_CONFIG_OK) {
+		LOG_WRN("Stored config failed to decode; using built-in keymap");
+		return -EINVAL;
+	}
+	kb_apply_matrix_timing(&cfg_keymap);
+	/* The autocorrect dictionary its consumer binds now does not last: it is
+	 * engine state, and remappr_engine_init() (which runs after this) zeroes
+	 * it. kb_bind_active_autocorrect() binds it once the engine exists. */
+	kb_boot_keymap = &cfg_keymap;
+	return 0;
 }
+
+/* COMMIT (§19): decode the freshly committed blob and hand the new keymap to the
+ * engine; device_config then applies its other tables live (the parts,
+ * TBL_POWER, and every consumer: the keyboard's own kb_tbl_* — pointer and radio
+ * settings, a split build forwarding the radio ones to the coprocessor, the
+ * autocorrect dictionary, §F bindings, the cluster tables, where only the node
+ * role waits for a reboot — and the services'). Runs on the dispatch thread
+ * (the main loop), so remappr_engine_set_keymap()'s single-thread contract
+ * holds. */
+static int kb_commit_apply(const uint8_t *blob, size_t len)
+{
+	/* Flush in-flight tap-holds and macros while the pools still hold the
+	 * behaviors and steps they point into; the decode below rewrites them. */
+	remappr_engine_quiesce(&engine);
+	if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) !=
+	    REMAPPR_CONFIG_OK) {
+		LOG_ERR("Committed config failed to decode; running the built-in keymap");
+		return -EINVAL; /* device_config puts the defaults on: kb_commit_defaults() */
+	}
+	remappr_engine_set_keymap(&engine, &cfg_keymap);
+	/* The keymap swap resets the engine's base layer; re-apply a persisted
+	 * &setbasesaved choice exactly as boot does (the engine refuses a layer
+	 * the new keymap no longer has). */
+	kb_base_layer_restore(&engine);
+	kb_apply_matrix_timing(&cfg_keymap);
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	rgb_apply_blob(blob, len); /* the per-key RGB map from the same blob */
+#endif
+#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* A freshly committed config is presumed good: clear any boot-counter trip
+	 * (so a host re-flash exits recovery on the next boot) and record its
+	 * config_version (blob offset 8) as last-known-good. If the new config is
+	 * also bad, the counter simply re-trips. */
+	(void)remappr_safe_mode_mark_good(remappr_safe_mode_retained_backend(),
+					  (len >= 12U) ? sys_get_le32(&blob[8]) : 0U);
+#endif
+	LOG_INF("Activated app-pushed config (engine gen %u)",
+		remappr_engine_generation(&engine));
+	return 0;
+}
+
+/* A committed blob passed the store's validation but not the keymap decode. The
+ * decode fills cfg_pools IN PLACE and can stop partway (a later table over its
+ * cap, a bad reference), so the pools the engine is running are now a mix of the
+ * old and the rejected config, and the commit already replaced the blob the
+ * autocorrect dictionary points into. Move the engine onto the built-in
+ * (devicetree) keymap; device_config returns every other table to its defaults.
+ * The control core then reverts the store to the previous config and activates
+ * it again (h_commit), so this is only the state between the two.
+ * (Decoding into a second pool set first would avoid the swap, at the cost of
+ * doubling the ~17 KB of decode pools.) */
+static void kb_commit_defaults(void)
+{
+	const struct remappr_keymap *km = kb_builtin_keymap();
+
+	remappr_engine_set_keymap(&engine, km);
+	kb_apply_matrix_timing(km); /* built-in carries no override: DT defaults */
+#if defined(CONFIG_REMAPPR_RGB_LED)
+	remappr_rgb_led_set_keymap(NULL);
+#endif
+	kb_base_layer_restore(&engine);
+}
+
+/* device_config's apply(): the boot load until the engine exists, then COMMIT. */
+static int kb_config_apply(const uint8_t *blob, size_t len)
+{
+	if (!kb_config_booted) {
+		return kb_boot_apply(blob, len);
+	}
+	if (blob == NULL) {
+		kb_commit_defaults();
+		return 0;
+	}
+	return kb_commit_apply(blob, len);
+}
+
+/* §24: materialize the built-in (DT-derived) keymap as config v1 so the app can
+ * READ + round-trip a factory-fresh node's real multi-layer keymap (otherwise it
+ * looks empty and a save would clobber the real keys). device_config calls this
+ * only for a store that holds no blob at all, and stores it without applying it:
+ * the engine already runs the identical built-in keymap. A keymap that does not
+ * fit is not seeded — the board still types. */
+static int kb_config_seed(uint8_t *buf, size_t cap)
+{
+	int n = remappr_config_encode_keymap(kb_builtin_keymap(), buf, cap, 1U);
+
+	if (n <= 0) {
+		LOG_WRN("Built-in keymap encode failed (%d); store left empty", n);
+		return n;
+	}
+	/* Trial-decode the seed against the pools a boot load uses. A built-in
+	 * keymap they cannot hold (more composites/macros than the pools) would be
+	 * stored, fail to decode on every following boot, and be re-seeded each
+	 * time — a slot erase + write per boot. The engine runs the built-in keymap
+	 * here, so the pools are free to borrow. */
+	int rc = remappr_config_decode_keymap(buf, (size_t)n, &cfg_pools, &cfg_keymap);
+
+	if (rc != REMAPPR_CONFIG_OK) {
+		LOG_WRN("Built-in keymap does not fit the config pools (%d); not seeded", rc);
+		return 0;
+	}
+	return n;
+}
+
+/* The keyboard as the device config service sees it. Not const: boot fills in
+ * the board's hardware caps and the recovery verdict (load_stored_config()). A
+ * config from before TBL_PERSONALITY is the keyboard's own: shipped keyboards
+ * hold such configs, and the §24 seed has no personality table. */
+static struct remappr_device_config_desc kb_desc = {
+	.info = {
+		.schema_version = REMAPPR_BLOB_READER_VERSION,
+		.fw_major = APP_VERSION_MAJOR,
+		.fw_minor = APP_VERSION_MINOR,
+		.fw_patch = APP_PATCHLEVEL,
+		.hw_rev = 0,
+		.role = REMAPPR_ROLE_NODE,
+		.personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	},
+	.personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	.accept_missing_personality = true,
+	.check = kb_config_check,
+	.apply = kb_config_apply,
+	.seed = kb_config_seed,
+};
 
 /* The boot path's config_load (remappr/boot.h): the active stored config, so
  * boot validates it against the board and takes the personality it declares.
@@ -894,171 +1025,28 @@ static int kb_config_store_open(void)
  * boot ignores what it declares and the engine runs the safe blob. */
 int kb_boot_config_load(const uint8_t **blob, size_t *len)
 {
-	if (kb_config_store_open() != REMAPPR_STORE_OK ||
-	    remappr_config_store_active(&cfg_store, blob, len) != REMAPPR_STORE_OK) {
-		return -ENOENT;
-	}
-	return 0;
-}
-
-/* Load + decode the active stored config. Returns the decoded keymap, or NULL
- * to use the built-in fallback. */
-static const struct remappr_keymap *kb_load_stored_config(void)
-{
-	const uint8_t *buf;
-	size_t len;
-
-	/* Initialize the store FIRST, unconditionally: even in recovery the control
-	 * core needs the backend wired so a host can re-flash (the whole point of
-	 * recovery). An absent/invalid slot (ERR_NO_ACTIVE) still leaves the store
-	 * usable for staging. */
-	if (kb_config_store_open() != REMAPPR_STORE_OK) {
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-		/* In recovery a missing slot is expected and irrelevant — the engine
-		 * runs the safe blob below — so don't bail; keep the wired store for
-		 * re-flash. */
-		if (!kb_safe_mode)
-#endif
-		return NULL;
-	}
-
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	if (kb_safe_mode) {
-		/* Recovery: drive the engine from the compiled-in safe blob (the stored
-		 * config is suspect) while the initialized store stays wired for a host
-		 * re-flash over control_usb. */
-		buf = remappr_safe_blob(&len);
-		if (remappr_config_decode_keymap(buf, len, &cfg_pools, &cfg_keymap) ==
-		    REMAPPR_CONFIG_OK) {
-			return &cfg_keymap;
-		}
-		return NULL; /* fall back to the built-in keymap */
-	}
-#endif
-
-	if (remappr_config_store_active(&cfg_store, &buf, &len) !=
-	    REMAPPR_STORE_OK) {
-		return NULL;
-	}
-	if (remappr_config_decode_keymap(buf, len, &cfg_pools, &cfg_keymap) !=
-	    REMAPPR_CONFIG_OK) {
-		LOG_WRN("Stored config failed to decode; using built-in keymap");
-		return NULL;
-	}
-	kb_apply_matrix_timing(&cfg_keymap);
-#if defined(CONFIG_REMAPPR_PART)
-	(void)remappr_part_config_apply(buf, len); /* checked by the store gate */
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-	remappr_power_svc_config_apply(buf, len);
-#endif
-	/* Every other table, through its consumer: the keyboard's own below
-	 * (kb_tbl_*: pointer settings, radio settings kept until the radio starts,
-	 * §F action bindings, the cluster tables with the boot-only node role) and
-	 * the services' (sliders, screens).
-	 * NOTE: the autocorrect dictionary bound here does not last — it is engine
-	 * state, and remappr_engine_init() (which runs after this returns) zeroes
-	 * it. kb_bind_active_autocorrect() binds it once the engine exists. */
-	remappr_config_consumers_apply(buf, len);
-	return &cfg_keymap;
+	(void)remappr_device_config_open(&kb_desc); /* the slot scan, once per boot */
+	return remappr_device_config_load(blob, len);
 }
 
 const struct remappr_keymap *load_stored_config(void)
 {
-	const struct remappr_keymap *km = kb_load_stored_config();
-
-	kb_config_booted = true; /* a later config is a COMMIT: no role change */
-	return km;
-}
-
-/* Put the store's view of the active slot back into cfg_scratch after the seed
- * path borrowed the buffer and then gave up (re-scans the slots; erases nothing). */
-static void seed_restore_scratch(void)
-{
-	(void)kb_store_init();
-}
-
-void kb_seed_builtin_config(const struct remappr_keymap *km)
-{
-	if (km == NULL) {
-		return;
-	}
+	/* What the control core reports (GET_PERSONALITY_MAP): a keyboard NODE,
+	 * with the board's hardware-capability bitmask. */
+	kb_desc.info.hw_caps = kb_caps_bits();
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
+	/* In recovery the keyboard runs the compiled-in safe blob, not the user's
+	 * config: say so, so the app offers a re-flash instead of a keymap editor
+	 * over a config that is not running (audit 2026-11 E #33). The store stays
+	 * wired so a host can re-flash (the whole point of recovery). */
 	if (kb_safe_mode) {
-		return; /* recovery: never overwrite the suspect stored config */
+		kb_desc.info.personality = REMAPPR_PERSONALITY_RECOVERY;
+		kb_desc.recovery = true;
 	}
 #endif
-	/* Reached when no decodable config loaded (kb_engine.c calls us in the
-	 * "no stored config" branch). Seed only a store that holds no blob at all.
-	 * A blob this image refuses or cannot decode is most likely the user's
-	 * config from another firmware version: seeding would erase it, and with it
-	 * the way back by re-flashing the older firmware. The engine already runs
-	 * the built-in keymap from RAM, so the board types either way. */
-	if (remappr_config_store_has_stored_blob(&cfg_store)) {
-		LOG_WRN("Stored config not usable by this firmware; running the "
-			"built-in keymap and keeping the stored config");
-		return;
-	}
-	const uint32_t seed_ver = 1U;
-
-	/* Encode straight into the store's scratch buffer rather than a dedicated
-	 * one that would sit idle in RAM for the life of the image after this
-	 * one-shot first boot. Nothing references the scratch on this path: no
-	 * stored config decoded (that is why we are here), the control transports
-	 * are not up yet, stage_write() streams the bytes to flash, and commit()
-	 * reloads the new active blob into it. A keymap that does not fit is simply
-	 * not seeded (encode returns ERR_BUDGET) — the board still types. */
-	uint8_t *seed = cfg_scratch;
-	int n = remappr_config_encode_keymap(km, seed, sizeof(cfg_scratch), seed_ver);
-
-	if (n <= 0) {
-		LOG_WRN("Built-in keymap encode failed (%d); store left empty", n);
-		seed_restore_scratch();
-		return;
-	}
-	/* The raw config-slot flash backend writes at the device block size (16-byte
-	 * quad-words on STM32U5), so pad the blob up to a 16-byte multiple — the same
-	 * alignment the app pads its pushed blob to (REMAPPR_CONTROL_BLOB_ALIGN).
-	 * decode ignores trailing padding: every table is bounded by body_len. */
-	size_t padded = ((size_t)n + 15U) & ~(size_t)15U;
-
-	if (padded > sizeof(cfg_scratch)) {
-		LOG_WRN("Built-in keymap seed too large (%zu B); store left empty",
-			padded);
-		seed_restore_scratch();
-		return;
-	}
-	memset(&seed[n], 0, padded - (size_t)n);
-
-	/* Trial-decode the seed against the pools a boot load uses. A built-in
-	 * keymap they cannot hold (more composites/macros than the pools) would be
-	 * stored, fail to decode on every following boot, and be re-seeded each
-	 * time — a slot erase + write per boot. The engine runs the built-in keymap
-	 * here, so the pools are free to borrow. */
-	int drc = remappr_config_decode_keymap(seed, (size_t)n, &cfg_pools, &cfg_keymap);
-
-	if (drc != REMAPPR_CONFIG_OK) {
-		LOG_WRN("Built-in keymap does not fit the config pools (%d); not seeded",
-			drc);
-		seed_restore_scratch();
-		return;
-	}
-
-	/* commit() validates the staged slot and flips it active (§21). */
-	int rc = remappr_config_store_stage_begin(&cfg_store);
-
-	if (rc == REMAPPR_STORE_OK) {
-		rc = remappr_config_store_stage_write(&cfg_store, seed, padded);
-	}
-	if (rc == REMAPPR_STORE_OK) {
-		rc = remappr_config_store_commit(&cfg_store);
-	}
-	if (rc != REMAPPR_STORE_OK) {
-		LOG_WRN("Built-in keymap seed to store failed (rc=%d)", rc);
-		seed_restore_scratch();
-		return;
-	}
-	LOG_INF("Seeded built-in keymap as config v%u (%d bytes)", seed_ver, n);
+	(void)remappr_device_config_init(&kb_desc);
+	kb_config_booted = true; /* a later config is a COMMIT: no role change */
+	return kb_boot_keymap;
 }
 
 #else /* !CONFIG_REMAPPR_CONFIG_STORE_FLASH */
@@ -1066,11 +1054,6 @@ void kb_seed_builtin_config(const struct remappr_keymap *km)
 const struct remappr_keymap *load_stored_config(void)
 {
 	return NULL;
-}
-
-void kb_seed_builtin_config(const struct remappr_keymap *km)
-{
-	ARG_UNUSED(km);
 }
 
 int kb_boot_config_load(const uint8_t **blob, size_t *len)
