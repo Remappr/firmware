@@ -16,6 +16,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <errno.h>
 #include <string.h>
 
 #include "kb_internal.h"
@@ -798,6 +799,39 @@ static int kb_store_init(void)
 					    kb_store_accept, NULL);
 }
 
+/* Open the store once per boot: the unified boot path opens it in its
+ * config-load phase (kb_boot_config_load), the legacy path when the engine
+ * loads its config; whichever comes first does the slot scan. */
+static bool kb_store_opened;
+static int kb_store_rc;
+
+static int kb_config_store_open(void)
+{
+	if (kb_store_opened) {
+		return kb_store_rc;
+	}
+	kb_store_opened = true;
+#if defined(CONFIG_REMAPPR_PART)
+	(void)remappr_part_start(); /* defaults before the gate checks or applies a config */
+#endif
+	kb_store_rc = kb_store_init();
+	return kb_store_rc;
+}
+
+/* The boot path's config_load (remappr/boot.h): the active stored config, so
+ * boot validates it against the board and takes the personality it declares.
+ * Nothing is decoded or applied here; the engine does that in the pipelines
+ * phase (load_stored_config). In recovery this is still the stored config —
+ * boot ignores what it declares and the engine runs the safe blob. */
+int kb_boot_config_load(const uint8_t **blob, size_t *len)
+{
+	if (kb_config_store_open() != REMAPPR_STORE_OK ||
+	    remappr_config_store_active(&cfg_store, blob, len) != REMAPPR_STORE_OK) {
+		return -ENOENT;
+	}
+	return 0;
+}
+
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
  * to use the built-in fallback. */
 const struct remappr_keymap *load_stored_config(void)
@@ -809,10 +843,7 @@ const struct remappr_keymap *load_stored_config(void)
 	 * core needs the backend wired so a host can re-flash (the whole point of
 	 * recovery). An absent/invalid slot (ERR_NO_ACTIVE) still leaves the store
 	 * usable for staging. */
-#if defined(CONFIG_REMAPPR_PART)
-	(void)remappr_part_start(); /* defaults before any config applies */
-#endif
-	if (kb_store_init() != REMAPPR_STORE_OK) {
+	if (kb_config_store_open() != REMAPPR_STORE_OK) {
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 		/* In recovery a missing slot is expected and irrelevant — the engine
 		 * runs the safe blob below — so don't bail; keep the wired store for
@@ -979,6 +1010,13 @@ const struct remappr_keymap *load_stored_config(void)
 void kb_seed_builtin_config(const struct remappr_keymap *km)
 {
 	ARG_UNUSED(km);
+}
+
+int kb_boot_config_load(const uint8_t **blob, size_t *len)
+{
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	return -ENOENT; /* no config store on this board */
 }
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)

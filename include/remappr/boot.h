@@ -67,6 +67,12 @@ enum remappr_boot_phase {
  *                       config declares one (a keyboard_node image knows it is a
  *                       keyboard even with no stored config). Leave 0
  *                       (REMAPPR_PERSONALITY_UNKNOWN) to require a config.
+ * - @c config_extra_caps: REMAPPR_CAP_* a stored config may bind although the
+ *                       board itself lacks them, because the image binds them
+ *                       on other cluster members (a coordinator with no
+ *                       encoder of its own binds its followers' encoders). Only
+ *                       the config check uses them; role and module gating see
+ *                       the board's own capabilities. 0 = the board's only.
  */
 struct remappr_boot_ops {
 	int (*hal_init)(void);
@@ -75,6 +81,7 @@ struct remappr_boot_ops {
 	int (*pipelines_start)(const struct remappr_role_output *role);
 	int (*transports_start)(const struct remappr_role_output *role);
 	enum remappr_personality default_personality;
+	uint32_t config_extra_caps;
 #ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
 	/* Safe-mode persisted-state backend (retained RAM, §G). NULL => safe mode
 	 * is off for this boot. Wire remappr_safe_mode_retained_backend() here to

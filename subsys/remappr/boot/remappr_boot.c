@@ -88,7 +88,13 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 	/* 4. Caps-aware structural validation (§21 gate). */
 	st.reached = REMAPPR_BOOT_PHASE_CONFIG_VALIDATE;
 	if (st.config_present) {
-		rc = remappr_caps_validate_blob(blob, blen, &st.board, NULL);
+		/* What a config may bind: the board's own hardware, plus what the
+		 * image binds on other cluster members. */
+		const struct remappr_capabilities bindable = {
+			.bits = st.board.bits | ops->config_extra_caps,
+		};
+
+		rc = remappr_caps_validate_blob(blob, blen, &bindable, NULL);
 		st.config_valid = (rc == REMAPPR_CONFIG_OK);
 		if (!st.config_valid) {
 			LOG_WRN("Stored config rejected (%d); using defaults", rc);
