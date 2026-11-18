@@ -1,6 +1,6 @@
 /*
  * Remappr dongle — settings a pushed config can change (TBL_DONGLE), with the
- * image's Kconfig values as defaults. Internal to app/dongle.
+ * image's Kconfig values as defaults. Internal to the dongle image (app/remappr/src/dongle).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

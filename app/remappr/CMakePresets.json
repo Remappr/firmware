@@ -1,15 +1,59 @@
 {
   "version": 6,
-  "include": ["../../tools/ide/CMakePresets.common.json"],
+  "include": [
+    "../../tools/ide/CMakePresets.common.json"
+  ],
   "configurePresets": [
     {
       "name": "coproc-52840dk",
-      "displayName": "coproc · nrf52840dk (2.4 GHz)",
+      "displayName": "coproc \u00b7 nrf52840dk (2.4 GHz)",
       "inherits": "nrf52840dk",
-      "cacheVariables": { "FILE_SUFFIX": "coproc" }
+      "cacheVariables": {
+        "FILE_SUFFIX": "coproc"
+      }
+    },
+    {
+      "name": "dongle-native_sim",
+      "displayName": "dongle \u00b7 native_sim (run/debug on host)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "dongle"
+      }
+    },
+    {
+      "name": "dongle-52840dongle",
+      "displayName": "dongle \u00b7 nrf52840dongle",
+      "inherits": "remappr-base",
+      "cacheVariables": {
+        "BOARD": "nrf52840dongle/nrf52840",
+        "FILE_SUFFIX": "dongle"
+      }
+    },
+    {
+      "name": "dongle-52840dk",
+      "displayName": "dongle \u00b7 nrf52840dk",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "dongle"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "coproc-52840dk", "configurePreset": "coproc-52840dk" }
+    {
+      "name": "coproc-52840dk",
+      "configurePreset": "coproc-52840dk"
+    },
+    {
+      "name": "dongle-native_sim",
+      "configurePreset": "dongle-native_sim"
+    },
+    {
+      "name": "dongle-52840dongle",
+      "configurePreset": "dongle-52840dongle"
+    },
+    {
+      "name": "dongle-52840dk",
+      "configurePreset": "dongle-52840dk"
+    }
   ]
 }

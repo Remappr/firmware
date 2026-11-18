@@ -15,10 +15,17 @@ choice REMAPPR_IMAGE
 config REMAPPR_IMAGE_COPROC
 	bool "Radio coprocessor: the radio half of a split device"
 
+config REMAPPR_IMAGE_DONGLE
+	bool "2.4 GHz dongle: the host side of the radio"
+
 endchoice
 
 if REMAPPR_IMAGE_COPROC
 rsource "src/coproc/Kconfig"
+endif
+
+if REMAPPR_IMAGE_DONGLE
+rsource "src/dongle/Kconfig"
 endif
 
 source "Kconfig.zephyr"

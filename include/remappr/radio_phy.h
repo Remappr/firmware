@@ -4,7 +4,7 @@
  * ONE header formalizing the two pre-existing radio seams WITHOUT changing
  * either contract:
  *   - DEVICE / PTX role == the former subsys/remappr/radio_link/backend.h
- *   - HUB    / PRX role == the former app/dongle/src/radio.h
+ *   - HUB    / PRX role == the former dongle src/radio.h
  * Signatures are byte-for-byte the old ones; only the names are unified and
  * grouped behind a per-role vtable so the implementation is Kconfig-selectable.
  * The only NEW data surface is a const caps descriptor each backend exports.

@@ -91,7 +91,7 @@ it. To fill `esp32/` (same shape for the others):
 
 ## Verifying
 
-- `native_sim app/dongle` must stay boot-log only (family=none, no ESB/NRFX).
+- the `dongle` preset on `native_sim` must stay boot-log only (family=none, no ESB/NRFX).
 - A board `.conf` with only `CONFIG_REMAPPR_WIRELESS_FAMILY_<X>=y` must resolve
   the whole driver bundle — check the generated `.config`.
 - `tests/radio_phy` (the PHY conformance suite) compiles `mock/phy_mock.c`.

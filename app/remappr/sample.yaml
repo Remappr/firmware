@@ -20,3 +20,41 @@ tests:
     extra_args: FILE_SUFFIX=coproc
     platform_allow: nrf54l15dk/nrf54l15/cpuapp
     integration_platforms: [nrf54l15dk/nrf54l15/cpuapp]
+  # Preset dongle: the 2.4 GHz receiver. native_sim runs on every pull request
+  # (boot-log check); hardware scenarios are build only (pm_static flash maps).
+  app.remappr.dongle.native_sim:
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr dongle boot"
+  # ESB PRX + TDMA beacons + composite USB HID.
+  app.remappr.dongle.nrf52840dongle:
+    build_only: true
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: nrf52840dongle/nrf52840
+    integration_platforms: [nrf52840dongle/nrf52840]
+  # The same receiver on a DK (bench, J-Link).
+  app.remappr.dongle.nrf52840dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # Release profile (snippet remappr-release, docs/dev/release-builds.md). No
+  # MCUboot on either board (the build warns that the image is unsigned) and
+  # no control auth in the dongle yet (the build warns about that too).
+  app.remappr.dongle.nrf52840dongle.release:
+    build_only: true
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: nrf52840dongle/nrf52840
+    integration_platforms: [nrf52840dongle/nrf52840]
+    required_snippets: [remappr-release]
+  app.remappr.dongle.nrf52840dk.release:
+    build_only: true
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]

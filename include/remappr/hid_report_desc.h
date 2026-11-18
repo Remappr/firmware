@@ -1,7 +1,7 @@
 /*
  * Shared USB HID report descriptors.
  *
- * The dongle's composite device (app/dongle/src/usb.c) and the keyboard/mouse
+ * The dongle's composite device (app/remappr/src/dongle/usb.c) and the keyboard/mouse
  * node interfaces (subsys/remappr/hid) MUST describe byte-for-byte identical
  * reports: a radio-relayed KBD/mouse/consumer/system payload is submitted by the
  * dongle verbatim, so any divergence would corrupt the relayed report. These

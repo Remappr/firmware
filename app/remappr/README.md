@@ -12,6 +12,7 @@ and options. Sysbuild names the image `remappr`, so image-scoped arguments are
 | Preset | Image | Sources | Notes |
 | --- | --- | --- | --- |
 | `coproc` | [radio coprocessor](src/coproc/README.md) | `src/coproc/` | |
+| `dongle` | [2.4 GHz dongle](src/dongle/README.md) | `src/dongle/` | partition maps `pm_static_<board>_dongle.yml` |
 
 The other images still build from their own app directories until their
 presets land (D2).

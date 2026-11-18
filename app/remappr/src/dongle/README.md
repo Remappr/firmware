@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# dongle
+# Dongle (preset `dongle`)
 
 The 2.4 GHz USB receiver. It runs the TDMA beacon and the ESB receiver on top of
 `lib/dongle_hub`, holds the bonds of the nodes paired to it, and presents one
@@ -53,17 +53,17 @@ controller. Status LEDs are `remappr,status-led` nodes in the board overlay.
 The flash map comes from a `pm_static_<board>.yml` (Partition Manager): it
 places the settings and config partitions, away from a USB bootloader's pages
 where the board has one. Where it has
-run: [tested microcontrollers](../../README.md#tested-microcontrollers).
+run: [tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
 ## Build and flash
 
 ```sh
-west build -p always -b <board> remappr-firmware/app/dongle
+west build -p always -b <board> --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=dongle
 ```
 
 Flash it the way the board allows: a debug probe, or USB DFU for a USB-stick
 board without a debug header (see
-[`docs/hil/dongle-connect-bench.md`](../../docs/hil/dongle-connect-bench.md)).
+[`docs/hil/dongle-connect-bench.md`](../../../../docs/hil/dongle-connect-bench.md)).
 
 A board whose devicetree declares a `remappr,bootloader-entry` node can be
 updated without pressing RESET. The nRF52840 Dongle does: its factory Nordic
