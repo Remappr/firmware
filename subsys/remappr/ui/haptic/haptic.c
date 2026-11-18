@@ -174,6 +174,7 @@ int remappr_haptic_init(void)
  * and the personality asks for haptics; never by hand from an app. */
 REMAPPR_MODULE_DEFINE(haptic_module,
 		      .name = "haptic",
+		      .priority_class = REMAPPR_MODULE_P4,
 		      .required_caps = REMAPPR_CAP_HAPTIC,
 		      .request_bits = REMAPPR_CAP_HAPTIC,
 		      .init = remappr_haptic_init);
