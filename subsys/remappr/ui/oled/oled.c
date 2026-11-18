@@ -239,6 +239,7 @@ int remappr_oled_init(void)
  * and the personality asks for a display; never by hand from an app. */
 REMAPPR_MODULE_DEFINE(oled_module,
 		      .name = "oled",
+		      .priority_class = REMAPPR_MODULE_P4,
 		      .required_caps = REMAPPR_CAP_DISPLAY,
 		      .request_bits = REMAPPR_CAP_DISPLAY,
 		      .init = remappr_oled_init);

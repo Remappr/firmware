@@ -18,28 +18,49 @@ bool remappr_module_enabled(const struct remappr_module *m,
 	return (requested & m->request_bits) == m->request_bits;
 }
 
+/* Start an enabled module (init, then start) or stop a disabled one. */
+static int drive(const struct remappr_module *m, const struct remappr_capabilities *board,
+		 uint32_t requested)
+{
+	int rc = 0;
+
+	if (!remappr_module_enabled(m, board, requested)) {
+		if (m->stop != NULL) {
+			m->stop();
+		}
+		return 0;
+	}
+	if (m->init != NULL) {
+		rc = m->init();
+	}
+	if (rc == 0 && m->start != NULL) {
+		rc = m->start();
+	}
+	return rc;
+}
+
+/* The class a module starts in; one above P6 runs with P6. */
+static uint8_t start_class(const struct remappr_module *m)
+{
+	return (m->priority_class < REMAPPR_MODULE_CLASSES) ? m->priority_class
+							  : (uint8_t)(REMAPPR_MODULE_CLASSES - 1U);
+}
+
 int remappr_module_apply_array(const struct remappr_module *mods, size_t count,
 			       const struct remappr_capabilities *board, uint32_t requested)
 {
 	int first_err = 0;
 
-	for (size_t i = 0; i < count; i++) {
-		const struct remappr_module *m = &mods[i];
-
-		if (remappr_module_enabled(m, board, requested)) {
-			int rc = 0;
-
-			if (m->init != NULL) {
-				rc = m->init();
+	for (uint8_t cls = 0; cls < REMAPPR_MODULE_CLASSES; cls++) {
+		for (size_t i = 0; i < count; i++) {
+			if (start_class(&mods[i]) != cls) {
+				continue;
 			}
-			if (rc == 0 && m->start != NULL) {
-				rc = m->start();
-			}
+			int rc = drive(&mods[i], board, requested);
+
 			if (rc != 0 && first_err == 0) {
 				first_err = rc;
 			}
-		} else if (m->stop != NULL) {
-			m->stop();
 		}
 	}
 

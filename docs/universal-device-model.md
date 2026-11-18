@@ -331,9 +331,12 @@ slider), so the boot ops carry `config_extra_caps`: capabilities a config may
 bind beyond the board's own. They widen the config check only; role and module
 gating still see the board's own capabilities.
 
-The module manager's `priority_class` is a reserved field today
-(`include/remappr/module.h:47`: "scheduler deferred"). The single app has more
-modules per image, so D2 makes `priority_class` actually order module start.
+The module manager's `priority_class` was a reserved field ("scheduler
+deferred"). The single app has more modules per image, so D2 made it order
+module start: classes `REMAPPR_MODULE_P0`..`P6` (`include/remappr/module.h`)
+start low first, and modules of one class keep link order. The parts are P0
+(the hardware the others read), the UI services (RGB, haptic, OLED) P4. Before,
+modules started in link order, which is by name: haptic, oled, part, rgb_led.
 
 ### 3.4 Personality stays on the wire
 

@@ -30,6 +30,7 @@ static int rgb_led_module_stop(void)
 /* Runs when the board has REMAPPR_CAP_RGB and the personality requests it. */
 REMAPPR_MODULE_DEFINE(rgb_led_module,
 		      .name = "rgb_led",
+		      .priority_class = REMAPPR_MODULE_P4,
 		      .required_caps = REMAPPR_CAP_RGB,
 		      .request_bits = REMAPPR_CAP_RGB,
 		      .init = rgb_led_module_init,
