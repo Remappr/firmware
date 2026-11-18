@@ -4,7 +4,7 @@
  * as the board defines it; the two 1904 KiB image slots plus the dual config
  * and storage partitions follow (no coredump partition: no coredump feature).
  *
- * KEEP IN SYNC with app/keyboard_node/boards/nucleo_u5a5zj_q.overlay.
+ * KEEP IN SYNC with app/remappr/boards/nucleo_u5a5zj_q_keyboard.overlay.
  */
 
 /*

@@ -1,6 +1,6 @@
 # Remappr §6 / N5b failover — ELECTION + PROMOTE bench build.
 #
-#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-failover-election
+#   west build -b nucleo_u5a5zj_q app/remappr -S remappr-failover-election -- -DFILE_SUFFIX=keyboard
 #
 # Replaces the static MAIN pin with the scored election: nodes campaign once a
 # link is stable, the winner consumes input locally and the losers forward to it,

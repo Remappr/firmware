@@ -23,8 +23,8 @@ defaults do not change. The snippet is the only switch.
    needed because the value is a Kconfig string:
 
    ```sh
-   west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
-   	-S remappr-release -- -Dkeyboard_node_SHIELD=remappr_proto_matrix \
+   west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/remappr \
+   	-S remappr-release -- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix \
    	-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$HOME/keys/remappr-u5.pem\"
    ```
 
@@ -105,7 +105,7 @@ that bootloader.
 
 ```sh
 twister -T remappr-firmware/app --all --build-only --disable-warnings-as-errors \
-	-s app.keyboard_node.nucleo_u5a5.release
+	-s app.remappr.keyboard.nucleo_u5a5.release
 ```
 
 ## Negative checks

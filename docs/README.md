@@ -10,7 +10,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | --- | --- |
 | [../README.md](../README.md) | The vision, the state of each device type, config flow, layout, build and test |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | The three code tiers and their rules, workspace setup, the PR gate, style and commits |
-| `../app/*/README.md` | One per device image: [keyboard_node](../app/keyboard_node/README.md), [mouse](../app/remappr/src/mouse/README.md), [joystick](../app/remappr/src/joystick/README.md), [dongle](../app/remappr/src/dongle/README.md), [coproc](../app/remappr/src/coproc/README.md) (in [app/remappr](../app/remappr/README.md)), [cluster_node](../app/cluster_node/README.md) |
+| `../app/remappr/src/*/README.md` | One per device image (presets of [app/remappr](../app/remappr/README.md)): [keyboard](../app/remappr/src/keyboard/README.md), [mouse](../app/remappr/src/mouse/README.md), [joystick](../app/remappr/src/joystick/README.md), [dongle](../app/remappr/src/dongle/README.md), [coproc](../app/remappr/src/coproc/README.md) (in [app/remappr](../app/remappr/README.md)), [cluster_node](../app/cluster_node/README.md) |
 
 ## Architecture
 
@@ -61,7 +61,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [hil/2026-10-audit-verification.md](hil/2026-10-audit-verification.md) | **The current bench checklist and results**, plus deferred findings |
 | [hil/dongle-connect-bench.md](hil/dongle-connect-bench.md) | Procedure: dongle self-identification and remote pairing (not yet run) |
 | [hil/control-auth-bench.md](hil/control-auth-bench.md) | Procedure: control-plane authentication (not yet run) |
-| [../tests/hil/keyboard_node](../tests/hil/keyboard_node) | keyboard_node bench fixtures (overlays + config fragments) |
+| [../tests/hil/keyboard_node](../tests/hil/keyboard_node) | keyboard bench fixtures (overlays + config fragments) |
 
 ## Design records (implemented)
 

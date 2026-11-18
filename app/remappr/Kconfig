@@ -24,6 +24,9 @@ config REMAPPR_IMAGE_MOUSE
 config REMAPPR_IMAGE_JOYSTICK
 	bool "Joystick: gamepad or flight stick"
 
+config REMAPPR_IMAGE_KEYBOARD
+	bool "Keyboard (also a cluster member: a split half or a module)"
+
 endchoice
 
 if REMAPPR_IMAGE_COPROC
@@ -40,6 +43,10 @@ endif
 
 if REMAPPR_IMAGE_JOYSTICK
 rsource "src/joystick/Kconfig"
+endif
+
+if REMAPPR_IMAGE_KEYBOARD
+rsource "src/keyboard/Kconfig"
 endif
 
 source "Kconfig.zephyr"

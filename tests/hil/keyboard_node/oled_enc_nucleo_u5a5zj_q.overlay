@@ -15,11 +15,11 @@
  * EXTI has one line per pin NUMBER across ports, and PB0/PC0 (fader) or
  * PC1/PB1/PA1 would collide.
  *
- *   west build -b nucleo_u5a5zj_q --sysbuild app/keyboard_node \
- *     -S "remappr-node-bus-main;remappr-radio-spi;remappr-onboard-btn" -- \
- *     -Dkeyboard_node_SHIELD=remappr_bench14 \
- *     -Dkeyboard_node_EXTRA_CONF_FILE=$HIL/oled_enc.conf \
- *     -Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE=$HIL/oled_enc_nucleo_u5a5zj_q.overlay
+ *   west build -b nucleo_u5a5zj_q --sysbuild app/remappr \
+ *     -S "remappr-node-bus-main;remappr-radio-spi;remappr-onboard-btn" -- -DFILE_SUFFIX=keyboard \
+ *     -Dremappr_SHIELD=remappr_bench14 \
+ *     -Dremappr_EXTRA_CONF_FILE=$HIL/oled_enc.conf \
+ *     -Dremappr_EXTRA_DTC_OVERLAY_FILE=$HIL/oled_enc_nucleo_u5a5zj_q.overlay
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -8,7 +8,7 @@ config REMAPPR_KEYMAP_PARSE
 	  Pure-C parser that turns the keyboard_node devicetree keymap (placement
 	  token stream + per-layer action tokens + composite definitions) into
 	  engine-ready geometry and remappr_behavior cells. The DT_FOREACH_* macros
-	  that build the token arrays stay in app/keyboard_node; this library holds
+	  that build the token arrays stay in the keyboard image; this library holds
 	  the algorithm (cursor walk, action mapping, composite layout) so it is
 	  unit-tested on native_sim with no board. Header-only dependency on the
 	  behavior tables — no kernel, no heap.

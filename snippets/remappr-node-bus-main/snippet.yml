@@ -4,8 +4,8 @@
 # follower over usart2 and merges the follower's forwarded HID into its local
 # USB host report. Composes with the board's shield (e.g. remappr_bench14 for the
 # 14-key matrix + RGB), the way remappr-radio-spi does:
-#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-node-bus-main \
-#     -- -Dkeyboard_node_SHIELD=remappr_bench14
+#   west build -b nucleo_u5a5zj_q app/remappr -S remappr-node-bus-main \
+#     -- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_bench14
 #
 # The follower side needs no snippet — its board conf/overlay
 # (boards/nucleo_u575zi_q.*) already declare the upstream node-bus port. Hardware
