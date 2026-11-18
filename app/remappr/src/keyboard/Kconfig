@@ -175,10 +175,18 @@ config REMAPPR_CONFIG_BLOB_SLIDERS
 config REMAPPR_CAPABILITIES_DT
 	default y
 
-# UI services (RGB, haptic, OLED) start as runtime modules the personality asks
-# for (remappr_modules_start), not by hand.
-config REMAPPR_ROLE_MGR_SVC
-	default y
+# The keyboard boots through the unified boot path, remappr_boot_run() (ruling
+# Q16, docs/universal-device-model.md §3.3), on every board with its HID and
+# engine path (the native_sim boot-log build has neither).
+config REMAPPR_BOOT_SEQUENCE
+	default y if REMAPPR_HID && REMAPPR_BEHAVIOR
+
+# The parts and the UI services (RGB, haptic, OLED) start as runtime modules in
+# the boot path's module phase, not by hand. A board without the config store
+# has no device_config to start its parts, so the module manager stays on with
+# the HID path even when no UI service is built.
+config REMAPPR_MODULE_MGR
+	default y if REMAPPR_HID
 
 # Serve GET_INPUT_LAYOUT (INPUT namespace): the keymap positions as keys, then
 # any inputs a board declares in remappr,input-layout (input-layout plan §2).
