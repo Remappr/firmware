@@ -264,16 +264,24 @@ directory, so image-scoped arguments become `-Dremappr_<VAR>` (§3.5).
 `src/dongle/` and `src/coproc/` move verbatim in v1: they have their own main
 loops and share little with the node code, and moving them is pure churn risk.
 `src/node/` is where the merge happens: keyboard_node, mouse and joystick become
-one node runtime with function sinks selected by Kconfig.
+one node runtime with function sinks selected by Kconfig. Landed in D2 so far:
+the three moved to `src/node/{keyboard,mouse,joystick}/`, and `src/node/main.c`
+is their one `main()`. It boots the function the preset picks
+(`REMAPPR_NODE_KEYBOARD` / `_MOUSE` / `_JOYSTICK`, a choice under
+`REMAPPR_IMAGE_NODE`) through `remappr_boot_run()`, wires the safe-mode backend
+for any node that builds it, and runs the loop: the watchdog, then the
+function's `step()`. A node runs one function for now; one image with several
+(a keyboard with a trackball sensor) needs the loops' input to merge, which is
+later work.
 
 ### 3.2 Presets
 
 | Preset | Replaces | Functions | Notes |
 | --- | --- | --- | --- |
-| `keyboard` | `app/keyboard_node` (landed in D2 as `src/keyboard/`; old dir deleted) | KBD, CONSUMER, SYSCTRL (+POINTER) | |
+| `keyboard` | `app/keyboard_node` (landed in D2 as `src/node/keyboard/`; old dir deleted) | KBD, CONSUMER, SYSCTRL (+POINTER) | |
 | `keyboard-split` | — | as keyboard + cluster runtime | same image on both halves |
-| `mouse` | `app/mouse` (landed in D2 as `src/mouse/`; old dir deleted) | POINTER | |
-| `joystick` | `app/joystick` (landed in D2 as `src/joystick/`; old dir deleted) | GAMEPAD | |
+| `mouse` | `app/mouse` (landed in D2 as `src/node/mouse/`; old dir deleted) | POINTER | |
+| `joystick` | `app/joystick` (landed in D2 as `src/node/joystick/`; old dir deleted) | GAMEPAD | |
 | `dongle` | `app/dongle` (landed in D2; old dir deleted) | (host side of the radio) | `src/dongle/` |
 | `coproc` | `app/radio_coprocessor` (landed in D2; old dir deleted) | — | `src/coproc/` |
 | `sim` | `app/cluster_node` (landed in D2 as `src/sim/`; old dir deleted) | per scenario | native_sim; used by `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf` |

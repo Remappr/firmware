@@ -1,5 +1,5 @@
 /*
- * Remappr Firmware — mouse_node entry point.
+ * Remappr Firmware — mouse_node: the node runtime's mouse function (src/node/main.c boots it and runs its step).
  *
  * Zephyr input events (relative motion, wheel, buttons) are gathered per input
  * report (the sync flag marks its end), passed through the motion transform the
@@ -21,6 +21,8 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
+#include "node.h"
 
 LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 
@@ -510,37 +512,29 @@ static const struct remappr_boot_ops boot_ops = {
 	.default_personality = REMAPPR_PERSONALITY_MOUSE_NODE,
 };
 
-int main(void)
+/* One loop pass (the node runtime feeds the watchdog around it). */
+static void step(void)
 {
-	LOG_INF("Remappr mouse_node boot");
-
-	int err = remappr_boot_run(&boot_ops, NULL);
-
-	if (err) {
-		return err;
+	wait_events(loop_wait_us());
+	if (held_back) {
+		flush();
 	}
-
-	const int wdt = remappr_watchdog_add("mouse loop");
-
-	while (true) {
-		remappr_watchdog_feed(wdt);
-		wait_events(loop_wait_us());
-		if (held_back) {
-			flush();
-		}
-		remappr_device_runtime_control_poll();
-		follow_settings();
-	}
-
-	return 0;
+	remappr_device_runtime_control_poll();
+	follow_settings();
 }
+
+const struct node_function node_function = {
+	.name = "mouse_node",
+	.loop_name = "mouse loop",
+	.boot = &boot_ops,
+	.step = step,
+};
 
 #else /* !CONFIG_REMAPPR_HID_MOUSE */
 
-int main(void)
-{
-	LOG_INF("Remappr mouse boot");
-	return 0;
-}
+/* No HID path (native_sim): the node logs its boot only. */
+const struct node_function node_function = {
+	.name = "mouse_node",
+};
 
 #endif /* CONFIG_REMAPPR_HID_MOUSE */

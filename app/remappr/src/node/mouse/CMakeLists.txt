@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-target_sources(app PRIVATE main.c)
+target_sources(app PRIVATE mouse.c)
 # Settings from a pushed config + the control plane; only with the HID path
 # (native_sim builds the boot log alone).
 target_sources_ifdef(CONFIG_REMAPPR_HID_MOUSE app PRIVATE

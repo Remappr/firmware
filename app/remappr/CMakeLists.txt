@@ -20,7 +20,5 @@ project(remappr)
 
 add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_COPROC src/coproc)
 add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_DONGLE src/dongle)
-add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_MOUSE src/mouse)
-add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_JOYSTICK src/joystick)
-add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_KEYBOARD src/keyboard)
+add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_NODE src/node)
 add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_SIM src/sim)

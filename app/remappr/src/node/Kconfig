@@ -1,0 +1,37 @@
+# The node runtime (docs/universal-device-model.md §3.1): one main() for every
+# input device image; the preset picks its function. Sourced by app/remappr/Kconfig.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+choice REMAPPR_NODE_FUNCTION
+	prompt "What this node is"
+	help
+	  Set by the preset's conf (prj_keyboard.conf, prj_mouse.conf,
+	  prj_joystick.conf). It picks the function's sources (src/node/<fn>/)
+	  and options; the node runtime (src/node/main.c) boots it and runs
+	  its loop.
+
+config REMAPPR_NODE_KEYBOARD
+	bool "Keyboard (also a cluster member: a split half or a module)"
+	# The keyboard is its behavior engine: keymap, layers, combos.
+	select REMAPPR_BEHAVIOR
+
+config REMAPPR_NODE_MOUSE
+	bool "Mouse"
+
+config REMAPPR_NODE_JOYSTICK
+	bool "Joystick: gamepad or flight stick"
+
+endchoice
+
+if REMAPPR_NODE_KEYBOARD
+rsource "keyboard/Kconfig"
+endif
+
+if REMAPPR_NODE_MOUSE
+rsource "mouse/Kconfig"
+endif
+
+if REMAPPR_NODE_JOYSTICK
+rsource "joystick/Kconfig"
+endif
