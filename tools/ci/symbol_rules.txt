@@ -1,0 +1,67 @@
+# Symbol-absence rules for tools/ci/symbol_absence.py (invariant 1 of
+# docs/universal-device-model.md). One rule per line:
+#
+#   CONFIG_<feature>  <regex over ELF symbol names>
+#
+# In an image whose .config does not set CONFIG_<feature>, no symbol may match.
+# Every regex below was checked to match in the images that do turn the feature
+# on (twister -T app --all, 2026-11-18), so a rule cannot pass by matching
+# nothing. The four marked "source" are on in no CI scenario; their names come
+# from the feature's own sources.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# Transports and links
+CONFIG_BT                          ^bt_(enable|conn_|gatt_|le_)
+CONFIG_REMAPPR_BLE                 ^remappr_ble_
+CONFIG_REMAPPR_CONTROL_USB         ^remappr_control_usb_
+CONFIG_REMAPPR_HOST_LINK           ^remappr_host_link_
+CONFIG_REMAPPR_RADIO_LINK_SVC      ^remappr_radio_(init|input_)
+CONFIG_REMAPPR_SPI_LINK            ^remappr_spi_link_
+CONFIG_REMAPPR_DONGLE_HUB          ^(hub_pipe_valid|hub_tx_pair|remappr_dongle_ns_)
+CONFIG_REMAPPR_NODE_BUS            ^remappr_node_bus_
+CONFIG_REMAPPR_NODE_PROTO          ^remappr_(ctrl|np)_
+CONFIG_REMAPPR_HID_STATE           ^remappr_hid_state_                 # source
+
+# Security
+CONFIG_REMAPPR_CONTROL_AUTH        ^remappr_control_auth_
+CONFIG_REMAPPR_CRYPTO_CORE         ^remappr_crypto_
+CONFIG_REMAPPR_RADIO_CRYPTO        ^rc_(derive_ltk|hkdf|gen_x25519)$
+
+# Boot, roles, modules, recovery
+CONFIG_REMAPPR_BOOT_SEQUENCE       ^remappr_boot_run$
+CONFIG_REMAPPR_SAFE_MODE_SVC       ^remappr_safe_mode_
+CONFIG_REMAPPR_ROLE_MGR            ^remappr_role_mgr_
+CONFIG_REMAPPR_ROLE_MGR_SVC        ^remappr_(modules_start|role_mgr_apply)$
+CONFIG_REMAPPR_MODULE_MGR          ^remappr_module_mgr_
+CONFIG_REMAPPR_PERSONALITY_ADAPTER ^remappr_personality_adapter
+CONFIG_REMAPPR_CAPABILITIES        ^remappr_caps_
+CONFIG_REMAPPR_OTA                 ^remappr_ota_
+CONFIG_REMAPPR_OTA_SVC             ^remappr_ota_svc_
+CONFIG_REMAPPR_DIAGNOSTICS_SVC     ^remappr_diag
+
+# Config
+CONFIG_REMAPPR_CONFIG_STORE        ^remappr_config_store_
+CONFIG_REMAPPR_DEVICE_CONFIG       ^remappr_device_config_
+CONFIG_REMAPPR_INPUT_LAYOUT        ^remappr_input_layout_
+CONFIG_REMAPPR_KEYMAP_PARSE        ^remappr_(layout_build|char_to_usage)$
+CONFIG_REMAPPR_PROFILE_SLOTS       ^remappr_profile_(init|next|active)$
+
+# Functions and input
+CONFIG_REMAPPR_BEHAVIOR            ^eng_apply_behavior$
+CONFIG_REMAPPR_AUTOCORRECT         ^remappr_autocorrect_               # source
+CONFIG_REMAPPR_HID_MOUSE           ^remappr_hid_mouse_
+CONFIG_REMAPPR_HID_GAMEPAD         ^remappr_hid_gamepad_
+CONFIG_REMAPPR_MOUSE               ^remappr_mouse_
+CONFIG_REMAPPR_JOYSTICK            ^remappr_joy_
+CONFIG_REMAPPR_PAW3395             ^paw3395_
+CONFIG_REMAPPR_REPORT_RATE         ^remappr_report_rate_
+CONFIG_REMAPPR_UI_INPUT_SVC        ^remappr_ui_input_svc_              # source
+
+# UI and power
+CONFIG_REMAPPR_RGB_LED             ^remappr_rgb_
+CONFIG_REMAPPR_HAPTIC_SVC          ^remappr_haptic_
+CONFIG_REMAPPR_OLED                ^remappr_oled_
+CONFIG_REMAPPR_SCREEN              ^remappr_screen_
+CONFIG_REMAPPR_POWER               ^remappr_power_svc_
+CONFIG_REMAPPR_BATTERY             ^remappr_battery_                   # source
