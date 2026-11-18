@@ -109,13 +109,23 @@ struct nb_ctrl_handler {
 	void    *user;
 	uint8_t  type; /* verb to match, or REMAPPR_PKT_NONE for wildcard */
 };
-static struct nb_ctrl_handler nb_ctrl_handlers[CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS];
+/* One slot per handler the built-in services register (hid_state takes two),
+ * plus CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS for the app's own. */
+#define NB_CTRL_HANDLER_SLOTS                                                   \
+	(2 * IS_ENABLED(CONFIG_REMAPPR_HID_STATE_SYNC) +                        \
+	 IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ROSTER) +                           \
+	 IS_ENABLED(CONFIG_REMAPPR_OTA_SVC) +                                   \
+	 IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC) +                                \
+	 IS_ENABLED(CONFIG_REMAPPR_OLED) +                                      \
+	 IS_ENABLED(CONFIG_REMAPPR_RGB_LED_SYNC) +                              \
+	 CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS)
+static struct nb_ctrl_handler nb_ctrl_handlers[MAX(NB_CTRL_HANDLER_SLOTS, 1)];
 
 /* Fan a delivered (CONSUME/FLOOD) verb out to every matching handler. */
 void nb_dispatch_control(const struct remappr_ctrl_header *h,
 			 const uint8_t *payload)
 {
-	for (int i = 0; i < CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS; i++) {
+	for (size_t i = 0; i < ARRAY_SIZE(nb_ctrl_handlers); i++) {
 		struct nb_ctrl_handler *hd = &nb_ctrl_handlers[i];
 
 		if (hd->cb != NULL &&
@@ -1974,7 +1984,7 @@ int remappr_node_bus_add_control_handler(uint8_t type,
 	if (cb == NULL) {
 		return -EINVAL;
 	}
-	for (int i = 0; i < CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS; i++) {
+	for (size_t i = 0; i < ARRAY_SIZE(nb_ctrl_handlers); i++) {
 		struct nb_ctrl_handler *hd = &nb_ctrl_handlers[i];
 
 		if (hd->cb == cb && hd->type == type) {

@@ -2,31 +2,32 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config REMAPPR_DEVICE_CONFIG
-	bool "Remappr device config (pushed config for non-keyboard images)"
+	bool "Remappr device config (the config store and control core of an image)"
 	depends on REMAPPR && FLASH && FLASH_MAP
 	select REMAPPR_CONTROL
 	select REMAPPR_CONFIG_STORE
 	select REMAPPR_CONFIG_STORE_FLASH
-	imply REMAPPR_DIAGNOSTICS_SVC
 	help
-	  Lets an image other than the keyboard be configured by a pushed config:
-	  the flash config store, gated on the image's personality, plus the
+	  Lets an image (the keyboard, the mouse, the joystick, the dongle) be
+	  configured by a pushed config: the flash config store, gated on the
+	  image's personality, plus the
 	  control core that answers the config verbs and applies a committed
 	  config through the image's apply() (include/remappr/device_config.h).
 	  Also answers GET_DIAGNOSTICS when REMAPPR_DIAGNOSTICS_SVC is on (the
-	  default). Needs the config_a / config_b partitions.
+	  mouse, joystick and dongle turn it on; the keyboard has its own). Needs the config_a / config_b partitions.
 
 if REMAPPR_DEVICE_CONFIG
 
 config REMAPPR_DEVICE_CONFIG_MAX_BYTES
 	int "Largest config accepted (bytes)"
 	default 1024
-	range 64 32768
+	range 64 65536
 	help
 	  Size of the RAM buffer the store loads a config into, so the largest
 	  config the image accepts; reported to the host as max_config_bytes.
-	  With the store's 16-byte trailer it must fit one config partition
-	  (a build-time assert in device_config.c).
+	  It must fit one config partition (a build-time assert in
+	  device_config.c); as large as the partition, the store takes the
+	  partition less its 16-byte trailer.
 
 module = REMAPPR_DEVICE_CONFIG
 module-str = Remappr device config

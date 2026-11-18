@@ -2,8 +2,9 @@
 /*
  * Tests for the device config service (subsys/remappr/device_config) on the
  * flash simulator: which configs the store gate keeps for an image, with and
- * without the accept-missing-personality flag, and the boot-time open / load
- * that hands the active config to remappr_boot_run() before it is applied.
+ * without the accept-missing-personality flag, the boot-time open / load that
+ * hands the active config to remappr_boot_run() before it is applied, a
+ * recovery boot, and the seed a fresh store gets.
  *
  * The service keeps its state for the life of an image, so each test starts a
  * new "boot": it wipes or keeps the flash and opens the store with a fresh
@@ -40,11 +41,33 @@ static int apply(const uint8_t *blob, size_t len)
 	return 0;
 }
 
+/* The seed hook: a config with no personality table (what the keyboard seeds),
+ * at version 1, or nothing when seed_nothing is set. */
+static unsigned int seeded;
+static bool seed_nothing;
+
+static void build(struct bb *b, uint32_t ver, enum remappr_personality personality);
+
+static int seed(uint8_t *buf, size_t cap)
+{
+	static struct bb b;
+
+	seeded++;
+	if (seed_nothing) {
+		memset(buf, 0xA5, cap); /* the hook may scribble on the buffer */
+		return 0;
+	}
+	build(&b, 1, REMAPPR_PERSONALITY_UNKNOWN);
+	zassert_true(b.len <= cap, "fits");
+	memcpy(buf, b.buf, b.len);
+	return (int)b.len;
+}
+
 /* One descriptor per boot: the service takes a new pointer as a new image. */
-static struct remappr_device_config_desc boots[16];
+static struct remappr_device_config_desc boots[32];
 static unsigned int boot_count;
 
-static const struct remappr_device_config_desc *boot(bool accept_missing)
+static struct remappr_device_config_desc *boot(bool accept_missing)
 {
 	zassert_true(boot_count < ARRAY_SIZE(boots), "add descriptors for more boots");
 
@@ -61,6 +84,18 @@ static const struct remappr_device_config_desc *boot(bool accept_missing)
 	applied_blob = 0;
 	applied_defaults = 0;
 	applied_version = 0;
+	seeded = 0;
+	seed_nothing = false;
+	return d;
+}
+
+/* A boot of the keyboard: lenient, seeds a fresh store, maybe in recovery. */
+static struct remappr_device_config_desc *boot_kb(bool recovery)
+{
+	struct remappr_device_config_desc *d = boot(true);
+
+	d->seed = seed;
+	d->recovery = recovery;
 	return d;
 }
 
@@ -76,15 +111,21 @@ static void wipe(void)
 	flash_area_close(fa);
 }
 
+/* A table that declares UNKNOWN (0), as a role-only TBL_PERSONALITY does. */
+#define PERSONALITY_TABLE_UNKNOWN 0xFFU
+
 /* A minimal config: one LAYER table, and TBL_PERSONALITY when @p personality
- * is not UNKNOWN. Padded to the 16-byte blob alignment, as the host pads. */
+ * is not UNKNOWN (PERSONALITY_TABLE_UNKNOWN: a table that declares UNKNOWN).
+ * Padded to the 16-byte blob alignment, as the host pads. */
 static void build(struct bb *b, uint32_t ver, enum remappr_personality personality)
 {
 	bb_init(b);
 	bb_layer(b, 1, 1, 200, 5);
 	if (personality != REMAPPR_PERSONALITY_UNKNOWN) {
 		bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
-		bb_put8(b, (uint8_t)personality);
+		bb_put8(b, ((unsigned int)personality == PERSONALITY_TABLE_UNKNOWN)
+				   ? (uint8_t)REMAPPR_PERSONALITY_UNKNOWN
+				   : (uint8_t)personality);
 		bb_table_end(b);
 	}
 	bb_finalize(b, 1, 1, ver);
@@ -160,9 +201,15 @@ ZTEST(device_config, test_missing_personality_refused_by_default)
 	zassert_equal(applied_blob, 0U, "nothing applied");
 	zassert_equal(remappr_device_config_load(&blob, &len), -ENOENT, "nothing active");
 
+	zassert_not_equal(push(5, (enum remappr_personality)PERSONALITY_TABLE_UNKNOWN),
+			  REMAPPR_CTRL_OK, "nor one whose table names no device");
+
 	zassert_equal(push(4, REMAPPR_PERSONALITY_KEYBOARD_NODE), REMAPPR_CTRL_OK,
 		      "a config that names this image is kept");
 	zassert_equal(applied_version, 4U, "and applied");
+	zassert_ok(remappr_device_config_load(&blob, &len),
+		   "a config committed after an empty boot is the active one");
+	zassert_equal(sys_get_le32(&blob[8]), 4U, "at its version");
 }
 
 /* With the flag (the keyboard: shipped devices hold configs without the
@@ -190,6 +237,10 @@ ZTEST(device_config, test_missing_personality_accepted_with_flag)
 	zassert_equal(push(7, REMAPPR_PERSONALITY_KEYBOARD_NODE), REMAPPR_CTRL_OK,
 		      "a config that names this image is kept too");
 	zassert_equal(applied_version, 7U, "and applied");
+
+	zassert_equal(push(8, (enum remappr_personality)PERSONALITY_TABLE_UNKNOWN),
+		      REMAPPR_CTRL_OK, "a table that names no device is this image's too");
+	zassert_equal(applied_version, 8U, "and applied");
 }
 
 /* The next boot: the store is opened and the active config handed to the boot
@@ -236,6 +287,93 @@ ZTEST(device_config, test_stored_config_regated_on_boot)
 		      "a config that names no device is not this image's");
 	zassert_ok(remappr_device_config_init(d));
 	zassert_equal(applied_defaults, 1U, "it runs on the defaults");
+}
+
+/* A fresh store gets the image's seed, stored but not applied (the image runs
+ * the same settings as its defaults); the next boot runs it. */
+ZTEST(device_config, test_fresh_store_is_seeded)
+{
+	const uint8_t *blob;
+	size_t len;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot_kb(false)));
+	zassert_equal(seeded, 1U, "the seed hook ran");
+	zassert_equal(applied_defaults, 1U, "on the defaults");
+	zassert_equal(applied_blob, 0U, "the seed is not applied");
+	zassert_ok(remappr_device_config_load(&blob, &len), "the seed is active");
+	zassert_equal(sys_get_le32(&blob[8]), 1U, "as config v1");
+	zassert_ok(remappr_blob_validate(blob, len, NULL), "whole and valid");
+
+	zassert_ok(remappr_device_config_init(boot_kb(false))); /* reboot */
+	zassert_equal(seeded, 0U, "a store with a config is not seeded");
+	zassert_equal(applied_blob, 1U, "the seed is the stored config now");
+	zassert_equal(applied_version, 1U, "v1");
+}
+
+/* A seed that stores nothing leaves the store as it was, though the hook wrote
+ * into the store's buffer. */
+ZTEST(device_config, test_empty_seed_stores_nothing)
+{
+	const uint8_t *blob;
+	size_t len;
+
+	wipe();
+
+	struct remappr_device_config_desc *d = boot_kb(false);
+
+	seed_nothing = true;
+	zassert_ok(remappr_device_config_init(d));
+	zassert_equal(seeded, 1U, "asked");
+	zassert_equal(remappr_device_config_load(&blob, &len), -ENOENT, "nothing stored");
+	zassert_equal(push(2, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK,
+		      "the store still takes a config");
+}
+
+/* A stored config the image refuses is never seeded over: it is most likely
+ * the user's, from another firmware. */
+ZTEST(device_config, test_refused_config_not_seeded_over)
+{
+	const uint8_t *blob;
+	size_t len;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+	zassert_equal(push(12, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK, "stored");
+
+	/* A strict image with a seed: refuses the config, must not replace it. */
+	struct remappr_device_config_desc *d = boot(false);
+
+	d->seed = seed;
+	zassert_ok(remappr_device_config_init(d));
+	zassert_equal(seeded, 0U, "no seed over a stored config");
+	zassert_equal(applied_defaults, 1U, "on the defaults");
+
+	zassert_ok(remappr_device_config_init(boot(true))); /* the lenient image again */
+	zassert_ok(remappr_device_config_load(&blob, &len), "the config survived");
+	zassert_equal(sys_get_le32(&blob[8]), 12U, "unchanged");
+}
+
+/* Recovery: the stored config is the suspect, so it is not applied and nothing
+ * is seeded; the store still takes a new config, which COMMIT applies. */
+ZTEST(device_config, test_recovery_skips_the_stored_config)
+{
+	wipe();
+	zassert_ok(remappr_device_config_init(boot_kb(false)));
+	zassert_equal(push(20, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK, "stored");
+
+	zassert_ok(remappr_device_config_init(boot_kb(true))); /* reboot in recovery */
+	zassert_equal(applied_blob, 0U, "the stored config does not run");
+	zassert_equal(applied_defaults, 1U, "the defaults do");
+	zassert_true(remappr_device_config_active(NULL), "it stays stored");
+
+	zassert_equal(push(21, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK,
+		      "a host can push a new one");
+	zassert_equal(applied_version, 21U, "which COMMIT applies");
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot_kb(true)));
+	zassert_equal(seeded, 0U, "recovery seeds nothing");
 }
 
 ZTEST_SUITE(device_config, NULL, NULL, NULL, NULL, NULL);

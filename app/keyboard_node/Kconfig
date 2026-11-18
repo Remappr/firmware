@@ -54,6 +54,12 @@ config REMAPPR_KB_CFG_CELLS
 	  (max-layers * positions) when that is larger. Each cell costs a
 	  behavior record in RAM, plus 3 bytes with per-key RGB.
 
+# The keyboard's config store and control core are the device config
+# service's (subsys/remappr/device_config), like the other images': on a board
+# with config slots (it selects REMAPPR_CONFIG_STORE_FLASH).
+config REMAPPR_DEVICE_CONFIG
+	default y if $(dt_nodelabel_enabled,config_a_partition) && REMAPPR_HID && REMAPPR_BEHAVIOR
+
 # Decode pools for an app-pushed config blob (kb_config.c). Each pool holds
 # what one table of the blob may carry; a blob that needs more is refused at
 # decode, so the defaults cover a single keyboard's config. Raise them for a
@@ -62,18 +68,12 @@ config REMAPPR_KB_CFG_CELLS
 # behavior family built out (lib/behavior/Kconfig) takes its pools with it.
 if REMAPPR_CONFIG_STORE_FLASH
 
-config REMAPPR_KB_CFG_SCRATCH_BYTES
-	int "Largest config blob the keyboard holds (bytes)"
+# The largest config blob the keyboard holds: a cluster member (node bus)
+# carries the followers' tables too, so 16 KiB; a single keyboard 8 KiB. Each
+# board sizes its config slots to the largest value it builds.
+config REMAPPR_DEVICE_CONFIG_MAX_BYTES
 	default 16384 if REMAPPR_NODE_BUS
 	default 8192
-	range 1024 65536
-	help
-	  RAM that holds the active config blob, so also the largest blob
-	  the store accepts. It must fit a config slot (asserted at build);
-	  each board sizes its config slots to the largest value it builds.
-	  A cluster member (node bus) carries the followers' tables too, so
-	  it defaults to 16 KiB; a single keyboard to 8 KiB. The store
-	  reports the slot less its commit marker when that is smaller.
 
 config REMAPPR_KB_CFG_BEHAVIORS
 	int "Config BEHAVIOR records"

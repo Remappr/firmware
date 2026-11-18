@@ -290,6 +290,12 @@ config store. The keyboard has one now (`kb_boot_config_load`), and
 `device_config` offers `remappr_device_config_open()` /
 `remappr_device_config_load()` for the images on it.
 
+Every image boots through it from D2 (ruling 2026-11-18), with the single
+`main` of `app/remappr`, not in D1. `REMAPPR_BOOT_SEQUENCE` selects the role and
+module managers; the mouse and the joystick have no runtime modules today, so
+moving them over first would build code they never run (invariant 1). The
+keyboards without safe mode (`kbd_dk` and the rest) move with them.
+
 Boot checks the loaded config against the board's capabilities. A cluster
 coordinator binds hardware its own board lacks (a follower's encoder or
 slider), so the boot ops carry `config_extra_caps`: capabilities a config may
@@ -918,8 +924,9 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 ### D1 — Shared runtime, keyboard on `device_config`
 
 - **Goal:** one device runtime; the keyboard applies config through
-  `device_config`; every image boots through `remappr_boot_run()` with
-  `.config_load`; role observer list.
+  `device_config`, and its boot reads the stored config (`.config_load`);
+  role observer list. Booting every image through `remappr_boot_run()` moved
+  to D2 (§3.3).
 - **Files:** `subsys/remappr/device_runtime/` (new), `subsys/remappr/device_config/`,
   `app/keyboard_node/src/{kb_config,kb_control,main}.c`, `app/mouse/src/`,
   `app/joystick/src/`, `subsys/remappr/node_bus/node_bus_roster.c`.
@@ -953,13 +960,24 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   link (error counters, unpair) each wire their own verbs into whichever
   control core the image has, and the keyboard's own verbs are one more
   contributor.
-  Still to come in D1: the keyboard on `device_config`, and the mouse and the
-  joystick booting through `remappr_boot_run()`.
+  The keyboard's config store, store gate, COMMIT, recovery and §24 seed are
+  `device_config`'s: `kb_config.c` is the keyboard's
+  `remappr_device_config_desc` (`accept_missing_personality`, which also takes
+  a TBL_PERSONALITY that declares UNKNOWN; `recovery`; a `seed` hook), and its
+  boot opens the store with `remappr_device_config_open()` /
+  `remappr_device_config_load()`. GET_DIAGNOSTICS stays the keyboard's own
+  source, and stays off on the keyboard: `device_config` no longer implies it,
+  the mouse, joystick and dongle turn it on themselves.
+  The node bus sizes its CONTROL handler table from the services built in;
+  `REMAPPR_NODE_BUS_CTRL_HANDLERS` is the app's extra slots.
 
 ### D2 — `app/remappr`, presets, CI matrix, delete old apps
 
-- **Goal:** one app dir; presets build every image; `priority_class` orders
-  module start; old dirs deleted per preset after its gate.
+- **Goal:** one app dir; presets build every image; every image boots through
+  `remappr_boot_run()` with `.config_load` from the one `main` (the mouse, the
+  joystick and the keyboards without safe mode included, §3.3);
+  `priority_class` orders module start; old dirs deleted per preset after its
+  gate.
 - **Files:** `app/remappr/` (new), `.github/workflows/ci.yml`,
   `tools/cluster_sim/`, `tests/hil/`, snippets that name `app/keyboard_node`,
   every `<app>_` user in §3.5 (board-gen's `-D<app>_SHIELD` in the client,
@@ -1119,5 +1137,6 @@ The v0.1 open questions and the v0.2 additions, ruled by the user:
 | Q13 | Relay security | Reads plaintext, every write sealed | §7.3 |
 | Q14 | Cross-member event order | TIME_SYNC capture stamps | §5.10 |
 | Q15 | Uplink failover | Hysteresis (default 200 ms) and release on every switch | §5.4 |
+| Q16 | Mouse/joystick boot path (2026-11-18) | Through `remappr_boot_run()` in D2, not D1: no dead role/module code before the single `main` | §3.3, §10 D2 |
 
 No question is open. The plan still needs the user's approval before D1 starts.

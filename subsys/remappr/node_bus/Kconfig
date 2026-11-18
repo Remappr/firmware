@@ -183,14 +183,16 @@ config REMAPPR_NODE_BUS_TX_DEPTH
 	  queued input; CONTROL overflow back-pressures (never dropped).
 
 config REMAPPR_NODE_BUS_CTRL_HANDLERS
-	int "Downstream CONTROL-verb handler slots"
-	default 4
-	range 1 16
+	int "Extra downstream CONTROL-verb handler slots"
+	default 2
+	range 0 16
 	help
-	  Number of registerable §7 downstream CONTROL-verb consumers
-	  (remappr_node_bus_add_control_handler) — one per verb type a node
-	  applies locally (RGB_SYNC, DISPLAY_DATA, HAPTIC_TRIGGER, ...). A
-	  wildcard (REMAPPR_PKT_NONE) handler also takes one slot.
+	  Slots for §7 downstream CONTROL-verb consumers
+	  (remappr_node_bus_add_control_handler) beyond the built-in services.
+	  The services that register one (the roster, hid_state sync, RGB sync,
+	  OLED, haptic, OTA) get their slots by themselves; these are for the
+	  app's own handlers. A wildcard (REMAPPR_PKT_NONE) handler also takes
+	  one slot.
 
 config REMAPPR_NODE_BUS_DEBOUNCE_MS
 	int "DETECT debounce window (ms)"
