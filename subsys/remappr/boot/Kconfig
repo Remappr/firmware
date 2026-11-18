@@ -4,7 +4,7 @@
 config REMAPPR_BOOT_SEQUENCE
 	bool "Remappr unified boot sequence (opt-in)"
 	depends on REMAPPR
-	select REMAPPR_ROLE_MGR_SVC
+	select REMAPPR_ROLE_MGR
 	select REMAPPR_CAPABILITIES
 	select REMAPPR_CONFIG_BLOB
 	help
@@ -13,6 +13,11 @@ config REMAPPR_BOOT_SEQUENCE
 	  -> resolve role/personality -> enable/disable modules -> start pipelines ->
 	  start transports. Off by default; apps that do not opt in keep their
 	  existing main.c unchanged. keyboard_node is the reference migration.
+
+	  The module phase runs only when the image builds the module manager
+	  (REMAPPR_MODULE_MGR, selected by each runtime module: RGB, haptic,
+	  OLED). An image with no runtime modules resolves its role and builds
+	  no module code (invariant 1, docs/universal-device-model.md).
 
 if REMAPPR_BOOT_SEQUENCE
 
