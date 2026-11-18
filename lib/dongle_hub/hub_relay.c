@@ -627,7 +627,7 @@ int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
 /* list-nodes(0x01) | get-node-info(0x02) | open-pair-window(0x03) | forget(0x04)
  * | clear-all-bonds(0x05) | get-master(0x06) | set-nkro(0x07) |
  * get-link-stats(0x08) | get-pipe-table(0x09) | change-channels(0x0B) — every
- * verb app/dongle's relay serves (dongle_relay.c serve_dongle_ns); keep the two
+ * verb the dongle image's relay serves (dongle_relay.c serve_dongle_ns); keep the two
  * in step. Plus enter-bootloader(0x0A) on a board that declares a bootloader
  * entry. */
 #define HUB_SELF_DONGLE_MASK                                                    \

@@ -1,0 +1,121 @@
+/*
+ * RGB LED strip bring-up on the nRF52840-DK (M10b, §7). A WS2812 chain is driven
+ * off spi1 as a SPIM data line (the ws2812-spi driver encodes each bit as an SPI
+ * byte; only MOSI carries the signal, SCK just clocks the shift register). The
+ * service binds it through the chosen `remappr,led-strip` node.
+ *
+ * The nRF52840-DK is the available compile/bring-up board; the production node is
+ * an STM32U5A5 (different pinctrl). These are arbitrary free P1.x lines — VERIFY
+ * against the real harness before trusting on hardware.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/led/led.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+&pinctrl {
+	ws2812_spi_default: ws2812_spi_default {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 1, 11)>,
+				<NRF_PSEL(SPIM_MOSI, 1, 10)>;
+		};
+	};
+
+	ws2812_spi_sleep: ws2812_spi_sleep {
+		group1 {
+			psels = <NRF_PSEL(SPIM_SCK, 1, 11)>,
+				<NRF_PSEL(SPIM_MOSI, 1, 10)>;
+			low-power-enable;
+		};
+	};
+};
+
+/* On nRF52840 the TWI/SPI peripherals share instance numbers: SPI1 and i2c1
+ * (TWI1, the OLED bus below) collide. Free instance 1 for i2c1 by disabling the
+ * board's default spi1 and driving the LED strip from spi2 instead. */
+&spi1 {
+	status = "disabled";
+};
+
+&spi2 {
+	compatible = "nordic,nrf-spim";
+	status = "okay";
+	pinctrl-0 = <&ws2812_spi_default>;
+	pinctrl-1 = <&ws2812_spi_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	led_strip: ws2812@0 {
+		compatible = "worldsemi,ws2812-spi";
+		reg = <0>;
+		spi-max-frequency = <4000000>;
+		chain-length = <12>;
+		color-mapping = <LED_COLOR_ID_GREEN
+				 LED_COLOR_ID_RED
+				 LED_COLOR_ID_BLUE>;
+		spi-one-frame = <0x70>;
+		spi-zero-frame = <0x40>;
+	};
+};
+
+/* One real USART node-bus port so node_bus enumerates a link on this board
+ * (the sim preset is otherwise a native-pty app). uart1 is the DK's
+ * Arduino-header serial; faces a child as a downstream port. */
+&uart1 {
+	status = "okay";
+	current-speed = <1000000>;
+};
+
+/ {
+	nb_dn: nb_dn {
+		compatible = "remappr,node-bus-port";
+		uart = <&uart1>;
+		direction = "downstream";
+		label = "dn";
+		status = "okay";
+	};
+
+	/* Haptic actuator on a PWM channel (M10d). Reuses pwm0 ch0 (shared with the
+	 * DK's pwm_led0) for a compile/link proof — wire a dedicated channel on the
+	 * real harness. */
+	remappr_haptic: remappr-haptic {
+		compatible = "remappr,haptic";
+		pwms = <&pwm0 0 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+	};
+
+	chosen {
+		remappr,led-strip = &led_strip;
+		zephyr,display = &ssd1306;
+	};
+};
+
+/* SSD1306 128x64 OLED on i2c1 (M10c). Standard 128x64 init values; VERIFY the
+ * panel/address against the real harness. */
+&i2c1 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	ssd1306: ssd1306@3c {
+		compatible = "solomon,ssd1306fb";
+		reg = <0x3c>;
+		width = <128>;
+		height = <64>;
+		segment-offset = <0>;
+		page-offset = <0>;
+		display-offset = <0>;
+		multiplex-ratio = <63>;
+		prechargep = <0x22>;
+		segment-remap;
+		com-invdir;
+	};
+};
+
+/* Status LEDs (dts/bindings/remappr,status-led.yaml): which board LED shows
+ * what. Nothing in the image hardcodes an LED. */
+/ {
+	heartbeat_status {
+		compatible = "remappr,status-led";
+		led = <&led0>;
+		function = "heartbeat";
+	};
+};

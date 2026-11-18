@@ -1,0 +1,67 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# mouse
+
+A standalone mouse. Zephyr input events (relative motion, buttons, wheel) are
+coalesced by `lib/mouse` into one report per input sync and sent over USB, or
+over the 2.4 GHz dongle with a radio build. Like every image it routes through
+the host-link arbiter (USB first, then the dongle).
+
+It is configured by a pushed config (a `remappr.device` document with
+`personality: "mouse"`, compiled to `TBL_PERSONALITY` + `TBL_MOUSE` +
+`TBL_RADIO`): DPI, the acceleration curve, axis inverts and swap, the scroll
+divisor, the button map, and the 2.4 GHz link settings. Raw sensor samples go
+through that transform (`lib/mouse`) before they are reported. The app reaches
+it over the vendor-HID control interface on USB, or through the dongle relay;
+the MOUSE verbs (`GET_MOTION_CONFIG`, `SET_DPI`, `SET_ACCEL_PROFILE`,
+`SET_SCROLL_MODE`) are live tweaks that stand until a different config becomes
+active. A config for another device is refused. `GET_DIAGNOSTICS` and
+`GET_ERROR_COUNTERS` (`control_cli.py err-counters`) report its state; the
+error counters include what became of each request the dongle relayed to it
+and of each reply, so a relay that stops answering can be read over USB. It enumerates as "Remappr
+Mouse" (1209:0003) and pairs with the dongle as a mouse.
+
+## Hardware
+
+Any Zephyr board with a USB device controller and a pointer input that reports
+Zephyr input events (a sensor driver, or buttons for testing), described in the
+board overlay. The overlay also declares:
+
+- `hid_ctrl`, the control interface;
+- a `remappr,mouse` node: the sensor's own resolution (`native-cpi`) and the
+  DPI range a config may pick; motion is scaled in software;
+- the `config_a` / `config_b` partitions (on the nRF52840 DK, in
+  `pm_static_nrf52840dk_nrf52840.yml`, since that build uses Partition
+  Manager).
+
+On the nRF52840 DK the four buttons are left, right, middle and back.
+`radio_local_mouse.conf` (in `app/remappr`) adds an on-chip 2.4 GHz radio. Where it has been built:
+[tested microcontrollers](../../../../README.md#tested-microcontrollers).
+
+## Build
+
+```sh
+west build -p always -b <board> --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
+	[-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf]
+```
+
+`radio_local_mouse.conf` (in `app/remappr`) adds the in-process 2.4 GHz radio (ESB) and its crypto. App
+options: `REMAPPR_MOUSE_EVENT_QUEUE_DEPTH` (see `Kconfig` next to this file). Bench fixtures (a shell to inject motion on a board with no
+sensor): [`tests/hil/mouse`](../../../../tests/hil/mouse).
+
+Push a config without the app:
+
+```sh
+python3 remappr-firmware/tools/control_cli/make_mouse_blob.py m.rmbc \
+	--version 2 --cpi 1600 --invert-wheel --button-map 1,0,2,3,4,5,6,7
+python3 remappr-firmware/tools/control_cli/control_cli.py --pid 0x0003 push m.rmbc
+python3 remappr-firmware/tools/control_cli/control_cli.py push --short-id N m.rmbc  # via the dongle
+```
+
+## Status
+
+Proven on an nRF52840 DK (2026-10-13), over USB and over the 2.4 GHz radio:
+configs pushed directly and through the dongle, the motion settings and button
+map checked with motion injected from the input shell, live DPI kept across a
+reboot. Since then it runs a real PAW3395 sensor through our own driver
+(`drivers/input/remappr_paw3395.c`, measured on a printed base), with its
+settings in the PART namespace and battery reporting.

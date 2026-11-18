@@ -993,13 +993,13 @@ Still to work out, not decisions:
 are inputs to this plan, not fixed by the audit PRs:
 
 - No product image calls `boot_write_img_confirmed()`; only the cluster
-  simulator does (`app/cluster_node/src/main.c:98`). Test swaps are never
+  simulator does (`app/remappr/src/sim/main.c:98`). Test swaps are never
   confirmed, so MCUboot rollback is never exercised, and downgrade prevention
   is not set.
 - `keyboard_node` has MCUboot on the nRF54 and STM32U5 boards but no SMP / image
   management.
 - The radio coprocessor's `FW_*` SPI verbs are stubs
-  (`app/radio_coprocessor/src/spi_host.c:288`).
+  (`app/remappr/src/coproc/spi_host.c:288`).
 - A main MCU updated past the coprocessor's SPI-link version holds the link
   down for good (`subsys/remappr/radio_link/radio_link_spi.c:966-971`):
   wireless stays dead until the coprocessor is reflashed over SWD. "USB updates

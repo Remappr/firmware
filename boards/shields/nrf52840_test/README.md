@@ -26,11 +26,11 @@ cd <workspace>            # the west workspace, not this repo
 source .venv/bin/activate
 export ZEPHYR_BASE=$PWD/zephyr
 west build -p always -b promicro_nrf52840/nrf52840/uf2 \
-    remappr-firmware/app/keyboard_node -d build/nn \
-    -- -Dkeyboard_node_SHIELD=nrf52840_test
+    remappr-firmware/app/remappr -d build/nn \
+    -- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=nrf52840_test
 ```
 
-Output: `build/nn/keyboard_node/zephyr/zephyr.uf2`.
+Output: `build/nn/remappr/zephyr/zephyr.uf2`.
 Double-tap the reset button → a `NICENANO` USB drive appears → copy the `.uf2` onto it.
 The board reboots into firmware.
 

@@ -3,7 +3,7 @@
 # Adds the split-tier 2.4 GHz personality: the main MCU drives an external
 # radio coprocessor over the framed SPI link v2 (CONFIG_REMAPPR_RADIO_SPI),
 # alongside the app's default USB HID. Apply on the split-tier main board:
-#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-radio-spi
+#   west build -b nucleo_u5a5zj_q app/remappr -S remappr-radio-spi -- -DFILE_SUFFIX=keyboard
 #
 # Mutually exclusive with remappr-ble: the coprocessor runs ONE personality at
 # a time (BLE controller OR 2.4G ESB), so never apply both snippets together.

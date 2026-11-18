@@ -2,7 +2,7 @@
  * subsys/remappr/wireless/nordic/wireless_nordic.c — Nordic family descriptor.
  *
  * The Nordic (nRF) family: the ESB PHY backends (phy_esb_dev.c / phy_esb_hub.c
- * in this folder) plus the coprocessor SPI transport (app/radio_coprocessor,
+ * in this folder) plus the coprocessor SPI transport (app/remappr/src/coproc,
  * Kconfig-gated on SOC_FAMILY_NORDIC_NRF). Compiled only when
  * CONFIG_REMAPPR_WIRELESS_FAMILY_NORDIC is set; wireless.c resolves this object
  * as the active family.

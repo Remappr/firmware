@@ -2,7 +2,7 @@
  * Remappr keymap-DSL parser (keymap-dsl §5/§6) — pure C, native_sim-tested.
  *
  * Algorithm only: the devicetree token / definition arrays are built by the
- * app (app/keyboard_node) and handed in; this file walks them into geometry
+ * app (app/remappr/src/keyboard) and handed in; this file walks them into geometry
  * and engine cells. See include/remappr/keymap_parse.h for the contract.
  *
  * SPDX-License-Identifier: Apache-2.0

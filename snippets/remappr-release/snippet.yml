@@ -3,8 +3,8 @@
 # Turns a dev build into a release build. Dev builds keep their defaults; this
 # snippet is the only switch:
 #
-#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-release \
-#     -- -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"/abs/path/to/your-key.pem\"
+#   west build -b nucleo_u5a5zj_q app/remappr -S remappr-release \
+#     -- -DFILE_SUFFIX=keyboard -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"/abs/path/to/your-key.pem\"
 #
 # What it changes (details in each fragment, how-to in docs/dev/release-builds.md):
 #   - control auth (§19) ON in every image with the shared device runtime

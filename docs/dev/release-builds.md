@@ -23,8 +23,8 @@ defaults do not change. The snippet is the only switch.
    needed because the value is a Kconfig string:
 
    ```sh
-   west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/keyboard_node \
-   	-S remappr-release -- -Dkeyboard_node_SHIELD=remappr_proto_matrix \
+   west build -p always -b nucleo_u5a5zj_q remappr-firmware/app/remappr \
+   	-S remappr-release -- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix \
    	-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$HOME/keys/remappr-u5.pem\"
    ```
 
@@ -56,7 +56,7 @@ for `SB_CONFIG_BOOT_SIGNATURE_TYPE_*` in `<build>/zephyr/.config`.
 | BLE pairing | `BT_SMP_SC_PAIR_ONLY=y` is Zephyr's default | must stay on: a fragment that turns legacy pairing back on stops the build |
 | `CONFIG_REMAPPR_WATCHDOG` | off | on. The snippet enables the node behind `watchdog0` where the board leaves it off: `&iwdg` on the STM32 Nucleo boards, `&wdt31` on the nRF54LM20 DK. |
 | Shell (`CONFIG_SHELL`) | off unless a HIL fragment adds it | forced off. A fragment or a `select` that turns it back on stops the build. |
-| Log mode | deferred. Immediate on the dongle DK and cluster_node. | deferred on the nRF52840 DK (the dongle). cluster_node is not covered. |
+| Log mode | deferred. Immediate on the dongle DK and the sim preset. | deferred on the nRF52840 DK (the dongle). The sim preset is not covered. |
 | Debug logs | per module | compiled out (`CONFIG_LOG_MAX_LEVEL=3`). Info, warning and error logs stay. |
 
 LE Secure Connections pairing is required, not *Secure Connections Only* mode
@@ -105,7 +105,7 @@ that bootloader.
 
 ```sh
 twister -T remappr-firmware/app --all --build-only --disable-warnings-as-errors \
-	-s app.keyboard_node.nucleo_u5a5.release
+	-s app.remappr.keyboard.nucleo_u5a5.release
 ```
 
 ## Negative checks

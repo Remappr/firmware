@@ -26,9 +26,9 @@ SDK's `setup.sh`). If your paths differ, add a git-ignored
 ## Opening the project in CLion
 
 1. **File → Open** the repo root (`remappr-firmware/`).
-2. If CLion has no CMake project yet, open `app/keyboard_node/CMakeLists.txt` and
+2. If CLion has no CMake project yet, open `app/remappr/CMakeLists.txt` and
    choose **Load CMake Project**. If it already loaded a different directory,
-   use **Tools → CMake → Change Project Root** and pick `app/keyboard_node`
+   use **Tools → CMake → Change Project Root** and pick `app/remappr`
    (or another app). The repo root stays the content root, so `lib/`, `subsys/`,
    `include/` and `tests/` are all browsable.
 3. **Settings → Build, Execution, Deployment → CMake**: enable the presets you
@@ -49,14 +49,15 @@ checked in and verified.
 
 | App | Preset | Board / extras |
 | --- | --- | --- |
-| keyboard_node | `kbd-native_sim` | host build — run and debug in CLion |
+| remappr | `kbd-native_sim` (preset `keyboard`) | host build — run and debug in CLion |
 | | `kbd-u5a5-bench14` | `nucleo_u5a5zj_q` + `remappr_bench14` shield |
 | | `kbd-u5a5-radio-spi` | `nucleo_u5a5zj_q` + matrix + `remappr-radio-spi` snippet |
-| | `kbd-52840-radio` | `nrf52840dk` + matrix + `radio_local.conf` |
-| dongle | `dongle-native_sim`, `dongle-52840dongle`, `dongle-52840dk` | |
-| radio_coprocessor | `coproc-52840dk` | |
-| mouse | `mouse-native_sim`, `mouse-52840-radio` | |
-| cluster_node | `cn-native_sim-main`, `cn-native_sim-node`, `cn-52840-ui` | |
+| | `kbd-52840-radio` | `nrf52840dk` + matrix + `radio_local_keyboard.conf` |
+| remappr | `dongle-native_sim`, `dongle-52840dongle`, `dongle-52840dk` | preset `dongle` |
+| remappr | `coproc-52840dk` | preset `coproc` (`FILE_SUFFIX`) |
+| remappr | `mouse-native_sim`, `mouse-52840-radio` | preset `mouse` |
+| remappr | `joystick-native_sim`, `joystick-52840`, `joystick-52840-radio` | preset `joystick` |
+| sim (cluster simulator) | `sim-native_sim-main`, `sim-native_sim-node`, `sim-52840-ui` | |
 
 Build output goes to `build-ide/<app>/<preset>/` (git-ignored). These are
 **app-only** builds (no sysbuild, so no MCUboot image and no signing): right for
@@ -66,7 +67,7 @@ editing, compiling and native_sim debugging. Images you flash still come from
 From a terminal the same presets work without an IDE:
 
 ```sh
-cd app/keyboard_node
+cd app/remappr
 cmake --preset kbd-native_sim && cmake --build --preset kbd-native_sim
 ```
 
@@ -87,5 +88,5 @@ the workspace venv.
 ## clangd
 
 `.clangd` at the repo root points clangd at
-`build-ide/keyboard_node/kbd-native_sim/compile_commands.json`. Configure that
+`build-ide/remappr/kbd-native_sim/compile_commands.json`. Configure that
 preset once and clangd-based editors resolve Zephyr headers and Kconfig macros.

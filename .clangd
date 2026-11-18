@@ -1,8 +1,8 @@
-# clangd (VS Code, Neovim, Zed, …): read the compile database the keyboard_node
+# clangd (VS Code, Neovim, Zed, …): read the compile database the keyboard
 # native_sim CMake preset writes. Configure it once with
-#   cmake --preset kbd-native_sim     (from app/keyboard_node)
-# or open app/keyboard_node in CLion. Files that preset does not compile (radio,
+#   cmake --preset kbd-native_sim     (from app/remappr)
+# or open app/remappr in CLion. Files that preset does not compile (radio,
 # dongle, …) get flags inferred from their nearest neighbour; for full coverage of
 # one app, point this at that app's preset build dir instead.
 CompileFlags:
-  CompilationDatabase: build-ide/keyboard_node/kbd-native_sim
+  CompilationDatabase: build-ide/remappr/kbd-native_sim

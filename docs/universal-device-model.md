@@ -238,18 +238,25 @@ stay registered (and control-reachable) but carry no typing (§5.5).
 
 ```
 app/remappr/
-  CMakeLists.txt          one app; sources gated by Kconfig
-  Kconfig                 image-level symbols (functions, roles, cluster runtime)
-  prj.conf                the always-on core
+  CMakeLists.txt          one app; sources gated by Kconfig (REMAPPR_IMAGE_*)
+  Kconfig                 image choice, then each image's options (src/<image>/Kconfig)
+  prj_<preset>.conf       one per preset (see 3.2); sets REMAPPR_IMAGE_*
   src/node/               every input device: keyboard, mouse, joystick, split half
   src/dongle/             moved verbatim from app/dongle/src (v1)
   src/coproc/             moved verbatim from app/radio_coprocessor/src (v1)
-  presets/                one .conf per image (see 3.2)
-  boards/                 per-board overlays and confs, merged from the old apps
-  pm_static/              partition maps (dongle, coproc)
-  sysbuild/               per-preset sysbuild (MCUboot, coproc sub-image)
+  boards/                 <board>_<preset>.overlay / .conf, merged from the old apps
+  pm_static_<board>_<preset>.yml   partition maps (dongle, coproc)
+  sysbuild_<preset>.conf, sysbuild/   per-preset sysbuild (MCUboot, coproc sub-image)
   CMakePresets.json       merged; one preset per (image, board)
 ```
+
+A preset is a Zephyr `FILE_SUFFIX`: `-DFILE_SUFFIX=<preset>` makes Zephyr (and
+sysbuild, and the NCS partition manager) take `prj_<preset>.conf`,
+`boards/<board>_<preset>.*`, `sysbuild_<preset>.conf` and
+`pm_static_<board>_<preset>.yml` in place of the unsuffixed files. No custom
+CMake picks files. Since a suffixed lookup falls back to the unsuffixed file,
+every board file carries a suffix. Sysbuild names the image after the app
+directory, so image-scoped arguments become `-Dremappr_<VAR>` (§3.5).
 
 `src/dongle/` and `src/coproc/` move verbatim in v1: they have their own main
 loops and share little with the node code, and moving them is pure churn risk.
@@ -260,17 +267,18 @@ one node runtime with function sinks selected by Kconfig.
 
 | Preset | Replaces | Functions | Notes |
 | --- | --- | --- | --- |
-| `keyboard` | `app/keyboard_node` | KBD, CONSUMER, SYSCTRL (+POINTER) | |
+| `keyboard` | `app/keyboard_node` (landed in D2 as `src/keyboard/`; old dir deleted) | KBD, CONSUMER, SYSCTRL (+POINTER) | |
 | `keyboard-split` | — | as keyboard + cluster runtime | same image on both halves |
-| `mouse` | `app/mouse` | POINTER | |
-| `joystick` | `app/joystick` | GAMEPAD | |
-| `dongle` | `app/dongle` | (host side of the radio) | `src/dongle/` |
-| `coproc` | `app/radio_coprocessor` | — | `src/coproc/` |
-| `sim-*` | `app/cluster_node` | per scenario | native_sim; used by `tools/cluster_sim` |
+| `mouse` | `app/mouse` (landed in D2 as `src/mouse/`; old dir deleted) | POINTER | |
+| `joystick` | `app/joystick` (landed in D2 as `src/joystick/`; old dir deleted) | GAMEPAD | |
+| `dongle` | `app/dongle` (landed in D2; old dir deleted) | (host side of the radio) | `src/dongle/` |
+| `coproc` | `app/radio_coprocessor` (landed in D2; old dir deleted) | — | `src/coproc/` |
+| `sim` | `app/cluster_node` (landed in D2 as `src/sim/`; old dir deleted) | per scenario | native_sim; used by `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf` |
 
-`app/cluster_node` is a simulator harness, and `tools/cluster_sim` is its only
-user (`tools/cluster_sim/README.md:3-4`, `tools/cluster_sim/run.sh`). It becomes
-the `sim-*` presets and `tools/cluster_sim` points at them.
+`app/cluster_node` was a simulator harness, and `tools/cluster_sim` its only
+user. It became the one `sim` preset: each scenario is that preset plus a role
+fragment and a node id, so one preset covers them all, and `tools/cluster_sim`
+builds it with `-DFILE_SUFFIX=sim`.
 
 Old app directories are deleted only after the matching preset passes its HIL
 gate (§10 D2). Until then both build in CI.
@@ -525,7 +533,7 @@ Both paths, as ruled:
 - **Coordinator CONFIG_SYNC.** The node-bus already replicates the config:
   HEARTBEAT carries the config identity and a node holding an older blob pulls it
   (`CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC`, `subsys/remappr/node_bus/Kconfig:58-69`).
-  It is off by default and enabled only in `app/cluster_node/config_sync.conf`
+  It is off by default and enabled only in `app/remappr/config_sync_sim.conf`
   and `tests/node_bus`. D3 makes it work on real images: the replicated blob
   goes through the same store gate and COMMIT path as a pushed blob, and
   persists. The coordinator sends a member only tables its GET_LIMITS feature

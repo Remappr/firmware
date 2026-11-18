@@ -1,0 +1,212 @@
+{
+  "version": 6,
+  "include": [
+    "../../tools/ide/CMakePresets.common.json"
+  ],
+  "configurePresets": [
+    {
+      "name": "coproc-52840dk",
+      "displayName": "coproc \u00b7 nrf52840dk (2.4 GHz)",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "coproc"
+      }
+    },
+    {
+      "name": "dongle-native_sim",
+      "displayName": "dongle \u00b7 native_sim (run/debug on host)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "dongle"
+      }
+    },
+    {
+      "name": "dongle-52840dongle",
+      "displayName": "dongle \u00b7 nrf52840dongle",
+      "inherits": "remappr-base",
+      "cacheVariables": {
+        "BOARD": "nrf52840dongle/nrf52840",
+        "FILE_SUFFIX": "dongle"
+      }
+    },
+    {
+      "name": "dongle-52840dk",
+      "displayName": "dongle \u00b7 nrf52840dk",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "dongle"
+      }
+    },
+    {
+      "name": "mouse-native_sim",
+      "displayName": "mouse \u00b7 native_sim (run/debug on host)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "mouse"
+      }
+    },
+    {
+      "name": "mouse-52840-radio",
+      "displayName": "mouse \u00b7 nrf52840dk + 2.4 GHz",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "mouse",
+        "EXTRA_CONF_FILE": "radio_local_mouse.conf"
+      }
+    },
+    {
+      "name": "joystick-native_sim",
+      "displayName": "joystick \u00b7 native_sim (run/debug on host)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "joystick"
+      }
+    },
+    {
+      "name": "joystick-52840",
+      "displayName": "joystick \u00b7 nrf52840dk (USB)",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "joystick"
+      }
+    },
+    {
+      "name": "joystick-52840-radio",
+      "displayName": "joystick \u00b7 nrf52840dk + 2.4 GHz",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "joystick",
+        "EXTRA_CONF_FILE": "radio_local_joystick.conf"
+      }
+    },
+    {
+      "name": "kbd-native_sim",
+      "displayName": "keyboard \u00b7 native_sim (run/debug on host)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "keyboard"
+      }
+    },
+    {
+      "name": "kbd-u5a5-bench14",
+      "displayName": "keyboard \u00b7 nucleo_u5a5zj_q + remappr_bench14",
+      "inherits": "nucleo_u5a5zj_q",
+      "cacheVariables": {
+        "SHIELD": "remappr_bench14",
+        "FILE_SUFFIX": "keyboard"
+      }
+    },
+    {
+      "name": "kbd-u5a5-radio-spi",
+      "displayName": "keyboard \u00b7 nucleo_u5a5zj_q + proto matrix + SPI radio",
+      "inherits": "nucleo_u5a5zj_q",
+      "cacheVariables": {
+        "SHIELD": "remappr_proto_matrix",
+        "SNIPPET": "remappr-radio-spi",
+        "FILE_SUFFIX": "keyboard"
+      }
+    },
+    {
+      "name": "kbd-52840-radio",
+      "displayName": "keyboard \u00b7 nrf52840dk + proto matrix + 2.4 GHz",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "SHIELD": "remappr_proto_matrix",
+        "EXTRA_CONF_FILE": "radio_local_keyboard.conf",
+        "FILE_SUFFIX": "keyboard"
+      }
+    },
+    {
+      "name": "sim-native_sim-main",
+      "displayName": "sim \u00b7 native_sim coordinator (main_sim.conf)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "sim",
+        "EXTRA_CONF_FILE": "main_sim.conf"
+      }
+    },
+    {
+      "name": "sim-native_sim-node",
+      "displayName": "sim \u00b7 native_sim follower",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "sim"
+      }
+    },
+    {
+      "name": "sim-52840-ui",
+      "displayName": "sim \u00b7 nrf52840dk + RGB + haptics + OLED",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "sim",
+        "EXTRA_CONF_FILE": "rgb_sim.conf;haptic_sim.conf;oled_sim.conf"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "coproc-52840dk",
+      "configurePreset": "coproc-52840dk"
+    },
+    {
+      "name": "dongle-native_sim",
+      "configurePreset": "dongle-native_sim"
+    },
+    {
+      "name": "dongle-52840dongle",
+      "configurePreset": "dongle-52840dongle"
+    },
+    {
+      "name": "dongle-52840dk",
+      "configurePreset": "dongle-52840dk"
+    },
+    {
+      "name": "mouse-native_sim",
+      "configurePreset": "mouse-native_sim"
+    },
+    {
+      "name": "mouse-52840-radio",
+      "configurePreset": "mouse-52840-radio"
+    },
+    {
+      "name": "joystick-native_sim",
+      "configurePreset": "joystick-native_sim"
+    },
+    {
+      "name": "joystick-52840",
+      "configurePreset": "joystick-52840"
+    },
+    {
+      "name": "joystick-52840-radio",
+      "configurePreset": "joystick-52840-radio"
+    },
+    {
+      "name": "kbd-native_sim",
+      "configurePreset": "kbd-native_sim"
+    },
+    {
+      "name": "kbd-u5a5-bench14",
+      "configurePreset": "kbd-u5a5-bench14"
+    },
+    {
+      "name": "kbd-u5a5-radio-spi",
+      "configurePreset": "kbd-u5a5-radio-spi"
+    },
+    {
+      "name": "kbd-52840-radio",
+      "configurePreset": "kbd-52840-radio"
+    },
+    {
+      "name": "sim-native_sim-main",
+      "configurePreset": "sim-native_sim-main"
+    },
+    {
+      "name": "sim-native_sim-node",
+      "configurePreset": "sim-native_sim-node"
+    },
+    {
+      "name": "sim-52840-ui",
+      "configurePreset": "sim-52840-ui"
+    }
+  ]
+}
