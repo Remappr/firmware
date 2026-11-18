@@ -31,6 +31,20 @@ extern "C" {
 #endif
 
 /**
+ * Start classes (@ref remappr_module.priority_class): lower classes start
+ * first; modules of one class start in link order. Parts are P0 (the hardware
+ * the others read); the UI services (RGB, haptic, OLED) are P4.
+ */
+#define REMAPPR_MODULE_P0 0U
+#define REMAPPR_MODULE_P1 1U
+#define REMAPPR_MODULE_P2 2U
+#define REMAPPR_MODULE_P3 3U
+#define REMAPPR_MODULE_P4 4U
+#define REMAPPR_MODULE_P5 5U
+#define REMAPPR_MODULE_P6 6U
+#define REMAPPR_MODULE_CLASSES 7U
+
+/**
  * A runtime module. All callbacks are optional (NULL = nothing to do) and return
  * the standard 0 / negative result (see docs/standards/error-handling.md).
  *
@@ -44,7 +58,7 @@ struct remappr_module {
 	const char *name;
 	uint32_t    required_caps; /* board must provide these (enum remappr_capability) */
 	uint32_t    request_bits;  /* personality must request these; 0 = always on */
-	uint8_t     priority_class; /* reserved (P0..P6); scheduler deferred */
+	uint8_t     priority_class; /* REMAPPR_MODULE_P0..P6: start order, low first */
 
 	int  (*init)(void);                                       /* acquire resources */
 	int  (*start)(void);                                      /* go live           */
@@ -60,7 +74,9 @@ bool remappr_module_enabled(const struct remappr_module *m,
 
 /**
  * Drive an array of @p count modules: init+start each enabled module, stop each
- * disabled one. One module's failure does not block the others.
+ * disabled one, class by class (P0 first, @ref remappr_module.priority_class),
+ * in array order within a class. A class above P6 runs last, as P6. One
+ * module's failure does not block the others.
  *
  * @return 0, or the first negative result returned by an init/start callback.
  */

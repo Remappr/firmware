@@ -594,5 +594,6 @@ int remappr_part_config_apply(const uint8_t *blob, size_t len)
  * without it (the mouse) starts it from its device-config service. The
  * adapters are what bring the subsystem into an image, so it needs no
  * capability of its own. */
-REMAPPR_MODULE_DEFINE(remappr_part_module, .name = "part", .start = remappr_part_start);
+REMAPPR_MODULE_DEFINE(remappr_part_module, .name = "part",
+		      .priority_class = REMAPPR_MODULE_P0, .start = remappr_part_start);
 #endif
