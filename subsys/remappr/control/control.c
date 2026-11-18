@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/function.h>
 #include <remappr/control.h>
 #include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
 #include <remappr/link_profile.h> /* §8 N6: firmware-owned knob-range limits export */
@@ -1341,7 +1342,9 @@ static const uint8_t uni_namespaces[] = {
 };
 
 /* GET_PERSONALITY_MAP (§7.2): role | personality | proto_major | ns_count |
- * ns_count x {ns, u16 verb_mask} | u32 hw_caps. */
+ * ns_count x {ns, u16 verb_mask} | u32 hw_caps | u32 function_bits. The tail
+ * after hw_caps is append-only (docs/universal-device-model.md §3.4): a client
+ * that reads up to hw_caps ignores it. */
 static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 				 size_t dcap, uint16_t *dlen)
 {
@@ -1353,7 +1356,7 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 		}
 	}
 
-	size_t need = 4U + (size_t)nscount * 3U + 4U;
+	size_t need = 4U + (size_t)nscount * 3U + 4U + 4U;
 
 	if (dcap < need) {
 		return REMAPPR_CTRL_ERR_ARG;
@@ -1376,6 +1379,8 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 		o += 2;
 	}
 	wr_u32(&data[o], c->info.hw_caps);
+	o += 4;
+	wr_u32(&data[o], REMAPPR_FUNCTION_BITS);
 	o += 4;
 	*dlen = (uint16_t)o;
 	return REMAPPR_CTRL_OK;

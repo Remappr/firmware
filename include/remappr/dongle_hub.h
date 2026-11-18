@@ -646,6 +646,7 @@ struct remappr_dongle_self {
 	uint16_t max_config_bytes; /* largest config accepted; 0 = no store    */
 	bool     can_enter_bootloader; /* serves DONGLE.ENTER_BOOTLOADER (0x0A) */
 	uint32_t hw_caps;          /* enum remappr_capability bits it reports */
+	uint32_t function_bits;    /* REMAPPR_FN_* host interfaces it built   */
 };
 
 /** Encode the §7.2 GET_DEVICE_INFO 16-byte record: proto_min | proto_max(>=2) |
@@ -656,7 +657,8 @@ int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
 				    uint8_t *resp, size_t resp_cap);
 
 /** Encode the §7.2 GET_PERSONALITY_MAP: role(DONGLE) | personality(DONGLE) |
- *  proto_major | ns_count | ns_count x {ns, u16 verb_mask} | u32 hw_caps.
+ *  proto_major | ns_count | ns_count x {ns, u16 verb_mask} | u32 hw_caps |
+ *  u32 function_bits (the append-only tail, universal device model §3.4).
  *  role = DONGLE is the byte the app branches on. The DONGLE mask lists
  *  ENTER_BOOTLOADER only when @p self can_enter_bootloader. @return bytes
  *  written, or REMAPPR_RP_ENOSPC. */
