@@ -273,11 +273,12 @@ one node runtime with function sinks selected by Kconfig.
 | `joystick` | `app/joystick` (landed in D2 as `src/joystick/`; old dir deleted) | GAMEPAD | |
 | `dongle` | `app/dongle` (landed in D2; old dir deleted) | (host side of the radio) | `src/dongle/` |
 | `coproc` | `app/radio_coprocessor` (landed in D2; old dir deleted) | — | `src/coproc/` |
-| `sim-*` | `app/cluster_node` | per scenario | native_sim; used by `tools/cluster_sim` |
+| `sim` | `app/cluster_node` (landed in D2 as `src/sim/`; old dir deleted) | per scenario | native_sim; used by `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf` |
 
-`app/cluster_node` is a simulator harness, and `tools/cluster_sim` is its only
-user (`tools/cluster_sim/README.md:3-4`, `tools/cluster_sim/run.sh`). It becomes
-the `sim-*` presets and `tools/cluster_sim` points at them.
+`app/cluster_node` was a simulator harness, and `tools/cluster_sim` its only
+user. It became the one `sim` preset: each scenario is that preset plus a role
+fragment and a node id, so one preset covers them all, and `tools/cluster_sim`
+builds it with `-DFILE_SUFFIX=sim`.
 
 Old app directories are deleted only after the matching preset passes its HIL
 gate (§10 D2). Until then both build in CI.
@@ -532,7 +533,7 @@ Both paths, as ruled:
 - **Coordinator CONFIG_SYNC.** The node-bus already replicates the config:
   HEARTBEAT carries the config identity and a node holding an older blob pulls it
   (`CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC`, `subsys/remappr/node_bus/Kconfig:58-69`).
-  It is off by default and enabled only in `app/cluster_node/config_sync.conf`
+  It is off by default and enabled only in `app/remappr/config_sync_sim.conf`
   and `tests/node_bus`. D3 makes it work on real images: the replicated blob
   goes through the same store gate and COMMIT path as a pushed blob, and
   persists. The coordinator sends a member only tables its GET_LIMITS feature

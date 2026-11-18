@@ -26,8 +26,8 @@ jobs:
   native:
     # Unit suites (tests/) + native_sim app scenarios (app/): keyboard, mouse,
     # joystick and dongle boot and print their banner (console harness); the
-    # cluster_node simulator images build. Then cluster_sim wires those images
-    # together end to end. No Zephyr SDK: native_sim builds with the host gcc.
+    # sim-preset (cluster simulator) images build. Then cluster_sim wires those
+    # images together end to end. No Zephyr SDK: native_sim builds with the host gcc.
     runs-on: ubuntu-24.04
     env:
       ZEPHYR_TOOLCHAIN_VARIANT: host

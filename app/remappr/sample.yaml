@@ -316,3 +316,105 @@ tests:
     extra_args:
       - FILE_SUFFIX=keyboard
       - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+  # Preset sim: the cluster simulator node (tools/cluster_sim, §35). The
+  # native_sim images build on every pull request and tools/ci/cluster_sim.sh
+  # wires them together. Each image is one static role, so node-ids and role
+  # fragments are per scenario. Hardware scenarios are build only.
+  # §35 two-node: the main + a child.
+  app.remappr.sim.main:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [main_sim.conf]
+  app.remappr.sim.node:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+  # §12 multi-hop input: a relay (mid) parents a grandchild (leaf).
+  app.remappr.sim.input_mid:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=1]
+  app.remappr.sim.input_leaf:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=2]
+  # §6 election: a USB main + two leaves with distinct node-ids.
+  app.remappr.sim.election_main:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [main_sim.conf, election_sim.conf]
+  app.remappr.sim.election_mid:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [election_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=1]
+  app.remappr.sim.election_leaf:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [election_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=2]
+  # §19 config replication: the main seeds the blob, followers pull it.
+  app.remappr.sim.config_main:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [main_sim.conf, config_sync_sim.conf]
+  app.remappr.sim.config_mid:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [config_sync_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=1]
+  app.remappr.sim.config_leaf:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [config_sync_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=2]
+  # node_bus over uart1 + RGB (WS2812/spi2) + haptics (PWM) + OLED (SSD1306/i2c1):
+  # the §7 downstream-verb drivers.
+  app.remappr.sim.nrf52840dk.ui:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=sim
+      - remappr_EXTRA_CONF_FILE="rgb_sim.conf;haptic_sim.conf;oled_sim.conf"
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # P7 node-bus ports on the owner's bench board.
+  app.remappr.sim.nucleo_u5a5:
+    build_only: true
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+  # The stock STM32U575 proxy for the custom multi-USART node board.
+  app.remappr.sim.nucleo_u575:
+    build_only: true
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: nucleo_u575zi_q
+    integration_platforms: [nucleo_u575zi_q]

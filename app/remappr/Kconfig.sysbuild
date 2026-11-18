@@ -1,11 +1,19 @@
 # MCUboot from day one on real hardware (plan §22); native_sim stays a plain
-# build. Extend the condition as boards are added.
+# build. A preset opts in from its sysbuild_<preset>.conf (the keyboard does);
+# the boards it applies to are listed here. Extend the condition as boards are
+# added.
 # Overrides must precede the source line — the first visible default wins.
 
+config REMAPPR_MCUBOOT
+	bool "MCUboot on the boards that ship with it"
+	help
+	  Set by a preset's sysbuild_<preset>.conf. On the boards listed below
+	  the build gets MCUboot; elsewhere it has no effect.
+
 choice BOOTLOADER
-	default BOOTLOADER_MCUBOOT if BOARD_NRF54LM20DK_NRF54LM20A_CPUAPP
-	default BOOTLOADER_MCUBOOT if BOARD_NUCLEO_U5A5ZJ_Q
-	default BOOTLOADER_MCUBOOT if BOARD_NUCLEO_U575ZI_Q
+	default BOOTLOADER_MCUBOOT if REMAPPR_MCUBOOT && BOARD_NRF54LM20DK_NRF54LM20A_CPUAPP
+	default BOOTLOADER_MCUBOOT if REMAPPR_MCUBOOT && BOARD_NUCLEO_U5A5ZJ_Q
+	default BOOTLOADER_MCUBOOT if REMAPPR_MCUBOOT && BOARD_NUCLEO_U575ZI_Q
 endchoice
 
 source "share/sysbuild/Kconfig"

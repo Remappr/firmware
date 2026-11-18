@@ -1,5 +1,5 @@
 /*
- * cluster_node node-bus ports on the Nucleo-U5A5ZJ-Q (P7 HIL bring-up, §11/§12).
+ * sim preset node-bus ports on the Nucleo-U5A5ZJ-Q (P7 HIL bring-up, §11/§12).
  *
  * This is the OWNER'S bench board (the U575ZI-Q overlay is the stock proxy);
  * both are STM32U5 Nucleo-144, same USART2 PD5/PD6 pinout and the same U5-family
@@ -16,7 +16,7 @@
  *   usart3  TX PD8  RX PD9   (downstream / child-facing)
  * GPDMA1 request lines (STM32U5 fixed GPDMAMUX): usart2 rx 26 / tx 27,
  * usart3 rx 28 / tx 29. Channels 0..3 are distinct per stream and free in this
- * standalone cluster_node build (no RGB/SPI contends for GPDMA1 here).
+ * standalone sim-preset build (no RGB/SPI contends for GPDMA1 here).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

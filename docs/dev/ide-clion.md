@@ -57,7 +57,7 @@ checked in and verified.
 | remappr | `coproc-52840dk` | preset `coproc` (`FILE_SUFFIX`) |
 | remappr | `mouse-native_sim`, `mouse-52840-radio` | preset `mouse` |
 | remappr | `joystick-native_sim`, `joystick-52840`, `joystick-52840-radio` | preset `joystick` |
-| cluster_node | `cn-native_sim-main`, `cn-native_sim-node`, `cn-52840-ui` | |
+| sim (cluster simulator) | `sim-native_sim-main`, `sim-native_sim-node`, `sim-52840-ui` | |
 
 Build output goes to `build-ide/<app>/<preset>/` (git-ignored). These are
 **app-only** builds (no sysbuild, so no MCUboot image and no signing): right for

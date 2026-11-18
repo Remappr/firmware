@@ -115,6 +115,32 @@
         "EXTRA_CONF_FILE": "radio_local_keyboard.conf",
         "FILE_SUFFIX": "keyboard"
       }
+    },
+    {
+      "name": "sim-native_sim-main",
+      "displayName": "sim \u00b7 native_sim coordinator (main_sim.conf)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "sim",
+        "EXTRA_CONF_FILE": "main_sim.conf"
+      }
+    },
+    {
+      "name": "sim-native_sim-node",
+      "displayName": "sim \u00b7 native_sim follower",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "sim"
+      }
+    },
+    {
+      "name": "sim-52840-ui",
+      "displayName": "sim \u00b7 nrf52840dk + RGB + haptics + OLED",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "sim",
+        "EXTRA_CONF_FILE": "rgb_sim.conf;haptic_sim.conf;oled_sim.conf"
+      }
     }
   ],
   "buildPresets": [
@@ -169,6 +195,18 @@
     {
       "name": "kbd-52840-radio",
       "configurePreset": "kbd-52840-radio"
+    },
+    {
+      "name": "sim-native_sim-main",
+      "configurePreset": "sim-native_sim-main"
+    },
+    {
+      "name": "sim-native_sim-node",
+      "configurePreset": "sim-native_sim-node"
+    },
+    {
+      "name": "sim-52840-ui",
+      "configurePreset": "sim-52840-ui"
     }
   ]
 }

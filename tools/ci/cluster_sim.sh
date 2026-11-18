@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run every cluster_sim scenario (§35) against the cluster_node images twister
-# built from app/cluster_node/sample.yaml (the app.cluster_node.sim.* scenarios).
+# Run every cluster_sim scenario (§35) against the sim-preset images twister
+# built from app/remappr/sample.yaml (the app.remappr.sim.* scenarios).
 #
 #   twister -T app -p native_sim -O twister-out
 #   tools/ci/cluster_sim.sh twister-out
@@ -14,12 +14,12 @@ set -euo pipefail
 out=${1:?usage: cluster_sim.sh <twister output dir>}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../cluster_sim" && pwd)
 
-# The zephyr.exe twister built for scenario app.cluster_node.sim.<name>.
+# The zephyr.exe twister built for scenario app.remappr.sim.<name>.
 img() {
 	local exe
-	exe=$(find "$out" -path "*/app.cluster_node.sim.$1/zephyr/zephyr.exe" -print -quit)
+	exe=$(find "$out" -path "*/app.remappr.sim.$1/zephyr/zephyr.exe" -print -quit)
 	if [[ -z $exe ]]; then
-		echo "cluster_sim.sh: no image for app.cluster_node.sim.$1 under $out" >&2
+		echo "cluster_sim.sh: no image for app.remappr.sim.$1 under $out" >&2
 		exit 1
 	fi
 	echo "$exe"
