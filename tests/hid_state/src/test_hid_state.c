@@ -174,4 +174,30 @@ ZTEST(hid_state, test_layers_publish_and_receive)
 		      "received layer mask latched");
 }
 
+static void on_app_verb(const struct remappr_ctrl_header *h,
+			const uint8_t *payload, void *user)
+{
+	ARG_UNUSED(h);
+	ARG_UNUSED(payload);
+	ARG_UNUSED(user);
+}
+
+/* The roster and hid_state (two verbs) hold their own handler slots, so all of
+ * CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS stay free for the app; one more is
+ * refused. A fixed table of 4 ran out beside RGB sync + OLED on a rig image. */
+ZTEST(hid_state, test_services_keep_the_app_slots_free)
+{
+	const uint8_t first = 0xF0; /* verb types nothing delivers here */
+	int i;
+
+	for (i = 0; i < CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS; i++) {
+		zassert_ok(remappr_node_bus_add_control_handler(first + i,
+								on_app_verb, NULL),
+			   "app handler %d refused", i);
+	}
+	zassert_equal(remappr_node_bus_add_control_handler(first + i,
+							   on_app_verb, NULL),
+		      -ENOMEM, "table larger than services + app slots");
+}
+
 ZTEST_SUITE(hid_state, NULL, hs_setup, NULL, NULL, NULL);
