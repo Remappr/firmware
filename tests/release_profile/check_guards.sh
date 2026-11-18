@@ -30,8 +30,10 @@ fi
 kbd=(-b promicro_nrf52840/nrf52840/uf2 "$repo/app/keyboard_node")
 kbd_args=(-Dkeyboard_node_SHIELD=nrf52840_test)
 # Mouse and joystick: the shared device runtime wires auth for them too.
-mouse=(-b nrf52840dk/nrf52840 "$repo/app/mouse")
-joy=(-b nrf52840dk/nrf52840 "$repo/app/joystick")
+mouse=(-b nrf52840dk/nrf52840 "$repo/app/remappr")
+mouse_args=(-DFILE_SUFFIX=mouse)
+joy=(-b nrf52840dk/nrf52840 "$repo/app/remappr")
+joy_args=(-DFILE_SUFFIX=joystick)
 # U5A5: MCUboot with an RSA-2048 signature, for the key checks.
 u5=(-b nucleo_u5a5zj_q "$repo/app/keyboard_node")
 u5_args=(-Dkeyboard_node_SHIELD=remappr_proto_matrix)
@@ -86,15 +88,15 @@ run auth_off "CONFIG_REMAPPR_CONTROL_AUTH_WIRED" \
 	"${kbd[@]}" -S remappr-release -- "${kbd_args[@]}" \
 	-Dkeyboard_node_CONFIG_REMAPPR_CONTROL_AUTH_SVC=n
 run mouse_baseline ok \
-	"${mouse[@]}" -S remappr-release --
+	"${mouse[@]}" -S remappr-release -- "${mouse_args[@]}"
 run mouse_auth_off "CONFIG_REMAPPR_CONTROL_AUTH_WIRED" \
-	"${mouse[@]}" -S remappr-release -- \
-	-Dmouse_CONFIG_REMAPPR_CONTROL_AUTH_SVC=n
+	"${mouse[@]}" -S remappr-release -- "${mouse_args[@]}" \
+	-Dremappr_CONFIG_REMAPPR_CONTROL_AUTH_SVC=n
 run joystick_baseline ok \
-	"${joy[@]}" -S remappr-release --
+	"${joy[@]}" -S remappr-release -- "${joy_args[@]}"
 run joystick_auth_off "CONFIG_REMAPPR_CONTROL_AUTH_WIRED" \
-	"${joy[@]}" -S remappr-release -- \
-	-Djoystick_CONFIG_REMAPPR_CONTROL_AUTH_SVC=n
+	"${joy[@]}" -S remappr-release -- "${joy_args[@]}" \
+	-Dremappr_CONFIG_REMAPPR_CONTROL_AUTH_SVC=n
 run dev_key "MCUboot's development key" \
 	"${u5[@]}" -S remappr-release -- "${u5_args[@]}"
 run key_in_repo "inside the firmware repository" \

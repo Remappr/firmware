@@ -18,6 +18,12 @@ config REMAPPR_IMAGE_COPROC
 config REMAPPR_IMAGE_DONGLE
 	bool "2.4 GHz dongle: the host side of the radio"
 
+config REMAPPR_IMAGE_MOUSE
+	bool "Mouse"
+
+config REMAPPR_IMAGE_JOYSTICK
+	bool "Joystick: gamepad or flight stick"
+
 endchoice
 
 if REMAPPR_IMAGE_COPROC
@@ -26,6 +32,14 @@ endif
 
 if REMAPPR_IMAGE_DONGLE
 rsource "src/dongle/Kconfig"
+endif
+
+if REMAPPR_IMAGE_MOUSE
+rsource "src/mouse/Kconfig"
+endif
+
+if REMAPPR_IMAGE_JOYSTICK
+rsource "src/joystick/Kconfig"
 endif
 
 source "Kconfig.zephyr"

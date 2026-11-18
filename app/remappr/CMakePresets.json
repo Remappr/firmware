@@ -36,6 +36,48 @@
       "cacheVariables": {
         "FILE_SUFFIX": "dongle"
       }
+    },
+    {
+      "name": "mouse-native_sim",
+      "displayName": "mouse \u00b7 native_sim (run/debug on host)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "mouse"
+      }
+    },
+    {
+      "name": "mouse-52840-radio",
+      "displayName": "mouse \u00b7 nrf52840dk + 2.4 GHz",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "mouse",
+        "EXTRA_CONF_FILE": "radio_local_mouse.conf"
+      }
+    },
+    {
+      "name": "joystick-native_sim",
+      "displayName": "joystick \u00b7 native_sim (run/debug on host)",
+      "inherits": "native_sim",
+      "cacheVariables": {
+        "FILE_SUFFIX": "joystick"
+      }
+    },
+    {
+      "name": "joystick-52840",
+      "displayName": "joystick \u00b7 nrf52840dk (USB)",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "joystick"
+      }
+    },
+    {
+      "name": "joystick-52840-radio",
+      "displayName": "joystick \u00b7 nrf52840dk + 2.4 GHz",
+      "inherits": "nrf52840dk",
+      "cacheVariables": {
+        "FILE_SUFFIX": "joystick",
+        "EXTRA_CONF_FILE": "radio_local_joystick.conf"
+      }
     }
   ],
   "buildPresets": [
@@ -54,6 +96,26 @@
     {
       "name": "dongle-52840dk",
       "configurePreset": "dongle-52840dk"
+    },
+    {
+      "name": "mouse-native_sim",
+      "configurePreset": "mouse-native_sim"
+    },
+    {
+      "name": "mouse-52840-radio",
+      "configurePreset": "mouse-52840-radio"
+    },
+    {
+      "name": "joystick-native_sim",
+      "configurePreset": "joystick-native_sim"
+    },
+    {
+      "name": "joystick-52840",
+      "configurePreset": "joystick-52840"
+    },
+    {
+      "name": "joystick-52840-radio",
+      "configurePreset": "joystick-52840-radio"
     }
   ]
 }
