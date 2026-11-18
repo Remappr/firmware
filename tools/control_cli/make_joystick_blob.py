@@ -36,7 +36,7 @@ TBL_JOYSTICK = 28
 TBL_ACTION_BINDING = 17
 PERSONALITY_JOYSTICK = 5
 INPUTS_MAX = 6
-POSITIONS = 40  # JOYSTICK_POSITIONS_MAX (app/remappr/src/joystick)
+POSITIONS = 40  # JOYSTICK_POSITIONS_MAX (app/remappr/src/node/joystick)
 
 AXES = {"x": 0, "y": 1, "z": 2, "rx": 3, "ry": 4, "rz": 5, "off": 0xFF}
 CURVES = {"linear": 0, "aggressive": 1, "relaxed": 2, "precise": 3}

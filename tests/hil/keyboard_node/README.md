@@ -2,7 +2,7 @@
 # keyboard_node bench fixtures
 
 Configuration fragments and devicetree overlays for hardware-in-the-loop checks
-of the `keyboard` preset of [`app/remappr`](../../../app/remappr/src/keyboard/README.md). They are test assets, not
+of the `keyboard` preset of [`app/remappr`](../../../app/remappr/src/node/keyboard/README.md). They are test assets, not
 part of any product build: each one only adds devicetree nodes or Kconfig
 options on top of a normal build. Nothing in the firmware knows about them;
 everything they use is a generic feature:

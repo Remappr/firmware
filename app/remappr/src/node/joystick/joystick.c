@@ -1,5 +1,5 @@
 /*
- * Remappr Firmware — joystick_node entry point (input-layout plan §4).
+ * Remappr Firmware — joystick_node: the node runtime's joystick function (input-layout plan §4; src/node/main.c boots it and runs its step).
  *
  * Zephyr input events — gpio-keys buttons and analog-axis samples — feed the
  * joystick model (lib/joystick). A button runs its bound action
@@ -25,6 +25,8 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
+#include "node.h"
 
 LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
@@ -437,38 +439,30 @@ static const struct remappr_boot_ops boot_ops = {
 	.default_personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
 };
 
-int main(void)
+/* One loop pass (the node runtime feeds the watchdog around it). */
+static void step(void)
 {
-	LOG_INF("Remappr joystick_node boot");
-
-	int err = remappr_boot_run(&boot_ops, NULL);
-
-	if (err) {
-		return err;
+	wait_events();
+	remappr_axes_tick();
+	remappr_device_runtime_control_poll();
+	follow_settings();
+	if (k_msgq_num_used_get(&joy_msgq) == 0U) {
+		flush();
 	}
-
-	const int wdt = remappr_watchdog_add("joystick loop");
-
-	while (true) {
-		remappr_watchdog_feed(wdt);
-		wait_events();
-		remappr_axes_tick();
-		remappr_device_runtime_control_poll();
-		follow_settings();
-		if (k_msgq_num_used_get(&joy_msgq) == 0U) {
-			flush();
-		}
-	}
-
-	return 0;
 }
+
+const struct node_function node_function = {
+	.name = "joystick_node",
+	.loop_name = "joystick loop",
+	.boot = &boot_ops,
+	.step = step,
+};
 
 #else /* !CONFIG_REMAPPR_HID_GAMEPAD */
 
-int main(void)
-{
-	LOG_INF("Remappr joystick boot");
-	return 0;
-}
+/* No HID path (native_sim): the node logs its boot only. */
+const struct node_function node_function = {
+	.name = "joystick_node",
+};
 
 #endif /* CONFIG_REMAPPR_HID_GAMEPAD */

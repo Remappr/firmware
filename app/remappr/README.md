@@ -13,13 +13,17 @@ and options. Sysbuild names the image `remappr`, so image-scoped arguments are
 | --- | --- | --- | --- |
 | `coproc` | [radio coprocessor](src/coproc/README.md) | `src/coproc/` | |
 | `dongle` | [2.4 GHz dongle](src/dongle/README.md) | `src/dongle/` | partition maps `pm_static_<board>_dongle.yml` |
-| `mouse` | [mouse](src/mouse/README.md) | `src/mouse/` | 2.4 GHz: `-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf` |
-| `joystick` | [joystick](src/joystick/README.md) | `src/joystick/` | 2.4 GHz: `-Dremappr_EXTRA_CONF_FILE=radio_local_joystick.conf` |
-| `keyboard` | [keyboard](src/keyboard/README.md) | `src/keyboard/` | 2.4 GHz: `radio_local_keyboard.conf`; election: `election_keyboard.conf`; MCUboot on lm20 / U575 / U5A5 (`sysbuild_keyboard.conf` turns on `SB_CONFIG_REMAPPR_MCUBOOT`; boards in `Kconfig.sysbuild`; flash map in `sysbuild/`) |
+| `mouse` | [mouse](src/node/mouse/README.md) | `src/node/mouse/` | 2.4 GHz: `-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf` |
+| `joystick` | [joystick](src/node/joystick/README.md) | `src/node/joystick/` | 2.4 GHz: `-Dremappr_EXTRA_CONF_FILE=radio_local_joystick.conf` |
+| `keyboard` | [keyboard](src/node/keyboard/README.md) | `src/node/keyboard/` | 2.4 GHz: `radio_local_keyboard.conf`; election: `election_keyboard.conf`; MCUboot on lm20 / U575 / U5A5 (`sysbuild_keyboard.conf` turns on `SB_CONFIG_REMAPPR_MCUBOOT`; boards in `Kconfig.sysbuild`; flash map in `sysbuild/`) |
 | `sim` | [cluster simulator node](src/sim/README.md) | `src/sim/` | test harness for `tools/cluster_sim`; role fragments `main_sim.conf`, `election_sim.conf`, `config_sync_sim.conf`; demo services `rgb_sim.conf`, `haptic_sim.conf`, `oled_sim.conf` |
 
-The mouse, joystick and keyboard sources merge into one `src/node/` runtime
-later in D2.
+The keyboard, mouse and joystick are functions of one node runtime,
+`src/node/`. Its `main.c` is the only `main()` of these images: it boots the
+function through `remappr_boot_run()` and runs its loop. Each preset picks one
+function (`CONFIG_REMAPPR_IMAGE_NODE` plus `CONFIG_REMAPPR_NODE_KEYBOARD`,
+`_MOUSE` or `_JOYSTICK`), whose `node_function` (`src/node/node.h`) supplies the
+boot steps and one loop step.
 
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc
