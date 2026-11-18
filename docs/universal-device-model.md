@@ -311,7 +311,11 @@ runtime modules select it), then moved the mouse and the joystick onto
 (`mouse_config_boot_load`, `joystick_config_boot_load`), the pipeline hook
 applies it. That costs them about 1.4 KB of ROM (the boot core, the config caps
 check, the role resolver). The keyboards without safe mode (`kbd_dk` and the
-rest) move next.
+rest) moved with them: the keyboard's hand-rolled boot is gone, its runtime
+modules (the parts, RGB, haptic, OLED) start in the boot's module phase,
+before the pipelines and the transports, as on the safe-mode boards, and the
+role glue (`REMAPPR_ROLE_MGR_SVC`) is off on every keyboard. Every node image
+now boots through `remappr_boot_run()`.
 
 Boot checks the loaded config against the board's capabilities. A cluster
 coordinator binds hardware its own board lacks (a follower's encoder or
