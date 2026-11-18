@@ -675,9 +675,11 @@ static void kb_input_start(void)
  *
  * keyboard_node is the reference migration to remappr_boot_run(): the same init
  * steps as the legacy path, but sequenced by the boot core (HAL -> caps ->
- * config -> role -> modules -> pipelines -> transports). The personality is the
- * app's KEYBOARD_NODE default (a stored config may declare it explicitly once
- * config_load is wired into boot). Enabled with CONFIG_REMAPPR_BOOT_SEQUENCE=y.
+ * config -> role -> modules -> pipelines -> transports). Boot reads the stored
+ * config (kb_boot_config_load), checks it against the board and takes the
+ * personality it declares; a config that declares none (every one from before
+ * TBL_PERSONALITY) gets the app's KEYBOARD_NODE default. Enabled with
+ * CONFIG_REMAPPR_BOOT_SEQUENCE=y.
  */
 
 #include <remappr/boot.h>
@@ -744,12 +746,30 @@ static int kb_boot_transports(const struct remappr_role_output *role)
 	return 0;
 }
 
+/* What a stored config may bind beyond this board's own hardware: a cluster
+ * coordinator binds the encoders and sliders of its followers (the store gate
+ * allows the same, kb_config.c KB_ENCODER_SPACE / KB_SLIDER_SPACE). Without
+ * this, boot refused a keymap that binds a follower's encoder on a board with
+ * none. */
+#if defined(CONFIG_REMAPPR_KB_CFG_CLUSTER_ENCODERS) && (CONFIG_REMAPPR_KB_CFG_CLUSTER_ENCODERS > 0)
+#define KB_BOOT_CLUSTER_ENCODERS REMAPPR_CAP_ENCODERS
+#else
+#define KB_BOOT_CLUSTER_ENCODERS 0U
+#endif
+#if defined(CONFIG_REMAPPR_SLIDER_SVC) && (CONFIG_REMAPPR_SLIDER_REMOTE_MAX > 0)
+#define KB_BOOT_CLUSTER_SLIDERS REMAPPR_CAP_SLIDERS
+#else
+#define KB_BOOT_CLUSTER_SLIDERS 0U
+#endif
+
 static const struct remappr_boot_ops kb_boot_ops = {
 	.hal_init = kb_boot_hal,
 	.board_caps = kb_boot_caps,
+	.config_load = kb_boot_config_load,
 	.pipelines_start = kb_boot_pipelines,
 	.transports_start = kb_boot_transports,
 	.default_personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+	.config_extra_caps = KB_BOOT_CLUSTER_ENCODERS | KB_BOOT_CLUSTER_SLIDERS,
 };
 
 int main(void)

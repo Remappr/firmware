@@ -1,0 +1,241 @@
+// Pattern check: no GoF pattern (-) — rejected — plain ztest suite for the device config store gate over the flash simulator
+/*
+ * Tests for the device config service (subsys/remappr/device_config) on the
+ * flash simulator: which configs the store gate keeps for an image, with and
+ * without the accept-missing-personality flag, and the boot-time open / load
+ * that hands the active config to remappr_boot_run() before it is applied.
+ *
+ * The service keeps its state for the life of an image, so each test starts a
+ * new "boot": it wipes or keeps the flash and opens the store with a fresh
+ * descriptor.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <string.h>
+
+#include <zephyr/storage/flash_map.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/ztest.h>
+
+#include <remappr/config_blob.h>
+#include <remappr/control.h>
+#include <remappr/device_config.h>
+
+#include "blob_builder.h" /* from tests/config_blob/src (see CMakeLists) */
+
+static unsigned int applied_blob;     /* apply() calls with a config */
+static unsigned int applied_defaults; /* apply() calls with NULL */
+static uint32_t applied_version;
+
+static int apply(const uint8_t *blob, size_t len)
+{
+	if (blob == NULL) {
+		applied_defaults++;
+		return 0;
+	}
+	zassert_true(len >= REMAPPR_BLOB_HEADER_LEN, "a whole blob");
+	applied_blob++;
+	applied_version = sys_get_le32(&blob[8]);
+	return 0;
+}
+
+/* One descriptor per boot: the service takes a new pointer as a new image. */
+static struct remappr_device_config_desc boots[16];
+static unsigned int boot_count;
+
+static const struct remappr_device_config_desc *boot(bool accept_missing)
+{
+	zassert_true(boot_count < ARRAY_SIZE(boots), "add descriptors for more boots");
+
+	struct remappr_device_config_desc *d = &boots[boot_count++];
+
+	*d = (struct remappr_device_config_desc){
+		.info = {.schema_version = 2, .fw_minor = 1,
+			 .role = REMAPPR_ROLE_NODE,
+			 .personality = REMAPPR_PERSONALITY_KEYBOARD_NODE},
+		.personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
+		.accept_missing_personality = accept_missing,
+		.apply = apply,
+	};
+	applied_blob = 0;
+	applied_defaults = 0;
+	applied_version = 0;
+	return d;
+}
+
+static void wipe(void)
+{
+	const struct flash_area *fa;
+
+	zassert_ok(flash_area_open(FIXED_PARTITION_ID(config_a_partition), &fa));
+	zassert_ok(flash_area_erase(fa, 0, fa->fa_size));
+	flash_area_close(fa);
+	zassert_ok(flash_area_open(FIXED_PARTITION_ID(config_b_partition), &fa));
+	zassert_ok(flash_area_erase(fa, 0, fa->fa_size));
+	flash_area_close(fa);
+}
+
+/* A minimal config: one LAYER table, and TBL_PERSONALITY when @p personality
+ * is not UNKNOWN. Padded to the 16-byte blob alignment, as the host pads. */
+static void build(struct bb *b, uint32_t ver, enum remappr_personality personality)
+{
+	bb_init(b);
+	bb_layer(b, 1, 1, 200, 5);
+	if (personality != REMAPPR_PERSONALITY_UNKNOWN) {
+		bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+		bb_put8(b, (uint8_t)personality);
+		bb_table_end(b);
+	}
+	bb_finalize(b, 1, 1, ver);
+	while ((b->len % 16U) != 0U) {
+		bb_put8(b, 0); /* after the body: the decoders stop at body_len */
+	}
+}
+
+static uint8_t req(uint8_t cmd, const uint8_t *arg, uint16_t arg_len)
+{
+	static uint8_t buf[4 + BB_CAP];
+	uint8_t resp[64];
+
+	buf[0] = cmd;
+	buf[1] = 0x42;
+	buf[2] = (uint8_t)(arg_len & 0xFF);
+	buf[3] = (uint8_t)(arg_len >> 8);
+	if (arg_len != 0U) {
+		memcpy(&buf[4], arg, arg_len);
+	}
+	zassert_true(remappr_device_config_dispatch(buf, 4U + arg_len, resp, sizeof(resp)) >=
+			     REMAPPR_CONTROL_RESP_HDR_LEN, "a reply");
+	return resp[2];
+}
+
+/* Push a config through the protocol. @return the VALIDATE status when it is
+ * refused there, else the COMMIT status. */
+static uint8_t push(uint32_t ver, enum remappr_personality personality)
+{
+	static struct bb b;
+
+	build(&b, ver, personality);
+	zassert_equal(req(REMAPPR_CMD_WRITE_CONFIG_BEGIN, NULL, 0), REMAPPR_CTRL_OK, "begin");
+	zassert_equal(req(REMAPPR_CMD_WRITE_CONFIG_CHUNK, b.buf, (uint16_t)b.len),
+		      REMAPPR_CTRL_OK, "chunk");
+
+	const uint8_t v = req(REMAPPR_CMD_VALIDATE_CONFIG, NULL, 0);
+
+	return (v != REMAPPR_CTRL_OK) ? v : req(REMAPPR_CMD_COMMIT_CONFIG, NULL, 0);
+}
+
+ZTEST(device_config, test_empty_store_runs_on_defaults)
+{
+	const uint8_t *blob;
+	size_t len;
+
+	wipe();
+
+	const struct remappr_device_config_desc *d = boot(false);
+
+	zassert_ok(remappr_device_config_open(d), "an empty store opens");
+	zassert_equal(remappr_device_config_load(&blob, &len), -ENOENT, "nothing to load");
+	zassert_equal(applied_defaults, 0U, "opening applies nothing");
+
+	zassert_ok(remappr_device_config_init(d));
+	zassert_equal(applied_defaults, 1U, "init applies the defaults");
+	zassert_equal(applied_blob, 0U, "and no config");
+	zassert_false(remappr_device_config_active(NULL), "no active config");
+}
+
+/* Without the flag a config must name the image: one from before
+ * TBL_PERSONALITY is refused, as on the mouse and the dongle today. */
+ZTEST(device_config, test_missing_personality_refused_by_default)
+{
+	const uint8_t *blob;
+	size_t len;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(false)));
+
+	zassert_not_equal(push(3, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK,
+			  "a config that names no device is refused");
+	zassert_equal(applied_blob, 0U, "nothing applied");
+	zassert_equal(remappr_device_config_load(&blob, &len), -ENOENT, "nothing active");
+
+	zassert_equal(push(4, REMAPPR_PERSONALITY_KEYBOARD_NODE), REMAPPR_CTRL_OK,
+		      "a config that names this image is kept");
+	zassert_equal(applied_version, 4U, "and applied");
+}
+
+/* With the flag (the keyboard: shipped devices hold configs without the
+ * table) a config that names no device is this image's own. One that names
+ * another device is still refused. */
+ZTEST(device_config, test_missing_personality_accepted_with_flag)
+{
+	uint32_t ver = 0;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+
+	zassert_equal(push(5, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK,
+		      "a config without the table is kept");
+	zassert_equal(applied_blob, 1U, "applied once");
+	zassert_equal(applied_version, 5U, "the pushed config");
+	zassert_true(remappr_device_config_active(&ver), "active");
+	zassert_equal(ver, 5U, "at its version");
+
+	zassert_not_equal(push(6, REMAPPR_PERSONALITY_MOUSE_NODE), REMAPPR_CTRL_OK,
+			  "a mouse config is not a keyboard's, flag or not");
+	zassert_true(remappr_device_config_active(&ver), "the old config stays active");
+	zassert_equal(ver, 5U, "unchanged");
+
+	zassert_equal(push(7, REMAPPR_PERSONALITY_KEYBOARD_NODE), REMAPPR_CTRL_OK,
+		      "a config that names this image is kept too");
+	zassert_equal(applied_version, 7U, "and applied");
+}
+
+/* The next boot: the store is opened and the active config handed to the boot
+ * path BEFORE anything is applied; init then applies it without opening the
+ * store a second time. */
+ZTEST(device_config, test_boot_loads_before_it_applies)
+{
+	const uint8_t *blob;
+	size_t len;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+	zassert_equal(push(9, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK, "stored");
+
+	const struct remappr_device_config_desc *d = boot(true); /* reboot */
+
+	zassert_ok(remappr_device_config_open(d));
+	zassert_ok(remappr_device_config_load(&blob, &len), "the boot path gets the config");
+	zassert_equal(sys_get_le32(&blob[8]), 9U, "the stored one");
+	zassert_ok(remappr_blob_validate(blob, len, NULL), "whole and valid");
+	zassert_equal(applied_blob + applied_defaults, 0U, "nothing applied yet");
+
+	zassert_ok(remappr_device_config_open(d), "opening again is a no-op");
+	zassert_ok(remappr_device_config_init(d));
+	zassert_equal(applied_blob, 1U, "init applies the stored config");
+	zassert_equal(applied_version, 9U, "the same one");
+}
+
+/* The flag is the image's, checked on every boot: a strict image does not
+ * keep a config a lenient one stored. */
+ZTEST(device_config, test_stored_config_regated_on_boot)
+{
+	const uint8_t *blob;
+	size_t len;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+	zassert_equal(push(11, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK, "stored");
+
+	const struct remappr_device_config_desc *d = boot(false); /* strict image */
+
+	zassert_ok(remappr_device_config_open(d));
+	zassert_equal(remappr_device_config_load(&blob, &len), -ENOENT,
+		      "a config that names no device is not this image's");
+	zassert_ok(remappr_device_config_init(d));
+	zassert_equal(applied_defaults, 1U, "it runs on the defaults");
+}
+
+ZTEST_SUITE(device_config, NULL, NULL, NULL, NULL, NULL);
