@@ -13,9 +13,14 @@
 #define REMAPPR_MOUSE_CONFIG_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <remappr/mouse.h>
+
+/** The boot path's config-load hook (remappr/boot.h): open the store (the
+ *  live overrides first) and hand back the active config, or -ENOENT. */
+int mouse_config_boot_load(const uint8_t **blob, size_t *len);
 
 /** Load the stored config (or the defaults) and wire the MOUSE verbs. Call
  *  after the USB control interface is registered and before the loop starts. */

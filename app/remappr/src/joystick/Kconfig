@@ -3,6 +3,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+# The image boots through the unified boot path, remappr_boot_run() (ruling
+# Q16, docs/universal-device-model.md §3.3): it reads and checks the stored
+# config and resolves the role. No runtime module runs here, so the module
+# manager stays out of the image.
+config REMAPPR_BOOT_SEQUENCE
+	default y if REMAPPR_HID_GAMEPAD
+
 config REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH
 	int "Input events queued for the report loop"
 	default 32

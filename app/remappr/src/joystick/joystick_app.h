@@ -21,6 +21,7 @@
 #define REMAPPR_JOYSTICK_APP_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <zephyr/device.h>
@@ -63,6 +64,10 @@ int joystick_dpad_dir(uint16_t code);
 
 
 /* ---- joystick_config.c: what the config and the app set ------------------ */
+
+/** The boot path's config-load hook (remappr/boot.h): open the store (the
+ *  board's stick layout first) and hand back the active config, or -ENOENT. */
+int joystick_config_boot_load(const uint8_t **blob, size_t *len);
 
 /** Load the stored config (or the defaults), the calibration and wire the
  *  JOYSTICK verbs. Call after the control interface is registered. */

@@ -360,35 +360,57 @@ static void sticks_radial(const struct remappr_input_table *t)
 }
 #endif
 
-int joystick_config_init(void)
-{
-	static struct remappr_device_config_desc desc = {
-		.info = {
-			.schema_version = REMAPPR_BLOB_READER_VERSION,
-			.fw_major = APP_VERSION_MAJOR,
-			.fw_minor = APP_VERSION_MINOR,
-			.fw_patch = APP_PATCHLEVEL,
-			.role = REMAPPR_ROLE_NODE,
-			.personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
-		},
+static struct remappr_device_config_desc desc = {
+	.info = {
+		.schema_version = REMAPPR_BLOB_READER_VERSION,
+		.fw_major = APP_VERSION_MAJOR,
+		.fw_minor = APP_VERSION_MINOR,
+		.fw_patch = APP_PATCHLEVEL,
+		.role = REMAPPR_ROLE_NODE,
 		.personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
-		.check = check,
-		.apply = apply,
-	};
+	},
+	.personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
+	.check = check,
+	.apply = apply,
+};
+static bool opened;
+#if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
+static struct remappr_input_table inputs;
+static bool has_layout;
+#endif
 
+/* Open the store (once): what must be in place before it is read. */
+static int config_open(void)
+{
+	if (opened) {
+		return 0;
+	}
+	opened = true;
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)
 	/* Where the stick, the d-pad and the buttons sit, when the board says;
 	 * its sticks' inputs are radial by default, so this comes before the
-	 * parts settle. */
-	static struct remappr_input_table inputs;
-	bool has_layout = remappr_input_layout_dt(&inputs);
-
+	 * parts settle (opening the store starts them). */
+	has_layout = remappr_input_layout_dt(&inputs);
 	if (has_layout) {
 		sticks_radial(&inputs);
 	}
 #endif
 	/* The hardware this joystick reports to the host (input-layout plan §1). */
 	desc.info.hw_caps = remappr_caps_runtime();
+	return remappr_device_config_open(&desc);
+}
+
+int joystick_config_boot_load(const uint8_t **blob, size_t *len)
+{
+	int rc = config_open();
+
+	return rc ? rc : remappr_device_config_load(blob, len);
+}
+
+int joystick_config_init(void)
+{
+	(void)config_open();
+
 	int rc = remappr_device_config_init(&desc);
 
 	/* The runtime serves the control transports (USB, the dongle relay) into
@@ -409,6 +431,13 @@ int joystick_config_init(void)
 }
 
 #else /* !CONFIG_REMAPPR_DEVICE_CONFIG */
+
+int joystick_config_boot_load(const uint8_t **blob, size_t *len)
+{
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	return -ENOENT; /* no store: the image runs on its built-in settings */
+}
 
 int joystick_config_init(void)
 {

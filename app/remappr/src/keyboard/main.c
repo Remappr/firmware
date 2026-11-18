@@ -73,7 +73,6 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 
 #include <remappr/behavior.h>
 #include <remappr/board_caps.h> /* kb_caps_bits(): boot caps + control map */
-#include <remappr/role_mgr_svc.h> /* remappr_modules_start(): UI services */
 #if defined(CONFIG_REMAPPR_RGB_LED)
 #include <remappr/rgb_led.h> /* run-loop active-layer follow + kb_rgb_boot_seed effect */
 #endif
@@ -670,17 +669,18 @@ static void kb_input_start(void)
 }
 #endif
 
-#if defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+#if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+#error "the keyboard boots through remappr_boot_run() (CONFIG_REMAPPR_BOOT_SEQUENCE)"
+#endif
 
-/* ---- Phase D: unified boot path (opt-in) --------------------------------
+/* ---- boot: remappr_boot_run() sequences these (ruling Q16) ---------------
  *
- * keyboard_node is the reference migration to remappr_boot_run(): the same init
- * steps as the legacy path, but sequenced by the boot core (HAL -> caps ->
- * config -> role -> modules -> pipelines -> transports). Boot reads the stored
- * config (kb_boot_config_load), checks it against the board and takes the
- * personality it declares; a config that declares none (every one from before
- * TBL_PERSONALITY) gets the app's KEYBOARD_NODE default. Enabled with
- * CONFIG_REMAPPR_BOOT_SEQUENCE=y.
+ * The boot core runs HAL -> caps -> config -> role -> modules -> pipelines ->
+ * transports. Boot reads the stored config (kb_boot_config_load), checks it
+ * against the board and takes the personality it declares; a config that
+ * declares none (every one from before TBL_PERSONALITY) gets the app's
+ * KEYBOARD_NODE default. The runtime modules (the parts, RGB, haptic, OLED)
+ * start in the module phase, before the pipelines and the transports.
  */
 
 #include <remappr/boot.h>
@@ -775,7 +775,7 @@ static const struct remappr_boot_ops kb_boot_ops = {
 
 int main(void)
 {
-	LOG_INF("Remappr keyboard_node boot (unified)");
+	LOG_INF("Remappr keyboard_node boot");
 
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 	/* Wire the retained-RAM boot counter at runtime (the backend pointer is not
@@ -792,40 +792,6 @@ int main(void)
 	return 0;
 }
 
-#else /* legacy hand-rolled boot (default) */
-
-int main(void)
-{
-	int err;
-
-	LOG_INF("Remappr keyboard_node boot");
-
-	/* Engine first: it starts the device config service (load_stored_config),
-	 * whose control core the control transport serves. */
-	engine_setup();
-
-	err = kb_start_transports();
-	if (err) {
-		return err;
-	}
-
-	/* UI services (RGB, haptic, OLED, ...) start as modules, after the node
-	 * bus is up so their cluster sinks see its traffic from the first frame. */
-	(void)remappr_modules_start(REMAPPR_PERSONALITY_KEYBOARD_NODE);
-
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	kb_rgb_boot_seed();
-#endif
-
-#if defined(CONFIG_REMAPPR_UI_INPUT_SVC)
-	kb_input_start();
-#endif
-
-	kb_run_loop();
-	return 0;
-}
-
-#endif /* CONFIG_REMAPPR_BOOT_SEQUENCE */
 
 #else /* !CONFIG_REMAPPR_BEHAVIOR — direct M1 path */
 
