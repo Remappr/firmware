@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/function.h>
 #include <remappr/control.h>
 #include <remappr/control_contributor.h>
 #include <remappr/config_blob.h>
@@ -1310,6 +1311,36 @@ ZTEST(control, test_get_personality_map_common_0x04)
 	zassert_equal(d[2], REMAPPR_UCH_VERSION, "proto_major == 2");
 	zassert_true(d[3] >= 1, "at least one namespace served");
 	zassert_equal(d[4], REMAPPR_NS_COMMON, "first served namespace is COMMON");
+}
+
+/* §3.4: the u32 function_bits tail follows hw_caps, so a v1 client that stops
+ * at hw_caps reads the same bytes as before. */
+ZTEST(control, test_personality_map_function_bits_tail)
+{
+	setup_all();
+	uint8_t resp[128];
+
+	req_uch(REMAPPR_NS_COMMON, 0x05, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+
+	const uint8_t *d = uni_data(resp);
+	const size_t hw_caps_at = 4U + 3U * d[3];
+	const uint16_t dlen = rd16(&resp[URESP_INNER + 4]);
+
+	zassert_equal(dlen, hw_caps_at + 4U + 4U, "hw_caps then a u32 tail");
+	zassert_equal(sys_get_le32(&d[hw_caps_at + 4U]), REMAPPR_FUNCTION_BITS,
+		      "function_bits");
+}
+
+/* The bit values are a wire ABI (mirrored in remappr_proto.py and protocol.ts). */
+ZTEST(control, test_function_bits_are_frozen)
+{
+	zassert_equal(REMAPPR_FN_KBD, 0x01U);
+	zassert_equal(REMAPPR_FN_CONSUMER, 0x02U);
+	zassert_equal(REMAPPR_FN_SYSCTRL, 0x04U);
+	zassert_equal(REMAPPR_FN_POINTER, 0x08U);
+	zassert_equal(REMAPPR_FN_GAMEPAD, 0x10U);
 }
 
 ZTEST(control, test_get_manifest_common_0x05)

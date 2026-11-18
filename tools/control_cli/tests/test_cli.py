@@ -169,3 +169,19 @@ def test_get_master_other_error_raises(node, link):
     node.handlers[(NS_DONGLE, 0x06)] = lambda a, t: (ERR_CMD, b"")
     with pytest.raises(StatusError):
         cc.cmd_get_master(link)
+
+
+def test_personality_map_function_bits_tail():
+    from remappr_proto import function_bits_of, function_names, hw_caps_of
+
+    head = bytes([0, 1, 2, 1, 0x00, 0xFF, 0xFF])  # role, personality, v2, 1 ns
+    caps = (0x0002).to_bytes(4, "little")
+    old = head + caps  # firmware from before the tail
+    new = old + (0x07).to_bytes(4, "little")  # keyboard, consumer, system-control
+
+    assert hw_caps_of(new) == hw_caps_of(old) == 0x0002
+    assert function_bits_of(old) is None
+    assert function_bits_of(new) == 0x07
+    assert function_bits_of(head) is None
+    assert function_names(0x18) == "pointer, gamepad"
+    assert function_names(0) == "none"
