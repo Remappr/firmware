@@ -25,15 +25,15 @@
  },
  "app.remappr.joystick.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 59648,
-  "used_rom": 180224
+  "used_rom": 182272
  },
  "app.remappr.joystick.nrf52840dk.release@nrf52840dk/nrf52840": {
   "used_ram": 41472,
-  "used_rom": 168960
+  "used_rom": 169984
  },
  "app.remappr.joystick.nrf52840dk@nrf52840dk/nrf52840": {
   "used_ram": 28160,
-  "used_rom": 124928
+  "used_rom": 125952
  },
  "app.remappr.keyboard.nrf52840dk.matrix@nrf52840dk/nrf52840": {
   "used_ram": 28928,
@@ -113,15 +113,15 @@
  },
  "app.remappr.mouse.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 59648,
-  "used_rom": 186368
+  "used_rom": 187392
  },
  "app.remappr.mouse.nrf52840dk.release@nrf52840dk/nrf52840": {
   "used_ram": 41216,
-  "used_rom": 175104
+  "used_rom": 176128
  },
  "app.remappr.mouse.nrf52840dk@nrf52840dk/nrf52840": {
   "used_ram": 27904,
-  "used_rom": 131072
+  "used_rom": 132096
  },
  "app.remappr.sim.nrf52840dk.ui@nrf52840dk/nrf52840": {
   "used_ram": 20736,

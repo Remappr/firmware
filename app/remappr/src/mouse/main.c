@@ -31,6 +31,8 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <remappr/watchdog.h>
 #include <remappr/action.h>
 #include <remappr/app_loop.h>
+#include <remappr/board_caps.h>
+#include <remappr/boot.h>
 #include <remappr/device_runtime.h>
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
@@ -420,11 +422,15 @@ static void ingress_init(void)
 
 #endif /* CONFIG_REMAPPR_UI_INPUT_SVC */
 
-int main(void)
+#if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+#error "the mouse boots through remappr_boot_run() (CONFIG_REMAPPR_BOOT_SEQUENCE)"
+#endif
+
+/* ---- boot: remappr_boot_run() sequences these (ruling Q16) ---- */
+
+static int boot_hal(void)
 {
 	int err;
-
-	LOG_INF("Remappr mouse_node boot");
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 	/* Registered before the HID mouse starts the shared USB device, so the
@@ -438,11 +444,25 @@ int main(void)
 	err = remappr_hid_mouse_init();
 	if (err) {
 		LOG_ERR("HID mouse init failed (%d)", err);
-		return err;
 	}
+	return err;
+}
+
+static const struct remappr_capabilities *boot_caps(void)
+{
+	static struct remappr_capabilities caps;
+
+	caps.bits = remappr_caps_runtime();
+	return &caps;
+}
+
+static int boot_pipelines(const struct remappr_role_output *role)
+{
+	ARG_UNUSED(role);
 
 	/* Before the radio: the config's radio settings are kept until it starts. */
-	err = mouse_config_init();
+	int err = mouse_config_init();
+
 	if (err) {
 		LOG_WRN("Mouse config init (%d); running on defaults", err);
 	}
@@ -450,8 +470,19 @@ int main(void)
 	seen_generation = mouse_config_generation();
 	seen_applied = mouse_config_applied();
 
+	ingress_init();
+	remappr_mouse_reset(&acc);
+	remappr_mouse_xform_reset(&xform);
+	return 0;
+}
+
+static int boot_transports(const struct remappr_role_output *role)
+{
+	ARG_UNUSED(role);
+
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	err = remappr_radio_init();
+	int err = remappr_radio_init();
+
 	if (err) {
 		LOG_ERR("Radio link init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still moves. */
@@ -462,17 +493,32 @@ int main(void)
 	 * radio sleep (never on external power). */
 	(void)remappr_power_svc_start();
 #endif
-
-	ingress_init();
-
 #if defined(CONFIG_REMAPPR_HOST_LINK)
 	/* Register the USB (+ 2.4 GHz) pointer sinks now that their transports are
 	 * up, so the report rides one arbitrated host link (N7). */
 	remappr_host_link_register_builtins();
 #endif
+	return 0;
+}
 
-	remappr_mouse_reset(&acc);
-	remappr_mouse_xform_reset(&xform);
+static const struct remappr_boot_ops boot_ops = {
+	.hal_init = boot_hal,
+	.board_caps = boot_caps,
+	.config_load = mouse_config_boot_load,
+	.pipelines_start = boot_pipelines,
+	.transports_start = boot_transports,
+	.default_personality = REMAPPR_PERSONALITY_MOUSE_NODE,
+};
+
+int main(void)
+{
+	LOG_INF("Remappr mouse_node boot");
+
+	int err = remappr_boot_run(&boot_ops, NULL);
+
+	if (err) {
+		return err;
+	}
 
 	const int wdt = remappr_watchdog_add("mouse loop");
 

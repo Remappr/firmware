@@ -507,31 +507,51 @@ static const struct remappr_control_mouse_ops mouse_ops = {
 	.set_scroll_mode = set_scroll_mode,
 };
 
-int mouse_config_init(void)
-{
-	static struct remappr_device_config_desc desc = {
-		.info = {
-			.schema_version = REMAPPR_BLOB_READER_VERSION,
-			.fw_major = APP_VERSION_MAJOR,
-			.fw_minor = APP_VERSION_MINOR,
-			.fw_patch = APP_PATCHLEVEL,
-			.role = REMAPPR_ROLE_NODE,
-			.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
-		},
+static struct remappr_device_config_desc desc = {
+	.info = {
+		.schema_version = REMAPPR_BLOB_READER_VERSION,
+		.fw_major = APP_VERSION_MAJOR,
+		.fw_minor = APP_VERSION_MINOR,
+		.fw_patch = APP_PATCHLEVEL,
+		.role = REMAPPR_ROLE_NODE,
 		.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
-		.check = check,
-		.apply = apply,
+	},
+	.personality = REMAPPR_PERSONALITY_MOUSE_NODE,
+	.check = check,
+	.apply = apply,
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-		.link_up = remappr_radio_ready,
+	.link_up = remappr_radio_ready,
 #endif
-	};
+};
+static bool opened;
 
+/* Open the store (once): what must be in place before it is read. */
+static int config_open(void)
+{
+	if (opened) {
+		return 0;
+	}
+	opened = true;
 	/* The hardware this mouse reports to the host (input-layout plan §1). */
 	desc.info.hw_caps = remappr_caps_runtime();
 	/* The overrides must be in place before the stored config is applied, so
 	 * apply() can tell whether they still belong to it. */
 	live_load();
 	live_validate();
+	return remappr_device_config_open(&desc);
+}
+
+int mouse_config_boot_load(const uint8_t **blob, size_t *len)
+{
+	int rc = config_open();
+
+	return rc ? rc : remappr_device_config_load(blob, len);
+}
+
+int mouse_config_init(void)
+{
+	(void)config_open();
+
 	int rc = remappr_device_config_init(&desc);
 
 	/* The runtime serves the control transports (USB, the dongle relay) into
@@ -560,6 +580,13 @@ int mouse_config_init(void)
 }
 
 #else /* !CONFIG_REMAPPR_DEVICE_CONFIG */
+
+int mouse_config_boot_load(const uint8_t **blob, size_t *len)
+{
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	return -ENOENT; /* no store: the image runs on its built-in settings */
+}
 
 int mouse_config_init(void)
 {
