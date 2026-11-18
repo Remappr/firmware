@@ -1,0 +1,11 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr control device_runtime
+tests:
+  remappr.device_runtime: {}
+  remappr.device_runtime.auth:
+    extra_args: EXTRA_CONF_FILE=auth.conf
+    tags: control_auth crypto

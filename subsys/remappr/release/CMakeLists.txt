@@ -60,7 +60,8 @@ if(CONFIG_REMAPPR_CONTROL AND NOT CONFIG_REMAPPR_CONTROL_AUTH_WIRED)
   message(WARNING
     "${_rel_tag}: this image has the control protocol (CONFIG_REMAPPR_CONTROL) "
     "but its app does not wire control auth, so any host can rewrite its "
-    "config. Only keyboard_node wires auth today.")
+    "config. The node images (keyboard_node, mouse, joystick) wire auth "
+    "through the device runtime; the dongle does not yet.")
 endif()
 
 # --- MCUboot signing key ----------------------------------------------------

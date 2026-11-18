@@ -8,9 +8,9 @@
  * accumulator into one report and sent over the host link (USB first, then the
  * 2.4 GHz dongle).
  *
- * Between events the loop serves the control plane (USB control interface and
- * the dongle relay), so a COMMIT or a live MOUSE verb changes the settings on
- * this same thread.
+ * Between events the loop serves the control plane (the device runtime: USB
+ * control interface and the dongle relay), so a COMMIT or a live MOUSE verb
+ * changes the settings on this same thread.
  *
  * On boards without the HID path (e.g. native_sim, which has no USB
  * controller), this compiles down to the boot log only — keeping the CI smoke
@@ -31,7 +31,7 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #include <remappr/watchdog.h>
 #include <remappr/action.h>
 #include <remappr/app_loop.h>
-#include <remappr/battery_svc.h>
+#include <remappr/device_runtime.h>
 #include <remappr/hid_mouse.h>
 #include <remappr/mouse.h>
 #include <remappr/report_rate.h>
@@ -153,39 +153,13 @@ static void route_device(const struct remappr_output_descriptor *d)
 				   d->pressed);
 }
 
-/* Forget the bonded dongle and re-arm for a fresh pair (&unpair). */
-static void unpair(void)
-{
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	const int err = remappr_radio_unpair();
-
-	if (err != 0) {
-		LOG_WRN("Unpair not queued (%d)", err);
-		return;
-	}
-	LOG_INF("Unpair: forgetting the dongle, pairing afresh");
-#else
-	LOG_INF("Unpair: no radio link; nothing to forget");
-#endif
-}
-
 /* The system verbs a mouse does (remappr_personality_can_system), on press:
  * show the charge on its LEDs / display (no battery service = nothing shown),
  * and forget its dongle to pair afresh. */
 static void route_system(const struct remappr_output_descriptor *d)
 {
-	if (!d->pressed) {
-		return;
-	}
-	switch (d->u.system.action) {
-	case REMAPPR_SYS_BATTERY_SHOW:
-		remappr_battery_svc_show();
-		return;
-	case REMAPPR_SYS_UNPAIR:
-		unpair();
-		return;
-	default:
-		return;
+	if (d->pressed) {
+		(void)remappr_device_runtime_system_action((uint8_t)d->u.system.action);
 	}
 }
 
@@ -521,7 +495,7 @@ int main(void)
 		if (held_back) {
 			flush();
 		}
-		mouse_control_poll();
+		remappr_device_runtime_control_poll();
 		follow_settings();
 	}
 

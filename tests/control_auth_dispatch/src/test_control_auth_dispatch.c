@@ -917,12 +917,13 @@ ZTEST(control_auth_dispatch, test_owner_after_dispatch_transitions)
 
 /* ---- cross-transport owner guard: integration vs a REAL session ------
  *
- * Mirror keyboard_node's control_dispatch_one()/control_poll() glue. The only
+ * Mirror the device runtime's control glue (subsys/remappr/device_runtime,
+ * remappr_device_runtime_control_serve()/_poll()). The only
  * part NOT covered by the pure predicate tests above is the surrounding
  * transport plumbing (msgq poll, which send fn) — the DECISION points below call
  * the SAME extracted helpers the firmware uses, driving a REAL auth session
  * through real handshakes, so the guard is proven on the production code path
- * rather than against a replica that could silently drift from main.c. */
+ * rather than against a replica that could silently drift from the runtime. */
 
 static const void *g_owner; /* mirrors ctrl_session_owner in main.c */
 
