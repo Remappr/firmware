@@ -24,9 +24,7 @@
 
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR)
 
-#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
-#include <remappr/config_consumer.h>
-#endif
+#include <remappr/config_consumer.h> /* the keyboard's tables register as consumers */
 #include <remappr/behavior.h> /* engine pool element types (combo/macro/...) */
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6) */
 #if IS_ENABLED(CONFIG_REMAPPR_BATTERY)
@@ -132,6 +130,14 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 /* Decode storage for an app-pushed config blob (§19), sized by Kconfig
  * (CONFIG_REMAPPR_KB_CFG_*) and, for the bindings that name the board's own
  * inputs, by the devicetree. The active blob is held in cfg_scratch. */
+/* The engine has loaded its boot config (or found none): from here on a
+ * config arrives by COMMIT. Set by load_stored_config(). */
+static bool kb_config_booted;
+
+/* The keyboard reads its tables through the consumer list (kb_tbl_* below). */
+BUILD_ASSERT(IS_ENABLED(CONFIG_REMAPPR_CONFIG_CONSUMERS),
+	     "a keyboard with a config store needs CONFIG_REMAPPR_CONFIG_CONSUMERS");
+
 struct remappr_config_store cfg_store;
 static uint8_t cfg_scratch[CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES];
 BUILD_ASSERT(CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES <= FIXED_PARTITION_SIZE(config_a_partition),
@@ -253,8 +259,12 @@ const struct remappr_mouse_config *kb_mouse_config(void)
 /* (Re)decode TBL_MOUSE on boot load and on every COMMIT, like the other tables.
  * An absent table zeroes the config, which the pointer path reads as "keep the
  * built-in ramp" — so a blob without it behaves exactly as before. */
-void kb_apply_mouse(const uint8_t *buf, size_t len)
+static void kb_apply_mouse(const uint8_t *buf, size_t len)
 {
+	if (buf == NULL) {
+		memset(&cfg_mouse, 0, sizeof(cfg_mouse)); /* defaults: the built-in ramp */
+		return;
+	}
 	int rc = remappr_config_decode_mouse(buf, len, cfg_mouse_accel,
 					     ARRAY_SIZE(cfg_mouse_accel), &cfg_mouse);
 
@@ -268,6 +278,8 @@ void kb_apply_mouse(const uint8_t *buf, size_t len)
 			cfg_mouse.accel_point_count);
 	}
 }
+
+REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_mouse, NULL, kb_apply_mouse);
 #endif /* CONFIG_REMAPPR_HID_MOUSE */
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
@@ -276,7 +288,7 @@ void kb_apply_mouse(const uint8_t *buf, size_t len)
  * remappr_radio_init(); on a split build it forwards them to the coprocessor.
  * An absent or rejected table restores the build defaults, so a blob without
  * it behaves exactly as before. */
-void kb_apply_radio(const uint8_t *buf, size_t len)
+static void kb_apply_radio(const uint8_t *buf, size_t len)
 {
 	struct remappr_radio_settings rs = {0};
 	int rc = (buf != NULL) ? remappr_config_decode_radio(buf, len, &rs)
@@ -291,6 +303,8 @@ void kb_apply_radio(const uint8_t *buf, size_t len)
 		LOG_WRN("Radio settings not applied (%d)", rc);
 	}
 }
+
+REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_radio, NULL, kb_apply_radio);
 #endif /* CONFIG_REMAPPR_RADIO_LINK_SVC */
 
 #if defined(CONFIG_REMAPPR_AUTOCORRECT)
@@ -309,10 +323,18 @@ void kb_apply_radio(const uint8_t *buf, size_t len)
  * non-empty dictionary is the request; an empty or rejected one turns it back
  * off so the toggle can never be left on with nothing to match against.
  * &autocorrect still overrides this at runtime, until the next commit. */
-void kb_apply_autocorrect(const uint8_t *buf, size_t len)
+static void kb_apply_autocorrect(const uint8_t *buf, size_t len)
 {
 	const uint8_t *dict = NULL;
 	uint32_t dict_len = 0;
+
+	if (buf == NULL) {
+		/* Defaults: no dictionary, and none may stay bound into a blob the
+		 * store has replaced. */
+		remappr_engine_set_autocorrect_dict(&engine, NULL, 0U);
+		remappr_engine_set_autocorrect(&engine, false);
+		return;
+	}
 	int rc = remappr_config_decode_autocorrect(buf, len, &dict, &dict_len);
 
 	if (rc != REMAPPR_CONFIG_OK) {
@@ -354,6 +376,10 @@ void kb_bind_active_autocorrect(void)
 	}
 	kb_apply_autocorrect(buf, len);
 }
+
+/* On a COMMIT this is the bind. At boot the consumers run before the engine
+ * exists, so the boot bind is kb_bind_active_autocorrect() above. */
+REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_autocorrect, NULL, kb_apply_autocorrect);
 #endif /* CONFIG_REMAPPR_AUTOCORRECT */
 
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
@@ -369,9 +395,14 @@ static struct remappr_action_binding cfg_action_bindings[KB_CFG_ACTION_BINDINGS_
  * table decodes to zero bindings, which clears any stale ones. A decode error
  * (over-cap / malformed frame) also clears, so a bad table can never leave the
  * previous config's bindings live. */
-void kb_apply_action_bindings(const uint8_t *buf, size_t len)
+static void kb_apply_action_bindings(const uint8_t *buf, size_t len)
 {
 	uint16_t count = 0U, num_positions = 0U;
+
+	if (buf == NULL) {
+		remappr_personality_adapter_set_action_bindings(NULL, 0); /* defaults: none */
+		return;
+	}
 	int rc = remappr_config_decode_actions(
 		buf, len, cfg_action_bindings,
 		(uint16_t)ARRAY_SIZE(cfg_action_bindings), &count, &num_positions);
@@ -386,6 +417,8 @@ void kb_apply_action_bindings(const uint8_t *buf, size_t len)
 		LOG_INF("Loaded %u §F action binding(s)", count);
 	}
 }
+
+REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_actions, NULL, kb_apply_action_bindings);
 #endif /* CONFIG_REMAPPR_PERSONALITY_ADAPTER */
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
@@ -712,8 +745,42 @@ void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
 
-void kb_apply_cluster_tables(const uint8_t *buf, size_t len, uint16_t num_positions)
+/* No config: every cluster setting back to what a node boots with. A cluster
+ * map is validated against the keymap it came with, so it must not outlive it
+ * (the engine is on the built-in keymap when this runs after a failed COMMIT). */
+static void kb_cluster_defaults(void)
 {
+	(void)remappr_node_bus_set_cluster_psk(NULL, 0U);
+	kb_link_profile_restore();
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	kb_cluster_lock();
+	(void)remappr_node_bus_set_fwd_mode(
+		IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FWD_PHYSICAL_BOOT) ? REMAPPR_FWD_MODE_PHYSICAL
+								      : REMAPPR_FWD_MODE_RESOLVED);
+	cfg_cluster_active = false;
+	cfg_cluster.node_count = 0U;
+	cfg_cluster_static_count = 0U;
+	(void)remappr_node_bus_set_cluster_resolvable(false);
+	kb_cluster_unlock();
+	(void)remappr_node_bus_request_rehello();
+#endif
+}
+
+/* The cluster tables of a config, as one consumer because they build on each
+ * other: the node role (boot only), the PSK, the link profile, the forwarding
+ * mode and the cluster map, which is gated against the keymap decoded just
+ * before the consumers run (cfg_keymap). */
+static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
+{
+	const uint16_t num_positions = cfg_keymap.num_positions;
+
+	if (buf == NULL) {
+		kb_cluster_defaults();
+		return;
+	}
+	if (!kb_config_booted) {
+		kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
+	}
 	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
 	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -733,6 +800,8 @@ void kb_apply_cluster_tables(const uint8_t *buf, size_t len, uint16_t num_positi
 	ARG_UNUSED(num_positions);
 #endif
 }
+
+REMAPPR_CONFIG_CONSUMER_DEFINE(kb_tbl_cluster, NULL, kb_apply_cluster_tables);
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
 /* The shared tables this image reads, checked by the same rules the mouse and
@@ -834,7 +903,7 @@ int kb_boot_config_load(const uint8_t **blob, size_t *len)
 
 /* Load + decode the active stored config. Returns the decoded keymap, or NULL
  * to use the built-in fallback. */
-const struct remappr_keymap *load_stored_config(void)
+static const struct remappr_keymap *kb_load_stored_config(void)
 {
 	const uint8_t *buf;
 	size_t len;
@@ -877,37 +946,29 @@ const struct remappr_keymap *load_stored_config(void)
 		return NULL;
 	}
 	kb_apply_matrix_timing(&cfg_keymap);
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
-	/* §15: pointer ramp for key-driven motion. Outside the node-bus block —
-	 * the pointer path has nothing to do with clustering, and nesting it there
-	 * meant a standalone board with a pointer silently kept the built-in ramp
-	 * however its blob authored TBL_MOUSE. */
-	kb_apply_mouse(buf, len);
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	kb_apply_radio(buf, len); /* kept until remappr_radio_init() picks it up */
-#endif
 #if defined(CONFIG_REMAPPR_PART)
 	(void)remappr_part_config_apply(buf, len); /* checked by the store gate */
 #endif
 #if defined(CONFIG_REMAPPR_POWER)
 	remappr_power_svc_config_apply(buf, len);
 #endif
-#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	/* Every other table, through its consumer: the keyboard's own below
+	 * (kb_tbl_*: pointer settings, radio settings kept until the radio starts,
+	 * §F action bindings, the cluster tables with the boot-only node role) and
+	 * the services' (sliders, screens).
+	 * NOTE: the autocorrect dictionary bound here does not last — it is engine
+	 * state, and remappr_engine_init() (which runs after this returns) zeroes
+	 * it. kb_bind_active_autocorrect() binds it once the engine exists. */
 	remappr_config_consumers_apply(buf, len);
-#endif
-	/* NOTE: the autocorrect dictionary is deliberately NOT bound here — it is
-	 * engine state, and remappr_engine_init() (which runs after this returns)
-	 * would zero it. kb_bind_active_autocorrect() does it once the engine
-	 * exists. */
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
-	kb_apply_cluster_tables(buf, len, cfg_keymap.num_positions);
-#endif
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-	kb_apply_action_bindings(buf, len); /* §F: overlay semantic bindings */
-#endif
 	return &cfg_keymap;
+}
+
+const struct remappr_keymap *load_stored_config(void)
+{
+	const struct remappr_keymap *km = kb_load_stored_config();
+
+	kb_config_booted = true; /* a later config is a COMMIT: no role change */
+	return km;
 }
 
 /* Put the store's view of the active slot back into cfg_scratch after the seed

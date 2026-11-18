@@ -3,7 +3,9 @@
  * Remappr config consumers (display part design §3): a service that reads its
  * own table from the active config registers here, and every config path
  * (keyboard store gate + activation, device_config) asks all of them, so a new
- * table needs no edit in those paths.
+ * table needs no edit in those paths. The keyboard's own tables are consumers
+ * too. Consumers are called in no promised order: tables that build on each
+ * other belong to one consumer.
  *
  *     static int my_check(const uint8_t *blob, size_t len) { ... }
  *     static void my_apply(const uint8_t *blob, size_t len) { ... }
