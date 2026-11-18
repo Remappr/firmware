@@ -2,7 +2,7 @@
 # mouse bench fixtures
 
 Configuration fragments for hardware-in-the-loop checks of
-the `mouse` preset of [`app/remappr`](../../../app/remappr/src/mouse/README.md). Test assets, not part of a product build.
+the `mouse` preset of [`app/remappr`](../../../app/remappr/src/node/mouse/README.md). Test assets, not part of a product build.
 
 - `shell.conf` — a console shell with Zephyr's `input` commands, so motion and
   wheel can be injected on a board with no sensor (the nRF52840 DK). Its four
