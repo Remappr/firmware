@@ -14,13 +14,17 @@
  * blob overrides them at boot (load_stored_config) — there is no fixed keymap
  * baked into this file.
  *
+ * The node runtime (src/node/main.c) owns main(): it boots this function
+ * through remappr_boot_run() with kb_boot_ops and runs kb_step() in its loop.
  * On boards without the HID path (e.g. native_sim, which has no USB controller
- * and no shield), this compiles down to the boot log only — keeping the CI
- * smoke build/run green.
+ * and no shield), the node logs its boot only — keeping the CI smoke build/run
+ * green.
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+
+#include "node.h"
 
 LOG_MODULE_REGISTER(remappr_node, LOG_LEVEL_INF);
 
@@ -388,145 +392,141 @@ static uint32_t kb_loop_wait_us(void)
 /* The settled-event loop: pull queued key events into the engine, fire due
  * deadlines, follow the active layer for per-key RGB, and service control +
  * bench inputs. Shared verbatim by the legacy and unified-boot entry points. */
-static void kb_run_loop(void)
+/* One loop pass (the node runtime feeds the watchdog around it). */
+static void kb_step(void)
 {
-	const int wdt = remappr_watchdog_add("keyboard loop");
+	remappr_app_loop_wait(&kb_msgq, kb_loop_wait_us());
 
-	while (true) {
-		remappr_watchdog_feed(wdt);
-		remappr_app_loop_wait(&kb_msgq, kb_loop_wait_us());
+	struct kb_event kb_evt;
+	int ret = k_msgq_get(&kb_msgq, &kb_evt, K_NO_WAIT);
 
-		struct kb_event kb_evt;
-		int ret = k_msgq_get(&kb_msgq, &kb_evt, K_NO_WAIT);
-
-		/* Drain every event already queued before pumping: a chord settling in
-		 * one scan pass (or a forwarded cluster burst) arrives together, and
-		 * taking one per iteration let the producers overrun kb_msgq. The engine
-		 * replays them in timestamp order. Bounded by the engine's own input
-		 * ring so a long burst still pumps between batches. */
-		for (uint32_t i = 1U; ret == 0; i++) {
-			kb_handle_event(&kb_evt);
-			if (i >= REMAPPR_BEHAVIOR_EVENT_QUEUE) {
-				break;
-			}
-			ret = k_msgq_get(&kb_msgq, &kb_evt, K_NO_WAIT);
+	/* Drain every event already queued before pumping: a chord settling in
+	 * one scan pass (or a forwarded cluster burst) arrives together, and
+	 * taking one per iteration let the producers overrun kb_msgq. The engine
+	 * replays them in timestamp order. Bounded by the engine's own input
+	 * ring so a long burst still pumps between batches. */
+	for (uint32_t i = 1U; ret == 0; i++) {
+		kb_handle_event(&kb_evt);
+		if (i >= REMAPPR_BEHAVIOR_EVENT_QUEUE) {
+			break;
 		}
+		ret = k_msgq_get(&kb_msgq, &kb_evt, K_NO_WAIT);
+	}
 
-		kb_release_lost();
-		/* Drain the engine queue and fire any due deadlines. */
-		remappr_engine_pump(&engine, now_us());
+	kb_release_lost();
+	/* Drain the engine queue and fire any due deadlines. */
+	remappr_engine_pump(&engine, now_us());
 
-		/* Re-drive a report no host took (all links down or refusing) so a
-		 * dropped release cannot stay held on the host. No-op when idle. */
-		kb_report_retry();
+	/* Re-drive a report no host took (all links down or refusing) so a
+	 * dropped release cannot stay held on the host. No-op when idle. */
+	kb_report_retry();
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-		/* A `link` status LED (if the board declares one) shows the 2.4 GHz
-		 * link: solid while up, blinking while down. */
-		remappr_status_led_link(remappr_radio_ready());
+	/* A `link` status LED (if the board declares one) shows the 2.4 GHz
+	 * link: solid while up, blinking while down. */
+	remappr_status_led_link(remappr_radio_ready());
 #endif
 
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-		/* Follower: re-send forward edges the bus refused while the upstream
-		 * link was (re)joining. No-op when nothing is pending. */
-		kb_node_bus_forward_retry();
+	/* Follower: re-send forward edges the bus refused while the upstream
+	 * link was (re)joining. No-op when nothing is pending. */
+	kb_node_bus_forward_retry();
 #endif
 
-		/* §F pointer: a held mouse-move / scroll key produces motion per tick,
-		 * not per press. No-op while nothing pointer-ish is held. */
-		kb_pointer_tick();
+	/* §F pointer: a held mouse-move / scroll key produces motion per tick,
+	 * not per press. No-op while nothing pointer-ish is held. */
+	kb_pointer_tick();
 
-		kb_mark_good_poll();
+	kb_mark_good_poll();
 
 #if defined(CONFIG_REMAPPR_SCREEN) && defined(CONFIG_REMAPPR_BEHAVIOR)
-		kb_screen_follow(); /* a page may show the active layer */
+	kb_screen_follow(); /* a page may show the active layer */
 #endif
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR) && defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && \
-	defined(CONFIG_REMAPPR_RGB_LED)
-		/* Follow the engine's active layer so per-key colors track layer
-		 * changes (momentary holds, app SET_BASE_LAYER, etc.). The per-key
-		 * map lives in the stored config, so only with the flash store
-		 * (kb_rgb.c, kb_internal.h). */
-		{
-			uint8_t al = remappr_engine_active_layer(&engine);
+defined(CONFIG_REMAPPR_RGB_LED)
+	/* Follow the engine's active layer so per-key colors track layer
+	 * changes (momentary holds, app SET_BASE_LAYER, etc.). The per-key
+	 * map lives in the stored config, so only with the flash store
+	 * (kb_rgb.c, kb_internal.h). */
+	{
+		uint8_t al = remappr_engine_active_layer(&engine);
 
-			if (al != rgb_last_layer) {
-				rgb_last_layer = al;
-				remappr_rgb_led_set_layer(al);
-			}
+		if (al != rgb_last_layer) {
+			rgb_last_layer = al;
+			remappr_rgb_led_set_layer(al);
 		}
+	}
 #endif
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
-		/* §5.4: source the active-layer mask downstream so followers can
-		 * indicate the layer. Only the coordinator (or a standalone node)
-		 * publishes — a follower receives the coordinator's state via the sink,
-		 * so it must not flood its own layer back. */
+	/* §5.4: source the active-layer mask downstream so followers can
+	 * indicate the layer. Only the coordinator (or a standalone node)
+	 * publishes — a follower receives the coordinator's state via the sink,
+	 * so it must not flood its own layer back. */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-		if (remappr_node_bus_is_main())
+	if (remappr_node_bus_is_main())
 #endif
-		{
-			static uint8_t hs_last_layer = 0xFF;
-			uint8_t al = remappr_engine_active_layer(&engine);
+	{
+		static uint8_t hs_last_layer = 0xFF;
+		uint8_t al = remappr_engine_active_layer(&engine);
 
-			if (al != hs_last_layer) {
-				hs_last_layer = al;
-				/* Single top layer as a mask; multi-layer stacking is a
-				 * later refinement (no engine layer-mask accessor yet). A
-				 * pushed keymap may have more layers than the 32-bit mask
-				 * can name: those publish as no bit rather than as UB. */
-				(void)remappr_hid_state_publish_layers(
-					(al < 32U) ? (1u << al) : 0U);
-			}
+		if (al != hs_last_layer) {
+			hs_last_layer = al;
+			/* Single top layer as a mask; multi-layer stacking is a
+			 * later refinement (no engine layer-mask accessor yet). A
+			 * pushed keymap may have more layers than the 32-bit mask
+			 * can name: those publish as no bit rather than as UB. */
+			(void)remappr_hid_state_publish_layers(
+				(al < 32U) ? (1u << al) : 0U);
 		}
+	}
 #endif
 
-		/* Apply the sliders the board declares (`remappr,slider`) on THIS
-		 * (engine) thread: TBL_SLIDER through the engine, a brightness
-		 * change serialized with engine lighting. No-op without sliders. */
-		remappr_slider_poll(kb_slider_bind);
+	/* Apply the sliders the board declares (`remappr,slider`) on THIS
+	 * (engine) thread: TBL_SLIDER through the engine, a brightness
+	 * change serialized with engine lighting. No-op without sliders. */
+	remappr_slider_poll(kb_slider_bind);
 
 #if defined(REMAPPR_HAVE_CONTROL)
-		/* Service any app control request between events (same thread as
-		 * the engine, so a COMMIT can activate a keymap safely). */
-		control_poll();
+	/* Service any app control request between events (same thread as
+	 * the engine, so a COMMIT can activate a keymap safely). */
+	control_poll();
 #endif
 
 
 #if defined(CONFIG_REMAPPR_BEHAVIOR_PROFILE)
-		/* §G3: every ~2 s, report the engine hot-path cost so a real
-		 * typing session quantifies combo / key-override / layer-resolve
-		 * (bench-only; default off). */
-		{
-			static uint32_t prof_next_ms;
-			uint32_t ms = k_uptime_get_32();
+	/* §G3: every ~2 s, report the engine hot-path cost so a real
+	 * typing session quantifies combo / key-override / layer-resolve
+	 * (bench-only; default off). */
+	{
+		static uint32_t prof_next_ms;
+		uint32_t ms = k_uptime_get_32();
 
-			if ((int32_t)(ms - prof_next_ms) >= 0) {
-				struct remappr_engine_profile p =
-					remappr_engine_get_profile(&engine);
+		if ((int32_t)(ms - prof_next_ms) >= 0) {
+			struct remappr_engine_profile p =
+				remappr_engine_get_profile(&engine);
 
-				uint32_t hz = remappr_engine_profile_hz();
+			uint32_t hz = remappr_engine_profile_hz();
 
-				prof_next_ms = ms + 2000U;
-				if (p.pump_calls > 0U && hz > 0U) {
-					uint32_t avg = (uint32_t)(p.pump_cycles /
-								  p.pump_calls);
+			prof_next_ms = ms + 2000U;
+			if (p.pump_calls > 0U && hz > 0U) {
+				uint32_t avg = (uint32_t)(p.pump_cycles /
+							  p.pump_calls);
 
-					LOG_INF("eng G3: %u pumps, avg %u cyc "
-						"(%u ns), max %u cyc (%u ns)",
-						p.pump_calls, avg,
-						(uint32_t)((uint64_t)avg *
-							1000000000ULL / hz),
-						p.pump_cycles_max,
-						(uint32_t)((uint64_t)
-							p.pump_cycles_max *
-							1000000000ULL / hz));
-				}
+				LOG_INF("eng G3: %u pumps, avg %u cyc "
+					"(%u ns), max %u cyc (%u ns)",
+					p.pump_calls, avg,
+					(uint32_t)((uint64_t)avg *
+						1000000000ULL / hz),
+					p.pump_cycles_max,
+					(uint32_t)((uint64_t)
+						p.pump_cycles_max *
+						1000000000ULL / hz));
 			}
 		}
-#endif
 	}
+#endif
 }
 
 #if defined(CONFIG_REMAPPR_HID_STATE)
@@ -773,75 +773,22 @@ static const struct remappr_boot_ops kb_boot_ops = {
 	.config_extra_caps = KB_BOOT_CLUSTER_ENCODERS | KB_BOOT_CLUSTER_SLIDERS,
 };
 
-int main(void)
-{
-	LOG_INF("Remappr keyboard_node boot");
+const struct node_function node_function = {
+	.name = "keyboard_node",
+	.loop_name = "keyboard loop",
+	.boot = &kb_boot_ops,
+	.boot_state = KB_BOOT_STATE_OUT,
+	.step = kb_step,
+};
 
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	/* Wire the retained-RAM boot counter at runtime (the backend pointer is not
-	 * a compile-time constant). boot_run then counts this attempt and resolves
-	 * RECOVERY on a trip. */
-	struct remappr_boot_ops ops = kb_boot_ops;
-
-	ops.safe_mode_backend = remappr_safe_mode_retained_backend();
-	(void)remappr_boot_run(&ops, KB_BOOT_STATE_OUT);
-#else
-	(void)remappr_boot_run(&kb_boot_ops, KB_BOOT_STATE_OUT);
-#endif
-	kb_run_loop();
-	return 0;
-}
-
-
-#else /* !CONFIG_REMAPPR_BEHAVIOR — direct M1 path */
-
-int main(void)
-{
-	int err;
-
-	LOG_INF("Remappr keyboard_node boot");
-
-	err = remappr_hid_init();
-	if (err) {
-		LOG_ERR("HID init failed (%d)", err);
-		return err;
-	}
-
-	while (true) {
-		struct kb_event kb_evt;
-		int pos;
-
-		k_msgq_get(&kb_msgq, &kb_evt, K_FOREVER);
-
-		pos = code_to_position(kb_evt.code);
-		if (pos < 0) {
-			LOG_DBG("Unmapped input code %u", kb_evt.code);
-			continue;
-		}
-
-		int16_t hid = input_to_hid_code(keymap[pos].input_code);
-
-		remappr_hid_set_key((hid > 0) ? (uint8_t)hid : 0U, kb_evt.value != 0);
-
-		err = remappr_hid_submit();
-		if (err == -EAGAIN) {
-			continue; /* host not ready yet */
-		} else if (err) {
-			LOG_WRN("HID report submit failed (%d)", err);
-		}
-	}
-
-	return 0;
-}
 
 #endif /* CONFIG_REMAPPR_BEHAVIOR */
 
 #else /* !CONFIG_REMAPPR_HID */
 
-int main(void)
-{
-	LOG_INF("Remappr keyboard_node boot");
-	return 0;
-}
+/* No HID path (native_sim): the node logs its boot only. */
+const struct node_function node_function = {
+	.name = "keyboard_node",
+};
 
 #endif /* CONFIG_REMAPPR_HID */
