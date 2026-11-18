@@ -8,7 +8,9 @@
  *   - control auth (§19) on those transports when the build has it: one session
  *     shared by all of them, the host-bond policy, the presence bind window;
  *   - the system actions a node does without its host link (show the battery,
- *     forget the dongle).
+ *     forget the dongle);
+ *   - the input callback's side of the image's input queue: a put that never
+ *     blocks the driver, and the releases a full queue still owes.
  *
  * The image keeps its control core (its own, or the device-config service's)
  * and hands it over once. Not thread-safe: call everything from the thread
@@ -23,6 +25,9 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 
 #include <remappr/control.h>
 
@@ -101,6 +106,43 @@ int remappr_device_runtime_unpair(void);
  * one of them, false when it is the image's own to route.
  */
 bool remappr_device_runtime_system_action(uint8_t action);
+
+/**
+ * An image's input queue as its input callback sees it. The image defines the
+ * message queue (its own event type and depth) and, for inputs that are held
+ * (keys, buttons), a bitmap with one bit per such input.
+ */
+struct remappr_device_runtime_input {
+	/** The queue the image's loop drains. */
+	struct k_msgq *msgq;
+	/** One bit per held input: releases a full queue could not take. NULL
+	 *  for an image whose inputs carry no held state. */
+	atomic_t *lost;
+	/** Events dropped so far (not counting owed releases). */
+	atomic_t drops;
+};
+
+/**
+ * Queue @p evt from an input callback. Never blocks the reporting driver: a
+ * full queue drops the event. @p held is the index of the held input the edge
+ * belongs to (its bit in `lost`), or -1 for an event with no held state (a
+ * motion sample, an encoder detent); @p pressed is the edge's direction.
+ *
+ * A release that finds the queue full is not lost: its bit is set and the loop
+ * is woken, to release it through remappr_device_runtime_input_take_lost()
+ * once it has drained what was queued before. A later press of the same input
+ * that queues clears the debt. @return true when queued.
+ */
+bool remappr_device_runtime_input_put(struct remappr_device_runtime_input *in, const void *evt,
+				      int held, bool pressed);
+
+/**
+ * Take one owed release among the first @p count held inputs. Call from the
+ * image's loop after draining the queue, until it returns -1.
+ * @return the input's index, or -1 when none is owed.
+ */
+int remappr_device_runtime_input_take_lost(struct remappr_device_runtime_input *in,
+					   uint16_t count);
 
 #ifdef __cplusplus
 }

@@ -311,13 +311,15 @@ struct mouse_evt {
 
 K_MSGQ_DEFINE(mouse_msgq, sizeof(struct mouse_evt), CONFIG_REMAPPR_MOUSE_EVENT_QUEUE_DEPTH, 4);
 
-/* Events the full queue dropped. The sensor can report 2 events/ms, so one log
- * per drop would flood the log during a short stall; log at 1, 2, 4, 8, ... */
-static atomic_t mouse_drops;
 /* Buttons whose release found the queue full: the loop releases them once it
  * has drained what was queued before (a dropped release is a button stuck
  * down on the host). A later press that queues clears the debt. */
-static atomic_t mouse_lost_release;
+static ATOMIC_DEFINE(mouse_lost_release, REMAPPR_MOUSE_BUTTONS);
+
+static struct remappr_device_runtime_input mouse_input = {
+	.msgq = &mouse_msgq,
+	.lost = mouse_lost_release,
+};
 
 static int button_index(uint16_t code);
 
@@ -340,23 +342,7 @@ static void input_cb(struct input_event *evt, void *user_data)
 	 * full is owed instead, and paid by the loop after it drains. */
 	const int b = (evt->type == INPUT_EV_KEY) ? button_index(evt->code) : -1;
 
-	if (k_msgq_put(&mouse_msgq, &me, K_NO_WAIT) == 0) {
-		if (b >= 0 && evt->value != 0) {
-			atomic_clear_bit(&mouse_lost_release, b);
-		}
-		return;
-	}
-	if (b >= 0 && evt->value == 0) {
-		atomic_set_bit(&mouse_lost_release, b);
-		remappr_app_loop_wake();
-		return;
-	}
-
-	const atomic_val_t n = atomic_inc(&mouse_drops) + 1;
-
-	if ((n & (n - 1)) == 0) {
-		LOG_WRN("Input queue full: %ld event(s) dropped so far", (long)n);
-	}
+	(void)remappr_device_runtime_input_put(&mouse_input, &me, b, evt->value != 0);
 }
 
 INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
@@ -400,15 +386,16 @@ static void apply_event(const struct mouse_evt *me)
 /* Release the buttons whose release the full queue could not take. */
 static void release_lost(void)
 {
-	const atomic_val_t lost = atomic_clear(&mouse_lost_release);
+	bool any = false;
+	int b;
 
-	for (int b = 0; lost != 0 && b < REMAPPR_MOUSE_BUTTONS; b++) {
-		if (lost & BIT(b)) {
-			LOG_WRN("Button %d: release recovered from a full queue", b);
-			button_edge(b, false);
-		}
+	while ((b = remappr_device_runtime_input_take_lost(&mouse_input,
+							   REMAPPR_MOUSE_BUTTONS)) >= 0) {
+		LOG_WRN("Button %d: release recovered from a full queue", b);
+		button_edge(b, false);
+		any = true;
 	}
-	if (lost != 0) {
+	if (any) {
 		flush();
 	}
 }

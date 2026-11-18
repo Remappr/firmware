@@ -35,9 +35,6 @@ LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 static struct remappr_roster nb_roster;
 static struct k_spinlock nb_roster_lock;
 
-static remappr_node_bus_role_cb nb_role_cb;
-static void *nb_role_cb_user;
-
 /* The §5 election-role our position implies. Output bits (USB/RADIO) are the
  * app glue's business — it ORs them in before pushing anywhere. */
 static uint8_t nb_roster_self_role(bool is_main)
@@ -46,12 +43,11 @@ static uint8_t nb_roster_self_role(bool is_main)
 		       : (uint8_t)REMAPPR_ROLE_FOLLOWER;
 }
 
+/* Tell every role observer (the link-time list in remappr/node_bus.h). */
 static void nb_roster_notify(uint8_t role)
 {
-	remappr_node_bus_role_cb cb = nb_role_cb;
-
-	if (cb != NULL) {
-		cb(role, nb_role_cb_user);
+	STRUCT_SECTION_FOREACH(remappr_node_bus_role_observer, o) {
+		o->changed(role);
 	}
 }
 
@@ -202,12 +198,6 @@ int remappr_node_bus_roster_get(struct remappr_roster *out)
 		*out = nb_roster;
 	}
 	return 0;
-}
-
-void remappr_node_bus_set_role_cb(remappr_node_bus_role_cb cb, void *user)
-{
-	nb_role_cb = cb;
-	nb_role_cb_user = user;
 }
 
 int nb_roster_init(void)

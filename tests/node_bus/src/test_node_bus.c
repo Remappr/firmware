@@ -1293,12 +1293,25 @@ ZTEST_SUITE(node_bus_node, NULL, nb_setup, NULL, NULL, NULL);
 static volatile uint8_t fo_role_events;
 static volatile uint8_t fo_last_role;
 
-static void fo_role_cb(uint8_t role, void *user)
+static void fo_role_cb(uint8_t role)
 {
-	ARG_UNUSED(user);
 	fo_role_events++;
 	fo_last_role = role;
 }
+
+REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(fo_role, fo_role_cb);
+
+/* A second observer: the role reaches every one in the list, not one slot. */
+static volatile uint8_t fo_second_events;
+static volatile uint8_t fo_second_role;
+
+static void fo_second_cb(uint8_t role)
+{
+	fo_second_events++;
+	fo_second_role = role;
+}
+
+REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(fo_second, fo_second_cb);
 
 /* Like inject_hello, but advertises the ROLE_STATUS cap so the node parses our
  * HEARTBEAT status tail (the default inject_hello sends caps=0, which suppresses
@@ -1385,9 +1398,9 @@ static void fo_drive_ready(uint16_t my_id)
  * coordinator returns and the uplink restabilizes, it demotes back to follower. */
 ZTEST(node_bus_failover, test_parent_loss_degrades_then_rejoins)
 {
-	remappr_node_bus_set_role_cb(fo_role_cb, NULL);
 	fo_drive_ready(3);
 	fo_role_events = 0;
+	fo_second_events = 0;
 
 	/* Coordinator goes silent (no injects). Past the base departure threshold
 	 * the follower promotes itself to standalone-main. */
@@ -1399,6 +1412,10 @@ ZTEST(node_bus_failover, test_parent_loss_degrades_then_rejoins)
 	zassert_true(fo_role_events >= 1, "no role-transition event on degrade");
 	zassert_equal(fo_last_role, (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN,
 		      "degrade event should report coordinator");
+	zassert_equal(fo_second_events, fo_role_events,
+		      "every role observer hears each transition");
+	zassert_equal(fo_second_role, (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN,
+		      "the second observer got the same role");
 
 	/* Coordinator returns: the child rejoins and, once stable past the
 	 * hysteresis window, demotes back to follower. */
@@ -1409,8 +1426,8 @@ ZTEST(node_bus_failover, test_parent_loss_degrades_then_rejoins)
 	zassert_true(fo_role_events >= 1, "no role-transition event on rejoin");
 	zassert_equal(fo_last_role, (uint8_t)REMAPPR_ROLE_FOLLOWER,
 		      "rejoin event should report follower");
-
-	remappr_node_bus_set_role_cb(NULL, NULL);
+	zassert_equal(fo_second_role, (uint8_t)REMAPPR_ROLE_FOLLOWER,
+		      "the second observer heard the rejoin too");
 }
 
 /* A coordinator that flagged BUSY (a planned flash-erase/sleep stall) earns the

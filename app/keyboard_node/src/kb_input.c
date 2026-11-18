@@ -16,6 +16,8 @@
 
 #include "kb_internal.h"
 
+#include <remappr/device_runtime.h>
+
 #if defined(CONFIG_REMAPPR_HID)
 
 #include <zephyr/input/input.h>
@@ -31,7 +33,15 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
  * release is a stuck key (the run loop drains it whole each iteration). */
 K_MSGQ_DEFINE(kb_msgq, sizeof(struct kb_event), CONFIG_REMAPPR_KB_EVENT_QUEUE_DEPTH, 4);
 
-ATOMIC_DEFINE(kb_lost_release, KB_NUM_POSITIONS);
+/* Positions whose release found kb_msgq full, one bit per local position. */
+static ATOMIC_DEFINE(kb_lost_release, KB_NUM_POSITIONS);
+
+/* The queue as the producers on this node's own inputs see it (never-blocking
+ * put, owed releases): the shared device runtime's input side. */
+struct remappr_device_runtime_input kb_input = {
+	.msgq = &kb_msgq,
+	.lost = kb_lost_release,
+};
 
 /* Stamp a local key event when it is captured, not when the run loop dequeues
  * it. The loop can sit blocked for several ms in a host-link submit (the split
@@ -55,7 +65,8 @@ static uint32_t kb_capture_us(void)
  * matrix's own BTN_TOUCH next to the key code the input-keymap derives from it)
  * are not queued: they took a slot each and halved the queue. A release that
  * finds the queue full is not lost: its position is marked for the run loop,
- * which releases it on its next pass (a dropped release is a stuck key). */
+ * which releases it on its next pass (a dropped release is a stuck key), unless
+ * the key is pressed again first. */
 static __maybe_unused void kb_queue_key(uint16_t code, int32_t value)
 {
 	const int pos = code_to_position(code);
@@ -70,14 +81,8 @@ static __maybe_unused void kb_queue_key(uint16_t code, int32_t value)
 		.time_us = kb_capture_us(),
 	};
 
-	if (k_msgq_put(&kb_msgq, &kb_evt, K_NO_WAIT) == 0) {
-		return;
-	}
-	if (value == 0 && pos < KB_NUM_POSITIONS) {
-		atomic_set_bit(kb_lost_release, pos);
-		return;
-	}
-	LOG_WRN("Input queue full, dropping a press");
+	(void)remappr_device_runtime_input_put(&kb_input, &kb_evt,
+					       (pos < KB_NUM_POSITIONS) ? pos : -1, value != 0);
 }
 
 uint8_t kb_num_encoders(void)
@@ -114,9 +119,8 @@ static __maybe_unused void kb_encoder_post(int index, bool cw, uint32_t steps)
 			.value = cw ? REMAPPR_ENCODER_DIR_CW : REMAPPR_ENCODER_DIR_CCW,
 		};
 
-		if (k_msgq_put(&kb_msgq, &ev, K_NO_WAIT) != 0) {
-			LOG_WRN("Input queue full, dropping encoder detent");
-			return;
+		if (!remappr_device_runtime_input_put(&kb_input, &ev, -1, false)) {
+			return; /* a detent carries no held state: dropped */
 		}
 	}
 }

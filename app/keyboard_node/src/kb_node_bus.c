@@ -614,6 +614,19 @@ void kb_node_bus_reset_forward(void)
 	remappr_app_loop_wake(); /* the run loop re-syncs the forward caches */
 }
 
+/* Role observer (§N5a), on the node_bus thread: a runtime role change
+ * (degrade/rejoin) invalidates the follower forward edge-cache and the
+ * coordinator merge buffer, so reset both (each is thread-safe) and the new
+ * role starts from a clean report. Never fires for the role a node boots with. */
+static void kb_role_reset_caches(uint8_t role)
+{
+	ARG_UNUSED(role);
+	kb_node_bus_reset_forward();
+	kb_coordinator_reset_remote();
+}
+
+REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(kb_role_caches, kb_role_reset_caches);
+
 void kb_node_bus_forward(const struct remappr_kbd_state *state)
 {
 	kb_fwd_want = *state;

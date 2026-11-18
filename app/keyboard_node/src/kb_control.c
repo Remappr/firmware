@@ -548,31 +548,19 @@ static int kb_cluster_diag_fill(void *user,
  * and the transports' TX — so the event is encoded where they are. */
 static atomic_t kb_role_event_pending;
 
-/* Role-transition observer (§N4b-3). Runs on the node_bus thread: resets the
- * forwarding caches here (both are thread-safe) and latches the host EVENT for
- * control_poll(). Dormant until a runtime role change fires (config-blob role is
- * boot-only; live flips arrive with the §6 election, N5). */
-static void kb_role_event_cb(uint8_t role, void *user)
+/* Role-transition observer (§N4b-3). Runs on the node_bus thread: latches the
+ * host EVENT for control_poll(). Dormant until a runtime role change fires
+ * (config-blob role is boot-only; live flips arrive with the §6 election, N5).
+ * The radio link and the forwarding caches observe the role themselves
+ * (radio_link_role.c, kb_node_bus.c). */
+static void kb_role_event_cb(uint8_t role)
 {
-	ARG_UNUSED(user);
-
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	/* §5: tell the dongle too, or its roster keeps the role this node paired
-	 * with (STANDALONE_MAIN) and GET_MASTER can name a follower or a mouse.
-	 * The radio keeps its own output bits (USB/RADIO). */
-	(void)remappr_radio_set_role(role);
-#else
-	ARG_UNUSED(role);
-#endif
-
-	/* §N5a: a runtime role change (degrade/rejoin) invalidates the follower
-	 * forward edge-cache and the coordinator merge buffer — reset both so the
-	 * new role starts from a clean report. No-ops on a boot-only role. */
-	kb_node_bus_reset_forward();
-	kb_coordinator_reset_remote();
+	ARG_UNUSED(role); /* the event reads the role when it is emitted */
 	atomic_set(&kb_role_event_pending, 1);
 	remappr_app_loop_wake(); /* control_poll() emits it on the run loop */
 }
+
+REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(kb_role_event, kb_role_event_cb);
 
 /* Push a RUCP UCH(EVENT) role event to any host subscribed via SUBSCRIBE_EVENTS;
  * lossy fire-and-forget, like the live-input telemetry. Dispatch thread only. */
@@ -667,11 +655,11 @@ void control_setup(void)
 	remappr_control_set_err_counters_source(&control, kb_err_counters_fill,
 						NULL);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* §N4b-3: expose the cluster-diagnostics read verb and push role-transition
-	 * events (both dormant on a node with no node-bus port). */
+	/* §N4b-3: expose the cluster-diagnostics read verb (dormant on a node with
+	 * no node-bus port). Role-transition events come from the kb_role_event
+	 * observer above. */
 	remappr_control_set_cluster_diag_source(&control, kb_cluster_diag_fill,
 						NULL);
-	remappr_node_bus_set_role_cb(kb_role_event_cb, NULL);
 #endif
 	/* The runtime serves the control transports into this core and carries
 	 * control auth (§19) on them. The §19 rebind window opens if the safe-boot

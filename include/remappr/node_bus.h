@@ -27,6 +27,8 @@
 #ifndef REMAPPR_NODE_BUS_H_
 #define REMAPPR_NODE_BUS_H_
 
+#include <zephyr/sys/iterable_sections.h>
+#include <zephyr/toolchain.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -124,16 +126,34 @@ struct remappr_roster;
 int remappr_node_bus_roster_get(struct remappr_roster *out);
 
 /**
- * Observer for THIS node's §5 election-role transitions: invoked from the
- * node_bus thread with the new election-position bit (REMAPPR_ROLE_CLUSTER_MAIN
- * or REMAPPR_ROLE_FOLLOWER) whenever the election promotes/demotes this node.
- * The app glue forwards it to remappr_radio_set_role(), whose backend preserves
- * the seeded output bits — so the dongle roster tracks live handovers.
+ * An observer of THIS node's §5 election-role transitions. Every observer is
+ * called from the node_bus thread with the new election-position bit
+ * (REMAPPR_ROLE_CLUSTER_MAIN or REMAPPR_ROLE_FOLLOWER) whenever the election
+ * promotes or demotes this node; the role the node boots with fires none.
+ * Observers are a link-time list, so each service that follows the role
+ * registers itself and none names the others: the radio link reports the role
+ * to the dongle, the keyboard resets its forwarding caches and tells its host.
+ * Called in no promised order; keep it short.
+ *
+ *     static void my_role_changed(uint8_t role) { ... }
+ *     REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(my_service, my_role_changed);
  */
-typedef void (*remappr_node_bus_role_cb)(uint8_t role, void *user);
+struct remappr_node_bus_role_observer {
+	void (*changed)(uint8_t role);
+};
 
-/** Register (or replace) the role observer. Pass NULL to clear. */
-void remappr_node_bus_set_role_cb(remappr_node_bus_role_cb cb, void *user);
+#if defined(CONFIG_REMAPPR_NODE_BUS_ROSTER)
+#define REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(_name, _changed)                                     \
+	static const STRUCT_SECTION_ITERABLE(remappr_node_bus_role_observer, _name) = {            \
+		.changed = (_changed),                                                             \
+	}
+#else
+/* No roster plane, no role transitions: the observer is not kept. */
+#define REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(_name, _changed)                                     \
+	static const struct remappr_node_bus_role_observer _name __unused = {                      \
+		.changed = (_changed),                                                             \
+	}
+#endif
 
 /**
  * Observer for a mode-A CHILD's departure (§N4c): invoked from the node_bus
