@@ -21,6 +21,7 @@
 	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && defined(CONFIG_REMAPPR_RGB_LED)
 
 #include <remappr/config_store.h>
+#include <remappr/device_config.h>
 #include <remappr/config_blob.h>
 #include <remappr/rgb_led.h>
 
@@ -66,8 +67,7 @@ void rgb_apply_from_store(void)
 	}
 #endif
 
-	if (remappr_config_store_active(&cfg_store, &buf, &len) ==
-	    REMAPPR_STORE_OK) {
+	if (remappr_device_config_load(&buf, &len) == 0) {
 		rgb_apply_blob(buf, len);
 	} else {
 		remappr_rgb_led_set_keymap(NULL);

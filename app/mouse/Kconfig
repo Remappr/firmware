@@ -73,4 +73,8 @@ choice REMAPPR_RADIO_DEVICE_TYPE
 	default REMAPPR_RADIO_DEVICE_MOUSE
 endchoice
 
+# GET_DIAGNOSTICS from the device config service (§20).
+config REMAPPR_DIAGNOSTICS_SVC
+	default y if REMAPPR_DEVICE_CONFIG
+
 source "Kconfig.zephyr"
