@@ -7,9 +7,9 @@
 #     -- -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"/abs/path/to/your-key.pem\"
 #
 # What it changes (details in each fragment, how-to in docs/dev/release-builds.md):
-#   - control auth (§19) ON in every app that wires it (keyboard_node: its
-#     Kconfig defaults CONTROL_AUTH(_SVC) from CONFIG_REMAPPR_RELEASE); dev
-#     builds have it OFF
+#   - control auth (§19) ON in every image with the shared device runtime
+#     (keyboard_node, mouse, joystick: subsys/remappr/device_runtime defaults
+#     CONTROL_AUTH(_SVC) from CONFIG_REMAPPR_RELEASE); dev builds have it OFF
 #   - CONFIG_REMAPPR_WATCHDOG on (task watchdog + reboot on a fatal error); the
 #     board fragments below enable the watchdog node where the board leaves it off
 #   - no shell, deferred logging (nRF52840 DK), debug-level logs compiled out
@@ -17,7 +17,7 @@
 #     legacy pairing allowed, no watchdog, a shell, control auth off in an app
 #     that wires it, or an MCUboot signing key that is not the builder's own (not
 #     MCUboot's published dev key, not a file in this repo). A control plane in
-#     an app with no auth (mouse, dongle) gets a warning.
+#     an app with no auth (the dongle) gets a warning.
 #
 # Composes with the feature snippets (-S remappr-ble -S remappr-release, ...).
 # Apply it last so its settings win over earlier fragments.

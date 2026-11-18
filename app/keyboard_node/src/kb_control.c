@@ -1,15 +1,15 @@
 /*
  * Remappr keyboard_node — app control plane (RUCP / §19 sealed control).
  *
- * Split from main.c (see kb_internal.h). Owns the control core + auth session and
- * serves app requests over every compiled transport: the local USB/BLE vendor-HID
- * control interfaces and, relay-only, the 2.4 GHz dongle relay (RUCP §6). It wires
- * the layer / keymap-layout / diagnostics ops to the one engine + config store,
- * activates a freshly COMMITed blob (control_activate), runs the cross-transport
- * session-owner guard, fragments oversized universal replies (§9.2), and fans live
- * input to local transports (control_emit_input). REMAPPR_HAVE_CONTROL /
- * REMAPPR_HAVE_LOCAL_CONTROL_TX are computed in kb_internal.h so the run loop +
- * boot agree. The engine, config pools/store/keymap, the per-key RGB re-apply and
+ * Split from main.c (see kb_internal.h). Owns the control core and wires the
+ * layer / keymap-layout / diagnostics ops to the one engine + config store,
+ * activates a freshly COMMITed blob (control_activate) and fans live input to
+ * local transports (control_emit_input). The shared device runtime
+ * (remappr/device_runtime.h) serves the requests over every compiled transport —
+ * the local USB/BLE vendor-HID control interfaces and the 2.4 GHz dongle relay
+ * (RUCP §6) — with the §19 auth session and its cross-transport owner guard.
+ * REMAPPR_HAVE_CONTROL / REMAPPR_HAVE_LOCAL_CONTROL_TX are computed in
+ * kb_internal.h so the run loop + boot agree. The engine, config pools/store/keymap, the per-key RGB re-apply and
  * the boot verdict are reached through the internal header.
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -78,10 +78,7 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #endif
 #include <remappr/capabilities.h> /* board hw-caps for the universal GET_PERSONALITY_MAP */
 #include <remappr/control_usb.h> /* event-frame constants, shared by all transports */
-#include <remappr/control_frag.h> /* §9.2 FRAG: fragment an oversized universal reply */
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
-#include <remappr/control_auth.h> /* §19 session, bond store, rebind window */
-#endif
+#include <remappr/device_runtime.h> /* the control transports + §19 auth */
 #include <remappr/node_proto.h>
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 #include <remappr/node_bus.h> /* §N4b-3 cluster-diag source + role-transition event */
@@ -95,110 +92,7 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
 #include <app_version.h>
 
-/* One frame cap serves every transport (USB report = BLE frame = 64 B). */
-#define CONTROL_FRAME_CAP 64
-
-/* Assembly buffer for a universal (0xE2) reply before §9.2 fragmentation: a
- * GET_MANIFEST / GET_PERSONALITY_MAP, and now a plaintext GET_KEY_LAYOUT (a whole
- * key matrix), can exceed one frame, so the core builds the whole reply here and
- * remappr_control_frag_send() splits it into CONTROL_FRAME_CAP frames. Legacy and
- * sealed replies are kept to one frame (the dispatch calls below pass
- * CONTROL_FRAME_CAP, not this), so only plaintext universal frames ever fragment.
- *
- * Sized so a layout reply fragments into no more than the radio reply FIFO depth
- * (REMAPPR_LINK_CTRL_FIFO_DEPTH): (320-9)/(64-9) = 6 frames <= 8, i.e. up to ~18
- * keys per dispatch. A board with more keys just re-issues GET_KEY_LAYOUT at the
- * next start offset (the host loops start += count), so nothing truncates. */
-#define CONTROL_DISPATCH_CAP 320
-
 static struct remappr_control control;
-
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
-/* One auth session shared by every control transport (§19). */
-static struct remappr_control_auth control_auth;
-
-/* Transport-agnostic owner of the live auth session. Because the session is one
- * global struct, a handshake (BEGIN/FINISH) arriving on one transport must not
- * tear down a session another transport established. Each transport passes a
- * distinct sentinel token; while a session is active only its owner may drive a
- * new handshake. NULL = no owner (session idle), so any transport may claim it. */
-/* __maybe_unused: a given build wires only the transports it has (e.g. a
- * USB-only STM32 node never expands CTRL_OWNER_BLE/RADIO), so some tags are
- * legitimately unreferenced — but all three must exist for the macros below. */
-static const char ctrl_owner_usb_tag __maybe_unused;
-static const char ctrl_owner_ble_tag __maybe_unused;
-static const char ctrl_owner_radio_tag __maybe_unused;
-#define CTRL_OWNER_USB (&ctrl_owner_usb_tag)
-#define CTRL_OWNER_BLE (&ctrl_owner_ble_tag)
-/* One token for all host-via-dongle control traffic (§6.4): a node reached
- * through the dongle sees exactly one session, since per-(origin,target) token
- * minting belongs on the DONGLE — the node IS the single endpoint here. */
-#define CTRL_OWNER_RADIO (&ctrl_owner_radio_tag)
-static const void *ctrl_session_owner;
-#else
-/* No auth: the owner guard is compiled out, but the transports still pass a
- * token to control_dispatch_one, so give the macros a harmless value. */
-#define CTRL_OWNER_USB NULL
-#define CTRL_OWNER_BLE NULL
-#define CTRL_OWNER_RADIO NULL
-#endif
-
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH_SVC)
-/* FINISH bond policy over the §19 trust set (multi-bond). A host already in
- * the set is accepted (ENFORCE against its own key); a presence-authorized bind
- * window, or a factory-fresh device with no bonds, allows a TOFU bind (added to
- * the set); an unknown host outside a window — or an unreadable bond store — is
- * refused. FAILS CLOSED: never downgrade a bonded device to accept-any-host. */
-static enum remappr_control_bond_verdict kb_auth_bond_policy(void *ctx,
-							     const uint8_t presented[32],
-							     uint8_t out[32])
-{
-	ARG_UNUSED(ctx);
-
-	int rc = remappr_control_auth_bond_match(presented);
-
-	if (rc == 1) {
-		/* Member of the trust set: pin FINISH to exactly this key. */
-		memcpy(out, presented, 32);
-		return REMAPPR_CONTROL_BOND_ENFORCE;
-	}
-	if (rc == 0) {
-		return REMAPPR_CONTROL_BOND_TOFU; /* factory-fresh: bind first host */
-	}
-	if (rc == -ENOENT && remappr_control_bind_active()) {
-		return REMAPPR_CONTROL_BOND_TOFU; /* presence bind: add this host */
-	}
-	return REMAPPR_CONTROL_BOND_DENY; /* unknown host / unreadable store */
-}
-
-static void kb_auth_on_bound(void *ctx, const uint8_t peer[32])
-{
-	ARG_UNUSED(ctx);
-	/* A TOFU bind spends the presence window regardless of whether the store
-	 * succeeds — otherwise a flaky write would leave the window open for a
-	 * second bind (one added host per window). A no-op on the factory path. */
-	remappr_control_bind_consumed();
-	if (remappr_control_auth_bond_add(peer) == 0) {
-		LOG_INF("Control host bonded (added to trust set)");
-	} else {
-		/* The bond did not persist. Do NOT keep an established-but-unpersisted
-		 * session: after a reboot bond_match() would miss this host and the
-		 * next FINISH would be refused anyway — worse, on an empty store the
-		 * device would TOFU-bind the next host (silent accept-any-host). Fail
-		 * closed by dropping the session so the host must re-FINISH once the
-		 * store works — the invariant "a bonded session has a persisted bond"
-		 * holds across reboots. */
-		LOG_ERR("Control bond store failed; rejecting session (fail closed)");
-		remappr_control_auth_reset(&control_auth);
-	}
-}
-
-static const struct remappr_control_auth_hooks kb_auth_hooks = {
-	.bond_policy = kb_auth_bond_policy,
-	.on_bound = kb_auth_on_bound,
-	.ctx = NULL,
-};
-#endif
 
 /* A committed blob passed the store's validation but not the keymap decode. The
  * decode fills cfg_pools IN PLACE and can stop partway (a later table over its
@@ -779,22 +673,16 @@ void control_setup(void)
 						NULL);
 	remappr_node_bus_set_role_cb(kb_role_event_cb, NULL);
 #endif
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
-	remappr_control_auth_reset(&control_auth);
-	remappr_control_set_auth(&control, &control_auth);
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH_SVC)
-	remappr_control_set_auth_hooks(&control, &kb_auth_hooks);
-	/* Open the §19 rebind window if the safe-boot button is held at power-on.
-	 * Done here (shared by both boot paths, before the first control_poll())
-	 * rather than in the boot-sequence-only HAL hook. The presence reader is the
-	 * safe-mode glue; a board without it has no presence source, so rebind is
+	/* The runtime serves the control transports into this core and carries
+	 * control auth (§19) on them. The §19 rebind window opens if the safe-boot
+	 * button is held at power-on: read here (shared by both boot paths, before
+	 * the first control_poll()) rather than in the boot-sequence-only HAL hook.
+	 * A board without the safe-mode glue has no presence source, so rebind is
 	 * disabled there (a factory-fresh device still TOFU-binds the first host). */
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	remappr_control_bind_bootstrap(remappr_safe_boot_button_pressed());
+	remappr_device_runtime_control_attach(&control, remappr_safe_boot_button_pressed());
 #else
-	remappr_control_bind_bootstrap(false);
-#endif
-#endif
+	remappr_device_runtime_control_attach(&control, false);
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
@@ -832,209 +720,16 @@ void control_wire_profiles(void)
 }
 #endif
 
-/* Dispatch one request from @p req/@p n and send the reply via @p send.
- * @p owner_token identifies the originating transport (CTRL_OWNER_USB/BLE) for
- * the cross-transport session-owner guard; ignored on no-auth builds.
- * @p relayed is true ONLY for the radio relay leg (CTRL_OWNER_RADIO), letting a
- * plaintext outer-UCH target_node != 0 through; the caller sets it explicitly
- * per transport (see below). */
-static void control_dispatch_frame(const uint8_t *req, int n,
-				   int (*send)(const uint8_t *, size_t),
-				   const void *owner_token, bool relayed)
-{
-	uint8_t resp[CONTROL_DISPATCH_CAP];
-	size_t rlen;
-
-#if !defined(CONFIG_REMAPPR_CONTROL_AUTH)
-	ARG_UNUSED(owner_token);
-#endif
-
-	/* @p relayed marks a frame off the radio relay leg (app -> dongle -> node):
-	 * it may carry a plaintext outer-UCH target_node != 0 because the dongle
-	 * routed it here on our short-id over the authenticated radio session, so the
-	 * relay leg authenticates the target (N2b). Direct USB/BLE frames pass
-	 * relayed=false and stay strict. Set per-transport by the caller — NOT
-	 * inferred from owner_token, which aliases to NULL for every transport on
-	 * no-auth builds (a local USB/BLE frame would then be mis-tagged relayed). */
-
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
-	/* A handshake (BEGIN/FINISH) from a foreign transport may not tear down a
-	 * session another transport owns: the session is one global struct, and a
-	 * BEGIN resets it unconditionally. Refuse with ERR_AUTH while a session is
-	 * active and owned by someone else; a foreign sealed/read frame cannot claim
-	 * ownership (only a handshake does) and a foreign sealed frame fails to open
-	 * anyway (it lacks the session key).
-	 *
-	 * A relayed handshake (§6) arrives universal-wrapped ([0xE2][UCH][0x60/0x61…]),
-	 * so the guard must peek INSIDE the UCH, not just at req[0] — the pure
-	 * predicate recognises both framings (and excludes the sealed forms). */
-	bool is_handshake = remappr_ctrl_frame_is_handshake(req, (size_t)n);
-
-	if (remappr_ctrl_owner_guard_blocks(
-		    ctrl_session_owner, owner_token,
-		    remappr_control_auth_active(&control_auth), is_handshake)) {
-		resp[0] = req[0];
-		resp[1] = (n >= 2) ? req[1] : 0U;
-		resp[2] = REMAPPR_CTRL_ERR_AUTH;
-		resp[3] = 0;
-		resp[4] = 0;
-		resp[5] = 0;
-		(void)send(resp, REMAPPR_CONTROL_RESP_HDR_LEN);
-		return;
-	}
-
-	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
-		/* Universal (RUCP) frame: the router peels the UCH and self-frames the
-		 * reply (0xE2[+0xE1] prefix included). A plaintext 0xE2 frame MAY carry a
-		 * handshake over the relay (§6) — the owner guard above already accounted
-		 * for that by peeking inside the UCH (remappr_ctrl_frame_is_handshake), so
-		 * a relayed BEGIN/FINISH claims/defends ownership just like the legacy
-		 * path; a sealed 0xE2 frame is not a handshake and fails to open without
-		 * the session key. */
-		rlen = relayed
-			? remappr_control_dispatch_universal_relayed(
-				  &control, req, (size_t)n, resp, sizeof(resp))
-			: remappr_control_dispatch_universal(
-				  &control, req, (size_t)n, resp, sizeof(resp));
-	} else if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_SEALED_TAG) {
-		/* Sealed envelope follows the tag. dispatch_sealed returns either a real
-		 * sealed reply (>= envelope overhead) or, on an open failure, a short
-		 * PLAINTEXT ERR_AUTH. Tag only the former so a host never mistakes the
-		 * un-sealable error frame for a (mal-sized) envelope; the plaintext error
-		 * goes back as-is (byte 0 == 0, distinct from any opcode/tag). */
-		size_t s = remappr_control_dispatch_sealed(&control, req + 1,
-							   (size_t)n - 1, resp + 1,
-							   CONTROL_FRAME_CAP - 1);
-
-		if (s >= REMAPPR_CTRL_AUTH_ENVELOPE_OVERHEAD) {
-			resp[0] = REMAPPR_CONTROL_SEALED_TAG;
-			rlen = s + 1U;
-		} else if (s > 0U) {
-			memmove(resp, resp + 1, s); /* untagged plaintext ERR_AUTH */
-			rlen = s;
-		} else {
-			rlen = 0U;
-		}
-	} else {
-		/* Plaintext: reads + handshake pass, mutating verbs report ERR_AUTH. */
-		rlen = remappr_control_dispatch_gated(&control, req, (size_t)n, resp,
-						      CONTROL_FRAME_CAP);
-	}
-#else
-	if (n >= 1 && (uint8_t)req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
-		rlen = relayed
-			? remappr_control_dispatch_universal_relayed(
-				  &control, req, (size_t)n, resp, sizeof(resp))
-			: remappr_control_dispatch_universal(
-				  &control, req, (size_t)n, resp, sizeof(resp));
-	} else {
-		rlen = remappr_control_dispatch(&control, req, (size_t)n, resp,
-						CONTROL_FRAME_CAP);
-	}
-#endif
-
-#if defined(CONFIG_REMAPPR_CONTROL_AUTH)
-	/* Resync the session owner: a handshake that ran claims the session for its
-	 * transport; any path that left the session inactive (IDLE/FAILED) releases
-	 * it so another transport may claim. A foreign read/sealed frame never
-	 * claims — only a handshake does. */
-	ctrl_session_owner = remappr_ctrl_owner_after_dispatch(
-		ctrl_session_owner, owner_token,
-		remappr_control_auth_active(&control_auth), is_handshake);
-#endif
-
-	if (rlen > 0U) {
-		/* One frame if it fits, else a §9.2 FRAG chain over @p send. Legacy
-		 * and sealed replies are always single-frame (capped above), so only
-		 * an oversized universal reply fragments. */
-		int err = remappr_control_frag_send(resp, rlen, CONTROL_FRAME_CAP,
-						    send);
-
-		if (err && err != -EAGAIN && err != -ENOTCONN) {
-			LOG_WRN("Control response send failed (%d)", err);
-		}
-	}
-}
-
-static void control_dispatch_one(const uint8_t *req, int n,
-				 int (*send)(const uint8_t *, size_t),
-				 const void *owner_token, bool relayed)
-{
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* §N5a: a request may erase/write a config slot (WRITE_CONFIG_BEGIN/CHUNK,
-	 * COMMIT + activation) and stall this node for a while. Raise the BUSY
-	 * heartbeat flag across the dispatch so a watcher extends its departure
-	 * grace instead of failing over. Sealed frames cannot be classified before
-	 * they are opened, so every dispatch is bracketed: the flag is a lock-free
-	 * store, and a read sampled as BUSY only lengthens a grace window. */
-	(void)remappr_node_bus_set_busy(true);
-#endif
-	control_dispatch_frame(req, n, send, owner_token, relayed);
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	(void)remappr_node_bus_set_busy(false);
-#endif
-}
-
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-/* Send a control reply back to the app via the dongle (RUCP §6 reply leg). */
-static int radio_send_control_reply(const uint8_t *resp, size_t len)
-{
-	return remappr_radio_send_ctrl_reply(resp, len);
-}
-#endif
-
-/* Service one pending control request per transport (non-blocking). */
+/* Service the pending control requests of every transport (non-blocking): the
+ * role event this node owes its hosts first, then the runtime's dispatch. */
 void control_poll(void)
 {
-	uint8_t req[CONTROL_FRAME_CAP];
-	int n;
-
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	if (atomic_cas(&kb_role_event_pending, 1, 0)) {
 		kb_role_event_emit();
 	}
 #endif
-
-#if defined(CONFIG_REMAPPR_BLE_CONTROL) && defined(CONFIG_REMAPPR_CONTROL_AUTH)
-	/* The BLE control owner dropped (see ble_control.c): reset the session it
-	 * owned, here on the dispatch thread — resetting the PSA session in the BLE
-	 * disconnect callback would race the open/seal/handshake calls below. Only
-	 * reset if BLE actually OWNED the auth session: a BLE peer that merely held
-	 * the transport slot (e.g. issued a read) must not tear down a USB-owned
-	 * session. Done before any dispatch so a USB host can claim the freed session
-	 * this same tick. */
-	if (remappr_ble_control_take_pending_reset() &&
-	    ctrl_session_owner == CTRL_OWNER_BLE) {
-		remappr_control_auth_reset(&control_auth);
-		ctrl_session_owner = NULL;
-	}
-#endif
-
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-	/* Every queued request, not one per pass: the loop sleeps until the
-	 * next wake, and one wake may stand for several requests. */
-	while ((n = remappr_control_usb_poll(req, sizeof(req))) > 0) {
-		control_dispatch_one(req, n, remappr_control_usb_send,
-				     CTRL_OWNER_USB, false);
-	}
-#endif
-#if defined(CONFIG_REMAPPR_BLE_CONTROL)
-	while ((n = remappr_ble_control_poll(req, sizeof(req))) > 0) {
-		control_dispatch_one(req, n, remappr_ble_control_send,
-				     CTRL_OWNER_BLE, false);
-	}
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	/* App->dongle->node relayed control (RUCP §6): the link core decrypted a
-	 * CTRL frame off the radio session; dispatch it and seal the reply uplink. */
-	while ((n = remappr_radio_poll_ctrl(req, sizeof(req))) > 0) {
-		/* N2b: no outer-target rewrite — control_dispatch_one routes a
-		 * CTRL_OWNER_RADIO frame through the relayed universal entry, which
-		 * accepts the dongle-routed target_node (authenticated by the relay). */
-		control_dispatch_one(req, n, radio_send_control_reply,
-				     CTRL_OWNER_RADIO, true);
-	}
-#endif
+	remappr_device_runtime_control_poll();
 }
 
 #if defined(REMAPPR_HAVE_LOCAL_CONTROL_TX)

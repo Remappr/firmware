@@ -24,11 +24,12 @@ config REMAPPR_RELEASE
 config REMAPPR_CONTROL_AUTH_WIRED
 	bool
 	help
-	  Set by an application whose control path wires control auth (§19)
-	  into its transports (today keyboard_node, in its Kconfig). A release
-	  build of such an app stops if it has the control protocol but
-	  REMAPPR_CONTROL_AUTH or REMAPPR_CONTROL_AUTH_SVC is off. Apps without
-	  it (mouse, dongle) get a warning instead.
+	  Set for an image whose control path wires control auth (§19) into
+	  its transports: every image with the shared device runtime
+	  (REMAPPR_DEVICE_RUNTIME: keyboard_node, mouse, joystick). A release
+	  build of such an image stops if it has the control protocol but
+	  REMAPPR_CONTROL_AUTH or REMAPPR_CONTROL_AUTH_SVC is off. Images
+	  without it (the dongle) get a warning instead.
 
 if REMAPPR_RELEASE
 

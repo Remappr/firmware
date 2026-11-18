@@ -40,10 +40,6 @@ const struct remappr_action *mouse_config_binding(uint8_t button);
 /** One edge of a DEVICE action (DPI stages, sniper; input-layout plan §3). */
 void mouse_config_device_action(uint8_t action, uint16_t value, bool pressed);
 
-/** Serve at most one pending control request per transport (USB, and the
- *  dongle relay on a radio build). Non-blocking. */
-void mouse_control_poll(void);
-
 #if defined(CONFIG_REMAPPR_REPORT_RATE) && defined(CONFIG_REMAPPR_DEVICE_CONFIG)
 struct remappr_control;
 

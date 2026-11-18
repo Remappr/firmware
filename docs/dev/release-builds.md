@@ -52,7 +52,7 @@ for `SB_CONFIG_BOOT_SIGNATURE_TYPE_*` in `<build>/zephyr/.config`.
 
 | Setting | Dev build | Release build |
 | --- | --- | --- |
-| Control auth (§19): `CONFIG_REMAPPR_CONTROL_AUTH`, `_SVC` | off (no default) | on in keyboard_node wherever it has the control protocol: `app/keyboard_node/Kconfig` defaults both to y from `CONFIG_REMAPPR_RELEASE`. Mouse and dongle have no auth yet. |
+| Control auth (§19): `CONFIG_REMAPPR_CONTROL_AUTH`, `_SVC` | off (no default) | on in every image with the shared device runtime (keyboard_node, mouse, joystick) wherever it has the control protocol: `subsys/remappr/device_runtime/Kconfig` defaults both to y from `CONFIG_REMAPPR_RELEASE`. The dongle has no auth yet. |
 | BLE pairing | `BT_SMP_SC_PAIR_ONLY=y` is Zephyr's default | must stay on: a fragment that turns legacy pairing back on stops the build |
 | `CONFIG_REMAPPR_WATCHDOG` | off | on. The snippet enables the node behind `watchdog0` where the board leaves it off: `&iwdg` on the STM32 Nucleo boards, `&wdt31` on the nRF54LM20 DK. |
 | Shell (`CONFIG_SHELL`) | off unless a HIL fragment adds it | forced off. A fragment or a `select` that turns it back on stops the build. |
@@ -78,10 +78,14 @@ would still pass.
   resolves to n on its own when the board's `watchdog0` node is disabled, so a
   new board needs a fragment in the snippet that enables it.
 - **No shell.** The build stops if `CONFIG_SHELL` is on.
-- **Control auth on where the app wires it.** An app that wires auth turns on
-  `CONFIG_REMAPPR_CONTROL_AUTH_WIRED` (keyboard_node). If it has the control
-  protocol, the build stops when `CONFIG_REMAPPR_CONTROL_AUTH` or `_SVC` is off.
-  `_SVC` needs `CONFIG_SETTINGS`.
+- **Control auth on where the image wires it.** The shared device runtime
+  (`CONFIG_REMAPPR_DEVICE_RUNTIME`: keyboard_node, mouse, joystick) wires auth
+  into the control transports and turns on `CONFIG_REMAPPR_CONTROL_AUTH_WIRED`.
+  If the image has the control protocol, the build stops when
+  `CONFIG_REMAPPR_CONTROL_AUTH` or `_SVC` is off. `_SVC` needs
+  `CONFIG_SETTINGS`. The mouse and the joystick have no presence button, so
+  they bond the first host only; a different host needs the stored bonds
+  cleared first.
 - **The signing key must be yours.** The build stops if the key is empty or
   missing, if it is one of MCUboot's published `root-*.pem` / `enc-*.pem` files,
   or if it is inside this repository. It also stops if
@@ -89,7 +93,7 @@ would still pass.
   encryption key if one is set.
 - **No MCUboot on this board:** a warning that the image is unsigned.
 - **A control plane in an app with no auth:** a warning. Today that is the
-  mouse and the dongle. They take config over USB but have no auth yet.
+  dongle. It takes config over USB but has no auth yet.
 
 ## Compile checks without a real key
 
@@ -123,7 +127,9 @@ That is an explicit opt-out, not something the build can catch.
 
 ## Not covered yet
 
-- Control auth on the mouse and the dongle: it needs control-path code first.
+- Control auth on the dongle: it needs control-path code first.
+- A way to bond a second host to a mouse or a joystick (they have no presence
+  button to open the bind window).
 - Locking the debug port (STM32 RDP, nRF APPROTECT). This is a one-way
   provisioning step, not a build setting.
 - MCUboot hardening, such as downgrade prevention, and BLE privacy (resolvable
