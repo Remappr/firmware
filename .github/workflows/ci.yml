@@ -104,11 +104,21 @@ jobs:
           west twister -T remappr-firmware/app --all --build-only --inline-logs \
             --disable-warnings-as-errors --enable-size-report -O twister-hw
 
-      - name: ROM / RAM per preset
+      # Invariant 1 (docs/universal-device-model.md): no image grows past its
+      # budget (tools/ci/size_budget.json; rewrite it with --write-budget after a
+      # deliberate growth), and no image keeps the code of a feature it turns
+      # off (tools/ci/symbol_rules.txt).
+      - name: ROM / RAM per preset, against the budget
         if: always()
         run: |
+          set -o pipefail
           python3 remappr-firmware/tools/ci/size_report.py twister-hw/twister.json \
+            --budget remappr-firmware/tools/ci/size_budget.json \
             | tee size-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Symbol absence (features turned off leave no code)
+        if: always()
+        run: python3 remappr-firmware/tools/ci/symbol_absence.py twister-hw
 
       - name: Upload size report
         if: always()
@@ -135,7 +145,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: pip install ruff pytest cryptography
+        run: pip install ruff pytest cryptography pyelftools
 
       - name: Lint
         run: ruff check tools/control_cli
@@ -143,6 +153,9 @@ jobs:
       - name: Tests
         working-directory: tools/control_cli
         run: python -m pytest -q tests
+
+      - name: CI gate tests (size budget, symbol absence)
+        run: python -m pytest -q tools/ci/tests
 
   format-check:
     # Non-blocking: reports clang-format diffs on the repo's own C sources so
