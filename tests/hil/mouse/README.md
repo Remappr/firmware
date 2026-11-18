@@ -2,7 +2,7 @@
 # mouse bench fixtures
 
 Configuration fragments for hardware-in-the-loop checks of
-[`app/mouse`](../../../app/mouse). Test assets, not part of a product build.
+the `mouse` preset of [`app/remappr`](../../../app/remappr/src/mouse/README.md). Test assets, not part of a product build.
 
 - `shell.conf` — a console shell with Zephyr's `input` commands, so motion and
   wheel can be injected on a board with no sensor (the nRF52840 DK). Its four
@@ -10,8 +10,8 @@ Configuration fragments for hardware-in-the-loop checks of
 
 ```sh
 HIL=$PWD/remappr-firmware/tests/hil/mouse
-west build -b nrf52840dk/nrf52840 remappr-firmware/app/mouse -- \
-	-Dmouse_EXTRA_CONF_FILE="radio_local.conf;$HIL/shell.conf"
+west build -b nrf52840dk/nrf52840 remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
+	-Dremappr_EXTRA_CONF_FILE="radio_local_mouse.conf;$HIL/shell.conf"
 ```
 
 Inject on the console (`input report <type> <code> <value> [sync]`, type 2 =
@@ -63,7 +63,7 @@ defaults through `remappr,setting-defaults`, as a board built from a JSON
 config gets them:
 
 ```sh
-west build -b nrf52840dk/nrf52840 remappr-firmware/app/mouse -- \
-	-Dmouse_EXTRA_CONF_FILE="$HIL/shell.conf" \
-	-Dmouse_EXTRA_DTC_OVERLAY_FILE="$HIL/sensor_defaults.overlay"
+west build -b nrf52840dk/nrf52840 remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
+	-Dremappr_EXTRA_CONF_FILE="$HIL/shell.conf" \
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE="$HIL/sensor_defaults.overlay"
 ```

@@ -1,8 +1,5 @@
-# joystick application configuration (docs/input-layout-joystick-plan.md §4).
-#
-# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
-# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
-# module symbols exactly as the default root would.
+# Joystick image options (preset `joystick`, docs/input-layout-joystick-plan.md
+# §4), sourced by app/remappr/Kconfig.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -45,7 +42,7 @@ config REMAPPR_INPUT_LAYOUT_DT
 	default y
 
 # A radio build pairs with the dongle as a joystick (the radio service defaults
-# to keyboard), plan §7. Defined before Kconfig.zephyr so this default wins.
+# to keyboard), plan §7. Sourced before Kconfig.zephyr so this default wins.
 choice REMAPPR_RADIO_DEVICE_TYPE
 	default REMAPPR_RADIO_DEVICE_JOYSTICK
 endchoice
@@ -54,4 +51,3 @@ endchoice
 config REMAPPR_DIAGNOSTICS_SVC
 	default y if REMAPPR_DEVICE_CONFIG
 
-source "Kconfig.zephyr"

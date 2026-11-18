@@ -58,3 +58,61 @@ tests:
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]
+  # Preset mouse. Mouse: pointer sensor, USB + 2.4 GHz. native_sim runs on every pull request (boot-log
+  # check); hardware scenarios are build only.
+  app.remappr.mouse.native_sim:
+    extra_args: FILE_SUFFIX=mouse
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr mouse(_node)? boot"
+  app.remappr.mouse.nrf52840dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=mouse
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  app.remappr.mouse.nrf52840dk.radio:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - remappr_EXTRA_CONF_FILE=radio_local_mouse.conf
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  app.remappr.mouse.nrf52840dk.release:
+    build_only: true
+    extra_args: FILE_SUFFIX=mouse
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]
+  # Preset joystick. Joystick: analog axes + hat, USB gamepad + 2.4 GHz. native_sim runs on every pull request (boot-log
+  # check); hardware scenarios are build only.
+  app.remappr.joystick.native_sim:
+    extra_args: FILE_SUFFIX=joystick
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr joystick(_node)? boot"
+  app.remappr.joystick.nrf52840dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=joystick
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  app.remappr.joystick.nrf52840dk.radio:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=joystick
+      - remappr_EXTRA_CONF_FILE=radio_local_joystick.conf
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  app.remappr.joystick.nrf52840dk.release:
+    build_only: true
+    extra_args: FILE_SUFFIX=joystick
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]

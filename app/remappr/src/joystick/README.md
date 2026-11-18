@@ -46,11 +46,11 @@ pins are pulled up, so whatever is not wired reads released.
 ## Build
 
 ```sh
-west build -p always -b nrf52840dk/nrf52840 remappr-firmware/app/joystick
+west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=joystick
 ```
 
 App options: `REMAPPR_JOYSTICK_EVENT_QUEUE_DEPTH`,
-`REMAPPR_JOYSTICK_BUSY_TICK_MS` (see `Kconfig`).
+`REMAPPR_JOYSTICK_BUSY_TICK_MS` (see `Kconfig` next to this file).
 
 Push a config and calibrate without the app:
 
@@ -67,7 +67,7 @@ python3 remappr-firmware/tools/control_cli/control_cli.py --pid 0x0004 joy-state
 ## Status
 
 Builds for `native_sim` (boot log only) and the nRF52840 DK, over USB or,
-with `radio_local.conf`, through the 2.4 GHz dongle; the model, the table and
+with `radio_local_joystick.conf` (in `app/remappr`), through the 2.4 GHz dongle; the model, the table and
 the verbs are covered by the `joystick`, `config_blob` and `control` suites.
 Not yet run on hardware: no stick has been wired. TBL_RADIO is not applied
 yet (audit #29).

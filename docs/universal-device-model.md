@@ -269,8 +269,8 @@ one node runtime with function sinks selected by Kconfig.
 | --- | --- | --- | --- |
 | `keyboard` | `app/keyboard_node` | KBD, CONSUMER, SYSCTRL (+POINTER) | |
 | `keyboard-split` | — | as keyboard + cluster runtime | same image on both halves |
-| `mouse` | `app/mouse` | POINTER | |
-| `joystick` | `app/joystick` | GAMEPAD | |
+| `mouse` | `app/mouse` (landed in D2 as `src/mouse/`; old dir deleted) | POINTER | |
+| `joystick` | `app/joystick` (landed in D2 as `src/joystick/`; old dir deleted) | GAMEPAD | |
 | `dongle` | `app/dongle` (landed in D2; old dir deleted) | (host side of the radio) | `src/dongle/` |
 | `coproc` | `app/radio_coprocessor` (landed in D2; old dir deleted) | — | `src/coproc/` |
 | `sim-*` | `app/cluster_node` | per scenario | native_sim; used by `tools/cluster_sim` |

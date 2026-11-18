@@ -34,19 +34,19 @@ board overlay. The overlay also declares:
   Manager).
 
 On the nRF52840 DK the four buttons are left, right, middle and back.
-`radio_local.conf` adds an on-chip 2.4 GHz radio. Where it has been built:
-[tested microcontrollers](../../README.md#tested-microcontrollers).
+`radio_local_mouse.conf` (in `app/remappr`) adds an on-chip 2.4 GHz radio. Where it has been built:
+[tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
 ## Build
 
 ```sh
-west build -p always -b <board> remappr-firmware/app/mouse \
-	[-- -Dmouse_EXTRA_CONF_FILE=radio_local.conf]
+west build -p always -b <board> --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=mouse \
+	[-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf]
 ```
 
-`radio_local.conf` adds the in-process 2.4 GHz radio (ESB) and its crypto. App
-options: `REMAPPR_MOUSE_EVENT_QUEUE_DEPTH` (see `Kconfig`). Bench fixtures (a shell to inject motion on a board with no
-sensor): [`tests/hil/mouse`](../../tests/hil/mouse).
+`radio_local_mouse.conf` (in `app/remappr`) adds the in-process 2.4 GHz radio (ESB) and its crypto. App
+options: `REMAPPR_MOUSE_EVENT_QUEUE_DEPTH` (see `Kconfig` next to this file). Bench fixtures (a shell to inject motion on a board with no
+sensor): [`tests/hil/mouse`](../../../../tests/hil/mouse).
 
 Push a config without the app:
 
