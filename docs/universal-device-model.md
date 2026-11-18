@@ -942,9 +942,14 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   `device_config` has the accept-missing-personality flag and a store
   open/load split for the boot path; the keyboard's boot reads its stored
   config (`.config_load`).
-  Still to come in D1: config consumers for the keyboard's tables, the
-  control contributor registry, the keyboard on `device_config`, and the
-  mouse and the joystick booting through `remappr_boot_run()`.
+  The keyboard's tables (TBL_MOUSE, TBL_RADIO, TBL_AUTOCORRECT,
+  TBL_ACTION_BINDING, and as one consumer the role flags, TBL_CLUSTER_SEC,
+  TBL_LINK_PROFILE, `fwd_mode` and TBL_CLUSTER) are config consumers; they
+  still live in `app/keyboard_node/src/kb_config.c` and move out of the
+  keyboard in D5 (§9.1).
+  Still to come in D1: the control contributor registry, the keyboard on
+  `device_config`, and the mouse and the joystick booting through
+  `remappr_boot_run()`.
 
 ### D2 — `app/remappr`, presets, CI matrix, delete old apps
 

@@ -18,9 +18,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
-#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
 #include <remappr/config_consumer.h>
-#endif
 #if defined(CONFIG_REMAPPR_HOST_VALUES)
 #include <remappr/host_values_svc.h>
 #endif
@@ -117,21 +115,12 @@ static void control_activate_fallback(struct remappr_engine *e)
 #if defined(CONFIG_REMAPPR_POWER)
 	remappr_power_svc_config_apply(NULL, 0);
 #endif
-#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	/* Every consumer back to its defaults: the keyboard's own tables
+	 * (kb_config.c kb_tbl_*: pointer and radio settings, the autocorrect
+	 * dictionary, §F bindings, the cluster tables) and the services'. */
 	remappr_config_consumers_apply(NULL, 0);
-#endif
-#if defined(CONFIG_REMAPPR_AUTOCORRECT)
-	remappr_engine_set_autocorrect_dict(e, NULL, 0U);
-	remappr_engine_set_autocorrect(e, false);
-#endif
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-	remappr_personality_adapter_set_action_bindings(NULL, 0);
-#endif
 #if defined(CONFIG_REMAPPR_RGB_LED)
 	remappr_rgb_led_set_keymap(NULL);
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	kb_apply_radio(NULL, 0U);
 #endif
 	kb_base_layer_restore(e);
 }
@@ -161,44 +150,19 @@ static int control_activate(void *user, const uint8_t *blob, size_t len)
 	/* Re-decode the per-key RGB map from the same freshly-committed blob. */
 	rgb_apply_blob(blob, len);
 #endif
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-	/* §F: re-decode the semantic action bindings from the same blob and hand
-	 * them to the personality adapter (additive overlay on the keymap). */
-	kb_apply_action_bindings(blob, len);
-#endif
 #if defined(CONFIG_REMAPPR_PART)
 	(void)remappr_part_config_apply(blob, len);
 #endif
 #if defined(CONFIG_REMAPPR_POWER)
 	remappr_power_svc_config_apply(blob, len);
 #endif
-#if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
+	/* Every other table, through its consumer, live: the keyboard's own
+	 * (kb_config.c kb_tbl_*: pointer settings, radio settings — a split build
+	 * forwards them to the coprocessor right away —, the autocorrect
+	 * dictionary, §F action bindings, and the cluster tables; only the node
+	 * role still waits for a reboot, it needs the roster handover) and the
+	 * services' (sliders, screens). */
 	remappr_config_consumers_apply(blob, len);
-#endif
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
-	/* §15: re-decode the pointer settings from the same freshly-committed blob.
-	 * kb_apply_mouse has always documented itself as running "on boot load and
-	 * on every COMMIT" — the COMMIT half was simply never called, so an app that
-	 * edited the CPI or the accel curve saw nothing until the next reboot. */
-	kb_apply_mouse(blob, len);
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	/* Device-config plan, step 2: the radio link settings (TBL_RADIO), live;
-	 * a split build forwards them to the coprocessor right away. */
-	kb_apply_radio(blob, len);
-#endif
-#if defined(CONFIG_REMAPPR_NODE_BUS)
-	/* The cluster tables (PSK, link profile, forwarding mode, cluster map)
-	 * take effect now too, as they do at boot; only the node role still waits
-	 * for a reboot (it needs the roster handover). */
-	kb_apply_cluster_tables(blob, len, cfg_keymap.num_positions);
-#endif
-#if defined(CONFIG_REMAPPR_AUTOCORRECT)
-	/* §5.2-E: re-bind the dictionary from the same freshly-committed blob.
-	 * Without this a pushed dictionary did not take effect until the next
-	 * reboot — and the boot path did not bind it either. */
-	kb_apply_autocorrect(blob, len);
-#endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
 	/* A freshly committed config is presumed good: clear any boot-counter trip
 	 * (so a host re-flash exits recovery on the next boot) and record its
