@@ -1,0 +1,7 @@
+tests:
+  remappr.boot.no_modules:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr boot role_mgr

@@ -12,7 +12,10 @@
  */
 
 #include <remappr/boot.h>
-#include <remappr/role_mgr_svc.h>
+#include <remappr/role_mgr.h>
+#ifdef CONFIG_REMAPPR_MODULE_MGR
+#include <remappr/module_mgr.h>
+#endif
 #include <remappr/config_blob.h>
 #include <remappr/capabilities.h>
 #ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
@@ -101,8 +104,9 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 		}
 	}
 
-	/* 5. Resolve role/personality, then 6. enable/disable modules. The glue
-	 * runs both; the declared personality comes from a valid config only. */
+	/* 5. Resolve role/personality, then 6. enable/disable modules. The declared
+	 * personality comes from a valid config only. An image without runtime
+	 * modules (no module manager built) resolves the role and stops there. */
 	st.reached = REMAPPR_BOOT_PHASE_ROLE;
 #ifdef CONFIG_REMAPPR_SAFE_MODE_SVC
 	if (st.safe_mode) {
@@ -119,11 +123,21 @@ int remappr_boot_run(const struct remappr_boot_ops *ops,
 	if (st.declared == REMAPPR_PERSONALITY_UNKNOWN) {
 		st.declared = ops->default_personality;
 	}
-	rc = remappr_role_mgr_apply(&st.board, st.declared, 0U, &st.role);
+	const struct remappr_role_input in = {
+		.board = st.board,
+		.declared = st.declared,
+	};
+
+	/* out is always written (a safe default on failure), so modules still run:
+	 * with an empty request mask only the always-on ones start. */
+	(void)remappr_role_resolve(&in, &st.role);
 	st.reached = REMAPPR_BOOT_PHASE_MODULES;
+#ifdef CONFIG_REMAPPR_MODULE_MGR
+	rc = remappr_module_mgr_run(&st.board, st.role.enabled_modules);
 	if (rc != 0) {
 		LOG_WRN("Module enable/disable reported (%d)", rc);
 	}
+#endif
 	if (st.role.fallback) {
 		LOG_WRN("Role fell back to safe default (personality unsupported)");
 	}
