@@ -110,15 +110,6 @@ static const struct remappr_ota_svc_ops cluster_ota_ops = {
 };
 #endif /* CONFIG_REMAPPR_OTA_SVC */
 
-#if IS_ENABLED(CONFIG_REMAPPR_RADIO_LINK_SVC)
-/* §5 role observer: forward a live election transition to the radio link. */
-static void on_role_change(uint8_t role, void *user)
-{
-	ARG_UNUSED(user);
-	(void)remappr_radio_set_role(role);
-}
-#endif
-
 int main(void)
 {
 	int err;
@@ -128,12 +119,9 @@ int main(void)
 
 	remappr_node_bus_set_input_sink(on_input, NULL);
 
-#if IS_ENABLED(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	/* §5 one-model/two-transports: a live election promotion/demotion is
-	 * pushed up the 2.4 GHz link so the dongle roster tracks the master
-	 * without a re-pair (the radio backend preserves the output bits). */
-	remappr_node_bus_set_role_cb(on_role_change, NULL);
-#endif
+	/* §5 one-model/two-transports: the radio link observes the role itself
+	 * (subsys/remappr/radio_link/radio_link_role.c), so a live election
+	 * promotion/demotion reaches the dongle roster without a re-pair. */
 
 	err = remappr_node_bus_init();
 	if (err) {

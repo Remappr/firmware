@@ -232,4 +232,114 @@ ZTEST(device_runtime, test_system_actions)
 		      "no radio link in this build: nothing to forget");
 }
 
+/* ---- the input callback's side of an image's queue ---- */
+
+struct in_evt {
+	uint16_t code;
+	uint8_t value;
+};
+
+K_MSGQ_DEFINE(in_msgq, sizeof(struct in_evt), 2, 2);
+static ATOMIC_DEFINE(in_lost, 40);
+static struct remappr_device_runtime_input in = {
+	.msgq = &in_msgq,
+	.lost = in_lost,
+};
+
+static bool in_put(uint16_t code, int held, bool pressed)
+{
+	const struct in_evt e = {.code = code, .value = pressed};
+
+	return remappr_device_runtime_input_put(&in, &e, held, pressed);
+}
+
+static void in_reset(void)
+{
+	k_msgq_purge(&in_msgq);
+	while (remappr_device_runtime_input_take_lost(&in, 40) >= 0) {
+	}
+	atomic_set(&in.drops, 0);
+}
+
+ZTEST(device_runtime, test_input_put_queues_in_order)
+{
+	struct in_evt e;
+
+	in_reset();
+	zassert_true(in_put(7, 7, true), "queued");
+	zassert_true(in_put(7, 7, false), "queued");
+	zassert_ok(k_msgq_get(&in_msgq, &e, K_NO_WAIT));
+	zassert_equal(e.value, 1, "press first");
+	zassert_ok(k_msgq_get(&in_msgq, &e, K_NO_WAIT));
+	zassert_equal(e.value, 0, "then release");
+	zassert_equal(remappr_device_runtime_input_take_lost(&in, 40), -1, "nothing owed");
+}
+
+/* A release that finds the queue full is owed, not lost: the loop gets it
+ * back once, by index, across a word boundary of the bitmap too. */
+ZTEST(device_runtime, test_full_queue_owes_the_release)
+{
+	in_reset();
+	zassert_true(in_put(1, 1, true), "fills slot 1");
+	zassert_true(in_put(2, 2, true), "fills slot 2");
+
+	zassert_false(in_put(3, 3, false), "queue full");
+	zassert_false(in_put(35, 35, false), "queue full, second bitmap word");
+	zassert_equal(atomic_get(&in.drops), 0, "an owed release is not a drop");
+
+	zassert_equal(remappr_device_runtime_input_take_lost(&in, 40), 3, "first owed");
+	zassert_equal(remappr_device_runtime_input_take_lost(&in, 40), 35, "second owed");
+	zassert_equal(remappr_device_runtime_input_take_lost(&in, 40), -1, "paid once each");
+}
+
+/* The input went down again before the loop paid the release: releasing it
+ * now would lift a key the user is holding. */
+ZTEST(device_runtime, test_press_again_clears_the_owed_release)
+{
+	struct in_evt e;
+
+	in_reset();
+	(void)in_put(1, 1, true);
+	(void)in_put(2, 2, true);
+	zassert_false(in_put(5, 5, false), "release owed");
+
+	zassert_ok(k_msgq_get(&in_msgq, &e, K_NO_WAIT)); /* the loop drains one */
+	zassert_true(in_put(5, 5, true), "pressed again, queued");
+	zassert_equal(remappr_device_runtime_input_take_lost(&in, 40), -1,
+		      "no release owed for an input that is down");
+}
+
+/* Presses and events with no held state are dropped and counted; a take
+ * limited to fewer inputs does not reach past them. */
+ZTEST(device_runtime, test_full_queue_drops_and_counts_the_rest)
+{
+	in_reset();
+	(void)in_put(1, 1, true);
+	(void)in_put(2, 2, true);
+
+	zassert_false(in_put(9, 9, true), "a press is dropped");
+	zassert_false(in_put(100, -1, false), "a motion sample is dropped");
+	zassert_equal(atomic_get(&in.drops), 2, "both counted");
+	zassert_equal(remappr_device_runtime_input_take_lost(&in, 40), -1, "neither is owed");
+
+	zassert_false(in_put(20, 20, false), "release owed at 20");
+	zassert_equal(remappr_device_runtime_input_take_lost(&in, 10), -1,
+		      "not among the first 10 inputs");
+	zassert_equal(remappr_device_runtime_input_take_lost(&in, 40), 20, "still owed");
+}
+
+ZTEST(device_runtime, test_input_without_held_inputs)
+{
+	static struct remappr_device_runtime_input plain = {.msgq = &in_msgq};
+	const struct in_evt e = {.code = 1};
+
+	in_reset();
+	zassert_true(remappr_device_runtime_input_put(&plain, &e, 3, false), "queued");
+	(void)remappr_device_runtime_input_put(&plain, &e, 3, false);
+	zassert_false(remappr_device_runtime_input_put(&plain, &e, 3, false),
+		      "full: dropped, no bitmap to owe it in");
+	zassert_equal(atomic_get(&plain.drops), 1, "counted");
+	zassert_equal(remappr_device_runtime_input_take_lost(&plain, 40), -1, "nothing owed");
+}
+
 ZTEST_SUITE(device_runtime, NULL, NULL, before, NULL, NULL);
