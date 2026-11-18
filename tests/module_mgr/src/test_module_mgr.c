@@ -7,6 +7,7 @@
 
 #include <remappr/module.h>
 #include <zephyr/ztest.h>
+#include <string.h>
 
 static int init_calls;
 static int start_calls;
@@ -95,6 +96,34 @@ ZTEST(module_mgr, test_apply_reports_first_error_and_continues)
 	zassert_equal(rc, -5);          /* first error surfaced */
 	zassert_equal(init_calls, 2);   /* both attempted (one bad doesn't block) */
 	zassert_equal(start_calls, 1);  /* bad's start skipped; good's ran */
+}
+
+/* Start order, recorded by the modules below as they start. */
+static char order[8];
+static int order_len;
+
+static int start_a(void) { order[order_len++] = 'a'; return 0; }
+static int start_b(void) { order[order_len++] = 'b'; return 0; }
+static int start_c(void) { order[order_len++] = 'c'; return 0; }
+static int start_d(void) { order[order_len++] = 'd'; return 0; }
+
+/* Lower classes start first; one class keeps array (link) order; a class above
+ * P6 runs last, with P6. The array lists them out of order on purpose. */
+ZTEST(module_mgr, test_start_follows_priority_class)
+{
+	struct remappr_capabilities board = {.bits = 0};
+	struct remappr_module mods[] = {
+		{.name = "ui", .priority_class = REMAPPR_MODULE_P4, .start = start_c},
+		{.name = "late", .priority_class = 200, .start = start_d},
+		{.name = "part", .priority_class = REMAPPR_MODULE_P0, .start = start_a},
+		{.name = "svc", .priority_class = REMAPPR_MODULE_P2, .start = start_b},
+	};
+
+	order_len = 0;
+	memset(order, 0, sizeof(order));
+	zassert_ok(remappr_module_apply_array(mods, ARRAY_SIZE(mods), &board, 0));
+	zassert_equal(order_len, 4, "every module started once");
+	zassert_mem_equal(order, "abcd", 4, "start order %.4s", order);
 }
 
 ZTEST_SUITE(module_mgr, NULL, NULL, NULL, NULL, NULL);
