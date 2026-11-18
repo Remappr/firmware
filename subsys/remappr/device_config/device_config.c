@@ -16,12 +16,10 @@
 #if defined(CONFIG_REMAPPR_CONFIG_CONSUMERS)
 #include <remappr/config_consumer.h>
 #endif
-#if defined(CONFIG_REMAPPR_HOST_VALUES)
-#include <remappr/host_values_svc.h>
-#endif
 #include <remappr/byte_order.h>
 #include <remappr/config_blob.h>
 #include <remappr/config_store.h>
+#include <remappr/control_contributor.h>
 #include <remappr/device_config.h>
 #if defined(CONFIG_REMAPPR_PART)
 #include <remappr/part_registry.h>
@@ -31,9 +29,6 @@
 #endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h>
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-#include <remappr/radio.h>
 #endif
 
 LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
@@ -140,31 +135,6 @@ static int diag_fill(void *user, struct remappr_diagnostics *out)
 }
 #endif
 
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-/* GET_ERROR_COUNTERS source (§20), for an image that is a radio node (the
- * mouse): the link's error counters plus what became of each relayed control
- * frame. A backend that cannot read them leaves its part flagged invalid. */
-static int err_counters_fill(void *user,
-			     struct remappr_control_err_counters *out)
-{
-	ARG_UNUSED(user);
-
-	out->radio_valid = remappr_radio_error_counters(&out->mic_fail,
-							&out->tx_chan_fail,
-							&out->link_resync) == 0;
-	out->relay_valid = remappr_radio_relay_stats(out->relay) == 0;
-	return 0;
-}
-
-/* UNPAIR_RADIO (P1 node re-pair), as the keyboard serves it: forget the bonded
- * dongle and re-arm for a fresh pair. Owner-sealed at the control layer. */
-static int unpair(void *user)
-{
-	ARG_UNUSED(user);
-	return remappr_radio_unpair();
-}
-#endif
-
 /* Store gate: keep only a config that declares this image's personality and
  * whose tables the image can apply. */
 static int accept_for_this_device(void *user, const uint8_t *blob, size_t len)
@@ -248,18 +218,11 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 
 	remappr_control_init(&control, &d->info, &store, activate, NULL);
 	control_ready = true;
-#if defined(CONFIG_REMAPPR_PART)
-	remappr_part_control_wire(&control);
-#endif
-#if defined(CONFIG_REMAPPR_HOST_VALUES)
-	remappr_host_values_control_wire(&control);
-#endif
+	/* Every service this image builds wires its own verbs: the parts, the
+	 * host values, the radio link (error counters, unpair), the lights. */
+	remappr_control_contributors_wire(&control);
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 	remappr_control_set_diag_source(&control, diag_fill, NULL);
-#endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	remappr_control_set_err_counters_source(&control, err_counters_fill, NULL);
-	remappr_control_set_unpair(&control, unpair, NULL);
 #endif
 
 	if (rc == REMAPPR_STORE_ERR_NO_ACTIVE) {

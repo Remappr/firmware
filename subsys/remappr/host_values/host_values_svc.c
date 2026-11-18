@@ -14,6 +14,7 @@
 #include <zephyr/sys/util.h>
 
 #include <remappr/control.h>
+#include <remappr/control_contributor.h>
 #include <remappr/host_values.h>
 #include <remappr/host_values_svc.h>
 #include <remappr/screen_svc.h>
@@ -76,6 +77,9 @@ void remappr_host_values_control_wire(struct remappr_control *c)
 {
 	remappr_control_set_host_ops(c, &host_ops, NULL);
 }
+
+/* What the host shows on screens: the HOST namespace, on any image. */
+REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(remappr_host_values, remappr_host_values_control_wire);
 
 static int screen_read(uint8_t id, struct remappr_screen_value *v)
 {

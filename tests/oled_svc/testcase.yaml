@@ -8,3 +8,9 @@ common:
 tests:
   remappr.oled_svc:
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
+  # With the control protocol: the service's control contributor
+  # (SET_DISPLAY, oled_control.c) is built and linked.
+  remappr.oled_svc.control:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_CONTROL=y
