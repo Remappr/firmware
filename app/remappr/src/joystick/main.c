@@ -36,6 +36,8 @@ LOG_MODULE_REGISTER(remappr_joystick, LOG_LEVEL_INF);
 
 #include <remappr/watchdog.h>
 #include <remappr/app_loop.h>
+#include <remappr/board_caps.h>
+#include <remappr/boot.h>
 #include <remappr/device_runtime.h>
 #include <remappr/hid_gamepad.h>
 #include <remappr/joystick.h>
@@ -352,11 +354,15 @@ static void wait_events(void)
 	release_lost();
 }
 
-int main(void)
+#if !defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
+#error "the joystick boots through remappr_boot_run() (CONFIG_REMAPPR_BOOT_SEQUENCE)"
+#endif
+
+/* ---- boot: remappr_boot_run() sequences these (ruling Q16) ---- */
+
+static int boot_hal(void)
 {
 	int err;
-
-	LOG_INF("Remappr joystick_node boot");
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 	/* Registered before the gamepad starts the shared USB device, so the
@@ -370,16 +376,41 @@ int main(void)
 	err = remappr_hid_gamepad_init();
 	if (err) {
 		LOG_ERR("HID gamepad init failed (%d)", err);
-		return err;
 	}
+	return err;
+}
 
-	err = joystick_config_init();
+static const struct remappr_capabilities *boot_caps(void)
+{
+	static struct remappr_capabilities caps;
+
+	caps.bits = remappr_caps_runtime();
+	return &caps;
+}
+
+static int boot_pipelines(const struct remappr_role_output *role)
+{
+	ARG_UNUSED(role);
+
+	int err = joystick_config_init();
+
 	if (err) {
 		LOG_WRN("Joystick config init (%d); running on defaults", err);
 	}
+	seen_applied = joystick_config_applied();
+	seen_generation = joystick_config_generation();
+	remappr_joy_reset(&st, joystick_hat_ways());
+	axes_rebuild();
+	return 0;
+}
+
+static int boot_transports(const struct remappr_role_output *role)
+{
+	ARG_UNUSED(role);
 
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-	err = remappr_radio_init();
+	int err = remappr_radio_init();
+
 	if (err) {
 		LOG_ERR("Radio link init failed (%d)", err);
 		/* Non-fatal: the wired (USB) path still reports. */
@@ -394,10 +425,27 @@ int main(void)
 	/* The USB (+ 2.4 GHz) gamepad sinks, now that their transports are up. */
 	remappr_host_link_register_builtins();
 #endif
-	seen_applied = joystick_config_applied();
-	seen_generation = joystick_config_generation();
-	remappr_joy_reset(&st, joystick_hat_ways());
-	axes_rebuild();
+	return 0;
+}
+
+static const struct remappr_boot_ops boot_ops = {
+	.hal_init = boot_hal,
+	.board_caps = boot_caps,
+	.config_load = joystick_config_boot_load,
+	.pipelines_start = boot_pipelines,
+	.transports_start = boot_transports,
+	.default_personality = REMAPPR_PERSONALITY_JOYSTICK_NODE,
+};
+
+int main(void)
+{
+	LOG_INF("Remappr joystick_node boot");
+
+	int err = remappr_boot_run(&boot_ops, NULL);
+
+	if (err) {
+		return err;
+	}
 
 	const int wdt = remappr_watchdog_add("joystick loop");
 

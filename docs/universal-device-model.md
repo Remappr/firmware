@@ -302,10 +302,16 @@ config store. The keyboard has one now (`kb_boot_config_load`), and
 `remappr_device_config_load()` for the images on it.
 
 Every image boots through it from D2 (ruling 2026-11-18), with the single
-`main` of `app/remappr`, not in D1. `REMAPPR_BOOT_SEQUENCE` selects the role and
-module managers; the mouse and the joystick have no runtime modules today, so
-moving them over first would build code they never run (invariant 1). The
-keyboards without safe mode (`kbd_dk` and the rest) move with them.
+`main` of `app/remappr`, not in D1. `REMAPPR_BOOT_SEQUENCE` used to select the
+role and module managers; the mouse and the joystick have no runtime modules,
+so moving them over first would have built code they never run (invariant 1).
+D2 made the module phase run only where `REMAPPR_MODULE_MGR` is built (the
+runtime modules select it), then moved the mouse and the joystick onto
+`remappr_boot_run()`: their config-load hook opens the store
+(`mouse_config_boot_load`, `joystick_config_boot_load`), the pipeline hook
+applies it. That costs them about 1.4 KB of ROM (the boot core, the config caps
+check, the role resolver). The keyboards without safe mode (`kbd_dk` and the
+rest) move next.
 
 Boot checks the loaded config against the board's capabilities. A cluster
 coordinator binds hardware its own board lacks (a follower's encoder or
