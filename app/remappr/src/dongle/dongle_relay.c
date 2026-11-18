@@ -25,6 +25,7 @@
 #include <app_version.h>     /* APP_VERSION_* for the §7.2 self device-info */
 #include <zephyr/kernel.h>
 
+#include <remappr/function.h>
 #include <remappr/dongle_hub.h>
 #if defined(CONFIG_REMAPPR_CAPABILITIES_DT)
 #include <remappr/board_caps.h>     /* hw_caps for the §7.2 self personality map */
@@ -134,6 +135,7 @@ static void self_state(struct remappr_dongle_self *self)
 		.fw_major = APP_VERSION_MAJOR,
 		.fw_minor = APP_VERSION_MINOR,
 		.fw_patch = APP_PATCHLEVEL,
+		.function_bits = REMAPPR_FUNCTION_BITS, /* its composite HID device */
 	};
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
 	size_t cap = remappr_device_config_capacity();

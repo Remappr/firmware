@@ -320,6 +320,28 @@ def hw_caps_of(personality_map: bytes) -> int | None:
     return struct.unpack_from("<I", personality_map, off)[0]
 
 
+# Functions (include/remappr/function.h, docs/universal-device-model.md §2.3):
+# the host interfaces an image built. GET_PERSONALITY_MAP's u32 tail after
+# hw_caps (§3.4); absent on firmware from before it.
+FUNCTION_NAMES = {0: "keyboard", 1: "consumer", 2: "system-control",
+                  3: "pointer", 4: "gamepad"}
+
+
+def function_bits_of(personality_map: bytes) -> int | None:
+    """The u32 function_bits after hw_caps, or None if absent."""
+    if len(personality_map) < 4:
+        return None
+    off = 4 + 3 * personality_map[3] + 4
+    if len(personality_map) < off + 4:
+        return None
+    return struct.unpack_from("<I", personality_map, off)[0]
+
+
+def function_names(bits: int) -> str:
+    names = [FUNCTION_NAMES.get(i, f"bit{i}") for i in range(32) if bits >> i & 1]
+    return ", ".join(names) or "none"
+
+
 def hw_cap_names(bits: int) -> str:
     names = [HW_CAP_NAMES.get(i, f"bit{i}") for i in range(32) if bits >> i & 1]
     return ", ".join(names) or "none"

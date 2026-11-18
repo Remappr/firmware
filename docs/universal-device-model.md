@@ -351,6 +351,13 @@ u8  uid_len           8
 u8  uid[uid_len]      64-bit hash of the node's hwinfo device id (§9.4)
 ```
 
+The `function_bits` tail landed in D2: `include/remappr/function.h` derives it
+from the build (KBD, CONSUMER and SYSCTRL from the keyboard interface or the
+dongle's composite device; POINTER from the USB or BLE mouse report or the
+dongle; GAMEPAD from the joystick's or the dongle's gamepad interface), and
+`control_cli info` / the app's `parsePersonalityMap` read it. `cluster_id` and
+`uid` follow with the cluster identity (D3).
+
 A v1 client reads up to `hw_caps` and ignores the rest. The personality value an
 image reports is derived from its function set (KBD → KEYBOARD_NODE, POINTER only
 → MOUSE_NODE, GAMEPAD → JOYSTICK_NODE), so existing clients see the same value
