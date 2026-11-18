@@ -4,8 +4,9 @@
   "configurePresets": [
     {
       "name": "coproc-52840dk",
-      "displayName": "radio_coprocessor · nrf52840dk (2.4 GHz)",
-      "inherits": "nrf52840dk"
+      "displayName": "coproc · nrf52840dk (2.4 GHz)",
+      "inherits": "nrf52840dk",
+      "cacheVariables": { "FILE_SUFFIX": "coproc" }
     }
   ],
   "buildPresets": [

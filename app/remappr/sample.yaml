@@ -1,0 +1,22 @@
+# app/remappr build matrix (twister): one scenario per preset and board, through
+# sysbuild like `west build`. A preset is a FILE_SUFFIX (prj_<preset>.conf).
+sample:
+  name: remappr
+  description: Remappr firmware, one app for every image (presets)
+common:
+  tags: remappr
+  sysbuild: true
+tests:
+  # Preset coproc: the split-tier radio MCU (ESB link stack + SPI link v2).
+  # Hardware only (no native_sim image), build only.
+  app.remappr.coproc.nrf52840dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=coproc
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # The production coprocessor SoC.
+  app.remappr.coproc.nrf54l15dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=coproc
+    platform_allow: nrf54l15dk/nrf54l15/cpuapp
+    integration_platforms: [nrf54l15dk/nrf54l15/cpuapp]

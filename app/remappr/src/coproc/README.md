@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# radio_coprocessor
+# Radio coprocessor (preset `coproc`)
 
 The radio half of a split device. A main MCU without a suitable radio drives
 this image over SPI. The coprocessor runs the whole 2.4 GHz link locally
@@ -16,19 +16,19 @@ sends per input change, keepalive, beacon loss) arrive as `SET_RADIO_CONFIG`
 after every SPI link negotiation and on every COMMIT, so a reset of this chip
 runs on build defaults only until the handshake completes. Build-time options
 (credit windows and period, SPI slave stack, the opt-in always-armed SPIS
-backend) are in `Kconfig`.
+backend) are in `Kconfig` next to this file.
 
 ## Hardware
 
 Any Zephyr board with a 2.4 GHz radio the radio layer supports and an SPI slave
 (SPIS) plus a data-ready GPIO toward the main MCU, wired in the board overlay
 (`remappr_coproc` node). Where it has run:
-[tested microcontrollers](../../README.md#tested-microcontrollers).
+[tested microcontrollers](../../../../README.md#tested-microcontrollers).
 
 ## Build and flash
 
 ```sh
-west build -p always -b <board> remappr-firmware/app/radio_coprocessor
+west build -p always -b <board> --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc
 ```
 
 Flash `merged.hex` without a chip erase so the bond survives. Reset the main
@@ -40,4 +40,4 @@ Proven on hardware with a main MCU and the dongle: SPI link negotiation,
 coprocessor reset recovery, relayed control reads and keyboard reports, and
 the radio settings from the main MCU's config (applied on COMMIT, again after a
 reset of either chip, auto-pair on and off). See
-[`docs/hil/2026-10-audit-verification.md`](../../docs/hil/2026-10-audit-verification.md).
+[`docs/hil/2026-10-audit-verification.md`](../../../../docs/hil/2026-10-audit-verification.md).

@@ -1,8 +1,4 @@
-# radio_coprocessor application configuration.
-#
-# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
-# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
-# module symbols exactly as the default root would.
+# Radio coprocessor image options (preset `coproc`), sourced by app/remappr/Kconfig.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -71,7 +67,7 @@ source "subsys/logging/Kconfig.template.log_config"
 # (subsys/remappr/wireless/nordic/ owns the family's radio PHY; this app owns its
 # SPI host). Both are gated on SOC_FAMILY_NORDIC_NRF — a non-Nordic family would
 # add its own coproc transport in its wireless/<family>/ slot. See the SPIS
-# transport Strategy in app/radio_coprocessor/src/spi_host_backend.h.
+# transport Strategy in app/remappr/src/coproc/spi_host_backend.h.
 config REMAPPR_COPROC_SPIS_ALWAYS_ARMED
 	bool "Always-armed / double-buffered SPIS backend (nRF only)"
 	depends on SOC_FAMILY_NORDIC_NRF
@@ -80,7 +76,7 @@ config REMAPPR_COPROC_SPIS_ALWAYS_ARMED
 	default n
 	help
 	  Selects the coprocessor's SPI-peripheral transport backend (see
-	  app/radio_coprocessor/src/spi_host_backend.h). Both speak the identical
+	  app/remappr/src/coproc/spi_host_backend.h). Both speak the identical
 	  SPI link v2 wire protocol; they differ only in how the SPIS is armed.
 
 	  n (default): the portable Zephyr `spi_transceive` slave loop
@@ -105,4 +101,3 @@ config REMAPPR_COPROC_SPIS_ALWAYS_ARMED
 config SPI_NRFX_SPIS
 	default n if REMAPPR_COPROC_SPIS_ALWAYS_ARMED
 
-source "Kconfig.zephyr"

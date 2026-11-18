@@ -38,8 +38,8 @@ build_keyboard() {
 }
 
 build_coproc() {
-	west build -p auto -b nrf52840dk/nrf52840 --sysbuild -d "$OUT/coproc" "$FW/app/radio_coprocessor" -- \
-		"-Dradio_coprocessor_EXTRA_CONF_FILE=$HIL/radio_coprocessor/bench.conf"
+	west build -p auto -b nrf52840dk/nrf52840 --sysbuild -d "$OUT/coproc" "$FW/app/remappr" -- -DFILE_SUFFIX=coproc \
+		"-Dremappr_EXTRA_CONF_FILE=$HIL/coproc/bench.conf"
 }
 
 # openocd cannot flash the U5; st-flash can. MCUboot first, then the signed app.
@@ -55,7 +55,7 @@ flash_keyboard() {
 # so write the "debug allowed" value back before the reset.
 flash_coproc() {
 	local hex=$OUT/coproc/merged.hex
-	[[ -f $hex ]] || hex=$OUT/coproc/radio_coprocessor/zephyr/zephyr.hex
+	[[ -f $hex ]] || hex=$OUT/coproc/remappr/zephyr/zephyr.hex
 	local jcmd
 	jcmd=$(mktemp --suffix=.jlink) # JLinkExe reads its commands from a file only
 	printf 'si SWD\nspeed 4000\nconnect\nloadfile %s\nw4 0x10001208 0xFFFFFF5A\nr\ng\nq\n' \

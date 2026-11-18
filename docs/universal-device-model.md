@@ -238,18 +238,25 @@ stay registered (and control-reachable) but carry no typing (§5.5).
 
 ```
 app/remappr/
-  CMakeLists.txt          one app; sources gated by Kconfig
-  Kconfig                 image-level symbols (functions, roles, cluster runtime)
-  prj.conf                the always-on core
+  CMakeLists.txt          one app; sources gated by Kconfig (REMAPPR_IMAGE_*)
+  Kconfig                 image choice, then each image's options (src/<image>/Kconfig)
+  prj_<preset>.conf       one per preset (see 3.2); sets REMAPPR_IMAGE_*
   src/node/               every input device: keyboard, mouse, joystick, split half
   src/dongle/             moved verbatim from app/dongle/src (v1)
   src/coproc/             moved verbatim from app/radio_coprocessor/src (v1)
-  presets/                one .conf per image (see 3.2)
-  boards/                 per-board overlays and confs, merged from the old apps
-  pm_static/              partition maps (dongle, coproc)
-  sysbuild/               per-preset sysbuild (MCUboot, coproc sub-image)
+  boards/                 <board>_<preset>.overlay / .conf, merged from the old apps
+  pm_static_<board>_<preset>.yml   partition maps (dongle, coproc)
+  sysbuild_<preset>.conf, sysbuild/   per-preset sysbuild (MCUboot, coproc sub-image)
   CMakePresets.json       merged; one preset per (image, board)
 ```
+
+A preset is a Zephyr `FILE_SUFFIX`: `-DFILE_SUFFIX=<preset>` makes Zephyr (and
+sysbuild, and the NCS partition manager) take `prj_<preset>.conf`,
+`boards/<board>_<preset>.*`, `sysbuild_<preset>.conf` and
+`pm_static_<board>_<preset>.yml` in place of the unsuffixed files. No custom
+CMake picks files. Since a suffixed lookup falls back to the unsuffixed file,
+every board file carries a suffix. Sysbuild names the image after the app
+directory, so image-scoped arguments become `-Dremappr_<VAR>` (§3.5).
 
 `src/dongle/` and `src/coproc/` move verbatim in v1: they have their own main
 loops and share little with the node code, and moving them is pure churn risk.
@@ -265,7 +272,7 @@ one node runtime with function sinks selected by Kconfig.
 | `mouse` | `app/mouse` | POINTER | |
 | `joystick` | `app/joystick` | GAMEPAD | |
 | `dongle` | `app/dongle` | (host side of the radio) | `src/dongle/` |
-| `coproc` | `app/radio_coprocessor` | — | `src/coproc/` |
+| `coproc` | `app/radio_coprocessor` (landed in D2; old dir deleted) | — | `src/coproc/` |
 | `sim-*` | `app/cluster_node` | per scenario | native_sim; used by `tools/cluster_sim` |
 
 `app/cluster_node` is a simulator harness, and `tools/cluster_sim` is its only
