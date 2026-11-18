@@ -27,16 +27,16 @@ if [ -n "${RELEASE_GUARDS_CMAKE_ARGS:-}" ]; then
 fi
 
 # promicro: control + auth wired, no MCUboot (fast to configure).
-kbd=(-b promicro_nrf52840/nrf52840/uf2 "$repo/app/keyboard_node")
-kbd_args=(-Dkeyboard_node_SHIELD=nrf52840_test)
+kbd=(-b promicro_nrf52840/nrf52840/uf2 "$repo/app/remappr")
+kbd_args=(-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=nrf52840_test)
 # Mouse and joystick: the shared device runtime wires auth for them too.
 mouse=(-b nrf52840dk/nrf52840 "$repo/app/remappr")
 mouse_args=(-DFILE_SUFFIX=mouse)
 joy=(-b nrf52840dk/nrf52840 "$repo/app/remappr")
 joy_args=(-DFILE_SUFFIX=joystick)
 # U5A5: MCUboot with an RSA-2048 signature, for the key checks.
-u5=(-b nucleo_u5a5zj_q "$repo/app/keyboard_node")
-u5_args=(-Dkeyboard_node_SHIELD=remappr_proto_matrix)
+u5=(-b nucleo_u5a5zj_q "$repo/app/remappr")
+u5_args=(-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_proto_matrix)
 
 wdt_off="$root/wdt0_disabled.overlay"
 printf '&wdt0 {\n\tstatus = "disabled";\n};\n' > "$wdt_off"
@@ -74,19 +74,19 @@ run baseline ok \
 	"${kbd[@]}" -S remappr-release -- "${kbd_args[@]}"
 run legacy_pairing "BT_SMP_SC_PAIR_ONLY is off" \
 	"${kbd[@]}" -S remappr-ble -S remappr-release -- "${kbd_args[@]}" \
-	-Dkeyboard_node_CONFIG_BT_SMP_SC_PAIR_ONLY=n
+	-Dremappr_CONFIG_BT_SMP_SC_PAIR_ONLY=n
 run watchdog_node_disabled "CONFIG_REMAPPR_WATCHDOG is off" \
 	"${kbd[@]}" -S remappr-release -- "${kbd_args[@]}" \
-	-Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE="$wdt_off"
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE="$wdt_off"
 run watchdog_off "CONFIG_REMAPPR_WATCHDOG is off" \
 	"${kbd[@]}" -S remappr-release -- "${kbd_args[@]}" \
-	-Dkeyboard_node_CONFIG_REMAPPR_WATCHDOG=n
+	-Dremappr_CONFIG_REMAPPR_WATCHDOG=n
 run shell_on "CONFIG_SHELL is on" \
 	"${kbd[@]}" -S remappr-release -- "${kbd_args[@]}" \
-	-Dkeyboard_node_CONFIG_SHELL=y
+	-Dremappr_CONFIG_SHELL=y
 run auth_off "CONFIG_REMAPPR_CONTROL_AUTH_WIRED" \
 	"${kbd[@]}" -S remappr-release -- "${kbd_args[@]}" \
-	-Dkeyboard_node_CONFIG_REMAPPR_CONTROL_AUTH_SVC=n
+	-Dremappr_CONFIG_REMAPPR_CONTROL_AUTH_SVC=n
 run mouse_baseline ok \
 	"${mouse[@]}" -S remappr-release -- "${mouse_args[@]}"
 run mouse_auth_off "CONFIG_REMAPPR_CONTROL_AUTH_WIRED" \

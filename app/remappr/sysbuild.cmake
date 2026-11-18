@@ -20,7 +20,7 @@ if(EXISTS ${_remappr_mcuboot_map})
       CACHE INTERNAL "Board-scoped MCUboot flash map (Remappr §22)")
 endif()
 
-# radio_local.conf's config slots, on a board that carves them only with it
+# radio_local_keyboard.conf's config slots, on a board that carves them only with it
 # (radio_local.cmake).
 include(${CMAKE_CURRENT_LIST_DIR}/radio_local.cmake)
 remappr_radio_local_overlay("${${DEFAULT_IMAGE}_EXTRA_CONF_FILE}" "${BOARD}${BOARD_QUALIFIERS}"

@@ -2,7 +2,7 @@
 #
 # Adds the BLE HID-over-GATT keyboard + multi-host profile slots on top of an
 # app's default (USB) config. Apply on a radio-capable board:
-#   west build -b nrf54lm20dk/nrf54lm20a/cpuapp app/keyboard_node -S remappr-ble
+#   west build -b nrf54lm20dk/nrf54lm20a/cpuapp app/remappr -S remappr-ble -- -DFILE_SUFFIX=keyboard
 # native_sim has no BLE controller, so this snippet is for hardware boards only.
 name: remappr-ble
 append:

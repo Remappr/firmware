@@ -1,15 +1,15 @@
 # Remappr onboard-button snippet (§N4c mode-A HW validation).
 #
 # Adds the Nucleo blue USER button (B1 / PC13) as a pollable bench input on top
-# of a shield-defined matrix, WITHOUT the -Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE
+# of a shield-defined matrix, WITHOUT the -Dremappr_EXTRA_DTC_OVERLAY_FILE
 # command-line flag that breaks shield discovery (P7 lesson). A gpio-keys node
 # reports the button as INPUT_KEY_SPACE and a `remappr,extra-input` node gives it
 # the first position after the shield's keymap. Composes with the shield + other
 # snippets like
 # remappr-node-bus-main / remappr-radio-spi do:
-#   west build -b nucleo_u5a5zj_q app/keyboard_node \
+#   west build -b nucleo_u5a5zj_q app/remappr \
 #     -S remappr-node-bus-main -S remappr-radio-spi -S remappr-onboard-btn \
-#     -- -Dkeyboard_node_SHIELD=remappr_bench14
+#     -- -DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_bench14
 #
 # Hardware bench only (the button is a real GPIO). native_sim has no PC13.
 name: remappr-onboard-btn

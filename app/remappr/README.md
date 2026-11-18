@@ -15,10 +15,10 @@ and options. Sysbuild names the image `remappr`, so image-scoped arguments are
 | `dongle` | [2.4 GHz dongle](src/dongle/README.md) | `src/dongle/` | partition maps `pm_static_<board>_dongle.yml` |
 | `mouse` | [mouse](src/mouse/README.md) | `src/mouse/` | 2.4 GHz: `-Dremappr_EXTRA_CONF_FILE=radio_local_mouse.conf` |
 | `joystick` | [joystick](src/joystick/README.md) | `src/joystick/` | 2.4 GHz: `-Dremappr_EXTRA_CONF_FILE=radio_local_joystick.conf` |
+| `keyboard` | [keyboard](src/keyboard/README.md) | `src/keyboard/` | 2.4 GHz: `radio_local_keyboard.conf`; election: `election_keyboard.conf`; MCUboot on lm20 / U575 / U5A5 (`Kconfig.sysbuild`, `sysbuild_keyboard.conf`, `sysbuild/`) |
 
-The keyboard still builds from `app/keyboard_node` until its preset lands
-(D2). The mouse, joystick and keyboard sources merge into one `src/node/`
-runtime later in D2.
+The mouse, joystick and keyboard sources merge into one `src/node/` runtime
+later in D2.
 
 ```sh
 west build -p always -b nrf52840dk/nrf52840 --sysbuild remappr-firmware/app/remappr -- -DFILE_SUFFIX=coproc

@@ -267,7 +267,7 @@ one node runtime with function sinks selected by Kconfig.
 
 | Preset | Replaces | Functions | Notes |
 | --- | --- | --- | --- |
-| `keyboard` | `app/keyboard_node` | KBD, CONSUMER, SYSCTRL (+POINTER) | |
+| `keyboard` | `app/keyboard_node` (landed in D2 as `src/keyboard/`; old dir deleted) | KBD, CONSUMER, SYSCTRL (+POINTER) | |
 | `keyboard-split` | — | as keyboard + cluster runtime | same image on both halves |
 | `mouse` | `app/mouse` (landed in D2 as `src/mouse/`; old dir deleted) | POINTER | |
 | `joystick` | `app/joystick` (landed in D2 as `src/joystick/`; old dir deleted) | GAMEPAD | |

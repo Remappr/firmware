@@ -6,7 +6,7 @@
  *
  * Half the U5A5's 4 MiB, so the slots shrink to 896 KiB (the signed image is
  * ~325 KiB, comfortably inside). KEEP IN SYNC with
- * app/keyboard_node/boards/nucleo_u575zi_q.overlay.
+ * app/remappr/boards/nucleo_u575zi_q_keyboard.overlay.
  */
 
 /* MCUboot must link into boot_partition (64 KiB @0x0), not slot0 — see the U5A5

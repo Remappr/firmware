@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The whole Nucleo-U5A5ZJ-Q bench rig in one command: the keyboard_node image
+# The whole Nucleo-U5A5ZJ-Q bench rig in one command: the keyboard image
 # (bench14 14-key matrix + WS2812 strip, node-bus main to the U575 follower,
 # 2.4 GHz over the SPI radio coprocessor, onboard B1, the A5 fader and the
 # OLED + EC11 module) and, with --coproc, the nRF52840 DK radio coprocessor.
@@ -30,11 +30,11 @@ coproc=0
 [[ ${2:-} == --coproc ]] && coproc=1
 
 build_keyboard() {
-	west build -p auto -b nucleo_u5a5zj_q --sysbuild -d "$OUT/keyboard" "$FW/app/keyboard_node" \
+	west build -p auto -b nucleo_u5a5zj_q --sysbuild -d "$OUT/keyboard" "$FW/app/remappr" \
 		-S remappr-node-bus-main -S remappr-radio-spi -S remappr-onboard-btn -- \
-		-Dkeyboard_node_SHIELD=remappr_bench14 \
-		"-Dkeyboard_node_EXTRA_CONF_FILE=$KB_HIL/tier1.conf;$KB_HIL/oled_enc.conf;$KB_HIL/autocorrect.conf${KB_EXTRA_CONF:+;$KB_EXTRA_CONF}" \
-		"-Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE=$KB_HIL/tier1_adc_fader_nucleo_u5a5zj_q.overlay;$KB_HIL/oled_enc_nucleo_u5a5zj_q.overlay${KB_EXTRA_DTC:+;$KB_EXTRA_DTC}"
+		-DFILE_SUFFIX=keyboard -Dremappr_SHIELD=remappr_bench14 \
+		"-Dremappr_EXTRA_CONF_FILE=$KB_HIL/tier1.conf;$KB_HIL/oled_enc.conf;$KB_HIL/autocorrect.conf${KB_EXTRA_CONF:+;$KB_EXTRA_CONF}" \
+		"-Dremappr_EXTRA_DTC_OVERLAY_FILE=$KB_HIL/tier1_adc_fader_nucleo_u5a5zj_q.overlay;$KB_HIL/oled_enc_nucleo_u5a5zj_q.overlay${KB_EXTRA_DTC:+;$KB_EXTRA_DTC}"
 }
 
 build_coproc() {
@@ -46,7 +46,7 @@ build_coproc() {
 flash_keyboard() {
 	st-flash --connect-under-reset --format ihex write "$OUT/keyboard/mcuboot/zephyr/zephyr.hex"
 	st-flash --connect-under-reset --format ihex write \
-		"$OUT/keyboard/keyboard_node/zephyr/zephyr.signed.hex"
+		"$OUT/keyboard/remappr/zephyr/zephyr.signed.hex"
 	st-flash --connect-under-reset reset
 }
 

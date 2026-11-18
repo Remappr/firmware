@@ -1,7 +1,7 @@
 /*
- * keyboard_node on the nRF52840 DK with radio_local.conf — the config slots.
+ * keyboard_node on the nRF52840 DK with radio_local_keyboard.conf — the config slots.
  *
- * radio_local.conf turns the flash config store on (CONFIG_REMAPPR_CONFIG_STORE_FLASH)
+ * radio_local_keyboard.conf turns the flash config store on (CONFIG_REMAPPR_CONFIG_STORE_FLASH)
  * so the radio build can serve a relayed control read (app->dongle->node->host,
  * RUCP §6). The store needs the dual config slots (config_a/config_b, §19/§22),
  * so they are carved here, applied only with that fragment (radio_local.cmake):

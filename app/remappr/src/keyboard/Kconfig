@@ -1,8 +1,4 @@
-# keyboard_node application configuration.
-#
-# An application Kconfig becomes the Kconfig root, so it must source the Zephyr
-# tree (Kconfig.zephyr) at the end — that pulls in the board, SoC and Remappr
-# module symbols exactly as the default root would.
+# Keyboard image options (preset `keyboard`), sourced by app/remappr/Kconfig.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -228,4 +224,3 @@ config REMAPPR_CONTROL_USB
 config GPIO
 	default y if $(dt_compat_enabled,$(DT_COMPAT_KBD_MATRIX)) || $(dt_compat_enabled,$(DT_COMPAT_GPIO_KEYS))
 
-source "Kconfig.zephyr"

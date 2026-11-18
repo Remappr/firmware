@@ -33,7 +33,7 @@
  * by a 5 V strip for a short run, as the Pro Micro proves).
  *
  * Layer it on top of the Tier 0 overlay:
- *   west build -b nucleo_u5a5zj_q app/keyboard_node -- \
+ *   west build -b nucleo_u5a5zj_q app/remappr -- -DFILE_SUFFIX=keyboard \
  *     -DEXTRA_DTC_OVERLAY_FILE="$HIL/tier0_nucleo_u5a5zj_q.overlay;$HIL/tier05_ws2812_nucleo_u5a5zj_q.overlay" \
  *     -DEXTRA_CONF_FILE="$HIL/tier0.conf;$HIL/tier05.conf"
  *

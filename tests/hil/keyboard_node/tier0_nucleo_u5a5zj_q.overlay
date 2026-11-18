@@ -12,7 +12,7 @@
  *     its turns, e.g. to RGB brightness.
  *
  * Apply only on the bench build (keeps the production overlay clean):
- *   west build -b nucleo_u5a5zj_q app/keyboard_node -- \
+ *   west build -b nucleo_u5a5zj_q app/remappr -- -DFILE_SUFFIX=keyboard \
  *     -DEXTRA_DTC_OVERLAY_FILE=$HIL/tier0_nucleo_u5a5zj_q.overlay \
  *     -DEXTRA_CONF_FILE=$HIL/tier0.conf
  *
