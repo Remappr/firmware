@@ -33,7 +33,7 @@
 /* Placement-token discriminators: the `kind` property on each token node, read
  * by the firmware to interpret that element's cell. ONE source shared by the
  * token table (dts/remappr/keymap-tokens.dtsi) and the C parser
- * (app/keyboard_node) — so the vocabulary never desyncs. */
+ * (app/remappr/src/keyboard) — so the vocabulary never desyncs. */
 #define REMAPPR_PLACE_AT   0  /* start a key at the running grid cursor    */
 #define REMAPPR_PLACE_SKIP 1  /* GAP: advance the cursor, place nothing     */
 #define REMAPPR_PLACE_X    2  /* absolute column (key-units)                */

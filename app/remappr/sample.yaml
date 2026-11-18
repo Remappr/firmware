@@ -1,0 +1,420 @@
+# app/remappr build matrix (twister): one scenario per preset and board, through
+# sysbuild like `west build`. A preset is a FILE_SUFFIX (prj_<preset>.conf).
+sample:
+  name: remappr
+  description: Remappr firmware, one app for every image (presets)
+common:
+  tags: remappr
+  sysbuild: true
+tests:
+  # Preset coproc: the split-tier radio MCU (ESB link stack + SPI link v2).
+  # Hardware only (no native_sim image), build only.
+  app.remappr.coproc.nrf52840dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=coproc
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # The production coprocessor SoC.
+  app.remappr.coproc.nrf54l15dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=coproc
+    platform_allow: nrf54l15dk/nrf54l15/cpuapp
+    integration_platforms: [nrf54l15dk/nrf54l15/cpuapp]
+  # Preset dongle: the 2.4 GHz receiver. native_sim runs on every pull request
+  # (boot-log check); hardware scenarios are build only (pm_static flash maps).
+  app.remappr.dongle.native_sim:
+    sysbuild: false
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr dongle boot"
+  # ESB PRX + TDMA beacons + composite USB HID.
+  app.remappr.dongle.nrf52840dongle:
+    build_only: true
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: nrf52840dongle/nrf52840
+    integration_platforms: [nrf52840dongle/nrf52840]
+  # The same receiver on a DK (bench, J-Link).
+  app.remappr.dongle.nrf52840dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # Release profile (snippet remappr-release, docs/dev/release-builds.md). No
+  # MCUboot on either board (the build warns that the image is unsigned) and
+  # no control auth in the dongle yet (the build warns about that too).
+  app.remappr.dongle.nrf52840dongle.release:
+    build_only: true
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: nrf52840dongle/nrf52840
+    integration_platforms: [nrf52840dongle/nrf52840]
+    required_snippets: [remappr-release]
+  app.remappr.dongle.nrf52840dk.release:
+    build_only: true
+    extra_args: FILE_SUFFIX=dongle
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]
+  # Preset mouse. Mouse: pointer sensor, USB + 2.4 GHz. native_sim runs on every pull request (boot-log
+  # check); hardware scenarios are build only.
+  app.remappr.mouse.native_sim:
+    sysbuild: false
+    extra_args: FILE_SUFFIX=mouse
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr mouse(_node)? boot"
+  app.remappr.mouse.nrf52840dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=mouse
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  app.remappr.mouse.nrf52840dk.radio:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - remappr_EXTRA_CONF_FILE=radio_local_mouse.conf
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  app.remappr.mouse.nrf52840dk.release:
+    build_only: true
+    extra_args: FILE_SUFFIX=mouse
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]
+  # Preset joystick. Joystick: analog axes + hat, USB gamepad + 2.4 GHz. native_sim runs on every pull request (boot-log
+  # check); hardware scenarios are build only.
+  app.remappr.joystick.native_sim:
+    sysbuild: false
+    extra_args: FILE_SUFFIX=joystick
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr joystick(_node)? boot"
+  app.remappr.joystick.nrf52840dk:
+    build_only: true
+    extra_args: FILE_SUFFIX=joystick
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  app.remappr.joystick.nrf52840dk.radio:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=joystick
+      - remappr_EXTRA_CONF_FILE=radio_local_joystick.conf
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  app.remappr.joystick.nrf52840dk.release:
+    build_only: true
+    extra_args: FILE_SUFFIX=joystick
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]
+  # ---- Preset keyboard (keys, layers, host links, cluster) ----
+  # ---- native_sim: built and run on every PR ------------------------------
+  app.remappr.keyboard.native_sim:
+    sysbuild: false
+    extra_args: FILE_SUFFIX=keyboard
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr keyboard_node boot"
+  # Every optional behavior family built out (lib/behavior/Kconfig): the
+  # engine, its store gate and the decode pools build and boot without them.
+  app.remappr.keyboard.native_sim.no_families:
+    sysbuild: false
+    extra_args: FILE_SUFFIX=keyboard
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "Remappr keyboard_node boot"
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD=n
+      - CONFIG_REMAPPR_BEHAVIOR_COMBOS=n
+      - CONFIG_REMAPPR_BEHAVIOR_MACROS=n
+      - CONFIG_REMAPPR_BEHAVIOR_SEQUENCES=n
+      - CONFIG_REMAPPR_BEHAVIOR_UNICODE=n
+      - CONFIG_REMAPPR_BEHAVIOR_CONDITIONALS=n
+      - CONFIG_REMAPPR_BEHAVIOR_KEY_OVERRIDES=n
+
+  # ---- nRF54LM20 (single-chip, MCUboot) ------------------------------------
+  app.remappr.keyboard.nrf54lm20dk:
+    extra_args: FILE_SUFFIX=keyboard
+    build_only: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+  app.remappr.keyboard.nrf54lm20dk.matrix:
+    build_only: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+  # BLE HID-over-GATT + multi-host profile slots + GATT control (M6).
+  app.remappr.keyboard.nrf54lm20dk.ble:
+    extra_args: FILE_SUFFIX=keyboard
+    build_only: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+    required_snippets: [remappr-ble]
+  # BLE control + §19 control auth: the BLE-control auth branch of kb_control.c.
+  app.remappr.keyboard.nrf54lm20dk.ble.control_auth:
+    build_only: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+    required_snippets: [remappr-ble]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_CONFIG_REMAPPR_CONTROL_AUTH_SVC=y
+
+  # ---- nRF52840 DK (plain build, no MCUboot) --------------------------------
+  app.remappr.keyboard.nrf52840dk.matrix:
+    build_only: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+  # Preset kbd-52840-radio: in-process ESB link to the dongle next to USB HID.
+  app.remappr.keyboard.nrf52840dk.radio:
+    build_only: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+      - remappr_EXTRA_CONF_FILE=radio_local_keyboard.conf
+
+  # ---- promicro nRF52840 (nice!nano-class, UF2) ----------------------------
+  app.remappr.keyboard.promicro_nrf52840:
+    build_only: true
+    platform_allow: promicro_nrf52840/nrf52840/uf2
+    integration_platforms: [promicro_nrf52840/nrf52840/uf2]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=nrf52840_test
+
+  # ---- STM32U5A5 (split-tier main MCU, MCUboot) ----------------------------
+  app.remappr.keyboard.nucleo_u5a5.matrix:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+  # Preset kbd-u5a5-radio-spi: STM32 drives the radio coprocessor over SPI v2.
+  app.remappr.keyboard.nucleo_u5a5.radio_spi:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-radio-spi]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+  # Preset kbd-u5a5-bench14: the 14-key bench matrix + RGB.
+  app.remappr.keyboard.nucleo_u5a5.bench14:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_bench14
+  # The documented cluster-main bench build: node-bus MAIN + SPI radio + the
+  # onboard USER button over the bench14 shield.
+  app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-node-bus-main, remappr-radio-spi, remappr-onboard-btn]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_bench14
+  # §F pointer output: second USB HID interface on a keyboard.
+  app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-hid-mouse]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_bench14
+  # §6 / N5b scored election + promote.
+  app.remappr.keyboard.nucleo_u5a5.failover_election:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-failover-election]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_bench14
+  # §19 control auth: kb_control.c's handshake + bond-store glue.
+  app.remappr.keyboard.nucleo_u5a5.control_auth:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_bench14
+      - remappr_CONFIG_REMAPPR_CONTROL_AUTH_SVC=y
+
+  # ---- STM32U575 (node-bus follower, MCUboot) ------------------------------
+  app.remappr.keyboard.nucleo_u575:
+    extra_args: FILE_SUFFIX=keyboard
+    build_only: true
+    platform_allow: nucleo_u575zi_q
+    integration_platforms: [nucleo_u575zi_q]
+  # §N5a degrade-only failover.
+  app.remappr.keyboard.nucleo_u575.failover_degrade:
+    extra_args: FILE_SUFFIX=keyboard
+    build_only: true
+    platform_allow: nucleo_u575zi_q
+    integration_platforms: [nucleo_u575zi_q]
+    required_snippets: [remappr-failover-degrade]
+  # ---- release profile (snippet remappr-release, docs/dev/release-builds.md) --
+  # nRF52840 DK: no MCUboot on this board, so nothing to sign (the build warns).
+  app.remappr.keyboard.nrf52840dk.release:
+    build_only: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-release]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+  # STM32U5A5 + MCUboot: control auth on, IWDG on. No real signing key exists
+  # in CI, so this compile check alone allows MCUboot's development key
+  # (REMAPPR_RELEASE_ALLOW_DEV_KEY, a loud warning). Never ship its output.
+  app.remappr.keyboard.nucleo_u5a5.release:
+    build_only: true
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+    required_snippets: [remappr-release]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+      - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+  # nRF54LM20 + BLE HOGP + MCUboot: Secure Connections pairing, auth over BLE.
+  app.remappr.keyboard.nrf54lm20dk.ble.release:
+    build_only: true
+    platform_allow: nrf54lm20dk/nrf54lm20a/cpuapp
+    integration_platforms: [nrf54lm20dk/nrf54lm20a/cpuapp]
+    required_snippets: [remappr-ble, remappr-release]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_CONFIG_REMAPPR_RELEASE_ALLOW_DEV_KEY=y
+  # Preset sim: the cluster simulator node (tools/cluster_sim, §35). The
+  # native_sim images build on every pull request and tools/ci/cluster_sim.sh
+  # wires them together. Each image is one static role, so node-ids and role
+  # fragments are per scenario. Hardware scenarios are build only.
+  # §35 two-node: the main + a child.
+  app.remappr.sim.main:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [main_sim.conf]
+  app.remappr.sim.node:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+  # §12 multi-hop input: a relay (mid) parents a grandchild (leaf).
+  app.remappr.sim.input_mid:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=1]
+  app.remappr.sim.input_leaf:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=2]
+  # §6 election: a USB main + two leaves with distinct node-ids.
+  app.remappr.sim.election_main:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [main_sim.conf, election_sim.conf]
+  app.remappr.sim.election_mid:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [election_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=1]
+  app.remappr.sim.election_leaf:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [election_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=2]
+  # §19 config replication: the main seeds the blob, followers pull it.
+  app.remappr.sim.config_main:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [main_sim.conf, config_sync_sim.conf]
+  app.remappr.sim.config_mid:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [config_sync_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=1]
+  app.remappr.sim.config_leaf:
+    build_only: true
+    sysbuild: false
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: native_sim
+    integration_platforms: [native_sim]
+    extra_conf_files: [config_sync_sim.conf]
+    extra_configs: [CONFIG_REMAPPR_NODE_BUS_NODE_ID=2]
+  # node_bus over uart1 + RGB (WS2812/spi2) + haptics (PWM) + OLED (SSD1306/i2c1):
+  # the §7 downstream-verb drivers.
+  app.remappr.sim.nrf52840dk.ui:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=sim
+      - remappr_EXTRA_CONF_FILE="rgb_sim.conf;haptic_sim.conf;oled_sim.conf"
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+  # P7 node-bus ports on the owner's bench board.
+  app.remappr.sim.nucleo_u5a5:
+    build_only: true
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: nucleo_u5a5zj_q
+    integration_platforms: [nucleo_u5a5zj_q]
+  # The stock STM32U575 proxy for the custom multi-USART node board.
+  app.remappr.sim.nucleo_u575:
+    build_only: true
+    extra_args: FILE_SUFFIX=sim
+    platform_allow: nucleo_u575zi_q
+    integration_platforms: [nucleo_u575zi_q]

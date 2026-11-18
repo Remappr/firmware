@@ -20,7 +20,7 @@
  * flash/debug substitutes their own key and becomes an authorized host. That is
  * out of this layer's model; it is mitigated at the platform level by
  * debug-port lockdown (RDP/APPROTECT, §16), not by anything the store does.
- * Structure mirrors app/dongle/src/bonds.c (the radio-pipe bond store).
+ * Structure mirrors app/remappr/src/dongle/bonds.c (the radio-pipe bond store).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

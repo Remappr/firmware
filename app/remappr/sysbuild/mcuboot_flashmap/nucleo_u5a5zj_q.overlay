@@ -1,0 +1,62 @@
+/*
+ * MCUboot's copy of the Remappr flash map — STM32U5A5 (4 MiB flash, &flash0,
+ * 8 KiB sectors). boot_partition (64 KiB @0x0) holds MCUboot itself and is left
+ * as the board defines it; the two 1904 KiB image slots plus the dual config
+ * and storage partitions follow (no coredump partition: no coredump feature).
+ *
+ * KEEP IN SYNC with app/remappr/boards/nucleo_u5a5zj_q_keyboard.overlay.
+ */
+
+/*
+ * MCUboot itself must link into boot_partition (64 KiB @0x0), not slot0. The
+ * board's chosen code-partition defaults to &slot0_partition (correct for the
+ * application image). MCUboot normally overrides this to &boot_partition via its
+ * own boot/zephyr/app.overlay — but sysbuild.cmake hands us to the mcuboot image
+ * through mcuboot_DTC_OVERLAY_FILE, which REPLACES that default overlay. So the
+ * override is lost unless re-asserted here. Without it MCUboot links at the
+ * slot0 offset (0x10000) and the reset vector at flash base is empty -> the chip
+ * boots garbage and HardFaults.
+ */
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};
+
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+	partitions {
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x10000 DT_SIZE_K(1904)>;
+		};
+
+		slot1_partition: partition@1ec000 {
+			label = "image-1";
+			reg = <0x1ec000 DT_SIZE_K(1904)>;
+		};
+
+		/* Config slots fit the largest config this board builds: a cluster
+		 * coordinator (CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES 16 KiB, asserted
+		 * in device_config.c). 0x3d0000-0x3e0000 is unallocated. */
+		config_a_partition: partition@3c8000 {
+			label = "config-a";
+			reg = <0x3c8000 DT_SIZE_K(16)>;
+		};
+
+		config_b_partition: partition@3cc000 {
+			label = "config-b";
+			reg = <0x3cc000 DT_SIZE_K(16)>;
+		};
+
+		/* Settings hold a few hundred bytes; 3 sectors leave the backend
+		 * room to garbage-collect. 0x3e6000-0x400000 is unallocated. */
+		storage_partition: partition@3e0000 {
+			label = "storage";
+			reg = <0x3e0000 DT_SIZE_K(24)>;
+		};
+	};
+};

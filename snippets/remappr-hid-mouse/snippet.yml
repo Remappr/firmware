@@ -5,7 +5,7 @@
 # changes the device's descriptor set — a host that has already enumerated (or,
 # over BLE, bonded) caches it. So it is per-board opt-in rather than a default:
 #
-#   west build -b nucleo_u5a5zj_q app/keyboard_node -S remappr-hid-mouse
+#   west build -b nucleo_u5a5zj_q app/remappr -S remappr-hid-mouse -- -DFILE_SUFFIX=keyboard
 #
 # A follower needs no snippet — it forwards the pointer action upstream and the
 # COORDINATOR emits it, so only the node facing the host carries the interface.

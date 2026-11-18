@@ -8,7 +8,7 @@
  * Like RBH_* (dt-bindings/remappr/behavior.h), these exist only because
  * devicetree cannot reference a C enumerator — the VALUES are the one shared
  * vocabulary across JSON / devicetree / RMBC blob / engine (keymap-dsl §0.5).
- * app/keyboard_node BUILD_ASSERTs each mirror == its enum so they can never
+ * the keyboard image BUILD_ASSERTs each mirror == its enum so they can never
  * silently drift. No external-firmware / external-firmware identifiers (keymap-dsl §0).
  */
 

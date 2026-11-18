@@ -15,7 +15,7 @@ config REMAPPR_CONTROL_AUTH_SVC
 	  Selects the pure handshake (REMAPPR_CONTROL_AUTH); the settings backend and
 	  its flash storage are the board's to provide (NVS + a "storage" partition on
 	  product silicon, the flash simulator under native_sim) — the same split
-	  REMAPPR_CONFIG_STORE_FLASH and app/dongle/boards/*.conf already use. The
+	  REMAPPR_CONFIG_STORE_FLASH and app/remappr/boards/*_dongle.conf already use. The
 	  bond is a public key, so it needs no confidentiality at rest; integrity at
 	  rest (an attacker rewriting the bond via flash/debug) is out of this layer
 	  and is handled by platform debug-port lockdown (RDP/APPROTECT, §16). Off by

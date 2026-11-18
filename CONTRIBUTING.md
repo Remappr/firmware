@@ -42,7 +42,7 @@ export ZEPHYR_BASE=$PWD/zephyr
 west twister -T remappr-firmware/tests -p native_sim --inline-logs
 
 # Build an app image
-west build -p always -b native_sim remappr-firmware/app/keyboard_node -d /tmp/kn
+west build -p always -b native_sim remappr-firmware/app/remappr -d /tmp/kn -- -DFILE_SUFFIX=keyboard
 ```
 
 `tools/dev/twister.sh [tests/<suite> ...]` does the venv/`ZEPHYR_BASE` setup itself.

@@ -2,7 +2,7 @@
 # keyboard_node bench fixtures
 
 Configuration fragments and devicetree overlays for hardware-in-the-loop checks
-of [`app/keyboard_node`](../../../app/keyboard_node). They are test assets, not
+of the `keyboard` preset of [`app/remappr`](../../../app/remappr/src/keyboard/README.md). They are test assets, not
 part of any product build: each one only adds devicetree nodes or Kconfig
 options on top of a normal build. Nothing in the firmware knows about them;
 everything they use is a generic feature:
@@ -17,9 +17,9 @@ Point the build at this directory and pass the fragments to the app image:
 
 ```sh
 HIL=$PWD/remappr-firmware/tests/hil/keyboard_node
-west build -b <board> remappr-firmware/app/keyboard_node -- \
-	-Dkeyboard_node_EXTRA_CONF_FILE="$HIL/<fragment>.conf" \
-	-Dkeyboard_node_EXTRA_DTC_OVERLAY_FILE="$HIL/<overlay>.overlay"
+west build -b <board> remappr-firmware/app/remappr -- -DFILE_SUFFIX=keyboard \
+	-Dremappr_EXTRA_CONF_FILE="$HIL/<fragment>.conf" \
+	-Dremappr_EXTRA_DTC_OVERLAY_FILE="$HIL/<overlay>.overlay"
 ```
 
 The whole Nucleo-U5A5ZJ-Q rig (bench14 matrix and strip, node-bus main, radio

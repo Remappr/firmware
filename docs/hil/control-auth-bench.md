@@ -15,9 +15,9 @@ cross-transport owner guard, and the §17 private-macro read-back redaction.
 
 | Board | Personality | Build |
 |---|---|---|
-| nRF54LM20DK | single-chip BLE + control auth | `west build -b nrf54lm20dk/nrf54lm20a/cpuapp app/keyboard_node -S remappr-ble` |
-| Nucleo-U5A5ZJ-Q (STM32U5A5) | split-tier BLE + control auth | `west build -b nucleo_u5a5zj_q/stm32u5a5xx app/keyboard_node -S remappr-ble` |
-| Pro Micro nRF52840 | USB-only control auth | `west build -b promicro_nrf52840/nrf52840/uf2 app/keyboard_node` |
+| nRF54LM20DK | single-chip BLE + control auth | `west build -b nrf54lm20dk/nrf54lm20a/cpuapp app/remappr -S remappr-ble -- -DFILE_SUFFIX=keyboard` |
+| Nucleo-U5A5ZJ-Q (STM32U5A5) | split-tier BLE + control auth | `west build -b nucleo_u5a5zj_q/stm32u5a5xx app/remappr -S remappr-ble -- -DFILE_SUFFIX=keyboard` |
+| Pro Micro nRF52840 | USB-only control auth | `west build -b promicro_nrf52840/nrf52840/uf2 app/remappr -- -DFILE_SUFFIX=keyboard` |
 
 Flash recipes per board live in memory: STM32U5A5 `st-flash` (openocd can't flash
 U5), nRF DFU/JLink. Serial console is the primary observability — if the sandbox

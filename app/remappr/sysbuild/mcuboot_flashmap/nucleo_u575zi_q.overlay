@@ -1,0 +1,57 @@
+/*
+ * MCUboot's copy of the Remappr flash map — STM32U575ZI (2 MiB flash, &flash0,
+ * 8 KiB sectors). boot_partition (64 KiB @0x0) holds MCUboot itself and is left
+ * as the board defines it; two 896 KiB image slots plus the dual config and
+ * storage partitions follow (no coredump partition: no coredump feature).
+ *
+ * Half the U5A5's 4 MiB, so the slots shrink to 896 KiB (the signed image is
+ * ~325 KiB, comfortably inside). KEEP IN SYNC with
+ * app/remappr/boards/nucleo_u575zi_q_keyboard.overlay.
+ */
+
+/* MCUboot must link into boot_partition (64 KiB @0x0), not slot0 — see the U5A5
+ * map for why this is re-asserted here (mcuboot_DTC_OVERLAY_FILE replaces the
+ * default boot/zephyr/app.overlay). */
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};
+
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+	partitions {
+		slot0_partition: partition@10000 {
+			label = "image-0";
+			reg = <0x10000 DT_SIZE_K(896)>;
+		};
+
+		slot1_partition: partition@f0000 {
+			label = "image-1";
+			reg = <0xf0000 DT_SIZE_K(896)>;
+		};
+
+		/* Config slots fit the largest config this board builds: a cluster
+		 * member (CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES 16 KiB, asserted in
+		 * device_config.c). 0x1d8000-0x1e8000 is unallocated. */
+		config_a_partition: partition@1d0000 {
+			label = "config-a";
+			reg = <0x1d0000 DT_SIZE_K(16)>;
+		};
+
+		config_b_partition: partition@1d4000 {
+			label = "config-b";
+			reg = <0x1d4000 DT_SIZE_K(16)>;
+		};
+
+		/* Settings hold a few hundred bytes; 3 sectors leave the backend
+		 * room to garbage-collect. 0x1ee000-0x200000 is unallocated. */
+		storage_partition: partition@1e8000 {
+			label = "storage";
+			reg = <0x1e8000 DT_SIZE_K(24)>;
+		};
+	};
+};
