@@ -657,7 +657,8 @@ int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
 int remappr_dongle_self_personality(const struct remappr_dongle_self *self,
 				    uint8_t *resp, size_t resp_cap)
 {
-	const size_t need = 4U + 2U * 3U + 4U; /* hdr + {COMMON,DONGLE} + hw_caps */
+	/* hdr + {COMMON,DONGLE} + hw_caps + function_bits */
+	const size_t need = 4U + 2U * 3U + 4U + 4U;
 	size_t o = 0;
 
 	if (self == NULL || resp == NULL || resp_cap < need) {
@@ -678,6 +679,10 @@ int remappr_dongle_self_personality(const struct remappr_dongle_self *self,
 	hub_wr16(&resp[o], (uint16_t)(self->hw_caps & 0xFFFFU)); /* hw_caps low  */
 	o += 2;
 	hub_wr16(&resp[o], (uint16_t)(self->hw_caps >> 16));     /* hw_caps high */
+	o += 2;
+	hub_wr16(&resp[o], (uint16_t)(self->function_bits & 0xFFFFU));
+	o += 2;
+	hub_wr16(&resp[o], (uint16_t)(self->function_bits >> 16));
 	o += 2;
 	return (int)o;
 }
