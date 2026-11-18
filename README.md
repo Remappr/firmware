@@ -37,7 +37,7 @@ and shield devicetree supply them.
 | Joystick — gamepad or flight stick | [`app/remappr`, preset `joystick`](app/remappr/src/joystick/README.md) | Analog axes (ADC), buttons, optionally a d-pad; USB; optionally a 2.4 GHz radio | Yes: per-axis mapping, invert, curve and deadzones, hat ways, button actions; calibration stays on the unit | Builds; not yet on hardware |
 | 2.4 GHz USB dongle | [`app/remappr`, preset `dongle`](app/remappr/src/dongle/README.md) | A 2.4 GHz radio and a USB device controller | Yes: its own settings (pairing window, failsafe, NKRO, …) | Proven on hardware |
 | Radio coprocessor — the radio half of a split device | [`app/remappr`, preset `coproc`](app/remappr/src/coproc/README.md) | A 2.4 GHz radio and an SPI slave | Its radio settings, from the main MCU's config | Proven on hardware |
-| Cluster simulator — a test harness, not a product | [`app/cluster_node`](app/cluster_node) | — | — | `native_sim` |
+| Cluster simulator — a test harness, not a product | [`app/remappr`, preset `sim`](app/remappr/src/sim/README.md) | — | — | `native_sim` |
 
 Known gaps against the vision (tracked in [docs/README.md](docs/README.md#known-gaps)):
 

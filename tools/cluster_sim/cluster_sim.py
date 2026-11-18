@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Remappr cluster simulator — node-bus wiring harness (architecture plan §35).
 
-Launches N native_sim cluster_node processes, scrapes the host PTY each
+Launches N native_sim sim-preset processes, scrapes the host PTY each
 node-bus port is bound to (``<port> connected to pseudotty: /dev/pts/N``), and
 relays bytes between PTYs according to a topology file. The relay can inject
 latency, drops and link cuts so the join pipeline, framing and forwarding are

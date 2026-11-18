@@ -27,6 +27,9 @@ config REMAPPR_IMAGE_JOYSTICK
 config REMAPPR_IMAGE_KEYBOARD
 	bool "Keyboard (also a cluster member: a split half or a module)"
 
+config REMAPPR_IMAGE_SIM
+	bool "Cluster simulator node (tools/cluster_sim), fixed role"
+
 endchoice
 
 if REMAPPR_IMAGE_COPROC

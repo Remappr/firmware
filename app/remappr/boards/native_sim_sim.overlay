@@ -1,5 +1,5 @@
 /*
- * cluster_node node-bus ports backed by host PTYs (architecture plan §35). Each
+ * sim preset node-bus ports backed by host PTYs (architecture plan §35). Each
  * zephyr,native-pty-uart prints "<name> connected to pseudotty: /dev/pts/N" at
  * boot; the cluster_sim harness scrapes those paths and wires the PTYs per a
  * topology file. Two ports cover every M4 role: the main uses port_dn (faces a

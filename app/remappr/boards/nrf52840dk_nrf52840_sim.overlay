@@ -59,7 +59,7 @@
 };
 
 /* One real USART node-bus port so node_bus enumerates a link on this board
- * (cluster_node is otherwise a native-pty sim app). uart1 is the DK's
+ * (the sim preset is otherwise a native-pty app). uart1 is the DK's
  * Arduino-header serial; faces a child as a downstream port. */
 &uart1 {
 	status = "okay";

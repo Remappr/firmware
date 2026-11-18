@@ -2,7 +2,7 @@
 """cluster_sim harness tests against fake nodes (no Zephyr build needed).
 
 A fake node is a small Python program that binds PTYs and prints the same
-``<port> connected to pseudotty: /dev/pts/N`` lines a native_sim cluster_node
+``<port> connected to pseudotty: /dev/pts/N`` lines a native_sim sim-preset node
 does, then follows a per-node script: log lines at set times, send a byte on a
 port at a set wall-clock time, log when a byte arrives.
 

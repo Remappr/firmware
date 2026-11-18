@@ -1,5 +1,5 @@
 /*
- * cluster_node node-bus ports on the Nucleo-U575ZI-Q (P7 HIL bring-up, §11/§12).
+ * sim preset node-bus ports on the Nucleo-U575ZI-Q (P7 HIL bring-up, §11/§12).
  *
  * This stock STM32U5 board is the build/bring-up proxy for the owner's custom
  * multi-USART STM32U575 node board. node_bus drives each port with the async
