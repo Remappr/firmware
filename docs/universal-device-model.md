@@ -81,10 +81,13 @@ These hold across every phase. A design choice that breaks one is wrong.
      layer count, key count), never from one worst case shared by every device.
    - **Storage.** A settings subtree, config slot or flash partition exists only
      when its feature is on, and partition sizes are set per preset and board.
-   - **Enforced in CI:** a per-preset size report with a budget
-     (`tools/ci/size_report.py`) fails a PR that grows an image, and a
-     symbol-absence check fails one whose disabled features still leave symbols
-     in the ELF.
+   - **Enforced in CI** (the hardware job, landed in D2): `tools/ci/size_report.py
+     --budget tools/ci/size_budget.json` fails an image that grows past its
+     budget (measured size + 1 KiB ROM / 256 B RAM; rewritten with
+     `--write-budget` after a deliberate growth), and
+     `tools/ci/symbol_absence.py` fails one whose disabled features still leave
+     symbols in the ELF (rules in `tools/ci/symbol_rules.txt`: a Kconfig symbol
+     and the ELF symbols its feature defines).
 
    Presets pick the symbols.
 2. **Hardware is build-time; the blob is behavior.** Ruling D15
@@ -993,6 +996,9 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 - **Wire:** GET_PERSONALITY_MAP `function_bits` tail.
 - **Tests:** CI builds every preset × board; size gate per preset (§11); the
   symbol-absence check (invariant 1) for every feature a preset turns off.
+  Landed: the hardware job builds all 49 scenarios, gates the 35 hardware
+  images on `tools/ci/size_budget.json` and runs `tools/ci/symbol_absence.py`
+  (43 rules, every image clean at landing).
 - **HIL:** each preset on its bench board before its old dir is deleted.
 
 ### D3 — Cluster identity, side, uplink, alone, NS_CLUSTER, relay
