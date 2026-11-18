@@ -2,7 +2,7 @@
  * Unified boot path test (§5/§29, Phase D): remappr_boot_run() orders the infra
  * phases (caps validate -> role resolve -> module enable/disable) around the
  * app's ops hooks, decoding the declared personality from a valid config and
- * falling back to a safe default otherwise. Exercises boot + role_mgr_svc +
+ * falling back to a safe default otherwise. Exercises boot +
  * role_mgr + module_mgr + config_blob end-to-end on native_sim.
  *
  * SPDX-License-Identifier: Apache-2.0
