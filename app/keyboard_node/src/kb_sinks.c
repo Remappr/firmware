@@ -48,6 +48,7 @@
 #endif
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 #include <remappr/config_store.h>
+#include <remappr/device_config.h>
 #endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
@@ -183,7 +184,7 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		break;
 	case REMAPPR_SYS_CLEAR_STORAGE: {
 #if defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
-		int rc = remappr_config_store_wipe(&cfg_store);
+		int rc = remappr_config_store_wipe(remappr_device_config_store());
 
 		LOG_INF("System behavior: clear storage (%s; built-in defaults "
 			"apply on next boot)",

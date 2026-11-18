@@ -7,6 +7,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -40,11 +41,11 @@ LOG_MODULE_REGISTER(remappr_devcfg, CONFIG_REMAPPR_DEVICE_CONFIG_LOG_LEVEL);
  * is what GET_LIMITS reports as max_config_bytes. */
 static uint8_t scratch[CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES] __aligned(4);
 
-/* The largest config, with the store's trailer, fits one config slot: the
- * slots are sized to it, not to the chip (memory sweep 2026-11 #10). */
-BUILD_ASSERT(CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES + REMAPPR_CONFIG_STORE_TRAILER_LEN <=
-		     FIXED_PARTITION_SIZE(config_a_partition),
-	     "CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES does not fit a config slot");
+/* The buffer fits one config slot: the slots are sized to it, not to the chip
+ * (memory sweep 2026-11 #10). A buffer as large as the slot takes the slot less
+ * the store's trailer (remappr_config_store_capacity()). */
+BUILD_ASSERT(CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES <= FIXED_PARTITION_SIZE(config_a_partition),
+	     "CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES is larger than a config slot");
 static struct remappr_config_store store;
 static struct remappr_control control;
 static const struct remappr_device_config_desc *desc;
@@ -135,17 +136,32 @@ static int diag_fill(void *user, struct remappr_diagnostics *out)
 }
 #endif
 
+/* The config names this image, or (accept_missing_personality) no device. */
+static int check_device(const uint8_t *blob, size_t len)
+{
+	enum remappr_personality p;
+	int rc;
+
+	if (!desc->accept_missing_personality) {
+		return remappr_config_check_personality(blob, len, desc->personality);
+	}
+	rc = remappr_config_decode_personality(blob, len, &p); /* absent: UNKNOWN */
+	if (rc != REMAPPR_CONFIG_OK) {
+		return rc;
+	}
+	return (p == REMAPPR_PERSONALITY_UNKNOWN || p == desc->personality)
+		       ? REMAPPR_CONFIG_OK
+		       : REMAPPR_CONFIG_ERR_DEVICE;
+}
+
 /* Store gate: keep only a config that declares this image's personality and
  * whose tables the image can apply. */
 static int accept_for_this_device(void *user, const uint8_t *blob, size_t len)
 {
 	ARG_UNUSED(user);
 
-	int rc = remappr_config_check_personality(blob, len, desc->personality);
+	int rc = check_device(blob, len);
 
-	if (rc == REMAPPR_CONFIG_ERR_MISSING && desc->accept_missing_personality) {
-		rc = REMAPPR_CONFIG_OK; /* from before the table: this image's own */
-	}
 	if (rc != REMAPPR_CONFIG_OK) {
 		LOG_WRN("Config v%u refused: not for this device (%d)",
 			rd_u32(&blob[8]), rc);
@@ -178,6 +194,61 @@ static int activate(void *user, const uint8_t *blob, size_t len)
 	return 0;
 }
 
+/* Scan the slots and pick the newest config the gate keeps. */
+static int store_scan(void)
+{
+	return remappr_config_store_init_ex(&store, remappr_config_store_flash_backend(),
+					    scratch, sizeof(scratch),
+					    accept_for_this_device, NULL);
+}
+
+/* A store that holds no config at all gets the image's first one (desc->seed),
+ * stored but not applied: the image already runs the same settings as its
+ * defaults. A stored config the image refuses is kept, never overwritten: it is
+ * most likely the user's, from another firmware version, and re-flashing that
+ * firmware is the way back to it. */
+static void seed_store(void)
+{
+	if (desc->seed == NULL) {
+		return;
+	}
+	if (remappr_config_store_has_stored_blob(&store)) {
+		LOG_WRN("Stored config not usable by this firmware; running the defaults "
+			"and keeping the stored config");
+		return;
+	}
+	/* The scratch holds no config here, so the seed is encoded in place:
+	 * staging streams it to flash and the commit loads it back. */
+	int n = desc->seed(scratch, sizeof(scratch));
+
+	if (n <= 0) {
+		(void)store_scan(); /* the seed may have written over the scratch */
+		return;
+	}
+	/* Padded to the blob alignment the host pads to (the flash block size on
+	 * some chips); the decoders stop at body_len. */
+	size_t padded = ROUND_UP((size_t)n, REMAPPR_CONTROL_BLOB_ALIGN);
+
+	if (padded > sizeof(scratch)) {
+		LOG_WRN("Seed config too large (%zu B); store left empty", padded);
+		(void)store_scan();
+		return;
+	}
+	memset(&scratch[n], 0, padded - (size_t)n);
+
+	int rc = remappr_config_store_stage_begin(&store);
+
+	rc = (rc != REMAPPR_STORE_OK) ? rc
+				      : remappr_config_store_stage_write(&store, scratch, padded);
+	rc = (rc != REMAPPR_STORE_OK) ? rc : remappr_config_store_commit(&store);
+	if (rc != REMAPPR_STORE_OK) {
+		LOG_WRN("Seed config not stored (%d)", rc);
+		(void)store_scan();
+		return;
+	}
+	LOG_INF("Seeded config v%u (%d bytes)", store.active_version, n);
+}
+
 int remappr_device_config_open(const struct remappr_device_config_desc *d)
 {
 	if (desc == d) {
@@ -191,17 +262,16 @@ int remappr_device_config_open(const struct remappr_device_config_desc *d)
 	 * board's, not a config's. */
 	(void)remappr_part_start();
 #endif
-	store_rc = remappr_config_store_init_ex(&store, remappr_config_store_flash_backend(),
-						scratch, sizeof(scratch),
-						accept_for_this_device, NULL);
+	store_rc = store_scan();
 	return (store_rc == REMAPPR_STORE_OK || store_rc == REMAPPR_STORE_ERR_NO_ACTIVE) ? 0
 											   : -EIO;
 }
 
 int remappr_device_config_load(const uint8_t **blob, size_t *len)
 {
-	if (desc == NULL || store_rc != REMAPPR_STORE_OK ||
-	    remappr_config_store_active(&store, blob, len) != REMAPPR_STORE_OK) {
+	/* The store's state now, not at open: a COMMIT or a seed may have made a
+	 * config active since. */
+	if (desc == NULL || remappr_config_store_active(&store, blob, len) != REMAPPR_STORE_OK) {
 		return -ENOENT;
 	}
 	return 0;
@@ -225,21 +295,29 @@ int remappr_device_config_init(const struct remappr_device_config_desc *d)
 	remappr_control_set_diag_source(&control, diag_fill, NULL);
 #endif
 
+	if (d->recovery) {
+		LOG_WRN("Recovery: stored config not applied; using defaults");
+		apply_defaults();
+		return (rc == REMAPPR_STORE_OK || rc == REMAPPR_STORE_ERR_NO_ACTIVE) ? 0 : -EIO;
+	}
 	if (rc == REMAPPR_STORE_ERR_NO_ACTIVE) {
 		LOG_INF("No stored config; using defaults");
 		apply_defaults();
+		seed_store();
 		return 0;
 	}
 	if (rc != REMAPPR_STORE_OK ||
 	    remappr_config_store_active(&store, &buf, &len) != REMAPPR_STORE_OK) {
 		LOG_ERR("Config store unreadable (%d); using defaults", rc);
 		apply_defaults();
+		seed_store();
 		return -EIO;
 	}
 	if (apply_all(buf, len) != 0) {
 		LOG_WRN("Stored config v%u not applied; using defaults",
 			rd_u32(&buf[8]));
 		apply_defaults();
+		seed_store(); /* keeps it: a stored config is never overwritten */
 		return 0;
 	}
 	config_applied = true;
@@ -294,5 +372,10 @@ bool remappr_device_config_active(uint32_t *version_out)
 
 size_t remappr_device_config_capacity(void)
 {
-	return sizeof(scratch);
+	return remappr_config_store_capacity(&store);
+}
+
+struct remappr_config_store *remappr_device_config_store(void)
+{
+	return &store;
 }

@@ -42,8 +42,8 @@
 		};
 
 		/* Config slots fit the largest config this board builds: a cluster
-		 * coordinator (CONFIG_REMAPPR_KB_CFG_SCRATCH_BYTES 16 KiB, asserted
-		 * in kb_config.c). 0x3d0000-0x3e0000 is unallocated. */
+		 * coordinator (CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES 16 KiB, asserted
+		 * in device_config.c). 0x3d0000-0x3e0000 is unallocated. */
 		config_a_partition: partition@3c8000 {
 			label = "config-a";
 			reg = <0x3c8000 DT_SIZE_K(16)>;

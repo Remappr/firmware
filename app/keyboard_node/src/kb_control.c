@@ -1,28 +1,22 @@
 /*
  * Remappr keyboard_node — app control plane (RUCP / §19 sealed control).
  *
- * Split from main.c (see kb_internal.h). Owns the control core and wires the
- * layer / keymap-layout / diagnostics ops to the one engine + config store,
- * activates a freshly COMMITed blob (control_activate) and fans live input to
- * local transports (control_emit_input). The shared device runtime
+ * Split from main.c (see kb_internal.h). Wires the keyboard's layer / keymap-
+ * layout / diagnostics ops into the device config service's control core (the
+ * config verbs and COMMIT are that service's, kb_config.c), and fans live input
+ * to local transports (control_emit_input). The shared device runtime
  * (remappr/device_runtime.h) serves the requests over every compiled transport —
  * the local USB/BLE vendor-HID control interfaces and the 2.4 GHz dongle relay
  * (RUCP §6) — with the §19 auth session and its cross-transport owner guard.
  * REMAPPR_HAVE_CONTROL / REMAPPR_HAVE_LOCAL_CONTROL_TX are computed in
- * kb_internal.h so the run loop + boot agree. The engine, config pools/store/keymap, the per-key RGB re-apply and
- * the boot verdict are reached through the internal header.
+ * kb_internal.h so the run loop + boot agree. The engine, the config pools and
+ * keymap and the boot verdict are reached through the internal header.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-
-#include <remappr/config_consumer.h>
-#if defined(CONFIG_REMAPPR_POWER)
-#include <remappr/power_svc.h> /* TBL_POWER */
-#endif
-#include <zephyr/sys/byteorder.h> /* sys_get_le32: read a committed blob's config_version */
 
 #include "kb_internal.h"
 
@@ -31,23 +25,18 @@
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#include <remappr/device_config.h> /* the control core and the store */
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* relay-only control: poll + reply over the 2.4 GHz link (§6) */
 #endif
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-#include <remappr/safe_mode.h> /* §19 rebind presence + post-COMMIT mark-good */
+#include <remappr/safe_mode.h> /* §19 rebind presence */
 #endif
 #if defined(CONFIG_REMAPPR_BLE)
 #include <remappr/ble.h> /* §13 profile slots: the manager + its action sink */
 #endif
-#if defined(CONFIG_REMAPPR_RGB_LED)
-#include <remappr/rgb_led.h> /* a failed COMMIT drops the per-key map */
-#endif
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC) && defined(CONFIG_REMAPPR_BOOT_SEQUENCE)
 #include <remappr/boot.h>
-#endif
-#if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
-#include <remappr/personality_adapter.h> /* COMMIT-failure: drop the old §F bindings */
 #endif
 #if defined(CONFIG_REMAPPR_BATTERY)
 #include <remappr/battery_svc.h> /* GET_DIAGNOSTICS v2 battery_soc */
@@ -79,98 +68,6 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
 #include <remappr/diagnostics_svc.h> /* GET_DIAGNOSTICS source (§20) */
 #endif
-
-#include <app_version.h>
-
-static struct remappr_control control;
-
-/* A committed blob passed the store's validation but not the keymap decode. The
- * decode fills cfg_pools IN PLACE and can stop partway (a later table over its
- * cap, a bad reference), so the pools the engine is running are now a mix of the
- * old and the rejected config, and the commit already replaced the blob the
- * autocorrect dictionary points into. Move the engine onto the built-in
- * (devicetree) keymap and drop every table bound from the old blob. The control
- * core then reverts the store to the previous config and activates it again
- * (h_commit), so this is only the state between the two.
- * (Decoding into a second pool set first would avoid the swap, at the cost of
- * doubling the ~17 KB of decode pools.) */
-static void control_activate_fallback(struct remappr_engine *e)
-{
-	const struct remappr_keymap *km = kb_builtin_keymap();
-
-	LOG_ERR("Committed config failed to decode; running the built-in keymap");
-	remappr_engine_set_keymap(e, km);
-	kb_apply_matrix_timing(km); /* built-in carries no override: DT defaults */
-#if defined(CONFIG_REMAPPR_PART)
-	(void)remappr_part_config_apply(NULL, 0);
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-	remappr_power_svc_config_apply(NULL, 0);
-#endif
-	/* Every consumer back to its defaults: the keyboard's own tables
-	 * (kb_config.c kb_tbl_*: pointer and radio settings, the autocorrect
-	 * dictionary, §F bindings, the cluster tables) and the services'. */
-	remappr_config_consumers_apply(NULL, 0);
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	remappr_rgb_led_set_keymap(NULL);
-#endif
-	kb_base_layer_restore(e);
-}
-
-/* COMMIT activation (§19): decode the freshly committed blob and hand the new
- * keymap to the engine. Runs in the main loop (where dispatch happens), so
- * remappr_engine_set_keymap()'s single-thread contract holds. */
-static int control_activate(void *user, const uint8_t *blob, size_t len)
-{
-	struct remappr_engine *e = user;
-
-	/* Flush in-flight tap-holds and macros while the pools still hold the
-	 * behaviors and steps they point into; the decode below rewrites them. */
-	remappr_engine_quiesce(e);
-	if (remappr_config_decode_keymap(blob, len, &cfg_pools, &cfg_keymap) !=
-	    REMAPPR_CONFIG_OK) {
-		control_activate_fallback(e);
-		return -1;
-	}
-	remappr_engine_set_keymap(e, &cfg_keymap);
-	/* The keymap swap resets the engine's base layer; re-apply a persisted
-	 * &setbasesaved choice exactly as boot does (the engine refuses a layer
-	 * the new keymap no longer has). */
-	kb_base_layer_restore(e);
-	kb_apply_matrix_timing(&cfg_keymap);
-#if defined(CONFIG_REMAPPR_RGB_LED)
-	/* Re-decode the per-key RGB map from the same freshly-committed blob. */
-	rgb_apply_blob(blob, len);
-#endif
-#if defined(CONFIG_REMAPPR_PART)
-	(void)remappr_part_config_apply(blob, len);
-#endif
-#if defined(CONFIG_REMAPPR_POWER)
-	remappr_power_svc_config_apply(blob, len);
-#endif
-	/* Every other table, through its consumer, live: the keyboard's own
-	 * (kb_config.c kb_tbl_*: pointer settings, radio settings — a split build
-	 * forwards them to the coprocessor right away —, the autocorrect
-	 * dictionary, §F action bindings, and the cluster tables; only the node
-	 * role still waits for a reboot, it needs the roster handover) and the
-	 * services' (sliders, screens). */
-	remappr_config_consumers_apply(blob, len);
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	/* A freshly committed config is presumed good: clear any boot-counter trip
-	 * (so a host re-flash exits recovery on the next boot) and record its
-	 * config_version as last-known-good. If the new config is also bad, the
-	 * counter simply re-trips. config_version sits at blob offset 8. */
-	{
-		uint32_t cfg_ver = (len >= 12U) ? sys_get_le32(&blob[8]) : 0U;
-
-		(void)remappr_safe_mode_mark_good(
-			remappr_safe_mode_retained_backend(), cfg_ver);
-	}
-#endif
-	LOG_INF("Activated app-pushed config (engine gen %u)",
-		remappr_engine_generation(e));
-	return 0;
-}
 
 /* Runtime layer ops (§28, M12.4): the app switches the base layer and reads the
  * live layer state straight off the one engine instance. Runs on the main loop
@@ -336,7 +233,7 @@ static int kb_diag_fill(void *user, struct remappr_diagnostics *out)
 	ARG_UNUSED(user);
 
 	struct remappr_diag_sources src = {
-		.store = &cfg_store,
+		.store = remappr_device_config_store(),
 		.watch_thread = k_current_get(),
 	};
 
@@ -455,7 +352,8 @@ static void kb_role_event_emit(void)
 	};
 	uint8_t frame[REMAPPR_CONTROL_USB_REPORT_LEN];
 
-	size_t n = remappr_control_encode_event(&control, REMAPPR_NS_COMMON,
+	size_t n = remappr_control_encode_event(remappr_device_config_control(),
+						REMAPPR_NS_COMMON,
 						REMAPPR_CONTROL_EVT_CLASS_ROLE,
 						REMAPPR_CONTROL_EVENT_ROLE,
 						payload, sizeof(payload),
@@ -497,44 +395,19 @@ static void kb_control_wire(struct remappr_control *c)
 
 REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(kb_control, kb_control_wire);
 
-/* Wire the control dispatch core to every compiled transport. cfg_store is
- * already initialized by load_stored_config(); the USB interface must be
- * registered before remappr_hid_init() enables the shared usbd device (the BLE
- * GATT service is static, so it needs no setup here). */
+/* Wire the control core to every compiled transport. load_stored_config()
+ * started it (the device config service: the store, the config verbs, the
+ * identity, every contributor's verbs, the keyboard's own among them); the USB
+ * interface must be registered before remappr_hid_init() enables the shared
+ * usbd device (the BLE GATT service is static, so it needs no setup here). */
 void control_setup(void)
 {
-	/* Non-const so the universal GET_PERSONALITY_MAP (RUCP §7.2) can report this
-	 * node's identity: a keyboard NODE, with the board's hardware-capability
-	 * bitmask. These fields feed only that verb — the 16-byte GET_DEVICE_INFO
-	 * reply is unchanged. */
-	static struct remappr_device_info info = {
-		.schema_version = REMAPPR_BLOB_READER_VERSION,
-		.fw_major = APP_VERSION_MAJOR,
-		.fw_minor = APP_VERSION_MINOR,
-		.fw_patch = APP_PATCHLEVEL,
-		.hw_rev = 0,
-		.role = REMAPPR_ROLE_NODE,
-		.personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
-	};
+	struct remappr_control *c = remappr_device_config_control();
 
-	info.hw_caps = kb_caps_bits();
-#if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	/* In recovery the keyboard runs the compiled-in safe blob, not the user's
-	 * config: say so, so the app offers a re-flash instead of a keymap editor
-	 * over a config that is not running (audit 2026-11 E #33). */
-	if (kb_safe_mode) {
-		info.personality = REMAPPR_PERSONALITY_RECOVERY;
-	}
-#endif
-
-	remappr_control_init(&control, &info, &cfg_store, control_activate,
-			     &engine);
-	/* Every service this image builds wires its own verbs (the parts, the
-	 * host values, the lights, the radio link's error counters and unpair),
-	 * and the keyboard its own (kb_control_wire above). */
-	remappr_control_contributors_wire(&control);
 #if defined(CONFIG_REMAPPR_DIAGNOSTICS_SVC)
-	remappr_control_set_diag_source(&control, kb_diag_fill, NULL);
+	/* The keyboard's GET_DIAGNOSTICS: the engine's pools, the boot verdict,
+	 * the battery and the radio, in place of the service's generic one. */
+	remappr_control_set_diag_source(c, kb_diag_fill, NULL);
 #endif
 
 	/* The runtime serves the control transports into this core and carries
@@ -544,9 +417,9 @@ void control_setup(void)
 	 * A board without the safe-mode glue has no presence source, so rebind is
 	 * disabled there (a factory-fresh device still TOFU-binds the first host). */
 #if defined(CONFIG_REMAPPR_SAFE_MODE_SVC)
-	remappr_device_runtime_control_attach(&control, remappr_safe_boot_button_pressed());
+	remappr_device_runtime_control_attach(c, remappr_safe_boot_button_pressed());
 #else
-	remappr_device_runtime_control_attach(&control, false);
+	remappr_device_runtime_control_attach(c, false);
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
@@ -577,10 +450,11 @@ void control_wire_profiles(void)
 	/* The manager is the glue's own (one slot per bt_id/bond); the action sink is
 	 * the same one the local profile-switch bindings already drive, so a host
 	 * switch over the control plane and one from a key take the identical path. */
-	remappr_control_set_profiles(&control, mgr, remappr_ble_apply_action, NULL);
+	remappr_control_set_profiles(remappr_device_config_control(), mgr,
+				     remappr_ble_apply_action, NULL);
 	/* The manager races the BT RX callbacks; the glue's own select/clear take
 	 * its lock, so the control verbs go through them. */
-	remappr_control_set_profile_cmd(&control, kb_profile_cmd);
+	remappr_control_set_profile_cmd(remappr_device_config_control(), kb_profile_cmd);
 }
 #endif
 
