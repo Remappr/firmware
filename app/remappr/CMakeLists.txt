@@ -10,3 +10,4 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(remappr)
 
 add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_COPROC src/coproc)
+add_subdirectory_ifdef(CONFIG_REMAPPR_IMAGE_DONGLE src/dongle)

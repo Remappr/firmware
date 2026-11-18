@@ -271,7 +271,7 @@ one node runtime with function sinks selected by Kconfig.
 | `keyboard-split` | — | as keyboard + cluster runtime | same image on both halves |
 | `mouse` | `app/mouse` | POINTER | |
 | `joystick` | `app/joystick` | GAMEPAD | |
-| `dongle` | `app/dongle` | (host side of the radio) | `src/dongle/` |
+| `dongle` | `app/dongle` (landed in D2; old dir deleted) | (host side of the radio) | `src/dongle/` |
 | `coproc` | `app/radio_coprocessor` (landed in D2; old dir deleted) | — | `src/coproc/` |
 | `sim-*` | `app/cluster_node` | per scenario | native_sim; used by `tools/cluster_sim` |
 

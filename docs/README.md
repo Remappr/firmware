@@ -10,7 +10,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | --- | --- |
 | [../README.md](../README.md) | The vision, the state of each device type, config flow, layout, build and test |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | The three code tiers and their rules, workspace setup, the PR gate, style and commits |
-| `../app/*/README.md` | One per device image: [keyboard_node](../app/keyboard_node/README.md), [mouse](../app/mouse/README.md), [joystick](../app/joystick/README.md), [dongle](../app/dongle/README.md), [coproc](../app/remappr/src/coproc/README.md) (in [app/remappr](../app/remappr/README.md)), [cluster_node](../app/cluster_node/README.md) |
+| `../app/*/README.md` | One per device image: [keyboard_node](../app/keyboard_node/README.md), [mouse](../app/mouse/README.md), [joystick](../app/joystick/README.md), [dongle](../app/remappr/src/dongle/README.md), [coproc](../app/remappr/src/coproc/README.md) (in [app/remappr](../app/remappr/README.md)), [cluster_node](../app/cluster_node/README.md) |
 
 ## Architecture
 

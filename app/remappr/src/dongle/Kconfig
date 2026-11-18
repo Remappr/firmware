@@ -1,0 +1,13 @@
+# 2.4 GHz dongle image options (preset `dongle`), sourced by app/remappr/Kconfig.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# The USB side (usb.c) turns a node's NKRO state into a boot-protocol
+# report for a host that has not switched to NKRO.
+config REMAPPR_HID_REPORT
+	default y if REMAPPR_USBD
+
+# GET_DIAGNOSTICS from the device config service (§20).
+config REMAPPR_DIAGNOSTICS_SVC
+	default y if REMAPPR_DEVICE_CONFIG
+

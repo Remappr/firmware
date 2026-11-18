@@ -6,7 +6,7 @@
  * user-triggered changes rolled out a slot at a time).
  *
  * Like the join/election/profile-slot cores, this layer never touches a
- * radio or USB: the glue (app/dongle) feeds it received ESB payloads, the
+ * radio or USB: the glue (app/remappr/src/dongle) feeds it received ESB payloads, the
  * pairing button and time, and executes the actions it emits — HID reports
  * toward the USB composite device, TX payloads toward ESB pipes, bond
  * store/delete toward settings. So the whole receiver brain is unit-tested
@@ -322,7 +322,7 @@ int remappr_hub_chanmap_load(struct remappr_hub *hub, const uint8_t *in, size_t 
  * Open/close the pairing window. Opening picks the first free pipe for the
  * next handshake; closing aborts any half-done exchange and also ends a
  * completed one's PAIR_DONE replay (the glue therefore defers the close of a
- * just-bonded exchange for a grace period, see app/dongle). @return the
+ * just-bonded exchange for a grace period, see app/remappr/src/dongle). @return the
  * reserved pipe (1..7) on open, REMAPPR_RP_OK on close, or
  * REMAPPR_RP_EINVAL when opening with all 7 pipes bonded.
  */

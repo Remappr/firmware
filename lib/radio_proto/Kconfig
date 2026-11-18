@@ -16,7 +16,7 @@ config REMAPPR_RADIO_PROTO
 
 # Operational 2 Mbps-tier TDMA slot grid (§15). The single source of truth read
 # by BOTH the radio_link node backend (subsys/remappr/radio_link) and the dongle
-# hub (app/dongle), so the beacon schedule cannot drift between the two ends.
+# hub (app/remappr/src/dongle), so the beacon schedule cannot drift between the two ends.
 # Distinct from remappr_tdma_default (the 125 us validate fallback in tdma.c).
 config REMAPPR_RADIO_TDMA_TICK_US
 	int "TDMA tick period (us)"
@@ -51,7 +51,7 @@ config REMAPPR_RADIO_TDMA_KBD_PHASE
 # Well-known pairing/beacon ESB address (§15/§17) — the cluster-wide RF identity
 # every device + dongle listens on between its own slots. A single source of
 # truth read by BOTH the device PHY (subsys/remappr/radio_link) and the dongle
-# hub (app/dongle), via radio_proto.h, so the two ends cannot disagree. The
+# hub (app/remappr/src/dongle), via radio_proto.h, so the two ends cannot disagree. The
 # frozen defaults reproduce the historical wire constants byte-for-byte; override
 # (same value on every node) only to run isolated clusters on distinct RF
 # identities.

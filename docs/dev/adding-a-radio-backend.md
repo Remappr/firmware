@@ -56,7 +56,7 @@ reads (C forbids those in `_Static_assert`).
    `zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_LINK_SVC <family>/phy_<chip>_dev.c)`
    (device) and
    `zephyr_library_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB <family>/phy_<chip>_hub.c)`
-   (hub, guarded by `if(CONFIG_REMAPPR_RADIO_PHY_<CHIP>)`). No `app/dongle`
+   (hub, guarded by `if(CONFIG_REMAPPR_RADIO_PHY_<CHIP>)`). No `app/remappr/src/dongle`
    edit — the hub builds in the wireless lib the dongle already links.
 5. **Prove the structural contract.** `tests/radio_phy` compiles the mock and
    asserts the proto's invariants (caps floors, vtable completeness,
