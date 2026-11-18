@@ -194,6 +194,8 @@ from remappr_proto import (
     decode_input_event,
     decode_node_record,
     enum_name,
+    function_bits_of,
+    function_names,
     hw_cap_names,
     hw_caps_of,
     parse_input_layout_page,
@@ -247,6 +249,9 @@ def cmd_info(ctrl: Control) -> None:
         caps = hw_caps_of(pm)
         if caps is not None:
             print(f"  hardware      : {hw_cap_names(caps)} (0x{caps:08x})")
+        fns = function_bits_of(pm)
+        if fns is not None:
+            print(f"  functions     : {function_names(fns)} (0x{fns:08x})")
 
 
 def cmd_schema(ctrl: Control) -> None:
