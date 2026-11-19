@@ -137,6 +137,7 @@ static void self_state(struct remappr_dongle_self *self)
 		.fw_patch = APP_PATCHLEVEL,
 		.function_bits = REMAPPR_FUNCTION_BITS, /* its composite HID device */
 	};
+	self->uid_len = (remappr_node_uid(self->uid) == 0) ? REMAPPR_NODE_UID_LEN : 0U;
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG)
 	size_t cap = remappr_device_config_capacity();
 
@@ -204,7 +205,7 @@ static void serve_common_discovery(const uint8_t *req, int n,
 
 	uint8_t cmd = inner[0];
 	uint8_t seq = inner[1];
-	uint8_t data[32];
+	uint8_t data[48]; /* the personality map with its uid tail is 35 */
 	struct remappr_dongle_self self;
 	int dn;
 

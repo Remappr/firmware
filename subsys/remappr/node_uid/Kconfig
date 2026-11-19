@@ -1,0 +1,11 @@
+# Stable 64-bit node UID (docs/universal-device-model.md §9.4).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_NODE_UID
+	bool "Stable 64-bit node UID from the chip's hwinfo device id"
+	depends on REMAPPR
+	select HWINFO
+	help
+	  remappr_node_uid(): a 64-bit hash of the whole hwinfo device id, the
+	  one stable device key in HELLO, GET_PERSONALITY_MAP and the app.
+	  Selected by the services that report it.

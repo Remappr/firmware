@@ -1584,7 +1584,7 @@ ZTEST(dongle_hub, test_self_identification)
 
 	/* GET_PERSONALITY_MAP: role = DONGLE is the byte the app branches on. */
 	n = remappr_dongle_self_personality(&self, buf, sizeof(buf));
-	zassert_equal(n, 4 + 2 * 3 + 4 + 4, "hdr + 2 ns records + hw_caps + function_bits");
+	zassert_equal(n, 4 + 2 * 3 + 4 + 4 + 9, "hdr + 2 ns records + hw_caps + function_bits + cluster_id + uid_len 0");
 	zassert_equal(buf[0], REMAPPR_ROLE_DONGLE, "role = DONGLE");
 	zassert_equal(buf[1], REMAPPR_PERSONALITY_DONGLE, "personality = DONGLE");
 	zassert_equal(buf[2], 2, "proto_major 2");
@@ -1606,7 +1606,7 @@ ZTEST(dongle_hub, test_self_identification)
 	/* The dongle's hardware rides the same u32 (input-layout plan §1). */
 	self.hw_caps = 0x01000207U;
 	zassert_equal(remappr_dongle_self_personality(&self, buf, sizeof(buf)),
-		      4 + 2 * 3 + 4 + 4);
+		      4 + 2 * 3 + 4 + 4 + 9);
 	zassert_equal((uint32_t)(buf[10] | (buf[11] << 8) | (buf[12] << 16) |
 				 ((uint32_t)buf[13] << 24)),
 		      0x01000207U, "hw_caps echoed");
@@ -1615,16 +1615,32 @@ ZTEST(dongle_hub, test_self_identification)
 	/* The function_bits tail follows hw_caps (universal device model §3.4). */
 	self.function_bits = 0x1FU;
 	zassert_equal(remappr_dongle_self_personality(&self, buf, sizeof(buf)),
-		      4 + 2 * 3 + 4 + 4);
+		      4 + 2 * 3 + 4 + 4 + 9);
 	zassert_equal((uint32_t)(buf[14] | (buf[15] << 8) | (buf[16] << 16) |
 				 ((uint32_t)buf[17] << 24)),
 		      0x1FU, "function_bits after hw_caps");
 	self.function_bits = 0U;
 
+	/* cluster_id (always 0: a dongle is in no cluster) and the chip UID. */
+	self.uid_len = REMAPPR_NODE_UID_LEN;
+	for (uint8_t i = 0; i < REMAPPR_NODE_UID_LEN; i++) {
+		self.uid[i] = (uint8_t)(0xA0 + i);
+	}
+	zassert_equal(remappr_dongle_self_personality(&self, buf, sizeof(buf)),
+		      4 + 2 * 3 + 4 + 4 + 9 + REMAPPR_NODE_UID_LEN);
+	for (int i = 0; i < 8; i++) {
+		zassert_equal(buf[18 + i], 0, "cluster_id 0");
+	}
+	zassert_equal(buf[26], REMAPPR_NODE_UID_LEN, "uid_len");
+	zassert_mem_equal(&buf[27], self.uid, REMAPPR_NODE_UID_LEN, "uid");
+	zassert_true(remappr_dongle_self_personality(&self, buf, 34) < 0,
+		     "the uid needs its 8 bytes");
+	self.uid_len = 0U;
+
 	/* A board that declares a bootloader entry also lists ENTER_BOOTLOADER. */
 	self.can_enter_bootloader = true;
 	zassert_equal(remappr_dongle_self_personality(&self, buf, sizeof(buf)),
-		      4 + 2 * 3 + 4 + 4);
+		      4 + 2 * 3 + 4 + 4 + 9);
 	zassert_equal(buf[8] | (buf[9] << 8),
 		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
 			      (1 << 0x05) | (1 << 0x06) | (1 << 0x07) | (1 << 0x08) |
@@ -1654,8 +1670,8 @@ ZTEST(dongle_hub, test_self_identification)
 	/* Short buffers are rejected (ENOSPC), never a partial record. */
 	zassert_true(remappr_dongle_self_device_info(&self, buf, 15) < 0,
 		     "device-info needs 16");
-	zassert_true(remappr_dongle_self_personality(&self, buf, 17) < 0,
-		     "personality needs 18");
+	zassert_true(remappr_dongle_self_personality(&self, buf, 26) < 0,
+		     "personality needs 27");
 	zassert_true(remappr_dongle_self_limits(&self, 4U, buf, 15) < 0,
 		     "limits needs 16");
 

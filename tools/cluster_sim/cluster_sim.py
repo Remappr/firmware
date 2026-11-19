@@ -203,10 +203,12 @@ def main():
     stop = threading.Event()
     readers = []
     try:
-        # Launch every node under host real time.
-        for node in nodes.values():
+        # Launch every node under host real time, each with its own hwinfo
+        # device id (native_sim's default is the host id, the same for all),
+        # so every node gets a distinct UID (§9.4).
+        for i, node in enumerate(nodes.values()):
             node.proc = subprocess.Popen(
-                [node.binary, "-rt"],
+                [node.binary, "-rt", f"--device_id={i + 1}"],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 bufsize=1, text=True)
             t = threading.Thread(target=reader_thread,

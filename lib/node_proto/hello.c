@@ -34,14 +34,56 @@
  * sender has no geometry bit):
  *
  *   +0 u8 slider_count
+ *
+ * Cluster tail (§9.3), present iff REMAPPR_NODE_CAP_CLUSTER_ID, after the slider
+ * tail:
+ *
+ *   +0  u64 cluster_id
+ *   +8  u8  id_source
+ *   +9  u32 function_bits
+ *   +13 u8  fw_major, u8 fw_minor, u8 fw_patch
+ *
+ * Side tail, present iff REMAPPR_NODE_CAP_SIDE, after the cluster tail:
+ *
+ *   +0 u8 side
+ *   +1 u8 side_source
  */
 
-/* Where the slider tail starts: after the UID, and after the geometry tail
- * when the caps say one is there (whether or not its bytes made it). */
-static size_t slider_tail_at(uint32_t caps, uint8_t uid_len)
+/* The tails in wire order, each gated by its cap bit. */
+static const struct {
+	uint32_t cap;
+	uint8_t  len;
+} hello_tails[] = {
+	{REMAPPR_NODE_CAP_GEOMETRY, REMAPPR_HELLO_GEOM_WIRE},
+	{REMAPPR_NODE_CAP_SLIDERS, REMAPPR_HELLO_SLIDER_WIRE},
+	{REMAPPR_NODE_CAP_CLUSTER_ID, REMAPPR_HELLO_CLUSTER_WIRE},
+	{REMAPPR_NODE_CAP_SIDE, REMAPPR_HELLO_SIDE_WIRE},
+};
+
+/* Where the tail gated by @p cap starts: after the UID and every earlier tail
+ * the caps say is there (whether or not its bytes made it). */
+static size_t tail_at(uint32_t caps, uint8_t uid_len, uint32_t cap)
 {
-	return (size_t)REMAPPR_HELLO_WIRE_MIN + uid_len +
-	       (((caps & REMAPPR_NODE_CAP_GEOMETRY) != 0U) ? REMAPPR_HELLO_GEOM_WIRE : 0U);
+	size_t at = (size_t)REMAPPR_HELLO_WIRE_MIN + uid_len;
+
+	for (size_t i = 0; i < sizeof(hello_tails) / sizeof(hello_tails[0]) &&
+			   hello_tails[i].cap != cap; i++) {
+		if ((caps & hello_tails[i].cap) != 0U) {
+			at += hello_tails[i].len;
+		}
+	}
+	return at;
+}
+
+static void wr_u64(uint8_t *p, uint64_t v)
+{
+	wr_u32(&p[0], (uint32_t)v);
+	wr_u32(&p[4], (uint32_t)(v >> 32));
+}
+
+static uint64_t rd_u64(const uint8_t *p)
+{
+	return (uint64_t)rd_u32(&p[0]) | ((uint64_t)rd_u32(&p[4]) << 32);
 }
 
 
@@ -67,6 +109,12 @@ int remappr_hello_encode(const struct remappr_hello *hello,
 	if (hello->has_sliders) {
 		len += REMAPPR_HELLO_SLIDER_WIRE;
 	}
+	if (hello->has_cluster) {
+		len += REMAPPR_HELLO_CLUSTER_WIRE;
+	}
+	if (hello->has_side) {
+		len += REMAPPR_HELLO_SIDE_WIRE;
+	}
 	if (out_cap < len) {
 		return REMAPPR_NP_ENOSPC;
 	}
@@ -80,16 +128,31 @@ int remappr_hello_encode(const struct remappr_hello *hello,
 	for (uint8_t i = 0; i < hello->uid_len; i++) {
 		out[REMAPPR_HELLO_WIRE_MIN + i] = hello->uid[i];
 	}
-	if (hello->has_geometry) {
-		uint8_t *tail = &out[REMAPPR_HELLO_WIRE_MIN + hello->uid_len];
+	uint8_t *tail = &out[REMAPPR_HELLO_WIRE_MIN + hello->uid_len];
 
+	if (hello->has_geometry) {
 		tail[0] = hello->rows;
 		tail[1] = hello->cols;
 		wr_u16(&tail[2], hello->encoder_count);
 		wr_u16(&tail[4], hello->pointer_count);
+		tail += REMAPPR_HELLO_GEOM_WIRE;
 	}
 	if (hello->has_sliders) {
-		out[len - REMAPPR_HELLO_SLIDER_WIRE] = hello->slider_count;
+		tail[0] = hello->slider_count;
+		tail += REMAPPR_HELLO_SLIDER_WIRE;
+	}
+	if (hello->has_cluster) {
+		wr_u64(&tail[0], hello->cluster_id);
+		tail[8] = hello->id_source;
+		wr_u32(&tail[9], hello->function_bits);
+		tail[13] = hello->fw_major;
+		tail[14] = hello->fw_minor;
+		tail[15] = hello->fw_patch;
+		tail += REMAPPR_HELLO_CLUSTER_WIRE;
+	}
+	if (hello->has_side) {
+		tail[0] = hello->side;
+		tail[1] = hello->side_source;
 	}
 
 	return (int)len;
@@ -150,7 +213,7 @@ int remappr_hello_decode(const uint8_t *in, size_t len,
 	}
 
 	/* Slider tail: the same rule — the bit AND the byte, else none. */
-	const size_t st = slider_tail_at(hello->caps, uid_len);
+	const size_t st = tail_at(hello->caps, uid_len, REMAPPR_NODE_CAP_SLIDERS);
 
 	hello->has_sliders  = false;
 	hello->slider_count = 0;
@@ -159,6 +222,25 @@ int remappr_hello_decode(const uint8_t *in, size_t len,
 		hello->has_sliders  = true;
 		hello->slider_count = in[st];
 	}
+
+	/* Cluster and side tails: the same rule. */
+	const size_t ct = tail_at(hello->caps, uid_len, REMAPPR_NODE_CAP_CLUSTER_ID);
+
+	hello->has_cluster = (hello->caps & REMAPPR_NODE_CAP_CLUSTER_ID) != 0U &&
+			     len >= ct + REMAPPR_HELLO_CLUSTER_WIRE;
+	hello->cluster_id = hello->has_cluster ? rd_u64(&in[ct]) : 0U;
+	hello->id_source = hello->has_cluster ? in[ct + 8U] : 0U;
+	hello->function_bits = hello->has_cluster ? rd_u32(&in[ct + 9U]) : 0U;
+	hello->fw_major = hello->has_cluster ? in[ct + 13U] : 0U;
+	hello->fw_minor = hello->has_cluster ? in[ct + 14U] : 0U;
+	hello->fw_patch = hello->has_cluster ? in[ct + 15U] : 0U;
+
+	const size_t sd = tail_at(hello->caps, uid_len, REMAPPR_NODE_CAP_SIDE);
+
+	hello->has_side = (hello->caps & REMAPPR_NODE_CAP_SIDE) != 0U &&
+			  len >= sd + REMAPPR_HELLO_SIDE_WIRE;
+	hello->side = hello->has_side ? in[sd] : 0xFFU;
+	hello->side_source = hello->has_side ? in[sd + 1U] : 0U;
 
 	if (hello->proto_min > hello->proto_max) {
 		return REMAPPR_NP_EINVAL;

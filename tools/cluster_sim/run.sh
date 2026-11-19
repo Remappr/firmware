@@ -5,9 +5,10 @@
 #
 # Usage: tools/cluster_sim/run.sh [scenario.json] [extra cluster_sim args...]
 #
-# Every scenario in scenarios/ is known here: two_node, two_node_config and the
-# four three-node ones. Each node gets the image its README section describes
-# (role conf files and node-id). Images go to $OUT (default build/cluster_sim).
+# Every scenario in scenarios/ is known here: two_node, two_node_cluster_id,
+# two_node_config and the four three-node ones. Each node gets the image its
+# README section describes (role conf files and node-id). Images go to $OUT
+# (default build/cluster_sim).
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
@@ -36,7 +37,7 @@ image() {
 }
 
 case "$(basename "$SCENARIO" .json)" in
-two_node)
+two_node | two_node_cluster_id)
     image main main -DEXTRA_CONF_FILE=main_sim.conf
     image kbd node
     DEFAULTS=(--duration 20)

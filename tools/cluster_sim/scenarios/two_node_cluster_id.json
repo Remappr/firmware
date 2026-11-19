@@ -1,0 +1,11 @@
+{
+  "description": "§5.1 cluster id: neither node has an id; the main mints one when it admits the child and floods it in ROSTER_SYNC, and the child adopts it.",
+  "nodes": [
+    {"name": "main", "role": "main"},
+    {"name": "kbd",  "role": "node"}
+  ],
+  "links": [
+    {"a": "main:port_dn", "b": "kbd:port_up"}
+  ],
+  "success": {"node": "kbd", "contains": "adopting cluster id"}
+}
