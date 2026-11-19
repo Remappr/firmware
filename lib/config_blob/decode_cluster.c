@@ -18,6 +18,7 @@
 #include <string.h>
 
 #define TBL_VERSION_SUPPORTED 1U
+#define TBL_CLUSTER_V2        2U /* adds the side map (§5.3) */
 
 /* 26 bytes of wire-shaped fields (encoder_count sits in the old padding byte)
  * plus the host-side slider range: the pool grows by 2 bytes a node. */
@@ -40,10 +41,14 @@ int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 				     &dlen)) {
 		return REMAPPR_CONFIG_OK;
 	}
-	if (ver != TBL_VERSION_SUPPORTED) {
+	if (ver != TBL_VERSION_SUPPORTED && ver != TBL_CLUSTER_V2) {
 		return REMAPPR_CONFIG_ERR_TABLE_VER;
 	}
-	if (dlen < REMAPPR_CLUSTER_TBL_HDR_LEN) {
+
+	const uint32_t hdr = ver == TBL_CLUSTER_V2 ? REMAPPR_CLUSTER_TBL_V2_HDR_LEN
+						   : REMAPPR_CLUSTER_TBL_HDR_LEN;
+
+	if (dlen < hdr) {
 		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 	}
 
@@ -51,15 +56,14 @@ int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 	uint8_t flags = data[1];
 
 	/* Entries must fit both the table frame and the caller pool. */
-	if ((uint32_t)count * REMAPPR_CLUSTER_NODE_WIRE >
-	    dlen - REMAPPR_CLUSTER_TBL_HDR_LEN) {
+	if ((uint32_t)count * REMAPPR_CLUSTER_NODE_WIRE > dlen - hdr) {
 		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 	}
 	if (count > nodes_cap) {
 		return REMAPPR_CONFIG_ERR_BOUNDS;
 	}
 
-	const uint8_t *base = &data[REMAPPR_CLUSTER_TBL_HDR_LEN];
+	const uint8_t *base = &data[hdr];
 
 	for (uint8_t i = 0; i < count; i++) {
 		const uint8_t *p = &base[(uint32_t)i * REMAPPR_CLUSTER_NODE_WIRE];
@@ -84,6 +88,78 @@ int remappr_config_decode_cluster(const uint8_t *buf, size_t len,
 	out_cfg->node_count = count;
 	out_cfg->nodes      = count > 0U ? nodes : NULL;
 	return REMAPPR_CONFIG_OK;
+}
+
+int remappr_config_decode_cluster_sides(const uint8_t *buf, size_t len,
+					struct remappr_cluster_side *sides, uint8_t cap,
+					uint8_t *count)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+
+	*count = 0U;
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_CLUSTER, &ver, &data, &dlen) ||
+	    ver != TBL_CLUSTER_V2) {
+		return REMAPPR_CONFIG_OK; /* no side map: v1, or no cluster at all */
+	}
+	if (dlen < REMAPPR_CLUSTER_TBL_V2_HDR_LEN) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	const uint8_t n = data[2];
+	const uint32_t off = REMAPPR_CLUSTER_TBL_V2_HDR_LEN +
+			     (uint32_t)data[0] * REMAPPR_CLUSTER_NODE_WIRE;
+
+	if (off + (uint32_t)n * REMAPPR_CLUSTER_SIDE_WIRE > dlen) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+	if (n > cap) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+
+	uint32_t positions = 0U, encoders = 0U, sliders = 0U;
+
+	for (uint8_t i = 0; i < n; i++) {
+		const uint8_t *p = &data[off + (uint32_t)i * REMAPPR_CLUSTER_SIDE_WIRE];
+
+		sides[i] = (struct remappr_cluster_side){
+			.side = p[0], .rows = p[1], .cols = p[2],
+			.encoder_count = p[3], .slider_count = p[4],
+		};
+		/* Ascending and unique, so a lookup's running sum is the base. */
+		if (p[0] == 0xFFU || (i > 0U && p[0] <= sides[i - 1U].side)) {
+			return REMAPPR_CONFIG_ERR_BOUNDS;
+		}
+		positions += (uint32_t)p[1] * p[2];
+		encoders += p[3];
+		sliders += p[4];
+	}
+	if (positions > UINT16_MAX || encoders > UINT8_MAX + 1U || sliders > UINT8_MAX) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	*count = n;
+	return REMAPPR_CONFIG_OK;
+}
+
+bool remappr_cluster_side_range(const struct remappr_cluster_side *sides, uint8_t count,
+				uint8_t side, struct remappr_cluster_side_range *out)
+{
+	*out = (struct remappr_cluster_side_range){0};
+	for (uint8_t i = 0; i < count; i++) {
+		const struct remappr_cluster_side *s = &sides[i];
+
+		if (s->side == side) {
+			out->position_span = (uint16_t)(s->rows * s->cols);
+			out->encoder_count = s->encoder_count;
+			out->slider_count = s->slider_count;
+			return true;
+		}
+		out->position_base += (uint16_t)(s->rows * s->cols);
+		out->encoder_base += s->encoder_count;
+		out->slider_base += s->slider_count;
+	}
+	return false;
 }
 
 int remappr_config_decode_cluster_psk(const uint8_t *buf, size_t len,

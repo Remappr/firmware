@@ -89,6 +89,11 @@ struct keymap_entry {
 #define KB_NUM_POSITIONS 1
 #endif
 
+/* This node's key space as the u8 rows x cols a HELLO and a side map carry:
+ * exactly KB_NUM_POSITIONS up to 255 positions, rounded up past that. */
+#define KB_GEOM_COLS ((uint8_t)(KB_NUM_POSITIONS < 255 ? KB_NUM_POSITIONS : 255))
+#define KB_GEOM_ROWS ((uint8_t)DIV_ROUND_UP(KB_NUM_POSITIONS, KB_GEOM_COLS))
+
 /* Engine positions: the per-position state remappr_engine is given (main.c).
  * A node's engine only ever sees its own positions (code_to_position), plus
  * the slot an encoder tap borrows past the keymap. A mode-A build can be the
@@ -131,6 +136,9 @@ uint8_t kb_num_encoders(void);
  * §N4c cluster-position space so the three ranges cannot alias. The index is a
  * u8, so only REMAPPR_KB_ENCODER_BASE + 0..255 is ever used. */
 #define REMAPPR_KB_ENCODER_BASE 0xC000U
+/* A follower's detent the coordinator resolved to a cluster encoder index sits
+ * 0x100 above, so the run loop offsets only this node's own detents (§5.3). */
+#define REMAPPR_KB_CLUSTER_ENCODER_BASE (REMAPPR_KB_ENCODER_BASE + 0x100U)
 
 /* A mode-A follower's slider move (slider cluster proposal A1) reaches the run
  * loop the same way: code = REMAPPR_KB_SLIDER_BASE + cluster slider index, the
@@ -243,16 +251,27 @@ const struct remappr_cluster_config *kb_cluster_config(void);
  * the loaded cluster keymap (§21) — the caller then retracts mode A so the
  * follower self-resolves to HID rather than forwarding positions that cannot land.
  */
+/* §5.3: a follower whose @p side (REMAPPR_SIDE_*, from its HELLO) is in the side
+ * map is placed at that side's range in every address space, so the numbering
+ * does not depend on who coordinates. */
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count);
+		      uint16_t encoder_count, uint8_t slider_count, uint8_t side);
 
 struct remappr_cluster_node; /* <remappr/config_blob.h> */
 
 /* Slider cluster proposal A2: give a placed (or statically mapped) follower a
  * range of the cluster slider space for the @p slider_count sliders its HELLO
- * declared, above this node's own. @return true when it holds one afterwards
+ * declared: its @p side's range, else above the side map (above this node's
+ * own when side numbering is off). @return true when it holds one afterwards
  * (or declared none). */
-bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count);
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count,
+			      uint8_t side);
+
+/* §5.3: where THIS node's own inputs sit in the cluster keymap: its side's
+ * range while side numbering is on and the active keymap covers that range,
+ * else all zero (its own keymap, unshifted). Run-loop thread. */
+struct remappr_cluster_side_range; /* <remappr/config_blob.h> */
+void kb_own_range(struct remappr_cluster_side_range *out);
 
 /* §N4c: release the range a departed follower was PLACED in (node-bus departure
  * observer), so swapping modules does not slowly exhaust the cluster address

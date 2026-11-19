@@ -443,6 +443,49 @@ int remappr_config_decode_mouse(const uint8_t *buf, size_t len,
 #define REMAPPR_CLUSTER_UID_MAX     16U /* matches REMAPPR_HELLO_UID_MAX */
 #define REMAPPR_CLUSTER_NODE_WIRE   25U /* per-entry byte stride */
 
+/*
+ * TBL_CLUSTER v2 (§5.3 side-stable numbering, GET_LIMITS bit 23) adds the side
+ * map. The v1 node entries are unchanged; the header grows by two bytes and the
+ * side entries follow the node entries:
+ *
+ *   u8  node_count
+ *   u8  flags                  ; reserved (0)
+ *   u8  side_count
+ *   u8  reserved               ; 0
+ *   repeat node_count:   the v1 25-byte node entry
+ *   repeat side_count:
+ *     u8 side                  ; REMAPPR_SIDE_*, strictly ascending, not 0xFF
+ *     u8 rows
+ *     u8 cols
+ *     u8 encoder_count
+ *     u8 slider_count
+ *
+ * Bases are implicit: each side starts where the sides before it end, in every
+ * address space (positions rows x cols, encoders, sliders).
+ */
+#define REMAPPR_CLUSTER_TBL_V2_HDR_LEN 4U
+#define REMAPPR_CLUSTER_SIDE_WIRE      5U
+
+// pattern-check: skip plain wire-shaped POD structs for the side map
+/** One side of a TBL_CLUSTER v2 side map. */
+struct remappr_cluster_side {
+	uint8_t side;
+	uint8_t rows;
+	uint8_t cols;
+	uint8_t encoder_count;
+	uint8_t slider_count;
+};
+
+/** Where one side's inputs land in the cluster address spaces. */
+struct remappr_cluster_side_range {
+	uint16_t position_base;
+	uint16_t position_span;
+	uint16_t encoder_base;
+	uint8_t  encoder_count;
+	uint8_t  slider_base;
+	uint8_t  slider_count;
+};
+
 /** One cluster node's address-space assignment, keyed by hardware UID. */
 // pattern-check: skip one u8 added into the existing padding byte of a POD struct
 struct remappr_cluster_node {
@@ -658,6 +701,28 @@ enum remappr_cluster_validate_status {
 enum remappr_cluster_validate_status remappr_cluster_validate(
 	const struct remappr_cluster_config *cfg,
 	uint16_t num_positions, uint8_t *bad_node_out);
+
+/**
+ * Decode the side map of a TBL_CLUSTER v2 into @p sides (capacity @p cap). A
+ * v1 table or an absent one has no side map: OK with @p *count 0.
+ *
+ * @return REMAPPR_CONFIG_OK, ERR_TABLE_FRAME (overruns the table), ERR_BOUNDS
+ * (more sides than @p cap, a side of 0xFF, sides not strictly ascending, or a
+ * map past the u16 position / u8 encoder / u8 slider space).
+ */
+int remappr_config_decode_cluster_sides(const uint8_t *buf, size_t len,
+					struct remappr_cluster_side *sides, uint8_t cap,
+					uint8_t *count);
+
+/**
+ * Look up @p side in a side map (ascending, as decoded) and write its range in
+ * every address space to @p out: each base is the sum of the spans before it.
+ *
+ * @return true when @p side is in the map. On false, @p out holds the map's end
+ * in each space (spans 0): the floor a node with no side range is placed above.
+ */
+bool remappr_cluster_side_range(const struct remappr_cluster_side *sides, uint8_t count,
+				uint8_t side, struct remappr_cluster_side_range *out);
 
 /* pattern-check: skip pure allocator declared beside find/resolve/validate */
 /**

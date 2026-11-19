@@ -163,19 +163,28 @@ class BlobBuilder:
             self.u16(i)
         self.table_end()
 
-    def personality(self, personality: int, role_flags: int, fwd_mode: int) -> None:
+    def personality(self, personality: int, role_flags: int, fwd_mode: int,
+                    cluster_mode: int | None = None) -> None:
+        """cluster_mode (byte 3, §5.4): None leaves it off (old 3-byte table)."""
         self.table_begin(TBL_PERSONALITY, 1)
         self.u8(personality)
         self.u8(role_flags)
         self.u8(fwd_mode)
+        if cluster_mode is not None:
+            self.u8(cluster_mode)
         self.table_end()
 
-    def cluster(self, nodes: list, flags: int = 0) -> None:
+    def cluster(self, nodes: list, flags: int = 0, sides: list | None = None) -> None:
         """nodes: [{uid: bytes, position_base, rows, cols, encoder_base,
-        pointer_base}]. 25-byte stride, UID zero-padded to 16."""
-        self.table_begin(TBL_CLUSTER, 1)
+        pointer_base}]. 25-byte stride, UID zero-padded to 16. With `sides`
+        ([(side, rows, cols, encoders, sliders)], ascending side), a v2 table
+        that carries the §5.3 side map after the node entries."""
+        self.table_begin(TBL_CLUSTER, 1 if sides is None else 2)
         self.u8(len(nodes))
         self.u8(flags)
+        if sides is not None:
+            self.u8(len(sides))
+            self.u8(0)
         for n in nodes:
             uid = n["uid"]
             self.u8(len(uid))
@@ -185,6 +194,9 @@ class BlobBuilder:
             self.u8(n["cols"])
             self.u16(n.get("encoder_base", 0))
             self.u16(n.get("pointer_base", 0))
+        for side in sides or ():
+            for v in side:
+                self.u8(v)
         self.table_end()
 
     def encoders(self, enc_list: list) -> None:
@@ -398,6 +410,30 @@ def build_hotplug(c: Cluster, num_positions: int, config_ver: int,
     return b.finalize(config_ver=config_ver)
 
 
+def build_sides(c: Cluster, config_ver: int, role_flags: int = 0,
+                cluster_mode: int | None = None) -> bytes:
+    """§5.3 side-stable numbering: one whole-board blob for BOTH halves. Left
+    (side 0) is `coord`, right (side 1) is the follower block; TBL_CLUSTER v2
+    carries only the side map, so whoever coordinates places the other half at
+    its side's base and offsets its own keys by its own. With no `role_flags`
+    the election (or the build) picks the coordinator."""
+    if not c.coord or not c.follower or len(c.follower) % c.rows:
+        raise ValueError("sides needs left keys and right keys that fill its rows")
+    if len(c.coord) > 255:
+        raise ValueError("the left side is one row of at most 255 positions")
+    pos_usage = c.coord + c.follower
+    records, idx_of = build_key_behaviors([u for u in pos_usage if u])
+
+    b = BlobBuilder()
+    b.layer(num_layers=1, num_positions=len(pos_usage))
+    b.behaviors(records)
+    b.bindings([idx_of[u] if u else 0 for u in pos_usage])
+    b.personality(0, role_flags, FWD_PHYSICAL, cluster_mode)
+    # shortcut: sides carry no encoders or sliders; add counts when a bench half has them.
+    b.cluster([], sides=[(0, 1, len(c.coord), 0, 0), (1, c.rows, c.cols, 0, 0)])
+    return b.finalize(config_ver=config_ver)
+
+
 def build_follower(config_ver: int) -> bytes:
     """Minimal blob that only selects mode-A. NOTE: pushing this REPLACES the
     follower's DT keymap (losing extra-input-codes), so the forwarded button
@@ -475,12 +511,18 @@ def parse_args() -> argparse.Namespace:
                          "(node_bus.c nb_send_hello). Needed except in hotplug")
     ap.add_argument("--config-ver", type=int, default=1,
                     help="§19 monotonic config_version (must exceed stored)")
-    ap.add_argument("--mode", choices=["single", "layer-combo", "hotplug"],
+    ap.add_argument("--mode", choices=["single", "layer-combo", "hotplug", "sides"],
                     default="single",
                     help="single: one-layer cross-node keymap. layer-combo: 2-layer "
                          "+ TBL_COMBO cross-node layer/combo proof. hotplug: NO "
                          "TBL_CLUSTER, headroom keymap — §N4c self-describing join "
-                         "places the follower at runtime")
+                         "places the follower at runtime. sides: one whole-board "
+                         "blob for both halves with a TBL_CLUSTER v2 side map "
+                         "(left = coord keys, right = follower keys; §5.3)")
+    ap.add_argument("--role", choices=["coordinator", "follower"], default=None,
+                    help="sides: declare this node's role (applied at boot)")
+    ap.add_argument("--cluster-mode", choices=["auto", "alone"], default=None,
+                    help="sides: TBL_PERSONALITY cluster_mode byte (§5.4)")
     ap.add_argument("--layer1-key", type=key_arg, default=usage("5"),
                     help="layer-combo: the coordinator's last position on layer 1")
     ap.add_argument("--combo-key", type=key_arg, default=usage("x"),
@@ -491,7 +533,7 @@ def parse_args() -> argparse.Namespace:
                     help="hotplug: also carry a §4a TBL_ENCODER, cluster encoders "
                          "0..3 -> CW,CCW (e.g. 4,5)")
     args = ap.parse_args()
-    if args.mode != "hotplug" and args.follower_uid is None:
+    if args.mode not in ("hotplug", "sides") and args.follower_uid is None:
         ap.error(f"--mode {args.mode} needs --follower-uid")
     if args.encoder_keys is not None and len(args.encoder_keys) != 2:
         ap.error("--encoder-keys takes two keys: CW,CCW")
@@ -507,6 +549,11 @@ def build(args: argparse.Namespace) -> bytes:
     if args.mode == "hotplug":
         enc = tuple(args.encoder_keys) if args.encoder_keys else None
         return build_hotplug(c, args.positions, args.config_ver, enc)
+    if args.mode == "sides":
+        role = {None: 0, "follower": ROLE_VALID,
+                "coordinator": ROLE_VALID | ROLE_COORD}[args.role]
+        mode = {None: None, "auto": 0, "alone": 1}[args.cluster_mode]
+        return build_sides(c, args.config_ver, role, mode)
     return build_coordinator(c, args.config_ver)
 
 
@@ -525,6 +572,9 @@ def main() -> None:
     if args.mode == "hotplug":
         print(f"  NO TBL_CLUSTER; positions {base}..{args.positions - 1} free "
               "for runtime placement")
+    elif args.mode == "sides":
+        print(f"  side map: left 0..{base - 1}, right {base}.."
+              f"{base + len(args.follower_keys) - 1}; push the same blob to both")
     else:
         print(f"  follower UID {args.follower_uid.hex()} -> position {base}")
     if args.mode == "layer-combo":
