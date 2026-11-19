@@ -193,3 +193,37 @@ def test_cluster_identity_verbs_send_bytes(node, link, capsys):
     assert got[0x05] == bytes([0, 0])
     cc.cmd_cluster_set_side(link, "clear")
     assert got[0x04] == bytes([0, 0, 0xFF])
+
+
+def test_via_member_nests_and_unwraps(node, link, capsys):
+    """§7.3: the member's frame rides as the CLUSTER.RELAY arg; its reply comes
+    back as the RELAY reply's data and is unwrapped (a fragmented member reply
+    arrives as several RELAY replies)."""
+    from remappr_proto import NS_CLUSTER, UNIVERSAL_TAG, UCH_VERSION
+    info = struct.pack("<QBBBHBBBB", 0x55, 1, 0, 0, 0, 2, 2, 1, 0)
+    seen = {}
+
+    def relay(arg, target):
+        assert arg[0] == UNIVERSAL_TAG
+        _v, ns, _f, rid, tgt, _r = struct.unpack_from("<BBBBHH", arg, 1)
+        seen.update(ns=ns, tgt=tgt, cmd=arg[9], target=target)
+        reply = (bytes([UNIVERSAL_TAG]) + struct.pack("<BBBBHH", UCH_VERSION, ns, 0x01,
+                                                      rid, 0, 0) +
+                 struct.pack("<BBBBH", arg[9], arg[10], OK, 0, len(info)) + info)
+        return OK, reply
+
+    node.handlers[(NS_CLUSTER, 0x07)] = relay
+    link.via_member = 2
+    cc.cmd_cluster_info(link)
+    assert seen == {"ns": NS_CLUSTER, "tgt": 2, "cmd": 0x01, "target": 0}, \
+        "the inner frame names the member; the outer goes to the attached node"
+    assert "0x0000000000000055 (minted)" in capsys.readouterr().out
+
+
+def test_via_member_relay_refusal(node, link):
+    import pytest
+    from remappr_proto import NS_CLUSTER
+    node.handlers[(NS_CLUSTER, 0x07)] = lambda a, t: (0x06, b"")  # ERR_STATE: timed out
+    link.via_member = 2
+    with pytest.raises(Exception):
+        cc.cmd_cluster_info(link)

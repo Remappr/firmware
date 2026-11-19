@@ -25,6 +25,9 @@ import time
 from dataclasses import dataclass
 
 from remappr_proto import (
+    CLUSTER_RELAY,
+    CLUSTER_RELAY_REQ_OVERHEAD,
+    NS_CLUSTER,
     CMD_GET_PERSONALITY_MAP,
     CONTROL_USAGE_PAGE,
     EVENT_TAG,
@@ -449,6 +452,9 @@ class Link:
         self._rid = 0  # UCH request_id (universal frames)
         self.session: Session | None = None
         self.session_target = 0
+        # §7.3: reach this cluster short-id through the attached node's
+        # CLUSTER.RELAY (plaintext reads; a member refuses plaintext writes).
+        self.via_member: int | None = None
 
     def close(self) -> None:
         self._dev.close()
@@ -510,10 +516,41 @@ class Link:
                           ) -> tuple[int, bytes]:
         """One plaintext universal request -> (inner status, inner data). The
         dongle serves target 0 itself and relays target != 0 to that node."""
-        rid = self._next_rid()
         inner = struct.pack("<BBH", cmd, self._next_seq(), len(arg)) + arg
+        if self.via_member is not None:
+            return self._relayed_request(ns, cmd, target, inner, timeout_ms)
+        rid = self._next_rid()
         self._write(bytes([UNIVERSAL_TAG]) + self._uch(ns, rid, target) + inner)
         return _inner(self._read_universal_reply(ns, cmd, target, timeout_ms))
+
+    def _relayed_request(self, ns: int, cmd: int, target: int, inner: bytes,
+                         timeout_ms: int) -> tuple[int, bytes]:
+        """§7.3/§7.4: nest the frame for member self.via_member in a
+        CLUSTER.RELAY to the attached node (@p target: 0, or its dongle pipe).
+        Each CLUSTER.RELAY reply carries one member reply frame; a fragmented
+        member reply arrives as several, reassembled here."""
+        member_rid = self._next_rid()
+        member = (bytes([UNIVERSAL_TAG]) + self._uch(ns, member_rid, self.via_member) +
+                  inner)
+        if len(member) > REPORT_LEN - CLUSTER_RELAY_REQ_OVERHEAD:
+            raise ControlError(f"frame {len(member)} B too big to relay "
+                               f"(max {REPORT_LEN - CLUSTER_RELAY_REQ_OVERHEAD} B)")
+        rid = self._next_rid()
+        outer = struct.pack("<BBH", CLUSTER_RELAY, self._next_seq(), len(member)) + member
+        self._write(bytes([UNIVERSAL_TAG]) + self._uch(NS_CLUSTER, rid, target) + outer)
+        chain = _FragChain()
+        for _ in range(4 * FRAME_SCAN):
+            status, frame = _inner(self._read_universal_reply(NS_CLUSTER, CLUSTER_RELAY,
+                                                              target, timeout_ms))
+            if status != STATUS_OK:
+                return status, b""
+            got = _universal_frame(frame, member_rid)
+            if got is None:
+                raise ControlError("relay reply is not the member's reply")
+            done = chain.add(*got)
+            if done is not None:
+                return _inner(done)
+        raise Timeout(f"no complete member reply for ns 0x{ns:02x} cmd 0x{cmd:02x}")
 
     def _read_universal_reply(self, ns: int, cmd: int, target: int,
                               timeout_ms: int) -> bytes:
@@ -704,6 +741,10 @@ class Link:
         return (*_inner(plain[UCH_LEN:]), True)
 
     def sealed_ok(self, ns: int, cmd: int, target: int = 0, arg: bytes = b"") -> bytes:
+        if self.via_member is not None:
+            # shortcut: sealed frames are not nested yet; the app's client does
+            # it. Add here when a bench node runs with auth on.
+            raise ControlError("--via-member carries plaintext reads only here")
         status, data, _ = self.sealed_universal(ns, cmd, target, arg)
         if status != STATUS_OK:
             raise StatusError(f"sealed ns 0x{ns:02x} cmd 0x{cmd:02x} target {target} "

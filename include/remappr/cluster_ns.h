@@ -60,6 +60,19 @@ enum remappr_cluster_verb {
 #define REMAPPR_CLUSTER_BATTERY_UNKNOWN 0xFFU
 #define REMAPPR_CLUSTER_BASE_UNKNOWN    0xFFFFU
 
+/** CLUSTER.RELAY (§7.3): arg = a whole 0xE2 frame for a member, its UCH
+ *  target_node = the member's cluster short-id; the reply's data = the
+ *  member's 0xE2 reply frame, one per reply (a fragmented member reply comes
+ *  as several replies to the one request). Plaintext reads only, writes
+ *  sealed with the app's session with the member (Q13). */
+#define REMAPPR_CLUSTER_RELAY_TIMEOUT_MS 500U
+
+/** The fixed cost of nesting a frame in CLUSTER.RELAY: tag + UCH + request
+ *  header on the way in, + response header on the way back (§7.4). The client
+ *  subtracts it from the member's chunk sizes (ruling 2026-11-19). */
+#define REMAPPR_CLUSTER_RELAY_REQ_OVERHEAD  13U
+#define REMAPPR_CLUSTER_RELAY_RESP_OVERHEAD 15U
+
 /** NS_CLUSTER events (class REMAPPR_CONTROL_EVT_CLASS_CLUSTER). Payload:
  *  u16 short_id, u8 uid_len, uid[uid_len] (uid_len 0 when not known). */
 #define REMAPPR_CLUSTER_EVENT_MEMBER_JOINED       0x01U
@@ -109,6 +122,10 @@ struct remappr_control_cluster_ops {
 	int (*set_side)(void *user, uint16_t short_id, uint8_t side);
 	/** @return 0, -EINVAL (not this node), -EPERM (locked), -EBUSY (wired). */
 	int (*split)(void *user, uint16_t short_id);
+	/** Relay @p frame to the member it names. @return 0 when sent (the reply
+	 *  follows later, on the request's own path), -EINVAL (malformed, or
+	 *  this node), -EBUSY (a relay is outstanding). NULL: no relay. */
+	int (*relay)(void *user, const uint8_t *frame, size_t len);
 };
 
 struct remappr_control;

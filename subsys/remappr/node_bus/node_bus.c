@@ -112,7 +112,8 @@ struct nb_ctrl_handler {
 	void    *user;
 	uint8_t  type; /* verb to match, or REMAPPR_PKT_NONE for wildcard */
 };
-/* One slot per handler the built-in services register (hid_state takes two),
+/* One slot per handler the built-in services register (hid_state takes two;
+ * the cluster relay one),
  * plus CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS for the app's own. */
 #define NB_CTRL_HANDLER_SLOTS                                                   \
 	(2 * IS_ENABLED(CONFIG_REMAPPR_HID_STATE_SYNC) +                        \
@@ -121,6 +122,7 @@ struct nb_ctrl_handler {
 	 IS_ENABLED(CONFIG_REMAPPR_HAPTIC_SVC) +                                \
 	 IS_ENABLED(CONFIG_REMAPPR_OLED) +                                      \
 	 IS_ENABLED(CONFIG_REMAPPR_RGB_LED_SYNC) +                              \
+	 IS_ENABLED(CONFIG_REMAPPR_CLUSTER_RELAY) +                             \
 	 CONFIG_REMAPPR_NODE_BUS_CTRL_HANDLERS)
 static struct nb_ctrl_handler nb_ctrl_handlers[MAX(NB_CTRL_HANDLER_SLOTS, 1)];
 
@@ -2060,6 +2062,12 @@ int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
 {
 	/* Flood out every downstream port toward the leaves (§7). */
 	return nb_originate_control(type, dst, payload, len, false);
+}
+
+int remappr_node_bus_broadcast_control(uint8_t type, const uint8_t *payload, uint16_t len)
+{
+	/* Every port: a follower's broadcast must reach its parent too. */
+	return nb_originate_control(type, REMAPPR_CTRL_BROADCAST, payload, len, true);
 }
 
 uint32_t remappr_node_bus_cluster_now_ms(void)

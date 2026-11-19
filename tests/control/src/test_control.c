@@ -3431,3 +3431,106 @@ ZTEST(control, test_cluster_identity_verbs)
 		sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
 }
+
+/* ---- CLUSTER.RELAY and the cluster relay endpoint (§7.3, Q13) -------------- */
+
+static int relay_ret;
+static size_t relay_len;
+
+static int fake_cl_relay(void *user, const uint8_t *frame, size_t len)
+{
+	ARG_UNUSED(user);
+	ARG_UNUSED(frame);
+	relay_len = len;
+	return relay_ret;
+}
+
+static const struct remappr_control_cluster_ops fake_cluster_relay_ops = {
+	.info = fake_cl_info,
+	.members = fake_cl_members,
+	.set_id = fake_cl_set_id,
+	.set_side = fake_cl_set_side,
+	.split = fake_cl_split,
+	.relay = fake_cl_relay,
+};
+
+/* A frame as the cluster relay hands it to a member: target_node = its id. */
+static size_t req_cluster(uint8_t ns, uint8_t cmd, const uint8_t *arg, uint16_t arg_len,
+			  uint8_t *resp, size_t cap)
+{
+	uint8_t buf[64] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION, ns, 0, 0x51,
+			   0x02, 0x00, 0, 0, cmd, 0x42, (uint8_t)arg_len, 0};
+
+	memcpy(&buf[13], arg, arg_len);
+	return remappr_control_dispatch_universal_cluster(&ctrl, buf, 13U + arg_len, resp, cap);
+}
+
+ZTEST(control, test_cluster_relay_endpoint_reads_only)
+{
+	const uint8_t id[8] = {1};
+	const uint8_t start = 0;
+	uint8_t resp[256];
+
+	setup_cluster();
+	/* A read in plaintext is served, the relayed target_node accepted. */
+	zassert_true(req_cluster(REMAPPR_NS_COMMON, REMAPPR_CMD_GET_DEVICE_INFO, NULL, 0, resp,
+				 sizeof(resp)) > 0);
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	req_cluster(REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_GET_MEMBERS, &start, 1, resp,
+		    sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+
+	/* Q13: a write in plaintext is refused although this build has no auth. */
+	cl_last_id = 0;
+	req_cluster(REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_SET_ID, id, sizeof(id), resp,
+		    sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_AUTH);
+	zassert_equal(cl_last_id, 0U, "the write never ran");
+
+	/* The same frame on the dongle relay entry is still served (dev auth off). */
+	uint8_t buf[21] = {REMAPPR_CONTROL_UNIVERSAL_TAG, REMAPPR_UCH_VERSION,
+			   REMAPPR_NS_CLUSTER, 0, 0x52, 0x02, 0x00, 0, 0,
+			   REMAPPR_CLUSTER_SET_ID, 0x42, 8, 0, 1};
+
+	remappr_control_dispatch_universal_relayed(&ctrl, buf, sizeof(buf), resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+
+	/* An unlisted verb fails closed. */
+	req_cluster(REMAPPR_NS_CLUSTER, 0x40, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_AUTH);
+}
+
+ZTEST(control, test_cluster_relay_verb)
+{
+	uint8_t frame[20] = {REMAPPR_CONTROL_UNIVERSAL_TAG};
+	uint8_t resp[256];
+
+	setup_cluster();
+	size_t len = manifest(resp, sizeof(resp));
+
+	zassert_false(manifest_has(uni_data(resp), len, REMAPPR_NS_CLUSTER,
+				   REMAPPR_CLUSTER_RELAY), "no relay op: not listed");
+	req_uch(REMAPPR_NS_CLUSTER, 0x60, REMAPPR_CLUSTER_RELAY, frame, sizeof(frame), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	remappr_control_set_cluster_ops(&ctrl, &fake_cluster_relay_ops, NULL);
+	len = manifest(resp, sizeof(resp));
+	zassert_true(manifest_has(uni_data(resp), len, REMAPPR_NS_CLUSTER,
+				  REMAPPR_CLUSTER_RELAY));
+
+	/* Sent: the reply comes later, so nothing goes back now. */
+	relay_ret = 0;
+	zassert_equal(req_uch(REMAPPR_NS_CLUSTER, 0x61, REMAPPR_CLUSTER_RELAY, frame,
+			      sizeof(frame), resp, sizeof(resp)), 0);
+	zassert_equal(relay_len, sizeof(frame));
+
+	relay_ret = -EBUSY; /* one relay outstanding */
+	req_uch(REMAPPR_NS_CLUSTER, 0x62, REMAPPR_CLUSTER_RELAY, frame, sizeof(frame), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE);
+	relay_ret = -EINVAL; /* malformed, or addressed to this node */
+	req_uch(REMAPPR_NS_CLUSTER, 0x63, REMAPPR_CLUSTER_RELAY, frame, sizeof(frame), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG);
+}
