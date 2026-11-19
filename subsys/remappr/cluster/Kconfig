@@ -1,0 +1,31 @@
+# Cluster identity (docs/universal-device-model.md §5.1, §5.2).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_CLUSTER
+	bool "Cluster identity: id, side and UID on the node-bus"
+	depends on REMAPPR_NODE_BUS_ROSTER
+	default y
+	select REMAPPR_NODE_UID
+	help
+	  The node's cluster id (with its source: app, build or minted) and its
+	  side, persisted in settings and carried in HELLO and ROSTER_SYNC
+	  (caps CLUSTER_ID and SIDE). A coordinator with no id mints one when it
+	  admits its first member; members adopt the coordinator's id.
+
+if REMAPPR_CLUSTER
+
+config REMAPPR_CLUSTER_ID
+	hex "Build-fixed cluster id (0 = none)"
+	default 0x0
+	help
+	  A vendor id for halves sold together. It beats a minted id; an id the
+	  app sets beats it.
+
+config REMAPPR_CLUSTER_ID_LOCK
+	bool "Lock the build-fixed cluster id"
+	depends on REMAPPR_CLUSTER_ID != 0
+	help
+	  The build id never re-adopts another cluster's id, and the app's
+	  SET_CLUSTER_ID, SPLIT and MERGE refuse with ERR_STATE (§5.1).
+
+endif # REMAPPR_CLUSTER

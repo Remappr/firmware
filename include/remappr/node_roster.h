@@ -20,8 +20,10 @@
  *     u8  epoch     (election epoch low byte — newer epoch replaces older)
  *     u16 main_id   (short-id of the elected main)
  *     u8  count
- *     u8  reserved  (0)
+ *     u8  flags     (REMAPPR_ROSTER_FLAG_*; was reserved 0, old readers ignore it)
  *     count × { u16 node_id, u8 role, u8 personality }
+ *     u64 cluster_id, u8 id_source   iff flags & REMAPPR_ROSTER_FLAG_CLUSTER
+ *                                    (docs/universal-device-model.md §5.1)
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -42,6 +44,12 @@ extern "C" {
 
 /** Fixed header ahead of the entries. */
 #define REMAPPR_ROSTER_WIRE_MIN 6U
+
+/** flags bit: the coordinator's cluster id follows the entries. */
+#define REMAPPR_ROSTER_FLAG_CLUSTER 0x01U
+
+/** Cluster tail after the entries: u64 cluster_id | u8 id_source. */
+#define REMAPPR_ROSTER_CLUSTER_WIRE 9U
 
 /** One wire entry: u16 node_id | u8 role | u8 personality. */
 #define REMAPPR_ROSTER_ENTRY_WIRE 4U
@@ -68,6 +76,10 @@ struct remappr_roster {
 	uint8_t  epoch;
 	uint8_t  count;
 	struct remappr_roster_entry entries[REMAPPR_ROSTER_MAX];
+	/* The coordinator's cluster id (§5.1); on the wire iff has_cluster. */
+	bool     has_cluster;
+	uint64_t cluster_id;
+	uint8_t  id_source; /**< enum remappr_cluster_id_source */
 };
 
 /** Find @p node_id; returns the entry or NULL. */

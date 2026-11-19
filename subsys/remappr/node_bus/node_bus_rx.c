@@ -18,6 +18,10 @@
 
 #include <remappr/node_route.h>
 
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h>
+#endif
+
 #include "node_bus_internal.h"
 
 LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
@@ -292,6 +296,31 @@ static void nb_handle_route(struct nb_port *p, const uint8_t *payload,
 	}
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+/* §5.1: a neighbour's HELLO names its cluster id. Take it when it outranks
+ * ours (a coordinator's equal-rank id arrives with ROSTER_SYNC instead); a main
+ * that adopts floods the new id to the rest of the cluster.
+ * shortcut: only direct neighbours are heard; a relayed member's id reaches the
+ * main only once NODE_DESCRIPTOR is sent for every node, not just mode-A ones. */
+static void nb_cluster_on_hello(const struct remappr_hello *remote)
+{
+	const struct remappr_cluster_id peer = {
+		.id = remote->cluster_id,
+		.source = remote->id_source,
+	};
+
+	if (remote->has_cluster && remappr_cluster_on_peer_id(&peer, false) &&
+	    nb_role_is_main()) {
+		nb_roster_publish();
+	}
+}
+#else
+static inline void nb_cluster_on_hello(const struct remappr_hello *remote)
+{
+	ARG_UNUSED(remote);
+}
+#endif
+
 static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			      const uint8_t *payload, uint32_t now)
 {
@@ -338,6 +367,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				return;
 			}
 			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
+			nb_cluster_on_hello(&remote);
 			/* Only the HELLO that answers ours starts a join. A child sends
 			 * several (its own probes, a reply to each of ours, a re-HELLO
 			 * after a caps change); the rest just refresh its caps above. */
@@ -463,6 +493,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				return;
 			}
 			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
+			nb_cluster_on_hello(&remote);
 			if (remappr_proto_negotiate(REMAPPR_NODE_PROTO_VERSION,
 						    REMAPPR_NODE_PROTO_VERSION,
 						    remote.proto_min,

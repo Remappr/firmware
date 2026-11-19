@@ -267,6 +267,74 @@ ZTEST(node_proto_hello, test_slider_tail)
 	zassert_equal(out.slider_count, 0);
 }
 
+/* §9.3: the cluster and side tails follow the slider tail, each gated by its
+ * cap bit; the bytes and offsets are frozen. */
+ZTEST(node_proto_hello, test_cluster_and_side_tails)
+{
+	struct remappr_hello in = {
+		.proto_min = 1, .proto_max = 1,
+		.caps = REMAPPR_NODE_CAP_SLIDERS | REMAPPR_NODE_CAP_CLUSTER_ID |
+			REMAPPR_NODE_CAP_SIDE,
+		.uid_len = 8, .uid = {1, 2, 3, 4, 5, 6, 7, 8},
+		.has_sliders = true, .slider_count = 3,
+		.has_cluster = true, .cluster_id = 0x1122334455667788ULL,
+		.id_source = 2, .function_bits = 0x0000000FU,
+		.fw_major = 1, .fw_minor = 2, .fw_patch = 3,
+		.has_side = true, .side = 1, .side_source = 3,
+	};
+	uint8_t buf[REMAPPR_HELLO_WIRE_MAX];
+	struct remappr_hello out;
+	int n = remappr_hello_encode(&in, buf, sizeof(buf));
+	const uint8_t tail[] = {
+		3,                                              /* slider_count */
+		0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, /* cluster_id LE */
+		2,                                              /* id_source */
+		0x0F, 0, 0, 0,                                  /* function_bits */
+		1, 2, 3,                                        /* fw version */
+		1, 3,                                           /* side, side_source */
+	};
+
+	zassert_equal(n, REMAPPR_HELLO_WIRE_MIN + 8 + sizeof(tail));
+	zassert_mem_equal(&buf[REMAPPR_HELLO_WIRE_MIN + 8], tail, sizeof(tail));
+	zassert_ok(remappr_hello_decode(buf, n, &out));
+	zassert_true(out.has_sliders);
+	zassert_true(out.has_cluster);
+	zassert_equal(out.cluster_id, 0x1122334455667788ULL);
+	zassert_equal(out.id_source, 2);
+	zassert_equal(out.function_bits, 0x0F);
+	zassert_equal(out.fw_patch, 3);
+	zassert_true(out.has_side);
+	zassert_equal(out.side, 1);
+	zassert_equal(out.side_source, 3);
+
+	/* Truncated by the side bytes: the cluster tail still reads. */
+	zassert_ok(remappr_hello_decode(buf, n - 2, &out));
+	zassert_true(out.has_cluster);
+	zassert_false(out.has_side);
+	zassert_equal(out.side, 0xFF, "an absent side reads as unknown");
+
+	/* A peer without the bits sends today's bytes and reads none. */
+	in.caps = REMAPPR_NODE_CAP_SLIDERS;
+	in.has_cluster = false;
+	in.has_side = false;
+	n = remappr_hello_encode(&in, buf, sizeof(buf));
+	zassert_equal(n, REMAPPR_HELLO_WIRE_MIN + 8 + 1);
+	zassert_ok(remappr_hello_decode(buf, n, &out));
+	zassert_false(out.has_cluster);
+	zassert_equal(out.cluster_id, 0U);
+	zassert_false(out.has_side);
+
+	/* Side without cluster: the side bytes follow the slider tail. */
+	in.caps = REMAPPR_NODE_CAP_SLIDERS | REMAPPR_NODE_CAP_SIDE;
+	in.has_side = true;
+	n = remappr_hello_encode(&in, buf, sizeof(buf));
+	zassert_equal(n, REMAPPR_HELLO_WIRE_MIN + 8 + 1 + 2);
+	zassert_ok(remappr_hello_decode(buf, n, &out));
+	zassert_false(out.has_cluster);
+	zassert_true(out.has_side);
+	zassert_equal(out.side, 1);
+}
+
 ZTEST(node_proto_hello, test_negotiate)
 {
 	/* Overlapping ranges -> highest common. */

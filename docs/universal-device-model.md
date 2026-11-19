@@ -215,8 +215,9 @@ struct cluster {
 ```
 
 The roster already exists (`include/remappr/node_roster.h`, up to
-`REMAPPR_ROSTER_MAX = 16` entries, `node_roster.h:52-53`). It gains uid, side and
-function set as an appended record tail (§9.3).
+`REMAPPR_ROSTER_MAX = 16` entries, `node_roster.h:52-53`). It gains the
+coordinator's cluster id; each member's uid, side, function set and version ride
+that member's HELLO tail instead (§9.3).
 
 ### 2.7 Cluster link
 
@@ -620,7 +621,7 @@ append-only), with these defaults:
 - **Wireless members: each its own clock.** Each member keeps its own power
   clock (battery budgets differ); HEARTBEAT carries an `activity | held` flag, and
   a coordinator never sleeps while a member reports held.
-- **Battery.** Each member reports its own SOC in the roster tail (§9.3) and in
+- **Battery.** Each member reports its own SOC in BATTERY_STATE (§9.3) and in
   GET_MEMBERS; the app shows it per member.
 - **Host suspend.** A key typed on a follower while the PC is suspended goes to
   the coordinator, whose USB sink asks for remote wakeup (`waking()`, §5.4).
@@ -725,8 +726,9 @@ document implements it:
   `node_proto_msg.h:229`). The
   member hands it to the same dispatcher USB uses; the reply returns the same way
   with `dst` = the original `src`. Gated by caps bit `RUCP_RELAY` (§9.3).
-- **`MEMBER_INFO`**: each member's uid, side, function bits, fw version and
-  battery ride the roster tail (§9.3), so GET_MEMBERS answers from the
+- **`MEMBER_INFO`**: each member's uid, side, function bits and fw version ride
+  its HELLO tail, restated to the coordinator by NODE_DESCRIPTOR, and its
+  battery rides BATTERY_STATE (§9.3), so GET_MEMBERS answers from the
   coordinator's roster with no extra round-trip.
 - **Directly attached app → member:** the app sends `CLUSTER.RELAY` to the
   attached node with the member's `0xE2` frame (its UCH `target_node` = the
@@ -923,7 +925,7 @@ international and LANG usages 0x78..0xA7 already fit. The coordinator sends them
 on its own host link through the KBD_EXT path (§2.3), and CLUSTER_UPLINK carries
 every function's reports, KBD_EXT included.
 
-### 9.3 New caps bits and roster tail
+### 9.3 New caps bits, the HELLO tails and the roster cluster id
 
 Caps bits are taken through bit 12 (`REMAPPR_NODE_CAP_SLIDERS = 1u << 12`,
 `node_proto_msg.h:380`). Appended:
@@ -932,26 +934,45 @@ Caps bits are taken through bit 12 (`REMAPPR_NODE_CAP_SLIDERS = 1u << 12`,
 | --- | --- | --- |
 | 13 | MOTION | sends/accepts MOTION and SCROLL |
 | 14 | AXES | sends/accepts AXIS |
-| 15 | CLUSTER_ID | HELLO and ROSTER_SYNC carry `u64 cluster_id, u8 id_source` |
-| 16 | SIDE | HELLO and ROSTER_SYNC carry `u8 side, u8 side_source` |
+| 15 | CLUSTER_ID | HELLO carries `u64 cluster_id, u8 id_source, u32 function_bits, u8 fw_major, u8 fw_minor, u8 fw_patch`; ROSTER_SYNC carries the coordinator's `u64 cluster_id, u8 id_source` |
+| 16 | SIDE | HELLO carries `u8 side, u8 side_source` |
 | 17 | RUCP_RELAY | accepts `PKT_RUCP_RELAY` (§7.3) |
 | 18 | EVENT_STAMP | INPUT_EVENT records carry a coordinator-time capture stamp (§5.10) |
 | 19 | POWER_LEVEL | HEARTBEAT carries the power level or the `activity | held` flag (§5.8) |
 
-The roster entry tail (behind CLUSTER_ID): uid, side, function bits, fw version
-(major, minor, patch), battery SOC. A peer without the bits gets today's roster
-bytes.
+**Member records ride HELLO, not the roster** (ruling 2026-11-19). A per-entry
+roster tail (uid, side, function bits, version, battery: 17 bytes) does not fit:
+16 members need 272 bytes and one CONTROL payload holds 128. So each member
+describes itself in its own HELLO, after the slider tail and in this order: the
+cluster tail (CLUSTER_ID, 16 bytes) and the side tail (SIDE, 2 bytes). A relay
+restates a descendant's HELLO verbatim to the coordinator as NODE_DESCRIPTOR,
+so the coordinator learns every member (today a relay sends it for mode-A nodes
+only; D3 part 3 sends it for every node, for GET_MEMBERS); battery stays on
+BATTERY_STATE. HELLO is at most 55 bytes.
+
+ROSTER_SYNC carries only the coordinator's id: its old reserved byte becomes a
+flags byte, and bit 0 (`REMAPPR_ROSTER_FLAG_CLUSTER`) says `u64 cluster_id, u8
+id_source` follows the entries (before the election MAC). Old readers ignore the
+byte and the trailing bytes. A peer without the bits gets today's bytes.
+
+Adoption (§5.1): a follower takes the coordinator's id from ROSTER_SYNC when
+the pure rule allows it (`remappr_cluster_id_should_adopt`,
+`include/remappr/cluster_id.h`); any node takes a neighbour's id from its HELLO
+when that id's source outranks its own; a coordinator that adopts floods the
+roster again.
 
 ### 9.4 Real per-node UID
 
 Replace the synthetic HELLO UID (`node_bus.c:1078-1083`) with a 64-bit hash of
 the full hwinfo device id the radio link already reads (`radio_link.c:798`). The
 STM32 id is 12 bytes and nRF ids are 8; hashing the whole id keeps every chip's
-UID unique at a fixed 8 bytes, so one value serves HELLO, the roster tail,
-GET_MEMBERS, the personality-map tail and the app's device key (ruling Q10). The
-UID length on the wire is already variable (`uid_len`, `REMAPPR_HELLO_UID_MAX`),
-so this is a value change, not a format change. Static TBL_CLUSTER entries keyed by the old
-synthetic UID stop matching; the self-describing join (node plan §8.1) places
+UID unique at a fixed 8 bytes (FNV-1a 64, `include/remappr/node_uid.h`), so one
+value serves HELLO, GET_MEMBERS, the personality-map tail and the app's device
+key (ruling Q10). The UID length on the wire is already variable (`uid_len`,
+`REMAPPR_HELLO_UID_MAX`), so this is a value change, not a format change. The
+election tiebreak keeps its own node-id-derived UID (`nb_elect_cfg.self.uid`),
+so who wins an election does not change. Static TBL_CLUSTER entries keyed by the
+old synthetic UID stop matching; the self-describing join (node plan §8.1) places
 the member instead, and the app rewrites TBL_CLUSTER with real UIDs (§7.6).
 
 ---
@@ -1041,7 +1062,8 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 - **Files:** `subsys/remappr/cluster/` (new), `subsys/remappr/node_bus/`,
   `subsys/remappr/host_link/`, `subsys/remappr/control/`, `tools/control_cli`.
 - **Wire:** NS_CLUSTER 0x0C, PKT 0x23, caps 15–19, GET_LIMITS bits 13–15,
-  personality-map `cluster_id`/uid tail, roster tail.
+  personality-map `cluster_id`/uid tail, HELLO cluster and side tails,
+  ROSTER_SYNC cluster id (§9.3).
 - **Tests:** `tools/cluster_sim` scenarios (its per-direction delay queue from
   #188 makes link flaps scriptable): coordinator swap keeps numbering; follower
   falls back to alone after the hysteresis and back, with no double or stuck

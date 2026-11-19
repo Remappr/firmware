@@ -84,8 +84,9 @@ int remappr_roster_encode(const struct remappr_roster *r,
 		return -1;
 	}
 
-	size_t need = REMAPPR_ROSTER_WIRE_MIN +
-		      (size_t)r->count * REMAPPR_ROSTER_ENTRY_WIRE;
+	const size_t ent = REMAPPR_ROSTER_WIRE_MIN +
+			   (size_t)r->count * REMAPPR_ROSTER_ENTRY_WIRE;
+	const size_t need = ent + (r->has_cluster ? REMAPPR_ROSTER_CLUSTER_WIRE : 0U);
 
 	if (out_cap < need) {
 		return -1;
@@ -95,7 +96,7 @@ int remappr_roster_encode(const struct remappr_roster *r,
 	out[2] = (uint8_t)(r->main_id & 0xFFU);
 	out[3] = (uint8_t)(r->main_id >> 8);
 	out[4] = r->count;
-	out[5] = 0U; /* reserved */
+	out[5] = r->has_cluster ? REMAPPR_ROSTER_FLAG_CLUSTER : 0U;
 	for (uint8_t i = 0; i < r->count; i++) {
 		uint8_t *e = &out[REMAPPR_ROSTER_WIRE_MIN +
 				  (size_t)i * REMAPPR_ROSTER_ENTRY_WIRE];
@@ -104,6 +105,12 @@ int remappr_roster_encode(const struct remappr_roster *r,
 		e[1] = (uint8_t)(r->entries[i].node_id >> 8);
 		e[2] = r->entries[i].role;
 		e[3] = r->entries[i].personality;
+	}
+	if (r->has_cluster) {
+		for (int i = 0; i < 8; i++) {
+			out[ent + (size_t)i] = (uint8_t)(r->cluster_id >> (8 * i));
+		}
+		out[ent + 8U] = r->id_source;
 	}
 	return (int)need;
 }
@@ -140,6 +147,20 @@ int remappr_roster_decode(const uint8_t *in, size_t len,
 		r->entries[i].node_id = (uint16_t)e[0] | ((uint16_t)e[1] << 8);
 		r->entries[i].role = e[2];
 		r->entries[i].personality = e[3];
+	}
+
+	/* The cluster tail follows every wire entry, kept or not; a short tail
+	 * reads as "no cluster id" (the MAC, when there is one, comes after). */
+	const size_t ct = REMAPPR_ROSTER_WIRE_MIN +
+			  (size_t)wire_count * REMAPPR_ROSTER_ENTRY_WIRE;
+
+	if ((in[5] & REMAPPR_ROSTER_FLAG_CLUSTER) != 0U &&
+	    len >= ct + REMAPPR_ROSTER_CLUSTER_WIRE) {
+		r->has_cluster = true;
+		for (int i = 0; i < 8; i++) {
+			r->cluster_id |= (uint64_t)in[ct + (size_t)i] << (8 * i);
+		}
+		r->id_source = in[ct + 8U];
 	}
 	return 0;
 }

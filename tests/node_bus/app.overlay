@@ -13,7 +13,9 @@
 		status = "okay";
 		current-speed = <0>;
 		rx-fifo-size = <256>;
-		tx-fifo-size = <256>;
+		/* The test drains TX only when it checks; it must hold every frame
+		 * a check waits through (a HELLO with the cluster tails is ~60 B). */
+		tx-fifo-size = <1024>;
 	};
 
 	nb_port0: nb_port0 {
