@@ -1076,7 +1076,7 @@ static size_t req_uch(uint8_t ns, uint8_t request_id, uint8_t cmd,
 	buf[10] = 0x42;        /* inner seq */
 	buf[11] = (uint8_t)(arg_len & 0xFF);
 	buf[12] = (uint8_t)(arg_len >> 8);
-	if (arg_len) {
+	if (arg_len != 0U && arg != NULL) { /* NULL too: GCC's constprop clone */
 		memcpy(&buf[13], arg, arg_len);
 	}
 	return remappr_control_dispatch_universal(&ctrl, buf, 13U + arg_len, resp,
@@ -3204,4 +3204,230 @@ ZTEST(control, test_personality_map_mask_covers_served_low_verbs)
 	zassert_true(mask & BIT(REMAPPR_CMD_SUBSCRIBE_EVENTS));
 	zassert_true(mask & BIT(REMAPPR_CMD_UNSUBSCRIBE));
 	zassert_true(mask & BIT(REMAPPR_CMD_GET_LINK_LIMITS));
+}
+
+/* ---- CLUSTER namespace (universal device model §7.1) ------------------------ */
+#include <remappr/cluster_ns.h>
+
+static int cl_ret;
+static uint64_t cl_last_id;
+static uint16_t cl_last_short;
+static uint8_t cl_last_side;
+
+static void fake_cl_info(void *user, struct remappr_cluster_info *out)
+{
+	ARG_UNUSED(user);
+	*out = (struct remappr_cluster_info){
+		.id = 0x1122334455667788ULL, .id_source = 3, .mode = 0, .fwd_mode = 1,
+		.coordinator = 0x0102, .member_count = 3, .my_short_id = 2, .my_side = 1,
+		.flags = REMAPPR_CLUSTER_FLAG_LOCKED,
+	};
+}
+
+/* Three members; member i has short_id i + 1 and uid byte 0 = 0xA0 + i. */
+static uint8_t fake_cl_members(void *user, uint8_t start, struct remappr_cluster_member *out,
+			       uint8_t cap, uint8_t *total)
+{
+	uint8_t n = 0;
+
+	ARG_UNUSED(user);
+	*total = 3;
+	for (uint8_t i = start; i < 3 && n < cap; i++) {
+		out[n++] = (struct remappr_cluster_member){
+			.short_id = (uint16_t)(i + 1U), .uid = {(uint8_t)(0xA0 + i)},
+			.side = i, .function_bits = 0x0F, .link = 1, .role = 4,
+			.battery_soc = 0xFF, .fw_major = 1, .fw_minor = 2, .fw_patch = 3,
+			.position_base = 0xFFFF,
+		};
+	}
+	return n;
+}
+
+static int fake_cl_set_id(void *user, uint64_t id)
+{
+	ARG_UNUSED(user);
+	cl_last_id = id;
+	return cl_ret;
+}
+
+static int fake_cl_set_side(void *user, uint16_t short_id, uint8_t side)
+{
+	ARG_UNUSED(user);
+	cl_last_short = short_id;
+	cl_last_side = side;
+	return cl_ret;
+}
+
+static int fake_cl_split(void *user, uint16_t short_id)
+{
+	ARG_UNUSED(user);
+	cl_last_short = short_id;
+	return cl_ret;
+}
+
+static const struct remappr_control_cluster_ops fake_cluster_ops = {
+	.info = fake_cl_info,
+	.members = fake_cl_members,
+	.set_id = fake_cl_set_id,
+	.set_side = fake_cl_set_side,
+	.split = fake_cl_split,
+};
+
+static void setup_cluster(void)
+{
+	setup_all();
+	cl_ret = 0;
+	cl_last_id = 0;
+	cl_last_short = 0xFFFF;
+	cl_last_side = 0;
+	remappr_control_set_cluster_ops(&ctrl, &fake_cluster_ops, NULL);
+}
+
+ZTEST(control, test_cluster_ns_err_cmd_when_unwired)
+{
+	uint8_t resp[400];
+
+	setup_all();
+	req_uch(REMAPPR_NS_CLUSTER, 0x70, REMAPPR_CLUSTER_GET_INFO, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	size_t len = manifest(resp, sizeof(resp));
+
+	zassert_false(manifest_has(uni_data(resp), len, REMAPPR_NS_CLUSTER,
+				   REMAPPR_CLUSTER_GET_INFO));
+}
+
+ZTEST(control, test_cluster_manifest_and_map)
+{
+	uint8_t resp[400];
+	bool seen = false;
+
+	setup_cluster();
+	size_t len = manifest(resp, sizeof(resp));
+	const uint8_t *d = uni_data(resp);
+
+	zassert_true(manifest_has(d, len, REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_SPLIT));
+	zassert_false(manifest_has(d, len, REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_MERGE),
+		      "MERGE lands with the relay (part 4)");
+	for (size_t o = 0; o + 4U <= len; o += 4U + rd16(&d[o + 2])) {
+		if (rd16(&d[o]) == 1U && d[o + 4] == REMAPPR_NS_CLUSTER) {
+			zassert_equal(d[o + 5], REMAPPR_CLUSTER_NS_VERSION, "ns_version 1");
+			zassert_equal(rd16(&d[o + 6]), 5, "five verbs");
+			seen = true;
+		}
+	}
+	zassert_true(seen, "CLUSTER described");
+
+	req_uch(REMAPPR_NS_COMMON, 0x71, REMAPPR_CMD_GET_PERSONALITY_MAP, NULL, 0, resp,
+		sizeof(resp));
+	const uint8_t *pm = uni_data(resp);
+	bool listed = false;
+
+	for (uint8_t i = 0; i < pm[3]; i++) {
+		listed |= pm[4 + i * 3] == REMAPPR_NS_CLUSTER;
+	}
+	zassert_true(listed, "the personality map lists CLUSTER");
+}
+
+ZTEST(control, test_cluster_info_golden)
+{
+	static const uint8_t golden[REMAPPR_CLUSTER_INFO_LEN] = {
+		0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, /* id */
+		3, 0, 1,                                        /* source, mode, fwd_mode */
+		0x02, 0x01,                                     /* coordinator */
+		3, 2, 1, REMAPPR_CLUSTER_FLAG_LOCKED,          /* count, me, side, flags */
+	};
+	uint8_t resp[128];
+
+	setup_cluster();
+	req_uch(REMAPPR_NS_CLUSTER, 0x72, REMAPPR_CLUSTER_GET_INFO, NULL, 0, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&resp[URESP_INNER + 4]), sizeof(golden));
+	zassert_mem_equal(uni_data(resp), golden, sizeof(golden));
+}
+
+ZTEST(control, test_cluster_members_paged)
+{
+	static const uint8_t first[REMAPPR_CLUSTER_MEMBER_LEN] = {
+		0x01, 0x00,                                     /* short_id */
+		0xA0, 0, 0, 0, 0, 0, 0, 0,                      /* uid */
+		0,                                              /* side */
+		0x0F, 0, 0, 0,                                  /* function_bits */
+		1, 4, 0xFF, 1, 2, 3,                            /* link role soc fw */
+		0xFF, 0xFF,                                     /* position_base */
+	};
+	uint8_t resp[128];
+	uint8_t start = 0;
+
+	setup_cluster();
+	req_uch(REMAPPR_NS_CLUSTER, 0x73, REMAPPR_CLUSTER_GET_MEMBERS, &start, 1, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[0], 3, "total");
+	zassert_equal(d[1], REMAPPR_CLUSTER_MEMBERS_PER_PAGE, "a page of two");
+	zassert_equal(rd16(&resp[URESP_INNER + 4]),
+		      REMAPPR_CLUSTER_MEMBERS_HDR_LEN + 2 * REMAPPR_CLUSTER_MEMBER_LEN,
+		      "48 bytes: fits the unsealed chunk");
+	zassert_mem_equal(&d[2], first, sizeof(first));
+
+	start = 2;
+	req_uch(REMAPPR_NS_CLUSTER, 0x74, REMAPPR_CLUSTER_GET_MEMBERS, &start, 1, resp,
+		sizeof(resp));
+	d = uni_data(resp);
+	zassert_equal(d[0], 3);
+	zassert_equal(d[1], 1, "the last page");
+	zassert_equal(rd16(&d[2]), 3, "member 3");
+
+	/* No start byte is a malformed request. */
+	req_uch(REMAPPR_NS_CLUSTER, 0x75, REMAPPR_CLUSTER_GET_MEMBERS, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG);
+}
+
+ZTEST(control, test_cluster_identity_verbs)
+{
+	const uint8_t id[8] = {0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};
+	const uint8_t side[3] = {0x00, 0x00, 0x01};
+	const uint8_t split[2] = {0x02, 0x00};
+	uint8_t resp[128];
+
+	setup_cluster();
+	req_uch(REMAPPR_NS_CLUSTER, 0x76, REMAPPR_CLUSTER_SET_ID, id, sizeof(id), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(cl_last_id, 0x0102030405060708ULL);
+
+	req_uch(REMAPPR_NS_CLUSTER, 0x77, REMAPPR_CLUSTER_SET_SIDE, side, sizeof(side), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(cl_last_short, REMAPPR_CLUSTER_SELF);
+	zassert_equal(cl_last_side, 1);
+
+	req_uch(REMAPPR_NS_CLUSTER, 0x78, REMAPPR_CLUSTER_SPLIT, split, sizeof(split), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(cl_last_short, 2);
+
+	/* The service's refusals map onto RUCP statuses. */
+	cl_ret = -EPERM; /* locked / strapped */
+	req_uch(REMAPPR_NS_CLUSTER, 0x79, REMAPPR_CLUSTER_SET_ID, id, sizeof(id), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE);
+	cl_ret = -EBUSY; /* split while wired */
+	req_uch(REMAPPR_NS_CLUSTER, 0x7A, REMAPPR_CLUSTER_SPLIT, split, sizeof(split), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE);
+	cl_ret = -EINVAL; /* another member: that goes through the relay */
+	req_uch(REMAPPR_NS_CLUSTER, 0x7B, REMAPPR_CLUSTER_SET_SIDE, side, sizeof(side), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG);
+
+	/* Short arguments and the verbs of part 4. */
+	req_uch(REMAPPR_NS_CLUSTER, 0x7C, REMAPPR_CLUSTER_SET_ID, id, 7, resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG);
+	req_uch(REMAPPR_NS_CLUSTER, 0x7D, REMAPPR_CLUSTER_MERGE, id, sizeof(id), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
 }

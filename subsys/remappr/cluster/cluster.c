@@ -2,9 +2,10 @@
 /*
  * Cluster identity service (include/remappr/cluster.h).
  *
- * The id is stored under "remappr/cluster/id" as u64 id (LE) + u8 source. The
- * side comes from the strap (side-gpios on a node-bus port: active = right);
- * the stored side arrives with SET_SIDE (D3 part 3).
+ * The id is stored under "remappr/cluster/id" as u64 id (LE) + u8 source, the
+ * side SET_SIDE stored under "remappr/cluster/side" as u8. The strap (side-gpios
+ * on a node-bus port: active = right) outranks a stored side. The coordinator
+ * keeps each member's HELLO identity for the CLUSTER namespace's GET_MEMBERS.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -18,9 +19,17 @@
 #include <zephyr/sys/byteorder.h>
 
 #include <remappr/cluster.h>
+#include <remappr/cluster_ns.h>
+#include <remappr/control_contributor.h>
+#include <remappr/node_bus.h>
+#include <remappr/node_election.h>
+#include <remappr/node_roster.h>
 #include <remappr/function.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_uid.h>
+#if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
+#include <remappr/app_loop.h>
+#endif
 
 #if __has_include(<app_version.h>)
 #include <app_version.h>
@@ -34,13 +43,99 @@ LOG_MODULE_REGISTER(remappr_cluster, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
 #define DT_DRV_COMPAT remappr_node_bus_port
 
-#define ID_KEY  "remappr/cluster/id"
-#define ID_WIRE 9U
+#define ID_KEY   "remappr/cluster/id"
+#define ID_WIRE  9U
+#define SIDE_KEY "remappr/cluster/side"
 
 static struct remappr_cluster_ident ident = {
 	.side = REMAPPR_SIDE_NONE,
 };
 static struct k_spinlock lock;
+
+/* What the coordinator heard from each member (lock-guarded). */
+static struct remappr_cluster_member members[REMAPPR_ROSTER_MAX];
+static uint8_t member_count;
+
+/* Pending NS_CLUSTER events (lock-guarded). Lossy: a full ring drops the
+ * oldest, and the app re-reads GET_MEMBERS on any event. */
+#define EVENT_RING 4U
+static struct remappr_cluster_event events[EVENT_RING];
+static uint8_t event_head;
+static uint8_t event_count;
+static uint16_t coordinator_id = 0xFFFFU;
+
+static void event_push(uint8_t id, uint16_t short_id, const uint8_t *uid, uint8_t uid_len)
+{
+	struct remappr_cluster_event ev = {.id = id, .short_id = short_id};
+
+	ev.uid_len = MIN(uid_len, (uint8_t)sizeof(ev.uid));
+	if (uid != NULL) {
+		memcpy(ev.uid, uid, ev.uid_len);
+	}
+	K_SPINLOCK(&lock) {
+		events[(event_head + event_count) % EVENT_RING] = ev;
+		if (event_count < EVENT_RING) {
+			event_count++;
+		} else {
+			event_head = (event_head + 1U) % EVENT_RING;
+		}
+	}
+#if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
+	remappr_app_loop_wake();
+#endif
+}
+
+bool remappr_cluster_event_take(struct remappr_cluster_event *out)
+{
+	bool got = false;
+
+	K_SPINLOCK(&lock) {
+		if (event_count != 0U) {
+			*out = events[event_head];
+			event_head = (event_head + 1U) % EVENT_RING;
+			event_count--;
+			got = true;
+		}
+	}
+	return got;
+}
+
+size_t remappr_cluster_event_payload(const struct remappr_cluster_event *ev, uint8_t *out,
+				     size_t cap)
+{
+	const size_t len = 3U + ev->uid_len;
+
+	if (cap < len) {
+		return 0;
+	}
+	sys_put_le16(ev->short_id, out);
+	out[2] = ev->uid_len;
+	memcpy(&out[3], ev->uid, ev->uid_len);
+	return len;
+}
+
+void remappr_cluster_on_coordinator(uint16_t id)
+{
+	uint8_t uid[REMAPPR_NODE_UID_LEN];
+	bool changed = false;
+
+	K_SPINLOCK(&lock) {
+		changed = coordinator_id != id;
+		coordinator_id = id;
+	}
+	if (!changed) {
+		return;
+	}
+	/* This node's own UID when it is the coordinator; a remote one's is not
+	 * kept on a follower. */
+	const bool self = remappr_node_bus_is_main();
+
+	if (self) {
+		(void)remappr_node_uid(uid);
+	}
+	event_push(REMAPPR_CLUSTER_EVENT_COORDINATOR_CHANGED, id, uid,
+		   self ? REMAPPR_NODE_UID_LEN : 0U);
+}
 
 static bool build_locked(const struct remappr_cluster_id *id)
 {
@@ -86,6 +181,17 @@ static int id_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 	out->source = buf[8];
 	return 0;
 }
+
+static int side_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			void *cb_arg, void *param)
+{
+	uint8_t *out = param;
+
+	if (key != NULL || len != 1U || read_cb(cb_arg, out, 1U) != 1) {
+		return 0;
+	}
+	return 0;
+}
 #endif
 
 static struct remappr_cluster_id id_load(void)
@@ -103,6 +209,17 @@ static struct remappr_cluster_id id_load(void)
 	}
 #endif
 	return stored;
+}
+
+/* The stored side (SET_SIDE), REMAPPR_SIDE_NONE when there is none. */
+static uint8_t side_load(void)
+{
+	uint8_t side = REMAPPR_SIDE_NONE;
+
+#if IS_ENABLED(CONFIG_SETTINGS)
+	(void)settings_load_subtree_direct(SIDE_KEY, side_load_cb, &side);
+#endif
+	return side;
 }
 
 #if DT_ANY_INST_HAS_PROP_STATUS_OKAY(side_gpios)
@@ -148,7 +265,13 @@ int remappr_cluster_init(void)
 			ident.locked = build_locked(&id);
 		}
 	}
-	side_from_strap();
+	const uint8_t stored_side = side_load();
+
+	if (stored_side != REMAPPR_SIDE_NONE) {
+		ident.side = stored_side;
+		ident.side_source = REMAPPR_SIDE_SRC_STORED;
+	}
+	side_from_strap(); /* outranks the stored side */
 	LOG_INF("cluster id %016llx (source %u), side %u (source %u)",
 		(unsigned long long)ident.id.id, ident.id.source, ident.side,
 		ident.side_source);
@@ -188,14 +311,11 @@ bool remappr_cluster_on_peer_id(const struct remappr_cluster_id *peer,
 	return true;
 }
 
-bool remappr_cluster_mint_if_none(void)
+static void mint(void)
 {
 	uint8_t seed[REMAPPR_NODE_UID_LEN + 12U];
 	struct remappr_cluster_id id = {.source = REMAPPR_CLUSTER_ID_MINTED};
 
-	if (remappr_cluster_id_get() != 0U) {
-		return false;
-	}
 	/* shortcut: UID + uptime + cycle counter instead of an RNG, so images
 	 * without an entropy driver mint too; unique per chip and per mint. Use
 	 * sys_csrand_get() if ids must be unguessable. */
@@ -206,8 +326,243 @@ bool remappr_cluster_mint_if_none(void)
 	id.id = (id.id != 0U) ? id.id : 1U;
 	LOG_INF("minted cluster id %016llx", (unsigned long long)id.id);
 	id_store(&id);
+}
+
+bool remappr_cluster_mint_if_none(void)
+{
+	if (remappr_cluster_id_get() != 0U) {
+		return false;
+	}
+	mint();
 	return true;
 }
+
+void remappr_cluster_on_member(uint16_t short_id, const struct remappr_hello *hello)
+{
+	struct remappr_cluster_member m = {
+		.short_id = short_id,
+		.side = hello->has_side ? hello->side : REMAPPR_SIDE_NONE,
+		.function_bits = hello->function_bits,
+		.link = REMAPPR_CLUSTER_LINK_NODE_BUS,
+		.battery_soc = REMAPPR_CLUSTER_BATTERY_UNKNOWN,
+		.fw_major = hello->fw_major,
+		.fw_minor = hello->fw_minor,
+		.fw_patch = hello->fw_patch,
+		.position_base = REMAPPR_CLUSTER_BASE_UNKNOWN,
+	};
+
+	bool joined = false;
+
+	memcpy(m.uid, hello->uid, MIN(hello->uid_len, sizeof(m.uid)));
+	K_SPINLOCK(&lock) {
+		uint8_t i = 0;
+
+		while (i < member_count && members[i].short_id != short_id) {
+			i++;
+		}
+		if (i < ARRAY_SIZE(members)) {
+			joined = (i == member_count);
+			members[i] = m;
+			member_count = MAX(member_count, (uint8_t)(i + 1U));
+		}
+	}
+	if (joined) {
+		event_push(REMAPPR_CLUSTER_EVENT_MEMBER_JOINED, short_id, m.uid, sizeof(m.uid));
+	}
+}
+
+void remappr_cluster_on_member_left(uint16_t short_id)
+{
+	struct remappr_cluster_member gone = {0};
+	bool left = false;
+
+	K_SPINLOCK(&lock) {
+		for (uint8_t i = 0; i < member_count; i++) {
+			if (members[i].short_id == short_id) {
+				gone = members[i];
+				members[i] = members[--member_count];
+				left = true;
+				break;
+			}
+		}
+	}
+	if (left) {
+		event_push(REMAPPR_CLUSTER_EVENT_MEMBER_LEFT, short_id, gone.uid, sizeof(gone.uid));
+	}
+}
+
+/* ---- CLUSTER namespace ops (§7.1) ---------------------------------------- */
+#if IS_ENABLED(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+
+static bool any_link_up(void)
+{
+	for (uint8_t i = 0; i < remappr_node_bus_port_count(); i++) {
+		if (remappr_node_bus_port_ready(i)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool is_self(uint16_t short_id)
+{
+	return short_id == REMAPPR_CLUSTER_SELF ||
+	       short_id == remappr_node_bus_my_short_id();
+}
+
+static void op_info(void *user, struct remappr_cluster_info *out)
+{
+	struct remappr_cluster_ident me;
+	struct remappr_roster r;
+
+	ARG_UNUSED(user);
+	remappr_cluster_ident_get(&me);
+	(void)remappr_node_bus_roster_get(&r);
+	*out = (struct remappr_cluster_info){
+		.id = me.id.id,
+		.id_source = me.id.source,
+		.mode = any_link_up() ? REMAPPR_CLUSTER_MODE_COORDINATED
+				      : REMAPPR_CLUSTER_MODE_ALONE,
+		.fwd_mode = remappr_node_bus_position_mode_active() ? 1U : 0U,
+		.coordinator = (r.count != 0U) ? r.main_id : remappr_node_bus_my_short_id(),
+		.member_count = MAX(r.count, (uint8_t)1U),
+		.my_short_id = (uint8_t)remappr_node_bus_my_short_id(),
+		.my_side = me.side,
+		.flags = me.locked ? REMAPPR_CLUSTER_FLAG_LOCKED : 0U,
+	};
+}
+
+static void self_record(struct remappr_cluster_member *m)
+{
+	struct remappr_hello h = {0};
+
+	remappr_cluster_hello_fill(&h);
+	*m = (struct remappr_cluster_member){
+		.short_id = remappr_node_bus_my_short_id(),
+		.side = h.side,
+		.function_bits = h.function_bits,
+		.link = REMAPPR_CLUSTER_LINK_SELF,
+		.role = remappr_node_bus_is_main() ? (uint8_t)REMAPPR_ROLE_CLUSTER_MAIN
+						   : (uint8_t)REMAPPR_ROLE_FOLLOWER,
+		.battery_soc = REMAPPR_CLUSTER_BATTERY_UNKNOWN,
+		.fw_major = h.fw_major,
+		.fw_minor = h.fw_minor,
+		.fw_patch = h.fw_patch,
+		.position_base = REMAPPR_CLUSTER_BASE_UNKNOWN,
+	};
+	memcpy(m->uid, h.uid, sizeof(m->uid));
+}
+
+/* This node first, then the members it heard (the coordinator's view). */
+static uint8_t op_members(void *user, uint8_t start, struct remappr_cluster_member *out,
+			  uint8_t cap, uint8_t *total)
+{
+	struct remappr_cluster_member self;
+	uint8_t n = 0;
+
+	ARG_UNUSED(user);
+	self_record(&self); /* before the lock: it takes it too */
+	K_SPINLOCK(&lock) {
+		*total = (uint8_t)(member_count + 1U);
+		for (uint8_t i = start; i < *total && n < cap; i++) {
+			out[n++] = (i == 0U) ? self : members[i - 1U];
+		}
+	}
+	return n;
+}
+
+static int op_set_id(void *user, uint64_t id)
+{
+	struct remappr_cluster_ident me;
+	const struct remappr_cluster_id next = {
+		.id = id,
+		.source = (id != 0U) ? REMAPPR_CLUSTER_ID_APP : REMAPPR_CLUSTER_ID_NONE,
+	};
+
+	ARG_UNUSED(user);
+	remappr_cluster_ident_get(&me);
+	if (me.locked) {
+		return -EPERM;
+	}
+	LOG_INF("app set cluster id %016llx", (unsigned long long)id);
+	id_store(&next);
+	(void)remappr_node_bus_request_rehello(); /* tell the cluster */
+	return 0;
+}
+
+static void side_store(uint8_t side)
+{
+	if (!IS_ENABLED(CONFIG_SETTINGS)) {
+		return;
+	}
+	int err = (side == REMAPPR_SIDE_NONE) ? settings_delete(SIDE_KEY)
+					      : settings_save_one(SIDE_KEY, &side, 1U);
+
+	if (err != 0) {
+		LOG_WRN("side not stored (%d)", err);
+	}
+}
+
+static int op_set_side(void *user, uint16_t short_id, uint8_t side)
+{
+	struct remappr_cluster_ident me;
+
+	ARG_UNUSED(user);
+	remappr_cluster_ident_get(&me);
+	if (!is_self(short_id) ||
+	    (side != REMAPPR_SIDE_NONE && side >= REMAPPR_ROSTER_MAX)) {
+		return -EINVAL;
+	}
+	if (me.side_source == REMAPPR_SIDE_SRC_STRAP) {
+		return -EPERM; /* the PCB fixes it */
+	}
+	side_store(side);
+	K_SPINLOCK(&lock) {
+		ident.side = side;
+		ident.side_source = (side == REMAPPR_SIDE_NONE) ? REMAPPR_SIDE_SRC_NONE
+								: REMAPPR_SIDE_SRC_STORED;
+	}
+	(void)remappr_node_bus_request_rehello();
+	return 0;
+}
+
+/* Ruling 2026-11-19: a wired member stays in its cluster (a wire is enough,
+ * Q2), so SPLIT needs the link down; then the member mints its own id. */
+static int op_split(void *user, uint16_t short_id)
+{
+	struct remappr_cluster_ident me;
+
+	ARG_UNUSED(user);
+	remappr_cluster_ident_get(&me);
+	if (!is_self(short_id)) {
+		return -EINVAL;
+	}
+	if (me.locked) {
+		return -EPERM;
+	}
+	if (any_link_up()) {
+		return -EBUSY;
+	}
+	mint();
+	return 0;
+}
+
+static const struct remappr_control_cluster_ops cluster_ops = {
+	.info = op_info,
+	.members = op_members,
+	.set_id = op_set_id,
+	.set_side = op_set_side,
+	.split = op_split,
+};
+
+static void cluster_wire(struct remappr_control *c)
+{
+	remappr_control_set_cluster_ops(c, &cluster_ops, NULL);
+}
+
+REMAPPR_CONTROL_CONTRIBUTOR_DEFINE(cluster, cluster_wire);
+
+#endif /* CONFIG_REMAPPR_CONTROL_NS_CLUSTER */
 
 void remappr_cluster_hello_fill(struct remappr_hello *hello)
 {

@@ -1,0 +1,124 @@
+// pattern-check: skip Strategy extended — cluster_ops mirrors host_ops; wire constants + one struct + one setter
+/*
+ * RUCP CLUSTER namespace (0x0C, docs/universal-device-model.md §7.1): the wire
+ * constants, the records it carries, and the ops the cluster service fills.
+ * Frozen at ns_version 1; append only.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_CLUSTER_NS_H_
+#define REMAPPR_CLUSTER_NS_H_
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** The CLUSTER namespace's manifest ns_version. */
+#define REMAPPR_CLUSTER_NS_VERSION 1U
+
+/** CLUSTER verbs (§7.1). MERGE and RELAY land with the relay (D3 part 4) and
+ *  answer ERR_CMD until then. */
+enum remappr_cluster_verb {
+	REMAPPR_CLUSTER_GET_INFO    = 0x01,
+	REMAPPR_CLUSTER_GET_MEMBERS = 0x02,
+	REMAPPR_CLUSTER_SET_ID      = 0x03, /* sealed: u64 id (0 = clear) */
+	REMAPPR_CLUSTER_SET_SIDE    = 0x04, /* sealed: u16 short_id, u8 side */
+	REMAPPR_CLUSTER_SPLIT       = 0x05, /* sealed: u16 short_id */
+	REMAPPR_CLUSTER_MERGE       = 0x06,
+	REMAPPR_CLUSTER_RELAY       = 0x07,
+};
+
+/** GET_CLUSTER_INFO reply: u64 id, u8 id_source, u8 mode, u8 fwd_mode,
+ *  u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side, u8 flags. */
+#define REMAPPR_CLUSTER_INFO_LEN 17U
+
+/** GET_CLUSTER_INFO mode: coordinated while a cluster link is up, else alone. */
+#define REMAPPR_CLUSTER_MODE_COORDINATED 0U
+#define REMAPPR_CLUSTER_MODE_ALONE       1U
+
+/** GET_CLUSTER_INFO flags. */
+#define REMAPPR_CLUSTER_FLAG_LOCKED 0x01U /* the id is the locked build id */
+#define REMAPPR_CLUSTER_FLAG_SKEW   0x02U /* a member runs alone on its version */
+
+/** GET_MEMBERS request: u8 start. Reply: u8 total, u8 count, then count member
+ *  records of REMAPPR_CLUSTER_MEMBER_LEN bytes: u16 short_id, u8 uid[8],
+ *  u8 side, u32 function_bits, u8 link, u8 role, u8 battery_soc, u8 fw_major,
+ *  u8 fw_minor, u8 fw_patch, u16 position_base. A page holds at most
+ *  REMAPPR_CLUSTER_MEMBERS_PER_PAGE, so it fits the 48-byte unsealed chunk. */
+#define REMAPPR_CLUSTER_MEMBERS_HDR_LEN  2U
+#define REMAPPR_CLUSTER_MEMBER_LEN       23U
+#define REMAPPR_CLUSTER_MEMBERS_PER_PAGE 2U
+
+/** Member link: how the answering node reaches it. */
+#define REMAPPR_CLUSTER_LINK_SELF     0U
+#define REMAPPR_CLUSTER_LINK_NODE_BUS 1U
+
+/** Unknown values in a member record. */
+#define REMAPPR_CLUSTER_BATTERY_UNKNOWN 0xFFU
+#define REMAPPR_CLUSTER_BASE_UNKNOWN    0xFFFFU
+
+/** NS_CLUSTER events (class REMAPPR_CONTROL_EVT_CLASS_CLUSTER). Payload:
+ *  u16 short_id, u8 uid_len, uid[uid_len] (uid_len 0 when not known). */
+#define REMAPPR_CLUSTER_EVENT_MEMBER_JOINED       0x01U
+#define REMAPPR_CLUSTER_EVENT_MEMBER_LEFT         0x02U
+#define REMAPPR_CLUSTER_EVENT_COORDINATOR_CHANGED 0x03U
+#define REMAPPR_CLUSTER_EVENT_MAX_LEN             11U
+
+/** SET_SIDE / SPLIT short_id meaning "this node". */
+#define REMAPPR_CLUSTER_SELF 0U
+
+struct remappr_cluster_info {
+	uint64_t id;
+	uint8_t  id_source;    /**< enum remappr_cluster_id_source */
+	uint8_t  mode;         /**< REMAPPR_CLUSTER_MODE_* */
+	uint8_t  fwd_mode;     /**< personality fwd_mode */
+	uint16_t coordinator;  /**< the coordinator's id in the roster */
+	uint8_t  member_count;
+	uint8_t  my_short_id;
+	uint8_t  my_side;      /**< REMAPPR_SIDE_* */
+	uint8_t  flags;        /**< REMAPPR_CLUSTER_FLAG_* */
+};
+
+struct remappr_cluster_member {
+	uint16_t short_id;
+	uint8_t  uid[8];
+	uint8_t  side;
+	uint32_t function_bits;
+	uint8_t  link;          /**< REMAPPR_CLUSTER_LINK_* */
+	uint8_t  role;          /**< roster role byte */
+	uint8_t  battery_soc;   /**< 0..100, REMAPPR_CLUSTER_BATTERY_UNKNOWN */
+	uint8_t  fw_major;
+	uint8_t  fw_minor;
+	uint8_t  fw_patch;
+	uint16_t position_base; /**< REMAPPR_CLUSTER_BASE_UNKNOWN until placed */
+};
+
+/** CLUSTER-namespace ops (subsys/remappr/cluster fills them). */
+struct remappr_control_cluster_ops {
+	void (*info)(void *user, struct remappr_cluster_info *out);
+	/** Members from @p start, up to @p cap into @p out; *@p total = all.
+	 *  @return how many were written. */
+	uint8_t (*members)(void *user, uint8_t start, struct remappr_cluster_member *out,
+			   uint8_t cap, uint8_t *total);
+	/** @return 0, or -EPERM when the id is locked. */
+	int (*set_id)(void *user, uint64_t id);
+	/** @return 0, -EINVAL (not this node, or a bad side), -EPERM (strapped). */
+	int (*set_side)(void *user, uint16_t short_id, uint8_t side);
+	/** @return 0, -EINVAL (not this node), -EPERM (locked), -EBUSY (wired). */
+	int (*split)(void *user, uint16_t short_id);
+};
+
+struct remappr_control;
+
+/** Wire the CLUSTER namespace (subsys/remappr/cluster does it). */
+void remappr_control_set_cluster_ops(struct remappr_control *c,
+				     const struct remappr_control_cluster_ops *ops, void *user);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_CLUSTER_NS_H_ */

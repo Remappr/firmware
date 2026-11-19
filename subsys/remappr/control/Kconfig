@@ -96,6 +96,14 @@ config REMAPPR_CONTROL_NS_CLUSTER_DIAG
 	  GET_CLUSTER_DIAG and remappr_control_set_cluster_diag_source(). On
 	  with the node bus.
 
+config REMAPPR_CONTROL_NS_CLUSTER
+	bool "CLUSTER namespace (0x0C)"
+	default REMAPPR_CLUSTER
+	help
+	  The cluster identity verbs (docs/universal-device-model.md §7.1):
+	  GET_CLUSTER_INFO, GET_MEMBERS and the sealed SET_CLUSTER_ID,
+	  SET_SIDE and SPLIT. Served once the cluster service wires its ops.
+
 module = REMAPPR_CONTROL
 module-str = Remappr control
 source "subsys/logging/Kconfig.template.log_config"
