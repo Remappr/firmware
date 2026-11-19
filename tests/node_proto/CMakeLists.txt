@@ -22,4 +22,5 @@ target_sources(app PRIVATE
 	src/test_roster.c
 	src/test_node_desc.c
 	src/test_cluster_id.c
+	src/test_rucp_relay.c
 )

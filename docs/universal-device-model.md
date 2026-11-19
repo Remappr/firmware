@@ -698,7 +698,7 @@ gates every namespace since client #132 (`KNOWN_NS_VERSION`).
 | 0x03 | SET_CLUSTER_ID | **yes** | `u64 id` (0 = clear to minted) | status |
 | 0x04 | SET_SIDE | **yes** | `u16 short_id, u8 side` (0xFF = clear to inferred) | status |
 | 0x05 | SPLIT | **yes** | `u16 short_id` | status |
-| 0x06 | MERGE | **yes** | `u64 id, u8 count, count × u16 short_id` | status |
+| 0x06 | MERGE | — | reserved: an app action (ruling 2026-11-19, below) | ERR_CMD |
 | 0x07 | RELAY | per inner frame | `0xE2` frame for a member (§7.3) | the member's `0xE2` reply |
 | EVENT | MEMBER_JOINED / MEMBER_LEFT / COORDINATOR_CHANGED | — | — | `u16 short_id, u8 uid_len, uid[]` via SUBSCRIBE_EVENTS (RUCP §7.5) |
 
@@ -721,9 +721,12 @@ COORDINATOR_CHANGED for a remote coordinator carries `uid_len` 0.
   or the node's own; another member answers ERR_ARG. The app reaches another
   member by sending the verb to it through CLUSTER.RELAY (§7.3), sealed with that
   member's session, so no node ever changes another.
-- **MERGE comes with the relay** (D3 part 4) and answers ERR_CMD until then.
-  SET_CLUSTER_ID covers the wired case: members adopt an app-set id from the
-  coordinator's ROSTER_SYNC (§5.1).
+- **MERGE is an app action, not a device verb** (ruling 2026-11-19, D3 part
+  4). A coordinator cannot seal a write for another member (Q13), so the app
+  merges by sending SET_CLUSTER_ID to each member itself, through CLUSTER.RELAY
+  where it is not attached, each sealed with that member's session. Wired
+  members also adopt an app-set id from the coordinator's ROSTER_SYNC (§5.1).
+  Op 0x06 stays reserved and answers ERR_CMD.
 
 ### 7.2 Stable node UID on the wire
 
@@ -739,12 +742,23 @@ specifies the bytes: a relay re-injects the `0xE2` frame verbatim as the payload
 of a node-bus CONTROL packet, `dst = target_node`, opaque to every hop. This
 document implements it:
 
-- **`REMAPPR_PKT_RUCP_RELAY = 0x23`**, the next free node-bus packet type
-  (`include/remappr/node_proto_msg.h:44-91`, last is `NODE_DESCRIPTOR = 0x22`).
-  Payload = the `0xE2` frame verbatim (≤ `REMAPPR_CTRL_MAX_PAYLOAD = 128`,
-  `node_proto_msg.h:229`). The
-  member hands it to the same dispatcher USB uses; the reply returns the same way
-  with `dst` = the original `src`. Gated by caps bit `RUCP_RELAY` (§9.3).
+- **`REMAPPR_PKT_RUCP_RELAY = 0x23`**, the next free node-bus packet type.
+  Payload: `u16 target, u16 origin, u8 kind (0 request, 1 reply)`, then the
+  `0xE2` frame verbatim (≤ 64 bytes). It is sent **broadcast** with the
+  recipient in the payload: node-bus unicast is consumed only on the static
+  node-id, not on a follower's granted short-id, and the public send floods
+  downstream only (D3 part 4). Every node floods it on; only the named one
+  takes it. The member hands it to the same dispatcher USB uses, as transport
+  `REMAPPR_DEVICE_RUNTIME_CLUSTER`; each frame of its reply (a FRAG chain is
+  several) goes back with `target` = the original `origin`. Advertised by caps
+  bit `RUCP_RELAY` (§9.3); a peer without it floods the packet on and never
+  answers, so the relay times out.
+- **The attached node answers later.** Control dispatch is synchronous on the
+  node's run loop, so CLUSTER.RELAY keeps one pending entry (the host request's
+  UCH, cmd, seq and reply path), answers with no reply at dispatch time, and
+  sends one CLUSTER.RELAY reply per member reply frame when it comes back, or
+  ERR_STATE after `REMAPPR_CLUSTER_RELAY_TIMEOUT_MS` (500 ms). A second relay
+  while one is outstanding gets ERR_STATE (the client retries).
 - **`MEMBER_INFO`**: each member's uid, side, function bits and fw version ride
   its HELLO tail, restated to the coordinator by NODE_DESCRIPTOR, and its
   battery rides BATTERY_STATE (§9.3), so GET_MEMBERS answers from the
@@ -758,7 +772,10 @@ document implements it:
   plaintext; every state-changing verb only sealed, whatever the image's dev
   auth setting. A wired peer can therefore read a member but cannot change it
   without the app's session. The client already sends relayed sealed calls at
-  their real length and re-handshakes on `ERR_AUTH` (client #127).
+  their real length and re-handshakes on `ERR_AUTH` (client #127). Ruling
+  2026-11-19: this stays strict on dev boards with auth off, so over the relay a
+  dev member only reads; `remappr_control_dispatch_universal_cluster` refuses a
+  plaintext verb the manifest marks mutating, and an unlisted verb fails closed.
 
 ### 7.4 Through the dongle: nested `0xE2` frames, dongle unchanged
 
@@ -780,9 +797,10 @@ outer:  [0xE2][UCH target_node = pipe short-id of the bonded member, ns = CLUSTE
 The dongle routes the outer frame by pipe exactly as today. The bonded member
 peels CLUSTER.RELAY and forwards the inner frame over the cluster link as
 `PKT_RUCP_RELAY`. Cost: the outer wrapper takes 13 bytes of the 64-byte radio
-CTRL payload (1 tag + 8 UCH + 4 request header), 15 on the reply. A node reports
-the reduced chunk size for relayed members in its `GET_LIMITS` reply; the app
-sizes chunks from it (RUCP §7.4).
+CTRL payload (1 tag + 8 UCH + 4 request header), 15 on the reply. The **client**
+takes that off the member's own `GET_LIMITS` chunk sizes when it nests a frame
+(ruling 2026-11-19): `GET_LIMITS` stays byte-identical
+(`REMAPPR_CLUSTER_RELAY_REQ_OVERHEAD` / `_RESP_OVERHEAD` in `cluster_ns.h`).
 
 When members bond to the dongle directly (§5.7), each has its own pipe short-id
 and no nesting is needed.

@@ -18,6 +18,9 @@
 #include <remappr/control.h>
 #include <remappr/control_frag.h>
 #include <remappr/device_runtime.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_RELAY)
+#include <remappr/cluster.h>
+#endif
 #if defined(CONFIG_REMAPPR_CONTROL_AUTH)
 #include <remappr/control_auth.h> /* §19 session, bond store, rebind window */
 #endif
@@ -144,15 +147,24 @@ void remappr_device_runtime_control_attach(struct remappr_control *c, bool prese
 }
 
 /* A universal (RUCP) frame: the router peels the UCH and self-frames the reply
- * (0xE2[+0xE1] prefix included). @p relayed marks a frame off the radio relay
+ * (0xE2[+0xE1] prefix included). @p from picks the entry: a frame off the radio relay
  * leg (app -> dongle -> node): it may carry a plaintext outer-UCH target_node
  * != 0 because the dongle routed it here on our short-id over the authenticated
  * radio session, so the relay leg authenticates the target (N2b). Direct
- * USB/BLE frames stay strict. */
+ * USB/BLE frames stay strict.
+ * A frame off the cluster relay (§7.3) also reads only in plaintext (Q13). */
 static size_t dispatch_universal(const uint8_t *req, size_t n, uint8_t *resp, size_t cap,
-				 bool relayed)
+				 enum remappr_device_runtime_transport from)
 {
-	return relayed ? remappr_control_dispatch_universal_relayed(control, req, n, resp, cap)
+	if (from == REMAPPR_DEVICE_RUNTIME_CLUSTER) {
+#if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+		return remappr_control_dispatch_universal_cluster(control, req, n, resp, cap);
+#else
+		return 0; /* no cluster relay in this image: nothing may come from it */
+#endif
+	}
+	return (from == REMAPPR_DEVICE_RUNTIME_RELAY)
+		       ? remappr_control_dispatch_universal_relayed(control, req, n, resp, cap)
 		       : remappr_control_dispatch_universal(control, req, n, resp, cap);
 }
 
@@ -194,7 +206,6 @@ static size_t dispatch(const uint8_t *req, size_t n, uint8_t *resp,
 		       enum remappr_device_runtime_transport from)
 {
 	const void *owner_token = &owner_tag[from];
-	const bool relayed = (from == REMAPPR_DEVICE_RUNTIME_RELAY);
 	const bool is_handshake = remappr_ctrl_frame_is_handshake(req, n);
 	size_t rlen;
 
@@ -211,7 +222,9 @@ static size_t dispatch(const uint8_t *req, size_t n, uint8_t *resp,
 	}
 
 	if (req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
-		rlen = dispatch_universal(req, n, resp, DISPATCH_CAP, relayed);
+		rlen = dispatch_universal(req, n, resp, DISPATCH_CAP, from);
+	} else if (from == REMAPPR_DEVICE_RUNTIME_CLUSTER) {
+		rlen = 0; /* the cluster relay carries universal frames only */
 	} else if (req[0] == REMAPPR_CONTROL_SEALED_TAG) {
 		rlen = dispatch_sealed(req, n, resp);
 	} else {
@@ -235,14 +248,33 @@ static size_t dispatch(const uint8_t *req, size_t n, uint8_t *resp,
 		       enum remappr_device_runtime_transport from)
 {
 	if (req[0] == REMAPPR_CONTROL_UNIVERSAL_TAG) {
-		return dispatch_universal(req, n, resp, DISPATCH_CAP,
-					  from == REMAPPR_DEVICE_RUNTIME_RELAY);
+		return dispatch_universal(req, n, resp, DISPATCH_CAP, from);
+	}
+	if (from == REMAPPR_DEVICE_RUNTIME_CLUSTER) {
+		return 0; /* the cluster relay carries universal frames only */
 	}
 	/* A legacy reply is one frame: the host never reassembles one. */
 	return remappr_control_dispatch(control, req, n, resp, FRAME_CAP);
 }
 
 #endif /* CONFIG_REMAPPR_CONTROL_AUTH */
+
+/* The request being served, for a verb that answers later. */
+static const uint8_t *cur_req;
+static size_t cur_len;
+static remappr_device_runtime_send_fn cur_send;
+
+bool remappr_device_runtime_current(const uint8_t **req, size_t *len,
+				    remappr_device_runtime_send_fn *send)
+{
+	if (cur_req == NULL) {
+		return false;
+	}
+	*req = cur_req;
+	*len = cur_len;
+	*send = cur_send;
+	return true;
+}
 
 void remappr_device_runtime_control_serve(enum remappr_device_runtime_transport from,
 					  const uint8_t *req, size_t len,
@@ -262,7 +294,12 @@ void remappr_device_runtime_control_serve(enum remappr_device_runtime_transport 
 	 * store, and a read sampled as BUSY only lengthens a grace window. */
 	(void)remappr_node_bus_set_busy(true);
 #endif
+	cur_req = req;
+	cur_len = len;
+	cur_send = send;
 	const size_t rlen = dispatch(req, len, resp, from);
+
+	cur_req = NULL;
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	(void)remappr_node_bus_set_busy(false);
 #endif
@@ -335,6 +372,11 @@ void remappr_device_runtime_control_poll(void)
 		remappr_device_runtime_control_serve(REMAPPR_DEVICE_RUNTIME_RELAY, req, (size_t)n,
 						     radio_send_reply);
 	}
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_RELAY)
+	/* Frames a cluster member relayed to this node, and the replies to the
+	 * ones this node relayed (§7.3). */
+	remappr_cluster_relay_poll();
 #endif
 	ARG_UNUSED(req);
 	ARG_UNUSED(n);

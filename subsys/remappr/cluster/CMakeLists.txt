@@ -2,3 +2,4 @@
 
 zephyr_library()
 zephyr_library_sources(cluster.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_CLUSTER_RELAY cluster_relay.c)

@@ -29,6 +29,9 @@ static void wr_u64(uint8_t *p, uint64_t v)
 	wr_u32(&p[4], (uint32_t)(v >> 32));
 }
 
+/* A verb whose reply comes later: the dispatcher sends nothing now. */
+#define STATUS_DEFERRED 0xFFU
+
 static uint8_t status_of(int rc)
 {
 	if (rc == -EINVAL) {
@@ -139,6 +142,20 @@ static uint8_t h_split(struct remappr_control *c, const uint8_t *arg, uint16_t a
 	return status_of(c->cluster_ops->split(c->cluster_user, rd_u16(&arg[0])));
 }
 
+static uint8_t h_relay(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
+		       uint8_t *data, size_t dcap, uint16_t *dlen)
+{
+	ARG_UNUSED(data);
+	ARG_UNUSED(dcap);
+	ARG_UNUSED(dlen);
+	if (c->cluster_ops->relay == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	const int rc = c->cluster_ops->relay(c->cluster_user, arg, arg_len);
+
+	return (rc == 0) ? STATUS_DEFERRED : status_of(rc);
+}
+
 static const struct {
 	uint8_t (*fn)(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
 		      uint8_t *data, size_t dcap, uint16_t *dlen);
@@ -149,6 +166,8 @@ static const struct {
 	[REMAPPR_CLUSTER_SET_ID] = {h_set_id, true},
 	[REMAPPR_CLUSTER_SET_SIDE] = {h_set_side, true},
 	[REMAPPR_CLUSTER_SPLIT] = {h_split, true},
+	/* The relayed frame carries its own security (Q13), checked by the member. */
+	[REMAPPR_CLUSTER_RELAY] = {h_relay, false},
 };
 
 static uint8_t run_verb(struct remappr_control *c, uint8_t cmd, const uint8_t *arg,
@@ -184,6 +203,10 @@ size_t remappr_control_cluster_dispatch(struct remappr_control *c, const uint8_t
 	const uint8_t status = run_verb(c, cmd, &req[REMAPPR_CONTROL_REQ_HDR_LEN], arg_len,
 					&resp[REMAPPR_CONTROL_RESP_HDR_LEN],
 					resp_cap - REMAPPR_CONTROL_RESP_HDR_LEN, &dlen, sealed);
+
+	if (status == STATUS_DEFERRED) {
+		return 0; /* the reply follows on the request's own path */
+	}
 
 	resp[0] = cmd;
 	resp[1] = req[1];

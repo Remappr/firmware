@@ -103,6 +103,14 @@ int remappr_node_bus_send_control(uint8_t type, uint16_t dst,
 				  const uint8_t *payload, uint16_t len);
 
 /**
+ * Broadcast a CONTROL frame to the whole cluster: out of every port, upstream
+ * too, and to this node's own control sink. Each node floods it on. For a
+ * payload that names its own recipient (REMAPPR_PKT_RUCP_RELAY).
+ * @return 0, -ENODEV (not initialized) or a negative node_proto error.
+ */
+int remappr_node_bus_broadcast_control(uint8_t type, const uint8_t *payload, uint16_t len);
+
+/**
  * Cluster-synced wall clock in milliseconds (§9 root domain) — a phase reference
  * every node shares, so time-driven downstream effects (RGB render) stay in
  * lockstep. It is the root's free-running 1 MHz counter (the clock mode-A

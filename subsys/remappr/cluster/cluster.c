@@ -27,6 +27,8 @@
 #include <remappr/function.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_uid.h>
+
+#include "cluster_relay.h"
 #if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
 #include <remappr/app_loop.h>
 #endif
@@ -553,6 +555,9 @@ static const struct remappr_control_cluster_ops cluster_ops = {
 	.set_id = op_set_id,
 	.set_side = op_set_side,
 	.split = op_split,
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_RELAY)
+	.relay = remappr_cluster_relay_op,
+#endif
 };
 
 static void cluster_wire(struct remappr_control *c)
@@ -571,7 +576,8 @@ void remappr_cluster_hello_fill(struct remappr_hello *hello)
 	remappr_cluster_ident_get(&me);
 	hello->uid_len = REMAPPR_NODE_UID_LEN;
 	(void)remappr_node_uid(hello->uid);
-	hello->caps |= REMAPPR_NODE_CAP_CLUSTER_ID | REMAPPR_NODE_CAP_SIDE;
+	hello->caps |= REMAPPR_NODE_CAP_CLUSTER_ID | REMAPPR_NODE_CAP_SIDE |
+		       (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_RELAY) ? REMAPPR_NODE_CAP_RUCP_RELAY : 0U);
 	hello->has_cluster = true;
 	hello->cluster_id = me.id.id;
 	hello->id_source = me.id.source;
