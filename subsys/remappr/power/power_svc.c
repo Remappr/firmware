@@ -242,6 +242,35 @@ enum remappr_power_level remappr_power_svc_level(void)
 	return (enum remappr_power_level)atomic_get(&applied);
 }
 
+bool remappr_power_svc_held(void)
+{
+	return atomic_get(&held_keys) > 0 || atomic_get(&held_inputs) > 0;
+}
+
+void remappr_power_svc_follow(uint8_t level, uint32_t grace_ms)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	const bool same = (clock.leader == level);
+
+	remappr_power_set_leader(&clock, level, grace_ms, now_ms());
+	atomic_set(&last_activity_ms, (atomic_val_t)clock.last_activity_ms);
+	k_spin_unlock(&lock, key);
+	if (started && !same) {
+		(void)k_work_reschedule(&tick_work, K_NO_WAIT);
+	}
+}
+
+void remappr_power_svc_set_cap(enum remappr_power_level cap)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	remappr_power_set_cap(&clock, cap);
+	k_spin_unlock(&lock, key);
+	if (started) {
+		(void)k_work_reschedule(&tick_work, K_NO_WAIT);
+	}
+}
+
 int remappr_power_svc_start(void)
 {
 	if (started) {

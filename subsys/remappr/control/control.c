@@ -1106,6 +1106,9 @@ static uint32_t control_features(const struct remappr_control *c)
 #ifdef CONFIG_REMAPPR_CLUSTER_UPLINK
 	f |= REMAPPR_FEAT_CLUSTER_MODE; /* applies the cluster_mode byte */
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK) && defined(CONFIG_REMAPPR_CLUSTER_POWER)
+	f |= REMAPPR_FEAT_CLUSTER_POWER; /* applies the cluster_power byte (§5.8) */
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) && defined(CONFIG_REMAPPR_CLUSTER)
 	f |= REMAPPR_FEAT_TBL_CLUSTER_V2; /* places by the side map (§5.3) */
 #endif

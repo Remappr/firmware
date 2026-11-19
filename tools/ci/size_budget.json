@@ -69,11 +69,11 @@
  },
  "app.remappr.keyboard.nucleo_u575.failover_degrade@nucleo_u575zi_q/stm32u575xx": {
   "used_ram": 71168,
-  "used_rom": 164864
+  "used_rom": 166912
  },
  "app.remappr.keyboard.nucleo_u575@nucleo_u575zi_q/stm32u575xx": {
   "used_ram": 71168,
-  "used_rom": 163840
+  "used_rom": 164864
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 57856,
@@ -81,7 +81,7 @@
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 82176,
-  "used_rom": 189440
+  "used_rom": 190464
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 57856,
@@ -96,12 +96,12 @@
   "used_rom": 153600
  },
  "app.remappr.keyboard.nucleo_u5a5.matrix@nucleo_u5a5zj_q/stm32u5a5xx": {
-  "used_ram": 56832,
+  "used_ram": 57088,
   "used_rom": 143360
  },
  "app.remappr.keyboard.nucleo_u5a5.radio_spi@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 61952,
-  "used_rom": 153600
+  "used_rom": 154624
  },
  "app.remappr.keyboard.nucleo_u5a5.release@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 66048,
@@ -109,11 +109,11 @@
  },
  "app.remappr.keyboard.promicro_nrf52840@promicro_nrf52840/nrf52840/uf2": {
   "used_ram": 59136,
-  "used_rom": 144384
+  "used_rom": 145408
  },
  "app.remappr.mouse.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 59648,
-  "used_rom": 187392
+  "used_rom": 188416
  },
  "app.remappr.mouse.nrf52840dk.release@nrf52840dk/nrf52840": {
   "used_ram": 41472,
@@ -121,7 +121,7 @@
  },
  "app.remappr.mouse.nrf52840dk@nrf52840dk/nrf52840": {
   "used_ram": 28160,
-  "used_rom": 132096
+  "used_rom": 133120
  },
  "app.remappr.sim.nrf52840dk.ui@nrf52840dk/nrf52840": {
   "used_ram": 21248,

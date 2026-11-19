@@ -91,6 +91,13 @@ int remappr_config_decode_cluster_mode(const uint8_t *buf, size_t len,
 	return decode_byte(buf, len, REMAPPR_PERSONALITY_CLUSTER_MODE_OFF, cluster_mode_out);
 }
 
+int remappr_config_decode_cluster_power(const uint8_t *buf, size_t len,
+					uint8_t *cluster_power_out)
+{
+	*cluster_power_out = 0U; /* absent or pre-part-7 blob: AUTO */
+	return decode_byte(buf, len, REMAPPR_PERSONALITY_CLUSTER_POWER_OFF, cluster_power_out);
+}
+
 int remappr_config_check_personality(const uint8_t *buf, size_t len,
 				     enum remappr_personality want)
 {

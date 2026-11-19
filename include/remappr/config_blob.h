@@ -903,6 +903,9 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve_slider(
 /* cluster_mode byte (TBL_PERSONALITY byte 3, §5.4); values REMAPPR_CLUSTER_MODE_*
  * in <remappr/cluster_id.h>. */
 #define REMAPPR_PERSONALITY_CLUSTER_MODE_OFF 3U
+/* cluster_power byte (TBL_PERSONALITY byte 4, §5.8); values REMAPPR_CLUSTER_POWER_*
+ * in <remappr/cluster_id.h>; gated by REMAPPR_FEAT_CLUSTER_POWER. */
+#define REMAPPR_PERSONALITY_CLUSTER_POWER_OFF 4U
 
 /**
  * Decode the optional TBL_PERSONALITY table of a validated blob into @p out. An
@@ -948,6 +951,14 @@ int remappr_config_decode_fwd_mode(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_cluster_mode(const uint8_t *buf, size_t len,
 				       uint8_t *cluster_mode_out);
+
+/**
+ * Decode the cluster_power byte of the optional TBL_PERSONALITY table (§5.8) into
+ * @p cluster_power_out. Absent table or byte: REMAPPR_CLUSTER_POWER_AUTO. Passed
+ * through verbatim. @return REMAPPR_CONFIG_OK, or REMAPPR_CONFIG_ERR_TABLE_VER.
+ */
+int remappr_config_decode_cluster_power(const uint8_t *buf, size_t len,
+					uint8_t *cluster_power_out);
 
 /**
  * Check that a validated blob is meant for this device: its TBL_PERSONALITY

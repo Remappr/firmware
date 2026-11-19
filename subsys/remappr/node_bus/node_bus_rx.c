@@ -36,8 +36,11 @@ static uint16_t nb_hb_base_len(const struct nb_port *p, uint16_t len)
 	uint16_t base = len;
 
 	if (p->peer_caps & REMAPPR_NODE_CAP_ROLE_STATUS) {
-		base = (len >= REMAPPR_NODE_HB_STATUS_TAIL_LEN) ?
-			(uint16_t)(len - REMAPPR_NODE_HB_STATUS_TAIL_LEN) : 0U;
+		const uint16_t tail = REMAPPR_NODE_HB_STATUS_TAIL_LEN +
+				      ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) ?
+					       REMAPPR_NODE_HB_POWER_LEN : 0U);
+
+		base = (len >= tail) ? (uint16_t)(len - tail) : 0U;
 	}
 	return (base >= 8U) ? 8U : ((base >= 4U) ? 4U : 0U);
 }
@@ -73,6 +76,13 @@ static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
 	p->peer_term = term;
 	p->peer_flags = flags;
 	p->peer_status_seen = true;
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
+	/* §5.8: the power byte follows the status tail. */
+	if ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) &&
+	    len >= base + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN) {
+		nb_power_rx(p, payload[base + REMAPPR_NODE_HB_STATUS_TAIL_LEN]);
+	}
+#endif
 }
 
 /* ---- received-packet handling -------------------------------------------- */
@@ -89,6 +99,7 @@ static void nb_handle_input(struct nb_port *p, const struct remappr_input_event 
 		LOG_DBG("%s: input from an unjoined port dropped", p->name);
 		return;
 	}
+	nb_power_input(); /* §5.8: a member's input is cluster activity */
 
 	if (fwd == REMAPPR_FWD_CONSUME) {
 		nb_track_press(p, ev);

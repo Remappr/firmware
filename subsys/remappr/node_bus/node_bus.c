@@ -1187,6 +1187,10 @@ void nb_send_hello(struct nb_port *p)
 			/* §8 N6: this node can renegotiate the USART baud at runtime. */
 			| REMAPPR_NODE_CAP_BAUD_SWITCH
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
+			/* §5.8: the HEARTBEAT power byte. */
+			| REMAPPR_NODE_CAP_POWER_LEVEL
+#endif
 			,
 		.port_count = NB_PORT_COUNT,
 		.max_baud = 1000000,
@@ -1230,7 +1234,9 @@ void nb_send_hello(struct nb_port *p)
 
 static void nb_send_heartbeat(struct nb_port *p)
 {
-	uint8_t payload[NB_HB_BASE_LEN + REMAPPR_NODE_HB_STATUS_TAIL_LEN];
+	uint8_t payload[NB_HB_BASE_LEN + REMAPPR_NODE_HB_STATUS_TAIL_LEN +
+			REMAPPR_NODE_HB_POWER_LEN];
+	size_t len = NB_HB_BASE_LEN + REMAPPR_NODE_HB_STATUS_TAIL_LEN;
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	/* Advertise our active config identity (§19): version then crc32 (LE). */
@@ -1265,9 +1271,12 @@ static void nb_send_heartbeat(struct nb_port *p)
 #else
 	payload[NB_HB_BASE_LEN + 3U] = 0U; /* flags */
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
+	payload[len++] = nb_power_tx_byte(); /* §5.8, caps POWER_LEVEL */
+#endif
 
 	nb_send_control(p, REMAPPR_PKT_HEARTBEAT, REMAPPR_CTRL_BROADCAST,
-			payload, sizeof(payload));
+			payload, (uint16_t)len);
 }
 
 /* ---- time-sync exchange (§23) -------------------------------------------- *
@@ -1485,6 +1494,7 @@ static void nb_port_departed(struct nb_port *p, uint32_t now)
 	p->awaiting_id = false;  /* re-request a short-id on rejoin (§12) */
 	p->peer_caps = 0U;       /* re-learned from the next HELLO */
 	p->peer_flags = 0U;      /* a BUSY grace belonged to the departed peer */
+	nb_power_departed(p);    /* §5.8: its hold and its level go with it */
 
 	/* Release held keys (rule 21) before the ids go: a mode-A coordinator
 	 * resolves each release through the src -> UID map the release forgets. */
@@ -1885,6 +1895,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
 		nb_service_degrade(now);
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
+		nb_power_service(); /* §5.8: follow the parent, cap while parenting */
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
