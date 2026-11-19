@@ -90,6 +90,8 @@ LIMITS_FEATURE_BITS = (
     (1 << 20, "key-overrides"),
     # §5.4: the device applies TBL_PERSONALITY's cluster_mode byte.
     (1 << 21, "cluster-mode"),
+    # §5.3: TBL_CLUSTER v2 with the side map (bit 22 is cluster-power, D3 part 7).
+    (1 << 23, "tbl-cluster-v2"),
 )
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync

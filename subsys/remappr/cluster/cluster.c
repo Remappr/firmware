@@ -393,8 +393,30 @@ void remappr_cluster_on_member_left(uint16_t short_id)
 	}
 }
 
+uint8_t remappr_cluster_member_side(uint16_t short_id)
+{
+	uint8_t side = REMAPPR_SIDE_NONE;
+
+	K_SPINLOCK(&lock) {
+		for (uint8_t i = 0; i < member_count; i++) {
+			if (members[i].short_id == short_id) {
+				side = members[i].side;
+				break;
+			}
+		}
+	}
+	return side;
+}
+
 /* ---- CLUSTER namespace ops (§7.1) ---------------------------------------- */
 #if IS_ENABLED(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+
+static remappr_cluster_base_fn base_fn;
+
+void remappr_cluster_set_base_fn(remappr_cluster_base_fn fn)
+{
+	base_fn = fn;
+}
 
 static bool any_link_up(void)
 {
@@ -469,6 +491,11 @@ static uint8_t op_members(void *user, uint8_t start, struct remappr_cluster_memb
 		for (uint8_t i = start; i < *total && n < cap; i++) {
 			out[n++] = (i == 0U) ? self : members[i - 1U];
 		}
+	}
+	/* Outside the spinlock: the lookup takes the placer's own lock. */
+	for (uint8_t k = 0; k < n && base_fn != NULL; k++) {
+		out[k].position_base =
+			base_fn(out[k].link == REMAPPR_CLUSTER_LINK_SELF ? NULL : out[k].uid);
 	}
 	return n;
 }

@@ -82,3 +82,15 @@ def test_key_names():
         mcb.usage("nope")
     with pytest.raises(ValueError):
         mcb.usage("0x01")
+
+
+def test_sides_blob_carries_the_v2_side_map():
+    c = mcb.Cluster(coord=[4, 5, 6], follower=[7, 8, 9, 10], rows=2)
+    ver, cl = mcb.verify(mcb.build_sides(c, 2))["tables"][mcb.TBL_CLUSTER]
+    assert ver == 2
+    assert cl == bytes([0, 0, 2, 0, 0, 1, 3, 0, 0, 1, 2, 2, 0, 0])
+
+
+def test_single_stays_v1():
+    ver, _ = mcb.verify(mcb.build_coordinator(cluster(KEYS), 1))["tables"][mcb.TBL_CLUSTER]
+    assert ver == 1
