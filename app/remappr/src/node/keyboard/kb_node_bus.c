@@ -494,6 +494,10 @@ static void kb_fwd_sync(void)
 		kb_fwd_consumer_sent = 0U;
 		kb_fwd_sysctrl_sent = 0U;
 		kb_fwd_seq = 0;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* Refused mode-A edges are stale too: never replay them later. */
+		memset(kb_pos_pending, 0, sizeof(kb_pos_pending));
+#endif
 	}
 
 	kb_fwd_dirty = false;
@@ -584,6 +588,11 @@ void kb_node_bus_forward_retry(void)
 	if (remappr_node_bus_is_main()) {
 		return;
 	}
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	if (!kb_uplink_active()) {
+		return; /* alone: nothing goes upstream (§5.4) */
+	}
+#endif
 	if (kb_fwd_dirty || atomic_get(&kb_fwd_reset) != 0) {
 		kb_fwd_sync();
 	}
@@ -591,7 +600,7 @@ void kb_node_bus_forward_retry(void)
 
 bool kb_node_bus_forward_pending(void)
 {
-	return !remappr_node_bus_is_main() &&
+	return !remappr_node_bus_is_main() && kb_positions_forward() &&
 	       (kb_fwd_dirty || atomic_get(&kb_fwd_reset) != 0);
 }
 

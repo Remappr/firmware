@@ -55,6 +55,27 @@ static uint16_t held_sysctrl;
 
 static void (*link_observer)(const struct remappr_hid_sink *active);
 
+/* §5.4 isolated switch: the last keyboard state handed to the arbiter, and the
+ * keys still held from before a switch to or from an isolated sink, kept out
+ * of the new link until each is released. */
+static struct remappr_kbd_state held_last;
+static struct remappr_kbd_state suppressed;
+
+/* Drop from `suppressed` every key @p state no longer holds, and return @p state
+ * without the ones still suppressed. */
+static struct remappr_kbd_state host_link_unsuppressed(const struct remappr_kbd_state *state)
+{
+	struct remappr_kbd_state out = *state;
+
+	suppressed.modifiers &= state->modifiers;
+	out.modifiers &= (uint8_t)~suppressed.modifiers;
+	for (size_t i = 0; i < sizeof(out.bitmap); i++) {
+		suppressed.bitmap[i] &= state->bitmap[i];
+		out.bitmap[i] &= (uint8_t)~suppressed.bitmap[i];
+	}
+	return out;
+}
+
 /* Internal "no sink took it" result of host_link_drive(): positive so it can
  * never collide with a sink's -errno. The public submit maps it to 0. */
 #define HOST_LINK_DROPPED 1
@@ -513,6 +534,9 @@ static inline void host_link_flush_owed(void)
  * report kind. */
 static void host_link_switch_to(const struct remappr_hid_sink *link)
 {
+	if ((active_sink != NULL && active_sink->isolated) || (link != NULL && link->isolated)) {
+		suppressed = held_last; /* held now: not re-pressed on the new link */
+	}
 	host_link_release(active_sink);
 	host_link_release_mouse(active_sink);
 	host_link_release_gamepad(active_sink);
@@ -548,7 +572,9 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 			return HOST_LINK_DROPPED; /* nobody (left) to type to */
 		}
 
-		host_link_load(link, state);
+		const struct remappr_kbd_state out = host_link_unsuppressed(state);
+
+		host_link_load(link, &out);
 		err = link->submit();
 
 		if (host_link_delivery_failed(err) && link->waking != NULL && link->waking()) {
@@ -591,7 +617,9 @@ static int host_link_drive(const struct remappr_kbd_state *state)
 		return HOST_LINK_DROPPED; /* nobody to type to */
 	}
 
-	host_link_load(link, state);
+	const struct remappr_kbd_state out = host_link_unsuppressed(state);
+
+	host_link_load(link, &out);
 	err = link->submit();
 	if (err && err != -EAGAIN) {
 		LOG_WRN("Report submit failed on active link (%d)", err);
@@ -608,6 +636,7 @@ int remappr_host_link_submit(const struct remappr_kbd_state *state)
 	host_link_flush_owed();
 	host_link_retry_aux();
 	err = host_link_drive(state);
+	held_last = *state;
 	host_link_track(state, err);
 	(void)k_mutex_unlock(&host_link_lock);
 	return (err == HOST_LINK_DROPPED) ? 0 : err; /* a drop is not an error */
@@ -760,6 +789,8 @@ void remappr_host_link_reset_for_test(void)
 	}
 	sink_count = 0;
 	active_sink = NULL;
+	held_last = (struct remappr_kbd_state){0};
+	suppressed = (struct remappr_kbd_state){0};
 	aux_link = NULL;
 	held_consumer = 0U;
 	held_sysctrl = 0U;
