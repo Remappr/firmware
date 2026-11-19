@@ -111,6 +111,10 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
 #include <remappr/cluster_id.h>
+#if defined(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h> /* own side (§5.3) */
+#include <remappr/cluster_ns.h> /* REMAPPR_CLUSTER_BASE_UNKNOWN */
+#endif
 #include <remappr/device_config.h> /* the store, the gate and COMMIT (D1) */
 #include <app_version.h>
 #if defined(CONFIG_REMAPPR_RGB_LED)
@@ -588,6 +592,11 @@ static struct remappr_cluster_node cfg_cluster_nodes[KB_CFG_CLUSTER_NODES_CAP];
 static struct remappr_cluster_config cfg_cluster;
 static bool cfg_cluster_active;
 
+/* §5.3 side map: the config's TBL_CLUSTER v2 one, else derived from this
+ * build (same-image split: every side is as big as this node). */
+static struct remappr_cluster_side cfg_cluster_sides[CONFIG_REMAPPR_KB_CLUSTER_SIDES];
+static uint8_t cfg_cluster_side_count;
+
 /* §N4c mode-A: (re)decode the coordinator's TBL_CLUSTER address map from a freshly
  * activated blob and gate it against this node's loaded keymap (§21 final map
  * check — the live caller of remappr_cluster_validate). Mirrors kb_apply_role /
@@ -609,16 +618,41 @@ static uint16_t cfg_cluster_positions;
  * them and only placements are ever released, so this prefix is the config's. */
 static uint8_t cfg_cluster_static_count;
 
+/* The side map of the config, or the one this build implies. */
+static int kb_apply_cluster_sides(const uint8_t *buf, size_t len)
+{
+	int rc = remappr_config_decode_cluster_sides(buf, len, cfg_cluster_sides,
+						     ARRAY_SIZE(cfg_cluster_sides),
+						     &cfg_cluster_side_count);
+
+	if (rc != REMAPPR_CONFIG_OK || cfg_cluster_side_count != 0U) {
+		return rc;
+	}
+	for (uint8_t s = 0; s < ARRAY_SIZE(cfg_cluster_sides); s++) {
+		cfg_cluster_sides[s] = (struct remappr_cluster_side){
+			.side = s,
+			.rows = KB_GEOM_ROWS,
+			.cols = KB_GEOM_COLS,
+			.encoder_count = kb_num_encoders(),
+			.slider_count = remappr_slider_local_count(),
+		};
+	}
+	cfg_cluster_side_count = ARRAY_SIZE(cfg_cluster_sides);
+	return REMAPPR_CONFIG_OK;
+}
+
 static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positions)
 {
 	cfg_cluster_active = false;
 	cfg_cluster_positions = num_positions;
 	cfg_cluster_static_count = 0U;
 
-	int rc = remappr_config_decode_cluster(buf, len, cfg_cluster_nodes,
-					       ARRAY_SIZE(cfg_cluster_nodes),
-					       &cfg_cluster);
+	int rc = kb_apply_cluster_sides(buf, len);
 
+	if (rc == REMAPPR_CONFIG_OK) {
+		rc = remappr_config_decode_cluster(buf, len, cfg_cluster_nodes,
+						   ARRAY_SIZE(cfg_cluster_nodes), &cfg_cluster);
+	}
 	if (rc != REMAPPR_CONFIG_OK) {
 		LOG_WRN("Cluster map (§N4c) decode failed (%d); mode B", rc);
 		(void)remappr_node_bus_set_fwd_mode(REMAPPR_FWD_MODE_RESOLVED);
@@ -666,39 +700,144 @@ const struct remappr_cluster_config *kb_cluster_config(void)
 	return cfg_cluster_active ? &cfg_cluster : NULL;
 }
 
-bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count)
+static uint8_t kb_own_side(void)
 {
-	return remappr_cluster_place_sliders(&cfg_cluster, node, slider_count,
-					     remappr_slider_cluster_max(),
-					     remappr_slider_local_count());
+#if defined(CONFIG_REMAPPR_CLUSTER)
+	struct remappr_cluster_ident me;
+
+	remappr_cluster_ident_get(&me);
+	return me.side;
+#else
+	return REMAPPR_SIDE_NONE;
+#endif
+}
+
+/* Where a follower of @p side with @p span keys goes (§5.3). Side numbering is
+ * on while this node's own side is in the map: a follower of another mapped
+ * side that fits its range gets that range (true); one of no side, an unmapped
+ * side, our own side or too big goes first fit above the map (false, @p r holds
+ * the floors). With side numbering off, first fit above this node's own
+ * inputs, as before. */
+static bool kb_follower_slot(uint8_t side, uint32_t span, struct remappr_cluster_side_range *r)
+{
+	const uint8_t own = kb_own_side();
+
+	if (!remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count, own, r)) {
+		*r = (struct remappr_cluster_side_range){
+			.position_base = KB_NUM_POSITIONS,
+			.encoder_base = kb_num_encoders(),
+			.slider_base = remappr_slider_local_count(),
+		};
+		return false;
+	}
+	if (side != own &&
+	    remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count, side, r) &&
+	    span <= r->position_span) {
+		return true;
+	}
+	if (side != REMAPPR_SIDE_NONE) {
+		LOG_WRN("Follower of side %u (%u keys) does not fit a side of its own; "
+			"placing it above the side map", side, span);
+	}
+	(void)remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count,
+					 REMAPPR_SIDE_NONE, r);
+	return false;
+}
+
+/* The side map's end in every address space: the floor above it. */
+static void kb_map_end(struct remappr_cluster_side_range *r)
+{
+	(void)remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count,
+					 REMAPPR_SIDE_NONE, r);
+}
+
+void kb_own_range(struct remappr_cluster_side_range *out)
+{
+	if (!remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count,
+					kb_own_side(), out) ||
+	    (uint32_t)out->position_base + out->position_span > cfg_cluster_positions) {
+		/* No side, or a keymap of this node's keys only: nothing to shift. */
+		*out = (struct remappr_cluster_side_range){0};
+	}
+}
+
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count,
+			      uint8_t side)
+{
+	struct remappr_cluster_side_range r;
+	bool fixed = kb_follower_slot(side, (uint32_t)node->rows * node->cols, &r);
+
+	if (fixed && slider_count > r.slider_count) {
+		kb_map_end(&r); /* more than its side holds: above the map */
+		fixed = false;
+	}
+	if (!remappr_cluster_place_sliders(&cfg_cluster, node, slider_count,
+					   remappr_slider_cluster_max(), r.slider_base)) {
+		return false;
+	}
+	/* A side's range is fixed: first fit from its base must land on it. */
+	if (fixed && slider_count != 0U && node->slider_base != r.slider_base) {
+		node->slider_count = 0U;
+		return false;
+	}
+	return true;
+}
+
+static bool kb_cluster_place_encoders(struct remappr_cluster_node *node,
+				      uint16_t encoder_count, uint8_t side)
+{
+	struct remappr_cluster_side_range r;
+	bool fixed = kb_follower_slot(side, (uint32_t)node->rows * node->cols, &r);
+
+	if (fixed && encoder_count > r.encoder_count) {
+		kb_map_end(&r); /* more than its side holds: above the map */
+		fixed = false;
+	}
+	if (!remappr_cluster_place_encoders(&cfg_cluster, node, encoder_count, UINT8_MAX + 1,
+					    r.encoder_base)) {
+		return false;
+	}
+	return !fixed || encoder_count == 0U || node->encoder_base == r.encoder_base;
 }
 
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count)
+		      uint16_t encoder_count, uint8_t slider_count, uint8_t side)
 {
 	const struct remappr_cluster_node *placed = NULL;
+	struct remappr_cluster_side_range r;
+	const bool fixed = kb_follower_slot(side, (uint32_t)rows * cols, &r);
+
 	/* The address arithmetic lives in the pure cluster toolkit beside
-	 * find/resolve/validate; this node supplies the two facts only it knows —
-	 * its own key space (the floor the cursor starts at) and the cluster keymap
-	 * the range must fit. Encoder/pointer counts are declared but not yet placed
-	 * (those address spaces land with the mouse/encoder forward path). */
+	 * find/resolve/validate; this node supplies the floor (its side's base, or
+	 * the end of what is reserved below) and the keymap the range must fit. */
 	enum remappr_cluster_place_status st = remappr_cluster_place(
 		&cfg_cluster, (uint8_t)ARRAY_SIZE(cfg_cluster_nodes), uid, uid_len,
-		rows, cols, cfg_cluster_positions, KB_NUM_POSITIONS, &placed);
+		rows, cols, cfg_cluster_positions, r.position_base, &placed);
 
-	ARG_UNUSED(pointer_count);
+	if (st == REMAPPR_CLUSTER_PLACE_OK && fixed && placed->position_base != r.position_base) {
+		/* Another node holds its side's range: above the map instead. */
+		LOG_WRN("Side %u's range is taken; placing the follower above the side map",
+			side);
+		(void)remappr_cluster_unplace(&cfg_cluster, uid, uid_len);
+		kb_map_end(&r);
+		side = REMAPPR_SIDE_NONE;
+		st = remappr_cluster_place(&cfg_cluster, (uint8_t)ARRAY_SIZE(cfg_cluster_nodes),
+					   uid, uid_len, rows, cols, cfg_cluster_positions,
+					   r.position_base, &placed);
+	}
+	if (!fixed) {
+		side = REMAPPR_SIDE_NONE; /* its encoders and sliders follow its keys */
+	}
 
 	switch (st) {
-	case REMAPPR_CLUSTER_PLACE_OK:
+	case REMAPPR_CLUSTER_PLACE_OK: {
+		struct remappr_cluster_node *n = &cfg_cluster_nodes[cfg_cluster.node_count - 1U];
+
 		cfg_cluster_active = true; /* a placed follower activates an empty map */
-		/* §4a: give it a slice of the cluster ENCODER space too, above the
-		 * encoders this node owns. A follower with none is a no-op; one that
-		 * does not fit keeps encoder_base 0 and its detents land on ours, so
-		 * refuse the whole placement rather than shadow our own encoders. */
-		if (!remappr_cluster_place_encoders(
-			    &cfg_cluster,
-			    &cfg_cluster_nodes[cfg_cluster.node_count - 1U],
-			    encoder_count, UINT8_MAX + 1, kb_num_encoders())) {
+		/* §4a: give it a slice of the cluster ENCODER space too. One that does
+		 * not fit would land its detents on someone else's encoders, so refuse
+		 * the whole placement. */
+		if (!kb_cluster_place_encoders(n, encoder_count, side)) {
 			LOG_WRN("Cannot place follower's %u encoder(s); dropping it",
 				encoder_count);
 			(void)remappr_cluster_unplace(&cfg_cluster, uid, uid_len);
@@ -706,13 +845,14 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 		}
 		/* Its sliders too: one that does not fit only loses its sliders
 		 * (their moves drop), the keys still land. */
-		if (!kb_cluster_place_sliders(&cfg_cluster_nodes[cfg_cluster.node_count - 1U],
-					      slider_count)) {
+		if (!kb_cluster_place_sliders(n, slider_count, side)) {
 			LOG_WRN("Cannot place follower's %u slider(s)", slider_count);
 		}
-		LOG_INF("Placed follower (%ux%u) at cluster position base %u (%u node(s))",
-			rows, cols, placed->position_base, cfg_cluster.node_count);
+		LOG_INF("Placed follower (%ux%u, side %u) at cluster position base %u "
+			"(%u node(s))", rows, cols, side, placed->position_base,
+			cfg_cluster.node_count);
 		return true;
+	}
 	case REMAPPR_CLUSTER_PLACE_PRESENT:
 		return true; /* a re-join keeps the range it already holds */
 	case REMAPPR_CLUSTER_PLACE_FULL:
@@ -727,6 +867,33 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 		return false; /* nothing to place, or a UID we cannot key on */
 	}
 }
+
+#if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+/* GET_MEMBERS position_base (§5.3): this node's side base (0 as a coordinator
+ * with no side), or where a member was placed. */
+static uint16_t kb_member_base(const uint8_t *uid)
+{
+	struct remappr_cluster_side_range r;
+	uint16_t base = REMAPPR_CLUSTER_BASE_UNKNOWN;
+
+	if (uid == NULL) {
+		if (remappr_cluster_side_range(cfg_cluster_sides, cfg_cluster_side_count,
+					       kb_own_side(), &r)) {
+			return r.position_base;
+		}
+		return remappr_node_bus_is_main() ? 0U : REMAPPR_CLUSTER_BASE_UNKNOWN;
+	}
+	kb_cluster_lock();
+	const struct remappr_cluster_node *n =
+		remappr_cluster_find(kb_cluster_config(), uid, 8U);
+
+	if (n != NULL) {
+		base = n->position_base;
+	}
+	kb_cluster_unlock();
+	return base;
+}
+#endif
 
 void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)
 {
@@ -770,6 +937,7 @@ static void kb_cluster_defaults(void)
 	cfg_cluster_active = false;
 	cfg_cluster.node_count = 0U;
 	cfg_cluster_static_count = 0U;
+	cfg_cluster_positions = 0U; /* no keymap: own range unshifted */
 	(void)remappr_node_bus_set_cluster_resolvable(false);
 	kb_cluster_unlock();
 	(void)remappr_node_bus_request_rehello();
@@ -784,6 +952,9 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 {
 	const uint16_t num_positions = cfg_keymap.num_positions;
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) && defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+	remappr_cluster_set_base_fn(kb_member_base); /* idempotent, every load */
+#endif
 	if (buf == NULL) {
 		kb_cluster_defaults();
 		return;
@@ -1078,15 +1249,17 @@ const struct remappr_cluster_config *kb_cluster_config(void)
 	return NULL;
 }
 
-bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count)
+bool kb_cluster_place_sliders(struct remappr_cluster_node *node, uint8_t slider_count,
+			      uint8_t side)
 {
 	ARG_UNUSED(node);
 	ARG_UNUSED(slider_count);
+	ARG_UNUSED(side);
 	return false;
 }
 
 bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t cols,
-		      uint16_t encoder_count, uint16_t pointer_count, uint8_t slider_count)
+		      uint16_t encoder_count, uint8_t slider_count, uint8_t side)
 {
 	ARG_UNUSED(slider_count);
 	ARG_UNUSED(uid);
@@ -1094,8 +1267,13 @@ bool kb_cluster_place(const uint8_t *uid, uint8_t uid_len, uint8_t rows, uint8_t
 	ARG_UNUSED(rows);
 	ARG_UNUSED(cols);
 	ARG_UNUSED(encoder_count);
-	ARG_UNUSED(pointer_count);
+	ARG_UNUSED(side);
 	return false; /* nothing to place into */
+}
+
+void kb_own_range(struct remappr_cluster_side_range *out)
+{
+	*out = (struct remappr_cluster_side_range){0}; /* no config: no side map */
 }
 
 void kb_cluster_release(const uint8_t *uid, uint8_t uid_len)

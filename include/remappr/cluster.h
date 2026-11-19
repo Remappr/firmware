@@ -54,6 +54,19 @@ void remappr_cluster_on_member(uint16_t short_id, const struct remappr_hello *he
 /** A member left the roster (its short-id was released). */
 void remappr_cluster_on_member_left(uint16_t short_id);
 
+/** The side member @p short_id reported in its HELLO, REMAPPR_SIDE_NONE when
+ *  unknown or not a member (any thread). */
+uint8_t remappr_cluster_member_side(uint16_t short_id);
+
+/** Where a member's keys start in the cluster keymap (§5.3): @p uid is its
+ *  8-byte UID, NULL for this node. @return REMAPPR_CLUSTER_BASE_UNKNOWN
+ *  (0xFFFF) when it is not placed. */
+typedef uint16_t (*remappr_cluster_base_fn)(const uint8_t *uid);
+
+/** The image that places members (a mode-A keyboard) reports their bases for
+ *  GET_MEMBERS. Without one, every base reads unknown. */
+void remappr_cluster_set_base_fn(remappr_cluster_base_fn fn);
+
 /** The cluster's coordinator is now @p id (this node's id when it became
  *  coordinator, else the main id a ROSTER_SYNC named). */
 void remappr_cluster_on_coordinator(uint16_t id);

@@ -37,6 +37,10 @@
 #include <remappr/hid_report.h>
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 #include <remappr/config_blob.h> /* §N4c mode-A: cluster find/resolve + UID_MAX */
+#include <remappr/cluster_id.h>  /* REMAPPR_SIDE_NONE */
+#if defined(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h>     /* a member's side (§5.3) */
+#endif
 #endif
 
 LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
@@ -122,6 +126,17 @@ static uint8_t kb_src_sliders(uint8_t src)
 	return n;
 }
 
+/* The side a follower's HELLO reported, REMAPPR_SIDE_NONE when unknown. */
+static uint8_t kb_src_side(uint16_t src)
+{
+#if defined(CONFIG_REMAPPR_CLUSTER)
+	return remappr_cluster_member_side(src);
+#else
+	ARG_UNUSED(src);
+	return REMAPPR_SIDE_NONE;
+#endif
+}
+
 static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 {
 	const struct remappr_cluster_config *cc = kb_cluster_config();
@@ -147,8 +162,8 @@ static bool kb_coordinator_apply_mode_a(const struct remappr_input_event *ev)
 		uint16_t enc = 0, ptr = 0;
 
 		if (remappr_node_bus_src_geometry(ev->src, &rows, &cols, &enc, &ptr) &&
-		    kb_cluster_place(uid, uid_len, rows, cols, enc, ptr,
-				     kb_src_sliders(ev->src))) {
+		    kb_cluster_place(uid, uid_len, rows, cols, enc, kb_src_sliders(ev->src),
+				     kb_src_side(ev->src))) {
 			st = remappr_cluster_resolve_node(
 				remappr_cluster_find(kb_cluster_config(), uid, uid_len),
 				ev->input_id, &abs_pos);
@@ -229,7 +244,7 @@ static bool kb_coordinator_apply_mode_a_encoder(const struct remappr_input_event
 	}
 
 	struct kb_event kev = {
-		.code = (uint16_t)(REMAPPR_KB_ENCODER_BASE + abs_index),
+		.code = (uint16_t)(REMAPPR_KB_CLUSTER_ENCODER_BASE + abs_index),
 		.value = ev->pressed ? REMAPPR_ENCODER_DIR_CW : REMAPPR_ENCODER_DIR_CCW,
 		.time_us = kb_modea_capture_us(ev->timestamp),
 	};
@@ -266,7 +281,8 @@ static bool kb_coordinator_apply_mode_a_slider(const struct remappr_input_event 
 		(struct remappr_cluster_node *)remappr_cluster_find(cc, uid, uid_len);
 
 	if (node != NULL && node->slider_count == 0U) {
-		(void)kb_cluster_place_sliders(node, kb_src_sliders(ev->src));
+		(void)kb_cluster_place_sliders(node, kb_src_sliders(ev->src),
+					       kb_src_side(ev->src));
 	}
 
 	uint8_t abs = 0U;
@@ -686,12 +702,8 @@ int kb_node_bus_start(void)
 	 * only reserves a few spare cluster cells, and the engine still bounds-checks
 	 * every resolved position against its keymap. */
 	{
-		const uint8_t cols = (uint8_t)(KB_NUM_POSITIONS < 255 ? KB_NUM_POSITIONS
-								      : 255);
-		const uint8_t rows = (uint8_t)DIV_ROUND_UP(KB_NUM_POSITIONS,
-							   cols > 0 ? cols : 1);
-
-		(void)remappr_node_bus_set_geometry(rows, cols, kb_num_encoders(), 0);
+		(void)remappr_node_bus_set_geometry(KB_GEOM_ROWS, KB_GEOM_COLS,
+						    kb_num_encoders(), 0);
 		/* Slider cluster proposal A2: our sliders, for a coordinator to place. */
 		(void)remappr_node_bus_set_sliders(remappr_slider_local_count());
 	}

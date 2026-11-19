@@ -91,6 +91,7 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
  * link negotiated position mode (node_bus.h has include guards — safe if also
  * pulled above). */
 #include <remappr/node_bus.h>
+#include <remappr/config_blob.h> /* §5.3 own side range */
 #endif
 #if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 /* The boot role push to the radio (end of kb_services_start): asks the node bus
@@ -179,11 +180,20 @@ static enum remappr_slider_result kb_slider_bind(const struct remappr_slider_mov
 
 		(void)remappr_node_bus_submit_input(&sev);
 	}
-#endif
+	/* §5.3: our sliders sit at our side's slice of the cluster slider space. */
+	struct remappr_cluster_side_range own;
+	struct remappr_slider_move at = *mv;
+
+	kb_own_range(&own);
+	at.slider = (uint8_t)(at.slider + own.slider_base);
+	return kb_slider_bind_engine(&at, level);
+#else
 	return kb_slider_bind_engine(mv, level);
+#endif
 }
 
 static void kb_handle_position(uint16_t pos, bool pressed, uint32_t time_us);
+static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us);
 
 /* Route one queued raw event into the engine and its additive sinks: a key
  * position, a §4a encoder detent, or a follower's forwarded §F pointer edge. */
@@ -213,15 +223,29 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 	 * encoder table rather than a key position. */
 	if (kb_evt->code >= REMAPPR_KB_ENCODER_BASE) {
 		uint8_t idx = (uint8_t)(kb_evt->code - REMAPPR_KB_ENCODER_BASE);
+		/* A follower's detent comes resolved; ours shifts to our side (§5.3). */
+		uint8_t at = (uint8_t)(kb_evt->code - REMAPPR_KB_CLUSTER_ENCODER_BASE);
+		const bool own = kb_evt->code < REMAPPR_KB_CLUSTER_ENCODER_BASE;
 
-		ARG_UNUSED(idx); /* an image may neither bind nor forward a detent */
+		ARG_UNUSED(at); /* an image may neither bind nor forward a detent */
+		ARG_UNUSED(own);
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		if (own) {
+			struct remappr_cluster_side_range r;
+
+			kb_own_range(&r);
+			at = (uint8_t)(idx + r.encoder_base);
+		}
+#else
+		at = idx;
+#endif
 #if defined(CONFIG_REMAPPR_CONFIG_BLOB_ENCODERS)
 		/* The binding is chosen by the active layer NOW, so let the engine
 		 * settle every key queued ahead of this detent first (a held layer
 		 * key earlier in the same burst must already be in effect). An
 		 * image that decodes no encoder bindings has none to fire. */
 		remappr_engine_pump(&engine, now_us());
-		remappr_engine_encoder(&engine, idx,
+		remappr_engine_encoder(&engine, at,
 				       (enum remappr_encoder_dir)kb_evt->value);
 #endif
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -231,7 +255,7 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 		 * encoder SWITCH is an ordinary key and travels the position path.
 		 * A detent the bus refuses (link not READY) is dropped: it carries
 		 * no held state, so nothing is left stuck. */
-		if (remappr_node_bus_position_mode_active()) {
+		if (own && remappr_node_bus_position_mode_active()) {
 			struct remappr_input_event eev = {
 				.kind = REMAPPR_INPUT_ENCODER,
 				.pressed = kb_evt->value == REMAPPR_ENCODER_DIR_CW,
@@ -250,12 +274,41 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 		LOG_DBG("Unmapped input code %u", kb_evt->code);
 		return;
 	}
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* A follower's key the coordinator already resolved to a cluster position. */
+	if (kb_evt->code >= REMAPPR_KB_CLUSTER_POS_BASE) {
+		kb_engine_position((uint16_t)pos, kb_evt->value != 0, kb_evt->time_us);
+		return;
+	}
+#endif
 	kb_handle_position((uint16_t)pos, kb_evt->value != 0, kb_evt->time_us);
 }
 
-/* One key position edge into the engine and its additive sinks. @p time_us is
- * the capture time, 0 when the edge carries none. */
+/* One of THIS node's key edges, at its local position. */
 static void kb_handle_position(uint16_t pos, bool pressed, uint32_t time_us)
+{
+#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	struct remappr_cluster_side_range own;
+
+	/* §5.3: our keys sit at our side's range of the cluster keymap. */
+	kb_own_range(&own);
+	kb_engine_position((uint16_t)(pos + own.position_base), pressed, time_us);
+	/* §N4c mode-A: a follower on a negotiated position link ALSO forwards the
+	 * RAW position upstream — the coordinator resolves the whole-cluster keymap.
+	 * Additive: the engine above keeps this node ready to fall back to its
+	 * own keymap on parent-loss (§5.2). No-op for a coordinator / mode-B link. */
+	if (remappr_node_bus_position_mode_active() && kb_positions_forward()) {
+		kb_node_bus_forward_position(pos, pressed, time_us);
+	}
+#else
+	kb_engine_position(pos, pressed, time_us);
+#endif
+}
+
+/* One key position edge into the engine and its additive sinks, at its
+ * engine (cluster keymap) position. @p time_us is the capture time, 0 when
+ * the edge carries none. */
+static void kb_engine_position(uint16_t pos, bool pressed, uint32_t time_us)
 {
 	struct remappr_key_event ev = {
 		.position = pos,
@@ -265,15 +318,6 @@ static void kb_handle_position(uint16_t pos, bool pressed, uint32_t time_us)
 		.time_us = time_us != 0U ? time_us : now_us(),
 	};
 	(void)remappr_engine_post(&engine, &ev);
-#if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-	/* §N4c mode-A: a follower on a negotiated position link ALSO forwards the
-	 * RAW position upstream — the coordinator resolves the whole-cluster keymap.
-	 * Additive: the engine_post above keeps this node ready to fall back to its
-	 * own keymap on parent-loss (§5.2). No-op for a coordinator / mode-B link. */
-	if (remappr_node_bus_position_mode_active() && kb_positions_forward()) {
-		kb_node_bus_forward_position(pos, pressed, time_us);
-	}
-#endif
 #if defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
 	/* §F additive overlay: also feed the raw edge to the semantic action
 	 * bindings. Fires ALONGSIDE the engine (spec row 17 "ln additive path") — a

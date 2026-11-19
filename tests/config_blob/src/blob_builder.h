@@ -455,6 +455,38 @@ static inline void bb_cluster(struct bb *b, uint8_t flags,
 	bb_table_end(b);
 }
 
+/* TBL_CLUSTER v2 (§5.3): the v1 node entries, then the side map. */
+// pattern-check: skip test-only blob builder helper, mirrors bb_cluster
+static inline void bb_cluster_v2(struct bb *b, const struct bb_cluster_node *nodes,
+				 uint8_t count, const struct remappr_cluster_side *sides,
+				 uint8_t side_count)
+{
+	bb_table_begin(b, REMAPPR_TBL_CLUSTER, 2);
+	bb_put8(b, count);
+	bb_put8(b, 0U);
+	bb_put8(b, side_count);
+	bb_put8(b, 0U);
+	for (uint8_t i = 0; i < count; i++) {
+		bb_put8(b, nodes[i].uid_len);
+		for (uint8_t j = 0; j < 16U; j++) {
+			bb_put8(b, j < nodes[i].uid_len ? nodes[i].uid[j] : 0U);
+		}
+		bb_put16(b, nodes[i].position_base);
+		bb_put8(b, nodes[i].rows);
+		bb_put8(b, nodes[i].cols);
+		bb_put16(b, nodes[i].encoder_base);
+		bb_put16(b, nodes[i].pointer_base);
+	}
+	for (uint8_t i = 0; i < side_count; i++) {
+		bb_put8(b, sides[i].side);
+		bb_put8(b, sides[i].rows);
+		bb_put8(b, sides[i].cols);
+		bb_put8(b, sides[i].encoder_count);
+		bb_put8(b, sides[i].slider_count);
+	}
+	bb_table_end(b);
+}
+
 /* CLUSTER_SEC table (§6 election/roster MAC, N5b): a single 16-byte cluster PSK. */
 // pattern-check: skip test-only blob builder helper, mirrors sibling bb_* emitters
 static inline void bb_cluster_psk(struct bb *b, const uint8_t psk[16])
