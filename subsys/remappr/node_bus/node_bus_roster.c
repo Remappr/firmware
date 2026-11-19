@@ -24,6 +24,9 @@
 #include <remappr/node_election.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_roster.h>
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h>
+#endif
 
 #include "node_bus_internal.h"
 
@@ -58,11 +61,22 @@ static void nb_roster_flood(void)
 {
 	uint8_t payload[REMAPPR_ROSTER_WIRE_MIN +
 			REMAPPR_ROSTER_MAX * REMAPPR_ROSTER_ENTRY_WIRE +
-			REMAPPR_ELECT_MAC_LEN];
+			REMAPPR_ROSTER_CLUSTER_WIRE + REMAPPR_ELECT_MAC_LEN];
 	uint16_t len;
 	int n;
 
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	/* §5.1: the coordinator's id rides every snapshot; members adopt it. */
+	struct remappr_cluster_ident me;
+
+	remappr_cluster_ident_get(&me);
+#endif
 	K_SPINLOCK(&nb_roster_lock) {
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+		nb_roster.has_cluster = me.id.id != 0U;
+		nb_roster.cluster_id = me.id.id;
+		nb_roster.id_source = me.id.source;
+#endif
 		n = remappr_roster_encode(&nb_roster, payload, sizeof(payload));
 	}
 	if (n <= 0) {
@@ -129,6 +143,10 @@ void nb_roster_on_member(uint16_t short_id)
 			&nb_roster, short_id,
 			(uint8_t)REMAPPR_ROLE_FOLLOWER, 0U);
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	/* §5.1: a coordinator with no id mints one at its first member. */
+	changed |= remappr_cluster_mint_if_none();
+#endif
 	if (changed) {
 		nb_roster_flood();
 	}
@@ -183,8 +201,20 @@ static void nb_roster_handle(const struct remappr_ctrl_header *h,
 		if ((int8_t)(snap.epoch - nb_roster.epoch) >= 0 ||
 		    nb_roster.count == 0U) {
 			nb_roster = snap;
+		} else {
+			snap.has_cluster = false; /* a stale main's id: not adopted */
 		}
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	if (snap.has_cluster) {
+		const struct remappr_cluster_id peer = {
+			.id = snap.cluster_id,
+			.source = snap.id_source,
+		};
+
+		(void)remappr_cluster_on_peer_id(&peer, true);
+	}
+#endif
 	LOG_DBG("roster: %u member(s), main 0x%04x, epoch %u",
 		snap.count, snap.main_id, snap.epoch);
 }

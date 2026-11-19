@@ -33,6 +33,13 @@ properties:
       glue then treats the port as always-present and relies on heartbeat loss
       for departure (rule 21 stuck-key release).
 
+  side-gpios:
+    type: phandle-array
+    description: |
+      Optional side strap, fixed by the PCB (docs/universal-device-model.md
+      §5.2): asserted = right, deasserted = left. It outranks a stored side.
+      The first port that has one decides.
+
   direction:
     type: string
     default: "downstream"

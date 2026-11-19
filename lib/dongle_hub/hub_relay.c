@@ -657,11 +657,17 @@ int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
 int remappr_dongle_self_personality(const struct remappr_dongle_self *self,
 				    uint8_t *resp, size_t resp_cap)
 {
-	/* hdr + {COMMON,DONGLE} + hw_caps + function_bits */
-	const size_t need = 4U + 2U * 3U + 4U + 4U;
+	if (self == NULL || resp == NULL) {
+		return REMAPPR_RP_ENOSPC;
+	}
+
+	const uint8_t uid_len = (self->uid_len > REMAPPR_NODE_UID_LEN)
+					? REMAPPR_NODE_UID_LEN : self->uid_len;
+	/* hdr + {COMMON,DONGLE} + hw_caps + function_bits + cluster_id + uid */
+	const size_t need = 4U + 2U * 3U + 4U + 4U + 8U + 1U + uid_len;
 	size_t o = 0;
 
-	if (self == NULL || resp == NULL || resp_cap < need) {
+	if (resp_cap < need) {
 		return REMAPPR_RP_ENOSPC;
 	}
 	resp[o++] = REMAPPR_ROLE_DONGLE;
@@ -684,6 +690,11 @@ int remappr_dongle_self_personality(const struct remappr_dongle_self *self,
 	o += 2;
 	hub_wr16(&resp[o], (uint16_t)(self->function_bits >> 16));
 	o += 2;
+	memset(&resp[o], 0, 8U); /* cluster_id 0 */
+	o += 8;
+	resp[o++] = uid_len;
+	memcpy(&resp[o], self->uid, uid_len);
+	o += uid_len;
 	return (int)o;
 }
 

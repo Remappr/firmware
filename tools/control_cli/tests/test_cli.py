@@ -185,3 +185,19 @@ def test_personality_map_function_bits_tail():
     assert function_bits_of(head) is None
     assert function_names(0x18) == "pointer, gamepad"
     assert function_names(0) == "none"
+
+
+def test_personality_map_cluster_identity_tail():
+    from remappr_proto import cluster_identity_of, function_bits_of
+
+    head = bytes([0, 1, 2, 1, 0x00, 0xFF, 0xFF])
+    fns = head + (0x0002).to_bytes(4, "little") + (0x07).to_bytes(4, "little")
+    uid = bytes(range(0xA0, 0xA8))
+    new = fns + (0x1122334455667788).to_bytes(8, "little") + bytes([8]) + uid
+
+    assert cluster_identity_of(fns) is None  # firmware from before the tail
+    assert function_bits_of(new) == 0x07
+    assert cluster_identity_of(new) == (0x1122334455667788, uid)
+    no_chip_id = fns + bytes(8) + bytes([0])
+    assert cluster_identity_of(no_chip_id) == (0, b"")
+    assert cluster_identity_of(new[:-1]) is None  # a short uid

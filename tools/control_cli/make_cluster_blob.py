@@ -17,7 +17,11 @@ No board facts are built in. The coordinator's positions and their keys, the
 follower's keys and geometry, and the follower's UID are all arguments, e.g.:
 
     make_cluster_blob.py --coord-keys a,b,c,d --follower-keys 9 \
-        --follower-uid 0100aa55
+        --follower-uid 5b8478793fc990f6
+
+The follower's UID is the `uid` line `control_cli.py info` prints for it (its
+HELLO bytes). A follower built without CONFIG_REMAPPR_CLUSTER sends the old
+synthetic UID instead: node-id LE, then AA 55 (e.g. 0100aa55).
 """
 from __future__ import annotations
 
@@ -253,11 +257,6 @@ def int_in(lo: int, hi: int):
             raise argparse.ArgumentTypeError(f"{v} not in {lo}..{hi}")
         return v
     return parse
-
-
-def follower_uid(node_id: int) -> bytes:
-    """The 4-byte HELLO UID a follower advertises — node_bus.c nb_send_hello()."""
-    return bytes([node_id & 0xFF, (node_id >> 8) & 0xFF, 0xAA, 0x55])
 
 
 def build_key_behaviors(usages: list):

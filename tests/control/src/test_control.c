@@ -9,6 +9,7 @@
 
 #include <remappr/function.h>
 #include <remappr/control.h>
+#include <remappr/node_uid.h>
 #include <remappr/control_contributor.h>
 #include <remappr/config_blob.h>
 #include <remappr/link_profile.h> /* N6: GET_LINK_LIMITS source-of-truth table */
@@ -1313,8 +1314,8 @@ ZTEST(control, test_get_personality_map_common_0x04)
 	zassert_equal(d[4], REMAPPR_NS_COMMON, "first served namespace is COMMON");
 }
 
-/* §3.4: the u32 function_bits tail follows hw_caps, so a v1 client that stops
- * at hw_caps reads the same bytes as before. */
+/* §3.4: the function_bits, cluster_id and uid tails follow hw_caps, so a v1
+ * client that stops at hw_caps reads the same bytes as before. */
 ZTEST(control, test_personality_map_function_bits_tail)
 {
 	setup_all();
@@ -1328,9 +1329,17 @@ ZTEST(control, test_personality_map_function_bits_tail)
 	const size_t hw_caps_at = 4U + 3U * d[3];
 	const uint16_t dlen = rd16(&resp[URESP_INNER + 4]);
 
-	zassert_equal(dlen, hw_caps_at + 4U + 4U, "hw_caps then a u32 tail");
+	const size_t tail = hw_caps_at + 4U + 4U; /* after function_bits */
+	uint8_t uid[REMAPPR_NODE_UID_LEN];
+
+	zassert_ok(remappr_node_uid(uid), "native_sim has a chip id");
+	zassert_equal(dlen, tail + 8U + 1U + REMAPPR_NODE_UID_LEN,
+		      "hw_caps, function_bits, cluster_id, uid_len, uid");
 	zassert_equal(sys_get_le32(&d[hw_caps_at + 4U]), REMAPPR_FUNCTION_BITS,
 		      "function_bits");
+	zassert_equal(sys_get_le64(&d[tail]), 0U, "no cluster runtime: id 0");
+	zassert_equal(d[tail + 8U], REMAPPR_NODE_UID_LEN, "uid_len");
+	zassert_mem_equal(&d[tail + 9U], uid, REMAPPR_NODE_UID_LEN, "uid");
 }
 
 /* The bit values are a wire ABI (mirrored in remappr_proto.py and protocol.ts). */

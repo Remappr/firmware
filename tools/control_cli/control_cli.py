@@ -195,6 +195,7 @@ from remappr_proto import (
     decode_node_record,
     enum_name,
     function_bits_of,
+    cluster_identity_of,
     function_names,
     hw_cap_names,
     hw_caps_of,
@@ -252,6 +253,12 @@ def cmd_info(ctrl: Control) -> None:
         fns = function_bits_of(pm)
         if fns is not None:
             print(f"  functions     : {function_names(fns)} (0x{fns:08x})")
+        ident = cluster_identity_of(pm)
+        if ident is not None:
+            cid, uid = ident
+            print(f"  cluster       : "
+                  f"{f'0x{cid:016x}' if cid else 'none'}")
+            print(f"  uid           : {uid.hex() if uid else 'unknown'}")
 
 
 def cmd_schema(ctrl: Control) -> None:
