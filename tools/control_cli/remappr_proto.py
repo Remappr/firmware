@@ -162,6 +162,17 @@ NS_INPUT = 0x09  # personality-neutral input verbs (input-layout plan §2)
 NS_SENSOR = 0x0A  # sensor settings of any sensor class (sensor-settings plan §3)
 NS_HOST = 0x0B  # values the host pushes for the screens (display part design §4)
 HOST_GET_KEYS, HOST_SET_VALUE, HOST_CLEAR = 0x01, 0x02, 0x03
+# Cluster identity and members (universal device model §7.1), ns_version 1.
+NS_CLUSTER = 0x0C
+(CLUSTER_GET_INFO, CLUSTER_GET_MEMBERS, CLUSTER_SET_ID, CLUSTER_SET_SIDE,
+ CLUSTER_SPLIT) = 0x01, 0x02, 0x03, 0x04, 0x05
+CLUSTER_SELF = 0  # SET_SIDE / SPLIT short_id: this node
+CLUSTER_MEMBER_LEN = 23
+CLUSTER_ID_SOURCES = {0: "none", 1: "minted", 2: "build", 3: "app"}
+CLUSTER_SIDE_SOURCES = {0: "none", 1: "inferred", 2: "stored", 3: "strap"}
+CLUSTER_LINKS = {0: "self", 1: "node-bus"}
+CLUSTER_EVENT_NAMES = {0x01: "member-joined", 0x02: "member-left",
+                       0x03: "coordinator-changed"}
 HOST_INT, HOST_TEXT, HOST_TIME = 0, 1, 2
 HOST_KEYS = {"time": 0x01, "cpu": 0x02, "ram": 0x03, "media-title": 0x04,
              "media-artist": 0x05, "volume": 0x06, "notification": 0x07,
@@ -355,6 +366,34 @@ def cluster_identity_of(personality_map: bytes) -> tuple[int, bytes] | None:
     return cluster_id, uid
 
 
+def side_name(side: int) -> str:
+    return {0: "left", 1: "right", 0xFF: "unknown"}.get(side, f"member {side}")
+
+
+def decode_cluster_info(d: bytes) -> dict:
+    """GET_CLUSTER_INFO (17 B): u64 id, u8 id_source, u8 mode, u8 fwd_mode,
+    u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side, u8 flags."""
+    (cid, src, mode, fwd, coord, count, me, side,
+     flags) = struct.unpack_from("<QBBBHBBBB", d)
+    return {"id": cid, "id_source": src, "mode": mode, "fwd_mode": fwd,
+            "coordinator": coord, "member_count": count, "my_short_id": me,
+            "my_side": side, "locked": bool(flags & 1), "skew": bool(flags & 2)}
+
+
+def decode_cluster_members(d: bytes) -> tuple[int, list[dict]]:
+    """One GET_MEMBERS page: (total, records)."""
+    total, count = d[0], d[1]
+    out = []
+    for i in range(count):
+        o = 2 + i * CLUSTER_MEMBER_LEN
+        (sid, uid, side, fns, link, role, soc, ma, mi, pa,
+         base) = struct.unpack_from("<H8sBIBBBBBBH", d, o)
+        out.append({"short_id": sid, "uid": uid, "side": side, "function_bits": fns,
+                    "link": link, "role": role, "battery": soc,
+                    "fw": (ma, mi, pa), "position_base": base})
+    return total, out
+
+
 def function_names(bits: int) -> str:
     names = [FUNCTION_NAMES.get(i, f"bit{i}") for i in range(32) if bits >> i & 1]
     return ", ".join(names) or "none"
@@ -373,6 +412,7 @@ EVT_INPUT = 0x01
 # RUCP §7.5 events ride a UCH(EVENT) frame ([0xE2][UCH flag EVENT][event_id|seq|
 # u16 len|payload]) rather than the 0xE0 stream. Event classes = the SUBSCRIBE mask.
 EVT_CLASS_ROLE = 1 << 0     # cluster role transitions (§N4b-3)
+EVT_CLASS_CLUSTER = 1 << 1  # NS_CLUSTER membership events (§7.1)
 EVT_ROLE = 0x01             # event id: payload u8 role | u8 flags | u16 term LE
 
 # enum remappr_input_kind (include/remappr/node_proto_msg.h), append-only.

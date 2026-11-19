@@ -196,6 +196,20 @@ from remappr_proto import (
     enum_name,
     function_bits_of,
     cluster_identity_of,
+    CLUSTER_EVENT_NAMES,
+    CLUSTER_GET_INFO,
+    CLUSTER_GET_MEMBERS,
+    CLUSTER_ID_SOURCES,
+    CLUSTER_LINKS,
+    CLUSTER_SELF,
+    CLUSTER_SET_ID,
+    CLUSTER_SET_SIDE,
+    CLUSTER_SPLIT,
+    EVT_CLASS_CLUSTER,
+    NS_CLUSTER,
+    decode_cluster_info,
+    decode_cluster_members,
+    side_name,
     function_names,
     hw_cap_names,
     hw_caps_of,
@@ -825,6 +839,59 @@ def cmd_host_clear(ctrl: Control, short_id: int = 0) -> None:
     print("  host values cleared")
 
 
+def cmd_cluster_info(ctrl: Control, short_id: int = 0) -> None:
+    """CLUSTER.GET_CLUSTER_INFO."""
+    i = decode_cluster_info(ctrl.read(NS_CLUSTER, CLUSTER_GET_INFO, short_id))
+    cid = f"0x{i['id']:016x}" if i["id"] else "none"
+    print(f"  cluster id    : {cid} ({CLUSTER_ID_SOURCES.get(i['id_source'], i['id_source'])}"
+          f"{', locked' if i['locked'] else ''})")
+    print(f"  mode          : {'coordinated' if i['mode'] == 0 else 'alone'}"
+          f"{' (version skew)' if i['skew'] else ''}")
+    print(f"  forwarding    : {'physical (mode A)' if i['fwd_mode'] else 'resolved (mode B)'}")
+    print(f"  coordinator   : {i['coordinator']}")
+    print(f"  members       : {i['member_count']}")
+    print(f"  this node     : short-id {i['my_short_id']}, side {side_name(i['my_side'])}")
+
+
+def cmd_cluster_members(ctrl: Control, short_id: int = 0) -> None:
+    """CLUSTER.GET_MEMBERS, every page."""
+    start, total = 0, 1
+    while start < total:
+        total, recs = decode_cluster_members(
+            ctrl.read(NS_CLUSTER, CLUSTER_GET_MEMBERS, short_id, bytes([start])))
+        if not recs:
+            break
+        for m in recs:
+            soc = "?" if m["battery"] == 0xFF else f"{m['battery']}%"
+            base = "?" if m["position_base"] == 0xFFFF else m["position_base"]
+            print(f"  {m['short_id']:>5}  uid {m['uid'].hex()}  side {side_name(m['side']):<7} "
+                  f"{CLUSTER_LINKS.get(m['link'], m['link']):<8} fw {'.'.join(map(str, m['fw']))}  "
+                  f"battery {soc}  base {base}  fns {function_names(m['function_bits'])}")
+        start += len(recs)
+
+
+def cmd_cluster_set_id(ctrl: Control, cluster_id: int, short_id: int = 0) -> None:
+    """CLUSTER.SET_CLUSTER_ID (sealed): 0 clears it."""
+    ctrl.mutate(NS_CLUSTER, CLUSTER_SET_ID, short_id, struct.pack("<Q", cluster_id))
+    print(f"  cluster id <- {f'0x{cluster_id:016x}' if cluster_id else 'cleared'}")
+
+
+def cmd_cluster_set_side(ctrl: Control, side: str, short_id: int = 0) -> None:
+    """CLUSTER.SET_SIDE (sealed) on the attached node: left, right, a member
+    index, or clear."""
+    v = {"left": 0, "right": 1, "clear": 0xFF}.get(side)
+    v = int(side, 0) if v is None else v
+    ctrl.mutate(NS_CLUSTER, CLUSTER_SET_SIDE, short_id, struct.pack("<HB", CLUSTER_SELF, v))
+    print(f"  side <- {side_name(v)}")
+
+
+def cmd_cluster_split(ctrl: Control, short_id: int = 0) -> None:
+    """CLUSTER.SPLIT (sealed): the attached node leaves and mints its own id.
+    Refused (ERR_STATE) while it is wired to its cluster."""
+    ctrl.mutate(NS_CLUSTER, CLUSTER_SPLIT, short_id, struct.pack("<H", CLUSTER_SELF))
+    print("  split: this node minted its own cluster id")
+
+
 def _show_status(st: dict) -> str:
     state = SENSOR_STATE_NAMES[st["state"]] if st["state"] < 4 else st["state"]
     count = f" {st['progress']}/{st['total']}" if st["total"] else ""
@@ -1196,7 +1263,11 @@ def print_uch_event(report: bytes) -> None:
     event_id, seq = inner[0], inner[1]
     length = inner[2] | (inner[3] << 8)
     payload = inner[4:4 + length]
-    if event_id == EVT_ROLE and len(payload) >= 4:
+    if ns == NS_CLUSTER and event_id in CLUSTER_EVENT_NAMES and len(payload) >= 3:
+        sid, n = payload[0] | (payload[1] << 8), payload[2]
+        uid = payload[3:3 + n].hex() or "?"
+        print(f"  cluster {CLUSTER_EVENT_NAMES[event_id]} short-id {sid} uid {uid}  seq={seq}")
+    elif event_id == EVT_ROLE and len(payload) >= 4:
         role = "coordinator" if payload[0] else "follower"
         term = payload[2] | (payload[3] << 8)
         extra = (f" term={term}" if term else "") + \
@@ -1224,15 +1295,17 @@ def cmd_monitor(ctrl: Control) -> None:
 
 # pattern-check: skip flat cmd_* handler: subscribe then stream events, no abstraction
 def cmd_watch_role(ctrl: Control) -> None:
-    """Subscribe to cluster role-transition events (RUCP SUBSCRIBE_EVENTS, §7.5)
-    and stream them until Ctrl-C, then unsubscribe."""
+    """Subscribe to cluster role-transition and membership events (RUCP
+    SUBSCRIBE_EVENTS, §7.5) and stream them until Ctrl-C, then unsubscribe."""
     data = ctrl.universal_ok(NS_COMMON, CMD_SUBSCRIBE_EVENTS, 0,
-                             struct.pack("<I", EVT_CLASS_ROLE))
+                             struct.pack("<I", EVT_CLASS_ROLE | EVT_CLASS_CLUSTER))
     active = struct.unpack("<I", data[:4])[0] if len(data) >= 4 else 0
     if not (active & EVT_CLASS_ROLE):
         print(f"  warning: device did not accept the ROLE class "
               f"(active mask 0x{active:08x})")
-    print("  watching cluster role transitions (Ctrl-C to stop)...")
+    if not (active & EVT_CLASS_CLUSTER):
+        print("  (no cluster membership events: the device has no CLUSTER namespace)")
+    print("  watching cluster role and membership (Ctrl-C to stop)...")
     try:
         while True:
             report = ctrl.read_report(timeout_ms=1000)
@@ -1247,7 +1320,7 @@ def cmd_watch_role(ctrl: Control) -> None:
     finally:
         try:
             ctrl.universal_ok(NS_COMMON, CMD_UNSUBSCRIBE, 0,
-                              struct.pack("<I", EVT_CLASS_ROLE))
+                              struct.pack("<I", EVT_CLASS_ROLE | EVT_CLASS_CLUSTER))
         except (ControlError, OSError):
             pass
 
@@ -1632,7 +1705,16 @@ def build_parser() -> argparse.ArgumentParser:
     hs.add_argument("kind", choices=("int", "text", "time"))
     hs.add_argument("value")
     hc = sub.add_parser("host-clear", help="HOST.CLEAR_HOST_VALUES")
-    for sp in (hk, hs, hc):
+    ci = sub.add_parser("cluster-info", help="CLUSTER.GET_CLUSTER_INFO")
+    cm = sub.add_parser("cluster-members", help="CLUSTER.GET_MEMBERS (every page)")
+    cid = sub.add_parser("cluster-set-id", help="CLUSTER.SET_CLUSTER_ID <id> (0 clears)")
+    cid.add_argument("cluster_id", type=lambda x: int(x, 0))
+    csd = sub.add_parser("cluster-set-side",
+                         help="CLUSTER.SET_SIDE <left|right|clear|index> on this node")
+    csd.add_argument("side")
+    csp = sub.add_parser("cluster-split",
+                         help="CLUSTER.SPLIT: this node leaves (unplug it from the cluster first)")
+    for sp in (hk, hs, hc, ci, cm, cid, csd, csp):
         sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                         help="a node behind the dongle (default: the attached device)")
     sc = sub.add_parser("sensor-cal",
@@ -1700,7 +1782,7 @@ def build_parser() -> argparse.ArgumentParser:
     cd.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
     sub.add_parser("watch-role",
-                   help="SUBSCRIBE_EVENTS: stream cluster role transitions (Ctrl-C)")
+                   help="stream cluster role + membership events (SUBSCRIBE_EVENTS)")
     up = sub.add_parser("unpair",
                         help="COMMON.UNPAIR_RADIO (node forgets its dongle bond)")
     up.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -1791,6 +1873,11 @@ COMMANDS = {
     "host-keys": lambda c, a: cmd_host_keys(c, a.short_id),
     "host-set": lambda c, a: cmd_host_set(c, a.key, a.kind, a.value, a.short_id),
     "host-clear": lambda c, a: cmd_host_clear(c, a.short_id),
+    "cluster-info": lambda c, a: cmd_cluster_info(c, a.short_id),
+    "cluster-members": lambda c, a: cmd_cluster_members(c, a.short_id),
+    "cluster-set-id": lambda c, a: cmd_cluster_set_id(c, a.cluster_id, a.short_id),
+    "cluster-set-side": lambda c, a: cmd_cluster_set_side(c, a.side, a.short_id),
+    "cluster-split": lambda c, a: cmd_cluster_split(c, a.short_id),
     "sensor-cal": lambda c, a: cmd_sensor_cal(c, a.sensor, a.step, a.proc, a.watch,
                                               a.short_id, a.ch),
     "sensor-metrics": lambda c, a: cmd_sensor_metrics(c, a.sensor, a.short_id, ch=a.ch),

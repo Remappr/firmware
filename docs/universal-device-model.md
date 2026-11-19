@@ -703,8 +703,27 @@ gates every namespace since client #132 (`KNOWN_NS_VERSION`).
 | EVENT | MEMBER_JOINED / MEMBER_LEFT / COORDINATOR_CHANGED | — | — | `u16 short_id, u8 uid_len, uid[]` via SUBSCRIBE_EVENTS (RUCP §7.5) |
 
 Member records are fixed-size (23 bytes; `uid` is the 64-bit node UID, §9.4) so
-a page fits the smallest transport chunk; the host pages with `start` until
-`start + count == total`.
+a page fits the smallest transport chunk: at most 2 records, 48 bytes with the
+header, the unsealed chunk. The host pages with `start` until
+`start + count == total`. The answering node lists itself first (`link` 0), then
+the members it heard: a coordinator every member's HELLO or NODE_DESCRIPTOR, a
+follower only itself. `battery_soc` is 0xFF and `position_base` 0xFFFF until D3
+parts 7 and 2 fill them. Events use class bit 1 (`CLUSTER`) of
+SUBSCRIBE_EVENTS, event ids 0x01 / 0x02 / 0x03 in the order above; a
+COORDINATOR_CHANGED for a remote coordinator carries `uid_len` 0.
+
+**Rulings (2026-11-19, D3 part 3):**
+
+- **SPLIT refuses while wired.** A wire is enough to be in a cluster (Q2), so
+  SPLIT answers ERR_STATE while any cluster link is up; with none (dongle-only,
+  wireless) the member mints a fresh id.
+- **SET_SIDE and SPLIT act on the node they are sent to.** `short_id` must be 0
+  or the node's own; another member answers ERR_ARG. The app reaches another
+  member by sending the verb to it through CLUSTER.RELAY (§7.3), sealed with that
+  member's session, so no node ever changes another.
+- **MERGE comes with the relay** (D3 part 4) and answers ERR_CMD until then.
+  SET_CLUSTER_ID covers the wired case: members adopt an app-set id from the
+  coordinator's ROSTER_SYNC (§5.1).
 
 ### 7.2 Stable node UID on the wire
 

@@ -141,3 +141,55 @@ def test_part_io_paged(node, link, capsys):
     cc.cmd_part_io(link, 0)
     out = capsys.readouterr().out
     assert "7 io entries" in out and out.count("abs") == 7 and "wake" in out
+
+
+# ---- CLUSTER namespace (universal device model §7.1) -------------------------
+
+def test_cluster_info(node, link, capsys):
+    from remappr_proto import NS_CLUSTER
+    info = struct.pack("<QBBBHBBBB", 0x1122334455667788, 3, 0, 1, 0, 2, 0, 1, 1)
+    node.handlers[(NS_CLUSTER, 0x01)] = lambda a, t: (OK, info)
+    cc.cmd_cluster_info(link)
+    out = capsys.readouterr().out
+    assert "0x1122334455667788 (app, locked)" in out
+    assert "coordinated" in out and "physical" in out
+    assert "short-id 0, side right" in out
+
+
+def test_cluster_members_pages(node, link, capsys):
+    from remappr_proto import NS_CLUSTER
+
+    def rec(sid, side):
+        return struct.pack("<H8sBIBBBBBBH", sid, bytes([sid]) * 8, side, 0x0F, 1, 4,
+                           0xFF, 1, 2, 3, 0xFFFF)
+
+    recs = [rec(0, 0), rec(5, 1), rec(6, 0xFF)]
+    starts = []
+
+    def page(arg, target):
+        start = arg[0]
+        starts.append(start)
+        chunk = recs[start:start + 2]
+        return OK, bytes([len(recs), len(chunk)]) + b"".join(chunk)
+
+    node.handlers[(NS_CLUSTER, 0x02)] = page
+    cc.cmd_cluster_members(link)
+    out = capsys.readouterr().out
+    assert starts == [0, 2], "pages until start + count == total"
+    assert "uid 0505050505050505  side right" in out
+    assert "side unknown" in out and "battery ?" in out and "fw 1.2.3" in out
+
+
+def test_cluster_identity_verbs_send_bytes(node, link, capsys):
+    from remappr_proto import NS_CLUSTER
+    got = {}
+    for cmd in (0x03, 0x04, 0x05):
+        node.handlers[(NS_CLUSTER, cmd)] = (lambda c: lambda a, t: (got.__setitem__(c, a), (OK, b""))[1])(cmd)
+    cc.cmd_cluster_set_id(link, 0x0102030405060708)
+    cc.cmd_cluster_set_side(link, "right")
+    cc.cmd_cluster_split(link)
+    assert got[0x03] == bytes([8, 7, 6, 5, 4, 3, 2, 1])
+    assert got[0x04] == bytes([0, 0, 1]), "short_id 0 = this node, side right"
+    assert got[0x05] == bytes([0, 0])
+    cc.cmd_cluster_set_side(link, "clear")
+    assert got[0x04] == bytes([0, 0, 0xFF])
