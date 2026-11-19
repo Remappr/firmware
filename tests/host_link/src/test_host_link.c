@@ -229,6 +229,70 @@ ZTEST(host_link, test_switch_releases_outgoing_link)
 	zassert_true(bit_set(rec[1].bitmap, 0x04));
 }
 
+/* §5.4: a switch to or from an isolated sink (the cluster uplink) keeps keys
+ * held across it off the new link until they are released and pressed again,
+ * so a key the old path already typed never types twice. */
+static const struct remappr_hid_sink sink_uplink = {
+	.name = "cluster", .priority = REMAPPR_XPORT_USB + 1U,
+	.ready = mock1_ready, .set_key = mock1_set_key,
+	.set_modifiers = mock1_set_modifiers, .submit = mock1_submit,
+	.isolated = true,
+};
+
+ZTEST(host_link, test_isolated_switch_suppresses_held_keys)
+{
+	struct remappr_kbd_state s = {0};
+
+	zassert_ok(remappr_host_link_register(&sink_usb));
+	zassert_ok(remappr_host_link_register(&sink_uplink));
+	rec[0].ready = true; /* alone: typing on the node's own USB */
+	remappr_kbd_set_modifiers(&s, 0x02);
+	remappr_kbd_set_key(&s, 0x04, true);
+	(void)remappr_host_link_submit(&s);
+	zassert_true(bit_set(rec[0].bitmap, 0x04));
+
+	rec[1].ready = true; /* the uplink comes up: coordinated */
+	remappr_kbd_set_key(&s, 0x05, true); /* a fresh press on the same report */
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_uplink);
+	zassert_false(bit_set(rec[0].bitmap, 0x04), "released on the link it left");
+	zassert_false(bit_set(rec[1].bitmap, 0x04), "held across the switch: not re-pressed");
+	zassert_equal(rec[1].modifiers, 0, "a held modifier is suppressed too");
+	zassert_true(bit_set(rec[1].bitmap, 0x05), "a key pressed after the switch goes");
+
+	/* Release 0x04, press it again: now it goes out. */
+	remappr_kbd_set_key(&s, 0x04, false);
+	(void)remappr_host_link_submit(&s);
+	zassert_false(bit_set(rec[1].bitmap, 0x04));
+	remappr_kbd_set_key(&s, 0x04, true);
+	(void)remappr_host_link_submit(&s);
+	zassert_true(bit_set(rec[1].bitmap, 0x04), "re-pressed after the switch");
+	zassert_equal(rec[1].modifiers, 0, "the modifier is still held from before");
+
+	/* The uplink drops back to alone: everything held stays off USB. */
+	rec[1].ready = false;
+	(void)remappr_host_link_submit(&s);
+	zassert_equal_ptr(remappr_host_link_active(), &sink_usb);
+	zassert_false(bit_set(rec[0].bitmap, 0x04));
+	zassert_false(bit_set(rec[0].bitmap, 0x05));
+	zassert_false(bit_set(rec[1].bitmap, 0x04), "released on the uplink it left");
+}
+
+/* An ordinary switch (no isolated sink) still carries held keys over. */
+ZTEST(host_link, test_plain_switch_carries_held_keys)
+{
+	struct remappr_kbd_state s = {0};
+
+	register_all();
+	rec[0].ready = true;
+	remappr_kbd_set_key(&s, 0x04, true);
+	(void)remappr_host_link_submit(&s);
+	rec[0].ready = false;
+	rec[1].ready = true;
+	(void)remappr_host_link_submit(&s);
+	zassert_true(bit_set(rec[1].bitmap, 0x04), "USB -> dongle keeps the key held");
+}
+
 /* The settled modifiers + bitmap fan out verbatim to the active sink. */
 ZTEST(host_link, test_fanout_matches_state)
 {

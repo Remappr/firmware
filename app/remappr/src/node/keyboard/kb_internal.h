@@ -25,6 +25,9 @@
 #include <zephyr/devicetree.h>
 
 #include <remappr/app_loop.h> /* wake the run loop from another thread */
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/node_bus.h> /* the follower routing predicates below */
+#endif
 
 /* ---- Physical layout + position mapping (owned by kb_layout.c) -----------
  *
@@ -383,6 +386,47 @@ void engine_report(void *user, const struct remappr_kbd_state *state);
  * dropped release must not stay held on the host until the next key event.
  * Owned by kb_sinks.c; the run loop calls it every tick (cheap when idle). */
 void kb_report_retry(void);
+/* Re-drive the engine's current report through the arbiter now (a link switch). */
+void kb_report_redrive(void);
+
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+/* The cluster uplink (kb_uplink.c, §5.4). */
+void kb_uplink_register(void);
+bool kb_uplink_active(void);
+void kb_uplink_poll(void);
+void kb_uplink_set_mode(uint8_t cluster_mode);
+void kb_uplink_apply_config(const uint8_t *buf, size_t len);
+#endif
+
+/* A follower that forwards its input itself, not through the arbiter: a
+ * node-bus build without the cluster uplink. */
+/* Pointer edges are forwarded as edges, not through the arbiter: on a follower
+ * while coordinated (or always, without the uplink). */
+static inline bool kb_pointer_forwards(void)
+{
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	return kb_uplink_active();
+#elif defined(CONFIG_REMAPPR_NODE_BUS)
+	return !remappr_node_bus_is_main();
+#else
+	return false;
+#endif
+}
+
+/* Mode-A raw positions go upstream only while coordinated: alone, this node's
+ * own engine types them. */
+static inline bool kb_positions_forward(void)
+{
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	return kb_uplink_active();
+#else
+	return true;
+#endif
+}
+
+#define KB_FOLLOWER_FORWARDS()                                                   \
+	(IS_ENABLED(CONFIG_REMAPPR_NODE_BUS) && !IS_ENABLED(CONFIG_REMAPPR_CLUSTER_UPLINK) && \
+	 !remappr_node_bus_is_main())
 
 /* ---- Node-bus HID forwarding (P7 universal node; owned by kb_node_bus.c) ----
  *

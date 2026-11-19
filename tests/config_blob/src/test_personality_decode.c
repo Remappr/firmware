@@ -9,6 +9,7 @@
  */
 
 #include "blob_builder.h"
+#include <remappr/cluster_id.h>
 #include <zephyr/ztest.h>
 
 /* Build a minimal valid blob; @p p, when non-NULL, appends a personality table. */
@@ -276,6 +277,46 @@ ZTEST(blob_personality, test_fwd_mode_bad_version_rejected)
 
 	build(&b, per_bad_version);
 	zassert_equal(remappr_config_decode_fwd_mode(b.buf, b.len, &fm),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
+/* §5.4 cluster_mode, byte 3: ALONE decodes; the old reserved 0, a shorter
+ * table and an absent table all read AUTO. */
+static void per_cluster_alone(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_put8(b, 0);                          /* role_flags */
+	bb_put8(b, REMAPPR_FWD_MODE_PHYSICAL);  /* fwd_mode */
+	bb_put8(b, REMAPPR_CLUSTER_MODE_ALONE); /* cluster_mode */
+	bb_table_end(b);
+}
+
+ZTEST(blob_personality, test_cluster_mode)
+{
+	struct bb b;
+	uint8_t cm = 0xFF;
+	uint8_t fm = 0xFF;
+
+	build(&b, per_cluster_alone);
+	zassert_ok(remappr_config_decode_cluster_mode(b.buf, b.len, &cm));
+	zassert_equal(cm, REMAPPR_CLUSTER_MODE_ALONE);
+	zassert_ok(remappr_config_decode_fwd_mode(b.buf, b.len, &fm));
+	zassert_equal(fm, REMAPPR_FWD_MODE_PHYSICAL, "the byte before is still fwd_mode");
+
+	build(&b, per_fwd_physical); /* reserved 0 in byte 3 */
+	zassert_ok(remappr_config_decode_cluster_mode(b.buf, b.len, &cm));
+	zassert_equal(cm, REMAPPR_CLUSTER_MODE_AUTO);
+	build(&b, per_role_follower); /* two bytes */
+	cm = 0xFF;
+	zassert_ok(remappr_config_decode_cluster_mode(b.buf, b.len, &cm));
+	zassert_equal(cm, REMAPPR_CLUSTER_MODE_AUTO);
+	build(&b, NULL);
+	cm = 0xFF;
+	zassert_ok(remappr_config_decode_cluster_mode(b.buf, b.len, &cm));
+	zassert_equal(cm, REMAPPR_CLUSTER_MODE_AUTO);
+	build(&b, per_bad_version);
+	zassert_equal(remappr_config_decode_cluster_mode(b.buf, b.len, &cm),
 		      REMAPPR_CONFIG_ERR_TABLE_VER);
 }
 

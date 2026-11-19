@@ -1103,6 +1103,9 @@ static uint32_t control_features(const struct remappr_control *c)
 #ifdef CONFIG_REMAPPR_PART
 	f |= REMAPPR_FEAT_TBL_SENSOR_V2;
 #endif
+#ifdef CONFIG_REMAPPR_CLUSTER_UPLINK
+	f |= REMAPPR_FEAT_CLUSTER_MODE; /* applies the cluster_mode byte */
+#endif
 #if defined(CONFIG_REMAPPR_CONTROL_NS_UNPAIR)
 	/* The unpair key / button rides the same hook as UNPAIR_RADIO. */
 	f |= (c->unpair != NULL) ? REMAPPR_FEAT_UNPAIR_ACTION : 0U;
