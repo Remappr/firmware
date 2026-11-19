@@ -430,12 +430,38 @@ bool remappr_node_bus_src_geometry(uint8_t src, uint8_t *rows_out, uint8_t *cols
 bool remappr_node_bus_position_mode_active(void);
 
 /**
- * Load an authoritative config blob into this node's dual-slot store (§19), so
- * the node becomes a cluster source and advertises the blob's (version, crc32)
- * in its heartbeats. Requires CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC. @return 0,
- * -EINVAL if the blob is invalid/too large, or -ENOTSUP if config-sync is off.
+ * Load an authoritative config blob into this node's dual-slot RAM store (§19),
+ * so the node becomes a cluster source and advertises the blob's (version,
+ * crc32) in its heartbeats. Requires CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE.
+ * @return 0, -EINVAL if the blob is invalid/too large, or -ENOTSUP without it.
  */
 int remappr_node_bus_load_config(const uint8_t *blob, size_t len);
+
+/**
+ * Where the node bus reads the config it serves to its children and hands the
+ * one it pulled from its parent (docs/universal-device-model.md §5.5). A real
+ * image registers its config store (device_config); without one, an image with
+ * CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE uses the node bus's own RAM store.
+ */
+struct remappr_node_bus_config_src {
+	/** The active blob. @return 0, or -ENOENT when none. Node-bus thread. */
+	int (*active)(const uint8_t **blob, size_t *len);
+	/** Adopt a pulled blob whose CRC matched. @return 0 when adopted,
+	 *  -EINPROGRESS when the owner adopts it on its own thread and then calls
+	 *  remappr_node_bus_config_adopted() (the blob stays valid until then),
+	 *  or -REMAPPR_CLUSTER_REFUSE_* when it keeps its own. Node-bus thread. */
+	int (*adopt)(const uint8_t *blob, size_t len);
+};
+
+/** Register the config source (once, before remappr_node_bus_init()). */
+void remappr_node_bus_set_config_src(const struct remappr_node_bus_config_src *src);
+
+/** The active config is now @p version / @p crc (0 / 0: none), after any commit
+ *  of the source, pushed or pulled. Any thread. */
+void remappr_node_bus_config_changed(uint32_t version, uint32_t crc);
+
+/** An -EINPROGRESS adoption finished: 0, or -REMAPPR_CLUSTER_REFUSE_*. Any thread. */
+void remappr_node_bus_config_adopted(int rc);
 
 /** Active replicated config version (0 = none / config-sync disabled). */
 uint32_t remappr_node_bus_config_version(void);

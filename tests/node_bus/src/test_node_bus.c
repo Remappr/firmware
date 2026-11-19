@@ -21,6 +21,7 @@
 #include <remappr/node_election.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
+#include <remappr/cluster_ns.h> /* REMAPPR_CLUSTER_REFUSE_* */
 #include <remappr/config_blob.h> /* REMAPPR_FWD_MODE_*, personality decoders */
 #include <remappr/link_profile.h> /* N6 baud-switch: link profile + knob limits */
 
@@ -181,8 +182,38 @@ __maybe_unused static void inject_hello_pos(uint16_t src, const uint8_t *uid,
 
 /* ---- shared setup -------------------------------------------------------- */
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) && \
+	!IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE)
+/* An image's own config store (§5.5): hands every pulled blob back later. */
+static uint8_t src_got[256];
+static int src_adopts;
+
+static int src_active(const uint8_t **blob, size_t *len)
+{
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	return -ENOENT;
+}
+
+static int src_adopt(const uint8_t *blob, size_t len)
+{
+	memcpy(src_got, blob, MIN(len, sizeof(src_got)));
+	src_adopts++;
+	return -EINPROGRESS;
+}
+
+static const struct remappr_node_bus_config_src test_src = {
+	.active = src_active,
+	.adopt = src_adopt,
+};
+#endif
+
 static void *nb_setup(void)
 {
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) && \
+	!IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE)
+	remappr_node_bus_set_config_src(&test_src);
+#endif
 	sink_count = 0;
 	remappr_node_bus_set_input_sink(on_input, NULL);
 	zassert_ok(remappr_node_bus_init(), "node_bus init failed");
@@ -314,6 +345,14 @@ ZTEST(node_bus_config_sync, test_main_serves_and_converges)
 	inject_control(REMAPPR_PKT_TIME_SYNC, 7, sb, (uint16_t)sn);
 	k_sleep(K_MSEC(40));
 
+	/* A child built without config-sync heartbeats the bare 4-byte hash: the
+	 * join still completes (it used to sit in CONFIG_CHECK for good). */
+	const uint8_t legacy_hb[4] = {0x11, 0x22, 0x33, 0x44};
+
+	inject_control(REMAPPR_PKT_HEARTBEAT, 7, legacy_hb, sizeof(legacy_hb));
+	k_sleep(K_MSEC(40));
+	zassert_true(remappr_node_bus_port_ready(0), "a child without config-sync never joined");
+
 	/* We advertise a stale config (v0) -> the main wants to sync us. */
 	cfg_send_heartbeat(7, 0, 0);
 	k_sleep(K_MSEC(40));
@@ -383,6 +422,7 @@ static void cfg_drive_child_ready(uint16_t my_id)
 	zassert_true(remappr_node_bus_port_ready(0), "child not READY");
 }
 
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE)
 /* A child holding no config pulls its parent's newer blob and adopts it. */
 ZTEST(node_bus_config_sync, test_child_pulls_stale_config)
 {
@@ -497,6 +537,80 @@ ZTEST(node_bus_config_sync, test_child_retries_stall_and_skips_failed_blob)
 	zassert_true(tx_has_control(REMAPPR_PKT_CONFIG_SYNC),
 		     "a new parent identity must start a pull");
 }
+
+#else /* an image's own config source (§5.5): async adopt, refusal latch */
+
+/* Advertise @p hdr, answer the REQ with the whole @p blob in one CHUNK. */
+static void cfg_serve(const struct bb *blob, const struct remappr_blob_header *hdr)
+{
+	uint8_t reqbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t reqlen = 0;
+
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	cfg_send_heartbeat(0, hdr->config_version, hdr->crc32);
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_get_control(REMAPPR_PKT_CONFIG_SYNC, reqbuf, &reqlen),
+		     "child did not start the pull");
+
+	struct remappr_cfgsync_chunk chunk = {
+		.version = hdr->config_version,
+		.total_len = blob->len,
+		.blob_crc = hdr->crc32,
+		.len = (uint16_t)blob->len,
+		.data = blob->buf,
+	};
+	uint8_t cbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	int cn = remappr_cfgsync_chunk_encode(&chunk, cbuf, sizeof(cbuf));
+
+	zassert_true(cn > 0, "chunk encode failed (%d)", cn);
+	inject_control(REMAPPR_PKT_CONFIG_SYNC, 0, cbuf, (uint16_t)cn);
+	k_sleep(K_MSEC(60));
+}
+
+ZTEST(node_bus_config_sync, test_source_adopts_later_and_refusal_latches)
+{
+	struct bb blob;
+	struct remappr_blob_header hdr;
+
+	cfg_drive_child_ready(3);
+	cfg_build_blob(&blob, 2);
+	zassert_equal(remappr_blob_validate(blob.buf, blob.len, &hdr), REMAPPR_CONFIG_OK);
+
+	cfg_serve(&blob, &hdr);
+	zassert_equal(src_adopts, 1, "the pulled blob goes to the source");
+	zassert_mem_equal(src_got, blob.buf, blob.len, "the source gets the whole blob");
+	zassert_equal(remappr_node_bus_config_version(), 0, "adopted only when it says so");
+
+	/* While the source adopts, the same identity starts no second pull. */
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	cfg_send_heartbeat(0, hdr.config_version, hdr.crc32);
+	k_sleep(K_MSEC(40));
+	zassert_false(tx_has_control(REMAPPR_PKT_CONFIG_SYNC), "pulled again mid-adopt");
+
+	/* The source refuses it: latched, never pulled again. */
+	remappr_node_bus_config_adopted(-REMAPPR_CLUSTER_REFUSE_TABLE);
+	k_sleep(K_MSEC(40));
+	cfg_send_heartbeat(0, hdr.config_version, hdr.crc32);
+	k_sleep(K_MSEC(40));
+	zassert_false(tx_has_control(REMAPPR_PKT_CONFIG_SYNC), "a refused blob was re-pulled");
+
+	/* The parent re-HELLOs after its COMMIT (the link stays up, we drop back to
+	 * HELLO_SENT): its next identity must still be pulled. */
+	inject_hello(0);
+	k_sleep(K_MSEC(40));
+
+	/* A newer one is adopted; the identity comes from the source's commit. */
+	cfg_build_blob(&blob, 3);
+	zassert_equal(remappr_blob_validate(blob.buf, blob.len, &hdr), REMAPPR_CONFIG_OK);
+	cfg_serve(&blob, &hdr);
+	zassert_equal(src_adopts, 2);
+	remappr_node_bus_config_changed(hdr.config_version, hdr.crc32);
+	remappr_node_bus_config_adopted(0);
+	k_sleep(K_MSEC(40));
+	zassert_equal(remappr_node_bus_config_version(), 3);
+	zassert_equal(remappr_node_bus_config_crc(), hdr.crc32);
+}
+#endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE */
 
 #endif /* CONFIG_REMAPPR_NODE_BUS_MAIN (config-sync role) */
 

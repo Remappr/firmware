@@ -314,19 +314,35 @@ static inline void nb_roster_publish(void) {}
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include <remappr/config_store.h>
 
+#include <remappr/cluster_ns.h> /* REMAPPR_CLUSTER_REFUSE_* */
+
 #define NB_CFG_MAX  CONFIG_REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
 
-/* The config identity (version, crc) + dual-slot store + puller reassembly buffer
+/* The config identity (version, crc) + config source + puller reassembly buffer
  * + receiver + in-progress flag live in the core TU; the §19 exchange reaches
- * them here. The RAM slots, scratch and flash backend stay private to the core. */
+ * them here. The RAM store (when built) stays private to the core. */
 extern uint8_t nb_cfg_reasm[NB_CFG_MAX];
-extern struct remappr_config_store nb_store;
 extern struct remappr_cfgsync_rx   nb_rx;
 extern bool     nb_pulling;
 extern uint32_t nb_cfg_version;
 extern uint32_t nb_cfg_crc;
+extern const struct remappr_node_bus_config_src *nb_cfg_src;
 
 void nb_cfg_refresh_ident(void);
+/* An adoption the source finished later (remappr_node_bus_config_adopted). */
+void nb_cfg_adopt_done(int rc);
+/* §5.5: with a cluster PSK, true only for the (version, crc) the last MAC'd
+ * ROSTER_SYNC named; without one, always true (the wire is trusted). */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ROSTER)
+bool nb_roster_config_named(uint32_t version, uint32_t crc);
+#else
+static inline bool nb_roster_config_named(uint32_t version, uint32_t crc)
+{
+	(void)version;
+	(void)crc;
+	return true;
+}
+#endif
 void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload, uint16_t len);
 void nb_cfg_on_parent_ident(struct nb_port *p, uint32_t version, uint32_t crc);
 void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload, uint16_t len);

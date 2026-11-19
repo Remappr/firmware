@@ -86,7 +86,8 @@ int remappr_roster_encode(const struct remappr_roster *r,
 
 	const size_t ent = REMAPPR_ROSTER_WIRE_MIN +
 			   (size_t)r->count * REMAPPR_ROSTER_ENTRY_WIRE;
-	const size_t need = ent + (r->has_cluster ? REMAPPR_ROSTER_CLUSTER_WIRE : 0U);
+	const size_t ct = ent + (r->has_cluster ? REMAPPR_ROSTER_CLUSTER_WIRE : 0U);
+	const size_t need = ct + (r->has_config ? REMAPPR_ROSTER_CONFIG_WIRE : 0U);
 
 	if (out_cap < need) {
 		return -1;
@@ -96,7 +97,8 @@ int remappr_roster_encode(const struct remappr_roster *r,
 	out[2] = (uint8_t)(r->main_id & 0xFFU);
 	out[3] = (uint8_t)(r->main_id >> 8);
 	out[4] = r->count;
-	out[5] = r->has_cluster ? REMAPPR_ROSTER_FLAG_CLUSTER : 0U;
+	out[5] = (r->has_cluster ? REMAPPR_ROSTER_FLAG_CLUSTER : 0U) |
+		 (r->has_config ? REMAPPR_ROSTER_FLAG_CONFIG : 0U);
 	for (uint8_t i = 0; i < r->count; i++) {
 		uint8_t *e = &out[REMAPPR_ROSTER_WIRE_MIN +
 				  (size_t)i * REMAPPR_ROSTER_ENTRY_WIRE];
@@ -111,6 +113,12 @@ int remappr_roster_encode(const struct remappr_roster *r,
 			out[ent + (size_t)i] = (uint8_t)(r->cluster_id >> (8 * i));
 		}
 		out[ent + 8U] = r->id_source;
+	}
+	if (r->has_config) {
+		for (int i = 0; i < 4; i++) {
+			out[ct + (size_t)i] = (uint8_t)(r->config_version >> (8 * i));
+			out[ct + 4U + (size_t)i] = (uint8_t)(r->config_crc >> (8 * i));
+		}
 	}
 	return (int)need;
 }
@@ -161,6 +169,19 @@ int remappr_roster_decode(const uint8_t *in, size_t len,
 			r->cluster_id |= (uint64_t)in[ct + (size_t)i] << (8 * i);
 		}
 		r->id_source = in[ct + 8U];
+	}
+
+	/* The config tail follows the cluster tail when that is on the wire. */
+	const size_t cf = ct + (((in[5] & REMAPPR_ROSTER_FLAG_CLUSTER) != 0U)
+					? REMAPPR_ROSTER_CLUSTER_WIRE : 0U);
+
+	if ((in[5] & REMAPPR_ROSTER_FLAG_CONFIG) != 0U &&
+	    len >= cf + REMAPPR_ROSTER_CONFIG_WIRE) {
+		r->has_config = true;
+		for (int i = 0; i < 4; i++) {
+			r->config_version |= (uint32_t)in[cf + (size_t)i] << (8 * i);
+			r->config_crc |= (uint32_t)in[cf + 4U + (size_t)i] << (8 * i);
+		}
 	}
 	return 0;
 }

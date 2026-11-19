@@ -133,6 +133,15 @@ size_t remappr_device_config_dispatch_relayed(const uint8_t *req, size_t len,
  */
 struct remappr_control *remappr_device_config_control(void);
 
+/**
+ * Adopt a config that did not come through the control verbs (a cluster
+ * member's CONFIG_SYNC pull, §5.5): the same gate as COMMIT, then stored,
+ * persisted and applied. Owner thread only. @return 0, -EFBIG (larger than the
+ * store), -ENODEV (another personality), -EBADMSG (a table this image refuses),
+ * or -EIO (not stored: an older version, or flash).
+ */
+int remappr_device_config_adopt(const uint8_t *blob, size_t len);
+
 /** True when a stored config is active; its config_version goes to
  *  @p version_out (may be NULL). */
 bool remappr_device_config_active(uint32_t *version_out);
