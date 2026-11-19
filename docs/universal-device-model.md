@@ -627,6 +627,30 @@ Both paths, as ruled:
   sees a different identity and the app decides which wins (the app pushes the
   same blob to all members in the normal flow).
 
+Rulings (2026-11-19, D3 part 6):
+
+- **The gate is the member's.** Every member pulls the same blob; its own
+  device_config gate (personality, then every table's check) decides, as for a
+  pushed blob (`remappr_device_config_adopt()`). A blob it cannot take is
+  latched, it keeps its own config, and NS_CLUSTER event `CONFIG_REFUSED` (0x04:
+  u16 short_id, u8 9, u32 version, u32 crc, u8 reason) tells the app: another
+  device, a table it cannot apply, too big
+  (`CONFIG_REMAPPR_NODE_BUS_CONFIG_MAX_BYTES`), another firmware major, or not
+  stored. No per-member blobs, so every member's identity can equal the
+  coordinator's.
+- **A synced blob's role and `cluster_mode` do not apply.** A member records
+  that its active config came from the coordinator (settings
+  `remappr/cluster/synced`); it then keeps its own role (build, election) and
+  runs `cluster_mode` AUTO. A direct host push clears the mark.
+- **Authenticated identity.** With a cluster PSK, ROSTER_SYNC (MAC'd) carries
+  the coordinator's `u32 config_version, u32 config_crc` (flags bit 1, after the
+  cluster tail) and a member adopts only that identity; the chunks are checked
+  against its CRC. Without a PSK the wire is trusted, as for the roster.
+- **Where it lives.** The node bus serves and adopts through a config source
+  (`remappr_node_bus_set_config_src()`): the keyboard registers device_config
+  and adopts on its run loop; the private RAM store is built only for images
+  without a store (cluster_sim, tests).
+
 ### 5.6 Join
 
 - **Wired: automatic.** Plug the halves together; they elect and adopt one id.
@@ -683,8 +707,11 @@ Ruling Q9:
 - **Wire:** caps-gated as today (§0 wire rule); a feature runs only between
   members that both set its bit.
 - **Coordinated mode needs the same firmware major** on every member. A member
-  with another major runs alone; GET_MEMBERS shows each member's version and the
-  app warns and offers "update all members".
+  with another major runs alone (its uplink is never ready) and does not take
+  the coordinator's config (CONFIG_REFUSED, reason major). The major is the one
+  in its parent's HELLO cluster tail. GET_MEMBERS shows each member's version,
+  and the app derives the skew warning from it (no flag on the wire) and offers
+  "update all members".
 - **Config:** CONFIG_SYNC and the app send a member only tables its GET_LIMITS
   feature bits accept (§7.8).
 - **Updating a cluster:** the app updates followers first, then the coordinator,

@@ -41,6 +41,13 @@ tests:
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=n
       - CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC=y
+  remappr.node_bus.config_sync_src:
+    # §5.5: a real image's own config source (no RAM store), adopting later.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+      - CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC=y
+      - CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE=n
   remappr.node_bus.config_sync_main:
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
     extra_configs:

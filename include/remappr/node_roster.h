@@ -24,6 +24,10 @@
  *     count × { u16 node_id, u8 role, u8 personality }
  *     u64 cluster_id, u8 id_source   iff flags & REMAPPR_ROSTER_FLAG_CLUSTER
  *                                    (docs/universal-device-model.md §5.1)
+ *     u32 config_version, u32 config_crc
+ *                                    iff flags & REMAPPR_ROSTER_FLAG_CONFIG: the
+ *                                    coordinator's active config, so a member
+ *                                    adopts only what a MAC'd roster names (§5.5)
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -50,6 +54,12 @@ extern "C" {
 
 /** Cluster tail after the entries: u64 cluster_id | u8 id_source. */
 #define REMAPPR_ROSTER_CLUSTER_WIRE 9U
+
+/** flags bit: the coordinator's config identity follows the cluster tail. */
+#define REMAPPR_ROSTER_FLAG_CONFIG 0x02U
+
+/** Config tail: u32 config_version | u32 config_crc. */
+#define REMAPPR_ROSTER_CONFIG_WIRE 8U
 
 /** One wire entry: u16 node_id | u8 role | u8 personality. */
 #define REMAPPR_ROSTER_ENTRY_WIRE 4U
@@ -80,6 +90,10 @@ struct remappr_roster {
 	bool     has_cluster;
 	uint64_t cluster_id;
 	uint8_t  id_source; /**< enum remappr_cluster_id_source */
+	/* The coordinator's active config (§5.5); on the wire iff has_config. */
+	bool     has_config;
+	uint32_t config_version;
+	uint32_t config_crc;
 };
 
 /** Find @p node_id; returns the entry or NULL. */

@@ -229,3 +229,38 @@ ZTEST(cluster, test_membership_events)
 	}
 	zassert_equal(ev.short_id, 15);
 }
+
+/* §5.5: CONFIG_REFUSED carries the refused identity and the reason in place of
+ * a uid. */
+ZTEST(cluster, test_config_refused_event)
+{
+	struct remappr_cluster_event ev;
+	uint8_t pl[REMAPPR_CLUSTER_EVENT_MAX_LEN];
+
+	while (remappr_cluster_event_take(&ev)) {
+	}
+	remappr_cluster_on_config_refused(0x96U, 0xA1B2C3D4U, REMAPPR_CLUSTER_REFUSE_SIZE);
+	zassert_true(remappr_cluster_event_take(&ev));
+	zassert_equal(ev.id, REMAPPR_CLUSTER_EVENT_CONFIG_REFUSED);
+
+	const uint8_t tail[] = {9, 0x96, 0, 0, 0, 0xD4, 0xC3, 0xB2, 0xA1,
+				REMAPPR_CLUSTER_REFUSE_SIZE};
+
+	zassert_equal(remappr_cluster_event_payload(&ev, pl, sizeof(pl)), 12U);
+	zassert_mem_equal(&pl[2], tail, sizeof(tail));
+}
+
+/* §5.9: a coordinator of another major blocks coordinated mode; unknown does not. */
+ZTEST(cluster, test_coordinator_major)
+{
+	struct remappr_hello me = {0};
+
+	remappr_cluster_hello_fill(&me);
+	zassert_true(remappr_cluster_coordinator_major_ok(), "no parent yet");
+	remappr_cluster_on_parent(true, me.fw_major);
+	zassert_true(remappr_cluster_coordinator_major_ok());
+	remappr_cluster_on_parent(true, (uint8_t)(me.fw_major + 1U));
+	zassert_false(remappr_cluster_coordinator_major_ok());
+	remappr_cluster_on_parent(false, 0U);
+	zassert_true(remappr_cluster_coordinator_major_ok(), "a HELLO without the tail");
+}

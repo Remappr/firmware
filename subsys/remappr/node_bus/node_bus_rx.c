@@ -450,16 +450,18 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 			/* §19: the child advertises its config (version, crc32); its
 			 * crc is the join compare key. A mismatch completes the join at
-			 * once (nb_run_actions) — the child pulls on its own. */
+			 * once (nb_run_actions) — the child pulls on its own. A child
+			 * built without config-sync sends the bare 4-byte hash: take
+			 * that, or this port would sit in CONFIG_CHECK for good. */
 			if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK &&
-			    nb_hb_base_len(p, h->len) >= 8U) {
-				uint32_t child_crc = (uint32_t)payload[4] |
-						     ((uint32_t)payload[5] << 8) |
-						     ((uint32_t)payload[6] << 16) |
-						     ((uint32_t)payload[7] << 24);
+			    nb_hb_base_len(p, h->len) >= 4U) {
+				const uint8_t *k = (nb_hb_base_len(p, h->len) >= 8U) ? &payload[4]
+										      : payload;
+				uint32_t key = (uint32_t)k[0] | ((uint32_t)k[1] << 8) |
+					       ((uint32_t)k[2] << 16) | ((uint32_t)k[3] << 24);
 
-				nb_run_actions(p, remappr_join_config_hash(
-					&p->join, child_crc, now), now);
+				nb_run_actions(p, remappr_join_config_hash(&p->join, key, now),
+					       now);
 			}
 #else
 			if (p->join.state == REMAPPR_JOIN_CONFIG_CHECK &&
@@ -513,6 +515,11 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			}
 			p->peer_caps = remote.caps; /* §N4b-2: gate the HB tail */
 			nb_cluster_on_hello(&remote);
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+			/* §5.9 same-major rule. shortcut: the parent's major stands for
+			 * the coordinator's; differs only behind a relay of another fw. */
+			remappr_cluster_on_parent(remote.has_cluster, remote.fw_major);
+#endif
 			if (remappr_proto_negotiate(REMAPPR_NODE_PROTO_VERSION,
 						    REMAPPR_NODE_PROTO_VERSION,
 						    remote.proto_min,
@@ -585,9 +592,12 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 		case REMAPPR_PKT_HEARTBEAT:
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 			/* §19: the parent advertises its config (version, crc32). If
-			 * we are behind, pull it. */
+			 * we are behind, pull it. A READY link counts too: a parent's
+			 * re-HELLO (each COMMIT asks for one) leaves us HELLO_SENT
+			 * while the link stays up, and a config change is exactly
+			 * when a pull is due. */
 			if (nb_hb_base_len(p, h->len) >= 8U &&
-			    p->child >= NB_CHILD_ASSIGNED) {
+			    (p->child >= NB_CHILD_ASSIGNED || p->ready)) {
 				uint32_t pv = (uint32_t)payload[0] |
 					      ((uint32_t)payload[1] << 8) |
 					      ((uint32_t)payload[2] << 16) |

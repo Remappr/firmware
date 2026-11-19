@@ -2,11 +2,11 @@
  * Remappr node-bus — §19 cluster config-replication exchange.
  *
  * Split from node_bus.c for navigability (see node_bus_internal.h). The config
- * identity + dual-slot RAM store + puller reassembly buffer live in the core TU;
- * this file is the on-wire CONFIG_SYNC exchange that drives them: the puller's
- * REQ/CHUNK loop (pull-if-behind, feed, validate + stage) and the source side's
- * single-CHUNK answer. Compiled only when CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC is
- * set.
+ * identity + config source + puller reassembly buffer live in the core TU; this
+ * file is the on-wire CONFIG_SYNC exchange that drives them: the puller's
+ * REQ/CHUNK loop (pull-if-behind, feed, hand to the source) and the source
+ * side's single-CHUNK answer. Compiled only when
+ * CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC is set.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -14,7 +14,11 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <remappr/config_blob.h>
 #include <remappr/config_store.h>
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h>
+#endif
 
 #include "node_bus_internal.h"
 
@@ -51,6 +55,37 @@ static void nb_cfg_mark_bad(uint32_t version, uint32_t crc)
 	nb_cfg_bad_crc = crc;
 }
 
+/* The identity last refused for another firmware major (told once). */
+static bool     nb_major_told;
+static uint32_t nb_told_version;
+static uint32_t nb_told_crc;
+
+/* The blob handed to the source with -EINPROGRESS (no pull until it answers). */
+static bool     nb_adopting;
+static uint32_t nb_adopt_version;
+static uint32_t nb_adopt_crc;
+
+/* §5.5: this node keeps its own config; the app hears why. */
+static void nb_cfg_refused(uint32_t version, uint32_t crc, int reason)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	remappr_cluster_on_config_refused(version, crc, (uint8_t)reason);
+#else
+	LOG_WRN("config v%u refused (reason %d)", version, reason);
+#endif
+}
+
+/* §5.9: coordinated mode, and so the coordinator's config, needs the same
+ * firmware major. Unknown (no tail yet) does not block. */
+static bool nb_cfg_major_ok(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	return remappr_cluster_coordinator_major_ok();
+#else
+	return true;
+#endif
+}
+
 static void nb_cfg_send_req(struct nb_port *p, uint32_t version)
 {
 	struct remappr_cfgsync_req req = {
@@ -82,8 +117,7 @@ void nb_cfg_serve_req(struct nb_port *p, const uint8_t *payload,
 	if (remappr_cfgsync_req_decode(payload, len, &req) != REMAPPR_NP_OK) {
 		return;
 	}
-	if (remappr_config_store_active(&nb_store, &blob, &blob_len) !=
-	    REMAPPR_STORE_OK) {
+	if (nb_cfg_src == NULL || nb_cfg_src->active(&blob, &blob_len) != 0) {
 		return; /* nothing to serve */
 	}
 	if (req.offset >= blob_len) {
@@ -117,9 +151,24 @@ void nb_cfg_on_parent_ident(struct nb_port *p, uint32_t version,
 		nb_pulling = false; /* caught up (or overtaken) — nothing to pull */
 		return;
 	}
-	if (nb_cfg_bad_valid && version == nb_cfg_bad_version &&
-	    crc == nb_cfg_bad_crc) {
-		return; /* already pulled this exact blob and could not adopt it */
+	if (nb_adopting || (nb_cfg_bad_valid && version == nb_cfg_bad_version &&
+			    crc == nb_cfg_bad_crc)) {
+		return; /* being adopted, or already pulled and refused */
+	}
+	if (!nb_cfg_major_ok()) {
+		/* Refused without a pull, told once per identity. Not latched: a
+		 * parent updated to our major may still serve this same config. */
+		if (!nb_major_told || version != nb_told_version || crc != nb_told_crc) {
+			nb_major_told = true;
+			nb_told_version = version;
+			nb_told_crc = crc;
+			nb_cfg_refused(version, crc, REMAPPR_CLUSTER_REFUSE_MAJOR);
+		}
+		return;
+	}
+	nb_major_told = false;
+	if (!nb_roster_config_named(version, crc)) {
+		return; /* a PSK cluster: wait for the MAC'd roster to name it */
 	}
 	if (nb_pulling && version == nb_pull_version && crc == nb_pull_crc) {
 		uint32_t got = remappr_cfgsync_rx_received(&nb_rx);
@@ -168,36 +217,28 @@ void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload,
 		break;
 	case REMAPPR_CFGSYNC_RX_DONE: {
 		uint32_t total = remappr_cfgsync_rx_received(&nb_rx);
-		int rc = remappr_config_store_stage_begin(&nb_store);
+		struct remappr_blob_header hdr;
 
 		nb_pulling = false;
-		if (rc == REMAPPR_STORE_OK) {
-			rc = remappr_config_store_stage_write(&nb_store,
-							      nb_cfg_reasm, total);
+		if (remappr_blob_validate(nb_cfg_reasm, total, &hdr) != REMAPPR_CONFIG_OK ||
+		    hdr.crc32 != chunk.blob_crc) {
+			/* Damaged on the way (or served mid-commit): not this node's
+			 * verdict, so no CONFIG_REFUSED; latched like any bad blob. */
+			LOG_WRN("%s: pulled config v%u failed its CRC", p->name, chunk.version);
+			nb_cfg_mark_bad(chunk.version, chunk.blob_crc);
+			break;
 		}
-		if (rc == REMAPPR_STORE_OK) {
-			rc = remappr_config_store_commit(&nb_store);
+
+		int rc = (nb_cfg_src != NULL) ? nb_cfg_src->adopt(nb_cfg_reasm, total)
+					      : -REMAPPR_CLUSTER_REFUSE_STORE;
+
+		nb_adopt_version = chunk.version;
+		nb_adopt_crc = chunk.blob_crc;
+		if (rc == -EINPROGRESS) {
+			nb_adopting = true; /* the source answers on its own thread */
+			break;
 		}
-		if (rc == REMAPPR_STORE_OK) {
-			nb_cfg_refresh_ident();
-			LOG_INF("%s: config updated -> v%u crc 0x%08x", p->name,
-				nb_cfg_version, nb_cfg_crc);
-		} else {
-			(void)remappr_config_store_rollback(&nb_store);
-			LOG_WRN("%s: config stage failed (%d) — keeping current",
-				p->name, rc);
-			if (rc != REMAPPR_STORE_ERR_IO) {
-				/* Invalid, or a version the store will never take:
-				 * pulling the same blob again would fail the same way. */
-				nb_cfg_mark_bad(chunk.version, chunk.blob_crc);
-			}
-		}
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
-		/* §N5a: the commit above stalled the node_bus thread (flash erase),
-		 * so every READY port now looks silent. Refresh the rx stamps so our
-		 * own stall is not mistaken for a coordinator departure → degrade. */
-		nb_refresh_rx_all();
-#endif
+		nb_cfg_adopt_done(rc);
 		break;
 	}
 	default: /* RX_EINVAL / RX_ENOSPC */
@@ -206,7 +247,28 @@ void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload,
 		if (r == REMAPPR_CFGSYNC_RX_ENOSPC) {
 			/* Larger than this node can hold — permanently, for this blob. */
 			nb_cfg_mark_bad(chunk.version, chunk.blob_crc);
+			nb_cfg_refused(chunk.version, chunk.blob_crc,
+				       REMAPPR_CLUSTER_REFUSE_SIZE);
 		}
 		break;
 	}
+}
+
+void nb_cfg_adopt_done(int rc)
+{
+	nb_adopting = false;
+	if (rc == 0) {
+		LOG_INF("config updated -> v%u crc 0x%08x", nb_adopt_version, nb_adopt_crc);
+	} else {
+		/* Invalid here, or a version the store will never take: pulling the
+		 * same blob again would fail the same way. */
+		nb_cfg_mark_bad(nb_adopt_version, nb_adopt_crc);
+		nb_cfg_refused(nb_adopt_version, nb_adopt_crc, -rc);
+	}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	/* §N5a: the commit stalled flash (and maybe this thread), so every READY
+	 * port may look silent. Refresh the rx stamps so our own stall is not
+	 * mistaken for a coordinator departure → degrade. */
+	nb_refresh_rx_all();
+#endif
 }
