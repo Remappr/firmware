@@ -46,3 +46,16 @@ struct remappr_cluster_id remappr_cluster_id_boot(const struct remappr_cluster_i
 	}
 	return (build_id != 0U) ? build : s;
 }
+
+bool remappr_cluster_hyst_step(struct remappr_cluster_hyst *h, bool in, int64_t now_ms,
+			       uint32_t hold_ms)
+{
+	if (in != h->want) {
+		h->want = in;
+		h->since = now_ms;
+	}
+	if (in != h->out && now_ms - h->since >= (int64_t)hold_ms) {
+		h->out = in;
+	}
+	return h->out;
+}

@@ -802,7 +802,9 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve_slider(
  *   u8  personality   enum remappr_personality
  *   u8  role_flags     node-bus role override (§N4b; was _reserved0, = 0)
  *   u8  fwd_mode       input-forwarding mode (§N4c; was _reserved1 low, = 0)
- *   u8  _reserved      (= 0)   reserved for future fields (append-only)
+ *   u8  cluster_mode   REMAPPR_CLUSTER_MODE_* (universal device model §5.4;
+ *                      was _reserved = 0, so 0 = AUTO); gated by GET_LIMITS
+ *                      feature bit REMAPPR_CTRL_FEAT_CLUSTER_MODE
  *
  * Only the first byte is required; trailing bytes are reserved and skipped, so a
  * future producer may append fields without a version bump. The table is
@@ -832,6 +834,10 @@ enum remappr_cluster_resolve_status remappr_cluster_resolve_slider(
 #define REMAPPR_PERSONALITY_FWD_OFF  2U     /* byte offset of fwd_mode */
 #define REMAPPR_FWD_MODE_RESOLVED    0U     /* mode B: follower forwards resolved HID (default) */
 #define REMAPPR_FWD_MODE_PHYSICAL    1U     /* mode A: follower forwards raw matrix positions */
+
+/* cluster_mode byte (TBL_PERSONALITY byte 3, §5.4); values REMAPPR_CLUSTER_MODE_*
+ * in <remappr/cluster_id.h>. */
+#define REMAPPR_PERSONALITY_CLUSTER_MODE_OFF 3U
 
 /**
  * Decode the optional TBL_PERSONALITY table of a validated blob into @p out. An
@@ -868,6 +874,15 @@ int remappr_config_decode_role(const uint8_t *buf, size_t len,
  */
 int remappr_config_decode_fwd_mode(const uint8_t *buf, size_t len,
 				   uint8_t *fwd_mode_out);
+
+/**
+ * Decode the cluster_mode byte of the optional TBL_PERSONALITY table (§5.4) into
+ * @p cluster_mode_out. An absent table or a producer that omits the byte yields
+ * REMAPPR_CLUSTER_MODE_AUTO (every older blob carries 0 there). Passed through
+ * verbatim. @return REMAPPR_CONFIG_OK, or REMAPPR_CONFIG_ERR_TABLE_VER.
+ */
+int remappr_config_decode_cluster_mode(const uint8_t *buf, size_t len,
+				       uint8_t *cluster_mode_out);
 
 /**
  * Check that a validated blob is meant for this device: its TBL_PERSONALITY

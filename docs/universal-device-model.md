@@ -539,8 +539,10 @@ composes it (§7.6).
   not-ready and the arbiter falls through to its own USB/radio/BLE sink, exactly
   as it falls from USB to the dongle today.
 
-Mode is a cluster setting (TBL_PERSONALITY gains a `cluster_mode` byte after
-`fwd_mode`, append-only, gated by a GET_LIMITS feature bit, §7.8).
+Mode is a cluster setting: TBL_PERSONALITY byte 3, `cluster_mode`, after
+`fwd_mode` (the old reserved byte, so 0 = `AUTO`: coordinated, alone while the
+uplink is down; 1 = `ALONE`: always alone), gated by GET_LIMITS feature bit 21
+`CLUSTER_MODE` (§7.8).
 
 **Failover safety** (ruling Q15). A flapping wire must not type a key twice or
 leave one held:
@@ -557,6 +559,33 @@ leave one held:
   stall exactly like USB's (`-EAGAIN` / `-ENOMEM` busy, #179), and it reports
   `waking()` while the coordinator's host is waking (#174), so a key typed on
   the follower wakes the PC instead of falling through.
+
+As built (D3 part 5, ruling 2026-11-19):
+
+- **The uplink is a sink in the arbiter** (`app/remappr/src/node/keyboard/kb_uplink.c`,
+  `CONFIG_REMAPPR_CLUSTER_UPLINK`), priority 4, above USB. Its `ready()` is
+  the hysteresis output (`remappr_cluster_hyst_step`) of "this node is a
+  follower with a granted short-id and `cluster_mode` is not ALONE"; the run
+  loop also steps it every pass, so the switch happens on time even with
+  nothing typed, and re-drives the report at once. Its submit hands the report
+  to the node-bus forwarder, which retries refused edges itself, so the arbiter
+  never sees a refusal (one would count as a stall and fall through without
+  the hysteresis).
+- **Keys held across a switch are suppressed on the new link until pressed
+  again** (ruling 2026-11-19): the old path and the new one usually end at the
+  same PC, so re-pressing would type a key twice. The arbiter does it for any
+  switch to or from a sink marked `isolated`; USB → dongle keeps carrying held
+  keys over. The sink it leaves is released as before.
+- **Mode A**: raw positions go upstream only while coordinated, and every
+  switch drops the forward caches, refused positions included, so nothing
+  queued before a switch goes out after it. Alone, a mode-A follower types
+  through its own keymap; side-stable bases (§5.3, D3 part 2) make that the
+  right part of the board.
+- **`waking()` is not needed** on the uplink: its readiness does not depend on
+  the coordinator's host, so a follower key never falls through while the
+  coordinator's PC wakes; the coordinator's USB sink does the remote wakeup.
+- **The coordinator** releases a departed member's keys by rule 21; the uplink
+  only goes down with the link, so no other release is needed there.
 
 ### 5.5 Config in a linked cluster
 
@@ -855,13 +884,14 @@ and no nesting is needed.
 
 Every blob change in this plan follows the audit's rule (#181): a host writes a
 table or a table version only to a device that sets its GET_LIMITS feature bit
-(`include/remappr/control.h`, bits 0–12 taken; KBD_EXT is bit 12). New bits:
+(`include/remappr/control.h`; bits 0–20 are taken, 13–20 by the behavior
+families). New bits:
 
 | Bit | Name | Gates |
 | --- | --- | --- |
-| 13 | CLUSTER_MODE | `cluster_mode` byte in TBL_PERSONALITY (§5.4) |
-| 14 | CLUSTER_POWER | `cluster_power` byte in TBL_PERSONALITY (§5.8) |
-| 15 | TBL_CLUSTER_V2 | TBL_CLUSTER v2 with the side map (§5.3, §7.6) |
+| 21 | CLUSTER_MODE | `cluster_mode` byte in TBL_PERSONALITY (§5.4) |
+| 22 | CLUSTER_POWER | `cluster_power` byte in TBL_PERSONALITY (§5.8) |
+| 23 | TBL_CLUSTER_V2 | TBL_CLUSTER v2 with the side map (§5.3, §7.6) |
 
 Each bit is set only by an image that applies the field, as for bits 6–11.
 
@@ -1098,7 +1128,7 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   latency histograms (§11.1).
 - **Files:** `subsys/remappr/cluster/` (new), `subsys/remappr/node_bus/`,
   `subsys/remappr/host_link/`, `subsys/remappr/control/`, `tools/control_cli`.
-- **Wire:** NS_CLUSTER 0x0C, PKT 0x23, caps 15–19, GET_LIMITS bits 13–15,
+- **Wire:** NS_CLUSTER 0x0C, PKT 0x23, caps 15–19, GET_LIMITS bits 21–23,
   personality-map `cluster_id`/uid tail, HELLO cluster and side tails,
   ROSTER_SYNC cluster id (§9.3).
 - **Tests:** `tools/cluster_sim` scenarios (its per-direction delay queue from

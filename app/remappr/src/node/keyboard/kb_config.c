@@ -110,6 +110,7 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#include <remappr/cluster_id.h>
 #include <remappr/device_config.h> /* the store, the gate and COMMIT (D1) */
 #include <app_version.h>
 #if defined(CONFIG_REMAPPR_RGB_LED)
@@ -758,6 +759,9 @@ static void kb_cluster_defaults(void)
 {
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0U);
 	kb_link_profile_restore();
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	kb_uplink_set_mode(REMAPPR_CLUSTER_MODE_AUTO);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_cluster_lock();
 	(void)remappr_node_bus_set_fwd_mode(
@@ -789,6 +793,9 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 	}
 	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
 	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	kb_uplink_apply_config(buf, len); /* §5.4: coordinated with fallback, or alone */
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_cluster_lock();
 	kb_apply_fwd_mode(buf, len); /* §N4c: config-declared mode-A/B forwarding */
