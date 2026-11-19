@@ -603,6 +603,9 @@ void engine_setup(void)
 	 * a follower build, which forwards upstream instead of driving a local
 	 * host. */
 	remappr_host_link_register_builtins();
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	kb_uplink_register(); /* §5.4: above them all while coordinated */
+#endif
 }
 
 const struct remappr_keymap *kb_builtin_keymap(void)

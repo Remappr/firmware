@@ -69,6 +69,23 @@ bool remappr_cluster_id_should_adopt(const struct remappr_cluster_id *mine,
 struct remappr_cluster_id remappr_cluster_id_boot(const struct remappr_cluster_id *stored,
 						  uint64_t build_id);
 
+/** cluster_mode, TBL_PERSONALITY byte 3 (§5.4). 0 is every older blob's
+ *  reserved byte, so AUTO is the default. */
+#define REMAPPR_CLUSTER_MODE_AUTO  0U /* coordinated, alone while the uplink is down */
+#define REMAPPR_CLUSTER_MODE_ALONE 1U /* always alone: resolve and type locally */
+
+/** A debounced flag (§5.4 failover hysteresis): the output follows the input
+ *  only once the input has held its new value for the hold time, both ways. */
+struct remappr_cluster_hyst {
+	bool    out;   /**< the debounced output */
+	bool    want;  /**< the input last seen */
+	int64_t since; /**< when the input took that value */
+};
+
+/** Feed @p in at @p now_ms. @return the output after this step. */
+bool remappr_cluster_hyst_step(struct remappr_cluster_hyst *h, bool in, int64_t now_ms,
+			       uint32_t hold_ms);
+
 #ifdef __cplusplus
 }
 #endif

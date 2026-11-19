@@ -24,6 +24,19 @@ config REMAPPR_KB_IDLE_POLL_MS
 	  report no host took (the host-link replay, so a lost release cannot
 	  stay held) and the link status LED. Asleep it does not wake.
 
+config REMAPPR_CLUSTER_UPLINK
+	bool "Cluster uplink: a follower types through its coordinator"
+	depends on REMAPPR_NODE_BUS && REMAPPR_HOST_LINK && REMAPPR_CLUSTER
+	default y
+	help
+	  docs/universal-device-model.md §5.4: on a follower, the coordinator
+	  is the host-link arbiter's highest sink while the node-bus link is
+	  up (coordinated); while it is down, or with cluster_mode ALONE, the
+	  node resolves and types on its own USB / radio / BLE. The switch
+	  waits CONFIG_REMAPPR_CLUSTER_FALLBACK_MS both ways, releases what
+	  the link it leaves holds, and keeps keys held across it off the new
+	  link until they are pressed again.
+
 # Sleep until there is work instead of waking every tick (audit 2026-11 #1).
 config REMAPPR_APP_LOOP
 	default y

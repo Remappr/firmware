@@ -403,12 +403,12 @@ static void engine_consumer_action(void *user, uint16_t usage)
 {
 	ARG_UNUSED(user);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	if (!remappr_node_bus_is_main()) {
+	if (KB_FOLLOWER_FORWARDS()) {
 		kb_node_bus_forward_consumer(usage); /* follower: no local host */
 		return;
 	}
 #endif
-	remappr_host_link_consumer(usage);
+	remappr_host_link_consumer(usage); /* a coordinated follower: the uplink */
 }
 
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
@@ -420,7 +420,7 @@ static void engine_mouse_action(void *user, enum remappr_mouse_op op, uint8_t co
 {
 	ARG_UNUSED(user);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	if (!remappr_node_bus_is_main()) {
+	if (kb_pointer_forwards()) {
 		kb_node_bus_forward_pointer((uint8_t)op, code, pressed);
 		return;
 	}
@@ -461,7 +461,7 @@ static void engine_sysctrl_action(void *user, uint16_t usage)
 {
 	ARG_UNUSED(user);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	if (!remappr_node_bus_is_main()) {
+	if (KB_FOLLOWER_FORWARDS()) {
 		/* Follower: no local host — forward upstream, exactly as a media key
 		 * is forwarded, so the coordinator routes it out the active link. */
 		kb_node_bus_forward_sysctrl(usage);
@@ -635,10 +635,16 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 {
 	ARG_UNUSED(user);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	if (!remappr_node_bus_is_main()) {
+	if (KB_FOLLOWER_FORWARDS()) {
 		/* Follower: no local host — forward the resolved report UPSTREAM to the
 		 * coordinator over node_bus instead of driving a local link. */
 		kb_node_bus_forward(state);
+		return;
+	}
+	if (!remappr_node_bus_is_main()) {
+		/* §5.4 follower: the arbiter picks the cluster uplink while it is
+		 * ready, else this node's own link (alone). */
+		(void)remappr_host_link_submit(state);
 		return;
 	}
 	/* Coordinator: aggregate this node's local report with every follower's
@@ -664,10 +670,15 @@ void kb_report_retry(void)
 		return;
 	}
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	if (!remappr_node_bus_is_main()) {
+	if (KB_FOLLOWER_FORWARDS()) {
 		return; /* a follower has no host link; a re-promotion replays */
 	}
 #endif
+	kb_report_redrive();
+}
+
+void kb_report_redrive(void)
+{
 	/* The engine never re-sends a state it already handed over, so re-drive
 	 * its current one (engine_report merges live follower keys on a
 	 * coordinator) rather than a copy that may have gone stale since. */
@@ -696,7 +707,7 @@ void adapter_route(void *user,
 		/* Media key: 16-bit usage on press, 0 (release) on the release edge. */
 		uint16_t usage = desc->pressed ? desc->u.consumer.usage : 0U;
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-		if (!remappr_node_bus_is_main()) {
+		if (KB_FOLLOWER_FORWARDS()) {
 			/* Follower: no local host — forward upstream to the coordinator. */
 			kb_node_bus_forward_consumer(usage);
 		} else {
@@ -715,7 +726,7 @@ void adapter_route(void *user,
 		 * it needs no position semantics); a coordinator or standalone node
 		 * applies it to its own pointer state. */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-		if (!remappr_node_bus_is_main()) {
+		if (kb_pointer_forwards()) {
 			kb_node_bus_forward_pointer(desc->u.pointer.op,
 						    desc->u.pointer.code,
 						    desc->pressed);

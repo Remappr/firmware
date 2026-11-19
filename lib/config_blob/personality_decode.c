@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <remappr/cluster_id.h>
 #include <remappr/config_blob.h>
 
 #define TBL_VERSION_SUPPORTED 1U
@@ -42,16 +43,14 @@ int remappr_config_decode_personality(const uint8_t *buf, size_t len,
 	return REMAPPR_CONFIG_OK;
 }
 
-int remappr_config_decode_role(const uint8_t *buf, size_t len,
-			       uint8_t *role_flags_out)
+/* One append-only byte of TBL_PERSONALITY at @p off into @p out, which the
+ * caller presets to the default an absent table or a shorter (older) producer
+ * means. */
+static int decode_byte(const uint8_t *buf, size_t len, uint32_t off, uint8_t *out)
 {
 	const uint8_t *data;
 	uint32_t dlen;
 	uint16_t ver;
-
-	/* Absent table, or a producer that predates the role_flags byte, leaves
-	 * the role unset (VALID clear) so the Kconfig default stands. */
-	*role_flags_out = 0U;
 
 	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_PERSONALITY, &ver,
 				     &data, &dlen)) {
@@ -60,38 +59,36 @@ int remappr_config_decode_role(const uint8_t *buf, size_t len,
 	if (ver != TBL_VERSION_SUPPORTED) {
 		return REMAPPR_CONFIG_ERR_TABLE_VER;
 	}
-	/* role_flags is the append-only byte at REMAPPR_PERSONALITY_ROLE_OFF; a
-	 * shorter (personality-only) table simply carries no role. */
-	if (dlen > REMAPPR_PERSONALITY_ROLE_OFF) {
-		*role_flags_out = data[REMAPPR_PERSONALITY_ROLE_OFF];
+	if (dlen > off) {
+		*out = data[off];
 	}
 	return REMAPPR_CONFIG_OK;
+}
+
+int remappr_config_decode_role(const uint8_t *buf, size_t len,
+			       uint8_t *role_flags_out)
+{
+	/* Absent, or a producer that predates the role_flags byte: unset (VALID
+	 * clear), so the Kconfig default stands. */
+	*role_flags_out = 0U;
+	return decode_byte(buf, len, REMAPPR_PERSONALITY_ROLE_OFF, role_flags_out);
 }
 
 int remappr_config_decode_fwd_mode(const uint8_t *buf, size_t len,
 				   uint8_t *fwd_mode_out)
 {
-	const uint8_t *data;
-	uint32_t dlen;
-	uint16_t ver;
-
-	/* Absent table, or a producer that predates the fwd_mode byte, selects
-	 * mode B (RESOLVED) so every pre-§N4c blob keeps resolved-HID forwarding. */
+	/* Absent, or a producer that predates the fwd_mode byte: mode B (RESOLVED),
+	 * so every pre-§N4c blob keeps resolved-HID forwarding. */
 	*fwd_mode_out = REMAPPR_FWD_MODE_RESOLVED;
+	return decode_byte(buf, len, REMAPPR_PERSONALITY_FWD_OFF, fwd_mode_out);
+}
 
-	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_PERSONALITY, &ver,
-				     &data, &dlen)) {
-		return REMAPPR_CONFIG_OK;
-	}
-	if (ver != TBL_VERSION_SUPPORTED) {
-		return REMAPPR_CONFIG_ERR_TABLE_VER;
-	}
-	/* fwd_mode is the append-only byte at REMAPPR_PERSONALITY_FWD_OFF; a shorter
-	 * (personality-only or role-only) table carries no mode -> mode B. */
-	if (dlen > REMAPPR_PERSONALITY_FWD_OFF) {
-		*fwd_mode_out = data[REMAPPR_PERSONALITY_FWD_OFF];
-	}
-	return REMAPPR_CONFIG_OK;
+int remappr_config_decode_cluster_mode(const uint8_t *buf, size_t len,
+				       uint8_t *cluster_mode_out)
+{
+	/* Absent, or every pre-D3 blob (the byte was reserved 0): AUTO. */
+	*cluster_mode_out = REMAPPR_CLUSTER_MODE_AUTO;
+	return decode_byte(buf, len, REMAPPR_PERSONALITY_CLUSTER_MODE_OFF, cluster_mode_out);
 }
 
 int remappr_config_check_personality(const uint8_t *buf, size_t len,

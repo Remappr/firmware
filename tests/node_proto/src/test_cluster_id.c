@@ -108,3 +108,24 @@ ZTEST(cluster_id, test_uid_hash)
 	zassert_not_equal(remappr_uid_hash(a, sizeof(a)), remappr_uid_hash(b, sizeof(b)));
 	zassert_not_equal(remappr_uid_hash(a, 8), remappr_uid_hash(a, sizeof(a)));
 }
+
+ZTEST(cluster_id, test_hysteresis)
+{
+	struct remappr_cluster_hyst h = {0};
+
+	/* Up must hold 200 ms before the output follows. */
+	zassert_false(remappr_cluster_hyst_step(&h, true, 1000, 200));
+	zassert_false(remappr_cluster_hyst_step(&h, true, 1199, 200));
+	zassert_true(remappr_cluster_hyst_step(&h, true, 1200, 200));
+
+	/* A flap shorter than the hold never shows. */
+	zassert_true(remappr_cluster_hyst_step(&h, false, 1300, 200));
+	zassert_true(remappr_cluster_hyst_step(&h, false, 1450, 200));
+	zassert_true(remappr_cluster_hyst_step(&h, true, 1460, 200), "back up: no switch");
+	zassert_true(remappr_cluster_hyst_step(&h, false, 1470, 200), "the timer restarts");
+	zassert_true(remappr_cluster_hyst_step(&h, false, 1669, 200));
+	zassert_false(remappr_cluster_hyst_step(&h, false, 1670, 200), "down for 200 ms");
+
+	/* Hold 0 follows at once. */
+	zassert_true(remappr_cluster_hyst_step(&h, true, 2000, 0));
+}

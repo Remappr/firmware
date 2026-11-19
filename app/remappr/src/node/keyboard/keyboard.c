@@ -270,7 +270,7 @@ static void kb_handle_position(uint16_t pos, bool pressed, uint32_t time_us)
 	 * RAW position upstream — the coordinator resolves the whole-cluster keymap.
 	 * Additive: the engine_post above keeps this node ready to fall back to its
 	 * own keymap on parent-loss (§5.2). No-op for a coordinator / mode-B link. */
-	if (remappr_node_bus_position_mode_active()) {
+	if (remappr_node_bus_position_mode_active() && kb_positions_forward()) {
 		kb_node_bus_forward_position(pos, pressed, time_us);
 	}
 #endif
@@ -417,6 +417,10 @@ static void kb_step(void)
 	/* Drain the engine queue and fire any due deadlines. */
 	remappr_engine_pump(&engine, now_us());
 
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	/* §5.4: advance the uplink hysteresis; a change switches the link now. */
+	kb_uplink_poll();
+#endif
 	/* Re-drive a report no host took (all links down or refusing) so a
 	 * dropped release cannot stay held on the host. No-op when idle. */
 	kb_report_retry();

@@ -28,6 +28,16 @@ config REMAPPR_CLUSTER_ID_LOCK
 	  The build id never re-adopts another cluster's id, and the app's
 	  SET_CLUSTER_ID, SPLIT and MERGE refuse with ERR_STATE (§5.1).
 
+config REMAPPR_CLUSTER_FALLBACK_MS
+	int "Uplink failover hysteresis (ms)"
+	default 200
+	range 0 5000
+	help
+	  §5.4, ruling Q15: a follower drops to alone only after its uplink
+	  has been down this long, and goes back to coordinated only after it
+	  has been up this long again, so a flapping wire cannot type a key
+	  twice or leave one held.
+
 config REMAPPR_CLUSTER_RELAY
 	bool "Relay RUCP frames between cluster members (CLUSTER.RELAY)"
 	depends on REMAPPR_CONTROL_NS_CLUSTER && REMAPPR_DEVICE_RUNTIME

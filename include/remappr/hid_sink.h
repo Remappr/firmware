@@ -55,6 +55,12 @@ struct remappr_kbd_state;
  * set_state, consumer and sysctrl are optional. Instances are static (registered once at boot); the
  * arbiter never mutates them.
  */
+/** The cluster uplink's priority (docs/universal-device-model.md §5.4): above
+ *  every transport class (enum remappr_transport_class tops out at USB = 3), so
+ *  a coordinated follower types through its coordinator while the uplink is
+ *  ready, and falls through to its own links when it is not. */
+#define REMAPPR_HID_SINK_PRIO_CLUSTER_UPLINK 4U
+
 struct remappr_hid_sink {
 	/** Stable, human-readable name for logs ("USB", "2.4 GHz dongle", "BLE"). */
 	const char *name;
@@ -111,6 +117,13 @@ struct remappr_hid_sink {
 	 *  node's sink provides this and leaves the keyboard triplet NULL;
 	 *  remappr_host_link_gamepad() routes here. */
 	int (*gamepad)(const uint8_t *report);
+
+	/** Keys held at a switch to or from this sink stay out of the new link's
+	 *  keyboard reports until they are released and pressed again (the
+	 *  cluster uplink, docs/universal-device-model.md §5.4: both paths usually
+	 *  end at the same host, so a held key must not type twice). false: the new
+	 *  link gets the held keys at once (USB -> dongle fallback). */
+	bool isolated;
 };
 
 #ifdef __cplusplus
