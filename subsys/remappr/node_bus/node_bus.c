@@ -36,6 +36,9 @@
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6 consumer) */
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h>
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include <remappr/config_store.h>
 #endif
@@ -1130,6 +1133,10 @@ void nb_send_hello(struct nb_port *p)
 	int n;
 
 	memcpy(hello.uid, uid, sizeof(uid));
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	/* §9.4 the real UID, and the §9.3 cluster + side tails. */
+	remappr_cluster_hello_fill(&hello);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	hello.has_geometry  = nb_own_geom.declared;
 	hello.rows          = nb_own_geom.rows;
@@ -2486,6 +2493,9 @@ int remappr_node_bus_init(void)
 	if (nb_inited) {
 		return 0;
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	(void)remappr_cluster_init(); /* before the first HELLO carries it */
+#endif
 
 	for (int i = 0; i < NB_PORT_COUNT; i++) {
 		struct nb_port *p = &nb_ports[i];

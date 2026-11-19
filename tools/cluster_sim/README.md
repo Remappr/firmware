@@ -82,6 +82,18 @@ nodes, with no Zephyr build: `python3 -m pytest tools/cluster_sim/tests`.
 | `--seed N`       | RNG seed for reproducible drops |
 | `--duration S`   | max run time (exits early on success) |
 
+## Cluster id scenario (§5.1)
+
+`two_node_cluster_id.json` uses the two_node images. Neither node has a
+cluster id; the main mints one when it admits the child (`minted cluster id
+..`) and floods it in ROSTER_SYNC, and the child logs `adopting cluster id ..`.
+`cluster_sim.py` starts each node with its own `--device_id`, so every node
+has a distinct UID (§9.4).
+
+```sh
+tools/cluster_sim/run.sh tools/cluster_sim/scenarios/two_node_cluster_id.json
+```
+
 ## Election scenarios (§6, M5.5)
 
 Build each image with `election_sim.conf` to run the scored election instead of the

@@ -29,6 +29,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <remappr/node_uid.h>
 #include <remappr/radio_proto.h>
 #include <remappr/radio_crypto.h>
 #include <remappr/wire_constants.h>
@@ -647,6 +648,8 @@ struct remappr_dongle_self {
 	bool     can_enter_bootloader; /* serves DONGLE.ENTER_BOOTLOADER (0x0A) */
 	uint32_t hw_caps;          /* enum remappr_capability bits it reports */
 	uint32_t function_bits;    /* REMAPPR_FN_* host interfaces it built   */
+	uint8_t  uid_len;          /* 0 = no chip id, else REMAPPR_NODE_UID_LEN */
+	uint8_t  uid[REMAPPR_NODE_UID_LEN]; /* its chip UID (§9.4)          */
 };
 
 /** Encode the §7.2 GET_DEVICE_INFO 16-byte record: proto_min | proto_max(>=2) |
@@ -658,7 +661,8 @@ int remappr_dongle_self_device_info(const struct remappr_dongle_self *self,
 
 /** Encode the §7.2 GET_PERSONALITY_MAP: role(DONGLE) | personality(DONGLE) |
  *  proto_major | ns_count | ns_count x {ns, u16 verb_mask} | u32 hw_caps |
- *  u32 function_bits (the append-only tail, universal device model §3.4).
+ *  u32 function_bits | u64 cluster_id (0: a dongle is in no cluster) |
+ *  u8 uid_len | uid[] (the append-only tail, universal device model §3.4).
  *  role = DONGLE is the byte the app branches on. The DONGLE mask lists
  *  ENTER_BOOTLOADER only when @p self can_enter_bootloader. @return bytes
  *  written, or REMAPPR_RP_ENOSPC. */

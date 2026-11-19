@@ -7,6 +7,10 @@
 config REMAPPR_HID_REPORT
 	default y if REMAPPR_USBD
 
+# The chip UID in the dongle's own GET_PERSONALITY_MAP (§3.4).
+config REMAPPR_NODE_UID
+	default y
+
 # GET_DIAGNOSTICS from the device config service (§20).
 config REMAPPR_DIAGNOSTICS_SVC
 	default y if REMAPPR_DEVICE_CONFIG

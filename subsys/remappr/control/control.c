@@ -11,6 +11,10 @@
 #include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
 #include <remappr/link_profile.h> /* §8 N6: firmware-owned knob-range limits export */
 #include <remappr/byte_order.h>
+#include <remappr/node_uid.h> /* GET_PERSONALITY_MAP uid tail (§3.4) */
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h>
+#endif
 #include <remappr/hid_report.h> /* REMAPPR_KBD_USAGE_MAX behind REMAPPR_FEAT_KBD_EXT */
 
 #include <string.h>
@@ -1342,9 +1346,10 @@ static const uint8_t uni_namespaces[] = {
 };
 
 /* GET_PERSONALITY_MAP (§7.2): role | personality | proto_major | ns_count |
- * ns_count x {ns, u16 verb_mask} | u32 hw_caps | u32 function_bits. The tail
- * after hw_caps is append-only (docs/universal-device-model.md §3.4): a client
- * that reads up to hw_caps ignores it. */
+ * ns_count x {ns, u16 verb_mask} | u32 hw_caps | u32 function_bits |
+ * u64 cluster_id | u8 uid_len | uid[uid_len]. The tail after hw_caps is
+ * append-only (docs/universal-device-model.md §3.4): a client that reads up to
+ * hw_caps ignores it. cluster_id 0 = not in a cluster; uid_len 0 = no chip id. */
 static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 				 size_t dcap, uint16_t *dlen)
 {
@@ -1356,7 +1361,14 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 		}
 	}
 
-	size_t need = 4U + (size_t)nscount * 3U + 4U + 4U;
+	uint8_t uid[REMAPPR_NODE_UID_LEN];
+	const uint8_t uid_len = (remappr_node_uid(uid) == 0) ? REMAPPR_NODE_UID_LEN : 0U;
+	uint64_t cluster_id = 0U;
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	cluster_id = remappr_cluster_id_get();
+#endif
+	size_t need = 4U + (size_t)nscount * 3U + 4U + 4U + 8U + 1U + uid_len;
 
 	if (dcap < need) {
 		return REMAPPR_CTRL_ERR_ARG;
@@ -1382,6 +1394,12 @@ static uint8_t h_personality_map(struct remappr_control *c, uint8_t *data,
 	o += 4;
 	wr_u32(&data[o], REMAPPR_FUNCTION_BITS);
 	o += 4;
+	wr_u32(&data[o], (uint32_t)cluster_id);
+	wr_u32(&data[o + 4U], (uint32_t)(cluster_id >> 32));
+	o += 8;
+	data[o++] = uid_len;
+	memcpy(&data[o], uid, uid_len);
+	o += uid_len;
 	*dlen = (uint16_t)o;
 	return REMAPPR_CTRL_OK;
 }

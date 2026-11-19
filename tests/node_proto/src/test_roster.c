@@ -9,6 +9,8 @@
 
 #include <zephyr/ztest.h>
 
+#include <string.h>
+
 #include <remappr/node_roster.h>
 
 ZTEST_SUITE(node_roster, NULL, NULL, NULL, NULL, NULL);
@@ -35,6 +37,50 @@ ZTEST(node_roster, test_golden_encode)
 	};
 
 	zassert_mem_equal(out, golden, sizeof(golden));
+}
+
+/* §5.1: the coordinator's cluster id rides after the entries behind flag
+ * bit 0 (the old reserved byte, which old readers ignore). */
+ZTEST(node_roster, test_cluster_tail)
+{
+	struct remappr_roster r = {
+		.main_id = 0x0001, .epoch = 3,
+		.has_cluster = true, .cluster_id = 0x0102030405060708ULL,
+		.id_source = 1,
+	};
+
+	zassert_true(remappr_roster_upsert(&r, 0x0001, 0x12, 0x01));
+
+	uint8_t out[64];
+	int n = remappr_roster_encode(&r, out, sizeof(out));
+	const uint8_t golden[] = {
+		0x01, 0x03, 0x01, 0x00, 0x01, 0x01, /* flags: CLUSTER */
+		0x01, 0x00, 0x12, 0x01,
+		0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x01,
+	};
+
+	zassert_equal(n, sizeof(golden));
+	zassert_mem_equal(out, golden, sizeof(golden));
+
+	struct remappr_roster back;
+
+	/* A MAC after the tail is ignored. */
+	memset(&out[n], 0xEE, 8);
+	zassert_equal(remappr_roster_decode(out, (size_t)n + 8U, &back), 0);
+	zassert_true(back.has_cluster);
+	zassert_equal(back.cluster_id, 0x0102030405060708ULL);
+	zassert_equal(back.id_source, 1);
+
+	/* Without the flag the next bytes are not a cluster id. */
+	out[5] = 0;
+	zassert_equal(remappr_roster_decode(out, (size_t)n, &back), 0);
+	zassert_false(back.has_cluster);
+	zassert_equal(back.cluster_id, 0U);
+
+	/* A short tail reads as none. */
+	out[5] = 1;
+	zassert_equal(remappr_roster_decode(out, (size_t)n - 1U, &back), 0);
+	zassert_false(back.has_cluster);
 }
 
 ZTEST(node_roster, test_roundtrip)

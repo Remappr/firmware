@@ -309,10 +309,22 @@ int remappr_ctrl_parse_record(const uint8_t *rec, size_t len,
  *  without one) when the sender advertises REMAPPR_NODE_CAP_SLIDERS. */
 #define REMAPPR_HELLO_SLIDER_WIRE 1U
 
-/** Largest HELLO payload: the fixed part, a full UID and both tails. */
+/** Cluster tail (docs/universal-device-model.md §9.3), present iff the sender
+ *  advertises REMAPPR_NODE_CAP_CLUSTER_ID, after the slider tail: u64
+ *  cluster_id, u8 id_source, u32 function_bits, u8 fw_major, fw_minor,
+ *  fw_patch. The member's own record: NODE_DESCRIPTOR restates it to the main,
+ *  so the coordinator learns every member without a per-entry roster tail. */
+#define REMAPPR_HELLO_CLUSTER_WIRE 16U
+
+/** Side tail (u8 side, u8 side_source), present iff the sender advertises
+ *  REMAPPR_NODE_CAP_SIDE, after the cluster tail. */
+#define REMAPPR_HELLO_SIDE_WIRE 2U
+
+/** Largest HELLO payload: the fixed part, a full UID and every tail. */
 #define REMAPPR_HELLO_WIRE_MAX                                                 \
 	(REMAPPR_HELLO_WIRE_MIN + REMAPPR_HELLO_UID_MAX + REMAPPR_HELLO_GEOM_WIRE + \
-	 REMAPPR_HELLO_SLIDER_WIRE)
+	 REMAPPR_HELLO_SLIDER_WIRE + REMAPPR_HELLO_CLUSTER_WIRE +              \
+	 REMAPPR_HELLO_SIDE_WIRE)
 
 /*
  * Node capability bits (HELLO.caps). Append only — the integer VALUES are frozen
@@ -378,6 +390,15 @@ enum remappr_node_cap {
 	 * and resolves its SLIDER input events. Gated by the bit; a coordinator
 	 * without it ignores the byte and the follower's slider moves. */
 	REMAPPR_NODE_CAP_SLIDERS = 1u << 12,
+	/* Bits 13 (MOTION) and 14 (AXES) are reserved for any-device clusters
+	 * (docs/universal-device-model.md §9.3, D5). */
+	/* §5.1 cluster identity: HELLO carries the cluster tail
+	 * (REMAPPR_HELLO_CLUSTER_WIRE) and ROSTER_SYNC the coordinator's cluster id
+	 * (REMAPPR_ROSTER_FLAG_CLUSTER). Set only by an image with
+	 * CONFIG_REMAPPR_CLUSTER; a peer without it keeps today's bytes. */
+	REMAPPR_NODE_CAP_CLUSTER_ID = 1u << 15,
+	/* §5.2 side: HELLO carries the side tail (REMAPPR_HELLO_SIDE_WIRE). */
+	REMAPPR_NODE_CAP_SIDE = 1u << 16,
 };
 
 /* §6 (N5b): the election/roster MAC is HMAC-SHA256 truncated to this many bytes,
@@ -425,6 +446,19 @@ struct remappr_hello {
 	 * bit), the decoder only when the bit AND the byte are there. */
 	bool     has_sliders;    /**< slider_count below is meaningful */
 	uint8_t  slider_count;   /**< sliders this node reports */
+	/* Cluster tail, present iff REMAPPR_NODE_CAP_CLUSTER_ID: same rule as the
+	 * tails above (the caller sets the bit with @ref has_cluster). */
+	bool     has_cluster;    /**< the cluster fields below are meaningful */
+	uint64_t cluster_id;     /**< 0 = not in a cluster */
+	uint8_t  id_source;      /**< enum remappr_cluster_id_source */
+	uint32_t function_bits;  /**< REMAPPR_FN_* this node serves */
+	uint8_t  fw_major;
+	uint8_t  fw_minor;
+	uint8_t  fw_patch;
+	/* Side tail, present iff REMAPPR_NODE_CAP_SIDE. */
+	bool     has_side;       /**< side and side_source are meaningful */
+	uint8_t  side;           /**< REMAPPR_SIDE_* (0xFF = unknown) */
+	uint8_t  side_source;    /**< enum remappr_side_source */
 };
 
 /**

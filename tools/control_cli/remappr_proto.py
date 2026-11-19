@@ -337,6 +337,24 @@ def function_bits_of(personality_map: bytes) -> int | None:
     return struct.unpack_from("<I", personality_map, off)[0]
 
 
+def cluster_identity_of(personality_map: bytes) -> tuple[int, bytes] | None:
+    """(cluster_id, uid) after function_bits (§3.4), or None if absent.
+
+    cluster_id 0 = not in a cluster; an empty uid = the chip has no id.
+    """
+    if len(personality_map) < 4:
+        return None
+    off = 4 + 3 * personality_map[3] + 4 + 4
+    if len(personality_map) < off + 9:
+        return None
+    (cluster_id,) = struct.unpack_from("<Q", personality_map, off)
+    uid_len = personality_map[off + 8]
+    uid = bytes(personality_map[off + 9:off + 9 + uid_len])
+    if len(uid) != uid_len:
+        return None
+    return cluster_id, uid
+
+
 def function_names(bits: int) -> str:
     names = [FUNCTION_NAMES.get(i, f"bit{i}") for i in range(32) if bits >> i & 1]
     return ", ".join(names) or "none"
