@@ -21,6 +21,7 @@ CONFIG_REMAPPR_SPI_LINK            ^remappr_spi_link_
 CONFIG_REMAPPR_DONGLE_HUB          ^(hub_pipe_valid|hub_tx_pair|remappr_dongle_ns_)
 CONFIG_REMAPPR_NODE_BUS            ^remappr_node_bus_
 CONFIG_REMAPPR_CLUSTER             ^remappr_cluster_(init|ident_get|on_peer_id|mint_if_none|hello_fill)$
+CONFIG_REMAPPR_CONTROL_NS_CLUSTER  ^remappr_control_cluster_dispatch$
 CONFIG_REMAPPR_NODE_PROTO          ^remappr_(ctrl|np)_
 CONFIG_REMAPPR_HID_STATE           ^remappr_hid_state_                 # source
 

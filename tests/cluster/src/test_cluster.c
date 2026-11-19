@@ -1,0 +1,231 @@
+// pattern-check: skip — ztest fixtures for the cluster service ops.
+/*
+ * Cluster identity service (subsys/remappr/cluster): the CLUSTER-namespace ops
+ * it wires (universal device model §7.1) and their rules, on a node-bus main
+ * whose port never joins (so this node runs alone).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <zephyr/ztest.h>
+
+#include <remappr/cluster.h>
+#include <remappr/cluster_ns.h>
+#include <remappr/control.h>
+#include <remappr/control_contributor.h>
+#include <remappr/node_proto.h>
+#include <remappr/node_uid.h>
+
+static struct remappr_control ctrl;
+#define OPS (ctrl.cluster_ops)
+#define USR (ctrl.cluster_user)
+
+static void *suite_setup(void)
+{
+	zassert_ok(remappr_cluster_init());
+	remappr_control_contributors_wire(&ctrl);
+	zassert_not_null(OPS, "the cluster service wires the CLUSTER ops");
+	return NULL;
+}
+
+static void before(void *f)
+{
+	ARG_UNUSED(f);
+	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_ID_LOCK)) {
+		zassert_ok(OPS->set_id(USR, 0));
+	}
+	(void)OPS->set_side(USR, REMAPPR_CLUSTER_SELF, REMAPPR_SIDE_NONE);
+	remappr_cluster_on_member_left(5);
+	remappr_cluster_on_member_left(6);
+
+	struct remappr_cluster_event ev;
+
+	while (remappr_cluster_event_take(&ev)) {
+		/* start each test with no pending event */
+	}
+}
+
+ZTEST_SUITE(cluster, NULL, suite_setup, before, NULL, NULL);
+
+static struct remappr_cluster_info info(void)
+{
+	struct remappr_cluster_info i;
+
+	OPS->info(USR, &i);
+	return i;
+}
+
+ZTEST(cluster, test_alone_info)
+{
+	const struct remappr_cluster_info i = info();
+
+	zassert_equal(i.mode, REMAPPR_CLUSTER_MODE_ALONE, "no link: alone");
+	zassert_equal(i.member_count, 1);
+	zassert_equal(i.my_short_id, 0, "the main's node-id");
+	zassert_equal(i.coordinator, 0);
+}
+
+ZTEST(cluster, test_set_id)
+{
+	Z_TEST_SKIP_IFDEF(CONFIG_REMAPPR_CLUSTER_ID_LOCK);
+	zassert_ok(OPS->set_id(USR, 0xABCDEF0123456789ULL));
+	zassert_equal(info().id, 0xABCDEF0123456789ULL);
+	zassert_equal(info().id_source, REMAPPR_CLUSTER_ID_APP);
+	zassert_equal(remappr_cluster_id_get(), 0xABCDEF0123456789ULL);
+
+	/* 0 clears it: the next coordinator mints or the node adopts again. */
+	zassert_ok(OPS->set_id(USR, 0));
+	zassert_equal(info().id, 0U);
+	zassert_equal(info().id_source, REMAPPR_CLUSTER_ID_NONE);
+}
+
+ZTEST(cluster, test_set_side_self_only)
+{
+	zassert_ok(OPS->set_side(USR, REMAPPR_CLUSTER_SELF, REMAPPR_SIDE_RIGHT));
+	zassert_equal(info().my_side, REMAPPR_SIDE_RIGHT);
+
+	struct remappr_cluster_ident me;
+
+	remappr_cluster_ident_get(&me);
+	zassert_equal(me.side_source, REMAPPR_SIDE_SRC_STORED);
+
+	/* Another member goes through the relay (part 4); a bad side is refused. */
+	zassert_equal(OPS->set_side(USR, 5, REMAPPR_SIDE_LEFT), -EINVAL);
+	zassert_equal(OPS->set_side(USR, REMAPPR_CLUSTER_SELF, 200), -EINVAL);
+	zassert_equal(info().my_side, REMAPPR_SIDE_RIGHT, "unchanged");
+
+	zassert_ok(OPS->set_side(USR, REMAPPR_CLUSTER_SELF, REMAPPR_SIDE_NONE));
+	zassert_equal(info().my_side, REMAPPR_SIDE_NONE);
+}
+
+ZTEST(cluster, test_split_mints_when_unlinked)
+{
+	Z_TEST_SKIP_IFDEF(CONFIG_REMAPPR_CLUSTER_ID_LOCK);
+	zassert_ok(OPS->set_id(USR, 0x55));
+	zassert_ok(OPS->split(USR, REMAPPR_CLUSTER_SELF));
+
+	const uint64_t first = info().id;
+
+	zassert_not_equal(first, 0U);
+	zassert_not_equal(first, 0x55U, "a fresh id");
+	zassert_equal(info().id_source, REMAPPR_CLUSTER_ID_MINTED);
+
+	k_sleep(K_MSEC(2)); /* the mint seed includes uptime */
+	zassert_ok(OPS->split(USR, REMAPPR_CLUSTER_SELF));
+	zassert_not_equal(info().id, first, "every split mints anew");
+
+	zassert_equal(OPS->split(USR, 7), -EINVAL, "another member: via the relay");
+}
+
+static void fill_member(struct remappr_hello *h, uint8_t tag)
+{
+	*h = (struct remappr_hello){
+		.uid_len = 8, .uid = {tag, 2, 3, 4, 5, 6, 7, 8},
+		.has_cluster = true, .function_bits = 0x08,
+		.fw_major = 1, .fw_minor = 2, .fw_patch = 3,
+		.has_side = true, .side = REMAPPR_SIDE_RIGHT,
+	};
+}
+
+ZTEST(cluster, test_members_self_then_heard)
+{
+	struct remappr_cluster_member m[2];
+	struct remappr_hello h;
+	uint8_t uid[REMAPPR_NODE_UID_LEN];
+	uint8_t total = 0;
+
+	zassert_equal(OPS->members(USR, 0, m, 2, &total), 1);
+	zassert_equal(total, 1, "alone: only this node");
+	zassert_equal(m[0].link, REMAPPR_CLUSTER_LINK_SELF);
+	zassert_ok(remappr_node_uid(uid));
+	zassert_mem_equal(m[0].uid, uid, sizeof(uid), "this node's UID");
+	zassert_equal(m[0].position_base, REMAPPR_CLUSTER_BASE_UNKNOWN);
+
+	fill_member(&h, 0xA5);
+	remappr_cluster_on_member(5, &h);
+	remappr_cluster_on_member(5, &h); /* a re-HELLO updates, never duplicates */
+	fill_member(&h, 0xA6);
+	remappr_cluster_on_member(6, &h);
+
+	zassert_equal(OPS->members(USR, 0, m, 2, &total), 2, "a full page");
+	zassert_equal(total, 3);
+	zassert_equal(m[1].short_id, 5);
+	zassert_equal(m[1].uid[0], 0xA5);
+	zassert_equal(m[1].side, REMAPPR_SIDE_RIGHT);
+	zassert_equal(m[1].function_bits, 0x08);
+	zassert_equal(m[1].fw_patch, 3);
+	zassert_equal(m[1].link, REMAPPR_CLUSTER_LINK_NODE_BUS);
+	zassert_equal(m[1].battery_soc, REMAPPR_CLUSTER_BATTERY_UNKNOWN);
+
+	zassert_equal(OPS->members(USR, 2, m, 2, &total), 1, "the last page");
+	zassert_equal(m[0].short_id, 6);
+	zassert_equal(OPS->members(USR, 3, m, 2, &total), 0, "past the end");
+
+	remappr_cluster_on_member_left(5);
+	zassert_equal(OPS->members(USR, 1, m, 2, &total), 1);
+	zassert_equal(total, 2);
+	zassert_equal(m[0].short_id, 6, "the other one stays");
+}
+
+ZTEST(cluster, test_locked_build_id)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_REMAPPR_CLUSTER_ID_LOCK);
+	const struct remappr_cluster_id app = {.id = 9, .source = REMAPPR_CLUSTER_ID_APP};
+
+	zassert_equal(info().id, 0x1234U);
+	zassert_equal(info().id_source, REMAPPR_CLUSTER_ID_BUILD);
+	zassert_true(info().flags & REMAPPR_CLUSTER_FLAG_LOCKED);
+	zassert_equal(OPS->set_id(USR, 9), -EPERM);
+	zassert_equal(OPS->split(USR, REMAPPR_CLUSTER_SELF), -EPERM);
+	zassert_false(remappr_cluster_on_peer_id(&app, true), "a locked id never re-adopts");
+	zassert_equal(info().id, 0x1234U);
+}
+
+ZTEST(cluster, test_membership_events)
+{
+	struct remappr_cluster_event ev;
+	struct remappr_hello h;
+	uint8_t pl[REMAPPR_CLUSTER_EVENT_MAX_LEN];
+
+	fill_member(&h, 0xA5);
+	remappr_cluster_on_member(5, &h);
+	zassert_true(remappr_cluster_event_take(&ev));
+	zassert_equal(ev.id, REMAPPR_CLUSTER_EVENT_MEMBER_JOINED);
+	zassert_equal(ev.short_id, 5);
+
+	const uint8_t golden[] = {0x05, 0x00, 8, 0xA5, 2, 3, 4, 5, 6, 7, 8};
+
+	zassert_equal(remappr_cluster_event_payload(&ev, pl, sizeof(pl)), sizeof(golden));
+	zassert_mem_equal(pl, golden, sizeof(golden));
+	zassert_equal(remappr_cluster_event_payload(&ev, pl, 10), 0, "too small");
+
+	remappr_cluster_on_member(5, &h); /* an update is no join */
+	zassert_false(remappr_cluster_event_take(&ev));
+
+	remappr_cluster_on_member_left(5);
+	zassert_true(remappr_cluster_event_take(&ev));
+	zassert_equal(ev.id, REMAPPR_CLUSTER_EVENT_MEMBER_LEFT);
+	zassert_equal(ev.uid[0], 0xA5, "the leaver's UID");
+	remappr_cluster_on_member_left(5); /* not a member any more */
+	zassert_false(remappr_cluster_event_take(&ev));
+
+	remappr_cluster_on_coordinator(0);
+	remappr_cluster_on_coordinator(0); /* no change, no event */
+	zassert_true(remappr_cluster_event_take(&ev));
+	zassert_equal(ev.id, REMAPPR_CLUSTER_EVENT_COORDINATOR_CHANGED);
+	zassert_equal(ev.uid_len, REMAPPR_NODE_UID_LEN, "this main's own UID");
+	zassert_false(remappr_cluster_event_take(&ev));
+
+	/* A full ring keeps the newest. */
+	for (uint16_t i = 0; i < 6; i++) {
+		remappr_cluster_on_coordinator((uint16_t)(10 + i));
+	}
+	zassert_true(remappr_cluster_event_take(&ev));
+	zassert_equal(ev.short_id, 12, "the two oldest were dropped");
+	while (remappr_cluster_event_take(&ev)) {
+	}
+	zassert_equal(ev.short_id, 15);
+}

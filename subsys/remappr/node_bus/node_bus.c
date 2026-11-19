@@ -547,7 +547,7 @@ void nb_cfg_refresh_ident(void)
 #endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC */
 
 static K_SEM_DEFINE(nb_wake, 0, 1);
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 /* Set by remappr_node_bus_request_rehello() on any thread, consumed here. */
 static atomic_t nb_rehello_req;
 #endif
@@ -1830,11 +1830,14 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_kick_tx(&nb_ports[i]); /* drain election sends queued above */
 		}
 #endif
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-		/* A config COMMIT asked for it (remappr_node_bus_request_rehello):
-		 * sent from here, the only thread that writes the ports. */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+		/* A config COMMIT or a cluster verb asked for it
+		 * (remappr_node_bus_request_rehello): sent from here, the only thread
+		 * that writes the ports. A main also floods the roster, which carries
+		 * its cluster id (§5.1). */
 		if (atomic_cas(&nb_rehello_req, 1, 0)) {
 			nb_rehello_all();
+			nb_roster_publish();
 		}
 #endif
 
@@ -2318,9 +2321,17 @@ int remappr_node_bus_retract_position(void)
 #endif
 }
 
+uint16_t remappr_node_bus_my_short_id(void)
+{
+	if (nb_role_is_main()) {
+		return NB_MY_NODE_ID;
+	}
+	return (nb_upstream >= 0) ? nb_ports[nb_upstream].my_short_id : 0U;
+}
+
 int remappr_node_bus_request_rehello(void)
 {
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 	atomic_set(&nb_rehello_req, 1);
 	k_sem_give(&nb_wake);
 	return 0;
@@ -2329,7 +2340,7 @@ int remappr_node_bus_request_rehello(void)
 #endif
 }
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 /* Re-send HELLO on every port so peers re-negotiate this node's caps after a
  * role/mode change — §6 N5b: a freshly-promoted main re-advertises here and, with
  * no cluster map, retracts CAP_POSITION so its followers fall back to mode B. */

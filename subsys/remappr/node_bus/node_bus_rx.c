@@ -153,7 +153,7 @@ void nb_route_release(uint8_t nonce, uint16_t short_id)
 	nb_send_route(&nb_ports[nb_upstream], &rel);
 }
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 /* §N4c: pass a relayed node's identity toward the main. Emitted by the relay that
  * admitted it (once, at the grant) and re-emitted by each further relay on the way
  * up — like a ROUTE_REQUEST, it travels hop-by-hop rather than through the generic
@@ -168,9 +168,11 @@ static void nb_send_node_desc(uint16_t short_id, const struct remappr_hello *hel
 	};
 	int n;
 
-	if (nb_upstream < 0 || !(hello->caps & REMAPPR_NODE_CAP_POSITION)) {
-		/* No parent to tell, or a mode-B node the main never resolves by
-		 * identity — stay silent and keep the link as quiet as before. */
+	/* No parent to tell, or (without the cluster runtime, which lists every
+	 * member) a mode-B node the main never resolves by identity: stay silent
+	 * and keep the link as quiet as before. */
+	if (nb_upstream < 0 ||
+	    (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER) && !(hello->caps & REMAPPR_NODE_CAP_POSITION))) {
 		return;
 	}
 	n = remappr_node_desc_encode(&d, payload, sizeof(payload));
@@ -195,12 +197,19 @@ static void nb_handle_node_desc(const uint8_t *payload, uint16_t len)
 	if (nb_role_is_main()) {
 		LOG_INF("main: learned relayed node short-id %u (%s geometry)",
 			d.short_id, d.hello.has_geometry ? "with" : "no");
-		nb_cluster_src_learn((uint8_t)d.short_id, &d.hello);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		if (d.hello.caps & REMAPPR_NODE_CAP_POSITION) {
+			nb_cluster_src_learn((uint8_t)d.short_id, &d.hello);
+		}
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+		remappr_cluster_on_member(d.short_id, &d.hello); /* GET_MEMBERS */
+#endif
 	} else {
 		nb_send_node_desc(d.short_id, &d.hello);
 	}
 }
-#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD */
+#endif /* CONFIG_REMAPPR_NODE_BUS_POSITION_FWD || CONFIG_REMAPPR_CLUSTER */
 
 /* Handle a ROUTE_UPDATE (runs regardless of port direction; consumes the frame).
  * REQUEST flows up to the main, which allocates and floods a GRANT back down;
@@ -277,7 +286,7 @@ static void nb_handle_route(struct nb_port *p, const uint8_t *payload,
 			}
 			return;
 		}
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 		/* §N4c: the main minted this id but never saw whose it is — the
 		 * child's HELLO stopped here. Re-state it upstream so a mode-A main
 		 * can map this node's events (and place it from the geometry it
@@ -309,9 +318,16 @@ static void nb_cluster_on_hello(const struct remappr_hello *remote)
 		.source = remote->id_source,
 	};
 
-	if (remote->has_cluster && remappr_cluster_on_peer_id(&peer, false) &&
-	    nb_role_is_main()) {
-		nb_roster_publish();
+	if (!remote->has_cluster) {
+		return;
+	}
+	/* A main floods when it adopted, or when the member's id differs from its
+	 * own (the member cleared or lost it): the snapshot carries the id. */
+	if (remappr_cluster_on_peer_id(&peer, false) ||
+	    remote->cluster_id != remappr_cluster_id_get()) {
+		if (nb_role_is_main()) {
+			nb_roster_publish();
+		}
 	}
 }
 #else
@@ -332,7 +348,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 		return;
 	}
 
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 	/* §N4c: a relayed node's identity, travelling up like a ROUTE_REQUEST. */
 	if (h->type == REMAPPR_PKT_NODE_DESCRIPTOR) {
 		if (p->dir == NB_DOWNSTREAM) {
@@ -406,6 +422,9 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			if (remote.caps & REMAPPR_NODE_CAP_POSITION) {
 				nb_cluster_src_learn((uint8_t)sid, &remote);
 			}
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+			remappr_cluster_on_member(sid, &remote); /* GET_MEMBERS */
 #endif
 			nb_run_actions(p, act, now);
 			return;
