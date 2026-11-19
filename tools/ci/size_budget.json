@@ -37,7 +37,7 @@
  },
  "app.remappr.keyboard.nrf52840dk.matrix@nrf52840dk/nrf52840": {
   "used_ram": 28928,
-  "used_rom": 99328
+  "used_rom": 100352
  },
  "app.remappr.keyboard.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 84992,
@@ -48,7 +48,7 @@
   "used_rom": 101376
  },
  "app.remappr.keyboard.nrf54lm20dk.ble.control_auth@nrf54lm20dk/nrf54lm20a/cpuapp": {
-  "used_ram": 85504,
+  "used_ram": 85760,
   "used_rom": 301056
  },
  "app.remappr.keyboard.nrf54lm20dk.ble.release@nrf54lm20dk/nrf54lm20a/cpuapp": {
@@ -68,24 +68,24 @@
   "used_rom": 145408
  },
  "app.remappr.keyboard.nucleo_u575.failover_degrade@nucleo_u575zi_q/stm32u575xx": {
-  "used_ram": 67072,
-  "used_rom": 160768
+  "used_ram": 71168,
+  "used_rom": 164864
  },
  "app.remappr.keyboard.nucleo_u575@nucleo_u575zi_q/stm32u575xx": {
-  "used_ram": 66816,
-  "used_rom": 159744
+  "used_ram": 71168,
+  "used_rom": 163840
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 57856,
-  "used_rom": 151552
+  "used_rom": 152576
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main@nucleo_u5a5zj_q/stm32u5a5xx": {
-  "used_ram": 77824,
-  "used_rom": 184320
+  "used_ram": 82176,
+  "used_rom": 189440
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 57856,
-  "used_rom": 151552
+  "used_rom": 152576
  },
  "app.remappr.keyboard.nucleo_u5a5.control_auth@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 66816,
@@ -116,16 +116,16 @@
   "used_rom": 187392
  },
  "app.remappr.mouse.nrf52840dk.release@nrf52840dk/nrf52840": {
-  "used_ram": 41216,
-  "used_rom": 176128
+  "used_ram": 41472,
+  "used_rom": 177152
  },
  "app.remappr.mouse.nrf52840dk@nrf52840dk/nrf52840": {
-  "used_ram": 27904,
+  "used_ram": 28160,
   "used_rom": 132096
  },
  "app.remappr.sim.nrf52840dk.ui@nrf52840dk/nrf52840": {
   "used_ram": 21248,
-  "used_rom": 77824
+  "used_rom": 78848
  },
  "app.remappr.sim.nucleo_u575@nucleo_u575zi_q/stm32u575xx": {
   "used_ram": 16640,
