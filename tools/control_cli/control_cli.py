@@ -196,7 +196,9 @@ from remappr_proto import (
     enum_name,
     function_bits_of,
     cluster_identity_of,
+    CLUSTER_EVENT_CONFIG_REFUSED,
     CLUSTER_EVENT_NAMES,
+    CLUSTER_REFUSE_NAMES,
     CLUSTER_GET_INFO,
     CLUSTER_GET_MEMBERS,
     CLUSTER_ID_SOURCES,
@@ -1263,7 +1265,13 @@ def print_uch_event(report: bytes) -> None:
     event_id, seq = inner[0], inner[1]
     length = inner[2] | (inner[3] << 8)
     payload = inner[4:4 + length]
-    if ns == NS_CLUSTER and event_id in CLUSTER_EVENT_NAMES and len(payload) >= 3:
+    if ns == NS_CLUSTER and event_id == CLUSTER_EVENT_CONFIG_REFUSED and len(payload) >= 12:
+        sid = payload[0] | (payload[1] << 8)
+        ver, crc = struct.unpack_from("<II", payload, 3)
+        why = CLUSTER_REFUSE_NAMES.get(payload[11], f"reason {payload[11]}")
+        print(f"  cluster config-refused short-id {sid}: kept its own config, not "
+              f"v{ver} crc 0x{crc:08x} ({why})  seq={seq}")
+    elif ns == NS_CLUSTER and event_id in CLUSTER_EVENT_NAMES and len(payload) >= 3:
         sid, n = payload[0] | (payload[1] << 8), payload[2]
         uid = payload[3:3 + n].hex() or "?"
         print(f"  cluster {CLUSTER_EVENT_NAMES[event_id]} short-id {sid} uid {uid}  seq={seq}")

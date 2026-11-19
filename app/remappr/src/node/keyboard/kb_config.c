@@ -112,7 +112,10 @@ void kb_apply_matrix_timing(const struct remappr_keymap *km)
 #include <remappr/config_blob.h>
 #include <remappr/cluster_id.h>
 #if defined(CONFIG_REMAPPR_CLUSTER)
-#include <remappr/cluster.h> /* own side (§5.3) */
+#include <remappr/cluster.h> /* own side (§5.3), synced config (§5.5) */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
+#include <remappr/app_loop.h>
 #include <remappr/cluster_ns.h> /* REMAPPR_CLUSTER_BASE_UNKNOWN */
 #endif
 #include <remappr/device_config.h> /* the store, the gate and COMMIT (D1) */
@@ -948,6 +951,87 @@ static void kb_cluster_defaults(void)
  * other: the node role (boot only), the PSK, the link profile, the forwarding
  * mode and the cluster map, which is gated against the keymap decoded just
  * before the consumers run (cfg_keymap). */
+#if defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) && defined(CONFIG_REMAPPR_CLUSTER)
+/* §5.5 CONFIG_SYNC: the node bus serves the active config from device_config
+ * and hands a pulled one here; it is adopted on the run loop, which owns the
+ * store and every table's state. */
+static atomic_t kb_sync_pending;
+static const uint8_t *kb_sync_blob;
+static size_t kb_sync_len;
+static bool kb_cfg_from_sync; /* the commit being applied came from the pull */
+
+static int kb_sync_active(const uint8_t **blob, size_t *len)
+{
+	return remappr_device_config_load(blob, len);
+}
+
+static int kb_sync_adopt(const uint8_t *blob, size_t len)
+{
+	kb_sync_blob = blob;
+	kb_sync_len = len;
+	atomic_set(&kb_sync_pending, 1);
+#if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
+	remappr_app_loop_wake();
+#endif
+	return -EINPROGRESS;
+}
+
+static const struct remappr_node_bus_config_src kb_sync_src = {
+	.active = kb_sync_active,
+	.adopt = kb_sync_adopt,
+};
+
+/* device_config's errno as the reason the app hears (CONFIG_REFUSED). */
+static int kb_sync_reason(int rc)
+{
+	switch (rc) {
+	case 0:
+		return 0;
+	case -EFBIG:
+		return -REMAPPR_CLUSTER_REFUSE_SIZE;
+	case -ENODEV:
+		return -REMAPPR_CLUSTER_REFUSE_DEVICE;
+	case -EBADMSG:
+		return -REMAPPR_CLUSTER_REFUSE_TABLE;
+	default:
+		return -REMAPPR_CLUSTER_REFUSE_STORE;
+	}
+}
+
+void kb_config_sync_poll(void)
+{
+	if (!atomic_cas(&kb_sync_pending, 1, 0)) {
+		return;
+	}
+	kb_cfg_from_sync = true;
+	const int rc = remappr_device_config_adopt(kb_sync_blob, kb_sync_len);
+
+	kb_cfg_from_sync = false;
+	remappr_node_bus_config_adopted(kb_sync_reason(rc));
+}
+
+/* Record where the config now active came from (a runtime COMMIT), and say
+ * whether its role and cluster_mode apply here: not when it is the
+ * coordinator's (ruling 2026-11-19). */
+static bool kb_config_is_synced(const uint8_t *buf)
+{
+	remappr_node_bus_config_changed(sys_get_le32(&buf[8]), sys_get_le32(&buf[16]));
+	if (!kb_config_booted) {
+		return remappr_cluster_config_synced();
+	}
+	if (remappr_cluster_config_synced() != kb_cfg_from_sync) {
+		remappr_cluster_set_config_synced(kb_cfg_from_sync);
+	}
+	return kb_cfg_from_sync;
+}
+#else
+static bool kb_config_is_synced(const uint8_t *buf)
+{
+	ARG_UNUSED(buf);
+	return false;
+}
+#endif
+
 static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 {
 	const uint16_t num_positions = cfg_keymap.num_positions;
@@ -955,17 +1039,29 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) && defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
 	remappr_cluster_set_base_fn(kb_member_base); /* idempotent, every load */
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) && defined(CONFIG_REMAPPR_CLUSTER)
+	remappr_node_bus_set_config_src(&kb_sync_src); /* idempotent, every load */
+#endif
 	if (buf == NULL) {
+#if defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) && defined(CONFIG_REMAPPR_CLUSTER)
+		remappr_node_bus_config_changed(0U, 0U);
+#endif
 		kb_cluster_defaults();
 		return;
 	}
-	if (!kb_config_booted) {
+	const bool synced = kb_config_is_synced(buf);
+
+	if (!kb_config_booted && !synced) {
 		kb_apply_role(buf, len); /* §N4b: config-declared coordinator/follower role */
 	}
 	kb_apply_cluster_psk(buf, len); /* §6 N5b: cluster PSK for election/roster MAC */
 	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	kb_uplink_apply_config(buf, len); /* §5.4: coordinated with fallback, or alone */
+	if (synced) {
+		kb_uplink_set_mode(REMAPPR_CLUSTER_MODE_AUTO); /* the coordinator's own */
+	} else {
+		kb_uplink_apply_config(buf, len); /* §5.4: coordinated, or alone */
+	}
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_cluster_lock();

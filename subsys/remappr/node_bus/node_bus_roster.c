@@ -61,7 +61,8 @@ static void nb_roster_flood(void)
 {
 	uint8_t payload[REMAPPR_ROSTER_WIRE_MIN +
 			REMAPPR_ROSTER_MAX * REMAPPR_ROSTER_ENTRY_WIRE +
-			REMAPPR_ROSTER_CLUSTER_WIRE + REMAPPR_ELECT_MAC_LEN];
+			REMAPPR_ROSTER_CLUSTER_WIRE + REMAPPR_ROSTER_CONFIG_WIRE +
+			REMAPPR_ELECT_MAC_LEN];
 	uint16_t len;
 	int n;
 
@@ -76,6 +77,12 @@ static void nb_roster_flood(void)
 		nb_roster.has_cluster = me.id.id != 0U;
 		nb_roster.cluster_id = me.id.id;
 		nb_roster.id_source = me.id.source;
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+		/* §5.5: name our config, so a PSK cluster adopts only this one. */
+		nb_roster.has_config = nb_cfg_version != 0U;
+		nb_roster.config_version = nb_cfg_version;
+		nb_roster.config_crc = nb_cfg_crc;
 #endif
 		n = remappr_roster_encode(&nb_roster, payload, sizeof(payload));
 	}
@@ -229,6 +236,28 @@ static void nb_roster_handle(const struct remappr_ctrl_header *h,
 	(void)fresh; /* read only with the cluster runtime */
 	LOG_DBG("roster: %u member(s), main 0x%04x, epoch %u",
 		snap.count, snap.main_id, snap.epoch);
+}
+
+bool nb_roster_config_named(uint32_t version, uint32_t crc)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECT_MAC)
+	const uint8_t *psk;
+	bool named = false;
+
+	if (!nb_cluster_psk_get(&psk)) {
+		return true; /* no PSK: the wire is trusted, as for the roster */
+	}
+	/* The cache holds only snapshots whose MAC verified (nb_roster_handle). */
+	K_SPINLOCK(&nb_roster_lock) {
+		named = nb_roster.has_config && nb_roster.config_version == version &&
+			nb_roster.config_crc == crc;
+	}
+	return named;
+#else
+	ARG_UNUSED(version);
+	ARG_UNUSED(crc);
+	return true;
+#endif
 }
 
 int remappr_node_bus_roster_get(struct remappr_roster *out)

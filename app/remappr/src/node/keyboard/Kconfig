@@ -37,6 +37,18 @@ config REMAPPR_CLUSTER_UPLINK
 	  the link it leaves holds, and keeps keys held across it off the new
 	  link until they are pressed again.
 
+config REMAPPR_KB_CONFIG_SYNC
+	bool "Replicate the coordinator's config to cluster members"
+	depends on REMAPPR_NODE_BUS && REMAPPR_CLUSTER && REMAPPR_DEVICE_CONFIG
+	default y
+	select REMAPPR_NODE_BUS_CONFIG_SYNC
+	help
+	  docs/universal-device-model.md §5.5: a member pulls its coordinator's
+	  active config over the node bus and adopts it through the same gate,
+	  store and COMMIT as a pushed config (persisted). A config it cannot
+	  take is refused (NS_CLUSTER CONFIG_REFUSED) and its own stays. The
+	  coordinator's role and cluster_mode are not applied on a member.
+
 config REMAPPR_KB_CLUSTER_SIDES
 	int "Sides in a cluster side map"
 	depends on REMAPPR_NODE_BUS_POSITION_FWD

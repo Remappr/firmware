@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include <remappr/cluster_id.h>
+#include <remappr/cluster_ns.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,7 +77,7 @@ struct remappr_cluster_event {
 	uint8_t  id;
 	uint16_t short_id;
 	uint8_t  uid_len;
-	uint8_t  uid[8];
+	uint8_t  uid[REMAPPR_CLUSTER_EVENT_DATA_MAX]; /* or the CONFIG_REFUSED data */
 };
 
 /** Take the oldest pending event (the host transport emits it on the run
@@ -87,6 +88,26 @@ bool remappr_cluster_event_take(struct remappr_cluster_event *out);
  *  @return its length, 0 when @p cap is too small. */
 size_t remappr_cluster_event_payload(const struct remappr_cluster_event *ev, uint8_t *out,
 				     size_t cap);
+
+/** §5.5: the active config came from the coordinator (CONFIG_SYNC), so this
+ *  node ignores its role and cluster_mode. Read from settings; any thread. */
+bool remappr_cluster_config_synced(void);
+
+/** Store whether the active config came through CONFIG_SYNC (a host push
+ *  clears it). */
+void remappr_cluster_set_config_synced(bool synced);
+
+/** This member kept its own config instead of the coordinator's @p version /
+ *  @p crc (§5.5): raise CONFIG_REFUSED with @p reason (REMAPPR_CLUSTER_REFUSE_*). */
+void remappr_cluster_on_config_refused(uint32_t version, uint32_t crc, uint8_t reason);
+
+/** §5.9: false when this node's coordinator (its parent's HELLO) runs another
+ *  firmware major. True while that is unknown (no parent, or no cluster tail). */
+bool remappr_cluster_coordinator_major_ok(void);
+
+/** A parent's HELLO (on the upstream port): its firmware version, for the
+ *  same-major rule (§5.9). @p has_tail false clears it. */
+void remappr_cluster_on_parent(bool has_tail, uint8_t fw_major);
 
 /** Serve the relayed frames and replies queued for this node (§7.3); the
  *  control poll calls it on the dispatch thread. */

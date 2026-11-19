@@ -465,6 +465,7 @@ static void kb_step(void)
 	/* §5.4: advance the uplink hysteresis; a change switches the link now. */
 	kb_uplink_poll();
 #endif
+	kb_config_sync_poll(); /* §5.5: adopt a config the node bus pulled */
 	/* Re-drive a report no host took (all links down or refusing) so a
 	 * dropped release cannot stay held on the host. No-op when idle. */
 	kb_report_retry();

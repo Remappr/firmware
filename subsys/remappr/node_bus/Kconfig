@@ -72,11 +72,21 @@ if REMAPPR_NODE_BUS_CONFIG_SYNC
 
 config REMAPPR_NODE_BUS_CONFIG_MAX_BYTES
 	int "Maximum replicated config blob size (bytes)"
+	default 4096 if REMAPPR_DEVICE_CONFIG
 	default 1024
 	help
-	  Sizes the dual-slot RAM store, the staging scratch and the pull
-	  reassembly buffer (4x this in RAM). Must hold the largest blob the
-	  cluster replicates.
+	  Sizes the pull reassembly buffer, and with the RAM store also its two
+	  slots and the staging scratch (4x this in RAM). A pulled blob larger
+	  than this is refused (CONFIG_REFUSED, size) and the node keeps its own.
+
+config REMAPPR_NODE_BUS_CONFIG_RAM_STORE
+	bool "Keep the replicated config in a node-bus RAM store"
+	default y if !REMAPPR_DEVICE_CONFIG
+	help
+	  For an image with no config store of its own (cluster_sim, tests):
+	  the node bus holds the blob in RAM and serves it
+	  (remappr_node_bus_load_config). A real image registers its store with
+	  remappr_node_bus_set_config_src() instead.
 
 endif # REMAPPR_NODE_BUS_CONFIG_SYNC
 

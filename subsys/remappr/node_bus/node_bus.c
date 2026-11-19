@@ -472,23 +472,26 @@ static int8_t                  nb_elect_seed_role = -1;
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-/* Cluster config replication (§19). The node holds the authoritative blob in a
- * RAM-backed dual-slot store; HEARTBEAT advertises its (version, crc32). A node
- * with an older/diverged config pulls the parent's blob via CONFIG_SYNC chunks
- * and stages it. One pull at a time per node (single reassembly buffer).
- * NB_CFG_MAX lives in node_bus_internal.h. The reassembly buffer + store +
- * receiver + (version, crc) + in-progress flag are shared with the §19 exchange
- * (node_bus_config_sync.c); the RAM slots + scratch + flash backend stay private
- * to this owning TU. */
+/* Cluster config replication (§19, §5.5). HEARTBEAT advertises the active
+ * config's (version, crc32); a node with an older/diverged config pulls the
+ * parent's blob via CONFIG_SYNC chunks into one reassembly buffer and hands it
+ * to the config source (nb_cfg_src): the image's own store (device_config), or
+ * the RAM store below when the image has none. One pull at a time per node.
+ * NB_CFG_MAX lives in node_bus_internal.h. */
 
-static uint8_t nb_cfg_ram[REMAPPR_CONFIG_SLOTS][NB_CFG_MAX];
-static uint8_t nb_cfg_scratch[NB_CFG_MAX];
 uint8_t nb_cfg_reasm[NB_CFG_MAX];   /* puller reassembly buffer */
-struct remappr_config_store nb_store;
 struct remappr_cfgsync_rx   nb_rx;  /* puller receiver */
 bool     nb_pulling;                /* a pull is in progress */
 uint32_t nb_cfg_version;            /* our active config version (0 = none) */
 uint32_t nb_cfg_crc;                /* our active config crc32 */
+const struct remappr_node_bus_config_src *nb_cfg_src;
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE)
+/* The RAM-backed dual-slot store an image without a config store replicates
+ * into (cluster_sim, tests): slots + scratch + flash backend, private here. */
+static uint8_t nb_cfg_ram[REMAPPR_CONFIG_SLOTS][NB_CFG_MAX];
+static uint8_t nb_cfg_scratch[NB_CFG_MAX];
+static struct remappr_config_store nb_store;
 
 static int nb_ram_read(void *ctx, uint8_t slot, uint32_t off, void *dst,
 		       size_t len)
@@ -521,31 +524,89 @@ static const struct remappr_flash_backend nb_cfg_be = {
 	.write = nb_ram_write,
 };
 
-/* Refresh our advertised (version, crc) from the active blob, and seed each
- * port's join compare hash with the crc so a matching child reaches READY.
- * Shared with the §19 exchange (node_bus_internal.h). */
+static int nb_ram_active(const uint8_t **blob, size_t *len)
+{
+	return remappr_config_store_active(&nb_store, blob, len) == REMAPPR_STORE_OK
+		       ? 0 : -ENOENT;
+}
+
+/* Stage + commit into the RAM store, then advertise the new identity. */
+static int nb_ram_adopt(const uint8_t *blob, size_t len)
+{
+	if (len > remappr_config_store_capacity(&nb_store)) {
+		return -REMAPPR_CLUSTER_REFUSE_SIZE;
+	}
+
+	int rc = remappr_config_store_stage_begin(&nb_store);
+
+	if (rc == REMAPPR_STORE_OK) {
+		rc = remappr_config_store_stage_write(&nb_store, blob, len);
+	}
+	if (rc == REMAPPR_STORE_OK) {
+		rc = remappr_config_store_commit(&nb_store);
+	}
+	if (rc != REMAPPR_STORE_OK) {
+		(void)remappr_config_store_rollback(&nb_store);
+		return -REMAPPR_CLUSTER_REFUSE_STORE;
+	}
+	nb_cfg_refresh_ident();
+	return 0;
+}
+
+static const struct remappr_node_bus_config_src nb_ram_src = {
+	.active = nb_ram_active,
+	.adopt = nb_ram_adopt,
+};
+#endif
+
+void remappr_node_bus_set_config_src(const struct remappr_node_bus_config_src *src)
+{
+	nb_cfg_src = src;
+}
+
+/* Adopt (version, crc) as ours: seed each port's join compare hash so a matching
+ * child reaches READY, and tell the cluster (a coordinator's roster names it). */
+static void nb_cfg_set_ident(uint32_t version, uint32_t crc)
+{
+	const bool changed = version != nb_cfg_version || crc != nb_cfg_crc;
+
+	nb_cfg_version = version;
+	nb_cfg_crc = crc;
+	for (int i = 0; i < NB_PORT_COUNT; i++) {
+		nb_ports[i].join_cfg.local_config_hash = crc;
+	}
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	/* §6 score criterion 3: a node holding a valid replicated config is the
+	 * better main. Live — the FSM reads its config through a pointer. */
+	nb_elect_cfg.self.config_crc_valid = (version != 0U);
+#endif
+	if (changed && nb_inited) {
+		nb_roster_publish(); /* §5.5: the MAC'd roster names the new config */
+	}
+}
+
+/* Refresh our advertised (version, crc) from the source's active blob. Shared
+ * with the §19 exchange (node_bus_internal.h). */
 void nb_cfg_refresh_ident(void)
 {
 	const uint8_t *buf;
 	size_t len;
 	struct remappr_blob_header hdr;
 
-	nb_cfg_version = 0;
-	nb_cfg_crc = 0;
-	if (remappr_config_store_active(&nb_store, &buf, &len) == REMAPPR_STORE_OK &&
+	if (nb_cfg_src != NULL && nb_cfg_src->active(&buf, &len) == 0 &&
 	    remappr_blob_validate(buf, len, &hdr) == REMAPPR_CONFIG_OK) {
-		nb_cfg_version = hdr.config_version;
-		nb_cfg_crc = hdr.crc32;
+		nb_cfg_set_ident(hdr.config_version, hdr.crc32);
+		return;
 	}
-	for (int i = 0; i < NB_PORT_COUNT; i++) {
-		nb_ports[i].join_cfg.local_config_hash = nb_cfg_crc;
-	}
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
-	/* §6 score criterion 3: a node holding a valid replicated config is the
-	 * better main. Live — the FSM reads its config through a pointer. */
-	nb_elect_cfg.self.config_crc_valid = (nb_cfg_version != 0U);
-#endif
+	nb_cfg_set_ident(0U, 0U);
 }
+
+/* Identity and adoption results posted by other threads, applied here. */
+static atomic_t nb_cfg_changed_req;
+static atomic_t nb_cfg_new_version;
+static atomic_t nb_cfg_new_crc;
+static atomic_t nb_cfg_adopted_req;
+static atomic_t nb_cfg_adopted_rc;
 #endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC */
 
 static K_SEM_DEFINE(nb_wake, 0, 1);
@@ -1842,6 +1903,16 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			nb_roster_publish();
 		}
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+		/* §5.5: the config source committed, or finished an adoption. */
+		if (atomic_cas(&nb_cfg_changed_req, 1, 0)) {
+			nb_cfg_set_ident((uint32_t)atomic_get(&nb_cfg_new_version),
+					 (uint32_t)atomic_get(&nb_cfg_new_crc));
+		}
+		if (atomic_cas(&nb_cfg_adopted_req, 1, 0)) {
+			nb_cfg_adopt_done((int)atomic_get(&nb_cfg_adopted_rc));
+		}
+#endif
 
 		k_sem_take(&nb_wake, K_MSEC(NB_TICK_MS));
 	}
@@ -2337,6 +2408,30 @@ uint16_t remappr_node_bus_my_short_id(void)
 	return (nb_upstream >= 0) ? nb_ports[nb_upstream].my_short_id : 0U;
 }
 
+void remappr_node_bus_config_changed(uint32_t version, uint32_t crc)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+	atomic_set(&nb_cfg_new_version, (atomic_val_t)version);
+	atomic_set(&nb_cfg_new_crc, (atomic_val_t)crc);
+	atomic_set(&nb_cfg_changed_req, 1);
+	k_sem_give(&nb_wake);
+#else
+	ARG_UNUSED(version);
+	ARG_UNUSED(crc);
+#endif
+}
+
+void remappr_node_bus_config_adopted(int rc)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+	atomic_set(&nb_cfg_adopted_rc, rc);
+	atomic_set(&nb_cfg_adopted_req, 1);
+	k_sem_give(&nb_wake);
+#else
+	ARG_UNUSED(rc);
+#endif
+}
+
 int remappr_node_bus_request_rehello(void)
 {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
@@ -2396,33 +2491,20 @@ bool nb_cluster_psk_get(const uint8_t **psk_out)
 
 int remappr_node_bus_load_config(const uint8_t *blob, size_t len)
 {
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
-	int rc;
-
-	if (!nb_inited || blob == NULL || len == 0 ||
-	    len > remappr_config_store_capacity(&nb_store)) {
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE)
+	if (!nb_inited || blob == NULL || len == 0) {
 		return -EINVAL;
 	}
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
 	nb_busy = true; /* §N5a: announce the flash-erase stall to our watchers */
 #endif
-	rc = remappr_config_store_stage_begin(&nb_store);
-	if (rc == REMAPPR_STORE_OK) {
-		rc = remappr_config_store_stage_write(&nb_store, blob, len);
-	}
-	if (rc == REMAPPR_STORE_OK) {
-		rc = remappr_config_store_commit(&nb_store);
-	}
+	int rc = nb_ram_adopt(blob, len);
+
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
 	nb_busy = false;
 	nb_refresh_rx_all(); /* our own stall must not read as a parent departure */
 #endif
-	if (rc != REMAPPR_STORE_OK) {
-		(void)remappr_config_store_rollback(&nb_store);
-		return -EINVAL;
-	}
-	nb_cfg_refresh_ident();
-	return 0;
+	return rc == 0 ? 0 : -EINVAL;
 #else
 	ARG_UNUSED(blob);
 	ARG_UNUSED(len);
@@ -2583,10 +2665,15 @@ int remappr_node_bus_init(void)
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE)
 	/* Dual-slot config store over the RAM backend; empty until a blob is
 	 * loaded (remappr_node_bus_load_config) or pulled from the parent (§19). */
 	(void)remappr_config_store_init(&nb_store, &nb_cfg_be, nb_cfg_scratch,
 					NB_CFG_MAX);
+	if (nb_cfg_src == NULL) {
+		nb_cfg_src = &nb_ram_src;
+	}
+#endif
 	nb_pulling = false;
 	nb_cfg_refresh_ident();
 #endif
