@@ -19,6 +19,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 
+#include <remappr/cluster.h>
 #include <remappr/cluster_id.h>
 #include <remappr/config_blob.h>
 #include <remappr/hid_sink.h>
@@ -52,8 +53,10 @@ static bool uplink_ready(void)
 		set_active(false);
 		return false;
 	}
+	/* §5.9: a coordinator of another firmware major is not typed through. */
 	const bool in = mode != REMAPPR_CLUSTER_MODE_ALONE &&
-			remappr_node_bus_my_short_id() != 0U;
+			remappr_node_bus_my_short_id() != 0U &&
+			remappr_cluster_coordinator_major_ok();
 	const bool out = remappr_cluster_hyst_step(&hyst, in, k_uptime_get(),
 						   CONFIG_REMAPPR_CLUSTER_FALLBACK_MS);
 

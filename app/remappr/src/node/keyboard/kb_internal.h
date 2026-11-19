@@ -408,6 +408,15 @@ void kb_report_retry(void);
 /* Re-drive the engine's current report through the arbiter now (a link switch). */
 void kb_report_redrive(void);
 
+/* §5.5: adopt, on the run loop, the config the node bus pulled from the
+ * coordinator (kb_config.c). No-op when nothing is pending. */
+#if defined(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC) && defined(CONFIG_REMAPPR_CLUSTER) && \
+	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH) && defined(CONFIG_REMAPPR_NODE_BUS)
+void kb_config_sync_poll(void);
+#else
+static inline void kb_config_sync_poll(void) {}
+#endif
+
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 /* The cluster uplink (kb_uplink.c, §5.4). */
 void kb_uplink_register(void);

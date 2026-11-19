@@ -48,6 +48,7 @@ LOG_MODULE_REGISTER(remappr_cluster, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 #define ID_KEY   "remappr/cluster/id"
 #define ID_WIRE  9U
 #define SIDE_KEY "remappr/cluster/side"
+#define SYNCED_KEY "remappr/cluster/synced"
 
 static struct remappr_cluster_ident ident = {
 	.side = REMAPPR_SIDE_NONE,
@@ -85,6 +86,33 @@ static void event_push(uint8_t id, uint16_t short_id, const uint8_t *uid, uint8_
 #if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
 	remappr_app_loop_wake();
 #endif
+}
+
+void remappr_cluster_on_config_refused(uint32_t version, uint32_t crc, uint8_t reason)
+{
+	uint8_t data[REMAPPR_CLUSTER_EVENT_DATA_MAX];
+
+	sys_put_le32(version, data);
+	sys_put_le32(crc, &data[4]);
+	data[8] = reason;
+	LOG_WRN("kept own config, refused v%u crc 0x%08x (reason %u)", version, crc, reason);
+	event_push(REMAPPR_CLUSTER_EVENT_CONFIG_REFUSED, remappr_node_bus_my_short_id(), data,
+		   sizeof(data));
+}
+
+/* The coordinator's firmware major (§5.9), 0xFFFF = unknown. */
+static uint16_t parent_major = 0xFFFFU;
+
+void remappr_cluster_on_parent(bool has_tail, uint8_t fw_major)
+{
+	parent_major = has_tail ? fw_major : 0xFFFFU;
+}
+
+bool remappr_cluster_coordinator_major_ok(void)
+{
+	const uint16_t m = parent_major;
+
+	return m > UINT8_MAX || m == APP_VERSION_MAJOR;
 }
 
 bool remappr_cluster_event_take(struct remappr_cluster_event *out)
@@ -222,6 +250,33 @@ static uint8_t side_load(void)
 	(void)settings_load_subtree_direct(SIDE_KEY, side_load_cb, &side);
 #endif
 	return side;
+}
+
+bool remappr_cluster_config_synced(void)
+{
+	uint8_t synced = 0U;
+
+#if IS_ENABLED(CONFIG_SETTINGS)
+	/* Read at the boot config load, which may run before anyone inits
+	 * settings; a missed read would boot a member in the coordinator's role. */
+	(void)settings_subsys_init();
+	(void)settings_load_subtree_direct(SYNCED_KEY, side_load_cb, &synced);
+#endif
+	return synced != 0U;
+}
+
+void remappr_cluster_set_config_synced(bool synced)
+{
+#if IS_ENABLED(CONFIG_SETTINGS)
+	const uint8_t v = 1U;
+	int err = synced ? settings_save_one(SYNCED_KEY, &v, 1U) : settings_delete(SYNCED_KEY);
+
+	if (err != 0 && err != -ENOENT) {
+		LOG_WRN("synced flag not stored (%d)", err);
+	}
+#else
+	ARG_UNUSED(synced);
+#endif
 }
 
 #if DT_ANY_INST_HAS_PROP_STATUS_OKAY(side_gpios)

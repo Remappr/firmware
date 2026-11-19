@@ -277,6 +277,51 @@ int remappr_device_config_load(const uint8_t **blob, size_t *len)
 	return 0;
 }
 
+int remappr_device_config_adopt(const uint8_t *blob, size_t len)
+{
+	if (desc == NULL || !control_ready) {
+		return -EIO;
+	}
+	/* Stored padded to the blob alignment, as a host pads its push: the
+	 * flash takes whole write blocks; the decoders stop at body_len. */
+	const size_t padded = ROUND_UP(len, REMAPPR_CONTROL_BLOB_ALIGN);
+
+	if (padded > remappr_config_store_capacity(&store)) {
+		return -EFBIG;
+	}
+	if (check_device(blob, len) != REMAPPR_CONFIG_OK) {
+		return -ENODEV;
+	}
+	if (check_all(blob, len) != 0) {
+		return -EBADMSG;
+	}
+	/* shortcut: a host mid WRITE_CONFIG_CHUNK loses its staging to this and
+	 * its COMMIT fails; the host retries. Lock the staging slot if that bites. */
+	const size_t whole = ROUND_DOWN(len, REMAPPR_CONTROL_BLOB_ALIGN);
+	uint8_t tail[REMAPPR_CONTROL_BLOB_ALIGN] = {0};
+	int rc = remappr_config_store_stage_begin(&store);
+
+	memcpy(tail, &blob[whole], len - whole);
+	rc = (rc != REMAPPR_STORE_OK || whole == 0U)
+		     ? rc : remappr_config_store_stage_write(&store, blob, whole);
+	rc = (rc != REMAPPR_STORE_OK || padded == whole)
+		     ? rc : remappr_config_store_stage_write(&store, tail, padded - whole);
+	rc = (rc != REMAPPR_STORE_OK) ? rc : remappr_config_store_commit(&store);
+	if (rc != REMAPPR_STORE_OK) {
+		(void)remappr_config_store_rollback(&store);
+		LOG_WRN("Config v%u not stored (%d)", rd_u32(&blob[8]), rc);
+		return -EIO;
+	}
+
+	const uint8_t *buf;
+	size_t n;
+
+	if (remappr_config_store_active(&store, &buf, &n) != REMAPPR_STORE_OK) {
+		return -EIO;
+	}
+	return activate(NULL, buf, n) == 0 ? 0 : -EBADMSG;
+}
+
 int remappr_device_config_init(const struct remappr_device_config_desc *d)
 {
 	const uint8_t *buf;

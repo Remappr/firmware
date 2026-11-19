@@ -74,11 +74,22 @@ enum remappr_cluster_verb {
 #define REMAPPR_CLUSTER_RELAY_RESP_OVERHEAD 15U
 
 /** NS_CLUSTER events (class REMAPPR_CONTROL_EVT_CLASS_CLUSTER). Payload:
- *  u16 short_id, u8 uid_len, uid[uid_len] (uid_len 0 when not known). */
+ *  u16 short_id, u8 uid_len, uid[uid_len] (uid_len 0 when not known).
+ *  CONFIG_REFUSED (§5.5: this member keeps its own config) carries, in place of
+ *  the uid, 9 bytes: u32 version, u32 crc, u8 reason (REMAPPR_CLUSTER_REFUSE_*). */
 #define REMAPPR_CLUSTER_EVENT_MEMBER_JOINED       0x01U
 #define REMAPPR_CLUSTER_EVENT_MEMBER_LEFT         0x02U
 #define REMAPPR_CLUSTER_EVENT_COORDINATOR_CHANGED 0x03U
-#define REMAPPR_CLUSTER_EVENT_MAX_LEN             11U
+#define REMAPPR_CLUSTER_EVENT_CONFIG_REFUSED      0x04U
+#define REMAPPR_CLUSTER_EVENT_DATA_MAX            9U
+#define REMAPPR_CLUSTER_EVENT_MAX_LEN             (3U + REMAPPR_CLUSTER_EVENT_DATA_MAX)
+
+/** Why a member kept its own config instead of the coordinator's (§5.5, §5.9). */
+#define REMAPPR_CLUSTER_REFUSE_DEVICE 0x01U /* names another personality */
+#define REMAPPR_CLUSTER_REFUSE_TABLE  0x02U /* a table this image cannot apply */
+#define REMAPPR_CLUSTER_REFUSE_SIZE   0x03U /* larger than this member holds */
+#define REMAPPR_CLUSTER_REFUSE_MAJOR  0x04U /* the coordinator runs another major */
+#define REMAPPR_CLUSTER_REFUSE_STORE  0x05U /* not stored (version, flash) */
 
 /** SET_SIDE / SPLIT short_id meaning "this node". */
 #define REMAPPR_CLUSTER_SELF 0U

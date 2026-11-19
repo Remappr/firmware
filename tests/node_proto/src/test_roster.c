@@ -83,6 +83,52 @@ ZTEST(node_roster, test_cluster_tail)
 	zassert_false(back.has_cluster);
 }
 
+/* §5.5: the coordinator's config identity rides after the cluster tail, or
+ * straight after the entries when there is no cluster id. */
+ZTEST(node_roster, test_config_tail)
+{
+	struct remappr_roster r = {
+		.main_id = 0x0001, .epoch = 3,
+		.has_cluster = true, .cluster_id = 0x0102030405060708ULL, .id_source = 1,
+		.has_config = true, .config_version = 0x00000096U, .config_crc = 0xA1B2C3D4U,
+	};
+
+	zassert_true(remappr_roster_upsert(&r, 0x0001, 0x12, 0x01));
+
+	uint8_t out[64];
+	int n = remappr_roster_encode(&r, out, sizeof(out));
+	const uint8_t golden[] = {
+		0x01, 0x03, 0x01, 0x00, 0x01, 0x03, /* flags: CLUSTER | CONFIG */
+		0x01, 0x00, 0x12, 0x01,
+		0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0x01,
+		0x96, 0x00, 0x00, 0x00, 0xD4, 0xC3, 0xB2, 0xA1,
+	};
+
+	zassert_equal(n, sizeof(golden));
+	zassert_mem_equal(out, golden, sizeof(golden));
+
+	struct remappr_roster back;
+
+	memset(&out[n], 0xEE, 8); /* a MAC after the tail is ignored */
+	zassert_equal(remappr_roster_decode(out, (size_t)n + 8U, &back), 0);
+	zassert_true(back.has_config);
+	zassert_equal(back.config_version, 0x96U);
+	zassert_equal(back.config_crc, 0xA1B2C3D4U);
+
+	/* A short config tail reads as none. */
+	zassert_equal(remappr_roster_decode(out, (size_t)n - 1U, &back), 0);
+	zassert_false(back.has_config);
+
+	/* No cluster id: the config tail follows the entries. */
+	r.has_cluster = false;
+	n = remappr_roster_encode(&r, out, sizeof(out));
+	zassert_equal(n, 10 + 8);
+	zassert_equal(remappr_roster_decode(out, (size_t)n, &back), 0);
+	zassert_false(back.has_cluster);
+	zassert_true(back.has_config);
+	zassert_equal(back.config_crc, 0xA1B2C3D4U);
+}
+
 ZTEST(node_roster, test_roundtrip)
 {
 	struct remappr_roster r = { .main_id = 0xBEEF, .epoch = 200 };

@@ -181,7 +181,12 @@ CLUSTER_ID_SOURCES = {0: "none", 1: "minted", 2: "build", 3: "app"}
 CLUSTER_SIDE_SOURCES = {0: "none", 1: "inferred", 2: "stored", 3: "strap"}
 CLUSTER_LINKS = {0: "self", 1: "node-bus"}
 CLUSTER_EVENT_NAMES = {0x01: "member-joined", 0x02: "member-left",
-                       0x03: "coordinator-changed"}
+                       0x03: "coordinator-changed", 0x04: "config-refused"}
+CLUSTER_EVENT_CONFIG_REFUSED = 0x04
+# §5.5: why a member kept its own config (CONFIG_REFUSED reason byte).
+CLUSTER_REFUSE_NAMES = {0x01: "another device", 0x02: "a table it cannot apply",
+                        0x03: "too big", 0x04: "another firmware major",
+                        0x05: "not stored"}
 HOST_INT, HOST_TEXT, HOST_TIME = 0, 1, 2
 HOST_KEYS = {"time": 0x01, "cpu": 0x02, "ram": 0x03, "media-title": 0x04,
              "media-artist": 0x05, "volume": 0x06, "notification": 0x07,
