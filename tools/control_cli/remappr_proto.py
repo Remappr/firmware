@@ -166,7 +166,12 @@ HOST_GET_KEYS, HOST_SET_VALUE, HOST_CLEAR = 0x01, 0x02, 0x03
 NS_CLUSTER = 0x0C
 (CLUSTER_GET_INFO, CLUSTER_GET_MEMBERS, CLUSTER_SET_ID, CLUSTER_SET_SIDE,
  CLUSTER_SPLIT) = 0x01, 0x02, 0x03, 0x04, 0x05
+CLUSTER_RELAY = 0x07
 CLUSTER_SELF = 0  # SET_SIDE / SPLIT short_id: this node
+# §7.4: what nesting a frame in CLUSTER.RELAY costs (tag + UCH + request
+# header; + response header back). The client takes it off the member's chunk.
+CLUSTER_RELAY_REQ_OVERHEAD = 13
+CLUSTER_RELAY_RESP_OVERHEAD = 15
 CLUSTER_MEMBER_LEN = 23
 CLUSTER_ID_SOURCES = {0: "none", 1: "minted", 2: "build", 3: "app"}
 CLUSTER_SIDE_SOURCES = {0: "none", 1: "inferred", 2: "stored", 3: "strap"}

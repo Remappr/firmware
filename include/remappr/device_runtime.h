@@ -41,6 +41,7 @@ enum remappr_device_runtime_transport {
 	REMAPPR_DEVICE_RUNTIME_USB,   /**< the USB control interface */
 	REMAPPR_DEVICE_RUNTIME_BLE,   /**< the BLE control service */
 	REMAPPR_DEVICE_RUNTIME_RELAY, /**< relayed by the dongle (RUCP §6) */
+	REMAPPR_DEVICE_RUNTIME_CLUSTER, /**< relayed by a cluster member (§7.3) */
 	REMAPPR_DEVICE_RUNTIME_TRANSPORTS,
 };
 
@@ -74,11 +75,20 @@ void remappr_device_runtime_control_poll(void);
  * remappr_device_runtime_control_poll() calls this for the transports it polls;
  * a transport it does not poll hands its frames in here. Only frames off the
  * dongle relay may say REMAPPR_DEVICE_RUNTIME_RELAY: the relay vouches for
- * their target node.
+ * their target node. Frames off the cluster relay say
+ * REMAPPR_DEVICE_RUNTIME_CLUSTER: universal only, plaintext reads only (Q13).
  */
 void remappr_device_runtime_control_serve(enum remappr_device_runtime_transport from,
 					  const uint8_t *req, size_t len,
 					  remappr_device_runtime_send_fn send);
+
+/**
+ * While a request is being served (on the dispatch thread): the frame and the
+ * path its reply goes back on, for a verb that answers later (CLUSTER.RELAY).
+ * @return false outside a dispatch.
+ */
+bool remappr_device_runtime_current(const uint8_t **req, size_t *len,
+				    remappr_device_runtime_send_fn *send);
 
 #else /* an image without the control protocol has nothing to serve */
 

@@ -207,16 +207,44 @@ ZTEST(device_runtime, test_plaintext_write_follows_the_auth_build)
 	}
 }
 
-/* Reads stay open with auth wired and no session. */
+/* Reads stay open with auth wired and no session. The cluster relay carries
+ * universal frames only (test_cluster_relay_transport). */
 ZTEST(device_runtime, test_reads_open_on_every_transport)
 {
 	for (int t = 0; t < REMAPPR_DEVICE_RUNTIME_TRANSPORTS; t++) {
+		if (t == REMAPPR_DEVICE_RUNTIME_CLUSTER) {
+			continue;
+		}
 		sent_count = 0;
 		serve_legacy((enum remappr_device_runtime_transport)t,
 			     REMAPPR_CMD_GET_DEVICE_INFO);
 		zassert_equal(sent_count, 1U, "transport %d answered", t);
 		zassert_equal(sent[0][2], REMAPPR_CTRL_OK, "transport %d read OK", t);
 	}
+}
+
+/* §7.3: a frame off the cluster relay. Legacy frames get nothing; a universal
+ * read is served; a plaintext write is refused whatever the auth setting (Q13).
+ * Without the CLUSTER namespace nothing is served from it at all. */
+ZTEST(device_runtime, test_cluster_relay_transport)
+{
+	sent_count = 0;
+	serve_legacy(REMAPPR_DEVICE_RUNTIME_CLUSTER, REMAPPR_CMD_GET_DEVICE_INFO);
+	zassert_equal(sent_count, 0U, "no legacy frames over the cluster relay");
+
+	serve_universal(REMAPPR_DEVICE_RUNTIME_CLUSTER, REMAPPR_CMD_GET_DEVICE_INFO, 0x0002U);
+	if (!IS_ENABLED(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)) {
+		zassert_equal(sent_count, 0U, "no cluster relay in this image");
+		return;
+	}
+	zassert_equal(sent_count, 1U, "a relayed read is served");
+	zassert_equal(sent[0][1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_OK);
+
+	sent_count = 0;
+	serve_universal(REMAPPR_DEVICE_RUNTIME_CLUSTER, REMAPPR_CMD_WRITE_CONFIG_BEGIN, 0x0002U);
+	zassert_equal(sent_count, 1U);
+	zassert_equal(sent[0][1 + REMAPPR_UCH_LEN + 2], REMAPPR_CTRL_ERR_AUTH,
+		      "a plaintext write over the cluster relay is refused");
 }
 
 /* The system actions every node does the same way; the rest are the image's. */

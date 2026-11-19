@@ -1589,6 +1589,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "and personality)")
     p.add_argument("--hidraw", default=None,
                    help="force a /dev/hidrawN control interface (skip auto-detect)")
+    p.add_argument("--via-member", type=lambda x: int(x, 0), default=None,
+                   metavar="SHORT_ID",
+                   help="reach this cluster member through the attached node's "
+                        "CLUSTER.RELAY (universal verbs; plaintext reads only, a "
+                        "member refuses plaintext writes)")
     p.add_argument("--seal", action="store_true",
                    help="open a §19 session first and seal the mutations (needed "
                         "when the device's control auth is on)")
@@ -1926,12 +1931,16 @@ def main() -> int:
 
     try:
         with open_link(want_for(args), args.vid, args.pid, args.hidraw) as ctrl:
+            ctrl.via_member = args.via_member
             if args.seal and args.cmd not in DONGLE_CMDS:
                 seal_session(ctrl, args.key_file, getattr(args, "short_id", 0))
             COMMANDS[args.cmd](ctrl, args)
     except (ControlError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
-        if isinstance(e, StatusError) and e.status == STATUS_ERR_AUTH and not args.seal:
+        if isinstance(e, StatusError) and e.status == STATUS_ERR_AUTH and args.via_member:
+            print("hint: over the cluster relay a member takes writes only sealed "
+                  "with its own session (ruling Q13)", file=sys.stderr)
+        elif isinstance(e, StatusError) and e.status == STATUS_ERR_AUTH and not args.seal:
             print("hint: the device's control auth is on; rerun with --seal",
                   file=sys.stderr)
         return 1

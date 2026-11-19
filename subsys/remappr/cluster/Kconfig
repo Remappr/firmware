@@ -28,4 +28,21 @@ config REMAPPR_CLUSTER_ID_LOCK
 	  The build id never re-adopts another cluster's id, and the app's
 	  SET_CLUSTER_ID, SPLIT and MERGE refuse with ERR_STATE (§5.1).
 
+config REMAPPR_CLUSTER_RELAY
+	bool "Relay RUCP frames between cluster members (CLUSTER.RELAY)"
+	depends on REMAPPR_CONTROL_NS_CLUSTER && REMAPPR_DEVICE_RUNTIME
+	default y
+	select REMAPPR_CONTROL_FRAG
+	help
+	  docs/universal-device-model.md §7.3: serve CLUSTER.RELAY (forward an
+	  app's frame to another member as REMAPPR_PKT_RUCP_RELAY and return
+	  its reply later), and serve the frames members relay to this node:
+	  plaintext reads only, writes sealed (ruling Q13).
+
+config REMAPPR_CLUSTER_RELAY_QUEUE
+	int "Relayed frames queued for the dispatch thread"
+	depends on REMAPPR_CLUSTER_RELAY
+	default 3
+	range 1 8
+
 endif # REMAPPR_CLUSTER
