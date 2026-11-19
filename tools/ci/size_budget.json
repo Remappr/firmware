@@ -68,20 +68,20 @@
   "used_rom": 145408
  },
  "app.remappr.keyboard.nucleo_u575.failover_degrade@nucleo_u575zi_q/stm32u575xx": {
-  "used_ram": 66560,
-  "used_rom": 159744
+  "used_ram": 67072,
+  "used_rom": 160768
  },
  "app.remappr.keyboard.nucleo_u575@nucleo_u575zi_q/stm32u575xx": {
-  "used_ram": 66304,
-  "used_rom": 157696
+  "used_ram": 66816,
+  "used_rom": 159744
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14.hid_mouse@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 57856,
   "used_rom": 151552
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main@nucleo_u5a5zj_q/stm32u5a5xx": {
-  "used_ram": 77312,
-  "used_rom": 183296
+  "used_ram": 77824,
+  "used_rom": 184320
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 57856,
