@@ -73,6 +73,17 @@ void remappr_power_svc_set_external(bool present);
 /** The level the device is at now. */
 enum remappr_power_level remappr_power_svc_level(void);
 
+/** An input is held now (a key or another hold source). Any context. */
+bool remappr_power_svc_held(void);
+
+/** Follow a cluster leader's @p level, or stop (REMAPPR_POWER_NO_LEADER); own
+ *  input keeps the device ACTIVE for @p grace_ms (remappr_power_set_leader).
+ *  Any context. */
+void remappr_power_svc_follow(uint8_t level, uint32_t grace_ms);
+
+/** The deepest level allowed (REMAPPR_POWER_OFF = no cap). Any context. */
+void remappr_power_svc_set_cap(enum remappr_power_level cap);
+
 #if defined(CONFIG_REMAPPR_POWER_OFF)
 /** Something can wake the device from power off (a button, a part's wake
  *  input), so it may enter it. */

@@ -161,3 +161,54 @@ ZTEST(power, test_output_settings)
 	zassert_equal(remappr_power_output_set(&o, REMAPPR_SENSOR_SLEEP_MODE, 3), -EINVAL);
 	zassert_equal(remappr_power_output_get(&o, REMAPPR_SENSOR_RESOLUTION, &v), -EINVAL);
 }
+
+/* Cluster power (§5.8): a follower takes its leader's level, own input keeps it
+ * ACTIVE for the grace, external power does not override it. */
+ZTEST(power, test_follow_leader)
+{
+	struct remappr_power p;
+
+	remappr_power_init(&p, &t3, 0U);
+	(void)remappr_power_set_external(&p, true, 0U);
+	remappr_power_set_leader(&p, REMAPPR_POWER_SLEEP, 500U, 10000U);
+	zassert_equal(remappr_power_tick(&p, 10000U), REMAPPR_POWER_SLEEP,
+		      "follows past external power");
+	zassert_equal(remappr_power_next_ms(&p, 10000U), UINT32_MAX);
+
+	(void)remappr_power_activity(&p, 10100U);
+	zassert_equal(remappr_power_tick(&p, 10100U), REMAPPR_POWER_ACTIVE, "own input wakes");
+	zassert_equal(remappr_power_next_ms(&p, 10100U), 500U, "grace end is due");
+	zassert_equal(remappr_power_tick(&p, 10599U), REMAPPR_POWER_ACTIVE);
+	zassert_equal(remappr_power_tick(&p, 10600U), REMAPPR_POWER_SLEEP,
+		      "a stale leader level wins after the grace");
+
+	remappr_power_set_leader(&p, REMAPPR_POWER_IDLE, 500U, 10700U);
+	zassert_equal(remappr_power_tick(&p, 10700U), REMAPPR_POWER_IDLE, "leader wakes it");
+	remappr_power_set_leader(&p, 9U, 500U, 10800U);
+	zassert_equal(p.leader, REMAPPR_POWER_IDLE, "not a level: ignored");
+}
+
+ZTEST(power, test_leader_gone_own_clock)
+{
+	struct remappr_power p;
+
+	remappr_power_init(&p, &t3, 0U);
+	remappr_power_set_leader(&p, REMAPPR_POWER_SLEEP, 500U, 0U);
+	zassert_equal(remappr_power_tick(&p, 1000U), REMAPPR_POWER_SLEEP);
+	remappr_power_set_leader(&p, REMAPPR_POWER_NO_LEADER, 0U, 2000U);
+	zassert_equal(remappr_power_tick(&p, 2000U), REMAPPR_POWER_ACTIVE,
+		      "own clock restarts from the hand-back");
+	zassert_equal(remappr_power_tick(&p, 7000U), REMAPPR_POWER_IDLE);
+}
+
+ZTEST(power, test_cap_stops_at_sleep)
+{
+	struct remappr_power p;
+
+	remappr_power_init(&p, &t3, 0U);
+	remappr_power_set_cap(&p, REMAPPR_POWER_SLEEP);
+	zassert_equal(remappr_power_tick(&p, 7200000U), REMAPPR_POWER_SLEEP, "no OFF under cap");
+	zassert_equal(remappr_power_next_ms(&p, 7200000U), UINT32_MAX);
+	remappr_power_set_cap(&p, REMAPPR_POWER_OFF);
+	zassert_equal(remappr_power_tick(&p, 7200001U), REMAPPR_POWER_OFF, "cap lifted");
+}

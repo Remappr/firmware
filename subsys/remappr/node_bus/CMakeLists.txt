@@ -12,6 +12,7 @@ if(CONFIG_REMAPPR_NODE_BUS_ROSTER)
   zephyr_linker_sources(SECTIONS node_bus_role_sections.ld)
 endif()
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC node_bus_config_sync.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_CLUSTER_POWER node_bus_power.c)
 
 # The §6 (N5b) election MAC includes <remappr/crypto_core.h>, which pulls in
 # <psa/crypto.h>. On a PSA-via-mbedTLS target (STM32 and native_sim; Nordic parts
