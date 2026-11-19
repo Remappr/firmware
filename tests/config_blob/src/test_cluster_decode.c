@@ -125,7 +125,7 @@ ZTEST(cluster_decode, test_bad_version_rejected)
 	struct remappr_cluster_config cfg;
 
 	bb_init(&b);
-	bb_table_begin(&b, REMAPPR_TBL_CLUSTER, 2); /* unsupported version */
+	bb_table_begin(&b, REMAPPR_TBL_CLUSTER, 3); /* unsupported version */
 	bb_put8(&b, 0);
 	bb_put8(&b, 0);
 	bb_table_end(&b);

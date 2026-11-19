@@ -528,6 +528,27 @@ The side map is derived from the layout (each side's rows × cols in side order)
 and carried in TBL_CLUSTER (table 21) for heterogeneous clusters, where the app
 composes it (§7.6).
 
+Rulings (2026-11-19, D3 part 2):
+
+- **v2 wire.** TBL_CLUSTER v2 = the v1 header plus `u8 side_count, u8 reserved`,
+  the v1 25-byte node entries unchanged, then `side_count × {u8 side, u8 rows,
+  u8 cols, u8 encoder_count, u8 slider_count}` in strictly ascending side order.
+  Bases are implicit: each side starts where the sides before it end, in each
+  address space. A UID entry beats a side entry, which beats first fit. Hosts
+  write v2 only when GET_LIMITS bit 23 is set (§7.8).
+- **No v2 in the config.** The side map is derived from the build: side `s`
+  starts at `s ×` this node's own positions, encoders and sliders
+  (same-image split, `CONFIG_REMAPPR_KB_CLUSTER_SIDES` sides, default 2). With
+  the left half coordinating this is the old numbering exactly.
+- **Unknown side.** A coordinator with no side keeps the old placement (its
+  keys at 0, followers first fit above them). A coordinator with a side places
+  a follower of no side, an unmapped side or its own side first fit above the
+  side map.
+- **Own offset.** A node shifts its own keys, encoders and sliders by its side's
+  base only while the active keymap covers that range; with a keymap of its own
+  keys only, nothing moves. A follower forwards local positions; the
+  coordinator resolves them. GET_MEMBERS `position_base` reports these bases.
+
 ### 5.4 Modes
 
 - **Coordinated.** One coordinator resolves (mode A) or merges (mode B) and sends
@@ -736,8 +757,9 @@ a page fits the smallest transport chunk: at most 2 records, 48 bytes with the
 header, the unsealed chunk. The host pages with `start` until
 `start + count == total`. The answering node lists itself first (`link` 0), then
 the members it heard: a coordinator every member's HELLO or NODE_DESCRIPTOR, a
-follower only itself. `battery_soc` is 0xFF and `position_base` 0xFFFF until D3
-parts 7 and 2 fill them. Events use class bit 1 (`CLUSTER`) of
+follower only itself. `battery_soc` is 0xFF until D3 part 7 fills it.
+`position_base` is where the member's keys start in the cluster keymap (§5.3),
+0xFFFF when it is not placed or the image places nothing. Events use class bit 1 (`CLUSTER`) of
 SUBSCRIBE_EVENTS, event ids 0x01 / 0x02 / 0x03 in the order above; a
 COORDINATOR_CHANGED for a remote coordinator carries `uid_len` 0.
 

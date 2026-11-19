@@ -37,6 +37,18 @@ config REMAPPR_CLUSTER_UPLINK
 	  the link it leaves holds, and keeps keys held across it off the new
 	  link until they are pressed again.
 
+config REMAPPR_KB_CLUSTER_SIDES
+	int "Sides in a cluster side map"
+	depends on REMAPPR_NODE_BUS_POSITION_FWD
+	default 2
+	range 1 16
+	help
+	  docs/universal-device-model.md §5.3: the sides a TBL_CLUSTER v2 side
+	  map may hold, and the sides of the map derived from this build when
+	  the config carries none (side s starts at s times this node's own
+	  positions, encoders and sliders). A follower whose side is not in
+	  the map is placed above it.
+
 # Sleep until there is work instead of waking every tick (audit 2026-11 #1).
 config REMAPPR_APP_LOOP
 	default y
