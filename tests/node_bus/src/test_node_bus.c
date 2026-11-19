@@ -24,6 +24,11 @@
 #include <remappr/cluster_ns.h> /* REMAPPR_CLUSTER_REFUSE_* */
 #include <remappr/config_blob.h> /* REMAPPR_FWD_MODE_*, personality decoders */
 #include <remappr/link_profile.h> /* N6 baud-switch: link profile + knob limits */
+#include <remappr/power_svc.h>    /* §5.8 cluster power */
+
+/* §5.8: a peer HEARTBEAT with the 4-byte hash base, the status tail and the
+ * power byte (the peer advertises ROLE_STATUS | POWER_LEVEL). */
+__maybe_unused static void pw_heartbeat(uint16_t src, uint8_t power);
 
 #define NB_UART DEVICE_DT_GET(DT_NODELABEL(nb_uart))
 
@@ -120,12 +125,15 @@ static void inject_control(uint8_t type, uint16_t src, const uint8_t *pl,
 	uart_emul_put_rx_data(NB_UART, frame, (size_t)n);
 }
 
+/* Caps the injected peer HELLO advertises (0 for every suite but power). */
+static uint32_t nb_hello_caps;
+
 __maybe_unused static void inject_hello(uint16_t src)
 {
 	struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION,
 		.proto_max = REMAPPR_NODE_PROTO_VERSION,
-		.caps = 0,
+		.caps = nb_hello_caps,
 		.port_count = 1,
 		.max_baud = 1000000,
 		.uid_len = 4,
@@ -688,7 +696,11 @@ static void drive_main_to_ready(uint16_t child)
 	 * hash -> config check passes -> READY. */
 	inject_control(REMAPPR_PKT_TIME_SYNC, child, (uint8_t[]){0, 0, 0, 0}, 4);
 	k_sleep(K_MSEC(40));
-	inject_heartbeat(child, 0);
+	if (nb_hello_caps & REMAPPR_NODE_CAP_POWER_LEVEL) {
+		pw_heartbeat(child, 0U);
+	} else {
+		inject_heartbeat(child, 0);
+	}
 	k_sleep(K_MSEC(40));
 
 	zassert_true(remappr_node_bus_port_ready(0),
@@ -1669,3 +1681,145 @@ ZTEST(node_bus_elect_mac, test_mac_roundtrip_and_rejects)
 
 ZTEST_SUITE(node_bus_elect_mac, NULL, NULL, NULL, NULL, NULL);
 #endif /* CONFIG_REMAPPR_NODE_BUS_ELECT_MAC */
+
+/* ---- §5.8 cluster power ---------------------------------------------------- */
+
+__maybe_unused static void pw_heartbeat(uint16_t src, uint8_t power)
+{
+	const uint8_t pl[4 + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN] = {
+		0, 0, 0, 0,  /* config hash 0 */
+		0, 0, 0, 0,  /* role follower, term 0, flags 0 */
+		power,
+	};
+
+	inject_control(REMAPPR_PKT_HEARTBEAT, src, pl, sizeof(pl));
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER) && !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
+#if defined(CONFIG_REMAPPR_NODE_BUS_MAIN)
+
+/* The parent: a child's input is activity, its HELD is one hold until it clears
+ * or departs, and our own HEARTBEAT carries the power byte. */
+ZTEST(node_bus_power_main, test_child_activity_and_held)
+{
+	const uint16_t child = 9;
+
+	zassert_ok(remappr_power_svc_start());
+	nb_hello_caps = REMAPPR_NODE_CAP_ROLE_STATUS | REMAPPR_NODE_CAP_POWER_LEVEL;
+	drive_main_to_ready(child);
+
+	uint8_t hb[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t hb_len = 0;
+
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_get_control(REMAPPR_PKT_HEARTBEAT, hb, &hb_len), "no heartbeat");
+	zassert_equal(hb_len, 4U + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN,
+		      "heartbeat carries the power byte");
+
+	/* Keep the child alive while the clock runs down, then type on it. */
+	for (int i = 0; i < 4; i++) {
+		pw_heartbeat(child, 0U);
+		k_sleep(K_MSEC(40));
+	}
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_SLEEP, "idle main sleeps");
+	inject_input(child, 0x0004, true);
+	k_sleep(K_MSEC(40));
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_ACTIVE,
+		      "a member's input wakes the coordinator");
+	inject_input(child, 0x0004, false);
+
+	pw_heartbeat(child, REMAPPR_NODE_HB_POWER_HELD);
+	k_sleep(K_MSEC(40));
+	zassert_true(remappr_power_svc_held(), "a child's HELD is a hold");
+	pw_heartbeat(child, 0U);
+	k_sleep(K_MSEC(40));
+	zassert_false(remappr_power_svc_held(), "cleared with the child's byte");
+
+	pw_heartbeat(child, REMAPPR_NODE_HB_POWER_HELD);
+	k_sleep(K_MSEC(40));
+	zassert_true(remappr_power_svc_held());
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS + 100));
+	zassert_false(remappr_node_bus_port_ready(0), "child departed");
+	zassert_false(remappr_power_svc_held(), "a departed child holds nothing");
+	nb_hello_caps = 0U;
+}
+
+ZTEST_SUITE(node_bus_power_main, NULL, nb_setup, NULL, NULL, NULL);
+
+#else /* child role */
+
+/* Join the parent (src 0), which advertises the power byte. */
+static void pw_child_ready(uint16_t my_id)
+{
+	nb_hello_caps = REMAPPR_NODE_CAP_ROLE_STATUS | REMAPPR_NODE_CAP_POWER_LEVEL;
+	inject_hello(0);
+	k_sleep(K_MSEC(60));
+	uint8_t assign[4] = {(uint8_t)my_id, (uint8_t)(my_id >> 8), 1, 0};
+
+	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+	k_sleep(K_MSEC(40));
+
+	uint8_t reqbuf[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t reqlen = 0;
+	struct remappr_sync_req sreq;
+
+	zassert_true(tx_get_control(REMAPPR_PKT_TIME_SYNC, reqbuf, &reqlen), "no SYNC_REQ");
+	zassert_equal(remappr_sync_req_decode(reqbuf, reqlen, &sreq), REMAPPR_NP_OK);
+
+	struct remappr_sync_resp sresp = {.t1 = sreq.t1, .t2 = sreq.t1 + 50, .t3 = sreq.t1 + 60};
+	uint8_t srbuf[REMAPPR_SYNC_RESP_WIRE];
+	int sn = remappr_sync_resp_encode(&sresp, srbuf, sizeof(srbuf));
+
+	inject_control(REMAPPR_PKT_TIME_SYNC, 0, srbuf, (uint16_t)sn);
+	k_sleep(K_MSEC(40));
+	zassert_true(remappr_node_bus_port_ready(0), "child not READY");
+}
+
+/* The follower: takes the parent's level only while asked to (even on external
+ * power), sends HELD up, and runs its own clock again when told to stop. */
+ZTEST(node_bus_power_node, test_follow_parent_level)
+{
+	zassert_ok(remappr_power_svc_start());
+	pw_child_ready(4);
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_ACTIVE, "external power");
+
+	pw_heartbeat(0, REMAPPR_POWER_SLEEP);
+	k_sleep(K_MSEC(20));
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_ACTIVE, "not following yet");
+
+	zassert_ok(remappr_node_bus_set_power_follow(true));
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_MS * 2 + 20));
+	pw_heartbeat(0, REMAPPR_POWER_SLEEP);
+	k_sleep(K_MSEC(20));
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_SLEEP,
+		      "a follower takes the coordinator's level");
+
+	pw_heartbeat(0, REMAPPR_POWER_ACTIVE);
+	k_sleep(K_MSEC(20));
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_ACTIVE, "and wakes with it");
+
+	remappr_power_svc_hold(true);
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_MS + 10));
+
+	uint8_t hb[REMAPPR_CTRL_MAX_PAYLOAD];
+	uint16_t hb_len = 0;
+
+	zassert_true(tx_get_control(REMAPPR_PKT_HEARTBEAT, hb, &hb_len), "no heartbeat");
+	zassert_true(hb[hb_len - 1U] & REMAPPR_NODE_HB_POWER_HELD, "HELD goes up");
+	remappr_power_svc_hold(false);
+
+	pw_heartbeat(0, REMAPPR_POWER_SLEEP);
+	k_sleep(K_MSEC(20));
+	zassert_ok(remappr_node_bus_set_power_follow(false));
+	k_sleep(K_MSEC(20));
+	zassert_equal(remappr_power_svc_level(), REMAPPR_POWER_ACTIVE,
+		      "own clock (external power) once it stops following");
+	nb_hello_caps = 0U;
+}
+
+ZTEST_SUITE(node_bus_power_node, NULL, nb_setup, NULL, NULL, NULL);
+
+#endif /* CONFIG_REMAPPR_NODE_BUS_MAIN */
+#endif /* CONFIG_REMAPPR_CLUSTER_POWER */

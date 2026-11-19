@@ -463,6 +463,14 @@ void remappr_node_bus_config_changed(uint32_t version, uint32_t crc);
 /** An -EINPROGRESS adoption finished: 0, or -REMAPPR_CLUSTER_REFUSE_*. Any thread. */
 void remappr_node_bus_config_adopted(int rc);
 
+/**
+ * §5.8 cluster power: follow the parent's power level (true) or run this node's
+ * own clock (false, the default). The keyboard sets it while it is coordinated
+ * and its config selects FOLLOW. Any thread; the node_bus thread applies it.
+ * @return 0, or -ENOTSUP without CONFIG_REMAPPR_CLUSTER_POWER.
+ */
+int remappr_node_bus_set_power_follow(bool follow);
+
 /** Active replicated config version (0 = none / config-sync disabled). */
 uint32_t remappr_node_bus_config_version(void);
 

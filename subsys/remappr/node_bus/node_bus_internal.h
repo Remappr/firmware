@@ -143,6 +143,12 @@ struct nb_port {
 	uint16_t peer_term;         /* peer election term (0 without election) */
 	uint8_t  peer_flags;        /* REMAPPR_NODE_HB_FLAG_* from the last HEARTBEAT */
 	bool     peer_status_seen;  /* a ROLE_STATUS tail has been parsed at least once */
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
+	/* --- §5.8 cluster power, from the peer's HEARTBEAT power byte --- */
+	bool     power_held;        /* a child's HELD, counted as one local hold */
+	bool     power_seen;        /* a parent's power byte has been parsed */
+	uint8_t  power_level;       /* that parent's applied level */
+#endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
 	/* --- §8 (N6) runtime baud switch (state machine in node_bus.c) --- */
@@ -401,5 +407,24 @@ static inline bool nb_role_is_main(void)
 	return nb_role_ovr >= 0 ? (nb_role_ovr != 0) : NB_IS_MAIN;
 #endif
 }
+
+/* §5.8 cluster power (node_bus_power.c): the HEARTBEAT power byte we send, a
+ * peer's byte received, a peer gone, input from a peer, and the per-loop pass
+ * that applies follow + cap to the power service. node_bus thread only. */
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
+uint8_t nb_power_tx_byte(void);
+void nb_power_rx(struct nb_port *p, uint8_t power);
+void nb_power_departed(struct nb_port *p);
+void nb_power_input(void);
+void nb_power_service(void);
+#else
+static inline void nb_power_departed(struct nb_port *p)
+{
+	ARG_UNUSED(p);
+}
+static inline void nb_power_input(void)
+{
+}
+#endif
 
 #endif /* REMAPPR_NODE_BUS_INTERNAL_H_ */

@@ -164,14 +164,19 @@ class BlobBuilder:
         self.table_end()
 
     def personality(self, personality: int, role_flags: int, fwd_mode: int,
-                    cluster_mode: int | None = None) -> None:
-        """cluster_mode (byte 3, §5.4): None leaves it off (old 3-byte table)."""
+                    cluster_mode: int | None = None,
+                    cluster_power: int | None = None) -> None:
+        """cluster_mode (byte 3, §5.4) and cluster_power (byte 4, §5.8): None
+        leaves a byte off (an older, shorter table); a cluster_power alone
+        writes cluster_mode AUTO before it."""
         self.table_begin(TBL_PERSONALITY, 1)
         self.u8(personality)
         self.u8(role_flags)
         self.u8(fwd_mode)
-        if cluster_mode is not None:
-            self.u8(cluster_mode)
+        if cluster_mode is not None or cluster_power is not None:
+            self.u8(cluster_mode or 0)
+        if cluster_power is not None:
+            self.u8(cluster_power)
         self.table_end()
 
     def cluster(self, nodes: list, flags: int = 0, sides: list | None = None) -> None:
@@ -411,7 +416,8 @@ def build_hotplug(c: Cluster, num_positions: int, config_ver: int,
 
 
 def build_sides(c: Cluster, config_ver: int, role_flags: int = 0,
-                cluster_mode: int | None = None) -> bytes:
+                cluster_mode: int | None = None,
+                cluster_power: int | None = None) -> bytes:
     """§5.3 side-stable numbering: one whole-board blob for BOTH halves. Left
     (side 0) is `coord`, right (side 1) is the follower block; TBL_CLUSTER v2
     carries only the side map, so whoever coordinates places the other half at
@@ -428,7 +434,7 @@ def build_sides(c: Cluster, config_ver: int, role_flags: int = 0,
     b.layer(num_layers=1, num_positions=len(pos_usage))
     b.behaviors(records)
     b.bindings([idx_of[u] if u else 0 for u in pos_usage])
-    b.personality(0, role_flags, FWD_PHYSICAL, cluster_mode)
+    b.personality(0, role_flags, FWD_PHYSICAL, cluster_mode, cluster_power)
     # shortcut: sides carry no encoders or sliders; add counts when a bench half has them.
     b.cluster([], sides=[(0, 1, len(c.coord), 0, 0), (1, c.rows, c.cols, 0, 0)])
     return b.finalize(config_ver=config_ver)
@@ -523,6 +529,8 @@ def parse_args() -> argparse.Namespace:
                     help="sides: declare this node's role (applied at boot)")
     ap.add_argument("--cluster-mode", choices=["auto", "alone"], default=None,
                     help="sides: TBL_PERSONALITY cluster_mode byte (§5.4)")
+    ap.add_argument("--cluster-power", choices=["auto", "follow", "own"], default=None,
+                    help="sides: TBL_PERSONALITY cluster_power byte (§5.8)")
     ap.add_argument("--layer1-key", type=key_arg, default=usage("5"),
                     help="layer-combo: the coordinator's last position on layer 1")
     ap.add_argument("--combo-key", type=key_arg, default=usage("x"),
@@ -553,7 +561,8 @@ def build(args: argparse.Namespace) -> bytes:
         role = {None: 0, "follower": ROLE_VALID,
                 "coordinator": ROLE_VALID | ROLE_COORD}[args.role]
         mode = {None: None, "auto": 0, "alone": 1}[args.cluster_mode]
-        return build_sides(c, args.config_ver, role, mode)
+        power = {None: None, "auto": 0, "follow": 1, "own": 2}[args.cluster_power]
+        return build_sides(c, args.config_ver, role, mode, power)
     return build_coordinator(c, args.config_ver)
 
 

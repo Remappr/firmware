@@ -700,6 +700,29 @@ append-only), with these defaults:
 - **Host suspend.** A key typed on a follower while the PC is suspended goes to
   the coordinator, whose USB sink asks for remote wakeup (`waking()`, §5.4).
 
+Part 7 rulings (2026-11-19):
+
+- `cluster_power` is TBL_PERSONALITY byte 4: 0 AUTO (FOLLOW on a wired link,
+  OWN on a wireless one; every cluster link today is wired), 1 FOLLOW, 2 OWN.
+  GET_LIMITS bit 22 CLUSTER_POWER. Unlike `cluster_mode`, a synced blob's
+  `cluster_power` is adopted: it is a per-cluster setting, and a mismatch is safe
+  because the coordinator honours HELD in both policies.
+- Wire: behind caps bit 19 the HEARTBEAT carries one byte after the status tail,
+  bits 0–1 the sender's applied level, bit 2 HELD. Upstream HELD = the sender's
+  own holds or any child's HELD; downstream the level is the sender's applied
+  level, so a multi-hop cluster follows hop by hop.
+- The coordinator counts every node-bus input as activity and each child's HELD
+  as one hold, released when the child departs.
+- A FOLLOW member follows the parent's level only while it is coordinated (uplink
+  active); alone, or with `cluster_mode` ALONE, it runs its own clock. It follows
+  even on its own external power. Its own input keeps it ACTIVE for a grace of
+  two heartbeat periods so a parent heartbeat sent before the input arrived does
+  not put it back to sleep.
+- While any member is joined the coordinator goes no deeper than SLEEP: system
+  off cannot be woken over the link. OFF applies only when it is alone.
+- Not in GET_MEMBERS (log only); battery stays BATTERY_STATE. Heartbeats keep
+  their period in SLEEP (a later power pass may stretch them).
+
 ### 5.9 Version skew
 
 Ruling Q9:
@@ -1054,7 +1077,7 @@ Caps bits are taken through bit 12 (`REMAPPR_NODE_CAP_SLIDERS = 1u << 12`,
 | 16 | SIDE | HELLO carries `u8 side, u8 side_source` |
 | 17 | RUCP_RELAY | accepts `PKT_RUCP_RELAY` (§7.3) |
 | 18 | EVENT_STAMP | INPUT_EVENT records carry a coordinator-time capture stamp (§5.10) |
-| 19 | POWER_LEVEL | HEARTBEAT carries the power level or the `activity | held` flag (§5.8) |
+| 19 | POWER_LEVEL | HEARTBEAT carries a power byte after the status tail: level (bits 0–1), HELD (bit 2) (§5.8) |
 
 **Member records ride HELLO, not the roster** (ruling 2026-11-19). A per-entry
 roster tail (uid, side, function bits, version, battery: 17 bytes) does not fit:

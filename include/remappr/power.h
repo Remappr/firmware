@@ -55,7 +55,18 @@ struct remappr_power {
 	uint32_t last_activity_ms;
 	bool external; /**< external (USB) power present: stay ACTIVE */
 	bool held;     /**< an input is held down: no deeper than IDLE */
+	/** Deepest level allowed (OFF = no cap): a cluster coordinator with members
+	 *  joined stops at SLEEP, since system off cannot be woken over the link. */
+	enum remappr_power_level cap;
+	/** A cluster leader's level this device follows, or REMAPPR_POWER_NO_LEADER
+	 *  (its own clock decides). */
+	uint8_t leader;
+	/** While following: own activity this recent keeps it ACTIVE. */
+	uint32_t grace_ms;
 };
+
+/** No leader: the device's own clock decides (remappr_power_set_leader). */
+#define REMAPPR_POWER_NO_LEADER 0xFFU
 
 /** Start ACTIVE at @p now_ms. @p t NULL = the defaults. */
 void remappr_power_init(struct remappr_power *p, const struct remappr_power_timeouts *t,
@@ -78,7 +89,19 @@ enum remappr_power_level remappr_power_set_external(struct remappr_power *p, boo
  *  its own (remappr_power_activity), so the clock restarts from it. */
 void remappr_power_set_held(struct remappr_power *p, bool held);
 
-/** Time passed: @return the level for @p now_ms (it only deepens here). */
+/** Follow a cluster leader's @p level (an enum remappr_power_level), or stop
+ *  following (REMAPPR_POWER_NO_LEADER: the own clock resumes from now). While
+ *  following, external power is ignored and the level is the leader's, except
+ *  within @p grace_ms of the device's own activity (ACTIVE): its input reaches
+ *  the leader only after a heartbeat that predates it. */
+void remappr_power_set_leader(struct remappr_power *p, uint8_t level, uint32_t grace_ms,
+			      uint32_t now_ms);
+
+/** The deepest level allowed from now (REMAPPR_POWER_OFF = no cap). */
+void remappr_power_set_cap(struct remappr_power *p, enum remappr_power_level cap);
+
+/** Time passed: @return the level for @p now_ms (it only deepens here, except
+ *  while following a leader, which may also wake it). */
 enum remappr_power_level remappr_power_tick(struct remappr_power *p, uint32_t now_ms);
 
 /** Milliseconds from @p now_ms until the level deepens, or UINT32_MAX when it
