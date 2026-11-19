@@ -320,4 +320,41 @@ ZTEST(blob_personality, test_cluster_mode)
 		      REMAPPR_CONFIG_ERR_TABLE_VER);
 }
 
+/* §5.8 cluster_power, byte 4: OWN decodes; a four-byte table and an absent
+ * table read AUTO. */
+static void per_cluster_power_own(struct bb *b)
+{
+	bb_table_begin(b, REMAPPR_TBL_PERSONALITY, 1);
+	bb_put8(b, REMAPPR_PERSONALITY_KEYBOARD_NODE);
+	bb_put8(b, 0);                          /* role_flags */
+	bb_put8(b, 0);                          /* fwd_mode */
+	bb_put8(b, REMAPPR_CLUSTER_MODE_ALONE); /* cluster_mode */
+	bb_put8(b, REMAPPR_CLUSTER_POWER_OWN);  /* cluster_power */
+	bb_table_end(b);
+}
+
+ZTEST(blob_personality, test_cluster_power)
+{
+	struct bb b;
+	uint8_t cp = 0xFF;
+	uint8_t cm = 0xFF;
+
+	build(&b, per_cluster_power_own);
+	zassert_ok(remappr_config_decode_cluster_power(b.buf, b.len, &cp));
+	zassert_equal(cp, REMAPPR_CLUSTER_POWER_OWN);
+	zassert_ok(remappr_config_decode_cluster_mode(b.buf, b.len, &cm));
+	zassert_equal(cm, REMAPPR_CLUSTER_MODE_ALONE, "byte 3 is still cluster_mode");
+
+	build(&b, per_cluster_alone); /* four bytes */
+	zassert_ok(remappr_config_decode_cluster_power(b.buf, b.len, &cp));
+	zassert_equal(cp, REMAPPR_CLUSTER_POWER_AUTO);
+	build(&b, NULL);
+	cp = 0xFF;
+	zassert_ok(remappr_config_decode_cluster_power(b.buf, b.len, &cp));
+	zassert_equal(cp, REMAPPR_CLUSTER_POWER_AUTO);
+	build(&b, per_bad_version);
+	zassert_equal(remappr_config_decode_cluster_power(b.buf, b.len, &cp),
+		      REMAPPR_CONFIG_ERR_TABLE_VER);
+}
+
 ZTEST_SUITE(blob_personality, NULL, NULL, NULL, NULL, NULL);

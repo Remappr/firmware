@@ -424,6 +424,9 @@ bool kb_uplink_active(void);
 void kb_uplink_poll(void);
 void kb_uplink_set_mode(uint8_t cluster_mode);
 void kb_uplink_apply_config(const uint8_t *buf, size_t len);
+/* §5.8 cluster_power (TBL_PERSONALITY byte 4); CONFIG_REMAPPR_CLUSTER_POWER. */
+void kb_uplink_set_power(uint8_t cluster_power);
+void kb_uplink_apply_power(const uint8_t *buf, size_t len);
 #endif
 
 /* A follower that forwards its input itself, not through the arbiter: a

@@ -35,6 +35,40 @@ static struct remappr_cluster_hyst hyst;
 static uint8_t mode = REMAPPR_CLUSTER_MODE_AUTO;
 static atomic_t active;
 
+#if defined(CONFIG_REMAPPR_CLUSTER_POWER)
+static uint8_t power = REMAPPR_CLUSTER_POWER_AUTO;
+
+/* §5.8: while coordinated, a FOLLOW (or AUTO: every link is wired) node takes
+ * the coordinator's power level; alone it runs its own clock. */
+static void power_follow_update(void)
+{
+	const bool follow = kb_uplink_active() && power != REMAPPR_CLUSTER_POWER_OWN;
+
+	(void)remappr_node_bus_set_power_follow(follow);
+}
+
+void kb_uplink_set_power(uint8_t cluster_power)
+{
+	power = cluster_power;
+	power_follow_update();
+}
+
+void kb_uplink_apply_power(const uint8_t *buf, size_t len)
+{
+	uint8_t cp = REMAPPR_CLUSTER_POWER_AUTO;
+
+	if (remappr_config_decode_cluster_power(buf, len, &cp) != REMAPPR_CONFIG_OK ||
+	    cp > REMAPPR_CLUSTER_POWER_OWN) {
+		cp = REMAPPR_CLUSTER_POWER_AUTO; /* malformed or unknown: the default */
+	}
+	kb_uplink_set_power(cp);
+}
+#else
+static inline void power_follow_update(void)
+{
+}
+#endif
+
 /* Follow the debounced uplink state; on each change drop the forward caches,
  * so nothing queued before the switch goes out after it. */
 static void set_active(bool on)
@@ -43,6 +77,7 @@ static void set_active(bool on)
 		return;
 	}
 	kb_node_bus_reset_forward();
+	power_follow_update();
 	LOG_INF("cluster uplink: %s", on ? "coordinated" : "alone");
 }
 

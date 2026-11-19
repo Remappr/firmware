@@ -90,7 +90,9 @@ LIMITS_FEATURE_BITS = (
     (1 << 20, "key-overrides"),
     # §5.4: the device applies TBL_PERSONALITY's cluster_mode byte.
     (1 << 21, "cluster-mode"),
-    # §5.3: TBL_CLUSTER v2 with the side map (bit 22 is cluster-power, D3 part 7).
+    # §5.8: the device applies TBL_PERSONALITY's cluster_power byte.
+    (1 << 22, "cluster-power"),
+    # §5.3: TBL_CLUSTER v2 with the side map.
     (1 << 23, "tbl-cluster-v2"),
 )
 CMD_GET_DIAGNOSTICS = 0x50

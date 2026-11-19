@@ -407,6 +407,11 @@ enum remappr_node_cap {
 	/* §7.3: the node serves RUCP frames relayed to it (REMAPPR_PKT_RUCP_RELAY)
 	 * and relays CLUSTER.RELAY requests to its cluster. */
 	REMAPPR_NODE_CAP_RUCP_RELAY = 1u << 17,
+	/* Bit 18 (EVENT_STAMP) is reserved for capture stamps (§5.10). */
+	/* §5.8 cluster power: the HEARTBEAT carries a power byte after the status
+	 * tail (REMAPPR_NODE_HB_POWER_*). Set only by an image with
+	 * CONFIG_REMAPPR_CLUSTER_POWER; a peer without it keeps today's bytes. */
+	REMAPPR_NODE_CAP_POWER_LEVEL = 1u << 19,
 };
 
 /*
@@ -459,6 +464,16 @@ int remappr_rucp_relay_decode(const uint8_t *in, size_t len, struct remappr_rucp
  */
 #define REMAPPR_NODE_HB_STATUS_TAIL_LEN 4U
 #define REMAPPR_NODE_HB_FLAG_BUSY       (1u << 0) /* sender is in a degrade hold-off */
+
+/*
+ * §5.8 HEARTBEAT power byte, after the status tail when the sender advertises
+ * REMAPPR_NODE_CAP_POWER_LEVEL: the sender's applied power level (enum
+ * remappr_power_level) and whether an input is held on it or below it. A parent
+ * reads HELD (one hold per child), a child reads the level (it may follow it).
+ */
+#define REMAPPR_NODE_HB_POWER_LEN        1U
+#define REMAPPR_NODE_HB_POWER_LEVEL_MASK 0x03U
+#define REMAPPR_NODE_HB_POWER_HELD       (1u << 2)
 
 /** Decoded HELLO payload (host representation — not the wire layout). Carried
  *  as the payload of a CONTROL frame of type REMAPPR_PKT_HELLO. */

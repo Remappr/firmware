@@ -932,6 +932,9 @@ static void kb_cluster_defaults(void)
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	kb_uplink_set_mode(REMAPPR_CLUSTER_MODE_AUTO);
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK) && defined(CONFIG_REMAPPR_CLUSTER_POWER)
+	kb_uplink_set_power(REMAPPR_CLUSTER_POWER_AUTO);
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_cluster_lock();
 	(void)remappr_node_bus_set_fwd_mode(
@@ -1062,6 +1065,10 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 	} else {
 		kb_uplink_apply_config(buf, len); /* §5.4: coordinated, or alone */
 	}
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK) && defined(CONFIG_REMAPPR_CLUSTER_POWER)
+	/* §5.8: per cluster, so a synced blob's value applies here too. */
+	kb_uplink_apply_power(buf, len);
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_cluster_lock();

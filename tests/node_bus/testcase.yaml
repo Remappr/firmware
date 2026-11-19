@@ -48,6 +48,24 @@ tests:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=n
       - CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC=y
       - CONFIG_REMAPPR_NODE_BUS_CONFIG_RAM_STORE=n
+  remappr.node_bus.power_main:
+    # §5.8 cluster power, parent side: battery clock with short timeouts.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+      - CONFIG_REMAPPR_POWER=y
+      - CONFIG_REMAPPR_CLUSTER_POWER=y
+      - CONFIG_REMAPPR_POWER_BATTERY_ONLY=y
+      - CONFIG_REMAPPR_POWER_IDLE_MS=20
+      - CONFIG_REMAPPR_POWER_SLEEP_MS=60
+      - CONFIG_REMAPPR_POWER_OFF_MS=0
+  remappr.node_bus.power_node:
+    # §5.8 follower side: on external power, following the parent's level.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+      - CONFIG_REMAPPR_POWER=y
+      - CONFIG_REMAPPR_CLUSTER_POWER=y
   remappr.node_bus.config_sync_main:
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
     extra_configs:

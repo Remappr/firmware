@@ -74,6 +74,11 @@ struct remappr_cluster_id remappr_cluster_id_boot(const struct remappr_cluster_i
 #define REMAPPR_CLUSTER_MODE_AUTO  0U /* coordinated, alone while the uplink is down */
 #define REMAPPR_CLUSTER_MODE_ALONE 1U /* always alone: resolve and type locally */
 
+/** cluster_power, TBL_PERSONALITY byte 4 (§5.8); 0 (every older blob) = AUTO. */
+#define REMAPPR_CLUSTER_POWER_AUTO   0U /* FOLLOW on a wired link (every link today) */
+#define REMAPPR_CLUSTER_POWER_FOLLOW 1U /* a follower takes the coordinator's level */
+#define REMAPPR_CLUSTER_POWER_OWN    2U /* each member its own clock; HELD still counts */
+
 /** A debounced flag (§5.4 failover hysteresis): the output follows the input
  *  only once the input has held its new value for the hold time, both ways. */
 struct remappr_cluster_hyst {

@@ -225,6 +225,19 @@ config REMAPPR_NODE_BUS_REPROBE_MS
 	  DETECT asserted re-sends its HELLO on this cadence until a child
 	  answers. 0 restores the wait-for-re-plug behaviour.
 
+config REMAPPR_CLUSTER_POWER
+	bool "Cluster power: one power level across a wired cluster"
+	depends on REMAPPR_POWER
+	default y if REMAPPR_CLUSTER
+	help
+	  docs/universal-device-model.md §5.8: HEARTBEAT carries each node's
+	  power level and a HELD flag (caps POWER_LEVEL). A parent counts its
+	  children's input as activity and their held keys as holds, and goes
+	  no deeper than SLEEP while a child is joined (system off cannot be
+	  woken over the link). A follower whose config selects FOLLOW
+	  (cluster_power, TBL_PERSONALITY byte 4) takes its parent's level
+	  while it is coordinated.
+
 config REMAPPR_NODE_BUS_HEARTBEAT_MS
 	int "Heartbeat send period (ms)"
 	default 250

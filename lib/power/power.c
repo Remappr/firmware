@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <stddef.h>
 
+#include <zephyr/sys/util.h>
+
 #include <dt-bindings/remappr/sensor.h>
 
 static const struct remappr_power_timeouts defaults = {
@@ -52,6 +54,9 @@ void remappr_power_init(struct remappr_power *p, const struct remappr_power_time
 	p->last_activity_ms = now_ms;
 	p->external = false;
 	p->held = false;
+	p->cap = REMAPPR_POWER_OFF;
+	p->leader = REMAPPR_POWER_NO_LEADER;
+	p->grace_ms = 0U;
 }
 
 void remappr_power_set_timeouts(struct remappr_power *p, const struct remappr_power_timeouts *t)
@@ -82,14 +87,49 @@ void remappr_power_set_held(struct remappr_power *p, bool held)
 	p->held = held;
 }
 
-/* The deepest level the clock may reach now: IDLE while an input is held. */
+void remappr_power_set_leader(struct remappr_power *p, uint8_t level, uint32_t grace_ms,
+			      uint32_t now_ms)
+{
+	if (level != REMAPPR_POWER_NO_LEADER && level > REMAPPR_POWER_OFF) {
+		return; /* not a level: keep what we follow */
+	}
+	if (p->leader != REMAPPR_POWER_NO_LEADER && level == REMAPPR_POWER_NO_LEADER) {
+		(void)remappr_power_activity(p, now_ms); /* own clock from now */
+	}
+	p->leader = level;
+	p->grace_ms = grace_ms;
+}
+
+void remappr_power_set_cap(struct remappr_power *p, enum remappr_power_level cap)
+{
+	p->cap = cap;
+}
+
+/* The deepest level the clock may reach now: IDLE while an input is held, and
+ * never past the cap. */
 static enum remappr_power_level deepest(const struct remappr_power *p)
 {
-	return p->held ? REMAPPR_POWER_IDLE : REMAPPR_POWER_OFF;
+	const enum remappr_power_level d = p->held ? REMAPPR_POWER_IDLE : REMAPPR_POWER_OFF;
+
+	return MIN(d, p->cap);
+}
+
+/* Following a leader: its level, ACTIVE within the grace of own activity. */
+static enum remappr_power_level follow(struct remappr_power *p, uint32_t now_ms)
+{
+	const bool recent = (now_ms - p->last_activity_ms) < p->grace_ms;
+	const enum remappr_power_level lvl =
+		recent ? REMAPPR_POWER_ACTIVE : (enum remappr_power_level)p->leader;
+
+	p->level = MIN(lvl, deepest(p));
+	return p->level;
 }
 
 enum remappr_power_level remappr_power_tick(struct remappr_power *p, uint32_t now_ms)
 {
+	if (p->leader != REMAPPR_POWER_NO_LEADER) {
+		return follow(p, now_ms);
+	}
 	if (p->external) {
 		p->level = REMAPPR_POWER_ACTIVE;
 		return p->level;
@@ -108,6 +148,15 @@ enum remappr_power_level remappr_power_tick(struct remappr_power *p, uint32_t no
 
 uint32_t remappr_power_next_ms(const struct remappr_power *p, uint32_t now_ms)
 {
+	if (p->leader != REMAPPR_POWER_NO_LEADER) {
+		const uint32_t since = now_ms - p->last_activity_ms;
+
+		/* The grace ending is the only change of our own; the leader's
+		 * level arrives through remappr_power_set_leader. */
+		return (since < p->grace_ms && p->leader != REMAPPR_POWER_ACTIVE)
+			       ? p->grace_ms - since
+			       : UINT32_MAX;
+	}
 	if (p->external) {
 		return UINT32_MAX;
 	}

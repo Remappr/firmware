@@ -91,6 +91,14 @@ def test_sides_blob_carries_the_v2_side_map():
     assert cl == bytes([0, 0, 2, 0, 0, 1, 3, 0, 0, 1, 2, 2, 0, 0])
 
 
+def test_sides_cluster_power_byte():
+    c = mcb.Cluster(coord=[4, 5, 6], follower=[7, 8, 9, 10], rows=2)
+    _, per = mcb.verify(mcb.build_sides(c, 2, cluster_power=2))["tables"][mcb.TBL_PERSONALITY]
+    assert per[3:] == bytes([0, 2])  # cluster_mode AUTO, cluster_power OWN
+    _, per = mcb.verify(mcb.build_sides(c, 2))["tables"][mcb.TBL_PERSONALITY]
+    assert len(per) == 3  # no bytes asked for: the old table
+
+
 def test_single_stays_v1():
     ver, _ = mcb.verify(mcb.build_coordinator(cluster(KEYS), 1))["tables"][mcb.TBL_CLUSTER]
     assert ver == 1

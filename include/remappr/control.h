@@ -448,7 +448,9 @@ enum remappr_control_event_id {
 #define REMAPPR_FEAT_KEY_OVERRIDES     (1U << 20) /* TBL_KEY_OVERRIDE                   */
 /* TBL_PERSONALITY cluster_mode byte (docs/universal-device-model.md §5.4). */
 #define REMAPPR_FEAT_CLUSTER_MODE      (1U << 21)
-/* TBL_CLUSTER v2 with the side map (§5.3, §7.6). Bit 22 is CLUSTER_POWER. */
+/* TBL_PERSONALITY cluster_power byte (§5.8). */
+#define REMAPPR_FEAT_CLUSTER_POWER     (1U << 22)
+/* TBL_CLUSTER v2 with the side map (§5.3, §7.6). */
 #define REMAPPR_FEAT_TBL_CLUSTER_V2    (1U << 23)
 /* Every bit of the behavior-family group (13-20). */
 #define REMAPPR_FEAT_FAMILY_MASK                                              \
