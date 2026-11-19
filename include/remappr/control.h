@@ -1606,6 +1606,16 @@ size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
 						  size_t resp_cap);
 
 /**
+ * Universal dispatch for a frame that reached this node over the CLUSTER relay
+ * (docs/universal-device-model.md §7.3, REMAPPR_PKT_RUCP_RELAY). As the relayed
+ * entry, and plaintext mutating verbs answer ERR_AUTH whatever the auth setting
+ * (ruling Q13): a member reads in plaintext and changes only sealed.
+ */
+size_t remappr_control_dispatch_universal_cluster(struct remappr_control *c,
+						  const uint8_t *req, size_t req_len,
+						  uint8_t *resp, size_t resp_cap);
+
+/**
  * True iff @p req carries a §19 auth handshake (AUTH_BEGIN/FINISH), in EITHER
  * framing the cross-transport owner guard must gate before dispatch:
  *   legacy/direct : req[0] == 0x60 / 0x61

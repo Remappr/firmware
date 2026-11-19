@@ -75,6 +75,10 @@ bool remappr_cluster_event_take(struct remappr_cluster_event *out);
 size_t remappr_cluster_event_payload(const struct remappr_cluster_event *ev, uint8_t *out,
 				     size_t cap);
 
+/** Serve the relayed frames and replies queued for this node (§7.3); the
+ *  control poll calls it on the dispatch thread. */
+void remappr_cluster_relay_poll(void);
+
 /** A coordinator admitted a member: mint and persist an id if this node has
  *  none. @return true when minted. */
 bool remappr_cluster_mint_if_none(void);

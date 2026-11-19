@@ -88,6 +88,11 @@ enum remappr_pkt_type {
 	 *  never reached it. Additive: firmware that does not know the type applies
 	 *  the generic §11 forwarding verdict, exactly as for any other packet. */
 	REMAPPR_PKT_NODE_DESCRIPTOR     = 0x22,
+	/** docs/universal-device-model.md §7.3: a RUCP 0xE2 frame relayed between
+	 *  cluster members (struct remappr_rucp_relay). Sent broadcast, the real
+	 *  target in its header; a peer without REMAPPR_NODE_CAP_RUCP_RELAY
+	 *  floods it on and never answers. */
+	REMAPPR_PKT_RUCP_RELAY          = 0x23,
 };
 
 /** INPUT_EVENT kind — the 4-bit type field packed into record byte 0. Distinct
@@ -399,7 +404,41 @@ enum remappr_node_cap {
 	REMAPPR_NODE_CAP_CLUSTER_ID = 1u << 15,
 	/* §5.2 side: HELLO carries the side tail (REMAPPR_HELLO_SIDE_WIRE). */
 	REMAPPR_NODE_CAP_SIDE = 1u << 16,
+	/* §7.3: the node serves RUCP frames relayed to it (REMAPPR_PKT_RUCP_RELAY)
+	 * and relays CLUSTER.RELAY requests to its cluster. */
+	REMAPPR_NODE_CAP_RUCP_RELAY = 1u << 17,
 };
+
+/*
+ * §7.3 RUCP relay payload (CONTROL type REMAPPR_PKT_RUCP_RELAY), little-endian:
+ *
+ *   u16 target   cluster short-id of the node meant to take it
+ *   u16 origin   cluster short-id of the node that sent it
+ *   u8  kind     REMAPPR_RUCP_RELAY_REQ (to a member) or _REPLY (back)
+ *   frame        the 0xE2 frame verbatim, 1..REMAPPR_RUCP_RELAY_FRAME_MAX
+ *
+ * The frame is opaque to every hop: a sealed frame stays sealed end to end.
+ */
+#define REMAPPR_RUCP_RELAY_HDR_LEN   5U
+#define REMAPPR_RUCP_RELAY_FRAME_MAX 64U
+#define REMAPPR_RUCP_RELAY_REQ       0U
+#define REMAPPR_RUCP_RELAY_REPLY     1U
+
+/** A decoded RUCP relay payload; @c frame points into the decoded buffer. */
+struct remappr_rucp_relay {
+	uint16_t       target;
+	uint16_t       origin;
+	uint8_t        kind;
+	const uint8_t *frame;
+	uint8_t        frame_len;
+};
+
+/** Serialize @p r into @p out. @return the payload length or negative err. */
+int remappr_rucp_relay_encode(const struct remappr_rucp_relay *r, uint8_t *out,
+			      size_t out_cap);
+
+/** Deserialize a relay payload (@p in, @p len) into @p r. */
+int remappr_rucp_relay_decode(const uint8_t *in, size_t len, struct remappr_rucp_relay *r);
 
 /* §6 (N5b): the election/roster MAC is HMAC-SHA256 truncated to this many bytes,
  * appended after the FSM payload of an authenticated control message. Decoders

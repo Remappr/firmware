@@ -1701,6 +1701,10 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CLUSTER_SET_ID, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 8);
 		MV(REMAPPR_CLUSTER_SET_SIDE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 3);
 		MV(REMAPPR_CLUSTER_SPLIT, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 2);
+		if (c->cluster_ops != NULL && c->cluster_ops->relay != NULL) {
+			/* At least a tag, a UCH and a request header to relay. */
+			MV(REMAPPR_CLUSTER_RELAY, 0, 13);
+		}
 		break;
 #endif
 	default:
@@ -2577,8 +2581,8 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 	 * cross-transport owner guard recognises this relayed handshake by peeking the
 	 * inner verb (remappr_ctrl_frame_is_handshake, called from the transport glue). */
 	if (ns == REMAPPR_NS_COMMON &&
-	    (cmd == REMAPPR_CMD_CONTROL_AUTH_BEGIN ||
-	     cmd == REMAPPR_CMD_CONTROL_AUTH_FINISH)) {
+	    (cmd == REMAPPR_WIRE_CMD_AUTH_BEGIN ||
+	     cmd == REMAPPR_WIRE_CMD_AUTH_FINISH)) {
 		return remappr_control_dispatch_gated(c, body, body_len, iresp, icap);
 	}
 #endif
@@ -2879,9 +2883,39 @@ bool remappr_ctrl_frame_is_handshake(const uint8_t *req, size_t n)
 #endif /* CONFIG_REMAPPR_CONTROL_AUTH */
 }
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+/* Whether (ns, cmd) changes device state, from the manifest's own verb records
+ * (one source with GET_MANIFEST). The §19 handshake is not listed and changes
+ * no state; any other unlisted verb counts as mutating (fail closed). */
+static bool verb_mutates(struct remappr_control *c, uint8_t ns, uint8_t cmd)
+{
+	uint8_t buf[4U * 64U];
+	size_t off = 0;
+	uint16_t n = 0;
+
+	if (ns == REMAPPR_NS_COMMON && (cmd == REMAPPR_WIRE_CMD_AUTH_BEGIN ||
+					cmd == REMAPPR_WIRE_CMD_AUTH_FINISH)) {
+		return false;
+	}
+	if (!man_ns_verbs(c, ns, buf, sizeof(buf), &off, &n)) {
+		return true;
+	}
+	for (uint16_t i = 0; i < n; i++) {
+		if (buf[(size_t)i * 4U] == cmd) {
+			return (buf[(size_t)i * 4U + 1U] & REMAPPR_VFLAG_MUT) != 0U;
+		}
+	}
+	return true;
+}
+#endif
+
+/* @p relayed: the frame came over a relay leg (target_node may be non-zero).
+ * @p writes_sealed: plaintext mutating verbs are refused whatever the auth
+ * setting (the cluster relay, ruling Q13). */
 static size_t uni_dispatch_ex(struct remappr_control *c,
 			      const uint8_t *req, size_t req_len,
-			      uint8_t *resp, size_t resp_cap, bool relayed)
+			      uint8_t *resp, size_t resp_cap, bool relayed,
+			      bool writes_sealed)
 {
 	if (req_len < 2U || req[0] != REMAPPR_CONTROL_UNIVERSAL_TAG) {
 		return 0;
@@ -2950,6 +2984,21 @@ static size_t uni_dispatch_ex(struct remappr_control *c,
 		return 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN;
 	}
 
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+	/* Q13: over the cluster relay a member only reads in plaintext. */
+	if (writes_sealed && verb_mutates(c, ns, body[0])) {
+		if (suppress) {
+			return 0;
+		}
+		uni_put_resp_uch(resp, ns, request_id);
+		(void)uni_inner_status(&resp[1 + REMAPPR_UCH_LEN],
+				       resp_cap - 1 - REMAPPR_UCH_LEN, body[0],
+				       body[1], REMAPPR_CTRL_ERR_AUTH);
+		return 1U + REMAPPR_UCH_LEN + REMAPPR_CONTROL_RESP_HDR_LEN;
+	}
+#else
+	ARG_UNUSED(writes_sealed);
+#endif
 	/* Plaintext universal: route the inner frame under its namespace into the
 	 * response's inner area (resp[9..]); then prepend the response UCH. */
 	size_t ilen = uni_route_plain(c, ns, body, body_len,
@@ -2967,7 +3016,7 @@ size_t remappr_control_dispatch_universal(struct remappr_control *c,
 					  uint8_t *resp, size_t resp_cap)
 {
 	/* Direct attach (USB / BLE): the strict Phase-1 invariant (target 0). */
-	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, false);
+	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, false, false);
 }
 
 size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
@@ -2989,5 +3038,16 @@ size_t remappr_control_dispatch_universal_relayed(struct remappr_control *c,
 	 * short-id before relaying onward; do NOT turn the accepted plaintext target
 	 * into a routing primitive (that would move the trust boundary — a frame
 	 * sealed for node A could be forwarded to an arbitrary node B). */
-	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, true);
+	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, true, false);
 }
+
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+size_t remappr_control_dispatch_universal_cluster(struct remappr_control *c,
+						  const uint8_t *req, size_t req_len,
+						  uint8_t *resp, size_t resp_cap)
+{
+	/* Endpoint of the cluster relay (§7.3): as the dongle relay leg, plus Q13,
+	 * plaintext reads only; writes need the app's sealed session. */
+	return uni_dispatch_ex(c, req, req_len, resp, resp_cap, true, true);
+}
+#endif
