@@ -325,10 +325,15 @@ struct remappr_control_cluster_diag {
  *  Append-only; a set bit = a class the device can push as an event. */
 enum remappr_control_event_class {
 	REMAPPR_CONTROL_EVT_CLASS_ROLE = 1u << 0, /* cluster role transitions (§N4b-3) */
+	/* Cluster membership (NS_CLUSTER events, universal device model §7.1). */
+	REMAPPR_CONTROL_EVT_CLASS_CLUSTER = 1u << 1,
 };
 
 /** The event classes THIS build can emit — a SUBSCRIBE mask is AND-ed with it. */
-#define REMAPPR_CONTROL_EVENT_CLASSES_SUPPORTED REMAPPR_CONTROL_EVT_CLASS_ROLE
+#define REMAPPR_CONTROL_EVENT_CLASSES_SUPPORTED                                    \
+	(REMAPPR_CONTROL_EVT_CLASS_ROLE |                                          \
+	 (IS_ENABLED(CONFIG_REMAPPR_CONTROL_NS_CLUSTER) ? REMAPPR_CONTROL_EVT_CLASS_CLUSTER \
+							: 0U))
 
 /** Event id in the UCH(EVENT) inner header (event_id | seq | u16 len | payload). */
 enum remappr_control_event_id {
@@ -478,7 +483,10 @@ enum remappr_control_namespace {
 	/* Values the host pushes for the device's screens (display part design
 	 * §4, include/remappr/host_values.h). */
 	REMAPPR_NS_HOST     = 0x0B,
-	/* 0x0C-0x7F reserved (append-only); 0x80-0xFF never valid */
+	/* The node's cluster identity and members (docs/universal-device-model.md
+	 * §7.1, include/remappr/cluster_ns.h). */
+	REMAPPR_NS_CLUSTER  = 0x0C,
+	/* 0x0D-0x7F reserved (append-only); 0x80-0xFF never valid */
 };
 
 /* Universal Control Header (§4.2): 8 bytes, little-endian. The member is named
@@ -1155,6 +1163,13 @@ struct remappr_control {
 	 * and the namespace is absent from the manifest. */
 	const struct remappr_control_host_ops *host_ops;
 	void                                  *host_user;
+#endif
+
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+	/* Optional CLUSTER-namespace ops (§7.1). NULL until the cluster service
+	 * wires them; the namespace is then absent and its verbs report ERR_CMD. */
+	const struct remappr_control_cluster_ops *cluster_ops;
+	void                                     *cluster_user;
 #endif
 
 #ifdef CONFIG_REMAPPR_PART_SETTINGS

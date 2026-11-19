@@ -1,0 +1,24 @@
+/*
+ * cluster service test fixture: one emulated UART backing one node-bus port
+ * (from tests/node_bus). The port never joins; the tests drive the service.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	nb_uart: uart-emul {
+		compatible = "zephyr,uart-emul";
+		status = "okay";
+		current-speed = <0>;
+		rx-fifo-size = <256>;
+		tx-fifo-size = <1024>;
+	};
+
+	nb_port0: nb_port0 {
+		compatible = "remappr,node-bus-port";
+		uart = <&nb_uart>;
+		direction = "downstream";
+		label = "nb0";
+		status = "okay";
+	};
+};

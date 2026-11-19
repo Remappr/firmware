@@ -115,6 +115,9 @@ void nb_roster_on_become_main(void)
 	}
 	nb_roster_flood();
 	nb_roster_notify(role);
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	remappr_cluster_on_coordinator(NB_MY_NODE_ID);
+#endif
 }
 
 void nb_roster_on_become_follower(void)
@@ -162,6 +165,9 @@ bool nb_roster_drop_member(uint16_t short_id)
 	K_SPINLOCK(&nb_roster_lock) {
 		changed = remappr_roster_remove(&nb_roster, short_id);
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	remappr_cluster_on_member_left(short_id);
+#endif
 	return changed;
 }
 
@@ -180,6 +186,7 @@ static void nb_roster_handle(const struct remappr_ctrl_header *h,
 			     const uint8_t *payload, void *user)
 {
 	struct remappr_roster snap;
+	bool fresh = false;
 
 	ARG_UNUSED(user);
 
@@ -201,11 +208,15 @@ static void nb_roster_handle(const struct remappr_ctrl_header *h,
 		if ((int8_t)(snap.epoch - nb_roster.epoch) >= 0 ||
 		    nb_roster.count == 0U) {
 			nb_roster = snap;
+			fresh = true;
 		} else {
 			snap.has_cluster = false; /* a stale main's id: not adopted */
 		}
 	}
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	if (fresh) {
+		remappr_cluster_on_coordinator(snap.main_id);
+	}
 	if (snap.has_cluster) {
 		const struct remappr_cluster_id peer = {
 			.id = snap.cluster_id,
@@ -215,6 +226,7 @@ static void nb_roster_handle(const struct remappr_ctrl_header *h,
 		(void)remappr_cluster_on_peer_id(&peer, true);
 	}
 #endif
+	(void)fresh; /* read only with the cluster runtime */
 	LOG_DBG("roster: %u member(s), main 0x%04x, epoch %u",
 		snap.count, snap.main_id, snap.epoch);
 }

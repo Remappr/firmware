@@ -29,6 +29,10 @@
 #include <remappr/host_values.h>
 #include "control_host.h"
 #endif
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+#include <remappr/cluster_ns.h>
+#include "control_cluster.h"
+#endif
 
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 #include <remappr/control_auth.h>
@@ -1307,6 +1311,9 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns)
 #ifdef CONFIG_REMAPPR_HOST_VALUES
 	case REMAPPR_NS_HOST:     return c->host_ops != NULL;
 #endif
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+	case REMAPPR_NS_CLUSTER:  return c->cluster_ops != NULL;
+#endif
 	default:                  return false;
 	}
 }
@@ -1342,6 +1349,9 @@ static const uint8_t uni_namespaces[] = {
 #endif
 #ifdef CONFIG_REMAPPR_HOST_VALUES
 	REMAPPR_NS_HOST,
+#endif
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+	REMAPPR_NS_CLUSTER,
 #endif
 };
 
@@ -1684,6 +1694,15 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_HOST_CLEAR, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
 		break;
 #endif
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+	case REMAPPR_NS_CLUSTER:
+		MV(REMAPPR_CLUSTER_GET_INFO, 0, 0);
+		MV(REMAPPR_CLUSTER_GET_MEMBERS, 0, 1);
+		MV(REMAPPR_CLUSTER_SET_ID, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 8);
+		MV(REMAPPR_CLUSTER_SET_SIDE, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 3);
+		MV(REMAPPR_CLUSTER_SPLIT, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 2);
+		break;
+#endif
 	default:
 		break;
 	}
@@ -1707,6 +1726,9 @@ static uint8_t ns_version(uint8_t ns)
 		[REMAPPR_NS_SENSOR] = REMAPPR_SENSOR_NS_VERSION,
 #ifdef CONFIG_REMAPPR_HOST_VALUES
 		[REMAPPR_NS_HOST] = REMAPPR_HOST_NS_VERSION,
+#endif
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+		[REMAPPR_NS_CLUSTER] = REMAPPR_CLUSTER_NS_VERSION,
 #endif
 	};
 
@@ -2533,6 +2555,11 @@ static size_t uni_route_plain(struct remappr_control *c, uint8_t ns,
 		return remappr_control_host_dispatch(c, body, body_len, iresp, icap, false);
 	}
 #endif
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+	if (ns == REMAPPR_NS_CLUSTER) {
+		return remappr_control_cluster_dispatch(c, body, body_len, iresp, icap, false);
+	}
+#endif
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT
 	if (ns == REMAPPR_NS_INPUT) {
 		/* Plaintext: fragmentable, like GET_KEY_LAYOUT. */
@@ -2622,6 +2649,11 @@ static size_t uni_route_sealed(struct remappr_control *c, uint8_t ns,
 #ifdef CONFIG_REMAPPR_HOST_VALUES
 	if (ns == REMAPPR_NS_HOST) {
 		return remappr_control_host_dispatch(c, body, body_len, iresp, icap, true);
+	}
+#endif
+#ifdef CONFIG_REMAPPR_CONTROL_NS_CLUSTER
+	if (ns == REMAPPR_NS_CLUSTER) {
+		return remappr_control_cluster_dispatch(c, body, body_len, iresp, icap, true);
 	}
 #endif
 #ifdef CONFIG_REMAPPR_INPUT_LAYOUT

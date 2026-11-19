@@ -8,6 +8,7 @@ zephyr_library_sources_ifdef(CONFIG_REMAPPR_CONTROL_NS_JOYSTICK control_joystick
 # SENSOR namespace: replies come from lib/parts/settings (sensor-settings plan §3).
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_PART_SETTINGS control_sensor.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_HOST_VALUES control_host.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_CONTROL_NS_CLUSTER control_cluster.c)
 # Under CONFIG_REMAPPR_CONTROL_AUTH, control.c includes control_auth.h which
 # pulls in <psa/crypto.h>; take the include path from the mbedTLS interface lib
 # (no-op when CONFIG_MBEDTLS is off, so non-auth builds are unaffected).

@@ -47,6 +47,34 @@ struct remappr_hello;
  *  into @p hello (node_bus, before encoding its HELLO). */
 void remappr_cluster_hello_fill(struct remappr_hello *hello);
 
+/** The coordinator learned a member's identity: its HELLO on a downstream
+ *  port, or a relay's NODE_DESCRIPTOR. Kept for GET_MEMBERS. */
+void remappr_cluster_on_member(uint16_t short_id, const struct remappr_hello *hello);
+
+/** A member left the roster (its short-id was released). */
+void remappr_cluster_on_member_left(uint16_t short_id);
+
+/** The cluster's coordinator is now @p id (this node's id when it became
+ *  coordinator, else the main id a ROSTER_SYNC named). */
+void remappr_cluster_on_coordinator(uint16_t id);
+
+/** One pending NS_CLUSTER event (REMAPPR_CLUSTER_EVENT_*). */
+struct remappr_cluster_event {
+	uint8_t  id;
+	uint16_t short_id;
+	uint8_t  uid_len;
+	uint8_t  uid[8];
+};
+
+/** Take the oldest pending event (the host transport emits it on the run
+ *  loop). @return false when there is none. */
+bool remappr_cluster_event_take(struct remappr_cluster_event *out);
+
+/** Encode @p ev's payload (u16 short_id, u8 uid_len, uid[]) into @p out.
+ *  @return its length, 0 when @p cap is too small. */
+size_t remappr_cluster_event_payload(const struct remappr_cluster_event *ev, uint8_t *out,
+				     size_t cap);
+
 /** A coordinator admitted a member: mint and persist an id if this node has
  *  none. @return true when minted. */
 bool remappr_cluster_mint_if_none(void);

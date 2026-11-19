@@ -23,6 +23,10 @@
 #if defined(CONFIG_REMAPPR_HID) && defined(CONFIG_REMAPPR_BEHAVIOR) && \
 	defined(CONFIG_REMAPPR_CONFIG_STORE_FLASH)
 
+#if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+#include <remappr/cluster.h>
+#include <remappr/cluster_ns.h>
+#endif
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
 #include <remappr/device_config.h> /* the control core and the store */
@@ -341,6 +345,21 @@ static void kb_role_event_cb(uint8_t role)
 
 REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(kb_role_event, kb_role_event_cb);
 
+/* Send one encoded UCH(EVENT) frame on every host control transport (n == 0:
+ * nothing to send). */
+static void kb_event_send(const uint8_t *frame, size_t n)
+{
+	if (n == 0U) {
+		return;
+	}
+#if defined(CONFIG_REMAPPR_CONTROL_USB)
+	(void)remappr_control_usb_send_frame(frame, n);
+#endif
+#if defined(CONFIG_REMAPPR_BLE_CONTROL)
+	(void)remappr_ble_control_send_frame(frame, n);
+#endif
+}
+
 /* Push a RUCP UCH(EVENT) role event to any host subscribed via SUBSCRIBE_EVENTS;
  * lossy fire-and-forget, like the live-input telemetry. Dispatch thread only. */
 static void kb_role_event_emit(void)
@@ -358,16 +377,29 @@ static void kb_role_event_emit(void)
 						REMAPPR_CONTROL_EVENT_ROLE,
 						payload, sizeof(payload),
 						frame, sizeof(frame));
-	if (n == 0U) {
-		return; /* no host subscribed to the ROLE class */
-	}
-#if defined(CONFIG_REMAPPR_CONTROL_USB)
-	(void)remappr_control_usb_send_frame(frame, n);
-#endif
-#if defined(CONFIG_REMAPPR_BLE_CONTROL)
-	(void)remappr_ble_control_send_frame(frame, n);
-#endif
+	kb_event_send(frame, n); /* n == 0: no host subscribed to the ROLE class */
 }
+
+#if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+/* Push the pending NS_CLUSTER membership events (universal device model §7.1)
+ * to subscribed hosts; same lossy path as the role event. Dispatch thread only. */
+static void kb_cluster_events_emit(void)
+{
+	struct remappr_cluster_event ev;
+	uint8_t payload[REMAPPR_CLUSTER_EVENT_MAX_LEN];
+	uint8_t frame[REMAPPR_CONTROL_USB_REPORT_LEN];
+
+	while (remappr_cluster_event_take(&ev)) {
+		size_t len = remappr_cluster_event_payload(&ev, payload, sizeof(payload));
+		size_t n = remappr_control_encode_event(remappr_device_config_control(),
+							REMAPPR_NS_CLUSTER,
+							REMAPPR_CONTROL_EVT_CLASS_CLUSTER, ev.id,
+							payload, len, frame, sizeof(frame));
+
+		kb_event_send(frame, n);
+	}
+}
+#endif
 #endif /* CONFIG_REMAPPR_NODE_BUS */
 
 /* The keyboard's own verbs, as a control contributor: layers, the key and
@@ -466,6 +498,9 @@ void control_poll(void)
 	if (atomic_cas(&kb_role_event_pending, 1, 0)) {
 		kb_role_event_emit();
 	}
+#endif
+#if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+	kb_cluster_events_emit();
 #endif
 	remappr_device_runtime_control_poll();
 }
