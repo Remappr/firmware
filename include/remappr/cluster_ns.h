@@ -10,7 +10,10 @@
 #ifndef REMAPPR_CLUSTER_NS_H_
 #define REMAPPR_CLUSTER_NS_H_
 
+#include <stdbool.h>
 #include <stdint.h>
+
+#include <remappr/cluster_latency.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,7 +32,19 @@ enum remappr_cluster_verb {
 	REMAPPR_CLUSTER_SPLIT       = 0x05, /* sealed: u16 short_id */
 	REMAPPR_CLUSTER_MERGE       = 0x06,
 	REMAPPR_CLUSTER_RELAY       = 0x07,
+	REMAPPR_CLUSTER_GET_LATENCY = 0x08, /* u16 short_id, u8 flags (§11.1) */
 };
+
+/** GET_LATENCY (§11.1, coordinator): one member's capture → arrival histogram.
+ *  arg: u16 short_id, u8 flags. Reply: u8 version, u16 short_id, u8 link
+ *  (REMAPPR_CLUSTER_LINK_*), u8 bucket_count, u8 first_log2, then bucket_count
+ *  u16 counts; bucket k counts latencies below 2^(first_log2 + k) µs that no
+ *  lower bucket took, the last one everything above. An unknown member is
+ *  ERR_ARG. */
+#define REMAPPR_CLUSTER_LATENCY_VERSION    1U
+#define REMAPPR_CLUSTER_LATENCY_ARG_LEN    3U
+#define REMAPPR_CLUSTER_LATENCY_HDR_LEN    6U
+#define REMAPPR_CLUSTER_LATENCY_FLAG_CLEAR 0x01U /* zero the counts after the read */
 
 /** GET_CLUSTER_INFO reply: u64 id, u8 id_source, u8 mode, u8 fwd_mode,
  *  u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side, u8 flags. */
@@ -137,6 +152,11 @@ struct remappr_control_cluster_ops {
 	 *  follows later, on the request's own path), -EINVAL (malformed, or
 	 *  this node), -EBUSY (a relay is outstanding). NULL: no relay. */
 	int (*relay)(void *user, const uint8_t *frame, size_t len);
+	/** Member @p short_id's latency histogram into @p out and its link into
+	 *  @p link, zeroed after the copy when @p clear. @return 0, or -EINVAL for
+	 *  no such member. NULL: no histograms in this image. */
+	int (*latency)(void *user, uint16_t short_id, bool clear, struct remappr_lat_hist *out,
+		       uint8_t *link);
 };
 
 struct remappr_control;

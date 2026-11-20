@@ -1312,12 +1312,11 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	zassert_equal(fwd.input_id, 0x0042, "wrong input_id forwarded");
 	zassert_equal(fwd.src, my_id, "input not stamped with our short-id");
 	zassert_true(fwd.pressed, "expected press");
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-	/* Mode A + time-sync converged => submit_input stamps a root-clock timestamp
-	 * (16 µs ticks, §23); non-zero given the tens of ms elapsed since boot. A
-	 * mode-B build leaves it 0. */
+	/* Time-sync converged => submit_input stamps a root-clock timestamp (16 µs
+	 * ticks, §23) in mode A and mode B alike (§5.10, the latency histograms);
+	 * non-zero given the tens of ms elapsed since boot. */
 	zassert_not_equal(fwd.timestamp, 0,
-			  "mode-A forward must carry a root-clock timestamp");
+			  "a forward must carry a root-clock timestamp");
 	zassert_true(remappr_input_event_age_us(fwd.timestamp,
 						remappr_node_bus_cluster_now_ms()) < 100000U,
 		     "a fresh edge must not read as old");
@@ -1335,7 +1334,6 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 
 	zassert_true(age >= 200000U && age < 300000U,
 		     "aged edge stamped %u us old, want 200 ms + transit", age);
-#endif
 
 	/* The parent re-HELLOs to refresh its caps (after a COMMIT or a role
 	 * change) and sends nothing more: we stay joined and keep forwarding. We
