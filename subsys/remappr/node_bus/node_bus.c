@@ -892,7 +892,7 @@ static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
 		}
 		p->rx_next = 1U;
 		uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
-			       1000); /* 1 ms idle flush */
+			       CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
 		break;
 	case UART_TX_DONE:
 	case UART_TX_ABORTED:
@@ -921,7 +921,7 @@ static int nb_uart_rx_start(struct nb_port *p)
 		return rc;
 	}
 	p->rx_next = 1U;
-	rc = uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+	rc = uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
 
 	/* -EBUSY: still receiving from an init that failed on a later port (its
 	 * disable may not have completed) — the callback re-arms, rx_stop is clear. */
@@ -940,7 +940,8 @@ static int nb_uart_reconfigure(struct nb_port *p, const struct uart_config *cfg)
 	int rc = uart_configure(p->uart, cfg);
 
 	p->rx_next = 1U;
-	(void)uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+	(void)uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
+			     CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
 	return rc;
 }
 #endif
