@@ -98,7 +98,7 @@ static uint32_t kb_modea_capture_us(uint16_t ts16)
 		return 0U;
 	}
 	uint32_t age = remappr_input_event_age_us(
-		ts16, remappr_node_bus_cluster_now_ms());
+		ts16, remappr_node_bus_cluster_now_us());
 	/* Both clocks are free-running u32 µs that wrap (~71.6 min), so this is a
 	 * plain modular difference — never a `now > age` comparison, which breaks
 	 * at the wrap; the engine compares times wrap-safely. 0 is the "unstamped"
@@ -329,7 +329,7 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 	if (ev->timestamp != 0U) {
 		remappr_cluster_latency_record(
 			ev->src, remappr_input_event_age_us(ev->timestamp,
-							    remappr_node_bus_cluster_now_ms()));
+							    remappr_node_bus_cluster_now_us()));
 	}
 #endif
 

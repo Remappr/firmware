@@ -163,10 +163,17 @@ ZTEST(node_proto_input_event, test_age_us_unstamped_is_zero)
 
 ZTEST(node_proto_input_event, test_age_us_basic)
 {
-	/* root_now_ms = 16 -> 16000 µs -> 1000 ticks of 16 µs. A stamp 50 ticks
-	 * earlier (950) is 50 * 16 = 800 µs old; the same instant is zero age. */
-	zassert_equal(remappr_input_event_age_us(950, 16U), 800U);
-	zassert_equal(remappr_input_event_age_us(1000, 16U), 0U);
+	/* root now 16000 µs -> 1000 ticks of 16 µs. A stamp 50 ticks earlier (950)
+	 * is 50 * 16 = 800 µs old; the same instant is zero age. */
+	zassert_equal(remappr_input_event_age_us(950, 16000U), 800U);
+	zassert_equal(remappr_input_event_age_us(1000, 16000U), 0U);
+}
+
+ZTEST(node_proto_input_event, test_age_us_sub_ms)
+{
+	/* Aged against the µs clock, not a floored ms: a stamp 800 µs old inside
+	 * one millisecond reads 800, where a 16 ms "now" read it as 0. */
+	zassert_equal(remappr_input_event_age_us(1000, 16800U), 800U);
 }
 
 ZTEST(node_proto_input_event, test_age_us_wraps_across_16bit_boundary)
@@ -174,19 +181,19 @@ ZTEST(node_proto_input_event, test_age_us_wraps_across_16bit_boundary)
 	/* now = 1000 ticks, stamp = 65500: the naive 1000 - 65500 is negative, but
 	 * the unsigned 16-bit delta is 1036 ticks — the stamp is ~16.5 ms in the
 	 * past, across one counter wrap — i.e. 1036 * 16 = 16576 µs. */
-	zassert_equal(remappr_input_event_age_us(65500, 16U), 16576U);
+	zassert_equal(remappr_input_event_age_us(65500, 16000U), 16576U);
 }
 
 ZTEST(node_proto_input_event, test_age_us_stamp_ahead_is_zero)
 {
-	/* now = 16 ms = 1000 ticks, but the receiver's clock is floored to the ms:
-	 * a stamp taken 0.4 ms past that ms boundary (1025) arrives "before" it was
-	 * taken. That is a brand-new event, not one 65511 ticks (~1.05 s) old. */
-	zassert_equal(remappr_input_event_age_us(1025, 16U), 0U);
+	/* now = 1000 ticks, but time sync carries some error: a stamp 0.4 ms
+	 * "after" now (1025) is a brand-new event, not one 65511 ticks (~1.05 s)
+	 * old. */
+	zassert_equal(remappr_input_event_age_us(1025, 16000U), 0U);
 	/* The far edge of the lower half is still a real age. */
-	zassert_equal(remappr_input_event_age_us((uint16_t)(1000U - 0x7FFFU), 16U),
+	zassert_equal(remappr_input_event_age_us((uint16_t)(1000U - 0x7FFFU), 16000U),
 		      0x7FFFU * 16U);
-	zassert_equal(remappr_input_event_age_us((uint16_t)(1000U - 0x8000U), 16U), 0U);
+	zassert_equal(remappr_input_event_age_us((uint16_t)(1000U - 0x8000U), 16000U), 0U);
 }
 
 ZTEST_SUITE(node_proto_input_event, NULL, NULL, NULL, NULL, NULL);

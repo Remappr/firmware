@@ -23,8 +23,7 @@
 #define MS_US(ms) ((uint32_t)(ms) * 1000U)
 
 /* Wrap-safe µs deadline test: true once @p now has reached @p deadline. The
- * injected clock is a free-running u32 (k_uptime_get_32() * 1000 wraps every
- * ~71.6 min), so a plain `now >= deadline` misfires for any deadline armed
+ * injected clock is a free-running u32 µs count (it wraps every ~71.6 min), so a plain `now >= deadline` misfires for any deadline armed
  * across the wrap. The signed difference is exact while the two are within
  * 2^31 µs (~35 min) of each other — every engine deadline is < 66 s out. */
 static inline bool eng_due(uint32_t now, uint32_t deadline)

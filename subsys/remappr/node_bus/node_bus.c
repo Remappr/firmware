@@ -2154,20 +2154,25 @@ int remappr_node_bus_broadcast_control(uint8_t type, const uint8_t *payload, uin
 	return nb_originate_control(type, REMAPPR_CTRL_BROADCAST, payload, len, true);
 }
 
-uint32_t remappr_node_bus_cluster_now_ms(void)
+uint32_t remappr_node_bus_cluster_now_us(void)
 {
-	/* The cluster clock is the ROOT's 1 MHz counter (§9/§23), in ms: a synced
-	 * child maps its own µs into the root's domain, the root (and any unsynced
-	 * node) reads its own. It is the same u32 µs count mode-A INPUT_EVENT stamps
-	 * come from, so a coordinator ageing a forwarded event compares like with
-	 * like. Only the root's µs mod 2^32 is shared over the wire, so the ms value
-	 * wraps with it — every ~71.6 min, on every node at the same instant. */
+	/* The cluster clock is the ROOT's 1 MHz counter (§9/§23): a synced child
+	 * maps its own µs into the root's domain, the root (and any unsynced node)
+	 * reads its own. It is the same u32 µs count INPUT_EVENT stamps come from,
+	 * so a coordinator ageing a forwarded event compares like with like. Only
+	 * the root's µs mod 2^32 is shared over the wire, so it wraps — every
+	 * ~71.6 min, on every node at the same instant. */
 	uint32_t us = nb_ts_now();
 
 	if (nb_upstream >= 0 && nb_ports[nb_upstream].ts.synced) {
 		us = remappr_timesync_to_root(&nb_ports[nb_upstream].ts, us);
 	}
-	return us / 1000U;
+	return us;
+}
+
+uint32_t remappr_node_bus_cluster_now_ms(void)
+{
+	return remappr_node_bus_cluster_now_us() / 1000U;
 }
 
 int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
