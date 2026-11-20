@@ -121,6 +121,10 @@ int remappr_node_bus_broadcast_control(uint8_t type, const uint8_t *payload, uin
  */
 uint32_t remappr_node_bus_cluster_now_ms(void);
 
+/** The same cluster clock in µs (the root's u32 counter): what an INPUT_EVENT
+ * stamp is aged against (remappr_input_event_age_us). */
+uint32_t remappr_node_bus_cluster_now_us(void);
+
 // pattern-check: skip — Observer extended: same callback-observer idiom as
 // remappr_node_bus_control_cb above; plain typedef + getter, no new class.
 /**

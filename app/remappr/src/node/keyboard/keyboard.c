@@ -135,10 +135,12 @@ struct remappr_boot_state kb_boot_state; /* shared: kb_control kb_diag_fill read
 #define KB_TICK_MS CONFIG_REMAPPR_KB_TICK_MS
 
 /* Free-running u32 µs: wraps every ~71.6 min (like the node-bus cluster clock),
- * so every age/deadline derived from it is a modular difference, never `a > b`. */
+ * so every age/deadline derived from it is a modular difference, never `a > b`.
+ * Real µs, not uptime ms × 1000: a forwarded edge's capture age (§5.10) is
+ * sub-ms, and a ms clock read it as 0 or 1000 µs. */
 uint32_t now_us(void) /* shared: kb_control control_emit_input timestamps */
 {
-	return (uint32_t)k_uptime_get_32() * 1000U;
+	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
 /* Hardware-capability bitmask — the one source for the boot path's caps
