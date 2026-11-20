@@ -539,18 +539,16 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 					p->name);
 				return;
 			}
-			/* A parent HELLO means the parent is (re)starting our join,
-			 * and its clock may have restarted with it: a parent that
-			 * reboots inside the heartbeat timeout never made us depart, so
-			 * the estimate still held its pre-reboot offset, off by its old
-			 * uptime. The EMA closes a quarter of that per resync, so mode-A
-			 * stamps stayed wrong for tens of seconds (on HW every follower
-			 * tap resolved as a hold for >15 s). Start over: the rejoin's
-			 * first SYNC sample then seeds the offset outright. */
-			remappr_timesync_init(&p->ts);
-			p->sync_pending = false;
 			nb_send_hello(p); /* reply with ours */
-			p->child = NB_CHILD_HELLO_SENT;
+			/* A joined child stays joined: a parent HELLO is either a caps
+			 * refresh (re-HELLO after a COMMIT or role change), which the
+			 * parent answers with nothing more, or a rebooted parent
+			 * restarting our join, which answers our reply with a fresh
+			 * NODE_INFO. Dropping to HELLO_SENT here stranded us after every
+			 * refresh: no resync, every input refused, until a reset. */
+			if (p->child < NB_CHILD_ASSIGNED) {
+				p->child = NB_CHILD_HELLO_SENT;
+			}
 			return;
 		}
 		case REMAPPR_PKT_NODE_INFO:
@@ -558,6 +556,16 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				p->my_short_id = (uint16_t)payload[0] |
 						 ((uint16_t)payload[1] << 8);
 				p->child = NB_CHILD_ASSIGNED;
+				/* A (re)join, and the parent's clock may have restarted with
+				 * it: a parent that reboots inside the heartbeat timeout
+				 * never made us depart, so the estimate still held its
+				 * pre-reboot offset, off by its old uptime. The EMA closes a
+				 * quarter of that per resync, so mode-A stamps stayed wrong
+				 * for tens of seconds (on HW every follower tap resolved as a
+				 * hold for >15 s). Start over: this join's first SYNC sample
+				 * seeds the offset outright. */
+				remappr_timesync_init(&p->ts);
+				p->sync_pending = false;
 				LOG_INF("%s: assigned short-id %u", p->name,
 					p->my_short_id);
 				/* §23: kick off the two-way time-sync exchange. */
