@@ -59,6 +59,13 @@ void remappr_cluster_on_member_left(uint16_t short_id);
  *  unknown or not a member (any thread). */
 uint8_t remappr_cluster_member_side(uint16_t short_id);
 
+/** Members known now (not this node). */
+uint8_t remappr_cluster_member_count(void);
+
+/** §11.1: count one capture → arrival latency of @p us for member @p short_id
+ *  (ignored for an unknown member). Any thread. CONFIG_REMAPPR_CLUSTER_LATENCY. */
+void remappr_cluster_latency_record(uint16_t short_id, uint32_t us);
+
 /** Where a member's keys start in the cluster keymap (§5.3): @p uid is its
  *  8-byte UID, NULL for this node. @return REMAPPR_CLUSTER_BASE_UNKNOWN
  *  (0xFFFF) when it is not placed. */

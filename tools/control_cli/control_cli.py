@@ -200,8 +200,10 @@ from remappr_proto import (
     CLUSTER_EVENT_NAMES,
     CLUSTER_REFUSE_NAMES,
     CLUSTER_GET_INFO,
+    CLUSTER_GET_LATENCY,
     CLUSTER_GET_MEMBERS,
     CLUSTER_ID_SOURCES,
+    CLUSTER_LATENCY_FLAG_CLEAR,
     CLUSTER_LINKS,
     CLUSTER_SELF,
     CLUSTER_SET_ID,
@@ -210,7 +212,9 @@ from remappr_proto import (
     EVT_CLASS_CLUSTER,
     NS_CLUSTER,
     decode_cluster_info,
+    decode_cluster_latency,
     decode_cluster_members,
+    latency_percentile_us,
     side_name,
     function_names,
     hw_cap_names,
@@ -870,6 +874,26 @@ def cmd_cluster_members(ctrl: Control, short_id: int = 0) -> None:
                   f"{CLUSTER_LINKS.get(m['link'], m['link']):<8} fw {'.'.join(map(str, m['fw']))}  "
                   f"battery {soc}  base {base}  fns {function_names(m['function_bits'])}")
         start += len(recs)
+
+
+def cmd_cluster_latency(ctrl: Control, member: int, clear: bool, short_id: int = 0) -> None:
+    """CLUSTER.GET_LATENCY: one member's capture -> arrival histogram (§11.1)."""
+    flags = CLUSTER_LATENCY_FLAG_CLEAR if clear else 0
+    r = decode_cluster_latency(
+        ctrl.read(NS_CLUSTER, CLUSTER_GET_LATENCY, short_id, struct.pack("<HB", member, flags)))
+    total = sum(c for _, c in r["buckets"])
+    print(f"  member {r['short_id']}  link {CLUSTER_LINKS.get(r['link'], r['link'])}  "
+          f"{total} sample(s){'  (cleared)' if clear else ''}")
+    for bound, count in r["buckets"]:
+        label = f"< {bound} us" if bound is not None else "above"
+        print(f"    {label:>12}  {count}")
+
+    def us(v: int | None) -> str:
+        return "above the top bucket" if v is None else f"< {v} us"
+
+    if total:
+        print(f"  p50 {us(latency_percentile_us(r['buckets'], 50))}, "
+              f"p99 {us(latency_percentile_us(r['buckets'], 99))}")
 
 
 def cmd_cluster_set_id(ctrl: Control, cluster_id: int, short_id: int = 0) -> None:
@@ -1720,6 +1744,10 @@ def build_parser() -> argparse.ArgumentParser:
     hc = sub.add_parser("host-clear", help="HOST.CLEAR_HOST_VALUES")
     ci = sub.add_parser("cluster-info", help="CLUSTER.GET_CLUSTER_INFO")
     cm = sub.add_parser("cluster-members", help="CLUSTER.GET_MEMBERS (every page)")
+    clat = sub.add_parser("cluster-latency",
+                          help="CLUSTER.GET_LATENCY <member short-id>: capture -> arrival histogram")
+    clat.add_argument("member", type=lambda x: int(x, 0))
+    clat.add_argument("--clear", action="store_true", help="zero the counts after the read")
     cid = sub.add_parser("cluster-set-id", help="CLUSTER.SET_CLUSTER_ID <id> (0 clears)")
     cid.add_argument("cluster_id", type=lambda x: int(x, 0))
     csd = sub.add_parser("cluster-set-side",
@@ -1727,7 +1755,7 @@ def build_parser() -> argparse.ArgumentParser:
     csd.add_argument("side")
     csp = sub.add_parser("cluster-split",
                          help="CLUSTER.SPLIT: this node leaves (unplug it from the cluster first)")
-    for sp in (hk, hs, hc, ci, cm, cid, csd, csp):
+    for sp in (hk, hs, hc, ci, cm, clat, cid, csd, csp):
         sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                         help="a node behind the dongle (default: the attached device)")
     sc = sub.add_parser("sensor-cal",
@@ -1888,6 +1916,7 @@ COMMANDS = {
     "host-clear": lambda c, a: cmd_host_clear(c, a.short_id),
     "cluster-info": lambda c, a: cmd_cluster_info(c, a.short_id),
     "cluster-members": lambda c, a: cmd_cluster_members(c, a.short_id),
+    "cluster-latency": lambda c, a: cmd_cluster_latency(c, a.member, a.clear, a.short_id),
     "cluster-set-id": lambda c, a: cmd_cluster_set_id(c, a.cluster_id, a.short_id),
     "cluster-set-side": lambda c, a: cmd_cluster_set_side(c, a.side, a.short_id),
     "cluster-split": lambda c, a: cmd_cluster_split(c, a.short_id),

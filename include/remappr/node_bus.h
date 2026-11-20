@@ -214,8 +214,8 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev);
 
 /**
  * remappr_node_bus_submit_input() for an edge captured @p age_us before this
- * call. A mode-A follower stamps its raw positions with the root-clock time of
- * the capture rather than of the submit, so an edge that waited in the run loop
+ * call. A follower stamps its edges (both modes, §5.10) with the root-clock time
+ * of the capture rather than of the submit, so an edge that waited in the run loop
  * is still timed from when it happened on the coordinator. An age at or past
  * REMAPPR_INPUT_EVENT_AGE_MAX_US cannot be expressed and stamps the submit time.
  * Same return values.

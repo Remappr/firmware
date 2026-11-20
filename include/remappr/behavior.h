@@ -471,6 +471,10 @@ struct remappr_engine {
 	uint8_t  toggled_key_count;
 
 	uint32_t now_us;           /* last injected time                       */
+	/* §5.10 late slack: combo and tap-hold deadlines fire this long after
+	 * they fall due, so an edge from another cluster member captured before
+	 * the deadline but arriving after it still counts. 0 = none. */
+	uint32_t late_us;
 	uint32_t last_input_us;    /* last key press time (require_prior_idle) */
 	bool     have_input;       /* last_input_us is valid                   */
 	uint32_t press_seq;        /* monotonic press counter (retro_tap)      */
@@ -537,6 +541,11 @@ void remappr_engine_pump(struct remappr_engine *e, uint32_t now_us);
 
 /** Advance time and fire due tap-hold / debounce deadlines. */
 void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us);
+
+/** §5.10: delay combo and tap-hold decisions by @p late_us (0 = none), so a
+ *  cluster member's edge that arrives up to that late is still ordered by its
+ *  capture time. remappr_engine_init() clears it: set it after each init. */
+void remappr_engine_set_late_us(struct remappr_engine *e, uint32_t late_us);
 
 /**
  * The earliest time the engine next needs a remappr_engine_pump(): its nearest

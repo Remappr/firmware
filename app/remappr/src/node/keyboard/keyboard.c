@@ -93,6 +93,11 @@ bool kb_safe_mode; /* owned here (boot resolves it); read by kb_config + run loo
 #include <remappr/node_bus.h>
 #include <remappr/config_blob.h> /* §5.3 own side range */
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER)
+/* §5.10 late slack: whether this coordinator has a member. */
+#include <remappr/cluster.h>
+#include <remappr/node_bus.h>
+#endif
 #if defined(CONFIG_REMAPPR_NODE_BUS) && defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 /* The boot role push to the radio (end of kb_services_start): asks the node bus
  * whether this node is the main, in the election's role bits. Needed whatever
@@ -458,6 +463,14 @@ static void kb_step(void)
 	}
 
 	kb_release_lost();
+#if defined(CONFIG_REMAPPR_CLUSTER)
+	/* §5.10: hold combo / tap-hold decisions for a member's late edge, only
+	 * while this coordinator has a member (an engine reload clears it). */
+	remappr_engine_set_late_us(&engine, (remappr_node_bus_is_main() &&
+					     remappr_cluster_member_count() != 0U)
+						    ? CONFIG_REMAPPR_CLUSTER_LATE_US
+						    : 0U);
+#endif
 	/* Drain the engine queue and fire any due deadlines. */
 	remappr_engine_pump(&engine, now_us());
 

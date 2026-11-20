@@ -6,6 +6,16 @@ tests:
       - native_sim
     tags: remappr cluster
     extra_args: "DTC_OVERLAY_FILE=app.overlay"
+  remappr.cluster.latency:
+    # §11.1 per-member latency histograms (GET_LATENCY op).
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr cluster
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_CLUSTER_LATENCY=y
   remappr.cluster.locked:
     # A locked build id refuses SET_CLUSTER_ID and SPLIT (§5.1, ruling Q1).
     platform_allow:

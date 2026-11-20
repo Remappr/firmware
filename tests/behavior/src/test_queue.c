@@ -136,4 +136,34 @@ ZTEST(queue, test_drain_orders_plain_presses)
 	zassert_false(cap_has_key(0, U_B), "B was not yet down in the first report");
 }
 
+/* §5.10 late slack: a tap-hold deadline waits late_us past its term, so a
+ * member's release captured just before the term but arriving after it still
+ * resolves the key as a tap. Without the slack the term decides a hold first. */
+ZTEST(queue, test_late_slack_keeps_a_late_release_a_tap)
+{
+	SKIP_WITHOUT(REMAPPR_BEHAVIOR_HAS_TAP_HOLD);
+	uint32_t due = 0U;
+
+	build();
+	remappr_engine_set_late_us(&g_eng, 2000U);
+	(void)post(0, true, MS(0));
+	remappr_engine_pump(&g_eng, MS(0));
+	zassert_true(remappr_engine_next_deadline(&g_eng, MS(0), &due));
+	zassert_equal(due, MS(200) + 2000U, "the term plus the slack");
+	remappr_engine_pump(&g_eng, MS(201)); /* past the term, inside the slack */
+	zassert_false(cap_mods_ever(REMAPPR_MOD_LSHIFT), "no hold yet");
+	(void)post(0, false, MS(199)); /* captured before the term, arrives late */
+	remappr_engine_pump(&g_eng, MS(202));
+	zassert_true(cap_key_ever(U_A), "resolved as a tap");
+	zassert_false(cap_mods_ever(REMAPPR_MOD_LSHIFT), "never held");
+
+	build(); /* no slack: the term decides at 201 ms */
+	(void)post(0, true, MS(0));
+	remappr_engine_pump(&g_eng, MS(201));
+	(void)post(0, false, MS(199));
+	remappr_engine_pump(&g_eng, MS(202));
+	zassert_false(cap_key_ever(U_A), "without the slack it was a hold");
+	zassert_true(cap_mods_ever(REMAPPR_MOD_LSHIFT));
+}
+
 ZTEST_SUITE(queue, NULL, NULL, NULL, NULL, NULL);

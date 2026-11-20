@@ -173,6 +173,9 @@ NS_CLUSTER = 0x0C
 (CLUSTER_GET_INFO, CLUSTER_GET_MEMBERS, CLUSTER_SET_ID, CLUSTER_SET_SIDE,
  CLUSTER_SPLIT) = 0x01, 0x02, 0x03, 0x04, 0x05
 CLUSTER_RELAY = 0x07
+# §11.1: one member's capture -> arrival histogram (u16 short_id, u8 flags).
+CLUSTER_GET_LATENCY = 0x08
+CLUSTER_LATENCY_FLAG_CLEAR = 0x01
 CLUSTER_SELF = 0  # SET_SIDE / SPLIT short_id: this node
 # §7.4: what nesting a frame in CLUSTER.RELAY costs (tag + UCH + request
 # header; + response header back). The client takes it off the member's chunk.
@@ -408,6 +411,30 @@ def decode_cluster_members(d: bytes) -> tuple[int, list[dict]]:
                     "link": link, "role": role, "battery": soc,
                     "fw": (ma, mi, pa), "position_base": base})
     return total, out
+
+
+def decode_cluster_latency(d: bytes) -> dict:
+    """A GET_LATENCY reply: the member, its link and its buckets, each as
+    (upper bound in µs or None for the open top bucket, count)."""
+    ver, sid, link, n, first = struct.unpack_from("<BHBBB", d, 0)
+    counts = struct.unpack_from(f"<{n}H", d, 6)
+    bounds = [1 << (first + k) for k in range(n - 1)] + [None]
+    return {"version": ver, "short_id": sid, "link": link,
+            "buckets": list(zip(bounds, counts))}
+
+
+def latency_percentile_us(buckets: list, pct: int) -> int | None:
+    """The upper bound of the bucket holding the pct percentile, as the
+    firmware computes it: 0 when empty, None in the open top bucket."""
+    total = sum(c for _, c in buckets)
+    if total == 0:
+        return 0
+    want, seen = -(-total * pct // 100), 0
+    for bound, count in buckets:
+        seen += count
+        if seen >= want:
+            return bound
+    return None
 
 
 def function_names(bits: int) -> str:

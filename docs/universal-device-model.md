@@ -755,6 +755,23 @@ the order within one engine drain only).
 - A combo or tap-hold window that spans members gets the link's measured p99
   added to its decision deadline, so a late follower edge is not missed.
 
+Part 8 rulings (2026-11-19):
+
+- The stamp already exists: every INPUT_EVENT record has a 16-bit, 16 µs-tick
+  `timestamp` (0 = unstamped), in coordinator (root) time once time sync has
+  converged. Mode A stamped it before D3; part 8 stamps mode-B events too. No
+  caps bit: bit 18 stays reserved.
+- The late slack is a fixed `CONFIG_REMAPPR_CLUSTER_LATE_US` (default 2000 µs, the
+  wired budget), not a measured p99, applied to combo and tap-hold deadlines
+  only while a member is joined. A measured p99 may replace it later.
+- Histograms (§11.1) count capture → arrival at the coordinator per member, the
+  latency the link adds; host-submit latency would fold in behavior decisions.
+  They are served by NS_CLUSTER `GET_LATENCY` (op 0x08), not a GET_DIAGNOSTICS
+  tail (no headroom there).
+- No cluster_sim budget check (it runs src/sim, not the keyboard): unit tests and
+  the HIL gate. The GPIO / logic-analyzer calibration is owed (no analyzer on the
+  bench).
+
 ---
 
 ## 6. Topology matrix
