@@ -772,6 +772,20 @@ Part 8 rulings (2026-11-19):
   the HIL gate. The GPIO / logic-analyzer calibration is owed (no analyzer on the
   bench).
 
+Part 8 HIL findings (2026-11-21, U5A5 coordinator + U575 follower, 1 Mbit USART):
+
+- Two clocks never run at one rate: the bench pair drifts ~400 ppm (the U575 on
+  MSI locked to LSE, the U5A5 on HSE), so the offset is a ramp of ~400 µs/s.
+  An offset-only EMA (alpha 1/4, 1 s resync) trailed it by 3 resyncs plus up to
+  one resync of drift: every stamp read 1.2–1.6 ms old, for a real link of
+  ~0.2 ms (follower submit → TX done 154 µs; coordinator RX → handled 24 µs
+  median). The sync filter now tracks the rate as well, and `to_root`
+  extrapolates it between exchanges (`lib/node_proto/timesync.c`, no wire
+  change). 240 samples: all < 1024 µs, 236 < 512 µs (before: 3/240 > 2 ms).
+- Ruled out by a per-event ring on both boards: the 1 s TIME_SYNC exchange (no
+  outlier within 100 ms of one), the shell injection thread (lowest priority),
+  and follower TX scheduling.
+
 ---
 
 ## 6. Topology matrix

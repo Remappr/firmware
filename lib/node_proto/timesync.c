@@ -26,6 +26,7 @@ int remappr_timesync_compute(uint32_t t1, uint32_t t2, uint32_t t3, uint32_t t4,
 
 	out->offset_us = (int32_t)((d21 + d34) / 2);
 	out->delay_us  = (int32_t)((d21 - d34) / 2);
+	out->at_us     = t1 + (t4 - t1) / 2U;
 	return REMAPPR_NP_OK;
 }
 
@@ -105,6 +106,32 @@ void remappr_timesync_init(struct remappr_timesync *ts)
 	ts->root_offset = 0;
 	ts->gated_run = 0;
 	ts->gated_min = INT32_MAX;
+	ts->ref_us = 0;
+	ts->rate_ppb = 0;
+	ts->rate_seeded = false;
+}
+
+static int64_t timesync_clamp(int64_t v, int64_t lim)
+{
+	return (v > lim) ? lim : ((v < -lim) ? -lim : v);
+}
+
+/* The drift @p rate_ppb accumulates over @p dt_us (clamped to the trusted span). */
+static int32_t timesync_drift(int32_t rate_ppb, int32_t dt_us)
+{
+	int64_t dt = timesync_clamp(dt_us, REMAPPR_TIMESYNC_RATE_MAX_DT_US);
+
+	return (int32_t)(((int64_t)rate_ppb * dt) / 1000000000);
+}
+
+/* Fold a residual @p err_us seen @p dt_us after the last sample into the rate. */
+static void timesync_fold_rate(struct remappr_timesync *ts, int32_t err_us, int32_t dt_us)
+{
+	int64_t slope = ((int64_t)err_us * 1000000000) / dt_us;
+	int64_t rate = (int64_t)ts->rate_ppb + (ts->rate_seeded ? slope / 8 : slope);
+
+	ts->rate_ppb = (int32_t)timesync_clamp(rate, REMAPPR_TIMESYNC_RATE_MAX_PPB);
+	ts->rate_seeded = true;
 }
 
 /* 64-bit: the floor comes from the wire and may be near INT32_MAX, where 1.5x of
@@ -154,31 +181,46 @@ bool remappr_timesync_update(struct remappr_timesync *ts,
 	}
 	ts->gated_run = 0;
 
+	/* Filtered toward the root, so a relay's own drift to the root is part of
+	 * the tracked rate. Sums are mod 2^32 like every clock in this domain (the
+	 * parent's half is wire input, so a signed add could overflow). */
+	const uint32_t sample_root = (uint32_t)sample->offset_us +
+				     (uint32_t)parent_root_offset;
+
 	if (!ts->synced) {
-		ts->offset_to_parent = sample->offset_us;
+		ts->root_offset = (int32_t)sample_root;
 		ts->synced = true;
 	} else {
-		/* EMA, alpha = 1/4: smooths jitter while tracking drift. Round
-		 * the step to nearest so integer truncation does not leave a
-		 * standing offset error (a plain /4 stalls ~3 us short). The delta
-		 * of two wire-derived int32 offsets needs 33 bits; the step, a
-		 * quarter of it, fits back in 32. */
-		int64_t delta = (int64_t)sample->offset_us - ts->offset_to_parent;
-		int64_t step = (delta + (delta >= 0 ? 2 : -2)) / 4;
+		const int32_t dt = (int32_t)(sample->at_us - ts->ref_us);
+		const bool rate_ok = dt >= REMAPPR_TIMESYNC_RATE_MIN_DT_US &&
+				     dt <= REMAPPR_TIMESYNC_RATE_MAX_DT_US;
+		const uint32_t pred = (uint32_t)ts->root_offset +
+				      (uint32_t)(rate_ok ? timesync_drift(ts->rate_ppb, dt) : 0);
+		/* The residual is a difference of two clock offsets, so it wraps:
+		 * an offset just past INT32_MAX is 1 us on, not 4e9 us back. Round
+		 * the EMA step to nearest so integer truncation does not leave a
+		 * standing error (a plain /4 stalls ~3 us short). */
+		const int32_t err = (int32_t)(sample_root - pred);
+		/* The first usable pair defines the line outright: its residual is
+		 * all drift, so the offset takes all of it with the rate (a quarter
+		 * would leave 3/4 for the next residual and overshoot the rate). */
+		const bool seed = rate_ok && !ts->rate_seeded;
+		const int64_t step = seed ? err : ((int64_t)err + (err >= 0 ? 2 : -2)) / 4;
 
-		ts->offset_to_parent = (int32_t)(ts->offset_to_parent + step);
+		ts->root_offset = (int32_t)(pred + (uint32_t)(int32_t)step);
+		if (rate_ok) {
+			timesync_fold_rate(ts, err, dt);
+		}
 	}
+	ts->ref_us = sample->at_us;
+	ts->offset_to_parent = (int32_t)((uint32_t)ts->root_offset -
+					 (uint32_t)parent_root_offset);
 
 	ts->delay_to_parent = sample->delay_us;
 	if (sample->delay_us < ts->best_delay) {
 		ts->best_delay = sample->delay_us;
 	}
 
-	/* Chain toward the root: (root - child) = (parent - child) + (root - parent).
-	 * Summed mod 2^32 like every clock in this domain (the parent's half is wire
-	 * input, so a signed add could overflow). */
-	ts->root_offset = (int32_t)((uint32_t)ts->offset_to_parent +
-				    (uint32_t)parent_root_offset);
 	return true;
 }
 
@@ -188,5 +230,7 @@ uint32_t remappr_timesync_to_root(const struct remappr_timesync *ts,
 	if (ts == NULL) {
 		return local_ts;
 	}
-	return (uint32_t)(local_ts + (uint32_t)ts->root_offset);
+	const int32_t drift = timesync_drift(ts->rate_ppb, (int32_t)(local_ts - ts->ref_us));
+
+	return local_ts + (uint32_t)ts->root_offset + (uint32_t)drift;
 }
