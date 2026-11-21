@@ -602,8 +602,8 @@ ZTEST(node_bus_config_sync, test_source_adopts_later_and_refusal_latches)
 	k_sleep(K_MSEC(40));
 	zassert_false(tx_has_control(REMAPPR_PKT_CONFIG_SYNC), "a refused blob was re-pulled");
 
-	/* The parent re-HELLOs after its COMMIT (the link stays up, we drop back to
-	 * HELLO_SENT): its next identity must still be pulled. */
+	/* The parent re-HELLOs after its COMMIT (the link stays up, we stay
+	 * joined): its next identity must still be pulled. */
 	inject_hello(0);
 	k_sleep(K_MSEC(40));
 
@@ -1336,6 +1336,23 @@ ZTEST(node_bus_node, test_child_join_and_upstream_forward)
 	zassert_true(age >= 200000U && age < 300000U,
 		     "aged edge stamped %u us old, want 200 ms + transit", age);
 #endif
+
+	/* The parent re-HELLOs to refresh its caps (after a COMMIT or a role
+	 * change) and sends nothing more: we stay joined and keep forwarding. We
+	 * used to drop to HELLO_SENT and refuse every input until a reset. */
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	inject_hello_pos(0, nb_pos_uid, sizeof(nb_pos_uid));
+#else
+	inject_hello(0);
+#endif
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO), "no HELLO reply to the refresh");
+	zassert_true(remappr_node_bus_port_ready(0), "a caps refresh must not unjoin us");
+	local.pressed = true;
+	zassert_ok(remappr_node_bus_submit_input(&local), "input refused after a caps refresh");
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_first_input(&fwd), "input not forwarded after a caps refresh");
+	zassert_equal(fwd.src, my_id, "short-id lost across a caps refresh");
 
 	/* The parent reboots inside the heartbeat timeout (we never depart) and
 	 * re-joins us: its clock restarted, so the true offset jumped by its old
