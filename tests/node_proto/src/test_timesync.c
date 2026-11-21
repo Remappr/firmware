@@ -319,9 +319,10 @@ ZTEST(timesync, test_extreme_wire_values_do_not_overflow)
 	struct remappr_sync_sample next = {.offset_us = INT32_MIN, .delay_us = 10};
 
 	zassert_true(remappr_timesync_update(&ts, &next, 0), "ceiling did not wrap");
-	/* EMA moved a quarter of the (33-bit) way from INT32_MAX toward INT32_MIN. */
-	zassert_true(ts.offset_to_parent > 0 && ts.offset_to_parent < INT32_MAX,
-		     "EMA step stayed in range (%d)", ts.offset_to_parent);
+	/* Offsets are mod 2^32 like the clocks: INT32_MIN is 1 us past INT32_MAX,
+	 * so the residual is +1 (a quarter of it rounds to 0), not a 4e9 us swing. */
+	zassert_equal(ts.offset_to_parent, INT32_MAX, "wrap-adjacent sample is 1 us on (%d)",
+		      ts.offset_to_parent);
 
 	/* Root chaining is mod 2^32, like the clock domain itself. */
 	struct remappr_sync_sample s = {.offset_us = 10, .delay_us = 10};
@@ -330,6 +331,108 @@ ZTEST(timesync, test_extreme_wire_values_do_not_overflow)
 	zassert_true(remappr_timesync_update(&ts, &s, INT32_MAX));
 	zassert_equal((uint32_t)ts.root_offset, (uint32_t)INT32_MAX + 10U,
 		      "root offset wraps like the u32 clock");
+}
+
+/* ---- rate tracking -------------------------------------------------------- */
+
+ZTEST(timesync, test_compute_sets_exchange_midpoint)
+{
+	struct remappr_sync_sample s;
+
+	zassert_equal(remappr_timesync_compute(1000, 5000, 5100, 3000, &s), REMAPPR_NP_OK);
+	zassert_equal(s.at_us, 2000u, "midpoint of t1..t4");
+	zassert_equal(remappr_timesync_compute(0xFFFFFF00u, 0, 0, 0x100u, &s), REMAPPR_NP_OK);
+	zassert_equal(s.at_us, 0u, "midpoint across the u32 wrap");
+}
+
+/* The true offset of a child whose clock runs @p ppm slow, at child time @p t. */
+static int32_t drifting_offset(int32_t base, int32_t ppm, uint32_t t0, uint32_t t)
+{
+	return base + (int32_t)(((int64_t)(int32_t)(t - t0) * ppm) / 1000000);
+}
+
+/* HW 2026-11-21: two bench STM32s drift ~400 ppm apart. An offset-only EMA
+ * trailed that ramp by 3 resyncs (~1.2 ms) plus up to a resync's drift, so a
+ * follower's stamps read 1.4–1.7 ms old for a ~0.2 ms link. */
+ZTEST(timesync, test_rate_tracks_drift_between_samples)
+{
+	struct remappr_timesync ts;
+	const uint32_t t0 = 0xFFF00000u; /* the samples straddle the u32 wrap */
+
+	remappr_timesync_init(&ts);
+	for (uint32_t i = 0; i < 4; i++) {
+		uint32_t at = t0 + i * 1000000u;
+		struct remappr_sync_sample s = {
+			.offset_us = drifting_offset(-4270000, 400, t0, at),
+			.delay_us = 300,
+			.at_us = at,
+		};
+
+		zassert_true(remappr_timesync_update(&ts, &s, 0));
+	}
+	zassert_within(ts.rate_ppb, 400000, 1000, "rate learned (%d ppb)", ts.rate_ppb);
+
+	/* Half a resync after the last sample, the estimate is still on the ramp. */
+	uint32_t now = t0 + 3500000u;
+	uint32_t want = now + (uint32_t)drifting_offset(-4270000, 400, t0, now);
+
+	zassert_within((int32_t)(remappr_timesync_to_root(&ts, now) - want), 0, 3,
+		       "extrapolated to now");
+}
+
+ZTEST(timesync, test_rate_ignores_samples_too_close_together)
+{
+	struct remappr_timesync ts;
+	struct remappr_sync_sample a = {.offset_us = 0, .delay_us = 10, .at_us = 1000000};
+	struct remappr_sync_sample b = {.offset_us = 40, .delay_us = 10, .at_us = 1010000};
+
+	remappr_timesync_init(&ts);
+	zassert_true(remappr_timesync_update(&ts, &a, 0));
+	zassert_true(remappr_timesync_update(&ts, &b, 0));
+	zassert_equal(ts.rate_ppb, 0, "10 ms apart: jitter, not rate");
+	zassert_equal(ts.offset_to_parent, 10, "still a plain EMA step");
+}
+
+ZTEST(timesync, test_rate_is_clamped_and_extrapolation_bounded)
+{
+	struct remappr_timesync ts;
+	struct remappr_sync_sample a = {.offset_us = 0, .delay_us = 10, .at_us = 0};
+	struct remappr_sync_sample b = {.offset_us = 1000000, .delay_us = 10, .at_us = 200000};
+
+	remappr_timesync_init(&ts);
+	zassert_true(remappr_timesync_update(&ts, &a, 0));
+	zassert_true(remappr_timesync_update(&ts, &b, 0));
+	zassert_equal(ts.rate_ppb, REMAPPR_TIMESYNC_RATE_MAX_PPB, "absurd slope clamped");
+
+	/* 20 min without a sample (inside the u32 µs half-range) extrapolates no
+	 * further than MAX_DT. */
+	int64_t cap = ((int64_t)REMAPPR_TIMESYNC_RATE_MAX_PPB *
+		       REMAPPR_TIMESYNC_RATE_MAX_DT_US) / 1000000000;
+	uint32_t later = b.at_us + 1200000000u;
+
+	zassert_equal(remappr_timesync_to_root(&ts, later) - later,
+		      (uint32_t)ts.root_offset + (uint32_t)cap);
+}
+
+/* A relay's own drift to the root changes the offset it advertises each resync;
+ * filtered toward the root, the child's rate holds both hops. */
+ZTEST(timesync, test_rate_includes_the_parents_drift_to_root)
+{
+	struct remappr_timesync ts;
+
+	remappr_timesync_init(&ts);
+	for (uint32_t i = 0; i < 4; i++) {
+		uint32_t at = i * 1000000u;
+		struct remappr_sync_sample s = {
+			.offset_us = drifting_offset(100, 100, 0, at),
+			.delay_us = 300,
+			.at_us = at,
+		};
+
+		zassert_true(remappr_timesync_update(&ts, &s, drifting_offset(2000, 300, 0, at)));
+	}
+	zassert_within(ts.rate_ppb, 400000, 1000, "child + parent drift (%d ppb)", ts.rate_ppb);
+	zassert_within(ts.offset_to_parent, drifting_offset(100, 100, 0, 3000000), 2);
 }
 
 ZTEST_SUITE(timesync, NULL, NULL, NULL, NULL, NULL);

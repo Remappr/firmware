@@ -1305,16 +1305,19 @@ void nb_send_sync_req(struct nb_port *p, uint32_t now)
 
 void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2)
 {
+	const uint32_t t3 = nb_ts_now();
 	struct remappr_sync_resp resp = {
 		.t1 = t1,
 		.t2 = t2,
-		.t3 = nb_ts_now(),
+		.t3 = t3,
 		/* Forward OUR offset to the clock root so the child chains to it
-		 * (§23): a relay advertises its upstream root_offset; the main's
-		 * upstream is unsynced (0), making it the root. Not p->ts — that is
-		 * the child-facing port and is never synced as a child. */
+		 * (§23): a relay advertises its upstream offset carried forward to
+		 * t3 by its tracked rate; the main's upstream is unsynced (0),
+		 * making it the root. Not p->ts — that is the child-facing port and
+		 * is never synced as a child. */
 		.parent_root_offset = nb_upstream >= 0
-			? nb_ports[nb_upstream].ts.root_offset : 0,
+			? (int32_t)(remappr_timesync_to_root(&nb_ports[nb_upstream].ts, t3) - t3)
+			: 0,
 	};
 	uint8_t payload[REMAPPR_SYNC_RESP_WIRE];
 	int n = remappr_sync_resp_encode(&resp, payload, sizeof(payload));
