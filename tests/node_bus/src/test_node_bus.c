@@ -911,6 +911,23 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO),
 		     "the returning child must be granted a short-id");
 
+	/* ...and is lost again mid-join (reset before its SYNC_REQ). The join is
+	 * in TIME_SYNC, which has no timeout: the silence must still depart the
+	 * port so it re-probes, or the child could never rejoin. */
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS +
+		       CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS + 150));
+	zassert_false(remappr_node_bus_port_ready(0), "never reached READY");
+	zassert_true(tx_has_control(REMAPPR_PKT_HELLO),
+		     "a port that lost its child mid-join must re-probe");
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	inject_hello_pos(child, nb_pos_uid, sizeof(nb_pos_uid));
+#else
+	inject_hello(child);
+#endif
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO),
+		     "the child must be granted a short-id again");
+
 	/* Park the port the way the next drive_main_to_ready() expects. */
 	remappr_node_bus_set_detect(0, false);
 	k_sleep(K_MSEC(60));
