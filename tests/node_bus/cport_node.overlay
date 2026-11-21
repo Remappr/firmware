@@ -1,0 +1,9 @@
+/*
+ * "node" (child) scenario on the remappr,cluster-port fixture (cport.overlay).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&nb_cport0 {
+	direction = "upstream";
+};

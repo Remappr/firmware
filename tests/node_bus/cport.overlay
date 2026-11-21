@@ -1,0 +1,22 @@
+/*
+ * The same fixture as app.overlay, with the port described by the
+ * remappr,cluster-port binding (device model §8.2) instead of the older
+ * remappr,node-bus-port: the suite must behave identically.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&nb_port0 {
+	status = "disabled";
+};
+
+/ {
+	nb_cport0: nb_cport0 {
+		compatible = "remappr,cluster-port";
+		transport = "uart";
+		bus = <&nb_uart>;
+		direction = "downstream";
+		label = "nb0";
+		status = "okay";
+	};
+};
