@@ -1045,10 +1045,17 @@ result (the observer list, §2.5). `remappr,node-bus-port` stays as an alias tha
 maps to `transport = uart` with a fixed direction, so existing boards build
 unchanged.
 
-Built so far (D4 part 1): `transport: uart` only, `direction` required
-(`downstream` or `upstream`), no `attention-gpios` yet. Each later part widens
-the binding: `auto` (part 2), `spi` and `attention-gpios` (part 3), `i2c`
-(part 4).
+Built so far (D4 parts 1–2): `transport: uart` only, no `attention-gpios` yet;
+`direction` defaults to `auto`. An auto port faces the members while the node
+is the coordinator and the coordinator otherwise, and turns (the link departs
+and rejoins) when the role changes. The role is the elected one with
+`CONFIG_REMAPPR_NODE_BUS_ELECTION`; without it, the configured role (the
+Kconfig MAIN pin or the config-blob role), never a §N5a degrade, so a follower
+whose coordinator went silent keeps facing it. For now an auto port must be the
+node's only port (two-member clusters); a relay needs a rule for which port
+faces the coordinator (the one the winning beacon arrives on) and keeps fixed
+directions until then. Later parts add `spi` and `attention-gpios` (part 3)
+and `i2c` (part 4).
 
 ### 8.3 Transports, in build order
 

@@ -24,6 +24,11 @@ tests:
     extra_args: "DTC_OVERLAY_FILE=app.overlay;cport.overlay;cport_node.overlay"
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+  remappr.node_bus.auto:
+    # direction: auto (§8.2): the port turns with the role.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;cport.overlay;cport_auto.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
   remappr.node_bus.main_irq:
     # The interrupt-driven UART backend (a UART with no DMA) under the same
     # main and node scenarios as the default async backend.

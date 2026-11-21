@@ -229,7 +229,62 @@ static void *nb_setup(void)
 	return NULL;
 }
 
-#if defined(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+/* §8.2 direction: auto (D4 part 2): the cluster-port fixture with no fixed
+ * direction (cport_auto.overlay). */
+#define NB_TEST_AUTO DT_ENUM_HAS_VALUE(DT_NODELABEL(nb_cport0), direction, auto)
+
+#if NB_TEST_AUTO
+/* The image is a coordinator by Kconfig; remappr_node_bus_set_main() plays a
+ * pushed config that changes the role. A port facing members mints short-ids
+ * for a HELLO; a port facing the coordinator answers it and, once assigned,
+ * starts time sync. */
+static void auto_detect_edge(void)
+{
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(60));
+	(void)tx_has_control(REMAPPR_PKT_NONE); /* drain */
+	remappr_node_bus_set_detect(0, true);
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS + 100));
+}
+
+ZTEST(node_bus_auto, test_auto_port_turns_with_the_role)
+{
+	auto_detect_edge();
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	inject_hello(7);
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO),
+		     "a coordinator's auto port must grant its member a short-id");
+
+	/* A follower now: the link goes and the port faces the coordinator. */
+	remappr_node_bus_set_main(false);
+	k_sleep(K_MSEC(60));
+	zassert_false(remappr_node_bus_port_ready(0), "the old link must go");
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	inject_hello(0);
+	k_sleep(K_MSEC(60));
+	zassert_false(tx_has_control(REMAPPR_PKT_NODE_INFO),
+		      "a follower's port must not mint short-ids");
+	uint8_t assign[4] = {9, 0, 1, 0};
+
+	inject_control(REMAPPR_PKT_NODE_INFO, 0, assign, sizeof(assign));
+	k_sleep(K_MSEC(40));
+	zassert_true(tx_has_control(REMAPPR_PKT_TIME_SYNC),
+		     "an assigned follower must start time sync");
+
+	/* Coordinator again: the port faces members and grants ids once more. */
+	remappr_node_bus_set_main(true);
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS + 100));
+	(void)tx_has_control(REMAPPR_PKT_NONE);
+	inject_hello(7);
+	k_sleep(K_MSEC(60));
+	zassert_true(tx_has_control(REMAPPR_PKT_NODE_INFO),
+		     "back to coordinator, the port must grant short-ids again");
+}
+
+ZTEST_SUITE(node_bus_auto, NULL, nb_setup, NULL, NULL, NULL);
+
+#elif defined(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 
 /* ---- election (§6) over the emulated bus --------------------------------- */
 

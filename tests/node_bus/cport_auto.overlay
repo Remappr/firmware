@@ -1,0 +1,10 @@
+/*
+ * direction: auto on the remappr,cluster-port fixture (cport.overlay): the
+ * port faces members or the coordinator by the node's role (§8.2).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&nb_cport0 {
+	/delete-property/ direction;
+};
