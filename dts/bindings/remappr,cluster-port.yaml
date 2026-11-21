@@ -1,0 +1,56 @@
+# Remappr cluster port — one cluster link (docs/universal-device-model.md §8.2).
+#
+# The node_bus subsystem runs the join pipeline and the COBS/CRC framing over
+# every enabled cluster port, whatever carries the bytes: "transport" picks the
+# backend behind remappr_clink_ops (§8.1). remappr,node-bus-port is the older
+# binding for the same thing; it is always a UART and keeps building unchanged.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A single Remappr cluster port: one bidirectional link to another member.
+
+compatible: "remappr,cluster-port"
+
+properties:
+  transport:
+    type: string
+    required: true
+    enum:
+      - "uart"
+    description: |
+      What carries the link. Only "uart" is built so far; SPI and I2C follow
+      (§8.3).
+
+  bus:
+    type: phandle
+    required: true
+    description: The device under the link (for "uart", the UART/USART).
+
+  direction:
+    type: string
+    required: true
+    enum:
+      - "downstream"
+      - "upstream"
+    description: |
+      "upstream" faces the parent / the coordinator (at most one per node);
+      "downstream" faces children.
+
+  detect-gpios:
+    type: phandle-array
+    description: |
+      Optional member-presence input (asserted = a member is plugged in).
+      Without it the port is always present and heartbeat loss marks a
+      departure.
+
+  side-gpios:
+    type: phandle-array
+    description: |
+      Optional side strap, fixed by the PCB (§5.2): asserted = right,
+      deasserted = left. It outranks a stored side. The first port that has
+      one decides.
+
+  label:
+    type: string
+    description: Human-readable port name for logs and diagnostics.
