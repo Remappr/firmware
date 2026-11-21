@@ -41,6 +41,11 @@ struct slider_config {
 	uint8_t deadband;
 };
 
+/* The median still holds a read from before a capture began until one more read
+ * has come in (after two, the median of three lies within the new reads), so a
+ * capture drops that one: a sweep must not keep where the wiper was parked. */
+#define SLIDER_CAPTURE_SKIP 1U
+
 struct slider_data {
 	const struct device *dev;
 	struct k_work_delayable work;
@@ -265,6 +270,7 @@ int remappr_slider_sweep_begin(const struct device *dev)
 
 	K_SPINLOCK(&data->lock) {
 		remappr_ui_slider_capture_begin(&data->sweep);
+		data->sweep.skip = SLIDER_CAPTURE_SKIP;
 	}
 	return 0;
 }
@@ -296,6 +302,7 @@ int remappr_slider_rest_begin(const struct device *dev)
 
 	K_SPINLOCK(&data->lock) {
 		remappr_ui_slider_capture_begin(&data->rest);
+		data->rest.skip = SLIDER_CAPTURE_SKIP;
 	}
 	return 0;
 }

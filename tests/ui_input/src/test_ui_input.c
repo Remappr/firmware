@@ -390,6 +390,24 @@ ZTEST(ui_input, test_slider_gate_ends_always_publish)
 	zassert_false(remappr_ui_slider_gate(&sl, 254, 4, &out));
 }
 
+/* A capture can drop its first reads (the slider driver drops the one whose
+ * median still holds a pre-capture read). */
+ZTEST(ui_input, test_slider_capture_skip_drops_first_reads)
+{
+	struct remappr_ui_slider_capture c;
+	uint16_t lo = 0, hi = 0;
+
+	remappr_ui_slider_capture_begin(&c);
+	zassert_equal(c.skip, 0, "begin keeps every read");
+	c.skip = 1;
+	remappr_ui_slider_capture_feed(&c, 4095); /* where the wiper was parked */
+	remappr_ui_slider_capture_feed(&c, 1023);
+	remappr_ui_slider_capture_feed(&c, 3071);
+	zassert_true(remappr_ui_slider_capture_finish(&c, 1, &lo, &hi));
+	zassert_equal(lo, 1023);
+	zassert_equal(hi, 3071, "the dropped read is not an end");
+}
+
 /* A rest's spread without ending the capture, and in 0..255 steps. */
 ZTEST(ui_input, test_slider_rest_spread_and_noise)
 {
