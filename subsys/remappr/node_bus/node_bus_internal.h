@@ -80,22 +80,58 @@ struct nb_port;
 /* §8.1: one cluster-link transport, the byte pipe under the COBS/CRC framing.
  * A backend feeds rx_rb (then gives nb_wake) and clears tx_busy once the frame
  * in tx_active has left. rate_get / reconfigure back the §8 baud switch and are
- * NULL where it is not built. */
+ * NULL where it is not built; service (NULL when unused) runs every node_bus
+ * pass before the port's RX is drained, for a transport the thread must poll. */
 struct remappr_clink_ops {
 	int  (*tx_start)(struct nb_port *p, size_t len);
 	int  (*rx_start)(struct nb_port *p);
 	void (*rx_stop)(struct nb_port *p);
 	int  (*rate_get)(struct nb_port *p, uint32_t *rate);
 	int  (*reconfigure)(struct nb_port *p, uint32_t rate);
+	void (*service)(struct nb_port *p);
 };
 
 extern const struct remappr_clink_ops nb_uart_ops; /* node_bus_uart.c */
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_SPI)
+/* §8.3 SPI transport (node_bus_spi.c): one fixed-size exchange per transfer. */
+#define NB_SPI_XFER 64U
+
+/* The "spi-role" devicetree enum: by-side(0), controller(1), target(2). */
+enum nb_spi_role {
+	NB_SPI_BY_SIDE = 0, /* the left half drives; also "not resolved yet" */
+	NB_SPI_CONTROLLER,
+	NB_SPI_TARGET,
+};
+
+struct nb_spi_cfg {
+	struct gpio_dt_spec attention;
+	struct gpio_dt_spec cs;  /* controller chip select; .port NULL = hardware NSS */
+	uint32_t frequency;
+	uint8_t  role;           /* enum nb_spi_role */
+};
+
+struct nb_spi_state {
+	const struct nb_spi_cfg *cfg;
+	uint8_t  role;           /* resolved; NB_SPI_BY_SIDE until the side is known */
+	bool     waiting_logged;
+	uint16_t tx_len;         /* tx_active bytes of the frame in flight (tx_lock) */
+	uint16_t tx_off;         /* of those, already sent (tx_lock) */
+	uint32_t last_cyc;       /* controller: end of the last transfer */
+	struct gpio_callback att_cb;
+	uint8_t  xtx[NB_SPI_XFER];
+	uint8_t  xrx[NB_SPI_XFER];
+};
+
+extern const struct remappr_clink_ops nb_spi_ops;
+#endif
 extern struct k_sem nb_wake;                       /* wakes the node_bus thread */
 
 struct nb_port {
 	/* --- devicetree-fixed --- */
 	const struct remappr_clink_ops *link;
 	const struct device  *bus;     /* the UART (SPI, I2C) under the link */
+	const void           *link_cfg; /* the transport's devicetree config, or NULL */
 	struct gpio_dt_spec    detect; /* .port == NULL when absent */
 	enum nb_direction      dir;    /* never NB_AUTO at run time */
 	bool                   dir_auto; /* dir follows the role (direction: auto) */
@@ -127,6 +163,9 @@ struct nb_port {
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_UART_IRQ)
 	uint16_t tx_len;    /* bytes of tx_active in flight (interrupt backend) */
 	uint16_t tx_off;    /* bytes already handed to the TX FIFO */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_SPI)
+	struct nb_spi_state spi;
 #endif
 
 	/* --- join / liveness --- */

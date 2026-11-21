@@ -1054,8 +1054,22 @@ Kconfig MAIN pin or the config-blob role), never a §N5a degrade, so a follower
 whose coordinator went silent keeps facing it. For now an auto port must be the
 node's only port (two-member clusters); a relay needs a rule for which port
 faces the coordinator (the one the winning beacon arrives on) and keeps fixed
-directions until then. Later parts add `spi` and `attention-gpios` (part 3)
-and `i2c` (part 4).
+directions until then. Part 3 adds `transport: spi` (below); `i2c` follows
+(part 4).
+
+**SPI (D4 part 3, `node_bus_spi.c`).** Every transfer is 64 bytes both ways: a
+count byte and up to 63 bytes of the COBS stream, so the framing above is
+unchanged and a longer frame spans transfers. `spi-role` picks the clock
+driver: `by-side` (default; the left half is the controller, and the link stays
+down until the node knows its side), `controller` or `target`. `spi-frequency`
+sets the clock (default 4 MHz). An STM32 target cannot re-arm a blocking DMA
+transfer early, so it arms one transfer at a time from its own thread, and
+`attention-gpios` is a level: high while the target is armed with bytes to send,
+or has a new frame and needs one exchange to re-arm with it. The controller
+clocks while the line is high or it has bytes, leaving
+`CONFIG_REMAPPR_NODE_BUS_SPI_GAP_US` (100 us) after each transfer for the
+target to re-arm. The controller's chip select is `cs-gpios` or the hardware
+NSS pin; the target uses its hardware NSS.
 
 ### 8.3 Transports, in build order
 

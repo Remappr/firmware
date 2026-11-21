@@ -1,0 +1,30 @@
+/*
+ * node_bus SPI test fixture (device model §8.3): one remappr,cluster-port with
+ * transport spi on an emulated SPI controller. The test's emulated target
+ * (remappr,test-spi-peer at chip select 0) plays the other half; it raises the
+ * attention line on gpio-emul pin 5 when it has bytes for the node.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&spi0 {
+	peer: peer@0 {
+		compatible = "remappr,test-spi-peer";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+		status = "okay";
+	};
+};
+
+/ {
+	nb_spi0: nb_spi0 {
+		compatible = "remappr,cluster-port";
+		transport = "spi";
+		bus = <&spi0>;
+		direction = "downstream";
+		attention-gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>;
+		spi-role = "controller";
+		label = "spi0";
+		status = "okay";
+	};
+};

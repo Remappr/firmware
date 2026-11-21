@@ -40,6 +40,41 @@ config REMAPPR_NODE_BUS_UART_IRQ
 
 endchoice
 
+config REMAPPR_NODE_BUS_SPI
+	bool "SPI cluster-link transport (device model §8.3)"
+	default $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_CLUSTER_PORT),attention-gpios)
+	depends on SPI
+	select SPI_SLAVE
+	select GPIO
+	help
+	  Builds node_bus_spi.c for remappr,cluster-port nodes with transport
+	  "spi" (every one of them has attention-gpios, which is what turns this
+	  on). Fixed 64-byte exchanges carry the node-bus byte stream; the left
+	  half (or the port's spi-role) drives the clock, and the other half runs
+	  a thread that arms one blocking (DMA) target transfer at a time.
+
+if REMAPPR_NODE_BUS_SPI
+
+config REMAPPR_NODE_BUS_SPI_GAP_US
+	int "Controller gap between SPI transfers (us)"
+	default 100
+	help
+	  Time the target gets to re-arm after a transfer before the controller
+	  clocks the next one.
+
+config REMAPPR_NODE_BUS_SPI_TARGET_STACK_SIZE
+	int "SPI target thread stack size"
+	default 1024
+
+config REMAPPR_NODE_BUS_SPI_TARGET_PRIO
+	int "SPI target thread priority"
+	default 2
+	help
+	  Above the node_bus thread, so a finished transfer is re-armed before
+	  the controller's gap runs out.
+
+endif
+
 config REMAPPR_NODE_BUS_RX_IDLE_US
 	int "Async RX idle flush (us)"
 	depends on REMAPPR_NODE_BUS_UART_ASYNC

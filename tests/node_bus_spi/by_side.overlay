@@ -1,0 +1,4 @@
+/* The side decides the SPI role; this test image knows no side. */
+&nb_spi0 {
+	spi-role = "by-side";
+};

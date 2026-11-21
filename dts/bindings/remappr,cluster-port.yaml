@@ -18,9 +18,10 @@ properties:
     required: true
     enum:
       - "uart"
+      - "spi"
     description: |
-      What carries the link. Only "uart" is built so far; SPI and I2C follow
-      (§8.3).
+      What carries the link (§8.3). For "spi", bus is the SPI controller and
+      attention-gpios is required; I2C follows.
 
   bus:
     type: phandle
@@ -58,3 +59,33 @@ properties:
   label:
     type: string
     description: Human-readable port name for logs and diagnostics.
+
+  attention-gpios:
+    type: phandle-array
+    description: |
+      SPI: the target drives it high while it is armed with bytes to send (or
+      needs one exchange to pick up a new frame); the controller reads it.
+      Wire it between the halves like the SPI lines.
+
+  cs-gpios:
+    type: phandle-array
+    description: |
+      SPI controller chip select. Without it the controller uses the SPI's
+      hardware NSS pin; the target always uses its hardware NSS.
+
+  spi-frequency:
+    type: int
+    default: 4000000
+    description: SPI clock the controller drives, in Hz.
+
+  spi-role:
+    type: string
+    default: "by-side"
+    enum:
+      - "by-side"
+      - "controller"
+      - "target"
+    description: |
+      Which half drives the clock. "by-side": the left half is the
+      controller and the right the target; until the node knows its side
+      (strap or the app's SET_SIDE) the link stays down.

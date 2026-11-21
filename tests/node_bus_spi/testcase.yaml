@@ -1,0 +1,14 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr node_bus
+
+tests:
+  remappr.node_bus_spi.controller:
+    # The node drives the clock (spi-role controller); the test is the target.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay"
+  remappr.node_bus_spi.waits_for_side:
+    # spi-role by-side with no side known: the link must stay down.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;by_side.overlay"

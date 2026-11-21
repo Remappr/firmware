@@ -70,6 +70,7 @@ BUILD_ASSERT(NB_PORT_COUNT > 0,
 struct nb_port_dt {
 	const struct remappr_clink_ops *link;
 	const struct device *bus;
+	const void          *link_cfg;
 	struct gpio_dt_spec  detect;
 	enum nb_direction    dir;
 	const char          *name;
@@ -90,11 +91,36 @@ struct nb_port_dt {
 		NB_PORT_COMMON(node_id)                                        \
 	},
 
-/* remappr,cluster-port (§8.2); its binding allows only "uart" so far. A port
- * whose direction is auto turns with the node's role (nb_service_direction). */
+/* remappr,cluster-port (§8.2): "transport" picks the backend. A port whose
+ * direction is auto turns with the node's role (nb_service_direction). */
+#define NB_PORT_IS_SPI(node_id) DT_ENUM_HAS_VALUE(node_id, transport, spi)
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_SPI)
+#define NB_SPI_CFG_NAME(node_id) _CONCAT(nb_spi_cfg_, DT_DEP_ORD(node_id))
+#define NB_SPI_CFG_DEFINE(node_id)                                             \
+	IF_ENABLED(NB_PORT_IS_SPI(node_id), (                                  \
+	static const struct nb_spi_cfg NB_SPI_CFG_NAME(node_id) = {            \
+		.attention = GPIO_DT_SPEC_GET(node_id, attention_gpios),       \
+		.cs = GPIO_DT_SPEC_GET_OR(node_id, cs_gpios, {0}),             \
+		.frequency = DT_PROP(node_id, spi_frequency),                  \
+		.role = DT_ENUM_IDX(node_id, spi_role),                        \
+	};))
+DT_FOREACH_STATUS_OKAY(remappr_cluster_port, NB_SPI_CFG_DEFINE)
+#define NB_PORT_LINK(node_id)                                                  \
+	COND_CODE_1(NB_PORT_IS_SPI(node_id),                                   \
+		(.link = &nb_spi_ops, .link_cfg = &NB_SPI_CFG_NAME(node_id),), \
+		(.link = &nb_uart_ops,))
+#else
+#define NB_PORT_SPI_UNBUILT(node_id)                                           \
+	BUILD_ASSERT(!NB_PORT_IS_SPI(node_id),                                 \
+		     "an spi cluster-port needs CONFIG_REMAPPR_NODE_BUS_SPI");
+DT_FOREACH_STATUS_OKAY(remappr_cluster_port, NB_PORT_SPI_UNBUILT)
+#define NB_PORT_LINK(node_id) .link = &nb_uart_ops,
+#endif
+
 #define NB_PORT_INIT_CLINK(node_id)                                            \
 	{                                                                      \
-		.link = &nb_uart_ops,                                          \
+		NB_PORT_LINK(node_id)                                          \
 		.bus = DEVICE_DT_GET(DT_PHANDLE(node_id, bus)),                \
 		NB_PORT_COMMON(node_id)                                        \
 	},
@@ -1769,6 +1795,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 
 			nb_service_direction(p, i, now);
 			nb_service_detect(p, now);
+			if (p->link->service != NULL) {
+				p->link->service(p);
+			}
 			nb_drain_rx(p, now);
 			nb_service_join_tick(p, now);
 			nb_service_liveness(p, now);
@@ -2506,6 +2535,7 @@ int remappr_node_bus_init(void)
 
 		p->link = nb_port_dt[i].link;
 		p->bus = nb_port_dt[i].bus;
+		p->link_cfg = nb_port_dt[i].link_cfg;
 		p->detect = nb_port_dt[i].detect;
 		p->dir_auto = (nb_port_dt[i].dir == NB_AUTO);
 		p->dir = p->dir_auto ? nb_auto_dir() : nb_port_dt[i].dir;

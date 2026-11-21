@@ -1,0 +1,8 @@
+# Test-only: the emulated SPI target half of a cluster link.
+# SPDX-License-Identifier: Apache-2.0
+
+description: Emulated cluster-link SPI target (tests/node_bus_spi)
+
+compatible: "remappr,test-spi-peer"
+
+include: spi-device.yaml
