@@ -525,3 +525,22 @@ ZTEST(ui_input, test_kind_is_wire)
 	zassert_equal(REMAPPR_UI_KIND_WIRE_MAX, REMAPPR_UI_KIND_POINTER);
 	zassert_equal(REMAPPR_UI_KIND_MAX_KNOWN, REMAPPR_UI_KIND_SLIDER);
 }
+
+/* One glitched read never reaches the output; a real move does, one read late. */
+ZTEST(ui_input, test_slider_median3_drops_one_glitch)
+{
+	struct remappr_ui_slider_median m = {0};
+
+	zassert_equal(remappr_ui_slider_median3(&m, 4092), 4092, "the first read comes out");
+	zassert_equal(remappr_ui_slider_median3(&m, 4091), 4092);
+	/* A single dip (a wiper bounce at the end stop, a calibrating read). */
+	zassert_equal(remappr_ui_slider_median3(&m, 3900), 4091, "a lone dip is dropped");
+	zassert_equal(remappr_ui_slider_median3(&m, 4093), 4091);
+	zassert_equal(remappr_ui_slider_median3(&m, 4092), 4092);
+
+	/* A real move shows on its second read. */
+	zassert_equal(remappr_ui_slider_median3(&m, 2000), 4092, "one read late");
+	zassert_equal(remappr_ui_slider_median3(&m, 2000), 2000);
+	zassert_equal(remappr_ui_slider_median3(&m, 2010), 2000);
+	zassert_equal(remappr_ui_slider_median3(&m, 2020), 2010);
+}

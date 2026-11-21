@@ -46,6 +46,9 @@ struct slider_data {
 	struct k_work_delayable work;
 	struct k_spinlock lock;
 	struct remappr_ui_slider gate;
+	/* Kept across a pause: the first read after a resume calibrates the
+	 * ADC, and the reads before it outvote a bad one. */
+	struct remappr_ui_slider_median median;
 	struct remappr_ui_slider_map map;
 	struct remappr_ui_slider_capture sweep;
 	struct remappr_ui_slider_capture rest;
@@ -100,11 +103,15 @@ static bool slider_take(struct slider_data *data, uint16_t raw, uint8_t *val)
 	bool report = false;
 
 	K_SPINLOCK(&data->lock) {
+		/* A single glitched read would cross a step boundary and back
+		 * (a STEPS binding fired a down-up pair with nobody touching it). */
+		const uint16_t med = remappr_ui_slider_median3(&data->median, raw);
+
 		data->raw = raw;
-		remappr_ui_slider_capture_feed(&data->sweep, raw);
-		remappr_ui_slider_capture_feed(&data->rest, raw);
+		remappr_ui_slider_capture_feed(&data->sweep, med);
+		remappr_ui_slider_capture_feed(&data->rest, med);
 		report = remappr_ui_slider_gate(&data->gate,
-						remappr_ui_slider_scale(raw, &data->map),
+						remappr_ui_slider_scale(med, &data->map),
 						MAX(data->deadband, data->floor), val);
 	}
 	return report;
