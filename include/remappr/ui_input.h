@@ -290,6 +290,21 @@ bool remappr_ui_slider_update(struct remappr_ui_slider *sl, uint16_t raw,
 bool remappr_ui_slider_gate(struct remappr_ui_slider *sl, uint8_t val, int deadband,
 			    uint8_t *out_val);
 
+/** The last three raw reads of a slider, for remappr_ui_slider_median3(). */
+struct remappr_ui_slider_median {
+	uint16_t s[3];
+	uint8_t next; /**< slot the next read goes in */
+	bool primed;  /**< false until the first read, which fills every slot */
+};
+
+/**
+ * Feed one raw read and return the median of the last three. One outlying
+ * read (a wiper bounce, a disturbed or calibrating conversion) never reaches
+ * the output; a real move does, one read later. The first read fills all
+ * three slots, so it comes straight out.
+ */
+uint16_t remappr_ui_slider_median3(struct remappr_ui_slider_median *m, uint16_t raw);
+
 /** A slider's travel: raw counts @ref lo .. @ref hi read as 0..255 (past
  *  either end clamps), turned around when @ref invert is set. */
 struct remappr_ui_slider_map {
@@ -307,7 +322,8 @@ struct remappr_ui_slider_capture {
 	uint16_t lo;
 	uint16_t hi;
 	bool active;
-	bool seen; /* at least one sample since begin */
+	bool seen;    /* at least one sample since begin */
+	uint8_t skip; /* reads to drop before the first one is kept (begin sets 0) */
 };
 
 /** Start a sweep (forgets what an earlier one saw). */

@@ -309,6 +309,9 @@ ZTEST(part_slider, test_6_undo_reset_import)
 
 ZTEST(part_slider, test_7_asleep_it_stops_reading)
 {
+	/* From the far end: a move within the deadband of what the last test left
+	 * reported (its re-publish lands one median read late) would not report. */
+	wiper(3300);
 	wiper(1650);
 	zassert_equal(last_pos, 127);
 

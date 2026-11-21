@@ -132,6 +132,26 @@ uint32_t remappr_ui_encoder_expand(enum remappr_ui_rotation dir, uint32_t steps,
  * 2. SLIDER
  * ========================================================================== */
 
+uint16_t remappr_ui_slider_median3(struct remappr_ui_slider_median *m, uint16_t raw)
+{
+	if (!m->primed) {
+		m->s[0] = m->s[1] = m->s[2] = raw;
+		m->next = 0U;
+		m->primed = true;
+	}
+	m->s[m->next] = raw;
+	m->next = (uint8_t)((m->next + 1U) % 3U);
+
+	const uint16_t a = m->s[0], b = m->s[1], c = m->s[2];
+	const uint16_t lo = (a < b) ? a : b;
+	const uint16_t hi = (a < b) ? b : a;
+
+	if (c < lo) {
+		return lo;
+	}
+	return (c > hi) ? hi : c;
+}
+
 void remappr_ui_slider_reset(struct remappr_ui_slider *sl)
 {
 	if (sl == NULL) {
@@ -224,6 +244,10 @@ void remappr_ui_slider_capture_begin(struct remappr_ui_slider_capture *c)
 void remappr_ui_slider_capture_feed(struct remappr_ui_slider_capture *c, uint16_t raw)
 {
 	if (c == NULL || !c->active) {
+		return;
+	}
+	if (c->skip > 0U) {
+		c->skip--;
 		return;
 	}
 	c->lo = (raw < c->lo) ? raw : c->lo;
