@@ -390,6 +390,24 @@ ZTEST(ui_input, test_slider_gate_ends_always_publish)
 	zassert_false(remappr_ui_slider_gate(&sl, 254, 4, &out));
 }
 
+/* A capture can drop its first reads (the slider driver drops the one whose
+ * median still holds a pre-capture read). */
+ZTEST(ui_input, test_slider_capture_skip_drops_first_reads)
+{
+	struct remappr_ui_slider_capture c;
+	uint16_t lo = 0, hi = 0;
+
+	remappr_ui_slider_capture_begin(&c);
+	zassert_equal(c.skip, 0, "begin keeps every read");
+	c.skip = 1;
+	remappr_ui_slider_capture_feed(&c, 4095); /* where the wiper was parked */
+	remappr_ui_slider_capture_feed(&c, 1023);
+	remappr_ui_slider_capture_feed(&c, 3071);
+	zassert_true(remappr_ui_slider_capture_finish(&c, 1, &lo, &hi));
+	zassert_equal(lo, 1023);
+	zassert_equal(hi, 3071, "the dropped read is not an end");
+}
+
 /* A rest's spread without ending the capture, and in 0..255 steps. */
 ZTEST(ui_input, test_slider_rest_spread_and_noise)
 {
@@ -524,4 +542,23 @@ ZTEST(ui_input, test_kind_is_wire)
 
 	zassert_equal(REMAPPR_UI_KIND_WIRE_MAX, REMAPPR_UI_KIND_POINTER);
 	zassert_equal(REMAPPR_UI_KIND_MAX_KNOWN, REMAPPR_UI_KIND_SLIDER);
+}
+
+/* One glitched read never reaches the output; a real move does, one read late. */
+ZTEST(ui_input, test_slider_median3_drops_one_glitch)
+{
+	struct remappr_ui_slider_median m = {0};
+
+	zassert_equal(remappr_ui_slider_median3(&m, 4092), 4092, "the first read comes out");
+	zassert_equal(remappr_ui_slider_median3(&m, 4091), 4092);
+	/* A single dip (a wiper bounce at the end stop, a calibrating read). */
+	zassert_equal(remappr_ui_slider_median3(&m, 3900), 4091, "a lone dip is dropped");
+	zassert_equal(remappr_ui_slider_median3(&m, 4093), 4091);
+	zassert_equal(remappr_ui_slider_median3(&m, 4092), 4092);
+
+	/* A real move shows on its second read. */
+	zassert_equal(remappr_ui_slider_median3(&m, 2000), 4092, "one read late");
+	zassert_equal(remappr_ui_slider_median3(&m, 2000), 2000);
+	zassert_equal(remappr_ui_slider_median3(&m, 2010), 2000);
+	zassert_equal(remappr_ui_slider_median3(&m, 2020), 2010);
 }
