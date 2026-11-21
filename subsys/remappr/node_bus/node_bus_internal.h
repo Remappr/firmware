@@ -49,10 +49,13 @@
 #define NB_SID_MAX        0xFEU
 #define NB_SID_WORDS      ((NB_SID_MAX / 32U) + 1U)
 
-/* Static M4 topology role (election is M5). */
+/* A port's side of the topology. The values follow the devicetree "direction"
+ * enum. NB_AUTO is devicetree-only: an auto port runs as DOWNSTREAM or UPSTREAM
+ * (dir_auto set) and turns when the node's role does (§8.2). */
 enum nb_direction {
 	NB_DOWNSTREAM = 0, /* faces children — this node parents them (join + serve) */
 	NB_UPSTREAM,       /* faces the parent / main — this node joins as a child */
+	NB_AUTO,
 };
 
 /* Child-side join progress (the main side is modeled by struct remappr_join). */
@@ -94,7 +97,8 @@ struct nb_port {
 	const struct remappr_clink_ops *link;
 	const struct device  *bus;     /* the UART (SPI, I2C) under the link */
 	struct gpio_dt_spec    detect; /* .port == NULL when absent */
-	enum nb_direction      dir;
+	enum nb_direction      dir;    /* never NB_AUTO at run time */
+	bool                   dir_auto; /* dir follows the role (direction: auto) */
 	const char            *name;
 	uint16_t               assign_short_id;
 

@@ -75,8 +75,8 @@ struct nb_port_dt {
 	const char          *name;
 };
 
-/* The "direction" enums order the values downstream(0), upstream(1), so the
- * index maps straight to enum nb_direction. */
+/* The "direction" enums order the values downstream(0), upstream(1), auto(2),
+ * so the index maps straight to enum nb_direction. */
 #define NB_PORT_COMMON(node_id)                                                \
 	.detect = GPIO_DT_SPEC_GET_OR(node_id, detect_gpios, {0}),             \
 	.dir = (enum nb_direction)DT_ENUM_IDX_OR(node_id, direction, NB_DOWNSTREAM), \
@@ -90,7 +90,8 @@ struct nb_port_dt {
 		NB_PORT_COMMON(node_id)                                        \
 	},
 
-/* remappr,cluster-port (§8.2); its binding allows only "uart" so far. */
+/* remappr,cluster-port (§8.2); its binding allows only "uart" so far. A port
+ * whose direction is auto turns with the node's role (nb_service_direction). */
 #define NB_PORT_INIT_CLINK(node_id)                                            \
 	{                                                                      \
 		.link = &nb_uart_ops,                                          \
@@ -103,6 +104,13 @@ static const struct nb_port_dt nb_port_dt[] = {
 	DT_FOREACH_STATUS_OKAY(remappr_cluster_port, NB_PORT_INIT_CLINK)
 };
 BUILD_ASSERT(ARRAY_SIZE(nb_port_dt) == NB_PORT_COUNT);
+
+#define NB_PORT_IS_AUTO(node_id) DT_ENUM_HAS_VALUE(node_id, direction, auto) +
+/* shortcut: an auto port must be the node's only port, which covers two-member
+ * clusters; a relay needs the beacon-ingress rule first (device model §8.2). */
+BUILD_ASSERT((DT_FOREACH_STATUS_OKAY(remappr_cluster_port, NB_PORT_IS_AUTO) 0) == 0 ||
+	     NB_PORT_COUNT == 1,
+	     "direction: auto needs the cluster port to be the node's only port");
 
 /* Defined here (the owning TU); shared with the split TUs via node_bus_internal.h.
  * Zero-initialized (.bss); the devicetree fields arrive from nb_port_dt[] at init. */
@@ -1398,6 +1406,47 @@ static void nb_service_reprobe(struct nb_port *p, uint32_t now)
 	nb_run_actions(p, remappr_join_detect(&p->join, true, now), now);
 }
 
+/* §8.2 direction: auto — face children while this node leads the cluster and
+ * the parent otherwise. The configured role decides, not a §N5a degrade: a
+ * follower whose coordinator went silent keeps facing it, so they rejoin when
+ * it returns. With election the elected role decides. */
+static enum nb_direction nb_auto_dir(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
+	bool lead = nb_role_is_main();
+#else
+	bool lead = (nb_role_ovr >= 0) ? (nb_role_ovr != 0) : NB_IS_MAIN;
+#endif
+
+	return lead ? NB_DOWNSTREAM : NB_UPSTREAM;
+}
+
+/* Turn an auto port when the role changed (a pushed config, an election): the
+ * old link is torn down as a departure and the join starts afresh from the
+ * other side. */
+static void nb_service_direction(struct nb_port *p, int index, uint32_t now)
+{
+	if (!p->dir_auto) {
+		return;
+	}
+	enum nb_direction want = nb_auto_dir();
+
+	if (want == p->dir) {
+		return;
+	}
+	LOG_INF("%s: role changed, port now faces the %s", p->name,
+		(want == NB_DOWNSTREAM) ? "members" : "coordinator");
+	nb_port_departed(p, now);
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
+	if (want == NB_DOWNSTREAM) {
+		nb_degraded = false; /* coordinator by config, not a lost parent */
+	}
+#endif
+	p->dir = want;
+	nb_upstream = (want == NB_UPSTREAM) ? index : -1;
+	p->detect_last = false; /* facing members, probe afresh */
+}
+
 /* §23: a converged child keeps re-measuring its parent offset, so crystal drift
  * and a parent's own re-sync keep reaching its root-clock stamps. */
 static void nb_service_resync(struct nb_port *p, uint32_t now)
@@ -1718,6 +1767,7 @@ static void nb_thread_fn(void *a, void *b, void *c)
 		for (int i = 0; i < NB_PORT_COUNT; i++) {
 			struct nb_port *p = &nb_ports[i];
 
+			nb_service_direction(p, i, now);
 			nb_service_detect(p, now);
 			nb_drain_rx(p, now);
 			nb_service_join_tick(p, now);
@@ -2457,7 +2507,8 @@ int remappr_node_bus_init(void)
 		p->link = nb_port_dt[i].link;
 		p->bus = nb_port_dt[i].bus;
 		p->detect = nb_port_dt[i].detect;
-		p->dir = nb_port_dt[i].dir;
+		p->dir_auto = (nb_port_dt[i].dir == NB_AUTO);
+		p->dir = p->dir_auto ? nb_auto_dir() : nb_port_dt[i].dir;
 		p->name = nb_port_dt[i].name;
 		p->assign_short_id = (uint16_t)(i + 1);
 
