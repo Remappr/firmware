@@ -290,6 +290,9 @@ static const struct gpio_dt_spec side_straps[] = {
 	DT_INST_FOREACH_STATUS_OKAY(SIDE_STRAP)
 };
 
+/* ~25 time constants of a 40 kΩ internal pull into 100 pF of pin and wire. */
+#define SIDE_STRAP_SETTLE_US 100U
+
 /* The first strap decides: active = right, inactive = left. */
 static void side_from_strap(void)
 {
@@ -297,6 +300,9 @@ static void side_from_strap(void)
 	int v = -ENODEV;
 
 	if (gpio_is_ready_dt(s) && gpio_pin_configure_dt(s, GPIO_INPUT) == 0) {
+		/* An open strap is only its bias pull, which needs time to charge
+		 * the pin and trace after the configure; read at once, it is random. */
+		k_busy_wait(SIDE_STRAP_SETTLE_US);
 		v = gpio_pin_get_dt(s);
 	}
 	if (v < 0) {
