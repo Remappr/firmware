@@ -14,6 +14,16 @@ tests:
     extra_args: "DTC_OVERLAY_FILE=app.overlay;node.overlay"
     extra_configs:
       - CONFIG_REMAPPR_NODE_BUS_MAIN=n
+  remappr.node_bus.main_cport:
+    # The port described by remappr,cluster-port (device model §8.2): same
+    # UART transport behind remappr_clink_ops, same behaviour.
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;cport.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=y
+  remappr.node_bus.node_cport:
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;cport.overlay;cport_node.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_NODE_BUS_MAIN=n
   remappr.node_bus.main_irq:
     # The interrupt-driven UART backend (a UART with no DMA) under the same
     # main and node scenarios as the default async backend.

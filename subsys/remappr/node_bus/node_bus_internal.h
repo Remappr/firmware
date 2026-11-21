@@ -7,7 +7,8 @@
  * the service thread and the public API + init); node_bus_election.c owns the §6
  * election control-plane; node_bus_config_sync.c owns the §19 config-replication
  * exchange; node_bus_rx.c owns the ingress packet pipeline (input + CONTROL
- * dispatch + §12 short-id routing + COBS deframing).
+ * dispatch + §12 short-id routing + COBS deframing); node_bus_uart.c is the UART
+ * cluster-link transport behind struct remappr_clink_ops (device model §8.1).
  *
  * Unlike the radio_link/dongle_hub splits, node_bus keeps mutable state in
  * file-scope statics rather than a caller-owned struct, so the few data and
@@ -35,7 +36,8 @@
 #include <remappr/config_sync.h>
 
 /* ---- shared compile-time topology ---------------------------------------- */
-#define NB_PORT_COUNT     DT_NUM_INST_STATUS_OKAY(remappr_node_bus_port)
+#define NB_PORT_COUNT     (DT_NUM_INST_STATUS_OKAY(remappr_node_bus_port) + \
+			   DT_NUM_INST_STATUS_OKAY(remappr_cluster_port))
 #define NB_RX_CHUNK       64
 #define NB_RX_RING_BYTES  256
 #define NB_PRESSED_MAX    16
@@ -70,9 +72,27 @@ struct nb_pressed {
 	uint16_t input_id;
 };
 
+struct nb_port;
+
+/* §8.1: one cluster-link transport, the byte pipe under the COBS/CRC framing.
+ * A backend feeds rx_rb (then gives nb_wake) and clears tx_busy once the frame
+ * in tx_active has left. rate_get / reconfigure back the §8 baud switch and are
+ * NULL where it is not built. */
+struct remappr_clink_ops {
+	int  (*tx_start)(struct nb_port *p, size_t len);
+	int  (*rx_start)(struct nb_port *p);
+	void (*rx_stop)(struct nb_port *p);
+	int  (*rate_get)(struct nb_port *p, uint32_t *rate);
+	int  (*reconfigure)(struct nb_port *p, uint32_t rate);
+};
+
+extern const struct remappr_clink_ops nb_uart_ops; /* node_bus_uart.c */
+extern struct k_sem nb_wake;                       /* wakes the node_bus thread */
+
 struct nb_port {
 	/* --- devicetree-fixed --- */
-	const struct device  *uart;
+	const struct remappr_clink_ops *link;
+	const struct device  *bus;     /* the UART (SPI, I2C) under the link */
 	struct gpio_dt_spec    detect; /* .port == NULL when absent */
 	enum nb_direction      dir;
 	const char            *name;
@@ -89,7 +109,7 @@ struct nb_port {
 	uint8_t  rx_rb_data[NB_RX_RING_BYTES];
 	uint8_t  rx_acc[REMAPPR_CTRL_FRAME_MAX];
 	size_t   rx_len;
-	uint32_t rx_drops;  /* bytes the UART delivered but the ring had no room for */
+	uint32_t rx_drops;  /* bytes the link delivered but the ring had no room for */
 
 	/* --- TX ---
 	 * txq is pushed from any thread (the engine's submit_input, the UI services'
