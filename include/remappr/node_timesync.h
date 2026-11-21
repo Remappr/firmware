@@ -18,6 +18,12 @@
  * domain. Offsets chain hop-by-hop toward the root: a node's offset-to-root is
  * its offset-to-parent plus the parent's offset-to-root (carried in SYNC_RESP).
  *
+ * The two crystals (or RC oscillators) never run at quite the same rate, so the
+ * offset is a ramp, not a constant: two bench STM32s drift ~400 ppm, 400 us per
+ * second. The filter therefore tracks the rate too and extrapolates between
+ * exchanges; an offset-only average trails a ramp by (1/alpha - 1) steps and
+ * read every forwarded stamp ~1.2 ms old.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -39,6 +45,8 @@ extern "C" {
 struct remappr_sync_sample {
 	int32_t offset_us; /* parent - child (add to local to reach parent clock) */
 	int32_t delay_us;  /* one-way link delay (always >= 0 for a sane exchange) */
+	uint32_t at_us;    /* child-clock midpoint of the exchange (t1..t4): the
+			    * instant the offset was measured at */
 };
 
 /**
@@ -88,6 +96,9 @@ struct remappr_timesync {
 	int32_t root_offset;       /* root - child (add to local to reach root) */
 	uint8_t gated_run;         /* consecutive samples the delay gate rejected */
 	int32_t gated_min;         /* smallest delay within that run */
+	uint32_t ref_us;           /* child-clock instant root_offset refers to */
+	int32_t rate_ppb;          /* root-vs-child drift, parts per billion */
+	bool    rate_seeded;       /* a first sample pair has set rate_ppb */
 };
 
 /** Reset to unsynced. Call on (re)join and on resync windows (§23). */
@@ -107,10 +118,25 @@ void remappr_timesync_init(struct remappr_timesync *ts);
  * re-learned from the smallest delay of that run. */
 #define REMAPPR_TIMESYNC_REFLOOR_RUN 8
 
+/* Rate tracking. A sample pair closer than MIN_DT says little about the rate
+ * (jitter dominates) and one further apart than MAX_DT is too stale to trust, so
+ * neither updates rate_ppb; MAX_DT also bounds how far remappr_timesync_to_root
+ * extrapolates. A computed rate beyond RATE_MAX (5 %, far past any crystal or
+ * trimmed RC) is clamped. */
+#define REMAPPR_TIMESYNC_RATE_MIN_DT_US 100000
+#define REMAPPR_TIMESYNC_RATE_MAX_DT_US 30000000
+#define REMAPPR_TIMESYNC_RATE_MAX_PPB   50000000
+
 /**
- * Fold a new sample into the estimate (EMA, alpha = 1/4 once synced) and rechain
- * the root offset against the parent's advertised @p parent_root_offset. The
- * root itself uses offset 0. @p sample must be non-NULL.
+ * Fold a new sample into the root-offset estimate and rechain it against the
+ * parent's advertised @p parent_root_offset (the root itself uses offset 0).
+ * Once synced the estimate is first carried forward by the tracked rate to the
+ * sample's @c at_us, then moves a quarter of the residual (alpha = 1/4); the
+ * rate takes the residual's slope, 1/8 of it. The first usable pair seeds both
+ * outright (offset and rate take the whole residual). A
+ * sample whose @c at_us is not REMAPPR_TIMESYNC_RATE_MIN_DT_US..MAX_DT_US after
+ * the previous one folds as a plain EMA step. Residuals are mod 2^32, like the
+ * clocks. @p sample must be non-NULL.
  *
  * §5.2 hardening — the sample is delay-gated: a negative one-way delay (clock ran
  * backwards / inconsistent stamps) or a delay far above the observed floor (see
@@ -124,7 +150,9 @@ bool remappr_timesync_update(struct remappr_timesync *ts,
 			     const struct remappr_sync_sample *sample,
 			     int32_t parent_root_offset);
 
-/** Convert a local 1 MHz timestamp into the root clock domain. */
+/** Convert a local 1 MHz timestamp into the root clock domain, extrapolating
+ *  the tracked rate from the last sample (at most
+ *  REMAPPR_TIMESYNC_RATE_MAX_DT_US either side of it). */
 uint32_t remappr_timesync_to_root(const struct remappr_timesync *ts,
 				  uint32_t local_ts);
 

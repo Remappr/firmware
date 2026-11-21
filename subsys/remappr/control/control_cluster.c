@@ -156,6 +156,38 @@ static uint8_t h_relay(struct remappr_control *c, const uint8_t *arg, uint16_t a
 	return (rc == 0) ? STATUS_DEFERRED : status_of(rc);
 }
 
+static uint8_t h_latency(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
+			 uint8_t *data, size_t dcap, uint16_t *dlen)
+{
+	struct remappr_lat_hist h;
+	uint8_t link = 0U;
+
+	if (c->cluster_ops->latency == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < REMAPPR_CLUSTER_LATENCY_ARG_LEN ||
+	    dcap < REMAPPR_CLUSTER_LATENCY_HDR_LEN + 2U * REMAPPR_LAT_BUCKETS) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	const uint16_t sid = rd_u16(&arg[0]);
+	const bool clear = (arg[2] & REMAPPR_CLUSTER_LATENCY_FLAG_CLEAR) != 0U;
+	const int rc = c->cluster_ops->latency(c->cluster_user, sid, clear, &h, &link);
+
+	if (rc != 0) {
+		return status_of(rc);
+	}
+	data[0] = REMAPPR_CLUSTER_LATENCY_VERSION;
+	wr_u16(&data[1], sid);
+	data[3] = link;
+	data[4] = REMAPPR_LAT_BUCKETS;
+	data[5] = REMAPPR_LAT_FIRST_LOG2;
+	for (uint8_t k = 0U; k < REMAPPR_LAT_BUCKETS; k++) {
+		wr_u16(&data[REMAPPR_CLUSTER_LATENCY_HDR_LEN + 2U * k], h.n[k]);
+	}
+	*dlen = REMAPPR_CLUSTER_LATENCY_HDR_LEN + 2U * REMAPPR_LAT_BUCKETS;
+	return REMAPPR_CTRL_OK;
+}
+
 static const struct {
 	uint8_t (*fn)(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
 		      uint8_t *data, size_t dcap, uint16_t *dlen);
@@ -168,6 +200,8 @@ static const struct {
 	[REMAPPR_CLUSTER_SPLIT] = {h_split, true},
 	/* The relayed frame carries its own security (Q13), checked by the member. */
 	[REMAPPR_CLUSTER_RELAY] = {h_relay, false},
+	/* A read; its clear flag only zeroes diagnostics counters. */
+	[REMAPPR_CLUSTER_GET_LATENCY] = {h_latency, false},
 };
 
 static uint8_t run_verb(struct remappr_control *c, uint8_t cmd, const uint8_t *arg,

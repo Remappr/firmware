@@ -264,3 +264,35 @@ ZTEST(cluster, test_coordinator_major)
 	remappr_cluster_on_parent(false, 0U);
 	zassert_true(remappr_cluster_coordinator_major_ok(), "a HELLO without the tail");
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
+/* §11.1: a member's samples land in its own histogram, follow it when another
+ * member leaves (the table compacts), and a clearing read zeroes them. */
+ZTEST(cluster, test_latency_per_member)
+{
+	struct remappr_hello h;
+	struct remappr_lat_hist out;
+	uint8_t link = 0xFF;
+
+	fill_member(&h, 0xA5);
+	remappr_cluster_on_member(5, &h);
+	fill_member(&h, 0xA6);
+	remappr_cluster_on_member(6, &h);
+	zassert_equal(remappr_cluster_member_count(), 2);
+
+	remappr_cluster_latency_record(6, 300U);
+	remappr_cluster_latency_record(6, 1500U);
+	remappr_cluster_latency_record(5, 100U);
+	remappr_cluster_latency_record(9, 100U); /* not a member: ignored */
+	remappr_cluster_on_member_left(5);       /* 6 moves into 5's slot */
+
+	zassert_ok(OPS->latency(USR, 6, true, &out, &link));
+	zassert_equal(link, REMAPPR_CLUSTER_LINK_NODE_BUS);
+	zassert_equal(out.n[remappr_lat_bucket(300U)], 1);
+	zassert_equal(out.n[remappr_lat_bucket(1500U)], 1);
+	zassert_equal(out.n[0], 0, "member 5's sample left with it");
+	zassert_ok(OPS->latency(USR, 6, false, &out, &link));
+	zassert_equal(out.n[remappr_lat_bucket(300U)], 0, "cleared by the first read");
+	zassert_equal(OPS->latency(USR, 5, false, &out, &link), -EINVAL, "gone");
+}
+#endif

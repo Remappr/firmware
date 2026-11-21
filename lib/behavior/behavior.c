@@ -1140,11 +1140,13 @@ static bool debounce_tick(struct remappr_engine *e, uint32_t now)
 static bool timers_tick(struct remappr_engine *e, uint32_t now)
 {
 	bool fired = false;
+	/* §5.10: a member's edge may still be in flight up to late_us. */
+	const uint32_t decided = now - e->late_us;
 
-	if (eng_combo_tick(e, now)) {
+	if (eng_combo_tick(e, decided)) {
 		fired = true;
 	}
-	if (eng_pending_tick(e, now)) {
+	if (eng_pending_tick(e, decided)) {
 		fired = true;
 	}
 	if (eng_tapdance_tick(e, now)) {
@@ -1497,6 +1499,11 @@ static void nearest(bool armed, uint32_t deadline, bool *any, uint32_t *best)
 	*any = true;
 }
 
+void remappr_engine_set_late_us(struct remappr_engine *e, uint32_t late_us)
+{
+	e->late_us = late_us;
+}
+
 bool remappr_engine_next_deadline(const struct remappr_engine *e,
 				  uint32_t now_us, uint32_t *deadline_us)
 {
@@ -1505,8 +1512,8 @@ bool remappr_engine_next_deadline(const struct remappr_engine *e,
 
 	nearest(e->inq_count > 0U, now_us, &any, &best);
 	/* The categories remappr_engine_tick() fires, with the same armed tests. */
-	nearest(eng_combo_capturing(e), eng_combo_deadline(e), &any, &best);
-	nearest(eng_pending_active(e), eng_pending_deadline(e), &any, &best);
+	nearest(eng_combo_capturing(e), eng_combo_deadline(e) + e->late_us, &any, &best);
+	nearest(eng_pending_active(e), eng_pending_deadline(e) + e->late_us, &any, &best);
 	nearest(eng_tapdance_active(e), eng_tapdance_deadline(e), &any, &best);
 	nearest(eng_leader_active(e), eng_leader_deadline(e), &any, &best);
 	nearest(eng_macro_waiting(e), eng_macro_resume(e), &any, &best);

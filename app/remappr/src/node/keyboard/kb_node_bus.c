@@ -38,9 +38,9 @@
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 #include <remappr/config_blob.h> /* §N4c mode-A: cluster find/resolve + UID_MAX */
 #include <remappr/cluster_id.h>  /* REMAPPR_SIDE_NONE */
-#if defined(CONFIG_REMAPPR_CLUSTER)
-#include <remappr/cluster.h>     /* a member's side (§5.3) */
 #endif
+#if defined(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h> /* a member's side (§5.3), latency record (§5.10) */
 #endif
 
 LOG_MODULE_REGISTER(kb_node_bus, LOG_LEVEL_INF);
@@ -98,7 +98,7 @@ static uint32_t kb_modea_capture_us(uint16_t ts16)
 		return 0U;
 	}
 	uint32_t age = remappr_input_event_age_us(
-		ts16, remappr_node_bus_cluster_now_ms());
+		ts16, remappr_node_bus_cluster_now_us());
 	/* Both clocks are free-running u32 µs that wrap (~71.6 min), so this is a
 	 * plain modular difference — never a `now > age` comparison, which breaks
 	 * at the wrap; the engine compares times wrap-safely. 0 is the "unstamped"
@@ -324,6 +324,14 @@ static bool kb_mode_a_locked(bool (*resolve)(const struct remappr_input_event *e
 static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 {
 	ARG_UNUSED(user);
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
+	/* §11.1: the member's capture → arrival latency, from its root-time stamp. */
+	if (ev->timestamp != 0U) {
+		remappr_cluster_latency_record(
+			ev->src, remappr_input_event_age_us(ev->timestamp,
+							    remappr_node_bus_cluster_now_us()));
+	}
+#endif
 
 	switch (ev->kind) {
 	case REMAPPR_INPUT_KEY:

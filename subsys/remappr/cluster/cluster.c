@@ -58,6 +58,10 @@ static struct k_spinlock lock;
 /* What the coordinator heard from each member (lock-guarded). */
 static struct remappr_cluster_member members[REMAPPR_ROSTER_MAX];
 static uint8_t member_count;
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
+/* §11.1: each member's capture → arrival histogram, at its members[] index. */
+static struct remappr_lat_hist latency[REMAPPR_ROSTER_MAX];
+#endif
 
 /* Pending NS_CLUSTER events (lock-guarded). Lossy: a full ring drops the
  * oldest, and the app re-reads GET_MEMBERS on any event. */
@@ -421,6 +425,11 @@ void remappr_cluster_on_member(uint16_t short_id, const struct remappr_hello *he
 			joined = (i == member_count);
 			members[i] = m;
 			member_count = MAX(member_count, (uint8_t)(i + 1U));
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
+			if (joined) {
+				latency[i] = (struct remappr_lat_hist){0};
+			}
+#endif
 		}
 	}
 	if (joined) {
@@ -438,6 +447,9 @@ void remappr_cluster_on_member_left(uint16_t short_id)
 			if (members[i].short_id == short_id) {
 				gone = members[i];
 				members[i] = members[--member_count];
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
+				latency[i] = latency[member_count];
+#endif
 				left = true;
 				break;
 			}
@@ -447,6 +459,50 @@ void remappr_cluster_on_member_left(uint16_t short_id)
 		event_push(REMAPPR_CLUSTER_EVENT_MEMBER_LEFT, short_id, gone.uid, sizeof(gone.uid));
 	}
 }
+
+uint8_t remappr_cluster_member_count(void)
+{
+	return member_count;
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
+void remappr_cluster_latency_record(uint16_t short_id, uint32_t us)
+{
+	K_SPINLOCK(&lock) {
+		for (uint8_t i = 0; i < member_count; i++) {
+			if (members[i].short_id == short_id) {
+				remappr_lat_add(&latency[i], us);
+				break;
+			}
+		}
+	}
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
+static int op_latency(void *user, uint16_t short_id, bool clear, struct remappr_lat_hist *out,
+		      uint8_t *link)
+{
+	int rc = -EINVAL;
+
+	ARG_UNUSED(user);
+	K_SPINLOCK(&lock) {
+		for (uint8_t i = 0; i < member_count; i++) {
+			if (members[i].short_id != short_id) {
+				continue;
+			}
+			*out = latency[i];
+			*link = members[i].link;
+			if (clear) {
+				latency[i] = (struct remappr_lat_hist){0};
+			}
+			rc = 0;
+			break;
+		}
+	}
+	return rc;
+}
+#endif
+#endif
 
 uint8_t remappr_cluster_member_side(uint16_t short_id)
 {
@@ -639,6 +695,9 @@ static const struct remappr_control_cluster_ops cluster_ops = {
 	.split = op_split,
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_RELAY)
 	.relay = remappr_cluster_relay_op,
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
+	.latency = op_latency,
 #endif
 };
 

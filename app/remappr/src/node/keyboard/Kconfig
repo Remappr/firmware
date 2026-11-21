@@ -24,6 +24,18 @@ config REMAPPR_KB_IDLE_POLL_MS
 	  report no host took (the host-link replay, so a lost release cannot
 	  stay held) and the link status LED. Asleep it does not wake.
 
+config REMAPPR_CLUSTER_LATE_US
+	int "Late slack for cross-member decisions (us)"
+	depends on REMAPPR_NODE_BUS && REMAPPR_CLUSTER
+	default 2000
+	range 0 20000
+	help
+	  docs/universal-device-model.md §5.10: while a coordinator has a
+	  member, its combo and tap-hold deadlines fire this long after they
+	  fall due, so a member's edge captured before a deadline but still
+	  on the link counts in capture order. The default is the wired
+	  budget (< 2 ms added p99).
+
 config REMAPPR_CLUSTER_UPLINK
 	bool "Cluster uplink: a follower types through its coordinator"
 	depends on REMAPPR_NODE_BUS && REMAPPR_HOST_LINK && REMAPPR_CLUSTER

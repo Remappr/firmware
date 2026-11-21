@@ -121,6 +121,10 @@ int remappr_node_bus_broadcast_control(uint8_t type, const uint8_t *payload, uin
  */
 uint32_t remappr_node_bus_cluster_now_ms(void);
 
+/** The same cluster clock in µs (the root's u32 counter): what an INPUT_EVENT
+ * stamp is aged against (remappr_input_event_age_us). */
+uint32_t remappr_node_bus_cluster_now_us(void);
+
 // pattern-check: skip — Observer extended: same callback-observer idiom as
 // remappr_node_bus_control_cb above; plain typedef + getter, no new class.
 /**
@@ -214,8 +218,8 @@ int remappr_node_bus_submit_input(const struct remappr_input_event *ev);
 
 /**
  * remappr_node_bus_submit_input() for an edge captured @p age_us before this
- * call. A mode-A follower stamps its raw positions with the root-clock time of
- * the capture rather than of the submit, so an edge that waited in the run loop
+ * call. A follower stamps its edges (both modes, §5.10) with the root-clock time
+ * of the capture rather than of the submit, so an edge that waited in the run loop
  * is still timed from when it happened on the coordinator. An age at or past
  * REMAPPR_INPUT_EVENT_AGE_MAX_US cannot be expressed and stamps the submit time.
  * Same return values.
