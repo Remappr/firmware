@@ -1587,7 +1587,11 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 		nb_send_heartbeat(p);
 	}
 
-	/* Departure: a READY port that has gone silent. */
+	/* Departure: an engaged port that has gone silent. Not only a READY one:
+	 * a peer lost mid-join (a child reset or flashed after its HELLO, or a
+	 * HELLO that was our own TX picked up on a floating RX line) leaves the
+	 * join in TIME_SYNC/CONFIG_*, which have no timeout of their own, so the
+	 * port would never re-probe. A live peer heartbeats from HELLO onward. */
 	uint32_t departure_ms = CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS;
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_FAILOVER)
@@ -1599,7 +1603,7 @@ static void nb_service_liveness(struct nb_port *p, uint32_t now)
 	}
 #endif
 
-	if (p->ready && (now - p->last_rx_ms) >= departure_ms) {
+	if (nb_link_engaged(p) && (now - p->last_rx_ms) >= departure_ms) {
 		LOG_WRN("%s: heartbeat lost — departing", p->name);
 		nb_port_departed(p, now);
 		/* Re-arm: the DETECT line may still be asserted (silent link,

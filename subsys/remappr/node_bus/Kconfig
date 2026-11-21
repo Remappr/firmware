@@ -256,7 +256,7 @@ config REMAPPR_NODE_BUS_HEARTBEAT_MS
 	default 250
 
 config REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS
-	int "Departure threshold: no frame for this long on a READY port (ms)"
+	int "Departure threshold: no frame for this long on an engaged port (ms)"
 	default 1000
 
 config REMAPPR_NODE_BUS_RESYNC_MS
