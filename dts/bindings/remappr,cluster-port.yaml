@@ -29,13 +29,17 @@ properties:
 
   direction:
     type: string
-    required: true
+    default: "auto"
     enum:
       - "downstream"
       - "upstream"
+      - "auto"
     description: |
       "upstream" faces the parent / the coordinator (at most one per node);
-      "downstream" faces children.
+      "downstream" faces children. "auto" follows the node's role: the
+      coordinator's port faces the members, a follower's faces the
+      coordinator, and the port turns when the role changes (a pushed config
+      or an election). For now an auto port must be the node's only port.
 
   detect-gpios:
     type: phandle-array
