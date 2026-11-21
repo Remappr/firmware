@@ -1,6 +1,7 @@
 /*
  * Remappr node-bus subsystem — drives the pure node_proto wire codec over the
- * devicetree remappr,node-bus-port UARTs (architecture plan §11/§12).
+ * devicetree cluster-link ports (remappr,cluster-port, or its older alias
+ * remappr,node-bus-port) — architecture plan §11/§12, device model §8.
  *
  * One node_bus thread services every port: it drains async-UART receive bytes
  * into a per-port COBS frame accumulator, deframes via node_proto, applies the
@@ -19,12 +20,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define DT_DRV_COMPAT remappr_node_bus_port
-
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
-#include <zephyr/drivers/uart.h>
 #include <zephyr/sys/ring_buffer.h>
 #include <zephyr/sys/barrier.h>
 #include <zephyr/logging/log.h>
@@ -55,8 +53,9 @@
 
 LOG_MODULE_REGISTER(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
-BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) > 0,
-	     "CONFIG_REMAPPR_NODE_BUS needs at least one remappr,node-bus-port");
+BUILD_ASSERT(NB_PORT_COUNT > 0,
+	     "CONFIG_REMAPPR_NODE_BUS needs at least one remappr,cluster-port "
+	     "(or remappr,node-bus-port)");
 
 /* NB_PORT_COUNT / NB_RX_CHUNK / NB_RX_RING_BYTES / NB_PRESSED_MAX / NB_IS_MAIN /
  * NB_MY_NODE_ID, the nb_direction / nb_child_state enums and struct nb_pressed /
@@ -69,29 +68,39 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) > 0,
  * initializer image that is almost all zeros. remappr_node_bus_init() copies
  * these into nb_ports[] before any port is touched. */
 struct nb_port_dt {
-	const struct device *uart;
+	const struct remappr_clink_ops *link;
+	const struct device *bus;
 	struct gpio_dt_spec  detect;
 	enum nb_direction    dir;
 	const char          *name;
-	uint16_t             assign_short_id;
 };
 
-/* Build the port table from devicetree. The "direction" enum binding orders
- * the values downstream(0), upstream(1) — DT_INST_ENUM_IDX_OR maps straight to
- * enum nb_direction. */
-#define NB_PORT_INIT(inst)                                                     \
+/* The "direction" enums order the values downstream(0), upstream(1), so the
+ * index maps straight to enum nb_direction. */
+#define NB_PORT_COMMON(node_id)                                                \
+	.detect = GPIO_DT_SPEC_GET_OR(node_id, detect_gpios, {0}),             \
+	.dir = (enum nb_direction)DT_ENUM_IDX_OR(node_id, direction, NB_DOWNSTREAM), \
+	.name = DT_PROP_OR(node_id, label, DT_NODE_FULL_NAME(node_id)),
+
+/* remappr,node-bus-port: the older binding, always a UART. */
+#define NB_PORT_INIT_UART(node_id)                                             \
 	{                                                                      \
-		.uart = DEVICE_DT_GET(DT_INST_PHANDLE(inst, uart)),            \
-		.detect = GPIO_DT_SPEC_INST_GET_OR(inst, detect_gpios, {0}),   \
-		.dir = (enum nb_direction)DT_INST_ENUM_IDX_OR(inst, direction, \
-				NB_DOWNSTREAM),                               \
-		.name = DT_INST_PROP_OR(inst, label,                          \
-				DT_NODE_FULL_NAME(DT_DRV_INST(inst))),        \
-		.assign_short_id = (uint16_t)(inst + 1),                       \
+		.link = &nb_uart_ops,                                          \
+		.bus = DEVICE_DT_GET(DT_PHANDLE(node_id, uart)),               \
+		NB_PORT_COMMON(node_id)                                        \
+	},
+
+/* remappr,cluster-port (§8.2); its binding allows only "uart" so far. */
+#define NB_PORT_INIT_CLINK(node_id)                                            \
+	{                                                                      \
+		.link = &nb_uart_ops,                                          \
+		.bus = DEVICE_DT_GET(DT_PHANDLE(node_id, bus)),                \
+		NB_PORT_COMMON(node_id)                                        \
 	},
 
 static const struct nb_port_dt nb_port_dt[] = {
-	DT_INST_FOREACH_STATUS_OKAY(NB_PORT_INIT)
+	DT_FOREACH_STATUS_OKAY(remappr_node_bus_port, NB_PORT_INIT_UART)
+	DT_FOREACH_STATUS_OKAY(remappr_cluster_port, NB_PORT_INIT_CLINK)
 };
 BUILD_ASSERT(ARRAY_SIZE(nb_port_dt) == NB_PORT_COUNT);
 
@@ -609,7 +618,7 @@ static atomic_t nb_cfg_adopted_req;
 static atomic_t nb_cfg_adopted_rc;
 #endif /* CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC */
 
-static K_SEM_DEFINE(nb_wake, 0, 1);
+K_SEM_DEFINE(nb_wake, 0, 1);
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD) || IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 /* Set by remappr_node_bus_request_rehello() on any thread, consumed here. */
 static atomic_t nb_rehello_req;
@@ -855,182 +864,6 @@ static void nb_service_input_refresh(struct nb_port *p, uint32_t now)
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS_INPUT_REFRESH */
 
-/* ---- UART backends ------------------------------------------------------- *
- * Both feed rx_rb and clear tx_busy once the frame in flight has left; nothing
- * outside this section knows which one is compiled in. */
-
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_UART_ASYNC)
-
-static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
-		       void *user_data)
-{
-	struct nb_port *p = user_data;
-
-	ARG_UNUSED(dev);
-
-	switch (evt->type) {
-	case UART_RX_RDY: {
-		uint32_t put = ring_buf_put(&p->rx_rb,
-					    evt->data.rx.buf + evt->data.rx.offset,
-					    evt->data.rx.len);
-
-		/* The ring is ~2.5 ms of line time at 1 Mbaud: a starved node_bus
-		 * thread loses bytes here (the CRC then drops the frame) — count them
-		 * so the loss is visible in the peer status. */
-		p->rx_drops += (uint32_t)evt->data.rx.len - put;
-		k_sem_give(&nb_wake);
-		break;
-	}
-	case UART_RX_BUF_REQUEST:
-		uart_rx_buf_rsp(p->uart, p->rx_buf[p->rx_next], NB_RX_CHUNK);
-		p->rx_next ^= 1U;
-		break;
-	case UART_RX_DISABLED:
-		/* Re-arm continuous reception — unless init gave this port up. */
-		if (p->rx_stop) {
-			break;
-		}
-		p->rx_next = 1U;
-		uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
-			       CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
-		break;
-	case UART_TX_DONE:
-	case UART_TX_ABORTED:
-		K_SPINLOCK(&p->tx_lock) {
-			p->tx_busy = false;
-		}
-		k_sem_give(&nb_wake);
-		break;
-	default:
-		break;
-	}
-}
-
-static int nb_uart_tx_start(struct nb_port *p, size_t len)
-{
-	return uart_tx(p->uart, p->tx_active, len, SYS_FOREVER_US);
-}
-
-static int nb_uart_rx_start(struct nb_port *p)
-{
-	int rc = uart_callback_set(p->uart, nb_uart_cb, p);
-
-	if (rc != 0) {
-		LOG_ERR("%s: UART has no async API (%d) — wire DMA to it or build "
-			"with REMAPPR_NODE_BUS_UART_IRQ", p->name, rc);
-		return rc;
-	}
-	p->rx_next = 1U;
-	rc = uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
-
-	/* -EBUSY: still receiving from an init that failed on a later port (its
-	 * disable may not have completed) — the callback re-arms, rx_stop is clear. */
-	return (rc == -EBUSY) ? 0 : rc;
-}
-
-static void nb_uart_rx_stop(struct nb_port *p)
-{
-	(void)uart_rx_disable(p->uart);
-}
-
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
-static int nb_uart_reconfigure(struct nb_port *p, const struct uart_config *cfg)
-{
-	(void)uart_rx_disable(p->uart); /* async: the driver re-arms via the cb */
-	int rc = uart_configure(p->uart, cfg);
-
-	p->rx_next = 1U;
-	(void)uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
-			     CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
-	return rc;
-}
-#endif
-
-#else /* CONFIG_REMAPPR_NODE_BUS_UART_IRQ */
-
-/* Hand the rest of tx_active to the TX FIFO; once all of it is in, stop the TX
- * interrupt and free the slot for nb_kick_tx. */
-static void nb_uart_irq_tx(struct nb_port *p)
-{
-	if (p->tx_off < p->tx_len) {
-		int n = uart_fifo_fill(p->uart, &p->tx_active[p->tx_off],
-				       p->tx_len - p->tx_off);
-
-		if (n > 0) {
-			p->tx_off += (uint16_t)n;
-		}
-		if (p->tx_off < p->tx_len) {
-			return; /* the rest goes when the FIFO has room again */
-		}
-	}
-	uart_irq_tx_disable(p->uart);
-	K_SPINLOCK(&p->tx_lock) {
-		p->tx_busy = false;
-	}
-	k_sem_give(&nb_wake);
-}
-
-static void nb_uart_isr(const struct device *dev, void *user_data)
-{
-	struct nb_port *p = user_data;
-	uint8_t buf[16];
-
-	(void)uart_irq_update(dev);
-	while (uart_irq_rx_ready(dev) > 0) {
-		int n = uart_fifo_read(dev, buf, sizeof(buf));
-
-		if (n <= 0) {
-			break;
-		}
-		/* Same ring and drop accounting as the async RX_RDY path. */
-		uint32_t put = ring_buf_put(&p->rx_rb, buf, (uint32_t)n);
-
-		p->rx_drops += (uint32_t)n - put;
-		k_sem_give(&nb_wake);
-	}
-	if (uart_irq_tx_ready(dev) > 0) {
-		nb_uart_irq_tx(p);
-	}
-}
-
-static int nb_uart_tx_start(struct nb_port *p, size_t len)
-{
-	p->tx_len = (uint16_t)len;
-	p->tx_off = 0U;
-	uart_irq_tx_enable(p->uart); /* the ISR fills the FIFO */
-	return 0;
-}
-
-static int nb_uart_rx_start(struct nb_port *p)
-{
-	int rc = uart_irq_callback_user_data_set(p->uart, nb_uart_isr, p);
-
-	if (rc != 0) {
-		LOG_ERR("%s: UART has no interrupt-driven API (%d)", p->name, rc);
-		return rc;
-	}
-	uart_irq_rx_enable(p->uart);
-	return 0;
-}
-
-static void nb_uart_rx_stop(struct nb_port *p)
-{
-	uart_irq_rx_disable(p->uart);
-}
-
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_BAUD_SWITCH)
-static int nb_uart_reconfigure(struct nb_port *p, const struct uart_config *cfg)
-{
-	uart_irq_rx_disable(p->uart);
-	int rc = uart_configure(p->uart, cfg);
-
-	uart_irq_rx_enable(p->uart);
-	return rc;
-}
-#endif
-
-#endif /* CONFIG_REMAPPR_NODE_BUS_UART_ASYNC */
-
 /* ---- TX path ------------------------------------------------------------- */
 
 /* Only the node_bus thread kicks, so tx_active is refilled by one thread, and only
@@ -1050,7 +883,7 @@ static void nb_kick_tx(struct nb_port *p)
 		return;
 	}
 	/* Outside the lock: a backend may report completion from inside the start. */
-	if (nb_uart_tx_start(p, (size_t)n) != 0) {
+	if (p->link->tx_start(p, (size_t)n) != 0) {
 		K_SPINLOCK(&p->tx_lock) {
 			p->tx_busy = false; /* driver refused — retry next tick */
 		}
@@ -1663,24 +1496,23 @@ static uint32_t nb_baud_clamp(uint32_t baud)
  * success updates p->baud_cur; the port is left armed either way. */
 static int nb_port_apply_baud(struct nb_port *p, uint32_t baud)
 {
-	struct uart_config cfg;
-	int rc = uart_config_get(p->uart, &cfg);
+	uint32_t cur;
+	int rc = p->link->rate_get(p, &cur);
 
 	if (rc != 0) {
 		return rc; /* driver has no runtime config (e.g. uart_emul) */
 	}
-	if (cfg.baudrate == baud) {
+	if (cur == baud) {
 		p->baud_cur = baud;
 		return 0;
 	}
 
-	cfg.baudrate = baud;
-	rc = nb_uart_reconfigure(p, &cfg);
+	rc = p->link->reconfigure(p, baud);
 	if (rc == 0) {
 		p->baud_cur = baud;
 		LOG_INF("%s: node-bus baud -> %u", p->name, baud);
 	} else {
-		LOG_ERR("%s: uart_configure(%u) failed (%d)", p->name, baud, rc);
+		LOG_ERR("%s: link rate %u failed (%d)", p->name, baud, rc);
 	}
 	return rc;
 }
@@ -2553,8 +2385,8 @@ uint32_t remappr_node_bus_config_crc(void)
 
 static int nb_port_setup(struct nb_port *p, int index)
 {
-	if (!device_is_ready(p->uart)) {
-		LOG_ERR("%s: UART not ready", p->name);
+	if (!device_is_ready(p->bus)) {
+		LOG_ERR("%s: link device not ready", p->name);
 		return -ENODEV;
 	}
 
@@ -2564,10 +2396,10 @@ static int nb_port_setup(struct nb_port *p, int index)
 	 * baud_cur 0 — a switch's target-differs guard then never latches a wrong
 	 * "current" rate. */
 	{
-		struct uart_config ucfg;
+		uint32_t rate;
 
-		if (uart_config_get(p->uart, &ucfg) == 0) {
-			p->baud_cur = ucfg.baudrate;
+		if (p->link->rate_get(p, &rate) == 0) {
+			p->baud_cur = rate;
 		}
 	}
 #endif
@@ -2596,7 +2428,7 @@ static int nb_port_setup(struct nb_port *p, int index)
 	}
 
 	p->rx_stop = false;
-	return nb_uart_rx_start(p);
+	return p->link->rx_start(p);
 }
 
 /* Undo nb_port_setup() on the ports a failed init already armed, so their UARTs
@@ -2605,7 +2437,7 @@ static void nb_ports_disarm(int count)
 {
 	for (int i = 0; i < count; i++) {
 		nb_ports[i].rx_stop = true;
-		nb_uart_rx_stop(&nb_ports[i]);
+		nb_ports[i].link->rx_stop(&nb_ports[i]);
 	}
 	nb_upstream = -1;
 }
@@ -2622,11 +2454,12 @@ int remappr_node_bus_init(void)
 	for (int i = 0; i < NB_PORT_COUNT; i++) {
 		struct nb_port *p = &nb_ports[i];
 
-		p->uart = nb_port_dt[i].uart;
+		p->link = nb_port_dt[i].link;
+		p->bus = nb_port_dt[i].bus;
 		p->detect = nb_port_dt[i].detect;
 		p->dir = nb_port_dt[i].dir;
 		p->name = nb_port_dt[i].name;
-		p->assign_short_id = nb_port_dt[i].assign_short_id;
+		p->assign_short_id = (uint16_t)(i + 1);
 
 		p->join_cfg.debounce_ms = CONFIG_REMAPPR_NODE_BUS_DEBOUNCE_MS;
 		p->join_cfg.hello_timeout_ms =

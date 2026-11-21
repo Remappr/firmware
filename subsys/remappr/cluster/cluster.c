@@ -43,7 +43,6 @@
 
 LOG_MODULE_REGISTER(remappr_cluster, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
-#define DT_DRV_COMPAT remappr_node_bus_port
 
 #define ID_KEY   "remappr/cluster/id"
 #define ID_WIRE  9U
@@ -283,11 +282,13 @@ void remappr_cluster_set_config_synced(bool synced)
 #endif
 }
 
-#if DT_ANY_INST_HAS_PROP_STATUS_OKAY(side_gpios)
-#define SIDE_STRAP(n) IF_ENABLED(DT_INST_NODE_HAS_PROP(n, side_gpios), \
-				 (GPIO_DT_SPEC_INST_GET(n, side_gpios),))
+#if DT_ANY_COMPAT_HAS_PROP_STATUS_OKAY(remappr_node_bus_port, side_gpios) || \
+	DT_ANY_COMPAT_HAS_PROP_STATUS_OKAY(remappr_cluster_port, side_gpios)
+#define SIDE_STRAP(node_id) IF_ENABLED(DT_NODE_HAS_PROP(node_id, side_gpios), \
+				       (GPIO_DT_SPEC_GET(node_id, side_gpios),))
 static const struct gpio_dt_spec side_straps[] = {
-	DT_INST_FOREACH_STATUS_OKAY(SIDE_STRAP)
+	DT_FOREACH_STATUS_OKAY(remappr_node_bus_port, SIDE_STRAP)
+	DT_FOREACH_STATUS_OKAY(remappr_cluster_port, SIDE_STRAP)
 };
 
 /* ~25 time constants of a 40 kΩ internal pull into 100 pF of pin and wire. */

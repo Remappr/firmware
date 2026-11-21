@@ -1004,24 +1004,23 @@ Each bit is set only by an image that applies the field, as for bits 6–11.
 
 ### 8.1 `remappr_clink_ops`
 
-The node-bus already isolates its byte pipe: the UART backends are four
-functions behind one section (`subsys/remappr/node_bus/node_bus.c:778-951`):
-`tx_start`, `rx_start`, `rx_stop`, `reconfigure`, in an async and an IRQ
-variant, feeding `rx_rb` and clearing `tx_busy`. Nothing outside that section
-knows which one is compiled in. That seam becomes a vtable:
+The node-bus byte pipe sits behind one vtable
+(`subsys/remappr/node_bus/node_bus_internal.h`); the UART transport, in an
+async and an IRQ variant, is `node_bus_uart.c`. A backend feeds `rx_rb` and
+clears `tx_busy` once the frame in flight has left:
 
 ```c
 struct remappr_clink_ops {
     int  (*tx_start)(struct nb_port *p, size_t len);
     int  (*rx_start)(struct nb_port *p);
     void (*rx_stop)(struct nb_port *p);
-    int  (*reconfigure)(struct nb_port *p, const struct remappr_clink_cfg *cfg);
+    int  (*rate_get)(struct nb_port *p, uint32_t *rate);   /* §8 baud switch */
+    int  (*reconfigure)(struct nb_port *p, uint32_t rate); /* NULL without it */
 };
 ```
 
-`struct nb_port.uart` becomes a `const struct remappr_clink_ops *` plus a device
-pointer. COBS/CRC framing, the join FSM, election, ROUTE_UPDATE and CONFIG_SYNC
-are unchanged above it.
+`struct nb_port` holds the ops plus the bus device. COBS/CRC framing, the join
+FSM, election, ROUTE_UPDATE and CONFIG_SYNC are unchanged above it.
 
 ### 8.2 `remappr,cluster-port` binding
 
@@ -1045,6 +1044,11 @@ properties:
 result (the observer list, §2.5). `remappr,node-bus-port` stays as an alias that
 maps to `transport = uart` with a fixed direction, so existing boards build
 unchanged.
+
+Built so far (D4 part 1): `transport: uart` only, `direction` required
+(`downstream` or `upstream`), no `attention-gpios` yet. Each later part widens
+the binding: `auto` (part 2), `spi` and `attention-gpios` (part 3), `i2c`
+(part 4).
 
 ### 8.3 Transports, in build order
 
