@@ -3386,6 +3386,73 @@ ZTEST(control, test_cluster_members_paged)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG);
 }
 
+/* §11.1 GET_LATENCY: member 2 has 5 samples < 512 µs and 1 past the top. */
+static bool cl_lat_cleared;
+
+static int fake_cl_latency(void *user, uint16_t short_id, bool clear,
+			   struct remappr_lat_hist *out, uint8_t *link)
+{
+	ARG_UNUSED(user);
+	if (short_id != 2U) {
+		return -EINVAL;
+	}
+	*out = (struct remappr_lat_hist){.n = {[2] = 5, [REMAPPR_LAT_BUCKETS - 1U] = 1}};
+	*link = 1;
+	cl_lat_cleared = clear;
+	return 0;
+}
+
+static const struct remappr_control_cluster_ops fake_cluster_lat_ops = {
+	.info = fake_cl_info,
+	.members = fake_cl_members,
+	.set_id = fake_cl_set_id,
+	.set_side = fake_cl_set_side,
+	.split = fake_cl_split,
+	.latency = fake_cl_latency,
+};
+
+ZTEST(control, test_cluster_latency_verb)
+{
+	uint8_t resp[400];
+	const uint8_t arg[3] = {2, 0, REMAPPR_CLUSTER_LATENCY_FLAG_CLEAR};
+	const uint8_t bad[3] = {9, 0, 0};
+
+	setup_cluster();
+	zassert_false(manifest_has(uni_data(resp), manifest(resp, sizeof(resp)),
+				   REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_GET_LATENCY),
+		      "no histograms, no verb");
+	req_uch(REMAPPR_NS_CLUSTER, 0x7C, REMAPPR_CLUSTER_GET_LATENCY, arg, sizeof(arg), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	remappr_control_set_cluster_ops(&ctrl, &fake_cluster_lat_ops, NULL);
+	zassert_true(manifest_has(uni_data(resp), manifest(resp, sizeof(resp)),
+				  REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_GET_LATENCY));
+	req_uch(REMAPPR_NS_CLUSTER, 0x7D, REMAPPR_CLUSTER_GET_LATENCY, arg, sizeof(arg), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(rd16(&resp[URESP_INNER + 4]),
+		      REMAPPR_CLUSTER_LATENCY_HDR_LEN + 2 * REMAPPR_LAT_BUCKETS);
+
+	const uint8_t *d = uni_data(resp);
+
+	zassert_equal(d[0], REMAPPR_CLUSTER_LATENCY_VERSION);
+	zassert_equal(rd16(&d[1]), 2, "short_id");
+	zassert_equal(d[3], 1, "link");
+	zassert_equal(d[4], REMAPPR_LAT_BUCKETS);
+	zassert_equal(d[5], REMAPPR_LAT_FIRST_LOG2);
+	zassert_equal(rd16(&d[6 + 2 * 2]), 5, "bucket 2");
+	zassert_equal(rd16(&d[6 + 2 * (REMAPPR_LAT_BUCKETS - 1)]), 1, "the top bucket");
+	zassert_true(cl_lat_cleared, "the clear flag reached the op");
+
+	req_uch(REMAPPR_NS_CLUSTER, 0x7E, REMAPPR_CLUSTER_GET_LATENCY, bad, sizeof(bad), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "unknown member");
+	req_uch(REMAPPR_NS_CLUSTER, 0x7F, REMAPPR_CLUSTER_GET_LATENCY, arg, 2, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
+}
+
 ZTEST(control, test_cluster_identity_verbs)
 {
 	const uint8_t id[8] = {0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};

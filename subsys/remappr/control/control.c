@@ -1714,6 +1714,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 			/* At least a tag, a UCH and a request header to relay. */
 			MV(REMAPPR_CLUSTER_RELAY, 0, 13);
 		}
+		if (c->cluster_ops != NULL && c->cluster_ops->latency != NULL) {
+			MV(REMAPPR_CLUSTER_GET_LATENCY, 0, REMAPPR_CLUSTER_LATENCY_ARG_LEN);
+		}
 		break;
 #endif
 	default:

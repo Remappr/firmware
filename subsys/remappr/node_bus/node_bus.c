@@ -892,7 +892,7 @@ static void nb_uart_cb(const struct device *dev, struct uart_event *evt,
 		}
 		p->rx_next = 1U;
 		uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
-			       1000); /* 1 ms idle flush */
+			       CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
 		break;
 	case UART_TX_DONE:
 	case UART_TX_ABORTED:
@@ -921,7 +921,7 @@ static int nb_uart_rx_start(struct nb_port *p)
 		return rc;
 	}
 	p->rx_next = 1U;
-	rc = uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+	rc = uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
 
 	/* -EBUSY: still receiving from an init that failed on a later port (its
 	 * disable may not have completed) — the callback re-arms, rx_stop is clear. */
@@ -940,7 +940,8 @@ static int nb_uart_reconfigure(struct nb_port *p, const struct uart_config *cfg)
 	int rc = uart_configure(p->uart, cfg);
 
 	p->rx_next = 1U;
-	(void)uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK, 1000);
+	(void)uart_rx_enable(p->uart, p->rx_buf[0], NB_RX_CHUNK,
+			     CONFIG_REMAPPR_NODE_BUS_RX_IDLE_US);
 	return rc;
 }
 #endif
@@ -1304,16 +1305,19 @@ void nb_send_sync_req(struct nb_port *p, uint32_t now)
 
 void nb_send_sync_resp(struct nb_port *p, uint32_t t1, uint32_t t2)
 {
+	const uint32_t t3 = nb_ts_now();
 	struct remappr_sync_resp resp = {
 		.t1 = t1,
 		.t2 = t2,
-		.t3 = nb_ts_now(),
+		.t3 = t3,
 		/* Forward OUR offset to the clock root so the child chains to it
-		 * (§23): a relay advertises its upstream root_offset; the main's
-		 * upstream is unsynced (0), making it the root. Not p->ts — that is
-		 * the child-facing port and is never synced as a child. */
+		 * (§23): a relay advertises its upstream offset carried forward to
+		 * t3 by its tracked rate; the main's upstream is unsynced (0),
+		 * making it the root. Not p->ts — that is the child-facing port and
+		 * is never synced as a child. */
 		.parent_root_offset = nb_upstream >= 0
-			? nb_ports[nb_upstream].ts.root_offset : 0,
+			? (int32_t)(remappr_timesync_to_root(&nb_ports[nb_upstream].ts, t3) - t3)
+			: 0,
 	};
 	uint8_t payload[REMAPPR_SYNC_RESP_WIRE];
 	int n = remappr_sync_resp_encode(&resp, payload, sizeof(payload));
@@ -2154,20 +2158,25 @@ int remappr_node_bus_broadcast_control(uint8_t type, const uint8_t *payload, uin
 	return nb_originate_control(type, REMAPPR_CTRL_BROADCAST, payload, len, true);
 }
 
-uint32_t remappr_node_bus_cluster_now_ms(void)
+uint32_t remappr_node_bus_cluster_now_us(void)
 {
-	/* The cluster clock is the ROOT's 1 MHz counter (§9/§23), in ms: a synced
-	 * child maps its own µs into the root's domain, the root (and any unsynced
-	 * node) reads its own. It is the same u32 µs count mode-A INPUT_EVENT stamps
-	 * come from, so a coordinator ageing a forwarded event compares like with
-	 * like. Only the root's µs mod 2^32 is shared over the wire, so the ms value
-	 * wraps with it — every ~71.6 min, on every node at the same instant. */
+	/* The cluster clock is the ROOT's 1 MHz counter (§9/§23): a synced child
+	 * maps its own µs into the root's domain, the root (and any unsynced node)
+	 * reads its own. It is the same u32 µs count INPUT_EVENT stamps come from,
+	 * so a coordinator ageing a forwarded event compares like with like. Only
+	 * the root's µs mod 2^32 is shared over the wire, so it wraps — every
+	 * ~71.6 min, on every node at the same instant. */
 	uint32_t us = nb_ts_now();
 
 	if (nb_upstream >= 0 && nb_ports[nb_upstream].ts.synced) {
 		us = remappr_timesync_to_root(&nb_ports[nb_upstream].ts, us);
 	}
-	return us / 1000U;
+	return us;
+}
+
+uint32_t remappr_node_bus_cluster_now_ms(void)
+{
+	return remappr_node_bus_cluster_now_us() / 1000U;
 }
 
 int remappr_node_bus_submit_input(const struct remappr_input_event *ev)
@@ -2199,15 +2208,13 @@ int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uin
 
 	local = *ev;
 	local.src = (uint8_t)nb_ports[nb_upstream].my_short_id;
-#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
-	/* §N4c mode-A: stamp the root-corrected capture time (16 µs ticks, §23) on a
-	 * raw position so the coordinator can order cross-node events on one clock.
-	 * Only for a mode-A emit and only once time-sync has converged; otherwise the
-	 * field stays as the caller left it (0) and the coordinator uses arrival time.
-	 * The local clock is a free-running u32 µs count, so the capture time is a
-	 * plain modular difference. */
-	if (remappr_node_bus_position_mode_active() &&
-	    nb_ports[nb_upstream].ts.synced) {
+	/* §N4c / §5.10: stamp the root-corrected capture time (16 µs ticks, §23) so
+	 * the coordinator orders cross-node events on one clock (mode A) and counts
+	 * each member's link latency (§11.1, both modes). Only once time-sync has
+	 * converged; otherwise the field stays as the caller left it (0) and the
+	 * coordinator uses arrival time. The local clock is a free-running u32 µs
+	 * count, so the capture time is a plain modular difference. */
+	if (nb_ports[nb_upstream].ts.synced) {
 		uint32_t at = nb_ts_now();
 
 		if (age_us < REMAPPR_INPUT_EVENT_AGE_MAX_US) {
@@ -2216,9 +2223,6 @@ int remappr_node_bus_submit_input_aged(const struct remappr_input_event *ev, uin
 		local.timestamp = (uint16_t)((remappr_timesync_to_root(
 			&nb_ports[nb_upstream].ts, at) / 16U) & 0xFFFFU);
 	}
-#else
-	ARG_UNUSED(age_us);
-#endif
 	return nb_forward_upstream(&local);
 }
 

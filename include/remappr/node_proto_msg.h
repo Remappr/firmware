@@ -215,16 +215,15 @@ int remappr_input_event_deframe(const uint8_t *frame, size_t len,
 /**
  * Age (µs) of a mode-A INPUT_EVENT stamp: the elapsed time from a follower's
  * 16-bit / 16 µs root-clock @p ts16 (remappr_input_event.timestamp) to the
- * coordinator's current root time @p root_now_ms, as an unsigned wrap-around
+ * coordinator's current root time @p root_now_us, as an unsigned wrap-around
  * delta — correct while the true span is under REMAPPR_INPUT_EVENT_AGE_MAX_US.
- * A stamp up to that far AHEAD of @p root_now_ms is age 0: the receiver's ms
- * clock is floored and time-sync carries some error, so a stamp taken less than
- * a millisecond before it arrives can read as just past "now" — as a plain
- * wrap-around delta that was an age of ~1.05 s. A coordinator subtracts the age
+ * A stamp up to that far AHEAD of @p root_now_us is age 0: time-sync carries
+ * some error, so a stamp taken just before it arrives can read as just past
+ * "now" — as a plain wrap-around delta that was an age of ~1.05 s. A coordinator subtracts the age
  * from its own clock so the engine times a remote key by when it was pressed,
  * not when it arrived. @p ts16 == 0 (unstamped: mode-B or pre-sync) -> 0.
  */
-uint32_t remappr_input_event_age_us(uint16_t ts16, uint32_t root_now_ms);
+uint32_t remappr_input_event_age_us(uint16_t ts16, uint32_t root_now_us);
 
 /* ==========================================================================
  * CONTROL (slow path), §12 — 14-byte header + payload + CRC-16

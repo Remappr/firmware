@@ -40,6 +40,19 @@ config REMAPPR_NODE_BUS_UART_IRQ
 
 endchoice
 
+config REMAPPR_NODE_BUS_RX_IDLE_US
+	int "Async RX idle flush (us)"
+	depends on REMAPPR_NODE_BUS_UART_ASYNC
+	default 0 if SOC_FAMILY_STM32
+	default 1000
+	help
+	  The uart_rx_enable() timeout: how long the line stays idle before the
+	  driver hands the received bytes over. Every node-bus frame waits this
+	  long at its receiver. The STM32 driver already waits for line IDLE
+	  (one character time) and then arms a timer of this length on top, so
+	  0 there hands a frame over at IDLE; a 1000 us timer cost each frame
+	  more than 1 ms of the cluster's latency (§11.1).
+
 config REMAPPR_NODE_BUS_MAIN
 	bool "This node is the cluster main (static M4 role)"
 	help

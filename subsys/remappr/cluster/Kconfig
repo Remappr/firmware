@@ -21,6 +21,15 @@ config REMAPPR_CLUSTER_ID
 	  A vendor id for halves sold together. It beats a minted id; an id the
 	  app sets beats it.
 
+config REMAPPR_CLUSTER_LATENCY
+	bool "Per-member link latency histograms"
+	default y if REMAPPR_CLUSTER_UPLINK
+	help
+	  docs/universal-device-model.md §11.1: the coordinator counts each
+	  member's capture → arrival latency (from the INPUT_EVENT capture
+	  stamp) in log2 microsecond buckets, served by NS_CLUSTER GET_LATENCY.
+	  RAM: 24 B per roster slot.
+
 config REMAPPR_CLUSTER_ID_LOCK
 	bool "Lock the build-fixed cluster id"
 	depends on REMAPPR_CLUSTER_ID != 0
