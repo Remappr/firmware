@@ -322,7 +322,8 @@ struct remappr_ui_slider_capture {
 	uint16_t lo;
 	uint16_t hi;
 	bool active;
-	bool seen; /* at least one sample since begin */
+	bool seen;    /* at least one sample since begin */
+	uint8_t skip; /* reads to drop before the first one is kept (begin sets 0) */
 };
 
 /** Start a sweep (forgets what an earlier one saw). */

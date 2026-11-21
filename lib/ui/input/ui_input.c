@@ -246,6 +246,10 @@ void remappr_ui_slider_capture_feed(struct remappr_ui_slider_capture *c, uint16_
 	if (c == NULL || !c->active) {
 		return;
 	}
+	if (c->skip > 0U) {
+		c->skip--;
+		return;
+	}
 	c->lo = (raw < c->lo) ? raw : c->lo;
 	c->hi = (raw > c->hi) ? raw : c->hi;
 	c->seen = true;
