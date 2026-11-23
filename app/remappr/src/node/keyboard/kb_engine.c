@@ -264,32 +264,17 @@ BUILD_ASSERT(RLK_OFF == REMAPPR_LOCK_OFF && RLK_ON == REMAPPR_LOCK_ON &&
 
 #if KB_NUM_LAYER_NODES > 0
 
-/* An action's cells; a token without that cell reads as 0. */
-#define KB_ACT_P0(node, prop, idx) \
-	COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param0), \
-		    (DT_PHA_BY_IDX(node, prop, idx, param0)), (0))
-#define KB_ACT_P1(node, prop, idx) \
-	COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param1), \
-		    (DT_PHA_BY_IDX(node, prop, idx, param1)), (0))
-
-/* Keymap-build parameter check, generated per behavior from its manifest. */
-#define REMAPPR_PARAM_LAYERS KB_MAX_LAYERS
-#include <remappr/behavior_params.gen.h>
-#define KB_PARAM_ASSERT(node, prop, idx) \
-	BUILD_ASSERT(UTIL_CAT(REMAPPR_PARAMS_OK_, \
-			      DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), bh_type))( \
-			     KB_ACT_P0(node, prop, idx), KB_ACT_P1(node, prop, idx)), \
-		     "action parameter out of range: " DT_NODE_PATH(node) " " #prop \
-		     "[" STRINGIFY(idx) "]");
-
 /* Build one remappr_act_tok (lib/keymap_parse) from an action phandle: bh-type,
  * up to two params, optional tap-hold tuning (§5.6), positional-hold trigger list
  * (§28) and the DT_DEP_ORD that links a composite reference
- * (&macro_/&multitap_/&modswap_) to its built pool entry. */
+ * (&macro_/&multitap_/&modswap_) to its built pool entry. Parameter ranges are
+ * checked at configure time by tools/behaviors/check_keymap.py. */
 #define KB_ACT_TOK(node, prop, idx) { \
 	.type = (uint8_t)DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), bh_type), \
-	.p0 = KB_ACT_P0(node, prop, idx), \
-	.p1 = KB_ACT_P1(node, prop, idx), \
+	.p0 = COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param0), \
+			  (DT_PHA_BY_IDX(node, prop, idx, param0)), (0)), \
+	.p1 = COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param1), \
+			  (DT_PHA_BY_IDX(node, prop, idx, param1)), (0)), \
 	.term_ms = DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), term_ms, 0), \
 	.quick_tap_ms = \
 		DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), quick_tap_ms, 0), \
@@ -334,8 +319,7 @@ static const struct layer_def kb_layers[] = {
 	BUILD_ASSERT(DT_PROP_LEN(child, actions) == KB_DT_POSITIONS, \
 		     "remappr,keymap-layer: actions count must equal positions"); \
 	BUILD_ASSERT(DT_PROP(child, index) < KB_MAX_LAYERS, \
-		     "remappr,keymap-layer: index must be < max-layers"); \
-	DT_FOREACH_PROP_ELEM(child, actions, KB_PARAM_ASSERT)
+		     "remappr,keymap-layer: index must be < max-layers");
 DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 
 /* ---- Composite actions (keymap-dsl §5.5) --------------------------------
@@ -386,13 +370,6 @@ static const struct remappr_comp_def kb_comp_defs[] = {
 	DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_MACRO)
 	DT_FOREACH_STATUS_OKAY(remappr_type, KB_COMP_TYPE)
 };
-
-/* The actions inside composites get the same parameter check as layer cells. */
-#define KB_MULTITAP_PARAMS(node) DT_FOREACH_PROP_ELEM(node, steps, KB_PARAM_ASSERT)
-#define KB_MODSWAP_PARAMS(node) \
-	KB_PARAM_ASSERT(node, normal, 0) KB_PARAM_ASSERT(node, swapped, 0)
-DT_FOREACH_STATUS_OKAY(remappr_multitap, KB_MULTITAP_PARAMS)
-DT_FOREACH_STATUS_OKAY(remappr_modswap, KB_MODSWAP_PARAMS)
 
 /* Engine pools filled from the composites (exact-sized + 1, see the caps). */
 static struct remappr_behavior   eng_subs[KB_SUBS_CAP];

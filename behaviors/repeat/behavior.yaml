@@ -8,3 +8,4 @@ summary: Repeat the last key and its modifiers
 params: []
 recommended_for: [keyboard]
 requires: [keyboard]
+handlers: { press: repeat_press }

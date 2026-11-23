@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Refuse a keymap whose action parameters are out of range.
+
+The build runs this after devicetree (see the module CMakeLists.txt). It reads the
+edtlib pickle, so importing it needs python-devicetree on PYTHONPATH.
+
+    check_keymap.py --behaviors behaviors --edt <build>/zephyr/edt.pickle \
+        --header include/remappr/behavior_table.h --header include/remappr/behavior.h
+"""
+from __future__ import annotations
+
+import argparse
+import pickle
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import yaml
+from gen_behaviors import PARAM_MAX, Behavior, ManifestError, load_behaviors
+
+COMMENT_RE = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
+ENUM_RE = re.compile(r"\benum\s+\w+\s*\{(.*?)\}", re.S)
+DEFINE_RE = re.compile(r"^\s*#define\s+(REMAPPR_\w+)\s+(\w+)\s*$", re.M)
+NUMBER_RE = re.compile(r"(0[xX][0-9a-fA-F]+|\d+)[uU]?\Z")
+MACRO_SLOTS = "REMAPPR_BEHAVIOR_DYNMACRO_SLOTS"
+
+
+@dataclass(frozen=True)
+class Limits:
+    constants: dict[str, int]
+    layers: int
+    macro_slots: int
+
+
+def _number(text: str) -> int | None:
+    match = NUMBER_RE.match(text.strip())
+    return int(match.group(1), 0) if match else None
+
+
+def _enum_values(body: str) -> dict[str, int]:
+    values: dict[str, int] = {}
+    following = 0
+    for item in body.split(","):
+        name, _, expression = item.strip().partition("=")
+        if not name.strip():
+            continue
+        explicit = _number(expression) if expression else None
+        value = following if explicit is None else explicit
+        values[name.strip()] = value
+        following = value + 1
+    return values
+
+
+def c_constants(text: str) -> dict[str, int]:
+    """The enum values and simple #defines of a C header."""
+    text = COMMENT_RE.sub("", text)
+    values: dict[str, int] = {}
+    for body in ENUM_RE.findall(text):
+        values.update(_enum_values(body))
+    for name, expression in DEFINE_RE.findall(text):
+        value = values.get(expression, _number(expression))
+        if value is not None:
+            values[name] = value
+    return values
+
+
+def _layer_limit(_cells: dict, limits: Limits) -> tuple[int, str]:
+    return limits.layers - 1, f"keymap has {limits.layers} layers"
+
+
+def _slot_limit(_cells: dict, limits: Limits) -> tuple[int, str]:
+    return limits.macro_slots - 1, f"device has {limits.macro_slots} macro slots"
+
+
+def _mouse_limit(cells: dict, limits: Limits) -> tuple[int, str]:
+    is_button = cells.get("param0", 0) == limits.constants["REMAPPR_MOUSE_KEY"]
+    largest = limits.constants["REMAPPR_MBTN_LAST" if is_button else "REMAPPR_MDIR_LAST"]
+    return largest, f"max {largest}"
+
+
+DYNAMIC_LIMITS = {"layer": _layer_limit, "macro_slot": _slot_limit, "mouse_code": _mouse_limit}
+
+
+def _limit(kind: str, cells: dict, limits: Limits) -> tuple[int, str]:
+    if kind in DYNAMIC_LIMITS:
+        return DYNAMIC_LIMITS[kind](cells, limits)
+    fixed = PARAM_MAX[kind]
+    largest = limits.constants[fixed] if isinstance(fixed, str) else fixed
+    return largest, f"max {largest}"
+
+
+def check_action(behavior: Behavior, token: str, where: str, cells: dict,
+                 limits: Limits) -> list[str]:
+    """One message per out-of-range parameter of one action."""
+    errors = []
+    for index, param in enumerate(behavior.params):
+        value = cells.get(f"param{index}", 0)
+        largest, detail = _limit(param["type"], cells, limits)
+        if value > largest:
+            errors.append(f"{where}: &{token} {param['name']} {value} is out of range ({detail})")
+    return errors
+
+
+def _composite_actions(edt):
+    for node in edt.compat2okay.get("remappr,multitap", []):
+        for index, entry in enumerate(node.props["steps"].val):
+            yield f"{node.name} step {index}", entry
+    for node in edt.compat2okay.get("remappr,modswap", []):
+        for prop in ("normal", "swapped"):
+            yield f"{node.name} {prop}", node.props[prop].val[0]
+
+
+def _check_entry(entry, where: str, by_id: dict, limits: Limits) -> list[str]:
+    token = entry.controller
+    behavior = by_id.get(token.props["bh-type"].val)
+    if behavior is None:
+        return [f"{where}: &{token.name} has unknown behavior id {token.props['bh-type'].val}"]
+    return check_action(behavior, token.name, where, entry.data, limits)
+
+
+def check_edt(edt, behaviors: list[Behavior], constants: dict, macro_slots: int) -> list[str]:
+    """Check every layer action and every action inside a composite."""
+    layers = edt.compat2okay.get("remappr,keymap-layer", [])
+    if not layers:
+        return []
+    by_id = {behavior.id: behavior for behavior in behaviors}
+    limits = Limits(constants, layers[0].parent.props["max-layers"].val, macro_slots)
+    errors = []
+    for layer in layers:
+        for position, entry in enumerate(layer.props["actions"].val):
+            errors += _check_entry(entry, f"{layer.name} position {position}", by_id, limits)
+    for where, entry in _composite_actions(edt):
+        errors += _check_entry(entry, where, by_id, limits)
+    return errors
+
+
+def run(args: argparse.Namespace) -> list[str]:
+    constants: dict[str, int] = {}
+    for header in args.header:
+        constants.update(c_constants(Path(header).read_text(encoding="utf-8")))
+    with open(args.edt, "rb") as stream:
+        edt = pickle.load(stream)
+    slots = args.macro_slots if args.macro_slots is not None else constants[MACRO_SLOTS]
+    return check_edt(edt, load_behaviors(Path(args.behaviors)), constants, slots)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--behaviors", required=True, help="the behaviors/ folder")
+    parser.add_argument("--edt", required=True, help="edt.pickle from the devicetree step")
+    parser.add_argument("--header", action="append", required=True, help="C header with limits")
+    parser.add_argument("--macro-slots", type=int, help="CONFIG value, when the image sets it")
+    try:
+        errors = run(parser.parse_args())
+    except (ManifestError, OSError, KeyError, yaml.YAMLError) as error:
+        print(f"keymap check error: {error!r}", file=sys.stderr)
+        return 1
+    for error in errors:
+        print(error, file=sys.stderr)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
