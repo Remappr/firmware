@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: mousemove
+id: 0x81
+const: MOUSE_MOVE
+uses: mouse
+set: { tap: MOVE }
+summary: Move the pointer while held
+params:
+  - { name: direction, type: direction, slot: hold }

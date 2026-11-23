@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: rawhid
+id: 0x95
+const: RAWHID
+uses: peripheral
+set: { tap: RAWHID }
+summary: Send a raw HID code
+params:
+  - { name: code, type: peripheral_arg, slot: hold }

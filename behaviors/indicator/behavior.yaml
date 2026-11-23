@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: indicator
+id: 0x96
+const: INDICATOR
+uses: light
+set: { hold: INDICATOR }
+summary: Run a status LED action
+params:
+  - { name: action, type: lighting_action, slot: tap }

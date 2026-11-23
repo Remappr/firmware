@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+name: debug
+id: 0x88
+const: DEBUG
+uses: system
+set: { tap: DEBUG_TOGGLE }
+summary: Toggle debug output
+params: []
