@@ -1,6 +1,6 @@
 # nrf52840_test — single-MCU Remappr node
 
-Remappr port of the external-firmware board [Wolffyx/nrf52840_test](https://github.com/Wolffyx/nrf52840_test):
+Remappr port of the board [Wolffyx/nrf52840_test](https://github.com/Wolffyx/nrf52840_test):
 a 14-key macropad (4×4 matrix, col2row) with WS2812 underglow on a nice_nano_v2-class
 nRF52840 module. Runs **standalone on one chip** — USB HID keyboard + vendor-HID control
 interface + per-key RGB — with no node bus and no 2.4 GHz radio.

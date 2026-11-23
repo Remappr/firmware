@@ -115,6 +115,6 @@ The dominant risk is entering recovery when the config is fine:
   keymap + the caller's pools, which the boot path never decodes. Budget stays
   enforced at the app's keymap-decode path, which falls back to the built-in
   keymap on `ERR_BUDGET`.
-- Separate concern (not safe mode): a external-firmware-style **user-config persistence toggle**
+- Separate concern (not safe mode): a **user-config persistence toggle**
   (a remap persists to flash only if a toggle is on, else resets on reboot) is a
   future `config_store` flash-domain feature, distinct from the boot-counter.

@@ -37,8 +37,9 @@ STM32 HAL (hal_stm32)
 Provenance
 ================================================================================
 
-external-firmware (GPL) is used as a feature specification reference from public
-documentation ONLY; external-firmware source is never read or copied into Remappr code.
-external-firmware (MIT) may be read as a reference; code is never copied. See CONTRIBUTING.md
-for the binding clean-room rule and docs/plan §39 for the full provenance
-policy.
+Other keyboard firmware projects are used only as feature references.
+GPL-licensed projects are referenced from public documentation ONLY; their
+source is never read or copied into Remappr code. Permissively licensed
+projects may be read as a reference; their code is never copied. See §39 of
+docs/remappr_firmware_architecture_plan.md for the binding clean-room rule
+and the full provenance policy.

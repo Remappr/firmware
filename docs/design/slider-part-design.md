@@ -14,7 +14,7 @@ Parent: [part-interface-design.md](part-interface-design.md) (P6 output parts). 
   Not a part. Keyboard main loop calls `remappr_slider_poll()`.
 - Client already models slider meaning: `CanonLayer.sliderBindings[pos] = {map, min, max, steps, up, down}`
   (maps volume / brightness / backlight / rgb_brightness / rgb_hue / mouse_wheel / keys / custom) — used by the
-  external-firmware/external-firmware compilers only; the Remappr compiler drops it.
+  other-firmware compilers only; the Remappr compiler drops it.
 
 ## 1. Split
 

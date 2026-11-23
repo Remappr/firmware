@@ -39,31 +39,27 @@ This is not only keyboard firmware. It is a general input platform designed arou
 
 ### Main Goal
 
-Build a clean, independent firmware platform that supports the major user-facing features people expect from external-firmware and external-firmware, but without copying or depending on their implementation.
+Build a clean, independent firmware platform that supports the major user-facing features people expect from keyboard firmware, without copying or depending on any other project's implementation.
 
-### external-firmware/external-firmware Position
+### Independence from other firmware
 
-Remappr Firmware may be inspired by the **feature sets** of external-firmware and external-firmware.
+Remappr Firmware may be inspired by the **feature sets** users expect from keyboard firmware.
 
-It should not copy:
+It should not copy any other project's:
 
-- external-firmware source code
-- external-firmware source code
-- external-firmware architecture
-- external-firmware architecture
-- external-firmware internal APIs
-- external-firmware internal APIs
-- external-firmware data structures
-- external-firmware data structures
-- external-firmware/external-firmware protocol implementations
+- source code
+- architecture
+- internal APIs
+- data structures
+- protocol implementations
 
 The goal is:
 
-> Feature parity with external-firmware and external-firmware, implemented independently for Remappr Firmware.
+> Feature parity with established keyboard firmware, implemented independently for Remappr Firmware.
 
-**Clean-room rule (binding):** external-firmware is GPL-licensed. Feature behavior is specified from public
-documentation only — external-firmware source is never read. external-firmware is MIT and may be read as a reference, but
-code is never copied. See §39 License & Provenance.
+**Clean-room rule (binding):** Feature behavior is specified from public documentation only.
+The source of GPL-licensed firmware is never read. Permissively licensed firmware may be read
+as a reference, but code is never copied. See §39 License & Provenance.
 
 ### Feature Parity Tiers
 
@@ -2680,14 +2676,14 @@ target: full pipeline <10 min
 
 ## 38. Remappr App Integration
 
-*v2 change: new section, from review of the existing app (external-firmware Studio fork, Apache-2.0,
+*v2 change: new section, from review of the existing app (Apache-2.0,
 Electron).*
 
-The existing Remappr app (`studio-app-original` fork) already has the right seams:
+The existing Remappr app already has the right seams:
 
 ```text
 - FirmwareAdapter plugin pattern: Remappr Firmware slots in as a NEW adapter — the
-  existing external-firmware adapter stays untouched
+  existing adapters stay untouched
 - Transport abstraction: raw-HID + serial exist; the Remappr adapter wraps the vendor-HID
   transport (WebHID-compatible usage page, §18)
 - RpcConnection pattern: request/response with async event frames — the control protocol
@@ -2719,12 +2715,11 @@ owns UI, transports, and adapter glue. The compiler package is the only shared a
 ```text
 - recommendation: Apache-2.0 for the firmware (patent grant, permissive, matches the
   app's upstream)
-- external-firmware clean-room rule (binding, goes in CONTRIBUTING.md): external-firmware is GPL. Features are
-  specified from public documentation only. external-firmware SOURCE IS NEVER READ by anyone writing
-  Remappr code.
-- external-firmware: MIT — may be READ as a reference; code is never copied. Reading notes go in
-  docs/adr/ when a design was informed by external-firmware's approach.
-- the Remappr app retains its external-firmware Studio attribution (Apache-2.0 fork obligations
+- clean-room rule (binding): features are specified from public documentation only.
+  THE SOURCE OF GPL-LICENSED FIRMWARE IS NEVER READ by anyone writing Remappr code.
+- permissively licensed firmware may be READ as a reference; code is never copied. Reading
+  notes go in docs/adr/ when a design was informed by another project's approach.
+- the Remappr app retains its upstream attribution (Apache-2.0 fork obligations
   already satisfied; keep NOTICE intact)
 - dependency licenses: Zephyr (Apache-2.0), NCS components (Nordic 5-clause — check
   redistribution terms for ESB/MPSL blobs before publishing binaries)
@@ -2857,7 +2852,7 @@ header, no matrix) — not an M1 typing board.*
 ## 41. Critical Rules
 
 ```text
-1.  Remappr Firmware is independent firmware inspired by external-firmware/external-firmware feature sets only.
+1.  Remappr Firmware is independent firmware inspired by the feature sets of established keyboard firmware only.
 
 2.  Every keyboard node can become main.
 
@@ -2904,7 +2899,7 @@ header, no matrix) — not an M1 typing board.*
 22. The full config blob is replicated to every node; any node can take over with the
     current keymap.
 
-23. external-firmware source is never read. external-firmware is read-only reference. (§39)
+23. GPL-licensed firmware source is never read. Permissive firmware is read-only reference. (§39)
 
 24. Wire formats are little-endian byte-layout specs with explicit serialization —
     structs are never cast to the wire.
@@ -2957,7 +2952,7 @@ Remappr Firmware (Zephyr / NCS 3.x, west workspace, 4 apps + native_sim)
   ├─ Testing: ztest/twister on native_sim, cluster simulator (PTY-wired N processes),
   │    fuzzed parsers, golden wire/config fixtures, external latency rig
   │
-  └─ Remappr app (existing, external-firmware Studio fork)
+  └─ Remappr app (existing)
       ├─ new FirmwareAdapter + vendor-HID transport (WebHID usage page)
       ├─ shared TS config compiler (npm package, golden-fixture-locked)
       ├─ keymap/profile editors, topology + per-node battery view
@@ -2970,24 +2965,23 @@ Remappr Firmware (Zephyr / NCS 3.x, west workspace, 4 apps + native_sim)
 ## 43. Feature Enhancement Roadmap (M13+)
 
 *Added 2026-06-16. Goal: bring remappr's keyboard feature set to parity with — and past —
-external-firmware and external-firmware, while keeping the firmware's defining advantage: **everything is runtime-
+established keyboard firmware, while keeping the firmware's defining advantage: **everything is runtime-
 configurable through the binary config blob** (§19/§21), not compile-time devicetree.*
 
 ### 43.1 Provenance / license (read first)
 
-external-firmware is GPL-2.0. **No external-firmware code may be copied or transliterated** into this tree. external-firmware is used
-only as a *feature catalogue* — what knobs exist, what semantics users expect. external-firmware is
-permissively licensed (MIT) and Zephyr-based, so it is a valid *architectural* reference,
-but remappr does not adopt its devicetree-as-config model. All implementations here are
+**No GPL-licensed firmware code may be copied or transliterated** into this tree. Such
+projects are used only as a *feature catalogue* — what knobs exist, what semantics users
+expect. Permissively licensed firmware may be an *architectural* reference, but remappr
+does not adopt a devicetree-as-config model. All implementations here are
 clean-room: spec the behavior, then write it against remappr's own engine/blob.
 
 ### 43.2 Where remappr already wins
 
-remappr's config model is **VIA/external-firmware-shaped, not external-firmware-shaped**: the app compiles JSON → a
+remappr's config model is **runtime-first**: the app compiles JSON → a
 binary blob; the firmware validates (§21 final gate), stages, and atomically activates it
-(§19 dual-slot). That is strictly more capable than external-firmware's compile-time devicetree, and the
-control transport is already transport-agnostic (USB vendor HID, BLE GATT, dongle bridge) —
-external-firmware Studio's painful BLE path is a non-issue here.
+(§19 dual-slot). That is strictly more capable than a compile-time devicetree keymap, and the
+control transport is already transport-agnostic (USB vendor HID, BLE GATT, dongle bridge).
 
 What's missing is **breadth of behaviors** and a **granular live-edit layer**. This roadmap
 adds both without changing the core model.
@@ -3012,7 +3006,7 @@ Two additive pieces:
    sub-index against the pool (§21).
 
 3. **Self-describing behavior metadata** — each behavior type exposes id, name, param shape.
-   This is what lets the live-edit layer (§43.7) beat VIA: the app needs **zero per-keyboard
+   This is what lets the live-edit layer (§43.7) stay generic: the app needs **zero per-keyboard
    JSON** because the firmware describes its own capabilities over the wire.
 
 Blob: add `REMAPPR_TBL_SUBS` (sub-behavior list) alongside the existing reserved table ids.
@@ -3029,7 +3023,7 @@ Unknown-table skipping (§19) makes this backward-compatible.
 | **Encoders** | TBL_ENCODER (new) + node-proto INPUT_ENCODER (reserved) | per-layer CW/CCW → behavior; wire the existing CAP_ENCODER. |
 | **Aliases** | TBL_ALIAS (reserved) | named keycode aliases resolved at decode. |
 
-### 43.5 Track B — new behaviors (clean-room from external-firmware/external-firmware catalogue)
+### 43.5 Track B — new behaviors (clean-room)
 
 - **caps-word** — auto-shift word, self-cancel on word-break key.
 - **key-overrides** — (mods+key) → (mods+key), with negative-mod masks + per-layer gating.
@@ -3047,11 +3041,11 @@ Unknown-table skipping (§19) makes this backward-compatible.
 - **RGB**: extensible effect ids (drop the frozen 6), reactive/keypress effects, per-layer
   indication, indicator LEDs (caps/layer/profile). Effect registry mirrors the behavior
   registry so the app discovers available effects at runtime.
-- **Mouse**: acceleration curve modes (accel / constant / kinetic-style — clean-room, no external-firmware
-  math copied), drag-scroll, auto-mouse-layer, and a external-firmware-style **input-processor chain**
+- **Mouse**: acceleration curve modes (accel / constant / kinetic-style — clean-room, no third-party
+  math copied), drag-scroll, auto-mouse-layer, and an **input-processor chain**
   (scale → transform → temp-layer) for physical pointing devices.
 
-### 43.7 Track D — live-edit, better than external-firmware Studio / VIA
+### 43.7 Track D — live-edit
 
 Built on §43.3's self-describing metadata. New control verbs (append to `enum
 remappr_control_cmd`, §18) layered on top of the existing stage/commit machinery.
@@ -3084,8 +3078,8 @@ Forward-compat rules, identical in spirit to the blob (§19):
   remappr_control_status`; envelope-level detail rides a `TAG_ERROR` result TLV.
 - **Self-describing** — `GET_BEHAVIOR_CATALOG` / `GET_KEYMAP_META` advertise `proto_ver`,
   the supported `op` set, and each op's accepted tags, so the app **discovers** capability
-  instead of hard-coding per-firmware/per-keyboard knowledge (VIA's per-board-JSON pain
-  eliminated). Every node serves the same envelope regardless of transport.
+  instead of hard-coding per-firmware/per-keyboard knowledge (no per-board
+  JSON). Every node serves the same envelope regardless of transport.
 - **`seq` echo + idempotency** — response echoes the request `seq` (already in §18); patch
   ops carry a `TAG_CONFIG_VERSION` so a stale/replayed edit is rejected, not misapplied.
 
@@ -3217,10 +3211,9 @@ keyboard keys already have (HID out to host + an attribute mirror for the editor
 - **Live-apply + instant revert** — edits take effect on the next keypress with no reflash,
   no reboot; `ROLLBACK_CONFIG` reverts to the active slot.
 - **Capability/metadata introspection** — `GET_BEHAVIOR_CATALOG`, `GET_KEYMAP_META`
-  (layers, positions, layout) so the editor is **generic across keyboards** — VIA's biggest
-  pain (per-board JSON) eliminated.
-- **Transport parity** — same verbs over USB + BLE + 2.4 GHz dongle bridge (Studio's BLE
-  path is slow/fragile; remappr's is uniform).
+  (layers, positions, layout) so the editor is **generic across keyboards** — no per-board
+  JSON.
+- **Transport parity** — same verbs over USB + BLE + 2.4 GHz dongle bridge.
 
 Security: gate write/patch verbs behind the existing unlock/secure path; idle re-lock.
 
@@ -3263,7 +3256,7 @@ remapprClientFirmware/src/config/         │ ── canonical schema + compiler
   normalize.ts    surface → canonical (expand mod_tap→tap_hold, "Ctrl+C"→key+mods,
                   resolve keycodes + layer names)
   keycodes.ts     CanonicalKeyId catalog (name/alias → canonical id)
-  compiler.ts     per-target compile; targets today: 'external-firmware' | 'external-firmware' | 'vendor-device'
+  compiler.ts     per-target compile
   compilers/      one module per target  ← ADD a 'remappr' target here
 
 Pipeline the board needs:
@@ -3363,7 +3356,7 @@ consumer keys. (Firmware-side: add the consumer/system HID interface.)
   (monotonic) in the header (§19). The `remappr` target maps JSON `schemaVersion` → blob
   `schema_version`, and bumps `config_version` per push so the firmware rejects stale configs.
 - `meta.vendorId/productId` → USB IDs (build-time, `REMAPPR_USBD_PID`); `meta.name` → product
-  string. `external-firmware.uid`/`unlockKeys` → security identity (Track D / §43.7 unlock).
+  string. The JSON's keyboard UID and unlock keys → security identity (Track D / §43.7 unlock).
 - Forward-compat: unknown blob tables are skipped (§19); the `remappr` target may emit tables the
   running firmware predates, and older firmware ignores them — same rule as the live-edit TLV
   (§43.7.1).
@@ -3385,7 +3378,7 @@ matching golden fixture on both sides) is the definition of done for "JSON confi
 
 ### 44.7 Validated against a real export
 
-Checked against `~/Downloads/my_keyboard.keymap (1).json` (a 42-key Corne, `target:"external-firmware"`):
+Checked against `~/Downloads/my_keyboard.keymap (1).json` (a 42-key Corne):
 
 - Root keys exactly `{schemaVersion:1, kind:"remappr.keymap", meta, keyboard, layers}`; the
   optional arrays (combos/tapDances/macros/modMorphs/holdTaps/conditionalLayers) are simply

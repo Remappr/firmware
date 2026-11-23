@@ -53,7 +53,7 @@ enum remappr_behavior_type {
 	REMAPPR_BH_MACRO,       /* play keymap->macros[`tap`] on press (§43.5) */
 	REMAPPR_BH_TOGGLE_LAYER,/* toggle layer `hold` in/out of the stack (TG) */
 	REMAPPR_BH_KEY_TOGGLE,  /* toggle usage `tap` held/released (key-lock)  */
-	REMAPPR_BH_KEY_REPEAT,  /* re-emit the last emitted key+mods (external-firmware repeat) */
+	REMAPPR_BH_KEY_REPEAT,  /* re-emit the last emitted key+mods (repeat key) */
 	REMAPPR_BH_CAPS_WORD,   /* modal: auto-shift letters until a word boundary */
 	REMAPPR_BH_SYSTEM,      /* fire a device system action (`tap`=action, §44.3) */
 	REMAPPR_BH_MOUSE,       /* mouse op: `tap`=op, `hold`=code; press/rel edges */
@@ -345,7 +345,7 @@ enum remappr_th_flavor {
 						    * the report while the
 						    * morphed sub is active */
 #define REMAPPR_BHF_MORPH_ANY_MOD        (1U << 3) /* mod-morph: morph when ANY
-						    * trigger mod is held (external-firmware
+						    * trigger mod is held (the
 						    * grave-escape shape) instead
 						    * of requiring all of them */
 #define REMAPPR_BHF_HOLD_TRIGGER_ON_RELEASE (1U << 4) /* tap-hold: an interrupting
@@ -376,8 +376,8 @@ enum remappr_th_flavor {
  *                         ALL trigger mods are held, or ANY of them with
  *                         REMAPPR_BHF_MORPH_ANY_MOD (grave-escape). With
  *                         REMAPPR_BHF_MORPH_SUPPRESS_MODS, `tap` (when
- *                         non-zero) is the explicit suppress mask (external-firmware
- *                         keep-mods = trigger & ~kept); tap = 0 suppresses
+ *                         non-zero) is the explicit suppress mask
+ *                         (keep-mods = trigger & ~kept); tap = 0 suppresses
  *                         the whole trigger mask (legacy)
  *   TAP_DANCE          -> sub_index/sub_count reference the per-tap-count subs
  *                         (sub[0] = 1 tap, sub[1] = 2 taps, …; tap counts past
@@ -530,7 +530,7 @@ enum remappr_slider_target {
 	REMAPPR_SLIDER_TARGET_COUNT, /* first unknown target */
 };
 
-/** A conditional layer (external-firmware tri-layer): while every layer in `if_layers` is
+/** A conditional layer (tri-layer): while every layer in `if_layers` is
  *  active, `then_layer` is auto-activated; removed once the set no longer holds.
  *  `then_layer` may itself satisfy another conditional (chaining). */
 struct remappr_conditional {
@@ -540,7 +540,7 @@ struct remappr_conditional {
 };
 
 /**
- * A key override (§43.5 Track B; external-firmware key_overrides). When `trigger` is pressed
+ * A key override (§43.5 Track B). When `trigger` is pressed
  * with every bit of `trigger_mods` held and no bit of `negative_mods` held, and
  * the active layer is enabled by `layers` (0 = any layer), the engine emits
  * `replacement` + `replacement_mods` instead of the trigger usage, with
@@ -560,7 +560,7 @@ struct remappr_key_override {
 };
 
 /**
- * A leader sequence (§43.5; external-firmware/external-firmware leader key). After a REMAPPR_BH_LEADER press
+ * A leader sequence (§43.5). After a REMAPPR_BH_LEADER press
  * opens leader capture, the usages of the next presses are matched against each
  * sequence's `usages`; an exact match fires `output` (as a complete tap) and
  * closes leader. `usages` are HID usages (so the same sequence works regardless
@@ -611,7 +611,7 @@ struct remappr_keymap {
 	const struct remappr_conditional *conditionals;
 	uint8_t                           num_conditionals;
 
-	/* Key overrides (§43.5; external-firmware key_overrides). NULL when none. */
+	/* Key overrides (§43.5). NULL when none. */
 	const struct remappr_key_override *key_overrides;
 	uint8_t                            num_key_overrides;
 

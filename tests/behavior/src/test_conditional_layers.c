@@ -1,5 +1,5 @@
 /*
- * Conditional-layers suite (§44.3, external-firmware tri-layer): while every layer in a
+ * Conditional-layers suite (§44.3, tri-layer): while every layer in a
  * conditional's if-set is active, its then-layer is auto-activated; it drops
  * once the set no longer holds. The engine reconciles conditionals before each
  * press resolves (resolve_cell is the only consumer of the active-layer set).
