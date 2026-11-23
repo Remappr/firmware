@@ -9,3 +9,4 @@ params: []
 recommended_for: [keyboard]
 requires: []
 token: false
+handlers: { press: modswap_press }
