@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+name: nkro
+id: 0x89
+const: NKRO
+uses: system
+set: { tap: NKRO_TOGGLE }
+summary: Toggle N-key rollover
+params: []

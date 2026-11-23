@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: haptic
+id: 0x8e
+const: HAPTIC
+uses: peripheral
+set: { tap: HAPTIC }
+summary: Run a haptic action
+params:
+  - { name: action, type: peripheral_arg, slot: hold }

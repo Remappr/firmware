@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: steno
+id: 0x92
+const: STENO
+uses: peripheral
+set: { tap: STENO }
+summary: Send a steno code
+params:
+  - { name: code, type: peripheral_arg, slot: hold }

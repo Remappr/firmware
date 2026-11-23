@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: midi
+id: 0x91
+const: MIDI
+uses: peripheral
+set: { tap: MIDI }
+summary: Send a MIDI code
+params:
+  - { name: code, type: peripheral_arg, slot: hold }

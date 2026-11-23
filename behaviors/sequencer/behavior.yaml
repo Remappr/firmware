@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: sequencer
+id: 0x93
+const: SEQUENCER
+uses: peripheral
+set: { tap: SEQUENCER }
+summary: Send a sequencer code
+params:
+  - { name: code, type: peripheral_arg, slot: hold }

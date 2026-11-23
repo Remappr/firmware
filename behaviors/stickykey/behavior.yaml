@@ -9,4 +9,3 @@ params:
   - { name: key, type: key, slot: tap }
 recommended_for: [keyboard]
 requires: [keyboard]
-token: false

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: audio
+id: 0x8f
+const: AUDIO
+uses: peripheral
+set: { tap: AUDIO }
+summary: Run an audio action
+params:
+  - { name: action, type: peripheral_arg, slot: hold }

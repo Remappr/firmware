@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: mousescroll
+id: 0x82
+const: MOUSE_SCROLL
+uses: mouse
+set: { tap: SCROLL }
+summary: Scroll while held
+params:
+  - { name: direction, type: direction, slot: hold }

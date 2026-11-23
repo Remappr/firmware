@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: backlight
+id: 0x83
+const: BACKLIGHT
+uses: light
+set: { hold: BACKLIGHT }
+summary: Run a backlight action
+params:
+  - { name: action, type: lighting_action, slot: tap }

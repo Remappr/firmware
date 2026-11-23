@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+name: cleareeprom
+id: 0x87
+const: CLEARSTORAGE
+uses: system
+set: { tap: CLEAR_STORAGE }
+summary: Wipe the stored config
+params: []
