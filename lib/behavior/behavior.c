@@ -508,14 +508,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 			e->auto_layer_on = true;
 		}
 		break;
-	case REMAPPR_BH_MACRO_RECORD:
-		/* Toggle recording into a dynamic-macro slot (§5.2-D). */
-		eng_dynmacro_record(e, (uint8_t)bh->tap);
-		break;
-	case REMAPPR_BH_MACRO_PLAY:
-		/* Replay a recorded dynamic-macro slot (§5.2-D). */
-		eng_dynmacro_play(e, pos, (uint8_t)bh->tap);
-		break;
 	case REMAPPR_BH_PERIPHERAL:
 		/* Forward a peripheral verb to the app's driver sink (§5.2-J). */
 		eng_consume_sticky_layer(e);
@@ -546,58 +538,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		if (e->sysctrl_cb != NULL) {
 			e->sysctrl_cb(e->sysctrl_user, bh->tap);
 		}
-		break;
-	case REMAPPR_BH_MOD_MORPH: {
-		/* `hold` = trigger mod mask; morph iff ALL those mods are held,
-		 * or ANY of them with MORPH_ANY_MOD (grave-escape: Shift OR GUI).
-		 * sub[0] = unmorphed, sub[1] = morphed (§43.3). */
-		uint8_t trig = (uint8_t)bh->hold;
-		bool any = (bh->flags & REMAPPR_BHF_MORPH_ANY_MOD) != 0U;
-		bool morphed = trig != 0U &&
-			       (any ? (e->held_mods & trig) != 0U
-				    : (e->held_mods & trig) == trig);
-		const struct remappr_behavior *sub =
-			remappr_keymap_sub(e->km, bh, morphed ? 1U : 0U);
-
-		if (sub == NULL) {
-			break;
-		}
-		/* A sub may itself be a composite; the decoder range-checks the
-		 * links but cannot rule out a cycle, so bound the nesting rather
-		 * than recurse until the stack overflows. */
-		if (e->composite_depth >= REMAPPR_BEHAVIOR_COMPOSITE_DEPTH) {
-			e->stats.composite_cutoffs++;
-			break;
-		}
-		/* Optionally drop mods from the report while morphed,
-		 * restored when this position releases. A non-zero `tap` is the
-		 * explicit suppress mask (keep-mods = trigger & ~kept);
-		 * tap = 0 suppresses the whole trigger mask (legacy blobs). */
-		if (morphed &&
-		    (bh->flags & REMAPPR_BHF_MORPH_SUPPRESS_MODS) != 0U) {
-			uint8_t sup = (uint8_t)bh->tap;
-
-			if (sup == 0U) {
-				sup = trig;
-			}
-			ps->morph_suppress = sup;
-			e->suppress_mods = (uint8_t)(e->suppress_mods | sup);
-		}
-		e->composite_depth++;
-		eng_apply_behavior(e, pos, sub, ev, prev_input, have_prev);
-		e->composite_depth--;
-		break;
-	}
-	case REMAPPR_BH_TAP_DANCE:
-		eng_start_tapdance(e, pos, bh, ev->time_us);
-		break;
-	case REMAPPR_BH_LEADER:
-		/* Open leader capture; the following keys form the sequence. */
-		eng_start_leader(e, pos, bh, ev->time_us);
-		break;
-	case REMAPPR_BH_MACRO:
-		eng_consume_sticky_layer(e);
-		eng_start_macro(e, pos, bh);
 		break;
 	case REMAPPR_BH_SYSTEM:
 		/* Momentary device action; fired on press via the app sink. */
