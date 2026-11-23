@@ -692,10 +692,10 @@ static void inject_heartbeat(uint16_t src, uint32_t hash)
 	inject_control(REMAPPR_PKT_HEARTBEAT, src, pl, sizeof(pl));
 }
 
-static void inject_input(uint16_t src, uint16_t input_id, bool pressed)
+static void inject_input_kind(uint8_t kind, uint16_t src, uint16_t input_id, bool pressed)
 {
 	struct remappr_input_event ev = {
-		.kind = REMAPPR_INPUT_KEY,
+		.kind = kind,
 		.pressed = pressed,
 		.src = (uint8_t)src,
 		.input_id = input_id,
@@ -705,6 +705,11 @@ static void inject_input(uint16_t src, uint16_t input_id, bool pressed)
 
 	zassert_true(n > 0, "input frame build failed (%d)", n);
 	uart_emul_put_rx_data(NB_UART, frame, (size_t)n);
+}
+
+static void inject_input(uint16_t src, uint16_t input_id, bool pressed)
+{
+	inject_input_kind(REMAPPR_INPUT_KEY, src, input_id, pressed);
 }
 
 /* Walk the main from detect through HELLO/assign/time-sync/config-check to
@@ -984,6 +989,79 @@ ZTEST(node_bus_main, test_join_forward_and_departure)
 		     "the child must be granted a short-id again");
 
 	/* Park the port the way the next drive_main_to_ready() expects. */
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(60));
+	remappr_node_bus_set_detect(0, true);
+}
+
+/* Consumer and system-control records are full-state: the usage while held, 0 on
+ * release. A departure must therefore send 0, once per kind, even after the held
+ * usage changed. An encoder detent holds nothing (`pressed` is its direction), and
+ * a slider move sharing a key's input_id must not untrack that key. */
+ZTEST(node_bus_main, test_departure_clears_held_usages)
+{
+	const uint16_t child = 7;
+
+	drive_main_to_ready(child);
+	sink_count = 0;
+	inject_input_kind(REMAPPR_INPUT_CONSUMER, child, 0x00E9, true);
+	inject_input_kind(REMAPPR_INPUT_CONSUMER, child, 0x00EA, true);
+	inject_input_kind(REMAPPR_INPUT_SYSCTRL, child, 0x0082, true);
+	inject_input_kind(REMAPPR_INPUT_ENCODER, child, 0, true);
+	inject_input(child, 0x0005, true);
+	inject_input_kind(REMAPPR_INPUT_SLIDER, child, 0x0005, false);
+	k_sleep(K_MSEC(40));
+	zassert_equal(sink_count, 6, "every live event is delivered");
+
+	sink_count = 0;
+	k_sleep(K_MSEC(400));
+	zassert_false(remappr_node_bus_port_ready(0), "port should have departed");
+	zassert_equal(sink_count, 3, "one release per held kind, got %u", sink_count);
+	zassert_equal(sink_evs[0].kind, REMAPPR_INPUT_CONSUMER, "consumer first");
+	zassert_equal(sink_evs[0].input_id, 0, "consumer must clear to 0");
+	zassert_false(sink_evs[0].pressed, "consumer release");
+	zassert_equal(sink_evs[1].kind, REMAPPR_INPUT_SYSCTRL, "sysctrl second");
+	zassert_equal(sink_evs[1].input_id, 0, "sysctrl must clear to 0");
+	zassert_false(sink_evs[1].pressed, "sysctrl release");
+	zassert_equal(sink_evs[2].kind, REMAPPR_INPUT_KEY, "key last");
+	zassert_equal(sink_evs[2].input_id, 0x0005, "a key releases its own id");
+	zassert_false(sink_evs[2].pressed, "key release");
+
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(60));
+	remappr_node_bus_set_detect(0, true);
+}
+
+/* A normal full-state release frees its slot: more press/release cycles than the
+ * tracker has slots (NB_PRESSED_MAX, subsys-private) must leave room for a key. */
+ZTEST(node_bus_main, test_usage_release_frees_its_slot)
+{
+	const uint16_t child = 7;
+
+	drive_main_to_ready(child);
+	sink_count = 0;
+	for (uint16_t i = 0; i < 16U; i++) {
+		inject_input_kind(REMAPPR_INPUT_CONSUMER, child, 0x0100 + i, true);
+		inject_input_kind(REMAPPR_INPUT_CONSUMER, child, 0, false);
+		if ((i & 3U) != 3U) {
+			continue;
+		}
+		k_sleep(K_MSEC(20)); /* drain a batch before the RX FIFO fills */
+		zassert_equal(sink_count, 8, "batch delivered, got %u", sink_count);
+		sink_count = 0;
+	}
+
+	inject_input(child, 0x0005, true);
+	k_sleep(K_MSEC(40));
+	zassert_equal(sink_count, 1, "key press delivered");
+
+	k_sleep(K_MSEC(400));
+	zassert_false(remappr_node_bus_port_ready(0), "port should have departed");
+	zassert_equal(sink_count, 2, "the key must still be tracked, got %u", sink_count);
+	zassert_equal(sink_evs[1].kind, REMAPPR_INPUT_KEY, "key release");
+	zassert_equal(sink_evs[1].input_id, 0x0005, "released wrong key");
+	zassert_false(sink_evs[1].pressed, "synthesized event must be a release");
+
 	remappr_node_bus_set_detect(0, false);
 	k_sleep(K_MSEC(60));
 	remappr_node_bus_set_detect(0, true);
