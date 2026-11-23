@@ -9,3 +9,5 @@ params:
   - { name: term, type: ms, slot: tap }
 recommended_for: [keyboard]
 requires: []
+handlers: { press: tunetapterm_press }
+latches: true
