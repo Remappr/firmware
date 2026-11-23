@@ -463,34 +463,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 
 	switch (bh->type) {
 #include <remappr/behavior_press.gen.inc>
-	case REMAPPR_BH_MOD_TAP:
-	case REMAPPR_BH_LAYER_TAP:
-	case REMAPPR_BH_AUTO_SHIFT: {
-		uint32_t qt = MS_US(bh->quick_tap_ms);
-		uint32_t ri = MS_US(bh->require_prior_idle_ms);
-
-		/* quick_tap: re-press of this key within the window = tap. */
-		if (bh->quick_tap_ms != 0U &&
-		    (ev->time_us - ps->last_release_us) <= qt) {
-			eng_consume_sticky_layer(e);
-			eng_output_usage(e, pos, bh->tap);
-			break;
-		}
-		/* require_prior_idle: typing fast suppresses the hold. */
-		if (bh->require_prior_idle_ms != 0U && have_prev &&
-		    (ev->time_us - prev_input) < ri) {
-			eng_consume_sticky_layer(e);
-			eng_output_usage(e, pos, bh->tap);
-			break;
-		}
-		eng_start_pending(e, pos, bh, ev->time_us);
-		break;
-	}
-	case REMAPPR_BH_LAYER_TAP_TOGGLE:
-		/* Tap-hold: hold past term = momentary layer; tap = toggle it (§5.2-B).
-		 * The split runs through the shared tap-hold pending machinery. */
-		eng_start_pending(e, pos, bh, ev->time_us);
-		break;
 	case REMAPPR_BH_GUI_LOCK:
 		/* Mask / unmask the GUI keys from the report (§5.2-I). */
 		e->gui_locked = lock_apply(e->gui_locked, (uint8_t)bh->tap);
@@ -499,10 +471,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_SECURE:
 		/* Lock / unlock key input (§5.2-I). Reached even while locked. */
 		e->secure_locked = lock_apply(e->secure_locked, (uint8_t)bh->tap);
-		break;
-	case REMAPPR_BH_TUNE_TERM:
-		/* Runtime override of the tap/hold term (0 = back to keymap default). */
-		eng_set_tap_term_override(e, bh->tap);
 		break;
 	case REMAPPR_BH_UNICODE:
 		/* Type a Unicode codepoint (§5.2-E). The sink callback fires first

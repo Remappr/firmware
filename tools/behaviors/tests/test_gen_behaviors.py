@@ -257,6 +257,20 @@ def test_package_with_handlers_needs_code_and_test(tmp_path):
     assert gen.load_behaviors(tmp_path)[0].handlers == {"press": "sample_press"}
 
 
+def test_shared_engine_helper_needs_no_package_code(tmp_path):
+    write_catalog(tmp_path, manifest(handlers={"press": "eng_shared_press"}))
+    (tmp_path / "sample" / "test.c").write_text("", encoding="utf-8")
+    behaviors = gen.load_behaviors(tmp_path)
+    assert "sample.c" not in gen.render_c_packages(behaviors)
+
+
+def test_behaviors_sharing_a_handler_share_a_case():
+    shared = {"press": "eng_shared_press"}
+    behaviors = [parse(handlers=shared), parse(name="other", id=51, const="OTHER", handlers=shared)]
+    assert ("case REMAPPR_BH_SAMPLE:\n\tcase REMAPPR_BH_OTHER:\n"
+            "\t\teng_shared_press(e, pos, bh, &ctx);\n\t\tbreak;") in gen.render_c_press(behaviors)
+
+
 def test_timer_order_must_be_unique():
     timer = {"tick": "a_tick", "deadline": "a_due", "order": 1}
     behaviors = [parse(handlers=timer),
@@ -290,7 +304,8 @@ def test_repo_moved_packages_have_handlers():
     behaviors = {b.name: b for b in gen.load_behaviors(ROOT / "behaviors")}
     for name in ("key", "mods", "repeat", "altrepeat", "keylock", "capsword",
                  "stickykey", "stickymod", "block", "pass", "momentary", "setbase",
-                 "setbasesaved", "togglelayer", "stickylayer", "layermod", "layerlock"):
+                 "setbasesaved", "togglelayer", "stickylayer", "layermod", "layerlock",
+                 "modtap", "layertap", "autoshift", "taptoggle", "tunetapterm"):
         assert behaviors[name].handlers is not None, name
 
 
