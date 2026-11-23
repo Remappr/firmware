@@ -92,6 +92,7 @@ ALIAS_OPTIONAL_FIELDS = frozenset({"set", "token", "category", "recommended_for"
 PARAM_FIELDS = frozenset({"name", "type", "slot"})
 HANDLER_FIELDS = frozenset({"press", "tick", "deadline", "order"})
 TIMER_FIELDS = frozenset({"tick", "deadline", "order"})
+ENGINE_HELPER_PREFIX = "eng_"  # a handler the engine provides, shared by packages
 CONST_RE = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 NAME_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 
@@ -295,6 +296,12 @@ def resolve_aliases(behaviors: list[Behavior]) -> list[Behavior]:
     return resolved
 
 
+def _owns_code(behavior: Behavior) -> bool:
+    """False when every handler is a shared engine helper (named eng_*)."""
+    names = [str(value) for field, value in (behavior.handlers or {}).items() if field != "order"]
+    return any(not name.startswith(ENGINE_HELPER_PREFIX) for name in names)
+
+
 def check_timer_order(behaviors: list[Behavior]) -> None:
     """Timer owners run in a fixed order, so two cannot share a position."""
     seen: dict[int, str] = {}
@@ -311,7 +318,7 @@ def _check_package_files(behavior: Behavior, folder: Path) -> None:
     if behavior.handlers is None:
         return
     _require((folder / "test.c").is_file(), str(folder), "missing required test.c")
-    if behavior.handlers:
+    if _owns_code(behavior):
         _require((folder / f"{behavior.name}.c").is_file(), str(folder),
                  f"missing {behavior.name}.c")
 
@@ -472,14 +479,20 @@ def _timer_owners(behaviors: list[Behavior]) -> list[Behavior]:
 
 
 def render_c_packages(behaviors: list[Behavior]) -> str:
-    rows = "".join(f'#include "{b.name}/{b.name}.c"\n' for b in behaviors if b.handlers)
+    rows = "".join(f'#include "{b.name}/{b.name}.c"\n' for b in behaviors if _owns_code(b))
     return _banner("/*", "*/") + rows
 
 
 def render_c_press(behaviors: list[Behavior]) -> str:
-    cases = "".join(
-        f"\tcase REMAPPR_BH_{b.const}:\n\t\t{b.handlers['press']}(e, pos, bh, &ctx);\n\t\tbreak;\n"
-        for b in behaviors if _has_code(b))
+    # Behaviors sharing a handler share a case, so it has one call site and inlines.
+    groups: dict[str, list[str]] = {}
+    for behavior in behaviors:
+        if _has_code(behavior):
+            groups.setdefault(behavior.handlers["press"], []).append(behavior.const)
+    cases = ""
+    for press, consts in groups.items():
+        cases += "".join(f"\tcase REMAPPR_BH_{const}:\n" for const in consts)
+        cases += f"\t\t{press}(e, pos, bh, &ctx);\n\t\tbreak;\n"
     return _banner("/*", "*/") + cases
 
 

@@ -67,6 +67,9 @@ latches: true            # optional; stays active after release until cleared
 The engine includes each `<name>.c` into one source file, so handlers are
 `static inline`, take `(e, pos, bh, ctx)` and use `<remappr/behavior_api.h>`.
 
+A handler named `eng_*` is a shared engine helper, so a package that only uses
+one needs no `<name>.c`. Behaviors sharing a handler share one switch case.
+
 ## Adding a behavior
 
 1. Create `behaviors/<name>/behavior.yaml` with the next free ID.
