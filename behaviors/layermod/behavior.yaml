@@ -10,3 +10,4 @@ params:
   - { name: mods, type: mods, slot: tap }
 recommended_for: [keyboard]
 requires: []
+handlers: { press: layermod_press }
