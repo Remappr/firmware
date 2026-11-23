@@ -486,51 +486,10 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		eng_start_pending(e, pos, bh, ev->time_us);
 		break;
 	}
-	case REMAPPR_BH_MOMENTARY:
-		eng_push_owned_layer(e, pos, bh->hold);
-		break;
-	case REMAPPR_BH_TO:
-		if (eng_layer_valid(e, bh->hold)) {
-			e->base_layer = (uint8_t)bh->hold;
-		}
-		break;
-	case REMAPPR_BH_STICKY_LAYER:
-		if (eng_layer_valid(e, bh->hold)) {
-			e->sticky_layer = (int16_t)bh->hold;
-		}
-		break;
-	case REMAPPR_BH_LAYER_MOD: {
-		/* Momentary layer + held mods (§5.2-B): push the layer and assert the
-		 * mods, both owned by this position so its release pops / clears them. */
-		uint8_t mods = (uint8_t)bh->tap;
-
-		eng_push_owned_layer(e, pos, bh->hold);
-		if (mods != 0U) {
-			e->held_mods |= mods;
-			ps->out_mods = (uint8_t)(ps->out_mods | mods);
-		}
-		ps->has_output = true;
-		eng_emit(e);
-		break;
-	}
 	case REMAPPR_BH_LAYER_TAP_TOGGLE:
 		/* Tap-hold: hold past term = momentary layer; tap = toggle it (§5.2-B).
 		 * The split runs through the shared tap-hold pending machinery. */
 		eng_start_pending(e, pos, bh, ev->time_us);
-		break;
-	case REMAPPR_BH_LAYER_LOCK:
-		/* Pin the current top layer until re-pressed (§5.2-B). */
-		eng_toggle_layer(e, active_layer_now(e));
-		break;
-	case REMAPPR_BH_TO_SAVED:
-		/* Set the base layer like TO, then signal the app to persist it. */
-		if (!eng_layer_valid(e, bh->hold)) {
-			break;
-		}
-		e->base_layer = (uint8_t)bh->hold;
-		if (e->base_persist_cb != NULL) {
-			e->base_persist_cb(e->base_persist_user, (uint8_t)bh->hold);
-		}
 		break;
 	case REMAPPR_BH_GUI_LOCK:
 		/* Mask / unmask the GUI keys from the report (§5.2-I). */
@@ -671,9 +630,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_MACRO:
 		eng_consume_sticky_layer(e);
 		eng_start_macro(e, pos, bh);
-		break;
-	case REMAPPR_BH_TOGGLE_LAYER:
-		eng_toggle_layer(e, bh->hold);
 		break;
 	case REMAPPR_BH_SYSTEM:
 		/* Momentary device action; fired on press via the app sink. */
