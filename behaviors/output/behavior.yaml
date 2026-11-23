@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: output
+id: 18
+const: OUTPUT
+family: core
+category: connectivity
+summary: Change the output route or profile
+params:
+  - { name: route, type: output_action, slot: tap }
+recommended_for: [keyboard, mouse, joystick]
+requires: []

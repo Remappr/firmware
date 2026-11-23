@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+name: pass
+id: 1
+const: TRANS
+family: core
+category: keys
+summary: Use the binding from the layer below
+params: []
+recommended_for: [keyboard, mouse, joystick]
+requires: []

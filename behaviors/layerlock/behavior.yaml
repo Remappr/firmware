@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+name: layerlock
+id: 26
+const: LAYER_LOCK
+family: core
+category: layers
+summary: Keep the current top layer on until pressed again
+params: []
+recommended_for: [keyboard, mouse, joystick]
+requires: []

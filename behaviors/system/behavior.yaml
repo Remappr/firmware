@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: system
+id: 16
+const: SYSTEM
+family: core
+category: system
+summary: Run a device system action
+params:
+  - { name: action, type: system_action, slot: tap }
+recommended_for: [keyboard, mouse, joystick]
+requires: []

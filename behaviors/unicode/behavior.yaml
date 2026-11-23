@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: unicode
+id: 31
+const: UNICODE
+family: unicode
+category: text
+summary: Type a Unicode character
+params:
+  - { name: codepoint, type: codepoint, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]

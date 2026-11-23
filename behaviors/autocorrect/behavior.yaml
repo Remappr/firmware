@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: autocorrect
+id: 32
+const: AUTOCORRECT
+family: core
+category: text
+summary: Control on-device autocorrect
+params:
+  - { name: action, type: lock_action, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]

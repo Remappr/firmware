@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: momentary
+id: 5
+const: MOMENTARY
+family: core
+category: layers
+summary: Turn a layer on while held
+params:
+  - { name: layer, type: layer, slot: hold }
+recommended_for: [keyboard, mouse, joystick]
+requires: []

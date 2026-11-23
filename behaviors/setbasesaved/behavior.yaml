@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: setbasesaved
+id: 27
+const: TO_SAVED
+family: core
+category: layers
+summary: Switch the base layer and keep it after reboot
+params:
+  - { name: layer, type: layer, slot: hold }
+recommended_for: [keyboard, mouse, joystick]
+requires: []

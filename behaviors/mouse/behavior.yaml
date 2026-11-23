@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name: mouse
+id: 17
+const: MOUSE
+family: core
+category: pointer
+summary: Run a pointer action
+params:
+  - { name: op, type: mouse_op, slot: tap }
+  - { name: code, type: mouse_code, slot: hold }
+recommended_for: [keyboard, mouse]
+requires: [pointer]

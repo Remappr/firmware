@@ -219,49 +219,10 @@ enum remappr_personality kb_adapter_personality =
 /* ---- Keymap layers from `actions` (keymap-dsl §5.2/§5.4) ------------------
  *
  * Each layer_* child of the keymap node carries an `actions` phandle-array — one
- * action token per engine position. A token's bh-type (RBH_*, asserted equal to
+ * action token per engine position. A token's bh-type (RBH_*, generated with
  * REMAPPR_BH_*) becomes the cell type; its param cells fill tap/hold per the
  * §5.2 field semantics. layout assembles eng_cells[layer*positions + pos];
  * undefined layers (< max-layers, no node) stay transparent (&pass). */
-
-/* RBH_* (devicetree) must equal REMAPPR_BH_* (engine) — one vocabulary (§0.5). */
-BUILD_ASSERT(RBH_NONE == REMAPPR_BH_NONE && RBH_TRANS == REMAPPR_BH_TRANS &&
-		     RBH_KEY == REMAPPR_BH_KEY &&
-		     RBH_MOD_TAP == REMAPPR_BH_MOD_TAP &&
-		     RBH_LAYER_TAP == REMAPPR_BH_LAYER_TAP &&
-		     RBH_MOMENTARY == REMAPPR_BH_MOMENTARY &&
-		     RBH_TO == REMAPPR_BH_TO &&
-		     RBH_STICKY_MOD == REMAPPR_BH_STICKY_MOD &&
-		     RBH_STICKY_LAYER == REMAPPR_BH_STICKY_LAYER &&
-		     RBH_TOGGLE_LAYER == REMAPPR_BH_TOGGLE_LAYER &&
-		     RBH_KEY_TOGGLE == REMAPPR_BH_KEY_TOGGLE &&
-		     RBH_KEY_REPEAT == REMAPPR_BH_KEY_REPEAT &&
-		     RBH_CAPS_WORD == REMAPPR_BH_CAPS_WORD &&
-		     RBH_SYSTEM == REMAPPR_BH_SYSTEM &&
-		     RBH_AUTO_SHIFT == REMAPPR_BH_AUTO_SHIFT &&
-		     RBH_LEADER == REMAPPR_BH_LEADER &&
-		     RBH_MOUSE == REMAPPR_BH_MOUSE &&
-		     RBH_OUTPUT == REMAPPR_BH_OUTPUT &&
-		     RBH_LIGHTING == REMAPPR_BH_LIGHTING &&
-		     RBH_KEY_MODS == REMAPPR_BH_KEY_MODS &&
-		     RBH_ALT_REPEAT == REMAPPR_BH_ALT_REPEAT &&
-		     RBH_LAYER_MOD == REMAPPR_BH_LAYER_MOD &&
-		     RBH_TAP_TOGGLE == REMAPPR_BH_LAYER_TAP_TOGGLE &&
-		     RBH_LAYER_LOCK == REMAPPR_BH_LAYER_LOCK &&
-		     RBH_TO_SAVED == REMAPPR_BH_TO_SAVED &&
-		     RBH_GUI_LOCK == REMAPPR_BH_GUI_LOCK &&
-		     RBH_SECURE == REMAPPR_BH_SECURE &&
-		     RBH_TUNE_TERM == REMAPPR_BH_TUNE_TERM &&
-		     RBH_UNICODE == REMAPPR_BH_UNICODE &&
-		     RBH_AUTOCORRECT == REMAPPR_BH_AUTOCORRECT &&
-		     RBH_AUTO_LAYER == REMAPPR_BH_AUTO_LAYER &&
-		     RBH_MACRO_RECORD == REMAPPR_BH_MACRO_RECORD &&
-		     RBH_MACRO_PLAY == REMAPPR_BH_MACRO_PLAY &&
-		     RBH_PERIPHERAL == REMAPPR_BH_PERIPHERAL &&
-		     RBH_CONSUMER == REMAPPR_BH_CONSUMER &&
-		     RBH_SYS_CTRL == REMAPPR_BH_SYS_CTRL &&
-		     RBH_STICKY_KEY == REMAPPR_BH_STICKY_KEY,
-	     "RBH_* (dt-bindings) must mirror enum remappr_behavior_type");
 
 /* §5.2-F/G/H + §5.5: the action VALUE mirrors (dt-bindings/remappr/actions.h)
  * must equal their C enums so devicetree, the blob and the engine share one

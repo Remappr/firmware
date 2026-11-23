@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: stickymod
+id: 7
+const: STICKY_MOD
+family: core
+category: keys
+summary: Apply modifiers to the next key
+params:
+  - { name: mods, type: mods, slot: hold }
+recommended_for: [keyboard]
+requires: [keyboard]

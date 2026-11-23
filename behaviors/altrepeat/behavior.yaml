@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+name: altrepeat
+id: 23
+const: ALT_REPEAT
+family: core
+category: keys
+summary: Press the directional opposite of the last key
+params: []
+recommended_for: [keyboard]
+requires: [keyboard]
