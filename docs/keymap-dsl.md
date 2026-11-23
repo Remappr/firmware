@@ -8,10 +8,10 @@ defaults omitted. Phased build (§10). **The full §5.2 action catalog is comple
 
 ## 0. Naming policy (hard rule)
 
-**No external-firmware or external-firmware identifiers appear anywhere** — not in bindings, macros, properties,
+**No identifiers from other firmware appear anywhere** — not in bindings, macros, properties,
 keycodes, comments, or docs. The vocabulary below is original. Prior-art firmwares
 informed *which features exist*; none of their names are used. (Their docs are
-inspiration only; external-firmware is MIT, external-firmware is GPL — we copy neither text nor code.)
+inspiration only; we copy neither text nor code.)
 
 Wire convention: little-endian, as today.
 

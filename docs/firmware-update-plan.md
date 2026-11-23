@@ -85,8 +85,8 @@ Other facts that shape the design:
 - Every `app/*/VERSION` is 0.1.0; the coprocessor reports no version.
 - The app is Electron (Node: libusb, serial ports, file system) and also builds
   for the web (WebHID, WebUSB, WebSerial, File System Access, Chromium only).
-- The product JSON already names a bootloader (`keyboard.controller.bootloader`,
-  external-firmware's vocabulary: `stm32-dfu`, `uf2boot`, `wb32-dfu`, `rp2040`, …) and has a
+- The product JSON already names a bootloader (`keyboard.controller.bootloader`:
+  `stm32-dfu`, `uf2boot`, `wb32-dfu`, `rp2040`, …) and has a
   `bootloader` keymap action that reaches the blob. Nothing in the firmware
   build reads the former, and the action only reboots (`kb_sinks.c:128`; it
   sets a boot mode only if `CONFIG_RETENTION_BOOT_MODE`, which no image
@@ -199,9 +199,9 @@ not a UF2 bootloader is on the board.)
 
 The JSON names its bootloader by catalog name (`update.bootloader`). When it is
 omitted, it comes from the controller entry (a `promicro`-class development
-board implies `adafruit-nrf52`). A JSON imported from external-firmware already carries
+board implies `adafruit-nrf52`). An imported JSON may already carry
 `keyboard.controller.bootloader` (`stm32-dfu`, `uf2boot`, `wb32-dfu`, …); the
-importer maps that to a catalog name with a data table, so no external-firmware name reaches
+importer maps that to a catalog name with a data table, so no foreign name reaches
 the firmware (the keymap-DSL rule).
 
 Sketch (names not final): the catalog entry for ST's U5 ROM bootloader, and
@@ -600,7 +600,7 @@ cannot yet; companion track J closes that.
 - **Level A and B**: the device checks the MCUboot signature, with one key per
   image class (D4). A forged image does not boot.
 - **Level C**: the device takes anything. That is how these bootloaders work,
-  the same for every external-firmware or external-firmware board. The app checks the manifest signature and
+  the same for any board that uses them. The app checks the manifest signature and
   the hash before writing, so a user is protected from a bad download, but not
   from someone with physical access and another tool.
 - `ENTER_BOOTLOADER` is sealed (§19) when control auth is on, so a host program
@@ -774,7 +774,7 @@ manual entry, unit match, config intact afterwards.
 Adding a bootloader family: a catalog `.dtsi`; a route kind (enum value,
 mirrored in `protocol.ts` and `control_cli.py`); a host backend in both; an
 artifact rule in `tools/fwpkg`; the serial-derivation rule for matching; a row
-in the importer's external-firmware-name map if external-firmware has a name for it; the app's manual-entry
+in the importer's bootloader-name map if the source format names it; the app's manual-entry
 text if its hand entry is a new kind; and an entry method if software entry is
 new.
 
@@ -867,7 +867,7 @@ product hand overlays are deleted; bench fixtures stay.
    ECDSA dev key per class in `keys/dev/` (D4); `tools/fwpkg` and the package.
    Cross-repo, mirrored per the wire rule: the JSON schema's `update` section,
    board-gen emitting it and the build identity (hardware hash), the importer's
-   external-firmware-name map, and track J1 (the coverage check and the build recipe). *Done when* every board in the repo reports its routes and
+   bootloader-name map, and track J1 (the coverage check and the build recipe). *Done when* every board in the repo reports its routes and
    build identity, a generated shield and a hand overlay with the same fields
    build the same routes, a keymap-only JSON change leaves the hardware hash
    unchanged, and CI builds a package for each board.

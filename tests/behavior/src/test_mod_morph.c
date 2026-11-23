@@ -146,7 +146,7 @@ ZTEST(mod_morph, test_partial_trigger_any_semantics_morphs)
 	zassert_false(cap_key_ever(U_A), "unmorphed sub must not fire");
 }
 
-/* ---- explicit suppress mask (external-firmware keep-mods) -------------------------------- */
+/* ---- explicit suppress mask (keep-mods) ------------------------------------ */
 
 ZTEST(mod_morph, test_explicit_suppress_mask_keeps_other_mods)
 {

@@ -40,7 +40,7 @@
 	 * was HW-proven on the Nucleo. Do not re-add a slower override here — it
 	 * negates the binding's press/release tuning. */
 
-	/* Physical wiring, listed directly (external-firmware shape): rows D5/D6/D7/A0, cols
+	/* Physical wiring, listed directly: rows D5/D6/D7/A0, cols
 	 * D2/D3/D4/A1. In row2col the rows are the driven strobes (active-low) and
 	 * the cols are the sensed inputs (pull-up, active-low). The driver normalizes
 	 * events to logical (row, col), so the keymap below stays natural. */

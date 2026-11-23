@@ -13,7 +13,7 @@ Covers, in order shipped:
 2. **Remote pairing verbs** (§5.9) — `OPEN_PAIR_WINDOW` (0x03) + `FORGET_NODE`
    (0x04): pair / forget a node from the host, no physical button.
 3. **Fast dongle connect** — the legacy probe is capped at 400 ms.
-4. **Multi-firmware HID** — the Electron app surfaces external-firmware/VIA/vendor-device too.
+4. **Multi-firmware HID** — the Electron app surfaces other firmware families too.
 
 The pure decode/flood/dispatch and the wire builders are already unit-tested
 (`tests/dongle_hub` 23/23, control-client vitest 57/57); this proves the on-air
@@ -35,7 +35,7 @@ open, per `app/dongle/src/led.h`).
 
 Host side uses the golden CLI `tools/control_cli/control_cli.py` (needs
 `pip install hidapi`; Linux needs hidraw access to a `0x1209` device). The app is
-the Electron renderer (`studio-app-original`) with the control client
+the Electron renderer (`remappr`) with the control client
 (`remapprClientFirmware`). VID `0x1209`, dongle PID `0x0002`, keyboard PID
 `0x0001`.
 
@@ -109,7 +109,7 @@ the Electron renderer (`studio-app-original`) with the control client
      directly-attached keyboard still connects instantly (it answers the legacy
      probe).
 2. On the **desktop (Electron)** app, with a non-Remappr board also plugged in
-   (external-firmware/VIA or vendor-device):
+   (any other firmware family):
    - **Expect:** the HID chooser lists the non-Remappr device too (match-any over
      every firmware family's filter), not just the Remappr device.
    - **Fail signal:** only Remappr devices appear → `hidDiscoveryAll()` /

@@ -11,7 +11,7 @@
  * the firmware reads to interpret the element's cell. The cell name is `val`
  * (see the remappr,key-attr binding).
  *
- * No external-firmware / external-firmware identifiers (keymap-dsl §0).
+ * No identifiers from other firmware (keymap-dsl §0).
  */
 
 #include <dt-bindings/remappr/layout.h>

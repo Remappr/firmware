@@ -1,5 +1,5 @@
 /*
- * Leader-key suite (§43.5; external-firmware/external-firmware leader). A REMAPPR_BH_LEADER press opens
+ * Leader-key suite (§43.5). A REMAPPR_BH_LEADER press opens
  * capture; the next keys' usages match against keymap->leaders[]. An exact match
  * fires the sequence output as a complete tap and closes leader; an invalid
  * prefix or a lapsed per-key window cancels it. Captured keys never type.

@@ -1,7 +1,7 @@
 /*
  * nrf52840_test shield — Wolffyx custom 14-key macropad.
  *
- * Ported 1:1 from the external-firmware shield (github.com/Wolffyx/nrf52840_test):
+ * Ported 1:1 from the original shield (github.com/Wolffyx/nrf52840_test):
  *   - 4x4 key matrix, col2row, read by the Zephyr input subsystem
  *     (gpio-kbd-matrix -> input-keymap), then handed to the Remappr behavior
  *     engine. Only 14 of the 16 intersections are populated.
@@ -62,7 +62,7 @@
 		debounce-up-ms = <5>;
 
 		/* col2row: rows are inputs (pull-down, active-high), columns are
-		 * the active-high strobe outputs — matches the external-firmware source. */
+		 * the active-high strobe outputs — matches the original shield. */
 		row-gpios =
 			<&gpio1 15 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>,
 			<&gpio1 13 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>,

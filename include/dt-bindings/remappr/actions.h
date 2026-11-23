@@ -9,7 +9,7 @@
  * devicetree cannot reference a C enumerator — the VALUES are the one shared
  * vocabulary across JSON / devicetree / RMBC blob / engine (keymap-dsl §0.5).
  * the keyboard image BUILD_ASSERTs each mirror == its enum so they can never
- * silently drift. No external-firmware / external-firmware identifiers (keymap-dsl §0).
+ * silently drift. No identifiers from other firmware (keymap-dsl §0).
  */
 
 #ifndef DT_BINDINGS_REMAPPR_ACTIONS_H_

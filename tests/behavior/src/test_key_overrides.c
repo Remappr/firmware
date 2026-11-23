@@ -1,5 +1,5 @@
 /*
- * Key-overrides suite (§43.5 Track B; external-firmware key_overrides): a global rule table
+ * Key-overrides suite (§43.5 Track B): a global rule table
  * checked on a plain KEY press. A rule maps (trigger usage + held mods, with a
  * negative-mod mask and per-layer gate) to a replacement usage + mods, and can
  * suppress the trigger mods from the report while active.
