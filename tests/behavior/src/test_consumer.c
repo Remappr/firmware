@@ -92,4 +92,61 @@ ZTEST(consumer, test_plain_key_does_not_fire_consumer)
 	zassert_true(cap_key_ever(U_A), "plain key A still types");
 }
 
+ZTEST(consumer, test_owner_release_does_not_refire_older)
+{
+	build_consumer(true);
+
+	press(0, MS(0));  /* VolUp */
+	press(1, MS(5));  /* VolDown, the owner */
+	zassert_equal(g_cons[g_cons_count - 1], RC_VOL_DOWN);
+
+	release(1, MS(10));
+	zassert_equal(g_cons_count, 3, "the older usage was sent again");
+	zassert_equal(g_cons[2], 0);
+
+	release(0, MS(20));
+	zassert_equal(g_cons_count, 3, "a non-owner release reached the host");
+}
+
+ZTEST(consumer, test_older_release_keeps_newest)
+{
+	build_consumer(true);
+
+	press(0, MS(0));
+	press(1, MS(5));
+	release(0, MS(10));
+	zassert_equal(g_cons_count, 2, "the host value did not change");
+
+	release(1, MS(20));
+	zassert_equal(g_cons_count, 3);
+	zassert_equal(g_cons[2], 0);
+}
+
+ZTEST(consumer, test_same_usage_on_two_positions)
+{
+	build_consumer(true);
+	co_cells[1].tap = RC_VOL_UP;
+
+	press(0, MS(0));
+	press(1, MS(5));
+	release(0, MS(10));
+	zassert_equal(g_cons[g_cons_count - 1], RC_VOL_UP, "pos1 still holds it");
+
+	release(1, MS(20));
+	zassert_equal(g_cons[g_cons_count - 1], 0);
+}
+
+ZTEST(consumer, test_quiesce_releases_once)
+{
+	build_consumer(true);
+
+	press(0, MS(0));
+	press(1, MS(5));
+	g_cons_count = 0;
+
+	remappr_engine_quiesce(&g_eng);
+	zassert_equal(g_cons_count, 1, "a held usage was re-asserted during release-all");
+	zassert_equal(g_cons[0], 0);
+}
+
 ZTEST_SUITE(consumer, NULL, NULL, NULL, NULL, NULL);

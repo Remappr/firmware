@@ -14,6 +14,7 @@
 
 /* One adapter per image (the app owns a single engine). */
 static struct {
+	struct remappr_engine       *engine;
 	enum remappr_personality     personality;
 	remappr_personality_route_cb route;
 	void                        *user;
@@ -84,6 +85,7 @@ void remappr_personality_adapter_init(struct remappr_engine *engine,
 				      remappr_personality_route_cb route,
 				      void *user)
 {
+	adapter.engine = engine;
 	adapter.personality = personality;
 	adapter.route = route;
 	adapter.user = user;
@@ -108,11 +110,29 @@ void remappr_personality_adapter_set_action_bindings(
 	act_binding_count = (bindings != NULL) ? count : 0U;
 }
 
+/* A Consumer binding shares the engine's one-usage channel, so its edges go
+ * through the engine's held owner and come back via on_consumer. */
+static void emit_binding(uint16_t position, const struct remappr_action *a, bool pressed)
+{
+	struct remappr_output_descriptor desc;
+
+	if (a->kind != REMAPPR_ACT_CONSUMER || adapter.engine == NULL) {
+		emit(a, pressed);
+		return;
+	}
+	if (remappr_action_resolve(adapter.personality, a, pressed, &desc) !=
+	    REMAPPR_ACTION_OK) {
+		return;
+	}
+	remappr_engine_binding_consumer(adapter.engine, position,
+					pressed ? desc.u.consumer.usage : 0U);
+}
+
 bool remappr_personality_adapter_key(uint16_t position, bool pressed)
 {
 	for (size_t i = 0U; i < act_binding_count; i++) {
 		if (act_bindings[i].position == position) {
-			emit(&act_bindings[i].action, pressed);
+			emit_binding(position, &act_bindings[i].action, pressed);
 			return true;
 		}
 	}
