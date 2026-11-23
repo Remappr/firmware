@@ -8,3 +8,4 @@ summary: Use the binding from the layer below
 params: []
 recommended_for: [keyboard, mouse, joystick]
 requires: []
+handlers: {}

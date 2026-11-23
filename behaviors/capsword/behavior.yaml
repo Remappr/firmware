@@ -8,3 +8,4 @@ summary: Shift letters until the word ends
 params: []
 recommended_for: [keyboard]
 requires: [keyboard]
+handlers: { press: capsword_press, tick: capsword_tick, deadline: capsword_deadline, order: 20 }

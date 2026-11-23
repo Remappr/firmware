@@ -2,7 +2,12 @@
 
 Every behavior is one folder here. The build reads each `behavior.yaml` and
 generates the C enum, the devicetree IDs and keymap tokens, the family gate, the
-parameter lowering and the keymap-build parameter checks.
+parameter lowering and the engine dispatch. It also checks every keymap parameter
+and fails with the key and the limit:
+
+```text
+layer_1 position 3: &momentary layer 7 is out of range (keymap has 4 layers)
+```
 
 ```yaml
 name: momentary          # folder name and keymap token (&momentary)
@@ -27,8 +32,9 @@ it is 0 when set from a keymap.
 ## Aliases
 
 An alias is a keymap shortcut for another behavior with some fields fixed. It has
-only a manifest, inherits its target's family, category and outputs, and is
-replaced by its target before a config blob or the engine sees it.
+only a manifest and is replaced by its target before a config blob or the engine
+sees it. It inherits its target's family, and also its `category`,
+`recommended_for` and `requires` unless it sets its own.
 
 ```yaml
 name: mousebtn           # folder name and keymap token (&mousebtn)
@@ -41,18 +47,38 @@ params:
   - { name: button, type: button, slot: hold }
 ```
 
+## Handlers
+
+A package with a `handlers` field owns its engine code in `<name>.c` and must have
+a `test.c`. Behaviors without the field are still handled in `lib/behavior/` until
+their family moves.
+
+```yaml
+handlers: { press: capsword_press, tick: capsword_tick, deadline: capsword_deadline, order: 20 }
+latches: true            # optional; stays active after release until cleared
+```
+
+- `press` runs when the key goes down.
+- `tick` and `deadline` belong to a package that owns a timer. `order` fixes when
+  it runs among the other timers.
+- Release has no per-behavior handler. The engine undoes whatever the key position
+  owns, so a layer change during a hold cannot leave a key stuck.
+
+The engine includes each `<name>.c` into one source file, so handlers are
+`static inline`, take `(e, pos, bh, ctx)` and use `<remappr/behavior_api.h>`.
+
 ## Adding a behavior
 
 1. Create `behaviors/<name>/behavior.yaml` with the next free ID.
-2. Add its handling to the engine (`lib/behavior/`). Later phases move this into
-   the folder.
-3. Freeze the ID:
+2. Add `<name>.c` with its handlers and list them under `handlers`.
+3. Add `test.c`, registering its tests in the `behavior_packages` suite.
+4. Freeze the ID:
 
 ```bash
 python3 tools/behaviors/gen_behaviors.py --behaviors behaviors --write-lock
 ```
 
-An alias needs steps 1 and 3 only.
+An alias needs steps 1 and 4 only.
 
 ## IDs
 

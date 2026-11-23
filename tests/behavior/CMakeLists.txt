@@ -33,6 +33,11 @@ target_sources(app PRIVATE
 	src/test_engine_regressions.c
 )
 
+# The required test in each behavior package, and the suite generated for them.
+file(GLOB package_tests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../../behaviors/*/test.c)
+target_sources(app PRIVATE ${package_tests} src/test_nothing_stuck.c)
+target_include_directories(app PRIVATE src)
+
 # Each family's own suites, built only with the family (lib/behavior/Kconfig).
 if(CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD)
   target_sources(app PRIVATE src/test_tap_hold.c src/test_auto_shift.c)
