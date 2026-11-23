@@ -651,30 +651,56 @@ void nb_deliver(const struct remappr_input_event *ev)
 	}
 }
 
+/* Consumer and system-control records are full-state: input_id is the one usage
+ * the source holds, 0 when it holds none. */
+static inline bool nb_kind_is_full_state(uint8_t kind)
+{
+	return kind == REMAPPR_INPUT_CONSUMER || kind == REMAPPR_INPUT_SYSCTRL;
+}
+
 void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 {
-	if (ev->pressed) {
-		for (uint8_t i = 0; i < p->pressed_count; i++) {
-			if (p->pressed[i].src == ev->src &&
-			    p->pressed[i].input_id == ev->input_id) {
-				return; /* already down */
-			}
-		}
-		if (p->pressed_count < NB_PRESSED_MAX) {
-			p->pressed[p->pressed_count].kind = ev->kind;
-			p->pressed[p->pressed_count].src = ev->src;
-			p->pressed[p->pressed_count].input_id = ev->input_id;
-			p->pressed_count++;
-		}
-	} else {
-		for (uint8_t i = 0; i < p->pressed_count; i++) {
-			if (p->pressed[i].src == ev->src &&
-			    p->pressed[i].input_id == ev->input_id) {
-				p->pressed[i] = p->pressed[--p->pressed_count];
-				return;
-			}
-		}
+	/* A detent's `pressed` is its direction and a slider move is absolute:
+	 * neither holds anything a departure could release. */
+	if (ev->kind == REMAPPR_INPUT_ENCODER || ev->kind == REMAPPR_INPUT_SLIDER) {
+		return;
 	}
+
+	const bool full_state = nb_kind_is_full_state(ev->kind);
+	const bool held = full_state ? (ev->input_id != 0U) : ev->pressed;
+
+	for (uint8_t i = 0; i < p->pressed_count; i++) {
+		struct nb_pressed *e = &p->pressed[i];
+
+		if (e->kind != ev->kind || e->src != ev->src ||
+		    (!full_state && e->input_id != ev->input_id)) {
+			continue;
+		}
+		if (held) {
+			e->input_id = ev->input_id; /* a full-state usage may change */
+		} else {
+			*e = p->pressed[--p->pressed_count];
+		}
+		return;
+	}
+	if (held && p->pressed_count < NB_PRESSED_MAX) {
+		p->pressed[p->pressed_count++] = (struct nb_pressed){
+			.kind = ev->kind,
+			.src = ev->src,
+			.input_id = ev->input_id,
+		};
+	}
+}
+
+/* The release of a tracked entry; a full-state kind releases by sending 0. */
+static struct remappr_input_event nb_release_of(const struct nb_pressed *e)
+{
+	return (struct remappr_input_event){
+		.kind = e->kind,
+		.pressed = false,
+		.src = e->src,
+		.input_id = nb_kind_is_full_state(e->kind) ? 0U : e->input_id,
+	};
 }
 
 /* Emit a release for every key still down through this port to the LOCAL sink,
@@ -684,12 +710,8 @@ void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 void nb_synthesize_releases(struct nb_port *p)
 {
 	for (uint8_t i = 0; i < p->pressed_count; i++) {
-		struct remappr_input_event rel = {
-			.kind = p->pressed[i].kind,
-			.pressed = false,
-			.src = p->pressed[i].src,
-			.input_id = p->pressed[i].input_id,
-		};
+		struct remappr_input_event rel = nb_release_of(&p->pressed[i]);
+
 		nb_deliver(&rel);
 	}
 	p->pressed_count = 0;
@@ -981,12 +1003,7 @@ static void nb_port_release_held(struct nb_port *p)
 		return;
 	}
 	for (uint8_t i = 0; i < p->pressed_count; i++) {
-		struct remappr_input_event rel = {
-			.kind = p->pressed[i].kind,
-			.pressed = false,
-			.src = p->pressed[i].src,
-			.input_id = p->pressed[i].input_id,
-		};
+		struct remappr_input_event rel = nb_release_of(&p->pressed[i]);
 
 		(void)nb_forward_upstream(&rel);
 	}
