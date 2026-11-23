@@ -7,5 +7,6 @@ category: connectivity
 summary: Change the output route or profile
 params:
   - { name: route, type: output_action, slot: tap }
+  - { name: profile, type: output_profile, slot: hold, optional: true }
 recommended_for: [keyboard, mouse, joystick]
 requires: []

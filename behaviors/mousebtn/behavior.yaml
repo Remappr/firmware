@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: mousebtn
+id: 0x80
+const: MOUSE_BTN
+uses: mouse
+set: { tap: KEY }
+summary: Press a mouse button
+params:
+  - { name: button, type: button, slot: hold }

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+name: unpair
+id: 0x97
+const: UNPAIR
+uses: system
+set: { tap: UNPAIR }
+summary: Forget the dongle and pair again
+params: []

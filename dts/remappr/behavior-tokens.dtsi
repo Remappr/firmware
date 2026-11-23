@@ -13,8 +13,8 @@
  * + #action-cells) and bh-type (RBH_*); the firmware maps (bh-type, params) to a
  * remappr_behavior cell. No identifiers from other firmware (keymap-dsl §0).
  *
- * Engine behaviors are generated from behaviors/<name>/behavior.yaml. This file
- * keeps the aliases and macro-step tokens.
+ * Behaviors and aliases are generated from behaviors/<name>/behavior.yaml. This
+ * file keeps the macro-step tokens.
  */
 
 #include <dt-bindings/remappr/behavior.h>
@@ -27,139 +27,6 @@
 	remappr_action_tokens: remappr-action-tokens {
 		/* Container only; the children carry the &labels + bh-types. */
 #include <remappr/behavior-tokens.gen.dtsi>
-
-		/* §5.2-J peripherals (HW-gated) — each lowers to BH_PERIPHERAL with a
-		 * fixed kind; the verb's argument rides in the single cell and the app
-		 * drives the device via the peripheral sink. &wpm takes no argument. */
-		encoder: encoder {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_ENCODER>;
-		};
-		dipswitch: dipswitch {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_DIPSWITCH>;
-		};
-		haptic: haptic {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_HAPTIC>;
-		};
-		audio: audio {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_AUDIO>;
-		};
-		joystick: joystick {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_JOYSTICK>;
-		};
-		midi: midi {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_MIDI>;
-		};
-		steno: steno {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_STENO>;
-		};
-		sequencer: sequencer {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_SEQUENCER>;
-		};
-		rawhid: rawhid {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_RAWHID>;
-		};
-		wpm: wpm {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_WPM>;
-		};
-
-
-		/* Granular sugar (keymap-dsl §5.2-F/G/I) — lower to &mouse / &light /
-		 * &system with the op/target fixed (RBH_* DSL band, no engine mirror).
-		 * &mousebtn BTN / &mousemove DIR / &mousescroll DIR (RMB_* / RMD_*);
-		 * &backlight ACT / &ledmatrix ACT (RL_*); &softoff (no param). */
-		mousebtn: mousebtn {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_MOUSE_BTN>;
-		};
-		mousemove: mousemove {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_MOUSE_MOVE>;
-		};
-		mousescroll: mousescroll {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_MOUSE_SCROLL>;
-		};
-		/* &dragscroll — hold: pointer motion becomes scroll (§5.2-F). */
-		dragscroll: dragscroll {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_DRAGSCROLL>;
-		};
-		backlight: backlight {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_BACKLIGHT>;
-		};
-		ledmatrix: ledmatrix {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_LEDMATRIX>;
-		};
-		/* &indicator ACT — lock-state / status LEDs (§5.2-G). */
-		indicator: indicator {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_INDICATOR>;
-		};
-		softoff: softoff {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_SOFTOFF>;
-		};
-		/* Device-verb sugar (§5.2-I) — lower to &system with a fixed action. */
-		extpower: extpower {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_EXTPOWER>;
-		};
-		cleareeprom: cleareeprom {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_CLEARSTORAGE>;
-		};
-		debug: debug {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_DEBUG>;
-		};
-		nkro: nkro {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_NKRO>;
-		};
-		swapkeys: swapkeys {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_SWAPKEYS>;
-		};
-		unpair: unpair {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_UNPAIR>;
-		};
 
 		/* Macro steps (§5.5) — used inside a macro node's `steps`, never a
 		 * layer's `actions`. param0 = HID usage (TAP/PRESS/RELEASE) or delay-ms

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+name: softoff
+id: 0x85
+const: SOFTOFF
+uses: system
+set: { tap: SOFT_OFF }
+summary: Power down until woken
+params: []
