@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+name: block
+id: 0
+const: NONE
+family: core
+category: keys
+summary: Do nothing and stop layer fall-through
+params: []
+recommended_for: [keyboard, mouse, joystick]
+requires: []

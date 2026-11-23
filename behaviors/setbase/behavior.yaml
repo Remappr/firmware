@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: setbase
+id: 6
+const: TO
+family: core
+category: layers
+summary: Switch the base layer
+params:
+  - { name: layer, type: layer, slot: hold }
+recommended_for: [keyboard, mouse, joystick]
+requires: []

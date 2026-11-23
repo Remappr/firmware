@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: secure
+id: 29
+const: SECURE
+family: core
+category: system
+summary: Lock input until unlocked
+params:
+  - { name: action, type: lock_action, slot: tap }
+recommended_for: [keyboard, mouse, joystick]
+requires: []

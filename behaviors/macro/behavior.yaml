@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: macro
+id: 11
+const: MACRO
+family: macros
+category: macros
+summary: Play a macro
+params: []
+recommended_for: [keyboard, mouse, joystick]
+requires: []
+token: false

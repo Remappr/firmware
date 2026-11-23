@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name: layermod
+id: 24
+const: LAYER_MOD
+family: core
+category: layers
+summary: Hold a layer and modifiers together
+params:
+  - { name: layer, type: layer, slot: hold }
+  - { name: mods, type: mods, slot: tap }
+recommended_for: [keyboard]
+requires: []

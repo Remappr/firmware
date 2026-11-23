@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: multitap
+id: 10
+const: TAP_DANCE
+family: sequences
+category: composite
+summary: Pick a behavior by the tap count
+params: []
+recommended_for: [keyboard]
+requires: []
+token: false

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name: layertap
+id: 4
+const: LAYER_TAP
+family: tap_hold
+category: tap_hold
+summary: Tap for a key, hold for a layer
+params:
+  - { name: layer, type: layer, slot: hold }
+  - { name: key, type: key, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]

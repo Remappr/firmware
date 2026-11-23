@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+name: repeat
+id: 14
+const: KEY_REPEAT
+family: core
+category: keys
+summary: Repeat the last key and its modifiers
+params: []
+recommended_for: [keyboard]
+requires: [keyboard]

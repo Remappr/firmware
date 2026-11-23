@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: leader
+id: 21
+const: LEADER
+family: sequences
+category: composite
+summary: Start a leader sequence
+params:
+  - { name: window, type: ms, slot: tap }
+recommended_for: [keyboard]
+requires: []
