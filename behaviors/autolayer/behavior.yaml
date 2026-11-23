@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: autolayer
+id: 33
+const: AUTO_LAYER
+family: core
+category: pointer
+summary: Turn a layer on while the pointer moves
+params:
+  - { name: layer, type: layer, slot: hold }
+recommended_for: [keyboard, mouse]
+requires: [pointer]

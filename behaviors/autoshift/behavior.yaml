@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name: autoshift
+id: 20
+const: AUTO_SHIFT
+family: tap_hold
+category: tap_hold
+summary: Tap for a key, hold for its shifted form
+params:
+  - { name: mods, type: mods, slot: hold }
+  - { name: key, type: key, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]

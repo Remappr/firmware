@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name: mods
+id: 22
+const: KEY_MODS
+family: core
+category: keys
+summary: Press a key with modifiers
+params:
+  - { name: mods, type: mods, slot: hold }
+  - { name: key, type: key, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]

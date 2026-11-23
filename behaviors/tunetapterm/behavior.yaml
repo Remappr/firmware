@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: tunetapterm
+id: 30
+const: TUNE_TERM
+family: tap_hold
+category: system
+summary: Change the tap and hold time
+params:
+  - { name: term, type: ms, slot: tap }
+recommended_for: [keyboard]
+requires: []

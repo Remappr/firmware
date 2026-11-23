@@ -1,0 +1,43 @@
+# Frozen behavior IDs: they are on the wire and in saved configs.
+# Never change or remove a line. Add new behaviors with:
+#   tools/behaviors/gen_behaviors.py --behaviors behaviors --write-lock
+0 block
+1 pass
+2 key
+3 modtap
+4 layertap
+5 momentary
+6 setbase
+7 stickymod
+8 stickylayer
+9 modswap
+10 multitap
+11 macro
+12 togglelayer
+13 keylock
+14 repeat
+15 capsword
+16 system
+17 mouse
+18 output
+19 light
+20 autoshift
+21 leader
+22 mods
+23 altrepeat
+24 layermod
+25 taptoggle
+26 layerlock
+27 setbasesaved
+28 guilock
+29 secure
+30 tunetapterm
+31 unicode
+32 autocorrect
+33 autolayer
+34 recordmacro
+35 playmacro
+36 peripheral
+37 consumer
+38 syscontrol
+39 stickykey

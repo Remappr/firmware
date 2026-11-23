@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name: stickykey
+id: 39
+const: STICKY_KEY
+family: core
+category: keys
+summary: Hold a key until the next key is released
+params:
+  - { name: key, type: key, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]
+token: false

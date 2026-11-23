@@ -37,49 +37,8 @@ extern "C" {
 #define REMAPPR_USAGE_IS_MOD(u) ((u) >= 0xE0U && (u) <= 0xE7U)
 #define REMAPPR_USAGE_MOD_BIT(u) ((uint8_t)(1U << ((u) - 0xE0U)))
 
-/** Behavior kind for one keymap cell or combo output. */
-enum remappr_behavior_type {
-	REMAPPR_BH_NONE = 0,    /* opaque no-op (stops layer fall-through)   */
-	REMAPPR_BH_TRANS,       /* transparent: defer to the layer below     */
-	REMAPPR_BH_KEY,         /* emit `tap` usage (may be a modifier usage) */
-	REMAPPR_BH_MOD_TAP,     /* tap-hold: tap=`tap` usage, hold=`hold` mods */
-	REMAPPR_BH_LAYER_TAP,   /* tap-hold: tap=`tap` usage, hold=layer `hold` */
-	REMAPPR_BH_MOMENTARY,   /* momentary layer `hold` while held (MO)    */
-	REMAPPR_BH_TO,          /* switch the base layer to `hold`           */
-	REMAPPR_BH_STICKY_MOD,  /* one-shot modifier mask `hold`             */
-	REMAPPR_BH_STICKY_LAYER,/* one-shot layer `hold` (next key only)     */
-	REMAPPR_BH_MOD_MORPH,   /* composite: pick a sub-behavior by held mods */
-	REMAPPR_BH_TAP_DANCE,   /* composite: tap N times => invoke sub[N-1]  */
-	REMAPPR_BH_MACRO,       /* play keymap->macros[`tap`] on press (§43.5) */
-	REMAPPR_BH_TOGGLE_LAYER,/* toggle layer `hold` in/out of the stack (TG) */
-	REMAPPR_BH_KEY_TOGGLE,  /* toggle usage `tap` held/released (key-lock)  */
-	REMAPPR_BH_KEY_REPEAT,  /* re-emit the last emitted key+mods (repeat key) */
-	REMAPPR_BH_CAPS_WORD,   /* modal: auto-shift letters until a word boundary */
-	REMAPPR_BH_SYSTEM,      /* fire a device system action (`tap`=action, §44.3) */
-	REMAPPR_BH_MOUSE,       /* mouse op: `tap`=op, `hold`=code; press/rel edges */
-	REMAPPR_BH_OUTPUT,      /* output route: `tap`=action, `hold`=profile (§44.3) */
-	REMAPPR_BH_LIGHTING,    /* lighting verb: `tap`=action, `hold`=target (§44.3) */
-	REMAPPR_BH_AUTO_SHIFT,  /* tap-hold: tap=usage, hold past term => mods+usage */
-	REMAPPR_BH_LEADER,      /* open a leader sequence; tap=per-key window ms (§43.5) */
-	REMAPPR_BH_KEY_MODS,    /* hold `hold` mods while `tap` is down (chord, §5.2-A) */
-	REMAPPR_BH_ALT_REPEAT,  /* emit the directional opposite of the last key (§5.2-D) */
-	REMAPPR_BH_LAYER_MOD,   /* momentary layer `hold` + held mods `tap` (§5.2-B) */
-	REMAPPR_BH_LAYER_TAP_TOGGLE, /* tap-hold: hold=momentary layer, tap=toggle it */
-	REMAPPR_BH_LAYER_LOCK,  /* pin the current top layer until re-pressed (§5.2-B) */
-	REMAPPR_BH_TO_SAVED,    /* set base layer `hold` + persist across reboot (§5.2-B) */
-	REMAPPR_BH_GUI_LOCK,    /* mask GUI mods from the report (lock action, §5.2-I) */
-	REMAPPR_BH_SECURE,      /* swallow key input until unlocked (lock action, §5.2-I) */
-	REMAPPR_BH_TUNE_TERM,   /* runtime override of the tap/hold term (§5.2-C) */
-	REMAPPR_BH_UNICODE,     /* emit a Unicode codepoint via the unicode sink (§5.2-E) */
-	REMAPPR_BH_AUTOCORRECT, /* toggle on-device autocorrect (lock action, §5.2-E) */
-	REMAPPR_BH_AUTO_LAYER,  /* toggle auto mouse-layer `hold` (pointer-active, §5.2-B) */
-	REMAPPR_BH_MACRO_RECORD,/* toggle recording into dynamic-macro slot `tap` (§5.2-D) */
-	REMAPPR_BH_MACRO_PLAY,  /* replay dynamic-macro slot `tap` (§5.2-D) */
-	REMAPPR_BH_PERIPHERAL,  /* fire a peripheral verb: kind=`tap`, code=`hold` (§5.2-J) */
-	REMAPPR_BH_CONSUMER,    /* emit a Consumer-page usage `tap` (media keys); press + release edges */
-	REMAPPR_BH_SYS_CTRL,    /* emit a GD System Control usage `tap` (power/sleep/wake); press + release edges */
-	REMAPPR_BH_STICKY_KEY,  /* one-shot key: usage `tap` held until the next key releases */
-};
+/* enum remappr_behavior_type: generated from behaviors/<name>/behavior.yaml. */
+#include <remappr/behavior_ids.gen.h>
 
 /* ---- behavior families (lib/behavior/Kconfig) ----------------------------
  *
@@ -140,31 +99,8 @@ enum remappr_behavior_type {
 	 REMAPPR_BEHAVIOR_HAS_UNICODE && REMAPPR_BEHAVIOR_HAS_CONDITIONALS &&  \
 	 REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES)
 
-/** Is behavior @p type built into this image? False only for a type whose
- *  family the image built out; a core or unknown type is "present" (the engine
- *  treats an unknown type as a no-op, as it always has). */
-static inline bool remappr_behavior_type_present(uint8_t type)
-{
-	switch (type) {
-	case REMAPPR_BH_MOD_TAP:
-	case REMAPPR_BH_LAYER_TAP:
-	case REMAPPR_BH_AUTO_SHIFT:
-	case REMAPPR_BH_LAYER_TAP_TOGGLE:
-	case REMAPPR_BH_TUNE_TERM:
-		return REMAPPR_BEHAVIOR_HAS_TAP_HOLD;
-	case REMAPPR_BH_MACRO:
-	case REMAPPR_BH_MACRO_RECORD:
-	case REMAPPR_BH_MACRO_PLAY:
-		return REMAPPR_BEHAVIOR_HAS_MACROS;
-	case REMAPPR_BH_TAP_DANCE:
-	case REMAPPR_BH_LEADER:
-		return REMAPPR_BEHAVIOR_HAS_SEQUENCES;
-	case REMAPPR_BH_UNICODE:
-		return REMAPPR_BEHAVIOR_HAS_UNICODE;
-	default:
-		return true;
-	}
-}
+/* remappr_behavior_type_present(): generated from each manifest's family. */
+#include <remappr/behavior_family.gen.h>
 
 /** Peripheral verb kind for REMAPPR_BH_PERIPHERAL (the behavior's `tap`); the
  *  verb's argument rides in `hold`. The engine only forwards (kind, code) to the

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name: modtap
+id: 3
+const: MOD_TAP
+family: tap_hold
+category: tap_hold
+summary: Tap for a key, hold for modifiers
+params:
+  - { name: mods, type: mods, slot: hold }
+  - { name: key, type: key, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]

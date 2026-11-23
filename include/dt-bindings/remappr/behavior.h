@@ -3,60 +3,16 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * RBH_* are devicetree-usable mirrors of `enum remappr_behavior_type`
- * (include/remappr/behavior_table.h) — the ONE behavior vocabulary shared by
- * JSON, devicetree, the RMBC blob and the engine (keymap-dsl §0.5). Each action
- * token node (dts/remappr/behavior-tokens.dtsi) carries `bh-type = <RBH_…>`; the
- * firmware uses it directly as remappr_behavior.type. main.c BUILD_ASSERTs each
- * RBH_* == its REMAPPR_BH_* so the mirror can never silently drift.
- *
- * (A separate name set is required only because devicetree cannot reference a C
- * enumerator; the VALUES are the vocabulary, asserted identical.)
+ * RBH_* are the devicetree names of `enum remappr_behavior_type`. Both are
+ * generated from behaviors/<name>/behavior.yaml, so they cannot drift. Each
+ * action token node carries `bh-type = <RBH_…>`; the firmware uses it directly
+ * as remappr_behavior.type.
  */
 
 #ifndef DT_BINDINGS_REMAPPR_BEHAVIOR_H_
 #define DT_BINDINGS_REMAPPR_BEHAVIOR_H_
 
-#define RBH_NONE         0  /* &block   — opaque no-op, stops fall-through   */
-#define RBH_TRANS        1  /* &pass    — transparent, defer to layer below  */
-#define RBH_KEY          2  /* &key K                                        */
-#define RBH_MOD_TAP      3  /* &modtap MODS K                                */
-#define RBH_LAYER_TAP    4  /* &layertap L K                                 */
-#define RBH_MOMENTARY    5  /* &momentary L                                  */
-#define RBH_TO           6  /* &setbase L                                    */
-#define RBH_STICKY_MOD   7  /* &stickymod MODS                               */
-#define RBH_STICKY_LAYER 8  /* &stickylayer L                                */
-#define RBH_MOD_MORPH    9  /* &modswap_<n> (composite, P2.5)                */
-#define RBH_TAP_DANCE    10 /* &multitap_<n> (composite, P2.5)               */
-#define RBH_MACRO        11 /* &macro_<n>   (composite, P2.5)                */
-#define RBH_TOGGLE_LAYER 12 /* &togglelayer L                                */
-#define RBH_KEY_TOGGLE   13 /* &keylock K                                    */
-#define RBH_KEY_REPEAT   14 /* &repeat                                       */
-#define RBH_CAPS_WORD    15 /* &capsword                                     */
-#define RBH_SYSTEM       16 /* &system ACT                                   */
-#define RBH_MOUSE        17 /* &mouse … (later phase)                        */
-#define RBH_OUTPUT       18 /* &output … (later phase)                       */
-#define RBH_LIGHTING     19 /* &light …  (later phase)                       */
-#define RBH_AUTO_SHIFT   20 /* &autoshift MODS K                             */
-#define RBH_LEADER       21 /* &leader MS                                    */
-#define RBH_KEY_MODS     22 /* &mods MODS K                                  */
-#define RBH_ALT_REPEAT   23 /* &altrepeat                                    */
-#define RBH_LAYER_MOD    24 /* &layermod L MODS                              */
-#define RBH_TAP_TOGGLE   25 /* &taptoggle L                                  */
-#define RBH_LAYER_LOCK   26 /* &layerlock                                    */
-#define RBH_TO_SAVED     27 /* &setbasesaved L                               */
-#define RBH_GUI_LOCK     28 /* &guilock ACT                                  */
-#define RBH_SECURE       29 /* &secure ACT                                   */
-#define RBH_TUNE_TERM    30 /* &tunetapterm MS                               */
-#define RBH_UNICODE      31 /* &unicode CP                                   */
-#define RBH_AUTOCORRECT  32 /* &autocorrect ACT                              */
-#define RBH_AUTO_LAYER   33 /* &autolayer L                                  */
-#define RBH_MACRO_RECORD 34 /* &recordmacro N                                */
-#define RBH_MACRO_PLAY   35 /* &playmacro N                                  */
-#define RBH_PERIPHERAL   36 /* (engine type backing the §5.2-J device verbs) */
-#define RBH_CONSUMER     37 /* &consumer RC_*  — Consumer-page media key      */
-#define RBH_SYS_CTRL     38 /* &syscontrol RSC_* — GD System Control (power)  */
-#define RBH_STICKY_KEY   39 /* &stickykey RK_* — one-shot key (next-key hold) */
+#include <dt-bindings/remappr/behavior_ids.gen.h>
 
 /*
  * DSL-only granular tokens (keymap-dsl §5.2-F/G/I) — sugar that lowers to a

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: guilock
+id: 28
+const: GUI_LOCK
+family: core
+category: system
+summary: Block the GUI modifiers
+params:
+  - { name: action, type: lock_action, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]

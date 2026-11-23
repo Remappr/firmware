@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: key
+id: 2
+const: KEY
+family: core
+category: keys
+summary: Press a key
+params:
+  - { name: key, type: key, slot: tap }
+recommended_for: [keyboard, mouse]
+requires: [keyboard]

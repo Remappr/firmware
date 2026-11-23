@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: peripheral
+id: 36
+const: PERIPHERAL
+family: core
+category: system
+summary: Run a peripheral action
+params: []
+recommended_for: [keyboard, mouse, joystick]
+requires: []
+token: false

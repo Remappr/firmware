@@ -12,6 +12,9 @@
  * labels resolve. Each node carries its arity (compatible remappr,action-0/1/2
  * + #action-cells) and bh-type (RBH_*); the firmware maps (bh-type, params) to a
  * remappr_behavior cell. No identifiers from other firmware (keymap-dsl §0).
+ *
+ * Engine behaviors are generated from behaviors/<name>/behavior.yaml. This file
+ * keeps the aliases and macro-step tokens.
  */
 
 #include <dt-bindings/remappr/behavior.h>
@@ -23,156 +26,7 @@
 / {
 	remappr_action_tokens: remappr-action-tokens {
 		/* Container only; the children carry the &labels + bh-types. */
-
-		/* 0-param */
-		pass: pass {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_TRANS>;
-		};
-		block: block {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_NONE>;
-		};
-		repeat: repeat {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_KEY_REPEAT>;
-		};
-		capsword: capsword {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_CAPS_WORD>;
-		};
-		/* &altrepeat — emit the directional opposite of the last key (§5.2-D). */
-		altrepeat: altrepeat {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_ALT_REPEAT>;
-		};
-		/* &layerlock — pin the current top layer until re-pressed (§5.2-B). */
-		layerlock: layerlock {
-			compatible = "remappr,action-0";
-			#action-cells = <0>;
-			bh-type = <RBH_LAYER_LOCK>;
-		};
-
-		/* 1-param */
-		key: key {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_KEY>;
-		};
-		momentary: momentary {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_MOMENTARY>;
-		};
-		setbase: setbase {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_TO>;
-		};
-		togglelayer: togglelayer {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_TOGGLE_LAYER>;
-		};
-		stickylayer: stickylayer {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_STICKY_LAYER>;
-		};
-		/* &taptoggle L — hold = momentary layer L; tap = toggle L (§5.2-B). */
-		taptoggle: taptoggle {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_TAP_TOGGLE>;
-		};
-		/* &setbasesaved L — set base layer L and persist it across reboot. */
-		setbasesaved: setbasesaved {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_TO_SAVED>;
-		};
-		stickymod: stickymod {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_STICKY_MOD>;
-		};
-		keylock: keylock {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_KEY_TOGGLE>;
-		};
-		system: system {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_SYSTEM>;
-		};
-		/* &guilock ACT / &secure ACT — RLK_OFF/ON/TOGGLE (§5.2-I). */
-		guilock: guilock {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_GUI_LOCK>;
-		};
-		secure: secure {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_SECURE>;
-		};
-		/* &tunetapterm MS — runtime tap/hold term override (§5.2-C). */
-		tunetapterm: tunetapterm {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_TUNE_TERM>;
-		};
-		/* &unicode CP — emit a BMP Unicode codepoint via the input-method
-		 * sink (§5.2-E). */
-		unicode: unicode {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_UNICODE>;
-		};
-		/* &consumer RC_* — emit a Consumer-page media usage (Volume,
-		 * Play/Pause, …) on the consumer-control HID interface. */
-		consumer: consumer {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_CONSUMER>;
-		};
-		/* &syscontrol RSC_* — emit a Generic-Desktop System Control usage
-		 * (power down / sleep / wake) on the system-control HID interface.
-		 * Distinct from &system (on-device device verbs). */
-		syscontrol: syscontrol {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_SYS_CTRL>;
-		};
-		/* &autocorrect ACT — toggle on-device autocorrect, RLK_* (§5.2-E). */
-		autocorrect: autocorrect {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_AUTOCORRECT>;
-		};
-		/* &autolayer L — toggle the auto mouse-layer (§5.2-B). */
-		autolayer: autolayer {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_AUTO_LAYER>;
-		};
-		/* &recordmacro N / &playmacro N — runtime dynamic macros (§5.2-D). */
-		recordmacro: recordmacro {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_MACRO_RECORD>;
-		};
-		playmacro: playmacro {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_MACRO_PLAY>;
-		};
+#include <remappr/behavior-tokens.gen.dtsi>
 
 		/* §5.2-J peripherals (HW-gated) — each lowers to BH_PERIPHERAL with a
 		 * fixed kind; the verb's argument rides in the single cell and the app
@@ -227,66 +81,7 @@
 			#action-cells = <0>;
 			bh-type = <RBH_WPM>;
 		};
-		leader: leader {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_LEADER>;
-		};
-		/* &output ROUTE — param0 = enum remappr_output_action (RO_* from
-		 * dt-bindings/remappr/actions.h): USB / BLE / TOGGLE / BT_*. The node
-		 * forwards it to the connectivity sink on press (keymap-dsl §5.2-H). */
-		output: output {
-			compatible = "remappr,action-1";
-			#action-cells = <1>;
-			bh-type = <RBH_OUTPUT>;
-		};
 
-		/* 2-param */
-		modtap: modtap {
-			compatible = "remappr,action-2";
-			#action-cells = <2>;
-			bh-type = <RBH_MOD_TAP>;
-		};
-		/* &layermod L MODS — momentary layer L while held + MODS held (§5.2-B). */
-		layermod: layermod {
-			compatible = "remappr,action-2";
-			#action-cells = <2>;
-			bh-type = <RBH_LAYER_MOD>;
-		};
-		layertap: layertap {
-			compatible = "remappr,action-2";
-			#action-cells = <2>;
-			bh-type = <RBH_LAYER_TAP>;
-		};
-		autoshift: autoshift {
-			compatible = "remappr,action-2";
-			#action-cells = <2>;
-			bh-type = <RBH_AUTO_SHIFT>;
-		};
-		/* &mods MODS K — hold MODS while K is down (one-slot chord, §5.2-A). */
-		mods: mods {
-			compatible = "remappr,action-2";
-			#action-cells = <2>;
-			bh-type = <RBH_KEY_MODS>;
-		};
-		/* &mouse OP CODE — param0 = enum remappr_mouse_op (RMS_*),
-		 * param1 = button (RMB_*) for RMS_KEY or direction (RMD_*) for
-		 * RMS_MOVE / RMS_SCROLL. Press/release edges drive the mouse sink
-		 * (keymap-dsl §5.2-F). */
-		mouse: mouse {
-			compatible = "remappr,action-2";
-			#action-cells = <2>;
-			bh-type = <RBH_MOUSE>;
-		};
-		/* &light ACT TARGET — param0 = enum remappr_lighting_action (RL_*),
-		 * param1 = enum remappr_lighting_target (RLT_*). Bare verbs (TOGGLE /
-		 * ON / BRI_UP / EFFECT_NEXT …) need no more; RL_COLOR / RL_SET carry
-		 * hue/sat/val on a labeled instance (keymap-dsl §5.2-G). */
-		light: light {
-			compatible = "remappr,action-2";
-			#action-cells = <2>;
-			bh-type = <RBH_LIGHTING>;
-		};
 
 		/* Granular sugar (keymap-dsl §5.2-F/G/I) — lower to &mouse / &light /
 		 * &system with the op/target fixed (RBH_* DSL band, no engine mirror).
