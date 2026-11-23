@@ -77,8 +77,8 @@ board / shield devicetree ──(west build)──► firmware image ───�
   (`src/config/`): the Zod schema the app validates against, the `remappr`
   JSON→RMBC compiler, and the `remappr-board` compiler that turns a JSON board
   description into a devicetree shield for this repo.
-- **The app** is [`remappr`](https://github.com/Wolffyx/remappr) (a ZMK Studio
-  fork). It edits the JSON, compiles it and pushes the blob.
+- **The app** is [`remappr`](https://github.com/Wolffyx/remappr).
+  It edits the JSON, compiles it and pushes the blob.
 - **The blob format** is defined in
   [`include/remappr/config_blob.h`](include/remappr/config_blob.h): a header and
   a list of tables (layers, bindings, behaviors, combos, macros, RGB, mouse,

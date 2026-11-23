@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kind": "remappr.keymap",
-  "meta": { "name": "Client Basic Golden", "target": "zmk" },
+  "meta": { "name": "Client Basic Golden", "target": "remappr" },
   "keyboard": {
     "id": "client_basic",
     "name": "Client Basic Golden",

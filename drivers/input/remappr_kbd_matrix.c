@@ -7,7 +7,7 @@
  * always reports events in LOGICAL (row, col) coordinates. So the child
  * input-keymap is authored once in natural row/col order and a board flips scan
  * direction with one property — no keymap transpose, no preprocessor branches.
- * This is the ZMK `diode-direction` authoring model on top of Zephyr's input
+ * This is a `diode-direction` authoring model on top of Zephyr's input
  * subsystem (events feed a standard `input-keymap` child, exactly like the stock
  * gpio-kbd-matrix driver).
  *

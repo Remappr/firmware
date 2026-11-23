@@ -65,8 +65,8 @@ enum remappr_table_id {
 	REMAPPR_TBL_SECURITY = 11,
 	REMAPPR_TBL_SUBS     = 12, /* sub-behaviors for composite cells (§43.3) */
 	REMAPPR_TBL_CONDITIONAL = 13, /* conditional (tri-)layers (§44.3) */
-	REMAPPR_TBL_KEY_OVERRIDE = 14, /* key overrides (§43.5; QMK key_overrides) */
-	REMAPPR_TBL_LEADER   = 15, /* leader sequences (§43.5; QMK/ZMK leader) */
+	REMAPPR_TBL_KEY_OVERRIDE = 14, /* key overrides (§43.5) */
+	REMAPPR_TBL_LEADER   = 15, /* leader sequences (§43.5) */
 	REMAPPR_TBL_PERSONALITY = 16, /* declared device personality (§29, Phase D) */
 	REMAPPR_TBL_ACTION_BINDING = 17, /* semantic action bindings (§F, Phase F) */
 	REMAPPR_TBL_POSHOLD = 18, /* positional hold-trigger lists (§28; per behavior) */
@@ -224,7 +224,7 @@ struct remappr_config_pools {
 	uint8_t                    *conditional_if;
 	uint16_t                    conditional_if_cap;
 
-	/* Key overrides (§43.5; QMK key_overrides). Optional: leave NULL / 0 when
+	/* Key overrides (§43.5). Optional: leave NULL / 0 when
 	 * the blob has no TBL_KEY_OVERRIDE. */
 	struct remappr_key_override *key_overrides;
 	uint8_t                      key_overrides_cap;

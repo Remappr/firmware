@@ -24,7 +24,7 @@
  * skip, x, y, w, h, rot, rotx, roty, cell) are defined once in the shared
  * dts/remappr/keymap-tokens.dtsi that every board overlay includes.
  *
- * No ZMK / QMK identifiers appear here (keymap-dsl §0).
+ * No identifiers from other firmware appear here (keymap-dsl §0).
  */
 
 #ifndef DT_BINDINGS_REMAPPR_LAYOUT_H_

@@ -1,6 +1,6 @@
 /*
  * Key-repeat suite (§44.3): REMAPPR_BH_KEY_REPEAT re-emits the last emitted real
- * key plus the modifiers that were visible alongside it (QMK repeat-key). It is
+ * key plus the modifiers that were visible alongside it (repeat-key). It is
  * held while the repeat key is down and undone on its release. A no-op until
  * something has been emitted.
  *

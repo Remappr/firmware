@@ -273,7 +273,7 @@ All carried as a BEHAVIOR record (16B). **All 37 types (0..36) are firmware-comp
 | sticky_layer | 8 | hold=layer | done | one-shot layer |
 | caps_word | 15 | type only | done | doc stale |
 | key_toggle | 13 | tap=usage | done | doc stale |
-| key_repeat | 14 | type only | done | doc stale; QMK repeat |
+| key_repeat | 14 | type only | done | doc stale; repeat key |
 | mod_morph | 9 | hold=trigger mods, sub_index/sub_count, flag MORPH_SUPPRESS_MODS | done | sub[0]=unmorphed, sub[1]=morphed; powers grave-esc/space-cadet |
 | tap_dance | 10 | sub_index/sub_count, tapping_term_ms | done | tap count clamps to last sub |
 | macro | 11 | tap=macro index | done | doc stale; see §6.4 |
@@ -341,7 +341,7 @@ All carried as a BEHAVIOR record (16B). **All 37 types (0..36) are firmware-comp
 | macros[] | TBL_MACRO (id 6, v1 & v2) | u16 count; per macro v1`{u16 num_steps}` / v2`{u16 num_steps,u8 flags,u8 _rsv}`; then steps `{u8 op,u8 _pad,u16 arg}` | done | op: TAP/PRESS/RELEASE/WAIT; arg=usage or delay-ms |
 | macro PRIVATE flag (§17) | TBL_MACRO v2, header flags bit0 | write-only; step bytes zeroed on read-back | **partial** — firmware done + HW-proven; **app does not SET the flag yet** |
 | conditionalLayers[] | TBL_CONDITIONAL (id 13) | u16 count; per cond u8 num_if (≥1), u8 then_layer, num_if×u8 if_layer | done | tri-layer; doc stale |
-| key_overrides[] | TBL_KEY_OVERRIDE (id 14) | u16 count; 8B recs `{trigger,trigger_mods,negative_mods,suppressed_mods,replacement,replacement_mods,u16 layers}` | done | QMK key_overrides; app TS emit **not done** |
+| key_overrides[] | TBL_KEY_OVERRIDE (id 14) | u16 count; 8B recs `{trigger,trigger_mods,negative_mods,suppressed_mods,replacement,replacement_mods,u16 layers}` | done | app TS emit **not done** |
 | leaders[] | TBL_LEADER (id 15) | u16 count; per seq u8 num_usages (1..5), u8 _pad, u16 output_behavior_index, num_usages×u8 usage | done | app TS emit **not done** |
 | mod_morph keepMods | flag-only (all-or-nothing) | flags [2] bit2 | **partial** — no per-mod suppress_mask (§44.2 footnote¹) |
 | parametrized macros / tap_time / pause_for_release | — | — | **gap** — diagnostics-only (§44.3) |

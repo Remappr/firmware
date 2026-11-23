@@ -11,7 +11,7 @@
  * Every board overlay that defines layers #includes this once so the &name
  * labels resolve. Each node carries its arity (compatible remappr,action-0/1/2
  * + #action-cells) and bh-type (RBH_*); the firmware maps (bh-type, params) to a
- * remappr_behavior cell. No ZMK / QMK identifiers (keymap-dsl §0).
+ * remappr_behavior cell. No identifiers from other firmware (keymap-dsl §0).
  */
 
 #include <dt-bindings/remappr/behavior.h>

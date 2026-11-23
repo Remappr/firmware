@@ -169,8 +169,8 @@ void eng_macro_pump(struct remappr_engine *e)
 			m->resume_us = e->now_us + MS_US(s->arg);
 			return; /* explicit wait overrides the default gap */
 		case REMAPPR_MACRO_PAUSE_FOR_RELEASE:
-			/* Hold playback until the invoking key lifts (ZMK
-			 * &macro_pause_for_release). Already lifted — or a
+			/* Hold playback until the invoking key lifts.
+			 * Already lifted — or a
 			 * replay with no invoking position — runs through. */
 			if (m->invoker_down) {
 				m->pause_release = true;
