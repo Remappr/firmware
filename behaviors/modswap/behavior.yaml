@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: modswap
+id: 9
+const: MOD_MORPH
+family: core
+category: composite
+summary: Pick a behavior by the held modifiers
+params: []
+recommended_for: [keyboard]
+requires: []
+token: false

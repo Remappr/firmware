@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: keylock
+id: 13
+const: KEY_TOGGLE
+family: core
+category: keys
+summary: Toggle a key between held and released
+params:
+  - { name: key, type: key, slot: tap }
+recommended_for: [keyboard]
+requires: [keyboard]

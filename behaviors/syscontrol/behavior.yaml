@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: syscontrol
+id: 38
+const: SYS_CTRL
+family: core
+category: media
+summary: Send power, sleep or wake to the host
+params:
+  - { name: usage, type: sysctrl_usage, slot: tap }
+recommended_for: [keyboard]
+requires: [sysctrl]

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: togglelayer
+id: 12
+const: TOGGLE_LAYER
+family: core
+category: layers
+summary: Toggle a layer on or off
+params:
+  - { name: layer, type: layer, slot: hold }
+recommended_for: [keyboard, mouse, joystick]
+requires: []

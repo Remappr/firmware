@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name: light
+id: 19
+const: LIGHTING
+family: core
+category: lighting
+summary: Run a lighting action
+params:
+  - { name: action, type: lighting_action, slot: tap }
+  - { name: target, type: lighting_target, slot: hold }
+recommended_for: [keyboard, mouse, joystick]
+requires: [lighting]

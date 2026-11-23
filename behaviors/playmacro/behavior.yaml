@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: playmacro
+id: 35
+const: MACRO_PLAY
+family: macros
+category: macros
+summary: Play a recorded macro
+params:
+  - { name: slot, type: macro_slot, slot: tap }
+recommended_for: [keyboard, mouse, joystick]
+requires: []

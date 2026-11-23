@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: taptoggle
+id: 25
+const: LAYER_TAP_TOGGLE
+family: tap_hold
+category: tap_hold
+summary: Hold for a layer, tap to toggle it
+params:
+  - { name: layer, type: layer, slot: hold }
+recommended_for: [keyboard]
+requires: []

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+name: capsword
+id: 15
+const: CAPS_WORD
+family: core
+category: keys
+summary: Shift letters until the word ends
+params: []
+recommended_for: [keyboard]
+requires: [keyboard]

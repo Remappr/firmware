@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name: recordmacro
+id: 34
+const: MACRO_RECORD
+family: macros
+category: macros
+summary: Record a macro into a slot
+params:
+  - { name: slot, type: macro_slot, slot: tap }
+recommended_for: [keyboard]
+requires: []
