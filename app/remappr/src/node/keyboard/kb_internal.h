@@ -474,10 +474,14 @@ int kb_node_bus_start(void);
  * Coordinator side (owned by kb_sinks.c; called from the node_bus RX thread):
  * merge a follower-forwarded key into the report + re-drive the active host link, */
 void kb_coordinator_apply_remote(uint8_t src, uint8_t usage, bool pressed);
-/* and route a follower-forwarded Consumer-page usage (0 = release) out that link. */
-void kb_coordinator_apply_remote_consumer(uint16_t usage);
+/* and apply a follower-forwarded Consumer-page usage (0 = release): the last
+ * press owns the channel, and only its source's release clears it. */
+void kb_coordinator_apply_remote_consumer(uint8_t src, uint16_t usage);
 /* and likewise a follower-forwarded GD System Control usage (0 = release). */
-void kb_coordinator_apply_remote_sysctrl(uint16_t usage);
+void kb_coordinator_apply_remote_sysctrl(uint8_t src, uint16_t usage);
+/* This node's own usage (0 = release), merged with the followers' on the same link. */
+void kb_coordinator_apply_local_consumer(uint16_t usage);
+void kb_coordinator_apply_local_sysctrl(uint16_t usage);
 /* Follower side (owned by kb_node_bus.c): forward this node's settled report, */
 void kb_node_bus_forward(const struct remappr_kbd_state *state);
 /* and its resolved Consumer-page usage (0 = release), upstream to the coordinator. */
@@ -485,6 +489,10 @@ void kb_node_bus_forward_consumer(uint16_t usage);
 /* and its resolved GD System Control usage (0 = release) the same way — a
  * follower has no local host link, so a &syscontrol key is otherwise inert. */
 void kb_node_bus_forward_sysctrl(uint16_t usage);
+/* Keep those forward values current while this node drives its own link, so a
+ * demotion re-emits only what is still held. */
+void kb_node_bus_track_consumer(uint16_t usage);
+void kb_node_bus_track_sysctrl(uint16_t usage);
 
 /* §F: forward one pointer-action edge (button / move / scroll) upstream, so a
  * follower's mouse binding lands on the coordinator's host link. */

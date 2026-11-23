@@ -349,13 +349,13 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 		break;
 	case REMAPPR_INPUT_CONSUMER:
 		/* Full-state Consumer usage: input_id carries it, 0 on release. */
-		kb_coordinator_apply_remote_consumer(ev->input_id);
+		kb_coordinator_apply_remote_consumer(ev->src, ev->input_id);
 		LOG_DBG("remote consumer usage 0x%04x %s (node %u)", ev->input_id,
 			ev->pressed ? "down" : "up", ev->src);
 		break;
 	case REMAPPR_INPUT_SYSCTRL:
 		/* Full-state GD System Control usage: input_id carries it, 0 on release. */
-		kb_coordinator_apply_remote_sysctrl(ev->input_id);
+		kb_coordinator_apply_remote_sysctrl(ev->src, ev->input_id);
 		LOG_DBG("remote sysctrl usage 0x%04x %s (node %u)", ev->input_id,
 			ev->pressed ? "down" : "up", ev->src);
 		break;
@@ -684,6 +684,23 @@ void kb_node_bus_forward_sysctrl(uint16_t usage)
 {
 	kb_fwd_sysctrl_want = usage;
 	kb_fwd_sync();
+}
+
+/* While this node drives its own link, keep the forward value current: a later
+ * demotion re-emits it upstream, and a release sent locally must not leave a stale
+ * press behind. With the cluster uplink, the arbiter's uplink sink owns this value. */
+void kb_node_bus_track_consumer(uint16_t usage)
+{
+	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_UPLINK)) {
+		kb_fwd_consumer_want = usage;
+	}
+}
+
+void kb_node_bus_track_sysctrl(uint16_t usage)
+{
+	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_UPLINK)) {
+		kb_fwd_sysctrl_want = usage;
+	}
 }
 
 int kb_node_bus_start(void)
