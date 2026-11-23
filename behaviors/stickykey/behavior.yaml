@@ -9,3 +9,5 @@ params:
   - { name: key, type: key, slot: tap }
 recommended_for: [keyboard]
 requires: [keyboard]
+handlers: { press: stickykey_press }
+latches: true

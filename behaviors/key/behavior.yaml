@@ -9,3 +9,4 @@ params:
   - { name: key, type: key, slot: tap }
 recommended_for: [keyboard, mouse]
 requires: [keyboard]
+handlers: { press: key_press }
