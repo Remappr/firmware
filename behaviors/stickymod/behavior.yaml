@@ -9,3 +9,5 @@ params:
   - { name: mods, type: mods, slot: hold }
 recommended_for: [keyboard]
 requires: [keyboard]
+handlers: { press: stickymod_press }
+latches: true

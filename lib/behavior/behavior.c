@@ -22,6 +22,7 @@
 #include <remappr/behavior.h>
 
 #include "behavior_internal.h"
+#include <remappr/behavior_api.h>
 
 #include <string.h>
 
@@ -374,42 +375,6 @@ void eng_toggle_layer(struct remappr_engine *e, uint16_t layer)
 	}
 }
 
-static void toggle_key(struct remappr_engine *e, uint8_t usage)
-{
-	if (usage == 0U) {
-		return;
-	}
-	if (REMAPPR_USAGE_IS_MOD(usage)) {
-		uint8_t bit = REMAPPR_USAGE_MOD_BIT(usage);
-
-		if ((e->toggled_mods & bit) != 0U) {
-			e->held_mods = (uint8_t)(e->held_mods & ~bit);
-			e->toggled_mods = (uint8_t)(e->toggled_mods & ~bit);
-		} else {
-			e->held_mods |= bit;
-			e->toggled_mods = (uint8_t)(e->toggled_mods | bit);
-		}
-	} else {
-		for (uint8_t i = 0; i < e->toggled_key_count; i++) {
-			if (e->toggled_keys[i] == usage) {
-				remappr_kbd_set_key(&e->out, usage, false);
-				e->toggled_keys[i] =
-					e->toggled_keys[--e->toggled_key_count];
-				eng_emit(e);
-				return;
-			}
-		}
-		/* Refuse a lock the pool cannot track: an untracked key could
-		 * never be toggled back up nor cleared on a config flush. */
-		if (e->toggled_key_count >= REMAPPR_BEHAVIOR_MACRO_HELD) {
-			return;
-		}
-		remappr_kbd_set_key(&e->out, usage, true);
-		e->toggled_keys[e->toggled_key_count++] = usage;
-	}
-	eng_emit(e);
-}
-
 /* Drop every toggle-locked key/mod (config flush). Layers are cleared by the
  * caller's layer_depth reset. */
 static void toggles_clear(struct remappr_engine *e)
@@ -431,92 +396,6 @@ static uint8_t active_layer_now(const struct remappr_engine *e)
 {
 	return e->layer_depth > 0U ? e->layer_stack[e->layer_depth - 1U]
 				   : e->base_layer;
-}
-
-/*
- * Key overrides (§43.5). On a plain KEY press, scan the
- * override table: the first rule whose trigger usage + mod predicate (all
- * trigger_mods held, no negative_mods held) + layer gate matches emits its
- * replacement instead. The replacement usage, the added replacement_mods, and
- * the suppressed_mods are all owned by this position (out_usage / out_mods /
- * morph_suppress), so release_pos_output retracts them together on key-up.
- * Returns true when an override fired (the caller then skips the plain emit).
- */
-static bool apply_key_override(struct remappr_engine *e, uint16_t pos,
-			       uint8_t usage)
-{
-	const struct remappr_keymap *km = e->km;
-	uint8_t mods = (uint8_t)(e->held_mods | e->sticky_mods);
-	uint8_t layer = active_layer_now(e);
-
-	/* Built without the key-override family: no rule ever fires. */
-	if (!REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES || km->key_overrides == NULL ||
-	    usage == 0U) {
-		return false;
-	}
-
-	for (uint8_t i = 0; i < km->num_key_overrides; i++) {
-		const struct remappr_key_override *ko = &km->key_overrides[i];
-		struct remappr_pos_state *ps = &e->pos[pos];
-
-		if (ko->trigger != usage) {
-			continue;
-		}
-		if ((mods & ko->trigger_mods) != ko->trigger_mods) {
-			continue;
-		}
-		if ((mods & ko->negative_mods) != 0U) {
-			continue;
-		}
-		/* The mask is u16: a layer >= 16 can never be named by it (and a
-		 * shift by >= 32 would be undefined). */
-		if (ko->layers != 0U &&
-		    (layer >= 16U || (ko->layers & (1U << layer)) == 0U)) {
-			continue;
-		}
-
-		/* Own the output so this position's release cleans it all up. */
-		ps->has_output = true;
-		if (ko->suppressed_mods != 0U) {
-			ps->morph_suppress = ko->suppressed_mods;
-			e->suppress_mods =
-				(uint8_t)(e->suppress_mods | ko->suppressed_mods);
-		}
-		if (ko->replacement_mods != 0U) {
-			e->held_mods |= ko->replacement_mods;
-			ps->out_mods =
-				(uint8_t)(ps->out_mods | ko->replacement_mods);
-		}
-		/* Set mods/suppression first so the emit shows the replacement
-		 * with its final modifier picture in one report. */
-		eng_output_usage(e, pos, ko->replacement);
-		return true;
-	}
-	return false;
-}
-
-/* &altrepeat (§5.2-D): the directional "opposite" of a usage. Symmetric — each
- * pair maps both ways; returns 0 when the key has no alternate. This table is
- * the extension point for more reversible keys. */
-static uint8_t alt_repeat_of(uint8_t usage)
-{
-	static const uint8_t pairs[][2] = {
-		{0x4FU, 0x50U}, /* Right     <-> Left      */
-		{0x52U, 0x51U}, /* Up        <-> Down      */
-		{0x4BU, 0x4EU}, /* Page Up   <-> Page Down */
-		{0x4AU, 0x4DU}, /* Home      <-> End       */
-		{0x2AU, 0x4CU}, /* Backspace <-> Delete    */
-	};
-
-	for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++) {
-		if (pairs[i][0] == usage) {
-			return pairs[i][1];
-		}
-		if (pairs[i][1] == usage) {
-			return pairs[i][0];
-		}
-	}
-	return 0U;
 }
 
 /* &guilock / &secure (§5.2-I): apply a lock action to a boolean state. */
@@ -548,6 +427,10 @@ static void eng_sticky_arm_deadline(struct remappr_engine *e,
 	e->sticky_deadline_us = e->now_us + MS_US(ms);
 }
 
+/* Each package's handlers (behaviors/<name>/<name>.c), compiled into this unit
+ * so they can inline and an excluded package adds no code. */
+#include <remappr/behavior_packages.gen.inc>
+
 /*
  * Apply one (possibly composite) behavior on a press at `pos`. This is the
  * §43.3 invocation primitive: composite behaviors (mod-morph now; tap-dance /
@@ -574,28 +457,12 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		return;
 	}
 
-	switch (bh->type) {
-	case REMAPPR_BH_KEY:
-		eng_consume_sticky_layer(e);
-		if (!apply_key_override(e, pos, (uint8_t)bh->tap)) {
-			eng_output_usage(e, pos, bh->tap);
-		}
-		break;
-	case REMAPPR_BH_KEY_MODS: {
-		/* Hold `hold` mods while `tap` is down (one-slot chord, §5.2-A). Set the
-		 * mods first so output_usage's single emit shows mods+key together; both
-		 * are owned by this position, so release_pos_output retracts them. */
-		uint8_t mods = (uint8_t)bh->hold;
+	const struct eng_press ctx = {
+		.ev = ev, .prev_input = prev_input, .have_prev = have_prev,
+	};
 
-		eng_consume_sticky_layer(e);
-		if (mods != 0U) {
-			e->held_mods |= mods;
-			ps->out_mods = (uint8_t)(ps->out_mods | mods);
-			ps->has_output = true;
-		}
-		eng_output_usage(e, pos, bh->tap);
-		break;
-	}
+	switch (bh->type) {
+#include <remappr/behavior_press.gen.inc>
 	case REMAPPR_BH_MOD_TAP:
 	case REMAPPR_BH_LAYER_TAP:
 	case REMAPPR_BH_AUTO_SHIFT: {
@@ -625,29 +492,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	case REMAPPR_BH_TO:
 		if (eng_layer_valid(e, bh->hold)) {
 			e->base_layer = (uint8_t)bh->hold;
-		}
-		break;
-	case REMAPPR_BH_STICKY_MOD:
-		e->sticky_mods = (uint8_t)(e->sticky_mods | (uint8_t)bh->hold);
-		e->sticky_armed = true;
-		eng_sticky_arm_deadline(e, bh);
-		break;
-	case REMAPPR_BH_STICKY_KEY:
-		/* One-shot key (§5.2-A): pressed into the report now, released
-		 * when the next key that consumes it lifts — sticky-mod
-		 * semantics for an arbitrary usage. A modifier usage takes the
-		 * sticky-mod path so &sk LSHIFT behaves exactly like &skm. */
-		if (REMAPPR_USAGE_IS_MOD((uint8_t)bh->tap)) {
-			e->sticky_mods = (uint8_t)(e->sticky_mods |
-					 REMAPPR_USAGE_MOD_BIT((uint8_t)bh->tap));
-			e->sticky_armed = true;
-			eng_sticky_arm_deadline(e, bh);
-		} else if ((uint8_t)bh->tap != 0U) {
-			e->sticky_usage = (uint8_t)bh->tap;
-			remappr_kbd_set_key(&e->out, e->sticky_usage, true);
-			e->sticky_armed = true;
-			eng_sticky_arm_deadline(e, bh);
-			eng_emit(e);
 		}
 		break;
 	case REMAPPR_BH_STICKY_LAYER:
@@ -830,42 +674,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		break;
 	case REMAPPR_BH_TOGGLE_LAYER:
 		eng_toggle_layer(e, bh->hold);
-		break;
-	case REMAPPR_BH_KEY_TOGGLE:
-		eng_consume_sticky_layer(e);
-		toggle_key(e, (uint8_t)bh->tap);
-		break;
-	case REMAPPR_BH_KEY_REPEAT:
-		eng_consume_sticky_layer(e);
-		eng_output_repeat(e, pos);
-		break;
-	case REMAPPR_BH_ALT_REPEAT: {
-		/* Emit the directional opposite of the last emitted key (§5.2-D), with
-		 * the mods that were live alongside it, held by this position. */
-		uint8_t alt = alt_repeat_of(e->last_usage);
-		uint8_t mods = e->last_mods;
-
-		eng_consume_sticky_layer(e);
-		if (alt == 0U) {
-			break;
-		}
-		if (mods != 0U) {
-			e->held_mods |= mods;
-			ps->out_mods = (uint8_t)(ps->out_mods | mods);
-			ps->has_output = true;
-		}
-		eng_output_usage(e, pos, alt);
-		break;
-	}
-	case REMAPPR_BH_CAPS_WORD:
-		/* Toggle the modal auto-shift; emits nothing itself. */
-		e->caps_word_active = !e->caps_word_active;
-		e->caps_word_timed = e->caps_word_active && e->km != NULL &&
-				     e->km->caps_word_idle_ms != 0U;
-		if (e->caps_word_timed) {
-			e->caps_word_deadline_us =
-				e->now_us + MS_US(e->km->caps_word_idle_ms);
-		}
 		break;
 	case REMAPPR_BH_SYSTEM:
 		/* Momentary device action; fired on press via the app sink. */
@@ -1455,14 +1263,7 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 			e->auto_layer_pushed = false;
 			again = true;
 		}
-		/* Caps-word idle timeout: auto-exit once idle past the deadline
-		 * (unarmed = never). */
-		if (e->caps_word_active && e->caps_word_timed &&
-		    eng_due(now_us, e->caps_word_deadline_us)) {
-			e->caps_word_active = false;
-			e->caps_word_timed = false;
-			again = true;
-		}
+#include <remappr/behavior_tick.gen.inc>
 		/* Sticky release-after: an armed one-shot not yet consumed by a
 		 * following key auto-releases once past its deadline (unarmed =
 		 * never). */
@@ -1519,8 +1320,7 @@ bool remappr_engine_next_deadline(const struct remappr_engine *e,
 	nearest(eng_macro_waiting(e), eng_macro_resume(e), &any, &best);
 	nearest(e->auto_layer_on && e->auto_layer_pushed,
 		e->auto_layer_deadline_us, &any, &best);
-	nearest(e->caps_word_active && e->caps_word_timed,
-		e->caps_word_deadline_us, &any, &best);
+#include <remappr/behavior_deadline.gen.inc>
 	nearest(e->sticky_armed && e->sticky_owner_pos < 0 && e->sticky_timed,
 		e->sticky_deadline_us, &any, &best);
 	for (uint16_t pos = 0; e->release_pending_count != 0U &&

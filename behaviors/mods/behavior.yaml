@@ -10,3 +10,4 @@ params:
   - { name: key, type: key, slot: tap }
 recommended_for: [keyboard]
 requires: [keyboard]
+handlers: { press: mods_press }

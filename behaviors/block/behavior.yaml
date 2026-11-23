@@ -8,3 +8,4 @@ summary: Do nothing and stop layer fall-through
 params: []
 recommended_for: [keyboard, mouse, joystick]
 requires: []
+handlers: {}

@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Rules of the behavior catalog generator, and the repo's own catalog."""
-import shutil
-import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -11,6 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools" / "behaviors"))
 
+import check_keymap  # noqa: E402
 import gen_behaviors as gen  # noqa: E402
 
 BASE = {
@@ -218,31 +218,155 @@ def test_repo_aliases():
     assert next(b for b in behaviors if b.name == "stickykey").token
 
 
-@pytest.mark.parametrize("expression, valid", [
-    ("REMAPPR_PARAMS_OK_5(3, 0)", True),       # &momentary: layer 3 of 4
-    ("REMAPPR_PARAMS_OK_5(4, 0)", False),
-    ("REMAPPR_PARAMS_OK_3(0xE1, 4)", True),    # &modtap
-    ("REMAPPR_PARAMS_OK_3(0x100, 4)", False),
-    ("REMAPPR_PARAMS_OK_17(0, 4)", True),      # &mouse KEY: five buttons
-    ("REMAPPR_PARAMS_OK_17(1, 4)", False),     # &mouse MOVE: four directions
-    ("REMAPPR_PARAMS_OK_18(7, 0)", True),      # &output
-    ("REMAPPR_PARAMS_OK_18(8, 0)", False),
-    ("REMAPPR_PARAMS_OK_128(4, 0)", True),     # &mousebtn
-    ("REMAPPR_PARAMS_OK_128(5, 0)", False),
+def test_alias_can_override_target_metadata():
+    _, alias = resolved_alias(category="system", recommended_for=["mouse"], requires=[])
+    assert (alias.category, alias.recommended_for, alias.requires) == ("system", ("mouse",), ())
+
+
+@pytest.mark.parametrize("changes, message", [
+    ({"category": "nope"}, "unknown category"),
+    ({"recommended_for": ["toaster"]}, "unknown recommended_for"),
+    ({"requires": ["toaster"]}, "unknown requires"),
 ])
-def test_generated_param_checks_compile(tmp_path, expression, valid):
-    compiler = shutil.which("gcc")
-    if compiler is None:
-        pytest.skip("gcc not installed")
-    gen.generate(gen.load_behaviors(ROOT / "behaviors"), tmp_path)
-    source = tmp_path / "check.c"
-    source.write_text(
-        "#include <remappr/behavior_table.h>\n"
-        "#define REMAPPR_PARAM_LAYERS 4\n#define REMAPPR_BEHAVIOR_DYNMACRO_SLOTS 2\n"
-        "#include <remappr/behavior_params.gen.h>\n"
-        f'_Static_assert({expression}, "out of range");\n', encoding="utf-8")
-    result = subprocess.run(
-        [compiler, "-std=gnu11", "-fsyntax-only", "-I", str(tmp_path / "include"),
-         "-I", str(ROOT / "include"), str(source)],
-        capture_output=True, text=True, check=False)
-    assert (result.returncode == 0) == valid, result.stderr
+def test_invalid_alias_override_is_refused(changes, message):
+    raw = {**ALIAS, **changes}
+    with pytest.raises(gen.ManifestError, match=message):
+        gen.parse_manifest(raw, raw["name"], "test")
+
+
+@pytest.mark.parametrize("handlers, message", [
+    ("key_press", "must be a mapping"),
+    ({"release": "x"}, "unknown handlers"),
+    ({"press": "Bad-Name"}, "invalid press"),
+    ({"tick": "x_tick"}, "go together"),
+    ({"tick": "x_tick", "deadline": "x_due", "order": "1"}, "must be an integer"),
+])
+def test_invalid_handlers_are_refused(handlers, message):
+    with pytest.raises(gen.ManifestError, match=message):
+        parse(handlers=handlers)
+
+
+def test_package_with_handlers_needs_code_and_test(tmp_path):
+    write_catalog(tmp_path, manifest(handlers={"press": "sample_press"}))
+    with pytest.raises(gen.ManifestError, match="missing required test.c"):
+        gen.load_behaviors(tmp_path)
+    (tmp_path / "sample" / "test.c").write_text("", encoding="utf-8")
+    with pytest.raises(gen.ManifestError, match="missing sample.c"):
+        gen.load_behaviors(tmp_path)
+    (tmp_path / "sample" / "sample.c").write_text("", encoding="utf-8")
+    assert gen.load_behaviors(tmp_path)[0].handlers == {"press": "sample_press"}
+
+
+def test_timer_order_must_be_unique():
+    timer = {"tick": "a_tick", "deadline": "a_due", "order": 1}
+    behaviors = [parse(handlers=timer),
+                 parse(name="other", id=51, const="OTHER", handlers=timer)]
+    with pytest.raises(gen.ManifestError, match="order 1 is used by sample"):
+        gen.check_timer_order(behaviors)
+
+
+def test_rendered_dispatch():
+    first = parse(handlers={"press": "sample_press", "tick": "sample_tick",
+                            "deadline": "sample_due", "order": 20})
+    second = parse(name="early", id=51, const="EARLY", latches=True,
+                   handlers={"press": "early_press", "tick": "early_tick",
+                             "deadline": "early_due", "order": 10})
+    legacy = parse(name="legacy", id=52, const="LEGACY")
+    behaviors = [first, second, legacy]
+    assert '#include "sample/sample.c"\n' in gen.render_c_packages(behaviors)
+    assert "legacy" not in gen.render_c_packages(behaviors)
+    press = gen.render_c_press(behaviors)
+    assert "case REMAPPR_BH_SAMPLE:\n\t\tsample_press(e, pos, bh, &ctx);\n\t\tbreak;" in press
+    assert "LEGACY" not in press
+    tick = gen.render_c_tick(behaviors)
+    assert tick.index("early_tick") < tick.index("sample_tick")
+    assert "early_due(e, &due)" in gen.render_c_deadline(behaviors)
+    stuck = gen.render_c_stuck(behaviors)
+    assert "{ .cell = { .type = REMAPPR_BH_EARLY, .tap = 4 }, .latches = true }," in stuck
+    assert "LEGACY" not in stuck
+
+
+def test_repo_key_packages_have_handlers():
+    behaviors = {b.name: b for b in gen.load_behaviors(ROOT / "behaviors")}
+    for name in ("key", "mods", "repeat", "altrepeat", "keylock", "capsword",
+                 "stickykey", "stickymod", "block", "pass"):
+        assert behaviors[name].handlers is not None, name
+
+
+def test_c_constants_reads_enums_and_defines():
+    values = check_keymap.c_constants(
+        "enum a { A_ONE = 2, /* note */ A_TWO, };\n#define A_LAST A_TWO\n#define B_MAX 0xFFU\n"
+        .replace("A_", "REMAPPR_A_").replace("B_MAX", "REMAPPR_B_MAX"))
+    assert (values["REMAPPR_A_TWO"], values["REMAPPR_A_LAST"], values["REMAPPR_B_MAX"]) == (3, 3, 255)
+
+
+def repo_constants():
+    values = {}
+    for header in ("behavior_table.h", "behavior.h"):
+        text = (ROOT / "include" / "remappr" / header).read_text(encoding="utf-8")
+        values.update(check_keymap.c_constants(text))
+    return values
+
+
+def fake_token(name, behavior_id):
+    return SimpleNamespace(name=name, props={"bh-type": SimpleNamespace(val=behavior_id)})
+
+
+def fake_action(token, **cells):
+    return SimpleNamespace(controller=token, data=cells)
+
+
+def fake_edt(actions, **composites):
+    parent = SimpleNamespace(props={"max-layers": SimpleNamespace(val=4)})
+    layer = SimpleNamespace(name="layer_1", parent=parent,
+                            props={"actions": SimpleNamespace(val=actions)})
+    return SimpleNamespace(compat2okay={"remappr,keymap-layer": [layer], **composites})
+
+
+def check(edt):
+    behaviors = gen.load_behaviors(ROOT / "behaviors")
+    return check_keymap.check_edt(edt, behaviors, repo_constants(), 2)
+
+
+def test_keymap_error_names_key_value_and_limit():
+    momentary = fake_token("momentary", 5)
+    actions = [fake_action(momentary, param0=3)] * 3 + [fake_action(momentary, param0=7)]
+    assert check(fake_edt(actions)) == [
+        "layer_1 position 3: &momentary layer 7 is out of range (keymap has 4 layers)"]
+
+
+@pytest.mark.parametrize("behavior_id, cells, valid", [
+    (3, {"param0": 0xE1, "param1": 4}, True),      # &modtap
+    (3, {"param0": 0x100, "param1": 4}, False),
+    (17, {"param0": 0, "param1": 4}, True),        # &mouse KEY: five buttons
+    (17, {"param0": 1, "param1": 4}, False),       # &mouse MOVE: four directions
+    (18, {"param0": 7}, True),                     # &output
+    (18, {"param0": 8}, False),
+    (128, {"param0": 4}, True),                    # &mousebtn
+    (128, {"param0": 5}, False),
+    (35, {"param0": 1}, True),                     # &playmacro: two slots
+    (35, {"param0": 2}, False),
+])
+def test_keymap_param_limits(behavior_id, cells, valid):
+    errors = check(fake_edt([fake_action(fake_token("token", behavior_id), **cells)]))
+    assert (not errors) == valid, errors
+
+
+def test_keymap_check_covers_composites():
+    bad = fake_action(fake_token("momentary", 5), param0=9)
+    good = fake_action(fake_token("key", 2), param0=4)
+    multitap = SimpleNamespace(name="dance", props={"steps": SimpleNamespace(val=[good, bad])})
+    modswap = SimpleNamespace(name="swap", props={"normal": SimpleNamespace(val=[good]),
+                                                  "swapped": SimpleNamespace(val=[bad])})
+    errors = check(fake_edt([good], **{"remappr,multitap": [multitap],
+                                       "remappr,modswap": [modswap]}))
+    assert [error.split(":")[0] for error in errors] == ["dance step 1", "swap swapped"]
+
+
+def test_keymap_check_refuses_unknown_behavior():
+    errors = check(fake_edt([fake_action(fake_token("mystery", 0xFE))]))
+    assert errors == ["layer_1 position 0: &mystery has unknown behavior id 254"]
+
+
+def test_image_without_layers_passes():
+    assert check_keymap.check_edt(SimpleNamespace(compat2okay={}), [], {}, 2) == []

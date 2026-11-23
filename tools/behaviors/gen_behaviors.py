@@ -45,30 +45,32 @@ CATEGORIES = frozenset({
     "keys", "layers", "tap_hold", "composite", "macros", "pointer", "media",
     "lighting", "connectivity", "system", "text",
 })
-_U16 = "(v) <= 0xFFFFU"
-# Param type -> C condition on its value `v`; `p0` is the token's first cell.
-PARAM_CHECKS = {
+_U16 = 0xFFFF
+# Param type -> largest valid value: a number or the C constant naming it. None
+# means it depends on the image or another cell (see check_keymap.py).
+PARAM_MAX = {
     "key": _U16,
-    "mods": "(v) <= 0xFFU",
-    "layer": "(v) < REMAPPR_PARAM_LAYERS",
+    "mods": 0xFF,
+    "layer": None,
     "ms": _U16,
-    "macro_slot": "(v) < REMAPPR_BEHAVIOR_DYNMACRO_SLOTS",
+    "macro_slot": None,
     "codepoint": _U16,
     "consumer_usage": _U16,
     "sysctrl_usage": _U16,
-    "system_action": "(v) <= REMAPPR_SYS_ACTION_LAST",
-    "lock_action": "(v) <= REMAPPR_LOCK_TOGGLE",
-    "output_action": "(v) <= REMAPPR_OUT_ACTION_LAST",
-    "output_profile": "(v) <= REMAPPR_OUTPUT_NO_PROFILE",
-    "mouse_op": "(v) <= REMAPPR_MOUSE_OP_LAST",
-    "mouse_code": "(v) <= ((p0) == REMAPPR_MOUSE_KEY ? (int)REMAPPR_MBTN_LAST "
-                  ": (int)REMAPPR_MDIR_LAST)",
-    "button": "(v) <= REMAPPR_MBTN_LAST",
-    "direction": "(v) <= REMAPPR_MDIR_LAST",
-    "lighting_action": "(v) <= REMAPPR_LIGHT_ACTION_LAST",
-    "lighting_target": "(v) <= REMAPPR_LIGHT_TARGET_LAST",
+    "system_action": "REMAPPR_SYS_ACTION_LAST",
+    "lock_action": "REMAPPR_LOCK_TOGGLE",
+    "output_action": "REMAPPR_OUT_ACTION_LAST",
+    "output_profile": "REMAPPR_OUTPUT_NO_PROFILE",
+    "mouse_op": "REMAPPR_MOUSE_OP_LAST",
+    "mouse_code": None,
+    "button": "REMAPPR_MBTN_LAST",
+    "direction": "REMAPPR_MDIR_LAST",
+    "lighting_action": "REMAPPR_LIGHT_ACTION_LAST",
+    "lighting_target": "REMAPPR_LIGHT_TARGET_LAST",
     "peripheral_arg": _U16,
 }
+# Values the generated nothing-stuck test presses; other param types use 0.
+PARAM_SAMPLE = {"key": 0x04, "mods": 0x02, "layer": 1}
 # Alias target -> prefix of the C constants its `set` values name.
 SET_PREFIX = {
     "mouse": "REMAPPR_MOUSE_",
@@ -84,10 +86,12 @@ REQUIRED_FIELDS = frozenset({
     "name", "id", "const", "family", "category", "summary", "params",
     "recommended_for", "requires",
 })
-OPTIONAL_FIELDS = frozenset({"token"})
+OPTIONAL_FIELDS = frozenset({"token", "handlers", "latches"})
 ALIAS_REQUIRED_FIELDS = frozenset({"name", "id", "const", "uses", "summary", "params"})
-ALIAS_OPTIONAL_FIELDS = frozenset({"set", "token"})
+ALIAS_OPTIONAL_FIELDS = frozenset({"set", "token", "category", "recommended_for", "requires"})
 PARAM_FIELDS = frozenset({"name", "type", "slot"})
+HANDLER_FIELDS = frozenset({"press", "tick", "deadline", "order"})
+TIMER_FIELDS = frozenset({"tick", "deadline", "order"})
 CONST_RE = re.compile(r"[A-Z][A-Z0-9_]*\Z")
 NAME_RE = re.compile(r"[a-z][a-z0-9_]*\Z")
 
@@ -111,6 +115,8 @@ class Behavior:
     target: str | None = None  # alias only: the behavior it lowers to
     target_const: str = ""
     fixed: tuple[tuple[str, str], ...] = ()  # alias only: (slot, constant suffix)
+    handlers: dict | None = None  # None until the package owns its engine code
+    latches: bool = False  # stays active after release until cleared on purpose
 
 
 def _require(ok: bool, where: str, message: str) -> None:
@@ -131,7 +137,7 @@ def _check_params(params: list, where: str) -> None:
         _require(isinstance(param, dict), where, "each param must be a mapping")
         _require(PARAM_FIELDS <= set(param) <= PARAM_FIELDS | {"optional"}, where,
                  "a param needs name, type and slot")
-        _require(param["type"] in PARAM_CHECKS, where, f"unknown param type {param['type']}")
+        _require(param["type"] in PARAM_MAX, where, f"unknown param type {param['type']}")
         _require(param["slot"] in SLOTS, where, f"unknown param slot {param['slot']}")
         _require(isinstance(param.get("optional", False), bool), where,
                  "optional must be true or false")
@@ -183,6 +189,19 @@ def _check_fixed(fixed: dict, params: list, where: str) -> None:
     _require(not taken, where, f"set and params both use: {', '.join(taken)}")
 
 
+def _check_alias_overrides(raw: dict, where: str) -> None:
+    if "category" in raw:
+        _require(raw["category"] in CATEGORIES, where, f"unknown category {raw['category']}")
+    if "recommended_for" in raw:
+        _check_subset(raw["recommended_for"], DEVICE_TYPES, where, "recommended_for")
+    if "requires" in raw:
+        _check_subset(raw["requires"], OUTPUTS, where, "requires")
+
+
+def _optional_tuple(raw: dict, field: str) -> tuple[str, ...] | None:
+    return tuple(raw[field]) if field in raw else None
+
+
 def _parse_alias(raw: dict, folder: str, where: str) -> Behavior:
     _check_fields(raw, where, ALIAS_REQUIRED_FIELDS, ALIAS_OPTIONAL_FIELDS)
     _check_names(raw, folder, where)
@@ -190,14 +209,32 @@ def _parse_alias(raw: dict, folder: str, where: str) -> Behavior:
              f"alias id must be {ALIAS_ID_FIRST:#x}..{ALIAS_ID_LAST:#x}")
     _check_summary(raw, where)
     _check_params(raw["params"], where)
+    _check_alias_overrides(raw, where)
     fixed = raw.get("set", {})
     _check_fixed(fixed, raw["params"], where)
     return Behavior(
-        name=raw["name"], id=raw["id"], const=raw["const"], family="", category="",
-        summary=raw["summary"], params=tuple(raw["params"]), recommended_for=(),
-        requires=(), token=raw.get("token", True), target=raw["uses"],
-        fixed=tuple(sorted(fixed.items())),
+        name=raw["name"], id=raw["id"], const=raw["const"], family="",
+        category=raw.get("category", ""), summary=raw["summary"],
+        params=tuple(raw["params"]),
+        recommended_for=_optional_tuple(raw, "recommended_for"),
+        requires=_optional_tuple(raw, "requires"), token=raw.get("token", True),
+        target=raw["uses"], fixed=tuple(sorted(fixed.items())),
     )
+
+
+def _check_handlers(handlers: object, where: str) -> None:
+    if handlers is None:
+        return
+    _require(isinstance(handlers, dict), where, "handlers must be a mapping")
+    unknown = sorted(str(field) for field in set(handlers) - HANDLER_FIELDS)
+    _require(not unknown, where, f"unknown handlers: {', '.join(unknown)}")
+    for field in ("press", "tick", "deadline"):
+        if field in handlers:
+            _require(bool(NAME_RE.match(str(handlers[field]))), where, f"invalid {field} name")
+    timer = TIMER_FIELDS & set(handlers)
+    _require(not timer or timer == TIMER_FIELDS, where, "tick, deadline and order go together")
+    if "order" in handlers:
+        _require(type(handlers["order"]) is int, where, "order must be an integer")
 
 
 def parse_manifest(raw: dict, folder: str, where: str) -> Behavior:
@@ -212,11 +249,14 @@ def parse_manifest(raw: dict, folder: str, where: str) -> Behavior:
     _check_params(raw["params"], where)
     _check_subset(raw["recommended_for"], DEVICE_TYPES, where, "recommended_for")
     _check_subset(raw["requires"], OUTPUTS, where, "requires")
+    _check_handlers(raw.get("handlers"), where)
+    _require(isinstance(raw.get("latches", False), bool), where, "latches must be true or false")
     return Behavior(
         name=raw["name"], id=raw["id"], const=raw["const"], family=raw["family"],
         category=raw["category"], summary=raw["summary"], params=tuple(raw["params"]),
         recommended_for=tuple(raw["recommended_for"]), requires=tuple(raw["requires"]),
-        token=raw.get("token", True),
+        token=raw.get("token", True), handlers=raw.get("handlers"),
+        latches=raw.get("latches", False),
     )
 
 
@@ -244,12 +284,36 @@ def resolve_aliases(behaviors: list[Behavior]) -> list[Behavior]:
                  f"uses unknown behavior {behavior.target}")
         _require(behavior.target in SET_PREFIX, behavior.name,
                  f"{behavior.target} cannot be an alias target")
+        recommended = behavior.recommended_for
+        requires = behavior.requires
         resolved.append(replace(
             behavior, target_const=target.const, family=target.family,
-            category=target.category, recommended_for=target.recommended_for,
-            requires=target.requires,
+            category=behavior.category or target.category,
+            recommended_for=target.recommended_for if recommended is None else recommended,
+            requires=target.requires if requires is None else requires,
         ))
     return resolved
+
+
+def check_timer_order(behaviors: list[Behavior]) -> None:
+    """Timer owners run in a fixed order, so two cannot share a position."""
+    seen: dict[int, str] = {}
+    for behavior in behaviors:
+        if not behavior.handlers or "order" not in behavior.handlers:
+            continue
+        order = behavior.handlers["order"]
+        other = seen.setdefault(order, behavior.name)
+        _require(other == behavior.name, behavior.name, f"order {order} is used by {other}")
+
+
+def _check_package_files(behavior: Behavior, folder: Path) -> None:
+    """A package that owns engine code carries that code and its required test."""
+    if behavior.handlers is None:
+        return
+    _require((folder / "test.c").is_file(), str(folder), "missing required test.c")
+    if behavior.handlers:
+        _require((folder / f"{behavior.name}.c").is_file(), str(folder),
+                 f"missing {behavior.name}.c")
 
 
 def load_behaviors(root: Path) -> list[Behavior]:
@@ -258,9 +322,12 @@ def load_behaviors(root: Path) -> list[Behavior]:
     for path in sorted(root.glob("*/behavior.yaml")):
         with path.open(encoding="utf-8") as stream:
             raw = yaml.safe_load(stream)
-        behaviors.append(parse_manifest(raw, path.parent.name, str(path)))
+        behavior = parse_manifest(raw, path.parent.name, str(path))
+        _check_package_files(behavior, path.parent)
+        behaviors.append(behavior)
     _require(bool(behaviors), str(root), "no behavior manifests found")
     check_unique(behaviors)
+    check_timer_order(behaviors)
     return sorted(resolve_aliases(behaviors), key=lambda behavior: behavior.id)
 
 
@@ -395,22 +462,53 @@ def render_c_lowering(behaviors: list[Behavior]) -> str:
     )
 
 
-def render_c_params(behaviors: list[Behavior]) -> str:
-    types = "".join(f"#define REMAPPR_PARAM_OK_{name}(v, p0) ({check})\n"
-                    for name, check in PARAM_CHECKS.items())
-    rows = ""
-    for behavior in behaviors:
-        checks = [f"REMAPPR_PARAM_OK_{param['type']}(p{index}, p0)"
-                  for index, param in enumerate(behavior.params)]
-        rows += (f"#define REMAPPR_PARAMS_OK_{behavior.id}(p0, p1) "
-                 f"({' && '.join(checks) or '1'}) /* &{behavior.name} */\n")
-    return (
-        _banner("/*", "*/")
-        + "#ifndef REMAPPR_BEHAVIOR_PARAMS_GEN_H_\n#define REMAPPR_BEHAVIOR_PARAMS_GEN_H_\n\n"
-        + "/* Keymap-build parameter checks, one per behavior ID. The includer defines\n"
-        + " * REMAPPR_PARAM_LAYERS. */\n" + types + "\n" + rows
-        + "\n#endif /* REMAPPR_BEHAVIOR_PARAMS_GEN_H_ */\n"
-    )
+def _has_code(behavior: Behavior) -> bool:
+    return bool(behavior.handlers) and "press" in behavior.handlers
+
+
+def _timer_owners(behaviors: list[Behavior]) -> list[Behavior]:
+    owners = [b for b in behaviors if b.handlers and "tick" in b.handlers]
+    return sorted(owners, key=lambda behavior: behavior.handlers["order"])
+
+
+def render_c_packages(behaviors: list[Behavior]) -> str:
+    rows = "".join(f'#include "{b.name}/{b.name}.c"\n' for b in behaviors if b.handlers)
+    return _banner("/*", "*/") + rows
+
+
+def render_c_press(behaviors: list[Behavior]) -> str:
+    cases = "".join(
+        f"\tcase REMAPPR_BH_{b.const}:\n\t\t{b.handlers['press']}(e, pos, bh, &ctx);\n\t\tbreak;\n"
+        for b in behaviors if _has_code(b))
+    return _banner("/*", "*/") + cases
+
+
+def render_c_tick(behaviors: list[Behavior]) -> str:
+    calls = "".join(f"\t\tagain = {b.handlers['tick']}(e, now_us) || again;\n"
+                    for b in _timer_owners(behaviors))
+    return _banner("/*", "*/") + calls
+
+
+def render_c_deadline(behaviors: list[Behavior]) -> str:
+    calls = "".join(
+        f"\t{{\n\t\tuint32_t due = 0U;\n\t\tbool armed = {b.handlers['deadline']}(e, &due);\n\n"
+        "\t\tnearest(armed, due, &any, &best);\n\t}\n"
+        for b in _timer_owners(behaviors))
+    return _banner("/*", "*/") + calls
+
+
+def _sample_cell(behavior: Behavior) -> str:
+    fields = [f".type = REMAPPR_BH_{behavior.const}"]
+    fields += [f".{param['slot']} = {PARAM_SAMPLE.get(param['type'], 0)}"
+               for param in behavior.params]
+    return ", ".join(fields)
+
+
+def render_c_stuck(behaviors: list[Behavior]) -> str:
+    rows = "".join(
+        f"{{ .cell = {{ {_sample_cell(b)} }}, .latches = {'true' if b.latches else 'false'} }},\n"
+        for b in behaviors if b.handlers is not None)
+    return _banner("/*", "*/") + rows
 
 
 def write_if_changed(path: Path, text: str) -> None:
@@ -426,7 +524,11 @@ def generate(behaviors: list[Behavior], out: Path) -> None:
         "include/remappr/behavior_ids.gen.h": render_c_ids,
         "include/remappr/behavior_family.gen.h": render_c_family,
         "include/remappr/behavior_lower.gen.h": render_c_lowering,
-        "include/remappr/behavior_params.gen.h": render_c_params,
+        "include/remappr/behavior_packages.gen.inc": render_c_packages,
+        "include/remappr/behavior_press.gen.inc": render_c_press,
+        "include/remappr/behavior_tick.gen.inc": render_c_tick,
+        "include/remappr/behavior_deadline.gen.inc": render_c_deadline,
+        "include/remappr/behavior_stuck.gen.inc": render_c_stuck,
         "include/dt-bindings/remappr/behavior_ids.gen.h": render_dt_ids,
         "dts/remappr/behavior-tokens.gen.dtsi": render_dt_tokens,
     }
