@@ -9,3 +9,4 @@ params:
   - { name: layer, type: layer, slot: hold }
 recommended_for: [keyboard, mouse, joystick]
 requires: []
+handlers: { press: momentary_press }
