@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: joystick
+id: 0x90
+const: JOYSTICK
+uses: peripheral
+set: { tap: JOYSTICK }
+summary: Press a joystick button
+params:
+  - { name: button, type: peripheral_arg, slot: hold }

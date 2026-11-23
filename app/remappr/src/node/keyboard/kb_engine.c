@@ -255,25 +255,6 @@ BUILD_ASSERT(RMAC_TAP == REMAPPR_MACRO_TAP && RMAC_PRESS == REMAPPR_MACRO_PRESS 
 		     RMAC_WAIT == REMAPPR_MACRO_WAIT,
 	     "RMAC_* must mirror enum remappr_macro_op");
 
-/* DSL-only granular tokens (§5.2-F/G/I) carry no engine mirror — keymap_parse
- * lowers each to a canonical REMAPPR_BH_* — so just pin them to the reserved
- * high band, distinct from every real RBH_* (== enum remappr_behavior_type). */
-BUILD_ASSERT(RBH_LEADER < RBH_DSL_BASE,
-	     "real RBH_* must stay below the DSL pseudo band");
-BUILD_ASSERT(RBH_MOUSE_BTN >= RBH_DSL_BASE && RBH_MOUSE_MOVE >= RBH_DSL_BASE &&
-		     RBH_MOUSE_SCROLL >= RBH_DSL_BASE &&
-		     RBH_BACKLIGHT >= RBH_DSL_BASE && RBH_LEDMATRIX >= RBH_DSL_BASE &&
-		     RBH_SOFTOFF >= RBH_DSL_BASE && RBH_EXTPOWER >= RBH_DSL_BASE &&
-		     RBH_CLEARSTORAGE >= RBH_DSL_BASE && RBH_DEBUG >= RBH_DSL_BASE &&
-		     RBH_NKRO >= RBH_DSL_BASE && RBH_SWAPKEYS >= RBH_DSL_BASE &&
-		     RBH_DRAGSCROLL >= RBH_DSL_BASE && RBH_ENCODER >= RBH_DSL_BASE &&
-		     RBH_DIPSWITCH >= RBH_DSL_BASE && RBH_HAPTIC >= RBH_DSL_BASE &&
-		     RBH_AUDIO >= RBH_DSL_BASE && RBH_JOYSTICK >= RBH_DSL_BASE &&
-		     RBH_MIDI >= RBH_DSL_BASE && RBH_STENO >= RBH_DSL_BASE &&
-		     RBH_SEQUENCER >= RBH_DSL_BASE && RBH_WPM >= RBH_DSL_BASE &&
-		     RBH_RAWHID >= RBH_DSL_BASE && RBH_INDICATOR >= RBH_DSL_BASE,
-	     "DSL pseudo-tokens must sit in the >= RBH_DSL_BASE band");
-
 /* §5.2-I lock-action value mirror (actions.h). The RK_SYS_* mirrors live in
  * keys.h (DT-overlay vocabulary); the &extpower/&nkro/… sugar names them by C
  * enum directly in keymap_parse, so they cannot drift. */
@@ -283,16 +264,32 @@ BUILD_ASSERT(RLK_OFF == REMAPPR_LOCK_OFF && RLK_ON == REMAPPR_LOCK_ON &&
 
 #if KB_NUM_LAYER_NODES > 0
 
+/* An action's cells; a token without that cell reads as 0. */
+#define KB_ACT_P0(node, prop, idx) \
+	COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param0), \
+		    (DT_PHA_BY_IDX(node, prop, idx, param0)), (0))
+#define KB_ACT_P1(node, prop, idx) \
+	COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param1), \
+		    (DT_PHA_BY_IDX(node, prop, idx, param1)), (0))
+
+/* Keymap-build parameter check, generated per behavior from its manifest. */
+#define REMAPPR_PARAM_LAYERS KB_MAX_LAYERS
+#include <remappr/behavior_params.gen.h>
+#define KB_PARAM_ASSERT(node, prop, idx) \
+	BUILD_ASSERT(UTIL_CAT(REMAPPR_PARAMS_OK_, \
+			      DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), bh_type))( \
+			     KB_ACT_P0(node, prop, idx), KB_ACT_P1(node, prop, idx)), \
+		     "action parameter out of range: " DT_NODE_PATH(node) " " #prop \
+		     "[" STRINGIFY(idx) "]");
+
 /* Build one remappr_act_tok (lib/keymap_parse) from an action phandle: bh-type,
  * up to two params, optional tap-hold tuning (§5.6), positional-hold trigger list
  * (§28) and the DT_DEP_ORD that links a composite reference
  * (&macro_/&multitap_/&modswap_) to its built pool entry. */
 #define KB_ACT_TOK(node, prop, idx) { \
 	.type = (uint8_t)DT_PROP(DT_PHANDLE_BY_IDX(node, prop, idx), bh_type), \
-	.p0 = COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param0), \
-			  (DT_PHA_BY_IDX(node, prop, idx, param0)), (0)), \
-	.p1 = COND_CODE_1(DT_PHA_HAS_CELL_AT_IDX(node, prop, idx, param1), \
-			  (DT_PHA_BY_IDX(node, prop, idx, param1)), (0)), \
+	.p0 = KB_ACT_P0(node, prop, idx), \
+	.p1 = KB_ACT_P1(node, prop, idx), \
 	.term_ms = DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), term_ms, 0), \
 	.quick_tap_ms = \
 		DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), quick_tap_ms, 0), \
@@ -337,7 +334,8 @@ static const struct layer_def kb_layers[] = {
 	BUILD_ASSERT(DT_PROP_LEN(child, actions) == KB_DT_POSITIONS, \
 		     "remappr,keymap-layer: actions count must equal positions"); \
 	BUILD_ASSERT(DT_PROP(child, index) < KB_MAX_LAYERS, \
-		     "remappr,keymap-layer: index must be < max-layers");
+		     "remappr,keymap-layer: index must be < max-layers"); \
+	DT_FOREACH_PROP_ELEM(child, actions, KB_PARAM_ASSERT)
 DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 
 /* ---- Composite actions (keymap-dsl §5.5) --------------------------------
@@ -388,6 +386,13 @@ static const struct remappr_comp_def kb_comp_defs[] = {
 	DT_FOREACH_STATUS_OKAY(remappr_macro, KB_COMP_MACRO)
 	DT_FOREACH_STATUS_OKAY(remappr_type, KB_COMP_TYPE)
 };
+
+/* The actions inside composites get the same parameter check as layer cells. */
+#define KB_MULTITAP_PARAMS(node) DT_FOREACH_PROP_ELEM(node, steps, KB_PARAM_ASSERT)
+#define KB_MODSWAP_PARAMS(node) \
+	KB_PARAM_ASSERT(node, normal, 0) KB_PARAM_ASSERT(node, swapped, 0)
+DT_FOREACH_STATUS_OKAY(remappr_multitap, KB_MULTITAP_PARAMS)
+DT_FOREACH_STATUS_OKAY(remappr_modswap, KB_MODSWAP_PARAMS)
 
 /* Engine pools filled from the composites (exact-sized + 1, see the caps). */
 static struct remappr_behavior   eng_subs[KB_SUBS_CAP];

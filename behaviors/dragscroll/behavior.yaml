@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+name: dragscroll
+id: 0x8b
+const: DRAGSCROLL
+uses: mouse
+set: { tap: DRAGSCROLL }
+summary: Turn pointer motion into scrolling while held
+params: []

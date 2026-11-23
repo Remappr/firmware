@@ -756,4 +756,52 @@ ZTEST(keymap_parse, test_map_peripherals)
 	zassert_equal(remappr_map_action(&w).tap, REMAPPR_PERIPH_WPM);
 }
 
+/* Frozen output of the hand-written lowering this generated code replaced, for
+ * two inputs: modifier usages (0xE1, 0xE5) and values that show truncation. */
+struct lowering_row {
+	uint8_t type;
+	uint8_t out;
+	uint16_t tap_a;
+	uint16_t hold_a;
+	uint16_t tap_b;
+	uint16_t hold_b;
+};
+
+static const struct lowering_row lowering_golden[] = {
+#include "lowering_golden.inc"
+};
+
+static const struct lowering_row *lowering_row_for(unsigned int type)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(lowering_golden); i++) {
+		if (lowering_golden[i].type == type) {
+			return &lowering_golden[i];
+		}
+	}
+	return NULL;
+}
+
+ZTEST(keymap_parse, test_lowering_matches_golden)
+{
+	zassert_equal(ARRAY_SIZE(lowering_golden), 64);
+
+	for (unsigned int type = 0; type <= UINT8_MAX; type++) {
+		const struct lowering_row *r = lowering_row_for(type);
+		const struct lowering_row none = {.out = (uint8_t)type};
+		const struct lowering_row *want = (r != NULL) ? r : &none;
+		struct remappr_act_tok ta = {.type = (uint8_t)type, .p0 = 0xE1, .p1 = 0xE5};
+		struct remappr_act_tok tb = {.type = (uint8_t)type, .p0 = 0x1234, .p1 = 0x55};
+		struct remappr_behavior a = remappr_map_action(&ta);
+		struct remappr_behavior b = remappr_map_action(&tb);
+
+		zassert_equal(a.type, want->out, "type %u", type);
+		zassert_equal(a.tap, want->tap_a, "type %u", type);
+		zassert_equal(a.hold, want->hold_a, "type %u", type);
+		zassert_equal(b.tap, want->tap_b, "type %u", type);
+		zassert_equal(b.hold, want->hold_b, "type %u", type);
+		/* An alias must never survive lowering into a blob or the engine. */
+		zassert_true(r == NULL || a.type < RBH_DSL_BASE, "type %u", type);
+	}
+}
+
 ZTEST_SUITE(keymap_parse, NULL, NULL, NULL, NULL, NULL);

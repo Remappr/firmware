@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: dipswitch
+id: 0x8d
+const: DIPSWITCH
+uses: peripheral
+set: { tap: DIPSWITCH }
+summary: Send a verb to the DIP switch
+params:
+  - { name: code, type: peripheral_arg, slot: hold }

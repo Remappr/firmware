@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: encoder
+id: 0x8c
+const: ENCODER
+uses: peripheral
+set: { tap: ENCODER }
+summary: Send a verb to the encoder
+params:
+  - { name: code, type: peripheral_arg, slot: hold }

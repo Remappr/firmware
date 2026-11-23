@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+name: extpower
+id: 0x86
+const: EXTPOWER
+uses: system
+set: { tap: EXT_POWER_TOGGLE }
+summary: Toggle external power
+params: []

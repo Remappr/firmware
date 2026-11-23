@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: ledmatrix
+id: 0x84
+const: LEDMATRIX
+uses: light
+set: { hold: PER_KEY }
+summary: Run a per-key LED action
+params:
+  - { name: action, type: lighting_action, slot: tap }

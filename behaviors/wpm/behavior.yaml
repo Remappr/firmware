@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+name: wpm
+id: 0x94
+const: WPM
+uses: peripheral
+set: { tap: WPM }
+summary: Report typing speed
+params:
+  - { name: code, type: peripheral_arg, slot: hold, optional: true }
