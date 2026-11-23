@@ -5,7 +5,7 @@
 # reads `diode-direction` and decides at runtime which group is driven vs sensed,
 # then reports events in LOGICAL (row, col) coordinates — so the child
 # input-keymap is authored once in natural row/col order and a board changes scan
-# direction with one property, no keymap transpose. Mirrors the ZMK
+# direction with one property, no keymap transpose. Uses a
 # `diode-direction` authoring model (row-gpios + col-gpios + diode-direction).
 #
 # SPDX-License-Identifier: Apache-2.0

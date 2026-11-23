@@ -19,8 +19,8 @@ The user's architecture plan ([remappr_firmware_architecture_plan.md](../remappr
 3. **8 kHz = tiered option**: Tier A wired/1 kHz (any FS USB part), Tier B HS/8 kHz (nRF54LM20A or STM32U5A5 nodes + HS-USB dongle). Same firmware tree, Kconfig/snippet-selected.
 4. **Battery per node + cluster charges from one cable over bus VCC**; wireless nodes report own battery.
 5. **Solo passion project** — resequenced milestones with explicit "first daily driver" marker; devkits first.
-6. **Existing Remappr app** (`/run/media/wolffyx/Work/Projects/Typescript/React/zmk-studio-original/`): Apache-2.0 ZMK Studio fork, Electron, Zod JSON schema, FirmwareAdapter plugin pattern, raw-HID + serial transports. Firmware control protocol designed to slot in as a new adapter; config compiler lives once in TypeScript as a standalone npm package; golden JSON→binary fixtures in firmware CI.
-7. **License undecided** → v2 gets a License & Provenance section with a decision gate before first public commit (recommend Apache-2.0), QMK clean-room process rule (GPL — spec from docs only, never read source), ZMK = MIT read-only reference, app retains ZMK Studio attribution.
+6. **Existing Remappr app** (the sibling app checkout): Apache-2.0 fork, Electron, Zod JSON schema, FirmwareAdapter plugin pattern, raw-HID + serial transports. Firmware control protocol designed to slot in as a new adapter; config compiler lives once in TypeScript as a standalone npm package; golden JSON→binary fixtures in firmware CI.
+7. **License undecided** → v2 gets a License & Provenance section with a decision gate before first public commit (recommend Apache-2.0), clean-room process rule (GPL firmware: spec from docs only, never read source; permissive firmware: read-only reference), app retains its upstream attribution.
 
 ## Architecture abstraction for dual hardware (new content, weave through §2, §13–14)
 
@@ -58,7 +58,7 @@ Keep numbering loose — v2 may renumber; preserve all confirmed content. Per se
 - **§29 Fast/slow path**: keep verbatim + add overflow policy and config-swap mechanics references.
 - **§30 Design patterns**: keep, map to Zephyr primitives (zbus = observer for slow path; k_msgq fast handoff; no custom rings).
 - **§31 Phases → resequenced milestones** (below).
-- **§32 Critical rules**: keep all 20; add: all-keys-released on demotion/link-loss; config replicated to all nodes; never read QMK source; wire formats little-endian explicit serialize; MCUboot from day one.
+- **§32 Critical rules**: keep all 20; add: all-keys-released on demotion/link-loss; config replicated to all nodes; never read GPL-licensed firmware source; wire formats little-endian explicit serialize; MCUboot from day one.
 - **§33 Summary**: regenerate to match v2.
 
 ## New sections to add
@@ -72,7 +72,7 @@ Keep numbering loose — v2 may renumber; preserve all confirmed content. Per se
 7. **Testing Strategy** — engine as pure lib + ztest/twister on native_sim; **cluster simulator**: N native_sim keyboard_node processes, node-bus ports on `zephyr,native-pty-uart`, Python wiring harness (topology file, latency/drop injection) doubling as twister integration tests for election/routing/sync/failures; emulated drivers (uart_emul/gpio_emul/spi_emul); fuzz node-bus parser + config loader; HIL deferred until PCBs; wire-ABI freeze in CI (sizeof/offsetof static asserts + golden packet fixtures).
 8. **Config Toolchain** — JSON Schema source of truth in firmware repo (`schema/`); ONE TypeScript compiler npm package (no React deps) shared by app + CLI (`npx remappr-config compile`); codegen C structs + TS types; golden JSON→binary fixtures tested both sides; firmware validator = final gate. State explicitly the three-layer config model and that **firmware never parses JSON**: devicetree = hardware shape (compile time), Kconfig = feature selection/pool sizes (compile time), binary TLV blob = all user-facing config (runtime, app-pushed). JSON is surface format only — app/CLI compiles it; runtime remap needs no reflash; hardware changes need devicetree edit + rebuild by design.
 9. **Versioning & Compatibility** — semver per app from VERSION file; per-wire-protocol min/max negotiation; mixed-version cluster rule (incompatible node → IDLE + report, never silent); compatibility matrix file read by app; radio+main updated as atomic pair.
-10. **License & Provenance** — decision gate, Apache-2.0 recommended, QMK clean-room rule in CONTRIBUTING.md, ZMK Studio MIT attribution for app.
+10. **License & Provenance** — decision gate, Apache-2.0 recommended, clean-room rule in CONTRIBUTING.md, upstream attribution for app.
 11. **CI** — GitHub Actions, `ghcr.io/zephyrproject-rtos/ci` container: twister native_sim tests; 4-app × board sysbuild matrix; config-compiler golden tests; west cache keyed on west.yml; <10 min target.
 12. **Remappr App Integration** — adapter architecture findings (FirmwareAdapter/Transport/RpcConnection), reuse of app's Zod schema as surface format, live-view stream mapping.
 
@@ -145,7 +145,7 @@ Deleted from v1: `src/hal/`, `src/kernel/`, `src/devices/`, `shared/` (→ inclu
 
 ## Execution notes
 
-- Single file edit: rewrite `remappr_firmware_architecture_plan.md` (~2,000 → ~3,000+ lines). Write in the same style (headers, text blocks, code fences). Keep the "Remappr Firmware is independent of QMK/ZMK" framing intact.
+- Single file edit: rewrite `remappr_firmware_architecture_plan.md` (~2,000 → ~3,000+ lines). Write in the same style (headers, text blocks, code fences). Keep the "Remappr Firmware is independent of other firmware" framing intact.
 - Mark major changed/new sections with a short *"v2 change:"* note where the rationale isn't obvious (e.g. why RESET/BOOT pins were removed) so the user can trace decisions.
 - All confirmed-correct content (follower event model, fast/slow split, no-ACK input, JSON/binary split, transport priority, etc.) is preserved verbatim or lightly edited.
 - Pull exact numbers/Kconfig names from the review JSON while writing each section (paths above).

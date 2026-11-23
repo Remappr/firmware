@@ -94,7 +94,7 @@
 		 * MOSI as soon as it is enabled, before the clock runs, so a symbol
 		 * starting high stretched the first pulse into a '1' and LED 1 always
 		 * showed green (its first bit). The lead-in keeps the line low there
-		 * (QMK's ws2812_spi sends zero preamble bytes for the same reason). */
+		 * (WS2812-over-SPI drivers commonly send zero preamble bytes for this reason). */
 		spi-one-frame = <0x78>;
 		spi-zero-frame = <0x60>;
 		color-mapping = <LED_COLOR_ID_GREEN LED_COLOR_ID_RED LED_COLOR_ID_BLUE>;

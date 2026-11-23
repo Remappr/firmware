@@ -108,7 +108,7 @@ void eng_emit(struct remappr_engine *e)
 /* HID usages 0x04..0x1D are the letters a..z. */
 #define REMAPPR_USAGE_IS_LETTER(u) ((u) >= 0x04U && (u) <= 0x1DU)
 
-/* QMK Caps Word continuation set: letters, digits, minus, backspace, delete
+/* Caps Word continuation set: letters, digits, minus, backspace, delete
  * keep the word alive (letters get shifted); anything else ends it. */
 static bool caps_word_continues(uint8_t usage)
 {
@@ -168,7 +168,7 @@ void eng_output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 		}
 
 		/* Remember as the last emitted key + the mods visible alongside it,
-		 * so a later KEY_REPEAT can replay it (QMK repeat-key). */
+		 * so a later KEY_REPEAT can replay it (repeat-key). */
 		e->last_usage = (uint8_t)usage;
 		e->last_mods = (uint8_t)((e->held_mods | e->sticky_mods) &
 					 ~e->suppress_mods);
@@ -197,7 +197,7 @@ void eng_output_usage(struct remappr_engine *e, uint16_t pos, uint8_t usage)
 /* KEY_REPEAT: replay the last emitted key + the mods active when it fired,
  * held by this position so its release undoes both. No-op until something has
  * been emitted. Does NOT update last_usage/last_mods (so a held repeat key,
- * itself repeated, stays the same key — matching QMK). */
+ * itself repeated, stays the same key). */
 void eng_output_repeat(struct remappr_engine *e, uint16_t pos)
 {
 	struct remappr_pos_state *ps = &e->pos[pos];
@@ -434,7 +434,7 @@ static uint8_t active_layer_now(const struct remappr_engine *e)
 }
 
 /*
- * Key overrides (§43.5; QMK key_overrides). On a plain KEY press, scan the
+ * Key overrides (§43.5). On a plain KEY press, scan the
  * override table: the first rule whose trigger usage + mod predicate (all
  * trigger_mods held, no negative_mods held) + layer gate matches emits its
  * replacement instead. The replacement usage, the added replacement_mods, and
@@ -798,9 +798,9 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 			e->stats.composite_cutoffs++;
 			break;
 		}
-		/* Optionally drop mods from the report while morphed (QMK-style),
+		/* Optionally drop mods from the report while morphed,
 		 * restored when this position releases. A non-zero `tap` is the
-		 * explicit suppress mask (ZMK keep-mods = trigger & ~kept);
+		 * explicit suppress mask (keep-mods = trigger & ~kept);
 		 * tap = 0 suppresses the whole trigger mask (legacy blobs). */
 		if (morphed &&
 		    (bh->flags & REMAPPR_BHF_MORPH_SUPPRESS_MODS) != 0U) {
@@ -1584,7 +1584,7 @@ void remappr_engine_encoder(struct remappr_engine *e, uint8_t encoder_index,
 	const struct remappr_encoder *match = NULL;
 
 	/* An exact active-layer binding wins; otherwise the first any-layer one
-	 * for this encoder is the fallback (ZMK per-layer encoder semantics). */
+	 * for this encoder is the fallback (per-layer encoder semantics). */
 	for (uint8_t i = 0U; i < e->km->num_encoders; i++) {
 		const struct remappr_encoder *enc = &e->km->encoders[i];
 

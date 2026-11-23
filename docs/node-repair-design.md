@@ -93,7 +93,7 @@ Two, both additive and matching existing patterns.
   `case REMAPPR_SYS_UNPAIR:` → call `remappr_radio_unpair()` (guarded by
   `CONFIG_REMAPPR_RADIO_LINK_SVC`; no-op / log on a wired-only node).
 
-Name is deliberately **not** a ZMK/QMK token (`&bt_clr` etc.) per the keymap-DSL
+Name is deliberately **not** another firmware's token per the keymap-DSL
 hard rule — `&unpair` is the Remappr name.
 
 Typical binding: a hold-layer + a key, or a multi-key combo, so it is not hit by

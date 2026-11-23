@@ -404,7 +404,7 @@ struct remappr_engine {
 	uint8_t  last_mods;        /* report-visible mods captured at emit time */
 
 	/* caps_word: while set, output_usage auto-shifts letters and ends the
-	 * mode on the first non-continuation key (QMK Caps Word). */
+	 * mode on the first non-continuation key (Caps Word). */
 	bool     caps_word_active;
 	/* Idle deadline: caps-word auto-exits once now_us reaches this. Armed
 	 * (caps_word_timed) on toggle and re-armed on each emitted continuation

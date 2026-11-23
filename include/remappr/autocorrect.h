@@ -13,12 +13,12 @@
  * user just finish a known typo?" into a plain root-down descent, with no
  * rescanning of the buffer per candidate length.
  *
- * The node taxonomy follows the approach Pascal Getreuer describes for QMK
+ * The node taxonomy follows the approach Pascal Getreuer describes for keyboard
  * autocorrection (getreuer.info/posts/keyboards/autocorrection): a reversed
  * trie, 16-bit little-endian offsets from the array start, and — the part that
  * actually buys the space — CHAIN nodes, because the overwhelming majority of
  * trie nodes have exactly one child and deserve one byte, not a link record.
- * This is an independent implementation written from that description; no QMK
+ * This is an independent implementation written from that description; no third-party
  * code is used, and two things differ by necessity:
  *
  *   - the node kind lives in an explicit header byte rather than the top bits of
