@@ -29,6 +29,9 @@ static void assert_nothing_held(uint8_t type)
 	}
 	zassert_equal(g_eng.held_mods, 0U, "type %u", type);
 	zassert_equal(g_eng.layer_depth, 0U, "type %u", type);
+	zassert_equal(g_eng.toggled_layers, 0U, "type %u", type);
+	zassert_equal(g_eng.base_layer, 0U, "type %u", type);
+	zassert_equal(g_eng.sticky_layer, -1, "type %u", type);
 	zassert_false(g_eng_pos[0].has_output, "type %u", type);
 }
 

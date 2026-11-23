@@ -8,3 +8,5 @@ summary: Keep the current top layer on until pressed again
 params: []
 recommended_for: [keyboard, mouse, joystick]
 requires: []
+handlers: { press: layerlock_press }
+latches: true

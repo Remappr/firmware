@@ -286,10 +286,11 @@ def test_rendered_dispatch():
     assert "LEGACY" not in stuck
 
 
-def test_repo_key_packages_have_handlers():
+def test_repo_moved_packages_have_handlers():
     behaviors = {b.name: b for b in gen.load_behaviors(ROOT / "behaviors")}
     for name in ("key", "mods", "repeat", "altrepeat", "keylock", "capsword",
-                 "stickykey", "stickymod", "block", "pass"):
+                 "stickykey", "stickymod", "block", "pass", "momentary", "setbase",
+                 "setbasesaved", "togglelayer", "stickylayer", "layermod", "layerlock"):
         assert behaviors[name].handlers is not None, name
 
 
