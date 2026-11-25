@@ -14,3 +14,11 @@ tests:
     extra_configs:
       - CONFIG_REMAPPR_BH_CONSUMER=n
       - CONFIG_REMAPPR_BH_MOUSEBTN=n
+  remappr.behavior.selection.no_names:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_NAMES=n

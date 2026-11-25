@@ -1136,9 +1136,10 @@ static int kb_config_check(const uint8_t *blob, size_t len)
 	return rc;
 }
 
-/* A host's new config may use only the behavior families this build has
- * (lib/behavior/Kconfig). A stored or synced one still loads without this:
- * the keys bound to a missing family do nothing (kb_log_inert()). */
+/* A host's new config may use only the behaviors and families this build has,
+ * and only behaviors whose host outputs it counts (lib/behavior/Kconfig). A
+ * stored or synced one still loads without this: the keys bound to a missing
+ * behavior do nothing (kb_log_inert(), GET_BEHAVIORS). */
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
 static int kb_config_check_push(const uint8_t *blob, size_t len)
 {

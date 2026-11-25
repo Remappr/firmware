@@ -176,6 +176,23 @@ ZTEST(family_check, test_unicode_record)
 	expect(FAMILY_RC(REMAPPR_BEHAVIOR_HAS_UNICODE, REMAPPR_CONFIG_ERR_CAPABILITY), "unicode");
 }
 
+/* A behavior whose host output the image does not count
+ * (CONFIG_REMAPPR_BEHAVIOR_OUTPUT_*) is refused like a built-out one. */
+#define OUTPUT_RC(output) \
+	(IS_ENABLED(output) ? REMAPPR_CONFIG_OK : REMAPPR_CONFIG_ERR_CAPABILITY)
+
+ZTEST(family_check, test_records_need_their_outputs)
+{
+	keymap(REMAPPR_BH_MOUSE, REMAPPR_MOUSE_KEY, 1, 0);
+	expect(OUTPUT_RC(CONFIG_REMAPPR_BEHAVIOR_OUTPUT_POINTER), "mouse");
+	keymap(REMAPPR_BH_AUTO_LAYER, 0, 1, 0);
+	expect(OUTPUT_RC(CONFIG_REMAPPR_BEHAVIOR_OUTPUT_POINTER), "auto layer");
+	keymap(REMAPPR_BH_LIGHTING, REMAPPR_LIGHT_TOGGLE, REMAPPR_LIGHT_UNDERGLOW, 0);
+	expect(OUTPUT_RC(CONFIG_REMAPPR_BEHAVIOR_OUTPUT_LIGHTING), "lighting");
+	keymap(REMAPPR_BH_CONSUMER, 0x00E9, 0, 0);
+	expect(OUTPUT_RC(CONFIG_REMAPPR_BEHAVIOR_OUTPUT_CONSUMER), "consumer");
+}
+
 ZTEST(family_check, test_family_tables)
 {
 	keymap(REMAPPR_BH_KEY, U_B, 0, 0);

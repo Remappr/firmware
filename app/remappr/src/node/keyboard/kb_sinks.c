@@ -413,10 +413,11 @@ static void engine_consumer_action(void *user, uint16_t usage)
 #endif
 }
 
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
+#if defined(CONFIG_REMAPPR_HID_MOUSE) || defined(CONFIG_REMAPPR_NODE_BUS)
 /* REMAPPR_BH_MOUSE: a mouse button / move / scroll bound to a key, applied as
  * the personality adapter applies REMAPPR_ACT_POINTER. Without this sink the
- * engine dropped every mouse-key behavior. */
+ * engine dropped every mouse-key behavior. A follower forwards the edge upstream
+ * even without a mouse interface of its own, as the adapter's path does. */
 static void engine_mouse_action(void *user, enum remappr_mouse_op op, uint8_t code,
 				bool pressed)
 {
@@ -437,7 +438,7 @@ void engine_register_sinks(void)
 	remappr_engine_set_unicode_cb(&engine, engine_unicode_action, NULL);
 	remappr_engine_set_autocorrect_cb(&engine, engine_autocorrect_action, NULL);
 	remappr_engine_set_consumer_cb(&engine, engine_consumer_action, NULL);
-#if defined(CONFIG_REMAPPR_HID_MOUSE)
+#if defined(CONFIG_REMAPPR_HID_MOUSE) || defined(CONFIG_REMAPPR_NODE_BUS)
 	remappr_engine_set_mouse_cb(&engine, engine_mouse_action, NULL);
 #endif
 #if defined(CONFIG_REMAPPR_BLE)
