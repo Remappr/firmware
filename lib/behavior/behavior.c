@@ -73,7 +73,11 @@ uint32_t remappr_engine_profile_hz(void)
  * settled change calls the report callback.
  */
 
-_Static_assert(sizeof(struct remappr_pos_state) == (REMAPPR_BEHAVIOR_HAS_TAP_HOLD ? 28U : 24U),
+/* The field bytes of remappr_pos_state: 16 always, then each optional group. */
+#define POS_STATE_BYTES (16U + (REMAPPR_BEHAVIOR_HAS_TAP_HOLD ? 6U : 0U) + \
+			 (REMAPPR_BH_BUILT_MOUSE ? 3U : 0U) + REMAPPR_BH_BUILT_CONSUMER + \
+			 REMAPPR_BH_BUILT_SYSCONTROL)
+_Static_assert(sizeof(struct remappr_pos_state) == ((POS_STATE_BYTES + 3U) & ~3U),
 	       "remappr_pos_state is one record per position: keep it padding-free");
 _Static_assert(sizeof(struct remappr_behavior) == (sizeof(void *) == 4U ? 24U : 32U),
 	       "remappr_behavior is one record per cell: keep it widest-first");
@@ -88,9 +92,11 @@ static void emit_report(struct remappr_engine *e, bool force)
 	 * &guilock additionally masks the GUI keys out (gaming, §5.2-I). */
 	uint8_t mods = (uint8_t)((e->held_mods | e->sticky_mods) & ~e->suppress_mods);
 
+#if REMAPPR_BH_BUILT_GUILOCK
 	if (e->gui_locked) {
 		mods &= (uint8_t)~(REMAPPR_MOD_LGUI | REMAPPR_MOD_RGUI);
 	}
+#endif
 	remappr_kbd_set_modifiers(&e->out, mods);
 	if (!force && memcmp(&e->sent, &e->out, sizeof(e->out)) == 0) {
 		return;
@@ -224,6 +230,7 @@ void eng_output_repeat(struct remappr_engine *e, uint16_t pos)
 	eng_emit(e);
 }
 
+#if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL || REMAPPR_BH_BUILT_SYSCONTROL
 /* A position may carry a keymap behavior and a §F binding at once, so a binding
  * is its own owner. Positions stay below this bit (POSITIONS_MAX <= 32767). */
 #define HELD_OWNER_BINDING 0x8000U
@@ -252,6 +259,7 @@ static void held_release(struct remappr_held_usage *h, uint16_t owner,
 	}
 }
 
+#if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
 void remappr_engine_binding_consumer(struct remappr_engine *e, uint16_t position,
 				     uint16_t usage)
 {
@@ -263,6 +271,8 @@ void remappr_engine_binding_consumer(struct remappr_engine *e, uint16_t position
 	}
 	held_press(&e->held_consumer, owner, usage, e->consumer_cb, e->consumer_user);
 }
+#endif
+#endif /* consumer channel || syscontrol */
 
 /* ---- layers --------------------------------------------------------------- */
 
@@ -467,9 +477,11 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 {
 	/* &secure (§5.2-I): while locked, swallow every behavior except a SECURE
 	 * key (so it can unlock). */
+#if REMAPPR_BH_BUILT_SECURE
 	if (e->secure_locked && bh->type != REMAPPR_BH_SECURE) {
 		return;
 	}
+#endif
 	/* A type whose family the image built out does nothing, like an unknown
 	 * one (the store gate already refuses a config that binds it). */
 	if (!remappr_behavior_type_present(bh->type)) {
@@ -851,6 +863,7 @@ void remappr_engine_set_autocorrect(struct remappr_engine *e, bool enabled)
 }
 #endif
 
+#if REMAPPR_BH_BUILT_AUTOLAYER
 void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
 {
 	if (!e->auto_layer_on) {
@@ -864,6 +877,7 @@ void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
 	e->auto_layer_deadline_us =
 		now_us + MS_US(REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS);
 }
+#endif
 
 void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
 				      remappr_peripheral_cb cb, void *user)
@@ -872,19 +886,23 @@ void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
 	e->peripheral_user = user;
 }
 
+#if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
 void remappr_engine_set_consumer_cb(struct remappr_engine *e,
 				    remappr_consumer_cb cb, void *user)
 {
 	e->consumer_cb = cb;
 	e->consumer_user = user;
 }
+#endif
 
+#if REMAPPR_BH_BUILT_SYSCONTROL
 void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
 				   remappr_sysctrl_cb cb, void *user)
 {
 	e->sysctrl_cb = cb;
 	e->sysctrl_user = user;
 }
+#endif
 
 /* The ring slot @p n entries after the head. */
 static uint16_t inq_slot(const struct remappr_engine *e, uint16_t n)
@@ -1280,9 +1298,13 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	 * key, media key or system-control usage would otherwise stay asserted on
 	 * the host (the key's later physical release is ignored once down is
 	 * cleared below). */
+#if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
 	held_release(&e->held_consumer, e->held_consumer.owner, e->consumer_cb,
 		     e->consumer_user); /* the owner may be a §F binding, not a position */
+#endif
+#if REMAPPR_BH_BUILT_SYSCONTROL
 	held_release(&e->held_sysctrl, e->held_sysctrl.owner, e->sysctrl_cb, e->sysctrl_user);
+#endif
 	for (uint16_t i = 0; i < e->pos_cap; i++) {
 		if (e->pos[i].has_output) {
 			eng_release_pos_output(e, i);
@@ -1306,7 +1328,9 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	e->last_mods = 0U;
 	eng_cond_forget(e);
 	e->layer_depth = 0U;
+#if REMAPPR_BH_BUILT_AUTOLAYER
 	e->auto_layer_pushed = false; /* its layer went with the stack */
+#endif
 	e->base_layer = 0U;
 	for (uint16_t i = 0; i < e->pos_cap; i++) {
 		e->pos[i].down = false;
@@ -1316,9 +1340,15 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 		e->pos[i].pushed_layer = -1;
 		eng_retro_clear(&e->pos[i]);
 		e->pos[i].morph_suppress = 0U;
+#if REMAPPR_BH_BUILT_MOUSE
 		e->pos[i].out_mouse = false;
+#endif
+#if REMAPPR_BH_BUILT_CONSUMER
 		e->pos[i].out_consumer = false;
+#endif
+#if REMAPPR_BH_BUILT_SYSCONTROL
 		e->pos[i].out_sysctrl = false;
+#endif
 		/* A deferred release would only re-cancel a fresh press as
 		 * "bounce" against the new config; the key is up now. */
 		e->pos[i].release_pending = false;

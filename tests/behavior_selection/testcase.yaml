@@ -5,3 +5,12 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr behavior
+  remappr.behavior.selection.no_mouse_consumer:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr behavior
+    extra_configs:
+      - CONFIG_REMAPPR_BH_CONSUMER=n
+      - CONFIG_REMAPPR_BH_MOUSEBTN=n
