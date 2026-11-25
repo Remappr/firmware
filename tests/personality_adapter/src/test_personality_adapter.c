@@ -284,6 +284,7 @@ ZTEST(personality_adapter, test_consumer_binding_and_keymap_on_one_position)
 {
 	struct spy s;
 
+	Z_TEST_SKIP_IFNDEF(CONFIG_REMAPPR_BH_CONSUMER);
 	setup_engine(REMAPPR_PERSONALITY_KEYBOARD_NODE, &s);
 	cells[POS_OUTPUT] = (struct remappr_behavior){
 		.type = REMAPPR_BH_CONSUMER, .tap = RC_VOL_DOWN };

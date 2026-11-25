@@ -179,12 +179,21 @@ struct remappr_engine_profile {
 
 #include <remappr/behavior_callbacks.h>
 
+/* The engine's one-usage Consumer channel: &consumer keys and the §F Consumer
+ * bindings (personality adapter) share it, so it stays while either is built. */
+#if REMAPPR_BH_BUILT_CONSUMER || defined(CONFIG_REMAPPR_PERSONALITY_ADAPTER)
+#define REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL 1
+#else
+#define REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL 0
+#endif
+
 /* ---- internal state structs (caller-allocated, treat as opaque) --------- */
 
 /** Per-position record so a release undoes exactly what its press did.
  *  One per position the image can see (remappr_engine_set_positions), so the
  *  fields are ordered widest-first to keep it at 28 bytes (no interior
- *  padding); 24 without the tap-hold family's retro-tap record. */
+ *  padding); 24 without the tap-hold family's retro-tap record, and 4 less
+ *  again without &mouse. A behavior's fields exist only where it is built. */
 // pattern-check: skip reordering an existing POD state struct to drop padding
 struct remappr_pos_state {
 	uint32_t last_release_us; /* for quick_tap re-press detection          */
@@ -209,18 +218,24 @@ struct remappr_pos_state {
 	 * (REMAPPR_BHF_MORPH_SUPPRESS_MODS); cleared on its release. */
 	uint8_t  morph_suppress;
 
+#if REMAPPR_BH_BUILT_MOUSE
 	/* REMAPPR_BH_MOUSE: this position is holding a mouse op so its release
 	 * can fire the matching release edge. */
 	bool     out_mouse;
 	uint8_t  mouse_op;
 	uint8_t  mouse_code;
+#endif
 
 	/* REMAPPR_BH_CONSUMER / _SYS_CTRL: this position is asserting a
 	 * Consumer-page / GD System Control usage, so its release clears the
 	 * engine's held usage if it still owns it (the sinks are full-state, one
 	 * usage). */
+#if REMAPPR_BH_BUILT_CONSUMER
 	bool     out_consumer;
+#endif
+#if REMAPPR_BH_BUILT_SYSCONTROL
 	bool     out_sysctrl;
+#endif
 
 	/* §28 defer-release debounce: a release is held back until
 	 * release_deadline_us. */
@@ -337,16 +352,24 @@ struct remappr_engine {
 	remappr_peripheral_cb        peripheral_cb;
 	void                        *peripheral_user;
 
+#if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
 	/* Optional consumer-control (media key) sink (REMAPPR_BH_CONSUMER). */
 	remappr_consumer_cb          consumer_cb;
 	void                        *consumer_user;
+#endif
 
+#if REMAPPR_BH_BUILT_SYSCONTROL
 	/* Optional system-control sink (REMAPPR_BH_SYS_CTRL: power/sleep/wake). */
 	remappr_sysctrl_cb           sysctrl_cb;
 	void                        *sysctrl_user;
+#endif
 
+#if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
 	struct remappr_held_usage    held_consumer;
+#endif
+#if REMAPPR_BH_BUILT_SYSCONTROL
 	struct remappr_held_usage    held_sysctrl;
+#endif
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -426,18 +449,26 @@ struct remappr_engine {
 	uint32_t caps_word_deadline_us;
 
 	/* §5.2-I device locks + §5.2-C runtime term tuning + §5.2-E autocorrect. */
+#if REMAPPR_BH_BUILT_GUILOCK
 	bool     gui_locked;            /* &guilock: mask LGUI|RGUI from reports  */
+#endif
+#if REMAPPR_BH_BUILT_SECURE
 	bool     secure_locked;         /* &secure: swallow key input until unlock */
+#endif
+#if REMAPPR_BH_BUILT_AUTOCORRECT || defined(CONFIG_REMAPPR_AUTOCORRECT)
 	bool     autocorrect_enabled;   /* &autocorrect: on-device correction on   */
+#endif
 #if REMAPPR_BEHAVIOR_HAS_TAP_HOLD
 	uint16_t tap_term_override_ms;  /* &tunetapterm: 0 => keymap default       */
 #endif
 
+#if REMAPPR_BH_BUILT_AUTOLAYER
 	/* §5.2-B auto mouse-layer (&autolayer): the app reports pointer activity. */
 	uint8_t  auto_layer;            /* configured layer index                  */
 	bool     auto_layer_on;         /* feature enabled                         */
 	bool     auto_layer_pushed;     /* layer currently pushed by activity      */
 	uint32_t auto_layer_deadline_us;/* pops on tick once idle past this        */
+#endif
 
 #if REMAPPR_BEHAVIOR_HAS_MACROS
 	/* §5.2-D dynamic macros (&recordmacro / &playmacro). */
@@ -718,24 +749,53 @@ void remappr_engine_set_autocorrect(struct remappr_engine *e, bool enabled);
  *  pushes the configured layer and arms an idle timeout; the layer pops via
  *  remappr_engine_tick once the pointer is idle past
  *  REMAPPR_BEHAVIOR_AUTO_LAYER_IDLE_MS. No-op until an &autolayer enables it. */
+#if REMAPPR_BH_BUILT_AUTOLAYER
 void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us);
+#else
+static inline void remappr_engine_pointer_active(struct remappr_engine *e, uint32_t now_us)
+{
+	(void)e;
+	(void)now_us;
+}
+#endif
 
 /** Register the peripheral sink for REMAPPR_BH_PERIPHERAL behaviors. Optional. */
 void remappr_engine_set_peripheral_cb(struct remappr_engine *e,
 				      remappr_peripheral_cb cb, void *user);
 
-/** Register the consumer-control sink for REMAPPR_BH_CONSUMER behaviors. Optional. */
+#if REMAPPR_BEHAVIOR_HAS_CONSUMER_CHANNEL
+/** Register the consumer-control sink for REMAPPR_BH_CONSUMER behaviors and
+ *  §F Consumer bindings. Optional. */
 void remappr_engine_set_consumer_cb(struct remappr_engine *e,
 				    remappr_consumer_cb cb, void *user);
-
-/** Register the system-control sink for REMAPPR_BH_SYS_CTRL behaviors. Optional. */
-void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
-				   remappr_sysctrl_cb cb, void *user);
 
 /** Hold @p usage (0 = release) for the §F action binding at @p position, merged
  *  with the keymap's held Consumer usages. Call on the engine's thread. */
 void remappr_engine_binding_consumer(struct remappr_engine *e, uint16_t position,
 				     uint16_t usage);
+#else
+static inline void remappr_engine_set_consumer_cb(struct remappr_engine *e,
+						  remappr_consumer_cb cb, void *user)
+{
+	(void)e;
+	(void)cb;
+	(void)user;
+}
+#endif
+
+#if REMAPPR_BH_BUILT_SYSCONTROL
+/** Register the system-control sink for REMAPPR_BH_SYS_CTRL behaviors. Optional. */
+void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
+				   remappr_sysctrl_cb cb, void *user);
+#else
+static inline void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
+						 remappr_sysctrl_cb cb, void *user)
+{
+	(void)e;
+	(void)cb;
+	(void)user;
+}
+#endif
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats
