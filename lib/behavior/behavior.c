@@ -1273,6 +1273,7 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	}
 	eng_sequences_forget(e);
 	eng_macro_quiesce(e);
+	eng_dynmacro_quiesce(e);
 
 	/* Release every held position output through the normal path first, so
 	 * the side channels see their release edge: a held mouse button / motion
