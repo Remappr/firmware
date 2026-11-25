@@ -115,8 +115,9 @@ def test_rendered_outputs():
     assert 'sample: sample {\n\tcompatible = "remappr,action-1";' in tokens
     assert "hidden" not in tokens
     gate = gen.render_c_family(behaviors)
-    assert "case REMAPPR_BH_HIDDEN:\n\t\treturn REMAPPR_BEHAVIOR_HAS_MACROS;" in gate
-    assert "REMAPPR_BH_SAMPLE" not in gate
+    assert "case REMAPPR_BH_HIDDEN:\n\t\treturn REMAPPR_BH_BUILT_HIDDEN;" in gate
+    assert "(defined(CONFIG_REMAPPR_BH_HIDDEN) && REMAPPR_BEHAVIOR_HAS_MACROS)" in gate
+    assert "(defined(CONFIG_REMAPPR_BH_SAMPLE))" in gate, "core: the option alone"
 
 
 def test_banner_is_a_single_comment():
@@ -268,7 +269,8 @@ def test_shared_engine_helper_needs_no_package_code(tmp_path):
 def test_behaviors_sharing_a_handler_share_a_case():
     shared = {"press": "eng_shared_press"}
     behaviors = [parse(handlers=shared), parse(name="other", id=51, const="OTHER", handlers=shared)]
-    assert ("case REMAPPR_BH_SAMPLE:\n\tcase REMAPPR_BH_OTHER:\n"
+    assert ("\tcase REMAPPR_BH_SAMPLE:\n#endif\n#if REMAPPR_BH_BUILT_OTHER\n"
+            "\tcase REMAPPR_BH_OTHER:\n#endif\n"
             "\t\teng_shared_press(e, pos, bh, &ctx);\n\t\tbreak;") in gen.render_c_press(behaviors)
 
 
@@ -389,3 +391,53 @@ def test_keymap_check_refuses_unknown_behavior():
 
 def test_image_without_layers_passes():
     assert check_keymap.check_edt(SimpleNamespace(compat2okay={}), [], {}, 2) == []
+
+
+def test_keymap_check_refuses_a_behavior_not_built():
+    behaviors = gen.load_behaviors(ROOT / "behaviors")
+    built = check_keymap.built_behaviors(
+        "CONFIG_REMAPPR_BH_KEY=y\nCONFIG_REMAPPR_BH_MOUSE=y\n"
+        "CONFIG_REMAPPR_BH_MODTAP=y\n# CONFIG_REMAPPR_BEHAVIOR_TAP_HOLD is not set\n",
+        behaviors)
+    assert built == {"key", "mouse"}, "a family off builds none of its behaviors"
+    actions = [fake_action(fake_token("key", 2), param0=4),
+               fake_action(fake_token("mousebtn", 128), param0=0),
+               fake_action(fake_token("momentary", 5), param0=1)]
+    errors = check_keymap.check_edt(fake_edt(actions), behaviors, repo_constants(), 2, built)
+    assert errors == ["layer_1 position 2: &momentary is not built in this image "
+                      "(set CONFIG_REMAPPR_BH_MOMENTARY=y)"]
+
+
+def test_rendered_kconfig():
+    key = parse(name="key", id=60, const="KEY", recommended_for=["keyboard", "mouse"])
+    tap = parse(name="tap", id=61, const="TAP", family="tap_hold", recommended_for=["keyboard"])
+    kconfig = gen.render_kconfig([key, tap])
+    assert "config REMAPPR_BH_KEY\n\tbool \"&key: " in kconfig
+    assert ("default y if REMAPPR_BEHAVIORS_RECOMMENDED && (!REMAPPR_BEHAVIOR_TYPED || "
+            "REMAPPR_BEHAVIOR_FOR_KEYBOARD || REMAPPR_BEHAVIOR_FOR_MOUSE)") in kconfig
+    assert "config REMAPPR_BEHAVIOR_TAP_HOLD_CHOSEN\n\tdef_bool REMAPPR_BH_TAP\n" in kconfig
+    assert "!REMAPPR_BH_KEY || !REMAPPR_BH_TAP || !REMAPPR_BEHAVIOR_TAP_HOLD" in kconfig
+
+
+def test_repo_alias_option_pulls_in_its_target():
+    kconfig = gen.render_kconfig(gen.resolve_aliases(gen.load_behaviors(ROOT / "behaviors")))
+    block = kconfig[kconfig.index("config REMAPPR_BH_MOUSEBTN\n"):]
+    assert block.split("\n\n")[0].endswith("\tselect REMAPPR_BH_MOUSE")
+
+
+def test_rendered_gating():
+    key = parse(name="key", id=60, const="KEY", handlers={"press": "key_press"})
+    tap = parse(name="tap", id=61, const="TAP", family="tap_hold",
+                handlers={"press": "eng_shared_press"})
+    hold = parse(name="hold", id=62, const="HOLD", family="tap_hold",
+                 handlers={"press": "eng_shared_press"})
+    behaviors = [key, tap, hold]
+    family = gen.render_c_family(behaviors)
+    assert ("#if !defined(CONFIG_REMAPPR_BEHAVIOR) || (defined(CONFIG_REMAPPR_BH_TAP) && "
+            "REMAPPR_BEHAVIOR_HAS_TAP_HOLD)\n#define REMAPPR_BH_BUILT_TAP 1\n") in family
+    assert "\tcase REMAPPR_BH_KEY:\n\t\treturn REMAPPR_BH_BUILT_KEY;\n" in family
+    assert '#if REMAPPR_BH_BUILT_KEY\n#include "key/key.c"\n#endif\n' in gen.render_c_packages(behaviors)
+    press = gen.render_c_press(behaviors)
+    assert ("#if REMAPPR_BH_BUILT_TAP || REMAPPR_BH_BUILT_HOLD\n"
+            "#if REMAPPR_BH_BUILT_TAP\n\tcase REMAPPR_BH_TAP:\n#endif\n") in press
+    assert "#if !REMAPPR_BH_BUILT_KEY\n{ .type = REMAPPR_BH_KEY" in gen.render_c_excluded(behaviors)

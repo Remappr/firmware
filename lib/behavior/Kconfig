@@ -71,6 +71,22 @@ config REMAPPR_BEHAVIOR_COMPOSITE_DEPTH
 	  off (counted in the engine stats) instead of recursing until the
 	  stack overflows.
 
+# Which behaviors this image builds (behaviors/README.md): one option per
+# behavior and alias, CONFIG_REMAPPR_BH_<NAME>, generated from the manifests,
+# defaulting to the set REMAPPR_BEHAVIORS_START names. A behavior left out does
+# nothing; a host push that uses it is refused while a stored config still loads.
+source "$(KCONFIG_BINARY_DIR)/../remappr_behaviors/Kconfig.behaviors"
+
+# The device type an image recommends behaviors for. Selected by the node type.
+config REMAPPR_BEHAVIOR_FOR_KEYBOARD
+	bool
+
+config REMAPPR_BEHAVIOR_FOR_MOUSE
+	bool
+
+config REMAPPR_BEHAVIOR_FOR_JOYSTICK
+	bool
+
 # Behavior families. Each is a group of behaviors with its own engine code,
 # state and config tables; a keyboard that has no use for one turns it off.
 # Off, the family's code is not built and its state not allocated, its
@@ -78,11 +94,13 @@ config REMAPPR_BEHAVIOR_COMPOSITE_DEPTH
 # (REMAPPR_CONFIG_ERR_CAPABILITY for a behavior record, _ERR_REFERENCE for a
 # table with entries), and GET_LIMITS reports it absent. A stored or synced
 # config that uses them still loads: their keys do nothing, their tables are
-# skipped. Sticky keys, caps
+# skipped. A family with behaviors also builds only while one of them is
+# chosen (REMAPPR_BEHAVIOR_<FAMILY>_CHOSEN). Sticky keys, caps
 # word, key repeat, the locks, layers and mod-morph are always built.
 
 config REMAPPR_BEHAVIOR_TAP_HOLD
 	bool "Tap-hold behaviors"
+	depends on REMAPPR_BEHAVIOR_TAP_HOLD_CHOSEN
 	default y
 	help
 	  Mod-tap, layer-tap, auto-shift, layer-tap-toggle and the runtime
@@ -99,6 +117,7 @@ config REMAPPR_BEHAVIOR_COMBOS
 
 config REMAPPR_BEHAVIOR_MACROS
 	bool "Macros"
+	depends on REMAPPR_BEHAVIOR_MACROS_CHOSEN
 	default y
 	select REMAPPR_BEHAVIOR_MACRO_PLAYER
 	help
@@ -108,6 +127,7 @@ config REMAPPR_BEHAVIOR_MACROS
 
 config REMAPPR_BEHAVIOR_SEQUENCES
 	bool "Tap-dance and leader sequences"
+	depends on REMAPPR_BEHAVIOR_SEQUENCES_CHOSEN
 	default y
 	help
 	  Tap-dance and leader keys, with the leader sequences (TBL_LEADER).
@@ -115,6 +135,7 @@ config REMAPPR_BEHAVIOR_SEQUENCES
 
 config REMAPPR_BEHAVIOR_UNICODE
 	bool "Unicode input"
+	depends on REMAPPR_BEHAVIOR_UNICODE_CHOSEN
 	default y
 	select REMAPPR_BEHAVIOR_MACRO_PLAYER
 	help
@@ -134,16 +155,6 @@ config REMAPPR_BEHAVIOR_KEY_OVERRIDES
 	help
 	  A key with given modifiers held sends another key
 	  (TBL_KEY_OVERRIDE).
-
-config REMAPPR_BEHAVIOR_FAMILY_OUT
-	def_bool !REMAPPR_BEHAVIOR_TAP_HOLD || !REMAPPR_BEHAVIOR_COMBOS || \
-		 !REMAPPR_BEHAVIOR_MACROS || !REMAPPR_BEHAVIOR_SEQUENCES || \
-		 !REMAPPR_BEHAVIOR_UNICODE || !REMAPPR_BEHAVIOR_CONDITIONALS || \
-		 !REMAPPR_BEHAVIOR_KEY_OVERRIDES
-	select REMAPPR_DEVICE_CONFIG_PUSH_CHECK if REMAPPR_DEVICE_CONFIG
-	help
-	  At least one family is built out, so a host's config that uses it is
-	  refused while a stored or synced one still loads.
 
 config REMAPPR_BEHAVIOR_MACRO_PLAYER
 	bool

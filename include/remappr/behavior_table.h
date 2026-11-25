@@ -93,14 +93,8 @@ extern "C" {
 #define REMAPPR_BEHAVIOR_HAS_MACRO_PLAYER 0
 #endif
 
-/** Every family is built (the default): nothing for the store gate to refuse. */
-#define REMAPPR_BEHAVIOR_ALL_FAMILIES                                          \
-	(REMAPPR_BEHAVIOR_HAS_TAP_HOLD && REMAPPR_BEHAVIOR_HAS_COMBOS &&       \
-	 REMAPPR_BEHAVIOR_HAS_MACROS && REMAPPR_BEHAVIOR_HAS_SEQUENCES &&      \
-	 REMAPPR_BEHAVIOR_HAS_UNICODE && REMAPPR_BEHAVIOR_HAS_CONDITIONALS &&  \
-	 REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES)
-
-/* remappr_behavior_type_present(): generated from each manifest's family. */
+/* REMAPPR_BH_BUILT_<NAME>, REMAPPR_BEHAVIOR_ALL_BUILT and
+ * remappr_behavior_type_present(): generated from each manifest. */
 #include <remappr/behavior_family.gen.h>
 
 /** Peripheral verb kind for REMAPPR_BH_PERIPHERAL (the behavior's `tap`); the
