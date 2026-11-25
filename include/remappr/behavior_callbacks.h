@@ -85,15 +85,16 @@ typedef void (*remappr_peripheral_cb)(void *user,
 				      uint16_t code);
 
 /** Consumer callback: invoked on both edges of a REMAPPR_BH_CONSUMER behavior —
- *  the Consumer-page usage on press and 0 on release (full-state, one usage at a
- *  time). The app submits it on the USB/BLE consumer-control interface. Optional
- *  — media keys no-op until a callback is registered. */
+ *  the Consumer-page usage on press, and 0 when the last press releases (full-state,
+ *  one usage at a time). The app submits it on the USB/BLE consumer-control
+ *  interface. Optional — media keys no-op until a callback is registered. */
 typedef void (*remappr_consumer_cb)(void *user, uint16_t usage);
 
 /** System-control callback: invoked on both edges of a REMAPPR_BH_SYS_CTRL
  *  behavior — the Generic-Desktop System Control usage (power/sleep/wake) on
- *  press and 0 on release (full-state, one usage at a time). The app submits it
- *  on the USB/BLE system-control interface. Optional — no-op until set. */
+ *  press, and 0 when the last press releases (full-state, one usage at a time).
+ *  The app submits it on the USB/BLE system-control interface. Optional — no-op
+ *  until set. */
 typedef void (*remappr_sysctrl_cb)(void *user, uint16_t usage);
 
 #ifdef __cplusplus

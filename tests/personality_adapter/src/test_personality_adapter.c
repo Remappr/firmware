@@ -252,4 +252,57 @@ ZTEST(personality_adapter, test_action_binding_clear)
 	zassert_equal(s.count, 0);
 }
 
+#define RC_VOL_UP   0x00E9
+#define RC_VOL_DOWN 0x00EA
+
+ZTEST(personality_adapter, test_consumer_binding_last_press_owns)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_KEYBOARD_NODE, &s);
+	ab[0] = (struct remappr_action_binding){
+		.position = 10, .action = remappr_action_consumer(RC_VOL_UP) };
+	ab[1] = (struct remappr_action_binding){
+		.position = 11, .action = remappr_action_consumer(RC_VOL_DOWN) };
+	remappr_personality_adapter_set_action_bindings(ab, 2);
+
+	remappr_personality_adapter_key(10, true);
+	remappr_personality_adapter_key(11, true);
+	zassert_equal(s.last.u.consumer.usage, RC_VOL_DOWN);
+
+	remappr_personality_adapter_key(10, false);
+	zassert_true(s.last.pressed, "a non-owner release cleared the usage");
+	zassert_equal(s.last.u.consumer.usage, RC_VOL_DOWN);
+
+	remappr_personality_adapter_key(11, false);
+	zassert_false(s.last.pressed);
+	remappr_personality_adapter_set_action_bindings(NULL, 0);
+}
+
+/* A position may carry a keymap behavior and a §F binding at once. */
+ZTEST(personality_adapter, test_consumer_binding_and_keymap_on_one_position)
+{
+	struct spy s;
+
+	setup_engine(REMAPPR_PERSONALITY_KEYBOARD_NODE, &s);
+	cells[POS_OUTPUT] = (struct remappr_behavior){
+		.type = REMAPPR_BH_CONSUMER, .tap = RC_VOL_DOWN };
+	ab[0] = (struct remappr_action_binding){
+		.position = POS_OUTPUT, .action = remappr_action_consumer(RC_VOL_UP) };
+	remappr_personality_adapter_set_action_bindings(ab, 1);
+
+	remappr_personality_adapter_key(POS_OUTPUT, true);
+	remappr_engine_key(&engine, POS_OUTPUT, true, 0U);
+	zassert_equal(s.last.u.consumer.usage, RC_VOL_DOWN);
+
+	remappr_engine_key(&engine, POS_OUTPUT, false, 10000U);
+	zassert_false(s.last.pressed, "the owner's release did not clear the usage");
+
+	const int count = s.count;
+
+	remappr_personality_adapter_key(POS_OUTPUT, false);
+	zassert_equal(s.count, count, "the binding's release reached the host");
+	remappr_personality_adapter_set_action_bindings(NULL, 0);
+}
+
 ZTEST_SUITE(personality_adapter, NULL, NULL, NULL, NULL, NULL);

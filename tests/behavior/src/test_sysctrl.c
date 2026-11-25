@@ -93,4 +93,41 @@ ZTEST(sysctrl, test_plain_key_does_not_fire_sysctrl)
 	zassert_true(cap_key_ever(U_A), "plain key A still types");
 }
 
+ZTEST(sysctrl, test_owner_release_does_not_refire_older)
+{
+	build_sysctrl(true);
+
+	press(0, MS(0));  /* Power */
+	press(1, MS(5));  /* Sleep, the owner */
+	release(1, MS(10));
+	zassert_equal(g_sc_count, 3, "Power was asserted a second time");
+	zassert_equal(g_sc[2], 0);
+
+	release(0, MS(20));
+	zassert_equal(g_sc_count, 3, "a non-owner release reached the host");
+}
+
+ZTEST(sysctrl, test_older_release_keeps_newest)
+{
+	build_sysctrl(true);
+
+	press(0, MS(0));
+	press(1, MS(5));
+	release(0, MS(10));
+	zassert_equal(g_sc_count, 2, "the host value did not change");
+}
+
+ZTEST(sysctrl, test_quiesce_releases_once)
+{
+	build_sysctrl(true);
+
+	press(0, MS(0));
+	press(1, MS(5));
+	g_sc_count = 0;
+
+	remappr_engine_quiesce(&g_eng);
+	zassert_equal(g_sc_count, 1, "a held usage was re-asserted during release-all");
+	zassert_equal(g_sc[0], 0);
+}
+
 ZTEST_SUITE(sysctrl, NULL, NULL, NULL, NULL, NULL);

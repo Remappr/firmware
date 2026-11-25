@@ -1,0 +1,9 @@
+common:
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+  tags: remappr kb_coordinator
+
+tests:
+  remappr.kb_coordinator: {}
