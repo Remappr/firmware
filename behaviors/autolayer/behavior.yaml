@@ -9,3 +9,4 @@ params:
   - { name: layer, type: layer, slot: hold }
 recommended_for: [keyboard, mouse]
 requires: [pointer]
+handlers: { press: autolayer_press, tick: autolayer_tick, deadline: autolayer_deadline, order: 10 }

@@ -9,3 +9,4 @@ params:
   - { name: usage, type: sysctrl_usage, slot: tap }
 recommended_for: [keyboard]
 requires: [sysctrl]
+handlers: { press: syscontrol_press, release: syscontrol_release }

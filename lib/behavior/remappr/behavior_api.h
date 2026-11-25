@@ -13,6 +13,7 @@
 /** The press being handled, for handlers that need its timing. */
 struct eng_press {
 	const struct remappr_key_event *ev;
+	struct remappr_pos_state *ps; /* the pressed position's state */
 	uint32_t prev_input; /* input time before this press */
 	bool have_prev;      /* prev_input is valid */
 };

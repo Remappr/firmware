@@ -50,8 +50,7 @@ params:
 ## Handlers
 
 A package with a `handlers` field owns its engine code in `<name>.c` and must have
-a `test.c`. Behaviors without the field are still handled in `lib/behavior/` until
-their family moves.
+a `test.c`. Every behavior has one; only aliases go without.
 
 ```yaml
 handlers: { press: capsword_press, tick: capsword_tick, deadline: capsword_deadline, order: 20 }
@@ -61,8 +60,10 @@ latches: true            # optional; stays active after release until cleared
 - `press` runs when the key goes down.
 - `tick` and `deadline` belong to a package that owns a timer. `order` fixes when
   it runs among the other timers.
-- Release has no per-behavior handler. The engine undoes whatever the key position
-  owns, so a layer change during a hold cannot leave a key stuck.
+- `release` takes `(e, pos, ps)`, where `ps` is that position's state, and runs on every key release, in ID order. It
+  checks what that position still owns and undoes only that, so a layer change
+  during a hold cannot leave anything stuck. Most packages need none: the engine
+  already undoes keys, modifiers and layers a position holds.
 
 The engine includes each `<name>.c` into one source file, so handlers are
 `static inline`, take `(e, pos, bh, ctx)` and use `<remappr/behavior_api.h>`.

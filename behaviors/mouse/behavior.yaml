@@ -10,3 +10,4 @@ params:
   - { name: code, type: mouse_code, slot: hold }
 recommended_for: [keyboard, mouse]
 requires: [pointer]
+handlers: { press: mouse_press, release: mouse_release }

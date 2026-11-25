@@ -9,3 +9,4 @@ params:
   - { name: action, type: system_action, slot: tap }
 recommended_for: [keyboard, mouse, joystick]
 requires: []
+handlers: { press: system_press }

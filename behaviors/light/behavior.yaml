@@ -10,3 +10,4 @@ params:
   - { name: target, type: lighting_target, slot: hold }
 recommended_for: [keyboard, mouse, joystick]
 requires: [lighting]
+handlers: { press: light_press }
