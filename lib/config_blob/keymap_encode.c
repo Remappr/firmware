@@ -87,7 +87,8 @@ static void table_end(struct enc *e, size_t len_off)
 
 /* One 16-byte BEHAVIOR/SUBS record — mirrors the decode field order exactly. A
  * behavior whose family the image built out does nothing here, so it is
- * stored as what it does (REMAPPR_BH_NONE): the store gate refuses its type. */
+ * stored as what it does (REMAPPR_BH_NONE): the push check refuses its type,
+ * and the seed is stored through it. */
 static void e_behavior(struct enc *e, const struct remappr_behavior *b)
 {
 	static const struct remappr_behavior none;

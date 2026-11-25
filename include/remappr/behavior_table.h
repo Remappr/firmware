@@ -44,8 +44,9 @@ extern "C" {
  *
  * A keyboard image may build a family of behaviors out
  * (CONFIG_REMAPPR_BEHAVIOR_<FAMILY>=n): its engine code and state are not
- * built, its behavior types do nothing, and the store gate refuses a config
- * that uses them (remappr_config_check_families). An image without the engine
+ * built, its behavior types do nothing, and a host push that uses them is
+ * refused (remappr_config_check_families). A stored or synced config that uses
+ * them still loads, and those keys do nothing. An image without the engine
  * (a mouse, a dongle, a host build) has no family to build out, so every
  * family reads as present there. Each is 0 or 1, usable in #if and in C. */
 // pattern-check: skip compile-time family flags and one type-to-flag switch

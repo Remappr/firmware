@@ -1332,10 +1332,12 @@ int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t ki
 
 /**
  * The behavior-family gate (lib/behavior/Kconfig): a config may use only the
- * behavior families this image built (REMAPPR_BEHAVIOR_HAS_*). Run by the
- * keyboard store gate and by remappr_config_decode_keymap(), so a built-out
- * family's decoder is never run. Every family is built in an image without
- * the behavior engine, where this accepts any config.
+ * behavior families this image built (REMAPPR_BEHAVIOR_HAS_*). The keyboard
+ * runs it on a host's new config only. A stored or cluster-synced config skips
+ * it and still decodes: remappr_config_decode_keymap() skips a built-out
+ * family's tables, and the engine does nothing for its records. Every family
+ * is built in an image without the behavior engine, where this accepts any
+ * config.
  *
  * @return REMAPPR_CONFIG_OK; REMAPPR_CONFIG_ERR_CAPABILITY for a TBL_BEHAVIOR
  *         or TBL_SUBS record of a built-out family's type;
