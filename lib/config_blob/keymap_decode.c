@@ -165,15 +165,10 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		return rc;
 	}
 	/* A behavior family the image built out (lib/behavior/Kconfig) leaves
-	 * its decoder out too: a blob that uses one is refused here, before any
-	 * table decodes, and the decoders below are run only for the families
-	 * built. */
-	rc = REMAPPR_BEHAVIOR_ALL_FAMILIES ? REMAPPR_CONFIG_OK
-					   : remappr_config_check_families(buf, len);
-	if (rc != REMAPPR_CONFIG_OK) {
-		return rc;
-	}
-
+	 * its decoder out too: its table is skipped below, and a record of its
+	 * type decodes as it is and does nothing in the engine. A host push that
+	 * uses one is refused before it gets here (remappr_config_check_families),
+	 * but a stored or synced config still loads. */
 	/* LAYER: dimensions. */
 	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_LAYER, &ver, &data,
 				     &dlen)) {
@@ -280,7 +275,7 @@ int remappr_config_decode_keymap(const uint8_t *buf, size_t len,
 		return rc;
 	}
 #else
-	num_macros = 0U; /* refused above: no BH_MACRO record names one */
+	num_macros = 0U; /* a BH_MACRO record does nothing in this image */
 #endif
 
 	/* POSHOLD: optional positional hold-trigger lists. Patches the BEHAVIOR

@@ -11,3 +11,12 @@ config REMAPPR_CONFIG_STORE
 	  by flipping to the higher monotonic config_version. Unit-tested on
 	  native_sim with a RAM backend. The Zephyr flash_map backend is provided
 	  by subsys/remappr/config_store when REMAPPR_CONFIG_STORE_FLASH is set.
+
+config REMAPPR_CONFIG_STORE_GATE_STAGED
+	bool "Tell the content gate which blob is staged"
+	depends on REMAPPR_CONFIG_STORE
+	help
+	  The content gate's staged argument is true for the staged blob at
+	  VALIDATE and COMMIT, so a gate can refuse a new config that a stored
+	  one may still pass. Off, it is always false. Selected by the device
+	  config service's push check.

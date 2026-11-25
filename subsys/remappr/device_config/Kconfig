@@ -18,6 +18,15 @@ config REMAPPR_DEVICE_CONFIG
 
 if REMAPPR_DEVICE_CONFIG
 
+config REMAPPR_DEVICE_CONFIG_PUSH_CHECK
+	bool "Refuse a host's config that uses what this image lacks"
+	select REMAPPR_CONFIG_STORE_GATE_STAGED
+	help
+	  The image's check_push hook runs on a host's new config at VALIDATE
+	  and COMMIT. A stored config and one a cluster coordinator syncs skip
+	  it and still load. Selected by an image that can lack something a
+	  config uses (a keyboard with a behavior family built out).
+
 config REMAPPR_DEVICE_CONFIG_MAX_BYTES
 	int "Largest config accepted (bytes)"
 	default 1024

@@ -2,10 +2,11 @@
  * The behavior-family gate (lib/behavior/Kconfig): a config may use only the
  * families the image built. Built with every family here (tests/config_blob:
  * every blob is accepted), and with all seven off in
- * tests/behavior_families_off (each family's behavior record is refused with
- * ERR_CAPABILITY, each family's table with entries with ERR_REFERENCE, by the
- * store-gate check and by the keymap decoder alike). A core-only blob passes
- * either way.
+ * tests/behavior_families_off (the check, which a host push must pass, refuses
+ * each family's behavior record with ERR_CAPABILITY and each family's table
+ * with entries with ERR_REFERENCE). The keymap decoder loads all of them, as a
+ * stored config must: a built-out family's table is skipped and its records do
+ * nothing. A core-only blob passes either way.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -88,15 +89,15 @@ static void one_macro(void)
 	bb_macros_end(&g_b);
 }
 
-/* The store-gate check and the decoder agree on @p want. */
+/* The push check gives @p want; the decoder loads the blob whatever it is. */
 static void expect(int want, const char *what)
 {
 	struct remappr_keymap km;
 
 	bb_finalize(&g_b, 2, 1, 1);
 	zassert_equal(remappr_config_check_families(g_b.buf, g_b.len), want, "check: %s", what);
-	zassert_equal(remappr_config_decode_keymap(g_b.buf, g_b.len, &pools, &km), want,
-		      "decode: %s", what);
+	zassert_equal(remappr_config_decode_keymap(g_b.buf, g_b.len, &pools, &km),
+		      REMAPPR_CONFIG_OK, "decode: %s", what);
 }
 
 ZTEST(family_check, test_core_only_blob_passes)

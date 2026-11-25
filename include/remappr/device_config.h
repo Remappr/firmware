@@ -72,6 +72,13 @@ struct remappr_device_config_desc {
 	/** Refuses a config whose tables are malformed or out of range (may be
 	 *  NULL: then only the personality is checked). */
 	remappr_device_config_check_fn check;
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+	/** Also refuses a new config from a host (VALIDATE and COMMIT) that uses
+	 *  something this image lacks, after check passed. A stored config and
+	 *  one a cluster coordinator syncs skip it: they still load, and what
+	 *  they use that is missing does nothing. May be NULL. */
+	remappr_device_config_check_fn check_push;
+#endif
 	/** Applies a config, or the defaults on NULL. */
 	remappr_device_config_apply_fn apply;
 	/** Radio link state for GET_DIAGNOSTICS: true while up. NULL for an image

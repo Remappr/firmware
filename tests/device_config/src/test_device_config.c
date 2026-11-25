@@ -376,4 +376,65 @@ ZTEST(device_config, test_recovery_skips_the_stored_config)
 	zassert_equal(seeded, 0U, "recovery seeds nothing");
 }
 
+/* The image's push check: it lacks whatever a config from v20 on uses. */
+static int refuse_from_v20(const uint8_t *blob, size_t len)
+{
+	ARG_UNUSED(len);
+	return sys_get_le32(&blob[8]) >= 20U ? REMAPPR_CONFIG_ERR_CAPABILITY : 0;
+}
+
+ZTEST(device_config, test_push_check_refuses_a_host_push)
+{
+	wipe();
+
+	struct remappr_device_config_desc *d = boot(true);
+
+	d->check_push = refuse_from_v20;
+	zassert_ok(remappr_device_config_init(d));
+	zassert_not_equal(push(20, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK, "refused");
+	zassert_equal(applied_blob, 0U);
+	zassert_equal(push(11, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK);
+	zassert_equal(applied_version, 11U);
+}
+
+/* A config stored by an earlier firmware loads even though this one would refuse
+ * it as a new push (a behavior update: its missing keys do nothing). */
+ZTEST(device_config, test_push_check_skips_a_stored_config)
+{
+	const uint8_t *blob;
+	size_t len;
+
+	wipe();
+	zassert_ok(remappr_device_config_init(boot(true)));
+	zassert_equal(push(20, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK, "stored");
+
+	struct remappr_device_config_desc *d = boot(true);
+
+	d->check_push = refuse_from_v20;
+	zassert_ok(remappr_device_config_open(d));
+	zassert_ok(remappr_device_config_load(&blob, &len));
+	zassert_ok(remappr_device_config_init(d));
+	zassert_equal(applied_blob, 1U);
+	zassert_equal(applied_version, 20U);
+}
+
+/* A coordinator's config loads like a stored one. */
+ZTEST(device_config, test_push_check_skips_a_synced_config)
+{
+	static struct bb b;
+
+	wipe();
+
+	struct remappr_device_config_desc *d = boot(true);
+
+	d->check_push = refuse_from_v20;
+	zassert_ok(remappr_device_config_init(d));
+	build(&b, 21, REMAPPR_PERSONALITY_UNKNOWN);
+	zassert_ok(remappr_device_config_adopt(b.buf, b.len));
+	zassert_equal(applied_version, 21U);
+	/* The flag ends with the adopt: a host push is checked again. */
+	zassert_not_equal(push(22, REMAPPR_PERSONALITY_UNKNOWN), REMAPPR_CTRL_OK);
+	zassert_equal(applied_version, 21U);
+}
+
 ZTEST_SUITE(device_config, NULL, NULL, NULL, NULL, NULL);
