@@ -5,3 +5,12 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr action personality
+  # Without &consumer the engine keeps its Consumer channel for the bindings.
+  remappr.personality_adapter.no_consumer_behavior:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr action personality
+    extra_configs:
+      - CONFIG_REMAPPR_BH_CONSUMER=n
