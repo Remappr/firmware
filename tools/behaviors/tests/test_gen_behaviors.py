@@ -49,6 +49,23 @@ def test_repo_catalog_is_valid_and_locked():
     assert gen.unlocked_behaviors(behaviors, lock) == []
 
 
+def test_repo_reference_is_current():
+    behaviors = gen.load_behaviors(ROOT / "behaviors")
+    committed = (ROOT / "behaviors" / gen.REFERENCE_FILE).read_text(encoding="utf-8")
+    assert committed == gen.render_reference(behaviors), (
+        "behaviors/REFERENCE.md is out of date: run "
+        "tools/behaviors/gen_behaviors.py --behaviors behaviors --write-reference")
+
+
+def test_reference_lists_every_behavior_once():
+    behaviors = gen.load_behaviors(ROOT / "behaviors")
+    rows = [line for line in gen.render_reference(behaviors).splitlines()
+            if line.startswith("| `")]
+    assert len(rows) == len(behaviors)
+    alias = next(behavior for behavior in behaviors if behavior.target is not None)
+    assert any(f"alias of `&{alias.target}`" in row for row in rows)
+
+
 def test_repo_catalog_keeps_the_original_ids():
     lock = gen.read_lock(ROOT / "behaviors" / gen.LOCK_FILE)
     assert (lock[0], lock[2], lock[3], lock[25], lock[39]) == (
