@@ -9,3 +9,4 @@ params:
   - { name: usage, type: consumer_usage, slot: tap }
 recommended_for: [keyboard, mouse, joystick]
 requires: [consumer]
+handlers: { press: consumer_press, release: consumer_release }
