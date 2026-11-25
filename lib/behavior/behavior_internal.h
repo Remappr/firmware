@@ -387,6 +387,12 @@ static inline void eng_dynmacro_record(struct remappr_engine *e, uint8_t slot)
 	e->rec_active = true;
 }
 
+/* Config flush: stop recording. The steps recorded so far stay, as on a stop press. */
+static inline void eng_dynmacro_quiesce(struct remappr_engine *e)
+{
+	e->rec_active = false;
+}
+
 /* &playmacro: replay recorded @p slot from @p pos. */
 static inline void eng_dynmacro_play(struct remappr_engine *e, uint16_t pos,
 				     uint8_t slot)
@@ -427,6 +433,11 @@ static inline void eng_dynmacro_play(struct remappr_engine *e, uint16_t pos,
 	(void)e;
 	(void)pos;
 	(void)slot;
+}
+
+static inline void eng_dynmacro_quiesce(struct remappr_engine *e)
+{
+	(void)e;
 }
 #endif /* REMAPPR_BEHAVIOR_HAS_MACROS */
 
