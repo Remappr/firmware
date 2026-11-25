@@ -26,6 +26,13 @@ token: true              # optional; false when a keymap cannot name it directly
 Valid values for each field are listed at the top of
 [`tools/behaviors/gen_behaviors.py`](../tools/behaviors/gen_behaviors.py).
 
+[`REFERENCE.md`](REFERENCE.md) lists every behavior with its ID, params and
+outputs. It is generated from the manifests; regenerate it after changing one:
+
+```bash
+python3 tools/behaviors/gen_behaviors.py --behaviors behaviors --write-reference
+```
+
 A param with `optional: true` is read by the engine but takes no keymap cell, so
 it is 0 when set from a keymap.
 
@@ -126,10 +133,11 @@ do nothing (docs/universal-request-response-protocol.md §5.3). Set
 1. Create `behaviors/<name>/behavior.yaml` with the next free ID.
 2. Add `<name>.c` with its handlers and list them under `handlers`.
 3. Add `test.c`, registering its tests in the `behavior_packages` suite.
-4. Freeze the ID:
+4. Freeze the ID and regenerate the reference:
 
 ```bash
 python3 tools/behaviors/gen_behaviors.py --behaviors behaviors --write-lock
+python3 tools/behaviors/gen_behaviors.py --behaviors behaviors --write-reference
 ```
 
 An alias needs steps 1 and 4 only.
