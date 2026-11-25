@@ -70,9 +70,13 @@ struct remappr_flash_backend {
  * VALIDATE and COMMIT). Return 0 to accept, non-zero to reject. A rejected
  * staged blob never becomes active, and a rejected slot is skipped at init. The
  * device-config service uses it to refuse a config built for another device.
+ * @p staged is true for the staged blob at VALIDATE and COMMIT, and false for a
+ * stored slot (init, and the active blob reloaded after a refused commit), so a
+ * gate can refuse a new config that a stored one is still allowed to pass.
+ * Always false without CONFIG_REMAPPR_CONFIG_STORE_GATE_STAGED.
  */
 typedef int (*remappr_config_accept_fn)(void *user, const uint8_t *blob,
-					size_t len);
+					size_t len, bool staged);
 
 /** Caller-allocated; treat fields as private. */
 struct remappr_config_store {
