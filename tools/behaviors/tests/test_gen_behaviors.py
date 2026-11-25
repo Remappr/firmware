@@ -419,6 +419,31 @@ def test_rendered_kconfig():
     assert "!REMAPPR_BH_KEY || !REMAPPR_BH_TAP || !REMAPPR_BEHAVIOR_TAP_HOLD" in kconfig
 
 
+def test_rendered_host_outputs():
+    key = parse(name="key", id=60, const="KEY")
+    point = parse(name="point", id=61, const="POINT", requires=["pointer", "keyboard"])
+    free = parse(name="free", id=62, const="FREE", requires=[])
+    kconfig = gen.render_kconfig([key, point, free])
+    assert ("config REMAPPR_BEHAVIOR_OUTPUT_MISSING\n\tdef_bool "
+            "(REMAPPR_BH_KEY && !REMAPPR_BEHAVIOR_OUTPUT_KEYBOARD) || "
+            "(REMAPPR_BH_POINT && !REMAPPR_BEHAVIOR_OUTPUT_KEYBOARD) || "
+            "(REMAPPR_BH_POINT && !REMAPPR_BEHAVIOR_OUTPUT_POINTER)\n") in kconfig
+    assert "def_bool n\n" in gen.render_kconfig([free])
+    family = gen.render_c_family([key, point, free])
+    assert "#define REMAPPR_BEHAVIOR_OUT_POINTER (1U << 2)\n" in family
+    assert ("\tcase REMAPPR_BH_POINT:\n\t\treturn REMAPPR_BEHAVIOR_OUT_KEYBOARD | "
+            "REMAPPR_BEHAVIOR_OUT_POINTER;\n") in family
+    assert "case REMAPPR_BH_FREE:\n\t\treturn 0" not in family
+    info = gen.render_c_info([point, key, free])
+    assert info.index("REMAPPR_BH_KEY,") < info.index("REMAPPR_BH_POINT,"), "ID order"
+    assert ('#if REMAPPR_BH_BUILT_FREE\n{ REMAPPR_BH_FREE, 0U, BH_NAME("free") },\n#endif\n'
+            in info)
+
+
+def test_output_bits_are_frozen():
+    assert gen.OUTPUT_BITS == ("keyboard", "consumer", "pointer", "lighting", "sysctrl")
+
+
 def test_repo_alias_option_pulls_in_its_target():
     kconfig = gen.render_kconfig(gen.resolve_aliases(gen.load_behaviors(ROOT / "behaviors")))
     block = kconfig[kconfig.index("config REMAPPR_BH_MOUSEBTN\n"):]

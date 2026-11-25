@@ -29,6 +29,7 @@
 #endif
 #include <remappr/config_store.h>
 #include <remappr/config_blob.h>
+#include <remappr/behavior_info.h>
 #include <remappr/device_config.h> /* the control core and the store */
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h> /* relay-only control: poll + reply over the 2.4 GHz link (§6) */
@@ -182,10 +183,21 @@ static void control_keymap_bounds(void *user, uint8_t *max_layers,
 	*num_positions = (uint16_t)KB_NUM_POSITIONS;
 }
 
+/* GET_BEHAVIORS: the behaviors built in, and what the running keymap uses. */
+static int control_behaviors(void *user, uint8_t start, uint8_t *buf, size_t cap)
+{
+	struct remappr_behavior_usage u;
+
+	ARG_UNUSED(user);
+	remappr_behavior_usage_scan(engine.km, &u);
+	return remappr_behavior_list(&u, start, buf, cap);
+}
+
 static const struct remappr_control_keymap_ops control_keymap_ops = {
 	.count = control_keymap_count,
 	.get = control_keymap_get,
 	.bounds = control_keymap_bounds,
+	.behaviors = control_behaviors,
 };
 
 #if defined(CONFIG_REMAPPR_INPUT_LAYOUT_DT)

@@ -131,6 +131,9 @@ from remappr_proto import (
     JOY_HAT_NAMES,
     JOY_SET_AXIS_MAP,
     JOY_SET_DEADZONE,
+    BEHAVIOR_FLAG_NAMES,
+    BEHAVIOR_OUTPUT_NAMES,
+    KBD_GET_BEHAVIORS,
     KBD_GET_KEYMAP_BOUNDS,
     KBD_GET_KEY_LAYOUT,
     KBD_GET_UNICODE_MODE,
@@ -1204,6 +1207,36 @@ def cmd_set_unicode(ctrl: Control, mode: str, short_id: int = 0) -> None:
     print(f"  unicode mode set: {name} ({value})")
 
 
+def _bit_names(value: int, names: tuple[str, ...]) -> str:
+    return ", ".join(n for i, n in enumerate(names) if value & (1 << i)) or "-"
+
+
+def cmd_behaviors(ctrl: Control, short_id: int = 0) -> None:
+    """List the behaviors the device builds and those its active keymap uses but
+    the device lacks (KEYBOARD GET_BEHAVIORS). Paged: re-issue with
+    start += count until all `total` entries are read."""
+    start, total, inert, rows = 0, 0, 0, []
+    while True:
+        data = ctrl.read(NS_KEYBOARD, KBD_GET_BEHAVIORS, short_id, bytes([start]))
+        if len(data) < 5:
+            raise ControlError(f"behavior page too short ({len(data)} B)")
+        total, first, count, inert = struct.unpack("<BBBH", data[:5])
+        off = 5
+        for _ in range(count):
+            if off + 4 > len(data) or off + 4 + data[off + 3] > len(data):
+                raise ControlError("behavior page truncated")
+            bid, flags, missing, nlen = data[off:off + 4]
+            rows.append((bid, flags, missing, data[off + 4:off + 4 + nlen].decode()))
+            off += 4 + nlen
+        start = first + count
+        if count == 0 or start >= total:
+            break
+    print(f"  {total} behaviors, {inert} keys do nothing:")
+    for bid, flags, missing, name in rows:
+        need = f"  needs {_bit_names(missing, BEHAVIOR_OUTPUT_NAMES)}" if missing else ""
+        print(f"    {bid:>3}  {name or '?':<12} {_bit_names(flags, BEHAVIOR_FLAG_NAMES)}{need}")
+
+
 def cmd_get_layout(ctrl: Control, short_id: int = 0) -> None:
     """Fetch the physical key layout (RUCP KEYBOARD GET_KEY_LAYOUT, §5.3) and
     print one row per position so the layout can be rendered. Chunked: re-issue
@@ -1588,7 +1621,7 @@ WANT_BY_FAMILY = {
     "joystick": Want("joystick", personality=PERSONALITY_JOYSTICK),
 }
 FAMILY_OF = {
-    **dict.fromkeys(("get-layout", "get-bounds", "unicode-mode", "set-unicode",
+    **dict.fromkeys(("get-layout", "get-bounds", "behaviors", "unicode-mode", "set-unicode",
                      "layer-state", "set-layer"), "keyboard"),
     **dict.fromkeys(("mouse-config", "set-dpi", "set-accel", "set-scroll"), "mouse"),
     **dict.fromkeys(("joy-state", "joy-config", "joy-map", "joy-deadzone", "joy-cal"),
@@ -1792,6 +1825,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="KEYBOARD.GET_KEY_LAYOUT (physical board layout)")
     gl.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    gb = sub.add_parser("behaviors",
+                        help="KEYBOARD.GET_BEHAVIORS (built and inert behaviors)")
+    gb.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
     gi = sub.add_parser("get-inputs",
                         help="INPUT.GET_INPUT_LAYOUT (every input of any device)")
     gi.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -1926,6 +1963,7 @@ COMMANDS = {
     "haptic": lambda c, a: cmd_haptic(c, a.effect, a.intensity, a.duration, a.short_id),
     "display": lambda c, a: cmd_display(c, a.slot, a.text, a.clear, a.invert, a.short_id),
     "get-layout": lambda c, a: cmd_get_layout(c, a.short_id),
+    "behaviors": lambda c, a: cmd_behaviors(c, a.short_id),
     "get-inputs": lambda c, a: cmd_get_inputs(c, a.short_id),
     "get-bounds": lambda c, a: cmd_get_bounds(c, a.short_id),
     "unicode-mode": lambda c, a: cmd_unicode_mode(c, a.short_id),

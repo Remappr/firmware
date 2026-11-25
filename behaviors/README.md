@@ -98,6 +98,29 @@ CONFIG_REMAPPR_BH_MOUSEBTN=y   # an alias: adds &mouse
 - A family's code builds only while one of its behaviors is chosen and the family
   option is on. A behavior of a family that is off is not built.
 
+### Outputs
+
+A behavior's `requires` names the host outputs it needs. The image counts each
+output through an option:
+
+| Option | Default |
+| --- | --- |
+| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_KEYBOARD` | on |
+| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_CONSUMER` | on |
+| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL` | on |
+| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_POINTER` | on with a mouse interface or the node bus (a follower forwards pointer edges) |
+| `CONFIG_REMAPPR_BEHAVIOR_OUTPUT_LIGHTING` | on with RGB LEDs |
+
+A host push that binds a behavior whose output is off is refused. Turn an option
+on to count an output the coordinator has, or off to count only local ones.
+
+### Listing
+
+The KEYBOARD `GET_BEHAVIORS` verb lists the built behaviors, the ones the active
+keymap binds but the image lacks, the outputs each one misses, and how many keys
+do nothing (docs/universal-request-response-protocol.md §5.3). Set
+`CONFIG_REMAPPR_BEHAVIOR_NAMES=n` to leave the names out of the image.
+
 ## Adding a behavior
 
 1. Create `behaviors/<name>/behavior.yaml` with the next free ID.

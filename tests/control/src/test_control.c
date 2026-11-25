@@ -1736,6 +1736,72 @@ ZTEST(control, test_get_keymap_bounds_disabled_when_unwired)
 		      "GET_KEYMAP_BOUNDS w/o keymap ops -> ERR_CMD");
 }
 
+/* ---- GET_BEHAVIORS (KEYBOARD) ------------------------------------------ */
+
+static bool manifest_has(const uint8_t *d, size_t len, uint8_t ns, uint8_t verb);
+static size_t manifest(uint8_t *resp, size_t cap);
+
+static uint8_t test_bh_start;
+static size_t test_bh_cap;
+
+static int km_behaviors(void *user, uint8_t start, uint8_t *buf, size_t cap)
+{
+	static const uint8_t page[] = {9, 0, 1, 2, 0, /* id */ 2, 1, 0, 3, 'k', 'e', 'y'};
+
+	ARG_UNUSED(user);
+	test_bh_start = start;
+	test_bh_cap = cap;
+	if (cap < sizeof(page)) {
+		return -1;
+	}
+	memcpy(buf, page, sizeof(page));
+	buf[1] = start;
+	return (int)sizeof(page);
+}
+
+static const struct remappr_control_keymap_ops test_keymap_ops_bh = {
+	.count = km_count, .get = km_get, .bounds = km_bounds, .behaviors = km_behaviors,
+};
+
+ZTEST(control, test_get_behaviors_returns_the_page)
+{
+	setup_keymap(2);
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops_bh, NULL);
+	uint8_t resp[128];
+	uint8_t start = 7;
+	size_t n = req_uch(REMAPPR_NS_KEYBOARD, 0x22, REMAPPR_CMD_GET_BEHAVIORS, &start, 1,
+			   resp, sizeof(resp));
+
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(n, URESP_DATA + 12U, "the op's page, whole");
+	zassert_equal(test_bh_start, 7U, "arg start reaches the op");
+	zassert_mem_equal(&uni_data(resp)[5], "\x02\x01\x00\x03key", 7);
+
+	req_uch(REMAPPR_NS_KEYBOARD, 0x23, REMAPPR_CMD_GET_BEHAVIORS, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(test_bh_start, 0U, "no arg: from the first entry");
+}
+
+ZTEST(control, test_get_behaviors_disabled_when_unwired)
+{
+	setup_keymap(2); /* keymap ops without behaviors() */
+	uint8_t resp[64];
+
+	req_uch(REMAPPR_NS_KEYBOARD, 0x24, REMAPPR_CMD_GET_BEHAVIORS, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	uint8_t man[320];
+	size_t n = manifest(man, sizeof(man));
+
+	zassert_false(manifest_has(uni_data(man), n, REMAPPR_NS_KEYBOARD,
+				   REMAPPR_CMD_GET_BEHAVIORS));
+	remappr_control_set_keymap_ops(&ctrl, &test_keymap_ops_bh, NULL);
+	n = manifest(man, sizeof(man));
+	zassert_true(manifest_has(uni_data(man), n, REMAPPR_NS_KEYBOARD,
+				  REMAPPR_CMD_GET_BEHAVIORS));
+}
+
 ZTEST(control, test_keymap_cap_set_when_wired)
 {
 	setup_keymap(2);

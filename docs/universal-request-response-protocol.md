@@ -346,7 +346,10 @@ legacy byte stream unchanged. The same rule applies to every namespaced verb in
 | 0x41   | GET_LAYER_STATE | unchanged (3-byte payload)    |
 | **0x42** | **GET_KEYMAP_BOUNDS** | **NEW** — `u8 max_layers | u8 active_layers | u16 num_positions` (layer/position budget; see below) |
 | **0x43** | **GET_KEY_LAYOUT** | **NEW** — physical layout for app render (chunked; see below) |
-| 0x44-0x7F | reserved     | per-key/macro live verbs      |
+| 0x44   | GET_UNICODE_MODE | `u8 mode | u8 supported` (&unicode input method) |
+| 0x45   | SET_UNICODE_MODE | arg `u8 mode` (sealed, mutating) |
+| **0x46** | **GET_BEHAVIORS** | **NEW** — built and inert behaviors (paged; see below) |
+| 0x47-0x7F | reserved     | per-key/macro live verbs      |
 
 (The flat values 0x40/0x41 remain valid v1 verbs on the legacy path; v2 hosts
 reach them via KEYBOARD ns, per the §3 "no dual mapping" decision — the legacy path
@@ -389,6 +392,30 @@ the app can fill/edit layers up to this; needing more requires a reflash.
 `active_layers` is how many layers the board currently defines (≥1), and
 `num_positions` is the engine position count (== the `GET_KEY_LAYOUT` total).
 Served only when keymap ops with a `bounds` fn are wired; `ERR_CMD` otherwise.
+
+**GET_BEHAVIORS (0x46, NEW).** A read (plaintext-open, `0xE2`-only, paged like
+`GET_KEY_LAYOUT`) that lists the behaviors this image builds and the ones the
+active keymap binds but the image lacks, so a host can grey out what the device
+cannot do and show which keys do nothing:
+
+```
+arg : u8 start                           (first entry; absent => 0)
+data: u8 total | u8 start | u8 count | u16 inert_cells |
+      count x { u8 id | u8 flags | u8 missing | u8 name_len | name }
+```
+
+Entries are in behavior-ID order (`behaviors/ids.lock`). `flags`: bit 0 built,
+bit 1 used by the active keymap, bit 2 an output it needs is missing. `missing`
+is the host outputs the behavior needs that the image does not count — bit 0
+keyboard, 1 consumer, 2 pointer, 3 lighting, 4 sysctrl — and a host push that
+binds such a behavior is refused at VALIDATE (`ERR_INVALID`), as one the image
+lacks is.
+`inert_cells` counts the keys bound to a behavior the image lacks (saturating);
+they do nothing. `name` is the keymap token without `&`, empty for a behavior
+the image lacks and for all of them in an image built without
+`CONFIG_REMAPPR_BEHAVIOR_NAMES`. The host re-issues with `start += count` until
+`start >= total`. Served only when keymap ops wire `behaviors`; `ERR_CMD`
+otherwise.
 
 **Per-key behaviors are config-blob content, NOT KEYBOARD opcodes.** The full
 per-key behavior catalog — the keymap-dsl §5.2 actions, **all 37
