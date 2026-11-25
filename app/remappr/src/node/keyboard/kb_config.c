@@ -1152,7 +1152,7 @@ static void kb_log_inert(const struct remappr_keymap *km, const uint8_t *blob)
 	const uint32_t cells = (uint32_t)km->num_layers * km->num_positions;
 	uint32_t inert = 0U;
 
-	if (REMAPPR_BEHAVIOR_ALL_FAMILIES) {
+	if (REMAPPR_BEHAVIOR_ALL_BUILT) {
 		return;
 	}
 	for (uint32_t i = 0; i < cells; i++) {

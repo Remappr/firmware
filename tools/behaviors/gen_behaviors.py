@@ -389,23 +389,100 @@ def render_c_ids(behaviors: list[Behavior]) -> str:
     )
 
 
+def _engine(behaviors: list[Behavior]) -> list[Behavior]:
+    return [b for b in behaviors if b.target is None]
+
+
+def _option(behavior: Behavior) -> str:
+    """The behavior's Kconfig option, named after its keymap token."""
+    return f"REMAPPR_BH_{behavior.name.upper()}"
+
+
+def _built(behavior: Behavior) -> str:
+    """C macro: 1 when the image builds this behavior."""
+    return f"REMAPPR_BH_BUILT_{behavior.name.upper()}"
+
+
 def render_c_family(behaviors: list[Behavior]) -> str:
-    cases = ""
-    for family, flag in FAMILIES.items():
-        members = [b for b in behaviors if b.family == family and b.target is None]
-        if flag is None or not members:
-            continue
-        labels = "".join(f"\tcase REMAPPR_BH_{b.const}:\n" for b in members)
-        cases += f"{labels}\t\treturn REMAPPR_BEHAVIOR_HAS_{flag};\n"
+    # An image without the engine has nothing to build out: every behavior reads
+    # as built there, as every family does.
+    flags = ""
+    for b in _engine(behaviors):
+        flag = FAMILIES[b.family]
+        family = f" && REMAPPR_BEHAVIOR_HAS_{flag}" if flag else ""
+        flags += (f"#if !defined(CONFIG_REMAPPR_BEHAVIOR) || "
+                  f"(defined(CONFIG_{_option(b)}){family})\n"
+                  f"#define {_built(b)} 1\n#else\n#define {_built(b)} 0\n#endif\n")
+    cases = "".join(f"\tcase REMAPPR_BH_{b.const}:\n\t\treturn {_built(b)};\n"
+                    for b in _engine(behaviors))
     return (
         _banner("/*", "*/")
         + "#ifndef REMAPPR_BEHAVIOR_FAMILY_GEN_H_\n#define REMAPPR_BEHAVIOR_FAMILY_GEN_H_\n\n"
-        + "/** Is behavior @p type built into this image? False only for a type whose\n"
-        + " *  family the image built out; a core or unknown type is \"present\" (the\n"
-        + " *  engine treats an unknown type as a no-op). */\n"
+        + "/* Each behavior: chosen (CONFIG_REMAPPR_BH_<NAME>) and its family built. */\n"
+        + flags + "\n"
+        + "/** Every behavior and family is built: nothing for a push check to refuse. */\n"
+        + "#if !defined(CONFIG_REMAPPR_BEHAVIOR) || !defined(CONFIG_REMAPPR_BEHAVIOR_SOME_OUT)\n"
+        + "#define REMAPPR_BEHAVIOR_ALL_BUILT 1\n#else\n#define REMAPPR_BEHAVIOR_ALL_BUILT 0\n"
+        + "#endif\n\n"
+        + "/** Is behavior @p type built into this image? False for a type the image\n"
+        + " *  built out; an unknown type is \"present\" (the engine treats it as a\n"
+        + " *  no-op). */\n"
         + "static inline bool remappr_behavior_type_present(uint8_t type)\n{\n"
         + "\tswitch (type) {\n" + cases + "\tdefault:\n\t\treturn true;\n\t}\n}\n\n"
         + "#endif /* REMAPPR_BEHAVIOR_FAMILY_GEN_H_ */\n"
+    )
+
+
+def _when(behavior: Behavior, text: str) -> str:
+    return f"#if {_built(behavior)}\n{text}#endif\n"
+
+
+def render_kconfig(behaviors: list[Behavior]) -> str:
+    """One option per behavior and alias, the start choice, and what they derive."""
+    def default(b: Behavior) -> str:
+        types = " || ".join(f"REMAPPR_BEHAVIOR_FOR_{t.upper()}" for t in sorted(b.recommended_for))
+        typed = f" || {types}" if types else ""
+        return ("\tdefault y if REMAPPR_BEHAVIORS_ALL\n"
+                f"\tdefault y if REMAPPR_BEHAVIORS_RECOMMENDED && (!REMAPPR_BEHAVIOR_TYPED{typed})\n")
+
+    engine = _engine(behaviors)
+    by_name = {b.name: b for b in behaviors}
+    options = ""
+    for b in behaviors:
+        if b.target is None:
+            options += f"config {_option(b)}\n\tbool \"&{b.name}: {b.summary}\"\n" + default(b) + "\n"
+            continue
+        target = by_name[b.target]
+        options += (f"config {_option(b)}\n\tbool \"&{b.name}: {b.summary} (adds &{target.name})\"\n"
+                    f"\tselect {_option(target)}\n\n")
+    members = ""
+    for family, flag in FAMILIES.items():
+        names = [_option(b) for b in engine if b.family == family]
+        if flag is None or not names:
+            continue
+        members += (f"config REMAPPR_BEHAVIOR_{flag}_CHOSEN\n\tdef_bool "
+                    + " || ".join(names) + "\n\n")
+    families = [f"REMAPPR_BEHAVIOR_{flag}" for flag in FAMILIES.values() if flag]
+    out = " || ".join(f"!{name}" for name in [_option(b) for b in engine] + families)
+    return (
+        _banner("#")
+        + "\nchoice REMAPPR_BEHAVIORS_START\n\tprompt \"Behaviors to start from\"\n"
+        + "\tdefault REMAPPR_BEHAVIORS_RECOMMENDED\n\thelp\n"
+        + "\t  The set each behavior option defaults to. Set an option to add or\n"
+        + "\t  remove one behavior from it.\n\n"
+        + "config REMAPPR_BEHAVIORS_RECOMMENDED\n\tbool \"Recommended for this device type\"\n\n"
+        + "config REMAPPR_BEHAVIORS_ALL\n\tbool \"All\"\n\n"
+        + "config REMAPPR_BEHAVIORS_NONE\n\tbool \"None\"\n\nendchoice\n\n"
+        + "# An image with no device type (a test) is recommended every behavior.\n"
+        + "config REMAPPR_BEHAVIOR_TYPED\n\tdef_bool "
+        + " || ".join(f"REMAPPR_BEHAVIOR_FOR_{t.upper()}" for t in sorted(DEVICE_TYPES)) + "\n\n"
+        + options
+        + "# A family with a behavior builds only when one of them is chosen.\n"
+        + members
+        + "# Something a config may use is not built, so a host push that uses it is\n"
+        + "# refused while a stored or synced config still loads.\n"
+        + "config REMAPPR_BEHAVIOR_SOME_OUT\n\tdef_bool " + out + "\n"
+        + "\tselect REMAPPR_DEVICE_CONFIG_PUSH_CHECK if REMAPPR_DEVICE_CONFIG\n"
     )
 
 
@@ -479,41 +556,47 @@ def _timer_owners(behaviors: list[Behavior]) -> list[Behavior]:
 
 
 def render_c_packages(behaviors: list[Behavior]) -> str:
-    rows = "".join(f'#include "{b.name}/{b.name}.c"\n' for b in behaviors if _owns_code(b))
+    rows = "".join(_when(b, f'#include "{b.name}/{b.name}.c"\n')
+                   for b in behaviors if _owns_code(b))
     return _banner("/*", "*/") + rows
 
 
 def render_c_press(behaviors: list[Behavior]) -> str:
     # Behaviors sharing a handler share a case, so it has one call site and inlines.
-    groups: dict[str, list[str]] = {}
+    groups: dict[str, list[Behavior]] = {}
     for behavior in behaviors:
         if _has_code(behavior):
-            groups.setdefault(behavior.handlers["press"], []).append(behavior.const)
+            groups.setdefault(behavior.handlers["press"], []).append(behavior)
     cases = ""
-    for press, consts in groups.items():
-        cases += "".join(f"\tcase REMAPPR_BH_{const}:\n" for const in consts)
-        cases += f"\t\t{press}(e, pos, bh, &ctx);\n\t\tbreak;\n"
+    for press, members in groups.items():
+        labels = "".join(_when(b, f"\tcase REMAPPR_BH_{b.const}:\n") for b in members)
+        call = f"\t\t{press}(e, pos, bh, &ctx);\n\t\tbreak;\n"
+        if len(members) == 1:
+            cases += _when(members[0], f"\tcase REMAPPR_BH_{members[0].const}:\n" + call)
+            continue
+        cases += ("#if " + " || ".join(_built(b) for b in members) + "\n"
+                  + labels + call + "#endif\n")
     return _banner("/*", "*/") + cases
 
 
 def render_c_release(behaviors: list[Behavior]) -> str:
     # Each handler checks what its position owns, so a layer change during a hold
     # still releases it.
-    calls = "".join(f"\t{b.handlers['release']}(e, pos, ps);\n"
+    calls = "".join(_when(b, f"\t{b.handlers['release']}(e, pos, ps);\n")
                     for b in behaviors if b.handlers and "release" in b.handlers)
     return _banner("/*", "*/") + calls
 
 
 def render_c_tick(behaviors: list[Behavior]) -> str:
-    calls = "".join(f"\t\tagain = {b.handlers['tick']}(e, now_us) || again;\n"
+    calls = "".join(_when(b, f"\t\tagain = {b.handlers['tick']}(e, now_us) || again;\n")
                     for b in _timer_owners(behaviors))
     return _banner("/*", "*/") + calls
 
 
 def render_c_deadline(behaviors: list[Behavior]) -> str:
-    calls = "".join(
-        f"\t{{\n\t\tuint32_t due = 0U;\n\t\tbool armed = {b.handlers['deadline']}(e, &due);\n\n"
-        "\t\tnearest(armed, due, &any, &best);\n\t}\n"
+    calls = "".join(_when(
+        b, f"\t{{\n\t\tuint32_t due = 0U;\n\t\tbool armed = {b.handlers['deadline']}(e, &due);\n\n"
+        "\t\tnearest(armed, due, &any, &best);\n\t}\n")
         for b in _timer_owners(behaviors))
     return _banner("/*", "*/") + calls
 
@@ -526,9 +609,16 @@ def _sample_cell(behavior: Behavior) -> str:
 
 
 def render_c_stuck(behaviors: list[Behavior]) -> str:
-    rows = "".join(
-        f"{{ .cell = {{ {_sample_cell(b)} }}, .latches = {'true' if b.latches else 'false'} }},\n"
+    rows = "".join(_when(
+        b, f"{{ .cell = {{ {_sample_cell(b)} }}, .latches = {'true' if b.latches else 'false'} }},\n")
         for b in behaviors if b.handlers is not None)
+    return _banner("/*", "*/") + rows
+
+
+def render_c_excluded(behaviors: list[Behavior]) -> str:
+    # Each behavior the image built out, pressed and released: nothing happens.
+    rows = "".join(f"#if !{_built(b)}\n{{ {_sample_cell(b)} }},\n#endif\n"
+                   for b in _engine(behaviors))
     return _banner("/*", "*/") + rows
 
 
@@ -551,6 +641,8 @@ def generate(behaviors: list[Behavior], out: Path) -> None:
         "include/remappr/behavior_tick.gen.inc": render_c_tick,
         "include/remappr/behavior_deadline.gen.inc": render_c_deadline,
         "include/remappr/behavior_stuck.gen.inc": render_c_stuck,
+        "include/remappr/behavior_excluded.gen.inc": render_c_excluded,
+        "Kconfig.behaviors": render_kconfig,
         "include/dt-bindings/remappr/behavior_ids.gen.h": render_dt_ids,
         "dts/remappr/behavior-tokens.gen.dtsi": render_dt_tokens,
     }

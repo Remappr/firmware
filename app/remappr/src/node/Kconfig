@@ -15,6 +15,7 @@ config REMAPPR_NODE_KEYBOARD
 	bool "Keyboard (also a cluster member: a split half or a module)"
 	# The keyboard is its behavior engine: keymap, layers, combos.
 	select REMAPPR_BEHAVIOR
+	select REMAPPR_BEHAVIOR_FOR_KEYBOARD
 
 config REMAPPR_NODE_MOUSE
 	bool "Mouse"
