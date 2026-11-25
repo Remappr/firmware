@@ -80,7 +80,9 @@ SET_PREFIX = {
 }
 SLOTS = ("tap", "hold")
 DEVICE_TYPES = frozenset({"keyboard", "mouse", "joystick"})
-OUTPUTS = frozenset({"keyboard", "pointer", "consumer", "sysctrl", "lighting"})
+# Host outputs a behavior may require, in their frozen wire bit order (GET_BEHAVIORS).
+OUTPUT_BITS = ("keyboard", "consumer", "pointer", "lighting", "sysctrl")
+OUTPUTS = frozenset(OUTPUT_BITS)
 
 REQUIRED_FIELDS = frozenset({
     "name", "id", "const", "family", "category", "summary", "params",
@@ -403,6 +405,30 @@ def _built(behavior: Behavior) -> str:
     return f"REMAPPR_BH_BUILT_{behavior.name.upper()}"
 
 
+def _output_bit(output: str) -> str:
+    return f"REMAPPR_BEHAVIOR_OUT_{output.upper()}"
+
+
+def _requires_mask(behavior: Behavior) -> str:
+    bits = [_output_bit(o) for o in OUTPUT_BITS if o in behavior.requires]
+    return " | ".join(bits) if bits else "0U"
+
+
+def _render_outputs() -> str:
+    """The output bits, and which of them this image can send (all without the engine)."""
+    bits = "".join(f"#define {_output_bit(o)} (1U << {i})\n" for i, o in enumerate(OUTPUT_BITS))
+    have = ""
+    for o in OUTPUT_BITS:
+        name = f"REMAPPR_BEHAVIOR_HAS_OUTPUT_{o.upper()}"
+        have += (f"#if !defined(CONFIG_REMAPPR_BEHAVIOR) || "
+                 f"defined(CONFIG_REMAPPR_BEHAVIOR_OUTPUT_{o.upper()})\n"
+                 f"#define {name} {_output_bit(o)}\n#else\n#define {name} 0U\n#endif\n")
+    mask = " | ".join(f"REMAPPR_BEHAVIOR_HAS_OUTPUT_{o.upper()}" for o in OUTPUT_BITS)
+    return ("/* Host outputs (manifest `requires`), as GET_BEHAVIORS reports them. */\n" + bits
+            + "\n/* The outputs this image can send (CONFIG_REMAPPR_BEHAVIOR_OUTPUT_<NAME>). */\n"
+            + have + f"#define REMAPPR_BEHAVIOR_OUTPUTS ({mask})\n\n")
+
+
 def render_c_family(behaviors: list[Behavior]) -> str:
     # An image without the engine has nothing to build out: every behavior reads
     # as built there, as every family does.
@@ -415,6 +441,8 @@ def render_c_family(behaviors: list[Behavior]) -> str:
                   f"#define {_built(b)} 1\n#else\n#define {_built(b)} 0\n#endif\n")
     cases = "".join(f"\tcase REMAPPR_BH_{b.const}:\n\t\treturn {_built(b)};\n"
                     for b in _engine(behaviors))
+    needs = "".join(f"\tcase REMAPPR_BH_{b.const}:\n\t\treturn {_requires_mask(b)};\n"
+                    for b in _engine(behaviors) if b.requires)
     return (
         _banner("/*", "*/")
         + "#ifndef REMAPPR_BEHAVIOR_FAMILY_GEN_H_\n#define REMAPPR_BEHAVIOR_FAMILY_GEN_H_\n\n"
@@ -429,6 +457,10 @@ def render_c_family(behaviors: list[Behavior]) -> str:
         + " *  no-op). */\n"
         + "static inline bool remappr_behavior_type_present(uint8_t type)\n{\n"
         + "\tswitch (type) {\n" + cases + "\tdefault:\n\t\treturn true;\n\t}\n}\n\n"
+        + _render_outputs()
+        + "/** The host outputs behavior @p type needs (REMAPPR_BEHAVIOR_OUT_*). */\n"
+        + "static inline unsigned int remappr_behavior_requires(uint8_t type)\n{\n"
+        + "\tswitch (type) {\n" + needs + "\tdefault:\n\t\treturn 0U;\n\t}\n}\n\n"
         + "#endif /* REMAPPR_BEHAVIOR_FAMILY_GEN_H_ */\n"
     )
 
@@ -464,6 +496,8 @@ def render_kconfig(behaviors: list[Behavior]) -> str:
                     + " || ".join(names) + "\n\n")
     families = [f"REMAPPR_BEHAVIOR_{flag}" for flag in FAMILIES.values() if flag]
     out = " || ".join(f"!{name}" for name in [_option(b) for b in engine] + families)
+    missing = " || ".join(f"({_option(b)} && !REMAPPR_BEHAVIOR_OUTPUT_{o.upper()})"
+                          for b in engine for o in OUTPUT_BITS if o in b.requires) or "n"
     return (
         _banner("#")
         + "\nchoice REMAPPR_BEHAVIORS_START\n\tprompt \"Behaviors to start from\"\n"
@@ -482,6 +516,10 @@ def render_kconfig(behaviors: list[Behavior]) -> str:
         + "# Something a config may use is not built, so a host push that uses it is\n"
         + "# refused while a stored or synced config still loads.\n"
         + "config REMAPPR_BEHAVIOR_SOME_OUT\n\tdef_bool " + out + "\n"
+        + "\tselect REMAPPR_DEVICE_CONFIG_PUSH_CHECK if REMAPPR_DEVICE_CONFIG\n\n"
+        + "# A chosen behavior needs a host output the image does not count, so a\n"
+        + "# host push that uses it is refused.\n"
+        + "config REMAPPR_BEHAVIOR_OUTPUT_MISSING\n\tdef_bool " + missing + "\n"
         + "\tselect REMAPPR_DEVICE_CONFIG_PUSH_CHECK if REMAPPR_DEVICE_CONFIG\n"
     )
 
@@ -622,6 +660,14 @@ def render_c_excluded(behaviors: list[Behavior]) -> str:
     return _banner("/*", "*/") + rows
 
 
+def render_c_info(behaviors: list[Behavior]) -> str:
+    # Each built behavior in ID order: { id, requires, BH_NAME("name") }. The
+    # includer defines BH_NAME, so names can be left out of the image.
+    rows = "".join(_when(b, f"{{ REMAPPR_BH_{b.const}, {_requires_mask(b)}, BH_NAME(\"{b.name}\") }},\n")
+                   for b in sorted(_engine(behaviors), key=lambda b: b.id))
+    return _banner("/*", "*/") + rows
+
+
 def write_if_changed(path: Path, text: str) -> None:
     """Keep the timestamp of an unchanged file, so nothing rebuilds needlessly."""
     if path.exists() and path.read_text(encoding="utf-8") == text:
@@ -642,6 +688,7 @@ def generate(behaviors: list[Behavior], out: Path) -> None:
         "include/remappr/behavior_deadline.gen.inc": render_c_deadline,
         "include/remappr/behavior_stuck.gen.inc": render_c_stuck,
         "include/remappr/behavior_excluded.gen.inc": render_c_excluded,
+        "include/remappr/behavior_info.gen.inc": render_c_info,
         "Kconfig.behaviors": render_kconfig,
         "include/dt-bindings/remappr/behavior_ids.gen.h": render_dt_ids,
         "dts/remappr/behavior-tokens.gen.dtsi": render_dt_tokens,

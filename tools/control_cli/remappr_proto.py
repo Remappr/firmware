@@ -305,6 +305,12 @@ KBD_GET_KEYMAP_BOUNDS = 0x42
 KBD_GET_KEY_LAYOUT = 0x43
 KBD_GET_UNICODE_MODE = 0x44     # §5.2-E: -> u8 mode | u8 supported bitmask
 KBD_SET_UNICODE_MODE = 0x45     # §5.2-E: arg u8 mode (sealed/mutating, persisted)
+KBD_GET_BEHAVIORS = 0x46        # arg u8 start -> paged behavior list (behavior_info.h)
+
+# GET_BEHAVIORS entry flags and the host outputs a behavior may need, by bit
+# (include/remappr/behavior_info.h, REMAPPR_BEHAVIOR_OUT_*).
+BEHAVIOR_FLAG_NAMES = ("built", "used", "output-missing")
+BEHAVIOR_OUTPUT_NAMES = ("keyboard", "consumer", "pointer", "lighting", "sysctrl")
 
 # Host input methods a &unicode codepoint can be typed with (§5.2-E;
 # enum remappr_unicode_mode in include/remappr/behavior.h). Index = mode value,

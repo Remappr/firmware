@@ -1331,8 +1331,10 @@ int remappr_config_check_keyboard(const uint8_t *buf, size_t len);
 int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t kinds);
 
 /**
- * The behavior-family gate (lib/behavior/Kconfig): a config may use only the
- * behavior families this image built (REMAPPR_BEHAVIOR_HAS_*). The keyboard
+ * The behavior gate (lib/behavior/Kconfig): a config may use only the behaviors
+ * and families this image built (REMAPPR_BH_BUILT_*, REMAPPR_BEHAVIOR_HAS_*),
+ * and only behaviors whose host outputs (manifest `requires`) the image counts
+ * (CONFIG_REMAPPR_BEHAVIOR_OUTPUT_*). The keyboard
  * runs it on a host's new config only. A stored or cluster-synced config skips
  * it and still decodes: remappr_config_decode_keymap() skips a built-out
  * family's tables, and the engine does nothing for its records. Every family
@@ -1340,7 +1342,8 @@ int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t ki
  * config.
  *
  * @return REMAPPR_CONFIG_OK; REMAPPR_CONFIG_ERR_CAPABILITY for a TBL_BEHAVIOR
- *         or TBL_SUBS record of a built-out family's type;
+ *         or TBL_SUBS record of a built-out type, or of one that needs an
+ *         output the image does not count;
  *         REMAPPR_CONFIG_ERR_REFERENCE for a built-out family's table
  *         (TBL_POSHOLD, _COMBO, _MACRO, _LEADER, _CONDITIONAL, _KEY_OVERRIDE)
  *         with entries (absent or empty is accepted);

@@ -147,6 +147,18 @@ enum remappr_control_cmd {
 	 * reboot. arg: u8 mode. An unsupported mode reports ERR_ARG. */
 	REMAPPR_CMD_SET_UNICODE_MODE   = 0x45,
 
+	/* The behaviors this image builds and the ones the active keymap uses but
+	 * the image lacks (KEYBOARD ns), so a host can grey out what the device
+	 * cannot do and show which keys do nothing. Read-only, plaintext-open,
+	 * 0xE2-only, paged like GET_KEY_LAYOUT. Available only when keymap ops
+	 * wire behaviors(); otherwise ERR_CMD.
+	 *   arg : u8 start (first entry; absent => 0)
+	 *   data: u8 total | u8 start | u8 count | u16 inert_cells, then count x
+	 *         u8 id | u8 flags | u8 missing | u8 name_len | name
+	 * (layout and flags: remappr/behavior_info.h). The host re-issues with
+	 * start += count until start >= total. */
+	REMAPPR_CMD_GET_BEHAVIORS      = 0x46,
+
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	/* Read-only diagnostics snapshot (§20, Phase H). Available only when a
 	 * source is wired via remappr_control_set_diag_source(); otherwise reports
@@ -671,6 +683,10 @@ struct remappr_control_keymap_ops {
 	 * for GET_KEYMAP_BOUNDS. NULL => that verb reports ERR_CMD. */
 	void     (*bounds)(void *user, uint8_t *max_layers, uint8_t *active_layers,
 			   uint16_t *num_positions);
+	/* Optional: one GET_BEHAVIORS page from entry @p start into @p buf
+	 * (@p cap bytes). Returns its length, or < 0 when not even one entry
+	 * fits. NULL => that verb reports ERR_CMD. */
+	int      (*behaviors)(void *user, uint8_t start, uint8_t *buf, size_t cap);
 };
 
 // pattern-check: skip — Strategy extended: mouse_ops mirrors the existing

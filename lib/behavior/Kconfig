@@ -87,6 +87,40 @@ config REMAPPR_BEHAVIOR_FOR_MOUSE
 config REMAPPR_BEHAVIOR_FOR_JOYSTICK
 	bool
 
+# The host outputs this image counts as present (a behavior's manifest
+# `requires`). A host push that uses a behavior whose output is off is refused,
+# and GET_BEHAVIORS reports the output missing. The defaults count what this
+# image sends itself or, as a cluster follower, forwards to its coordinator:
+# set one y to count it anyway (the coordinator has it), n to count only what
+# the image has locally.
+config REMAPPR_BEHAVIOR_OUTPUT_KEYBOARD
+	bool "Keyboard keys reach a host"
+	default y
+
+config REMAPPR_BEHAVIOR_OUTPUT_CONSUMER
+	bool "Consumer (media) keys reach a host"
+	default y
+
+config REMAPPR_BEHAVIOR_OUTPUT_SYSCTRL
+	bool "System control (power, sleep) reaches a host"
+	default y
+
+config REMAPPR_BEHAVIOR_OUTPUT_POINTER
+	bool "Mouse buttons and motion reach a host"
+	default y if REMAPPR_HID_MOUSE || REMAPPR_NODE_BUS
+
+config REMAPPR_BEHAVIOR_OUTPUT_LIGHTING
+	bool "Lighting keys drive LEDs"
+	default y if REMAPPR_RGB_LED
+
+config REMAPPR_BEHAVIOR_NAMES
+	bool "Behavior names in GET_BEHAVIORS"
+	default y
+	help
+	  Each built behavior's keymap name in the GET_BEHAVIORS reply. Off, the
+	  names are left out of the image and the reply carries empty names, so a
+	  host names behaviors by their frozen ID.
+
 # Behavior families. Each is a group of behaviors with its own engine code,
 # state and config tables; a keyboard that has no use for one turns it off.
 # Off, the family's code is not built and its state not allocated, its

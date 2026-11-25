@@ -130,6 +130,24 @@ def test_profiles(node, link, capsys):
     assert got == [("sel", b"\x02"), ("clr", b"\x00")]
 
 
+def test_behaviors_paged(node, link, capsys):
+    from remappr_proto import KBD_GET_BEHAVIORS
+    entries = [bytes([2, 0b011, 0, 3]) + b"key", bytes([7, 0b101, 0b100, 5]) + b"mouse",
+               bytes([12, 0b010, 0, 0])]
+
+    def page(a, _t):
+        first = a[0]
+        chunk = entries[first:first + 2]
+        return OK, struct.pack("<BBBH", len(entries), first, len(chunk), 4) + b"".join(chunk)
+    node.handlers[(NS_KEYBOARD, KBD_GET_BEHAVIORS)] = page
+    cc.cmd_behaviors(link)
+    out = capsys.readouterr().out
+    assert "3 behaviors, 4 keys do nothing" in out
+    assert "key" in out and "built, used" in out
+    assert "needs pointer" in out
+    assert " 12  ?" in out
+
+
 def test_part_io_paged(node, link, capsys):
     entries = [struct.pack("<BBBBHH", 0x02, i, 1, 0x80, 8, 30) for i in range(7)]
 

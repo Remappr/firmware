@@ -31,6 +31,7 @@ target_sources(app PRIVATE
 	src/test_trace_replay.c
 	src/test_activation.c
 	src/test_engine_regressions.c
+	src/test_behavior_list.c
 )
 
 # The required test in each behavior package the image builds, and the suite

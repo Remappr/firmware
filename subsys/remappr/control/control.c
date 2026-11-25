@@ -871,6 +871,29 @@ static uint8_t h_key_layout(struct remappr_control *c, const uint8_t *arg,
 #endif
 
 #if defined(CONFIG_REMAPPR_CONTROL_NS_KEYMAP)
+/* GET_BEHAVIORS: one page of the image's behaviors from entry arg[0] (default
+ * 0), packed into the same budget as GET_KEY_LAYOUT. */
+static uint8_t h_behaviors(struct remappr_control *c, const uint8_t *arg,
+			   uint16_t arg_len, uint8_t *data, size_t dcap,
+			   uint16_t *dlen, bool frag_ok)
+{
+	if (c->keymap_ops == NULL || c->keymap_ops->behaviors == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+
+	const uint8_t start = (arg_len >= 1U) ? arg[0] : 0U;
+	const int n = c->keymap_ops->behaviors(c->keymap_user, start, data,
+					       layout_read_budget(dcap, frag_ok));
+
+	if (n < 0) {
+		return REMAPPR_CTRL_ERR_ARG; /* buffer too small for one entry */
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_CONTROL_NS_KEYMAP)
 /* GET_KEYMAP_BOUNDS (§5.4): the layer capacity, defined-layer count and position
  * count, so the app knows how many layers it may fill within the compiled
  * budget. Served only when keymap ops with a bounds fn are wired. */
@@ -1607,6 +1630,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		}
 		if (c->keymap_ops != NULL && c->keymap_ops->bounds != NULL) {
 			MV(REMAPPR_CMD_GET_KEYMAP_BOUNDS, 0, 0);
+		}
+		if (c->keymap_ops != NULL && c->keymap_ops->behaviors != NULL) {
+			MV(REMAPPR_CMD_GET_BEHAVIORS, 0, 0);
 		}
 #endif
 #if defined(CONFIG_REMAPPR_CONTROL_NS_UNICODE)
@@ -2357,11 +2383,13 @@ static size_t uni_dispatch_common_new(struct remappr_control *c,
 
 #if defined(CONFIG_REMAPPR_CONTROL_NS_KEYMAP)
 /* True iff cmd is a NEW KEYBOARD-namespace verb (0xE2-only, absent from the
- * legacy flat switch): the physical layout + the layer/position bounds. */
+ * legacy flat switch): the physical layout, the layer/position bounds and the
+ * behavior list. */
 static bool uni_is_kbd_new_verb(uint8_t cmd)
 {
 	return cmd == REMAPPR_CMD_GET_KEY_LAYOUT ||
-	       cmd == REMAPPR_CMD_GET_KEYMAP_BOUNDS;
+	       cmd == REMAPPR_CMD_GET_KEYMAP_BOUNDS ||
+	       cmd == REMAPPR_CMD_GET_BEHAVIORS;
 }
 #endif
 
@@ -2394,6 +2422,9 @@ static size_t uni_dispatch_kbd_new(struct remappr_control *c,
 		break;
 	case REMAPPR_CMD_GET_KEYMAP_BOUNDS:
 		status = h_keymap_bounds(c, data, dcap, &dlen);
+		break;
+	case REMAPPR_CMD_GET_BEHAVIORS:
+		status = h_behaviors(c, arg, arg_len, data, dcap, &dlen, frag_ok);
 		break;
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
