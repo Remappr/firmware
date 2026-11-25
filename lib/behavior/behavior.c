@@ -264,69 +264,6 @@ void remappr_engine_binding_consumer(struct remappr_engine *e, uint16_t position
 	held_press(&e->held_consumer, owner, usage, e->consumer_cb, e->consumer_user);
 }
 
-void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
-{
-	struct remappr_pos_state *ps = &e->pos[pos];
-
-	if (ps->out_usage != 0U) {
-		remappr_kbd_set_key(&e->out, ps->out_usage, false);
-		ps->out_usage = 0U;
-	}
-	if (ps->out_mods != 0U) {
-		e->held_mods = (uint8_t)(e->held_mods & ~ps->out_mods);
-		ps->out_mods = 0U;
-	}
-	if (ps->pushed_layer >= 0) {
-		eng_layer_pop(e, (uint8_t)ps->pushed_layer);
-		ps->pushed_layer = -1;
-	}
-	if (ps->morph_suppress != 0U) {
-		e->suppress_mods = (uint8_t)(e->suppress_mods & ~ps->morph_suppress);
-		ps->morph_suppress = 0U;
-	}
-	if (ps->out_mouse) {
-		if (e->mouse_cb != NULL) {
-			e->mouse_cb(e->mouse_user,
-				    (enum remappr_mouse_op)ps->mouse_op,
-				    ps->mouse_code, false);
-		}
-		ps->out_mouse = false;
-	}
-	if (ps->out_consumer) {
-		held_release(&e->held_consumer, pos, e->consumer_cb, e->consumer_user);
-		ps->out_consumer = false;
-	}
-	if (ps->out_sysctrl) {
-		held_release(&e->held_sysctrl, pos, e->sysctrl_cb, e->sysctrl_user);
-		ps->out_sysctrl = false;
-	}
-	ps->has_output = false;
-
-	/* One-shot modifier/key: clear once the key that consumed it releases. */
-	if (e->sticky_owner_pos == (int16_t)pos) {
-		e->sticky_mods = 0U;
-		if (e->sticky_usage != 0U) {
-			remappr_kbd_set_key(&e->out, e->sticky_usage, false);
-			e->sticky_usage = 0U;
-		}
-		e->sticky_armed = false;
-		e->sticky_owner_pos = -1;
-		e->sticky_timed = false;
-	}
-	eng_emit(e);
-}
-
-void eng_one_shot_release(struct remappr_engine *e, uint16_t pos)
-{
-	if (eng_pending_at(e, pos)) {
-		/* Emits the tap + its release and marks the position up. */
-		eng_resolve_as_tap(e, true);
-	}
-	eng_release_pos_output(e, pos);
-	eng_macro_pos_released(e, pos);
-	e->pos[pos].down = false;
-}
-
 /* ---- layers --------------------------------------------------------------- */
 
 void eng_layer_push(struct remappr_engine *e, uint8_t layer)
@@ -467,6 +404,54 @@ static void eng_sticky_arm_deadline(struct remappr_engine *e,
  * so they can inline and an excluded package adds no code. */
 #include <remappr/behavior_packages.gen.inc>
 
+void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
+{
+	struct remappr_pos_state *ps = &e->pos[pos];
+
+	if (ps->out_usage != 0U) {
+		remappr_kbd_set_key(&e->out, ps->out_usage, false);
+		ps->out_usage = 0U;
+	}
+	if (ps->out_mods != 0U) {
+		e->held_mods = (uint8_t)(e->held_mods & ~ps->out_mods);
+		ps->out_mods = 0U;
+	}
+	if (ps->pushed_layer >= 0) {
+		eng_layer_pop(e, (uint8_t)ps->pushed_layer);
+		ps->pushed_layer = -1;
+	}
+	if (ps->morph_suppress != 0U) {
+		e->suppress_mods = (uint8_t)(e->suppress_mods & ~ps->morph_suppress);
+		ps->morph_suppress = 0U;
+	}
+#include <remappr/behavior_release.gen.inc>
+	ps->has_output = false;
+
+	/* One-shot modifier/key: clear once the key that consumed it releases. */
+	if (e->sticky_owner_pos == (int16_t)pos) {
+		e->sticky_mods = 0U;
+		if (e->sticky_usage != 0U) {
+			remappr_kbd_set_key(&e->out, e->sticky_usage, false);
+			e->sticky_usage = 0U;
+		}
+		e->sticky_armed = false;
+		e->sticky_owner_pos = -1;
+		e->sticky_timed = false;
+	}
+	eng_emit(e);
+}
+
+void eng_one_shot_release(struct remappr_engine *e, uint16_t pos)
+{
+	if (eng_pending_at(e, pos)) {
+		/* Emits the tap + its release and marks the position up. */
+		eng_resolve_as_tap(e, true);
+	}
+	eng_release_pos_output(e, pos);
+	eng_macro_pos_released(e, pos);
+	e->pos[pos].down = false;
+}
+
 /*
  * Apply one (possibly composite) behavior on a press at `pos`. This is the
  * §43.3 invocation primitive: composite behaviors (mod-morph now; tap-dance /
@@ -480,8 +465,6 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 			   const struct remappr_key_event *ev,
 			   uint32_t prev_input, bool have_prev)
 {
-	struct remappr_pos_state *ps = &e->pos[pos];
-
 	/* &secure (§5.2-I): while locked, swallow every behavior except a SECURE
 	 * key (so it can unlock). */
 	if (e->secure_locked && bh->type != REMAPPR_BH_SECURE) {
@@ -494,125 +477,12 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 	}
 
 	const struct eng_press ctx = {
-		.ev = ev, .prev_input = prev_input, .have_prev = have_prev,
+		.ev = ev, .ps = &e->pos[pos], .prev_input = prev_input,
+		.have_prev = have_prev,
 	};
 
 	switch (bh->type) {
 #include <remappr/behavior_press.gen.inc>
-	case REMAPPR_BH_GUI_LOCK:
-		/* Mask / unmask the GUI keys from the report (§5.2-I). */
-		e->gui_locked = lock_apply(e->gui_locked, (uint8_t)bh->tap);
-		eng_emit(e); /* the GUI mask may change a currently-held report */
-		break;
-	case REMAPPR_BH_SECURE:
-		/* Lock / unlock key input (§5.2-I). Reached even while locked. */
-		e->secure_locked = lock_apply(e->secure_locked, (uint8_t)bh->tap);
-		break;
-	case REMAPPR_BH_UNICODE:
-		/* Type a Unicode codepoint (§5.2-E). The sink callback fires first
-		 * as an observer (an app may log it or run its own input method);
-		 * then the engine types the configured host sequence, which is a
-		 * no-op while the mode is REMAPPR_UNICODE_NONE. */
-		eng_consume_sticky_layer(e);
-		if (e->unicode_cb != NULL) {
-			e->unicode_cb(e->unicode_user, (uint32_t)bh->tap);
-		}
-		eng_unicode_emit(e, pos, bh->tap);
-		break;
-	case REMAPPR_BH_AUTOCORRECT:
-		/* Toggle the on-device autocorrect flag; signal the new state (§5.2-E). */
-		e->autocorrect_enabled =
-			lock_apply(e->autocorrect_enabled, (uint8_t)bh->tap);
-		if (e->autocorrect_cb != NULL) {
-			e->autocorrect_cb(e->autocorrect_user, e->autocorrect_enabled);
-		}
-		break;
-	case REMAPPR_BH_AUTO_LAYER:
-		/* Toggle the auto mouse-layer (§5.2-B). Turning it off pops the layer
-		 * if it is currently active. */
-		if (!eng_layer_valid(e, bh->hold)) {
-			break;
-		}
-		if (e->auto_layer_on && e->auto_layer == (uint8_t)bh->hold) {
-			e->auto_layer_on = false;
-			if (e->auto_layer_pushed) {
-				eng_layer_pop(e, e->auto_layer);
-				e->auto_layer_pushed = false;
-			}
-		} else {
-			e->auto_layer = (uint8_t)bh->hold;
-			e->auto_layer_on = true;
-		}
-		break;
-	case REMAPPR_BH_PERIPHERAL:
-		/* Forward a peripheral verb to the app's driver sink (§5.2-J). */
-		eng_consume_sticky_layer(e);
-		if (e->peripheral_cb != NULL) {
-			e->peripheral_cb(e->peripheral_user,
-					 (enum remappr_peripheral_kind)bh->tap,
-					 bh->hold);
-		}
-		break;
-	case REMAPPR_BH_CONSUMER:
-		/* Consumer-page media key. Assert the usage now; the release path
-		 * updates the host when this position lifts, mirroring
-		 * REMAPPR_BH_MOUSE's two-edge handling. */
-		eng_consume_sticky_layer(e);
-		ps->out_consumer = true;
-		ps->has_output = true;
-		held_press(&e->held_consumer, pos, bh->tap, e->consumer_cb, e->consumer_user);
-		break;
-	case REMAPPR_BH_SYS_CTRL:
-		/* GD System Control (power/sleep/wake). Two-edge like
-		 * REMAPPR_BH_CONSUMER: assert the usage now, the release path
-		 * updates the host when this position lifts. */
-		eng_consume_sticky_layer(e);
-		ps->out_sysctrl = true;
-		ps->has_output = true;
-		held_press(&e->held_sysctrl, pos, bh->tap, e->sysctrl_cb, e->sysctrl_user);
-		break;
-	case REMAPPR_BH_SYSTEM:
-		/* Momentary device action; fired on press via the app sink. */
-		if (e->system_cb != NULL) {
-			e->system_cb(e->system_user,
-				     (enum remappr_system_action)bh->tap);
-		}
-		break;
-	case REMAPPR_BH_MOUSE:
-		/* Press edge now; the matching release edge fires from
-		 * release_pos_output when this position lifts. */
-		eng_consume_sticky_layer(e);
-		ps->mouse_op = (uint8_t)bh->tap;
-		ps->mouse_code = (uint8_t)bh->hold;
-		ps->out_mouse = true;
-		ps->has_output = true;
-		if (e->mouse_cb != NULL) {
-			e->mouse_cb(e->mouse_user, (enum remappr_mouse_op)bh->tap,
-				    (uint8_t)bh->hold, true);
-		}
-		break;
-	case REMAPPR_BH_OUTPUT:
-		/* Momentary connectivity action; fired on press via the app sink. */
-		if (e->output_cb != NULL) {
-			e->output_cb(e->output_user,
-				     (enum remappr_output_action)bh->tap,
-				     (uint8_t)bh->hold);
-		}
-		break;
-	case REMAPPR_BH_LIGHTING:
-		/* Momentary lighting verb; fired on press via the app sink. */
-		if (e->lighting_cb != NULL) {
-			struct remappr_lighting_event lev = {
-				.action = (uint8_t)bh->tap,
-				.target = (uint8_t)bh->hold,
-				.hue = bh->tapping_term_ms,
-				.sat = (uint8_t)bh->quick_tap_ms,
-				.val = (uint8_t)bh->require_prior_idle_ms,
-			};
-
-			e->lighting_cb(e->lighting_user, &lev);
-		}
-		break;
 	case REMAPPR_BH_NONE:
 	case REMAPPR_BH_TRANS:
 	default:
@@ -1152,13 +1022,6 @@ void remappr_engine_tick(struct remappr_engine *e, uint32_t now_us)
 	while (again) {
 		again = timers_tick(e, now_us);
 
-		/* §5.2-B auto mouse-layer: pop once the pointer has been idle. */
-		if (e->auto_layer_on && e->auto_layer_pushed &&
-		    eng_due(now_us, e->auto_layer_deadline_us)) {
-			eng_layer_pop(e, e->auto_layer);
-			e->auto_layer_pushed = false;
-			again = true;
-		}
 #include <remappr/behavior_tick.gen.inc>
 		/* Sticky release-after: an armed one-shot not yet consumed by a
 		 * following key auto-releases once past its deadline (unarmed =
@@ -1214,8 +1077,6 @@ bool remappr_engine_next_deadline(const struct remappr_engine *e,
 	nearest(eng_tapdance_active(e), eng_tapdance_deadline(e), &any, &best);
 	nearest(eng_leader_active(e), eng_leader_deadline(e), &any, &best);
 	nearest(eng_macro_waiting(e), eng_macro_resume(e), &any, &best);
-	nearest(e->auto_layer_on && e->auto_layer_pushed,
-		e->auto_layer_deadline_us, &any, &best);
 #include <remappr/behavior_deadline.gen.inc>
 	nearest(e->sticky_armed && e->sticky_owner_pos < 0 && e->sticky_timed,
 		e->sticky_deadline_us, &any, &best);

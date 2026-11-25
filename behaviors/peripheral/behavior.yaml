@@ -9,3 +9,4 @@ params: []
 recommended_for: [keyboard, mouse, joystick]
 requires: []
 token: false
+handlers: { press: peripheral_press }
