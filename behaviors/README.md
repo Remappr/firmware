@@ -71,6 +71,33 @@ The engine includes each `<name>.c` into one source file, so handlers are
 A handler named `eng_*` is a shared engine helper, so a package that only uses
 one needs no `<name>.c`. Behaviors sharing a handler share one switch case.
 
+## Choosing behaviors
+
+An image builds only the behaviors it chooses. Each behavior and alias has an
+option, `CONFIG_REMAPPR_BH_<NAME>`, named after its keymap token. The options
+default to the set `REMAPPR_BEHAVIORS_START` names:
+
+| Start | Default set |
+| --- | --- |
+| `REMAPPR_BEHAVIORS_RECOMMENDED` (default) | `recommended_for` the device type; every behavior on an image with no type |
+| `REMAPPR_BEHAVIORS_ALL` | Every behavior |
+| `REMAPPR_BEHAVIORS_NONE` | Nothing |
+
+Set an option in the preset's conf to add or remove one behavior:
+
+```text
+CONFIG_REMAPPR_BEHAVIORS_NONE=y
+CONFIG_REMAPPR_BH_KEY=y
+CONFIG_REMAPPR_BH_MOMENTARY=y
+CONFIG_REMAPPR_BH_MOUSEBTN=y   # an alias: adds &mouse
+```
+
+- A behavior left out does nothing. A host push that binds it is refused, and a
+  stored or synced config that binds it still loads.
+- A built-in keymap that uses one fails the build, naming the key.
+- A family's code builds only while one of its behaviors is chosen and the family
+  option is on. A behavior of a family that is off is not built.
+
 ## Adding a behavior
 
 1. Create `behaviors/<name>/behavior.yaml` with the next free ID.
