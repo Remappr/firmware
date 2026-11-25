@@ -372,7 +372,7 @@ static uint8_t active_layer_now(const struct remappr_engine *e)
 }
 
 /* &guilock / &secure (§5.2-I): apply a lock action to a boolean state. */
-static bool lock_apply(bool cur, uint8_t action)
+static inline bool lock_apply(bool cur, uint8_t action)
 {
 	switch (action) {
 	case REMAPPR_LOCK_OFF:
@@ -387,7 +387,7 @@ static bool lock_apply(bool cur, uint8_t action)
 /* Arm the one-shot release-after deadline for a just-armed sticky. A STICKY_*
  * record reuses tapping_term_ms as its own timeout (0 => keymap default; 0 there
  * => never auto-release, i.e. today's consume-on-next-key behavior). */
-static void eng_sticky_arm_deadline(struct remappr_engine *e,
+static inline void eng_sticky_arm_deadline(struct remappr_engine *e,
 				    const struct remappr_behavior *bh)
 {
 	uint16_t ms = bh->tapping_term_ms != 0U

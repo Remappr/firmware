@@ -33,9 +33,18 @@ target_sources(app PRIVATE
 	src/test_engine_regressions.c
 )
 
-# The required test in each behavior package, and the suite generated for them.
+# The required test in each behavior package the image builds, and the suite
+# generated for them.
 file(GLOB package_tests CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/../../behaviors/*/test.c)
-target_sources(app PRIVATE ${package_tests} src/test_nothing_stuck.c)
+foreach(test ${package_tests})
+  get_filename_component(package ${test} DIRECTORY)
+  get_filename_component(package ${package} NAME)
+  string(TOUPPER ${package} package)
+  if(CONFIG_REMAPPR_BH_${package})
+    target_sources(app PRIVATE ${test})
+  endif()
+endforeach()
+target_sources(app PRIVATE src/test_nothing_stuck.c)
 target_include_directories(app PRIVATE src)
 
 # Each family's own suites, built only with the family (lib/behavior/Kconfig).

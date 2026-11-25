@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from gen_behaviors import PARAM_MAX, Behavior, ManifestError, load_behaviors
+from gen_behaviors import FAMILIES, PARAM_MAX, Behavior, ManifestError, load_behaviors
 
 COMMENT_RE = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 ENUM_RE = re.compile(r"\benum\s+\w+\s*\{(.*?)\}", re.S)
@@ -112,16 +112,31 @@ def _composite_actions(edt):
             yield f"{node.name} {prop}", node.props[prop].val[0]
 
 
-def _check_entry(entry, where: str, by_id: dict, limits: Limits) -> list[str]:
+def built_behaviors(dotconfig: str, behaviors: list[Behavior]) -> set[str]:
+    """The engine behaviors an image's .config builds: chosen, and family on."""
+    on = set(re.findall(r"^CONFIG_(\w+)=y$", dotconfig, re.M))
+    return {b.name for b in behaviors if b.target is None
+            and f"REMAPPR_BH_{b.name.upper()}" in on
+            and (FAMILIES[b.family] is None or f"REMAPPR_BEHAVIOR_{FAMILIES[b.family]}" in on)}
+
+
+def _check_entry(entry, where: str, by_id: dict, limits: Limits,
+                 built: set[str] | None) -> list[str]:
     token = entry.controller
     behavior = by_id.get(token.props["bh-type"].val)
     if behavior is None:
         return [f"{where}: &{token.name} has unknown behavior id {token.props['bh-type'].val}"]
+    engine = behavior.target or behavior.name
+    if built is not None and engine not in built:
+        return [f"{where}: &{token.name} is not built in this image "
+                f"(set CONFIG_REMAPPR_BH_{engine.upper()}=y)"]
     return check_action(behavior, token.name, where, entry.data, limits)
 
 
-def check_edt(edt, behaviors: list[Behavior], constants: dict, macro_slots: int) -> list[str]:
-    """Check every layer action and every action inside a composite."""
+def check_edt(edt, behaviors: list[Behavior], constants: dict, macro_slots: int,
+              built: set[str] | None = None) -> list[str]:
+    """Check every layer action and every action inside a composite. With
+    @p built, also refuse an action whose behavior the image does not build."""
     layers = edt.compat2okay.get("remappr,keymap-layer", [])
     if not layers:
         return []
@@ -130,9 +145,10 @@ def check_edt(edt, behaviors: list[Behavior], constants: dict, macro_slots: int)
     errors = []
     for layer in layers:
         for position, entry in enumerate(layer.props["actions"].val):
-            errors += _check_entry(entry, f"{layer.name} position {position}", by_id, limits)
+            errors += _check_entry(entry, f"{layer.name} position {position}", by_id,
+                                   limits, built)
     for where, entry in _composite_actions(edt):
-        errors += _check_entry(entry, where, by_id, limits)
+        errors += _check_entry(entry, where, by_id, limits, built)
     return errors
 
 
@@ -143,7 +159,11 @@ def run(args: argparse.Namespace) -> list[str]:
     with open(args.edt, "rb") as stream:
         edt = pickle.load(stream)
     slots = args.macro_slots if args.macro_slots is not None else constants[MACRO_SLOTS]
-    return check_edt(edt, load_behaviors(Path(args.behaviors)), constants, slots)
+    behaviors = load_behaviors(Path(args.behaviors))
+    built = None
+    if args.dotconfig:
+        built = built_behaviors(Path(args.dotconfig).read_text(encoding="utf-8"), behaviors)
+    return check_edt(edt, behaviors, constants, slots, built)
 
 
 def main() -> int:
@@ -152,6 +172,7 @@ def main() -> int:
     parser.add_argument("--edt", required=True, help="edt.pickle from the devicetree step")
     parser.add_argument("--header", action="append", required=True, help="C header with limits")
     parser.add_argument("--macro-slots", type=int, help="CONFIG value, when the image sets it")
+    parser.add_argument("--dotconfig", help="the image's .config: refuse behaviors it does not build")
     try:
         errors = run(parser.parse_args())
     except (ManifestError, OSError, KeyError, yaml.YAMLError) as error:
