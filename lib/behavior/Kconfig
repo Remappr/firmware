@@ -74,9 +74,11 @@ config REMAPPR_BEHAVIOR_COMPOSITE_DEPTH
 # Behavior families. Each is a group of behaviors with its own engine code,
 # state and config tables; a keyboard that has no use for one turns it off.
 # Off, the family's code is not built and its state not allocated, its
-# behavior types do nothing, the store gate refuses a config that uses them
+# behavior types do nothing, a host push that uses them is refused
 # (REMAPPR_CONFIG_ERR_CAPABILITY for a behavior record, _ERR_REFERENCE for a
-# table with entries), and GET_LIMITS reports it absent. Sticky keys, caps
+# table with entries), and GET_LIMITS reports it absent. A stored or synced
+# config that uses them still loads: their keys do nothing, their tables are
+# skipped. Sticky keys, caps
 # word, key repeat, the locks, layers and mod-morph are always built.
 
 config REMAPPR_BEHAVIOR_TAP_HOLD
@@ -132,6 +134,16 @@ config REMAPPR_BEHAVIOR_KEY_OVERRIDES
 	help
 	  A key with given modifiers held sends another key
 	  (TBL_KEY_OVERRIDE).
+
+config REMAPPR_BEHAVIOR_FAMILY_OUT
+	def_bool !REMAPPR_BEHAVIOR_TAP_HOLD || !REMAPPR_BEHAVIOR_COMBOS || \
+		 !REMAPPR_BEHAVIOR_MACROS || !REMAPPR_BEHAVIOR_SEQUENCES || \
+		 !REMAPPR_BEHAVIOR_UNICODE || !REMAPPR_BEHAVIOR_CONDITIONALS || \
+		 !REMAPPR_BEHAVIOR_KEY_OVERRIDES
+	select REMAPPR_DEVICE_CONFIG_PUSH_CHECK if REMAPPR_DEVICE_CONFIG
+	help
+	  At least one family is built out, so a host's config that uses it is
+	  refused while a stored or synced one still loads.
 
 config REMAPPR_BEHAVIOR_MACRO_PLAYER
 	bool

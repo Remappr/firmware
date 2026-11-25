@@ -161,8 +161,8 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_REMAPPR_DEVICE_CONFIG),
 static struct remappr_behavior
 	cfg_behaviors[MAX(KB_BUILTIN_CELLS, CONFIG_REMAPPR_KB_CFG_BEHAVIORS)];
 static struct remappr_behavior cfg_cells[KB_CFG_CELLS_CAP];
-/* A behavior family built out (lib/behavior/Kconfig) has no pool here: its
- * table is refused before it decodes (remappr_config_check_families). */
+/* A behavior family built out (lib/behavior/Kconfig) has no pool here: the
+ * decoder skips its table, and a host push that has one is refused. */
 #if defined(CONFIG_REMAPPR_BEHAVIOR_COMBOS)
 static struct remappr_combo cfg_combos[CONFIG_REMAPPR_KB_CFG_COMBOS];
 static uint16_t cfg_combo_pos[CONFIG_REMAPPR_KB_CFG_COMBO_POSITIONS];
@@ -1108,8 +1108,9 @@ static const struct remappr_config_shared_rules kb_shared_rules = {
 
 /* Store gate, the keyboard's part: only a keyboard config with a keymap (audit
  * 2026-11 E #27), whose shared tables pass the shared check, whose &peripheral
- * keys name a driven peripheral, whose behaviors are all built in and whose
- * encoder and slider bindings name inputs it can bind. device_config adds the
+ * keys name a driven peripheral and whose encoder and slider bindings name
+ * inputs it can bind. A host's new config must also use only the behavior
+ * families built in (kb_config_check_push()). device_config adds the
  * rest (a config for this device, TBL_SENSOR fits the sensors present, TBL_POWER,
  * no consumer refuses a table), so only such a config is accepted at VALIDATE
  * and may become active (sensor-settings plan §0). A refused stored slot is
@@ -1126,10 +1127,6 @@ static int kb_config_check(const uint8_t *blob, size_t len)
 	rc = remappr_config_check_shared(blob, len, &kb_shared_rules);
 	/* §5.2-J: only the &peripheral kinds this build drives (E #34). */
 	rc = (rc != 0) ? rc : remappr_config_check_peripherals(blob, len, kb_peripheral_kinds());
-	/* Only the behavior families this build has (lib/behavior/Kconfig); with
-	 * every family built there is nothing to refuse. */
-	rc = (rc != 0 || REMAPPR_BEHAVIOR_ALL_FAMILIES) ? rc
-						       : remappr_config_check_families(blob, len);
 	/* §4a: bindings only for the encoders this image can bind; the slider
 	 * service checks TBL_SLIDER the same way, so without it none may bind. */
 	rc = (rc != 0) ? rc : remappr_config_encoders_check(blob, len, KB_ENCODER_SPACE);
@@ -1137,6 +1134,34 @@ static int kb_config_check(const uint8_t *blob, size_t len)
 	rc = (rc != 0) ? rc : remappr_config_sliders_check(blob, len, 0U);
 #endif
 	return rc;
+}
+
+/* A host's new config may use only the behavior families this build has
+ * (lib/behavior/Kconfig). A stored or synced one still loads without this:
+ * the keys bound to a missing family do nothing (kb_log_inert()). */
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+static int kb_config_check_push(const uint8_t *blob, size_t len)
+{
+	return remappr_config_check_families(blob, len);
+}
+#endif
+
+/* Count the cells whose behavior this build lacks: the engine skips them. */
+static void kb_log_inert(const struct remappr_keymap *km, const uint8_t *blob)
+{
+	const uint32_t cells = (uint32_t)km->num_layers * km->num_positions;
+	uint32_t inert = 0U;
+
+	if (REMAPPR_BEHAVIOR_ALL_FAMILIES) {
+		return;
+	}
+	for (uint32_t i = 0; i < cells; i++) {
+		inert += remappr_behavior_type_present(km->cells[i].type) ? 0U : 1U;
+	}
+	if (inert != 0U) {
+		LOG_WRN("Config v%u: %u keys use behaviors this firmware lacks; they do nothing",
+			sys_get_le32(&blob[8]), inert);
+	}
 }
 
 /* The keymap the engine boots on (load_stored_config()), decoded before the
@@ -1167,6 +1192,7 @@ static int kb_boot_apply(const uint8_t *blob, size_t len)
 		LOG_WRN("Stored config failed to decode; using built-in keymap");
 		return -EINVAL;
 	}
+	kb_log_inert(&cfg_keymap, blob);
 	kb_apply_matrix_timing(&cfg_keymap);
 	/* The autocorrect dictionary its consumer binds now does not last: it is
 	 * engine state, and remappr_engine_init() (which runs after this) zeroes
@@ -1193,6 +1219,7 @@ static int kb_commit_apply(const uint8_t *blob, size_t len)
 		LOG_ERR("Committed config failed to decode; running the built-in keymap");
 		return -EINVAL; /* device_config puts the defaults on: kb_commit_defaults() */
 	}
+	kb_log_inert(&cfg_keymap, blob);
 	remappr_engine_set_keymap(&engine, &cfg_keymap);
 	/* The keymap swap resets the engine's base layer; re-apply a persisted
 	 * &setbasesaved choice exactly as boot does (the engine refuses a layer
@@ -1295,6 +1322,9 @@ static struct remappr_device_config_desc kb_desc = {
 	.personality = REMAPPR_PERSONALITY_KEYBOARD_NODE,
 	.accept_missing_personality = true,
 	.check = kb_config_check,
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+	.check_push = kb_config_check_push,
+#endif
 	.apply = kb_config_apply,
 	.seed = kb_config_seed,
 };

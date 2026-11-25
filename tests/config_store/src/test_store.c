@@ -298,11 +298,18 @@ ZTEST(config_store, test_wipe_then_reuse)
 }
 
 /* Content gate for the accept tests: refuse odd config_versions (header +8). */
-static int reject_odd(void *user, const uint8_t *blob, size_t len)
+static int reject_odd(void *user, const uint8_t *blob, size_t len, bool staged)
 {
 	ARG_UNUSED(user);
+	ARG_UNUSED(staged);
 	zassert_true(len >= REMAPPR_BLOB_HEADER_LEN);
 	return (blob[8] & 1U) ? -1 : 0;
+}
+
+/* Refuse an odd config_version only when it is being staged. */
+static int reject_odd_staged(void *user, const uint8_t *blob, size_t len, bool staged)
+{
+	return staged ? reject_odd(user, blob, len, staged) : 0;
 }
 
 ZTEST(config_store, test_accept_gate_refuses_commit)
@@ -340,6 +347,24 @@ ZTEST(config_store, test_accept_gate_refuses_validate)
 		      REMAPPR_STORE_ERR_INVALID);
 	zassert_equal(remappr_config_store_rollback(&store), REMAPPR_STORE_OK);
 	zassert_false(remappr_config_store_has_active(&store));
+}
+
+/* A gate that refuses only new configs: a stored one it would refuse as a new
+ * push still becomes active at init, and a refused commit reloads it. */
+ZTEST(config_store, test_accept_gate_sees_staged)
+{
+	wipe();
+	(void)remappr_config_store_init(&store, &be, scratch, SLOT_SZ);
+	zassert_equal(push(5), REMAPPR_STORE_OK); /* ungated */
+
+	zassert_equal(remappr_config_store_init_ex(&store, &be, scratch, SLOT_SZ,
+						   reject_odd_staged, NULL),
+		      REMAPPR_STORE_OK);
+	zassert_equal(store.active_version, 5, "a stored slot is not a push");
+	zassert_equal(push(7), REMAPPR_STORE_ERR_INVALID, "a staged one is");
+	zassert_equal(store.active_version, 5);
+	zassert_equal(push(8), REMAPPR_STORE_OK);
+	zassert_equal(store.active_version, 8);
 }
 
 ZTEST(config_store, test_accept_gate_skips_slot_at_init)

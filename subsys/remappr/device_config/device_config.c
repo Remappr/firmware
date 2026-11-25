@@ -154,9 +154,33 @@ static int check_device(const uint8_t *blob, size_t len)
 		       : REMAPPR_CONFIG_ERR_DEVICE;
 }
 
+#if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
+/* A cluster coordinator's config is being adopted: it loads like a stored one. */
+static bool adopting;
+
+/* A host's new config must also pass the image's push check. */
+static int check_push(const uint8_t *blob, size_t len, bool staged)
+{
+	if (!staged || adopting || desc->check_push == NULL) {
+		return 0;
+	}
+	return desc->check_push(blob, len);
+}
+#define SET_ADOPTING(on) (adopting = (on))
+#else
+static inline int check_push(const uint8_t *blob, size_t len, bool staged)
+{
+	ARG_UNUSED(blob);
+	ARG_UNUSED(len);
+	ARG_UNUSED(staged);
+	return 0;
+}
+#define SET_ADOPTING(on) ((void)0)
+#endif
+
 /* Store gate: keep only a config that declares this image's personality and
- * whose tables the image can apply. */
-static int accept_for_this_device(void *user, const uint8_t *blob, size_t len)
+ * whose tables the image can apply (a host's new config: and its push check). */
+static int accept_for_this_device(void *user, const uint8_t *blob, size_t len, bool staged)
 {
 	ARG_UNUSED(user);
 
@@ -168,6 +192,7 @@ static int accept_for_this_device(void *user, const uint8_t *blob, size_t len)
 		return rc;
 	}
 	rc = check_all(blob, len);
+	rc = (rc != 0) ? rc : check_push(blob, len, staged);
 	if (rc != 0) {
 		LOG_WRN("Config v%u refused: bad table (%d)", rd_u32(&blob[8]), rc);
 	}
@@ -301,12 +326,14 @@ int remappr_device_config_adopt(const uint8_t *blob, size_t len)
 	uint8_t tail[REMAPPR_CONTROL_BLOB_ALIGN] = {0};
 	int rc = remappr_config_store_stage_begin(&store);
 
+	SET_ADOPTING(true);
 	memcpy(tail, &blob[whole], len - whole);
 	rc = (rc != REMAPPR_STORE_OK || whole == 0U)
 		     ? rc : remappr_config_store_stage_write(&store, blob, whole);
 	rc = (rc != REMAPPR_STORE_OK || padded == whole)
 		     ? rc : remappr_config_store_stage_write(&store, tail, padded - whole);
 	rc = (rc != REMAPPR_STORE_OK) ? rc : remappr_config_store_commit(&store);
+	SET_ADOPTING(false);
 	if (rc != REMAPPR_STORE_OK) {
 		(void)remappr_config_store_rollback(&store);
 		LOG_WRN("Config v%u not stored (%d)", rd_u32(&blob[8]), rc);
