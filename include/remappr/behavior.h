@@ -216,14 +216,23 @@ struct remappr_pos_state {
 	uint8_t  mouse_code;
 
 	/* REMAPPR_BH_CONSUMER / _SYS_CTRL: this position is asserting a
-	 * Consumer-page / GD System Control usage, so its release sends the
-	 * matching release (usage 0 — the sinks are full-state, one usage). */
+	 * Consumer-page / GD System Control usage, so its release clears the
+	 * engine's held usage if it still owns it (the sinks are full-state, one
+	 * usage). */
 	bool     out_consumer;
 	bool     out_sysctrl;
 
 	/* §28 defer-release debounce: a release is held back until
 	 * release_deadline_us. */
 	bool     release_pending;
+};
+
+/* Consumer and System Control reports carry one usage, so the last press owns the
+ * channel and only its owner's release sends 0. A key still held under it stays
+ * silent until pressed again: re-sending a one-shot usage would fire it twice. */
+struct remappr_held_usage {
+	uint16_t owner;
+	uint16_t usage; /* 0 = none */
 };
 
 /** A single in-flight tap-hold decision (§28). One at a time; nested */
@@ -335,6 +344,9 @@ struct remappr_engine {
 	/* Optional system-control sink (REMAPPR_BH_SYS_CTRL: power/sleep/wake). */
 	remappr_sysctrl_cb           sysctrl_cb;
 	void                        *sysctrl_user;
+
+	struct remappr_held_usage    held_consumer;
+	struct remappr_held_usage    held_sysctrl;
 
 	/* Raw input queue (SPSC ring; never-drop-release policy, §24). */
 	struct remappr_key_event inq[REMAPPR_BEHAVIOR_EVENT_QUEUE];
@@ -719,6 +731,11 @@ void remappr_engine_set_consumer_cb(struct remappr_engine *e,
 /** Register the system-control sink for REMAPPR_BH_SYS_CTRL behaviors. Optional. */
 void remappr_engine_set_sysctrl_cb(struct remappr_engine *e,
 				   remappr_sysctrl_cb cb, void *user);
+
+/** Hold @p usage (0 = release) for the §F action binding at @p position, merged
+ *  with the keymap's held Consumer usages. Call on the engine's thread. */
+void remappr_engine_binding_consumer(struct remappr_engine *e, uint16_t position,
+				     uint16_t usage);
 
 /** Read diagnostic counters. */
 static inline struct remappr_engine_stats

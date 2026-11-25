@@ -407,8 +407,10 @@ static void engine_consumer_action(void *user, uint16_t usage)
 		kb_node_bus_forward_consumer(usage); /* follower: no local host */
 		return;
 	}
+	kb_coordinator_apply_local_consumer(usage); /* merged with the followers' */
+#else
+	remappr_host_link_consumer(usage);
 #endif
-	remappr_host_link_consumer(usage); /* a coordinated follower: the uplink */
 }
 
 #if defined(CONFIG_REMAPPR_HID_MOUSE)
@@ -467,8 +469,10 @@ static void engine_sysctrl_action(void *user, uint16_t usage)
 		kb_node_bus_forward_sysctrl(usage);
 		return;
 	}
-#endif
+	kb_coordinator_apply_local_sysctrl(usage); /* merged with the followers' */
+#else
 	remappr_host_link_sysctrl(usage);
+#endif
 }
 
 void kb_register_sysctrl_sink(void)
@@ -542,8 +546,27 @@ uint32_t kb_peripheral_kinds(void)
  * kb_coordinator_apply_remote (node_bus RX thread). */
 /* Each follower's forwarded keys, kept apart and OR-merged into the report: with
  * one shared state, two followers holding the same usage lost it when either
- * released. A source past the table shares the last slot (the old behavior). */
+ * released. A source past the table shares the last slot (the old behavior).
+ * shortcut: the roster allows 16 nodes, so sources 9+ can still clear each other's
+ * keys, raise this if a cluster ever has more than 8 followers. */
 #define KB_REMOTE_SOURCES 8U
+
+/* Consumer and System Control reports carry one usage, and each source sends the
+ * one it holds (0 on release). The last press owns the channel: only its owner's
+ * 0 clears the host, and a new press from anyone replaces a usage whose release
+ * was lost. An older hold is not re-sent, because that would fire a one-shot twice. */
+enum kb_held_kind {
+	KB_HELD_CONSUMER,
+	KB_HELD_SYSCTRL,
+	KB_HELD_KINDS,
+};
+
+#define KB_HELD_OWNER_LOCAL 0x100U /* above every 8-bit short-ID */
+
+static struct {
+	uint16_t owner;
+	uint16_t usage; /* 0 = none */
+} kb_held[KB_HELD_KINDS];
 
 static struct {
 	uint8_t src;  /* short-ID; meaningful while used */
@@ -601,29 +624,66 @@ void kb_coordinator_apply_remote(uint8_t src, uint8_t usage, bool pressed)
 	k_mutex_unlock(&kb_report_lock);
 }
 
-/* A follower forwarded a Consumer-page media key. It rides its own consumer
- * transport (not the keyboard report), so route it straight out the active host
- * link — no report union / re-drive needed. */
-void kb_coordinator_apply_remote_consumer(uint16_t usage)
+/* The arbiter owns the transport and the release-on-link-switch. */
+static void kb_held_send(enum kb_held_kind kind, uint16_t usage)
 {
-	remappr_host_link_consumer(usage);
+	if (kind == KB_HELD_CONSUMER) {
+		remappr_host_link_consumer(usage);
+		return;
+	}
+	remappr_host_link_sysctrl(usage);
 }
 
-/* Same for a follower-forwarded GD System Control usage: the arbiter owns the
- * held-usage state and the release-on-link-switch, so this is a straight route
- * out the active link. */
-void kb_coordinator_apply_remote_sysctrl(uint16_t usage)
+static void kb_held_apply(enum kb_held_kind kind, uint16_t owner, uint16_t usage)
 {
-	remappr_host_link_sysctrl(usage);
+	k_mutex_lock(&kb_report_lock, K_FOREVER);
+	if (usage != 0U || (kb_held[kind].usage != 0U && kb_held[kind].owner == owner)) {
+		kb_held[kind].owner = owner;
+		kb_held[kind].usage = usage;
+		kb_held_send(kind, usage);
+	}
+	k_mutex_unlock(&kb_report_lock);
+}
+
+void kb_coordinator_apply_remote_consumer(uint8_t src, uint16_t usage)
+{
+	kb_held_apply(KB_HELD_CONSUMER, src, usage);
+}
+
+void kb_coordinator_apply_remote_sysctrl(uint8_t src, uint16_t usage)
+{
+	kb_held_apply(KB_HELD_SYSCTRL, src, usage);
+}
+
+void kb_coordinator_apply_local_consumer(uint16_t usage)
+{
+	kb_node_bus_track_consumer(usage);
+	kb_held_apply(KB_HELD_CONSUMER, KB_HELD_OWNER_LOCAL, usage);
+}
+
+void kb_coordinator_apply_local_sysctrl(uint16_t usage)
+{
+	kb_node_bus_track_sysctrl(usage);
+	kb_held_apply(KB_HELD_SYSCTRL, KB_HELD_OWNER_LOCAL, usage);
 }
 
 /* §N5a: clear the accumulated follower keys on a runtime role change. On a
  * demote→follower this node stops merging; on a degrade→standalone it starts
- * from a clean local report (no stale remote keys leak into its own output). */
+ * from a clean local report (no stale remote keys leak into its own output).
+ * A node that now forwards upstream drops its own held usages from this link
+ * too: their release will go upstream and never reach this table. */
 void kb_coordinator_reset_remote(void)
 {
 	k_mutex_lock(&kb_report_lock, K_FOREVER);
 	memset(kb_remote, 0, sizeof(kb_remote));
+	for (size_t kind = 0; kind < KB_HELD_KINDS; kind++) {
+		if (kb_held[kind].usage == 0U ||
+		    (kb_held[kind].owner == KB_HELD_OWNER_LOCAL && !KB_FOLLOWER_FORWARDS())) {
+			continue;
+		}
+		kb_held[kind].usage = 0U;
+		kb_held_send(kind, 0U);
+	}
 	k_mutex_unlock(&kb_report_lock);
 }
 #endif /* CONFIG_REMAPPR_NODE_BUS */
@@ -711,8 +771,8 @@ void adapter_route(void *user,
 			/* Follower: no local host — forward upstream to the coordinator. */
 			kb_node_bus_forward_consumer(usage);
 		} else {
-			/* Coordinator: out the one active host link (USB/2.4G/BLE). */
-			remappr_host_link_consumer(usage);
+			/* Coordinator: merged with the followers' held usages. */
+			kb_coordinator_apply_local_consumer(usage);
 		}
 #else
 		/* Standalone: out the one active host link (USB/2.4G/BLE). */

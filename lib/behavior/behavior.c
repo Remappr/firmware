@@ -224,6 +224,46 @@ void eng_output_repeat(struct remappr_engine *e, uint16_t pos)
 	eng_emit(e);
 }
 
+/* A position may carry a keymap behavior and a §F binding at once, so a binding
+ * is its own owner. Positions stay below this bit (POSITIONS_MAX <= 32767). */
+#define HELD_OWNER_BINDING 0x8000U
+
+static void held_press(struct remappr_held_usage *h, uint16_t owner, uint16_t usage,
+		       remappr_consumer_cb cb, void *user)
+{
+	if (usage == 0U) {
+		return; /* a cell with no usage asserts nothing */
+	}
+	*h = (struct remappr_held_usage){.owner = owner, .usage = usage};
+	if (cb != NULL) {
+		cb(user, usage);
+	}
+}
+
+static void held_release(struct remappr_held_usage *h, uint16_t owner,
+			 remappr_consumer_cb cb, void *user)
+{
+	if (h->usage == 0U || h->owner != owner) {
+		return;
+	}
+	h->usage = 0U;
+	if (cb != NULL) {
+		cb(user, 0U);
+	}
+}
+
+void remappr_engine_binding_consumer(struct remappr_engine *e, uint16_t position,
+				     uint16_t usage)
+{
+	const uint16_t owner = position | HELD_OWNER_BINDING;
+
+	if (usage == 0U) {
+		held_release(&e->held_consumer, owner, e->consumer_cb, e->consumer_user);
+		return;
+	}
+	held_press(&e->held_consumer, owner, usage, e->consumer_cb, e->consumer_user);
+}
+
 void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 {
 	struct remappr_pos_state *ps = &e->pos[pos];
@@ -253,15 +293,11 @@ void eng_release_pos_output(struct remappr_engine *e, uint16_t pos)
 		ps->out_mouse = false;
 	}
 	if (ps->out_consumer) {
-		if (e->consumer_cb != NULL) {
-			e->consumer_cb(e->consumer_user, 0U); /* release */
-		}
+		held_release(&e->held_consumer, pos, e->consumer_cb, e->consumer_user);
 		ps->out_consumer = false;
 	}
 	if (ps->out_sysctrl) {
-		if (e->sysctrl_cb != NULL) {
-			e->sysctrl_cb(e->sysctrl_user, 0U); /* release */
-		}
+		held_release(&e->held_sysctrl, pos, e->sysctrl_cb, e->sysctrl_user);
 		ps->out_sysctrl = false;
 	}
 	ps->has_output = false;
@@ -518,26 +554,22 @@ void eng_apply_behavior(struct remappr_engine *e, uint16_t pos,
 		}
 		break;
 	case REMAPPR_BH_CONSUMER:
-		/* Consumer-page media key. Assert the usage now; the matching
-		 * release (usage 0) fires from the release path when this position
-		 * lifts, mirroring REMAPPR_BH_MOUSE's two-edge handling. */
+		/* Consumer-page media key. Assert the usage now; the release path
+		 * updates the host when this position lifts, mirroring
+		 * REMAPPR_BH_MOUSE's two-edge handling. */
 		eng_consume_sticky_layer(e);
 		ps->out_consumer = true;
 		ps->has_output = true;
-		if (e->consumer_cb != NULL) {
-			e->consumer_cb(e->consumer_user, bh->tap);
-		}
+		held_press(&e->held_consumer, pos, bh->tap, e->consumer_cb, e->consumer_user);
 		break;
 	case REMAPPR_BH_SYS_CTRL:
 		/* GD System Control (power/sleep/wake). Two-edge like
-		 * REMAPPR_BH_CONSUMER: assert the usage now, release (usage 0)
-		 * fires from the release path when this position lifts. */
+		 * REMAPPR_BH_CONSUMER: assert the usage now, the release path
+		 * updates the host when this position lifts. */
 		eng_consume_sticky_layer(e);
 		ps->out_sysctrl = true;
 		ps->has_output = true;
-		if (e->sysctrl_cb != NULL) {
-			e->sysctrl_cb(e->sysctrl_user, bh->tap);
-		}
+		held_press(&e->held_sysctrl, pos, bh->tap, e->sysctrl_cb, e->sysctrl_user);
 		break;
 	case REMAPPR_BH_SYSTEM:
 		/* Momentary device action; fired on press via the app sink. */
@@ -1386,6 +1418,9 @@ void remappr_engine_quiesce(struct remappr_engine *e)
 	 * key, media key or system-control usage would otherwise stay asserted on
 	 * the host (the key's later physical release is ignored once down is
 	 * cleared below). */
+	held_release(&e->held_consumer, e->held_consumer.owner, e->consumer_cb,
+		     e->consumer_user); /* the owner may be a §F binding, not a position */
+	held_release(&e->held_sysctrl, e->held_sysctrl.owner, e->sysctrl_cb, e->sysctrl_user);
 	for (uint16_t i = 0; i < e->pos_cap; i++) {
 		if (e->pos[i].has_output) {
 			eng_release_pos_output(e, i);
