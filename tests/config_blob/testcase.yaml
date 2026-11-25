@@ -17,3 +17,14 @@ tests:
       - CONFIG_REMAPPR_CONFIG_CHECK_RADIO=n
       - CONFIG_REMAPPR_CONFIG_CHECK_MOUSE=n
       - CONFIG_REMAPPR_CONFIG_CHECK_ACTIONS=n
+  remappr.config_blob.outputs:
+    # Output counting flipped from the suite's defaults (no mouse interface,
+    # lighting built): &mouse is accepted, &light refused.
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr config_blob
+    extra_configs:
+      - CONFIG_REMAPPR_BEHAVIOR_OUTPUT_POINTER=y
+      - CONFIG_REMAPPR_BEHAVIOR_OUTPUT_LIGHTING=n

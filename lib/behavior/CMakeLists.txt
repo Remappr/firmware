@@ -4,7 +4,7 @@ zephyr_library()
 # The engine is one cohesive pipeline split across TUs for navigability; the
 # eng_* functions that cross TU boundaries are declared in behavior_internal.h.
 # behavior_shared.c holds the helpers every family calls.
-zephyr_library_sources(behavior.c behavior_shared.c)
+zephyr_library_sources(behavior.c behavior_shared.c behavior_info.c)
 # behavior.c includes each package's code from behaviors/<name>/<name>.c.
 zephyr_library_include_directories(${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/../../behaviors)
 

@@ -104,7 +104,12 @@ static int check_family_records(const uint8_t *buf, size_t len, uint16_t id)
 		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
 	}
 	for (uint16_t i = 0; i < count; i++) {
-		if (!remappr_behavior_type_present(data[2U + (uint32_t)i * BEHAVIOR_REC_LEN])) {
+		const uint8_t type = data[2U + (uint32_t)i * BEHAVIOR_REC_LEN];
+
+		/* Built, and every host output it needs is counted
+		 * (CONFIG_REMAPPR_BEHAVIOR_OUTPUT_*). */
+		if (!remappr_behavior_type_present(type) ||
+		    (remappr_behavior_requires(type) & ~REMAPPR_BEHAVIOR_OUTPUTS) != 0U) {
 			return REMAPPR_CONFIG_ERR_CAPABILITY;
 		}
 	}
