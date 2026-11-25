@@ -11,6 +11,7 @@ and exists only in keymaps: lowering turns it into its target.
     gen_behaviors.py --behaviors behaviors --out <build>/remappr_behaviors
     gen_behaviors.py --behaviors behaviors --check-lock
     gen_behaviors.py --behaviors behaviors --write-lock
+    gen_behaviors.py --behaviors behaviors --write-reference
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ PRODUCT_ID_FIRST = 0xC0
 PRODUCT_ID_LAST = 0xFE
 MAX_PARAMS = 2
 LOCK_FILE = "ids.lock"
+REFERENCE_FILE = "REFERENCE.md"
 
 # Family -> REMAPPR_BEHAVIOR_HAS_<x>; core behaviors are always present.
 FAMILIES = {
@@ -41,10 +43,21 @@ FAMILIES = {
     "conditionals": "CONDITIONALS",
     "key_overrides": "KEY_OVERRIDES",
 }
-CATEGORIES = frozenset({
-    "keys", "layers", "tap_hold", "composite", "macros", "pointer", "media",
-    "lighting", "connectivity", "system", "text",
-})
+# Category -> heading in behaviors/REFERENCE.md, in the order it lists them.
+CATEGORY_TITLES = {
+    "keys": "Keys",
+    "layers": "Layers",
+    "tap_hold": "Tap-hold",
+    "composite": "Composite",
+    "macros": "Macros",
+    "pointer": "Pointer",
+    "media": "Media",
+    "lighting": "Lighting",
+    "connectivity": "Connectivity",
+    "system": "System",
+    "text": "Text",
+}
+CATEGORIES = frozenset(CATEGORY_TITLES)
 _U16 = 0xFFFF
 # Param type -> largest valid value: a number or the C constant naming it. None
 # means it depends on the image or another cell (see check_keymap.py).
@@ -668,6 +681,51 @@ def render_c_info(behaviors: list[Behavior]) -> str:
     return _banner("/*", "*/") + rows
 
 
+def _cell(values: tuple[str, ...]) -> str:
+    return ", ".join(values) if values else "-"
+
+
+def _reference_params(behavior: Behavior) -> str:
+    names = []
+    for param in behavior.params:
+        name = param["name"] if param["name"] == param["type"] else f"{param['name']} ({param['type']})"
+        names.append(f"[{name}]" if param.get("optional", False) else name)
+    return _cell(tuple(names))
+
+
+def _reference_row(behavior: Behavior) -> str:
+    name = f"`&{behavior.name}`" if behavior.token else f"`{behavior.name}`"
+    summary = behavior.summary
+    if behavior.target is not None:
+        summary += f" (alias of `&{behavior.target}`)"
+    return (f"| {name} | `{behavior.id:#04x}` | {_reference_params(behavior)} | "
+            f"{behavior.family} | {_cell(behavior.recommended_for)} | "
+            f"{_cell(behavior.requires)} | {summary} |\n")
+
+
+def render_reference(behaviors: list[Behavior]) -> str:
+    """behaviors/REFERENCE.md: every behavior by category, then by ID."""
+    text = (
+        "# Behavior reference\n\n"
+        "<!-- Generated from behaviors/*/behavior.yaml. Do not edit; regenerate with\n"
+        "     tools/behaviors/gen_behaviors.py --behaviors behaviors --write-reference -->\n\n"
+        "Every behavior, by category. A name without `&` has no keymap token: a\n"
+        "keymap cannot name it directly. *Params* are the keymap arguments in order\n"
+        "(one in brackets takes no keymap cell). *Family* is the build-out group, *For*\n"
+        "the device types it is recommended for, and *Needs* the host outputs it\n"
+        "requires. See [README.md](README.md) for the fields.\n"
+    )
+    for category, title in CATEGORY_TITLES.items():
+        rows = [behavior for behavior in behaviors if behavior.category == category]
+        if not rows:
+            continue
+        text += (f"\n## {title}\n\n"
+                 "| Behavior | ID | Params | Family | For | Needs | Summary |\n"
+                 "| --- | --- | --- | --- | --- | --- | --- |\n")
+        text += "".join(_reference_row(behavior) for behavior in rows)
+    return text
+
+
 def write_if_changed(path: Path, text: str) -> None:
     """Keep the timestamp of an unchanged file, so nothing rebuilds needlessly."""
     if path.exists() and path.read_text(encoding="utf-8") == text:
@@ -717,6 +775,9 @@ def run(args: argparse.Namespace) -> None:
     if args.write_lock:
         write_lock(behaviors, lock_path)
         return
+    if args.write_reference:
+        write_if_changed(root / REFERENCE_FILE, render_reference(behaviors))
+        return
     if args.check_lock:
         missing = [behavior.name for behavior in unlocked_behaviors(behaviors, lock)]
         _require(not missing, str(lock_path),
@@ -733,6 +794,8 @@ def main() -> int:
     mode.add_argument("--out", help="output directory for generated files")
     mode.add_argument("--check-lock", action="store_true", help="fail if an ID is not locked")
     mode.add_argument("--write-lock", action="store_true", help="add new IDs to the lock")
+    mode.add_argument("--write-reference", action="store_true",
+                      help=f"regenerate {REFERENCE_FILE} from the manifests")
     try:
         run(parser.parse_args())
     except (ManifestError, OSError, yaml.YAMLError) as error:
