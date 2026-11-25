@@ -10,3 +10,4 @@ params:
   - { name: profile, type: output_profile, slot: hold, optional: true }
 recommended_for: [keyboard, mouse, joystick]
 requires: []
+handlers: { press: output_press }

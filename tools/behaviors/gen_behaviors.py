@@ -90,7 +90,7 @@ OPTIONAL_FIELDS = frozenset({"token", "handlers", "latches"})
 ALIAS_REQUIRED_FIELDS = frozenset({"name", "id", "const", "uses", "summary", "params"})
 ALIAS_OPTIONAL_FIELDS = frozenset({"set", "token", "category", "recommended_for", "requires"})
 PARAM_FIELDS = frozenset({"name", "type", "slot"})
-HANDLER_FIELDS = frozenset({"press", "tick", "deadline", "order"})
+HANDLER_FIELDS = frozenset({"press", "release", "tick", "deadline", "order"})
 TIMER_FIELDS = frozenset({"tick", "deadline", "order"})
 ENGINE_HELPER_PREFIX = "eng_"  # a handler the engine provides, shared by packages
 CONST_RE = re.compile(r"[A-Z][A-Z0-9_]*\Z")
@@ -229,7 +229,7 @@ def _check_handlers(handlers: object, where: str) -> None:
     _require(isinstance(handlers, dict), where, "handlers must be a mapping")
     unknown = sorted(str(field) for field in set(handlers) - HANDLER_FIELDS)
     _require(not unknown, where, f"unknown handlers: {', '.join(unknown)}")
-    for field in ("press", "tick", "deadline"):
+    for field in ("press", "release", "tick", "deadline"):
         if field in handlers:
             _require(bool(NAME_RE.match(str(handlers[field]))), where, f"invalid {field} name")
     timer = TIMER_FIELDS & set(handlers)
@@ -496,6 +496,14 @@ def render_c_press(behaviors: list[Behavior]) -> str:
     return _banner("/*", "*/") + cases
 
 
+def render_c_release(behaviors: list[Behavior]) -> str:
+    # Each handler checks what its position owns, so a layer change during a hold
+    # still releases it.
+    calls = "".join(f"\t{b.handlers['release']}(e, pos, ps);\n"
+                    for b in behaviors if b.handlers and "release" in b.handlers)
+    return _banner("/*", "*/") + calls
+
+
 def render_c_tick(behaviors: list[Behavior]) -> str:
     calls = "".join(f"\t\tagain = {b.handlers['tick']}(e, now_us) || again;\n"
                     for b in _timer_owners(behaviors))
@@ -539,6 +547,7 @@ def generate(behaviors: list[Behavior], out: Path) -> None:
         "include/remappr/behavior_lower.gen.h": render_c_lowering,
         "include/remappr/behavior_packages.gen.inc": render_c_packages,
         "include/remappr/behavior_press.gen.inc": render_c_press,
+        "include/remappr/behavior_release.gen.inc": render_c_release,
         "include/remappr/behavior_tick.gen.inc": render_c_tick,
         "include/remappr/behavior_deadline.gen.inc": render_c_deadline,
         "include/remappr/behavior_stuck.gen.inc": render_c_stuck,

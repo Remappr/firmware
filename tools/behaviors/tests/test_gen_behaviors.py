@@ -236,7 +236,8 @@ def test_invalid_alias_override_is_refused(changes, message):
 
 @pytest.mark.parametrize("handlers, message", [
     ("key_press", "must be a mapping"),
-    ({"release": "x"}, "unknown handlers"),
+    ({"cancel": "x"}, "unknown handlers"),
+    ({"release": "Bad-Name"}, "invalid release"),
     ({"press": "Bad-Name"}, "invalid press"),
     ({"tick": "x_tick"}, "go together"),
     ({"tick": "x_tick", "deadline": "x_due", "order": "1"}, "must be an integer"),
@@ -294,19 +295,21 @@ def test_rendered_dispatch():
     assert "LEGACY" not in press
     tick = gen.render_c_tick(behaviors)
     assert tick.index("early_tick") < tick.index("sample_tick")
+    held = parse(name="held", id=53, const="HELD",
+                 handlers={"press": "held_press", "release": "held_release"})
+    release = gen.render_c_release([held, *behaviors])
+    assert "\theld_release(e, pos, ps);\n" in release
+    assert "sample" not in release
     assert "early_due(e, &due)" in gen.render_c_deadline(behaviors)
     stuck = gen.render_c_stuck(behaviors)
     assert "{ .cell = { .type = REMAPPR_BH_EARLY, .tap = 4 }, .latches = true }," in stuck
     assert "LEGACY" not in stuck
 
 
-def test_repo_moved_packages_have_handlers():
-    behaviors = {b.name: b for b in gen.load_behaviors(ROOT / "behaviors")}
-    for name in ("key", "mods", "repeat", "altrepeat", "keylock", "capsword",
-                 "stickykey", "stickymod", "block", "pass", "momentary", "setbase",
-                 "setbasesaved", "togglelayer", "stickylayer", "layermod", "layerlock",
-                 "modtap", "layertap", "autoshift", "taptoggle", "tunetapterm"):
-        assert behaviors[name].handlers is not None, name
+def test_repo_behaviors_all_own_their_handlers():
+    for behavior in gen.load_behaviors(ROOT / "behaviors"):
+        if behavior.target is None:
+            assert behavior.handlers is not None, behavior.name
 
 
 def test_c_constants_reads_enums_and_defines():
