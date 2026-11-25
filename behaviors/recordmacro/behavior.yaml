@@ -9,3 +9,4 @@ params:
   - { name: slot, type: macro_slot, slot: tap }
 recommended_for: [keyboard]
 requires: []
+handlers: { press: recordmacro_press }
