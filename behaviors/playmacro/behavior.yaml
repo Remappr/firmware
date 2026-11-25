@@ -9,3 +9,4 @@ params:
   - { name: slot, type: macro_slot, slot: tap }
 recommended_for: [keyboard, mouse, joystick]
 requires: []
+handlers: { press: playmacro_press }
