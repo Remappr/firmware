@@ -425,6 +425,42 @@ def test_keymap_check_refuses_a_behavior_not_built():
                       "(set CONFIG_REMAPPR_BH_MOMENTARY=y)"]
 
 
+def macro_graph(edges, types=()):
+    """An edt with one remappr,macro node per key of @p edges, each calling the
+    named macros or type nodes after one plain step."""
+    nodes = {name: SimpleNamespace(name=name, compats=["remappr,macro"], props={})
+             for name in edges}
+    nodes.update({name: SimpleNamespace(name=name, compats=["remappr,type"], props={})
+                  for name in types})
+    plain = SimpleNamespace(name="mtap", compats=["remappr,macro-step"])
+    for name, targets in edges.items():
+        steps = [fake_action(plain)] + [fake_action(nodes[target]) for target in targets]
+        nodes[name].props["steps"] = SimpleNamespace(val=steps)
+    return SimpleNamespace(compat2okay={"remappr,macro": [nodes[name] for name in edges]})
+
+
+def chain(count):
+    return {f"m{i}": [f"m{i + 1}"] if i + 1 < count else [] for i in range(count)}
+
+
+def test_macro_calls_nest_up_to_the_depth():
+    assert check_keymap.check_macro_calls(macro_graph(chain(5)), 4) == []
+    assert check_keymap.check_macro_calls(macro_graph(chain(6)), 4) == [
+        "m0: macro nests 5 calls, the image plays 4 (CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH)"]
+
+
+def test_macro_call_to_a_type_counts():
+    edt = macro_graph({"a": ["type_x"]}, types=["type_x"])
+    assert check_keymap.check_macro_calls(edt, 1) == []
+    assert len(check_keymap.check_macro_calls(edt, 0)) == 1, "depth 0 refuses any call"
+
+
+def test_macro_call_cycle_is_refused():
+    edt = macro_graph({"a": ["b"], "b": ["c"], "c": ["b"]})
+    assert check_keymap.check_macro_calls(edt, 16) == [
+        "a: macro calls form a cycle (b -> c -> b)"]
+
+
 def test_rendered_kconfig():
     key = parse(name="key", id=60, const="KEY", recommended_for=["keyboard", "mouse"])
     tap = parse(name="tap", id=61, const="TAP", family="tap_hold", recommended_for=["keyboard"])

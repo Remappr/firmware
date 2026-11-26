@@ -283,6 +283,12 @@ struct remappr_combo_state {
 	int16_t  pushed_layer; /* momentary layer pushed by the combo (-1)    */
 };
 
+/** Where a calling macro resumes once the macro it CALLs ends. */
+struct remappr_macro_frame {
+	const struct remappr_macro *macro;
+	uint16_t step_idx;     /* the step after the CALL                     */
+};
+
 // pattern-check: skip — four plain state fields on the existing player struct
 /** An in-flight macro playback (§43.5). At most one runs at a time; it owns the
  *  keys/mods it presses so a WAIT (or premature config swap) can release them. */
@@ -301,6 +307,10 @@ struct remappr_macro_player {
 	uint8_t  held_key_count;
 	uint8_t  pending_tap_usage; /* a TAP pressed but awaiting its default
 				     * tap-duration release on resume (0 none)   */
+#if REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0
+	uint8_t  call_depth;   /* callers below `macro` in calls[]             */
+	struct remappr_macro_frame calls[REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH];
+#endif
 };
 
 /** An in-flight leader sequence (§43.5): a leader press opens capture; the next

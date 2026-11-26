@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Refuse a keymap whose action parameters are out of range.
+"""Refuse a keymap whose action parameters are out of range, or whose macro
+calls form a cycle or nest deeper than the image plays.
 
 The build runs this after devicetree (see the module CMakeLists.txt). It reads the
 edtlib pickle, so importing it needs python-devicetree on PYTHONPATH.
@@ -152,6 +153,50 @@ def check_edt(edt, behaviors: list[Behavior], constants: dict, macro_slots: int,
     return errors
 
 
+CALL_TARGETS = {"remappr,macro", "remappr,type"}
+
+
+class _Cycle(Exception):
+    def __init__(self, chain):
+        super().__init__()
+        self.chain = chain
+
+
+def _calls(node) -> list:
+    """The macro and type nodes a macro node's steps call (a <&macro_x> step)."""
+    steps = node.props.get("steps")
+    return [entry.controller for entry in (steps.val if steps else [])
+            if entry is not None and CALL_TARGETS & set(entry.controller.compats)]
+
+
+def _nested_calls(node, chain: list, memo: dict) -> int:
+    """The longest chain of calls below @p node: a macro calling one that calls
+    none is 1. Raises _Cycle when a macro reaches itself."""
+    if any(link is node for link in chain):
+        raise _Cycle(chain[next(i for i, link in enumerate(chain) if link is node):] + [node])
+    if id(node) not in memo:
+        memo[id(node)] = max((1 + _nested_calls(target, chain + [node], memo)
+                              for target in _calls(node)), default=0)
+    return memo[id(node)]
+
+
+def check_macro_calls(edt, depth: int) -> list[str]:
+    """Refuse a macro call cycle, or a macro nesting more than @p depth calls
+    (CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH; 0 = calls built out)."""
+    memo: dict = {}
+    errors = []
+    for node in edt.compat2okay.get("remappr,macro", []):
+        try:
+            nested = _nested_calls(node, [], memo)
+        except _Cycle as cycle:
+            return [f"{node.name}: macro calls form a cycle "
+                    f"({' -> '.join(link.name for link in cycle.chain)})"]
+        if nested > depth:
+            errors.append(f"{node.name}: macro nests {nested} calls, the image plays {depth} "
+                          f"(CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH)")
+    return errors
+
+
 def run(args: argparse.Namespace) -> list[str]:
     constants: dict[str, int] = {}
     for header in args.header:
@@ -163,7 +208,8 @@ def run(args: argparse.Namespace) -> list[str]:
     built = None
     if args.dotconfig:
         built = built_behaviors(Path(args.dotconfig).read_text(encoding="utf-8"), behaviors)
-    return check_edt(edt, behaviors, constants, slots, built)
+    return (check_edt(edt, behaviors, constants, slots, built)
+            + check_macro_calls(edt, args.macro_call_depth))
 
 
 def main() -> int:
@@ -172,6 +218,8 @@ def main() -> int:
     parser.add_argument("--edt", required=True, help="edt.pickle from the devicetree step")
     parser.add_argument("--header", action="append", required=True, help="C header with limits")
     parser.add_argument("--macro-slots", type=int, help="CONFIG value, when the image sets it")
+    parser.add_argument("--macro-call-depth", type=int, default=0,
+                        help="CONFIG value; unset (macros built out) = no calls")
     parser.add_argument("--dotconfig", help="the image's .config: refuse behaviors it does not build")
     try:
         errors = run(parser.parse_args())

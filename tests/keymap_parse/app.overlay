@@ -1,7 +1,7 @@
 /*
  * Composite nodes written with the behavior helpers (dts/remappr/
  * behavior-helpers.h), so test_dt_helpers_and_mpause can check what the
- * helpers expand to and how a 0-cell &mpause step lowers.
+ * helpers expand to and how a 0-cell &mpause step and a macro CALL step lower.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -13,5 +13,7 @@
 REMAPPR_MACRO(macro_hold, &mpress RK_LSHIFT, &mpause, &mrelease RK_LSHIFT,
 	      &mtap RK_C)
 REMAPPR_TEXT(type_ok, "ok")
+/* Calls both: a <&macro_x> or <&type_x> step is a CALL. */
+REMAPPR_MACRO(macro_outer, &mtap RK_A, &macro_hold, &type_ok)
 REMAPPR_MULTITAP(multitap_ab, 180, &key RK_A, &key RK_B)
 REMAPPR_MODSWAP(modswap_dot, RK_LSHIFT, &key RK_DOT, &key RK_COMMA)

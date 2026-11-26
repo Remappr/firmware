@@ -1100,7 +1100,8 @@ static bool is_namespace_served(const struct remappr_control *c, uint8_t ns);
 	 (REMAPPR_BEHAVIOR_HAS_SEQUENCES ? REMAPPR_FEAT_SEQUENCES : 0U) |               \
 	 (REMAPPR_BEHAVIOR_HAS_UNICODE ? REMAPPR_FEAT_UNICODE : 0U) |                   \
 	 (REMAPPR_BEHAVIOR_HAS_CONDITIONALS ? REMAPPR_FEAT_CONDITIONALS : 0U) |         \
-	 (REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES ? REMAPPR_FEAT_KEY_OVERRIDES : 0U))
+	 (REMAPPR_BEHAVIOR_HAS_KEY_OVERRIDES ? REMAPPR_FEAT_KEY_OVERRIDES : 0U) |       \
+	 (REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0 ? REMAPPR_FEAT_MACRO_CALL : 0U))
 
 /* The §7.4 feature bitmask of THIS device (audit 2026-11 E #31/#32): the
  * behavior-engine and behavior-family bits only where the engine runs (the

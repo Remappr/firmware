@@ -154,10 +154,24 @@ config REMAPPR_BEHAVIOR_MACROS
 	depends on REMAPPR_BEHAVIOR_MACROS_CHOSEN
 	default y
 	select REMAPPR_BEHAVIOR_MACRO_PLAYER
+	# A host push may carry a call this image cannot play (config_check.c).
+	select REMAPPR_DEVICE_CONFIG_PUSH_CHECK if REMAPPR_DEVICE_CONFIG
 	help
 	  Keymap macros (TBL_MACRO) and the dynamic record / play slots. Off,
 	  the slots are not allocated; the macro player stays while Unicode or
 	  autocorrect plays through it.
+
+config REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH
+	int "Nested macro calls a macro may make"
+	depends on REMAPPR_BEHAVIOR_MACROS
+	default 4
+	range 0 16
+	help
+	  A macro step may play another keymap macro (RMAC_CALL, a <&macro_x>
+	  step). A calling B is one nested call, so 4 lets a chain of five
+	  macros play. The player keeps one frame per level; a call past the
+	  limit or past the last macro is skipped. 0 builds calls out: no
+	  frames, no feature bit, and a host push with a call is refused.
 
 config REMAPPR_BEHAVIOR_SEQUENCES
 	bool "Tap-dance and leader sequences"
