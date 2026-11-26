@@ -417,17 +417,9 @@ void kb_config_sync_poll(void);
 static inline void kb_config_sync_poll(void) {}
 #endif
 
-#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-/* The cluster uplink (kb_uplink.c, §5.4). */
-void kb_uplink_register(void);
-bool kb_uplink_active(void);
-void kb_uplink_poll(void);
-void kb_uplink_set_mode(uint8_t cluster_mode);
-void kb_uplink_apply_config(const uint8_t *buf, size_t len);
-/* §5.8 cluster_power (TBL_PERSONALITY byte 4); CONFIG_REMAPPR_CLUSTER_POWER. */
-void kb_uplink_set_power(uint8_t cluster_power);
-void kb_uplink_apply_power(const uint8_t *buf, size_t len);
-#endif
+/* The follower forwarder and the cluster uplink (§5.4, §9.1) live in
+ * subsys/remappr/cluster (cluster_fwd.c, cluster_uplink.c). */
+#include <remappr/cluster_fwd.h>
 
 /* A follower that forwards its input itself, not through the arbiter: a
  * node-bus build without the cluster uplink. */
@@ -436,7 +428,7 @@ void kb_uplink_apply_power(const uint8_t *buf, size_t len);
 static inline bool kb_pointer_forwards(void)
 {
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	return kb_uplink_active();
+	return remappr_cluster_uplink_active();
 #elif defined(CONFIG_REMAPPR_NODE_BUS)
 	return !remappr_node_bus_is_main();
 #else
@@ -449,7 +441,7 @@ static inline bool kb_pointer_forwards(void)
 static inline bool kb_positions_forward(void)
 {
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	return kb_uplink_active();
+	return remappr_cluster_uplink_active();
 #else
 	return true;
 #endif
@@ -462,8 +454,8 @@ static inline bool kb_positions_forward(void)
 /* ---- Node-bus HID forwarding (P7 universal node; owned by kb_node_bus.c) ----
  *
  * A follower forwards its settled keyboard report UPSTREAM as per-key input
- * events (resolved HID usage in input_id); engine_report calls kb_node_bus_forward
- * instead of a local host link. The master registers an upstream input sink that
+ * events (resolved HID usage in input_id); engine_report calls
+ * remappr_cluster_fwd_kbd (<remappr/cluster_fwd.h>) instead of a local host link. The master registers an upstream input sink that
  * drives each forwarded key onto the shared USB report. kb_node_bus_start() inits
  * the bus and arms the role-appropriate half. */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
@@ -482,41 +474,18 @@ void kb_coordinator_apply_remote_sysctrl(uint8_t src, uint16_t usage);
 /* This node's own usage (0 = release), merged with the followers' on the same link. */
 void kb_coordinator_apply_local_consumer(uint16_t usage);
 void kb_coordinator_apply_local_sysctrl(uint16_t usage);
-/* Follower side (owned by kb_node_bus.c): forward this node's settled report, */
-void kb_node_bus_forward(const struct remappr_kbd_state *state);
-/* and its resolved Consumer-page usage (0 = release), upstream to the coordinator. */
-void kb_node_bus_forward_consumer(uint16_t usage);
-/* and its resolved GD System Control usage (0 = release) the same way — a
- * follower has no local host link, so a &syscontrol key is otherwise inert. */
-void kb_node_bus_forward_sysctrl(uint16_t usage);
-/* Keep those forward values current while this node drives its own link, so a
- * demotion re-emits only what is still held. */
-void kb_node_bus_track_consumer(uint16_t usage);
-void kb_node_bus_track_sysctrl(uint16_t usage);
-
-/* §F: forward one pointer-action edge (button / move / scroll) upstream, so a
- * follower's mouse binding lands on the coordinator's host link. */
-void kb_node_bus_forward_pointer(uint8_t op, uint8_t code, bool pressed);
-/* Retry every forward edge the bus refused (upstream not READY during a
- * (re)join, TX queue full). The forward caches commit an edge only once it is
- * accepted; the run loop calls this every iteration (cheap when nothing is
- * pending). Run-loop thread. */
-void kb_node_bus_forward_retry(void);
-/* True while kb_node_bus_forward_retry() has something to re-send: the run loop
- * then keeps ticking instead of sleeping until the next event. */
-bool kb_node_bus_forward_pending(void);
 #if defined(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 /* §N4c mode A: forward one raw local position edge upstream (the run loop calls
  * it while remappr_node_bus_position_mode_active()), stamped with its capture
  * time @p time_us (now_us() clock; 0 = unstamped, use the send time). A refused
- * edge is retried by kb_node_bus_forward_retry(); a press and release both
+ * edge is retried by remappr_cluster_fwd_retry(); a press and release both
  * refused cancel. */
 void kb_node_bus_forward_position(uint16_t pos, bool pressed, uint32_t time_us);
 #endif
-/* §N5a role failover: clear the forward edge-cache (kb_node_bus.c) and the merge
- * buffer (kb_sinks.c) on a runtime role change, so a rejoined follower re-syncs
- * its upstream forwarding and a freshly-degraded node starts from a clean report. */
-void kb_node_bus_reset_forward(void);
+/* §N5a role failover: clear the merge buffer (kb_sinks.c) on a runtime role
+ * change, with the forward edge-cache (remappr_cluster_fwd_reset), so a rejoined
+ * follower re-syncs its upstream forwarding and a freshly-degraded node starts
+ * from a clean report. */
 void kb_coordinator_reset_remote(void);
 #endif
 /* Register the GD System Control sink. Called on BOTH sink paths: the §F action

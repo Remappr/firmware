@@ -23,7 +23,8 @@ CONFIG_REMAPPR_NODE_BUS            ^remappr_node_bus_
 CONFIG_REMAPPR_CLUSTER             ^remappr_cluster_(init|ident_get|on_peer_id|mint_if_none|hello_fill)$
 CONFIG_REMAPPR_CONTROL_NS_CLUSTER  ^remappr_control_cluster_dispatch$
 CONFIG_REMAPPR_CLUSTER_RELAY       ^remappr_cluster_relay_(op|poll)$
-CONFIG_REMAPPR_CLUSTER_UPLINK      ^kb_uplink_(register|poll|active)$
+CONFIG_REMAPPR_CLUSTER_FWD         ^remappr_cluster_fwd_(kbd|retry|reset)$
+CONFIG_REMAPPR_CLUSTER_UPLINK      ^remappr_cluster_uplink_(register|poll|active)$
 CONFIG_REMAPPR_NODE_PROTO          ^remappr_(ctrl|np)_
 CONFIG_REMAPPR_HID_STATE           ^remappr_hid_state_                 # source
 

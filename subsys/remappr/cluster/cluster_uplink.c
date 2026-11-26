@@ -1,8 +1,8 @@
-// pattern-check: skip — one remappr_hid_sink instance (the arbiter's Strategy) over the kb_node_bus forwarders.
+// pattern-check: skip — one remappr_hid_sink instance (the arbiter's Strategy) over the cluster forwarder.
 /*
  * The cluster uplink (docs/universal-device-model.md §5.4): on a follower in
  * coordinated mode, the host-link arbiter's highest sink. Its reports go to the
- * coordinator over the node bus (kb_node_bus_forward*); while the uplink is not
+ * coordinator over the node bus (remappr_cluster_fwd_*); while the uplink is not
  * ready (no parent, or cluster_mode ALONE) the arbiter falls through to this
  * node's own USB / radio / BLE and the node types alone.
  *
@@ -20,15 +20,15 @@
 #include <zephyr/sys/atomic.h>
 
 #include <remappr/cluster.h>
+#include <remappr/cluster_fwd.h>
 #include <remappr/cluster_id.h>
 #include <remappr/config_blob.h>
 #include <remappr/hid_sink.h>
 #include <remappr/host_link.h>
+#include <remappr/hid_report.h>
 #include <remappr/node_bus.h>
 
-#include "kb_internal.h"
-
-LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
+LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
 
 static struct remappr_kbd_state up_state;
 static struct remappr_cluster_hyst hyst;
@@ -42,18 +42,18 @@ static uint8_t power = REMAPPR_CLUSTER_POWER_AUTO;
  * the coordinator's power level; alone it runs its own clock. */
 static void power_follow_update(void)
 {
-	const bool follow = kb_uplink_active() && power != REMAPPR_CLUSTER_POWER_OWN;
+	const bool follow = remappr_cluster_uplink_active() && power != REMAPPR_CLUSTER_POWER_OWN;
 
 	(void)remappr_node_bus_set_power_follow(follow);
 }
 
-void kb_uplink_set_power(uint8_t cluster_power)
+void remappr_cluster_uplink_set_power(uint8_t cluster_power)
 {
 	power = cluster_power;
 	power_follow_update();
 }
 
-void kb_uplink_apply_power(const uint8_t *buf, size_t len)
+void remappr_cluster_uplink_apply_power(const uint8_t *buf, size_t len)
 {
 	uint8_t cp = REMAPPR_CLUSTER_POWER_AUTO;
 
@@ -61,7 +61,7 @@ void kb_uplink_apply_power(const uint8_t *buf, size_t len)
 	    cp > REMAPPR_CLUSTER_POWER_OWN) {
 		cp = REMAPPR_CLUSTER_POWER_AUTO; /* malformed or unknown: the default */
 	}
-	kb_uplink_set_power(cp);
+	remappr_cluster_uplink_set_power(cp);
 }
 #else
 static inline void power_follow_update(void)
@@ -76,7 +76,7 @@ static void set_active(bool on)
 	if ((atomic_set(&active, on ? 1 : 0) != 0) == on) {
 		return;
 	}
-	kb_node_bus_reset_forward();
+	remappr_cluster_fwd_reset();
 	power_follow_update();
 	LOG_INF("cluster uplink: %s", on ? "coordinated" : "alone");
 }
@@ -119,19 +119,19 @@ static void uplink_set_state(const struct remappr_kbd_state *state)
  * without the hysteresis. */
 static int uplink_submit(void)
 {
-	kb_node_bus_forward(&up_state);
+	remappr_cluster_fwd_kbd(&up_state);
 	return 0;
 }
 
 static int uplink_consumer(uint16_t usage)
 {
-	kb_node_bus_forward_consumer(usage);
+	remappr_cluster_fwd_consumer(usage);
 	return 0;
 }
 
 static int uplink_sysctrl(uint16_t usage)
 {
-	kb_node_bus_forward_sysctrl(usage);
+	remappr_cluster_fwd_sysctrl(usage);
 	return 0;
 }
 
@@ -148,36 +148,34 @@ static const struct remappr_hid_sink uplink_sink = {
 	.isolated = true,
 };
 
-void kb_uplink_register(void)
+void remappr_cluster_uplink_register(void)
 {
 	if (remappr_host_link_register(&uplink_sink) != 0) {
 		LOG_ERR("cluster uplink: no host-link slot");
 	}
 }
 
-bool kb_uplink_active(void)
+bool remappr_cluster_uplink_active(void)
 {
 	return atomic_get(&active) != 0;
 }
 
-/* Run loop, every pass: advance the hysteresis even when nothing is typed,
- * and on a change re-drive the report so the arbiter switches now, releasing
- * what the link it leaves still holds. */
-void kb_uplink_poll(void)
+/* Run loop, every pass: advance the hysteresis even when nothing is typed;
+ * on a change the caller re-drives its report so the arbiter switches now,
+ * releasing what the link it leaves still holds. */
+bool remappr_cluster_uplink_poll(void)
 {
-	const bool was = kb_uplink_active();
+	const bool was = remappr_cluster_uplink_active();
 
-	if (uplink_ready() != was) {
-		kb_report_redrive();
-	}
+	return uplink_ready() != was;
 }
 
-void kb_uplink_set_mode(uint8_t cluster_mode)
+void remappr_cluster_uplink_set_mode(uint8_t cluster_mode)
 {
 	mode = cluster_mode;
 }
 
-void kb_uplink_apply_config(const uint8_t *buf, size_t len)
+void remappr_cluster_uplink_apply_config(const uint8_t *buf, size_t len)
 {
 	uint8_t cm = REMAPPR_CLUSTER_MODE_AUTO;
 
@@ -185,7 +183,7 @@ void kb_uplink_apply_config(const uint8_t *buf, size_t len)
 	    cm > REMAPPR_CLUSTER_MODE_ALONE) {
 		cm = REMAPPR_CLUSTER_MODE_AUTO; /* malformed or unknown: the default */
 	}
-	kb_uplink_set_mode(cm);
+	remappr_cluster_uplink_set_mode(cm);
 	if (cm == REMAPPR_CLUSTER_MODE_ALONE) {
 		LOG_INF("Config selects cluster mode alone");
 	}
