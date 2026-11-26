@@ -247,7 +247,7 @@ toward the hold (absent => every key counts). §28.
 |---|---|---|
 | `&multitap_<n>` | different result by tap count | **have** (`BH_TAP_DANCE`, node §5.5) |
 | `&modswap_<n>` | pick a variant by held mods (e.g. Shift→`,`) | **have** (`BH_MOD_MORPH`, node §5.5) |
-| `&macro_<n>` | play a fixed behavior sequence | **have** (`BH_MACRO`, node §5.5; `&mtap`/`&mpress`/`&mrelease`/`&mwait`/`&mpause` step ops; `REMAPPR_MACRO()` helper) |
+| `&macro_<n>` | play a fixed behavior sequence | **have** (`BH_MACRO`, node §5.5; `&mtap`/`&mpress`/`&mrelease`/`&mwait`/`&mpause` step ops, `<&macro_x>` calls; `REMAPPR_MACRO()` helper) |
 | `&repeat` | re-emit the last key+mods | **have** (`BH_KEY_REPEAT`) |
 | `&altrepeat` | emit the "reverse" of the last key | **have** (`BH_ALT_REPEAT`; directional pairs) |
 | `&keylock K` | latch K down until re-tapped | **have** (`BH_KEY_TOGGLE`) |
@@ -381,6 +381,19 @@ macro-step token for explicit control — `&mtap U`, `&mpress U`, `&mrelease U`,
 `<&mpress RK_LSHIFT>, <&mpause>, <&mrelease RK_LSHIFT>` holds Shift for as long as
 the key is down (it runs straight through when the key already lifted). The node
 is dropped from the devicetree unless a macro references it.
+
+**Calls:** a step naming another macro, `<&macro_x>` or `<&type_x>`, plays that
+macro inline and then goes on; the default step gap and tap time apply to its
+steps as to the caller's, and what it still holds is released when the outermost
+macro ends. A calling B is one nested call; `CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH`
+(default 4, so five macros in a chain) is the most an image plays. The build fails
+on a call cycle or a deeper chain (`tools/behaviors/check_keymap.py`), and 0 builds
+calls out:
+
+```dts
+REMAPPR_MACRO(macro_sig, &key RK_ENTER, &type_name, &key RK_ENTER)
+REMAPPR_TEXT(type_name, "Sam")
+```
 
 **Helpers:** `<remappr/behavior-tokens.dtsi>` also brings
 `dts/remappr/behavior-helpers.h`, one line per composite node. Each helper is a

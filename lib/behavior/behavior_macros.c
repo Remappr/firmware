@@ -15,21 +15,8 @@
 void eng_start_macro(struct remappr_engine *e, uint16_t pos,
 			const struct remappr_behavior *bh)
 {
-	struct remappr_macro_player *m = &e->mac;
-
-	if (m->active || e->km->macros == NULL ||
-	    bh->tap >= e->km->num_macros) {
-		return; /* one macro at a time; ignore bad index */
+	if (e->km->macros == NULL || bh->tap >= e->km->num_macros) {
+		return; /* ignore a bad index */
 	}
-	m->active = true;
-	m->waiting = false;
-	m->pause_release = false;
-	m->invoker_down = true;
-	m->invoke_pos = pos;
-	m->macro = &e->km->macros[bh->tap];
-	m->step_idx = 0U;
-	m->held_mods = 0U;
-	m->held_key_count = 0U;
-	m->pending_tap_usage = 0U;
-	eng_macro_pump(e);
+	eng_start_macro_direct(e, pos, &e->km->macros[bh->tap]); /* one at a time */
 }

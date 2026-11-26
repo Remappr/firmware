@@ -93,6 +93,17 @@ extern "C" {
 #define REMAPPR_BEHAVIOR_HAS_MACRO_PLAYER 0
 #endif
 
+/* Nested macro CALL steps a macro may make (CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH;
+ * A calling B is 1). 0, or the macros family built out: no call is played and a
+ * host push with one is refused. An image without the engine reads the default. */
+#if defined(CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH)
+#define REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH
+#elif !defined(CONFIG_REMAPPR_BEHAVIOR)
+#define REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH 4
+#else
+#define REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH 0
+#endif
+
 /* REMAPPR_BH_BUILT_<NAME>, REMAPPR_BEHAVIOR_ALL_BUILT and
  * remappr_behavior_type_present(): generated from each manifest. */
 #include <remappr/behavior_family.gen.h>
@@ -237,6 +248,8 @@ enum remappr_macro_op {
 	REMAPPR_MACRO_PAUSE_FOR_RELEASE, /* pause until the invoking key is
 					  * released (no arg); a no-op when it
 					  * already lifted / dyn-replay (§43.5) */
+	REMAPPR_MACRO_CALL,     /* play keymap macro `arg` inline, then go on;
+				 * skipped past the end or the depth limit */
 };
 
 /** One macro step (4 bytes on the wire: u8 op, u8 pad, u16 arg). */

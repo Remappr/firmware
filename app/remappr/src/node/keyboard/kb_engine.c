@@ -253,7 +253,8 @@ BUILD_ASSERT(RL_TOGGLE == REMAPPR_LIGHT_TOGGLE && RL_COLOR == REMAPPR_LIGHT_COLO
 BUILD_ASSERT(RMAC_TAP == REMAPPR_MACRO_TAP && RMAC_PRESS == REMAPPR_MACRO_PRESS &&
 		     RMAC_RELEASE == REMAPPR_MACRO_RELEASE &&
 		     RMAC_WAIT == REMAPPR_MACRO_WAIT &&
-		     RMAC_PAUSE == REMAPPR_MACRO_PAUSE_FOR_RELEASE,
+		     RMAC_PAUSE == REMAPPR_MACRO_PAUSE_FOR_RELEASE &&
+		     RMAC_CALL == REMAPPR_MACRO_CALL,
 	     "RMAC_* must mirror enum remappr_macro_op");
 
 /* §5.2-I lock-action value mirror (actions.h). The RK_SYS_* mirrors live in
@@ -332,13 +333,6 @@ DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
  * resolved offset, and remappr_fill_composite() patches a referencing cell. */
 #if KB_NUM_COMPOSITES > 0
 
-/* A 0-cell step (&mpause) has no param0 => arg 0. */
-#define KB_COMP_MUSAGE(node, prop, idx) DT_PHA_BY_IDX_OR(node, prop, idx, param0, 0),
-
-/* Per-step macro op (§5.5): a bare &key step has no `macro-op` => TAP. */
-#define KB_COMP_MOP(node, prop, idx) \
-	(uint8_t)DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), macro_op, 0),
-
 #define KB_COMP_MULTITAP(node) { \
 	.ord = DT_DEP_ORD(node), .type = RBH_TAP_DANCE, .name = DT_NODE_FULL_NAME(node), \
 	.subs = (const struct remappr_act_tok[]){ \
@@ -355,10 +349,10 @@ DT_FOREACH_CHILD_STATUS_OKAY(KB_KEYMAP_NODE, KB_LAYER_ASSERT)
 #define KB_COMP_MACRO(node) { \
 	.ord = DT_DEP_ORD(node), .type = RBH_MACRO, .name = DT_NODE_FULL_NAME(node), \
 	.musages = (const uint16_t[]){ \
-		DT_FOREACH_PROP_ELEM(node, steps, KB_COMP_MUSAGE) }, \
+		DT_FOREACH_PROP_ELEM(node, steps, REMAPPR_DT_MACRO_STEP_ARG) }, \
 	.nmusages = DT_PROP_LEN(node, steps), \
 	.mops = (const uint8_t[]){ \
-		DT_FOREACH_PROP_ELEM(node, steps, KB_COMP_MOP) }, \
+		DT_FOREACH_PROP_ELEM(node, steps, REMAPPR_DT_MACRO_STEP_OP) }, \
 },
 /* &type (§5.2-D): a literal that build_composites expands into TAP steps. */
 #define KB_COMP_TYPE(node) { \

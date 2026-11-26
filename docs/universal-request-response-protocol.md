@@ -930,12 +930,20 @@ renumbered.
 | 18  | `UNICODE`             | Unicode family built: the Unicode behavior |
 | 19  | `CONDITIONALS`        | conditional-layers family built: TBL_CONDITIONAL |
 | 20  | `KEY_OVERRIDES`       | key-overrides family built: TBL_KEY_OVERRIDE |
-| 21-31| reserved             | must be 0 |
+| 21  | `CLUSTER_MODE`        | TBL_PERSONALITY `cluster_mode` byte (universal-device-model §5.4) |
+| 22  | `CLUSTER_POWER`       | TBL_PERSONALITY `cluster_power` byte (§5.8) |
+| 23  | `TBL_CLUSTER_V2`      | TBL_CLUSTER v2 with the side map (§5.3) |
+| 24  | `MACRO_CALL`          | a TBL_MACRO step may CALL another macro (op 5, arg = macro index), nested up to `CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH` calls (default 4: A calling B is 1). Clear = a push with a call is refused (`ERR_REFERENCE`) |
+| 25-31| reserved             | must be 0 |
 
 With bit 13 set, a clear family bit means the keyboard was built without that
 family (lib/behavior/Kconfig): its store gate refuses a config that uses one of
 the family's behaviors (`ERR_CAPABILITY`) or carries the family's table with
 entries (`ERR_REFERENCE`), so a host greys the family out instead of pushing it.
+
+A pushed config's macro calls must name a macro of TBL_MACRO, form no cycle and
+nest at most the image's depth; any of these failing is `ERR_REFERENCE`. A stored
+config still loads, and the player skips a call it cannot make.
 
 A dongle answering `GET_LIMITS` for its own identity reports `feature_bitmask = 0`
 (it relays rather than running the behavior engine); a keyboard node reports the
