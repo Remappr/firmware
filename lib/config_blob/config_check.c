@@ -9,6 +9,8 @@
  */
 // Pattern check: no GoF pattern (-) — rejected — a guard-clause chain over the existing per-table decoders
 
+#include <string.h>
+
 #include <zephyr/sys/util.h>
 
 #include <remappr/byte_order.h>
@@ -155,6 +157,78 @@ int remappr_config_check_families(const uint8_t *buf, size_t len)
 		if (!family_tables[i].built) {
 			rc = check_family_table(buf, len, family_tables[i].id);
 		}
+	}
+	return rc;
+}
+
+/* TBL_MACRO (decode_macros.c): u16 count, then per macro u16 num_steps (v2
+ * adds u8 flags + u8 reserved) and 4-byte steps: u8 op, u8 pad, u16 arg. */
+#define MACRO_STEP_LEN 4U
+#define CALL_DEPTH     REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH
+
+/* One pass over every CALL step: raise each macro's nested-call count to one
+ * past its target's, saturating one past the limit. */
+static int relax_macro_calls(const uint8_t *data, uint32_t dlen, uint32_t hdr,
+			     uint8_t *nested)
+{
+	const uint16_t count = rd_u16(&data[0]);
+	uint32_t off = 2U;
+
+	for (uint16_t i = 0; i < count; i++) {
+		if (dlen - off < hdr) {
+			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+		}
+
+		const uint16_t ns = rd_u16(&data[off]);
+
+		off += hdr;
+		if ((uint32_t)ns * MACRO_STEP_LEN > dlen - off) {
+			return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+		}
+		for (uint16_t k = 0; k < ns; k++, off += MACRO_STEP_LEN) {
+			const uint16_t target = rd_u16(&data[off + 2U]);
+
+			if (data[off] != REMAPPR_MACRO_CALL) {
+				continue;
+			}
+			if (CALL_DEPTH == 0 || target >= count) {
+				return REMAPPR_CONFIG_ERR_REFERENCE;
+			}
+			nested[i] = MAX(nested[i], MIN(nested[target] + 1, CALL_DEPTH + 1));
+		}
+	}
+	return REMAPPR_CONFIG_OK;
+}
+
+/* After pass p every count is at least min(its longest chain, p) and never
+ * more than a real walk's length, so CALL_DEPTH + 1 passes push any chain
+ * deeper than the limit, and any cycle, past it. */
+int remappr_config_check_macro_calls(const uint8_t *buf, size_t len, uint8_t *nested,
+				     uint16_t cap)
+{
+	const uint8_t *data;
+	uint32_t dlen;
+	uint16_t ver;
+	int rc = REMAPPR_CONFIG_OK;
+
+	if (!remappr_blob_find_table(buf, len, REMAPPR_TBL_MACRO, &ver, &data, &dlen)) {
+		return REMAPPR_CONFIG_OK;
+	}
+	if (dlen < 2U) {
+		return REMAPPR_CONFIG_ERR_TABLE_FRAME;
+	}
+
+	const uint16_t count = rd_u16(&data[0]);
+
+	if (count > cap) {
+		return REMAPPR_CONFIG_ERR_BOUNDS;
+	}
+	memset(nested, 0, count);
+	for (int pass = 0; rc == REMAPPR_CONFIG_OK && pass <= CALL_DEPTH; pass++) {
+		rc = relax_macro_calls(data, dlen, (ver >= 2U) ? 4U : 2U, nested);
+	}
+	for (uint16_t i = 0; rc == REMAPPR_CONFIG_OK && i < count; i++) {
+		rc = (nested[i] > CALL_DEPTH) ? REMAPPR_CONFIG_ERR_REFERENCE : rc;
 	}
 	return rc;
 }

@@ -437,12 +437,11 @@ ZTEST(keymap_parse, test_build_macro_ops)
 	zassert_equal(lsteps[1].op, REMAPPR_MACRO_TAP);
 }
 
-/* The app.overlay nodes, written with the behavior helpers. The two step
- * macros mirror KB_COMP_MUSAGE / KB_COMP_MOP in app kb_engine.c. */
+/* The app.overlay nodes, written with the behavior helpers, lowered by the
+ * same step macros app kb_engine.c uses. */
 #define T_MACRO DT_NODELABEL(macro_hold)
-#define T_MUSAGE(node, prop, idx) DT_PHA_BY_IDX_OR(node, prop, idx, param0, 0),
-#define T_MOP(node, prop, idx) \
-	(uint8_t)DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), macro_op, 0),
+#define T_MUSAGE REMAPPR_DT_MACRO_STEP_ARG
+#define T_MOP REMAPPR_DT_MACRO_STEP_OP
 
 ZTEST(keymap_parse, test_dt_helpers_and_mpause)
 {
@@ -520,6 +519,54 @@ ZTEST(keymap_parse, test_nested_composites)
 	zassert_equal(subs[1].type, REMAPPR_BH_MACRO);
 	zassert_equal(subs[1].tap, 0); /* macro_index of ord 77 */
 }
+
+#if REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0
+ZTEST(keymap_parse, test_dt_call_step_patched_to_macro_index)
+{
+	/* macro_outer = tap A, <&macro_hold>, <&type_ok>: the two calls lower to
+	 * CALL with the target's ord, and pass 2 patches in its macro index
+	 * (outer is placed first, so the targets' indices are not yet known). */
+#define T_OUTER DT_NODELABEL(macro_outer)
+	static const uint16_t outer_args[] = {DT_FOREACH_PROP_ELEM(T_OUTER, steps, T_MUSAGE)};
+	static const uint8_t outer_ops[] = {DT_FOREACH_PROP_ELEM(T_OUTER, steps, T_MOP)};
+	static const uint16_t hold_args[] = {DT_FOREACH_PROP_ELEM(T_MACRO, steps, T_MUSAGE)};
+	static const uint8_t hold_ops[] = {DT_FOREACH_PROP_ELEM(T_MACRO, steps, T_MOP)};
+
+	zassert_equal(outer_ops[1], REMAPPR_MACRO_CALL);
+	zassert_equal(outer_args[1], DT_DEP_ORD(T_MACRO));
+	zassert_equal(outer_ops[2], REMAPPR_MACRO_CALL);
+	zassert_equal(outer_args[2], DT_DEP_ORD(DT_NODELABEL(type_ok)));
+
+	struct remappr_comp_def defs[] = {
+		{.ord = DT_DEP_ORD(T_OUTER), .type = REMAPPR_BH_MACRO,
+		 .musages = outer_args, .nmusages = ARRAY_SIZE(outer_args), .mops = outer_ops},
+		{.ord = DT_DEP_ORD(T_MACRO), .type = REMAPPR_BH_MACRO,
+		 .musages = hold_args, .nmusages = ARRAY_SIZE(hold_args), .mops = hold_ops},
+		{.ord = DT_DEP_ORD(DT_NODELABEL(type_ok)), .type = REMAPPR_BH_MACRO,
+		 .text = DT_PROP(DT_NODELABEL(type_ok), text)},
+		{.ord = 999, .type = REMAPPR_BH_MACRO, .musages = (const uint16_t[]){998},
+		 .nmusages = 1, .mops = (const uint8_t[]){REMAPPR_MACRO_CALL}},
+	};
+	struct remappr_behavior subs[1];
+	struct remappr_macro macros[4];
+	struct remappr_macro_step steps[16];
+	struct remappr_comp_res res[ARRAY_SIZE(defs)];
+	struct remappr_comp_pools pools = {
+		.subs = subs, .subs_cap = ARRAY_SIZE(subs),
+		.macros = macros, .macros_cap = ARRAY_SIZE(macros),
+		.steps = steps, .steps_cap = ARRAY_SIZE(steps),
+	};
+
+	remappr_build_composites(defs, ARRAY_SIZE(defs), &pools, res, NULL, NULL);
+
+	zassert_equal(macros[0].steps[0].op, REMAPPR_MACRO_TAP);
+	zassert_equal(macros[0].steps[1].op, REMAPPR_MACRO_CALL);
+	zassert_equal(macros[0].steps[1].arg, 1, "macro_hold is macro 1");
+	zassert_equal(macros[0].steps[2].arg, 2, "type_ok is macro 2");
+	zassert_equal(macros[3].steps[0].arg, UINT16_MAX, "an unknown target is skipped");
+#undef T_OUTER
+}
+#endif
 
 /* ---- Pointer / lighting / output / positional-hold (§5.2-F/G/H, §28) ----- */
 

@@ -464,6 +464,10 @@ enum remappr_control_event_id {
 #define REMAPPR_FEAT_CLUSTER_POWER     (1U << 22)
 /* TBL_CLUSTER v2 with the side map (§5.3, §7.6). */
 #define REMAPPR_FEAT_TBL_CLUSTER_V2    (1U << 23)
+/* A TBL_MACRO step may CALL another macro (REMAPPR_MACRO_CALL), nested up to
+ * CONFIG_REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH. Without it a host push with one is
+ * refused. Set only beside the KEYBOARD namespace. */
+#define REMAPPR_FEAT_MACRO_CALL        (1U << 24)
 /* Every bit of the behavior-family group (13-20). */
 #define REMAPPR_FEAT_FAMILY_MASK                                              \
 	(REMAPPR_FEAT_BEHAVIOR_FAMILIES | REMAPPR_FEAT_TAP_HOLD |             \
