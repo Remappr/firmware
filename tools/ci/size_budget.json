@@ -115,6 +115,10 @@
   "used_ram": 59136,
   "used_rom": 146432
  },
+ "app.remappr.mouse.nrf52840dk.node_bus@nrf52840dk/nrf52840": {
+  "used_ram": 34560,
+  "used_rom": 156672
+ },
  "app.remappr.mouse.nrf52840dk.radio@nrf52840dk/nrf52840": {
   "used_ram": 59648,
   "used_rom": 188416
