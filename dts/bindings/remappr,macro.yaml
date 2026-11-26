@@ -27,6 +27,7 @@ properties:
     required: true
     description: |
       Ordered steps. A bare &key step taps its keycode; the macro-step tokens
-      &mtap / &mpress / &mrelease / &mwait (dts/remappr/behavior-tokens.dtsi)
-      give explicit ops so a macro can hold/release a modifier or pause, e.g.
+      &mtap / &mpress / &mrelease / &mwait / &mpause
+      (dts/remappr/behavior-tokens.dtsi) give explicit ops so a macro can
+      hold/release a modifier, pause, or wait for the key to lift, e.g.
       steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>;

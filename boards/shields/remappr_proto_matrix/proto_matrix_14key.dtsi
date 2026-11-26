@@ -123,41 +123,16 @@
 };
 
 /* Composite + tuned action nodes referenced by layer_1 (keymap-dsl §5.5/§5.6). */
+REMAPPR_MACRO(macro_hi, &key RK_H &key RK_I)                  /* types "hi" */
+/* Ctrl+C, wait 30ms, X: exercises PRESS/RELEASE/WAIT/TAP */
+REMAPPR_MACRO(macro_copy, &mpress RK_LCTRL, &mtap RK_C, &mrelease RK_LCTRL,
+	      &mwait 30, &mtap RK_X)
+REMAPPR_TEXT(type_demo, "Hi!")      /* §5.2-D: types H i ! (exercises Shift batching) */
+/* 1=C, 2=X, 3=macro "hi" (nested composite) */
+REMAPPR_MULTITAP(multitap_cx, 130, &key RK_C, &key RK_X, &macro_hi)
+REMAPPR_MODSWAP(modswap_dot, RK_LSHIFT, &key RK_DOT, &key RK_COMMA) /* Shift + . => , */
+
 / {
-	macro_hi: macro_hi {
-		compatible = "remappr,macro";
-		#action-cells = <0>;
-		bh-type = <RBH_MACRO>;
-		steps = <&key RK_H &key RK_I>;        /* types "hi" */
-	};
-	macro_copy: macro_copy {
-		compatible = "remappr,macro";
-		#action-cells = <0>;
-		bh-type = <RBH_MACRO>;
-		/* Ctrl+C, wait 30ms, X: exercises PRESS/RELEASE/WAIT/TAP */
-		steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>, <&mtap RK_X>;
-	};
-	type_demo: type_demo {
-		compatible = "remappr,type";
-		#action-cells = <0>;
-		bh-type = <RBH_MACRO>;
-		text = "Hi!";        /* §5.2-D: types H i ! (exercises Shift batching) */
-	};
-	multitap_cx: multitap_cx {
-		compatible = "remappr,multitap";
-		#action-cells = <0>;
-		bh-type = <RBH_TAP_DANCE>;
-		term-ms = <130>;
-		steps = <&key RK_C>, <&key RK_X>, <&macro_hi>;     /* 1=C, 2=X, 3=macro "hi" (nested composite) */
-	};
-	modswap_dot: modswap_dot {
-		compatible = "remappr,modswap";
-		#action-cells = <0>;
-		bh-type = <RBH_MOD_MORPH>;
-		mods = <RK_LSHIFT>;
-		normal = <&key RK_DOT>;
-		swapped = <&key RK_COMMA>;             /* Shift + . => , */
-	};
 	modtap_fast: modtap_fast {
 		compatible = "remappr,action-2";
 		#action-cells = <2>;
