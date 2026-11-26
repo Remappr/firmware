@@ -11,8 +11,8 @@ import zlib
 from conftest import ERR_CMD, OK
 
 import control_cli as cc
-from remappr_proto import (LIMITS_FEATURE_BITS, NS_COMMON, NS_KEYBOARD, NS_LIGHTING,
-                           NS_PROFILES, NS_SENSOR)
+from remappr_proto import (INPUT_KIND_NAMES, LIMITS_FEATURE_BITS, NODE_CAP_NAMES,
+                           NS_COMMON, NS_KEYBOARD, NS_LIGHTING, NS_PROFILES, NS_SENSOR)
 
 
 def rmbc(body: bytes, version=7) -> bytes:
@@ -32,6 +32,17 @@ def test_feature_bits_mirror_control_h():
     assert [names[1 << b] for b in range(13, 21)] == [
         "behavior-families", "tap-hold", "combos", "macros", "sequences",
         "unicode", "conditionals", "key-overrides"]
+
+
+def test_node_bus_names_mirror_node_proto_msg_h():
+    """Every input kind and node cap bit the wire header defines is named."""
+    hdr = (pathlib.Path(__file__).resolve().parents[3] / "include" / "remappr" /
+           "node_proto_msg.h").read_text()
+    kinds = {int(v, 16) for v in re.findall(r"REMAPPR_INPUT_\w+\s+= (0x[0-9A-F]),", hdr)}
+    caps = {int(b) for b in re.findall(r"REMAPPR_NODE_CAP_\w+ += 1u << (\d+),", hdr)}
+    assert set(INPUT_KIND_NAMES) == kinds
+    assert set(NODE_CAP_NAMES) == caps
+    assert (NODE_CAP_NAMES[13], NODE_CAP_NAMES[14]) == ("motion", "axes")
 
 
 def test_every_subcommand_has_a_handler():

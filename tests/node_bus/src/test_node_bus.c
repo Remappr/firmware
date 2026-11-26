@@ -1032,6 +1032,36 @@ ZTEST(node_bus_main, test_departure_clears_held_usages)
 	remappr_node_bus_set_detect(0, true);
 }
 
+/* MOTION, SCROLL and AXIS (device model §9.2) hold nothing: a departure releases
+ * only the key, even if a member sets `pressed` on them or one shares the key's
+ * input_id. */
+ZTEST(node_bus_main, test_departure_skips_motion_kinds)
+{
+	const uint16_t child = 7;
+
+	drive_main_to_ready(child);
+	sink_count = 0;
+	inject_input_kind(REMAPPR_INPUT_MOTION, child, 0x0005, true);
+	inject_input_kind(REMAPPR_INPUT_SCROLL, child, 0x0102, true);
+	inject_input_kind(REMAPPR_INPUT_AXIS, child, 0x7FFF, true);
+	inject_input(child, 0x0005, true);
+	inject_input_kind(REMAPPR_INPUT_MOTION, child, 0x0005, false);
+	k_sleep(K_MSEC(40));
+	zassert_equal(sink_count, 5, "every live event is delivered");
+
+	sink_count = 0;
+	k_sleep(K_MSEC(400));
+	zassert_false(remappr_node_bus_port_ready(0), "port should have departed");
+	zassert_equal(sink_count, 1, "only the key is released, got %u", sink_count);
+	zassert_equal(sink_evs[0].kind, REMAPPR_INPUT_KEY, "key release");
+	zassert_equal(sink_evs[0].input_id, 0x0005, "a key releases its own id");
+	zassert_false(sink_evs[0].pressed, "key release");
+
+	remappr_node_bus_set_detect(0, false);
+	k_sleep(K_MSEC(60));
+	remappr_node_bus_set_detect(0, true);
+}
+
 /* A normal full-state release frees its slot: more press/release cycles than the
  * tracker has slots (NB_PRESSED_MAX, subsys-private) must leave room for a key. */
 ZTEST(node_bus_main, test_usage_release_frees_its_slot)
