@@ -57,7 +57,7 @@ enum remappr_table_id {
 	REMAPPR_TBL_BINDING  = 3,
 	REMAPPR_TBL_BEHAVIOR = 4,
 	REMAPPR_TBL_COMBO    = 5,
-	REMAPPR_TBL_MACRO    = 6,
+	REMAPPR_TBL_MACRO    = 6, /* macro step lists; a CALL step plays another (§43.5) */
 	REMAPPR_TBL_RGB      = 7,
 	REMAPPR_TBL_MOUSE    = 8,
 	REMAPPR_TBL_PROFILE  = 9,
@@ -210,7 +210,10 @@ struct remappr_config_pools {
 
 	/* Macros referenced by REMAPPR_BH_MACRO cells (§43.5). Optional: leave
 	 * NULL / 0 when the blob has no TBL_MACRO. `macro_steps` is the shared
-	 * backing pool the per-macro step lists point into. */
+	 * backing pool the per-macro step lists point into. A REMAPPR_MACRO_CALL
+	 * step's arg is another macro's index in this table; the decoder keeps
+	 * any (the player skips a bad one), a host push is checked
+	 * (remappr_config_check_macro_calls). */
 	struct remappr_macro      *macros;
 	uint16_t                   macros_cap;
 	struct remappr_macro_step *macro_steps;
@@ -1350,6 +1353,25 @@ int remappr_config_check_peripherals(const uint8_t *buf, size_t len, uint32_t ki
  *         REMAPPR_CONFIG_ERR_TABLE_FRAME for a table shorter than its count.
  */
 int remappr_config_check_families(const uint8_t *buf, size_t len);
+
+/**
+ * A host's new config may CALL only what this image plays: every
+ * REMAPPR_MACRO_CALL step in TBL_MACRO names a macro of the table, the calls
+ * form no cycle and no macro nests more than REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH
+ * calls (A calling B is 1; 0 refuses any call). The keyboard runs it on a
+ * host's new config only; a stored one still decodes and the player skips a
+ * call it cannot make.
+ *
+ * @param nested scratch, one byte per macro
+ * @param cap    bytes at @p nested
+ * @return REMAPPR_CONFIG_OK (also with no TBL_MACRO);
+ *         REMAPPR_CONFIG_ERR_REFERENCE for a call past the last macro, a
+ *         cycle, too deep a chain, or any call at depth 0;
+ *         REMAPPR_CONFIG_ERR_BOUNDS for more macros than @p cap;
+ *         REMAPPR_CONFIG_ERR_TABLE_FRAME for a table shorter than its counts.
+ */
+int remappr_config_check_macro_calls(const uint8_t *buf, size_t len, uint8_t *nested,
+				     uint16_t cap);
 
 /** Shared tables an image reads (struct remappr_config_shared_rules::tables). */
 #define REMAPPR_SHARED_TBL_RADIO   (1U << 0) /* TBL_RADIO                */

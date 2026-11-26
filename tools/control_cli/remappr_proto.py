@@ -94,6 +94,8 @@ LIMITS_FEATURE_BITS = (
     (1 << 22, "cluster-power"),
     # §5.3: TBL_CLUSTER v2 with the side map.
     (1 << 23, "tbl-cluster-v2"),
+    # A TBL_MACRO step may CALL another macro (REMAPPR_MACRO_CALL).
+    (1 << 24, "macro-call"),
 )
 CMD_GET_DIAGNOSTICS = 0x50
 CMD_GET_ERROR_COUNTERS = 0x51   # §20: version|flags|u32 mic|u16 chan|u16 resync

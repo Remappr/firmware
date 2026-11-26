@@ -328,6 +328,32 @@ bool remappr_is_composite(uint8_t type)
 	       type == REMAPPR_BH_MACRO;
 }
 
+#if REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0
+/* A placed macro's CALL steps carry their target's ord: patch each to the
+ * target's macro index, or one the player skips when it was not placed. */
+static void patch_macro_calls(const struct remappr_comp_pools *pools,
+			      const struct remappr_comp_res *r,
+			      const struct remappr_comp_res *res, size_t nres)
+{
+	if (r->macro_index == UINT16_MAX) {
+		return;
+	}
+
+	const struct remappr_macro *mac = &pools->macros[r->macro_index];
+	struct remappr_macro_step *steps = &pools->steps[mac->steps - pools->steps];
+
+	for (uint16_t j = 0; j < mac->num_steps; j++) {
+		struct remappr_behavior target = {.type = REMAPPR_BH_MACRO, .tap = UINT16_MAX};
+
+		if (steps[j].op != REMAPPR_MACRO_CALL) {
+			continue;
+		}
+		remappr_fill_composite(&target, steps[j].arg, res, nres);
+		steps[j].arg = target.tap;
+	}
+}
+#endif
+
 void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
 			      const struct remappr_comp_pools *pools,
 			      struct remappr_comp_res *res,
@@ -398,10 +424,14 @@ void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,
 	 * itself a composite (&macro_/&multitap_/&modswap_) gets its pool link
 	 * patched now that every composite's res entry exists, so order in @p defs
 	 * does not matter. The engine's apply_behavior recurses into it at run time;
-	 * authors must not form a cycle. */
+	 * authors must not form a cycle. A macro's CALL steps get their target's
+	 * macro index (check_keymap.py refuses a call cycle at build time). */
 	for (size_t i = 0; i < ndefs; i++) {
 		if (defs[i].type == REMAPPR_BH_MACRO) {
-			continue; /* macro steps are usages, never composites */
+#if REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0
+			patch_macro_calls(pools, &res[i], res, ndefs);
+#endif
+			continue;
 		}
 		/* res[i].sub_count, not defs[i].nsubs: a composite pass 1 could
 		 * not place has no subs to patch (count 0). */

@@ -3,7 +3,8 @@
  * PRESS/RELEASE hold or drop a usage, TAP does both (a discrete keystroke), WAIT
  * pauses playback until a later tick. Covers Ctrl+C (mod held across an inner
  * tap), multi-key text, timed playback across a WAIT, no stranded output, and
- * config-flush mid-WAIT releasing what the macro still holds.
+ * config-flush mid-WAIT releasing what the macro still holds, and CALL steps
+ * (nested play, release at the outermost end, run-time skips).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -237,5 +238,129 @@ ZTEST(macro, test_pause_for_release_noop_when_already_released)
 	zassert_true(cap_key_ever(U_B), "pause ran through: invoker already up");
 	zassert_equal(cap_last()[0], 0, "settles clean");
 }
+
+#if REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0
+/* ---- CALL steps: a macro plays another keymap macro inline ---------------- */
+
+static struct remappr_macro call_macros[2];
+
+/* Cell 0 plays macro 0 (@p a); macro 1 is @p b. */
+static void build_calls(const struct remappr_macro_step *a, uint16_t na,
+			const struct remappr_macro_step *b, uint16_t nb)
+{
+	build(a, na);
+	call_macros[0] = (struct remappr_macro){.steps = a, .num_steps = na};
+	call_macros[1] = (struct remappr_macro){.steps = b, .num_steps = nb};
+	km.macros = call_macros;
+	km.num_macros = 2;
+	eng_start(&km);
+}
+
+/* The first report with @p usage down (UINT16_MAX: none). */
+static uint16_t first_with(uint8_t usage)
+{
+	for (uint16_t i = 0; i < cap_count(); i++) {
+		if (cap_has_key(i, usage)) {
+			return i;
+		}
+	}
+	return UINT16_MAX;
+}
+
+/* How many times @p usage went down. */
+static uint16_t presses_of(uint8_t usage)
+{
+	uint16_t n = 0;
+
+	for (uint16_t i = 0; i < cap_count(); i++) {
+		n += (cap_has_key(i, usage) && (i == 0 || !cap_has_key(i - 1, usage))) ? 1 : 0;
+	}
+	return n;
+}
+
+ZTEST(macro, test_call_plays_inline)
+{
+	static const struct remappr_macro_step a[] = {
+		{REMAPPR_MACRO_TAP, U_A}, {REMAPPR_MACRO_CALL, 1}, {REMAPPR_MACRO_TAP, U_C},
+	};
+	static const struct remappr_macro_step b[] = {{REMAPPR_MACRO_TAP, U_B}};
+
+	build_calls(a, ARRAY_SIZE(a), b, ARRAY_SIZE(b));
+	press(0, MS(0));
+
+	zassert_true(first_with(U_A) < first_with(U_B), "A before the called B");
+	zassert_true(first_with(U_B) < first_with(U_C), "the caller goes on after B");
+	zassert_not_equal(first_with(U_C), UINT16_MAX, "C played");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
+ZTEST(macro, test_call_releases_only_at_the_outermost_end)
+{
+	/* B presses Shift and ends without releasing it: the caller's C must
+	 * still be shifted, and Shift drops once the outer macro ends. */
+	static const struct remappr_macro_step a[] = {
+		{REMAPPR_MACRO_CALL, 1}, {REMAPPR_MACRO_TAP, U_C},
+	};
+	static const struct remappr_macro_step b[] = {{REMAPPR_MACRO_PRESS, U_LSHIFT}};
+
+	build_calls(a, ARRAY_SIZE(a), b, ARRAY_SIZE(b));
+	press(0, MS(0));
+
+	zassert_true(cap_key_with_mods(U_C, REMAPPR_MOD_LSHIFT), "Shift kept past B's end");
+	zassert_equal(cap_last()[0], 0, "the outer end released Shift");
+	zassert_false(cap_has_key(cap_count() - 1, U_C), "no key left held");
+}
+
+ZTEST(macro, test_call_default_gap_spans_the_return)
+{
+	static const struct remappr_macro_step a[] = {
+		{REMAPPR_MACRO_CALL, 1}, {REMAPPR_MACRO_TAP, U_C},
+	};
+	static const struct remappr_macro_step b[] = {{REMAPPR_MACRO_TAP, U_B}};
+
+	build_calls(a, ARRAY_SIZE(a), b, ARRAY_SIZE(b));
+	km.macro_default_wait_ms = 100;
+	eng_start(&km);
+
+	press(0, MS(0));
+	zassert_not_equal(first_with(U_B), UINT16_MAX, "B played");
+	zassert_equal(first_with(U_C), UINT16_MAX, "C waits out the gap after B");
+
+	tick(MS(100));
+	zassert_not_equal(first_with(U_C), UINT16_MAX, "C after the gap");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+
+ZTEST(macro, test_call_past_the_last_macro_is_skipped)
+{
+	static const struct remappr_macro_step a[] = {
+		{REMAPPR_MACRO_CALL, 9}, {REMAPPR_MACRO_TAP, U_C},
+	};
+	static const struct remappr_macro_step b[] = {{REMAPPR_MACRO_TAP, U_B}};
+
+	build_calls(a, ARRAY_SIZE(a), b, ARRAY_SIZE(b));
+	press(0, MS(0));
+
+	zassert_equal(first_with(U_B), UINT16_MAX, "nothing called");
+	zassert_not_equal(first_with(U_C), UINT16_MAX, "the macro went on");
+}
+
+ZTEST(macro, test_call_past_the_depth_is_skipped)
+{
+	/* A calls itself: it plays once per level (the outer one plus DEPTH
+	 * nested), then the call past the limit is skipped and all return. */
+	static const struct remappr_macro_step a[] = {
+		{REMAPPR_MACRO_CALL, 0}, {REMAPPR_MACRO_TAP, U_A},
+	};
+	static const struct remappr_macro_step b[] = {{REMAPPR_MACRO_TAP, U_B}};
+
+	build_calls(a, ARRAY_SIZE(a), b, ARRAY_SIZE(b));
+	press(0, MS(0));
+
+	zassert_equal(presses_of(U_A), REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH + 1,
+		      "one A per level");
+	zassert_equal(cap_last()[0], 0, "settles clean");
+}
+#endif
 
 ZTEST_SUITE(macro, NULL, NULL, NULL, NULL, NULL);

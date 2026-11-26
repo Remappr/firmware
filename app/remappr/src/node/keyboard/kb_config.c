@@ -1137,13 +1137,23 @@ static int kb_config_check(const uint8_t *blob, size_t len)
 }
 
 /* A host's new config may use only the behaviors and families this build has,
- * and only behaviors whose host outputs it counts (lib/behavior/Kconfig). A
+ * only behaviors whose host outputs it counts (lib/behavior/Kconfig), and only
+ * macro calls the player makes (config_check.c). A
  * stored or synced one still loads without this: the keys bound to a missing
  * behavior do nothing (kb_log_inert(), GET_BEHAVIORS). */
 #if defined(CONFIG_REMAPPR_DEVICE_CONFIG_PUSH_CHECK)
 static int kb_config_check_push(const uint8_t *blob, size_t len)
 {
-	return remappr_config_check_families(blob, len);
+	int rc = remappr_config_check_families(blob, len);
+#if defined(CONFIG_REMAPPR_BEHAVIOR_MACROS)
+	/* shortcut: one stack byte per config macro (32 by default); move to a
+	 * static if CONFIG_REMAPPR_KB_CFG_MACROS grows past a few hundred. */
+	uint8_t nested[CONFIG_REMAPPR_KB_CFG_MACROS];
+
+	rc = (rc != 0) ? rc
+		       : remappr_config_check_macro_calls(blob, len, nested, ARRAY_SIZE(nested));
+#endif
+	return rc;
 }
 #endif
 

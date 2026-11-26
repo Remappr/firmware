@@ -134,6 +134,25 @@ struct remappr_comp_def {
 						 * NULL => unnamed (no TBL_NAMES entry) */
 };
 
+/* DT_FOREACH_PROP_ELEM element macros for a &macro_ node's `steps` (keymap-dsl
+ * §5.5), one array entry each. A step naming another macro (<&macro_x> or
+ * <&type_x>, known by its compatible) is a CALL whose arg is that node's
+ * DT_DEP_ORD until remappr_build_composites() patches in its macro index. A
+ * 0-cell step (&mpause) has no param0, so arg 0; a bare &key has no
+ * `macro-op`, so TAP. */
+#define REMAPPR_DT_STEP_TARGET_(node, prop, idx) DT_PHANDLE_BY_IDX(node, prop, idx)
+#define REMAPPR_DT_STEP_IS_CALL_(node, prop, idx)                                   \
+	(DT_NODE_HAS_COMPAT(REMAPPR_DT_STEP_TARGET_(node, prop, idx), remappr_macro) || \
+	 DT_NODE_HAS_COMPAT(REMAPPR_DT_STEP_TARGET_(node, prop, idx), remappr_type))
+#define REMAPPR_DT_MACRO_STEP_ARG(node, prop, idx)                                  \
+	(uint16_t)(REMAPPR_DT_STEP_IS_CALL_(node, prop, idx)                        \
+			   ? DT_DEP_ORD(REMAPPR_DT_STEP_TARGET_(node, prop, idx))   \
+			   : DT_PHA_BY_IDX_OR(node, prop, idx, param0, 0)),
+#define REMAPPR_DT_MACRO_STEP_OP(node, prop, idx)                                   \
+	(uint8_t)(REMAPPR_DT_STEP_IS_CALL_(node, prop, idx)                         \
+			  ? REMAPPR_MACRO_CALL                                      \
+			  : DT_PROP_OR(REMAPPR_DT_STEP_TARGET_(node, prop, idx), macro_op, 0)),
+
 /* Per-composite resolved pool offset, keyed by ord (widest-first: 12 bytes). */
 // pattern-check: skip reordering a POD result struct's fields to drop padding
 struct remappr_comp_res {
@@ -159,7 +178,8 @@ struct remappr_comp_pools {
  * one's resolved offset in @p res[0 .. ndefs). &macro_ becomes a macros[] /
  * steps[] entry (each step's op from `mops`, defaulting to TAP); &multitap_ /
  * &modswap_ become subs[] (mapped via remappr_map_action). A second pass patches
- * any sub that is itself a composite (nested §5.5), so def order is free.
+ * any sub that is itself a composite (nested §5.5), and each macro CALL step's
+ * ord to its target's macro index, so def order is free.
  * Reports the used sub / macro counts. Writes stop short of any pool cap (a
  * correctly DT-sized pool never hits it). */
 void remappr_build_composites(const struct remappr_comp_def *defs, size_t ndefs,

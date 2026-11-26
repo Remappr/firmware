@@ -995,6 +995,7 @@ families). New bits:
 | 21 | CLUSTER_MODE | `cluster_mode` byte in TBL_PERSONALITY (§5.4) |
 | 22 | CLUSTER_POWER | `cluster_power` byte in TBL_PERSONALITY (§5.8) |
 | 23 | TBL_CLUSTER_V2 | TBL_CLUSTER v2 with the side map (§5.3, §7.6) |
+| 24 | MACRO_CALL | a TBL_MACRO CALL step (behavior redesign phase 6) |
 
 Each bit is set only by an image that applies the field, as for bits 6–11.
 

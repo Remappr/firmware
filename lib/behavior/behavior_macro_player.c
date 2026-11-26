@@ -97,6 +97,61 @@ void eng_macro_release_all(struct remappr_engine *e)
 	}
 }
 
+#if REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0
+/* A CALL step plays keymap macro @p index inline, then the caller goes on. One
+ * past the last macro or past the depth limit is skipped. */
+static void macro_call(struct remappr_engine *e, uint16_t index)
+{
+	struct remappr_macro_player *m = &e->mac;
+
+	if (e->km == NULL || e->km->macros == NULL || index >= e->km->num_macros ||
+	    m->call_depth >= REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH) {
+		return;
+	}
+	m->calls[m->call_depth++] = (struct remappr_macro_frame){
+		.macro = m->macro, .step_idx = m->step_idx};
+	m->macro = &e->km->macros[index];
+	m->step_idx = 0U;
+}
+
+/* The current macro ended: resume its caller. False at the outermost macro. */
+static bool macro_return(struct remappr_macro_player *m)
+{
+	if (m->call_depth == 0U) {
+		return false;
+	}
+	m->call_depth--;
+	m->macro = m->calls[m->call_depth].macro;
+	m->step_idx = m->calls[m->call_depth].step_idx;
+	return true;
+}
+
+/* A step follows, in this macro or a caller's: the inter-step gap applies. */
+static bool macro_more_steps(const struct remappr_macro_player *m)
+{
+	if (m->step_idx < m->macro->num_steps) {
+		return true;
+	}
+	for (uint8_t i = 0; i < m->call_depth; i++) {
+		if (m->calls[i].step_idx < m->calls[i].macro->num_steps) {
+			return true;
+		}
+	}
+	return false;
+}
+#else
+static inline bool macro_return(struct remappr_macro_player *m)
+{
+	(void)m;
+	return false;
+}
+
+static inline bool macro_more_steps(const struct remappr_macro_player *m)
+{
+	return m->step_idx < m->macro->num_steps;
+}
+#endif
+
 /* Run steps until a WAIT (or a default inter-step / tap-hold gap) pauses
  * playback or the macro ends. keymap->macro_default_wait_ms inserts a gap
  * between steps and macro_default_tap_ms holds each TAP for that long before
@@ -120,8 +175,7 @@ void eng_macro_pump(struct remappr_engine *e)
 			if (m->pending_tap_usage != 0U) {
 				macro_release_usage(e, m->pending_tap_usage);
 				m->pending_tap_usage = 0U;
-				if (wait_ms != 0U &&
-				    m->step_idx < m->macro->num_steps) {
+				if (wait_ms != 0U && macro_more_steps(m)) {
 					m->waiting = true;
 					m->resume_us =
 						e->now_us + MS_US(wait_ms);
@@ -134,6 +188,9 @@ void eng_macro_pump(struct remappr_engine *e)
 			return; /* resumed by eng_macro_pos_released() */
 		}
 		if (m->step_idx >= m->macro->num_steps) {
+			if (macro_return(m)) {
+				continue; /* a called macro ended: its caller goes on */
+			}
 			eng_macro_release_all(e);
 			m->active = false;
 			m->macro = NULL;
@@ -178,6 +235,13 @@ void eng_macro_pump(struct remappr_engine *e)
 			}
 			inter_step_gap = false;
 			break;
+#if REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0
+		case REMAPPR_MACRO_CALL:
+			/* The called steps play as if inline: no gap of its own. */
+			macro_call(e, s->arg);
+			inter_step_gap = false;
+			break;
+#endif
 		default:
 			inter_step_gap = false;
 			break;
@@ -185,8 +249,7 @@ void eng_macro_pump(struct remappr_engine *e)
 
 		/* Default inter-step gap: pause between steps (never after the
 		 * last), unless the step already returned with its own timing. */
-		if (inter_step_gap && wait_ms != 0U &&
-		    m->step_idx < m->macro->num_steps) {
+		if (inter_step_gap && wait_ms != 0U && macro_more_steps(m)) {
 			m->waiting = true;
 			m->resume_us = e->now_us + MS_US(wait_ms);
 			return;
@@ -213,6 +276,9 @@ void eng_start_macro_direct(struct remappr_engine *e, uint16_t pos,
 	p->held_mods = 0U;
 	p->held_key_count = 0U;
 	p->pending_tap_usage = 0U;
+#if REMAPPR_BEHAVIOR_MACRO_CALL_DEPTH > 0
+	p->call_depth = 0U;
+#endif
 	eng_macro_pump(e);
 }
 

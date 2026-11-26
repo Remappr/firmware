@@ -75,6 +75,7 @@
 #define RMAC_RELEASE 2  /* arg = usage/mod: release                  */
 #define RMAC_WAIT    3  /* arg = milliseconds: pause before next step */
 #define RMAC_PAUSE   4  /* no arg: pause until the invoking key lifts */
+#define RMAC_CALL    5  /* arg = macro index: play that macro inline  */
 
 /* enum remappr_lock_action — &guilock / &secure param0 (state to apply). */
 #define RLK_OFF    0
