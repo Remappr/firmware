@@ -14,7 +14,8 @@
  * remappr_behavior cell. No identifiers from other firmware (keymap-dsl §0).
  *
  * Behaviors and aliases are generated from behaviors/<name>/behavior.yaml. This
- * file keeps the macro-step tokens.
+ * file keeps the macro-step tokens and pulls in the composite helpers
+ * (REMAPPR_MACRO / REMAPPR_TEXT / REMAPPR_MULTITAP / REMAPPR_MODSWAP).
  */
 
 #include <dt-bindings/remappr/behavior.h>
@@ -22,6 +23,8 @@
 
 #ifndef REMAPPR_BEHAVIOR_TOKENS_DTSI_
 #define REMAPPR_BEHAVIOR_TOKENS_DTSI_
+
+#include <remappr/behavior-helpers.h>
 
 / {
 	remappr_action_tokens: remappr-action-tokens {
@@ -50,6 +53,13 @@
 			compatible = "remappr,macro-step";
 			#action-cells = <1>;
 			macro-op = <RMAC_WAIT>;
+		};
+		/* No cells: hold the macro until the invoking key is released. Only
+		 * kept in the tree when a macro references it. */
+		/omit-if-no-ref/ mpause: mpause {
+			compatible = "remappr,macro-step-0";
+			#action-cells = <0>;
+			macro-op = <RMAC_PAUSE>;
 		};
 	};
 };

@@ -55,21 +55,13 @@
 			>;
 		};
 	};
+};
 
-	/* Composite + tuned action nodes referenced by layer_1. */
-	macro_hi: macro_hi {
-		compatible = "remappr,macro";
-		#action-cells = <0>;
-		bh-type = <RBH_MACRO>;
-		steps = <&key RK_H &key RK_I>;        /* types "hi" */
-	};
-	multitap_cx: multitap_cx {
-		compatible = "remappr,multitap";
-		#action-cells = <0>;
-		bh-type = <RBH_TAP_DANCE>;
-		term-ms = <130>;
-		steps = <&key RK_C>, <&key RK_X>;     /* 1 tap = C, 2 taps = X */
-	};
+/* Composite + tuned action nodes referenced by layer_1. */
+REMAPPR_MACRO(macro_hi, &key RK_H &key RK_I)                  /* types "hi" */
+REMAPPR_MULTITAP(multitap_cx, 130, &key RK_C, &key RK_X)    /* 1 tap = C, 2 taps = X */
+
+/ {
 	modtap_fast: modtap_fast {
 		compatible = "remappr,action-2";
 		#action-cells = <2>;
