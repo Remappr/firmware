@@ -391,9 +391,16 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 		 * kb_msgq rather than touching it from this (node_bus) thread. */
 		struct kb_event kev = {
 			.code = REMAPPR_KB_POINTER_CODE,
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_MOTION)
+			/* Its source rides along: buttons are held per source. */
+			.value = KB_POINTER_EVT_PACK_SRC(ev->src, ev->input_id >> 8,
+							 ev->input_id & 0xFFU,
+							 ev->pressed),
+#else
 			.value = KB_POINTER_EVT_PACK(ev->input_id >> 8,
 						     ev->input_id & 0xFFU,
 						     ev->pressed),
+#endif
 		};
 
 		if (k_msgq_put(&kb_msgq, &kev, K_NO_WAIT) != 0) {
@@ -405,8 +412,17 @@ static void kb_on_remote_input(const struct remappr_input_event *ev, void *user)
 			ev->pressed ? "down" : "up", ev->src);
 		break;
 	}
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_MOTION)
+	case REMAPPR_INPUT_MOTION:
+	case REMAPPR_INPUT_SCROLL:
+		/* D5: a mouse member's motion or scroll, summed for the run loop
+		 * (never one kb_msgq entry per record: that would crowd out a
+		 * key release). */
+		kb_pointer_remote_motion(ev);
+		break;
+#endif
 	default:
-		return; /* slider / touch / joystick kinds are reserved */
+		return; /* AXIS (D5 defers the joystick) and unknown kinds */
 	}
 }
 
@@ -482,6 +498,9 @@ static void kb_role_reset_caches(uint8_t role)
 	ARG_UNUSED(role);
 	remappr_cluster_fwd_reset();
 	kb_coordinator_reset_remote();
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_MOTION)
+	kb_pointer_reset_remote(); /* members' held buttons and pending motion */
+#endif
 }
 
 REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(kb_role_caches, kb_role_reset_caches);

@@ -1095,9 +1095,10 @@ a mouse member shares with a keyboard follower (ruling 2026-11-26):
 The boundary is the `remappr_hid_sink` the uplink already is: an image drives
 the arbiter, the uplink sink hands each report to the forwarder, and the image
 owns nothing cluster-side but its run-loop calls (`..._uplink_poll`,
-`..._fwd_retry`, `..._fwd_pending`). D5 part 3 adds the sink's `.mouse` op
-(buttons as POINTER edges, motion and scroll summed into MOTION / SCROLL
-records at report pace) and sets cap 13 from it.
+`..._fwd_retry`, `..._fwd_pending`). D5 part 3 added the sink's `.mouse` op
+(`CONFIG_REMAPPR_CLUSTER_FWD_MOUSE`, set by the mouse image; the keyboard ops
+are `CONFIG_REMAPPR_CLUSTER_FWD_KBD`): buttons as POINTER edges, motion and
+scroll summed into MOTION / SCROLL records at report pace (§9.2).
 
 The **coordinator side stays in the keyboard**
 (`app/remappr/src/node/keyboard/kb_node_bus.c`): the node-bus input sink, the
@@ -1106,9 +1107,9 @@ over the pure toolkit in `lib/config_blob/decode_cluster.c`). The keyboard is
 the only coordinator, the mouse is mode B only (ruling 8), and mode A works on
 keyboard positions, encoders and sliders, so it has one caller. Mode A's raw
 position cache stays there too, behind two forwarder hooks
-(`remappr_cluster_fwd_raw_retry` / `_raw_clear`). Part 3 adds the MOTION and
+(`remappr_cluster_fwd_raw_retry` / `_raw_clear`). Part 3 added the MOTION and
 SCROLL cases to that sink, into the pointer accumulator (`kb_pointer.c`) with
-per-source button tracking.
+per-source button tracking (`CONFIG_REMAPPR_CLUSTER_MOTION`, §9.2).
 
 ### 9.2 New input kinds
 
@@ -1154,6 +1155,45 @@ Rulings (2026-11-26):
    joystick member is out of D5 (its HIL needs only the mouse). The AXIS kind
    stays on the wire for it.
 
+**What D5 part 3 built** (2026-11-26):
+
+- **Member** (`subsys/remappr/cluster/cluster_fwd.c`, hidden
+  `CONFIG_REMAPPR_CLUSTER_FWD_MOUSE`, defaulted on by the mouse image once it
+  has `CONFIG_REMAPPR_CLUSTER`): the mouse's coalesced report goes through the
+  host-link arbiter as today, and the uplink sink's `.mouse` op hands it to
+  `remappr_cluster_fwd_mouse`, so records leave once per report. Each changed
+  button is a POINTER edge (op `REMAPPR_MOUSE_KEY`, the button in the low
+  byte). Motion and scroll add to int32 sums; each pass sends at most one
+  MOTION and one SCROLL record (`remappr_input_pair_pack`), and a record's part
+  leaves the sum only once the bus accepted it. What is left keeps
+  `remappr_cluster_fwd_pending` true and goes out one record per
+  `remappr_cluster_fwd_retry`, the run-loop calls a keyboard already makes. A
+  new coordinated stretch drops the sums and resends held buttons; the release
+  report the arbiter sends as it leaves the uplink still goes out.
+- **Parent check** (ruling 6): the mouse's uplink is ready only while
+  `remappr_node_bus_upstream_caps()` has cap 13, so under a parent without it
+  the member types alone through the same hysteresis as a lost link.
+- **Coordinator** (`kb_node_bus.c`, `kb_pointer.c`, hidden
+  `CONFIG_REMAPPR_CLUSTER_MOTION` = HID mouse interface + keyboard HID +
+  cluster): MOTION and SCROLL are summed under a spinlock on the node_bus RX
+  thread, the run loop is woken, and the next `kb_pointer_tick` adds the sum to
+  the pointer accumulator unshaped. They never take a `kb_msgq` entry, so a
+  motion flood cannot drop a key release. Pointer edges carry their source id
+  through `kb_msgq`, and buttons are held per source (the coordinator's own
+  keys as one more source), so one source's release never clears another's
+  hold. The node advertises cap 13; AXIS and unknown kinds are still dropped.
+- **Images**: only `nucleo_u5a5.bench14.node_bus_main` builds the coordinator
+  side (node bus + HID mouse). No image builds the member yet: the mouse image
+  has no node bus until part 4, which also wires the mouse run loop's
+  `remappr_cluster_uplink_register` / `_poll` and `remappr_cluster_fwd_retry` /
+  `_pending` calls and the node-bus start.
+- **Test**: `tests/cluster_mouse` joins the real member forwarder and uplink
+  sink to the real coordinator sink and accumulator over a stubbed bus: motion
+  with remainder carry, remainder joining the next report, scroll, button
+  edges, per-source buttons, a parent without cap 13, a refused record, a
+  1000-record motion flood with a key and a button release behind it, AXIS
+  dropped.
+
 Resolved keyboard usages (tap B) ride the record's 16-bit `input_id`, so the
 international and LANG usages 0x78..0xA7 already fit. The coordinator sends them
 on its own host link through the KBD_EXT path (§2.3), and CLUSTER_UPLINK carries
@@ -1187,8 +1227,9 @@ BATTERY_STATE. HELLO is at most 55 bytes.
 **Who sets MOTION and AXES** (ruling 6, 2026-11-26). A member sends MOTION,
 SCROLL or AXIS only to a parent that advertises the bit. A coordinator sets
 bit 13 only when its image builds the HID mouse interface; without it the bit
-stays clear and a mouse member runs alone on its own host link. Until D5 part
-3 no image sets either bit, and the coordinator drops kinds it does not handle
+stays clear and a mouse member runs alone on its own host link. Since D5 part
+3 a node with `CONFIG_REMAPPR_CLUSTER_MOTION` sets bit 13 in its HELLO; nobody
+sets bit 14, and the coordinator drops kinds it does not handle
 (`kb_node_bus.c`).
 
 ROSTER_SYNC carries only the coordinator's id: its old reserved byte becomes a
@@ -1340,9 +1381,10 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 - **PRs, in order:** (1) wire: kinds 0x6–0x8, caps 13–14, codec helpers;
   (2) move the follower forwarder and the uplink sink to
   `subsys/remappr/cluster/` (the coordinator's resolve/place stays in the
-  keyboard, §9.1), keyboard byte-identical; (3) mouse uplink: the coordinator's uplink takes mouse ops,
-  sets cap 13 and handles MOTION/SCROLL; (4) mouse member on the nRF52840 DK
-  (node-bus overlay, size budget); (5) HIL.
+  keyboard, §9.1), keyboard byte-identical; (3) mouse uplink: the member's uplink takes mouse ops,
+  the coordinator sets cap 13 and handles MOTION/SCROLL (done, §9.2); (4) mouse
+  member on the nRF52840 DK (node bus on the mouse image, its run-loop calls,
+  node-bus overlay, size budget); (5) HIL.
 - **Watch:** the coordinator sums incoming motion under a spinlock, not one
   queue entry per record (a full queue would drop a release); buttons tracked
   per source in the pointer accumulator; the mouse image's ROM budget (133,120

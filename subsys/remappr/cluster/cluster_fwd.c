@@ -27,6 +27,10 @@
 #include <remappr/hid_report.h>
 #include <remappr/node_bus.h>
 #include <remappr/node_proto.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+#include <remappr/behavior_table.h> /* REMAPPR_MOUSE_KEY */
+#include <remappr/mouse.h>          /* struct remappr_radio_mouse, buttons */
+#endif
 
 LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
 
@@ -66,6 +70,101 @@ void remappr_cluster_fwd_mark_dirty(void)
 {
 	fwd_dirty = true;
 }
+#endif
+
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+/* D5 (§9.2): a mouse member's pointer report. Buttons diff to POINTER edges
+ * (mode B, ruling 8); motion and scroll, already scaled and accelerated here
+ * (ruling 3), are summed and leave as at most one MOTION and one SCROLL record
+ * per pass (ruling 2), each half saturated to i8 with the rest carried into the
+ * next record (ruling 1). A pass runs per report and, while anything is left,
+ * per run-loop retry. */
+static int32_t mfwd_dx, mfwd_dy, mfwd_v, mfwd_h;
+static uint8_t mfwd_btn_want, mfwd_btn_sent;
+static atomic_t mfwd_reset;
+
+/* Taken only while coordinated: the release report the arbiter sends the
+ * uplink as it leaves it must still diff against what the coordinator holds. */
+static void mfwd_take_reset(void)
+{
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	if (!remappr_cluster_uplink_active()) {
+		return;
+	}
+#endif
+	if (!atomic_cas(&mfwd_reset, 1, 0)) {
+		return;
+	}
+	/* A new coordinated stretch: the coordinator holds nothing of ours (the
+	 * departure released it), and motion summed before belongs to no link. */
+	mfwd_dx = 0;
+	mfwd_dy = 0;
+	mfwd_v = 0;
+	mfwd_h = 0;
+	mfwd_btn_sent = 0U;
+}
+
+/* One record of the pair; the remainder stays only once the bus took it. */
+static void mfwd_send_pair(uint8_t kind, int32_t *hi, int32_t *lo)
+{
+	struct remappr_input_event ev;
+	int32_t h = *hi;
+	int32_t l = *lo;
+
+	if (h == 0 && l == 0) {
+		return;
+	}
+	(void)remappr_input_pair_pack(kind, &h, &l, &ev);
+	if (remappr_cluster_fwd_submit(kind, ev.input_id, false, 0U)) {
+		*hi = h;
+		*lo = l;
+	}
+}
+
+static void mfwd_sync(void)
+{
+	const uint8_t diff = mfwd_btn_want ^ mfwd_btn_sent;
+
+	for (uint8_t b = 0U; b <= REMAPPR_MOUSE_BUTTON_MAX; b++) {
+		const uint8_t m = (uint8_t)BIT(b);
+		const bool now = (mfwd_btn_want & m) != 0U;
+
+		if ((diff & m) == 0U ||
+		    !remappr_cluster_fwd_submit(REMAPPR_INPUT_POINTER,
+						(uint16_t)((REMAPPR_MOUSE_KEY << 8) | b), now, 0U)) {
+			continue; /* unchanged, or refused: the next pass retries it */
+		}
+		mfwd_btn_sent ^= m;
+	}
+	mfwd_send_pair(REMAPPR_INPUT_MOTION, &mfwd_dx, &mfwd_dy);
+	mfwd_send_pair(REMAPPR_INPUT_SCROLL, &mfwd_v, &mfwd_h);
+}
+
+static bool mfwd_owed(void)
+{
+	return mfwd_btn_want != mfwd_btn_sent || mfwd_dx != 0 || mfwd_dy != 0 ||
+	       mfwd_v != 0 || mfwd_h != 0 || atomic_get(&mfwd_reset) != 0;
+}
+
+void remappr_cluster_fwd_mouse(const struct remappr_radio_mouse *report)
+{
+	mfwd_take_reset();
+	mfwd_dx += report->dx;
+	mfwd_dy += report->dy;
+	mfwd_v += report->wheel;
+	mfwd_h += report->hwheel;
+	mfwd_btn_want = report->buttons;
+	mfwd_sync();
+}
+#define FWD_MOUSE_OWED() mfwd_owed()
+#else
+#define FWD_MOUSE_OWED() false
+#endif /* CONFIG_REMAPPR_CLUSTER_FWD_MOUSE */
+
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
+#define FWD_KBD_OWED() (fwd_dirty || atomic_get(&fwd_reset) != 0)
+#else
+#define FWD_KBD_OWED() false
 #endif
 
 /* Push every difference between what the coordinator was sent and what this
@@ -183,9 +282,13 @@ void remappr_cluster_fwd_retry(void)
 		return; /* alone: nothing goes upstream (§5.4) */
 	}
 #endif
-	if (fwd_dirty || atomic_get(&fwd_reset) != 0) {
+	if (FWD_KBD_OWED()) {
 		fwd_sync();
 	}
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+	mfwd_take_reset();
+	mfwd_sync();
+#endif
 }
 
 bool remappr_cluster_fwd_pending(void)
@@ -195,7 +298,7 @@ bool remappr_cluster_fwd_pending(void)
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	       remappr_cluster_uplink_active() &&
 #endif
-	       (fwd_dirty || atomic_get(&fwd_reset) != 0);
+	       (FWD_KBD_OWED() || FWD_MOUSE_OWED());
 }
 
 void remappr_cluster_fwd_pointer(uint8_t op, uint8_t code, bool pressed)
@@ -214,6 +317,9 @@ void remappr_cluster_fwd_pointer(uint8_t op, uint8_t code, bool pressed)
 void remappr_cluster_fwd_reset(void)
 {
 	atomic_set(&fwd_reset, 1);
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+	atomic_set(&mfwd_reset, 1);
+#endif
 	remappr_app_loop_wake(); /* the run loop re-syncs the forward caches */
 }
 

@@ -36,6 +36,12 @@ config REMAPPR_CLUSTER_LATE_US
 	  on the link counts in capture order. The default is the wired
 	  budget (< 2 ms added p99).
 
+# A coordinator with the HID mouse interface takes a mouse member's motion,
+# scroll and buttons into its pointer report and advertises cap 13 (D5,
+# docs/universal-device-model.md §9.3 ruling 6).
+config REMAPPR_CLUSTER_MOTION
+	default y if REMAPPR_HID_MOUSE && REMAPPR_HID && REMAPPR_CLUSTER
+
 config REMAPPR_KB_CONFIG_SYNC
 	bool "Replicate the coordinator's config to cluster members"
 	depends on REMAPPR_NODE_BUS && REMAPPR_CLUSTER && REMAPPR_DEVICE_CONFIG
