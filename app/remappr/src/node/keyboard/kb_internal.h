@@ -157,6 +157,14 @@ uint8_t kb_num_encoders(void);
 #define KB_POINTER_EVT_OP(v)      ((uint8_t)(((uint32_t)(v) >> 16) & 0xFFU))
 #define KB_POINTER_EVT_CODE(v)    ((uint8_t)(((uint32_t)(v) >> 8) & 0xFFU))
 #define KB_POINTER_EVT_PRESSED(v) (((uint32_t)(v) & 1U) != 0U)
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+/* With D5's per-source buttons the edge also carries its source short id in
+ * the top byte. */
+#define KB_POINTER_EVT_PACK_SRC(src, op, code, pressed)                        \
+	((int32_t)(((uint32_t)(src) << 24) |                                   \
+		   (uint32_t)KB_POINTER_EVT_PACK(op, code, pressed)))
+#define KB_POINTER_EVT_SRC(v) ((uint8_t)((uint32_t)(v) >> 24))
+#endif
 
 /* Which encoder the input device @p src is: its rank among the board's
  * ENCODER parts (devicetree order), or -1 when @p src is not an encoder. The
@@ -184,6 +192,20 @@ void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitud
 void kb_pointer_tick(void);
 /* True while a move/scroll direction is held: the run loop then ticks. */
 bool kb_pointer_busy(void);
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+struct remappr_input_event;
+/* D5 (§9.2): a member's pointer edge, on the run-loop thread. A button is held
+ * per source, so another source's release never clears it; a move / scroll
+ * direction goes to kb_pointer_action. */
+void kb_pointer_remote_edge(uint8_t src, uint8_t op, uint8_t code, bool pressed);
+/* A member's MOTION or SCROLL record, on the node_bus RX thread: summed under a
+ * spinlock and taken by the run loop's next kb_pointer_tick(), never queued. */
+void kb_pointer_remote_motion(const struct remappr_input_event *ev);
+/* A runtime role change (the §N5a observer, node_bus thread): drop the members'
+ * pending motion now, and have the run loop release every member's held button
+ * and send the report, as a departure's synthesized releases would. */
+void kb_pointer_reset_remote(void);
+#endif
 #else
 static inline void kb_pointer_action(uint8_t op, uint8_t code, bool pressed,
 				     uint16_t magnitude)
