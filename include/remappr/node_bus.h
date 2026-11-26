@@ -423,6 +423,13 @@ bool remappr_node_bus_src_geometry(uint8_t src, uint8_t *rows_out, uint8_t *cols
 				   uint16_t *encoder_out, uint16_t *pointer_out);
 
 /**
+ * The HELLO caps (REMAPPR_NODE_CAP_*) of this node's parent: the peer on its
+ * upstream port, 0 with no upstream or before its HELLO. A member checks it
+ * before it sends a kind the parent may not take (MOTION, D5 ruling 6).
+ */
+uint32_t remappr_node_bus_upstream_caps(void);
+
+/**
  * Whether this node forwards RAW physical positions upstream (§N4c mode A) right
  * now: true only for a FOLLOWER whose config selected fwd_mode PHYSICAL and whose
  * upstream coordinator advertised REMAPPR_NODE_CAP_POSITION (per-link negotiation).

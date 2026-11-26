@@ -12,6 +12,11 @@
  * leaves and kept off the new one until it is pressed again (ruling
  * 2026-11-19). A coordinator never uses it.
  *
+ * A keyboard's uplink takes the keyboard, consumer and system-control reports
+ * (CONFIG_REMAPPR_CLUSTER_FWD_KBD); a mouse member's takes the pointer report
+ * (CONFIG_REMAPPR_CLUSTER_FWD_MOUSE, D5) and is ready only under a parent that
+ * advertises cap 13 (MOTION), so under any other the mouse types alone.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -27,10 +32,15 @@
 #include <remappr/host_link.h>
 #include <remappr/hid_report.h>
 #include <remappr/node_bus.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+#include <remappr/node_proto.h> /* REMAPPR_NODE_CAP_MOTION */
+#endif
 
 LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
 static struct remappr_kbd_state up_state;
+#endif
 static struct remappr_cluster_hyst hyst;
 static uint8_t mode = REMAPPR_CLUSTER_MODE_AUTO;
 static atomic_t active;
@@ -91,7 +101,13 @@ static bool uplink_ready(void)
 	/* §5.9: a coordinator of another firmware major is not typed through. */
 	const bool in = mode != REMAPPR_CLUSTER_MODE_ALONE &&
 			remappr_node_bus_my_short_id() != 0U &&
-			remappr_cluster_coordinator_major_ok();
+			remappr_cluster_coordinator_major_ok()
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+			/* D5 ruling 6: motion goes only to a parent that takes it;
+			 * otherwise this member runs alone on its own host link. */
+			&& (remappr_node_bus_upstream_caps() & REMAPPR_NODE_CAP_MOTION) != 0U
+#endif
+			;
 	const bool out = remappr_cluster_hyst_step(&hyst, in, k_uptime_get(),
 						   CONFIG_REMAPPR_CLUSTER_FALLBACK_MS);
 
@@ -99,6 +115,7 @@ static bool uplink_ready(void)
 	return out;
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
 static void uplink_set_key(uint8_t usage, bool pressed)
 {
 	remappr_kbd_set_key(&up_state, usage, pressed);
@@ -134,17 +151,31 @@ static int uplink_sysctrl(uint16_t usage)
 	remappr_cluster_fwd_sysctrl(usage);
 	return 0;
 }
+#endif /* CONFIG_REMAPPR_CLUSTER_FWD_KBD */
+
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+static int uplink_mouse(const struct remappr_radio_mouse *report)
+{
+	remappr_cluster_fwd_mouse(report);
+	return 0;
+}
+#endif
 
 static const struct remappr_hid_sink uplink_sink = {
 	.name = "cluster uplink",
 	.priority = REMAPPR_HID_SINK_PRIO_CLUSTER_UPLINK,
 	.ready = uplink_ready,
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
 	.set_key = uplink_set_key,
 	.set_modifiers = uplink_set_modifiers,
 	.set_state = uplink_set_state,
 	.submit = uplink_submit,
 	.consumer = uplink_consumer,
 	.sysctrl = uplink_sysctrl,
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+	.mouse = uplink_mouse,
+#endif
 	.isolated = true,
 };
 

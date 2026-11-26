@@ -84,8 +84,8 @@
   "used_rom": 147456
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14.node_bus_main@nucleo_u5a5zj_q/stm32u5a5xx": {
-  "used_ram": 82432,
-  "used_rom": 193536
+  "used_ram": 82688,
+  "used_rom": 194560
  },
  "app.remappr.keyboard.nucleo_u5a5.bench14@nucleo_u5a5zj_q/stm32u5a5xx": {
   "used_ram": 57856,

@@ -47,12 +47,24 @@ void remappr_cluster_fwd_track_sysctrl(uint16_t usage);
  *  refused edge is not retried (an edge carries no state to resync from). */
 void remappr_cluster_fwd_pointer(uint8_t op, uint8_t code, bool pressed);
 
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+struct remappr_radio_mouse;
+
+/** Forward one pointer report (D5, §9.2): each changed button as a POINTER
+ *  edge (op REMAPPR_MOUSE_KEY), its motion and scroll added to the carried sums
+ *  that leave as at most one MOTION and one SCROLL record per pass. What is
+ *  left goes out from remappr_cluster_fwd_retry(), which keeps
+ *  remappr_cluster_fwd_pending() true until it is gone. */
+void remappr_cluster_fwd_mouse(const struct remappr_radio_mouse *report);
+#endif
+
 /** Submit one forward edge captured @p age_us ago (0 = now). The sequence
  *  number advances only for an accepted edge. @return true when accepted. */
 bool remappr_cluster_fwd_submit(uint8_t kind, uint16_t input_id, bool pressed,
 				uint32_t age_us);
 
-/** Re-send every edge the bus refused. A coordinator, or a follower alone
+/** Re-send every edge the bus refused, and (a mouse member) the next MOTION /
+ *  SCROLL record of what is still summed. A coordinator, or a follower alone
  *  (§5.4), sends nothing. Cheap when nothing is pending. */
 void remappr_cluster_fwd_retry(void);
 

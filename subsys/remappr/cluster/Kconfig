@@ -47,14 +47,40 @@ config REMAPPR_CLUSTER_FALLBACK_MS
 	  has been up this long again, so a flapping wire cannot type a key
 	  twice or leave one held.
 
-config REMAPPR_CLUSTER_FWD
+config REMAPPR_CLUSTER_FWD_KBD
 	bool
 	default y if REMAPPR_HID && REMAPPR_BEHAVIOR
 	help
+	  The forwarder takes keyboard, consumer and system-control reports
+	  (and the uplink sink their ops): the images that resolve them, the
+	  keyboard.
+
+config REMAPPR_CLUSTER_FWD_MOUSE
+	bool
+	depends on REMAPPR_HID_MOUSE
+	help
+	  docs/universal-device-model.md §9.2: the forwarder takes the pointer
+	  report (the uplink sink's mouse op): buttons as POINTER edges, motion
+	  and scroll summed into MOTION / SCROLL records at report pace, sent
+	  only to a parent that advertises cap 13 (MOTION). Set by the mouse
+	  image.
+
+config REMAPPR_CLUSTER_FWD
+	bool
+	default y if REMAPPR_CLUSTER_FWD_KBD || REMAPPR_CLUSTER_FWD_MOUSE
+	help
 	  docs/universal-device-model.md §9.1: a follower forwards its
-	  function reports (keyboard, consumer, system control, pointer edges)
-	  upstream to its coordinator (cluster_fwd.c). Built in the images
-	  that resolve reports to forward: the keyboard.
+	  function reports (keyboard, consumer, system control, pointer edges,
+	  pointer motion) upstream to its coordinator (cluster_fwd.c).
+
+config REMAPPR_CLUSTER_MOTION
+	bool
+	help
+	  docs/universal-device-model.md §9.3, ruling 6: this node takes a
+	  member's MOTION and SCROLL records into its own pointer report and
+	  advertises cap 13 (MOTION). Set by an image that builds the HID
+	  mouse interface and merges remote input: the keyboard coordinator.
+	  Without it the bit stays clear and a mouse member runs alone.
 
 config REMAPPR_CLUSTER_UPLINK
 	bool "Cluster uplink: a follower types through its coordinator"
