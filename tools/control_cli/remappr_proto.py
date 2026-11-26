@@ -468,7 +468,18 @@ EVT_ROLE = 0x01             # event id: payload u8 role | u8 flags | u16 term LE
 
 # enum remappr_input_kind (include/remappr/node_proto_msg.h), append-only.
 INPUT_KIND_NAMES = {0x0: "key", 0x1: "encoder", 0x2: "pointer", 0x3: "consumer",
-                    0x4: "sysctrl", 0x5: "slider"}
+                    0x4: "sysctrl", 0x5: "slider", 0x6: "motion", 0x7: "scroll",
+                    0x8: "axis"}
+
+# REMAPPR_NODE_CAP_* (include/remappr/node_proto_msg.h): the node-bus HELLO caps
+# word, append-only. Bit 18 (EVENT_STAMP) is reserved.
+NODE_CAP_NAMES = {
+    0: "display", 1: "rgb", 2: "battery", 3: "haptics", 4: "encoder",
+    5: "pointer", 6: "role-status", 7: "input-refresh", 8: "position",
+    9: "elect-mac", 10: "baud-switch", 11: "geometry", 12: "sliders",
+    13: "motion", 14: "axes", 15: "cluster-id", 16: "side", 17: "rucp-relay",
+    19: "power-level",
+}
 
 STATUS_NAMES = {
     0: "OK",
