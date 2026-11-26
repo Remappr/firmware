@@ -65,6 +65,112 @@ ZTEST(node_proto_input_event, test_slider_layout)
 	expect_eq(&ev, &back);
 }
 
+/* Any-device clusters (device model §9.2): frozen kind values and cap bits. */
+ZTEST(node_proto_input_event, test_any_device_wire_values)
+{
+	zassert_equal(REMAPPR_INPUT_MOTION, 0x6, "frozen wire value");
+	zassert_equal(REMAPPR_INPUT_SCROLL, 0x7, "frozen wire value");
+	zassert_equal(REMAPPR_INPUT_AXIS, 0x8, "frozen wire value");
+	zassert_equal(REMAPPR_NODE_CAP_MOTION, 1u << 13, "frozen cap bit");
+	zassert_equal(REMAPPR_NODE_CAP_AXES, 1u << 14, "frozen cap bit");
+}
+
+/* MOTION through the wire: dx in input_id's high byte, dy in its low byte,
+ * never `pressed`, and the caller's seq untouched. */
+ZTEST(node_proto_input_event, test_motion_roundtrip)
+{
+	struct remappr_input_event ev = {.pressed = true, .seq = 3, .src = 0x07};
+	struct remappr_input_event back;
+	uint8_t wire[REMAPPR_INPUT_EVENT_LEN];
+	int32_t dx = -5, dy = 100;
+	int8_t hi, lo;
+
+	zassert_equal(remappr_input_pair_pack(REMAPPR_INPUT_MOTION, &dx, &dy, &ev),
+		      REMAPPR_NP_OK);
+	zassert_equal(dx, 0, "all of dx sent");
+	zassert_equal(dy, 0, "all of dy sent");
+	zassert_equal(remappr_input_event_encode(&ev, wire), REMAPPR_NP_OK);
+	zassert_equal(wire[0], 0x63, "kind 6, not pressed, seq 3");
+	zassert_equal(wire[3], 0xFB, "dx -5 in the high byte");
+	zassert_equal(wire[2], 100, "dy in the low byte");
+	zassert_equal(remappr_input_event_decode(wire, &back), REMAPPR_NP_OK);
+	zassert_equal(remappr_input_pair_unpack(&back, &hi, &lo), REMAPPR_NP_OK);
+	zassert_equal(hi, -5);
+	zassert_equal(lo, 100);
+}
+
+/* An out-of-range delta saturates to i8 and the rest stays with the caller
+ * for the next record, so no motion is lost. */
+ZTEST(node_proto_input_event, test_pair_saturates_with_remainder)
+{
+	struct remappr_input_event ev = {0};
+	int32_t v = 300, h = -1000;
+	int8_t a, b;
+	int32_t sent_v = 0, sent_h = 0;
+
+	zassert_equal(remappr_input_pair_pack(REMAPPR_INPUT_SCROLL, &v, &h, &ev),
+		      REMAPPR_NP_OK);
+	zassert_equal(ev.kind, REMAPPR_INPUT_SCROLL);
+	zassert_false(ev.pressed);
+	zassert_equal(remappr_input_pair_unpack(&ev, &a, &b), REMAPPR_NP_OK);
+	zassert_equal(a, INT8_MAX);
+	zassert_equal(b, INT8_MIN);
+	zassert_equal(v, 300 - 127, "remainder kept");
+	zassert_equal(h, -1000 + 128, "remainder kept");
+
+	/* Draining the remainder sends exactly the original totals. */
+	sent_v = a;
+	sent_h = b;
+	while (v != 0 || h != 0) {
+		zassert_equal(remappr_input_pair_pack(REMAPPR_INPUT_SCROLL, &v, &h,
+						      &ev), REMAPPR_NP_OK);
+		zassert_equal(remappr_input_pair_unpack(&ev, &a, &b), REMAPPR_NP_OK);
+		sent_v += a;
+		sent_h += b;
+	}
+	zassert_equal(sent_v, 300);
+	zassert_equal(sent_h, -1000);
+}
+
+ZTEST(node_proto_input_event, test_pair_rejects_other_kinds)
+{
+	struct remappr_input_event ev = {.kind = REMAPPR_INPUT_KEY};
+	int32_t x = 1, y = 1;
+	int8_t a, b;
+
+	zassert_equal(remappr_input_pair_pack(REMAPPR_INPUT_AXIS, &x, &y, &ev),
+		      REMAPPR_NP_EINVAL);
+	zassert_equal(x, 1, "nothing taken on a refusal");
+	zassert_equal(remappr_input_pair_pack(REMAPPR_INPUT_MOTION, NULL, &y, &ev),
+		      REMAPPR_NP_EINVAL);
+	zassert_equal(remappr_input_pair_unpack(&ev, &a, &b), REMAPPR_NP_EINVAL);
+}
+
+/* AXIS: the rank rides the 3-bit seq field, the i16 value input_id. */
+ZTEST(node_proto_input_event, test_axis_rank_in_seq)
+{
+	struct remappr_input_event ev = {.pressed = true, .src = 0x09};
+	struct remappr_input_event back;
+	uint8_t wire[REMAPPR_INPUT_EVENT_LEN];
+	uint8_t rank;
+	int16_t value;
+
+	zassert_equal(remappr_input_axis_pack(5, -12345, &ev), REMAPPR_NP_OK);
+	zassert_false(ev.pressed);
+	zassert_equal(remappr_input_event_encode(&ev, wire), REMAPPR_NP_OK);
+	zassert_equal(wire[0], 0x85, "kind 8, not pressed, rank 5 in seq");
+	zassert_equal(remappr_input_event_decode(wire, &back), REMAPPR_NP_OK);
+	zassert_equal(remappr_input_axis_unpack(&back, &rank, &value), REMAPPR_NP_OK);
+	zassert_equal(rank, 5);
+	zassert_equal(value, -12345);
+
+	zassert_equal(remappr_input_axis_pack(REMAPPR_INPUT_AXIS_RANK_MAX + 1, 0, &ev),
+		      REMAPPR_NP_EINVAL);
+	back.kind = REMAPPR_INPUT_MOTION;
+	zassert_equal(remappr_input_axis_unpack(&back, &rank, &value),
+		      REMAPPR_NP_EINVAL);
+}
+
 ZTEST(node_proto_input_event, test_encode_decode_roundtrip)
 {
 	for (uint8_t kind = 0; kind <= 0x0F; kind++) {

@@ -116,7 +116,22 @@ enum remappr_input_kind {
 	 * `pressed` reserved (0). The position is absolute, so a lost event heals
 	 * at the next move. Append-only wire value. */
 	REMAPPR_INPUT_SLIDER   = 0x5,
-	/* 0x6..0xF reserved (touch/joystick, §12). */
+	/* Any-device clusters (docs/universal-device-model.md §9.2, D5). The next
+	 * three kinds are sent with `pressed` = 0, so a relay that predates them
+	 * does not track them as held keys. They are built with
+	 * remappr_input_pair_pack / remappr_input_axis_pack (below).
+	 * MOTION: relative pointer motion, input_id = (i8 dx << 8) | (u8)i8 dy,
+	 * saturated; the sender carries what did not fit into its next record.
+	 * Sent only to a peer with REMAPPR_NODE_CAP_MOTION. Append-only value. */
+	REMAPPR_INPUT_MOTION   = 0x6,
+	/* SCROLL: input_id = (i8 v << 8) | (u8)i8 h, as MOTION; same cap. */
+	REMAPPR_INPUT_SCROLL   = 0x7,
+	/* AXIS: input_id = i16 absolute value; the member's resolved report axis
+	 * (0..REMAPPR_INPUT_AXIS_RANK_MAX) rides the 3-bit `seq` field, which no
+	 * receiver reads. A lost event heals at the next move. Sent only to a
+	 * peer with REMAPPR_NODE_CAP_AXES. Append-only value. */
+	REMAPPR_INPUT_AXIS     = 0x8,
+	/* 0x9..0xF free. */
 };
 
 /* ---- return codes -------------------------------------------------------- */
@@ -224,6 +239,39 @@ int remappr_input_event_deframe(const uint8_t *frame, size_t len,
  * not when it arrived. @p ts16 == 0 (unstamped: mode-B or pre-sync) -> 0.
  */
 uint32_t remappr_input_event_age_us(uint16_t ts16, uint32_t root_now_us);
+
+/** Highest AXIS rank: it rides the 3-bit `seq` field. */
+#define REMAPPR_INPUT_AXIS_RANK_MAX 7U
+
+/**
+ * Fill @p ev's kind, `pressed` (0) and input_id as a MOTION or SCROLL record
+ * (@p kind) from the accumulated pair @p hi (dx / v) and @p lo (dy / h). Each
+ * value saturates to i8 and the part sent is subtracted, so @p hi and @p lo
+ * keep the remainder for the next record. src, seq and timestamp are the
+ * caller's. @return REMAPPR_NP_OK, or REMAPPR_NP_EINVAL for a NULL argument or
+ * another kind.
+ */
+int remappr_input_pair_pack(uint8_t kind, int32_t *hi, int32_t *lo,
+			    struct remappr_input_event *ev);
+
+/** The i8 pair a MOTION or SCROLL @p ev carries (dx, dy / v, h).
+ *  @return REMAPPR_NP_OK, or REMAPPR_NP_EINVAL for a NULL argument or another kind. */
+int remappr_input_pair_unpack(const struct remappr_input_event *ev, int8_t *hi,
+			      int8_t *lo);
+
+/**
+ * Fill @p ev's kind, `pressed` (0), seq (the axis @p rank) and input_id (the
+ * absolute @p value) as an AXIS record. src and timestamp are the caller's.
+ * @return REMAPPR_NP_OK, or REMAPPR_NP_EINVAL for a NULL @p ev or a rank above
+ * REMAPPR_INPUT_AXIS_RANK_MAX.
+ */
+int remappr_input_axis_pack(uint8_t rank, int16_t value,
+			    struct remappr_input_event *ev);
+
+/** The axis rank and value an AXIS @p ev carries.
+ *  @return REMAPPR_NP_OK, or REMAPPR_NP_EINVAL for a NULL argument or another kind. */
+int remappr_input_axis_unpack(const struct remappr_input_event *ev, uint8_t *rank,
+			      int16_t *value);
 
 /* ==========================================================================
  * CONTROL (slow path), §12 — 14-byte header + payload + CRC-16
@@ -394,8 +442,12 @@ enum remappr_node_cap {
 	 * and resolves its SLIDER input events. Gated by the bit; a coordinator
 	 * without it ignores the byte and the follower's slider moves. */
 	REMAPPR_NODE_CAP_SLIDERS = 1u << 12,
-	/* Bits 13 (MOTION) and 14 (AXES) are reserved for any-device clusters
-	 * (docs/universal-device-model.md §9.3, D5). */
+	/* Any-device clusters (docs/universal-device-model.md §9.3, D5): the node
+	 * sends and accepts MOTION and SCROLL input events. A member sends them
+	 * only to a parent that advertises the bit. */
+	REMAPPR_NODE_CAP_MOTION = 1u << 13,
+	/* As MOTION, for AXIS input events. */
+	REMAPPR_NODE_CAP_AXES = 1u << 14,
 	/* §5.1 cluster identity: HELLO carries the cluster tail
 	 * (REMAPPR_HELLO_CLUSTER_WIRE) and ROSTER_SYNC the coordinator's cluster id
 	 * (REMAPPR_ROSTER_FLAG_CLUSTER). Set only by an image with

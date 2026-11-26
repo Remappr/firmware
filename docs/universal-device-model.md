@@ -1077,30 +1077,57 @@ The radio PHY seam stays chip-agnostic (§12b): ESB peer goes through
 
 ### 9.1 Move the cluster code out of the keyboard
 
-`app/keyboard_node/src/kb_node_bus.c` (688 lines) holds the coordinator's
-resolve/place logic and the follower's forward path. It moves to
-`subsys/remappr/cluster/` and works on function reports instead of keyboard
-state, so a mouse or joystick member uses the same code.
+`app/remappr/src/node/keyboard/kb_node_bus.c` (747 lines) holds the
+coordinator's resolve/place logic and the follower's forward path; the placer
+is in `kb_config.c` and the uplink ops (key, consumer, system control only) in
+`kb_uplink.c`. `subsys/remappr/cluster/` holds only the D3 identity code today.
+The resolve/place and forward code moves there (D5 part 2, keyboard
+byte-identical) and works on function reports instead of keyboard state, so a
+mouse member uses the same code.
 
 ### 9.2 New input kinds
 
-The node-bus input record has a 4-bit kind (`node_proto_msg.h:96-113`). Taken:
-KEY 0x0, ENCODER 0x1, POINTER 0x2, CONSUMER 0x3, SYSCTRL 0x4, SLIDER 0x5.
-0x6–0xF are free.
+The node-bus input record has a 4-bit kind (`enum remappr_input_kind`,
+`include/remappr/node_proto_msg.h`). Taken: KEY 0x0, ENCODER 0x1, POINTER 0x2,
+CONSUMER 0x3, SYSCTRL 0x4, SLIDER 0x5, and from D5 part 1 MOTION 0x6, SCROLL 0x7,
+AXIS 0x8. 0x9–0xF are free.
 
 `REMAPPR_INPUT_POINTER` carries **pointer action edges**, not motion: a key bound
 to a mouse button or a move key is forwarded as an edge and the coordinator runs
-the accumulator (`app/keyboard_node/src/kb_pointer.c:17-19`,
-`kb_node_bus.c:585`). A trackball member needs real motion, so:
+the accumulator (`app/remappr/src/node/keyboard/kb_pointer.c:17-19`,
+`kb_node_bus.c:638`). A trackball member needs real motion, so:
 
 | Kind | Name | Record |
 | --- | --- | --- |
-| 0x6 | MOTION | `i16 dx, i16 dy` (accumulated since last send, saturating) |
-| 0x7 | SCROLL | `i16 v, i16 h` |
-| 0x8 | AXIS | `u8 axis_rank, i16 value` (absolute; a lost event heals at the next move) |
+| 0x6 | MOTION | `input_id` = `i8 dx` (high byte) \| `i8 dy` (low byte), accumulated since the last send |
+| 0x7 | SCROLL | `input_id` = `i8 v` \| `i8 h`, as MOTION |
+| 0x8 | AXIS | `input_id` = `i16 value` (absolute; a lost event heals at the next move); the axis rank in the 3-bit `seq` field |
 
-MOTION and SCROLL coalesce: the follower sends at most one record per cluster
-tick, so a 1 kHz sensor does not flood a UART.
+The record stays the fixed 6 bytes, recognised by its length
+(`node_bus_rx.c`), so the codec does not change. All three kinds are sent with
+`pressed` = 0: a relay that predates them tracks any record with `pressed` = 1
+as a held key it would release on a departure, and a current relay skips the
+three kinds in its press tracking (`nb_track_press`). `lib/node_proto/input_motion.c`
+packs and unpacks them (`remappr_input_pair_pack` / `remappr_input_axis_pack`).
+
+Rulings (2026-11-26):
+
+1. **MOTION fits the fixed record.** Only the 16-bit `input_id` is free, so a
+   delta is `i8 dx | i8 dy`. Each half saturates and the sender carries the
+   remainder into its next record, so no motion is lost, only spread. A wide
+   record comes later, and only if HIL shows lag.
+2. **No cluster tick.** Nothing in the cluster has one, so a member coalesces
+   at its own report pace: at most one MOTION and one SCROLL record per report,
+   so a 1 kHz sensor does not flood a UART.
+3. **The member owns acceleration and DPI.** Acceleration needs per-sample
+   speed, which only the member sees, and TBL_MOUSE is the member's own table.
+   The coordinator adds the deltas it receives and does no shaping.
+4. **AXIS rank rides `seq`.** The rank is the member's resolved report axis
+   (0–7) in the 3-bit `seq` field, which no receiver reads; the value is the
+   i16 `input_id`. No new HELLO tail.
+5. **Joystick deferred.** Gamepad buttons and the hat have no kind, so the
+   joystick member is out of D5 (its HIL needs only the mouse). The AXIS kind
+   stays on the wire for it.
 
 Resolved keyboard usages (tap B) ride the record's 16-bit `input_id`, so the
 international and LANG usages 0x78..0xA7 already fit. The coordinator sends them
@@ -1114,8 +1141,8 @@ Caps bits are taken through bit 12 (`REMAPPR_NODE_CAP_SLIDERS = 1u << 12`,
 
 | Bit | Name | Meaning |
 | --- | --- | --- |
-| 13 | MOTION | sends/accepts MOTION and SCROLL |
-| 14 | AXES | sends/accepts AXIS |
+| 13 | MOTION | sends/accepts MOTION and SCROLL (`REMAPPR_NODE_CAP_MOTION`, D5 part 1) |
+| 14 | AXES | sends/accepts AXIS (`REMAPPR_NODE_CAP_AXES`, D5 part 1) |
 | 15 | CLUSTER_ID | HELLO carries `u64 cluster_id, u8 id_source, u32 function_bits, u8 fw_major, u8 fw_minor, u8 fw_patch`; ROSTER_SYNC carries the coordinator's `u64 cluster_id, u8 id_source` |
 | 16 | SIDE | HELLO carries `u8 side, u8 side_source` |
 | 17 | RUCP_RELAY | accepts `PKT_RUCP_RELAY` (§7.3) |
@@ -1131,6 +1158,13 @@ restates a descendant's HELLO verbatim to the coordinator as NODE_DESCRIPTOR,
 so the coordinator learns every member (today a relay sends it for mode-A nodes
 only; D3 part 3 sends it for every node, for GET_MEMBERS); battery stays on
 BATTERY_STATE. HELLO is at most 55 bytes.
+
+**Who sets MOTION and AXES** (ruling 6, 2026-11-26). A member sends MOTION,
+SCROLL or AXIS only to a parent that advertises the bit. A coordinator sets
+bit 13 only when its image builds the HID mouse interface; without it the bit
+stays clear and a mouse member runs alone on its own host link. Until D5 part
+3 no image sets either bit, and the coordinator drops kinds it does not handle
+(`kb_node_bus.c`).
 
 ROSTER_SYNC carries only the coordinator's id: its old reserved byte becomes a
 flags byte, and bit 0 (`REMAPPR_ROSTER_FLAG_CLUSTER`) says `u64 cluster_id, u8
@@ -1266,8 +1300,27 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 
 ### D5 — Any-device clusters
 
-- **Goal:** cluster code on function reports; MOTION/SCROLL/AXIS; real UID.
-- **Wire:** kinds 0x6–0x8, caps 13–14, real UID value.
+- **Goal:** cluster code on function reports; a mouse member in a keyboard
+  cluster (MOTION/SCROLL); real UID. The UID is already real under
+  `CONFIG_REMAPPR_CLUSTER` (§9.4).
+- **Wire:** kinds 0x6–0x8, caps 13–14 (§9.2, §9.3), real UID value.
+- **Rulings (2026-11-26):** the five in §9.2 and the one in §9.3, plus:
+  7. **Host HID descriptor:** the coordinator's mouse interface is a per-preset
+     opt-in (the `bench14.hid_mouse` preset has one); no runtime re-enumeration
+     when a mouse member joins.
+  8. **Mode B only** for the mouse in D5: buttons travel as POINTER edges,
+     motion and scroll as MOTION and SCROLL.
+- **Out of D5:** the joystick member (ruling 5); the AXIS kind is on the wire
+  but nobody sends it.
+- **PRs, in order:** (1) wire: kinds 0x6–0x8, caps 13–14, codec helpers;
+  (2) move resolve/place and forward to `subsys/remappr/cluster/`, keyboard
+  byte-identical; (3) mouse uplink: the coordinator's uplink takes mouse ops,
+  sets cap 13 and handles MOTION/SCROLL; (4) mouse member on the nRF52840 DK
+  (node-bus overlay, size budget); (5) HIL.
+- **Watch:** the coordinator sums incoming motion under a spinlock, not one
+  queue entry per record (a full queue would drop a release); buttons tracked
+  per source in the pointer accumulator; the mouse image's ROM budget (133,120
+  B); config sync stays keyboard-only.
 - **HIL:** keyboard + mouse DK wired as one device; trackball motion through the
   coordinator.
 

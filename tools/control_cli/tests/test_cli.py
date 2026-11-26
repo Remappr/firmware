@@ -58,7 +58,8 @@ def blob_file(tmp_path, n):
 # ---- L2.6 -------------------------------------------------------------------
 
 def test_input_kinds_named(capsys):
-    for kind, name in ((3, "consumer"), (4, "sysctrl"), (5, "slider")):
+    for kind, name in ((3, "consumer"), (4, "sysctrl"), (5, "slider"), (6, "motion"),
+                       (7, "scroll"), (8, "axis")):
         cc.print_event(bytes([0xE0, 0x01, 6, 0, kind << 4, 0, 1, 0, 0, 0]))
         assert name in capsys.readouterr().out
 

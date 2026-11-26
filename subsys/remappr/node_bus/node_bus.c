@@ -660,9 +660,14 @@ static inline bool nb_kind_is_full_state(uint8_t kind)
 
 void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev)
 {
-	/* A detent's `pressed` is its direction and a slider move is absolute:
-	 * neither holds anything a departure could release. */
-	if (ev->kind == REMAPPR_INPUT_ENCODER || ev->kind == REMAPPR_INPUT_SLIDER) {
+	/* A detent's `pressed` is its direction, a slider move or an axis value
+	 * is absolute and motion or scroll is relative: none of them holds
+	 * anything a departure could release. */
+	const uint32_t unheld = BIT(REMAPPR_INPUT_ENCODER) | BIT(REMAPPR_INPUT_SLIDER) |
+				BIT(REMAPPR_INPUT_MOTION) | BIT(REMAPPR_INPUT_SCROLL) |
+				BIT(REMAPPR_INPUT_AXIS);
+
+	if ((unheld & BIT(ev->kind)) != 0U) {
 		return;
 	}
 
