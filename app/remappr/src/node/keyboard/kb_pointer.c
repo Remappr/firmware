@@ -31,6 +31,14 @@
 #include <remappr/config_blob.h>
 #include <remappr/host_link.h>
 #include <remappr/mouse.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+#include <string.h>
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/atomic.h>
+#include <remappr/app_loop.h>
+#include <remappr/node_proto.h>
+#include <remappr/node_roster.h>
+#endif
 
 LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 
@@ -112,12 +120,161 @@ static void kb_ptr_flush(void)
 	remappr_host_link_mouse(&report);
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+/* D5 (§9.2): buttons held per source, the report's bitmap their union, so a
+ * member's release cannot clear a button this node (or another member) holds.
+ * A slot is free while it holds nothing. Run-loop thread only. */
+struct kb_ptr_src_btn {
+	uint8_t src;
+	uint8_t held;
+};
+
+static uint8_t kb_ptr_local_btn;
+static struct kb_ptr_src_btn kb_ptr_src_btn[REMAPPR_ROSTER_MAX];
+
+static void kb_ptr_apply_buttons(void)
+{
+	uint8_t all = kb_ptr_local_btn;
+
+	for (size_t i = 0; i < ARRAY_SIZE(kb_ptr_src_btn); i++) {
+		all |= kb_ptr_src_btn[i].held;
+	}
+	remappr_mouse_set_buttons(&kb_ptr_acc, all);
+	kb_ptr_flush();
+}
+
+/* @p src's slot, else (for a press) a free one; NULL when neither. */
+static struct kb_ptr_src_btn *kb_ptr_src_slot(uint8_t src, bool pressed)
+{
+	struct kb_ptr_src_btn *free_slot = NULL;
+
+	for (size_t i = 0; i < ARRAY_SIZE(kb_ptr_src_btn); i++) {
+		struct kb_ptr_src_btn *e = &kb_ptr_src_btn[i];
+
+		if (e->held != 0U && e->src == src) {
+			return e;
+		}
+		if (e->held == 0U && free_slot == NULL) {
+			free_slot = e;
+		}
+	}
+	if (!pressed || free_slot == NULL) {
+		return NULL;
+	}
+	free_slot->src = src;
+	return free_slot;
+}
+
+void kb_pointer_remote_edge(uint8_t src, uint8_t op, uint8_t code, bool pressed)
+{
+	if (op != REMAPPR_MOUSE_KEY) {
+		kb_pointer_action(op, code, pressed, 0U);
+		return;
+	}
+	if (code > REMAPPR_MOUSE_BUTTON_MAX) {
+		return;
+	}
+
+	struct kb_ptr_src_btn *e = kb_ptr_src_slot(src, pressed);
+
+	if (e == NULL) {
+		if (pressed) {
+			LOG_WRN("pointer: no button slot for node %u", src);
+		}
+		return; /* a release of nothing held */
+	}
+	WRITE_BIT(e->held, code, pressed);
+	kb_ptr_apply_buttons();
+}
+
+/* What members moved since the run loop last looked: written on the node_bus
+ * RX thread, one record per member report, so it is summed here and the loop
+ * takes the sum. One kb_msgq entry per record would, at a sensor's pace, fill
+ * the queue and drop a key release (a stuck key). */
+struct kb_ptr_rx_sum {
+	int32_t dx;
+	int32_t dy;
+	int32_t wheel;
+	int32_t hwheel;
+};
+
+static struct k_spinlock kb_ptr_rx_lock;
+static struct kb_ptr_rx_sum kb_ptr_rx;
+/* Set by a role change on the node_bus thread, consumed on the run loop (the
+ * button slots' one owner), like remappr_cluster_fwd_reset. */
+static atomic_t kb_ptr_remote_reset;
+
+void kb_pointer_reset_remote(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&kb_ptr_rx_lock);
+
+	kb_ptr_rx = (struct kb_ptr_rx_sum){0}; /* motion for a role this node left */
+	k_spin_unlock(&kb_ptr_rx_lock, key);
+	atomic_set(&kb_ptr_remote_reset, 1);
+	remappr_app_loop_wake();
+}
+
+/* Release what every member held; the coordinator's own buttons stay. */
+static void kb_ptr_take_reset(void)
+{
+	if (!atomic_cas(&kb_ptr_remote_reset, 1, 0)) {
+		return;
+	}
+	memset(kb_ptr_src_btn, 0, sizeof(kb_ptr_src_btn));
+	kb_ptr_apply_buttons();
+}
+
+void kb_pointer_remote_motion(const struct remappr_input_event *ev)
+{
+	int8_t hi;
+	int8_t lo;
+
+	if (remappr_input_pair_unpack(ev, &hi, &lo) != REMAPPR_NP_OK) {
+		return;
+	}
+
+	k_spinlock_key_t key = k_spin_lock(&kb_ptr_rx_lock);
+
+	if (ev->kind == REMAPPR_INPUT_MOTION) {
+		kb_ptr_rx.dx += hi;
+		kb_ptr_rx.dy += lo;
+	} else {
+		kb_ptr_rx.wheel += hi;
+		kb_ptr_rx.hwheel += lo;
+	}
+	k_spin_unlock(&kb_ptr_rx_lock, key);
+	remappr_app_loop_wake(); /* the run loop reports it on its next pass */
+}
+
+/* Take the members' summed motion into this node's report. The member already
+ * scaled and accelerated it (ruling 3), so it is added unshaped. */
+static void kb_ptr_rx_drain(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&kb_ptr_rx_lock);
+	const struct kb_ptr_rx_sum got = kb_ptr_rx;
+
+	kb_ptr_rx = (struct kb_ptr_rx_sum){0};
+	k_spin_unlock(&kb_ptr_rx_lock, key);
+
+	remappr_mouse_move(&kb_ptr_acc, got.dx, got.dy);
+	remappr_mouse_wheel(&kb_ptr_acc, got.wheel, got.hwheel);
+	kb_ptr_flush();
+}
+#endif /* CONFIG_REMAPPR_CLUSTER_MOTION */
+
 void kb_pointer_action(uint8_t op, uint8_t code, bool pressed, uint16_t magnitude)
 {
 	switch (op) {
 	case REMAPPR_MOUSE_KEY:
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+		if (code <= REMAPPR_MOUSE_BUTTON_MAX) {
+			WRITE_BIT(kb_ptr_local_btn, code, pressed);
+		}
+		kb_ptr_apply_buttons();
+#else
 		remappr_mouse_button(&kb_ptr_acc, code, pressed);
 		kb_ptr_flush();
+#endif
 		break;
 	case REMAPPR_MOUSE_MOVE:
 		WRITE_BIT(kb_ptr_move_held, code, pressed);
@@ -149,6 +306,10 @@ void kb_pointer_tick(void)
 	int32_t dx, dy;
 	uint32_t now_ms = k_uptime_get_32();
 
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+	kb_ptr_take_reset();
+	kb_ptr_rx_drain();
+#endif
 	if (kb_ptr_move_held == 0U && kb_ptr_scroll_held == 0U) {
 		kb_ptr_scroll_div = 0U;
 		kb_ptr_held_ticks = 0U;

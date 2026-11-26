@@ -210,9 +210,16 @@ static void kb_handle_event(const struct kb_event *kb_evt)
 	 * the pointer state has one owner, this thread). Checked before the encoder
 	 * range, which its reserved code sits in. */
 	if (kb_evt->code == REMAPPR_KB_POINTER_CODE) {
+#if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+		kb_pointer_remote_edge(KB_POINTER_EVT_SRC(kb_evt->value),
+				       KB_POINTER_EVT_OP(kb_evt->value),
+				       KB_POINTER_EVT_CODE(kb_evt->value),
+				       KB_POINTER_EVT_PRESSED(kb_evt->value));
+#else
 		kb_pointer_action(KB_POINTER_EVT_OP(kb_evt->value),
 				  KB_POINTER_EVT_CODE(kb_evt->value),
 				  KB_POINTER_EVT_PRESSED(kb_evt->value), 0U);
+#endif
 		return;
 	}
 

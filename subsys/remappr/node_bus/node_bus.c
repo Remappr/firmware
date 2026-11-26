@@ -1055,6 +1055,10 @@ void nb_send_hello(struct nb_port *p)
 			/* §5.8: the HEARTBEAT power byte. */
 			| REMAPPR_NODE_CAP_POWER_LEVEL
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_MOTION)
+			/* D5 ruling 6: this node takes a member's MOTION / SCROLL. */
+			| REMAPPR_NODE_CAP_MOTION
+#endif
 			,
 		.port_count = NB_PORT_COUNT,
 		.max_baud = 1000000,
@@ -2160,6 +2164,13 @@ bool remappr_node_bus_port_ready(uint8_t port_index)
 bool remappr_node_bus_is_main(void)
 {
 	return nb_role_is_main();
+}
+
+uint32_t remappr_node_bus_upstream_caps(void)
+{
+	/* Racy read of an aligned scalar the node_bus thread writes, like
+	 * remappr_node_bus_peer_status. */
+	return (nb_upstream >= 0) ? nb_ports[nb_upstream].peer_caps : 0U;
 }
 
 bool remappr_node_bus_position_mode_active(void)

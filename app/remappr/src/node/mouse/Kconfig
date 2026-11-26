@@ -76,6 +76,12 @@ choice REMAPPR_RADIO_DEVICE_TYPE
 	default REMAPPR_RADIO_DEVICE_MOUSE
 endchoice
 
+# A mouse on the node bus is a cluster member: its pointer report goes
+# through the coordinator while the parent advertises cap 13 (D5,
+# docs/universal-device-model.md §9.2). Off without the node bus.
+config REMAPPR_CLUSTER_FWD_MOUSE
+	default y if REMAPPR_CLUSTER
+
 # GET_DIAGNOSTICS from the device config service (§20).
 config REMAPPR_DIAGNOSTICS_SVC
 	default y if REMAPPR_DEVICE_CONFIG
