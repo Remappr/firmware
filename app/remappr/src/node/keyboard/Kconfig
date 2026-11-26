@@ -36,19 +36,6 @@ config REMAPPR_CLUSTER_LATE_US
 	  on the link counts in capture order. The default is the wired
 	  budget (< 2 ms added p99).
 
-config REMAPPR_CLUSTER_UPLINK
-	bool "Cluster uplink: a follower types through its coordinator"
-	depends on REMAPPR_NODE_BUS && REMAPPR_HOST_LINK && REMAPPR_CLUSTER
-	default y
-	help
-	  docs/universal-device-model.md §5.4: on a follower, the coordinator
-	  is the host-link arbiter's highest sink while the node-bus link is
-	  up (coordinated); while it is down, or with cluster_mode ALONE, the
-	  node resolves and types on its own USB / radio / BLE. The switch
-	  waits CONFIG_REMAPPR_CLUSTER_FALLBACK_MS both ways, releases what
-	  the link it leaves holds, and keeps keys held across it off the new
-	  link until they are pressed again.
-
 config REMAPPR_KB_CONFIG_SYNC
 	bool "Replicate the coordinator's config to cluster members"
 	depends on REMAPPR_NODE_BUS && REMAPPR_CLUSTER && REMAPPR_DEVICE_CONFIG

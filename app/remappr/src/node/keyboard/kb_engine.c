@@ -543,7 +543,7 @@ void engine_setup(void)
 	 * host. */
 	remappr_host_link_register_builtins();
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	kb_uplink_register(); /* §5.4: above them all while coordinated */
+	remappr_cluster_uplink_register(); /* §5.4: above them all while coordinated */
 #endif
 }
 

@@ -583,7 +583,7 @@ leave one held:
 
 As built (D3 part 5, ruling 2026-11-19):
 
-- **The uplink is a sink in the arbiter** (`app/remappr/src/node/keyboard/kb_uplink.c`,
+- **The uplink is a sink in the arbiter** (`subsys/remappr/cluster/cluster_uplink.c`,
   `CONFIG_REMAPPR_CLUSTER_UPLINK`), priority 4, above USB. Its `ready()` is
   the hysteresis output (`remappr_cluster_hyst_step`) of "this node is a
   follower with a granted short-id and `cluster_mode` is not ALONE"; the run
@@ -1077,13 +1077,38 @@ The radio PHY seam stays chip-agnostic (§12b): ESB peer goes through
 
 ### 9.1 Move the cluster code out of the keyboard
 
-`app/remappr/src/node/keyboard/kb_node_bus.c` (747 lines) holds the
-coordinator's resolve/place logic and the follower's forward path; the placer
-is in `kb_config.c` and the uplink ops (key, consumer, system control only) in
-`kb_uplink.c`. `subsys/remappr/cluster/` holds only the D3 identity code today.
-The resolve/place and forward code moves there (D5 part 2, keyboard
-byte-identical) and works on function reports instead of keyboard state, so a
-mouse member uses the same code.
+D5 part 2 moved the **follower side** into `subsys/remappr/cluster/`, the part
+a mouse member shares with a keyboard follower (ruling 2026-11-26):
+
+- `cluster_fwd.c` (`CONFIG_REMAPPR_CLUSTER_FWD`, `include/remappr/cluster_fwd.h`):
+  the forwarder. It diffs each function report against what the coordinator was
+  sent and submits only the edges: the keyboard report as KEY usages and
+  modifiers, consumer and system control as full-state usages, §F pointer edges.
+  An edge commits only once the bus accepts it; a refused one is retried from
+  the run loop (`remappr_cluster_fwd_retry`), and a role or uplink change drops
+  the caches (`remappr_cluster_fwd_reset`) so every held usage re-emits.
+- `cluster_uplink.c` (`CONFIG_REMAPPR_CLUSTER_UPLINK`): the uplink sink in the
+  host-link arbiter (§5.4): hysteresis, `cluster_mode`, the same-major rule,
+  power follow (§5.8). `remappr_cluster_uplink_poll` reports a switch and the
+  image re-drives its own report.
+
+The boundary is the `remappr_hid_sink` the uplink already is: an image drives
+the arbiter, the uplink sink hands each report to the forwarder, and the image
+owns nothing cluster-side but its run-loop calls (`..._uplink_poll`,
+`..._fwd_retry`, `..._fwd_pending`). D5 part 3 adds the sink's `.mouse` op
+(buttons as POINTER edges, motion and scroll summed into MOTION / SCROLL
+records at report pace) and sets cap 13 from it.
+
+The **coordinator side stays in the keyboard**
+(`app/remappr/src/node/keyboard/kb_node_bus.c`): the node-bus input sink, the
+mode-B merge (`kb_sinks.c`) and the mode-A resolve and placement (`kb_config.c`
+over the pure toolkit in `lib/config_blob/decode_cluster.c`). The keyboard is
+the only coordinator, the mouse is mode B only (ruling 8), and mode A works on
+keyboard positions, encoders and sliders, so it has one caller. Mode A's raw
+position cache stays there too, behind two forwarder hooks
+(`remappr_cluster_fwd_raw_retry` / `_raw_clear`). Part 3 adds the MOTION and
+SCROLL cases to that sink, into the pointer accumulator (`kb_pointer.c`) with
+per-source button tracking.
 
 ### 9.2 New input kinds
 
@@ -1095,7 +1120,7 @@ AXIS 0x8. 0x9–0xF are free.
 `REMAPPR_INPUT_POINTER` carries **pointer action edges**, not motion: a key bound
 to a mouse button or a move key is forwarded as an edge and the coordinator runs
 the accumulator (`app/remappr/src/node/keyboard/kb_pointer.c:17-19`,
-`kb_node_bus.c:638`). A trackball member needs real motion, so:
+`subsys/remappr/cluster/cluster_fwd.c:208`). A trackball member needs real motion, so:
 
 | Kind | Name | Record |
 | --- | --- | --- |
@@ -1228,8 +1253,8 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   The keyboard's tables (TBL_MOUSE, TBL_RADIO, TBL_AUTOCORRECT,
   TBL_ACTION_BINDING, and as one consumer the role flags, TBL_CLUSTER_SEC,
   TBL_LINK_PROFILE, `fwd_mode` and TBL_CLUSTER) are config consumers; they
-  still live in `app/keyboard_node/src/kb_config.c` and move out of the
-  keyboard in D5 (§9.1).
+  still live in `app/remappr/src/node/keyboard/kb_config.c`; D5 part 2 left
+  them there (only the follower side moved, §9.1).
   Control verbs are wired through a contributor list
   (`REMAPPR_CONTROL_CONTRIBUTOR_DEFINE`, `include/remappr/control_contributor.h`):
   the parts, the host values, the RGB, haptic and OLED services and the radio
@@ -1313,8 +1338,9 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 - **Out of D5:** the joystick member (ruling 5); the AXIS kind is on the wire
   but nobody sends it.
 - **PRs, in order:** (1) wire: kinds 0x6–0x8, caps 13–14, codec helpers;
-  (2) move resolve/place and forward to `subsys/remappr/cluster/`, keyboard
-  byte-identical; (3) mouse uplink: the coordinator's uplink takes mouse ops,
+  (2) move the follower forwarder and the uplink sink to
+  `subsys/remappr/cluster/` (the coordinator's resolve/place stays in the
+  keyboard, §9.1), keyboard byte-identical; (3) mouse uplink: the coordinator's uplink takes mouse ops,
   sets cap 13 and handles MOTION/SCROLL; (4) mouse member on the nRF52840 DK
   (node-bus overlay, size budget); (5) HIL.
 - **Watch:** the coordinator sums incoming motion under a spinlock, not one

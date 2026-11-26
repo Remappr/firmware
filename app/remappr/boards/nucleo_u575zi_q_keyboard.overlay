@@ -60,7 +60,7 @@
 
 /* Keymap: the one onboard button (INPUT_KEY_SPACE off-matrix position 0) maps to
  * Consumer Volume-Up so this follower emits a media key. Its resolved consumer
- * usage is forwarded upstream over the node bus (kb_node_bus_forward_consumer);
+ * usage is forwarded upstream over the node bus (remappr_cluster_fwd_consumer);
  * the master routes it out the active host link (USB/2.4 GHz/BLE). A stored flash
  * config overrides this built-in map, so erase config-a/config-b to use it:
  *   st-flash --serial <sn> erase 0x081d0000 0x10000

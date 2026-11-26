@@ -1,0 +1,261 @@
+// pattern-check: skip — code moved verbatim from app/remappr/src/node/keyboard/kb_node_bus.c (D5 part 2).
+/*
+ * A follower's forward path (include/remappr/cluster_fwd.h, §9.1). It has no
+ * local host, so its function reports go UPSTREAM over the node bus as input
+ * events (mode B: the resolved HID usage in input_id) for the coordinator to
+ * merge onto its host link.
+ *
+ * The settled state is diffed against what actually went upstream, so only
+ * changed usages (edges) go on the wire — and a cache entry is committed only
+ * once the bus ACCEPTED its edge. remappr_node_bus_submit_input() refuses
+ * (-EAGAIN) until the upstream link is READY, and may report a full TX queue;
+ * an edge refused during a (re)join stays pending and the run loop retries it
+ * every tick (remappr_cluster_fwd_retry), instead of the key being silently
+ * "already forwarded" until it is pressed again. Everything here runs on the
+ * run-loop thread.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/sys/atomic.h>
+
+#include <remappr/app_loop.h>
+#include <remappr/cluster_fwd.h>
+#include <remappr/hid.h>
+#include <remappr/hid_report.h>
+#include <remappr/node_bus.h>
+#include <remappr/node_proto.h>
+
+LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
+
+static struct remappr_kbd_state fwd_last; /* what the coordinator was sent */
+static struct remappr_kbd_state fwd_want; /* the latest settled report     */
+static uint16_t fwd_consumer_want, fwd_consumer_sent;
+static uint16_t fwd_sysctrl_want, fwd_sysctrl_sent;
+static bool fwd_dirty; /* some edge above was refused: retry next tick */
+static uint8_t fwd_seq;
+/* §N5a: a role change (degrade/rejoin, fired on the node_bus thread) requests a
+ * cache re-sync; it is consumed here on the engine thread — the sole writer of
+ * the caches — so the reset never races a live forward. */
+static atomic_t fwd_reset;
+
+bool remappr_cluster_fwd_submit(uint8_t kind, uint16_t input_id, bool pressed,
+				uint32_t age_us)
+{
+	struct remappr_input_event ev = {
+		.kind = kind,
+		.pressed = pressed,
+		.seq = fwd_seq & 0x7,
+		.input_id = input_id,
+	};
+	int rc = remappr_node_bus_submit_input_aged(&ev, age_us);
+
+	if (rc != 0) {
+		LOG_DBG("forward kind %u id 0x%04x %s refused (%d)", kind, input_id,
+			pressed ? "down" : "up", rc);
+		return false;
+	}
+	fwd_seq++;
+	return true;
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+void remappr_cluster_fwd_mark_dirty(void)
+{
+	fwd_dirty = true;
+}
+#endif
+
+/* Push every difference between what the coordinator was sent and what this
+ * node currently holds; commit each one only once the bus accepts it. */
+static void fwd_sync(void)
+{
+	bool ok = true;
+
+	if (atomic_cas(&fwd_reset, 1, 0)) {
+		/* Drop the stale caches so every currently-held key re-emits as a
+		 * fresh press upstream after a rejoin (no key silently stuck "already
+		 * forwarded" against the old coordinator). */
+		fwd_last = (struct remappr_kbd_state){0};
+		fwd_consumer_sent = 0U;
+		fwd_sysctrl_sent = 0U;
+		fwd_seq = 0;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+		/* Refused mode-A edges are stale too: never replay them later. */
+		remappr_cluster_fwd_raw_clear();
+#endif
+	}
+
+	fwd_dirty = false;
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	/* §N4c mode-A: this follower forwards RAW positions from the run loop (the
+	 * coordinator resolves the whole-cluster keymap), so its locally-resolved
+	 * report is NOT forwarded — the local engine ran only to stay ready for a
+	 * standalone (parent-loss) fallback to its own keymap. Out of mode A, a
+	 * refused raw edge is moot: the resolved path below carries the state. */
+	if (remappr_node_bus_position_mode_active()) {
+		if (!remappr_cluster_fwd_raw_retry()) {
+			fwd_dirty = true; /* still not accepted: retry next tick */
+		}
+		return;
+	}
+	remappr_cluster_fwd_raw_clear();
+#endif
+
+	for (uint8_t usage = 1; usage <= REMAPPR_HID_USAGE_MAX; usage++) {
+		uint8_t m = (uint8_t)(1U << (usage & 0x7));
+		bool now = (fwd_want.bitmap[usage >> 3] & m) != 0;
+		bool was = (fwd_last.bitmap[usage >> 3] & m) != 0;
+
+		if (now == was) {
+			continue;
+		}
+		if (!remappr_cluster_fwd_submit(REMAPPR_INPUT_KEY, usage, now, 0U)) {
+			ok = false;
+			continue;
+		}
+		fwd_last.bitmap[usage >> 3] ^= m;
+		LOG_DBG("forward HID usage 0x%02x %s upstream", usage,
+			now ? "down" : "up");
+	}
+
+	/* Modifiers (0xE0..0xE7) live in a separate byte, above the bitmap range,
+	 * so the key loop above never sees them. Diff the modifier byte bit-for-bit
+	 * and forward each changed bit as an ordinary INPUT_KEY usage (0xE0+bit);
+	 * the master folds it back onto its modifier byte with
+	 * remappr_kbd_set_modifier_key. Same wire kind, same edge-diff discipline as
+	 * the key bitmap — an old master simply drops these usages (as today). */
+	uint8_t mod_changed = fwd_want.modifiers ^ fwd_last.modifiers;
+
+	for (uint8_t bit = 0U; bit < 8U; bit++) {
+		uint8_t m = (uint8_t)(1U << bit);
+
+		if ((mod_changed & m) == 0U) {
+			continue;
+		}
+
+		bool now = (fwd_want.modifiers & m) != 0U;
+		uint8_t usage = (uint8_t)(REMAPPR_KBD_MODIFIER_USAGE_MIN + bit);
+
+		if (!remappr_cluster_fwd_submit(REMAPPR_INPUT_KEY, usage, now, 0U)) {
+			ok = false;
+			continue;
+		}
+		fwd_last.modifiers ^= m;
+		LOG_DBG("forward modifier usage 0x%02x %s upstream", usage,
+			now ? "down" : "up");
+	}
+
+	/* Consumer / system-control are full-state (usage while held, 0 on release):
+	 * send the current value whenever it differs from what went out. */
+	if (fwd_consumer_want != fwd_consumer_sent) {
+		if (remappr_cluster_fwd_submit(REMAPPR_INPUT_CONSUMER, fwd_consumer_want,
+					       fwd_consumer_want != 0U, 0U)) {
+			fwd_consumer_sent = fwd_consumer_want;
+		} else {
+			ok = false;
+		}
+	}
+	if (fwd_sysctrl_want != fwd_sysctrl_sent) {
+		if (remappr_cluster_fwd_submit(REMAPPR_INPUT_SYSCTRL, fwd_sysctrl_want,
+					       fwd_sysctrl_want != 0U, 0U)) {
+			fwd_sysctrl_sent = fwd_sysctrl_want;
+		} else {
+			ok = false;
+		}
+	}
+
+	fwd_dirty = !ok;
+}
+
+void remappr_cluster_fwd_retry(void)
+{
+	/* Only a follower forwards: on the coordinator submit_input() delivers to
+	 * its own sink, which would merge this (stale) follower-era state into the
+	 * host report as if a remote node had sent it. */
+	if (remappr_node_bus_is_main()) {
+		return;
+	}
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	if (!remappr_cluster_uplink_active()) {
+		return; /* alone: nothing goes upstream (§5.4) */
+	}
+#endif
+	if (fwd_dirty || atomic_get(&fwd_reset) != 0) {
+		fwd_sync();
+	}
+}
+
+bool remappr_cluster_fwd_pending(void)
+{
+	/* Alone (§5.4), nothing goes upstream, so nothing is pending. */
+	return !remappr_node_bus_is_main() &&
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	       remappr_cluster_uplink_active() &&
+#endif
+	       (fwd_dirty || atomic_get(&fwd_reset) != 0);
+}
+
+void remappr_cluster_fwd_pointer(uint8_t op, uint8_t code, bool pressed)
+{
+	/* (logical_id << 8) | local_index, the documented input_id shape: the
+	 * pointer op is the logical id, its button/direction the index. An edge
+	 * the bus refuses is not retried (edges carry no state to resync from);
+	 * a departed or rejoining follower's held pointer is released by the
+	 * coordinator's synthesized releases. */
+	(void)remappr_cluster_fwd_submit(REMAPPR_INPUT_POINTER,
+					 (uint16_t)(((uint16_t)op << 8) | code), pressed, 0U);
+	LOG_DBG("forward pointer op %u code %u %s upstream", op, code,
+		pressed ? "down" : "up");
+}
+
+void remappr_cluster_fwd_reset(void)
+{
+	atomic_set(&fwd_reset, 1);
+	remappr_app_loop_wake(); /* the run loop re-syncs the forward caches */
+}
+
+void remappr_cluster_fwd_kbd(const struct remappr_kbd_state *state)
+{
+	fwd_want = *state;
+	fwd_sync();
+}
+
+/* The follower's engine resolved a Consumer-page media key (e.g. Volume-Up).
+ * It has no local host, so forward the full-state usage upstream as an
+ * INPUT_CONSUMER event; the master routes it out the active host link. The
+ * consumer callback fires once per edge (usage on press, 0 on release); the
+ * value is resynced from fwd_sync, so a refused release is retried. */
+void remappr_cluster_fwd_consumer(uint16_t usage)
+{
+	fwd_consumer_want = usage;
+	fwd_sync();
+}
+
+/* Same as the consumer path for a GD System Control usage (power/sleep/wake).
+ * The follower has no host link of its own, so without this a &syscontrol key on
+ * a follower module does nothing at all. */
+void remappr_cluster_fwd_sysctrl(uint16_t usage)
+{
+	fwd_sysctrl_want = usage;
+	fwd_sync();
+}
+
+/* While this node drives its own link, keep the forward value current: a later
+ * demotion re-emits it upstream, and a release sent locally must not leave a stale
+ * press behind. With the cluster uplink, the arbiter's uplink sink owns this value. */
+void remappr_cluster_fwd_track_consumer(uint16_t usage)
+{
+	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_UPLINK)) {
+		fwd_consumer_want = usage;
+	}
+}
+
+void remappr_cluster_fwd_track_sysctrl(uint16_t usage)
+{
+	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_UPLINK)) {
+		fwd_sysctrl_want = usage;
+	}
+}

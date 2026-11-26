@@ -47,6 +47,28 @@ config REMAPPR_CLUSTER_FALLBACK_MS
 	  has been up this long again, so a flapping wire cannot type a key
 	  twice or leave one held.
 
+config REMAPPR_CLUSTER_FWD
+	bool
+	default y if REMAPPR_HID && REMAPPR_BEHAVIOR
+	help
+	  docs/universal-device-model.md §9.1: a follower forwards its
+	  function reports (keyboard, consumer, system control, pointer edges)
+	  upstream to its coordinator (cluster_fwd.c). Built in the images
+	  that resolve reports to forward: the keyboard.
+
+config REMAPPR_CLUSTER_UPLINK
+	bool "Cluster uplink: a follower types through its coordinator"
+	depends on REMAPPR_CLUSTER_FWD && REMAPPR_HOST_LINK
+	default y
+	help
+	  docs/universal-device-model.md §5.4: on a follower, the coordinator
+	  is the host-link arbiter's highest sink while the node-bus link is
+	  up (coordinated); while it is down, or with cluster_mode ALONE, the
+	  node resolves and types on its own USB / radio / BLE. The switch
+	  waits CONFIG_REMAPPR_CLUSTER_FALLBACK_MS both ways, releases what
+	  the link it leaves holds, and keeps keys held across it off the new
+	  link until they are pressed again.
+
 config REMAPPR_CLUSTER_RELAY
 	bool "Relay RUCP frames between cluster members (CLUSTER.RELAY)"
 	depends on REMAPPR_CONTROL_NS_CLUSTER && REMAPPR_DEVICE_RUNTIME
