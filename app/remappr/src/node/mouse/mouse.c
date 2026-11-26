@@ -51,6 +51,12 @@ LOG_MODULE_REGISTER(remappr_mouse, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_CONTROL_USB)
 #include <remappr/control_usb.h>
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+#include <remappr/node_bus.h>
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+#include <remappr/cluster_fwd.h> /* cluster member: the coordinator's uplink */
+#endif
 
 #include "mouse_config.h"
 
@@ -133,11 +139,32 @@ static void flush(void)
 	}
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+/* One report period: the set rate, else the pointer interface's poll period
+ * (its devicetree in-polling-period-us). A cluster member drains leftover
+ * motion one MOTION / SCROLL record per period (D5 ruling 2). */
+static uint32_t report_period_us(void)
+{
+	const uint16_t hz = mouse_rate_hz();
+
+	return (hz != 0U) ? 1000000U / hz
+			  : DT_PROP_OR(DT_NODELABEL(hid_mouse), in_polling_period_us, 1000);
+}
+#endif
+
 /* How long the loop may sleep: until a held-back report's slot, else until an
- * input event or a control request wakes it (audit 2026-11 #1). */
+ * input event or a control request wakes it (audit 2026-11 #1). A cluster
+ * member with records still owed wakes one report period later. */
 static uint32_t loop_wait_us(void)
 {
-	return held_back ? pace_wait_us(now_us()) : REMAPPR_APP_LOOP_FOREVER_US;
+	uint32_t wait = held_back ? pace_wait_us(now_us()) : REMAPPR_APP_LOOP_FOREVER_US;
+
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	if (remappr_cluster_fwd_pending()) {
+		wait = MIN(wait, report_period_us());
+	}
+#endif
+	return wait;
 }
 
 /* ---- button actions (TBL_ACTION_BINDING; input-layout plan §3) ---- */
@@ -490,6 +517,13 @@ static int boot_transports(const struct remappr_role_output *role)
 		/* Non-fatal: the wired (USB) path still moves. */
 	}
 #endif
+#if defined(CONFIG_REMAPPR_NODE_BUS)
+	/* D5: a cluster member. It joins its parent over the upstream port; a
+	 * failed bus is not fatal, the mouse types alone on its own links. */
+	if (remappr_node_bus_init() != 0) {
+		LOG_ERR("node_bus init failed; running alone");
+	}
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 	/* Idle clock: inputs keep it awake; after the timeouts the parts and the
 	 * radio sleep (never on external power). */
@@ -499,6 +533,11 @@ static int boot_transports(const struct remappr_role_output *role)
 	/* Register the USB (+ 2.4 GHz) pointer sinks now that their transports are
 	 * up, so the report rides one arbitrated host link (N7). */
 	remappr_host_link_register_builtins();
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	/* Above every local link while coordinated (§5.4): only under a parent
+	 * that advertises cap 13 (MOTION, D5 ruling 6). */
+	remappr_cluster_uplink_register();
 #endif
 	return 0;
 }
@@ -519,6 +558,13 @@ static void step(void)
 	if (held_back) {
 		flush();
 	}
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	/* shortcut: a link switch takes effect on the next report, not at once, so a
+	 * button held across it is released on the old link only then; re-drive the
+	 * report here if HIL shows that matters. */
+	(void)remappr_cluster_uplink_poll();
+	remappr_cluster_fwd_retry(); /* leftover motion, refused edges */
+#endif
 	remappr_device_runtime_control_poll();
 	follow_settings();
 }
