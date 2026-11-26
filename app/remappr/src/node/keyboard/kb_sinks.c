@@ -404,7 +404,7 @@ static void engine_consumer_action(void *user, uint16_t usage)
 	ARG_UNUSED(user);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	if (KB_FOLLOWER_FORWARDS()) {
-		kb_node_bus_forward_consumer(usage); /* follower: no local host */
+		remappr_cluster_fwd_consumer(usage); /* follower: no local host */
 		return;
 	}
 	kb_coordinator_apply_local_consumer(usage); /* merged with the followers' */
@@ -424,7 +424,7 @@ static void engine_mouse_action(void *user, enum remappr_mouse_op op, uint8_t co
 	ARG_UNUSED(user);
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	if (kb_pointer_forwards()) {
-		kb_node_bus_forward_pointer((uint8_t)op, code, pressed);
+		remappr_cluster_fwd_pointer((uint8_t)op, code, pressed);
 		return;
 	}
 #endif
@@ -467,7 +467,7 @@ static void engine_sysctrl_action(void *user, uint16_t usage)
 	if (KB_FOLLOWER_FORWARDS()) {
 		/* Follower: no local host — forward upstream, exactly as a media key
 		 * is forwarded, so the coordinator routes it out the active link. */
-		kb_node_bus_forward_sysctrl(usage);
+		remappr_cluster_fwd_sysctrl(usage);
 		return;
 	}
 	kb_coordinator_apply_local_sysctrl(usage); /* merged with the followers' */
@@ -658,13 +658,13 @@ void kb_coordinator_apply_remote_sysctrl(uint8_t src, uint16_t usage)
 
 void kb_coordinator_apply_local_consumer(uint16_t usage)
 {
-	kb_node_bus_track_consumer(usage);
+	remappr_cluster_fwd_track_consumer(usage);
 	kb_held_apply(KB_HELD_CONSUMER, KB_HELD_OWNER_LOCAL, usage);
 }
 
 void kb_coordinator_apply_local_sysctrl(uint16_t usage)
 {
-	kb_node_bus_track_sysctrl(usage);
+	remappr_cluster_fwd_track_sysctrl(usage);
 	kb_held_apply(KB_HELD_SYSCTRL, KB_HELD_OWNER_LOCAL, usage);
 }
 
@@ -699,7 +699,7 @@ void engine_report(void *user, const struct remappr_kbd_state *state)
 	if (KB_FOLLOWER_FORWARDS()) {
 		/* Follower: no local host — forward the resolved report UPSTREAM to the
 		 * coordinator over node_bus instead of driving a local link. */
-		kb_node_bus_forward(state);
+		remappr_cluster_fwd_kbd(state);
 		return;
 	}
 	if (!remappr_node_bus_is_main()) {
@@ -770,7 +770,7 @@ void adapter_route(void *user,
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 		if (KB_FOLLOWER_FORWARDS()) {
 			/* Follower: no local host — forward upstream to the coordinator. */
-			kb_node_bus_forward_consumer(usage);
+			remappr_cluster_fwd_consumer(usage);
 		} else {
 			/* Coordinator: merged with the followers' held usages. */
 			kb_coordinator_apply_local_consumer(usage);
@@ -788,7 +788,7 @@ void adapter_route(void *user,
 		 * applies it to its own pointer state. */
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 		if (kb_pointer_forwards()) {
-			kb_node_bus_forward_pointer(desc->u.pointer.op,
+			remappr_cluster_fwd_pointer(desc->u.pointer.op,
 						    desc->u.pointer.code,
 						    desc->pressed);
 			break;

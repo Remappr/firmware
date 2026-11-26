@@ -400,7 +400,7 @@ static inline uint32_t kb_mark_good_wait_us(void)
 static bool kb_loop_stepping(void)
 {
 #if defined(CONFIG_REMAPPR_NODE_BUS)
-	if (kb_node_bus_forward_pending()) {
+	if (remappr_cluster_fwd_pending()) {
 		return true;
 	}
 #endif
@@ -478,7 +478,9 @@ static void kb_step(void)
 
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	/* §5.4: advance the uplink hysteresis; a change switches the link now. */
-	kb_uplink_poll();
+	if (remappr_cluster_uplink_poll()) {
+		kb_report_redrive();
+	}
 #endif
 	kb_config_sync_poll(); /* §5.5: adopt a config the node bus pulled */
 	/* Re-drive a report no host took (all links down or refusing) so a
@@ -494,7 +496,7 @@ static void kb_step(void)
 #if defined(CONFIG_REMAPPR_NODE_BUS)
 	/* Follower: re-send forward edges the bus refused while the upstream
 	 * link was (re)joining. No-op when nothing is pending. */
-	kb_node_bus_forward_retry();
+	remappr_cluster_fwd_retry();
 #endif
 
 	/* §F pointer: a held mouse-move / scroll key produces motion per tick,

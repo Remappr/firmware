@@ -930,10 +930,10 @@ static void kb_cluster_defaults(void)
 	(void)remappr_node_bus_set_cluster_psk(NULL, 0U);
 	kb_link_profile_restore();
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	kb_uplink_set_mode(REMAPPR_CLUSTER_MODE_AUTO);
+	remappr_cluster_uplink_set_mode(REMAPPR_CLUSTER_MODE_AUTO);
 #endif
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK) && defined(CONFIG_REMAPPR_CLUSTER_POWER)
-	kb_uplink_set_power(REMAPPR_CLUSTER_POWER_AUTO);
+	remappr_cluster_uplink_set_power(REMAPPR_CLUSTER_POWER_AUTO);
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_cluster_lock();
@@ -1061,14 +1061,14 @@ static void kb_apply_cluster_tables(const uint8_t *buf, size_t len)
 	kb_apply_link_profile(buf, len); /* §8 N6: latency/link profile knobs */
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 	if (synced) {
-		kb_uplink_set_mode(REMAPPR_CLUSTER_MODE_AUTO); /* the coordinator's own */
+		remappr_cluster_uplink_set_mode(REMAPPR_CLUSTER_MODE_AUTO); /* the coordinator's own */
 	} else {
-		kb_uplink_apply_config(buf, len); /* §5.4: coordinated, or alone */
+		remappr_cluster_uplink_apply_config(buf, len); /* §5.4: coordinated, or alone */
 	}
 #endif
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK) && defined(CONFIG_REMAPPR_CLUSTER_POWER)
 	/* §5.8: per cluster, so a synced blob's value applies here too. */
-	kb_uplink_apply_power(buf, len);
+	remappr_cluster_uplink_apply_power(buf, len);
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
 	kb_cluster_lock();
