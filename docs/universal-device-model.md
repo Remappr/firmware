@@ -1183,10 +1183,15 @@ Rulings (2026-11-26):
   keys as one more source), so one source's release never clears another's
   hold. The node advertises cap 13; AXIS and unknown kinds are still dropped.
 - **Images**: only `nucleo_u5a5.bench14.node_bus_main` builds the coordinator
-  side (node bus + HID mouse). No image builds the member yet: the mouse image
-  has no node bus until part 4, which also wires the mouse run loop's
-  `remappr_cluster_uplink_register` / `_poll` and `remappr_cluster_fwd_retry` /
-  `_pending` calls and the node-bus start.
+  side (node bus + HID mouse). Part 4 added the member image,
+  `mouse.nrf52840dk.node_bus` (`node_bus_member.conf` plus the board's upstream
+  port on uart1, `boards/nrf52840dk_nrf52840_mouse_node_bus.overlay`). The
+  mouse starts the node bus and registers the uplink at boot; each loop pass
+  polls the uplink and calls `remappr_cluster_fwd_retry`, and while records are
+  owed the loop wakes one report period later (the set rate, else the pointer
+  interface's poll period), so leftover motion drains at report pace. A link
+  switch takes effect on the next report. The keyboard forwarder is not linked
+  into the mouse; the plain mouse images stay byte-identical.
 - **Test**: `tests/cluster_mouse` joins the real member forwarder and uplink
   sink to the real coordinator sink and accumulator over a stubbed bus: motion
   with remainder carry, remainder joining the next report, scroll, button
@@ -1384,11 +1389,12 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   keyboard, §9.1), keyboard byte-identical; (3) mouse uplink: the member's uplink takes mouse ops,
   the coordinator sets cap 13 and handles MOTION/SCROLL (done, §9.2); (4) mouse
   member on the nRF52840 DK (node bus on the mouse image, its run-loop calls,
-  node-bus overlay, size budget); (5) HIL.
+  node-bus overlay, size budget; done, §9.2); (5) HIL.
 - **Watch:** the coordinator sums incoming motion under a spinlock, not one
   queue entry per record (a full queue would drop a release); buttons tracked
-  per source in the pointer accumulator; the mouse image's ROM budget (133,120
-  B); config sync stays keyboard-only.
+  per source in the pointer accumulator; the plain mouse image's ROM budget
+  (133,120 B) is untouched, and the node bus (about 24 KB) is the member image's
+  own (`mouse.nrf52840dk.node_bus`); config sync stays keyboard-only.
 - **HIL:** keyboard + mouse DK wired as one device; trackball motion through the
   coordinator.
 

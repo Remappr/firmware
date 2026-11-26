@@ -89,6 +89,16 @@ tests:
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
     required_snippets: [remappr-release]
+  # D5 part 4: the mouse as a cluster member, its upstream node-bus port on
+  # uart1; it types through a coordinator that advertises cap 13 (MOTION).
+  app.remappr.mouse.nrf52840dk.node_bus:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - remappr_EXTRA_CONF_FILE=node_bus_member.conf
+      - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_mouse_node_bus.overlay
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
   # Preset joystick. Joystick: analog axes + hat, USB gamepad + 2.4 GHz. native_sim runs on every pull request (boot-log
   # check); hardware scenarios are build only.
   app.remappr.joystick.native_sim:
