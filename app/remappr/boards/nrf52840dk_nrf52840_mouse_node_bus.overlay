@@ -1,0 +1,24 @@
+/*
+ * nRF52840 DK member's upstream node-bus link (D5 part 4). uart1 is the DK's
+ * Arduino-header serial (D0 RX = P1.01, D1 TX = P1.02, the board's default
+ * uart1 pins), free on the mouse build. Wire TX<->RX crossover + common GND
+ * to the coordinator's downstream port (the U5A5's usart2, PD5 TX / PD6 RX),
+ * 3.3 V logic on both ends.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&uart1 {
+	status = "okay";
+	current-speed = <1000000>;
+};
+
+/ {
+	nb_up: nb_up {
+		compatible = "remappr,node-bus-port";
+		uart = <&uart1>;
+		direction = "upstream";
+		label = "up";
+		status = "okay";
+	};
+};
