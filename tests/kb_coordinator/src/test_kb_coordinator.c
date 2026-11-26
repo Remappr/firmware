@@ -44,12 +44,12 @@ bool remappr_node_bus_is_main(void)
 static uint16_t tracked_consumer;
 static uint16_t tracked_sysctrl;
 
-void kb_node_bus_track_consumer(uint16_t usage)
+void remappr_cluster_fwd_track_consumer(uint16_t usage)
 {
 	tracked_consumer = usage;
 }
 
-void kb_node_bus_track_sysctrl(uint16_t usage)
+void remappr_cluster_fwd_track_sysctrl(uint16_t usage)
 {
 	tracked_sysctrl = usage;
 }
