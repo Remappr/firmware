@@ -4,7 +4,8 @@
  *
  * These are the algorithms extracted from app/keyboard_node so they can be
  * unit-tested without a board; the devicetree token arrays the app feeds in are
- * reproduced here as plain literals.
+ * reproduced here as plain literals (app.overlay adds the behavior-helper nodes
+ * for test_dt_helpers_and_mpause).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -14,6 +15,7 @@
 #include <dt-bindings/remappr/layout.h>
 #include <dt-bindings/remappr/behavior.h>
 #include <dt-bindings/remappr/keys.h>
+#include <zephyr/devicetree.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -433,6 +435,55 @@ ZTEST(keymap_parse, test_build_macro_ops)
 				 NULL);
 	zassert_equal(lsteps[0].op, REMAPPR_MACRO_TAP);
 	zassert_equal(lsteps[1].op, REMAPPR_MACRO_TAP);
+}
+
+/* The app.overlay nodes, written with the behavior helpers. The two step
+ * macros mirror KB_COMP_MUSAGE / KB_COMP_MOP in app kb_engine.c. */
+#define T_MACRO DT_NODELABEL(macro_hold)
+#define T_MUSAGE(node, prop, idx) DT_PHA_BY_IDX_OR(node, prop, idx, param0, 0),
+#define T_MOP(node, prop, idx) \
+	(uint8_t)DT_PROP_OR(DT_PHANDLE_BY_IDX(node, prop, idx), macro_op, 0),
+
+ZTEST(keymap_parse, test_dt_helpers_and_mpause)
+{
+	/* Each helper made a node of its compatible with the given values. */
+	zassert_true(DT_NODE_HAS_COMPAT(T_MACRO, remappr_macro));
+	zassert_equal(DT_PROP(T_MACRO, bh_type), RBH_MACRO);
+	zassert_true(DT_NODE_HAS_COMPAT(DT_NODELABEL(type_ok), remappr_type));
+	zassert_str_equal(DT_PROP(DT_NODELABEL(type_ok), text), "ok");
+	zassert_equal(DT_PROP(DT_NODELABEL(multitap_ab), term_ms), 180);
+	zassert_equal(DT_PROP_LEN(DT_NODELABEL(multitap_ab), steps), 2);
+	zassert_equal(DT_PROP(DT_NODELABEL(modswap_dot), mods), RK_LSHIFT);
+	zassert_equal(DT_PROP(DT_NODELABEL(modswap_dot), bh_type), RBH_MOD_MORPH);
+
+	/* &mpause is a 0-cell step: op PAUSE_FOR_RELEASE, arg defaults to 0. */
+	static const uint16_t usages[] = {DT_FOREACH_PROP_ELEM(T_MACRO, steps, T_MUSAGE)};
+	static const uint8_t ops[] = {DT_FOREACH_PROP_ELEM(T_MACRO, steps, T_MOP)};
+	struct remappr_comp_def defs[] = {
+		{.ord = DT_DEP_ORD(T_MACRO), .type = REMAPPR_BH_MACRO,
+		 .musages = usages, .nmusages = ARRAY_SIZE(usages), .mops = ops},
+	};
+	struct remappr_behavior subs[1];
+	struct remappr_macro macros[1];
+	struct remappr_macro_step steps[4];
+	struct remappr_comp_res res[1];
+	struct remappr_comp_pools pools = {
+		.subs = subs, .subs_cap = ARRAY_SIZE(subs),
+		.macros = macros, .macros_cap = ARRAY_SIZE(macros),
+		.steps = steps, .steps_cap = ARRAY_SIZE(steps),
+	};
+
+	remappr_build_composites(defs, ARRAY_SIZE(defs), &pools, res, NULL, NULL);
+
+	zassert_equal(macros[0].num_steps, 4);
+	zassert_equal(steps[0].op, REMAPPR_MACRO_PRESS);
+	zassert_equal(steps[0].arg, RK_LSHIFT);
+	zassert_equal(steps[1].op, REMAPPR_MACRO_PAUSE_FOR_RELEASE);
+	zassert_equal(steps[1].arg, 0);
+	zassert_equal(steps[2].op, REMAPPR_MACRO_RELEASE);
+	zassert_equal(steps[2].arg, RK_LSHIFT);
+	zassert_equal(steps[3].op, REMAPPR_MACRO_TAP);
+	zassert_equal(steps[3].arg, RK_C);
 }
 
 ZTEST(keymap_parse, test_nested_composites)

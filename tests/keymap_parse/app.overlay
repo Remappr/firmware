@@ -1,0 +1,17 @@
+/*
+ * Composite nodes written with the behavior helpers (dts/remappr/
+ * behavior-helpers.h), so test_dt_helpers_and_mpause can check what the
+ * helpers expand to and how a 0-cell &mpause step lowers.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <dt-bindings/remappr/keys.h>
+#include <remappr/behavior-tokens.dtsi>
+
+/* Shift held while the key is down, then a C tap after it lifts. */
+REMAPPR_MACRO(macro_hold, &mpress RK_LSHIFT, &mpause, &mrelease RK_LSHIFT,
+	      &mtap RK_C)
+REMAPPR_TEXT(type_ok, "ok")
+REMAPPR_MULTITAP(multitap_ab, 180, &key RK_A, &key RK_B)
+REMAPPR_MODSWAP(modswap_dot, RK_LSHIFT, &key RK_DOT, &key RK_COMMA)

@@ -74,6 +74,7 @@
 #define RMAC_PRESS   1  /* arg = usage/mod: press and hold           */
 #define RMAC_RELEASE 2  /* arg = usage/mod: release                  */
 #define RMAC_WAIT    3  /* arg = milliseconds: pause before next step */
+#define RMAC_PAUSE   4  /* no arg: pause until the invoking key lifts */
 
 /* enum remappr_lock_action — &guilock / &secure param0 (state to apply). */
 #define RLK_OFF    0

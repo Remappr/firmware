@@ -247,7 +247,7 @@ toward the hold (absent => every key counts). §28.
 |---|---|---|
 | `&multitap_<n>` | different result by tap count | **have** (`BH_TAP_DANCE`, node §5.5) |
 | `&modswap_<n>` | pick a variant by held mods (e.g. Shift→`,`) | **have** (`BH_MOD_MORPH`, node §5.5) |
-| `&macro_<n>` | play a fixed behavior sequence | **have** (`BH_MACRO`, node §5.5; `&mtap`/`&mpress`/`&mrelease`/`&mwait` step ops) |
+| `&macro_<n>` | play a fixed behavior sequence | **have** (`BH_MACRO`, node §5.5; `&mtap`/`&mpress`/`&mrelease`/`&mwait`/`&mpause` step ops; `REMAPPR_MACRO()` helper) |
 | `&repeat` | re-emit the last key+mods | **have** (`BH_KEY_REPEAT`) |
 | `&altrepeat` | emit the "reverse" of the last key | **have** (`BH_ALT_REPEAT`; directional pairs) |
 | `&keylock K` | latch K down until re-tapped | **have** (`BH_KEY_TOGGLE`) |
@@ -376,7 +376,25 @@ pools.
 
 **Macro step ops (§5.2-D):** a macro `steps` entry is a bare `&key` (tapped) or a
 macro-step token for explicit control — `&mtap U`, `&mpress U`, `&mrelease U`,
-`&mwait MS` — e.g. `steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>;`.
+`&mwait MS`, `&mpause` — e.g. `steps = <&mpress RK_LCTRL>, <&mtap RK_C>, <&mrelease RK_LCTRL>, <&mwait 30>;`.
+`&mpause` takes no cell: the macro holds there until its key is released, so
+`<&mpress RK_LSHIFT>, <&mpause>, <&mrelease RK_LSHIFT>` holds Shift for as long as
+the key is down (it runs straight through when the key already lifted). The node
+is dropped from the devicetree unless a macro references it.
+
+**Helpers:** `<remappr/behavior-tokens.dtsi>` also brings
+`dts/remappr/behavior-helpers.h`, one line per composite node. Each helper is a
+whole root-node fragment, so it goes at the top level of the overlay, outside any
+`/ { … };`. Steps are comma-separated, one `<…>` group each, and the expansion is
+exactly the hand-written node:
+
+```dts
+REMAPPR_MACRO(macro_copy, &mpress RK_LCTRL, &mtap RK_C, &mrelease RK_LCTRL, &mwait 30)
+REMAPPR_MACRO(macro_hi, &key RK_H &key RK_I)        /* one group, two steps */
+REMAPPR_TEXT(type_hi, "hi there")                   /* remappr,type */
+REMAPPR_MULTITAP(multitap_cx, 200, &key RK_C, &key RK_X)
+REMAPPR_MODSWAP(modswap_dot, RK_LSHIFT, &key RK_KPDOT, &key RK_KPCOMMA)
+```
 
 **Nested composites:** a tap-dance step or a mod-morph variant may itself be a
 composite (`&macro_…`, `&multitap_…`, `&modswap_…`); the engine recurses at run
