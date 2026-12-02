@@ -89,6 +89,9 @@ static int esb_hub_init(const uint8_t base1[4], const uint8_t prefixes[8],
 {
 	int err;
 
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	memcpy(addr_base1, base1, sizeof(addr_base1));
 	memcpy(addr_prefixes, prefixes, sizeof(addr_prefixes));
 	cur_channel = channel;
@@ -111,6 +114,9 @@ static int esb_hub_window_begin(uint8_t channel)
 {
 	int err;
 
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	err = esb_stop_rx();
 	if (err) {
 		LOG_WRN("RX stop failed (%d)", err);
@@ -129,6 +135,9 @@ static int esb_hub_window_tx(const uint8_t *buf, size_t len)
 	};
 	int err;
 
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	if (len == 0 || len > sizeof(payload.data)) {
 		return -EINVAL;
 	}
@@ -161,6 +170,9 @@ static int esb_hub_window_tx_uni(uint8_t pipe, const uint8_t *buf, size_t len)
 	};
 	int err;
 
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	if (len == 0 || len > sizeof(payload.data) ||
 	    pipe == REMAPPR_RADIO_PIPE_PAIRING) {
 		return -EINVAL;
@@ -184,6 +196,9 @@ static int esb_hub_window_end(void)
 {
 	int err;
 
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	err = radio_configure(ESB_MODE_PRX);
 	if (err) {
 		return err;

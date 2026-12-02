@@ -196,6 +196,33 @@ struct remappr_phy_hub_api {
 /** The active hub backend (defined by the selected .c). NULL on device-only. */
 extern const struct remappr_phy_hub_api remappr_phy_hub;
 
+/* ---- One radio, two roles (CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE, §8.4) ------ */
+
+/** Which role owns the radio in an image built with both. */
+enum remappr_phy_role {
+	REMAPPR_PHY_ROLE_NONE = 0, /**< nobody: the radio is stopped */
+	REMAPPR_PHY_ROLE_DEV  = 1, /**< remappr_phy_dev (an ESB-peer follower) */
+	REMAPPR_PHY_ROLE_HUB  = 2, /**< remappr_phy_hub (an ESB-peer coordinator) */
+};
+
+#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
+/**
+ * Hand the radio to @p role. A change stops the radio first; the new role's
+ * glue then calls that role's init(). Until it does, and for the role that lost
+ * it, every call of the other vtable returns -EBUSY and leaves the radio alone.
+ * @return 0, or -EINVAL for an unknown role.
+ */
+int remappr_phy_set_role(enum remappr_phy_role role);
+
+/** The role that owns the radio now. */
+enum remappr_phy_role remappr_phy_get_role(void);
+
+#define REMAPPR_PHY_OWNS(role) (remappr_phy_get_role() == (role))
+#else
+/* One role per image: it always owns the radio. */
+#define REMAPPR_PHY_OWNS(role) true
+#endif
+
 #ifdef __cplusplus
 }
 #endif
