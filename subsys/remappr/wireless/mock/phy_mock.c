@@ -87,6 +87,9 @@ REMAPPR_PHY_ASSERT_CAPS(REMAPPR_RADIO_PKT_MAX, REMAPPR_RADIO_MAX_DEVICES + 1U,
 
 static int mock_dev_init(remappr_phy_rx_cb cb)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return -EBUSY;
+	}
 	dev_rx = cb;
 	dev_channel = 0; /* park on the pairing/beacon address channel */
 	return 0;
@@ -94,6 +97,9 @@ static int mock_dev_init(remappr_phy_rx_cb cb)
 
 static int mock_dev_listen(uint8_t channel)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return -EBUSY;
+	}
 	dev_channel = channel;
 	return 0;
 }
@@ -103,6 +109,9 @@ static int mock_dev_tx(uint8_t pipe, uint8_t channel, const uint8_t *buf,
 {
 	uint8_t out_pipe;
 
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return -EBUSY;
+	}
 	if (len == 0U || len > mock_caps.max_payload) {
 		return -EINVAL;
 	}
@@ -137,6 +146,7 @@ static int mock_dev_tx(uint8_t pipe, uint8_t channel, const uint8_t *buf,
 
 static int mock_dev_set_bond(const struct remappr_pair_link *link)
 {
+	/* Kept whoever owns the radio, as the ESB backend does: nothing to program. */
 	(void)link;
 	dev_bond_set = true;
 	return 0;
@@ -155,6 +165,9 @@ const struct remappr_phy_dev_api remappr_phy_dev = {
 static int mock_hub_init(const uint8_t base1[4], const uint8_t prefixes[8],
 			 uint8_t channel, remappr_phy_hub_rx_cb cb)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	(void)base1;
 	(void)prefixes;
 	hub_rx = cb;
@@ -164,12 +177,18 @@ static int mock_hub_init(const uint8_t base1[4], const uint8_t prefixes[8],
 
 static int mock_hub_window_begin(uint8_t channel)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	hub_channel = channel;
 	return 0;
 }
 
 static int mock_hub_window_tx(const uint8_t *buf, size_t len)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	if (len == 0U || len > mock_caps.max_payload) {
 		return -EINVAL;
 	}
@@ -188,6 +207,9 @@ static int mock_hub_window_tx(const uint8_t *buf, size_t len)
  * pipe and report an ACK (the single mock device is always "reachable"). */
 static int mock_hub_window_tx_uni(uint8_t pipe, const uint8_t *buf, size_t len)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	if (len == 0U || len > mock_caps.max_payload ||
 	    pipe == REMAPPR_RADIO_PIPE_PAIRING) {
 		return -EINVAL;
@@ -204,6 +226,9 @@ static int mock_hub_window_tx_uni(uint8_t pipe, const uint8_t *buf, size_t len)
 
 static int mock_hub_window_end(void)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
 	return 0;
 }
 
