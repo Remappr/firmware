@@ -101,5 +101,12 @@ config REMAPPR_WIRELESS
 	bool
 	default y if REMAPPR_RADIO_PHY_ESB || REMAPPR_RADIO_PHY_MOCK || REMAPPR_DONGLE_HUB || REMAPPR_RADIO_LINK_SVC
 
+config REMAPPR_RADIO_PHY_DUAL_ROLE
+	bool
+	help
+	  Both radio roles (device and hub) in one image, one owning the radio
+	  at a time (remappr_phy_set_role, radio_phy.h). Selected by the ESB
+	  peer link (REMAPPR_CLUSTER_ESB_PEER); every other image keeps one role.
+
 rsource "nordic/Kconfig.family"
 rsource "mock/Kconfig.family"

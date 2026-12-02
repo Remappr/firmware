@@ -5,3 +5,10 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr radio_phy
+  remappr.radio_phy.dual_role:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr radio_phy
+    extra_args: DUAL_ROLE=1

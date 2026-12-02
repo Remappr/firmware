@@ -4,7 +4,8 @@
 # (wireless.c) + the per-family descriptors live here. Built whenever
 # CONFIG_REMAPPR_WIRELESS is set (subsys/remappr/wireless/Kconfig) — on the node,
 # the coprocessor AND the dongle. Role gating keeps the device PHY out of the
-# dongle and the hub PHY out of nodes, so exactly one role TU compiles per image.
+# dongle and the hub PHY out of nodes, so one role TU compiles per image; an
+# ESB-peer image (REMAPPR_RADIO_PHY_DUAL_ROLE) has both, owned one at a time.
 #
 # Adding a family = a new source line here gated on its CONFIG_REMAPPR_WIRELESS_
 # FAMILY_<X> / CONFIG_REMAPPR_RADIO_PHY_<X>. See docs/dev/adding-a-wireless-
@@ -26,6 +27,9 @@ if(CONFIG_REMAPPR_RADIO_PHY_ESB)
   zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_LINK_SVC nordic/phy_esb_dev.c)
   zephyr_library_sources_ifdef(CONFIG_REMAPPR_DONGLE_HUB     nordic/phy_esb_hub.c)
 endif()
+
+# The one owner of the radio when both roles are built (ESB peer, §8.4).
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE phy_role.c)
 
 # --- Mock (native_sim loopback template) -------------------------------------
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_PHY_MOCK mock/phy_mock.c)

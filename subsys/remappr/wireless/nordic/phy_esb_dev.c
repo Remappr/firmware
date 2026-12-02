@@ -85,6 +85,9 @@ static int esb_dev_init(remappr_phy_rx_cb cb)
 {
 	int err;
 
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return -EBUSY;
+	}
 	rx_cb = cb;
 
 	err = radio_configure(ESB_MODE_PRX);
@@ -110,6 +113,9 @@ static int radio_back_on(uint8_t channel)
 
 static int esb_dev_sleep(void)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return -EBUSY;
+	}
 	esb_disable();
 	radio_off = true;
 	return 0;
@@ -119,6 +125,9 @@ static int esb_dev_listen(uint8_t channel)
 {
 	int err;
 
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return -EBUSY;
+	}
 	if (radio_off) {
 		return radio_back_on(channel);
 	}
@@ -142,6 +151,9 @@ static int esb_dev_listen(uint8_t channel)
 static int esb_dev_tx(uint8_t pipe, uint8_t channel,
 		      const uint8_t *buf, size_t len)
 {
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return -EBUSY;
+	}
 	if (radio_off) {
 		int err = radio_back_on(channel);
 
@@ -213,6 +225,9 @@ static int esb_dev_set_bond(const struct remappr_pair_link *link)
 	memcpy(bond_base, link->addr_base, sizeof(bond_base));
 	prefixes[1] = link->addr_prefix;
 	bond_set = true;
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return 0; /* kept; the next init() programs it */
+	}
 
 	/* Re-program the radio with the new pipe (PRX restart). */
 	(void)esb_stop_rx();
