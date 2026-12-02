@@ -74,6 +74,8 @@ enum evt_type {
 	EVT_SLEEP, /* power listener: SLEEP */
 	EVT_WAKE,  /* power listener: back above SLEEP */
 	EVT_KBD_EXT, /* usages 0x78..0xA7 (KBD_EXT) */
+	EVT_SUSPEND, /* ESB peer: the hub role takes the radio */
+	EVT_RESUME,  /* ESB peer: the device role has it back */
 };
 
 /* What this image pairs as (Kconfig choice REMAPPR_RADIO_DEVICE_TYPE). */
@@ -153,6 +155,12 @@ static atomic_t settings_dirty;
 /* An explicit remappr_radio_pair() / _unpair() stands until the bond changes;
  * the config's auto-pair never overrides it (service-thread owned). */
 static bool pair_user_set;
+
+#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
+/* Service-thread-owned: true while the hub role has the radio. */
+static bool suspended;
+static K_SEM_DEFINE(suspend_done, 0, 1);
+#endif
 
 /* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
 static struct remappr_kbd_state kbd_state;
@@ -466,11 +474,47 @@ static void wake_for(uint8_t type)
 	execute_actions(remappr_link_wake(&link, now_us(), &out), &out);
 }
 
+#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
+/* @return true when @p e was a suspend/resume or arrived while suspended. */
+static bool suspend_event(const struct evt *e)
+{
+	struct remappr_link_out out;
+
+	if (e->type == EVT_SUSPEND) {
+		suspended = true;
+		remappr_link_sleep(&link);
+		if (remappr_phy_dev.sleep != NULL) {
+			(void)remappr_phy_dev.sleep();
+		}
+		k_sem_give(&suspend_done);
+		return true;
+	}
+	if (e->type == EVT_RESUME) {
+		int err = remappr_phy_dev.init(backend_rx);
+
+		if (err) {
+			LOG_ERR("Device PHY re-init failed (%d)", err);
+		}
+		suspended = false;
+		wake_at_us = now_us();
+		execute_actions(remappr_link_wake(&link, now_us(), &out), &out);
+		k_sem_give(&suspend_done);
+		return true;
+	}
+	return suspended; /* the hub has the radio: nothing reaches it */
+}
+#endif
+
 static void handle_event(const struct evt *e)
 {
 	struct remappr_link_out out;
 	int acts = 0;
 
+#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
+	if (suspend_event(e)) {
+		return;
+	}
+#endif
 	wake_for(e->type);
 	switch (e->type) {
 	case EVT_SLEEP:
@@ -715,6 +759,11 @@ static void link_thread_fn(void *a, void *b, void *c)
 		battery_service();
 #endif
 
+#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
+		if (suspended) {
+			continue; /* asleep: next_wakeup is far off, events still come */
+		}
+#endif
 		struct remappr_link_out out;
 		int acts = remappr_link_service(&link, now_us(), &out);
 
@@ -844,6 +893,19 @@ int remappr_radio_init(void)
 	LOG_INF("Radio link up (%s)", ctx.found ? "bonded" : "unpaired");
 	return 0;
 }
+
+#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
+int remappr_radio_suspend(bool suspend)
+{
+	struct evt e = {.type = suspend ? EVT_SUSPEND : EVT_RESUME};
+
+	k_sem_reset(&suspend_done);
+	if (k_msgq_put(&evt_q, &e, K_MSEC(50)) != 0) {
+		return -ETIMEDOUT;
+	}
+	return k_sem_take(&suspend_done, K_MSEC(200)) == 0 ? 0 : -ETIMEDOUT;
+}
+#endif
 
 bool remappr_radio_ready(void)
 {
