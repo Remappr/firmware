@@ -1071,6 +1071,71 @@ and `i2c` (part 4).
 The radio PHY seam stays chip-agnostic (§12b): ESB peer goes through
 `include/remappr/radio_phy.h`, not nrfx directly.
 
+### 8.4 ESB peer (D6)
+
+Ruled 2026-12-02. Scope: §6 row 3 only (one half on a host link, the other over
+ESB), single-chip nRF52840 halves. Not in D6: the STM32 + coprocessor tier (its
+SPI link has no byte pipe, only the 64 B relay verbs), coordinated-over-dongle
+(row 5 keeps each half alone on the dongle, as today; measured later), and the
+BLE peer (its own rulings after the ESB peer passes HIL).
+
+**What exists.** Both ESB roles are separate files over the one ESB driver:
+`subsys/remappr/wireless/nordic/phy_esb_dev.c` (device, PTX) and `phy_esb_hub.c`
+(hub, PRX). Nothing forbids both in one image, but nothing arbitrates the driver
+between them or switches roles at runtime. `lib/dongle_hub` (hub state, pairing,
+session) is plain C; the dongle app owns its scheduling, beacon window, downlink
+queues and bond storage. `tools/ci/symbol_rules.txt` forbids `DONGLE_HUB`
+outside the dongle images.
+
+**Build.** `CONFIG_REMAPPR_CLUSTER_ESB_PEER` (a preset's choice, default n)
+builds both ESB roles, the hub library and the peer glue
+(`subsys/remappr/cluster/peer_esb/`). The symbol rule allows `DONGLE_HUB` in
+images with it. Only the preset scenario builds it, with its own size budget.
+
+**Port.** `remappr,cluster-port` with `transport = "esb-peer"`, no `bus`,
+`direction = auto`: the coordinator (the elected half, §2.5) runs the hub role,
+the follower the device role. A role change turns the port as an auto UART port
+does (the link departs and rejoins), and the radio re-inits in the other role
+through one owner of the ESB driver (`remappr_phy_esb_set_role()`).
+
+**Data path (hybrid).**
+
+- *Inputs* go as the native radio input packets (KBD_STATE, KBD_EXT, CONSUMER,
+  SYSTEM, MOUSE) in the member's 1 kHz slot, the path proven to the dongle: full
+  state, so a lost packet is repaired by the next, with a 4 B MIC. On the peer
+  link only, each one carries a trailing `u16` capture age in µs (the time from
+  capture to TX). The dongle never sees a peer packet (another address and
+  bond), so its decoder is unchanged. The coordinator diffs each member's state
+  into the per-source merge the node bus feeds in mode B: keys and usages through
+  `kb_coordinator_apply_remote*`, mouse through the D5 pointer path.
+- *Node-bus control* (HELLO, NODE_INFO, HEARTBEAT, MEMBER_INFO, CONFIG_SYNC,
+  ROUTE_UPDATE, RUCP relay) rides CTRL as a byte pipe behind
+  `remappr_clink_ops`: the COBS stream is cut into CTRL payloads tagged `0xE3`
+  in byte 0 (`0xE2` stays the RUCP relay tag), and the receiver appends them to
+  `rx_rb`. Join, election and config sync above it are unchanged.
+- *Uplink*: the member's CTRL goes in its slot, one in flight, as to a dongle.
+  *Downlink*: the coordinator serves one member, so it opens its TX window at
+  tick 0 of every 8 ms period (the dongle does once per 32 ms dwell): the beacon
+  plus queued CTRL, unicast with HW-ACK.
+
+**Pairing.** NS_CLUSTER `0x09 PEER_PAIR` (sealed; `u8 seconds`, 0 = close)
+opens the pairing window on the coordinator and puts the follower in pair mode.
+A device button reaches the same action through `TBL_ACTION_BINDING`, not a
+hardcoded pin. The handshake is the dongle's (X25519 + HKDF, trust on first
+use). Both halves store the whole bond (both sides' keys and the pipe address,
+settings key `remappr/peer/bond`), so the halves can swap roles without pairing
+again. One bonded peer per port. Mirrored in `control_cli` and `protocol.ts`.
+
+**Dongle link.** A half uses its peer link or its own dongle link at a time,
+never both. In D6 a peer image does not pair with a dongle; a follower whose
+peer is gone runs alone on its own host link if it has one.
+
+**Time base.** The coordinator's beacon carries `epoch_us` every period. The
+member feeds that offset and its rate into the cluster time base (`to_root`,
+§5.10), so a capture stamp is coordinator time without a TIME_SYNC exchange on
+this port. The coordinator records capture → arrival per member (link
+`esb-peer`) in the `GET_LATENCY` histogram; the HIL gate is p99 < 5 ms.
+
 ---
 
 ## 9. Any-device clusters
@@ -1404,6 +1469,18 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 - **HIL:** two free nRF52840 DKs as ESB-peer halves; latency p99 < 5 ms; then the
   BLE peer (off by default, measured against its own budget, §11.1);
   coordinated-over-dongle measured before it is offered.
+- **Parts (ESB peer, §8.4):**
+  1. One owner of the ESB driver with a runtime role switch; both roles in one
+     image; `CLUSTER_ESB_PEER` Kconfig and symbol rule.
+  2. Mini-hub: the per-period TX window, pairing (`PEER_PAIR`, the action
+     binding) and the symmetric bond; `control_cli` and `protocol.ts` mirrors.
+  3. The `esb-peer` clink backend: node-bus frames over CTRL (`0xE3`); join,
+     heartbeat and relay over the radio.
+  4. Inputs: the native packets with the peer-only capture age, mapped into the
+     coordinator's per-source merge (keyboard and mouse).
+  5. Time base from the beacon; the latency histogram per member.
+  6. The two-DK preset scenario and its size budget.
+  7. HIL on the two DKs: join, typing, a lost link, a role swap, p99 < 5 ms.
 
 ### D7 — Inferred sides, conflicts, deferred-init matrices
 
