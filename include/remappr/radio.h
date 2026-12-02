@@ -66,6 +66,17 @@ int remappr_radio_relay_stats(uint16_t out[REMAPPR_RELAY_STAT_COUNT]);
 /** Arm/disarm pairing on an unbonded device (overrides AUTOPAIR policy). */
 int remappr_radio_pair(bool arm);
 
+#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
+/** ESB peer (§8.4): park the link while this half's radio runs the hub role
+ *  (@p suspend true), and bring it back afterwards (false). Parking puts the
+ *  link to sleep and stops its thread from touching the radio; inputs queued
+ *  meanwhile are dropped (a coordinator types through its own host link).
+ *  Resuming re-inits the device PHY, which still holds the bond, and wakes the
+ *  link to hunt the peer's beacon. Returns once the thread has done it.
+ *  @return 0, or -ETIMEDOUT if the thread did not answer in time. */
+int remappr_radio_suspend(bool suspend);
+#endif
+
 /** Forget the current dongle bond and re-arm for a fresh pair (P1 re-pair):
  *  drops the bond in RAM and at rest, then the next PAIR_OPEN beacon bonds the
  *  node to a new/replacement dongle — no debugger, no chip-erase. Async (queued

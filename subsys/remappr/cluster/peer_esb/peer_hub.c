@@ -1,0 +1,406 @@
+// Pattern check: no GoF pattern (-) — rejected — single loop thread around the hub library, modelled on the dongle loop
+/*
+ * The coordinator's mini-hub on an ESB peer link (docs/universal-device-model.md
+ * §8.4). lib/dongle_hub does the protocol (pairing, sessions, decrypt, merge,
+ * failsafe, beacon); this is its loop, like the dongle's (app/remappr/src/
+ * dongle/dongle.c) without USB, relay or LEDs: decoded input and CTRL go to the
+ * callbacks the peer glue sets.
+ *
+ * One member, so the TX window opens every 8 ms period, not once per 32 ms
+ * dwell: the beacon plus whatever downlink is queued. Each window flips the
+ * radio PTX and back (a full ESB re-init); the member knows the schedule.
+ *
+ * The loop runs only while this half owns the radio as the hub
+ * (remappr_peer_hub_start/stop); the hub is not thread-safe, so every request
+ * from another thread (pairing) is queued to it.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <string.h>
+
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/hwinfo.h>
+#include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/sys/atomic.h>
+
+#include <remappr/crypto_core.h>
+#include <remappr/dongle_hub.h>
+#include <remappr/peer_esb.h>
+#include <remappr/radio_phy.h>
+#include <remappr/radio_proto.h>
+
+LOG_MODULE_REGISTER(remappr_peer_hub, LOG_LEVEL_INF);
+
+#define PEER_HUB_STACK  2048
+#define PEER_HUB_PRIO   K_PRIO_COOP(4)
+#define BOND_KEY        "remappr/peer/hub"
+#define DL_DEPTH        4
+#define DL_MAX_TRIES    5 /* windows a unicast downlink is retried across */
+
+enum evt_type {
+	EVT_RX = 0,
+	EVT_PAIR,
+};
+
+struct evt {
+	uint8_t type;
+	uint8_t pipe;
+	uint8_t len;
+	int8_t rssi;
+	uint32_t pair_ms;
+	uint8_t data[REMAPPR_RADIO_PKT_MAX];
+};
+
+K_MSGQ_DEFINE(peer_hub_q, sizeof(struct evt), 8, 4);
+static K_SEM_DEFINE(start_sem, 0, 1);
+static K_SEM_DEFINE(stopped_sem, 0, 1);
+static atomic_t want_run;
+static atomic_t running;
+
+static remappr_peer_hub_input_cb input_cb;
+static remappr_peer_hub_ctrl_cb ctrl_cb;
+
+static struct remappr_hub hub; /* loop-thread-owned; zero-initialized */
+
+static const struct remappr_tdma_config tdma_grid = {
+	.tick_us = CONFIG_REMAPPR_RADIO_TDMA_TICK_US,
+	.ticks = CONFIG_REMAPPR_RADIO_TDMA_TICKS,
+	.kbd_every = CONFIG_REMAPPR_RADIO_TDMA_KBD_EVERY,
+	.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
+};
+
+#if DT_NODE_HAS_PROP(DT_NODELABEL(remappr_radio), channel_seed)
+static const uint8_t allowed_channels[] = DT_PROP(DT_NODELABEL(remappr_radio), channel_seed);
+#else
+static const uint8_t allowed_channels[] = REMAPPR_RADIO_CHANNEL_SEED_DEFAULT;
+#endif
+
+/* ---- downlink queues (sent in the next window) -------------------------- */
+
+struct dl_frame {
+	uint8_t pipe; /* 0 = broadcast on the pairing/beacon address */
+	uint8_t len;
+	uint8_t tries;
+	uint8_t data[REMAPPR_RADIO_PKT_MAX];
+};
+
+static struct dl_frame dl[DL_DEPTH];
+static uint8_t dl_count;
+
+static void dl_push(uint8_t pipe, const uint8_t *data, uint8_t len)
+{
+	if (dl_count >= DL_DEPTH || len > sizeof(dl[0].data)) {
+		LOG_WRN("Downlink queue full, frame dropped");
+		return;
+	}
+	dl[dl_count] = (struct dl_frame){.pipe = pipe, .len = len};
+	memcpy(dl[dl_count].data, data, len);
+	dl_count++;
+}
+
+/* Broadcasts go once; a unicast the member did not ACK is kept for a later
+ * window (up to DL_MAX_TRIES), in order. */
+static void dl_send(void)
+{
+	uint8_t kept = 0U;
+
+	for (uint8_t i = 0U; i < dl_count; i++) {
+		struct dl_frame *f = &dl[i];
+		int r;
+
+		if (f->pipe == REMAPPR_RADIO_PIPE_PAIRING) {
+			(void)remappr_phy_hub.window_tx(f->data, f->len);
+			continue;
+		}
+		r = (kept != 0U) ? -EAGAIN : remappr_phy_hub.window_tx_uni(f->pipe, f->data, f->len);
+		if (r == REMAPPR_PHY_TX_ACKED) {
+			continue;
+		}
+		if (kept != 0U || ++f->tries < DL_MAX_TRIES) {
+			dl[kept++] = *f; /* kept <= i: the in-place move is safe */
+		}
+	}
+	dl_count = kept;
+}
+
+/* ---- the one bond (settings "remappr/peer/hub") -------------------------- */
+
+static int bond_load_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
+			void *param)
+{
+	struct remappr_hub_bond *b = param;
+
+	if (key != NULL || len != sizeof(*b)) {
+		return 0; /* not the record, or another layout: start unbonded */
+	}
+	if (read_cb(cb_arg, b, len) != (ssize_t)len || b->pipe == 0U ||
+	    b->pipe > REMAPPR_RADIO_MAX_DEVICES) {
+		remappr_crypto_zeroize(b, sizeof(*b));
+	}
+	return 0;
+}
+
+static size_t bond_load(struct remappr_hub_bond *b)
+{
+	memset(b, 0, sizeof(*b));
+	if (settings_subsys_init() != 0 ||
+	    settings_load_subtree_direct(BOND_KEY, bond_load_cb, b) != 0) {
+		return 0U;
+	}
+	return (b->pipe != 0U) ? 1U : 0U;
+}
+
+static void bond_store(const struct remappr_hub_bond *b)
+{
+	int err = settings_save_one(BOND_KEY, b, sizeof(*b));
+
+	if (err) {
+		LOG_ERR("Peer bond store failed (%d)", err);
+		return;
+	}
+	LOG_INF("Peer bonded on pipe %u", b->pipe);
+}
+
+/* ---- pairing window -------------------------------------------------------- */
+
+static bool pair_open;
+static int64_t pair_deadline_ms;
+static bool replay_armed;
+static int64_t replay_deadline_ms;
+
+static void pair_set(uint32_t ms)
+{
+	int ret = remappr_hub_pair_window(&hub, ms != 0U);
+
+	replay_armed = false;
+	pair_open = (ms != 0U) && ret >= 0;
+	if (ms != 0U && ret < 0) {
+		LOG_WRN("Pairing window refused (%d)", ret);
+		return;
+	}
+	pair_deadline_ms = k_uptime_get() + ms;
+	LOG_INF("Peer pairing window %s", pair_open ? "open" : "closed");
+}
+
+static void pair_timeouts(void)
+{
+	const int64_t now = k_uptime_get();
+
+	if (pair_open && now >= pair_deadline_ms) {
+		pair_set(0U);
+	}
+	if (replay_armed && now >= replay_deadline_ms) {
+		replay_armed = false; /* the PAIR_DONE replay grace is over */
+		(void)remappr_hub_pair_window(&hub, false);
+	}
+}
+
+/* The hub's clock: raw uptime µs, compared by unsigned difference (as the
+ * dongle feeds it), so the ~71 min wrap is harmless. */
+static uint32_t now_us32(void)
+{
+	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
+}
+
+/* ---- hub actions ------------------------------------------------------------ */
+
+#define INPUT_ACTS                                                                         \
+	(REMAPPR_HUB_ACT_KBD_REPORT | REMAPPR_HUB_ACT_MOUSE_REPORT |                       \
+	 REMAPPR_HUB_ACT_CONSUMER | REMAPPR_HUB_ACT_SYSTEM | REMAPPR_HUB_ACT_GAMEPAD)
+
+static void execute(int acts, const struct remappr_hub_out *out)
+{
+	if (acts <= 0) {
+		return;
+	}
+	if ((acts & INPUT_ACTS) != 0 && input_cb != NULL) {
+		input_cb(acts, out);
+	}
+	if ((acts & REMAPPR_HUB_ACT_TX) != 0) {
+		dl_push(REMAPPR_RADIO_PIPE_PAIRING, out->tx, out->tx_len);
+	}
+	if ((acts & REMAPPR_HUB_ACT_BOND_STORE) != 0) {
+		bond_store(out->bond);
+		remappr_crypto_zeroize(hub.bond_out.ltk, sizeof(hub.bond_out.ltk));
+		/* The hub shut the window itself; keep the exchange for a PAIR_DONE
+		 * replay to a member whose DONE was lost (as the dongle does). */
+		pair_open = false;
+		replay_armed = true;
+		replay_deadline_ms = k_uptime_get() + CONFIG_REMAPPR_DONGLE_PAIR_DONE_REPLAY_MS;
+	}
+	if ((acts & REMAPPR_HUB_ACT_CTRL_RX) != 0 && ctrl_cb != NULL) {
+		ctrl_cb(out->ctrl, out->ctrl_len);
+	}
+	if ((acts & REMAPPR_HUB_ACT_LINK_DROP) != 0) {
+		LOG_WRN("Peer link dropped (MIC-failure limit)");
+	}
+}
+
+/* ---- the loop ----------------------------------------------------------------- */
+
+static void radio_rx_cb(uint8_t pipe, const uint8_t *data, uint8_t len, int8_t rssi)
+{
+	struct evt e = {.type = EVT_RX, .pipe = pipe, .len = len, .rssi = rssi};
+
+	if (len > sizeof(e.data)) {
+		return;
+	}
+	memcpy(e.data, data, len);
+	(void)k_msgq_put(&peer_hub_q, &e, K_NO_WAIT); /* full state: the next resyncs */
+}
+
+static void handle(const struct evt *e)
+{
+	struct remappr_hub_out out;
+
+	if (e->type == EVT_PAIR) {
+		pair_set(e->pair_ms);
+		return;
+	}
+	execute(remappr_hub_rx(&hub, e->pipe, e->data, e->len, k_uptime_get_32(),
+			       now_us32(), &out),
+		&out);
+}
+
+static void window(uint32_t epoch, uint32_t period_us)
+{
+	struct remappr_hub_out out;
+	uint8_t beacon[REMAPPR_RADIO_BEACON_WIRE_MAX];
+	const uint32_t period = epoch / period_us;
+	const uint8_t channel = remappr_hub_channel(&hub, period / REMAPPR_RADIO_HOP_PERIODS);
+	const int len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
+
+	if (len > 0 && remappr_phy_hub.window_begin(channel) == 0) {
+		(void)remappr_phy_hub.window_tx(beacon, (size_t)len);
+		dl_send();
+		(void)remappr_phy_hub.window_end();
+	}
+	execute(remappr_hub_tick(&hub, now_us32(), &out), &out);
+	pair_timeouts();
+}
+
+/* Pipe addresses from this chip's id, as the dongle does (make_addresses). */
+static void make_addresses(struct remappr_hub_config *cfg, uint8_t prefixes[8])
+{
+	uint8_t devid[8] = {0};
+
+	(void)hwinfo_get_device_id(devid, sizeof(devid));
+	memcpy(cfg->addr_base, devid, sizeof(cfg->addr_base));
+	prefixes[0] = REMAPPR_RADIO_PAIR_ADDR_PREFIX;
+	for (uint8_t i = 1U; i <= REMAPPR_RADIO_MAX_DEVICES; i++) {
+		prefixes[i] = (uint8_t)((devid[4] & 0xF8U) | i);
+	}
+	memcpy(cfg->addr_prefix, prefixes, sizeof(cfg->addr_prefix));
+}
+
+static int hub_up(void)
+{
+	struct remappr_hub_bond bond;
+	struct remappr_hub_config cfg = {
+		.proto_min = REMAPPR_RADIO_PROTO_VERSION,
+		.proto_max = REMAPPR_RADIO_PROTO_VERSION,
+	};
+	uint8_t prefixes[8];
+	const size_t n = bond_load(&bond);
+	int err;
+
+	make_addresses(&cfg, prefixes);
+	memset(&hub, 0, sizeof(hub));
+	err = remappr_hub_init(&hub, &cfg, allowed_channels, ARRAY_SIZE(allowed_channels),
+			       REMAPPR_RADIO_HOP_MIN, &bond, n);
+	remappr_crypto_zeroize(&bond, sizeof(bond));
+	if (err != REMAPPR_RP_OK) {
+		LOG_ERR("Mini-hub init failed (%d)", err);
+		return -EIO;
+	}
+	return remappr_phy_hub.init(cfg.addr_base, prefixes, remappr_hub_channel(&hub, 0),
+				    radio_rx_cb);
+}
+
+static void run(void)
+{
+	const uint32_t period_us = remappr_tdma_period_us(&tdma_grid);
+	int64_t base_us = k_ticks_to_us_floor64(k_uptime_ticks());
+	int64_t next_us = base_us;
+	struct evt e;
+
+	if (hub_up() != 0) {
+		return;
+	}
+	LOG_INF("Mini-hub up, period %u us", period_us);
+	while (atomic_get(&want_run) != 0) {
+		const int64_t now_us = k_ticks_to_us_floor64(k_uptime_ticks());
+
+		if (now_us >= next_us) {
+			/* Epoch from the mini-hub's start, re-zeroed long before the
+			 * u32 wrap (the member re-anchors on every beacon). */
+			if (now_us - base_us >= (int64_t)BIT64(31)) {
+				base_us = now_us;
+			}
+			window((uint32_t)(now_us - base_us), period_us);
+			next_us += period_us;
+			continue;
+		}
+		if (k_msgq_get(&peer_hub_q, &e, K_USEC((uint32_t)(next_us - now_us))) == 0) {
+			handle(&e);
+		}
+	}
+	pair_open = false;
+	replay_armed = false;
+	dl_count = 0U;
+	remappr_hub_reset(&hub); /* zeroizes the sessions; the bond is in settings */
+}
+
+static void peer_hub_thread(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+
+	while (true) {
+		(void)k_sem_take(&start_sem, K_FOREVER);
+		atomic_set(&running, 1);
+		run();
+		atomic_set(&running, 0);
+		k_msgq_purge(&peer_hub_q);
+		k_sem_give(&stopped_sem);
+	}
+}
+
+K_THREAD_DEFINE(peer_hub_tid, PEER_HUB_STACK, peer_hub_thread, NULL, NULL, NULL, PEER_HUB_PRIO,
+		0, 0);
+
+/* ---- API ------------------------------------------------------------------------ */
+
+void remappr_peer_hub_set_cbs(remappr_peer_hub_input_cb input, remappr_peer_hub_ctrl_cb ctrl)
+{
+	input_cb = input;
+	ctrl_cb = ctrl;
+}
+
+void remappr_peer_hub_start(void)
+{
+	if (atomic_set(&want_run, 1) == 0) {
+		k_sem_reset(&stopped_sem);
+		k_sem_give(&start_sem);
+	}
+}
+
+int remappr_peer_hub_stop(void)
+{
+	if (atomic_set(&want_run, 0) == 0) {
+		return 0; /* was not started */
+	}
+	/* The loop sees the flag within one period (8 ms). */
+	return k_sem_take(&stopped_sem, K_MSEC(100)) == 0 ? 0 : -ETIMEDOUT;
+}
+
+int remappr_peer_hub_pair(uint32_t ms)
+{
+	struct evt e = {.type = EVT_PAIR, .pair_ms = ms};
+
+	return k_msgq_put(&peer_hub_q, &e, K_NO_WAIT) == 0 ? 0 : -EAGAIN;
+}
