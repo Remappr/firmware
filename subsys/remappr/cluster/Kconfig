@@ -112,4 +112,16 @@ config REMAPPR_CLUSTER_RELAY_QUEUE
 	default 3
 	range 1 8
 
+config REMAPPR_CLUSTER_ESB_PEER
+	bool "ESB peer cluster link (D6)"
+	depends on REMAPPR_WIRELESS_FAMILY_NORDIC && REMAPPR_RADIO_LINK_SVC
+	depends on REMAPPR_RADIO_PROTO && REMAPPR_RADIO_CRYPTO
+	select REMAPPR_RADIO_PHY_DUAL_ROLE
+	select REMAPPR_DONGLE_HUB
+	help
+	  docs/universal-device-model.md §8.4: two single-chip nRF halves linked
+	  half to half over ESB, no dongle. The coordinator runs the hub role
+	  (a one-member mini-hub), the follower the device role, on the one
+	  radio. A preset's choice; off everywhere else.
+
 endif # REMAPPR_CLUSTER

@@ -11,7 +11,8 @@
  *
  * Header-only static inline so it needs no link home shared between an app TU
  * (dongle) and a subsys TU (radio_link): a dongle image carries only the hub,
- * a node image only the device, so each image inlines exactly one copy.
+ * a node image only the device. An ESB-peer image carries both, and
+ * remappr_phy_set_role() (phy_role.c) decides which one drives the radio.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
