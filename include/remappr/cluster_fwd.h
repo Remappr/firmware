@@ -99,6 +99,12 @@ bool remappr_cluster_uplink_active(void);
  *  changed, so the caller re-drives its report and the arbiter switches now. */
 bool remappr_cluster_uplink_poll(void);
 
+/** True while the link changed but the hysteresis has not followed yet: a run
+ *  loop that sleeps until input keeps polling meanwhile, so the switch lands
+ *  while it is idle instead of on its first report. The node bus wakes the run
+ *  loop on each upstream join and loss. */
+bool remappr_cluster_uplink_settling(void);
+
 /** The config's cluster_mode (REMAPPR_CLUSTER_MODE_*), or decode it from the
  *  blob (malformed or unknown → AUTO). */
 void remappr_cluster_uplink_set_mode(uint8_t cluster_mode);

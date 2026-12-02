@@ -103,6 +103,7 @@ static struct {
 	int32_t dx, dy, wheel, hwheel;
 	uint8_t buttons;
 	uint32_t reports;
+	int32_t dx_at_release; /* host.dx when the buttons last went to none */
 } host;
 
 int remappr_host_link_register(const struct remappr_hid_sink *sink)
@@ -117,6 +118,9 @@ void remappr_host_link_mouse(const struct remappr_radio_mouse *r)
 	host.dy += r->dy;
 	host.wheel += r->wheel;
 	host.hwheel += r->hwheel;
+	if (host.buttons != 0U && r->buttons == 0U) {
+		host.dx_at_release = host.dx; /* this report's motion counts as before */
+	}
 	host.buttons = r->buttons;
 	host.reports++;
 }
@@ -366,6 +370,57 @@ ZTEST(cluster_mouse, test_motion_flood_keeps_key_releases)
 	zassert_equal(host.dx, 1000, "the flood is one summed move");
 	zassert_equal(host.dy, 1000);
 	zassert_equal(host.buttons, 0U, "no stuck button");
+}
+
+ZTEST(cluster_mouse, test_carry_is_bounded)
+{
+	member_report(0U, 30000, -30000, 0, 0); /* far past what the link drains */
+	(void)drain_member();
+	coord_pass();
+	zassert_equal(host.dx, 4 * 127, "the excess past four records is dropped");
+	zassert_equal(host.dy, -4 * 127);
+	zassert_false(remappr_cluster_fwd_pending(), "nothing left to drain");
+}
+
+ZTEST(cluster_mouse, test_release_waits_for_queued_motion)
+{
+	member_report(BIT(0), 400, 0, 0, 0); /* press with no backlog: goes at once */
+	coord_pass();
+	zassert_equal(host.buttons, BIT(0));
+
+	member_report(0U, 0, 0, 0, 0); /* 273 still owed: the release waits */
+	coord_pass();
+	zassert_equal(host.buttons, BIT(0), "released before the drag's motion");
+
+	(void)drain_member();
+	coord_pass();
+	zassert_equal(host.buttons, 0U);
+	zassert_equal(host.dx_at_release, 400, "every count of the drag came first");
+}
+
+ZTEST(cluster_mouse, test_steady_flood_does_not_starve_release)
+{
+	member_report(BIT(0), 0, 0, 0, 0);
+	for (int i = 0; i < 10; i++) {
+		member_report(BIT(0), 300, 0, 0, 0); /* faster than one record drains */
+		coord_pass();
+	}
+	member_report(0U, 300, 0, 0, 0);
+	for (int i = 0; i < 6 && host.buttons != 0U; i++) {
+		member_report(0U, 300, 0, 0, 0); /* the flood goes on */
+		coord_pass();
+	}
+	zassert_equal(host.buttons, 0U, "motion after the release held it back");
+}
+
+ZTEST(cluster_mouse, test_cancelled_motion_frees_the_release)
+{
+	member_report(BIT(0), 400, 0, 0, 0);
+	coord_pass();
+	member_report(0U, -273, 0, 0, 0); /* the backlog cancels out */
+	coord_pass();
+	zassert_equal(host.buttons, 0U, "a release waited on motion that netted to zero");
+	zassert_false(remappr_cluster_fwd_pending());
 }
 
 /* What node_bus_roster.c does on a runtime role change. */
