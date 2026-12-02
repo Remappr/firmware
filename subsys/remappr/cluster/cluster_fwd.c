@@ -83,6 +83,37 @@ static int32_t mfwd_dx, mfwd_dy, mfwd_v, mfwd_h;
 static uint8_t mfwd_btn_want, mfwd_btn_sent;
 static atomic_t mfwd_reset;
 
+/* The carry is bounded (D5 HIL): one record drains at most 127 a half per
+ * report, so motion arriving faster than that (a high-DPI flick, a stalled
+ * link) would keep the cursor moving long after the hand stopped. Past four
+ * records' worth the excess is dropped; a wider record is the later fix. */
+#define MFWD_CARRY_MAX (4 * INT8_MAX)
+
+/* A button change waits for the MOTION records owed when it happened, so the
+ * coordinator sees a drag's motion before its release (D5 HIL). Motion that
+ * arrives after the change does not hold it back, so a steady flood cannot
+ * starve it. A second change while one waits rides with the first. */
+static uint8_t mfwd_btn_hold;
+
+static int32_t mfwd_carry(int32_t acc, int32_t add)
+{
+	return CLAMP(acc + add, -MFWD_CARRY_MAX, MFWD_CARRY_MAX);
+}
+
+/* Records one half needs to drain: 127 per record up, 128 down (i8). */
+static uint8_t mfwd_half_records(int32_t v)
+{
+	if (v >= 0) {
+		return (uint8_t)((v + 126) / 127);
+	}
+	return (uint8_t)((127 - v) / 128);
+}
+
+static uint8_t mfwd_motion_records(void)
+{
+	return MAX(mfwd_half_records(mfwd_dx), mfwd_half_records(mfwd_dy));
+}
+
 /* Taken only while coordinated: the release report the arbiter sends the
  * uplink as it leaves it must still diff against what the coordinator holds. */
 static void mfwd_take_reset(void)
@@ -102,26 +133,30 @@ static void mfwd_take_reset(void)
 	mfwd_v = 0;
 	mfwd_h = 0;
 	mfwd_btn_sent = 0U;
+	mfwd_btn_hold = 0U;
 }
 
-/* One record of the pair; the remainder stays only once the bus took it. */
-static void mfwd_send_pair(uint8_t kind, int32_t *hi, int32_t *lo)
+/* One record of the pair; the remainder stays only once the bus took it.
+ * @return true when a record went out. */
+static bool mfwd_send_pair(uint8_t kind, int32_t *hi, int32_t *lo)
 {
 	struct remappr_input_event ev;
 	int32_t h = *hi;
 	int32_t l = *lo;
 
 	if (h == 0 && l == 0) {
-		return;
+		return false;
 	}
 	(void)remappr_input_pair_pack(kind, &h, &l, &ev);
-	if (remappr_cluster_fwd_submit(kind, ev.input_id, false, 0U)) {
-		*hi = h;
-		*lo = l;
+	if (!remappr_cluster_fwd_submit(kind, ev.input_id, false, 0U)) {
+		return false;
 	}
+	*hi = h;
+	*lo = l;
+	return true;
 }
 
-static void mfwd_sync(void)
+static void mfwd_sync_buttons(void)
 {
 	const uint8_t diff = mfwd_btn_want ^ mfwd_btn_sent;
 
@@ -136,8 +171,19 @@ static void mfwd_sync(void)
 		}
 		mfwd_btn_sent ^= m;
 	}
-	mfwd_send_pair(REMAPPR_INPUT_MOTION, &mfwd_dx, &mfwd_dy);
-	mfwd_send_pair(REMAPPR_INPUT_SCROLL, &mfwd_v, &mfwd_h);
+}
+
+static void mfwd_sync(void)
+{
+	if (mfwd_send_pair(REMAPPR_INPUT_MOTION, &mfwd_dx, &mfwd_dy) && mfwd_btn_hold > 0U) {
+		mfwd_btn_hold--;
+	}
+	/* Motion that cancelled out leaves nothing to wait for. */
+	mfwd_btn_hold = MIN(mfwd_btn_hold, mfwd_motion_records());
+	if (mfwd_btn_hold == 0U) {
+		mfwd_sync_buttons();
+	}
+	(void)mfwd_send_pair(REMAPPR_INPUT_SCROLL, &mfwd_v, &mfwd_h);
 }
 
 static bool mfwd_owed(void)
@@ -149,10 +195,13 @@ static bool mfwd_owed(void)
 void remappr_cluster_fwd_mouse(const struct remappr_radio_mouse *report)
 {
 	mfwd_take_reset();
-	mfwd_dx += report->dx;
-	mfwd_dy += report->dy;
-	mfwd_v += report->wheel;
-	mfwd_h += report->hwheel;
+	if (report->buttons != mfwd_btn_want && mfwd_btn_want == mfwd_btn_sent) {
+		mfwd_btn_hold = mfwd_motion_records(); /* owed before this report */
+	}
+	mfwd_dx = mfwd_carry(mfwd_dx, report->dx);
+	mfwd_dy = mfwd_carry(mfwd_dy, report->dy);
+	mfwd_v = mfwd_carry(mfwd_v, report->wheel);
+	mfwd_h = mfwd_carry(mfwd_h, report->hwheel);
 	mfwd_btn_want = report->buttons;
 	mfwd_sync();
 }

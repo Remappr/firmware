@@ -191,6 +191,11 @@ bool remappr_cluster_uplink_active(void)
 	return atomic_get(&active) != 0;
 }
 
+bool remappr_cluster_uplink_settling(void)
+{
+	return hyst.want != hyst.out;
+}
+
 /* Run loop, every pass: advance the hysteresis even when nothing is typed;
  * on a change the caller re-drives its report so the arbiter switches now,
  * releasing what the link it leaves still holds. */
