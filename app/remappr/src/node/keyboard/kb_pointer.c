@@ -121,6 +121,8 @@ static void kb_ptr_flush(void)
 }
 
 #if defined(CONFIG_REMAPPR_CLUSTER_MOTION)
+static void kb_ptr_rx_drain(void);
+
 /* D5 (§9.2): buttons held per source, the report's bitmap their union, so a
  * member's release cannot clear a button this node (or another member) holds.
  * A slot is free while it holds nothing. Run-loop thread only. */
@@ -183,6 +185,9 @@ void kb_pointer_remote_edge(uint8_t src, uint8_t op, uint8_t code, bool pressed)
 		}
 		return; /* a release of nothing held */
 	}
+	/* Motion that arrived before this edge goes out before it (D5 HIL): the
+	 * tick would take it only after the button, ending a drag early. */
+	kb_ptr_rx_drain();
 	WRITE_BIT(e->held, code, pressed);
 	kb_ptr_apply_buttons();
 }

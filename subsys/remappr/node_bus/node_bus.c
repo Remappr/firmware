@@ -36,6 +36,9 @@
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6 consumer) */
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 #include <remappr/cluster.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+#include <remappr/app_loop.h>
+#endif
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 #include <remappr/config_store.h>
@@ -1383,6 +1386,9 @@ static void nb_port_departed(struct nb_port *p, uint32_t now)
 	/* Child side: we lost our parent. */
 	p->child = NB_CHILD_IDLE;
 	p->my_short_id = 0U;           /* forward nothing until re-assigned */
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+	remappr_app_loop_wake(); /* the uplink re-reads the link now */
+#endif
 	remappr_timesync_init(&p->ts); /* the parent's clock may have restarted */
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
 	nb_pulling = false;            /* re-pull on rejoin (§19) */

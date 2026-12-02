@@ -154,13 +154,14 @@ static uint32_t report_period_us(void)
 
 /* How long the loop may sleep: until a held-back report's slot, else until an
  * input event or a control request wakes it (audit 2026-11 #1). A cluster
- * member with records still owed wakes one report period later. */
+ * member with records still owed, or an uplink still settling after a join or
+ * a loss, wakes one report period later. */
 static uint32_t loop_wait_us(void)
 {
 	uint32_t wait = held_back ? pace_wait_us(now_us()) : REMAPPR_APP_LOOP_FOREVER_US;
 
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
-	if (remappr_cluster_fwd_pending()) {
+	if (remappr_cluster_fwd_pending() || remappr_cluster_uplink_settling()) {
 		wait = MIN(wait, report_period_us());
 	}
 #endif
