@@ -1,0 +1,7 @@
+tests:
+  remappr.peer_esb:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr cluster radio_phy
