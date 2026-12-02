@@ -20,6 +20,9 @@
 
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 #include <remappr/cluster.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+#include <remappr/app_loop.h>
+#endif
 #endif
 
 #include "node_bus_internal.h"
@@ -568,6 +571,10 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				p->sync_pending = false;
 				LOG_INF("%s: assigned short-id %u", p->name,
 					p->my_short_id);
+#if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
+				/* The uplink re-reads the link now, not on the next input. */
+				remappr_app_loop_wake();
+#endif
 				/* §23: kick off the two-way time-sync exchange. */
 				nb_send_sync_req(p, now);
 			}
