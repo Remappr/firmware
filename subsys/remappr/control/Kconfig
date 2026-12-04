@@ -104,6 +104,14 @@ config REMAPPR_CONTROL_NS_CLUSTER
 	  GET_CLUSTER_INFO, GET_MEMBERS and the sealed SET_CLUSTER_ID,
 	  SET_SIDE and SPLIT. Served once the cluster service wires its ops.
 
+config REMAPPR_CONTROL_CLUSTER_PEER_PAIR
+	bool "CLUSTER.PEER_PAIR verb"
+	depends on REMAPPR_CONTROL_NS_CLUSTER
+	default REMAPPR_CLUSTER_ESB_PEER
+	help
+	  The sealed PEER_PAIR verb (§8.4): pair the halves of an ESB peer
+	  link. On with the peer link; built nowhere else.
+
 module = REMAPPR_CONTROL
 module-str = Remappr control
 source "subsys/logging/Kconfig.template.log_config"

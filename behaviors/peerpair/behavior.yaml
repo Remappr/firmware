@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+name: peerpair
+id: 0x98
+const: PEERPAIR
+uses: system
+set: { tap: PEER_PAIR }
+summary: Pair the two halves over the ESB peer link
+params: []

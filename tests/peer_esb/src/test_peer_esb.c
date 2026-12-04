@@ -1,9 +1,10 @@
 /*
- * ESB peer link, D6 part 2a (docs/universal-device-model.md §8.4): the role
- * glue hands the one radio between the device link and the coordinator's
- * mini-hub, and the mini-hub beacons every period on its own thread. Runs the
- * real peer_esb.c / peer_hub.c / phy_role.c over the mock PHY; the device link
- * is a fake that records how it was parked.
+ * ESB peer link, D6 parts 2a + 2b (docs/universal-device-model.md §8.4): the
+ * role glue hands the one radio between the device link and the coordinator's
+ * mini-hub, the mini-hub beacons every period on its own thread, runs on the
+ * shared bond's address, and pairing reaches whichever role the radio has.
+ * Runs the real peer_esb.c / peer_hub.c / phy_role.c over the mock PHY; the
+ * device link is a fake that records how it was parked and armed.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -11,6 +12,9 @@
 #include <errno.h>
 #include <string.h>
 
+#include <zephyr/settings/settings.h>
+
+#include <remappr/peer_bond.h>
 #include <remappr/peer_esb.h>
 #include <remappr/radio.h>
 #include <remappr/radio_phy.h>
@@ -23,6 +27,7 @@ struct phy_mock_frame {
 	uint8_t data[REMAPPR_RADIO_PKT_MAX];
 };
 const struct phy_mock_frame *phy_mock_get_last_downlink(void);
+void phy_mock_get_hub_addr(uint8_t base[4], uint8_t prefixes[8]);
 
 /* ---- the device link, faked ---- */
 static int suspend_calls, resume_calls;
@@ -36,6 +41,53 @@ int remappr_radio_suspend(bool suspend)
 	}
 	resume_calls++;
 	return 0;
+}
+
+static int arm_calls, disarm_calls, unpair_calls;
+static uint16_t short_id; /* != 0: the device link holds a bond */
+
+int remappr_radio_pair(bool arm)
+{
+	if (arm) {
+		arm_calls++;
+	} else {
+		disarm_calls++;
+	}
+	return 0;
+}
+
+int remappr_radio_unpair(void)
+{
+	unpair_calls++;
+	return 0;
+}
+
+uint16_t remappr_radio_self_short_id(void)
+{
+	return short_id;
+}
+
+/* ---- the shared bond ---- */
+static const struct remappr_peer_bond stored = {
+	.version = REMAPPR_RADIO_PROTO_VERSION,
+	.link = {.pipe = 1, .addr_base = {0xA1, 0xA2, 0xA3, 0xA4}, .addr_prefix = 0x41},
+	.ltk = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+	.short_id = 1,
+	.member_type = 1,
+	.member_id = {6, 5, 4, 3, 2, 1},
+};
+
+static void bond_put(const struct remappr_peer_bond *b)
+{
+	uint8_t blob[REMAPPR_PEER_BOND_LEN];
+
+	zassert_ok(settings_subsys_init());
+	if (b == NULL) {
+		(void)settings_delete(REMAPPR_PEER_BOND_KEY);
+		return;
+	}
+	remappr_peer_bond_encode(b, blob);
+	zassert_ok(settings_save_one(REMAPPR_PEER_BOND_KEY, blob, sizeof(blob)));
 }
 
 /* The latest beacon on air, or false if the last downlink is not one. */
@@ -70,6 +122,11 @@ static void before(void *f)
 	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_DEV));
 	suspend_calls = 0;
 	resume_calls = 0;
+	arm_calls = 0;
+	disarm_calls = 0;
+	unpair_calls = 0;
+	short_id = 0;
+	bond_put(NULL);
 }
 
 ZTEST(peer_esb, test_device_role_from_boot)
@@ -121,6 +178,101 @@ ZTEST(peer_esb, test_link_that_will_not_park_keeps_the_device_role)
 	zassert_equal(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB), -ETIMEDOUT);
 	zassert_equal(remappr_phy_get_role(), REMAPPR_PHY_ROLE_DEV,
 		      "the radio left the device link that still runs");
+}
+
+ZTEST(peer_esb, test_bond_codec_round_trip)
+{
+	uint8_t blob[REMAPPR_PEER_BOND_LEN];
+	struct remappr_peer_bond back;
+
+	remappr_peer_bond_encode(&stored, blob);
+	zassert_true(remappr_peer_bond_decode(blob, sizeof(blob), &back));
+	zassert_mem_equal(&back, &stored, sizeof(back));
+
+	zassert_false(remappr_peer_bond_decode(blob, sizeof(blob) - 1U, &back), "short record");
+	blob[0] = 2U;
+	zassert_false(remappr_peer_bond_decode(blob, sizeof(blob), &back), "another format");
+	blob[0] = REMAPPR_PEER_BOND_FORMAT;
+	blob[3] = 0U;
+	zassert_false(remappr_peer_bond_decode(blob, sizeof(blob), &back), "pipe 0");
+	zassert_equal(back.link.pipe, 0U, "a refused record leaves nothing behind");
+}
+
+/* Both roles see the same bond: what the device link wrote, the hub reads. */
+ZTEST(peer_esb, test_bond_views_agree)
+{
+	const uint8_t own_id[REMAPPR_PAIR_DEVICE_ID_LEN] = {6, 5, 4, 3, 2, 1};
+	struct remappr_link_bond l;
+	struct remappr_hub_bond h;
+	struct remappr_peer_bond b;
+
+	remappr_peer_bond_to_link(&stored, 1U, &l);
+	remappr_peer_bond_from_link(&l, own_id, &b);
+	zassert_mem_equal(&b, &stored, sizeof(b), "device view loses nothing");
+
+	remappr_peer_bond_to_hub(&stored, &h);
+	zassert_equal(h.pipe, 1U);
+	zassert_equal(h.short_id, 1U);
+	zassert_mem_equal(h.ltk, stored.ltk, sizeof(h.ltk));
+	remappr_peer_bond_from_hub(&h, stored.link.addr_base, stored.link.addr_prefix,
+				   stored.version, &b);
+	zassert_mem_equal(&b, &stored, sizeof(b), "hub view loses nothing");
+}
+
+/* A half that paired as the member runs the hub on the bond's address. */
+ZTEST(peer_esb, test_hub_runs_on_the_bond_address)
+{
+	uint8_t base[4];
+	uint8_t prefixes[8];
+
+	bond_put(&stored);
+	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB));
+	k_msleep(20);
+	phy_mock_get_hub_addr(base, prefixes);
+	zassert_mem_equal(base, stored.link.addr_base, sizeof(base));
+	zassert_equal(prefixes[0], REMAPPR_RADIO_PAIR_ADDR_PREFIX);
+	zassert_equal(prefixes[1], 0x41, "the bonded pipe keeps its prefix");
+	zassert_equal(prefixes[2], 0x42);
+}
+
+ZTEST(peer_esb, test_pair_as_hub_opens_the_window)
+{
+	struct remappr_radio_beacon b;
+
+	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB));
+	zassert_ok(remappr_peer_esb_pair(30U));
+	k_msleep(20);
+	zassert_true(last_beacon(&b));
+	zassert_true(b.flags & REMAPPR_RADIO_BEACON_PAIR_OPEN, "window not on air");
+	zassert_equal(arm_calls + unpair_calls, 0, "the device link was armed as well");
+	zassert_ok(remappr_peer_esb_pair(0U));
+}
+
+ZTEST(peer_esb, test_pair_as_device_arms_then_disarms)
+{
+	zassert_ok(remappr_peer_esb_pair(1U));
+	zassert_equal(arm_calls, 1);
+	zassert_equal(disarm_calls, 0);
+	k_msleep(1100);
+	zassert_equal(disarm_calls, 1, "the arm outlived its seconds");
+
+	zassert_ok(remappr_peer_esb_pair(0U));
+	zassert_equal(disarm_calls, 2, "0 ends it at once");
+}
+
+ZTEST(peer_esb, test_pair_as_bonded_device_forgets_first)
+{
+	short_id = 1U;
+	zassert_ok(remappr_peer_esb_pair(5U));
+	zassert_equal(unpair_calls, 1, "one bonded peer per port");
+	zassert_equal(arm_calls, 0, "unpair arms by itself");
+	zassert_ok(remappr_peer_esb_pair(0U));
+}
+
+ZTEST(peer_esb, test_pair_without_a_radio_role)
+{
+	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_NONE));
+	zassert_equal(remappr_peer_esb_pair(5U), -ENODEV);
 }
 
 ZTEST_SUITE(peer_esb, NULL, NULL, before, NULL, NULL);

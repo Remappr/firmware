@@ -254,6 +254,8 @@ ZTEST(device_runtime, test_system_actions)
 		     "battery show is the runtime's");
 	zassert_true(remappr_device_runtime_system_action(REMAPPR_SYS_UNPAIR),
 		     "unpair is the runtime's");
+	zassert_false(remappr_device_runtime_system_action(REMAPPR_SYS_PEER_PAIR),
+		      "no peer link in this build: peer pairing is not built");
 	zassert_false(remappr_device_runtime_system_action(REMAPPR_SYS_RESET),
 		      "reset is the image's");
 	zassert_equal(remappr_device_runtime_unpair(), -ENOTSUP,

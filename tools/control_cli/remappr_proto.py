@@ -178,6 +178,8 @@ CLUSTER_RELAY = 0x07
 # §11.1: one member's capture -> arrival histogram (u16 short_id, u8 flags).
 CLUSTER_GET_LATENCY = 0x08
 CLUSTER_LATENCY_FLAG_CLEAR = 0x01
+# §8.4: pair the ESB peer halves (sealed, u8 seconds, 0 = end).
+CLUSTER_PEER_PAIR = 0x09
 CLUSTER_SELF = 0  # SET_SIDE / SPLIT short_id: this node
 # §7.4: what nesting a frame in CLUSTER.RELAY costs (tag + UCH + request
 # header; + response header back). The client takes it off the member's chunk.

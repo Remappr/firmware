@@ -33,6 +33,7 @@ enum remappr_cluster_verb {
 	REMAPPR_CLUSTER_MERGE       = 0x06,
 	REMAPPR_CLUSTER_RELAY       = 0x07,
 	REMAPPR_CLUSTER_GET_LATENCY = 0x08, /* u16 short_id, u8 flags (§11.1) */
+	REMAPPR_CLUSTER_PEER_PAIR   = 0x09, /* sealed: u8 seconds, 0 = end (§8.4) */
 };
 
 /** GET_LATENCY (§11.1, coordinator): one member's capture → arrival histogram.
@@ -157,6 +158,9 @@ struct remappr_control_cluster_ops {
 	 *  no such member. NULL: no histograms in this image. */
 	int (*latency)(void *user, uint16_t short_id, bool clear, struct remappr_lat_hist *out,
 		       uint8_t *link);
+	/** Pair with the ESB peer for @p seconds (0 ends it). @return 0, or a
+	 *  negative errno. NULL: no peer link in this image. */
+	int (*peer_pair)(void *user, uint8_t seconds);
 };
 
 struct remappr_control;

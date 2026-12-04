@@ -9,6 +9,7 @@
  */
 
 #include <zephyr/init.h>
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
 #include <remappr/peer_esb.h>
@@ -47,6 +48,46 @@ int remappr_peer_esb_set_role(enum remappr_phy_role role)
 	}
 	LOG_INF("Radio: device role");
 	return remappr_radio_suspend(false);
+}
+
+/* The device role's pairing arm has no deadline of its own. */
+static void disarm_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	(void)remappr_radio_pair(false); /* refused once bonded: nothing to end */
+}
+
+static K_WORK_DELAYABLE_DEFINE(disarm_work, disarm_fn);
+
+static int dev_pair(uint8_t seconds)
+{
+	int err;
+
+	if (seconds == 0U) {
+		(void)k_work_cancel_delayable(&disarm_work);
+		return remappr_radio_pair(false);
+	}
+	/* One bonded peer per port: a bonded half forgets it, which also arms. */
+	err = (remappr_radio_self_short_id() != 0U) ? remappr_radio_unpair()
+						     : remappr_radio_pair(true);
+	if (err) {
+		return err;
+	}
+	(void)k_work_reschedule(&disarm_work, K_SECONDS(seconds));
+	LOG_INF("Peer pairing armed for %u s", seconds);
+	return 0;
+}
+
+int remappr_peer_esb_pair(uint8_t seconds)
+{
+	switch (remappr_phy_get_role()) {
+	case REMAPPR_PHY_ROLE_HUB:
+		return remappr_peer_hub_pair((uint32_t)seconds * 1000U);
+	case REMAPPR_PHY_ROLE_DEV:
+		return dev_pair(seconds);
+	default:
+		return -ENODEV;
+	}
 }
 
 /* Before the app brings the device link up. */

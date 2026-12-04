@@ -208,6 +208,7 @@ from remappr_proto import (
     CLUSTER_ID_SOURCES,
     CLUSTER_LATENCY_FLAG_CLEAR,
     CLUSTER_LINKS,
+    CLUSTER_PEER_PAIR,
     CLUSTER_SELF,
     CLUSTER_SET_ID,
     CLUSTER_SET_SIDE,
@@ -919,6 +920,12 @@ def cmd_cluster_split(ctrl: Control, short_id: int = 0) -> None:
     Refused (ERR_STATE) while it is wired to its cluster."""
     ctrl.mutate(NS_CLUSTER, CLUSTER_SPLIT, short_id, struct.pack("<H", CLUSTER_SELF))
     print("  split: this node minted its own cluster id")
+
+
+def cmd_cluster_peer_pair(ctrl: Control, seconds: int, short_id: int = 0) -> None:
+    """CLUSTER.PEER_PAIR (sealed): pair the ESB peer halves for <seconds> (0 ends it)."""
+    ctrl.mutate(NS_CLUSTER, CLUSTER_PEER_PAIR, short_id, bytes([seconds]))
+    print(f"  peer pairing {'for ' + str(seconds) + ' s' if seconds else 'ended'}")
 
 
 def _show_status(st: dict) -> str:
@@ -1788,7 +1795,10 @@ def build_parser() -> argparse.ArgumentParser:
     csd.add_argument("side")
     csp = sub.add_parser("cluster-split",
                          help="CLUSTER.SPLIT: this node leaves (unplug it from the cluster first)")
-    for sp in (hk, hs, hc, ci, cm, clat, cid, csd, csp):
+    cpp = sub.add_parser("cluster-peer-pair",
+                         help="CLUSTER.PEER_PAIR <seconds>: pair the ESB peer halves (0 ends it)")
+    cpp.add_argument("seconds", type=lambda x: int(x, 0), choices=range(256), metavar="seconds")
+    for sp in (hk, hs, hc, ci, cm, clat, cid, csd, csp, cpp):
         sp.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                         help="a node behind the dongle (default: the attached device)")
     sc = sub.add_parser("sensor-cal",
@@ -1957,6 +1967,7 @@ COMMANDS = {
     "cluster-set-id": lambda c, a: cmd_cluster_set_id(c, a.cluster_id, a.short_id),
     "cluster-set-side": lambda c, a: cmd_cluster_set_side(c, a.side, a.short_id),
     "cluster-split": lambda c, a: cmd_cluster_split(c, a.short_id),
+    "cluster-peer-pair": lambda c, a: cmd_cluster_peer_pair(c, a.seconds, a.short_id),
     "sensor-cal": lambda c, a: cmd_sensor_cal(c, a.sensor, a.step, a.proc, a.watch,
                                               a.short_id, a.ch),
     "sensor-metrics": lambda c, a: cmd_sensor_metrics(c, a.sensor, a.short_id, ch=a.ch),

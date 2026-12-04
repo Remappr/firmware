@@ -200,6 +200,7 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		break;
 	case REMAPPR_SYS_BATTERY_SHOW:
 	case REMAPPR_SYS_UNPAIR:
+	case REMAPPR_SYS_PEER_PAIR:
 		/* Shared with every node image (device runtime). &unpair (P1)
 		 * forgets the bonded dongle and re-arms for a fresh pair, so the
 		 * node can move to a replacement dongle with no debugger; a
