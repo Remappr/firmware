@@ -722,6 +722,7 @@ ZTEST(keymap_parse, test_map_system_sugar)
 		{RBH_NKRO, REMAPPR_SYS_NKRO_TOGGLE},
 		{RBH_SWAPKEYS, REMAPPR_SYS_SWAP_KEYS},
 		{RBH_UNPAIR, REMAPPR_SYS_UNPAIR},
+		{RBH_PEERPAIR, REMAPPR_SYS_PEER_PAIR},
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
@@ -881,7 +882,7 @@ static const struct lowering_row *lowering_row_for(unsigned int type)
 
 ZTEST(keymap_parse, test_lowering_matches_golden)
 {
-	zassert_equal(ARRAY_SIZE(lowering_golden), 64);
+	zassert_equal(ARRAY_SIZE(lowering_golden), 65);
 
 	for (unsigned int type = 0; type <= UINT8_MAX; type++) {
 		const struct lowering_row *r = lowering_row_for(type);

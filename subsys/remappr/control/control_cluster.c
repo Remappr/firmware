@@ -188,6 +188,23 @@ static uint8_t h_latency(struct remappr_control *c, const uint8_t *arg, uint16_t
 	return REMAPPR_CTRL_OK;
 }
 
+#if defined(CONFIG_REMAPPR_CONTROL_CLUSTER_PEER_PAIR)
+static uint8_t h_peer_pair(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
+			   uint8_t *data, size_t dcap, uint16_t *dlen)
+{
+	ARG_UNUSED(data);
+	ARG_UNUSED(dcap);
+	ARG_UNUSED(dlen);
+	if (c->cluster_ops->peer_pair == NULL) {
+		return REMAPPR_CTRL_ERR_CMD;
+	}
+	if (arg_len < 1U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	return status_of(c->cluster_ops->peer_pair(c->cluster_user, arg[0]));
+}
+#endif
+
 static const struct {
 	uint8_t (*fn)(struct remappr_control *c, const uint8_t *arg, uint16_t arg_len,
 		      uint8_t *data, size_t dcap, uint16_t *dlen);
@@ -202,6 +219,9 @@ static const struct {
 	[REMAPPR_CLUSTER_RELAY] = {h_relay, false},
 	/* A read; its clear flag only zeroes diagnostics counters. */
 	[REMAPPR_CLUSTER_GET_LATENCY] = {h_latency, false},
+#if defined(CONFIG_REMAPPR_CONTROL_CLUSTER_PEER_PAIR)
+	[REMAPPR_CLUSTER_PEER_PAIR] = {h_peer_pair, true},
+#endif
 };
 
 static uint8_t run_verb(struct remappr_control *c, uint8_t cmd, const uint8_t *arg,

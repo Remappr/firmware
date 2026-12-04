@@ -124,4 +124,13 @@ config REMAPPR_CLUSTER_ESB_PEER
 	  (a one-member mini-hub), the follower the device role, on the one
 	  radio. A preset's choice; off everywhere else.
 
+config REMAPPR_CLUSTER_ESB_PEER_PAIR_S
+	int "Peer pairing window from a button, seconds"
+	depends on REMAPPR_CLUSTER_ESB_PEER
+	default 30
+	range 1 255
+	help
+	  How long the &peerpair key or a bound button keeps both halves in
+	  pairing (NS_CLUSTER PEER_PAIR names its own seconds).
+
 endif # REMAPPR_CLUSTER

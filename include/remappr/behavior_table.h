@@ -150,13 +150,14 @@ enum remappr_system_action {
 	REMAPPR_SYS_EXT_POWER_ON,     /* &extpower_on:  drive the VCC rail on  (absolute) */
 	REMAPPR_SYS_EXT_POWER_OFF,    /* &extpower_off: drive the VCC rail off (absolute) */
 	REMAPPR_SYS_BATTERY_SHOW,     /* &battery: show the charge on the device's LEDs / display */
+	REMAPPR_SYS_PEER_PAIR,        /* &peerpair: pair the halves of an ESB peer link (§8.4) */
 };
 
 /* Each verb enum in this header has a *_LAST macro right after it naming its
  * last value. Validators (lib/action) bound codes with these, so APPENDING A
  * VERB MEANS MOVING ITS _LAST — otherwise the new verb is silently rejected on
  * the §F personality-adapter path. */
-#define REMAPPR_SYS_ACTION_LAST REMAPPR_SYS_BATTERY_SHOW
+#define REMAPPR_SYS_ACTION_LAST REMAPPR_SYS_PEER_PAIR
 
 /** REMAPPR_BH_MOUSE operation (the behavior's `tap`). The engine reports
  *  press/release edges through its mouse callback; the app drives the actual
