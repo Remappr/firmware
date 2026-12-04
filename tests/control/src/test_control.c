@@ -3519,6 +3519,55 @@ ZTEST(control, test_cluster_latency_verb)
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "short arg");
 }
 
+/* §8.4 PEER_PAIR: only an image with a peer link offers it; seconds reach the op. */
+static int cl_peer_secs = -1;
+
+static int fake_cl_peer_pair(void *user, uint8_t seconds)
+{
+	ARG_UNUSED(user);
+	cl_peer_secs = seconds;
+	return cl_ret;
+}
+
+static const struct remappr_control_cluster_ops fake_cluster_peer_ops = {
+	.info = fake_cl_info,
+	.members = fake_cl_members,
+	.set_id = fake_cl_set_id,
+	.set_side = fake_cl_set_side,
+	.split = fake_cl_split,
+	.peer_pair = fake_cl_peer_pair,
+};
+
+ZTEST(control, test_cluster_peer_pair_verb)
+{
+	uint8_t resp[400];
+	const uint8_t secs = 30;
+
+	setup_cluster();
+	zassert_false(manifest_has(uni_data(resp), manifest(resp, sizeof(resp)),
+				   REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_PEER_PAIR),
+		      "no peer link, no verb");
+	req_uch(REMAPPR_NS_CLUSTER, 0x60, REMAPPR_CLUSTER_PEER_PAIR, &secs, 1, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_CMD);
+
+	remappr_control_set_cluster_ops(&ctrl, &fake_cluster_peer_ops, NULL);
+	zassert_true(manifest_has(uni_data(resp), manifest(resp, sizeof(resp)),
+				  REMAPPR_NS_CLUSTER, REMAPPR_CLUSTER_PEER_PAIR));
+	req_uch(REMAPPR_NS_CLUSTER, 0x61, REMAPPR_CLUSTER_PEER_PAIR, &secs, 1, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK);
+	zassert_equal(cl_peer_secs, 30);
+
+	req_uch(REMAPPR_NS_CLUSTER, 0x62, REMAPPR_CLUSTER_PEER_PAIR, NULL, 0, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "no seconds byte");
+	cl_ret = -ENODEV; /* the radio has no role */
+	req_uch(REMAPPR_NS_CLUSTER, 0x63, REMAPPR_CLUSTER_PEER_PAIR, &secs, 1, resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_STATE);
+}
+
 ZTEST(control, test_cluster_identity_verbs)
 {
 	const uint8_t id[8] = {0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};

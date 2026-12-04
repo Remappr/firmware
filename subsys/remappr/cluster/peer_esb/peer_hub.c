@@ -28,6 +28,7 @@
 
 #include <remappr/crypto_core.h>
 #include <remappr/dongle_hub.h>
+#include <remappr/peer_bond.h>
 #include <remappr/peer_esb.h>
 #include <remappr/radio_phy.h>
 #include <remappr/radio_proto.h>
@@ -36,7 +37,6 @@ LOG_MODULE_REGISTER(remappr_peer_hub, LOG_LEVEL_INF);
 
 #define PEER_HUB_STACK  2048
 #define PEER_HUB_PRIO   K_PRIO_COOP(4)
-#define BOND_KEY        "remappr/peer/hub"
 #define DL_DEPTH        4
 #define DL_MAX_TRIES    5 /* windows a unicast downlink is retried across */
 
@@ -126,42 +126,58 @@ static void dl_send(void)
 	dl_count = kept;
 }
 
-/* ---- the one bond (settings "remappr/peer/hub") -------------------------- */
+/* ---- the one bond (settings REMAPPR_PEER_BOND_KEY, shared with the device
+ * link: peer_bond.h) ----------------------------------------------------------- */
+
+/* The pipe addresses this hub runs on: the bond's, or its own chip id's while
+ * unbonded (set by hub_up; a fresh pair hands these out). */
+static uint8_t addr_base[REMAPPR_PAIR_ADDR_LEN];
+static uint8_t addr_prefixes[8];
 
 static int bond_load_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg,
 			void *param)
 {
-	struct remappr_hub_bond *b = param;
+	struct remappr_peer_bond *b = param;
+	uint8_t blob[REMAPPR_PEER_BOND_LEN];
 
-	if (key != NULL || len != sizeof(*b)) {
+	if (key == NULL || strcmp(key, "bond") != 0 || len != sizeof(blob)) {
 		return 0; /* not the record, or another layout: start unbonded */
 	}
-	if (read_cb(cb_arg, b, len) != (ssize_t)len || b->pipe == 0U ||
-	    b->pipe > REMAPPR_RADIO_MAX_DEVICES) {
-		remappr_crypto_zeroize(b, sizeof(*b));
+	if (read_cb(cb_arg, blob, len) == (ssize_t)len) {
+		(void)remappr_peer_bond_decode(blob, len, b);
 	}
+	remappr_crypto_zeroize(blob, sizeof(blob));
 	return 0;
 }
 
-static size_t bond_load(struct remappr_hub_bond *b)
+/* @return 1 with @p b filled when a bond is stored, else 0. */
+static size_t bond_load(struct remappr_peer_bond *b)
 {
 	memset(b, 0, sizeof(*b));
 	if (settings_subsys_init() != 0 ||
-	    settings_load_subtree_direct(BOND_KEY, bond_load_cb, b) != 0) {
+	    settings_load_subtree_direct(REMAPPR_PEER_BOND_TREE, bond_load_cb, b) != 0) {
 		return 0U;
 	}
-	return (b->pipe != 0U) ? 1U : 0U;
+	return (b->link.pipe != 0U) ? 1U : 0U;
 }
 
-static void bond_store(const struct remappr_hub_bond *b)
+static void bond_store(const struct remappr_hub_bond *h)
 {
-	int err = settings_save_one(BOND_KEY, b, sizeof(*b));
+	struct remappr_peer_bond b;
+	uint8_t blob[REMAPPR_PEER_BOND_LEN];
+	int err;
 
+	remappr_peer_bond_from_hub(h, addr_base, addr_prefixes[h->pipe & 7U],
+				   REMAPPR_RADIO_PROTO_VERSION, &b);
+	remappr_peer_bond_encode(&b, blob);
+	err = settings_save_one(REMAPPR_PEER_BOND_KEY, blob, sizeof(blob));
+	remappr_crypto_zeroize(&b, sizeof(b));
+	remappr_crypto_zeroize(blob, sizeof(blob));
 	if (err) {
 		LOG_ERR("Peer bond store failed (%d)", err);
 		return;
 	}
-	LOG_INF("Peer bonded on pipe %u", b->pipe);
+	LOG_INF("Peer bonded on pipe %u", h->pipe);
 }
 
 /* ---- pairing window -------------------------------------------------------- */
@@ -282,32 +298,44 @@ static void window(uint32_t epoch, uint32_t period_us)
 	pair_timeouts();
 }
 
-/* Pipe addresses from this chip's id, as the dongle does (make_addresses). */
-static void make_addresses(struct remappr_hub_config *cfg, uint8_t prefixes[8])
+/* Pipe addresses: the bond's, so a half that paired as the member runs the hub
+ * on the same address after a role swap; unbonded, from this chip's id as the
+ * dongle does (make_addresses). Pipe i's prefix is (prefix & 0xF8) | i. */
+static void make_addresses(const struct remappr_peer_bond *b)
 {
 	uint8_t devid[8] = {0};
+	uint8_t high;
 
-	(void)hwinfo_get_device_id(devid, sizeof(devid));
-	memcpy(cfg->addr_base, devid, sizeof(cfg->addr_base));
-	prefixes[0] = REMAPPR_RADIO_PAIR_ADDR_PREFIX;
-	for (uint8_t i = 1U; i <= REMAPPR_RADIO_MAX_DEVICES; i++) {
-		prefixes[i] = (uint8_t)((devid[4] & 0xF8U) | i);
+	if (b->link.pipe != 0U) {
+		memcpy(addr_base, b->link.addr_base, sizeof(addr_base));
+		high = b->link.addr_prefix & 0xF8U;
+	} else {
+		(void)hwinfo_get_device_id(devid, sizeof(devid));
+		memcpy(addr_base, devid, sizeof(addr_base));
+		high = devid[4] & 0xF8U;
 	}
-	memcpy(cfg->addr_prefix, prefixes, sizeof(cfg->addr_prefix));
+	addr_prefixes[0] = REMAPPR_RADIO_PAIR_ADDR_PREFIX;
+	for (uint8_t i = 1U; i <= REMAPPR_RADIO_MAX_DEVICES; i++) {
+		addr_prefixes[i] = (uint8_t)(high | i);
+	}
 }
 
 static int hub_up(void)
 {
+	struct remappr_peer_bond stored;
 	struct remappr_hub_bond bond;
 	struct remappr_hub_config cfg = {
 		.proto_min = REMAPPR_RADIO_PROTO_VERSION,
 		.proto_max = REMAPPR_RADIO_PROTO_VERSION,
 	};
-	uint8_t prefixes[8];
-	const size_t n = bond_load(&bond);
+	const size_t n = bond_load(&stored);
 	int err;
 
-	make_addresses(&cfg, prefixes);
+	make_addresses(&stored);
+	memcpy(cfg.addr_base, addr_base, sizeof(cfg.addr_base));
+	memcpy(cfg.addr_prefix, addr_prefixes, sizeof(cfg.addr_prefix));
+	remappr_peer_bond_to_hub(&stored, &bond);
+	remappr_crypto_zeroize(&stored, sizeof(stored));
 	memset(&hub, 0, sizeof(hub));
 	err = remappr_hub_init(&hub, &cfg, allowed_channels, ARRAY_SIZE(allowed_channels),
 			       REMAPPR_RADIO_HOP_MIN, &bond, n);
@@ -316,7 +344,7 @@ static int hub_up(void)
 		LOG_ERR("Mini-hub init failed (%d)", err);
 		return -EIO;
 	}
-	return remappr_phy_hub.init(cfg.addr_base, prefixes, remappr_hub_channel(&hub, 0),
+	return remappr_phy_hub.init(addr_base, addr_prefixes, remappr_hub_channel(&hub, 0),
 				    radio_rx_cb);
 }
 

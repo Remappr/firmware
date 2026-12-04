@@ -162,14 +162,24 @@ const struct remappr_phy_dev_api remappr_phy_dev = {
 
 /* ---- hub / PRX role ------------------------------------------------------ */
 
+static uint8_t hub_base[4];
+static uint8_t hub_prefixes[8];
+
+/* The addresses the hub role was last brought up on. */
+void phy_mock_get_hub_addr(uint8_t base[4], uint8_t prefixes[8])
+{
+	memcpy(base, hub_base, sizeof(hub_base));
+	memcpy(prefixes, hub_prefixes, sizeof(hub_prefixes));
+}
+
 static int mock_hub_init(const uint8_t base1[4], const uint8_t prefixes[8],
 			 uint8_t channel, remappr_phy_hub_rx_cb cb)
 {
 	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
 		return -EBUSY;
 	}
-	(void)base1;
-	(void)prefixes;
+	memcpy(hub_base, base1, sizeof(hub_base));
+	memcpy(hub_prefixes, prefixes, sizeof(hub_prefixes));
 	hub_rx = cb;
 	hub_channel = channel;
 	return 0;
