@@ -40,7 +40,14 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_radio_link, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL);
 
-#define BOND_KEY      "remappr/dev/bond" /* blob schema: see bond_codec.h */
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+/* One record both peer roles read and write (peer_bond.h, §8.4). */
+#include <remappr/peer_bond.h>
+#define BOND_TREE     REMAPPR_PEER_BOND_TREE
+#else
+#define BOND_TREE     "remappr/dev" /* blob schema: see bond_codec.h */
+#endif
+#define BOND_KEY      BOND_TREE "/bond"
 /* The channels this node remembers about its dongle (remappr_link_chanmem);
  * kept with the bond and deleted with it. */
 #define CHMEM_KEY     "remappr/dev/chmem"
@@ -191,6 +198,27 @@ struct bond_load_ctx {
 	bool found;
 };
 
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+static int bond_load_cb(const char *key, size_t len,
+			settings_read_cb read_cb, void *cb_arg, void *param)
+{
+	struct bond_load_ctx *ctx = param;
+	uint8_t blob[REMAPPR_PEER_BOND_LEN];
+	struct remappr_peer_bond pb;
+
+	if (key == NULL || strcmp(key, "bond") != 0 || len != sizeof(blob)) {
+		return 0;
+	}
+	if (read_cb(cb_arg, blob, len) == (ssize_t)len &&
+	    remappr_peer_bond_decode(blob, len, &pb)) {
+		remappr_peer_bond_to_link(&pb, NODE_DEVICE_TYPE, ctx->bond);
+		ctx->found = true;
+	}
+	remappr_crypto_zeroize(&pb, sizeof(pb));
+	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
+	return 0;
+}
+#else
 static int bond_load_cb(const char *key, size_t len,
 			settings_read_cb read_cb, void *cb_arg, void *param)
 {
@@ -216,6 +244,7 @@ static int bond_load_cb(const char *key, size_t len,
 	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
 	return 0;
 }
+#endif
 
 /* ---- remembered channels --------------------------------------------------------- */
 
@@ -323,6 +352,22 @@ static void chmem_forget(void)
 	}
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+static int bond_store(const struct remappr_link_bond *b)
+{
+	struct remappr_peer_bond pb;
+	uint8_t blob[REMAPPR_PEER_BOND_LEN];
+
+	remappr_peer_bond_from_link(b, link.cfg.device_id, &pb);
+	remappr_peer_bond_encode(&pb, blob);
+
+	int err = settings_save_one(BOND_KEY, blob, sizeof(blob));
+
+	remappr_crypto_zeroize(&pb, sizeof(pb));
+	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
+	return err;
+}
+#else
 static int bond_store(const struct remappr_link_bond *b)
 {
 	uint8_t blob[BOND_BLOB_LEN];
@@ -334,6 +379,7 @@ static int bond_store(const struct remappr_link_bond *b)
 	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
 	return err;
 }
+#endif
 
 /* ---- core action fan-out -------------------------------------------------------- */
 
@@ -474,6 +520,31 @@ static void wake_for(uint8_t type)
 	execute_actions(remappr_link_wake(&link, now_us(), &out), &out);
 }
 
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+/* Back from the hub role, which may have paired meanwhile: take the shared bond
+ * as stored now and start over from it. The config (tuning, role) stays; the
+ * sessions were dead anyway, the other half having been a device. */
+static void bond_reload(void)
+{
+	struct remappr_link_bond bond;
+	struct bond_load_ctx ctx = {.bond = &bond};
+	const struct remappr_link_config cfg = link.cfg;
+
+	(void)settings_load_subtree_direct(BOND_TREE, bond_load_cb, &ctx);
+	remappr_link_reset(&link);
+	if (remappr_link_init(&link, &cfg, ctx.found ? &bond : NULL) != REMAPPR_RP_OK) {
+		LOG_ERR("Link core re-init failed");
+	}
+	if (ctx.found && remappr_phy_dev.set_bond(&bond.link) != 0) {
+		LOG_ERR("Bond address program failed");
+	}
+	remappr_crypto_zeroize(&bond, sizeof(bond));
+	atomic_set(&self_short_id, remappr_link_self_short_id(&link));
+	atomic_set(&link_ready, 0);
+	auto_pair_sync();
+}
+#endif
+
 #if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
 /* @return true when @p e was a suspend/resume or arrived while suspended. */
 static bool suspend_event(const struct evt *e)
@@ -495,6 +566,9 @@ static bool suspend_event(const struct evt *e)
 		if (err) {
 			LOG_ERR("Device PHY re-init failed (%d)", err);
 		}
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+		bond_reload();
+#endif
 		suspended = false;
 		wake_at_us = now_us();
 		execute_actions(remappr_link_wake(&link, now_us(), &out), &out);
@@ -807,7 +881,7 @@ int remappr_radio_init(void)
 		LOG_ERR("Settings init failed (%d)", err);
 		return err;
 	}
-	err = settings_load_subtree_direct("remappr/dev", bond_load_cb, &ctx);
+	err = settings_load_subtree_direct(BOND_TREE, bond_load_cb, &ctx);
 	if (err) {
 		LOG_ERR("Bond load failed (%d)", err);
 		remappr_crypto_zeroize(&bond, sizeof(bond));

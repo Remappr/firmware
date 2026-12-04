@@ -34,6 +34,15 @@ extern "C" {
  */
 int remappr_peer_esb_set_role(enum remappr_phy_role role);
 
+/**
+ * Pair this half with its peer for @p seconds (0 ends it): as the hub role,
+ * open the mini-hub's pairing window; as the device role, forget the stored
+ * bond if any and arm pairing, disarmed again after @p seconds unless bonded.
+ * @return 0, -ENODEV when the radio has no role, or a negative errno from
+ * queueing the request.
+ */
+int remappr_peer_esb_pair(uint8_t seconds);
+
 /** A member's input the mini-hub decoded: the REMAPPR_HUB_ACT_* input bits of
  *  @p actions say which fields of @p out are fresh. Runs on the mini-hub
  *  thread. */

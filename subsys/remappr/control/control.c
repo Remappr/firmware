@@ -1744,6 +1744,11 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		if (c->cluster_ops != NULL && c->cluster_ops->latency != NULL) {
 			MV(REMAPPR_CLUSTER_GET_LATENCY, 0, REMAPPR_CLUSTER_LATENCY_ARG_LEN);
 		}
+#if defined(CONFIG_REMAPPR_CONTROL_CLUSTER_PEER_PAIR)
+		if (c->cluster_ops != NULL && c->cluster_ops->peer_pair != NULL) {
+			MV(REMAPPR_CLUSTER_PEER_PAIR, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 1);
+		}
+#endif
 		break;
 #endif
 	default:
