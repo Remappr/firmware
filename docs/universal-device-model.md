@@ -1161,6 +1161,16 @@ node_bus_esb.c` (`nb_esb_ops`) is the `esb-peer` backend; the binding takes
   first. Linked, a half keeps the role that linked; the election over the link
   then decides and both radios follow the turned port.
 
+**Built (D6 part 4a, rulings 2026-12-06).** The device link no longer holds
+input behind CTRL on a peer image (`remappr_link_config.input_first`, built
+only with `CONFIG_REMAPPR_RADIO_LINK_INPUT_FIRST`, which `CLUSTER_ESB_PEER`
+turns on). On a dongle link a staged §6 reply still
+goes out whole before input, so the ACK that retires it is its own. On the peer
+link input takes the owner slot when due, and while input and node-bus chunks
+both wait they take turns, so a `CONFIG_SYNC` burst does not stall typing and
+1 kHz mouse motion does not starve the pipe. An ACK retires a chunk only when
+that pass sent it; a chunk that got no verdict is re-sent at the retry cadence.
+
 ---
 
 ## 9. Any-device clusters

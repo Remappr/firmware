@@ -263,6 +263,12 @@ struct remappr_link_config {
 	uint32_t ctrl_grace_us;        /**< §6 relay flap-hold after a CTRL RX; 0 = default */
 	uint8_t  retry_periods;        /**< 0 = default */
 	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
+#if defined(CONFIG_REMAPPR_RADIO_LINK_INPUT_FIRST)
+	/** ESB peer link (docs/universal-device-model.md §8.4): input is not held
+	 *  behind a staged CTRL frame; while both wait they take turns. 0 = the
+	 *  dongle rule (input waits until the §6 reply is ACKed). */
+	bool     input_first;
+#endif
 	/** Consecutive unanswered session-resumes (while synced) before the node
 	 *  slows its resume retries (REMAPPR_LINK_RESUME_SLOW_US). 0 = default. */
 	uint16_t resume_backoff_after;
@@ -334,6 +340,10 @@ struct remappr_link {
 	/* ctrl_pend was this pass's uplink: a TX failure the radio reports is its. */
 	bool     ctrl_in_flight;
 	uint8_t  ctrl_pend_retries;
+#if defined(CONFIG_REMAPPR_RADIO_LINK_INPUT_FIRST)
+	/* cfg.input_first: the next owner slot goes to CTRL if both wait. */
+	bool     ctrl_turn;
+#endif
 	/* §9.2 FRAG tail: sealed reply frames waiting to be promoted into ctrl_pend
 	 * as each in-flight frame ACKs (ring; ctrl_pend is the head/frame-in-flight,
 	 * these are the 1..N behind it). remappr_link_send_ctrl seals a fragment into
