@@ -90,7 +90,13 @@ static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
 
 /* ---- received-packet handling -------------------------------------------- */
 
-static void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev)
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+#define NB_INPUT_LINKAGE /* node_bus_esb.c feeds the member's radio input here */
+#else
+#define NB_INPUT_LINKAGE static
+#endif
+
+NB_INPUT_LINKAGE void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev)
 {
 	enum remappr_fwd fwd = remappr_forward_input(nb_role_is_main());
 

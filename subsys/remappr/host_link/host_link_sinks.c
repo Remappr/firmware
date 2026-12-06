@@ -87,8 +87,11 @@ static const struct remappr_hid_sink usb_sink = {
 };
 #endif
 
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
-/* The 2.4 GHz leg carries a system-control usage as a u8 (§5 REPORT_SYSTEM),
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC) && !defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+/* An ESB peer image's device link reaches the other half, not a host: its input
+ * goes there only through the cluster uplink (docs/universal-device-model.md §8.4).
+ *
+ * The 2.4 GHz leg carries a system-control usage as a u8 (§5 REPORT_SYSTEM),
  * while the sink vtable — like the USB interface — is u16. The width is not a
  * real limit: both ends build their System Control report from the SAME
  * descriptor macro (REMAPPR_HID_SYSTEM_REPORT_DESC), whose usage range is
@@ -162,7 +165,7 @@ void remappr_host_link_register_builtins(void)
 #if defined(HAS_USB_SINK)
 	(void)remappr_host_link_register(&usb_sink);
 #endif
-#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
+#if defined(CONFIG_REMAPPR_RADIO_LINK_SVC) && !defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 	(void)remappr_host_link_register(&radio_sink);
 #endif
 #if defined(CONFIG_REMAPPR_BLE)
