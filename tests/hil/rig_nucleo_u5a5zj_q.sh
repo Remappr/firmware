@@ -10,7 +10,7 @@
 #   tests/hil/rig_nucleo_u5a5zj_q.sh all --coproc     # ... and the coprocessor DK
 #
 # Run from the west workspace with its Python venv active and ZEPHYR_BASE set.
-# Environment: OUT (build root, default <workspace>/build_rig), COPROC_SN (the
+# Environment: OUT (build root, default <workspace>/builds/rig), COPROC_SN (the
 # coprocessor DK's J-Link serial, default 1050222954), KB_EXTRA_CONF and
 # KB_EXTRA_DTC (more ;-separated .conf / overlay files for the keyboard image,
 # e.g. tests/hil/power/bench_off*).
@@ -21,7 +21,7 @@ set -euo pipefail
 HIL=$(cd "$(dirname "$0")" && pwd)
 FW=$(cd "$HIL/../.." && pwd)
 WS=$(cd "$FW/.." && pwd)
-OUT=${OUT:-$WS/build_rig}
+OUT=${OUT:-$WS/builds/rig}
 COPROC_SN=${COPROC_SN:-1050222954}
 KB_HIL=$HIL/keyboard_node
 

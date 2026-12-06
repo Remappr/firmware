@@ -9,7 +9,8 @@
 #
 # The workspace layout comes from west.yml: <ws>/zephyr, <ws>/.venv and this repo
 # at <ws>/remappr-firmware. Override with ZEPHYR_BASE / REMAPPR_VENV if yours
-# differs. Output lands in <ws>/twister-out (twister's own rotation applies).
+# differs. Output lands in <ws>/testBuilds/twister-out (twister's own rotation
+# applies); an -O after -- still wins.
 #
 # The machine stays usable while it runs. Twister defaults to one job per CPU
 # thread, and its jobserver does not reach ninja (twister passes a pipe-style
@@ -54,4 +55,4 @@ command -v ionice >/dev/null 2>&1 && prio+=(ionice -c 3)
 
 cd "$ws_dir"
 exec "${prio[@]}" python3 "$ZEPHYR_BASE/scripts/twister" -p native_sim --inline-logs \
-	-j "$jobs" "${suites[@]}" "$@"
+	-j "$jobs" -O "$ws_dir/testBuilds/twister-out" "${suites[@]}" "$@"
