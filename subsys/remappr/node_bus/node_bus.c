@@ -93,14 +93,28 @@ struct nb_port_dt {
 		NB_PORT_COMMON(node_id)                                        \
 	},
 
-/* remappr,cluster-port (§8.2); its binding allows only "uart" so far. A port
- * whose direction is auto turns with the node's role (nb_service_direction). */
+/* remappr,cluster-port (§8.2): "uart", or "esb-peer" (§8.4, no bus device). A
+ * port whose direction is auto turns with the node's role (nb_service_direction). */
+#define NB_CLINK_IS_ESB(node_id) DT_ENUM_HAS_VALUE(node_id, transport, esb_peer)
 #define NB_PORT_INIT_CLINK(node_id)                                            \
 	{                                                                      \
-		.link = &nb_uart_ops,                                          \
-		.bus = DEVICE_DT_GET(DT_PHANDLE(node_id, bus)),                \
+		.link = COND_CODE_1(NB_CLINK_IS_ESB(node_id), (&nb_esb_ops),   \
+				    (&nb_uart_ops)),                           \
+		.bus = COND_CODE_1(NB_CLINK_IS_ESB(node_id), (NULL),           \
+				   (DEVICE_DT_GET(DT_PHANDLE(node_id, bus)))), \
 		NB_PORT_COMMON(node_id)                                        \
 	},
+
+#define NB_CLINK_CHECK(node_id)                                                \
+	BUILD_ASSERT(!NB_CLINK_IS_ESB(node_id) ||                              \
+		     IS_ENABLED(CONFIG_REMAPPR_CLUSTER_ESB_PEER),              \
+		     "transport esb-peer needs CONFIG_REMAPPR_CLUSTER_ESB_PEER"); \
+	BUILD_ASSERT(!NB_CLINK_IS_ESB(node_id) ||                              \
+		     DT_ENUM_HAS_VALUE(node_id, direction, auto),              \
+		     "an esb-peer port's direction is auto (the radio role follows it)"); \
+	BUILD_ASSERT(NB_CLINK_IS_ESB(node_id) || DT_NODE_HAS_PROP(node_id, bus), \
+		     "a uart cluster port needs a bus");
+DT_FOREACH_STATUS_OKAY(remappr_cluster_port, NB_CLINK_CHECK)
 
 static const struct nb_port_dt nb_port_dt[] = {
 	DT_FOREACH_STATUS_OKAY(remappr_node_bus_port, NB_PORT_INIT_UART)
@@ -1275,6 +1289,9 @@ void nb_run_actions(struct nb_port *p, uint32_t actions, uint32_t now)
 
 bool nb_detect_level(struct nb_port *p)
 {
+	if (p->link->present != NULL) {
+		return p->link->present(p);
+	}
 	if (p->detect.port != NULL) {
 		int v = gpio_pin_get_dt(&p->detect);
 
@@ -1800,6 +1817,9 @@ static void nb_thread_fn(void *a, void *b, void *c)
 			struct nb_port *p = &nb_ports[i];
 
 			nb_service_direction(p, i, now);
+			if (p->link->service != NULL) {
+				p->link->service(p, now);
+			}
 			nb_service_detect(p, now);
 			nb_drain_rx(p, now);
 			nb_service_join_tick(p, now);
@@ -2474,7 +2494,7 @@ uint32_t remappr_node_bus_config_crc(void)
 
 static int nb_port_setup(struct nb_port *p, int index)
 {
-	if (!device_is_ready(p->bus)) {
+	if (p->bus != NULL && !device_is_ready(p->bus)) {
 		LOG_ERR("%s: link device not ready", p->name);
 		return -ENODEV;
 	}

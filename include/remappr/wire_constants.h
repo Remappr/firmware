@@ -21,6 +21,7 @@
 /* Layer-0 transport demux tags (byte 0 of a control frame). */
 #define REMAPPR_WIRE_UNIVERSAL_TAG      0xE2U /* [0xE2][UCH:8][inner] universal   */
 #define REMAPPR_WIRE_SEALED_TAG         0xE1U /* sealed AEAD envelope             */
+#define REMAPPR_WIRE_PEER_PIPE_TAG      0xE3U /* ESB peer: node-bus COBS bytes    */
 
 /* UCH (universal control header) layout + flags. */
 #define REMAPPR_WIRE_UCH_LEN            8U    /* on-wire size of struct remappr_uch */

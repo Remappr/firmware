@@ -80,22 +80,26 @@ struct nb_port;
 /* §8.1: one cluster-link transport, the byte pipe under the COBS/CRC framing.
  * A backend feeds rx_rb (then gives nb_wake) and clears tx_busy once the frame
  * in tx_active has left. rate_get / reconfigure back the §8 baud switch and are
- * NULL where it is not built. */
+ * NULL where it is not built. present (NULL = the detect GPIO or line) says the
+ * peer is reachable; service (NULL = none) runs once per node-bus pass. */
 struct remappr_clink_ops {
 	int  (*tx_start)(struct nb_port *p, size_t len);
 	int  (*rx_start)(struct nb_port *p);
 	void (*rx_stop)(struct nb_port *p);
 	int  (*rate_get)(struct nb_port *p, uint32_t *rate);
 	int  (*reconfigure)(struct nb_port *p, uint32_t rate);
+	bool (*present)(struct nb_port *p);
+	void (*service)(struct nb_port *p, uint32_t now);
 };
 
 extern const struct remappr_clink_ops nb_uart_ops; /* node_bus_uart.c */
+extern const struct remappr_clink_ops nb_esb_ops;  /* node_bus_esb.c (ESB peer) */
 extern struct k_sem nb_wake;                       /* wakes the node_bus thread */
 
 struct nb_port {
 	/* --- devicetree-fixed --- */
 	const struct remappr_clink_ops *link;
-	const struct device  *bus;     /* the UART (SPI, I2C) under the link */
+	const struct device  *bus;     /* the UART (SPI, I2C) under it; NULL for radio */
 	struct gpio_dt_spec    detect; /* .port == NULL when absent */
 	enum nb_direction      dir;    /* never NB_AUTO at run time */
 	bool                   dir_auto; /* dir follows the role (direction: auto) */
