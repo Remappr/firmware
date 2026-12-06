@@ -216,6 +216,9 @@ void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
 /* One input event received on @p p (node_bus_rx.c): the joined-port check, press
  * tracking and delivery or forwarding. Node-bus thread only. */
 void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev);
+/* §8.4 time base: the offset to the coordinator from its last beacon, as a
+ * sample for the esb-peer port's filter. false without a fresh beacon. */
+bool nb_esb_time_sample(uint32_t now, struct remappr_sync_sample *s);
 #endif
 /* Frame @p ev and queue it out the upstream port (and, with §5.2 loss-repair,
  * record it in the held-key snapshot under the same lock). -ENODEV without an
@@ -389,19 +392,10 @@ void nb_cfg_on_chunk(struct nb_port *p, const uint8_t *payload, uint16_t len);
 
 /* ---- shared static-inline helpers ---------------------------------------- */
 
-/* Free-running 1 MHz (microsecond) timestamp for the PTP exchange (§23 — the
- * sync clock is the HF cycle counter, never the millisecond uptime). A true µs
- * count truncated to u32, so it wraps every 2^32 µs (~71.6 min) and the u32
- * differences the sync math takes stay valid across the wrap. It must NOT come
- * from k_cycle_get_32(): that wraps every 2^32 CYCLES (26.8 s at 160 MHz), where
- * the µs value would saw-tooth back to 0 instead of wrapping at 2^32. */
+/* The PTP exchange's timestamp (§23): remappr_node_bus_ts_now(). */
 static inline uint32_t nb_ts_now(void)
 {
-#if IS_ENABLED(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
-	return (uint32_t)k_cyc_to_us_floor64(k_cycle_get_64());
-#else
-	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
-#endif
+	return remappr_node_bus_ts_now();
 }
 
 #if !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)

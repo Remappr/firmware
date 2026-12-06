@@ -42,6 +42,7 @@ LOG_MODULE_REGISTER(remappr_radio_link, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL)
 
 #if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 /* One record both peer roles read and write (peer_bond.h, §8.4). */
+#include <remappr/node_bus.h> /* remappr_node_bus_ts_now: the beacon's clock */
 #include <remappr/peer_bond.h>
 #define BOND_TREE     REMAPPR_PEER_BOND_TREE
 #else
@@ -521,6 +522,43 @@ static void wake_for(uint8_t type)
 }
 
 #if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+/* The last peer beacon (§8.4 time base): its epoch, the coordinator's node-bus
+ * clock, and when it reached this node, on this node's node-bus clock. */
+static struct k_spinlock beacon_lock;
+static uint32_t beacon_epoch;
+static uint32_t beacon_at;
+static bool beacon_seen;
+
+/* After a frame the core took: keep it if it was a new beacon. */
+static void beacon_note(uint32_t rx_at_us)
+{
+	if (!link.synced || (beacon_seen && link.beacon_epoch == beacon_epoch)) {
+		return;
+	}
+	/* The hand-over time, moved from the link's clock to the node bus's. */
+	const uint32_t at = remappr_node_bus_ts_now() - (now_us() - rx_at_us);
+
+	K_SPINLOCK(&beacon_lock) {
+		beacon_epoch = link.beacon_epoch;
+		beacon_at = at;
+		beacon_seen = true;
+	}
+}
+
+int remappr_radio_beacon_time(uint32_t *epoch_us, uint32_t *at_us)
+{
+	int rc = -ENODATA;
+
+	K_SPINLOCK(&beacon_lock) {
+		if (beacon_seen) {
+			*epoch_us = beacon_epoch;
+			*at_us = beacon_at;
+			rc = 0;
+		}
+	}
+	return rc;
+}
+
 /* Back from the hub role, which may have paired meanwhile: take the shared bond
  * as stored now and start over from it. The config (tuning, role) stays; the
  * sessions were dead anyway, the other half having been a device. */
@@ -615,6 +653,9 @@ static void handle_event(const struct evt *e)
 			LOG_DBG("Frame rejected (%d)", acts);
 			return;
 		}
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+		beacon_note(e->at_us);
+#endif
 		execute_actions(acts, &out);
 		if ((acts & REMAPPR_LINK_ACT_BOND_STORE) != 0) {
 			/* The persisted copy is written; don't leave the LTK on

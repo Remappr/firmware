@@ -55,6 +55,13 @@ void remappr_cluster_on_member(uint16_t short_id, const struct remappr_hello *he
 /** A member left the roster (its short-id was released). */
 void remappr_cluster_on_member_left(uint16_t short_id);
 
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+/** Member @p short_id joined on an esb-peer port: GET_MEMBERS and GET_LATENCY
+ *  report REMAPPR_CLUSTER_LINK_ESB_PEER for it (§8.4). Call after
+ *  remappr_cluster_on_member(). */
+void remappr_cluster_member_on_peer(uint16_t short_id);
+#endif
+
 /** The side member @p short_id reported in its HELLO, REMAPPR_SIDE_NONE when
  *  unknown or not a member (any thread). */
 uint8_t remappr_cluster_member_side(uint16_t short_id);

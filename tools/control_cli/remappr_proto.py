@@ -188,7 +188,7 @@ CLUSTER_RELAY_RESP_OVERHEAD = 15
 CLUSTER_MEMBER_LEN = 23
 CLUSTER_ID_SOURCES = {0: "none", 1: "minted", 2: "build", 3: "app"}
 CLUSTER_SIDE_SOURCES = {0: "none", 1: "inferred", 2: "stored", 3: "strap"}
-CLUSTER_LINKS = {0: "self", 1: "node-bus"}
+CLUSTER_LINKS = {0: "self", 1: "node-bus", 2: "esb-peer"}
 CLUSTER_EVENT_NAMES = {0x01: "member-joined", 0x02: "member-left",
                        0x03: "coordinator-changed", 0x04: "config-refused"}
 CLUSTER_EVENT_CONFIG_REFUSED = 0x04

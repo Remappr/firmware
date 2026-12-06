@@ -1196,6 +1196,29 @@ radio input packets.
   A new or rejoined member starts from nothing, so what it holds is pressed
   again.
 
+**Built (D6 part 5, rulings 2026-12-06).** The follower's cluster clock comes
+from the beacon.
+
+- *Epoch*: the mini-hub's beacon carries its node-bus clock
+  (`remappr_node_bus_ts_now()`, the clock the time-sync exchange stamps), and
+  its windows sit on whole periods of that clock, because a member places its
+  slots by `epoch % period`. 2^32 µs is no multiple of a period, so the period
+  that ends at the u32 wrap (every ~71.6 min) is short; both ends read the same
+  epoch and stay in step.
+- *Follower*: the device link keeps the last beacon's epoch and its arrival on
+  the follower's node-bus clock (`remappr_radio_beacon_time()`). On the
+  `esb-peer` port a SYNC_RESP folds the offset from that beacon (no older than
+  100 ms), not from its own four stamps: the 8 ms downlink window skews the
+  exchange by up to ±4 ms. The exchange still runs at the resync cadence, for
+  the parent's root offset only, so a hub that is not the root still chains
+  right. The epoch is stamped before the hub's TX and the arrival after the air,
+  so the follower's clock reads a fixed ~0.1–0.3 ms behind; HIL measures it.
+- *Latency*: the coordinator stamps peer input itself (part 4b), so the
+  `GET_LATENCY` histogram counts capture → merge for a peer member as for any
+  other. A member that joined on an `esb-peer` port reports link
+  `REMAPPR_CLUSTER_LINK_ESB_PEER` (2) in `GET_MEMBERS` and `GET_LATENCY`;
+  mirrored in `control_cli` and `protocol.ts`.
+
 ---
 
 ## 9. Any-device clusters
