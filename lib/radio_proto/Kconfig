@@ -71,3 +71,14 @@ config REMAPPR_RADIO_PAIR_ADDR_PREFIX
 	help
 	  ESB address prefix for the pairing/beacon pipe (pipe 0). Bonded pipes
 	  1..7 get distinct prefixes derived from the dongle device ID at runtime.
+
+config REMAPPR_RADIO_PEER_AGE
+	bool "Input reports carry a capture age (ESB peer images)"
+	depends on REMAPPR_RADIO_PROTO
+	default y if REMAPPR_CLUSTER_ESB_PEER
+	help
+	  docs/universal-device-model.md §8.4: on an ESB peer link the input
+	  reports (KBD_STATE, KBD_EXT, MOUSE, CONSUMER, SYSTEM) end with a u16
+	  capture age in µs, so the coordinator stamps each member's input in
+	  its own clock. Both halves of a peer link build it; a dongle image
+	  never does, so its wire stays as it is.

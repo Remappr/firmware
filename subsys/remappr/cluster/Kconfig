@@ -144,4 +144,16 @@ config REMAPPR_CLUSTER_ESB_PEER_YIELD_MS
 	  so two halves that both won an election alone (both on a host) still
 	  link; the election over the link then decides (§8.4).
 
+config REMAPPR_CLUSTER_ESB_PEER_INPUT_Q
+	int "Member input events queued for the node bus"
+	depends on REMAPPR_CLUSTER_ESB_PEER
+	default 32
+	range 8 128
+	help
+	  The coordinator turns each input packet from its ESB peer into input
+	  events (one per changed key, button or usage, and the motion records)
+	  and hands them to the node-bus thread through this queue (§8.4). An
+	  event that finds it full is dropped; the next packet's diff carries
+	  the state again.
+
 endif # REMAPPR_CLUSTER

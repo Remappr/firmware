@@ -591,6 +591,9 @@ static void handle_event(const struct evt *e)
 	}
 #endif
 	wake_for(e->type);
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+	remappr_link_input_at(&link, e->at_us); /* read only by the input cases */
+#endif
 	switch (e->type) {
 	case EVT_SLEEP:
 		remappr_link_sleep(&link);
@@ -1033,6 +1036,15 @@ int remappr_radio_relay_stats(uint16_t out[REMAPPR_RELAY_STAT_COUNT])
 
 static int queue_evt(const struct evt *e)
 {
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+	/* §8.4: an input's capture age counts from here, its hand-over. */
+	struct evt stamped = *e;
+
+	if (stamped.at_us == 0U) {
+		stamped.at_us = now_us();
+	}
+	e = &stamped;
+#endif
 	return (k_msgq_put(&evt_q, e, K_NO_WAIT) == 0) ? 0 : -ENOMEM;
 }
 

@@ -358,6 +358,15 @@ int remappr_hub_rx(struct remappr_hub *hub, uint8_t pipe,
 		out->ctrl_pipe = pipe;
 		return REMAPPR_HUB_ACT_CTRL_RX;
 	}
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+	/* Every input report of a peer image ends with its u16 LE capture age;
+	 * parse checked the length, and other reports carry none. */
+	if (remappr_radio_peer_aged(v.report)) {
+		const uint8_t *age = &buf[v.mic_off - REMAPPR_RADIO_PEER_AGE_LEN];
+
+		out->age_us = (uint16_t)(age[0] | ((uint16_t)age[1] << 8));
+	}
+#endif
 	return route_input(hub, pipe, &v, &buf[v.payload_off], out);
 }
 
