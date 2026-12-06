@@ -29,7 +29,7 @@ CONFIG_REMAPPR_CLUSTER_FWD_KBD     ^remappr_cluster_fwd_kbd$
 CONFIG_REMAPPR_CLUSTER_FWD_MOUSE   ^remappr_cluster_fwd_mouse$
 CONFIG_REMAPPR_CLUSTER_MOTION      ^kb_pointer_remote_(edge|motion)$
 CONFIG_REMAPPR_CLUSTER_UPLINK      ^remappr_cluster_uplink_(register|poll|active)$
-CONFIG_REMAPPR_CLUSTER_ESB_PEER    ^(remappr_peer_(esb_set_role|hub_(start|stop|pair|send_ctrl|linked))|nb_esb_ops)$      # source
+CONFIG_REMAPPR_CLUSTER_ESB_PEER    ^(remappr_peer_(esb_set_role|hub_(start|stop|pair|send_ctrl|linked)|input_(rx|diff))|remappr_node_bus_esb_(member|input)|nb_esb_ops)$      # source
 CONFIG_REMAPPR_NODE_PROTO          ^remappr_(ctrl|np)_
 CONFIG_REMAPPR_HID_STATE           ^remappr_hid_state_                 # source
 

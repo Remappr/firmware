@@ -32,13 +32,16 @@
 #include <remappr/host_link.h>
 #include <remappr/hid_report.h>
 #include <remappr/node_bus.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+#include <remappr/radio.h>
+#endif
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 #include <remappr/node_proto.h> /* REMAPPR_NODE_CAP_MOTION */
 #endif
 
 LOG_MODULE_DECLARE(remappr_cluster, LOG_LEVEL_INF);
 
-#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD) && !defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 static struct remappr_kbd_state up_state;
 #endif
 static struct remappr_cluster_hyst hyst;
@@ -115,7 +118,7 @@ static bool uplink_ready(void)
 	return out;
 }
 
-#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD) && !defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 static void uplink_set_key(uint8_t usage, bool pressed)
 {
 	remappr_kbd_set_key(&up_state, usage, pressed);
@@ -153,7 +156,7 @@ static int uplink_sysctrl(uint16_t usage)
 }
 #endif /* CONFIG_REMAPPR_CLUSTER_FWD_KBD */
 
-#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE) && !defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 static int uplink_mouse(const struct remappr_radio_mouse *report)
 {
 	remappr_cluster_fwd_mouse(report);
@@ -161,10 +164,44 @@ static int uplink_mouse(const struct remappr_radio_mouse *report)
 }
 #endif
 
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER) && defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
+/* §8.4: on an ESB peer the reports go up the device link as native radio input,
+ * full state with a capture age, not as node-bus edges; the coordinator diffs
+ * them into its merge. The radio only says -EAGAIN while it is not linked,
+ * which the uplink's readiness already covers (it needs the join over it). */
+static int peer_submit(void)
+{
+	const int err = remappr_radio_submit();
+
+	return (err == -EAGAIN) ? 0 : err;
+}
+
+/* The wire's system usage is a u8 (see host_link_sinks.c radio_sysctrl). */
+static int peer_sysctrl(uint16_t usage)
+{
+	if (usage > 0xFFU) {
+		return -ENOTSUP;
+	}
+	return remappr_radio_input_system((uint8_t)usage);
+}
+#endif
+
 static const struct remappr_hid_sink uplink_sink = {
 	.name = "cluster uplink",
 	.priority = REMAPPR_HID_SINK_PRIO_CLUSTER_UPLINK,
 	.ready = uplink_ready,
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
+	.set_key = remappr_radio_set_key,
+	.set_modifiers = remappr_radio_set_modifiers,
+	.submit = peer_submit,
+	.consumer = remappr_radio_input_consumer,
+	.sysctrl = peer_sysctrl,
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
+	.mouse = remappr_radio_input_mouse,
+#endif
+#else /* the node bus over a wire: edges through the forwarder */
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_KBD)
 	.set_key = uplink_set_key,
 	.set_modifiers = uplink_set_modifiers,
@@ -176,6 +213,7 @@ static const struct remappr_hid_sink uplink_sink = {
 #if defined(CONFIG_REMAPPR_CLUSTER_FWD_MOUSE)
 	.mouse = uplink_mouse,
 #endif
+#endif /* CONFIG_REMAPPR_CLUSTER_ESB_PEER */
 	.isolated = true,
 };
 

@@ -1171,6 +1171,31 @@ both wait they take turns, so a `CONFIG_SYNC` burst does not stall typing and
 1 kHz mouse motion does not starve the pipe. An ACK retires a chunk only when
 that pass sent it; a chunk that got no verdict is re-sent at the retry cadence.
 
+**Built (D6 part 4b, rulings 2026-12-06).** Member input rides the native
+radio input packets.
+
+- *Wire*: with `CONFIG_REMAPPR_RADIO_PEER_AGE` (on with `CLUSTER_ESB_PEER`)
+  KBD_STATE, KBD_EXT, MOUSE, CONSUMER and SYSTEM end with a `u16` LE capture
+  age, µs from the input's hand-over to the radio until its TX, saturated at
+  `UINT16_MAX`. Both halves of a peer link build it, so both ends agree; dongle
+  images do not, and their wire is unchanged. A queued keyboard state keeps
+  its own hand-over time; a mouse frame counts from its oldest motion.
+- *Follower*: the cluster uplink stays the coordinated sink. On a peer image
+  its ops are the radio input calls (full state), not the node-bus forwarder,
+  so a follower that also has USB still types through the coordinator. The
+  radio is no host sink there: alone, a follower types only on its own host
+  link.
+- *Coordinator*: the mini-hub's input callback (`peer_input.c`) diffs each
+  packet against what it took before and emits the events a member's node bus
+  carries in mode B: KEY usages (modifiers as `0xE0`..`0xE7`), CONSUMER and
+  SYSCTRL full state, MOTION and SCROLL records, then POINTER button edges.
+  Each is stamped in cluster time from the age and queued to the node-bus
+  thread (`remappr_node_bus_esb_input`), which takes it in as if read off the
+  `esb-peer` port with the member's short id: the merge, the held-key release
+  on departure and the `GET_LATENCY` histogram are the ones every member uses.
+  A new or rejoined member starts from nothing, so what it holds is pressed
+  again.
+
 ---
 
 ## 9. Any-device clusters

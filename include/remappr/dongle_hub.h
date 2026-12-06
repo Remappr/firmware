@@ -103,6 +103,11 @@ struct remappr_hub_out {
 	uint8_t  ctrl_len;
 	uint8_t  ctrl_pipe;
 	uint8_t  drop_pipe;
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+	/** The input report's capture age, µs (UINT16_MAX = that old or older):
+	 *  set with every input action on an ESB peer image (§8.4). */
+	uint16_t age_us;
+#endif
 };
 
 /* ---- configuration --------------------------------------------------------- */
