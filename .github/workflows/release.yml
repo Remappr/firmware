@@ -9,6 +9,8 @@ name: release
 # the build job makes every hardware image (hardware.yml), publish uploads them,
 # checks them by downloading them again, and publishes. A failed build leaves
 # the draft unpublished. Last, sync-dev brings `dev` level with `main`.
+# Off until the repo variable RELEASE_FLOW is 'on' (Settings → Secrets and variables
+# → Actions → Variables; RELEASING.md): until then every job is skipped.
 on:
   push:
     branches: [main]
@@ -30,7 +32,7 @@ jobs:
   # Pins the next version: an empty commit with a Release-As footer, pushed with
   # the PAT so it triggers this workflow's push path.
   release-as:
-    if: github.event_name == 'workflow_dispatch'
+    if: vars.RELEASE_FLOW == 'on' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +55,7 @@ jobs:
   # The PAT, not GITHUB_TOKEN: a push made with GITHUB_TOKEN starts no workflow,
   # so the release PR's merge would never come back here to tag the release.
   release:
-    if: github.event_name == 'push'
+    if: vars.RELEASE_FLOW == 'on' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     outputs:
       release_created: ${{ steps.rp.outputs.release_created }}

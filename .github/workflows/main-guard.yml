@@ -4,6 +4,8 @@ name: main-guard
 # PR `dev` → `main` is the release. This check fails any other PR into `main`,
 # so a feature branch can't ship on its own. release-please's own release PR is
 # the one exception. `edited` re-runs it when a PR is retargeted to `main`.
+# Off until the repo variable RELEASE_FLOW is 'on' (Settings → Secrets and variables
+# → Actions → Variables; RELEASING.md): until then every job is skipped.
 on:
   pull_request:
     branches: [main]
@@ -14,6 +16,7 @@ permissions: {}
 jobs:
   source:
     name: PR into main comes from dev
+    if: vars.RELEASE_FLOW == 'on'
     runs-on: ubuntu-24.04
     steps:
       - name: Check the PR's source branch

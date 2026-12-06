@@ -4,6 +4,10 @@
 Same flow as the app (remappr-app `RELEASING.md`): `dev` collects the work,
 a PR `dev` → `main` is the release, and GitHub Actions does the rest.
 
+**Status: off.** The workflows are in place but every job is skipped until the
+repo variable `RELEASE_FLOW` is `on` (see [Switching it on](#switching-it-on)).
+Until then PRs still go straight into `main` and nothing is released.
+
 ## Branches
 
 - Branch from `main`, open the PR into **`dev`**. CI (`ci.yml`) runs on it as
@@ -56,12 +60,15 @@ protected `release` environment), `tools/fwpkg` packages, `manifest.json` and
 `index.json` come with phases 1 and 6 of `docs/firmware-update-plan.md`. They
 slot into the build and publish jobs. The flow above does not change.
 
-## Setup (once per repo)
+## Switching it on
 
 - Secret **`RELEASE_PAT`**: a fine-grained token on this repo with *Contents*
   and *Pull requests* read/write. A push or PR made with `GITHUB_TOKEN` starts
   no workflow, so without the PAT the release PR's merge would never come back
   to tag the release.
-- Branch **`dev`**, cut from `main`.
+- Branch **`dev`**, level with `main` (it exists; bring it level first).
 - Optional: protect `main` and require `main-guard`. Then switch the
   release-PR merge in `release.yml` to `--auto` and allow auto-merge.
+- Last, set the repo variable **`RELEASE_FLOW`** to `on` (Settings → Secrets
+  and variables → Actions → Variables). `release.yml`, `beta.yml` and
+  `main-guard.yml` then run their jobs; any other value, or none, skips them.
