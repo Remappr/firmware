@@ -3,7 +3,7 @@
  * with bench_off.conf through the rig script:
  *   KB_EXTRA_CONF=<fw>/tests/hil/power/bench_off.conf \
  *   KB_EXTRA_DTC=<fw>/tests/hil/power/bench_off_nucleo_u5a5zj_q.overlay \
- *   OUT=<ws>/build_rig_off tests/hil/rig_nucleo_u5a5zj_q.sh all
+ *   OUT=<ws>/builds/rig_off tests/hil/rig_nucleo_u5a5zj_q.sh all
  *
  * The PWR wake-up lines (the chip's map in stm32u5.dtsi) are CONFIRM PA1
  * (WKUP3) and PSH PB1 (WKUP4). B1 PC13 (WKUP2) is the board's safe-boot button,
