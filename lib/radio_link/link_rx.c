@@ -7,6 +7,7 @@
  */
 
 #include <remappr/radio_link.h>
+#include <remappr/wire_constants.h>
 
 #include "link_internal.h"
 
@@ -284,10 +285,14 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 	 * out of the single ctrl_pend slot — remappr_link_send_ctrl then refuses to
 	 * stage it (a reply already in flight) and the host sees a relay timeout. The
 	 * staged bytes are the ONLY casualty; the host already has them or gave up. */
-	if (link->ctrl_pend_len > 0U) {
-		link->stat_relay[REMAPPR_RELAY_TX_SUPERSEDED]++;
+	/* Only a relay request (0xE2) ends the prior exchange: the ESB peer's
+	 * node-bus pipe (0xE3) is full-duplex, its staged chunks must survive. */
+	if (v->payload_len > 0U && buf[v->payload_off] == REMAPPR_WIRE_UNIVERSAL_TAG) {
+		if (link->ctrl_pend_len > 0U) {
+			link->stat_relay[REMAPPR_RELAY_TX_SUPERSEDED]++;
+		}
+		rl_ctrl_clear(link);
 	}
-	rl_ctrl_clear(link);
 	memcpy(out->ctrl, &buf[v->payload_off], v->payload_len);
 	out->ctrl_len = (uint8_t)v->payload_len;
 	link->stat_relay[REMAPPR_RELAY_RX_OK]++;

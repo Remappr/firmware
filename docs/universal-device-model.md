@@ -1136,6 +1136,31 @@ member feeds that offset and its rate into the cluster time base (`to_root`,
 this port. The coordinator records capture → arrival per member (link
 `esb-peer`) in the `GET_LATENCY` histogram; the HIL gate is p99 < 5 ms.
 
+**Built (D6 part 3, rulings 2026-12-06).** `subsys/remappr/node_bus/
+node_bus_esb.c` (`nb_esb_ops`) is the `esb-peer` backend; the binding takes
+`transport = "esb-peer"` with no `bus`, and the port must be `direction: auto`.
+
+- *Chunks*: byte 0 `0xE3`, then up to 63 COBS stream bytes, no sequence
+  number. The first chunk of a frame starts with a `0x00` delimiter, so a frame
+  cut short by a lost chunk ends there; the frame CRC drops it and the node bus
+  repeats what must arrive. The follower's chunks go up its device link's CTRL
+  FIFO; the coordinator's wait in a 12-chunk queue and are sealed into the
+  mini-hub's downlink (4 per window) when a window has room.
+- *Full duplex*: the device link used to retire a staged CTRL uplink whenever a
+  CTRL downlink arrived (the relay's request → reply rule). Only a `0xE2`
+  request does that now; dongle images receive nothing else, so they are
+  unchanged.
+- *Presence*: the port's peer is present while the radio link is: the device
+  link LINKED, or the member's session up and heard within 1.5 s on the
+  mini-hub. Join starts at link-up; a link loss is a departure at once.
+- *Radio role*: a follower runs the device role, a coordinator the hub. Two
+  halves that both won an election alone (both on a host) would both be hubs
+  and never hear each other, so a coordinator that paired as the member (the
+  bond's member id is its own) alternates device and hub every
+  `CONFIG_REMAPPR_CLUSTER_ESB_PEER_YIELD_MS` (2 s) while unlinked, device
+  first. Linked, a half keeps the role that linked; the election over the link
+  then decides and both radios follow the turned port.
+
 ---
 
 ## 9. Any-device clusters
