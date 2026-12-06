@@ -4,7 +4,8 @@ name: ci
 # same suites under ASan/UBSan, the apps' boot logs, the cluster simulator) and
 # the config compiler. The hardware build matrix — every app preset, board,
 # shield and snippet, each a twister scenario in app/*/sample.yaml — is
-# manual: trigger it from the Actions tab (it is the expensive part).
+# manual: trigger it from the Actions tab (it is the expensive part); a release
+# runs it too (hardware.yml, RELEASING.md).
 #
 # Locally (tools/dev/twister.sh = twister -p native_sim with the workspace venv):
 #   tools/dev/twister.sh tests app                         # native job
@@ -80,55 +81,11 @@ jobs:
             --disable-warnings-as-errors
 
   hardware:
-    # Every hardware scenario in app/*/sample.yaml, build only, through sysbuild
-    # (MCUboot + flash map). Manual: run it from the Actions tab before a
-    # release or after touching a board, a shield, a snippet or Kconfig.
-    #
-    # --disable-warnings-as-errors only stops twister forcing -Werror onto the
-    # MCUboot image (SB_CONFIG_COMPILER_WARNINGS_AS_ERRORS), which `west build`
-    # does not do either; every app sets CONFIG_COMPILER_WARNINGS_AS_ERRORS in
-    # its own prj.conf, so the apps still build under -Werror.
+    # Every hardware preset, build only, plus the size and symbol gates
+    # (hardware.yml, shared with the release workflows). Manual: run it from
+    # the Actions tab after touching a board, a shield, a snippet or Kconfig.
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: remappr-firmware
-
-      - uses: ./remappr-firmware/.github/actions/west-setup
-        with:
-          sdk: "true"
-
-      - name: Twister — every hardware preset (build only)
-        run: |
-          west twister -T remappr-firmware/app --all --build-only --inline-logs \
-            --disable-warnings-as-errors --enable-size-report -O twister-hw
-
-      # Invariant 1 (docs/universal-device-model.md): no image grows past its
-      # budget (tools/ci/size_budget.json; rewrite it with --write-budget after a
-      # deliberate growth), and no image keeps the code of a feature it turns
-      # off (tools/ci/symbol_rules.txt).
-      - name: ROM / RAM per preset, against the budget
-        if: always()
-        run: |
-          set -o pipefail
-          python3 remappr-firmware/tools/ci/size_report.py twister-hw/twister.json \
-            --budget remappr-firmware/tools/ci/size_budget.json \
-            | tee size-report.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Symbol absence (features turned off leave no code)
-        if: always()
-        run: python3 remappr-firmware/tools/ci/symbol_absence.py twister-hw
-
-      - name: Upload size report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: twister-hardware
-          path: |
-            size-report.md
-            twister-hw/twister.json
-          retention-days: 30
+    uses: ./.github/workflows/hardware.yml
 
   python-tools:
     # The host tools (tools/control_cli): lint, then the pytest suite against

@@ -82,3 +82,7 @@ docs(scope): ...
 
 Scope is the module/area (`behavior`, `config_blob`, `node_bus`, `rgb_led`, …). Keep the
 subject ≤ ~50 chars; add a body only when the *why* isn't obvious from the diff.
+
+Release notes and the version come from these subjects (release-please): `feat` →
+minor, `fix` → patch while 0.x. Open PRs into **`dev`**, not `main`; a PR `dev` →
+`main` is a release. See [RELEASING.md](RELEASING.md).

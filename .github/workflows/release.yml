@@ -1,0 +1,142 @@
+name: release
+
+# A merge of `dev` into `main` is a release (RELEASING.md): feature branches land
+# in `dev`, and a PR `dev` → `main`, merged with a merge commit, ships the
+# batch; main-guard.yml refuses any other PR into `main`. release-please turns
+# the batch's conventional commits into a version (feat → minor, fix → patch
+# while 0.x), app/remappr/VERSION and CHANGELOG.md, in a release PR that is
+# merged at once. Merging it tags vX.Y.Z and creates the release as a DRAFT;
+# the build job makes every hardware image (hardware.yml), publish uploads them,
+# checks them by downloading them again, and publishes. A failed build leaves
+# the draft unpublished. Last, sync-dev brings `dev` level with `main`.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_as:
+        description: "Force the next release to this version (e.g. 0.2.0)"
+        required: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Pins the next version: an empty commit with a Release-As footer, pushed with
+  # the PAT so it triggers this workflow's push path.
+  release-as:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.RELEASE_PAT }}
+      - name: Commit Release-As
+        env:
+          VERSION: ${{ inputs.release_as }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release_as must be X.Y.Z, got '$VERSION'"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty -m "chore: release $VERSION" -m "Release-As: $VERSION"
+          git push origin HEAD:main
+
+  # The PAT, not GITHUB_TOKEN: a push made with GITHUB_TOKEN starts no workflow,
+  # so the release PR's merge would never come back here to tag the release.
+  release:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+      version: ${{ steps.rp.outputs.version }}
+    steps:
+      - name: Run release-please
+        id: rp
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release.config.json
+          manifest-file: .release-manifest.json
+          token: ${{ secrets.RELEASE_PAT }}
+
+      # main has no required checks, so the release PR (VERSION + CHANGELOG
+      # only) merges at once. With branch protection, switch to --auto.
+      - name: Merge the release PR
+        if: ${{ steps.rp.outputs.pr }}
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          RP_PR: ${{ steps.rp.outputs.pr }}
+        run: gh pr merge "$(jq -r '.number' <<< "$RP_PR")" --squash --repo "$GITHUB_REPOSITORY"
+
+  build:
+    needs: release
+    if: needs.release.outputs.release_created == 'true'
+    uses: ./.github/workflows/hardware.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+
+  publish:
+    needs: [release, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-images
+          path: images
+      - name: Upload, check, publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          R="$GITHUB_REPOSITORY"
+          gh release upload "$TAG" images/* --clobber --repo "$R"
+          # Check what was uploaded, as a user would get it.
+          gh release download "$TAG" --repo "$R" --dir check --pattern '*.zip' --pattern SHA256SUMS
+          (cd check && sha256sum -c SHA256SUMS)
+          body=$(gh release view "$TAG" --repo "$R" --json body -q .body)
+          printf '%s\n\n%s\n' \
+            "> Images are dev builds (dev MCUboot key, no control auth, see RELEASING.md): for the bench, not for devices you ship." \
+            "$body" > notes.md
+          gh release edit "$TAG" --repo "$R" --notes-file notes.md --draft=false
+
+  # Brings `dev` level with `main` once the release is out, so `dev` carries the
+  # release commit (VERSION, CHANGELOG) before the next batch: a PR `main` →
+  # `dev`, merged at once with a merge commit. A conflict leaves the PR open for
+  # a hand merge.
+  sync-dev:
+    needs: [release, publish]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bring dev level with main
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          TAG: ${{ needs.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          R="$GITHUB_REPOSITORY"
+          missing=$(gh api "repos/$R/compare/dev...main" --jq '.ahead_by')
+          if [ "$missing" = 0 ]; then
+            echo "dev already has everything on main"
+            exit 0
+          fi
+          url=$(gh pr list --repo "$R" --base dev --head main --state open --json url --jq '.[0].url // empty')
+          if [ -z "$url" ]; then
+            url=$(gh pr create --repo "$R" --base dev --head main \
+              --title "chore: bring dev level with main ($TAG)" \
+              --body "The release commit of $TAG, back on dev.")
+          fi
+          if gh pr merge "$url" --repo "$R" --merge; then
+            echo "dev is level with main ($TAG): $url"
+          else
+            echo "::warning::$url could not be merged (a conflict?); merge it by hand."
+          fi
