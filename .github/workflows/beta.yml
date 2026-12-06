@@ -1,0 +1,81 @@
+name: beta
+
+# A beta release (RELEASING.md): run by hand on `dev`. Tags dev's head
+# vX.Y.Z-beta.N (N counts up per version), builds every hardware image stamped
+# with that version (hardware.yml), and publishes a GitHub pre-release: the
+# beta channel. Stable releases come only from `dev` → `main` (release.yml).
+# Off until the repo variable RELEASE_FLOW is 'on' (Settings → Secrets and variables
+# → Actions → Variables; RELEASING.md): until then every job is skipped.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version this beta leads to (X.Y.Z, e.g. 0.3.0)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: vars.RELEASE_FLOW == 'on'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - name: Next beta number
+        id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != refs/heads/dev ]; then
+            echo "::error::Betas are cut from dev; run this workflow on dev, not $GITHUB_REF."
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must be X.Y.Z, got '$VERSION'"
+            exit 1
+          fi
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')
+          if grep -qx "refs/tags/v$VERSION" <<< "$tags"; then
+            echo "::error::v$VERSION is already released; a beta must lead to a newer version."
+            exit 1
+          fi
+          n=$(grep -oP "^refs/tags/v\Q$VERSION\E-beta\.\K[0-9]+$" <<< "$tags" | sort -n | tail -1 || true)
+          echo "version=$VERSION-beta.$(( ${n:-0} + 1 ))" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    uses: ./.github/workflows/hardware.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware-images
+          path: images
+      # Draft first: a draft makes no tag, so a failed check leaves nothing
+      # behind but a draft to delete.
+      - name: Create, check, publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          R="$GITHUB_REPOSITORY"
+          gh release create "$TAG" images/* --repo "$R" --draft --prerelease \
+            --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
+            --notes "> Beta. Images are dev builds (dev MCUboot key, no control auth, see RELEASING.md): for the bench, not for devices you ship."
+          gh release download "$TAG" --repo "$R" --dir check --pattern '*.zip' --pattern SHA256SUMS
+          (cd check && sha256sum -c SHA256SUMS)
+          gh release edit "$TAG" --repo "$R" --draft=false

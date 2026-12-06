@@ -1,0 +1,92 @@
+name: hardware
+
+# Every hardware scenario in app/*/sample.yaml, build only, through sysbuild
+# (MCUboot + flash map), then the size and symbol gates. One job for two
+# callers: ci.yml runs it by hand (before a release, after touching a board, a
+# shield, a snippet or Kconfig) and release.yml / beta.yml run it to make the
+# images a release carries (RELEASING.md).
+#
+# --disable-warnings-as-errors only stops twister forcing -Werror onto the
+# MCUboot image (SB_CONFIG_COMPILER_WARNINGS_AS_ERRORS), which `west build`
+# does not do either; every app sets CONFIG_COMPILER_WARNINGS_AS_ERRORS in its
+# own prj.conf, so the apps still build under -Werror.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: >
+          Release version without the v (0.2.0, 0.2.0-beta.1). Set: the build is
+          stamped with it and the images are uploaded as the `firmware-images`
+          artifact. Empty: build and gates only.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: remappr-firmware
+
+      # A stable version must already be in VERSION (release-please wrote it);
+      # a pre-release (-beta.N, -rc.N) is stamped into this checkout only, as
+      # EXTRAVERSION, so the image reports the version its tag names.
+      - name: Stamp the version
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 remappr-firmware/tools/ci/stamp_version.py "$VERSION" remappr-firmware/app/remappr/VERSION
+
+      - uses: ./remappr-firmware/.github/actions/west-setup
+        with:
+          sdk: "true"
+
+      - name: Twister — every hardware preset (build only)
+        run: |
+          west twister -T remappr-firmware/app --all --build-only --inline-logs \
+            --disable-warnings-as-errors --enable-size-report -O twister-hw
+
+      # Invariant 1 (docs/universal-device-model.md): no image grows past its
+      # budget (tools/ci/size_budget.json; rewrite it with --write-budget after a
+      # deliberate growth), and no image keeps the code of a feature it turns
+      # off (tools/ci/symbol_rules.txt).
+      - name: ROM / RAM per preset, against the budget
+        if: always()
+        run: |
+          set -o pipefail
+          python3 remappr-firmware/tools/ci/size_report.py twister-hw/twister.json \
+            --budget remappr-firmware/tools/ci/size_budget.json \
+            | tee size-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Symbol absence (features turned off leave no code)
+        if: always()
+        run: python3 remappr-firmware/tools/ci/symbol_absence.py twister-hw
+
+      - name: Upload size report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twister-hardware
+          path: |
+            size-report.md
+            twister-hw/twister.json
+          retention-days: 30
+
+      - name: Collect the images
+        if: inputs.version != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 remappr-firmware/tools/ci/collect_images.py twister-hw "remappr-$VERSION" images
+
+      - name: Upload the images
+        if: inputs.version != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-images
+          path: images/
+          if-no-files-found: error
+          retention-days: 7
