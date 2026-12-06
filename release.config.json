@@ -1,0 +1,14 @@
+{
+    "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+    "release-type": "simple",
+    "include-component-in-tag": false,
+    "bump-minor-pre-major": true,
+    "draft": true,
+    "force-tag-creation": true,
+    "bootstrap-sha": "a97ddd4d0d0b822ad683ee1be31563809974a05c",
+    "packages": {
+        ".": {
+            "extra-files": ["app/remappr/VERSION"]
+        }
+    }
+}
