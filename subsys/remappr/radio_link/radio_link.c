@@ -554,6 +554,7 @@ static bool suspend_event(const struct evt *e)
 	if (e->type == EVT_SUSPEND) {
 		suspended = true;
 		remappr_link_sleep(&link);
+		atomic_set(&link_ready, 0); /* parked: the peer port reads it as gone */
 		if (remappr_phy_dev.sleep != NULL) {
 			(void)remappr_phy_dev.sleep();
 		}
