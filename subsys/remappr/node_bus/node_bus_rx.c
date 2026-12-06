@@ -445,6 +445,11 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 			remappr_cluster_on_member(sid, &remote); /* GET_MEMBERS */
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+			if (p->link == &nb_esb_ops) {
+				remappr_cluster_member_on_peer(sid);
+			}
+#endif
 #endif
 			nb_run_actions(p, act, now);
 			return;
@@ -599,8 +604,17 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 				return; /* not our RESP — ignore (stale/duplicate) */
 			}
 			p->sync_pending = false;
-			if (remappr_timesync_compute(resp.t1, resp.t2, resp.t3, t4,
-						     &sample) == REMAPPR_NP_OK &&
+			bool have = remappr_timesync_compute(resp.t1, resp.t2, resp.t3, t4,
+							     &sample) == REMAPPR_NP_OK;
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+			/* §8.4: the 8 ms downlink window skews this exchange by up to
+			 * ±4 ms; the beacon gives the offset, the RESP only the
+			 * parent's root offset to chain to. */
+			if (p->link == &nb_esb_ops) {
+				have = nb_esb_time_sample(t4, &sample);
+			}
+#endif
+			if (have &&
 			    !remappr_timesync_update(&p->ts, &sample,
 						     resp.parent_root_offset)) {
 				/* §5.2 gate dropped this sample (bad or burst-skewed
