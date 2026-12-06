@@ -52,8 +52,49 @@ typedef void (*remappr_peer_hub_input_cb)(int actions, const struct remappr_hub_
  *  Runs on the mini-hub thread. */
 typedef void (*remappr_peer_hub_ctrl_cb)(const uint8_t *frame, size_t len);
 
-/** Where decoded input and CTRL go; NULL drops them. */
-void remappr_peer_hub_set_cbs(remappr_peer_hub_input_cb input, remappr_peer_hub_ctrl_cb ctrl);
+/** Where decoded input goes; NULL drops it. */
+void remappr_peer_hub_set_input_cb(remappr_peer_hub_input_cb cb);
+
+/** Where member CTRL goes (the node-bus pipe, 0xE3); NULL drops it. */
+void remappr_peer_hub_set_ctrl_cb(remappr_peer_hub_ctrl_cb cb);
+
+/** Queue @p frame (<= REMAPPR_RADIO_CTRL_MAX bytes) for the member: sealed and
+ *  sent, in order, in the next TX windows. @return 0, -ENODEV while the
+ *  mini-hub is stopped, -EINVAL for a bad length, or -EAGAIN when full. */
+int remappr_peer_hub_send_ctrl(const uint8_t *frame, size_t len);
+
+/** True while the bonded member's session is up and it was heard within the
+ *  roster horizon (1.5 s). */
+bool remappr_peer_hub_linked(void);
+
+/** True when the stored bond names this half as the member, i.e. it paired
+ *  as the device. False unbonded. Reads settings: not for a hot path. */
+bool remappr_peer_bond_is_member(void);
+
+/**
+ * The radio role an esb-peer cluster port wants (docs/universal-device-model.md
+ * §8.4). A follower runs the device role. A coordinator runs the hub, except
+ * one that paired as the member: while unlinked it alternates device and hub
+ * every @p yield_ms (device first, from @p unlinked_ms = 0), so two halves that
+ * both won an election alone (both on a host) still find each other; the
+ * election over the link then decides. Linked, a half keeps the role that
+ * linked. Pure.
+ */
+static inline enum remappr_phy_role
+remappr_peer_esb_want_role(bool coordinator, bool member, bool linked,
+			   enum remappr_phy_role cur, uint32_t unlinked_ms, uint32_t yield_ms)
+{
+	if (!coordinator) {
+		return REMAPPR_PHY_ROLE_DEV;
+	}
+	if (!member) {
+		return REMAPPR_PHY_ROLE_HUB;
+	}
+	if (linked && cur != REMAPPR_PHY_ROLE_NONE) {
+		return cur;
+	}
+	return ((unlinked_ms / yield_ms) % 2U == 0U) ? REMAPPR_PHY_ROLE_DEV : REMAPPR_PHY_ROLE_HUB;
+}
 
 /** Start the mini-hub (the radio must be the hub role's). No-op if running. */
 void remappr_peer_hub_start(void);

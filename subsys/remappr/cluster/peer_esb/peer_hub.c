@@ -55,6 +55,15 @@ struct evt {
 };
 
 K_MSGQ_DEFINE(peer_hub_q, sizeof(struct evt), 8, 4);
+
+/* Plaintext CTRL for the member, sealed when a window has room (dl_fill). Its
+ * own queue, so a node-bus burst never crowds out received frames. */
+struct ctrl_chunk {
+	uint8_t len;
+	uint8_t data[REMAPPR_RADIO_CTRL_MAX];
+};
+
+K_MSGQ_DEFINE(ctrl_dl_q, sizeof(struct ctrl_chunk), 12, 1);
 static K_SEM_DEFINE(start_sem, 0, 1);
 static K_SEM_DEFINE(stopped_sem, 0, 1);
 static atomic_t want_run;
@@ -64,6 +73,8 @@ static remappr_peer_hub_input_cb input_cb;
 static remappr_peer_hub_ctrl_cb ctrl_cb;
 
 static struct remappr_hub hub; /* loop-thread-owned; zero-initialized */
+static uint8_t member_pipe;    /* the bonded member's pipe, 0 = none */
+static atomic_t linked;        /* mirror of the member's liveness */
 
 static const struct remappr_tdma_config tdma_grid = {
 	.tick_us = CONFIG_REMAPPR_RADIO_TDMA_TICK_US,
@@ -99,6 +110,22 @@ static void dl_push(uint8_t pipe, const uint8_t *data, uint8_t len)
 	dl[dl_count] = (struct dl_frame){.pipe = pipe, .len = len};
 	memcpy(dl[dl_count].data, data, len);
 	dl_count++;
+}
+
+/* Seal queued member CTRL into the free downlink slots. A chunk with no session
+ * to seal under is dropped: the node bus above repeats what must arrive. */
+static void dl_fill(void)
+{
+	struct ctrl_chunk c;
+	struct remappr_hub_out out;
+
+	while (dl_count < DL_DEPTH && k_msgq_get(&ctrl_dl_q, &c, K_NO_WAIT) == 0) {
+		if (member_pipe != 0U &&
+		    remappr_hub_tx_control(&hub, member_pipe, c.data, c.len, &out) ==
+			    REMAPPR_HUB_ACT_TX) {
+			dl_push(member_pipe, out.tx, out.tx_len);
+		}
+	}
 }
 
 /* Broadcasts go once; a unicast the member did not ACK is kept for a later
@@ -240,6 +267,7 @@ static void execute(int acts, const struct remappr_hub_out *out)
 	}
 	if ((acts & REMAPPR_HUB_ACT_BOND_STORE) != 0) {
 		bond_store(out->bond);
+		member_pipe = out->bond->pipe;
 		remappr_crypto_zeroize(hub.bond_out.ltk, sizeof(hub.bond_out.ltk));
 		/* The hub shut the window itself; keep the exchange for a PAIR_DONE
 		 * replay to a member whose DONE was lost (as the dongle does). */
@@ -289,6 +317,7 @@ static void window(uint32_t epoch, uint32_t period_us)
 	const uint8_t channel = remappr_hub_channel(&hub, period / REMAPPR_RADIO_HOP_PERIODS);
 	const int len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
 
+	dl_fill();
 	if (len > 0 && remappr_phy_hub.window_begin(channel) == 0) {
 		(void)remappr_phy_hub.window_tx(beacon, (size_t)len);
 		dl_send();
@@ -296,6 +325,8 @@ static void window(uint32_t epoch, uint32_t period_us)
 	}
 	execute(remappr_hub_tick(&hub, now_us32(), &out), &out);
 	pair_timeouts();
+	atomic_set(&linked, member_pipe != 0U && hub.pipe[member_pipe].session_up &&
+				    (hub.failsafe.roster & BIT(member_pipe)) != 0U);
 }
 
 /* Pipe addresses: the bond's, so a half that paired as the member runs the hub
@@ -332,6 +363,7 @@ static int hub_up(void)
 	int err;
 
 	make_addresses(&stored);
+	member_pipe = stored.link.pipe;
 	memcpy(cfg.addr_base, addr_base, sizeof(cfg.addr_base));
 	memcpy(cfg.addr_prefix, addr_prefixes, sizeof(cfg.addr_prefix));
 	remappr_peer_bond_to_hub(&stored, &bond);
@@ -379,6 +411,7 @@ static void run(void)
 	pair_open = false;
 	replay_armed = false;
 	dl_count = 0U;
+	atomic_set(&linked, 0);
 	remappr_hub_reset(&hub); /* zeroizes the sessions; the bond is in settings */
 }
 
@@ -394,6 +427,7 @@ static void peer_hub_thread(void *a, void *b, void *c)
 		run();
 		atomic_set(&running, 0);
 		k_msgq_purge(&peer_hub_q);
+		k_msgq_purge(&ctrl_dl_q);
 		k_sem_give(&stopped_sem);
 	}
 }
@@ -403,10 +437,50 @@ K_THREAD_DEFINE(peer_hub_tid, PEER_HUB_STACK, peer_hub_thread, NULL, NULL, NULL,
 
 /* ---- API ------------------------------------------------------------------------ */
 
-void remappr_peer_hub_set_cbs(remappr_peer_hub_input_cb input, remappr_peer_hub_ctrl_cb ctrl)
+void remappr_peer_hub_set_input_cb(remappr_peer_hub_input_cb cb)
 {
-	input_cb = input;
-	ctrl_cb = ctrl;
+	input_cb = cb;
+}
+
+void remappr_peer_hub_set_ctrl_cb(remappr_peer_hub_ctrl_cb cb)
+{
+	ctrl_cb = cb;
+}
+
+int remappr_peer_hub_send_ctrl(const uint8_t *frame, size_t len)
+{
+	struct ctrl_chunk c = {.len = (uint8_t)len};
+
+	if (atomic_get(&running) == 0) {
+		return -ENODEV;
+	}
+	if (frame == NULL || len == 0U || len > sizeof(c.data)) {
+		return -EINVAL;
+	}
+	memcpy(c.data, frame, len);
+	return k_msgq_put(&ctrl_dl_q, &c, K_NO_WAIT) == 0 ? 0 : -EAGAIN;
+}
+
+bool remappr_peer_hub_linked(void)
+{
+	return atomic_get(&linked) != 0;
+}
+
+bool remappr_peer_bond_is_member(void)
+{
+	struct remappr_peer_bond b;
+	uint8_t devid[8] = {0};
+	bool member;
+
+	if (bond_load(&b) == 0U) {
+		return false;
+	}
+	/* The device link's identity: the chip id's last 6 bytes (radio_link.c). */
+	(void)hwinfo_get_device_id(devid, sizeof(devid));
+	member = memcmp(b.member_id, &devid[sizeof(devid) - sizeof(b.member_id)],
+			sizeof(b.member_id)) == 0;
+	remappr_crypto_zeroize(&b, sizeof(b));
+	return member;
 }
 
 void remappr_peer_hub_start(void)

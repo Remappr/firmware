@@ -18,14 +18,17 @@ properties:
     required: true
     enum:
       - "uart"
+      - "esb-peer"
     description: |
-      What carries the link. Only "uart" is built so far; SPI and I2C follow
-      (§8.3).
+      What carries the link: "uart", or "esb-peer" (half to half over ESB,
+      §8.4; needs CONFIG_REMAPPR_CLUSTER_ESB_PEER, no bus, direction auto).
+      SPI and I2C follow (§8.3).
 
   bus:
     type: phandle
-    required: true
-    description: The device under the link (for "uart", the UART/USART).
+    description: |
+      The device under the link (for "uart", the UART/USART; required).
+      Absent for a radio transport.
 
   direction:
     type: string

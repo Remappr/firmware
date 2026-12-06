@@ -178,8 +178,9 @@ typedef void (*remappr_radio_ctrl_rx_cb)(const uint8_t *frame, size_t len);
 void remappr_radio_set_ctrl_rx_cb(remappr_radio_ctrl_rx_cb cb);
 
 /**
- * Seal @p frame (a verbatim 0xE2 RUCP response, <= REMAPPR_RADIO_CTRL_MAX bytes)
- * as a CTRL uplink back to the app via the dongle. Queued to the service thread.
+ * Seal @p frame (a verbatim 0xE2 RUCP response, or on an ESB peer link a 0xE3
+ * node-bus chunk; <= REMAPPR_RADIO_CTRL_MAX bytes) as a CTRL uplink back to the
+ * app via the dongle (or to the peer's mini-hub). Queued to the service thread.
  * @return 0, or a negative errno (oversize / queue full).
  */
 int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len);

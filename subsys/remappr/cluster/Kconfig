@@ -133,4 +133,15 @@ config REMAPPR_CLUSTER_ESB_PEER_PAIR_S
 	  How long the &peerpair key or a bound button keeps both halves in
 	  pairing (NS_CLUSTER PEER_PAIR names its own seconds).
 
+config REMAPPR_CLUSTER_ESB_PEER_YIELD_MS
+	int "Unlinked coordinator role alternation, ms"
+	depends on REMAPPR_CLUSTER_ESB_PEER
+	default 2000
+	range 500 30000
+	help
+	  A coordinator that paired as the member, while it has no peer link,
+	  runs its radio as the device and as the hub in turns of this length,
+	  so two halves that both won an election alone (both on a host) still
+	  link; the election over the link then decides (§8.4).
+
 endif # REMAPPR_CLUSTER

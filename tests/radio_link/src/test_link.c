@@ -2092,6 +2092,38 @@ ZTEST(radio_link, test_new_request_supersedes_stale_ctrl_reply)
 	air_teardown(&a);
 }
 
+/* The ESB peer's node-bus pipe (0xE3, docs/universal-device-model.md §8.4) is
+ * full-duplex: a coordinator heartbeat arriving while the member's chunk is
+ * still in flight must not retire that chunk. Only a 0xE2 request supersedes. */
+ZTEST(radio_link, test_peer_pipe_downlink_keeps_staged_uplink)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint8_t up[] = {0xE3, 0x05, 0x11, 0x22, 0x33, 0x44, 0x00};
+	struct remappr_link_out o;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, up, sizeof(up), a.now, &o),
+		      REMAPPR_RP_OK, "chunk staged");
+
+	const uint8_t down[] = {0xE3, 0x03, 0x66, 0x77, 0x00};
+	struct remappr_hub_out hout;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, down, sizeof(down), &hout),
+		      REMAPPR_HUB_ACT_TX);
+
+	struct remappr_link_out lout;
+	int lacts = remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+
+	zassert_true(lacts & REMAPPR_LINK_ACT_CTRL_RX, "chunk delivered (%d)", lacts);
+	zassert_mem_equal(lout.ctrl, down, sizeof(down));
+	zassert_true(a.link.ctrl_pend_len > 0U, "the staged uplink chunk survives");
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_SUPERSEDED], 0U);
+	air_teardown(&a);
+}
+
 /* A relayed reply too large for one on-air frame is staged as a §9.2 FRAG chain:
  * remappr_link_send_ctrl seals the FIRST fragment into the in-flight ctrl_pend
  * head and APPENDS the rest into the ctrl_q ring, which the service loop streams
