@@ -27,6 +27,7 @@
 #ifndef REMAPPR_NODE_BUS_H_
 #define REMAPPR_NODE_BUS_H_
 
+#include <zephyr/kernel.h>
 #include <zephyr/sys/iterable_sections.h>
 #include <zephyr/toolchain.h>
 #include <stdbool.h>
@@ -124,6 +125,24 @@ uint32_t remappr_node_bus_cluster_now_ms(void);
 /** The same cluster clock in µs (the root's u32 counter): what an INPUT_EVENT
  * stamp is aged against (remappr_input_event_age_us). */
 uint32_t remappr_node_bus_cluster_now_us(void);
+
+/**
+ * This node's own free-running 1 MHz clock, the one the time-sync exchange
+ * stamps (§23; the sync clock is the HF cycle counter, never the millisecond
+ * uptime). A true µs count truncated to u32, so it wraps every 2^32 µs
+ * (~71.6 min) and the u32 differences the sync math takes stay valid across the
+ * wrap. It must NOT come from k_cycle_get_32(): that wraps every 2^32 CYCLES
+ * (26.8 s at 160 MHz), where the µs value would saw-tooth back to 0 instead of
+ * wrapping at 2^32. An ESB peer's mini-hub beacons it (§8.4).
+ */
+static inline uint32_t remappr_node_bus_ts_now(void)
+{
+#if IS_ENABLED(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
+	return (uint32_t)k_cyc_to_us_floor64(k_cycle_get_64());
+#else
+	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
+#endif
+}
 
 // pattern-check: skip — Observer extended: same callback-observer idiom as
 // remappr_node_bus_control_cb above; plain typedef + getter, no new class.
