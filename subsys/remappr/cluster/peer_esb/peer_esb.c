@@ -93,6 +93,7 @@ int remappr_peer_esb_pair(uint8_t seconds)
 /* Before the app brings the device link up. */
 static int peer_esb_boot(void)
 {
+	remappr_peer_hub_set_input_cb(remappr_peer_input_rx); /* member input, part 4 */
 	return remappr_phy_set_role(REMAPPR_PHY_ROLE_DEV);
 }
 

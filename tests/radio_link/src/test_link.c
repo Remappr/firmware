@@ -105,6 +105,9 @@ struct air {
 	uint8_t  kbd_full_seen[REMAPPR_HUB_KBD_LEN]; /* OR of every report */
 	uint32_t kbd_reports;
 	uint8_t  kbd_log[KBD_LOG_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD];
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+	uint16_t kbd_age_log[KBD_LOG_DEPTH]; /* §8.4 capture age per kbd report */
+#endif
 	struct remappr_radio_mouse last_mouse;
 	uint32_t mouse_reports;
 	int32_t mouse_dx_sum;  /* motion the hub reported, summed */
@@ -152,6 +155,9 @@ static void capture_hub(struct air *a, int acts,
 		}
 		if (a->kbd_reports < KBD_LOG_DEPTH) {
 			memcpy(a->kbd_log[a->kbd_reports], out->kbd, sizeof(a->last_kbd));
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+			a->kbd_age_log[a->kbd_reports] = out->age_us;
+#endif
 		}
 		a->kbd_reports++;
 	}
@@ -2251,6 +2257,78 @@ ZTEST(radio_link, test_peer_input_ack_keeps_unheard_chunk)
 	assert_chunks_in_order(&a, c0, 1U);
 	air_teardown(&a);
 }
+
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+/* ---- ESB peer: input carries its capture age (§8.4, D6 part 4) ------------- */
+
+/* Hand a keyboard state to the link as the glue does: stamped @p ago µs back. */
+static void kbd_at(struct air *a, uint8_t usage_bits, uint32_t ago)
+{
+	const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0, usage_bits};
+
+	remappr_link_input_at(&a->link, a->now - ago);
+	zassert_equal(remappr_link_input_kbd(&a->link, nkro), REMAPPR_RP_OK);
+}
+
+/* The age is the stamp's distance to the TX, so it is at least how old the
+ * state was when handed over and at most that plus the time to the report. */
+ZTEST(radio_link, test_peer_input_carries_capture_age)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+
+	const uint32_t base = kbd_settle(&a);
+	const uint32_t t0 = a.now;
+
+	kbd_at(&a, 0x10, 300U);
+	air_run(&a, 1);
+	zassert_true(a.kbd_reports > base, "no report");
+
+	const uint16_t age = a.kbd_age_log[base];
+
+	zassert_true(age >= 300U && age <= 300U + (a.now - t0), "age %u", age);
+	air_teardown(&a);
+}
+
+/* An input older than the field holds reads as UINT16_MAX, not wrapped. */
+ZTEST(radio_link, test_peer_capture_age_saturates)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+
+	const uint32_t base = kbd_settle(&a);
+
+	kbd_at(&a, 0x10, 100000U);
+	air_run(&a, 1);
+	zassert_true(a.kbd_reports > base, "no report");
+	zassert_equal(a.kbd_age_log[base], UINT16_MAX);
+	air_teardown(&a);
+}
+
+/* A state queued behind another keeps its own stamp, not its predecessor's. */
+ZTEST(radio_link, test_peer_queued_state_keeps_its_age)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	a.tx_air_us = grid.tick_us;
+
+	const uint32_t base = kbd_settle(&a);
+
+	kbd_at(&a, 0x10, 5000U); /* on the air first */
+	kbd_at(&a, 0x00, 0U);    /* queued behind it, handed over just now */
+	air_run(&a, 2);
+	zassert_true(a.kbd_reports >= base + 2U, "%u reports", a.kbd_reports - base);
+	zassert_true(a.kbd_age_log[base] >= 5000U, "first %u", a.kbd_age_log[base]);
+	zassert_true(a.kbd_age_log[base + 1U] < 5000U, "second %u", a.kbd_age_log[base + 1U]);
+	air_teardown(&a);
+}
+#endif /* CONFIG_REMAPPR_RADIO_PEER_AGE */
 
 /* A relayed reply too large for one on-air frame is staged as a §9.2 FRAG chain:
  * remappr_link_send_ctrl seals the FIRST fragment into the in-flight ctrl_pend

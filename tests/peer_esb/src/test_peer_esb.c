@@ -20,6 +20,9 @@
 #include <remappr/radio.h>
 #include <remappr/radio_phy.h>
 #include <remappr/radio_proto.h>
+#include <remappr/behavior_table.h>
+#include <remappr/node_bus.h>
+#include <remappr/node_proto_msg.h>
 
 /* phy_mock.c's inspection hook (same layout). */
 struct phy_mock_frame {
@@ -326,6 +329,157 @@ ZTEST(peer_esb, test_hub_ctrl_needs_a_running_hub)
 	zassert_equal(remappr_peer_hub_send_ctrl(big, sizeof(big)), -EINVAL);
 	k_msleep(20);
 	zassert_false(remappr_peer_hub_linked(), "no member has a session");
+}
+
+/* ---- member input into the merge (part 4) ----------------------------------- */
+
+/* The node bus, faked: the glue's three calls. */
+uint16_t remappr_node_bus_esb_member(void)
+{
+	return 7U;
+}
+
+int remappr_node_bus_esb_input(const struct remappr_input_event *ev)
+{
+	ARG_UNUSED(ev);
+	return 0;
+}
+
+uint32_t remappr_node_bus_cluster_now_us(void)
+{
+	return 0U;
+}
+
+#define EV_LOG_MAX 16
+
+static struct remappr_input_event ev_log[EV_LOG_MAX];
+static size_t ev_count;
+
+static void log_ev(const struct remappr_input_event *ev, void *user)
+{
+	ARG_UNUSED(user);
+	zassert_true(ev_count < EV_LOG_MAX, "too many events");
+	ev_log[ev_count++] = *ev;
+}
+
+static void diff(struct remappr_peer_input *st, uint16_t member, int acts,
+		 const struct remappr_hub_out *out)
+{
+	ev_count = 0U;
+	remappr_peer_input_diff(st, member, acts, out, 0x1234U, log_ev, NULL);
+}
+
+static void assert_ev(size_t i, uint8_t kind, uint16_t id, bool pressed)
+{
+	zassert_true(i < ev_count, "event %u missing (%u)", i, ev_count);
+	zassert_equal(ev_log[i].kind, kind, "event %u kind %u", i, ev_log[i].kind);
+	zassert_equal(ev_log[i].input_id, id, "event %u id 0x%04x", i, ev_log[i].input_id);
+	zassert_equal(ev_log[i].pressed, pressed, "event %u pressed", i);
+	zassert_equal(ev_log[i].src, 5U);
+	zassert_equal(ev_log[i].timestamp, 0x1234U);
+}
+
+/* Keys: modifiers as 0xE0.. usages, then the bitmap's, only what changed. */
+ZTEST(peer_esb, test_peer_input_keys_diff_to_edges)
+{
+	struct remappr_peer_input st = {0};
+	struct remappr_hub_out out = {0};
+
+	out.kbd[0] = 0x02;      /* LeftShift */
+	out.kbd[1] = 0x10;      /* usage 0x04 */
+	diff(&st, 5U, REMAPPR_HUB_ACT_KBD_REPORT, &out);
+	zassert_equal(ev_count, 2U);
+	assert_ev(0, REMAPPR_INPUT_KEY, 0xE1, true);
+	assert_ev(1, REMAPPR_INPUT_KEY, 0x04, true);
+
+	diff(&st, 5U, REMAPPR_HUB_ACT_KBD_REPORT, &out);
+	zassert_equal(ev_count, 0U, "an unchanged state is no edge");
+
+	out.kbd[1] = 0x00;
+	out.kbd[16] = 0x01;     /* usage 0x78, a KBD_EXT key */
+	diff(&st, 5U, REMAPPR_HUB_ACT_KBD_REPORT, &out);
+	zassert_equal(ev_count, 2U);
+	assert_ev(0, REMAPPR_INPUT_KEY, 0x04, false);
+	assert_ev(1, REMAPPR_INPUT_KEY, 0x78, true);
+
+	/* A packet without the keyboard bit leaves the keys alone. */
+	out.kbd[1] = 0xFF;
+	diff(&st, 5U, REMAPPR_HUB_ACT_CONSUMER, &out);
+	zassert_equal(ev_count, 0U);
+}
+
+/* Consumer and system control stay full state: the usage, 0 to release. */
+ZTEST(peer_esb, test_peer_input_usages_full_state)
+{
+	struct remappr_peer_input st = {0};
+	struct remappr_hub_out out = {0};
+
+	out.consumer = 0x00E9;
+	out.system = 0x82;
+	diff(&st, 5U, REMAPPR_HUB_ACT_CONSUMER | REMAPPR_HUB_ACT_SYSTEM, &out);
+	zassert_equal(ev_count, 2U);
+	assert_ev(0, REMAPPR_INPUT_CONSUMER, 0x00E9, true);
+	assert_ev(1, REMAPPR_INPUT_SYSCTRL, 0x82, true);
+
+	out.consumer = 0U;
+	diff(&st, 5U, REMAPPR_HUB_ACT_CONSUMER, &out);
+	zassert_equal(ev_count, 1U);
+	assert_ev(0, REMAPPR_INPUT_CONSUMER, 0U, false);
+}
+
+/* Mouse: i8 motion records summing the packet's i16, scroll, then buttons. */
+ZTEST(peer_esb, test_peer_input_mouse_motion_then_buttons)
+{
+	struct remappr_peer_input st = {0};
+	struct remappr_hub_out out = {0};
+	int32_t dx = 0;
+	int32_t dy = 0;
+	size_t i = 0U;
+
+	out.mouse = (struct remappr_radio_mouse){.buttons = 0x01, .dx = 300, .dy = -5, .wheel = 1};
+	diff(&st, 5U, REMAPPR_HUB_ACT_MOUSE_REPORT, &out);
+	for (; i < ev_count && ev_log[i].kind == REMAPPR_INPUT_MOTION; i++) {
+		int8_t h;
+		int8_t l;
+
+		zassert_equal(remappr_input_pair_unpack(&ev_log[i], &h, &l), REMAPPR_NP_OK);
+		dx += h;
+		dy += l;
+	}
+	zassert_equal(dx, 300);
+	zassert_equal(dy, -5);
+	assert_ev(i, REMAPPR_INPUT_SCROLL, (uint16_t)(1U << 8), false);
+	assert_ev(i + 1U, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 0U, true);
+	zassert_equal(ev_count, i + 2U);
+
+	out.mouse = (struct remappr_radio_mouse){0};
+	diff(&st, 5U, REMAPPR_HUB_ACT_MOUSE_REPORT, &out);
+	zassert_equal(ev_count, 1U);
+	assert_ev(0, REMAPPR_INPUT_POINTER, (REMAPPR_MOUSE_KEY << 8) | 0U, false);
+}
+
+/* A rejoined (or new) member starts from nothing, so what it holds is pressed
+ * again; with no member nothing goes out. */
+ZTEST(peer_esb, test_peer_input_new_member_starts_over)
+{
+	struct remappr_peer_input st = {0};
+	struct remappr_hub_out out = {0};
+
+	out.kbd[1] = 0x10;
+	diff(&st, 5U, REMAPPR_HUB_ACT_KBD_REPORT, &out);
+	zassert_equal(ev_count, 1U);
+	diff(&st, 0U, REMAPPR_HUB_ACT_KBD_REPORT, &out);
+	zassert_equal(ev_count, 0U, "no member, no events");
+	diff(&st, 5U, REMAPPR_HUB_ACT_KBD_REPORT, &out);
+	zassert_equal(ev_count, 1U, "held key not pressed again");
+	assert_ev(0, REMAPPR_INPUT_KEY, 0x04, true);
+}
+
+/* The stamp is the capture time in 16 µs ticks, never the "none" value 0. */
+ZTEST(peer_esb, test_peer_input_stamp)
+{
+	zassert_equal(remappr_peer_input_stamp(16000U, 800U), (16000U - 800U) / 16U);
+	zassert_equal(remappr_peer_input_stamp(800U, 800U), 1U);
 }
 
 ZTEST_SUITE(peer_esb, NULL, NULL, before, NULL, NULL);

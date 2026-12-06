@@ -212,6 +212,11 @@ bool nb_detect_level(struct nb_port *p);
 /* TX path + join action dispatch + input delivery, reached from node_bus_rx.c. */
 void nb_deliver(const struct remappr_input_event *ev);
 void nb_track_press(struct nb_port *p, const struct remappr_input_event *ev);
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+/* One input event received on @p p (node_bus_rx.c): the joined-port check, press
+ * tracking and delivery or forwarding. Node-bus thread only. */
+void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev);
+#endif
 /* Frame @p ev and queue it out the upstream port (and, with §5.2 loss-repair,
  * record it in the held-key snapshot under the same lock). -ENODEV without an
  * upstream port; a negative node_proto error if the event cannot be framed. */

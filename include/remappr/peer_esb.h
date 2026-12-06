@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include <remappr/dongle_hub.h>
+#include <remappr/node_proto_msg.h>
 #include <remappr/radio_phy.h>
 
 #ifdef __cplusplus
@@ -106,6 +107,38 @@ int remappr_peer_hub_stop(void);
 /** Open the pairing window for @p ms (0 closes it). Taken by the mini-hub
  *  thread at its next pass. @return 0, or -EAGAIN if its queue is full. */
 int remappr_peer_hub_pair(uint32_t ms);
+
+/* ---- member input into the merge (§8.4, D6 part 4) ---------------------- */
+
+/** What the coordinator has taken from its member's input packets so far. */
+struct remappr_peer_input {
+	uint16_t member; /* the short id it belongs to; 0 = none */
+	uint8_t  kbd[REMAPPR_HUB_KBD_LEN];
+	uint8_t  buttons;
+	uint16_t consumer;
+	uint16_t system;
+};
+
+typedef void (*remappr_peer_input_emit_cb)(const struct remappr_input_event *ev, void *user);
+
+/**
+ * Diff one decoded input packet (@p actions = its REMAPPR_HUB_ACT_* input bits)
+ * against @p st and @p emit the changes as node-bus input events from @p member,
+ * stamped @p timestamp: KEY usages (modifiers as 0xE0..0xE7), CONSUMER and
+ * SYSCTRL full-state usages, MOTION and SCROLL records, then POINTER button
+ * edges. A different @p member starts from nothing; 0 emits nothing.
+ */
+void remappr_peer_input_diff(struct remappr_peer_input *st, uint16_t member, int actions,
+			     const struct remappr_hub_out *out, uint16_t timestamp,
+			     remappr_peer_input_emit_cb emit, void *user);
+
+/** The node bus's 16 µs capture stamp for input @p age_us old at
+ *  @p cluster_now_us (never 0, which means "no stamp"). */
+uint16_t remappr_peer_input_stamp(uint32_t cluster_now_us, uint16_t age_us);
+
+/** The mini-hub's input callback on the coordinator: the member's packets to
+ *  the node-bus thread (remappr_node_bus_esb_input). */
+void remappr_peer_input_rx(int actions, const struct remappr_hub_out *out);
 
 #ifdef __cplusplus
 }

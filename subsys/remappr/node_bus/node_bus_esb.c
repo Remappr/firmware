@@ -13,6 +13,11 @@
  * up on the mini-hub). The radio role follows the port direction, with the
  * both-coordinators tie-break of remappr_peer_esb_want_role().
  *
+ * The member's input rides native radio input packets, not this pipe (part 4):
+ * the mini-hub turns them into input events (peer_input.c) and queues them
+ * here; the node-bus thread takes them in through nb_handle_input as if read
+ * off the port, so press tracking and the release on departure hold.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -34,6 +39,10 @@ LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
 /* An auto port is the node's only port, so there is at most one esb-peer port. */
 static struct nb_port *esb_port;
+
+/* The member's input events, mini-hub thread -> node-bus thread. Deep enough for
+ * one packet's worth of edges (a chord, a fast mouse sweep) between passes. */
+K_MSGQ_DEFINE(esb_in_q, sizeof(struct remappr_input_event), CONFIG_REMAPPR_CLUSTER_ESB_PEER_INPUT_Q, 4);
 static uint32_t unlinked_since_ms;
 static bool member;      /* the bond names this half as the member */
 static bool was_linked;
@@ -122,9 +131,45 @@ static bool esb_present(struct nb_port *p)
 	return esb_linked();
 }
 
+uint16_t remappr_node_bus_esb_member(void)
+{
+	const struct nb_port *p = esb_port;
+
+	if (p == NULL || p->dir != NB_DOWNSTREAM || !p->ready) {
+		return 0U;
+	}
+	return p->join.short_id;
+}
+
+int remappr_node_bus_esb_input(const struct remappr_input_event *ev)
+{
+	if (k_msgq_put(&esb_in_q, ev, K_NO_WAIT) != 0) {
+		return -EAGAIN;
+	}
+	k_sem_give(&nb_wake);
+	return 0;
+}
+
+/* Node-bus thread: the member's queued input, as if it had arrived on the port.
+ * Its source is the id this port granted, whatever the event says. */
+static void esb_take_input(struct nb_port *p)
+{
+	struct remappr_input_event ev;
+
+	while (k_msgq_get(&esb_in_q, &ev, K_NO_WAIT) == 0) {
+		if (p->dir != NB_DOWNSTREAM) {
+			continue; /* the role turned: it belongs to no member now */
+		}
+		ev.src = (uint8_t)p->join.short_id;
+		nb_handle_input(p, &ev);
+	}
+}
+
 /* Node-bus thread: give the radio the role the port's direction wants. */
 static void esb_service(struct nb_port *p, uint32_t now)
 {
+	esb_take_input(p);
+
 	const bool linked = esb_linked();
 	const enum remappr_phy_role cur = remappr_phy_get_role();
 	enum remappr_phy_role want;

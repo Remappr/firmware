@@ -323,6 +323,20 @@ void remappr_link_set_battery(struct remappr_link *link, uint8_t soc_percent,
 
 /* ---- input ------------------------------------------------------------------------ */
 
+/* §8.4 capture age bookkeeping: the statement is built only on peer images. */
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+#define RL_AGE(stmt) stmt
+
+void remappr_link_input_at(struct remappr_link *link, uint32_t at_us)
+{
+	if (link != NULL) {
+		link->in_at_us = at_us;
+	}
+}
+#else
+#define RL_AGE(stmt)
+#endif
+
 /* Ring index of the newest queued keyboard state (kbd_q_count > 0). */
 static uint8_t rl_kbd_tail(const struct remappr_link *link)
 {
@@ -344,6 +358,7 @@ void rl_kbd_collapse(struct remappr_link *link)
 		return;
 	}
 	rl_kbd_set_current(link, link->kbd_q[rl_kbd_tail(link)]);
+	RL_AGE(link->kbd_at_us = link->kbd_q_at_us[rl_kbd_tail(link)]);
 	link->kbd_q_head = 0U;
 	link->kbd_q_count = 0U;
 }
@@ -359,6 +374,7 @@ static void rl_kbd_advance(struct remappr_link *link)
 		return;
 	}
 	rl_kbd_set_current(link, link->kbd_q[link->kbd_q_head]);
+	RL_AGE(link->kbd_at_us = link->kbd_q_at_us[link->kbd_q_head]);
 	link->kbd_q_head = (uint8_t)((link->kbd_q_head + 1U) % REMAPPR_LINK_KBD_QUEUE_DEPTH);
 	link->kbd_q_count--;
 }
@@ -384,6 +400,7 @@ int remappr_link_input_kbd(struct remappr_link *link,
 
 	if (link->kbd_q_count == 0U && (!owed || link->state != REMAPPR_LINK_LINKED)) {
 		rl_kbd_set_current(link, nkro);
+		RL_AGE(link->kbd_at_us = link->in_at_us);
 		return REMAPPR_RP_OK;
 	}
 	if (link->kbd_q_count == REMAPPR_LINK_KBD_QUEUE_DEPTH) {
@@ -393,6 +410,7 @@ int remappr_link_input_kbd(struct remappr_link *link,
 	}
 	link->kbd_q_count++;
 	memcpy(link->kbd_q[rl_kbd_tail(link)], nkro, REMAPPR_RADIO_KBD_PAYLOAD);
+	RL_AGE(link->kbd_q_at_us[rl_kbd_tail(link)] = link->in_at_us);
 	return REMAPPR_RP_OK;
 }
 
@@ -435,6 +453,9 @@ int remappr_link_input_mouse(struct remappr_link *link,
 	acc->dy = sat16((int32_t)acc->dy + m->dy);
 	acc->wheel = sat8((int32_t)acc->wheel + m->wheel);
 	acc->hwheel = sat8((int32_t)acc->hwheel + m->hwheel);
+	if (!link->mouse_pending) {
+		RL_AGE(link->mouse_at_us = link->in_at_us);
+	}
 	link->mouse_pending = true;
 	return REMAPPR_RP_OK;
 }
@@ -511,6 +532,7 @@ static void rl_kbd_ext_advance(struct remappr_link *link)
 		return;
 	}
 	rl_kbd_ext_set_current(link, link->kbd_ext_q[link->kbd_ext_q_head]);
+	RL_AGE(link->kbd_ext_at_us = link->kbd_ext_q_at_us[link->kbd_ext_q_head]);
 	link->kbd_ext_q_head = (uint8_t)((link->kbd_ext_q_head + 1U) %
 					 REMAPPR_LINK_KBD_QUEUE_DEPTH);
 	link->kbd_ext_q_count--;
@@ -536,6 +558,7 @@ int remappr_link_input_kbd_ext(struct remappr_link *link,
 	if (link->kbd_ext_q_count == 0U &&
 	    (!link->kbd_ext_unacked || link->state != REMAPPR_LINK_LINKED)) {
 		rl_kbd_ext_set_current(link, ext);
+		RL_AGE(link->kbd_ext_at_us = link->in_at_us);
 		return REMAPPR_RP_OK;
 	}
 	if (link->kbd_ext_q_count == REMAPPR_LINK_KBD_QUEUE_DEPTH) {
@@ -545,6 +568,7 @@ int remappr_link_input_kbd_ext(struct remappr_link *link,
 	}
 	link->kbd_ext_q_count++;
 	memcpy(link->kbd_ext_q[rl_kbd_ext_tail(link)], ext, REMAPPR_RADIO_KBD_EXT_PAYLOAD);
+	RL_AGE(link->kbd_ext_q_at_us[rl_kbd_ext_tail(link)] = link->in_at_us);
 	return REMAPPR_RP_OK;
 }
 
@@ -555,6 +579,7 @@ int remappr_link_input_consumer(struct remappr_link *link, uint16_t usage)
 	}
 	link->consumer = usage;
 	link->consumer_reps = link->cfg.input_repeats;
+	RL_AGE(link->consumer_at_us = link->in_at_us);
 	return REMAPPR_RP_OK;
 }
 
@@ -565,6 +590,7 @@ int remappr_link_input_system(struct remappr_link *link, uint8_t usage)
 	}
 	link->system = usage;
 	link->system_reps = link->cfg.input_repeats;
+	RL_AGE(link->system_at_us = link->in_at_us);
 	return REMAPPR_RP_OK;
 }
 
@@ -671,6 +697,8 @@ static int tx_input_frame(struct remappr_link *link, uint32_t now_us,
 	uint8_t report;
 	const uint8_t *p;
 	size_t plen;
+	RL_AGE(uint8_t aged[REMAPPR_RADIO_KBD_PAYLOAD + REMAPPR_RADIO_PEER_AGE_LEN]);
+	RL_AGE(uint32_t at = now_us);
 
 	/* An owed mouse re-send goes before anything new is sealed. */
 	if (link->mouse_resend) {
@@ -682,18 +710,22 @@ static int tx_input_frame(struct remappr_link *link, uint32_t now_us,
 		report = REMAPPR_RADIO_REPORT_KBD_STATE;
 		p = link->kbd;
 		plen = REMAPPR_RADIO_KBD_PAYLOAD;
+		RL_AGE(at = link->kbd_at_us);
 	} else if (link->kbd_ext_unacked) {
 		report = REMAPPR_RADIO_REPORT_KBD_EXT;
 		p = link->kbd_ext;
 		plen = REMAPPR_RADIO_KBD_EXT_PAYLOAD;
+		RL_AGE(at = link->kbd_ext_at_us);
 	} else if (link->consumer_reps > 0U) {
 		report = REMAPPR_RADIO_REPORT_CONSUMER;
+		RL_AGE(at = link->consumer_at_us);
 		payload[0] = (uint8_t)(link->consumer & 0xFFU);
 		payload[1] = (uint8_t)(link->consumer >> 8);
 		p = payload;
 		plen = REMAPPR_RADIO_CONSUMER_PAYLOAD;
 	} else if (link->system_reps > 0U) {
 		report = REMAPPR_RADIO_REPORT_SYSTEM;
+		RL_AGE(at = link->system_at_us);
 		payload[0] = link->system;
 		p = payload;
 		plen = REMAPPR_RADIO_SYSTEM_PAYLOAD;
@@ -703,6 +735,7 @@ static int tx_input_frame(struct remappr_link *link, uint32_t now_us,
 		plen = REMAPPR_RADIO_GAMEPAD_PAYLOAD;
 	} else {
 		report = REMAPPR_RADIO_REPORT_MOUSE;
+		RL_AGE(at = link->mouse_at_us);
 		if (remappr_radio_mouse_encode(&link->mouse_acc, payload) !=
 		    REMAPPR_RP_OK) {
 			return REMAPPR_RP_EINVAL;
@@ -710,6 +743,18 @@ static int tx_input_frame(struct remappr_link *link, uint32_t now_us,
 		p = payload;
 		plen = REMAPPR_RADIO_MOUSE_PAYLOAD;
 	}
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+	if (remappr_radio_peer_aged(report)) {
+		const uint32_t age = now_us - at;
+		const uint16_t a16 = (age > UINT16_MAX) ? UINT16_MAX : (uint16_t)age;
+
+		memcpy(aged, p, plen);
+		aged[plen] = (uint8_t)(a16 & 0xFFU);
+		aged[plen + 1U] = (uint8_t)(a16 >> 8);
+		p = aged;
+		plen += REMAPPR_RADIO_PEER_AGE_LEN;
+	}
+#endif
 
 	int len = remappr_radio_build(report, 0, p, plen, out->tx,
 				      sizeof(out->tx), &v);

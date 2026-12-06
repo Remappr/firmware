@@ -355,6 +355,19 @@ int remappr_node_bus_set_cluster_resolvable(bool resolvable);
  *  its parent granted (0 before that). */
 uint16_t remappr_node_bus_my_short_id(void);
 
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+/** The short id the esb-peer port granted its member, 0 while none is joined
+ *  (docs/universal-device-model.md §8.4). Any thread. */
+uint16_t remappr_node_bus_esb_member(void);
+
+/**
+ * Hand the member's input event (from its native radio packets) to the node-bus
+ * thread, which takes it in as if read off the esb-peer port: src is set there.
+ * Any thread. @return 0, or -EAGAIN when the queue is full.
+ */
+int remappr_node_bus_esb_input(const struct remappr_input_event *ev);
+#endif
+
 /* pattern-check: skip one public runtime request beside set_cluster_resolvable */
 /**
  * Ask the node bus to re-send HELLO on every port, so peers re-negotiate what

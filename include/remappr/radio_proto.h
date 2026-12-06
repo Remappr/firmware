@@ -229,6 +229,23 @@ enum remappr_radio_report {
 #define REMAPPR_RADIO_GAMEPAD_NEUTRAL                                        \
 	{ 0U, 0U, 0U, 0U, REMAPPR_RADIO_GAMEPAD_HAT_CENTRED,                 \
 	  0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U }
+/** ESB peer images (docs/universal-device-model.md §8.4): KBD_STATE, KBD_EXT,
+ *  MOUSE, CONSUMER and SYSTEM carry a trailing u16 LE capture age, µs from the
+ *  input reaching the radio to its TX, saturated at UINT16_MAX. Both ends of a
+ *  peer link are peer images; a dongle never sees one, so its wire is unchanged. */
+#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
+#define REMAPPR_RADIO_PEER_AGE_LEN      2U
+#else
+#define REMAPPR_RADIO_PEER_AGE_LEN      0U
+#endif
+/** True for the reports that end with the peer capture age. */
+static inline bool remappr_radio_peer_aged(uint8_t report)
+{
+	return REMAPPR_RADIO_PEER_AGE_LEN != 0U &&
+	       (report == REMAPPR_RADIO_REPORT_KBD_STATE || report == REMAPPR_RADIO_REPORT_KBD_EXT ||
+		report == REMAPPR_RADIO_REPORT_MOUSE || report == REMAPPR_RADIO_REPORT_CONSUMER ||
+		report == REMAPPR_RADIO_REPORT_SYSTEM);
+}
 /** Variable-payload caps (fit ESB DPL on every supported PHY). */
 #define REMAPPR_RADIO_CTRL_MAX         64U
 #define REMAPPR_RADIO_PAIR_MAX         48U
