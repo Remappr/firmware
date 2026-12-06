@@ -131,6 +131,24 @@ static bool esb_present(struct nb_port *p)
 	return esb_linked();
 }
 
+/* An older beacon no longer speaks for the link (12 periods of 8 ms). */
+#define ESB_BEACON_FRESH_US 100000U
+
+bool nb_esb_time_sample(uint32_t now, struct remappr_sync_sample *s)
+{
+	uint32_t epoch;
+	uint32_t at;
+
+	if (remappr_radio_beacon_time(&epoch, &at) != 0 || now - at > ESB_BEACON_FRESH_US) {
+		return false;
+	}
+	/* shortcut: the epoch is stamped before the hub's TX and the arrival after
+	 * the air and the radio ISR, so this clock reads a fixed ~0.1-0.3 ms behind
+	 * the coordinator's; subtract a measured constant if HIL shows it matters. */
+	*s = (struct remappr_sync_sample){.offset_us = (int32_t)(epoch - at), .at_us = at};
+	return true;
+}
+
 uint16_t remappr_node_bus_esb_member(void)
 {
 	const struct nb_port *p = esb_port;

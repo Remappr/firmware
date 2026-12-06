@@ -77,6 +77,14 @@ int remappr_radio_pair(bool arm);
 int remappr_radio_suspend(bool suspend);
 #endif
 
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+/** ESB peer (§8.4 time base): the epoch the last peer beacon carried (the
+ *  coordinator's node-bus clock) and when it arrived, on this node's node-bus
+ *  clock (remappr_node_bus_ts_now()). @return 0, or -ENODATA before the first
+ *  beacon. */
+int remappr_radio_beacon_time(uint32_t *epoch_us, uint32_t *at_us);
+#endif
+
 /** Forget the current dongle bond and re-arm for a fresh pair (P1 re-pair):
  *  drops the bond in RAM and at rest, then the next PAIR_OPEN beacon bonds the
  *  node to a new/replacement dongle — no debugger, no chip-erase. Async (queued

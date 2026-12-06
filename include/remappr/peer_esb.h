@@ -97,6 +97,22 @@ remappr_peer_esb_want_role(bool coordinator, bool member, bool linked,
 	return ((unlinked_ms / yield_ms) % 2U == 0U) ? REMAPPR_PHY_ROLE_DEV : REMAPPR_PHY_ROLE_HUB;
 }
 
+/**
+ * µs from @p now_us until the mini-hub's next window. The beacon's epoch is the
+ * hub's node-bus clock (remappr_node_bus_ts_now()), so the member can take its
+ * time-sync offset from it (§8.4), and a member places every slot by
+ * epoch % period, so windows sit on whole periods of that clock. 2^32 is no
+ * multiple of a period: the last period before the u32 wrap ends at the wrap,
+ * short. Both ends read the same epoch, so they stay in step. Pure.
+ */
+static inline uint32_t remappr_peer_hub_until_window(uint32_t now_us, uint32_t period_us)
+{
+	const uint64_t wrap = 1ULL << 32;
+	const uint64_t next = ((uint64_t)(now_us / period_us) + 1U) * period_us;
+
+	return (uint32_t)(((next < wrap) ? next : wrap) - now_us);
+}
+
 /** Start the mini-hub (the radio must be the hub role's). No-op if running. */
 void remappr_peer_hub_start(void);
 

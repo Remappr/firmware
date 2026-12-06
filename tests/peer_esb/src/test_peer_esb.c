@@ -149,6 +149,29 @@ ZTEST(peer_esb, test_hub_role_beacons_every_period)
 	zassert_true(beacons_in(80) >= 7, "fewer beacons than periods");
 }
 
+ZTEST(peer_esb, test_hub_window_grid)
+{
+	zassert_equal(remappr_peer_hub_until_window(0U, 8000U), 8000U);
+	zassert_equal(remappr_peer_hub_until_window(8003U, 8000U), 7997U, "a late window");
+	zassert_equal(remappr_peer_hub_until_window(15999U, 8000U), 1U);
+	/* The last period before the u32 wrap ends at the wrap, short. */
+	zassert_equal(remappr_peer_hub_until_window(4294960000U, 8000U), 7296U);
+	zassert_equal(remappr_peer_hub_until_window(UINT32_MAX, 8000U), 1U);
+}
+
+ZTEST(peer_esb, test_hub_beacons_the_node_bus_clock)
+{
+	struct remappr_radio_beacon b;
+
+	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB));
+	zassert_true(beacons_in(20) >= 1);
+	zassert_true(last_beacon(&b));
+	/* §8.4: the epoch is this node's time-sync clock, windows on its period
+	 * grid (late by the scheduler at most). */
+	zassert_true(remappr_node_bus_ts_now() - b.epoch_us < 20000U, "epoch %u", b.epoch_us);
+	zassert_true(b.epoch_us % 8000U < 1000U, "window off the grid: %u", b.epoch_us);
+}
+
 ZTEST(peer_esb, test_pairing_window_reaches_the_beacon)
 {
 	struct remappr_radio_beacon b;

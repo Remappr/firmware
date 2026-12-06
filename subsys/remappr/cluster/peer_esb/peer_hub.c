@@ -28,6 +28,7 @@
 
 #include <remappr/crypto_core.h>
 #include <remappr/dongle_hub.h>
+#include <remappr/node_bus.h>
 #include <remappr/peer_bond.h>
 #include <remappr/peer_esb.h>
 #include <remappr/radio_phy.h>
@@ -383,28 +384,26 @@ static int hub_up(void)
 static void run(void)
 {
 	const uint32_t period_us = remappr_tdma_period_us(&tdma_grid);
-	int64_t base_us = k_ticks_to_us_floor64(k_uptime_ticks());
-	int64_t next_us = base_us;
+	uint32_t next;
 	struct evt e;
 
 	if (hub_up() != 0) {
 		return;
 	}
 	LOG_INF("Mini-hub up, period %u us", period_us);
+	/* The epoch is the node-bus clock, windows on its period grid. */
+	next = remappr_node_bus_ts_now();
+	next += remappr_peer_hub_until_window(next, period_us);
 	while (atomic_get(&want_run) != 0) {
-		const int64_t now_us = k_ticks_to_us_floor64(k_uptime_ticks());
+		const uint32_t now = remappr_node_bus_ts_now();
+		const int32_t wait_us = (int32_t)(next - now);
 
-		if (now_us >= next_us) {
-			/* Epoch from the mini-hub's start, re-zeroed long before the
-			 * u32 wrap (the member re-anchors on every beacon). */
-			if (now_us - base_us >= (int64_t)BIT64(31)) {
-				base_us = now_us;
-			}
-			window((uint32_t)(now_us - base_us), period_us);
-			next_us += period_us;
+		if (wait_us <= 0) {
+			window(now, period_us);
+			next = now + remappr_peer_hub_until_window(now, period_us);
 			continue;
 		}
-		if (k_msgq_get(&peer_hub_q, &e, K_USEC((uint32_t)(next_us - now_us))) == 0) {
+		if (k_msgq_get(&peer_hub_q, &e, K_USEC(wait_us)) == 0) {
 			handle(&e);
 		}
 	}
