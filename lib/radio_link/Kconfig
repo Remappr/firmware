@@ -15,3 +15,13 @@ config REMAPPR_RADIO_LINK
 	  radio_link backends (in-process ESB, SPI coprocessor) glue it to
 	  hardware; it is unit-tested on native_sim end-to-end against the
 	  dongle hub.
+
+config REMAPPR_RADIO_LINK_INPUT_FIRST
+	bool "Peer link: input is not held behind a staged CTRL frame"
+	depends on REMAPPR_RADIO_LINK
+	default y if REMAPPR_CLUSTER_ESB_PEER
+	help
+	  docs/universal-device-model.md §8.4: on an ESB peer link the node bus
+	  rides CTRL, so input takes the owner slot when due and the two take
+	  turns while both wait (remappr_link_config.input_first). Off, the
+	  dongle rule holds: input waits until a staged §6 reply is ACKed.

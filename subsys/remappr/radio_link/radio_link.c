@@ -914,6 +914,11 @@ int remappr_radio_init(void)
 		},
 		.chan_seed = CHAN_SEED,
 		.chan_seed_count = CHAN_SEED_COUNT,
+#if defined(CONFIG_REMAPPR_RADIO_LINK_INPUT_FIRST)
+		/* A peer image's device link only reaches the other half: node-bus
+		 * chunks must not hold its input (docs/universal-device-model.md §8.4). */
+		.input_first = true,
+#endif
 	};
 
 	/* Stable identity for re-pair pipe reuse (§5.9 device_id_tail): the last 6
