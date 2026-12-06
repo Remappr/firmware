@@ -15,6 +15,42 @@
 
 #include <string.h>
 
+#if defined(CONFIG_REMAPPR_RADIO_LINK_INPUT_FIRST)
+static inline bool rl_input_first(const struct remappr_link *link)
+{
+	return link->cfg.input_first;
+}
+
+static inline bool rl_ctrl_turn(const struct remappr_link *link)
+{
+	return link->ctrl_turn;
+}
+
+static inline void rl_ctrl_turn_set(struct remappr_link *link, bool turn)
+{
+	link->ctrl_turn = turn;
+}
+#else
+/* Not a peer image: the dongle rule, and none of this is built. */
+static inline bool rl_input_first(const struct remappr_link *link)
+{
+	(void)link;
+	return false;
+}
+
+static inline bool rl_ctrl_turn(const struct remappr_link *link)
+{
+	(void)link;
+	return false;
+}
+
+static inline void rl_ctrl_turn_set(struct remappr_link *link, bool turn)
+{
+	(void)link;
+	(void)turn;
+}
+#endif
+
 /* Seal a §6 reply fragment into @p dst as a CTRL radio frame, returning the
  * sealed length or a negative error. The 0xE2 reply rides verbatim as the CTRL
  * payload — no extra header (§6.2). The session counter advances per seal, so
@@ -189,8 +225,12 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 	 * the next FRAG-tail frame (if any) into the head, so the chain streams one
 	 * frame per owner slot. An empty tail leaves the head cleared and un-gates
 	 * input, so the ACK of the LAST fragment ends the burst. */
+	const bool ctrl_acked = link->ctrl_in_flight || !rl_input_first(link);
+
 	link->ctrl_in_flight = false;
-	if (link->ctrl_pend_len > 0U && link->ctrl_pend_sent) {
+	/* With cfg.input_first an input frame may follow a CTRL frame that got no
+	 * verdict, so only this pass's CTRL TX is retired by this ACK. */
+	if (link->ctrl_pend_len > 0U && link->ctrl_pend_sent && ctrl_acked) {
 		link->stat_relay[REMAPPR_RELAY_TX_ACKED]++;
 		link->ctrl_pend_len = 0U;
 		link->ctrl_pend_retries = 0U;
@@ -536,6 +576,18 @@ static bool input_due(const struct remappr_link *link, uint32_t now_us)
 	       link->consumer_reps > 0U || link->system_reps > 0U ||
 	       link->mouse_pending || link->mouse_resend || link->gamepad_unacked ||
 	       link->kbd_ext_unacked || link->kbd_ext_q_count > 0U;
+}
+
+/* A staged CTRL frame not yet on the air takes the next owner slot, unless
+ * this is a peer link (cfg.input_first) with input due and it was CTRL's turn
+ * last: then input goes first, and the two alternate while both wait. */
+static bool ctrl_takes_slot(const struct remappr_link *link, uint32_t now_us)
+{
+	if (link->ctrl_pend_len == 0U || link->ctrl_pend_sent) {
+		return false;
+	}
+	return !rl_input_first(link) || rl_ctrl_turn(link) ||
+	       link->state != REMAPPR_LINK_LINKED || !input_due(link, now_us);
 }
 
 /* Put the kept mouse frame on the air again, unchanged: same counter, so the
@@ -914,7 +966,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			link->pend_sent_us = now_us;
 			acts |= REMAPPR_LINK_ACT_TX;
 		}
-	} else if (link->ctrl_pend_len > 0U && !link->ctrl_pend_sent) {
+	} else if (ctrl_takes_slot(link, now_us)) {
 		/* §6 relay reply: send in the input-owner slot so the dongle is
 		 * listening and HW-ACKs it (the ACK holds beacon supervision; an
 		 * off-slot send deafens the beacon and flaps the link). */
@@ -926,18 +978,23 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			link->ctrl_pend_sent = true;
 			link->ctrl_pend_sent_us = now_us;
 			link->ctrl_in_flight = true;
+			rl_ctrl_turn_set(link, false);
 			acts |= REMAPPR_LINK_ACT_TX;
 		}
 	} else if (link->state == REMAPPR_LINK_LINKED &&
-		   link->ctrl_pend_len == 0U && input_due(link, now_us)) {
+		   (link->ctrl_pend_len == 0U || rl_input_first(link)) &&
+		   input_due(link, now_us)) {
 		/* Input yields while a §6 reply is in flight, so the ACK that
-		 * retires the reply (remappr_link_tx_acked) is unambiguously its. */
+		 * retires the reply (remappr_link_tx_acked) is unambiguously its.
+		 * On a peer link (cfg.input_first) it does not: the ACK is told
+		 * apart by ctrl_in_flight, and CTRL gets every other slot. */
 		if (rl_in_owner_slot(link, epoch_now, rl_input_owner(link))) {
 			int r = tx_input(link, now_us, out);
 
 			if (r < 0) {
 				return r;
 			}
+			rl_ctrl_turn_set(link, true);
 			acts |= r;
 		}
 	} else if (link->state == REMAPPR_LINK_LINKED &&
