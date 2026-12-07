@@ -36,7 +36,7 @@
 
 LOG_MODULE_REGISTER(remappr_peer_hub, LOG_LEVEL_INF);
 
-#define PEER_HUB_STACK  2048
+#define PEER_HUB_STACK  CONFIG_REMAPPR_CLUSTER_ESB_PEER_HUB_STACK
 #define PEER_HUB_PRIO   K_PRIO_COOP(4)
 #define DL_DEPTH        4
 #define DL_MAX_TRIES    5 /* windows a unicast downlink is retried across */

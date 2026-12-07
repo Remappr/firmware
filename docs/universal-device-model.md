@@ -1236,6 +1236,19 @@ peer keyboard costs ~45 KB flash and ~26 KB RAM: the 16 KiB config buffer
 (+8 KB), config-sync reassembly (4 KB), the node-bus ports and thread, and the
 mini-hub's thread and queues.
 
+**HIL fixes (D6 part 7, 2026-12-07).** The first run on the two DKs found:
+
+- *Mini-hub stack*: 2048 B overflowed on the first pairing (the hub's side of
+  the handshake peaked at 2300 B). It is
+  `CONFIG_REMAPPR_CLUSTER_ESB_PEER_HUB_STACK`, default 4096.
+- *Control on a DK half*: the keyboard peer scenario adds
+  `boards/nrf52840dk_nrf52840_control.overlay` (the control HID), so the app
+  reaches a DK half directly for `PEER_PAIR` and `GET_LATENCY`.
+- *USB core for control alone*: a keyboard whose devicetree has `hid_ctrl`
+  now brings up `REMAPPR_USBD` itself; before, the control interface's
+  default skipped its own dependency and a keyboard without `hid_kbd` failed
+  to build.
+
 **ACK-payload link (D6 part 8, rulings 2026-12-07).** The first HIL run (part
 7) missed the p99 < 5 ms gate: p50 < 1 ms but 7–10% of edges took 4–16 ms.
 Every switch between transmit and receive re-inits ESB (~370 µs), on both
