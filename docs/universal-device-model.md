@@ -1293,6 +1293,24 @@ downlink on ESB's retransmits. So the peer link stops switching:
   node-bus pipe (part 3), the input packets and the coordinator's diff (part
   4b) and the bond stay.
 
+**Built (D6 part 8a, rulings 2026-12-07).** The PHY has both modes on peer
+images only (hidden `REMAPPR_RADIO_PHY_ACK_LINK`, selected by the peer
+link), as extra ops of the two vtables in `radio_phy.h`. The device's
+`ptx_init()` makes `tx()` transmit-only: every frame, pairing pipe included,
+goes out with ACK and ESB's 3 × 600 µs retransmits, an ACK payload reaches
+the receive callback before `tx()` returns, and the return is the attempt
+count or `-EIO`. On `-EIO` the frame is dropped but its packet id is rewound,
+so the same bytes sent again are a retransmit to the hub (which repeats its
+ACK payload) and different bytes are a new frame; the follower core resends
+the same frame, or the hub would count an unheard payload as delivered. The
+hub's `ack_put()` arms one payload at a time on any pipe: ESB's "delivered"
+event carries no pipe and merges with others, so one armed payload is the
+only one it can mean. `ack_drop()` flushes it and keeps that pipe closed
+until its next new frame (ESB would drop the next payload there unsent);
+`ack_listen()` retunes with the payload kept. The mock models the same ESB
+rules (packet id, retransmit, delivery on the next new frame) with loss
+injection for part 8b's tests.
+
 ---
 
 ## 9. Any-device clusters
