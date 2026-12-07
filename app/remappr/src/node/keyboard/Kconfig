@@ -267,6 +267,12 @@ config REMAPPR_HID_MOUSE
 config REMAPPR_CONTROL
 	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
 
+# The control interface alone still needs the USB device core: a default here
+# is not gated by REMAPPR_CONTROL_USB's own depends-on, so a keyboard with only
+# hid_ctrl (no hid_kbd) would build control_usb.c without it.
+config REMAPPR_USBD
+	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
+
 config REMAPPR_CONTROL_USB
 	default y if $(dt_nodelabel_enabled,hid_ctrl) && $(DT_UDC)
 
