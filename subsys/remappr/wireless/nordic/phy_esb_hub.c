@@ -18,6 +18,13 @@
  * because the driver has no live PTX/PRX switch. Both are bring-up
  * compromises to revisit at the bench (§16 timing).
  *
+ * The ESB peer link (REMAPPR_RADIO_PHY_ACK_LINK, §8.4) uses none of the
+ * window: the hub stays PRX and arms one downlink at a time as an ACK
+ * payload. ESB keeps a pipe's ACK payload through the device's retransmits
+ * and drops it, raising TX_SUCCESS, only when a NEW frame arrives on that
+ * pipe: the device heard it. TX_SUCCESS names no pipe and coalesces, so
+ * with one armed payload it can only mean that one.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -45,6 +52,25 @@ static K_SEM_DEFINE(tx_done, 0, 1);
  * delivered frame (TX_SUCCESS == the node HW-ACKed) from a lost one. */
 static volatile bool tx_success;
 
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+/* The armed ACK payload's pipe + 1 (0 = none). */
+static atomic_t ack_armed;
+/* Pipes whose payload ack_drop() flushed: ESB may still mark them as "last
+ * ACK carried a payload", so the next payload armed there before a new frame
+ * would be dropped unsent. A new frame on the pipe clears the mark. */
+static atomic_t ack_stale;
+static void (*ack_cb)(uint8_t pipe);
+
+static void hub_ack_delivered(void)
+{
+	atomic_val_t armed = atomic_set(&ack_armed, 0);
+
+	if (armed != 0 && ack_cb != NULL) {
+		ack_cb((uint8_t)(armed - 1));
+	}
+}
+#endif
+
 static void radio_evt_handler(struct esb_evt const *event)
 {
 	struct esb_payload rx;
@@ -53,6 +79,9 @@ static void radio_evt_handler(struct esb_evt const *event)
 	switch (event->evt_id) {
 	case ESB_EVENT_TX_SUCCESS:
 		tx_success = true;
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+		hub_ack_delivered();
+#endif
 		k_sem_give(&tx_done);
 		break;
 	case ESB_EVENT_TX_FAILED:
@@ -61,6 +90,9 @@ static void radio_evt_handler(struct esb_evt const *event)
 		break;
 	case ESB_EVENT_RX_RECEIVED:
 		while ((err = esb_read_rx_payload(&rx)) == 0) {
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+			atomic_clear_bit(&ack_stale, rx.pipe);
+#endif
 			if (rx_cb != NULL && rx.length > 0) {
 				rx_cb(rx.pipe, rx.data, rx.length, rx.rssi);
 			}
@@ -96,6 +128,10 @@ static int esb_hub_init(const uint8_t base1[4], const uint8_t prefixes[8],
 	memcpy(addr_prefixes, prefixes, sizeof(addr_prefixes));
 	cur_channel = channel;
 	rx_cb = cb;
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	atomic_clear(&ack_armed); /* esb_init() empties the FIFOs */
+	atomic_clear(&ack_stale);
+#endif
 
 	err = radio_configure(ESB_MODE_PRX);
 	if (err) {
@@ -123,6 +159,9 @@ static int esb_hub_window_begin(uint8_t channel)
 	}
 
 	cur_channel = channel;
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	atomic_clear(&ack_armed); /* the re-init below drops it */
+#endif
 	return radio_configure(ESB_MODE_PTX);
 }
 
@@ -206,6 +245,82 @@ static int esb_hub_window_end(void)
 	return esb_start_rx();
 }
 
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+static void esb_hub_set_ack_cb(void (*cb)(uint8_t pipe))
+{
+	ack_cb = cb;
+}
+
+static int esb_hub_ack_put(uint8_t pipe, const uint8_t *buf, size_t len)
+{
+	struct esb_payload payload = {
+		.pipe = pipe,
+		.length = (uint8_t)len,
+	};
+
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
+	if (len == 0 || len > sizeof(payload.data) ||
+	    pipe >= REMAPPR_ESB_CAPS_NUM_PIPES) {
+		return -EINVAL;
+	}
+	if (atomic_test_bit(&ack_stale, pipe) ||
+	    !atomic_cas(&ack_armed, 0, (atomic_val_t)pipe + 1)) {
+		return -EBUSY;
+	}
+	memcpy(payload.data, buf, len);
+
+	int err = esb_write_payload(&payload);
+
+	if (err) {
+		atomic_clear(&ack_armed);
+	}
+	return err;
+}
+
+static int esb_hub_ack_drop(void)
+{
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
+	atomic_val_t armed = atomic_get(&ack_armed);
+
+	if (armed == 0) {
+		return 0;
+	}
+	/* ESB flushes only while idle; RX resumes at once. */
+	(void)esb_stop_rx();
+	int err = esb_flush_tx();
+
+	atomic_set_bit(&ack_stale, armed - 1);
+	atomic_clear(&ack_armed);
+	int back = esb_start_rx();
+
+	return err ? err : back;
+}
+
+static int esb_hub_ack_listen(uint8_t channel)
+{
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_HUB)) {
+		return -EBUSY;
+	}
+	if (channel == cur_channel) {
+		return 0;
+	}
+	/* Retune while idle; the armed payload stays in the FIFO. */
+	(void)esb_stop_rx();
+	int err = esb_set_rf_channel(channel);
+
+	if (err == 0) {
+		cur_channel = channel;
+	}
+	int back = esb_start_rx();
+
+	return err ? err : back;
+}
+#endif
+
 /* ---- PHY-HAL hub vtable (radio_phy.h) ------------------------------------ */
 
 static const struct remappr_phy_caps esb_hub_caps =
@@ -219,4 +334,10 @@ const struct remappr_phy_hub_api remappr_phy_hub = {
 	.window_tx = esb_hub_window_tx,
 	.window_tx_uni = esb_hub_window_tx_uni,
 	.window_end = esb_hub_window_end,
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	.set_ack_cb = esb_hub_set_ack_cb,
+	.ack_put = esb_hub_ack_put,
+	.ack_drop = esb_hub_ack_drop,
+	.ack_listen = esb_hub_ack_listen,
+#endif
 };
