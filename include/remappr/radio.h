@@ -67,21 +67,21 @@ int remappr_radio_relay_stats(uint16_t out[REMAPPR_RELAY_STAT_COUNT]);
 int remappr_radio_pair(bool arm);
 
 #if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
-/** ESB peer (§8.4): park the link while this half's radio runs the hub role
- *  (@p suspend true), and bring it back afterwards (false). Parking puts the
- *  link to sleep and stops its thread from touching the radio; inputs queued
- *  meanwhile are dropped (a coordinator types through its own host link).
- *  Resuming re-inits the device PHY, which still holds the bond, and wakes the
- *  link to hunt the peer's beacon. Returns once the thread has done it.
+/** ESB peer (§8.4, radio_link_peer.c): park the link while this half's radio
+ *  runs the hub role (@p suspend true), and bring it back afterwards (false).
+ *  Parking stops its thread from touching the radio; inputs queued meanwhile
+ *  are dropped (a coordinator types through its own host link). Resuming
+ *  re-inits the transmit-only PHY and restarts the core from the stored bond,
+ *  which the hub role may have changed. Returns once the thread has done it.
  *  @return 0, or -ETIMEDOUT if the thread did not answer in time. */
 int remappr_radio_suspend(bool suspend);
 #endif
 
 #if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-/** ESB peer (§8.4 time base): the epoch the last peer beacon carried (the
- *  coordinator's node-bus clock) and when it arrived, on this node's node-bus
- *  clock (remappr_node_bus_ts_now()). @return 0, or -ENODATA before the first
- *  beacon. */
+/** ESB peer (§8.4 time base): the last time sample of the peer link, from a
+ *  POLL's echo: the coordinator's node-bus clock (@p epoch_us) at the instant
+ *  this node's node-bus clock read @p at_us. @return 0, or -ENODATA before the
+ *  first sample. */
 int remappr_radio_beacon_time(uint32_t *epoch_us, uint32_t *at_us);
 #endif
 
