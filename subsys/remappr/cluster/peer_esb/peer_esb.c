@@ -12,6 +12,10 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+#include <remappr/hid_sink.h>
+#include <remappr/host_link.h>
+#endif
 #include <remappr/peer_esb.h>
 #include <remappr/radio.h>
 #include <remappr/radio_phy.h>
@@ -78,16 +82,47 @@ static int dev_pair(uint8_t seconds)
 	return 0;
 }
 
+/* Until when this half pairs as the hub (uptime ms), 0 = not. */
+static atomic_t pair_hub_until;
+
+bool remappr_peer_esb_pairing_hub(void)
+{
+	const uint32_t until = (uint32_t)atomic_get(&pair_hub_until);
+
+	return until != 0U && (int32_t)(until - k_uptime_get_32()) > 0;
+}
+
+/* A host link of this half's own (USB, BLE), not the cluster uplink. */
+static bool own_host_link(void)
+{
+#if defined(CONFIG_REMAPPR_HOST_LINK)
+	const struct remappr_hid_sink *s = remappr_host_link_active();
+
+	return s != NULL && s->priority != REMAPPR_HID_SINK_PRIO_CLUSTER_UPLINK;
+#else
+	return false;
+#endif
+}
+
 int remappr_peer_esb_pair(uint8_t seconds)
 {
-	switch (remappr_phy_get_role()) {
-	case REMAPPR_PHY_ROLE_HUB:
-		return remappr_peer_hub_pair((uint32_t)seconds * 1000U);
-	case REMAPPR_PHY_ROLE_DEV:
-		return dev_pair(seconds);
-	default:
+	const enum remappr_phy_role cur = remappr_phy_get_role();
+	const uint32_t ms = (uint32_t)seconds * 1000U;
+
+	if (cur == REMAPPR_PHY_ROLE_NONE) {
 		return -ENODEV;
 	}
+	if (seconds == 0U) {
+		atomic_set(&pair_hub_until, 0);
+		return (cur == REMAPPR_PHY_ROLE_HUB) ? remappr_peer_hub_pair(0U) : dev_pair(0U);
+	}
+	if (cur != REMAPPR_PHY_ROLE_HUB && !own_host_link()) {
+		return dev_pair(seconds);
+	}
+	/* The hub's side: the esb-peer port turns the radio while this holds,
+	 * and the queued window opens when the mini-hub starts. */
+	atomic_set(&pair_hub_until, (atomic_val_t)((k_uptime_get_32() + ms) | 1U));
+	return remappr_peer_hub_pair(ms);
 }
 
 /* Before the app brings the device link up. */

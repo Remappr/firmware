@@ -36,6 +36,7 @@
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6 consumer) */
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 #include <remappr/cluster.h>
+#include <remappr/node_uid.h> /* the election UID on cluster images */
 #if defined(CONFIG_REMAPPR_CLUSTER_UPLINK)
 #include <remappr/app_loop.h>
 #endif
@@ -2589,7 +2590,7 @@ int remappr_node_bus_init(void)
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_ELECTION)
 	/* Seed the election score from Kconfig (§6). The UID mirrors the HELLO
-	 * UID so the inverted-UID tiebreak orders nodes by node-id. */
+	 * UID, so the inverted-UID tiebreak orders nodes by it. */
 	nb_elect_cfg.self.transport_class =
 		(uint8_t)CONFIG_REMAPPR_NODE_BUS_TRANSPORT_CLASS;
 	nb_elect_cfg.self.config_priority =
@@ -2604,11 +2605,18 @@ int remappr_node_bus_init(void)
 	}
 	/* §19: nb_cfg_refresh_ident() raises it while a replicated config is held. */
 	nb_elect_cfg.self.config_crc_valid = false;
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	/* The chip-derived UID the HELLO carries (§9.4): two halves flashed with
+	 * one image share a node-id, so that would leave their tie unbroken. */
+	nb_elect_cfg.self.uid_len = REMAPPR_NODE_UID_LEN;
+	(void)remappr_node_uid(nb_elect_cfg.self.uid);
+#else
 	nb_elect_cfg.self.uid_len = 4;
 	nb_elect_cfg.self.uid[0] = (uint8_t)(NB_MY_NODE_ID & 0xFF);
 	nb_elect_cfg.self.uid[1] = (uint8_t)(NB_MY_NODE_ID >> 8);
 	nb_elect_cfg.self.uid[2] = 0xAA;
 	nb_elect_cfg.self.uid[3] = 0x55;
+#endif
 	nb_elect_cfg.my_node_id = NB_MY_NODE_ID;
 	nb_elect_cfg.t_elect_ms = CONFIG_REMAPPR_NODE_BUS_T_ELECT_MS;
 	nb_elect_cfg.heartbeat_ms = CONFIG_REMAPPR_NODE_BUS_ELECT_HEARTBEAT_MS;
