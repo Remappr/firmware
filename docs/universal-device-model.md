@@ -1263,7 +1263,17 @@ the device role and never heard each other.
   the device role. So the halves find each other with no coordinator.
 - *Linked*: a follower keeps its radio role until it joined a coordinator
   over the link, then runs the device role; the election decides, and a
-  coordinator that paired as the member still turns to the hub as before.
+  coordinator that paired as the member keeps its role until it granted a
+  short-id to a member whose heartbeat says it follows, then turns to the
+  hub; that comes before the member's own join ends, so the coordinator
+  turns first, and the member, a hub that hears no frame for 100 ms, turns
+  to the device (the roster horizon stays the presence test). Unlinked, the
+  member coordinator alternates starting from the role it ran when the link
+  dropped (the device from boot), so a pair that just swapped relinks at
+  once. The first version kept a linked coordinator's role for good: after a
+  failover both halves ran the device and the old coordinator won again (8d
+  HIL). With the fix the old coordinator rejoins as the follower 0.2–4 s
+  after it returns, set by where it lands in the 2 s alternation.
 - *Election tie-break*: on a cluster image the election's UID is the
   chip-derived UID the HELLO carries, not the node-id: two halves flashed with
   one image share node-id 0 and could not break their tie. The score stays
