@@ -40,14 +40,7 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_radio_link, CONFIG_REMAPPR_RADIO_LINK_SVC_LOG_LEVEL);
 
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-/* One record both peer roles read and write (peer_bond.h, §8.4). */
-#include <remappr/node_bus.h> /* remappr_node_bus_ts_now: the beacon's clock */
-#include <remappr/peer_bond.h>
-#define BOND_TREE     REMAPPR_PEER_BOND_TREE
-#else
 #define BOND_TREE     "remappr/dev" /* blob schema: see bond_codec.h */
-#endif
 #define BOND_KEY      BOND_TREE "/bond"
 /* The channels this node remembers about its dongle (remappr_link_chanmem);
  * kept with the bond and deleted with it. */
@@ -82,8 +75,6 @@ enum evt_type {
 	EVT_SLEEP, /* power listener: SLEEP */
 	EVT_WAKE,  /* power listener: back above SLEEP */
 	EVT_KBD_EXT, /* usages 0x78..0xA7 (KBD_EXT) */
-	EVT_SUSPEND, /* ESB peer: the hub role takes the radio */
-	EVT_RESUME,  /* ESB peer: the device role has it back */
 };
 
 /* What this image pairs as (Kconfig choice REMAPPR_RADIO_DEVICE_TYPE). */
@@ -164,11 +155,6 @@ static atomic_t settings_dirty;
  * the config's auto-pair never overrides it (service-thread owned). */
 static bool pair_user_set;
 
-#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
-/* Service-thread-owned: true while the hub role has the radio. */
-static bool suspended;
-static K_SEM_DEFINE(suspend_done, 0, 1);
-#endif
 
 /* Keyboard state, owned by the caller's thread (single writer, as hid/ble). */
 static struct remappr_kbd_state kbd_state;
@@ -199,27 +185,6 @@ struct bond_load_ctx {
 	bool found;
 };
 
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-static int bond_load_cb(const char *key, size_t len,
-			settings_read_cb read_cb, void *cb_arg, void *param)
-{
-	struct bond_load_ctx *ctx = param;
-	uint8_t blob[REMAPPR_PEER_BOND_LEN];
-	struct remappr_peer_bond pb;
-
-	if (key == NULL || strcmp(key, "bond") != 0 || len != sizeof(blob)) {
-		return 0;
-	}
-	if (read_cb(cb_arg, blob, len) == (ssize_t)len &&
-	    remappr_peer_bond_decode(blob, len, &pb)) {
-		remappr_peer_bond_to_link(&pb, NODE_DEVICE_TYPE, ctx->bond);
-		ctx->found = true;
-	}
-	remappr_crypto_zeroize(&pb, sizeof(pb));
-	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
-	return 0;
-}
-#else
 static int bond_load_cb(const char *key, size_t len,
 			settings_read_cb read_cb, void *cb_arg, void *param)
 {
@@ -245,7 +210,6 @@ static int bond_load_cb(const char *key, size_t len,
 	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
 	return 0;
 }
-#endif
 
 /* ---- remembered channels --------------------------------------------------------- */
 
@@ -353,22 +317,6 @@ static void chmem_forget(void)
 	}
 }
 
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-static int bond_store(const struct remappr_link_bond *b)
-{
-	struct remappr_peer_bond pb;
-	uint8_t blob[REMAPPR_PEER_BOND_LEN];
-
-	remappr_peer_bond_from_link(b, link.cfg.device_id, &pb);
-	remappr_peer_bond_encode(&pb, blob);
-
-	int err = settings_save_one(BOND_KEY, blob, sizeof(blob));
-
-	remappr_crypto_zeroize(&pb, sizeof(pb));
-	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
-	return err;
-}
-#else
 static int bond_store(const struct remappr_link_bond *b)
 {
 	uint8_t blob[BOND_BLOB_LEN];
@@ -380,7 +328,6 @@ static int bond_store(const struct remappr_link_bond *b)
 	remappr_crypto_zeroize(blob, sizeof(blob)); /* held the LTK */
 	return err;
 }
-#endif
 
 /* ---- core action fan-out -------------------------------------------------------- */
 
@@ -521,117 +468,14 @@ static void wake_for(uint8_t type)
 	execute_actions(remappr_link_wake(&link, now_us(), &out), &out);
 }
 
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-/* The last peer beacon (§8.4 time base): its epoch, the coordinator's node-bus
- * clock, and when it reached this node, on this node's node-bus clock. */
-static struct k_spinlock beacon_lock;
-static uint32_t beacon_epoch;
-static uint32_t beacon_at;
-static bool beacon_seen;
 
-/* After a frame the core took: keep it if it was a new beacon. */
-static void beacon_note(uint32_t rx_at_us)
-{
-	if (!link.synced || (beacon_seen && link.beacon_epoch == beacon_epoch)) {
-		return;
-	}
-	/* The hand-over time, moved from the link's clock to the node bus's. */
-	const uint32_t at = remappr_node_bus_ts_now() - (now_us() - rx_at_us);
-
-	K_SPINLOCK(&beacon_lock) {
-		beacon_epoch = link.beacon_epoch;
-		beacon_at = at;
-		beacon_seen = true;
-	}
-}
-
-int remappr_radio_beacon_time(uint32_t *epoch_us, uint32_t *at_us)
-{
-	int rc = -ENODATA;
-
-	K_SPINLOCK(&beacon_lock) {
-		if (beacon_seen) {
-			*epoch_us = beacon_epoch;
-			*at_us = beacon_at;
-			rc = 0;
-		}
-	}
-	return rc;
-}
-
-/* Back from the hub role, which may have paired meanwhile: take the shared bond
- * as stored now and start over from it. The config (tuning, role) stays; the
- * sessions were dead anyway, the other half having been a device. */
-static void bond_reload(void)
-{
-	struct remappr_link_bond bond;
-	struct bond_load_ctx ctx = {.bond = &bond};
-	const struct remappr_link_config cfg = link.cfg;
-
-	(void)settings_load_subtree_direct(BOND_TREE, bond_load_cb, &ctx);
-	remappr_link_reset(&link);
-	if (remappr_link_init(&link, &cfg, ctx.found ? &bond : NULL) != REMAPPR_RP_OK) {
-		LOG_ERR("Link core re-init failed");
-	}
-	if (ctx.found && remappr_phy_dev.set_bond(&bond.link) != 0) {
-		LOG_ERR("Bond address program failed");
-	}
-	remappr_crypto_zeroize(&bond, sizeof(bond));
-	atomic_set(&self_short_id, remappr_link_self_short_id(&link));
-	atomic_set(&link_ready, 0);
-	auto_pair_sync();
-}
-#endif
-
-#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
-/* @return true when @p e was a suspend/resume or arrived while suspended. */
-static bool suspend_event(const struct evt *e)
-{
-	struct remappr_link_out out;
-
-	if (e->type == EVT_SUSPEND) {
-		suspended = true;
-		remappr_link_sleep(&link);
-		atomic_set(&link_ready, 0); /* parked: the peer port reads it as gone */
-		if (remappr_phy_dev.sleep != NULL) {
-			(void)remappr_phy_dev.sleep();
-		}
-		k_sem_give(&suspend_done);
-		return true;
-	}
-	if (e->type == EVT_RESUME) {
-		int err = remappr_phy_dev.init(backend_rx);
-
-		if (err) {
-			LOG_ERR("Device PHY re-init failed (%d)", err);
-		}
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-		bond_reload();
-#endif
-		suspended = false;
-		wake_at_us = now_us();
-		execute_actions(remappr_link_wake(&link, now_us(), &out), &out);
-		k_sem_give(&suspend_done);
-		return true;
-	}
-	return suspended; /* the hub has the radio: nothing reaches it */
-}
-#endif
 
 static void handle_event(const struct evt *e)
 {
 	struct remappr_link_out out;
 	int acts = 0;
 
-#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
-	if (suspend_event(e)) {
-		return;
-	}
-#endif
 	wake_for(e->type);
-#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
-	remappr_link_input_at(&link, e->at_us); /* read only by the input cases */
-#endif
 	switch (e->type) {
 	case EVT_SLEEP:
 		remappr_link_sleep(&link);
@@ -653,9 +497,6 @@ static void handle_event(const struct evt *e)
 			LOG_DBG("Frame rejected (%d)", acts);
 			return;
 		}
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-		beacon_note(e->at_us);
-#endif
 		execute_actions(acts, &out);
 		if ((acts & REMAPPR_LINK_ACT_BOND_STORE) != 0) {
 			/* The persisted copy is written; don't leave the LTK on
@@ -878,11 +719,6 @@ static void link_thread_fn(void *a, void *b, void *c)
 		battery_service();
 #endif
 
-#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
-		if (suspended) {
-			continue; /* asleep: next_wakeup is far off, events still come */
-		}
-#endif
 		struct remappr_link_out out;
 		int acts = remappr_link_service(&link, now_us(), &out);
 
@@ -958,11 +794,6 @@ int remappr_radio_init(void)
 		},
 		.chan_seed = CHAN_SEED,
 		.chan_seed_count = CHAN_SEED_COUNT,
-#if defined(CONFIG_REMAPPR_RADIO_LINK_INPUT_FIRST)
-		/* A peer image's device link only reaches the other half: node-bus
-		 * chunks must not hold its input (docs/universal-device-model.md §8.4). */
-		.input_first = true,
-#endif
 	};
 
 	/* Stable identity for re-pair pipe reuse (§5.9 device_id_tail): the last 6
@@ -1018,18 +849,6 @@ int remappr_radio_init(void)
 	return 0;
 }
 
-#if defined(CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE)
-int remappr_radio_suspend(bool suspend)
-{
-	struct evt e = {.type = suspend ? EVT_SUSPEND : EVT_RESUME};
-
-	k_sem_reset(&suspend_done);
-	if (k_msgq_put(&evt_q, &e, K_MSEC(50)) != 0) {
-		return -ETIMEDOUT;
-	}
-	return k_sem_take(&suspend_done, K_MSEC(200)) == 0 ? 0 : -ETIMEDOUT;
-}
-#endif
 
 bool remappr_radio_ready(void)
 {
@@ -1077,15 +896,6 @@ int remappr_radio_relay_stats(uint16_t out[REMAPPR_RELAY_STAT_COUNT])
 
 static int queue_evt(const struct evt *e)
 {
-#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
-	/* §8.4: an input's capture age counts from here, its hand-over. */
-	struct evt stamped = *e;
-
-	if (stamped.at_us == 0U) {
-		stamped.at_us = now_us();
-	}
-	e = &stamped;
-#endif
 	return (k_msgq_put(&evt_q, e, K_NO_WAIT) == 0) ? 0 : -ENOMEM;
 }
 
