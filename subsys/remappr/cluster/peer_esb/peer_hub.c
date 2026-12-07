@@ -465,21 +465,26 @@ bool remappr_peer_hub_linked(void)
 	return atomic_get(&linked) != 0;
 }
 
-bool remappr_peer_bond_is_member(void)
+enum remappr_peer_bond_side remappr_peer_bond_side(void)
 {
 	struct remappr_peer_bond b;
 	uint8_t devid[8] = {0};
 	bool member;
 
 	if (bond_load(&b) == 0U) {
-		return false;
+		return REMAPPR_PEER_BOND_NONE;
 	}
 	/* The device link's identity: the chip id's last 6 bytes (radio_link.c). */
 	(void)hwinfo_get_device_id(devid, sizeof(devid));
 	member = memcmp(b.member_id, &devid[sizeof(devid) - sizeof(b.member_id)],
 			sizeof(b.member_id)) == 0;
 	remappr_crypto_zeroize(&b, sizeof(b));
-	return member;
+	return member ? REMAPPR_PEER_BOND_MEMBER : REMAPPR_PEER_BOND_HUB;
+}
+
+bool remappr_peer_bond_is_member(void)
+{
+	return remappr_peer_bond_side() == REMAPPR_PEER_BOND_MEMBER;
 }
 
 void remappr_peer_hub_start(void)

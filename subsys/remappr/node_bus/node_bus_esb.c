@@ -44,8 +44,9 @@ static struct nb_port *esb_port;
  * one packet's worth of edges (a chord, a fast mouse sweep) between passes. */
 K_MSGQ_DEFINE(esb_in_q, sizeof(struct remappr_input_event), CONFIG_REMAPPR_CLUSTER_ESB_PEER_INPUT_Q, 4);
 static uint32_t unlinked_since_ms;
-static bool member;      /* the bond names this half as the member */
+static enum remappr_peer_bond_side bond_side;
 static bool was_linked;
+static bool linked_once; /* the link was up since the port started */
 
 static bool esb_linked(void)
 {
@@ -110,7 +111,8 @@ static int esb_tx_start(struct nb_port *p, size_t len)
 static int esb_rx_start(struct nb_port *p)
 {
 	esb_port = p;
-	member = remappr_peer_bond_is_member();
+	bond_side = remappr_peer_bond_side();
+	linked_once = false;
 	unlinked_since_ms = k_uptime_get_32();
 	remappr_radio_set_ctrl_rx_cb(esb_rx);
 	remappr_peer_hub_set_ctrl_cb(esb_rx);
@@ -193,14 +195,26 @@ static void esb_service(struct nb_port *p, uint32_t now)
 	enum remappr_phy_role want;
 
 	if (linked && !was_linked) {
-		member = remappr_peer_bond_is_member(); /* a pairing may have changed it */
+		bond_side = remappr_peer_bond_side(); /* a pairing may have changed it */
+		linked_once = true;
 	}
 	if (linked || p->dir == NB_UPSTREAM) {
 		unlinked_since_ms = now;
 	}
 	was_linked = linked;
-	want = remappr_peer_esb_want_role(p->dir == NB_DOWNSTREAM, member, linked, cur,
-					  now - unlinked_since_ms,
+
+	const struct remappr_peer_esb_state st = {
+		.coordinator = p->dir == NB_DOWNSTREAM,
+		.member = bond_side == REMAPPR_PEER_BOND_MEMBER,
+		/* Before any election the bond's hub, or a half pairing as the
+		 * hub, takes the hub role so the other half can find it. */
+		.hub_first = remappr_peer_esb_pairing_hub() ||
+			     (bond_side == REMAPPR_PEER_BOND_HUB && !linked_once),
+		.linked = linked,
+		.joined = p->dir == NB_UPSTREAM && p->child == NB_CHILD_READY,
+	};
+
+	want = remappr_peer_esb_want_role(&st, cur, now - unlinked_since_ms,
 					  CONFIG_REMAPPR_CLUSTER_ESB_PEER_YIELD_MS);
 	if (want != cur && remappr_peer_esb_set_role(want) != 0) {
 		LOG_WRN("%s: radio role %d not taken", p->name, want);

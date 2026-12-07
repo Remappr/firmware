@@ -272,7 +272,9 @@ ZTEST(peer_esb, test_pair_as_hub_opens_the_window)
 	zassert_true(last_beacon(&b));
 	zassert_true(b.flags & REMAPPR_RADIO_BEACON_PAIR_OPEN, "window not on air");
 	zassert_equal(arm_calls + unpair_calls, 0, "the device link was armed as well");
+	zassert_true(remappr_peer_esb_pairing_hub(), "the port is not told to keep the hub");
 	zassert_ok(remappr_peer_esb_pair(0U));
+	zassert_false(remappr_peer_esb_pairing_hub(), "0 ends the hub's pairing at once");
 }
 
 ZTEST(peer_esb, test_pair_as_device_arms_then_disarms)
@@ -280,6 +282,7 @@ ZTEST(peer_esb, test_pair_as_device_arms_then_disarms)
 	zassert_ok(remappr_peer_esb_pair(1U));
 	zassert_equal(arm_calls, 1);
 	zassert_equal(disarm_calls, 0);
+	zassert_false(remappr_peer_esb_pairing_hub(), "a half with no host link is the device");
 	k_msleep(1100);
 	zassert_equal(disarm_calls, 1, "the arm outlived its seconds");
 
@@ -304,24 +307,53 @@ ZTEST(peer_esb, test_pair_without_a_radio_role)
 
 /* ---- D6 part 3: the esb-peer port's radio role and the hub's CTRL pipe ---- */
 
+/* want_role from a port state: coordinator, member, hub_first, linked, joined. */
+static enum remappr_phy_role want(bool coord, bool member, bool hub_first, bool linked,
+				  bool joined, enum remappr_phy_role cur, uint32_t unlinked_ms)
+{
+	const struct remappr_peer_esb_state s = {
+		.coordinator = coord, .member = member, .hub_first = hub_first,
+		.linked = linked, .joined = joined,
+	};
+
+	return remappr_peer_esb_want_role(&s, cur, unlinked_ms, 2000U);
+}
+
 ZTEST(peer_esb, test_want_role_follows_the_port)
 {
 	const enum remappr_phy_role H = REMAPPR_PHY_ROLE_HUB, D = REMAPPR_PHY_ROLE_DEV;
 
-	zassert_equal(remappr_peer_esb_want_role(false, true, false, H, 0U, 2000U), D,
+	zassert_equal(want(false, true, false, false, false, H, 0U), D,
 		      "a follower runs the device role");
-	zassert_equal(remappr_peer_esb_want_role(true, false, false, D, 9000U, 2000U), H,
+	zassert_equal(want(true, false, false, false, false, D, 9000U), H,
 		      "a coordinator that paired as the hub (or unbonded) runs the hub");
 	/* Paired as the member, coordinator, unlinked: device first, then turns. */
-	zassert_equal(remappr_peer_esb_want_role(true, true, false, H, 0U, 2000U), D);
-	zassert_equal(remappr_peer_esb_want_role(true, true, false, D, 1999U, 2000U), D);
-	zassert_equal(remappr_peer_esb_want_role(true, true, false, D, 2000U, 2000U), H);
-	zassert_equal(remappr_peer_esb_want_role(true, true, false, H, 4000U, 2000U), D);
+	zassert_equal(want(true, true, false, false, false, H, 0U), D);
+	zassert_equal(want(true, true, false, false, false, D, 1999U), D);
+	zassert_equal(want(true, true, false, false, false, D, 2000U), H);
+	zassert_equal(want(true, true, false, false, false, H, 4000U), D);
 	/* Linked, it keeps the role that linked, whichever it is. */
-	zassert_equal(remappr_peer_esb_want_role(true, true, true, D, 0U, 2000U), D);
-	zassert_equal(remappr_peer_esb_want_role(true, true, true, H, 0U, 2000U), H);
-	zassert_equal(remappr_peer_esb_want_role(true, true, true, REMAPPR_PHY_ROLE_NONE, 0U,
-						 2000U), D, "no role is never kept");
+	zassert_equal(want(true, true, false, true, false, D, 0U), D);
+	zassert_equal(want(true, true, false, true, false, H, 0U), H);
+	zassert_equal(want(true, true, false, true, false, REMAPPR_PHY_ROLE_NONE, 0U), D,
+		      "no role is never kept");
+}
+
+/* D6 HIL: two halves that are not designated link through the bond's hub. */
+ZTEST(peer_esb, test_want_role_hub_first)
+{
+	const enum remappr_phy_role H = REMAPPR_PHY_ROLE_HUB, D = REMAPPR_PHY_ROLE_DEV;
+
+	zassert_equal(want(false, false, true, false, false, D, 0U), H,
+		      "the bond's hub (or a pairing half) runs the hub while unlinked");
+	zassert_equal(want(true, true, true, false, false, D, 0U), H,
+		      "hub_first wins over a member coordinator's device turn");
+	zassert_equal(want(false, false, true, true, false, H, 0U), H,
+		      "linked, a follower keeps its role until it joined a coordinator");
+	zassert_equal(want(false, true, false, true, false, D, 0U), D);
+	zassert_equal(want(false, false, false, true, true, H, 0U), D,
+		      "a follower that joined runs the device role");
+	zassert_equal(want(false, false, false, true, false, REMAPPR_PHY_ROLE_NONE, 0U), D);
 }
 
 ZTEST(peer_esb, test_bond_names_the_member)
@@ -330,12 +362,15 @@ ZTEST(peer_esb, test_bond_names_the_member)
 	uint8_t devid[8] = {0};
 
 	zassert_false(remappr_peer_bond_is_member(), "unbonded is never the member");
+	zassert_equal(remappr_peer_bond_side(), REMAPPR_PEER_BOND_NONE);
 	bond_put(&b);
 	zassert_false(remappr_peer_bond_is_member(), "another chip paired as the member");
+	zassert_equal(remappr_peer_bond_side(), REMAPPR_PEER_BOND_HUB, "so this one is the hub");
 	(void)hwinfo_get_device_id(devid, sizeof(devid));
 	memcpy(b.member_id, &devid[sizeof(devid) - sizeof(b.member_id)], sizeof(b.member_id));
 	bond_put(&b);
 	zassert_true(remappr_peer_bond_is_member());
+	zassert_equal(remappr_peer_bond_side(), REMAPPR_PEER_BOND_MEMBER);
 }
 
 ZTEST(peer_esb, test_hub_ctrl_needs_a_running_hub)

@@ -36,13 +36,19 @@ extern "C" {
 int remappr_peer_esb_set_role(enum remappr_phy_role role);
 
 /**
- * Pair this half with its peer for @p seconds (0 ends it): as the hub role,
- * open the mini-hub's pairing window; as the device role, forget the stored
- * bond if any and arm pairing, disarmed again after @p seconds unless bonded.
- * @return 0, -ENODEV when the radio has no role, or a negative errno from
- * queueing the request.
+ * Pair this half with its peer for @p seconds (0 ends it). A half that runs the
+ * hub, or has a host link of its own, takes the hub role and opens the
+ * mini-hub's pairing window (the esb-peer port turns the radio, see
+ * remappr_peer_esb_pairing_hub()); any other half forgets its stored bond if
+ * any and arms pairing as the device, disarmed again after @p seconds unless
+ * bonded. @return 0, -ENODEV when the radio has no role, or a negative errno
+ * from queueing the request.
  */
 int remappr_peer_esb_pair(uint8_t seconds);
+
+/** True while this half pairs as the hub (remappr_peer_esb_pair()): the
+ *  esb-peer port keeps the radio in the hub role until the window ends. */
+bool remappr_peer_esb_pairing_hub(void);
 
 /** A member's input the mini-hub decoded: the REMAPPR_HUB_ACT_* input bits of
  *  @p actions say which fields of @p out are fresh. Runs on the mini-hub
@@ -68,24 +74,57 @@ int remappr_peer_hub_send_ctrl(const uint8_t *frame, size_t len);
  *  roster horizon (1.5 s). */
 bool remappr_peer_hub_linked(void);
 
+/** Which side of the stored bond this half is. */
+enum remappr_peer_bond_side {
+	REMAPPR_PEER_BOND_NONE = 0, /* unbonded */
+	REMAPPR_PEER_BOND_HUB,      /* paired as the hub */
+	REMAPPR_PEER_BOND_MEMBER,   /* paired as the device (the bond's member id) */
+};
+
+/** This half's side of the stored bond. Reads settings: not for a hot path. */
+enum remappr_peer_bond_side remappr_peer_bond_side(void);
+
 /** True when the stored bond names this half as the member, i.e. it paired
  *  as the device. False unbonded. Reads settings: not for a hot path. */
 bool remappr_peer_bond_is_member(void);
 
+/** What an esb-peer port's radio role is decided from. @c hub_first is set
+ *  while this half pairs as the hub, or holds the hub side of the bond and has
+ *  not linked since boot. */
+struct remappr_peer_esb_state {
+	bool coordinator; /* the port faces members (the node is the main) */
+	bool member;      /* the bond names this half as the member */
+	bool hub_first;   /* run the hub while unlinked (see above) */
+	bool linked;      /* the radio link is up */
+	bool joined;      /* a follower that joined a coordinator over this port */
+};
+
 /**
  * The radio role an esb-peer cluster port wants (docs/universal-device-model.md
- * §8.4). A follower runs the device role. A coordinator runs the hub, except
- * one that paired as the member: while unlinked it alternates device and hub
- * every @p yield_ms (device first, from @p unlinked_ms = 0), so two halves that
- * both won an election alone (both on a host) still find each other; the
- * election over the link then decides. Linked, a half keeps the role that
- * linked. Pure.
+ * §8.4). Unlinked, a half with @c hub_first runs the hub, so the bond's hub and
+ * a pairing half are found before an election ran. Otherwise a follower runs
+ * the device role, except that while linked it keeps its role until it joined
+ * a coordinator (the election runs over this link). A coordinator runs the
+ * hub, except one that paired as the member: while unlinked it alternates
+ * device and hub every @p yield_ms (device first, from @p unlinked_ms = 0), so
+ * two halves that both won an election alone (both on a host) still find each
+ * other; the election over the link then decides. Linked, a coordinator keeps
+ * the role that linked. Pure.
  */
 static inline enum remappr_phy_role
-remappr_peer_esb_want_role(bool coordinator, bool member, bool linked,
-			   enum remappr_phy_role cur, uint32_t unlinked_ms, uint32_t yield_ms)
+remappr_peer_esb_want_role(const struct remappr_peer_esb_state *s, enum remappr_phy_role cur,
+			   uint32_t unlinked_ms, uint32_t yield_ms)
 {
-	if (!coordinator) {
+	const bool linked = s->linked;
+	const bool member = s->member;
+
+	if (!linked && s->hub_first) {
+		return REMAPPR_PHY_ROLE_HUB;
+	}
+	if (!s->coordinator) {
+		if (linked && !s->joined && cur != REMAPPR_PHY_ROLE_NONE) {
+			return cur;
+		}
 		return REMAPPR_PHY_ROLE_DEV;
 	}
 	if (!member) {
