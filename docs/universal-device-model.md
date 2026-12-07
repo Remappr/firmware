@@ -1249,6 +1249,27 @@ mini-hub's thread and queues.
   default skipped its own dependency and a keyboard without `hid_kbd` failed
   to build.
 
+**Pairing and the radio role before an election (D6 HIL, ruling 2026-12-07).**
+The election only campaigns once a port's link is present, and the peer link
+needs a hub: two halves that no config or pin made the coordinator both ran
+the device role and never heard each other.
+
+- *Pairing*: `PEER_PAIR` on a half that runs the hub, or has a host link of
+  its own (USB, BLE; not the cluster uplink), takes the hub role and opens the
+  pairing window; the esb-peer port keeps the radio in the hub role until the
+  window ends. Any other half pairs as the device.
+- *Before the first link*: the half that holds the hub side of the bond runs
+  the hub while unlinked, until its first link since boot; the member runs
+  the device role. So the halves find each other with no coordinator.
+- *Linked*: a follower keeps its radio role until it joined a coordinator
+  over the link, then runs the device role; the election decides, and a
+  coordinator that paired as the member still turns to the hub as before.
+- *Election tie-break*: on a cluster image the election's UID is the
+  chip-derived UID the HELLO carries, not the node-id: two halves flashed with
+  one image share node-id 0 and could not break their tie. The score stays
+  static (config role, Kconfig); a coordinator moves by failover, not by
+  moving the USB cable (ruling 2026-12-07).
+
 **ACK-payload link (D6 part 8, rulings 2026-12-07).** The first HIL run (part
 7) missed the p99 < 5 ms gate: p50 < 1 ms but 7–10% of edges took 4–16 ms.
 Every switch between transmit and receive re-inits ESB (~370 µs), on both
