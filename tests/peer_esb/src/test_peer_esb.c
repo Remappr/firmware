@@ -273,6 +273,16 @@ static enum remappr_phy_role want(bool coord, bool member, bool hub_first, bool 
 	return remappr_peer_esb_want_role(&s, cur, unlinked_ms, 2000U);
 }
 
+/* A member coordinator, unlinked, whose radio ran the hub when the link dropped. */
+static enum remappr_phy_role want_after_hub(enum remappr_phy_role cur, uint32_t unlinked_ms)
+{
+	const struct remappr_peer_esb_state s = {
+		.coordinator = true, .member = true, .hub_at_loss = true,
+	};
+
+	return remappr_peer_esb_want_role(&s, cur, unlinked_ms, 2000U);
+}
+
 ZTEST(peer_esb, test_want_role_follows_the_port)
 {
 	const enum remappr_phy_role H = REMAPPR_PHY_ROLE_HUB, D = REMAPPR_PHY_ROLE_DEV;
@@ -286,11 +296,20 @@ ZTEST(peer_esb, test_want_role_follows_the_port)
 	zassert_equal(want(true, true, false, false, false, D, 1999U), D);
 	zassert_equal(want(true, true, false, false, false, D, 2000U), H);
 	zassert_equal(want(true, true, false, false, false, H, 4000U), D);
-	/* Linked, it keeps the role that linked, whichever it is. */
+	/* Linked, it keeps the role that linked until its follower joined. */
 	zassert_equal(want(true, true, false, true, false, D, 0U), D);
 	zassert_equal(want(true, true, false, true, false, H, 0U), H);
 	zassert_equal(want(true, true, false, true, false, REMAPPR_PHY_ROLE_NONE, 0U), D,
 		      "no role is never kept");
+	/* D6 8d: then it runs the hub, as its follower turns to the device. */
+	zassert_equal(want(true, true, false, true, true, D, 0U), H,
+		      "a member coordinator whose follower joined runs the hub");
+	zassert_equal(want(true, true, false, true, true, H, 0U), H);
+	/* Unlinked after running the hub: the hub first, then turns. */
+	zassert_equal(want_after_hub(H, 0U), H, "a swapped pair relinks at once");
+	zassert_equal(want_after_hub(H, 1999U), H);
+	zassert_equal(want_after_hub(H, 2000U), D);
+	zassert_equal(want_after_hub(D, 4000U), H);
 }
 
 /* D6 HIL: two halves that are not designated link through the bond's hub. */

@@ -1386,6 +1386,7 @@ static void nb_port_departed(struct nb_port *p, uint32_t now)
 	p->awaiting_id = false;  /* re-request a short-id on rejoin (§12) */
 	p->peer_caps = 0U;       /* re-learned from the next HELLO */
 	p->peer_flags = 0U;      /* a BUSY grace belonged to the departed peer */
+	p->peer_status_seen = false; /* its role too: re-learned from its heartbeat */
 	nb_power_departed(p);    /* §5.8: its hold and its level go with it */
 
 	/* Release held keys (rule 21) before the ids go: a mode-A coordinator
