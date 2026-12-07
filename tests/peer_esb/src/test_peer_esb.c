@@ -1,8 +1,9 @@
 /*
- * ESB peer link, D6 parts 2a, 2b and 3 (docs/universal-device-model.md §8.4): the
- * role glue hands the one radio between the device link and the coordinator's
- * mini-hub, the mini-hub beacons every period on its own thread, runs on the
- * shared bond's address, and pairing reaches whichever role the radio has.
+ * ESB peer link, D6 parts 2a, 2b, 3 and 8c (docs/universal-device-model.md
+ * §8.4): the role glue hands the one radio between the device link and the
+ * coordinator's mini-hub, the mini-hub listens on its own thread on the start
+ * channel of the seed (the first one while pairing), runs on the shared bond's
+ * address, and pairing reaches whichever role the radio has.
  * Runs the real peer_esb.c / peer_hub.c / phy_role.c over the mock PHY; the
  * device link is a fake that records how it was parked and armed.
  *
@@ -17,6 +18,7 @@
 
 #include <remappr/peer_bond.h>
 #include <remappr/peer_esb.h>
+#include <remappr/peer_link.h>
 #include <remappr/radio.h>
 #include <remappr/radio_phy.h>
 #include <remappr/radio_proto.h>
@@ -24,14 +26,9 @@
 #include <remappr/node_bus.h>
 #include <remappr/node_proto_msg.h>
 
-/* phy_mock.c's inspection hook (same layout). */
-struct phy_mock_frame {
-	uint8_t pipe;
-	uint8_t len;
-	uint8_t data[REMAPPR_RADIO_PKT_MAX];
-};
-const struct phy_mock_frame *phy_mock_get_last_downlink(void);
+/* phy_mock.c's inspection hooks. */
 void phy_mock_get_hub_addr(uint8_t base[4], uint8_t prefixes[8]);
+int phy_mock_get_hub_channel(void);
 
 /* ---- the device link, faked ---- */
 static int suspend_calls, resume_calls;
@@ -94,29 +91,17 @@ static void bond_put(const struct remappr_peer_bond *b)
 	zassert_ok(settings_save_one(REMAPPR_PEER_BOND_KEY, blob, sizeof(blob)));
 }
 
-/* The latest beacon on air, or false if the last downlink is not one. */
-static bool last_beacon(struct remappr_radio_beacon *b)
+static const uint8_t seed[] = REMAPPR_RADIO_CHANNEL_SEED_DEFAULT;
+
+/* Where the hub should dwell: the seed channel its base address picks, as the
+ * member picks it (remappr_plink_chan_start). */
+static int start_channel(void)
 {
-	const struct phy_mock_frame *f = phy_mock_get_last_downlink();
+	uint8_t base[4];
+	uint8_t prefixes[8];
 
-	return f->len != 0U && remappr_radio_beacon_decode(f->data, f->len, b) == 0;
-}
-
-/* Distinct beacons seen in @p ms, sampling every millisecond. */
-static int beacons_in(int ms)
-{
-	struct remappr_radio_beacon b;
-	uint32_t last = UINT32_MAX;
-	int n = 0;
-
-	for (int i = 0; i < ms; i++) {
-		if (last_beacon(&b) && b.epoch_us != last) {
-			last = b.epoch_us;
-			n++;
-		}
-		k_msleep(1);
-	}
-	return n;
+	phy_mock_get_hub_addr(base, prefixes);
+	return seed[remappr_plink_chan_start(base, ARRAY_SIZE(seed))];
 }
 
 static void before(void *f)
@@ -136,56 +121,28 @@ static void before(void *f)
 ZTEST(peer_esb, test_device_role_from_boot)
 {
 	zassert_equal(remappr_phy_get_role(), REMAPPR_PHY_ROLE_DEV);
-	zassert_true(beacons_in(30) <= 1, "a mini-hub beaconed while the device link had the radio");
+	zassert_false(remappr_peer_hub_linked());
 }
 
-ZTEST(peer_esb, test_hub_role_beacons_every_period)
+ZTEST(peer_esb, test_hub_role_listens_on_the_start_channel)
 {
 	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB));
 	zassert_equal(suspend_calls, 1, "the device link is parked first");
 	zassert_equal(remappr_phy_get_role(), REMAPPR_PHY_ROLE_HUB);
-
-	/* 8 ms periods: a window each one, not once per 32 ms dwell. */
-	zassert_true(beacons_in(80) >= 7, "fewer beacons than periods");
+	k_msleep(20);
+	zassert_equal(phy_mock_get_hub_channel(), start_channel());
 }
 
-ZTEST(peer_esb, test_hub_window_grid)
+ZTEST(peer_esb, test_pairing_window_moves_to_the_first_channel)
 {
-	zassert_equal(remappr_peer_hub_until_window(0U, 8000U), 8000U);
-	zassert_equal(remappr_peer_hub_until_window(8003U, 8000U), 7997U, "a late window");
-	zassert_equal(remappr_peer_hub_until_window(15999U, 8000U), 1U);
-	/* The last period before the u32 wrap ends at the wrap, short. */
-	zassert_equal(remappr_peer_hub_until_window(4294960000U, 8000U), 7296U);
-	zassert_equal(remappr_peer_hub_until_window(UINT32_MAX, 8000U), 1U);
-}
-
-ZTEST(peer_esb, test_hub_beacons_the_node_bus_clock)
-{
-	struct remappr_radio_beacon b;
-
-	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB));
-	zassert_true(beacons_in(20) >= 1);
-	zassert_true(last_beacon(&b));
-	/* §8.4: the epoch is this node's time-sync clock, windows on its period
-	 * grid (late by the scheduler at most). */
-	zassert_true(remappr_node_bus_ts_now() - b.epoch_us < 20000U, "epoch %u", b.epoch_us);
-	zassert_true(b.epoch_us % 8000U < 1000U, "window off the grid: %u", b.epoch_us);
-}
-
-ZTEST(peer_esb, test_pairing_window_reaches_the_beacon)
-{
-	struct remappr_radio_beacon b;
-
 	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB));
 	zassert_ok(remappr_peer_hub_pair(30000U));
 	k_msleep(20);
-	zassert_true(last_beacon(&b));
-	zassert_true(b.flags & REMAPPR_RADIO_BEACON_PAIR_OPEN, "window not on air");
+	zassert_equal(phy_mock_get_hub_channel(), seed[0], "pairing is on the first channel");
 
 	zassert_ok(remappr_peer_hub_pair(0U));
 	k_msleep(20);
-	zassert_true(last_beacon(&b));
-	zassert_false(b.flags & REMAPPR_RADIO_BEACON_PAIR_OPEN, "window still on air");
+	zassert_equal(phy_mock_get_hub_channel(), start_channel(), "back to the dwell channel");
 }
 
 ZTEST(peer_esb, test_device_role_stops_the_hub)
@@ -195,8 +152,8 @@ ZTEST(peer_esb, test_device_role_stops_the_hub)
 	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_DEV));
 	zassert_equal(resume_calls, 1, "the device link was not brought back");
 	zassert_equal(remappr_phy_get_role(), REMAPPR_PHY_ROLE_DEV);
-	k_msleep(1);
-	zassert_true(beacons_in(30) <= 1, "the mini-hub kept transmitting");
+	zassert_equal(remappr_phy_hub.ack_put(1U, (const uint8_t[]){0}, 1U), -EBUSY,
+		      "the hub role no longer has the radio");
 }
 
 ZTEST(peer_esb, test_link_that_will_not_park_keeps_the_device_role)
@@ -264,13 +221,10 @@ ZTEST(peer_esb, test_hub_runs_on_the_bond_address)
 
 ZTEST(peer_esb, test_pair_as_hub_opens_the_window)
 {
-	struct remappr_radio_beacon b;
-
 	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB));
 	zassert_ok(remappr_peer_esb_pair(30U));
 	k_msleep(20);
-	zassert_true(last_beacon(&b));
-	zassert_true(b.flags & REMAPPR_RADIO_BEACON_PAIR_OPEN, "window not on air");
+	zassert_equal(phy_mock_get_hub_channel(), seed[0], "window not open");
 	zassert_equal(arm_calls + unpair_calls, 0, "the device link was armed as well");
 	zassert_true(remappr_peer_esb_pairing_hub(), "the port is not told to keep the hub");
 	zassert_ok(remappr_peer_esb_pair(0U));
@@ -376,7 +330,7 @@ ZTEST(peer_esb, test_bond_names_the_member)
 ZTEST(peer_esb, test_hub_ctrl_needs_a_running_hub)
 {
 	const uint8_t chunk[] = {0xE3, 0x00, 0x02, 0x11, 0x00};
-	uint8_t big[REMAPPR_RADIO_CTRL_MAX + 1] = {0xE3};
+	uint8_t big[REMAPPR_RADIO_CTRL_MAX] = {0xE3}; /* one byte over (§8.4) */
 
 	zassert_equal(remappr_peer_hub_send_ctrl(chunk, sizeof(chunk)), -ENODEV);
 	zassert_false(remappr_peer_hub_linked());

@@ -6,7 +6,6 @@ config REMAPPR_PEER_LINK
 	depends on REMAPPR
 	depends on REMAPPR_RADIO_PROTO
 	depends on REMAPPR_RADIO_CRYPTO
-	default y if REMAPPR_CLUSTER_ESB_PEER
 	help
 	  Pure-C core of the ESB peer link: the follower only transmits and
 	  everything the hub sends rides its ACKs. The follower half pairs,
