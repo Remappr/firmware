@@ -1268,7 +1268,10 @@ the device role and never heard each other.
   chip-derived UID the HELLO carries, not the node-id: two halves flashed with
   one image share node-id 0 and could not break their tie. The score stays
   static (config role, Kconfig); a coordinator moves by failover, not by
-  moving the USB cable (ruling 2026-12-07).
+  moving the USB cable (ruling 2026-12-07). The beacon's root is a 16-bit fold
+  of that UID as well: with node-id 0 on both, a follower took the
+  coordinator's beacon for its own echo and re-ran the election every few
+  beats (8d HIL).
 
 **ACK-payload link (D6 part 8, rulings 2026-12-07).** The first HIL run (part
 7) missed the p99 < 5 ms gate: p50 < 1 ms but 7–10% of edges took 4–16 ms.
