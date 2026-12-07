@@ -151,6 +151,23 @@ struct remappr_phy_dev_api {
 	/** Power SLEEP: radio fully off (NULL = the backend cannot). The next
 	 *  listen() or tx() brings it back. */
 	int (*sleep)(void);
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	/**
+	 * Transmit-only mode (ESB peer follower, §8.4 ACK-payload link): like
+	 * init(), but the radio never receives on its own. Until the next
+	 * init(), tx() sends every frame, pairing pipe 0 included, with ACK and
+	 * the PHY's auto-retransmit (ESB: 3 x 600 µs) and returns:
+	 *   - the attempt count (>= 1, so ">= 0 = success" still holds) on ACK;
+	 *     an ACK payload reaches @p rx_cb before tx() returns
+	 *   - -EIO: no ACK. The frame is dropped but its packet id is rewound:
+	 *     sending the SAME bytes again is a retransmit to the hub, which
+	 *     then repeats its ACK payload; different bytes are a new frame,
+	 *     and the hub counts its last ACK payload as delivered.
+	 *   - -ENOTCONN / -EINVAL / other negative as tx() above.
+	 * listen() only retunes; sleep() and set_bond() keep the mode.
+	 */
+	int (*ptx_init)(remappr_phy_rx_cb rx_cb);
+#endif
 };
 
 /** The active device backend (defined by the selected .c). NULL on hub-only. */
@@ -191,6 +208,29 @@ struct remappr_phy_hub_api {
 	int (*window_tx)(const uint8_t *buf, size_t len);
 	int (*window_tx_uni)(uint8_t pipe, const uint8_t *buf, size_t len);
 	int (*window_end)(void);
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	/*
+	 * ACK-payload mode (ESB peer coordinator, §8.4): after init() the hub
+	 * stays in receive and every downlink rides the ACK of a device frame.
+	 * At most ONE payload is armed at a time, on any pipe. The PHY sends it
+	 * in the ACK of the next new frame on its pipe (and again on every
+	 * retransmit of that frame); the NEXT new frame on that pipe proves the
+	 * device got it: the payload is dropped and set_ack_cb's callback gets
+	 * the pipe, from radio IRQ context, before that frame reaches rx_cb.
+	 * Do not mix with the window ops: window_begin() drops an armed payload
+	 * without a callback.
+	 *   set_ack_cb() — the delivered callback (NULL = none).
+	 *   ack_put()    — arm @buf for @pipe. 0, -EBUSY while one is armed or
+	 *                  @pipe still holds a dropped one (until its next new
+	 *                  frame), -EINVAL on bad length/pipe.
+	 *   ack_drop()   — drop the armed payload, no callback (0 if none).
+	 *   ack_listen() — retune reception to @channel; an armed payload stays.
+	 */
+	void (*set_ack_cb)(void (*cb)(uint8_t pipe));
+	int (*ack_put)(uint8_t pipe, const uint8_t *buf, size_t len);
+	int (*ack_drop)(void);
+	int (*ack_listen)(uint8_t channel);
+#endif
 };
 
 /** The active hub backend (defined by the selected .c). NULL on device-only. */
