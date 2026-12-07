@@ -2605,11 +2605,22 @@ int remappr_node_bus_init(void)
 	}
 	/* §19: nb_cfg_refresh_ident() raises it while a replicated config is held. */
 	nb_elect_cfg.self.config_crc_valid = false;
+	nb_elect_cfg.my_node_id = NB_MY_NODE_ID;
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 	/* The chip-derived UID the HELLO carries (§9.4): two halves flashed with
 	 * one image share a node-id, so that would leave their tie unbroken. */
 	nb_elect_cfg.self.uid_len = REMAPPR_NODE_UID_LEN;
 	(void)remappr_node_uid(nb_elect_cfg.self.uid);
+	/* Our BEACON root too: a follower drops a beacon rooted at its own id as
+	 * its own echo, so a shared node-id re-ran the election every few beats.
+	 * shortcut: a 16-bit fold of the UID, a pair collides 1 in 65536; widen
+	 * the beacon root if that ever bites. No chip id keeps the node-id. */
+	const uint16_t uid16 = (uint16_t)(nb_elect_cfg.self.uid[0] |
+					  ((uint16_t)nb_elect_cfg.self.uid[1] << 8));
+
+	if (uid16 != 0U) {
+		nb_elect_cfg.my_node_id = uid16;
+	}
 #else
 	nb_elect_cfg.self.uid_len = 4;
 	nb_elect_cfg.self.uid[0] = (uint8_t)(NB_MY_NODE_ID & 0xFF);
@@ -2617,7 +2628,6 @@ int remappr_node_bus_init(void)
 	nb_elect_cfg.self.uid[2] = 0xAA;
 	nb_elect_cfg.self.uid[3] = 0x55;
 #endif
-	nb_elect_cfg.my_node_id = NB_MY_NODE_ID;
 	nb_elect_cfg.t_elect_ms = CONFIG_REMAPPR_NODE_BUS_T_ELECT_MS;
 	nb_elect_cfg.heartbeat_ms = CONFIG_REMAPPR_NODE_BUS_ELECT_HEARTBEAT_MS;
 	nb_elect_cfg.heartbeat_miss_limit =
