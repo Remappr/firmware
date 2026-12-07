@@ -312,6 +312,12 @@ const struct remappr_phy_dev_api remappr_phy_dev = {
 static uint8_t hub_base[4];
 static uint8_t hub_prefixes[8];
 
+/* The channel the hub role listens on (-1 = never brought up). */
+int phy_mock_get_hub_channel(void)
+{
+	return hub_channel;
+}
+
 /* The addresses the hub role was last brought up on. */
 void phy_mock_get_hub_addr(uint8_t base[4], uint8_t prefixes[8])
 {

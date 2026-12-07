@@ -6,7 +6,7 @@
 # In an image whose .config does not set CONFIG_<feature>, no symbol may match.
 # Every regex below was checked to match in the images that do turn the feature
 # on (twister -T app --all, 2026-11-18), so a rule cannot pass by matching
-# nothing. The seven marked "source" are on in no CI scenario; their names come
+# nothing. The six marked "source" are on in no CI scenario; their names come
 # from the feature's own sources.
 #
 # SPDX-License-Identifier: Apache-2.0
@@ -21,7 +21,7 @@ CONFIG_REMAPPR_SPI_LINK            ^remappr_spi_link_
 CONFIG_REMAPPR_DONGLE_HUB          ^(hub_pipe_valid|hub_tx_pair|remappr_dongle_ns_)
 CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE ^remappr_phy_(set|get)_role$          # source
 CONFIG_REMAPPR_RADIO_PHY_ACK_LINK  ^esb_(hub_ack_(put|drop|listen)|dev_ptx_init)$
-CONFIG_REMAPPR_PEER_LINK           ^remappr_plink_                     # source
+CONFIG_REMAPPR_PEER_LINK           ^remappr_plink_
 CONFIG_REMAPPR_NODE_BUS            ^remappr_node_bus_
 CONFIG_REMAPPR_CLUSTER             ^remappr_cluster_(init|ident_get|on_peer_id|mint_if_none|hello_fill)$
 CONFIG_REMAPPR_CONTROL_NS_CLUSTER  ^remappr_control_cluster_dispatch$

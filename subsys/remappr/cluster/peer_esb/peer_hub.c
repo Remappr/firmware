@@ -1,18 +1,21 @@
-// Pattern check: no GoF pattern (-) — rejected — single loop thread around the hub library, modelled on the dongle loop
+// Pattern check: no GoF pattern (-) — rejected — single loop thread around the hub library and its ACK queue, as before
 /*
  * The coordinator's mini-hub on an ESB peer link (docs/universal-device-model.md
- * §8.4). lib/dongle_hub does the protocol (pairing, sessions, decrypt, merge,
- * failsafe, beacon); this is its loop, like the dongle's (app/remappr/src/
- * dongle/dongle.c) without USB, relay or LEDs: decoded input and CTRL go to the
- * callbacks the peer glue sets.
+ * §8.4, the ACK-payload link of D6 part 8). lib/dongle_hub does the protocol
+ * (pairing, sessions, decrypt, merge, failsafe); lib/peer_link's hub queue
+ * builds what goes back. The radio never leaves receive: everything for the
+ * member rides the ACK of one of its frames, one payload armed at a time, and
+ * the member's next new frame proves it arrived (the PHY's delivered callback).
  *
- * One member, so the TX window opens every 8 ms period, not once per 32 ms
- * dwell: the beacon plus whatever downlink is queued. Each window flips the
- * radio PTX and back (a full ESB re-init); the member knows the schedule.
+ * The hub listens on the start channel of the seed list (picked by its base
+ * address, as the member picks it), on the first channel while its pairing
+ * window is open, and moves to the next channel after DWELL_US without a frame;
+ * a member that loses it sweeps the list. A POLL's echo carries its receive
+ * time, stamped in the radio callback on the node-bus clock.
  *
  * The loop runs only while this half owns the radio as the hub
  * (remappr_peer_hub_start/stop); the hub is not thread-safe, so every request
- * from another thread (pairing) is queued to it.
+ * from another thread (pairing, CTRL) and every radio event is queued to it.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -31,6 +34,7 @@
 #include <remappr/node_bus.h>
 #include <remappr/peer_bond.h>
 #include <remappr/peer_esb.h>
+#include <remappr/peer_link.h>
 #include <remappr/radio_phy.h>
 #include <remappr/radio_proto.h>
 
@@ -38,11 +42,12 @@ LOG_MODULE_REGISTER(remappr_peer_hub, LOG_LEVEL_INF);
 
 #define PEER_HUB_STACK  CONFIG_REMAPPR_CLUSTER_ESB_PEER_HUB_STACK
 #define PEER_HUB_PRIO   K_PRIO_COOP(4)
-#define DL_DEPTH        4
-#define DL_MAX_TRIES    5 /* windows a unicast downlink is retried across */
+#define TICK_US         8000U    /* failsafe, roster, channel dwell */
+#define DWELL_US        1000000U /* no frame this long: the next channel */
 
 enum evt_type {
 	EVT_RX = 0,
+	EVT_DELIVERED,
 	EVT_PAIR,
 };
 
@@ -51,14 +56,15 @@ struct evt {
 	uint8_t pipe;
 	uint8_t len;
 	int8_t rssi;
+	uint32_t at_us;  /* EVT_RX: heard at, node-bus clock (the echo's stamp) */
 	uint32_t pair_ms;
 	uint8_t data[REMAPPR_RADIO_PKT_MAX];
 };
 
 K_MSGQ_DEFINE(peer_hub_q, sizeof(struct evt), 8, 4);
 
-/* Plaintext CTRL for the member, sealed when a window has room (dl_fill). Its
- * own queue, so a node-bus burst never crowds out received frames. */
+/* Plaintext CTRL for the member, sealed when the ACK queue has room. Its own
+ * queue, so a node-bus burst never crowds out received frames. */
 struct ctrl_chunk {
 	uint8_t len;
 	uint8_t data[REMAPPR_RADIO_CTRL_MAX];
@@ -74,85 +80,21 @@ static remappr_peer_hub_input_cb input_cb;
 static remappr_peer_hub_ctrl_cb ctrl_cb;
 
 static struct remappr_hub hub; /* loop-thread-owned; zero-initialized */
+static struct remappr_plink_hub hq;
 static uint8_t member_pipe;    /* the bonded member's pipe, 0 = none */
 static atomic_t linked;        /* mirror of the member's liveness */
-
-static const struct remappr_tdma_config tdma_grid = {
-	.tick_us = CONFIG_REMAPPR_RADIO_TDMA_TICK_US,
-	.ticks = CONFIG_REMAPPR_RADIO_TDMA_TICKS,
-	.kbd_every = CONFIG_REMAPPR_RADIO_TDMA_KBD_EVERY,
-	.kbd_phase = CONFIG_REMAPPR_RADIO_TDMA_KBD_PHASE,
-};
 
 #if DT_NODE_HAS_PROP(DT_NODELABEL(remappr_radio), channel_seed)
 static const uint8_t allowed_channels[] = DT_PROP(DT_NODELABEL(remappr_radio), channel_seed);
 #else
 static const uint8_t allowed_channels[] = REMAPPR_RADIO_CHANNEL_SEED_DEFAULT;
 #endif
+/* The member sweeps at most this much of the seed (lib/peer_link). */
+#define CHAN_COUNT MIN(ARRAY_SIZE(allowed_channels), REMAPPR_LINK_SEED_MAX)
 
-/* ---- downlink queues (sent in the next window) -------------------------- */
-
-struct dl_frame {
-	uint8_t pipe; /* 0 = broadcast on the pairing/beacon address */
-	uint8_t len;
-	uint8_t tries;
-	uint8_t data[REMAPPR_RADIO_PKT_MAX];
-};
-
-static struct dl_frame dl[DL_DEPTH];
-static uint8_t dl_count;
-
-static void dl_push(uint8_t pipe, const uint8_t *data, uint8_t len)
-{
-	if (dl_count >= DL_DEPTH || len > sizeof(dl[0].data)) {
-		LOG_WRN("Downlink queue full, frame dropped");
-		return;
-	}
-	dl[dl_count] = (struct dl_frame){.pipe = pipe, .len = len};
-	memcpy(dl[dl_count].data, data, len);
-	dl_count++;
-}
-
-/* Seal queued member CTRL into the free downlink slots. A chunk with no session
- * to seal under is dropped: the node bus above repeats what must arrive. */
-static void dl_fill(void)
-{
-	struct ctrl_chunk c;
-	struct remappr_hub_out out;
-
-	while (dl_count < DL_DEPTH && k_msgq_get(&ctrl_dl_q, &c, K_NO_WAIT) == 0) {
-		if (member_pipe != 0U &&
-		    remappr_hub_tx_control(&hub, member_pipe, c.data, c.len, &out) ==
-			    REMAPPR_HUB_ACT_TX) {
-			dl_push(member_pipe, out.tx, out.tx_len);
-		}
-	}
-}
-
-/* Broadcasts go once; a unicast the member did not ACK is kept for a later
- * window (up to DL_MAX_TRIES), in order. */
-static void dl_send(void)
-{
-	uint8_t kept = 0U;
-
-	for (uint8_t i = 0U; i < dl_count; i++) {
-		struct dl_frame *f = &dl[i];
-		int r;
-
-		if (f->pipe == REMAPPR_RADIO_PIPE_PAIRING) {
-			(void)remappr_phy_hub.window_tx(f->data, f->len);
-			continue;
-		}
-		r = (kept != 0U) ? -EAGAIN : remappr_phy_hub.window_tx_uni(f->pipe, f->data, f->len);
-		if (r == REMAPPR_PHY_TX_ACKED) {
-			continue;
-		}
-		if (kept != 0U || ++f->tries < DL_MAX_TRIES) {
-			dl[kept++] = *f; /* kept <= i: the in-place move is safe */
-		}
-	}
-	dl_count = kept;
-}
+static uint8_t chan_idx;       /* where the hub dwells */
+static int16_t listen_ch = -1; /* where the radio listens now */
+static uint32_t last_frame_us; /* node-bus clock */
 
 /* ---- the one bond (settings REMAPPR_PEER_BOND_KEY, shared with the device
  * link: peer_bond.h) ----------------------------------------------------------- */
@@ -255,7 +197,7 @@ static uint32_t now_us32(void)
 	(REMAPPR_HUB_ACT_KBD_REPORT | REMAPPR_HUB_ACT_MOUSE_REPORT |                       \
 	 REMAPPR_HUB_ACT_CONSUMER | REMAPPR_HUB_ACT_SYSTEM | REMAPPR_HUB_ACT_GAMEPAD)
 
-static void execute(int acts, const struct remappr_hub_out *out)
+static void execute(int acts, const struct remappr_hub_out *out, const struct evt *rx)
 {
 	if (acts <= 0) {
 		return;
@@ -263,8 +205,12 @@ static void execute(int acts, const struct remappr_hub_out *out)
 	if ((acts & INPUT_ACTS) != 0 && input_cb != NULL) {
 		input_cb(acts, out);
 	}
-	if ((acts & REMAPPR_HUB_ACT_TX) != 0) {
-		dl_push(REMAPPR_RADIO_PIPE_PAIRING, out->tx, out->tx_len);
+	if ((acts & REMAPPR_HUB_ACT_TX) != 0 &&
+	    remappr_plink_hub_push(&hq, out->tx_pipe, out->tx, out->tx_len) != REMAPPR_RP_OK) {
+		LOG_WRN("ACK queue full, reply dropped");
+	}
+	if ((acts & REMAPPR_HUB_ACT_POLL) != 0 && rx != NULL) {
+		remappr_plink_hub_echo(&hq, rx->pipe, out->poll_us, rx->at_us);
 	}
 	if ((acts & REMAPPR_HUB_ACT_BOND_STORE) != 0) {
 		bond_store(out->bond);
@@ -286,9 +232,11 @@ static void execute(int acts, const struct remappr_hub_out *out)
 
 /* ---- the loop ----------------------------------------------------------------- */
 
+/* Radio IRQ: stamp the arrival on the node-bus clock (a POLL's echo carries it). */
 static void radio_rx_cb(uint8_t pipe, const uint8_t *data, uint8_t len, int8_t rssi)
 {
-	struct evt e = {.type = EVT_RX, .pipe = pipe, .len = len, .rssi = rssi};
+	struct evt e = {.type = EVT_RX, .pipe = pipe, .len = len, .rssi = rssi,
+			.at_us = remappr_node_bus_ts_now()};
 
 	if (len > sizeof(e.data)) {
 		return;
@@ -297,37 +245,111 @@ static void radio_rx_cb(uint8_t pipe, const uint8_t *data, uint8_t len, int8_t r
 	(void)k_msgq_put(&peer_hub_q, &e, K_NO_WAIT); /* full state: the next resyncs */
 }
 
+/* Radio IRQ, before the frame that proved it: queued ahead of that frame. */
+static void ack_delivered_cb(uint8_t pipe)
+{
+	struct evt e = {.type = EVT_DELIVERED, .pipe = pipe};
+
+	/* Lost to a full queue, the payload stays armed: the stale rule frees it. */
+	(void)k_msgq_put(&peer_hub_q, &e, K_NO_WAIT);
+}
+
+/* Listen where the hub should be: the first channel while pairing (and its
+ * DONE replay), else the dwell channel. A linked member keeps the channel it
+ * is on when the pairing ends. */
+static void retune(void)
+{
+	const bool pairing = pair_open || replay_armed;
+	uint8_t want;
+
+	if (!pairing && listen_ch == allowed_channels[0] && atomic_get(&linked) != 0) {
+		chan_idx = 0U;
+	}
+	want = pairing ? allowed_channels[0] : allowed_channels[chan_idx];
+	if (want == listen_ch) {
+		return;
+	}
+	if (remappr_phy_hub.ack_listen(want) == 0) {
+		listen_ch = want;
+	}
+}
+
 static void handle(const struct evt *e)
 {
 	struct remappr_hub_out out;
 
-	if (e->type == EVT_PAIR) {
+	switch (e->type) {
+	case EVT_PAIR:
 		pair_set(e->pair_ms);
 		return;
+	case EVT_DELIVERED:
+		remappr_plink_hub_delivered(&hq, e->pipe);
+		return;
+	default:
+		break;
 	}
-	execute(remappr_hub_rx(&hub, e->pipe, e->data, e->len, k_uptime_get_32(),
-			       now_us32(), &out),
-		&out);
+	last_frame_us = e->at_us;
+	int acts = remappr_hub_rx(&hub, e->pipe, e->data, e->len, k_uptime_get_32(), now_us32(),
+				  &out);
+
+	remappr_plink_hub_heard(&hq, &hub, e->pipe, e->at_us);
+	execute(acts, &out, e);
 }
 
-static void window(uint32_t epoch, uint32_t period_us)
+/* Seal queued member CTRL while the ACK queue has room. A chunk with no session
+ * to seal under is dropped: the node bus above repeats what must arrive. */
+static void ctrl_fill(void)
+{
+	struct ctrl_chunk c;
+	struct remappr_hub_out out;
+
+	while (hq.count < CONFIG_REMAPPR_PEER_LINK_HUB_DEPTH &&
+	       k_msgq_get(&ctrl_dl_q, &c, K_NO_WAIT) == 0) {
+		if (member_pipe != 0U &&
+		    remappr_hub_tx_control(&hub, member_pipe, c.data, c.len, &out) ==
+			    REMAPPR_HUB_ACT_TX) {
+			(void)remappr_plink_hub_push(&hq, member_pipe, out.tx, out.tx_len);
+		}
+	}
+}
+
+/* Arm the next ACK payload, or free the slot a silent pipe holds. */
+static void pump(void)
+{
+	struct remappr_plink_hub_out ho;
+
+	ctrl_fill();
+	for (int i = 0; i < 2; i++) {
+		const uint32_t now = remappr_node_bus_ts_now();
+		enum remappr_plink_hub_verdict v = remappr_plink_hub_next(&hq, now, &ho);
+
+		if (v == REMAPPR_PLINK_HUB_ARM) {
+			if (remappr_phy_hub.ack_put(ho.pipe, ho.buf, ho.len) == 0) {
+				remappr_plink_hub_armed(&hq, &ho, now);
+			}
+			return;
+		}
+		if (v != REMAPPR_PLINK_HUB_DROP) {
+			return;
+		}
+		(void)remappr_phy_hub.ack_drop();
+		remappr_plink_hub_dropped(&hq);
+	}
+}
+
+static void tick(uint32_t now)
 {
 	struct remappr_hub_out out;
-	uint8_t beacon[REMAPPR_RADIO_BEACON_WIRE_MAX];
-	const uint32_t period = epoch / period_us;
-	const uint8_t channel = remappr_hub_channel(&hub, period / REMAPPR_RADIO_HOP_PERIODS);
-	const int len = remappr_hub_beacon(&hub, epoch, beacon, sizeof(beacon));
 
-	dl_fill();
-	if (len > 0 && remappr_phy_hub.window_begin(channel) == 0) {
-		(void)remappr_phy_hub.window_tx(beacon, (size_t)len);
-		dl_send();
-		(void)remappr_phy_hub.window_end();
-	}
-	execute(remappr_hub_tick(&hub, now_us32(), &out), &out);
+	execute(remappr_hub_tick(&hub, now_us32(), &out), &out, NULL);
 	pair_timeouts();
+	if (!pair_open && !replay_armed && now - last_frame_us >= DWELL_US) {
+		chan_idx = (uint8_t)((chan_idx + 1U) % CHAN_COUNT);
+		last_frame_us = now;
+	}
 	atomic_set(&linked, member_pipe != 0U && hub.pipe[member_pipe].session_up &&
 				    (hub.failsafe.roster & BIT(member_pipe)) != 0U);
+	retune();
 }
 
 /* Pipe addresses: the bond's, so a half that paired as the member runs the hub
@@ -377,39 +399,41 @@ static int hub_up(void)
 		LOG_ERR("Mini-hub init failed (%d)", err);
 		return -EIO;
 	}
-	return remappr_phy_hub.init(addr_base, addr_prefixes, remappr_hub_channel(&hub, 0),
-				    radio_rx_cb);
+	remappr_plink_hub_init(&hq);
+	chan_idx = remappr_plink_chan_start(addr_base, CHAN_COUNT);
+	listen_ch = allowed_channels[chan_idx];
+	last_frame_us = remappr_node_bus_ts_now();
+	remappr_phy_hub.set_ack_cb(ack_delivered_cb);
+	return remappr_phy_hub.init(addr_base, addr_prefixes, (uint8_t)listen_ch, radio_rx_cb);
 }
 
 static void run(void)
 {
-	const uint32_t period_us = remappr_tdma_period_us(&tdma_grid);
 	uint32_t next;
 	struct evt e;
 
 	if (hub_up() != 0) {
 		return;
 	}
-	LOG_INF("Mini-hub up, period %u us", period_us);
-	/* The epoch is the node-bus clock, windows on its period grid. */
-	next = remappr_node_bus_ts_now();
-	next += remappr_peer_hub_until_window(next, period_us);
+	LOG_INF("Mini-hub up on channel %d", listen_ch);
+	next = remappr_node_bus_ts_now() + TICK_US;
 	while (atomic_get(&want_run) != 0) {
 		const uint32_t now = remappr_node_bus_ts_now();
 		const int32_t wait_us = (int32_t)(next - now);
 
 		if (wait_us <= 0) {
-			window(now, period_us);
-			next = now + remappr_peer_hub_until_window(now, period_us);
-			continue;
-		}
-		if (k_msgq_get(&peer_hub_q, &e, K_USEC(wait_us)) == 0) {
+			tick(now);
+			next = now + TICK_US;
+		} else if (k_msgq_get(&peer_hub_q, &e, K_USEC(wait_us)) == 0) {
 			handle(&e);
 		}
+		pump();
 	}
+	remappr_phy_hub.set_ack_cb(NULL);
+	(void)remappr_phy_hub.ack_drop();
 	pair_open = false;
 	replay_armed = false;
-	dl_count = 0U;
+	listen_ch = -1;
 	atomic_set(&linked, 0);
 	remappr_hub_reset(&hub); /* zeroizes the sessions; the bond is in settings */
 }
@@ -453,7 +477,7 @@ int remappr_peer_hub_send_ctrl(const uint8_t *frame, size_t len)
 	if (atomic_get(&running) == 0) {
 		return -ENODEV;
 	}
-	if (frame == NULL || len == 0U || len > sizeof(c.data)) {
+	if (frame == NULL || len == 0U || len >= sizeof(c.data)) {
 		return -EINVAL;
 	}
 	memcpy(c.data, frame, len);
@@ -500,7 +524,7 @@ int remappr_peer_hub_stop(void)
 	if (atomic_set(&want_run, 0) == 0) {
 		return 0; /* was not started */
 	}
-	/* The loop sees the flag within one period (8 ms). */
+	/* The loop sees the flag within one tick (8 ms). */
 	return k_sem_take(&stopped_sem, K_MSEC(100)) == 0 ? 0 : -ETIMEDOUT;
 }
 
