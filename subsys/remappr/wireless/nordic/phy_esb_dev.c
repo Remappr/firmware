@@ -9,6 +9,11 @@
  * is a full esb_disable()/esb_init() because the driver has no live mode
  * switch — a bring-up compromise to revisit at the bench (§16).
  *
+ * The ESB peer follower (REMAPPR_RADIO_PHY_ACK_LINK, §8.4) instead runs
+ * transmit-only after ptx_init(): every frame goes out with ACK and ESB's
+ * auto-retransmit, the hub's downlinks come back as ACK payloads, and the
+ * radio never re-inits between frames.
+ *
  * Local pipe map: pipe 0 = pairing/beacon address (fixed), pipe 1 = the
  * bonded address assigned at pairing. The core's dongle-side pipe numbers
  * (1..7) all map onto local pipe 1.
@@ -43,6 +48,13 @@ static K_SEM_DEFINE(tx_done, 0, 1);
  * the dongle's PRX returned a hardware ACK (bonded-pipe liveness proof). */
 static volatile bool tx_acked;
 
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+/* Transmit-only since ptx_init(), until the next init(). */
+static bool ptx_mode;
+/* ESB's attempt count for the last ACKed frame. */
+static volatile uint32_t tx_attempts;
+#endif
+
 static void radio_evt_handler(struct esb_evt const *event)
 {
 	struct esb_payload rx;
@@ -51,6 +63,9 @@ static void radio_evt_handler(struct esb_evt const *event)
 	switch (event->evt_id) {
 	case ESB_EVENT_TX_SUCCESS:
 		tx_acked = true;
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+		tx_attempts = event->tx_attempts;
+#endif
 		k_sem_give(&tx_done);
 		break;
 	case ESB_EVENT_TX_FAILED:
@@ -81,6 +96,81 @@ static int radio_configure(enum esb_mode mode)
 					bond_set ? 2U : 1U, cur_channel);
 }
 
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+static int esb_dev_ptx_init(remappr_phy_rx_cb cb)
+{
+	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
+		return -EBUSY;
+	}
+	rx_cb = cb;
+	ptx_mode = true;
+	radio_off = false;
+	return radio_configure(ESB_MODE_PTX);
+}
+
+/* PTX is idle between frames: retune in place, or come back from sleep. */
+static int ptx_tune(uint8_t channel)
+{
+	if (radio_off) {
+		cur_channel = channel;
+		radio_off = false;
+		return radio_configure(ESB_MODE_PTX);
+	}
+	if (channel == cur_channel) {
+		return 0;
+	}
+	int err = esb_set_rf_channel(channel);
+
+	if (err == 0) {
+		cur_channel = channel;
+	}
+	return err;
+}
+
+static int ptx_tx(uint8_t pipe, uint8_t channel, const uint8_t *buf, size_t len)
+{
+	struct esb_payload payload = {
+		.pipe = (pipe == REMAPPR_RADIO_PIPE_PAIRING) ? 0U : 1U,
+		.length = (uint8_t)len,
+	};
+
+	if (len == 0 || len > sizeof(payload.data)) {
+		return -EINVAL;
+	}
+	if (payload.pipe == 1U && !bond_set) {
+		return -ENOTCONN;
+	}
+	int err = ptx_tune(channel);
+
+	if (err) {
+		return err;
+	}
+	memcpy(payload.data, buf, len);
+
+	k_sem_reset(&tx_done);
+	tx_acked = false;
+	err = esb_write_payload(&payload); /* starts at once (TXMODE_AUTO) */
+	if (err) {
+		return err;
+	}
+	/* 4 attempts x (frame + 600 µs retransmit delay) < 5 ms; 10 ms = wedged. */
+	if (k_sem_take(&tx_done, K_MSEC(10)) != 0) {
+		LOG_WRN("PTX completion timeout");
+		(void)radio_configure(ESB_MODE_PTX); /* clean FIFO, idle */
+		return -ETIMEDOUT;
+	}
+	if (tx_acked) {
+		return (int)MAX(tx_attempts, 1U);
+	}
+	/* ESB keeps a failed frame at the FIFO head: drop it, and rewind the
+	 * packet id so the same bytes sent again are a retransmit to the hub
+	 * (radio_phy.h ptx_init). */
+	(void)esb_pop_tx();
+	(void)esb_reuse_pid(payload.pipe);
+	return -EIO;
+}
+#endif
+
 static int esb_dev_init(remappr_phy_rx_cb cb)
 {
 	int err;
@@ -89,6 +179,9 @@ static int esb_dev_init(remappr_phy_rx_cb cb)
 		return -EBUSY;
 	}
 	rx_cb = cb;
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	ptx_mode = false;
+#endif
 
 	err = radio_configure(ESB_MODE_PRX);
 	if (err) {
@@ -128,6 +221,11 @@ static int esb_dev_listen(uint8_t channel)
 	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
 		return -EBUSY;
 	}
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	if (ptx_mode) {
+		return ptx_tune(channel);
+	}
+#endif
 	if (radio_off) {
 		return radio_back_on(channel);
 	}
@@ -154,6 +252,11 @@ static int esb_dev_tx(uint8_t pipe, uint8_t channel,
 	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
 		return -EBUSY;
 	}
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	if (ptx_mode) {
+		return ptx_tx(pipe, channel, buf, len);
+	}
+#endif
 	if (radio_off) {
 		int err = radio_back_on(channel);
 
@@ -228,6 +331,12 @@ static int esb_dev_set_bond(const struct remappr_pair_link *link)
 	if (!REMAPPR_PHY_OWNS(REMAPPR_PHY_ROLE_DEV)) {
 		return 0; /* kept; the next init() programs it */
 	}
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	if (ptx_mode) {
+		/* Idle between frames; asleep, the wake-up programs it. */
+		return radio_off ? 0 : radio_configure(ESB_MODE_PTX);
+	}
+#endif
 
 	/* Re-program the radio with the new pipe (PRX restart). */
 	(void)esb_stop_rx();
@@ -253,4 +362,7 @@ const struct remappr_phy_dev_api remappr_phy_dev = {
 	.tx = esb_dev_tx,
 	.set_bond = esb_dev_set_bond,
 	.sleep = esb_dev_sleep,
+#if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
+	.ptx_init = esb_dev_ptx_init,
+#endif
 };

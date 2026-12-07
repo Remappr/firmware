@@ -117,6 +117,7 @@ config REMAPPR_CLUSTER_ESB_PEER
 	depends on REMAPPR_WIRELESS_FAMILY_NORDIC && REMAPPR_RADIO_LOCAL
 	depends on REMAPPR_RADIO_PROTO && REMAPPR_RADIO_CRYPTO
 	select REMAPPR_RADIO_PHY_DUAL_ROLE
+	select REMAPPR_RADIO_PHY_ACK_LINK
 	select REMAPPR_DONGLE_HUB
 	help
 	  docs/universal-device-model.md §8.4: two single-chip nRF halves linked

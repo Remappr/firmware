@@ -108,5 +108,13 @@ config REMAPPR_RADIO_PHY_DUAL_ROLE
 	  at a time (remappr_phy_set_role, radio_phy.h). Selected by the ESB
 	  peer link (REMAPPR_CLUSTER_ESB_PEER); every other image keeps one role.
 
+config REMAPPR_RADIO_PHY_ACK_LINK
+	bool
+	help
+	  The ACK-payload modes of the PHY (radio_phy.h ptx_init, ack_put...):
+	  the hub stays in receive and sends its downlinks in ACK payloads, the
+	  device only transmits. Selected by the ESB peer link
+	  (REMAPPR_CLUSTER_ESB_PEER, §8.4); the dongle link never uses them.
+
 rsource "nordic/Kconfig.family"
 rsource "mock/Kconfig.family"
