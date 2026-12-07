@@ -1385,6 +1385,31 @@ the link's pure core; nothing calls it until part 8c wires both ends.
   reply first flushes what the old session left for the pipe.
   `lib/dongle_hub` opens the POLL and hands its time to the glue.
 
+**Built (D6 part 8c, rulings 2026-12-07).** Both ends run the ACK-payload
+link.
+
+- *Follower*: `subsys/remappr/radio_link/radio_link_peer.c` gives the
+  `remappr_radio_*` calls over `lib/peer_link`; a peer image builds it instead
+  of `radio_link.c` and carries no `lib/radio_link`. The core runs on the
+  node-bus clock, so a POLL's send time and each sample are already in the
+  time-sync clock; a sample reaches `node_bus_esb.c` through
+  `remappr_radio_beacon_time()`, its freshness check unchanged. The bond is the
+  shared peer record. No gamepad, ROLE or BATTERY reports (the node bus carries
+  member state), and no power sleep: suspend is only the role switch.
+- *Hub*: the mini-hub has no windows, beacons or downlink queue. The radio
+  stays in receive on the seed channel its base address picks (the follower's
+  start), on the first channel while the pairing window and its DONE replay
+  run (a linked member keeps that channel after), and moves on after 1 s
+  without a frame. Each frame's arrival is stamped in the radio callback on
+  the node-bus clock (a POLL's echo carries it); the delivered callback is
+  queued ahead of the frame that proved it. Replies, sealed CTRL and echoes go
+  through the `lib/peer_link` hub queue, one ACK payload at a time.
+- *Node bus*: an `esb-peer` chunk carries 62 stream bytes, so a sealed chunk
+  fits an ACK payload beside the container's flags.
+- *Left for part 8c-2*: the code peer images no longer build in
+  `lib/radio_link` and `radio_link.c` (the part 4a turn-taking, its capture age,
+  the part 5 beacon hook) goes in its own change.
+
 ---
 
 ## 9. Any-device clusters

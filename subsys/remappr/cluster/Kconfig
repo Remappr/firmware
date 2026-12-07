@@ -119,6 +119,7 @@ config REMAPPR_CLUSTER_ESB_PEER
 	select REMAPPR_RADIO_PHY_DUAL_ROLE
 	select REMAPPR_RADIO_PHY_ACK_LINK
 	select REMAPPR_DONGLE_HUB
+	select REMAPPR_PEER_LINK
 	help
 	  docs/universal-device-model.md §8.4: two single-chip nRF halves linked
 	  half to half over ESB, no dongle. The coordinator runs the hub role
