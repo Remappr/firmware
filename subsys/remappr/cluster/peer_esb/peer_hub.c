@@ -95,6 +95,7 @@ static const uint8_t allowed_channels[] = REMAPPR_RADIO_CHANNEL_SEED_DEFAULT;
 static uint8_t chan_idx;       /* where the hub dwells */
 static int16_t listen_ch = -1; /* where the radio listens now */
 static uint32_t last_frame_us; /* node-bus clock */
+static uint32_t heard_us;      /* the last frame's arrival, node-bus clock */
 
 /* ---- the one bond (settings REMAPPR_PEER_BOND_KEY, shared with the device
  * link: peer_bond.h) ----------------------------------------------------------- */
@@ -289,6 +290,7 @@ static void handle(const struct evt *e)
 		break;
 	}
 	last_frame_us = e->at_us;
+	heard_us = e->at_us;
 	int acts = remappr_hub_rx(&hub, e->pipe, e->data, e->len, k_uptime_get_32(), now_us32(),
 				  &out);
 
@@ -487,6 +489,13 @@ int remappr_peer_hub_send_ctrl(const uint8_t *frame, size_t len)
 bool remappr_peer_hub_linked(void)
 {
 	return atomic_get(&linked) != 0;
+}
+
+bool remappr_peer_hub_heard_within(uint32_t us)
+{
+	/* Signed: the hub thread can stamp a frame after we read the clock. */
+	return atomic_get(&linked) != 0 &&
+	       (int32_t)(remappr_node_bus_ts_now() - heard_us) < (int32_t)us;
 }
 
 enum remappr_peer_bond_side remappr_peer_bond_side(void)
