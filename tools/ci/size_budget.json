@@ -35,6 +35,10 @@
   "used_ram": 28160,
   "used_rom": 126976
  },
+ "app.remappr.keyboard.nrf52840dk.esb_peer@nrf52840dk/nrf52840": {
+  "used_ram": 111104,
+  "used_rom": 236544
+ },
  "app.remappr.keyboard.nrf52840dk.matrix@nrf52840dk/nrf52840": {
   "used_ram": 28928,
   "used_rom": 100352
@@ -114,6 +118,10 @@
  "app.remappr.keyboard.promicro_nrf52840@promicro_nrf52840/nrf52840/uf2": {
   "used_ram": 59136,
   "used_rom": 146432
+ },
+ "app.remappr.mouse.nrf52840dk.esb_peer@nrf52840dk/nrf52840": {
+  "used_ram": 72704,
+  "used_rom": 224256
  },
  "app.remappr.mouse.nrf52840dk.node_bus@nrf52840dk/nrf52840": {
   "used_ram": 34560,
