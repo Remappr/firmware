@@ -1219,6 +1219,23 @@ from the beacon.
   `REMAPPR_CLUSTER_LINK_ESB_PEER` (2) in `GET_MEMBERS` and `GET_LATENCY`;
   mirrored in `control_cli` and `protocol.ts`.
 
+**Built (D6 part 6, rulings 2026-12-06).** Two scenarios build the peer images,
+each with its own size budget:
+
+- `app.remappr.keyboard.nrf52840dk.esb_peer`: the HIL image, the same on both
+  DKs; with `election_keyboard.conf` either one may coordinate.
+- `app.remappr.mouse.nrf52840dk.esb_peer`: a mouse member over the peer link,
+  so CI also compiles the radio mouse uplink.
+
+`esb_peer.conf` (node bus + `CLUSTER_ESB_PEER`) goes on top of the image's
+`radio_local_<preset>.conf`; the port is a bench overlay
+(`boards/nrf52840dk_nrf52840_esb_peer.overlay`), and board-gen learns the
+`esb-peer` port with real hardware. A node-bus keyboard holds a 16 KiB config,
+so the DK's config slots grew to 16 KiB each. Against the radio keyboard the
+peer keyboard costs ~45 KB flash and ~26 KB RAM: the 16 KiB config buffer
+(+8 KB), config-sync reassembly (4 KB), the node-bus ports and thread, and the
+mini-hub's thread and queues.
+
 ---
 
 ## 9. Any-device clusters

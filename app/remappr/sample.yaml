@@ -99,6 +99,16 @@ tests:
       - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_mouse_node_bus.overlay
     platform_allow: nrf52840dk/nrf52840
     integration_platforms: [nrf52840dk/nrf52840]
+  # D6: the mouse as a member over an ESB peer link (§8.4), not a wire: its
+  # input rides the native radio packets to a keyboard DK's mini-hub.
+  app.remappr.mouse.nrf52840dk.esb_peer:
+    build_only: true
+    extra_args:
+      - FILE_SUFFIX=mouse
+      - remappr_EXTRA_CONF_FILE="node_bus_member.conf;radio_local_mouse.conf;esb_peer.conf"
+      - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_esb_peer.overlay
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
   # Preset joystick. Joystick: analog axes + hat, USB gamepad + 2.4 GHz. native_sim runs on every pull request (boot-log
   # check); hardware scenarios are build only.
   app.remappr.joystick.native_sim:
@@ -209,6 +219,17 @@ tests:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE=radio_local_keyboard.conf
+  # D6 (§8.4): two DKs as the halves of an ESB peer link, both flashed with
+  # this image; the elected one runs the mini-hub. The D6 HIL image.
+  app.remappr.keyboard.nrf52840dk.esb_peer:
+    build_only: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+      - remappr_EXTRA_CONF_FILE="radio_local_keyboard.conf;election_keyboard.conf;esb_peer.conf"
+      - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_esb_peer.overlay
 
   # ---- promicro nRF52840 (nice!nano-class, UF2) ----------------------------
   app.remappr.keyboard.promicro_nrf52840:
