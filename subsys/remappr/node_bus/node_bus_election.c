@@ -52,7 +52,7 @@ static void nb_send_beacon(void)
 {
 	struct remappr_beacon b = {
 		.epoch = remappr_election_epoch(&nb_elect),
-		.root = NB_MY_NODE_ID,
+		.root = nb_elect_cfg.my_node_id,
 		.depth = 0,
 	};
 	uint8_t payload[REMAPPR_BEACON_WIRE + REMAPPR_ELECT_MAC_LEN];
@@ -110,7 +110,7 @@ static void nb_run_elect_actions(uint32_t act, uint32_t now)
 	}
 	if (act & REMAPPR_ELECT_ACT_BECOME_MAIN) {
 		LOG_INF("ELECTED MAIN epoch=%u node=%u",
-			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
+			remappr_election_epoch(&nb_elect), nb_elect_cfg.my_node_id);
 		/* §5 roster: fresh authority — rebuild + flood the snapshot, and
 		 * notify the app glue so the live role reaches the radio too. */
 		nb_roster_on_become_main();
@@ -135,7 +135,7 @@ static void nb_run_elect_actions(uint32_t act, uint32_t now)
 	}
 	if (act & REMAPPR_ELECT_ACT_BECOME_FOLLOWER) {
 		LOG_INF("FOLLOWER epoch=%u node=%u",
-			remappr_election_epoch(&nb_elect), NB_MY_NODE_ID);
+			remappr_election_epoch(&nb_elect), nb_elect_cfg.my_node_id);
 		nb_roster_on_become_follower();
 	}
 }

@@ -323,6 +323,23 @@ ZTEST(node_bus_election, test_campaign_then_demote)
 		      "node did not demote to the stronger main");
 	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_FOLLOWER,
 		     "demoted node should be a FOLLOWER");
+
+	/* D6 8d: a main flashed with the same image shares our node-id. Its
+	 * beacons must still keep us following (not be taken for our own echo),
+	 * so no fresh election starts after the miss limit (3 x 50 ms). */
+	extern struct remappr_election_config nb_elect_cfg;
+
+	zassert_not_equal(nb_elect_cfg.my_node_id, CONFIG_REMAPPR_NODE_BUS_NODE_ID,
+			  "a cluster image must take its election id from the chip UID");
+	(void)tx_has_control(REMAPPR_PKT_ELECTION_OFFER); /* drain */
+	for (int i = 0; i < 8; i++) {
+		inject_beacon(0xF000, CONFIG_REMAPPR_NODE_BUS_NODE_ID);
+		k_sleep(K_MSEC(40));
+	}
+	zassert_false(tx_has_control(REMAPPR_PKT_ELECTION_OFFER),
+		      "a same-node-id main's beacons did not keep the follower");
+	zassert_true(remappr_node_bus_role() & REMAPPR_ROLE_FOLLOWER,
+		     "node should still follow the same-node-id main");
 }
 
 /* N5b-5: remappr_node_bus_set_main seeds the election score from the config-blob
