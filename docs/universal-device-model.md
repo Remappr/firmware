@@ -1236,6 +1236,63 @@ peer keyboard costs ~45 KB flash and ~26 KB RAM: the 16 KiB config buffer
 (+8 KB), config-sync reassembly (4 KB), the node-bus ports and thread, and the
 mini-hub's thread and queues.
 
+**ACK-payload link (D6 part 8, rulings 2026-12-07).** The first HIL run (part
+7) missed the p99 < 5 ms gate: p50 < 1 ms but 7–10% of edges took 4–16 ms.
+Every switch between transmit and receive re-inits ESB (~370 µs), on both
+ends: the mini-hub's window cost ~1.1 ms empty and up to 8 ms with
+downlink retransmits, the follower flipped twice per uplink, and ~14% of its
+uplinks went unACKed whatever the window's place. The follower only caught a
+downlink on ESB's retransmits. So the peer link stops switching:
+
+- *Air*: the hub stays in receive (PRX) and the follower in transmit (PTX).
+  Every follower frame is sent with ACK and ESB auto-retransmit; everything
+  the hub sends rides an ACK. No beacons, no TX window, no TDMA slots on the
+  peer link. The dongle's link and images are unchanged.
+- *Follower core*: a new pure `lib/peer_link`, built only on peer images
+  behind the same `remappr_radio_*` calls the cluster uplink and the
+  `esb-peer` port use; `lib/radio_link` stays the dongle's. It sends input the
+  moment it changes (the part 4b packets with their capture age), node-bus
+  chunks (`0xE3`) as they come, and otherwise a `POLL` every keepalive (40 ms).
+  An ACK whose container says *more* makes it poll again at once until the
+  hub's queue is empty.
+- *Hub*: `lib/dongle_hub` keeps pairing, sessions, MIC and the roster; only
+  its beacon and window scheduling go. Its downlinks (pairing replies, sealed
+  CTRL) queue per pipe and go out as ACK payloads, one at a time. ESB keeps a
+  pipe's ACK payload until a new (not retransmitted) frame arrives on it, so a
+  new frame from the follower is the proof the last one arrived: only then is
+  it dequeued. `remappr_hub_tick` still runs on a timer for the roster and
+  session housekeeping.
+- *ACK container*: byte 0 is flags (*more*, *echo*); with *echo*, 8 bytes of
+  time follow (below), and no frame; otherwise the hub's next frame follows.
+  A CTRL frame is 82 B on air (the ESB cap), so on the peer link a node-bus
+  chunk carries 62 stream bytes, not 63, leaving the flags byte room.
+- *Time base*: a `POLL` carries the follower's send time (its node-bus
+  clock). The hub's next container echoes it with the hub's receive time, so
+  the follower gets an offset sample whose only error is the air time; it
+  goes into the part 5 filter in place of the beacon epoch, and the TIME_SYNC
+  exchange still carries the parent's root offset. The hub's pre-loaded ACK
+  could not carry a fresh stamp of its own, hence the echo.
+- *Channels*: both halves take the list from the radio channel seed; the
+  bond's pipe address picks where they start. The hub stays on its channel
+  and steps to the next only after ~1 s without a frame; a follower that
+  stops getting ACKs sweeps the list fast and finds the hub within one dwell.
+  Moving away from a noisy channel on purpose (the hub saying so in a
+  container) comes later.
+- *Pairing*: on the first channel of the list. The hub's window listens on
+  the pairing pipe as well; the follower sends `PAIR_REQ`, then polls the
+  pairing pipe for `PAIR_RESP`, sends `PAIR_CONFIRM`, polls for `DONE`
+  (`lib/dongle_hub`'s exchange, its replies as ACK payloads). Then both move
+  to the bond's channel.
+- *Presence*: the hub's member is linked while it was heard within the roster
+  horizon (1.5 s), as now; the follower's link is up while ACKs arrive and
+  down after `beacon loss` (600 ms) without one, when it starts sweeping.
+- *Goes away on peer images*: the mini-hub's per-period window and beacons
+  (part 2a), the beacon-epoch time base (part 5, the window grid included),
+  and the device link's input/CTRL turn-taking (part 4a; the follower core
+  sends both as they come). The pairing and radio-role rules (#261), the
+  node-bus pipe (part 3), the input packets and the coordinator's diff (part
+  4b) and the bond stay.
+
 ---
 
 ## 9. Any-device clusters
@@ -1581,6 +1638,13 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   5. Time base from the beacon; the latency histogram per member.
   6. The two-DK preset scenario and its size budget.
   7. HIL on the two DKs: join, typing, a lost link, a role swap, p99 < 5 ms.
+     The first run passed join, typing and a lost link and missed p99 (fixes
+     #260, #261; the ACK-payload link below).
+  8. ACK-payload link (§8.4): (a) the PHY: the hub in receive with ACK
+     payloads, the follower transmit-only; (b) `lib/peer_link`, the follower
+     core, with unit tests against a fake hub; (c) the glue on both ends, the
+     echo time base, the channel dwell and sweep, and removing the windows;
+     (d) HIL again: p99 < 5 ms, the failover role swap.
 
 ### D7 — Inferred sides, conflicts, deferred-init matrices
 
