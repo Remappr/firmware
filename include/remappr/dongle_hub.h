@@ -66,6 +66,9 @@ enum remappr_hub_action {
 	/** Send out.gamepad (the joystick's 17-byte report, verbatim) on the
 	 *  gamepad HID interface (input-layout plan §7). */
 	REMAPPR_HUB_ACT_GAMEPAD      = 1u << 8,
+	/** An ESB peer POLL (§8.4) opened: out.poll_us is the follower's send
+	 *  time, for the echo (lib/peer_link). Peer images only. */
+	REMAPPR_HUB_ACT_POLL         = 1u << 9,
 };
 
 /** A stored bond: everything needed to re-establish a device's session. */
@@ -107,6 +110,9 @@ struct remappr_hub_out {
 	/** The input report's capture age, µs (UINT16_MAX = that old or older):
 	 *  set with every input action on an ESB peer image (§8.4). */
 	uint16_t age_us;
+#endif
+#if defined(CONFIG_REMAPPR_PEER_LINK)
+	uint32_t poll_us; /**< the POLL's send time, with REMAPPR_HUB_ACT_POLL */
 #endif
 };
 

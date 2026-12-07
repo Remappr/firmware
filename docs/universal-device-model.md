@@ -1345,6 +1345,46 @@ until its next new frame (ESB would drop the next payload there unsent);
 rules (packet id, retransmit, delivery on the next new frame) with loss
 injection for part 8b's tests.
 
+**Built (D6 part 8b, rulings 2026-12-07).** `lib/peer_link`
+(`include/remappr/peer_link.h`, `REMAPPR_PEER_LINK`, on with the peer link) is
+the link's pure core; nothing calls it until part 8c wires both ends.
+
+- *Follower* (`remappr_plink_*`): `lib/radio_link`'s shape, action bits and an
+  out struct; the glue runs the PHY `tx()` and hands back its verdict and the
+  ACK payload. One frame is in flight, and one that went unACKed goes again
+  byte for byte. Each full-state report (keyboard, KBD_EXT, consumer, system)
+  queues 8 states with their hand-over times, mouse motion with the same
+  buttons is summed, and the oldest input goes first; then a `POLL` when 40 ms
+  have passed since the last one, then node-bus chunks. The stored bond is
+  `lib/radio_link`'s, so a bond survives the switch.
+- *POLL*: report `0x0D` (peer images only), the follower's send time, input
+  MIC. A sample counts only when that POLL went through on its first attempt;
+  it is `{hub time, send time + air time}` for the part 5 filter.
+- *Nudges*: the hub holds one ACK payload until the follower's next frame
+  proves it arrived and fills the slot again only after that frame, so an echo
+  armed after a POLL would hold every downlink back a whole keepalive. The
+  follower sends a two-byte empty PAIR frame (no echo) after a POLL until its
+  echo comes, once after any container, and for *more*: three small frames per
+  keepalive, and the slot is free between them.
+- *Session*: a sweep keeps it (the counters never drift, the resends are the
+  same bytes). The container's third flag, *resume*, says the hub has no
+  session for the pipe (it restarted, or tore it down): only then the follower
+  runs the two-packet resume. The flag is plain, like the beacon was; a forged
+  one costs a resume.
+- *Channels*: the seed list; both ends start at the sum of the bond's base
+  address modulo its length (the same on every pipe of a hub), pairing on the
+  first. Loss (600 ms without an ACK) drops the frame in flight and any mouse
+  motion, then sweeps a channel per frame for 1.5 s, then a pass a second; the
+  relink sends every full state in use again.
+- *Hub* (`remappr_plink_hub_*`, beside `lib/dongle_hub`): one queue for all
+  pipes (12 frames, CTRL frames up to 81 B so the flags byte fits), the
+  latest echo and the resume flag per pipe; a pipe's frames go before its echo
+  (every POLL renews the echo). An armed payload whose pipe is silent for
+  100 ms (20 ms on the pairing pipe, whose pairer left once it got DONE) yields
+  to a pipe with work; that pipe stays closed until it is heard. A session
+  reply first flushes what the old session left for the pipe.
+  `lib/dongle_hub` opens the POLL and hands its time to the glue.
+
 ---
 
 ## 9. Any-device clusters
