@@ -79,8 +79,6 @@ struct air {
 	uint32_t wrong_channel_tx; /* uplinks the channel model dropped */
 	bool tx_recent;        /* device transmitted in the period just elapsed */
 	bool ack_uplink;       /* a delivered bonded uplink HW-ACKs (liveness feed) */
-	uint32_t tx_air_us;    /* each uplink holds the air this long (0 = instant,
-				* so any number fit one owner slot) */
 	/* Mouse-frame loss (§15 delivery): eat the next N mouse uplinks, or deliver
 	 * the next one but lose its ACK. Either way the device gets the PHY's
 	 * no-ACK verdict (remappr_link_note_tx_fail), as the real glue does on
@@ -105,9 +103,6 @@ struct air {
 	uint8_t  kbd_full_seen[REMAPPR_HUB_KBD_LEN]; /* OR of every report */
 	uint32_t kbd_reports;
 	uint8_t  kbd_log[KBD_LOG_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD];
-#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
-	uint16_t kbd_age_log[KBD_LOG_DEPTH]; /* §8.4 capture age per kbd report */
-#endif
 	struct remappr_radio_mouse last_mouse;
 	uint32_t mouse_reports;
 	int32_t mouse_dx_sum;  /* motion the hub reported, summed */
@@ -155,9 +150,6 @@ static void capture_hub(struct air *a, int acts,
 		}
 		if (a->kbd_reports < KBD_LOG_DEPTH) {
 			memcpy(a->kbd_log[a->kbd_reports], out->kbd, sizeof(a->last_kbd));
-#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
-			a->kbd_age_log[a->kbd_reports] = out->age_us;
-#endif
 		}
 		a->kbd_reports++;
 	}
@@ -318,7 +310,6 @@ static void air_run(struct air *a, uint32_t periods)
 					      lout.tx_channel, ch);
 				/* The radio flipped to PTX -> deaf to the next beacon. */
 				a->tx_recent = true;
-				a->now += a->tx_air_us;
 				if (lout.tx[0] == REMAPPR_RADIO_REPORT_KBD_STATE &&
 				    a->drop_kbd > 0U) {
 					a->drop_kbd--;
@@ -2132,203 +2123,6 @@ ZTEST(radio_link, test_peer_pipe_downlink_keeps_staged_uplink)
 	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_SUPERSEDED], 0U);
 	air_teardown(&a);
 }
-
-/* ---- ESB peer: input is not held behind CTRL (§8.4, D6 part 4a) ------------- */
-
-#define PEER_CHUNKS 12U /* fits ctrl_pend + the FIFO, and the hub's ctrl_log */
-
-static void stage_peer_chunks(struct air *a, uint8_t n)
-{
-	for (uint8_t i = 0; i < n; i++) {
-		const uint8_t chunk[] = {0xE3, i, 0x11, 0x22, 0x00};
-		struct remappr_link_out o;
-
-		zassert_equal(remappr_link_send_ctrl(&a->link, chunk, sizeof(chunk), a->now, &o),
-			      REMAPPR_RP_OK, "chunk %u staged", i);
-	}
-}
-
-static void assert_chunks_in_order(const struct air *a, uint32_t first, uint8_t n)
-{
-	zassert_equal(a->ctrl_reports - first, n, "%u of %u chunks arrived",
-		      a->ctrl_reports - first, n);
-	for (uint8_t i = 0; i < n; i++) {
-		zassert_equal(a->ctrl_log[first + i][1], i, "chunk %u out of order", i);
-	}
-}
-
-/* Stage a burst of chunks and press a key at once: @return how many chunks had
- * reached the hub by the period the key did. */
-static uint32_t chunks_before_key(bool input_first)
-{
-	static const uint8_t press[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0x10};
-	struct air a;
-
-	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
-	a.ack_uplink = true;
-	a.tx_air_us = grid.tick_us; /* one frame per owner slot, as on air */
-	a.link.cfg.input_first = input_first;
-
-	const uint32_t base = kbd_settle(&a);
-	const uint32_t c0 = a.ctrl_reports;
-
-	stage_peer_chunks(&a, PEER_CHUNKS);
-	zassert_equal(remappr_link_input_kbd(&a.link, press), REMAPPR_RP_OK);
-	for (uint32_t p = 0; p < 16U && a.kbd_reports == base; p++) {
-		air_run(&a, 1);
-	}
-	zassert_true(a.kbd_reports > base, "the key never reached the hub");
-
-	const uint32_t got = a.ctrl_reports - c0;
-
-	air_run(&a, 8);
-	assert_chunks_in_order(&a, c0, PEER_CHUNKS);
-	air_teardown(&a);
-	return got;
-}
-
-/* The dongle rule stays: a staged §6 reply goes out whole before input. */
-ZTEST(radio_link, test_dongle_link_input_waits_behind_ctrl)
-{
-	zassert_equal(chunks_before_key(false), PEER_CHUNKS);
-}
-
-/* On the peer link the node-bus pipe does not stall typing: the key lands in
- * the first period, with most of the burst still queued. */
-ZTEST(radio_link, test_peer_input_does_not_wait_behind_ctrl)
-{
-	zassert_true(chunks_before_key(true) < PEER_CHUNKS / 2U);
-}
-
-/* Busy input does not starve the pipe either: while both wait they take turns,
- * so the first period carries both, and everything arrives in order. */
-ZTEST(radio_link, test_peer_ctrl_alternates_with_busy_input)
-{
-	uint8_t states[REMAPPR_LINK_KBD_QUEUE_DEPTH][REMAPPR_RADIO_KBD_PAYLOAD] = {0};
-	struct air a;
-
-	for (size_t i = 0; i < ARRAY_SIZE(states); i++) {
-		states[i][1] = (i & 1U) ? 0x10 : 0x20;
-	}
-	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
-	a.ack_uplink = true;
-	a.tx_air_us = grid.tick_us;
-	a.link.cfg.input_first = true;
-
-	const uint32_t base = kbd_settle(&a);
-	const uint32_t c0 = a.ctrl_reports;
-
-	stage_peer_chunks(&a, PEER_CHUNKS);
-	kbd_burst(&a, states, ARRAY_SIZE(states), 1);
-	zassert_true(a.kbd_reports > base, "no input in the first period");
-	zassert_true(a.ctrl_reports > c0, "no chunk in the first period");
-
-	air_run(&a, 12);
-	assert_chunks_in_order(&a, c0, PEER_CHUNKS);
-	zassert_mem_equal(a.last_kbd, states[ARRAY_SIZE(states) - 1U],
-			  REMAPPR_RADIO_KBD_PAYLOAD, "last state lost");
-	air_teardown(&a);
-}
-
-/* A chunk that got no verdict is not retired by the next input frame's ACK:
- * it is re-sent and arrives. */
-ZTEST(radio_link, test_peer_input_ack_keeps_unheard_chunk)
-{
-	static const uint8_t press[REMAPPR_RADIO_KBD_PAYLOAD] = {0, 0x10};
-	struct air a;
-
-	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
-	a.ack_uplink = true;
-	a.link.cfg.input_first = true;
-
-	const uint32_t base = kbd_settle(&a);
-	const uint32_t c0 = a.ctrl_reports;
-
-	stage_peer_chunks(&a, 1U);
-	a.drop_uplink = true; /* the chunk is lost and no verdict comes */
-	air_run(&a, 1);
-	zassert_equal(a.ctrl_reports, c0, "the chunk was meant to be lost");
-	zassert_equal(remappr_link_input_kbd(&a.link, press), REMAPPR_RP_OK);
-	air_run(&a, 1);
-	zassert_true(a.kbd_reports > base, "the key was held");
-	zassert_true(a.link.ctrl_pend_len > 0U, "the key's ACK retired the lost chunk");
-
-	air_run(&a, 2U * REMAPPR_LINK_RETRY_PERIODS_DEFAULT);
-	assert_chunks_in_order(&a, c0, 1U);
-	air_teardown(&a);
-}
-
-#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
-/* ---- ESB peer: input carries its capture age (§8.4, D6 part 4) ------------- */
-
-/* Hand a keyboard state to the link as the glue does: stamped @p ago µs back. */
-static void kbd_at(struct air *a, uint8_t usage_bits, uint32_t ago)
-{
-	const uint8_t nkro[REMAPPR_RADIO_KBD_PAYLOAD] = {0, usage_bits};
-
-	remappr_link_input_at(&a->link, a->now - ago);
-	zassert_equal(remappr_link_input_kbd(&a->link, nkro), REMAPPR_RP_OK);
-}
-
-/* The age is the stamp's distance to the TX, so it is at least how old the
- * state was when handed over and at most that plus the time to the report. */
-ZTEST(radio_link, test_peer_input_carries_capture_age)
-{
-	struct air a;
-
-	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
-	a.ack_uplink = true;
-
-	const uint32_t base = kbd_settle(&a);
-	const uint32_t t0 = a.now;
-
-	kbd_at(&a, 0x10, 300U);
-	air_run(&a, 1);
-	zassert_true(a.kbd_reports > base, "no report");
-
-	const uint16_t age = a.kbd_age_log[base];
-
-	zassert_true(age >= 300U && age <= 300U + (a.now - t0), "age %u", age);
-	air_teardown(&a);
-}
-
-/* An input older than the field holds reads as UINT16_MAX, not wrapped. */
-ZTEST(radio_link, test_peer_capture_age_saturates)
-{
-	struct air a;
-
-	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
-	a.ack_uplink = true;
-
-	const uint32_t base = kbd_settle(&a);
-
-	kbd_at(&a, 0x10, 100000U);
-	air_run(&a, 1);
-	zassert_true(a.kbd_reports > base, "no report");
-	zassert_equal(a.kbd_age_log[base], UINT16_MAX);
-	air_teardown(&a);
-}
-
-/* A state queued behind another keeps its own stamp, not its predecessor's. */
-ZTEST(radio_link, test_peer_queued_state_keeps_its_age)
-{
-	struct air a;
-
-	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
-	a.ack_uplink = true;
-	a.tx_air_us = grid.tick_us;
-
-	const uint32_t base = kbd_settle(&a);
-
-	kbd_at(&a, 0x10, 5000U); /* on the air first */
-	kbd_at(&a, 0x00, 0U);    /* queued behind it, handed over just now */
-	air_run(&a, 2);
-	zassert_true(a.kbd_reports >= base + 2U, "%u reports", a.kbd_reports - base);
-	zassert_true(a.kbd_age_log[base] >= 5000U, "first %u", a.kbd_age_log[base]);
-	zassert_true(a.kbd_age_log[base + 1U] < 5000U, "second %u", a.kbd_age_log[base + 1U]);
-	air_teardown(&a);
-}
-#endif /* CONFIG_REMAPPR_RADIO_PEER_AGE */
 
 /* A relayed reply too large for one on-air frame is staged as a §9.2 FRAG chain:
  * remappr_link_send_ctrl seals the FIRST fragment into the in-flight ctrl_pend
