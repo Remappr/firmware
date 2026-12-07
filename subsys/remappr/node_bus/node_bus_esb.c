@@ -3,7 +3,7 @@
  * Remappr node-bus — the ESB peer cluster-link transport (device model §8.4, D6).
  *
  * The node bus's COBS byte stream rides radio CTRL payloads: byte 0 is the tag
- * 0xE3 (0xE2 stays the RUCP relay), the rest up to 63 stream bytes. The first
+ * 0xE3 (0xE2 stays the RUCP relay), the rest up to 62 stream bytes. The first
  * chunk of every frame starts with a 0x00 delimiter, so a frame cut short by a
  * lost chunk ends there and costs only itself. The follower's chunks go up its
  * device link; the coordinator's down its mini-hub. Received chunks land in
@@ -84,9 +84,13 @@ static int esb_send(const uint8_t *chunk, size_t len)
 /* Hands every chunk over at once, so the frame has left when this returns. A
  * chunk the radio cannot take drops the rest of the frame: the CRC above drops
  * the frame and the node bus repeats what must arrive, as on a noisy UART. */
+/* A sealed chunk must fit an ACK payload with the container's flags byte
+ * (REMAPPR_PLINK_FRAME_MAX), so a chunk is one byte short of a CTRL frame. */
+#define ESB_CHUNK_MAX (REMAPPR_RADIO_CTRL_MAX - 1U)
+
 static int esb_tx_start(struct nb_port *p, size_t len)
 {
-	uint8_t c[REMAPPR_RADIO_CTRL_MAX] = {REMAPPR_WIRE_PEER_PIPE_TAG, 0x00};
+	uint8_t c[ESB_CHUNK_MAX] = {REMAPPR_WIRE_PEER_PIPE_TAG, 0x00};
 	size_t head = 2U;
 	size_t off = 0U;
 	int err = esb_linked() ? 0 : -ENOTCONN;

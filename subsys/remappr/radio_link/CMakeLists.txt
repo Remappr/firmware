@@ -4,7 +4,13 @@ zephyr_library()
 # §13 backends. LOCAL (single-chip tier): the link core runs on this SoC over
 # in-process ESB. SPI (split tier): a thin shim drives the radio coprocessor —
 # the core, crypto and bonds live there (§14), so neither builds here.
-zephyr_library_sources_ifdef(CONFIG_REMAPPR_RADIO_LOCAL radio_link.c)
+# An ESB peer image's radio is the peer link only (§8.4): its own glue over
+# lib/peer_link, and no lib/radio_link.
+if(CONFIG_REMAPPR_RADIO_LOCAL AND CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+  zephyr_library_sources(radio_link_peer.c)
+elseif(CONFIG_REMAPPR_RADIO_LOCAL)
+  zephyr_library_sources(radio_link.c)
+endif()
 # PHY-HAL backends (radio_phy.h) moved to the vendor-family partition
 # subsys/remappr/wireless/ (nordic/phy_esb_dev.c, mock/phy_mock.c). This library
 # keeps only the device link SERVICE glue.
