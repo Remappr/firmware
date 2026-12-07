@@ -1,0 +1,29 @@
+# ESB peer link core (docs/universal-device-model.md §8.4, D6 part 8b).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_PEER_LINK
+	bool "ESB peer ACK-payload link core"
+	depends on REMAPPR
+	depends on REMAPPR_RADIO_PROTO
+	depends on REMAPPR_RADIO_CRYPTO
+	default y if REMAPPR_CLUSTER_ESB_PEER
+	help
+	  Pure-C core of the ESB peer link: the follower only transmits and
+	  everything the hub sends rides its ACKs. The follower half pairs,
+	  resumes its session, sends input on change, node-bus chunks and a
+	  POLL every keepalive, sweeps the channel list when the hub goes
+	  quiet and turns the POLL echo into time samples. The hub half queues
+	  frames per pipe and arms them as ACK payloads beside lib/dongle_hub.
+	  Peer images only; the dongle link keeps lib/radio_link.
+
+config REMAPPR_PEER_LINK_CTRL_DEPTH
+	int "Follower CTRL frames queued"
+	depends on REMAPPR_PEER_LINK
+	range 1 32
+	default 8
+
+config REMAPPR_PEER_LINK_HUB_DEPTH
+	int "Hub frames queued for ACK payloads, all pipes"
+	depends on REMAPPR_PEER_LINK
+	range 1 32
+	default 12

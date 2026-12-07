@@ -201,6 +201,12 @@ enum remappr_radio_report {
 	 *  report. Input-class 4 B MIC. An older dongle drops it as unknown
 	 *  (append-only enum) — those keys stay silent there, as before. */
 	REMAPPR_RADIO_REPORT_KBD_EXT   = 0x0C,
+	/** ESB peer link POLL (docs/universal-device-model.md §8.4), follower ->
+	 *  hub: the follower's send time (u32 LE µs, its node-bus clock). It
+	 *  collects the hub's next ACK payload and asks for the time echo.
+	 *  Input-class 4 B MIC. Only peer images (CONFIG_REMAPPR_PEER_LINK) parse
+	 *  it; a dongle drops it as unknown. */
+	REMAPPR_RADIO_REPORT_POLL      = 0x0D,
 };
 
 #define REMAPPR_RADIO_HDR_LEN      2U
@@ -223,6 +229,7 @@ enum remappr_radio_report {
 #define REMAPPR_RADIO_GAMEPAD_HAT_CENTRED 8U /**< hat value for "no direction" */
 /** KBD_EXT: NKRO bitmap bytes 15..20 (usages 0x78..0xA7). */
 #define REMAPPR_RADIO_KBD_EXT_PAYLOAD   6U
+#define REMAPPR_RADIO_POLL_PAYLOAD      4U /**< u32 LE follower send time */
 /** Initialiser for the neutral gamepad payload: no buttons, hat centred,
  *  every axis at 0. What the dongle drives when the joystick's link drops.
  *  Lists all 17 bytes, so an unsized array takes the full payload size. */

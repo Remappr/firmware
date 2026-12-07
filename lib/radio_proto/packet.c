@@ -33,6 +33,10 @@ static int fixed_payload_len(uint8_t report)
 		return REMAPPR_RADIO_GAMEPAD_PAYLOAD;
 	case REMAPPR_RADIO_REPORT_KBD_EXT:
 		return REMAPPR_RADIO_KBD_EXT_PAYLOAD + REMAPPR_RADIO_PEER_AGE_LEN;
+#if defined(CONFIG_REMAPPR_PEER_LINK)
+	case REMAPPR_RADIO_REPORT_POLL:
+		return REMAPPR_RADIO_POLL_PAYLOAD;
+#endif
 	case REMAPPR_RADIO_REPORT_REVOKE:
 		return 0; /* sealed empty payload: the report type + MIC is the signal */
 	case REMAPPR_RADIO_REPORT_CTRL:
@@ -61,6 +65,9 @@ int remappr_radio_mic_len(uint8_t report)
 	case REMAPPR_RADIO_REPORT_BATTERY:
 	case REMAPPR_RADIO_REPORT_GAMEPAD:
 	case REMAPPR_RADIO_REPORT_KBD_EXT:
+#if defined(CONFIG_REMAPPR_PEER_LINK)
+	case REMAPPR_RADIO_REPORT_POLL:
+#endif
 		return REMAPPR_RADIO_MIC_INPUT;
 	case REMAPPR_RADIO_REPORT_CTRL:
 	case REMAPPR_RADIO_REPORT_REVOKE:
