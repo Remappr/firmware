@@ -38,6 +38,8 @@
 LOG_MODULE_DECLARE(remappr_node_bus, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 
 /* An auto port is the node's only port, so there is at most one esb-peer port. */
+/* Hub silence that turns the radio role: 2.5 keepalives (40 ms) of no frame. */
+#define ESB_ROLE_SILENT_US 100000U
 static struct nb_port *esb_port;
 
 /* The member's input events, mini-hub thread -> node-bus thread. Deep enough for
@@ -47,6 +49,7 @@ static uint32_t unlinked_since_ms;
 static enum remappr_peer_bond_side bond_side;
 static bool was_linked;
 static bool linked_once; /* the link was up since the port started */
+static bool hub_at_loss; /* the radio ran the hub when the link last dropped */
 
 static bool esb_linked(void)
 {
@@ -194,13 +197,21 @@ static void esb_service(struct nb_port *p, uint32_t now)
 {
 	esb_take_input(p);
 
-	const bool linked = esb_linked();
 	const enum remappr_phy_role cur = remappr_phy_get_role();
+	/* A hub whose member went quiet for a few keepalives counts as unlinked
+	 * here, so a follower that ran the hub turns to the device as soon as its
+	 * coordinator took the hub (the election misses its beacons in 300 ms). */
+	const bool linked = (cur == REMAPPR_PHY_ROLE_HUB)
+				    ? remappr_peer_hub_heard_within(ESB_ROLE_SILENT_US)
+				    : esb_linked();
 	enum remappr_phy_role want;
 
 	if (linked && !was_linked) {
 		bond_side = remappr_peer_bond_side(); /* a pairing may have changed it */
 		linked_once = true;
+	}
+	if (!linked && was_linked) {
+		hub_at_loss = cur == REMAPPR_PHY_ROLE_HUB;
 	}
 	if (linked || p->dir == NB_UPSTREAM) {
 		unlinked_since_ms = now;
@@ -215,7 +226,18 @@ static void esb_service(struct nb_port *p, uint32_t now)
 		.hub_first = remappr_peer_esb_pairing_hub() ||
 			     (bond_side == REMAPPR_PEER_BOND_HUB && !linked_once),
 		.linked = linked,
-		.joined = p->dir == NB_UPSTREAM && p->child == NB_CHILD_READY,
+		/* The election is settled: our coordinator admitted us, or we
+		 * granted a short-id to a member whose heartbeat says it follows
+		 * (not a stale main that faces us too). The coordinator sees it
+		 * first (before the member's time sync), so it turns before the
+		 * member does: a member that turned first would drop the link
+		 * before its coordinator ever saw it join. */
+		.joined = (p->dir == NB_UPSTREAM)
+				  ? p->child == NB_CHILD_READY
+				  : p->join.state >= REMAPPR_JOIN_TIME_SYNC &&
+					    p->join.state <= REMAPPR_JOIN_READY &&
+					    p->peer_status_seen && p->peer_role == 0U,
+		.hub_at_loss = hub_at_loss,
 	};
 
 	want = remappr_peer_esb_want_role(&st, cur, now - unlinked_since_ms,

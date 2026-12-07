@@ -75,6 +75,11 @@ int remappr_peer_hub_send_ctrl(const uint8_t *frame, size_t len);
  *  roster horizon (1.5 s). */
 bool remappr_peer_hub_linked(void);
 
+/** remappr_peer_hub_linked(), and a frame arrived within @p us: a member
+ *  sends every keepalive, so a short silence already means it left (the
+ *  radio role turns on it; presence keeps the roster horizon). */
+bool remappr_peer_hub_heard_within(uint32_t us);
+
 /** Which side of the stored bond this half is. */
 enum remappr_peer_bond_side {
 	REMAPPR_PEER_BOND_NONE = 0, /* unbonded */
@@ -97,7 +102,8 @@ struct remappr_peer_esb_state {
 	bool member;      /* the bond names this half as the member */
 	bool hub_first;   /* run the hub while unlinked (see above) */
 	bool linked;      /* the radio link is up */
-	bool joined;      /* a follower that joined a coordinator over this port */
+	bool joined;      /* we joined our coordinator, or admitted our member */
+	bool hub_at_loss; /* the radio ran the hub when the link last dropped */
 };
 
 /**
@@ -106,11 +112,12 @@ struct remappr_peer_esb_state {
  * a pairing half are found before an election ran. Otherwise a follower runs
  * the device role, except that while linked it keeps its role until it joined
  * a coordinator (the election runs over this link). A coordinator runs the
- * hub, except one that paired as the member: while unlinked it alternates
- * device and hub every @p yield_ms (device first, from @p unlinked_ms = 0), so
- * two halves that both won an election alone (both on a host) still find each
- * other; the election over the link then decides. Linked, a coordinator keeps
- * the role that linked. Pure.
+ * hub, except one that paired as the member: linked, it keeps the role that
+ * linked until its follower joined, then runs the hub (the follower turns to
+ * the device at the same point); unlinked, it alternates every @p yield_ms,
+ * from @p unlinked_ms = 0 starting with the role it ran when the link dropped
+ * (the device from boot), so two halves that both won an election alone (both
+ * on a host) still find each other, and a swapped pair relinks at once. Pure.
  */
 static inline enum remappr_phy_role
 remappr_peer_esb_want_role(const struct remappr_peer_esb_state *s, enum remappr_phy_role cur,
@@ -132,9 +139,11 @@ remappr_peer_esb_want_role(const struct remappr_peer_esb_state *s, enum remappr_
 		return REMAPPR_PHY_ROLE_HUB;
 	}
 	if (linked && cur != REMAPPR_PHY_ROLE_NONE) {
-		return cur;
+		return s->joined ? REMAPPR_PHY_ROLE_HUB : cur;
 	}
-	return ((unlinked_ms / yield_ms) % 2U == 0U) ? REMAPPR_PHY_ROLE_DEV : REMAPPR_PHY_ROLE_HUB;
+	const bool first_phase = (unlinked_ms / yield_ms) % 2U == 0U;
+
+	return (first_phase == s->hub_at_loss) ? REMAPPR_PHY_ROLE_HUB : REMAPPR_PHY_ROLE_DEV;
 }
 
 /** Start the mini-hub (the radio must be the hub role's). No-op if running. */
