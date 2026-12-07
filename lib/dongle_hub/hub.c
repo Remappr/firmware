@@ -266,6 +266,13 @@ static int route_input(struct remappr_hub *hub, uint8_t pipe,
 			(v->payload_len >= REMAPPR_RADIO_BATTERY_PAYLOAD) ? payload[1] : 0U);
 		return 0;
 
+#if defined(CONFIG_REMAPPR_PEER_LINK)
+	case REMAPPR_RADIO_REPORT_POLL:
+		out->poll_us = (uint32_t)payload[0] | ((uint32_t)payload[1] << 8) |
+			       ((uint32_t)payload[2] << 16) | ((uint32_t)payload[3] << 24);
+		return REMAPPR_HUB_ACT_POLL;
+#endif
+
 	default:
 		return REMAPPR_RP_EBADTYPE;
 	}
