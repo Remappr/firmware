@@ -11,10 +11,9 @@
  *
  * Stock nrf52840dk map: boot@0 (48K) / slot0@c000 (472K, code-partition) /
  * slot1@82000 (472K) / storage@f8000 (32K). With no MCUboot the app links from
- * 0x0 and slot1 is dead space — reclaim its top for the two 32 KiB config
- * slots, placed immediately below the stock storage partition (bonds/NVS, kept
- * as-is). config_a ends exactly where config_b begins, config_b ends exactly at
- * storage: no gap, no overlap. The app is far smaller than 0xe8000.
+ * 0x0 and slot1 is dead space — reclaim its top for the two config
+ * slots, below the stock storage partition (bonds/NVS, kept as-is). config_a
+ * ends exactly where config_b begins: no gap, no overlap. The app is far smaller than 0xe8000.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -23,17 +22,19 @@
 
 &flash0 {
 	partitions {
-		/* Sized to a single keyboard's config cap
-		 * (CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES 8 KiB, asserted in
-		 * device_config.c). 0xec000-0xf8000 is unallocated. */
+		/* Sized to the largest keyboard config cap built here
+		 * (CONFIG_REMAPPR_DEVICE_CONFIG_MAX_BYTES, asserted in
+		 * device_config.c): 16 KiB for a cluster member on the node bus
+		 * (the esb_peer scenario), 8 KiB for a single keyboard.
+		 * 0xf0000-0xf8000 is unallocated. */
 		config_a_partition: partition@e8000 {
 			label = "config-a";
-			reg = <0x000e8000 0x00002000>;
+			reg = <0x000e8000 0x00004000>;
 		};
 
-		config_b_partition: partition@ea000 {
+		config_b_partition: partition@ec000 {
 			label = "config-b";
-			reg = <0x000ea000 0x00002000>;
+			reg = <0x000ec000 0x00004000>;
 		};
 	};
 };
