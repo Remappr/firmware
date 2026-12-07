@@ -229,7 +229,7 @@ tests:
       - FILE_SUFFIX=keyboard
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE="radio_local_keyboard.conf;election_keyboard.conf;esb_peer.conf"
-      - remappr_EXTRA_DTC_OVERLAY_FILE=boards/nrf52840dk_nrf52840_esb_peer.overlay
+      - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_esb_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
 
   # ---- promicro nRF52840 (nice!nano-class, UF2) ----------------------------
   app.remappr.keyboard.promicro_nrf52840:

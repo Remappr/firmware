@@ -145,6 +145,15 @@ config REMAPPR_CLUSTER_ESB_PEER_YIELD_MS
 	  so two halves that both won an election alone (both on a host) still
 	  link; the election over the link then decides (§8.4).
 
+config REMAPPR_CLUSTER_ESB_PEER_HUB_STACK
+	int "Mini-hub thread stack (bytes)"
+	depends on REMAPPR_CLUSTER_ESB_PEER
+	default 4096
+	help
+	  The coordinator's mini-hub thread runs the pairing handshake
+	  (X25519, HKDF) as well as its windows (§8.4); 2048 overflowed on
+	  the first pairing (D6 HIL).
+
 config REMAPPR_CLUSTER_ESB_PEER_INPUT_Q
 	int "Member input events queued for the node bus"
 	depends on REMAPPR_CLUSTER_ESB_PEER
