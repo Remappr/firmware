@@ -1406,9 +1406,11 @@ link.
   through the `lib/peer_link` hub queue, one ACK payload at a time.
 - *Node bus*: an `esb-peer` chunk carries 62 stream bytes, so a sealed chunk
   fits an ACK payload beside the container's flags.
-- *Left for part 8c-2*: the code peer images no longer build in
-  `lib/radio_link` and `radio_link.c` (the part 4a turn-taking, its capture age,
-  the part 5 beacon hook) goes in its own change.
+- *Part 8c-2*: what peer images no longer build is gone from `lib/radio_link`
+  and `radio_link.c`: the part 4a turn-taking (`REMAPPR_RADIO_LINK_INPUT_FIRST`)
+  and its tests, the part 4b capture age there (the wire's age stays in
+  `radio_proto`, `dongle_hub` and `lib/peer_link`), the part 5 beacon hook and
+  the device-role suspend. Dongle images are unchanged.
 
 ---
 

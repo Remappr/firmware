@@ -263,12 +263,6 @@ struct remappr_link_config {
 	uint32_t ctrl_grace_us;        /**< §6 relay flap-hold after a CTRL RX; 0 = default */
 	uint8_t  retry_periods;        /**< 0 = default */
 	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
-#if defined(CONFIG_REMAPPR_RADIO_LINK_INPUT_FIRST)
-	/** ESB peer link (docs/universal-device-model.md §8.4): input is not held
-	 *  behind a staged CTRL frame; while both wait they take turns. 0 = the
-	 *  dongle rule (input waits until the §6 reply is ACKed). */
-	bool     input_first;
-#endif
 	/** Consecutive unanswered session-resumes (while synced) before the node
 	 *  slows its resume retries (REMAPPR_LINK_RESUME_SLOW_US). 0 = default. */
 	uint16_t resume_backoff_after;
@@ -340,10 +334,6 @@ struct remappr_link {
 	/* ctrl_pend was this pass's uplink: a TX failure the radio reports is its. */
 	bool     ctrl_in_flight;
 	uint8_t  ctrl_pend_retries;
-#if defined(CONFIG_REMAPPR_RADIO_LINK_INPUT_FIRST)
-	/* cfg.input_first: the next owner slot goes to CTRL if both wait. */
-	bool     ctrl_turn;
-#endif
 	/* §9.2 FRAG tail: sealed reply frames waiting to be promoted into ctrl_pend
 	 * as each in-flight frame ACKs (ring; ctrl_pend is the head/frame-in-flight,
 	 * these are the 1..N behind it). remappr_link_send_ctrl seals a fragment into
@@ -415,7 +405,7 @@ struct remappr_link {
 	 * order the dongle expects. mouse_in_flight: this service pass's uplink
 	 * carried mouse_frame, so the ACK verdict that follows belongs to it. */
 	uint8_t  mouse_frame[REMAPPR_RADIO_HDR_LEN + REMAPPR_RADIO_MOUSE_PAYLOAD +
-			     REMAPPR_RADIO_PEER_AGE_LEN + REMAPPR_RADIO_MIC_INPUT];
+			     REMAPPR_RADIO_MIC_INPUT];
 	uint8_t  mouse_frame_len;
 	uint8_t  mouse_retries;
 	bool     mouse_in_flight;
@@ -444,18 +434,6 @@ struct remappr_link {
 	uint8_t  consumer_reps;
 	uint8_t  system;
 	uint8_t  system_reps;
-#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
-	/* §8.4 capture age: when each held input reached the link (glue clock,
-	 * remappr_link_input_at); a queued state keeps its own. */
-	uint32_t in_at_us;
-	uint32_t kbd_at_us;
-	uint32_t kbd_q_at_us[REMAPPR_LINK_KBD_QUEUE_DEPTH];
-	uint32_t kbd_ext_at_us;
-	uint32_t kbd_ext_q_at_us[REMAPPR_LINK_KBD_QUEUE_DEPTH];
-	uint32_t mouse_at_us;   /* the oldest motion in the accumulator */
-	uint32_t consumer_at_us;
-	uint32_t system_at_us;
-#endif
 
 	/* §16 adaptive hop map: the RF channel our last uplink went unACKed on
 	 * (0 = nothing to report). Set by remappr_link_note_tx_fail() from the
@@ -728,13 +706,6 @@ int remappr_link_input_consumer(struct remappr_link *link, uint16_t usage);
 
 /** System-control usage (full-state, 0 = release): sent k times. */
 int remappr_link_input_system(struct remappr_link *link, uint8_t usage);
-
-#if defined(CONFIG_REMAPPR_RADIO_PEER_AGE)
-/** When the next input call's state reached the radio (the glue's µs clock,
- *  as passed to remappr_link_service). Its report carries now - @p at_us as
- *  the §8.4 capture age. */
-void remappr_link_input_at(struct remappr_link *link, uint32_t at_us);
-#endif
 
 #ifdef __cplusplus
 }
