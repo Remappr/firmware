@@ -511,6 +511,43 @@ Side is used twice:
 - **Late side** (inferred) only sets the position base; side-gated parts wait in
   deferred init until it is known.
 
+**Rulings (D7, 2026-12-08).**
+
+- *USB attached* means USB is the active host link (enumerated, the USB sink
+  picked by `remappr_host_link`). No VBUS pin: a half on a charger with no
+  host is not the USB half.
+- *USB side* is a build-time product fact: JSON `usbSide` → board-gen → the
+  `usb-side` property of the `remappr,cluster-port` / `remappr,node-bus-port`
+  node (beside `side-gpios`), left when absent. It is not in the config blob
+  (§1, hardware facts are built in).
+- *Complement* only when the side map has two sides, and only from a peer side
+  that came from a strap, a stored side or the USB rule, never from a side
+  that was itself a complement, so two halves cannot infer each other in a
+  loop.
+- *Remembered*: an inferred side is stored under its own key
+  (`remappr/cluster/side_inf`: `u8 side, u8 flags`, bit0 = from a complement)
+  and is the half's side from the next boot on (an early side, source
+  INFERRED). Moving the USB cable later never swaps the halves. `SET_SIDE`
+  0xFF clears the stored and the remembered side; a factory reset clears both.
+  A half infers only while it has no side at all.
+- *Conflict* (both halves on one side): the higher source keeps it; on a tie
+  the USB half keeps it, else the coordinator. The other half runs the
+  complement as its *effective* side for this session (not stored), and the
+  cluster reports it (`GET_CLUSTER_INFO` flags bit2; the client warns). Both
+  halves decide alone from the same inputs, so they agree without a message.
+- *Side-gated parts* settle once per boot, on the first side known (early or
+  late). A later change (a conflict, `SET_SIDE`, a late complement) moves the
+  position base at once (the half re-sends its HELLO, the D3 re-HELLO, and the
+  coordinator re-places it), but the parts switch only on the next boot.
+- *Wire*: the HELLO side tail stays; a follower never gets the coordinator's
+  HELLO, so the side also rides the HEARTBEAT both ways: a side tail
+  (`u8 side, u8 side_source, u8 flags`: bit0 from a complement, bit1 USB is
+  this half's host link, bit2 effective side differs from the claimed one)
+  after the power byte (or the status tail without it), when the sender
+  advertises the new `REMAPPR_NODE_CAP_SIDE_STATUS` (bit 20). The side and
+  source in it are the claimed ones; the conflict rule needs them, not the
+  effective side.
+
 ### 5.3 Side-stable numbering
 
 Today, mode-A self-placement numbers followers **after the coordinator's own
@@ -824,7 +861,7 @@ gates every namespace since client #132 (`KNOWN_NS_VERSION`).
 
 | Op | Verb | Sealed | Request | Response |
 | --- | --- | --- | --- | --- |
-| 0x01 | GET_CLUSTER_INFO | no | — | `u64 id, u8 id_source, u8 mode, u8 fwd_mode, u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side`, then append-only `u8 flags` (bit0 id locked, §5.1; bit1 skew: a member runs alone because of its version, §5.9) |
+| 0x01 | GET_CLUSTER_INFO | no | — | `u64 id, u8 id_source, u8 mode, u8 fwd_mode, u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side`, then append-only `u8 flags` (bit0 id locked, §5.1; bit1 skew: a member runs alone because of its version, §5.9; bit2 side conflict: a half runs the complement of its claimed side, §5.2) |
 | 0x02 | GET_MEMBERS | no | `u8 start` | paged: `u8 total, u8 count, count × {u16 short_id, u8 uid[8], u8 side, u32 function_bits, u8 link (transport), u8 role, u8 battery_soc, u8 fw_major, u8 fw_minor, u8 fw_patch, u16 position_base}` |
 | 0x03 | SET_CLUSTER_ID | **yes** | `u64 id` (0 = clear to minted) | status |
 | 0x04 | SET_SIDE | **yes** | `u16 short_id, u8 side` (0xFF = clear to inferred) | status |
@@ -1783,6 +1820,25 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
 - **Goal:** USB-half and complement inference; conflict rules (two strapped
   lefts, two app-set sides); side-gated part deferred init.
 - **HIL:** reversible-PCB build on both bench Nucleos.
+- **Rulings 2026-12-08** (§5.2): all seven taken as recommended.
+- **Parts:**
+  1. Side resolution: a pure core (claimed side, effective side, conflict)
+     with unit tests; `cluster.c` gets the remembered key, the USB-half rule
+     (host-link observer), the complement, `SET_SIDE` 0xFF clearing both
+     keys and the re-HELLO on a change; the HEARTBEAT side tail; the
+     `GET_CLUSTER_INFO` flag; `control_cli` mirrored. Only cluster images
+     grow.
+  2. Client: the flag and the side source in the cluster view, a warning on a
+     conflict (client PR to `feat`).
+  3. Board-gen: `usbSide` and part `side` in JSON → devicetree; the
+     `usb-side` binding.
+  4. Side-gated parts: `side` on part nodes, the part registry holding them
+     unsettled until the side is known (§2.2), once per boot; the same-image
+     split shield.
+  5. HIL: the U5A5 and the U575 on the node-bus USART, one image, a jumper
+     as the strap on one, the U5A5's USB with control HID only, the slider
+     side-gated; strap, USB-half, complement, remembered side across a cable
+     move, both conflicts.
 
 ---
 
