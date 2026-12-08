@@ -19,6 +19,7 @@
 		uart = <&nb_uart>;
 		direction = "downstream";
 		label = "nb0";
+		usb-side = "right";
 		status = "okay";
 	};
 };

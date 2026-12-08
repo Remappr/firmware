@@ -553,6 +553,9 @@ Side is used twice:
   the control interface counts too. A half with a side free to infer takes a
   peer's complement before the USB rule. Only a half with a side map (the
   keyboard's) infers at all. `GET_CLUSTER_INFO` appends `u8 my_side_source`.
+- *Built (part 3)*: `usb-side` is a string enum (`left`, `right`) read as its
+  index, so it equals the side value. JSON `board.usbSide` is one product-wide
+  field, written on every node-bus port.
 
 ### 5.3 Side-stable numbering
 
@@ -1836,11 +1839,10 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
      grow.
   2. Client: the flag and the side source in the cluster view, a warning on a
      conflict (client PR to `feat`).
-  3. Board-gen: `usbSide` and part `side` in JSON → devicetree; the
-     `usb-side` binding.
-  4. Side-gated parts: `side` on part nodes, the part registry holding them
-     unsettled until the side is known (§2.2), once per boot; the same-image
-     split shield.
+  3. Board-gen: `usbSide` in JSON → devicetree; the `usb-side` binding.
+  4. Side-gated parts: part `side` in JSON → devicetree (the client schema
+     refuses it until then), the part registry holding them unsettled until
+     the side is known (§2.2), once per boot; the same-image split shield.
   5. HIL: the U5A5 and the U575 on the node-bus USART, one image, a jumper
      as the strap on one, the U5A5's USB with control HID only, the slider
      side-gated; strap, USB-half, complement, remembered side across a cable
