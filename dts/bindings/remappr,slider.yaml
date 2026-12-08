@@ -21,7 +21,7 @@ description: |
 
 compatible: "remappr,slider"
 
-include: ["remappr,part-settings.yaml"]
+include: [base.yaml, "remappr,part-settings.yaml"]
 
 properties:
   io-channels:

@@ -27,3 +27,13 @@ tests:
     extra_configs:
       - CONFIG_REMAPPR_CLUSTER_ID=0x1234
       - CONFIG_REMAPPR_CLUSTER_ID_LOCK=y
+  remappr.cluster.side_parts:
+    # Side-gated parts (§5.2, D7 part 4): the first side starts its list.
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr cluster
+    extra_args: "DTC_OVERLAY_FILE=app.overlay;side_parts.overlay"
+    extra_configs:
+      - CONFIG_REMAPPR_PART=y

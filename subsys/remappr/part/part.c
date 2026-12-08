@@ -25,6 +25,7 @@
 
 #include <remappr/config_blob.h>
 #include <remappr/part_registry.h>
+#include <remappr/side_parts.h>
 
 #if defined(CONFIG_REMAPPR_MODULE_MGR)
 #include <remappr/module_mgr.h>
@@ -54,6 +55,35 @@ static K_WORK_DELAYABLE_DEFINE(settle_work, settle_handler);
 static uint16_t settle_tries;
 static bool started;
 
+#if IS_ENABLED(CONFIG_REMAPPR_SIDE_PARTS)
+/* §5.2 (D7 part 4): a part gated to the other side has no index at all, so the
+ * list, the settle retries and every other walk skip it. */
+uint8_t remappr_part_count(void)
+{
+	size_t n = 0;
+
+	for (const struct remappr_part *p = _remappr_part_list_start; p < _remappr_part_list_end;
+	     p++) {
+		n += remappr_side_parts_absent(p->dev) ? 0U : 1U;
+	}
+	return (uint8_t)MIN(n, (size_t)UINT8_MAX);
+}
+
+const struct remappr_part *remappr_part_at(uint8_t index)
+{
+	for (const struct remappr_part *p = _remappr_part_list_start; p < _remappr_part_list_end;
+	     p++) {
+		if (remappr_side_parts_absent(p->dev)) {
+			continue;
+		}
+		if (index == 0U) {
+			return p;
+		}
+		index--;
+	}
+	return NULL;
+}
+#else
 uint8_t remappr_part_count(void)
 {
 	/* A part index is one byte on the wire. */
@@ -66,6 +96,14 @@ const struct remappr_part *remappr_part_at(uint8_t index)
 {
 	return (index < remappr_part_count()) ? &_remappr_part_list_start[index] : NULL;
 }
+#endif
+
+/* Part @p i of the view above (only the side-gated build filters it). */
+#if IS_ENABLED(CONFIG_REMAPPR_SIDE_PARTS)
+#define PART(i) remappr_part_at(i)
+#else
+#define PART(i) (&_remappr_part_list_start[i])
+#endif
 
 int remappr_part_find(uint8_t cls, uint8_t id)
 {
@@ -75,7 +113,7 @@ int remappr_part_find(uint8_t cls, uint8_t id)
 int remappr_part_find_next(uint8_t from, uint8_t cls, uint8_t id)
 {
 	for (uint8_t i = from; i < remappr_part_count(); i++) {
-		const struct remappr_part_desc *d = _remappr_part_list_start[i].desc;
+		const struct remappr_part_desc *d = PART(i)->desc;
 
 		if (d->cls == cls && remappr_part_setting_find(d, id) != NULL) {
 			return i;
@@ -87,7 +125,7 @@ int remappr_part_find_next(uint8_t from, uint8_t cls, uint8_t id)
 int remappr_part_index_of(const void *dev)
 {
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		if (_remappr_part_list_start[i].dev == dev) {
+		if (PART(i)->dev == dev) {
 			return i;
 		}
 	}
@@ -99,7 +137,7 @@ int remappr_part_class_rank(const void *dev, uint8_t cls)
 	int rank = 0;
 
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		const struct remappr_part *part = &_remappr_part_list_start[i];
+		const struct remappr_part *part = PART(i);
 
 		if (part->desc->cls != cls) {
 			continue;
@@ -117,7 +155,7 @@ uint8_t remappr_part_class_count(uint8_t cls)
 	uint8_t n = 0U;
 
 	for (uint8_t i = 0; i < remappr_part_count(); i++) {
-		if (_remappr_part_list_start[i].desc->cls == cls) {
+		if (PART(i)->desc->cls == cls) {
 			n++;
 		}
 	}
@@ -533,7 +571,7 @@ void remappr_part_result_save(uint8_t index, uint8_t ch, uint8_t proc)
 static const struct remappr_part_desc *desc_at(const void *ctx, uint8_t index)
 {
 	ARG_UNUSED(ctx);
-	return _remappr_part_list_start[index].desc;
+	return PART(index)->desc;
 }
 
 int remappr_part_config_check(const uint8_t *blob, size_t len)
@@ -562,6 +600,15 @@ static void settle_restart(void)
 	settle_tries = 0U;
 	(void)k_work_reschedule(&settle_work, K_NO_WAIT);
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_SIDE_PARTS)
+void remappr_part_resettle(void)
+{
+	k_mutex_lock(&part_lock, K_FOREVER);
+	settle_restart();
+	k_mutex_unlock(&part_lock);
+}
+#endif
 
 int remappr_part_config_apply(const uint8_t *blob, size_t len)
 {

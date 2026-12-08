@@ -2,6 +2,7 @@
 
 zephyr_library()
 zephyr_library_sources(cluster.c)
+zephyr_library_sources_ifdef(CONFIG_REMAPPR_SIDE_PARTS side_parts.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_CLUSTER_FWD cluster_fwd.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_CLUSTER_UPLINK cluster_uplink.c)
 zephyr_library_sources_ifdef(CONFIG_REMAPPR_CLUSTER_RELAY cluster_relay.c)
