@@ -652,6 +652,10 @@ static void kb_apply_cluster(const uint8_t *buf, size_t len, uint16_t num_positi
 
 	int rc = kb_apply_cluster_sides(buf, len);
 
+#if defined(CONFIG_REMAPPR_CLUSTER)
+	/* §5.2: a half infers its side only against a side map. */
+	remappr_cluster_set_side_count((rc == REMAPPR_CONFIG_OK) ? cfg_cluster_side_count : 0U);
+#endif
 	if (rc == REMAPPR_CONFIG_OK) {
 		rc = remappr_config_decode_cluster(buf, len, cfg_cluster_nodes,
 						   ARRAY_SIZE(cfg_cluster_nodes), &cfg_cluster);

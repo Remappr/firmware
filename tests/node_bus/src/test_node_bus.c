@@ -21,10 +21,14 @@
 #include <remappr/node_election.h>
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
+#include <remappr/cluster.h>    /* §5.2 side resolution */
 #include <remappr/cluster_ns.h> /* REMAPPR_CLUSTER_REFUSE_* */
 #include <remappr/config_blob.h> /* REMAPPR_FWD_MODE_*, personality decoders */
 #include <remappr/link_profile.h> /* N6 baud-switch: link profile + knob limits */
 #include <remappr/power_svc.h>    /* §5.8 cluster power */
+
+/* §5.2 side tail, last in a cluster image's HEARTBEAT. */
+#define HB_SIDE_LEN (IS_ENABLED(CONFIG_REMAPPR_CLUSTER) ? REMAPPR_NODE_HB_SIDE_LEN : 0U)
 
 /* §5.8: a peer HEARTBEAT with the 4-byte hash base, the status tail and the
  * power byte (the peer advertises ROLE_STATUS | POWER_LEVEL). */
@@ -1896,15 +1900,23 @@ ZTEST_SUITE(node_bus_elect_mac, NULL, NULL, NULL, NULL, NULL);
 
 /* ---- §5.8 cluster power ---------------------------------------------------- */
 
+/* The child's claimed side, sent as a side tail when it advertises SIDE_STATUS. */
+__maybe_unused static uint8_t pw_side = REMAPPR_SIDE_NONE;
+__maybe_unused static uint8_t pw_side_source;
+
 __maybe_unused static void pw_heartbeat(uint16_t src, uint8_t power)
 {
-	const uint8_t pl[4 + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN] = {
+	const uint8_t pl[4 + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN +
+			 REMAPPR_NODE_HB_SIDE_LEN] = {
 		0, 0, 0, 0,  /* config hash 0 */
 		0, 0, 0, 0,  /* role follower, term 0, flags 0 */
 		power,
+		pw_side, pw_side_source, 0, /* §5.2 side tail */
 	};
+	const bool side = (nb_hello_caps & REMAPPR_NODE_CAP_SIDE_STATUS) != 0U;
 
-	inject_control(REMAPPR_PKT_HEARTBEAT, src, pl, sizeof(pl));
+	inject_control(REMAPPR_PKT_HEARTBEAT, src, pl,
+		       sizeof(pl) - (side ? 0U : REMAPPR_NODE_HB_SIDE_LEN));
 }
 
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER) && !IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -1926,8 +1938,9 @@ ZTEST(node_bus_power_main, test_child_activity_and_held)
 	(void)tx_has_control(REMAPPR_PKT_NONE);
 	k_sleep(K_MSEC(60));
 	zassert_true(tx_get_control(REMAPPR_PKT_HEARTBEAT, hb, &hb_len), "no heartbeat");
-	zassert_equal(hb_len, 4U + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN,
-		      "heartbeat carries the power byte");
+	zassert_equal(hb_len, 4U + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN +
+				      HB_SIDE_LEN,
+		      "heartbeat carries the power byte (and the §5.2 side tail)");
 
 	/* Keep the child alive while the clock runs down, then type on it. */
 	for (int i = 0; i < 4; i++) {
@@ -1956,6 +1969,35 @@ ZTEST(node_bus_power_main, test_child_activity_and_held)
 	zassert_false(remappr_power_svc_held(), "a departed child holds nothing");
 	nb_hello_caps = 0U;
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+/* §5.2: a child's side tail rides after its power byte; a strapped left peer
+ * makes this half the right one, and the child leaving keeps that side. */
+ZTEST(node_bus_power_main, test_peer_side_tail)
+{
+	const uint16_t child = 9;
+	struct remappr_cluster_ident me;
+
+	remappr_cluster_set_side_count(2);
+	nb_hello_caps = REMAPPR_NODE_CAP_ROLE_STATUS | REMAPPR_NODE_CAP_POWER_LEVEL |
+			REMAPPR_NODE_CAP_SIDE_STATUS;
+	pw_side = REMAPPR_SIDE_LEFT;
+	pw_side_source = REMAPPR_SIDE_SRC_STRAP;
+	drive_main_to_ready(child);
+	pw_heartbeat(child, 0U);
+	k_sleep(K_MSEC(40));
+	remappr_cluster_ident_get(&me);
+	zassert_equal(me.side, REMAPPR_SIDE_RIGHT, "the complement of the child's left");
+	zassert_equal(me.side_source, REMAPPR_SIDE_SRC_INFERRED);
+
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS + 100));
+	zassert_false(remappr_node_bus_port_ready(0), "child departed");
+	remappr_cluster_ident_get(&me);
+	zassert_equal(me.side, REMAPPR_SIDE_RIGHT, "an inferred side stays");
+	nb_hello_caps = 0U;
+	pw_side = REMAPPR_SIDE_NONE;
+}
+#endif
 
 ZTEST_SUITE(node_bus_power_main, NULL, nb_setup, NULL, NULL, NULL);
 
@@ -2019,7 +2061,7 @@ ZTEST(node_bus_power_node, test_follow_parent_level)
 	uint16_t hb_len = 0;
 
 	zassert_true(tx_get_control(REMAPPR_PKT_HEARTBEAT, hb, &hb_len), "no heartbeat");
-	zassert_true(hb[hb_len - 1U] & REMAPPR_NODE_HB_POWER_HELD, "HELD goes up");
+	zassert_true(hb[hb_len - 1U - HB_SIDE_LEN] & REMAPPR_NODE_HB_POWER_HELD, "HELD goes up");
 	remappr_power_svc_hold(false);
 
 	pw_heartbeat(0, REMAPPR_POWER_SLEEP);

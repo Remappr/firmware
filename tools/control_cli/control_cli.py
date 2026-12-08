@@ -220,6 +220,7 @@ from remappr_proto import (
     decode_cluster_members,
     latency_percentile_us,
     side_name,
+    SIDE_SOURCES,
     function_names,
     hw_cap_names,
     hw_caps_of,
@@ -860,7 +861,10 @@ def cmd_cluster_info(ctrl: Control, short_id: int = 0) -> None:
     print(f"  forwarding    : {'physical (mode A)' if i['fwd_mode'] else 'resolved (mode B)'}")
     print(f"  coordinator   : {i['coordinator']}")
     print(f"  members       : {i['member_count']}")
-    print(f"  this node     : short-id {i['my_short_id']}, side {side_name(i['my_side'])}")
+    src = i["my_side_source"]
+    print(f"  this node     : short-id {i['my_short_id']}, side {side_name(i['my_side'])}"
+          f"{f' ({SIDE_SOURCES.get(src, src)})' if src is not None else ''}"
+          f"{' CONFLICT: runs the complement of its claimed side' if i['side_conflict'] else ''}")
 
 
 def cmd_cluster_members(ctrl: Control, short_id: int = 0) -> None:
