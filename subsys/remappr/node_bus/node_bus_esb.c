@@ -140,7 +140,7 @@ static bool esb_present(struct nb_port *p)
 	return esb_linked();
 }
 
-/* An older beacon no longer speaks for the link (12 periods of 8 ms). */
+/* An older POLL echo no longer speaks for the link (2.5 keepalives of 40 ms). */
 #define ESB_BEACON_FRESH_US 100000U
 
 bool nb_esb_time_sample(uint32_t now, struct remappr_sync_sample *s)
