@@ -607,9 +607,9 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			bool have = remappr_timesync_compute(resp.t1, resp.t2, resp.t3, t4,
 							     &sample) == REMAPPR_NP_OK;
 #if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-			/* §8.4: the 8 ms downlink window skews this exchange by up to
-			 * ±4 ms; the beacon gives the offset, the RESP only the
-			 * parent's root offset to chain to. */
+			/* §8.4: the RESP waits for the follower's next POLL (up to
+			 * 40 ms), which skews this exchange; the POLL echo gives the
+			 * offset, the RESP only the parent's root offset to chain to. */
 			if (p->link == &nb_esb_ops) {
 				have = nb_esb_time_sample(t4, &sample);
 			}
