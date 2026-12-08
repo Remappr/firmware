@@ -23,7 +23,7 @@ CONFIG_REMAPPR_RADIO_PHY_DUAL_ROLE ^remappr_phy_(set|get)_role$          # sourc
 CONFIG_REMAPPR_RADIO_PHY_ACK_LINK  ^esb_(hub_ack_(put|drop|listen)|dev_ptx_init)$
 CONFIG_REMAPPR_PEER_LINK           ^remappr_plink_
 CONFIG_REMAPPR_NODE_BUS            ^remappr_node_bus_
-CONFIG_REMAPPR_CLUSTER             ^remappr_cluster_(init|ident_get|on_peer_id|mint_if_none|hello_fill)$
+CONFIG_REMAPPR_CLUSTER             ^(remappr_cluster_(init|ident_get|on_peer_id|mint_if_none|hello_fill|side_tail|on_peer_side|set_side_count)|remappr_side_(complement|effective)|remappr_usbd_host_attached)$
 CONFIG_REMAPPR_CONTROL_NS_CLUSTER  ^remappr_control_cluster_dispatch$
 CONFIG_REMAPPR_CLUSTER_RELAY       ^remappr_cluster_relay_(op|poll)$
 CONFIG_REMAPPR_CLUSTER_FWD         ^remappr_cluster_fwd_(retry|reset)$

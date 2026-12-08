@@ -463,6 +463,10 @@ enum remappr_node_cap {
 	 * tail (REMAPPR_NODE_HB_POWER_*). Set only by an image with
 	 * CONFIG_REMAPPR_CLUSTER_POWER; a peer without it keeps today's bytes. */
 	REMAPPR_NODE_CAP_POWER_LEVEL = 1u << 19,
+	/* §5.2 side resolution: the HEARTBEAT carries a side tail after the power
+	 * byte, or after the status tail without one (REMAPPR_NODE_HB_SIDE_LEN). Set
+	 * only by an image with CONFIG_REMAPPR_CLUSTER. */
+	REMAPPR_NODE_CAP_SIDE_STATUS = 1u << 20,
 };
 
 /*
@@ -525,6 +529,13 @@ int remappr_rucp_relay_decode(const uint8_t *in, size_t len, struct remappr_rucp
 #define REMAPPR_NODE_HB_POWER_LEN        1U
 #define REMAPPR_NODE_HB_POWER_LEVEL_MASK 0x03U
 #define REMAPPR_NODE_HB_POWER_HELD       (1u << 2)
+
+/*
+ * §5.2 HEARTBEAT side tail, last, when the sender advertises
+ * REMAPPR_NODE_CAP_SIDE_STATUS: u8 side, u8 side_source (the claimed ones, not
+ * the effective side), u8 flags (REMAPPR_SIDE_FLAG_*, cluster_id.h).
+ */
+#define REMAPPR_NODE_HB_SIDE_LEN 3U
 
 /** Decoded HELLO payload (host representation — not the wire layout). Carried
  *  as the payload of a CONTROL frame of type REMAPPR_PKT_HELLO. */

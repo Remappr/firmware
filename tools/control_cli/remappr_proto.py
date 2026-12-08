@@ -399,14 +399,20 @@ def side_name(side: int) -> str:
     return {0: "left", 1: "right", 0xFF: "unknown"}.get(side, f"member {side}")
 
 
+SIDE_SOURCES = {0: "none", 1: "inferred", 2: "stored", 3: "strap"}
+
+
 def decode_cluster_info(d: bytes) -> dict:
-    """GET_CLUSTER_INFO (17 B): u64 id, u8 id_source, u8 mode, u8 fwd_mode,
-    u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side, u8 flags."""
+    """GET_CLUSTER_INFO (17 B, 18 B from D7): u64 id, u8 id_source, u8 mode,
+    u8 fwd_mode, u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side,
+    u8 flags, then u8 my_side_source (None from older firmware)."""
     (cid, src, mode, fwd, coord, count, me, side,
      flags) = struct.unpack_from("<QBBBHBBBB", d)
     return {"id": cid, "id_source": src, "mode": mode, "fwd_mode": fwd,
             "coordinator": coord, "member_count": count, "my_short_id": me,
-            "my_side": side, "locked": bool(flags & 1), "skew": bool(flags & 2)}
+            "my_side": side, "locked": bool(flags & 1), "skew": bool(flags & 2),
+            "side_conflict": bool(flags & 4),
+            "my_side_source": d[17] if len(d) > 17 else None}
 
 
 def decode_cluster_members(d: bytes) -> tuple[int, list[dict]]:

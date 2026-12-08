@@ -4,8 +4,12 @@
  *
  * The id is stored under "remappr/cluster/id" as u64 id (LE) + u8 source, the
  * side SET_SIDE stored under "remappr/cluster/side" as u8. The strap (side-gpios
- * on a node-bus port: active = right) outranks a stored side. The coordinator
- * keeps each member's HELLO identity for the CLUSTER namespace's GET_MEMBERS.
+ * on a node-bus port: active = right) outranks a stored side, which outranks an
+ * inferred one (§5.2, D7): the USB rule or a peer's complement, remembered under
+ * "remappr/cluster/side_inf" as u8 side + u8 flags. Each peer's claimed side
+ * comes in its HEARTBEAT side tail; a half that loses a conflict runs the
+ * complement. The coordinator keeps each member's HELLO identity for the
+ * CLUSTER namespace's GET_MEMBERS.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -27,6 +31,9 @@
 #include <remappr/function.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_uid.h>
+#if IS_ENABLED(CONFIG_REMAPPR_USBD)
+#include <remappr/usbd.h>
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 #include <remappr/peer_esb.h>
 #endif
@@ -51,11 +58,28 @@ LOG_MODULE_REGISTER(remappr_cluster, CONFIG_REMAPPR_NODE_BUS_LOG_LEVEL);
 #define ID_WIRE  9U
 #define SIDE_KEY "remappr/cluster/side"
 #define SYNCED_KEY "remappr/cluster/synced"
+#define SIDE_INF_KEY "remappr/cluster/side_inf"
 
 static struct remappr_cluster_ident ident = {
 	.side = REMAPPR_SIDE_NONE,
 };
 static struct k_spinlock lock;
+
+/* §5.2 side resolution (lock-guarded): this half's claim, each port's peer
+ * claim (zero = none heard) and the side map's side count. */
+#define SIDE_PEERS MAX(1, DT_NUM_INST_STATUS_OKAY(remappr_node_bus_port) + \
+			  DT_NUM_INST_STATUS_OKAY(remappr_cluster_port))
+static struct remappr_side_claim claim = {.side = REMAPPR_SIDE_NONE};
+static struct remappr_side_claim peers[SIDE_PEERS];
+static uint8_t side_count;
+
+/* The USB rule's side: a cluster port's usb-side (board-gen), else left. */
+#define USB_SIDE_OF(node_id) DT_PROP_OR(node_id, usb_side, REMAPPR_SIDE_LEFT),
+static const uint8_t usb_side[] = {
+	DT_FOREACH_STATUS_OKAY(remappr_node_bus_port, USB_SIDE_OF)
+	DT_FOREACH_STATUS_OKAY(remappr_cluster_port, USB_SIDE_OF)
+	REMAPPR_SIDE_LEFT,
+};
 
 /* What the coordinator heard from each member (lock-guarded). */
 static struct remappr_cluster_member members[REMAPPR_ROSTER_MAX];
@@ -228,6 +252,18 @@ static int side_load_cb(const char *key, size_t len, settings_read_cb read_cb,
 	}
 	return 0;
 }
+
+static int side_inf_load_cb(const char *key, size_t len, settings_read_cb read_cb,
+			    void *cb_arg, void *param)
+{
+	uint8_t buf[2];
+
+	if (key == NULL && len == sizeof(buf) &&
+	    read_cb(cb_arg, buf, sizeof(buf)) == (ssize_t)sizeof(buf)) {
+		memcpy(param, buf, sizeof(buf));
+	}
+	return 0;
+}
 #endif
 
 static struct remappr_cluster_id id_load(void)
@@ -256,6 +292,33 @@ static uint8_t side_load(void)
 	(void)settings_load_subtree_direct(SIDE_KEY, side_load_cb, &side);
 #endif
 	return side;
+}
+
+/* The remembered inferred side (§5.2): side + flags, side NONE when none. */
+static void side_inf_load(uint8_t out[2])
+{
+	out[0] = REMAPPR_SIDE_NONE;
+	out[1] = 0U;
+#if IS_ENABLED(CONFIG_SETTINGS)
+	(void)settings_load_subtree_direct(SIDE_INF_KEY, side_inf_load_cb, out);
+#endif
+}
+
+/* Remember an inferred side; REMAPPR_SIDE_NONE forgets it. */
+static void side_inf_store(uint8_t side, uint8_t flags)
+{
+#if IS_ENABLED(CONFIG_SETTINGS)
+	const uint8_t v[2] = {side, flags};
+	int err = (side == REMAPPR_SIDE_NONE) ? settings_delete(SIDE_INF_KEY)
+					      : settings_save_one(SIDE_INF_KEY, v, sizeof(v));
+
+	if (err != 0 && err != -ENOENT) {
+		LOG_WRN("inferred side not stored (%d)", err);
+	}
+#else
+	ARG_UNUSED(side);
+	ARG_UNUSED(flags);
+#endif
 }
 
 bool remappr_cluster_config_synced(void)
@@ -313,8 +376,9 @@ static void side_from_strap(void)
 		LOG_WRN("side strap unreadable (%d)", v);
 		return;
 	}
-	ident.side = (v != 0) ? REMAPPR_SIDE_RIGHT : REMAPPR_SIDE_LEFT;
-	ident.side_source = REMAPPR_SIDE_SRC_STRAP;
+	claim.side = (v != 0) ? REMAPPR_SIDE_RIGHT : REMAPPR_SIDE_LEFT;
+	claim.source = REMAPPR_SIDE_SRC_STRAP;
+	claim.flags = 0U;
 }
 #else
 static void side_from_strap(void)
@@ -337,12 +401,22 @@ int remappr_cluster_init(void)
 		}
 	}
 	const uint8_t stored_side = side_load();
+	uint8_t inf[2];
 
+	side_inf_load(inf);
+	/* Boot, before the node bus runs: nothing else touches the claim yet. */
 	if (stored_side != REMAPPR_SIDE_NONE) {
-		ident.side = stored_side;
-		ident.side_source = REMAPPR_SIDE_SRC_STORED;
+		claim = (struct remappr_side_claim){stored_side, REMAPPR_SIDE_SRC_STORED, 0U};
+	} else if (inf[0] != REMAPPR_SIDE_NONE) {
+		claim = (struct remappr_side_claim){inf[0], REMAPPR_SIDE_SRC_INFERRED,
+						    inf[1] & REMAPPR_SIDE_FLAG_COMPLEMENT};
 	}
 	side_from_strap(); /* outranks the stored side */
+	K_SPINLOCK(&lock) {
+		ident.side = claim.side;
+		ident.side_source = claim.source;
+		ident.side_flags = claim.flags;
+	}
 	LOG_INF("cluster id %016llx (source %u), side %u (source %u)",
 		(unsigned long long)ident.id.id, ident.id.source, ident.side,
 		ident.side_source);
@@ -543,6 +617,123 @@ uint8_t remappr_cluster_member_side(uint16_t short_id)
 	return side;
 }
 
+/* ---- side resolution (§5.2) ---------------------------------------------- */
+
+static bool usb_attached(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_USBD)
+	return remappr_usbd_host_attached();
+#else
+	return false;
+#endif
+}
+
+/* A half with no side takes a peer's complement, else the USB rule's side.
+ * Only a half with a side map infers. Under lock. @return true when inferred. */
+static bool side_infer(void)
+{
+	uint8_t side = REMAPPR_SIDE_NONE;
+	uint8_t flags = REMAPPR_SIDE_FLAG_COMPLEMENT;
+
+	if (claim.side != REMAPPR_SIDE_NONE || side_count == 0U) {
+		return false;
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(peers) && side == REMAPPR_SIDE_NONE; i++) {
+		side = remappr_side_complement(&peers[i], side_count);
+	}
+	if (side == REMAPPR_SIDE_NONE && (claim.flags & REMAPPR_SIDE_FLAG_USB) != 0U) {
+		side = usb_side[0];
+		flags = 0U;
+	}
+	if (side == REMAPPR_SIDE_NONE) {
+		return false;
+	}
+	claim.side = side;
+	claim.source = REMAPPR_SIDE_SRC_INFERRED;
+	claim.flags = (claim.flags & REMAPPR_SIDE_FLAG_USB) | flags;
+	return true;
+}
+
+/* Infer (and remember), then settle the side this half runs against every
+ * peer's claim; a changed side re-sends the HELLO so the coordinator re-places
+ * this half. */
+static void side_resolve(void)
+{
+	struct remappr_side_claim c;
+	uint8_t side;
+	bool inferred;
+	bool changed;
+
+	K_SPINLOCK(&lock) {
+		inferred = side_infer();
+		c = claim;
+		side = c.side;
+		for (size_t i = 0; i < ARRAY_SIZE(peers) && side == c.side; i++) {
+			side = remappr_side_effective(&c, &peers[i], side_count);
+		}
+		changed = ident.side != side || ident.side_source != c.source;
+		ident.side = side;
+		ident.side_source = c.source;
+		ident.side_flags = (c.flags & (uint8_t)~REMAPPR_SIDE_FLAG_CONFLICT) |
+				   ((side != c.side) ? REMAPPR_SIDE_FLAG_CONFLICT : 0U);
+	}
+	if (inferred) {
+		/* Outside the lock: a flash write. */
+		side_inf_store(c.side, c.flags & REMAPPR_SIDE_FLAG_COMPLEMENT);
+		LOG_INF("side %u inferred (%s)", c.side,
+			(c.flags & REMAPPR_SIDE_FLAG_COMPLEMENT) ? "complement" : "USB");
+	}
+	if (changed) {
+		LOG_INF("side %u (claimed %u, source %u)", side, c.side, c.source);
+		(void)remappr_node_bus_request_rehello();
+	}
+}
+
+void remappr_cluster_side_tail(uint8_t *out)
+{
+	const uint8_t usb = usb_attached() ? REMAPPR_SIDE_FLAG_USB : 0U;
+	const bool coordinator = remappr_node_bus_is_main();
+
+	K_SPINLOCK(&lock) {
+		claim.flags = (claim.flags & (uint8_t)~REMAPPR_SIDE_FLAG_USB) | usb;
+		claim.coordinator = coordinator;
+	}
+	side_resolve();
+	K_SPINLOCK(&lock) {
+		out[0] = claim.side;
+		out[1] = claim.source;
+		out[2] = ident.side_flags;
+	}
+}
+
+void remappr_cluster_on_peer_side(uint8_t port, const uint8_t *tail, bool peer_coordinator)
+{
+	struct remappr_side_claim c = {0}; /* none heard */
+	bool changed = false;
+
+	if (port >= ARRAY_SIZE(peers)) {
+		return;
+	}
+	if (tail != NULL && tail[1] <= REMAPPR_SIDE_SRC_STRAP) {
+		c = (struct remappr_side_claim){tail[0], tail[1], tail[2], peer_coordinator};
+	}
+	K_SPINLOCK(&lock) {
+		changed = memcmp(&peers[port], &c, sizeof(c)) != 0;
+		peers[port] = c;
+	}
+	if (changed) {
+		side_resolve();
+	}
+}
+
+void remappr_cluster_set_side_count(uint8_t count)
+{
+	K_SPINLOCK(&lock) {
+		side_count = count;
+	}
+	side_resolve();
+}
+
 /* ---- CLUSTER namespace ops (§7.1) ---------------------------------------- */
 #if IS_ENABLED(CONFIG_REMAPPR_CONTROL_NS_CLUSTER)
 
@@ -587,7 +778,10 @@ static void op_info(void *user, struct remappr_cluster_info *out)
 		.member_count = MAX(r.count, (uint8_t)1U),
 		.my_short_id = (uint8_t)remappr_node_bus_my_short_id(),
 		.my_side = me.side,
-		.flags = me.locked ? REMAPPR_CLUSTER_FLAG_LOCKED : 0U,
+		.flags = (me.locked ? REMAPPR_CLUSTER_FLAG_LOCKED : 0U) |
+			 (((me.side_flags & REMAPPR_SIDE_FLAG_CONFLICT) != 0U)
+				  ? REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT : 0U),
+		.my_side_source = me.side_source,
 	};
 }
 
@@ -681,11 +875,16 @@ static int op_set_side(void *user, uint16_t short_id, uint8_t side)
 		return -EPERM; /* the PCB fixes it */
 	}
 	side_store(side);
-	K_SPINLOCK(&lock) {
-		ident.side = side;
-		ident.side_source = (side == REMAPPR_SIDE_NONE) ? REMAPPR_SIDE_SRC_NONE
-								: REMAPPR_SIDE_SRC_STORED;
+	if (side == REMAPPR_SIDE_NONE) {
+		side_inf_store(REMAPPR_SIDE_NONE, 0U); /* 0xFF clears the remembered side too */
 	}
+	K_SPINLOCK(&lock) {
+		claim.side = side;
+		claim.source = (side == REMAPPR_SIDE_NONE) ? REMAPPR_SIDE_SRC_NONE
+							   : REMAPPR_SIDE_SRC_STORED;
+		claim.flags &= REMAPPR_SIDE_FLAG_USB;
+	}
+	side_resolve(); /* no side: infer again at once */
 	(void)remappr_node_bus_request_rehello();
 	return 0;
 }
@@ -753,6 +952,7 @@ void remappr_cluster_hello_fill(struct remappr_hello *hello)
 	hello->uid_len = REMAPPR_NODE_UID_LEN;
 	(void)remappr_node_uid(hello->uid);
 	hello->caps |= REMAPPR_NODE_CAP_CLUSTER_ID | REMAPPR_NODE_CAP_SIDE |
+		       REMAPPR_NODE_CAP_SIDE_STATUS |
 		       (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_RELAY) ? REMAPPR_NODE_CAP_RUCP_RELAY : 0U);
 	hello->has_cluster = true;
 	hello->cluster_id = me.id.id;

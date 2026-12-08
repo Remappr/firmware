@@ -1118,10 +1118,13 @@ void nb_send_hello(struct nb_port *p)
 	}
 }
 
+/* §5.2 side tail, cluster images only. */
+#define NB_HB_SIDE_LEN (IS_ENABLED(CONFIG_REMAPPR_CLUSTER) ? REMAPPR_NODE_HB_SIDE_LEN : 0U)
+
 static void nb_send_heartbeat(struct nb_port *p)
 {
 	uint8_t payload[NB_HB_BASE_LEN + REMAPPR_NODE_HB_STATUS_TAIL_LEN +
-			REMAPPR_NODE_HB_POWER_LEN];
+			REMAPPR_NODE_HB_POWER_LEN + NB_HB_SIDE_LEN];
 	size_t len = NB_HB_BASE_LEN + REMAPPR_NODE_HB_STATUS_TAIL_LEN;
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -1159,6 +1162,10 @@ static void nb_send_heartbeat(struct nb_port *p)
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_POWER)
 	payload[len++] = nb_power_tx_byte(); /* §5.8, caps POWER_LEVEL */
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	remappr_cluster_side_tail(&payload[len]); /* §5.2, caps SIDE_STATUS */
+	len += REMAPPR_NODE_HB_SIDE_LEN;
 #endif
 
 	nb_send_control(p, REMAPPR_PKT_HEARTBEAT, REMAPPR_CTRL_BROADCAST,
@@ -1388,6 +1395,9 @@ static void nb_port_departed(struct nb_port *p, uint32_t now)
 	p->peer_flags = 0U;      /* a BUSY grace belonged to the departed peer */
 	p->peer_status_seen = false; /* its role too: re-learned from its heartbeat */
 	nb_power_departed(p);    /* §5.8: its hold and its level go with it */
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	remappr_cluster_on_peer_side((uint8_t)(p - nb_ports), NULL, false); /* §5.2 */
+#endif
 
 	/* Release held keys (rule 21) before the ids go: a mode-A coordinator
 	 * resolves each release through the src -> UID map the release forgets. */
