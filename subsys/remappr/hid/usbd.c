@@ -19,6 +19,9 @@
 
 #include <zephyr/logging/log.h>
 
+#if defined(CONFIG_REMAPPR_CLUSTER)
+#include <remappr/cluster.h>
+#endif
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h>
 #endif
@@ -190,6 +193,17 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 		atomic_set(&host_configured, msg->status != 0);
 	} else if (msg->type == USBD_MSG_RESET || msg->type == USBD_MSG_VBUS_REMOVED) {
 		atomic_set(&host_configured, 0);
+	}
+	switch (msg->type) {
+	case USBD_MSG_CONFIGURATION:
+	case USBD_MSG_SUSPEND:
+	case USBD_MSG_RESUME:
+	case USBD_MSG_RESET:
+	case USBD_MSG_VBUS_REMOVED:
+		remappr_cluster_on_usb_change();
+		break;
+	default:
+		break;
 	}
 #endif
 

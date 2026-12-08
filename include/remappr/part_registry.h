@@ -211,6 +211,10 @@ int remappr_part_start(void);
 /** Sensors registered. */
 uint8_t remappr_part_count(void);
 
+/** Try every part not settled yet again from the quick period (a part just
+ *  started, §5.2 side-gated parts). */
+void remappr_part_resettle(void);
+
 /** The sensor at @p index, or NULL. */
 const struct remappr_part *remappr_part_at(uint8_t index);
 

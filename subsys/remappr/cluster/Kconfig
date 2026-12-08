@@ -21,6 +21,16 @@ config REMAPPR_CLUSTER_ID
 	  A vendor id for halves sold together. It beats a minted id; an id the
 	  app sets beats it.
 
+config REMAPPR_SIDE_PARTS
+	bool "Side-gated parts"
+	default y
+	depends on DT_HAS_REMAPPR_SIDE_PARTS_ENABLED
+	help
+	  docs/universal-device-model.md §2.2, §5.2: the parts a same-image
+	  split has on one side only (the remappr,side-parts node). The first
+	  side of the boot starts its list; the other side's parts stay off and
+	  are absent from the part list.
+
 config REMAPPR_CLUSTER_LATENCY
 	bool "Per-member link latency histograms"
 	default y if REMAPPR_CLUSTER_UPLINK
