@@ -58,6 +58,16 @@ properties:
       deasserted = left. It outranks a stored side. The first port that has
       one decides.
 
+  usb-side:
+    type: string
+    enum:
+      - "left"
+      - "right"
+    description: |
+      The side a half with no side takes when USB is its host link (§5.2,
+      the USB-half rule): a product fact from the JSON usbSide. Left when
+      absent. The first port that has one decides.
+
   label:
     type: string
     description: Human-readable port name for logs and diagnostics.

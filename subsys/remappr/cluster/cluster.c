@@ -73,8 +73,9 @@ static struct remappr_side_claim claim = {.side = REMAPPR_SIDE_NONE};
 static struct remappr_side_claim peers[SIDE_PEERS];
 static uint8_t side_count;
 
-/* The USB rule's side: a cluster port's usb-side (board-gen), else left. */
-#define USB_SIDE_OF(node_id) DT_PROP_OR(node_id, usb_side, REMAPPR_SIDE_LEFT),
+/* The USB rule's side: a port's usb-side (board-gen), else left; enum index 0/1 =
+ * REMAPPR_SIDE_LEFT/RIGHT. */
+#define USB_SIDE_OF(node_id) DT_ENUM_IDX_OR(node_id, usb_side, REMAPPR_SIDE_LEFT),
 static const uint8_t usb_side[] = {
 	DT_FOREACH_STATUS_OKAY(remappr_node_bus_port, USB_SIDE_OF)
 	DT_FOREACH_STATUS_OKAY(remappr_cluster_port, USB_SIDE_OF)
