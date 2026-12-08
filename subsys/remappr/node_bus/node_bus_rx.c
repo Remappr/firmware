@@ -39,9 +39,13 @@ static uint16_t nb_hb_base_len(const struct nb_port *p, uint16_t len)
 	uint16_t base = len;
 
 	if (p->peer_caps & REMAPPR_NODE_CAP_ROLE_STATUS) {
-		const uint16_t tail = REMAPPR_NODE_HB_STATUS_TAIL_LEN +
-				      ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) ?
-					       REMAPPR_NODE_HB_POWER_LEN : 0U);
+		uint16_t tail = REMAPPR_NODE_HB_STATUS_TAIL_LEN +
+				((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) ?
+					 REMAPPR_NODE_HB_POWER_LEN : 0U);
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+		tail += (p->peer_caps & REMAPPR_NODE_CAP_SIDE_STATUS) ? REMAPPR_NODE_HB_SIDE_LEN : 0U;
+#endif
 
 		base = (len >= tail) ? (uint16_t)(len - tail) : 0U;
 	}
@@ -84,6 +88,18 @@ static void nb_rx_peer_status(struct nb_port *p, const uint8_t *payload,
 	if ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) &&
 	    len >= base + REMAPPR_NODE_HB_STATUS_TAIL_LEN + REMAPPR_NODE_HB_POWER_LEN) {
 		nb_power_rx(p, payload[base + REMAPPR_NODE_HB_STATUS_TAIL_LEN]);
+	}
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+	/* §5.2: the side tail is last, after the power byte when there is one. */
+	const uint16_t side_at = base + REMAPPR_NODE_HB_STATUS_TAIL_LEN +
+				 ((p->peer_caps & REMAPPR_NODE_CAP_POWER_LEVEL) ?
+					  REMAPPR_NODE_HB_POWER_LEN : 0U);
+
+	if ((p->peer_caps & REMAPPR_NODE_CAP_SIDE_STATUS) &&
+	    len >= side_at + REMAPPR_NODE_HB_SIDE_LEN) {
+		remappr_cluster_on_peer_side((uint8_t)(p - nb_ports), &payload[side_at],
+					     role != 0U);
 	}
 #endif
 }

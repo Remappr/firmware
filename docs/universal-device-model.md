@@ -539,14 +539,20 @@ Side is used twice:
   late). A later change (a conflict, `SET_SIDE`, a late complement) moves the
   position base at once (the half re-sends its HELLO, the D3 re-HELLO, and the
   coordinator re-places it), but the parts switch only on the next boot.
-- *Wire*: the HELLO side tail stays; a follower never gets the coordinator's
-  HELLO, so the side also rides the HEARTBEAT both ways: a side tail
+- *Wire*: the HELLO side tail stays, but a HELLO goes only at a join and a
+  re-HELLO while the USB flag changes at any time, so the side also rides the
+  HEARTBEAT both ways: a side tail
   (`u8 side, u8 side_source, u8 flags`: bit0 from a complement, bit1 USB is
   this half's host link, bit2 effective side differs from the claimed one)
   after the power byte (or the status tail without it), when the sender
   advertises the new `REMAPPR_NODE_CAP_SIDE_STATUS` (bit 20). The side and
   source in it are the claimed ones; the conflict rule needs them, not the
-  effective side.
+  effective side. The HELLO carries the effective side, which places the half.
+- *Built (part 1)*: "USB attached" reads the USB device state: a host set a
+  configuration and the bus is not suspended, so a half whose USB carries only
+  the control interface counts too. A half with a side free to infer takes a
+  peer's complement before the USB rule. Only a half with a side map (the
+  keyboard's) infers at all. `GET_CLUSTER_INFO` appends `u8 my_side_source`.
 
 ### 5.3 Side-stable numbering
 
@@ -861,7 +867,7 @@ gates every namespace since client #132 (`KNOWN_NS_VERSION`).
 
 | Op | Verb | Sealed | Request | Response |
 | --- | --- | --- | --- | --- |
-| 0x01 | GET_CLUSTER_INFO | no | — | `u64 id, u8 id_source, u8 mode, u8 fwd_mode, u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side`, then append-only `u8 flags` (bit0 id locked, §5.1; bit1 skew: a member runs alone because of its version, §5.9; bit2 side conflict: a half runs the complement of its claimed side, §5.2) |
+| 0x01 | GET_CLUSTER_INFO | no | — | `u64 id, u8 id_source, u8 mode, u8 fwd_mode, u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side`, then append-only `u8 flags` (bit0 id locked, §5.1; bit1 skew: a member runs alone because of its version, §5.9; bit2 side conflict: a half runs the complement of its claimed side, §5.2), `u8 my_side_source` (§5.2, D7) |
 | 0x02 | GET_MEMBERS | no | `u8 start` | paged: `u8 total, u8 count, count × {u16 short_id, u8 uid[8], u8 side, u32 function_bits, u8 link (transport), u8 role, u8 battery_soc, u8 fw_major, u8 fw_minor, u8 fw_patch, u16 position_base}` |
 | 0x03 | SET_CLUSTER_ID | **yes** | `u64 id` (0 = clear to minted) | status |
 | 0x04 | SET_SIDE | **yes** | `u16 short_id, u8 side` (0xFF = clear to inferred) | status |

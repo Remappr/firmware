@@ -24,8 +24,9 @@ extern "C" {
 struct remappr_cluster_ident {
 	struct remappr_cluster_id id;
 	bool    locked;      /**< id is the locked build id (§5.1) */
-	uint8_t side;        /**< REMAPPR_SIDE_* */
-	uint8_t side_source; /**< enum remappr_side_source */
+	uint8_t side;        /**< the side this half runs, REMAPPR_SIDE_* */
+	uint8_t side_source; /**< enum remappr_side_source of the claimed side */
+	uint8_t side_flags;  /**< REMAPPR_SIDE_FLAG_* (CONFLICT: side is not the claimed one) */
 };
 
 /** Load the stored id and read the strap. Called by remappr_node_bus_init(). */
@@ -43,6 +44,18 @@ bool remappr_cluster_on_peer_id(const struct remappr_cluster_id *peer,
 				bool peer_is_coordinator);
 
 struct remappr_hello;
+
+/** §5.2: this half's HEARTBEAT side tail (REMAPPR_NODE_HB_SIDE_LEN bytes) into
+ *  @p out. Samples the USB link and the role first and re-resolves the side. */
+void remappr_cluster_side_tail(uint8_t *out);
+
+/** §5.2: the side tail @p tail of the peer on node-bus port @p port, which is
+ *  the coordinator when @p peer_coordinator; NULL when that peer left. */
+void remappr_cluster_on_peer_side(uint8_t port, const uint8_t *tail, bool peer_coordinator);
+
+/** §5.2: the side map has @p count sides (the keyboard's config). A half with
+ *  no side map (0, the default) never infers one; a complement needs two. */
+void remappr_cluster_set_side_count(uint8_t count);
 
 /** Put this node's UID, the CLUSTER_ID and SIDE caps and their HELLO tails
  *  into @p hello (node_bus, before encoding its HELLO). */

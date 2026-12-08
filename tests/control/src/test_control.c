@@ -3286,7 +3286,8 @@ static void fake_cl_info(void *user, struct remappr_cluster_info *out)
 	*out = (struct remappr_cluster_info){
 		.id = 0x1122334455667788ULL, .id_source = 3, .mode = 0, .fwd_mode = 1,
 		.coordinator = 0x0102, .member_count = 3, .my_short_id = 2, .my_side = 1,
-		.flags = REMAPPR_CLUSTER_FLAG_LOCKED,
+		.flags = REMAPPR_CLUSTER_FLAG_LOCKED | REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT,
+		.my_side_source = 1, /* inferred */
 	};
 }
 
@@ -3401,7 +3402,8 @@ ZTEST(control, test_cluster_info_golden)
 		0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, /* id */
 		3, 0, 1,                                        /* source, mode, fwd_mode */
 		0x02, 0x01,                                     /* coordinator */
-		3, 2, 1, REMAPPR_CLUSTER_FLAG_LOCKED,          /* count, me, side, flags */
+		3, 2, 1, 0x05,                                  /* count, me, side, flags */
+		1,                                              /* side source: inferred (D7) */
 	};
 	uint8_t resp[128];
 

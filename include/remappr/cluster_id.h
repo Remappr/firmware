@@ -42,6 +42,36 @@ enum remappr_side_source {
 #define REMAPPR_SIDE_RIGHT 1U
 #define REMAPPR_SIDE_NONE  0xFFU
 
+/** HEARTBEAT side tail flags (§5.2). */
+#define REMAPPR_SIDE_FLAG_COMPLEMENT 0x01U /**< the side is a peer's complement */
+#define REMAPPR_SIDE_FLAG_USB        0x02U /**< USB is this half's host link */
+#define REMAPPR_SIDE_FLAG_CONFLICT   0x04U /**< the effective side is not the claimed one */
+
+/** A half's side claim (§5.2): what its HEARTBEAT side tail carries, plus its
+ *  role (the status tail's role byte). */
+struct remappr_side_claim {
+	uint8_t side;        /**< claimed side, REMAPPR_SIDE_* */
+	uint8_t source;      /**< enum remappr_side_source */
+	uint8_t flags;       /**< REMAPPR_SIDE_FLAG_* */
+	bool    coordinator; /**< the half is the cluster's coordinator */
+};
+
+/**
+ * The complement of @p peer's side for a half with no side (§5.2): only on a
+ * side map of two sides, and only from a strapped, stored or USB-inferred side,
+ * never from one that was itself a complement. REMAPPR_SIDE_NONE otherwise.
+ */
+uint8_t remappr_side_complement(const struct remappr_side_claim *peer, uint8_t side_count);
+
+/**
+ * The side @p own runs against @p peer (§5.2 conflict): its claimed side,
+ * unless both claim one side and @p peer wins it (higher source, then the USB
+ * half, then the coordinator). The loser runs the complement on a two-side map,
+ * REMAPPR_SIDE_NONE on any other. With no rule to pick, both keep their side.
+ */
+uint8_t remappr_side_effective(const struct remappr_side_claim *own,
+			       const struct remappr_side_claim *peer, uint8_t side_count);
+
 /** A cluster id with its source. id 0 always means NONE. */
 struct remappr_cluster_id {
 	uint64_t id;

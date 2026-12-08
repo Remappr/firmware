@@ -48,8 +48,9 @@ enum remappr_cluster_verb {
 #define REMAPPR_CLUSTER_LATENCY_FLAG_CLEAR 0x01U /* zero the counts after the read */
 
 /** GET_CLUSTER_INFO reply: u64 id, u8 id_source, u8 mode, u8 fwd_mode,
- *  u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side, u8 flags. */
-#define REMAPPR_CLUSTER_INFO_LEN 17U
+ *  u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side, u8 flags,
+ *  u8 my_side_source (D7, appended: enum remappr_side_source). */
+#define REMAPPR_CLUSTER_INFO_LEN 18U
 
 /** GET_CLUSTER_INFO mode: coordinated while a cluster link is up, else alone. */
 #define REMAPPR_CLUSTER_MODE_COORDINATED 0U
@@ -58,6 +59,8 @@ enum remappr_cluster_verb {
 /** GET_CLUSTER_INFO flags. */
 #define REMAPPR_CLUSTER_FLAG_LOCKED 0x01U /* the id is the locked build id */
 #define REMAPPR_CLUSTER_FLAG_SKEW   0x02U /* a member runs alone on its version */
+#define REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT 0x04U /* my_side is the complement of the
+						   * claimed one (§5.2) */
 
 /** GET_MEMBERS request: u8 start. Reply: u8 total, u8 count, then count member
  *  records of REMAPPR_CLUSTER_MEMBER_LEN bytes: u16 short_id, u8 uid[8],
@@ -119,8 +122,9 @@ struct remappr_cluster_info {
 	uint16_t coordinator;  /**< the coordinator's id in the roster */
 	uint8_t  member_count;
 	uint8_t  my_short_id;
-	uint8_t  my_side;      /**< REMAPPR_SIDE_* */
+	uint8_t  my_side;      /**< REMAPPR_SIDE_*, the side this node runs */
 	uint8_t  flags;        /**< REMAPPR_CLUSTER_FLAG_* */
+	uint8_t  my_side_source; /**< enum remappr_side_source of the claimed side */
 };
 
 struct remappr_cluster_member {

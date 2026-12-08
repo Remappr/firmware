@@ -60,6 +60,7 @@ static uint8_t h_info(struct remappr_control *c, const uint8_t *arg, uint16_t ar
 	data[14] = i.my_short_id;
 	data[15] = i.my_side;
 	data[16] = i.flags;
+	data[17] = i.my_side_source;
 	*dlen = REMAPPR_CLUSTER_INFO_LEN;
 	return REMAPPR_CTRL_OK;
 }
