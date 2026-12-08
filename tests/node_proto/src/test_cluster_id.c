@@ -129,3 +129,65 @@ ZTEST(cluster_id, test_hysteresis)
 	/* Hold 0 follows at once. */
 	zassert_true(remappr_cluster_hyst_step(&h, true, 2000, 0));
 }
+
+#define CLAIM(s, src, f, c) \
+	((struct remappr_side_claim){.side = (s), .source = (src), .flags = (f), .coordinator = (c)})
+#define L REMAPPR_SIDE_LEFT
+#define R REMAPPR_SIDE_RIGHT
+#define NONE REMAPPR_SIDE_NONE
+#define USB REMAPPR_SIDE_FLAG_USB
+#define CPL REMAPPR_SIDE_FLAG_COMPLEMENT
+
+static uint8_t eff(struct remappr_side_claim own, struct remappr_side_claim peer, uint8_t n)
+{
+	return remappr_side_effective(&own, &peer, n);
+}
+
+ZTEST(cluster_id, test_side_complement)
+{
+	const struct remappr_side_claim strap_l = CLAIM(L, REMAPPR_SIDE_SRC_STRAP, 0, false);
+	const struct remappr_side_claim usb_r = CLAIM(R, REMAPPR_SIDE_SRC_INFERRED, USB, true);
+	const struct remappr_side_claim cpl_l = CLAIM(L, REMAPPR_SIDE_SRC_INFERRED, CPL, false);
+	const struct remappr_side_claim none = CLAIM(NONE, REMAPPR_SIDE_SRC_NONE, 0, false);
+
+	zassert_equal(remappr_side_complement(&strap_l, 2), R);
+	zassert_equal(remappr_side_complement(&usb_r, 2), L, "a USB-inferred side counts");
+	zassert_equal(remappr_side_complement(&cpl_l, 2), NONE, "never a complement's");
+	zassert_equal(remappr_side_complement(&none, 2), NONE);
+	zassert_equal(remappr_side_complement(&strap_l, 3), NONE, "two sides only");
+	zassert_equal(remappr_side_complement(&strap_l, 0), NONE, "no side map");
+}
+
+ZTEST(cluster_id, test_side_conflict)
+{
+	const uint8_t st = REMAPPR_SIDE_SRC_STRAP, sd = REMAPPR_SIDE_SRC_STORED,
+		      in = REMAPPR_SIDE_SRC_INFERRED;
+
+	/* Different sides, or a side against none: no conflict. */
+	zassert_equal(eff(CLAIM(L, in, 0, false), CLAIM(R, st, 0, true), 2), L);
+	zassert_equal(eff(CLAIM(L, in, 0, false), CLAIM(NONE, 0, 0, true), 2), L);
+	zassert_equal(eff(CLAIM(NONE, 0, 0, false), CLAIM(L, st, 0, true), 2), NONE);
+
+	/* Higher source keeps it, whoever has USB or the cluster. */
+	zassert_equal(eff(CLAIM(L, st, 0, false), CLAIM(L, sd, USB, true), 2), L);
+	zassert_equal(eff(CLAIM(L, sd, USB, true), CLAIM(L, st, 0, false), 2), R);
+
+	/* A tie: the USB half keeps it, then the coordinator. */
+	zassert_equal(eff(CLAIM(L, st, USB, false), CLAIM(L, st, 0, true), 2), L);
+	zassert_equal(eff(CLAIM(L, st, 0, true), CLAIM(L, st, USB, false), 2), R);
+	zassert_equal(eff(CLAIM(R, sd, 0, true), CLAIM(R, sd, 0, false), 2), R);
+	zassert_equal(eff(CLAIM(R, sd, 0, false), CLAIM(R, sd, 0, true), 2), L);
+
+	/* Both halves decide alone and agree: exactly one moves. */
+	const struct remappr_side_claim a = CLAIM(L, in, USB, false);
+	const struct remappr_side_claim b = CLAIM(L, in, USB, true);
+
+	zassert_equal(eff(a, b, 2), R);
+	zassert_equal(eff(b, a, 2), L);
+
+	/* No rule picks: both keep. */
+	zassert_equal(eff(CLAIM(L, sd, 0, false), CLAIM(L, sd, 0, false), 2), L);
+
+	/* The loser on a map of other than two sides has no complement. */
+	zassert_equal(eff(CLAIM(L, sd, 0, false), CLAIM(L, sd, 0, true), 3), NONE);
+}

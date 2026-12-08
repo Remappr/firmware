@@ -59,3 +59,40 @@ bool remappr_cluster_hyst_step(struct remappr_cluster_hyst *h, bool in, int64_t 
 	}
 	return h->out;
 }
+
+uint8_t remappr_side_complement(const struct remappr_side_claim *peer, uint8_t side_count)
+{
+	if (side_count != 2U || peer->side > REMAPPR_SIDE_RIGHT ||
+	    peer->source == REMAPPR_SIDE_SRC_NONE ||
+	    (peer->flags & REMAPPR_SIDE_FLAG_COMPLEMENT) != 0U) {
+		return REMAPPR_SIDE_NONE;
+	}
+	return peer->side ^ 1U;
+}
+
+/* Does @p own keep a side @p peer claims too? */
+static bool side_keeps(const struct remappr_side_claim *own,
+		       const struct remappr_side_claim *peer)
+{
+	const bool own_usb = (own->flags & REMAPPR_SIDE_FLAG_USB) != 0U;
+	const bool peer_usb = (peer->flags & REMAPPR_SIDE_FLAG_USB) != 0U;
+
+	if (own->source != peer->source) {
+		return own->source > peer->source;
+	}
+	if (own_usb != peer_usb) {
+		return own_usb;
+	}
+	return own->coordinator || !peer->coordinator;
+}
+
+uint8_t remappr_side_effective(const struct remappr_side_claim *own,
+			       const struct remappr_side_claim *peer, uint8_t side_count)
+{
+	if (own->side == REMAPPR_SIDE_NONE || own->side != peer->side ||
+	    side_keeps(own, peer)) {
+		return own->side;
+	}
+	return (side_count == 2U && own->side <= REMAPPR_SIDE_RIGHT) ? (own->side ^ 1U)
+								   : REMAPPR_SIDE_NONE;
+}

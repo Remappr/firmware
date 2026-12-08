@@ -56,6 +56,13 @@ bool remappr_usbd_suspended(void);
 bool remappr_usbd_reachable(void);
 
 /**
+ * @return true while a host has configured this device and the bus is not
+ * suspended: USB is this half's host link (§5.2 USB-half rule, D7). Built only
+ * into cluster images.
+ */
+bool remappr_usbd_host_attached(void);
+
+/**
  * Ask a suspended host to wake (once per suspend). @return 0 when the bus is
  * not suspended, -EINPROGRESS when a wakeup is (or was already) requested, or
  * the error that refused it (the host did not arm it, the controller can't).

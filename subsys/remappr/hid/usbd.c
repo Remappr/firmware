@@ -162,6 +162,10 @@ static atomic_t bus_suspended;
 /* Uptime (ms, never 0) of the remote-wakeup request made during this suspend;
  * 0 = none yet. */
 static atomic_t wake_at_ms;
+#if defined(CONFIG_REMAPPR_CLUSTER)
+/* A host set a configuration (cleared by RESET / VBUS_REMOVED): §5.2 USB rule. */
+static atomic_t host_configured;
+#endif
 
 static void usbd_msg_cb(struct usbd_context *const ctx,
 			const struct usbd_msg *const msg)
@@ -181,6 +185,13 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 	default:
 		break;
 	}
+#if defined(CONFIG_REMAPPR_CLUSTER)
+	if (msg->type == USBD_MSG_CONFIGURATION) {
+		atomic_set(&host_configured, msg->status != 0);
+	} else if (msg->type == USBD_MSG_RESET || msg->type == USBD_MSG_VBUS_REMOVED) {
+		atomic_set(&host_configured, 0);
+	}
+#endif
 
 	if (!usbd_can_detect_vbus(ctx)) {
 		return;
@@ -307,3 +318,10 @@ int remappr_usbd_reenumerate(void)
 	LOG_WRN("USB re-enumeration on personality change not yet implemented");
 	return -ENOSYS;
 }
+
+#if defined(CONFIG_REMAPPR_CLUSTER)
+bool remappr_usbd_host_attached(void)
+{
+	return atomic_get(&host_configured) != 0 && atomic_get(&bus_suspended) == 0;
+}
+#endif

@@ -37,6 +37,8 @@ static void before(void *f)
 	if (!IS_ENABLED(CONFIG_REMAPPR_CLUSTER_ID_LOCK)) {
 		zassert_ok(OPS->set_id(USR, 0));
 	}
+	remappr_cluster_on_peer_side(0, NULL, false);
+	remappr_cluster_set_side_count(0);
 	(void)OPS->set_side(USR, REMAPPR_CLUSTER_SELF, REMAPPR_SIDE_NONE);
 	remappr_cluster_on_member_left(5);
 	remappr_cluster_on_member_left(6);
@@ -296,3 +298,86 @@ ZTEST(cluster, test_latency_per_member)
 	zassert_equal(OPS->latency(USR, 5, false, &out, &link), -EINVAL, "gone");
 }
 #endif
+
+/* ---- §5.2 side resolution (D7) ------------------------------------------ */
+
+static void peer_side(uint8_t side, uint8_t source, uint8_t flags, bool coordinator)
+{
+	const uint8_t tail[REMAPPR_NODE_HB_SIDE_LEN] = {side, source, flags};
+
+	remappr_cluster_on_peer_side(0, tail, coordinator);
+}
+
+static uint8_t my_source(void)
+{
+	return info().my_side_source;
+}
+
+ZTEST(cluster, test_side_complement)
+{
+	uint8_t tail[REMAPPR_NODE_HB_SIDE_LEN];
+
+	peer_side(REMAPPR_SIDE_LEFT, REMAPPR_SIDE_SRC_STRAP, 0, true);
+	zassert_equal(info().my_side, REMAPPR_SIDE_NONE, "no side map: never infers");
+
+	remappr_cluster_set_side_count(2);
+	zassert_equal(info().my_side, REMAPPR_SIDE_RIGHT, "the strapped left's complement");
+	zassert_equal(my_source(), REMAPPR_SIDE_SRC_INFERRED);
+	zassert_equal(info().flags & REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT, 0);
+
+	remappr_cluster_side_tail(tail);
+	zassert_equal(tail[0], REMAPPR_SIDE_RIGHT);
+	zassert_equal(tail[1], REMAPPR_SIDE_SRC_INFERRED);
+	zassert_equal(tail[2], REMAPPR_SIDE_FLAG_COMPLEMENT, "so the peer never infers back");
+
+	/* Once inferred the side stays (remembered), even with the peer gone. */
+	remappr_cluster_on_peer_side(0, NULL, false);
+	zassert_equal(info().my_side, REMAPPR_SIDE_RIGHT);
+
+	/* SET_SIDE 0xFF forgets it; with no peer and no USB there is nothing to infer. */
+	zassert_ok(OPS->set_side(USR, REMAPPR_CLUSTER_SELF, REMAPPR_SIDE_NONE));
+	zassert_equal(info().my_side, REMAPPR_SIDE_NONE);
+	zassert_equal(my_source(), REMAPPR_SIDE_SRC_NONE);
+}
+
+ZTEST(cluster, test_side_no_complement_of_complement)
+{
+	remappr_cluster_set_side_count(2);
+	peer_side(REMAPPR_SIDE_LEFT, REMAPPR_SIDE_SRC_INFERRED, REMAPPR_SIDE_FLAG_COMPLEMENT, true);
+	zassert_equal(info().my_side, REMAPPR_SIDE_NONE);
+
+	/* A garbage source is no claim at all. */
+	peer_side(REMAPPR_SIDE_LEFT, 9, 0, true);
+	zassert_equal(info().my_side, REMAPPR_SIDE_NONE);
+}
+
+ZTEST(cluster, test_side_conflict)
+{
+	uint8_t tail[REMAPPR_NODE_HB_SIDE_LEN];
+
+	remappr_cluster_set_side_count(2);
+	zassert_ok(OPS->set_side(USR, REMAPPR_CLUSTER_SELF, REMAPPR_SIDE_LEFT));
+
+	/* A strapped left outranks a stored one: this half runs the complement. */
+	peer_side(REMAPPR_SIDE_LEFT, REMAPPR_SIDE_SRC_STRAP, 0, false);
+	zassert_equal(info().my_side, REMAPPR_SIDE_RIGHT);
+	zassert_equal(my_source(), REMAPPR_SIDE_SRC_STORED, "the claim is unchanged");
+	zassert_true(info().flags & REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT);
+
+	remappr_cluster_side_tail(tail);
+	zassert_equal(tail[0], REMAPPR_SIDE_LEFT, "the tail carries the claimed side");
+	zassert_equal(tail[1], REMAPPR_SIDE_SRC_STORED);
+	zassert_equal(tail[2], REMAPPR_SIDE_FLAG_CONFLICT);
+
+	/* A tie goes to the coordinator: this node is the main (sampled by the tail). */
+	peer_side(REMAPPR_SIDE_LEFT, REMAPPR_SIDE_SRC_STORED, 0, false);
+	zassert_equal(info().my_side, REMAPPR_SIDE_LEFT);
+	zassert_equal(info().flags & REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT, 0);
+
+	/* The peer leaving ends a conflict. */
+	peer_side(REMAPPR_SIDE_LEFT, REMAPPR_SIDE_SRC_STRAP, 0, false);
+	zassert_equal(info().my_side, REMAPPR_SIDE_RIGHT);
+	remappr_cluster_on_peer_side(0, NULL, false);
+	zassert_equal(info().my_side, REMAPPR_SIDE_LEFT);
+	zassert_equal(info().flags & REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT, 0);
+}
