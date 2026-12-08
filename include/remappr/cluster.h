@@ -57,6 +57,10 @@ void remappr_cluster_on_peer_side(uint8_t port, const uint8_t *tail, bool peer_c
  *  no side map (0, the default) never infers one; a complement needs two. */
 void remappr_cluster_set_side_count(uint8_t count);
 
+/** The USB device state changed (configured, suspended, reset): resolve the
+ *  side from a work item, so a half with no link infers too (§5.2). */
+void remappr_cluster_on_usb_change(void);
+
 /** Put this node's UID, the CLUSTER_ID and SIDE caps and their HELLO tails
  *  into @p hello (node_bus, before encoding its HELLO). */
 void remappr_cluster_hello_fill(struct remappr_hello *hello);

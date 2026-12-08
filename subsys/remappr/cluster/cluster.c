@@ -31,6 +31,7 @@
 #include <remappr/function.h>
 #include <remappr/node_proto.h>
 #include <remappr/node_uid.h>
+#include <remappr/side_parts.h>
 #if IS_ENABLED(CONFIG_REMAPPR_USBD)
 #include <remappr/usbd.h>
 #endif
@@ -387,6 +388,16 @@ static void side_from_strap(void)
 }
 #endif
 
+/* Start the side-gated parts of the first side known (§5.2, once per boot). */
+static void side_parts(uint8_t side)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_SIDE_PARTS)
+	remappr_side_parts_apply(side);
+#else
+	ARG_UNUSED(side);
+#endif
+}
+
 int remappr_cluster_init(void)
 {
 	const struct remappr_cluster_id stored = id_load();
@@ -418,6 +429,7 @@ int remappr_cluster_init(void)
 		ident.side_source = claim.source;
 		ident.side_flags = claim.flags;
 	}
+	side_parts(claim.side); /* a strapped, stored or remembered side: at once */
 	LOG_INF("cluster id %016llx (source %u), side %u (source %u)",
 		(unsigned long long)ident.id.id, ident.id.source, ident.side,
 		ident.side_source);
@@ -688,9 +700,11 @@ static void side_resolve(void)
 		LOG_INF("side %u (claimed %u, source %u)", side, c.side, c.source);
 		(void)remappr_node_bus_request_rehello();
 	}
+	side_parts(side);
 }
 
-void remappr_cluster_side_tail(uint8_t *out)
+/* This half's USB host link and role, into its claim. */
+static void side_sample(void)
 {
 	const uint8_t usb = usb_attached() ? REMAPPR_SIDE_FLAG_USB : 0U;
 	const bool coordinator = remappr_node_bus_is_main();
@@ -699,6 +713,27 @@ void remappr_cluster_side_tail(uint8_t *out)
 		claim.flags = (claim.flags & (uint8_t)~REMAPPR_SIDE_FLAG_USB) | usb;
 		claim.coordinator = coordinator;
 	}
+}
+
+#if IS_ENABLED(CONFIG_REMAPPR_USBD)
+/* A lone half sends no HEARTBEAT, so a USB change resolves too (P4-Q6). */
+static void side_usb_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	side_sample();
+	side_resolve();
+}
+static K_WORK_DEFINE(side_usb, side_usb_work);
+
+void remappr_cluster_on_usb_change(void)
+{
+	(void)k_work_submit(&side_usb);
+}
+#endif
+
+void remappr_cluster_side_tail(uint8_t *out)
+{
+	side_sample();
 	side_resolve();
 	K_SPINLOCK(&lock) {
 		out[0] = claim.side;

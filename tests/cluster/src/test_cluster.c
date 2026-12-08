@@ -381,3 +381,48 @@ ZTEST(cluster, test_side_conflict)
 	zassert_equal(info().my_side, REMAPPR_SIDE_LEFT);
 	zassert_equal(info().flags & REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT, 0);
 }
+
+#if IS_ENABLED(CONFIG_REMAPPR_SIDE_PARTS)
+#include <zephyr/device.h>
+#include <remappr/part_registry.h>
+#include <remappr/side_parts.h>
+
+/* Two side-gated parts and one on both sides (§5.2, D7 part 4). */
+static bool sp_ready(const struct device *dev)
+{
+	return device_is_ready(dev);
+}
+static const struct remappr_part_api sp_api = {.ready = sp_ready};
+static const struct remappr_part_desc sp_desc = {.name = "SP", .cls = REMAPPR_SENSOR_CLASS_ANALOG};
+static const struct device both_dev = {.name = "both"};
+REMAPPR_PART_DEFINE(sp_a_both, .desc = &sp_desc, .dev = &both_dev, .api = &sp_api);
+REMAPPR_PART_DEFINE(sp_b_left, .desc = &sp_desc, .dev = DEVICE_DT_GET(DT_NODELABEL(sp_left)),
+		    .api = &sp_api);
+REMAPPR_PART_DEFINE(sp_c_right, .desc = &sp_desc, .dev = DEVICE_DT_GET(DT_NODELABEL(sp_right)),
+		    .api = &sp_api);
+
+ZTEST(cluster, test_side_parts_once_per_boot)
+{
+	const struct device *l = DEVICE_DT_GET(DT_NODELABEL(sp_left));
+	const struct device *r = DEVICE_DT_GET(DT_NODELABEL(sp_right));
+
+	/* Another case may have set a side first: the first side of the boot wins
+	 * either way, and a later side changes nothing. */
+	zassert_ok(OPS->set_side(USR, REMAPPR_CLUSTER_SELF, REMAPPR_SIDE_LEFT));
+	zassert_ok(OPS->set_side(USR, REMAPPR_CLUSTER_SELF, REMAPPR_SIDE_RIGHT));
+	zassert_true(device_is_ready(l) != device_is_ready(r), "exactly one side started");
+
+	const struct device *on = device_is_ready(l) ? l : r;
+	const struct device *off = device_is_ready(l) ? r : l;
+
+	zassert_true(remappr_side_parts_absent(off));
+	zassert_false(remappr_side_parts_absent(on));
+	zassert_false(remappr_side_parts_absent(&both_dev));
+	/* The other side's part has no index: the list is both + this side's. */
+	zassert_equal(remappr_part_count(), 2);
+	zassert_equal(remappr_part_at(0)->dev, &both_dev);
+	zassert_equal(remappr_part_at(1)->dev, on);
+	zassert_is_null(remappr_part_at(2));
+	zassert_equal(remappr_part_index_of(off), -ENOENT);
+}
+#endif

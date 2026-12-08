@@ -556,6 +556,58 @@ Side is used twice:
 - *Built (part 3)*: `usb-side` is a string enum (`left`, `right`) read as its
   index, so it equals the side value. JSON `board.usbSide` is one product-wide
   field, written on every node-bus port.
+- *Side-gated parts, mechanism (ruled 2026-12-08)*: a part on one side only is
+  a device node marked `zephyr,deferred-init`, listed in one
+  `remappr,side-parts` node (`left = <&…>; right = <&…>;`). On the first
+  effective side of the boot the firmware calls `device_init()` on that side's
+  list. This covers Zephyr-bound nodes too (an encoder, a panel), which take
+  no property of ours.
+
+**Part 4 rulings (D7, 2026-12-08): all six taken as recommended.**
+
+- *P4-Q1, same-image JSON.* Recommended: keys carry `side`, `board.sides` is
+  absent, and one shared `board` describes one half (one controller, one
+  matrix). Every side has the same key count. Board-gen emits one shield with
+  the whole-board layout and keymap (§7.6); the firmware's derived side map
+  (`CONFIG_REMAPPR_KB_CLUSTER_SIDES`, §5.3) numbers the halves. Today board-gen
+  refuses this shape.
+- *P4-Q2, the link.* Two same-image halves cannot both be node-bus downstream
+  (§8.2). Recommended: new JSON `board.clusterPorts` (`uart`, pinctrl, baud,
+  `sideStrap`, `usbSide` as on node-bus ports) → `remappr,cluster-port`
+  (`transport = "uart"`, `direction = "auto"`). Only a same-image board may
+  use it; `board.sides` boards keep `nodeBus`.
+- *P4-Q3, which parts take `side`.* Recommended: the parts board-gen emits as
+  their own device node: `encoders`, `sliders`, `displays`, `sensor`,
+  `haptic`. Refused, with a message, on `buttons` (they are keys), `ledZones`,
+  `statusLeds` and `battery`. Refused on a `board.sides` board as today (list
+  the part under its side).
+- *P4-Q4, the other side's parts.* Recommended: reported absent. The part
+  registry skips a part gated to the other side (no part entry, no settle
+  retries, no "not ready" warning). Before the side is known a gated part
+  reads as not ready, as a part powering up does today.
+- *P4-Q5, no side ever.* A lone half with no strap, no stored side and no USB
+  host starts no side-gated part. Recommended: no guess; one log line.
+- *P4-Q6, resolving while alone.* Today the side resolves on HEARTBEAT, so a
+  lone half never infers. Recommended: the USB device state change
+  (configured, suspended) resolves too, from a work item.
+- *Built (part 4, firmware)*: `subsys/remappr/cluster/side_parts.c`
+  (`CONFIG_REMAPPR_SIDE_PARTS`, on when the devicetree has the node) starts
+  the list at boot for a strapped, stored or remembered side, else on the
+  first side the resolution settles; a build assert refuses a listed node
+  without `zephyr,deferred-init`. The part registry's view
+  (`remappr_part_count`, `remappr_part_at`) skips the other side's parts, so
+  part indexes are dense; indexes shift once, when the side settles. A
+  conflict that later moves the half to the complement leaves the started
+  parts until the next boot (§5.2 above). `usbd.c` hands every configured,
+  suspend, resume, reset and VBUS-removed message to the cluster's work item.
+- *Built (part 4, board-gen)*: P4-Q3 narrowed to `encoders`, `sliders` and
+  `sensor`. A display's part is its panel, which `display_part` brings up
+  only at boot (`SYS_INIT`), so a late panel would stay dark; the haptic
+  actuator is no device. Both refuse `side` until they can start late.
+  `remappr,slider` now includes `base.yaml`, so its node takes
+  `zephyr,deferred-init`. Board-gen marks a gated node with an
+  `&label { zephyr,deferred-init; };` override after the emitters, so no
+  emitter changes.
 
 ### 5.3 Side-stable numbering
 
