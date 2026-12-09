@@ -143,9 +143,7 @@ static void bond_forget_cb(const struct bt_bond_info *info, void *user)
 static bool own_host_link(void)
 {
 #if defined(CONFIG_REMAPPR_HOST_LINK)
-	const struct remappr_hid_sink *s = remappr_host_link_active();
-
-	return s != NULL && s->priority != REMAPPR_HID_SINK_PRIO_CLUSTER_UPLINK;
+	return remappr_host_link_own_ready();
 #else
 	return false;
 #endif
@@ -270,10 +268,19 @@ static uint8_t discovered(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	if (params->uuid == &down_uuid.uuid) {
 		down_handle = chrc->value_handle;
 		params->uuid = &up_uuid.uuid;
-		params->start_handle = attr->handle + 1U;
+		/* UP precedes DOWN in the service table: search from the top. */
+		params->start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE;
 		(void)bt_gatt_discover(conn, params);
 		return BT_GATT_ITER_STOP;
 	}
+	if (sub_params.value_handle == chrc->value_handle) {
+		/* A bonded peer's subscription outlives the link and is written
+		 * again on reconnect (BT_GATT_AUTO_RESUBSCRIBE): the pipe is open. */
+		atomic_set(&pipe_open, 1);
+		LOG_INF("Peer pipe open");
+		return BT_GATT_ITER_STOP;
+	}
+	ccc_disc_params = (struct bt_gatt_discover_params){0}; /* else -EBUSY */
 	sub_params = (struct bt_gatt_subscribe_params){
 		.notify = up_notify,
 		.subscribe = subscribed,
@@ -283,8 +290,10 @@ static uint8_t discovered(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 		.disc_params = &ccc_disc_params,
 		.value = BT_GATT_CCC_NOTIFY,
 	};
-	if (bt_gatt_subscribe(conn, &sub_params) != 0) {
-		LOG_WRN("Peer pipe subscribe not sent");
+	const int err = bt_gatt_subscribe(conn, &sub_params);
+
+	if (err != 0) {
+		LOG_WRN("Peer pipe subscribe not sent (%d)", err);
 	}
 	return BT_GATT_ITER_STOP;
 }
@@ -499,6 +508,25 @@ static void scan_apply(uint8_t want)
 
 /* ---- the plan ------------------------------------------------------------ */
 
+/* 0 .. YIELD_MS/2 from this half's identity address. Two halves that lose the
+ * link together with the same last role would otherwise turn in step, both
+ * scanning then both advertising, and never meet (D6 BLE HIL 2026-12-09);
+ * different periods drift apart until one scans while the other advertises. */
+static uint32_t yield_skew(void)
+{
+	bt_addr_le_t own[CONFIG_BT_ID_MAX];
+	size_t n = ARRAY_SIZE(own);
+	uint32_t h = 0U;
+
+	bt_id_get(own, &n);
+	if (n > PEER_ID) {
+		for (size_t i = 0; i < sizeof(own[PEER_ID].a.val); i++) {
+			h = h * 31U + own[PEER_ID].a.val[i];
+		}
+	}
+	return h % (CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS / 2U + 1U);
+}
+
 /* A reference to the peer link, or NULL. */
 static struct bt_conn *peer_ref(void)
 {
@@ -679,10 +707,20 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	kick();
 }
 
+/* Keep the 7.5 ms, latency 0 peer link (§8.5): the peripheral half would
+ * otherwise move it to its host-link preferred parameters (peripheral latency
+ * 30) through BT_GAP_AUTO_UPDATE_CONN_PARAMS (D6 BLE HIL 2026-12-09). */
+static bool le_param_req(struct bt_conn *conn, struct bt_le_conn_param *param)
+{
+	ARG_UNUSED(param);
+	return !is_peer(conn);
+}
+
 BT_CONN_CB_DEFINE(remappr_peer_ble_conn) = {
 	.connected = connected,
 	.disconnected = disconnected,
 	.security_changed = security_changed,
+	.le_param_req = le_param_req,
 };
 
 static void pairing_complete(struct bt_conn *conn, bool is_bonded)
@@ -779,8 +817,10 @@ void remappr_peer_ble_start(void)
 	(void)bt_conn_auth_info_cb_register(&auth_info);
 	bond_reload();
 
+	const uint32_t yield_ms = CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS + yield_skew();
+
 	k_mutex_lock(&core_lock, K_FOREVER);
-	remappr_pble_init(&core, CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS,
+	remappr_pble_init(&core, yield_ms,
 			  CONFIG_REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS, k_uptime_get_32());
 	remappr_pble_restore(&core, bonded, rec_loaded.version == 1U ? rec_loaded.last_role : 0U);
 	k_mutex_unlock(&core_lock);

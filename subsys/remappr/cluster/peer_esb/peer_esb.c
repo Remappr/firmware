@@ -96,9 +96,7 @@ bool remappr_peer_esb_pairing_hub(void)
 static bool own_host_link(void)
 {
 #if defined(CONFIG_REMAPPR_HOST_LINK)
-	const struct remappr_hid_sink *s = remappr_host_link_active();
-
-	return s != NULL && s->priority != REMAPPR_HID_SINK_PRIO_CLUSTER_UPLINK;
+	return remappr_host_link_own_ready();
 #else
 	return false;
 #endif
