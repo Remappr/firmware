@@ -111,12 +111,33 @@ bool remappr_pble_accept(const struct remappr_pble *p, bool from_bonded_peer, ui
 bool remappr_pble_scan_match(const struct remappr_pble *p, const struct remappr_pble_advert *a,
 			     uint32_t now);
 
+/** Service data in the peer advert: the 128-bit peer service UUID, then the
+ *  sender's 64-bit cluster id, little-endian (§8.5). */
+#define REMAPPR_PBLE_SVC_DATA_LEN 24U
+
+/** Fill @p out with the service data for @p uuid (16 B, little-endian as on
+ *  air) and @p cluster_id. */
+void remappr_pble_svc_data(uint8_t out[REMAPPR_PBLE_SVC_DATA_LEN], const uint8_t uuid[16],
+			   uint64_t cluster_id);
+
+/** Read one 128-bit service data field: true when it is the peer service's
+ *  (@p uuid), with the sender's cluster id in @p cluster_id. */
+bool remappr_pble_svc_data_parse(const uint8_t *data, uint8_t len, const uint8_t uuid[16],
+				 uint64_t *cluster_id);
+
 /**
  * Two peer links at once (both halves scanned in the window): keep the one
  * whose central has the lower address. Addresses are 6 B, little-endian.
  * Returns 0 to keep link a, 1 to keep link b.
  */
 int remappr_pble_dup_keep(const uint8_t central_a[6], const uint8_t central_b[6]);
+
+/* ---- the glue (subsys/remappr/cluster/peer_ble), BLE peer images only ---- */
+
+/** Start the BLE peer link once the Bluetooth stack is up and its settings
+ *  (bonds, the recorded role) are loaded. ble.c calls it at the end of its
+ *  init; an image without a BLE host link starts it at boot itself. */
+void remappr_peer_ble_start(void);
 
 #ifdef __cplusplus
 }

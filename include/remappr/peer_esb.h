@@ -20,6 +20,7 @@
 
 #include <remappr/dongle_hub.h>
 #include <remappr/node_proto_msg.h>
+#include <remappr/peer.h>
 #include <remappr/radio_phy.h>
 
 #ifdef __cplusplus
@@ -35,18 +36,16 @@ extern "C" {
  */
 int remappr_peer_esb_set_role(enum remappr_phy_role role);
 
-/**
- * Pair this half with its peer for @p seconds (0 ends it). A half that runs the
+/*
+ * remappr_peer_pair() (<remappr/peer.h>) on the ESB peer: a half that runs the
  * hub, or has a host link of its own, takes the hub role and opens the
  * mini-hub's pairing window (the esb-peer port turns the radio, see
  * remappr_peer_esb_pairing_hub()); any other half forgets its stored bond if
- * any and arms pairing as the device, disarmed again after @p seconds unless
- * bonded. @return 0, -ENODEV when the radio has no role, or a negative errno
- * from queueing the request.
+ * any and arms pairing as the device, disarmed again after the seconds unless
+ * bonded. -ENODEV when the radio has no role.
  */
-int remappr_peer_esb_pair(uint8_t seconds);
 
-/** True while this half pairs as the hub (remappr_peer_esb_pair()): the
+/** True while this half pairs as the hub (remappr_peer_pair()): the
  *  esb-peer port keeps the radio in the hub role until the window ends. */
 bool remappr_peer_esb_pairing_hub(void);
 

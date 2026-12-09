@@ -107,10 +107,10 @@ config REMAPPR_CONTROL_NS_CLUSTER
 config REMAPPR_CONTROL_CLUSTER_PEER_PAIR
 	bool "CLUSTER.PEER_PAIR verb"
 	depends on REMAPPR_CONTROL_NS_CLUSTER
-	default REMAPPR_CLUSTER_ESB_PEER
+	default REMAPPR_CLUSTER_PEER
 	help
-	  The sealed PEER_PAIR verb (§8.4): pair the halves of an ESB peer
-	  link. On with the peer link; built nowhere else.
+	  The sealed PEER_PAIR verb (§8.4, §8.5): pair the halves of a peer
+	  link (ESB or BLE). On with the peer link; built nowhere else.
 
 module = REMAPPR_CONTROL
 module-str = Remappr control

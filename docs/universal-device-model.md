@@ -1664,6 +1664,23 @@ It also holds both connection filters and the duplicate-link rule.
 `tests/peer_ble` covers each rule. Part 2b is the Bluetooth glue that applies
 the plan.
 
+*Built (part 2b).* The glue, `subsys/remappr/cluster/peer_ble/peer_ble.c`,
+applies the core's plan from one work item (every 100 ms and on each event).
+The peer advert is an extended-advertising set on identity 0 with legacy PDUs;
+scanning is passive; a matching advert is handed to the work item, which
+stops the scan and connects (Zephyr does not scan while it initiates). The
+central asks for encryption (`BT_SECURITY_L2`, LE Secure Connections, Just
+Works); a new bond on identity 0 forgets any other. The last link's role is
+stored under `remappr/peer/ble`. The connection callbacks ignore host links
+(identity 1 and up). `ble.c` starts it at the end of its init; an image with
+no BLE host link enables Bluetooth itself at boot. Bluetooth sizing lives in
+`subsys/remappr/ble/Kconfig`: with the BLE peer, one more connection, two
+advertising sets, and the controller's peripheral count set to all but one
+connection (with both roles built, the SoftDevice controller would otherwise
+allow one peripheral). The pairing entry is now `remappr_peer_pair()`
+(`include/remappr/peer.h`), which the ESB and BLE peers each implement, and
+`CONFIG_REMAPPR_CLUSTER_PEER_PAIR_S` replaces `..._ESB_PEER_PAIR_S`.
+
 **Data path.**
 
 - *Node bus.* `node_bus_ble.c` (`nb_ble_ops`): `tx_start` sends the COBS stream
@@ -2039,11 +2056,14 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
      `CONFIG_REMAPPR_CLUSTER_BLE_PEER`, the peer identity after the host
      slots, the connection limit and the symbol rule. Only BLE peer images
      grow.
-  2. Connection manager: the peer GATT service, advertising and scanning
-     (pairing window and bonded), the last link's roles, reconnect, and the role
-     swap on an election change; PEER_PAIR, `&peerpair` and a bound button
-     reach it. A pure core for the role and link state, with unit tests.
-  3. The `ble-peer` cluster-link backend (`node_bus_ble.c`): the byte pipe,
+  2. Connection manager: advertising and scanning (pairing window and
+     bonded), the last link's roles, reconnect, and the role swap on an
+     election change; PEER_PAIR, `&peerpair` and a bound button reach it. A
+     pure core for the role and link state, with unit tests (2a), and the
+     Bluetooth glue (2b).
+  3. The `ble-peer` cluster-link backend (`node_bus_ble.c`): the peer GATT
+     service (moved here from part 2, beside the data path it carries), its
+     discovery and subscription, the byte pipe,
      port presence, TIME_SYNC over it, the `ble-peer` link value in
      `GET_LATENCY` and `GET_CLUSTER_INFO`; `control_cli` mirrored.
   4. Client (PR to `feat`): the `ble-peer` link value in `protocol.ts`,

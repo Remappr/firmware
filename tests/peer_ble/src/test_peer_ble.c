@@ -234,4 +234,21 @@ ZTEST(peer_ble, test_duplicate_link_keeps_the_lower_central)
 	zassert_equal(remappr_pble_dup_keep(lo, lo), 0, "the same: keep the first");
 }
 
+/* The advert's service data: the peer UUID, then the cluster id. */
+ZTEST(peer_ble, test_service_data_round_trip)
+{
+	static const uint8_t uuid[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+	uint8_t buf[REMAPPR_PBLE_SVC_DATA_LEN];
+	uint64_t id = 0U;
+
+	remappr_pble_svc_data(buf, uuid, 0x1122334455667788ULL);
+	zassert_equal(buf[16], 0x88, "little-endian");
+	zassert_true(remappr_pble_svc_data_parse(buf, sizeof(buf), uuid, &id));
+	zassert_equal(id, 0x1122334455667788ULL);
+
+	zassert_false(remappr_pble_svc_data_parse(buf, sizeof(buf) - 1U, uuid, &id), "short");
+	buf[0] ^= 0xFFU;
+	zassert_false(remappr_pble_svc_data_parse(buf, sizeof(buf), uuid, &id), "another UUID");
+}
+
 ZTEST_SUITE(peer_ble, NULL, NULL, before, NULL, NULL);
