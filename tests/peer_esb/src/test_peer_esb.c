@@ -222,41 +222,41 @@ ZTEST(peer_esb, test_hub_runs_on_the_bond_address)
 ZTEST(peer_esb, test_pair_as_hub_opens_the_window)
 {
 	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_HUB));
-	zassert_ok(remappr_peer_esb_pair(30U));
+	zassert_ok(remappr_peer_pair(30U));
 	k_msleep(20);
 	zassert_equal(phy_mock_get_hub_channel(), seed[0], "window not open");
 	zassert_equal(arm_calls + unpair_calls, 0, "the device link was armed as well");
 	zassert_true(remappr_peer_esb_pairing_hub(), "the port is not told to keep the hub");
-	zassert_ok(remappr_peer_esb_pair(0U));
+	zassert_ok(remappr_peer_pair(0U));
 	zassert_false(remappr_peer_esb_pairing_hub(), "0 ends the hub's pairing at once");
 }
 
 ZTEST(peer_esb, test_pair_as_device_arms_then_disarms)
 {
-	zassert_ok(remappr_peer_esb_pair(1U));
+	zassert_ok(remappr_peer_pair(1U));
 	zassert_equal(arm_calls, 1);
 	zassert_equal(disarm_calls, 0);
 	zassert_false(remappr_peer_esb_pairing_hub(), "a half with no host link is the device");
 	k_msleep(1100);
 	zassert_equal(disarm_calls, 1, "the arm outlived its seconds");
 
-	zassert_ok(remappr_peer_esb_pair(0U));
+	zassert_ok(remappr_peer_pair(0U));
 	zassert_equal(disarm_calls, 2, "0 ends it at once");
 }
 
 ZTEST(peer_esb, test_pair_as_bonded_device_forgets_first)
 {
 	short_id = 1U;
-	zassert_ok(remappr_peer_esb_pair(5U));
+	zassert_ok(remappr_peer_pair(5U));
 	zassert_equal(unpair_calls, 1, "one bonded peer per port");
 	zassert_equal(arm_calls, 0, "unpair arms by itself");
-	zassert_ok(remappr_peer_esb_pair(0U));
+	zassert_ok(remappr_peer_pair(0U));
 }
 
 ZTEST(peer_esb, test_pair_without_a_radio_role)
 {
 	zassert_ok(remappr_peer_esb_set_role(REMAPPR_PHY_ROLE_NONE));
-	zassert_equal(remappr_peer_esb_pair(5U), -ENODEV);
+	zassert_equal(remappr_peer_pair(5U), -ENODEV);
 }
 
 /* ---- D6 part 3: the esb-peer port's radio role and the hub's CTRL pipe ---- */

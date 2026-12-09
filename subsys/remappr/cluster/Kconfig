@@ -155,6 +155,10 @@ config REMAPPR_CLUSTER_BLE_PEER
 	select BT_SMP
 	select BT_GATT_CLIENT
 	select BT_SETTINGS
+	select SETTINGS
+	select FLASH
+	select FLASH_MAP
+	select BT_EXT_ADV
 	select REMAPPR_PEER_BLE
 	help
 	  docs/universal-device-model.md §8.5: two halves linked over BLE, the
@@ -187,9 +191,16 @@ config REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS
 	  link and reconnect the other way round (§8.5); a shorter flip, as at
 	  boot, keeps the link.
 
-config REMAPPR_CLUSTER_ESB_PEER_PAIR_S
+config REMAPPR_CLUSTER_PEER
+	bool
+	default y if REMAPPR_CLUSTER_ESB_PEER || REMAPPR_CLUSTER_BLE_PEER
+	help
+	  A peer cluster link is built (ESB or BLE): remappr_peer_pair(), the
+	  PEER_PAIR verb and &peerpair reach it.
+
+config REMAPPR_CLUSTER_PEER_PAIR_S
 	int "Peer pairing window from a button, seconds"
-	depends on REMAPPR_CLUSTER_ESB_PEER
+	depends on REMAPPR_CLUSTER_PEER
 	default 30
 	range 1 255
 	help

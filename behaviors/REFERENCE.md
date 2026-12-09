@@ -120,7 +120,7 @@ requires. See [README.md](README.md) for the fields.
 | `&wpm` | `0x94` | [code (peripheral_arg)] | core | keyboard, mouse, joystick | - | Report typing speed (alias of `&peripheral`) |
 | `&rawhid` | `0x95` | code (peripheral_arg) | core | keyboard, mouse, joystick | - | Send a raw HID code (alias of `&peripheral`) |
 | `&unpair` | `0x97` | - | core | keyboard, mouse, joystick | - | Forget the dongle and pair again (alias of `&system`) |
-| `&peerpair` | `0x98` | - | core | keyboard, mouse, joystick | - | Pair the two halves over the ESB peer link (alias of `&system`) |
+| `&peerpair` | `0x98` | - | core | keyboard, mouse, joystick | - | Pair the two halves over the peer link (ESB or BLE) (alias of `&system`) |
 
 ## Text
 

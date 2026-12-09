@@ -38,6 +38,9 @@
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
 #include <remappr/peer_esb.h>
 #endif
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_PEER)
+#include <remappr/peer.h>
+#endif
 
 #include "cluster_relay.h"
 #if IS_ENABLED(CONFIG_REMAPPR_APP_LOOP)
@@ -946,11 +949,11 @@ static int op_split(void *user, uint16_t short_id)
 	return 0;
 }
 
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_PEER)
 static int op_peer_pair(void *user, uint8_t seconds)
 {
 	ARG_UNUSED(user);
-	return remappr_peer_esb_pair(seconds);
+	return remappr_peer_pair(seconds);
 }
 #endif
 
@@ -966,7 +969,7 @@ static const struct remappr_control_cluster_ops cluster_ops = {
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_LATENCY)
 	.latency = op_latency,
 #endif
-#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER_PEER)
 	.peer_pair = op_peer_pair,
 #endif
 };

@@ -150,7 +150,7 @@ enum remappr_system_action {
 	REMAPPR_SYS_EXT_POWER_ON,     /* &extpower_on:  drive the VCC rail on  (absolute) */
 	REMAPPR_SYS_EXT_POWER_OFF,    /* &extpower_off: drive the VCC rail off (absolute) */
 	REMAPPR_SYS_BATTERY_SHOW,     /* &battery: show the charge on the device's LEDs / display */
-	REMAPPR_SYS_PEER_PAIR,        /* &peerpair: pair the halves of an ESB peer link (§8.4) */
+	REMAPPR_SYS_PEER_PAIR,        /* &peerpair: pair the halves of a peer link (§8.4, §8.5) */
 };
 
 /* Each verb enum in this header has a *_LAST macro right after it naming its

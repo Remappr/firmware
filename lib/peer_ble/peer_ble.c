@@ -172,6 +172,30 @@ bool remappr_pble_scan_match(const struct remappr_pble *p, const struct remappr_
 	return p->bonded && a->peer_uuid && a->bonded_addr;
 }
 
+void remappr_pble_svc_data(uint8_t out[REMAPPR_PBLE_SVC_DATA_LEN], const uint8_t uuid[16],
+			   uint64_t cluster_id)
+{
+	memcpy(out, uuid, 16U);
+	for (unsigned int i = 0U; i < 8U; i++) {
+		out[16U + i] = (uint8_t)(cluster_id >> (8U * i));
+	}
+}
+
+bool remappr_pble_svc_data_parse(const uint8_t *data, uint8_t len, const uint8_t uuid[16],
+				 uint64_t *cluster_id)
+{
+	uint64_t id = 0U;
+
+	if (len < REMAPPR_PBLE_SVC_DATA_LEN || memcmp(data, uuid, 16U) != 0) {
+		return false;
+	}
+	for (unsigned int i = 0U; i < 8U; i++) {
+		id |= (uint64_t)data[16U + i] << (8U * i);
+	}
+	*cluster_id = id;
+	return true;
+}
+
 int remappr_pble_dup_keep(const uint8_t central_a[6], const uint8_t central_b[6])
 {
 	for (int i = 5; i >= 0; i--) { /* most significant byte last on air */

@@ -16,8 +16,8 @@
 #if defined(CONFIG_REMAPPR_RADIO_LINK_SVC)
 #include <remappr/radio.h>
 #endif
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-#include <remappr/peer_esb.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_PEER)
+#include <remappr/peer.h>
 #endif
 
 LOG_MODULE_REGISTER(remappr_devrt, CONFIG_REMAPPR_DEVICE_RUNTIME_LOG_LEVEL);
@@ -51,9 +51,9 @@ bool remappr_device_runtime_system_action(uint8_t action)
 		(void)remappr_device_runtime_unpair();
 		return true;
 	}
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+#if defined(CONFIG_REMAPPR_CLUSTER_PEER)
 	if (action == REMAPPR_SYS_PEER_PAIR) {
-		const int err = remappr_peer_esb_pair(CONFIG_REMAPPR_CLUSTER_ESB_PEER_PAIR_S);
+		const int err = remappr_peer_pair(CONFIG_REMAPPR_CLUSTER_PEER_PAIR_S);
 
 		if (err != 0) {
 			LOG_WRN("Peer pairing not started (%d)", err);
