@@ -819,7 +819,9 @@ static void op_info(void *user, struct remappr_cluster_info *out)
 		.my_side = me.side,
 		.flags = (me.locked ? REMAPPR_CLUSTER_FLAG_LOCKED : 0U) |
 			 (((me.side_flags & REMAPPR_SIDE_FLAG_CONFLICT) != 0U)
-				  ? REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT : 0U),
+				  ? REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT : 0U) |
+			 (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_BLE_PEER) ? REMAPPR_CLUSTER_FLAG_BLE_PEER
+								      : 0U),
 		.my_side_source = me.side_source,
 	};
 }

@@ -859,6 +859,8 @@ def cmd_cluster_info(ctrl: Control, short_id: int = 0) -> None:
     print(f"  mode          : {'coordinated' if i['mode'] == 0 else 'alone'}"
           f"{' (version skew)' if i['skew'] else ''}")
     print(f"  forwarding    : {'physical (mode A)' if i['fwd_mode'] else 'resolved (mode B)'}")
+    if i["ble_peer"]:
+        print("  peer link     : BLE (adds at least 7.5 ms, not for gaming)")
     print(f"  coordinator   : {i['coordinator']}")
     print(f"  members       : {i['member_count']}")
     src = i["my_side_source"]

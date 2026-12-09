@@ -937,7 +937,7 @@ gates every namespace since client #132 (`KNOWN_NS_VERSION`).
 
 | Op | Verb | Sealed | Request | Response |
 | --- | --- | --- | --- | --- |
-| 0x01 | GET_CLUSTER_INFO | no | — | `u64 id, u8 id_source, u8 mode, u8 fwd_mode, u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side`, then append-only `u8 flags` (bit0 id locked, §5.1; bit1 skew: a member runs alone because of its version, §5.9; bit2 side conflict: a half runs the complement of its claimed side, §5.2), `u8 my_side_source` (§5.2, D7) |
+| 0x01 | GET_CLUSTER_INFO | no | — | `u64 id, u8 id_source, u8 mode, u8 fwd_mode, u16 coordinator, u8 member_count, u8 my_short_id, u8 my_side`, then append-only `u8 flags` (bit0 id locked, §5.1; bit1 skew: a member runs alone because of its version, §5.9; bit2 side conflict: a half runs the complement of its claimed side, §5.2; bit3 BLE peer: this image's peer link is BLE, so the app labels pairing "≥ 7.5 ms, not for gaming", §8.5), `u8 my_side_source` (§5.2, D7) |
 | 0x02 | GET_MEMBERS | no | `u8 start` | paged: `u8 total, u8 count, count × {u16 short_id, u8 uid[8], u8 side, u32 function_bits, u8 link (transport), u8 role, u8 battery_soc, u8 fw_major, u8 fw_minor, u8 fw_patch, u16 position_base}` |
 | 0x03 | SET_CLUSTER_ID | **yes** | `u64 id` (0 = clear to minted) | status |
 | 0x04 | SET_SIDE | **yes** | `u16 short_id, u8 side` (0xFF = clear to inferred) | status |
@@ -1693,7 +1693,9 @@ allow one peripheral). The pairing entry is now `remappr_peer_pair()`
   `GET_LATENCY` histogram, and `GET_CLUSTER_INFO` reports that link value.
 - *Opt-in.* A BLE peer image has no link until the halves are paired, and
   pairing is the per-cluster opt-in: the app shows the latency label before it
-  sends PEER_PAIR (my sub-decision: no separate enable flag).
+  sends PEER_PAIR (my sub-decision: no separate enable flag). The app knows to
+  show it from `GET_CLUSTER_INFO` flags bit3 (ruled 2026-12-09): set by every
+  BLE peer image, so the label is there before the halves are paired.
 
 *Built (part 3).* The peer GATT service lives in the glue (`peer_ble.c`): a
 primary service with UP (notify, its CCC needs encryption) and DOWN (write
