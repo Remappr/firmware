@@ -1637,8 +1637,10 @@ notifications on the other end.
   a swap), and a bonded half runs that role first: the central scans, the
   peripheral advertises. With no record the half with a host link scans
   first. The two roles then alternate every
-  `CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS` (3 s), so two halves that
-  recorded the same role still meet.
+  `CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS` (3 s) plus a skew of up to half
+  that, taken from the half's identity address. Two halves that recorded the
+  same role and lost the link together would otherwise turn in step and never
+  meet (HIL part 6); with different periods they drift apart.
 - *Role swap.* Once linked the election decides. When it disagrees with the
   link for `CONFIG_REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS` (1 s; a boot-time flip
   keeps the link), both drop the link and record the reversed role. LE Secure
@@ -1722,6 +1724,38 @@ snippet, `election_keyboard.conf`, and the `ble-peer` port in
 the control core, and `radio_local.cmake` gives the DK its config slots for
 either fragment. The image has its size budget, and the BLE peer symbol rules
 now match a CI image.
+
+*HIL (part 6, 2026-12-09).* Two nRF52840 DKs on the J-Link consoles, the
+coordinator paired to the bench PC over BLE with its input devices grabbed.
+Both halves run the same keymap (the cluster shares one config); the
+coordinator's matrix is disabled in the bench overlay because that DK reads
+phantom presses. Results with the fixes below: pairing and join pass; 1000 of
+1000 presses and releases reach the PC, p50 < 8.2 ms, p99 < 32.8 ms, the host
+link held throughout; after a reset the half is READY 0.68 s (coordinator) and
+1.43 s (follower) after boot; a halted coordinator is replaced in 0.5 s; every
+reconnect uses the stored bond, including one with the roles reversed.
+Fixed:
+
+- A half that had not sent a report yet did not count its own host link, so
+  it never scanned (`remappr_host_link_active()` moves only when a report
+  goes out). `remappr_host_link_own_ready()` checks every sink but the cluster
+  uplink; the ESB peer had the same check.
+- A host that reconnected to its bond was never ready on BLE: its CCCs are
+  restored before `connected()`, which then cleared the subscription mask.
+  The mask is now read from the link (`ble.c`).
+- The central searched for UP after DOWN, but UP comes first in the service,
+  so discovery failed and the link dropped.
+- On a reconnect the bond keeps the UP subscription and the stack writes it
+  again; subscribing a second time failed, so the pipe never opened.
+- The peripheral asked for its host-link parameters (latency 30) on the peer
+  link; the central now refuses parameter changes there (p50 was < 16.4 ms).
+- The unlinked alternation ran in step (see *Unlinked* above).
+
+Open: each role swap drops the link, and while the halves are apart each one
+elects itself, so the half with the newer epoch can take the coordinator back.
+After a coordinator reset the halves swapped 4 times in about 10 s before they
+settled, and a halted coordinator took its role back about 7 s after it ran
+again (the ESB 8d-2 class).
 
 **Mirrors.** `control_cli` and `protocol.ts` get the `ble-peer` link value;
 board-gen gets `transport: ble-peer` on `board.clusterPorts` (§3.6); the app

@@ -564,6 +564,24 @@ static uint8_t conn_slot(struct bt_conn *conn)
 	return active;
 }
 
+/* The input reports @p conn is subscribed to, as notif_mask bits. A bonded
+ * host's CCCs are restored before connected() runs, so their CCCD events are
+ * already spent when a link is adopted (D6 BLE HIL 2026-12-09). */
+static atomic_val_t subscribed_mask(struct bt_conn *conn)
+{
+	atomic_val_t m = 0;
+
+	for (uint8_t i = 0; i < hids_obj.inp_rep_group.cnt; i++) {
+		const struct bt_hids_inp_rep *r = &hids_obj.inp_rep_group.reports[i];
+
+		if (bt_gatt_is_subscribed(conn, &hids_obj.gp.svc.attrs[r->att_ind],
+					  BT_GATT_CCC_NOTIFY)) {
+			m |= BIT(r->idx);
+		}
+	}
+	return m;
+}
+
 static void connected(struct bt_conn *conn, uint8_t err)
 {
 	if (peer_conn(conn)) {
@@ -604,7 +622,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		bt_conn_unref(replaced);
 	}
 	if (adopted) {
-		atomic_set(&notif_mask, 0);
+		atomic_set(&notif_mask, subscribed_mask(conn));
 	}
 	if (stray) {
 		remappr_ble_apply_action(NULL, BLE_ACT_DROP_STRAY);
