@@ -36,6 +36,19 @@ static struct bt_hids_inp_rep inp_reps[CONFIG_BT_HIDS_INPUT_REP_MAX];
 static uint8_t inp_rep_cnt;
 static uint8_t fake_conn_mem[16] __aligned(8);
 #define FAKE_CONN ((struct bt_conn *)fake_conn_mem)
+/* The BLE peer link (§8.5): a central's connection, always identity 0. */
+static uint8_t peer_conn_mem[16] __aligned(8);
+#define PEER_CONN ((struct bt_conn *)peer_conn_mem)
+
+/* Host slot 0's identity: 1 on a BLE peer image, whose identity 0 is the peer's. */
+#define HOST_ID0 (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_BLE_PEER) ? 1U : 0U)
+
+static size_t ids_made = 1U;  /* identities, the default one included */
+static uint8_t last_adv_id = 0xFFU;
+static uint32_t bonded_ids;   /* bit n: identity n holds a bond */
+static uint32_t unpaired_ids; /* bit n: bt_unpair() was called on identity n */
+static uint32_t disconnects;
+static struct bt_conn_auth_info_cb *auth_cb;
 
 /* Input reports the glue handed to HIDS, by report index. */
 static uint32_t sent[CONFIG_BT_HIDS_INPUT_REP_MAX];
@@ -49,19 +62,19 @@ int __wrap_bt_enable(bt_ready_cb_t cb)
 void __wrap_bt_id_get(bt_addr_le_t *addrs, size_t *count)
 {
 	ARG_UNUSED(addrs);
-	*count = CONFIG_BT_ID_MAX;
+	*count = ids_made;
 }
 
 int __wrap_bt_id_create(bt_addr_le_t *addr, uint8_t *irk)
 {
 	ARG_UNUSED(addr);
 	ARG_UNUSED(irk);
-	return 0;
+	return (int)ids_made++;
 }
 
 int __wrap_bt_conn_auth_info_cb_register(struct bt_conn_auth_info_cb *cb)
 {
-	ARG_UNUSED(cb);
+	auth_cb = cb;
 	return 0;
 }
 
@@ -111,11 +124,11 @@ int __wrap_bt_bas_set_battery_level(uint8_t level)
 int __wrap_bt_le_adv_start(const struct bt_le_adv_param *param, const struct bt_data *ad,
 			   size_t ad_len, const struct bt_data *sd, size_t sd_len)
 {
-	ARG_UNUSED(param);
 	ARG_UNUSED(ad);
 	ARG_UNUSED(ad_len);
 	ARG_UNUSED(sd);
 	ARG_UNUSED(sd_len);
+	last_adv_id = param->id;
 	return 0;
 }
 
@@ -139,18 +152,21 @@ void __wrap_bt_foreach_bond(uint8_t id,
 			    void (*func)(const struct bt_bond_info *info, void *user_data),
 			    void *user_data)
 {
-	ARG_UNUSED(id);
-	ARG_UNUSED(func);
-	ARG_UNUSED(user_data); /* no bonds */
+	const struct bt_bond_info bond = {0};
+
+	if ((bonded_ids & BIT(id)) != 0U) {
+		func(&bond, user_data);
+	}
 }
 
 int __wrap_bt_conn_get_info(const struct bt_conn *conn, struct bt_conn_info *info)
 {
-	ARG_UNUSED(conn);
+	const bool peer = conn == PEER_CONN;
+
 	memset(info, 0, sizeof(*info));
 	info->type = BT_CONN_TYPE_LE;
-	info->role = BT_CONN_ROLE_PERIPHERAL;
-	info->id = 0U; /* slot 0, the active one */
+	info->role = peer ? BT_CONN_ROLE_CENTRAL : BT_CONN_ROLE_PERIPHERAL;
+	info->id = peer ? 0U : HOST_ID0; /* the peer, or host slot 0 (the active one) */
 	info->state = BT_CONN_STATE_CONNECTED;
 	return 0;
 }
@@ -184,13 +200,14 @@ int __wrap_bt_conn_disconnect(struct bt_conn *conn, uint8_t reason)
 {
 	ARG_UNUSED(conn);
 	ARG_UNUSED(reason);
+	disconnects++;
 	return 0;
 }
 
 int __wrap_bt_unpair(uint8_t id, const bt_addr_le_t *addr)
 {
-	ARG_UNUSED(id);
 	ARG_UNUSED(addr);
+	unpaired_ids |= BIT(id);
 	return 0;
 }
 
@@ -239,15 +256,20 @@ static uint8_t idx_of(uint8_t id)
 	return 0U;
 }
 
-static void conn_event(bool up)
+static void link_event(struct bt_conn *conn, bool up)
 {
 	STRUCT_SECTION_FOREACH(bt_conn_cb, cb) {
 		if (up && cb->connected != NULL) {
-			cb->connected(FAKE_CONN, 0U);
+			cb->connected(conn, 0U);
 		} else if (!up && cb->disconnected != NULL) {
-			cb->disconnected(FAKE_CONN, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+			cb->disconnected(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 		}
 	}
+}
+
+static void conn_event(bool up)
+{
+	link_event(FAKE_CONN, up);
 }
 
 static const struct remappr_radio_mouse nudge = {.dx = 1};
@@ -340,5 +362,47 @@ ZTEST(ble_notify, test_new_link_starts_unsubscribed)
 	zassert_not_equal(remappr_ble_submit(), 0);
 	zassert_equal(sent[idx_of(ID_KEYS)], 0U);
 }
+
+#if defined(CONFIG_REMAPPR_CLUSTER_BLE_PEER)
+/* §8.5: identity 0 is the peer link's, so the host slots start at identity 1. */
+ZTEST(ble_notify, test_host_slots_start_after_the_peer_identity)
+{
+	zassert_equal(ids_made, CONFIG_REMAPPR_PROFILE_SLOT_COUNT + 1U,
+		      "one identity per host slot, plus the peer's");
+	zassert_equal(last_adv_id, 1U, "host slot 0 advertises as identity 1");
+}
+
+/* The peer link coming and going is no host event: the host link stays the
+ * active one and keeps its reports. */
+ZTEST(ble_notify, test_peer_link_is_no_host_slot)
+{
+	const uint32_t drops = disconnects;
+
+	cccd(ID_KEYS, true);
+	link_event(PEER_CONN, true);
+	k_msleep(1);
+	zassert_equal(disconnects, drops, "the peer link is not dropped as a stray");
+	zassert_equal(remappr_ble_submit(), 0, "sent on the host link");
+
+	link_event(PEER_CONN, false);
+	k_msleep(1);
+	zassert_equal(remappr_ble_submit(), 0, "the host link is still active");
+	zassert_equal(sent[idx_of(ID_KEYS)], 2U);
+}
+
+/* Clearing host slot 0 unpairs its identity (1) and never the peer's (0). */
+ZTEST(ble_notify, test_clearing_slot_0_keeps_the_peer_bond)
+{
+	zassert_not_null(auth_cb);
+	bonded_ids = BIT(0) | BIT(HOST_ID0);
+	unpaired_ids = 0U;
+	auth_cb->pairing_complete(FAKE_CONN, true);
+
+	zassert_equal(remappr_ble_clear_profile(0U), 0);
+	k_msleep(1);
+	zassert_equal(unpaired_ids, BIT(HOST_ID0), "only host slot 0's identity");
+	bonded_ids = 0U;
+}
+#endif
 
 ZTEST_SUITE(ble_notify, NULL, setup, before, after, NULL);
