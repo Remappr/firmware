@@ -493,6 +493,14 @@ Candidates are compared **lexicographically** on:
 4. inverted hardware UID (lowest UID wins as final tiebreaker)
 ```
 
+`transport_class` is live (2026-12-09, D6 BLE HIL F8): the node's own host
+link that is up now (USB, 2.4 GHz or BLE; the cluster uplink does not count),
+with the Kconfig class as its floor. A role pinned by the config blob keeps its
+fixed score. A follower with a host link re-sends its offer every
+`CONFIG_REMAPPR_NODE_BUS_CHALLENGE_MS` (2 s) in the current epoch, so a main
+it out-scores hands over through the demotion delay, without a new election
+or a link drop.
+
 The USB-connected node is always the lowest-latency preferred main:
 
 ```text
