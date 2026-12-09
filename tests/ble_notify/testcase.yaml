@@ -5,3 +5,14 @@ tests:
     integration_platforms:
       - native_sim
     tags: remappr ble
+  remappr.ble_notify.ble_peer:
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    tags: remappr ble
+    extra_args: BLE_PEER=1
+    extra_configs:
+      - CONFIG_BT_ID_MAX=6
+      - CONFIG_BT_MAX_PAIRED=6
+      - CONFIG_BT_MAX_CONN=3

@@ -43,6 +43,20 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(remappr_ble, CONFIG_REMAPPR_BLE_LOG_LEVEL);
 
+/* A central always connects as identity 0, so on a BLE peer image (§8.5)
+ * identity 0 is the peer link and host profile slot i is identity i + 1. */
+#define SLOT_ID0 (IS_ENABLED(CONFIG_REMAPPR_CLUSTER_BLE_PEER) ? 1U : 0U)
+#define SLOT_ID(slot) ((uint8_t)((slot) + SLOT_ID0))
+
+BUILD_ASSERT(CONFIG_BT_ID_MAX >= CONFIG_REMAPPR_PROFILE_SLOT_COUNT + SLOT_ID0,
+	     "one identity per host profile slot, plus the BLE peer's");
+BUILD_ASSERT(CONFIG_BT_MAX_PAIRED >= CONFIG_REMAPPR_PROFILE_SLOT_COUNT + SLOT_ID0,
+	     "one bond per host profile slot, plus the BLE peer's");
+#if defined(CONFIG_REMAPPR_CLUSTER_BLE_PEER)
+BUILD_ASSERT(CONFIG_BT_MAX_CONN > CONFIG_BT_HIDS_MAX_CLIENT_COUNT,
+	     "room for the host links and the BLE peer link");
+#endif
+
 /* Keyboard input report (boot 6KRO, 8 B) + LED output report. With
  * CONFIG_REMAPPR_BLE_CONSUMER a second 2-byte Consumer Control input report is
  * added (§N1.5), which forces HID report IDs (keyboard = 1, consumer = 2) on the
@@ -359,7 +373,7 @@ static void start_adv(void)
 	k_spin_unlock(&ble_lock, key);
 
 	struct bt_le_adv_param param = {
-		.id = id,
+		.id = SLOT_ID(id),
 		.sid = 0,
 		.secondary_max_skip = 0,
 		.options = BT_LE_ADV_OPT_CONN,
@@ -375,7 +389,7 @@ static void start_adv(void)
 
 	if (bonded) {
 		(void)bt_le_filter_accept_list_clear();
-		bt_foreach_bond(id, fal_add_cb, NULL);
+		bt_foreach_bond(SLOT_ID(id), fal_add_cb, NULL);
 		param.options |= BT_LE_ADV_OPT_FILTER_CONN;
 	} else {
 		(void)bt_le_filter_accept_list_clear();
@@ -402,11 +416,11 @@ static void bond_exists_cb(const struct bt_bond_info *info, void *user)
 	*(bool *)user = true;
 }
 
-static bool bond_exists(uint8_t id)
+static bool bond_exists(uint8_t slot)
 {
 	bool found = false;
 
-	bt_foreach_bond(id, bond_exists_cb, &found);
+	bt_foreach_bond(SLOT_ID(slot), bond_exists_cb, &found);
 	return found;
 }
 
@@ -431,7 +445,7 @@ static void reconcile_bonds(void)
 
 	for (uint8_t i = 0; i < count; i++) {
 		if ((unbonded & BIT(i)) != 0U && bond_exists(i)) {
-			(void)bt_unpair(i, BT_ADDR_LE_ANY);
+			(void)bt_unpair(SLOT_ID(i), BT_ADDR_LE_ANY);
 			LOG_INF("unbonded slot %u", i);
 		}
 	}
@@ -469,9 +483,10 @@ static void drop_stray_cb(struct bt_conn *conn, void *user)
 
 	if (bt_conn_get_info(conn, &info) == 0 &&
 	    info.state == BT_CONN_STATE_CONNECTED &&
-	    info.role == BT_CONN_ROLE_PERIPHERAL && info.id != active) {
+	    info.role == BT_CONN_ROLE_PERIPHERAL && info.id >= SLOT_ID0 &&
+	    info.id != SLOT_ID(active)) {
 		(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-		LOG_INF("dropped a link on inactive slot %u", info.id);
+		LOG_INF("dropped a link on inactive slot %u", info.id - SLOT_ID0);
 	}
 }
 
@@ -521,7 +536,16 @@ void remappr_ble_apply_action(void *user, uint32_t action)
 
 /* ---- connection / pairing callbacks -------------------------------------- */
 
-/* Slot a connection belongs to == its bt_id, since slot i advertises as id i. */
+/* The BLE peer link (§8.5) is no host slot: the host callbacks leave it to
+ * the peer glue. */
+static bool peer_conn(struct bt_conn *conn)
+{
+	struct bt_conn_info info;
+
+	return SLOT_ID0 != 0U && bt_conn_get_info(conn, &info) == 0 && info.id < SLOT_ID0;
+}
+
+/* The slot a connection belongs to: slot i advertises as SLOT_ID(i). */
 static uint8_t conn_slot(struct bt_conn *conn)
 {
 	struct bt_conn_info info;
@@ -530,14 +554,19 @@ static uint8_t conn_slot(struct bt_conn *conn)
 	uint8_t active = remappr_profile_active(&profile_mgr);
 
 	k_spin_unlock(&ble_lock, key);
-	if (bt_conn_get_info(conn, &info) == 0 && info.id < count) {
-		return info.id;
+	if (bt_conn_get_info(conn, &info) == 0 && info.id >= SLOT_ID0 &&
+	    info.id - SLOT_ID0 < count) {
+		return info.id - SLOT_ID0;
 	}
 	return active;
 }
 
 static void connected(struct bt_conn *conn, uint8_t err)
 {
+	if (peer_conn(conn)) {
+		return;
+	}
+
 	uint8_t slot = conn_slot(conn);
 
 	if (err) {
@@ -594,6 +623,10 @@ static void connected(struct bt_conn *conn, uint8_t err)
 
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
+	if (peer_conn(conn)) {
+		return;
+	}
+
 	uint8_t slot = conn_slot(conn);
 
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
@@ -649,7 +682,7 @@ static void pairing_complete(struct bt_conn *conn, bool bonded)
 {
 	uint8_t slot = conn_slot(conn);
 
-	if (bonded) {
+	if (bonded && !peer_conn(conn)) {
 		k_spinlock_key_t key = k_spin_lock(&ble_lock);
 
 		(void)remappr_profile_on_bonded(&profile_mgr, slot);
@@ -941,8 +974,9 @@ int remappr_ble_clear_profile(uint8_t idx)
 
 /* ---- init ---------------------------------------------------------------- */
 
-/* Create one bt_id identity per profile slot beyond the default (id 0), so each
- * slot bonds independently. Requires CONFIG_BT_ID_MAX >= slot count. */
+/* Create the identities up to the last slot's (SLOT_ID(count - 1)), beyond the
+ * default (id 0), so each slot bonds on its own; on a BLE peer image id 0 is
+ * the peer's. */
 static int create_identities(uint8_t count)
 {
 	size_t have = CONFIG_BT_ID_MAX;
@@ -983,7 +1017,7 @@ int remappr_ble_init(void)
 		count = REMAPPR_PSLOT_MAX;
 	}
 
-	err = create_identities(count);
+	err = create_identities(SLOT_ID(count));
 	if (err) {
 		return err;
 	}

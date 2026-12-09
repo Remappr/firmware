@@ -19,3 +19,10 @@ foreach(fn
 	settings_subsys_init settings_load)
 	zephyr_link_libraries(-Wl,--wrap=${fn})
 endforeach()
+
+# The BLE peer variant (§8.5): identity 0 is the peer link's and the host slots
+# move up one. CONFIG_REMAPPR_CLUSTER_BLE_PEER needs a whole cluster image, so
+# the scenario defines it for the glue directly.
+if(BLE_PEER)
+	zephyr_compile_definitions(CONFIG_REMAPPR_CLUSTER_BLE_PEER=1)
+endif()

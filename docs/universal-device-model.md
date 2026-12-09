@@ -1577,9 +1577,12 @@ nRF52840 DK.
    and a bound button, and the same pairing window. LE Secure Connections, Just
    Works, bonded. The follower advertises the peer service UUID and its cluster
    id (§5.1), and the coordinator connects only to its own half.
-5. *Identity.* The peer link has its own identity after the host profile
-   slots, so host bonds and host switching do not change. The connection limit
-   goes from 2 to 3.
+5. *Identity.* The peer link has its own identity, so host bonds and host
+   switching do not change. The connection limit goes from 2 to 3. Amended
+   2026-12-09 (part 1): a Zephyr central always connects as identity 0
+   (`hci_core.c`, only an advertiser picks its identity), so on a BLE peer
+   image identity 0 is the peer link on both halves and host profile slot *i*
+   is identity *i* + 1. Other images keep slot *i* = identity *i*.
 6. *Chips.* Single-chip nRF52840 only. The STM32 + coprocessor tier (`hci_spi`)
    is built but not run until an nRF54L15 controller is on the bench.
 7. *Exclusive at build.* A preset builds the ESB peer or the BLE peer, never
@@ -1595,9 +1598,17 @@ nRF52840 DK.
 (`CONFIG_REMAPPR_CLUSTER_BLE_PEER`). The BLE peer depends on `BT` and not on
 `REMAPPR_RADIO_LOCAL` (no ESB in the image); it selects `BT_CENTRAL`,
 `BT_OBSERVER` and `BT_GATT_CLIENT`. The glue lives in
-`subsys/remappr/cluster/peer_ble/`. A symbol rule keeps `BT_CENTRAL` to images
-with the BLE peer. The host HID service stays optional: a USB coordinator can
-run the BLE peer too.
+`subsys/remappr/cluster/peer_ble/`. A symbol rule keeps the central and
+scanner calls to images with the BLE peer. The host HID service stays
+optional: a USB coordinator can run the BLE peer too.
+
+*Built (part 1).* The choice and the symbol. `BT_ID_MAX`, `BT_MAX_PAIRED`
+and `BT_MAX_CONN` moved from the `remappr-ble` snippet into
+`subsys/remappr/ble/Kconfig` (5, 5, 2; 6, 6, 3 with the BLE peer), and
+`ble.c` asserts they fit the profile slots. `ble.c` maps slot *i* to
+identity *i* + 1 on a BLE peer image and leaves the peer connection
+(identity 0) to the peer glue: it is never a host slot, a stray, or a bond to
+reconcile.
 
 **Port.** `remappr,cluster-port` with `transport = "ble-peer"`, no `bus`,
 `direction = auto`, as the ESB peer. The port is present while the connection
