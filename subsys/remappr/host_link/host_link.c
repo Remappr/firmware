@@ -770,17 +770,24 @@ const struct remappr_hid_sink *remappr_host_link_active(void)
 	return active_sink;
 }
 
-bool remappr_host_link_own_ready(void)
+uint8_t remappr_host_link_own_class(void)
 {
 	/* Lock-free like remappr_host_link_active(): the registry is fixed after
 	 * init and ready() reads transport state; callers hold their own locks. */
+	uint8_t best = 0U;
+
 	for (uint8_t i = 0; i < sink_count; i++) {
 		if (sinks[i]->priority != REMAPPR_HID_SINK_PRIO_CLUSTER_UPLINK &&
-		    sinks[i]->ready()) {
-			return true;
+		    sinks[i]->priority > best && sinks[i]->ready()) {
+			best = sinks[i]->priority;
 		}
 	}
-	return false;
+	return best;
+}
+
+bool remappr_host_link_own_ready(void)
+{
+	return remappr_host_link_own_class() != 0U;
 }
 
 void remappr_host_link_set_observer(void (*cb)(const struct remappr_hid_sink *active))

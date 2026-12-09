@@ -512,4 +512,75 @@ ZTEST(election, test_voluntary_handover_rate_limited)
 		     "handover fires once the interval elapses");
 }
 
+/* D6 BLE HIL F8: a follower with a host link of its own re-offers every
+ * challenge_ms in the current epoch; one without (NONE) never does. */
+static uint32_t follow_then_tick(uint8_t xport, uint32_t challenge_ms, uint32_t until)
+{
+	const uint8_t my_uid[] = {0x09};
+	const uint8_t main_uid[] = {0x01};
+	struct remappr_election_config cfg =
+		cfg_make(score(xport, 0, true, my_uid, 1), 2);
+	struct remappr_election e;
+	uint32_t offers = 0U;
+
+	cfg.challenge_ms = challenge_ms;
+	remappr_election_init(&e, &cfg);
+	remappr_election_start(&e, 0);
+	struct remappr_election_offer main_offer = {
+		.epoch = remappr_election_epoch(&e),
+		.score = score(REMAPPR_XPORT_USB, 0, true, main_uid, 1),
+	};
+	(void)remappr_election_rx_offer(&e, &main_offer, 10);
+	zassert_true(remappr_election_tick(&e, 100) & REMAPPR_ELECT_ACT_BECOME_FOLLOWER);
+
+	for (uint32_t t = 150U; t <= until; t += 50U) {
+		(void)remappr_election_rx_heartbeat(&e, remappr_election_epoch(&e), t);
+		const uint32_t act = remappr_election_tick(&e, t);
+
+		zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_FOLLOWER);
+		zassert_false(act & ~REMAPPR_ELECT_ACT_BROADCAST_OFFER, "only offers");
+		offers += (act & REMAPPR_ELECT_ACT_BROADCAST_OFFER) ? 1U : 0U;
+	}
+	return offers;
+}
+
+ZTEST(election, test_follower_with_host_link_challenges)
+{
+	zassert_equal(follow_then_tick(REMAPPR_XPORT_BLE, 2000U, 6000U), 3U,
+		      "one offer per challenge_ms (2 s, 4 s, 6 s)");
+	zassert_equal(follow_then_tick(REMAPPR_XPORT_NONE, 2000U, 6000U), 0U,
+		      "no host link: no challenge");
+	zassert_equal(follow_then_tick(REMAPPR_XPORT_BLE, 0U, 6000U), 0U,
+		      "challenge_ms 0: off");
+}
+
+/* ...and a main without one hands over to that offer after the demotion
+ * delay, the same-epoch path: no new epoch, no link drop. */
+ZTEST(election, test_main_without_host_link_yields_to_challenger)
+{
+	const uint8_t my_uid[] = {0x01}; /* the lower UID: it won without the score */
+	const uint8_t ch_uid[] = {0x09};
+	struct remappr_election_config cfg =
+		cfg_make(score(REMAPPR_XPORT_NONE, 0, true, my_uid, 1), 1);
+	struct remappr_election e;
+
+	cfg.demotion_delay_ms = 1000;
+	remappr_election_init(&e, &cfg);
+	remappr_election_start(&e, 0);
+	zassert_true(remappr_election_tick(&e, 100) & REMAPPR_ELECT_ACT_BECOME_MAIN);
+	const uint16_t epoch = remappr_election_epoch(&e);
+	struct remappr_election_offer challenge = {
+		.epoch = epoch,
+		.score = score(REMAPPR_XPORT_BLE, 0, true, ch_uid, 1),
+	};
+
+	zassert_equal(remappr_election_rx_offer(&e, &challenge, 2000),
+		      REMAPPR_ELECT_ACT_NONE, "held for the demotion delay");
+	const uint32_t act = remappr_election_tick(&e, 3000);
+
+	zassert_true(act & REMAPPR_ELECT_ACT_SEND_HANDOVER);
+	zassert_equal(remappr_election_state_get(&e), REMAPPR_ELECT_FOLLOWER);
+	zassert_equal(remappr_election_epoch(&e), epoch, "same epoch");
+}
+
 ZTEST_SUITE(election, NULL, NULL, NULL, NULL, NULL);
