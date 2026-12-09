@@ -1714,6 +1714,15 @@ This replaces part 2b's raw election observer. `remappr_cluster_member_on_peer()
 takes the link value, `REMAPPR_CLUSTER_LINK_BLE_PEER` is 3, and `control_cli`
 names it `ble-peer`; the binding's `transport` enum gains `ble-peer`.
 
+*Built (part 5).* The preset scenario `app.remappr.keyboard.nrf52840dk.ble_peer`
+(the D6 BLE peer HIL image): `app/remappr/ble_peer.conf` with the `remappr-ble`
+snippet, `election_keyboard.conf`, and the `ble-peer` port in
+`boards/nrf52840dk_nrf52840_ble_peer.overlay` beside the control overlay. Like
+`radio_local_keyboard.conf`, `ble_peer.conf` turns on the flash config store and
+the control core, and `radio_local.cmake` gives the DK its config slots for
+either fragment. The image has its size budget, and the BLE peer symbol rules
+now match a CI image.
+
 **Mirrors.** `control_cli` and `protocol.ts` get the `ble-peer` link value;
 board-gen gets `transport: ble-peer` on `board.clusterPorts` (§3.6); the app
 shows the label at its pair action (§7.7).
