@@ -113,6 +113,13 @@ int remappr_host_link_gamepad(const uint8_t *report);
 const struct remappr_hid_sink *remappr_host_link_active(void);
 
 /**
+ * @return true when a host link of this node's own (any sink but the cluster
+ * uplink) is ready right now. Unlike @ref remappr_host_link_active, which
+ * moves only when a report is sent, this holds on an idle node too.
+ */
+bool remappr_host_link_own_ready(void);
+
+/**
  * Observer fired whenever the active link changes (including to NULL). Used for
  * the "Host link -> X" log, status LED/RGB, and diagnostics. At most one
  * observer; passing NULL clears it. @p active is the new active sink or NULL.

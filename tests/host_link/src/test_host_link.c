@@ -239,6 +239,27 @@ static const struct remappr_hid_sink sink_uplink = {
 	.isolated = true,
 };
 
+/* D6 BLE HIL: an idle node with a ready host link has one of its own, though
+ * no report moved active_sink yet; the cluster uplink does not count. */
+static const struct remappr_hid_sink sink_cluster = {
+	.name = "cluster", .priority = REMAPPR_HID_SINK_PRIO_CLUSTER_UPLINK,
+	.ready = mock1_ready, .set_key = mock1_set_key,
+	.set_modifiers = mock1_set_modifiers, .submit = mock1_submit,
+	.isolated = true,
+};
+
+ZTEST(host_link, test_own_ready_without_report)
+{
+	zassert_ok(remappr_host_link_register(&sink_ble));
+	zassert_ok(remappr_host_link_register(&sink_cluster));
+	zassert_false(remappr_host_link_own_ready(), "nothing ready");
+	rec[1].ready = true;
+	zassert_false(remappr_host_link_own_ready(), "the uplink is not a host link");
+	rec[2].ready = true;
+	zassert_true(remappr_host_link_own_ready(), "BLE ready, no report sent");
+	zassert_is_null(remappr_host_link_active(), "active_sink untouched");
+}
+
 ZTEST(host_link, test_isolated_switch_suppresses_held_keys)
 {
 	struct remappr_kbd_state s = {0};
