@@ -364,9 +364,19 @@ ZTEST(ble_notify, test_new_link_starts_unsubscribed)
 }
 
 #if defined(CONFIG_REMAPPR_CLUSTER_BLE_PEER)
+/* The peer glue (subsys/remappr/cluster/peer_ble) is not in this test: ble.c
+ * starts it once the stack and its settings are up. */
+static bool peer_started;
+
+void remappr_peer_ble_start(void)
+{
+	peer_started = true;
+}
+
 /* §8.5: identity 0 is the peer link's, so the host slots start at identity 1. */
 ZTEST(ble_notify, test_host_slots_start_after_the_peer_identity)
 {
+	zassert_true(peer_started, "ble.c starts the peer link at the end of its init");
 	zassert_equal(ids_made, CONFIG_REMAPPR_PROFILE_SLOT_COUNT + 1U,
 		      "one identity per host slot, plus the peer's");
 	zassert_equal(last_adv_id, 1U, "host slot 0 advertises as identity 1");

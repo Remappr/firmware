@@ -104,7 +104,7 @@ static bool own_host_link(void)
 #endif
 }
 
-int remappr_peer_esb_pair(uint8_t seconds)
+int remappr_peer_pair(uint8_t seconds)
 {
 	const enum remappr_phy_role cur = remappr_phy_get_role();
 	const uint32_t ms = (uint32_t)seconds * 1000U;
