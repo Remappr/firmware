@@ -373,6 +373,42 @@ static inline void nb_cluster_on_hello(const struct remappr_hello *remote)
 }
 #endif
 
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+/* §5.2 (D7): a joined child re-HELLOs when its side settles late (inferred) or
+ * moves (a conflict). The coordinator refreshes its member record and, when the
+ * side changed, drops the child's cached identity: the departure observer
+ * releases its placed range, so its next key places it again by side. */
+static void nb_rehello_refresh(struct nb_port *p, const struct remappr_hello *remote)
+{
+	const uint16_t sid = p->join_cfg.assign_short_id; /* the id the main minted */
+	const uint8_t side = remote->has_side ? remote->side : REMAPPR_SIDE_NONE;
+
+	if (!nb_role_is_main() || p->join.state != REMAPPR_JOIN_READY || sid == 0U ||
+	    side == remappr_cluster_member_side(sid)) {
+		return;
+	}
+	remappr_cluster_on_member(sid, remote);
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+	if (p->link == &nb_esb_ops) {
+		remappr_cluster_member_on_peer(sid); /* the record's link, as at the join */
+	}
+#endif
+#if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+	nb_cluster_src_forget((uint8_t)sid);
+	if (remote->caps & REMAPPR_NODE_CAP_POSITION) {
+		nb_cluster_src_learn((uint8_t)sid, remote);
+	}
+#endif
+	LOG_INF("%s: member %u now side %u", p->name, sid, side);
+}
+#else
+static inline void nb_rehello_refresh(struct nb_port *p, const struct remappr_hello *remote)
+{
+	ARG_UNUSED(p);
+	ARG_UNUSED(remote);
+}
+#endif
+
 static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			      const uint8_t *payload, uint32_t now)
 {
@@ -424,6 +460,7 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 			 * several (its own probes, a reply to each of ours, a re-HELLO
 			 * after a caps change); the rest just refresh its caps above. */
 			if (p->join.state != REMAPPR_JOIN_HELLO_WAIT || p->awaiting_id) {
+				nb_rehello_refresh(p, &remote);
 				return;
 			}
 			/* Short-IDs are minted by the main so they are globally
