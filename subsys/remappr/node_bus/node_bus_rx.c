@@ -388,9 +388,9 @@ static void nb_rehello_refresh(struct nb_port *p, const struct remappr_hello *re
 		return;
 	}
 	remappr_cluster_on_member(sid, remote);
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-	if (p->link == &nb_esb_ops) {
-		remappr_cluster_member_on_peer(sid); /* the record's link, as at the join */
+#if defined(CONFIG_REMAPPR_CLUSTER_PEER)
+	if (nb_peer_link(p) != 0U) {
+		remappr_cluster_member_on_peer(sid, nb_peer_link(p)); /* as at the join */
 	}
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
@@ -498,9 +498,9 @@ static void nb_handle_control(struct nb_port *p, struct remappr_ctrl_header *h,
 #endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 			remappr_cluster_on_member(sid, &remote); /* GET_MEMBERS */
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-			if (p->link == &nb_esb_ops) {
-				remappr_cluster_member_on_peer(sid);
+#if defined(CONFIG_REMAPPR_CLUSTER_PEER)
+			if (nb_peer_link(p) != 0U) {
+				remappr_cluster_member_on_peer(sid, nb_peer_link(p));
 			}
 #endif
 #endif
