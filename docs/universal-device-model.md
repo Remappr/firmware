@@ -608,6 +608,21 @@ Side is used twice:
   `zephyr,deferred-init`. Board-gen marks a gated node with an
   `&label { zephyr,deferred-init; };` override after the emitters, so no
   emitter changes.
+- *HIL (part 5, 2026-12-08)*: the U5A5 and the U575 on one board-gen
+  same-image shield over usart2 (cluster port, direction auto, election), every
+  key bound to nothing and an evdev grab held (0 key events). Passed: two
+  strapped lefts (the coordinator keeps left, the other runs right with the
+  conflict flag); distinct straps; the USB-half rule with the complement and
+  the fader started on the left half only (the right half lists no slider
+  part); the remembered side across a USB cable swap; a stored side over the
+  coordinator's inferred one; two stored sides (the coordinator keeps it).
+  Findings, fixed after the run: a joined child's re-HELLO now refreshes its
+  member record and, on a new side, releases its placed range so its next
+  key places it by side (the coordinator had kept the side from the join); a
+  USB message resolves the side only when "USB attached" flips (a port with
+  no VBUS sense reported a spurious suspend every 20 ms). Not a fault: while
+  one half's USB is still enumerating, the other is the only USB half, so a
+  tie broken by USB can swap for a few milliseconds and swap back.
 
 ### 5.3 Side-stable numbering
 

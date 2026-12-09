@@ -174,6 +174,9 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 			const struct usbd_msg *const msg)
 {
 	LOG_DBG("USBD message: %s", usbd_msg_type_string(msg->type));
+#if defined(CONFIG_REMAPPR_CLUSTER)
+	const bool was_attached = remappr_usbd_host_attached();
+#endif
 
 	switch (msg->type) {
 	case USBD_MSG_SUSPEND:
@@ -194,16 +197,10 @@ static void usbd_msg_cb(struct usbd_context *const ctx,
 	} else if (msg->type == USBD_MSG_RESET || msg->type == USBD_MSG_VBUS_REMOVED) {
 		atomic_set(&host_configured, 0);
 	}
-	switch (msg->type) {
-	case USBD_MSG_CONFIGURATION:
-	case USBD_MSG_SUSPEND:
-	case USBD_MSG_RESUME:
-	case USBD_MSG_RESET:
-	case USBD_MSG_VBUS_REMOVED:
+	/* Only a real change: a port with no VBUS sense can report a spurious
+	 * suspend every few ms with no host on it. */
+	if (remappr_usbd_host_attached() != was_attached) {
 		remappr_cluster_on_usb_change();
-		break;
-	default:
-		break;
 	}
 #endif
 
