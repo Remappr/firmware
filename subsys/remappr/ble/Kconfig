@@ -52,6 +52,24 @@ config BT_HIDS_INPUT_REP_MAX
 	# Room for every optional report; an unused slot costs a few bytes.
 	default 4 if REMAPPR_BLE
 
+# One identity and one bond per host profile slot (5 by default; ble.c asserts
+# the fit), and a host may hold the active link while another reconnects
+# mid-switch. A BLE peer image (§8.5) adds one of each for the peer link.
+config BT_ID_MAX
+	int
+	default 6 if REMAPPR_CLUSTER_BLE_PEER
+	default 5
+
+config BT_MAX_PAIRED
+	int
+	default 6 if REMAPPR_CLUSTER_BLE_PEER
+	default 5
+
+config BT_MAX_CONN
+	int
+	default 3 if REMAPPR_CLUSTER_BLE_PEER
+	default 2
+
 config REMAPPR_BLE_CONSUMER
 	bool "BLE HOGP consumer-control (media keys) report"
 	select BT_GATT_SERVICE_CHANGED
