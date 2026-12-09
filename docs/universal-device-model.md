@@ -1615,23 +1615,54 @@ reconcile.
 is up, encrypted, and the follower has subscribed to the coordinator's
 notifications on the other end.
 
-**Connection.**
+**Connection** (part 2 sub-rulings, 2026-12-09, all recommendations taken).
 
-- *Pairing window.* The follower advertises connectable with the peer service
-  UUID and its 64-bit cluster id as service data (26 B, within one advert).
-  The coordinator scans and takes the first follower whose cluster id is its
-  own or none (a fresh half); the cluster ids then merge over the link (§5.1).
-- *Bonded.* The follower advertises only to the bonded coordinator's identity
-  (filter accept list); the coordinator scans with the same list and connects.
-- *Unlinked.* Before the link is up there is no election over it, so the
-  bond's roles at pairing decide: the half that was the follower advertises,
-  the other scans. Once linked, the election decides; if it picks the
-  follower, both drop the link and reconnect with the roles reversed. The bond
-  records the roles (my sub-decision: the ESB peer's tie-break, §8.4 part 3).
-- *Parameters.* The coordinator asks for a 7.5 ms interval with no peripheral
-  latency on the peer link. The host link keeps its own (7.5–15 ms, latency
-  30). Both connections share one controller; the event lengths that let them
-  coexist are set from the HIL figures.
+- *No filter accept list.* Zephyr has one, and host advertising clears and
+  refills it, so the peer link filters in software: the coordinator scans
+  every advert and connects only to the bonded peer's identity address (no
+  privacy, so the address is fixed) or, in the pairing window, to the peer
+  service UUID with this cluster's id or none. The follower advertises to
+  anyone and drops a connection from anyone but its bonded coordinator
+  outside the window. Host advertising keeps the list as before.
+- *Its own advertising set.* The peer advert runs on an extended-advertising
+  set (`BT_EXT_ADV`, two sets) beside the host's legacy advert, so an unlinked
+  half can advertise for its host and its peer at once.
+- *Pairing window.* Every half advertises the peer service UUID and its
+  64-bit cluster id as service data (26 B, one legacy advert). The half with
+  its own host link also scans and connects, so it is the central (the ESB
+  peer's rule). Two halves both on a host both scan; if two links form, the
+  one whose central has the lower address stays. The cluster ids then merge
+  over the link (§5.1).
+- *Unlinked.* Both halves record the role of their last link (and again after
+  a swap), and a bonded half runs that role first: the central scans, the
+  peripheral advertises. With no record the half with a host link scans
+  first. The two roles then alternate every
+  `CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS` (3 s), so two halves that
+  recorded the same role still meet.
+- *Role swap.* Once linked the election decides. When it disagrees with the
+  link for `CONFIG_REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS` (1 s; a boot-time flip
+  keeps the link), both drop the link and record the reversed role. LE Secure
+  Connections uses the bond's key in either role, so they reconnect without
+  pairing (checked at HIL).
+- *Parameters.* Peer link: 7.5 ms interval, no peripheral latency, 500 ms
+  supervision timeout. Scanning is continuous in the pairing window and
+  30 ms in every 60 ms when reconnecting. The host link keeps its own
+  (7.5–15 ms, latency 30), and the controller serves it first.
+- *Start and pairing entry.* The peer glue starts once Bluetooth is up:
+  after `remappr_ble_init` on an image with a BLE host link, else it calls
+  `bt_enable` itself. PEER_PAIR, `&peerpair` and a bound button reach one
+  transport-neutral `remappr_peer_pair(seconds)` that the ESB and BLE glue
+  each implement; the window setting becomes
+  `CONFIG_REMAPPR_CLUSTER_PEER_PAIR_S`.
+
+*Built (part 2a).* The decision core, `lib/peer_ble` (`include/remappr/peer_ble.h`,
+`CONFIG_REMAPPR_PEER_BLE`, selected by the BLE peer): pure C, no Bluetooth
+calls. Events go in (window, link up and down, election, host link) and a plan
+comes out: the advert (off, pairable, bonded), the scan (off, pairing,
+reconnect), whether to drop the link, and whether the recorded role changed.
+It also holds both connection filters and the duplicate-link rule.
+`tests/peer_ble` covers each rule. Part 2b is the Bluetooth glue that applies
+the plan.
 
 **Data path.**
 
@@ -2009,7 +2040,7 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
      slots, the connection limit and the symbol rule. Only BLE peer images
      grow.
   2. Connection manager: the peer GATT service, advertising and scanning
-     (pairing window and bonded), the bond's roles, reconnect, and the role
+     (pairing window and bonded), the last link's roles, reconnect, and the role
      swap on an election change; PEER_PAIR, `&peerpair` and a bound button
      reach it. A pure core for the role and link state, with unit tests.
   3. The `ble-peer` cluster-link backend (`node_bus_ble.c`): the byte pipe,
