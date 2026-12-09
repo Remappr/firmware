@@ -1,0 +1,13 @@
+# BLE peer link core (docs/universal-device-model.md §8.5, D6 BLE part 2a).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_PEER_BLE
+	bool "BLE peer link core"
+	depends on REMAPPR
+	help
+	  Pure-C core of the BLE peer link: the pairing window, which half
+	  scans and which advertises while unlinked (the last link's role
+	  first, then in turns), the connection filters, and the role swap
+	  when the election disagrees with the link. No Zephyr Bluetooth
+	  dependency; the glue in subsys/remappr/cluster/peer_ble applies its
+	  plan. BLE peer images only.

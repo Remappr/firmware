@@ -1,0 +1,125 @@
+/*
+ * BLE peer link core (docs/universal-device-model.md §8.5, D6 BLE part 2).
+ * Pure C, no Zephyr Bluetooth dependency: the decision core the BLE peer glue
+ * (subsys/remappr/cluster/peer_ble) drives, unit-tested on native_sim.
+ *
+ * Events go in (pairing window, link up and down, election, host link) and a
+ * plan comes out: what the peer advertiser and scanner run now, whether to
+ * drop the link, and whether the recorded role changed and must be stored.
+ *
+ * - Pairing window: advertise pairable; a half with its own host link also
+ *   scans (it connects, so it is the central). Two halves both on a host both
+ *   scan; if two links form, the one whose central has the lower address stays.
+ * - Bonded, unlinked: the recorded role of the last link goes first (central
+ *   scans, peripheral advertises) and the two alternate every yield period, so
+ *   two halves that both recorded one role still meet.
+ * - Linked: the coordinator must be the central; a mismatch that holds for the
+ *   settle time drops the link and records the reversed role.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef REMAPPR_PEER_BLE_H_
+#define REMAPPR_PEER_BLE_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum remappr_pble_role {
+	REMAPPR_PBLE_NONE = 0,
+	REMAPPR_PBLE_CENTRAL = 1,
+	REMAPPR_PBLE_PERIPHERAL = 2,
+};
+
+enum remappr_pble_adv {
+	REMAPPR_PBLE_ADV_OFF = 0,
+	REMAPPR_PBLE_ADV_PAIRABLE = 1, /* peer UUID + cluster id, any central */
+	REMAPPR_PBLE_ADV_BONDED = 2,   /* for the bonded coordinator only */
+};
+
+enum remappr_pble_scan {
+	REMAPPR_PBLE_SCAN_OFF = 0,
+	REMAPPR_PBLE_SCAN_PAIRING = 1,   /* continuous */
+	REMAPPR_PBLE_SCAN_RECONNECT = 2, /* duty-cycled, for the bonded peer */
+};
+
+/** What the glue runs now (remappr_pble_tick()). */
+struct remappr_pble_plan {
+	uint8_t adv;    /**< enum remappr_pble_adv */
+	uint8_t scan;   /**< enum remappr_pble_scan */
+	bool drop_link; /**< disconnect the peer link (role swap or re-pairing) */
+	bool store;     /**< last_role changed: persist it */
+};
+
+/** One advert the scanner saw, as the glue parsed it. */
+struct remappr_pble_advert {
+	bool peer_uuid;      /**< carries the peer service UUID */
+	bool bonded_addr;    /**< from the bonded peer's identity address */
+	uint64_t cluster_id; /**< from the service data, 0 if none */
+};
+
+struct remappr_pble {
+	uint32_t yield_ms;
+	uint32_t settle_ms;
+	uint32_t pair_end;
+	uint32_t unlinked_since;
+	uint32_t mismatch_since;
+	uint64_t cluster_id; /**< this half's (§5.1) */
+	bool pairing;
+	bool mismatch;
+	bool bonded;
+	bool host;   /**< this half has its own host link */
+	bool coord;  /**< this half is the elected coordinator */
+	bool linked;
+	uint8_t link_role; /**< enum remappr_pble_role of the link up now */
+	uint8_t last_role; /**< enum remappr_pble_role of the last link, stored */
+};
+
+/** Start unlinked, unbonded, no window. */
+void remappr_pble_init(struct remappr_pble *p, uint32_t yield_ms, uint32_t settle_ms,
+		       uint32_t now);
+
+/** The stored state at boot: is there a peer bond, and the last link's role. */
+void remappr_pble_restore(struct remappr_pble *p, bool bonded, uint8_t last_role);
+
+void remappr_pble_set_host(struct remappr_pble *p, bool host);
+void remappr_pble_set_coord(struct remappr_pble *p, bool coord);
+void remappr_pble_set_cluster_id(struct remappr_pble *p, uint64_t id);
+
+/** Open the pairing window for @p seconds; 0 closes it. A linked half drops
+ *  its link to pair again (the next tick says so). */
+void remappr_pble_pair(struct remappr_pble *p, uint8_t seconds, uint32_t now);
+
+/** The peer link came up in @p role (enum remappr_pble_role), with a bond. */
+void remappr_pble_link_up(struct remappr_pble *p, uint8_t role, uint32_t now);
+void remappr_pble_link_down(struct remappr_pble *p, uint32_t now);
+
+/** Forget the peer (the bond is gone). */
+void remappr_pble_unbonded(struct remappr_pble *p);
+
+/** The plan for @p now; also ends an expired window and decides a swap. */
+struct remappr_pble_plan remappr_pble_tick(struct remappr_pble *p, uint32_t now);
+
+/** Should an incoming connection be kept (the peripheral's filter)? */
+bool remappr_pble_accept(const struct remappr_pble *p, bool from_bonded_peer, uint32_t now);
+
+/** Should the scanner connect to this advert (the central's filter)? */
+bool remappr_pble_scan_match(const struct remappr_pble *p, const struct remappr_pble_advert *a,
+			     uint32_t now);
+
+/**
+ * Two peer links at once (both halves scanned in the window): keep the one
+ * whose central has the lower address. Addresses are 6 B, little-endian.
+ * Returns 0 to keep link a, 1 to keep link b.
+ */
+int remappr_pble_dup_keep(const uint8_t central_a[6], const uint8_t central_b[6]);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* REMAPPR_PEER_BLE_H_ */
