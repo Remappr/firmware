@@ -411,7 +411,7 @@ def decode_cluster_info(d: bytes) -> dict:
     return {"id": cid, "id_source": src, "mode": mode, "fwd_mode": fwd,
             "coordinator": coord, "member_count": count, "my_short_id": me,
             "my_side": side, "locked": bool(flags & 1), "skew": bool(flags & 2),
-            "side_conflict": bool(flags & 4),
+            "side_conflict": bool(flags & 4), "ble_peer": bool(flags & 8),
             "my_side_source": d[17] if len(d) > 17 else None}
 
 
