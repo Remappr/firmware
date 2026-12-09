@@ -6,7 +6,7 @@
 # In an image whose .config does not set CONFIG_<feature>, no symbol may match.
 # Every regex below was checked to match in the images that do turn the feature
 # on (twister -T app --all, 2026-11-18), so a rule cannot pass by matching
-# nothing. The eight marked "source" are on in no CI scenario; their names come
+# nothing. The nine marked "source" are on in no CI scenario; their names come
 # from the feature's own sources.
 #
 # SPDX-License-Identifier: Apache-2.0
@@ -32,8 +32,9 @@ CONFIG_REMAPPR_CLUSTER_FWD_KBD     ^remappr_cluster_fwd_kbd$
 CONFIG_REMAPPR_CLUSTER_FWD_MOUSE   ^remappr_cluster_fwd_mouse$
 CONFIG_REMAPPR_CLUSTER_MOTION      ^kb_pointer_remote_(edge|motion)$
 CONFIG_REMAPPR_CLUSTER_UPLINK      ^remappr_cluster_uplink_(register|poll|active)$
-CONFIG_REMAPPR_CLUSTER_ESB_PEER    ^(remappr_peer_(esb_set_role|esb_pairing_hub|bond_side|hub_(start|stop|pair|send_ctrl|linked|heard_within)|input_(rx|diff))|remappr_node_bus_esb_(member|input)|remappr_radio_beacon_time|remappr_cluster_member_on_peer|nb_esb_(ops|time_sample))$      # source
-CONFIG_REMAPPR_CLUSTER_BLE_PEER    ^(bt_conn_le_create(_auto)?|bt_le_scan_start|remappr_pble_[a-z_]+|remappr_peer_ble_start)$   # source (central, scanner, core and glue, §8.5)
+CONFIG_REMAPPR_CLUSTER_ESB_PEER    ^(remappr_peer_(esb_set_role|esb_pairing_hub|bond_side|hub_(start|stop|pair|send_ctrl|linked|heard_within)|input_(rx|diff))|remappr_node_bus_esb_(member|input)|remappr_radio_beacon_time|nb_esb_(ops|time_sample))$      # source
+CONFIG_REMAPPR_CLUSTER_BLE_PEER    ^(bt_conn_le_create(_auto)?|bt_le_scan_start|remappr_pble_[a-z_]+|remappr_peer_ble_[a-z_]+|nb_ble_ops)$   # source (central, scanner, core, glue and port, §8.5)
+CONFIG_REMAPPR_CLUSTER_PEER        ^(remappr_peer_pair|remappr_cluster_member_on_peer)$   # source (either peer link)
 CONFIG_REMAPPR_NODE_PROTO          ^remappr_(ctrl|np)_
 CONFIG_REMAPPR_HID_STATE           ^remappr_hid_state_                 # source
 

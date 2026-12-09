@@ -159,6 +159,7 @@ config REMAPPR_CLUSTER_BLE_PEER
 	select FLASH
 	select FLASH_MAP
 	select BT_EXT_ADV
+	select BT_GATT_AUTO_DISCOVER_CCC
 	select REMAPPR_PEER_BLE
 	help
 	  docs/universal-device-model.md §8.5: two halves linked over BLE, the

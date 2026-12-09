@@ -560,13 +560,13 @@ void remappr_cluster_on_member_left(uint16_t short_id)
 	}
 }
 
-#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
-void remappr_cluster_member_on_peer(uint16_t short_id)
+#if defined(CONFIG_REMAPPR_CLUSTER_PEER)
+void remappr_cluster_member_on_peer(uint16_t short_id, uint8_t link)
 {
 	K_SPINLOCK(&lock) {
 		for (uint8_t i = 0; i < member_count; i++) {
 			if (members[i].short_id == short_id) {
-				members[i].link = REMAPPR_CLUSTER_LINK_ESB_PEER;
+				members[i].link = link;
 				break;
 			}
 		}

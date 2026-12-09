@@ -94,6 +94,7 @@ struct remappr_clink_ops {
 
 extern const struct remappr_clink_ops nb_uart_ops; /* node_bus_uart.c */
 extern const struct remappr_clink_ops nb_esb_ops;  /* node_bus_esb.c (ESB peer) */
+extern const struct remappr_clink_ops nb_ble_ops;  /* node_bus_ble.c (BLE peer) */
 extern struct k_sem nb_wake;                       /* wakes the node_bus thread */
 
 struct nb_port {
@@ -219,6 +220,24 @@ void nb_handle_input(struct nb_port *p, const struct remappr_input_event *ev);
 /* §8.4 time base: the offset to the coordinator from its last beacon, as a
  * sample for the esb-peer port's filter. false without a fresh beacon. */
 bool nb_esb_time_sample(uint32_t now, struct remappr_sync_sample *s);
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_PEER)
+#include <remappr/cluster_ns.h>
+/* The cluster link value of a peer port (§8.4, §8.5), 0 for any other port. */
+static inline uint8_t nb_peer_link(const struct nb_port *p)
+{
+#if defined(CONFIG_REMAPPR_CLUSTER_ESB_PEER)
+	if (p->link == &nb_esb_ops) {
+		return REMAPPR_CLUSTER_LINK_ESB_PEER;
+	}
+#endif
+#if defined(CONFIG_REMAPPR_CLUSTER_BLE_PEER)
+	if (p->link == &nb_ble_ops) {
+		return REMAPPR_CLUSTER_LINK_BLE_PEER;
+	}
+#endif
+	return 0U;
+}
 #endif
 /* Frame @p ev and queue it out the upstream port (and, with §5.2 loss-repair,
  * record it in the held-key snapshot under the same lock). -ENODEV without an
