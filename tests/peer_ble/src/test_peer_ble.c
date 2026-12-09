@@ -1,8 +1,8 @@
 // Pattern check: no GoF pattern (-) — rejected — unit tests of a pure core; plain ztest cases, no abstraction.
 /*
  * BLE peer link core (docs/universal-device-model.md §8.5, D6 BLE part 2a):
- * the pairing window, the reconnect roles in turns, the role swap after the
- * settle time, and the connection filters.
+ * the pairing window, the reconnect roles in turns, the link keeping its
+ * roles, and the connection filters.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -11,7 +11,6 @@
 #include <remappr/peer_ble.h>
 
 #define YIELD  3000U
-#define SETTLE 1000U
 #define T0     1000U
 
 static struct remappr_pble p;
@@ -24,7 +23,7 @@ static struct remappr_pble_plan tick(uint32_t now)
 static void before(void *f)
 {
 	ARG_UNUSED(f);
-	remappr_pble_init(&p, YIELD, SETTLE, T0);
+	remappr_pble_init(&p, YIELD, T0);
 }
 
 ZTEST(peer_ble, test_unbonded_without_a_window_is_quiet)
@@ -76,12 +75,11 @@ ZTEST(peer_ble, test_window_across_the_clock_wrap)
 	zassert_equal(tick(near + 1000U).adv, REMAPPR_PBLE_ADV_OFF);
 }
 
-/* The link the election agrees with is recorded once, and closes the window. */
+/* The link's role is recorded once, and the link closes the window. */
 ZTEST(peer_ble, test_link_up_records_its_role_once)
 {
-	remappr_pble_set_coord(&p, true);
 	remappr_pble_pair(&p, 30U, T0);
-	remappr_pble_link_up(&p, REMAPPR_PBLE_CENTRAL, T0 + 100U);
+	remappr_pble_link_up(&p, REMAPPR_PBLE_CENTRAL);
 	zassert_true(p.bonded);
 	zassert_false(p.pairing, "the window found its peer");
 
@@ -95,41 +93,22 @@ ZTEST(peer_ble, test_link_up_records_its_role_once)
 	zassert_false(tick(T0 + 102U).store, "stored once");
 }
 
-/* A flip shorter than the settle time keeps the link. */
-ZTEST(peer_ble, test_short_election_flip_keeps_the_link)
+/* Amended ruling 2 (HIL F8): the link keeps the roles it formed with. A
+ * peripheral link is recorded as such and never dropped for a role swap, so
+ * the next reconnect runs it again. */
+ZTEST(peer_ble, test_link_keeps_its_roles)
 {
-	remappr_pble_set_coord(&p, true);
-	remappr_pble_link_up(&p, REMAPPR_PBLE_CENTRAL, T0);
-	(void)tick(T0 + 1U);
-
-	remappr_pble_set_coord(&p, false);
-	zassert_false(tick(T0 + 10U).drop_link);
-	zassert_false(tick(T0 + 10U + SETTLE - 1U).drop_link);
-	remappr_pble_set_coord(&p, true);
-	zassert_false(tick(T0 + 10U + SETTLE).drop_link, "back before the settle time");
-	remappr_pble_set_coord(&p, false);
-	zassert_false(tick(T0 + 20U + SETTLE).drop_link, "the settle time starts again");
-}
-
-/* Ruling 4: an election that keeps disagreeing drops the link and records the
- * reversed role, which the reconnect then runs first. */
-ZTEST(peer_ble, test_held_mismatch_swaps_the_roles)
-{
-	remappr_pble_set_coord(&p, true);
-	remappr_pble_link_up(&p, REMAPPR_PBLE_CENTRAL, T0);
-	(void)tick(T0 + 1U);
-
-	remappr_pble_set_coord(&p, false);
-	(void)tick(T0 + 100U);
-	struct remappr_pble_plan pl = tick(T0 + 100U + SETTLE);
-
-	zassert_true(pl.drop_link);
-	zassert_true(pl.store);
+	remappr_pble_link_up(&p, REMAPPR_PBLE_PERIPHERAL);
+	zassert_true(tick(T0 + 1U).store);
 	zassert_equal(p.last_role, REMAPPR_PBLE_PERIPHERAL);
+	for (uint32_t t = T0 + 2U; t < T0 + 10U * YIELD; t += YIELD / 3U) {
+		zassert_false(tick(t).drop_link, "no swap");
+	}
 
-	remappr_pble_link_down(&p, T0 + 200U + SETTLE);
-	pl = tick(T0 + 201U + SETTLE);
-	zassert_equal(pl.adv, REMAPPR_PBLE_ADV_BONDED, "the follower now advertises");
+	remappr_pble_link_down(&p, T0 + 20U * YIELD);
+	struct remappr_pble_plan pl = tick(T0 + 20U * YIELD + 1U);
+
+	zassert_equal(pl.adv, REMAPPR_PBLE_ADV_BONDED, "the peripheral advertises first");
 	zassert_equal(pl.scan, REMAPPR_PBLE_SCAN_OFF);
 }
 
@@ -162,8 +141,7 @@ ZTEST(peer_ble, test_reconnect_without_a_record_follows_the_host_link)
 /* Pairing again on a linked half drops the link so a new half can join. */
 ZTEST(peer_ble, test_pairing_while_linked_drops_the_link)
 {
-	remappr_pble_set_coord(&p, true);
-	remappr_pble_link_up(&p, REMAPPR_PBLE_CENTRAL, T0);
+	remappr_pble_link_up(&p, REMAPPR_PBLE_CENTRAL);
 	(void)tick(T0 + 1U);
 
 	remappr_pble_pair(&p, 30U, T0 + 10U);

@@ -3,8 +3,8 @@
  * Remappr node-bus — the BLE peer cluster-link transport (device model §8.5,
  * D6 BLE part 3).
  *
- * The node bus's COBS byte stream rides the peer GATT service: the follower
- * (peripheral) notifies, the coordinator (central) writes without response,
+ * The node bus's COBS byte stream rides the peer GATT service: the peripheral
+ * notifies, the central writes without response,
  * in chunks of up to ATT MTU − 3 bytes. BLE orders and acknowledges every
  * packet, so there is no tag byte and no sequence number. Each frame starts
  * with a 0x00 delimiter, so after a link drop the stream resyncs at the next
@@ -13,8 +13,8 @@
  * wire.
  *
  * Presence is the peer glue's ready (linked, encrypted, the pipe open both
- * ways). The glue owns the link's roles; this port tells it the election once
- * it has settled over the link, as the ESB peer does.
+ * ways). The glue owns the link's roles, which the election does not move:
+ * either half may coordinate over either role (§8.5).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -97,26 +97,9 @@ static bool ble_present(struct nb_port *p)
 	return remappr_peer_ble_ready();
 }
 
-/* Node-bus thread: the election as this port sees it. It is settled once our
- * coordinator admitted us, or we granted a short-id to a member whose
- * heartbeat says it follows (not a stale main that faces us too); until then
- * the link's roles stand. */
-static void ble_service(struct nb_port *p, uint32_t now)
-{
-	ARG_UNUSED(now);
-	const bool settled = (p->dir == NB_UPSTREAM)
-				     ? p->child == NB_CHILD_READY
-				     : p->join.state >= REMAPPR_JOIN_TIME_SYNC &&
-					       p->join.state <= REMAPPR_JOIN_READY &&
-					       p->peer_status_seen && p->peer_role == 0U;
-
-	remappr_peer_ble_election(settled, p->dir == NB_DOWNSTREAM);
-}
-
 const struct remappr_clink_ops nb_ble_ops = {
 	.tx_start = ble_tx_start,
 	.rx_start = ble_rx_start,
 	.rx_stop = ble_rx_stop,
 	.present = ble_present,
-	.service = ble_service,
 };

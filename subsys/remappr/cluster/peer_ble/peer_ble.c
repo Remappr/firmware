@@ -149,20 +149,10 @@ static bool own_host_link(void)
 #endif
 }
 
-void remappr_peer_ble_election(bool settled, bool coordinator)
-{
-	k_mutex_lock(&core_lock, K_FOREVER);
-	/* Until the election over the link settles, the link's own roles stand:
-	 * a half that won alone must not turn a link that is still joining. */
-	remappr_pble_set_coord(&core, settled ? coordinator
-					      : core.link_role == REMAPPR_PBLE_CENTRAL);
-	k_mutex_unlock(&core_lock);
-}
-
 /* ---- the pipe: the peer GATT service (part 3) ---------------------------- */
 
-/* The node-bus byte stream: the peripheral (follower) notifies on UP, the
- * central (coordinator) writes DOWN without response. Both need encryption. */
+/* The node-bus byte stream: the peripheral notifies on UP, the central writes
+ * DOWN without response, whichever half coordinates. Both need encryption. */
 static const struct bt_uuid_128 svc_uuid = BT_UUID_INIT_128(BT_UUID_128_ENCODE(
 	0x52504545, 0x5242, 0x4c45, 0x8a3d, 0x52454d415050));
 static const struct bt_uuid_128 up_uuid = BT_UUID_INIT_128(BT_UUID_128_ENCODE(
@@ -218,8 +208,10 @@ BT_GATT_SERVICE_DEFINE(remappr_peer_svc,
 /* The pipe is open both ways on @p c: the central subscribed to UP. */
 static bool pipe_ready(struct bt_conn *c, const struct bt_conn_info *info)
 {
+	/* The central needs DOWN found too: a bonded reconnect can report the UP
+	 * subscription (auto-resubscribe) before discovery has run. */
 	return (info->role == BT_CONN_ROLE_CENTRAL)
-		       ? atomic_get(&pipe_open) != 0
+		       ? atomic_get(&pipe_open) != 0 && down_handle != 0U
 		       : bt_gatt_is_subscribed(c, UP_VALUE_ATTR, BT_GATT_CCC_NOTIFY);
 }
 
@@ -294,6 +286,7 @@ static uint8_t discovered(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 
 	if (err != 0) {
 		LOG_WRN("Peer pipe subscribe not sent (%d)", err);
+		(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 	}
 	return BT_GATT_ITER_STOP;
 }
@@ -311,8 +304,13 @@ static void mtu_done(struct bt_conn *conn, uint8_t err, struct bt_gatt_exchange_
 		.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE,
 		.type = BT_GATT_DISCOVER_CHARACTERISTIC,
 	};
-	if (bt_gatt_discover(conn, &disc_params) != 0) {
-		LOG_WRN("Peer service discovery not sent");
+	const int derr = bt_gatt_discover(conn, &disc_params);
+
+	if (derr != 0) {
+		/* A link with no pipe would stay up and silent: drop it, so the
+		 * reconnect tries again. */
+		LOG_WRN("Peer service discovery not sent (%d)", derr);
+		(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 	}
 }
 
@@ -674,10 +672,8 @@ static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_
 		return;
 	}
 	k_mutex_lock(&core_lock, K_FOREVER);
-	remappr_pble_link_up(&core,
-			     info.role == BT_CONN_ROLE_CENTRAL ? REMAPPR_PBLE_CENTRAL
-							       : REMAPPR_PBLE_PERIPHERAL,
-			     k_uptime_get_32());
+	remappr_pble_link_up(&core, info.role == BT_CONN_ROLE_CENTRAL ? REMAPPR_PBLE_CENTRAL
+								       : REMAPPR_PBLE_PERIPHERAL);
 	k_mutex_unlock(&core_lock);
 	if (info.role == BT_CONN_ROLE_CENTRAL) {
 		pipe_start_central(conn);
@@ -820,8 +816,7 @@ void remappr_peer_ble_start(void)
 	const uint32_t yield_ms = CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS + yield_skew();
 
 	k_mutex_lock(&core_lock, K_FOREVER);
-	remappr_pble_init(&core, yield_ms,
-			  CONFIG_REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS, k_uptime_get_32());
+	remappr_pble_init(&core, yield_ms, k_uptime_get_32());
 	remappr_pble_restore(&core, bonded, rec_loaded.version == 1U ? rec_loaded.last_role : 0U);
 	k_mutex_unlock(&core_lock);
 

@@ -26,12 +26,10 @@ static uint8_t other(uint8_t role)
 	return role == REMAPPR_PBLE_CENTRAL ? REMAPPR_PBLE_PERIPHERAL : REMAPPR_PBLE_CENTRAL;
 }
 
-void remappr_pble_init(struct remappr_pble *p, uint32_t yield_ms, uint32_t settle_ms,
-		       uint32_t now)
+void remappr_pble_init(struct remappr_pble *p, uint32_t yield_ms, uint32_t now)
 {
 	memset(p, 0, sizeof(*p));
 	p->yield_ms = yield_ms != 0U ? yield_ms : 1U;
-	p->settle_ms = settle_ms;
 	p->unlinked_since = now;
 }
 
@@ -48,11 +46,6 @@ void remappr_pble_set_host(struct remappr_pble *p, bool host)
 	p->host = host;
 }
 
-void remappr_pble_set_coord(struct remappr_pble *p, bool coord)
-{
-	p->coord = coord;
-}
-
 void remappr_pble_set_cluster_id(struct remappr_pble *p, uint64_t id)
 {
 	p->cluster_id = id;
@@ -64,21 +57,18 @@ void remappr_pble_pair(struct remappr_pble *p, uint8_t seconds, uint32_t now)
 	p->pair_end = now + (uint32_t)seconds * 1000U;
 }
 
-void remappr_pble_link_up(struct remappr_pble *p, uint8_t role, uint32_t now)
+void remappr_pble_link_up(struct remappr_pble *p, uint8_t role)
 {
 	p->linked = true;
 	p->bonded = true;
 	p->pairing = false; /* the window found its peer */
 	p->link_role = role;
-	p->mismatch = false;
-	p->mismatch_since = now;
 }
 
 void remappr_pble_link_down(struct remappr_pble *p, uint32_t now)
 {
 	p->linked = false;
 	p->link_role = REMAPPR_PBLE_NONE;
-	p->mismatch = false;
 	p->unlinked_since = now;
 }
 
@@ -88,32 +78,17 @@ void remappr_pble_unbonded(struct remappr_pble *p)
 	p->last_role = REMAPPR_PBLE_NONE;
 }
 
-/* Linked: record the link's role, or swap once the election has disagreed
- * with it for the settle time (a boot-time flip must not drop the link). */
+/* Linked: record the link's role for the next reconnect. The election never
+ * moves it: a swap would drop the link, and while apart each half elects
+ * itself and can take the role back (D6 BLE HIL 2026-12-09, F8). */
 static void tick_linked(struct remappr_pble *p, uint32_t now, struct remappr_pble_plan *out)
 {
-	const uint8_t want = p->coord ? REMAPPR_PBLE_CENTRAL : REMAPPR_PBLE_PERIPHERAL;
-
 	if (window_open(p, now)) {
 		out->drop_link = true; /* pairing again: let a new half in */
 		return;
 	}
-	if (p->link_role == want) {
-		p->mismatch = false;
-		out->store = p->last_role != want;
-		p->last_role = want;
-		return;
-	}
-	if (!p->mismatch) {
-		p->mismatch = true;
-		p->mismatch_since = now;
-	}
-	if (!reached(now, p->mismatch_since + p->settle_ms)) {
-		return;
-	}
-	out->drop_link = true;
-	out->store = p->last_role != want;
-	p->last_role = want; /* the next link comes up the other way round */
+	out->store = p->last_role != p->link_role;
+	p->last_role = p->link_role;
 }
 
 /* Unlinked and bonded: the last role first, then the two in turns. */

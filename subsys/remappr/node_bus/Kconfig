@@ -167,6 +167,16 @@ config REMAPPR_NODE_BUS_HANDOVER_MIN_INTERVAL_MS
 	int "Hysteresis: minimum spacing between voluntary handovers (ms)"
 	default 3000
 
+config REMAPPR_NODE_BUS_CHALLENGE_MS
+	int "Follower with a host link re-offers this often (ms, 0 = never)"
+	default 2000
+	help
+	  The election scores a half by its own live host link (USB > 2.4 GHz >
+	  BLE > none). A follower that has one re-sends its offer in the current
+	  epoch this often, so a coordinator without a host link hands over to
+	  it through the demotion delay, with no link drop (§6). A role the
+	  config blob pins keeps its fixed score and never challenges.
+
 config REMAPPR_NODE_BUS_ELECT_MAC
 	bool "Authenticate election/roster with a cluster-PSK HMAC (§6, N5b)"
 	select REMAPPR_CRYPTO_CORE

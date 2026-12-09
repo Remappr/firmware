@@ -252,6 +252,7 @@ void remappr_election_init(struct remappr_election *e,
 	e->demote_to = e->best;
 	e->handed_over = false;
 	e->last_handover_ms = 0;
+	e->last_challenge_ms = 0;
 }
 
 void remappr_election_link_up(struct remappr_election *e, uint32_t now_ms)
@@ -488,6 +489,15 @@ uint32_t remappr_election_tick(struct remappr_election *e, uint32_t now_ms)
 			e->deadline_ms = now_ms + e->cfg->t_elect_ms;
 			return REMAPPR_ELECT_ACT_BROADCAST_OFFER |
 			       REMAPPR_ELECT_ACT_SYNTHESIZE_RELEASES;
+		}
+		/* A follower with a host link of its own re-offers in the current
+		 * epoch: a main it out-scores (one without a host link) hands over
+		 * through the same-epoch demotion path, no link drop (§6). */
+		if (e->cfg->challenge_ms != 0U &&
+		    e->cfg->self.transport_class != REMAPPR_XPORT_NONE &&
+		    (uint32_t)(now_ms - e->last_challenge_ms) >= e->cfg->challenge_ms) {
+			e->last_challenge_ms = now_ms;
+			return REMAPPR_ELECT_ACT_BROADCAST_OFFER;
 		}
 		break;
 	}
