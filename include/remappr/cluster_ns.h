@@ -75,6 +75,7 @@ enum remappr_cluster_verb {
 #define REMAPPR_CLUSTER_LINK_SELF     0U
 #define REMAPPR_CLUSTER_LINK_NODE_BUS 1U
 #define REMAPPR_CLUSTER_LINK_ESB_PEER 2U /* §8.4: an esb-peer port of this node */
+#define REMAPPR_CLUSTER_LINK_BLE_PEER 3U /* §8.5: a ble-peer port of this node */
 
 /** Unknown values in a member record. */
 #define REMAPPR_CLUSTER_BATTERY_UNKNOWN 0xFFU

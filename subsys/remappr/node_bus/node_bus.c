@@ -94,15 +94,22 @@ struct nb_port_dt {
 		NB_PORT_COMMON(node_id)                                        \
 	},
 
-/* remappr,cluster-port (§8.2): "uart", or "esb-peer" (§8.4, no bus device). A
- * port whose direction is auto turns with the node's role (nb_service_direction). */
+/* remappr,cluster-port (§8.2): "uart", or a peer link with no bus device:
+ * "esb-peer" (§8.4) or "ble-peer" (§8.5). A port whose direction is auto turns
+ * with the node's role (nb_service_direction). */
 #define NB_CLINK_IS_ESB(node_id) DT_ENUM_HAS_VALUE(node_id, transport, esb_peer)
+#define NB_CLINK_IS_BLE(node_id) DT_ENUM_HAS_VALUE(node_id, transport, ble_peer)
+#define NB_CLINK_IS_PEER(node_id) (NB_CLINK_IS_ESB(node_id) || NB_CLINK_IS_BLE(node_id))
+#define NB_CLINK_OPS(node_id)                                                  \
+	COND_CODE_1(NB_CLINK_IS_ESB(node_id), (&nb_esb_ops),                   \
+		    (COND_CODE_1(NB_CLINK_IS_BLE(node_id), (&nb_ble_ops),     \
+				 (&nb_uart_ops))))
 #define NB_PORT_INIT_CLINK(node_id)                                            \
 	{                                                                      \
-		.link = COND_CODE_1(NB_CLINK_IS_ESB(node_id), (&nb_esb_ops),   \
-				    (&nb_uart_ops)),                           \
-		.bus = COND_CODE_1(NB_CLINK_IS_ESB(node_id), (NULL),           \
-				   (DEVICE_DT_GET(DT_PHANDLE(node_id, bus)))), \
+		.link = NB_CLINK_OPS(node_id),                                 \
+		.bus = COND_CODE_1(DT_NODE_HAS_PROP(node_id, bus),            \
+				   (DEVICE_DT_GET(DT_PHANDLE(node_id, bus))), \
+				   (NULL)),                                    \
 		NB_PORT_COMMON(node_id)                                        \
 	},
 
@@ -110,10 +117,13 @@ struct nb_port_dt {
 	BUILD_ASSERT(!NB_CLINK_IS_ESB(node_id) ||                              \
 		     IS_ENABLED(CONFIG_REMAPPR_CLUSTER_ESB_PEER),              \
 		     "transport esb-peer needs CONFIG_REMAPPR_CLUSTER_ESB_PEER"); \
-	BUILD_ASSERT(!NB_CLINK_IS_ESB(node_id) ||                              \
+	BUILD_ASSERT(!NB_CLINK_IS_BLE(node_id) ||                              \
+		     IS_ENABLED(CONFIG_REMAPPR_CLUSTER_BLE_PEER),              \
+		     "transport ble-peer needs CONFIG_REMAPPR_CLUSTER_BLE_PEER"); \
+	BUILD_ASSERT(!NB_CLINK_IS_PEER(node_id) ||                             \
 		     DT_ENUM_HAS_VALUE(node_id, direction, auto),              \
-		     "an esb-peer port's direction is auto (the radio role follows it)"); \
-	BUILD_ASSERT(NB_CLINK_IS_ESB(node_id) || DT_NODE_HAS_PROP(node_id, bus), \
+		     "a peer port's direction is auto (the link's roles follow it)"); \
+	BUILD_ASSERT(NB_CLINK_IS_PEER(node_id) || DT_NODE_HAS_PROP(node_id, bus), \
 		     "a uart cluster port needs a bus");
 DT_FOREACH_STATUS_OKAY(remappr_cluster_port, NB_CLINK_CHECK)
 
