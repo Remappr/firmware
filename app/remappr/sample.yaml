@@ -230,6 +230,19 @@ tests:
       - remappr_SHIELD=remappr_proto_matrix
       - remappr_EXTRA_CONF_FILE="radio_local_keyboard.conf;election_keyboard.conf;esb_peer.conf"
       - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_esb_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
+  # D6 (§8.5): two DKs as the halves of a BLE peer link, both flashed with this
+  # image, each with its own BLE host link; the elected one is the central.
+  # The D6 BLE peer HIL image.
+  app.remappr.keyboard.nrf52840dk.ble_peer:
+    build_only: true
+    platform_allow: nrf52840dk/nrf52840
+    integration_platforms: [nrf52840dk/nrf52840]
+    required_snippets: [remappr-ble]
+    extra_args:
+      - FILE_SUFFIX=keyboard
+      - remappr_SHIELD=remappr_proto_matrix
+      - remappr_EXTRA_CONF_FILE="election_keyboard.conf;ble_peer.conf"
+      - remappr_EXTRA_DTC_OVERLAY_FILE="boards/nrf52840dk_nrf52840_ble_peer.overlay;boards/nrf52840dk_nrf52840_control.overlay"
 
   # ---- promicro nRF52840 (nice!nano-class, UF2) ----------------------------
   app.remappr.keyboard.promicro_nrf52840:
