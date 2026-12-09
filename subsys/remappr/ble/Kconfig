@@ -52,24 +52,6 @@ config BT_HIDS_INPUT_REP_MAX
 	# Room for every optional report; an unused slot costs a few bytes.
 	default 4 if REMAPPR_BLE
 
-# One identity and one bond per host profile slot (5 by default; ble.c asserts
-# the fit), and a host may hold the active link while another reconnects
-# mid-switch. A BLE peer image (§8.5) adds one of each for the peer link.
-config BT_ID_MAX
-	int
-	default 6 if REMAPPR_CLUSTER_BLE_PEER
-	default 5
-
-config BT_MAX_PAIRED
-	int
-	default 6 if REMAPPR_CLUSTER_BLE_PEER
-	default 5
-
-config BT_MAX_CONN
-	int
-	default 3 if REMAPPR_CLUSTER_BLE_PEER
-	default 2
-
 config REMAPPR_BLE_CONSUMER
 	bool "BLE HOGP consumer-control (media keys) report"
 	select BT_GATT_SERVICE_CHANGED
@@ -128,3 +110,34 @@ module-str = Remappr BLE
 source "subsys/logging/Kconfig.template.log_config"
 
 endif # REMAPPR_BLE
+
+# Bluetooth sizing for the host link and the BLE peer link (§8.5). One identity
+# and one bond per host profile slot (5 by default; ble.c asserts the fit), and
+# a host may hold the active link while another reconnects mid-switch. A BLE
+# peer image adds one identity, bond and connection for the peer link, and its
+# one central connection: with both roles built the controller would otherwise
+# allow a single peripheral connection. The peer advert runs on its own
+# advertising set beside the host's.
+config BT_ID_MAX
+	int
+	default 6 if REMAPPR_BLE && REMAPPR_CLUSTER_BLE_PEER
+	default 5 if REMAPPR_BLE
+
+config BT_MAX_PAIRED
+	int
+	default 6 if REMAPPR_BLE && REMAPPR_CLUSTER_BLE_PEER
+	default 5 if REMAPPR_BLE
+
+config BT_MAX_CONN
+	int
+	default 3 if REMAPPR_BLE && REMAPPR_CLUSTER_BLE_PEER
+	default 2 if REMAPPR_BLE || REMAPPR_CLUSTER_BLE_PEER
+
+config BT_CTLR_SDC_PERIPHERAL_COUNT
+	int
+	default 2 if REMAPPR_BLE && REMAPPR_CLUSTER_BLE_PEER
+	default 1 if REMAPPR_CLUSTER_BLE_PEER
+
+config BT_EXT_ADV_MAX_ADV_SET
+	int
+	default 2 if REMAPPR_CLUSTER_BLE_PEER

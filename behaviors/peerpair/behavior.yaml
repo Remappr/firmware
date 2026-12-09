@@ -4,5 +4,5 @@ id: 0x98
 const: PEERPAIR
 uses: system
 set: { tap: PEER_PAIR }
-summary: Pair the two halves over the ESB peer link
+summary: Pair the two halves over the peer link (ESB or BLE)
 params: []

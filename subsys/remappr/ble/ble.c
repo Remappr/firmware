@@ -24,6 +24,9 @@
 #include <remappr/hid_report.h>
 #include <remappr/radio_proto.h> /* struct remappr_radio_mouse + its codec (mouse report) */
 #include <remappr/profile_slots.h>
+#if defined(CONFIG_REMAPPR_CLUSTER_BLE_PEER)
+#include <remappr/peer_ble.h>
+#endif
 #if defined(CONFIG_REMAPPR_BLE_CONTROL)
 #include <remappr/ble_control.h>
 #endif
@@ -1049,6 +1052,9 @@ int remappr_ble_init(void)
 	remappr_ble_apply_action(NULL, remappr_profile_start(&profile_mgr));
 
 	LOG_INF("Remappr BLE HOGP up (%u profile slots)", count);
+#if defined(CONFIG_REMAPPR_CLUSTER_BLE_PEER)
+	remappr_peer_ble_start(); /* the stack and its settings are up (§8.5) */
+#endif
 	return 0;
 }
 
