@@ -155,6 +155,7 @@ config REMAPPR_CLUSTER_BLE_PEER
 	select BT_SMP
 	select BT_GATT_CLIENT
 	select BT_SETTINGS
+	select REMAPPR_PEER_BLE
 	help
 	  docs/universal-device-model.md §8.5: two halves linked over BLE, the
 	  coordinator the central, the follower the peripheral. Identity 0 is
@@ -163,6 +164,28 @@ config REMAPPR_CLUSTER_BLE_PEER
 	  in the image, so no dongle link.
 
 endchoice
+
+config REMAPPR_CLUSTER_BLE_PEER_YIELD_MS
+	int "Unlinked BLE peer role alternation, ms"
+	depends on REMAPPR_CLUSTER_BLE_PEER
+	default 3000
+	range 500 30000
+	help
+	  A bonded half with no peer link runs the role of its last link first
+	  (the central scans, the peripheral advertises) and the other in turns
+	  of this length, so two halves that recorded the same role still meet
+	  (§8.5).
+
+config REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS
+	int "Election change held before a BLE peer role swap, ms"
+	depends on REMAPPR_CLUSTER_BLE_PEER
+	default 1000
+	range 0 10000
+	help
+	  The coordinator must be the central of the peer link. When the
+	  election disagrees with the link for this long, the halves drop the
+	  link and reconnect the other way round (§8.5); a shorter flip, as at
+	  boot, keeps the link.
 
 config REMAPPR_CLUSTER_ESB_PEER_PAIR_S
 	int "Peer pairing window from a button, seconds"

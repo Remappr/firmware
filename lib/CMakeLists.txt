@@ -79,6 +79,10 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_DONGLE_HUB dongle_hub)
 # radio_proto + radio_crypto, native_sim-tested) — §8.4.
 add_subdirectory_ifdef(CONFIG_REMAPPR_PEER_LINK peer_link)
 
+# BLE peer link core: pairing window, reconnect roles, role swap (pure C,
+# native_sim-tested) — §8.5.
+add_subdirectory_ifdef(CONFIG_REMAPPR_PEER_BLE peer_ble)
+
 # SPI link v2 wire codec: framing, opcodes, version handshake, credit flow
 # control between main MCU and radio coprocessor (pure C, native_sim-tested +
 # fuzzed) — §14. Split-tier transport under CONFIG_REMAPPR_RADIO_SPI.
