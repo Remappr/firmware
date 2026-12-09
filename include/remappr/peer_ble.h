@@ -3,7 +3,7 @@
  * Pure C, no Zephyr Bluetooth dependency: the decision core the BLE peer glue
  * (subsys/remappr/cluster/peer_ble) drives, unit-tested on native_sim.
  *
- * Events go in (pairing window, link up and down, election, host link) and a
+ * Events go in (pairing window, link up and down, host link) and a
  * plan comes out: what the peer advertiser and scanner run now, whether to
  * drop the link, and whether the recorded role changed and must be stored.
  *
@@ -13,8 +13,9 @@
  * - Bonded, unlinked: the recorded role of the last link goes first (central
  *   scans, peripheral advertises) and the two alternate every yield period, so
  *   two halves that both recorded one role still meet.
- * - Linked: the coordinator must be the central; a mismatch that holds for the
- *   settle time drops the link and records the reversed role.
+ * - Linked: the link keeps the roles it formed with, whichever half the
+ *   election makes coordinator (§8.5, amended ruling 2); its role is recorded
+ *   for the next reconnect.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -39,7 +40,7 @@ enum remappr_pble_role {
 enum remappr_pble_adv {
 	REMAPPR_PBLE_ADV_OFF = 0,
 	REMAPPR_PBLE_ADV_PAIRABLE = 1, /* peer UUID + cluster id, any central */
-	REMAPPR_PBLE_ADV_BONDED = 2,   /* for the bonded coordinator only */
+	REMAPPR_PBLE_ADV_BONDED = 2,   /* for the bonded peer only */
 };
 
 enum remappr_pble_scan {
@@ -52,7 +53,7 @@ enum remappr_pble_scan {
 struct remappr_pble_plan {
 	uint8_t adv;    /**< enum remappr_pble_adv */
 	uint8_t scan;   /**< enum remappr_pble_scan */
-	bool drop_link; /**< disconnect the peer link (role swap or re-pairing) */
+	bool drop_link; /**< disconnect the peer link (pairing again) */
 	bool store;     /**< last_role changed: persist it */
 };
 
@@ -65,30 +66,24 @@ struct remappr_pble_advert {
 
 struct remappr_pble {
 	uint32_t yield_ms;
-	uint32_t settle_ms;
 	uint32_t pair_end;
 	uint32_t unlinked_since;
-	uint32_t mismatch_since;
 	uint64_t cluster_id; /**< this half's (§5.1) */
 	bool pairing;
-	bool mismatch;
 	bool bonded;
 	bool host;   /**< this half has its own host link */
-	bool coord;  /**< this half is the elected coordinator */
 	bool linked;
 	uint8_t link_role; /**< enum remappr_pble_role of the link up now */
 	uint8_t last_role; /**< enum remappr_pble_role of the last link, stored */
 };
 
 /** Start unlinked, unbonded, no window. */
-void remappr_pble_init(struct remappr_pble *p, uint32_t yield_ms, uint32_t settle_ms,
-		       uint32_t now);
+void remappr_pble_init(struct remappr_pble *p, uint32_t yield_ms, uint32_t now);
 
 /** The stored state at boot: is there a peer bond, and the last link's role. */
 void remappr_pble_restore(struct remappr_pble *p, bool bonded, uint8_t last_role);
 
 void remappr_pble_set_host(struct remappr_pble *p, bool host);
-void remappr_pble_set_coord(struct remappr_pble *p, bool coord);
 void remappr_pble_set_cluster_id(struct remappr_pble *p, uint64_t id);
 
 /** Open the pairing window for @p seconds; 0 closes it. A linked half drops
@@ -96,13 +91,13 @@ void remappr_pble_set_cluster_id(struct remappr_pble *p, uint64_t id);
 void remappr_pble_pair(struct remappr_pble *p, uint8_t seconds, uint32_t now);
 
 /** The peer link came up in @p role (enum remappr_pble_role), with a bond. */
-void remappr_pble_link_up(struct remappr_pble *p, uint8_t role, uint32_t now);
+void remappr_pble_link_up(struct remappr_pble *p, uint8_t role);
 void remappr_pble_link_down(struct remappr_pble *p, uint32_t now);
 
 /** Forget the peer (the bond is gone). */
 void remappr_pble_unbonded(struct remappr_pble *p);
 
-/** The plan for @p now; also ends an expired window and decides a swap. */
+/** The plan for @p now; also ends an expired window. */
 struct remappr_pble_plan remappr_pble_tick(struct remappr_pble *p, uint32_t now);
 
 /** Should an incoming connection be kept (the peripheral's filter)? */
@@ -139,10 +134,6 @@ int remappr_pble_dup_keep(const uint8_t central_a[6], const uint8_t central_b[6]
  *  (bonds, the recorded role) are loaded. ble.c calls it at the end of its
  *  init; an image without a BLE host link starts it at boot itself. */
 void remappr_peer_ble_start(void);
-
-/** The election as the ble-peer port sees it (node_bus_ble.c): once
- *  @p settled, the coordinator must be the link's central (§8.5). */
-void remappr_peer_ble_election(bool settled, bool coordinator);
 
 /** Received node-bus stream bytes, on the Bluetooth RX thread. */
 typedef void (*remappr_peer_ble_rx_fn)(const uint8_t *data, size_t len);

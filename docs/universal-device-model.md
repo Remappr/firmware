@@ -1564,9 +1564,14 @@ nRF52840 DK.
 1. *Purpose.* The coordinator stays a peripheral to its host and is also the
    central of a second connection to the follower (multi-role on one
    controller).
-2. *Roles.* The coordinator is the central, so the BLE role follows the
-   election (§2.5). Both halves keep the bond, so a role swap disconnects and
-   reconnects with the roles reversed, without pairing again.
+2. *Roles.* Amended 2026-12-09 (HIL F8, option 1): the link keeps the
+   central and peripheral roles it formed with, and either half may
+   coordinate over either role; the election (§2.5) does not move them. Both
+   halves keep the bond and LE Secure Connections uses its key in either role,
+   so a reconnect the other way round needs no new pairing. (As first ruled
+   the coordinator had to be the central and a swap reconnected the link
+   reversed; each swap dropped the link, both halves elected themselves while
+   apart, and they traded the coordinator for up to 10 s.)
 3. *Transport.* One custom GATT service on the follower: the follower sends to
    the coordinator by notification, the coordinator to the follower by write
    without response. It is a cluster-link backend, `ble-peer`, carrying the
@@ -1612,18 +1617,18 @@ reconcile.
 
 **Port.** `remappr,cluster-port` with `transport = "ble-peer"`, no `bus`,
 `direction = auto`, as the ESB peer. The port is present while the connection
-is up, encrypted, and the follower has subscribed to the coordinator's
-notifications on the other end.
+is up, encrypted, and the central has subscribed to the peripheral's
+notifications.
 
 **Connection** (part 2 sub-rulings, 2026-12-09, all recommendations taken).
 
 - *No filter accept list.* Zephyr has one, and host advertising clears and
-  refills it, so the peer link filters in software: the coordinator scans
+  refills it, so the peer link filters in software: the central scans
   every advert and connects only to the bonded peer's identity address (no
   privacy, so the address is fixed) or, in the pairing window, to the peer
-  service UUID with this cluster's id or none. The follower advertises to
-  anyone and drops a connection from anyone but its bonded coordinator
-  outside the window. Host advertising keeps the list as before.
+  service UUID with this cluster's id or none. The peripheral advertises to
+  anyone and drops a connection from anyone but its bonded peer outside the
+  window. Host advertising keeps the list as before.
 - *Its own advertising set.* The peer advert runs on an extended-advertising
   set (`BT_EXT_ADV`, two sets) beside the host's legacy advert, so an unlinked
   half can advertise for its host and its peer at once.
@@ -1633,19 +1638,17 @@ notifications on the other end.
   peer's rule). Two halves both on a host both scan; if two links form, the
   one whose central has the lower address stays. The cluster ids then merge
   over the link (§5.1).
-- *Unlinked.* Both halves record the role of their last link (and again after
-  a swap), and a bonded half runs that role first: the central scans, the
+- *Unlinked.* Both halves record the role of their last link, and a bonded
+  half runs that role first: the central scans, the
   peripheral advertises. With no record the half with a host link scans
   first. The two roles then alternate every
   `CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS` (3 s) plus a skew of up to half
   that, taken from the half's identity address. Two halves that recorded the
   same role and lost the link together would otherwise turn in step and never
   meet (HIL part 6); with different periods they drift apart.
-- *Role swap.* Once linked the election decides. When it disagrees with the
-  link for `CONFIG_REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS` (1 s; a boot-time flip
-  keeps the link), both drop the link and record the reversed role. LE Secure
-  Connections uses the bond's key in either role, so they reconnect without
-  pairing (checked at HIL).
+- *No role swap.* Once linked the link stays, whichever half the election
+  makes coordinator; only a new pairing window drops it. The pipe runs both
+  ways in either role: the peripheral notifies on UP, the central writes DOWN.
 - *Parameters.* Peer link: 7.5 ms interval, no peripheral latency, 500 ms
   supervision timeout. Scanning is continuous in the pairing window and
   30 ms in every 60 ms when reconnecting. The host link keeps its own
@@ -1686,8 +1689,8 @@ allow one peripheral). The pairing entry is now `remappr_peer_pair()`
 **Data path.**
 
 - *Node bus.* `node_bus_ble.c` (`nb_ble_ops`): `tx_start` sends the COBS stream
-  in chunks of up to ATT MTU − 3 bytes (a notification on the follower, a write
-  without response on the coordinator); received chunks go into `rx_rb`. The
+  in chunks of up to ATT MTU − 3 bytes (a notification on the peripheral, a
+  write without response on the central); received chunks go into `rx_rb`. The
   stream is ordered and reliable, so no tag byte and no sequence number. Join,
   election, config sync and the RUCP relay above it are unchanged.
 - *Time base.* TIME_SYNC runs over the pipe as on a wire (no beacon). The
@@ -1708,11 +1711,8 @@ peripheral asks Zephyr per connection (`bt_gatt_is_subscribed`), since a host
 link could write that CCC too. `node_bus_ble.c` (`nb_ble_ops`) starts each
 frame with a 0x00, so the stream resyncs at the next frame after a drop, and
 sends it in chunks of ATT MTU − 3. Its `present` is the glue's ready (linked,
-encrypted, pipe open). Its `service` op tells the glue the election only once
-it has settled over the link (our coordinator admitted us, or our member's
-heartbeat says it follows), the ESB peer's rule: until then the link's roles
-stand, so a half that won alone does not turn a link that is still joining.
-This replaces part 2b's raw election observer. `remappr_cluster_member_on_peer()`
+encrypted, pipe open). Its `service` op told the glue the election once it had
+settled over the link, for the role swap; amended ruling 2 removed both. `remappr_cluster_member_on_peer()`
 takes the link value, `REMAPPR_CLUSTER_LINK_BLE_PEER` is 3, and `control_cli`
 names it `ble-peer`; the binding's `transport` enum gains `ble-peer`.
 
@@ -1751,11 +1751,31 @@ Fixed:
   link; the central now refuses parameter changes there (p50 was < 16.4 ms).
 - The unlinked alternation ran in step (see *Unlinked* above).
 
-Open: each role swap drops the link, and while the halves are apart each one
-elects itself, so the half with the newer epoch can take the coordinator back.
-After a coordinator reset the halves swapped 4 times in about 10 s before they
-settled, and a halted coordinator took its role back about 7 s after it ran
-again (the ESB 8d-2 class).
+F8, then: each role swap dropped the link, and while the halves were apart each
+one elected itself, so the half with the newer epoch could take the
+coordinator back. After a coordinator reset the halves swapped 4 times in
+about 10 s before they settled, and a halted coordinator took its role back
+about 7 s after it ran again (the ESB 8d-2 class). Ruled 2026-12-09, options 1
+and 3: ruling 2 is amended, so the election no longer moves the link's roles
+(the swap path and `CONFIG_REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS` are gone); and
+the election scores a half by its live host link, with a follower that has
+one challenging the main every 2 s, so the host-linked half takes the role
+back without a link drop (the coordinator rule of §6, rows 1 and 3). Without
+the second part a failover left the half with no host link coordinating, and
+no key reached the host. Found on the way: a reconnect could report the UP
+subscription before DOWN was found, and a discovery that could not be sent
+left the link up and silent, so both halves stayed coordinator; the central
+now needs DOWN for its pipe and drops a link whose discovery or subscription
+cannot be sent.
+
+HIL with these (2026-12-09): 9 halts of the coordinator (3–16 s) each cost one
+drop, the link back as it runs, and the host-linked half coordinating again
+3.5–4.5 s later; 3 follower resets READY 0.39–0.58 s after boot; a
+coordinator reset READY as follower in 0.70 s and coordinating 4.5 s after
+boot; 1000 of 1000 presses and releases, p50 < 8.2 ms, p99 < 32.8 ms, with no
+drop or election. Not measured: a coordinator that is the peripheral of the
+peer link (the host-linked half scans first after a loss, so the bench never
+formed one).
 
 **Mirrors.** `control_cli` and `protocol.ts` get the `ble-peer` link value;
 board-gen gets `transport: ble-peer` on `board.clusterPorts` (§3.6); the app

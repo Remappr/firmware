@@ -120,6 +120,13 @@ const struct remappr_hid_sink *remappr_host_link_active(void);
 bool remappr_host_link_own_ready(void);
 
 /**
+ * @return the class (enum remappr_transport_class, the sinks' priority) of the
+ * best host link of this node's own that is ready right now, or 0 (NONE). The
+ * cluster uplink does not count. The election scores a half by it (§6).
+ */
+uint8_t remappr_host_link_own_class(void);
+
+/**
  * Observer fired whenever the active link changes (including to NULL). Used for
  * the "Host link -> X" log, status LED/RGB, and diagnostics. At most one
  * observer; passing NULL clears it. @p active is the new active sink or NULL.

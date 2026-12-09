@@ -314,6 +314,7 @@ extern bool                           nb_elect_link_seen;
 void nb_handle_election(struct remappr_ctrl_header *h, const uint8_t *payload,
 		       uint32_t now);
 void nb_service_election(uint32_t now);
+void nb_elect_refresh_class(void);
 #endif
 
 /* ---- §6 election/roster MAC (node_bus_elect_mac.c, N5b) ------------------- */

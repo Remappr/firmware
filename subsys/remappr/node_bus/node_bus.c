@@ -34,6 +34,9 @@
 #include <remappr/node_timesync.h>
 #include <remappr/config_sync.h>
 #include <remappr/link_profile.h> /* §8 effective link knobs (N6 consumer) */
+#if IS_ENABLED(CONFIG_REMAPPR_HOST_LINK)
+#include <remappr/host_link.h> /* §6 live score: the own host link's class */
+#endif
 #if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
 #include <remappr/cluster.h>
 #include <remappr/node_uid.h> /* the election UID on cluster images */
@@ -514,6 +517,20 @@ static void nb_elect_apply_profile(void)
  * read it. Single writer (set_main) / read on the node_bus init + campaign path;
  * an aligned int8 store is atomic on every Zephyr target. */
 static int8_t                  nb_elect_seed_role = -1;
+
+/* §6 live score: unless the config blob pinned the role, a half ranks by its
+ * own host link that is up now (the Kconfig class is the floor), so the half
+ * the host reaches wins the election (D6 BLE HIL F8). */
+void nb_elect_refresh_class(void)
+{
+#if IS_ENABLED(CONFIG_REMAPPR_HOST_LINK)
+	if (nb_elect_seed_role < 0) {
+		nb_elect_cfg.self.transport_class =
+			MAX((uint8_t)CONFIG_REMAPPR_NODE_BUS_TRANSPORT_CLASS,
+			    remappr_host_link_own_class());
+	}
+#endif
+}
 #endif
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_CONFIG_SYNC)
@@ -2658,6 +2675,7 @@ int remappr_node_bus_init(void)
 	nb_elect_cfg.demotion_delay_ms = CONFIG_REMAPPR_NODE_BUS_DEMOTION_DELAY_MS;
 	nb_elect_cfg.handover_min_interval_ms =
 		CONFIG_REMAPPR_NODE_BUS_HANDOVER_MIN_INTERVAL_MS;
+	nb_elect_cfg.challenge_ms = CONFIG_REMAPPR_NODE_BUS_CHALLENGE_MS;
 	/* N6: overlay the config-blob link profile's cadence over the Kconfig
 	 * defaults above. The FSM keeps a pointer to nb_elect_cfg, so a later
 	 * set_main / link-profile edit applies to the live election directly. */

@@ -181,17 +181,6 @@ config REMAPPR_CLUSTER_BLE_PEER_YIELD_MS
 	  of this length, so two halves that recorded the same role still meet
 	  (§8.5).
 
-config REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS
-	int "Election change held before a BLE peer role swap, ms"
-	depends on REMAPPR_CLUSTER_BLE_PEER
-	default 1000
-	range 0 10000
-	help
-	  The coordinator must be the central of the peer link. When the
-	  election disagrees with the link for this long, the halves drop the
-	  link and reconnect the other way round (§8.5); a shorter flip, as at
-	  boot, keeps the link.
-
 config REMAPPR_CLUSTER_PEER
 	bool
 	default y if REMAPPR_CLUSTER_ESB_PEER || REMAPPR_CLUSTER_BLE_PEER

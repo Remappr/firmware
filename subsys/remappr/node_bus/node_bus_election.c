@@ -210,6 +210,7 @@ void nb_service_election(uint32_t now)
 		nb_elect_link_seen = false;
 	}
 
+	nb_elect_refresh_class();
 	if (remappr_election_state_get(&nb_elect) == REMAPPR_ELECT_IDLE &&
 	    remappr_election_can_campaign(&nb_elect, now)) {
 		nb_run_elect_actions(remappr_election_start(&nb_elect, now), now);

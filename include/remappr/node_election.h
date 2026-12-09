@@ -162,6 +162,7 @@ int remappr_main_handover_decode(const uint8_t *in, size_t len,
  *                       |  \--(a better offer won)-----> FOLLOWER
  *   MAIN --(higher-epoch beacon from another root)------> FOLLOWER (+release host)
  *   FOLLOWER --(heartbeats stop)----------------------> CANDIDATE (epoch+1)
+ *   FOLLOWER --(own host link, every challenge_ms)----> re-offer (main may hand over)
  *
  * Higher epoch always wins; stale-epoch messages are discarded (§6).
  */
@@ -204,6 +205,10 @@ struct remappr_election_config {
 					     * voluntary handover (~1000 ms, §6) */
 	uint32_t handover_min_interval_ms;  /* min spacing between voluntary
 					     * handovers — migration rate limit (§6) */
+	uint32_t challenge_ms;              /* a follower with a host link of its own
+					     * (self.transport_class above NONE)
+					     * re-sends its offer this often, so a
+					     * main without one hands over (0 = never) */
 };
 
 struct remappr_election {
@@ -224,6 +229,7 @@ struct remappr_election {
 	struct remappr_election_score demote_to; /* the better candidate we yield to */
 	bool     handed_over;             /* a voluntary handover has happened */
 	uint32_t last_handover_ms;        /* time of the last voluntary handover */
+	uint32_t last_challenge_ms;       /* follower: last challenge offer sent */
 };
 
 /** Initialize to IDLE with the given (const, injected) config. */
