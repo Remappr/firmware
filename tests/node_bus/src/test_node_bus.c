@@ -132,16 +132,22 @@ static void inject_control(uint8_t type, uint16_t src, const uint8_t *pl,
 /* Caps the injected peer HELLO advertises (0 for every suite but power). */
 static uint32_t nb_hello_caps;
 
+/* The side inject_hello() claims (0xFF: none, no side tail). */
+__maybe_unused static uint8_t nb_hello_side = 0xFFU;
+
 __maybe_unused static void inject_hello(uint16_t src)
 {
 	struct remappr_hello hello = {
 		.proto_min = REMAPPR_NODE_PROTO_VERSION,
 		.proto_max = REMAPPR_NODE_PROTO_VERSION,
-		.caps = nb_hello_caps,
+		.caps = nb_hello_caps | ((nb_hello_side != 0xFFU) ? REMAPPR_NODE_CAP_SIDE : 0U),
 		.port_count = 1,
 		.max_baud = 1000000,
 		.uid_len = 4,
 		.uid = {0xDE, 0xAD, 0xBE, 0xEF},
+		.has_side = nb_hello_side != 0xFFU,
+		.side = nb_hello_side,
+		.side_source = 2U,
 	};
 	uint8_t pl[REMAPPR_CTRL_MAX_PAYLOAD];
 	int n = remappr_hello_encode(&hello, pl, sizeof(pl));
@@ -1996,6 +2002,44 @@ ZTEST(node_bus_power_main, test_peer_side_tail)
 	zassert_equal(me.side, REMAPPR_SIDE_RIGHT, "an inferred side stays");
 	nb_hello_caps = 0U;
 	pw_side = REMAPPR_SIDE_NONE;
+}
+#endif
+
+#if IS_ENABLED(CONFIG_REMAPPR_CLUSTER)
+/* The short-id the main gave the child that claims @p side, 0 when none. */
+static uint16_t member_with_side(uint8_t side)
+{
+	for (uint16_t sid = 1U; sid < 64U; sid++) {
+		if (remappr_cluster_member_side(sid) == side) {
+			return sid;
+		}
+	}
+	return 0U;
+}
+
+/* §5.2 (D7 part 5 finding): a joined child's re-HELLO with a new side updates
+ * the coordinator's member record. */
+ZTEST(node_bus_power_main, test_rehello_moves_member_side)
+{
+	const uint16_t child = 9;
+
+	nb_hello_caps = REMAPPR_NODE_CAP_ROLE_STATUS | REMAPPR_NODE_CAP_POWER_LEVEL;
+	nb_hello_side = REMAPPR_SIDE_RIGHT;
+	drive_main_to_ready(child);
+
+	const uint16_t sid = member_with_side(REMAPPR_SIDE_RIGHT);
+
+	zassert_not_equal(sid, 0U, "the join recorded the child's side");
+	nb_hello_side = REMAPPR_SIDE_LEFT;
+	inject_hello(child); /* the child's re-HELLO after its side moved */
+	k_sleep(K_MSEC(40));
+	zassert_true(remappr_node_bus_port_ready(0), "a re-HELLO keeps the port READY");
+	zassert_equal(remappr_cluster_member_side(sid), REMAPPR_SIDE_LEFT, "member %u side %u",
+		      sid, remappr_cluster_member_side(sid));
+
+	k_sleep(K_MSEC(CONFIG_REMAPPR_NODE_BUS_HEARTBEAT_TIMEOUT_MS + 100));
+	nb_hello_caps = 0U;
+	nb_hello_side = 0xFFU;
 }
 #endif
 
