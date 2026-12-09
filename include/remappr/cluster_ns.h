@@ -61,6 +61,8 @@ enum remappr_cluster_verb {
 #define REMAPPR_CLUSTER_FLAG_SKEW   0x02U /* a member runs alone on its version */
 #define REMAPPR_CLUSTER_FLAG_SIDE_CONFLICT 0x04U /* my_side is the complement of the
 						   * claimed one (§5.2) */
+#define REMAPPR_CLUSTER_FLAG_BLE_PEER 0x08U /* this image's peer link is BLE (§8.5):
+					     * the app labels pairing >= 7.5 ms */
 
 /** GET_MEMBERS request: u8 start. Reply: u8 total, u8 count, then count member
  *  records of REMAPPR_CLUSTER_MEMBER_LEN bytes: u16 short_id, u8 uid[8],

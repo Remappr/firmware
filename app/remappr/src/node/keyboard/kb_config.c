@@ -1390,6 +1390,8 @@ int kb_boot_config_load(const uint8_t **blob, size_t *len)
 }
 
 #if IS_ENABLED(CONFIG_REMAPPR_NODE_BUS_POSITION_FWD)
+#include <remappr/config_blob.h> /* struct remappr_cluster_side_range (kb_own_range) */
+
 /* §N4c mode-A: with no config store there is no pushed cluster map, so the RX path
  * always sees mode B (NULL). */
 const struct remappr_cluster_config *kb_cluster_config(void)
