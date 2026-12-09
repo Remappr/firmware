@@ -1695,6 +1695,23 @@ allow one peripheral). The pairing entry is now `remappr_peer_pair()`
   pairing is the per-cluster opt-in: the app shows the latency label before it
   sends PEER_PAIR (my sub-decision: no separate enable flag).
 
+*Built (part 3).* The peer GATT service lives in the glue (`peer_ble.c`): a
+primary service with UP (notify, its CCC needs encryption) and DOWN (write
+without response, needs encryption). After encryption the central exchanges
+the MTU (247), finds DOWN and UP, and subscribes to UP (its CCC found on the
+way). The pipe is open when the central's subscription is in place; the
+peripheral asks Zephyr per connection (`bt_gatt_is_subscribed`), since a host
+link could write that CCC too. `node_bus_ble.c` (`nb_ble_ops`) starts each
+frame with a 0x00, so the stream resyncs at the next frame after a drop, and
+sends it in chunks of ATT MTU − 3. Its `present` is the glue's ready (linked,
+encrypted, pipe open). Its `service` op tells the glue the election only once
+it has settled over the link (our coordinator admitted us, or our member's
+heartbeat says it follows), the ESB peer's rule: until then the link's roles
+stand, so a half that won alone does not turn a link that is still joining.
+This replaces part 2b's raw election observer. `remappr_cluster_member_on_peer()`
+takes the link value, `REMAPPR_CLUSTER_LINK_BLE_PEER` is 3, and `control_cli`
+names it `ble-peer`; the binding's `transport` enum gains `ble-peer`.
+
 **Mirrors.** `control_cli` and `protocol.ts` get the `ble-peer` link value;
 board-gen gets `transport: ble-peer` on `board.clusterPorts` (§3.6); the app
 shows the label at its pair action (§7.7).

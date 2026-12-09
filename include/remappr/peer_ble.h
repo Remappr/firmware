@@ -23,6 +23,7 @@
 #define REMAPPR_PEER_BLE_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -138,6 +139,26 @@ int remappr_pble_dup_keep(const uint8_t central_a[6], const uint8_t central_b[6]
  *  (bonds, the recorded role) are loaded. ble.c calls it at the end of its
  *  init; an image without a BLE host link starts it at boot itself. */
 void remappr_peer_ble_start(void);
+
+/** The election as the ble-peer port sees it (node_bus_ble.c): once
+ *  @p settled, the coordinator must be the link's central (§8.5). */
+void remappr_peer_ble_election(bool settled, bool coordinator);
+
+/** Received node-bus stream bytes, on the Bluetooth RX thread. */
+typedef void (*remappr_peer_ble_rx_fn)(const uint8_t *data, size_t len);
+void remappr_peer_ble_set_rx(remappr_peer_ble_rx_fn fn);
+
+/** The link is up, encrypted, and the pipe open both ways. */
+bool remappr_peer_ble_ready(void);
+
+/** The largest chunk the BLE peer image asks for: ATT MTU 247 − 3. */
+#define REMAPPR_PEER_BLE_CHUNK_BUF 244U
+
+/** The largest chunk one send carries (ATT MTU − 3), 0 without a link. */
+size_t remappr_peer_ble_chunk_max(void);
+
+/** Send one chunk of the stream (a notify or a write without response). */
+int remappr_peer_ble_send(const uint8_t *data, size_t len);
 
 #ifdef __cplusplus
 }

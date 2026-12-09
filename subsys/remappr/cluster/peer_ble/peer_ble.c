@@ -24,6 +24,7 @@
 
 #include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/hci_types.h>
 #include <zephyr/bluetooth/uuid.h>
 #include <zephyr/init.h>
@@ -36,8 +37,6 @@
 #include <remappr/hid_sink.h>
 #include <remappr/host_link.h>
 #endif
-#include <remappr/node_bus.h>
-#include <remappr/node_election.h>
 #include <remappr/peer.h>
 #include <remappr/peer_ble.h>
 
@@ -152,15 +151,169 @@ static bool own_host_link(void)
 #endif
 }
 
-static void role_changed(uint8_t role)
+void remappr_peer_ble_election(bool settled, bool coordinator)
 {
 	k_mutex_lock(&core_lock, K_FOREVER);
-	remappr_pble_set_coord(&core, (role & REMAPPR_ROLE_CLUSTER_MAIN) != 0U);
+	/* Until the election over the link settles, the link's own roles stand:
+	 * a half that won alone must not turn a link that is still joining. */
+	remappr_pble_set_coord(&core, settled ? coordinator
+					      : core.link_role == REMAPPR_PBLE_CENTRAL);
 	k_mutex_unlock(&core_lock);
-	kick();
 }
 
-REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE(remappr_peer_ble, role_changed);
+/* ---- the pipe: the peer GATT service (part 3) ---------------------------- */
+
+/* The node-bus byte stream: the peripheral (follower) notifies on UP, the
+ * central (coordinator) writes DOWN without response. Both need encryption. */
+static const struct bt_uuid_128 svc_uuid = BT_UUID_INIT_128(BT_UUID_128_ENCODE(
+	0x52504545, 0x5242, 0x4c45, 0x8a3d, 0x52454d415050));
+static const struct bt_uuid_128 up_uuid = BT_UUID_INIT_128(BT_UUID_128_ENCODE(
+	0x52504545, 0x5242, 0x4c45, 0x8a3e, 0x52454d415050));
+static const struct bt_uuid_128 down_uuid = BT_UUID_INIT_128(BT_UUID_128_ENCODE(
+	0x52504545, 0x5242, 0x4c45, 0x8a3f, 0x52454d415050));
+
+static remappr_peer_ble_rx_fn rx_fn;
+static atomic_t pipe_open;    /* central: our subscription to UP is in place */
+static uint16_t down_handle;  /* central: the DOWN value handle */
+
+static bool is_peer(const struct bt_conn *conn);
+
+/* The peripheral asks per connection (bt_gatt_is_subscribed): a host link
+ * could write this CCC too. */
+static void up_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	ARG_UNUSED(attr);
+	ARG_UNUSED(value);
+}
+
+static void deliver(const uint8_t *data, size_t len)
+{
+	const remappr_peer_ble_rx_fn fn = rx_fn;
+
+	if (fn != NULL && len != 0U) {
+		fn(data, len);
+	}
+}
+
+static ssize_t down_write(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+			  uint16_t len, uint16_t offset, uint8_t flags)
+{
+	ARG_UNUSED(attr);
+	ARG_UNUSED(offset);
+	ARG_UNUSED(flags);
+	if (is_peer(conn)) {
+		deliver(buf, len);
+	}
+	return len;
+}
+
+BT_GATT_SERVICE_DEFINE(remappr_peer_svc,
+	BT_GATT_PRIMARY_SERVICE(&svc_uuid),
+	BT_GATT_CHARACTERISTIC(&up_uuid.uuid, BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL,
+			       NULL, NULL),
+	BT_GATT_CCC(up_ccc_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
+	BT_GATT_CHARACTERISTIC(&down_uuid.uuid, BT_GATT_CHRC_WRITE_WITHOUT_RESP,
+			       BT_GATT_PERM_WRITE_ENCRYPT, NULL, down_write, NULL));
+
+#define UP_VALUE_ATTR (&remappr_peer_svc.attrs[2])
+
+/* The pipe is open both ways on @p c: the central subscribed to UP. */
+static bool pipe_ready(struct bt_conn *c, const struct bt_conn_info *info)
+{
+	return (info->role == BT_CONN_ROLE_CENTRAL)
+		       ? atomic_get(&pipe_open) != 0
+		       : bt_gatt_is_subscribed(c, UP_VALUE_ATTR, BT_GATT_CCC_NOTIFY);
+}
+
+/* Central: MTU, then the DOWN and UP characteristics, then the subscription. */
+static struct bt_gatt_exchange_params mtu_params;
+static struct bt_gatt_discover_params disc_params;
+static struct bt_gatt_subscribe_params sub_params;
+static struct bt_gatt_discover_params ccc_disc_params;
+
+static uint8_t up_notify(struct bt_conn *conn, struct bt_gatt_subscribe_params *params,
+			 const void *data, uint16_t len)
+{
+	ARG_UNUSED(conn);
+	if (data == NULL) {
+		params->value_handle = 0U; /* unsubscribed */
+		atomic_set(&pipe_open, 0);
+		return BT_GATT_ITER_STOP;
+	}
+	deliver(data, len);
+	return BT_GATT_ITER_CONTINUE;
+}
+
+static void subscribed(struct bt_conn *conn, uint8_t err, struct bt_gatt_subscribe_params *params)
+{
+	ARG_UNUSED(conn);
+	ARG_UNUSED(params);
+	if (err) {
+		LOG_WRN("Peer pipe not subscribed (%u)", err);
+		return;
+	}
+	atomic_set(&pipe_open, 1);
+	LOG_INF("Peer pipe open");
+}
+
+static uint8_t discovered(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			  struct bt_gatt_discover_params *params)
+{
+	const struct bt_gatt_chrc *chrc;
+
+	if (attr == NULL) {
+		LOG_WRN("Peer service not found");
+		(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		return BT_GATT_ITER_STOP;
+	}
+	chrc = attr->user_data;
+	if (params->uuid == &down_uuid.uuid) {
+		down_handle = chrc->value_handle;
+		params->uuid = &up_uuid.uuid;
+		params->start_handle = attr->handle + 1U;
+		(void)bt_gatt_discover(conn, params);
+		return BT_GATT_ITER_STOP;
+	}
+	sub_params = (struct bt_gatt_subscribe_params){
+		.notify = up_notify,
+		.subscribe = subscribed,
+		.value_handle = chrc->value_handle,
+		.ccc_handle = BT_GATT_AUTO_DISCOVER_CCC_HANDLE,
+		.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE,
+		.disc_params = &ccc_disc_params,
+		.value = BT_GATT_CCC_NOTIFY,
+	};
+	if (bt_gatt_subscribe(conn, &sub_params) != 0) {
+		LOG_WRN("Peer pipe subscribe not sent");
+	}
+	return BT_GATT_ITER_STOP;
+}
+
+static void mtu_done(struct bt_conn *conn, uint8_t err, struct bt_gatt_exchange_params *params)
+{
+	ARG_UNUSED(params);
+	if (err) {
+		LOG_WRN("Peer MTU exchange failed (%u)", err); /* the default MTU still works */
+	}
+	disc_params = (struct bt_gatt_discover_params){
+		.uuid = &down_uuid.uuid,
+		.func = discovered,
+		.start_handle = BT_ATT_FIRST_ATTRIBUTE_HANDLE,
+		.end_handle = BT_ATT_LAST_ATTRIBUTE_HANDLE,
+		.type = BT_GATT_DISCOVER_CHARACTERISTIC,
+	};
+	if (bt_gatt_discover(conn, &disc_params) != 0) {
+		LOG_WRN("Peer service discovery not sent");
+	}
+}
+
+static void pipe_start_central(struct bt_conn *conn)
+{
+	mtu_params.func = mtu_done;
+	if (bt_gatt_exchange_mtu(conn, &mtu_params) != 0) {
+		mtu_done(conn, BT_ATT_ERR_UNLIKELY, &mtu_params);
+	}
+}
 
 static bool is_peer(const struct bt_conn *conn)
 {
@@ -498,6 +651,9 @@ static void security_changed(struct bt_conn *conn, bt_security_t level, enum bt_
 							       : REMAPPR_PBLE_PERIPHERAL,
 			     k_uptime_get_32());
 	k_mutex_unlock(&core_lock);
+	if (info.role == BT_CONN_ROLE_CENTRAL) {
+		pipe_start_central(conn);
+	}
 	kick();
 }
 
@@ -514,6 +670,8 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 		return;
 	}
 	bt_conn_unref(conn);
+	atomic_set(&pipe_open, 0);
+	down_handle = 0U;
 	k_mutex_lock(&core_lock, K_FOREVER);
 	remappr_pble_link_down(&core, k_uptime_get_32());
 	k_mutex_unlock(&core_lock);
@@ -544,6 +702,54 @@ static struct bt_conn_auth_info_cb auth_info = {
 };
 
 /* ---- entry points -------------------------------------------------------- */
+
+void remappr_peer_ble_set_rx(remappr_peer_ble_rx_fn fn)
+{
+	rx_fn = fn;
+}
+
+bool remappr_peer_ble_ready(void)
+{
+	struct bt_conn *c = peer_ref();
+	struct bt_conn_info info;
+	bool ready = false;
+
+	if (c != NULL) {
+		ready = core.linked && peer_info(c, &info) && pipe_ready(c, &info);
+		bt_conn_unref(c);
+	}
+	return ready;
+}
+
+size_t remappr_peer_ble_chunk_max(void)
+{
+	struct bt_conn *c = peer_ref();
+	size_t n = 0U;
+
+	if (c != NULL) {
+		n = bt_gatt_get_mtu(c) - 3U; /* the ATT header of a notify or write */
+		bt_conn_unref(c);
+	}
+	return n;
+}
+
+int remappr_peer_ble_send(const uint8_t *data, size_t len)
+{
+	struct bt_conn *c = peer_ref();
+	struct bt_conn_info info;
+	int err = -ENOTCONN;
+
+	if (c == NULL) {
+		return err;
+	}
+	if (peer_info(c, &info) && pipe_ready(c, &info)) {
+		err = (info.role == BT_CONN_ROLE_CENTRAL)
+			      ? bt_gatt_write_without_response(c, down_handle, data, len, false)
+			      : bt_gatt_notify(c, UP_VALUE_ATTR, data, len);
+	}
+	bt_conn_unref(c);
+	return err;
+}
 
 int remappr_peer_pair(uint8_t seconds)
 {
@@ -577,7 +783,6 @@ void remappr_peer_ble_start(void)
 	remappr_pble_init(&core, CONFIG_REMAPPR_CLUSTER_BLE_PEER_YIELD_MS,
 			  CONFIG_REMAPPR_CLUSTER_BLE_PEER_SETTLE_MS, k_uptime_get_32());
 	remappr_pble_restore(&core, bonded, rec_loaded.version == 1U ? rec_loaded.last_role : 0U);
-	remappr_pble_set_coord(&core, remappr_node_bus_is_main());
 	k_mutex_unlock(&core_lock);
 
 	started = true;
