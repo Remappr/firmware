@@ -1179,7 +1179,7 @@ and `i2c` (part 4).
 | 2 | SPI | Controller role from side or strap (the left half drives by default); target raises `attention-gpios` when it has a frame. |
 | 3 | I2C | As SPI; controller polls on attention; lower rate, suits numpads and small members. |
 | 4 | ESB peer | Half ↔ half 2.4 GHz. **No dongle:** the host-linked half acts as a mini-hub for the other (it runs the hub pairing and a keyboard slot). **With a dongle:** both halves share the dongle's keyboard ticks (§6 row 5). Encrypted and bonded like a dongle link: the same `lib/radio_crypto` session, including the counter resync across lost frames (#179). |
-| 5 | BLE peer | nRF: multi-role (peripheral to the host, central or peripheral to the other half). STM32 + coprocessor: only via `hci_spi`, which excludes ESB on that coprocessor (`snippets/remappr-radio-spi/snippet.yml:8-9`: the coprocessor runs one personality at a time). Ruling Q4: built after the ESB peer, **off by default** (`CONFIG_REMAPPR_CLUSTER_BLE_PEER`), and the app enables it per cluster with a "≥ 7.5 ms, not for gaming" label. It has its own budget (§11.1) instead of the < 5 ms radio one. |
+| 5 | BLE peer | nRF: multi-role (peripheral to the host, central or peripheral to the other half). STM32 + coprocessor: only via `hci_spi`, which excludes ESB on that coprocessor (`snippets/remappr-radio-spi/snippet.yml:8-9`: the coprocessor runs one personality at a time). Ruling Q4: built after the ESB peer, **off by default** (`CONFIG_REMAPPR_CLUSTER_BLE_PEER`), and the app enables it per cluster with a "≥ 7.5 ms, not for gaming" label. It has its own budget (§11.1) instead of the < 5 ms radio one. Design: §8.5. |
 
 The radio PHY seam stays chip-agnostic (§12b): ESB peer goes through
 `include/remappr/radio_phy.h`, not nrfx directly.
@@ -1190,7 +1190,7 @@ Ruled 2026-12-02. Scope: §6 row 3 only (one half on a host link, the other over
 ESB), single-chip nRF52840 halves. Not in D6: the STM32 + coprocessor tier (its
 SPI link has no byte pipe, only the 64 B relay verbs), coordinated-over-dongle
 (row 5 keeps each half alone on the dongle, as today; measured later), and the
-BLE peer (its own rulings after the ESB peer passes HIL).
+BLE peer (§8.5, ruled 2026-12-09).
 
 **What exists.** Both ESB roles are separate files over the one ESB driver:
 `subsys/remappr/wireless/nordic/phy_esb_dev.c` (device, PTX) and `phy_esb_hub.c`
@@ -1537,6 +1537,108 @@ link.
   and its tests, the part 4b capture age there (the wire's age stays in
   `radio_proto`, `dongle_hub` and `lib/peer_link`), the part 5 beacon hook and
   the device-role suspend. Dongle images are unchanged.
+
+### 8.5 BLE peer (D6)
+
+Ruled 2026-12-09: all eight recommendations taken. Scope: §6 row 3 for a
+cluster whose coordinator reaches the host over BLE, single-chip nRF52840
+halves. Ruling Q4 of §13 still holds: off by default, the app shows "≥ 7.5 ms,
+not for gaming" before a user turns it on, and its latency is reported, not
+gated (§11.1).
+
+**Why not the ESB peer.** No image builds BLE and ESB together. The ESB
+driver drives the radio itself, outside the BLE controller's scheduler, so a
+coordinator that keeps a BLE host connection cannot also run the ESB mini-hub.
+Running ESB in time slots borrowed from the controller would keep ESB's
+latency, but it is our own radio scheduling against the host's connection
+events, so it was not taken.
+
+**What exists.** `subsys/remappr/ble/` is peripheral only: HID over GATT
+through the NCS `BT_HIDS` service, the profile slots (one identity and bond per
+host slot, 5 by default) and the control service (`ble_control.c`, ATT MTU 247).
+The `remappr-ble` snippet allows 2 connections. HID over BLE is proven on the
+nRF52840 DK.
+
+**Rulings.**
+
+1. *Purpose.* The coordinator stays a peripheral to its host and is also the
+   central of a second connection to the follower (multi-role on one
+   controller).
+2. *Roles.* The coordinator is the central, so the BLE role follows the
+   election (§2.5). Both halves keep the bond, so a role swap disconnects and
+   reconnects with the roles reversed, without pairing again.
+3. *Transport.* One custom GATT service on the follower: the follower sends to
+   the coordinator by notification, the coordinator to the follower by write
+   without response. It is a cluster-link backend, `ble-peer`, carrying the
+   node-bus byte stream (§8.1). Inputs are the ordinary node-bus SUBMIT edges:
+   BLE already acknowledges and orders every packet, so no native radio
+   packets. Not an L2CAP channel.
+4. *Pairing.* The ESB peer's controls: NS_CLUSTER `0x09 PEER_PAIR`, `&peerpair`
+   and a bound button, and the same pairing window. LE Secure Connections, Just
+   Works, bonded. The follower advertises the peer service UUID and its cluster
+   id (§5.1), and the coordinator connects only to its own half.
+5. *Identity.* The peer link has its own identity after the host profile
+   slots, so host bonds and host switching do not change. The connection limit
+   goes from 2 to 3.
+6. *Chips.* Single-chip nRF52840 only. The STM32 + coprocessor tier (`hci_spi`)
+   is built but not run until an nRF54L15 controller is on the bench.
+7. *Exclusive at build.* A preset builds the ESB peer or the BLE peer, never
+   both. A BLE peer image has no ESB, so no dongle link.
+8. *HIL.* Two nRF52840 DKs, the coordinator paired to the bench PC over BLE.
+   Pass: join, 1000 of 1000 key edges, recovery from a lost link, a role swap;
+   p50 and p99 reported. The coordinator runs a keymap that sends nothing,
+   with the host's input device grabbed as in the D7 HIL, and it is paired to
+   the PC only on the user's go.
+
+**Build.** A Kconfig choice, *peer cluster link*: none (default), ESB peer
+(`CONFIG_REMAPPR_CLUSTER_ESB_PEER`, unchanged) or BLE peer
+(`CONFIG_REMAPPR_CLUSTER_BLE_PEER`). The BLE peer depends on `BT` and not on
+`REMAPPR_RADIO_LOCAL` (no ESB in the image); it selects `BT_CENTRAL`,
+`BT_OBSERVER` and `BT_GATT_CLIENT`. The glue lives in
+`subsys/remappr/cluster/peer_ble/`. A symbol rule keeps `BT_CENTRAL` to images
+with the BLE peer. The host HID service stays optional: a USB coordinator can
+run the BLE peer too.
+
+**Port.** `remappr,cluster-port` with `transport = "ble-peer"`, no `bus`,
+`direction = auto`, as the ESB peer. The port is present while the connection
+is up, encrypted, and the follower has subscribed to the coordinator's
+notifications on the other end.
+
+**Connection.**
+
+- *Pairing window.* The follower advertises connectable with the peer service
+  UUID and its 64-bit cluster id as service data (26 B, within one advert).
+  The coordinator scans and takes the first follower whose cluster id is its
+  own or none (a fresh half); the cluster ids then merge over the link (§5.1).
+- *Bonded.* The follower advertises only to the bonded coordinator's identity
+  (filter accept list); the coordinator scans with the same list and connects.
+- *Unlinked.* Before the link is up there is no election over it, so the
+  bond's roles at pairing decide: the half that was the follower advertises,
+  the other scans. Once linked, the election decides; if it picks the
+  follower, both drop the link and reconnect with the roles reversed. The bond
+  records the roles (my sub-decision: the ESB peer's tie-break, §8.4 part 3).
+- *Parameters.* The coordinator asks for a 7.5 ms interval with no peripheral
+  latency on the peer link. The host link keeps its own (7.5–15 ms, latency
+  30). Both connections share one controller; the event lengths that let them
+  coexist are set from the HIL figures.
+
+**Data path.**
+
+- *Node bus.* `node_bus_ble.c` (`nb_ble_ops`): `tx_start` sends the COBS stream
+  in chunks of up to ATT MTU − 3 bytes (a notification on the follower, a write
+  without response on the coordinator); received chunks go into `rx_rb`. The
+  stream is ordered and reliable, so no tag byte and no sequence number. Join,
+  election, config sync and the RUCP relay above it are unchanged.
+- *Time base.* TIME_SYNC runs over the pipe as on a wire (no beacon). The
+  coordinator records capture → arrival per member with link `ble-peer` in the
+  `GET_LATENCY` histogram, and `GET_CLUSTER_INFO` reports that link value.
+- *Opt-in.* A BLE peer image has no link until the halves are paired, and
+  pairing is the per-cluster opt-in: the app shows the latency label before it
+  sends PEER_PAIR (my sub-decision: no separate enable flag).
+
+**Mirrors.** `control_cli` and `protocol.ts` get the `ble-peer` link value;
+board-gen gets `transport: ble-peer` on `board.clusterPorts` (§3.6); the app
+shows the label at its pair action (§7.7).
 
 ---
 
@@ -1890,6 +1992,24 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
      core, with unit tests against a fake hub; (c) the glue on both ends, the
      echo time base, the channel dwell and sweep, and removing the windows;
      (d) HIL again: p99 < 5 ms, the failover role swap.
+- **Parts (BLE peer, §8.5, ruled 2026-12-09):**
+  1. Build and identity: the *peer cluster link* choice,
+     `CONFIG_REMAPPR_CLUSTER_BLE_PEER`, the peer identity after the host
+     slots, the connection limit and the symbol rule. Only BLE peer images
+     grow.
+  2. Connection manager: the peer GATT service, advertising and scanning
+     (pairing window and bonded), the bond's roles, reconnect, and the role
+     swap on an election change; PEER_PAIR, `&peerpair` and a bound button
+     reach it. A pure core for the role and link state, with unit tests.
+  3. The `ble-peer` cluster-link backend (`node_bus_ble.c`): the byte pipe,
+     port presence, TIME_SYNC over it, the `ble-peer` link value in
+     `GET_LATENCY` and `GET_CLUSTER_INFO`; `control_cli` mirrored.
+  4. Client (PR to `feat`): the `ble-peer` link value in `protocol.ts`,
+     `transport: ble-peer` on `board.clusterPorts`, the latency label at the
+     pair action.
+  5. The two-DK preset scenario and its size budget.
+  6. HIL on the two DKs (§8.5 ruling 8): join, typing, a lost link, a role
+     swap; p50 and p99 reported.
 
 ### D7 — Inferred sides, conflicts, deferred-init matrices
 
