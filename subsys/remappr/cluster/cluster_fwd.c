@@ -1,6 +1,6 @@
 // pattern-check: skip — code moved verbatim from app/remappr/src/node/keyboard/kb_node_bus.c (D5 part 2).
 /*
- * A follower's forward path (include/remappr/cluster_fwd.h, §9.1). It has no
+ * A follower's forward path (subsys/remappr/cluster/include/remappr/cluster_fwd.h, §9.1). It has no
  * local host, so its function reports go UPSTREAM over the node bus as input
  * events (mode B: the resolved HID usage in input_id) for the coordinator to
  * merge onto its host link.

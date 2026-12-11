@@ -1,5 +1,5 @@
 /*
- * Remappr per-link TX queue (see include/remappr/node_proto.h, §11). A bounded
+ * Remappr per-link TX queue (see lib/node_proto/include/remappr/node_proto.h, §11). A bounded
  * circular ring over caller-provided storage with class-aware overflow: INPUT is
  * lossy (drop oldest input, bump a sticky counter), CONTROL is lossless
  * (back-pressure). No allocation; pushing never blocks.

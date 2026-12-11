@@ -2,7 +2,7 @@
  * Remappr config blob — SLIDER table decoder (slider part design §4b): what
  * each slider does, per layer. LEVEL entries set one of the device's own
  * values; STEPS entries fire BEHAVIOR-table outputs, resolved like the encoder
- * table's. Wire layout in include/remappr/config_blob.h. The entry point for
+ * table's. Wire layout in lib/config_blob/include/remappr/config_blob.h. The entry point for
  * the keymap is kmd_decode_sliders() in keymap_decode_internal.h.
  *
  * SPDX-License-Identifier: Apache-2.0

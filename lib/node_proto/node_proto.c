@@ -1,6 +1,6 @@
 /*
  * Remappr node-bus wire codec — INPUT_EVENT / CONTROL (de)serialization and the
- * shared framing pipeline (see include/remappr/node_proto.h, §12). Pure C, every
+ * shared framing pipeline (see lib/node_proto/include/remappr/node_proto.h, §12). Pure C, every
  * field read/written by hand (never a struct cast), fully bounds-checked.
  *
  * SPDX-License-Identifier: Apache-2.0

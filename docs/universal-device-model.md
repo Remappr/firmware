@@ -137,7 +137,7 @@ A node is one MCU running one Remappr image. Its identity:
 
 A part is one piece of hardware: a matrix, encoder, motion sensor, analog axes,
 slider, display, LEDs. The part subsystem (`subsys/remappr/part`,
-`include/remappr/part.h`) already describes parts as data (settings, procedures,
+`lib/parts/include/remappr/part.h`) already describes parts as data (settings, procedures,
 metrics). This document adds one thing: **side-gated parts**. A reversible PCB or
 a same-image split declares parts per side in devicetree; a part whose side does
 not match is not initialized. Because side can be known late (§5.2), side-gated
@@ -175,7 +175,7 @@ ingress (parts) ──► resolver (keymap, behaviors, actions) ──► functi
 
 - **Tap A** is today's mode-A position forward: a follower forwards raw input
   events and the coordinator resolves them through the whole-cluster keymap
-  (`REMAPPR_NODE_CAP_POSITION`, `include/remappr/node_proto_msg.h:352`).
+  (`REMAPPR_NODE_CAP_POSITION`, `lib/node_proto/include/remappr/node_proto_msg.h:352`).
 - **Tap B** is today's mode B: a follower resolves locally and forwards resolved
   usages (`REMAPPR_INPUT_CONSUMER`, `REMAPPR_INPUT_SYSCTRL`,
   `node_proto_msg.h:99-108`).
@@ -195,7 +195,7 @@ Before D1 one module learned of a cluster-role change through
 silently replaced the first. Role changes are now an **observer list**, because
 the host link, the uplink sink, the RGB/status UI and the cluster control
 service all need it. It is a link-time list
-(`REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE`, `include/remappr/node_bus.h`), like the
+(`REMAPPR_NODE_BUS_ROLE_OBSERVER_DEFINE`, `subsys/remappr/node_bus/include/remappr/node_bus.h`), like the
 config consumers: an observer costs no RAM and exists only in an image that
 builds its service. Observers are called in no promised order, so one must not
 depend on another having run.
@@ -214,7 +214,7 @@ struct cluster {
 };
 ```
 
-The roster already exists (`include/remappr/node_roster.h`, up to
+The roster already exists (`lib/node_proto/include/remappr/node_roster.h`, up to
 `REMAPPR_ROSTER_MAX = 16` entries, `node_roster.h:52-53`). It gains the
 coordinator's cluster id; each member's uid, side, function set and version ride
 that member's HELLO tail instead (§9.3).
@@ -227,9 +227,9 @@ ROUTE_UPDATE) is unchanged; only the byte pipe under it is swappable.
 
 ### 2.8 Host link
 
-The host-link arbiter (`include/remappr/host_link.h`) picks exactly one transport
+The host-link arbiter (`subsys/remappr/host_link/include/remappr/host_link.h`) picks exactly one transport
 for output, by priority USB > 2.4 GHz > BLE (`host_link.h:4-10`; election uses the
-same ranking, `include/remappr/node_election.h:45-48`). It gains one pseudo-sink,
+same ranking, `lib/node_proto/include/remappr/node_election.h:45-48`). It gains one pseudo-sink,
 **CLUSTER_UPLINK**: on a follower in coordinated mode, the uplink sink is
 registered with the highest priority, so the follower's own USB/BLE/radio sinks
 stay registered (and control-reachable) but carry no typing (§5.5).
@@ -334,7 +334,7 @@ gating still see the board's own capabilities.
 
 The module manager's `priority_class` was a reserved field ("scheduler
 deferred"). The single app has more modules per image, so D2 made it order
-module start: classes `REMAPPR_MODULE_P0`..`P6` (`include/remappr/module.h`)
+module start: classes `REMAPPR_MODULE_P0`..`P6` (`lib/module_mgr/include/remappr/module.h`)
 start low first, and modules of one class keep link order. The parts are P0
 (the hardware the others read), the UI services (RGB, haptic, OLED) P4. Before,
 modules started in link order, which is by name: haptic, oled, part, rgb_led.
@@ -862,7 +862,7 @@ the order within one engine drain only).
 
 - Followers stamp every forwarded input event in **coordinator time**, using the
   offset the node-bus TIME_SYNC step already measures at join
-  (`REMAPPR_PKT_TIME_SYNC`, `include/remappr/node_proto_msg.h:54`), refreshed
+  (`REMAPPR_PKT_TIME_SYNC`, `lib/node_proto/include/remappr/node_proto_msg.h:54`), refreshed
   while the link is up. The stamp is an append-only field behind a caps bit.
 - The engine orders queued events by capture time across drains.
 - A combo or tap-hold window that spans members gets the link's measured p99
@@ -913,7 +913,7 @@ Part 8 HIL findings (2026-11-21, U5A5 coordinator + U575 follower, 1 Mbit USART)
 | 6 | Heterogeneous: keyboard + trackball / numpad / joystick | the keyboard (higher election score) or configured | coordinated; each function merged by the coordinator | coordinator's link, all functions | each member alone | as rows 1–3 by transport |
 
 Row 5 reuses the dongle's shared keyboard ticks (TDMA slots are per device
-class, not per node: `include/remappr/radio_proto.h:363-392`), so two keyboard
+class, not per node: `lib/radio_proto/include/remappr/radio_proto.h:363-392`), so two keyboard
 halves on one dongle compete for the same keyboard sub-slots. That is fine for
 alone mode (each sends only its own changes) and is the reason coordinated-over-
 dongle ships only after it is measured.
@@ -929,7 +929,7 @@ firmware PR; the TS changes are listed in that PR's body for the app track.
 
 ### 7.1 `NS_CLUSTER` (0x0C)
 
-New RUCP namespace. 0x00–0x0B are taken (`include/remappr/control.h:444-461`,
+New RUCP namespace. 0x00–0x0B are taken (`subsys/remappr/control/include/remappr/control.h:444-461`,
 SENSOR = 0x0A, HOST = 0x0B), so CLUSTER is **0x0C**. Served by any image with the
 cluster runtime; others answer `ERR_CMD` (RUCP §5.1 forward-compat law). It has
 a GET_MANIFEST entry with `ns_version = 1`; the client gates on it the way it
@@ -1025,7 +1025,7 @@ document implements it:
 ### 7.4 Through the dongle: nested `0xE2` frames, dongle unchanged
 
 The dongle assigns RUCP short-ids by **pipe**: `pp->short_id = hub->pair_pipe`
-(`lib/dongle_hub/hub_pairing.c:183`, pipes 1..7, `include/remappr/dongle_hub.h:194`).
+(`lib/dongle_hub/hub_pairing.c:183`, pipes 1..7, `lib/dongle_hub/include/remappr/dongle_hub.h:194`).
 Node-bus short-ids are allocated **per cluster** by ROUTE_UPDATE. Both spaces
 start at 1, so a single `target_node` cannot address "the follower behind the
 half bonded on pipe 3": RUCP §6.2 step 3 assumed one shared address space, and
@@ -1100,7 +1100,7 @@ and no nesting is needed.
 
 Every blob change in this plan follows the audit's rule (#181): a host writes a
 table or a table version only to a device that sets its GET_LIMITS feature bit
-(`include/remappr/control.h`; bits 0–20 are taken, 13–20 by the behavior
+(`subsys/remappr/control/include/remappr/control.h`; bits 0–20 are taken, 13–20 by the behavior
 families). New bits:
 
 | Bit | Name | Gates |
@@ -1182,7 +1182,7 @@ and `i2c` (part 4).
 | 5 | BLE peer | nRF: multi-role (peripheral to the host, central or peripheral to the other half). STM32 + coprocessor: only via `hci_spi`, which excludes ESB on that coprocessor (`snippets/remappr-radio-spi/snippet.yml:8-9`: the coprocessor runs one personality at a time). Ruling Q4: built after the ESB peer, **off by default** (`CONFIG_REMAPPR_CLUSTER_BLE_PEER`), and the app enables it per cluster with a "≥ 7.5 ms, not for gaming" label. It has its own budget (§11.1) instead of the < 5 ms radio one. Design: §8.5. |
 
 The radio PHY seam stays chip-agnostic (§12b): ESB peer goes through
-`include/remappr/radio_phy.h`, not nrfx directly.
+`subsys/remappr/wireless/include/remappr/radio_phy.h`, not nrfx directly.
 
 ### 8.4 ESB peer (D6)
 
@@ -1472,7 +1472,7 @@ rules (packet id, retransmit, delivery on the next new frame) with loss
 injection for part 8b's tests.
 
 **Built (D6 part 8b, rulings 2026-12-07).** `lib/peer_link`
-(`include/remappr/peer_link.h`, `REMAPPR_PEER_LINK`, on with the peer link) is
+(`lib/peer_link/include/remappr/peer_link.h`, `REMAPPR_PEER_LINK`, on with the peer link) is
 the link's pure core; nothing calls it until part 8c wires both ends.
 
 - *Follower* (`remappr_plink_*`): `lib/radio_link`'s shape, action bits and an
@@ -1660,7 +1660,7 @@ notifications.
   each implement; the window setting becomes
   `CONFIG_REMAPPR_CLUSTER_PEER_PAIR_S`.
 
-*Built (part 2a).* The decision core, `lib/peer_ble` (`include/remappr/peer_ble.h`,
+*Built (part 2a).* The decision core, `lib/peer_ble` (`lib/peer_ble/include/remappr/peer_ble.h`,
 `CONFIG_REMAPPR_PEER_BLE`, selected by the BLE peer): pure C, no Bluetooth
 calls. Events go in (window, link up and down, election, host link) and a plan
 comes out: the advert (off, pairable, bonded), the scan (off, pairing,
@@ -1683,7 +1683,7 @@ no BLE host link enables Bluetooth itself at boot. Bluetooth sizing lives in
 advertising sets, and the controller's peripheral count set to all but one
 connection (with both roles built, the SoftDevice controller would otherwise
 allow one peripheral). The pairing entry is now `remappr_peer_pair()`
-(`include/remappr/peer.h`), which the ESB and BLE peers each implement, and
+(`subsys/remappr/cluster/include/remappr/peer.h`), which the ESB and BLE peers each implement, and
 `CONFIG_REMAPPR_CLUSTER_PEER_PAIR_S` replaces `..._ESB_PEER_PAIR_S`.
 
 **Data path.**
@@ -1790,7 +1790,7 @@ shows the label at its pair action (§7.7).
 D5 part 2 moved the **follower side** into `subsys/remappr/cluster/`, the part
 a mouse member shares with a keyboard follower (ruling 2026-11-26):
 
-- `cluster_fwd.c` (`CONFIG_REMAPPR_CLUSTER_FWD`, `include/remappr/cluster_fwd.h`):
+- `cluster_fwd.c` (`CONFIG_REMAPPR_CLUSTER_FWD`, `subsys/remappr/cluster/include/remappr/cluster_fwd.h`):
   the forwarder. It diffs each function report against what the coordinator was
   sent and submits only the edges: the keyboard report as KEY usages and
   modifiers, consumer and system control as full-state usages, §F pointer edges.
@@ -1824,7 +1824,7 @@ per-source button tracking (`CONFIG_REMAPPR_CLUSTER_MOTION`, §9.2).
 ### 9.2 New input kinds
 
 The node-bus input record has a 4-bit kind (`enum remappr_input_kind`,
-`include/remappr/node_proto_msg.h`). Taken: KEY 0x0, ENCODER 0x1, POINTER 0x2,
+`lib/node_proto/include/remappr/node_proto_msg.h`). Taken: KEY 0x0, ENCODER 0x1, POINTER 0x2,
 CONSUMER 0x3, SYSCTRL 0x4, SLIDER 0x5, and from D5 part 1 MOTION 0x6, SCROLL 0x7,
 AXIS 0x8. 0x9–0xF are free.
 
@@ -1954,7 +1954,7 @@ byte and the trailing bytes. A peer without the bits gets today's bytes.
 
 Adoption (§5.1): a follower takes the coordinator's id from ROSTER_SYNC when
 the pure rule allows it (`remappr_cluster_id_should_adopt`,
-`include/remappr/cluster_id.h`); any node takes a neighbour's id from its HELLO
+`lib/node_proto/include/remappr/cluster_id.h`); any node takes a neighbour's id from its HELLO
 when that id's source outranks its own; a coordinator that adopts floods the
 roster again.
 
@@ -1963,7 +1963,7 @@ roster again.
 Replace the synthetic HELLO UID (`node_bus.c:1078-1083`) with a 64-bit hash of
 the full hwinfo device id the radio link already reads (`radio_link.c:798`). The
 STM32 id is 12 bytes and nRF ids are 8; hashing the whole id keeps every chip's
-UID unique at a fixed 8 bytes (FNV-1a 64, `include/remappr/node_uid.h`), so one
+UID unique at a fixed 8 bytes (FNV-1a 64, `subsys/remappr/node_uid/include/remappr/node_uid.h`), so one
 value serves HELLO, GET_MEMBERS, the personality-map tail and the app's device
 key (ruling Q10). The UID length on the wire is already variable (`uid_len`,
 `REMAPPR_HELLO_UID_MAX`), so this is a value change, not a format change. The
@@ -2012,7 +2012,7 @@ Each phase lands on its own, keeps twister green per commit, and has a HIL gate.
   still live in `app/remappr/src/node/keyboard/kb_config.c`; D5 part 2 left
   them there (only the follower side moved, §9.1).
   Control verbs are wired through a contributor list
-  (`REMAPPR_CONTROL_CONTRIBUTOR_DEFINE`, `include/remappr/control_contributor.h`):
+  (`REMAPPR_CONTROL_CONTRIBUTOR_DEFINE`, `subsys/remappr/control/include/remappr/control_contributor.h`):
   the parts, the host values, the RGB, haptic and OLED services and the radio
   link (error counters, unpair) each wire their own verbs into whichever
   control core the image has, and the keyboard's own verbs are one more
@@ -2247,7 +2247,7 @@ member-local: a cluster forwards control and input, never audio or image data.
   is just one more `target_node`.
 - **`docs/vendor-device-k5v2-port-plan.md`** (untracked draft). WB32F3G71 + TLSR8253:
   a non-Nordic radio. `app/remappr` and the coprocessor tier must stay
-  chip-agnostic: the radio PHY seam (`include/remappr/radio_phy.h`) and the SPI
+  chip-agnostic: the radio PHY seam (`subsys/remappr/wireless/include/remappr/radio_phy.h`) and the SPI
   link v2 verbs are the only contract between host and radio chip, and
   `src/coproc/` is one implementation of it, not the definition.
 - **Bench reality for the HIL gates.** U5A5 and U575 Nucleos (wired split over

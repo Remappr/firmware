@@ -1,5 +1,5 @@
 /*
- * Relayed control request timing counters (include/remappr/relay_timing.h).
+ * Relayed control request timing counters (subsys/remappr/relay_timing/include/remappr/relay_timing.h).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

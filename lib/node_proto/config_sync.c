@@ -1,5 +1,5 @@
 /*
- * Remappr cluster config replication (see include/remappr/config_sync.h, §19).
+ * Remappr cluster config replication (see lib/node_proto/include/remappr/config_sync.h, §19).
  * Pure logic — the pull decision, CONFIG_SYNC serde and in-order chunk
  * reassembly. Blob validation is delegated to lib/config_blob; this file only
  * moves bytes. Unit-tested/fuzzed on native_sim.

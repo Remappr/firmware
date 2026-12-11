@@ -1,6 +1,6 @@
 /*
  * Remappr diagnostics surface — pure encoder/decoder (see
- * include/remappr/diagnostics.h). Pure C, fully bounds-checked, so the wire
+ * lib/diagnostics/include/remappr/diagnostics.h). Pure C, fully bounds-checked, so the wire
  * codec is unit-tested on native_sim. No Zephyr dependency.
  *
  * SPDX-License-Identifier: Apache-2.0

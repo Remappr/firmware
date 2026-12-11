@@ -1,4 +1,4 @@
-// Pattern check: Observer (Tier 1) — applied — walks the link-time consumer list (include/remappr/config_consumer.h).
+// Pattern check: Observer (Tier 1) — applied — walks the link-time consumer list (subsys/remappr/config_consumer/include/remappr/config_consumer.h).
 /*
  * Remappr config consumers: the walk over every registered consumer.
  *

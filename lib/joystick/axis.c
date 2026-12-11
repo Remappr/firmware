@@ -3,7 +3,7 @@
  * (docs/input-layout-joystick-plan.md §4): noise filter, calibration,
  * deadzone, response curve, invert; a radial stick's two inputs shaped on
  * their shared distance from centre. Pure C, integer math; see
- * include/remappr/joystick.h.
+ * lib/joystick/include/remappr/joystick.h.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

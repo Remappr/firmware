@@ -33,7 +33,7 @@ how configuration flows, and the repo layout. Then pick from below.
 | [keymap-dsl.md](keymap-dsl.md) | The devicetree keymap and physical-layout DSL (default keymaps in boards and shields). |
 | [remappr-app-client-firmware-spec.md](remappr-app-client-firmware-spec.md) | What the app must produce: blob tables, behavior encodings, runtime vs build-time settings. An inventory from 2026-06-21 with a list of changes since at the top. |
 | [part-wire-v1.md](part-wire-v1.md) | The PART control namespace v1: parts, settings, channels, procedures. |
-| [`include/remappr/config_blob.h`](../include/remappr/config_blob.h) | The RMBC blob format itself (header, table ids, per-table layouts in the decoders). |
+| [`lib/config_blob/include/remappr/config_blob.h`](../lib/config_blob/include/remappr/config_blob.h) | The RMBC blob format itself (header, table ids, per-table layouts in the decoders). |
 
 ## Standards
 

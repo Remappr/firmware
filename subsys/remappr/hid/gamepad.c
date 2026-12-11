@@ -5,10 +5,10 @@
  * One gamepad (or joystick) HID interface over the shared Remappr usbd core:
  * 32 buttons, an 8-way hat, six 16-bit axes, 17 bytes, no report id. The
  * application usage follows the board's remappr,input-layout form. See
- * include/remappr/hid_gamepad.h.
+ * subsys/remappr/hid/include/remappr/hid_gamepad.h.
  *
  * The submit never blocks: one report is in flight until the host reads it
- * and a few wait behind it (include/remappr/hid_report_queue.h). A report is
+ * and a few wait behind it (subsys/remappr/hid/include/remappr/hid_report_queue.h). A report is
  * a state, so a waiting one takes newer axes into itself; a button or hat
  * change waits as its own, so a short press still reaches the host.
  *

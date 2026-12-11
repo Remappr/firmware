@@ -4,7 +4,7 @@
  * inverts and swap, the scroll divisor and the button map; from version 3 the
  * DPI stages, input-layout plan §3) a config declares
  * for the pointing device. Decodes the optional TBL_MOUSE table (layout
- * documented in include/remappr/config_blob.h) into a remappr_mouse_config the
+ * documented in lib/config_blob/include/remappr/config_blob.h) into a remappr_mouse_config the
  * pointer driver applies locally. Pure C, fully bounds-checked — the §21 final
  * gate, unit-tested and fuzzed on native_sim alongside the codec. Mirrors
  * rgb_decode.c: a standalone table consumed outside the behavior engine.

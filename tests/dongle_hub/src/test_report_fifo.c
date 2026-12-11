@@ -1,5 +1,5 @@
 /*
- * Dongle per-interface HID report queue (include/remappr/dongle_report_fifo.h):
+ * Dongle per-interface HID report queue (lib/dongle_hub/include/remappr/dongle_report_fifo.h):
  * a tap inside one host poll gap must survive, mouse motion must merge, and a
  * full queue must collapse into its newest entry only.
  *

@@ -3,7 +3,7 @@
  *
  * One INPUT_CALLBACK_DEFINE wrapper feeds a neutral struct remappr_ui_raw queue
  * that the app's engine thread drains; an optional, DT-gated ADC poller samples
- * a slider through the pure normalizer. See include/remappr/ui_input_svc.h.
+ * a slider through the pure normalizer. See subsys/remappr/ui/include/remappr/ui_input_svc.h.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

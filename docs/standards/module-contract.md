@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Remappr runtime module contract
 
-Implemented in Phase C: `include/remappr/module.h` (pure contract + manager
-logic), `include/remappr/module_mgr.h` (link-time registration + walker),
+Implemented in Phase C: `lib/module_mgr/include/remappr/module.h` (pure contract + manager
+logic), `subsys/remappr/module_mgr/include/remappr/module_mgr.h` (link-time registration + walker),
 `lib/module_mgr/` (pure), `subsys/remappr/module_mgr/` (glue + linker registry).
 
 ## Intent

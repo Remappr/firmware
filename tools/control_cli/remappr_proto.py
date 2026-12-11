@@ -47,14 +47,14 @@ REPORT_LEN = 64
 REQ_HDR_LEN = 4
 RESP_HDR_LEN = 6
 
-# Commands (include/remappr/control.h).
+# Commands (subsys/remappr/control/include/remappr/control.h).
 CMD_GET_DEVICE_INFO = 0x01
 CMD_GET_SCHEMA_VERSION = 0x02
 CMD_GET_PERSONALITY_MAP = 0x04
 CMD_GET_LIMITS = 0x06  # COMMON: chunk/frame limits + §7.4.1 feature bitmask
 CMD_GET_LINK_LIMITS = 0x09  # COMMON §8 (N6): link-profile knob min/max ranges
 
-# enum remappr_link_profile_knob order (include/remappr/link_profile.h), for the
+# enum remappr_link_profile_knob order (lib/config_blob/include/remappr/link_profile.h), for the
 # GET_LINK_LIMITS pretty-print.
 LINK_PROFILE_KNOBS = [
     "usart_baud", "t_elect_ms", "elect_heartbeat_ms", "elect_miss_limit",
@@ -63,7 +63,7 @@ LINK_PROFILE_KNOBS = [
 ]
 CMD_UNPAIR_RADIO = 0x18  # COMMON: forget the bonded dongle, re-arm (owner-sealed)
 
-# GET_LIMITS feature_bitmask (§7.4.1; include/remappr/control.h REMAPPR_FEAT_*).
+# GET_LIMITS feature_bitmask (§7.4.1; subsys/remappr/control/include/remappr/control.h REMAPPR_FEAT_*).
 LIMITS_FEATURE_BITS = (
     (1 << 0, "hold-trigger-on-release"),
     (1 << 1, "caps-word-idle"),
@@ -114,7 +114,7 @@ CMD_GET_CLUSTER_DIAG = 0x54     # §N4b-3: ver|local_role|flags|u16 term|peer_co
                                 # §N4c tail (POSITION_FWD coord): u32 no_node|u32 oob
 CMD_GET_RELAY_TIMING = 0x55     # link speed S3: arg u8 leg|u8 flags(bit0 clear);
                                 # ver|leg|u16 n|u32 min|u32 mean|u32 max|u16 hist[12]
-RELAY_LEG_NAMES = {             # include/remappr/relay_timing.h, wire-frozen ids
+RELAY_LEG_NAMES = {             # subsys/remappr/relay_timing/include/remappr/relay_timing.h, wire-frozen ids
     1: "dongle: request in -> downlink ACKed",
     2: "node radio: decrypted -> SPI out",
     3: "node: request in -> reply handed back",
@@ -124,7 +124,7 @@ RELAY_LEG_NAMES = {             # include/remappr/relay_timing.h, wire-frozen id
 CMD_SUBSCRIBE_EVENTS = 0x07     # RUCP §7.5: arg u32 class mask; reply active mask
 CMD_UNSUBSCRIBE = 0x08          # RUCP §7.5: arg u32 class mask (absent = all)
 
-# Diagnostics frame (§20, include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
+# Diagnostics frame (§20, lib/diagnostics/include/remappr/diagnostics.h): v1 = 49 B, v2 = 56 B
 # (adds ext_flags/link_state/battery/uptime). Decoder accepts both.
 DIAG_LINK_NAMES = {0: "unknown", 1: "down", 2: "up"}
 DIAG_POOL_NAMES = ["cells", "combos", "subs", "macros", "conditionals",
@@ -138,7 +138,7 @@ CMD_READ_CONFIG_CHUNK = 0x15   # arg: u32 offset | u16 want -> blob bytes (redac
 
 # Universal (RUCP) framing: [0xE2][UCH:8][inner]. UCH = version|ns|flags|
 # request_id|target_node(u16 LE)|reserved(u16). See docs/universal-request-
-# response-protocol.md §4.2 + include/remappr/control.h.
+# response-protocol.md §4.2 + subsys/remappr/control/include/remappr/control.h.
 UNIVERSAL_TAG = 0xE2
 SEALED_TAG = 0xE1
 UCH_LEN = 8
@@ -304,7 +304,7 @@ INPUT_GET_INPUT_LAYOUT = 0x01   # arg: u16 start -> 7-B header + 20-B entries
 INPUT_LAYOUT_HDR_LEN = 7        # u8 version | u8 form | u16 total | u16 start | u8 count
 INPUT_LAYOUT_ENTRY_LEN = 20
 INPUT_POSITION_NONE = 0xFFFF
-# Wire enums (include/remappr/input_layout.h); index = value, append-only.
+# Wire enums (lib/input_layout/include/remappr/input_layout.h); index = value, append-only.
 INPUT_CLASS_NAMES = ("key", "button", "encoder", "wheel", "sensor", "stick",
                      "trigger", "hat", "axis", "slider", "display")
 INPUT_SHAPE_NAMES = ("auto", "key", "round", "pill", "stick", "dpad", "hat",
@@ -321,12 +321,12 @@ KBD_SET_UNICODE_MODE = 0x45     # §5.2-E: arg u8 mode (sealed/mutating, persist
 KBD_GET_BEHAVIORS = 0x46        # arg u8 start -> paged behavior list (behavior_info.h)
 
 # GET_BEHAVIORS entry flags and the host outputs a behavior may need, by bit
-# (include/remappr/behavior_info.h, REMAPPR_BEHAVIOR_OUT_*).
+# (lib/behavior/include/remappr/behavior_info.h, REMAPPR_BEHAVIOR_OUT_*).
 BEHAVIOR_FLAG_NAMES = ("built", "used", "output-missing")
 BEHAVIOR_OUTPUT_NAMES = ("keyboard", "consumer", "pointer", "lighting", "sysctrl")
 
 # Host input methods a &unicode codepoint can be typed with (§5.2-E;
-# enum remappr_unicode_mode in include/remappr/behavior.h). Index = mode value,
+# enum remappr_unicode_mode in lib/behavior/include/remappr/behavior.h). Index = mode value,
 # and bit i of the GET reply's `supported` mask = mode i.
 UNICODE_MODE_NAMES = ("off", "linux", "macos", "windows", "wincompose")
 
@@ -348,8 +348,9 @@ ROLE_NODE, ROLE_DONGLE = 0, 1
 ROLE_NAMES = {0: "node", 1: "dongle", 2: "radio-coprocessor", 3: "bridge",
               4: "devkit"}
 
-# Hardware capability bits (enum remappr_capability, include/remappr/
-# capabilities.h) — GET_PERSONALITY_MAP's trailing u32 hw_caps.
+# Hardware capability bits (enum remappr_capability,
+# lib/capabilities/include/remappr/capabilities.h) — GET_PERSONALITY_MAP's
+# trailing u32 hw_caps.
 HW_CAP_NAMES = {
     0: "usb", 1: "usb-hid", 2: "radio-2g4", 3: "ble", 4: "buttons",
     5: "matrix", 6: "encoders", 7: "sliders", 8: "touch", 9: "pointer",
@@ -483,12 +484,12 @@ EVT_CLASS_ROLE = 1 << 0     # cluster role transitions (§N4b-3)
 EVT_CLASS_CLUSTER = 1 << 1  # NS_CLUSTER membership events (§7.1)
 EVT_ROLE = 0x01             # event id: payload u8 role | u8 flags | u16 term LE
 
-# enum remappr_input_kind (include/remappr/node_proto_msg.h), append-only.
+# enum remappr_input_kind (lib/node_proto/include/remappr/node_proto_msg.h), append-only.
 INPUT_KIND_NAMES = {0x0: "key", 0x1: "encoder", 0x2: "pointer", 0x3: "consumer",
                     0x4: "sysctrl", 0x5: "slider", 0x6: "motion", 0x7: "scroll",
                     0x8: "axis"}
 
-# REMAPPR_NODE_CAP_* (include/remappr/node_proto_msg.h): the node-bus HELLO caps
+# REMAPPR_NODE_CAP_* (lib/node_proto/include/remappr/node_proto_msg.h): the node-bus HELLO caps
 # word, append-only. Bit 18 (EVENT_STAMP) is reserved.
 NODE_CAP_NAMES = {
     0: "display", 1: "rgb", 2: "battery", 3: "haptics", 4: "encoder",
@@ -714,7 +715,7 @@ def decode_input_event(rec: bytes) -> dict:
 
 
 # ---- verbs the CLI covers since the 2026-11 later audit (L2.5) ----------------
-# include/remappr/control.h; COMMON unless noted.
+# subsys/remappr/control/include/remappr/control.h; COMMON unless noted.
 CMD_GET_CAPABILITIES = 0x03     # data: u32 enum remappr_control_cap bitmask
 CMD_GET_MANIFEST = 0x05         # data: TLVs (NS_DESC per namespace, LIMITS)
 CMD_QUERY_STAGE_OFFSET = 0x16   # data: u32 bytes staged so far (resume)
@@ -792,7 +793,7 @@ def _parse_ns_desc(val: bytes) -> dict:
 
 def parse_rmbc_header(data: bytes) -> dict:
     """The 20-byte RMBC header: magic, schema, min_reader, config_version,
-    body_len, crc32 (include/remappr/config_blob.h)."""
+    body_len, crc32 (lib/config_blob/include/remappr/config_blob.h)."""
     if len(data) < RMBC_HEADER_LEN:
         raise ControlError(f"config header too short ({len(data)} B)")
     magic, schema, min_reader, cfg, body_len, crc = struct.unpack_from("<IHHIII", data)

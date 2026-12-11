@@ -1,6 +1,6 @@
 // pattern-check: skip — settings-backed state + strap read, no abstraction.
 /*
- * Cluster identity service (include/remappr/cluster.h).
+ * Cluster identity service (subsys/remappr/cluster/include/remappr/cluster.h).
  *
  * The id is stored under "remappr/cluster/id" as u64 id (LE) + u8 source, the
  * side SET_SIDE stored under "remappr/cluster/side" as u8. The strap (side-gpios

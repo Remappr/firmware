@@ -4,7 +4,7 @@
 
 Only the settings you pass are set; the rest keep the dongle's image defaults.
 Push the result with `control_cli.py push <blob>` (the dongle takes it over its
-own control interface, target 0). The layout mirrors include/remappr/config_blob.h
+own control interface, target 0). The layout mirrors lib/config_blob/include/remappr/config_blob.h
 (TBL_DONGLE v1) and tests/config_blob/src/blob_builder.h bb_dongle().
 
   make_dongle_blob.py out.rmbc --version 2 --pair-window-ms 60000 --failsafe-ms 150
