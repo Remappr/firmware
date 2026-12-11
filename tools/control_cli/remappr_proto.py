@@ -112,6 +112,15 @@ CMD_GET_RATE_LIMITS = 0x52      # §7.4: ver|mask|u16 usb_cap|u16 radio_cap|u16 
 CMD_SET_REPORT_RATE = 0x53      # §7.4: arg u16 desired_hz; reply u16 applied_hz
 CMD_GET_CLUSTER_DIAG = 0x54     # §N4b-3: ver|local_role|flags|u16 term|peer_count|peers
                                 # §N4c tail (POSITION_FWD coord): u32 no_node|u32 oob
+CMD_GET_RELAY_TIMING = 0x55     # link speed S3: arg u8 leg|u8 flags(bit0 clear);
+                                # ver|leg|u16 n|u32 min|u32 mean|u32 max|u16 hist[12]
+RELAY_LEG_NAMES = {             # include/remappr/relay_timing.h, wire-frozen ids
+    1: "dongle: request in -> downlink ACKed",
+    2: "node radio: decrypted -> SPI out",
+    3: "node: request in -> reply handed back",
+    4: "node radio: reply in -> uplink ACKed",
+    5: "dongle: uplink in -> host read",
+}
 CMD_SUBSCRIBE_EVENTS = 0x07     # RUCP §7.5: arg u32 class mask; reply active mask
 CMD_UNSUBSCRIBE = 0x08          # RUCP §7.5: arg u32 class mask (absent = all)
 

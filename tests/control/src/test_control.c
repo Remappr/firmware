@@ -3718,3 +3718,57 @@ ZTEST(control, test_cluster_relay_verb)
 		sizeof(resp));
 	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG);
 }
+
+/* ---- GET_RELAY_TIMING (link speed plan S3) -------------------------------- */
+
+#include <remappr/relay_timing.h>
+
+ZTEST(control, test_relay_timing_verb)
+{
+	setup_all();
+
+	struct remappr_relay_timing t;
+
+	(void)remappr_relay_timing_get(REMAPPR_RELAY_LEG_DISPATCH, &t, true);
+	remappr_relay_timing_add(REMAPPR_RELAY_LEG_DISPATCH, 300);
+	remappr_relay_timing_add(REMAPPR_RELAY_LEG_DISPATCH, 100);
+	remappr_relay_timing_add(REMAPPR_RELAY_LEG_DISPATCH, 20000);
+	remappr_relay_timing_add(0, 5);                          /* ignored */
+	remappr_relay_timing_add(REMAPPR_RELAY_LEG_COUNT, 5);    /* ignored */
+
+	uint8_t arg[REMAPPR_RELAY_TIMING_ARG_LEN] = {REMAPPR_RELAY_LEG_DISPATCH, 0};
+	uint8_t resp[96];
+	size_t n = req(REMAPPR_CMD_GET_RELAY_TIMING, arg, sizeof(arg), resp, sizeof(resp));
+
+	zassert_equal(resp[2], REMAPPR_CTRL_OK);
+	zassert_equal(n, REMAPPR_CONTROL_RESP_HDR_LEN + REMAPPR_RELAY_TIMING_LEN);
+
+	const uint8_t *d = &resp[REMAPPR_CONTROL_RESP_HDR_LEN];
+
+	zassert_equal(d[0], REMAPPR_RELAY_TIMING_VERSION);
+	zassert_equal(d[1], REMAPPR_RELAY_LEG_DISPATCH);
+	zassert_equal(sys_get_le16(&d[2]), 3, "n");
+	zassert_equal(sys_get_le32(&d[4]), 100, "min");
+	zassert_equal(sys_get_le32(&d[8]), 6800, "mean");
+	zassert_equal(sys_get_le32(&d[12]), 20000, "max");
+	zassert_equal(sys_get_le16(&d[16]), 1, "bucket 0 (< 128 us)");
+	zassert_equal(sys_get_le16(&d[16 + 2 * 2]), 1, "bucket 2 (< 512 us)");
+	zassert_equal(sys_get_le16(&d[16 + 2 * 8]), 1, "bucket 8 (< 32768 us)");
+
+	/* Served on the universal (relayed) path too, and the clear flag zeroes it. */
+	arg[1] = REMAPPR_RELAY_TIMING_FLAG_CLEAR;
+	req_uch(REMAPPR_NS_COMMON, 0x21, REMAPPR_CMD_GET_RELAY_TIMING, arg, sizeof(arg),
+		resp, sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_OK, "universal route");
+	zassert_equal(sys_get_le16(&uni_data(resp)[2]), 3, "read before the clear");
+	(void)remappr_relay_timing_get(REMAPPR_RELAY_LEG_DISPATCH, &t, false);
+	zassert_equal(t.n, 0, "cleared");
+	zassert_equal(t.min_us, 0, "cleared");
+
+	/* Short arg and an out-of-range leg are ERR_ARG. */
+	req(REMAPPR_CMD_GET_RELAY_TIMING, arg, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "short arg");
+	arg[0] = REMAPPR_RELAY_LEG_COUNT;
+	req(REMAPPR_CMD_GET_RELAY_TIMING, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "leg out of range");
+}
