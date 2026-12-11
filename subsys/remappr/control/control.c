@@ -43,6 +43,10 @@
 #include <remappr/report_rate.h> /* §7.4 clamp policy for GET_RATE_LIMITS/SET_REPORT_RATE */
 #endif
 
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+#include <remappr/relay_timing.h> /* GET_RELAY_TIMING (link speed plan S3) */
+#endif
+
 /* Map a config-store result to a control status. */
 static uint8_t store_status(int rc)
 {
@@ -476,6 +480,27 @@ static uint8_t h_set_display(struct remappr_control *c, const uint8_t *arg,
 	if (c->display(c->display_user, arg, arg_len) != 0) {
 		return REMAPPR_CTRL_ERR_INVALID; /* bad slot / oversized text */
 	}
+	return REMAPPR_CTRL_OK;
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+/* GET_RELAY_TIMING (link speed plan S3): one leg's counters, cleared after
+ * reading when flags bit0 is set. A leg this device never sees reads n = 0. */
+static uint8_t h_relay_timing(const uint8_t *arg, uint16_t arg_len, uint8_t *data,
+			      size_t dcap, uint16_t *dlen)
+{
+	if (arg_len < REMAPPR_RELAY_TIMING_ARG_LEN) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+
+	size_t n = remappr_relay_timing_encode(
+		arg[0], (arg[1] & REMAPPR_RELAY_TIMING_FLAG_CLEAR) != 0U, data, dcap);
+
+	if (n == 0U) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	*dlen = (uint16_t)n;
 	return REMAPPR_CTRL_OK;
 }
 #endif
@@ -1067,6 +1092,9 @@ static bool cmd_open_plaintext(uint8_t cmd)
 #endif
 	case REMAPPR_CMD_GET_ERROR_COUNTERS:
 	case REMAPPR_CMD_GET_CLUSTER_DIAG:
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	case REMAPPR_CMD_GET_RELAY_TIMING:
+#endif
 #ifdef CONFIG_REMAPPR_REPORT_RATE
 	case REMAPPR_CMD_GET_RATE_LIMITS: /* open read; SET_REPORT_RATE stays sealed */
 #endif
@@ -1594,6 +1622,9 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		if (c->err_counters != NULL) {
 			MV(REMAPPR_CMD_GET_ERROR_COUNTERS, 0, 0);
 		}
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+		MV(REMAPPR_CMD_GET_RELAY_TIMING, 0, REMAPPR_RELAY_TIMING_ARG_LEN);
+#endif
 #if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER_DIAG)
 		if (c->cluster_diag != NULL) {
 			MV(REMAPPR_CMD_GET_CLUSTER_DIAG, 0, 0);
@@ -2109,6 +2140,11 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 	case REMAPPR_CMD_GET_ERROR_COUNTERS:
 		status = h_err_counters(c, data, dcap, &dlen);
 		break;
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	case REMAPPR_CMD_GET_RELAY_TIMING:
+		status = h_relay_timing(arg, arg_len, data, dcap, &dlen);
+		break;
+#endif
 #if defined(CONFIG_REMAPPR_CONTROL_NS_CLUSTER_DIAG)
 	case REMAPPR_CMD_GET_CLUSTER_DIAG:
 		status = h_cluster_diag(c, data, dcap, &dlen);
@@ -2301,6 +2337,9 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 #endif
 		case REMAPPR_CMD_GET_ERROR_COUNTERS:
 		case REMAPPR_CMD_GET_CLUSTER_DIAG:
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+		case REMAPPR_CMD_GET_RELAY_TIMING:
+#endif
 #ifdef CONFIG_REMAPPR_REPORT_RATE
 		case REMAPPR_CMD_GET_RATE_LIMITS:
 		case REMAPPR_CMD_SET_REPORT_RATE:

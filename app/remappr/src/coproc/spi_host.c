@@ -50,6 +50,7 @@
 #include <remappr/hid_report.h> /* REMAPPR_KBD_NKRO_LEN: the whole keyboard frame (CAP_KBD_EXT) */
 #include <remappr/radio_link.h> /* REMAPPR_LINK_CTRL_FIFO_DEPTH (credit sizing) */
 #include <remappr/radio_proto.h>
+#include <remappr/relay_timing.h> /* link speed plan S3 legs 2 + 4, logged */
 #include <remappr/spi_link.h>
 #include <remappr/status_led.h>
 
@@ -92,6 +93,9 @@ struct out_frame {
 	 * REMAPPR_RADIO_CTRL_MAX of 0xE2 frame); the status frames (credits, link
 	 * state, version, error) all fit comfortably below this. */
 	uint8_t pl[1 + REMAPPR_RADIO_CTRL_MAX];
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	uint32_t stamp; /* relayed request decrypted, for leg NODE_RX (0 = none) */
+#endif
 };
 
 K_MSGQ_DEFINE(out_q, sizeof(struct out_frame), 8, 4);
@@ -99,9 +103,16 @@ K_MSGQ_DEFINE(out_q, sizeof(struct out_frame), 8, 4);
 static uint8_t tx_seq; /* radio->main sequence (backend arm-context owned) */
 static uint32_t out_q_drops; /* frames enqueue() dropped on a full out_q */
 
-static void enqueue(uint8_t type, uint8_t flags, const uint8_t *pl, uint8_t len)
+static void enqueue_stamped(uint8_t type, uint8_t flags, const uint8_t *pl,
+			    uint8_t len, uint32_t stamp)
 {
 	struct out_frame f = {.type = type, .flags = flags, .len = len};
+
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	f.stamp = stamp;
+#else
+	ARG_UNUSED(stamp);
+#endif
 
 	if (len > sizeof(f.pl)) {
 		return;
@@ -121,6 +132,11 @@ static void enqueue(uint8_t type, uint8_t flags, const uint8_t *pl, uint8_t len)
 	if (g_backend != NULL && g_backend->tx_notify != NULL) {
 		g_backend->tx_notify(); /* wake an always-armed backend's tx path */
 	}
+}
+
+static void enqueue(uint8_t type, uint8_t flags, const uint8_t *pl, uint8_t len)
+{
+	enqueue_stamped(type, flags, pl, len, 0U);
 }
 
 /* ---- inbound dispatch (main -> coprocessor) ------------------------------------ */
@@ -335,6 +351,17 @@ static size_t core_next_tx(uint8_t *tx, size_t cap)
 {
 	struct out_frame f;
 
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	/* Both backends stage the next frame once the transaction that clocked the
+	 * previous one is done, so a stamped frame staged last time is out now.
+	 * (An nrfx arm that failed re-presents it without calling here; that rare
+	 * case counts one transaction late.) */
+	static uint32_t staged_stamp;
+
+	remappr_relay_timing_end(REMAPPR_RELAY_LEG_NODE_RX, staged_stamp);
+	staged_stamp = 0U;
+#endif
+
 	/* NOP-pad the whole buffer first so a short frame never leaks stale
 	 * trailing bytes onto the wire; a real frame is encoded over the front. */
 	memset(tx, REMAPPR_SPI_LINK_NOP, cap);
@@ -343,6 +370,9 @@ static size_t core_next_tx(uint8_t *tx, size_t cap)
 		int enc = remappr_spi_link_encode(tx, cap, f.type, tx_seq++,
 						  f.flags, f.pl, f.len);
 		if (enc > 0) {
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+			staged_stamp = f.stamp;
+#endif
 			/* A real frame is staged — hold DATA_READY asserted so the
 			 * main MCU clocks it out. */
 			(void)gpio_pin_set_dt(&data_ready, 1);
@@ -420,6 +450,41 @@ static struct k_thread rx_proc_thread;
 
 /* ---- status loop (link state + periodic credits) ------------------------------- */
 
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+/* The coprocessor serves no control verbs, so its relay legs go to the console:
+ * one line per leg with samples, every RELAY_TIMING_LOG_MS, then cleared (a
+ * window; sum windows for a longer run). */
+#define RELAY_TIMING_LOG_MS 10000U
+
+static void relay_timing_log(void)
+{
+	static uint32_t next_ms;
+	const uint32_t ms = k_uptime_get_32();
+
+	if ((int32_t)(ms - next_ms) < 0) {
+		return;
+	}
+	next_ms = ms + RELAY_TIMING_LOG_MS;
+
+	static const uint8_t legs[] = {REMAPPR_RELAY_LEG_NODE_RX, REMAPPR_RELAY_LEG_NODE_TX};
+	BUILD_ASSERT(REMAPPR_LAT_BUCKETS == 12U, "the log line prints 12 buckets");
+
+	for (size_t i = 0; i < ARRAY_SIZE(legs); i++) {
+		struct remappr_relay_timing t;
+
+		if (remappr_relay_timing_get(legs[i], &t, true) != 0 || t.n == 0U) {
+			continue;
+		}
+		const uint16_t *h = t.hist.n;
+
+		LOG_INF("relay leg %u: n=%u min=%u mean=%u max=%u us hist=%u,%u,%u,%u,%u,%u,"
+			"%u,%u,%u,%u,%u,%u",
+			legs[i], t.n, t.min_us, (uint32_t)(t.sum_us / t.n), t.max_us, h[0],
+			h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11]);
+	}
+}
+#endif
+
 static void status_thread_fn(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -456,6 +521,9 @@ static void status_thread_fn(void *a, void *b, void *c)
 		remappr_spi_link_put_credits(cpl, &window);
 		enqueue(REMAPPR_SPI_LINK_CREDITS, 0, cpl, sizeof(cpl));
 
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+		relay_timing_log();
+#endif
 		k_msleep(CREDIT_PERIOD_MS);
 	}
 }
@@ -481,7 +549,8 @@ static void ctrl_rx_forward(const uint8_t *frame, size_t len)
 	}
 	pl[0] = REMAPPR_RADIO_REPORT_CTRL;
 	memcpy(&pl[1], frame, len);
-	enqueue(REMAPPR_SPI_LINK_RX_FRAME, 0, pl, (uint8_t)(1U + len));
+	enqueue_stamped(REMAPPR_SPI_LINK_RX_FRAME, 0, pl, (uint8_t)(1U + len),
+			remappr_relay_timing_stamp());
 }
 
 /* ---- bring-up ------------------------------------------------------------------ */

@@ -71,6 +71,8 @@ from remappr_proto import (
     CMD_GET_DEVICE_INFO,
     CMD_GET_DIAGNOSTICS,
     CMD_GET_ERROR_COUNTERS,
+    CMD_GET_RELAY_TIMING,
+    RELAY_LEG_NAMES,
     CMD_GET_LIMITS,
     CMD_GET_LINK_LIMITS,
     CMD_GET_PERSONALITY_MAP,
@@ -1126,6 +1128,36 @@ def cmd_err_counters(ctrl: Control, short_id: int = 0) -> None:
 
 
 # pattern-check: skip flat cmd_* decode/print handler mirroring cmd_err_counters, no abstraction
+def cmd_relay_timing(ctrl: Control, short_id: int = 0, clear: bool = False) -> None:
+    """Relayed request leg timings (COMMON.GET_RELAY_TIMING, link speed S3): every
+    leg this device counts, n/min/mean/max and the log2 bucket percentiles."""
+    where = f" (node 0x{short_id:04x} via dongle)" if short_id else ""
+    print(f"  relay timing{where}:")
+    for leg, name in RELAY_LEG_NAMES.items():
+        data = ctrl.read(NS_COMMON, CMD_GET_RELAY_TIMING, short_id,
+                         struct.pack("<BB", leg, 1 if clear else 0))
+        if len(data) < 40 or data[0] != 1:
+            raise ControlError(f"relay-timing reply malformed ({len(data)} B)")
+        n, lo, mean, hi = struct.unpack("<HIII", data[2:16])
+        if n == 0:
+            continue
+        hist = struct.unpack("<12H", data[16:40])
+        print(f"    leg {leg} {name}: n={n} min={lo / 1000:.2f} mean={mean / 1000:.2f}"
+              f" max={hi / 1000:.2f} ms  p50<={_hist_pct_ms(hist, 50)}"
+              f" p90<={_hist_pct_ms(hist, 90)} p99<={_hist_pct_ms(hist, 99)} ms")
+
+
+def _hist_pct_ms(hist: tuple, pct: int) -> str:
+    """Upper bound (ms) of the log2 bucket holding @p pct (bucket k < 2^(7+k) us)."""
+    need, run = sum(hist) * pct / 100.0, 0
+    for k, c in enumerate(hist):
+        run += c
+        if run >= need:
+            return "inf" if k == len(hist) - 1 else f"{(1 << (7 + k)) / 1000:g}"
+    return "inf"
+
+
+# pattern-check: skip flat cmd_* decode/print handler mirroring cmd_err_counters, no abstraction
 def cmd_cluster_diag(ctrl: Control, short_id: int = 0) -> None:
     """Fetch cluster diagnostics (COMMON.GET_CLUSTER_DIAG, §N4b-3): this node's
     cluster role plus each node-bus peer's advertised role status (from the N4b-2
@@ -1871,6 +1903,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="GET_ERROR_COUNTERS (§20 radio error counters)")
     ec.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
                     help="node short_id behind the dongle (0 = attached node)")
+    rt = sub.add_parser("relay-timing",
+                        help="GET_RELAY_TIMING (link speed S3 relayed-request legs)")
+    rt.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached node)")
+    rt.add_argument("--clear", action="store_true", help="zero each leg after reading")
     cd = sub.add_parser("cluster-diag",
                         help="GET_CLUSTER_DIAG (§N4b-3 cluster role + peer status)")
     cd.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -1987,6 +2024,7 @@ COMMANDS = {
     "set-unicode": lambda c, a: cmd_set_unicode(c, a.mode, a.short_id),
     "diag": lambda c, a: cmd_diag(c, a.short_id),
     "err-counters": lambda c, a: cmd_err_counters(c, a.short_id),
+    "relay-timing": lambda c, a: cmd_relay_timing(c, a.short_id, a.clear),
     "cluster-diag": lambda c, a: cmd_cluster_diag(c, a.short_id),
     "watch-role": lambda c, a: cmd_watch_role(c),
     "unpair": lambda c, a: cmd_unpair(c, a.short_id),

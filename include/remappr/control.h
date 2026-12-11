@@ -191,6 +191,13 @@ enum remappr_control_cmd {
 	 * (no auth), like GET_DIAGNOSTICS. data: remappr_control_cluster_diag frame. */
 	REMAPPR_CMD_GET_CLUSTER_DIAG   = 0x54,
 
+	/* Relayed request timing (link speed plan S3, 0x50 observability range):
+	 * one leg's latency counters, include/remappr/relay_timing.h. Served only
+	 * with CONFIG_REMAPPR_RELAY_TIMING (off in release); else ERR_CMD. Open
+	 * read (no auth). arg: u8 leg | u8 flags (bit0 clear after reading);
+	 * data: REMAPPR_RELAY_TIMING_LEN bytes. */
+	REMAPPR_CMD_GET_RELAY_TIMING   = 0x55,
+
 #ifdef CONFIG_REMAPPR_CONTROL_AUTH
 	/* Control-plane auth handshake (§19, Phase I). Always reachable in the
 	 * clear so a host can open a session; the mutating verbs above are then
