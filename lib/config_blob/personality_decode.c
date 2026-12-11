@@ -1,7 +1,7 @@
 /*
  * Remappr config blob — declared-personality decoder (§29, Phase D). Decodes the
  * optional TBL_PERSONALITY table (layout documented in
- * include/remappr/config_blob.h) into an enum remappr_personality. Pure C, fully
+ * lib/config_blob/include/remappr/config_blob.h) into an enum remappr_personality. Pure C, fully
  * bounds-checked — the §21 final gate, unit-tested on native_sim.
  *
  * The codec deliberately does NOT reject an unrecognized personality value: it

@@ -1,6 +1,6 @@
 /*
  * The report queue behind the mouse and gamepad HID submits
- * (include/remappr/hid_report_queue.h): one report in flight, a few waiting,
+ * (subsys/remappr/hid/include/remappr/hid_report_queue.h): one report in flight, a few waiting,
  * the newest waiting one taking later reports in, sent in order as the host
  * reads each, and -EAGAIN (never a block) when full or the host stalls.
  *

@@ -1,7 +1,7 @@
 /*
  * Remappr haptic pattern engine (architecture plan §7, M10d): the pure
  * amplitude envelope for each effect in enum remappr_haptic_effect. See
- * include/remappr/haptic.h. Integer-only, deterministic, no allocation — the
+ * lib/ui/include/remappr/haptic.h. Integer-only, deterministic, no allocation — the
  * driver samples amplitude() each tick onto a PWM channel.
  *
  * SPDX-License-Identifier: Apache-2.0

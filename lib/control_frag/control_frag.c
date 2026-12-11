@@ -1,6 +1,6 @@
 /*
  * RUCP §9.2 universal-response fragmentation — emit side.
- * See include/remappr/control_frag.h.
+ * See lib/control_frag/include/remappr/control_frag.h.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

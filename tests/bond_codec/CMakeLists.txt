@@ -5,10 +5,15 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(remappr_bond_codec_test)
 
 # bond_codec.h is a board-only subsys header; pull it (and the remappr public
-# headers it includes) in directly so the pure codec is testable on native_sim.
+# headers it includes, which live in their modules' include/) in directly so the
+# pure codec is testable on native_sim without CONFIG_REMAPPR.
+set(FW ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 target_include_directories(app PRIVATE
-	${CMAKE_CURRENT_SOURCE_DIR}/../../subsys/remappr/radio_link
-	${CMAKE_CURRENT_SOURCE_DIR}/../../include
+	${FW}/subsys/remappr/radio_link
+	${FW}/include
+	${FW}/lib/radio_link/include
+	${FW}/lib/radio_crypto/include
+	${FW}/lib/radio_proto/include
 )
 
 target_sources(app PRIVATE

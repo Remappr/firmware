@@ -1,6 +1,6 @@
 /*
  * Remappr control protocol — request/response dispatch core (see
- * include/remappr/control.h). Pure C, fully bounds-checked, so it is
+ * subsys/remappr/control/include/remappr/control.h). Pure C, fully bounds-checked, so it is
  * unit-tested on native_sim end-to-end with a RAM-backed config store.
  *
  * SPDX-License-Identifier: Apache-2.0

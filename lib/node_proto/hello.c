@@ -1,6 +1,6 @@
 /*
  * Remappr node-bus HELLO payload + protocol-version negotiation (see
- * include/remappr/node_proto.h, §12/§36). Pure C, bounds-checked. HELLO travels
+ * lib/node_proto/include/remappr/node_proto.h, §12/§36). Pure C, bounds-checked. HELLO travels
  * as the payload of a CONTROL frame; this file only (de)serializes that payload
  * and computes the highest common wire version.
  *

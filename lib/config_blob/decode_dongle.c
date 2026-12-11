@@ -2,7 +2,7 @@
  * Remappr config blob — DONGLE table decoder: the settings a config sets on a
  * 2.4 GHz dongle (pairing window, failsafe, roster horizon, NKRO routing, USB
  * submit wait). Decodes the optional TBL_DONGLE (layout documented in
- * include/remappr/config_blob.h). Pure C, bounds-checked, unit-tested on
+ * lib/config_blob/include/remappr/config_blob.h). Pure C, bounds-checked, unit-tested on
  * native_sim; the dongle app applies the result.
  *
  * SPDX-License-Identifier: Apache-2.0

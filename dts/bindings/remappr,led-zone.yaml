@@ -37,7 +37,7 @@ properties:
     required: true
     description: |
       Which lighting role this slice serves. The order matches
-      enum remappr_light_target (include/remappr/behavior_table.h) — a lighting
+      enum remappr_light_target (lib/behavior/include/remappr/behavior_table.h) — a lighting
       behavior's target selects the zone with the same name.
     enum:
       - "underglow"

@@ -1,7 +1,7 @@
 /*
  * TBL_AUTOCORRECT decode (§5.2-E) — the on-device autocorrect dictionary.
  *
- * The payload is the serialized trie described in include/remappr/autocorrect.h,
+ * The payload is the serialized trie described in lib/autocorrect/include/remappr/autocorrect.h,
  * carried verbatim. This decoder hands back a POINTER INTO the caller's blob
  * rather than a copy: the matcher walks the dictionary in place, so on a device
  * whose active config lives in flash the dictionary costs no RAM at all.

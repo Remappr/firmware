@@ -1,6 +1,6 @@
 /*
  * Per-interface HID input-report queue for the dongle's USB side
- * (include/remappr/dongle_report_fifo.h). Pure logic, unit-tested on
+ * (lib/dongle_hub/include/remappr/dongle_report_fifo.h). Pure logic, unit-tested on
  * native_sim (tests/dongle_hub).
  *
  * SPDX-License-Identifier: Apache-2.0

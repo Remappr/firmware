@@ -42,7 +42,7 @@ vector: the u32 `0x01020304` encodes on the wire as `04 03 02 01`.
 
 ## 2. Survey summary (current state, one paragraph)
 
-Today's control plane (`include/remappr/control.h:41-42`,
+Today's control plane (`subsys/remappr/control/include/remappr/control.h:41-42`,
 `subsys/remappr/control/control.c:484-585`) is a stateless, transport-agnostic
 request/response dispatcher: request = `u8 cmd | u8 seq | u16 arg_len | arg`
 (4-byte header), response = `u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len
@@ -820,7 +820,7 @@ namespace_count × {
     u16 verb_mask    (bit n set ⇒ opcode (namespace<<0 | n) for n in 0..15 is served;
                       for wider spaces the manifest (0x05) is authoritative)
 }
-u32 hw_caps_bitmask  (enum remappr_capability, include/remappr/capabilities.h:
+u32 hw_caps_bitmask  (enum remappr_capability, lib/capabilities/include/remappr/capabilities.h:
                       bits 0..16 USB/USB_HID/RADIO_2G4/BLE/BUTTONS/MATRIX/
                       ENCODERS/SLIDERS/TOUCH/POINTER/IMU/RGB/LEDS/DISPLAY/HAPTIC/
                       BATTERY/FLASH_STORAGE, 17 ANALOG_AXES, 18 POWER_OFF
@@ -1253,7 +1253,7 @@ is safe.
 > 8-byte outer/inner UCH equality gate in `uni_dispatch_sealed`
 > (`control.c`), with the per-byte mismatch test and a relay config-push test
 > (`tests/control_auth_dispatch`, all green); (2) the entire dongle-side relay
-> *logic* in `lib/dongle_hub/hub.c` + `include/remappr/dongle_hub.h` —
+> *logic* in `lib/dongle_hub/hub.c` + `lib/dongle_hub/include/remappr/dongle_hub.h` —
 > `remappr_hub_tx_control` (real seal→open round-trip proven: the `0xE2` frame
 > rides the CTRL payload verbatim and the paired node decrypts it), the
 > pipe↔short-id table (`remappr_hub_set_short_id`/`_short_id_to_pipe`), the
@@ -1470,9 +1470,9 @@ personality namespaces (Phase 3) are out of scope here.
 
 | file | anchor | Phase-1 edit |
 |------|--------|--------------|
-| `include/remappr/control.h` | `:38-39` (`REMAPPR_CONTROL_PROTO_MIN 1`, `REMAPPR_CONTROL_PROTO_MAX 1`) | bump `PROTO_MAX` 1→2; **leave `PROTO_MIN` at 1** (§7.1/§11.1) |
-| `include/remappr/control.h` | `:45-95` (`enum remappr_control_cmd`) | add the COMMON `0x04-0x08`, `0x16`, `0x17` enumerators (§13.2) — **declarations only; NOT added to the flat switch** |
-| `include/remappr/control.h` | `:303` (`REMAPPR_CONTROL_SEALED_TAG 0xE1U`) | add the new `REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U` macro and the UCH layout/flags macros + `struct remappr_uch` (§13.2) next to it |
+| `subsys/remappr/control/include/remappr/control.h` | `:38-39` (`REMAPPR_CONTROL_PROTO_MIN 1`, `REMAPPR_CONTROL_PROTO_MAX 1`) | bump `PROTO_MAX` 1→2; **leave `PROTO_MIN` at 1** (§7.1/§11.1) |
+| `subsys/remappr/control/include/remappr/control.h` | `:45-95` (`enum remappr_control_cmd`) | add the COMMON `0x04-0x08`, `0x16`, `0x17` enumerators (§13.2) — **declarations only; NOT added to the flat switch** |
+| `subsys/remappr/control/include/remappr/control.h` | `:303` (`REMAPPR_CONTROL_SEALED_TAG 0xE1U`) | add the new `REMAPPR_CONTROL_UNIVERSAL_TAG 0xE2U` macro and the UCH layout/flags macros + `struct remappr_uch` (§13.2) next to it |
 | `subsys/remappr/control/control.c` | `:507-577` (flat dispatch switch) | **DO NOT add the new verbs here** — they must `ERR_CMD` via `:574` default on the legacy path (§5.2). Add the new `h_*` handlers above this (pattern: `h_device_info`/`h_commit`) |
 | `subsys/remappr/control/control.c` | `:463-481` (`cmd_open_plaintext`) | **DO NOT add the new verbs here** — they are served in the router, not the flat gate (§13 Risk 4). Plaintext discovery is open by §12 Q6 |
 | `subsys/remappr/control/control.c` | `:595-610` (`remappr_control_dispatch_gated`) | reused unchanged for plaintext universal inner frames |

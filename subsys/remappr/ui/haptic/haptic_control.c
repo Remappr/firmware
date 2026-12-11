@@ -1,4 +1,4 @@
-// Pattern check: Observer (Tier 1) — applied — the haptic service registers itself as a control contributor (include/remappr/control_contributor.h)
+// Pattern check: Observer (Tier 1) — applied — the haptic service registers itself as a control contributor (subsys/remappr/control/include/remappr/control_contributor.h)
 /*
  * Remappr haptic service — HAPTIC_PULSE (§18), on any image with the service.
  *

@@ -2,7 +2,7 @@
  * Remappr control core — the JOYSTICK namespace (0x03, input-layout plan §4):
  * live axis state, the live axis map and deadzones, calibration and the axis
  * config read-back, each through the ops the joystick app wires. Wire layouts
- * are in include/remappr/control.h; the namespace is provisional (manifest
+ * are in subsys/remappr/control/include/remappr/control.h; the namespace is provisional (manifest
  * ns_version 0).
  *
  * SPDX-License-Identifier: Apache-2.0

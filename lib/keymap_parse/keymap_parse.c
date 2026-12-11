@@ -3,7 +3,7 @@
  *
  * Algorithm only: the devicetree token / definition arrays are built by the
  * app (app/remappr/src/node/keyboard) and handed in; this file walks them into geometry
- * and engine cells. See include/remappr/keymap_parse.h for the contract.
+ * and engine cells. See lib/keymap_parse/include/remappr/keymap_parse.h for the contract.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -1,7 +1,7 @@
 /*
  * Remappr BOOTLOADER_COMMAND wire codec (architecture plan §12/§22, M11): the
  * 5-byte body of the downstream BOOTLOADER_COMMAND control frame (node-bus pkt
- * 0x0C). See include/remappr/ota.h. Pure C, little-endian, fully bounds-checked.
+ * 0x0C). See lib/ota/include/remappr/ota.h. Pure C, little-endian, fully bounds-checked.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

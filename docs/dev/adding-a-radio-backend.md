@@ -1,6 +1,6 @@
 # Adding a 2.4 GHz radio PHY backend
 
-The radio PHY-HAL (`include/remappr/radio_phy.h`) is the single seam every
+The radio PHY-HAL (`subsys/remappr/wireless/include/remappr/radio_phy.h`) is the single seam every
 radio sits behind. ESB (Nordic) is the reference backend; new radios are
 **additive** — no edits to `lib/radio_proto`, `lib/radio_link`,
 `lib/dongle_hub`, the device service `radio_link.c`, or the dongle `dongle.c`.

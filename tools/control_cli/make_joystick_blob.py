@@ -7,8 +7,8 @@ settings you pass are set; the rest keep the joystick's defaults (input i on
 axis i, linear, no deadzone, 8-way hat; button at position p reports button
 p + 1, a d-pad direction moves the hat). Calibration is the unit's own and is
 never in a config: use `control_cli.py joy-cal`. Push the result with
-`control_cli.py push <blob>`. The layout mirrors include/remappr/config_blob.h
-(TBL_JOYSTICK, TBL_PART, TBL_ACTION_BINDING) and include/remappr/action.h
+`control_cli.py push <blob>`. The layout mirrors lib/config_blob/include/remappr/config_blob.h
+(TBL_JOYSTICK, TBL_PART, TBL_ACTION_BINDING) and lib/action/include/remappr/action.h
 (GAMEPAD_*).
 
 TBL_JOYSTICK is written at version 2 by default: it says which report axis
@@ -45,7 +45,7 @@ FLAG_RADIAL = 1 << 1  # with its partner input (input ^ 1): one round stick
 FLAGS = {"invert": FLAG_INVERT, "radial": FLAG_RADIAL}
 AXIS_VALUE_MIN, AXIS_VALUE_MAX = -0x8000, 0x7FFF  # a GAMEPAD_AXIS action's i16
 
-# Gamepad action kinds (include/remappr/action.h).
+# Gamepad action kinds (lib/action/include/remappr/action.h).
 ACT_GAMEPAD_BUTTON = 16
 ACT_GAMEPAD_HAT = 17
 ACT_GAMEPAD_AXIS = 18

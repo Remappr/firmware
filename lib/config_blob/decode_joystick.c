@@ -2,7 +2,7 @@
  * Remappr config blob — JOYSTICK table decoder (input-layout plan §4): the
  * hat ways and, per analog input, its report axis, invert, response curve and
  * deadzones. Decodes the optional TBL_JOYSTICK (layout documented in
- * include/remappr/config_blob.h) into a remappr_joystick_config the joystick
+ * lib/config_blob/include/remappr/config_blob.h) into a remappr_joystick_config the joystick
  * app applies. Pure C, bounds-checked, unit-tested on native_sim. Calibration
  * is the unit's, never the config's.
  *

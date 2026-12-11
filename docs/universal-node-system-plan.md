@@ -96,7 +96,7 @@ plane is RUCP everywhere.
 
 ### 4.1 Unified HID sink interface
 
-`include/remappr/hid_sink.h` vtable (`ready/set_key/set_modifiers/submit/
+`subsys/remappr/host_link/include/remappr/hid_sink.h` vtable (`ready/set_key/set_modifiers/submit/
 consumer/sysctrl/mouse`, NULL = unsupported) registered by USB, BLE,
 RADIO(LOCAL), RADIO(SPI). Kills the 5-6 hand-copied fan-out loops in
 `kb_sinks.c`.

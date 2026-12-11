@@ -45,7 +45,7 @@ Bugs found while mapping, fixed as part of this work:
 ### 1. One device-config service, three users
 
 A thin shared service (`subsys/remappr/device_config`,
-`include/remappr/device_config.h`) owns what every configurable image needs:
+`subsys/remappr/device_config/include/remappr/device_config.h`) owns what every configurable image needs:
 the store instance, flash backend, scratch buffer and control core. The image
 passes a descriptor: its identity, its personality, a `check(blob)` that
 decodes its tables without applying them, and an `apply(blob)` (`apply(NULL)` =

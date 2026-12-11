@@ -126,7 +126,7 @@ static inline uint8_t remappr_personality_to_device_type(enum remappr_personalit
  * (an *unresolved* config) so the boot path can tell "deliberately in recovery"
  * from "could not resolve". It runs as a NODE with only the always-on core
  * modules (control_usb + config_store) so a host can always re-flash, plus a
- * compiled-in minimal keymap (remappr_safe_blob, include/remappr/safe_blob.h).
+ * compiled-in minimal keymap (remappr_safe_blob, lib/config_blob/include/remappr/safe_blob.h).
  * It declares no hard capability requirement, so it resolves on any board.
  */
 

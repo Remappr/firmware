@@ -1,5 +1,5 @@
 /*
- * Remappr downstream host-state plane (§5.4). See include/remappr/hid_state.h.
+ * Remappr downstream host-state plane (§5.4). See subsys/remappr/hid_state/include/remappr/hid_state.h.
  *
  * The coordinator originates two downstream CONTROL verbs over the node bus:
  *   REMAPPR_PKT_HID_LED_STATE  — 1 byte, the host keyboard LED bitmap

@@ -10,7 +10,7 @@ This codifies the pattern already used across `lib/` (e.g. `enum remappr_config_
   Never set a global `errno`.
 - Each module defines a result enum where `OK = 0` and every failure is a distinct
   **negative** constant with a trailing comment. Example
-  (`include/remappr/config_blob.h`):
+  (`lib/config_blob/include/remappr/config_blob.h`):
 
   ```c
   enum remappr_config_result {

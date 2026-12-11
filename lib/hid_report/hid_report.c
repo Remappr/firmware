@@ -1,5 +1,5 @@
 /*
- * Remappr keyboard HID report codec — pure C (see include/remappr/hid_report.h).
+ * Remappr keyboard HID report codec — pure C (see lib/hid_report/include/remappr/hid_report.h).
  * SPDX-License-Identifier: Apache-2.0
  */
 

@@ -1,7 +1,7 @@
 /*
  * Remappr HAPTIC_TRIGGER wire codec (architecture plan §7, M10d): the 4-byte
  * body of the downstream HAPTIC_TRIGGER control frame. See
- * include/remappr/haptic.h. Pure C, little-endian, fully bounds-checked.
+ * lib/ui/include/remappr/haptic.h. Pure C, little-endian, fully bounds-checked.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
