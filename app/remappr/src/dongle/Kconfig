@@ -11,6 +11,12 @@ config REMAPPR_HID_REPORT
 config REMAPPR_NODE_UID
 	default y
 
+# The receiver loop sleeps on the app-loop wake: a host control request
+# (control_usb) and a HID IN completion wake it at once instead of at the next
+# 8 ms beacon period (link speed plan S4).
+config REMAPPR_APP_LOOP
+	default y if REMAPPR_DONGLE_HUB
+
 # GET_DIAGNOSTICS from the device config service (§20).
 config REMAPPR_DIAGNOSTICS_SVC
 	default y if REMAPPR_DEVICE_CONFIG
