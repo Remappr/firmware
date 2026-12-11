@@ -16,6 +16,7 @@
 #include <remappr/app_loop.h> /* wake the run loop for a control frame */
 #include <remappr/radio.h>
 #include <remappr/radio_link.h>
+#include <remappr/relay_timing.h> /* link speed plan S3 leg 4 */
 #include <remappr/hid_report.h>
 #include <remappr/node_election.h> /* enum remappr_node_role — PAIR_REQ role seed */
 #if defined(CONFIG_REMAPPR_BATTERY_SVC)
@@ -337,6 +338,14 @@ static void auto_pair_sync(void);
 /* Wake-to-first-ACKed-uplink time, logged once per wake (0 = not measuring). */
 static uint32_t wake_at_us;
 
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+/* Leg NODE_TX: the last control reply frame handed in (0 = none) until the link
+ * core retires a reply frame on its HW ACK. Exact for a single-frame reply (a
+ * FRAG chain reads short); a reply that is never ACKed is overwritten by the
+ * next one rather than stretching it. */
+static atomic_t ctrl_tx_stamp;
+#endif
+
 static void execute_actions(int acts, const struct remappr_link_out *out)
 {
 	int err;
@@ -354,7 +363,18 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 			 * survives our own-TX deaf windows (§15). The pipe guard
 			 * keeps this correct even if a backend ever ACKs pipe 0. */
 			if (out->tx_pipe != REMAPPR_RADIO_PIPE_PAIRING) {
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+				const uint16_t acked =
+					link.stat_relay[REMAPPR_RELAY_TX_ACKED];
+#endif
 				remappr_link_tx_acked(&link, now_us());
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+				if (link.stat_relay[REMAPPR_RELAY_TX_ACKED] != acked) {
+					remappr_relay_timing_end(
+						REMAPPR_RELAY_LEG_NODE_TX,
+						(uint32_t)atomic_set(&ctrl_tx_stamp, 0));
+				}
+#endif
 			}
 			if (wake_at_us != 0U) {
 				LOG_INF("Awake: first uplink ACKed %u us after the wake",
@@ -1077,6 +1097,9 @@ int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
 		return -EINVAL;
 	}
 	memcpy(e.u.data, frame, len);
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	atomic_set(&ctrl_tx_stamp, (atomic_val_t)remappr_relay_timing_stamp());
+#endif
 
 	int err = queue_evt(&e);
 

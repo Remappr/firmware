@@ -26,6 +26,7 @@
 #include <remappr/app_loop.h>
 #include <remappr/watchdog.h>
 #include <remappr/radio_phy.h>
+#include <remappr/relay_timing.h> /* link speed plan S3 legs 1 + 5 */
 
 #include <string.h>
 
@@ -60,6 +61,9 @@ struct dongle_evt {
 	uint8_t pipe;
 	uint8_t len;
 	int8_t  rssi; /**< dBm of the received packet (§5.9 node directory) */
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	uint32_t rx_stamp; /**< radio IRQ time, for leg DONGLE_UP */
+#endif
 	uint8_t data[REMAPPR_RADIO_PKT_MAX];
 };
 
@@ -71,6 +75,10 @@ static void radio_rx_cb(uint8_t pipe, const uint8_t *data, uint8_t len, int8_t r
 	 * directory is touched by handle_event() on the dongle thread, never here. */
 	struct dongle_evt evt = { .type = EVT_RX, .pipe = pipe, .len = len,
 				  .rssi = rssi };
+
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	evt.rx_stamp = remappr_relay_timing_stamp();
+#endif
 
 	if (len > sizeof(evt.data)) {
 		return;
@@ -141,6 +149,9 @@ struct ctrl_dl_frame {
 	uint8_t pipe;
 	uint8_t len;
 	uint8_t tries;
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	uint32_t stamp; /* queued, for leg DONGLE_DOWN */
+#endif
 	uint8_t data[REMAPPR_RADIO_PKT_MAX];
 };
 
@@ -157,6 +168,9 @@ void ctrl_dl_push(uint8_t pipe, const uint8_t *data, uint8_t len)
 	ctrl_dl_queue[ctrl_dl_count].pipe = pipe;
 	ctrl_dl_queue[ctrl_dl_count].len = len;
 	ctrl_dl_queue[ctrl_dl_count].tries = 0;
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	ctrl_dl_queue[ctrl_dl_count].stamp = remappr_relay_timing_stamp();
+#endif
 	memcpy(ctrl_dl_queue[ctrl_dl_count].data, data, len);
 	ctrl_dl_count++;
 }
@@ -457,6 +471,11 @@ static void beacon_window(uint64_t now)
 						ctrl_dl_queue[i].len);
 
 				if (r == REMAPPR_PHY_TX_ACKED) {
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+					remappr_relay_timing_end(
+						REMAPPR_RELAY_LEG_DONGLE_DOWN,
+						ctrl_dl_queue[i].stamp);
+#endif
 					continue; /* delivered — drop it */
 				}
 				held |= pbit;
@@ -542,6 +561,13 @@ static void handle_event(const struct dongle_evt *evt)
 							evt->rssi);
 		}
 		execute_actions(actions, &out);
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+		if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
+			/* The reply went to the host inside execute_actions. */
+			remappr_relay_timing_end(REMAPPR_RELAY_LEG_DONGLE_UP,
+						 evt->rx_stamp);
+		}
+#endif
 		break;
 	}
 	case EVT_PAIR_BUTTON:
