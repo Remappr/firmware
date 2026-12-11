@@ -1,0 +1,15 @@
+# Relayed control request timing (docs/link-speed-plan.md S3).
+# SPDX-License-Identifier: Apache-2.0
+
+config REMAPPR_RELAY_TIMING
+	bool "Per-leg timing of relayed control requests"
+	depends on REMAPPR
+	default y if !REMAPPR_RELEASE && (REMAPPR_RADIO_LINK_SVC || (REMAPPR_DONGLE_HUB && REMAPPR_CONTROL_USB))
+	select REMAPPR_NODE_PROTO # remappr_lat_hist (lib/node_proto/cluster_latency.c)
+	help
+	  Each device on the relay path (dongle, node radio, node main MCU)
+	  counts the latency of the legs of a relayed control request it sees:
+	  n / min / mean / max plus log2 microsecond buckets per leg. The dongle
+	  and a node that serves control verbs answer COMMON GET_RELAY_TIMING
+	  (0x55, open read); a split-tier coprocessor logs its legs on its
+	  console every 10 s. Off in release images. RAM: about 48 B per leg.

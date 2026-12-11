@@ -29,6 +29,7 @@
 #include <remappr/app_loop.h> /* wake the run loop for a control frame */
 #include <remappr/radio.h>
 #include <remappr/radio_proto.h>
+#include <remappr/relay_timing.h> /* link speed plan S3 leg 3 */
 #include <remappr/hid_report.h>
 #include <remappr/spi_link.h>
 
@@ -259,6 +260,12 @@ struct spi_ctrl_rx {
 K_MSGQ_DEFINE(ctrl_rx_q, sizeof(struct spi_ctrl_rx), 4, 4);
 /* Optional push forwarder (remappr_radio_set_ctrl_rx_cb); NULL = ctrl_rx_q. */
 static atomic_ptr_t ctrl_rx_cb;
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+/* Arrival of the relayed request being served (0 = none), for leg DISPATCH:
+ * the host keeps one relayed request in flight, so one stamp is enough; a
+ * reply FRAG chain counts at its first fragment. */
+static atomic_t dispatch_stamp;
+#endif
 
 /* ---- SPI transfer primitives ------------------------------------------------- */
 
@@ -846,6 +853,10 @@ int remappr_radio_send_ctrl_reply(const uint8_t *frame, size_t len)
 	}
 	err = spi_send(REMAPPR_SPI_LINK_SEND_CTRL, 0, pl, 1 + len);
 	k_mutex_unlock(&bus_lock);
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+	remappr_relay_timing_end(REMAPPR_RELAY_LEG_DISPATCH,
+				 (uint32_t)atomic_set(&dispatch_stamp, 0));
+#endif
 
 	/* A §9.2 reply FRAG chain (e.g. GET_KEY_LAYOUT) is several back-to-back
 	 * SEND_CTRL transactions, and the coprocessor's SPIS arms exactly one
@@ -1116,6 +1127,9 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 			break;
 		}
 		memcpy(c.data, &f->payload[1], c.len);
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+		atomic_set(&dispatch_stamp, (atomic_val_t)remappr_relay_timing_stamp());
+#endif
 		if (k_msgq_put(&ctrl_rx_q, &c, K_NO_WAIT) != 0) {
 			LOG_WRN("Control RX queue full, relayed frame dropped");
 		}
