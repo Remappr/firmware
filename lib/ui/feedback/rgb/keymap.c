@@ -1,6 +1,6 @@
 /*
  * Remappr per-key static RGB map (architecture plan §7 per-key RGB, M12.5). See
- * include/remappr/rgb.h. Pure C, integer only — the app authors literal RGB888
+ * lib/ui/include/remappr/rgb.h. Pure C, integer only — the app authors literal RGB888
  * per key (per layer), the compiler packs it into the config blob's TBL_RGB,
  * and every node renders its own keys locally from the resident map. Unlike a
  * synced effect there is nothing to flood: the map is already on the node.

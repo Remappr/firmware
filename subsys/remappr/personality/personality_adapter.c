@@ -3,7 +3,7 @@
  * engine's discrete action callbacks into semantic actions, resolves them
  * against the boot personality, and forwards the resolved descriptor to the
  * app's route sink. Zero Zephyr dependency — native_sim-tested. See
- * include/remappr/personality_adapter.h.
+ * subsys/remappr/personality/include/remappr/personality_adapter.h.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

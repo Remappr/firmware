@@ -1,5 +1,5 @@
 /*
- * Remappr main/coordinator election (see include/remappr/node_election.h, §6).
+ * Remappr main/coordinator election (see lib/node_proto/include/remappr/node_election.h, §6).
  * Pure logic, injected wall clock — no I/O, no allocation — so it runs
  * identically under the node_bus subsystem and the cluster simulator and is
  * unit-tested/fuzzed on native_sim.

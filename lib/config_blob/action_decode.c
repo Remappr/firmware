@@ -1,7 +1,7 @@
 /*
  * Remappr config blob — semantic action-binding decoder (§F, Phase F). Decodes
  * the optional, additive TBL_ACTION_BINDING table (layout documented in
- * include/remappr/config_blob.h) into a caller-owned array of
+ * lib/config_blob/include/remappr/config_blob.h) into a caller-owned array of
  * struct remappr_action_binding the personality output adapter consumes. Pure C,
  * fully bounds-checked — the §21 final gate, unit-tested on native_sim.
  *

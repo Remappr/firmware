@@ -1,5 +1,5 @@
 /*
- * Cluster latency histograms: log2 µs buckets (include/remappr/cluster_latency.h).
+ * Cluster latency histograms: log2 µs buckets (lib/node_proto/include/remappr/cluster_latency.h).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

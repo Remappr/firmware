@@ -15,7 +15,7 @@ sealed, to the addressed node.
 
 The dongle takes its own config blob, pushed to it directly (target 0) over the
 vendor HID interface. A dongle config declares the dongle personality and
-carries a `TBL_DONGLE` table (`include/remappr/config_blob.h`):
+carries a `TBL_DONGLE` table (`lib/config_blob/include/remappr/config_blob.h`):
 
 | Setting | Default (Kconfig) | Range |
 | --- | --- | --- |

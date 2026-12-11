@@ -98,7 +98,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT ui/input)
 add_subdirectory_ifdef(CONFIG_REMAPPR_PART_SETTINGS parts/settings)
 
 # UI feedback cluster, grouped under ui/feedback (paths only — §29 regroup;
-# Kconfig symbols + flat include/remappr/*.h headers unchanged).
+# Kconfig symbols + <remappr/*.h> include names unchanged).
 # RGB effect engine: HSV + time-synced effect render + RGB_SYNC codec
 # (pure C, native_sim-tested) — §7. Cluster-synced by state, not pixels.
 add_subdirectory_ifdef(CONFIG_REMAPPR_RGB ui/feedback/rgb)

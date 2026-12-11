@@ -1,7 +1,7 @@
 /*
  * Remappr config blob — POWER table decoder: the idle / sleep / off timeouts a
  * config sets (sleep-wake design). Decodes the optional TBL_POWER; the layout
- * is the 16-byte form in include/remappr/power.h. Pure C, bounds-checked,
+ * is the 16-byte form in lib/power/include/remappr/power.h. Pure C, bounds-checked,
  * unit-tested on native_sim; the power service applies the result.
  *
  * SPDX-License-Identifier: Apache-2.0

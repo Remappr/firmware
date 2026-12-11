@@ -6,7 +6,7 @@ Talks to a keyboard_node over its vendor-defined HID interface (usage page
 milestone-1 bring-up tool: prove GET_DEVICE_INFO round-trips, then exercise the
 config push/commit path.
 
-Frame layout (little-endian), see include/remappr/control.h:
+Frame layout (little-endian), see subsys/remappr/control/include/remappr/control.h:
     request  : u8 cmd | u8 seq | u16 arg_len | arg[arg_len]
     response : u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len | data[]
 

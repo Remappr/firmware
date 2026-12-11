@@ -1,5 +1,5 @@
 /*
- * Remappr behavior engine — pure C (see include/remappr/behavior.h).
+ * Remappr behavior engine — pure C (see lib/behavior/include/remappr/behavior.h).
  *
  * One event-driven engine: raw key events in, settled HID keyboard state out.
  * The §28 pipeline is applied in order

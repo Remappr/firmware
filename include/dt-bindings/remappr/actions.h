@@ -1,6 +1,6 @@
 /*
  * Remappr keymap-dsl action VALUES (§5.2) — devicetree-usable mirrors of the C
- * enums in include/remappr/behavior_table.h (remappr_output_action,
+ * enums in lib/behavior/include/remappr/behavior_table.h (remappr_output_action,
  * remappr_mouse_op/button/dir, remappr_lighting_action/target, remappr_macro_op).
  *
  * SPDX-License-Identifier: Apache-2.0

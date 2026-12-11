@@ -1,4 +1,4 @@
-# Wireless MCU-family partition (include/remappr/wireless.h).
+# Wireless MCU-family partition (subsys/remappr/wireless/include/remappr/wireless.h).
 #
 # One vendor family's radio backends are linked per image; a family is the
 # coherent bundle {PHY device/hub backend (radio_phy.h), coproc transport,

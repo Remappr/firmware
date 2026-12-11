@@ -140,7 +140,7 @@ source "subsys/logging/Kconfig.template.log_config"
 
 endif # REMAPPR_RADIO_LINK_SVC
 
-# Radio PHY-HAL backend selection (include/remappr/radio_phy.h) moved to the
+# Radio PHY-HAL backend selection (subsys/remappr/wireless/include/remappr/radio_phy.h) moved to the
 # vendor-family partition subsys/remappr/wireless/: the family choice
 # (REMAPPR_WIRELESS_MCU_FAMILY) now drives it. REMAPPR_RADIO_PHY_ESB is defined
 # in wireless/nordic/Kconfig.family, REMAPPR_RADIO_PHY_MOCK in

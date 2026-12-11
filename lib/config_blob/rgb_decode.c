@@ -1,6 +1,6 @@
 /*
  * Remappr config blob — per-key RGB map decoder (§7 per-key RGB, M12.5). Decodes
- * the optional TBL_RGB table (layout documented in include/remappr/config_blob.h)
+ * the optional TBL_RGB table (layout documented in lib/config_blob/include/remappr/config_blob.h)
  * into a remappr_rgb_keymap the LED driver renders locally. Pure C, fully
  * bounds-checked — the §21 final gate, unit-tested and fuzzed on native_sim.
  *

@@ -1,6 +1,6 @@
 /*
  * Remappr dual-slot config storage — pure slot-selection / staging logic over
- * an injected flash backend (see include/remappr/config_store.h). Validation
+ * an injected flash backend (see lib/config_store/include/remappr/config_store.h). Validation
  * reuses lib/config_blob, so a slot is "valid" iff it holds a blob the firmware
  * would actually accept.
  *

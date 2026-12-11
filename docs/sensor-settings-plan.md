@@ -323,7 +323,7 @@ the document, for offline editing, can come later.
 | `include/dt-bindings/remappr/sensor.h` | the registry: classes, setting ids, option codes, procedures, metrics |
 | `include/remappr/sensor.h`, `lib/sensors/settings/` | descriptors, value check / snap / gating, TBL_SENSOR entry check, every reply encoder |
 | `lib/config_blob/decode_sensor.c` | TBL_SENSOR (29) decode |
-| `include/remappr/control.h`, `subsys/remappr/control/control_sensor.c` | NS_SENSOR 0x0A (seven verbs, ns_version 0), `CAP_SENSOR` (1 << 16), the manifest, both router paths |
+| `subsys/remappr/control/include/remappr/control.h`, `subsys/remappr/control/control_sensor.c` | NS_SENSOR 0x0A (seven verbs, ns_version 0), `CAP_SENSOR` (1 << 16), the manifest, both router paths |
 | `include/remappr/sensor_registry.h`, `subsys/remappr/sensor/` | `REMAPPR_SENSOR_DEFINE`, the subsystem (settle, defaults, live values, config check and apply, per-unit results in `remappr/sensor/<i>/<proc>`), a module entry for the unified boot path |
 | `subsys/remappr/device_config`, `app/keyboard_node` | every image: the store gate runs the sensor check, activate applies TBL_SENSOR, init starts the subsystem and wires the verbs |
 | `drivers/input/remappr_paw3395_sensor.c`, `dts/bindings/remappr,sensor-settings.yaml` | the PAW3395 adapter (13 settings, 2-phase lift calibration, 4 metrics); `remappr,setting-defaults` on any sensor node |

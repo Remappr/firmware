@@ -35,7 +35,7 @@ add_subdirectory_ifdef(CONFIG_REMAPPR_HOST_LINK remappr/host_link)
 # node, coprocessor AND dongle — see subsys/remappr/wireless/Kconfig.
 add_subdirectory_ifdef(CONFIG_REMAPPR_WIRELESS remappr/wireless)
 # UI services, grouped under remappr/ui (paths only — §29 regroup; Kconfig
-# symbols + flat include/remappr/*.h headers unchanged).
+# symbols + <remappr/*.h> include names unchanged).
 add_subdirectory_ifdef(CONFIG_REMAPPR_RGB_LED remappr/ui/rgb_led)
 add_subdirectory_ifdef(CONFIG_REMAPPR_HAPTIC_SVC remappr/ui/haptic)
 add_subdirectory_ifdef(CONFIG_REMAPPR_UI_INPUT_SVC remappr/ui/input)

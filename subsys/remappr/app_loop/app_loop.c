@@ -1,5 +1,5 @@
 /*
- * Remappr app loop wake (see include/remappr/app_loop.h).
+ * Remappr app loop wake (see subsys/remappr/app_loop/include/remappr/app_loop.h).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

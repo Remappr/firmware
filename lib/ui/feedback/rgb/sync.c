@@ -1,6 +1,6 @@
 /*
  * Remappr RGB_SYNC wire codec (architecture plan §7, M10): the 9-byte body of
- * the downstream RGB_SYNC control frame. See include/remappr/rgb.h. Pure C,
+ * the downstream RGB_SYNC control frame. See lib/ui/include/remappr/rgb.h. Pure C,
  * little-endian, fully bounds-checked.
  *
  * SPDX-License-Identifier: Apache-2.0

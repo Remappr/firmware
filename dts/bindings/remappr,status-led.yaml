@@ -46,7 +46,7 @@ properties:
       - "battery"
     description: |
       What the LED shows. The order matches enum remappr_status_led_fn
-      (include/remappr/status_led.h).
+      (subsys/remappr/ui/include/remappr/status_led.h).
         link      - blinks while no link is up, solid once one is (also a
                     "powered and running" sign while unlinked)
         pairing   - on while the pairing window is open

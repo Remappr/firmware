@@ -2,7 +2,7 @@
  * Remappr joystick — the report state and its 17-byte HID encoding
  * (docs/input-layout-joystick-plan.md §4): counted button, hat-direction and
  * axis holds, the hat from the held cardinals, and what an unbound button
- * does. Pure C; see include/remappr/joystick.h.
+ * does. Pure C; see lib/joystick/include/remappr/joystick.h.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

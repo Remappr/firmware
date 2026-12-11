@@ -2709,7 +2709,7 @@ owns UI, transports, and adapter glue. The compiler package is the only shared a
 > **As built (2026-10-12):** the schema (Zod) and the `remappr` compiler live in
 > their own package, [`remapprClientFirmware`](https://github.com/Wolffyx/remapprClientFirmware)
 > (`src/config/`), which the app consumes. This repo owns the blob format
-> (`include/remappr/config_blob.h`) and the decoder. The early prototypes
+> (`lib/config_blob/include/remappr/config_blob.h`) and the decoder. The early prototypes
 > (`tools/config_compiler`, `schema/`) were removed in November 2026.
 
 ---
@@ -3294,7 +3294,7 @@ runtime. The contract below covers the runtime rows.
 
 ### 44.3 Action → behavior mapping
 
-`CanonAction` (normalized) → engine `remappr_behavior` (`include/remappr/behavior_table.h`) +
+`CanonAction` (normalized) → engine `remappr_behavior` (`lib/behavior/include/remappr/behavior_table.h`) +
 blob table (`enum remappr_table_id`). ✅ = implemented, ⛔ = gap (feeds §43 roadmap).
 
 | Canonical action | Blob encoding | Engine type | Status |

@@ -1,5 +1,5 @@
 /*
- * Remappr BLE multi-host profile-slot manager (see include/remappr/profile_slots.h,
+ * Remappr BLE multi-host profile-slot manager (see lib/profile_slots/include/remappr/profile_slots.h,
  * §13). Pure logic, no Zephyr Bluetooth dependency — events in, action bitmask
  * out — so it runs identically under the BLE host glue and is unit-tested and
  * fuzzed on native_sim.

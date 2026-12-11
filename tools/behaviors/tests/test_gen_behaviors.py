@@ -341,7 +341,8 @@ def test_c_constants_reads_enums_and_defines():
 def repo_constants():
     values = {}
     for header in ("behavior_table.h", "behavior.h"):
-        text = (ROOT / "include" / "remappr" / header).read_text(encoding="utf-8")
+        text = (ROOT / "lib" / "behavior" / "include" / "remappr" / header).read_text(
+            encoding="utf-8")
         values.update(check_keymap.c_constants(text))
     return values
 

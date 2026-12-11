@@ -1,4 +1,4 @@
-# Wireless MCU-family library (include/remappr/wireless.h).
+# Wireless MCU-family library (subsys/remappr/wireless/include/remappr/wireless.h).
 #
 # One family's radio backends are linked per image; the family switch
 # (wireless.c) + the per-family descriptors live here. Built whenever

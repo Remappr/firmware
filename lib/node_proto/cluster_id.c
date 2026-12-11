@@ -1,6 +1,6 @@
 // pattern-check: skip — two pure guard-clause rules, no abstraction.
 /*
- * Cluster identity rules (see include/remappr/cluster_id.h, §5.1).
+ * Cluster identity rules (see lib/node_proto/include/remappr/cluster_id.h, §5.1).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

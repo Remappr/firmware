@@ -189,7 +189,7 @@ python3 make_radio_blob.py radio.rmbc --base current.rmbc --version 32 \
 ## Protocol
 
 Every frame rides one 64-byte HID report (report ID 0, zero-padded). Little
-endian, see `include/remappr/control.h`:
+endian, see `subsys/remappr/control/include/remappr/control.h`:
 
 ```
 legacy request   : u8 cmd | u8 seq | u16 arg_len | arg

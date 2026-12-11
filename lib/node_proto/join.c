@@ -1,5 +1,5 @@
 /*
- * Remappr node-bus join pipeline state machine (see include/remappr/node_proto.h,
+ * Remappr node-bus join pipeline state machine (see lib/node_proto/include/remappr/node_proto.h,
  * §12). Pure logic, injected wall clock — no I/O, no allocation — so it runs
  * identically under the node_bus subsystem and the cluster simulator and is
  * unit-tested/fuzzed on native_sim.

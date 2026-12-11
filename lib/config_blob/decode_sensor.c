@@ -2,7 +2,7 @@
  * Remappr config blob — PART table decoder (docs/part-wire-v1.md §2): the
  * settings a config gives the device's parts, as (part, registry id, channel,
  * value) entries. Decodes the optional TBL_PART (layout documented in
- * include/remappr/config_blob.h). Pure C, bounds-checked, unit-tested on
+ * lib/config_blob/include/remappr/config_blob.h). Pure C, bounds-checked, unit-tested on
  * native_sim. Whether each entry fits a sensor present is checked by the
  * sensor subsystem against the adapters' descriptors.
  *

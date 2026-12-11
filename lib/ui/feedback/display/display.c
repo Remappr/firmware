@@ -1,7 +1,7 @@
 /*
  * Remappr DISPLAY_DATA wire codec (architecture plan §7, M10c): the variable
  * body of the downstream DISPLAY_DATA control frame. See
- * include/remappr/display.h. Pure C, fully bounds-checked.
+ * lib/ui/include/remappr/display.h. Pure C, fully bounds-checked.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

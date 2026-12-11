@@ -1,5 +1,5 @@
 /*
- * Remappr short-ID allocation serde (see include/remappr/node_route.h, §11/§12).
+ * Remappr short-ID allocation serde (see lib/node_proto/include/remappr/node_route.h, §11/§12).
  * Pure, fully bounds-checked little-endian (de)serialization of the ROUTE_UPDATE
  * control payload — unit-tested and fuzzed on native_sim.
  *

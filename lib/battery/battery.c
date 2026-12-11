@@ -1,6 +1,6 @@
 /*
  * Remappr battery state-of-charge curve + telemetry codec (P2). Pure C,
- * little-endian, fully bounds-checked. See include/remappr/battery.h. The
+ * little-endian, fully bounds-checked. See lib/battery/include/remappr/battery.h. The
  * devicetree measurement backend is battery_read.c.
  *
  * SPDX-License-Identifier: Apache-2.0

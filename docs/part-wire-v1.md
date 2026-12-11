@@ -129,7 +129,7 @@ Settings, 0x70-0x7F a display (added 2026-11-12, display part design §2; new re
 
 Values a host pushes for the screens travel in their own HOST namespace 0x0B (ns_version 1, added
 2026-11-12): GET_HOST_KEYS, sealed SET_HOST_VALUE / CLEAR_HOST_VALUES; layouts, types and the key registry in
-`include/remappr/host_values.h` (display part design §4).
+`lib/host_values/include/remappr/host_values.h` (display part design §4).
 
 What a display shows is config (meaning), not a part setting: TBL_DISPLAY (config table 31, version 1, added
 2026-11-12) holds pages of widgets per DISPLAY part; layout and the value-source registry in
@@ -145,7 +145,7 @@ What a slider does is config: TBL_SLIDER (config table 32, version 1, added 2026
 `u16 count` then 10-byte entries `{u8 slider (rank among SLIDER parts), u8 layer (0xFF any), u8 kind (1 LEVEL,
 2 STEPS), u8 arg (LEVEL target 1 rgb_brightness / 2 rgb_hue; STEPS count 1..100), u8 min, u8 max (LEVEL range,
 min > max reversed; STEPS 0), u16 up_bh, u16 down_bh (STEPS BEHAVIOR indices, 0xFFFF none; LEVEL 0xFFFF)}`;
-layout in `include/remappr/config_blob.h`. An exact-layer entry wins over an any-layer one; a slider with no
+layout in `lib/config_blob/include/remappr/config_blob.h`. An exact-layer entry wins over an any-layer one; a slider with no
 entry falls back to its devicetree `function`.
 
 A Display part (one per `remappr,display` node, else the chosen `zephyr,display`) lists 0x70-0x72 and the

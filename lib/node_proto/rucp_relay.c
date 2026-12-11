@@ -1,6 +1,6 @@
 // pattern-check: skip — pure bounds-checked serde of one frozen wire payload.
 /*
- * §7.3 RUCP relay payload codec (include/remappr/node_proto_msg.h).
+ * §7.3 RUCP relay payload codec (lib/node_proto/include/remappr/node_proto_msg.h).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

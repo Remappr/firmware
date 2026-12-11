@@ -1,4 +1,4 @@
-# Remappr bootloader entry (include/remappr/bootloader.h).
+# Remappr bootloader entry (subsys/remappr/bootloader/include/remappr/bootloader.h).
 # SPDX-License-Identifier: Apache-2.0
 
 DT_COMPAT_REMAPPR_BOOTLOADER_ENTRY := remappr,bootloader-entry

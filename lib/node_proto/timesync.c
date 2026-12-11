@@ -1,5 +1,5 @@
 /*
- * Remappr node-bus time synchronization (see include/remappr/node_timesync.h,
+ * Remappr node-bus time synchronization (see lib/node_proto/include/remappr/node_timesync.h,
  * §23). Pure logic, wrap-safe u32 timestamp math — runs identically under the
  * node_bus subsystem and the cluster simulator and is unit-tested/fuzzed on
  * native_sim.

@@ -1,7 +1,7 @@
 /*
  * lib/autocorrect — on-device autocorrect matcher (§5.2-E).
  *
- * See include/remappr/autocorrect.h for the dictionary format, including which
+ * See lib/autocorrect/include/remappr/autocorrect.h for the dictionary format, including which
  * parts follow Getreuer's published description and which differ. Everything
  * here treats the dictionary as untrusted input: validate() proves the structure
  * once after a config commit, and the matcher still re-checks each bound as it

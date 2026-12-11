@@ -3,7 +3,7 @@
  *
  * Byte-faithful lift of the input-normalizing logic previously open-coded in
  * app/keyboard_node/src/main.c (encoder rel->detent, ADC slider) and
- * app/mouse/src/main.c (pointer REL/BTN). See include/remappr/ui_input.h for
+ * app/mouse/src/main.c (pointer REL/BTN). See lib/ui/include/remappr/ui_input.h for
  * the contract and the frozen-wire rationale.
  *
  * SPDX-License-Identifier: Apache-2.0

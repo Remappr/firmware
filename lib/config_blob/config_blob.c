@@ -1,6 +1,6 @@
 /*
  * Remappr config blob — TLV container codec + validator (see
- * include/remappr/config_blob.h). Pure C, fully bounds-checked so it is safe to
+ * lib/config_blob/include/remappr/config_blob.h). Pure C, fully bounds-checked so it is safe to
  * fuzz on untrusted input (§35).
  *
  * SPDX-License-Identifier: Apache-2.0

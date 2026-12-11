@@ -1,7 +1,7 @@
 /*
  * Remappr mouse — DPI stages and sniper (docs/input-layout-joystick-plan.md
  * §3): what the DEVICE actions on a mouse button do to the DPI. Pure C, no
- * Zephyr; see include/remappr/mouse.h.
+ * Zephyr; see lib/mouse/include/remappr/mouse.h.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -2,7 +2,7 @@
  * Remappr config blob — CLUSTER table decoder (§5.2 mode-A): the coordinator's
  * map from each node's stable hardware UID to its base in the whole-cluster
  * address space (position / encoder / pointer). Decodes the optional TBL_CLUSTER
- * table (layout documented in include/remappr/config_blob.h) into a
+ * table (layout documented in lib/config_blob/include/remappr/config_blob.h) into a
  * remappr_cluster_config the node-bus merge layer consults to resolve a mode-A
  * follower's raw physical positions against one cluster keymap. Pure C, fully
  * bounds-checked — the §21 final gate, unit-tested and fuzzed on native_sim.

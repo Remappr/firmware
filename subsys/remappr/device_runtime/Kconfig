@@ -7,7 +7,7 @@ config REMAPPR_DEVICE_RUNTIME
 	select REMAPPR_CONTROL_AUTH_WIRED if REMAPPR_CONTROL
 	help
 	  What every node image (keyboard, mouse, joystick) does the same way
-	  (include/remappr/device_runtime.h): it runs the system actions that
+	  (subsys/remappr/device_runtime/include/remappr/device_runtime.h): it runs the system actions that
 	  need no host link and, with the control protocol (REMAPPR_CONTROL),
 	  serves the USB and BLE control interfaces and the dongle relay and
 	  carries control auth (§19) on them when REMAPPR_CONTROL_AUTH is on.
