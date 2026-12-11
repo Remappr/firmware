@@ -1,4 +1,4 @@
-// Pattern check: Observer (Tier 1) — applied — the radio link registers itself in the node bus role observer list (include/remappr/node_bus.h)
+// Pattern check: Observer (Tier 1) — applied — the radio link registers itself in the node bus role observer list (subsys/remappr/node_bus/include/remappr/node_bus.h)
 /*
  * Remappr radio link — follows this node's cluster role (§5, one topology
  * model on two transports). A live election promotion or demotion on the node

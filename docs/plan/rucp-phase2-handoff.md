@@ -57,7 +57,7 @@ the UCH, per the Phase-1 gotcha).
   the outer-version gate (a corrupted version byte must `ERR_AUTH`, not drop). Relay = the only path
   where `target_node != 0` is legal. Tests: `tests/control_auth_dispatch` (per-byte mismatch ×8,
   relay config-push, match-dispatches).
-- **Dongle relay logic** — `lib/dongle_hub/hub.c` + `include/remappr/dongle_hub.h`:
+- **Dongle relay logic** — `lib/dongle_hub/hub.c` + `lib/dongle_hub/include/remappr/dongle_hub.h`:
   `remappr_hub_tx_control` (seal CTRL, dir=DONGLE auto by role, `0xE2` verbatim payload; `out->tx`
   resized to `REMAPPR_RADIO_PKT_MAX`), `remappr_hub_set_short_id`/`_short_id_to_pipe` (+`short_id` on
   `hub_pipe`/`hub_bond`), pending map `remappr_hub_pending_add`/`_match_reply`/`_pending_expire`
@@ -77,7 +77,7 @@ the UCH, per the Phase-1 gotcha).
   `remappr_session_open(&link->session, REMAPPR_SESSION_CTRL, &data[v.payload_off], v.payload_len, &v, now_ms, &drop)`,
   then copy plaintext to `out->ctrl`, set `out->ctrl_len = v.payload_len`, return `REMAPPR_LINK_ACT_CTRL_RX`.
   ⚠️ `remappr_link_rx` takes `now_us`; session open wants `now_ms` — pass `now_us/1000`.
-- `include/remappr/radio_link.h`: add `REMAPPR_LINK_ACT_CTRL_RX` to the action enum + `ctrl[REMAPPR_RADIO_CTRL_MAX]`/`ctrl_len` to `struct remappr_link_out`.
+- `lib/radio_link/include/remappr/radio_link.h`: add `REMAPPR_LINK_ACT_CTRL_RX` to the action enum + `ctrl[REMAPPR_RADIO_CTRL_MAX]`/`ctrl_len` to `struct remappr_link_out`.
 - `subsys/remappr/radio_link/radio_link.c:141-180` (execute_actions): on `ACT_CTRL_RX` push to a new
   `k_msgq` (`radio_ctrl_q`); add `remappr_radio_link_poll_ctrl()` + `remappr_radio_link_send_ctrl_reply()`
   (seals an uplink CTRL via the link session).

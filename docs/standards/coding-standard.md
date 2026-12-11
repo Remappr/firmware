@@ -13,9 +13,14 @@ See [CONTRIBUTING.md](../../CONTRIBUTING.md). In short:
 - `subsys/remappr/` is the only tier allowed to call Zephyr APIs.
 - `app/` images stay thin.
 
-Public headers are flat under `include/remappr/<module>.h` even when the implementation
-lives in a domain subfolder (e.g. `lib/ui/feedback/rgb/` still exports
-`include/remappr/rgb.h`). This keeps `#include <remappr/rgb.h>` stable across refactors.
+A public header lives next to the module that implements it, in
+`<module>/include/remappr/<name>.h` (e.g. `lib/radio_link/include/remappr/radio_link.h`;
+`lib/ui/feedback/rgb/` exports `lib/ui/include/remappr/rgb.h`). Headers shared by several
+modules with no single owner (wire constants, byte order, role) stay in `include/remappr/`.
+The root `CMakeLists.txt` puts every module's `include/` on the path, so every header is
+included as `#include <remappr/<name>.h>` wherever it lives, and moving a header never
+touches its users. Names are one flat namespace: configure fails on two headers with the
+same name.
 
 ## 2. Formatting
 

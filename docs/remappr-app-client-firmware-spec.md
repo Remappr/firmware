@@ -13,11 +13,11 @@
 > - The `remappr` compiler in `remapprClientFirmware` emits every table the
 >   firmware decodes, not a thin slice.
 > - TBL_MOUSE, TBL_ENCODER, TBL_CLUSTER, TBL_LINK_PROFILE and TBL_AUTOCORRECT
->   were added after this inventory (`include/remappr/config_blob.h`).
+>   were added after this inventory (`lib/config_blob/include/remappr/config_blob.h`).
 >
 > **Changed since (2026-11-13):**
 > - New tables: TBL_JOYSTICK (28), TBL_SENSOR/TBL_PART (29), TBL_POWER (30),
->   TBL_DISPLAY (31) and TBL_SLIDER (32); see `include/remappr/config_blob.h`
+>   TBL_DISPLAY (31) and TBL_SLIDER (32); see `lib/config_blob/include/remappr/config_blob.h`
 >   and the design records in [design/](design/). TBL_SLIDER closes the
 >   "encoder/slider INPUT tables" gap for sliders.
 > - The PART control namespace is frozen at v1: [part-wire-v1.md](part-wire-v1.md).
@@ -78,7 +78,7 @@ This is the one document you open to answer: *"What can the firmware actually be
 ```
 
 Key pipeline facts:
-- The blob is **little-endian throughout**. Header = 20 bytes. Tables = `{u16 id, u16 version, u32 len, bytes}`. Unknown table ids are **skipped** (forward-compat §19). `min_reader_version > 1` is **refused** (`REMAPPR_BLOB_READER_VERSION = 1`, `include/remappr/config_blob.h`).
+- The blob is **little-endian throughout**. Header = 20 bytes. Tables = `{u16 id, u16 version, u32 len, bytes}`. Unknown table ids are **skipped** (forward-compat §19). `min_reader_version > 1` is **refused** (`REMAPPR_BLOB_READER_VERSION = 1`, `lib/config_blob/include/remappr/config_blob.h`).
 - Large blobs ride the protocol's own `WRITE_CONFIG_CHUNK` chunking, **not** MTU. Both transports use a **fixed 64-byte frame**.
 - The compiler owns **CRC32**, **monotonic `config_version`**, and **all migration**. Firmware never migrates.
 
@@ -89,17 +89,17 @@ Key pipeline facts:
 ### This firmware repo (`/home/wolffyx/Projects/remappr-ws/remappr-firmware`)
 | Area | Path |
 |---|---|
-| RMBC container + table ids + error codes | `include/remappr/config_blob.h` |
+| RMBC container + table ids + error codes | `lib/config_blob/include/remappr/config_blob.h` |
 | Blob container codec + CRC32 | `lib/config_blob/config_blob.c` |
 | Keymap/behavior decoder (§21 gate) | `lib/config_blob/keymap_decode.c` |
 | RGB / personality / action decoders | `lib/config_blob/{rgb_decode,personality_decode,action_decode}.c` |
-| Dual-slot store | `lib/config_store/config_store.c`, `include/remappr/config_store.h` |
-| Behavior engine (apply_behavior) | `lib/behavior/behavior.c`, `include/remappr/behavior.h` |
-| Behavior record layout + enums | `include/remappr/behavior_table.h` |
-| Control protocol (verbs, framing) | `include/remappr/control.h`, `subsys/remappr/control/control.c` |
-| Control auth (sealed envelope §19) | `include/remappr/control_auth.h`, `lib/control_auth/control_auth.c` |
-| USB vendor-HID control binding | `subsys/remappr/control_usb/control_usb.c`, `include/remappr/control_usb.h` |
-| BLE GATT control binding | `subsys/remappr/ble/ble_control.c`, `include/remappr/ble_control.h` |
+| Dual-slot store | `lib/config_store/config_store.c`, `lib/config_store/include/remappr/config_store.h` |
+| Behavior engine (apply_behavior) | `lib/behavior/behavior.c`, `lib/behavior/include/remappr/behavior.h` |
+| Behavior record layout + enums | `lib/behavior/include/remappr/behavior_table.h` |
+| Control protocol (verbs, framing) | `subsys/remappr/control/include/remappr/control.h`, `subsys/remappr/control/control.c` |
+| Control auth (sealed envelope §19) | `lib/control_auth/include/remappr/control_auth.h`, `lib/control_auth/control_auth.c` |
+| USB vendor-HID control binding | `subsys/remappr/control_usb/control_usb.c`, `subsys/remappr/control_usb/include/remappr/control_usb.h` |
+| BLE GATT control binding | `subsys/remappr/ble/ble_control.c`, `subsys/remappr/ble/include/remappr/ble_control.h` |
 | Device info / capabilities / diagnostics | `control.c` handlers; `include/remappr/{diagnostics,capabilities,role}.h` |
 | RGB engine + service | `lib/ui/feedback/rgb/`, `subsys/remappr/ui/rgb_led/` |
 | Mouse data path | `lib/mouse/`, `subsys/remappr/hid/mouse.c`, `lib/radio_proto/packet.c` |
@@ -122,7 +122,7 @@ Key pipeline facts:
 
 ## 4. Control transport + auth flow the app must implement
 
-### 4.1 Framing (little-endian, `include/remappr/control.h`)
+### 4.1 Framing (little-endian, `subsys/remappr/control/include/remappr/control.h`)
 ```
 request  : u8 cmd | u8 seq | u16 arg_len | arg[arg_len]            (REQ_HDR_LEN  = 4)
 response : u8 cmd | u8 seq | u8 status | u8 _pad | u16 data_len | data[]  (RESP_HDR_LEN = 6)
@@ -180,7 +180,7 @@ Reads + the handshake are **plaintext**; **every mutating verb** (and any unknow
 
 ## 5. RMBC blob wire format
 
-`include/remappr/config_blob.h` + `lib/config_blob/config_blob.c`. Mirror it **byte-for-byte**; the firmware decoder is the contract and `tests/config_blob` holds golden fixtures.
+`lib/config_blob/include/remappr/config_blob.h` + `lib/config_blob/config_blob.c`. Mirror it **byte-for-byte**; the firmware decoder is the contract and `tests/config_blob` holds golden fixtures.
 
 ### 5.1 Header (20 bytes, LE)
 | Field | Bytes | Type | Notes |
@@ -255,7 +255,7 @@ Scope key: **runtime-blob** = in the RMBC blob the app emits • **control** = a
 | layers cell grid | cells array | num_layers u8 1..255 (engine stack depth 8); num_positions u16 1..65535 (engine default 128) | runtime-blob | TBL_BINDING (id 3): (num_layers*num_positions)×u16, **layer-major** `cell[layer*num_positions+pos]` | done | `keymap_decode.c:647-665`; each idx < num_behaviors. App must reject `bindings.length != num_positions` per layer (§44.7) |
 | layer dims + defaults | LAYER payload (8B) | u16 num_layers, u16 num_positions, u16 default_tapping_term_ms, u16 release_debounce_ms | runtime-blob | TBL_LAYER (id 1) | done | The **only** place global timing/input-tuning lives on the wire (`keymap_decode.c:588-591`) |
 
-### 6.2 Base behavior types (`include/remappr/behavior_table.h`, `lib/behavior/behavior.c`)
+### 6.2 Base behavior types (`lib/behavior/include/remappr/behavior_table.h`, `lib/behavior/behavior.c`)
 All carried as a BEHAVIOR record (16B). **All 37 types (0..36) are firmware-complete** — the §44.3 plan table marking several as ⛔ is stale. Types **22..36 were added 2026-06-24** (the keymap-dsl §5.2 build-out, P4e–P4l); each is selectable from the blob by its `type` value through the generic 16B decoder (no per-type allow-list). For the callback-backed ones (`to_saved`, `unicode`, `autocorrect`, `peripheral`) the host-visible effect requires the node to have wired the matching engine sink — on `keyboard_node` those sinks currently **log** (stub) and the real driver is app-side / HW-gated (see the sink note after the tables).
 
 | Setting | type | Encoding (record fields) | Status | Notes |
@@ -350,7 +350,7 @@ All carried as a BEHAVIOR record (16B). **All 37 types (0..36) are firmware-comp
 
 | Setting | Type | Range | Scope | Wire encoding | Status | Notes |
 |---|---|---|---|---|---|---|
-| effect | u8 enum | 0 OFF,1 SOLID,2 BREATHING,3 RAINBOW,4 CYCLE,5 GRADIENT (frozen 6) | control | RGB_SYNC byte0 / SET_RGB byte0 | done | `include/remappr/rgb.h` |
+| effect | u8 enum | 0 OFF,1 SOLID,2 BREATHING,3 RAINBOW,4 CYCLE,5 GRADIENT (frozen 6) | control | RGB_SYNC byte0 / SET_RGB byte0 | done | `lib/ui/include/remappr/rgb.h` |
 | hue / sat / val | u8 ×3 | 0..255 each (8-bit, **not degrees**) | control | RGB_SYNC[1..3] / SET_RGB[1..3] | done | **scale mismatch** with BH_LIGHTING (0..360 / 0..100) |
 | speed | u8 | 0=slow..255=fast | control | RGB_SYNC[4] / SET_RGB[4] | done | |
 | epoch_ms | u32 | cluster clock | control | RGB_SYNC[5..8] only; **firmware stamps**, app never sends | done | preserved across same-effect nudges |
@@ -488,7 +488,7 @@ config push/commit/rollback/read, device info / schema / capabilities / diagnost
 ## 9. First-session task list + open questions
 
 ### Concrete starting steps
-1. **Read the contract from both sides at once:** `include/remappr/config_blob.h` (header + table ids + error codes) next to `remapprClientFirmware/src/config/compilers/remappr/blobWriter.ts`. Confirm the TS `TableId`/`BehaviorType` enums still match the firmware enums; note that blobWriter does **not** define ids 14-17 (KeyOverride/Leader/Personality/ActionBinding).
+1. **Read the contract from both sides at once:** `lib/config_blob/include/remappr/config_blob.h` (header + table ids + error codes) next to `remapprClientFirmware/src/config/compilers/remappr/blobWriter.ts`. Confirm the TS `TableId`/`BehaviorType` enums still match the firmware enums; note that blobWriter does **not** define ids 14-17 (KeyOverride/Leader/Personality/ActionBinding).
 2. **Generate a golden cross-check loop:** emit a tiny blob from the TS compiler, run it through the firmware decoder fixtures in `tests/config_blob`, and diff against a known-good fixture. This is the safety net for every subsequent table.
 3. **Fix the 16-byte BEHAVIOR record in any TS path that touches it** — ensure `sub_count` at [3] and `sub_index` at [14..15] are written.
 4. **Port the host control client from the Python reference** (`tools/control_cli/control_auth_cli.py`): framing, 64B chunking, X25519/HKDF(`info="remappr-ctrl-auth session v1"`)/AES-128-CCM, the USB `SEAL_PLAIN=43` pad, the strict-increasing counter starting at 0, and 16B blob alignment.
@@ -516,9 +516,9 @@ A multi-agent verification pass re-checked every firmware claim in this doc agai
 
 3. **`READ_CONFIG_CHUNK` (0x15) redacts private macros (§17).** Private-macro step bytes read back **zeroed by design**. A write → read-back → diff verification will mismatch on those steps — that is **not** a write failure.
 
-4. **Blob-decode result codes — distinct from the §4.1 control status codes** (`include/remappr/config_blob.h:81-94`): `OK=0, TRUNCATED=-1, MAGIC=-2, READER_VER=-3, CRC=-4, TABLE_FRAME=-5, MISSING=-6, TABLE_VER=-7, BOUNDS=-8, REFERENCE=-9, CAPABILITY=-10 (reserved), BUDGET=-11 (reserved)`. `VALIDATE_CONFIG`/`COMMIT` rejections map from THESE — render both tables so the user learns *why* a blob was refused.
+4. **Blob-decode result codes — distinct from the §4.1 control status codes** (`lib/config_blob/include/remappr/config_blob.h:81-94`): `OK=0, TRUNCATED=-1, MAGIC=-2, READER_VER=-3, CRC=-4, TABLE_FRAME=-5, MISSING=-6, TABLE_VER=-7, BOUNDS=-8, REFERENCE=-9, CAPABILITY=-10 (reserved), BUDGET=-11 (reserved)`. `VALIDATE_CONFIG`/`COMMIT` rejections map from THESE — render both tables so the user learns *why* a blob was refused.
 
-5. **The 16 `BH_LIGHTING` actions** (`include/remappr/behavior_table.h:128-145`): `0 TOGGLE, 1 ON, 2 OFF, 3 BRI_UP, 4 BRI_DOWN, 5 HUE_UP, 6 HUE_DOWN, 7 SAT_UP, 8 SAT_DOWN, 9 EFFECT_NEXT, 10 EFFECT_PREV, 11 SPEED_UP, 12 SPEED_DOWN, 13 CYCLE, 14 COLOR, 15 SET`. The header guarantees this order maps **1:1 to the canonical TS `LightingAction` enum** — load-bearing for the compiler author.
+5. **The 16 `BH_LIGHTING` actions** (`lib/behavior/include/remappr/behavior_table.h:128-145`): `0 TOGGLE, 1 ON, 2 OFF, 3 BRI_UP, 4 BRI_DOWN, 5 HUE_UP, 6 HUE_DOWN, 7 SAT_UP, 8 SAT_DOWN, 9 EFFECT_NEXT, 10 EFFECT_PREV, 11 SPEED_UP, 12 SPEED_DOWN, 13 CYCLE, 14 COLOR, 15 SET`. The header guarantees this order maps **1:1 to the canonical TS `LightingAction` enum** — load-bearing for the compiler author.
 
 6. **BLE: negotiate ATT MTU ≥ 67 BEFORE the first chunk (§4.4).** 64-byte fixed frame + 3-byte ATT header. Without it **every** `WRITE_CONFIG_CHUNK` fails — a hard precondition, not a nicety.
 

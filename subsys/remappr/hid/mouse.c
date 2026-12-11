@@ -5,10 +5,10 @@
  * the shared Remappr usbd core. The report descriptor is byte-identical to the
  * dongle's mouse interface, and the report bytes ARE remappr_radio_mouse_encode()'s
  * 7-byte payload — so the coalesced report from lib/mouse fans here and to the
- * 2.4 GHz link unchanged. See include/remappr/hid_mouse.h.
+ * 2.4 GHz link unchanged. See subsys/remappr/hid/include/remappr/hid_mouse.h.
  *
  * The submit never blocks: one report is in flight until the host reads it,
- * a few wait behind it (include/remappr/hid_report_queue.h), and motion that
+ * a few wait behind it (subsys/remappr/hid/include/remappr/hid_report_queue.h), and motion that
  * waits adds up into the newest waiting report so no delta is lost.
  *
  * SPDX-License-Identifier: Apache-2.0

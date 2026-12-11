@@ -1,6 +1,6 @@
 /*
  * Remappr OTA service (§7/§22, M11b) — acts on the downstream BOOTLOADER_COMMAND
- * verb over the node-bus CONTROL plane. See include/remappr/ota_svc.h.
+ * verb over the node-bus CONTROL plane. See subsys/remappr/ota/include/remappr/ota_svc.h.
  *
  * The decode/flood/schedule logic is portable; the board-specific actions
  * (clearing HID state, writing the retention register, rebooting, confirming

@@ -1,7 +1,7 @@
 /*
  * Remappr SPI link v2 frame codec (architecture plan §14): CRC-16 and the
- * {len|type|seq|flags|payload|CRC-16} encode/decode. See include/remappr/
- * spi_link.h for the wire layout. Pure C, fully bounds-checked.
+ * {len|type|seq|flags|payload|CRC-16} encode/decode. See <remappr/spi_link.h>
+ * for the wire layout. Pure C, fully bounds-checked.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -18,7 +18,7 @@ _Static_assert(REMAPPR_SPI_LINK_CRC_SEED == REMAPPR_CRC16_SEED,
 
 /* CRC-16/CCITT (Kermit) over the frame. A thin wrapper over the shared
  * remappr_crc16_ccitt() (lib/crc) — kept as a named function because it is part
- * of the public spi_link API (include/remappr/spi_link.h). */
+ * of the public spi_link API (lib/spi_link/include/remappr/spi_link.h). */
 uint16_t remappr_spi_link_crc16(const uint8_t *data, size_t len)
 {
 	return remappr_crc16_ccitt(data, len);

@@ -1,6 +1,6 @@
 /*
  * Remappr pointer motion transform (device-config plan, step 3). See
- * include/remappr/mouse.h. Pure C, integer only: each axis keeps the remainder
+ * lib/mouse/include/remappr/mouse.h. Pure C, integer only: each axis keeps the remainder
  * of its last division, so motion slower than one output count still adds up
  * and nothing drifts.
  *

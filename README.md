@@ -80,7 +80,7 @@ board / shield devicetree ──(west build)──► firmware image ───�
 - **The app** is [`remappr`](https://github.com/Wolffyx/remappr).
   It edits the JSON, compiles it and pushes the blob.
 - **The blob format** is defined in
-  [`include/remappr/config_blob.h`](include/remappr/config_blob.h): a header and
+  [`lib/config_blob/include/remappr/config_blob.h`](lib/config_blob/include/remappr/config_blob.h): a header and
   a list of tables (layers, bindings, behaviors, combos, macros, RGB, mouse,
   encoders, cluster map, link profile, autocorrect, …). Readers skip unknown
   tables, so newer configs load on older firmware where they can.
@@ -98,7 +98,7 @@ firmware's golden test decodes a blob that compiler wrote
 | [`lib/`](lib) | Pure C logic: no Zephyr calls, unit-tested on `native_sim` (behavior engine, config blob, radio protocol and link core, node protocol, crypto, …) |
 | [`subsys/remappr/`](subsys/remappr) | The only code that touches Zephyr: USB/BLE HID, host-link arbiter, node bus, radio link, control plane, config store, UI, OTA |
 | [`app/`](app) | One thin image per device type ([table above](#device-types)) |
-| [`include/remappr/`](include/remappr) | Public headers for `lib/` and `subsys/` |
+| [`include/remappr/`](include/remappr) | Public headers shared by several modules; every other public header sits in its module's `include/remappr/`, and all are included as `<remappr/x.h>` |
 | [`boards/shields/`](boards/shields) | Shields: the keys, LEDs and other parts of a device, in devicetree, on top of any board |
 | [`snippets/`](snippets) | Build add-ons: radio over SPI, BLE, node-bus roles, failover, the release profile |
 | [`drivers/`](drivers), [`dts/`](dts) | Out-of-tree drivers and devicetree bindings (e.g. `remappr,kbd-matrix`) |

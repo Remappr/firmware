@@ -132,7 +132,7 @@ TBL_SLIDER id 32 v1: u16 count, per entry 10 bytes:
 - 2026-11-13 S1 DONE + pushed (fw 079d6ba feat/all-devices, client d3196ae design/review-fixes; twister 1732/1732, client 1582): drivers/input/remappr_slider.c (Zephyr input device per
   remappr,slider: work-item read every period, lib/ui/input scale + gate, INPUT_ABS_THROTTLE 0..255, sweep capture,
   pause/resume) + remappr_slider_adapter.c (SLIDER part: 0x30 Read period, 0x40 Invert, NEW 0x45 DEADBAND, proc 0x02
-  one phase, result u16 lo|hi, metrics RAW/CAL_MIN/CAL_MAX, power SLEEP+ pauses) + include/remappr/slider_input.h;
+  one phase, result u16 lo|hi, metrics RAW/CAL_MIN/CAL_MAX, power SLEEP+ pauses) + drivers/input/include/remappr/slider_input.h;
   lib/ui/input gate/scale/capture; slider_svc = DT `function` fallback via INPUT_CALLBACK latch + run-loop poll
   (function now optional; deadband/poll-ms = setting defaults); binding includes remappr,part-settings.yaml.
   tests/part_slider 7/7 + ui_input 3 new. Rig image builds, slider_part_0 registered.

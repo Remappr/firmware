@@ -646,7 +646,7 @@ nRF52840 + STM32U5 (signed) + nRF54LM20 (signed):**
 - External-control encoding of the behavior types is documented in
   `docs/remappr-app-client-firmware-spec.md` §6.2 (written when there were 37;
   `BH_CONSUMER`, `BH_SYS_CTRL` and `BH_STICKY_KEY` came after — see
-  `include/remappr/behavior_table.h`).
+  `lib/behavior/include/remappr/behavior_table.h`).
 
 **NOT done (out of the §5.2 DSL scope, tracked elsewhere):**
 - **HW-visual proof** of the dispatch-only verbs (`&light`/`&mouse`/`&output`/

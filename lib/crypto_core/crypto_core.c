@@ -1,5 +1,5 @@
 /*
- * Remappr shared crypto core (see include/remappr/crypto_core.h). One PSA-backed
+ * Remappr shared crypto core (see lib/crypto_core/include/remappr/crypto_core.h). One PSA-backed
  * implementation of X25519, ECDH+HKDF, HKDF, AES-128-CCM, CSPRNG, constant-time
  * compare and zeroization — label/wire-agnostic, so each protocol layer keeps
  * its own frozen constants.

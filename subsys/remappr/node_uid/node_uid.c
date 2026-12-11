@@ -1,6 +1,6 @@
 // pattern-check: skip — one cached accessor over hwinfo.
 /*
- * Stable node UID (include/remappr/node_uid.h, §9.4).
+ * Stable node UID (subsys/remappr/node_uid/include/remappr/node_uid.h, §9.4).
  *
  * SPDX-License-Identifier: Apache-2.0
  */

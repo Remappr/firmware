@@ -1,6 +1,6 @@
 /*
  * Remappr RGB effect engine — HSV color + the time-synced effect render
- * (architecture plan §7, M10). See include/remappr/rgb.h. Pure C, integer
+ * (architecture plan §7, M10). See lib/ui/include/remappr/rgb.h. Pure C, integer
  * only, deterministic across MCUs so a cluster renders one effect in phase.
  *
  * SPDX-License-Identifier: Apache-2.0

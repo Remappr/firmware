@@ -1,4 +1,4 @@
-// Pattern check: Observer (Tier 1) — applied — the radio link registers itself as a control contributor (include/remappr/control_contributor.h)
+// Pattern check: Observer (Tier 1) — applied — the radio link registers itself as a control contributor (subsys/remappr/control/include/remappr/control_contributor.h)
 /*
  * Remappr radio link — the control verbs a radio node serves, on any image:
  * GET_ERROR_COUNTERS (§20) from the link's counters, and UNPAIR_RADIO (P1 node

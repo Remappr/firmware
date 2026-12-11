@@ -1,6 +1,6 @@
 /*
  * Remappr pointer accumulator (architecture plan §15/§29, M9). See
- * include/remappr/mouse.h. Pure C: deltas sum in a wide intermediate and
+ * lib/mouse/include/remappr/mouse.h. Pure C: deltas sum in a wide intermediate and
  * saturate to the §15 wire ranges (int16 motion, int8 wheel) only at snapshot,
  * matching the device link core's saturating accumulation (lib/radio_link).
  *

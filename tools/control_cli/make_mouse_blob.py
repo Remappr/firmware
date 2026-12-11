@@ -12,8 +12,8 @@ pass are set; the rest keep the mouse's defaults. TBL_MOUSE is written at the
 lowest version its fields need: 1, 2 for a v2 field (flags, scroll divisor,
 button map), 3 for DPI stages. Push the result with `control_cli.py push
 <blob>` over the mouse's own control interface, or through the dongle relay.
-The layout mirrors include/remappr/config_blob.h (TBL_MOUSE,
-TBL_ACTION_BINDING), include/remappr/action.h (DEVICE) and radio_settings.h
+The layout mirrors lib/config_blob/include/remappr/config_blob.h (TBL_MOUSE,
+TBL_ACTION_BINDING), lib/action/include/remappr/action.h (DEVICE) and radio_settings.h
 (TBL_RADIO).
 
   make_mouse_blob.py m.rmbc --version 2 --cpi 1600 --invert-y --scroll-div 2
@@ -38,7 +38,7 @@ PERSONALITY_MOUSE = 2
 BUTTONS = 8
 DPI_STAGES_MAX = 5
 
-# Action kind DEVICE and its codes (include/remappr/action.h).
+# Action kind DEVICE and its codes (lib/action/include/remappr/action.h).
 ACT_DEVICE = 7
 DEVICE_ACTIONS = {"cycle": 1, "up": 2, "down": 3, "set": 4, "sniper": 5}
 

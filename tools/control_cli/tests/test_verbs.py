@@ -21,8 +21,9 @@ def rmbc(body: bytes, version=7) -> bytes:
 
 
 def test_feature_bits_mirror_control_h():
-    """GET_LIMITS names every REMAPPR_FEAT_* bit include/remappr/control.h defines."""
-    hdr = pathlib.Path(__file__).resolve().parents[3] / "include" / "remappr" / "control.h"
+    """GET_LIMITS names every REMAPPR_FEAT_* bit subsys/remappr/control/include/remappr/control.h defines."""
+    hdr = (pathlib.Path(__file__).resolve().parents[3] / "subsys" / "remappr" / "control" /
+           "include" / "remappr" / "control.h")
     fw = {1 << int(n) for n in
           re.findall(r"#define REMAPPR_FEAT_\w+\s+\(1U << (\d+)\)", hdr.read_text())}
     names = dict(LIMITS_FEATURE_BITS)
@@ -36,8 +37,8 @@ def test_feature_bits_mirror_control_h():
 
 def test_node_bus_names_mirror_node_proto_msg_h():
     """Every input kind and node cap bit the wire header defines is named."""
-    hdr = (pathlib.Path(__file__).resolve().parents[3] / "include" / "remappr" /
-           "node_proto_msg.h").read_text()
+    hdr = (pathlib.Path(__file__).resolve().parents[3] / "lib" / "node_proto" / "include" /
+           "remappr" / "node_proto_msg.h").read_text()
     kinds = {int(v, 16) for v in re.findall(r"REMAPPR_INPUT_\w+\s+= (0x[0-9A-F]),", hdr)}
     caps = {int(b) for b in re.findall(r"REMAPPR_NODE_CAP_\w+ += 1u << (\d+),", hdr)}
     assert set(INPUT_KIND_NAMES) == kinds

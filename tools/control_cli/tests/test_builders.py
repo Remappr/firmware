@@ -5,6 +5,7 @@ L2.17)."""
 
 from __future__ import annotations
 
+import glob
 import os
 import shutil
 import struct
@@ -130,7 +131,10 @@ def c_decoder(tmp_path_factory):
     (d / "main.c").write_text(DECODER_MAIN)
     srcs = ["lib/config_blob/config_blob.c", "lib/config_blob/decode_joystick.c",
             "lib/config_blob/decode_sensor.c", "lib/joystick/axis.c"]
-    subprocess.run([cc, "-std=gnu11", "-I", os.path.join(REPO, "include"), "-o",
+    # Public headers live in include/ and in each module's include/.
+    incs = [os.path.join(REPO, "include"), *glob.glob(os.path.join(REPO, "lib", "*", "include")),
+            *glob.glob(os.path.join(REPO, "subsys", "remappr", "*", "include"))]
+    subprocess.run([cc, "-std=gnu11", *[f"-I{i}" for i in incs], "-o",
                     str(d / "dec"), str(d / "main.c"), *[os.path.join(REPO, s) for s in srcs]],
                    check=True)
     return str(d / "dec")

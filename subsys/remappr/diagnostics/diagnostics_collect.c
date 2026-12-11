@@ -1,5 +1,5 @@
 /*
- * Remappr diagnostics — Zephyr glue (see include/remappr/diagnostics_svc.h).
+ * Remappr diagnostics — Zephyr glue (see subsys/remappr/diagnostics/include/remappr/diagnostics_svc.h).
  * Reads the live values the spine resolved and fills the pure snapshot the
  * GET_DIAGNOSTICS control verb serializes. Every source is optional and every
  * kernel-feature read degrades to "invalid" rather than failing.

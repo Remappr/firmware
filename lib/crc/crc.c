@@ -1,5 +1,5 @@
 /*
- * Remappr shared CRC-8/CRC-16 (CCITT) — see include/remappr/crc.h. Bit-for-bit
+ * Remappr shared CRC-8/CRC-16 (CCITT) — see lib/crc/include/remappr/crc.h. Bit-for-bit
  * replicas of Zephyr's crc8_ccitt()/crc16_ccitt() (subsys/crc) so a frame CRC'd
  * by this pure-C lib and one CRC'd by the on-target Zephyr build are identical
  * on the wire. No kernel dependency, so it is unit-tested on native_sim.

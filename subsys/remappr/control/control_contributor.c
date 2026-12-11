@@ -1,4 +1,4 @@
-// Pattern check: Observer (Tier 1) — applied — walks the link-time contributor list (include/remappr/control_contributor.h)
+// Pattern check: Observer (Tier 1) — applied — walks the link-time contributor list (subsys/remappr/control/include/remappr/control_contributor.h)
 /*
  * Remappr control contributors: the walk over every registered contributor.
  *

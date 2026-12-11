@@ -1,6 +1,6 @@
 /*
  * GET_BEHAVIORS body: the built behaviors (generated table) and what the active
- * keymap uses. See include/remappr/behavior_info.h for the wire layout.
+ * keymap uses. See lib/behavior/include/remappr/behavior_info.h for the wire layout.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

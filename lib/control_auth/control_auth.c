@@ -1,6 +1,6 @@
 /*
  * Remappr control-plane authentication — device side (see
- * include/remappr/control_auth.h). Pure device-side handshake FSM + AES-128-CCM
+ * lib/control_auth/include/remappr/control_auth.h). Pure device-side handshake FSM + AES-128-CCM
  * command envelope over lib/crypto_core. No Zephyr, persistence, or transport.
  *
  * SPDX-License-Identifier: Apache-2.0

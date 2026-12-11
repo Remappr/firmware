@@ -7,7 +7,7 @@
  * from), needs REMAPPR_JOY_CAL_MIN_SPAN counts on each side of it and sizes
  * the noise filter from the rests' jitter. The holds suggest the deadzones
  * (remappr_joy_calib_suggest), a radial stick's rim its outer one
- * (remappr_joy_calib_suggest_stick). Pure C; see include/remappr/joystick.h.
+ * (remappr_joy_calib_suggest_stick). Pure C; see lib/joystick/include/remappr/joystick.h.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Safe mode + the config-slot model (§G, §14)
 
-Implemented in Phase G: `include/remappr/safe_mode.h` + `lib/safe_mode/` (pure
-boot-attempt FSM), `include/remappr/safe_blob.h` + `lib/config_blob/safe_blob.c`
+Implemented in Phase G: `lib/safe_mode/include/remappr/safe_mode.h` + `lib/safe_mode/` (pure
+boot-attempt FSM), `lib/config_blob/include/remappr/safe_blob.h` + `lib/config_blob/safe_blob.c`
 (compiled-in recovery keymap), `subsys/remappr/safe_mode/` (retained-RAM backend
 + safe-boot button), and the boot integration in
 `subsys/remappr/boot/remappr_boot.c`. All gated behind `CONFIG_REMAPPR_SAFE_MODE`

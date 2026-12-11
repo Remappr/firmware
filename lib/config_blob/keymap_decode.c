@@ -1,5 +1,5 @@
 /*
- * Remappr config blob — keymap decoder (see include/remappr/config_blob.h).
+ * Remappr config blob — keymap decoder (see lib/config_blob/include/remappr/config_blob.h).
  *
  * Expands the keymap tables of a validated blob (LAYER / BEHAVIOR / BINDING plus
  * the optional SUBS / MACRO / POSHOLD / COMBO / CONDITIONAL / KEY_OVERRIDE /

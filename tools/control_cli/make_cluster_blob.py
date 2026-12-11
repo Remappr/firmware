@@ -30,7 +30,7 @@ import struct
 import zlib
 from dataclasses import dataclass, field
 
-# ── constants (mirror include/remappr/config_blob.h + behavior_table.h) ──────
+# ── constants (mirror lib/config_blob/include/remappr/config_blob.h + behavior_table.h) ──────
 BLOB_MAGIC = 0x43424D52          # "RMBC"
 HEADER_LEN = 20
 TABLE_HDR_LEN = 8
@@ -239,7 +239,7 @@ class BlobBuilder:
     def part(self, entries: list) -> None:
         """TBL_PART (id 29, was TBL_SENSOR): entries of (part, setting id,
         channel, i32 value). Version 1 unless an entry names a channel other
-        than 0 (include/remappr/config_blob.h), so older firmware still reads
+        than 0 (lib/config_blob/include/remappr/config_blob.h), so older firmware still reads
         a single-channel table."""
         if not entries:
             return

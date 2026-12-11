@@ -1,5 +1,5 @@
 /*
- * Remappr node-bus packet forwarding decision (see include/remappr/node_proto.h,
+ * Remappr node-bus packet forwarding decision (see lib/node_proto/include/remappr/node_proto.h,
  * §11). Pure: classify a deframed packet as consume / forward / flood / drop and
  * apply the hop-limit TTL. The caller maps the verdict to physical ports.
  *

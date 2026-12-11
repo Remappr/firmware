@@ -2,7 +2,7 @@
 
 The 2.4 GHz stack is partitioned by **MCU vendor family** under
 `subsys/remappr/wireless/<family>/`. A family is the coherent bundle of one
-vendor's radio backends — the device/hub PHY (behind `include/remappr/radio_phy.h`),
+vendor's radio backends — the device/hub PHY (behind `subsys/remappr/wireless/include/remappr/radio_phy.h`),
 its coprocessor transport, and its crypto if it can't use PSA. Exactly one family
 is compiled into an image, chosen by the `REMAPPR_WIRELESS_MCU_FAMILY` Kconfig
 choice. **The dongle follows the same family as its nodes** — the choice drives
@@ -41,7 +41,7 @@ subsys/remappr/wireless/
   esp32/ stm32wb/ realtek/ nxp/   # declared slots (README + a gated choice arm)
 ```
 
-`include/remappr/wireless.h` declares the descriptor and accessor. The umbrella
+`subsys/remappr/wireless/include/remappr/wireless.h` declares the descriptor and accessor. The umbrella
 `CONFIG_REMAPPR_WIRELESS` gates `add_subdirectory(remappr/wireless)` in
 `subsys/CMakeLists.txt`, so the lib builds on the node, the coprocessor **and**
 the dongle; role Kconfig (`REMAPPR_RADIO_LINK_SVC` vs `REMAPPR_DONGLE_HUB`) keeps

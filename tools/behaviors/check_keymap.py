@@ -7,7 +7,7 @@ The build runs this after devicetree (see the module CMakeLists.txt). It reads t
 edtlib pickle, so importing it needs python-devicetree on PYTHONPATH.
 
     check_keymap.py --behaviors behaviors --edt <build>/zephyr/edt.pickle \
-        --header include/remappr/behavior_table.h --header include/remappr/behavior.h
+        --header lib/behavior/include/remappr/behavior_table.h --header lib/behavior/include/remappr/behavior.h
 """
 from __future__ import annotations
 

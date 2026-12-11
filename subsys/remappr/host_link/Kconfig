@@ -7,7 +7,7 @@ config REMAPPR_HOST_LINK
 	help
 	  Picks exactly one HID output transport at a time — USB, then the 2.4 GHz
 	  dongle, then BLE — and drives the settled keyboard report onto it through
-	  the remappr_hid_sink vtable (include/remappr/hid_sink.h). On a link change
+	  the remappr_hid_sink vtable (subsys/remappr/host_link/include/remappr/hid_sink.h). On a link change
 	  it releases every key on the transport it is leaving, so a switch cannot
 	  strand a held key. The arbiter core is pure (no transport dependency) and
 	  unit-tested on native_sim; the built-in USB/BLE/radio sink adapters are

@@ -1,7 +1,7 @@
 /*
  * Remappr OTA status state machine (architecture plan §22, M11): the
  * device-side update-progress model an LED/feedback layer renders during an
- * mcumgr SMP transfer. See include/remappr/ota.h. Pure C, integer-only.
+ * mcumgr SMP transfer. See lib/ota/include/remappr/ota.h. Pure C, integer-only.
  *
  * Transitions are validated: an illegal event returns -EINVAL and leaves the
  * state unchanged (the caller decides whether to fail()), so a protocol slip

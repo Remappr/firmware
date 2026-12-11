@@ -87,10 +87,10 @@ lib/paw3395/            pure C, no Zephyr: what to send and what it means
   seq.c                 power-up sequencer: step table → next action
   motion.c              burst decode, CPI encode, axis-control byte
   init_table.c          the §6.2 setting as data (see decision 1)
-include/remappr/paw3395_proto.h   the lib's API (headers stay flat)
+lib/paw3395/include/remappr/paw3395_proto.h   the lib's API (headers stay flat)
 tests/paw3395/          native_sim ztest of all of the above
 drivers/input/remappr_paw3395.c   Zephyr glue: SPI, NCS, MOTION, work items
-include/remappr/paw3395.h         runtime setters for the app
+drivers/input/include/remappr/paw3395.h         runtime setters for the app
 dts/bindings/input/pixart,paw3395.yaml
 tests/paw3395_driver/   native_sim, spi-emul fake sensor (as tests/radio_link_spi)
 ```
@@ -127,7 +127,7 @@ swap / invert flags without disturbing its other bits.
   summing deltas meanwhile, so nothing is lost and the app's 16-deep queue
   sees at most one sample per report. (Zephyr's paw32xx re-submits while the
   pin is held, which would overrun that queue behind the blocking USB submit.)
-- Runtime setters in `include/remappr/paw3395.h`: CPI, and the read period
+- Runtime setters in `drivers/input/include/remappr/paw3395.h`: CPI, and the read period
   (the mouse app's report-rate code calls it when the rate changes).
 
 **Devicetree.** On the DK, the mouse overlay gains, on `&arduino_spi` (SPIM3):
@@ -231,7 +231,7 @@ Every section of the PAW3395DM-T6QU datasheet v0.8 that firmware can act on,
 where it lives, and what checks it. "lib" is `lib/paw3395` (pure, tested in
 `tests/paw3395`), "driver" `drivers/input/remappr_paw3395.c` (tested in
 `tests/paw3395_driver`, burst and register-read builds), "API" a call in
-`include/remappr/paw3395.h`, "shell" a `paw3395 …` bench command
+`drivers/input/include/remappr/paw3395.h`, "shell" a `paw3395 …` bench command
 (`tests/hil/mouse/shell.conf`), "DT" a `pixart,paw3395` property.
 
 | Datasheet | What | Where | Checked |

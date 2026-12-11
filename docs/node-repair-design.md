@@ -31,7 +31,7 @@ new dongle has no matching keys, resume fails, repeat. It never reaches
 ### What exists today (verified)
 
 - `enum remappr_link_state { UNPAIRED=0, SEARCHING, SESSION, LINKED }`
-  (`include/remappr/radio_link.h`).
+  (`lib/radio_link/include/remappr/radio_link.h`).
 - `remappr_link_pair_start(link, arm)` sets `link->want_pair` but is gated on
   `state == UNPAIRED` (`lib/radio_link/link.c:77`) — a no-op while bonded.
 - A node reaches `UNPAIRED` **only by booting with no stored bond**
@@ -81,7 +81,7 @@ existing `remappr_link_pair_arm()` → `EVT_PAIR` pattern at `radio_link.c:379`)
 Two, both additive and matching existing patterns.
 
 **a) Keymap behavior `&unpair`** — a new system verb beside `RBH_CLEARSTORAGE`:
-- `include/remappr/behavior_table.h`: add `REMAPPR_SYS_UNPAIR` to the system-act
+- `lib/behavior/include/remappr/behavior_table.h`: add `REMAPPR_SYS_UNPAIR` to the system-act
   enum.
 - `include/dt-bindings/remappr/behavior.h`: `#define RBH_UNPAIR 0x88` (next free
   in the sugar band).
@@ -118,7 +118,7 @@ analogue and would have unblocked the USB-dongle this session.)
 In a split tier the bond lives on the **coprocessor**, not the core MCU
 (`radio_link_spi.c:276`). So `&unpair` pressed on the STM32 core must relay an
 unpair command to the coproc over **SPI link v2**:
-- Add a `SPI_LINK_CMD_UNPAIR` opcode (`include/remappr/spi_link.h` + the host/dev
+- Add a `SPI_LINK_CMD_UNPAIR` opcode (`lib/spi_link/include/remappr/spi_link.h` + the host/dev
   shims in `radio_link_spi.c` / the coproc `spi_host.c`).
 - Core side: the system sink, when `RADIO_LINK_SVC` is the SPI backend, sends the
   command instead of calling the local link.

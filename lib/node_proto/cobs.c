@@ -1,6 +1,6 @@
 /*
  * Remappr node-bus COBS framing — Consistent Overhead Byte Stuffing over the
- * 0x00 delimiter (see include/remappr/node_proto.h, §12). Pure C over flat byte
+ * 0x00 delimiter (see lib/node_proto/include/remappr/node_proto.h, §12). Pure C over flat byte
  * buffers (Zephyr's cobs.h is net_buf-based and not host-fuzzable); fully
  * bounds-checked so remappr_cobs_decode() is safe on arbitrary wire input.
  *

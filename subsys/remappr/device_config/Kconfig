@@ -12,7 +12,7 @@ config REMAPPR_DEVICE_CONFIG
 	  configured by a pushed config: the flash config store, gated on the
 	  image's personality, plus the
 	  control core that answers the config verbs and applies a committed
-	  config through the image's apply() (include/remappr/device_config.h).
+	  config through the image's apply() (subsys/remappr/device_config/include/remappr/device_config.h).
 	  Also answers GET_DIAGNOSTICS when REMAPPR_DIAGNOSTICS_SVC is on (the
 	  mouse, joystick and dongle turn it on; the keyboard has its own). Needs the config_a / config_b partitions.
 
