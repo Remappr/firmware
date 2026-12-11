@@ -34,12 +34,9 @@ void remappr_dongle_usb_nkro_from_config(bool enabled, uint32_t cfg_ver);
  *  (default CONFIG_REMAPPR_DONGLE_HID_SUBMIT_TIMEOUT_MS). */
 void remappr_dongle_usb_set_submit_timeout_ms(uint32_t ms);
 
-/** Signal raised (from USB context) each time the host reads an interface, so
- *  the receiver loop can call remappr_dongle_usb_flush() at once. */
-void remappr_dongle_usb_set_done_signal(struct k_poll_signal *sig);
-
 /** Send the oldest queued report of every interface whose buffer is free.
- *  Never blocks; call when the done signal fires and once per beacon period. */
+ *  Never blocks; call after each app-loop wake (a HID IN completion wakes it)
+ *  and once per beacon period. */
 void remappr_dongle_usb_flush(void);
 
 /* The submit calls below never block past the submit timeout: a report whose
