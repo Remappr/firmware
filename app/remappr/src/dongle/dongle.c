@@ -23,6 +23,7 @@
 #include "bonds.h"
 #include "usb.h"
 
+#include <remappr/app_loop.h>
 #include <remappr/watchdog.h>
 #include <remappr/radio_phy.h>
 
@@ -63,10 +64,6 @@ struct dongle_evt {
 };
 
 K_MSGQ_DEFINE(evt_q, sizeof(struct dongle_evt), CONFIG_REMAPPR_DONGLE_EVT_QUEUE_DEPTH, 4);
-
-/* Raised from USB context when the host reads a HID interface: a report that
- * was waiting for that buffer goes out now, not at the next beacon period. */
-static struct k_poll_signal hid_done_sig = K_POLL_SIGNAL_INITIALIZER(hid_done_sig);
 
 static void radio_rx_cb(uint8_t pipe, const uint8_t *data, uint8_t len, int8_t rssi)
 {
@@ -583,25 +580,16 @@ static void make_addresses(uint8_t base1[4], uint8_t prefixes[8])
 	}
 }
 
-/* Sleep until a radio/button event, a HID completion, or @p timeout (the next
- * beacon), then handle one event and flush the HID queues. One event per pass
- * keeps the beacon check between events; with more queued, k_poll returns at
- * once. Neither step blocks (submit timeout 0), so the queue drains at the
- * rate frames are decoded, not at the host's read rate. */
-static void wait_and_handle(k_timeout_t timeout)
+/* Sleep until a radio/button event, an app-loop wake or @p timeout (the next
+ * beacon), then handle one event and flush the HID queues. The wake comes from
+ * a HID IN completion (usb.c) and from a host control request queued by
+ * control_usb, so neither waits for the next beacon period. One event per
+ * pass keeps the beacon check between events; with more queued, the wait
+ * returns at once. Neither step blocks (submit timeout 0), so the queue drains
+ * at the rate frames are decoded, not at the host's read rate. */
+static void wait_and_handle(uint32_t timeout_us)
 {
-	struct k_poll_event ev[2] = {
-		K_POLL_EVENT_INITIALIZER(K_POLL_TYPE_MSGQ_DATA_AVAILABLE,
-					 K_POLL_MODE_NOTIFY_ONLY, &evt_q),
-		K_POLL_EVENT_INITIALIZER(K_POLL_TYPE_SIGNAL,
-					 K_POLL_MODE_NOTIFY_ONLY, &hid_done_sig),
-	};
-
-	(void)k_poll(ev, ARRAY_SIZE(ev), timeout);
-
-	if (ev[1].state == K_POLL_STATE_SIGNALED) {
-		k_poll_signal_reset(&hid_done_sig);
-	}
+	remappr_app_loop_wait(&evt_q, timeout_us);
 
 	struct dongle_evt evt;
 
@@ -627,7 +615,6 @@ int remappr_dongle_run(void)
 	 * 2.4 GHz receiver (pairing + beaconing are radio-side). Keep going on a
 	 * USB failure rather than killing the receiver — e.g. a host that never
 	 * raises VBUS still leaves the radio link fully functional. */
-	remappr_dongle_usb_set_done_signal(&hid_done_sig);
 	err = remappr_dongle_usb_init();
 	if (err) {
 		LOG_WRN("USB HID unavailable (%d) — running radio-only", err);
@@ -699,7 +686,7 @@ int remappr_dongle_run(void)
 		host_control_poll();
 #endif
 
-		wait_and_handle(K_USEC((uint32_t)(next_beacon - now)));
+		wait_and_handle((uint32_t)(next_beacon - now));
 	}
 
 	return 0;

@@ -17,6 +17,7 @@
 
 #include <string.h>
 
+#include <remappr/app_loop.h>
 #include <remappr/dongle_report_fifo.h>
 #include <remappr/hid_report.h>
 #include <remappr/hid_report_desc.h>
@@ -118,10 +119,6 @@ static uint8_t *const iface_buf[IFACE_COUNT] = {
 #endif
 };
 static struct remappr_rfifo iface_q[IFACE_COUNT];
-/* Raised by every IN completion so the receiver loop drains iface_q[] right
- * away instead of at the next beacon period. */
-static struct k_poll_signal *hid_done_signal;
-
 static enum dongle_iface iface_of(const struct device *dev)
 {
 	for (int i = 0; i < IFACE_COUNT; i++) {
@@ -163,9 +160,8 @@ static void dongle_input_report_done(const struct device *dev,
 {
 	ARG_UNUSED(report);
 	k_sem_give(&iface_free[iface_of(dev)]);
-	if (hid_done_signal != NULL) {
-		k_poll_signal_raise(hid_done_signal, 0);
-	}
+	/* The receiver loop drains iface_q[] now, not at the next beacon period. */
+	remappr_app_loop_wake();
 }
 
 static bool iface_ready(enum dongle_iface i)
@@ -382,11 +378,6 @@ static int iface_send(enum dongle_iface i, const uint8_t *report, size_t len)
 }
 
 /* ---- public API --------------------------------------------------------------- */
-
-void remappr_dongle_usb_set_done_signal(struct k_poll_signal *sig)
-{
-	hid_done_signal = sig;
-}
 
 void remappr_dongle_usb_flush(void)
 {
