@@ -811,6 +811,26 @@ static int service_unsynced(struct remappr_link *link, uint32_t now_us,
 	return rl_emit_listen(link, out, channel);
 }
 
+/* Time from @p epoch_now to the next beacon. The dongle beacons once per dwell
+ * (REMAPPR_RADIO_HOP_PERIODS periods), at the instants the last one anchors. */
+static uint32_t us_to_beacon(const struct remappr_link *link, uint32_t epoch_now)
+{
+	const uint32_t dwell = rl_period_of(link) * REMAPPR_RADIO_HOP_PERIODS;
+
+	return dwell - (epoch_now - link->beacon_epoch) % dwell;
+}
+
+/* Whether a polling node listens for the beacon at about @p beacon_epoch. One
+ * beacon in REMAPPR_LINK_POLL_BEACON_EVERY keeps the clock (40 ppm drifts
+ * ~5 us in 128 ms) and the hop map current; each listen costs a quiet slot and
+ * slower polls around it. Any fixed subset works, so the dwell index is enough. */
+static bool poll_listens_at(const struct remappr_link *link, uint32_t beacon_epoch)
+{
+	const uint32_t dwell = rl_period_of(link) * REMAPPR_RADIO_HOP_PERIODS;
+
+	return (beacon_epoch / dwell) % REMAPPR_LINK_POLL_BEACON_EVERY == 0U;
+}
+
 int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 			 struct remappr_link_out *out)
 {
@@ -948,6 +968,24 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		ctrl_retry(link);
 	}
 
+	/* S2: while polling, the last owner slot before a listened-for beacon
+	 * (poll_listens_at) stays quiet and the receiver waits on the beacon's
+	 * channel (each beacon opens a dwell on a new one). A poll in that slot
+	 * kept the radio busy through the beacon (TX, ACK wait and the receive
+	 * re-init take ~1.2 ms), so a polling node heard about one beacon a second,
+	 * its clock drifted, and around each channel change its polls missed: a
+	 * ~7 ms downlink blackout per dwell. */
+	if (link->polling && link->state == REMAPPR_LINK_LINKED) {
+		const uint32_t to = us_to_beacon(link, epoch_now);
+
+		if (to <= link->cfg.tdma.tick_us * link->cfg.tdma.kbd_every &&
+		    poll_listens_at(link, epoch_now + to)) {
+			link->listen_any = false;
+			return acts | rl_emit_listen(link, out,
+						     rl_channel_for_epoch(link, epoch_now + to));
+		}
+	}
+
 	/* At most one transmission per call (§15 slot discipline). The owner of
 	 * the slot we currently sit in gates the TX — see rl_in_owner_slot() for why
 	 * a "next slot starts exactly now" test cannot work on real hardware. */
@@ -1071,14 +1109,6 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	return acts;
 }
 
-/* Time from @p epoch_now to the next beacon. The dongle beacons once per dwell
- * (REMAPPR_RADIO_HOP_PERIODS periods), at the instants the last one anchors. */
-static uint32_t us_to_beacon(const struct remappr_link *link, uint32_t epoch_now)
-{
-	const uint32_t dwell = rl_period_of(link) * REMAPPR_RADIO_HOP_PERIODS;
-
-	return dwell - (epoch_now - link->beacon_epoch) % dwell;
-}
 
 /* The radio may stay transmitting after this pass's frame: a poll window is
  * open on a synced link, and the beacon is neither due within the guard (the
@@ -1092,9 +1122,13 @@ bool rl_ptx_hold_ok(const struct remappr_link *link, uint32_t now_us)
 	}
 	const uint32_t slot = link->cfg.tdma.tick_us * link->cfg.tdma.kbd_every;
 	const uint32_t dwell = rl_period_of(link) * REMAPPR_RADIO_HOP_PERIODS;
-	const uint32_t to = us_to_beacon(link, rl_epoch_at(link, now_us));
+	const uint32_t epoch_now = rl_epoch_at(link, now_us);
+	const uint32_t to = us_to_beacon(link, epoch_now);
+	const bool before = to <= REMAPPR_LINK_PTX_GUARD_SLOTS * slot &&
+			    poll_listens_at(link, epoch_now + to);
+	const bool after = dwell - to <= slot && poll_listens_at(link, epoch_now + to - dwell);
 
-	return to > REMAPPR_LINK_PTX_GUARD_SLOTS * slot && dwell - to > slot;
+	return !before && !after;
 }
 
 /* Earliest local time of the next epoch-grid slot for @p owner strictly
@@ -1157,9 +1191,12 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 	if (link->ptx_held) {
 		const uint32_t guard = REMAPPR_LINK_PTX_GUARD_SLOTS *
 				       link->cfg.tdma.tick_us * link->cfg.tdma.kbd_every;
-		const uint32_t to = us_to_beacon(link, rl_epoch_at(link, now_us));
+		const uint32_t epoch_now = rl_epoch_at(link, now_us);
+		const uint32_t to = us_to_beacon(link, epoch_now);
 
-		at = earlier(now_us, at, now_us + ((to > guard) ? to - guard : 0U));
+		if (poll_listens_at(link, epoch_now + to)) {
+			at = earlier(now_us, at, now_us + ((to > guard) ? to - guard : 0U));
+		}
 	}
 
 	if (link->pend_len > 0U) {
