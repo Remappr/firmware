@@ -136,6 +136,10 @@ struct remappr_link_out {
 	uint8_t tx_channel;
 	struct remappr_link_bond bond;
 	uint8_t listen_channel;
+	/* With ACT_TX: keep the radio transmitting after this frame instead of
+	 * going back to receive (radio_phy.h tx_hold). Set while a poll window is
+	 * open, outside the beacon's neighbourhood; ACT_LISTEN ends it. */
+	bool tx_hold;
 	/* Decrypted inbound control frame (RUCP §6 relay), valid on ACT_CTRL_RX:
 	 * the verbatim 0xE2 RUCP frame the dongle sealed toward this node. */
 	uint8_t ctrl[REMAPPR_RADIO_CTRL_MAX];
@@ -348,6 +352,9 @@ struct remappr_link {
 	 * open while a reply is staged; kbd_tx.poll_us is set while it is. */
 	bool     polling;
 	uint32_t poll_until_us;
+	/* The last TX asked the radio to stay transmitting (out.tx_hold): it hears
+	 * no beacon until the next listen. */
+	bool     ptx_held;
 	/* §9.2 FRAG tail: sealed reply frames waiting to be promoted into ctrl_pend
 	 * as each in-flight frame ACKs (ring; ctrl_pend is the head/frame-in-flight,
 	 * these are the 1..N behind it). remappr_link_send_ctrl seals a fragment into

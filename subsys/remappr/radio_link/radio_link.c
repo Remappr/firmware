@@ -355,6 +355,9 @@ static void execute_actions(int acts, const struct remappr_link_out *out)
 	}
 
 	if (acts & REMAPPR_LINK_ACT_TX) {
+		if (remappr_phy_dev.tx_hold != NULL) {
+			(void)remappr_phy_dev.tx_hold(out->tx_hold);
+		}
 		err = remappr_phy_dev.tx(out->tx_pipe, out->tx_channel,
 					 out->tx, out->tx_len);
 		if (err == REMAPPR_PHY_TX_ACKED) {
