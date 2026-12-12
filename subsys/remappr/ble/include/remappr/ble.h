@@ -148,6 +148,15 @@ int remappr_ble_prev_profile(void);
 /** Clear (unbond) slot @p idx and apply the result. Returns 0 or -EINVAL. */
 int remappr_ble_clear_profile(uint8_t idx);
 
+/**
+ * Host link mode (link speed plan S6): @p fast asks the host for a 7.5 ms
+ * interval with peripheral latency 0; otherwise the build's battery values
+ * (CONFIG_BT_PERIPHERAL_PREF_*). Requested once each host link is encrypted
+ * and, on a change, at once on the live link. A host may refuse (Apple hosts
+ * refuse intervals under 15 ms): the link then keeps its parameters.
+ */
+void remappr_ble_set_host_fast(bool fast);
+
 #ifdef __cplusplus
 }
 #endif

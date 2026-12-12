@@ -110,6 +110,26 @@ ms with peripheral latency 30 (`CONFIG_BT_PERIPHERAL_PREF_*`). This becomes a
 user choice, *fast* (7.5 ms, latency 0) or *battery* (today's values), set
 through the config blob.
 
+Sub-rulings (2026-12-12, all recommendations taken):
+1. **Where.** Knob 8 `BLE_HOST_MODE` of `TBL_LINK_PROFILE` (0 battery, 1 fast),
+   not `TBL_RADIO`: that table is only read with the 2.4 GHz link built in, and
+   it is the one forwarded to the radio coprocessor, which has no BLE. Every
+   base profile is battery; fast is an override, so it is not tied to the
+   gaming profile's wired-power rule. The keyboard applies it from its own
+   config consumer, so a BLE keyboard without a node bus gets it too.
+2. **Live link.** The BLE glue sends the connection parameter request itself,
+   once the host link is encrypted and again when the mode changes;
+   `BT_GAP_AUTO_UPDATE_CONN_PARAMS` is off, or the stack's request 5 s after
+   connecting would put a fast link back on battery. Battery keeps the build's
+   `BT_PERIPHERAL_PREF_*` values; fast is 7.5 ms exactly, latency 0, same 4 s
+   timeout. A host may refuse (Apple hosts refuse intervals under 15 ms); the
+   link then keeps its parameters.
+3. **Split board.** No SPI change: the BLE coprocessor image is the stock
+   `bt-hci-spi` controller and the host runs on the main MCU, which sends the
+   request as an ordinary HCI command.
+4. **Host mirrors.** The knob name in `tools/control_cli` and the client's
+   link-profile knob list and editor fields.
+
 **S7. Already fast; no change planned.**
 - The wired node bus is < 1 ms; its baud is already a link-profile setting.
 - The ESB peer is < 2 ms.
@@ -127,7 +147,7 @@ The house rules decide where each setting lives:
 |---|---|---|
 | Downlink poll rate while active (S2) | `TBL_RADIO`, per node | Speed against battery is a user choice; only the node acts on it |
 | Keepalive when idle | `TBL_RADIO` (already there) | Unchanged |
-| BLE host link mode, fast/battery (S6) | `TBL_RADIO` or the BLE profile settings | User choice |
+| BLE host link mode, fast/battery (S6) | `TBL_LINK_PROFILE` knob 8 (S6 sub-ruling 1) | User choice |
 | TDMA grid: tick, keyboard cadence | Kconfig today | Both ends must match; changing it needs the beacon to carry it (Q4) |
 | Channel dwell | fixed `#define` | Shared schedule, hardware-limited; S1 removes the need to change it |
 
