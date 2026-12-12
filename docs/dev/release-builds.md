@@ -15,7 +15,7 @@ defaults do not change. The snippet is the only switch.
    The key type must match the board's MCUboot signature type (table below):
 
    ```sh
-   python3 bootloader/mcuboot/scripts/imgtool.py keygen -t rsa-2048 \
+   python3 bootloader/mcuboot/scripts/imgtool.py keygen -t ecdsa-p256 \
    	-k ~/keys/remappr-u5.pem
    ```
 
@@ -41,11 +41,12 @@ it, and release images do not boot on a dev-key bootloader.
 
 | Board | MCUboot | Signature type | `imgtool keygen -t` |
 | --- | --- | --- | --- |
-| `nucleo_u5a5zj_q`, `nucleo_u575zi_q` | yes | RSA-2048 | `rsa-2048` |
-| `nrf54lm20dk/nrf54lm20a/cpuapp` | yes | ED25519 | `ed25519` |
+| `nucleo_u5a5zj_q`, `nucleo_u575zi_q`, `nrf54lm20dk/nrf54lm20a/cpuapp` | yes | ECDSA P-256 | `ecdsa-p256` |
 | `nrf52840dk/nrf52840`, `nrf52840dongle/nrf52840`, `promicro_nrf52840/nrf52840/uf2` | no | none (image not signed) | none |
 
-The signature type comes from the board's sysbuild defaults. To check it, look
+The signature type and the dev key come from the preset's image class
+(`app/remappr/Kconfig.sysbuild`, one key per class in `keys/dev/`, which a
+release build refuses). To check it, look
 for `SB_CONFIG_BOOT_SIGNATURE_TYPE_*` in `<build>/zephyr/.config`.
 
 ## What the snippet changes

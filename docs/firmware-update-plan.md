@@ -39,7 +39,7 @@ Every board in the repo, plus the planned K5 v2 port:
 
 | Device | Board | Chip | Bootloader on the board today | Software way in today |
 | --- | --- | --- | --- | --- |
-| keyboard main MCU | nucleo_u5a5zj_q, nucleo_u575zi_q | STM32U5 | MCUboot (swap-using-move, MCUboot's public **dev** RSA-2048 key), and ST's ROM bootloader, which is always there | none (`&bootloader` key only reboots, `kb_sinks.c:137`) |
+| keyboard main MCU | nucleo_u5a5zj_q, nucleo_u575zi_q | STM32U5 | MCUboot (swap-using-move, the keyboard class's ECDSA P-256 dev key in `keys/dev/`, phase 1b), and ST's ROM bootloader, which is always there | none (`&bootloader` key only reboots, `kb_sinks.c:137`) |
 | keyboard (one chip) | nrf54lm20dk | nRF54LM20 | MCUboot (built, no silicon on the bench) | none |
 | keyboard (one chip) | promicro_nrf52840/uf2 (nice!nano class) | nRF52840 | Adafruit nRF52 bootloader (UF2 drive), factory | none declared (the bootloader takes GPREGRET `0x57`) |
 | keyboard (one chip) | nrf52840dk | nRF52840 | none; the DK's J-Link | dev only |
@@ -330,8 +330,14 @@ D4's "one key per device type" is one key per **image class**, and the image
 class is the build's preset (ruled v0.8): `keyboard`, `mouse`, `joystick`,
 `dongle`, `coproc`. The preset's config names its class, and sysbuild picks
 that class's key file
-(`SB_CONFIG_BOOT_SIGNATURE_KEY_FILE`). The class goes into the image's TLVs and
-into `FW_GET_INFO`. What the device *is* (personality, role) is what
+(`SB_CONFIG_BOOT_SIGNATURE_KEY_FILE`). The class goes into `FW_GET_INFO` and,
+from phase 2 where `FW_APPLY` reads it, into the image's TLVs.
+
+As built in 1b: a sysbuild choice `REMAPPR_IMAGE_CLASS_*` in
+`app/remappr/Kconfig.sysbuild`, set by each preset's `sysbuild_<preset>.conf`,
+picks ECDSA P-256 and `keys/dev/<class>.pem` on MCUboot builds. The app still
+derives its class from its own Kconfig; `tools/fwpkg` fails a build where the
+two disagree. What the device *is* (personality, role) is what
 `GET_PERSONALITY_MAP` already reports; there is no new device-type enum.
 
 ### Getting into update mode
@@ -901,7 +907,16 @@ product hand overlays are deleted; bench fixtures stay.
    - **1b, keys and packages.** An image class per preset and an ECDSA dev key
      per class in `keys/dev/` (D4); `tools/fwpkg` and the package. *Done when*
      CI builds a package for each board and `tools/fwpkg` checks its own
-     output.
+     output. Built: `tools/fwpkg/fwpkg.py pack` makes one package per
+     sysbuild build (every hardware twister scenario; one with no route is
+     marked `probe_only`), `verify` checks it, and `hardware.yml` runs both.
+     Route to file: `remappr-slot` (derived from MCUboot + slot 1) the signed
+     app; `usb-dfuse` the MCUboot + app image over boot and slot 0 on an
+     MCUboot board, else the raw app; `uf2` Zephyr's UF2; `nordic-dfu` an
+     nrfutil-format zip that fwpkg writes itself. The 1b manifest holds the
+     identity (hardware hash null until 1c), the routes and the files, signed
+     with the dev manifest key; version ranges and ordering wait for the
+     phases that read them.
    - **1c, cross-repo.** The JSON schema's `update` section, board-gen emitting
      it and the build identity (hardware hash), the importer's bootloader-name
      map, and track J1 (the coverage check and the build recipe). *Done when* a

@@ -66,6 +66,27 @@ jobs:
         if: always()
         run: python3 remappr-firmware/tools/ci/symbol_absence.py twister-hw
 
+      # One firmware update package per build, with exactly the files its
+      # update routes need, then the same checks the app makes before it
+      # installs one (docs/firmware-update-plan.md, "Release package"). Dev
+      # keys (keys/dev/); a release signs with its own (phase 6).
+      - name: Firmware update packages
+        if: always()
+        env:
+          ZEPHYR_BASE: ${{ github.workspace }}/zephyr
+        run: |
+          python3 remappr-firmware/tools/fwpkg/fwpkg.py pack twister-hw packages
+          python3 remappr-firmware/tools/fwpkg/fwpkg.py verify packages/*.remappr-fw
+
+      - name: Upload the packages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-packages
+          path: packages/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload size report
         if: always()
         uses: actions/upload-artifact@v4
