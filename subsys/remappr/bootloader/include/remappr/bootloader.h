@@ -68,6 +68,8 @@ int remappr_bootloader_enter(uint32_t delay_ms);
 #define REMAPPR_FW_INFO_BOARD   0x03U /* Zephyr board target, ASCII */
 #define REMAPPR_FW_INFO_VERSION 0x04U /* u8 image (0 main, 1 coproc), major, minor, patch */
 #define REMAPPR_FW_INFO_ROUTE   0x05U /* u8 index, kind, flags, manual, u16 vid, u16 pid LE */
+#define REMAPPR_FW_INFO_HW_HASH 0x06U /* 32 B hardware hash (remappr,build-identity) */
+#define REMAPPR_FW_INFO_SOURCE  0x07U /* ASCII: official:<product> | community:<id> | local */
 
 #define REMAPPR_FW_CLASS_SIM      0U
 #define REMAPPR_FW_CLASS_KEYBOARD 1U
@@ -80,7 +82,7 @@ int remappr_bootloader_enter(uint32_t delay_ms);
 #define REMAPPR_FW_INFO_IMAGE_COPROC 1U
 
 /** The whole record list fits this. */
-#define REMAPPR_FW_INFO_MAX 160U
+#define REMAPPR_FW_INFO_MAX 192U
 
 /**
  * Build the FW_GET_INFO record list into @p buf. @return its length, or 0 when

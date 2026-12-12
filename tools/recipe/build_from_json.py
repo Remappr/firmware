@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Build a device from the recipe board-gen writes (build.json, track J1).
+
+  build_from_json.py <bundle dir or build.json> [--out DIR] [--fw DIR] [--run]
+
+The bundle is board-gen's output: build.json beside boards/shields/<shield>/.
+Prints one `west build` command per image (or runs them with --run). The traps
+live here once: the shield is image-scoped (-D<image>_SHIELD), snippets go
+before `--`, and the bundle is a BOARD_ROOT so Zephyr finds its shield.
+
+build.json (format 1):
+  {"format": 1, "images": [{"name": "main", "app": "app/remappr",
+    "board": "<Zephyr board target>", "preset": "<FILE_SUFFIX>",
+    "shield": "<shield>", "snippets": [...], "extraConf": [...],
+    "sysbuild": {"<SB_CONFIG_ name without prefix>": "y" | "<string>"}}]}
+"""
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+
+FW = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def commands(recipe, bundle, fw, out):
+    if recipe.get("format") != 1:
+        raise ValueError(f"build.json format {recipe.get('format')}, this tool reads 1")
+    cmds = []
+    for img in recipe["images"]:
+        app_dir = os.path.join(fw, img["app"])
+        image = os.path.basename(img["app"])
+        cmd = ["west", "build", "-p", "always", "--sysbuild", "-b", img["board"],
+               "-d", os.path.join(out, img["name"]), app_dir]
+        for s in img.get("snippets", []):
+            cmd += ["-S", s]
+        cmd += ["--", f"-DFILE_SUFFIX={img['preset']}", f"-DBOARD_ROOT={bundle}"]
+        if img.get("shield"):
+            cmd.append(f"-D{image}_SHIELD={img['shield']}")
+        if img.get("extraConf"):
+            confs = ";".join(os.path.join(bundle, c) for c in img["extraConf"])
+            cmd.append(f"-D{image}_EXTRA_CONF_FILE={confs}")
+        for k, v in sorted(img.get("sysbuild", {}).items()):
+            cmd.append(f"-DSB_CONFIG_{k}={v}")
+        cmds.append(cmd)
+    return cmds
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("recipe", help="bundle dir (holding build.json) or build.json")
+    ap.add_argument("--out", default="build", help="build dir root (one subdir per image)")
+    ap.add_argument("--fw", default=FW, help="firmware tree (default: this one)")
+    ap.add_argument("--run", action="store_true", help="run the builds")
+    a = ap.parse_args(argv)
+    path = os.path.join(a.recipe, "build.json") if os.path.isdir(a.recipe) else a.recipe
+    with open(path) as f:
+        recipe = json.load(f)
+    try:
+        cmds = commands(recipe, os.path.abspath(os.path.dirname(path)), a.fw, a.out)
+    except (ValueError, KeyError) as e:
+        sys.exit(f"build_from_json: {e}")
+    for cmd in cmds:
+        print(shlex.join(cmd))
+        if a.run:
+            subprocess.run(cmd, check=True)
+
+
+if __name__ == "__main__":
+    main()

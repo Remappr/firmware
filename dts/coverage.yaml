@@ -1,0 +1,78 @@
+# Which compatibles a product JSON can reach (firmware update plan, track J1).
+# SPDX-License-Identifier: Apache-2.0
+#
+# Every binding in dts/bindings/ and every compatible an overlay, snippet,
+# shield or catalog entry here uses has one entry. tools/ci/coverage_check.py
+# fails a pull request that adds one without an entry; the client library's
+# board-gen tests fail when board-gen emits a compatible that is not listed
+# here with `emitter: board-gen`.
+#
+#   kind     hardware        a part of the device: the JSON must reach it
+#            default-keymap  the built-in keymap used when no blob is stored
+#            catalog         bootloader catalog (dts/remappr/fw-update/)
+#            build           what the build was made from
+#            plumbing        the same for every board of an app, or board memory
+#                            layout kept in this repo's board files
+#            bench-only      never in a product JSON
+#   emitter  board-gen       board-gen writes it from the JSON
+#            todo <step>     not yet: the track J step that adds it
+#            none            nothing to emit (plumbing, bench-only)
+
+# --- hardware ---------------------------------------------------------------
+remappr,kbd-matrix:      {kind: hardware, emitter: board-gen}
+gpio-kbd-matrix:         {kind: hardware, emitter: todo J2}
+remappr,battery:         {kind: hardware, emitter: board-gen}
+remappr,status-led:      {kind: hardware, emitter: board-gen}
+gpio-leds:               {kind: hardware, emitter: board-gen}
+remappr,power-off:       {kind: hardware, emitter: board-gen}
+remappr,extra-input:     {kind: hardware, emitter: board-gen}
+gpio-keys:               {kind: hardware, emitter: board-gen}
+remappr,slider:          {kind: hardware, emitter: board-gen}
+analog-axis:             {kind: hardware, emitter: todo J2}
+gpio-qdec:               {kind: hardware, emitter: board-gen}
+worldsemi,ws2812-spi:    {kind: hardware, emitter: board-gen}
+remappr,led-zone:        {kind: hardware, emitter: board-gen}
+remappr,haptic:          {kind: hardware, emitter: board-gen}
+remappr,display:         {kind: hardware, emitter: board-gen}
+solomon,ssd1306fb:       {kind: hardware, emitter: board-gen}
+sinowealth,sh1106:       {kind: hardware, emitter: board-gen}
+gooddisplay,il0323:      {kind: hardware, emitter: board-gen}
+sharp,ls0xx:             {kind: hardware, emitter: board-gen}
+remappr,capabilities:    {kind: hardware, emitter: todo J2}
+remappr,input-layout:    {kind: hardware, emitter: todo J2}
+remappr,side-parts:      {kind: hardware, emitter: board-gen}
+remappr,mouse:           {kind: hardware, emitter: board-gen}
+pixart,paw3395:          {kind: hardware, emitter: board-gen}
+remappr,cluster-port:    {kind: hardware, emitter: board-gen}
+remappr,node-bus-port:   {kind: hardware, emitter: board-gen}
+remappr,spi-link:        {kind: hardware, emitter: board-gen}
+nordic,nrf-spim:         {kind: hardware, emitter: board-gen}
+remappr,radio-coproc:    {kind: hardware, emitter: todo J3}
+nordic,nrf-spis:         {kind: hardware, emitter: todo J3}
+zephyr,bt-hci-spi:       {kind: hardware, emitter: todo J3}
+remappr,radio-config:    {kind: hardware, emitter: board-gen}
+remappr,fw-update:       {kind: hardware, emitter: board-gen}
+
+# --- default keymap ---------------------------------------------------------
+remappr,keymap:          {kind: default-keymap, emitter: board-gen}
+remappr,keymap-layer:    {kind: default-keymap, emitter: board-gen}
+input-keymap:            {kind: default-keymap, emitter: board-gen}
+remappr,action-0:        {kind: default-keymap, emitter: todo J2}
+remappr,action-1:        {kind: default-keymap, emitter: todo J2}
+remappr,action-2:        {kind: default-keymap, emitter: todo J2}
+remappr,key-attr:        {kind: default-keymap, emitter: todo J2}
+remappr,macro:           {kind: default-keymap, emitter: todo J2}
+remappr,macro-step:      {kind: default-keymap, emitter: todo J2}
+remappr,macro-step-0:    {kind: default-keymap, emitter: todo J2}
+remappr,modswap:         {kind: default-keymap, emitter: todo J2}
+remappr,multitap:        {kind: default-keymap, emitter: todo J2}
+remappr,type:            {kind: default-keymap, emitter: todo J2}
+
+# --- catalog, build, plumbing, bench ----------------------------------------
+remappr,fw-route:        {kind: catalog, emitter: board-gen}
+remappr,build-identity:  {kind: build, emitter: board-gen}
+zephyr,hid-device:       {kind: plumbing, emitter: none}
+zephyr,memory-region:    {kind: plumbing, emitter: none}
+zephyr,retained-ram:     {kind: plumbing, emitter: none}
+mmio-sram:               {kind: plumbing, emitter: none}
+zephyr,native-pty-uart:  {kind: bench-only, emitter: none}

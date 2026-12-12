@@ -58,6 +58,7 @@ CMD_FW_GET_INFO = 0x0A       # COMMON open read: arg u16 offset -> u16 total + r
 CMD_ENTER_BOOTLOADER = 0x0B  # COMMON sealed: arg u8 route + b"DFU!"
 FW_ENTER_GUARD = b"DFU!"
 FW_INFO_CLASS, FW_INFO_UNIT_ID, FW_INFO_BOARD, FW_INFO_VERSION, FW_INFO_ROUTE = 1, 2, 3, 4, 5
+FW_INFO_HW_HASH, FW_INFO_SOURCE = 6, 7
 FW_CLASSES = {0: "sim", 1: "keyboard", 2: "mouse", 3: "joystick", 4: "dongle", 5: "coproc"}
 FW_ROUTE_KINDS = {1: "usb-dfu", 2: "usb-dfuse", 3: "uf2", 4: "nordic-dfu",
                   5: "mcuboot-serial", 6: "wb32-dfu"}
