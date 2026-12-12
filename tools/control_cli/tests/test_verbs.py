@@ -265,7 +265,8 @@ def test_via_member_relay_refusal(node, link):
 def test_fw_info_pages_and_enter_bootloader(node, link, capsys):
     # Firmware update plan, phase 1a: the record list comes in pages of 10 B here.
     recs = (bytes([1, 1, 1]) + bytes([3, 4]) + b"u5a5" + bytes([4, 4, 0, 0, 1, 0]) +
-            bytes([5, 8, 0, 2, 0x07, 4]) + struct.pack("<HH", 0x0483, 0xDF11) + bytes([0x7E, 1, 9]))
+            bytes([5, 8, 0, 2, 0x07, 4]) + struct.pack("<HH", 0x0483, 0xDF11) + bytes([0x7E, 1, 9]) +
+            bytes([6, 32]) + bytes(range(32)) + bytes([7, 5]) + b"local")
 
     def page(a, _t):
         off = struct.unpack("<H", a)[0]
@@ -277,6 +278,7 @@ def test_fw_info_pages_and_enter_bootloader(node, link, capsys):
     assert "version     : main 0.1.0" in out
     assert "route 0     : usb-dfuse 0483:df11, software entry; by hand: boot-pin-at-reset" in out
     assert "record 0x7e  : 09" in out
+    assert f"hw hash     : {bytes(range(32)).hex()}" in out and "source      : local" in out
 
     got = []
     node.handlers[(NS_COMMON, 0x0B)] = lambda a, t: (got.append(a), (OK, b""))[1]

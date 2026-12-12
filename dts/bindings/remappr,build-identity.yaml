@@ -1,0 +1,34 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  What this build was made from (firmware update plan, "Build identity"),
+  written by board-gen from the product JSON. FW_GET_INFO reports it and
+  tools/fwpkg copies it into the package manifest, so the app can ask for "the
+  newest firmware for this board and hardware hash". A hand-written overlay has
+  no such node: the device then reports no hash.
+
+      build-identity {
+          compatible = "remappr,build-identity";
+          hw-hash = [ 3f 1c ... ];   /* 32 bytes */
+          source = "local";
+      };
+
+  The firmware version and the board target come from the build itself.
+
+compatible: "remappr,build-identity"
+
+properties:
+  hw-hash:
+    type: uint8-array
+    required: true
+    description: |
+      SHA-256 of the canonical form of the JSON fields board-gen reads, keymap
+      excluded (32 bytes).
+
+  source:
+    type: string
+    required: true
+    description: |
+      Where the JSON came from: "official:<product>", "community:<id>" or
+      "local".

@@ -3806,11 +3806,26 @@ ZTEST(control, test_fw_get_info_lists_identity_and_routes)
 	} while (got < total);
 	zassert_equal(got, total, "pages add up");
 
-	/* Walk the records: class first, then the route. */
+	/* Walk the records: class first, then the identity and the route. */
 	bool route_seen = false;
+	bool hash_seen = false;
+	bool source_seen = false;
 
 	zassert_equal(all[0], REMAPPR_FW_INFO_CLASS, "class record first");
 	for (size_t o = 0; o + 2U <= total; o += 2U + all[o + 1]) {
+		if (all[o] == REMAPPR_FW_INFO_HW_HASH) {
+			zassert_equal(all[o + 1], 32, "hash record is 32 bytes");
+			zassert_equal(all[o + 2], 0x00, "hash byte 0");
+			zassert_equal(all[o + 2 + 31], 0x1f, "hash byte 31");
+			hash_seen = true;
+			continue;
+		}
+		if (all[o] == REMAPPR_FW_INFO_SOURCE) {
+			zassert_equal(all[o + 1], 5, "source length");
+			zassert_mem_equal(&all[o + 2], "local", 5, "source");
+			source_seen = true;
+			continue;
+		}
 		if (all[o] != REMAPPR_FW_INFO_ROUTE) {
 			continue;
 		}
@@ -3827,6 +3842,7 @@ ZTEST(control, test_fw_get_info_lists_identity_and_routes)
 		route_seen = true;
 	}
 	zassert_true(route_seen, "the overlay's route is listed");
+	zassert_true(hash_seen && source_seen, "the build identity is listed");
 
 	/* Past the end: refused. */
 	const uint8_t past[2] = {(uint8_t)(total + 1U), (uint8_t)((total + 1U) >> 8)};

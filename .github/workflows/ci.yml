@@ -105,7 +105,7 @@ jobs:
         run: pip install ruff pytest cryptography pyelftools pyyaml intelhex
 
       - name: Lint
-        run: ruff check tools/control_cli tools/behaviors tools/fwpkg
+        run: ruff check tools/control_cli tools/behaviors tools/fwpkg tools/recipe tools/ci/coverage_check.py
 
       - name: Tests
         working-directory: tools/control_cli
@@ -119,6 +119,9 @@ jobs:
 
       - name: Firmware package tests
         run: python -m pytest -q tools/fwpkg/tests
+
+      - name: Build recipe tests
+        run: python -m pytest -q tools/recipe/tests
 
   format-check:
     # Non-blocking: reports clang-format diffs on the repo's own C sources so
