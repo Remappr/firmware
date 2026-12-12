@@ -632,11 +632,19 @@ static void settings_apply(void)
 	remappr_link_set_tuning(&link, (uint32_t)s.keepalive_ms * 1000U,
 				(uint32_t)s.beacon_loss_ms * 1000U,
 				s.input_repeats);
+	/* S2 poll window; unlike the knobs above, a set 0 means "off". */
+	const uint32_t poll_ms = (s.set & REMAPPR_RADIO_SET_POLL) ? s.poll_ms
+								   : REMAPPR_RADIO_POLL_MS_DEFAULT;
+	const uint32_t linger_ms = (s.set & REMAPPR_RADIO_SET_POLL_LINGER)
+					   ? s.poll_linger_ms
+					   : REMAPPR_RADIO_POLL_LINGER_MS_DEFAULT;
+
+	remappr_link_set_poll(&link, poll_ms * 1000U, linger_ms * 1000U);
 	auto_pair_sync();
 	LOG_INF("Radio settings: keepalive %u ms, beacon loss %u ms, %u repeats, "
-		"auto-pair %s",
+		"poll %u ms for %u ms, auto-pair %s",
 		link.cfg.kbd_tx.keepalive_us / 1000U, link.cfg.beacon_loss_us / 1000U,
-		link.cfg.input_repeats, auto_pair_wanted(&s) ? "on" : "off");
+		link.cfg.input_repeats, poll_ms, linger_ms, auto_pair_wanted(&s) ? "on" : "off");
 }
 
 #if defined(CONFIG_REMAPPR_BATTERY_SVC)

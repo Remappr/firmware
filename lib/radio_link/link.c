@@ -96,6 +96,41 @@ void rl_ctrl_clear(struct remappr_link *link)
 	link->ctrl_q_count = 0U;
 }
 
+void rl_poll_open(struct remappr_link *link, uint32_t now_us)
+{
+	if (link->cfg.poll_us == 0U) {
+		return;
+	}
+	if (!link->kbd_tx.ever_sent) {
+		remappr_kbd_tx_change(&link->kbd_tx); /* polls need a state frame to repeat */
+	}
+	link->polling = true;
+	link->poll_until_us = now_us + link->cfg.poll_linger_us;
+	link->kbd_tx.poll_us = link->cfg.poll_us;
+}
+
+void rl_poll_expire(struct remappr_link *link, uint32_t now_us)
+{
+	if (link->polling && link->ctrl_pend_len == 0U &&
+	    (int32_t)(now_us - link->poll_until_us) >= 0) {
+		link->polling = false;
+		link->kbd_tx.poll_us = 0U;
+	}
+}
+
+void remappr_link_set_poll(struct remappr_link *link, uint32_t poll_us, uint32_t linger_us)
+{
+	if (link == NULL) {
+		return;
+	}
+	link->cfg.poll_us = poll_us;
+	link->cfg.poll_linger_us = linger_us;
+	if (poll_us == 0U) {
+		link->polling = false;
+		link->kbd_tx.poll_us = 0U;
+	}
+}
+
 /* (Re-)issue the handshake frame the current state owes: PAIR_REQ while
  * pairing is armed, SESSION_REQ while resuming. Fresh crypto each time —
  * a retry is a new exchange, not a byte-replay. */

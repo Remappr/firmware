@@ -49,10 +49,10 @@ void remappr_kbd_tx_set_held(struct remappr_kbd_tx *t, bool held)
 
 uint32_t remappr_kbd_tx_keepalive_us(const struct remappr_kbd_tx *t)
 {
-	if (!t->held) {
-		return t->cfg->keepalive_us;
-	}
-	return MIN(t->cfg->keepalive_us, REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX);
+	uint32_t us = t->held ? MIN(t->cfg->keepalive_us, REMAPPR_RADIO_KEEPALIVE_HELD_US_MAX)
+			      : t->cfg->keepalive_us;
+
+	return (t->poll_us > 0U) ? MIN(us, t->poll_us) : us;
 }
 
 void remappr_kbd_tx_sent(struct remappr_kbd_tx *t, uint32_t now_us)

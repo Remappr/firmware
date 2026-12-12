@@ -114,7 +114,9 @@ config REMAPPR_RADIO_PHY_ACK_LINK
 	  The ACK-payload modes of the PHY (radio_phy.h ptx_init, ack_put...):
 	  the hub stays in receive and sends its downlinks in ACK payloads, the
 	  device only transmits. Selected by the ESB peer link
-	  (REMAPPR_CLUSTER_ESB_PEER, §8.4); the dongle link never uses them.
+	  (REMAPPR_CLUSTER_ESB_PEER, §8.4), and by the dongle for its control
+	  downlinks (REMAPPR_DONGLE_ACK_DOWNLINK), which mixes ack_put with the
+	  beacon window ops.
 
 rsource "nordic/Kconfig.family"
 rsource "mock/Kconfig.family"

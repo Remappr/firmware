@@ -48,6 +48,7 @@ def test_builder_refuses_values_that_do_not_fit(put, v):
     (make_dongle_blob, ["--hid-submit-ms", "300"]),     # was masked to 44
     (make_dongle_blob, ["--failsafe-ms", "10"]),
     (make_radio_blob, ["--keepalive-ms", "5"]),
+    (make_radio_blob, ["--poll-ms", "41"]),
     (make_mouse_blob, ["--scroll-div", "17"]),
     (make_mouse_blob, ["--radio-input-repeats", "9"]),
     (make_mouse_blob, ["--button-map", "1,0,2,3,4,5,6,9"]),
@@ -59,6 +60,16 @@ def test_out_of_range_options_fail_before_writing(tmp_path, monkeypatch, module,
     with pytest.raises(SystemExit):
         build(tmp_path, monkeypatch, module, "--version", "2", *argv)
     assert not (tmp_path / "b.rmbc").exists()
+
+
+def test_radio_poll_fields_ride_the_12_byte_form(tmp_path, monkeypatch):
+    """Link speed plan S2: --poll-ms / --poll-linger-ms fill bytes 8..11 and their set bits."""
+    blob = build(tmp_path, monkeypatch, make_radio_blob, "--version", "2",
+                 "--poll-ms", "2", "--poll-linger-ms", "400")
+    ver, payload = tables(blob)[make_radio_blob.TBL_RADIO]
+    assert ver == 1
+    assert payload == struct.pack("<HBBHHHH", make_radio_blob.SET_POLL |
+                                  make_radio_blob.SET_POLL_LINGER, 0, 0, 0, 0, 2, 400)
 
 
 # ---- TBL_PART -----------------------------------------------------------------
