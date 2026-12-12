@@ -1,26 +1,45 @@
-# Remappr bootloader entry (subsys/remappr/bootloader/include/remappr/bootloader.h).
+# Remappr firmware update routes (subsys/remappr/bootloader/include/remappr/bootloader.h).
 # SPDX-License-Identifier: Apache-2.0
 
-DT_COMPAT_REMAPPR_BOOTLOADER_ENTRY := remappr,bootloader-entry
+DT_COMPAT_REMAPPR_FW_ROUTE := remappr,fw-route
 
 config REMAPPR_BOOTLOADER
-	bool "Reboot into the board's bootloader from software"
-	default y if DT_HAS_REMAPPR_BOOTLOADER_ENTRY_ENABLED
+	bool "Firmware update routes: FW_GET_INFO and ENTER_BOOTLOADER"
+	default y if REMAPPR_CONTROL || REMAPPR_DONGLE_HUB
 	depends on REMAPPR
-	select RETAINED_MEM if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_BOOTLOADER_ENTRY),retained-mem)
-	select GPIO if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_BOOTLOADER_ENTRY),reset-gpios)
+	select HWINFO
+	select RETAINED_MEM if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_FW_ROUTE),entry-retained-mem)
+	select GPIO if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_FW_ROUTE),entry-reset-gpios)
 	select REBOOT
 	help
-	  remappr_bootloader_enter() reboots into the board's own bootloader so
-	  firmware can be loaded without a button press: it writes the marker the
-	  bootloader looks for and/or pulls a GPIO wired to the reset line, as the
-	  board's remappr,bootloader-entry devicetree node says. Without that
-	  node, the API reports -ENOTSUP. On by default when the board declares it.
+	  The bootloaders this board updates through, as its remappr,fw-update
+	  devicetree node lists them (firmware update plan, phase 1a):
+	  FW_GET_INFO reports them with the image's identity and versions, and
+	  ENTER_BOOTLOADER(route) reboots into one by the route's marker, reset
+	  pin or ROM jump. A board without the node still answers FW_GET_INFO,
+	  with no routes. On wherever a control channel is.
 
 if REMAPPR_BOOTLOADER
 
+config REMAPPR_BOOTLOADER_ROM_JUMP
+	bool
+	default y if $(dt_compat_any_has_prop,$(DT_COMPAT_REMAPPR_FW_ROUTE),entry-rom-jump)
+	depends on CPU_CORTEX_M
+	help
+	  Boot-time check for a ROM-jump route's marker: set, the image puts the
+	  clocks back to their reset state and jumps to the ROM bootloader.
+
+config REMAPPR_BOOTLOADER_ROM_JUMP_INIT_PRIORITY
+	int
+	default 41
+	depends on REMAPPR_BOOTLOADER_ROM_JUMP
+	help
+	  POST_KERNEL priority of the check: after the retained-memory
+	  drivers (POST_KERNEL, RETAINED_MEM_INIT_PRIORITY), before the USB
+	  device controller (KERNEL_INIT_PRIORITY_DEVICE).
+
 module = REMAPPR_BOOTLOADER
-module-str = Remappr bootloader entry
+module-str = Remappr firmware update routes
 source "subsys/logging/Kconfig.template.log_config"
 
 endif # REMAPPR_BOOTLOADER

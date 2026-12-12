@@ -1,0 +1,19 @@
+/*
+ * One firmware update route that a person enters by hand only (no software
+ * entry): FW_GET_INFO lists it, ENTER_BOOTLOADER refuses it (phase 1a).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <remappr/fw-update/nordic-open-dfu.dtsi>
+
+&nordic_open_dfu {
+	status = "okay";
+};
+
+/ {
+	fw-update {
+		compatible = "remappr,fw-update";
+		routes = <&nordic_open_dfu>;
+	};
+};

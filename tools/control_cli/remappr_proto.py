@@ -53,6 +53,17 @@ CMD_GET_SCHEMA_VERSION = 0x02
 CMD_GET_PERSONALITY_MAP = 0x04
 CMD_GET_LIMITS = 0x06  # COMMON: chunk/frame limits + §7.4.1 feature bitmask
 CMD_GET_LINK_LIMITS = 0x09  # COMMON §8 (N6): link-profile knob min/max ranges
+# Firmware update plan, phase 1a (subsys/remappr/bootloader/include/remappr/bootloader.h).
+CMD_FW_GET_INFO = 0x0A       # COMMON open read: arg u16 offset -> u16 total + records
+CMD_ENTER_BOOTLOADER = 0x0B  # COMMON sealed: arg u8 route + b"DFU!"
+FW_ENTER_GUARD = b"DFU!"
+FW_INFO_CLASS, FW_INFO_UNIT_ID, FW_INFO_BOARD, FW_INFO_VERSION, FW_INFO_ROUTE = 1, 2, 3, 4, 5
+FW_CLASSES = {0: "sim", 1: "keyboard", 2: "mouse", 3: "joystick", 4: "dongle", 5: "coproc"}
+FW_ROUTE_KINDS = {1: "usb-dfu", 2: "usb-dfuse", 3: "uf2", 4: "nordic-dfu",
+                  5: "mcuboot-serial", 6: "wb32-dfu"}
+FW_MANUAL_ENTRY = {0: "-", 1: "button", 2: "reset-button", 3: "double-tap-reset",
+                   4: "boot-pin-at-reset", 5: "key-at-plug"}
+FW_ROUTE_F_SOFTWARE, FW_ROUTE_F_MANUAL, FW_ROUTE_F_USB_ID = 0x01, 0x02, 0x04
 
 # enum remappr_link_profile_knob order (lib/config_blob/include/remappr/link_profile.h), for the
 # GET_LINK_LIMITS pretty-print.

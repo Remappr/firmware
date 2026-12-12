@@ -1,0 +1,17 @@
+/*
+ * Firmware update catalog: Nordic's Open Bootloader (nRF5 SDK USB DFU), the
+ * factory bootloader of the nRF52840 Dongle. It enters DFU on a pin reset, so
+ * a board enables it with entry-reset-gpios on the GPIO tied to RESET.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	nordic_open_dfu: fw-route-nordic-open-dfu {
+		compatible = "remappr,fw-route";
+		kind = "nordic-dfu";
+		usb-id = <0x1915 0x521f>;
+		manual-entry = "reset-button";
+		status = "disabled";
+	};
+};
