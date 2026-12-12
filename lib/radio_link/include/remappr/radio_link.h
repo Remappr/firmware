@@ -261,6 +261,12 @@ struct remappr_link_config {
 	struct remappr_kbd_tx_config kbd_tx;
 	uint32_t beacon_loss_us;       /**< 0 = default */
 	uint32_t ctrl_grace_us;        /**< §6 relay flap-hold after a CTRL RX; 0 = default */
+	/** Link speed plan S2: uplink at least this often while a relayed exchange
+	 *  is open, so downlinks in the dongle's ACK payloads go out at once.
+	 *  0 = no polling (keepalive only). */
+	uint32_t poll_us;
+	/** Keep polling this long after the last reply frame is ACKed. */
+	uint32_t poll_linger_us;
 	uint8_t  retry_periods;        /**< 0 = default */
 	uint8_t  input_repeats;        /**< consumer/system k, 0 = default */
 	/** Consecutive unanswered session-resumes (while synced) before the node
@@ -330,10 +336,15 @@ struct remappr_link {
 	uint8_t  ctrl_pend_len;
 	uint8_t  ctrl_pend_pipe;
 	uint32_t ctrl_pend_sent_us;
+	uint32_t ctrl_pend_first_us; /* first send of the in-flight frame */
 	bool     ctrl_pend_sent;
 	/* ctrl_pend was this pass's uplink: a TX failure the radio reports is its. */
 	bool     ctrl_in_flight;
 	uint8_t  ctrl_pend_retries;
+	/* S2 poll window: open from a relayed request until poll_until_us, held
+	 * open while a reply is staged; kbd_tx.poll_us is set while it is. */
+	bool     polling;
+	uint32_t poll_until_us;
 	/* §9.2 FRAG tail: sealed reply frames waiting to be promoted into ctrl_pend
 	 * as each in-flight frame ACKs (ring; ctrl_pend is the head/frame-in-flight,
 	 * these are the 1..N behind it). remappr_link_send_ctrl seals a fragment into
@@ -566,6 +577,14 @@ const struct remappr_link_chanmem *remappr_link_chanmem(const struct remappr_lin
  */
 void remappr_link_set_tuning(struct remappr_link *link, uint32_t keepalive_us,
 			     uint32_t beacon_loss_us, uint8_t repeats);
+
+/**
+ * Set the S2 poll window (link speed plan): while a relayed exchange is open
+ * the node uplinks every @p poll_us (0 = never polls), from the request until
+ * @p linger_us after its last reply frame is ACKed. Applies from the next
+ * request. Pure: touches only @p link.
+ */
+void remappr_link_set_poll(struct remappr_link *link, uint32_t poll_us, uint32_t linger_us);
 
 /* ==========================================================================
  * RX / time

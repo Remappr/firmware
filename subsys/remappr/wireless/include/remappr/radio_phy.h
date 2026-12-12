@@ -217,8 +217,9 @@ struct remappr_phy_hub_api {
 	 * retransmit of that frame); the NEXT new frame on that pipe proves the
 	 * device got it: the payload is dropped and set_ack_cb's callback gets
 	 * the pipe, from radio IRQ context, before that frame reaches rx_cb.
-	 * Do not mix with the window ops: window_begin() drops an armed payload
-	 * without a callback.
+	 * Mixing with the window ops is allowed (the dongle does, link speed
+	 * plan S1) but window_begin() drops an armed payload without a
+	 * callback: the caller must treat it as unconfirmed and re-arm.
 	 *   set_ack_cb() — the delivered callback (NULL = none).
 	 *   ack_put()    — arm @buf for @pipe. 0, -EBUSY while one is armed or
 	 *                  @pipe still holds a dropped one (until its next new

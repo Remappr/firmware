@@ -172,25 +172,77 @@ ZTEST(radio_decode, test_trailing_bytes_skipped)
 	zassert_equal(out.beacon_loss_ms, 1500);
 }
 
-/* The wire form, byte for byte: set 0x000F, auto-pair, 4 repeats, 20 ms
- * keepalive, 600 ms beacon loss. */
+/* A 12-byte table carries the S2 poll fields through the blob decoder. */
+ZTEST(radio_decode, test_poll_fields_decode)
+{
+	struct remappr_radio_settings out;
+
+	bb_init(&b);
+	bb_table_begin(&b, REMAPPR_TBL_RADIO, 1);
+	bb_put16(&b, REMAPPR_RADIO_SET_POLL | REMAPPR_RADIO_SET_POLL_LINGER);
+	bb_put8(&b, 0);
+	bb_put8(&b, 0);
+	bb_put16(&b, 0);
+	bb_put16(&b, 0);
+	bb_put16(&b, 2);
+	bb_put16(&b, 400);
+	bb_table_end(&b);
+	bb_finalize(&b, 1, 1, 1);
+	zassert_equal(remappr_config_decode_radio(b.buf, b.len, &out), REMAPPR_CONFIG_OK);
+	zassert_equal(out.poll_ms, 2);
+	zassert_equal(out.poll_linger_ms, 400);
+}
+
+/* The wire form, byte for byte: set 0x003F, auto-pair, 4 repeats, 20 ms
+ * keepalive, 600 ms beacon loss, 1 ms poll for 250 ms. */
 static const uint8_t golden[REMAPPR_RADIO_SETTINGS_LEN] = {
-	0x0F, 0x00, 0x01, 0x04, 0x14, 0x00, 0x58, 0x02,
+	0x3F, 0x00, 0x01, 0x04, 0x14, 0x00, 0x58, 0x02, 0x01, 0x00, 0xFA, 0x00,
 };
 
 ZTEST(radio_decode, test_wire_form_golden)
 {
 	const struct remappr_radio_settings s = {
-		.set = SET_ALL, .auto_pair = true, .input_repeats = 4,
-		.keepalive_ms = 20, .beacon_loss_ms = 600,
+		.set = SET_ALL | REMAPPR_RADIO_SET_POLL | REMAPPR_RADIO_SET_POLL_LINGER,
+		.auto_pair = true, .input_repeats = 4, .keepalive_ms = 20,
+		.beacon_loss_ms = 600, .poll_ms = 1, .poll_linger_ms = 250,
 	};
 	struct remappr_radio_settings back;
 	uint8_t w[REMAPPR_RADIO_SETTINGS_LEN];
 
 	remappr_radio_settings_put(w, &s);
 	zassert_mem_equal(w, golden, sizeof(golden));
-	zassert_true(remappr_radio_settings_get(golden, &back));
+	zassert_true(remappr_radio_settings_get(golden, sizeof(golden), &back));
 	zassert_mem_equal(&back, &s, sizeof(s));
+}
+
+/* An older sender's 8-byte form reads with the poll fields unset, even when
+ * its set mask carries their bits; anything shorter is refused. */
+ZTEST(radio_decode, test_v1_form_has_no_poll_fields)
+{
+	struct remappr_radio_settings back;
+
+	zassert_true(remappr_radio_settings_get(golden, REMAPPR_RADIO_SETTINGS_LEN_V1, &back));
+	zassert_equal(back.set, SET_ALL);
+	zassert_equal(back.beacon_loss_ms, 600);
+	zassert_equal(back.poll_ms, 0);
+	zassert_equal(back.poll_linger_ms, 0);
+	zassert_false(remappr_radio_settings_get(golden, REMAPPR_RADIO_SETTINGS_LEN_V1 - 1U,
+						 &back));
+}
+
+/* poll 0 (off) is valid; past the maxima is refused. */
+ZTEST(radio_decode, test_poll_ranges)
+{
+	struct remappr_radio_settings s = {
+		.set = REMAPPR_RADIO_SET_POLL | REMAPPR_RADIO_SET_POLL_LINGER,
+	};
+
+	zassert_true(remappr_radio_settings_valid(&s), "0 = off");
+	s.poll_ms = REMAPPR_RADIO_POLL_MAX_MS + 1U;
+	zassert_false(remappr_radio_settings_valid(&s));
+	s.poll_ms = REMAPPR_RADIO_POLL_MAX_MS;
+	s.poll_linger_ms = REMAPPR_RADIO_POLL_LINGER_MAX_MS + 1U;
+	zassert_false(remappr_radio_settings_valid(&s));
 }
 
 ZTEST(radio_decode, test_put_zeroes_unset_fields)
@@ -198,9 +250,10 @@ ZTEST(radio_decode, test_put_zeroes_unset_fields)
 	const struct remappr_radio_settings s = {
 		.set = REMAPPR_RADIO_SET_INPUT_REPEATS, .auto_pair = true,
 		.input_repeats = 2, .keepalive_ms = 999, .beacon_loss_ms = 999,
+		.poll_ms = 9, .poll_linger_ms = 9,
 	};
 	const uint8_t want[REMAPPR_RADIO_SETTINGS_LEN] = {
-		0x04, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+		0x04, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	};
 	uint8_t w[REMAPPR_RADIO_SETTINGS_LEN];
 

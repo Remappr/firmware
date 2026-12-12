@@ -2937,3 +2937,89 @@ ZTEST(radio_link, test_kbd_ext_queue_folds)
 				     REMAPPR_LINK_KBD_QUEUE_DEPTH][0],
 		      REMAPPR_LINK_KBD_QUEUE_DEPTH + 3U, "the burst folded into the newest");
 }
+
+/* Link speed plan S2: a relayed request opens the poll window (uplinks every
+ * poll_us), it closes poll_linger_us after the last activity, and the same
+ * sealed request delivered twice (ACK payload + beacon fallback, S1) is a
+ * harmless replay. */
+ZTEST(radio_link, test_poll_window_after_relayed_request)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	remappr_link_set_poll(&a.link, 1000U, 4U * PERIOD_US);
+
+	uint8_t pipe = a.dev_bond.link.pipe;
+	const uint8_t req[] = {
+		0xE2, 2, 0x00, 0x00, 0x21, 0x07, 0x00, 0x00, 0x00, 0x04, 0x55, 0x00, 0x00,
+	};
+	struct remappr_hub_out hout;
+	struct remappr_link_out lout;
+
+	air_run(&a, 2);
+	uint32_t before = a.uplink_frames;
+
+	air_run(&a, 4);
+	const uint32_t idle = a.uplink_frames - before;
+
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	zassert_true(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout) &
+		     REMAPPR_LINK_ACT_CTRL_RX);
+	zassert_true(a.link.polling, "request opens the window");
+
+	/* The duplicate copy is dropped as a replay, not an auth failure. */
+	zassert_equal(remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout), REMAPPR_RP_OK);
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_RX_REPLAY], 1U);
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_RX_AUTH], 0U);
+
+	before = a.uplink_frames;
+	air_run(&a, 2);
+	const uint32_t polled = a.uplink_frames - before;
+
+	zassert_true(polled >= 2U * PERIOD_US / 1000U / 2U && polled > 4U * idle,
+		     "polling: %u uplinks in 2 periods (idle %u in 4)", polled, idle);
+
+	air_run(&a, 4); /* past the linger */
+	zassert_false(a.link.polling, "window closes after the linger");
+	zassert_equal(a.link.kbd_tx.poll_us, 0U);
+	before = a.uplink_frames;
+	air_run(&a, 4);
+	zassert_true(a.uplink_frames - before <= idle + 1U, "back to the keepalive");
+
+	/* poll 0 = never polls. */
+	remappr_link_set_poll(&a.link, 0U, 0U);
+	zassert_equal(remappr_hub_tx_control(&a.hub, pipe, req, sizeof(req), &hout),
+		      REMAPPR_HUB_ACT_TX);
+	(void)remappr_link_rx(&a.link, hout.tx, hout.tx_len, a.now, &lout);
+	zassert_false(a.link.polling);
+	air_teardown(&a);
+}
+
+/* A burst of reported reply losses longer than the retry count (one bad
+ * channel, re-sent every owner slot) no longer drops the reply: the retries
+ * span two channel dwells before giving up. */
+ZTEST(radio_link, test_ctrl_reply_survives_fast_loss_burst)
+{
+	struct air a;
+
+	pair_to_linked(&a, REMAPPR_RADIO_DEV_KEYBOARD);
+	a.ack_uplink = true;
+	zassert_equal(remappr_hub_set_short_id(&a.hub, a.dev_bond.link.pipe, 7), REMAPPR_RP_OK);
+
+	const uint8_t rsp[] = {
+		0xE2, 2, 0x00, 0x80, 0x68, 7, 0x00, 0x00, 0x00, 0x04, 0x55, 0, 0,
+	};
+	struct remappr_link_out lreply;
+
+	zassert_equal(remappr_link_send_ctrl(&a.link, rsp, sizeof(rsp), a.now, &lreply),
+		      REMAPPR_RP_OK);
+	a.drop_ctrl = REMAPPR_LINK_CTRL_RETRY_MAX + 4U;
+	air_run(&a, 2U * REMAPPR_RADIO_HOP_PERIODS + 4U);
+
+	zassert_equal(a.link.stat_relay[REMAPPR_RELAY_TX_GAVE_UP], 0U, "not given up");
+	zassert_true(a.ctrl_reports > 0U, "the reply got through");
+	zassert_mem_equal(a.last_ctrl, rsp, sizeof(rsp));
+	air_teardown(&a);
+}

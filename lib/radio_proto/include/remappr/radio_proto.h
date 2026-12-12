@@ -522,6 +522,10 @@ struct remappr_kbd_tx {
 	uint32_t last_tx_us;
 	bool     ever_sent;
 	bool     held;         /**< some input is down: the shorter keepalive */
+	/** > 0 while a relayed exchange is open (link speed plan S2): the
+	 *  keepalive shortens to this, so the dongle's ACK-payload downlinks
+	 *  ride frequent uplinks. Set by the link core. */
+	uint32_t poll_us;
 };
 
 /** Initialize the policy; the first state change starts the traffic. */
