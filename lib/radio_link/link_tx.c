@@ -797,6 +797,13 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	if (link->asleep) {
 		return 0; /* power SLEEP: nothing runs until remappr_link_wake */
 	}
+	/* A held transmitter goes back to receive once the hold no longer applies
+	 * (beacon near, poll window closed, link lost): re-emit the listen, which
+	 * the unsynced path below needs as much as the synced one. */
+	if (link->ptx_held && !rl_ptx_hold_ok(link, now_us)) {
+		link->ptx_held = false;
+		link->listen_any = false;
+	}
 	/* The previous pass's uplink has had its ACK verdict (or none came):
 	 * whatever this pass sends is attributed afresh. */
 	link->kbd_in_flight = false;
@@ -1009,12 +1016,57 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 		}
 	}
 
+	/* S2: while polling, the radio stays transmitting between frames (each
+	 * receive/transmit flip is a full re-init, ~0.6 ms, which held 1 ms polls
+	 * to one every ~2.3 ms on HW) and only listens around the beacon. */
+	bool hold = rl_ptx_hold_ok(link, now_us);
+
+	if (acts & REMAPPR_LINK_ACT_TX) {
+		out->tx_hold = hold;
+		link->ptx_held = hold;
+		if (!hold) {
+			link->listen_any = false; /* the radio is back on receive */
+		}
+	} else if (link->ptx_held && !hold) {
+		link->ptx_held = false; /* e.g. the poll window closed this pass */
+		link->listen_any = false;
+	}
+	if (link->ptx_held) {
+		return acts; /* a listen now would end the hold */
+	}
+
 	/* Keep listening where the next beacon will be. */
 	acts |= rl_emit_listen(link, out,
 			    rl_channel_for_epoch(link,
 					      rl_cur_window_epoch(link, epoch_now) +
 						      rl_period_of(link)));
 	return acts;
+}
+
+/* Time from @p epoch_now to the next beacon. The dongle beacons once per dwell
+ * (REMAPPR_RADIO_HOP_PERIODS periods), at the instants the last one anchors. */
+static uint32_t us_to_beacon(const struct remappr_link *link, uint32_t epoch_now)
+{
+	const uint32_t dwell = rl_period_of(link) * REMAPPR_RADIO_HOP_PERIODS;
+
+	return dwell - (epoch_now - link->beacon_epoch) % dwell;
+}
+
+/* The radio may stay transmitting after this pass's frame: a poll window is
+ * open on a synced link, and the beacon is neither due within the guard (the
+ * receiver needs a re-init to hear it) nor just past (its window may carry a
+ * downlink). The ACKs refresh supervision meanwhile (remappr_link_tx_acked). */
+bool rl_ptx_hold_ok(const struct remappr_link *link, uint32_t now_us)
+{
+	if (!link->polling || link->state != REMAPPR_LINK_LINKED || !link->synced ||
+	    link->asleep) {
+		return false;
+	}
+	const uint32_t slot = link->cfg.tdma.tick_us * link->cfg.tdma.kbd_every;
+	const uint32_t dwell = rl_period_of(link) * REMAPPR_RADIO_HOP_PERIODS;
+	const uint32_t to = us_to_beacon(link, rl_epoch_at(link, now_us));
+
+	return to > REMAPPR_LINK_PTX_GUARD_SLOTS * slot && dwell - to > slot;
 }
 
 /* Earliest local time of the next epoch-grid slot for @p owner strictly
@@ -1072,6 +1124,15 @@ int remappr_link_next_wakeup(const struct remappr_link *link, uint32_t now_us,
 
 	at = earlier(now_us, at,
 		     link->last_beacon_us + link->cfg.beacon_loss_us);
+
+	/* A held transmitter must be back on receive before the beacon. */
+	if (link->ptx_held) {
+		const uint32_t guard = REMAPPR_LINK_PTX_GUARD_SLOTS *
+				       link->cfg.tdma.tick_us * link->cfg.tdma.kbd_every;
+		const uint32_t to = us_to_beacon(link, rl_epoch_at(link, now_us));
+
+		at = earlier(now_us, at, now_us + ((to > guard) ? to - guard : 0U));
+	}
 
 	if (link->pend_len > 0U) {
 		uint32_t t = link->pend_sent
