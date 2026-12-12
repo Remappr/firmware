@@ -29,6 +29,8 @@ SET_AUTO_PAIR = 1 << 0
 SET_KEEPALIVE = 1 << 1
 SET_INPUT_REPEATS = 1 << 2
 SET_BEACON_LOSS = 1 << 3
+SET_POLL = 1 << 4           # link speed plan S2: the 12-byte form's poll fields
+SET_POLL_LINGER = 1 << 5
 FLAG_AUTO_PAIR = 0x01
 
 
@@ -50,6 +52,8 @@ def radio_table(b: BlobBuilder, a: argparse.Namespace) -> None:
         (a.keepalive_ms, SET_KEEPALIVE),
         (a.input_repeats, SET_INPUT_REPEATS),
         (a.beacon_loss_ms, SET_BEACON_LOSS),
+        (getattr(a, "poll_ms", None), SET_POLL),  # make_mouse_blob has no poll args
+        (getattr(a, "poll_linger_ms", None), SET_POLL_LINGER),
     ]
     set_bits = 0
     for value, bit in fields:
@@ -64,6 +68,8 @@ def radio_table(b: BlobBuilder, a: argparse.Namespace) -> None:
     b.u8(a.input_repeats or 0)
     b.u16(a.keepalive_ms or 0)
     b.u16(a.beacon_loss_ms or 0)
+    b.u16(getattr(a, "poll_ms", None) or 0)
+    b.u16(getattr(a, "poll_linger_ms", None) or 0)
     b.table_end()
 
 
@@ -80,6 +86,10 @@ def main() -> None:
     ap.add_argument("--keepalive-ms", type=int_in(20, 1000), help="20..1000")
     ap.add_argument("--input-repeats", type=int_in(1, 8), help="1..8")
     ap.add_argument("--beacon-loss-ms", type=int_in(200, 10000), help="200..10000")
+    ap.add_argument("--poll-ms", type=int_in(0, 40),
+                    help="0..40: uplink period while a relayed request is open (0 = off)")
+    ap.add_argument("--poll-linger-ms", type=int_in(0, 5000),
+                    help="0..5000: keep polling this long after the last reply")
     a = ap.parse_args()
 
     try:

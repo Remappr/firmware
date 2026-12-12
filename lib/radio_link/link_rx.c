@@ -292,6 +292,7 @@ static int rx_ctrl(struct remappr_link *link, const uint8_t *data, size_t len,
 			link->stat_relay[REMAPPR_RELAY_TX_SUPERSEDED]++;
 		}
 		rl_ctrl_clear(link);
+		rl_poll_open(link, now_us);
 	}
 	memcpy(out->ctrl, &buf[v->payload_off], v->payload_len);
 	out->ctrl_len = (uint8_t)v->payload_len;

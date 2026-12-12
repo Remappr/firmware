@@ -54,6 +54,7 @@ LOG_MODULE_REGISTER(remappr_dongle_hub, CONFIG_REMAPPR_DONGLE_LOG_LEVEL);
 enum dongle_evt_type {
 	EVT_RX = 0,
 	EVT_PAIR_BUTTON,
+	EVT_ACK_DELIVERED, /* the armed control downlink reached its node (S1) */
 };
 
 struct dongle_evt {
@@ -107,6 +108,22 @@ static void button_cb(struct input_event *evt, void *user_data)
 
 INPUT_CALLBACK_DEFINE(NULL, button_cb, NULL);
 
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+static atomic_t ack_armed_id; /* see ctrl_dl_arm(); read here in the radio IRQ */
+
+/* Radio IRQ: the node sent a new frame after the ACK that carried the armed
+ * payload, so it has it. The PHY raises this only for the payload armed right
+ * now, so the id read here names that frame even if the loop has re-armed by
+ * the time it handles the event (data[0], handle_event). */
+static void ack_delivered_cb(uint8_t pipe)
+{
+	struct dongle_evt e = { .type = EVT_ACK_DELIVERED, .pipe = pipe,
+				.data = { (uint8_t)atomic_get(&ack_armed_id) } };
+
+	(void)k_msgq_put(&evt_q, &e, K_NO_WAIT);
+}
+#endif
+
 /* ---- downlink TX queue (drained in the next beacon window) ------------------- */
 
 #define TX_QUEUE_DEPTH 4
@@ -149,6 +166,12 @@ struct ctrl_dl_frame {
 	uint8_t pipe;
 	uint8_t len;
 	uint8_t tries;
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+	uint8_t id;  /* names the frame across queue compaction */
+	bool sent;   /* went out at least once (ACK payload or beacon window) */
+	bool by_ack; /* the PHY says an ACK payload took it: not re-armed until
+		      * the next beacon window */
+#endif
 #if defined(CONFIG_REMAPPR_RELAY_TIMING)
 	uint32_t stamp; /* queued, for leg DONGLE_DOWN */
 #endif
@@ -157,6 +180,97 @@ struct ctrl_dl_frame {
 
 static struct ctrl_dl_frame ctrl_dl_queue[TX_QUEUE_DEPTH];
 static uint8_t ctrl_dl_count;
+
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+/* Link speed plan S1: the queue head also waits as an ESB ACK payload, so it
+ * reaches its node on that node's next uplink instead of the next beacon (up to
+ * 32 ms away). The PHY holds one payload at a time; ack_armed_id (defined with
+ * the IRQ callback above) names the frame armed, 0 = none. A beacon window
+ * re-inits the radio, which drops the armed payload, so the head is re-armed
+ * after it.
+ *
+ * The PHY's "delivered" means the payload went out in an ACK and the node then
+ * sent a new frame; if the node missed every ACK carrying it and gave up, that
+ * still reads as delivered (HW: ~1% of requests). So a delivered frame is only
+ * marked (by_ack) and not armed again for now: it stays queued until the node's
+ * reply on that pipe proves it arrived (the host keeps one request in flight
+ * per node, so a reply retires the oldest frame sent to that pipe). After each
+ * beacon window an unanswered frame counts as unconfirmed and is armed again;
+ * a node that did take it drops each copy as a replay. The beacon window itself
+ * sends only frames no ACK payload took yet: the fallback for a node that is
+ * not transmitting. */
+static uint8_t ctrl_dl_next_id;
+
+/* When each pipe was last heard (us, now_us64 low bits). A node heard within
+ * the last TDMA period is transmitting (polling, typing): its next uplink
+ * collects the ACK payload, and the beacon window must not unicast to it. ESB
+ * takes any CRC-good frame on its address as the ACK, so a window frame and
+ * the node's own uplink crossing on air each "ACK" the other: the node drops
+ * its reply as delivered and the hub drops its request (HW: ~0.5% of relayed
+ * requests while polling). */
+static uint32_t ctrl_dl_heard_us[REMAPPR_RADIO_MAX_DEVICES + 1];
+
+static void ctrl_dl_arm(void)
+{
+	if (atomic_get(&ack_armed_id) != 0 || ctrl_dl_count == 0U ||
+	    ctrl_dl_queue[0].by_ack) {
+		return;
+	}
+	/* Only the head: frames to one pipe must arrive in order (see the beacon
+	 * window), and the head is the oldest of every pipe. The id is set first so
+	 * a delivery that lands at once still names it. */
+	atomic_set(&ack_armed_id, ctrl_dl_queue[0].id);
+	if (remappr_phy_hub.ack_put(ctrl_dl_queue[0].pipe, ctrl_dl_queue[0].data,
+				    ctrl_dl_queue[0].len) != 0) {
+		atomic_clear(&ack_armed_id); /* busy or stale pipe: next arm point retries */
+		return;
+	}
+	ctrl_dl_queue[0].sent = true;
+}
+
+/* Frame @p id went out in an ACK payload (the PHY's verdict): mark it, so it is
+ * not armed again, and count its downlink leg. It stays for the fallback. The
+ * PHY is free again either way, so arm the next frame. */
+static void ctrl_dl_delivered(uint8_t id)
+{
+	if (id == 0U) {
+		return;
+	}
+	(void)atomic_cas(&ack_armed_id, id, 0); /* if it was armed, the PHY holds nothing now */
+	for (uint8_t i = 0; i < ctrl_dl_count; i++) {
+		if (ctrl_dl_queue[i].id == id && !ctrl_dl_queue[i].by_ack) {
+			ctrl_dl_queue[i].by_ack = true;
+#if defined(CONFIG_REMAPPR_RELAY_TIMING)
+			remappr_relay_timing_end(REMAPPR_RELAY_LEG_DONGLE_DOWN,
+						 ctrl_dl_queue[i].stamp);
+			ctrl_dl_queue[i].stamp = 0U; /* counted once */
+#endif
+			break;
+		}
+	}
+	ctrl_dl_arm(); /* a stale payload (its frame answered) frees the PHY too */
+}
+
+/* The node on @p pipe answered: the oldest frame sent to it arrived. Drop it
+ * and arm the next. */
+static void ctrl_dl_answered(uint8_t pipe)
+{
+	for (uint8_t i = 0; i < ctrl_dl_count; i++) {
+		if (ctrl_dl_queue[i].pipe != pipe || !ctrl_dl_queue[i].sent) {
+			continue;
+		}
+		/* Still armed: leave it in the PHY. Its next ACK carries one more
+		 * copy, which the node drops as a replay; flushing it would suspend
+		 * the radio under the node's polls. Its delivery then names a frame
+		 * that is gone (no-op), and only then is the next frame armed. */
+		memmove(&ctrl_dl_queue[i], &ctrl_dl_queue[i + 1U],
+			(size_t)(ctrl_dl_count - i - 1U) * sizeof(ctrl_dl_queue[0]));
+		ctrl_dl_count--;
+		break;
+	}
+	ctrl_dl_arm();
+}
+#endif
 
 void ctrl_dl_push(uint8_t pipe, const uint8_t *data, uint8_t len)
 {
@@ -172,7 +286,16 @@ void ctrl_dl_push(uint8_t pipe, const uint8_t *data, uint8_t len)
 	ctrl_dl_queue[ctrl_dl_count].stamp = remappr_relay_timing_stamp();
 #endif
 	memcpy(ctrl_dl_queue[ctrl_dl_count].data, data, len);
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+	ctrl_dl_next_id = (uint8_t)(ctrl_dl_next_id + 1U) ? (uint8_t)(ctrl_dl_next_id + 1U) : 1U;
+	ctrl_dl_queue[ctrl_dl_count].id = ctrl_dl_next_id;
+	ctrl_dl_queue[ctrl_dl_count].sent = false;
+	ctrl_dl_queue[ctrl_dl_count].by_ack = false;
+#endif
 	ctrl_dl_count++;
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+	ctrl_dl_arm();
+#endif
 }
 
 /* ---- hub + schedule state ----------------------------------------------------- */
@@ -463,16 +586,40 @@ static void beacon_window(uint64_t now)
 
 			for (uint8_t i = 0; i < ctrl_dl_count; i++) {
 				uint8_t pbit = (uint8_t)BIT(ctrl_dl_queue[i].pipe);
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+				/* An ACK payload already took it: kept for its reply and
+				 * armed again below, but not sent here. A node with an
+				 * exchange open polls and is mostly deaf to the window,
+				 * so ESB retransmits would only keep the hub deaf to the
+				 * node's own reply retries. */
+				if (ctrl_dl_queue[i].by_ack) {
+					if (kept != i) {
+						ctrl_dl_queue[kept] = ctrl_dl_queue[i];
+					}
+					kept++;
+					continue;
+				}
+#endif
 				bool hold = (held & pbit) != 0U;
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+				/* Transmitting node: the ACK payload reaches it (see
+				 * ctrl_dl_heard_us). Held like a missed ACK. */
+				hold = hold || ((uint32_t)now -
+						ctrl_dl_heard_us[ctrl_dl_queue[i].pipe]) <
+						       period_us;
+#endif
 				int r = hold ? -EAGAIN :
 					remappr_phy_hub.window_tx_uni(
 						ctrl_dl_queue[i].pipe,
 						ctrl_dl_queue[i].data,
 						ctrl_dl_queue[i].len);
 
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+				ctrl_dl_queue[i].sent |= !hold;
+#endif
 				if (r == REMAPPR_PHY_TX_ACKED) {
 #if defined(CONFIG_REMAPPR_RELAY_TIMING)
-					remappr_relay_timing_end(
+					remappr_relay_timing_end( /* 0 once counted */
 						REMAPPR_RELAY_LEG_DONGLE_DOWN,
 						ctrl_dl_queue[i].stamp);
 #endif
@@ -492,6 +639,15 @@ static void beacon_window(uint64_t now)
 			if (remappr_phy_hub.window_end() != 0) {
 				LOG_ERR("RX resume failed");
 			}
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+			/* window_begin's re-init dropped the armed payload, and an
+			 * unanswered frame may never have reached its node. */
+			atomic_clear(&ack_armed_id);
+			for (uint8_t i = 0; i < ctrl_dl_count; i++) {
+				ctrl_dl_queue[i].by_ack = false;
+			}
+			ctrl_dl_arm();
+#endif
 		}
 	}
 
@@ -535,6 +691,11 @@ static void handle_event(const struct dongle_evt *evt)
 
 	switch (evt->type) {
 	case EVT_RX: {
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+		if (evt->pipe < ARRAY_SIZE(ctrl_dl_heard_us)) {
+			ctrl_dl_heard_us[evt->pipe] = (uint32_t)now;
+		}
+#endif
 		int actions = remappr_hub_rx(&hub, evt->pipe, evt->data,
 					     evt->len, k_uptime_get_32(),
 					     (uint32_t)now, &out);
@@ -568,11 +729,21 @@ static void handle_event(const struct dongle_evt *evt)
 						 evt->rx_stamp);
 		}
 #endif
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+		if (actions & REMAPPR_HUB_ACT_CTRL_RX) {
+			ctrl_dl_answered(evt->pipe);
+		}
+#endif
 		break;
 	}
 	case EVT_PAIR_BUTTON:
 		dongle_pair_window_set(!pair_open);
 		break;
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+	case EVT_ACK_DELIVERED:
+		ctrl_dl_delivered(evt->data[0]); /* the id the IRQ captured */
+		break;
+#endif
 	default:
 		break;
 	}
@@ -684,6 +855,9 @@ int remappr_dongle_run(void)
 	if (err) {
 		return err;
 	}
+#if defined(CONFIG_REMAPPR_DONGLE_ACK_DOWNLINK)
+	remappr_phy_hub.set_ack_cb(ack_delivered_cb);
+#endif
 
 	LOG_INF("Receiver up: %d bond(s), period %u us", bond_count, period_us);
 

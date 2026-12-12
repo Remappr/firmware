@@ -116,8 +116,20 @@ static int ctrl_stage(struct remappr_link *link, const uint8_t *frame,
  * input is no longer held behind a reply that is not on the air. */
 static void ctrl_retry(struct remappr_link *link)
 {
-	if (link->ctrl_pend_retries < REMAPPR_LINK_CTRL_RETRY_MAX) {
-		link->ctrl_pend_retries++;
+	/* Fast failures (each send reported lost, re-sent next owner slot) burn
+	 * the count in a few ms, inside one burst of interference on one channel
+	 * (HW: runs of 7 at 1 ms). So the budget also spans two channel dwells:
+	 * the retries reach the next channel before the reply is given up. */
+	const uint32_t floor_us = 2U * REMAPPR_RADIO_HOP_PERIODS * rl_period_of(link);
+
+	if (link->ctrl_pend_retries == 0U) {
+		link->ctrl_pend_first_us = link->ctrl_pend_sent_us;
+	}
+	if (link->ctrl_pend_retries < REMAPPR_LINK_CTRL_RETRY_MAX ||
+	    (uint32_t)(link->ctrl_pend_sent_us - link->ctrl_pend_first_us) < floor_us) {
+		if (link->ctrl_pend_retries < UINT8_MAX) {
+			link->ctrl_pend_retries++;
+		}
 		link->ctrl_pend_sent = false; /* re-send next owner slot */
 		link->stat_relay[REMAPPR_RELAY_TX_RETRY]++;
 		return;
@@ -195,6 +207,9 @@ void remappr_link_tx_acked(struct remappr_link *link, uint32_t now_us)
 		link->ctrl_pend_len = 0U;
 		link->ctrl_pend_retries = 0U;
 		ctrl_promote_next(link);
+		if (link->polling) {
+			rl_poll_open(link, now_us); /* linger from the last reply frame */
+		}
 	}
 }
 
@@ -789,6 +804,7 @@ int remappr_link_service(struct remappr_link *link, uint32_t now_us,
 	link->gamepad_in_flight = false;
 	link->kbd_ext_in_flight = false;
 	link->ctrl_in_flight = false;
+	rl_poll_expire(link, now_us);
 
 	int acts = 0;
 

@@ -17,6 +17,18 @@ config REMAPPR_NODE_UID
 config REMAPPR_APP_LOOP
 	default y if REMAPPR_DONGLE_HUB
 
+config REMAPPR_DONGLE_ACK_DOWNLINK
+	bool "Control downlinks in ESB ACK payloads"
+	default y if REMAPPR_DONGLE_HUB
+	select REMAPPR_RADIO_PHY_ACK_LINK
+	help
+	  Link speed plan S1: a relayed control frame for a node also waits as
+	  the ESB ACK payload of that node's next uplink, so it reaches the
+	  node in about one uplink period instead of at the next beacon window
+	  (up to 32 ms). The beacon window still sends it as before, as the
+	  fallback for a node that is not transmitting; the node drops the
+	  second copy as a replay.
+
 # GET_DIAGNOSTICS from the device config service (§20).
 config REMAPPR_DIAGNOSTICS_SVC
 	default y if REMAPPR_DEVICE_CONFIG

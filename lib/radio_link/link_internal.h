@@ -53,6 +53,11 @@ int rl_issue_handshake(struct remappr_link *link);
  * FRAG tail behind it. A LINKED exit (the reply is sealed under the ending
  * session) or a superseding inbound request invalidates the entire chain. */
 void rl_ctrl_clear(struct remappr_link *link);
+/* S2 poll window: a relayed request or a retired reply frame (re)opens it for
+ * poll_linger_us from @p now_us; rl_poll_expire closes it once that has passed
+ * with no reply staged. */
+void rl_poll_open(struct remappr_link *link, uint32_t now_us);
+void rl_poll_expire(struct remappr_link *link, uint32_t now_us);
 /* Fold the queued keyboard states into the newest one, which goes on the air.
  * Off the link only the latest state matters (it is pushed on resume). */
 void rl_kbd_collapse(struct remappr_link *link);

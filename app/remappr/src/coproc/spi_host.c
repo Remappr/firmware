@@ -268,8 +268,7 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 		 * only until the handshake completes. */
 		struct remappr_radio_settings rs;
 
-		if (f->len < REMAPPR_RADIO_SETTINGS_LEN ||
-		    !remappr_radio_settings_get(f->payload, &rs)) {
+		if (!remappr_radio_settings_get(f->payload, f->len, &rs)) {
 			LOG_WRN("SET_RADIO_CONFIG rejected (len %u)", f->len);
 			break;
 		}
@@ -481,6 +480,19 @@ static void relay_timing_log(void)
 			"%u,%u,%u,%u,%u,%u",
 			legs[i], t.n, t.min_us, (uint32_t)(t.sum_us / t.n), t.max_us, h[0],
 			h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], h[9], h[10], h[11]);
+	}
+
+	/* The relay outcome counters (relay_stats.h order) next to the legs: where a
+	 * lost request or reply went. Free-running; logged when they change. */
+	static uint16_t last[REMAPPR_RELAY_STAT_COUNT];
+	uint16_t st[REMAPPR_RELAY_STAT_COUNT];
+
+	BUILD_ASSERT(REMAPPR_RELAY_STAT_COUNT == 16U, "the log line prints 16 counters");
+	if (remappr_radio_relay_stats(st) == 0 && memcmp(st, last, sizeof(st)) != 0) {
+		memcpy(last, st, sizeof(st));
+		LOG_INF("relay stats: %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u", st[0],
+			st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8], st[9], st[10],
+			st[11], st[12], st[13], st[14], st[15]);
 	}
 }
 #endif
