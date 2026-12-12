@@ -151,6 +151,12 @@ struct remappr_phy_dev_api {
 	/** Power SLEEP: radio fully off (NULL = the backend cannot). The next
 	 *  listen() or tx() brings it back. */
 	int (*sleep)(void);
+	/** Whether the next bonded-pipe tx() leaves the radio transmitting instead
+	 *  of going back to receive (NULL = the backend always goes back). While
+	 *  held, tx() skips the receive/transmit switch, an ACK payload still
+	 *  reaches rx_cb, and no beacon is heard; listen() ends the hold. The link
+	 *  core holds while a poll window is open (link speed plan S2). */
+	int (*tx_hold)(bool hold);
 #if defined(CONFIG_REMAPPR_RADIO_PHY_ACK_LINK)
 	/**
 	 * Transmit-only mode (ESB peer follower, §8.4 ACK-payload link): like

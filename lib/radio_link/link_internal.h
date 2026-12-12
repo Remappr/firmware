@@ -57,6 +57,10 @@ void rl_ctrl_clear(struct remappr_link *link);
  * poll_linger_us from @p now_us; rl_poll_expire closes it once that has passed
  * with no reply staged. */
 void rl_poll_open(struct remappr_link *link, uint32_t now_us);
+/* The radio is back on receive this many keyboard-slot spacings before a
+ * beacon while a poll window holds it transmitting. */
+#define REMAPPR_LINK_PTX_GUARD_SLOTS 2U
+bool rl_ptx_hold_ok(const struct remappr_link *link, uint32_t now_us);
 void rl_poll_expire(struct remappr_link *link, uint32_t now_us);
 /* Fold the queued keyboard states into the newest one, which goes on the air.
  * Off the link only the latest state matters (it is pushed on resume). */
