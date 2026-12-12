@@ -6,6 +6,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/* Included by a board file and by a generated shield: once only, or the
+ * second copy would turn the entry back to "disabled". */
+#ifndef REMAPPR_FW_UPDATE_ADAFRUIT_NRF52_DTSI
+#define REMAPPR_FW_UPDATE_ADAFRUIT_NRF52_DTSI
+
 / {
 	adafruit_nrf52: fw-route-adafruit-nrf52 {
 		compatible = "remappr,fw-route";
@@ -16,3 +21,5 @@
 		status = "disabled";
 	};
 };
+
+#endif /* REMAPPR_FW_UPDATE_ADAFRUIT_NRF52_DTSI */

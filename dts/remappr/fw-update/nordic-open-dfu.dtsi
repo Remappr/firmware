@@ -6,6 +6,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+/* Included by a board file and by a generated shield: once only, or the
+ * second copy would turn the entry back to "disabled". */
+#ifndef REMAPPR_FW_UPDATE_NORDIC_OPEN_DFU_DTSI
+#define REMAPPR_FW_UPDATE_NORDIC_OPEN_DFU_DTSI
+
 / {
 	nordic_open_dfu: fw-route-nordic-open-dfu {
 		compatible = "remappr,fw-route";
@@ -15,3 +20,5 @@
 		status = "disabled";
 	};
 };
+
+#endif /* REMAPPR_FW_UPDATE_NORDIC_OPEN_DFU_DTSI */

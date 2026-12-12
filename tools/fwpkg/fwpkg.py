@@ -340,11 +340,15 @@ def pack_build(build, dest, manifest_key):
         else:
             raise PkgError(f"no artifact rule for route kind '{kind}' yet")
 
+    # board-gen's build identity; a hand-written overlay has none.
+    ident = edt.compat2nodes.get("remappr,build-identity", [])
+    hw_hash = bytes(ident[0].props["hw-hash"].val).hex() if ident else None
+    source = ident[0].props["source"].val if ident else "local"
     manifest = {
         "format": FORMAT,
         "identity": {"version": version, "board": board, "image_class": cls,
-                     "scenario": os.path.basename(build), "hw_hash": None,
-                     "source": "local"},
+                     "scenario": os.path.basename(build), "hw_hash": hw_hash,
+                     "source": source},
         "probe_only": not routes,
         "routes": routes,
         "artifacts": artifacts,

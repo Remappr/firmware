@@ -344,6 +344,17 @@ size_t remappr_fw_info_build(uint8_t *buf, size_t cap)
 		return 0;
 	}
 #endif
+#if DT_HAS_COMPAT_STATUS_OKAY(remappr_build_identity)
+#define BUILD_ID DT_INST(0, remappr_build_identity)
+	BUILD_ASSERT(DT_PROP_LEN(BUILD_ID, hw_hash) == 32, "hw-hash is a SHA-256");
+	static const uint8_t hw_hash[] = DT_PROP(BUILD_ID, hw_hash);
+
+	if (!put_rec(buf, cap, &o, REMAPPR_FW_INFO_HW_HASH, hw_hash, sizeof(hw_hash)) ||
+	    !put_rec(buf, cap, &o, REMAPPR_FW_INFO_SOURCE, DT_PROP(BUILD_ID, source),
+		     sizeof(DT_PROP(BUILD_ID, source)) - 1U)) {
+		return 0;
+	}
+#endif
 	for (uint8_t i = 0; i < route_count; i++) {
 		const struct remappr_fw_route_info *ri = &routes[i].info;
 		const uint8_t rec[8] = {i,

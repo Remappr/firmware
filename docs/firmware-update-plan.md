@@ -223,6 +223,17 @@ board implies `adafruit-nrf52`). An imported JSON may already carry
 importer maps that to a catalog name with a data table, so no foreign name reaches
 the firmware (the keymap-DSL rule).
 
+As built in 1c: the field is `board.update.bootloader` (a catalog name, or
+`"none"`); the default comes from a table in the client library keyed by the
+Zephyr board (`compilers/remappr/boardUpdate.ts`). Board-gen writes the catalog
+include, `status = "okay"` and the `/fw-update` node, the same node path the
+firmware's board files use, so the two merge (the catalog files have include
+guards, so a board file's second include cannot turn the entry off again). A board's own wiring for software
+entry (the U5's retained-RAM marker, the stick's reset line) stays in the
+firmware's board files; without it the route is still listed, entered by hand.
+There is no external-firmware importer yet, so the name map waits for one. `fullImage` is
+gone: since 1b every MCUboot board's package carries the full image.
+
 Sketch (names not final): the catalog entry for ST's U5 ROM bootloader, and
 what board-gen emits for a U5A5 keyboard whose JSON says
 `"update": { "bootloader": "st-rom-stm32u5", "fullImage": true }`:
@@ -555,7 +566,8 @@ What a build was made from, carried by every image and every package:
 - the **source**: `official:<product>`, `community:<id>`, or `local`.
 
 board-gen computes the hash, since it knows which fields it reads, and emits the
-identity into the devicetree; the build puts it in `FW_GET_INFO`, and `fwpkg`
+identity into the devicetree (`remappr,build-identity`: `hw-hash`, `source`;
+`FW_GET_INFO` records `0x06` and `0x07`); the build puts it in `FW_GET_INFO`, and `fwpkg`
 puts it in the manifest and `index.json`. The app asks "the newest firmware for
 this board and hardware hash", not "for this product", so one answer serves
 every user of the same keyboard model whatever their keymaps.
@@ -922,6 +934,16 @@ product hand overlays are deleted; bench fixtures stay.
      map, and track J1 (the coverage check and the build recipe). *Done when* a
      generated shield and a hand overlay with the same fields build the same
      routes, and a keymap-only JSON change leaves the hardware hash unchanged.
+     Built: the hash is SHA-256 of `hardwareView()` (the keys' geometry and
+     matrix cells, matrix, pins, hardware, controller board, display parts,
+     layer count, node personality, role, sensor and sides, storage, the whole
+     `board`) as JSON with sorted keys and null or missing fields dropped. A
+     test strips every other field from each golden and checks board-gen's
+     output does not change, so the view cannot fall behind the emitters.
+     Board-gen also writes `build.json`, which `tools/recipe/build_from_json.py`
+     turns into `west build`. The coverage list is `dts/coverage.yaml`, checked
+     by `tools/ci/coverage_check.py` in the `coverage` workflow; the client's
+     `EMITTED_COMPATIBLES` is checked against it by the client's tests.
 2. **Level A on the keyboard main MCU.** The `FW` verbs on the keyboard preset;
    `TBL_UPDATE` (firmware decoder, validation, compiler target); the keymap's
    `bootloader` action through the route table; the host update core in
@@ -1043,9 +1065,6 @@ Still to work out, not decisions:
   D10b);
 - the `index.json` and manifest schemas, and the `release` environment's
   reviewers (phase 6);
-- the canonical form behind the hardware hash: exactly which JSON fields, how
-  they are normalized, and a test that a keymap edit leaves it unchanged
-  (phase 1, cross-repo);
 - how the template repo's keys are made and stored as its secrets without the
   user handling a private key (phase 6);
 - how a community entry names its build repo, and how the app shows a source
