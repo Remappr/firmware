@@ -6,6 +6,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+#include <errno.h>
+#include <remappr/bootloader.h> /* FW_GET_INFO, ENTER_BOOTLOADER */
+#endif
 #include <remappr/function.h>
 #include <remappr/control.h>
 #include <remappr/config_blob.h> /* §17 private-macro redaction on read-back */
@@ -629,6 +633,33 @@ static uint8_t h_unpair(struct remappr_control *c)
 		return REMAPPR_CTRL_ERR_STATE;
 	}
 	return REMAPPR_CTRL_OK;
+}
+#endif
+
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+/* FW_GET_INFO (firmware update plan, phase 1a): identity, versions and update
+ * routes as a paged record list (remappr/bootloader.h). */
+static uint8_t h_fw_info(const uint8_t *arg, uint16_t arg_len, uint8_t *data,
+			 size_t dcap, uint16_t *dlen)
+{
+	int n = remappr_fw_info_page(arg, arg_len, data, dcap);
+
+	if (n < 0) {
+		return REMAPPR_CTRL_ERR_ARG;
+	}
+	*dlen = (uint16_t)n;
+	return REMAPPR_CTRL_OK;
+}
+
+/* ENTER_BOOTLOADER: owner-sealed + mutating, so this runs on the sealed path
+ * only. The reply goes out before the reboot. */
+static uint8_t h_enter_bootloader(const uint8_t *arg, uint16_t arg_len)
+{
+	int err = remappr_fw_enter_cmd(arg, arg_len);
+
+	return err == 0 ? REMAPPR_CTRL_OK
+	       : err == -EINVAL ? REMAPPR_CTRL_ERR_ARG
+				: REMAPPR_CTRL_ERR_STATE;
 }
 #endif
 
@@ -1393,7 +1424,11 @@ static uint16_t ns_verb_mask(uint8_t ns)
 				  (1u << REMAPPR_CMD_GET_LIMITS) |
 				  (1u << REMAPPR_CMD_SUBSCRIBE_EVENTS) |
 				  (1u << REMAPPR_CMD_UNSUBSCRIBE) |
-				  (1u << REMAPPR_CMD_GET_LINK_LIMITS));
+				  (1u << REMAPPR_CMD_GET_LINK_LIMITS) |
+				  (IS_ENABLED(CONFIG_REMAPPR_BOOTLOADER)
+					   ? ((1u << REMAPPR_CMD_FW_GET_INFO) |
+					      (1u << REMAPPR_CMD_ENTER_BOOTLOADER))
+					   : 0u));
 	}
 	return 0U;
 }
@@ -1600,6 +1635,11 @@ static bool man_ns_verbs(struct remappr_control *c, uint8_t ns, uint8_t *buf,
 		MV(REMAPPR_CMD_GET_MANIFEST, 0, 0);
 		MV(REMAPPR_CMD_GET_LIMITS, 0, 0);
 		MV(REMAPPR_CMD_GET_LINK_LIMITS, 0, 0);
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+		MV(REMAPPR_CMD_FW_GET_INFO, 0, 2);
+		MV(REMAPPR_CMD_ENTER_BOOTLOADER, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT,
+		   REMAPPR_FW_ENTER_ARG_LEN);
+#endif
 		MV(REMAPPR_CMD_WRITE_CONFIG_BEGIN, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
 		MV(REMAPPR_CMD_WRITE_CONFIG_CHUNK, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
 		MV(REMAPPR_CMD_VALIDATE_CONFIG, REMAPPR_VFLAG_SEAL | REMAPPR_VFLAG_MUT, 0);
@@ -2132,6 +2172,11 @@ size_t remappr_control_dispatch(struct remappr_control *c, const uint8_t *req,
 		status = h_unpair(c);
 		break;
 #endif
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+	case REMAPPR_CMD_ENTER_BOOTLOADER:
+		status = h_enter_bootloader(arg, arg_len);
+		break;
+#endif
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 	case REMAPPR_CMD_GET_DIAGNOSTICS:
 		status = h_diagnostics(c, data, dcap, &dlen);
@@ -2308,6 +2353,9 @@ static bool uni_is_common_new_verb(uint8_t cmd)
 	case REMAPPR_CMD_UNSUBSCRIBE:
 	case REMAPPR_CMD_QUERY_STAGE_OFFSET:
 	case REMAPPR_CMD_GET_CONFIG_METADATA:
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+	case REMAPPR_CMD_FW_GET_INFO:
+#endif
 		return true;
 	default:
 		return false;
@@ -2332,6 +2380,9 @@ static bool uni_legacy_pair(uint8_t ns, uint8_t cmd)
 		case REMAPPR_CMD_ROLLBACK_CONFIG:
 		case REMAPPR_CMD_READ_CONFIG_CHUNK:
 		case REMAPPR_CMD_UNPAIR_RADIO:
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+		case REMAPPR_CMD_ENTER_BOOTLOADER:
+#endif
 #ifdef CONFIG_REMAPPR_DIAGNOSTICS
 		case REMAPPR_CMD_GET_DIAGNOSTICS:
 #endif
@@ -2418,6 +2469,11 @@ static size_t uni_dispatch_common_new(struct remappr_control *c,
 	case REMAPPR_CMD_GET_CONFIG_METADATA:
 		status = h_config_metadata(c, arg, arg_len, data, dcap, &dlen);
 		break;
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+	case REMAPPR_CMD_FW_GET_INFO:
+		status = h_fw_info(arg, arg_len, data, dcap, &dlen);
+		break;
+#endif
 	default:
 		status = REMAPPR_CTRL_ERR_CMD;
 		break;

@@ -72,6 +72,9 @@ LOG_MODULE_DECLARE(remappr_node, LOG_LEVEL_INF);
 #if defined(CONFIG_REMAPPR_POWER)
 #include <remappr/power_svc.h>
 #endif
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+#include <remappr/bootloader.h>
+#endif
 #if defined(CONFIG_RETENTION_BOOT_MODE)
 #include <zephyr/retention/bootmode.h>
 #endif
@@ -136,6 +139,13 @@ static void engine_system_action(void *user, enum remappr_system_action action)
 		break;
 	case REMAPPR_SYS_BOOTLOADER:
 		LOG_INF("System behavior: bootloader");
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+		/* The board's first update route that software can enter (firmware
+		 * update plan, phase 1a); TBL_UPDATE picks another in phase 2. */
+		if (remappr_bootloader_enter(0U) == 0) {
+			break;
+		}
+#endif
 #if defined(CONFIG_RETENTION_BOOT_MODE)
 		(void)bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
 #endif

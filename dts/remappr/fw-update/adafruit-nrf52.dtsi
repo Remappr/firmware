@@ -1,0 +1,18 @@
+/*
+ * Firmware update catalog: the Adafruit nRF52 bootloader (UF2 drive), factory
+ * on nice!nano-class boards. It stays in update mode when GPREGRET holds 0x57
+ * at boot.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	adafruit_nrf52: fw-route-adafruit-nrf52 {
+		compatible = "remappr,fw-route";
+		kind = "uf2";
+		entry-retained-mem = <&gpregret1>;
+		entry-value = <0x57>;
+		manual-entry = "double-tap-reset";
+		status = "disabled";
+	};
+};

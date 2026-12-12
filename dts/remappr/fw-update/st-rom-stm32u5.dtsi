@@ -1,0 +1,21 @@
+/*
+ * Firmware update catalog: ST's STM32U5 system-memory (ROM) bootloader, USB
+ * DFU with ST's DfuSe extensions. A board enables it and points
+ * entry-retained-mem at a region that survives a reset and that MCUboot does
+ * not touch; the image's early boot code then jumps to the ROM (AN2606: the
+ * U5 system memory starts at 0x0BF90000).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	st_rom_stm32u5: fw-route-st-rom-stm32u5 {
+		compatible = "remappr,fw-route";
+		kind = "usb-dfuse";
+		usb-id = <0x0483 0xdf11>;
+		entry-rom-jump = <0x0BF90000>;
+		entry-value = <0xb5>;
+		manual-entry = "boot-pin-at-reset";
+		status = "disabled";
+	};
+};

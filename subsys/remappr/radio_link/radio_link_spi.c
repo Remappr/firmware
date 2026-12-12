@@ -138,10 +138,24 @@ static const struct remappr_spi_link_version local_version = {
 	.min = REMAPPR_SPI_LINK_VERSION_MIN,
 	.max = REMAPPR_SPI_LINK_VERSION_MAX,
 	.caps = REMAPPR_SPI_LINK_CAP_READBACK | REMAPPR_SPI_LINK_CAP_RADIO_CONFIG |
-		REMAPPR_SPI_LINK_CAP_KBD_EXT |
+		REMAPPR_SPI_LINK_CAP_KBD_EXT | REMAPPR_SPI_LINK_CAP_FW_VERSION |
 		(IS_ENABLED(CONFIG_REMAPPR_RADIO_SPI_ARMED_GAP) ? REMAPPR_SPI_LINK_CAP_ARMED_RX
 								: 0U),
 };
+
+/* The coprocessor's firmware version (FW_VERSION reply), for FW_GET_INFO:
+ * major, minor, patch; coproc_ver_known 0 until a reply after a negotiation. */
+static uint8_t coproc_ver[3];
+static atomic_t coproc_ver_known;
+
+bool remappr_radio_coproc_version(uint8_t out[3])
+{
+	if (atomic_get(&coproc_ver_known) == 0) {
+		return false;
+	}
+	memcpy(out, coproc_ver, sizeof(coproc_ver));
+	return true;
+}
 
 /* The radio settings of the active config (TBL_RADIO). The coprocessor has no
  * config store, so they live here and go out as SET_RADIO_CONFIG on every link
@@ -1051,6 +1065,12 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		if (!was_negotiated) {
 			(void)radio_cfg_send();
 			(void)role_send();
+			/* The peer may be a different image now: forget its version
+			 * and ask again (an older peer lacks the cap: none). */
+			atomic_set(&coproc_ver_known, 0);
+			if ((caps & REMAPPR_SPI_LINK_CAP_FW_VERSION) != 0U) {
+				(void)send_locked(REMAPPR_SPI_LINK_GET_FW_VERSION, 0, NULL, 0);
+			}
 		}
 		break;
 	}
@@ -1081,6 +1101,12 @@ static void handle_frame(const struct remappr_spi_link_frame *f)
 		    remappr_spi_link_parse_short_id(f, &readback_short_id) ==
 			    REMAPPR_SPI_LINK_OK) {
 			k_sem_give(&readback_done);
+		}
+		break;
+	case REMAPPR_SPI_LINK_FW_VERSION:
+		if (f->len >= sizeof(coproc_ver) && f->payload != NULL) {
+			memcpy(coproc_ver, f->payload, sizeof(coproc_ver));
+			atomic_set(&coproc_ver_known, 1);
 		}
 		break;
 	case REMAPPR_SPI_LINK_ERR_COUNTERS:

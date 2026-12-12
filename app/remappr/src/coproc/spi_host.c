@@ -46,6 +46,8 @@
 #include "spi_host.h"
 #include "spi_host_backend.h"
 
+#include <app_version.h> /* GET_FW_VERSION */
+
 #include <remappr/radio.h>
 #include <remappr/hid_report.h> /* REMAPPR_KBD_NKRO_LEN: the whole keyboard frame (CAP_KBD_EXT) */
 #include <remappr/radio_link.h> /* REMAPPR_LINK_CTRL_FIFO_DEPTH (credit sizing) */
@@ -212,6 +214,7 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 			.caps = REMAPPR_SPI_LINK_CAP_READBACK |
 				REMAPPR_SPI_LINK_CAP_RADIO_CONFIG |
 				REMAPPR_SPI_LINK_CAP_KBD_EXT |
+				REMAPPR_SPI_LINK_CAP_FW_VERSION |
 				(IS_ENABLED(CONFIG_REMAPPR_COPROC_SPIS_ALWAYS_ARMED)
 					 ? REMAPPR_SPI_LINK_CAP_ARMED_RX
 					 : 0U),
@@ -287,6 +290,13 @@ static void handle_rx(const struct remappr_spi_link_frame *f)
 					      : REMAPPR_SPI_LINK_LINK_LOST,
 			0, NULL, 0);
 		break;
+	case REMAPPR_SPI_LINK_GET_FW_VERSION: {
+		/* Firmware update plan, phase 1a: the main reports it in FW_GET_INFO. */
+		const uint8_t pl[3] = {APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_PATCHLEVEL};
+
+		enqueue(REMAPPR_SPI_LINK_FW_VERSION, 0, pl, sizeof(pl));
+		break;
+	}
 	case REMAPPR_SPI_LINK_GET_SHORT_ID: {
 		/* v3 read-back: this coprocessor owns the bond, so answer with our
 		 * assigned short-id (0 = unassigned). Payload built inline like the
