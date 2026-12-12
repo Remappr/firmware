@@ -85,3 +85,39 @@
 		function = "link";
 	};
 };
+
+/* The last 1 KiB of SRAM survives a reset and is linked by nobody: the ROM-jump
+ * marker of the st-rom-stm32u5 update route (firmware update plan, phase 1a).
+ * MCUboot carves the same block (sysbuild/mcuboot_flashmap/nucleo_u5a5zj_q.overlay), so the
+ * marker crosses its boot untouched. KEEP THE TWO IN SYNC. */
+&sram0 {
+	reg = <0x20000000 DT_SIZE_K(2495)>; /* 2496 KiB less the retained block */
+};
+
+/ {
+	sram@2026fc00 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x2026fc00 DT_SIZE_K(1)>;
+		zephyr,memory-region = "RetainedMem";
+		status = "okay";
+
+		fwu_retained: retainedmem {
+			compatible = "zephyr,retained-ram";
+			status = "okay";
+		};
+	};
+};
+
+#include <remappr/fw-update/st-rom-stm32u5.dtsi>
+
+&st_rom_stm32u5 {
+	entry-retained-mem = <&fwu_retained>;
+	status = "okay";
+};
+
+/ {
+	fw-update {
+		compatible = "remappr,fw-update";
+		routes = <&st_rom_stm32u5>;
+	};
+};

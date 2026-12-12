@@ -48,6 +48,11 @@ bool remappr_radio_ready(void);
  *  if unbonded / unassigned. */
 uint16_t remappr_radio_self_short_id(void);
 
+/** Split tier only (CONFIG_REMAPPR_RADIO_SPI): the radio coprocessor's firmware
+ *  version, as it answered GET_FW_VERSION after the last link negotiation.
+ *  @return false when unknown (no link yet, or a coprocessor without the verb). */
+bool remappr_radio_coproc_version(uint8_t out[3]);
+
 /** Radio-link error counters (§20 GET_ERROR_COUNTERS): free-running since
  *  boot. mic_fail = AEAD MIC failures on the session; tx_chan_fail = on-link
  *  unACKed uplinks (§16 CHAN_FAIL reports); resync = LINKED sessions torn back

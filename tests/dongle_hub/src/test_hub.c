@@ -1591,8 +1591,8 @@ ZTEST(dongle_hub, test_self_identification)
 	zassert_equal(buf[3], 2, "ns_count: COMMON + DONGLE");
 	zassert_equal(buf[4], 0x00, "first ns = COMMON");
 	zassert_equal(buf[5] | (buf[6] << 8),
-		      (1 << 0x01) | (1 << 0x04) | (1 << 0x06),
-		      "COMMON mask: device-info/personality/limits");
+		      (1 << 0x01) | (1 << 0x04) | (1 << 0x06) | (1 << 0x0A),
+		      "COMMON mask: device-info/personality/limits/fw-info");
 	zassert_equal(buf[7], 0x07, "second ns = DONGLE");
 	zassert_equal(buf[8] | (buf[9] << 8),
 		      (1 << 0x01) | (1 << 0x02) | (1 << 0x03) | (1 << 0x04) |
@@ -1646,6 +1646,9 @@ ZTEST(dongle_hub, test_self_identification)
 			      (1 << 0x05) | (1 << 0x06) | (1 << 0x07) | (1 << 0x08) |
 			      (1 << 0x09) | (1 << 0x0A) | (1 << 0x0B),
 		      "DONGLE mask + enter-bootloader 0x0A");
+	zassert_equal(buf[5] | (buf[6] << 8),
+		      (1 << 0x01) | (1 << 0x04) | (1 << 0x06) | (1 << 0x0A) | (1 << 0x0B),
+		      "COMMON mask + ENTER_BOOTLOADER 0x0B");
 	self.can_enter_bootloader = false;
 
 	/* GET_LIMITS: transport figures; no config store. */

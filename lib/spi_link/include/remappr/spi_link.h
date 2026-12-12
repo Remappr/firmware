@@ -83,6 +83,11 @@ extern "C" {
  *  the main keeps the long gap a one-transfer-per-wakeup peripheral needs. */
 #define REMAPPR_SPI_LINK_CAP_ARMED_RX (1U << 3)
 
+/** The peer answers GET_FW_VERSION with its firmware version (firmware update
+ *  plan, phase 1a), which the main reports in FW_GET_INFO. A peer without it
+ *  never sees the verb, and FW_GET_INFO lists no coprocessor version. */
+#define REMAPPR_SPI_LINK_CAP_FW_VERSION (1U << 4)
+
 /* ---- frame geometry ------------------------------------------------------- */
 
 /*
@@ -164,6 +169,7 @@ enum remappr_spi_link_type {
 	/* 0x1D reserved: GET_LINK_STATS — deferred (§4.3; no node-side data source yet) */
 	REMAPPR_SPI_LINK_SET_RADIO_CONFIG = 0x1E, /* CAP_RADIO_CONFIG: payload = 8-byte
 						   * radio settings (radio_settings.h) */
+	REMAPPR_SPI_LINK_GET_FW_VERSION  = 0x1F, /* CAP_FW_VERSION: reply FW_VERSION */
 	REMAPPR_SPI_LINK_FW_BEGIN        = 0x20, /* radio-MCU image bridging, §22 */
 	REMAPPR_SPI_LINK_FW_CHUNK        = 0x21,
 	REMAPPR_SPI_LINK_FW_GET_OFFSET   = 0x22,
@@ -185,6 +191,8 @@ enum remappr_spi_link_type {
 	REMAPPR_SPI_LINK_SHORT_ID        = 0x8B, /* v3 reply to GET_SHORT_ID: short_id u16 LE */
 	REMAPPR_SPI_LINK_ERR_COUNTERS    = 0x8C, /* v3 reply to GET_ERR_COUNTERS: see struct */
 	/* 0x8D reserved: LINK_STATS reply — deferred (§4.3) */
+	REMAPPR_SPI_LINK_FW_VERSION      = 0x8E, /* reply to GET_FW_VERSION: major, minor,
+						  * patch u8 (longer = later fields) */
 };
 
 /** True if @p type is a main->radio opcode. */

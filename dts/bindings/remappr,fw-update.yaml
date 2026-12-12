@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  The bootloader routes this board updates through, in order of preference
+  (firmware update plan, "Configuration": the board layer). FW_GET_INFO
+  reports them; ENTER_BOOTLOADER(route) and the keymap's bootloader action
+  reboot into one. Declare at most one per board.
+
+      fw-update {
+          compatible = "remappr,fw-update";
+          routes = <&st_rom_stm32u5>;
+      };
+
+compatible: "remappr,fw-update"
+
+properties:
+  routes:
+    type: phandles
+    required: true
+    description: remappr,fw-route nodes, first = preferred.

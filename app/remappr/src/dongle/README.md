@@ -65,8 +65,9 @@ Flash it the way the board allows: a debug probe, or USB DFU for a USB-stick
 board without a debug header (see
 [`docs/hil/dongle-connect-bench.md`](../../../../docs/hil/dongle-connect-bench.md)).
 
-A board whose devicetree declares a `remappr,bootloader-entry` node can be
-updated without pressing RESET. The nRF52840 Dongle does: its factory Nordic
+A board whose devicetree lists a firmware update route software can enter (a
+`remappr,fw-update` node, `dts/remappr/fw-update/`) can be updated without
+pressing RESET. The nRF52840 Dongle does: its factory Nordic
 bootloader enters USB DFU on a pin reset, and the dongle pulls its own RESET
 line low through P0.19. `DONGLE.ENTER_BOOTLOADER` reboots it into the bootloader, and
 `control_cli.py` does the whole round trip:

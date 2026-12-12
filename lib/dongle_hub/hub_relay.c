@@ -623,7 +623,9 @@ int remappr_dongle_ns_pipe_table(const struct remappr_hub *hub, uint8_t *resp,
 #define HUB_SELF_NS_DONGLE   0x07U
 /* §7.2 verb_mask quick-look (bit N set => opcode N served): the COMMON discovery
  * verbs the dongle answers about itself, and the DONGLE roster verbs. */
-#define HUB_SELF_COMMON_MASK ((1U << 0x01) | (1U << 0x04) | (1U << 0x06))
+#define HUB_SELF_COMMON_MASK ((1U << 0x01) | (1U << 0x04) | (1U << 0x06) | (1U << 0x0A))
+/* ENTER_BOOTLOADER (0x0B), on a board with a route software can enter. */
+#define HUB_SELF_COMMON_BOOTLOADER (1U << 0x0B)
 /* list-nodes(0x01) | get-node-info(0x02) | open-pair-window(0x03) | forget(0x04)
  * | clear-all-bonds(0x05) | get-master(0x06) | set-nkro(0x07) |
  * get-link-stats(0x08) | get-pipe-table(0x09) | change-channels(0x0B) — every
@@ -675,7 +677,9 @@ int remappr_dongle_self_personality(const struct remappr_dongle_self *self,
 	resp[o++] = REMAPPR_HUB_UCH_VERSION; /* proto_major (== REMAPPR_UCH_VERSION) */
 	resp[o++] = 2U;                      /* ns_count: COMMON + DONGLE */
 	resp[o++] = HUB_SELF_NS_COMMON;
-	hub_wr16(&resp[o], HUB_SELF_COMMON_MASK);
+	hub_wr16(&resp[o], HUB_SELF_COMMON_MASK |
+				   (self->can_enter_bootloader ? HUB_SELF_COMMON_BOOTLOADER
+							       : 0U));
 	o += 2;
 	resp[o++] = HUB_SELF_NS_DONGLE;
 	hub_wr16(&resp[o], HUB_SELF_DONGLE_MASK |

@@ -205,7 +205,14 @@ static void serve_common_discovery(const uint8_t *req, int n,
 
 	uint8_t cmd = inner[0];
 	uint8_t seq = inner[1];
+	/* The argument as the header declares it; 0xFFFF (past any frame) when
+	 * it claims more than the frame holds, which the verbs below refuse. */
+	uint16_t alen = (uint16_t)(inner[2] | (inner[3] << 8));
 	uint8_t data[48]; /* the personality map with its uid tail is 35 */
+
+	if (alen > (uint16_t)(inner_len - REMAPPR_CONTROL_REQ_HDR_LEN)) {
+		alen = UINT16_MAX;
+	}
 	struct remappr_dongle_self self;
 	int dn;
 
@@ -223,6 +230,28 @@ static void serve_common_discovery(const uint8_t *req, int n,
 		dn = remappr_dongle_self_limits(&self, REMAPPR_CONTROL_MAX_OUTSTANDING,
 						data, sizeof(data));
 		break;
+#if defined(CONFIG_REMAPPR_BOOTLOADER)
+	case REMAPPR_CMD_FW_GET_INFO:
+		/* Firmware update plan, phase 1a: paged, 46 B a page here. */
+		dn = remappr_fw_info_page(&inner[REMAPPR_CONTROL_REQ_HDR_LEN], alen, data,
+					  sizeof(data));
+		break;
+	case REMAPPR_CMD_ENTER_BOOTLOADER: {
+		/* Not sealed: like the DONGLE mutations, gated by local USB access;
+		 * the "DFU!" guard stops a stray frame. */
+		int err = remappr_fw_enter_cmd(&inner[REMAPPR_CONTROL_REQ_HDR_LEN], alen);
+
+		if (err == 0) {
+			LOG_INF("Entering the bootloader on host request");
+		}
+		host_send_reply(d->ns, d->request_id, 0, cmd, seq,
+				err == 0 ? REMAPPR_CTRL_OK
+				: err == -EINVAL ? REMAPPR_CTRL_ERR_ARG
+						 : REMAPPR_CTRL_ERR_STATE,
+				NULL, 0);
+		return;
+	}
+#endif
 	default:
 		serve_common_config(req, n, d, cmd, seq);
 		return;

@@ -144,6 +144,20 @@ from remappr_proto import (
     LIGHT_SET_DISPLAY,
     LIMITS_FEATURE_BITS,
     LINK_PROFILE_KNOBS,
+    CMD_FW_GET_INFO,
+    CMD_ENTER_BOOTLOADER,
+    FW_ENTER_GUARD,
+    FW_INFO_CLASS,
+    FW_INFO_UNIT_ID,
+    FW_INFO_BOARD,
+    FW_INFO_VERSION,
+    FW_INFO_ROUTE,
+    FW_CLASSES,
+    FW_ROUTE_KINDS,
+    FW_MANUAL_ENTRY,
+    FW_ROUTE_F_SOFTWARE,
+    FW_ROUTE_F_MANUAL,
+    FW_ROUTE_F_USB_ID,
     MOUSE_GET_MOTION_CONFIG,
     MOUSE_SET_ACCEL_PROFILE,
     MOUSE_SET_DPI,
@@ -404,6 +418,57 @@ def cmd_forget(ctrl: Control, short_id: int) -> None:
     ctrl.universal_ok(NS_DONGLE, DONGLE_FORGET_NODE, 0,
                       struct.pack("<H", short_id))
     print(f"  forgot node 0x{short_id:04x}")
+
+
+def read_fw_info(ctrl: Control, short_id: int = 0) -> list[tuple[int, bytes]]:
+    """COMMON.FW_GET_INFO, every page -> [(type, value)] (firmware update plan,
+    phase 1a). Unknown record types are kept: a reader skips what it does not know."""
+    blob, total = b"", None
+    while total is None or len(blob) < total:
+        data = ctrl.universal_ok(NS_COMMON, CMD_FW_GET_INFO, short_id,
+                                 struct.pack("<H", len(blob)), retries=2)
+        if len(data) < 2:
+            raise ControlError("fw-info page too short")
+        total = struct.unpack_from("<H", data)[0]
+        if len(data) == 2 and len(blob) < total:
+            raise ControlError("fw-info page carried nothing")
+        blob += data[2:]
+    recs, o = [], 0
+    while o + 2 <= len(blob):
+        t, n = blob[o], blob[o + 1]
+        recs.append((t, blob[o + 2:o + 2 + n]))
+        o += 2 + n
+    return recs
+
+
+def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
+    for t, v in read_fw_info(ctrl, short_id):
+        if t == FW_INFO_CLASS:
+            print(f"  image class : {FW_CLASSES.get(v[0], v[0])}")
+        elif t == FW_INFO_UNIT_ID:
+            print(f"  unit id     : {v.hex()}")
+        elif t == FW_INFO_BOARD:
+            print(f"  board       : {v.decode(errors='replace')}")
+        elif t == FW_INFO_VERSION:
+            which = {0: "main", 1: "coproc"}.get(v[0], f"image {v[0]}")
+            print(f"  version     : {which} {v[1]}.{v[2]}.{v[3]}")
+        elif t == FW_INFO_ROUTE:
+            idx, kind, flags, manual, vid, pid = struct.unpack("<BBBBHH", v[:8])
+            usb = f" {vid:04x}:{pid:04x}" if flags & FW_ROUTE_F_USB_ID else ""
+            soft = "software entry" if flags & FW_ROUTE_F_SOFTWARE else "no software entry"
+            hand = (f"; by hand: {FW_MANUAL_ENTRY.get(manual, manual)}"
+                    if flags & FW_ROUTE_F_MANUAL else "")
+            print(f"  route {idx}     : {FW_ROUTE_KINDS.get(kind, kind)}{usb}, {soft}{hand}")
+        else:
+            print(f"  record 0x{t:02x}  : {v.hex()}")
+
+
+def cmd_enter_bootloader(ctrl: Control, route: int, short_id: int = 0) -> None:
+    """COMMON.ENTER_BOOTLOADER(route) — mutating + owner-sealed like UNPAIR_RADIO;
+    the device replies, then reboots into that route's bootloader."""
+    ctrl.mutate(NS_COMMON, CMD_ENTER_BOOTLOADER, short_id, bytes([route]) + FW_ENTER_GUARD)
+    where = f"node 0x{short_id:04x}" if short_id else "attached device"
+    print(f"  {where}: rebooting into route {route}")
 
 
 def cmd_unpair(ctrl: Control, short_id: int = 0) -> None:
@@ -1914,6 +1979,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="node short_id behind the dongle (0 = attached node)")
     sub.add_parser("watch-role",
                    help="stream cluster role + membership events (SUBSCRIBE_EVENTS)")
+    fi = sub.add_parser("fw-info",
+                        help="COMMON.FW_GET_INFO (image class, versions, update routes)")
+    fi.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached device)")
+    eb = sub.add_parser("enter-bootloader",
+                        help="COMMON.ENTER_BOOTLOADER: reboot into an update route")
+    eb.add_argument("route", type=int, help="route index from fw-info")
+    eb.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
+                    help="node short_id behind the dongle (0 = attached device)")
     up = sub.add_parser("unpair",
                         help="COMMON.UNPAIR_RADIO (node forgets its dongle bond)")
     up.add_argument("--short-id", type=lambda x: int(x, 0), default=0,
@@ -2028,6 +2102,8 @@ COMMANDS = {
     "cluster-diag": lambda c, a: cmd_cluster_diag(c, a.short_id),
     "watch-role": lambda c, a: cmd_watch_role(c),
     "unpair": lambda c, a: cmd_unpair(c, a.short_id),
+    "fw-info": lambda c, a: cmd_fw_info(c, a.short_id),
+    "enter-bootloader": lambda c, a: cmd_enter_bootloader(c, a.route, a.short_id),
     "rate-limits": lambda c, a: cmd_rate_limits(c, a.short_id),
     "set-rate": lambda c, a: cmd_set_rate(c, a.hz, a.short_id),
     # Verbs the CLI lacked until the 2026-11 later audit (L2.5).

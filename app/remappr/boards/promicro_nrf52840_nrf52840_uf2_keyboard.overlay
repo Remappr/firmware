@@ -76,3 +76,18 @@
 		function = "link";
 	};
 };
+
+/* The Adafruit nRF52 bootloader stays in UF2 mode when GPREGRET holds 0x57 at
+ * boot (firmware update plan, phase 1a). */
+#include <remappr/fw-update/adafruit-nrf52.dtsi>
+
+&adafruit_nrf52 {
+	status = "okay";
+};
+
+/ {
+	fw-update {
+		compatible = "remappr,fw-update";
+		routes = <&adafruit_nrf52>;
+	};
+};

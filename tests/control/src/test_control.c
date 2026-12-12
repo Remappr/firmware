@@ -3772,3 +3772,95 @@ ZTEST(control, test_relay_timing_verb)
 	req(REMAPPR_CMD_GET_RELAY_TIMING, arg, sizeof(arg), resp, sizeof(resp));
 	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "leg out of range");
 }
+
+/* ---- firmware update routes (firmware update plan, phase 1a) ------------- */
+
+#include <remappr/bootloader.h>
+
+/* FW_GET_INFO: the record list, read in pages; app.overlay declares one route
+ * a person enters by hand (nordic-open-dfu with no entry properties). */
+ZTEST(control, test_fw_get_info_lists_identity_and_routes)
+{
+	setup_all();
+	if (remappr_bootloader_route_count() == 0U) {
+		ztest_test_skip(); /* a scenario with its own overlay */
+	}
+	uint8_t resp[160];
+	uint8_t all[REMAPPR_FW_INFO_MAX];
+	size_t got = 0;
+	uint16_t total = 0;
+
+	do {
+		const uint8_t arg[2] = {(uint8_t)got, (uint8_t)(got >> 8)};
+
+		req_uch(REMAPPR_NS_COMMON, 0x09, REMAPPR_CMD_FW_GET_INFO, arg, sizeof(arg),
+			resp, sizeof(resp));
+		zassert_equal(uni_status(resp), REMAPPR_CTRL_OK, "page at %u", (unsigned)got);
+		const uint8_t *d = uni_data(resp);
+		const uint16_t dlen = rd16(&resp[URESP_INNER + 4]);
+
+		total = sys_get_le16(d);
+		zassert_true(dlen > 2U || got == total, "page carries data");
+		memcpy(&all[got], &d[2], dlen - 2U);
+		got += dlen - 2U;
+	} while (got < total);
+	zassert_equal(got, total, "pages add up");
+
+	/* Walk the records: class first, then the route. */
+	bool route_seen = false;
+
+	zassert_equal(all[0], REMAPPR_FW_INFO_CLASS, "class record first");
+	for (size_t o = 0; o + 2U <= total; o += 2U + all[o + 1]) {
+		if (all[o] != REMAPPR_FW_INFO_ROUTE) {
+			continue;
+		}
+		const uint8_t *r = &all[o + 2];
+
+		zassert_equal(all[o + 1], 8, "route record is 8 bytes");
+		zassert_equal(r[0], 0, "route index");
+		zassert_equal(r[1], REMAPPR_FW_ROUTE_NORDIC_DFU, "kind");
+		zassert_equal(r[2], REMAPPR_FW_ROUTE_F_MANUAL | REMAPPR_FW_ROUTE_F_USB_ID,
+			      "manual + usb id, no software entry");
+		zassert_equal(r[3], 2, "manual-entry reset-button (enum index 1 + 1)");
+		zassert_equal(sys_get_le16(&r[4]), 0x1915, "vid");
+		zassert_equal(sys_get_le16(&r[6]), 0x521f, "pid");
+		route_seen = true;
+	}
+	zassert_true(route_seen, "the overlay's route is listed");
+
+	/* Past the end: refused. */
+	const uint8_t past[2] = {(uint8_t)(total + 1U), (uint8_t)((total + 1U) >> 8)};
+
+	req_uch(REMAPPR_NS_COMMON, 0x0A, REMAPPR_CMD_FW_GET_INFO, past, sizeof(past), resp,
+		sizeof(resp));
+	zassert_equal(uni_status(resp), REMAPPR_CTRL_ERR_ARG, "offset past the end");
+}
+
+/* ENTER_BOOTLOADER: the guard and the index are checked, and a route with no
+ * software entry is refused rather than rebooting into the app. */
+ZTEST(control, test_enter_bootloader_refusals)
+{
+	setup_all();
+	if (remappr_bootloader_route_count() == 0U) {
+		ztest_test_skip(); /* a scenario with its own overlay */
+	}
+	uint8_t resp[32];
+	uint8_t arg[REMAPPR_FW_ENTER_ARG_LEN] = {0, 'D', 'F', 'U', '!'};
+
+	req(REMAPPR_CMD_ENTER_BOOTLOADER, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[0], 0x0B, "wire opcode 0x0B");
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_STATE, "manual-only route");
+
+	arg[4] = '?';
+	req(REMAPPR_CMD_ENTER_BOOTLOADER, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "bad guard");
+
+	arg[4] = '!';
+	arg[0] = 7;
+	req(REMAPPR_CMD_ENTER_BOOTLOADER, arg, sizeof(arg), resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "no such route");
+
+	req(REMAPPR_CMD_ENTER_BOOTLOADER, arg, 1, resp, sizeof(resp));
+	zassert_equal(resp[2], REMAPPR_CTRL_ERR_ARG, "short arg");
+	zassert_false(remappr_bootloader_available(), "nothing software can enter");
+}

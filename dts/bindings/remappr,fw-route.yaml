@@ -1,0 +1,78 @@
+# Copyright (c) 2026 Remappr
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  One way into a board's flash through a bootloader we did not write (or
+  MCUboot's own update mode): what the bootloader is, how the running image
+  reboots into it, and how a person gets there by hand (firmware update plan,
+  "Update routes"). Catalog entries live in dts/remappr/fw-update/<family>.dtsi
+  with status "disabled"; a board enables the ones it has and lists them, in
+  order of preference, in its remappr,fw-update node.
+
+  Software entry, any of (none = the route is entered by hand only):
+
+  - `entry-retained-mem` + `entry-value`: write the marker at `entry-offset` in
+    a retained-memory region, then reboot. The bootloader reads it (Adafruit
+    nRF52: 0x57 in GPREGRET), or, with `entry-rom-jump`, this image's own early
+    boot code reads it.
+  - `entry-reset-gpios`: drive a GPIO tied to the reset line (the nRF52840
+    Dongle's Nordic bootloader enters DFU on a pin reset).
+  - `entry-rom-jump`: the address of a ROM bootloader's vector table (an STM32
+    system-memory bootloader). Needs the marker: the image reboots with the
+    marker set, and on the next boot, before any driver starts, it clears the
+    marker, puts the clocks back to their reset state (CMSIS SystemInit) and
+    jumps to the ROM.
+
+compatible: "remappr,fw-route"
+
+properties:
+  kind:
+    type: string
+    required: true
+    enum:
+      - "usb-dfu"
+      - "usb-dfuse"
+      - "uf2"
+      - "nordic-dfu"
+      - "mcuboot-serial"
+      - "wb32-dfu"
+    description: |
+      The protocol the host speaks to the bootloader. The order is the wire
+      enum of FW_GET_INFO's route record (index + 1).
+
+  usb-id:
+    type: array
+    description: USB vendor and product id the bootloader enumerates with.
+
+  entry-retained-mem:
+    type: phandle
+    description: Retained-memory device holding the entry marker.
+
+  entry-offset:
+    type: int
+    default: 0
+    description: Byte offset of the marker in that region.
+
+  entry-value:
+    type: int
+    description: The marker byte.
+
+  entry-reset-gpios:
+    type: phandle-array
+    description: A GPIO wired to the reset line, driven active to reset.
+
+  entry-rom-jump:
+    type: int
+    description: Address of the ROM bootloader's vector table.
+
+  manual-entry:
+    type: string
+    enum:
+      - "button"
+      - "reset-button"
+      - "double-tap-reset"
+      - "boot-pin-at-reset"
+      - "key-at-plug"
+    description: |
+      How a person enters the bootloader by hand; the app turns it into
+      instructions. The order is the wire enum (index + 1; 0 = none).
