@@ -600,7 +600,7 @@ int remappr_config_decode_autocorrect(const uint8_t *buf, size_t len,
  */
 #define REMAPPR_LINK_PROFILE_TBL_HDR_LEN 2U
 #define REMAPPR_LINK_PROFILE_OVR_WIRE    5U
-#define REMAPPR_LINK_PROFILE_OVR_MAX     8U /* == REMAPPR_LPK_COUNT */
+#define REMAPPR_LINK_PROFILE_OVR_MAX     9U /* == REMAPPR_LPK_COUNT */
 
 struct remappr_link_profile;
 
