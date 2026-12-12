@@ -152,6 +152,8 @@ from remappr_proto import (
     FW_INFO_BOARD,
     FW_INFO_VERSION,
     FW_INFO_ROUTE,
+    FW_INFO_HW_HASH,
+    FW_INFO_SOURCE,
     FW_CLASSES,
     FW_ROUTE_KINDS,
     FW_MANUAL_ENTRY,
@@ -459,6 +461,10 @@ def cmd_fw_info(ctrl: Control, short_id: int = 0) -> None:
             hand = (f"; by hand: {FW_MANUAL_ENTRY.get(manual, manual)}"
                     if flags & FW_ROUTE_F_MANUAL else "")
             print(f"  route {idx}     : {FW_ROUTE_KINDS.get(kind, kind)}{usb}, {soft}{hand}")
+        elif t == FW_INFO_HW_HASH:
+            print(f"  hw hash     : {v.hex()}")
+        elif t == FW_INFO_SOURCE:
+            print(f"  source      : {v.decode(errors='replace')}")
         else:
             print(f"  record 0x{t:02x}  : {v.hex()}")
 

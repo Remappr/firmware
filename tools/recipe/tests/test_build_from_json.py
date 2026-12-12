@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import build_from_json as b  # noqa: E402
+
+
+def test_one_image_with_the_known_traps():
+    recipe = {"format": 1, "images": [{
+        "name": "main", "app": "app/remappr", "board": "nucleo_u5a5zj_q/stm32u5a5xx",
+        "preset": "keyboard", "shield": "my_kbd", "snippets": ["remappr-radio-spi"],
+        "extraConf": ["extra.conf"], "sysbuild": {"REMAPPR_MCUBOOT": "y"}}]}
+    (cmd,) = b.commands(recipe, "/bundle", "/fw", "out")
+    assert cmd == [
+        "west", "build", "-p", "always", "--sysbuild", "-b", "nucleo_u5a5zj_q/stm32u5a5xx",
+        "-d", "out/main", "/fw/app/remappr", "-S", "remappr-radio-spi", "--",
+        "-DFILE_SUFFIX=keyboard", "-DBOARD_ROOT=/bundle", "-Dremappr_SHIELD=my_kbd",
+        "-Dremappr_EXTRA_CONF_FILE=/bundle/extra.conf", "-DSB_CONFIG_REMAPPR_MCUBOOT=y"]
+
+
+def test_unknown_format_refused():
+    with pytest.raises(ValueError):
+        b.commands({"format": 2, "images": []}, "/b", "/fw", "o")
